@@ -459,11 +459,19 @@ val hold_memory : string -> string -> string -> int -> unit
     standard input to close and exits. ["released-die"] and
     ["released-wait"] release the function first. *)
 
-val holder :
-  string -> string -> string -> int -> int * Unix.file_descr * Unix.file_descr
-(** [holder how root bus va] starts {!hold_memory}'s process of this
-    executable: its pid, the pipe on its standard input, and the pipe of its
-    standard output, whose first line waits until it holds. *)
+val killed_holder :
+  [ `Taken | `Released | `Renewed ] -> string -> Tree.fn -> unit
+(** [killed_holder how root fn] waits for a child to take [fn] in [root],
+    allocate its memory and die by SIGKILL. With [`Released] it releases the
+    function before dying. With [`Renewed] it ignores [fn], opens GPU 0 through
+    the driver instead and renews it before dying. Skips on a memory refusal
+    ({!wait_memory}). *)
+
+val with_holder : released:bool -> string -> Tree.fn -> (unit -> unit) -> unit
+(** [with_holder ~released root fn f] runs [f ()] while a child that took [fn]
+    in [root] and allocated its memory waits. With [released] the child releases
+    [fn] before [f] runs. Waits for the child to exit and reaps it even if [f]
+    raises. Skips on a memory refusal ({!wait_memory}). *)
 
 val reap : int -> unit
 (** [reap pid] kills the child process [pid] with [SIGKILL] and waits for it,

@@ -939,18 +939,12 @@ let hold_memory how root bus va =
           ignore (In_channel.input_all stdin);
           exit 0)
 
-let holder how root bus va =
+let holder how root (fn : Tree.fn) =
+  let va = free_base + (6 * mib) in
+  ignore (frames root va mib);
   let exe = Sys.executable_name in
-  let input, feed = Unix.pipe ~cloexec:true () in
-  let said, output = Unix.pipe ~cloexec:true () in
-  let pid =
-    Unix.create_process exe
-      [| exe; holding; how; root; bus; string_of_int va |]
-      input output Unix.stderr
-  in
-  Unix.close input;
-  Unix.close output;
-  (pid, feed, said)
+  let args = [| exe; holding; how; root; fn.bus; string_of_int va |] in
+  fun input output -> Unix.create_process exe args input output Unix.stderr
 
 (* Kills the child [pid] and waits for it, unless it has ended. A child that
    ended is reaped here, or was already, which refuses the wait with ECHILD: its
@@ -970,18 +964,22 @@ let rec reap pid =
   | exception Unix.Unix_error (Unix.EINTR, _, _) -> reap pid
   | exception Unix.Unix_error (Unix.ECHILD, _, _) -> ()
 
+let reaping pid f =
+  match f () with
+  | result -> result
+  | exception e ->
+      let bt = Printexc.get_raw_backtrace () in
+      reap pid;
+      Printexc.raise_with_backtrace e bt
+
 let wait_exit pid =
   let exited () =
     match Unix.waitpid [ WNOHANG ] pid with
     | 0, _ -> None
     | _, status -> Some status
   in
-  match poll_result (Printf.sprintf "the process %d exits" pid) exited with
-  | status -> status
-  | exception e ->
-      let bt = Printexc.get_raw_backtrace () in
-      reap pid;
-      Printexc.raise_with_backtrace e bt
+  reaping pid @@ fun () ->
+  poll_result (Printf.sprintf "the process %d exits" pid) exited
 
 let wait_memory pid =
   match wait_exit pid with
@@ -989,16 +987,55 @@ let wait_memory pid =
       skip ~reason:"the machine refused the function's memory" ()
   | status -> status
 
+let killed_holder how root fn =
+  let mode =
+    match how with
+    | `Taken -> "die"
+    | `Released -> "released-die"
+    | `Renewed -> "renew-die"
+  in
+  let pid = holder mode root fn Unix.stdin Unix.stdout in
+  match wait_memory pid with
+  | WSIGNALED s when s = Sys.sigkill -> ()
+  | _ -> fail "the process holding the function did not die by SIGKILL"
+
+let with_holder ~released root fn f =
+  let start = holder (if released then "released-wait" else "wait") root fn in
+  (* The child announces its allocation and waits for EOF on the same socket.
+     Close its end here so its early exit also gives us EOF. *)
+  let parent, child = Unix.socketpair ~cloexec:true PF_UNIX SOCK_STREAM 0 in
+  let ic =
+    match Unix.in_channel_of_descr parent with
+    | ic -> ic
+    | exception e ->
+        Unix.close parent;
+        Unix.close child;
+        raise e
+  in
+  let pid =
+    match start child child with
+    | pid -> pid
+    | exception e ->
+        close_in_noerr ic;
+        Unix.close child;
+        raise e
+  in
+  let ready =
+    reaping pid @@ fun () ->
+    Fun.protect ~finally:(fun () -> close_in_noerr ic) @@ fun () ->
+    Unix.close child;
+    let ready = In_channel.input_line ic = Some "holding" in
+    if ready then f ();
+    ready
+  in
+  match wait_memory pid with
+  | WEXITED 0 when ready -> ()
+  | _ when not ready -> fail "the holder did not hold the function"
+  | _ -> fail "the holder did not exit"
+
 let death root (fn : Tree.fn) =
   let open Rig_pci in
-  let va = free_base + (6 * mib) in
-  ignore (frames root va mib);
-  let pid, feed, said = holder "die" root fn.bus va in
-  Unix.close feed;
-  Unix.close said;
-  (match wait_memory pid with
-  | WSIGNALED s when s = Sys.sigkill -> ()
-  | _ -> fail "the process holding the function did not die by SIGKILL");
+  killed_holder `Taken root fn;
   let left = memory_files root in
   equal ~msg:"left by the dead process" int 1 (List.length left);
   let m = Machine.at root in

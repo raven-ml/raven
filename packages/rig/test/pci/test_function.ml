@@ -712,17 +712,10 @@ let test_memory_machines () =
 
 (* The root of a fixture tree whose one GPU a child that allocated its memory
    left by dying of SIGKILL. *)
-let left_by_death ?(how = "die") () =
+let left_by_death how =
   let fn = Tree.gpu "0000:03:00.0" in
   let root = Tree.make [ fn ] in
-  let va = free_base + (6 * mib) in
-  ignore (frames root va mib);
-  let pid, feed, said = holder how root fn.bus va in
-  Unix.close feed;
-  Unix.close said;
-  (match wait_memory pid with
-  | WSIGNALED s when s = Sys.sigkill -> ()
-  | _ -> fail "the process holding the function did not die by SIGKILL");
+  killed_holder how root fn;
   root
 
 (* A vendor whose resets are counted in [n]. *)
@@ -751,7 +744,7 @@ let test_death () =
    next open resets it again. *)
 let test_not_ready () =
   if not flocks then skip ~reason:"locking a function's file needs flock" ();
-  let root = left_by_death () in
+  let root = left_by_death `Taken in
   equal ~msg:"left by the dead process" int 1 (List.length (memory_files root));
   let resets = Atomic.make 0 in
   let g =
@@ -769,47 +762,18 @@ let test_not_ready () =
   ignore (open_held g m);
   equal ~msg:"the next open resets it" int 2 (Atomic.get resets)
 
-(* [with_holder how root bus va f] is [f pid said fed] for a process started as
-   [holder how root bus va] does: [said] is its output, and [fed ()] ends its
-   input, which lets a holder that waits exit. Its pipes close on the way out,
-   and a failure kills and reaps it. *)
-let with_holder how root bus va f =
-  let pid, feed, said = holder how root bus va in
-  let open_ = ref true in
-  let fed () =
-    if !open_ then begin
-      open_ := false;
-      Unix.close feed
-    end
-  in
-  Fun.protect ~finally:(fun () ->
-      fed ();
-      Unix.close said)
-  @@ fun () -> Rig_support.reaping pid (fun () -> f pid said fed)
-
 (* A reset of a GPU another process holds is refused, its memory untouched; the
    holder's exit gives the memory back. *)
 let test_reset_held () =
   if not flocks then skip ~reason:"locking a function's file needs flock" ();
   let fn = Tree.gpu "0000:03:00.0" in
   let root = Tree.make [ fn ] in
-  let va = free_base + (6 * mib) in
-  ignore (frames root va mib);
-  with_holder "wait" root fn.bus va @@ fun pid said fed ->
-  let line = In_channel.input_line (Unix.in_channel_of_descr said) in
-  if line <> Some "holding" then begin
-    fed ();
-    ignore (wait_memory pid);
-    fail "the holder did not hold the function"
-  end;
-  let held = memory_files root in
-  equal ~msg:"the holder's memory" int 1 (List.length held);
-  ignore (require_error (Driver.reset (fixture_gpus ()) (Machine.at root) 0));
-  equal ~msg:"kept while held" (list string) held (memory_files root);
-  fed ();
-  (match wait_memory pid with
-  | WEXITED 0 -> ()
-  | _ -> fail "the holder did not exit");
+  with_holder ~released:false root fn (fun () ->
+      let held = memory_files root in
+      equal ~msg:"the holder's memory" int 1 (List.length held);
+      ignore
+        (require_error (Driver.reset (fixture_gpus ()) (Machine.at root) 0));
+      equal ~msg:"kept while held" (list string) held (memory_files root));
   equal ~msg:"given back at the holder's exit" (list string) []
     (memory_files root)
 
@@ -836,41 +800,19 @@ let test_released_block () =
 
 (* A process that released its function left no memory file, whether it
    died by a signal after or lives on. *)
-let test_released_holder how () =
+let test_released_holder ~died () =
   if not flocks then skip ~reason:"locking a function's file needs flock" ();
   let fn = Tree.gpu "0000:03:00.0" in
   let root = Tree.make [ fn ] in
-  let va = free_base + (6 * mib) in
-  ignore (frames root va mib);
   let reset () =
+    equal ~msg:"gone before reset" (list string) [] (memory_files root);
     require_ok (Driver.reset (fixture_gpus ()) (Machine.at root) 0)
   in
-  with_holder how root fn.bus va @@ fun pid said fed ->
-  match how with
-  | "released-die" ->
-      fed ();
-      (match wait_memory pid with
-      | WSIGNALED s when s = Sys.sigkill -> ()
-      | _ -> fail "the holder did not die by SIGKILL");
-      equal ~msg:"nothing left by the dead process" (list string) []
-        (memory_files root);
-      reset ();
-      equal ~msg:"nothing after the reset" (list string) [] (memory_files root)
-  | _ ->
-      if In_channel.input_line (Unix.in_channel_of_descr said) <> Some "holding"
-      then begin
-        fed ();
-        ignore (wait_memory pid);
-        fail "the holder did not hold the function"
-      end;
-      equal ~msg:"none while the holder lives" (list string) []
-        (memory_files root);
-      reset ();
-      fed ();
-      (match wait_memory pid with
-      | WEXITED 0 -> ()
-      | _ -> fail "the holder did not exit");
-      equal ~msg:"none after its exit" (list string) [] (memory_files root)
+  if died then (
+    killed_holder `Released root fn;
+    reset ())
+  else with_holder ~released:true root fn reset;
+  equal ~msg:"gone after reset and exit" (list string) [] (memory_files root)
 
 (* The test's executable, run with [reading], is [exit_reading]'s process. *)
 let reading = "--exit-reading"
@@ -1020,7 +962,7 @@ let dead_file_commands =
    the next open. *)
 let test_renew () =
   if not flocks then skip ~reason:"locking a function's file needs flock" ();
-  let root = left_by_death () in
+  let root = left_by_death `Taken in
   let m = Machine.at root and resets = Atomic.make 0 in
   let renewing g =
     Driver.open_ g m 0 (fun h _ -> Result.bind (Driver.renew h) (fun () -> kept h))
@@ -1032,7 +974,7 @@ let test_renew () =
   equal ~msg:"the dead process's memory given back" (list string) []
     (memory_files root);
   stop h;
-  let root = left_by_death ~how:"renew-die" () in
+  let root = left_by_death `Renewed in
   equal ~msg:"the renewing process's memory left" int 1
     (List.length (memory_files root));
   let resets = Atomic.make 0 in
@@ -1234,11 +1176,11 @@ let system_memory =
       test
         "a process that released its function and died leaves no memory \
          (SIGKILL in a child)"
-        (test_released_holder "released-die");
+        (test_released_holder ~died:true);
       test
         "a living process that released its function holds no memory (a \
          child holds)"
-        (test_released_holder "released-wait");
+        (test_released_holder ~died:false);
       test
         "a process's memory stays readable until it ends, and its file goes \
          with its exit"
