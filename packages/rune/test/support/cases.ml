@@ -5,7 +5,8 @@
 
 (* The operations rune differentiates, each as a function of a float64 value
    whose elements a case draws: every kind of scalar program and every
-   operation, real and complex. *)
+   operation, real and complex. The vmap laws use the same operations with their
+   own draws of lanes and constants. *)
 
 open Windtrap
 open Operand
@@ -183,12 +184,6 @@ let scan1 ?carry reduction x =
 let carried x =
   let n = Nx.dim 1 x in
   (Nx.slice [ A; R (0, 1) ] x, Nx.slice [ A; R (1, n) ] x)
-
-let padded_shape =
-  Gen.(
-    map
-      (fun (m, n) -> [| m + 1; n + 1 |])
-      (pair (int_range 0 2) (int_range 0 3)))
 
 (* A map of several nodes and two outputs, reading a padded load and the
    coordinates: [x0 sin (x1)], and [x0 + coord 0] over [x1] padded by one on
@@ -472,7 +467,7 @@ let real_cases =
     binary "where" ~values:spaced (fun a b ->
         Nx.where (Nx.less a b) (Nx.mul a b) (Nx.sin b));
     case ~shape:(rows 3) "fma" (three Nx.fma);
-    case ~empty:false ~shape:padded_shape
+    case ~empty:false ~shape:full
       "a map of several outputs, a padded load and coordinates" multi;
     case ~shape:rows_wide "a map of twenty operands" wide_map;
     case ~shape:rows_wide "a sum over twenty operands"
@@ -522,17 +517,17 @@ let real_cases =
         Nx.stack [ m; var ]);
     case ~shape:matrix ~values:spaced "a running arg's extreme" (fun x ->
         fst (scan1 (Arg (Min, 0, f64)) x));
-    case ~empty:false ~shape:padded_shape "a running sum from a carry" (fun x ->
+    case ~empty:false ~shape:full "a running sum from a carry" (fun x ->
         let c, r = carried x in
         scan1 ~carry:c (Monoid (Sum, 0, f64)) r);
-    case ~empty:false ~shape:padded_shape
+    case ~empty:false ~shape:full
       ~values:(Uniform [ (-1.5, 1.5) ])
       "a running product from a carry"
       (fun x ->
         let c, r = carried x in
         scan1 ~carry:c (Monoid (Prod, 0, f64)) r);
-    case ~empty:false ~shape:padded_shape ~values:spaced
-      "a running max from a carry" (fun x ->
+    case ~empty:false ~shape:full ~values:spaced "a running max from a carry"
+      (fun x ->
         let c, r = carried x in
         scan1 ~carry:c (Monoid (Max, 0, f64)) r);
     case ~shape:matrix "take" (Nx.take ~axis:1 (idx [| 2; 0; 7; 1 |]));
@@ -552,7 +547,7 @@ let real_cases =
       ~shape:Gen.(map (fun n -> [| n + 2 |]) (int_range 0 4))
       ~values:spaced "top_k"
       (fun x -> fst (Nx.top_k ~k:2 x));
-    case ~empty:false ~shape:padded_shape "pad" (Nx.pad [| (1, 0); (2, 1) |] 3.);
+    case ~empty:false ~shape:full "pad" (Nx.pad [| (1, 0); (2, 1) |] 3.);
     case ~empty:false
       ~shape:Gen.(map (fun n -> [| 2; n + 3 |]) (int_range 0 3))
       "extract_patches"

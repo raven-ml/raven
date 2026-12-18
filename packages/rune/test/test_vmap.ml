@@ -10,26 +10,15 @@
    loops, placements and checks inside maps. *)
 
 open Windtrap
-open Rune_support.Operand
+open Rune_support
+open Operand
+open Cases
 open Compose
-open Rune_support.Witness
-module Expr = Rune_support.Expr
-module D = Nx.Dtype
-module L = Nx_array.Layout
-module P = Nx_kernel.Prog
-module T = Nx.Ptree
-module Quants = Rune_support.Quants
-module C = Nx_support.Counting
-module Count = (val Nx.devices ~kernels:(module C) [ Nx_support.memory 0 ])
+open Witness
 module Two = (val Nx.devices [ Nx_support.memory 1; Nx_support.memory 2 ])
 
-let f64 = Nx.float64
-let c128 = Nx.complex128
 let invalid ~sub f = raises_match (Exn.invalid_arg ~sub) f
-let v xs = Nx.create f64 [| Array.length xs |] xs
 let floats = array float_exact
-
-type f64_t = (float, D.float64_elt, Nx.host) Nx.t
 
 (* The lanes one by one: [f] of each row of [xs], stacked along a new axis 0.
    With no row, [f] of a row of ones gives the shape. *)
@@ -60,17 +49,6 @@ let case ?(values = any_value)
   { name; shape; values; f }
 
 let lanes = Gen.int_range 0 3
-let rows k = Gen.(map (fun n -> [| k; n |]) (int_range 0 4))
-
-let matrix =
-  Gen.(map (fun (m, n) -> [| m; n |]) (pair (int_range 0 3) (int_range 0 4)))
-
-let full =
-  Gen.(
-    map
-      (fun (m, n) -> [| m + 1; n + 1 |])
-      (pair (int_range 0 2) (int_range 0 3)))
-
 let square = Gen.(map (fun n -> [| n; n |]) (int_range 0 3))
 let uniform = Gen.float_range (-2.) 2.
 
@@ -99,62 +77,6 @@ let law c (s, o) =
 
 (* Operations built from their parts, as nx's functions build none *)
 
-let row k x = Nx.get [ k ] x
-let contiguous s = L.contiguous (Iarray.of_array s)
-let any = D.Any f64
-let identity = P.of_node ~ins:[| any |] (Op1 (Copy, any, 0))
-
-let idx xs =
-  Nx.create Nx.int64 [| Array.length xs |] (Array.map Int64.of_int xs)
-
-(* A map of two outputs reading a padded load and the coordinates: [x0 sin
-   (x1)], and [x0 + coord 0] over [x1] padded by one on each side of axis 1. *)
-let multi x =
-  let m = Nx.dim 0 x and n = Nx.dim 1 x in
-  let pad : Nx_kernel.pad =
-    { lo = [| 0; 1 |]; hi = [| 0; 1 |]; interior = [| 0; 0 |]; windows = [||] }
-  in
-  let x0 = Nx.pad [| (0, 0); (1, 1) |] 1.5 x in
-  let prog =
-    P.v ~ins:[| any; any |]
-      [|
-        In 0;
-        In 1;
-        Op1 (Unary Sin, any, 1);
-        Op2 (Binary Mul, 0, 2);
-        Coord 0;
-        Op1 (Cast, any, 4);
-        Op2 (Binary Add, 0, 5);
-      |]
-      ~outs:[| 3; 6 |]
-  in
-  let y, (z, ()) =
-    Nx.Prim.eval ~by:"test"
-      (Map
-         {
-           layout = contiguous [| m; n + 2 |];
-           prog;
-           outs = [ f64; f64 ];
-           loads = [| Plain x0; Padded { x; fill = 0.25; pad } |];
-           at = None;
-         })
-  in
-  Nx.concatenate ~axis:0 [ y; z ]
-
-(* A loop of one load along axis 1 of [x], from a carry of extent 1 there. *)
-let scan1 ?carry reduction x =
-  Nx.Prim.eval ~by:"test"
-    (Scan
-       {
-         layout = contiguous (Nx.shape x);
-         axis = 1;
-         prog = identity;
-         reduction;
-         loads = [| Plain x |];
-         carry = Option.map (fun c -> Nx.Prim.Any c) carry;
-         at = None;
-       })
-
 (* A loop along axis 1 of [x]'s shape whose program reads none of its loads:
    [2 + j], [j] the coordinate along that axis. From [carry] it has no loads
    and lies where the carry does; else it loads [x], which it never reads. *)
@@ -182,22 +104,7 @@ let unread ?carry reduction x =
          at;
        })
 
-let reduce1 reductions x =
-  Nx.Prim.eval ~by:"test"
-    (Reduce
-       {
-         layout = contiguous (Nx.shape x);
-         axes = [| 1 |];
-         prog = identity;
-         reductions;
-         loads = [| Plain x |];
-         at = None;
-       })
-
 let column x = Nx.slice [ A; R (0, 1) ] x
-
-(* Positions of a scatter of [n] updates into 3 targets, two on target 0. *)
-let targets n = idx (Array.init n (fun k -> if k < 2 then 0 else k mod 3))
 
 (* Positions in [0, 3) a lane's values give. *)
 let positions x =
@@ -216,10 +123,6 @@ let scatter combine ~lane x =
       Nx.scatter ~combine ~axis:0 (targets n) (konst [| n |]) into
   | `Positions ->
       Nx.scatter ~combine ~axis:0 (positions (row 0 x)) (konst [| n |]) into
-
-let pattern = Nx.Pattern.v "i j, j k -> i k | j"
-let complex x = Nx.complex c128 ~re:(row 0 x) ~im:(row 1 x)
-let parts z = Nx.stack [ Nx.real f64 z; Nx.imag f64 z ]
 
 (* A symmetric positive definite matrix from a lane's square. *)
 let spd x =
