@@ -155,7 +155,8 @@ type region = {
   mutable newer : region; [@atomic]
       (* links in the table's ring, [f] itself out of it *)
   mutable older : region;
-  mutable pages : pages option; (* its mapping, once a borrow made it *)
+  mutable pages : pages option; [@atomic]
+      (* its mapping, once a borrow made it: one for good *)
   mutable unsynced : bool; [@atomic] (* written since its last sync *)
   mutable failure : exn; [@atomic]
       (* its first sync's [Unix_error], [No_failure] before one *)
@@ -488,12 +489,16 @@ module Io = struct
     Unix.map_file (descr fd) char c_layout f.writable [| f.size |]
 
   (* A failure that may pass, such as a file that cannot be reopened for the
-     moment, raises; [None] says the file system can never map the file. *)
+     moment, raises; [None] says the file system can never map the file. Of the
+     mappings that borrows make at once, the first kept is each one's, so that a
+     sync flushes the mapping they write and the others unmap once collected. *)
   let pages f =
     match using f (map f) with
     | pages ->
-        f.pages <- Some (Bigarray.array1_of_genarray pages);
-        f.pages
+        let pages = Some (Bigarray.array1_of_genarray pages) in
+        if Atomic.Loc.compare_and_set [%atomic.loc f.pages] None pages then
+          pages
+        else f.pages
     | exception Unix.Unix_error (e, _, _) when never_maps e -> None
     | exception Unix.Unix_error (e, _, _) -> unix_error f e
 

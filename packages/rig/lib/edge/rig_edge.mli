@@ -851,11 +851,12 @@ module type Io = sig
     (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
     option
   (** [pages r] is [r]'s bytes as host memory, or [None] if the library never
-      maps them. The mapping is [r]'s memory, so {!read} and {!write} see
-      writes through it, and it sees theirs. For [r] given for reading
-      ([Rig.Buffer.access]), a write through the mapping must not reach [r].
-      rig asks once per region, at its first borrow that gets a result, and
-      keeps the result.
+      maps them. The mapping is [r]'s memory, so {!read} and {!write} see writes
+      through it, and it sees theirs. For [r] given for reading
+      ([Rig.Buffer.access]), a write through the mapping must not reach [r]. rig
+      asks at each borrow of [r] until one gets a result, which it keeps.
+      Borrows on several domains, or one from a callback during another, may ask
+      at once, and [pages] gives each the same mapping.
 
       A device other than the host maps the pages where its driver maps host
       memory ({!Driver.map_host}). Some drivers refuse pages mapped

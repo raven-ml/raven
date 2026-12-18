@@ -824,6 +824,35 @@ let test_empty_borrows () =
     (Some "", Some "")
     (borrowed host created, borrowed host opened)
 
+(* The mappings of the file at [path] in this process, as Linux lists them. *)
+let mappings path =
+  In_channel.with_open_bin "/proc/self/maps" In_channel.input_all
+  |> String.split_on_char '\n'
+  |> List.filter (String.ends_with ~suffix:path)
+  |> List.length
+
+(* A borrow of a file whose first borrow is under way, from a callback at each
+   of that borrow's allocations, as a borrow on another domain may come: the
+   file is mapped once. A borrow from inside a lock is refused. *)
+let test_borrowed_twice_at_once () =
+  if not (Sys.file_exists "/proc/self/maps") then
+    skip ~reason:"the system does not list a process's mappings" ();
+  let rec walk n =
+    let path = make_file (pattern 11 4096) in
+    removing [ path ] @@ fun () ->
+    let file = of_file path in
+    let borrow () =
+      try ignore (Sys.opaque_identity (B.borrow host file))
+      with Invalid_argument _ -> ()
+    in
+    let reached = Rig_support.interrupted ~landing:(Call borrow) n borrow in
+    Gc.full_major ();
+    equal ~msg:(strf "at allocation %d" n) int 1 (mappings path);
+    ignore (Sys.opaque_identity file);
+    if reached then walk (n + 1) else n - 1
+  in
+  greater ~msg:"allocations reached" int ~than:0 (walk 1)
+
 let borrows =
   group "borrows"
     [
@@ -842,6 +871,8 @@ let borrows =
         "a borrow whose file cannot be reopened for the moment raises \
          Sys_error naming it, and a later borrow maps it"
         test_borrow_retried;
+      test "a file that two borrows map at once is mapped once"
+        test_borrowed_twice_at_once;
       test "a file of no bytes borrows as no bytes" test_empty_borrows;
       test "a file its file system cannot map borrows as none, for good"
         test_never_mapped;
