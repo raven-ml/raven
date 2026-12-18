@@ -890,7 +890,7 @@ let launch b call prg d =
     List.combine (Shape.kernel_params prg)
       (Realize.get_call_kernel_args call prg)
   in
-  let offsets = Device.Tiny_elf.layout (List.map fst fields) in
+  let offsets = Renderer.Tiny_elf.layout (List.map fst fields) in
   (* A structure's size is a multiple of its widest field's. *)
   let size, align =
     List.fold_left

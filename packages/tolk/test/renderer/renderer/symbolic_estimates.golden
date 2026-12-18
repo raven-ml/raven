@@ -5,6 +5,6 @@ shrunk_add	0	64	257	256	2048	2048
 shrunk_sum	1	1	12	4	32	32
 shrunk_sum	1	10	120	40	176	176
 shrunk_sum	1	64	768	256	1040	1040
-shrunk_sum_on_threads	2	1	576	256	2048	2048
-shrunk_sum_on_threads	2	10	4032	2560	11264	11264
-shrunk_sum_on_threads	2	64	24768	16384	66560	66560
+shrunk_sum_on_threads	2	1	514	256	2048	2048
+shrunk_sum_on_threads	2	10	3970	2560	11264	11264
+shrunk_sum_on_threads	2	64	24706	16384	66560	66560

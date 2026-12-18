@@ -1,0 +1,21 @@
+0 Ops.CONST dtypes.weakint [] 8
+1 Ops.PARAM dtypes.u8 [0] ParamArg(slot=0, dtype=dtypes.u8, name="args")
+2 Ops.BITCAST dtypes.u64 [1] dtypes.u64
+3 Ops.CONST dtypes.weakint [] 0
+4 Ops.CAST dtypes.i32 [3] dtypes.i32
+5 Ops.INDEX dtypes.u64 [2, 4]
+6 Ops.LOAD dtypes.u64 [5]
+7 Ops.REFPARAM dtypes.f32 [0, 6] ParamArg(slot=3, dtype=dtypes.f32)
+8 Ops.CAST dtypes.i32 [0] dtypes.i32
+9 Ops.RANGE dtypes.i32 [8] (AxisType.LOOP, 0)
+10 Ops.INDEX dtypes.f32 [7, 9]
+11 Ops.CAST dtypes.f32 [9] dtypes.f32
+12 Ops.STORE dtypes.void [10, 11]
+13 Ops.END dtypes.void [12, 9]
+14 Ops.SINK dtypes.void [13] KernelInfo(name="fill", estimates=Estimates(lds=32, mem=32), optimized=True)
+15 Ops.LINEAR dtypes.void [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+16 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void fill(device unsigned char* args_8, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_8))+0));\n  for (int Lidx0 = 0; Lidx0 < 8; Lidx0++) {\n    *(((device float*)(val0))+Lidx0) = ((float)(Lidx0));\n  }\n}"
+17 Ops.BINARY dtypes.u8 [] b"#include <metal_stdlib>\nusing namespace metal;\nkernel void fill(device unsigned char* args_8, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_8))+0));\n  for (int Lidx0 = 0; Lidx0 < 8; Lidx0++) {\n    *(((device float*)(val0))+Lidx0) = ((float)(Lidx0));\n  }\n}"
+18 Ops.PARAM dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32)
+19 Ops.PROGRAM dtypes.void [14, 15, 16, 17] ProgramInfo(params=(%18,), globals=(3,), outs=(3,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
+

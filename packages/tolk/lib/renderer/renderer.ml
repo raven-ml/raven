@@ -11,9 +11,10 @@ open Shape
 (* Storage *)
 
 let rec with_storage x dt =
-  match (op x, arg x) with
-  | (Op.Param | Op.Buffer | Op.Alloc), Param p ->
-      replace x ~arg:(Param { p with dtype = dt })
+  match op x with
+  | o when Op.Set.mem o Op.Set.defines ->
+      replace x ~arg:(Param { (param_arg_of x) with dtype = dt })
+  | Op.Bitcast -> replace x ~arg:(Dtype dt)
   | _ ->
       let storage = with_storage (nth x 0) dt in
       replace x ~src:(storage :: List.tl (src x))
@@ -24,7 +25,6 @@ module Estimates = struct
   type t = estimates
 
   let zero = { ops = Int 0; lds = Int 0; mem = Int 0 }
-
   let ssimplify_sint = function Int n -> Int n | Sym u -> ssimplify u
 
   let simplify e =
@@ -63,29 +63,35 @@ module Estimates = struct
       | v -> Sym (const (v :> Dtype.const))
   end
 
-  let add e o = X.{ ops = e.ops + o.ops; lds = e.lds + o.lds; mem = e.mem + o.mem }
+  let add e o =
+    X.{ ops = e.ops + o.ops; lds = e.lds + o.lds; mem = e.mem + o.mem }
 
   let of_uops ?(ignore_indexing = false) uops =
     let flops = ref (Int 0) and lds = ref (Int 0) and mults = ref (Int 1) in
-    (* The ALU operations counted since [mults] last changed, which join
-       [flops] as one product: under a symbolic multiplier, such as a split
-       loop's, [ssimplify] then folds one term per loop body. *)
+    (* The ALU operations counted since [mults] last changed, which join [flops]
+       as one product: under a symbolic multiplier, such as a split loop's,
+       [ssimplify] then folds one term per loop body. *)
     let work = ref Bigint.zero in
     let flush () =
       if not (Bigint.equal !work Bigint.zero) then begin
-        flops := X.(!flops + (!mults * of_z !work));
+        (flops := X.(!flops + (!mults * of_z !work)));
         work := Bigint.zero
       end
     in
     let mem = ref [] and mult_stack = ref [] and excluded = Tbl.create 16 in
-    if ignore_indexing then
-      List.iter
-        (fun u ->
-          if is Op.Index u || is Op.Shrink u then
-            let gate x = not (is Op.End x || is Op.Backedge x) in
-            toposort ~calls:Skip ~gate (sink (List.tl (src u)))
-            |> List.iter (fun x -> Tbl.replace excluded x ()))
-        uops;
+    (* The operations of indices count no flops. The walk stops at an END or
+       BACKEDGE, so that a loop's body still counts. *)
+    if ignore_indexing then begin
+      let idxs =
+        List.concat_map
+          (fun u ->
+            if is Op.Index u || is Op.Shrink u then List.tl (src u) else [])
+          uops
+      in
+      let gate x = not (is Op.End x || is Op.Backedge x) in
+      toposort ~calls:Skip ~gate (sink idxs)
+      |> List.iter (fun x -> Tbl.replace excluded x ())
+    end;
     let counted u = not (Tbl.mem excluded u) in
     let bytes u dt = Int (max_numel u * Dtype.itemsize dt) in
     let times n = X.(n * !mults) in
@@ -197,13 +203,14 @@ module Compiler = struct
   let disassemble c lib = c.disassemble lib
 
   (* Binaries are kept in the table the compiler's key names while the setting
-     ccache holds. An entry that does not read, as a damaged one, or that
-     cannot be read, is compiled anew and replaced. *)
+     ccache holds. An entry that does not read, as a damaged one, or that cannot
+     be read, is compiled anew and replaced. *)
   let table c = if Setting.value Setting.ccache then cachekey c else None
 
   let kept c src =
     let read table =
-      try Helpers.Diskcache.get ~table src with Failure _ | Sys_error _ -> None
+      try Helpers.Diskcache.get ~table src
+      with Failure _ | Sys_error _ -> None
     in
     Option.bind (table c) read
 
@@ -256,6 +263,34 @@ module Compiler = struct
     match compile_all c [ src ] with
     | [ lib ] -> lib
     | _ -> invalid_arg "a compiler returns one binary per source"
+end
+
+(* Compiled programs' parameters *)
+
+module Tiny_elf = struct
+  type param = {
+    name : string option;
+    addrspace : Dtype.addr_space;
+    dtype : Dtype.t;
+    shape : int list;
+  }
+
+  let iter_sig ?(offset = 0) signature =
+    let place offset p =
+      (* A buffer is passed by its address. *)
+      let dt = if p.addrspace = Dtype.Alu then p.dtype else Dtype.Uint64 in
+      let size = Dtype.itemsize dt in
+      let offset = Helpers.round_up offset size in
+      (offset + size, (offset, dt))
+    in
+    snd (List.fold_left_map place offset signature)
+
+  let layout params =
+    let param u =
+      let addrspace = (Ops.param_arg_of u).addrspace in
+      { name = None; addrspace; dtype = Ops.dtype u; shape = [] }
+    in
+    iter_sig (List.map param params)
 end
 
 (* Renderer *)

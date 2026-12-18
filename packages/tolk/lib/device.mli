@@ -6,41 +6,12 @@
   ---------------------------------------------------------------------------*)
 
 (** Devices as a compiler sees them: the renderer that writes a device's
-    programs, and the compiled program a runtime loads.
+    programs, and the kernels a device cannot compute.
 
     A device is named by its kind, the [DEVICE] field of a {!Helpers.Target.t}:
     ["CPU"], ["METAL"], ["CUDA"], ["NV"] or ["AMD"]. This module opens no
     device: opening one, allocating its memory and running programs on it are
     the runtime's. *)
-
-(** {1:programs Compiled programs} *)
-
-(** A compiled program's parameters, as a runtime packs them. *)
-module Tiny_elf : sig
-  type param = {
-    name : string option;  (** The parameter's name, if it has one. *)
-    addrspace : Dtype.addr_space;
-        (** {!Dtype.Alu} for a scalar, passed as its value; any other for a
-            buffer, passed as its address. *)
-    dtype : Dtype.t;  (** The type of its elements. *)
-    shape : int list;
-        (** [[n]] for a buffer of [n] elements, [[]] for a scalar. *)
-  }
-  (** The type for the parameters of a program. *)
-
-  val iter_sig : ?offset:int -> param list -> (int * Dtype.t) list
-  (** [iter_sig ~offset signature] is where the value of each parameter of
-      [signature] lies when their values are packed in order from byte [offset],
-      each aligned to its size: its byte offset and its type, a scalar's own and
-      a buffer's address's {!Dtype.Uint64}. [offset] must be non-negative and
-      defaults to [0]. *)
-
-  val layout : Ops.t list -> (int * Dtype.t) list
-  (** [layout params] is {!iter_sig} of the parameters [params], in their
-      order: how a kernel's arguments lie when packed, on every target.
-
-      Raises [Invalid_argument] if an element of [params] is no parameter. *)
-end
 
 (** {1:uncomputable Kernels a device cannot compute} *)
 

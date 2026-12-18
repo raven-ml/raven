@@ -64,7 +64,7 @@ below, and that of the settings, which tinygrad keeps in `helpers.py`, is
 | tinygrad: null/test_device.py::TestDevice::test_nonexistent_renderer | "did you mean: 'CLANG'" | dropped: `select_by_name` and its suggestion are not ported (README exclusions); the renderer lookup belongs to `Device`'s suite |
 | tinygrad: null/test_device.py::TestDevice::test_null_cast_all_dtypes | a cast to every data type and back renders on the NULL device | dropped: the NULL device and its renderer are excluded |
 | tinygrad: null/test_device.py::TestDevice::test_run_as_module | `python -m tinygrad.device` runs `device.py` again as a script | dropped: the device registry and `device.py`'s script are not ported (README exclusions) |
-| tinygrad: null/test_device.py::TestCompiler (3 tests) | the compiler cache follows CCACHE | dropped: `Compiler` belongs to `Device`'s suite |
+| tinygrad: null/test_device.py::TestCompiler (3 tests) | the compiler cache follows CCACHE | dropped: `Compiler` belongs to `Renderer`'s suite |
 | tinygrad: null/test_hashing.py::TestKeccak::test_shape_keeping | `Tensor.keccak` | dropped: the `Tensor` surface; the frontend is nx |
 | tinygrad: null/test_tqdm.py (all) | `tqdm` | dropped: not ported |
 
@@ -581,7 +581,10 @@ The suite is `Tolk.Renderer` (`renderer/renderer/`), written `R` below.
 `to_program` linearizes them, and `estimates.golden` what `Estimates.from_uops`
 gives for each, with and without `ignore_indexing`; `symbolic_kernels.golden`
 and `symbolic_estimates.golden` hold kernels over a variable and their
-estimates at three of its values.
+estimates at three of its values. `<case>_program.golden` holds programs that
+`to_program` compiles for Clang and Metal, with the empty compiler so that no
+toolchain shapes them, and `layouts.golden` where `TinyELF.iter_sig` packs each
+of their signatures.
 
 A kernel's trip counts are typed constants, casts of literals, which the
 symbolic rules fold. The tests tagged `assert-compile` run in
@@ -608,11 +611,13 @@ once; the default process runs with `ASSERT_COMPILE=0`.
 | tinygrad: `device/cl/test_ocl.py::TestCLProgram::test_compile_cached` | a hit does not compile | dropped: OpenCL is excluded; `R › Compiler.compile_cached › returns the binary the table holds` pins the hit |
 | tinygrad: `null/*`, `runtime/*` (28 files: `supported_dtypes()` in skip conditions) | none | dropped: skip conditions, no claim |
 | tinygrad: `renderer/__init__.py` `Renderer.supported_dtypes` (no test) | every data type, without double when long is emulated | `R › supported_dtypes › is the data types its golden states for each emulated setting › supported_dtypes.golden` (7 settings: none, `long`, `int64`, `double`, `half,long`, `ulong`, `,long,`); `keeps only native data types, in order`; `keeps double when the target lacks long natively`; `rejects an emulated name that is no data type` |
-| tinygrad: `renderer/__init__.py` `with_storage` (no test; used by `ptx.py`, `nir.py`) | an access restated at another type retypes its storage | `R › with_storage › restates each recorded access as its golden states › restated.golden` (8 accesses: of a parameter, gated, loaded, after a store, of a buffer, of local and register storage, at its own type); laws: retypes the storage and every node on the way, keeping their other sources; identity at the storage's type; round trip; `raises Invalid_argument where the first sources reach no storage` |
+| tinygrad: `renderer/__init__.py` `with_storage` (no test; used by `codegen/__init__.py`'s bool storage) | an access restated at another type retypes its storage, or the bitcast view it reaches | `R › with_storage › restates each recorded access as its golden states › restated.golden` (10 accesses: of a parameter, gated, loaded, after a store, of a buffer, of local and register storage, at its own type, of a bitcast view, of external storage); laws over parameters, buffers, allocations, external storage, REFPARAMs and bitcast views, each covered: retypes the storage and every node on the way, keeping their other sources; identity at the storage's type; round trip; `raises Invalid_argument where the first sources reach no storage or a constant table` |
+| tinygrad: `renderer/__init__.py` `TinyELF.iter_sig` (read by `codegen/__init__.py` `pack_args`, ops_cpu, hcq2) | values packed from an offset, each aligned to its size | `R › Tiny_elf.iter_sig › packs each program's signature from each offset as its golden states › layouts.golden` (offsets 0, 3 and 8); `R › Tiny_elf.layout › packs a compiled program's parameters as iter_sig packs its signature`; `packs each value at the next offset aligned to its size` |
+| tinygrad: `renderer/__init__.py` `TinyELF.from_program` (read by ops_cl, ops_metal, ops_nv, ops_qcom, realize) | a compiled program as its binary, name and signature, in slot order | dropped: the engine reads a program's binary and name from the program itself (README exclusions); the signature the goldens pack is `R › Tiny_elf.layout`'s, and the order of a program's parameters is `Tolk.Shape › programs › kernel_params is every parameter in slot order, buffers and scalars` |
 | tinygrad: `renderer/__init__.py` `Estimates.__add__`, `simplify`, and `from_uops` branches with no test (loops, `SPECIAL`, registers, the `END` gate of `ignore_indexing`) | the arithmetic of estimates, and each rule of the count | `R › Estimates.zero`; `R › Estimates.add` (each count the exact sum, past `max_int` too; symbolic counts); `R › Estimates.simplify` (an integer for constants, value kept); `R › Estimates.of_uops` (one test per rule) |
 | tinygrad: `renderer/__init__.py` `Renderer` class attributes, `render`, `Compiler()` | the base renderer's defaults | `R › v › defaults describe a target that renders nothing` (every field, `render`, `native` and the compiler among them), `keeps the fields it is given` |
-| tinygrad: `device.py` `Compiler.compile_cached` `ASSERT_COMPILE` (no test) | a miss is refused under `ASSERT_COMPILE` | `R › Compiler.compile_cached` (4 tests tagged `assert-compile`: refuses to compile, naming the source; refuses without a cachekey; returns a binary the table holds; refuses a held binary while the disk cache is disabled), `R › Compiler.compile › compiles under ASSERT_COMPILE`, `R › Compiler.compile_all › refuses under ASSERT_COMPILE, naming the first source missing`; the default process's `compile_cached` tests compile with `ASSERT_COMPILE=0` |
-| tinygrad: `renderer/__init__.py` `Renderer.asm`, `__reduce__`; `device.py` `Compiler.server`, `compile_server` | assembly, pickling, a compile server | dropped: the ISA path is excluded, OCaml does not pickle, and compilation workers are domains (D5) |
+| tinygrad: `renderer/__init__.py` `Compiler.compile_cached` `ASSERT_COMPILE` (no test) | a miss is refused under `ASSERT_COMPILE` | `R › Compiler.compile_cached` (4 tests tagged `assert-compile`: refuses to compile, naming the source; refuses without a cachekey; returns a binary the table holds; refuses a held binary while the disk cache is disabled), `R › Compiler.compile › compiles under ASSERT_COMPILE`, `R › Compiler.compile_all › refuses under ASSERT_COMPILE, naming the first source missing`; the default process's `compile_cached` tests compile with `ASSERT_COMPILE=0` |
+| tinygrad: `renderer/__init__.py` `Renderer.asm`, `__reduce__`, `Compiler.server`, `compile_server` | assembly, pickling, a compile server | dropped: the ISA path is excluded, OCaml does not pickle, and compilation workers are domains (D5) |
 
 ## Decomp_op
 
@@ -1473,10 +1478,7 @@ it renders for, which the suite gives `Device.renderer`, and the renderer it
 picks, the error of a target that names a renderer the device lacks (which
 tolk gives without tinygrad's suggestion of a misspelling), or the failure of the renderer itself, whose text
 is the renderer's own. A device lists the renderers of its `Compiled` that
-tolk ports. `<case>_program.golden` holds programs that `to_program`
-compiles for Clang and Metal, with the empty compiler so that no toolchain
-shapes them, and `layouts.golden` where `TinyELF.iter_sig` packs each of
-their signatures. The test that two domains share a renderer cannot run under
+tolk ports. The test that two domains share a renderer cannot run under
 mutation testing, which forks.
 
 ### tinygrad
@@ -1494,9 +1496,7 @@ mutation testing, which forks.
 | tinygrad: null/test_device.py::TestDevice::test_nonexistent_iface, test_dev_id_out_of_range, test_old_device_env_raises, test_set_device_default_raises, test_dev_contextvar | interfaces, device indices, `Device.DEFAULT` | dropped: opening devices is rig's, and there is no default device (D3) |
 | tinygrad: null/test_device.py::TestCompiler (3 tests) | the compiler cache | Renderer's section (`R › Compiler`) |
 | tinygrad: null/test_device.py::TestRunAsModule::test_module_runs | `enumerate_devices_str` | dropped: not ported (README exclusions) |
-| tinygrad: uop/ops.py `to_elf` (read by ops_cpu, ops_cuda, ops_metal, ops_nv, ops_qcom, realize) | a compiled program as its binary, name and signature, buffers compacted in globals order, then variables | dropped: the engine reads a program's binary and name from the program itself (README exclusions); the order of its parameters is `Tolk.Shape › programs › kernel_params is every parameter in slot order, buffers and scalars` |
-| tinygrad: device.py `TinyELF.iter_sig` (read by ops_cpu, ops_hip, hcq2) | values packed from an offset, each aligned to its size | `DV › Tiny_elf.iter_sig › packs each program's signature from each offset as its golden states › layouts.golden` (offsets 0, 3 and 8); `DV › Tiny_elf.layout › packs a compiled program's parameters as iter_sig packs its signature`; `packs each value at the next offset aligned to its size` |
-| tinygrad: `test/helpers.py` `eval_uop`, test/amd/hw/*.py (`dev.runtime(prg.to_elf())`, hand-made `TinyELF`) | loading a program | dropped: loading is rig's (D3) |
+| tinygrad: `test/helpers.py` `eval_uop`, test/amd/hw/*.py (`dev.runtime(TinyELF.from_program(prg))`, hand-made `TinyELF`) | loading a program | dropped: loading is rig's (D3) |
 
 ### Rows other sections left to Device's
 

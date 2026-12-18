@@ -14,34 +14,6 @@ let () =
     | Uncomputable { reason; _ } -> Some ("Tolk.Device.Uncomputable: " ^ reason)
     | _ -> None)
 
-(* A compiled program's parameters *)
-
-module Tiny_elf = struct
-  type param = {
-    name : string option;
-    addrspace : Dtype.addr_space;
-    dtype : Dtype.t;
-    shape : int list;
-  }
-
-  let iter_sig ?(offset = 0) signature =
-    let place offset p =
-      (* A buffer is passed by its address. *)
-      let dt = if p.addrspace = Dtype.Alu then p.dtype else Dtype.Uint64 in
-      let size = Dtype.itemsize dt in
-      let offset = Helpers.round_up offset size in
-      (offset + size, (offset, dt))
-    in
-    snd (List.fold_left_map place offset signature)
-
-  let layout params =
-    let param u =
-      let addrspace = (Ops.param_arg_of u).addrspace in
-      { name = None; addrspace; dtype = Ops.dtype u; shape = [] }
-    in
-    iter_sig (List.map param params)
-end
-
 (* Renderers *)
 
 (* Each device has one renderer. *)

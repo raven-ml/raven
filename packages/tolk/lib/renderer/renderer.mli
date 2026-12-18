@@ -17,31 +17,31 @@
     A renderer holds only facts its target fixes, never those read from a
     device's physical part, such as its compute units or cache bytes: every
     device of a target runs one program of a kernel, which computes the same
-    bits on each. A target may fix a count measured on one of its parts, at
-    the cost of speed on its other parts. A count that moves the order of a
-    sum, as [core_threads], [stream_threads] and [local_workgroups] do, is
-    fixed so that every part computes the same bits; one that moves only
-    speed, as [units] does, is fixed so that every part runs the same
-    programs, which one key serves wherever they are compiled, for a device
-    of another machine or for none. A program is kept under its renderer's
-    name and target ({!Codegen.program_key}), so renderers of one name and
-    target must make the same programs, and a renderer made with other facts
-    takes another name. *)
+    bits on each. A target may fix a count measured on one of its parts, at the
+    cost of speed on its other parts. A count that moves the order of a sum, as
+    [core_threads], [stream_threads] and [local_workgroups] do, is fixed so that
+    every part computes the same bits; one that moves only speed, as [units]
+    does, is fixed so that every part runs the same programs, which one key
+    serves wherever they are compiled, for a device of another machine or for
+    none. A program is kept under its renderer's name and target
+    ({!Codegen.program_key}), so renderers of one name and target must make the
+    same programs, and a renderer made with other facts takes another name. *)
 
 (** {1:storage Storage} *)
 
 val with_storage : Ops.t -> Dtype.t -> Ops.t
-(** [with_storage u dt] is the access [u] restated at [dt] on the storage it
-    reaches through first sources: the {!Op.Param}, {!Op.Buffer} or {!Op.Alloc}
-    found from [u] by following first sources gets element type [dt], and the
-    nodes on the way are rebuilt on it, keeping their other sources, such as an
-    index's gate. Those that take their data type from their first source, as
-    {!Op.Index}, {!Op.Load} and {!Op.After} do, take [dt]; a conversion keeps
-    its own. An access takes its data type from its storage, so accessing memory
-    at another type retypes the storage.
+(** [with_storage u dt] is the access [u] restated at [dt]: the first define
+    ({!Op.Param}, {!Op.Refparam}, {!Op.Buffer}, {!Op.Alloc} or {!Op.Extern}) or
+    {!Op.Bitcast} reached from [u] through first sources takes element type
+    [dt], a bitcast being a view that owns its type and keeps the storage below
+    it, and the nodes on the way are rebuilt on it, keeping their other sources,
+    such as an index's gate. The nodes that take their data type from their
+    first source, as {!Op.Index}, {!Op.Load} and {!Op.After} do, take [dt]; a
+    {!Op.Cast} keeps its own. An access takes its data type from its storage, so
+    accessing memory at another type retypes the storage.
 
     Raises [Invalid_argument] if the first sources end before reaching a
-    storage. *)
+    storage, or reach a constant table ({!Op.Binary}). *)
 
 (** {1:estimates Cost estimates} *)
 
@@ -173,6 +173,35 @@ module Compiler : sig
       output, if [c] can. *)
 end
 
+(** {1:programs Compiled programs' parameters} *)
+
+(** A compiled program's parameters, as a runtime packs them. *)
+module Tiny_elf : sig
+  type param = {
+    name : string option;  (** The parameter's name, if it has one. *)
+    addrspace : Dtype.addr_space;
+        (** {!Dtype.Alu} for a scalar, passed as its value; any other for a
+            buffer, passed as its address. *)
+    dtype : Dtype.t;  (** The type of its elements. *)
+    shape : int list;
+        (** [[n]] for a buffer of [n] elements, [[]] for a scalar. *)
+  }
+  (** The type for the parameters of a program. *)
+
+  val iter_sig : ?offset:int -> param list -> (int * Dtype.t) list
+  (** [iter_sig ~offset signature] is where the value of each parameter of
+      [signature] lies when their values are packed in order from byte [offset],
+      each aligned to its size: its byte offset and its type, a scalar's own and
+      a buffer's address's {!Dtype.Uint64}. [offset] must be non-negative and
+      defaults to [0]. *)
+
+  val layout : Ops.t list -> (int * Dtype.t) list
+  (** [layout params] is {!iter_sig} of the parameters [params], in their order:
+      how a kernel's arguments lie when packed, on every target.
+
+      Raises [Invalid_argument] if an element of [params] is no parameter. *)
+end
+
 (** {1:renderers Renderers} *)
 
 type registers = {
@@ -192,21 +221,20 @@ type t = private {
       (** Loads and stores of consecutive elements may be merged into one vector
           access. *)
   half8 : bool;
-      (** Vectors of eight 16-bit floats are written, so that a copy of
-          16 bytes of them from global into local memory merges into one
+      (** Vectors of eight 16-bit floats are written, so that a copy of 16 bytes
+          of them from global into local memory merges into one
           ({!Coalesce.memory_coalescing}). *)
   byte_words : bool;
-      (** A vector of 2 or 4 {!Dtype.Uint8} is written as one unsigned
-          integer word, and one of 16 as four 32-bit words, each byte read
-          from them by a shift and built into them by one, so that adjacent
-          [Uint8] loads merge into one load of the words, and 16 bytes
-          copied from global into local memory into one copy
-          ({!Coalesce.memory_coalescing}). *)
+      (** A vector of 2 or 4 {!Dtype.Uint8} is written as one unsigned integer
+          word, and one of 16 as four 32-bit words, each byte read from them by
+          a shift and built into them by one, so that adjacent [Uint8] loads
+          merge into one load of the words, and 16 bytes copied from global into
+          local memory into one copy ({!Coalesce.memory_coalescing}). *)
   full_rate_subnormals : bool;
       (** A float multiply takes a subnormal operand unflushed, as fast as a
-          normal one, so that a lowering may build an exact value through
-          one. [false] for a target that may flush subnormals or multiplies
-          them slower. *)
+          normal one, so that a lowering may build an exact value through one.
+          [false] for a target that may flush subnormals or multiplies them
+          slower. *)
   registers : registers option;
       (** The target's vector register file, if its target names one. It sets
           the widest merged access ({!Coalesce.memory_coalescing}) and, on the
@@ -241,12 +269,11 @@ type t = private {
           carries stay in registers. *)
   vector_lanes : int;
       (** The most lanes of a vector that arithmetic, logic, comparisons,
-          selections and conversions compute at once: an operation of more
-          lanes computes them in vectors of [vector_lanes] and a last of the
-          rest, its last [vector_lanes + 1] lanes as two vectors of
-          [vector_lanes / 2 + 1] and [vector_lanes - vector_lanes / 2] where
-          one lane would be left. At [1] or less, each lane is computed
-          apart. *)
+          selections and conversions compute at once: an operation of more lanes
+          computes them in vectors of [vector_lanes] and a last of the rest, its
+          last [vector_lanes + 1] lanes as two vectors of [vector_lanes / 2 + 1]
+          and [vector_lanes - vector_lanes / 2] where one lane would be left. At
+          [1] or less, each lane is computed apart. *)
   has_local : bool;
       (** The target launches workgroups of several threads, numbered by local
           indices. *)
@@ -256,109 +283,105 @@ type t = private {
   local_max : int list;
       (** The greatest number of threads of a workgroup on each axis. *)
   local_threads_max : int;
-      (** The greatest number of threads of a workgroup over all its axes:
-          1024 on CUDA, AMD's GPUs and Apple's but Apple2's and Apple3's 512,
-          and 1 on a target that launches no workgroups. It moves
-          the order of a sum, so it is fixed per target. *)
-  simd_threads : int;
-      (** The threads of a SIMD group, which a compute unit runs one
-          instruction for at once: a CUDA warp's 32, an AMD wave's 64 on
-          gfx9 and 32 from gfx10, a Metal SIMD group's 32, and 1 on a
-          target that launches no workgroups. It moves the order of a sum,
+      (** The greatest number of threads of a workgroup over all its axes: 1024
+          on CUDA, AMD's GPUs and Apple's but Apple2's and Apple3's 512, and 1
+          on a target that launches no workgroups. It moves the order of a sum,
           so it is fixed per target. *)
+  simd_threads : int;
+      (** The threads of a SIMD group, which a compute unit runs one instruction
+          for at once: a CUDA warp's 32, an AMD wave's 64 on gfx9 and 32 from
+          gfx10, a Metal SIMD group's 32, and 1 on a target that launches no
+          workgroups. It moves the order of a sum, so it is fixed per target. *)
   global_prod_max : int list option;
       (** If any, the greatest number of threads on each axis, workgroups times
           their threads. *)
   shared_max : int;  (** The bytes of memory a workgroup shares. *)
   async_copy : bool;
-      (** A thread copies from global to shared memory without waiting for
-          the copy, which a barrier then waits for: PTX's [cp.async], from
-          sm_80. Staged operands then take two stages ({!Stage.depth}). *)
+      (** A thread copies from global to shared memory without waiting for the
+          copy, which a barrier then waits for: PTX's [cp.async], from sm_80.
+          Staged operands then take two stages ({!Stage.depth}). *)
   tensor_cores : Tc.t list;  (** The tensor cores, in order of preference. *)
   per_byte_first : int;
       (** The multiply-adds per byte of a contraction's streamed operand up to
-          which it streams before a tensor core is tried ({!Heuristic}): where
-          a core's tiles start to run faster than threads that stream the
-          operand, a crossover of the target's achieved rates. It moves the
-          order of a sum, so it is fixed per target, never read from a
-          device. *)
+          which it streams before a tensor core is tried ({!Heuristic}): where a
+          core's tiles start to run faster than threads that stream the operand,
+          a crossover of the target's achieved rates. It moves the order of a
+          sum, so it is fixed per target, never read from a device. *)
   core_threads : int;
-      (** The threads a kernel keeps once a tensor core's splits apply: a
-          split applies only while [core_threads / t] workgroups of the core's
-          [t] threads remain ({!Heuristic}). Fewer leave memory short of loads
-          in flight; more refuse reuse. A float32 contraction's blocking reads
-          it too: it takes 4 before 3 only where a 64th of its outputs number
-          at least [core_threads], or where a staged product's tile takes it.
-          It is a bound fitted to the products timed on one part of a target:
-          16384 on an RTX 5000 Ada (sm_89), and Metal's 32768 on an M1 Max,
-          other Apple parts unmeasured. It moves the order of a sum, so it is
-          fixed per target, never read from a device. *)
+      (** The threads a kernel keeps once a tensor core's splits apply: a split
+          applies only while [core_threads / t] workgroups of the core's [t]
+          threads remain ({!Heuristic}). Fewer leave memory short of loads in
+          flight; more refuse reuse. A float32 contraction's blocking reads it
+          too: it takes 4 before 3 only where a 64th of its outputs number at
+          least [core_threads], or where a staged product's tile takes it. It is
+          a bound fitted to the products timed on one part of a target: 16384 on
+          an RTX 5000 Ada (sm_89), and Metal's 32768 on an M1 Max, other Apple
+          parts unmeasured. It moves the order of a sum, so it is fixed per
+          target, never read from a device. *)
   stream_threads : int;
       (** The threads that keep a part's memory busy, about as many loads in
           flight as its latency times its bandwidth. A kernel that streams an
-          operand runs about as many, or keeps more loads in flight a
-          thread in fewer, and a kernel of fewer outputs with a long reduce
-          groups its reduce ({!Heuristic}). It is a bound fitted
-          to the products timed on one part of a target: 32768 on an RTX 5000
-          Ada (sm_89), and Metal's 16384 on an M1 Max, other Apple parts
-          unmeasured. It moves the order of a sum, so it is fixed per target,
-          as [core_threads] is. *)
+          operand runs about as many, or keeps more loads in flight a thread in
+          fewer, and a kernel of fewer outputs with a long reduce groups its
+          reduce ({!Heuristic}). It is a bound fitted to the products timed on
+          one part of a target: 32768 on an RTX 5000 Ada (sm_89), and Metal's
+          16384 on an M1 Max, other Apple parts unmeasured. It moves the order
+          of a sum, so it is fixed per target, as [core_threads] is. *)
   local_workgroups : int;
       (** The fewest workgroups a split of threads into larger workgroups
           leaves, so that each compute unit of a part takes about as many
-          ({!Heuristic}). A local split of a tensor core's [N] keeps the
-          threads and packs a workgroup's warps onto one compute unit, which
-          balances the units coarser: on an RTX 5000 Ada's 100 SMs a split
-          that left 512 workgroups ran as fast as one that left 256, and 128
-          or 144 lost up to 1.34 times. It governs a core whose operands are
-          not staged; a staged core's split shares each copied tile among its
-          warps. Fixed per target, as [core_threads] is. *)
+          ({!Heuristic}). A local split of a tensor core's [N] keeps the threads
+          and packs a workgroup's warps onto one compute unit, which balances
+          the units coarser: on an RTX 5000 Ada's 100 SMs a split that left 512
+          workgroups ran as fast as one that left 256, and 128 or 144 lost up to
+          1.34 times. It governs a core whose operands are not staged; a staged
+          core's split shares each copied tile among its warps. Fixed per
+          target, as [core_threads] is. *)
   units : int;
       (** The compute units over which a part of the target spreads its
           workgroups, [0] where not stated: a staged core's tile counts the
-          bytes its busiest unit copies ({!Stage.tile}). No sum's order
-          follows it, but a program is kept under its target alone
-          ({!Codegen.program_key}), so it is fixed per target, at the count
-          of the part measured, as [local_workgroups] is: a part of another
-          count takes the same programs, whose sums keep their order, at
-          another speed. *)
+          bytes its busiest unit copies ({!Stage.tile}). No sum's order follows
+          it, but a program is kept under its target alone
+          ({!Codegen.program_key}), so it is fixed per target, at the count of
+          the part measured, as [local_workgroups] is: a part of another count
+          takes the same programs, whose sums keep their order, at another
+          speed. *)
   in_flight : int;
-      (** The bytes of copies from memory a compute unit keeps in flight to
-          fill its shared memory near its peak rate: a copy's least latency
-          times the unit's peak rate of fill, by the margin that nine tenths
-          of the peak takes. A staged core's trips carry its busiest unit
-          that many bytes where its sums' blocks and shared memory allow
-          ({!Stage.tile}). [0] where unmeasured, which keeps a staged core's
-          trips at [32] values and its tile at [core_threads]'s. It moves no
-          sum's order. Fixed per target, as [core_threads] is. *)
+      (** The bytes of copies from memory a compute unit keeps in flight to fill
+          its shared memory near its peak rate: a copy's least latency times the
+          unit's peak rate of fill, by the margin that nine tenths of the peak
+          takes. A staged core's trips carry its busiest unit that many bytes
+          where its sums' blocks and shared memory allow ({!Stage.tile}). [0]
+          where unmeasured, which keeps a staged core's trips at [32] values and
+          its tile at [core_threads]'s. It moves no sum's order. Fixed per
+          target, as [core_threads] is. *)
   l2 : int;
-      (** The bytes of the cache a part of the target's units share between
-          them and memory, [0] where not stated, which starts no workgroup
-          in a group: a staged core's workgroups start in groups where the
-          operand they walk is larger ({!Stage.tile}). It moves no sum's
-          order, but a program is kept under its target alone
-          ({!Codegen.program_key}), so it is fixed per target, at the part
-          measured, as [units] is: a part of another cache takes the same
-          programs at another speed. *)
+      (** The bytes of the cache a part of the target's units share between them
+          and memory, [0] where not stated, which starts no workgroup in a
+          group: a staged core's workgroups start in groups where the operand
+          they walk is larger ({!Stage.tile}). It moves no sum's order, but a
+          program is kept under its target alone ({!Codegen.program_key}), so it
+          is fixed per target, at the part measured, as [units] is: a part of
+          another cache takes the same programs at another speed. *)
   extra_matcher : (unit, Ops.t) Ops.Pattern_matcher.t;
       (** The rewrites the target needs after every other. *)
   launch_members : int;
-      (** The most members a launch's program holds ({!Shape.launch}): a
-          launch calls each member on its own, and past this count it runs
-          no faster or the target's compiler takes longer for each member. A
-          larger launch runs as several. *)
+      (** The most members a launch's program holds ({!Shape.launch}): a launch
+          calls each member on its own, and past this count it runs no faster or
+          the target's compiler takes longer for each member. A larger launch
+          runs as several. *)
   launch_args : int;
-      (** The most arguments a launch passes: on CUDA, the 4 KiB of parameters
-          a kernel takes, 512 of 8 bytes. A launch of more runs as several. *)
+      (** The most arguments a launch passes: on CUDA, the 4 KiB of parameters a
+          kernel takes, 512 of 8 bytes. A launch of more runs as several. *)
   launch_locals : bool;
       (** Whether a member of a launch can declare workgroup memory. A member
-          that fixes its threads or reduces may hold values there; where this
-          is [false], as on Metal, such a member runs alone. *)
+          that fixes its threads or reduces may hold values there; where this is
+          [false], as on Metal, such a member runs alone. *)
   packed_args : bool;
-      (** A kernel takes its arguments as bytes: one parameter, which holds
-          each argument at its offset ({!Device.Tiny_elf.iter_sig}), a buffer
-          by its address. The kernel loads each argument as its type, so the
-          bytes must start on 8 bytes, the largest an argument takes. *)
+      (** A kernel takes its arguments as bytes: one parameter, which holds each
+          argument at its offset ({!Tiny_elf.iter_sig}), a buffer by its
+          address. The kernel loads each argument as its type, so the bytes must
+          start on 8 bytes, the largest an argument takes. *)
   code_for_op : (Op.t * (string list -> Dtype.t -> string)) list;
       (** The operations the target has natively, each with how it is written:
           [f operands dtype] is the expression of the operation on the
@@ -369,10 +392,10 @@ type t = private {
           {!supported_dtypes}. *)
   fma : Dtype.t -> bool;
       (** [fma dt] holds only where an {!Op.Mulacc} of the float [dt], as the
-          target writes it, rounds once to [dt], subnormals aside on a
-          target that flushes them. Code generation rewrites a float
-          narrower than a float32 otherwise, unless its multiply-add in a
-          float32 already rounds once ({!Codegen.full_rewrite_to_sink}). *)
+          target writes it, rounds once to [dt], subnormals aside on a target
+          that flushes them. Code generation rewrites a float narrower than a
+          float32 otherwise, unless its multiply-add in a float32 already rounds
+          once ({!Codegen.full_rewrite_to_sink}). *)
   render : Ops.t list -> string;
       (** [render uops] is the source of the linearized kernel [uops]. *)
   compiler : Compiler.t;  (** The compiler of the rendered source. *)

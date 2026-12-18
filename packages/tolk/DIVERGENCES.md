@@ -72,8 +72,8 @@ a source (`uop/upat.py` `_get_clause`).
 - **tolk:** `Device` (the compiler half of `device.py`);
   `Tolk_engine.target` and `Tolk_engine.link`; `Ops.param_arg` (the type and
   the function) and `Ops.new_buffer`.
-- **Differs:** tolk holds the compiler half: `Compiler` and the renderer and
-  compiler selection of `Compiled`, returning data. The lazy `Buffer` and
+- **Differs:** tolk holds the compiler half: the renderer and compiler
+  selection of `Compiled`, returning data. The lazy `Buffer` and
   running a schedule are `tolk.engine`'s, which has no registry of devices by
   name: its caller maps each name to a device. The IR half of each `ops_*.py`
   (queues, `pm_encode`, program data), allocators, programs, drivers and
@@ -97,8 +97,7 @@ a source (`uop/upat.py` `_get_clause`).
 - **tinygrad:** the imports inside functions that Python uses to hide a cycle:
   `uop/ops.py` calls `symbolic`, `render`, `spec`, `upat`, `schedule.prepare`,
   `mixin.rand` and `renderer`; `uop/spec.py` against `device`;
-  `renderer/__init__.py` imports `device.Compiler`, while `device.Compiled`
-  holds renderers; `codegen/opt/postrange.py` `apply_opts` against `search`
+  `codegen/opt/postrange.py` `apply_opts` against `search`
   and `heuristic`, with `search` importing `engine.realize`;
   `schedule/__init__.py` against `engine.realize`, and `tensor.py` against
   `engine.jit` and `engine.realize`; `renderer/cstyle.py` imports the
@@ -106,13 +105,13 @@ a source (`uop/upat.py` `_get_clause`).
 - **tolk:** for `uop/ops.py`, `Shape.simplify_rules` and the line after
   them, which sets them; `Ops.Make_elementwise`, `Ops.repr`, `Ops.native`;
   `Render.render`, `Render.srender`; `Uir.render`;
-  `Renderer.Compiler`; `Prepare.contiguous_view`;
+  `Prepare.contiguous_view`;
   `Schedule.pm_flatten_linear`; `Codegen.apply_opts`;
   `Realize.lower_and_compile`; and `Compiler_metal`.
 - **Differs:**
   - the `UOp` methods that call a later module are functions of that module:
-    `contiguous_view` of `Prepare`, `to_elf` of `Device`, `render` and
-    `srender` of `Render`, `render_uir` of `Uir`;
+    `contiguous_view` of `Prepare`, `render` and `srender` of `Render`,
+    `render_uir` of `Uir`;
   - `UOp.call` raises on ranges that leak out of the body with the body's
     listing (`render_uir`); `Ops.call`'s message names no listing, since
     `Uir` follows `Ops`;
@@ -143,8 +142,6 @@ a source (`uop/upat.py` `_get_clause`).
   - `spec.py`'s imports of `codegen.opt`, `schedule.rangeify` and
     `renderer` serve only `pyrender_globals`, which is not ported (see the
     README), so they need no break;
-  - `device.py`'s `Compiler` and `CompileError` are `Renderer.Compiler`,
-    since a renderer holds its compiler and `Device` follows `Renderer`;
   - `apply_opts` takes the optimiser as an argument. `Search` follows
     `Postrange` and takes how to link and time a program as its `link` and
     `time` arguments, where `beam_search` takes `rawbufs` and `var_vals`: its
@@ -466,7 +463,8 @@ now follows.
 - **Differs:** each kind of optimisation is a constructor with its own fields,
   which stand for `OptOps` too, and a split's target is one of the two axis
   types a split can make (`split_targets`, `postrange.py` `split_targets`),
-  `Local` and `Upcast`, in their axis types' order. The malformed arguments that
+  `Local` and `Upcast`, in their axis types' order, or tolk's `Global`, which
+  only a staged core's groups take (D262). The malformed arguments that
   `postrange.py` refuses at run time cannot be built.
 - **Reason:** (a): static types.
 - **Pinned by:** the type itself, whose printing `Tolk.Ops › pp_arg › writes
@@ -3130,9 +3128,9 @@ encodes its barriers (D146).
 
 ## D113. A compiled binary is kept under its compiler's identity
 
-- **tinygrad:** `device.py` (`Compiler.__init__`, which drops `cachekey` when
-  `CCACHE` is 0, and `compile_cached`: a binary is kept under its source in the
-  table `cachekey`); `runtime/support/compiler_cpu.py` `ClangCompiler.__init__`,
+- **tinygrad:** `renderer/__init__.py` (`Compiler.__init__`, which drops
+  `cachekey` when `CCACHE` is 0, and `compile_cached`: a binary is kept under
+  its source in the table `cachekey`); `runtime/support/compiler_cpu.py` `ClangCompiler.__init__`,
   `runtime/ops_metal.py` `MetalCompiler.__init__`,
   `runtime/support/compiler_cuda.py` `NVRTCCompiler.__init__` and
   `runtime/support/compiler_amd.py` `HIPCompiler.__init__` (the tables, named by
@@ -6188,7 +6186,7 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
 
 - **tinygrad:** `engine/realize.py` `lower_and_compile` (each kernel's
   program, `to_program`, made apart on its pool's workers);
-  `codegen/__init__.py` `do_compile` and `device.py`
+  `codegen/__init__.py` `do_compile` and `renderer/__init__.py`
   `Compiler.compile_cached` (one source at a time);
   `runtime/support/compiler_cpu.py` `ClangCompiler.compile` (a `clang`
   process per source, from standard input).
@@ -7074,8 +7072,8 @@ against 2.77).
   the opts, a search's candidates' included (D489); `Stage.depth`,
   `Stage.layout`, `Stage.tile` and `Stage.steps`;
   `Heuristic.staged_tile`; `Chains`, the blocks of a sum's running sums
-  that codegen and the tile both read; `Renderer.t.async_copy`, `units`
-  and `in_flight`; `Setting.stage`.
+  that codegen and the tile both read; `Renderer.t.async_copy`, `units`,
+  `in_flight` and `l2`; `Opt.target`'s `Global`; `Setting.stage`.
 - **Differs:**
   - **Tiles.** After the opts, each core operand that reads global memory
     through an index whose terms reading the workgroup's threads and lanes
@@ -7141,6 +7139,15 @@ against 2.77).
     three tiles takes one warp, and the heuristic takes it only where
     `Stage.admits` the kernel as the core leaves it, so a core staging
     refuses keeps the unstaged splits.
+  - **Groups.** Where the operand the faster workgroup axis walks is larger
+    than the renderer's `l2` and the kernel's workgroups are the core's
+    tiles of rows and columns alone, the slower axis is split into groups of
+    the most tiles up to 16 that divide it, a workgroup axis too (a split
+    to `Opt.Global`, which tinygrad's `split_targets` cannot make), so that
+    the launch walks a group's tiles across the faster axis before the next
+    group: the operand stays in the L2 between them. `l2` is the RTX 5000
+    Ada's 64 MiB for sm_89 and 0 elsewhere. Only the order the workgroups
+    start in moves, so no sum's order does.
   - **Gathered rows.** One dimension of a tile may be rows gathered through
     a row map: a term whose only read of the box's ranges is one load of
     global memory, whose own index's terms form one dimension of the box,
@@ -7186,6 +7193,10 @@ against 2.77).
   - the warp tile's halving is a fit at two stages on fudge: the window
     lies between 5760 and 11520 threads, so a part of 142 SMs may leave SMs
     idle and one of 24 halve tiles it could keep;
+  - groups: TESSERA's teacher FFN1, its 134 MB bfloat16 weight walked
+    across 128 column tiles, 27.9 to 16.3 ms at 20480 rows and 44.6 to
+    26.0 ms at 32768; a 4096 cubed bfloat16 product, its weight held by the
+    L2 in either order, would lose 2.5% grouped, so it is not;
   - gathered rows: MXFP4 experts' gate and up at 512 tokens 1271 to 931 us;
     in two stages they ran slower, 1025-1034 against 935-958 us;
   - a core reading gathered rows keeps the unstaged splits: on the staged
@@ -7239,7 +7250,8 @@ against 2.77).
   also exact in its own group), `depth`
   (`Stage.depth`), `a staged core's workgroups, threads and trips`, `a
   staged warp holds a block's rows of one matrix`, `the layout` and
-  `sources`; the tolk bench's `contract/bf16-*` rows, `bf16-512x4096x2880`
+  `sources`; the Heuristic suite's `hand_coded_optimizations › tensor
+  cores › a staged core's workgroups start in groups along its slower axis`; the tolk bench's `contract/bf16-*` rows, `bf16-512x4096x2880`
   and `bf16-512x512x2880` among them, `stream/output-projection-64` and
   `stream/key-projection-64`, `stream/mxfp4-64` and `stream/mxfp4-512`,
   rune's `Cuda/experts-bfloat16-64x4of32-2880x5760` and
@@ -10154,7 +10166,7 @@ D466.
 - **tinygrad:** `renderer/cstyle.py` (`CStyleLanguage._render`, which names
   the kernel's function after the sink's `function_name` and each parameter
   after its shape, `data0_4096`, and `base_rewrite`'s `SPECIAL` rule, which
-  writes a hardware index's size in a comment, `/* 64 */`); `device.py` (`Compiler.compile_cached`, a binary kept
+  writes a hardware index's size in a comment, `/* 64 */`); `renderer/__init__.py` (`Compiler.compile_cached`, a binary kept
   under its source); `runtime/ops_cuda.py` and `engine/realize.py`
   (`get_runtime`), which find the kernel in its binary by `function_name`.
 - **tolk:** `Codegen.compiled_text`, `Codegen.trades` and

@@ -2271,7 +2271,7 @@ let uncommented src =
    launches it over twice its loop's trips in four groups: the calls of the last
    two groups start at or past the loop's end, which their end is cut to, and
    run nothing, so the output past element 1023 keeps its sentinel. The
-   arguments lie as [Device.Tiny_elf.layout] lays them out. *)
+   arguments lie as [Renderer.Tiny_elf.layout] lays them out. *)
 let runs_its_blocks () =
   let p = Codegen.to_program (sum_of 1) (Lazy.force host) and sentinel = -7. in
   let info = match Ops.arg p with Program info -> info | _ -> assert false in
@@ -2279,7 +2279,7 @@ let runs_its_blocks () =
   let trips =
     match split.iterations with Int n -> n | Sym _ -> assert false
   in
-  let layout = Device.Tiny_elf.layout info.params in
+  let layout = Renderer.Tiny_elf.layout info.params in
   let size =
     List.fold_left (fun n (at, dt) -> max n (at + Dtype.itemsize dt)) 0 layout
   in

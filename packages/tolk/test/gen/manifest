@@ -3,6 +3,7 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/gpudims
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 dtype
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 helpers
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 renderer/renderer
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 renderer/tc
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 setting
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/op
@@ -2256,15 +2257,7 @@ codegen/simplify/transpose.golden
 codegen/simplify/transpose_split.golden
 codegen/simplify/triu.golden
 codegen/simplify/triu_collapsed.golden
-device/elementwise_metal_program.golden
-device/elementwise_program.golden
-device/fill_program.golden
-device/interleaved_metal_program.golden
-device/interleaved_program.golden
-device/layouts.golden
 device/renderers.golden
-device/scalars_program.golden
-device/sparse_program.golden
 dtype/bitcasts.golden
 dtype/commit.golden
 dtype/const.golden
@@ -2929,10 +2922,18 @@ renderer/cstyle/rewrites.golden
 renderer/cstyle/rewritten.golden
 renderer/cstyle/written.golden
 renderer/renderer/accesses.golden
+renderer/renderer/elementwise_metal_program.golden
+renderer/renderer/elementwise_program.golden
 renderer/renderer/estimates.golden
+renderer/renderer/fill_program.golden
+renderer/renderer/interleaved_metal_program.golden
+renderer/renderer/interleaved_program.golden
 renderer/renderer/kernels.golden
+renderer/renderer/layouts.golden
 renderer/renderer/restated.golden
 renderer/renderer/restatements.golden
+renderer/renderer/scalars_program.golden
+renderer/renderer/sparse_program.golden
 renderer/renderer/supported_dtypes.golden
 renderer/renderer/symbolic_estimates.golden
 renderer/renderer/symbolic_kernels.golden

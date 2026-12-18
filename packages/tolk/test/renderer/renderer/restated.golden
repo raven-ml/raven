@@ -1,6 +1,6 @@
 0 Ops.CONST dtypes.weakint [] 16
 1 Ops.PARAM dtypes.u8 [0] ParamArg(slot=0, dtype=dtypes.u8)
-2 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
+2 Ops.RANGE dtypes.weakint [0] (AxisType.LOOP, 0)
 3 Ops.INDEX dtypes.u8 [1, 2]
 4 Ops.CONST dtypes.weakint [] 8
 5 Ops.CMPLT dtypes.bool [2, 4]
@@ -24,5 +24,10 @@
 23 Ops.INDEX dtypes.i32 [21, 22]
 24 Ops.PARAM dtypes.bool [0] ParamArg(slot=0, dtype=dtypes.bool)
 25 Ops.INDEX dtypes.bool [24, 2]
-26 Ops.SINK dtypes.void [3, 6, 7, 15, 17, 19, 23, 25]
+26 Ops.PARAM dtypes.i32 [0] ParamArg(slot=4, dtype=dtypes.i32)
+27 Ops.BITCAST dtypes.u32 [26] dtypes.u32
+28 Ops.INDEX dtypes.u32 [27, 2]
+29 Ops.EXTERN dtypes.u16 [0] ParamArg(slot=0, dtype=dtypes.u16, name="x", device="CPU")
+30 Ops.INDEX dtypes.u16 [29, 2]
+31 Ops.SINK dtypes.void [3, 6, 7, 15, 17, 19, 23, 25, 28, 30]
 

@@ -2613,7 +2613,7 @@ let with_estimates sink lin =
     Some (replace sink ~arg:(Kernel { k with estimates = Some estimates }))
 
 (* A kernel that takes its arguments as bytes reads them from one parameter,
-   [args], where each lies at its offset ({!Device.Tiny_elf.iter_sig}): a scalar
+   [args], where each lies at its offset ({!Renderer.Tiny_elf.iter_sig}): a scalar
    is the value loaded there, and a buffer the address loaded there, read as the
    buffer ({!Op.Refparam}). Its estimates are taken before, while its loads
    read its buffers. *)
@@ -2630,7 +2630,7 @@ let pack_args sink params =
     if addrspace p = Some Dtype.Alu then (p, v)
     else (p, Ops.v Op.Refparam ~src:[ nth p 0; v ] ~arg:(arg p))
   in
-  let loads = List.map load (Device.Tiny_elf.layout params) in
+  let loads = List.map load (Renderer.Tiny_elf.layout params) in
   substitute ~calls:Skip ~pass:Fixed_point sink (List.map2 read params loads)
 
 let do_render (ren : Renderer.t) prg lin =
@@ -2792,7 +2792,7 @@ let without_display trades src =
 
 (* The host calls a program as [void f(const void *p, long long first, long long
    end)] (rig's host code), where [p] points to the bytes of the kernel's
-   arguments, each at its offset ({!Device.Tiny_elf.iter_sig}), which the
+   arguments, each at its offset ({!Renderer.Tiny_elf.iter_sig}), which the
    kernel itself takes. The call runs the iterations [first] to [end - 1], at
    most the loop's last: the launch's threads number the iterations. The kernel
    is renamed [NAME_], [NAME] being [symbol], and [NAME] becomes the entry
@@ -2812,7 +2812,7 @@ let host_entry ~arch prg source =
     | None -> Printf.sprintf "%s_((unsigned char *)p);" name
     | Some s ->
         let params = kernel_params prg in
-        let offsets = Device.Tiny_elf.layout params in
+        let offsets = Renderer.Tiny_elf.layout params in
         let size =
           List.fold_left
             (fun m (o, dt) -> max m (o + Dtype.itemsize dt))

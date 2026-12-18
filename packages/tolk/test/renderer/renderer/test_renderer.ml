@@ -44,9 +44,9 @@ let restated () =
          Renderer.with_storage access (Dtypes.dtype_of_cell (cell "dtype")))
        (Lazy.force restatements))
 
-(* An access: an index of storage of any stored type, possibly ordered after a
-   store, possibly loaded and the load possibly converted, with the storage's
-   type. *)
+(* An access: an index of storage of any stored type, a define or a bitcast
+   view, possibly ordered after a store, possibly loaded and the load possibly
+   converted, with the storage's type. *)
 type access = { access : Ops.t; storage_dtype : Dtype.t }
 
 let pp_access ppf a = Ops.pp ppf a.access
@@ -59,6 +59,24 @@ let access =
       ("buffer", fun dtype -> Ops.new_buffer ~slot:3 "CPU" 16 dtype);
       ("local", fun dtype -> Shape.alloc ~addrspace:Local [ Int 16 ] dtype);
       ("register", fun dtype -> Shape.alloc ~addrspace:Reg [ Int 16 ] dtype);
+      ( "extern",
+        fun dtype -> Ops.replace ~op:Extern (Shape.alloc [ Int 16 ] dtype) );
+      (* A parameter read through an argument buffer, as a kernel whose
+         arguments are packed reads it: the parameter's shape, then its address
+         loaded from the arguments. *)
+      ( "refparam",
+        fun dtype ->
+          let p = buffer ~dtype 0 16
+          and args = Shape.param ~shape:[ Int 8 ] ~name:"args" 2 Uint8 in
+          let address =
+            Ops.load (at (Ops.bitcast args Uint64) (Ops.int 0)) []
+          in
+          Ops.v Refparam ~src:[ Ops.nth p 0; address ] ~arg:(Ops.arg p) );
+      (* A view of bytes at [dtype], a bitcast unless [dtype] is a byte. *)
+      ( "view",
+        fun dtype ->
+          Ops.bitcast (buffer ~dtype:Uint8 0 (16 * Dtype.itemsize dtype)) dtype
+      );
     ]
   in
   let pp_storage ppf (name, _) = Format.pp_print_string ppf name in
@@ -88,12 +106,13 @@ let access =
      in
      { access; storage_dtype })
 
-let is_conversion u = match Ops.op u with Cast | Bitcast -> true | _ -> false
+let is_conversion u = Ops.op u = Cast
 
-(* [path u] is the nodes from [u] to its storage, following first sources. *)
+(* [path u] is the nodes from [u] to its storage, a define or a bitcast,
+   following first sources. *)
 let rec path u =
   match Ops.op u with
-  | Param | Buffer | Alloc -> [ u ]
+  | Param | Refparam | Buffer | Alloc | Extern | Bitcast -> [ u ]
   | _ -> u :: path (Ops.nth u 0)
 
 let later_sources u = match Ops.src u with [] -> [] | _ :: rest -> rest
@@ -111,6 +130,11 @@ let restating =
           let before = path a.access
           and after = path (Renderer.with_storage a.access dt) in
           cover "a conversion on the path" (List.exists is_conversion before);
+          (* Each storage is drawn 1 time in 7: (6/7)^100 = 2e-7. *)
+          let storage = Ops.op (List.nth before (List.length before - 1)) in
+          cover "a bitcast view" (storage = Bitcast);
+          cover "external storage" (storage = Extern);
+          cover "a REFPARAM" (storage = Refparam);
           equal int ~msg:"the path's length" (List.length before)
             (List.length after);
           List.iter2
@@ -134,12 +158,16 @@ let restating =
             (fun u -> Renderer.with_storage u dt)
             (fun u -> Renderer.with_storage u a.storage_dtype)
             a.access);
-      cases "raises Invalid_argument where the first sources reach no storage"
+      cases
+        "raises Invalid_argument where the first sources reach no storage or a \
+         constant table"
         ~id:fst
         [
           ("a constant", Ops.int 3);
           ("a range", range 4);
           ("a sum", Ops.O.(f32 1. + f32 2.));
+          ( "a constant table",
+            at (Ops.v Binary ~arg:(Bytes "\001\002")) (Ops.int 0) );
         ]
         (fun (_, u) -> rejects (fun () -> Renderer.with_storage u Dtype.Uint8));
     ]
@@ -1116,6 +1144,183 @@ let compilers =
       ];
   ]
 
+(* Tiny_elf's parameters *)
+
+module Elf = Renderer.Tiny_elf
+
+let pp_kind ppf (addrspace, dtype) =
+  Format.fprintf ppf "%a %a" Dtype.pp_addr_space addrspace Dtype.pp dtype
+
+(* A parameter's address space and type: a scalar by value, or a buffer in any
+   other space, passed by its address. *)
+let gen_kind =
+  let open Gen in
+  let+ addrspace =
+    frequency
+      [
+        (3, constant Dtype.Alu);
+        (3, constant Dtype.Global);
+        (1, constant Dtype.Local);
+        (1, constant Dtype.Reg);
+      ]
+  and+ dtype = Dtypes.stored in
+  (addrspace, dtype)
+
+let gen_kinds =
+  Gen.with_pp
+    (Format.pp_print_list ~pp_sep:Format.pp_print_space pp_kind)
+    (Gen.list ~size:(Gen.int_range 0 8) gen_kind)
+
+let is_buffer (addrspace, _) = addrspace <> Dtype.Alu
+
+(* The parameter of [kind] in [slot]: a buffer of [slot + 1] elements or a
+   scalar, named after its slot. *)
+let elf_param slot ((addrspace, dtype) as kind) : Elf.param =
+  {
+    name = Some (Printf.sprintf "p%d" slot);
+    addrspace;
+    dtype;
+    shape = (if is_buffer kind then [ slot + 1 ] else []);
+  }
+
+let signature kinds = List.mapi elf_param kinds
+let layout_w = list (pair int Dtypes.dtype)
+
+(* Compiled programs *)
+
+let program_of case = Golden.sink (case ^ "_program.golden")
+
+(* The signature tinygrad's [TinyELF.from_program] gives a program, which the
+   golden's generator packs: each parameter's name, address space, type and
+   shape, in slot order. *)
+let to_elf_signature prg : Elf.param list =
+  List.map
+    (fun u : Elf.param ->
+      let p = Ops.param_arg_of u in
+      {
+        name = p.name;
+        addrspace = p.addrspace;
+        dtype = Ops.dtype u;
+        shape = Shape.max_shape u;
+      })
+    (Shape.kernel_params prg)
+
+let programs =
+  [
+    "elementwise";
+    "elementwise_metal";
+    "sparse";
+    "scalars";
+    "interleaved";
+    "interleaved_metal";
+    "fill";
+  ]
+
+(* Tiny_elf.iter_sig *)
+
+let packed_as_golden cell =
+  let signature = to_elf_signature (program_of (cell "program")) in
+  let offset = int_of_string (cell "offset") in
+  equal (pair int Dtypes.dtype)
+    (int_of_string (cell "at"), Dtypes.dtype_of_cell (cell "dtype"))
+    (List.nth
+       (Elf.iter_sig ~offset signature)
+       (int_of_string (cell "position")))
+
+let gen_offset =
+  Gen.frequency
+    [
+      (6, Gen.int_range 0 40);
+      (1, Gen.of_list ~pp:Format.pp_print_int [ 0; 1; 7; 8; 9 ]);
+    ]
+
+(* Each value lies at the first offset aligned to its size past the previous
+   one, in the signature's order, a buffer as its address. *)
+let packed (offset, kinds) =
+  let layout = Elf.iter_sig ~offset (signature kinds) in
+  cover "a buffer is passed" (List.exists is_buffer kinds);
+  cover "a buffer lies outside global memory"
+    (List.exists (fun (a, _) -> a = Dtype.Local || a = Dtype.Reg) kinds);
+  equal (list Dtypes.dtype)
+    (List.map
+       (fun ((_, dtype) as kind) ->
+         if is_buffer kind then Dtype.Uint64 else dtype)
+       kinds)
+    (List.map snd layout);
+  ignore
+    (List.fold_left
+       (fun past (at, dtype) ->
+         let size = Dtype.itemsize dtype in
+         cover "a value is padded" (at > past);
+         equal
+           ~msg:(Printf.sprintf "at %d, modulo its size" at)
+           int 0 (at mod size);
+         at_least int ~than:past at;
+         less int ~than:(past + size) at;
+         at + size)
+       offset layout)
+
+let iter_sig =
+  group "Tiny_elf.iter_sig"
+    [
+      group
+        "packs each program's signature from each offset as its golden states"
+        [
+          Golden.cases
+            ~key:[ "program"; "offset"; "position" ]
+            "layouts.golden" packed_as_golden;
+        ];
+      prop "packs each value at the next offset aligned to its size"
+        ~examples:
+          [
+            (0, Dtype.[ (Alu, Int8); (Global, Int8); (Alu, Int16) ]);
+            (5, []);
+            (3, Dtype.[ (Local, Float16); (Alu, Float64) ]);
+          ]
+        (Gen.pair gen_offset gen_kinds)
+        packed;
+      prop "starts at byte 0 by default" gen_kinds (fun kinds ->
+          equal layout_w
+            (Elf.iter_sig ~offset:0 (signature kinds))
+            (Elf.iter_sig (signature kinds)));
+    ]
+
+(* Tiny_elf.layout *)
+
+(* The parameter node of [kind] in [slot]. *)
+let param_node slot (addrspace, dtype) = Shape.param ~addrspace slot dtype
+
+let rec scalar_after_buffer = function
+  | b :: (s :: _ as rest) ->
+      (is_buffer b && not (is_buffer s)) || scalar_after_buffer rest
+  | _ -> false
+
+let packed_as_iter_sig kinds =
+  cover "a scalar follows a buffer" (scalar_after_buffer kinds);
+  equal layout_w
+    (Elf.iter_sig (signature kinds))
+    (Elf.layout (List.mapi param_node kinds))
+
+let layout =
+  group "Tiny_elf.layout"
+    [
+      prop "is iter_sig of the parameters, in their order"
+        ~examples:
+          [ []; Dtype.[ (Global, Int8); (Alu, Int64); (Local, Float32) ] ]
+        gen_kinds packed_as_iter_sig;
+      cases
+        "packs a compiled program's parameters as iter_sig packs its signature"
+        ~id:Fun.id programs (fun case ->
+          let prg = program_of case in
+          equal layout_w
+            (Elf.iter_sig (to_elf_signature prg))
+            (Elf.layout (Shape.kernel_params prg)));
+      test "raises on a node that is no parameter" (fun () ->
+          raises_match (Exn.invalid_arg ?sub:None) (fun () ->
+              Elf.layout
+                [ param_node 0 (Global, Float32); Ops.int ~dtype:Int32 1 ]));
+    ]
+
 (* Renderers *)
 
 let probe = Ops.int 1
@@ -1425,4 +1630,5 @@ let () =
     (run "Tolk.Renderer"
        ((restating :: arithmetic_estimates)
        @ [ simplification; estimating ]
-       @ compilers @ renderers @ [ cores_taken; supported ]))
+       @ compilers @ [ iter_sig; layout ] @ renderers
+       @ [ cores_taken; supported ]))

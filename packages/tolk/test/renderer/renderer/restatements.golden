@@ -7,3 +7,5 @@ index_of_buffer	4	dtypes.u16
 index_of_local_alloc	5	dtypes.u32
 index_of_register_alloc	6	dtypes.i32
 index_at_its_own_type	7	dtypes.bool
+index_of_bitcast_param	8	dtypes.u32
+index_of_extern	9	dtypes.u16

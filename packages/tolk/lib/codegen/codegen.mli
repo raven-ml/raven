@@ -172,7 +172,7 @@ val to_program :
       two extents or over buffers of two sizes may, take one binary, which
       each launch runs over its own sizes. On the host, {!symbol} is the
       entry the host's launches call, [f (p, first, end)], [p] pointing to
-      the kernel's arguments laid out as {!Device.Tiny_elf.layout} lays them:
+      the kernel's arguments laid out as {!Renderer.Tiny_elf.layout} lays them:
       a split program's call runs its loop's trips from [first] to [end - 1],
       up to its last.
 
@@ -361,13 +361,13 @@ val workgroups :
 val pack_args : Ops.t -> Ops.t list -> Ops.t
 (** [pack_args sink params] is the lowered kernel [sink] reading its
     parameters [params] as bytes: one parameter, [args], of eight bytes per
-    parameter, holds each at its offset ({!Device.Tiny_elf.iter_sig}). A scalar
-    is the value loaded there, and a buffer the address loaded there, read as
-    the buffer ({!Op.Refparam}). [params] must be in slot order, the order a
-    launch lays the arguments out in; another order reads the wrong bytes.
-    {!linearize} packs so, after taking its estimates, the parameters of a
-    kernel the runtime launches ({!Ops.kernel_info.kernel}) for a renderer with
-    {!Renderer.t.packed_args}. *)
+    parameter, holds each at its offset ({!Renderer.Tiny_elf.iter_sig}). A
+    scalar is the value loaded there, and a buffer the address loaded there,
+    read as the buffer ({!Op.Refparam}). [params] must be in slot order, the
+    order a launch lays the arguments out in; another order reads the wrong
+    bytes. {!linearize} packs so, after taking its estimates, the parameters
+    of a kernel the runtime launches ({!Ops.kernel_info.kernel}) for a
+    renderer with {!Renderer.t.packed_args}. *)
 
 val linearize : ?optimize:bool -> Ops.t -> Renderer.t -> Ops.t
 (** [linearize ~optimize ast ren] is the program of the kernel's sink [ast] for
