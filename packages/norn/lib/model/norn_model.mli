@@ -269,11 +269,11 @@ val terms :
   'y ->
   'p coords ->
   (string * (float, 'f, 'd) Nx.t) list * (float, 'f, 'd) Nx.t
-(** [terms m y c] is each site's term of [log_density m y] at the point [c],
-    a 0-d tensor, by name in the order the model performs them, then the
-    factors' sum, zero when there is none. A fixed site's term is zero. Over
-    a position, map it: [Rune.vmap] of [terms m y] gives each term per chain.
-*)
+(** [terms m y c] is each site's term of [log_density m y] at the point [c], a
+    0-d tensor, by name in the order the model performs them, then the factors'
+    sum, zero when there is none. A path shared by a latent and an observed site
+    occurs twice, once per site. A fixed site's term is zero. Over a position,
+    map it: [Rune.vmap] of [terms m y] gives each term per chain. *)
 
 val pp : Format.formatter -> ('p, 'y, 'f, 'd) t -> unit
 (** [pp ppf m] formats [m]'s site table: each site's name, role, family, shape,

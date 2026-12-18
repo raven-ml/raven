@@ -473,17 +473,13 @@ let inverse : type x g d. (_, _, _, d) t -> int -> (x, g, d) D.t -> x -> d Nx.pa
 (* What explains a site's term that is not finite: the first element whose
    factor is not finite (flat, or 0), whether every factor is finite, and the
    bounds of the support at that element. *)
-type ('f, 'd) why = {
-  outside : 'd Nx.int32_t;
-  finite : 'd Nx.bool_t;
-  lo : (float, 'f, 'd) Nx.t;
-  hi : (float, 'f, 'd) Nx.t;
-}
+type ('f, 'd) why =
+  'd Nx.int64_t * 'd Nx.bool_t * (float, 'f, 'd) Nx.t * (float, 'f, 'd) Nx.t
 
 (* A site's term, its factors' shape, and its explanation when the run that
    scored it explains its terms. *)
 type ('f, 'd) term = {
-  name : string;
+  source : learned;
   value : (float, 'f, 'd) Nx.t;
   shape : int array;
   why : ('f, 'd) why option;
@@ -522,21 +518,15 @@ let points x =
   else if Nx.ndim x = 1 then x
   else Nx.sum ~axes:(List.init (Nx.ndim x - 1) (fun a -> a + 1)) x
 
-(* What a scoring run records beside the total and each site's term: the terms'
-   explanations, for a refusal, or the observed sites' and the factors' log
-   density at each point. A density reads neither, and either costs more
-   operations than a site's term. *)
+(* What a scoring run records beside the total. A density needs only the total.
+   A refusal needs the terms with their explanations. *)
 type record = Terms | Explanations | Points
 
-let score ~record m context params parts latent data =
-  let s =
-    {
-      total = Nx.zeros_at m.at m.dtype [||];
-      terms = [];
-      points = [];
-      factors = None;
-    }
-  in
+let zero m = Nx.zeros_at m.at m.dtype [||]
+let factors m s = match s.factors with Some f -> f | None -> zero m
+
+let score ?record m context params parts latent data =
+  let s = { total = zero m; terms = []; points = []; factors = None } in
   let dead () = Nx.equal s.total (neg_inf_like s.total) in
   (* A term enters where the density so far is finite; where it is -inf the term
      is -inf. A term that is NaN or +inf raises naming its source. *)
@@ -558,46 +548,40 @@ let score ~record m context params parts latent data =
   (* [why d f] explains the factors [f] of [d]. *)
   let why : type x g. (x, g, 'd) D.t -> (float, g, 'd) Nx.t -> (_, 'd) why =
    fun d f ->
-    let flat = Nx.reshape [| Nx.numel f |] (Nx.cast m.dtype f) in
-    let bad = Nx.logical_not (Nx.isfinite flat) in
-    let outside =
-      if Nx.numel f = 0 then Nx.scalar_at m.at Nx.int32 0l
-      else Nx.cast Nx.int32 (Nx.argmax ~axis:0 (Nx.cast Nx.int32 bad))
-    in
+    let bad = Nx.logical_not (Nx.isfinite (Nx.cast m.dtype f)) in
+    let outside = Nx.argmax bad in
     let lo, hi = D.bounds d in
     let lo = Nx.cast m.dtype lo and hi = Nx.cast m.dtype hi in
     (* An elementwise family's bounds at the element, the hull otherwise. *)
     let lo, hi =
-      if Nx.shape f = Nx.shape lo && Nx.numel f > 0 then
-        let at x =
-          Nx.reshape [||]
-            (Nx.take
-               (Nx.reshape [| 1 |] (Nx.cast Nx.int64 outside))
-               (Nx.reshape [| Nx.numel x |] x))
-        in
-        (at lo, at hi)
+      if Nx.shape f = Nx.shape lo then (Nx.take outside lo, Nx.take outside hi)
       else (Nx.min lo, Nx.max hi)
     in
-    { outside; finite = Nx.logical_not (Nx.any bad); lo; hi }
+    (outside, Nx.logical_not (Nx.any bad), lo, hi)
   in
   (* [valid] is whether the site's parameters are in their domain: where they
      are not, the term is -inf. *)
   let add : type x g.
-      string ->
+      learned ->
       'd Nx.bool_t ->
       (x, g, 'd) D.t ->
       (float, g, 'd) Nx.t ->
       (float, g, 'd) Nx.t ->
       unit =
-   fun name valid d f term ->
+   fun source valid d f term ->
     let term = Nx.where valid term (neg_inf_like term) in
-    let value = enter ("site " ^ name) term in
-    let why =
-      match record with
-      | Explanations -> Some (why d f)
-      | Terms | Points -> None
-    in
-    s.terms <- { name; value; shape = Nx.shape f; why } :: s.terms
+    let value = enter ("site " ^ source.site.name) term in
+    match record with
+    | None | Some Points -> ()
+    | Some (Terms | Explanations) ->
+        (* An empty value has no support bounds, even when its density is one
+           factor for the whole value, as for a mixture. *)
+        let why =
+          if record = Some Explanations && not (Array.mem 0 source.site.shape)
+          then Some (why d f)
+          else None
+        in
+        s.terms <- { source; value; shape = Nx.shape f; why } :: s.terms
   in
   (* [checked name d] is [d] with its parameters checked as [params] says, and
      whether they are in their domain. *)
@@ -616,7 +600,11 @@ let score ~record m context params parts latent data =
   let answer i l d =
     let name = l.site.name in
     match (l.site.role, fixed_of m i) with
-    | _, Some v -> fresh d (unpack d v) v
+    | _, Some v ->
+        if record = Some Terms then
+          s.terms <-
+            { source = l; value = zero m; shape = [||]; why = None } :: s.terms;
+        fresh d (unpack d v) v
     | (Latent | Fixed), None -> (
         match latent with
         | Coords cs ->
@@ -629,7 +617,7 @@ let score ~record m context params parts latent data =
               in
               let t = Nx.sum f in
               let t = if parts.jacobian then Nx.add t (Nx.sum ld) else t in
-              add name valid d f t;
+              add l valid d f t;
               x
             end
             else fst (forward m i (waived d) cs.(l.leaf))
@@ -638,7 +626,7 @@ let score ~record m context params parts latent data =
             if parts.prior then begin
               let d, valid = checked name d in
               let f = D.factors d x in
-              add name valid d f (Nx.sum f)
+              add l valid d f (Nx.sum f)
             end;
             x)
     | Observed, None -> (
@@ -649,9 +637,9 @@ let score ~record m context params parts latent data =
             if parts.likelihood then begin
               let d, valid = checked name d in
               let f = D.factors d x in
-              if record = Points then
+              if record = Some Points then
                 s.points <- Nx.cast m.dtype (points f) :: s.points;
-              add name valid d f (Nx.sum f)
+              add l valid d f (Nx.sum f)
             end;
             x)
   in
@@ -659,10 +647,13 @@ let score ~record m context params parts latent data =
    fun l ->
     if parts.likelihood then begin
       let l = Nx.cast m.dtype l in
-      if record = Points then s.points <- points l :: s.points;
       let t = enter "a factor" (Nx.sum l) in
-      s.factors <-
-        Some (match s.factors with None -> t | Some f -> Nx.add f t)
+      match record with
+      | None -> ()
+      | Some Points -> s.points <- points l :: s.points
+      | Some (Terms | Explanations) ->
+          s.factors <-
+            Some (match s.factors with None -> t | Some f -> Nx.add f t)
     end
   in
   ignore
@@ -731,40 +722,27 @@ let log_density m y =
   let context = "Norn_model.log_density" in
   let ys = check_data context m y in
   at_point m context (fun c ->
-      (score ~record:Terms m context Total all_parts c (Some ys)).total)
+      (score m context Total all_parts c (Some ys)).total)
 
 let log_prior m y =
   let context = "Norn_model.log_prior" in
   let ys = check_data context m y in
   let parts = { prior = true; jacobian = true; likelihood = false } in
-  at_point m context (fun c ->
-      (score ~record:Terms m context Total parts c (Some ys)).total)
+  at_point m context (fun c -> (score m context Total parts c (Some ys)).total)
 
 let log_likelihood m y =
   let context = "Norn_model.log_likelihood" in
   let ys = check_data context m y in
   let parts = { prior = false; jacobian = false; likelihood = true } in
-  at_point m context (fun c ->
-      (score ~record:Terms m context Total parts c (Some ys)).total)
+  at_point m context (fun c -> (score m context Total parts c (Some ys)).total)
 
 let terms m y c =
   let context = "Norn_model.terms" in
   let ys = check_data context m y in
-  let names = Array.to_list (Array.map (fun l -> l.site.name) m.sites) in
   at_point m context
     (fun c ->
       let s = score ~record:Terms m context Total all_parts c (Some ys) in
-      let term name =
-        match List.find_opt (fun t -> t.name = name) s.terms with
-        | Some t -> t.value
-        | None -> Nx.zeros_at m.at m.dtype [||]
-      in
-      let factors =
-        match s.factors with
-        | Some f -> f
-        | None -> Nx.zeros_at m.at m.dtype [||]
-      in
-      (List.map (fun n -> (n, term n)) names, factors))
+      (List.map (fun t -> (t.source.site.name, t.value)) s.terms, factors m s))
     c
 
 (* One instance's interpreters refuse a parameter outside its domain. *)
@@ -775,7 +753,7 @@ let log_joint m y p =
   let context = "Norn_model.log_joint" in
   let ys = check_data context m y in
   let parts = { prior = true; jacobian = false; likelihood = true } in
-  (score ~record:Terms m context (refuse context) parts
+  (score m context (refuse context) parts
      (Values (Array.map snd (leaves m.latent p)))
      (Some ys))
     .total
@@ -943,9 +921,7 @@ let unravel shape k =
    explains it, and the factors' sum. *)
 let explain_ptree () =
   Nx.Ptree.(
-    pair
-      (list (pair tensor (pair tensor (pair tensor (pair tensor tensor)))))
-      tensor)
+    pair (list (pair tensor (option (quad tensor tensor tensor tensor)))) tensor)
 
 (* [support_of values lo hi] is the support of values of a kind between the
    bounds [lo] and [hi]. *)
@@ -962,12 +938,12 @@ let support_of values lo hi =
   | Reals when Float.is_finite hi -> Norn.Support.Less hi
   | Reals -> Norn.Support.Real
 
-(* [no_start m context terms data] refuses a start whose last candidate's terms
+(* [no_start context terms data] refuses a start whose last candidate's terms
    [data] name no finite density. *)
-let no_start m context (terms : (string * int array) list) (sites, factors) =
+let no_start context terms (sites, factors) =
   let value t = Nx.item [] t in
   let parts =
-    List.map2 (fun (name, _) (t, _) -> name ^ " " ^ element t) terms sites
+    List.map2 (fun (l, _) (t, _) -> l.site.name ^ " " ^ element t) terms sites
   in
   let parts =
     if value factors = 0. then parts
@@ -975,31 +951,29 @@ let no_start m context (terms : (string * int array) list) (sites, factors) =
   in
   let rec first = function
     | [] -> ""
-    | ((name, shape), (t, (outside, (finite, (lo, hi))))) :: rest ->
+    | ((l, shape), (t, detail)) :: rest ->
         if Float.is_finite (value t) then first rest
         else
           let why =
-            if Nx.item [] finite then
-              ": its coordinates saturate: the log-determinant is -inf"
-            else
-              let l = Array.find_opt (fun l -> l.site.name = name) m.sites in
-              let what =
-                if shape = [||] then "it"
-                else
-                  let index =
-                    unravel shape (Int32.to_int (Nx.item [] outside))
-                  in
-                  Printf.sprintf "element [%s]" (shape_string index)
-              in
-              match l with
-              | Some l ->
-                  Format.asprintf ": %s is outside the support of %s, %a" what
-                    l.site.family Norn.Support.pp
-                    (support_of l.values (value lo) (value hi))
-              | None -> ""
+            match detail with
+            | None -> ""
+            | Some (_, finite, _, _) when Nx.item [] finite ->
+                ": its coordinates saturate: the log-determinant is -inf"
+            | Some (outside, _, lo, hi) ->
+                let what =
+                  if shape = [||] then "it"
+                  else
+                    let index =
+                      unravel shape (Int64.to_int (Nx.item [] outside))
+                    in
+                    Printf.sprintf "element [%s]" (shape_string index)
+                in
+                Format.asprintf ": %s is outside the support of %s, %a" what
+                  l.site.family Norn.Support.pp
+                  (support_of l.values (value lo) (value hi))
           in
-          Printf.sprintf "; at the last, site %s has log density %s%s" name
-            (element t) why
+          Printf.sprintf "; at the last, site %s has log density %s%s"
+            l.site.name (element t) why
   in
   Invalid_argument
     (Printf.sprintf
@@ -1059,22 +1033,12 @@ let init ?(from = Init.Uniform) m y ~chains k =
         (Coords (Array.map snd (leaves m.latent last)))
         (Some ys)
     in
-    let terms = List.map (fun t -> (t.name, t.shape)) s.terms in
-    let sites =
-      List.map
-        (fun t ->
-          let w = Option.get t.why in
-          (t.value, (w.outside, (w.finite, (w.lo, w.hi)))))
-        s.terms
-    in
-    let factors =
-      match s.factors with
-      | Some f -> f
-      | None -> Nx.zeros_at m.at m.dtype [||]
-    in
-    Nx.check (explain_ptree ()) (Nx.any finite) (sites, factors) (fun _ data ->
-        no_start m context terms data);
-    let first = Nx.argmax ~axis:0 (Nx.cast Nx.int32 finite) in
+    let terms = List.map (fun t -> (t.source, t.shape)) s.terms in
+    let sites = List.map (fun t -> (t.value, t.why)) s.terms in
+    Nx.check (explain_ptree ()) (Nx.any finite)
+      (sites, factors m s)
+      (fun _ data -> no_start context terms data);
+    let first = Nx.argmax finite in
     Nx.Ptree.map m.latent (fun _ x -> Nx.take ~axis:0 first x) cands
   in
   Rune.vmap

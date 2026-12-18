@@ -1095,6 +1095,13 @@ let init_strategies =
    (-0.5, 0.5), a quarter of the uniform candidates. *)
 let narrow () = observing (fun x -> D.uniform ~low:x ~high:(Nx.add_s x 1.))
 
+let repeated_paths () =
+  M.v Nx.float64 two two (fun () ->
+      let a = M.sample std in
+      let b = M.sample std in
+      let y = M.sample (D.uniform ~low:(f64 0.) ~high:(f64 1.)) in
+      ({ a; b }, { a = y; b = M.sample std }))
+
 let init_tests =
   group "init"
     [
@@ -1104,6 +1111,18 @@ let init_tests =
           satisfies ~claim:"finite" (array float_exact)
             (Array.for_all Float.is_finite)
             (floats (mapped m (M.log_density m y) c)));
+      test "an empty observation adds no constraint to a start" (fun () ->
+          let starts d y =
+            let m = observing (fun _ -> d) in
+            floats (by_chain (M.coords m) (M.init m y ~chains:2 (Nx.Rng.key 0)))
+          in
+          let check d =
+            equal (array float_exact)
+              (starts std (f64 0.))
+              (starts d (vec [||]))
+          in
+          check (D.iid [| 0 |] std);
+          check (D.mixture ~logits:(vec [| 0.; 0. |]) (D.iid [| 2; 0 |] std)));
       prop "a chain's start does not depend on the chain count"
         Gen.(triple (int_range 0 999) (int_range 1 3) (int_range 1 3))
         (fun (key, chains, more) ->
@@ -1138,6 +1157,14 @@ let init_tests =
                   the last, site y has log density -inf: it is outside the \
                   support of uniform, (0, 1); the terms are a ") (fun () ->
               M.init m (f64 5.) ~chains:2 (Nx.Rng.key 0)));
+      test "a shared path names the failing site's family" (fun () ->
+          let y = { a = f64 5.; b = f64 0. } in
+          raises_match
+            (Exn.invalid_arg
+               ~sub:
+                 "site a has log density -inf: it is outside the support of \
+                  uniform") (fun () ->
+              M.init (repeated_paths ()) y ~chains:1 (Nx.Rng.key 0)));
       test "two sites outside their support name the first performed" (fun () ->
           let unit = D.uniform ~low:(f64 0.) ~high:(f64 1.) in
           let m =
@@ -1202,7 +1229,15 @@ let init_tests =
                ~sub:
                  "site y has log density -inf: it is outside the support of \
                   uniform, (2, 3)") (fun () ->
-              start (Nx.Rng.key 0) (f64 2.) (f64 3.) (f64 5.)));
+              start (Nx.Rng.key 0) (f64 2.) (f64 3.) (f64 5.));
+          raises_match
+            (Exn.invalid_arg
+               ~sub:"element [1] is outside the support of uniform, (2, 3)")
+            (fun () ->
+              start (Nx.Rng.key 0)
+                (vec [| 1.; 2.; 3. |])
+                (vec [| 2.; 3.; 4. |])
+                (vec [| 1.5; 5.; -1. |])));
       test "a support bounded above is named as one" (fun () ->
           let below = Norn.Bij.less ~high:(f64 2.) in
           let m =
@@ -1508,6 +1543,18 @@ let terms_tests =
           equal (float 1e-12)
             (-.(item (Nx.square p.b) +. item (Nx.square p.a)))
             (item factors));
+      test "latent and observed paths can coincide" (fun () ->
+          let m = repeated_paths () in
+          let p = { a = f64 1.; b = f64 2. } in
+          let y = { a = f64 0.5; b = f64 3. } in
+          let sites, _ = M.terms m y (M.unconstrain m p) in
+          let normal x = item (D.log_density std x) in
+          equal
+            (list (pair string (float 1e-12)))
+            [
+              ("a", normal p.a); ("b", normal p.b); ("a", 0.); ("b", normal y.b);
+            ]
+            (List.map (fun (name, value) -> (name, item value)) sites));
       test "a fixed site's term is zero" (fun () ->
           let m = Lazy.force fixed in
           let sites, _ =
