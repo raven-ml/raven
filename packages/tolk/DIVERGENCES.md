@@ -2382,8 +2382,8 @@ Withdrawn: multi-device is out of scope, see README.
   `Renderer.t.per_byte_first`,
   `Heuristic.per_byte`, `Heuristic_common.run`,
   `Heuristic.reuse_ranges`, `Heuristic.reuse`, `Heuristic_common.stride`,
-  `Heuristic.accesses`, `Heuristic.reduces_in`, `Heuristic.contraction`,
-  `Heuristic.contracted`,
+  `Heuristic_common.accesses`, `Heuristic_common.reduces_in`,
+  `Heuristic_common.contraction`, `Heuristic_common.contracted`,
   `Heuristic.units`, `Heuristic.main_access`, `Heuristic.layout`,
   `Heuristic.streamed`, `Heuristic.early`, `Heuristic.stream`,
   `Heuristic.streams` and their order in
@@ -9425,7 +9425,7 @@ one reads what the other left, and then they form a chain (D474).
   grouping: the first of the first three reduce axes that splits by 16; none
   that 16 divides, no group); `codegen/opt/postrange.py` (`PADTO`, which only
   `BEAM` and the tensor cores apply).
-- **tolk:** `Heuristic.group` and `Heuristic.unroll_whole`.
+- **tolk:** `Heuristic.group` and `Heuristic_host.unroll_whole`.
 - **Differs:** of the first three reduce axes, those a load reads at unit
   stride first (D357), then the others, the group takes the first that splits
   by its threads (16, or D487's width), else the longest longer than 32 padded
@@ -9926,7 +9926,7 @@ D466.
   groups its reduce past 2048 outputs where its outputs are fewer than
   `stream_threads` (32768 on sm_89 and the targets that take its constants,
   16384 on Metal), each of its reduces sums at least `group_least` values an
-  output, and it is not a contraction (`Heuristic.contraction`, D89's). One
+  output, and it is not a contraction (`Heuristic_common.contraction`, D89's). One
   thread an output then leaves the part short of threads, and each runs its
   reduce as one serial chain at a load's latency (Larsen and Henriksen, FHPC
   2017, §2 and §3.1). The group's 16 threads each sum a 16th, then combine 16

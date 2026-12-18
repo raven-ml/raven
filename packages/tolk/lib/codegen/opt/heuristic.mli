@@ -9,11 +9,11 @@
 
     Rules of thumb that pick a kernel's optimisations ({!Opt.t}) from its shape
     and accesses, without measuring it. A reduce axis is one a reduction closes;
-    the upcastable axes are the global, local and weak axes of a known size
-    that no reduction closes, and the unrollable axes those that one does. An
-    unroll is an upcast of a reduce axis. A bound, stride, tile or divisor
-    that is a constant of a type other than the weak ones, a cast of a weak
-    one ({!Ops.is_literal}), is read as its value, so the optimisations do not
+    the upcastable axes are the global, local and weak axes of a known size that
+    no reduction closes, and the unrollable axes those that one does. An unroll
+    is an upcast of a reduce axis. A bound, stride, tile or divisor that is a
+    constant of a type other than the weak ones, a cast of a weak one
+    ({!Ops.is_literal}), is read as its value, so the optimisations do not
     depend on the integer type of a kernel's ranges and index.
 
     A kernel holding a range of size 0, which does no work along it, takes no
@@ -26,17 +26,16 @@
       thread of a SIMD group ({!Renderer.t.simd_threads}), 256 on CUDA, or a
       number not known, and does at most the renderer's
       {!Renderer.t.per_byte_first} multiply-adds per byte of the buffers the
-      streamed operand reads, or a number not known: the product of its
-      output and contracted axes' sizes against the bytes of each buffer once,
-      unknown when a size is symbolic or the operand reads a buffer that is
-      not a parameter. A reuse past 16 streams only when no tensor core of
-      two stages over a known count of workgroups ({!Stage.tile}) applies,
-      whatever its threads, since the streamed operand is then read in
-      several passes. Where the streamed operand is decoded
-      ({!Stage.decoded}), a reuse past 1 streams only when no tensor core
-      applies: a core decodes each value once, as a stream of up to 16 rows
-      does, and multiplies the rows in its instruction where the stream
-      multiplies each on its lanes;
+      streamed operand reads, or a number not known: the product of its output
+      and contracted axes' sizes against the bytes of each buffer once, unknown
+      when a size is symbolic or the operand reads a buffer that is not a
+      parameter. A reuse past 16 streams only when no tensor core of two stages
+      over a known count of workgroups ({!Stage.tile}) applies, whatever its
+      threads, since the streamed operand is then read in several passes. Where
+      the streamed operand is decoded ({!Stage.decoded}), a reuse past 1 streams
+      only when no tensor core applies: a core decodes each value once, as a
+      stream of up to 16 rows does, and multiplies the rows in its instruction
+      where the stream multiplies each on its lanes;
     - a {{!section-cores}tensor core}, when the setting {!Setting.use_tc} is
       positive, where the kernel has no contraction or its first reduce, which
       {!Opt.Tc} takes, is the contraction. The core takes one of its reduce
@@ -47,10 +46,10 @@
     - the {{!section-general}general rules}, preceded on the host by the
       {{!section-decodes}decodes}.
 
-    The streaming guards are arithmetic on the kernel's sizes and index
-    terms, so a kernel that passes them takes the layout, unless a core takes
-    it first, and only a tensor core is tried. On the host, a renderer that knows its vector registers
-    ({!Renderer.t.registers}) bounds the general rules with
+    The streaming guards are arithmetic on the kernel's sizes and index terms,
+    so a kernel that passes them takes the layout, unless a core takes it first,
+    and only a tensor core is tried. On the host, a renderer that knows its
+    vector registers ({!Renderer.t.registers}) bounds the general rules with
     {{!section-budget}the budget}.
 
     {1:rows Rows}
@@ -130,82 +129,78 @@
 
     When that axis is a global axis, the kernel takes the columns layout: after
     the upcast of the reuse, the axis splits into as many local threads as a
-    workgroup's most ({!Renderer.t.local_threads_max}) over a SIMD group's,
-    32 on CUDA, fewer down to 8 with few outputs, and 2 upcast lanes, and the
-    first reduce axis into the least power of two of local threads that makes
-    the renderer's {!Renderer.t.stream_threads} threads, at most what a
-    workgroup's most leaves beside those across the axis, or the largest that
-    divides it, halved until the workgroup's shared memory, through which
-    those threads sum their outputs, holds them. An axis the local threads
-    and lanes do not divide is padded to a multiple of them, its padded
-    columns loading nothing and stored nowhere, where that holds at most 6/5
-    of its size, the ratio a tensor core's padded work is bounded by
-    ({{!section-cores}below}): a padded column idles a lane and moves no
-    byte. It does not apply when more than [stream_threads] outputs are left
-    after the upcast, or when such a pad passes that bound.
+    workgroup's most ({!Renderer.t.local_threads_max}) over a SIMD group's, 32
+    on CUDA, fewer down to 8 with few outputs, and 2 upcast lanes, and the first
+    reduce axis into the least power of two of local threads that makes the
+    renderer's {!Renderer.t.stream_threads} threads, at most what a workgroup's
+    most leaves beside those across the axis, or the largest that divides it,
+    halved until the workgroup's shared memory, through which those threads sum
+    their outputs, holds them. An axis the local threads and lanes do not divide
+    is padded to a multiple of them, its padded columns loading nothing and
+    stored nowhere, where that holds at most 6/5 of its size, the ratio a tensor
+    core's padded work is bounded by ({{!section-cores}below}): a padded column
+    idles a lane and moves no byte. It does not apply when more than
+    [stream_threads] outputs are left after the upcast, or when such a pad
+    passes that bound.
 
     {1:cores Tensor cores}
 
     A tensor core applies to the first of the three candidate axes on which
-    {!Opt.Tc} does at level [0] of {!Setting.tc_opt}, where its tile divides
-    the kernel's extents, else to the first on which it does at the
-    setting's level: at [2], the default, the core pads the extents its tile
-    does not divide, each padded step multiplying zeros, and is taken only
-    while the extents padded hold at most 6/5 of the work of the extents
-    themselves; a staged core's pad of N or M to its tile ({!Stage.tile})
-    comes beside that bound, as does a pad of [N] or [M] past 16 that a decoded
-    operand does not read: its outputs share each value the operand decodes,
-    and only a pad's own bound, at most four times the axis
-    ({!Postrange.Scheduler.apply_opt}), holds it. Its [M] and [N] axes are
-    upcast by the first of 5, 4, 3 and 2 that divides them, and [N] splits
-    locally by the largest of 4 and 2 that divides it and leaves at least
-    {!Renderer.t.local_workgroups} workgroups. Each upcast applies only when
-    it leaves at least [core_threads / t] workgroups
-    ({!Renderer.t.core_threads}), [t] the threads of the core, a
-    workgroup's, and each split when the count is not known. With
-    {!Setting.tc_min_globals}, [M] is upcast and [N] split locally whatever
-    the workgroups, and [N] upcast only while that many workgroups remain.
+    {!Opt.Tc} does at level [0] of {!Setting.tc_opt}, where its tile divides the
+    kernel's extents, else to the first on which it does at the setting's level:
+    at [2], the default, the core pads the extents its tile does not divide,
+    each padded step multiplying zeros, and is taken only while the extents
+    padded hold at most 6/5 of the work of the extents themselves; a staged
+    core's pad of N or M to its tile ({!Stage.tile}) comes beside that bound, as
+    does a pad of [N] or [M] past 16 that a decoded operand does not read: its
+    outputs share each value the operand decodes, and only a pad's own bound, at
+    most four times the axis ({!Postrange.Scheduler.apply_opt}), holds it. Its
+    [M] and [N] axes are upcast by the first of 5, 4, 3 and 2 that divides them,
+    and [N] splits locally by the largest of 4 and 2 that divides it and leaves
+    at least {!Renderer.t.local_workgroups} workgroups. Each upcast applies only
+    when it leaves at least [core_threads / t] workgroups
+    ({!Renderer.t.core_threads}), [t] the threads of the core, a workgroup's,
+    and each split when the count is not known. With {!Setting.tc_min_globals},
+    [M] is upcast and [N] split locally whatever the workgroups, and [N] upcast
+    only while that many workgroups remain.
 
     After those splits, each other reduce axis of [n] values that an operand
     reads at unit stride, and the core's own [K] at stride [n], is unrolled
     whole where [n] of the operand's values fit a 16-byte load: the operand
-    reads the two axes as one run, so the values a thread's fragment holds
-    along [K] become adjacent. A decoded 4-bit operand splits the reduce into
-    bytes and a byte's two codes, which the other operand reads at [2b + c]:
-    the core takes the bytes, and the codes unrolled make one load where two
-    trips read the values two apart. The core's [K] is then upcast by
-    {!Stage.steps}, so that each row staging copies a trip covers a sector:
-    MXFP4's codes are copied 32 bytes a row a trip, 64 values.
+    reads the two axes as one run, so the values a thread's fragment holds along
+    [K] become adjacent. A decoded 4-bit operand splits the reduce into bytes
+    and a byte's two codes, which the other operand reads at [2b + c]: the core
+    takes the bytes, and the codes unrolled make one load where two trips read
+    the values two apart. The core's [K] is then upcast by {!Stage.steps}, so
+    that each row staging copies a trip covers a sector: MXFP4's codes are
+    copied 32 bytes a row a trip, 64 values.
 
-    {b Partial forms.} A core whose operand is decoded from integers and
-    whose sum runs another reduce axis beside the core's [K], as a Q8_0
-    matrix's blocks of 32 values each scaled after its sum, is a partial
-    form: [K] is a block's values, and the other axis the blocks. Its [K],
-    where it then holds at most 32 values, as a last unrollable axis below,
-    is unrolled whole, so that a trip of the blocks takes a block. The
-    core's steps keep their order.
+    {b Partial forms.} A core whose operand is decoded from integers and whose
+    sum runs another reduce axis beside the core's [K], as a Q8_0 matrix's
+    blocks of 32 values each scaled after its sum, is a partial form: [K] is a
+    block's values, and the other axis the blocks. Its [K], where it then holds
+    at most 32 values, as a last unrollable axis below, is unrolled whole, so
+    that a trip of the blocks takes a block. The core's steps keep their order.
 
     A core whose operands are staged ({!Stage.tile}) takes the staged tile
     instead of those splits and floors, its [N] padded to the tile's where no
     tile divides it, and its [M] likewise where no operand reads its rows in
-    runs.
-    Where the operands read [M] only as
-    its quotient by [d], as blocks of [d] rows read their expert's matrix,
-    and the core's tile times [M]'s upcast does not divide [d], [M] is upcast
-    by the first of 5, 4, 3 and 2 that divides it and whose warp divides
-    [d], if one does: a warp whose rows cross blocks loads each block's
-    matrix. The staged tile keeps its warps' and workgroups' rows within such
-    a run by lowering [M]'s upcast a tile at a time and leaving out its local
-    split.
+    runs. Where the operands read [M] only as its quotient by [d], as blocks of
+    [d] rows read their expert's matrix, and the core's tile times [M]'s upcast
+    does not divide [d], [M] is upcast by the first of 5, 4, 3 and 2 that
+    divides it and whose warp divides [d], if one does: a warp whose rows cross
+    blocks loads each block's matrix. The staged tile keeps its warps' and
+    workgroups' rows within such a run by lowering [M]'s upcast a tile at a time
+    and leaving out its local split.
 
     {b Decodes.} On a GPU, a value of an operand decoded from integers, whose
     [R] outputs along one axis read it at one index, is decoded at most
-    [ceil (R / 16)] times when the kernel streams or takes a core whose
-    upcast of those rows applies, since a thread's upcast or a core's rows
-    hold up to 16 of the outputs. A core whose floor refuses the upcast
-    decodes it once a tile of its rows, [ceil (R / 8)] times on a core of 8
-    rows, and a core whose fragment holds each value of the operand in
-    several lanes ({!Tc.fragment}) that many times more.
+    [ceil (R / 16)] times when the kernel streams or takes a core whose upcast
+    of those rows applies, since a thread's upcast or a core's rows hold up to
+    16 of the outputs. A core whose floor refuses the upcast decodes it once a
+    tile of its rows, [ceil (R / 8)] times on a core of 8 rows, and a core whose
+    fragment holds each value of the operand in several lanes ({!Tc.fragment})
+    that many times more.
 
     {1:general The general rules}
 
@@ -226,59 +221,56 @@
     thread; a core, whose fragments the hardware fixes; and a stream, whose
     layout fixes a thread's rows.
 
-    - {b Grouping}: when the upcastable axes hold at most 2048 elements, or,
-      in a kernel that is not a contraction and each of whose reduces sums
-      at least 256 values an output, fewer than the renderer's
-      [stream_threads], [t] local threads take consecutive indices of one of
-      the first three reduce axes, the first that splits by [t], else the
-      first longer than 32 padded to a multiple of [t], of those a load
-      reads at unit stride, then of the others; each class of axes tries
-      [t], then its halves down to 16. [t] is 16, doubled up to the
-      renderer's {!Renderer.t.simd_threads} while the mean length of the
-      kernel's reduces exceeds [2 t²]: a thread adds its [n / t] values and
-      then the group's [t] partials, each step one instruction of its SIMD
-      group. Where no load reads the axis the group takes at unit stride but
-      one reads an output axis so, 16 threads first take consecutive indices
-      of the first such axis whose split leaves the group one, padded first
-      to a multiple of 16 where 16 does not divide it and the padded axis
-      holds at most 6/5 of its size, and are the workgroup's fastest
-      ([lidx0]); the group then takes 16. Consecutive
-      threads of a SIMD group then read consecutive addresses where a load
-      allows it.
-    - Masked axes, those a selection's condition runs in, of size at most 7,
-      are upcast whole, while their product stays at most 49.
+    - {b Grouping}: when the upcastable axes hold at most 2048 elements, or, in
+      a kernel that is not a contraction and each of whose reduces sums at least
+      256 values an output, fewer than the renderer's [stream_threads], [t]
+      local threads take consecutive indices of one of the first three reduce
+      axes, the first that splits by [t], else the first longer than 32 padded
+      to a multiple of [t], of those a load reads at unit stride, then of the
+      others; each class of axes tries [t], then its halves down to 16. [t] is
+      16, doubled up to the renderer's {!Renderer.t.simd_threads} while the mean
+      length of the kernel's reduces exceeds [2 t²]: a thread adds its [n / t]
+      values and then the group's [t] partials, each step one instruction of its
+      SIMD group. Where no load reads the axis the group takes at unit stride
+      but one reads an output axis so, 16 threads first take consecutive indices
+      of the first such axis whose split leaves the group one, padded first to a
+      multiple of 16 where 16 does not divide it and the padded axis holds at
+      most 6/5 of its size, and are the workgroup's fastest ([lidx0]); the group
+      then takes 16. Consecutive threads of a SIMD group then read consecutive
+      addresses where a load allows it.
+    - Masked axes, those a selection's condition runs in, of size at most 7, are
+      upcast whole, while their product stays at most 49.
     - While the upcastable axes hold at least 1024 elements and fewer than 32
       lanes are upcast, one more axis is upcast by 3 or 4, chosen among axes
-      some access does not index while indexing every upcast axis, least
-      indexed and of least stride first, 3 before 4 of one axis; 4 before 3,
-      on a renderer with local indices, for an axis of a map that a store
-      reads at unit stride, in a type whose accesses the renderer merges by
-      4 ({!Coalesce.merges_four}) and has natively, and for every axis of a
-      contraction that the next rule would block once its two output axes
-      some operand does not index are upcast by 4, and whose blocked
-      threads, a 64th of its outputs, number at least [core_threads].
-    - On a renderer with local indices, a contraction summed in 4 bytes or
-      fewer whose loop upcast two axes, each by 4 and each leaving part of
-      its axis, where an operand does not index each, 2 divides each, and
-      what is left of them once halved holds a SIMD group's threads in
-      powers of two, has its last unrollable axis unrolled by 4 when 4
-      divides it, and by nothing otherwise. It is blocked when its threads
-      once blocked, a 64th of its outputs, number at least 256 for each of
-      the renderer's {!Renderer.t.units}, or are not known: each axis is
-      upcast again by 2. The units move no sum's order: blocked or not, its
-      reduce is unrolled alike. Where one of the two upcasts took its axis
-      whole, the output axis that the same accesses index takes its place,
-      as the width of a projection's heads takes the heads'. Where both
-      operands of its product read the unrolled axis at unit stride, as a
-      product by the transpose of a matrix stored [[outputs; inputs]] does,
-      and so a layer's input gradient [dY Wᵀ] whatever [W]'s layout, and
-      attention's scores [q kᵀ], no output axis lies along adjacent
-      addresses, so what the unroll leaves of the axis splits, blocked or
-      not, into the first local threads, as many as read in their runs of 4
-      one sector of 32 bytes of the widest operand's row, 2 for [float32] and
-      4 for a [bfloat16] product no core takes, halved while they do not
-      divide it or leave each fewer than 16 trips; their partials are added
-      through shared memory, as a group's are.
+      some access does not index while indexing every upcast axis, least indexed
+      and of least stride first, 3 before 4 of one axis; 4 before 3, on a
+      renderer with local indices, for an axis of a map that a store reads at
+      unit stride, in a type whose accesses the renderer merges by 4
+      ({!Coalesce.merges_four}) and has natively, and for every axis of a
+      contraction that the next rule would block once its two output axes some
+      operand does not index are upcast by 4, and whose blocked threads, a 64th
+      of its outputs, number at least [core_threads].
+    - On a renderer with local indices, a contraction summed in 4 bytes or fewer
+      whose loop upcast two axes, each by 4 and each leaving part of its axis,
+      where an operand does not index each, 2 divides each, and what is left of
+      them once halved holds a SIMD group's threads in powers of two, has its
+      last unrollable axis unrolled by 4 when 4 divides it, and by nothing
+      otherwise. It is blocked when its threads once blocked, a 64th of its
+      outputs, number at least 256 for each of the renderer's
+      {!Renderer.t.units}, or are not known: each axis is upcast again by 2. The
+      units move no sum's order: blocked or not, its reduce is unrolled alike.
+      Where one of the two upcasts took its axis whole, the output axis that the
+      same accesses index takes its place, as the width of a projection's heads
+      takes the heads'. Where both operands of its product read the unrolled
+      axis at unit stride, as a product by the transpose of a matrix stored
+      [[outputs; inputs]] does, and so a layer's input gradient [dY Wᵀ] whatever
+      [W]'s layout, and attention's scores [q kᵀ], no output axis lies along
+      adjacent addresses, so what the unroll leaves of the axis splits, blocked
+      or not, into the first local threads, as many as read in their runs of 4
+      one sector of 32 bytes of the widest operand's row, 2 for [float32] and 4
+      for a [bfloat16] product no core takes, halved while they do not divide it
+      or leave each fewer than 16 trips; their partials are added through shared
+      memory, as a group's are.
     - The last unrollable axis of any other kernel is unrolled whole if of size
       at most 32 (and a second one if both are at most 3), or else by 4, when at
       most 4 lanes are upcast or no reduce axis is, and fewer than 64; on a host
@@ -286,43 +278,42 @@
       ({{!section-budget}the budget}).
     - If nothing is upcast, the last upcastable axis is upcast by 4 when 4
       divides it.
-    - On a renderer with local indices, global and weak axes of a constant
-      size that take threads ({!Postrange.Scheduler.threadless}) become
-      local: up to three axes, those some access does not index first, split
-      by the first of 32 (axis [0] only), 16, 8, 4, 3 and 2 that divides them
-      while the workgroup stays within 128 threads, those along a reduce
-      counted. In a map, the innermost axis, which every store reads at the
-      stride of a thread's run of consecutive elements, takes where that
-      gives it fewer the least divisor of its size whose threads' runs of the
-      narrowest store's elements span 16 bytes, ahead of the other axes where
-      they would leave it fewer. A blocked contraction keeps that split
-      where it lays a power of two of at least 2 threads along the later of
-      its two axes; else 16 or 8 threads, whichever pads it less, lie along
-      the later axis and the rest of 128 along the other, each axis padded
-      to its threads ({!Opt.t.Padto}), unless one takes no threads or a pad
-      is refused. One whose reduce took threads, blocked or not, lays in
-      their place along the later axis the largest power of two whose square
-      the lanes of a SIMD group beside those threads hold, 4 beside 2 on
-      CUDA, so that a load reads as many rows of each operand.
+    - On a renderer with local indices, global and weak axes of a constant size
+      that take threads ({!Postrange.Scheduler.threadless}) become local: up to
+      three axes, those some access does not index first, split by the first of
+      32 (axis [0] only), 16, 8, 4, 3 and 2 that divides them while the
+      workgroup stays within 128 threads, those along a reduce counted. In a
+      map, the innermost axis, which every store reads at the stride of a
+      thread's run of consecutive elements, takes where that gives it fewer the
+      least divisor of its size whose threads' runs of the narrowest store's
+      elements span 16 bytes, ahead of the other axes where they would leave it
+      fewer. A blocked contraction keeps that split where it lays a power of two
+      of at least 2 threads along the later of its two axes; else 16 or 8
+      threads, whichever pads it less, lie along the later axis and the rest of
+      128 along the other, each axis padded to its threads ({!Opt.t.Padto}),
+      unless one takes no threads or a pad is refused. One whose reduce took
+      threads, blocked or not, lays in their place along the later axis the
+      largest power of two whose square the lanes of a SIMD group beside those
+      threads hold, 4 beside 2 on CUDA, so that a load reads as many rows of
+      each operand.
 
     {1:host The host}
 
-    The host is the [CPU] device; a host vector spans 64 bytes, two registers
-    of AVX2.
+    The host is the [CPU] device; a host vector spans 64 bytes, two registers of
+    AVX2.
 
     {2:decodes Decodes on the host}
 
     On the host, which streams nothing, a decoded operand's rows share its
     decodes before the general rules. Along an output axis, [f] outputs read
     each value of a decoded operand at one index: the axis's size where the
-    operand does not read it, [d] where it reads it only as its quotient by
-    [d]. Each such axis, later axes first, is upcast by the largest amount up
-    to 16 that divides the axis and one such operand's [f] and keeps the
-    kernel within {{!section-budget}the budget}. A host that does not know
-    its registers takes at most 4. These upcasts come before any other, so
-    along an axis whose stores lie apart, as a product's rows, each row's
-    accumulators take a register of their own, and the budget holds at most
-    {!tile_rows} rows.
+    operand does not read it, [d] where it reads it only as its quotient by [d].
+    Each such axis, later axes first, is upcast by the largest amount up to 16
+    that divides the axis and one such operand's [f] and keeps the kernel within
+    {{!section-budget}the budget}. A host that does not know its registers takes
+    at most 4. These upcasts come before any other, so along an axis whose
+    stores lie apart, as a product's rows, each row's accumulators take a
+    register of their own, and the budget holds at most {!tile_rows} rows.
 
     {2:budget The budget}
 
@@ -336,9 +327,9 @@
     iteration within 512 lanes, the product of its upcast axes, the unrolled
     ones among them; an output upcast counts too the fewest lanes the unroll
     would take: the last unrollable axis whole where it holds at most 32 and no
-    contraction takes the unroll in its place, 4 otherwise. A file of no fewer registers, each no narrower, takes no fewer
-    output lanes. These upcasts apply however few elements the upcastable axes
-    hold.
+    contraction takes the unroll in its place, 4 otherwise. A file of no fewer
+    registers, each no narrower, takes no fewer output lanes. These upcasts
+    apply however few elements the upcastable axes hold.
 
     The first upcasts the axis its stores write at unit stride, when every
     access that reads the axis reads it at unit stride, by the largest power of
@@ -371,11 +362,11 @@
 
     A kernel of the host without a reduce takes in place of the upcasts after
     its masked axes one upcast of its last output axis that 2 divides, by the
-    largest power of two, at most 16, that keeps its lanes within a vector
-    of the widest type it reads, writes or computes, and again while they
-    have room. It takes none when its stored values hold 5 operations or
-    more for each operation of their longest chain, or when it computes a
-    type the target emulates. *)
+    largest power of two, at most 16, that keeps its lanes within a vector of
+    the widest type it reads, writes or computes, and again while they have
+    room. It takes none when its stored values hold 5 operations or more for
+    each operation of their longest chain, or when it computes a type the target
+    emulates. *)
 
 val hand_coded_optimizations : Postrange.Scheduler.t -> Postrange.Scheduler.t
 (** [hand_coded_optimizations k] is a copy of [k] with the optimisations these
@@ -388,7 +379,6 @@ val hand_coded_optimizations : Postrange.Scheduler.t -> Postrange.Scheduler.t
     {!Postrange.Scheduler.apply_opt} refuses a split of its layout: a schedule
     marks a kernel only where {!kernel_row} found a layout for it. *)
 
-(** The type for what a device's renderer tells a schedule of its kernels. *)
 type cores = {
   tensor : Tc.t list;
       (** The tensor cores that {!Opt.Tc} takes for a contraction whose types
@@ -415,6 +405,7 @@ type cores = {
       (** The bytes of a thread's private memory, if stated
           ({!Renderer.t.private_max}). *)
 }
+(** The type for what a device's renderer tells a schedule of its kernels. *)
 
 val cores : Renderer.t -> cores
 (** [cores ren] is what [ren] tells a schedule of its kernels. *)
@@ -423,7 +414,7 @@ val private_bytes : (Ops.device * cores) list -> Ops.device -> int option
 (** [private_bytes cores d] is the bytes of a thread's private memory on the
     device [d], where [cores] states them ({!cores.private_bytes}). *)
 
-type row = {
+type row = private {
   n : int;  (** The row's extent. *)
   threads : int;  (** [t], the threads of a row's workgroup. *)
   lanes : int;  (** The vector width, [4] or [1]. *)
@@ -493,45 +484,43 @@ val core_fits :
   block:int ->
   bool
 (** [core_fits ren ~decoded ~dtype_in ~dtype_out ~rows ~outputs ~block] is
-    [true] iff a contraction of two [dtype_in] factors of one free axis
-    each, the first of extent [rows] and the second of [outputs],
-    accumulated in [dtype_out] and summed over [block] of them at a time,
-    leaves streaming ({!section-streaming}) to take a tensor core of [ren]:
-    one of {!val-cores} of those dtypes fits its shape ({!core_fits_shape}).
-    [decoded] says of the first factor and of the second whether it is
-    decoded from integers ({!Stage.decoded}). A caller that writes a
-    contraction asks it to choose a form for the layout the kernel will
-    take. *)
+    [true] iff a contraction of two [dtype_in] factors of one free axis each,
+    the first of extent [rows] and the second of [outputs], accumulated in
+    [dtype_out] and summed over [block] of them at a time, leaves streaming
+    ({!section-streaming}) to take a tensor core of [ren]: one of {!val-cores}
+    of those dtypes fits its shape ({!core_fits_shape}). [decoded] says of the
+    first factor and of the second whether it is decoded from integers
+    ({!Stage.decoded}). A caller that writes a contraction asks it to choose a
+    form for the layout the kernel will take. *)
 
 val core_fits_shape :
   Tc.t -> decoded:bool * bool -> rows:int -> outputs:int -> block:int -> bool
 (** [core_fits_shape tc ~decoded ~rows ~outputs ~block] is [true] iff a core
     comes before a stream of a contraction of two factors laid out along the
-    reduce, the first of [rows] free and the second of [outputs], each
-    decoded from integers as [decoded] says, and [tc] takes it.
+    reduce, the first of [rows] free and the second of [outputs], each decoded
+    from integers as [decoded] says, and [tc] takes it.
 
-    A core comes first where the lesser of [rows] and [outputs], the reuse
-    of the factor that streams ({!section-streaming}), is past the reuse at
-    which a core comes before streaming that factor: 1 where it is
-    decoded, 32 otherwise. The second factor streams where [rows] are fewer
-    than [outputs], the first otherwise, a tie included, as two operands
-    laid out along the reduce take it. The shape alone does not decide the
-    rest: a kernel that the streaming guards or the streams' layouts refuse
-    ({!section-streaming}), or that a core of two stages takes
-    ({!Stage.tile}), can take a core at reuses this does not name.
+    A core comes first where the lesser of [rows] and [outputs], the reuse of
+    the factor that streams ({!section-streaming}), is past the reuse at which a
+    core comes before streaming that factor: 1 where it is decoded, 32
+    otherwise. The second factor streams where [rows] are fewer than [outputs],
+    the first otherwise, a tie included, as two operands laid out along the
+    reduce take it. The shape alone does not decide the rest: a kernel that the
+    streaming guards or the streams' layouts refuse ({!section-streaming}), or
+    that a core of two stages takes ({!Stage.tile}), can take a core at reuses
+    this does not name.
 
-    [tc] takes [block] along its [K] and [rows] and [outputs] along its [M]
-    and [N], in either role: padded to multiples of them within the bound on
-    padding's work that the heuristic's cores keep ({!Setting.tc_opt} [2]),
-    or, below that level, where they divide them. At level [2], an extent
-    past 16 that no decoded factor reads, where one is, counts as padded to
-    the tile, as the heuristic's cores leave its pad out of the bound
-    ({!section-cores}). Of the three candidates the cores section names, a
-    sum over two ranges puts the first factor's rows on [N] only in the
-    third, with its last reduce range along [K]: where [K] does not take
-    that range, as the two halves of an MXFP4 code byte, rows that only
-    CUDA's [N] tile of 8 holds within the bound, 7 and 8, stream where this
-    names a core. *)
+    [tc] takes [block] along its [K] and [rows] and [outputs] along its [M] and
+    [N], in either role: padded to multiples of them within the bound on
+    padding's work that the heuristic's cores keep ({!Setting.tc_opt} [2]), or,
+    below that level, where they divide them. At level [2], an extent past 16
+    that no decoded factor reads, where one is, counts as padded to the tile, as
+    the heuristic's cores leave its pad out of the bound ({!section-cores}). Of
+    the three candidates the cores section names, a sum over two ranges puts the
+    first factor's rows on [N] only in the third, with its last reduce range
+    along [K]: where [K] does not take that range, as the two halves of an MXFP4
+    code byte, rows that only CUDA's [N] tile of 8 holds within the bound, 7 and
+    8, stream where this names a core. *)
 
 val core_rows :
   Renderer.t ->
@@ -541,64 +530,60 @@ val core_rows :
   outputs:int ->
   block:int ->
   int option
-(** [core_rows ren ~decoded ~dtype_in ~dtype_out ~outputs ~block] is the
-    fewest rows of a contraction as {!core_fits} takes it, of [outputs]
-    outputs, that a tensor core of [ren] takes with the rows along its [M]:
-    the least multiple of a core's [M] at which a core comes before a stream
-    ({!core_fits_shape}), the least over the cores {!core_fits} would try
-    that take [outputs] along their [N] and [block] along their [K]. It is
-    [None] where no such core is tried or none of them comes first at any
-    such multiple. {!core_fits} holds of these rows. A caller that cuts rows
-    into blocks asks it for the smallest block a core takes with the rows
-    along its [M]. *)
+(** [core_rows ren ~decoded ~dtype_in ~dtype_out ~outputs ~block] is the fewest
+    rows of a contraction as {!core_fits} takes it, of [outputs] outputs, that a
+    tensor core of [ren] takes with the rows along its [M]: the least multiple
+    of a core's [M] at which a core comes before a stream ({!core_fits_shape}),
+    the least over the cores {!core_fits} would try that take [outputs] along
+    their [N] and [block] along their [K]. It is [None] where no such core is
+    tried or none of them comes first at any such multiple. {!core_fits} holds
+    of these rows. A caller that cuts rows into blocks asks it for the smallest
+    block a core takes with the rows along its [M]. *)
 
 val tile_rows : Renderer.t -> int option
 (** [tile_rows ren] is, where [ren] renders for the host, the most rows the
     {{!section-decodes}decodes on the host} upcast along an output axis whose
-    stores lie apart, as a product's rows: half the target's vector
-    registers, a register a row, at most 16, or 4 where [ren] does not know
-    its registers. It is [None] off the host.
+    stores lie apart, as a product's rows: half the target's vector registers, a
+    register a row, at most 16, or 4 where [ren] does not know its registers. It
+    is [None] off the host.
 
-    The rows of one tile share a decode of each value they read at one
-    index. So in a kernel of one reduce whose decoded operand reads every
-    output axis after the rows', blocks of at most this many rows, each block
-    reading one matrix, have each block's matrix decoded once, in its tile,
-    under the hand-coded optimisations (a search or recorded optimisations
-    may choose otherwise). A caller that cuts rows into blocks asks it
-    whether a block's decoded matrix needs storing for its rows to share
-    it. *)
+    The rows of one tile share a decode of each value they read at one index. So
+    in a kernel of one reduce whose decoded operand reads every output axis
+    after the rows', blocks of at most this many rows, each block reading one
+    matrix, have each block's matrix decoded once, in its tile, under the
+    hand-coded optimisations (a search or recorded optimisations may choose
+    otherwise). A caller that cuts rows into blocks asks it whether a block's
+    decoded matrix needs storing for its rows to share it. *)
 
 val tile_outputs : Renderer.t -> Dtype.t -> int option
 (** [tile_outputs ren dt] is, where [ren] renders for the host and knows its
-    vector registers ({!Renderer.t.registers}), the most outputs of a reduce
-    of [dt] that one tile of a kernel holds: the lanes of the half of the
-    registers that {{!section-budget}the budget} leaves its accumulators, a
-    register holding as many lanes of [dt] as fit, at 4 bytes for a type
-    narrower than 4. On AVX2 a [float32] tile holds 64, {!tile_rows} rows of
-    a register's 8 lanes. It is [None] off the host and where [ren] does not
-    know its registers.
+    vector registers ({!Renderer.t.registers}), the most outputs of a reduce of
+    [dt] that one tile of a kernel holds: the lanes of the half of the registers
+    that {{!section-budget}the budget} leaves its accumulators, a register
+    holding as many lanes of [dt] as fit, at 4 bytes for a type narrower than 4.
+    On AVX2 a [float32] tile holds 64, {!tile_rows} rows of a register's 8
+    lanes. It is [None] off the host and where [ren] does not know its
+    registers.
 
-    A tile enters each value its outputs read into its lanes once: it loads
-    it, or computes it from what it loads. So a value of an operand that [r]
-    outputs of a product read enters at least [r / tile_outputs ren dt]
-    tiles, each computing it again where the product computes it, as a
-    conversion. A caller that writes a product asks it how often the tiles
-    would compute a value of an operand that a copy could hold instead
-    ({!copy_entries}). *)
+    A tile enters each value its outputs read into its lanes once: it loads it,
+    or computes it from what it loads. So a value of an operand that [r] outputs
+    of a product read enters at least [r / tile_outputs ren dt] tiles, each
+    computing it again where the product computes it, as a conversion. A caller
+    that writes a product asks it how often the tiles would compute a value of
+    an operand that a copy could hold instead ({!copy_entries}). *)
 
 val copy_entries : Dtype.t -> int
-(** [copy_entries dt] is the most entries into a host tile's lanes that a
-    copy of a value stored once at [dt] costs: [2 * Dtype.itemsize dt], 8 for
+(** [copy_entries dt] is the most entries into a host tile's lanes that a copy
+    of a value stored once at [dt] costs: [2 * Dtype.itemsize dt], 8 for
     [float32]. The copy stores the value at [dt], and its reader loads it at
     [dt] in place of its source, which the copy loads instead: twice [dt]'s
-    bytes more. A tile enters a value it computes, a narrow float it converts
-    or a value it loads at a computed address, by shuffles that gather the
-    value and broadcast its lane, where a load of a stored value broadcasts
-    it; those take at least the time the host's memory streams a byte to a
-    core. So a copy pays where the tiles would enter each value more than
-    [copy_entries dt] times: a reuse past [copy_entries dt] times
-    {!tile_outputs}, whether the copy joins a kernel that runs anyway or
-    runs as a kernel of its own. *)
+    bytes more. A tile enters a value it computes, a narrow float it converts or
+    a value it loads at a computed address, by shuffles that gather the value
+    and broadcast its lane, where a load of a stored value broadcasts it; those
+    take at least the time the host's memory streams a byte to a core. So a copy
+    pays where the tiles would enter each value more than [copy_entries dt]
+    times: a reuse past [copy_entries dt] times {!tile_outputs}, whether the
+    copy joins a kernel that runs anyway or runs as a kernel of its own. *)
 
 val held_registers : Postrange.Scheduler.t -> Renderer.registers -> int
 (** [held_registers k file] is the registers of [file] that the accumulators [k]
@@ -612,13 +597,13 @@ val held_registers : Postrange.Scheduler.t -> Renderer.registers -> int
     the last unrollable axis, of at most 32, which the unroll takes whole where
     no contraction takes it in its place, runs as straight-line code beside the
     results of the sums it is combined with, and holds its accumulators at once
-    with every other reduce. A register of
-    [file.bytes] holds as many lanes of a reduce's type as fit, at 4 bytes for a
-    type narrower than 4, which C computes as an [int] or a [float], and no more
-    than [k]'s stores write at consecutive addresses as their indices read now:
-    a term a later split nested, as [(a * 4 + b) * 3 + c], is no consecutive
-    run, so the count can exceed what the budget judged before that split. A
-    kernel without a reduce holds nothing. *)
+    with every other reduce. A register of [file.bytes] holds as many lanes of a
+    reduce's type as fit, at 4 bytes for a type narrower than 4, which C
+    computes as an [int] or a [float], and no more than [k]'s stores write at
+    consecutive addresses as their indices read now: a term a later split
+    nested, as [(a * 4 + b) * 3 + c], is no consecutive run, so the count can
+    exceed what the budget judged before that split. A kernel without a reduce
+    holds nothing. *)
 
 val live_registers : Ops.t -> int
 (** [live_registers sink] is the most 32-bit registers that the values of [sink]

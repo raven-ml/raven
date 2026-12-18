@@ -14,9 +14,9 @@ open Heuristic_common
    On the host ([CPU] device) a kernel's lanes are counted in its target's
    vector registers: a register of [bytes] holds [bytes / e] lanes of a type
    that computes in [e] bytes. C computes a type narrower than 4 bytes as an
-   [int] or a [float], so its lanes take 4 bytes each. A host renderer that
-   does not know its registers, as riscv64's, keeps the host's vectors but
-   takes tinygrad's upcasts and unroll. *)
+   [int] or a [float], so its lanes take 4 bytes each. A host renderer that does
+   not know its registers, as riscv64's, keeps the host's vectors but takes
+   tinygrad's upcasts and unroll. *)
 
 (* The powers of two from the largest at most [cap] down to 2. *)
 let pow2s_within cap =
@@ -26,7 +26,8 @@ let pow2s_within cap =
 
 let rec down_from n = if n < 2 then [] else n :: down_from (n - 1)
 
-(* Upcasts [axis] by the first of [amounts] that divides it and [keep] admits. *)
+(* Upcasts [axis] by the first of [amounts] that divides it and [keep]
+   admits. *)
 let tile_split k axis amounts ~keep =
   match
     List.find_opt (fun n -> divisible (shape_at k axis) n && keep n) amounts
@@ -34,10 +35,8 @@ let tile_split k axis amounts ~keep =
   | Some n -> ignore (try_split k axis n Opt.Upcast)
   | None -> ()
 
-let registers k =
-  if (K.ren k).target.device = "CPU" then (K.ren k).registers else None
-
 let on_host k = (K.ren k).target.device = "CPU"
+let registers k = if on_host k then (K.ren k).registers else None
 let budgeted k = Option.is_some (registers k)
 let computed_bytes dt = max 4 (Dtype.itemsize dt)
 
@@ -168,8 +167,8 @@ let held ?upcast ?unroll k (file : Renderer.registers) =
   in
   let reduces = K.reduceops k in
   (* A sum whose ranges the unroll takes whole, or will ({!whole_unroll}), has
-     no loop: it runs as straight-line code beside the results of the sums it
-     is combined with. *)
+     no loop: it runs as straight-line code beside the results of the sums it is
+     combined with. *)
   let whole r =
     axis_type r = Upcast
     ||
@@ -250,9 +249,7 @@ let conversion_lanes ?upcast ?unroll k =
                 List.fold_left (fun acc x -> merge acc (spread x)) [] (src u)
               in
               let divisor =
-                if op u = Op.Div && is_literal (nth u 1) then
-                  known_size (Sym (nth u 1))
-                else None
+                if op u = Op.Div then int_literal (nth u 1) else None
               in
               match divisor with
               | Some d ->
@@ -305,18 +302,17 @@ let conversion_lanes ?upcast ?unroll k =
     (toposort ~calls:Skip (K.ast k))
 
 (* An iteration computes the lanes of every upcast axis, those of an unrolled
-   reduce among them, and the C compiler's time grows much faster than its
-   lanes where they put together vectors gathered from apart: rune's
-   contraction of 8 groups of rows read at indices read from memory, which
-   multiplies its output lanes by its 16 rows unrolled, compiles in 0.04 s at
-   64 lanes, 0.23 s at 256, 0.9-1.1 s at 512 and 5.3 s at 1024. Past 512 an
-   unroll ran no faster: a product of 64 output lanes summed over 32 values
-   unrolled whole, 2048 lanes, took 605-629 us, and 517-533 us with 16 output
-   lanes. So on the host an iteration computes at most [iteration_lanes], and
-   an output upcast leaves room for an unroll ([unroll_lanes]), as tinygrad's
-   32 output lanes leave room below its 64 for it: that
-   contraction then takes 32 output lanes and keeps its rows unrolled, loaded
-   outside its output loop. *)
+   reduce among them, and the C compiler's time grows much faster than its lanes
+   where they put together vectors gathered from apart: rune's contraction of 8
+   groups of rows read at indices read from memory, which multiplies its output
+   lanes by its 16 rows unrolled, compiles in 0.04 s at 64 lanes, 0.23 s at 256,
+   0.9-1.1 s at 512 and 5.3 s at 1024. Past 512 an unroll ran no faster: a
+   product of 64 output lanes summed over 32 values unrolled whole, 2048 lanes,
+   took 605-629 us, and 517-533 us with 16 output lanes. So on the host an
+   iteration computes at most [iteration_lanes], and an output upcast leaves
+   room for an unroll ([unroll_lanes]), as tinygrad's 32 output lanes leave room
+   below its 64 for it: that contraction then takes 32 output lanes and keeps
+   its rows unrolled, loaded outside its output loop. *)
 let iteration_lanes = 512
 
 (* The fewest lanes the unroll of [k] would take: an axis it takes whole
@@ -342,9 +338,9 @@ let lanes_after ?upcast ?unroll k =
     (known_size (K.upcast_size k))
 
 (* Whether [k] stays within the host's budget once [upcast] and [unroll] are
-   applied: its accumulators take at most half the registers,
-   a conversion takes at most [converted_lanes] and an iteration at most
-   [iteration_lanes]; always off the host. *)
+   applied: its accumulators take at most half the registers, a conversion takes
+   at most [converted_lanes] and an iteration at most [iteration_lanes]; always
+   off the host. *)
 let within_file ?upcast ?unroll k =
   match registers k with
   | None -> true
@@ -529,12 +525,7 @@ let fits t ?count ?upcast ?unroll k =
   && within_thread ?count t (List.filter_map Fun.id [ upcast; unroll ]) k
 
 (* Whether [k] sums products. *)
-let sums_products k =
-  List.exists
-    (fun r ->
-      (match arg r with Reduce { op = Op.Add; _ } -> true | _ -> false)
-      && op (nth r 0) = Op.Mul)
-    (K.reduceops k)
+let sums_products k = List.exists sums_product (K.reduceops k)
 
 (* The fewest terms of a block of a sum that an access reading an output axis
    apart may read once ({!stored_contiguous}): 16, the float32 lanes of the 64
@@ -623,6 +614,7 @@ let stored_contiguous k =
       then Some (axis, List.filter (gathers r) readers)
       else None)
     (List.rev (K.upcastable_dims k))
+
 (* On the host, a kernel without a reduce computes its upcast lanes as vectors,
    and its output axis is upcast until one value spans [host_vector_bytes]: the
    lanes give the core independent work while each lane waits on the latency of
@@ -645,8 +637,8 @@ let stored_operations k =
     (fun u -> Op.Set.mem (op u) Op.Set.elementwise)
     (toposort ~calls:Skip ~gate:(fun u -> op u <> Op.Index) (sink values))
 
-(* The arithmetic operations of [operations] for each of their longest chain:
-   a conversion of a value is no step of it. *)
+(* The arithmetic operations of [operations] for each of their longest chain: a
+   conversion of a value is no step of it. *)
 let parallel_operations operations =
   let depth = Tbl.create 64 in
   let step u = if Op.Set.mem (op u) Op.Set.alu then 1 else 0 in
@@ -704,19 +696,18 @@ let upcast_vectors k =
     Format.eprintf "host vectors: %d operations, %d per step, %d bytes@."
       (List.length operations) ilp widest;
   match known_size (K.upcast_size k) with
-  | Some upcast_size when ilp < host_ilp && not (List.exists emulated dtypes)
-    ->
+  | Some upcast_size when ilp < host_ilp && not (List.exists emulated dtypes) ->
       upcast (host_vector_bytes / widest / Bigint.to_int upcast_size)
   | _ -> ()
 
-(* The most a pad of a stored axis to 16 bytes of lanes may add, a third of
-   its extent ({!upcast_contiguous}): the largest waste measured, every
-   measured one winning. *)
+(* The most a pad of a stored axis to 16 bytes of lanes may add, a third of its
+   extent ({!upcast_contiguous}): the largest waste measured, every measured one
+   winning. *)
 let pad_waste = (1, 3)
 
 (* Pads the axis [axis] of [k] to a multiple [up] of [m] where [m] does not
-   divide its extent [n], [within n up] admits the pad, and the budget holds
-   [m] of it. *)
+   divide its extent [n], [within n up] admits the pad, and the budget holds [m]
+   of it. *)
 let padded ~within k axis m =
   match known_size (shape_at k axis) with
   | Some n when Bigint.fits_int n ->
@@ -729,7 +720,7 @@ let padded ~within k axis m =
 let upcast_contiguous k =
   match (stored_contiguous k, registers k) with
   | None, _ | _, None -> ()
-  | Some (axis, gathering), Some file ->
+  | Some (axis, gathering), Some file -> (
       if debug () >= 4 then
         Format.eprintf "host contiguous axis : %d of %s@." axis
           (K.colored_shape k);
@@ -738,13 +729,13 @@ let upcast_contiguous k =
           (fun b u -> max b (computed_bytes (dtype u)))
           1 (K.reduceops k)
       in
-      (* A gathered axis takes one register: the transpose's shuffles grow
-         with the registers of a column, which every row of the tile shares.
-         The rows then fill the accumulators' budget: the output axis the
-         gathering accesses do not read, or read only as a quotient by [d],
-         as a block of [d] routed rows reads its expert's matrix, by the
-         largest power of two that fits and divides each [d], as BLIS's
-         micro-tile holds [mr] rows of [nr] lanes. *)
+      (* A gathered axis takes one register: the transpose's shuffles grow with
+         the registers of a column, which every row of the tile shares. The rows
+         then fill the accumulators' budget: the output axis the gathering
+         accesses do not read, or read only as a quotient by [d], as a block of
+         [d] routed rows reads its expert's matrix, by the largest power of two
+         that fits and divides each [d], as BLIS's micro-tile holds [mr] rows of
+         [nr] lanes. *)
       let lanes =
         if gathering = [] then host_vector_bytes / bytes else file.bytes / bytes
       in
@@ -764,18 +755,17 @@ let upcast_contiguous k =
             else Some (r, runs))
           (K.upcastable_dims k)
       in
-      (* In a kernel that sums products, an axis longer than 16 bytes of
-         lanes whose largest power-of-two divisor holds fewer of them, as a
-         head of 110 dimensions (2), is padded to a multiple of 16 bytes
-         where the padding adds at most [pad_waste] of its extent and the
-         budget holds 16 bytes of it: its upcast would otherwise stop at
-         that divisor, and runs of 1 or 2 floats leave a register mostly
-         empty. 16 bytes is the narrowest vector every host computes whole
-         (SSE's, NEON's, half of AVX2's): on fudge, x [3328; 440] by 110,
-         50, 22 and 6 outputs ran 1.6 to 2.7 times as fast padded to 4
-         floats, by 9 and 25, odd, 1.2 to 1.5 times, while padding 36, 44 or
-         100, runs of 4 already, to 8 ran no faster. The padded lanes are
-         computed and never stored. *)
+      (* In a kernel that sums products, an axis longer than 16 bytes of lanes
+         whose largest power-of-two divisor holds fewer of them, as a head of
+         110 dimensions (2), is padded to a multiple of 16 bytes where the
+         padding adds at most [pad_waste] of its extent and the budget holds 16
+         bytes of it: its upcast would otherwise stop at that divisor, and runs
+         of 1 or 2 floats leave a register mostly empty. 16 bytes is the
+         narrowest vector every host computes whole (SSE's, NEON's, half of
+         AVX2's): on fudge, x [3328; 440] by 110, 50, 22 and 6 outputs ran 1.6
+         to 2.7 times as fast padded to 4 floats, by 9 and 25, odd, 1.2 to 1.5
+         times, while padding 36, 44 or 100, runs of 4 already, to 8 ran no
+         faster. The padded lanes are computed and never stored. *)
       (if sums_products k then
          let quad = max 1 (16 / bytes) and num, den = pad_waste in
          padded k axis quad ~within:(fun n up ->
@@ -797,19 +787,18 @@ let upcast_contiguous k =
               (* Rows that no access reads as a quotient, more than half the
                  most the budget holds and not a multiple of it, are first
                  padded to a multiple of it: each tile of rows reads the
-                 gathered operand again, and the upcasts after take 3, 2 or
-                 1 rows where 4 does not divide them and 4 rows by 16
-                 columns where it does, twice the passes of the budget's 8
-                 by 8. A padded row reads its operands at the last real row,
-                 ungated (Postrange's pad on the host), and costs its
-                 multiply-adds alone: on fudge a bfloat16 product of 5, 7,
-                 17 and 57 rows by [5120; 2880] ran 2.5, 3.5, 2.9 and 1.45
-                 times as fast, of 12 rows, which 4 divides, 1.19 times, and
-                 AION's CPU embed and generate 1.24 and 1.20 times (D188).
-                 Rows half a tile or fewer take one pass already, which a pad
-                 would only add work to: 3 rows padded to 8 ran 1.1 times
-                 slower (untimed). The padded rows are computed and never
-                 stored. *)
+                 gathered operand again, and the upcasts after take 3, 2 or 1
+                 rows where 4 does not divide them and 4 rows by 16 columns
+                 where it does, twice the passes of the budget's 8 by 8. A
+                 padded row reads its operands at the last real row, ungated
+                 (Postrange's pad on the host), and costs its multiply-adds
+                 alone: on fudge a bfloat16 product of 5, 7, 17 and 57 rows by
+                 [5120; 2880] ran 2.5, 3.5, 2.9 and 1.45 times as fast, of 12
+                 rows, which 4 divides, 1.19 times, and AION's CPU embed and
+                 generate 1.24 and 1.20 times (D188). Rows half a tile or fewer
+                 take one pass already, which a pad would only add work to: 3
+                 rows padded to 8 ran 1.1 times slower (untimed). The padded
+                 rows are computed and never stored. *)
               (if runs = [] then
                  match
                    List.find_opt
@@ -820,7 +809,7 @@ let upcast_contiguous k =
                      padded k a most ~within:(fun n _ -> 2 * n > most)
                  | None -> ());
               tile_split k a (pow2s_within split_lanes) ~keep:(fun n ->
-                  divides n && within_file ~upcast:(a, n) k))
+                  divides n && within_file ~upcast:(a, n) k)))
 
 (* On the host, a reduce whose last axis unrolls [unrolled] lanes of at most 3
    fills the rest of a vector of [host_vector_bytes] of its type with lanes of
@@ -845,28 +834,26 @@ let unroll_room k =
           (fun b u -> max b (computed_bytes (dtype u)))
           4 (K.reduceops k)
       in
-      ((Bigint.to_int lanes * bytes) + file.bytes - 1) / file.bytes
-      < file.count
+      ((Bigint.to_int lanes * bytes) + file.bytes - 1) / file.bytes < file.count
   | Some _, None -> false
 
 (* Decodes on the host
 
    On the host, which streams no contraction, an operand decoded from integer
-   codes is decoded again for each of its uses that a tile's lanes do not
-   share. Along an output axis that it does not read, or reads only as its
-   quotient by [d], [f] outputs read each of its values at one index: every
-   row of a product reads its matrix, a block of [d] rows its expert's. That
-   axis is upcast first, by the largest amount up to [upcast_max] that
-   divides the axis and one such operand's [f] and keeps the kernel within the
-   budget, so the tile's rows share one decode of each value (BLIS's fusing
-   factor: as many uses of a value loaded into registers as the register set
-   holds). On AVX2, 64 rows by an MXFP4 matrix of 1024 by 1024 take 8 rows,
-   their stores apart, and 4 columns beside them, where 4 rows decoded each
-   value 16 times; the tiles' 8 trips then share a panel of its decoded
-   values ({!Stage.decodes}). A prompt's routed product in blocks of 16 rows
-   decodes its block's matrix twice. A host that does not know its
-   registers takes at most [unbudgeted_rows], upcast_more's largest
-   amount. *)
+   codes is decoded again for each of its uses that a tile's lanes do not share.
+   Along an output axis that it does not read, or reads only as its quotient by
+   [d], [f] outputs read each of its values at one index: every row of a product
+   reads its matrix, a block of [d] rows its expert's. That axis is upcast
+   first, by the largest amount up to [upcast_max] that divides the axis and one
+   such operand's [f] and keeps the kernel within the budget, so the tile's rows
+   share one decode of each value (BLIS's fusing factor: as many uses of a value
+   loaded into registers as the register set holds). On AVX2, 64 rows by an
+   MXFP4 matrix of 1024 by 1024 take 8 rows, their stores apart, and 4 columns
+   beside them, where 4 rows decoded each value 16 times; the tiles' 8 trips
+   then share a panel of its decoded values ({!Stage.decodes}). A prompt's
+   routed product in blocks of 16 rows decodes its block's matrix twice. A host
+   that does not know its registers takes at most [unbudgeted_rows],
+   upcast_more's largest amount. *)
 let unbudgeted_rows = 4
 
 let share_decodes k m =
@@ -885,16 +872,15 @@ let share_decodes k m =
         let shares a =
           List.exists (fun o -> divides (shared axis n o) a) operands
         in
-        tile_split k axis (down_from cap)
-          ~keep:(fun a -> shares a && within_file ~upcast:(axis, a) k)
+        tile_split k axis (down_from cap) ~keep:(fun a ->
+            shares a && within_file ~upcast:(axis, a) k)
   in
   (* later axes first, as an upcast of a whole axis removes it *)
-  if operands <> [] then
-    List.iter share (List.rev (K.upcastable_dims k))
+  if operands <> [] then List.iter share (List.rev (K.upcastable_dims k))
 
 (* The rows [share_decodes] takes along an axis whose stores lie apart, as a
-   block of routed rows: each row's accumulators then take a register of
-   their own, which [held_share] bounds before [upcast_max] does. *)
+   block of routed rows: each row's accumulators then take a register of their
+   own, which [held_share] bounds before [upcast_max] does. *)
 let tile_rows (ren : Renderer.t) =
   if ren.target.device <> "CPU" then None
   else
@@ -902,10 +888,10 @@ let tile_rows (ren : Renderer.t) =
     | Some file -> Some (min K.upcast_max (file.count / held_share))
     | None -> Some unbudgeted_rows
 
-(* The outputs of a reduce of [dt] whose accumulators fill [held_share]'s
-   share of the registers, as many lanes to a register as [held] counts: the
-   most a tile of the host holds, 8 rows of 8 float32 lanes on AVX2. A host
-   that does not know its registers bounds no tile. *)
+(* The outputs of a reduce of [dt] whose accumulators fill [held_share]'s share
+   of the registers, as many lanes to a register as [held] counts: the most a
+   tile of the host holds, 8 rows of 8 float32 lanes on AVX2. A host that does
+   not know its registers bounds no tile. *)
 let tile_outputs (ren : Renderer.t) dt =
   if ren.target.device <> "CPU" then None
   else
@@ -914,17 +900,15 @@ let tile_outputs (ren : Renderer.t) dt =
         file.count / held_share * max 1 (file.bytes / computed_bytes dt))
       ren.registers
 
-(* A tile enters a value it computes, a narrow float it converts or a value
-   it loads at a computed address, into its lanes by shuffles: an insert to
-   gather the value and a broadcast of its lane across the run, where the
-   load of a stored value broadcasts it. Those take at least the time memory
-   streams a byte to a core: counted on Arrow Lake's ports, a bfloat16's
-   entry into an 8 by 8 tile takes 0.36 to 0.52 cycles, where two cores
-   stream 2.8 bytes a cycle each (gpt-oss-20b's head read at 27 GB/s, at 4.8
-   GHz). A copy of a value stored at [dt] moves twice [dt]'s bytes past the
-   value read in place: its store, and its reader's load of [dt] in place of
-   the source's, which the copy reads instead. So it costs at most an entry a
-   byte, 8 for float32. *)
+(* A tile enters a value it computes, a narrow float it converts or a value it
+   loads at a computed address, into its lanes by shuffles: an insert to gather
+   the value and a broadcast of its lane across the run, where the load of a
+   stored value broadcasts it. Those take at least the time memory streams a
+   byte to a core: counted on Arrow Lake's ports, a bfloat16's entry into an 8
+   by 8 tile takes 0.36 to 0.52 cycles, where two cores stream 2.8 bytes a cycle
+   each (gpt-oss-20b's head read at 27 GB/s, at 4.8 GHz). A copy of a value
+   stored at [dt] moves twice [dt]'s bytes past the value read in place: its
+   store, and its reader's load of [dt] in place of the source's, which the copy
+   reads instead. So it costs at most an entry a byte, 8 for float32. *)
 let copy_entries dt = 2 * Dtype.itemsize dt
-
 let held_registers k file = held k file

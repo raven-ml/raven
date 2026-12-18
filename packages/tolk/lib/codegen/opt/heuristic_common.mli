@@ -27,8 +27,8 @@ val shape_at : K.t -> int -> Ops.sint
 (** [shape_at k i] is the size of [k]'s axis [i]. *)
 
 val size_at : K.t -> int -> Bigint.t
-(** [size_at k i] is the size of [k]'s axis [i]. Raises [Invalid_argument] if
-    it is not known. *)
+(** [size_at k i] is the size of [k]'s axis [i]. Raises [Invalid_argument] if it
+    is not known. *)
 
 val holds : Shape.Sint.cond -> bool
 (** [holds c] is the truth of the comparison [c]. *)
@@ -37,7 +37,8 @@ val idx : Ops.t -> Ops.t
 (** [idx b] is the index of the access [b]. *)
 
 val indexes : Ops.t -> Ops.t -> bool
-(** [indexes r b] is [true] iff the index of [b] computes from [r], [r] aside. *)
+(** [indexes r b] is [true] iff the index of [b] computes from [r], [r] aside.
+*)
 
 val reads : Ops.t -> Ops.t -> bool
 (** [reads r b] is [true] iff the index of [b] is or computes from [r]. *)
@@ -45,20 +46,24 @@ val reads : Ops.t -> Ops.t -> bool
 val stored_addresses : K.t -> Ops.t list
 (** [stored_addresses k] is the addresses [k] stores to. *)
 
+val int_literal : Ops.t -> Bigint.t option
+(** [int_literal u] is the value of [u] if it is an integer literal
+    ({!Ops.is_literal}). *)
+
 val gcd : int -> int -> int
 (** [gcd a b] is the greatest common divisor of [a] and [b]. *)
 
 val gcd_with : int -> Bigint.t -> int
-(** [gcd_with a n] is the greatest common divisor of [n] with the positive
-    [a]. *)
+(** [gcd_with a n] is the greatest common divisor of [n] with the positive [a].
+*)
 
 val run : Ops.t -> Ops.t -> Bigint.t
 (** [run o r] is the run of [o] along the range [r]: [d] if [o] reads [r] only
     as [r / d], 1 otherwise. *)
 
 val stride : Ops.t -> Ops.t -> Bigint.t option
-(** [stride r i] is the stride of the range [r] in the index [i], when a term
-    of [i] is [r] or [r * c]: [1] or [c]. *)
+(** [stride r i] is the stride of the range [r] in the index [i], when a term of
+    [i] is [r] or [r * c]: [1] or [c]. *)
 
 val ranges_of : ?reduce:bool -> K.t -> Ops.Axis_type.t list -> Ops.t list
 (** [ranges_of ?reduce k types] is the ranges of the axes of [k] of a role in

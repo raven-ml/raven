@@ -9,9 +9,9 @@
 
     On the host a kernel's lanes are counted in its target's vector registers:
     the accumulators of its reduces take at most half of them, and each
-    conversion and each iteration a bounded number of lanes. These rules
-    decide what a GPU, whose outputs are its threads, does not count.
-    {!Heuristic} states what a kernel gets from them. *)
+    conversion and each iteration a bounded number of lanes. These rules decide
+    what a GPU, whose outputs are its threads, does not count. {!Heuristic}
+    states what a kernel gets from them. *)
 
 val on_host : Postrange.Scheduler.t -> bool
 (** [on_host k] is [true] iff [k] renders for the [CPU] device. *)
@@ -108,10 +108,11 @@ val upcast_contiguous : Postrange.Scheduler.t -> unit
     bytes of lanes is first padded to a multiple of 16 bytes, where that adds at
     most a third of its extent. *)
 
-val unroll_vector : Postrange.Scheduler.t -> fits:(int -> bool) -> int -> int -> unit
-(** [unroll_vector k ~fits unrolled axis] unrolls [axis] by the largest power
-    of two that fills a vector beside the [unrolled] lanes and that [fits]
-    admits. *)
+val unroll_vector :
+  Postrange.Scheduler.t -> fits:(int -> bool) -> int -> int -> unit
+(** [unroll_vector k ~fits unrolled axis] unrolls [axis] by the largest power of
+    two that fills a vector beside the [unrolled] lanes and that [fits] admits.
+*)
 
 val unroll_room : Postrange.Scheduler.t -> bool
 (** [unroll_room k] is whether the lanes [k] has upcast leave an unroll room:
@@ -119,19 +120,19 @@ val unroll_room : Postrange.Scheduler.t -> bool
     registers. *)
 
 val share_decodes : Postrange.Scheduler.t -> Ops.t -> unit
-(** [share_decodes k m] upcasts the output axes along which the decoded
-    operands of [k]'s summed product [m] read one value, so a tile's rows
-    share a decode of it. *)
+(** [share_decodes k m] upcasts the output axes along which the decoded operands
+    of [k]'s summed product [m] read one value, so a tile's rows share a decode
+    of it. *)
 
 val tile_rows : Renderer.t -> int option
 (** [tile_rows ren] is the most rows {!share_decodes} upcasts along an axis
-    whose stores lie apart, where [ren] renders for the [CPU] device, and
-    [None] elsewhere. *)
+    whose stores lie apart, where [ren] renders for the [CPU] device, and [None]
+    elsewhere. *)
 
 val tile_outputs : Renderer.t -> Dtype.t -> int option
 (** [tile_outputs ren dt] is the most outputs of a reduce of [dt] that the
-    accumulators' share of [ren]'s registers holds, where [ren] renders for
-    the [CPU] device and knows its registers, and [None] elsewhere. *)
+    accumulators' share of [ren]'s registers holds, where [ren] renders for the
+    [CPU] device and knows its registers, and [None] elsewhere. *)
 
 val copy_entries : Dtype.t -> int
 (** [copy_entries dt] is the most entries of a value into a host tile's lanes

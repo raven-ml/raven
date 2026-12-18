@@ -7,7 +7,6 @@
 
 open Ops
 open Shape
-
 module K = Postrange.Scheduler
 
 let debug () = Setting.value Setting.debug
@@ -30,7 +29,6 @@ let divisible s n =
 let shape_at k i = List.nth (K.full_shape k) i
 let holds = function Sint.Known b -> b | Sint.Cond u -> to_bool u
 let size_at k i = Option.get (known_size (shape_at k i))
-
 let idx b = get_idx (nth b 1)
 let indexes r b = Nodes.mem r (backward_slice ~calls:Skip (idx b))
 let reads r b = Nodes.mem r (backward_slice_with_self ~calls:Skip (idx b))
@@ -41,6 +39,7 @@ let stored_addresses k =
     (fun u -> if op u = Op.Store then Some (nth u 0) else None)
     (toposort ~calls:Skip (K.ast k))
 
+let int_literal u = known_size (Sym u)
 let rec gcd a b = if b = 0 then a else gcd b (a mod b)
 
 (* The run of [o] along the range [r]: [d] if [o] reads [r] only as [r / d], 1
@@ -51,11 +50,7 @@ let run o r =
       (fun u -> List.memq r (src u))
       (Nodes.to_list (backward_slice_with_self ~calls:Skip o))
   in
-  let divisor u =
-    if op u = Op.Div && is_literal (nth u 1) then
-      known_size (Sym (nth u 1))
-    else None
-  in
+  let divisor u = if op u = Op.Div then int_literal (nth u 1) else None in
   match List.map divisor readers with
   | Some d :: rest when List.for_all (Option.equal Bigint.equal (Some d)) rest
     ->
@@ -68,8 +63,7 @@ let stride r i =
   List.find_map
     (fun t ->
       if t == r then Some Bigint.one
-      else if op t = Op.Mul && nth t 0 == r && is_literal (nth t 1) then
-        match value (nth t 1) with `Int c -> Some c | _ -> None
+      else if op t = Op.Mul && nth t 0 == r then int_literal (nth t 1)
       else None)
     (split_uop i Op.Add)
 
