@@ -150,6 +150,7 @@ enum {
   CUDA_ERROR_NOT_SUPPORTED = 801,
   CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK = 0,
   CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES = 1,
+  CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES = 3,
   CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES = 8,
   CU_FUNC_ATTRIBUTE_CLUSTER_SIZE_MUST_BE_SET = 10,
   CU_FUNC_ATTRIBUTE_REQUIRED_CLUSTER_WIDTH = 11,
@@ -157,12 +158,15 @@ enum {
   CU_DEVICE_ATTRIBUTE_MAX_BLOCK_DIM_X = 2, /* then Y and Z */
   CU_DEVICE_ATTRIBUTE_MAX_GRID_DIM_X = 5,  /* then Y and Z */
   CU_DEVICE_ATTRIBUTE_MAX_PITCH = 11,
+  CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT = 16,
+  CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_MULTIPROCESSOR = 39,
   CU_MEMORYTYPE_UNIFIED = 4,
   CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN = 97,
   CU_DEVICE_ATTRIBUTE_CAN_FLUSH_REMOTE_WRITES = 98,
   CU_POINTER_ATTRIBUTE_RANGE_START_ADDR = 11,
   CU_POINTER_ATTRIBUTE_RANGE_SIZE = 12,
   CU_MEM_RANGE_HANDLE_TYPE_DMA_BUF_FD = 1,
+  CU_LIMIT_STACK_SIZE = 0x00,
   CU_LIMIT_MAX_L2_FETCH_GRANULARITY = 0x05,
   CU_STREAM_NON_BLOCKING = 0x1,
   CU_EVENT_DISABLE_TIMING = 0x2,
@@ -531,6 +535,7 @@ struct device {
   uint64_t converted, unconverted, last_end;
   unsigned int groups[3], threads[3]; /* a launch's most along x, y, z */
   uint64_t max_pitch; /* the most bytes of a 2D copy's pitch */
+  size_t resident;    /* the most threads the GPU runs at once */
   size_t total;       /* the context's memory, cuMemGetInfo's at open */
   _Atomic uint64_t *word;
   CUdeviceptr word_at;
@@ -777,13 +782,21 @@ static const struct rig_driver driver = {rig_cuda_room, rig_cuda_submit,
                                          rig_cuda_commit, rig_cuda_settle,
                                          rig_cuda_trim};
 
-/* Reads the GPU's limits on a launch's groups and threads, and on a 2D
-   copy's pitch, into [d]. */
+/* Reads the GPU's limits on a launch's groups and threads, on a 2D copy's
+   pitch, and on the threads it runs at once, into [d]. */
 static CUresult limits(struct device *d) {
-  int pitch = 0;
+  int pitch = 0, sms = 0, threads = 0;
   CUresult s =
       p_cuDeviceGetAttribute(&pitch, CU_DEVICE_ATTRIBUTE_MAX_PITCH, d->device);
+  if (s == CUDA_SUCCESS)
+    s = p_cuDeviceGetAttribute(&sms, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT,
+                               d->device);
+  if (s == CUDA_SUCCESS)
+    s = p_cuDeviceGetAttribute(
+        &threads, CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_MULTIPROCESSOR,
+        d->device);
   d->max_pitch = (uint64_t)pitch;
+  d->resident = (size_t)sms * (size_t)threads;
   for (int k = 0; k < 3 && s == CUDA_SUCCESS; k++) {
     int groups = 0, threads = 0;
     s = p_cuDeviceGetAttribute(&groups, CU_DEVICE_ATTRIBUTE_MAX_GRID_DIM_X + k,
@@ -1050,15 +1063,16 @@ value caml_rig_cuda_load_module(value v_self, value v_image) {
 
 /* What a launch of a function reads: the function and its module, the
    most threads a group of it has, and the most dynamic shared memory a
-   group of it takes, which load_module set; the bytes of its parameters;
-   and whether it launches plain, never through a graph: one that needs
-   clusters, which CUDA checks only at a launch, or whose node CUDA refused
-   ([unplay]). The submits write [plain] under the turn. */
+   group of it takes, which load_module set; the bytes of its parameters
+   and of a thread's local memory; and whether it launches plain, never
+   through a graph: one that needs clusters, which CUDA checks only at a
+   launch, or whose node CUDA refused ([unplay]). The submits write [plain]
+   under the turn. */
 struct function {
   CUfunction f;
   CUmodule module;
   unsigned int threads, shared;
-  size_t params;
+  size_t params, local;
   int plain;
 };
 
@@ -1088,7 +1102,7 @@ static int clustered(CUfunction f) {
 }
 
 static CUresult find(struct function *fn, CUmodule m, const char *name) {
-  int threads = 0, shared = 0;
+  int threads = 0, shared = 0, local = 0;
   CUresult s = p_cuModuleGetFunction(&fn->f, m, name);
   if (s == CUDA_SUCCESS)
     s = p_cuFuncGetAttribute(&threads, CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK,
@@ -1096,10 +1110,14 @@ static CUresult find(struct function *fn, CUmodule m, const char *name) {
   if (s == CUDA_SUCCESS)
     s = p_cuFuncGetAttribute(
         &shared, CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, fn->f);
+  if (s == CUDA_SUCCESS)
+    s = p_cuFuncGetAttribute(&local, CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES,
+                             fn->f);
   if (s == CUDA_SUCCESS) s = params_end(fn->f, &fn->params);
   fn->module = m;
   fn->threads = (unsigned int)threads;
   fn->shared = (unsigned int)shared;
+  fn->local = (size_t)local;
   fn->plain = s == CUDA_SUCCESS && clustered(fn->f);
   return s;
 }
@@ -1130,6 +1148,38 @@ value caml_rig_cuda_params(value v_fn) {
 /* The most threads a group of the struct function [v_fn] has. */
 value caml_rig_cuda_threads(value v_fn) {
   return Val_long((intnat)((struct function *)Long_val(v_fn))->threads);
+}
+
+/* CUDA holds local memory for every thread the GPU runs at once, of the
+   most bytes a thread of any function launched so far keeps, which it
+   states as the context's stack limit. A launch of a function that keeps
+   more grows it; past the GPU's free memory the launch fails with
+   CUDA_ERROR_OUT_OF_MEMORY, which ends the device (rig_cuda_submit). The
+   new holding is counted whole, as if the old were freed only after it:
+   whether CUDA frees first is unmeasured. Into [*need], the bytes of local
+   memory [fn]'s launches take if they do not fit, or 0. */
+static CUresult short_local(struct device *d, const struct function *fn,
+                            size_t *need) {
+  size_t held = 0, avail = 0, total = 0;
+  CUresult s = p_cuCtxGetLimit(&held, CU_LIMIT_STACK_SIZE);
+  *need = 0;
+  if (s != CUDA_SUCCESS || fn->local <= held) return s;
+  s = p_cuMemGetInfo_v2(&avail, &total);
+  if (s == CUDA_SUCCESS && fn->local * d->resident > avail)
+    *need = fn->local * d->resident;
+  return s;
+}
+
+/* The bytes of local memory the launches of the struct function [v_fn] take
+   on the device [v_self] if CUDA has no memory for them ([short_local]), 0
+   if it has, or CUDA's status negated. */
+value caml_rig_cuda_short(value v_self, value v_fn) {
+  struct device *d = Device_val(v_self);
+  size_t need = 0;
+  CUresult s;
+  IN_CONTEXT(s, d->context,
+             short_local(d, (struct function *)Long_val(v_fn), &need));
+  return answer(s, (intnat)need);
 }
 
 value caml_rig_cuda_forget(value v_fn) {

@@ -767,10 +767,79 @@ let no_allocation count () =
     (let p, l = C.replays g in
      (p - runs, l - plain))
 
+(* The kernels of nv/fixtures/deep.cu: [deep] and [shallow], whose threads keep
+   480 KiB and 4 KiB of local memory. *)
+let deep_image =
+  Rig_gpu_support.loader (fun () ->
+      S.fixture ~dir:"../nv/fixtures" "deep_sm89.cubin")
+
+(* cuda.h's CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT and
+   CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_MULTIPROCESSOR. *)
+let multiprocessors = 16
+let threads_per_multiprocessor = 39
+
+(* A kernel the GPU has no local memory for: CUDA holds a thread's local
+   memory for every thread the GPU runs at once, and [deep]'s 480 KiB a
+   thread need some 70 GiB of it on an RTX 5000 Ada, where a launch fails and
+   ends the device. Its resolve runs the rounds of reclamation, which give a
+   dropped buffer back to CUDA, then raises Out_of_memory for those bytes. It
+   made nothing: the device lives, and [shallow], of the same image, computes
+   right. A GPU that holds the bytes skips. *)
+let no_local_memory () =
+  S.with_ @@ fun { g; d; _ } ->
+  let resident =
+    S.attribute multiprocessors * S.attribute threads_per_multiprocessor
+  in
+  let bytes = 480 * 1024 * resident in
+  let arch = (C.facts g).arch in
+  if arch <> "sm_89" then
+    skip ~reason:(strf "deep's cubin is for sm_89, not %s" arch) ();
+  if bytes <= Rig.budget d then
+    skip
+      ~reason:(strf "the GPU holds deep's %d bytes of local memory" bytes)
+      ();
+  let image = deep_image d in
+  let dropped = 64 * 1024 * 1024 in
+  let[@inline never] drop () =
+    ignore (Sys.opaque_identity (B.create d dropped))
+  in
+  drop ();
+  Gc.full_major ();
+  let before = Rig.allocated d in
+  let refused =
+    match Rig.Image.resolve image "deep" with
+    | _ -> fail "deep's local memory was made"
+    | exception Rig.Out_of_memory (d', n) -> (Rig.equal d d', n)
+  in
+  equal (pair bool int) ~msg:"Out_of_memory's device and bytes" (true, bytes)
+    refused;
+  at_most ~msg:"the device's bytes, the dropped buffer reclaimed" int
+    ~than:(before - dropped) (Rig.allocated d);
+  equal (option string) ~msg:"the device's loss" None (Rig.lost d);
+  (* shallow's threads keep [stack] words: thread i writes i + i mod stack. *)
+  let n = 2048 and stack = 1024 in
+  let fn = require_some (Rig.Image.resolve image "shallow") in
+  let refs = [| Sub.write 0 ~at:0 |] in
+  let s = Sub.make d [| Sub.launch ~refs fn ~params:12 |] in
+  let params = Bytes.make 12 '\000' in
+  Bytes.set_int32_le params 8 (Int32.of_int n);
+  let v =
+    { Sub.groups = (n / 256, 1, 1); threads = (256, 1, 1); shared = 0; params }
+  in
+  let out = B.create ~memory:Pinned d (4 * n) in
+  Rig.Point.wait (submitted (s, [| v |]) [| out |]);
+  equal (array int) ~msg:"shallow's words"
+    (Array.init n (fun i -> i + (i mod stack)))
+    (words out n)
+
 let launches =
   group "launches"
     [
       test "launches the GPU cannot run are refused" refused_launches;
+      test
+        "a kernel the GPU has no local memory for raises Out_of_memory, \
+         having made nothing"
+        no_local_memory;
       test "a launch takes shared memory past 48 KiB, up to the largest"
         largest_shared_memory;
       test "a cached launch allocates nothing" (no_allocation 1);

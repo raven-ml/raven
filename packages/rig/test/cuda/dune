@@ -17,4 +17,5 @@
   unix
   windtrap)
  (deps
-  (glob_files fixtures/*)))
+  (glob_files fixtures/*)
+  (file ../nv/fixtures/deep_sm89.cubin)))

@@ -879,6 +879,10 @@ external entry_params : int -> int = "caml_rig_cuda_params" [@@noalloc]
 external entry_threads : int -> int = "caml_rig_cuda_threads" [@@noalloc]
 external forget : int -> unit = "caml_rig_cuda_forget" [@@noalloc]
 
+(* The bytes of local memory a function's launches take if the GPU has no
+   memory for them, 0 if it has, or CUDA's status negated. *)
+external short_local : int -> int -> int = "caml_rig_cuda_short"
+
 let image g bin =
   match load_module g.self bin with
   | m when m >= 0 ->
@@ -913,17 +917,25 @@ let entry (m : image) f =
                  "it takes %d bytes of parameters, more than the %d this GPU \
                   and driver launch"
                  n m.params_bound)
-        | p when p >= 0 ->
-            let e =
-              {
-                Rig_edge.code = entry_code p;
-                launch = Nativeint.of_int p;
-                params = Some (entry_params p);
-                threads = Some (entry_threads p);
-              }
-            in
-            m.entries <- (f, e) :: m.entries;
-            Entry e
+        | p when p >= 0 -> (
+            match short_local m.owner p with
+            | 0 ->
+                let e =
+                  {
+                    Rig_edge.code = entry_code p;
+                    launch = Nativeint.of_int p;
+                    params = Some (entry_params p);
+                    threads = Some (entry_threads p);
+                  }
+                in
+                m.entries <- (f, e) :: m.entries;
+                Entry e
+            | n when n > 0 ->
+                forget p;
+                No_memory n
+            | s ->
+                forget p;
+                fault "reading the GPU's local memory" (-s))
         | _ -> refused (strf "finding kernel %S" f) m.owner Rig_edge.Absent)
 
 external drop : int -> int -> unit = "caml_rig_cuda_drop"

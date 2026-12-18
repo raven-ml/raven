@@ -501,7 +501,17 @@ val capability : t -> Rig_cuda_abi.t
     threads above. A launch hands CUDA those [params] bytes of its parameters,
     since CUDA refuses a buffer of another size. {!entry} answers [Refused] for
     a kernel of more parameter bytes than CUDA launches on the GPU: 32,764 on
-    compute capability 7.0 or later, and 4,096 below.
+    compute capability 7.0 or later, and 4,096 below. CUDA holds local memory
+    for every thread the GPU runs at once, of the most bytes a thread of any
+    kernel launched so far keeps ([CU_LIMIT_STACK_SIZE]), and a launch of a
+    kernel that keeps more grows it. {!entry} answers [No_memory n], having
+    made nothing, for a kernel that keeps more than CUDA holds and whose
+    local memory the GPU's free memory cannot hold when the entry is made
+    ([cuMemGetInfo]), with [n] the bytes of that local memory: the bytes a
+    thread keeps ([CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES]) times the threads the
+    GPU runs at once. A launch past the free memory would fail and end the
+    device; memory taken after the entry is made, before its first launch,
+    can still do so.
 
     {!unload} destroys the device's graphs that hold a function of the image and
     forgets the keys that name one ({!section-replay}), then unloads the module.
