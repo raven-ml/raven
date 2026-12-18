@@ -24,7 +24,40 @@
     step's result, which it keeps for later calls and processes. {!linearize}
     then {!compile} run the same steps and keep nothing, for programs that live
     only as long as their caller, as a search's candidates do. Nothing here runs
-    a program or opens a device. *)
+    a program or opens a device.
+
+    A program computes what its kernel does, each operation on floats but a
+    sum's additions rounded once to its type, except that a transcendental
+    function is within the bound of its decomposition
+    ({!Transcendental.val-patterns}) and a target that flushes subnormals reads
+    and writes them as zeros of their sign. An {!Op.Mulacc} of a float narrower
+    than a float32 rounds once too, subnormals aside on a target that flushes
+    them: where the renderer's does not ({!Renderer.t.fma}) and its multiply-add
+    in a float32 does not already, it is computed in a float32 and rounded once
+    from there.
+
+    A float sum adds its terms, in each thread, into running sums of at most 256
+    terms, which it adds in order. The last running sum of a range whose trips
+    the blocks do not divide is padded with trips that add [+0]. A range whose
+    trips no literal, nor a selection between literals, states keeps one running
+    sum, and so does a GPU thread whose accumulators take more than 320 bytes,
+    which a second running sum would spill. The terms come in the order the
+    kernel's optimisations give them: an unrolled reduce adds its lanes in place
+    and adds that partial into the thread's running sum; a tensor core's step
+    adds its products at once, aligning and truncating them; a workgroup adds
+    its threads' partials in order; and a sum the schedule splits into two
+    kernels adds the second's partials in order. Where the renderer writes a
+    multiply-add of float32 or float64 values, a product is added into its
+    running sum, or into its unrolled lanes' partial, as one multiply-add,
+    rounded once, the first lane's product of a partial rounded alone. A term of
+    a sum of [n] terms so passes at most [⌈5 min(n, 256) / 4⌉ + ⌈n / 128⌉]
+    roundings, a core's step counting [5/4] a product, and [s - 1] more where
+    the schedule splits the sum into [s] partials.
+
+    An integer division or remainder whose divisor's bounds reach 0 divides by 1
+    where the divisor is 0, and selects its value there: a quotient by 0 is 0,
+    and a remainder by 0 the dividend. Boolean storage is stored as bytes: a
+    store writes 0 or 1, and a load reads any byte but 0 as true. *)
 
 (** {1:lowering Lowering} *)
 
@@ -72,53 +105,23 @@ val full_rewrite_to_sink :
     as in [where (fl[i / 64] <> 0, Σ, Invalid)]: lowering bounds the loop of a
     sum that a selection or a gated store reads by the clauses of its condition
     that are the same for a workgroup's threads, which the optimisations decide,
-    so every clause is counted. Its tensor cores' operands are then staged
+    so every clause is counted.
+
+    If [optimize], the kernel's tensor cores then read their operands staged
     through shared memory ({!Stage.operands}), and on the host its decoded
-    operand through a panel ({!Stage.decodes}), and on the host its largest
-    output loop outside any loop a back edge repeats runs in blocks
-    ({!Ops.kernel_info.split}). A float sum then adds its terms, in each thread,
-    into running sums of at most 256 terms, which it adds in order. The last
-    running sum of a range whose trips the blocks do not divide is padded with
-    trips that add [+0]. A range whose trips no literal, nor a selection between
-    literals, states keeps one running sum, and so does a GPU thread whose
-    accumulators take more than 320 bytes, which a second running sum would
-    spill. The settings {!Setting.disable_fast_idiv} and
-    {!Setting.transcendental} choose how divisions by constants and
-    transcendental functions are decomposed ({!Decomp_op.late_patterns},
-    {!Transcendental.val-patterns}). When the setting {!Setting.spec} is [1] or
-    more, [ast] is checked against {!Spec.tensor} and the result against
-    {!Spec.program}; when {!Setting.dbgtv} is not empty, a result that fails is
-    first printed on standard output ({!Uir.render}). When {!Setting.debug} is
-    [5] or more, [ast] is printed so before it is lowered.
+    operand is staged through a panel ({!Stage.decodes}) and its largest output
+    loop outside any loop a back edge repeats runs in blocks
+    ({!Ops.kernel_info.split}).
 
-    An {!Op.Mulacc} of a float narrower than a float32 rounds once, subnormals
-    aside on a target that flushes them: where [ren]'s does not
-    ({!Renderer.t.fma}) and its multiply-add in a float32 does not already, it
-    is computed in a float32 and rounded once from there.
+    The settings {!Setting.disable_fast_idiv} and {!Setting.transcendental}
+    choose how divisions by constants and transcendental functions are
+    decomposed ({!Decomp_op.late_patterns}, {!Transcendental.val-patterns}).
 
-    An integer division or remainder whose divisor's bounds reach 0 divides by 1
-    where the divisor is 0, and selects its value there: a quotient by 0 is 0,
-    and a remainder by 0 the dividend.
-
-    Boolean storage is stored as bytes: a store writes 0 or 1, and a load reads
-    any byte but 0 as true.
-
-    The lowered kernel computes what [ast] computes, each operation on floats
-    but a sum's additions rounded once to its type, except that a transcendental
-    function is within the bound of its decomposition
-    ({!Transcendental.val-patterns}) and a target that flushes subnormals reads
-    and writes them as zeros of their sign. A float sum adds its terms in the
-    order its optimisations give it: an unrolled reduce adds its lanes in place
-    and adds that partial into the thread's running sum (above); a tensor core's
-    step adds its products at once, aligning and truncating them; a workgroup
-    adds its threads' partials in order; and a sum the schedule splits into two
-    kernels adds the second's partials in order. Where [ren] writes a
-    multiply-add of float32 or float64 values, a product is added into its
-    running sum, or into its unrolled lanes' partial, as one multiply-add,
-    rounded once, the first lane's product of a partial rounded alone. A term of
-    a sum of [n] terms so passes at most [⌈5 min(n, 256) / 4⌉ + ⌈n / 128⌉]
-    roundings, a core's step counting [5/4] a product, and [s - 1] more where
-    the schedule splits the sum into [s] partials.
+    When the setting {!Setting.spec} is [1] or more, [ast] is checked against
+    {!Spec.tensor} and the result against {!Spec.program}; when {!Setting.dbgtv}
+    is not empty, a result that fails is first printed on standard output
+    ({!Uir.render}). When {!Setting.debug} is [5] or more, [ast] is printed so
+    before it is lowered.
 
     Once its workgroup barriers are placed, the kernel is checked
     ({!Uniform.check}) whatever the setting {!Setting.spec}: a barrier or a
@@ -189,7 +192,7 @@ val to_program :
     arguments packed, and the binary is the machine code {!Isa.t.asm} gives.
 
     Lowering adds no access past a buffer: the trips that padding adds, as a
-    padded running sum's ({!full_rewrite_to_sink}), are gated.
+    padded running sum's, are gated.
 
     A call of a sink inside [ast] runs its body as part of the program: before
     [ast] is lowered, each such body, its own calls first, is lowered alone

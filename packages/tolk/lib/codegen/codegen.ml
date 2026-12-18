@@ -45,6 +45,9 @@ let pm_number_params =
             | _ -> None);
       ])
 
+(* Expanding vector axes *)
+
+(* The position of each vector axis in the shapes the expander gives. *)
 let build_range_map sink =
   let ctx = Hashtbl.create 8 in
   List.iter
@@ -55,14 +58,12 @@ let build_range_map sink =
   ctx
 
 let expand_reduce r =
-  let range_srcs, others_srcs = List.partition (is Op.Range) (srcs r) in
+  let range_srcs, expanded = List.partition (is Op.Range) (srcs r) in
   let wide u =
-    List.concat
-      (List.mapi
-         (fun i s -> if Sint.(resolve (s > Int 1)) then [ i ] else [])
-         (shape u))
+    let s = shape u in
+    List.filter (fun i -> Sint.(resolve (List.nth s i > Int 1))) (upto (ndim u))
   in
-  match List.concat_map wide others_srcs with
+  match List.concat_map wide expanded with
   | [] -> None
   | new_axes ->
       let op, num_axes = reduce_arg r and x = nth r 0 in
@@ -133,18 +134,16 @@ let expander =
 (* Broadcasting and devectorizing *)
 
 let expand_broadcast x =
-  match List.map shape_opt (src x) with
-  | shapes when List.mem None shapes -> None
-  | shapes ->
-      let shapes = List.filter_map Fun.id shapes in
-      if Helpers.all_same (List.equal Sint.equal) shapes then None
-      else
-        let s = broadcast_shape shapes in
-        Some (replace x ~src:(List.map (fun u -> expand u s) (src x)))
+  let shapes = List.filter_map shape_opt (src x) in
+  let shapeless = List.compare_lengths shapes (src x) <> 0 in
+  if shapeless || Helpers.all_same equal_shape shapes then None
+  else
+    let s = broadcast_shape shapes in
+    Some (replace x ~src:(List.map (fun u -> expand u s) (src x)))
 
 let broadcast_and_devec_wmma b =
   let shapes = List.map (fun u -> without_last (shape u)) (src b) in
-  if List.for_all (function [] -> true | _ -> false) shapes then None
+  if List.for_all List.is_empty shapes then None
   else
     let s = broadcast_shape shapes in
     let expanded =
@@ -218,10 +217,7 @@ let do_stack_wmma u =
     assert (ndim u = 1);
     let unpack b =
       if whole b then b
-      else
-        stack
-          (List.map (Lanes.at b)
-             (List.map (fun i -> [ i ]) (upto (max_numel b))))
+      else stack (List.map (fun i -> Lanes.at b [ i ]) (upto (max_numel b)))
     in
     Some (replace u ~src:(List.map unpack (src u)))
   end
@@ -274,6 +270,55 @@ let devectorizer2 =
           (fun m -> selected_lane (m "a") (m "i"));
       ])
 
+(* The access [x] of boolean storage through bytes. A boolean is a byte that is
+   not 0, and its storage can hold any byte: it is stored as a uint8 cast from
+   it, and loaded as a uint8 cast to it. *)
+let byte_access x =
+  let at = Renderer.with_storage (nth x 0) Dtype.Uint8 in
+  let src =
+    match srcs x with
+    | [] -> [ at ]
+    | v :: rest -> at :: cast v Dtype.Uint8 :: rest
+  in
+  let x' = replace x ~src in
+  if is Op.Store x then x' else cast x' Dtype.Bool
+
+(* The accesses are restated while they are vectors, so that a renderer that
+   computes on vectors converts a vector. A load of a view is the view of a
+   load, so that a byte that fills several lanes is converted once. *)
+let pm_byte_access =
+  let views = ops [ Op.Reshape; Op.Expand; Op.Permute ] in
+  pm (fun () ->
+      [
+        rule
+          (Upat.op Op.Load
+             ~src:[ Upat.v ~op:views ~dtype:[ Dtype.Bool ] ~name:"at" () ])
+          (fun m ->
+            let at = m "at" in
+            Some (with_first at (load (nth at 0) [])));
+        rule
+          (Upat.v
+             ~op:(ops [ Op.Load; Op.Store ])
+             ~src:[ Upat.var ~dtype:[ Dtype.Bool ] "at" ]
+             ~allow_any_len:true ~name:"x" ())
+          (fun m -> Some (byte_access (m "x")));
+      ])
+
+(* Once no access goes through boolean storage, what is left of it, a define or
+   a view that is a call's argument, is restated as bytes. *)
+let pm_bool_storage =
+  pm (fun () ->
+      [
+        rule
+          (Upat.v
+             ~op:(Op.Set.union Op.Set.defines (ops [ Op.Bitcast ]))
+             ~dtype:[ Dtype.Bool ] ~name:"x" ())
+          (fun m ->
+            let x = m "x" in
+            if in_memory x then Some (Renderer.with_storage x Dtype.Uint8)
+            else None);
+      ])
+
 (* Reductions *)
 
 let fix_group_for_reduce x =
@@ -300,39 +345,75 @@ let fix_group_for_reduce x =
       (* NOTE: we remove all horizontal reduces here, they remain in the first reduce *)
       Some (reduce buf (fst (reduce_arg x)) reduce_loop)
 
-(* An association list keeps the order its keys were first added in, as the
-   Python dictionaries it stands for do. *)
-let add_to key equal x l =
-  if List.exists (fun (k, _) -> equal k key) l then
-    List.map (fun (k, xs) -> if equal k key then (k, xs @ [ x ]) else (k, xs)) l
-  else l @ [ (key, [ x ]) ]
+(* The elements of [l] by their [key], keys and elements in the order they come,
+   as the Python dictionaries this stands for keep them. *)
+let group_by key equal l =
+  let add groups x =
+    let k = key x in
+    if List.exists (fun (k', _) -> equal k' k) groups then
+      List.map
+        (fun (k', xs) -> (k', if equal k' k then xs @ [ x ] else xs))
+        groups
+    else groups @ [ (k, [ x ]) ]
+  in
+  List.fold_left add [] l
 
 let same_nodes s0 s1 =
   Nodes.cardinal s0 = Nodes.cardinal s1
   && Nodes.fold (fun u ok -> ok && Nodes.mem u s1) s0 true
 
+(* [ends] in layers, none of one reaching another of it, each end in the first
+   that takes it. A copy that reads what another copy of the same range stored
+   runs after it, in a loop of its own: merged, the loop would contain
+   itself. *)
+let layers ends =
+  let slices = Tbl.create 8 in
+  let slice e =
+    match Tbl.find_opt slices e with
+    | Some s -> s
+    | None ->
+        let s = backward_slice ~calls:Skip e in
+        Tbl.replace slices e s;
+        s
+  in
+  let reaches e x = x != e && Nodes.mem x (slice e) in
+  let rec place e = function
+    | [] -> [ [ e ] ]
+    | l :: ls when List.exists (fun x -> reaches e x || reaches x e) l ->
+        l :: place e ls
+    | l :: ls -> (l @ [ e ]) :: ls
+  in
+  List.fold_left (fun ls e -> place e ls) [] ends
+
+(* The end [e] with the ranges [r] of its own loop renamed [tr]. The ends of
+   [others] close some of [r] for loops of their own, and stand aside as holes
+   while [e] is renamed. *)
+let rename_loop r tr ~others e =
+  let holes =
+    List.mapi
+      (fun i x -> (x, range ~axis_type:Placeholder (Int 1) [ -1; i ]))
+      others
+  in
+  let sub pairs e = substitute ~calls:Skip ~pass:Fixed_point e pairs in
+  e
+  |> sub (holes @ List.combine r tr)
+  |> sub (List.map (fun (x, hole) -> (hole, x)) holes)
+
+(* Ends that share their ranges and nesting context merge, unless one reaches
+   another. An end that closes a range an earlier end closes, at another nesting
+   depth or along other ranges, gets ranges of its own, so that each range maps
+   to one end. Reductions that share a loop can stop closing the same ranges: a
+   sum over [i] and [k] of a source that does not read [i] closes [k] alone,
+   where a maximum beside it closes [k] within [i]'s loop. *)
 let merge_reduce_ends sink =
-  (* merge ENDs that share the same range and nesting context *)
-  (* An END that closes a range an earlier END closes, at another nesting depth
-     or along other ranges, gets cloned RANGEs so each RANGE maps to one END.
-     Reductions that share a loop can stop closing the same ranges: a sum over
-     [i] and [k] of a source that does not read [i] closes [k] alone, where a
-     maximum beside it closes [k] within [i]'s loop. *)
   let slice = Nodes.to_list (backward_slice ~calls:Skip sink) in
-  let range_to_ends =
+  let ends = List.filter (is Op.End) slice in
+  let last_axis =
     List.fold_left
-      (fun acc u ->
-        if is Op.End u then add_to (srcs u) (List.equal ( == )) u acc else acc)
-      [] slice
+      (fun m u -> if is Op.Range u then max m (List.hd (axis_id u)) else m)
+      (-1) slice
   in
-  let subs = ref [] and claimed = Tbl.create 16 in
-  let next_axis =
-    ref
-      (1
-      + List.fold_left
-          (fun m u -> if is Op.Range u then max m (List.hd (axis_id u)) else m)
-          (-1) slice)
-  in
+  let next_axis = ref (last_axis + 1) and claimed = Tbl.create 16 in
   let clone rr =
     if not (Tbl.mem claimed rr) then rr
     else
@@ -340,75 +421,31 @@ let merge_reduce_ends sink =
       incr next_axis;
       replace rr ~arg:(Range { axis_type = axis_type rr; axis_id })
   in
-  (* Ends of one context merge unless one reaches another: a copy that reads
-     what another copy of the same range stored runs after it, in a loop of its
-     own, and merged it would contain itself. *)
-  let slices = Tbl.create 8 in
-  let reaches e x =
-    let s =
-      match Tbl.find_opt slices e with
-      | Some s -> s
-      | None ->
-          let s = backward_slice ~calls:Skip e in
-          Tbl.replace slices e s;
-          s
+  (* what replaces each of [merging], ends of the ranges [r] *)
+  let merge r merging =
+    let tr = List.map clone r in
+    List.iter (fun rr -> Tbl.replace claimed rr ()) tr;
+    let renamed =
+      if List.equal ( == ) r tr then merging
+      else
+        let closes x = List.exists (fun rr -> List.memq rr (srcs x)) r in
+        let other x = closes x && not (List.memq x merging) in
+        List.map (rename_loop r tr ~others:(List.filter other ends)) merging
     in
-    x != e && Nodes.mem x s
+    match (merging, renamed) with
+    | [ e ], [ e' ] -> if e' == e then [] else [ (e, e') ]
+    | _ ->
+        let merged = end_ (group (List.map (fun e -> nth e 0) renamed)) tr in
+        List.map (fun e -> (e, merged)) merging
   in
-  let apart e l = List.for_all (fun x -> not (reaches e x || reaches x e)) l in
-  let layers ends =
-    let rec place e = function
-      | [] -> [ [ e ] ]
-      | l :: ls -> if apart e l then (l @ [ e ]) :: ls else l :: place e ls
-    in
-    List.fold_left (fun ls e -> place e ls) [] ends
+  let merge_all (r, ends) =
+    group_by ranges same_nodes ends
+    |> List.concat_map (fun (_, ends) -> layers ends)
+    |> List.concat_map (merge r)
   in
-  (* A clone renames the ranges of its own loop only: the other ends that close
-     any of [r], along other ranges too, stand aside as holes while it is
-     renamed. An end inside its loop closes none of [r]. *)
-  let all_ends = List.filter (is Op.End) slice in
-  let renamed ends r tr e =
-    let closes x = List.exists (fun rr -> List.memq rr (srcs x)) r in
-    let others =
-      List.filter (fun x -> closes x && not (List.memq x ends)) all_ends
-    in
-    let holes =
-      List.mapi
-        (fun i x -> (x, range ~axis_type:Placeholder (Int 1) [ -1; i ]))
-        others
-    in
-    let sub e pairs = substitute ~calls:Skip ~pass:Fixed_point e pairs in
-    sub
-      (sub e (holes @ List.combine r tr))
-      (List.map (fun (x, h) -> (h, x)) holes)
-  in
-  List.iter
-    (fun (r, ends) ->
-      let by_ctx =
-        List.fold_left (fun acc e -> add_to (ranges e) same_nodes e acc) [] ends
-      in
-      List.iter
-        (fun ends ->
-          let tr = List.map clone r in
-          List.iter (fun rr -> Tbl.replace claimed rr ()) tr;
-          let mapped =
-            if List.equal ( == ) r tr then ends
-            else List.map (renamed ends r tr) ends
-          in
-          match mapped with
-          | [ e ] when e == List.hd ends -> ()
-          | _ ->
-              let merged =
-                match mapped with
-                | [ e ] -> e
-                | _ -> end_ (group (List.map (fun e -> nth e 0) mapped)) tr
-              in
-              List.iter (fun e -> subs := (e, merged) :: !subs) ends)
-        (List.concat_map (fun (_, ends) -> layers ends) by_ctx))
-    range_to_ends;
-  match !subs with
+  match List.concat_map merge_all (group_by srcs (List.equal ( == )) ends) with
   | [] -> None
-  | subs -> Some (substitute ~calls:Skip ~pass:Fixed_point sink (List.rev subs))
+  | subs -> Some (substitute ~calls:Skip ~pass:Fixed_point sink subs)
 
 let lower_reduce (slots, ren) r =
   match srcs r with
@@ -467,55 +504,6 @@ let pm_add_loads =
         rule (Upat.op Op.Index ~name:"x") (fun m ->
             let x = m "x" in
             Some (replace x ~src:(nth x 0 :: List.map maybe_load (srcs x))));
-      ])
-
-(* The access [x] of boolean storage through bytes. A boolean is a byte that is
-   not 0, and its storage can hold any byte: it is stored as a uint8 cast from
-   it, and loaded as a uint8 cast to it. *)
-let byte_access x =
-  let at = Renderer.with_storage (nth x 0) Dtype.Uint8 in
-  let src =
-    match srcs x with
-    | [] -> [ at ]
-    | v :: rest -> at :: cast v Dtype.Uint8 :: rest
-  in
-  let x' = replace x ~src in
-  if is Op.Store x then x' else cast x' Dtype.Bool
-
-(* The accesses are restated while they are vectors, so that a renderer that
-   computes on vectors converts a vector. A load of a view is the view of a
-   load, so that a byte that fills several lanes is converted once. *)
-let pm_byte_access =
-  let views = ops [ Op.Reshape; Op.Expand; Op.Permute ] in
-  pm (fun () ->
-      [
-        rule
-          (Upat.op Op.Load
-             ~src:[ Upat.v ~op:views ~dtype:[ Dtype.Bool ] ~name:"at" () ])
-          (fun m ->
-            let at = m "at" in
-            Some (with_first at (load (nth at 0) [])));
-        rule
-          (Upat.v
-             ~op:(ops [ Op.Load; Op.Store ])
-             ~src:[ Upat.var ~dtype:[ Dtype.Bool ] "at" ]
-             ~allow_any_len:true ~name:"x" ())
-          (fun m -> Some (byte_access (m "x")));
-      ])
-
-(* Once no access goes through boolean storage, what is left of it, a define or
-   a view that is a call's argument, is restated as bytes. *)
-let pm_bool_storage =
-  pm (fun () ->
-      [
-        rule
-          (Upat.v
-             ~op:(Op.Set.union Op.Set.defines (ops [ Op.Bitcast ]))
-             ~dtype:[ Dtype.Bool ] ~name:"x" ())
-          (fun m ->
-            let x = m "x" in
-            if in_memory x then Some (Renderer.with_storage x Dtype.Uint8)
-            else None);
       ])
 
 (* A bitcast of memory that changes the shape reinterprets the pointer; of a
@@ -607,39 +595,27 @@ let pm_prepare_alu =
 
 (* Barriers *)
 
-let is_local_store x = is Op.Store x && addrspace (nth x 0) = Some Dtype.Local
-let is_local_load x = is Op.Load x && addrspace (nth x 0) = Some Dtype.Local
+let is_local access x = is access x && addrspace (nth x 0) = Some Dtype.Local
 
-(* A call's body is lowered alone, so its barriers order only its own accesses:
-   to order those it makes through its LOCAL arguments against its caller's, the
-   caller counts the call as an access of each of them. *)
-let local_args x =
-  List.filter_map
-    (fun a -> if addrspace a = Some Dtype.Local then Some (buf_uop a) else None)
-    (src_without_body x)
-
-let body_has f x =
-  is Op.Call x && List.exists f (toposort ~calls:Enter (Ops.body x))
-
-(* The LOCAL buffers [x] writes: a local store's, or a call's LOCAL arguments'
-   where its body, or a body that body calls, stores to LOCAL memory. *)
-let local_writes x =
-  if is_local_store x then [ buf_uop x ]
-  else if body_has is_local_store x then local_args x
+(* The LOCAL buffers [x] accesses through [access], a load or a store: its own,
+   or a call's LOCAL arguments where its body, or a body that body calls, makes
+   such an access. A call's body is lowered alone, so its barriers order only
+   its own accesses: to order those it makes through its LOCAL arguments against
+   its caller's, the caller counts the call as an access of each of them. *)
+let local_buffers access x =
+  if is_local access x then [ buf_uop x ]
+  else if
+    is Op.Call x
+    && List.exists (is_local access) (toposort ~calls:Enter (Ops.body x))
+  then
+    src_without_body x
+    |> List.filter (fun a -> addrspace a = Some Dtype.Local)
+    |> List.map buf_uop
   else []
 
-(* The buffers [x] reads: a load's, or a call's LOCAL arguments' where its body
-   loads from LOCAL memory. *)
-let reads x =
-  if is Op.Load x then [ buf_uop (nth x 0) ]
-  else if body_has is_local_load x then local_args x
-  else []
-
-let writes_local x = local_writes x <> []
-
+(* Loads from a LOCAL buffer that depend, through an AFTER, on stores to LOCAL
+   memory need a workgroup barrier. *)
 let add_raw_barrier after =
-  (* loads from a LOCAL buffer that depend (via AFTER) on stores to LOCAL memory
-     need a workgroup barrier *)
   if addrspace after <> Some Dtype.Local then None
   else
     (* one toposort over all the deps *)
@@ -648,37 +624,32 @@ let add_raw_barrier after =
         ~gate:(fun x -> not (is Op.Barrier x))
         (sink (srcs after))
     in
-    if not (List.exists writes_local deps) then None
+    if List.for_all (fun x -> local_buffers Op.Store x = []) deps then None
     else Some (Ops.after (nth after 0) [ v Op.Barrier ~src:(srcs after) ])
 
+(* A LOCAL buffer stored and loaded in the same loop needs a barrier at the end
+   of the loop's body. *)
 let add_war_barrier end_ =
-  (* a LOCAL buffer stored and loaded in the same loop needs a barrier at the
-     end of the loop body *)
-  let rngs =
-    List.filter
-      (fun r ->
-        List.mem (axis_type r) Axis_type.[ Weak; Loop ]
-        && Dtype.Value.(vmax r > of_int 0))
-      (ended_ranges end_)
+  let repeats r =
+    List.mem (axis_type r) Axis_type.[ Weak; Loop ]
+    && Dtype.Value.(vmax r > of_int 0)
   in
-  let body = nth end_ 0 in
+  let rngs = List.filter repeats (ended_ranges end_) and body = nth end_ 0 in
   if rngs = [] || is Op.Barrier body then None
   else
     let sl = Nodes.to_list (backward_slice_with_self ~calls:Skip body) in
     (* only stores that are inside this loop body (not in the backward slice
        through AFTER chains from other loops) *)
-    let store_bufs =
+    let inside x = List.exists (fun r -> Nodes.mem r (ranges x)) rngs in
+    let stored =
       List.concat_map
-        (fun x ->
-          if List.exists (fun r -> Nodes.mem r (ranges x)) rngs then
-            local_writes x
-          else [])
+        (fun x -> if inside x then local_buffers Op.Store x else [])
         sl
     in
-    (* a load whose buffer matches a local store's buffer is necessarily a local
-       load *)
-    let read_back x = List.exists (fun b -> List.memq b store_bufs) (reads x) in
-    if not (List.exists read_back sl) then None
+    let reads_back x =
+      List.exists (fun b -> List.memq b stored) (local_buffers Op.Load x)
+    in
+    if not (List.exists reads_back sl) then None
     else Some (replace end_ ~src:(v Op.Barrier ~src:[ body ] :: srcs end_))
 
 let pm_implicit_barriers =

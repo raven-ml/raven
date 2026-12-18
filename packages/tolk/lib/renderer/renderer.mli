@@ -394,7 +394,7 @@ type t = private {
           target writes it, rounds once to [dt], subnormals aside on a target
           that flushes them. Code generation rewrites a float narrower than a
           float32 otherwise, unless its multiply-add in a float32 already rounds
-          once ({!Codegen.full_rewrite_to_sink}). *)
+          once ({!Codegen}). *)
   render : Ops.t list -> string;
       (** [render uops] is the source of the linearized kernel [uops]: a listing
           of its instructions, where [isa] is some. *)

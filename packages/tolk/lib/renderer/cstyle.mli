@@ -81,7 +81,7 @@
     and takes its sign after, and a shift whose count's own bounds leave the
     width shifts by the count's low bits and selects the result past it. A
     division by 0 is left undefined: code generation hands the renderer none
-    ({!Codegen.full_rewrite_to_sink}).
+    ({!Codegen}).
 
     An operation on a float the language has no arithmetic for,
     {!Dtype.Bfloat16} in {!clang} and {!hip} and the 8-bit floats in {!cuda} and

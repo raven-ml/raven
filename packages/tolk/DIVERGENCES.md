@@ -5923,7 +5923,7 @@ into D183, which holds its rule, its reason and its pins.
 - **tinygrad:** `codegen/__init__.py` (`_is_local_store`,
   `add_raw_barrier` and `add_war_barrier`), whose walks of an AFTER's
   dependencies and of a loop's body do not enter call bodies.
-- **tolk:** `Codegen.local_writes` and `Codegen.reads`, which
+- **tolk:** `Codegen.local_buffers`, which
   `Codegen.add_raw_barrier` and `Codegen.add_war_barrier` take.
 - **Differs:** a call whose body, or a body that body calls, stores to LOCAL
   memory writes each of its LOCAL arguments' buffers, and one whose body

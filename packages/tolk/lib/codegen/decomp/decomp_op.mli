@@ -49,7 +49,7 @@ val simplifying_patterns : Op.Set.t -> (unit, Ops.t) Ops.Pattern_matcher.t
     - {!Op.Threefry} to {!threefry2x32} if [ops] lacks it.
 
     A divisor is never 0: code generation divides by 1 where one is
-    ({!Codegen.full_rewrite_to_sink}).
+    ({!Codegen}).
 
     A division or remainder of a committed integer reads a weak constant divisor
     in the integer's type, here and in {!late_patterns}: on int8, a divisor of
