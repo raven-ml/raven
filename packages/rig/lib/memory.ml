@@ -1359,8 +1359,8 @@ let uncache (d, pick) =
 let every _ = true
 
 (* Under [d]'s lock: [uncache] of all of [d]'s cache. A lost [d] caches nothing
-   more ([fate]), so the drains of a closed device find it empty and allocate
-   nothing here. *)
+   more ([fate], [cache_code]): once a drain moved what it cached before, the
+   drains of a closed device allocate nothing here. *)
 let uncache_all d =
   if not (Int_map.is_empty d.live.cache) then uncache (d, every)
 
