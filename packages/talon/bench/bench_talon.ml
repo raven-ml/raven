@@ -27,50 +27,9 @@ let in_data f =
   Sys.chdir start_dir;
   r
 
-let customers_csv, transactions_csv = Fixtures.generate ()
-
-(* [load text columns categories] reads the CSV [text] as [columns], its text
-   columns [categories] as categoricals, as pandas reads them. *)
-let load text columns categories =
-  let format = Talon_csv.format columns in
-  let table =
-    Error.get_ok (Talon_csv.decode format (Bytesrw.Bytes.Reader.of_string text))
-  in
-  let q = Error.get_ok (Kit.categorize categories (Query.of_table table)) in
-  Error.get_ok (Query.run q)
-
+let customers, transactions = Fixtures.generate ()
 let string = Type.Any Type.string
-let int32 = Type.Any Type.int32
 let float64 = Type.Any Type.float64
-
-let transactions =
-  load transactions_csv
-    [
-      ("transaction_id", int32);
-      ("customer_id", int32);
-      ("region", string);
-      ("category", string);
-      ("channel", string);
-      ("amount", float64);
-      ("quantity", int32);
-      ("discount", float64);
-      ("promo", string);
-      ("event_date", string);
-    ]
-    [ "region"; "category"; "channel"; "promo" ]
-
-let customers =
-  load customers_csv
-    [
-      ("customer_id", int32);
-      ("segment", string);
-      ("region", string);
-      ("status", string);
-      ("loyalty_score", float64);
-      ("tenure_years", int32);
-    ]
-    [ "segment"; "region"; "status" ]
-
 let amount = Col.float "amount"
 
 (* [total q] is the sum of [q]'s amounts. *)

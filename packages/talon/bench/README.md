@@ -1,19 +1,16 @@
 # Talon Benchmarks
 
-This directory hosts lightweight benchmarks for Talon: filter, group, join and
-sort over a 40k-row fixture, whose text columns load as categoricals.
-
 ## Fixtures
 
-`fixtures.ml` draws two synthetic CSV texts from Nx's generator, keyed by
-20240127, so they are the same on every machine:
+At startup, `bench_talon.exe` builds two tables for the filter, group,
+join and sort rows. `fixtures.ml` draws them from Nx's generator with key
+`20240127`.
 
-- `customers.csv`: 1.5k customer records with segments, regions, and loyalty
-  metadata.
-- `transactions.csv`: 40k point-of-sale transactions linked to customers with
-  category, channel, discount, and amount columns.
+- `customers` holds 1,500 customers with segments, regions and loyalty scores.
+- `transactions` holds 40,000 purchases linked to customers. Each has a
+  category, channel, discount and amount.
 
-`bench_talon.exe` draws them when it starts.
+The categorical columns use dictionaries sorted in byte order.
 
 `data/nulls.parquet` holds 2^20 rows of a nullable float64 and a nullable bool
 column, 10% nulls each, for the `Talon_parquet/read-nullable` row. pyarrow
@@ -83,5 +80,6 @@ with quoted fields.
 dune build @packages/talon/bench/bench
 ```
 
-The executable first checks each query's rows and amount against what pandas
-computes, then measures. `talon.thumper` holds the per-machine baselines.
+Before measuring, the executable checks row counts and amounts for the
+filter, group, customer lookup and sort against values computed with pandas.
+`talon.thumper` holds the per-machine baselines.
