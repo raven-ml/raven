@@ -777,8 +777,40 @@ let scan_scatter xs c0 =
   in
   fst (Rune.scan' step ~init:c0 xs)
 
+(* [levels_summed at s] chains nine levels and sums them, as a likelihood over a
+   tree's levels does: level [l] reduces a [45; b] float64 producer through an
+   [8; 45] matrix to the scalar the next level reads, [b] from 256 to 1, and the
+   sum reads each scalar again. Its constants are placed at [at]. *)
+let levels_summed at =
+  let terms = 45 and rows = 8 in
+  let n = Nx.init f64 [| terms; 1 |] (fun i -> float i.(0)) in
+  let g = Nx.place at (Nx.lgamma (Nx.add_s n 1.)) and n = Nx.place at n in
+  let c =
+    Nx.init f64 [| rows; terms |] (fun i ->
+        1. /. float (1 + (((i.(0) * 7) + (i.(1) * 3)) mod 13)))
+  in
+  let c = Nx.place at c in
+  let tau b =
+    Nx.place at
+      (Nx.init f64 [| 1; b |] (fun i -> 1.5 +. (float (i.(1) mod 11) /. 10.)))
+  in
+  let taus = List.map tau [ 256; 128; 64; 32; 16; 8; 4; 2; 1 ] in
+  let level s tau =
+    let x = Nx.mul s tau in
+    let w = Nx.exp (Nx.sub (Nx.sub (Nx.mul n (Nx.log x)) x) g) in
+    Nx.sum (Nx.log (Nx.matmul (Nx.mul s c) w))
+  in
+  fun s ->
+    let zero = Nx.zeros_like s in
+    let step (acc, prev) tau =
+      let v = level (Nx.add s (Nx.mul_s prev 1e-300)) tau in
+      (Nx.add acc v, v)
+    in
+    fst (List.fold_left step (zero, zero) taus)
+
 let jit_rows () =
   let x = x64 () and a = one () and b = one () in
+  let level_scale = host (Nx.scalar f64 1.) in
   let hist_positions = positions hist_k hist and hist_updates = floats hist_k in
   let hist_into = floats hist in
   let scan_rows = between f32 40 0. 1. [| 64; scan_k |] in
@@ -1252,6 +1284,11 @@ let jit_rows () =
                let w = waves grid r in
                Nx.sum (Nx.div w (Nx.add_s (Nx.mul w w) 1.)))))
       (fun g -> synced (g radius));
+    (* Nine chained levels returned summed: stored, each level is reduced once,
+       where computed in each reader the sum reduces every level again. *)
+    warm "levels-summed-float64-9x45x8"
+      (fun () -> Rune.jit' (levels_summed Nx.Host.on))
+      (fun f -> synced (f level_scale));
     (* A running sum over the negated logs of uniform draws, as nested
        sampling's error estimate: its windows of 16 read each element up to 16
        times, which compute each draw and its log once when stored. *)
@@ -2997,6 +3034,16 @@ let gpu_rows g =
               in
               fun () -> ignore (synced2 (f x)));
         };
+      (* Nine chained levels returned summed, as the host's row: stored, each
+         level is reduced once. *)
+      on_gpu g "levels-summed-float64-9x45x8"
+        {
+          at =
+            (fun at ->
+              let f = Rune.jit' (levels_summed at) in
+              let s = Nx.place at (Nx.scalar f64 1.) in
+              fun () -> ignore (synced (f s)));
+        };
       (* A float64 sine, hundreds of operations an element, read by a sum and by
          an elementwise output: their two kernels read it stored, or each
          computes it. *)
@@ -3305,6 +3352,26 @@ let gpu_rows g =
               let s = Nx.Ptree.(list tensor) in
               let f = Rune.jit Nx.Ptree.(s @-> returns s) selected in
               fun () -> ignore (synced_all s (f gs)));
+        };
+      (* A sum of 64 terms read by two scalar results, [v + Σ y] over 4096
+         terms and [2 v]: one kernel stores it and each reads it, a launch
+         more than computing it in each. *)
+      on_gpu g "sum-read-by-two-scalars-64"
+        {
+          at =
+            (fun at ->
+              let draw k n =
+                Nx.place at (Nx.Rng.uniform ~key:(Nx.Rng.key k) f32 [| n |])
+              in
+              let x = draw 70 64 and y = draw 71 4096 in
+              let f =
+                Rune.jit
+                  Nx.Ptree.(tensor @-> tensor @-> returns (pair tensor tensor))
+                  (fun x y ->
+                    let v = Nx.sum x in
+                    (Nx.add v (Nx.sum y), Nx.mul_s v 2.))
+              in
+              fun () -> ignore (synced2 (f x y)));
         };
       (* A float32 scalar of 368 operations read by two kernels of other
          domains: just past the budget past which a scalar several kernels
