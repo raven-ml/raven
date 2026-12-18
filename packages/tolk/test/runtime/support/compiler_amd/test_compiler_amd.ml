@@ -7,6 +7,18 @@ let kernel =
   a[0] += b[0];
 }|}
 
+(* A kernel that calls functions of the device libraries, declared as the
+   renderer declares them. Linked in, they are inlined and their names leave the
+   code object; a call left unresolved keeps its function's name there. *)
+let device_calls =
+  {|typedef long unsigned int size_t;
+extern "C" __attribute__((device, const)) size_t __ockl_get_group_id(unsigned int);
+extern "C" __attribute__((device, const)) float __ocml_sqrt_f32(float);
+extern "C" __attribute__((global)) void roots(float *a) {
+  size_t i = __ockl_get_group_id(0);
+  a[i] = __ocml_sqrt_f32(a[i]);
+}|}
+
 (* A loop that exits on its data, written as the renderer writes a loop of no
    bound, its test at the end: it counts a nonzero word's set bits by clearing
    the lowest until none is left, which loop idiom recognition replaces by a
@@ -232,6 +244,11 @@ let hip_tests =
           let lib = compile kernel in
           starts_with ~prefix:"\x7fELF" lib;
           contains ~sub:"add" lib);
+      test "links the device libraries' functions a kernel calls" (fun () ->
+          let lib = compile device_calls in
+          starts_with ~prefix:"\x7fELF" lib;
+          not_contains ~sub:"__ockl_get_group_id" lib;
+          not_contains ~sub:"__ocml_sqrt_f32" lib);
       test "assembles a source whose first line is .text" (fun () ->
           starts_with ~prefix:"\x7fELF" (compile assembly));
       casts_to_bf16_compile;
@@ -303,8 +320,8 @@ let hip_tests =
           | exception Compiler.Compile_error msg ->
               in_order ~subs:[ "compile failed"; "undeclared_name" ] msg);
       test
-        "a source that code generation rejects raises Compile_error with \
-         comgr's step and log" (fun () ->
+        "a source that code generation rejects raises Compile_error with the \
+         compile's step and comgr's log" (fun () ->
           let src =
             {|extern "C" __attribute__((global)) void f(int *a) {
   asm volatile("v_not_an_instruction v0");
@@ -315,7 +332,7 @@ let hip_tests =
           | _ -> fail "code generation assembled an unknown instruction"
           | exception Compiler.Compile_error msg ->
               in_order
-                ~subs:[ "code generation failed"; "cannot compile inline asm" ]
+                ~subs:[ "compile failed"; "cannot compile inline asm" ]
                 msg);
       cases "a source comgr rejects raises Compile_error"
         ~id:(Printf.sprintf "%S")

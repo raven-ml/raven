@@ -14,13 +14,12 @@
      worker COMGR
 
    COMGR is comgr's library. A request holds the ISA, the assemble flag ("0" or
-   "1"), the count then the options of the compile, the count then the options
-   of code generation, the major and minor version from which comgr is given
-   the next options in both steps, the count then those options, each
-   NUL-terminated, then the source. A request whose ISA is empty asks comgr's
-   version instead, replied as MAJOR.MINOR. A reply holds the code object, as
-   compiler_worker.h says. Diagnostics (comgr's, LLVM's) go to standard
-   error. */
+   "1"), the count then the options of the compile, the major and minor version
+   from which the compile is given the next options, the count then those
+   options, each NUL-terminated, then the source. A request whose ISA is empty
+   asks comgr's version instead, replied as MAJOR.MINOR. A reply holds the code
+   object, as compiler_worker.h says. Diagnostics (comgr's, LLVM's) go to
+   standard error. */
 
 #include "compiler_worker.h"
 
@@ -89,9 +88,8 @@ enum { DATA_KIND_SOURCE = 1, DATA_KIND_LOG = 5, DATA_KIND_EXECUTABLE = 8 };
 
 /* Version 3 renumbered the languages and actions. */
 static struct {
-  uint32_t language_hip, compile_source_with_device_libs_to_bc,
-      codegen_bc_to_relocatable, link_relocatable_to_executable,
-      assemble_source_to_relocatable;
+  uint32_t language_hip, compile_source_to_relocatable,
+      link_relocatable_to_executable, assemble_source_to_relocatable;
 } enums;
 
 /* comgr's version, once loaded. */
@@ -133,13 +131,11 @@ static bool load(const char *path) {
     }
   comgr.get_version(&version.major, &version.minor);
   if (version.major >= 3)
-    enums.language_hip = 3, enums.compile_source_with_device_libs_to_bc = 12,
-    enums.codegen_bc_to_relocatable = 4,
+    enums.language_hip = 3, enums.compile_source_to_relocatable = 13,
     enums.link_relocatable_to_executable = 7,
     enums.assemble_source_to_relocatable = 8;
   else
-    enums.language_hip = 4, enums.compile_source_with_device_libs_to_bc = 15,
-    enums.codegen_bc_to_relocatable = 6,
+    enums.language_hip = 4, enums.compile_source_to_relocatable = 16,
     enums.link_relocatable_to_executable = 9,
     enums.assemble_source_to_relocatable = 10;
   return true;
@@ -161,13 +157,13 @@ static char *get_data(data_set_t set, uint32_t kind, size_t *size) {
 }
 
 /* Compiles, or assembles, [src] and replies with the code object or why
-   comgr failed. A step that fails leaves the steps after it undone. comgr's
-   objects are released before it returns: the process serves other compiles. */
+   comgr failed. A step that fails leaves the steps after it undone. comgr's objects are released before it returns: the process serves
+   other compiles. */
 static void compile_hip(const char *src, size_t src_size, const char *isa,
-                        bool assemble, struct options compile,
-                        struct options codegen) {
+                        bool assemble, struct options compile) {
   action_info_t info;
-  data_set_t sets[4]; /* source, bitcode, relocatable, executable */
+  enum { SOURCE, RELOCATABLE, EXECUTABLE, SETS };
+  data_set_t sets[SETS];
   data_t data_src;
   bool has_info = false, has_src = false;
   int made = 0;
@@ -189,29 +185,26 @@ static void compile_hip(const char *src, size_t src_size, const char *isa,
   CHECK(comgr.action_info_set_language(info, enums.language_hip));
   CHECK(comgr.action_info_set_isa_name(info, isa));
   CHECK(comgr.action_info_set_logging(info, true));
-  for (; made < 4; made++) CHECK(comgr.create_data_set(&sets[made]));
+  for (; made < SETS; made++) CHECK(comgr.create_data_set(&sets[made]));
   CHECK(comgr.create_data(DATA_KIND_SOURCE, &data_src));
   has_src = true;
   CHECK(comgr.set_data(data_src, src_size, src));
   CHECK(comgr.set_data_name(data_src, assemble ? "<null>.s" : "<null>"));
-  CHECK(comgr.data_set_add(sets[0], data_src));
+  CHECK(comgr.data_set_add(sets[SOURCE], data_src));
   if (assemble) {
-    ACTION(enums.assemble_source_to_relocatable, sets[0], sets[2],
-           "assemble failed");
+    ACTION(enums.assemble_source_to_relocatable, sets[SOURCE],
+           sets[RELOCATABLE], "assemble failed");
   } else {
     CHECK(comgr.action_info_set_option_list(info, compile.list, compile.length));
-    ACTION(enums.compile_source_with_device_libs_to_bc, sets[0], sets[1],
-           "compile failed");
-    CHECK(comgr.action_info_set_option_list(info, codegen.list, codegen.length));
-    ACTION(enums.codegen_bc_to_relocatable, sets[1], sets[2],
-           "code generation failed");
+    ACTION(enums.compile_source_to_relocatable, sets[SOURCE],
+           sets[RELOCATABLE], "compile failed");
   }
   CHECK(comgr.action_info_set_option_list(info, &no_option, 1));
-  ACTION(enums.link_relocatable_to_executable, sets[2], sets[3],
-         "link failed");
+  ACTION(enums.link_relocatable_to_executable, sets[RELOCATABLE],
+         sets[EXECUTABLE], "link failed");
 #undef ACTION
 #undef CHECK
-  if ((lib = get_data(sets[3], DATA_KIND_EXECUTABLE, &size)) != NULL) {
+  if ((lib = get_data(sets[EXECUTABLE], DATA_KIND_EXECUTABLE, &size)) != NULL) {
     reply_with("ok", lib, size);
     goto done;
   }
@@ -233,7 +226,7 @@ done:
 static void answer(const char *request, size_t size) {
   const char *at = request, *end = request + size, *isa = field(&at, end),
              *assemble = field(&at, end), *from_major, *from_minor;
-  struct options compile = {NULL, 0}, codegen = {NULL, 0}, later = {NULL, 0};
+  struct options compile = {NULL, 0}, later = {NULL, 0};
   if (isa != NULL && isa[0] == '\0') {
     char v[48];
     int n = snprintf(v, sizeof v, "%llu.%llu",
@@ -243,7 +236,6 @@ static void answer(const char *request, size_t size) {
     return;
   }
   if (isa == NULL || assemble == NULL || !option_list(&at, end, &compile) ||
-      !option_list(&at, end, &codegen) ||
       (from_major = field(&at, end)) == NULL ||
       (from_minor = field(&at, end)) == NULL ||
       !option_list(&at, end, &later))
@@ -252,13 +244,12 @@ static void answer(const char *request, size_t size) {
     uint64_t m = strtoull(from_major, NULL, 10),
              n = strtoull(from_minor, NULL, 10);
     if ((version.major > m || (version.major == m && version.minor >= n)) &&
-        (!join(&compile, later) || !join(&codegen, later)))
+        !join(&compile, later))
       reply_error("out of memory");
     else
-      compile_hip(at, end - at, isa, assemble[0] == '1', compile, codegen);
+      compile_hip(at, end - at, isa, assemble[0] == '1', compile);
   }
   free(compile.list);
-  free(codegen.list);
   free(later.list);
 }
 

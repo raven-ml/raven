@@ -4790,8 +4790,8 @@ its float bound`, hold.
   -disable-interleaved-load-combine` for arm64 and `-mllvm
   -disable-loop-idiom-all` for every Clang,
   `Compiler_cpu.without_loop_vectorizer`, and `Compiler_cpu.clang` (its `table`,
-  which names both commands and the length); `Compiler_amd.hip`, whose code
-  generation's options end with `-mllvm -disable-loop-idiom-all`.
+  which names both commands and the length); `Compiler_amd.hip`, whose
+  compile's options carry `-mllvm -disable-loop-idiom-all`.
 - **Differs:** a Clang that states LLVM 18, 19 or 20 compiles every kernel with
   `-fno-slp-vectorize`, after `-O2`, which would turn the vectorizer back on,
   and so does Apple's Clang 17 for x86_64. Every Clang compiles a source of more
@@ -4800,7 +4800,7 @@ its float bound`, hold.
   Every Clang compiles for arm64 without LLVM's interleaved load combine. Every
   Clang compiles without LLVM's loop idiom recognition (`-mllvm
   -disable-loop-idiom-all`, which every LLVM release from 12 defines), and so
-  does comgr's code generation for AMD GPUs. Otherwise every Clang, Apple's
+  does comgr's compile for AMD GPUs. Otherwise every Clang, Apple's
   included, compiles with the arguments tinygrad passes. The table of objects
   names the command for either length, and the length (D113).
 - **Reason:**
@@ -4885,11 +4885,12 @@ its float bound`, hold.
     no Clang of LLVM 22 or 23 and Apple's bases are past 23.
   - comgr runs the pass too, under the same reasoning. ROCm 7.0.0's comgr (AMD's
     LLVM 20.0.0git) has no CRC recogniser; its pass turns a loop counting a
-    word's bits into `s_bcnt1`, which no kernel producer writes, and the 1384
-    code objects rune's GPU suite and `Rune.jit` of `Nx.eigh` compile for
-    gfx1201 are the same byte for byte without it. A ROCm built on LLVM 22 or 23
-    would carry the walk, so comgr compiles without the pass, from every
-    release.
+    word's bits into `s_bcnt1`, which no kernel producer writes. Under the
+    two-action compile before tinygrad 57f9e9e (bitcode without LLVM's passes,
+    then optimization and code generation), the 1384 code objects rune's GPU
+    suite and `Rune.jit` of `Nx.eigh` compiled for gfx1201 were the same byte
+    for byte without it. A ROCm built on LLVM 22 or 23 would carry the walk,
+    so comgr compiles without the pass, from every release.
 - **Pinned by:** `Tolk.Compiler_cpu › the straight-line vectorizer › four
   clamped gathers compile for AVX-512 on` (`x86_64,x86-64-v4`,
   `x86_64,skylake-avx512`, `x86_64,znver4`), over `r_3_2`'s indices, which
@@ -8506,12 +8507,13 @@ reason and its pins.
 ## D359. comgr compiles with LLVM's IR verifier on
 
 - **tinygrad:** `runtime/support/compiler_amd.py` (`compile_hip`, the
-  options of the compile and of code generation, which a release comgr's
-  Clang driver turns into compiler commands with `-disable-llvm-verifier`).
+  options of its one compile to a relocatable object, which a release
+  comgr's Clang driver turns into a compiler command with
+  `-disable-llvm-verifier`).
 - **tolk:** `Compiler_amd.verified`, given from comgr 2.8
   (`Compiler_amd.verified_from`), and `Compiler_amd.hip`'s `table`, which
   digests both.
-- **Differs:** from comgr 2.8 (ROCm 6.2, LLVM 18), both steps run with
+- **Differs:** from comgr 2.8 (ROCm 6.2, LLVM 18), the compile runs with
   `-fverify-intermediate-code`: LLVM's verifier checks the IR Clang makes of
   the source, and again before instruction selection, and invalid IR ends
   the compile's process with the verifier's finding, which
@@ -8519,9 +8521,10 @@ reason and its pins.
   driver rejects the option, compile without it.
 - **Reason:** (e), as D275: an optimization that writes invalid IR goes
   unseen by a release comgr, and compiles into wrong values or crashes
-  instruction selection. The verifier costs 1.9% and 2.5% of the compile
-  time in two runs of gpt-oss-20b's first call and a beam search (comgr 3.0,
-  nonnormal), and every code object is unchanged.
+  instruction selection. Under the two-action compile before tinygrad
+  57f9e9e, the verifier cost 1.9% and 2.5% of the compile time in two runs of
+  gpt-oss-20b's first call and a beam search (comgr 3.0, nonnormal), and
+  changed no code object.
 - **Pinned by:** `Tolk.Compiler_amd › hip › invalid IR raises
   Compile_error with the verifier's finding`, a call of an intrinsic with an
   argument it does not take, which comgr 3.0 compiles without the

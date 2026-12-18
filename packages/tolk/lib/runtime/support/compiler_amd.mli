@@ -37,32 +37,31 @@ val hip : string -> Renderer.Compiler.t
 
     HIP is compiled with the device libraries, at [-O3], in CU mode, as HIP 6.0
     without HIP's own headers, whose declarations rendered kernels carry. The
-    kernels' symbols are internalized before code generation, so that only
-    kernels stay visible. Code generation runs without LLVM's loop idiom
-    recognition, whose time from LLVM 22 grows exponentially with a chain of
-    selections that each read the last twice: a loop it would replace is
-    computed as written. From comgr 2.8 (ROCm 6.2), LLVM's verifier checks
-    the IR before it is optimized and before code generation: IR that an
-    optimization makes invalid raises {!Renderer.Compiler.Compile_error}
-    naming the verifier's finding instead of compiling. Earlier comgr
-    compiles without it.
+    kernels' symbols are internalized, so that only kernels stay visible. The
+    compile runs without LLVM's loop idiom recognition, whose time from LLVM 22
+    grows exponentially with a chain of selections that each read the last
+    twice: a loop it would replace is computed as written. From comgr 2.8 (ROCm
+    6.2), LLVM's verifier checks the IR before it is optimized and before code
+    generation: IR that an optimization makes invalid raises
+    {!Renderer.Compiler.Compile_error} naming the verifier's finding instead of
+    compiling. Earlier comgr compiles without it.
 
     With {!Setting.ccache}, code objects are cached in the table
     [compile_hip_A_D], where [A] is [arch] and [D] the digest of comgr's library
-    ({!C.identity}), the program that runs it, and the options it compiles and
-    links with: a code object is read back only for its source, compiled by the
-    same comgr with the same options. Raises [Failure] naming [COMGR_PATH] if no comgr is found.
-    {!Renderer.Compiler.compile} raises {!Renderer.Compiler.Compile_error} with
-    the step that failed, as [compile failed], and comgr's log if comgr rejects
-    the source, with comgr's status if one of its calls fails, with the reason
-    if comgr cannot be loaded, and with how
-    the process ended and what it printed if it ends without answering, and
-    [Failure] if the process cannot be started. {!Renderer.Compiler.disassemble}
-    prints what [llvm-objdump -d] prints ({!Helpers.amdgpu_disassemble}). *)
+    ({!C.identity}), the program that runs it, and the options it compiles with:
+    a code object is read back only for its source, compiled by the same comgr
+    with the same options. Raises [Failure] naming [COMGR_PATH] if no comgr is
+    found. {!Renderer.Compiler.compile} raises
+    {!Renderer.Compiler.Compile_error} with the step that failed,
+    [compile failed], [assemble failed] or [link failed], and comgr's log if
+    comgr rejects the source, with comgr's status if one of its calls fails,
+    with the reason if comgr cannot be loaded, and with how the process ended
+    and what it printed if it ends without answering, and [Failure] if the
+    process cannot be started. {!Renderer.Compiler.disassemble} prints what
+    [llvm-objdump -d] prints ({!Helpers.amdgpu_disassemble}). *)
 
 (**/**)
 
 val comgr_version : unit -> (int * int) option
-(** [comgr_version ()] is the major and minor version of the comgr {!hip}
-    finds, as comgr reports it, or [None] if none is found or it does not
-    load. *)
+(** [comgr_version ()] is the major and minor version of the comgr {!hip} finds,
+    as comgr reports it, or [None] if none is found or it does not load. *)
