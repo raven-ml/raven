@@ -255,6 +255,11 @@ let survey (r : Renderer.t) sink =
 
 let all_accesses p g = List.for_all (fun (_, us) -> List.for_all p us) g.offsets
 
+(* Whether [g] fills memory with constants, which nothing computes. *)
+let fills g =
+  g.key.op = Op.Store
+  && all_accesses (fun u -> is_literal (nth u 1)) g
+
 (* A load of global memory read only by a store into local memory, and that
    store, copy an element into shared memory. *)
 let copies s u =
@@ -273,13 +278,14 @@ let copies s u =
    lane by lane are stored as tinygrad stores them, one by one: merged, Clang
    packs the computations behind them into vectors, and rune's float64 normal
    sampler, whose lanes hash and convert 32- and 64-bit integers, ran twice as
-   slow. A load, as an accumulator's read, is already a value in memory. Bytes
-   are stored so too: only their loads were measured. *)
+   slow. A load is already a value in memory, and a
+   constant has no computation behind it. Bytes are stored so too: only their
+   loads were measured. *)
 let register_bytes (r : Renderer.t) g =
   let stored_apart () =
     g.key.op = Op.Store
     && Dtype.mem (dtype g.key.buf) Dtype.[ Float64; Int8; Uint8 ]
-    && not (all_accesses (fun u -> op (nth u 1) = Op.Load) g)
+    && not (fills g || all_accesses (fun u -> op (nth u 1) = Op.Load) g)
   in
   match r.registers with
   | Some { bytes; _ } when r.supports_float4 && not (stored_apart ()) ->
@@ -288,16 +294,20 @@ let register_bytes (r : Renderer.t) g =
 
 (* The lengths [g]'s accesses may merge into, longest first, before alignment.
    Bytes loaded one at a time, as a quantised matrix's codes, are inserted into
-   a register one at a time, so a register of them loads as one access. *)
+   a register one at a time, so a register of them loads as one access. 64-bit
+   integers merge where they are constants: Clang writes a run of such stores
+   one by one, at a third of the speed of a register at a time. *)
 let lengths (r : Renderer.t) s g register =
   let dt = dtype g.key.buf in
   let read_alone () =
     List.exists (fun (_, us) -> List.exists (Tbl.mem s.apart) us) g.offsets
   in
+  let fills_longs () = Dtype.mem dt Dtype.[ Int64; Uint64 ] && fills g in
   match register with
   | Some bytes
     when Dtype.mem dt Dtype.(Float64 :: Int8 :: Uint8 :: merged)
-         && not (read_alone ()) ->
+         && not (read_alone ())
+         || fills_longs () ->
       let rec halves l = if l < 2 then [ 1 ] else l :: halves (l / 2) in
       halves (bytes / Dtype.itemsize dt)
   | _ ->

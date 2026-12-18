@@ -37,9 +37,10 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
       power of two elements that fills at most one register, if the buffer's
       elements are {!Dtype.Float64}, {!Dtype.Float32}, {!Dtype.Float16},
       {!Dtype.Int32}, {!Dtype.Uint32}, {!Dtype.Int8}, {!Dtype.Uint8} or 8-bit
-      floats, but for a store of doubles or bytes whose values are not all
-      loads, or a group of byte loads any of which a computation reads alone,
-      which merge as below;
+      floats, but for a store of doubles or bytes whose values are neither all
+      loads nor all constants, or a group of byte loads any of which a
+      computation reads alone, which merge as below; stores of constants merge
+      so for {!Dtype.Int64} and {!Dtype.Uint64} too;
     - otherwise of [4] or [2] elements, if they are {!Dtype.Float32},
       {!Dtype.Float16}, {!Dtype.Int32}, {!Dtype.Uint32} or 8-bit floats, or
       {!Dtype.Bfloat16} for a renderer other than the [CPU] device's; [8],

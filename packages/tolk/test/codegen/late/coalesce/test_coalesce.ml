@@ -278,6 +278,22 @@ let lengths =
           equal runs expected
             (accesses Op.Store
                (coalesce ~renderer:(host 16 32) (stores b (List.init 8 Fun.id)))));
+      cases
+        "eight consecutive stores of constants fill registers of 32 bytes of"
+        ~id:(fun (dtype, _) -> Format.asprintf "%a" Dtype.pp dtype)
+        [
+          (Dtype.Float64, [ (0, 4); (4, 4) ]);
+          (Dtype.Int64, [ (0, 4); (4, 4) ]);
+          (Dtype.Uint64, [ (0, 4); (4, 4) ]);
+          (Dtype.Uint8, [ (0, 8) ]);
+          (Dtype.Bool, List.init 8 (fun i -> (i, 1)));
+        ]
+        (fun (dtype, expected) ->
+          let b = Shape.param ~shape:[ Int 64 ] 0 dtype in
+          let fill i = Ops.store (at b (Ops.int i)) (Ops.int ~dtype 0) in
+          equal runs expected
+            (accesses Op.Store
+               (coalesce ~renderer:(host 16 32) (Ops.sink (List.init 8 fill)))));
     ]
 
 (* A buffer whose first element lies [phase] bytes past a multiple of [align]

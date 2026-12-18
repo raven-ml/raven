@@ -5598,61 +5598,68 @@ into D183, which holds its rule, its reason and its pins.
 
 ## D187. The host's stores take a full vector register
 
-- **tinygrad:** `codegen/late/coalesce.py` `memory_coalescing`'s lengths (4 or
-  2 elements of float32, float16, int32, uint32 and the 8-bit floats, 8 of
-  float16 under `ALLOW_HALF8`, none of the others, bytes included; D261 makes
-  that 8 the renderer's, for copies into local memory).
+- **tinygrad:** `codegen/late/coalesce.py` `memory_coalescing`'s lengths (4 or 2
+  elements of float32, float16, int32, uint32 and the 8-bit floats, 8 of float16
+  under `ALLOW_HALF8`, none of the others, bytes included; D261 makes that 8 the
+  renderer's, for copies into local memory).
 - **tolk:** `Coalesce.memory_coalescing`, through `Renderer.registers`.
 - **Differs:** where the renderer knows its vector registers, loads and stores
-  of float64, float32, float16, int32, uint32, the 8-bit floats, int8 and
-  uint8 merge into accesses of a power of two of elements up to one register:
-  8 floats, 4 doubles or 32 bytes in AVX2's 32-byte registers, 4 floats, 2
-  doubles or 16 bytes on SSE and NEON. Register memory follows D515 instead. A
-  store of doubles or bytes merges so only when each value is a load, as an
-  accumulator's read is; doubles and
-  bytes computed lane by lane are stored one by one, as tinygrad stores them.
-  A group of byte loads any of which a computation reads alone is not merged,
-  as tinygrad merges no bytes: LLVM's load combine folds an or of bytes in
-  descending addresses, from vector loads, into a byte-swapped load at the
+  of float64, float32, float16, int32, uint32, the 8-bit floats, int8 and uint8
+  merge into accesses of a power of two of elements up to one register: 8
+  floats, 4 doubles or 32 bytes in AVX2's 32-byte registers, 4 floats, 2 doubles
+  or 16 bytes on SSE and NEON. Register memory follows D515 instead. A store of
+  doubles or bytes merges so only when each value is a load, or each a constant;
+  doubles and bytes computed lane by lane are stored one by one, as tinygrad
+  stores them. Stores of int64 and uint64 merge so when each value is a
+  constant. A group of byte loads any of which a computation reads alone is not
+  merged, as tinygrad merges no bytes: LLVM's load combine folds an or of bytes
+  in descending addresses, from vector loads, into a byte-swapped load at the
   address of the first byte's vector, the wrong one where that byte is not its
   vector's first, so a compiled running sum of a widening bitcast of flipped
   bytes read a byte off; Clang merges bytes that feed one lane each itself. On
   the CPU device a buffer is taken to start on a boundary of that width (D54).
-  Other renderers merge as tinygrad does, but where the renderer writes bytes
-  as words (D482).
+  Other renderers merge as tinygrad does, but where the renderer writes bytes as
+  words (D482).
 - **Reason:** (d): the host's contractions and lorenz_simple's step. Clang's
-  straight-line vectorizer packs values into registers as wide as the stores
-  it reads them from: a float32 matmul's inner loop with its 16 stores as
-  `float4` takes 65 instructions and spills 11 values, as `float8` 31 and
-  none, and a load as wide as a register feeds it whole: `tangent_products`
-  replays in 51.0-55.6 µs against 190.5-193.5 µs with loads of 16 bytes. Cost:
-  a kernel whose loads of a register are read lane by lane into a reduce along
-  them takes longer (`host/max_rows/heuristic` 2.8 µs to 3.4-3.5,
-  `lorenz/r_128_16_3_4_4_3_3_400_400/searched` 6.53-6.60 ms to 7.22-7.28),
-  kept because the gains are larger. Doubles computed lane by lane, merged,
-  made Clang pack the computations behind them: rune's float64 normal sampler
+  straight-line vectorizer packs values into registers as wide as the stores it
+  reads them from: a float32 matmul's inner loop with its 16 stores as `float4`
+  takes 65 instructions and spills 11 values, as `float8` 31 and none, and a
+  load as wide as a register feeds it whole: `tangent_products` replays in
+  51.0-55.6 µs against 190.5-193.5 µs with loads of 16 bytes. Cost: a kernel
+  whose loads of a register are read lane by lane into a reduce along them takes
+  longer (`host/max_rows/heuristic` 2.8 µs to 3.4-3.5,
+  `lorenz/r_128_16_3_4_4_3_3_400_400/searched` 6.53-6.60 ms to 7.22-7.28), kept
+  because the gains are larger. Doubles computed lane by lane, merged, made
+  Clang pack the computations behind them: rune's float64 normal sampler
   (`host/normal_f64/heuristic`, rune's compile bench `rng/normal-f64`) replayed
   in 26.8-28.2 µs against 13.8-14.1 stored one by one. Floats computed lane by
   lane keep the merge: lorenz_simple's two-sum kernel stores them, and runs
-  2.99-3.15 ms with it against 3.50-3.62 without. Bytes: an MXFP4 code's
-  byte feeds two lanes, so its loads reach Clang as a vector built with one
-  `vpinsrb` a lane; merged, kaun's `Quant/host/mxfp4-product-1-token` takes
-  6.48-6.81 ms against 9.89-10.45. Only the loads were measured, so bytes
-  computed lane by lane are stored one by one, as doubles are. Timed as in
-  D186.
-- **Pinned by:** `rune jit › classes › a running sum of a widening bitcast gives
-  eager's bits`; the Coalesce suite's `lengths › thirty-two byte loads each read
-  by a computation stay apart, on` and `› eight consecutive stores fill
-  registers of` (every case), `› eight consecutive stores of lanes computed
+  2.99-3.15 ms with it against 3.50-3.62 without. Bytes: an MXFP4 code's byte
+  feeds two lanes, so its loads reach Clang as a vector built with one `vpinsrb`
+  a lane; merged, kaun's `Quant/host/mxfp4-product-1-token` takes 6.48-6.81 ms
+  against 9.89-10.45. Only the loads were measured, so bytes computed lane by
+  lane are stored one by one, as doubles are. Timed as in D186. A constant has
+  no computation for Clang to pack, and without its straight-line vectorizer
+  (LLVM 18 to 20) Clang writes the 8 stores of an unrolled fill one by one: the
+  two tapes of 16000 int64 that a step of jera's
+  `ode-path-tsit5-100-pendulums/grad` fills take 9.4 µs so and 3.3 a register at
+  a time, the row 690 µs and 594 (fudge).
+- **Pinned by:** `rune jit › classes › a running sum of a widening bitcast
+  gives eager's bits`; the Coalesce suite's `lengths › thirty-two byte loads
+  each read by a computation stay apart, on` and `› eight consecutive stores
+  fill registers of` (every case), `› eight consecutive stores of lanes computed
   apart, on 32 bytes, are` (every case, bytes included), `› thirty-two
-  consecutive loads of bytes fill registers of` (every case), `› without known
-  registers, byte loads stay apart, on` (every case) and `› without vectors of
-  eight halves or known registers, eight halves are two loads of four`, and its
-  kernels' goldens for SSE's 16 bytes; the Stage suite's `decodes › on
-  the host a decoded product loads its codes a register at a time` and `› on the
-  host a decoded product computes the product of the decoded codes`; the tolk
-  bench's `host/*/heuristic` rows and kaun's `Quant/host/mxfp4-product-1-token`
-  and `Quant/host/routed-product-1-tokens` on fudge.
+  consecutive loads of bytes fill registers of` (every case), `› eight
+  consecutive stores of constants fill registers of 32 bytes of` (every case),
+  `› without
+  known registers, byte loads stay apart, on` (every case) and `› without
+  vectors of eight halves or known registers, eight halves are two loads of
+  four`, and its kernels' goldens for SSE's 16 bytes; the Stage suite's `decodes
+  › on the host a decoded product loads its codes a register at a time` and `›
+  on the host a decoded product computes the product of the decoded codes`; the
+  tolk bench's `host/*/heuristic` rows and kaun's
+  `Quant/host/mxfp4-product-1-token` and `Quant/host/routed-product-1-tokens` on
+  fudge.
 
 ## D188. A host vector spans 64 bytes
 
