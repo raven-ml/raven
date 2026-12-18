@@ -44,25 +44,6 @@ let write dir file s =
   mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun oc -> output_string oc s)
 
-let rec remove path =
-  if Sys.is_directory path then begin
-    Array.iter (fun f -> remove (Filename.concat path f)) (Sys.readdir path);
-    Sys.rmdir path
-  end
-  else Sys.remove path
-
-(* Every file the suite writes is under one directory beside it in _build,
-   cleared at the start of a run, since a killed run leaves it, and removed at
-   exit. *)
-let root =
-  lazy
-    (let d = Filename.concat (Sys.getcwd ()) "firmware.tmp" in
-     if Sys.file_exists d then remove d;
-     Sys.mkdir d 0o755;
-     at_exit (fun () -> if Sys.file_exists d then remove d);
-     d)
-
-let temp_dir () = Filename.temp_dir ~temp_dir:(Lazy.force root) "d" ""
 let name = "amdgpu/image.bin"
 
 let found =
@@ -133,17 +114,18 @@ let rec files d =
       else [ (path, In_channel.with_open_bin path In_channel.input_all) ])
 
 let test_writes_nothing () =
-  let a = temp_dir () and b = temp_dir () in
+  let root = temp_dir () in
+  let a = Filename.concat root "a" and b = Filename.concat root "b" in
   write a name "another image\n";
   write b name image;
-  let before = files (Lazy.force root) in
+  let before = files root in
   ignore
     (Firmware.find [ a; b ] name ~digest:pinned
       : (Firmware.image, string) result);
   ignore
     (Firmware.find [ a; b ] "amdgpu/missing.bin" ~digest:pinned
       : (Firmware.image, string) result);
-  equal (list (pair string string)) before (files (Lazy.force root))
+  equal (list (pair string string)) before (files root)
 
 let test_compressed () =
   let a = temp_dir () in
@@ -190,18 +172,7 @@ let test_other_pin () =
   is_error ~msg:"another pinned digest"
     (Firmware.find [ a ] name ~digest:(Firmware.digest "another image\n"))
 
-(* Rig's directory
-
-   The process cannot unset a variable, so an empty one stands for an unset
-   one here; the cram test of rig firmware unsets them. *)
-
-let with_env ~xdg ~home f =
-  let vars = [ "XDG_DATA_HOME"; "HOME" ] in
-  let saved = List.map (fun v -> (v, Sys.getenv_opt v)) vars in
-  Unix.putenv "XDG_DATA_HOME" xdg;
-  Unix.putenv "HOME" home;
-  let restore (v, x) = Unix.putenv v (Option.value x ~default:"") in
-  Fun.protect f ~finally:(fun () -> List.iter restore saved)
+(* Rig's directory *)
 
 (* The directory under a data directory or a home, joined as the system joins
    paths. *)
@@ -212,19 +183,25 @@ let test_directory =
   cases "the directory is XDG_DATA_HOME's, else HOME's"
     ~id:(fun (name, _, _, _) -> name)
     [
-      ("XDG_DATA_HOME", "/data", "/home/u", Some (in_data "/data"));
+      ("XDG_DATA_HOME", Some "/data", Some "/home/u", Some (in_data "/data"));
       ( "XDG_DATA_HOME with a final slash",
-        "/data/",
-        "/home/u",
+        Some "/data/",
+        Some "/home/u",
         Some (in_data "/data/") );
-      ("XDG_DATA_HOME empty", "", "/home/u", Some (in_home "/home/u"));
-      ("XDG_DATA_HOME relative", "data", "/home/u", Some (in_home "/home/u"));
-      ("both empty", "", "", None);
-      ("HOME relative", "", "home", None);
+      ("XDG_DATA_HOME unset", None, Some "/home/u", Some (in_home "/home/u"));
+      ("XDG_DATA_HOME empty", Some "", Some "/home/u", Some (in_home "/home/u"));
+      ( "XDG_DATA_HOME relative",
+        Some "data",
+        Some "/home/u",
+        Some (in_home "/home/u") );
+      ("both unset", None, None, None);
+      ("both empty", Some "", Some "", None);
+      ("HOME relative", Some "", Some "home", None);
     ]
     (fun (_, xdg, home, dir) ->
-      with_env ~xdg ~home (fun () ->
-          equal (option string) dir (Firmware.directory ())))
+      setenv "XDG_DATA_HOME" xdg;
+      setenv "HOME" home;
+      equal (option string) dir (Firmware.directory ()))
 
 let () =
   exit

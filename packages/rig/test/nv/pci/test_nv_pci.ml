@@ -257,15 +257,7 @@ let reports =
       test "Blackwell reads no VBIOS" (fun () ->
           ignore (require_ok (report ~vbios:"" ~arch:0x1b ~impl:3 ())));
       test "a file with another digest is not found" (fun () ->
-          let dir = Filename.temp_dir "rig_nv_pci" "" in
-          let rec remove p =
-            if Sys.is_directory p then begin
-              Array.iter (fun f -> remove (Filename.concat p f)) (Sys.readdir p);
-              Sys.rmdir p
-            end
-            else Sys.remove p
-          in
-          Fun.protect ~finally:(fun () -> remove dir) @@ fun () ->
+          let dir = temp_dir () in
           List.iter
             (fun file ->
               let path = Filename.concat dir file in
@@ -523,17 +515,11 @@ let test_search () =
   then skip ~reason:"/lib/firmware holds the AD102's images" ();
   let mine = Filename.concat root "mine" in
   let data = Filename.concat root "data" in
-  let xdg = Sys.getenv_opt "XDG_DATA_HOME" in
-  Unix.putenv "XDG_DATA_HOME" data;
+  setenv "XDG_DATA_HOME" (Some data);
+  let machine = Rig_pci.Machine.at root in
   let why =
-    Fun.protect
-      ~finally:(fun () ->
-        Unix.putenv "XDG_DATA_HOME" (Option.value xdg ~default:""))
-      (fun () ->
-        let machine = Rig_pci.Machine.at root in
-        require_error
-          (Rig_gpu_support.opened
-             (Rig_nv_pci.gpu ~machine ~firmware:[ mine ] 0)))
+    require_error
+      (Rig_gpu_support.opened (Rig_nv_pci.gpu ~machine ~firmware:[ mine ] 0))
   in
   contains ~msg:"the directories in order"
     ~sub:

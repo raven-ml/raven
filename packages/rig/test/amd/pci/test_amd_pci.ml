@@ -90,18 +90,6 @@ let listed_blocks =
       })
     programmed
 
-let rec remove path =
-  if Sys.is_directory path then begin
-    Array.iter (fun f -> remove (Filename.concat path f)) (Sys.readdir path);
-    Sys.rmdir path
-  end
-  else Sys.remove path
-
-let temp_dir () =
-  let d = Filename.temp_dir "rig_amd_pci" "" in
-  at_exit (fun () -> if Sys.file_exists d then remove d);
-  d
-
 let reports =
   group "boot reports"
     [

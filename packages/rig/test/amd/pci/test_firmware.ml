@@ -399,63 +399,55 @@ let firmware =
       firmware_round_trip;
       test "pieces keep their source after the firmware cache replaces it"
         (fun () ->
-          let path = Filename.temp_file "rig_firmware" ".bin" in
-          let replacement = path ^ ".new" in
-          Fun.protect
-            ~finally:(fun () ->
-              List.iter
-                (fun file -> if Sys.file_exists file then Sys.remove file)
-                [ path; replacement ])
-            (fun () ->
-              let write file =
-                Out_channel.with_open_bin file (fun oc ->
-                    output_string oc sdma7)
+          let path = temp_file () and replacement = temp_file () in
+          let write file =
+            Out_channel.with_open_bin file (fun oc -> output_string oc sdma7)
+          in
+          let collect () =
+            Gc.full_major ();
+            Gc.full_major ();
+            Gc.full_major ()
+          in
+          write path;
+          let digest = Rig_pci.Firmware.digest sdma7 in
+          let find file =
+            if file = "amdgpu/sdma_7_0_1.bin" then
+              let img =
+                require_ok
+                  (Rig_pci.Firmware.find
+                     [ Filename.dirname path ]
+                     (Filename.basename path) ~digest)
               in
-              let collect () =
-                Gc.full_major ();
-                Gc.full_major ();
-                Gc.full_major ()
-              in
-              write path;
-              let digest = Rig_pci.Firmware.digest sdma7 in
-              let find file =
-                if file = "amdgpu/sdma_7_0_1.bin" then
-                  let img =
-                    require_ok
-                      (Rig_pci.Firmware.find
-                         [ Filename.dirname path ]
-                         (Filename.basename path) ~digest)
-                  in
-                  Ok img.contents
-                else finder r9700_images file
-              in
-              let d = table "r9700.bin" in
-              let old, source =
-                let fw = require_ok (Firmware.load find d) in
-                let piece = List.assoc [ 71 ] fw.pieces in
-                let source = Weak.create 1 in
-                Weak.set source 0 (Some piece.source);
-                (ref (Some fw), source)
-              in
-              write replacement;
-              Unix.rename replacement path;
-              let current = require_ok (Firmware.load find d) in
-              collect ();
-              equal ~msg:"the old set keeps its image" bool true
-                (Weak.check source 0);
-              let retained () =
-                let fw = require_some !old in
-                let piece = List.assoc [ 71 ] fw.pieces in
-                let current = List.assoc [ 71 ] current.pieces in
-                equal string "TH0!" (piece_bytes piece);
-                equal ~msg:"the cache read the replacement" bool false
-                  (piece.source == current.source)
-              in
-              retained ();
-              old := None;
-              collect ();
-              equal ~msg:"dropping the old set releases its image" bool false
-                (Weak.check source 0)));
+              Ok img.contents
+            else finder r9700_images file
+          in
+          let d = table "r9700.bin" in
+          let old, source =
+            let fw = require_ok (Firmware.load find d) in
+            let piece = List.assoc [ 71 ] fw.pieces in
+            let source = Weak.create 1 in
+            Weak.set source 0 (Some piece.source);
+            (ref (Some fw), source)
+          in
+          write replacement;
+          Unix.rename replacement path;
+          let current = require_ok (Firmware.load find d) in
+          collect ();
+          equal ~msg:"the old set keeps its image" bool true
+            (Weak.check source 0);
+          let retained () =
+            let fw = require_some !old in
+            let piece = List.assoc [ 71 ] fw.pieces in
+            let current = List.assoc [ 71 ] current.pieces in
+            equal string "TH0!" (piece_bytes piece);
+            equal ~msg:"the cache read the replacement" bool false
+              (piece.source == current.source)
+          in
+          retained ();
+          old := None;
+          collect ();
+          equal ~msg:"dropping the old set releases its image" bool false
+            (Weak.check source 0));
       test "a GC 12 GPU's images cut into the PSP's pieces" (fun () ->
           let fw = load r9700_images (table "r9700.bin") in
           equal
