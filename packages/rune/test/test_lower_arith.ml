@@ -399,18 +399,8 @@ let code b =
   done;
   !n
 
-(* The distance in ordered ranks of two codes of [w] bits, -0 and +0 one
-   apart. *)
-let ranks w a b =
-  let mask = Int64.pred (Int64.shift_left 1L (w - 1)) in
-  let neg c = Int64.logand (Int64.shift_right_logical c (w - 1)) 1L = 1L in
-  let ma = Int64.logand a mask and mb = Int64.logand b mask in
-  if neg a = neg b then Int64.abs (Int64.sub ma mb)
-  else Int64.add (Int64.add ma mb) 1L
-
-(* Whether the elements [a] and [b] of [d] agree within [tol] ranks per part:
-   two NaN parts agree whatever their bits. *)
-let close d tol a b =
+(* Each part must agree bit for bit, with all NaNs equivalent. *)
+let same d a b =
   match format d with
   | None -> a = b
   | Some (w, is_nan) ->
@@ -427,26 +417,17 @@ let close d tol a b =
       List.for_all2
         (fun a b ->
           let a = width (code a) and b = width (code b) in
-          if is_nan a || is_nan b then is_nan a && is_nan b
-          else ranks w a b <= Int64.of_int tol)
+          a = b || (is_nan a && is_nan b))
         (parts a) (parts b)
 
-(* The rows whose elements differ by more than [tol] ulps, at most five: the
-   row's label, the element's operands [ops] and both results. Elements of row
-   [r] are compared at the format of [at r]; [skip r j] excuses element [j] of
-   row [r], and [exact r j] holds it to 0 ulps. *)
-let differences ?(tol = 0) ?(skip = fun _ _ -> false)
-    ?(exact = fun _ _ -> false) ~at labels ops ~want ~got =
+(* The first five differences, each at its row's format. *)
+let differences ~at labels ops ~want ~got =
   let n = match ops with es :: _ -> List.length es | [] -> 1 in
   let bad = ref [] in
   Array.iteri
     (fun i w ->
       let row = i / n and j = i mod n in
-      if
-        let tol = if exact row j then 0 else tol in
-        (not (skip row j || close (at row) tol w got.(i)))
-        && List.length !bad < 5
-      then
+      if List.length !bad < 5 && not (same (at row) w got.(i)) then
         let operand es = hex (List.nth es j) in
         bad :=
           Printf.sprintf "%s of %s: expected %s, compiled %s"
@@ -478,7 +459,7 @@ let map_rows p s r xs =
 
 (* Runs [p] over the operands [Vs xs], whose elements are [ops], at shape [rows;
    n], eagerly and compiled, and is their differences at [d]. *)
-let check ?tol ?at d p labels (Vs xs) ops =
+let check ?at d p labels (Vs xs) ops =
   let at = Option.value at ~default:(fun _ -> d) in
   let (D.Any r) = compared d in
   let n = match ops with es :: _ -> List.length es | [] -> 1 in
@@ -492,7 +473,7 @@ let check ?tol ?at d p labels (Vs xs) ops =
   in
   equal ~msg:"shape" (array int) s (Nx.shape got);
   let bits y = Array.map (K.bits r) (Nx.to_array y) in
-  differences ?tol ~at labels ops ~want:(bits (f xs)) ~got:(bits got)
+  differences ~at labels ops ~want:(bits (f xs)) ~got:(bits got)
 
 let no_difference bad = equal (list string) [] bad
 
