@@ -1,0 +1,9 @@
+0 Ops.CONST dtypes.weakint [] 4
+1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
+2 Ops.RANGE dtypes.weakint [0] (AxisType.LOOP, 0)
+3 Ops.INDEX dtypes.f32 [1, 2]
+4 Ops.CONST dtypes.weakfloat [] 1.0
+5 Ops.STORE dtypes.void [3, 4]
+6 Ops.END dtypes.void [5, 2]
+7 Ops.SINK dtypes.void [6] KernelInfo()
+

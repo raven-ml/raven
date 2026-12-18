@@ -80,8 +80,8 @@ val full_rewrite_to_sink :
     {!Transcendental.val-patterns}). When the setting {!Setting.spec} is [1] or
     more, [ast] is checked against {!Spec.tensor} and the result against
     {!Spec.program}; when {!Setting.dbgtv} is not empty, a result that fails is
-    first printed on standard output ({!Render.render_uir}). When
-    {!Setting.debug} is [5] or more, [ast] is printed so before it is lowered.
+    first printed on standard output ({!Uir.render}). When {!Setting.debug} is
+    [5] or more, [ast] is printed so before it is lowered.
 
     An {!Op.Mulacc} of a float narrower than a float32 rounds once, subnormals
     aside on a target that flushes them: where [ren]'s does not

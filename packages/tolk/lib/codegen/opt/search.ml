@@ -407,8 +407,7 @@ let beam_search ~part ~link ~time ~samples ?allow_test_size amt s =
       let elapsed () = since st in
       if beam_debug > 0 then
         Format.printf "BEAM_SEARCH:@.%s@."
-          (Render.render_uir
-             (toposort ~calls:Enter (replace (K.ast s) ~arg:No_arg)));
+          (Uir.render (replace (K.ast s) ~arg:No_arg));
       if debug () >= 2 then
         Printf.printf "   0.00s:                from   1 ->   1 actions %s\n%!"
           (K.colored_shape s);

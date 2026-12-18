@@ -1,21 +1,18 @@
 """Goldens of tinygrad/uop/render.py: nodes written as expressions by
-`UOp.render`, and graphs written one node a line by `render_uir`.
+`UOp.render`.
 
-An input golden is a sink in the graph format of test/README.md. For the
-expressions, the sink's sources are the cases, in order, and a table golden
-gives each case's position among them and what `render` writes for it: with
-`simplify=False` (`render`) and with the default (`simplified`). A wire format
-golden is what `render_uir` writes for the toposort of a graph golden's sink.
+An input golden is a sink in the graph format of test/README.md. Its sources
+are the cases, in order, and a table golden gives each case's position among
+them and what `render` writes for it: with `simplify=False` (`render`) and
+with the default (`simplified`).
 """
 
 import ast
 
 from golden import graph, table, text
 from tinygrad.dtype import AddrSpace, Invalid, dtypes
-from tinygrad.helpers import Context
 from tinygrad.uop import Ops
-from tinygrad.uop.ops import AxisType, KernelInfo, ParamArg, UOp
-from tinygrad.uop.uir import render_uir
+from tinygrad.uop.ops import AxisType, ParamArg, UOp
 import dataclasses
 
 
@@ -50,17 +47,21 @@ def binary(op, l, r): return UOp(op, src=(l, r))
 # Expressions
 
 EXPRESSIONS = [
-    # storage and variables are their names, or a letter and their slot
+    # storage and variables are their names, or a letter and their slot; an
+    # external is e and its slot
     ("variable", a),
     ("bound_variable", a.bind(3)),
     ("param", UOp.param(0, dtypes.float)),
     ("named_param", UOp.param(2, dtypes.int, name="w")),
+    ("empty_name_param", UOp.param(4, dtypes.float, name="")),
     ("buffer", UOp.new_buffer("CPU", 4, dtypes.float, 3)),
     ("local_buffer", UOp.placeholder((4,), dtypes.float, slot=5, addrspace=AddrSpace.LOCAL)),
     ("named_buffer", named(UOp.placeholder((4,), dtypes.float, slot=6, addrspace=AddrSpace.LOCAL), "smem")),
     ("alloc", UOp.alloc((4,), dtypes.float, slot=2)),
     ("named_alloc", UOp(Ops.ALLOC, src=(UOp.const(4),), arg=ParamArg(8, dtypes.float, name="scratch"))),
     ("after", UOp.new_buffer("CPU", 4, dtypes.float, 0).after(buf.index(r0).store(1.0))),
+    ("extern", UOp.param(7, dtypes.float, 4).as_extern(2)),
+    ("extern_variable", UOp.variable("n", 1, 8).as_extern(3)),
     ("special", UOp.special(4, "gidx0")),
     # ranges are their identity, and a loop without bound its first part
     ("range", r0),
@@ -305,103 +306,3 @@ def trees(): return UOp.sink(*[tree(t) for t in TREES])
 @table
 def trees_rendered():
     return ["case", "src", "simplified"], [[t, str(i), attempt(tree(t).render)] for i, t in enumerate(TREES)]
-
-
-# Wire format
-
-# render_uir writes a graph one node a line: `%i = op srcs : arg`. The inputs
-# are sinks; each output is what render_uir writes for the sink's toposort.
-
-def kernel():
-    out, inp = UOp.param(0, dtypes.float, 16), UOp.param(1, dtypes.float, 16)
-    n = UOp.variable("n", 1, 4)
-    gidx, r = UOp.special(4, "gidx0"), UOp.range(4, 0, AxisType.LOOP)
-    i = gidx * 4 + r
-    value = inp.index(i).load() * UOp.const(1.5, dtypes.float) + UOp.const(0.5)
-    guarded = UOp(Ops.CMPLT, src=(r, n)).where(value, UOp.const(0.0, dtypes.float))
-    return UOp.sink(out.index(i).store(guarded).end(r), arg=KernelInfo(name="k"))
-
-
-def uir(sink): return render_uir(sink, color=False) + "\n"
-
-
-@graph
-def program(): return kernel()
-
-
-@text
-def program_uir(): return uir(kernel())
-
-
-@text
-def program_uir_colored():
-    with Context(NO_COLOR=0): return uir(kernel())
-
-
-# Every form of argument: constants of each kind, inline in their users;
-# storage and variables with each option; ranges, kernels, calls, reductions,
-# casts, copies and the arguments written as their repr.
-def arguments():
-    floats = [1.5, -0.0, 0.1, 1e16, float("inf"), float("-inf"), float("nan"), 5e-324, 2.0 ** -1022, -1e-300]
-    consts = [UOp.const(True), UOp.const(False), UOp.const(3), UOp.const(-5), UOp.const(2**70), UOp.const(1.5),
-              UOp.const(0.1), UOp.const(float("inf")), UOp.const(float("nan")), UOp.const(-0.0), UOp.const(Invalid),
-              UOp.const(-5, dtypes.int32), UOp.const(12345678901234, dtypes.int64), UOp.const(200, dtypes.uint8),
-              UOp.const(1.5, dtypes.half), UOp.const(2.0, dtypes.bfloat16),
-              *[UOp.const(v, dtypes.float32) for v in floats], *[UOp.const(v, dtypes.float64) for v in floats]]
-    a = UOp.variable("a", 1, 5)
-    storage = [
-        UOp.param(0, dtypes.float, 16),
-        UOp.param(1, dtypes.int, 4, name="w"),
-        UOp.param(2, dtypes.half, 8, device="CPU"),
-        UOp.param(4, dtypes.int, 4, volatile=True),
-        UOp.param(5, dtypes.int, vmin_vmax=(0, 10), addrspace=AddrSpace.ALU),
-        UOp.variable("x", -1.0, 1.0, dtypes.float),
-        UOp.variable("g", False, True, dtypes.bool),
-        UOp.placeholder((4,), dtypes.float, slot=6, addrspace=AddrSpace.LOCAL),
-        UOp.placeholder((4,), dtypes.int, slot=7, addrspace=AddrSpace.REG),
-        UOp.alloc((4,), dtypes.float, slot=8),
-        a, a.bind(3),
-    ]
-    # tolk has no device axis: it compiles for one device (see the README)
-    ranges = [UOp.range(4, 0, t) for t in AxisType if t is not AxisType.DEVICE] + [UOp(Ops.RANGE, src=(UOp.const(4),), arg=(AxisType.LOOP, 1, 2))]
-    body = UOp.param(0, dtypes.float, 4).index(UOp.const(0)).store(1.0).sink()
-    buf = UOp.param(9, dtypes.float, 4)
-    others = [
-        UOp.sink(UOp.const(1), arg=KernelInfo(name="named")),
-        body.call(buf),
-        body.call(buf, precompile=True),
-        UOp.native("sqrt", dtype=dtypes.float64).call(UOp.const(16.0, dtypes.float64)),
-        UOp(Ops.REDUCE, src=(buf, ranges[0]), arg=(Ops.ADD, 0)),
-        UOp(Ops.REDUCE, src=(buf, ranges[0]), arg=(Ops.MAX, 1)),
-        a.cast(dtypes.long), UOp(Ops.BITCAST, src=(a.cast(dtypes.int),), arg=dtypes.float),
-        buf.copy_to_device("CPU"),
-        UOp.special(4, "lidx1"),
-        UOp.native("abs({0})", dtype=dtypes.int, fmt=True).call(a, inline=True),
-        UOp(Ops.SOURCE, arg="int main() { return 0; }"),
-        UOp.stack(UOp.const(1), UOp.const(2)), UOp(Ops.STACK, src=()), UOp.stack(a, UOp.const(2)),
-        a + UOp.stack(UOp.const(1), UOp.const(2)),
-    ]
-    return UOp.sink(*consts, *[c + 0 for c in consts[:3]], *storage, *ranges, *others)
-
-
-@graph
-def args(): return arguments()
-
-
-@text
-def args_uir(): return uir(arguments())
-
-
-# A symbolic variable and the arithmetic of bounds and Invalid, from
-# test_uir_render.py.
-def symbolic_graph():
-    n = UOp.variable("n", 1, 64)
-    return UOp.sink(((n + 1) * 2) % 7, (n % 5) + UOp.const(Invalid))
-
-
-@graph
-def symbolic_vars(): return symbolic_graph()
-
-
-@text
-def symbolic_vars_uir(): return uir(symbolic_graph())

@@ -276,11 +276,11 @@ operations, and the arg kinds of the excluded ISA path (register
 records, integer instructions) are not part of the format.
 
 The format serves the G-list goldens too, in place of the listing
-`uop/render.py` prints. That listing drops information: it inlines constants
-into their users and prints the nodes inside an arg as
-expressions. A golden in the graph format pins the whole graph, and a
-mismatch reads as a diff of nodes. The listing is `Render`'s own output, and
-its goldens test `Render`.
+`uop/uir.py` prints. That listing drops information: it inlines constants
+into their users, leaves out fields equal to their defaults, and writes
+objects inside an arg as their repr. A golden in the graph format pins the
+whole graph, and a mismatch reads as a diff of nodes. The listing is `Uir`'s
+own output, and its goldens test `Uir`.
 
 ## Generating goldens
 

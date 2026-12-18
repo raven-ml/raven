@@ -4551,7 +4551,7 @@ let buffering_in_registers_takes_the_heuristic () =
 
 let prints_at_debug_5 () =
   let k = fresh_kernel () in
-  let shown () = Render.render_uir (Ops.toposort ~calls:Enter k) in
+  let shown () = Uir.render k in
   let colourless = [ Setting.B (Setting.no_color, true) ] in
   let printed = Setting.context colourless shown in
   ignore
@@ -9375,7 +9375,7 @@ let prints_a_breaking_graph () =
       ~env:[ ("DBGTV", "1") ]
       ~cachedb:(Disk_cache.fresh ()) "breaking graph"
   with
-  | Ok out -> contains ~sub:"= source : 'x'" out
+  | Ok out -> contains ~sub:"= source arg=x" out
   | Error err -> failf "the child failed: %s" err
 
 let prints_the_source () =

@@ -2172,8 +2172,7 @@ let simplified sink =
 
 (* [ast] with its movements and value bitcasts lowered, its effects pinned. *)
 let preprocessed ast =
-  if setting Setting.debug >= 5 then
-    print_endline (Render.render_uir (toposort ~calls:Enter ast));
+  if setting Setting.debug >= 5 then print_endline (Uir.render ast);
   check_spec Spec.tensor ast;
   let sink =
     graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() ast
@@ -2419,7 +2418,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   if setting Setting.spec <> 0 then (
     try Spec.type_verify ~calls:Skip Spec.program sink
     with Invalid_argument _ as e when Setting.value Setting.dbgtv <> "" ->
-      print_endline (Render.render_uir (toposort ~calls:Enter sink));
+      print_endline (Uir.render sink);
       raise e);
   sink
 

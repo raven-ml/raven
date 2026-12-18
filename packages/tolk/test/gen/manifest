@@ -10,6 +10,7 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/shape
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/spec
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/symbolic
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/uir
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/uop_weak
 codegen/codegen/add_big_clang.golden
 codegen/codegen/add_big_cuda.golden
@@ -4052,17 +4053,10 @@ uop/ops/unary.golden
 uop/ops/validity.golden
 uop/ops/weak_promotion.golden
 uop/ops/wmmas.golden
-uop/render/args.golden
-uop/render/args_uir.golden
 uop/render/expressions.golden
 uop/render/expressions_rendered.golden
-uop/render/program.golden
-uop/render/program_uir.golden
-uop/render/program_uir_colored.golden
 uop/render/symbolic.golden
 uop/render/symbolic_rendered.golden
-uop/render/symbolic_vars.golden
-uop/render/symbolic_vars_uir.golden
 uop/render/trees.golden
 uop/render/trees_rendered.golden
 uop/render/unrendered.golden
@@ -4583,6 +4577,17 @@ uop/symbolic/TestWeakPromotion.test_committed_const_conversion_folds.golden
 uop/symbolic/TestWeakPromotion.test_derivable_const_rounds_at_the_derived_width.golden
 uop/symbolic/random_expressions.golden
 uop/symbolic/tests.golden
+uop/uir/args.golden
+uop/uir/args_uir.golden
+uop/uir/program.golden
+uop/uir/program_uir.golden
+uop/uir/program_uir_colored.golden
+uop/uir/roots.golden
+uop/uir/roots_uir.golden
+uop/uir/store_kernel.golden
+uop/uir/store_kernel_uir.golden
+uop/uir/symbolic_vars.golden
+uop/uir/symbolic_vars_uir.golden
 uop/uop_weak/cast_anchors_a_mixed_expression_at_the_cast.golden
 uop/uop_weak/cast_commits_operands_at_their_own_bounds.golden
 uop/uop_weak/cast_consts_give_underivable_literals_their_default.golden

@@ -841,6 +841,11 @@ end
 let repr_opt o = Format.asprintf "%a" Opt.pp o
 let repr_value_pair (a, b) = repr_tuple [ repr_const a; repr_const b ]
 
+(* A constant as a node holds it: a float is a [ConstFloat]. *)
+let repr_held = function
+  | `Float _ as c -> strf "ConstFloat(%s)" (repr_const c)
+  | c -> repr_const c
+
 let repr_param_arg (p : param_arg) =
   let fields =
     [
@@ -853,7 +858,7 @@ let repr_param_arg (p : param_arg) =
       ("device", Option.map repr_device p.device);
       ("volatile", if p.volatile then Some "True" else None);
       ("bind_on_realize", if p.bind_on_realize then Some "True" else None);
-      ("val", Option.map repr_const p.bound);
+      ("val", Option.map repr_held p.bound);
       ("phase", if p.phase = 0 then None else Some (string_of_int p.phase));
       ("align", if p.align = 16 then None else Some (string_of_int p.align));
     ]
@@ -989,8 +994,7 @@ and repr_program_info (p : program_info) =
 
 and repr_arg = function
   | No_arg -> "None"
-  | Const (`Float x) -> strf "ConstFloat(%s)" (repr_const (`Float x))
-  | Const c -> repr_const c
+  | Const c -> repr_held c
   | Dtype dt -> repr_dtype dt
   | Param p -> repr_param_arg p
   | Range r ->
@@ -3180,7 +3184,7 @@ let variable ?(dtype = Dtype.Weak_int) name lo hi =
 let expr u =
   match (u.op, u.arg) with
   | Op.Extern, Param p -> strf "e%d" p.slot
-  | (Op.Param | Op.Buffer), Param { name = Some n; _ } -> n
+  | (Op.Param | Op.Buffer), Param { name = Some n; _ } when n <> "" -> n
   | (Op.Param | Op.Buffer), Param p -> strf "p%d" p.slot
   | op, _ -> invalid_argf "%s has no name" (Op.name op)
 

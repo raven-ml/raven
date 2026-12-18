@@ -362,8 +362,9 @@ val pp_arg : Format.formatter -> arg -> unit
 
     The records print as calls:
     - {!Param}: the slot and the type, then the fields that differ from their
-      defaults, by name:
-      [ParamArg(-1, dtypes.weakint, vmin_vmax=(1, 10), name='i', ...)];
+      defaults, by name, a float a variable is bound to as a constant:
+      [ParamArg(-1, dtypes.weakint, vmin_vmax=(1, 10), name='i', ...)],
+      [val=ConstFloat(1.5)];
     - {!Kernel}: [KernelInfo(name='test', applied_opts=(), opts_to_apply=None,
       estimates=None, beam=0)];
     - {!Program}: [ProgramInfo(global_size=(1, 1, 1), local_size=(1, 1, 1),
@@ -1137,7 +1138,8 @@ val variable : ?dtype:Dtype.t -> string -> Dtype.value -> Dtype.value -> t
 
 val expr : t -> string
 (** [expr u] is the name of the parameter or buffer [u], [p] and its slot for
-    one without a name, or [e] and its slot for an {!Op.Extern}.
+    one without a name or with the empty name, or [e] and its slot for an
+    {!Op.Extern}.
 
     Raises [Invalid_argument] if [u] is none of these. *)
 

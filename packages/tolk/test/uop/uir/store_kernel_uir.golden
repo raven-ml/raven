@@ -1,0 +1,7 @@
+%0 = param 4 slot=0 dtype=f32
+%1 = range 4 slot=0
+%2 = index %0 %1
+%3 = store %2 1.0
+%4 = end %3 %1
+%5 = sink %4 name=test
+

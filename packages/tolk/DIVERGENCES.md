@@ -105,14 +105,17 @@ a source (`uop/upat.py` `_get_clause`).
   compilers and `ops_metal`.
 - **tolk:** for `uop/ops.py`, `Shape.simplify_rules` and the line after
   them, which sets them; `Ops.Make_elementwise`, `Ops.repr`, `Ops.native`;
-  `Render.render`, `Render.srender`;
+  `Render.render`, `Render.srender`; `Uir.render`;
   `Renderer.Compiler`; `Prepare.contiguous_view`;
   `Schedule.pm_flatten_linear`; `Codegen.apply_opts`;
   `Realize.lower_and_compile`; and `Compiler_metal`.
 - **Differs:**
   - the `UOp` methods that call a later module are functions of that module:
     `contiguous_view` of `Prepare`, `to_elf` of `Device`, `render` and
-    `srender` of `Render`;
+    `srender` of `Render`, `render_uir` of `Uir`;
+  - `UOp.call` raises on ranges that leak out of the body with the body's
+    listing (`render_uir`); `Ops.call`'s message names no listing, since
+    `Uir` follows `Ops`;
   - `engine/realize.py`'s `pm_flatten_linear`, which `schedule/__init__.py`
     imports, is `Schedule.pm_flatten_linear`, since `Realize` follows
     `Schedule`;
