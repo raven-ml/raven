@@ -2001,6 +2001,42 @@ let solve_tests =
             ((Some zero, None), (Some zero, Some inf));
             ((None, Some zero), (Some (Nx.neg inf), Some zero));
           ]);
+    cases "a boxed minimum is found at any scale of f"
+      ~id:(Printf.sprintf "scaled by %g") [ 1e-8; 1.; 1e8 ] (fun c ->
+        (* [c Σ dᵢ (xᵢ − tᵢ)² / 2] in float32 from [(3, 1, −1)], in a box that
+           holds [t] and in one whose lower side −1 holds the second coordinate:
+           the minimum is [t] clipped to the box at any scale. By 1e-8 the first
+           step [−∇f] is below [x]'s ulps. A converged answer's estimate meets
+           [tol], of scale 2e-3, in root mean square over three components, and
+           understates the error by up to the ratio 4 of [f]'s curvatures: each
+           component is within [4 √3 · 2e-3]. *)
+        let v a = Nx.create Nx.float32 [| 3 |] a in
+        let t = [| 1.; -2.; 0.5 |] in
+        let f x =
+          let e = Nx.sub x (v t) in
+          Nx.mul_s (Nx.sum (Nx.mul (v [| 1.; 4.; 2. |]) (Nx.square e))) (c /. 2.)
+        in
+        List.iter
+          (fun lo ->
+            List.iter
+              (fun (name, m) ->
+                let s =
+                  Minimize.solve one m
+                    ~lo:(Nx.full Nx.float32 [| 3 |] lo)
+                    ~hi:(Nx.full Nx.float32 [| 3 |] 10.)
+                    ~tol:(Tol.v ~rel:1e-3 ~abs:1e-3)
+                    ~budget:200 f
+                    (v [| 3.; 1.; -1. |])
+                in
+                equal ~msg:name
+                  (Oracle.tensor ~abs:1.4e-2 ())
+                  (v (Array.map (Float.max lo) t))
+                  (Solution.get s))
+              [
+                ("bfgs", Minimize.bfgs ~linear:Linear.dense);
+                ("lbfgs", Minimize.lbfgs ~memory:3 ~linear:Linear.dense);
+              ])
+          [ -10.; -1. ]);
     cases "x0 outside the box is projected on it first" ~id:fst
       (("nelder_mead", Minimize.nelder_mead) :: gradient_methods) (fun (_, m) ->
         (* f is NaN outside [−1, 1]², so a start not projected would end the

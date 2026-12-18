@@ -689,6 +689,28 @@ type ('q, 'd) box = { lo : ('q, 'd) vector; hi : ('q, 'd) vector }
 
 let project box x = Nx.minimum box.hi (Nx.maximum box.lo x)
 
+(* [P (x + d) − x], without the rounding of [x + d]: a [d] below [x]'s ulps
+   would read 0, and the step or the projected gradient with it. *)
+let clip box x d = Nx.minimum (Nx.sub box.hi x) (Nx.maximum (Nx.sub box.lo x) d)
+let projected_gradient box x g = Nx.neg (clip box x (Nx.neg g))
+
+(* The largest [α] at which [x + α d] is in the box, [x] in it. *)
+let room box x d =
+  let safe = Nx.where (Nx.equal_s d 0.) (Nx.ones_like d) d in
+  Nx.min
+    (Nx.where (Nx.greater_s d 0.)
+       (Nx.div (Nx.sub box.hi x) safe)
+       (Nx.where (Nx.less_s d 0.)
+          (Nx.div (Nx.sub box.lo x) safe)
+          (Nx.full_like d Float.infinity)))
+
+(* The longest step along [d] from [x], at least the full one, which the box
+   holds: a step the method's first models make too short grows up to the box's
+   edge, as without a box, short of it by the rounding of [x + α d]. *)
+let longest box x d =
+  Nx.clamp ~min:1.
+    (Nx.mul_s (room box x d) (1. -. (4. *. Num.eps (Nx.dtype x))))
+
 (* A box holds no point where a coordinate's [lo] exceeds its [hi], or is [+∞]
    or NaN, or its [hi] is [−∞] or NaN: no float lies within, since every
    comparison with NaN is false. A lane in it stalls, whatever its start
@@ -712,7 +734,7 @@ let empty_box =
    box holds no point."
 
 let free box (x : _ vector) g =
-  let w = Search.norm (Nx.sub x (project box (Nx.sub x g))) in
+  let w = Search.norm (projected_gradient box x g) in
   let w = Nx.reshape (Array.append (Nx.shape w) [| 1 |]) w in
   (* Bertsekas bounds [ε] by a constant. Half the width is the box's own: a
      coordinate is then near one bound at most. Far from a minimum the norm can
@@ -778,18 +800,12 @@ let cauchy model box x g =
   let tstar =
     Nx.where (Nx.greater_equal_s (pick slope) 0.) (pick starts) (pick inside)
   in
-  let xcp = project box (Nx.sub x (Nx.mul tstar g)) in
+  let z = clip box x (Nx.neg (Nx.mul tstar g)) in
   let free = Nx.cast dtype (Nx.greater t tstar) in
-  let r = Nx.mul free (Nx.add g (model.apply (Nx.sub xcp x))) in
+  let r = Nx.mul free (Nx.add g (model.apply z)) in
   let dhat = model.reduced ~free r in
-  let dsafe = Nx.where (Nx.equal_s dhat 0.) (Nx.ones_like dhat) dhat in
-  let room =
-    Nx.where (Nx.greater_s dhat 0.)
-      (Nx.div (Nx.sub box.hi xcp) dsafe)
-      (Nx.where (Nx.less_s dhat 0.) (Nx.div (Nx.sub box.lo xcp) dsafe) inf)
-  in
-  let alpha = Nx.minimum (Nx.scalar_at (Nx.beside x) dtype 1.) (Nx.min room) in
-  Nx.sub (Nx.add xcp (Nx.mul alpha dhat)) x
+  let alpha = Nx.clamp ~max:1. (room box (project box (Nx.add x z)) dhat) in
+  Nx.add z (Nx.mul alpha dhat)
 
 (* The resolution of a gradient method's answer, per component: the
    gradient's rounding is [ε] times its largest terms, about [λmax |x|∞] at
@@ -814,8 +830,8 @@ let resolution box ~kappa ~x ~g delta =
 
 (* The search from [s]: the loop of iterations, each the method's undamped step
    tested, then its search for the running lanes. In a box the step stays in it:
-   a Cauchy step searches only the segment to its subspace point, which the box
-   holds, a projected one its projection arc. *)
+   a Cauchy step searches the line through its subspace point up to the box's
+   edge, a projected one its projection arc. *)
 let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
     value =
   let unbounded = Nx.full_like value Float.infinity in
@@ -832,16 +848,15 @@ let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
           let d = cauchy (model memory) b s.x s.fx in
           ( d,
             Nx.scalar_at (Nx.beside s.x) Nx.bool false,
-            fun ~running ->
-              m.search ~running ~longest:(Nx.ones_like value) here d )
+            fun ~running -> m.search ~running ~longest:(longest b s.x d) here d
+          )
       | Some b, Projected restricted ->
           let d, failed = restricted s memory ~free:(free b s.x s.fx) in
-          ( Nx.sub (project b (Nx.add s.x d)) s.x,
+          ( clip b s.x d,
             failed,
             fun ~running ->
               projected ~trials evaluate ~project:(project b)
-                ~residual:(fun (q : _ point) ->
-                  Nx.sub q.x (project b (Nx.sub q.x q.g)))
+                ~residual:(fun (q : _ point) -> projected_gradient b q.x q.g)
                 ~running here d )
     in
     let s = { s with st = settle s.st failed Stalled } in
@@ -849,9 +864,7 @@ let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
     (* In a box the gradient is the projected one, zero on a held
        coordinate. *)
     let g =
-      match box with
-      | None -> s.fx
-      | Some b -> Nx.sub s.x (project b (Nx.sub s.x s.fx))
+      match box with None -> s.fx | Some b -> projected_gradient b s.x s.fx
     in
     let resolution =
       Some

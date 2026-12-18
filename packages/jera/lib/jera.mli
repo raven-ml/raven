@@ -839,33 +839,34 @@ module Minimize : sig
       gradient path [P (x − t ∇f)], [P] the projection on the box, is walked
       segment by segment to the first minimum of the method's quadratic model,
       every coordinate that reached its bound held there; the model is then
-      minimised over the free coordinates, truncated to the box, and the step to
-      that point is searched to the strong Wolfe conditions within it. Many
-      bounds change in one step, as they do on the path. {!lbfgs}'s model is its
-      compact representation, [O(n m)] numbers per step; {!bfgs}'s is [H⁻¹],
-      [n²]. {!newton} takes Bertsekas's (1982) projected step: the coordinates
-      within [ε] of a bound whose gradient pushes out of the box are held, [ε]
-      the norm of [x − P (x − ∇f x)], its Hessian solve acts on the others and
-      [−∇f] on the held ones, and the search backtracks by halving along the
-      projection arc [P (x + α d)] to the sufficient decrease
-      [f ≤ f x + 10⁻⁴ ∇fᵀ (P (x + α d) − x)], or where its bound rounds to
-      [f x] to a strict fall of the norm of [x − P (x − ∇f x)].
-      {!levenberg_marquardt} holds the same coordinates and solves its damped
-      system on the others, with the diagonal of [JᵀJ + λ D] on the held
-      ones, so every step tends to zero as [λ] grows; its trial point is
-      [P (x + δ)], rejected where the linear model predicts no decrease there.
-      {!nelder_mead} clips its vertices and the points [y ± σ e_i] of its
-      convergence test: where [f] is smooth and [x − P (x − ∇f x)] is not
-      zero, one of the directions [±e_i] descends and stays in the box (Lewis
-      and Torczon, 1999), and where the box clips one of a pair to [y] the
-      other enters the simplex the lane continues from. The undamped step is
-      the projected one, [P (x + δ) − x], and the gradient of {!bfgs}'s and
-      {!lbfgs}'s bound the projected one, [x − P (x − ∇f x)]. The answer is
-      stated as the zero of [x − P (x − ∇f x)], so its derivative is zero in a
-      coordinate held at a constant bound and follows a bound that moves; that
-      system is not symmetric, so its [linear] must not be {!Linear.cg}. A box
-      that holds no point, where a coordinate's [lo] exceeds its [hi] or is
-      [+∞] or its [hi] is [−∞], or either is NaN, ends the lane [Stalled].
+      minimised over the free coordinates, truncated to the box, and the line
+      through that point is searched to the strong Wolfe conditions, or to the
+      box's edge where [f] still descends there. Many bounds change in one step,
+      as they do on the path. {!lbfgs}'s model is its compact representation,
+      [O(n m)] numbers per step; {!bfgs}'s is [H⁻¹], [n²]. {!newton} takes
+      Bertsekas's (1982) projected step: the coordinates within [ε] of a bound
+      whose gradient pushes out of the box are held, [ε] the norm of
+      [x − P (x − ∇f x)], its Hessian solve acts on the others and [−∇f] on the
+      held ones, and the search backtracks by halving along the projection arc
+      [P (x + α d)] to the sufficient decrease
+      [f ≤ f x + 10⁻⁴ ∇fᵀ (P (x + α d) − x)], or where its bound rounds to [f x]
+      to a strict fall of the norm of [x − P (x − ∇f x)]. {!levenberg_marquardt}
+      holds the same coordinates and solves its damped system on the others,
+      with the diagonal of [JᵀJ + λ D] on the held ones, so every step tends to
+      zero as [λ] grows; its trial point is [P (x + δ)], rejected where the
+      linear model predicts no decrease there. {!nelder_mead} clips its vertices
+      and the points [y ± σ e_i] of its convergence test: where [f] is smooth
+      and [x − P (x − ∇f x)] is not zero, one of the directions [±e_i] descends
+      and stays in the box (Lewis and Torczon, 1999), and where the box clips
+      one of a pair to [y] the other enters the simplex the lane continues from.
+      The undamped step is the projected one, [P (x + δ) − x], and the gradient
+      of {!bfgs}'s and {!lbfgs}'s bound the projected one, [x − P (x − ∇f x)].
+      The answer is stated as the zero of [x − P (x − ∇f x)], so its derivative
+      is zero in a coordinate held at a constant bound and follows a bound that
+      moves; that system is not symmetric, so its [linear] must not be
+      {!Linear.cg}. A box that holds no point, where a coordinate's [lo] exceeds
+      its [hi] or is [+∞] or its [hi] is [−∞], or either is NaN, ends the lane
+      [Stalled].
 
       [x0] is projected on the box first. Its evaluations count the points at
       which [f] is evaluated, with its gradient for a gradient method, and

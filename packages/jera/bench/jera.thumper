@@ -441,8 +441,8 @@ minimize-bracket-1k/eager	alloc_words	exact	232656
 minimize-bracket-1k/eager	wall_time	batch=1	n=20	1.574e-03	1.443e-03 1.509e-03 1.517e-03 1.519e-03 1.520e-03 1.521e-03 1.537e-03 1.540e-03 1.552e-03 1.569e-03 1.579e-03 1.599e-03 1.600e-03 1.603e-03 1.611e-03 1.612e-03 1.668e-03 1.679e-03 1.744e-03 1.751e-03
 minimize-lbfgs-nnls-200/compiled	alloc_words	exact	1189
 minimize-lbfgs-nnls-200/compiled	wall_time	batch=1	n=20	2.504e-02	2.300e-02 2.319e-02 2.334e-02 2.338e-02 2.342e-02 2.362e-02 2.398e-02 2.404e-02 2.424e-02 2.502e-02 2.506e-02 2.529e-02 2.541e-02 2.541e-02 2.549e-02 2.579e-02 2.603e-02 2.647e-02 2.756e-02 2.858e-02
-minimize-lbfgs-nnls-200/eager	alloc_words	exact	10793179
-minimize-lbfgs-nnls-200/eager	wall_time	batch=1	n=20	1.249e-01	1.166e-01 1.181e-01 1.186e-01 1.189e-01 1.209e-01 1.211e-01 1.227e-01 1.233e-01 1.240e-01 1.248e-01 1.251e-01 1.258e-01 1.261e-01 1.261e-01 1.266e-01 1.280e-01 1.282e-01 1.286e-01 1.315e-01 1.315e-01
+minimize-lbfgs-nnls-200/eager	alloc_words	exact	10906934
+minimize-lbfgs-nnls-200/eager	wall_time	batch=1	n=20	1.197e-01	1.110e-01 1.124e-01 1.126e-01 1.130e-01 1.150e-01 1.163e-01 1.164e-01 1.182e-01 1.187e-01 1.188e-01 1.207e-01 1.230e-01 1.256e-01 1.256e-01 1.341e-01 1.352e-01 1.567e-01 1.710e-01 2.066e-01 2.276e-01
 minimize-lbfgs-rosenbrock-64/compiled	alloc_words	exact	1151
 minimize-lbfgs-rosenbrock-64/compiled	wall_time	batch=2	n=20	2.655e-03	2.620e-03 2.623e-03 2.623e-03 2.624e-03 2.628e-03 2.631e-03 2.637e-03 2.644e-03 2.645e-03 2.646e-03 2.665e-03 2.699e-03 2.702e-03 2.702e-03 2.707e-03 2.709e-03 2.709e-03 2.711e-03 2.712e-03 2.719e-03
 minimize-lbfgs-rosenbrock-64/eager	alloc_words	exact	35436286
