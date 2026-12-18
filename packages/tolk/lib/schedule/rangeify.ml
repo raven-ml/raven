@@ -1751,13 +1751,20 @@ let pm_cleanups =
 (* Values that several kernels compute
 
    Each kernel computes the values it reads that are not stored, so a value of
-   no range that [k] kernels read is computed [k] times. One is stored once, in
-   one element, when the nodes computed again past the first copy, [(k - 1) n]
-   for the [n] computed nodes of its value, exceed [inline_budget], the bound
-   that stages within a kernel keep. A value of [n] nodes that 3 kernels read
-   is stored past 180 nodes. A value with ranges is computed in several
-   kernels only through a range they share, which no kernel graph makes yet,
-   and storing it would hold its extent alive between its kernels. *)
+   no range that [k] kernels read is computed [k] times. One that holds a
+   reduction is stored once on each device where two of its kernels or more
+   compute it, in one element: its work grows with what it reads, and each
+   kernel may combine a float sum's terms in its own order, which would give the
+   kernels that read it different bits. One without a reduction is stored when
+   the nodes computed again past the first copy, [(k - 1) n] for the [n]
+   computed nodes of its value, exceed [inline_budget], the bound that stages
+   within a kernel keep: a value of [n] nodes that 3 kernels read is stored past
+   180 nodes. A value of no device, computed from constants and positions alone,
+   is stored as one rangeify stores, on the device of the kernels that read it,
+   and computed in the kernel of a device where one kernel reads it. A value
+   with ranges is computed in several kernels only through a range they share,
+   which no kernel graph makes yet, and storing it would hold its extent alive
+   between its kernels. *)
 
 (* Where a kernel's walk of its values stops: storage, a later state, a stage
    stored whole and a call. *)
@@ -1767,41 +1774,58 @@ let kernel_boundary u =
   | Op.After | Op.Call -> true
   | o -> Op.Set.mem o Op.Set.defines
 
-(* A node that computes on a device: an elementwise operation or a
-   reduction. *)
-let computes u =
-  (Op.Set.mem (op u) Op.Set.elementwise || op u = Op.Reduce)
-  && Option.is_some (device u)
+(* An elementwise operation or a reduction. *)
+let computing u = Op.Set.mem (op u) Op.Set.elementwise || op u = Op.Reduce
+
+(* A node that computes on a device. *)
+let computes u = computing u && Option.is_some (device u)
 
 (* A weak value has no storage: it takes the width of the values it meets,
    which differ between its readers. *)
 let is_weak u = List.exists (Dtype.equal (dtype u)) Dtype.weaks
 
-(* The kernels that compute a node, as their numbers in increasing order and
-   their count, the count kept exact up to [saturated]: past [saturated - 1]
-   kernels any computed node passes the budget. *)
-type kernels = { ids : int list; count : int }
+(* The kernels that compute a node: their count, exact up to [saturated], past
+   [saturated - 1] of which any computed node passes the budget, and as many of
+   their numbers, in increasing order; and for each device the numbers of its
+   first two, the most that decide whether two kernels of the device compute the
+   node. *)
+type kernels = {
+  ids : int list;
+  count : int;
+  pairs : (device option * int list) list;
+}
 
 let saturated = int_of_float inline_budget + 2
-let no_kernels = { ids = []; count = 0 }
+let no_kernels = { ids = []; count = 0; pairs = [] }
+
+(* The first [cap] numbers of [a] and [b] together, increasing, and their
+   count. *)
+let merge cap a b =
+  let rec go n acc a b =
+    if n = cap then (n, acc)
+    else
+      match (a, b) with
+      | [], [] -> (n, acc)
+      | x :: a', [] | [], x :: a' -> go (n + 1) (x :: acc) a' []
+      | x :: a', y :: b' ->
+          if x = y then go (n + 1) (x :: acc) a' b'
+          else if x < y then go (n + 1) (x :: acc) a' b
+          else go (n + 1) (y :: acc) a b'
+  in
+  let n, acc = go 0 [] a b in
+  (n, List.rev acc)
 
 let union a b =
   if a == b || b.count = 0 then a
   else if a.count = 0 then b
   else
-    let rec merge n acc a b =
-      if n = saturated then (n, acc)
-      else
-        match (a, b) with
-        | [], [] -> (n, acc)
-        | x :: a', [] | [], x :: a' -> merge (n + 1) (x :: acc) a' []
-        | x :: a', y :: b' ->
-            if x = y then merge (n + 1) (x :: acc) a' b'
-            else if x < y then merge (n + 1) (x :: acc) a' b
-            else merge (n + 1) (y :: acc) a b'
+    let count, ids = merge saturated a.ids b.ids in
+    let add pairs (d, ids) =
+      match List.assoc_opt d pairs with
+      | None -> (d, ids) :: pairs
+      | Some ids' -> (d, snd (merge 2 ids ids')) :: List.remove_assoc d pairs
     in
-    let count, ids = merge 0 [] a.ids b.ids in
-    { ids = List.rev ids; count }
+    { ids; count; pairs = List.fold_left add a.pairs b.pairs }
 
 (* The least [n] whose [(k - 1) n] passes the budget. *)
 let past_budget k = (int_of_float inline_budget / (k - 1)) + 1
@@ -1825,23 +1849,58 @@ let computed_nodes ~stop v cap =
   in
   go 0 [] [ v ]
 
-(* The values to store, with the kernels each is computed in. One walk,
-   consumers first: a node is computed in the kernels of its consumers, a
-   kernel computing its root and a stored value being a kernel of its own, so
-   its kernels are known when the walk reaches it. A candidate is a computed
-   value of no range, not weak, that some consumer computes in fewer kernels
-   than it: the values below it move with it. Under a node that is no
-   candidate, as a weak value or a load several kernels share, the fewest
-   kernels of its consumers pass down, so the value below it is weighed in its
-   place. Its nodes are counted to storage, and those past the budget are
-   stored. *)
-let candidates nodes =
-  let never _ = false in
+(* Whether [v]'s value runs a reduction, its walk stopping where
+   {!computed_nodes}' does. *)
+let holds_reduce ~stop v =
+  let seen = Tbl.create 64 in
+  let rec go = function
+    | [] -> false
+    | x :: rest when Tbl.mem seen x -> go rest
+    | x :: rest ->
+        Tbl.replace seen x ();
+        if x != v && (stop x || kernel_boundary x) then go rest
+        else op x = Op.Reduce || go (List.rev_append (src x) rest)
+  in
+  go [ v ]
+
+(* Whether each node holds a reduction, as {!holds_reduce} finds without stops,
+   from one pass over [nodes], sources first. *)
+let holding nodes =
+  let holds = Tbl.create 256 in
+  List.iter
+    (fun x ->
+      let below s = (not (kernel_boundary s)) && Tbl.mem holds s in
+      if op x = Op.Reduce || List.exists below (src x) then
+        Tbl.replace holds x ())
+    nodes;
+  holds
+
+(* The values stored, with the kernels each is computed in and the devices it is
+   stored on. One walk over [nodes], consumers first: a node is computed in the
+   kernels of its consumers, a kernel computing its root, so its kernels are
+   known when the walk reaches it. Each kernel lives on its root's device, a
+   store to a disk on [home]. A candidate is a computed value of no range, not
+   weak, of a device or holding a reduction ([holds]), that two kernels or more
+   of one device compute. [choose x ~k ~fewest] says whether it is stored, [k]
+   its kernels and [fewest] the fewest of its consumers' kernels. A value stored
+   is a kernel of its own on each device where two of its kernels or more
+   compute it, and the kernels of its other devices still compute it, so the
+   values below it move with it. Under a node that is no candidate, as a weak
+   value or a load several kernels share, the fewest kernels of its consumers
+   pass down, so the value below it is weighed in its place. *)
+let stored ~home ~holds ~choose nodes =
   let kernels = Tbl.create 256 and least = Tbl.create 256 in
+  let where = Hashtbl.create 256 in
+  let on x =
+    match device x with
+    | Some d when not (is_disk_device d) -> Some d
+    | _ -> home
+  in
   let next = ref 0 in
-  let fresh () =
+  let fresh d =
     incr next;
-    { ids = [ !next ]; count = 1 }
+    Hashtbl.replace where !next d;
+    { ids = [ !next ]; count = 1; pairs = [ (d, [ !next ]) ] }
   in
   let push s ks k =
     if not (Op.Set.mem (op s) Op.Set.irreducible) then begin
@@ -1854,25 +1913,37 @@ let candidates nodes =
   in
   let chosen = ref [] in
   let visit x =
-    if op x = Op.Stage && kernel_boundary x then push (nth x 0) (fresh ()) 1
+    if op x = Op.Stage && kernel_boundary x then push (nth x 0) (fresh (on x)) 1
     else if not (kernel_boundary x) then begin
       let ks =
-        if (op x = Op.Store || op x = Op.End) && is_kernel x then fresh ()
+        if (op x = Op.Store || op x = Op.End) && is_kernel x then fresh (on x)
         else Option.value (Tbl.find_opt kernels x) ~default:no_kernels
       in
       let k = ks.count in
       let fewest = Option.value (Tbl.find_opt least x) ~default:k in
       let eligible =
-        computes x && (not (is_weak x)) && Nodes.cardinal (ranges x) = 0
+        computing x
+        && (not (is_weak x))
+        && Nodes.cardinal (ranges x) = 0
+        && (Tbl.mem holds x || Option.is_some (device x))
+      in
+      let devices =
+        if not eligible then []
+        else
+          List.filter_map
+            (fun (d, ids) -> if List.length ids >= 2 then Some d else None)
+            ks.pairs
       in
       let ks =
-        if
-          k >= 2 && fewest < k && eligible
-          && (k - 1) * fst (computed_nodes ~stop:never x (past_budget k))
-             > int_of_float inline_budget
-        then begin
-          chosen := (x, k) :: !chosen;
-          fresh ()
+        if devices <> [] && choose x ~k ~fewest then begin
+          chosen := (x, k, devices) :: !chosen;
+          let off id = not (List.mem (Hashtbl.find where id) devices) in
+          let ids = List.filter off ks.ids in
+          let pairs =
+            List.filter (fun (d, _) -> not (List.mem d devices)) ks.pairs
+          in
+          let rest = { ids; count = List.length ids; pairs } in
+          List.fold_left (fun ks d -> union ks (fresh d)) rest devices
         end
         else ks
       in
@@ -1883,9 +1954,23 @@ let candidates nodes =
   List.iter visit nodes;
   List.rev !chosen
 
-(* The candidates [chosen], consumers first, without those whose nodes, counted
-   to the candidates kept below them, are within the budget: each is computed
-   again in its kernels, whose count the candidates below it then take on. *)
+(* The candidates to weigh: each that some consumer computes in fewer kernels
+   than it, and that holds a reduction or whose nodes, counted to storage, pass
+   the budget. *)
+let candidates ~home ~holds nodes =
+  let never _ = false in
+  let choose x ~k ~fewest =
+    fewest < k
+    && (Tbl.mem holds x
+       || (k - 1) * fst (computed_nodes ~stop:never x (past_budget k))
+          > int_of_float inline_budget)
+  in
+  List.map (fun (x, k, _) -> (x, k)) (stored ~home ~holds ~choose nodes)
+
+(* The candidates [chosen], consumers first, without those that, down to the
+   candidates kept below them, hold no reduction and whose nodes are within the
+   budget: each is computed again in its kernels, whose count the candidates
+   below it then take on. *)
 let kept chosen =
   let keep = Tbl.create 64 and count = Tbl.create 64 in
   List.iter
@@ -1896,8 +1981,10 @@ let kept chosen =
   List.iter
     (fun (y, _) ->
       let k = Tbl.find count y in
-      let n, below = computed_nodes ~stop:(Tbl.mem keep) y (past_budget k) in
-      if (k - 1) * n <= int_of_float inline_budget then begin
+      let stop = Tbl.mem keep in
+      let n, below = computed_nodes ~stop y (past_budget k) in
+      if (k - 1) * n <= int_of_float inline_budget && not (holds_reduce ~stop y)
+      then begin
         Tbl.remove keep y;
         List.iter
           (fun z -> Tbl.replace count z (Tbl.find count z + k - 1))
@@ -1906,14 +1993,27 @@ let kept chosen =
     chosen;
   keep
 
-(* [tsink] with each value that several kernels compute past the budget
-   stored once, read by each. *)
+(* [tsink] with each value that several kernels of a device compute and that
+   holds a reduction or passes the budget stored once there, read by those
+   kernels. The values kept are decided first; a second walk then gives each its
+   devices from the kernels that compute it once the others are computed
+   again. *)
 let store_shared ctx tsink =
   let nodes = toposort ~calls:Skip tsink in
-  match candidates (List.rev nodes) with
+  let home = device tsink and holds = holding nodes in
+  match candidates ~home ~holds (List.rev nodes) with
   | [] -> tsink
   | chosen ->
       let keep = kept chosen in
+      let choose x ~k:_ ~fewest:_ = Tbl.mem keep x in
+      let devices = Tbl.create 16 in
+      List.iter
+        (fun (x, _, ds) -> Tbl.replace devices x ds)
+        (stored ~home ~holds ~choose (List.rev nodes));
+      (* The stages of values of no device, with the devices they are stored on.
+         A kernel of no device, which only a sink of no device has, keeps its
+         stage on every device. *)
+      let stores = ref [] and deviceless = ref false in
       let image = Tbl.create 64 in
       let rebuilt u =
         let srcs = src u in
@@ -1925,11 +2025,24 @@ let store_shared ctx tsink =
         let u' =
           if List.for_all2 ( == ) srcs srcs' then u else replace u ~src:srcs'
         in
-        let u' = if Tbl.mem keep u then stage ctx u' else u' in
+        let u' =
+          match Tbl.find_opt devices u with
+          | None -> u'
+          | Some ds ->
+              let s = stage ctx u' in
+              if Option.is_none (device u) then begin
+                deviceless := true;
+                if not (List.mem None ds) then
+                  stores := (nth s 0, List.filter_map Fun.id ds) :: !stores
+              end;
+              s
+        in
         if u' != u then Tbl.replace image u u'
       in
       List.iter rebuilt nodes;
-      Option.value (Tbl.find_opt image tsink) ~default:tsink
+      let tsink = Option.value (Tbl.find_opt image tsink) ~default:tsink in
+      if !deviceless then Indexing.fix_deviceless ~stores:!stores tsink
+      else tsink
 
 (* Parts stored mapped
 

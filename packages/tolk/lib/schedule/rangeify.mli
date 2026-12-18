@@ -138,22 +138,27 @@ val get_kernel_graph :
         stage is inlined, a stage reading one inlined in the same round waiting
         for the next, and the rules above are applied again after it;
      }
-     {- a value of no range that [k] kernels compute, each kernel being a
-        stage or a store or end whose ranges are all closed, is staged once,
-        in one element, and read by each, when [(k - 1) n > 360], [n] the
-        computed nodes of its value (elementwise operations and reductions on
-        a device), each counted as the nodes above count it, down to storage.
-        Values are weighed from the kernels down, each where some consumer
-        computes it in fewer kernels; a weak value is never staged, and below
-        it, as below a load or a value with ranges, the value beneath is weighed
-        in its place. A value whose nodes, counted down to the values staged
-        below it, are within the bound is computed in each kernel again, and
-        those below it count its kernels as theirs. A value of [n] nodes that 3
-        kernels compute is staged past 180 nodes. With the bound on stages, a
-        program of [N] nodes makes kernels of at most [N] nodes plus 360 for
-        each stage inlined and for each value of no range left in several
-        kernels; values with ranges that several kernels share through a range
-        are not bounded;
+     {- a value of no range that [k] kernels compute, each kernel being a stage
+        or a store or end whose ranges are all closed, is staged in one element
+        on each device where two of its kernels or more compute it, and read by
+        those kernels: always, when it holds a reduction, whose work grows with
+        what it reads and whose float sums each kernel may combine in its own
+        order, and otherwise when [(k - 1) n > 360], [n] the computed nodes of
+        its value (elementwise operations and reductions on a device), each
+        counted as the nodes above count it, down to storage. A value of no
+        device, computed from constants and positions, is staged on the device
+        of the kernels that read it, and a device where one kernel reads it
+        computes it in that kernel. Values are weighed from the kernels down,
+        each where some consumer computes it in fewer kernels; a weak value is
+        never staged, and below it, as below a load or a value with ranges, the
+        value beneath is weighed in its place. A value that, counted down to the
+        values staged below it, holds no reduction and whose nodes are within
+        the bound is computed in each kernel again, and those below it count its
+        kernels as theirs. A value of [n] nodes that 3 kernels compute is staged
+        past 180 nodes. With the bound on stages, a program of [N] nodes makes
+        kernels of at most [N] nodes plus 360 for each stage inlined and for
+        each value of no range left in several kernels; values with ranges that
+        several kernels share through a range are not bounded;
      }
      {- when a kernel may access at most [n] buffers (the setting
         {!Setting.max_kernel_buffers}, if not [0]), an operation that reads [n]

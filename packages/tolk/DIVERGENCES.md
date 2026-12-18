@@ -4578,25 +4578,29 @@ A divisor past its operand's width was read in its operand's type
     comparing a load with its range, which no kernel computes at one trip. Its
     reads elsewhere count as before, so such a value past the budget in other
     reads stays stored, and the sum then runs every trip.
-  - **Across kernels.** A value of no range, which `run_rangeify` never stages,
-    is computed by each kernel that reads it. Once the cleanups have run (no
-    later pass removes a stage), a computed value of no range that `k` kernels
-    compute is staged in one element and read by each when `(k - 1) n > 360`,
-    `n` its computed nodes. One walk, kernels first, gives each node the kernels
-    its consumers are computed in, a staged value being a kernel of its own; a
-    value is weighed where some consumer is computed in fewer kernels than it,
-    so the values below it move with it. A weak value is never staged, since it
-    takes its readers' widths and has no storage of its own; below it, as below
-    a load several kernels share or a value with ranges, the consumers' fewest
-    kernels pass down, and the value under it is weighed. Its `n` is counted
-    again down to the values kept below it, consumers first, and a value within
-    the budget is computed in its kernels after all, the values below it
-    counting those kernels too: one decision for all its consumers, as Mullapudi
-    et al. 2016, §4.3. The walk is linear: a node's kernels are counted exactly
-    to 362, and each weighing stops at the `360 / (k - 1) + 1` computed nodes
-    that decide it. A value with ranges is computed in several kernels only
-    through a range they share; it is left as it is, since storing it would hold
-    its extent alive between its kernels (RFC 0005's bound).
+  - **Across kernels.** A value of no range, which tinygrad's `run_rangeify`
+    never stages, is computed by each kernel that reads it. Once the cleanups
+    have run (no later pass removes a stage), a computed value of no range that
+    `k` kernels compute is staged in one element and read by each when it holds
+    a reduction, whatever its size, on each device where two of them compute it
+    (D512), and otherwise when `(k - 1) n > 360`, `n` its computed nodes. One
+    walk, kernels first, gives each node the kernels its consumers are computed
+    in, a staged value being a kernel of its own; a value is weighed where some
+    consumer is computed in fewer kernels than it, so the values below it move
+    with it. A weak value is never staged, since it takes its readers' widths
+    and has no storage of its own; below it, as below a load several kernels
+    share or a value with ranges, the consumers' fewest kernels pass down, and
+    the value under it is weighed. Its `n` is counted again down to the values
+    kept below it, consumers first, and a value within the budget that holds no
+    reduction down to them is computed in its kernels after all, the values
+    below it counting those kernels too: one decision for all its consumers, as
+    Mullapudi et al. 2016, §4.3. A second walk over the values kept gives each
+    the devices it is staged on. The walks are linear in the nodes for a fixed
+    number of devices: a node's kernels are counted exactly to 362, and two of
+    each device's, and each weighing stops at the `360 / (k - 1) + 1` computed
+    nodes that decide it. A value with ranges is computed in several kernels
+    only through a range they share; it is left as it is, since storing it
+    would hold its extent alive between its kernels (RFC 0005's bound).
   - **The bound.** A program of `N` nodes makes kernels of at most `N` nodes
     plus 360 for each stage inlined and for each value of no range left in
     several kernels, the reads the cleanups make aside, and nodes with ranges
@@ -11216,3 +11220,56 @@ D466.
   `single_kernel_softmax_group` and the Codegen `two_grouped_stores_local`
   goldens; rune's bench rows `Cuda/jit-rms-norm-*`, `Cuda/jit-softmax-*`
   and `Cuda/jit-layer-norm-4x2880` time it.
+
+## D512. A reduction several kernels read is computed once
+
+- **tinygrad:** `schedule/indexing.py` `run_rangeify` (stores a value its
+  consumers index differently: a value of no range has no index, so each
+  kernel that reads it computes it) and `schedule/rangeify.py`
+  `get_kernel_graph`.
+- **tolk:** `Rangeify.stored`, `Rangeify.candidates`, `Rangeify.kept` and
+  `Rangeify.holds_reduce` in `Rangeify.store_shared`, which applies
+  `Indexing.fix_deviceless` to the values of no device it stages, with the
+  devices each is staged on.
+- **Differs:** a value of no range that holds a reduction, of any type and
+  size, is staged in one element on each device where two kernels or more
+  compute it, and read by those kernels, so one kernel on that device computes
+  the reduction; D163 weighs only values without one against its budget. A
+  value of no device, computed from constants and positions alone, is a
+  candidate where it holds a reduction, and its stage lives on the device of
+  the kernels that read it, one stage a device, as D180 places a stage; a
+  device where one kernel reads it computes it in that kernel, since a stage
+  there would add a launch and save no work. Values are weighed from the
+  kernels down as D163 weighs them: a value whose reductions all lie in values
+  staged below it holds none, and within the budget is computed in its
+  kernels again. tinygrad computes each such reduction in every kernel that
+  reads it.
+- **Reason:** (b) rune's Numerics (`rune.mli`), which gives every operation of
+  a compiled call that reads a value the same bits. tolk orders a float sum's
+  terms per kernel, by the reductions beside it (D101's group, D186's
+  registers, D480's blocks), so two kernels computing one sum gave its readers
+  two roundings: a compiled `(v + Σy, 2 v)` over 64 cancelling float64 terms
+  broke `2 a = b` in 49 of 50 draws on the host. The entry follows from D101,
+  D186 and D480. An integer, boolean or extreme reduction is exact in any order;
+  it is staged for its work, which grows with what it reads, where the stage
+  costs one element and at most one launch.
+- **Pinned by:** rune's `rune jit › Numerics › a sum two results read is one
+  value` and `Rune.jit on a GPU › a reduction another reads › a sum two
+  results read is one value`; tolk's `get_kernel_graph › values that several
+  kernels compute › a value of no range that holds a reduction is computed by
+  one kernel and stored in one element, whatever its size`, `› a value cheap
+  above a stored reduction is computed in each`, `› a reduction of positions
+  alone that two kernels read is stored on their device`, `› a reduction of
+  positions alone that kernels on two devices read is stored once on each`,
+  `› a reduction of positions alone that one kernel on each device reads is
+  computed in each`, `› a reduction of positions alone is stored on a
+  device two of its kernels read it on, and computed where one does` and
+  `› a reduction of positions alone that a stored one and a kernel read is
+  stored once`, `› a reduction of positions alone under a value computed again
+  is stored on each device two of its kernels compute it on` and `› a
+  reduction of positions alone that two kernels of a device read among
+  hundreds is stored there`;
+  the Rangeify suite's `reduce_same_size_kernels`,
+  `reduce_multiple_paths_kernels`, `reduce_ext_reduce_child_kernels` and
+  `partial_fuse_kernels` `.tolk`s, and the Schedule suite's
+  `reduce_multiple_paths_linear.tolk`.

@@ -435,7 +435,12 @@ let deviceless_stage u =
    device, or by a store to a disk alone, lives on the sink's. On a sink of
    one device both rules place it there, and the walk that finds the readers
    is all the rule adds. *)
-let fix_deviceless tsink =
+let fix_deviceless ?(stores = []) tsink =
+  let computed b d =
+    match List.assq_opt b stores with
+    | Some ds -> not (List.mem d ds)
+    | None -> false
+  in
   (* The nodes of no device that reach a stage of no device, and the devices
      of the nodes that read them. *)
   let pending = Tbl.create 16 and readers = ref [] in
@@ -451,7 +456,24 @@ let fix_deviceless tsink =
             && not (List.exists (String.equal d) !readers)
           then readers := d :: !readers)
     (toposort ~calls:Skip tsink);
+  (* A stage of no range listed in [stores] without [d] is read on [d] as its
+     value, which each kernel reading it there computes. *)
+  let unstaged d u =
+    let pm =
+      Pattern_matcher.v (fun () ->
+          [
+            rule_ctx (Upat.op Op.Index ~name:"x") (fun () m ->
+                let x = m "x" in
+                match src x with
+                | [ b ] when deviceless_stage b && computed b d ->
+                    Some (nth b 0)
+                | _ -> None);
+          ])
+    in
+    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u (After_sources pm)
+  in
   let on_sink u =
+    let u = match device tsink with Some d -> unstaged d u | None -> u in
     graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(device tsink) u
       (After_sources pm_fix_deviceless)
   in
@@ -475,8 +497,8 @@ let fix_deviceless tsink =
       | Some p -> p
       | None ->
           let p =
-            graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Some d) u
-              (After_sources pm_fix_deviceless)
+            graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Some d)
+              (unstaged d u) (After_sources pm_fix_deviceless)
           in
           Tbl.replace memo u p;
           p

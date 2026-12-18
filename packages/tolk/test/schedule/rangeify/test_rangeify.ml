@@ -2640,12 +2640,14 @@ let selected_and_broadcast =
 
 (* Values that several kernels compute
 
-   A value of no range that [k] kernels compute is stored once, in one element,
-   when the nodes of its value that each kernel past the first computes again,
-   [(k - 1) n], exceed [budget], [n] counting its computed nodes down to storage
-   and to the values stored below it. Under the budget, each kernel computes it.
-   A weak value is never stored, and below it, as below a load the kernels
-   share, the value beneath is weighed. *)
+   A value of no range that [k] kernels compute is stored once, in one element:
+   always when it holds a reduction, which one kernel then computes, and
+   otherwise when the nodes of its value that each kernel past the first
+   computes again, [(k - 1) n], exceed [budget], [n] counting its computed nodes
+   down to storage and to the values stored below it. Under the budget, each
+   kernel computes it. A weak value is never stored, and below it, as below a
+   load the kernels share, the value beneath is weighed. A value of no device is
+   stored on the device of each kernel that reads it. *)
 
 (* The one element of slot [slot], of type [dt]. *)
 let scalar ?(dt = Dtype.Float32) slot =
@@ -2685,6 +2687,61 @@ let low_bits () =
   Ops.cast (Ops.bitwise_and t three) Weak_int
 
 let table slot = Shape.param ~device:cpu ~shape:[ Int 4 ] slot Float32
+
+(* A sink of [k] scalar outputs, output [j] on [on j] (default {!cpu}) storing
+   [reads j] plus a scalar input of its own: each is a kernel of its own, and
+   none broadcasts what it reads. *)
+let scalars_read_by ?(on = fun _ -> cpu) k reads =
+  let output j =
+    let at slot = Shape.param ~device:(on j) ~shape:[ Int 1 ] slot Float32 in
+    let o = at (10 + j) in
+    let x = Shape.reshape (at (20 + j)) [] in
+    Ops.after o [ Ops.store (Shape.reshape o []) Ops.O.(reads j + x) ]
+  in
+  Ops.sink (List.init k output)
+
+(* The reduction by [op] of the [n] elements of slot 1, of type [dt], as a
+   float32 scalar. *)
+let reduced ?(dt = Dtype.Float32) op n =
+  let x = Shape.param ~device:cpu ~shape:[ Int n ] 1 dt in
+  Ops.cast (Shape.reshape (Shape.rop x op [ 0 ]) []) Float32
+
+(* The sum of [n] terms computed from their positions alone, [i * i] at [i]: a
+   value of no device. *)
+let positions_sum n =
+  let i = Shape.arange ~dtype:Float32 n in
+  Shape.reshape (Shape.rop Ops.O.(i * i) Op.Add [ 0 ]) []
+
+(* The reductions the kernels of [graph] compute. *)
+let reductions graph =
+  List.fold_left
+    (fun n c ->
+      n
+      + List.length
+          (List.filter
+             (fun u -> Ops.op u = Reduce)
+             (Ops.toposort ~calls:Skip (Ops.nth c 0))))
+    0 (calls graph)
+
+(* The devices of the storage [graph] makes, sorted. *)
+let new_devices graph =
+  List.sort compare
+    (List.filter_map
+       (fun n -> if Ops.op n = Alloc then Ops.device n else None)
+       (Ops.toposort ~calls:Skip graph))
+
+let reduction_cases =
+  Gen.(
+    quad
+      (frequency
+         [ (1, int_range 2 8); (1, int_range 9 360); (1, int_range 361 4096) ])
+      (of_list [ Op.Add; Op.Max ])
+      (of_list [ Dtype.Float32; Dtype.Int32 ])
+      (int_range 2 3))
+  |> Gen.with_pp (fun ppf (n, op, dt, k) ->
+      Format.fprintf ppf "%s of %d %a read by %d kernels"
+        (if op = Op.Add then "a sum" else "a maximum")
+        n Dtype.pp dt k)
 
 (* [t_(j+1) = t_j / 2 + 1], each [t_j] of [m] an output of its own: [t_j] is
    computed in the kernels of [t_j] to [t_m]. *)
@@ -2735,6 +2792,117 @@ let shared_scalars =
           equal (list Dtypes.dtype) [ Int32 ] (new_types (schedule sink)));
       test "a value cheap above the values stored below it is computed in each"
         (fun () -> equal (list int) [ 1 ] (made (cheap_above ())));
+      prop
+        "a value of no range that holds a reduction is computed by one kernel \
+         and stored in one element, whatever its size"
+        reduction_cases (fun (n, op, dt, k) ->
+          cover "at most 8 terms" (n <= 8);
+          cover "past 360 terms" (n > 360);
+          cover "three kernels" (k = 3);
+          cover "a maximum" (op = Op.Max);
+          cover "an int32 reduction" (dt = Dtype.Int32);
+          let graph =
+            schedule (scalars_read_by k (fun _ -> reduced ~dt op n))
+          in
+          equal (list int) ~msg:"storage" [ 1 ] (new_storage graph);
+          equal int ~msg:"reductions" 1 (reductions graph));
+      (* [l] holds the sum [h] stored below it, and two nodes over it: [l] is
+         computed in its two kernels, and [h] once. *)
+      test "a value cheap above a stored reduction is computed in each"
+        (fun () ->
+          let h = reduced Op.Add 64 in
+          let l = Ops.O.((h * float 2.) + float 1.) in
+          let graph =
+            schedule (scalars_read_by 3 (fun j -> if j < 2 then l else h))
+          in
+          equal (list int) ~msg:"storage" [ 1 ] (new_storage graph);
+          equal int ~msg:"reductions" 1 (reductions graph));
+      test
+        "a reduction of positions alone that two kernels read is stored on \
+         their device" (fun () ->
+          let graph =
+            schedule (scalars_read_by 2 (fun _ -> positions_sum 4096))
+          in
+          equal (list string) ~msg:"storage" [ cpu ] (new_devices graph);
+          equal int ~msg:"reductions" 1 (reductions graph));
+      test
+        "a reduction of positions alone that kernels on two devices read is \
+         stored once on each" (fun () ->
+          let on j = if j < 2 then cpu else "CPU:1" in
+          let graph =
+            schedule (scalars_read_by ~on 4 (fun _ -> positions_sum 4096))
+          in
+          equal (list string) ~msg:"storage" [ cpu; "CPU:1" ]
+            (new_devices graph);
+          equal int ~msg:"reductions" 2 (reductions graph));
+      (* Each device's one kernel computes the sum: two stores would add a
+         launch on each device and save no work. *)
+      test
+        "a reduction of positions alone that one kernel on each device reads \
+         is computed in each" (fun () ->
+          let on j = if j = 0 then cpu else "CPU:1" in
+          let graph =
+            schedule (scalars_read_by ~on 2 (fun _ -> positions_sum 4096))
+          in
+          equal (list string) ~msg:"storage" [] (new_devices graph);
+          equal int ~msg:"reductions" 2 (reductions graph));
+      test
+        "a reduction of positions alone is stored on a device two of its \
+         kernels read it on, and computed where one does" (fun () ->
+          let on j = if j < 2 then cpu else "CPU:1" in
+          let graph =
+            schedule (scalars_read_by ~on 3 (fun _ -> positions_sum 4096))
+          in
+          equal (list string) ~msg:"storage" [ cpu ] (new_devices graph);
+          equal int ~msg:"reductions" 2 (reductions graph));
+      (* [h], of positions alone, is read by the stored [l] and by a third
+         kernel: both kernels that compute it are on the sink's device. *)
+      test
+        "a reduction of positions alone that a stored one and a kernel read is \
+         stored once" (fun () ->
+          let h = positions_sum 64 in
+          let i = Shape.arange ~dtype:Float32 64 in
+          let l = Shape.reshape (Shape.rop Ops.O.(i * h) Op.Add [ 0 ]) [] in
+          let graph =
+            schedule (scalars_read_by 3 (fun j -> if j < 2 then l else h))
+          in
+          equal (list string) ~msg:"storage" [ cpu; cpu ] (new_devices graph);
+          equal int ~msg:"reductions" 2 (reductions graph));
+      (* [l] is cheap above [h] and computed again in its four kernels, two on
+         each device, so [h] is computed by two kernels of each device: stored
+         on both. *)
+      test
+        "a reduction of positions alone under a value computed again is stored \
+         on each device two of its kernels compute it on" (fun () ->
+          let h = positions_sum 64 in
+          let l = Ops.O.((h * float 2.) + float 1.) in
+          let on j = if j < 2 || j = 4 then cpu else "CPU:1" in
+          let graph =
+            schedule (scalars_read_by ~on 5 (fun j -> if j < 4 then l else h))
+          in
+          equal (list string) ~msg:"storage" [ cpu; "CPU:1" ]
+            (new_devices graph);
+          equal int ~msg:"reductions" 2 (reductions graph));
+      (* 363 kernels each on a device of its own beside two on CPU:1, those two
+         first in the sink and then last: CPU:1's pair counts wherever the walk
+         numbers it. *)
+      test
+        "a reduction of positions alone that two kernels of a device read \
+         among hundreds is stored there" (fun () ->
+          let others = 363 in
+          let at first =
+            let on j =
+              let j = if first then j else (j + 2) mod (others + 2) in
+              if j < 2 then "CPU:1" else Printf.sprintf "CPU:%d" (j + 1)
+            in
+            let graph =
+              schedule
+                (scalars_read_by ~on (others + 2) (fun _ -> positions_sum 64))
+            in
+            new_devices graph
+          in
+          equal (list string) ~msg:"first" [ "CPU:1" ] (at true);
+          equal (list string) ~msg:"last" [ "CPU:1" ] (at false));
       (* Without the rule, the last output computes the whole chain and the
          kernels hold [m^2] nodes. Past the budget's first few hundred outputs,
          a kernel computes at most the budget again. *)

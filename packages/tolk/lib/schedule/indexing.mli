@@ -60,6 +60,16 @@ val stack_select : Ops.t -> Ops.t list -> Ops.t
 
     Raises [Invalid_argument] if [lanes] is empty. *)
 
+val fix_deviceless : ?stores:(Ops.t * Ops.device list) list -> Ops.t -> Ops.t
+(** [fix_deviceless ~stores sink] is [sink] with each {!Op.Stage} of no device
+    given the device of the nearest node above it that has one, where the kernel
+    that reads it computes: read on several devices, it is a stage on each, the
+    values of no device below it computed on each. One that no such node reads,
+    or that only a store to a disk reads, gets [sink]'s. A stage of no range
+    that [stores] lists with devices [ds] is a stage on [ds] alone: on another
+    device, the kernels that read it compute its value. [stores] defaults to
+    [[]]. *)
+
 val run_rangeify : cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
 (** [run_rangeify ~cores sink] is the tensor graph [sink] with its elements
     indexed by ranges. [cores] tell each device's kernels
@@ -151,12 +161,9 @@ val run_rangeify : cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
     - a {!Op.Stack} becomes a selection of its sources by its leading range:
       {!stack_select}, a tree of selections on the bits of the range, whose
       depth is logarithmic in the number of sources;
-    - a movement that gets ranges, or whose source is an index, is removed,
-      and any other is left as it is;
-    - a stage without a device gets the device of the nearest node above it
-      that has one, where the kernel that reads it computes: read on several
-      devices, it is a stage on each. One that no such node reads, or that
-      only a store to a disk reads, gets [sink]'s.
+    - a movement that gets ranges, or whose source is an index, is removed, and
+      any other is left as it is;
+    - a stage without a device gets its device as {!fix_deviceless} gives it.
 
     Calls and {!Op.After}s get no ranges, and the walk does not enter kernels
     ({!Ops.gate_kernel_sink}).
