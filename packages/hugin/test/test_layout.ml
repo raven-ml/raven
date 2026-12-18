@@ -758,8 +758,9 @@ let guide_name = function
 
 (* [beside c g] is whether [c] draws a guide of kind [g] beside a panel of a
    fixed aspect, and whether beside a free panel. Facets put the titles, legends
-   and cell titles of their cell on its grid. A guide of a grid stands beside
-   each panel the grid holds. *)
+   and cell titles of their cell on its grid, beside each of its panels. The
+   figure's title stands above the panels of the top row; a shared x stays on
+   the panels at the edge. *)
 let beside c g =
   let form i = Option.value (List.nth_opt c.forms i) ~default:Marks in
   let forms = List.init (c.rows * c.cols) form in
@@ -780,7 +781,8 @@ let beside c g =
         | Marks | Titled _ -> [ c.aspect ]
         | Legend_alone -> []
       in
-      let figure = if titles then List.concat_map panel forms else [] in
+      let top = List.filteri (fun i _ -> i < c.cols) forms in
+      let figure = if titles then List.concat_map panel top else [] in
       let facets =
         if c.facets && (titles || c.colour <> No_colour || titled) then
           [ c.aspect ]
