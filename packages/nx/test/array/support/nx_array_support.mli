@@ -145,6 +145,14 @@ val write : Rig.Buffer.t -> string -> unit
     windtrap orders NaN below every float, so a bound on a bare
     [Float.abs (r -. ref)] passes a NaN result. *)
 
+val float_rank : width:int -> int64 -> int64
+(** [float_rank ~width bits] is the position of a float with the given sign and
+    magnitude bits in increasing order. [+0.] is at [0L] and [-0.] at [-1L]. The
+    low [width] bits hold the encoding, the rest are zero. *)
+
+val rank_gap : int64 -> int64 -> int
+(** [rank_gap a b] is the distance between two ranks, capped at [max_int]. *)
+
 val gap : float -> float -> float
 (** [gap r ref] is the distance from [ref] to [r] that a bound checks: [0.]
     where both are NaN or both are the same infinity, [infinity] where one is

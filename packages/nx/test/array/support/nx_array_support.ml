@@ -284,6 +284,16 @@ let write b s =
 
 (* Distances *)
 
+let float_rank ~width bits =
+  let sign = Int64.shift_left 1L (width - 1) in
+  if Int64.logand bits sign = 0L then bits
+  else Int64.lognot (Int64.logand bits (Int64.pred sign))
+
+let rank_gap a b =
+  (* The larger rank minus the smaller fits in an unsigned 64-bit word. *)
+  let d = if a >= b then Int64.sub a b else Int64.sub b a in
+  Option.value (Int64.unsigned_to_int d) ~default:max_int
+
 let gap r ref =
   if Float.is_nan r || Float.is_nan ref then
     if Float.is_nan r && Float.is_nan ref then 0. else Float.infinity

@@ -448,9 +448,7 @@ let rank (type s) (dt : (float, s) D.t) x =
     | 8 -> Nx.item [ 0 ] (Nx.cast Nx.int64 (Nx.bitcast Nx.uint8 v))
     | _ -> Nx.item [ 0 ] (Nx.cast Nx.int64 (Nx.bitcast Nx.uint4 v))
   in
-  let sign = Int64.shift_left 1L (D.bits dt - 1) in
-  if Int64.logand bits sign = 0L then bits
-  else Int64.(sub (neg (logand bits (sub sign 1L))) 1L)
+  Nx_array_support.float_rank ~width:(D.bits dt) bits
 
 (* [x y - u v] as the unevaluated sum [s + t] of two floats, within about
    [2^-104 max |x y| |u v|] of it: each product split exactly by a fused
@@ -529,9 +527,9 @@ let within (type s) (dt : (float, s) D.t) ulps (k, _, a, b) =
       if Float.abs (s +. t) <= f.max_finite then begin
         let w = rounded dt (s, t) and v = got.((3 * o) + i) in
         if w <> 0. then incr checked;
-        let apart = Int64.abs (Int64.sub (rank dt v) (rank dt w)) in
+        let apart = Nx_array_support.rank_gap (rank dt v) (rank dt w) in
         if apart > ulps then
-          failf "%a, vector %d component %d: %h, %Ld floats from %h (%h + %h)"
+          failf "%a, vector %d component %d: %h, %d floats from %h (%h + %h)"
             D.pp dt o i v apart w s t
       end
     done
@@ -578,13 +576,13 @@ let law_cross_narrow (Narrow dt, ((k, _, _, _) as v)) =
   List.iter
     (fun (Narrow f) -> cover ("at " ^ D.name f) (D.name f = D.name dt))
     narrows;
-  let checked = within dt 1L v in
+  let checked = within dt 1 v in
   cover "a nonzero component checked" (k > 0 && checked > 0)
 
 let law_cross_float64 ((k, parallel, _, _) as v) =
   cover "nearly parallel vectors" (k > 0 && parallel);
   cover "no vector" (k = 0);
-  ignore (within D.Float64 2L v)
+  ignore (within D.Float64 2 v)
 
 (* IEEE 754's difference where a product is infinite or the difference is zero:
    [1 - inf], [inf 0], and [-0 - +0]. *)

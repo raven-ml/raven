@@ -563,13 +563,6 @@ let laid l dt s data =
 
 (* Distances in floats *)
 
-(* The position of a float among its format's values in increasing order: [+0]
-   at 0, [-0] at -1. *)
-let rank ~width b =
-  let sign = Int64.shift_left 1L (width - 1) in
-  if Int64.logand b sign = 0L then b
-  else Int64.(sub (neg (logand b (sub sign 1L))) 1L)
-
 let gap = Nx_array_support.gap
 let complex_gap = Nx_array_support.complex_gap
 
@@ -578,9 +571,10 @@ let ulps (type s) (dt : (float, s) D.t) r v =
     match dt with
     | D.Float32 ->
         fun x ->
-          rank ~width:32
+          Nx_array_support.float_rank ~width:32
             (Int64.logand (Int64.of_int32 (Int32.bits_of_float x)) 0xffff_ffffL)
-    | D.Float64 -> fun x -> rank ~width:64 (Int64.bits_of_float x)
+    | D.Float64 ->
+        fun x -> Nx_array_support.float_rank ~width:64 (Int64.bits_of_float x)
     | _ -> invalid_arg ("Nx_support.ulps: " ^ D.name dt)
   in
   if Float.is_nan r || Float.is_nan v then

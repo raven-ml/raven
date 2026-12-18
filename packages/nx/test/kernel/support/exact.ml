@@ -10,17 +10,12 @@
 (* Distances in ordered-bit ranks, -0 and +0 one apart; NaN is at no distance
    from NaN and infinitely far from a number. *)
 
-let rank64 x =
-  let b = Int64.bits_of_float x in
-  if Int64.compare b 0L < 0 then Int64.(sub (neg (logand b max_int)) 1L) else b
+let rank64 x = Nx_array_support.float_rank ~width:64 (Int64.bits_of_float x)
 
 let ulps64 a b =
   if Float.is_nan a || Float.is_nan b then
     if Float.is_nan a && Float.is_nan b then 0 else max_int
-  else
-    let d = Int64.abs (Int64.sub (rank64 a) (rank64 b)) in
-    if Int64.compare d (Int64.of_int max_int) >= 0 then max_int
-    else Int64.to_int d
+  else Nx_array_support.rank_gap (rank64 a) (rank64 b)
 
 (* The rows of golden/kinds/<kind>.golden, from packages/nx/test/kernel:
    operands, then the value correctly rounded and its remainder in units of that
