@@ -1,6 +1,5 @@
 (executable
  (name bench_norn)
- (modules bench_norn)
  (libraries nx norn norn.model posteriordb rig rig.gpus rune thumper unix))
 
 ; Not attached to runtest on purpose: run with `dune build @bench`
@@ -18,10 +17,3 @@
   (progn
    (run %{exe:bench_norn.exe})
    (run %{exe:bench_norn.exe} compile))))
-
-; The ensemble sampler's chains for ensemble_gate.py.
-
-(executable
- (name ensemble_gate)
- (modules ensemble_gate)
- (libraries nx nx.io nx.io.unix norn))
