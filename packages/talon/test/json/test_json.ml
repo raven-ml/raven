@@ -118,35 +118,13 @@ let rec render c =
 
 let rendered t name = render (column t name)
 
-(* [in_small_stack f] is [f ()], computed in a forked child whose OCaml stack
-   holds 256K words (2 MiB), so that a reader recursing once per level of a
-   million levels overflows there. Without fork the test skips. *)
-let in_small_stack f =
-  let rd, wr = Unix.pipe () in
-  match Unix.fork () with
-  | exception (Invalid_argument _ | Failure _ | Unix.Unix_error _) ->
-      Unix.close rd;
-      Unix.close wr;
-      skip ~reason:"this platform cannot fork" ()
-  | 0 ->
-      Unix.close rd;
-      Gc.set { (Gc.get ()) with stack_limit = 262_144 };
-      let out =
-        match f () with
-        | s -> s
-        | exception e -> "raised " ^ Printexc.to_string e
-      in
-      let oc = Unix.out_channel_of_descr wr in
-      output_string oc out;
-      close_out oc;
-      Unix._exit 0
-  | pid ->
-      Unix.close wr;
-      let ic = Unix.in_channel_of_descr rd in
-      let out = In_channel.input_all ic in
-      close_in ic;
-      ignore (Unix.waitpid [] pid);
-      out
+(* At 256K words a reader that recurses once per level overflows before it
+   reaches a million. Restore the worker's limit for the next test. *)
+let small_stack f =
+  let gc = Gc.get () in
+  Fun.protect ~finally:(fun () -> Gc.set gc) @@ fun () ->
+  Gc.set { gc with stack_limit = 262_144 };
+  f ()
 
 (* A value a million levels deep. *)
 let depth = 1_000_000
@@ -293,31 +271,25 @@ let syntax =
                 (printed (Error.get_ok (read (one ty) row)) "a")
           | None ->
               starts_with ~prefix:(place 1 6 5) (decode_error (one ty) row));
-      test "a value a million levels deep in a skipped key is read past"
-        (fun () ->
+      scoped small_stack
+        "a value a million levels deep in a skipped key is read past" (fun () ->
           let row = {|{"keep":1,"deep":|} ^ Lazy.force deep ^ "}" in
           let f = J.format [ ("keep", any Type.int64) ] in
-          equal string "1"
-            (in_small_stack (fun () ->
-                 Option.get
-                   (List.hd (printed (Error.get_ok (read f row)) "keep")))));
-      test "a string column holds a value a million levels deep as its text"
+          equal strings [ Some "1" ]
+            (printed (Error.get_ok (read f row)) "keep"));
+      scoped small_stack
+        "a string column holds a value a million levels deep as its text"
         (fun () ->
-          let row = {|{"a":|} ^ Lazy.force deep ^ "}" in
-          equal string
-            (string_of_int (2 * depth))
-            (in_small_stack (fun () ->
-                 let t = Error.get_ok (read (one Type.string) row) in
-                 string_of_int
-                   (String.length (Option.get (List.hd (printed t "a")))))));
-      test "a malformed value a million levels deep fails at its byte"
-        (fun () ->
+          let value = Lazy.force deep in
+          let row = {|{"a":|} ^ value ^ "}" in
+          let t = Error.get_ok (read (one Type.string) row) in
+          equal strings [ Some value ] (printed t "a"));
+      scoped small_stack
+        "a malformed value a million levels deep fails at its byte" (fun () ->
           let row = {|{"a":|} ^ String.make depth '[' ^ "}" in
-          let prefix = place 1 (depth + 6) (depth + 5) in
-          equal string prefix
-            (in_small_stack (fun () ->
-                 let e = decode_error (one Type.string) row in
-                 String.sub e 0 (min (String.length e) (String.length prefix)))));
+          starts_with
+            ~prefix:(place 1 (depth + 6) (depth + 5))
+            (decode_error (one Type.string) row));
       cases "a key the format reads, named twice, fails"
         ~id:(fun (_, row, _) -> row)
         [
@@ -682,18 +654,16 @@ let sniffing =
         (fun (_, (value, ty)) ->
           equal string ("  a " ^ ty) (sniffed_type [ {|{"a":|} ^ value ^ "}" ]));
       (* Rendered as gen/corpus.py renders a list of strings. *)
-      test "a value a million levels deep sniffs as string, holding its text"
+      scoped small_stack
+        "a value a million levels deep sniffs as string, holding its text"
         (fun () ->
           let row = {|{"a":|} ^ Lazy.force deep ^ "}" in
-          equal string
-            (list_type 63 "string" ^ "\n"
-            ^ nested 63 ("\"" ^ nested (depth - 63) "" ^ "\""))
-            (in_small_stack (fun () ->
-                 let f = sniffed row in
-                 let t = Error.get_ok (read f row) in
-                 type_text (Column.type_ (column t "a"))
-                 ^ "\n"
-                 ^ List.hd (rendered t "a"))));
+          let t = Error.get_ok (read (sniffed row) row) in
+          equal string (list_type 63 "string")
+            (type_text (Column.type_ (column t "a")));
+          equal (list string)
+            [ nested 63 ("\"" ^ nested (depth - 63) "" ^ "\"") ]
+            (rendered t "a"));
     ]
 
 (* Formats *)
