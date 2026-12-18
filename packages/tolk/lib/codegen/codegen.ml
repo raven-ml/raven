@@ -1750,8 +1750,10 @@ let int_vmax u = match vmax u with `Int z -> Bigint.to_int z | _ -> 0
    each block runs every effect of the kernel, so one that missed the loop
    would run once per block. A weak loop's steps are independent, so a block
    computes exactly what the whole loop would for its indices. A serial loop
-   (Loop), whose iterations may read each other's writes, never qualifies. The
-   largest qualifying loop splits. It runs [block_lo + r] for [r] below
+   (Loop), whose iterations may read each other's writes, never qualifies, nor
+   does a loop inside a loop a back edge repeats ({!Postrange.in_backedges}):
+   each block would repeat it apart, around a condition another block writes.
+   The largest qualifying loop splits. It runs [block_lo + r] for [r] below
    [block_hi - block_lo], two parameters the host entry sets for each block
    ([host_entry]); the passes before kept the loop's own bounds, so this is
    done once the kernel is final. The entry knows the two by their slots, the
@@ -1905,12 +1907,14 @@ let split_blocks sink =
         (is Op.Store u && writes_memory u) || is Op.Call u)
       all
   in
+  let looped = Postrange.in_backedges all in
   let qualifies r =
     is Op.Range r
     && axis_type r = Axis_type.Weak
     && known_at_launch r
     && int_vmax (nth r 0) >= 2
-    && not (List.exists (Postrange.misses r) effects)
+    && (not (List.exists (Postrange.misses r) effects))
+    && not (List.memq r looped)
   in
   let larger a b = if int_vmax (nth b 0) > int_vmax (nth a 0) then b else a in
   match (effects, List.filter qualifies all) with

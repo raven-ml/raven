@@ -107,8 +107,9 @@ module Scheduler : sig
 
   val threadless : t -> Ops.t list
   (** [threadless k] is [k]'s ranges that take no threads: those
-      {!unread_by_opaque}, and the weak ranges whose steps share storage with
-      the code outside them ({!section-rewriting}). *)
+      {!unread_by_opaque}, those inside a loop a back edge repeats, and the
+      weak ranges whose steps share storage with the code outside them
+      ({!section-rewriting}). *)
 
   val upcastable_dims : ?reduce:bool -> t -> int list
   (** [upcastable_dims ~reduce k] is the positions of [k]'s global, local and
@@ -159,7 +160,15 @@ module Scheduler : sig
       calls and code in the target's language: each reads what its data loads
       and the pointers it passes, and writes what it stores into, a call the
       arguments its body writes ({!Shape.written_params}) and code every
-      pointer it is passed. *)
+      pointer it is passed.
+
+      A range inside a loop that a back edge repeats ({!Op.Backedge}), one an
+      operation running in the loop ends, takes no threads either: the loop's
+      condition decides each trip for all of the range's steps, and threads
+      would run them apart, around a condition one of them writes and none
+      waits for. A tensor core's instruction runs across its warp's threads
+      together, so no core takes a reduction inside a loop a back edge
+      repeats: the warp's threads may leave the loop at different trips. *)
 
   val convert_loop_to_global : t -> unit
   (** [convert_loop_to_global k] makes global each weak range that an end of
@@ -247,7 +256,8 @@ module Scheduler : sig
       of a constant size, would more than quadruple, or holds an effect a
       guard cannot make a no-op: a call or a store not through an
       {!Op.Index}; or no tensor core fits, as none does a kernel where a
-      range's bound reads an axis, or one with an opaque operation. Raises
+      range's bound reads an axis, one with an opaque operation, or one whose
+      reduction runs inside a loop a back edge repeats. Raises
       [Invalid_argument] if the shared memory a split needs depends on a
       symbolic size and cannot be decided. *)
 
@@ -278,6 +288,12 @@ val threads_fixed : Ops.t -> bool
     body it calls, fixed its threads: it holds workgroup or register storage
     ({!Dtype.Local}, {!Dtype.Reg}), a barrier, a matrix multiply-accumulate or
     a call of code in the target's language. *)
+
+val in_backedges : Ops.t list -> Ops.t list
+(** [in_backedges slice] is the ranges inside a loop a back edge repeats
+    ({!Op.Backedge}): those an operation of [slice] running in the loop ends.
+    They take no threads ({!Scheduler.threadless}), and the host runs none of
+    them over several cores. *)
 
 val misses : Ops.t -> Ops.t -> bool
 (** [misses r e] is [true] iff the effect [e] does not depend on the range

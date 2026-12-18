@@ -67,13 +67,14 @@ val full_rewrite_to_sink :
     so every clause is counted. Its tensor cores' operands are then staged
     through shared memory ({!Stage.operands}), and on the host its decoded
     operand through a panel ({!Stage.decodes}), and on the host its largest
-    output loop runs in blocks ({!Ops.kernel_info.split}). A float sum then adds
-    its terms, in each thread, into running sums of at most 256 terms, which it
-    adds in order. The last running sum of a range whose trips the blocks do not
-    divide is padded with trips that add [+0]. A range whose trips no literal,
-    nor a selection between literals, states keeps one running sum, and so does
-    a GPU thread whose accumulators take more than 320 bytes, which a second
-    running sum would spill. The settings {!Setting.disable_fast_idiv} and
+    output loop outside any loop a back edge repeats runs in blocks
+    ({!Ops.kernel_info.split}). A float sum then adds its terms, in each thread,
+    into running sums of at most 256 terms, which it adds in order. The last
+    running sum of a range whose trips the blocks do not divide is padded with
+    trips that add [+0]. A range whose trips no literal, nor a selection between
+    literals, states keeps one running sum, and so does a GPU thread whose
+    accumulators take more than 320 bytes, which a second running sum would
+    spill. The settings {!Setting.disable_fast_idiv} and
     {!Setting.transcendental} choose how divisions by constants and
     transcendental functions are decomposed ({!Decomp_op.late_patterns},
     {!Transcendental.val-patterns}). When the setting {!Setting.spec} is [1] or

@@ -2112,7 +2112,7 @@ cubin again, measured with the driver's cache missing.
   `get_call_kernel_args` and `exec_kernel`.
 - **tolk:** `Codegen.split_blocks`, its place in
   `Codegen.full_rewrite_to_sink`, which a search's candidates take (D489),
-  `Postrange.misses`,
+  `Postrange.misses`, `Postrange.in_backedges`,
   `Codegen.pm_number_params` and `Codegen.whole_loop`; `Ops.kernel_info`'s
   `split`; `Shape.program_info_of_sink`; `Realize.get_call_kernel_args`;
   `Tolk_engine.compute_work`, `Tolk_engine.memory_work`,
@@ -2120,9 +2120,10 @@ cubin again, measured with the driver's cache missing.
 - **Differs:**
   - For a CPU target, once the kernel is final (after `pm_cast_const`), the
     largest range of axis type `WEAK` whose end reads no range, of at least
-    two iterations, and on which every store to global memory, by its
-    address, and every call and piece of custom code, by its sources, depend,
-    runs `block_lo + r` for `r` below `block_hi - block_lo`.
+    two iterations, inside no loop a back edge repeats (D340), and on which
+    every store to global memory, by its address, and every call and piece
+    of custom code, by its sources, depend, runs `block_lo + r` for `r` below
+    `block_hi - block_lo`.
   - `block_lo` and `block_hi` are new variables of the range's type, bounded
     by `[0, n]` for a loop of `n` iterations, in the first two slots past
     those the kernel's parameters took, a loop's trip among them (D140), and
@@ -2168,7 +2169,8 @@ cubin again, measured with the driver's cache missing.
   buffers that skip one`; `calls and custom code beside host blocks › a loop
   beside one that does not depend on it does not split`, `› one beside a loop
   runs once`, `› a loop that one depends on splits, beside no store` and `› a
-  loop that code depends on splits`; the Tolk_engine suite: `host programs in
+  loop that code depends on splits`; `lanes and threads › a range inside a
+  back edge runs in no host block`; the Tolk_engine suite: `host programs in
   blocks › a launch runs a block per 2^16 operations or 2^18 bytes, whichever
   gives more`, `› a program writes the same bits in any blocks`, `› a kernel
   that moves many bytes for few operations writes its values` and `› a run of a
@@ -2994,9 +2996,13 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
   core's M (or N): that operand reads one value over each tile of the core,
   and the core reads its bits of the range at 0. Either operand may be the
   core's A: the choices with `in0` as A come first, as tinygrad orders them,
-  then those with `in1`. D450 tries the cores on any number of reduce axes.
-  Blocks of up to 32 rows stream before the cores unless they do more than
-  64 multiply-adds per byte of their matrices (D89).
+  then those with `in1`. The choices are among the kernel's axes
+  (`Postrange.Scheduler.rngs`): the void range of a loop a back edge repeats
+  (`Ops.loop`), which is no optimisation's axis, is none of them, where
+  tinygrad chooses among every range an operand reads. D450 tries the cores
+  on any number of reduce axes. Blocks of up to 32 rows stream before the
+  cores unless they do more than 64 multiply-adds per byte of their matrices
+  (D89).
 - **Reason:** (d): `Nx.map_segments` over `Nx_quant.apply` on a prompt
   multiplies blocks of up to 16 rows by their expert's matrix,
   `W[owner[row / 16]]`, where tinygrad finds no M range, and the decoded
@@ -3004,7 +3010,10 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
   tinygrad's heuristic leaves to the hand-coded path; a block of 8 fits
   CUDA's N of 8 and not its M of 16, so its rows are the core's B. On fudge,
   kaun's `GptOss/experts-at-prefill-512` runs 4.66-4.68 ms on the cores
-  against 18.5-18.7 streamed.
+  against 18.5-18.7 streamed. (e), the loop's range: a choice naming it was
+  refused for what the range is not, its trips not known at launch or its
+  size of one not padded, and numbered the choices after it apart from the
+  kernel's axes.
 - **Pinned by:** the Heuristic suite's cases `routed_tiles_{metal,cuda,amd}`
   (the cores apply to a product in blocks of 64 rows) and
   `routed_shared_{metal,cuda,amd}` (blocks of 16 rows sharing their
@@ -3013,7 +3022,9 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
   multiply-adds per byte of its streamed operand` over gpt-oss-20b's expert
   kernels; on fudge, kaun's `GptOss/experts-at-prefill-512` and
   `GptOss/prefill-512`; the Postrange suite's `tc_operands_swapped`
-  (the second choice of a matmul makes its `in1` the core's A). On rune, the
+  (the second choice of a matmul makes its `in1` the core's A); the Codegen
+  suite's `lanes and threads › a reduction inside a back edge takes no tensor
+  core`, whose first choice takes the product's axes, not the loop. On rune, the
   values on a GPU: missing (the old rune's `Rune.quant › gpus › CUDA › on
   CUDA, a prompt's routes in blocks are eager's` went with its rewrite).
 
@@ -7834,12 +7845,13 @@ assembly's maker states.
   `upcastable_dims`.
 - **tolk:** `Postrange.Scheduler.threadless`, which
   `convert_loop_to_global`, `shift_to` (and the splits of `apply_opt`) and
-  `Heuristic`'s local splits read; `shift_to` and `upcastable_dims` for
-  lanes; `Shape.written_params`.
+  `Heuristic`'s local splits read; `Postrange.in_backedges`, which
+  `threadless`, `try_core` and `Codegen.split_blocks` read; `shift_to` and
+  `upcastable_dims` for lanes; `Shape.written_params`.
 - **Differs:**
   - Lanes: the lanes of a range share one thread's registers, so a range
     takes no lanes where a register store's cells, value or gate, or the
-    condition a backedge repeats on, depends on it in data, a register load
+    condition a back edge repeats on, depends on it in data, a register load
     by its offsets and gate alone, an `After` by its first source, a
     reduction by its value less the ranges it closes. Under the weak
     promise a step reads a register cell only after writing it, or one no
@@ -7850,7 +7862,13 @@ assembly's maker states.
     threads, so a weak range takes no threads (it stays weak, and a local
     split of it is refused) where an effect depending on it and one not
     depending on it access one storage of global or workgroup memory, one
-    of them writing it, or the second reads a register the first writes.
+    of them writing it, or the second reads a register the first writes. A
+    range inside a loop a back edge repeats, one an operation running in the
+    loop ends, takes no threads, nor a block on the host (D80): the loop's
+    condition decides each trip for all of its steps.
+  - Tensor cores: a core's instruction runs across its warp's threads
+    together, so no core takes a reduction inside a loop a back edge repeats:
+    the warp's threads may leave the loop at different trips.
   - Effects are stores, calls, which write the arguments their body writes,
     and code, which writes every pointer it is passed; a body lowered to
     lines inside a kernel writes what its stores write.
@@ -7864,20 +7882,32 @@ assembly's maker states.
   CUDA, `G[r] = A[r]` over 65536 steps then `D[0] = G[65535]` reads 0 for
   65535, by a store, a call or code; `R[0] = A[r]` then `D[0] = R[0]` reads
   0 for 7; `G[0] = 5` before `r`, read at every step, reads 0 in some
-  workgroups.
+  workgroups. Over a weak `l < 64`, a loop adding 1 to a row of 256 over a weak
+  `j`, repeated while `F[l]`, counted down, is above 0, got `j` split into 16
+  threads, one of which wrote `F[l]` while the others read it for their own
+  exit: on CUDA 10080 of the 16384 cells were wrong. On the host, the same loop
+  over a row of 16384, repeated while its first cell is below `T[l]`, ran `j` in
+  blocks of its own, each repeating its part of the row on a condition another
+  block wrote, and left cells at 362 where 1 was due.
 - **Pinned by:** the Codegen suite's `lanes and threads` group: the register
   kernels under a split, against their serial values, and the refusals of
-  `R[0]`, `R[r // 4]`, `R[2x + y]` and `R[r]; R[r + 1]` scratch, a table
-  read at `T[r]` or through an index valid where `r < 4`, a store valid
-  where `r < 4`, counters to `r + 1` and `T[r]`, and a register written per
-  step beside a reduction, upcast; the axes `upcastable_dims` leaves out;
-  scratch over a range made global; the splits kept (a counter to 3, a
-  register written from another, a register ordered after a store, a
-  register beside or holding a reduction, its range unrolled); the ranges
-  given no threads on CUDA under the heuristic and their values (reads
-  after, a register read after, a write before, writes by a call and by
-  code), the local splits refused, the range a read-only call keeps global,
-  and a lowered body's writes.
+  `R[0]`, `R[r // 4]`, `R[2x + y]` and `R[r]; R[r + 1]` scratch, a table read at
+  `T[r]` or through an index valid where `r < 4`, a store valid where `r < 4`,
+  counters to `r + 1` and `T[r]`, and a register written per step beside a
+  reduction, upcast; the axes `upcastable_dims` leaves out; scratch over a range
+  made global; the splits kept (a counter to 3, a register written from another,
+  a register ordered after a store, a register beside or holding a reduction,
+  its range unrolled); the ranges given no threads on CUDA under the heuristic
+  and their values (reads after, a register read after, a write before, writes
+  by a call and by code), the local splits refused, the range a read-only call
+  keeps global, a lowered body's writes, and a range inside a back edge: given
+  no threads on CUDA, refused a local split, its values on CUDA, and run in no
+  host block, with its values on the host. `› a reduction inside a back edge
+  takes no tensor core` pins the core's refusal message only: its condition
+  reads `F[i n + j]`, so `lane_bound` already refuses the core's lanes. The case
+  that tells the refusal apart, a register condition varying along `N` on RDNA 3
+  and along `M` on Metal, which pass `lane_bound`, comes when a register no
+  longer fixes a kernel's threads (`Postrange.fixes_threads`).
 
 ## D341. A range states its axis type
 

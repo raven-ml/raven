@@ -160,6 +160,21 @@ let reads stored e =
   | _ -> List.iter go (src_without_body e));
   !acc
 
+(* The ranges inside a loop a back edge repeats: those an operation running in
+   the loop ends. *)
+let in_backedges slice =
+  let loops =
+    List.filter_map
+      (fun u -> if op u = Op.Backedge then Some (nth u 1) else None)
+      slice
+  in
+  List.concat_map
+    (fun u ->
+      if List.exists (fun l -> mem_ranges l u) loops then
+        List.filter (fun r -> op r = Op.Range) (ended_ranges u)
+      else [])
+    slice
+
 (* The weak ranges among [rngs] that take no threads: an effect that depends
    on one and an effect that does not access one storage, one of them
    writing it; for a register, the one that does not reads what the other
@@ -219,6 +234,7 @@ module Scheduler = struct
     read_by_opaque : Ops.t list;
     unread_by_opaque : Ops.t list;
     lane_bound : Ops.t list;
+    in_backedges : Ops.t list;
     mutable threadless : Ops.t list option;
     mutable full_shape : sint list option;
   }
@@ -358,6 +374,7 @@ module Scheduler = struct
       read_by_opaque;
       unread_by_opaque;
       lane_bound;
+      in_backedges = in_backedges slice;
       threadless = None;
       full_shape = None;
     }
@@ -387,7 +404,9 @@ module Scheduler = struct
     match w.threadless with
     | Some l -> l
     | None ->
-        let l = w.unread_by_opaque @ thread_bound w.slice w.rngs in
+        let l =
+          w.unread_by_opaque @ w.in_backedges @ thread_bound w.slice w.rngs
+        in
         w.threadless <- Some l;
         l
 
@@ -670,8 +689,9 @@ module Scheduler = struct
     else if target = Local && List.memq rng (threadless k) then
       Error
         (strf
-           "%s takes no threads: a call or custom code does not read it, or \
-            code outside it shares storage with its steps"
+           "%s takes no threads: it runs inside a back edge's loop, a call or \
+            custom code does not read it, or code outside it shares storage \
+            with its steps"
            (Render.render rng))
     else
       match divides (nth rng 0) amount with
@@ -1024,7 +1044,9 @@ module Scheduler = struct
       let only a b dim =
         by_id_desc
           (List.filter
-             (fun u -> (not (mem_ranges u b)) || in_tiles b u dim)
+             (fun u ->
+               List.memq u (rngs k)
+               && ((not (mem_ranges u b)) || in_tiles b u dim))
              (Nodes.to_list (ranges a)))
       in
       let red_ranges = by_id_desc (List.tl (src reduceop)) in
@@ -1061,6 +1083,12 @@ module Scheduler = struct
         check
           (not (List.memq axes.(0) red || List.memq axes.(1) red))
           "tensor core N and M can't be contracted";
+        (* A core's instruction runs across its warp's threads together, and
+           they may leave a loop a back edge repeats at different trips. *)
+        check
+          (not (List.memq axes.(2) (view k).in_backedges))
+          (strf "%s runs inside a back edge's loop, so no tensor core"
+             (Render.render axes.(2)));
         (* The core's threads join the workgroup the kernel already has. *)
         check_workgroup k (Bigint.of_int (Tc.threads tc)) [];
         (* do optimizations and save the ranges *)

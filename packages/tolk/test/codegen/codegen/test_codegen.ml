@@ -12181,6 +12181,77 @@ let call_beside_read ?opts () =
       Ops.store (first_cell d) (first_cell a);
     ]
 
+(* Over a weak [l < 64], a loop whose trip adds 1 to the row [X[256 l + j]]
+   over a weak [j < 256], then counts [F[l]] down, repeated while it is above
+   0. *)
+let repeated_row ?opts () =
+  let x = int_param ~name:"X" 0 (64 * 256) and f = int_param ~name:"F" 1 64 in
+  let l = Ops.range ~axis_type:Weak (Int 64) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 256) [ 1 ]
+  and t = Ops.loop 2 in
+  let at = Ops.O.((l * int 256) + j) and xt = Ops.after x [ t ] in
+  let row =
+    Ops.end_ (Ops.store (element xt at) Ops.O.(element xt at + i32 1)) [ j ]
+  in
+  let fr = Ops.after f [ row ] in
+  let left = Ops.O.(element fr l - i32 1) in
+  let step =
+    Ops.backedge (Ops.store (element fr l) left) ~loop:t
+      ~cond:Ops.O.(i32 0 < left)
+  in
+  weak_kernel ?opts [ Ops.end_ step [ l ] ]
+
+(* Over weak [i < 32] and [j < 32], a loop whose trip adds [Σ_r A[i, r] B[r,
+   j]] over [r < 128] of float16 operands, summed in float32, to [C[i, j]],
+   then counts [F[i, j]] down, repeated while it is above 0: the sum over [r]
+   reads [A] as each trip leaves it, so it runs inside the back edge, and [i]
+   and [j] around it. A tensor core's first choice of axes takes [j], [i] and
+   [r]. *)
+let repeated_product () =
+  let m = 32 and k = 128 and n = 32 in
+  let c = Shape.param ~shape:[ Ops.Int (m * n) ] 0 Float32
+  and a = Shape.param ~shape:[ Ops.Int (m * k) ] 1 Float16
+  and b = Shape.param ~shape:[ Ops.Int (k * n) ] 2 Float16
+  and f = int_param ~name:"F" 3 (m * n) in
+  let open Ops.O in
+  let i = Ops.range ~axis_type:Weak (Int m) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int n) [ 1 ]
+  and r = Ops.range ~axis_type:Weak (Int k) [ 2 ]
+  and t = Ops.loop 3 in
+  let at x idx = Ops.cast (Ops.index x [ idx ]) Float32 in
+  let sum =
+    Ops.reduce
+      (at (Ops.after a [ t ]) ((i * int k) + r) * at b ((r * int n) + j))
+      Add [ r ]
+  in
+  let cell = Ops.index (Ops.after c [ t ]) [ (i * int n) + j ] in
+  let fr = Ops.after f [ Ops.store cell (cell + sum) ] in
+  let left = element fr ((i * int n) + j) - i32 1 in
+  let step =
+    Ops.backedge
+      (Ops.store (element fr ((i * int n) + j)) left)
+      ~loop:t ~cond:(i32 0 < left)
+  in
+  weak_kernel [ Ops.end_ step [ i; j ] ]
+
+(* Over a weak [l < 64], a loop whose trip adds 1 to the row [X[w l + j]] over
+   a weak [j < w], [w] of 16384, repeated while [X[w l]] is below [T[l]]:
+   every store depends on [j], the larger range. *)
+let repeated_wide_row () =
+  let w = 16384 in
+  let x = int_param ~name:"X" 0 (64 * w) and bound = int_param ~name:"T" 1 64 in
+  let l = Ops.range ~axis_type:Weak (Int 64) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int w) [ 1 ]
+  and t = Ops.loop 2 in
+  let open Ops.O in
+  let at = (l * int w) + j and xt = Ops.after x [ t ] in
+  let row =
+    Ops.end_ (Ops.store (element xt at) (element xt at + i32 1)) [ j ]
+  in
+  let first = element (Ops.after x [ row ]) (l * int w) in
+  let step = Ops.backedge row ~loop:t ~cond:(first < element bound l) in
+  weak_kernel [ Ops.end_ step [ l ] ]
+
 (* Parameters [0] and [1] of a call's body. *)
 let p0 = int_param ~name:"p" 0 1
 let p1 = int_param ~name:"q" 1 1
@@ -12360,6 +12431,46 @@ let lanes_and_threads =
         (fun (_, k, inputs, expected) ->
           equal (array Dtypes.value) (int_values expected)
             (on_cuda_out k inputs));
+      test "a range inside a back edge takes no threads" (fun () ->
+          equal (list string) [ "gidx0"; "lidx0" ]
+            (threads_on_cuda (fun () -> repeated_row ())));
+      test "a range inside a back edge takes no local split" (fun () ->
+          raises_match (Exn.invalid_arg ~sub:"takes no threads")
+            (fun () ->
+              Codegen.to_program
+                (repeated_row ~opts:[ local 1 16 ] ())
+                (cuda_target ())));
+      test "a range inside a back edge computes its serial values on CUDA"
+        (fun () ->
+          let trips = List.init 64 (fun l -> (l mod 3) + 1) in
+          let x = List.init (64 * 256) Fun.id in
+          let expected = List.map (fun e -> e + List.nth trips (e / 256)) x in
+          equal (array Dtypes.value) (int_values expected)
+            (on_cuda_out
+               (fun () -> repeated_row ())
+               [ (0, int_values x); (1, int_values trips) ]));
+      test "a reduction inside a back edge takes no tensor core" (fun () ->
+          let r =
+            Renderer.v ~tensor_cores:Tc.cuda_sm89 (target "CUDA" "CUDA" "sm_89")
+          in
+          let s = Postrange.Scheduler.v (repeated_product ()) r in
+          let first =
+            Opt.Tc { axis = 0; tc_select = -1; tc_opt = 0; use_tc = 1 }
+          in
+          match Postrange.Scheduler.apply_opt s first with
+          | Ok _ -> fail "a tensor core took a reduction inside a back edge"
+          | Error why -> contains ~sub:"so no tensor core" why);
+      (* Each block would repeat the row apart, reading [X[w l]] that another
+         block writes: [l] splits. *)
+      test "a range inside a back edge runs in no host block" (fun () ->
+          equal (option sint) (Some (Int 64)) (host_split repeated_wide_row);
+          let bound = List.init 64 (fun l -> (l mod 5) + 1) in
+          let inputs = [ (1, int_values bound) ] in
+          match effects_of repeated_wide_row inputs [ 0 ] with
+          | [ x ] ->
+              equal no_cells []
+                (cells_unlike (fun e -> List.nth bound (e / 16384)) x)
+          | _ -> assert false);
     ]
 
 (* Threads of a workgroup
