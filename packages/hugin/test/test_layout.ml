@@ -1762,10 +1762,58 @@ let spines c =
     done
   done
 
+(* A facet grid whose row overflows its cell by a rounding, its panels' rooms
+   dwarfing the image of y, which the law once found wider than its cell. *)
+let overflowing =
+  {
+    base with
+    rows = 3;
+    cols = 2;
+    exps = [ (0, 0); (0, 0); (6, -4); (0, 0); (0, 0); (0, 0) ];
+    facets = true;
+    shared = true;
+    aspect = true;
+    titles = Some ("a long title", "a", "a");
+    size = `Panels (20., 49.500000000000028);
+  }
+
 let grid_group =
   group "grid"
     [
-      prop "data areas align across rows and columns" ~count:60 gen_case spines;
+      prop "data areas align across rows and columns" ~count:60
+        ~examples:[ overflowing ] gen_case spines;
+      (* Panels 66.4 high leave the facet grid of the third cell a rounding
+         short of its titles' rows. Nothing asks a panel wider than 20. *)
+      cases
+        "a panel with an aspect keeps its width in a row short by a rounding, \
+         its domains"
+        ~id:(fun (x, y) -> Printf.sprintf "1e%d by 1e%d" x y)
+        [ (6, -4); (2, -4); (0, -4); (0, -8) ]
+        (fun e ->
+          let c =
+            {
+              overflowing with
+              exps = [ (0, 0); (0, 0); e; (0, 0); (0, 0); (0, 0) ];
+              size = `Panels (20., 66.4);
+            }
+          in
+          equal (list float_exact)
+            (List.init 12 (fun _ -> 20.))
+            (List.map Box2.w (boxes (laid c))));
+      test "a panel with an aspect atop eight rows keeps its least width"
+        (fun () ->
+          (* Rows 119.604 high overflow the grid by a rounding, and a ratio of
+             1e-14 leaves the panel's height mostly rooms. *)
+          let tiny =
+            dot ~x:(num (f64 [| -1e8; 1e-6 |])) ~y:(num (f64 [| 0.; 1e-6 |])) ()
+            |> coord (Coord.cartesian ~aspect:1. ())
+          in
+          let cell =
+            dot ~x:(num (f64 [| -1.; 1. |])) ~y:(num (f64 [| 0.; 1. |])) ()
+          in
+          let f = grid ([ tiny ] :: List.init 8 (fun _ -> [ cell ])) in
+          let l = lay (Size.panels 20. 119.604) f in
+          at_least float_exact ~than:20. (Box2.w (List.hd (boxes l))));
       test "a nested grid's panels align with its neighbours" (fun () ->
           let inner = grid [ [ plain ramp ]; [ plain ramp ] ] in
           let l =

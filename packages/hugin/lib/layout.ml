@@ -1521,7 +1521,13 @@ and aspect_need m cols =
     in
     (fill scaled, k)
 
-let solve_grid em unit g b w h =
+(* [reaches place l l'] is [true] iff the length [l] is at least [l'] up to the
+   rounding of a length placed at [place] on the page: a cell's sides are exact
+   only to it. *)
+let reaches place l l' = l +. (4. *. Float.epsilon *. Float.abs place) >= l'
+
+let solve_grid em unit g b box =
+  let w = Box2.w box and h = Box2.h box in
   let m = measure em unit g b in
   let avail_w = w -. sum m.cgaps and avail_h = h -. sum m.rgaps in
   let nc = Array.length g.widths in
@@ -1542,7 +1548,11 @@ let solve_grid em unit g b w h =
       y_off = slack_y /. 2.;
     }
   in
-  if sum rows <= avail_h || m.aspects = [] then done_ cols slack_x rows
+  (* Rows that overflow by a rounding fit: shrinking by it would read widths
+     back from heights, which errs by far more where rooms dwarf the image of
+     y. *)
+  if reaches (Box2.maxy box) avail_h (sum rows) || m.aspects = [] then
+    done_ cols slack_x rows
   else begin
     (* Too short for its panels with an aspect: they shrink by one factor, which
        pins the widths of their columns. *)
@@ -1583,11 +1593,10 @@ let solve_grid em unit g b w h =
    place, has no width as a box, and its panel would else have no height. *)
 let fit_aspect rooms r box =
   let w = Box2.w box and h = Box2.h box in
-  let ulp = 4. *. Float.epsilon *. Float.abs (Box2.maxy box) in
-  let ulp_x = 4. *. Float.epsilon *. Float.abs (Box2.maxx box) in
+  let x = Box2.maxx box and y = Box2.maxy box in
   let hw = height rooms r w and wh = width rooms r h in
-  let short = hw < h -. ulp && wh <= w +. ulp_x in
-  let w', h' = if h +. ulp >= hw && not short then (w, hw) else (wh, h) in
+  let short = (not (reaches y hw h)) && reaches x w wh in
+  let w', h' = if reaches y h hw && not short then (w, hw) else (wh, h) in
   Box2.v
     (Box2.minx box +. ((w -. w') /. 2.))
     (Box2.miny box +. ((h -. h') /. 2.))
@@ -1601,7 +1610,7 @@ let rec geometry em unit node b box =
   | Panel { ratio = Some r; rooms; _ } ->
       { hull = fit_aspect rooms r box; cell = box; kids = [] }
   | Grid g ->
-      let t = solve_grid em unit g b (Box2.w box) (Box2.h box) in
+      let t = solve_grid em unit g b box in
       let starts len gap o =
         let a = Array.make (Array.length len) o in
         for i = 1 to Array.length len - 1 do
