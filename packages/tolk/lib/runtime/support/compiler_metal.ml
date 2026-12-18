@@ -56,10 +56,14 @@ let compile library src =
   match Compiler_worker.call worker library request with
   | Error e -> raise (Renderer.Compiler.Compile_error e)
   | Ok reply ->
-      (* The library follows a header and the warnings. *)
+      (* The library follows a header and the warnings: the header's words at
+         bytes 8 and 12 are its size and theirs. A reply shorter than those
+         words holds no library. *)
       let u32 i = Int32.to_int (String.get_int32_le reply i) land 0xFFFF_FFFF in
-      let offset = u32 8 + u32 12 in
-      let lib = String.sub reply offset (String.length reply - offset) in
+      let lib =
+        if String.length reply < 16 then ""
+        else String.drop_first (u32 8 + u32 12) reply
+      in
       if
         not
           (String.starts_with ~prefix:"MTLB" lib
