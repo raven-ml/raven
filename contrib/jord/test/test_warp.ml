@@ -923,6 +923,7 @@ let windowed =
 let windowed_gradients =
   test "a sampler's gradients through its block are the whole array's"
     (fun () ->
+      Compiled.here ();
       let g = north_up (utm 33 true) ~rows:12 ~cols:14 ~x:0. ~y:0. 1. in
       let x, valid = source 1009 g in
       let p =
@@ -963,6 +964,7 @@ let windowed_gradients =
    compiled. *)
 let seam_window =
   test "bilinear's window across a 360° source's seam" (fun () ->
+      Compiled.here ();
       let src = north_up Crs.lonlat ~rows:10 ~cols:360 ~x:(-180.) ~y:10. 1. in
       let x, valid = source 1009 src in
       let p =
@@ -1011,6 +1013,7 @@ let seam_window =
    a false mask or left out a tap. *)
 let short_blocks =
   test "a sampler on a block short of its window raises" (fun () ->
+      Compiled.here ();
       let g = north_up (utm 33 true) ~rows:6 ~cols:7 ~x:0. ~y:0. 1. in
       let x, valid = source 1009 g in
       let p =
@@ -1850,6 +1853,7 @@ let compiled =
       ("ties30", true); ("mode20", true); ("mode25", false);
       ("xzone", false) ]
     (fun (name, exact) ->
+      Compiled.here ();
       let f = area_fixture name in
       let q = corners ~src:f.src ~dst:f.dst and k = law name in
       let x, valid =
@@ -2008,6 +2012,7 @@ let span_cases =
 (* A footprint over rows 0.5 to 3.5 spans 4 cells: k = 3 is too small. *)
 let too_small =
   test "a k too small raises, eagerly and compiled" (fun () ->
+      Compiled.here ();
       let x = Nx.ones Nx.float64 [| 5; 5 |] in
       let q = quads ~rows:1 ~cols:1 (0.5, 1.2) (3., 0.) (0., 1.) in
       let rule q = fst (Warp.average ~k:3 (unit_grid x) q x) in
@@ -2364,6 +2369,7 @@ let least_block =
 let seam_block =
   test "a block across a 360° source's west edge, eagerly and compiled"
     (fun () ->
+      Compiled.here ();
       let src =
         north_up Crs.lonlat ~rows:40 ~cols:3600 ~x:(-180.) ~y:2. 0.1
       in
@@ -2493,6 +2499,7 @@ let sloped_steps =
 let pole_cells =
   test "a footprint around a pole raises where its rows meet the source"
     (fun () ->
+      Compiled.here ();
       let lonlat ~rows ~cols ~x ~y ?(rx = 0.) ?(cy = 0.) cx ry =
         Grid.v Crs.lonlat ~rows ~cols ~origin:(x, y) ~row_step:(rx, ry)
           ~col_step:(cx, cy)
@@ -2737,6 +2744,7 @@ let seam_cases =
    a 361-column source's footprint across 180° raises in every rule. *)
 let seam_message =
   test "the seam's refusal names the source's turn" (fun () ->
+      Compiled.here ();
       let src = lonlat ~rows:21 ~cols:361 ~x:(-180.5) ~y:10.5 1. (-1.) in
       let dst = north_up Crs.lonlat ~rows:2 ~cols:4 ~x:178. ~y:5. 1. in
       let q = corners ~src ~dst and x = Nx.ones Nx.float64 [| 21; 361 |] in

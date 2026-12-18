@@ -14,7 +14,7 @@
   test_modis
   test_time
   test_sun)
- (libraries jord nx rune windtrap)
+ (libraries jord jord_compiled nx rune windtrap)
  (deps
   tm_coords.dat
   warp_gdal.dat
