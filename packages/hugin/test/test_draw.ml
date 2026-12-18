@@ -6493,23 +6493,21 @@ let saves =
           equal (list (pair id string)) expected (List.rev !seen));
     ]
 
-(* [tags_of pp f] is the string tags [pp] opens printing [f]. *)
-let tags_of pp f =
-  let b = Buffer.create 1024 in
-  let ppf = Format.formatter_of_buffer b in
+(* Capture the display with one of Format's two tag handlers enabled. *)
+let tags_of ?(print = false) pp f =
+  let ppf = Format.formatter_of_buffer (Buffer.create 1024) in
   let tags = ref [] in
-  Format.pp_set_tags ppf true;
-  Format.pp_set_print_tags ppf false;
-  Format.pp_set_mark_tags ppf true;
+  let record = function Format.String_tag s -> tags := s :: !tags | _ -> () in
+  Format.pp_set_print_tags ppf print;
+  Format.pp_set_mark_tags ppf (not print);
   Format.pp_set_formatter_stag_functions ppf
     {
-      (Format.pp_get_formatter_stag_functions ppf ()) with
+      print_open_stag = record;
+      print_close_stag = ignore;
       mark_open_stag =
-        (function
-        | Format.String_tag s ->
-            tags := s :: !tags;
-            ""
-        | _ -> "");
+        (fun t ->
+          record t;
+          "");
       mark_close_stag = (fun _ -> "");
     };
   Format.fprintf ppf "%a@?" pp f;
@@ -6529,14 +6527,13 @@ let schemes size f =
   Svg.render ~dark:(rendered Theme.dark size f) (rendered Theme.default size f)
 
 (* A mark that reads its theme: a line drawn only under the default ink. *)
-let by_ink () =
+let by_ink ?(dark = fun () -> Picture.empty) () =
   let x = f64 [| 1.; 2.; 3. |] in
   Mark.v ~name:"by_ink"
     [ Mark.bind Role.x (num x); Mark.bind Role.y (num x) ]
     (fun rows ->
       let th = Mark.theme rows in
-      if not (Color.equal (Theme.ink th) (Theme.ink Theme.default)) then
-        Picture.empty
+      if not (Color.equal (Theme.ink th) (Theme.ink Theme.default)) then dark ()
       else
         let xs, ys = Mark.points rows in
         Picture.stroke (Stroke.v 2.) (Theme.ink th) (Path.polyline xs ys))
@@ -6630,6 +6627,11 @@ let pps =
           Format.pp_set_mark_tags ppf true;
           Format.fprintf ppf "%a@?" pp_summary (f ());
           equal string expected (Buffer.contents b));
+      test "a plain summary draws only the default theme" (fun () ->
+          let f = by_ink ~dark:(fun () -> invalid_arg "dark ink") () in
+          equal string "Figure of by_ink marks" (Format.asprintf "%a" pp f);
+          raises_match (Exn.invalid_arg ~sub:"dark ink") (fun () ->
+              tags_of pp f));
       test "pp is pp_with ()" (fun () ->
           equal (list text)
             (tags_of pp (other ()))
@@ -6638,6 +6640,7 @@ let pps =
         ~id:(fun (n, _, _) -> n)
         [
           ("by default", (fun f -> tags_of (pp_with ()) f), ("", page_size));
+          ("printing tags", (fun f -> tags_of ~print:true pp f), ("", page_size));
           ( "with an id",
             (fun f -> tags_of (pp_with ~id:"loss" ()) f),
             ("loss", page_size) );

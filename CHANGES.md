@@ -540,7 +540,7 @@ behave differently:
   `layer [ f; axis ~grid:true "x"; axis ~grid:true "y" ]` draws the grid lines.
 - `pp` prints a summary such as `Figure of line marks` inside a `quill` display
   tag that holds the figure as SVG, where alpha3 printed a PNG data URI. A
-  formatter that ignores tags prints the summary alone.
+  formatter that ignores tags gets the summary without a dark drawing or SVG.
 - `Color.green` and `Color.blue` are the sRGB primaries, where alpha3's were
   Okabe and Ito's `#009e73` and `#0072b2`, which `Color.of_hex` reads.
   `Color.mix` blends in Oklab, so a mix of white and blue stays blue in hue.

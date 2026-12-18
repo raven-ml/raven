@@ -12,3 +12,4 @@ budgets/1M-step-line-with-gaps-to-PNG	alloc_words	exact	1489580
 budgets/attention-at-T-128-to-PNG	alloc_words	exact	201214359
 stages/layout-of-nested-grids	alloc_words	exact	1441714
 stages/live-curve-redraw	alloc_words	exact	362043
+stages/plain-summary	alloc_words	exact	477880

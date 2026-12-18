@@ -2435,9 +2435,10 @@ val pp_with :
     the drawing's warnings follows, as in [Loss (2 warnings)], so that a user
     without the display sees that there are some.
 
-    Formatters ignore the tag by default and print the summary alone. The
-    formatter of the [ocaml] toplevel prints a tag as text, the SVG document
-    included: there, {!pp_summary} prints the summary alone.
+    A formatter that neither marks nor prints tags, the default, gets the
+    summary alone. The printer draws only {!Theme.default} at [size] and builds
+    no SVG. The [ocaml] toplevel prints a tag as text, the SVG document
+    included. Use {!pp_summary} there.
 
     Raises [Invalid_argument] if [id] holds a newline, and what {!resolve},
     {!layout} and {!draw} raise. *)
@@ -2447,7 +2448,7 @@ val pp_summary : Format.formatter -> t -> unit
     tag. It is the printer of figures where a formatter prints tags as text, as
     the [ocaml] toplevel's does, which [hugin.top] installs there.
 
-    Raises what {!pp} raises. *)
+    Raises what {!resolve}, {!layout} and {!draw} raise for {!Theme.default}. *)
 
 val pp : Format.formatter -> t -> unit
 (** [pp] is [pp_with ()], the printer for [#install_printer] and ["%a"]. *)

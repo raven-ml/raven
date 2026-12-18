@@ -153,11 +153,6 @@ let summary l warnings =
   | 1 -> name ^ " (1 warning)"
   | n -> Printf.sprintf "%s (%d warnings)" name n
 
-(* The header of an SVG display tag in Quill's display protocol: the line
-   [quill.display], the MIME type's line and the display id's line. The document
-   follows. *)
-let svg_display id = "quill.display\nimage/svg+xml\n" ^ id ^ "\n"
-
 (* The width of a prose column of about 66 characters of running text in IBM
    Plex Sans at 16 px: 496 px, 31 rem, which is 372 points at 3/4 point a CSS
    pixel. *)
@@ -166,34 +161,36 @@ let prose_width = 496. *. 0.75
 (* At the prose width, the aspect of [default_size]. *)
 let page_size = Size.figure prose_width (prose_width *. 2. /. 3.)
 
-(* The drawing of [r] at [size] in [Theme.default], and its summary. *)
-let summarized size r =
-  let l = layout ~theme:Theme.default size r in
-  let d = draw ~density:default_density l in
-  (d, summary l (List.length (Drawing.warnings d)))
+let display id size r light =
+  let dark = draw ~density:default_density (layout ~theme:Theme.dark size r) in
+  let lr = Drawing.renderable light in
+  (* A mark that reads its theme may draw the schemes apart. In that case
+     display the light drawing alone. *)
+  let svg =
+    match Hugin_vg_svg.render ~dark:(Drawing.renderable dark) lr with
+    | svg -> svg
+    | exception Invalid_argument _ -> Hugin_vg_svg.render lr
+  in
+  Format.String_tag ("quill.display\nimage/svg+xml\n" ^ id ^ "\n" ^ svg)
 
-let pp_summary ppf f =
-  Format.pp_print_string ppf (snd (summarized page_size (resolve f)))
+let print ?id size ppf f =
+  let r = resolve f in
+  let l = layout size r in
+  let d = draw ~density:default_density l in
+  let text = summary l (List.length (Drawing.warnings d)) in
+  match id with
+  | Some id
+    when Format.pp_get_mark_tags ppf () || Format.pp_get_print_tags ppf () ->
+      Format.pp_open_stag ppf (display id size r d);
+      Format.pp_print_string ppf text;
+      Format.pp_close_stag ppf ()
+  | _ -> Format.pp_print_string ppf text
+
+let pp_summary = print page_size
 
 let pp_with ?(id = "") ?(size = page_size) () =
   if String.contains id '\n' then
     Common.err "pp_with" "the display id %S holds a newline" id;
-  fun ppf f ->
-    let r = resolve f in
-    let light, summary = summarized size r in
-    let dark =
-      draw ~density:default_density (layout ~theme:Theme.dark size r)
-    in
-    let lr = Drawing.renderable light in
-    (* A mark that reads its theme may draw the schemes apart; the light one
-       then displays alone. *)
-    let svg =
-      match Hugin_vg_svg.render ~dark:(Drawing.renderable dark) lr with
-      | svg -> svg
-      | exception Invalid_argument _ -> Hugin_vg_svg.render lr
-    in
-    Format.pp_open_stag ppf (Format.String_tag (svg_display id ^ svg));
-    Format.pp_print_string ppf summary;
-    Format.pp_close_stag ppf ()
+  print ~id size
 
-let pp ppf f = pp_with () ppf f
+let pp = pp_with ()

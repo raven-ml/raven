@@ -86,6 +86,10 @@ let nested =
   let r = resolve facet_pairs in
   Thumper.bench "layout of nested grids" (fun () -> layout size r)
 
+let summary =
+  let figure = dashboard at in
+  Thumper.bench "plain summary" (fun () -> Format.asprintf "%a" pp figure)
+
 (* The budgets of large data: each figure is drawn from its tensors to a PNG
    file at density 2, every stage included. *)
 
@@ -143,5 +147,5 @@ let config = Thumper.Config.(default |> deadline 60.)
 
 let () =
   Thumper.run ~config "hugin_plot"
-    [ Thumper.group "stages" [ live; nested ]; budgets ]
+    [ Thumper.group "stages" [ live; nested; summary ]; budgets ]
   |> exit
