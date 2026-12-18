@@ -113,13 +113,34 @@ let pp ppf o =
   in
   Format.fprintf ppf "%a [%a]" pp_view o.view values o.values
 
-(* The elements an operand's storage holds in [view] at shape [s]. *)
-let storage view s =
-  match view with
-  | Plain | Flipped | Permuted -> numel s
-  | Strided -> numel s * 2
-  | Broadcast -> if Array.length s = 0 then 1 else numel s / Int.max 1 s.(0)
-  | Offset k -> numel s + k
+let base v s =
+  let r = Array.length s in
+  match v with
+  | Offset k -> [| k + numel s |]
+  | Permuted -> Array.init r (fun i -> s.(r - 1 - i))
+  | Strided when r > 0 ->
+      let b = Array.copy s in
+      b.(r - 1) <- 2 * s.(r - 1);
+      b
+  | Broadcast when r > 0 && s.(0) > 0 ->
+      let b = Array.copy s in
+      b.(0) <- 1;
+      b
+  | Plain | Flipped | Strided | Broadcast -> s
+
+let viewed v s x =
+  let r = Array.length s in
+  match v with
+  | Offset k -> Nx.reshape s (Nx.slice [ R (k, k + numel s) ] x)
+  | Permuted -> Nx.transpose x
+  | Flipped -> Nx.flip x
+  | Strided when r > 0 ->
+      let step i = if i = r - 1 then Nx.Rs (0, 2 * s.(i), 2) else Nx.A in
+      Nx.slice (List.init r step) x
+  | Broadcast when r > 0 && s.(0) > 0 -> Nx.broadcast_to s x
+  | Plain | Strided | Broadcast -> x
+
+let storage v s = numel (base v s)
 
 let draw_as view s =
   let open Gen in
@@ -160,30 +181,7 @@ let of_pool view s k =
   { view; values = Array.init (storage view s) (fun j -> pool.((k + j) mod n)) }
 
 let make (type v s) (dt : (v, s) D.t) s o : (v, s, Nx.host) Nx.t =
-  let r = Array.length s in
-  let create s vs = Nx.create dt s (Array.map (value dt) vs) in
-  match o.view with
-  | Plain -> create s o.values
-  | Flipped -> Nx.flip (create s o.values)
-  | Permuted ->
-      let reversed = Array.init r (fun i -> s.(r - 1 - i)) in
-      Nx.transpose (create reversed o.values)
-  | Offset k ->
-      let n = numel s in
-      Nx.reshape s (Nx.slice [ R (k, k + n) ] (create [| k + n |] o.values))
-  | Strided when r = 0 -> create s (Array.sub o.values 0 1)
-  | Strided ->
-      let s' = Array.copy s in
-      s'.(r - 1) <- 2 * s.(r - 1);
-      Nx.slice
-        (List.init r (fun i -> if i = r - 1 then Nx.Rs (0, s'.(i), 2) else Nx.A))
-        (create s' o.values)
-  | Broadcast when r = 0 -> create s o.values
-  | Broadcast ->
-      let s1 = Array.copy s in
-      s1.(0) <- 1;
-      if s.(0) = 0 then create s [||]
-      else Nx.broadcast_to s (create s1 o.values)
+  viewed o.view s (Nx.create dt (base o.view s) (Array.map (value dt) o.values))
 
 (* Bits *)
 
@@ -204,34 +202,6 @@ let random_bits (type v s) (dt : (v, s) Nx.dtype) s st : (v, s, Nx.host) Nx.t =
       Nx.bitcast dt
         (Nx.create Nx.uint8 (Array.append s [| w |])
            (Array.init (n * w) (fun _ -> byte ())))
-
-(* [viewed v ~offset s make] is a value of shape [s] as the view [v] of one
-   [make] gives: its last axis stepped by 2 where strided, its first broadcast,
-   its storage's first element skipped where [offset]. *)
-let viewed v ~offset s make =
-  let r = Array.length s in
-  let make s =
-    if not offset then make s
-    else
-      let n = numel s in
-      Nx.reshape s (Nx.slice [ Nx.R (1, n + 1) ] (make [| n + 1 |]))
-  in
-  match v with
-  | Flipped -> Nx.flip (make s)
-  | Strided when r > 0 ->
-      let s' = Array.copy s in
-      s'.(r - 1) <- 2 * s.(r - 1);
-      let step i = if i = r - 1 then Nx.Rs (0, s'.(i), 2) else Nx.A in
-      Nx.slice (List.init r step) (make s')
-  | Broadcast when r > 0 && s.(0) > 0 ->
-      let s1 = Array.copy s in
-      s1.(0) <- 1;
-      Nx.broadcast_to s (make s1)
-  | Permuted when r > 1 ->
-      let rev = Array.init r (fun i -> s.(r - 1 - i)) in
-      Nx.transpose (make rev)
-  | Offset _ -> invalid_arg "viewed: an offset is [~offset]"
-  | Plain | Strided | Broadcast | Permuted -> make s
 
 (* [raw x] is [x]'s shape and each element's bits, read through a bitcast to the
    unsigned integers of its width, a complex128's as two [uint64]s. *)

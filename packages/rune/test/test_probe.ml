@@ -7,6 +7,7 @@
    transformation, against the emits a sequential run makes. *)
 
 open Windtrap
+open Rune_support.Operand
 open Compose
 open Rune_support.Witness
 module T = Nx.Ptree
@@ -203,13 +204,7 @@ let scan_forms =
 
 let shape_of (Scan c) = Array.append [| c.n |] c.s
 
-(* The number of values a form's view stores. *)
-let size_of (Scan c as f) =
-  let s = shape_of f in
-  match c.view with
-  | Plain | Flipped -> numel s
-  | Strided -> numel s * 2
-  | Broadcast -> if Array.length s = 0 then 1 else numel s / Int.max 1 s.(0)
+let size_of (Scan c as f) = storage c.view (shape_of f)
 
 let pp_form ppf (Scan c) =
   Format.fprintf ppf "%a %d rows of %a, %a" Nx.pp_dtype c.dt c.n pp_shape c.s
@@ -217,15 +212,8 @@ let pp_form ppf (Scan c) =
 
 let scans =
   let open Gen in
-  let value =
-    frequency
-      [
-        (3, map (fun i -> pool.(i)) (int_range 0 (Array.length pool - 1)));
-        (2, float_range (-4.) 4.);
-      ]
-  in
   (let* i = int_range 0 (Array.length scan_forms - 1) in
-   let+ values = array ~size:(constant (size_of scan_forms.(i))) value in
+   let+ values = elements (size_of scan_forms.(i)) in
    (i, values))
   |> with_pp (fun ppf (i, _) -> pp_form ppf scan_forms.(i))
 
@@ -717,7 +705,7 @@ type drawn_lanes =
 
 let drawn_lanes =
   let open Gen in
-  (let* s = shape in
+  (let* s = small in
    let* n = int_range 0 3 in
    let* trips = array ~size:(constant n) (int_range 0 3) in
    let most = Array.fold_left Int.max 0 trips in
@@ -871,7 +859,7 @@ type drawn_branches =
 
 let drawn_branches =
   let open Gen in
-  (let* s = shape in
+  (let* s = small in
    let* n = int_range 0 3 in
    let* index = array ~size:(constant n) (int_range 0 2) in
    let* x = operand [| n; numel s |] in

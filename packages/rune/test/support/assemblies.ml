@@ -341,18 +341,12 @@ let call (module S : Nx.Devices)
     List.map
       (fun p ->
         let one () =
-          let kept = ref None in
-          let host =
-            viewed p.view ~offset:p.offset (counts p.region) (fun s ->
-                let x = random_bits dt s st in
-                kept := Some x;
-                x)
-          in
-          let placed =
-            viewed p.view ~offset:p.offset (counts p.region) (fun _ ->
-                Nx.place S.on (Option.get !kept))
-          in
-          (host, placed)
+          let s = counts p.region in
+          let b = base p.view s in
+          let prefix = if p.offset then Offset 1 else Plain in
+          let x = random_bits dt (base prefix b) st in
+          let apply x = viewed p.view s (viewed prefix b x) in
+          (apply x, apply (Nx.place S.on x))
         in
         if p.computed then [ one (); one () ] else [ one () ])
       pieces

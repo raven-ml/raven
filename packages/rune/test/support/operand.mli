@@ -35,10 +35,13 @@ val pool : value array
 
 (** {1:shapes Shapes} *)
 
+val small : int array Windtrap.Gen.t
+(** [small] draws a rank from 0 to 3 with each extent 0 (1 in 7), 1 (2 in 7) or
+    2 to 4. *)
+
 val shape : int array Windtrap.Gen.t
-(** [shape] is a rank from 0 to 3 with each extent 0 (1 in 7), 1 (2 in 7) or 2
-    to 4; one shape in 20 is instead of rank 1 to 3 with 300 to 1100 elements,
-    past one kernel block. *)
+(** [shape] draws from {!small} except one time in 20, when it draws a shape of
+    rank 1 to 3 with 300 to 1100 elements, past one kernel block. *)
 
 val numel : int array -> int
 (** [numel s] is the number of elements of shape [s]. *)
@@ -60,6 +63,17 @@ type view =
 
 val pp_view : Format.formatter -> view -> unit
 (** [pp_view] formats a view as its constructor's name in lower case. *)
+
+val base : view -> int array -> int array
+(** [base v s] is the shape of the array underlying view [v] of shape [s]. For
+    example, [base Strided [|2; 3|]] is [[|2; 6|]]. *)
+
+val storage : view -> int array -> int
+(** [storage v s] is the number of elements in {!base} [v s]. *)
+
+val viewed : view -> int array -> ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t
+(** [viewed v s x] is view [v] of [x] with shape [s]. [x] has shape [base v s].
+    A scalar has no axis to stride or broadcast. *)
 
 type t = { view : view; values : value array }
 (** The type for operands: a view and the elements its storage holds, in storage
@@ -96,16 +110,6 @@ val random_bits :
   ('v, 's) Nx.dtype -> int array -> Random.State.t -> ('v, 's, Nx.host) Nx.t
 (** [random_bits dt s st] is a value of [dt] and shape [s] whose storage holds
     random bytes. *)
-
-val viewed :
-  view -> offset:bool -> int array -> (int array -> ('v, 's, 'd) Nx.t) ->
-  ('v, 's, 'd) Nx.t
-(** [viewed v ~offset s make] is a value of shape [s] as the view [v] of one
-    [make] gives: its last axis stepped by 2 where [Strided], its first
-    broadcast where [Broadcast], its storage's first element skipped where
-    [offset]. [make] is called once.
-
-    Raises [Invalid_argument] for an {!Offset} view. *)
 
 val raw : ('v, 's, 'd) Nx.t -> int array * string array
 (** [raw x] is [x]'s shape and each element's bits, read through a bitcast to

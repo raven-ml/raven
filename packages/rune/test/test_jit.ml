@@ -794,7 +794,10 @@ let bitcast_input (Bitcast_case (src, dt, view, offset, seed)) =
         [| bt / bs |]
     else Array.init (Random.State.int st 4) (fun _ -> dim ())
   in
-  Input (dt, s, viewed view ~offset s (fun s -> random_bits src s st))
+  let prefix = if offset then Offset 1 else Plain in
+  let b = base view s in
+  let x = random_bits src (base prefix b) st in
+  Input (dt, s, viewed view s (viewed prefix b x))
 
 let bitcast_call c =
   let (Input (dt, _, x)) = bitcast_input c in
@@ -872,7 +875,9 @@ let running_bitcasts =
 let law_running_bitcast (Running_bitcast (src, dt, w, a, seed)) =
   Compiled.here ();
   let st = Random.State.make [| a; w; seed |] in
-  let x = viewed Flipped ~offset:true [| a; 1; w |] (fun s -> random_bits src s st) in
+  let s = [| a; 1; w |] in
+  let x = random_bits src (base (Offset 1) s) st in
+  let x = Nx.flip (viewed (Offset 1) s x) in
   let f x = Nx.cumsum ~axis:0 (Nx.bitcast dt x) in
   equal codes_t (raw (f x)) (raw (Rune.jit' f x))
 
@@ -2455,36 +2460,13 @@ let placed_cases =
    [Away] whose first element it skips where [skip]. *)
 let away (type v s) (dt : (v, s) Nx.dtype) s (o : Operand.t) ~skip :
     (v, s, Away.d) Nx.t =
-  let r = Array.length s in
-  let create s vs =
-    let vs = Array.map (value dt) vs in
-    if not skip then Nx.place Away.on (Nx.create dt s vs)
-    else
-      let n = Array.length vs in
-      let first = value dt (Operand.F 1.) in
-      let stored = Nx.create dt [| n + 1 |] (Array.append [| first |] vs) in
-      Nx.reshape s (Nx.slice [ R (1, n + 1) ] (Nx.place Away.on stored))
+  let b = base o.view s in
+  let prefix = if skip then Offset 1 else Plain in
+  let vs =
+    if skip then Array.append [| Operand.F 1. |] o.values else o.values
   in
-  match o.view with
-  | Plain -> create s o.values
-  | Flipped -> Nx.flip (create s o.values)
-  | Permuted ->
-      Nx.transpose (create (Array.init r (fun i -> s.(r - 1 - i))) o.values)
-  | Offset k ->
-      let n = numel s in
-      Nx.reshape s (Nx.slice [ R (k, k + n) ] (create [| k + n |] o.values))
-  | Strided when r = 0 -> create s (Array.sub o.values 0 1)
-  | Strided ->
-      let s' = Array.copy s in
-      s'.(r - 1) <- 2 * s.(r - 1);
-      let every i = if i = r - 1 then Nx.Rs (0, s'.(i), 2) else Nx.A in
-      Nx.slice (List.init r every) (create s' o.values)
-  | Broadcast when r = 0 -> create s o.values
-  | Broadcast ->
-      let s1 = Array.copy s in
-      s1.(0) <- 1;
-      if s.(0) = 0 then create s [||]
-      else Nx.broadcast_to s (create s1 o.values)
+  let x = Nx.create dt (base prefix b) (Array.map (value dt) vs) in
+  viewed o.view s (viewed prefix b (Nx.place Away.on x))
 
 let placed (Placed_case (dt, s, o, skip)) =
   cover "a sub-byte dtype" (Nx.Dtype.bits dt < 8);

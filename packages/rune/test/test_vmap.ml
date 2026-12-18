@@ -10,6 +10,7 @@
    loops, placements and checks inside maps. *)
 
 open Windtrap
+open Rune_support.Operand
 open Compose
 open Rune_support.Witness
 module Expr = Rune_support.Expr
@@ -47,15 +48,6 @@ let konst s =
   let n = numel s and m = Array.length pool in
   Nx.create f64 s (Array.init n (fun k -> pool.(((k * 7) + 3) mod m)))
 
-(* Values a case draws: the pool's and uniform ones, or uniform in a range. *)
-let any_value =
-  Gen.(
-    frequency
-      [
-        (3, map (fun i -> pool.(i)) (int_range 0 (Array.length pool - 1)));
-        (2, float_range (-4.) 4.);
-      ])
-
 type case = {
   name : string;
   shape : int array Gen.t;  (** A lane's. *)
@@ -88,15 +80,8 @@ let gen c =
   (let* n = lanes in
    let* s = c.shape in
    let s = Array.append [| n |] s in
-   let* view = of_list [ Plain; Flipped; Strided; Broadcast ] in
-   let size =
-     match view with
-     | Plain | Flipped -> numel s
-     | Strided -> numel s * 2
-     | Broadcast -> numel s / Int.max 1 s.(0)
-   in
-   let+ values = array ~size:(constant size) c.values in
-   (s, { view; values }))
+   let+ o = operand ~values:c.values s in
+   (s, o))
   |> with_pp (fun ppf (s, o) ->
       Format.fprintf ppf "%a %a %a" pp_shape s pp_view o.view
         (Format.pp_print_list Format.pp_print_float)
@@ -691,7 +676,7 @@ type compose_case =
 (* Two arrays of [n] lanes, or one and a constant of a lane's shape, [y]. *)
 let compositions ~dtypes ~expr:e =
   let open Gen in
-  (let* n = lanes and+ s = shape in
+  (let* n = lanes and+ s = small in
    let* ex = e ~rank:(Array.length s) in
    let full = Array.append [| n |] s in
    let* both = bool in

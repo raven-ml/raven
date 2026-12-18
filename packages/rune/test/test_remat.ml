@@ -7,6 +7,7 @@
    record of its arguments alone. *)
 
 open Windtrap
+open Rune_support.Operand
 open Compose
 open Rune_support.Witness
 module Expr = Rune_support.Expr
@@ -24,7 +25,7 @@ type case =
 
 let cases =
   let open Gen in
-  (let* s = shape in
+  (let* s = small in
    let* e = Expr.gen ~rank:(Array.length s) in
    let* x = operand s and+ y = operand s and+ t = operand s in
    let+ (D.Any dt) = of_list [ D.Any Nx.float32; Any Nx.float64 ] in
@@ -129,19 +130,6 @@ let programs =
            Bin (Mul, Un (Abs, X), Un (Sqrt, Un (Abs, Y))),
            Un (Cumsum 0, Bin (Add, X, Y)) ));
   |]
-
-(* Elements as {!Compose.operand} draws them: 3 in 5 from its pool, 2 in 5 in
-   [[-4, 4]]. *)
-let elements n =
-  let open Gen in
-  let element =
-    frequency
-      [
-        (3, map (fun i -> pool.(i)) (int_range 0 (Array.length pool - 1)));
-        (2, float_range (-4.) 4.);
-      ]
-  in
-  array ~size:(constant n) element
 
 let pp_compiled ppf (i, xs, ys) =
   let (Program p) = programs.(i) in
