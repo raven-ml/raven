@@ -1117,7 +1117,8 @@ let axis_names = function N n -> [ n ] | G (a, b) -> [ a; b ] | U -> []
 
 (* A pattern of several operands with its operands' shapes, and its meaning:
    each operand's names and the result's in C order, those [...] covers first,
-   and the summed names. *)
+   and the summed names; and each operand's axes and the result's, as the names
+   each holds. *)
 type problem = {
   text : string;
   shapes : int array list;
@@ -1125,6 +1126,8 @@ type problem = {
   ops : string list list;
   out : string list;
   sums : string list;
+  axes : string list list list;
+  out_axes : string list list;
 }
 
 let pp_problem ppf p =
@@ -1229,6 +1232,7 @@ let problems =
           l)
   in
   let flat l = dot_names @ List.concat_map axis_names l in
+  let axes l = List.map (fun nm -> [ nm ]) dot_names @ List.map axis_names l in
   let sum_names = List.map (fun (nm, _, _) -> nm) sums in
   constant
     {
@@ -1241,6 +1245,8 @@ let problems =
       ops = List.map flat layouts;
       out = flat result;
       sums = sum_names;
+      axes = List.map axes layouts;
+      out_axes = axes result;
     }
 
 (* The exact sum, in float64, of the products of [xs]'s elements at every index
@@ -1368,6 +1374,27 @@ let small seed n =
         (Float.of_int (Random.State.int r 9 - 4))
         (Random.State.int r 5 - 2))
 
+(* [y], the einsum of [xs] as [p] states it at [dt], within its bound. *)
+let within_einsum_bound (type b h d) p (dt : (float, b) D.t)
+    (xs : (float, b, h) Nx.t list) (y : (float, b, d) Nx.t) =
+  let y = read y in
+  let _, big_n = least_work p in
+  let u =
+    match dt with
+    | D.Float64 -> Float.ldexp 1. (-53)
+    | _ -> Float.ldexp 1. (-24)
+  in
+  let g = gamma big_n (2. *. u) in
+  List.iteri
+    (fun o (exact, abs) ->
+      (* Rounding is monotone: the result lies between the roundings of the
+         bound's ends. *)
+      let b = g *. abs in
+      let lo = D.of_float dt (exact -. b) and hi = D.of_float dt (exact +. b) in
+      at_most (float Float.min_float) ~than:hi y.(o);
+      at_least (float Float.min_float) ~than:lo y.(o))
+    (sum_over_tuples p (List.map read xs))
+
 let law_einsum_within_bound (p, F dt, seed) =
   let n = List.length p.ops in
   let holders nm = List.length (List.filter (List.mem nm) p.ops) in
@@ -1394,23 +1421,60 @@ let law_einsum_within_bound (p, F dt, seed) =
   let xs =
     List.mapi (fun i s -> host dt s (small (seed + i) (numel s))) p.shapes
   in
-  let y = read (Nx.einsum (Nx.Pattern.v p.text) xs) in
-  let _, big_n = least_work p in
-  let u =
-    match dt with
-    | D.Float64 -> Float.ldexp 1. (-53)
-    | _ -> Float.ldexp 1. (-24)
+  within_einsum_bound p dt xs (Nx.einsum (Nx.Pattern.v p.text) xs)
+
+(* The axes [law_einsum_cut] may cut: each that is one name the result keeps as
+   an axis of its own and that its operand does not repeat, as the operand's
+   number, the axis and the name. *)
+let cut_names p =
+  List.concat
+    (List.mapi
+       (fun i axes ->
+         let ns = List.nth p.ops i in
+         let once nm = List.length (List.filter (( = ) nm) ns) = 1 in
+         List.concat
+           (List.mapi
+              (fun a names ->
+                match names with
+                | [ nm ] when List.mem [ nm ] p.out_axes && once nm ->
+                    [ (i, a, nm) ]
+                | _ -> [])
+              axes))
+       p.axes)
+
+(* One operand cut along such a name over two devices and the others whole on
+   each: its products and their sums are one device's, so the bound holds, and
+   the result is cut along the name's axis. *)
+let law_einsum_cut (p, F dt, seed) =
+  let cuts = cut_names p in
+  let i, a, nm = List.nth cuts (seed land max_int mod List.length cuts) in
+  let extent = List.assoc nm p.extents in
+  cover "five operands" (List.length p.ops = 5);
+  cover "a cut name of one element" (extent = 1);
+  cover "a cut name of no element" (extent = 0);
+  cover "a cut name another operand holds"
+    (List.length (List.filter (List.mem nm) p.ops) > 1);
+  cover "a cut name [...] covers" (nm.[0] = 'e');
+  cover "a group" (String.contains p.text '(');
+  cover "a unit axis" (String.contains p.text '1');
+  let xs =
+    List.mapi (fun i s -> host dt s (small (seed + i) (numel s))) p.shapes
   in
-  let g = gamma big_n (2. *. u) in
-  List.iteri
-    (fun o (exact, abs) ->
-      (* Rounding is monotone: the result lies between the roundings of the
-         bound's ends. *)
-      let b = g *. abs in
-      let lo = D.of_float dt (exact -. b) and hi = D.of_float dt (exact +. b) in
-      at_most (float Float.min_float) ~than:hi y.(o);
-      at_least (float Float.min_float) ~than:lo y.(o))
-    (sum_over_tuples p (List.map read xs))
+  let placed =
+    List.mapi
+      (fun j x ->
+        if j = i then Nx.place (S2.split ~axis:a) x else Nx.place S2.on x)
+      xs
+  in
+  let y = Nx.einsum (Nx.Pattern.v p.text) placed in
+  let r = Option.get (List.find_index (( = ) [ nm ]) p.out_axes) in
+  let empty = List.exists (fun nm -> List.assoc nm p.extents = 0) p.out in
+  cover "a result of no element" empty;
+  (* Unchecked for a result of no element, which einsum lays whole on each
+     device where an operand repeats a name. *)
+  if not empty then
+    equal ~msg:"the result's cut" placement (S2.split ~axis:r) (Nx.placement y);
+  within_einsum_bound p dt xs y
 
 (* The diagonal of one operand that repeats a name of extent [e]. *)
 let diagonal_of e =
@@ -1421,6 +1485,8 @@ let diagonal_of e =
     ops = [ [ "f0"; "f0" ] ];
     out = [ "f0" ];
     sums = [];
+    axes = [ [ [ "f0" ]; [ "f0" ] ] ];
+    out_axes = [ [ "f0" ] ];
   }
 
 (* Of x1 [i; j], x2 [j; k] and x3 [k; l], (x1 x2) x3 does i·j·k + i·k·l
@@ -1581,6 +1647,14 @@ let einsum =
           [ (diagonal_of 0, F D.Float32, 0); (diagonal_of 1, F D.Float32, 0) ]
         (Gen.triple (Gen.with_pp pp_problem problems) float_dtypes Gen.int)
         law_einsum_within_bound;
+      prop
+        "of an operand cut along a name the result keeps is within that bound, \
+         cut along the name's axis"
+        (Gen.triple
+           (Gen.with_pp pp_problem
+              (Gen.such_that (fun p -> cut_names p <> []) problems))
+           float_dtypes Gen.int)
+        law_einsum_cut;
       prop "takes the tree of fewest multiply-adds, the left one on a tie"
         ~examples:[ ((4, 4, 4, 4), 0) ]
         Gen.(
