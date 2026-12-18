@@ -103,6 +103,21 @@ the pinned one.
   [123]
   $ cmp expected fw/test/image.bin
 
+A directory at the image's path refuses the rename. Its contents survive
+and the rejected image leaves no file beside it.
+
+  $ rm fw/test/image.bin
+  $ mkdir fw/test/image.bin
+  $ echo held >fw/test/image.bin/marker
+  $ support/firmware_test.exe fw 2>err
+  [123]
+  $ grep -c 'cannot replace fw/test/image.bin:' err
+  1
+  $ cat fw/test/image.bin/marker
+  held
+  $ ls -A fw/test
+  image.bin
+
 A download that breaks is not written: here curl fails after half the
 image.
 

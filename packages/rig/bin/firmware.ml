@@ -78,28 +78,34 @@ let rec mkdir_p dir =
     Sys.mkdir dir 0o755
   end
 
-(* Rig_disk.replace writes the image whole: the place holds the old file or the
-   whole image, never a part, even after a crash. A refused rename's file is
-   removed, so nothing is left of a failed write. A failed sync of the directory
-   comes with the image in its place. *)
+(* Only a refused rename by the disk identifies a file we may remove. A writer
+   or signal handler can raise its own rename error. *)
 let write file data =
-  let dir = Filename.dirname file in
+  let exception Write of string in
+  let prepare dir = try mkdir_p dir with Sys_error why -> raise (Write why) in
+  let put fd =
+    try ignore (Unix.write_substring fd data 0 (String.length data))
+    with Unix.Unix_error (e, _, _) ->
+      raise (Write (strf "%s: %s" file (Unix.error_message e)))
+  in
   match
-    mkdir_p dir;
-    Rig_disk.replace ~perm:0o644 file (fun fd ->
-        ignore (Unix.write_substring fd data 0 (String.length data)))
+    prepare (Filename.dirname file);
+    Rig_disk.try_replace ~perm:0o644 file put
   with
-  | () -> Ok ()
-  | exception Sys_error why -> Error why
-  | exception Unix.Unix_error (e, "rename", part) ->
-      (try Sys.remove part with Sys_error _ -> ());
-      Error (strf "cannot replace %s: %s" file (Unix.error_message e))
-  | exception Unix.Unix_error (e, "fsync", d) when d = dir ->
+  | Ok () -> Ok ()
+  | exception Write why -> Error why
+  | Error (`Rename (e, part)) -> (
+      let why = strf "cannot replace %s: %s" file (Unix.error_message e) in
+      match Unix.unlink part with
+      | () -> Error why
+      | exception Unix.Unix_error (err, _, _) ->
+          Error
+            (strf "%s; cannot remove %s: %s" why part (Unix.error_message err)))
+  | Error (`Directory (e, dir)) ->
       Error
         (strf "%s: written, but its directory %s could not be synced: %s" file
            dir (Unix.error_message e))
-  | exception Unix.Unix_error (e, _, _) ->
-      Error (strf "%s: %s" file (Unix.error_message e))
+  | Error (`File (e, _, _)) -> Error (strf "%s: %s" file (Unix.error_message e))
 
 let fetched i file =
   match download i.url with
