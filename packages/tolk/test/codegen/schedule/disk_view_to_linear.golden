@@ -2,9 +2,9 @@
 1 Ops.PARAM dtypes.u8 [0] ParamArg(slot=0, dtype=dtypes.u8)
 2 Ops.PARAM dtypes.u8 [0] ParamArg(slot=1, dtype=dtypes.u8)
 3 Ops.STORE dtypes.void [1, 2]
-4 Ops.BUFFER dtypes.u8 [0] ParamArg(slot=2, dtype=dtypes.u8, device="CPU")
+4 Ops.EXTERN dtypes.u8 [0] ParamArg(slot=0, dtype=dtypes.u8, device="CPU")
 5 Ops.CONST dtypes.weakint [] 64
-6 Ops.BUFFER dtypes.u8 [5] ParamArg(slot=3, dtype=dtypes.u8, device="DISK:/tmp/tolk-schedule")
+6 Ops.EXTERN dtypes.u8 [5] ParamArg(slot=1, dtype=dtypes.u8, device="DISK:/tmp/tolk-schedule")
 7 Ops.CONST dtypes.weakint [] 8
 8 Ops.SHRINK dtypes.u8 [6, 7, 0]
 9 Ops.CALL dtypes.void [3, 4, 8] CallInfo()
@@ -16,7 +16,7 @@
 15 Ops.STORE dtypes.void [11, 14]
 16 Ops.END dtypes.void [15, 10]
 17 Ops.SINK dtypes.void [16] KernelInfo()
-18 Ops.BUFFER dtypes.u8 [0] ParamArg(slot=4, dtype=dtypes.u8, device="CPU")
+18 Ops.EXTERN dtypes.u8 [0] ParamArg(slot=2, dtype=dtypes.u8, device="CPU")
 19 Ops.CALL dtypes.void [17, 18, 4] CallInfo()
 20 Ops.LINEAR dtypes.void [9, 19]
 

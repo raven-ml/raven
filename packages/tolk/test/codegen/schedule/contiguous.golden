@@ -6,7 +6,7 @@
 5 Ops.RESHAPE dtypes.f32 [3, 4]
 6 Ops.CONST dtypes.weakfloat [] 1.0
 7 Ops.ADD dtypes.f32 [5, 6]
-8 Ops.STAGE dtypes.f32 [7]
+8 Ops.STAGE dtypes.f32 [7] StageOpts(device="CPU")
 9 Ops.REDUCE dtypes.f32 [8] (Ops.ADD, 1)
 10 Ops.STORE dtypes.void [1, 9]
 11 Ops.AFTER dtypes.f32 [1, 10]

@@ -6,27 +6,27 @@
 5 Ops.ADD dtypes.i32 [2, 4]
 6 Ops.STORE dtypes.void [1, 5]
 7 Ops.AFTER dtypes.i32 [1, 6]
-8 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=7, dtype=dtypes.i32, device="CPU:1")
-9 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=5, dtype=dtypes.i32, device="CPU:1")
-10 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
-11 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
-12 Ops.INDEX dtypes.i32 [10, 11]
-13 Ops.PARAM dtypes.i32 [0] ParamArg(slot=2, dtype=dtypes.i32)
-14 Ops.INDEX dtypes.i32 [13, 11]
-15 Ops.PARAM dtypes.i32 [3] ParamArg(slot=1, dtype=dtypes.i32, vmin_vmax=(0, 100), name="n", addrspace=AddrSpace.ALU)
-16 Ops.ADD dtypes.i32 [14, 15]
-17 Ops.STORE dtypes.void [12, 16]
-18 Ops.END dtypes.void [17, 11]
-19 Ops.SINK dtypes.void [18] KernelInfo(name="add_n_4")
-20 Ops.PARAM dtypes.i32 [3] ParamArg(slot=-1, dtype=dtypes.i32, vmin_vmax=(0, 100), name="n", addrspace=AddrSpace.ALU, val=5)
-21 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=6, dtype=dtypes.i32, device="CPU:1")
-22 Ops.CONST dtypes.weakint [] 2
-23 Ops.MUL dtypes.i32 [21, 22]
-24 Ops.CALL dtypes.void [19, 9, 20, 23] CallInfo()
-25 Ops.AFTER dtypes.i32 [9, 24]
+8 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=5, dtype=dtypes.i32, device="CPU:1")
+9 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
+10 Ops.RANGE dtypes.weakint [0] (AxisType.LOOP, 0)
+11 Ops.INDEX dtypes.i32 [9, 10]
+12 Ops.PARAM dtypes.i32 [0] ParamArg(slot=2, dtype=dtypes.i32)
+13 Ops.INDEX dtypes.i32 [12, 10]
+14 Ops.PARAM dtypes.i32 [3] ParamArg(slot=1, dtype=dtypes.i32, vmin_vmax=(0, 100), name="n", addrspace=AddrSpace.ALU)
+15 Ops.ADD dtypes.i32 [13, 14]
+16 Ops.STORE dtypes.void [11, 15]
+17 Ops.END dtypes.void [16, 10]
+18 Ops.SINK dtypes.void [17] KernelInfo(name="add_n_4")
+19 Ops.PARAM dtypes.i32 [3] ParamArg(slot=-1, dtype=dtypes.i32, vmin_vmax=(0, 100), name="n", addrspace=AddrSpace.ALU, val=5)
+20 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=6, dtype=dtypes.i32, device="CPU:1")
+21 Ops.CONST dtypes.weakint [] 2
+22 Ops.MUL dtypes.i32 [20, 21]
+23 Ops.CALL dtypes.void [18, 8, 19, 22] CallInfo()
+24 Ops.AFTER dtypes.i32 [8, 23]
+25 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=7, dtype=dtypes.i32, device="CPU:1")
 26 Ops.CONST dtypes.weakint [] 1
-27 Ops.ADD dtypes.i32 [25, 26]
-28 Ops.STORE dtypes.void [8, 27]
-29 Ops.AFTER dtypes.i32 [8, 28]
-30 Ops.SINK dtypes.void [7, 29]
+27 Ops.ADD dtypes.i32 [24, 26]
+28 Ops.STORE dtypes.void [25, 27]
+29 Ops.AFTER dtypes.i32 [25, 28]
+30 Ops.SINK dtypes.void [7, 24, 29]
 

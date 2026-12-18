@@ -2,8 +2,8 @@
 1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
 2 Ops.PARAM dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32)
 3 Ops.STORE dtypes.void [1, 2]
-4 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=5, dtype=dtypes.i32, device="CPU")
-5 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=2, dtype=dtypes.i32, device="PYTHON")
+4 Ops.ALLOC dtypes.i32 [0] ParamArg(slot=7, dtype=dtypes.i32, device="CPU")
+5 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=3, dtype=dtypes.i32, device="PYTHON")
 6 Ops.CALL dtypes.void [3, 4, 5] CallInfo()
 7 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 8 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
@@ -17,7 +17,7 @@
 16 Ops.STORE dtypes.void [9, 15]
 17 Ops.END dtypes.void [16, 8]
 18 Ops.SINK dtypes.void [17] KernelInfo()
-19 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
+19 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
 20 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 21 Ops.CALL dtypes.void [18, 19, 20, 4] CallInfo()
 22 Ops.LINEAR dtypes.void [6, 21]

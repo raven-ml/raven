@@ -92,7 +92,7 @@ let prepared name = Prepare.prepare_rangeify ~cores:[] (graph name)
 let kernel_graph name =
   Rangeify.get_kernel_graph ~cores:Cores.host (prepared name)
 
-let schedule name = Schedule.create_schedule (Own []) (kernel_graph name)
+let schedule name = Schedule.create_schedule Own (kernel_graph name)
 
 (* The kernels of a schedule: the bodies of its calls, in loops or not, that are
    kernels rather than copies. *)
@@ -188,7 +188,7 @@ let program name =
            bench
              ~setup:(fun () -> kernel_graph name)
              "schedule"
-             (Schedule.create_schedule (Own []));
+             (Schedule.create_schedule Own);
          ];
          staged ~setup:(fun () -> kernels name) "codegen" (List.map lower);
          [
@@ -637,7 +637,7 @@ let launch_rows d =
    before the C compiler. *)
 let launch_kernel n =
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~capturing:true
+    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
       (assembly "CPU" ~n ~width:64 ~k:1)
   in
   match
@@ -716,7 +716,7 @@ let outputs =
     [
       Thumper.bench "chain-2000" (fun () ->
           Schedule.create_linear_with_vars
-            ~cores:Cores.host ~capturing:true (chained 2000));
+            ~cores:Cores.host ~plan:false (chained 2000));
     ]
 
 (* [chains] orders and renders kernels of one chain, each step read once by

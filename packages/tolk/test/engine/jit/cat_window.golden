@@ -17,16 +17,20 @@
 16 Ops.STORE dtypes.void [3, 15]
 17 Ops.END dtypes.void [16, 2]
 18 Ops.SINK dtypes.void [17] KernelInfo()
-19 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
+19 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=5, dtype=dtypes.f32, device="CPU")
 20 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
-21 Ops.BUFFER dtypes.f32 [7] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
+21 Ops.BUFFER dtypes.f32 [7] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
 22 Ops.CALL dtypes.void [18, 19, 20, 21] CallInfo()
 23 Ops.PARAM dtypes.f32 [7] ParamArg(slot=0, dtype=dtypes.f32)
 24 Ops.INDEX dtypes.f32 [23, 13]
-25 Ops.INDEX dtypes.f32 [6, 7]
-26 Ops.STORE dtypes.void [24, 25]
-27 Ops.SINK dtypes.void [26] KernelInfo()
-28 Ops.BUFFER dtypes.f32 [7] ParamArg(slot=5, dtype=dtypes.f32, device="CPU")
-29 Ops.CALL dtypes.void [27, 28, 20] CallInfo()
-30 Ops.LINEAR dtypes.void [22, 29]
+25 Ops.CMPLT dtypes.bool [13, 4]
+26 Ops.ADD dtypes.weakint [13, 7]
+27 Ops.WHERE dtypes.weakint [25, 26, 9]
+28 Ops.INDEX dtypes.f32 [6, 27]
+29 Ops.WHERE dtypes.f32 [25, 28, 14]
+30 Ops.STORE dtypes.void [24, 29]
+31 Ops.SINK dtypes.void [30] KernelInfo()
+32 Ops.BUFFER dtypes.f32 [7] ParamArg(slot=6, dtype=dtypes.f32, device="CPU")
+33 Ops.CALL dtypes.void [31, 32, 20, 21] CallInfo()
+34 Ops.LINEAR dtypes.void [22, 33]
 

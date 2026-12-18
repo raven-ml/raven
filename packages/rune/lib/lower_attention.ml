@@ -2812,8 +2812,9 @@ let flat u = Shape.reshape u [ Ops.Int (Shape.max_numel u) ]
    shape [s]: an operand of no element, keys of no dimension or values of no
    column, is a buffer of one the kernels never read. *)
 let present device (dt, s, u) =
-  if Array.exists (( = ) 0) s then Ops.new_buffer device 1 (Arith.dtype dt)
-  else flat (Arith.argument device u)
+  if Array.exists (( = ) 0) s then
+    Shape.alloc ~device [ Ops.Int 1 ] (Arith.dtype dt)
+  else flat (arg device u)
 
 (* [capture device dt u] is the argument of the capture [u], of the pair
    loop's shape, cut to one element along each axis it does not vary on,
@@ -2909,9 +2910,15 @@ let lower ~device ~(renderer : Renderer.t)
           fill a.acc (`Float Float.neg_infinity) lse_shape;
         |]
       else
-        let operand x = present device (D.Any (Nx.dtype x), Nx.shape x, node x) in
-        let o = Ops.new_buffer device (max 1 (rows * dv)) (Arith.dtype a.out) in
-        let lse = Ops.new_buffer device rows (Arith.dtype a.acc) in
+        let operand x =
+          present device (D.Any (Nx.dtype x), Nx.shape x, node x)
+        in
+        let o =
+          Shape.alloc ~device
+            [ Ops.Int (max 1 (rows * dv)) ]
+            (Arith.dtype a.out)
+        in
+        let lse = Shape.alloc ~device [ Ops.Int rows ] (Arith.dtype a.acc) in
         let inputs =
           [ operand q; operand k; operand v ]
           @ Option.to_list (Option.map operand table)
@@ -2927,9 +2934,15 @@ let lower ~device ~(renderer : Renderer.t)
           if not raw then
             Shape.custom_kernel ((o :: lse :: scratch) @ inputs) kernel
           else
-            let sums = Ops.new_buffer device (max 1 (rows * splits * dv)) acc_t in
-            let parts = Ops.new_buffer device (rows * splits * 2) acc_t in
-            let outs = Shape.custom_kernel (sums :: parts :: scratch @ inputs) kernel in
+            let sums =
+              Shape.alloc ~device [ Ops.Int (max 1 (rows * splits * dv)) ] acc_t
+            in
+            let parts =
+              Shape.alloc ~device [ Ops.Int (rows * splits * 2) ] acc_t
+            in
+            let outs =
+              Shape.custom_kernel ((sums :: parts :: scratch) @ inputs) kernel
+            in
             Shape.custom_kernel
               [ o; lse; List.nth outs 0; List.nth outs 1 ]
               fold
@@ -2952,7 +2965,9 @@ let lower ~device ~(renderer : Renderer.t)
               in
               (* The lanes past a block's last row have slots too ({!host}). *)
               let slots = blocks * bq * splits in
-              let sum = Ops.new_buffer device (max 1 (slots * dv)) acc_t in
+              let sum =
+                Shape.alloc ~device [ Ops.Int (max 1 (slots * dv)) ] acc_t
+              in
               launch ~raw:(splits > 1) splits
                 (host ~bq ~bk ~width ~splits a)
                 ~fold:
@@ -3021,7 +3036,9 @@ let linear ~device ~(renderer : Renderer.t) (spec : Attention.spec) ~transposed
         let rows = numel lead * hq * tq in
         let nkeys = numel lead * hk * tk in
         let operand = present device in
-        let buf dt m = Ops.new_buffer device (max 1 m) (Arith.dtype dt) in
+        let buf dt m =
+          Shape.alloc ~device [ Ops.Int (max 1 m) ] (Arith.dtype dt)
+        in
         let shaped dt s u = Shape.reshape u (Arith.dims dt s) in
         let bo = operand args.(0) and blse = operand args.(1) in
         let delta =

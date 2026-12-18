@@ -1,5 +1,5 @@
 0 Ops.CONST dtypes.weakint [] 12
-1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32, device="CPU")
+1 Ops.EXTERN dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32, device="CPU")
 2 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
 3 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
 4 Ops.INDEX dtypes.i32 [2, 3]
@@ -27,8 +27,8 @@
 26 Ops.STORE dtypes.void [4, 25]
 27 Ops.END dtypes.void [26, 3]
 28 Ops.SINK dtypes.void [27] KernelInfo()
-29 Ops.PARAM dtypes.i32 [12] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
-30 Ops.PARAM dtypes.i32 [12] ParamArg(slot=2, dtype=dtypes.i32, device="CPU")
+29 Ops.EXTERN dtypes.i32 [12] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
+30 Ops.EXTERN dtypes.i32 [12] ParamArg(slot=2, dtype=dtypes.i32, device="CPU")
 31 Ops.CALL dtypes.void [28, 1, 29, 30] CallInfo()
 32 Ops.AFTER dtypes.i32 [1, 31]
 33 Ops.SINK dtypes.void [32]

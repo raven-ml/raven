@@ -6,7 +6,7 @@
 5 Ops.STORE dtypes.void [4, 3]
 6 Ops.END dtypes.void [5, 3]
 7 Ops.SINK dtypes.void [6] KernelInfo()
-8 Ops.ALLOC dtypes.i32 [0] ParamArg(slot=3, dtype=dtypes.i32)
+8 Ops.ALLOC dtypes.i32 [0] ParamArg(slot=4, dtype=dtypes.i32, device="CPU")
 9 Ops.CALL dtypes.void [7, 8] CallInfo()
 10 Ops.CONST dtypes.weakint [] 1
 11 Ops.PARAM dtypes.i32 [10] ParamArg(slot=0, dtype=dtypes.i32)
@@ -33,14 +33,14 @@
 32 Ops.WHERE dtypes.i32 [19, 26, 31]
 33 Ops.STORE dtypes.void [13, 32]
 34 Ops.SINK dtypes.void [33] KernelInfo()
-35 Ops.PARAM dtypes.i32 [10] ParamArg(slot=0, dtype=dtypes.i32, device="CPU")
+35 Ops.EXTERN dtypes.i32 [10] ParamArg(slot=0, dtype=dtypes.i32, device="CPU")
 36 Ops.CALL dtypes.void [34, 35, 8] CallInfo()
 37 Ops.PARAM dtypes.i32 [10] ParamArg(slot=1, dtype=dtypes.i32)
 38 Ops.INDEX dtypes.i32 [37, 12]
 39 Ops.ADD dtypes.i32 [38, 10]
 40 Ops.STORE dtypes.void [13, 39]
 41 Ops.SINK dtypes.void [40] KernelInfo()
-42 Ops.PARAM dtypes.i32 [10] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
+42 Ops.EXTERN dtypes.i32 [10] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
 43 Ops.CALL dtypes.void [41, 42, 35] CallInfo()
 44 Ops.LINEAR dtypes.void [9, 36, 43]
 

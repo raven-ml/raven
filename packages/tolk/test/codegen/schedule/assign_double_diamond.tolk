@@ -1,3 +1,4 @@
+# tolk D160
 0 Ops.CONST dtypes.weakint [] 16
 1 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
 2 Ops.CONST dtypes.weakint [] 256

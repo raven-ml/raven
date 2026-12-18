@@ -1316,7 +1316,7 @@ let rec viewed st u =
   || Ops.Tbl.mem st.views b
   ||
   match Ops.op b with
-  | Tolk.Op.Param | Buffer | After | Stage -> true
+  | Tolk.Op.Param | Buffer | Alloc | After | Stage -> true
   | Bitcast -> viewed st (Ops.nth b 0)
   | _ -> false
 
@@ -1503,7 +1503,7 @@ let assembled ~device ~one_gpu ~fresh ~place (type v s) (dt : (v, s) D.t)
   let dims =
     Arith.dims (D.Any dt) (Array.of_list (List.map (Array.get s) order))
   in
-  let buf = Ops.new_buffer device (numel s * parts dt) (tdtype dt) in
+  let buf = Shape.alloc ~device [ Ops.Int (numel s * parts dt) ] (tdtype dt) in
   (* The storage's axes in the value's order, a trailing axis of parts
      where the dtype has two. *)
   let back =
@@ -1795,7 +1795,9 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
          ({!repeat}) by its carry's, where the scatter's result takes it. *)
       let given = ref None in
       let dst v =
-        let buf = Ops.new_buffer device (Shape.max_numel v) (Ops.dtype v) in
+        let buf =
+          Shape.alloc ~device [ Ops.Int (Shape.max_numel v) ] (Ops.dtype v)
+        in
         let filled = Ops.after buf [ Ops.store buf v ] in
         given := Some (buf, filled);
         Ops.Tbl.replace st.written buf ();
@@ -1858,14 +1860,12 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
               | Tolk.Op.After -> (
                   match Ops.src u with
                   | [ b; e ]
-                    when Ops.op b = Tolk.Op.Buffer
+                    when Ops.op b = Tolk.Op.Alloc
                          && Ops.Tbl.find_opt (Lazy.force states) b = Some 1
                          && List.mem (Ops.op e) Tolk.Op.[ Call; End; Backedge ]
-                         (* [b] is replaced wherever it appears: storage an
-                            argument, a capture or another view names is read
-                            through every such name. *)
-                         && (not (Ops.Tbl.mem st.views b))
-                         && not (List.mem_assq b st.bound) ->
+                         (* [b] is replaced wherever it appears: storage another
+                            view names is read through every such name. *)
+                         && not (Ops.Tbl.mem st.views b) ->
                       Some (b, e)
                   | _ -> None)
               | _ -> None
@@ -1998,7 +1998,7 @@ let reads ~stored views =
   let in_storage u =
     stored
     && Ops.op u = Tolk.Op.After
-    && Ops.op (Ops.nth u 0) = Tolk.Op.Buffer
+    && List.mem (Ops.op (Ops.nth u 0)) Tolk.Op.[ Buffer; Alloc ]
   in
   let memo = Ops.Tbl.create 64 in
   let rec go u =
@@ -2657,7 +2657,7 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
         match into with
         | Some held -> held
         | None ->
-            let b = Ops.new_buffer device k (Ops.dtype u) in
+            let b = Shape.alloc ~device [ Ops.Int k ] (Ops.dtype u) in
             let view = Shape.reshape b (Shape.shape u) in
             (b, Ops.after b [ Ops.store view (on_device u) ])
       in
@@ -2786,7 +2786,7 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
     else begin
       let slot = next () in
       ignore (hold slot flag_param);
-      let b = Ops.new_buffer device 1 Int64 in
+      let b = Shape.alloc ~device [ Ops.Int 1 ] Int64 in
       let first = Ops.after b [ Ops.store b (on_device cs.failed) ] in
       pass slot first;
       Some (b, first, before)
@@ -2897,7 +2897,7 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
                     (Tolk.Shape.param ~shape:[ Ops.Int m ] ~device (unique ())
                        (Ops.dtype u))
                 in
-                pass slot (Ops.new_buffer device m (Ops.dtype u));
+                pass slot (Shape.alloc ~device [ Ops.Int m ] (Ops.dtype u));
                 let w = Shape.reshape w (Shape.shape u) in
                 Ops.after w [ Ops.store w v ]
               end
@@ -2931,7 +2931,9 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
         if m = 0 then fun _ -> blank (Shape.expand u dims)
         else
           let k = stride u m in
-          let b = Ops.new_buffer (device_of u) (n * k) (Ops.dtype u) in
+          let b =
+            Shape.alloc ~device:(device_of u) [ Ops.Int (n * k) ] (Ops.dtype u)
+          in
           let w = window b Ops.O.(row_at * int k) m in
           let slot = next () in
           let p = hold slot (Tolk.Shape.param_like w (unique ())) in
@@ -3203,22 +3205,18 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
     let (F g) = form p.outputs.(j) in
     read_back dt (shape_of g) s
   in
-  (* The storage [u] names a state of, through reshapes. *)
+  (* The storage the program made that [u] names a state of, through
+     reshapes. *)
   let rec storage u =
     match Ops.op u with
     | Tolk.Op.Reshape | Tolk.Op.After -> storage (Ops.nth u 0)
-    | Tolk.Op.Buffer -> Some u
+    | Tolk.Op.Alloc -> Some u
     | _ -> None
-  in
-  let given b =
-    Array.exists (Option.fold ~none:false ~some:(( == ) b)) params
-    || List.mem_assq b st.bound
   in
   (* Whether the storage [b] the program made holds a result of [f] as
      {!store} would. *)
   let holds (F f) b =
-    (not (given b))
-    && (not (packed f.dtype))
+    (not (packed f.dtype))
     && Tolk.Dtype.equal (Ops.dtype b) (tdtype f.dtype)
     && Shape.max_numel b = numel (shape_of f) * parts f.dtype
     && Ops.device b = Some (device_at st f.placement)
@@ -3326,15 +3324,19 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
     | Some b when holds f b && not (Ops.Tbl.mem taken b) -> Some b
     | _ -> None
   in
+  (* Such storage becomes the buffer a run binds for the result. *)
+  let owned = ref [] in
   let stored (F f) u =
     let n = numel (shape_of f) in
     if n = 0 then Empty
     else
       match own (F f) u with
       | Some b ->
+          let o = Ops.replace ~op:Tolk.Op.Buffer b in
           Ops.Tbl.replace taken b ();
+          owned := (b, o) :: !owned;
           stores := Ops.base u :: !stores;
-          Stored b
+          Stored o
       | None ->
           let o = buffer ~device:(device_at st f.placement) f.dtype n in
           stores := fill (F f) o u :: !stores;
@@ -3404,14 +3406,14 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
      value of another such stage included: the substitution runs on what it
      substitutes. *)
   let sink =
-    match (!stores, !homes) with
+    match (!stores, !homes @ !owned) with
     | [], _ -> None
     | s, [] -> Some (Ops.sink (List.rev s))
-    | s, homes ->
+    | s, held ->
         Some
           (Ops.substitute ~calls:Skip ~pass:Fixed_point
              (Ops.sink (List.rev s))
-             homes)
+             held)
   in
   { sink; params; outs; checks; ok; bound = st.bound }
 

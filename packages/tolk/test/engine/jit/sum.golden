@@ -9,7 +9,7 @@
 8 Ops.REDUCE dtypes.f32 [7, 6] (Ops.ADD, 0)
 9 Ops.STORE dtypes.void [3, 8]
 10 Ops.SINK dtypes.void [9] KernelInfo()
-11 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
+11 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
 12 Ops.BUFFER dtypes.f32 [4] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 13 Ops.CALL dtypes.void [10, 11, 12] CallInfo()
 14 Ops.LINEAR dtypes.void [13]

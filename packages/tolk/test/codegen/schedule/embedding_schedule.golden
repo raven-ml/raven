@@ -8,7 +8,7 @@
 7 Ops.END dtypes.void [6, 2]
 8 Ops.SINK dtypes.void [7] KernelInfo()
 9 Ops.ALLOC dtypes.i32 [0] ParamArg(slot=4, dtype=dtypes.i32, device="CPU")
-10 Ops.PARAM dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32, device="PYTHON")
+10 Ops.EXTERN dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32, device="PYTHON")
 11 Ops.CALL dtypes.void [8, 9, 10] CallInfo()
 12 Ops.CONST dtypes.weakint [] 12
 13 Ops.PARAM dtypes.f32 [12] ParamArg(slot=0, dtype=dtypes.f32)
@@ -38,8 +38,8 @@
 37 Ops.STORE dtypes.void [19, 36]
 38 Ops.END dtypes.void [37, 14, 17]
 39 Ops.SINK dtypes.void [38] KernelInfo()
-40 Ops.PARAM dtypes.f32 [12] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
-41 Ops.PARAM dtypes.f32 [29] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
+40 Ops.EXTERN dtypes.f32 [12] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+41 Ops.EXTERN dtypes.f32 [29] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
 42 Ops.CALL dtypes.void [39, 40, 9, 41] CallInfo()
 43 Ops.LINEAR dtypes.void [11, 42]
 

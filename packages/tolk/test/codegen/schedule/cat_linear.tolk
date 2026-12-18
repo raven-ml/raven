@@ -1,4 +1,4 @@
-# tolk D24 golden=f75922599048abd29a5dfa127c9e7d8f
+# tolk D24 golden=ae3985f4ba6673d36a100a17bc6e668f
 0 Ops.CONST dtypes.weakint [] 20
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 5
@@ -30,9 +30,9 @@
 28 Ops.STORE dtypes.void [8, 27]
 29 Ops.END dtypes.void [28, 3, 6]
 30 Ops.SINK dtypes.void [29] KernelInfo()
-31 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
-32 Ops.BUFFER dtypes.f32 [11] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
-33 Ops.BUFFER dtypes.f32 [18] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
+31 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+32 Ops.EXTERN dtypes.f32 [11] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+33 Ops.EXTERN dtypes.f32 [18] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
 34 Ops.CALL dtypes.void [30, 31, 32, 33] CallInfo()
 35 Ops.LINEAR dtypes.void [34]
 

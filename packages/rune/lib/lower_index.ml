@@ -535,7 +535,7 @@ let elected ~p ~k i =
 
 (* [fresh device v] is a buffer of [device] once [v] is stored into it. *)
 let fresh device v =
-  let b = Ops.new_buffer device (Shape.max_numel v) (Ops.dtype v) in
+  let b = Shape.alloc ~device [ Ops.Int (Shape.max_numel v) ] (Ops.dtype v) in
   Ops.after b [ Ops.store b v ]
 
 (* The election's bounds, on an RTX 5000 Ada, for [k] rows of 512 bfloat16
@@ -694,13 +694,13 @@ let looped ~dst ~changes ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
          marks need no fill. *)
       let owns = (not host) && ceil_div n runs = 1 in
       let marks_of m =
-        if owns then Ops.new_buffer device m Uint8
+        if owns then Shape.alloc ~device [ Ops.Int m ] Uint8
         else fresh (zeros Uint8 [ m ])
       in
       let hit =
         if not narrow then []
         else if (not host) && chunks > 1 then
-          [ Ops.new_buffer device (numel s) Uint8 ]
+          [ Shape.alloc ~device [ Ops.Int (numel s) ] Uint8 ]
         else [ marks_of (numel s) ]
       in
       let flat_updates = flat updates in
@@ -715,7 +715,9 @@ let looped ~dst ~changes ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
         else
           let m = p * n * q in
           let parts =
-            Ops.new_buffer device (w * m * chunks) (Ops.dtype flat_updates)
+            Shape.alloc ~device
+              [ Ops.Int (w * m * chunks) ]
+              (Ops.dtype flat_updates)
           in
           let marks = marks_of (m * chunks) in
           let parts, marks =

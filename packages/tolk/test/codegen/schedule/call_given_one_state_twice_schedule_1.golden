@@ -15,6 +15,7 @@
 14 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 15 Ops.CALL dtypes.void [12, 13, 14] CallInfo()
 16 Ops.LINEAR dtypes.void [15]
-17 Ops.CALL dtypes.void [16, 13, 13] CallInfo(precompile=True)
-18 Ops.LINEAR dtypes.void [17]
+17 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+18 Ops.CALL dtypes.void [16, 17, 17] CallInfo(precompile=True)
+19 Ops.LINEAR dtypes.void [18]
 

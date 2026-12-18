@@ -7,7 +7,7 @@
 6 Ops.STACK dtypes.weakint [4, 0]
 7 Ops.RESHAPE dtypes.i32 [5, 6]
 8 Ops.CONST dtypes.weakint [] 3
-9 Ops.RANGE dtypes.weakint [8] (AxisType.WEAK, 0)
+9 Ops.RANGE dtypes.weakint [8] (AxisType.LOOP, 0)
 10 Ops.REDUCE dtypes.i32 [7, 9] (Ops.ADD, 2)
 11 Ops.ADD dtypes.i32 [10, 0]
 12 Ops.STORE dtypes.void [3, 11]

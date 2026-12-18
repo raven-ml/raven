@@ -32,7 +32,7 @@ let rec arguments e =
   | Call args -> args
   | Loop { flag; body } -> flag @ List.concat_map arguments body
 
-let storage_ops = Op.Set.of_list Op.[ Buffer; Alloc; Param ]
+let storage_ops = Op.Set.of_list Op.[ Buffer; Alloc; Extern; Param ]
 
 let taken e =
   List.map storage_base (arguments e)

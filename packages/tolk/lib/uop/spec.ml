@@ -40,17 +40,12 @@ let matches_dtype x dt = Dtype.equal (dtype x) dt || is_invalid (base x)
    matches only its own kind until lowering commits it. *)
 let admits dt x = matches_dtype x dt || Dtype.equal (dtype x) (Dtype.weak dt)
 
-let loop_range r =
-  match (op r, arg r) with
-  | Op.Range, Range { axis_type; _ } -> Axis_type.equal axis_type Axis_type.Loop
-  | _ -> false
-
 (* A bound of a view that moves with loops: constants, loop ranges, and weak
    integer sums and products of them. *)
 let rec loop_bound u =
   match op u with
   | Op.Const -> true
-  | Op.Range -> loop_range u
+  | Op.Range -> is_loop_range u
   | Op.Add | Op.Mul ->
       Dtype.equal (dtype u) Dtype.Weak_int && List.for_all loop_bound (src u)
   | _ -> false
@@ -85,7 +80,8 @@ let is_lanes_flag cond =
   let rec views u =
     Op.Set.mem (op u) Op.Set.defines
     || (Op.Set.mem (op u) Op.Set.movement
-       || op u = Op.Bitcast || op u = Op.After)
+       || op u = Op.Bitcast
+       || op u = Op.After)
        && views (nth u 0)
   in
   let lanes = Nodes.to_list (ranges cond) in
@@ -279,16 +275,18 @@ let shared : t =
             no_arg x
             && Dtype.is_int (dtype r)
             && (if op r = Op.Const then arg r = Const (`Int Bigint.zero)
-                else loop_range r)
+                else is_loop_range r)
             &&
             let cond = nth x 2 in
             addrspace cond = Some Dtype.Alu
             || max_numel (buf_uop cond) = 1
             || is_lanes_flag cond);
-        (* A parameter of a run of storage names the storage's parameter, or a
-           state of it, as a second source. *)
+        (* A parameter of a run of storage names the storage, or a state of it,
+           as a second source. *)
         accept (pat [ Op.Param ] ~src:[ p_size ]);
-        accept (pat [ Op.Param ] ~src:[ p_size; pat [ Op.Param; Op.After ] ]);
+        accept
+          (pat [ Op.Param ]
+             ~src:[ p_size; pat [ Op.Param; Op.Extern; Op.Alloc; Op.After ] ]);
         accept
           (pat [ Op.Refparam ]
              ~src:[ p_size; Upat.v ~dtype:[ Dtype.Uint64 ] () ]);
@@ -629,7 +627,9 @@ let kernel_graph : t =
             then Some true
             else None);
         accept (pat [ Op.Param ] ~src:[ p_size ]);
-        accept (pat [ Op.Param ] ~src:[ p_size; pat [ Op.Param; Op.After ] ]);
+        accept
+          (pat [ Op.Param ]
+             ~src:[ p_size; pat [ Op.Param; Op.Extern; Op.Alloc; Op.After ] ]);
         accept (pat [ Op.Extern ] ~src:[ p_size ] ~allow_any_len:true);
         check (pat [ Op.Buffer ] ~src:[ p_size ] ~allow_any_len:true ~name:"x")
           "x" (fun x ->
@@ -643,24 +643,25 @@ let kernel_graph : t =
            is its bound, which a view's bounds are made of. *)
         check (pat [ Op.Range ] ~name:"r") "r" (fun r ->
             List.compare_length_with (src r) 1 = 0
-            && loop_range r
+            && is_loop_range r
             && loop_bound (nth r 0));
         check (pat [ Op.End ] ~name:"e") "e" (fun e ->
-            op (nth e 0) = Op.Call && List.for_all loop_range (List.tl (src e)));
+            op (nth e 0) = Op.Call
+            && List.for_all is_loop_range (List.tl (src e)));
         check
           (pat [ Op.Backedge ] ~name:"e"
              ~src:[ pat [ Op.Call ]; Upat.wild; Upat.wild ])
           "e"
           (fun e ->
             let r = nth e 1 in
-            loop_range r || op r = Op.Const);
+            is_loop_range r || op r = Op.Const);
         (* A call reads a run of storage, or in a loop a view of storage that
            moves with the loop's ranges, its bounds weak integer arithmetic on
            them. *)
         check (pat [ Op.Shrink ] ~allow_any_len:true ~name:"v") "v" (fun v ->
             match Nodes.to_list (ranges v) with
             | [] -> run_of_storage v
-            | rs -> List.for_all loop_range rs);
+            | rs -> List.for_all is_loop_range rs);
         check
           (pat [ Op.Add; Op.Mul ] ~dtype:[ Dtype.Weak_int ] ~name:"x")
           "x"

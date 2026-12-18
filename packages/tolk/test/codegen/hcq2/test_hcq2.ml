@@ -179,6 +179,13 @@ let kernel_args =
 (* A nameless scalar parameter of [slot]. *)
 let nameless slot = Shape.param ~addrspace:Alu slot Int32
 
+let symbolic = function
+  | Ops.Sym u -> u
+  | Int n -> failf "%d, where a symbolic size is expected" n
+
+(* [Hcq2.call_values call] of the symbolic size [u]. *)
+let passed call u = symbolic (Hcq2.call_values call (Sym u))
+
 let values =
   group "call_values"
     [
@@ -188,17 +195,15 @@ let values =
           let call = Ops.call (program plus_one) [ storage 1; trip ] in
           equal uop
             Ops.O.(trip * int 3)
-            (Hcq2.call_values call Ops.O.(nameless 1 * int 3)));
+            (passed call Ops.O.(nameless 1 * int 3)));
       test "replaces a variable by the variable the call binds to its name"
         (fun () ->
           let call = Ops.call (program (scaled_kernel [ n ])) [ bound n 4 ] in
-          equal uop
-            Ops.O.(bound n 4 + int 1)
-            (Hcq2.call_values call Ops.O.(n + int 1)));
+          equal uop Ops.O.(bound n 4 + int 1) (passed call Ops.O.(n + int 1)));
       test "replaces a variable the call leaves free by the run's, at slot -1"
         (fun () ->
           let call = Ops.call (program (scaled_kernel [ n ])) [ storage 1 ] in
-          match Ops.arg (Hcq2.call_values call n) with
+          match Ops.arg (passed call n) with
           | Param p ->
               equal (pair (option string) int) (Some "n", -1) (p.name, p.slot)
           | _ -> fail "n is replaced by a parameter");
@@ -206,10 +211,10 @@ let values =
         (fun () ->
           let call = Ops.call (program plus_one) [ storage 1 ] in
           raises_match (Exn.failure ?sub:None) (fun () ->
-              Hcq2.call_values call (nameless 3)));
+              passed call (nameless 3)));
       test "raises Invalid_argument for a negative nameless slot" (fun () ->
           let call = Ops.call (program plus_one) [ storage 1 ] in
-          rejects (fun () -> Hcq2.call_values call (nameless (-2))));
+          rejects (fun () -> passed call (nameless (-2))));
     ]
 
 let outs_ins =
@@ -294,6 +299,21 @@ let costs =
           let bare = Ops.replace ~src:(plus_one :: List.tl (Ops.src prg)) prg in
           equal estimates (counts 0 0 0)
             (Hcq2.estimate_uop (Ops.call bare [ storage 4; storage 4 ])));
+      test "binds a kernel's scalar parameters to what the call passes"
+        (fun () ->
+          let iters = Ops.Sym (nameless 1) in
+          let sized =
+            Ops.sink
+              ~kernel:
+                (Ops.kernel_info
+                   ~estimates:{ ops = iters; lds = Int 0; mem = Int 0 }
+                   ())
+              []
+          in
+          let prg = program plus_one in
+          let prg = Ops.replace prg ~src:(sized :: List.tl (Ops.src prg)) in
+          let call = Ops.call prg [ storage 4; bound n 4 ] in
+          equal uop (bound n 4) (symbolic (Hcq2.estimate_uop call).ops));
       test "sees a call through its afters" (fun () ->
           let call = Shape.store_call (storage 4) (storage 4) in
           equal estimates (Hcq2.estimate_uop call)

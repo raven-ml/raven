@@ -1,16 +1,17 @@
 """Goldens of tinygrad/codegen/__init__.py: schedules of tensor programs.
 
-Recorded programs: `<program>.golden` is the sink that realizing the tensors of
-a `Tensor` program on the CPU hands to `create_linear_with_vars`, and
-`<program>_linear.golden` the schedule it returns, its buffers placed in
-arenas. `<program>_kernels.golden` is a kernel graph that scheduling hands to
+Recorded programs: `<program>.golden` is the sink of the stores that realizing
+the tensors of a `Tensor` program on the CPU exports (`Tensor.export`), and
+`<program>_linear.golden` the schedule `create_linear` makes of the exported
+function, over its externs, the storage it allocates placed in arenas.
+`<program>_kernels.golden` is a kernel graph that scheduling hands to
 `create_schedule`, and `<program>_schedule.golden` what it returns; a program
 that schedules several kernel graphs records the later ones as
 `<program>_kernels_<n>.golden` and `<program>_schedule_<n>.golden`.
-`var_vals.golden` is the value of each variable of each program's schedule.
-A kernel graph is the body of a call, and reads the call's scalar arguments as
-parameters of their slots: `arguments.golden` is the value of each, by slot,
-for each kernel graph.
+`var_vals.golden` is the value of each variable that each program's function is
+given. `arguments.golden` is, for each kernel graph, the value of
+each scalar it is given, by slot: the function's externs, or the scalar
+arguments of the call whose body it is.
 """
 
 import sys
@@ -18,59 +19,54 @@ import sys
 from golden import attempt, forked, graph, table
 from tinygrad import Tensor, Variable, dtypes, function
 from tinygrad.dtype import AddrSpace, Invalid
-from tinygrad.helpers import DEV
-from tinygrad.uop.ops import AxisType, KernelInfo, Ops, UOp
-from tinygrad.codegen.rangeify import BufferizeOpts
+from tinygrad.helpers import DEV, SCACHE
+from tinygrad.uop.ops import AxisType, KernelInfo, Ops, StageOpts, UOp
+from tinygrad.codegen import create_linear
 import tinygrad.codegen
 import tinygrad.tensor
 
 DEV.value = "CPU"
+# each program's bodies are scheduled in it, once each
+SCACHE.value = 1
 DISK = "DISK:/tmp/tolk-schedule"
 
 
 def scheduled(program):
     """The (big sink, linear, var_vals) of the last schedule that realizing
     the tensors of `program()` makes, and the (input, output, arguments) of
-    each `create_schedule` it runs, `arguments` the value of each scalar
-    argument of the call whose body the input is, by slot."""
-    linears, schedules, calls = [], [], []
-    linear_with_vars, schedule = tinygrad.tensor.create_linear_with_vars, tinygrad.codegen.create_schedule
-    to_call = tinygrad.codegen.transform_to_call
+    each `create_schedule` it runs, `arguments` the value of each scalar the
+    input is given, by slot."""
+    exports, schedules = [], []
+    tinygrad.codegen.schedule_cache.clear()
+    rewrite, schedule = tinygrad.tensor.graph_rewrite, tinygrad.codegen.create_schedule
 
-    def capture_linear(sink):
-        linear, var_vals = linear_with_vars(sink)
-        linears.append((sink, linear, var_vals))
-        return linear, var_vals
-
-    def capture_call(sink):
-        calls.append(out := to_call(sink))
+    def capture_export(sink, *args, **kwargs):
+        out = rewrite(sink, *args, **kwargs)
+        # an assign to a disk is realized as it is made, and leaves the tensors' own export no store
+        if kwargs.get("name") == "export" and sink.src: exports.append((sink, out, kwargs["ctx"].externs))
         return out
+
+    def values(): return {x.arg.slot: b.arg.val for b, x in exports[-1][2].items() if b.is_bound_var}
 
     def capture_schedule(sink):
         out = schedule(sink)
-        # the call lower_sink_to_linear lowers; its scalar arguments are bound
-        # variables, or parameters of the big sink's call, whose are
-        call = sys._getframe(1).f_locals["call"]
-        outer = {k: b.arg.val for k, b in enumerate(calls[-1].src[1:]) if b.is_bound_var}
-        def value(b):
-            if b.is_bound_var: return b.arg.val
-            if b.op is Ops.PARAM and b.arg.addrspace is AddrSpace.ALU: return outer[b.arg.slot]
-            return None
-        arguments = [(k, v) for k, b in enumerate(call.src[1:]) if (v := value(b)) is not None]
-        schedules.append((sink, out, arguments))
+        # the call lower_sink_to_linear lowers: the schedule's own takes views alone, and its body reads the externs
+        args = sys._getframe(1).f_locals["call"].src[1:]
+        scalars = [(k, b) for k, b in enumerate(args) if b.addrspace is AddrSpace.ALU]
+        scalars = scalars or [(u.arg.slot, u) for u in sink.toposort() if u.op is Ops.EXTERN and u.addrspace is AddrSpace.ALU]
+        schedules.append((sink, out, sorted((k, values()[b.arg.slot]) for k, b in scalars if b.op is Ops.EXTERN)))
         return out
 
-    tinygrad.tensor.create_linear_with_vars, tinygrad.codegen.create_schedule = capture_linear, capture_schedule
-    tinygrad.codegen.transform_to_call = capture_call
+    tinygrad.tensor.graph_rewrite, tinygrad.codegen.create_schedule = capture_export, capture_schedule
     try:
         first, *rest = tensors if isinstance(tensors := program(), tuple) else (tensors,)
-        first.linear_with_vars(*rest)
+        first.linear_with_externs(*rest)
     finally:
-        tinygrad.tensor.create_linear_with_vars, tinygrad.codegen.create_schedule = linear_with_vars, schedule
-        tinygrad.codegen.transform_to_call = to_call
-    # data given as a Python list is realized by schedules of its own first
-    if not linears: raise RuntimeError("scheduling the tensors makes no schedule")
-    return linears[-1], schedules
+        tinygrad.tensor.graph_rewrite, tinygrad.codegen.create_schedule = rewrite, schedule
+    sink, fn, externs = exports[-1]
+    linear = create_linear(fn)
+    var_vals = {x.expr: x.arg.val for x in externs if x.is_bound_var}
+    return (sink, linear, var_vals), schedules
 
 
 def empty(*shape, dtype=dtypes.float, device=None): return Tensor.empty(*shape, dtype=dtype, device=device)
@@ -117,7 +113,7 @@ def read_stage(direct):
     stage is storage, read as it is."""
     def kernel(out):
         r = UOp.range(4, 0, AxisType.LOOP, dtype=dtypes.int32)
-        v = r.bufferize(r, arg=BufferizeOpts(out.device, removable=False)).index(2).load()
+        v = r.stage(r, arg=StageOpts("CPU")).index(2).load()
         table = UOp.stack(*[UOp.const(x, dtypes.int32) for x in (10, 20, 30, 40)])
         return out.index(0).store(v if direct else table.index(v)).sink()
     return lambda: empty(1, dtype=dtypes.int32).custom_kernel(fxn=kernel)[0] + 1
@@ -142,7 +138,7 @@ def stage_padded_slice():
     (test_explicit_stage_padded_slice): [[0, 0, 0, 0], [0, 1, 1, 0]]."""
     def kernel(out):
         r = UOp.range(2, 0, AxisType.LOOP)
-        return out.store(r.expand(2).pad((1, 1)).bufferize(r, arg=BufferizeOpts(out.device, removable=False))).sink()
+        return out.store(r.expand(2).pad((1, 1)).stage(r, arg=StageOpts("CPU"))).sink()
     return empty(2, 4, dtype=dtypes.int32).custom_kernel(fxn=kernel)[0] + 1
 
 
@@ -154,8 +150,8 @@ def stage_in_registers(free_range):
         i = UOp.range(3, 0, AxisType.LOOP)
         if free_range:
             j = UOp.range(4, 1, AxisType.LOOP)
-            v = (i*10+j).cast(dtypes.int).bufferize(j, arg=BufferizeOpts(None, AddrSpace.REG, removable=False)).index(2)
-        else: v = (i*10).cast(dtypes.int).bufferize(arg=BufferizeOpts(None, AddrSpace.REG, removable=False))+1
+            v = (i*10+j).cast(dtypes.int).stage(j, arg=StageOpts(None, AddrSpace.REG)).index(2)
+        else: v = (i*10).cast(dtypes.int).stage(arg=StageOpts(None, AddrSpace.REG))+1
         return out[i].store(v).end(i).sink()
     return lambda: empty(3, dtype=dtypes.int32).custom_kernel(fxn=kernel)[0] + 1
 
@@ -214,13 +210,6 @@ def custom_kernel_unused_then_variable():
     srcs = (empty(4, dtype=dtypes.int32, device="CPU:1"), empty(4, dtype=dtypes.int32, device="CPU:1"),
             empty(4, dtype=dtypes.int32, device="CPU:1") * 2, n)
     return Tensor.custom_kernel(*srcs, fxn=add_ignoring_first)[0] + 1
-
-
-def assign_double_diamond():
-    # each assign reads, through a sum, the buffer the other overwrites
-    b0, b1 = empty(16).contiguous(), empty(16).contiguous()
-    r0, r1 = (empty(16, 16) - b1.contiguous()).sum(1), (empty(16, 16) - b0.contiguous()).sum(1)
-    return b0.assign(r0 * b0), b1.assign(r1 * b1)
 
 
 def read_then_overwrite():
@@ -382,7 +371,6 @@ PROGRAMS = {
     "select_one_lane": lambda: (lambda x: ((x * x) == 1.).where(empty(4), 0.).sum())(Tensor.arange(4).cast(dtypes.float32)),
     "select_no_lane_rows": lambda: (lambda x: ((x * x) == 2.).reshape(2, 2).where(empty(4).reshape(2, 2), 0.).sum(axis=1))(
         Tensor.arange(4).cast(dtypes.float32)),
-    "assign_double_diamond": assign_double_diamond,
     "assign_reads_behind_other_after": assign_reads_behind_other_after,
     "read_then_overwrite": read_then_overwrite,
     "read_join_of_assigned": read_join_of_assigned,

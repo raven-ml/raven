@@ -3537,6 +3537,15 @@ let refusals =
         (with_bound 4 (fun _ -> floats_on "CPU" 15));
       link_refuses "storage a kernel reads bound to a dead buffer"
         (with_bound 2 (fun _ -> taken_floats ()));
+      test "compile refuses a buffer that is neither an input nor held"
+        (fun () ->
+          let x = Ops.new_buffer "CPU" 4 Float32 in
+          let out = Ops.new_buffer "CPU" 4 Float32 in
+          let sink = Ops.sink [ Ops.store out Ops.O.(x + float 1.) ] in
+          raises_match
+            (Exn.invalid_arg ~sub:"neither an input nor a held buffer")
+            (fun () ->
+              Engine.compile ~devices ~held_bufs:[] ~inputs:[ out ] sink));
       test "link keeps the bound buffers its runs read" keeps_bound;
       test "link refuses storage a kernel reads bound off its phase" (fun () ->
           raises_match off_its_phase

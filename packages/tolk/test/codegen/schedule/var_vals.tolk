@@ -1,4 +1,4 @@
-# tolk D160 D202 D330 golden=f2f7256c20b4a730d662b7a5309667bb
+# tolk D160 D202 D330 golden=164e738da50c7cf2babd47e1932a060a
 program	var_vals
 add	-
 sum	-
@@ -77,4 +77,4 @@ variable_reduce	v=5
 variable_two	v=4 w=7
 variable_same	v=4
 variable_offset	i=2
-variable_unused	-
+variable_unused	v=3

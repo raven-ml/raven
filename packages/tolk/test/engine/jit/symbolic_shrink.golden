@@ -9,7 +9,7 @@
 8 Ops.CONST dtypes.weakint [] 77
 9 Ops.PARAM dtypes.f32 [8] ParamArg(slot=1, dtype=dtypes.f32)
 10 Ops.STACK dtypes.void []
-11 Ops.PARAM dtypes.weakint [10] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(1, 10), name="i", addrspace=AddrSpace.ALU)
+11 Ops.PARAM dtypes.weakint [10] ParamArg(slot=2, dtype=dtypes.weakint, vmin_vmax=(1, 10), addrspace=AddrSpace.ALU)
 12 Ops.ADD dtypes.weakint [11, 5]
 13 Ops.CONST dtypes.weakint [] 11
 14 Ops.MUL dtypes.weakint [3, 13]
@@ -22,8 +22,9 @@
 21 Ops.STORE dtypes.void [7, 20]
 22 Ops.END dtypes.void [21, 3, 5]
 23 Ops.SINK dtypes.void [22] KernelInfo()
-24 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
+24 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
 25 Ops.BUFFER dtypes.f32 [8] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
-26 Ops.CALL dtypes.void [23, 24, 25] CallInfo()
-27 Ops.LINEAR dtypes.void [26]
+26 Ops.PARAM dtypes.weakint [10] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(1, 10), name="i", addrspace=AddrSpace.ALU, val=3)
+27 Ops.CALL dtypes.void [23, 24, 25, 26] CallInfo()
+28 Ops.LINEAR dtypes.void [27]
 

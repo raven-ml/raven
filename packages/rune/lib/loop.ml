@@ -104,7 +104,7 @@ let cut ?(hoist = true) ~own next args body =
   let reads_storage =
     memo storing (fun u ->
         match Ops.op u with
-        | Op.Buffer | Op.After -> true
+        | Op.Buffer | Op.Alloc | Op.After -> true
         | Op.Param -> Ops.addrspace u = Some Tolk.Dtype.Global
         | _ -> false)
   in
@@ -191,7 +191,7 @@ let cut ?(hoist = true) ~own next args body =
      each trip computes. *)
   let stored u =
     match Ops.op u with
-    | Op.Buffer -> true
+    | Op.Buffer | Op.Alloc -> true
     | Op.Param -> Ops.addrspace u = Some Tolk.Dtype.Global
     | _ -> false
   in
@@ -322,7 +322,7 @@ let carried device b finals =
       match c with
       | Empty u -> fun _ -> u
       | Carry { slot; init; numel; view } ->
-          let s = Ops.new_buffer device numel (Ops.dtype init) in
+          let s = Shape.alloc ~device [ Ops.Int numel ] (Ops.dtype init) in
           let first = Ops.after s [ Ops.store (view s) init ] in
           b.args := (slot, first) :: !(b.args);
           b.stores := Ops.store param v :: !(b.stores);

@@ -20,7 +20,7 @@
 19 Ops.RESHAPE dtypes.f32 [18, 5]
 20 Ops.BUFFER dtypes.f32 [2] ParamArg(slot=5, dtype=dtypes.f32, device="CPU")
 21 Ops.RESHAPE dtypes.f32 [20, 5]
-22 Ops.CALL dtypes.void [17, 19, 21, 6] CallInfo(name="inline_function.<locals>.f")
+22 Ops.CALL dtypes.void [17, 19, 21, 6] CallInfo()
 23 Ops.AFTER dtypes.f32 [6, 22]
 24 Ops.CONST dtypes.weakint [] 1
 25 Ops.CONST dtypes.weakint [] 0

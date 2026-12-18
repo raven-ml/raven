@@ -1,4 +1,5 @@
 # tinygrad c22edff14c79310a9b2df62a78819cf77c8289fa
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/compile
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/decomp/decomp_dtype
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/decomp/decomp_op
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/decomp/transcendental
@@ -14,8 +15,10 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/opt/search
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/prepare
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/rangeify
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/schedule
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/simplify
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 dtype
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 engine/jit
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 helpers
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 renderer/cstyle
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 renderer/renderer
@@ -2902,10 +2905,6 @@ codegen/schedule/assign_bitcast.golden
 codegen/schedule/assign_bitcast_kernels.golden
 codegen/schedule/assign_bitcast_linear.golden
 codegen/schedule/assign_bitcast_schedule.golden
-codegen/schedule/assign_double_diamond.golden
-codegen/schedule/assign_double_diamond_kernels.golden
-codegen/schedule/assign_double_diamond_linear.golden
-codegen/schedule/assign_double_diamond_schedule.golden
 codegen/schedule/assign_flipped_from_self.golden
 codegen/schedule/assign_flipped_from_self_kernels.golden
 codegen/schedule/assign_flipped_from_self_linear.golden

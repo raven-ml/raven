@@ -5,7 +5,7 @@
 4 Ops.BUFFER dtypes.i32 [2] ParamArg(slot=3, dtype=dtypes.i32, device="CPU")
 5 Ops.CONST dtypes.weakint [] 1
 6 Ops.MAX dtypes.i32 [4, 5]
-7 Ops.STAGE dtypes.i32 [6]
+7 Ops.STAGE dtypes.i32 [6] StageOpts(device="CPU")
 8 Ops.TRUNCDIV dtypes.i32 [3, 7]
 9 Ops.PAD dtypes.i32 [8, 5, 0]
 10 Ops.STORE dtypes.void [1, 9]

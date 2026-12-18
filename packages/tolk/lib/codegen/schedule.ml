@@ -24,6 +24,15 @@ module Ordered = struct
     if not (Tbl.mem t.tbl k) then t.keys <- k :: t.keys;
     Tbl.replace t.tbl k x
 
+  (* What [k] holds, or else [make i], which it then holds, [i] its position. *)
+  let find_or_add t k make =
+    match find_opt t k with
+    | Some x -> x
+    | None ->
+        let x = make (Tbl.length t.tbl) in
+        replace t k x;
+        x
+
   let bindings t = List.rev_map (fun k -> (k, Tbl.find t.tbl k)) t.keys
 end
 
@@ -35,25 +44,25 @@ let is_view p = whole p != p
 (* The data source a kernel reads: a kernel's output or a buffer. *)
 let rec unwrap_src s =
   match (op s, src s) with
-  | (Op.After | Op.Buffer | Op.Alloc | Op.Param), _ | _, [] -> s
+  | (Op.After | Op.Buffer | Op.Alloc | Op.Extern | Op.Param), _ | _, [] -> s
   | _, x :: _ -> unwrap_src x
 
-(* A buffer's state is an after or the storage. A join is none: read through
-   joins, a source reads the state under them, with the joins' dependencies,
-   which its reader waits for. *)
 (* The state [s] reads, as {!value_state} gives it without the joins'
    dependencies. *)
 let rec state_of s =
   let s = whole (unwrap_src s) in
   if is_join s then state_of (nth s 0) else s
 
+(* A buffer's state is an after or the storage. A join is none: read through
+   joins, a source reads the state under them, with the joins' dependencies,
+   which its reader waits for. *)
 let value_state s =
   let rec go deps s =
     let s = whole (unwrap_src s) in
     if is_join s then go (List.rev_append (List.tl (src s)) deps) (nth s 0)
     else
       match op s with
-      | Op.After | Op.Buffer | Op.Alloc | Op.Param -> (s, List.rev deps)
+      | Op.After | Op.Buffer | Op.Alloc | Op.Extern | Op.Param -> (s, List.rev deps)
       | o ->
           invalid_arg
             (Format.asprintf "a kernel's input is a buffer state, not %a" Op.pp
@@ -76,9 +85,6 @@ let in_graph u =
 
 (* A loop around a call: a range's end, or a back edge. *)
 let is_loop k = op k = Op.End || op k = Op.Backedge
-
-(* Whether [r] is a serial loop's range. *)
-let loop_range r = Axis_type.equal (axis_type r) Axis_type.Loop
 
 let split_after after =
   let effects = List.tl (src after) in
@@ -153,15 +159,11 @@ let aliases c s =
 
 (* Copies before overwrites
 
-   A kernel that reads a state and waits, through a value computed after it,
-   for a kernel that overwrites it, as [b + (a * 3)] does where [b] read [a]
-   before [a] was assigned, runs neither before nor after the overwrite. It
-   reads instead a copy of the state into storage of its own, which a kernel
-   makes before the overwrite:
-
-     a --copy--> a'          a' = a as it was
-     a --assign--> a         the overwrite, after the copy reads a
-     a', a*3 --reader-->     the reader reads a' *)
+   A kernel that reads a state and waits, through a value computed after it, for
+   a kernel that overwrites it, as [b + (a * 3)] does where [b] read [a] before
+   [a] was assigned, runs neither before nor after the overwrite. It reads
+   instead a copy of the state into storage of its own, which a kernel makes
+   before the overwrite. *)
 
 (* The copies made, for tests. *)
 let made = Atomic.make 0
@@ -175,7 +177,7 @@ let schedules () = Atomic.get bodies_made
 let next_slot sink =
   let slot u =
     match (op u, arg u) with
-    | (Op.Alloc | Op.Buffer | Op.Param), Param p -> p.slot
+    | (Op.Alloc | Op.Buffer | Op.Extern | Op.Param), Param p -> p.slot
     | _ -> -1
   in
   let slots = List.map slot (toposort ~calls:Skip sink) in
@@ -223,7 +225,7 @@ let rec swap s c d =
   else if is_join d then replace d ~src:(swap s c (nth d 0) :: List.tl (src d))
   else
     match (op d, src d) with
-    | (Op.After | Op.Buffer | Op.Alloc | Op.Param), _ | _, [] -> d
+    | (Op.After | Op.Buffer | Op.Alloc | Op.Extern | Op.Param), _ | _, [] -> d
     | _, x :: rest -> replace d ~src:(swap s c x :: rest)
 
 (* [sink] with each kernel of [hazards], each a kernel, a state it reads and
@@ -337,7 +339,8 @@ let scheduled rk =
   (* A loop around a call, or a linear of calls, stays, a back edge's
      condition read from the storage it names. *)
   match op rk with
-  | Op.End when List.exists loop_range (List.tl (src rk)) -> with_calls rk calls
+  | Op.End when List.exists is_loop_range (List.tl (src rk)) ->
+      with_calls rk calls
   | Op.Backedge ->
       let rk = with_calls rk calls in
       replace rk ~src:[ nth rk 0; nth rk 1; buf_uop (unwrap_src (nth rk 2)) ]
@@ -345,7 +348,7 @@ let scheduled rk =
 
 module Iset = Set.Make (Int)
 
-type scope = Own of int list | Loop_body | Call_body
+type scope = Own | Loop_body | Call_body
 
 (* Raised by the orders where the kernels form a cycle. *)
 exception Cycle
@@ -384,9 +387,7 @@ let storage_order ~scope ~entry ~written ~children in_degree =
   let entries = Array.map entry kernels in
   let top, given =
     match (scope : scope) with
-    | Own slots ->
-        let slots = Iset.of_list slots in
-        (true, fun b -> op b = Op.Param && Iset.mem (param_arg_of b).slot slots)
+    | Own -> (true, fun b -> op b = Op.Extern)
     | Loop_body -> (false, fun b -> op b = Op.Param)
     | Call_body -> (false, fun _ -> false)
   in
@@ -639,7 +640,7 @@ let writes_of nodes =
 let rec on_boundary a =
   match op a with
   | Op.After -> on_boundary (nth a 0)
-  | Op.Param | Op.Buffer | Op.Alloc ->
+  | Op.Param | Op.Buffer | Op.Alloc | Op.Extern ->
       let p = param_arg_of a in
       p.align >= 16 && p.phase = 0
   | _ -> false
@@ -844,41 +845,6 @@ and kernels ~scope ~copies nodes sched_sink =
 
 let create_schedule scope sched_sink = schedule ~scope ~copies:true sched_sink
 
-(* A linear in a linear is inlined into it. Disjoint writes are numbered per
-   schedule ({!tagged}), so each inlined linear's calls move past the numbers
-   of what comes before it: its writes are no others', even where one schedule
-   is inlined twice. *)
-let flatten_linear () =
-  let top c =
-    match arg c with
-    | Call { write; _ } ->
-        List.fold_left (fun m (number, _) -> max m number) 0 write
-    | _ -> 0
-  in
-  let moved by c =
-    match arg c with
-    | Call ({ write = _ :: _; _ } as info) ->
-        let write = List.map (fun (number, p) -> (number + by, p)) info.write in
-        replace c ~arg:(Call { info with write })
-    | _ -> c
-  in
-  let highest = List.fold_left (fun m c -> max m (top c)) 0 in
-  rule (Upat.op Op.Linear ~name:"lin" ~early_reject:[ Op.Linear ]) (fun m ->
-      let lin = m "lin" in
-      let own = List.filter (fun c -> op c <> Op.Linear) (src lin) in
-      let used = ref (highest own) in
-      let inlined c =
-        if op c <> Op.Linear then [ c ]
-        else begin
-          let by = !used in
-          used := by + highest (src c);
-          List.map (moved by) (src c)
-        end
-      in
-      Some (replace lin ~src:(List.concat_map inlined (src lin))))
-
-let pm_flatten_linear = Pattern_matcher.v (fun () -> [ flatten_linear () ])
-
 (* Parameters and call-local storage *)
 
 (* The call-local storage [b] in a slot of its own, on its device or else the
@@ -887,63 +853,41 @@ let fresh_storage args b =
   let device =
     match List.find_map device (b :: args) with
     | Some d -> d
-    | None -> invalid_arg "call-local storage needs a device"
+    | None ->
+        invalid_arg
+          "storage a schedule makes needs a device: give its Alloc one"
   in
   let p = param_arg_of b in
   replace b ~arg:(Param { p with slot = unique_num (); device = Some device })
 
-(* [linear] with the storage it allocates bound to new buffers. *)
-let map_back linear =
-  let allocs =
-    List.filter (fun u -> op u = Op.Alloc) (toposort ~calls:Skip linear)
+(* The linear [linear] with [args] in the slots its kernels' calls read. *)
+let with_arguments args linear =
+  graph_rewrite ~calls:Skip ~pass:Once
+    ~ctx:(Array.of_list (List.map Option.some args))
+    linear (After_sources pm_resolve_params)
+
+(* The linear [c] calls, on [c]'s arguments. Every call of a body makes storage
+   of its own. *)
+let resolve_linear_call c =
+  let args = List.tl (src c) in
+  let made =
+    List.filter_map
+      (fun b ->
+        if op b = Op.Alloc then Some (b, fresh_storage args b) else None)
+      (toposort ~calls:Skip (body c))
   in
-  substitute ~calls:Skip ~pass:Once linear
-    (List.map (fun b -> (b, replace b ~op:Op.Buffer)) allocs)
+  with_arguments args (substitute ~calls:Skip ~pass:Once (body c) made)
 
-let pm_post_sched_cache =
-  Pattern_matcher.v
-    (fun () -> [
-      (* Positional arguments are resolved outside kernel bodies; free variables
-         have slot -1. *)
-      rule_ctx (Upat.op Op.Param ~name:"x") (fun args m ->
-          let slot = (param_arg_of (m "x")).slot in
-          if slot >= 0 then Some (List.nth args slot) else None);
-      (* Every call of a body makes storage of its own. *)
-      rule_ctx (Upat.op Op.Alloc ~name:"b") (fun args m ->
-          Some (fresh_storage args (m "b")));
-    ])
-
-(* A linear call is the linear of its body with the call's arguments in the
-   slots its kernels' calls read: a variable bound, whose value a run that binds
-   its name replaces. *)
 let pm_resolve_linear_call =
-  Pattern_matcher.v (fun () -> [
-      rule
-        (Upat.op Op.Call ~name:"c" ~allow_any_len:true
-           ~src:[ Upat.op Op.Linear ])
-        (fun m ->
-          let c = m "c" in
-          Some
-            (graph_rewrite ~calls:Skip ~pass:Once ~ctx:(List.tl (src c))
-               (body c)
-               (After_sources pm_post_sched_cache)));
-      flatten_linear ();
-    ])
-
-(* The names that the bound variables of [u] bind to several values. *)
-let bound_several u =
-  let values = Hashtbl.create 8 in
-  List.iter
-    (fun v ->
-      if is_bound_var v then
-        let x = Dtype.Value.to_int (Option.get (param_arg_of v).bound) in
-        let name = expr v in
-        let seen = Option.value (Hashtbl.find_opt values name) ~default:[] in
-        if not (List.mem x seen) then Hashtbl.replace values name (x :: seen))
-    (toposort ~calls:Enter u);
-  Hashtbl.fold
-    (fun name xs acc -> if List.length xs > 1 then name :: acc else acc)
-    values []
+  Pattern_matcher.append
+    (Pattern_matcher.v (fun () ->
+         [
+           rule
+             (Upat.op Op.Call ~name:"c" ~allow_any_len:true
+                ~src:[ Upat.op Op.Linear ])
+             (fun m -> Some (resolve_linear_call (m "c")));
+         ]))
+    pm_flatten_linear
 
 (* Scheduling calls *)
 
@@ -991,29 +935,26 @@ type numbering = {
   key : string;
   place : t -> t;
   restore : t -> t;
-  position : t -> int;
 }
 
 (* The key of a schedule, in memory and, with the setting scache at 2 or more,
    on disk: [fn_key], the key of the function with its placeholders
-   ([in_order]), where it is scheduled and the parameters it is given ([scope]),
-   which its order reads ({!storage_order}) and the function does not show,
-   every setting and variable that shapes what compilation makes
-   ([Setting.shaping]), the types of each device's tensor cores, whether its
-   kernels run their points at once, the threads, shared memory and registers
-   of its workgroups and the private memory of its threads ([cores]), which
-   decide the products that share no kernel, the values computed where they
-   are read and where a loop of lanes keeps its carries, and the digest of
-   this library's sources, of which a schedule is a function. *)
+   ([in_order]), where it is scheduled ([scope]), which its order reads
+   ({!storage_order}) and the function does not show, every setting and variable
+   that shapes what compilation makes ([Setting.shaping]), the types of each
+   device's tensor cores, whether its kernels run their points at once, the
+   threads, shared memory and registers of its workgroups and the private memory
+   of its threads ([cores]), which decide the products that share no kernel, the
+   values computed where they are read and where a loop of lanes keeps its
+   carries, and the digest of this library's sources, of which a schedule is a
+   function. *)
 let schedule_key ~scope ~cores fn_key =
   let core (tc : Tc.t) =
     Dtype.name tc.dtype_in ^ ">" ^ Dtype.name tc.dtype_out
   in
   let scope =
     match (scope : scope) with
-    | Own slots ->
-        let slots = List.sort_uniq Int.compare slots in
-        String.concat " " ("own" :: List.map string_of_int slots)
+    | Own -> "own"
     | Loop_body -> "loop"
     | Call_body -> "call"
   in
@@ -1041,12 +982,8 @@ let schedule_key ~scope ~cores fn_key =
 let numbered fn =
   let placed = in_order fn in
   let place g = substitute ~calls:Enter ~pass:Once g placed in
-  let placeholder = Tbl.create 64 and rank = Tbl.create 64 in
-  List.iteri
-    (fun i (u, p) ->
-      Tbl.replace placeholder u (arg p);
-      Tbl.replace rank u i)
-    placed;
+  let placeholder = Tbl.create 64 in
+  List.iter (fun (u, p) -> Tbl.replace placeholder u (arg p)) placed;
   let reaches_placed (u, _) =
     List.exists
       (fun s -> s != u && Tbl.mem placeholder s)
@@ -1063,7 +1000,6 @@ let numbered fn =
       (fun g ->
         substitute ~calls:Enter ~pass:Once g
           (List.map (fun (u, p) -> (p, u)) placed));
-    position = (fun u -> Option.value ~default:(-1) (Tbl.find_opt rank u));
   }
 
 (* [call] with its body scheduled in [scope]. *)
@@ -1125,52 +1061,41 @@ let lower_sink_to_linear ~cores ~scope call =
    the lanes' kernel ({!Prepare.prepare_rangeify}), and so is every tensor
    call it reaches: none is a call of its own. *)
 let pm_schedule =
-  let compiled c =
-    match arg c with
-    | Call a -> a.precompile && op (body c) = Op.Sink && arg (body c) = No_arg
-    | _ -> false
-  in
   let pm_inlined =
-    Pattern_matcher.v (fun () -> [
-        rule (Upat.op Op.Call ~name:"c") (fun m ->
-            let c = m "c" in
-            match arg c with
-            | Call a when compiled c ->
-                Some (replace c ~arg:(Call { a with precompile = false }))
-            | _ -> None);
-      ])
+    Pattern_matcher.v (fun () ->
+        [
+          rule (Upat.op Op.Call ~name:"c") (fun m ->
+              let c = m "c" in
+              match (arg c, op (body c), arg (body c)) with
+              | Call ({ precompile = true; _ } as a), Op.Sink, No_arg ->
+                  Some (replace c ~arg:(Call { a with precompile = false }))
+              | _ -> None);
+        ])
+  in
+  let inlined e =
+    graph_rewrite ~calls:Enter ~pass:Fixed_point ~ctx:() e
+      (Before_sources pm_inlined)
   in
   Around_sources
     {
       before =
-        Pattern_matcher.v (fun () -> [
-            rule (Upat.op Op.End ~name:"k" ~allow_any_len:true) (fun m ->
-                let k = m "k" in
-                if Prepare.loop_of_lanes k then
-                  let be = nth k 0 in
-                  let c = nth be 0 in
-                  if not (List.exists compiled (toposort ~calls:Enter c)) then
-                    None
-                  else
-                    let c =
-                      graph_rewrite ~calls:Enter ~pass:Fixed_point ~ctx:() c
-                        (Before_sources pm_inlined)
-                    in
-                    Some
-                      (replace k
-                         ~src:(replace be ~src:(c :: List.tl (src be))
-                              :: List.tl (src k)))
-                else
+        Pattern_matcher.v (fun () ->
+            [
+              rule (Upat.op Op.End ~name:"k" ~allow_any_len:true) (fun m ->
+                  let k = m "k" in
                   match arg (nth k 0) with
+                  | _ when Prepare.loop_of_lanes k ->
+                      let k' = inlined k in
+                      if k' == k then None else Some k'
                   | Call c
                     when (not c.loop)
-                         && List.exists loop_range (List.tl (src k)) ->
+                         && List.exists is_loop_range (List.tl (src k)) ->
                       let c =
                         replace (nth k 0) ~arg:(Call { c with loop = true })
                       in
                       Some (replace k ~src:(c :: List.tl (src k)))
                   | _ -> None);
-          ]);
+            ]);
       after =
         Pattern_matcher.v (fun () ->
             [
@@ -1326,52 +1251,143 @@ let pm_copy_from_store =
         ]);
     ]
 
-(* Callify: the tensor graph becomes a call, with its state scoped *)
+(* Exports *)
 
-type callify_ctx = {
-  mutable replacements : t list; (* Last first. *)
-  allocs : t Ordered.t;
-  views : unit Tbl.t;
-  dests : t Lazy.t Tbl.t;
-      (* Each run of a state a store's destination views, with its
-         parameter. *)
-  mutable stores : t list; (* Last first. *)
-  written : unit Tbl.t; (* The buffers the call's stores write. *)
-  params : t Tbl.t; (* The parameter of each storage. *)
+type exporting = {
+  externs : t Ordered.t; (* The extern of each node, for the whole function. *)
+  allocs : t Ordered.t; (* The storage of one body. *)
+  bodies : (int * (t list * t)) list Tbl.t;
+      (* Of each body, by the number of arguments its calls pass: what it reads
+         from around it, and the body that takes that as arguments. *)
+  rules : (exporting, t) Pattern_matcher.t; (* [pm_export]. *)
 }
 
-let callify_ctx () =
-  {
-    replacements = [];
-    allocs = Ordered.create ();
-    views = Tbl.create 8;
-    dests = Tbl.create 8;
-    stores = [];
-    written = Tbl.create 8;
-    params = Tbl.create 8;
-  }
+let to_extern ctx x = Ordered.find_or_add ctx.externs x (as_extern x)
 
-let replace_input_buffer ctx b =
-  ctx.replacements <- b :: ctx.replacements;
-  param_like b (List.length ctx.replacements - 1)
+(* A negative slot is its scope's already. *)
+let canonicalize_alloc ctx b =
+  let p = param_arg_of b in
+  let numbered i = replace b ~arg:(Param { p with slot = -1 - i }) in
+  if p.slot < 0 then None else Some (Ordered.find_or_add ctx.allocs b numbered)
 
-(* The parameter for the storage [b] of the call, one per storage. *)
-let storage_param ctx b =
-  match Tbl.find_opt ctx.params b with
-  | Some p -> p
-  | None ->
-      let p = replace_input_buffer ctx b in
-      Tbl.replace ctx.params b p;
-      p
+let export_graph ctx g =
+  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx g (Before_sources ctx.rules)
 
-(* The parameter for the view [b] of storage: its own slot, for the kernels'
-   programs to be one wherever the view starts, and a second source naming
-   its storage's parameter, so that every use names one storage whichever view
-   it goes through. *)
-let view_param ctx b =
-  let whole = storage_param ctx (storage_base b) in
-  let p = replace_input_buffer ctx b in
-  replace p ~src:(src p @ [ whole ])
+(* A body is a scope of its own for the storage it makes, and reads nothing from
+   around it: the externs and free variables it names are arguments, each in a
+   slot past the call's own, so that bodies that differ in those alone are
+   one. *)
+let export_body ctx fn count =
+  let fn = export_graph { ctx with allocs = Ordered.create () } fn in
+  let is_free u =
+    op u = Op.Extern || (is_variable u && (param_arg_of u).slot = -1)
+  in
+  let free = List.filter is_free (toposort ~calls:Skip fn) in
+  let params = List.mapi (fun i u -> (u, param_like u (count + i))) free in
+  (free, substitute ~calls:Skip ~pass:Once fn params)
+
+(* A body that is code already takes its arguments as it is. *)
+let export_call ctx c =
+  let fn = body c and args = List.tl (src c) in
+  if op fn = Op.Program || op fn = Op.Native then c
+  else
+    let count = List.length args in
+    let known = Option.value (Tbl.find_opt ctx.bodies fn) ~default:[] in
+    let free, fn =
+      match List.assoc_opt count known with
+      | Some exported -> exported
+      | None ->
+          let exported = export_body ctx fn count in
+          Tbl.replace ctx.bodies fn ((count, exported) :: known);
+          exported
+    in
+    replace c ~src:((fn :: args) @ free)
+
+let pm_export =
+  let gradient = ops Op.[ Detach; Contiguous_backward ] in
+  Pattern_matcher.v (fun () ->
+      [
+        rule_ctx
+          (Upat.v ~op:(ops Op.[ Buffer; Param ]) ~name:"x" ())
+          (fun ctx m ->
+            let x = m "x" in
+            let runtime_state =
+              is_bound_var x
+              || (op x = Op.Buffer && addrspace x = Some Dtype.Global)
+            in
+            if runtime_state then Some (to_extern ctx x) else None);
+        rule_ctx (Upat.op Op.Alloc ~name:"b") (fun ctx m ->
+            canonicalize_alloc ctx (m "b"));
+        rule_ctx (Upat.op Op.Call ~name:"c") (fun ctx m ->
+            Some (export_call ctx (m "c")));
+        (* What marks a value for its gradient alone. *)
+        rule (Upat.v ~op:gradient ~name:"x" ()) (fun m -> Some (nth (m "x") 0));
+      ])
+
+let export big_sink =
+  let ctx =
+    {
+      externs = Ordered.create ();
+      allocs = Ordered.create ();
+      bodies = Tbl.create 8;
+      rules = pm_export;
+    }
+  in
+  let fn = export_graph ctx big_sink in
+  (fn, Array.of_list (List.map fst (Ordered.bindings ctx.externs)))
+
+let bind_externs externs linear =
+  let bound u =
+    if op u = Op.Extern then Some (u, externs.((param_arg_of u).slot)) else None
+  in
+  substitute ~calls:Skip ~pass:Once linear
+    (List.filter_map bound (toposort ~calls:Skip linear))
+
+let bindings externs =
+  let bound =
+    List.map
+      (fun x ->
+        let v, value = unbind x in
+        (expr v, Dtype.Value.to_int value))
+      (List.filter is_bound_var (Array.to_list externs))
+  in
+  (* A name bound to several values is no run's: its calls pass them. *)
+  let by_name = List.sort_uniq Stdlib.compare bound in
+  List.filter
+    (fun (name, _) ->
+      match List.find_all (fun (n, _) -> n = name) by_name with
+      | [ _ ] -> true
+      | _ -> false)
+    by_name
+
+(* Views of storage
+
+   A run of storage that a copy or a stage reads, or a store stores into, is a
+   buffer of its own to a kernel, which then does not depend on where the run
+   starts: the schedule's own function takes it as a parameter, and the call of
+   the function passes the view. *)
+
+type views = {
+  written : unit Tbl.t; (* The storage the function's stores write. *)
+  seen : t Tbl.t;
+      (* Each view of storage or of a state found, and the run of storage it
+         stands for: itself where it names the storage. *)
+  passed : t Ordered.t; (* The parameter of each view passed. *)
+}
+
+(* The parameter for the view [v], the run [run] of storage: a slot of its own,
+   and a second source naming the storage ({!Ops.whole}), so that every use
+   names one storage whichever view it goes through. Runs of two states are two
+   parameters, though one run of the storage: the stores into them stay two. *)
+let view_param ctx v ~run =
+  let passed i =
+    let p = param_like run i in
+    replace p ~src:(src p @ [ storage_base run ])
+  in
+  Ordered.find_or_add ctx.passed v passed
+
+(* Storage that a call can pass a view of. *)
+let is_buffer u = op u = Op.Buffer || op u = Op.Extern || op u = Op.Alloc
 
 (* The run of a buffer the movements and bitcasts [src] select, as [c] takes
    it: the buffer and the run's first element. *)
@@ -1385,8 +1401,7 @@ let run_of c src =
       | Sym _ -> op c = Op.Store
     in
     match Prepare.contiguous_view src with
-    | Some (buf, offset) when op buf = Op.Buffer && at offset ->
-        Some (buf, offset)
+    | Some (buf, offset) when is_buffer buf && at offset -> Some (buf, offset)
     | _ -> None
 
 (* The run [(buf, offset)] that [src] selects as a shrink of [x], the buffer
@@ -1409,8 +1424,10 @@ let rec without_states a =
   else a
 
 (* Movements and bitcasts of a buffer are a view of it when they select a
-   contiguous range of its elements. *)
-let view_of ctx c src =
+   contiguous range of its elements: [c] of the view in place of [src], the view
+   and the run of storage it stands for. [written] tells the storage the
+   function writes. *)
+let view_of ~written c src =
   (* A store stores into its storage as the store runs, whichever state its
      destination names: the states order the store, not its elements. *)
   let state = named src in
@@ -1425,17 +1442,13 @@ let view_of ctx c src =
     let walked u = op u <> Op.After || storage_base u == buf in
     op c = Op.Store && reaches ~gate:walked ~calls:Skip (nth c 1) buf
   in
-  (* A copy or a stage of a buffer the call writes reads the state it was
-     taken of, which a view, read when its reader runs, would not hold. *)
-  let overwritten () =
-    op c <> Op.Store
-    && match ctx with Some ctx -> Tbl.mem ctx.written buf | None -> false
-  in
-  (* A store's view is a run of the state its destination names: stores of
-     one value into one run over two states stay two stores, which the run of
-     the storage alone would make one node. Its parameter stands for the run
-     of the storage. A state of another shape than its storage's has no
-     run. *)
+  (* A copy or a stage of a buffer the call writes reads the state it was taken
+     of, which a view, read when its reader runs, would not hold. *)
+  let overwritten () = op c <> Op.Store && written buf in
+  (* A store's view is a run of the state its destination names: stores of one
+     value into one run over two states stay two stores, which the run of the
+     storage alone would make one node. Its parameter stands for the run of the
+     storage. A state of another shape than its storage's has no run. *)
   let over =
     if op c <> Op.Store || op state <> Op.After then Some buf
     else if
@@ -1443,420 +1456,109 @@ let view_of ctx c src =
     then Some state
     else None
   in
-  if op buf <> Op.Buffer || reads_target () || overwritten () then None
+  if (not (is_buffer buf)) || reads_target () || overwritten () then None
   else
     match (over, run_of c src) with
     | None, _ | _, None -> None
     | Some over, Some found ->
         let view = shrunk over src found in
         let run = shrunk (fst found) src found in
-        (* A read of the same run of the state is no view of the storage:
-           the destination alone takes the parameter. *)
-        Option.iter
-          (fun ctx ->
-            if view == run then Tbl.replace ctx.views view ()
-            else Tbl.replace ctx.dests view (lazy (view_param ctx run)))
-          ctx;
-        let view = reshape view (shape c) in
-        if op c = Op.Copy || op c = Op.Store then
-          Some (replace c ~src:(view :: List.tl (Ops.src c)))
-        else Some view
+        let shaped = reshape view (shape c) in
+        let c =
+          if op c = Op.Copy || op c = Op.Store then
+            replace c ~src:(shaped :: List.tl (Ops.src c))
+          else shaped
+        in
+        Some (c, view, run)
 
-let contiguous_mops_to_view c src = view_of None c src
+let contiguous_mops_to_view c src =
+  Option.map (fun (c, _, _) -> c) (view_of ~written:(Fun.const false) c src)
 
 let is_store_after u =
   op u = Op.After
   && (op (base (nth u 0)) <> Op.Alloc || op (nth u 1) = Op.Store)
 
-(* Scheduling rewrites belong in Prepare; only storage and interface
-   normalisation belongs here. *)
-let pm_callify_ctx_collect =
-  Pattern_matcher.v
-    (fun () -> [
-      (* Movements and bitcasts of a buffer that collapse to a contiguous range
-         are a shrink of it. *)
-      rule_ctx
-        (Upat.v
-           ~op:(ops Op.[ Copy; Stage ])
-           ~name:"c" ~allow_any_len:true
-           ~src:
-             [
-               Upat.v
-                 ~op:(Op.Set.union Op.Set.movement (ops [ Op.Bitcast ]))
-                 ~name:"src" ();
-             ]
-           ())
-        (fun ctx m -> view_of (Some ctx) (m "c") (m "src"));
-      (* So do those a store stores into: stores of one shape into runs of
-         one buffer at other offsets are then one program. *)
-      rule_ctx
-        (Upat.op Op.Store ~name:"c" ~allow_any_len:true
-           ~src:
-             [
-               Upat.v
-                 ~op:(Op.Set.union Op.Set.movement (ops [ Op.Bitcast ]))
-                 ~name:"src" ();
-               Upat.wild;
-             ])
-        (fun ctx m -> view_of (Some ctx) (m "c") (m "src"));
-      (* Effects are collected after their sources are rewritten, without
-         entering call bodies. *)
-      rule_ctx (Upat.op Op.After ~name:"u") (fun ctx m ->
-          let u = m "u" in
-          if is_store_after u then ctx.stores <- u :: ctx.stores;
-          None);
-    ])
-
-(* Call-local storage gets slots of its own scope, so that equal calls hash
-   alike for the schedule cache. Fresh slots count up from 0; negative slots are
-   already the scope's own. *)
-let canonicalize_alloc ctx b =
-  let p = param_arg_of b in
-  if p.slot >= 0 && Ordered.find_opt ctx.allocs b = None then
-    Ordered.replace ctx.allocs b
-      (replace b
-         ~arg:(Param { p with slot = -1 - List.length ctx.allocs.keys }));
-  Ordered.find_opt ctx.allocs b
-
-(* Bound variables become parameters without their value, so that different
-   values hit the same cache entry, and a name bound to several values takes a
-   parameter for each. *)
-let pm_pass_bound =
-  Pattern_matcher.v (fun () -> [
-      rule_ctx (Upat.op Op.Param ~name:"b") (fun ctx m ->
-          let b = m "b" in
-          if is_bound_var b then Some (replace_input_buffer ctx b) else None);
-    ])
-
-(* A call passes the variables its body binds, as the schedule passes its own
-   ({!pm_replace_buf}): each takes a nameless parameter in a slot past the
-   call's arguments, and the call passes the bound variable there. A kernel
-   the body makes, or calls, then reads each value from a slot of its own, and
-   bodies that differ in their values alone are one. *)
-let rec canonicalize_call_body c =
-  let ctx = callify_ctx () in
-  ctx.replacements <- List.rev (List.tl (src c));
-  let rules =
-    if op (body c) = Op.Sink then pm_canonicalize_body
-    else pm_canonicalize_alloc
+let pm_contiguous_views =
+  let run =
+    Upat.v
+      ~op:(Op.Set.union Op.Set.movement (ops [ Op.Bitcast ]))
+      ~name:"src" ()
   in
-  let body =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx (body c)
-      (Before_sources (Lazy.force rules))
+  let to_view ctx m =
+    Option.map
+      (fun (c, view, run) ->
+        Tbl.replace ctx.seen view run;
+        c)
+      (view_of ~written:(Tbl.mem ctx.written) (m "c") (m "src"))
   in
-  replace c ~src:(body :: List.rev ctx.replacements)
+  Pattern_matcher.v (fun () ->
+      [
+        (* A copy or a stage of a run of a buffer reads a view of it. *)
+        rule_ctx
+          (Upat.v
+             ~op:(ops Op.[ Copy; Stage ])
+             ~name:"c" ~allow_any_len:true ~src:[ run ] ())
+          to_view;
+        (* A store into one stores into a view: stores of one shape into runs of
+           one buffer at other offsets are then one program. *)
+        rule_ctx
+          (Upat.op Op.Store ~name:"c" ~allow_any_len:true
+             ~src:[ run; Upat.wild ])
+          to_view;
+      ])
 
-and pm_canonicalize_alloc =
-  lazy
-    (Pattern_matcher.v
-       (fun () -> [
-         rule (Upat.op Op.Call ~name:"c") (fun m ->
-             Some (canonicalize_call_body (m "c")));
-         rule_ctx (Upat.op Op.Alloc ~name:"b") (fun ctx m ->
-             canonicalize_alloc ctx (m "b"));
-       ]))
-
-and pm_canonicalize_body =
-  lazy
-    (Pattern_matcher.concat
-       [
-         Lazy.force pm_canonicalize_alloc;
-         pm_pass_bound;
-       ])
-
-(* Forced as the module initialises, on one domain: the compilers' domains
-   would race to force it first, and a lazy value that two domains force at
-   once raises. *)
-let pm_canonicalize_body = Lazy.force pm_canonicalize_body
-
-let pm_replace_buf =
-  Pattern_matcher.v
-    (fun () -> [
-      (* Global buffers become parameters, which normalises the cache key;
-         variables are scalar parameters and do not match. *)
-      rule_ctx (Upat.op Op.Buffer ~name:"b") (fun ctx m ->
-          let b = m "b" in
-          if addrspace b = Some Dtype.Global then Some (storage_param ctx b)
-          else None);
-      (* So do the views of buffers found above. *)
-      rule_ctx
-        (Upat.v ~op:(ops Op.[ Shrink; Bitcast ]) ~name:"b" ())
-        (fun ctx m ->
-          let b = m "b" in
-          if Tbl.mem ctx.views b then Some (view_param ctx b) else None);
-      (* And the runs of states stores store into. *)
-      rule_ctx
-        (Upat.op Op.Store ~name:"c" ~allow_any_len:true)
-        (fun ctx m ->
-          let c = m "c" in
-          let d = nth c 0 in
-          let v = if op d = Op.Reshape then nth d 0 else d in
-          match Tbl.find_opt ctx.dests v with
-          | None -> None
-          | Some p ->
-              let p = Lazy.force p in
+let pm_view_params =
+  Pattern_matcher.v (fun () ->
+      [
+        (* The views of storage found above become parameters, wherever they are
+           read. *)
+        rule_ctx
+          (Upat.v ~op:(ops Op.[ Shrink; Bitcast ]) ~name:"b" ())
+          (fun ctx m ->
+            let b = m "b" in
+            match Tbl.find_opt ctx.seen b with
+            | Some run when run == b -> Some (view_param ctx b ~run)
+            | _ -> None);
+        (* A view of a state becomes one where a store stores into it alone: a
+           read of the same run reads the state. *)
+        rule_ctx (Upat.op Op.Store ~name:"c" ~allow_any_len:true) (fun ctx m ->
+            let c = m "c" in
+            let d = nth c 0 in
+            let v = if op d = Op.Reshape then nth d 0 else d in
+            let into run =
+              let p = view_param ctx v ~run in
               let d =
                 if d == v then p else replace d ~src:(p :: List.tl (src d))
               in
-              Some (replace c ~src:(d :: List.tl (src c))));
-    ])
+              replace c ~src:(d :: List.tl (src c))
+            in
+            Option.map into (Tbl.find_opt ctx.seen v));
+      ])
 
-(* Reads of a loop's call, each trip
-
-   [trip_reads sink] is [sink], a sequenced graph ({!Prepare.sequence}), with
-   each loop's call reading, each trip, the values it computes from the state
-   the loop writes, in every scope: [sink] and each body it calls, at any
-   depth, a body that changes being sequenced first. A loop's call, the call
-   of an {!Op.End} over {!Ops.Axis_type.Loop} ranges or of a back edge
-   ({!Ops.backedge}), reads the state its write is over, the state its
-   written arguments name, as each trip starts. An argument that reads that
-   state as the state itself, as a reshape of it, or as a row the loop moves
-   along is read when the call runs. Any other argument reading it is a value
-   the call computes: the call becomes one of a body that computes each such
-   value from its parameters and calls the original body on them, taking the
-   state whole, and taking as they are the storage, rows and values of other
-   states the values read. A body that is no kernel is inlined there
-   ({!Ops.is_inline_call}). It raises [Invalid_argument] if such a value reads
-   a value that moves with the loop and is no row of storage, or if an
-   argument stores a value that moves with the loop. *)
-
-let loop_row u =
-  op u = Op.Shrink
-  && has_buffer_identity ~after_ok:true (nth u 0)
-  && Indexing.moves_with_loop u
-
-let taken u = has_buffer_identity ~after_ok:true u || loop_row u
-let storage_ops = Op.Set.union Op.Set.defines (ops [ Op.After ])
-
-(* Whether [u] reads a state [trip] holds, through values and no other
-   state. *)
-let reads_trip ~trip =
-  let seen = Tbl.create 8 in
-  let rec go n =
-    match Tbl.find_opt seen n with
-    | Some r -> r
-    | None ->
-        let r =
-          (Op.Set.mem (op n) storage_ops && trip n)
-          || (op n <> Op.After && List.exists go (src_without_body n))
-        in
-        Tbl.replace seen n r;
-        r
+(* The call of the exported function [fn], its effects sequenced, that passes the
+   views of storage its stores and copies go through. *)
+let own_call fn =
+  let fn = Prepare.sequence fn in
+  if setting Setting.spec <> 0 then Spec.type_verify ~calls:Skip Spec.tensor fn;
+  let ctx =
+    { written = Tbl.create 8; seen = Tbl.create 8; passed = Ordered.create () }
   in
-  go
-
-let wrap_trip_values c ~written ~trip =
-  let args = src_without_body c in
-  let reads_trip = reads_trip ~trip in
-  let moved =
-    List.filteri
-      (fun i a -> (not (List.mem i written)) && (not (taken a)) && reads_trip a)
-      args
-  in
-  if moved = [] then None
-  else
-    let is_moved a = List.memq a moved in
-    let kept = List.filter (fun a -> not (is_moved a)) args in
-    (* The wrapper's parameter for [n] at [slot]: a scalar of the loops,
-       storage, a state or a row, or new storage holding a value. *)
-    let param_of n slot =
-      if shape n = [] && addrspace n = Some Dtype.Alu then
-        Shape.param ~addrspace:Dtype.Alu slot (dtype n)
-      else if taken n then Shape.param_like n slot
-      else
-        Shape.param ~shape:(shape n) ?device:(device (storage_base n)) slot
-          (dtype n)
-    in
-    let next = ref (List.length kept) and reads = ref [] in
-    let params = Tbl.create 8 in
-    let leaf n =
-      match Tbl.find_opt params n with
-      | Some p -> p
-      | None ->
-          if Indexing.moves_with_loop n && not (loop_row n) then
-            invalid_arg
-              "a call in a loop reads a value that moves with a loop and is no \
-               row of storage it can take: store it into storage first";
-          let p = param_of n !next in
-          incr next;
-          reads := n :: !reads;
-          Tbl.replace params n p;
-          p
-    in
-    let pure u =
-      not
-        (List.exists
-           (fun n ->
-             (Op.Set.mem (op n) storage_ops && not (is_bound_var n))
-             || op n = Op.Range)
-           (toposort ~calls:Skip u))
-    in
-    let rebuilt = Tbl.create 16 in
-    let rec value n =
-      match Tbl.find_opt rebuilt n with
-      | Some v -> v
-      | None ->
-          let v =
-            if pure n then n
-            else if taken n || not (reads_trip n) then leaf n
-            else
-              let body = if op n = Op.Call then [ nth n 0 ] else [] in
-              replace n ~src:(body @ List.map value (src_without_body n))
-          in
-          Tbl.replace rebuilt n v;
-          v
-    in
-    (* A kept argument keeps the body's parameter, at the wrapper's slot. *)
-    let params_of_body = toposort ~calls:Skip (body c) in
-    let body_param i a slot =
-      let at u = op u = Op.Param && (param_arg_of u).slot = i in
-      match List.find_opt at params_of_body with
-      | Some p -> replace p ~arg:(Param { (param_arg_of p) with slot })
-      | None -> param_of a slot
-    in
-    let slot = ref 0 in
-    let inner_args =
-      List.mapi
-        (fun i a ->
-          if is_moved a then value a
-          else begin
-            let s = !slot in
-            incr slot;
-            body_param i a s
-          end)
-        args
-    in
-    let inner =
-      match (op (body c), arg (body c)) with
-      | Op.Sink, Kernel _ -> replace c ~src:(body c :: inner_args)
-      | Op.Sink, _ -> call (body c) inner_args
-      | Op.Store, _ -> call (sink [ body c ]) inner_args
-      | _ -> replace c ~src:(body c :: inner_args)
-    in
-    let wrote =
-      List.map (fun i -> after (List.nth inner_args i) [ inner ]) written
-    in
-    let wrapper = sink (if wrote = [] then [ inner ] else wrote) in
-    Some (replace c ~src:(wrapper :: kept @ List.rev !reads))
-
-(* A stage of a value a loop moves, left among a call's arguments, would be
-   stored before the loop, over ranges no store before it holds. *)
-let refuse_moving_stage c =
-  let moving_stage a =
-    (not (has_buffer_identity ~after_ok:true a))
-    && List.exists
-         (fun n -> op n = Op.Stage && Indexing.moves_with_loop (nth n 0))
-         (toposort ~calls:Skip a)
-  in
-  if List.exists moving_stage (src_without_body c) then
-    invalid_arg
-      "a call in a loop reads a stored value that moves with a loop: store it \
-       in the call's body"
-
-(* Whether [k] is a loop around a call: an end over loop ranges, or a back
-   edge. *)
-let loop_of_call k =
-  (op k = Op.Backedge || (op k = Op.End && List.exists loop_range (List.tl (src k))))
-  && op (nth k 0) = Op.Call
-
-(* The loop [k] with its call reading its values each trip, if they need it. *)
-let wrap_loop k =
-  let c = nth k 0 in
-  match Shape.written_params (body c) with
-  | None -> None
-  | Some written ->
-      let priors =
-        List.map named
-          (List.filteri (fun i _ -> List.mem i written) (src_without_body c))
-      in
-      let c' = wrap_trip_values c ~written ~trip:(fun n -> List.memq n priors) in
-      refuse_moving_stage (Option.value c' ~default:c);
-      Option.map (fun c' -> replace k ~src:(c' :: List.tl (src k))) c'
-
-(* The body a call runs that is no kernel. *)
-let callee u =
-  if op u <> Op.Call || op (body u) <> Op.Sink then None
-  else match arg (body u) with Kernel _ -> None | _ -> Some (body u)
-
-let trip_reads sink =
-  let loops = Tbl.create 16 and bodies = Tbl.create 16 in
-  (* Whether [g], or a body it calls at any depth, has a loop of a call. *)
-  let rec has_loop g =
-    match Tbl.find_opt loops g with
-    | Some l -> l
-    | None ->
-        let l =
-          List.exists
-            (fun u ->
-              loop_of_call u || Option.fold ~none:false ~some:has_loop (callee u))
-            (toposort ~calls:Skip g)
-        in
-        Tbl.replace loops g l;
-        l
-  in
-  (* [g], sequenced, with its bodies' loops wrapped, then its own: a value a
-     loop moves into its wrapper holds the calls' wrapped bodies. *)
-  let rec scope g =
-    let with_body u =
-      match callee u with
-      | None -> None
-      | Some b ->
-          let b' = of_body b in
-          if b' == b then None else Some (u, replace u ~src:(b' :: List.tl (src u)))
-    in
-    let substituted g f =
-      match List.filter_map f (toposort ~calls:Skip g) with
-      | [] -> g
-      | changed -> substitute ~calls:Skip ~pass:Fixed_point g changed
-    in
-    let g = substituted g with_body in
-    (* A loop of lanes is inlined, its trips reading their carries' states
-       as they start ({!Prepare.loop_of_lanes}). *)
-    let lanes = Prepare.lane_steps (toposort ~calls:Skip g) in
-    substituted g (fun u ->
-        if loop_of_call u && not (List.memq u lanes) then
-          Option.map (fun k -> (u, k)) (wrap_loop u)
-        else None)
-  (* A body keeps its form unless a loop in one of its scopes needs a wrap. *)
-  and of_body b =
-    match Tbl.find_opt bodies b with
-    | Some b' -> b'
-    | None ->
-        let b' =
-          if not (has_loop b) then b
-          else
-            let s = Prepare.sequence b in
-            let s' = scope s in
-            if s' == s then b else s'
-        in
-        Tbl.replace bodies b b';
-        b'
-  in
-  if has_loop sink then scope sink else sink
-
-let transform_to_call big_sink =
-  if setting Setting.spec <> 0 then
-    Spec.type_verify ~calls:Skip Spec.tensor big_sink;
-  (* The stores are collected before these rewrites change node identities,
-     and the buffers they write before any view is made. *)
-  let ctx = callify_ctx () in
-  let nodes = toposort ~calls:Skip big_sink in
+  (* What the stores write is known before any view is made. *)
   List.iter
     (fun u ->
-      if is_store_after u && not (is_join u) then
-        Tbl.replace ctx.written (storage_base u) ())
-    nodes;
-  let big_sink = trip_reads big_sink in
-  ignore
-    (graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx big_sink
-       (After_sources pm_callify_ctx_collect));
-  let ret =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx
-      (sink (List.rev ctx.stores))
-      (Before_sources
-         (Pattern_matcher.concat [ pm_canonicalize_body; pm_replace_buf ]))
+      if is_store_after u then Tbl.replace ctx.written (storage_base u) ())
+    (toposort ~calls:Skip fn);
+  let rewritten rules g =
+    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx g rules
   in
-  call ~precompile:true ret (List.rev ctx.replacements)
+  let viewed =
+    rewritten (After_sources pm_contiguous_views) (Prepare.trip_reads fn)
+  in
+  (* A store runs whatever names its state. *)
+  let stores = List.filter is_store_after (toposort ~calls:Skip viewed) in
+  let fn = rewritten (Before_sources pm_view_params) (sink stores) in
+  let run (v, _) = Tbl.find ctx.seen v in
+  call ~precompile:true fn (List.map run (Ordered.bindings ctx.passed))
 
 (* Launches
 
@@ -1903,7 +1605,7 @@ let transform_to_call big_sink =
    of them: such a view counts as the whole storage. *)
 let rec view_range a =
   match op a with
-  | Op.Buffer | Op.Alloc | Op.Param -> Some (0, max_int)
+  | Op.Buffer | Op.Alloc | Op.Extern | Op.Param -> Some (0, max_int)
   | Op.Bitcast -> view_range (nth a 0)
   | Op.Shrink -> (
       match (view_range (nth a 0), marg a) with
@@ -1927,7 +1629,7 @@ let storage_taken e =
   List.filter (fun b -> addrspace b <> Some Dtype.Alu) (Memory.taken e)
 
 (* The storage of an entry that a plan may place: a parameter is its caller's. *)
-let buffers_taken e = List.filter (fun b -> op b <> Op.Param) (Memory.taken e)
+let buffers_taken e = List.filter (fun b -> op b <> Op.Param) (storage_taken e)
 
 (* A kernel call's arguments as accesses; any other entry, a copy or a loop,
    writes its storage whole, a loop being one entry. *)
@@ -1969,7 +1671,7 @@ let body_facts u =
   let ranges = List.filter (fun x -> op x = Op.Range) (toposort ~calls:Skip u) in
   {
     constant_sizes =
-      List.for_all (fun r -> loop_range r || op (nth r 0) = Op.Const) ranges;
+      List.for_all (fun r -> is_loop_range r || op (nth r 0) = Op.Const) ranges;
     one_element = ranges = [];
   }
 
@@ -2338,14 +2040,6 @@ let launches ~held linear =
 
 (* Schedules *)
 
-(* The slots of [call]'s parameters whose arguments are, or view, storage of
-   [held]. *)
-let given_slots ~held call =
-  let given = Tbl.create 16 in
-  List.iter (fun b -> Tbl.replace given b ()) held;
-  let slot i a = if Tbl.mem given (storage_base a) then Some i else None in
-  List.filter_map Fun.id (List.mapi slot (List.tl (src call)))
-
 (* [call], which a schedule makes of the values it realizes, with the calls of
    its body scheduled by the rewrite, then its body, outside the rewrite, as the
    schedule's own: no call in the body is scheduled as one. Preparing the body
@@ -2353,84 +2047,40 @@ let given_slots ~held call =
    ({!Prepare.prepare_rangeify}), so the rewrite then reaches the schedule and
    schedules those calls' bodies, as a rewrite to a fixed point reaches what a
    rule made; [call], whose body is no longer a sink, stays as it is. *)
-let schedule_own ~cores ~held call =
+let schedule_own ~cores call =
   let rewrite g =
     graph_rewrite ~calls:Enter ~pass:Fixed_point ~ctx:cores g pm_schedule
   in
   let call = replace call ~src:(rewrite (body call) :: List.tl (src call)) in
-  let scope = Own (given_slots ~held call) in
-  match lower_sink_to_linear ~cores ~scope call with
+  match lower_sink_to_linear ~cores ~scope:Own call with
   | None -> call
   | Some call -> rewrite call
 
-let own_call big_sink = transform_to_call (Prepare.sequence big_sink)
+let storage_externs g =
+  List.filter
+    (fun u -> op u = Op.Extern && addrspace u = Some Dtype.Global)
+    (toposort ~calls:Skip g)
 
-let create_linear_with_vars ?(capturing = false) ?held ~cores big_sink =
-  let several = bound_several big_sink in
-  let big_sink = transform_to_call (Prepare.sequence big_sink) in
-  (* The buffers the call is given, passed or viewed, outlive it. *)
-  let held =
-    match held with
-    | Some held -> held
-    | None ->
-        List.filter
-          (fun b -> op b = Op.Buffer)
-          (List.map storage_base (List.tl (src big_sink)))
+let create_linear ?(plan = true) ~cores fn =
+  let own = schedule_own ~cores (own_call fn) in
+  (* The views the call passes may be of storage its body makes: they are bound
+     first, so that the storage is renamed in them too. *)
+  let own =
+    replace own ~src:[ with_arguments (List.tl (src own)) (body own) ]
   in
-  (* The call's sources are the values to realize. *)
-  let linear_call = schedule_own ~cores ~held big_sink in
-  (* The linear call is resolved recursively, and its storage allocated. *)
-  let linear =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() linear_call
-      (After_sources pm_resolve_linear_call)
-  in
-  let linear =
+  let rewritten pm linear =
     graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() linear
-      (After_sources pm_copy_from_store)
+      (After_sources pm)
   in
-  let linear = launches ~held linear in
-  (* The entries of [linear], those of its loops' bodies among them. *)
-  let rec entries linear =
-    List.concat_map
-      (fun e ->
-        if is_loop e && op (nth e 0) = Op.Linear then entries (nth e 0)
-        else [ e ])
-      (src linear)
-  in
-  let used_vars =
-    List.concat_map
-      (fun si ->
-        (* A launch's members read the variables of their bodies, and a call
-           passes a member's that it binds in its slot ({!Shape.launch}). *)
-        let bodies =
-          if op si = Op.Call && Shape.is_launch (nth si 0) then
-            List.map body (src (nth si 0))
-          else [ nth si 0 ]
-        in
-        let args = if op si = Op.Call then src_without_body si else [] in
-        List.concat_map
-          (fun b -> List.filter_map (fun v -> (param_arg_of v).name) (variables b))
-          (bodies @ args))
-      (entries linear)
-  in
-  let var_vals =
-    List.fold_left
-      (fun acc b ->
-        if not (is_bound_var b) then acc
-        else
-          let nm = expr b in
-          let value = Dtype.Value.to_int (Option.get (param_arg_of b).bound) in
-          (* A name of several values is no run's: its calls pass them. *)
-          if
-            List.mem nm several
-            || (not (List.mem nm used_vars))
-            || List.mem_assoc nm acc
-          then acc
-          else acc @ [ (nm, value) ])
-      []
-      (List.tl (src big_sink))
-  in
+  (* Linear calls are resolved at any depth; the storage they make stays unbound
+     until a program is linked. *)
   let linear =
-    if capturing then linear else Memory.memory_plan_rewrite linear
+    rewritten pm_resolve_linear_call own
+    |> rewritten pm_copy_from_store
+    |> launches ~held:(storage_externs fn)
   in
-  (map_back linear, var_vals)
+  if plan then Memory.memory_plan_rewrite linear else linear
+
+let create_linear_with_vars ?plan ~cores big_sink =
+  let fn, externs = export big_sink in
+  (bind_externs externs (create_linear ?plan ~cores fn), bindings externs)

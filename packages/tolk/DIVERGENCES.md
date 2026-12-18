@@ -104,8 +104,7 @@ a source (`uop/upat.py` `_get_clause`).
 - **tolk:** for `uop/ops.py`, `Shape.simplify_rules` and the line after
   them, which sets them; `Ops.Make_elementwise`, `Ops.repr`, `Ops.native`;
   `Render.render`, `Render.srender`; `Uir.render`;
-  `Prepare.contiguous_view`;
-  `Schedule.pm_flatten_linear`; `Codegen.apply_opts`;
+  `Prepare.contiguous_view`; `Codegen.apply_opts`;
   `Compile.lower_and_compile`; and `Compiler_metal`.
 - **Differs:**
   - the `UOp` methods that call a later module are functions of that module:
@@ -114,8 +113,6 @@ a source (`uop/upat.py` `_get_clause`).
   - `UOp.call` raises on ranges that leak out of the body with the body's
     listing (`render_uir`); `Ops.call`'s message names no listing, since
     `Uir` follows `Ops`;
-  - `uop/ops.py`'s `pm_flatten_linear` is `Schedule.pm_flatten_linear`, where
-    no cycle holds it: reason none for this part, until it moves to `Ops`;
   - `simplify` is `Shape`'s, with the functions that call it (reshaping,
     `resolve`, shapes) and the rules it rewrites with, which read shapes:
     `symbolic.py`'s `symbolic_simple`, `commutative` and `symbolic`,
@@ -172,9 +169,7 @@ a source (`uop/upat.py` `_get_clause`).
   › has the type and shape of its source, or is a void scalar`; for `Renderer`: `Tolk.Renderer ›
   Compiler › compile raises what the toolchain rejects`, its
   `Compile_error`; for `Prepare`: `Tolk.Prepare › contiguous_view › a
-  reshape keeps the order`; for `Schedule`: `Tolk.Schedule ›
-  pm_flatten_linear › Linears nested in Linears are inlined in order`; for
-  the engine's order: `Tolk.Compile › lower_and_compile with a beam search ›
+  reshape keeps the order`; for the engine's order: `Tolk.Compile › lower_and_compile with a beam search ›
   raises Invalid_argument for a kernel that asks for one when none is
   given`, and `Jit JITBEAM › JITBEAM unset › a kernel is searched with
   BEAM's width`, through `Compile.compile_linear`; for `Compiler_metal`:
@@ -1395,8 +1390,7 @@ of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
   `Coalesce.memory_coalescing` (the merge); `Spec.args_fit`, which
   `Spec.shared` and `Spec.kernel_graph` check a call by; `Memory.bytes` and
   `Memory.memory_plan_rewrite`, which plan storage at its phase, and
-  `Jit.jit_lower` and `Schedule.create_linear_with_vars`, whose scratch keeps
-  it.
+  `Jit.jit_lower` and `Schedule.create_linear`, whose storage keeps it.
 - **Differs:** a parameter or buffer carries a congruence for its start: its
   first element lies `phase` bytes past a multiple of `align`, a power of two
   up to 16, and `phase` is a multiple of its element's size or of `align`,
@@ -3478,7 +3472,7 @@ domain, in their order.
   the gather's, and weak-integer arithmetic, on which `Divandmod`'s
   `divide_by_gcd` raises. tinygrad's tensor graphs hold neither.
 - **Reason:** (b): the kernel split calls `Prepare.contiguous_view` through
-  `Schedule.view_of` (from `Schedule.pm_callify_ctx_collect` and
+  `Schedule.view_of` (from `Schedule.pm_contiguous_views` and
   `Schedule.contiguous_mops_to_view`); rune calls neither. norn's NUTS warmup and sampling over
   sixteen chains, compiled as one function, raised in `divide_by_gcd` and on a
   reshape of a gather's index of four axes.
@@ -3571,7 +3565,7 @@ driver signals its own (D146).
   matrix product is an addition of products, through at most one cast, whose
   factors each read a range of the sum's output that the other does not read; a
   core takes it where one of its device's cores (`Heuristic.cores`, which the
-  engine passes to `Schedule.create_linear_with_vars ~cores`) multiplies both
+  engine passes to `Schedule.create_linear ~cores`) multiplies both
   factors into the sum's type (`Tc.takes`, which `Postrange`'s `try_core` asks
   too) and fits its rows, outputs and block as the heuristic asks before it
   takes a core (`Heuristic.core_fits_shape`, which `Heuristic.core_fits` reads):
@@ -4362,8 +4356,8 @@ does.
   one copy`, `› a kernel that waits for the
   overwrite of a state it reads reads it` and the rules beside it, for a copy
   two kernels share, a kernel with two copies, a copy of a state a rebuilt
-  kernel writes and the copy's phase; the programs `read_overwritten_through`,
-  `read_beside_overwrite`, `swap_through_values`, `call_given_one_state_twice`,
+  kernel writes and the copy's phase; the programs `assign_double_diamond`,
+  `read_overwritten_through`, `read_beside_overwrite`, `swap_through_values`, `call_given_one_state_twice`,
   `after_older_write`, `readers_after_older_write` and
   `after_older_and_new_write`, whose recorded schedules and linears and whose
   values (`create_linear_with_vars › writes what each recorded program's
@@ -5099,40 +5093,25 @@ its rule, its reason and its pins.
 
 ## D177. A name bound to several values is passed by each call that reads it
 
-- **tinygrad:** `schedule/__init__.py@c22edff` `create_linear_with_vars` (raises
-  "bind mismatch" when a schedule's kernels read one name bound to two values)
-  and `engine/realize.py` `exec_kernel` (reads each variable a call passes by
-  name, from the run's `var_vals`); `function.py` `is_implicit_storage`,
-  `pm_ctx` (a traced function captures each variable its body reads as an
-  argument); `schedule/__init__.py@c22edff` `pm_replace_buf`, which passes the
-  schedule's own the same way.
-- **tolk:** `Schedule.create_linear_with_vars` (`bound_several`, and its
-  `used_vars`, which reads the kernels of loops),
-  `Schedule.canonicalize_call_body` and `Schedule.pm_pass_bound`,
-  `Schedule.pm_resolve_linear_call`; `Tolk_engine.var_word`, and
-  `Hcq2.call_value`, through which the grid and split size of
+- **tinygrad:** `tensor.py` `Tensor.export` (raises "bind mismatch" when a
+  function's externs bind one name to two values) and `engine/realize.py`
+  `exec_kernel` (reads each variable a call passes by name, from the run's
+  `var_vals`).
+- **tolk:** `Schedule.export` and `Schedule.bindings`; `Tolk_engine.var_word`,
+  and `Hcq2.call_value`, through which the grid and split size of
   `Tolk_engine.launch` read a nameless scalar from its call's slot.
 - **Differs:**
   - A kernel takes each variable it reads as a nameless parameter of its range,
     as tinygrad's does, and its call passes the bound variable there. The engine
     reads each bound variable apart: a launch computes with its call's value,
     unless the run binds the name, where tinygrad reads the run's value alone. A
-    name the graph binds to several values is not among the schedule's
-    variables, so each launch keeps its call's.
-  - A call passes the variables its body binds by the same rule
-    (`pm_pass_bound`), where the schedule gives each call's call-local storage
-    its slots: each becomes a nameless parameter of the call in a slot past its
-    arguments, one per value, and the call passes the bound variable there.
-    tinygrad's function does this as it traces a body into a call; tolk takes a
-    call's body as built (`Ops.call`), so the schedule does it, once, for every
-    builder. No body the schedule splits into kernels then binds a name: stores
-    of one kernel (D137) and calls run as one launch (D404) read each value from
-    a slot of their own. A kernel the body calls, such as a custom kernel whose
-    code binds a variable, takes it the same way, in a slot past its call's
-    arguments.
-  - A name of one value that a loop's kernels read is among the schedule's
-    variables, where tinygrad, without loops in a schedule, reads from its
-    top-level kernels alone.
+    name the graph binds to several values is not among the function's
+    variables (`Schedule.bindings`), so each launch keeps its call's.
+  - Each value a name is bound to is an extern of its own, which a call whose
+    body reads it passes in a slot of its own, as tinygrad's `export_call`
+    passes a name's one value. So no body the schedule splits into kernels binds
+    a name: stores of one kernel (D137) and calls run as one launch (D404) read
+    each value from a slot of their own.
 - **Reason:** (b): rune's compiled programs over several devices
   (`Pieces.split`, `Compile.moving`) bind each device's window start, of a
   move or of a loop's coordinates, to a variable named by its bound, so that
@@ -5259,34 +5238,32 @@ and an initial value is added after it (D260).
 
 ## D182. A store into a run of a buffer stores into a view of it
 
-- **tinygrad:** `schedule/__init__.py@c22edff` `pm_callify_ctx_collect`:
+- **tinygrad:** `codegen/__init__.py` `pm_contiguous_views`:
   `contiguous_mops_to_view` makes a view of a buffer for a copy or a stage of
   movements of it, and for a store only into a bitcast of it. A store into a
   shrink of a buffer indexes the buffer at the shrink's offset in its kernel,
   so each offset is a program of its own.
-- **tolk:** `Schedule.view_of`, through `Schedule.pm_callify_ctx_collect`.
+- **tolk:** `Schedule.view_of`, through `Schedule.pm_contiguous_views`.
 - **Differs:**
-  - A store into movements or a bitcast of a buffer that select a contiguous
-    run of its elements stores into a view of that run: the kernel takes the
-    run as its buffer, and a copy stored there is a copy into it (`Prepare`'s
-    rule for a copy stored into storage on its device). Stores of one shape
-    into runs of one buffer at other offsets are one program.
+  - A store into movements or a bitcast of a buffer, or of storage the program
+    makes, that select a contiguous run of its elements stores into a view of
+    that run: the kernel takes the run as its buffer, and a copy stored there is
+    a copy into it (`Prepare`'s rule for a copy stored into storage on its
+    device). Stores of one shape into runs of one buffer at other offsets are
+    one program.
   - A store into a run of a state of the buffer stores into a view of the run
     too: the states order the store (D473), and it writes the buffer as it
     runs.
   - A store whose value reads the buffer in its own kernel, short of the
     stored states of other storage, keeps indexing it, which the kernel split
     stages by the buffer's identity.
-  - A copy or a stage of a run of a buffer that a store of the call writes
-    keeps reading the run itself, which the kernel split stages: a view, a
-    parameter of its own that nothing writes, would be read in whatever state
-    the buffer holds when its reader runs.
-  - A run may start at bound variables, whose values its call knows
-    (`Prepare.contiguous_view` checks the run at those values): a store into
-    it stores into a view at that start, whose kernel knows the start modulo
-    what the variables move it by (D54), so stores of one shape at starts of
-    other alignments are one program too. A copy or a stage of a view still
-    needs a constant start.
+  - A run may start at bound variables, where it is one at every value they
+    take (`Prepare.contiguous_view`), since programs that differ only in those
+    values are one: a window that crosses a gap between rows at one start is
+    none. A store into it stores into a view at that start, whose kernel knows
+    the start modulo what the variables move it by (D54), so stores of one shape
+    at starts of other alignments are one program too. A copy or a stage of a
+    view still needs a constant start.
   - The program `after_part_of_older_write`, two stores into one element each
     of one buffer, is recorded as a kernel graph alone: its linear here is one
     launch (D404) over two one-element views, where tinygrad's indexes the
@@ -5303,14 +5280,13 @@ and an initial value is added after it (D260).
   programs, and 4, 7, 7 and 7 with each device's own part stored at a bound
   start; indexing the whole buffer at that start held 3.02 MB per device in
   fully sharded training over two devices, against the 2.29 MB its bound
-  allows and views keep. The refusal of a view of a buffer the call writes is (e):
-  `x[0:2].contiguous()` read after `x.assign(...)` in one realize read the
-  assigned `x` (tinygrad's `test/runtime/test_assign.py::test_swap_slices`,
-  an expected failure), at the cost of a stage kernel per such view.
+  allows and views keep.
 - **Pinned by:** `Tolk.Schedule › contiguous_mops_to_view › stores into runs of
   a buffer at a bound start store into views of one alignment, whatever the
-  start`, `› stores of one shape into two runs of a buffer share a kernel`, `› a
-  store into contiguous rows of a buffer stores into a view of them`, `› a store
+  start`, `› stores of one shape into two runs of a buffer share a kernel`, `›
+  stores of one shape into two runs of storage the program makes share a
+  kernel`, `› a store into a window that is a run at one start of its variable
+  and not at another writes the window's cells`, `› a store into contiguous rows of a buffer stores into a view of them`, `› a store
   into rows of a buffer after a store stores into a run of that state`, `› a
   store repeated over a later state stores again`, `› a read of the run a store
   stores into reads the state`, `› a store into rows of a buffer of a value that
@@ -5319,12 +5295,8 @@ and an initial value is added after it (D260).
   storage has no view`; `Tolk_engine › link and run › a store into rows of a
   buffer of a value read through other storage writes what it computes`;
   `Tolk.Schedule › create_linear_with_vars › launches › twice the outputs of
-  two chains allocate at most 2.2 times the words to schedule` and `› views of written
-  buffers › a stage of a run of a buffer the call overwrites reads it as it was`
-  and `› writes what a program reading a state across its overwrite computes,
-  with the copies it makes › x's halves swapped through stages`, and the
-  programs
-  `stage_of_overwritten` and `copy_of_overwritten`; rune's `Rune.jit over
+  two chains allocate at most 2.2 times the words to schedule`, and the program
+  `setitem`; rune's `Rune.jit over
   several devices › programs` and `› maps over a cut axis › partials give
   eager's bits, their programs do not grow`, and `rune jit › fully sharded`.
 
@@ -5338,16 +5310,15 @@ and an initial value is added after it (D260).
   algorithm over a FIFO `deque`, so ready kernels run in the order they became
   ready).
 - **tolk:** `Schedule.storage_order`, the one order of `create_schedule`
-  and `create_linear_with_vars`, and the storage `Schedule.schedule` sees
+  and `create_linear`, and the storage `Schedule.schedule` sees
   written; `Memory.taken`, the storage an entry takes as the memory plan
   counts it; `Tolk_engine.footprint`, which counts what a link of the
   order makes. `Ops.call_info`'s `loop`, which tinygrad's `CallInfo` has
   not and `Ops.pp_arg` leaves out: set on a call that an end over loop
   ranges holds before the schedule enters its body. `Schedule.scope`:
-  `Own slots` for the body of the call a schedule makes of the values it
-  realizes, which `create_linear_with_vars` schedules after the rewrite
-  has scheduled its calls, the slots those of the parameters its `~held`
-  binds; `Loop_body` for a call marked `loop`; `Call_body` for any other.
+  `Own` for the body of the call a schedule makes of the values it
+  realizes, which `create_linear` schedules after the rewrite has scheduled
+  its calls; `Loop_body` for a call marked `loop`; `Call_body` for any other.
   `create_schedule` takes it as its first argument, and `schedule_key`
   holds it.
 - **Differs:** a ready kernel runs by its number, its place in the order
@@ -5364,8 +5335,7 @@ and an initial value is added after it (D260).
   kernel writes makes all of it and the last frees it, through whichever
   views. Storage only kernels read lives throughout, and so does storage the
   schedule is given, whichever kernels write it or a view of it: the
-  parameters of the
-  schedule's own body bound to `held`, as a compiled program's arguments
+  externs of the schedule's own body, as a compiled program's arguments
   and results are, and the parameters of a body an end over loop ranges
   holds, storage the body is given, whatever the loop's number of trips,
   one included, where the loop folds and the call inlines into its caller.
@@ -5449,11 +5419,10 @@ and an initial value is added after it (D260).
   outside a body`, `› the first kernel to write a piece of a buffer makes
   all of it`, `› pieces of one value are each read before the
   next is made` and `› chains the walk reaches whole run one after the
-  other`; `create_linear_with_vars › schedules a body once › a body given
-  other storage is scheduled apart, in its own order`, `› a parameter that
-  views held storage is given`, `› by default every buffer the program
-  names is given`, `› a graph scheduled as a schedule's own and as a call's
-  body is scheduled apart, in its own order`, `› loops of calls ›
+  other`; `create_linear_with_vars › schedules a body once › a buffer
+  the program names is given, storage it makes is not`, `› a parameter that
+  views a buffer is given`, `› a body scheduled in a loop and in another call
+  is scheduled apart, in its own order`, `› loops of calls ›
   a loop's body makes
   and frees its own storage`, `› a loop's body and the body called once are
   scheduled apart` and `› a carry's read keeps its region's store after it,
@@ -8134,7 +8103,7 @@ into D342, which holds its rule, its reason and its pins.
   estimates, as the run's binding of its name, or else as its bound value.
   tinygrad passes the bound value, whatever the run binds. A schedule
   that was not captured keeps such a binding, and lists the name among the
-  variables a run binds (`Schedule.create_linear_with_vars`).
+  variables a run binds (`Schedule.bindings`).
 - **Reason:** (c): a linked schedule runs many times
   (`Tolk_engine.link`, `Tolk_engine.run`), each run binding the
   schedule's variables, where tinygrad realizes a schedule once with the
@@ -8443,7 +8412,7 @@ reason and its pins.
     of one element a call makes left out. Where the peak decides, no call
     joins a launch before a loop, at any level. The check counts what the call makes and leaves
     out what it frees by moving up. A capturer passes the storage it holds
-    (`create_linear_with_vars ~held`); without it the call's arguments are
+    (`create_linear ~held`); without it every storage extern is
     held, which for `Tolk_engine.compile` would leave rune's loop rows and
     carries out of what a trip holds.
   - A member is a call of a kernel whose ranges, but its serial loops, have
@@ -8737,7 +8706,7 @@ reason and its pins.
 
 ## D426. A view of storage names its storage
 
-- **tinygrad:** `schedule/__init__.py@c22edff` (`pm_replace_buf`,
+- **tinygrad:** `codegen/__init__.py` (`create_linear`,
   `create_schedule`): a view of a buffer lifted into a parameter of its own, and
   a state keyed by the buffer alone, so a kernel reading a run and a kernel
   storing through it are not related.
@@ -8804,8 +8773,8 @@ reason and its pins.
 
 - **tinygrad:** tinygrad's precompiled functions copy every argument before
   the call (`uop/ops.py`, `call_with_outputs`) and render no loop of a call;
-  `schedule/__init__.py@c22edff` (`pm_replace_buf`) lifts a view for a copy or a
-  store only.
+  `codegen/__init__.py` (`pm_contiguous_views`) lifts a view for a copy, a
+  stage or a store only.
 - **tolk:** `Prepare.trip_reads`, `Schedule.copy_start`,
   `Prepare.reads_off_start`, `Rangeify.stored_arguments`,
   `Shape.reads_storage_written`, `Spec.args_fit`.
@@ -8973,29 +8942,29 @@ a view names its storage again (D426).
 
 ## D460. A compiled schedule is kept on disk whole
 
-- **tinygrad:** `engine/jit.py` keeps a captured schedule only when a user
-  pickles it; `codegen/__init__.py` keeps a function's schedule and
-  `codegen/__init__.py` each kernel's program, in a process and, for schedules,
-  on disk from `SCACHE=2`. A later process schedules and reads its programs
-  again.
+- **tinygrad:** `codegen/compile.py` `compile_linear` with `cache`, which keeps
+  what it makes of an exported function, whole, in the process
+  (`schedule_cache`) and on disk (table `linear_cache`, from `SCACHE=2`), under
+  the function, its targets and the settings of `to_program_config` and
+  `schedule_config`.
 - **tolk:** `Tolk_engine.compile`, which rune's `Compile.link` calls;
   `Schedule.numbered`, `engine/dune`'s `engine_digest.ml` rule and
   `Setting.scache`.
-- **Differs:** a later process that compiles an equal graph reads what
-  `Jit.jit_lower` made from one disk entry (table `compiled`): it schedules
-  nothing and compiles or reads no kernel. The key is the graph up to its
-  numbering of ranges and storage (`Schedule.numbered`), the positions of the
-  inputs and the held buffers in that numbering, each device's name, renderer,
-  target and compiler key, the digest of the library's and the engine's sources
-  and the settings that shape compilation (`Jit.shaping`). The entry holds the
-  capture's variables, the schedule's text with each program reduced to what
-  linking reads (its `Program` argument, a `Sink` holding its `Kernel` argument
-  and no body, a `Linear` of its `Param`s, an empty source and a binary) and
-  the binaries as bytes beside it, where quoting would grow them. The engine
-  links it live, so its reads of devices and bound buffers are not in the key.
-  A call that asks for a beam search, under `DEBUG` or `CHECK_OOB`, or a
-  compiler that names no toolchain, keeps nothing, and neither does one
-  collected by `Compile.kernels`, since a hit makes no program to report.
+- **Differs:** the cache is the engine's (table `compiled`), around
+  `Schedule.create_linear` and `Jit.jit_lower`, and on disk alone: a process
+  compiles a function once, which its caller keeps.
+  - The key is the function up to its numbering of ranges
+    (`Schedule.numbered`); which of its externs the run gives, which the link
+    binds and which are variables, since they decide the plan; each device's
+    name, renderer, target and compiler key; the digest of the library's and the
+    engine's sources; and the settings that shape compilation (`Jit.shaping`).
+  - The entry holds the schedule's text with each program reduced to what
+    linking reads (its `Program` argument, a `Sink` holding its `Kernel`
+    argument and no body, a `Linear` of its `Param`s, an empty source and a
+    binary) and the binaries as bytes beside it, where quoting would grow them.
+  - A call that asks for a beam search, under `DEBUG` or `CHECK_OOB`, or a
+    compiler that names no toolchain, keeps nothing, and neither does one
+    collected by `Compile.kernels`, since a hit makes no program to report.
 - **Reason:** (d) gpt-oss's first call of 12 tokens in a later process
   (`apps/gpt-oss`'s bench, `first-token/12`; the figures below are the former
   `GptOss/first-call-12`'s, on zero weights). The schedule
@@ -9436,8 +9405,8 @@ D466.
   and its kernels, a kernel already on an earlier state of the storage being
   no write of a later one.
 - **tolk:** `Prepare.sequence`, run in `Prepare.prepare_rangeify` after the
-  calls are inlined and in `Schedule.create_linear_with_vars` before
-  `Schedule.transform_to_call`; `Prepare.pm_inline_calls`, which has no
+  calls are inlined and in `Schedule.create_linear` before the views of
+  storage become parameters; `Prepare.pm_inline_calls`, which has no
   `resolve_returned_after` rule; `Schedule.view_of`; `Schedule.schedule`;
   `Ops.after` and `Ops.sink`.
 - **Differs:** a graph's stores, calls and loops of calls are its effects,
@@ -11370,3 +11339,29 @@ follows it, a shrink of several axes included, which neither proves per axis.
   `maxpool`, `long_cumsum`, `padded_pair`, `padded_twice`, `windowed_pair`,
   `windowed_scaled` and `conv_bn_relu` kernel graphs; rune's
   `Jit/experts-mxfp4-16x4of32-256` bench row.
+
+## D526. Storage placed in an output is placed wherever it is named, unless the output is written again
+
+- **tinygrad:** `codegen/prepare.py` `forward_call_outputs`, whose one walk
+  substitutes no node of what it puts in a node's place.
+- **tolk:** `Prepare.forward_call_outputs`.
+- **Differs:** storage a function makes for a value it stores into an output
+  becomes that output, also in what takes the place of another node, as in the
+  value of an output that a later output reads. tinygrad leaves the first
+  storage there, so the kernel that makes it runs twice, once for each storage.
+  The storage stays its own where another effect writes the output too, as a
+  loop writes the storage its first state is stored into, and where a parameter
+  views it. tinygrad places it in both cases.
+- **Reason:** (e): a kernel that writes such storage and another was two writes
+  over one state of the other, which tolk refuses (D474), so a compiled gradient
+  through a `Rune.cond` raised. A value placed where a loop's carry starts, and
+  read in its trips, was read as the trips left it: a chain of scans that each
+  read the one before computed a wrong value.
+- **Pinned by:** the recorded `placed_after_read_prepared`; `Tolk.Schedule ›
+  create_linear_with_vars › outputs that hold a stored value › storage the
+  program makes, placed in an output, is read there by what reads the output`
+  and `› storage the program makes, stored where a loop starts, holds its value
+  in every trip`; `› contiguous_mops_to_view › stores of one shape into two runs
+  of storage the program makes share a kernel`; rune's `rune grad › conventions
+  › a construct gives +0. where its function reads none` and `rune scan ›
+  compiled › scans in a chain each run once`.

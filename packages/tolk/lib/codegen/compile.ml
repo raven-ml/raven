@@ -451,6 +451,17 @@ let pm_beam width =
             if call' == call then None else Some call');
       ])
 
+(* [linear] with the storage it allocates numbered by its order, from [-1] down,
+   so that equal schedules compile to equal ones whatever the process made
+   before. A link makes storage anew for each. *)
+let canonical_alloc_slots linear =
+  let allocated u = op u = Op.Alloc && addrspace u = Some Dtype.Global in
+  let slot i u =
+    (u, replace u ~arg:(Param { (param_arg_of u) with slot = -1 - i }))
+  in
+  substitute ~calls:Skip ~pass:Once linear
+    (List.mapi slot (List.filter allocated (toposort ~calls:Skip linear)))
+
 let compile_linear ?search ~targets linear =
   let width = Setting.value Setting.beam in
   let linear =
@@ -459,4 +470,4 @@ let compile_linear ?search ~targets linear =
         (After_sources (pm_beam width))
     else linear
   in
-  lower_and_compile ?search ~targets linear
+  canonical_alloc_slots (lower_and_compile ?search ~targets linear)

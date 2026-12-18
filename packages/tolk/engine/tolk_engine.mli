@@ -180,7 +180,7 @@ val run : ?vars:(string * int) list -> t -> Rig.Buffer.t option array -> unit
     each variable of the schedule bound to its value in [vars] (default [[]]),
     or else to the value its call binds it to
     ({!Tolk.Hcq2.get_call_kernel_args}), a value within the variable's bounds.
-    The calls of the kernels {!Tolk.Schedule.create_linear_with_vars} makes bind
+    The calls of the kernels {!Tolk.Schedule.create_linear} makes bind
     no name their sink binds to one value, unless the kernel runs as one with a
     custom kernel that takes it, so [vars] must bind such a name; that function
     returns it among its variables. It runs the calls of [s] in order, with each
@@ -333,21 +333,28 @@ val compile :
   inputs:Ops.t list ->
   Ops.t ->
   Ops.t * (string * int) list
-(** [compile ~beam ~search ~devices ~held_bufs ~inputs sink] is the schedule
-    {!link} takes: what {!Tolk.Jit.jit_lower} makes of [sink]'s schedule
-    ({!Tolk.Schedule.create_linear_with_vars} [~capturing:true], [held_bufs] and
-    [inputs] being the storage the schedule is given, each device given what its
-    renderer tells of its kernels, {!Tolk.Heuristic.val-cores}: its tensor
-    cores, and whether it runs a kernel's points at once), and the variables of
-    its capture, compiled for each device name's device. A later process that
-    compiles an equal [sink], up to the numbers of its ranges and storage
-    ({!Tolk.Schedule.numbered}), with the same inputs and held buffers in the
-    same places, the same settings that shape compilation
-    ({!Tolk.Jit.shaping}), devices of the same names, renderers and compilers,
-    and the same sources of tolk and of the engine ({!Tolk.Jit.source_digest},
-    {!source_digest}), reads it from the {!Tolk.Helpers.Diskcache} (table
-    ["compiled"]) instead, running no schedule and no compiler. Its programs
-    are then reduced to what {!link} reads: their
+(** [compile ~beam ~search ~devices ~held_bufs ~inputs sink] is the schedule of
+    [sink] that {!link} takes, compiled for each device name's device, and the
+    variables a run binds, each with its value in [sink]
+    ({!Tolk.Schedule.bindings}). [sink] names three kinds of storage:
+    - each of [inputs] is the parameter of its position, which a run binds;
+    - each of [held_bufs], whose contents outlive a run, stays in the schedule;
+    - an {!Tolk.Op.Alloc} is storage the program makes, with a device.
+
+    The schedule is {!Tolk.Schedule.create_linear}'s, lowered by
+    {!Tolk.Jit.jit_lower} with [beam] and [search].
+
+    It depends on [sink] through the function it computes
+    ({!Tolk.Schedule.export}) and what that function takes for each extern:
+    other buffers or other values of its variables give the same one. A name
+    bound to several values is no variable of a run: its values are part of the
+    function. A later process that compiles an equal function, up to the numbers
+    of its ranges ({!Tolk.Schedule.numbered}), reads the schedule from the
+    {!Tolk.Helpers.Diskcache} (table ["compiled"]), under the same settings that
+    shape compilation ({!Tolk.Jit.shaping}), for devices of the same names,
+    renderers and compilers, and with the same sources of tolk and of the engine
+    ({!Tolk.Jit.source_digest}, {!source_digest}). It then runs no schedule and
+    no compiler, and its programs are reduced to what {!link} reads: their
     {{!Tolk.Ops.type-arg}[Kernel]} argument, parameters and binary.
 
     Nothing is kept for a call that asks for a beam search, for one under
@@ -357,7 +364,8 @@ val compile :
     or a compiler that names itself. An entry that does not read back is made
     anew and replaced.
 
-    Raises {!Tolk.Device.Uncomputable} if a kernel lies on a device that
-    {!target} raises it for, a device that only holds storage being no such
-    device; as {!Tolk.Schedule.create_linear_with_vars} and
-    {!Tolk.Jit.jit_lower} do; and [Sys_error] if the entry cannot be written. *)
+    Raises [Invalid_argument] if [sink] names a buffer that is neither one of
+    [inputs] nor held, and as {!Tolk.Schedule.create_linear} and
+    {!Tolk.Jit.jit_lower} do; {!Tolk.Device.Uncomputable} if a kernel lies on a
+    device that {!target} raises it for, a device that only holds storage being
+    no such device; and [Sys_error] if the entry cannot be written. *)

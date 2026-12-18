@@ -15,7 +15,7 @@
 14 Ops.SINK dtypes.void [13]
 15 Ops.BUFFER dtypes.f32 [4] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
 16 Ops.RESHAPE dtypes.f32 [15, 6]
-17 Ops.CALL dtypes.void [14, 16, 2] CallInfo(name="precompiled_function.<locals>.f", precompile=True)
+17 Ops.CALL dtypes.void [14, 16, 2] CallInfo(precompile=True)
 18 Ops.AFTER dtypes.f32 [2, 17]
 19 Ops.ADD dtypes.f32 [18, 10]
 20 Ops.STORE dtypes.void [1, 19]

@@ -43,10 +43,10 @@
 
 val taken : Ops.t -> Ops.t list
 (** [taken e] is the storage that the entry [e] takes, each once, in the order
-    its calls take it: the buffer, allocation or parameter ({!Op.Buffer},
-    {!Op.Alloc}, {!Op.Param}) that each argument of its calls is or views
-    ({!Ops.storage_base}). A loop takes the storage of each of its calls, and a
-    back edge its flag first. *)
+    its calls take it: the buffer, allocation, extern or parameter
+    ({!Op.Buffer}, {!Op.Alloc}, {!Op.Extern}, {!Op.Param}) that each argument of
+    its calls is or views ({!Ops.storage_base}). A loop takes the storage of
+    each of its calls, and a back edge its flag first. *)
 
 val bytes : Ops.t -> int
 (** [bytes b] is the bytes the buffer [b] takes of its arena once planned: its

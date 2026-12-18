@@ -18,9 +18,9 @@
 17 Ops.STORE dtypes.void [8, 16]
 18 Ops.END dtypes.void [17, 3, 6]
 19 Ops.SINK dtypes.void [18] KernelInfo()
-20 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=4, dtype=dtypes.i32, device="CPU")
+20 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=5, dtype=dtypes.i32, device="CPU")
 21 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
-22 Ops.BUFFER dtypes.i32 [4] ParamArg(slot=3, dtype=dtypes.i32, device="CPU")
+22 Ops.BUFFER dtypes.i32 [4] ParamArg(slot=4, dtype=dtypes.i32, device="CPU")
 23 Ops.CALL dtypes.void [19, 20, 21, 22] CallInfo()
 24 Ops.LINEAR dtypes.void [23]
 

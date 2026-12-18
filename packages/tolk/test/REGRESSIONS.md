@@ -1389,7 +1389,7 @@ Rangeify suite, written `RA` below.
 | tinygrad: runtime/test_rangeify.py::TestRangeifyEdgeCase::test_matmul_relu_cat | a matmul concatenated to a buffer | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › matmul_relu_cat_kernels.golden` |
 | tinygrad: runtime/test_rangeify.py::TestRangeifyEdgeCase::test_multi_gather | two gathers of one table, a stage placed on a device | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › two_gathers_kernels.golden` |
 | tinygrad: runtime/test_rangeify.py::TestRangeifyPM (7 tests) | `pm_rangeify` | dropped: skipped upstream, the matcher no longer exists |
-| tinygrad: runtime/test_assign.py::TestAssign::test_assign_double_diamond_reduce | each store reads through a sum what the other overwrites | D160: no stage; a cycle that one copy breaks, `SC › create_linear_with_vars › schedules each recorded program as its golden states › assign_double_diamond_linear.golden` and its values; `RA › get_kernel_graph › stores that read their destination › a value whose destination another store reads runs after it` |
+| tinygrad: runtime/test_assign.py::TestAssign::test_assign_double_diamond_reduce | each store reads through a sum what the other overwrites | D160: no stage; a cycle that one copy breaks, the program `assign_double_diamond`, which tinygrad refuses, its schedule, linear and values; `RA › get_kernel_graph › stores that read their destination › a value whose destination another store reads runs after it` |
 | tinygrad: runtime/test_custom_kernel.py (the kernels' sources) | a source of a kernel given as code is stored, and stays | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › custom_kernel_kernels.golden` |
 | tinygrad: null/test_schedule.py::TestSchedule::test_basic_binop_fusion, test_basic_binop_fusion_deep, test_mulacc_fusion, test_binop_reshape_fusion, test_binop_permute_fusion, test_reduce_reshape_binop_fusion, test_reduce_permute_binop_fusion, test_diamond_folded, test_fold_double_unary, test_push_permute_through_reshape, test_children_dont_push, test_shrink_fuse, test_reduce_permute_nofuse, test_multistage_reduce, test_two_sum, test_contiguous_add, test_reduce_shrink | what these programs store whole | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states ›` `elementwise_three`, `mulacc`, `binop_reshape`, `binop_permute`, `reduce_reshape_binop`, `reduce_permute_binop`, `shared_sum`, `reduce_unary`, `permute_through_reshape`, `children_dont_push`, `shrink_fuse`, `reduce_permute_nofuse`, `multistage_reduce`, `two_consumers`, `contiguous_add`, `reduce_shrink` (`_kernels.golden`) and `RA › get_kernel_graph › writes what its tensor graph writes › for each recorded program` on each |
 | tinygrad: null/test_schedule.py::TestSchedule::test_pad_reduce_safe, test_layernorm_onelayer, test_argmax, test_argmax_one_kernel, test_conv2d, test_resnet_block | pads under reductions, norms, argmax, convolutions | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › pad_reduce`, `layernorm`, `standardize`, `rmsnorm`, `argmax`, `conv`, `conv_bn_relu` (`_kernels.golden`); the kernel counts are Rangeify's section |
@@ -1663,11 +1663,11 @@ committed type, and that storage a kernel writes is read after.
 ## Schedule
 
 The suite is `Tolk.Schedule` (`codegen/schedule/`), written `SC` below.
-`SC › create_linear_with_vars › schedules each recorded program as its golden
+`SC › create_linear › schedules each recorded program's function as its golden
 states` holds, for each `Tensor` program realized on the CPU, the sink
-tinygrad hands `create_linear_with_vars` (`<program>.golden`) and the planned
-schedule it returns (`<program>_linear.golden`), compared up to the numbering
-of the buffers made; `var_vals.golden` holds the variables' values.
+tinygrad exports (`<program>.golden`) and the planned schedule `create_linear`
+makes of its function (`<program>_linear.golden`), compared up to the numbering
+of the storage made; `var_vals.golden` holds the variables' values.
 `SC › create_schedule › orders each recorded kernel graph as its golden
 states` holds each kernel graph tinygrad hands `create_schedule` and the
 schedule it returns, and `arguments.golden` holds each graph's scalar
@@ -1677,10 +1677,9 @@ schedule's calls in order (`Kernel_graphs.linear_writes`) writes what the
 kernel graph does. `SC › create_linear_with_vars › writes what each recorded
 program's tensors compute` states the same end to end: the unplanned schedule
 of a program writes into its buffers what its tensors compute (Tensors).
-`SC › create_linear_with_vars › capturing leaves each recorded schedule to be
-planned as it plans it` states that the schedule left unplanned under
-`capturing`, once planned with the program's buffers held, is the default
-one. `SC › create_linear_with_vars › schedules a body once` covers hits,
+`SC › create_linear_with_vars › without a plan, leaves each recorded schedule
+to be planned as it plans it` states that `Memory.memory_plan_rewrite` of the
+unplanned schedule is the planned one. `SC › create_linear_with_vars › schedules a body once` covers hits,
 misses, keys, the `DEBUG` line and domains; the cache tests schedule programs
 whose constant no other run used, so they hold in any order and on any rerun.
 
@@ -1731,8 +1730,10 @@ survive:
 | tinygrad: runtime/test_buffer.py, runtime/test_subbuffer.py | device buffers and their views, a bitcast's the buffer of its source | dropped here: the device runtime's; the schedule's views are `SC › contiguous_mops_to_view` and `copy_view`, `disk_view_to`, `assign_bitcast`; the engine runs a bitcast of storage on that storage (`EN › assign_bitcast stores through a bitcast`) |
 | tinygrad: codegen/__init__.py `create_schedule`'s assertions | a cycle, an effect that is not a call, end, store or After, an end of something else, an argument that is not storage | `SC › create_schedule`; a cycle is cut by a copy (D160), `SC › create_schedule › a schedule copies a state iff its kernels form a cycle` |
 | tinygrad: codegen/__init__.py `assert_all_same_devices` | | `SC › create_linear_with_vars › devices › a kernel on buffers of two devices is refused` |
-| tinygrad: schedule/__init__.py@c22edff `create_linear_with_vars`'s bind mismatch | two values of one name are each passed by the calls that read them (D177) | `SC › create_linear_with_vars › variables ›` "two variables of one name bound to two values are passed by the calls that read them", "… to one value are one"; `Tolk_engine › link and run › one program launched on several devices computes each device's window at its start` |
+| tinygrad: tensor.py `Tensor.export`'s bind mismatch | two values of one name are each passed by the calls that read them (D177) | `SC › create_linear_with_vars › variables ›` "two variables of one name bound to two values are passed by the calls that read them", "… to one value are one"; `Tolk_engine › link and run › one program launched on several devices computes each device's window at its start` |
 | tinygrad: codegen/__init__.py `pm_copy_from_store` | copy kernels become stores | `copy`, `copy_one`, `copy_view`, `disk_to`, `disk_view_to`, `disk_store`: their linears |
+| tinygrad: null/test_export.py::TestExport | an exported function holds no runtime state, equal functions are one, and each variable is an extern | `SC › export ›` "steps over other storage and values export one function", "a body takes the storage it names from around it as an argument"; `J › jit_lower › lowers one drawn capture over other buffers to one schedule`; `EN`'s disk suite, "at another value of its variable reads it back"; `SC › … › schedules a body once ›` each setting |
+| tinygrad: runtime/test_call.py::TestCall::test_shared_buffer_across_call_bodies, test_bound_var_in_body_not_rebound_by_slot | a buffer a call's body names is one storage across calls, and a variable it binds is not its argument of that slot | `SC › export › a body takes the storage it names from around it as an argument`; `SC › create_linear_with_vars › calls' writes › storage a body names from around it is read as the call runs` and `› variables` |
 | tinygrad: codegen/__init__.py `create_schedule`'s linearize (no test pins the order) | ready kernels run breadth first | kept: every recorded schedule; in a schedule made per run, replaced (D183): ready kernels run by their number, one that only frees first, then one that frees what it makes, the order tests of `SC › create_schedule` |
 | tinygrad: codegen/prepare.py, a copy stored into storage on its device, or into a run of it | the copy is the store | `SC › create_linear_with_vars › copies between devices` (5 tests), `EN › link and run › a copy stored into rows of a buffer writes them alone` |
 | tinygrad: codegen/__init__.py `lower_sink_to_linear`'s `DEBUG` print | | `SC › … › schedules a body once ›` "DEBUG=1 prints only schedules of several kernels", "DEBUG=0 prints nothing", "the time printed is the time scheduling took"; the caller's frame and the node count are the README's row on the `DEBUG` print |
@@ -1847,8 +1848,7 @@ tinygrad's, and checks that each input the schedule reaches is the parameter
 of its slot, of its type, device and size, and that no other parameter is
 bound; that the storage the lowering reaches is
 the held storage of the capture that is no input, plus arenas the capture does
-not reach; and that lowering twice gives the same schedule up to the numbers
-of the storage and placeholders it makes (`J › jit_lower › makes each input of a
+not reach; and that lowering twice gives the same schedule (`J › jit_lower › makes each input of a
 recorded capture …`, `› places no held buffer …`, `› lowers a recorded capture the same
 twice`). `J › jit_lower › a lowering of a recorded capture replays …` links the
 lowering on the host and software devices and replays it as a jitted function

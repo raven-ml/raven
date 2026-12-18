@@ -106,7 +106,10 @@ val compile_linear :
     + when the setting {!Setting.beam} is [1] or more, each kernel that asks for
       no beam search asks for one of that width, wherever its call lies: in a
       loop, or as a launch's member ({!Shape.is_launch});
-    + its kernels are compiled ({!lower_and_compile}, with [search]).
+    + its kernels are compiled ({!lower_and_compile}, with [search]);
+    + the storage it allocates ({!Op.Alloc}) in global memory is numbered by its
+      order, from [-1] down, so that the result depends on what [linear]
+      computes and on nothing the process made before.
 
     Each call of the result is a call of a compiled {!Op.Program} (a kernel), or
     of an {!Op.Store} of its second argument's storage into its first's (a

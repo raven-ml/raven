@@ -58,8 +58,8 @@ val expand_bitcast : Ops.t -> Ops.t option
 
 val prepare_rangeify :
   cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
-(** [prepare_rangeify ~cores sink] is the tensor graph of the function [sink] in the
-    form {!Rangeify.get_kernel_graph} indexes. Running it leaves in the
+(** [prepare_rangeify ~cores sink] is the tensor graph of the function [sink] in
+    the form {!Rangeify.get_kernel_graph} indexes. Running it leaves in the
     function's parameters and buffers what running [sink] leaves there, up to
     the rounding of the reductions it splits. Call-local storage ({!Op.Alloc})
     holds scratch values, which it may add or remove. In that form:
@@ -69,9 +69,9 @@ val prepare_rangeify :
     - an inline call ({!Ops.is_inline_call}) is its body on its arguments,
       except one a loop runs, which is compiled on its own;
     - effects are in one chain per storage ({!sequence});
-    - a loop of lanes ({!loop_of_lanes}) is one kernel over its lanes, its call's
-      body inlined ({!Ops.end_}), its carries in registers while they fit the
-      private memory [cores] states of a thread ({!Heuristic.cores});
+    - a loop of lanes ({!loop_of_lanes}) is one kernel over its lanes, its
+      call's body inlined ({!Ops.end_}), its carries in registers while they fit
+      the private memory [cores] states of a thread ({!Heuristic.cores});
     - a call compiled on its own takes a run of storage's elements
       ({!contiguous_view}) as one shrink of the storage
       ({!Shape.run_of_storage}), or as the storage where the run is its leading
@@ -106,13 +106,13 @@ val contiguous_view : Ops.t -> (Ops.t * Ops.sint) option
     ordered after effects, a constant, a computed value, or a bitcast whose view
     does not start and end on whole elements of its source at a constant offset.
     [offset] counts elements of [b]'s type: a constant, or an expression of
-    constants and bound variables, through a bitcast only where the view starts
-    and ends on whole elements of its source at every value of the variables. A
-    scalar parameter, in a call's body, counts as a bound variable at its least
-    value. It is [None] otherwise: when the movements reorder, skip, repeat or
-    pad elements, when the offset reads a range or an unbound variable, and when
-    [u] is empty. A run of symbolic size is found along one axis, and may not be
-    along several.
+    constants and bound variables, at every value of which the elements are that
+    run, and through a bitcast only where it starts and ends on whole elements
+    of its source at each. A scalar parameter, in a call's body, counts as a
+    bound variable. It is [None] otherwise: when the movements reorder, skip,
+    repeat or pad elements, when the offset reads a range or an unbound
+    variable, and when [u] is empty. A run of symbolic size is found along one
+    axis, and may not be along several.
 
     A run is found when [u] is shrinks and permutes of a reshape of [b]. Other
     runs are found where the simplified index of [u]'s elements is the range
@@ -124,8 +124,8 @@ val contiguous_view : Ops.t -> (Ops.t * Ops.sint) option
 
 val loop_of_lanes : Ops.t -> bool
 (** [loop_of_lanes e] is [true] iff [e] is a loop of lanes ({!Ops.end_}): an
-    {!Op.End} over weak ranges, or the [0] a range of one point simplifies to, of
-    a back edge of a call. *)
+    {!Op.End} over weak ranges, or the [0] a range of one point simplifies to,
+    of a back edge of a call. *)
 
 val lane_steps : Ops.t list -> Ops.t list
 (** [lane_steps nodes] is the back edges of the loops of lanes among [nodes],
@@ -153,7 +153,27 @@ val sequence : Ops.t -> Ops.t
     the other left nor ordered after it, naming both, if an effect is listed
     over a state that needs it, and on a loop that runs anything but one call,
     or a call over a range that is no {!Ops.Axis_type.Loop} ({!Ops.end_},
-    {!Ops.backedge}). On a loop of lanes it raises as {!Ops.end_} lists: a
-    step holding a loop or code, a write to storage the step is not passed,
-    carries whose lanes overlap, a row written twice, or a flag that is no carry
-    of one boolean. *)
+    {!Ops.backedge}). On a loop of lanes it raises as {!Ops.end_} lists: a step
+    holding a loop or code, a write to storage the step is not passed, carries
+    whose lanes overlap, a row written twice, or a flag that is no carry of one
+    boolean. *)
+
+val trip_reads : Ops.t -> Ops.t
+(** [trip_reads sink] is [sink], a sequenced graph ({!sequence}), with each
+    loop's call reading, each trip, the values it computes from the state the
+    loop writes, in every scope: [sink] and each body it calls, at any depth, a
+    body that changes being sequenced first. A loop's call, the call of an
+    {!Op.End} over {!Ops.Axis_type.Loop} ranges or of a back edge
+    ({!Ops.backedge}) outside a loop of lanes, reads the state its write is
+    over, the state its written arguments name, as each trip starts. An argument
+    that reads that state as the state itself, as a reshape of it, or as a row
+    the loop moves along is read when the call runs. Any other argument reading
+    it is a value the call computes: the call becomes one of a body that
+    computes each such value from its parameters and calls the original body on
+    them, taking the state whole, and taking as they are the storage, rows,
+    variables and values of other states the values read. A body that is no
+    kernel is inlined there ({!Ops.is_inline_call}).
+
+    Raises [Invalid_argument] if such a value reads a value that moves with the
+    loop and is no row of storage, or if an argument stores a value that moves
+    with the loop. *)

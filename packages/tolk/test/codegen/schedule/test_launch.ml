@@ -961,7 +961,7 @@ let peak ~counts linear =
 let storage_order_holds () =
   let big = made_first () in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~capturing:true big
+    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big
   in
   let given = List.map fst (storage big) in
   equal int ~msg:"bytes live at once" 256
@@ -978,7 +978,7 @@ let one_more n =
   match
     Ops.src
       (fst
-         (Schedule.create_linear_with_vars ~capturing:true ~cores:Cores.host big))
+         (Schedule.create_linear_with_vars ~plan:false ~cores:Cores.host big))
   with
   | [ call ] -> (call, x, o)
   | es -> failf "%d entries" (List.length es)
@@ -997,28 +997,16 @@ let loop entries =
 
 (* Two calls, each storing one element into a buffer of four from another: moved
    up beside the first, the second makes its buffers live earlier. *)
-let one_element_calls () =
-  let buf () = Ops.new_buffer "CPU" 4 Float32 in
+let one_element_calls buf =
   let first u = Shape.shrink u [ Some (Int 0, Int 1) ] in
   let into o x = Ops.after o [ Ops.store (first o) Ops.O.(first x + fl 1.) ] in
   Ops.sink [ into (buf ()) (buf ()); into (buf ()) (buf ()) ]
 
-let given big =
-  List.filter (fun u -> Ops.op u = Buffer) (Ops.toposort ~calls:Skip big)
-
-let launched_holding held big =
-  members (fst (Schedule.create_linear_with_vars ~held ~cores:Cores.host big))
-
 let held_one_element () =
-  let big = one_element_calls () in
-  equal (list int) ~msg:"held" [ 2 ] (launched_holding (given big) big);
-  equal (list int) ~msg:"not held" [ 1; 1 ] (launched_holding [] big)
-
-let held_by_default () =
-  let big = one_element_calls () in
-  equal (list int)
-    (launched_holding (given big) big)
-    (members (fst (schedule big)))
+  let launched buf = members (fst (schedule (one_element_calls buf))) in
+  equal (list int) ~msg:"given" [ 2 ] (launched (fun () -> cpu_buffer 4));
+  equal (list int) ~msg:"made" [ 1; 1 ]
+    (launched (fun () -> Shape.alloc ~device:"CPU" [ Int 4 ] Float32))
 
 (* [x] to [t] makes 4 KiB, then [y] to [u] 256 bytes beside it, under a peak of
    [t]'s 4 KiB unless [t] is held. *)
@@ -1861,11 +1849,8 @@ let () =
                gen_calls peak_bounds;
              test
                "a call of one element joins beside storage of many elements \
-                only where it is held"
+                only where the schedule is given it"
                held_one_element;
-             test
-               "the storage held by default is the buffers the arguments name"
-               held_by_default;
              test "held storage counts at no step" held_counts_at_no_step;
              test "storage one loop alone takes counts at no step"
                loop_storage_counts_at_no_step;

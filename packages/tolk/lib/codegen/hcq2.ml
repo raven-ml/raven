@@ -22,14 +22,14 @@ let call_value call v =
       | None -> replace v ~arg:(Param { p with slot = -1 }))
   | _ -> v
 
-let call_values call u =
-  let scalar v = op v = Op.Param && addrspace v = Some Dtype.Alu in
-  let subs =
-    List.map
-      (fun v -> (v, call_value call v))
-      (List.filter scalar (toposort ~calls:Skip u))
-  in
-  substitute ~calls:Skip ~pass:Once u subs
+let call_values call = function
+  | Int n -> Int n
+  | Sym u ->
+      let scalar v = op v = Op.Param && addrspace v = Some Dtype.Alu in
+      let scalars = List.filter scalar (toposort ~calls:Skip u) in
+      Sym
+        (substitute ~calls:Skip ~pass:Once u
+           (List.map (fun v -> (v, call_value call v)) scalars))
 
 let get_call_kernel_args call prg =
   let args = src_without_body call in
@@ -38,9 +38,9 @@ let get_call_kernel_args call prg =
     | Kernel { split = Some s; _ } -> (
         (* A split program a queue launches runs one block, the whole loop. *)
         let iterations =
-          match s.iterations with
+          match call_values call s.iterations with
           | Int n -> const (`Int (Bigint.of_int n))
-          | Sym n -> call_values call n
+          | Sym u -> u
         in
         fun v ->
           match arg v with
@@ -91,7 +91,9 @@ let estimate_uop call =
   match op ast with
   | Op.Program -> (
       match arg (nth ast 0) with
-      | Kernel { estimates = Some e; _ } -> e
+      | Kernel { estimates = Some e; _ } ->
+          let passed = call_values call in
+          { ops = passed e.ops; lds = passed e.lds; mem = passed e.mem }
       | _ -> Renderer.Estimates.zero)
   | Op.Store ->
       let nbytes = bytes_of (nth call 1) in

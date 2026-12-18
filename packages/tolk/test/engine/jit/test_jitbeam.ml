@@ -7,12 +7,13 @@ open Tolk
 
 let devices name = List.assoc name (Run.devices ())
 
-(* A kernel is searched once per process, so each kernel a test lowers adds
-   a constant of its own. *)
+(* A kernel is searched once per process, so each kernel a test lowers adds a
+   constant of its own. *)
 let kernels = ref 0
+let buffer () = Ops.new_buffer "CPU" 4 Float32
 
-(* A call of a kernel storing four floats of [x] plus a new constant into a
-   new buffer on the host, and that buffer. *)
+(* A call of a kernel storing four floats of [x] plus a new constant into a new
+   buffer on the host. *)
 let inc x =
   incr kernels;
   let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
@@ -23,14 +24,11 @@ let inc x =
       ~kernel:(Ops.kernel_info ~name:"inc" ())
       [ Ops.end_ (Ops.store (at 0) (Ops.add (at 1) c)) [ i ] ]
   in
-  let out = Ops.new_buffer "CPU" 4 Float32 in
-  (Ops.call kernel [ out; x ], out)
+  Ops.call kernel [ buffer (); x ]
 
-let buffer () = Ops.new_buffer "CPU" 4 Float32
-
-(* The beam widths the lowering of the entries [entries] of a linear, which
-   read [x] and write [outs], searches with, with BEAM at [width]. *)
-let searched_in ?beam width x (entries, outs) =
+(* The beam widths the lowering of the entries [entries] of a linear searches
+   with, with BEAM at [width]. *)
+let searched_in ?beam width entries =
   let widths = ref [] in
   let search ~samples:_ w s =
     widths := w :: !widths;
@@ -42,27 +40,23 @@ let searched_in ?beam width x (entries, outs) =
       ignore
         (Jit.jit_lower ?beam ~search
            ~targets:(fun n -> Run.target (devices n))
-           ~held_bufs:outs ~inputs:[ x ] ~input_vars:[]
            (Ops.v Op.Linear ~src:entries)));
   !widths
 
 (* The beam widths the lowering searches a new kernel with, with BEAM at
    [width]. *)
-let searched ?beam width =
-  let x = buffer () in
-  let call, out = inc x in
-  searched_in ?beam width x ([ call ], [ out ])
+let searched ?beam width = searched_in ?beam width [ inc (buffer ()) ]
 
-(* A linear of a kernel, a launch of two and a loop of a launch of two:
-   its entries and outputs. *)
+(* The entries of a linear of a kernel, a launch of two and a loop of a launch
+   of two. *)
 let launches x =
   let calls = List.init 5 (fun _ -> inc x) in
-  let call i = fst (List.nth calls i) in
+  let call i = List.nth calls i in
   let r = Ops.range ~axis_type:Loop (Int 2) [ 100 ] in
   let loop =
     Ops.end_ (Ops.v Op.Linear ~src:[ Shape.launch [ call 3; call 4 ] ]) [ r ]
   in
-  ([ call 0; Shape.launch [ call 1; call 2 ]; loop ], List.map snd calls)
+  [ call 0; Shape.launch [ call 1; call 2 ]; loop ]
 
 (* A test that assumes JITBEAM holds [value]. *)
 let under value name f =
@@ -76,8 +70,9 @@ let under value name f =
 let alike (beam, width) (beam', width') =
   let at beam width =
     let shaping =
-      Setting.context [ B (Setting.beam, width) ] (fun () ->
-          Jit.shaping ?beam ())
+      Setting.context
+        [ B (Setting.beam, width) ]
+        (fun () -> Jit.shaping ?beam ())
     in
     (shaping, searched ?beam width)
   in
@@ -87,15 +82,15 @@ let alike (beam, width) (beam', width') =
 
 (* [Jit.width ?beam ()] with BEAM at [beam_setting]. *)
 let width ?beam beam_setting =
-  Setting.context [ B (Setting.beam, beam_setting) ] (fun () ->
-      Jit.width ?beam ())
+  Setting.context
+    [ B (Setting.beam, beam_setting) ]
+    (fun () -> Jit.width ?beam ())
 
 let unset =
   group "JITBEAM unset"
     [
       under None "the width is the beam given, or else BEAM's" (fun () ->
-          equal (list int) [ 4; 2; 0 ]
-            [ width ~beam:4 2; width 2; width 0 ]);
+          equal (list int) [ 4; 2; 0 ] [ width ~beam:4 2; width 2; width 0 ]);
       under None "a width given and BEAM's alike compile alike" (fun () ->
           alike (Some 2, 5) (None, 2));
       under None "BEAM at 0 searches no kernel" (fun () ->
@@ -105,7 +100,7 @@ let unset =
       under None "every kernel is searched, in launches and loops too"
         (fun () ->
           let x = buffer () in
-          equal (list int) [ 2; 2; 2; 2; 2 ] (searched_in 2 x (launches x)));
+          equal (list int) [ 2; 2; 2; 2; 2 ] (searched_in 2 (launches x)));
     ]
 
 let three =
@@ -123,7 +118,7 @@ let three =
       under (Some "3") "every kernel is searched, in launches and loops too"
         (fun () ->
           let x = buffer () in
-          equal (list int) [ 3; 3; 3; 3; 3 ] (searched_in 0 x (launches x)));
+          equal (list int) [ 3; 3; 3; 3; 3 ] (searched_in 0 (launches x)));
       under (Some "3") "BEAM keeps its value once the lowering returns"
         (fun () ->
           equal int 2
@@ -138,8 +133,7 @@ let zero =
   group "JITBEAM=0"
     [
       under (Some "0") "the width is the beam given, or else JITBEAM's"
-        (fun () ->
-          equal (list int) [ 4; 0 ] [ width ~beam:4 2; width 2 ]);
+        (fun () -> equal (list int) [ 4; 0 ] [ width ~beam:4 2; width 2 ]);
       under (Some "0") "no kernel is searched whatever BEAM is" (fun () ->
           equal (list int) [] (searched 2));
     ]

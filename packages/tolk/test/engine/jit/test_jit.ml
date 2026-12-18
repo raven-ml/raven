@@ -37,15 +37,7 @@ let parameters u =
          Ops.op n = Param && (param_arg n).slot >= 0)
        (Ops.toposort ~calls:Skip u))
 
-(* The parameter the [i]th input [u] becomes: of its type, device, size and
-   phase. *)
-let parameter i u =
-  let align, phase = Shape.storage_phase u in
-  Shape.param
-    ~shape:[ Int (Shape.max_numel u) ]
-    ?device:(Ops.device u) ~phase ~align i (Ops.dtype u)
-
-(* The unbound variables the calls of a schedule read, with their bounds. *)
+(* The variables the calls of a schedule read, with their bounds. *)
 let variables linear =
   List.sort_uniq compare
     (List.filter_map
@@ -55,13 +47,41 @@ let variables linear =
              {
                name = Some v;
                addrspace = Alu;
-               bound = None;
                vmin_vmax = Some (lo, hi);
                _;
              } ->
              Some (v, (Dtype.Value.to_int lo, Dtype.Value.to_int hi))
          | _ -> None)
        (Ops.toposort ~calls:Enter linear))
+
+(* The captured schedule [linear] over what its replays give it: an input is the
+   parameter of its slot, a held buffer the extern after the inputs', any other
+   buffer storage the schedule makes, and each variable [input_vars] names is
+   unbound. *)
+let replayable ?(input_vars = []) ~held ~inputs linear =
+  let slots = Ops.Tbl.create 16 in
+  let first_held = List.length inputs in
+  List.iteri
+    (fun i u -> Ops.Tbl.replace slots u (Shape.as_extern u (first_held + i)))
+    held;
+  List.iteri (fun i u -> Ops.Tbl.replace slots u (Shape.param_like u i)) inputs;
+  let given u =
+    match Ops.Tbl.find_opt slots u with
+    | Some slot -> Some (u, slot)
+    | None when Ops.op u = Buffer -> Some (u, Ops.replace ~op:Op.Alloc u)
+    | None when Shape.is_bound_var u && List.mem_assoc (Ops.expr u) input_vars
+      ->
+        Some (u, Shape.unbound u)
+    | None -> None
+  in
+  Ops.substitute ~calls:Skip ~pass:Once linear
+    (List.filter_map given (Ops.toposort ~calls:Skip linear))
+
+(* [linear] lowered, its held buffers bound, as a link takes it. *)
+let lowered ?input_vars ~targets ~held ~inputs linear =
+  Schedule.bind_externs
+    (Array.of_list (inputs @ held))
+    (Jit.jit_lower ~targets (replayable ?input_vars ~held ~inputs linear))
 
 (* The laws, for a captured schedule [captured] holding [held] and reading
    [inputs], and its lowering [lowered]. *)
@@ -86,16 +106,12 @@ let binds_inputs ~inputs captured lowered =
   equal (slist uop Ops.compare)
     (List.concat
        (List.mapi
-          (fun i u -> if List.memq u reached then [ parameter i u ] else [])
+          (fun i u ->
+            if List.memq u reached then [ Shape.param_like u i ] else [])
           inputs))
     (parameters lowered)
 
-(* Lowering twice gives the same schedule, up to the numbers of the storage and
-   placeholders it makes. *)
-let lowers_the_same lower =
-  let first = lower () in
-  equal uop first
-    (Uops.numbered_like first (lower ()))
+let lowers_the_same lower = equal uop (lower ()) (lower ())
 
 (* Replays
 
@@ -171,7 +187,7 @@ let contents = list (array Dtypes.value)
 (* Recorded captures
 
    A case's goldens are its captured schedule, the sink of the buffers the
-   capture holds, the sink of its inputs in the order of their slots, and its
+   capture holds and that of its inputs, in the order of their slots, and its
    lowering, for Clang on x86_64 on the host, PYTHON, a host device that holds
    Python's data, and CPU:1 to CPU:3. The lowering's binaries are its sources'
    bytes. *)
@@ -197,9 +213,10 @@ let capture_binding case =
         | _ -> invalid_arg ("no binding " ^ w))
       (String.split_on_char ' ' (row "vars"))
 
-(* [case] lowered for [targets], by default the recorded target, for which the
-   test skips where Clang compiles nothing. *)
-let lower ?search ?targets case =
+(* [f ~targets linear] for the captured schedule of [case] and [targets], by
+   default the recorded target, for which the test skips where Clang compiles
+   nothing. *)
+let of_case ?targets f case =
   let targets =
     match targets with
     | Some targets -> targets
@@ -207,10 +224,14 @@ let lower ?search ?targets case =
         Clang.here recorded_target.arch;
         fun _ -> recorded_target
   in
-  plain (fun () ->
-      Jit.jit_lower ?search ~targets ~held_bufs:(held case)
-        ~inputs:(inputs case) ~input_vars:(capture_binding case)
-        (captured case))
+  plain (fun () -> f ~targets (captured case))
+
+let lower ?targets case =
+  of_case ?targets
+    (fun ~targets linear ->
+      lowered ~input_vars:(capture_binding case) ~targets ~held:(held case)
+        ~inputs:(inputs case) linear)
+    case
 
 (* The cases of tinygrad's jit tests, by the file they come from. *)
 
@@ -318,8 +339,13 @@ let captures =
 let lowers_as_recorded case =
   let file = case ^ "_lowered.golden" in
   Golden.graph file (fun () ->
-      lower case |> Uops.binaries_as_sources
-      |> Uops.numbered_like (Golden.sink file))
+      of_case
+        (fun ~targets linear ->
+          Jit.jit_lower ~targets
+            (replayable ~input_vars:(capture_binding case) ~held:(held case)
+               ~inputs:(inputs case) linear))
+        case
+      |> Uops.binaries_as_sources)
 
 let recorded =
   group "jit_lower"
@@ -590,9 +616,9 @@ let runs_a_phased_input () =
     Ops.v Op.Linear ~src:[ Ops.call (Lazy.force inc_phased) [ out; input ] ]
   in
   let lowered =
-    Jit.jit_lower
+    lowered
       ~targets:(fun n -> Run.target (devices n))
-      ~held_bufs:[ out ] ~inputs:[ input ] ~input_vars:[] linear
+      ~held:[ out ] ~inputs:[ input ] linear
   in
   binds_inputs ~inputs:[ input ] linear lowered;
   let dst = Run.buffer Rig.host Float32 (Array.make 4 (`Float 0.)) in
@@ -620,9 +646,9 @@ let scratch_starts ~no_memory_planner () =
     Setting.context
       [ B (Setting.no_memory_planner, no_memory_planner) ]
       (fun () ->
-        Jit.jit_lower
+        lowered
           ~targets:(fun n -> Run.target (devices n))
-          ~held_bufs:[ out; src ] ~inputs:[] ~input_vars:[] linear)
+          ~held:[ out; src ] ~inputs:[] linear)
   in
   equal
     (list (pair int int))
@@ -683,7 +709,7 @@ let capture_with_variables () =
   in
   let linear, _ =
     Schedule.create_linear_with_vars
-      ~cores:Cores.host ~capturing:true (Ops.sink [ out ])
+      ~cores:Cores.host ~plan:false (Ops.sink [ out ])
   in
   (linear, out, src)
 
@@ -700,9 +726,9 @@ let bindings_of name linear =
 let unbinds_capture_variables () =
   let linear, out, src = capture_with_variables () in
   let lowered =
-    Jit.jit_lower
+    lowered
       ~targets:(fun n -> Run.target (devices n))
-      ~held_bufs:[ Ops.buf_uop out; src ] ~inputs:[] ~input_vars:[ ("n", 5) ]
+      ~held:[ Ops.buf_uop out; src ] ~inputs:[] ~input_vars:[ ("n", 5) ]
       linear
   in
   equal (list (option int)) ~msg:"n, the capture's" [ None ]
@@ -745,14 +771,14 @@ let merged_custom_kernels (k1, k2) () =
     List.hd (Shape.custom_kernel [ out; bound; src ] add)
   in
   let linear, vars =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~capturing:true
+    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
       (Ops.sink [ custom out1 k1; custom out2 k2 ])
   in
   equal int ~msg:"kernels" 1 (List.length (Ops.src linear));
   let lowered =
-    Jit.jit_lower
+    lowered
       ~targets:(fun n -> Run.target (devices n))
-      ~held_bufs:[ out1; out2; src ] ~inputs:[] ~input_vars:vars linear
+      ~held:[ out1; out2; src ] ~inputs:[] ~input_vars:vars linear
   in
   let ints xs = Array.map (fun x -> `Int (Bigint.of_int x)) xs in
   let dst1 = Run.buffer Rig.host Int32 (ints [| 0 |])
@@ -778,9 +804,9 @@ let merged_custom_kernels (k1, k2) () =
 let storage_of_lowered () =
   let linear, out, src = capture_with_variables () in
   let lowered =
-    Jit.jit_lower
+    lowered
       ~targets:(fun n -> Run.target (devices n))
-      ~held_bufs:[ Ops.buf_uop out; src ] ~inputs:[] ~input_vars:[] linear
+      ~held:[ Ops.buf_uop out; src ] ~inputs:[] linear
   in
   List.filter_map
     (fun u ->
@@ -808,9 +834,9 @@ let arenas_lowered () =
         ]
   in
   let lowered =
-    Jit.jit_lower
+    lowered
       ~targets:(fun n -> Run.target (devices n))
-      ~held_bufs:[ input; out ] ~inputs:[] ~input_vars:[] linear
+      ~held:[ input; out ] ~inputs:[] linear
   in
   List.filter_map
     (fun u ->
@@ -843,9 +869,7 @@ let captured_variables =
     ]
 
 let lower_drawn (linear, held, inputs) =
-  Jit.jit_lower
-    ~targets:(fun n -> Run.target (devices n))
-    ~held_bufs:held ~inputs ~input_vars:[] linear
+  lowered ~targets:(fun n -> Run.target (devices n)) ~held ~inputs linear
 
 let replays_drawn d =
   let ((linear, held, inputs) as c) = capture_of d in
@@ -877,9 +901,13 @@ let drawn_laws =
         drawn (fun d ->
           let ((linear, _, inputs) as c) = capture_of d in
           binds_inputs ~inputs linear (lower_drawn c));
-      prop "lowers a drawn capture the same twice" drawn (fun d ->
-          let c = capture_of d in
-          lowers_the_same (fun () -> lower_drawn c));
+      prop "lowers one drawn capture over other buffers to one schedule" drawn
+        (fun d ->
+          lowers_the_same (fun () ->
+              let linear, held, inputs = capture_of d in
+              Jit.jit_lower
+                ~targets:(fun n -> Run.target (devices n))
+                (replayable ~held ~inputs linear)));
     ]
 
 let () =

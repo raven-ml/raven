@@ -14,8 +14,9 @@
 13 Ops.STORE dtypes.void [3, 12]
 14 Ops.END dtypes.void [13, 2]
 15 Ops.SINK dtypes.void [14] KernelInfo()
-16 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
-17 Ops.PARAM dtypes.f32 [4] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
-18 Ops.CALL dtypes.void [15, 16, 17] CallInfo()
-19 Ops.LINEAR dtypes.void [18]
+16 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+17 Ops.EXTERN dtypes.f32 [4] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+18 Ops.EXTERN dtypes.weakint [6] ParamArg(slot=2, dtype=dtypes.weakint, vmin_vmax=(1, 10), addrspace=AddrSpace.ALU)
+19 Ops.CALL dtypes.void [15, 16, 17, 18] CallInfo()
+20 Ops.LINEAR dtypes.void [19]
 

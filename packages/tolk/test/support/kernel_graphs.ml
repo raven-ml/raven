@@ -52,8 +52,8 @@ let initial buffers (scratch, (p : Ops.param_arg), size) =
 
 (* [kernel_writes ~vars ~params values_of call] is what the kernel [call] calls
    writes, each storage argument [a] holding [values_of a], each variable its
-   value, bound or in [vars], and each scalar parameter no argument binds the
-   value [params] gives its slot. *)
+   value, bound or in [vars], and each scalar parameter or extern the value
+   [params] gives its slot. *)
 let kernel_writes ~vars ~params:enclosing values_of call =
   let bind (buffers, params) (k, a) =
     match (storage_of a, Ops.arg a) with
@@ -62,6 +62,8 @@ let kernel_writes ~vars ~params:enclosing values_of call =
     | None, Param { bound = Some v; _ } -> (buffers, (k, v) :: params)
     | None, Param { name = Some n; _ } when List.mem_assoc n vars ->
         (buffers, (k, List.assoc n vars) :: params)
+    | None, Param { slot; _ } when List.mem_assoc slot enclosing ->
+        (buffers, (k, List.assoc slot enclosing) :: params)
     | None, _ when Ops.op a <> Param && Ops.op a <> Extern -> (
         match Shape.ssimplify a with
         | Int n -> (buffers, (k, Dtype.Value.of_int n) :: params)

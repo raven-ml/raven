@@ -15,48 +15,14 @@ let width ?beam () =
       | Some beam -> beam
       | None -> Setting.value Setting.beam)
 
-(* The settings a lowering compiles under: BEAM at its width, and JITBEAM,
-   read by then, unset. *)
+(* The settings a lowering compiles under: BEAM at its width, and JITBEAM, read
+   by then, unset. *)
 let bindings ?beam () =
   [ Setting.B (Setting.beam, width ?beam ()); B (Setting.jitbeam, None) ]
 
 let shaping ?beam () = Setting.shaping_under (bindings ?beam ())
 
-let jit_lower ?beam ?search ~targets ~held_bufs ~inputs ~input_vars
-    linear =
-  let param i u =
-    let align, phase = Shape.storage_phase u in
-    ( u,
-      Shape.param
-        ~shape:[ Int (Shape.max_numel u) ]
-        ?device:(Ops.device u) ~phase ~align i (Ops.dtype u) )
-  in
-  let linear =
-    Ops.substitute ~calls:Skip ~pass:Once linear (List.mapi param inputs)
-  in
-  (* The input variables change every run, which binds them: they are
-     unbound. Any other binding was fixed at capture and stays. *)
-  let unbound =
-    List.filter_map
-      (fun v ->
-        if Shape.is_bound_var v && List.mem_assoc (Ops.expr v) input_vars then
-          Some (v, Shape.unbound v)
-        else None)
-      (Ops.toposort ~calls:Skip linear)
-  in
-  let linear = Ops.substitute ~calls:Skip ~pass:Once linear unbound in
-  (* The buffers left unheld hold only what one run computes: they become
-     storage of the program, which is planned, and allocated where the program
-     is linked. *)
-  let scratch =
-    List.filter_map
-      (fun u ->
-        if Ops.op u = Op.Buffer && not (List.memq u held_bufs) then
-          Some (u, Ops.replace ~op:Op.Alloc u)
-        else None)
-      (Ops.toposort ~calls:Skip linear)
-  in
-  let linear = Ops.substitute ~calls:Skip ~pass:Once linear scratch in
+let jit_lower ?beam ?search ~targets linear =
   let linear = Memory.memory_plan_rewrite linear in
   Setting.context (bindings ?beam ()) (fun () ->
       Compile.compile_linear ?search ~targets linear)

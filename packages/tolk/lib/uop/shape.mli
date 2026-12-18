@@ -509,6 +509,12 @@ val param_like : ?name:string -> Ops.t -> int -> Ops.t
 
     Raises [Invalid_argument] if the phase does not fit [u]'s type. *)
 
+val as_extern : Ops.t -> int -> Ops.t
+(** [as_extern u slot] is the {!Op.Extern} in [slot] that stands for [u],
+    storage or a variable, in a function that does not know which it is given:
+    of [u]'s size, type, device, phase, alignment and bounds, without its name
+    or its value. *)
+
 val is_run : Ops.t -> bool
 (** [is_run s] is whether [s] is an {!Op.Shrink} to a run of its source's
     elements, in row-major order, wherever it starts: its axes of one element
@@ -617,6 +623,11 @@ val divide_exact : Ops.t -> Ops.t -> Ops.t option
 (** [divide_exact u d] is [u / d] if it divides exactly. *)
 
 (** {1:calls Calls} *)
+
+val pm_resolve_params : (Ops.t option array, Ops.t) Ops.Pattern_matcher.t
+(** [pm_resolve_params] replaces each parameter by the element of the context at
+    its slot, if any: a call's arguments, for the parameters of its body. A free
+    variable, at slot [-1], stays. *)
 
 val store_call : Ops.t -> Ops.t -> Ops.t
 (** [store_call dst src] is the call that copies [src] into [dst], [src]

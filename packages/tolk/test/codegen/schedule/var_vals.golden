@@ -26,7 +26,6 @@ roll_from_self	-
 select_no_lane	-
 select_one_lane	-
 select_no_lane_rows	-
-assign_double_diamond	-
 assign_reads_behind_other_after	-
 read_then_overwrite	-
 read_join_of_assigned	-
@@ -71,4 +70,4 @@ variable_reduce	v=5
 variable_two	v=4 w=7
 variable_same	v=4
 variable_offset	i=2
-variable_unused	-
+variable_unused	v=3

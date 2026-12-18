@@ -61,9 +61,5 @@
 60 Ops.REDUCE dtypes.f32 [59] (Ops.ADD, 3)
 61 Ops.STORE dtypes.void [6, 60]
 62 Ops.AFTER dtypes.f32 [6, 61]
-63 Ops.STACK dtypes.weakint [2, 2, 3, 4, 4, 2, 2, 2]
-64 Ops.RESHAPE dtypes.f32 [62, 63]
-65 Ops.STACK dtypes.weakint [2, 3, 4, 4]
-66 Ops.RESHAPE dtypes.f32 [64, 65]
-67 Ops.SINK dtypes.void [66]
+63 Ops.SINK dtypes.void [62]
 

@@ -1,15 +1,15 @@
 0 Ops.CONST dtypes.weakint [] 1
-1 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=4, dtype=dtypes.i32, device="CPU")
-2 Ops.STACK dtypes.void []
-3 Ops.RESHAPE dtypes.i32 [1, 2]
-4 Ops.CONST dtypes.weakint [] 2
-5 Ops.BUFFER dtypes.i32 [4] ParamArg(slot=2, dtype=dtypes.i32, device="CPU")
-6 Ops.REDUCE dtypes.i32 [5] (Ops.ADD, 1)
-7 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=3, dtype=dtypes.i32, device="CPU")
-8 Ops.AFTER dtypes.i32 [7, 6]
-9 Ops.RESHAPE dtypes.i32 [8, 2]
-10 Ops.ADD dtypes.i32 [6, 9]
-11 Ops.STORE dtypes.void [3, 10]
-12 Ops.AFTER dtypes.i32 [3, 11]
-13 Ops.SINK dtypes.void [12]
+1 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=3, dtype=dtypes.i32, device="CPU")
+2 Ops.CONST dtypes.weakint [] 2
+3 Ops.BUFFER dtypes.i32 [2] ParamArg(slot=2, dtype=dtypes.i32, device="CPU")
+4 Ops.REDUCE dtypes.i32 [3] (Ops.ADD, 1)
+5 Ops.AFTER dtypes.i32 [1, 4]
+6 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=4, dtype=dtypes.i32, device="CPU")
+7 Ops.STACK dtypes.void []
+8 Ops.RESHAPE dtypes.i32 [6, 7]
+9 Ops.RESHAPE dtypes.i32 [5, 7]
+10 Ops.ADD dtypes.i32 [4, 9]
+11 Ops.STORE dtypes.void [8, 10]
+12 Ops.AFTER dtypes.i32 [8, 11]
+13 Ops.SINK dtypes.void [5, 12]
 

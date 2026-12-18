@@ -4,31 +4,39 @@ Each case is a function that tinygrad's tests jit, captured by `TinyJit` on
 its second call over realized buffers, on the CPU host and CPU:1 to CPU:3,
 which compile for Clang on x86_64. No program compiles: a program's binary is
 its source's bytes. For each case:
-- `<case>.golden` is the captured schedule, every call of the function;
-- `<case>_held.golden` the sink of the buffers the capture holds that the
-  schedule reaches, by slot, and `<case>_inputs.golden` the sink of its input
-  buffers, in the order of their parameters;
-- `<case>_lowered.golden` is what `jit_lower` makes of them.
+- `<case>.golden` is the captured schedule, every call of the function, over
+  the storage and the bound variables its exports are given;
+- `<case>_held.golden` the sink of the buffers the capture holds, in the order
+  of their slots, and `<case>_inputs.golden` the sink of its input buffers, in
+  the order of their parameters;
+- `<case>_lowered.golden` is the schedule it runs each time: its inputs in
+  parameters, its held buffers in the externs after them, its other storage
+  planned, its variables unbound, and its kernels compiled.
 
 `captures.golden` gives each case's variables with the values the capture
 binds.
 """
 
+import sys
+
 from golden import graph, table
 from tinygrad import Tensor, TinyJit, Variable, dtypes, nn
 from tinygrad.device import Compiler
-from tinygrad.helpers import DEV
+from tinygrad.helpers import DEV, SCACHE
 from tinygrad.uop.ops import Ops, UOp
+import tinygrad.codegen.compile as compiler
 import tinygrad.engine.jit as jit
-import tinygrad.engine.realize as realize
 
 DEV.value = "CPU::x86_64,x86-64"
+# A case's goldens come from captures of their own, which number its storage
+# alike where none reads another's schedules from disk.
+SCACHE.value = 1
 Compiler.compile_cached = lambda self, src: src.encode()
 # Workers compile in processes of their own, with tinygrad's compilers.
-realize.get_worker_pool = lambda: None
+compiler.get_worker_pool = lambda: None
 # tolk's compile_linear ends once the kernels are compiled: rig runs the calls
 # as they are, so tolk batches none into command queues.
-realize.hcq_compile = lambda linear, *args, **kwargs: linear
+compiler.hcq_compile = lambda linear, profile: compiler.lower_and_compile(linear)
 
 
 class Captured(Exception):
@@ -38,25 +46,30 @@ class Captured(Exception):
 def capture(case):
     """(linear, held, inputs, var_vals, lowered) of the case's capture."""
     fn, args = CASES[case]()
-    seen, lower = [], jit.jit_lower
-
-    def record(linear, held_bufs, input_uops, input_vars):
-        seen.append((linear, held_bufs, input_uops, lower(linear, held_bufs, input_uops, input_vars)))
-        raise Captured
-
+    calls, seen, compile_linear = [], [], jit.compile_linear
     jf = TinyJit(fn)
     jf.cnt = 1
-    var_vals = jit._prepare_jit_inputs(args, {})[1]
-    jit.jit_lower = record
+    add_export = jf.add_export
+
+    def record_export(fn, externs):
+        add_export(fn, externs)
+        linear, given = jf._exports[-1]
+        calls.extend(linear.substitute(given, walk=True).src)
+
+    def record(linear, **kwargs):
+        captured = sys._getframe(1).f_locals
+        seen.append((captured["held"], captured["input_buf_uops"], captured["capture_var_vals"], compile_linear(linear, **kwargs)))
+        raise Captured
+
+    jf.add_export, jit.compile_linear = record_export, record
     try:
         jf(*args)
     except Captured:
         pass
     finally:
-        jit.jit_lower = lower
-    (linear, held, inputs, lowered), = seen
-    reached = set(linear.toposort())
-    return linear, sorted((b for b in held if b in reached), key=lambda b: b.arg.slot), inputs, var_vals, lowered
+        jit.compile_linear = compile_linear
+    (held, inputs, var_vals, lowered), = seen
+    return UOp(Ops.LINEAR, src=tuple(calls)), held, inputs, var_vals, lowered
 
 
 # Buffers

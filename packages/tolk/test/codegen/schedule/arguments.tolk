@@ -1,4 +1,4 @@
-# tolk D160 D202 D330 golden=98d47278f21f0933e0f2b19a1f848fa9
+# tolk D160 D202 D330 golden=a754d062b34edf1465e27318fd893367
 graph	arguments
 add_kernels	-
 sum_kernels	-
@@ -82,4 +82,4 @@ variable_reduce_kernels	2=5
 variable_two_kernels	1=4 4=7
 variable_same_kernels	1=4
 variable_offset_kernels	2=2
-variable_unused_kernels	2=3
+variable_unused_kernels	-

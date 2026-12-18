@@ -2,7 +2,8 @@
 schedule calls, and of the call readers of tinygrad/codegen/hcq2.py.
 
 Each program is a `Tensor` program realized on the CPU: `<program>.golden` is
-its schedule, as `create_linear_with_vars` returns it, and
+its schedule, as `create_linear` makes it of the exported function, over the
+storage and the bound variables the function is given, and
 `<program>_compiled.golden` that schedule after `lower_and_compile`, each
 kernel compiled for Clang on x86_64. No case compiles: a program's binary is
 its source's bytes.
@@ -25,7 +26,6 @@ from tinygrad.helpers import DEV, Context
 from tinygrad.uop.ops import KernelInfo, Ops, UOp, sym_infer
 import tinygrad.codegen.compile as compiler
 import tinygrad.codegen.hcq2 as hcq2
-import tinygrad.tensor
 
 DEV.value = "CPU::x86_64,x86-64"
 Compiler.compile_cached = lambda self, src: src.encode()
@@ -34,21 +34,12 @@ compiler.get_worker_pool = lambda: None
 
 
 def scheduled(program):
-    """The (linear, var_vals) that realizing the tensors of `program()` makes
-    last."""
-    linears, create = [], tinygrad.tensor.create_linear_with_vars
-
-    def capture(sink):
-        linears.append(out := create(sink))
-        return out
-
-    tinygrad.tensor.create_linear_with_vars = capture
-    try:
-        first, *rest = tensors if isinstance(tensors := program(), tuple) else (tensors,)
-        first.linear_with_vars(*rest)
-    finally:
-        tinygrad.tensor.create_linear_with_vars = create
-    return linears[-1]
+    """The schedule that realizing the tensors of `program()` runs, its externs
+    bound, and the value of each variable it is given."""
+    first, *rest = tensors if isinstance(tensors := program(), tuple) else (tensors,)
+    linear, externs = first.linear_with_externs(*rest)
+    given = {x.as_extern(i): x for i, x in enumerate(externs)}
+    return linear.substitute(given, walk=True), {x.expr: x.arg.val for x in externs if x.is_bound_var}
 
 
 def empty(*shape, dtype=dtypes.float, device=None): return Tensor.empty(*shape, dtype=dtype, device=device)

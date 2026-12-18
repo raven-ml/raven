@@ -1,8 +1,6 @@
 0 Ops.CONST dtypes.weakint [] 16
-1 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU:1")
-2 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, device="CPU:2")
-3 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=5, dtype=dtypes.f32, device="CPU:1")
-4 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=8, dtype=dtypes.f32, device="CPU:2")
-5 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=9, dtype=dtypes.f32, device="CPU:1")
-6 Ops.SINK dtypes.void [1, 2, 3, 4, 5]
+1 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=7, dtype=dtypes.f32, device="CPU:1")
+2 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=12, dtype=dtypes.f32, device="CPU:2")
+3 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=13, dtype=dtypes.f32, device="CPU:1")
+4 Ops.SINK dtypes.void [1, 2, 3]
 

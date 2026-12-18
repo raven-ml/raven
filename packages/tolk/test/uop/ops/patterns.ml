@@ -1857,6 +1857,24 @@ let module_matchers =
       ];
   ]
 
+let flattening =
+  let linear src = Ops.v Op.Linear ~src in
+  let flat u =
+    Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u
+      (After_sources Ops.pm_flatten_linear)
+  in
+  group "pm_flatten_linear"
+    [
+      test "Linears nested in Linears are inlined in order" (fun () ->
+          let nested =
+            linear [ linear [ c1; linear [ c2 ] ]; c3 ]
+          in
+          equal uop (linear [ c1; c2; c3 ]) (flat nested));
+      test "a flat Linear stays" (fun () ->
+          let u = linear [ c1; c2 ] in
+          equal uop u (flat u));
+    ]
+
 let groups =
   [
     upat;
@@ -1871,5 +1889,6 @@ let groups =
     substituting;
     assumings;
     pm_substitutes;
+    flattening;
   ]
   @ module_matchers

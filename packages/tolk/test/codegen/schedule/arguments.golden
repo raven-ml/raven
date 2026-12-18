@@ -26,7 +26,6 @@ roll_from_self_kernels	-
 select_no_lane_kernels	-
 select_one_lane_kernels	-
 select_no_lane_rows_kernels	-
-assign_double_diamond_kernels	-
 assign_reads_behind_other_after_kernels	-
 read_then_overwrite_kernels	-
 read_join_of_assigned_kernels	-
@@ -76,4 +75,4 @@ variable_reduce_kernels	2=5
 variable_two_kernels	1=4 4=7
 variable_same_kernels	1=4
 variable_offset_kernels	2=2
-variable_unused_kernels	2=3
+variable_unused_kernels	-

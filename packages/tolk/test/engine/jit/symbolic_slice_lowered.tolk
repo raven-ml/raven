@@ -1,4 +1,4 @@
-# tolk D141 D151 golden=317d76f5aee52271da5ade532d00b0b8
+# tolk D141 D151 golden=0b59e766190737ee8a6b57508d1b073d
 0 Ops.CONST dtypes.weakint [] 4
 1 Ops.CONST dtypes.weakint [] 24
 2 Ops.PARAM dtypes.u8 [1] ParamArg(slot=0, dtype=dtypes.u8, name="args")
@@ -45,16 +45,17 @@
 43 Ops.ADD dtypes.f32 [40, 42]
 44 Ops.STORE dtypes.void [10, 43]
 45 Ops.SINK dtypes.void [44, 44, 44, 44] KernelInfo(name="E_2_2", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(2, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.UPCAST))), estimates=Estimates(ops=4, lds=32, mem=32), optimized=True)
-46 Ops.LINEAR dtypes.void [1, 2, 0, 9, 17, 18, 19, 4, 5, 3, 6, 7, 12, 13, 14, 15, 11, 16, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 8, 40, 10, 41, 42, 43, 44, 45]
-47 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void E_2_2(unsigned char* restrict args_24) {\n  int val0 = (*(((int*)(args_24))+4));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+1));\n  float val3 = (*(((float*)(val2))+(val0+33)));\n  float val4 = (*(((float*)(val2))+(val0+34)));\n  float val5 = (*(((float*)(val2))+(val0+44)));\n  float val6 = (*(((float*)(val2))+(val0+45)));\n  *((float4*)((((float*)(val1))+0))) = ((float4){val3,val4,val5,val6}+1.0f);\n}\n"
-48 Ops.BINARY dtypes.u8 [] b"typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void E_2_2(unsigned char* restrict args_24) {\n  int val0 = (*(((int*)(args_24))+4));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+1));\n  float val3 = (*(((float*)(val2))+(val0+33)));\n  float val4 = (*(((float*)(val2))+(val0+34)));\n  float val5 = (*(((float*)(val2))+(val0+44)));\n  float val6 = (*(((float*)(val2))+(val0+45)));\n  *((float4*)((((float*)(val1))+0))) = ((float4){val3,val4,val5,val6}+1.0f);\n}\n"
+46 Ops.LINEAR dtypes.void [1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 0, 9, 17, 18, 19, 11, 16, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 8, 10, 40, 41, 42, 43, 44, 45]
+47 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void E_2_2(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  int val2 = (*(((int*)(args_24))+4));\n  float val3 = (*(((float*)(val1))+(val2+33)));\n  float val4 = (*(((float*)(val1))+(val2+34)));\n  float val5 = (*(((float*)(val1))+(val2+44)));\n  float val6 = (*(((float*)(val1))+(val2+45)));\n  *((float4*)((((float*)(val0))+0))) = ((float4){val3,val4,val5,val6}+1.0f);\n}\n"
+48 Ops.BINARY dtypes.u8 [] b"typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void E_2_2(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  int val2 = (*(((int*)(args_24))+4));\n  float val3 = (*(((float*)(val1))+(val2+33)));\n  float val4 = (*(((float*)(val1))+(val2+34)));\n  float val5 = (*(((float*)(val1))+(val2+44)));\n  float val6 = (*(((float*)(val1))+(val2+45)));\n  *((float4*)((((float*)(val0))+0))) = ((float4){val3,val4,val5,val6}+1.0f);\n}\n"
 49 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 50 Ops.PARAM dtypes.f32 [11] ParamArg(slot=1, dtype=dtypes.f32)
 51 Ops.STACK dtypes.void []
-52 Ops.PARAM dtypes.i32 [51] ParamArg(slot=2, dtype=dtypes.i32, vmin_vmax=(1, 10), name="i", addrspace=AddrSpace.ALU)
+52 Ops.PARAM dtypes.i32 [51] ParamArg(slot=2, dtype=dtypes.i32, vmin_vmax=(1, 10), addrspace=AddrSpace.ALU)
 53 Ops.PROGRAM dtypes.void [45, 46, 47, 48] ProgramInfo(params=(%49, %50, %52), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", arch="x86_64,x86-64"))
-54 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
+54 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 55 Ops.PARAM dtypes.f32 [11] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
-56 Ops.CALL dtypes.void [53, 54, 55] CallInfo()
-57 Ops.LINEAR dtypes.void [56]
+56 Ops.PARAM dtypes.weakint [51] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(1, 10), name="i", addrspace=AddrSpace.ALU)
+57 Ops.CALL dtypes.void [53, 54, 55, 56] CallInfo()
+58 Ops.LINEAR dtypes.void [57]
 

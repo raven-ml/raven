@@ -435,8 +435,8 @@ let rows =
     ]
 
 (* Graphs: a golden's storage has tinygrad's slots. chained_functions calls one
-   body three times, each with call-local storage, which its schedule makes into
-   buffers of fresh slots. *)
+   body three times, each with call-local storage, which its schedule makes anew
+   in fresh slots. *)
 
 let slots u =
   List.filter_map
@@ -446,11 +446,10 @@ let slots u =
 let schedules_apart () =
   let big = Golden.sink "../codegen/schedule/chained_functions.golden" in
   let linear, _ = Schedule.create_linear_with_vars ~cores:Cores.host big in
-  let held = Ops.backward_slice_with_self ~calls:Skip big in
   let made =
     List.concat_map slots
       (List.filter
-         (fun n -> Ops.op n = Buffer && not (Ops.Nodes.mem n held))
+         (fun n -> Ops.op n = Alloc)
          (Ops.toposort ~calls:Enter linear))
   in
   not_equal (list int) [] made;

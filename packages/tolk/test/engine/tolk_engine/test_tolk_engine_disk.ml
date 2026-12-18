@@ -108,6 +108,22 @@ let scaled k () =
     held = [ ci ];
   }
 
+(* [x * v + w * v'], the variable [v] bound to [v] and to [v']. *)
+let weighted v v' () =
+  let bound k =
+    let int n = `Int (Bigint.of_int n) in
+    let n = Ops.variable ~dtype:Int32 "v" (int 0) (int 9) in
+    Ops.cast (Shape.bind n (int k)) Float32
+  in
+  let ((x, _) as xi) = storage [| 4.; 5. |] in
+  let ((w, _) as wi) = storage [| 1.; -2. |] in
+  let ((out, _) as oi) = storage [| 0.; 0. |] in
+  {
+    sink = Ops.sink [ stored out Ops.O.((x * bound v) + (w * bound v')) ];
+    inputs = [ xi; wi; oi ];
+    held = [];
+  }
+
 let cases =
   [
     ("arithmetic", arithmetic);
@@ -118,6 +134,10 @@ let cases =
     ("sub_ba", subtraction ~swapped:true);
     ("times_two", scaled 2.);
     ("times_three", scaled 3.);
+    ("at_two", weighted 2 2);
+    ("at_three", weighted 3 3);
+    ("at_two_and_three", weighted 2 3);
+    ("at_three_and_two", weighted 3 2);
   ]
 
 (* What each input holds after a run of the case, as Tensors computes the
@@ -244,6 +264,22 @@ let held_buffers () =
   equal ~msg:"programs made" int 0 three.programs;
   equal values (expected "times_three") three.values
 
+(* A variable's value is a run's: the entry made at one value serves another. *)
+let other_value () =
+  let db = Disk_cache.fresh () in
+  ignore (output "at_two" db);
+  let three = output "at_three" db in
+  equal ~msg:"programs made" int 0 three.programs;
+  equal values (expected "at_three") three.values
+
+(* The calls that read a name of several values pass each its own, whatever the
+   values of the process that made the entry. *)
+let several_values () =
+  let db = Disk_cache.fresh () in
+  List.iter
+    (fun part -> equal ~msg:part values (expected part) (output part db).values)
+    [ "at_two"; "at_two_and_three"; "at_three_and_two" ]
+
 (* A sink renumbered reads the entry the first numbering made. *)
 let renumbering () =
   let db = Disk_cache.fresh () in
@@ -328,6 +364,8 @@ let () =
                renumbering;
              test "with its inputs in other places makes its own" positions;
              test "binds its own held buffers" held_buffers;
+             test "at another value of its variable reads it back" other_value;
+             test "passes each value of a name bound to several" several_values;
            ];
          group "an entry of other sources is made anew, and replaced"
            [

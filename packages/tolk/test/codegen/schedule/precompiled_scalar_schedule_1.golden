@@ -5,17 +5,19 @@
 4 Ops.PARAM dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32)
 5 Ops.INDEX dtypes.i32 [4, 2]
 6 Ops.STACK dtypes.void []
-7 Ops.PARAM dtypes.i32 [6] ParamArg(slot=1, dtype=dtypes.i32, addrspace=AddrSpace.ALU)
+7 Ops.PARAM dtypes.i32 [6] ParamArg(slot=2, dtype=dtypes.i32, addrspace=AddrSpace.ALU)
 8 Ops.MUL dtypes.i32 [5, 7]
 9 Ops.STORE dtypes.void [3, 8]
 10 Ops.END dtypes.void [9, 2]
 11 Ops.SINK dtypes.void [10] KernelInfo()
 12 Ops.PARAM dtypes.i32 [0] ParamArg(slot=2, dtype=dtypes.i32, device="CPU")
 13 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32, device="CPU")
-14 Ops.CALL dtypes.void [11, 12, 13] CallInfo()
-15 Ops.LINEAR dtypes.void [14]
-16 Ops.PARAM dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
-17 Ops.PARAM dtypes.i32 [6] ParamArg(slot=2, dtype=dtypes.i32, vmin_vmax=(1, 8), addrspace=AddrSpace.ALU)
-18 Ops.CALL dtypes.void [15, 16, 17, 13] CallInfo(precompile=True)
-19 Ops.LINEAR dtypes.void [18]
+14 Ops.PARAM dtypes.i32 [6] ParamArg(slot=1, dtype=dtypes.i32, addrspace=AddrSpace.ALU)
+15 Ops.CALL dtypes.void [11, 12, 13, 14] CallInfo()
+16 Ops.LINEAR dtypes.void [15]
+17 Ops.EXTERN dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
+18 Ops.EXTERN dtypes.i32 [6] ParamArg(slot=2, dtype=dtypes.i32, vmin_vmax=(1, 8), addrspace=AddrSpace.ALU)
+19 Ops.EXTERN dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32, device="CPU")
+20 Ops.CALL dtypes.void [16, 17, 18, 19] CallInfo(precompile=True)
+21 Ops.LINEAR dtypes.void [20]
 

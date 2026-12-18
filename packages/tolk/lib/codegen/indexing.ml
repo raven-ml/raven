@@ -215,10 +215,7 @@ let extent rs =
   in
   List.fold_left times 1. rs
 
-let moves_with_loop u =
-  List.exists
-    (fun r -> Axis_type.equal (axis_type r) Axis_type.Loop)
-    (Nodes.to_list (ranges u))
+let moves_with_loop u = List.exists is_loop_range (Nodes.to_list (ranges u))
 
 let rec digit x =
   match (op x, src x) with

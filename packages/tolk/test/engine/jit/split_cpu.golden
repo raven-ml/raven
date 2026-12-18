@@ -13,15 +13,15 @@
 12 Ops.STORE dtypes.void [7, 11]
 13 Ops.END dtypes.void [12, 3, 5]
 14 Ops.SINK dtypes.void [13] KernelInfo()
-15 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=4, dtype=dtypes.f32, device="CPU:1")
+15 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=5, dtype=dtypes.f32, device="CPU:1")
 16 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU:1")
 17 Ops.CALL dtypes.void [14, 15, 16] CallInfo()
-18 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=5, dtype=dtypes.f32, device="CPU:1")
+18 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=7, dtype=dtypes.f32, device="CPU:1")
 19 Ops.CALL dtypes.void [14, 18, 15] CallInfo()
-20 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=6, dtype=dtypes.f32, device="CPU")
-21 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
+20 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=8, dtype=dtypes.f32, device="CPU")
+21 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
 22 Ops.CALL dtypes.void [14, 20, 21] CallInfo()
-23 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=7, dtype=dtypes.f32, device="CPU:1")
+23 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=10, dtype=dtypes.f32, device="CPU:1")
 24 Ops.CALL dtypes.void [14, 23, 18] CallInfo()
 25 Ops.LINEAR dtypes.void [17, 19, 22, 24]
 

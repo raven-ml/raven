@@ -49,6 +49,7 @@ The modules not named after their file:
 | `codegen/opt/__init__.py` | `lib/codegen/opt/opt.ml` | `Opt` |
 | `renderer/__init__.py` | `lib/renderer/renderer.ml` | `Renderer` |
 | `codegen/__init__.py`'s schedule linearizer, `create_schedule` to `create_linear` | `lib/codegen/schedule.ml` | `Schedule` |
+| `tensor.py`'s `pm_export` with `to_extern`, `canonicalize_alloc` and `export_call`, and the binding of its externs, `link_linear`'s in `engine/realize.py` | `lib/codegen/schedule.ml` | `Schedule`'s `export`, `bind_externs` and `bindings`: the caller gives tolk a graph over its buffers, as `Tensor.realize` gives it to `Tensor.export` |
 | `runtime/ops_metal.py`, its `MetalCompiler` | `lib/runtime/support/compiler_metal.ml` | `Compiler_metal` (DIVERGENCES D4) |
 
 The mixins have no files: the methods `UOp` keeps from `mixin/*.py` are
@@ -63,8 +64,7 @@ is scope, not a divergence: the part left out is listed here, and
 
 | Not ported | Reason |
 |---|---|
-| `tensor.py`, `function.py`, `nn/*`, and the `Tensor` surface of `mixin/*`: dtype shorthands, creation, reductions, randomness, the composite ops of `mixin/op.py` | nx and kaun are raven's frontend, and tinygrad's decompositions there are rune's lowering. The mixin methods `UOp` itself uses stay in the IR. |
-| `pm_export` in `tensor.py`, which drops a gradient's `DETACH` and `CONTIGUOUS_BACKWARD` | the caller gives tolk a graph without them, which `Spec.tensor` requires. |
+| `tensor.py` but `pm_export`, `function.py`, `nn/*`, and the `Tensor` surface of `mixin/*`: dtype shorthands, creation, reductions, randomness, the composite ops of `mixin/op.py` | nx and kaun are raven's frontend, and tinygrad's decompositions there are rune's lowering. The mixin methods `UOp` itself uses stay in the IR. |
 | `TinyJit`, `_TinyJit` and `_prepare_jit_inputs` in `engine/jit.py` | the `Tensor` surface of the jit; rune walks the parameters with `Ptree`. |
 | The device registry of `device.py`, which finds a device by its name | the engine has no registry: the trace hands `link` the device of each buffer (RFC 0012). |
 | `device.py` but `Compiled`'s choice of renderer: `ALL_DEVICES`, `MultiBuffer`, `BufferStorage`, the allocators, `Program`, the rest of `Compiled` (its timeline, runtime buffers, signal waits, synchronization, interfaces, `link_bufs` and `link_buffer`) and `enumerate_devices_str`; the renderers that `Compiled` lists but tolk does not port (LLVM, LVP, X86, PTX, NVCC, NAK, HIPCC) | the runtime is `tolk.engine`'s and rig's (see D3), and those renderers are excluded above. |
@@ -147,7 +147,7 @@ is scope, not a divergence: the part left out is listed here, and
 | CPython's frame introspection and node cache in the `DEBUG` print of `codegen/__init__.py`'s `lower_sink_to_linear`: the file and line of the caller outside tinygrad (`inspect.stack`), and the number of nodes interned (`len(UOpMetaClass.ucache)`) | an accident of the host language: OCaml has neither frame introspection nor an inspectable node table. The print keeps the kernel count, the time, the cache hit and the key. |
 | openpilot's `pm_fold_moved_after` pass and its `found_after` rule in `codegen/prepare.py` | a workaround for openpilot's models, which raven does not run. |
 | The settings `OPENPILOT_HACKS` and `FLOAT16` of `helpers.py` | they gate openpilot's `pm_fold_moved_after` pass (`codegen/prepare.py`), excluded with it. |
-| The setting `CAPTURING` of `helpers.py` | its reader, jit capture in `Tensor.realize` (`tensor.py`), is the `capturing` argument of `Schedule.create_linear_with_vars`, which the jit passes. |
+| The setting `CAPTURING` of `helpers.py` | its reader, jit capture in `Tensor.realize` (`tensor.py`), is the caller's: it passes `Jit.jit_lower` the schedule it made. |
 | `GlobalCounters` and the setting `MAX_BUFFER_SIZE` of `helpers.py` | they are read where kernels run and buffers are allocated, which is `tolk.engine`'s (see D3). |
 | The setting `ALLOW_DEVICE_USAGE` of `helpers.py`, and the contexts that set it (`do_to_program` in `codegen/__init__.py`, `apply_opts` in `codegen/opt/postrange.py`, `_init_worker` in `engine/worker.py`, `__call__` in `function.py`) | the guard is structural: tolk cannot open a device. |
 | The other settings of `helpers.py` whose readers are not ported: `IMAGE`, `JIT`, `WINO`, `TRAINING`, `LRU`, `FUSE_OPTIM`, `USE_ATOMICS`, `CAPTURE_PROCESS_REPLAY`, `NULL_ALLOW_COPYOUT`, `VIZ`, `PROFILE`, `SLOP`; the `PYTEST_XDIST_WORKER_COUNT` share of `PARALLEL`'s default; the `{DEV}_CC` migration check, and the `{DEV}_{RENDERER}` one of `Compiled._select_renderer` in `device.py` | image paths, the `Tensor` frontend and `TinyJit`, rig's allocators, `nn`, the models of `llm/`, process replay, the NULL device, viz and profiling are excluded above; raven never read `{DEV}_CC` or `{DEV}_{RENDERER}`. |

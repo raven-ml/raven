@@ -10,7 +10,7 @@
 8 Ops.AFTER dtypes.f32 [2, 7]
 9 Ops.CONST dtypes.weakfloat [] 3.0
 10 Ops.MUL dtypes.f32 [8, 9]
-11 Ops.STAGE dtypes.f32 [10]
+11 Ops.STAGE dtypes.f32 [10] StageOpts(device="CPU")
 12 Ops.ADD dtypes.f32 [4, 11]
 13 Ops.STORE dtypes.void [1, 12]
 14 Ops.AFTER dtypes.f32 [1, 13]

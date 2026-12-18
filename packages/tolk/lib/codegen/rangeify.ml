@@ -598,7 +598,9 @@ let stage_to_store st =
       else
         let e = written st stored [ index buf over ] in
         let state = view_as (after (base buf) [ e ]) (shape st) in
-        Some (cast state (dtype st))
+        (* Only a value stored narrow is widened: a weak one is read at the type
+           that stores it. *)
+        Some (if stored == value then state else cast state (dtype st))
   | _ -> None
 
 (* The graph with its kept stages stored, so that they share loops as stores do

@@ -9,9 +9,9 @@
 8 Ops.STORE dtypes.void [3, 7]
 9 Ops.END dtypes.void [8, 2]
 10 Ops.SINK dtypes.void [9] KernelInfo()
-11 Ops.BUFFER dtypes.u32 [0] ParamArg(slot=2, dtype=dtypes.u32, device="CPU")
+11 Ops.EXTERN dtypes.u32 [0] ParamArg(slot=0, dtype=dtypes.u32, device="CPU")
 12 Ops.BITCAST dtypes.f32 [11] dtypes.f32
-13 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
+13 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 14 Ops.CALL dtypes.void [10, 12, 13] CallInfo()
 15 Ops.PARAM dtypes.u32 [0] ParamArg(slot=1, dtype=dtypes.u32)
 16 Ops.INDEX dtypes.u32 [15, 2]
@@ -19,7 +19,7 @@
 18 Ops.STORE dtypes.void [3, 17]
 19 Ops.END dtypes.void [18, 2]
 20 Ops.SINK dtypes.void [19] KernelInfo()
-21 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
+21 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
 22 Ops.CALL dtypes.void [20, 21, 11] CallInfo()
 23 Ops.LINEAR dtypes.void [14, 22]
 

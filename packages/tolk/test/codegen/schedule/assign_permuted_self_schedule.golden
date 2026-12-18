@@ -13,8 +13,8 @@
 12 Ops.STORE dtypes.void [7, 11]
 13 Ops.END dtypes.void [12, 3, 5]
 14 Ops.SINK dtypes.void [13] KernelInfo()
-15 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
-16 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+15 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
+16 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 17 Ops.CALL dtypes.void [14, 15, 16] CallInfo()
 18 Ops.MUL dtypes.weakint [5, 2]
 19 Ops.ADD dtypes.weakint [18, 3]

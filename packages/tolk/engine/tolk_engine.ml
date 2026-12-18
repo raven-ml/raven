@@ -925,10 +925,7 @@ let launch b call prg d =
   in
   (* A grid, as a split loop's size, reads each scalar as its call gives it
      ({!Hcq2.call_values}). *)
-  let passed : Ops.sint -> Ops.sint = function
-    | Int n -> Int n
-    | Sym u -> Sym (Hcq2.call_values call u)
-  in
+  let passed = Hcq2.call_values call in
   let groups, threads =
     match k.split with
     | Some s ->
@@ -950,10 +947,7 @@ let launch b call prg d =
         let dims d = triple (List.map (fun s -> value b (passed s)) d) in
         (dims info.global_size, dims info.local_size)
   in
-  let estimates =
-    let e = Hcq2.estimate_uop call in
-    { Ops.ops = passed e.ops; lds = passed e.lds; mem = passed e.mem }
-  in
+  let estimates = Hcq2.estimate_uop call in
   b.kernels <- { device = d; name = kname; call; estimates } :: b.kernels;
   add_part b p
     (Launch
@@ -1689,15 +1683,15 @@ let time ?(vars = []) ?(scrub = []) t slots =
 
 (* Compiled schedules kept whole
 
-   A later process that lowers the same graph finds what {!Jit.jit_lower} made
-   and schedules nothing, compiles nothing and reads no kernel's program. The
-   entry is a function of the graph up to its numbering ({!Schedule.numbered}),
-   of the positions of the inputs and held buffers in it, of what shapes
-   compilation and of the targets: a search, a program made under debug output
-   and one collected for {!Compile.kernels} are never kept. A program is reduced
-   to what linking reads, its source, kernel body and instructions gone, and its
-   binary kept apart from the graph's text, where quoting would grow it several
-   times. *)
+   A later process that compiles the same function finds what {!Jit.jit_lower}
+   made and schedules nothing, compiles nothing and reads no kernel's program.
+   The entry is a function of the exported function ({!Schedule.export}) up to
+   its numbering ({!Schedule.numbered}), of what it takes for each extern, of
+   what shapes compilation and of the targets: a search, a program made under
+   debug output and one collected for {!Compile.kernels} are never kept. A
+   program is reduced to what linking reads, its source, kernel body and
+   instructions gone, and its binary kept apart from the graph's text, where
+   quoting would grow it several times. *)
 
 let source_digest = Engine_digest.digest
 
@@ -1744,69 +1738,33 @@ let reduced linear =
   in
   (linear, List.map binary_of programs)
 
-(* The entry: a header of the numbers of variables and of bytes of the text,
-   followed by the bytes of each binary, then each variable, the text and the
-   binaries. *)
-let encode vars text binaries =
-  let lengths = String.length text :: List.map String.length binaries in
-  let header =
-    String.concat " " (List.map string_of_int (List.length vars :: lengths))
-  in
-  String.concat ""
-    ((header ^ "\n")
-    :: List.map (fun (n, v) -> Printf.sprintf "%d %s\n" v n) vars
-    @ text :: binaries)
+(* The entry: a header of the numbers of bytes of the text and of each binary,
+   then the text and the binaries. *)
+let encode text binaries =
+  let parts = text :: binaries in
+  let lengths = List.map (fun s -> string_of_int (String.length s)) parts in
+  String.concat "" ((String.concat " " lengths ^ "\n") :: parts)
 
-(* The entry's variables, text and binaries, or [None] if it is not one. *)
+(* The entry's text and binaries, or [None] if it is not one. *)
 let decode entry =
-  let line start =
-    Option.map
-      (fun e -> (String.sub entry start (e - start), e + 1))
-      (String.index_from_opt entry start '\n')
+  (* Each length is checked against the bytes left before it is added, so that
+     no sum wraps. *)
+  let rec parts pos = function
+    | [] -> if pos = String.length entry then Some [] else None
+    | None :: _ -> None
+    | Some n :: rest ->
+        if n < 0 || n > String.length entry - pos then None
+        else
+          let part = String.sub entry pos n in
+          Option.map (List.cons part) (parts (pos + n) rest)
   in
-  let ints s = List.map int_of_string_opt (String.split_on_char ' ' s) in
-  let rec vars n pos acc =
-    if n = 0 then Some (List.rev acc, pos)
-    else
-      match line pos with
-      | None -> None
-      | Some (l, next) -> (
-          match String.index_opt l ' ' with
-          | None -> None
-          | Some i -> (
-              let name = String.sub l (i + 1) (String.length l - i - 1) in
-              match int_of_string_opt (String.sub l 0 i) with
-              | None -> None
-              | Some v -> vars (n - 1) next ((name, v) :: acc)))
-  in
-  match line 0 with
+  match String.index_opt entry '\n' with
   | None -> None
-  | Some (header, pos) -> (
-      match List.map Option.get (ints header) with
-      | exception Invalid_argument _ -> None
-      | [] | [ _ ] -> None
-      | n :: text :: bins -> (
-          match vars n pos [] with
-          | None -> None
-          | Some (vars, pos) ->
-              (* Each length is checked against the bytes left before it is
-                 added, so that no sum wraps. *)
-              let rec fits left = function
-                | [] -> left = 0
-                | l :: rest -> l >= 0 && l <= left && fits (left - l) rest
-              in
-              if not (fits (String.length entry - pos) (text :: bins)) then None
-              else
-                let at = ref (pos + text) in
-                let binaries =
-                  List.map
-                    (fun b ->
-                      let s = String.sub entry !at b in
-                      at := !at + b;
-                      s)
-                    bins
-                in
-                Some (vars, String.sub entry pos text, binaries)))
+  | Some eol -> (
+      let header = String.split_on_char ' ' (String.sub entry 0 eol) in
+      match parts (eol + 1) (List.map int_of_string_opt header) with
+      | Some (text :: binaries) -> Some (text, binaries)
+      | Some [] | None -> None)
 
 (* [restored binaries linear] is [linear] with each binary's index replaced by
    its bytes, or [None] if an index is out of range or a call runs no reduced
@@ -1838,22 +1796,22 @@ let restored binaries linear =
     | linear -> Some linear
     | exception Exit -> None
 
-(* The devices of [sink]'s storage and copies. *)
-let devices_of sink =
+(* The devices of the storage and copies of the function [fn]. *)
+let devices_of fn =
   List.sort_uniq String.compare
     (List.filter_map
        (fun u ->
          match Ops.op u with
-         | Op.Buffer | Op.Alloc | Op.Copy -> Ops.device u
+         | Op.Extern | Op.Alloc | Op.Copy -> Ops.device u
          | _ -> None)
-       (Ops.toposort ~calls:Enter sink))
+       (Ops.toposort ~calls:Enter fn))
 
 (* What each device's renderer tells its schedule of its kernels: the tensor
    cores they take, which decide the products kept in kernels of their own,
    and whether they run their points at once, which decides the values
    computed where they are read; a device without a renderer, as a disk, is
    not listed. *)
-let cores ~targets sink =
+let cores ~targets fn =
   List.filter_map
     (fun d ->
       match Device.renderer (targets d) with
@@ -1861,13 +1819,13 @@ let cores ~targets sink =
       | Error _
       | (exception (Invalid_argument _ | Failure _ | Device.Uncomputable _)) ->
           None)
-    (devices_of sink)
+    (devices_of fn)
 
 (* What a target-independent numbering cannot name: each device's renderer,
    target and compiler, which a kernel's program is made for, or [None] if a
    device has no renderer or its compiler keeps no binaries. *)
-let device_keys ~targets sink =
-  let devices = devices_of sink in
+let device_keys ~targets fn =
+  let devices = devices_of fn in
   let one d =
     let t = targets d in
     match Device.renderer t with
@@ -1894,48 +1852,63 @@ let kept ?beam () =
 
 let compile ?beam ?search ~devices ~held_bufs ~inputs sink =
   let targets name = target (devices name) in
-  let make () =
-    let linear, vars =
-      Schedule.create_linear_with_vars ~capturing:true
-        ~held:(held_bufs @ inputs) ~cores:(cores ~targets sink) sink
-    in
-    ( Jit.jit_lower ?beam ?search ~targets ~held_bufs ~inputs ~input_vars:vars
-        linear,
-      vars )
+  let fn, externs = Schedule.export sink in
+  let vars = Schedule.bindings externs in
+  let slots = Ops.Tbl.create 64 and held = Ops.Tbl.create 64 in
+  List.iteri (fun i u -> Ops.Tbl.replace slots u i) inputs;
+  List.iter (fun u -> Ops.Tbl.replace held u ()) held_bufs;
+  (* What the schedule takes for the extern of [slot], [x] in [sink]: an input's
+     parameter, the extern itself for a held buffer, which the result binds, and
+     a variable, unbound where a run binds it. *)
+  let taken slot x =
+    match Ops.Tbl.find_opt slots x with
+    | Some i -> Shape.param_like x i
+    | None when Shape.is_variable x ->
+        if List.mem_assoc (Ops.expr x) vars then Shape.unbound x else x
+    | None when Ops.Tbl.mem held x -> Shape.as_extern x slot
+    | None ->
+        invalid_arg
+          (Format.asprintf
+             "%a is neither an input nor a held buffer: storage the program \
+              makes is an Alloc (Shape.alloc)"
+             Ops.pp x)
   in
-  match if kept ?beam () then device_keys ~targets sink else None with
-  | None -> make ()
-  | Some devices -> (
-      let n = Schedule.numbered sink in
-      let positions l = List.map (fun u -> string_of_int (n.position u)) l in
-      let key =
-        String.concat "\n"
-          ([ source_digest; Jit.source_digest; n.key ]
-          @ devices
-          @ [
-              String.concat " " (positions inputs);
-              String.concat " "
-                (List.sort String.compare (positions held_bufs));
-            ]
-          @ List.map (fun (k, v) -> k ^ "=" ^ v) (Jit.shaping ?beam ()))
-      in
-      let read () =
-        match Helpers.Diskcache.get ~table:compiled_table key with
-        | None | (exception (Failure _ | Sys_error _)) -> None
-        | Some entry -> (
-            match decode entry with
-            | None -> None
-            | Some (vars, text, binaries) -> (
-                match restored binaries (Graph.of_string text) with
-                | None -> None
-                | Some linear -> Some (n.restore linear, vars)
-                | exception (Failure _ | Invalid_argument _) -> None))
-      in
-      match read () with
-      | Some kept -> kept
-      | None ->
-          let linear, vars = make () in
-          let thin, binaries = reduced linear in
-          Helpers.Diskcache.put ~table:compiled_table key
-            (encode vars (Graph.to_string (n.place thin)) binaries);
-          (linear, vars))
+  let table = Array.mapi taken externs in
+  let make () =
+    Schedule.create_linear ~plan:false ~cores:(cores ~targets fn) fn
+    |> Schedule.bind_externs table
+    |> Jit.jit_lower ?beam ?search ~targets
+  in
+  let linear =
+    match if kept ?beam () then device_keys ~targets fn else None with
+    | None -> make ()
+    | Some devices -> (
+        let n = Schedule.numbered fn in
+        let key =
+          String.concat "\n"
+            ([ source_digest; Jit.source_digest; n.key ]
+            @ devices
+            @ List.map Ops.key (Array.to_list table)
+            @ List.map (fun (k, v) -> k ^ "=" ^ v) (Jit.shaping ?beam ()))
+        in
+        let read () =
+          match Helpers.Diskcache.get ~table:compiled_table key with
+          | None | (exception (Failure _ | Sys_error _)) -> None
+          | Some entry -> (
+              match decode entry with
+              | None -> None
+              | Some (text, binaries) -> (
+                  match restored binaries (Graph.of_string text) with
+                  | linear -> Option.map n.restore linear
+                  | exception (Failure _ | Invalid_argument _) -> None))
+        in
+        match read () with
+        | Some kept -> kept
+        | None ->
+            let linear = make () in
+            let thin, binaries = reduced linear in
+            Helpers.Diskcache.put ~table:compiled_table key
+              (encode (Graph.to_string (n.place thin)) binaries);
+            linear)
+  in
+  (Schedule.bind_externs externs linear, vars)

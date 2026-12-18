@@ -634,6 +634,10 @@ val axis_type : t -> Axis_type.t
 
     Raises [Invalid_argument] if [r] is not a range. *)
 
+val is_loop_range : t -> bool
+(** [is_loop_range u] is [true] iff [u] is an {!Op.Range} of axis type
+    {!Axis_type.Loop}. *)
+
 val bound_loads : t -> bool
 (** [bound_loads r] is [true] iff the range [r] has a bound that, its ordering
     after effects ({!Op.After}) aside, reads memory, as [j < x[i]]: how many
@@ -942,7 +946,7 @@ val after : t -> t list -> t
     state (an {!Op.After} over a view of a state is a write over that state)
     leave undecided which lands last, unless one runs after the other, reading a
     state the other made or a value ordered after it: such writes are refused
-    when the graph is scheduled ({!Schedule.create_linear_with_vars}). List them
+    when the graph is scheduled ({!Schedule.create_linear}). List them
     in one {!Op.After}, in the order they land, or one over the {!Op.After} of
     the other; stores of disjoint elements, in one {!after_disjoint}. An effect
     listed over a state that needs it, which would then run before itself, is
@@ -959,7 +963,7 @@ val after_disjoint : t -> t list -> t
     disjoint elements, none reads an element another writes, and every kernel of
     them may run at once. A schedule then runs the kernels of this write as one
     launch, where it can, without testing which elements each writes
-    ({!Schedule.create_linear_with_vars}).
+    ({!Schedule.create_linear}).
 
     Stores that break the promise give undefined values: a {!after} of them,
     unmarked, runs them in the order listed. Elements are the storage's: two
@@ -1671,6 +1675,10 @@ val pm_substitute : (t Tbl.t, t) Pattern_matcher.t
 
 val pm_drop_after : (unit, t) Pattern_matcher.t
 (** [pm_drop_after] replaces each {!Op.After} with its first source. *)
+
+val pm_flatten_linear : (unit, t) Pattern_matcher.t
+(** [pm_flatten_linear] inlines each {!Op.Linear} among the sources of an
+    {!Op.Linear} into it. *)
 
 val gate_kernel_sink : t -> bool
 (** [gate_kernel_sink u] is [false] for a linear program and a kernel's sink, so

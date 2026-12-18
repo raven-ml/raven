@@ -3193,7 +3193,7 @@ let rec view_start u =
   in
   let rec go u idx =
     match (op u, src u) with
-    | Op.Buffer, _ ->
+    | (Op.Buffer | Op.Extern | Op.Alloc), _ ->
         let p = param_arg_of u in
         (p.align, p.phase + (flat idx (dims u) * element_size u))
     | Op.Detach, x :: _ -> go x idx
@@ -3271,13 +3271,13 @@ let moved (align, phase) ~by first =
 let rec storage_phase u =
   let rec seen_whole v =
     match (op v, src v) with
-    | (Op.Buffer | Op.Param | Op.Alloc | Op.Stage), _ -> true
+    | (Op.Buffer | Op.Param | Op.Alloc | Op.Extern | Op.Stage), _ -> true
     | (Op.Bitcast | Op.Reshape | Op.After), v :: _ -> seen_whole v
     | _ -> false
   in
   match (op u, src u) with
   | _ when on_disk u -> (16, 0)
-  | (Op.Buffer | Op.Param | Op.Alloc), _ ->
+  | (Op.Buffer | Op.Param | Op.Alloc | Op.Extern), _ ->
       let p = param_arg_of u in
       (p.align, p.phase)
   | Op.Shrink, x :: _ -> (
@@ -3339,6 +3339,11 @@ let param_like ?name u slot =
     let align, phase = storage_phase u in
     param ?shape:(shape_opt u) ?device:(device u) ?name ~phase ~align slot
       (dtype u)
+
+let as_extern u slot =
+  let p = param_arg_of u in
+  replace u ~op:Op.Extern
+    ~arg:(Param { p with slot; name = None; bound = None })
 
 (* Variables *)
 

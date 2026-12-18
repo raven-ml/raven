@@ -38,42 +38,50 @@
 37 Ops.AFTER dtypes.void [0, 36]
 38 Ops.END dtypes.void [37, 11]
 39 Ops.SINK dtypes.void [38] KernelInfo(name="E_4_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=16, lds=128, mem=128), optimized=True)
-40 Ops.LINEAR dtypes.void [1, 2, 4, 5, 3, 6, 7, 16, 17, 18, 19, 8, 20, 0, 24, 25, 12, 13, 31, 32, 9, 10, 11, 14, 21, 22, 23, 27, 29, 33, 26, 28, 30, 34, 35, 15, 36, 37, 38, 39]
+40 Ops.LINEAR dtypes.void [1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 0, 8, 9, 10, 12, 13, 20, 24, 25, 31, 32, 11, 14, 21, 22, 15, 23, 26, 27, 28, 29, 30, 33, 34, 35, 36, 37, 38, 39]
 41 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid E_4_4(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    float4 val2 = (*((float4*)((((float*)(val1))+alu0))));\n    *((float4*)((((float*)(val0))+alu0))) = (float4){(val2[0]*2.0f),(val2[1]*2.0f),(val2[2]*2.0f),(val2[3]*2.0f)};\n  }\n}\n"
 42 Ops.BINARY dtypes.u8 [] b"typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid E_4_4(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    float4 val2 = (*((float4*)((((float*)(val1))+alu0))));\n    *((float4*)((((float*)(val0))+alu0))) = (float4){(val2[0]*2.0f),(val2[1]*2.0f),(val2[2]*2.0f),(val2[3]*2.0f)};\n  }\n}\n"
 43 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32)
 44 Ops.PARAM dtypes.f32 [1] ParamArg(slot=1, dtype=dtypes.f32)
 45 Ops.PROGRAM dtypes.void [39, 40, 41, 42] ProgramInfo(params=(%43, %44), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", arch="x86_64,x86-64"))
 46 Ops.CONST dtypes.weakint [] 256
-47 Ops.BUFFER dtypes.i8 [46] ParamArg(slot=6, dtype=dtypes.i8, device="CPU")
+47 Ops.ALLOC dtypes.i8 [46] ParamArg(slot=6, dtype=dtypes.i8, device="CPU")
 48 Ops.CONST dtypes.weakint [] 64
 49 Ops.SHRINK dtypes.i8 [47, 4, 48]
 50 Ops.BITCAST dtypes.f32 [49] dtypes.f32
 51 Ops.BUFFER dtypes.f32 [1] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
 52 Ops.CALL dtypes.void [45, 50, 51] CallInfo()
-53 Ops.CONST dtypes.weakfloat [] 1.0
-54 Ops.CAST dtypes.f32 [53] dtypes.f32
-55 Ops.ADD dtypes.f32 [23, 54]
-56 Ops.ADD dtypes.f32 [27, 54]
-57 Ops.ADD dtypes.f32 [29, 54]
-58 Ops.ADD dtypes.f32 [33, 54]
-59 Ops.STACK dtypes.f32 [55, 56, 57, 58]
-60 Ops.STORE dtypes.void [15, 59]
-61 Ops.AFTER dtypes.void [0, 60]
-62 Ops.END dtypes.void [61, 11]
-63 Ops.SINK dtypes.void [62] KernelInfo(name="add_one_16", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=16, lds=128, mem=128), optimized=True)
-64 Ops.LINEAR dtypes.void [1, 2, 4, 5, 3, 6, 7, 16, 17, 18, 19, 8, 20, 0, 53, 54, 12, 13, 31, 32, 9, 10, 11, 14, 21, 22, 23, 27, 29, 33, 55, 56, 57, 58, 59, 15, 60, 61, 62, 63]
-65 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid add_one_16(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    float4 val2 = (*((float4*)((((float*)(val1))+alu0))));\n    *((float4*)((((float*)(val0))+alu0))) = (float4){(val2[0]+1.0f),(val2[1]+1.0f),(val2[2]+1.0f),(val2[3]+1.0f)};\n  }\n}\n"
-66 Ops.BINARY dtypes.u8 [] b"typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid add_one_16(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    float4 val2 = (*((float4*)((((float*)(val1))+alu0))));\n    *((float4*)((((float*)(val0))+alu0))) = (float4){(val2[0]+1.0f),(val2[1]+1.0f),(val2[2]+1.0f),(val2[3]+1.0f)};\n  }\n}\n"
+53 Ops.CAST dtypes.i32 [1] dtypes.i32
+54 Ops.RANGE dtypes.i32 [53] (AxisType.LOOP, 0)
+55 Ops.INDEX dtypes.f32 [8, 54]
+56 Ops.INDEX dtypes.f32 [20, 54]
+57 Ops.LOAD dtypes.f32 [56]
+58 Ops.CONST dtypes.weakfloat [] 1.0
+59 Ops.CAST dtypes.f32 [58] dtypes.f32
+60 Ops.ADD dtypes.f32 [57, 59]
+61 Ops.STORE dtypes.void [55, 60]
+62 Ops.END dtypes.void [61, 54]
+63 Ops.SINK dtypes.void [62] KernelInfo(name="add_one_16", estimates=Estimates(ops=16, lds=128, mem=128), optimized=True)
+64 Ops.LINEAR dtypes.void [1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 8, 53, 20, 58, 59, 54, 56, 57, 55, 60, 61, 62, 63]
+65 Ops.SOURCE dtypes.void [] "\nvoid add_one_16(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 16; Lidx0++) {\n    float val2 = (*(((float*)(val1))+Lidx0));\n    *(((float*)(val0))+Lidx0) = (val2+1.0f);\n  }\n}\n"
+66 Ops.BINARY dtypes.u8 [] b"\nvoid add_one_16(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 16; Lidx0++) {\n    float val2 = (*(((float*)(val1))+Lidx0));\n    *(((float*)(val0))+Lidx0) = (val2+1.0f);\n  }\n}\n"
 67 Ops.PROGRAM dtypes.void [63, 64, 65, 66] ProgramInfo(params=(%43, %44), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", arch="x86_64,x86-64"))
 68 Ops.BUFFER dtypes.f32 [1] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
 69 Ops.CALL dtypes.void [67, 68, 50] CallInfo()
-70 Ops.SINK dtypes.void [62] KernelInfo(name="E_4_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=16, lds=128, mem=128), optimized=True)
-71 Ops.LINEAR dtypes.void [1, 2, 4, 5, 3, 6, 7, 16, 17, 18, 19, 8, 20, 0, 53, 54, 12, 13, 31, 32, 9, 10, 11, 14, 21, 22, 23, 27, 29, 33, 55, 56, 57, 58, 59, 15, 60, 61, 62, 70]
-72 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid E_4_4(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    float4 val2 = (*((float4*)((((float*)(val1))+alu0))));\n    *((float4*)((((float*)(val0))+alu0))) = (float4){(val2[0]+1.0f),(val2[1]+1.0f),(val2[2]+1.0f),(val2[3]+1.0f)};\n  }\n}\n"
-73 Ops.BINARY dtypes.u8 [] b"typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid E_4_4(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    float4 val2 = (*((float4*)((((float*)(val1))+alu0))));\n    *((float4*)((((float*)(val0))+alu0))) = (float4){(val2[0]+1.0f),(val2[1]+1.0f),(val2[2]+1.0f),(val2[3]+1.0f)};\n  }\n}\n"
-74 Ops.PROGRAM dtypes.void [70, 71, 72, 73] ProgramInfo(params=(%43, %44), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", arch="x86_64,x86-64"))
-75 Ops.BUFFER dtypes.f32 [1] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
-76 Ops.CALL dtypes.void [74, 75, 68] CallInfo()
-77 Ops.LINEAR dtypes.void [52, 69, 76]
+70 Ops.ADD dtypes.f32 [23, 59]
+71 Ops.ADD dtypes.f32 [27, 59]
+72 Ops.ADD dtypes.f32 [29, 59]
+73 Ops.ADD dtypes.f32 [33, 59]
+74 Ops.STACK dtypes.f32 [70, 71, 72, 73]
+75 Ops.STORE dtypes.void [15, 74]
+76 Ops.AFTER dtypes.void [0, 75]
+77 Ops.END dtypes.void [76, 11]
+78 Ops.SINK dtypes.void [77] KernelInfo(name="E_4_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=16, lds=128, mem=128), optimized=True)
+79 Ops.LINEAR dtypes.void [1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 0, 8, 9, 10, 12, 13, 20, 58, 59, 31, 32, 11, 14, 21, 22, 15, 23, 70, 27, 71, 29, 72, 33, 73, 74, 75, 76, 77, 78]
+80 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid E_4_4(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    float4 val2 = (*((float4*)((((float*)(val1))+alu0))));\n    *((float4*)((((float*)(val0))+alu0))) = (float4){(val2[0]+1.0f),(val2[1]+1.0f),(val2[2]+1.0f),(val2[3]+1.0f)};\n  }\n}\n"
+81 Ops.BINARY dtypes.u8 [] b"typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid E_4_4(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    float4 val2 = (*((float4*)((((float*)(val1))+alu0))));\n    *((float4*)((((float*)(val0))+alu0))) = (float4){(val2[0]+1.0f),(val2[1]+1.0f),(val2[2]+1.0f),(val2[3]+1.0f)};\n  }\n}\n"
+82 Ops.PROGRAM dtypes.void [78, 79, 80, 81] ProgramInfo(params=(%43, %44), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", arch="x86_64,x86-64"))
+83 Ops.BUFFER dtypes.f32 [1] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
+84 Ops.CALL dtypes.void [82, 83, 68] CallInfo()
+85 Ops.LINEAR dtypes.void [52, 69, 84]
 

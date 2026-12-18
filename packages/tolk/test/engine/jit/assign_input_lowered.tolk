@@ -1,4 +1,4 @@
-# tolk D141 D151 golden=b033bb1543cc13cdab89b28249b1a5dc
+# tolk D141 D151 golden=58cd62c0889da30c5deda1823b4fe6a6
 0 Ops.CONST dtypes.weakint [] 1
 1 Ops.CONST dtypes.weakint [] 16
 2 Ops.PARAM dtypes.u8 [1] ParamArg(slot=0, dtype=dtypes.u8, name="args")
@@ -20,7 +20,7 @@
 18 Ops.ADD dtypes.f32 [15, 17]
 19 Ops.STORE dtypes.void [9, 18]
 20 Ops.SINK dtypes.void [19] KernelInfo(name="E", estimates=Estimates(ops=1, lds=8, mem=8), optimized=True)
-21 Ops.LINEAR dtypes.void [1, 2, 4, 5, 3, 6, 7, 0, 10, 11, 12, 13, 14, 15, 8, 9, 16, 17, 18, 19, 20]
+21 Ops.LINEAR dtypes.void [1, 2, 3, 4, 5, 6, 7, 0, 10, 11, 12, 13, 14, 15, 8, 9, 16, 17, 18, 19, 20]
 22 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void E(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  float val2 = (*(((float*)(val1))+0));\n  *(((float*)(val0))+0) = (val2+1.0f);\n}\n"
 23 Ops.BINARY dtypes.u8 [] b"\n__attribute__((min_vector_width(512))) void E(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  float val2 = (*(((float*)(val1))+0));\n  *(((float*)(val0))+0) = (val2+1.0f);\n}\n"
 24 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)

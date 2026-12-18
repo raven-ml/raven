@@ -701,7 +701,7 @@ let order_independent p =
   let big, base = build p in
   let linear, vars =
     match
-      Schedule.create_linear_with_vars ~cores:Cores.host ~capturing:true big
+      Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big
     with
     | r -> r
     | exception Invalid_argument m when verification_failed m -> reject ()
@@ -833,7 +833,7 @@ let listing_decides () =
       if listed_first = `Many then [ many; single ] else [ single; many ]
     in
     let linear, _ =
-      Schedule.create_linear_with_vars ~cores:Cores.host ~capturing:true
+      Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
         (Ops.sink listing)
     in
     count_launches linear
@@ -867,7 +867,7 @@ let cat ~marked =
 let cat_launches ~marked =
   count_launches
     (fst
-       (Schedule.create_linear_with_vars ~cores:Cores.host ~capturing:true
+       (Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
           (cat ~marked)))
 
 let marked_columns_launch () =
@@ -899,7 +899,7 @@ let calls_in_turn () =
   let second = Ops.call ~precompile:true (filled 2.) [ x1 ] in
   let big = Ops.sink [ Ops.after x1 [ second ] ] in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~capturing:true big
+    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big
   in
   equal int ~msg:"a launch a call" 2 (count_launches linear)
 
@@ -947,7 +947,7 @@ let runs_on kind p =
     (through (function Bound _ -> true | _ -> false));
   let big, base = build ~device:kind p in
   let linear, vars =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~capturing:true big
+    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big
   in
   cover "a launch" (count_launches linear > 0);
   let compiled =

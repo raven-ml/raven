@@ -24,10 +24,10 @@ val call_value : Ops.t -> Ops.t -> Ops.t
     Raises [Failure] if a nameless parameter's slot lies past [call]'s
     arguments, and [Invalid_argument] if it is negative. *)
 
-val call_values : Ops.t -> Ops.t -> Ops.t
-(** [call_values call u] is [u], a launch size, a split's iterations or an
-    estimate of [call]'s program, with each scalar parameter [v] replaced by
-    [call_value call v].
+val call_values : Ops.t -> Ops.sint -> Ops.sint
+(** [call_values call s] is [s], a launch size, a split's iterations or an
+    estimate of [call]'s program, with each scalar parameter [v] it reads
+    replaced by [call_value call v].
 
     Raises as {!call_value} does. *)
 
@@ -57,6 +57,6 @@ val get_call_name : ?var_vals:(string * int) list -> Ops.t -> string
 
 val estimate_uop : Ops.t -> Ops.estimates
 (** [estimate_uop call] is the cost of [call], seen through its {!Op.After}s: a
-    program's kernel estimates, nothing where its kernel holds none, and, for a
-    copy, its bytes as both memory touched and bytes loaded and stored. Any
-    other call costs nothing. *)
+    program's kernel estimates as [call] runs it ({!call_values}), nothing where
+    its kernel holds none, and, for a copy, its bytes as both memory touched and
+    bytes loaded and stored. Any other call costs nothing. *)
