@@ -128,40 +128,45 @@ let rec suffix_prods = function
   | [] -> []
   | _ :: rest -> prod rest :: suffix_prods rest
 
+(* The sizes of the hardware axes that loops of sizes [dims] take. *)
+let launch dims max_sizes =
+  match max_sizes with
+  | None -> List.map size dims
+  | Some max_sizes -> (
+      (* A merge shortens the sizes, which then fit. *)
+      match group_dims dims max_sizes with
+      | Some grouped when List.compare_lengths grouped dims < 0 ->
+          List.map size grouped
+      | _ when List.compare_lengths dims max_sizes > 0 ->
+          cannot_limit dims max_sizes
+      | _ -> split_dims dims max_sizes)
+
+(* The index of each loop of sizes [dims] in terms of the hardware indices of
+   [axis] on axes of sizes [limited]. *)
+let indices axis dims limited =
+  (* The hardware indices stay ranges through index lowering, identified by
+     their axis. *)
+  let axis_type =
+    match axis with `Global -> Axis_type.Global | `Local -> Axis_type.Local
+  in
+  let hw =
+    List.mapi (fun i s -> range ~axis_type (Sym (node s)) [ i ]) limited
+  in
+  let flat =
+    List.fold_left2
+      (fun acc idx p -> O.(acc + (idx * node p)))
+      (int 0) hw (suffix_prods limited)
+  in
+  let sizes = List.map size dims in
+  List.mapi
+    (fun i (d, p) ->
+      let q = O.(flat // node p) in
+      simplify (if i = 0 then q else O.(q % node d)))
+    (List.combine sizes (suffix_prods sizes))
+
 let rec grouped_dims ?(reverse = false) axis dims max_sizes =
   if reverse then List.rev (grouped_dims axis (List.rev dims) max_sizes)
-  else
-    let limited =
-      match max_sizes with
-      | None -> List.map size dims
-      | Some max_sizes -> (
-          (* A merge shortens the sizes, which then fit. *)
-          match group_dims dims max_sizes with
-          | Some grouped when List.compare_lengths grouped dims < 0 ->
-              List.map size grouped
-          | _ when List.compare_lengths dims max_sizes > 0 ->
-              cannot_limit dims max_sizes
-          | _ -> split_dims dims max_sizes)
-    in
-    (* The hardware indices stay ranges through index lowering, identified by
-       their axis. *)
-    let axis_type =
-      match axis with `Global -> Axis_type.Global | `Local -> Axis_type.Local
-    in
-    let hw =
-      List.mapi (fun i s -> range ~axis_type (Sym (node s)) [ i ]) limited
-    in
-    let flat =
-      List.fold_left2
-        (fun acc idx p -> O.(acc + (idx * node p)))
-        (int 0) hw (suffix_prods limited)
-    in
-    let sizes = List.map size dims in
-    List.mapi
-      (fun i (d, p) ->
-        let q = O.(flat // node p) in
-        simplify (if i = 0 then q else O.(q % node d)))
-      (List.combine sizes (suffix_prods sizes))
+  else indices axis dims (launch dims max_sizes)
 
 (* Kernels *)
 
@@ -256,14 +261,10 @@ let group (r : Renderer.t) s s_topo =
             Bigint.to_int (dim_max size) :: rest
         | _ -> r.local_max
       in
-      let local_idxs = grouped_dims `Local local_shape (Some local_max) in
+      let thread_axes = launch local_shape (Some local_max) in
+      let local_idxs = indices `Local local_shape thread_axes in
       let threads =
-        List.filter_map
-          (fun u ->
-            if op u = Op.Range then
-              Some (Bigint.to_int (dim_max (Sym (nth u 0))))
-            else None)
-          local_idxs
+        List.map (fun s -> Bigint.to_int (dim_max (Sym (node s)))) thread_axes
       in
       let global_idxs =
         grouped_dims ~reverse:true `Global (shape globals)

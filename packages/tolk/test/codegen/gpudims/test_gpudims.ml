@@ -313,6 +313,60 @@ let missing_locals sizes =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index (buffer 64) [ g ]) loaded) (g :: ls) ]
 
+(* Kernels whose workgroups times threads on each axis [prod_max] bounds: thread
+   loops that split, and thread loops that merge. *)
+type prod_bounded = {
+  local_max : int list;
+  prod_max : int list;
+  sink : unit -> Ops.t;
+}
+
+let prod_bounded k =
+  renderer ~global_max:[ 256; 256; 256 ] ~local_max:k.local_max
+    ~global_prod_max:k.prod_max ()
+
+let split_threads =
+  let sink () =
+    let g = global (Int 256) 0 and l = local (Int 256) 1 in
+    Ops.sink ~kernel:(Ops.kernel_info ())
+      [
+        Ops.end_
+          (Ops.store
+             (Ops.index (buffer 512) [ Ops.O.(g + l) ])
+             (Ops.O.float 1.))
+          [ g; l ];
+      ]
+  in
+  { local_max = [ 128; 128; 128 ]; prod_max = [ 128; 128; 128 ]; sink }
+
+let merged_threads =
+  let sink () =
+    let g = global (Int 256) 0 in
+    let ls = List.map (fun axis -> local (Int 4) axis) [ 1; 2; 3; 4 ] in
+    let index = List.fold_left (fun acc l -> Ops.O.((acc * int 4) + l)) g ls in
+    kernel ~size:65536 index one (g :: ls)
+  in
+  { local_max = [ 16; 16; 16 ]; prod_max = [ 1024; 1024; 1024 ]; sink }
+
+let within_prod_max =
+  cases "keeps workgroups times threads on each axis within global_prod_max"
+    ~id:fst
+    [ ("split threads", split_threads); ("merged threads", merged_threads) ]
+    (fun (_, k) ->
+      let grouped =
+        require_some (Gpudims.group_gpudims (prod_bounded k) (k.sink ()))
+      in
+      let sizes = specials [ grouped ] in
+      let size name =
+        Option.fold ~none:1 ~some:Bigint.to_int (List.assoc_opt name sizes)
+      in
+      List.iteri
+        (fun axis bound ->
+          let n = string_of_int axis in
+          at_most ~msg:("axis " ^ n) int ~than:bound
+            (size ("gidx" ^ n) * size ("lidx" ^ n)))
+        k.prod_max)
+
 let group_gpudims_graphs =
   let open Ops.O in
   [
@@ -349,26 +403,11 @@ let group_gpudims_graphs =
         in
         kernel index one [ w; l1; l2; l3; g ]);
     rewrites "group_gpudims_bounds_globals_by_threads"
-      ~renderer:
-        (renderer ~global_max:[ 256; 256; 256 ] ~local_max:[ 128; 128; 128 ]
-           ~global_prod_max:[ 128; 128; 128 ] ())
-      (fun () ->
-        let g = global (Int 256) 0 and l = local (Int 256) 1 in
-        Ops.sink ~kernel:(Ops.kernel_info ())
-          [
-            Ops.end_
-              (Ops.store (Ops.index (buffer 512) [ g + l ]) (float 1.))
-              [ g; l ];
-          ]);
+      ~renderer:(prod_bounded split_threads)
+      split_threads.sink;
     rewrites "group_gpudims_bounds_globals_by_merged_threads"
-      ~renderer:
-        (renderer ~global_max:[ 256; 256; 256 ] ~local_max:[ 16; 16; 16 ]
-           ~global_prod_max:[ 1024; 1024; 1024 ] ())
-      (fun () ->
-        let g = global (Int 256) 0 in
-        let ls = List.map (fun axis -> local (Int 4) axis) [ 1; 2; 3; 4 ] in
-        let index = List.fold_left (fun acc l -> (acc * int 4) + l) g ls in
-        kernel ~size:65536 index one (g :: ls));
+      ~renderer:(prod_bounded merged_threads)
+      merged_threads.sink;
     (* An empty [global_max] bounds nothing but the product. *)
     rewrites "group_gpudims_bounds_globals_by_threads_alone"
       ~renderer:
@@ -735,6 +774,7 @@ let group_gpudims =
          the indices its store uses"
         Gen.(triple (with_pp pp_launch_kernel launch_kernels) bounds bounds)
         keeps_writes;
+      within_prod_max;
       group "is None for each kernel its golden lists" [ declines ];
       group "refuses a masked store of two indices" [ failures ];
       group "keeps a symbolic warp on its own axis" [ symbolic_warp ];

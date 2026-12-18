@@ -276,7 +276,9 @@ type t = private {
           indices. *)
   has_shared : bool;  (** The threads of a workgroup share memory. *)
   global_max : int list;
-      (** The greatest number of workgroups on each axis, [x], [y] and [z]. *)
+      (** The greatest number of workgroups on each axis, [x], [y] and [z].
+          Empty, each axis is bounded by [global_prod_max] alone, or, without
+          it, no workgroup axis is allowed. *)
   local_max : int list;
       (** The greatest number of threads of a workgroup on each axis. *)
   local_threads_max : int;

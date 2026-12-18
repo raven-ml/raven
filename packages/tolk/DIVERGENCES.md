@@ -11494,3 +11494,24 @@ follows it, a shrink of several axes included, which neither proves per axis.
   loops' 160 iterations, and the rest never runs.
 - **Pinned by:** the Gpudims suite's `grouped_dims › a split onto four axes
   drops the third and those after only if all are 1`.
+
+## D521. Workgroups are bounded by the threads of each launch axis
+
+- **tinygrad:** `codegen/gpudims.py` `group_gpudims`, which bounds the
+  workgroups on each axis by `global_prod_max` over `hw_local`, the sizes of
+  the thread loops that keep their own axis.
+- **tolk:** `Gpudims.group_gpudims` (`launch`, `global_bounds`).
+- **Differs:** tolk divides `global_prod_max` by the size of each thread axis
+  the launch lays out. tinygrad's `hw_local` drops each axis of merged or
+  split loops, so its sizes shift onto other axes or are missing: thread
+  loops of (4, 4, 4, 4) under 16 take axes of (16, 4, 4), and
+  `hw_local` is (4, 4).
+- **Reason:** (e): a launch that passes `global_prod_max` on an axis is not
+  run as written. In that case, under a `global_prod_max` of 1024, tinygrad
+  lays 256 workgroups of 16 threads on x, 4096 threads. On HIP the bound is
+  the 32-bit grid size of a dispatch, which counts threads.
+- **Pinned by:** the Gpudims suite's `group_gpudims › keeps workgroups times
+  threads on each axis within global_prod_max`, and
+  `group_gpudims_bounds_globals_by_threads.tolk`,
+  `group_gpudims_bounds_globals_by_merged_threads.tolk` and
+  `group_gpudims_bounds_globals_by_threads_alone.tolk`.
