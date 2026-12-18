@@ -30,9 +30,10 @@
 ; LibriSpeech, its rate, its rows and the BLAKE2b-256 of its samples as
 ; little-endian int16, as soundfile reads them.
 ;
-; A WAV save past 4 GiB, which writes RF64. It writes 4 GiB to disk, a WAV
-; file being no sparse file, and skips unless the directory's file system
-; has 50 GiB free past that. Run it with
+; A WAV save past 4 GiB, which writes RF64. The test creates a private
+; directory under NX_IO_RF64_DIR. It allows 9 GiB for both files, even
+; where the source takes its full size, and skips unless the file system
+; has another 50 GiB free. Run it with
 ;   NX_IO_RF64_DIR=dir dune exec packages/nx/test/io/weights/test_rf64.exe
 
 (executables
