@@ -2112,6 +2112,15 @@ let row_threads (c : cores) n reds =
   let most = min c.local_threads Chains.chain / simd in
   List.find_opt fits (1 :: List.init most (fun i -> (i + 1) * simd))
 
+(* Whether [u] keeps its kernel from the row layout: it fixes the kernel's
+   threads, or is register storage. *)
+let unrowed u =
+  Postrange.fixes_threads u
+  ||
+  match (op u, arg u) with
+  | (Op.Param | Op.Buffer | Op.Alloc), Param p -> p.addrspace = Dtype.Reg
+  | _ -> false
+
 let row (c : cores) at v =
   let inside x = x == v || not (List.mem (op x) Op.[ Stage; After ]) in
   let nodes = toposort ~calls:Skip ~gate:inside v in
@@ -2127,13 +2136,15 @@ let row (c : cores) at v =
   | None -> None
   | Some _ when not c.at_once -> None
   (* Storage, a barrier or code made for the threads a builder chose would not
-     hold for the row's. *)
+     hold for the row's. Registers would, but their cells and readers can keep
+     a range of the row from the lanes or threads it is split into, which
+     {!Postrange.Scheduler.apply_opt} checks only as the layout is laid: a
+     marked row kernel has no other layout to fall back on. *)
   | Some _
-    when List.exists Postrange.fixes_threads nodes
+    when List.exists unrowed nodes
          || List.exists
               (fun a ->
-                List.exists Postrange.fixes_threads
-                  (toposort ~calls:Skip ~gate:inside a))
+                List.exists unrowed (toposort ~calls:Skip ~gate:inside a))
               at ->
       None
   | Some n -> (

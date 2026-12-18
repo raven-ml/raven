@@ -425,7 +425,7 @@ val row : cores -> Ops.t list -> Ops.t -> row option
     - [c.at_once] holds, and [v] has reductions, each closing one range of one
       constant extent [n], the same for each;
     - no node of [v] or [at] that the kernel computes fixes its threads
-      ({!Postrange.fixes_threads});
+      ({!Postrange.fixes_threads}) or is register storage ({!Dtype.Reg});
     - of the ranges [at] runs in, at most one, the output, runs along the row:
       one of extent [n] that no reduction runs in, or a flat range of rows and
       their elements, of a multiple of [n], that the reductions read only as its

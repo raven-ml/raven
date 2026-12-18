@@ -735,7 +735,6 @@ let fixed_by reason =
 let fixing =
   [
     "workgroup memory";
-    "a register";
     "a barrier";
     "a matrix multiply-accumulate";
     "custom code";
@@ -1586,8 +1585,8 @@ let split_targets =
 
 let threads_fixed =
   test
-    "threads_fixed holds a kernel with workgroup or register storage, a \
-     barrier, a matrix multiply-accumulate or custom code, and no other"
+    "threads_fixed holds a kernel with workgroup storage, a barrier, a matrix \
+     multiply-accumulate or custom code, and no other"
     (fun () ->
       equal (list string) fixing
         (List.filter
@@ -1769,6 +1768,14 @@ let dispatch =
             in
             equal (list Kernel_opts.opt) [] (optimise ());
             equal (list Kernel_opts.opt) [] (optimise ~beam:never_searched ()));
+        test
+          "hand-optimises a kernel through a register, each thread's own, \
+           into threads but no lanes" (fun () ->
+            let k = fixed_by "a register" and cuda = renderer "cuda" in
+            equal (list Kernel_opts.opt) [ split 0 32 Local ]
+              (applied
+                 (Postrange.apply_opts
+                    ~hand_coded:Heuristic.hand_coded_optimizations k cuda)));
         test "hand-optimises the same kernel through none of them" (fun () ->
             let calls = ref 0 in
             let hand_coded k =

@@ -279,15 +279,15 @@ val split_targets : Opt.target -> Ops.Axis_type.t list
 
 val fixes_threads : Ops.t -> bool
 (** [fixes_threads u] is [true] iff the node [u] is made for the threads and
-    lanes its builder chose: workgroup or register storage ({!Dtype.Local},
-    {!Dtype.Reg}), a barrier, a matrix multiply-accumulate, or a call of code in
-    the target's language. *)
+    lanes its builder chose: workgroup storage ({!Dtype.Local}), a barrier, a
+    matrix multiply-accumulate, or a call of code in the target's language.
+    Register storage ({!Dtype.Reg}) is each thread's own at any split. *)
 
 val threads_fixed : Ops.t -> bool
 (** [threads_fixed ast] is [true] iff the builder of the kernel [ast], or of a
-    body it calls, fixed its threads: it holds workgroup or register storage
-    ({!Dtype.Local}, {!Dtype.Reg}), a barrier, a matrix multiply-accumulate or
-    a call of code in the target's language. *)
+    body it calls, fixed its threads: it holds workgroup storage
+    ({!Dtype.Local}), a barrier, a matrix multiply-accumulate or a call of
+    code in the target's language. *)
 
 val in_backedges : Ops.t list -> Ops.t list
 (** [in_backedges slice] is the ranges inside a loop a back edge repeats
@@ -319,15 +319,14 @@ val apply_opts :
     reads memory ({!Ops.bound_loads}) is not searched: its time depends on what
     memory holds, which a search's samples do not, so it takes [hand_coded] as
     without [beam]. A kernel whose builder fixed its threads is neither searched
-    nor given [hand_coded]: it, or a body it calls, holds workgroup or register
-    storage ({!Dtype.Local}, {!Dtype.Reg}), a barrier, a matrix
-    multiply-accumulate or custom code, made for the threads and lanes its
-    builder chose, which splitting its axes would change; the optimisations it
-    asks for still apply. A kernel marked a row kernel ({!Ops.kernel_info}'s
-    [row]) that asks for none takes [hand_coded] in every case, [beam] given or
-    not: its rows are computed where they are read for that layout, which a
-    search would not keep. A kernel [ast] already optimised ([optimized]) is
-    returned as it is.
+    nor given [hand_coded]: it, or a body it calls, holds workgroup storage
+    ({!Dtype.Local}), a barrier, a matrix multiply-accumulate or custom code,
+    made for the threads and lanes its builder chose, which splitting its axes
+    would change; the optimisations it asks for still apply. A kernel marked a
+    row kernel ({!Ops.kernel_info}'s [row]) that asks for none takes
+    [hand_coded] in every case, [beam] given or not: its rows are computed
+    where they are read for that layout, which a search would not keep. A
+    kernel [ast] already optimised ([optimized]) is returned as it is.
 
     Each role an axis takes keeps every effect, a store, a call or code in the
     target's language, running once for each step of the ranges it depends on

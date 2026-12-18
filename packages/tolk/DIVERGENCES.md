@@ -7483,29 +7483,38 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   `STAGE`.
 - **tolk:** `Uniform.varying`, `Uniform.check` and its call in
   `Codegen.full_rewrite_to_sink` after `pm_implicit_barriers`;
-  `Postrange.apply_opts` (`threads_fixed`).
+  `Postrange.apply_opts` (`threads_fixed`), `Realize.holds_threads` and
+  `Heuristic.row`, through `Postrange.fixes_threads`.
 - **Differs:** a kernel whose barrier, matrix multiply-accumulate, or call
   of a body holding one, runs in a serial loop whose trips may differ
   between a workgroup's threads is refused when lowered, naming the kernel,
   the operation and the loop, under `SPEC=0` too. Neither the heuristic nor
   a search optimises a kernel that holds, or calls a body that holds,
-  workgroup or register storage, a barrier, a matrix multiply-accumulate or
-  code in the target's language; the optimisations such a kernel lists
-  still apply.
+  workgroup storage, a barrier, a matrix multiply-accumulate or code in the
+  target's language; the optimisations such a kernel lists still apply.
+  Register storage is each thread's own at any split, and D340's rules keep
+  the lanes and threads off the ranges its cells and readers depend on; it
+  shares nothing between a workgroup's threads either, so a launch member
+  holding it joins members of any threads (`Realize.holds_threads`). The row
+  layout alone still takes no kernel holding it (`Heuristic.row`): its
+  splits meet D340's rules only as they are applied, where a marked row
+  kernel has no other layout.
 - **Reason:** (e): a barrier some threads skip, or reach fewer times, hangs
   the workgroup or reads workgroup memory not yet written, and tinygrad
   compiles a barrier in a loop bounded by a thread index without a word.
   Its heuristic splits a hand-made kernel's axes into threads and lanes
-  while the kernel's workgroup and register buffers stay sized for one
-  workgroup and one thread: on CUDA, a kernel reading its neighbour's staged
-  value computed 224 of 256 values wrong, and one whose staging loop got its
-  bound from `threadIdx.y`, around a barrier, once hung the GPU.
+  while the kernel's workgroup buffers stay sized for one workgroup: on
+  CUDA, a kernel reading its neighbour's staged value computed 224 of 256
+  values wrong, and one whose staging loop got its bound from
+  `threadIdx.y`, around a barrier, once hung the GPU.
 - **Pinned by:** `Tolk.Uniform` (`varying`, `check`); `Tolk.Postrange`'s
   `apply_opts › neither hand-optimises nor searches a kernel whose builder
-  fixed its threads with` and `› applies the optimisations a kernel whose
-  builder fixed its threads asks for`; `Tolk.Codegen`'s `kernels whose
-  builder fixed their threads`, on CUDA; and the tolk, rune, jera and kaun
-  suites, which lower every kernel through the check.
+  fixed its threads with`, `› hand-optimises a kernel through a register,
+  each thread's own, into threads but no lanes` and `› applies the
+  optimisations a kernel whose builder fixed its threads asks for`;
+  `Tolk.Codegen`'s `kernels whose builder fixed their threads`, on CUDA;
+  and the tolk, rune, jera and kaun suites, which lower every kernel
+  through the check.
 
 ## D300. A streamed thread loads a pair of float32 values at once
 

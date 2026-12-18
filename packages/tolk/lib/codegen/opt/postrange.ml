@@ -1285,14 +1285,15 @@ let bound_by_memory ast =
     (toposort ~calls:Enter ast)
 
 (* Whether [u] was made for its builder's threads: workgroup memory sized for
-   one workgroup, registers for one thread, a barrier every thread must reach, a
-   matrix multiply-accumulate on a warp's lanes, or code in the target's
-   language. A split of an axis into threads or lanes would leave each of them
-   as the builder made it, for threads it did not make. *)
+   one workgroup, a barrier every thread must reach, a matrix
+   multiply-accumulate on a warp's lanes, or code in the target's language. A
+   split of an axis into threads or lanes would leave each of them as the
+   builder made it, for threads it did not make. Registers are each thread's
+   own at any split: the ranges their cells, values and readers depend on
+   take no lanes or threads ({!split_size}). *)
 let fixes_threads u =
   match (op u, arg u) with
-  | (Op.Param | Op.Buffer | Op.Alloc), Param p ->
-      List.mem p.addrspace Dtype.[ Local; Reg ]
+  | (Op.Param | Op.Buffer | Op.Alloc), Param p -> p.addrspace = Dtype.Local
   | (Op.Barrier | Op.Wmma), _ -> true
   | Op.Call, _ -> (
       match arg (body u) with Custom_function f -> f.fmt | _ -> false)
