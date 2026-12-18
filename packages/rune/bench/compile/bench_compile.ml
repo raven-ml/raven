@@ -27,7 +27,6 @@
    [PARALLEL=1], or the default [PARALLEL] for a case whose kernels compile at
    once, and a warm one over its setup's cache. *)
 
-
 let f64 = Nx.float64
 
 (* [n] host float64 values in [[lo, hi)]. *)
@@ -581,11 +580,11 @@ let amd_step () =
               step
               (f32 [| 256; 128 |], f32 [| 128; 16 |])))
 
-(* 32 sums of sines on the Mac's GPU, each of rows of 64 float32 values, of
-   1 to 32 rows, scaled by its own constant offset by [salt]. Metal builds
-   their pipelines in its own processes, several at once, and keeps them in
-   its own cache, on the machine's disk. *)
-let metal_sums salt () =
+(* 32 sums of sines on the Mac's GPU, each of rows of 64 float32 values, of 1 to
+   32 rows, scaled by the row group's index. Metal builds their pipelines in its
+   own processes, several at once, and keeps them in its own cache, on the
+   machine's disk. *)
+let metal_sums () =
   match Rig_gpus.open_ "METAL" with
   | Error e -> failwith e
   | Ok gpu ->
@@ -597,8 +596,7 @@ let metal_sums salt () =
       in
       let sums xs =
         List.mapi
-          (fun i x ->
-            Nx.sum ~axes:[ 1 ] (Nx.sin (Nx.mul_s x (salt +. Float.of_int i))))
+          (fun i x -> Nx.sum ~axes:[ 1 ] (Nx.sin (Nx.mul_s x (Float.of_int i))))
           xs
       in
       ignore
@@ -637,15 +635,15 @@ let pendulum () =
 
 let cases =
   [
-    ("linalg/solve-32", solve);
-    ("linalg/eigh-8x8", eigh);
-    ("linalg/eigh-f64-32x32", eigh_32);
+    ("linalg/solve-32", `Cold, solve);
+    ("linalg/eigh-f64-32x32", `Cold, eigh_32);
     (* A float64 sine of an unbounded angle, reduced by the bits of 1/(2pi) at
        its exponent: its lowering's size. *)
-    ("trig/sin", fun () -> compile Nx.sin (input (-10.) 10.));
+    ("trig/sin", `Cold, fun () -> compile Nx.sin (input (-10.) 10.));
     (* Eight nested sines: one elementwise kernel whose host lanes, a vector of
        64 bytes, set Clang's work. *)
     ( "trig/sin-nested-8",
+      `Cold,
       fun () ->
         compile
           (fun x -> List.fold_left (fun x _ -> Nx.sin x) x (List.init 8 Fun.id))
@@ -654,70 +652,44 @@ let cases =
        their special values as selections, the phase's large reduction among
        them. *)
     ( "complex/pow-c128",
+      `Cold,
       fun () -> compile (fun z -> Nx.pow z z) (complex_input (-4.) 4.) );
-    ("scan/tridiagonal-100", tridiagonal);
-    ("model/schools-start", schools);
-    ("scan/checks-48", checked_scan);
-    (* The same first compile at the default [PARALLEL]: its host kernels
-       lowered, rendered and compiled together. *)
-    ("parallel/checks-48", checked_scan);
-    ("rng/normal-f64", normal f64);
-    ("rng/normal-f32", normal Nx.float32);
-    ("rng/binomial-f32", binomial);
+    ("scan/tridiagonal-100", `Cold, tridiagonal);
+    ("model/schools-start", `Both, schools);
+    ("capture/grad-16-layers", `Warm, captured_layers);
+    ("scan/checks-48", `Warm, checked_scan);
+    ("linalg/eigh-8x8", `Warm, eigh);
+    (* The scan at the default [PARALLEL]: its host kernels lowered, rendered
+       and compiled together. *)
+    ("parallel/checks-48", `Parallel, checked_scan);
+    ("rng/normal-f64", `Cold, normal f64);
+    ("rng/normal-f32", `Cold, normal Nx.float32);
+    ("rng/binomial-f32", `Cold, binomial);
     ( "shaped-4k",
+      `Cold,
       fun () -> compile (shaped 4096 (Nx.scalar f64 0.5)) (input 0. 1.) );
-    ("shaped-4k-3-lanes", shaped_padded);
-    ("lanes/held-fp8-36", held_lanes_fp8);
-    ("special/betainc-chain-f32", betainc_chain);
-    ("special/betainccinv-grad-f32", betainccinv_grad);
-    ("special/betaincinv-grad-f64", betaincinv_grad);
-    ("special/betaincinv-constant", betaincinv_constant);
-    ("wide/sum-1e6", wide_sum);
+    ("shaped-4k-3-lanes", `Cold, shaped_padded);
+    ("lanes/held-fp8-36", `Cold, held_lanes_fp8);
+    ("special/betainc-chain-f32", `Cold, betainc_chain);
+    ("special/betainccinv-grad-f32", `Cold, betainccinv_grad);
+    ("special/betaincinv-grad-f64", `Cold, betaincinv_grad);
+    ("special/betaincinv-constant", `Cold, betaincinv_constant);
+    ("wide/sum-1e6", `Cold, wide_sum);
     (* A pendulum of 200 fixed steps written as an OCaml loop: one elementwise
        kernel of 3.6 MB of C, which the host writes as several functions, since
        Clang's time on one function grows faster than the function. *)
-    ("long/pendulum-200", pendulum);
-    ("capture/grad-16-layers", captured_layers);
-    ("products/vecmat-bf16", vecmat_bf16);
-    ("products/segments-grad", segments_grad);
-    ("devices/dp-step-16", data_parallel);
-    ("devices/partials-16", partials);
-    ("devices/dirichlet-f16-2", dirichlet_cut);
-    ("cuda/sin-nested-8", cuda_sines);
-    ("cuda/binomial-f32", cuda_binomial);
-    ("amd/mlp-step", amd_step);
+    ("long/pendulum-200", `Cold, pendulum);
+    ("products/vecmat-bf16", `Cold, vecmat_bf16);
+    ("products/segments-grad", `Cold, segments_grad);
+    ("devices/dp-step-16", `Cold, data_parallel);
+    ("devices/partials-16", `Cold, partials);
+    ("devices/dirichlet-f16-2", `Cold, dirichlet_cut);
+    ("cuda/sin-nested-8", `Both, cuda_sines);
+    ("cuda/binomial-f32", `Cold, cuda_binomial);
+    ("amd/mlp-step", `Cold, amd_step);
     (* The same kernels in every process, whose pipelines Metal's cache holds
        after the first: timed warm only. *)
-    ("metal/sums-32-cached", metal_sums 0.);
-  ]
-
-(* The cases whose cold samples run at the default [PARALLEL]: their kernels'
-   compiles run at once. *)
-let parallel_cases = [ "parallel/checks-48" ]
-
-(* The cases timed again over a warm disk cache, as a user's next run of a
-   program makes its first call: a model's first steps, whose schedule reads 40
-   programs back, a scan that reads 112, a decomposition, a gradient over
-   weights no earlier process captured, a kernel whose binary CUDA's driver
-   loads, and 32 kernels whose pipelines rig prepares together and Metal finds
-   in its cache. *)
-let warm_cases =
-  [
-    "model/schools-start";
-    "capture/grad-16-layers";
-    "scan/checks-48";
-    "linalg/eigh-8x8";
-    "cuda/sin-nested-8";
-    "metal/sums-32-cached";
-  ]
-
-(* The cases timed warm only. *)
-let warm_only =
-  [
-    "capture/grad-16-layers";
-    "scan/checks-48";
-    "linalg/eigh-8x8";
-    "metal/sums-32-cached";
+    ("metal/sums-32-cached", `Warm, metal_sums);
   ]
 
 (* Whether [gpu]'s first GPU opens, [gpu] being ["cuda"], ["amd"] or
@@ -735,7 +707,7 @@ let rec remove path =
    variables [env] set. The GPU driver's own cache of the code it translates is
    off, so that a warm call's binaries come from the disk cache alone, as they
    do where the driver's cache misses. *)
-let first_call ~env dir id =
+let first_call ?(env = [||]) dir id =
   let exe = Sys.executable_name in
   let env =
     Array.concat
@@ -761,22 +733,38 @@ let first_call ~env dir id =
 let temp_dir () = Filename.temp_dir "bench-compile" ""
 
 (* One sample: a fresh process compiling [id] over an empty disk cache. *)
-let cold id () =
-  let dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove dir) @@ fun () ->
-  let env = if List.mem id parallel_cases then [||] else [| "PARALLEL=1" |] in
-  first_call ~env dir id
-
-(* A case whose samples read [id]'s programs back from the disk cache its
-   setup fills. *)
-let warm id =
-  Thumper.bench_with_setup ("warm/" ^ id)
-    ~setup:(fun () ->
+let cold ?(parallel = false) id =
+  let env = if parallel then [||] else [| "PARALLEL=1" |] in
+  Thumper.bench id (fun () ->
       let dir = temp_dir () in
-      first_call ~env:[||] dir id;
-      dir)
-    ~teardown:remove
-    (fun dir -> first_call ~env:[||] dir id)
+      Fun.protect
+        ~finally:(fun () -> remove dir)
+        (fun () -> first_call ~env dir id))
+
+(* Prime the disk cache once per trial. Thumper only tears down a setup that
+   returned. *)
+let warm id =
+  let setup () =
+    let dir = temp_dir () in
+    match first_call dir id with
+    | () -> dir
+    | exception e ->
+        remove dir;
+        raise e
+  in
+  Thumper.bench_with_setup ("warm/" ^ id) ~setup ~teardown:remove (fun dir ->
+      first_call dir id)
+
+let rows cases =
+  let add (id, mode, _) (first, cached) =
+    match mode with
+    | `Cold -> (cold id :: first, cached)
+    | `Parallel -> (cold ~parallel:true id :: first, cached)
+    | `Warm -> (first, warm id :: cached)
+    | `Both -> (cold id :: first, warm id :: cached)
+  in
+  let first, cached = List.fold_right add cases ([], []) in
+  first @ cached
 
 let config =
   Thumper.Config.(
@@ -786,8 +774,8 @@ let config =
 let () =
   match Array.to_list Sys.argv with
   | [ _; "--cold"; id ] -> (
-      match List.assoc_opt id cases with
-      | Some f ->
+      match List.find_opt (fun (name, _, _) -> name = id) cases with
+      | Some (_, _, f) ->
           let t0 = Unix.gettimeofday () in
           Nx.Rng.with_key (Nx.Rng.key 42) f;
           Printf.printf "%.3f\n" ((Unix.gettimeofday () -. t0) *. 1000.)
@@ -797,19 +785,12 @@ let () =
   | _ ->
       let vendors = [ "cuda"; "amd"; "metal" ] in
       let gpus = List.filter opens vendors in
-      let runs id =
-        match String.index_opt id '/' with
-        | Some i when List.mem (String.sub id 0 i) vendors ->
-            List.mem (String.sub id 0 i) gpus
+      let runs (id, _, _) =
+        match String.split_first ~sep:"/" id with
+        | Some (gpu, _) when List.mem gpu vendors -> List.mem gpu gpus
         | _ -> true
       in
       Thumper.run "compile" ~config
         ~budgets:[ Thumper.Budget.no_slower_than 0.05 ]
-        (List.filter_map
-           (fun (id, _) ->
-             if runs id && not (List.mem id warm_only) then
-               Some (Thumper.bench id (cold id))
-             else None)
-           cases
-        @ List.map warm (List.filter runs warm_cases))
+        (rows (List.filter runs cases))
       |> exit
