@@ -69,7 +69,11 @@ val cosines :
     computes at its parameters' dtype, as {!Model}'s products do; its result,
     the targets and the cosine are float32, each vector divided by its norm or
     by [1e-8] if that is larger. Their mean over pixels is the prefixes'
-    fidelity to the teacher (v2 App. K). *)
+    fidelity to the teacher (v2 App. K).
+
+    Raises [Invalid_argument] if [hs] is empty, if [e] and [targets] are not
+    matrices with the same number of rows, or if a head's output and [targets]
+    differ in shape. *)
 
 val loss :
   dropout:Model.dropout ->
@@ -84,7 +88,7 @@ val loss :
     embedding [Model.train ~dropout ~keys] by [m] with [p]'s net,
     and [t] its row of [targets]. An empty place adds [0].
 
-    Raises [Invalid_argument] as {!Model.train} does. *)
+    Raises [Invalid_argument] as {!Model.train} and {!cosines} do. *)
 
 (** {1:step Steps} *)
 

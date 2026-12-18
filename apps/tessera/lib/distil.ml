@@ -71,12 +71,22 @@ let unit x =
   Nx.div x (Nx.maximum n (Nx.scalar_like n cosine_eps))
 
 let cosines hs e ~targets =
+  if Nx.ndim e <> 2 || Nx.ndim targets <> 2 || Nx.dim 0 e <> Nx.dim 0 targets
+  then
+    invalid_arg "Tessera.Distil.cosines: expected one row of targets per pixel";
   let t = unit (Nx.cast f32 targets) in
   Nx.stack ~axis:1
     (List.map
        (fun (k, layers) ->
          let s = Nx.slice [ Nx.A; Nx.R (0, k) ] e in
-         Nx.sum ~axes:[ -1 ] (Nx.mul (unit (apply_head layers s)) t))
+         let y = apply_head layers s in
+         if Nx.shape y <> Nx.shape t then
+           invalid_arg
+             (Format.asprintf
+                "Tessera.Distil.cosines: head %d gives %a, targets have shape \
+                 %a"
+                k Nx.pp_shape (Nx.shape y) Nx.pp_shape (Nx.shape t));
+         Nx.sum ~axes:[ -1 ] (Nx.mul (unit y) t))
        hs)
 
 let loss ~dropout ~keys m p (b : 'd Batch.t) ~targets =

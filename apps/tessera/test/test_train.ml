@@ -310,12 +310,10 @@ let far_key =
 let heads =
   Distil.heads ~key:(Nx.Rng.key 4) ~prefixes:(Model.prefixes post_ln) 8
 
+let identity_head k = (k, [ { Kaun.Linear.w = Nx.eye Nx.float32 k; b = None } ])
+
 let cosines =
   test "cosines are each head's cosine to its target" (fun () ->
-      let id k =
-        let w = Nx.eye Nx.float32 k in
-        (k, [ { Kaun.Linear.w; b = None } ])
-      in
       let e = Nx.create Nx.float32 [| 3; 2 |] [| 1.; 0.; 3.; 4.; 0.; 0. |] in
       let t = Nx.create Nx.float32 [| 3; 2 |] [| 2.; 0.; -4.; 3.; 1.; 1. |] in
       let c =
@@ -328,12 +326,22 @@ let cosines =
                   b = None;
                 };
               ] );
-            id 2;
+            identity_head 2;
           ]
           e ~targets:t
       in
       (* Row 2 is a zero vector: its norm is taken as 1e-8, its cosine 0. *)
       equal (array (float 1e-6)) [| 1.; 1.; -0.8; 0.; 0.; 0. |] (Nx.to_array c))
+
+let cosine_shapes =
+  cases "cosines require one target of the head's width per pixel"
+    ~id:(Format.asprintf "%a" Nx.pp_shape)
+    [ [| 2; 1 |]; [| 1; 2 |]; [| 2 |] ]
+    (fun shape ->
+      let e = Nx.ones Nx.float32 [| 2; 2 |] in
+      let targets = Nx.ones Nx.float32 shape in
+      raises_match Exn.invalid_arg (fun () ->
+          Distil.cosines [ identity_head 2 ] e ~targets))
 
 (* The groups of [px]'s pixels, [n] a group, each place's target the row of its
    pixel. *)
@@ -745,7 +753,16 @@ let () =
              far_key;
            ];
          group "distil"
-           [ cosines; grouping; resume; windows; positions; compiled; stepped ];
+           [
+             cosines;
+             cosine_shapes;
+             grouping;
+             resume;
+             windows;
+             positions;
+             compiled;
+             stepped;
+           ];
          group "groups" ((step_groups_law :: step_groups_cases) @ shapes);
          group "heads" [ heads_round_trip; heads_missing; heads_width ];
          group "recipe" [ v2_recipe ];
