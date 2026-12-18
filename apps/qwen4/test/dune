@@ -15,6 +15,7 @@
   test_packed)
  (modules
   fixture
+  compiled
   test_config
   test_gguf
   test_layers
@@ -37,5 +38,7 @@
   nx.io.unix
   nx.quant
   rig
+  tolk
+  tolk.engine
   nx.array
   windtrap))

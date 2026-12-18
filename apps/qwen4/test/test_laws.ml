@@ -250,6 +250,7 @@ let restart part fx =
 
 let compiled ~tol part fx =
   test "compiled is eager" (fun () ->
+      Compiled.here ();
       let part = Lazy.force part in
       let f = part.compiled () in
       let ids = ints fx "prompts.long.ids" in

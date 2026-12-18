@@ -93,6 +93,7 @@ let last (c : Kaun_engine.call) b =
 
 let greedy fx l p =
   test ("greedy decoding after " ^ p) (fun () ->
+      Compiled.here ();
       let l = Lazy.force l in
       let at k = Printf.sprintf "prompts.%s.generate.%s" p k in
       let ids = ints fx ("prompts." ^ p ^ ".ids")
@@ -141,6 +142,7 @@ let pieces ~tol l prompts =
     ~id:(fun (p, k) -> Printf.sprintf "%s in pieces of %d" p k)
     [ ("medium", 1); ("medium", 6); ("long", 63); ("long", 65); ("long", 192) ]
     (fun (p, k) ->
+      Compiled.here ();
       let l = Lazy.force l and ids, want = List.assoc p (Lazy.force prompts) in
       let n = Array.length ids in
       let s = admit l ids in
@@ -159,6 +161,7 @@ let pieces ~tol l prompts =
 
 let lanes ~tol l prompts =
   test "lanes of one call are the lanes alone" (fun () ->
+      Compiled.here ();
       let l = Lazy.force l and prompts = Lazy.force prompts in
       let long, want_long = List.assoc "long" prompts in
       let medium, want_medium = List.assoc "medium" prompts in
@@ -182,6 +185,7 @@ let lanes ~tol l prompts =
 
 let joins ~tol l prompts =
   test "a sequence joins a finished one's prefix" (fun () ->
+      Compiled.here ();
       let l = Lazy.force l in
       let medium, _ = List.assoc "medium" (Lazy.force prompts) in
       let n = Array.length medium and scope = scope l in
@@ -208,6 +212,7 @@ let joins ~tol l prompts =
 
 let restart ~tol l prompts =
   test "after a reset, a fresh state feeds a live sequence again" (fun () ->
+      Compiled.here ();
       let l = Lazy.force l in
       let medium, want = List.assoc "medium" (Lazy.force prompts) in
       let n = Array.length medium in
@@ -239,6 +244,7 @@ let call_of l shape ss =
 let donated ~tol l prompts =
   test "a call consumes its state, and refuses it again before running"
     (fun () ->
+      Compiled.here ();
       let l = Lazy.force l in
       let medium, _ = List.assoc "medium" (Lazy.force prompts) in
       let s = admit l medium in
@@ -277,6 +283,7 @@ let storage st =
 
 let in_place l prompts =
   test "a call writes the state into the memory it is given" (fun () ->
+      Compiled.here ();
       let l = Lazy.force l in
       let medium, _ = List.assoc "medium" (Lazy.force prompts) in
       let s = admit l medium in
