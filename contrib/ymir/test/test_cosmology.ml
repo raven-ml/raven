@@ -274,6 +274,7 @@ let mpmath =
       test "every function in float32, to 2^-20" (fun () ->
           check_rows ~rel:0x1p-20 Nx.float32 models rows32);
       test "every function compiled, in float64, to 2^-46" (fun () ->
+          Compiled.here ();
           check_rows ~compiled:true ~rel:0x1p-46 Nx.float64 models rows64);
       massive_part models rows;
     ]
@@ -699,6 +700,7 @@ let derivatives =
           check Nx.float32 0x1p-3 (around32 0x1p-3);
           check Nx.float32 24. (around32 24.));
       test "a compiled gradient equals the eager one" (fun () ->
+          Compiled.here ();
           let x = (cosmology Nx.float64 planck_like, f64 1.5) in
           let g = Rune.grad point (value "distance_modulus") in
           let compiled = Rune.jit Nx.Ptree.(point @-> returns point) g x in
@@ -752,6 +754,7 @@ let structure =
             ]
             visits);
       test "a compiled function of the record compiles its leaves" (fun () ->
+          Compiled.here ();
           let f =
             Rune.jit
               Nx.Ptree.(cosmology_ptree () @-> tensor @-> returns tensor)

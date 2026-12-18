@@ -318,6 +318,7 @@ let laws =
                (Quantity.value Unit.steradian (Healpix.area (ring 1024)))));
       test "eager and compiled pixels and neighbours agree bit for bit"
         (fun () ->
+          Compiled.here ();
           let h = nested 1024 in
           let v =
             Nx.reshape [| 100; 3 |]
@@ -330,6 +331,7 @@ let laws =
           equal (array int64) (Nx.to_array (n p)) (Nx.to_array (Rune.jit' n p)));
       by_nside "compiled centres are pix2vec's within 2e-15 rad"
         (fun nside rows ->
+          Compiled.here ();
           let g h p = Direction.xyz (Healpix.centre h p) in
           let check h ids =
             let c = Nx.to_array (Rune.jit' (g h) ids) in
@@ -577,6 +579,7 @@ let harmonics =
               Nx.slice [ Nx.I 2 ] batch;
             ]);
       test "eager and compiled agree within 1e-15" (fun () ->
+          Compiled.here ();
           let h = ring 2 and lmax = 4 in
           let f = Nx.cos (Nx.mul_s (Nx.arange_f Nx.float64 0. 48. 1.) 0.9) in
           let analyse f = Healpix.analysis h ~lmax ~iterations:1 f in
@@ -623,6 +626,7 @@ let harmonics =
          200, so the exponent steps run, and the rings' lengths hold every
          prime to 31. *)
       test "compiled at nside 32, lmax 256, as eagerly within 1e-14" (fun () ->
+          Compiled.here ();
           let h = ring 32 in
           let f =
             Nx.sin (Nx.mul_s (Nx.arange_f Nx.float64 0. 12288. 1.) 0.37)

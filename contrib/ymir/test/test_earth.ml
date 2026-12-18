@@ -469,12 +469,14 @@ let derivatives =
           let norm = sqrt (Array.fold_left (fun a x -> a +. (x *. x)) 0. v) in
           less float_exact ~than:(1e-14 *. norm) (gap v (Nx.to_array dp)));
       test "ICRS to TIRS compiles to the eager result within 2e-16" (fun () ->
+          Compiled.here ();
           let second = Nx.linspace Nx.float64 0. 86399. 8 in
           let f s = Direction.xyz (tirs 60000 s) in
           equal (array (float 2e-16))
             (Nx.to_array (f second))
             (Nx.to_array (Rune.jit' f second)));
       test "CIRS to ICRS compiles to the eager result within 2e-16" (fun () ->
+          Compiled.here ();
           let second = Nx.linspace Nx.float64 0. 86399. 8 in
           let f s = Direction.xyz (back 60000 s) in
           equal (array (float 2e-16))

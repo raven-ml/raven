@@ -179,6 +179,7 @@ let corrupted =
           error_with "within 2^62 s"
             (corrupt (fun b -> set_double b (summary + 24) 1e300)));
       test "a file read inside a traced function" (fun () ->
+          Compiled.here ();
           let f x =
             match Ymir_spk.of_string ~at:Nx.Host.on ~name:"t" little with
             | Ok _ -> x
@@ -255,6 +256,7 @@ let laws =
           equal (array float_exact) (Array.concat each) batch);
       test "the Moon's state compiles to the eager one within 1e-15 relative"
         (fun () ->
+          Compiled.here ();
           let second = Nx.linspace Nx.float64 0. 86399. 8 in
           let f s =
             Quantity.value km

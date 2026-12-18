@@ -15,7 +15,16 @@
   test_healpix
   test_earth)
  (package ymir)
- (libraries ymir ymir.fits ymir.units ymir_test nx rig rune windtrap)
+ (libraries
+  ymir
+  ymir.fits
+  ymir.units
+  ymir_test
+  ymir_compiled
+  nx
+  rig
+  rune
+  windtrap)
  (deps
   (glob_files golden/cosmology/*.golden)
   golden/nircam.fits))

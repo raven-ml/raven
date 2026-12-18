@@ -1,3 +1,12 @@
 (library
  (name ymir_test)
+ (modules :standard \ compiled)
  (libraries ymir ymir.fits ymir.units nx rune jera windtrap))
+
+; Compiled.here skips a test where the host's programs cannot compile.
+
+(library
+ (name ymir_compiled)
+ (wrapped false)
+ (modules compiled)
+ (libraries rig tolk tolk.engine windtrap))

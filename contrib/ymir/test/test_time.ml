@@ -650,6 +650,7 @@ let derivatives =
           let g = Rune.grad' (fun x -> Nx.sum (tdb_second x)) (scalar 43200.) in
           equal (float 4e-10) 1. (Nx.item [] g));
       test "UTC to TDB compiles to the eager result, bit for bit" (fun () ->
+          Compiled.here ();
           let second = Nx.linspace Nx.float64 0. 86399. 16 in
           let f x =
             in_seconds

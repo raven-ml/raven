@@ -350,6 +350,7 @@ let complex =
                (Nx.to_array
                   (Quantity.value Unit.metre (Quantity.v km (c64 zs))))));
       test "complex64 converts under jit as eager does" (fun () ->
+          Compiled.here ();
           let value =
             Rune.jit Nx.Ptree.(qc64 @-> returns tensor) (Quantity.value Unit.metre)
           in
@@ -959,6 +960,7 @@ let integers =
                 (Quantity.v km (i32 [| 1l |]))
                 (Quantity.v Unit.metre (i32 [| 1l |]))));
       test "jit raises the uint32 overflow at 2^31 that eager raises" (fun () ->
+          Compiled.here ();
           let qu32 : (Nx.host Nx.uint32_t Quantity.t, Nx.host) Nx.Ptree.t =
             Nx.Ptree.instantiate (module Quantity.Structure)
           in
@@ -978,6 +980,7 @@ let integers =
           raises (Invalid_argument msg) (fun () -> Quantity.value Unit.metre q);
           raises (Invalid_argument msg) (fun () -> value q));
       test "jit raises the int4 overflow that eager raises" (fun () ->
+          Compiled.here ();
           let qi4 : (Nx.host Nx.int4_t Quantity.t, Nx.host) Nx.Ptree.t =
             Nx.Ptree.instantiate (module Quantity.Structure)
           in
@@ -1426,6 +1429,7 @@ let rune =
   group "Under rune"
     [
       test "jit converts as eager does, tracing once per unit" (fun () ->
+          Compiled.here ();
           let traces = ref 0 in
           let value =
             Rune.jit
@@ -1451,9 +1455,11 @@ let rune =
            Rune.jit Nx.Ptree.(q32 @-> returns tensor) (Quantity.value into)
          in
          fun xs ->
+           Compiled.here ();
            let q = Quantity.v Unit.(km / second) (f32 xs) in
            equal bits (floats (Quantity.value into q)) (floats (value q)));
       test "jit raises an integer overflow when the call returns" (fun () ->
+          Compiled.here ();
           let value =
             Rune.jit
               Nx.Ptree.(qi32 @-> returns tensor)
@@ -1465,6 +1471,7 @@ let rune =
                 converting 1e3 m to m (factor 1000)") (fun () ->
               value (Quantity.v km (i32 [| 1l; 2147484l |]))));
       test "jit raises an even root of a negative element" (fun () ->
+          Compiled.here ();
           let root =
             Rune.jit Nx.Ptree.(q32 @-> returns q32) (Quantity.root 2)
           in
@@ -1717,6 +1724,7 @@ let rune_laws =
     [
       test "a compiled square root of a subnormal float32 is within Nx.pow's \
             4 ulps" (fun () ->
+          Compiled.here ();
           let o = List.find (fun o -> o.name = "root 2") ops in
           let x = Quantity.v Unit.one (f32 [| 0x1.cp-147 |]) in
           equal (ulps 4)
@@ -1728,6 +1736,7 @@ let rune_laws =
             (array ~size:(constant 3) any_float)
             (array ~size:(constant 3) any_float))
         (fun (o, (u, w), xs, ys) ->
+          Compiled.here ();
           (* A compiled root of a subnormal float32 misses Nx.pow's bound; the
              test below pins it. *)
           assume
@@ -1787,6 +1796,7 @@ let rune_laws =
             (array ~size:(constant 2) float)
             (array ~size:(constant 8) float))
         (fun (u, init, xs) ->
+          Compiled.here ();
           let init = Quantity.v u (f64 init) in
           let xs = Quantity.v Unit.metre (Nx.create Nx.float64 [| 4; 2 |] xs) in
           let fold_c, fold_ys =

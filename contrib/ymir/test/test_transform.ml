@@ -671,6 +671,7 @@ let gradients =
           let fd = central (fun b -> Nx.item [] (lat_of (scalar b))) 30. 1e-6 in
           equal (float 1e-7) fd g);
       test "compiled equals eager" (fun () ->
+          Compiled.here ();
           let t = fits (List.hd Reference.wcs) in
           let f p = Direction.xyz (Transform.apply t (one p)) in
           let p = tensor [| 3; 2 |] [| 0.; 0.; 100.5; 7.25; 1000.; -30. |] in

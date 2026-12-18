@@ -437,6 +437,7 @@ let measures =
          ~count:5
          (Gen.array ~size:(Gen.constant 512) row_pairs)
          (fun ps ->
+           Compiled.here ();
            let a = side fst ps and b = side snd ps in
            equal bits
              (Nx.to_array (compiled a b))
@@ -509,6 +510,7 @@ let rotations =
           let d = lonlat 1. 0.2 in
           equal bits (xyz d) (xyz (Direction.rotate Frame.icrs d)));
       test "eager and compiled agree bit for bit" (fun () ->
+          Compiled.here ();
           let v =
             Direction.xyz
               (Direction.lonlat Frame.galactic

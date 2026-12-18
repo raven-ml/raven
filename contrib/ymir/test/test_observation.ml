@@ -383,6 +383,7 @@ let gradients =
           in
           equal (array (float (1e-4 *. scale))) fd (Nx.to_array (Nx.cast f64 g)));
       test "compiled equals eager within rounding" (fun () ->
+          Compiled.here ();
           let t = target 0.1 (-0.05) in
           let obs = Observation.around t ~shape:[| 40; 40 |] (with_pixar f64) in
           let f obs p =
