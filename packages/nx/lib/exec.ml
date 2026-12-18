@@ -842,8 +842,8 @@ let windows : type r d.
       on_device ~by kernels p r op;
       r
 
-(* [windows] of [op] at [origin]. [into] passes on as it came: a donating call
-   allocates no option for it. *)
+(* {!eager}'s [run]: [windows] of [op] at [origin]. [into] passes on as it came:
+   a donating call allocates no option for it. *)
 let run : type r d.
     by:string ->
     ?into:d Value.any ->

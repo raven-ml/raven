@@ -67,30 +67,19 @@ val windows :
     Raises [Invalid_argument] as an internal fault for a [Place] or a
     [Check]. *)
 
-val run :
-  by:string ->
-  ?into:'d Value.any ->
-  origin:Prim.origin ->
-  unit Devices.placement ->
-  Nx_array.Layout.t array ->
-  'r Value.prim ->
-  'r
-(** [run ~by ?into ~origin p layouts op] is {!windows}[ ~by p layouts
-    (Prim.offset op origin)] over the memory of [into]'s array. *)
-
 val eager : Partition.engine
-(** [eager] is the engine of eager execution. {!run} computes its
-    operations. Its pieces are a value's arrays, and its views are views of
-    them that leave their memory unshared. A move takes an array on the
-    device itself, else one whose memory the host and the device both
-    address ({!Rig.reaches}), as a borrow, else a copy of the first
-    ({!Nx_array.to_device}). A gather fills a fresh C-contiguous array from
-    the boxes by {!Nx_array.transfer}, on the host for an element narrower
-    than a byte where the host does not address the device's memory, then
-    brought to the device. Moves and gathers return as nx.array's placement
-    does ({!Nx_array.section-placement}): where a device copies, as
-    {!Rig.Buffer.submit_copy} returns. An empty window is an array of no
-    bytes of its own. *)
+(** [eager] is the engine of eager execution. Its [run] at [origin] is
+    {!windows} of {!Prim.offset}[ op origin]. Its pieces are a value's arrays,
+    and its views are views of them that leave their memory unshared. A move
+    takes an array on the device itself, else one whose memory the host and the
+    device both address ({!Rig.reaches}), as a borrow, else a copy of the first
+    ({!Nx_array.to_device}). A gather fills a fresh C-contiguous array from the
+    boxes by {!Nx_array.transfer}, on the host for an element narrower than a
+    byte where the host does not address the device's memory, then brought to
+    the device. Moves and gathers return as nx.array's placement does
+    ({!Nx_array.section-placement}): where a device copies, as
+    {!Rig.Buffer.submit_copy} returns. An empty window is an array of no bytes
+    of its own. *)
 
 val passing : Rig.Buffer.t iarray -> Partition.engine
 (** [passing own] is {!eager} but that a movement or a bitcast of an array over
