@@ -23,13 +23,12 @@ let json_of_file path =
    repository's safetensors files. *)
 let checkpoint model =
   if Sys.file_exists model && Sys.is_directory model then
-    let load file =
-      Result.error_to_failure (Nx_io_unix.load file Nx_io.Safetensors.decode)
-    in
     ( json_of_file (Filename.concat model "config.json"),
-      Nx_io.Archive.union
-        (List.map load (Kaun_hf.local_safetensors_files model)) )
-  else (Kaun_hf.load_config model, Kaun_hf.load_safetensors model)
+      Kaun_hf.local_safetensors model )
+  else
+    let revision = Kaun_hf.resolve_revision model in
+    ( Kaun_hf.load_config ~revision model,
+      Kaun_hf.load_safetensors ~revision model )
 
 type dtype = Dtype : (float, 'b) Nx.dtype -> dtype
 

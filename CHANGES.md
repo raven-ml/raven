@@ -949,6 +949,8 @@ times each format and level against its vendor.
 
 ### Kaun
 
+- `Kaun_hf.local_safetensors dir` reads each tensor from the shard its
+  index names. Llama fine-tuning and Qwen4 now use it for local weights.
 - The Llama example reads all parts of a local GGUF checkpoint with
   `Kaun_hf.local_gguf`. A separate output head in a later part could
   otherwise be mistaken for a tied head.

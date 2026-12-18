@@ -884,7 +884,7 @@ let bad_shards =
 
 let index_file = "model.safetensors.index.json"
 
-(* All three readers must reject the same index before touching a shard. Windows
+(* All readers must reject the same index before touching a shard. Windows
    cannot run the shell stand-in, so read the seeded cache offline. *)
 let refuses_index ?reason text =
   let log = if Sys.win32 then None else Some (curl_stand_in ()) in
@@ -898,6 +898,7 @@ let refuses_index ?reason text =
     | None -> raises_match ~msg Exn.failure f
     | Some why -> raises ~msg (Failure (index ^ ": " ^ why)) f
   in
+  check "local_safetensors" (fun () -> Hf.local_safetensors dir);
   check "local_safetensors_files" (fun () -> Hf.local_safetensors_files dir);
   check "safetensors_files" (fun () ->
       Hf.safetensors_files ~cache_dir ~offline:Sys.win32 repo_id);
@@ -1011,7 +1012,7 @@ let local_sharded () =
     ]
     (Filename.concat dir index_file);
   safetensors
-    [ ("b", [| 1. |]) ]
+    [ ("b", [| 1. |]); ("a", [| 9. |]); ("unlisted", [| 4. |]) ]
     (Filename.concat dir "model-00001.safetensors");
   safetensors
     [ ("a", [| 2. |]); ("c", [| 3. |]) ]
@@ -1023,14 +1024,32 @@ let local_sharded () =
       Filename.concat dir "model-00001.safetensors";
       Filename.concat dir "model-00002.safetensors";
     ]
-    (Hf.local_safetensors_files dir)
+    (Hf.local_safetensors_files dir);
+  let weights = Hf.local_safetensors dir in
+  equal (list string) [ "a"; "b"; "c" ] (Archive.names weights);
+  equal ~msg:"a from its own shard" (array float_exact) [| 2. |]
+    (entry "a" weights)
+
+let local_bad_index () =
+  let dir = temp_dir () in
+  Sys.mkdir (Filename.concat dir index_file) 0o700;
+  safetensors [ ("a", [| 1. |]) ] (Filename.concat dir "model.safetensors");
+  raises_match Exn.failure (fun () -> Hf.local_safetensors dir)
+
+let local_wrong_shard () =
+  let dir = temp_dir () in
+  index [ ("a", "first"); ("b", "second") ] (Filename.concat dir index_file);
+  safetensors [ ("b", [| 1. |]) ] (Filename.concat dir "first");
+  safetensors [ ("a", [| 2. |]) ] (Filename.concat dir "second");
+  raises_match Exn.failure (fun () -> Hf.local_safetensors dir)
 
 let local_single () =
   let dir = temp_dir () in
   safetensors [ ("w", [| 1. |]) ] (Filename.concat dir "model.safetensors");
   equal (list string)
     [ Filename.concat dir "model.safetensors" ]
-    (Hf.local_safetensors_files dir)
+    (Hf.local_safetensors_files dir);
+  equal (array float_exact) [| 1. |] (entry "w" (Hf.local_safetensors dir))
 
 let local_missing =
   cases
@@ -1645,10 +1664,14 @@ let () =
              test "counts an index that cannot be fetched as none"
                files_no_index;
            ];
-         group "local_safetensors_files"
+         group "local SafeTensors"
            [
-             test "is the paths of the shards the index names, sorted"
+             test "lists sorted paths and reads just the indexed entries"
                local_sharded;
+             test "refuses an unreadable index even beside a single file"
+               local_bad_index;
+             test "rejects tensors found only in another shard"
+               local_wrong_shard;
              test "is model.safetensors's path without an index" local_single;
              local_missing;
            ];

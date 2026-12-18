@@ -27,10 +27,9 @@
     fetched by a name or by its commit is fetched once. A call that reads
     several files resolves its revision once, so they all come from one commit.
     Cached files are served from the cache on subsequent calls, so only the
-    first access of a given file touches the network. The files of a checkpoint
-    already on disk are found by {!local_safetensors_files}. A GGUF file, whole
-    or in parts, loads as an {!Nx_io.Gguf.t}, whose arrays {!gguf_weight} reads
-    as weights.
+    first access of a given file touches the network. Read a checkpoint already
+    on disk with {!local_safetensors}. A GGUF file, whole or in parts, loads as
+    an {!Nx_io.Gguf.t}, whose arrays {!gguf_weight} reads as weights.
 
     {!Peft} reads and writes the low-rank adapters of a Hub model. *)
 
@@ -106,9 +105,9 @@ val resolve_revision :
     token is sent to the API.
 
     Raises [Invalid_argument] as {!download_file}, and [Failure] if the request
-    fails or its answer holds no commit, naming its URL, if the ref holds no
-    commit, naming the ref, if the ref cannot be written, or if [offline] is
-    [true] and the name has no ref. *)
+    fails or its answer holds no commit, naming its URL, if the ref cannot be
+    read or holds no commit, naming the ref, if the ref cannot be written, or if
+    [offline] is [true] and the name has no ref. *)
 
 val download_url :
   ?cache_dir:string -> ?offline:bool -> sha256:string -> string -> string
@@ -150,8 +149,8 @@ val load_config :
 (** [load_config repo_id] is the parsed [config.json] of [repo_id]. Optional
     arguments are those of {!download_file}.
 
-    Raises [Invalid_argument] as {!download_file}, and [Failure] on download or
-    JSON parse errors. *)
+    Raises [Invalid_argument] as {!download_file}, and [Failure] on download,
+    file read or JSON parse errors. *)
 
 val rope_parameters : Jsont.json -> Jsont.json
 (** [rope_parameters config] is the rotary schedule of the transformers
@@ -188,15 +187,25 @@ val load_safetensors :
     shards it references are fetched and the result holds each tensor the index
     names, from its shard; otherwise the single [model.safetensors] file is
     fetched. Entry names are the SafeTensors keys (e.g.
-    ["h.0.attn.c_attn.weight"]). Loading reads headers only; the entries stay in
-    the cached files (see {!Nx_io_unix.load}). Optional arguments are those of
-    {!download_file}.
+    ["h.0.attn.c_attn.weight"]). See {!Nx_io_unix.load} for mapping and file
+    lifetime. Optional arguments are those of {!download_file}.
 
     Raises [Invalid_argument] as {!download_file}, and [Failure] as
     {!resolve_revision} does, if the repository has neither an index nor a
     [model.safetensors] file, if the index names a tensor its shard lacks, or on
     download or parse errors. It checks the index as {!safetensors_files} does
     before fetching any shard. *)
+
+val local_safetensors : string -> Nx.host Nx_io.Archive.t
+(** [local_safetensors dir] reads the SafeTensors weights in directory [dir].
+    With a [model.safetensors.index.json] it reads exactly the named tensors,
+    each from its assigned shard, as {!load_safetensors} does. Without an index
+    it reads [model.safetensors]. See {!Nx_io_unix.load} for mapping and file
+    lifetime.
+
+    Raises [Failure] as {!local_safetensors_files} does, if a file cannot be
+    opened or decoded, or if a shard lacks a tensor assigned to it. Buffer
+    exceptions propagate as in {!Nx_io_unix.load}. *)
 
 val safetensors_files :
   ?token:string ->
@@ -216,11 +225,12 @@ val safetensors_files :
     fails. Optional arguments are those of {!download_file}.
 
     Raises [Invalid_argument] as {!download_file}, and [Failure] as
-    {!resolve_revision} does or if the index is not JSON. Raises [Failure]
-    naming the index unless it holds exactly one [weight_map], a nonempty object
-    mapping distinct tensor names to shard file names. A tensor name must be
-    nonempty and cannot be ["__metadata__"]. A shard name must be a plain file
-    name. It cannot be empty, [.] or [..], or hold [/], a backslash or a NUL. *)
+    {!resolve_revision} does or if the index cannot be read or is not JSON.
+    Raises [Failure] naming the index unless it holds exactly one [weight_map],
+    a nonempty object mapping distinct tensor names to shard file names. A
+    tensor name must be nonempty and cannot be ["__metadata__"]. A shard name
+    must be a plain file name. It cannot be empty, [.] or [..], or hold [/], a
+    backslash or a NUL. *)
 
 val local_safetensors_files : string -> string list
 (** [local_safetensors_files dir] is the paths of the files that hold the

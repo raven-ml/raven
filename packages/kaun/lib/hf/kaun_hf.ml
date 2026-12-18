@@ -138,7 +138,18 @@ let auth_headers ~by token =
 let check_revision ~by revision =
   if revision = "" then invalid_arg (by ^ ": the revision is empty")
 
-let read_file path = In_channel.with_open_bin path In_channel.input_all
+(* A FIFO in place of a ref or JSON file must not wait for a writer. *)
+let read_file path =
+  try
+    In_channel.with_open_gen [ Open_rdonly; Open_binary; Open_nonblock ] 0 path
+      (fun ic ->
+        let fd = Unix.descr_of_in_channel ic in
+        if (Unix.LargeFile.fstat fd).st_kind <> Unix.S_REG then
+          failwith (path ^ ": not a regular file");
+        In_channel.input_all ic)
+  with
+  | Sys_error msg -> failwith (path ^ ": " ^ msg)
+  | Unix.Unix_error (e, _, _) -> failwith (path ^ ": " ^ Unix.error_message e)
 
 let read_ref path =
   let commit = String.trim (read_file path) in
@@ -452,25 +463,25 @@ let weight_map index_path =
   in
   List.map shard entries
 
+let read_safetensors path =
+  Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure
+
 (* The entries the index [index_path] names, each from its shard. *)
-let load_sharded ~download repo_id index_path =
+let load_sharded fetch source index_path =
   let weight_map = weight_map index_path in
   let shards = Hashtbl.create 8 in
   let shard file =
     match Hashtbl.find_opt shards file with
     | Some archive -> archive
     | None ->
-        let archive =
-          Nx_io_unix.load (download file) Nx_io.Safetensors.decode
-          |> Result.error_to_failure
-        in
+        let archive = read_safetensors (fetch file) in
         Hashtbl.add shards file archive;
         archive
   in
   let entry (name, file) =
     match Nx_io.Archive.find name (shard file) with
     | Some x -> (name, x)
-    | None -> failwith (err_missing_tensor repo_id name file)
+    | None -> failwith (err_missing_tensor source name file)
   in
   Nx_io.Archive.of_list (List.map entry weight_map)
 
@@ -497,17 +508,22 @@ let safetensors_files ?token ?cache_dir ?offline ?revision repo_id =
   in
   shard_names (index_path files)
 
+let local_index dir =
+  let path = Filename.concat dir index_file in
+  if Sys.file_exists path then Some path else None
+
+let local_file dir name =
+  let path = Filename.concat dir name in
+  if not (Sys.file_exists path) then failwith (err_no_file path);
+  path
+
 let local_safetensors_files dir =
-  let index = Filename.concat dir index_file in
-  let names =
-    shard_names (if Sys.file_exists index then Some index else None)
-  in
-  let path name =
-    let p = Filename.concat dir name in
-    if not (Sys.file_exists p) then failwith (err_no_file p);
-    p
-  in
-  List.map path names
+  List.map (local_file dir) (shard_names (local_index dir))
+
+let local_safetensors dir =
+  match local_index dir with
+  | Some index -> load_sharded (local_file dir) dir index
+  | None -> read_safetensors (local_file dir single_file)
 
 let load_safetensors ?token ?cache_dir ?offline ?revision repo_id =
   let files =
@@ -515,12 +531,10 @@ let load_safetensors ?token ?cache_dir ?offline ?revision repo_id =
       repo_id
   in
   match index_path files with
-  | Some index_path -> load_sharded ~download:files.fetch repo_id index_path
+  | Some index_path -> load_sharded files.fetch repo_id index_path
   | None -> (
       match try_fetch files single_file with
-      | Some path ->
-          Nx_io_unix.load path Nx_io.Safetensors.decode
-          |> Result.error_to_failure
+      | Some path -> read_safetensors path
       | None -> failwith (err_no_safetensors repo_id))
 
 (* GGUF files *)

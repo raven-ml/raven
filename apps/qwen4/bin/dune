@@ -10,7 +10,6 @@
   jsont.bytesrw
   nx
   nx.io
-  nx.io.unix
   rig.gpus
   rune
   unix))

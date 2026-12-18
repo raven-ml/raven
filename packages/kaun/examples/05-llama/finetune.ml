@@ -112,21 +112,15 @@ let others dir =
     (List.map (Filename.concat dir)
        [ "config.json"; index_file; tokenizer_file ])
 
-(* The model's configuration, its checkpoint's files, the other files a merged
-   checkpoint keeps, and a tokenizer. The tiny checkpoint's directory is removed
-   when the program exits. *)
+(* The model, the directory its files can be merged from, and a tokenizer. *)
 let source ~repo ~dir =
   if repo <> "" then
-    let file f = Kaun_hf.download_file ~file:f repo in
-    let names = Kaun_hf.safetensors_files repo in
-    let others =
-      "config.json" :: tokenizer_file
-      :: (if names = [ "model.safetensors" ] then [] else [ index_file ])
-    in
-    ( Llama.config_of_json (Kaun_hf.load_config repo),
-      List.map file names,
-      List.map file others,
-      tokenizer (file tokenizer_file) )
+    let revision = Kaun_hf.resolve_revision repo in
+    let path = Kaun_hf.download_file ~revision ~file:tokenizer_file repo in
+    ( Llama.config_of_json (Kaun_hf.load_config ~revision repo),
+      Kaun_hf.load_safetensors ~revision repo,
+      Filename.dirname path,
+      tokenizer path )
   else if dir <> "" then
     let config =
       In_channel.with_open_bin
@@ -136,8 +130,8 @@ let source ~repo ~dir =
       |> Result.fold ~ok:Fun.id ~error:failwith
     in
     ( Llama.config_of_json config,
-      Kaun_hf.local_safetensors_files dir,
-      others dir,
+      Kaun_hf.local_safetensors dir,
+      dir,
       tokenizer (Filename.concat dir tokenizer_file) )
   else begin
     let dir = Filename.temp_dir "llama-lora" "" in
@@ -148,7 +142,7 @@ let source ~repo ~dir =
         Sys.rmdir dir);
     tiny_checkpoint dir;
     let bytes s = Array.init (String.length s) (fun i -> Char.code s.[i]) in
-    (tiny, Kaun_hf.local_safetensors_files dir, others dir, bytes)
+    (tiny, Kaun_hf.local_safetensors dir, dir, bytes)
   end
 
 (* Batch [k]'s inputs and labels: [batch] windows of [seq] tokens, the labels
@@ -196,16 +190,9 @@ let max_abs x = Nx.item [] (Nx.max (Nx.abs x))
 let merged_bound (type b) (dt : (float, b) Nx.dtype) =
   match dt with Nx.Dtype.Float64 | Float32 -> 1e-4 | _ -> 5e-2
 
-let run (type b) (dt : (float, b) Nx.dtype) ~cfg ~files ~others ~tokens ~repo
-    ~steps ~rank ~alpha ~lr ~seq ~text_batch ~resume ~save ~peft_in ~peft_out
-    ~merged =
-  let weights =
-    Nx_io.Archive.union
-      (List.map
-         (fun f ->
-           Nx_io_unix.load f Nx_io.Safetensors.decode |> Result.error_to_failure)
-         files)
-  in
+let run (type b) (dt : (float, b) Nx.dtype) ~cfg ~weights ~checkpoint ~tokens
+    ~repo ~steps ~rank ~alpha ~lr ~seq ~text_batch ~resume ~save ~peft_in
+    ~peft_out ~merged =
   let peft = Option.map (Peft.load Nx.float32) peft_in in
   (* A PEFT directory may carry base parameters, which the model reads in place
      of the checkpoint's. *)
@@ -251,16 +238,11 @@ let run (type b) (dt : (float, b) Nx.dtype) ~cfg ~files ~others ~tokens ~repo
   Option.iter (fun dir -> Peft.save dir t) peft_out;
   Option.iter
     (fun dir ->
+      let files = Kaun_hf.local_safetensors_files checkpoint in
       Peft.merge_files (module Llama.Params) ~targets t adapters files dir;
-      List.iter (fun f -> copy f dir) others;
+      List.iter (fun f -> copy f dir) (others checkpoint);
       let merged =
-        Llama.of_hf ~placement:host cfg dt
-          (Nx_io.Archive.union
-             (List.map
-                (fun f ->
-                  Nx_io_unix.load f Nx_io.Safetensors.decode
-                  |> Result.error_to_failure)
-                (Kaun_hf.local_safetensors_files dir)))
+        Llama.of_hf ~placement:host cfg dt (Kaun_hf.local_safetensors dir)
       in
       let adapted =
         Kaun.Lora.adapted (module Llama.Params) ~scale model adapters
@@ -316,7 +298,7 @@ let () =
     (fun a -> raise (Arg.Bad ("unexpected argument " ^ a)))
     "finetune [--repo R | --dir D] [--text FILE] [--steps N] [--save FILE] \
      [--resume FILE] [--peft-in DIR] [--peft-out DIR] [--merged DIR]";
-  let cfg, files, others, tokenize = source ~repo:!repo ~dir:!dir in
+  let cfg, weights, checkpoint, tokenize = source ~repo:!repo ~dir:!dir in
   let text =
     if !text = "" then default_text
     else In_channel.with_open_bin !text In_channel.input_all
@@ -324,17 +306,9 @@ let () =
   let opt s = if s = "" then None else Some s in
   let (Llama.Dtype dt) =
     if !dtype <> "" then Llama.dtype_of_string !dtype
-    else if !repo = "" && !dir = "" then Llama.Dtype Nx.float32
-    else
-      Llama.stored_dtype
-        (Nx_io.Archive.union
-           (List.map
-              (fun f ->
-                Nx_io_unix.load f Nx_io.Safetensors.decode
-                |> Result.error_to_failure)
-              files))
+    else Llama.stored_dtype weights
   in
-  run dt ~cfg ~files ~others ~tokens:(tokenize text) ~repo:!repo ~steps:!steps
-    ~rank:!rank ~alpha:!alpha ~lr:!lr ~seq:!seq ~text_batch:!text_batch
-    ~resume:(opt !resume) ~save:(opt !save) ~peft_in:(opt !peft_in)
-    ~peft_out:(opt !peft_out) ~merged:(opt !merged)
+  run dt ~cfg ~weights ~checkpoint ~tokens:(tokenize text) ~repo:!repo
+    ~steps:!steps ~rank:!rank ~alpha:!alpha ~lr:!lr ~seq:!seq
+    ~text_batch:!text_batch ~resume:(opt !resume) ~save:(opt !save)
+    ~peft_in:(opt !peft_in) ~peft_out:(opt !peft_out) ~merged:(opt !merged)

@@ -250,6 +250,8 @@ List.iter print_endline (Nx_io.Archive.names weights)
 (* h.0.attn.c_attn.bias, h.0.attn.c_attn.weight, ..., wte.weight *)
 ```
 
+For a checkpoint on disk, `Kaun_hf.local_safetensors dir` gives the same archive. If `dir` holds a `model.safetensors.index.json`, each tensor comes from the shard the index names for it. Otherwise the weights come from `model.safetensors`. See “Loading models” in [`kaun_hf.mli`](../lib/hf/kaun_hf.mli).
+
 `Kaun_hf.load_config` fetches and parses the repository's `config.json`, from which an example builds its configuration record.
 
 ## The GPT-2 story
