@@ -40,10 +40,9 @@ type ('a, 'd) t = {
 }
 [@@deriving ptree]
 
-let load ?cache_dir ?offline ms =
+let load codec ms =
   (* Refuses a modality without a codec before any file is fetched. *)
   List.iter (fun m -> ignore (Hub.file m)) ms;
-  let codec m = Hub.codec ?cache_dir ?offline m in
   (* One codec serves each kind, read from the first modality of that kind. *)
   let first f = Option.map codec (List.find_opt f ms) in
   let image =

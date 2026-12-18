@@ -77,6 +77,5 @@
   windtrap)
  (deps
   ../bin/main.exe
-  bin/cache.exe
   (glob_files upstream/*.safetensors)
   (glob_files mmu/*.h5)))

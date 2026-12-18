@@ -21,6 +21,22 @@ let load name =
       Hashtbl.add loaded name a;
       a
 
+let codec (m : Modality.t) =
+  let even lo hi = Nx.P (Nx.linspace Nx.float32 lo hi 1024) in
+  match m with
+  | Image_hsc -> load "image_codec"
+  | Spectrum Desi -> load "spectrum_codec"
+  | Scalar Flux_g ->
+      Nx_io.Archive.of_list [ ("_quantizer._index_to_val", even (-3.) 8.) ]
+  | Scalar Z -> Nx_io.Archive.of_list [ ("_quantizer.buckets", even 0. 6.) ]
+  | Scalar (Xp_bp | Xp_rp) ->
+      Nx_io.Archive.of_list
+        (List.init 55 (fun i ->
+             let o = float_of_int i /. 100. in
+             ( Printf.sprintf "_quantizer.quantizers.%d._index_to_val" i,
+               even (-3. +. o) (3. +. o) )))
+  | _ -> invalid_arg ("Fixture.codec: " ^ Modality.key m)
+
 let get a dt name =
   match Nx_io.Archive.find name a with
   | Some p -> Nx.unpack dt p

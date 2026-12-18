@@ -21,7 +21,7 @@ let modality key = List.find (fun m -> Modality.key m = key) Modality.all
 
 let posterior file row input target out =
   let source = Survey.load Gaia file in
-  let codecs = Codecs.load [ input; target ] in
+  let codecs = Codecs.load Hub.codec [ input; target ] in
   let tokens = Codecs.encode codecs (Survey.read source [| row |] input) in
   let t = Transformer.of_archive (Hub.weights Base) in
   let logits =
@@ -38,7 +38,7 @@ let posterior file row input target out =
 
 let generate file input target ~seed ~reveal ~draws ~batch out =
   let source = Survey.load Gaia file in
-  let codecs = Codecs.load [ input ] in
+  let codecs = Codecs.load Hub.codec [ input ] in
   let t = Transformer.of_archive (Hub.weights Base) in
   let encode rows = Codecs.encode codecs (Survey.read source rows input) in
   let int64s rows =

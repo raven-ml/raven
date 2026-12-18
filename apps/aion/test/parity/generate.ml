@@ -187,7 +187,7 @@ let run main =
         Nx_io_unix.load file Nx_io.Npz.decode |> Result.error_to_failure
       in
       let got = get Nx.int64 "tokens" a in
-      let codecs = Codecs.load (c.target :: c.inputs) in
+      let codecs = Codecs.load Hub.codec (c.target :: c.inputs) in
       let want, entries = replay mmu t codecs c in
       let same =
         Nx.shape got = Nx.shape want && Nx.item [] (Nx.array_equal got want)

@@ -195,7 +195,7 @@ let run ~usage ?(specs = []) ?check () =
   let reads = Transformer.modalities t in
   let ins = Objects.inputs srcs ~reads ~except !keys in
   let range = Objects.range (List.hd srcs) !rows in
-  let codecs = Codecs.load (except @ List.map snd ins) in
+  let codecs = Codecs.load Hub.codec (except @ List.map snd ins) in
   let objects = Objects.v srcs ins range codecs in
   let device = !device and eager = !eager in
   { model = t; codecs; objects; target; batch = !size; device; eager; out }

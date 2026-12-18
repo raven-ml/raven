@@ -51,37 +51,21 @@ let draws temperature (module D : Nx.Devices) =
     (ints (Roar.sample ~keys ~temperature ~reveal t x target))
     (ints (Compiled.draw D.on ~keys ~temperature ~reveal target x))
 
-(* The codecs: aion.t's Hub cache, of the narrow transformer and codebooks for
-   its scalar modalities, with the narrow image and spectrum codecs planted. *)
-
-(* [exe args], its output dropped, failing the test unless it exits 0. *)
-let exec ?(env = [||]) exe args =
-  let null = Unix.openfile Filename.null [ O_WRONLY ] 0 in
-  let env = Array.append env (Unix.environment ()) in
-  let args = Array.of_list (exe :: args) in
-  let pid = Unix.create_process_env exe args env Unix.stdin null Unix.stderr in
-  Unix.close null;
-  match Unix.waitpid [] pid with
-  | _, WEXITED 0 -> ()
-  | _ -> failf "%s failed" (String.concat " " (Array.to_list args))
-
-let hub =
-  lazy
-    (let dir = Filename.temp_dir "aion" "gpu" in
-     let cache = Filename.concat dir "huggingface" in
-     exec "bin/cache.exe" [ "upstream/transformer.safetensors"; cache ];
-     Hub_cache.plant cache (Hub.file Image_hsc) (Fixture.load "image_codec");
-     Hub_cache.plant cache (Hub.file (Spectrum Desi))
-       (Fixture.load "spectrum_codec");
-     dir)
-
+(* Each pair of surveys shares one codec. The reader has an archive only for the
+   first of each pair. *)
 let codecs =
   lazy
-    (Codecs.load
-       ~cache_dir:(Filename.concat (Lazy.force hub) "huggingface")
-       ~offline:true
+    (Codecs.load Fixture.codec
        Modality.
-         [ Image_hsc; Spectrum Desi; Scalar Flux_g; Scalar Xp_bp; Scalar Z ])
+         [
+           Image_hsc;
+           Image;
+           Spectrum Desi;
+           Spectrum Sdss;
+           Scalar Flux_g;
+           Scalar Xp_bp;
+           Scalar Z;
+         ])
 
 (* The set placed on the GPU with its encode and decode compiled once, as
    main.exe compiles them: the scalars' property calls them many times. *)
@@ -199,15 +183,28 @@ let bin _ =
     | None -> skip ~reason:"no GPU" ()
     | Some (d, _) -> Rig.name d
   in
-  let dir = Lazy.force hub in
+  let dir = temp_dir () in
+  Hub_cache.narrow
+    (Filename.concat dir "huggingface")
+    (Fixture.load "transformer");
+  setenv "RAVEN_CACHE_ROOT" (Some dir);
   let out dev f = Filename.concat dir (f ^ "." ^ dev ^ ".npz") in
   List.iter
     (fun (dev, at) ->
       let main f args =
-        exec
-          ~env:[| "RAVEN_CACHE_ROOT=" ^ dir |]
-          "../bin/main.exe"
-          (String.split_on_char ' ' args @ at @ [ "--out"; out dev f ])
+        let exe = "../bin/main.exe" in
+        let argv =
+          (exe :: String.split_on_char ' ' args) @ at @ [ "--out"; out dev f ]
+        in
+        let pid =
+          Out_channel.with_open_bin Filename.null (fun null ->
+              Unix.create_process exe (Array.of_list argv) Unix.stdin
+                (Unix.descr_of_out_channel null)
+                Unix.stderr)
+        in
+        match Unix.waitpid [] pid with
+        | _, WEXITED 0 -> ()
+        | _ -> failf "%s failed" (String.concat " " argv)
       in
       main "e" "embed --legacysurvey mmu/legacysurvey.h5 --gaia mmu/gaia.h5";
       main "z" "posterior --gaia mmu/gaia.h5 --target tok_z --inputs tok_xp_bp";

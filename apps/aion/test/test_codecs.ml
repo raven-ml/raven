@@ -3,9 +3,9 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Codecs over scalar codecs planted in a Hub cache: a codebook of 8 edges per
-   channel, for Mag_g one that ends in NaN edges, as seven of HSC's do, and for
-   redshift a grid of 1024 edges, as AION-1's. *)
+(* Codecs over scalar archives: a codebook of 8 edges per channel, for Mag_g one
+   that ends in NaN edges, as seven of HSC's do, and for redshift a grid of 1024
+   edges, as AION-1's. *)
 
 open Windtrap
 open Aion
@@ -20,24 +20,19 @@ let grid =
   Nx.create Nx.float32 [| 1024 |]
     (Array.init 1024 (fun i -> 6. *. float_of_int i /. 1023.))
 
-(* A cache holding Flux_g's and Mag_g's codebooks, Xp_bp's 55 and redshift's
-   grid. *)
-let cache_dir =
-  let dir = Filename.temp_dir "aion" "codecs" in
-  let plant m entries =
-    Hub_cache.plant dir (Hub.file (Scalar m))
-      (Nx_io.Archive.of_list (List.map (fun (k, v) -> (k, Nx.P v)) entries))
-  in
-  plant Flux_g [ ("_quantizer._index_to_val", book) ];
-  plant Mag_g [ ("_quantizer._index_to_val", nan_book) ];
-  plant Z [ ("_quantizer.buckets", grid) ];
-  plant Xp_bp
-    (List.init 55 (fun i ->
-         (Printf.sprintf "_quantizer.quantizers.%d._index_to_val" i, book)));
-  dir
-
 let codecs =
-  Codecs.load ~cache_dir ~offline:true
+  let read : Modality.t -> _ = function
+    | Scalar Flux_g -> [ ("_quantizer._index_to_val", Nx.P book) ]
+    | Scalar Mag_g -> [ ("_quantizer._index_to_val", Nx.P nan_book) ]
+    | Scalar Z -> [ ("_quantizer.buckets", Nx.P grid) ]
+    | Scalar Xp_bp ->
+        List.init 55 (fun i ->
+            ( Printf.sprintf "_quantizer.quantizers.%d._index_to_val" i,
+              Nx.P book ))
+    | m -> failf "no codebook for %s" (Modality.key m)
+  in
+  Codecs.load
+    (fun m -> Nx_io.Archive.of_list (read m))
     Modality.[ Scalar Flux_g; Scalar Xp_bp; Scalar Mag_g; Scalar Z ]
 
 let ints x = Array.map Int64.to_int (Nx.to_array x)
@@ -151,9 +146,10 @@ let others =
               Codecs.encode codecs d);
           raises_match (Exn.invalid_arg ~sub:"tok_flux_r") (fun () ->
               encode_c codecs d));
-      test "load refuses the segmentation map" (fun () ->
+      test "load refuses unsupported modalities before reading" (fun () ->
+          let read m = failf "read %s" (Modality.key m) in
           raises_match (Exn.invalid_arg ~sub:"tok_segmap") (fun () ->
-              Codecs.load ~cache_dir ~offline:true [ Modality.Segmap ]));
+              Codecs.load read Modality.[ Image; Segmap ]));
     ]
 
 let values_of = function

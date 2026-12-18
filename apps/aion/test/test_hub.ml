@@ -6,13 +6,6 @@
 open Windtrap
 open Aion
 
-(* A cache holding [m]'s codec file where Kaun_hf caches the repository's file
-   at Hub's revision. *)
-let cache_with m archive =
-  let cache_dir = Filename.temp_dir "aion" "hub" in
-  Hub_cache.plant cache_dir (Hub.file m) archive;
-  cache_dir
-
 let edges = Nx.create Nx.float32 [| 3 |] [| -1.; 0.5; 2. |]
 
 (* The codecs' directories under codecs/ in the repository at Hub.revision. *)
@@ -48,9 +41,9 @@ let cached =
   test "codec reads the codec's file at the revision" (fun () ->
       let entry = "_quantizer._index_to_val" in
       let m = Modality.Scalar Flux_g in
-      let cache_dir =
-        cache_with m (Nx_io.Archive.of_list [ (entry, Nx.P edges) ])
-      in
+      let cache_dir = temp_dir () in
+      Hub_cache.plant cache_dir (Hub.file m)
+        (Nx_io.Archive.of_list [ (entry, Nx.P edges) ]);
       let a = Hub.codec ~cache_dir ~offline:true m in
       equal (list string) [ entry ] (Nx_io.Archive.names a);
       let read = Nx_io.Archive.tensor ~shape:[| 3 |] Nx.float32 entry a in
@@ -58,7 +51,7 @@ let cached =
 
 let missing =
   test "codec raises offline without the file" (fun () ->
-      let cache_dir = Filename.temp_dir "aion" "empty" in
+      let cache_dir = temp_dir () in
       raises_match Exn.failure (fun () ->
           Hub.codec ~cache_dir ~offline:true (Scalar Flux_g)))
 
@@ -74,12 +67,12 @@ let models =
         "cfdb89e8a22ddbdbbc4fe65c30fa2eb6eb7f9bcd" );
     ]
     (fun (_, m, repo, revision) ->
-      let cache_dir = Filename.temp_dir "aion" "weights" in
+      let cache_dir = temp_dir () in
       Hub_cache.plant ~repo ~revision cache_dir "model.safetensors"
         (Nx_io.Archive.of_list [ ("w", Nx.P edges) ]);
       let a = Hub.weights ~cache_dir ~offline:true m in
       equal (list string) [ "w" ] (Nx_io.Archive.names a);
-      let empty = Filename.temp_dir "aion" "empty" in
+      let empty = temp_dir () in
       raises_match (Exn.failure ~sub:repo) (fun () ->
           Hub.weights ~cache_dir:empty ~offline:true m))
 

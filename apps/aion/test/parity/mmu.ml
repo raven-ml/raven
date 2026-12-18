@@ -46,7 +46,7 @@ let run () =
     (fun (name, survey, file, group) ->
       let t = Survey.load ?group survey (Filename.concat dir file) in
       let ms = Survey.modalities t in
-      let codecs = Codecs.load ~cache_dir ms in
+      let codecs = Codecs.load (Hub.codec ~cache_dir) ms in
       List.iter
         (fun m ->
           let key = name ^ "." ^ Modality.key m in

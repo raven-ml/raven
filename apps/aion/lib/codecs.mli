@@ -59,16 +59,16 @@ val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> ('a, 'd) t -> ('b, 'e) t
     each scalar codec. *)
 
 val load :
-  ?cache_dir:string ->
-  ?offline:bool ->
+  (Modality.t -> 'd Nx_io.Archive.t) ->
   Modality.t list ->
-  (Nx.host Nx.float32_t, Nx.host) t
-(** [load ms] is the codecs of the modalities [ms], each read by {!Hub.codec}
-    with [cache_dir] and [offline]: aion-base's files, which aion-large's
-    repository holds too, byte for byte.
+  ('d Nx.float32_t, 'd) t
+(** [load read ms] builds the codecs for [ms] from the archives [read] gives
+    them. It reads the first image modality for both image surveys, the first
+    spectrum modality for both spectra, and each scalar modality for itself.
+    [load Hub.codec ms] reads aion-base's files.
 
-    Raises [Invalid_argument] as {!Hub.file}, before any file is fetched, and
-    [Failure] as {!Hub.codec} and each codec's [of_archive]. *)
+    Raises [Invalid_argument] as {!Hub.file} before calling [read] if a modality
+    has no codec. Raises as [read] and each codec's [of_archive]. *)
 
 val scalar : ('a, 'd) t -> Modality.scalar -> 'd Scalar.t
 (** [scalar t m] is [m]'s codec.
@@ -76,9 +76,9 @@ val scalar : ('a, 'd) t -> Modality.scalar -> 'd Scalar.t
     Raises [Invalid_argument] if [t] was not loaded for [Scalar m]. *)
 
 val spectrum : ('a, 'd) t -> Modality.spectrum -> ('a, 'd) Spectrum.t
-(** [spectrum t m] is the spectrum codec, which [t] holds for [m].
+(** [spectrum t m] is the spectrum codec shared by both surveys.
 
-    Raises [Invalid_argument] if [t] was not loaded for [Spectrum m]. *)
+    Raises [Invalid_argument] if [t] holds no spectrum codec. *)
 
 (** {1:tokens Tokens} *)
 

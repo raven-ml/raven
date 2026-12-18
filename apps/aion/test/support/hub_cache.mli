@@ -16,3 +16,7 @@ val plant :
     [revision] in the Hub cache [dir], where [Kaun_hf] looks for it, making the
     directories it needs. [repo] and [revision] default to aion-base's:
     {!Aion.Hub.repo} at {!Aion.Hub.revision}. *)
+
+val narrow : string -> Nx.host Nx_io.Archive.t -> unit
+(** [narrow dir model] plants the narrow transformer [model] and the scalar
+    codebooks of {!Fixture.codec} for its four modalities in [dir]. *)

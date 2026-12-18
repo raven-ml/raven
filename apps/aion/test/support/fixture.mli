@@ -12,6 +12,14 @@
 val load : string -> Nx.host Nx_io.Archive.t
 (** [load name] is [upstream/name.safetensors], read once per process. *)
 
+val codec : Aion.Modality.t -> Nx.host Nx_io.Archive.t
+(** [codec m] is the narrow image or spectrum archive for [Image_hsc] or
+    [Spectrum Desi], or a scalar codebook of 1024 evenly spaced edges. For
+    [Flux_g] they span [-3] to [8] in log space, for [Z] zero to six, and for
+    coefficient [i] of [Xp_bp] and [Xp_rp], [-3 + i/100] to [3 + i/100].
+
+    Raises [Invalid_argument] for other modalities. *)
+
 val get :
   Nx.host Nx_io.Archive.t ->
   ('a, 'b) Nx.dtype ->

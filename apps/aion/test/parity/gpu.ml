@@ -30,7 +30,9 @@ open Part
 
 let codecs at =
   let ms = Modality.[ Image_hsc; Spectrum Desi ] in
-  let h = Codecs.load ~cache_dir:(path "huggingface") ~offline:true ms in
+  let h =
+    Codecs.load (Hub.codec ~cache_dir:(path "huggingface") ~offline:true) ms
+  in
   let g = Nx.Ptree.place (module Codecs) at h in
   let encode, decode =
     let open Nx.Ptree in
