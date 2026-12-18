@@ -252,29 +252,16 @@ val no_origin : origin
 val local : 'r prim -> Nx_array.Move.range array -> 'r prim * origin
 (** [local op w] is [op] computing the window [w] of its first result, over
     operands the caller gives at their windows ({!Route.window}), and its
-    origin. It is a loop over its window [l] of its shape ({!within}),
-    whose origin is [l]'s start in its shape, a fold of [w]'s shape, a
-    movement by {!local_move}, and an assembly into [w]'s shape, each region
-    covering all of [w]'s range in order along an axis [w] cuts. An
-    operation other than a loop has the origin {!no_origin}. The window's
-    elements are those of {!offset} of the operation by its origin.
+    origin. It is a loop over its window [l] of its shape ({!within}), whose
+    origin is [l]'s start in its shape, a fold of [w]'s shape, a movement of its
+    operand's window, and an assembly into [w]'s shape, each region covering all
+    of [w]'s range in order along an axis [w] cuts. An operation other than a
+    loop has the origin {!no_origin}. The window's elements are those of
+    {!offset} of the operation by its origin.
 
     Raises [Invalid_argument] for a window of an assembly that cuts an axis a
     piece's region does not cover all of in order: its rule reads that axis
     whole. *)
-
-val local_move :
-  Nx_array.Move.t -> Nx_array.Move.range array -> Nx_array.Move.t
-(** [local_move mv w] is the movement that gives the window [w] of [mv]'s
-    result from the operand's window [w] reads: a reshape or a broadcast to
-    [w]'s extents; a slice that takes all of the operand's window along each
-    axis whose range starts at [0] by step [1], and keeps any other range; a
-    permutation or a sliding window unchanged. [w] must be a window a route
-    gives a device ({!Route.route}), which holds whole rows of both extents
-    along an axis [mv] regroups ({!Route.Regroups}).
-
-    [Exec] moves each device's array by it, since {!local}'s type does not
-    say that it gives a movement back for a movement. *)
 
 val within : 'r prim -> Nx_array.Move.range array -> 'r prim * origin
 (** [within op l] is the loop [op], a map, a reduction or a scan, over the
@@ -323,18 +310,6 @@ val check_dtypes : by:string -> 'r prim -> unit
     kernel library refuses such a loop too, so an operation that goes straight
     to its kernel asks this only to name what it refused. *)
 
-val terms : 'r prim -> (int -> bool) -> Route.terms
-(** [terms op summed] is what [op] makes of its operands that [summed] names by
-    their position in {!val-operands}, as sums ({!Route.terms}): [Keeps] for a
-    map, and a reduction of one [Sum], whose programs are linear in them, and
-    whose padded loads read none; for a gather whose positions are no sum; for a
-    copy and a movement. A program is linear in an operand where each node that
-    reads it is [Add], [Sub], [Neg] or [Copy] of nodes that are, [Mul] of one by
-    a node that is not, [Fdiv] of one by a node that is not, or [Where] of nodes
-    that are by a condition that is not. [Sums] for a contraction whose [a] or
-    [b] alone is a sum, with an [init] that is one or not, or neither where its
-    [init] is one or it asks for its sum ([sum]). [Closes] for any other. *)
-
 val summable : by:string -> ('v, 's) dtype -> unit
 (** [summable ~by dt] raises [Invalid_argument] naming [by] unless a value
     of [dt] may be a sum: a float, a complex, or an integer that is its own
@@ -342,14 +317,14 @@ val summable : by:string -> ('v, 's) dtype -> unit
     of [dt] that add as its own additions do. *)
 
 val off_first : 'r prim -> (int -> bool) -> 'r prim
-(** [off_first op summed] is [op], whose {!terms} for [summed] is [Keeps], as
-    a device that holds no group's first term computes it: each operand of
-    an [Add] or a [Sub] of its programs that reads no sum beside one that
-    does replaced by the additive identity, [-0] for an addend, [+0] for a
-    subtrahend, [0] for an integer, and each case of a [Where] and each
-    output that reads no sum replaced so as an addend. A whole operand so joins the sum once, on its
-    group's first device. It is [op] for an operation other than a map or a
-    reduction. *)
+(** [off_first op summed] is [op], which keeps as sums the operands [summed]
+    names ([Keeps], {!Route.terms}), as a device that holds no group's first
+    term computes it: each operand of an [Add] or a [Sub] of its programs that
+    reads no sum beside one that does replaced by the additive identity, [-0]
+    for an addend, [+0] for a subtrahend, [0] for an integer, and each case of a
+    [Where] and each output that reads no sum replaced so as an addend. A whole
+    operand so joins the sum once, on its group's first device. It is [op] for
+    an operation other than a map or a reduction. *)
 
 (** The type for what an operation's rule decides. *)
 type routed = {
@@ -534,18 +509,10 @@ type 'd outputs =
 val outputs : Nx_array.Dtype.any list -> 'd outputs
 (** [outputs dts] is the outputs of the dtypes [dts], in order. *)
 
-val iter_outs :
-  ('v 's. ('v, 's, 'd) t -> unit) -> ('d, 'r) outs -> 'r -> unit
-(** [iter_outs f outs r] is [f y] for each value [y] of a map's result [r], in
-    position order. *)
-
-val iter_reduction :
-  ('v 's. ('v, 's, 'd) t -> unit) -> ('d, 'r) reduction -> 'r -> unit
-
 val iter_reductions :
   ('v 's. ('v, 's, 'd) t -> unit) -> ('d, 'r) reductions -> 'r -> unit
-(** [iter_reduction] and [iter_reductions] are {!iter_outs} for a loop's
-    results. *)
+(** [iter_reductions f rs r] is [f y] for each value [y] of a reduction's result
+    [r], in position order. *)
 
 val iter_results : ('v 's 'd. ('v, 's, 'd) t -> unit) -> 'r prim -> 'r -> unit
 (** [iter_results f op r] is [f y] for each value [y] of [op]'s result [r], in

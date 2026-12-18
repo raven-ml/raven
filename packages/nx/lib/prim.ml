@@ -1834,6 +1834,13 @@ let keeps prog loads summed : Route.terms =
     Closes
   else Keeps
 
+(* What [op] makes of the operands [summed] names by their position, as sums
+   ({!Route.terms}): [Keeps] for a map, and a reduction of one [Sum], whose
+   programs are [linear] in them and whose padded loads read none; for a gather
+   whose positions are no sum; for a copy and a movement. [Sums] for a
+   contraction whose [a] or [b] alone is a sum, with an [init] that is one or
+   not, or neither where its [init] is one or it asks for its sum ([sum]).
+   [Closes] for any other. *)
 let terms (type r) (op : r prim) summed : Route.terms =
   match op with
   | Map { prog; loads; _ } -> keeps prog loads summed
