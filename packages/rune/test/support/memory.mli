@@ -22,6 +22,11 @@ val settled_all : Rig.t list -> int list
 (** [settled_all ds] measures {!settled} on each device in [ds], in order,
     sharing the four collections. *)
 
+val with_budget : Rig.t list -> extra:(Rig.t -> int) -> (unit -> 'a) -> 'a
+(** [with_budget ds ~extra f] calls [f ()] with each device [d] in [ds] allowed
+    [extra d] bytes above its {!settled_all} count. It restores the previous
+    budgets even if setting a budget or calling [f] raises. *)
+
 val held : (unit -> 'a) -> int
 (** [held f] calls [f ()] twice. It is the increase in {!settled} bytes on
     {!device} from the first return to the second. It keeps [f] and both results

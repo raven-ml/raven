@@ -3683,11 +3683,7 @@ let counted k shape =
 
 let fits ~msg ~budget run =
   run ();
-  let before = Memory.settled Memory.device in
-  Rig.set_budget Memory.device (before + budget);
-  Fun.protect
-    ~finally:(fun () -> Rig.set_budget Memory.device max_int)
-    (fun () ->
+  Memory.with_budget [ Memory.device ] ~extra:(Fun.const budget) (fun () ->
       match run () with
       | () -> ()
       | exception Rig.Out_of_memory (_, asked) ->

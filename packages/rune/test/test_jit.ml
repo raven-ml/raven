@@ -1333,17 +1333,14 @@ let test_stack_memory () =
   let sines xs = Nx.stack (List.map Nx.sin xs) in
   let within budget f =
     ignore (f xs);
-    let before = Memory.settled Memory.device in
-    Rig.set_budget Memory.device (before + budget);
-    let result =
-      Fun.protect
-        ~finally:(fun () -> Rig.set_budget Memory.device max_int)
-        (fun () ->
+    let before, result =
+      Memory.with_budget [ Memory.device ] ~extra:(Fun.const budget) (fun () ->
+          let before = Rig.allocated Memory.device in
           let calls = Rune.evaluations () in
           let result = f xs in
           Compiled.here ();
           equal ~msg:"compiled" int 0 (Rune.evaluations () - calls);
-          result)
+          (before, result))
     in
     let held = Memory.settled Memory.device - before in
     ignore (Sys.opaque_identity (f, result));
@@ -1372,11 +1369,7 @@ let test_selection_memory () =
   let v = Nx.place Memory.On.on (Nx.full f32 [| 32 |] 2.) in
   let first budget f =
     ignore (Nx.to_array (f ()));
-    let before = Memory.settled Memory.device in
-    Rig.set_budget Memory.device (before + budget);
-    Fun.protect
-      ~finally:(fun () -> Rig.set_budget Memory.device max_int)
-      (fun () ->
+    Memory.with_budget [ Memory.device ] ~extra:(Fun.const budget) (fun () ->
         let calls = Rune.evaluations () in
         ignore (Sys.opaque_identity (Nx.to_array (f ())));
         Compiled.here ();
@@ -2750,10 +2743,8 @@ let test_evaluated_memory () =
     let before = Rune.evaluations () in
     ignore (Sys.opaque_identity (f x));
     greater ~msg:"evaluated" int ~than:before (Rune.evaluations ());
-    let held = Memory.settled_all rigs in
-    List.iter2 (fun r h -> Rig.set_budget r (h + (3 * value))) rigs held;
-    Fun.protect
-      ~finally:(fun () -> List.iter (fun r -> Rig.set_budget r max_int) rigs)
+    Memory.with_budget rigs
+      ~extra:(Fun.const (3 * value))
       (fun () ->
         match f x with
         | y ->
@@ -2820,24 +2811,16 @@ let test_in_place ~checked () =
   let before = Rune.evaluations () in
   let w, m = (cut 0, cut 1) in
   (* Two steps, the second given the first's results donated. *)
-  let held = Memory.settled_all rigs in
-  List.iter2 (fun r h -> Rig.set_budget r (h + share)) rigs held;
-  let w1, m1 =
-    Fun.protect
-      ~finally:(fun () -> List.iter (fun r -> Rig.set_budget r max_int) rigs)
-      (fun () -> update (Nx.donate w, Nx.donate m) g)
+  let step w m =
+    Memory.with_budget rigs ~extra:(Fun.const share) (fun () ->
+        update (Nx.donate w, Nx.donate m) g)
   in
+  let w1, m1 = step w m in
   equal ~msg:"the weights" bits_t (bits w0) (bits w1);
   equal ~msg:"the moment" bits_t (bits m0) (bits m1);
   (* An evaluated call's result shares its argument's memory for good. *)
   if not checked then begin
-    let held = Memory.settled_all rigs in
-    List.iter2 (fun r h -> Rig.set_budget r (h + share)) rigs held;
-    let w2, m2 =
-      Fun.protect
-        ~finally:(fun () -> List.iter (fun r -> Rig.set_budget r max_int) rigs)
-        (fun () -> update (Nx.donate w1, Nx.donate m1) g)
-    in
+    let w2, m2 = step w1 m1 in
     equal ~msg:"the weights after two steps" bits_t (bits w0') (bits w2);
     equal ~msg:"the moment after two steps" bits_t (bits m0') (bits m2)
   end;
@@ -9359,16 +9342,9 @@ let sharded ~n ~d ~layers ~batch =
    fits exactly where what it reaches at once does. *)
 let fits ~n ~d ~layers ~batch over =
   let ds, step, keep = sharded ~n ~d ~layers ~batch in
-  let held = Memory.settled_all ds in
-  List.iter2 (fun r h -> Rig.set_budget r (h + over)) ds held;
-  Fun.protect
-    ~finally:(fun () ->
-      List.iter (fun r -> Rig.set_budget r max_int) ds;
-      keep ())
-    (fun () ->
-      match step () with
-      | () -> true
-      | exception Rig.Out_of_memory _ -> false)
+  Fun.protect ~finally:keep @@ fun () ->
+  Memory.with_budget ds ~extra:(Fun.const over) @@ fun () ->
+  match step () with () -> true | exception Rig.Out_of_memory _ -> false
 
 (* Each device holds its share of the parameters, gradients and moments, the
    batch lying in the host memory it was placed from. A step holds beside

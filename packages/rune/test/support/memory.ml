@@ -29,6 +29,15 @@ let settled_all devices =
   settle devices;
   List.map Rig.allocated devices
 
+let with_budget devices ~extra f =
+  let budgets = List.map Rig.budget devices in
+  let held = settled_all devices in
+  Fun.protect
+    ~finally:(fun () -> List.iter2 Rig.set_budget devices budgets)
+    (fun () ->
+      List.iter2 (fun d h -> Rig.set_budget d (h + extra d)) devices held;
+      f ())
+
 let held f =
   let warm = f () in
   let before = settled device in

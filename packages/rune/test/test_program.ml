@@ -629,11 +629,7 @@ let test_footprint_devices () =
      holds plus [extra d], or is refused for memory. *)
   let fits remat extra =
     let g = Rune.jit s (f remat) in
-    let held = Rune_support.Memory.settled_all ds in
-    List.iter2 (fun d h -> Rig.set_budget d (h + extra d)) ds held;
-    Fun.protect
-      ~finally:(fun () -> List.iter (fun d -> Rig.set_budget d max_int) ds)
-      (fun () ->
+    Rune_support.Memory.with_budget ds ~extra (fun () ->
         match g (ws, x) with
         | r ->
             ignore (Sys.opaque_identity r);
