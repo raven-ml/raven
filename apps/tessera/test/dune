@@ -59,7 +59,6 @@
   jord.stac
   nx
   nx.io
-  nx.io.unix
   jsont
   jsont.bytesrw
   unix

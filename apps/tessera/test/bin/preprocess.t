@@ -1,17 +1,16 @@
 preprocess records its request and the items it finds in the tile's
 directory, and a run in that directory reads them again: here curl is a
 stand-in that answers each STAC search with no item, and no other request.
-It is on the PATH as curl, and by its own directory for Windows, which looks
-for curl.exe. Its directory of answers is relative: a native Windows program
-reads no /cygdrive path.
+Only the stand-in is on the command's PATH, as curl on Unix and curl.exe
+on Windows. Its answers use a relative path that native Windows can read.
 
   $ ./make_labelled.exe tile
   $ mkdir bin fake fake/script
   $ ln -s "$(pwd)/../http/curl.exe" bin/curl
-  $ export PATH="$(pwd)/bin:$(pwd)/../http:$PATH" FAKE_CURL_DIR=fake
+  $ preprocess () { PATH=bin:../http FAKE_CURL_DIR=fake ../../bin/main.exe preprocess "$@"; }
   $ none='{"type":"FeatureCollection","features":[]}'
   $ for i in 0 1; do printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s' ${#none} "$none" > fake/script/00$i; done
-  $ pre () { ../../bin/main.exe preprocess --landmask tile/landmask.tiff --out d "$@"; }
+  $ pre () { preprocess --landmask tile/landmask.tiff --out d "$@"; }
   $ pre --days 2025-07-01,2025-07-03
   0 Sentinel-2 items (0 distinct), 0 Sentinel-1 items
   d: 0 Sentinel-2 frames, 0 ascending, 0 descending
@@ -37,11 +36,11 @@ files.
   "days":["2025-07-01","2025-07-31"]
   $ mkdir region && cp tile/landmask.tiff region/
   $ printf '\000' | dd of=region/landmask.tiff bs=1 seek=$(( $(wc -c < region/landmask.tiff) - 1 )) conv=notrunc 2> /dev/null
-  $ ../../bin/main.exe preprocess --landmask region/landmask.tiff --days 2025-07-01,2025-07-03 --out d 2>&1 | grep -o 'holds the tile of another request\|"cells":[0-9]*'
+  $ preprocess --landmask region/landmask.tiff --days 2025-07-01,2025-07-03 --out d 2>&1 | grep -o 'holds the tile of another request\|"cells":[0-9]*'
   holds the tile of another request
   "cells":36
   "cells":35
   $ ./make_labelled.exe other > /dev/null
-  $ ../../bin/main.exe preprocess --landmask tile/landmask.tiff --days 2025-07-01,2025-07-03 --out other 2>&1
+  $ preprocess --landmask tile/landmask.tiff --days 2025-07-01,2025-07-03 --out other 2>&1
   tessera: other holds files and no request.json: give a new directory
   [2]

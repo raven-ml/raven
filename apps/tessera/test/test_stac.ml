@@ -7,29 +7,6 @@ open Windtrap
 open Jord
 open Tessera
 
-(* Requests go to http/curl.exe, put on the PATH as curl, or on Windows as
-   itself: its directory. It answers from the directory [served] makes:
-   recorded or written answers in order, and files served by byte ranges. *)
-
-let rec rm path =
-  if Sys.is_directory path then (
-    Array.iter (fun e -> rm (Filename.concat path e)) (Sys.readdir path);
-    Sys.rmdir path)
-  else Sys.remove path
-
-let () =
-  let exe = Filename.concat (Sys.getcwd ()) "http/curl.exe" in
-  let bin =
-    if Sys.win32 then Filename.dirname exe
-    else
-      let bin = Filename.temp_dir "tessera" "bin" in
-      at_exit (fun () -> rm bin);
-      Unix.symlink exe (Filename.concat bin "curl");
-      bin
-  in
-  let sep = if Sys.win32 then ";" else ":" in
-  Unix.putenv "PATH" (bin ^ sep ^ Sys.getenv "PATH")
-
 let read file = In_channel.with_open_bin file In_channel.input_all
 let write file s =
   Out_channel.with_open_bin file (fun oc -> output_string oc s)
@@ -47,25 +24,33 @@ let host_path url =
 (* [served ~script ~files f] is [f dir] while curl answers from [dir]: the
    answers [script] in order, and each [(url, bytes, etags)] of [files]. *)
 let served ?(script = []) ?(files = []) f =
-  let dir = Filename.temp_dir "tessera" "http" in
-  Fun.protect
-    ~finally:(fun () -> rm dir)
-    (fun () ->
-      Unix.putenv "FAKE_CURL_DIR" dir;
-      let scripts = Filename.concat dir "script" in
-      Sys.mkdir scripts 0o755;
-      let numbered i = Filename.concat scripts (Printf.sprintf "%03d" i) in
-      List.iteri (fun i s -> write (numbered i) s) script;
-      let files_dir = Filename.concat dir "files" in
-      List.iter
-        (fun (url, bytes, etags) ->
-          let file = Filename.concat files_dir (host_path url) in
-          mkdir_p (Filename.dirname file);
-          write file bytes;
-          if etags <> [] then
-            write (file ^ ".etag") (String.concat "\n" etags))
-        files;
-      f dir)
+  let dir = temp_dir () in
+  (* Only the stand-in may answer a request, even if it is missing. Fetch looks
+     for curl.exe on Windows and curl elsewhere. *)
+  let bin =
+    if Sys.win32 then "http"
+    else (
+      if String.contains dir ':' then fail "the temporary path contains ':'";
+      Unix.symlink
+        (Filename.concat (Sys.getcwd ()) "http/curl.exe")
+        (Filename.concat dir "curl");
+      dir)
+  in
+  setenv "PATH" (Some bin);
+  setenv "FAKE_CURL_DIR" (Some dir);
+  let scripts = Filename.concat dir "script" in
+  Sys.mkdir scripts 0o755;
+  let numbered i = Filename.concat scripts (Printf.sprintf "%03d" i) in
+  List.iteri (fun i s -> write (numbered i) s) script;
+  let files_dir = Filename.concat dir "files" in
+  List.iter
+    (fun (url, bytes, etags) ->
+      let file = Filename.concat files_dir (host_path url) in
+      mkdir_p (Filename.dirname file);
+      write file bytes;
+      if etags <> [] then write (file ^ ".etag") (String.concat "\n" etags))
+    files;
+  f dir
 
 type request = { url : string; headers : string list; body : string option }
 
@@ -309,6 +294,7 @@ let search =
                   s1 (day, day))));
       test "refuses days not of the calendar or past 9999, or out of order"
         (fun () ->
+          setenv "PATH" None;
           raises_match (Exn.invalid_arg ~sub:"2023-02-29") (fun () ->
               s1 ((2023, 2, 29), (2023, 3, 1)));
           raises_match (Exn.invalid_arg ~sub:"10000-01-01") (fun () ->
@@ -336,16 +322,12 @@ let raster ~rows ~cols =
   Nx.init Nx.uint16 [| rows; cols; 1 |] (fun i ->
       Hashtbl.hash (i.(0), i.(1)) land 0xffff)
 
+let tiff ~tags x =
+  Nx_io.to_string
+    (Nx_io.Tiff.encode ~tile:(16, 16) ~compression:Deflate ~tags x)
+
 let cog ?(tags = Jord_geotiff.tags src) ~rows ~cols () =
-  let file = Filename.temp_file "tessera" ".tif" in
-  Fun.protect
-    ~finally:(fun () -> Sys.remove file)
-    (fun () ->
-      Nx_io_unix.save file
-        (Nx_io.Tiff.encode ~tile:(16, 16) ~compression:Deflate ~tags
-           (raster ~rows ~cols))
-      |> Result.error_to_failure;
-      read file)
+  tiff ~tags (raster ~rows ~cols)
 
 let big = cog ~rows:200 ~cols:300 ()
 let token_url = "https://planetarycomputer.microsoft.com/api/sas/v1/token/"
@@ -732,15 +714,7 @@ let raster_grid step n =
 let file (type v s) (dt : (v, s) Nx.dtype) step n (f : int -> int -> v) =
   let g = raster_grid step n in
   let x = Nx.init dt [| n; n; 1 |] (fun i -> f i.(0) i.(1)) in
-  let path = Filename.temp_file "tessera" ".tif" in
-  Fun.protect
-    ~finally:(fun () -> Sys.remove path)
-    (fun () ->
-      Nx_io_unix.save path
-        (Nx_io.Tiff.encode ~tile:(16, 16) ~compression:Deflate
-           ~tags:(Jord_geotiff.tags g) x)
-      |> Result.error_to_failure;
-      read path)
+  tiff ~tags:(Jord_geotiff.tags g) x
 
 (* The 05.11-like metadata of a product: Q 10⁴, NODATA 0, SATURATED 65535, and
    [offset] for each band, or none at 03.00. *)
