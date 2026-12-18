@@ -10,7 +10,6 @@
 # pending: wall_time of Attention/causal-8x256x64, to record on a quiet machine
 # pending: wall_time of Attention/causal-8x256x64-grad, to record on a quiet machine
 # pending: wall_time of Attention/causal-8x256x64-grad-compiled, to record on a quiet machine
-# pending: wall_time of Attention/causal-sinks-8x256x64, to record on a quiet machine
 # pending: wall_time of Attention/causal-sinks-8x256x64-grad, to record on a quiet machine
 # forced: blessed Engine/call-of-64-decode-lanes-at-131072-columns Engine/call-joining-a-2000-token-prefix-of-remembered-slots Engine/plan-over-64-live-sequences-with-one-suspension on fudge beside other sessions' runs
 # pending: wall_time of the Engine rows, to record on a quiet machine
@@ -18,7 +17,6 @@
 Attention/causal-8x256x64	alloc_words	exact	2382
 Attention/causal-8x256x64-grad	alloc_words	exact	9033
 Attention/causal-8x256x64-grad-compiled	alloc_words	exact	647
-Attention/causal-sinks-8x256x64	alloc_words	exact	3051
 Attention/causal-sinks-8x256x64-grad	alloc_words	exact	11603
 Conv/conv-train-step	alloc_words	exact	40595
 Engine/call-joining-a-2000-token-prefix-of-remembered-slots	alloc_words	exact	235687
@@ -27,9 +25,7 @@ Engine/call-of-64-decode-lanes-at-131072-columns	alloc_words	exact	31149
 Engine/call-of-64-decode-lanes-at-131072-columns	wall_time	batch=128	n=20	4.847e-05	4.373e-05 4.430e-05 4.527e-05 4.563e-05 4.593e-05 4.621e-05 4.656e-05 4.663e-05 4.710e-05 4.820e-05 4.873e-05 4.878e-05 4.883e-05 4.913e-05 5.114e-05 5.178e-05 5.296e-05 5.315e-05 5.502e-05 5.688e-05
 Engine/plan-over-64-live-sequences-with-one-suspension	alloc_words	exact	55275
 Engine/plan-over-64-live-sequences-with-one-suspension	wall_time	batch=64	n=20	8.047e-05	7.619e-05 7.694e-05 7.784e-05 7.856e-05 7.898e-05 7.898e-05 7.918e-05 7.969e-05 8.009e-05 8.018e-05 8.077e-05 8.096e-05 8.120e-05 8.135e-05 8.213e-05 8.252e-05 8.361e-05 8.538e-05 8.735e-05 8.923e-05
-Forward/apply	alloc_words	exact	1422
 LayerNorm/layer-norm-8x512x512	alloc_words	exact	3205
-Linear/linear-fwd	alloc_words	exact	236
 Linear/linear-fwd-bwd	alloc_words	exact	2896
 Lora/llama-train-step-compiled	alloc_words	exact	32474
 Metric/macro-F1-8x512	alloc_words	batch=1024	n=20	1.909e+03	1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03
@@ -45,10 +41,6 @@ TrainStep/train-step	alloc_words	exact	23085
 
 Conv/conv-train-step	alloc_words	exact	63561
 Conv/conv-train-step	wall_time	batch=1	n=20	1.786e-02	1.695e-02 1.722e-02 1.722e-02 1.742e-02 1.752e-02 1.772e-02 1.773e-02 1.775e-02 1.780e-02 1.782e-02 1.791e-02 1.797e-02 1.809e-02 1.813e-02 1.845e-02 2.070e-02 2.080e-02 2.162e-02 2.168e-02 2.435e-02
-Forward/apply	alloc_words	exact	2341
-Forward/apply	wall_time	batch=16	n=20	4.932e-04	4.691e-04 4.791e-04 4.801e-04 4.836e-04 4.836e-04 4.860e-04 4.861e-04 4.912e-04 4.926e-04 4.931e-04 4.933e-04 4.952e-04 4.961e-04 4.976e-04 5.066e-04 5.080e-04 5.102e-04 5.111e-04 5.147e-04 5.202e-04
-Linear/linear-fwd	alloc_words	exact	585
-Linear/linear-fwd	wall_time	batch=16	n=20	3.536e-04	3.276e-04 3.314e-04 3.360e-04 3.403e-04 3.409e-04 3.410e-04 3.417e-04 3.420e-04 3.497e-04 3.529e-04 3.543e-04 3.575e-04 3.606e-04 3.619e-04 3.628e-04 3.629e-04 3.639e-04 3.725e-04 3.798e-04 4.864e-04
 Linear/linear-fwd-bwd	alloc_words	exact	3598
 Linear/linear-fwd-bwd	wall_time	batch=8	n=20	8.490e-04	7.855e-04 7.997e-04 8.085e-04 8.221e-04 8.344e-04 8.409e-04 8.442e-04 8.448e-04 8.479e-04 8.480e-04 8.500e-04 8.545e-04 8.548e-04 8.569e-04 8.586e-04 8.632e-04 9.256e-04 9.410e-04 1.092e-03 1.522e-03
 TrainStep/sgd-train-step	alloc_words	exact	24942
@@ -66,8 +58,6 @@ Attention/causal-8x256x64-grad	alloc_words	exact	9117
 Attention/causal-8x256x64-grad	wall_time	batch=1	n=20	9.766e-04	7.889e-04 8.938e-04 8.995e-04 9.020e-04 9.319e-04 9.405e-04 9.430e-04 9.621e-04 9.654e-04 9.658e-04 9.875e-04 9.909e-04 1.041e-03 1.088e-03 1.097e-03 1.102e-03 1.110e-03 1.118e-03 1.237e-03 1.307e-03
 Attention/causal-8x256x64-grad-compiled	alloc_words	exact	647
 Attention/causal-8x256x64-grad-compiled	wall_time	batch=1	n=20	8.012e-04	7.462e-04 7.463e-04 7.495e-04 7.551e-04 7.631e-04 7.666e-04 7.693e-04 7.864e-04 7.897e-04 7.994e-04 8.030e-04 8.040e-04 8.045e-04 8.493e-04 8.739e-04 9.131e-04 9.143e-04 9.614e-04 1.134e-03 1.351e-03
-Attention/causal-sinks-8x256x64	alloc_words	exact	2795
-Attention/causal-sinks-8x256x64	wall_time	batch=32	n=20	1.684e-04	1.677e-04 1.677e-04 1.678e-04 1.678e-04 1.678e-04 1.679e-04 1.680e-04 1.681e-04 1.683e-04 1.683e-04 1.685e-04 1.686e-04 1.698e-04 1.722e-04 1.762e-04 1.766e-04 1.771e-04 1.787e-04 1.788e-04 1.825e-04
 Attention/causal-sinks-8x256x64-grad	alloc_words	exact	11479
 Attention/causal-sinks-8x256x64-grad	wall_time	batch=1	n=20	1.118e-03	9.885e-04 1.050e-03 1.053e-03 1.066e-03 1.083e-03 1.087e-03 1.107e-03 1.107e-03 1.115e-03 1.117e-03 1.119e-03 1.139e-03 1.139e-03 1.178e-03 1.248e-03 1.293e-03 1.296e-03 1.368e-03 1.369e-03 1.466e-03
 Conv/conv-train-step	alloc_words	exact	39587
@@ -80,12 +70,8 @@ Engine/call-of-64-decode-lanes-at-131072-columns	alloc_words	exact	31149
 Engine/call-of-64-decode-lanes-at-131072-columns	wall_time	batch=128	n=20	4.834e-05	4.297e-05 4.331e-05 4.410e-05 4.460e-05 4.467e-05 4.469e-05 4.595e-05 4.639e-05 4.668e-05 4.801e-05 4.868e-05 4.886e-05 4.945e-05 4.963e-05 4.970e-05 5.085e-05 5.105e-05 5.283e-05 5.383e-05 5.409e-05
 Engine/plan-over-64-live-sequences-with-one-suspension	alloc_words	exact	55281
 Engine/plan-over-64-live-sequences-with-one-suspension	wall_time	batch=64	n=20	8.160e-05	7.883e-05 7.919e-05 7.995e-05 8.027e-05 8.076e-05 8.093e-05 8.096e-05 8.114e-05 8.128e-05 8.153e-05 8.166e-05 8.191e-05 8.276e-05 8.298e-05 8.335e-05 8.367e-05 8.416e-05 8.485e-05 8.894e-05 8.998e-05
-Forward/apply	alloc_words	exact	1422
-Forward/apply	wall_time	batch=64	n=20	9.410e-05	8.629e-05 8.640e-05 8.687e-05 8.687e-05 8.698e-05 8.711e-05 8.949e-05 9.208e-05 9.315e-05 9.335e-05 9.485e-05 9.506e-05 9.510e-05 9.678e-05 9.848e-05 1.019e-04 1.030e-04 1.086e-04 1.150e-04 1.287e-04
 LayerNorm/layer-norm-8x512x512	alloc_words	exact	3205
 LayerNorm/layer-norm-8x512x512	wall_time	batch=32	n=20	2.391e-04	2.264e-04 2.321e-04 2.372e-04 2.376e-04 2.376e-04 2.382e-04 2.384e-04 2.384e-04 2.385e-04 2.390e-04 2.392e-04 2.398e-04 2.415e-04 2.453e-04 2.525e-04 2.555e-04 2.559e-04 2.597e-04 2.625e-04 2.626e-04
-Linear/linear-fwd	alloc_words	exact	236
-Linear/linear-fwd	wall_time	batch=64	n=20	5.905e-05	5.885e-05 5.889e-05 5.892e-05 5.895e-05 5.896e-05 5.897e-05 5.897e-05 5.900e-05 5.900e-05 5.904e-05 5.905e-05 5.916e-05 5.929e-05 5.960e-05 5.964e-05 6.009e-05 6.023e-05 6.083e-05 6.273e-05 6.434e-05
 Linear/linear-fwd-bwd	alloc_words	exact	2930
 Linear/linear-fwd-bwd	wall_time	batch=32	n=20	1.554e-04	1.502e-04 1.503e-04 1.506e-04 1.507e-04 1.508e-04 1.508e-04 1.516e-04 1.519e-04 1.535e-04 1.543e-04 1.565e-04 1.581e-04 1.592e-04 1.604e-04 1.608e-04 1.610e-04 1.631e-04 1.634e-04 1.679e-04 1.816e-04
 Lora/llama-train-step-compiled	alloc_words	exact	32470

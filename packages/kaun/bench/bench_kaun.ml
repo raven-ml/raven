@@ -7,22 +7,21 @@
    representative workloads:
 
    - an MLP (784 -> 256 -> 128 -> 10, relu, batch 128, float32, softmax
-   cross-entropy) trained one full step with Adam, and separately with SGD; -
-   the same MLP's forward pass in isolation; - a small CNN (two conv + max-pool
-   blocks then a dense head) trained one full step with Adam; - a 3 x 3
-   max-pool's gradient, compiled; - a single Linear layer (512 -> 512, batch
-   128) forward, and forward+backward; - a layer norm
-   over 8 x 512 tokens of 512 features; - causal attention over 8 heads of 256
-   positions, with and without sinks, forward, and its gradient in the queries,
-   and that gradient compiled; - the compiled LoRA training step of a small
-   Llama (2 blocks of 64 features, a tied table of 256 tokens, rank 8, batch 4
-   of 32 tokens), its state donated from one call to the next.
+   cross-entropy) trained one full step with Adam, and separately with SGD; - a
+   small CNN (two conv + max-pool blocks then a dense head) trained one full
+   step with Adam; - a 3 x 3 max-pool's gradient, compiled; - a single Linear
+   layer (512 -> 512, batch 128) forward and backward; - a layer norm over 8 x
+   512 tokens of 512 features; - causal attention over 8 heads of 256 positions,
+   forward, its gradient in the queries, and that gradient compiled, and with
+   sinks its gradient; - the compiled LoRA training step of a small Llama (2
+   blocks of 64 features, a tied table of 256 tokens, rank 8, batch 4 of 32
+   tokens), its state donated from one call to the next.
 
    Every case measures only the operation: inputs, parameters and optimizer
    state are built once in setup, outside the timed region. The train-step cases
    run one full step (forward, loss, backward, optimizer update) from the same
-   fixed initial state each call. The Linear and MLP-forward cases isolate
-   kaun/lib layer code from the optimizer in vega. *)
+   fixed initial state each call. The Linear case isolates kaun/lib layer code
+   from the optimizer in vega. *)
 
 (* MLP: 3 layers, 784 -> 256 -> 128 -> 10. *)
 
@@ -316,8 +315,7 @@ let () =
     (l, params', state')
   in
 
-  (* A single Linear layer in isolation: forward, and value_and_grad through
-     it. *)
+  (* A single Linear layer in isolation: value_and_grad through it. *)
   let lin_in = 512 and lin_out = 512 and lin_batch = 128 in
   let lin =
     Kaun.Linear.init ~key:(Nx.Rng.next_key ()) ~inputs:lin_in ~outputs:lin_out
@@ -330,9 +328,9 @@ let () =
   let norm = Kaun.Layer_norm.init ~dim:512 Nx.Host.on in
   let acts = Nx.Rng.normal Nx.float32 [| 8; 512; 512 |] in
 
-  (* Causal attention over 8 heads of 256 positions of 64 features, with and
-     without sinks: its output, and its gradient in the queries, eager and
-     compiled. *)
+  (* Causal attention over 8 heads of 256 positions of 64 features: its output,
+     and its gradient in the queries, eager and compiled; with sinks, its
+     gradient. *)
   let heads () = Nx.Rng.normal Nx.float32 [| 8; 256; 64 |] in
   let aq = heads () and ak = heads () and av = heads () in
   let sinks = Nx.Rng.normal Nx.float32 [| 8; 1 |] in
@@ -359,8 +357,6 @@ let () =
           Thumper.bench "train step" (fun () -> adam_step ());
           Thumper.bench "sgd train step" (fun () -> sgd_step ());
         ];
-      Thumper.group "Forward"
-        [ Thumper.bench "apply" (fun () -> Mlp.apply params x) ];
       Thumper.group "Conv"
         [
           Thumper.bench "conv train step" (fun () -> cnn_step ());
@@ -369,7 +365,6 @@ let () =
         ];
       Thumper.group "Linear"
         [
-          Thumper.bench "linear fwd" (fun () -> Kaun.Linear.apply lin lx);
           Thumper.bench "linear fwd+bwd" (fun () ->
               Rune.value_and_grad
                 (Nx.Ptree.instantiate (module Kaun.Linear))
@@ -386,7 +381,6 @@ let () =
           Thumper.bench "causal 8x256x64 grad" (fun () -> attend_grad aq);
           Thumper.bench "causal 8x256x64 grad compiled" (fun () ->
               Nx.sync (attend_grad_jit aq));
-          Thumper.bench "causal sinks 8x256x64" (fun () -> attend ~sinks aq);
           Thumper.bench "causal sinks 8x256x64 grad" (fun () ->
               attend_grad ~sinks aq);
         ];
