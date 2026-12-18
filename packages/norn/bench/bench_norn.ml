@@ -31,7 +31,7 @@ let y = Nx.create Nx.float64 [| 8 |] [| 28.; 8.; -3.; 7.; -1.; 1.; 18.; 12. |]
 let sigma =
   Nx.create Nx.float64 [| 8 |] [| 15.; 10.; 16.; 11.; 9.; 11.; 10.; 18. |]
 
-let model =
+let schools_model () =
   M.noncentre
     (fun p -> p.theta)
     ( M.v Nx.float64 schools Nx.Ptree.tensor @@ fun () ->
@@ -41,7 +41,9 @@ let model =
       let y = M.sample (D.normal ~loc:theta ~scale:sigma) in
       ({ mu; tau; theta }, y) )
 
-let u = M.coords model
+let init_schools chains () =
+  let model = schools_model () in
+  (M.coords model, M.log_density model y, M.init model y ~chains (Nx.Rng.key 1))
 
 (* Setup runs in the measuring worker: compiling spawns domains, after which a
    worker can no longer be forked. *)
@@ -50,8 +52,7 @@ let u = M.coords model
    same work. *)
 let nuts_step chains =
   let setup () =
-    let lp = M.log_density model y in
-    let start = M.init model y ~chains (Nx.Rng.key 1) in
+    let u, lp, start = init_schools chains () in
     let s = Norn.Nuts.init u lp start in
     let sp = Norn.Nuts.ptree u in
     let step =
@@ -104,24 +105,19 @@ let schools_nuts at =
    to isolate the cases open it as that child did. *)
 let cuda_opens () = Result.is_ok (Rig_gpus.opens "CUDA")
 
-(* A call made at a placement of any set. *)
-type call = { at : 'd. 'd Nx.Placement.t -> unit -> unit }
-
-(* [c]'s call at CUDA's first GPU. *)
-let on_cuda c =
+(* A compiled transition on CUDA's first GPU. *)
+let cuda_nuts () =
   match Rig_gpus.open_ "CUDA" with
   | Error e -> failwith e
   | Ok gpu ->
       let module D = (val Nx.devices [ gpu ] : Nx.Devices) in
-      c.at D.on
-
-let nuts = { at = schools_nuts }
+      schools_nuts D.on
 
 (* A NUTS transition of {!schools_density} on CUDA's first GPU, opened and
    compiled in the worker, from one state with one key. *)
 let cuda_nuts_step =
   let setup () =
-    let step = on_cuda nuts in
+    let step = cuda_nuts () in
     step ();
     step
   in
@@ -131,8 +127,7 @@ let cuda_nuts_step =
    and step size take one or two leapfrog steps. *)
 let hmc_step chains =
   let setup () =
-    let lp = M.log_density model y in
-    let start = M.init model y ~chains (Nx.Rng.key 1) in
+    let u, lp, start = init_schools chains () in
     let s = Norn.Hmc.init u lp start in
     let sp = Norn.Hmc.ptree u in
     let step =
@@ -169,19 +164,9 @@ let eager_hmc ~warmed name u lp start =
    posteriordb after 20, at 4 chains: NUTS takes 7 to 15 leapfrog steps on the
    schools and 2 to 127 on the process, HMC 4 and 8. The process's warmup is
    short to keep its setup within a trial's deadline. *)
-let eager_schools step =
-  step ~warmed:50 "schools/4" u (M.log_density model y) (fun () ->
+let eager_model ~warmed name model y step =
+  step ~warmed name (M.coords model) (M.log_density model y) (fun () ->
       M.init model y ~chains:4 (Nx.Rng.key 1))
-
-let eager_gp step =
-  match
-    List.find
-      (fun (Posteriordb.Posterior p) -> p.name = "gp_pois_regr-gp_pois_regr")
-      (Posteriordb.all "../test/model/support/posteriordb.golden")
-  with
-  | Posteriordb.Posterior p ->
-      step ~warmed:20 "gp_pois_regr/4" (M.coords p.model) (M.log_density p.model p.y)
-        (fun () -> M.init p.model p.y ~chains:4 (Nx.Rng.key 1))
 
 (* A banana of 9 operations per evaluation, eager: what evaluating a density
    costs per operation outside [jit]. Its NUTS transition evaluates it inside
@@ -207,8 +192,7 @@ let eager_ensemble =
 (* An ensemble transition, compiled, of 64 walkers in one ensemble. *)
 let ensemble_step =
   let setup () =
-    let lp = M.log_density model y in
-    let start = M.init model y ~chains:64 (Nx.Rng.key 1) in
+    let u, lp, start = init_schools 64 () in
     let s = Norn.Ensemble.init u lp start in
     let sp = Norn.Ensemble.ptree u in
     let step =
@@ -225,19 +209,15 @@ let ensemble_step =
 (* Pathfinder, eager, from 4 chains: 50 L-BFGS iterates per path, their
    Gaussians and the bounds' draws. *)
 let pathfinder =
-  let setup () =
-    (M.log_density model y, M.init model y ~chains:4 (Nx.Rng.key 1))
-  in
-  Thumper.bench_with_setup ~setup "schools/4" (fun (lp, start) ->
+  Thumper.bench_with_setup ~setup:(init_schools 4) "schools/4"
+    (fun (u, lp, start) ->
       Norn.Gaussian.pathfinder u ~steps:50 lp (Nx.Rng.key 2) start)
 
 (* A mean-field fit, eager, of 4 chains in 200 steps, after its search of 50
    steps per step size. *)
 let vi_fit =
-  let setup () =
-    (M.log_density model y, M.init model y ~chains:4 (Nx.Rng.key 1))
-  in
-  Thumper.bench_with_setup ~setup "schools/4" (fun (lp, start) ->
+  Thumper.bench_with_setup ~setup:(init_schools 4) "schools/4"
+    (fun (u, lp, start) ->
       Norn.Gaussian.vi u ~steps:200 lp (Nx.Rng.key 2) start)
 
 (* A Gaussian likelihood of scale 0.5 under a uniform prior on [-5, 5]^5, over
@@ -321,25 +301,27 @@ let smc_step move name =
    evaluates it under. *)
 let log_density =
   let setup () =
-    let lp =
-      Rune.vmap Nx.Ptree.(u @-> returns tensor) (M.log_density model y)
-    in
-    (lp, M.init model y ~chains:16 (Nx.Rng.key 1))
+    let u, lp, start = init_schools 16 () in
+    (Rune.vmap Nx.Ptree.(u @-> returns tensor) lp, start)
   in
   Thumper.bench_with_setup ~setup "schools/16" (fun (lp, c) -> lp c)
 
 (* A family's factors at [count] of its draws, 100000 by default, eager, and
    as a compiled value and gradient in one parameter [p]. *)
 let rows ?(count = 100_000) name family p =
-  let x = D.sample (Nx.Rng.key 6) (D.iid [| count |] (family (f64 p))) in
+  let dist p = D.iid [| count |] (family p) in
+  let setup () =
+    let d = dist (f64 p) in
+    (d, D.sample (Nx.Rng.key 6) d)
+  in
   let n = Printf.sprintf "%s/%d" name count in
   let eager =
-    let setup () = (D.iid [| count |] (family (f64 p)), x) in
     Thumper.bench_with_setup ~setup n (fun (d, x) -> D.factors d x)
   in
   let grad =
-    let setup () =
-      let lp p = Nx.sum (D.factors (D.iid [| count |] (family p)) x) in
+    let setup_grad () =
+      let _, x = setup () in
+      let lp p = Nx.sum (D.factors (dist p) x) in
       let grad =
         Rune.jit
           Nx.Ptree.(tensor @-> returns (pair tensor tensor))
@@ -348,7 +330,8 @@ let rows ?(count = 100_000) name family p =
       ignore (grad (f64 p));
       (grad, f64 p)
     in
-    Thumper.bench_with_setup ~setup (n ^ "/grad") (fun (grad, p) -> grad p)
+    Thumper.bench_with_setup ~setup:setup_grad (n ^ "/grad") (fun (grad, p) ->
+        grad p)
   in
   [ eager; grad ]
 
@@ -379,7 +362,7 @@ let continuous_factors =
 
 (* The new families: a truncation in a far tail, von Mises, LKJ of 5 x 5
    factors, and 100 sequences of a 3-state HMM over 100 steps. *)
-let new_factors =
+let new_factors () =
   let normal = D.normal ~loc:(f64 0.) ~scale:(f64 1.) in
   rows "truncated_normal" (fun low -> D.truncated ~low normal) 30.
   @ rows "von_mises" (fun k -> D.von_mises ~loc:(f64 0.5) ~concentration:k) 3.
@@ -407,25 +390,22 @@ let rhat =
 (* The log density of a posteriordb posterior with its gradient, compiled, at 8
    chains. A sampler's wall time per effective draw is this time over its
    effective draws per gradient. *)
-let posteriordb =
-  List.map
-    (fun (Posteriordb.Posterior p) ->
-      let setup () =
-        let u = M.coords p.model in
-        let lp =
-          Rune.vmap Nx.Ptree.(u @-> returns tensor) (M.log_density p.model p.y)
-        in
-        let grad =
-          Rune.jit
-            Nx.Ptree.(u @-> returns (pair tensor u))
-            (Rune.value_and_grad u (fun c -> Nx.sum (lp c)))
-        in
-        let c = M.init p.model p.y ~chains:8 (Nx.Rng.key 5) in
-        ignore (grad c);
-        (grad, c)
-      in
-      Thumper.bench_with_setup ~setup p.name (fun (grad, c) -> grad c))
-    (Posteriordb.all "../test/model/support/posteriordb.golden")
+let posterior (Posteriordb.Posterior p) =
+  let setup () =
+    let u = M.coords p.model in
+    let lp =
+      Rune.vmap Nx.Ptree.(u @-> returns tensor) (M.log_density p.model p.y)
+    in
+    let grad =
+      Rune.jit
+        Nx.Ptree.(u @-> returns (pair tensor u))
+        (Rune.value_and_grad u (fun c -> Nx.sum (lp c)))
+    in
+    let c = M.init p.model p.y ~chains:8 (Nx.Rng.key 5) in
+    ignore (grad c);
+    (grad, c)
+  in
+  Thumper.bench_with_setup ~setup p.name (fun (grad, c) -> grad c)
 
 (* Cold compiles: each sample runs this executable again as [--cold id] over
    an empty disk cache, so a sample is a fresh process's first NUTS transition
@@ -436,7 +416,7 @@ let posteriordb =
 let cold_cases =
   [
     ("nuts/schools-density-4", fun () -> schools_nuts Nx.Host.on ());
-    ("cuda/nuts/schools-density-4", fun () -> on_cuda nuts ());
+    ("cuda/nuts/schools-density-4", fun () -> cuda_nuts () ());
   ]
 
 let rec remove path =
@@ -460,11 +440,9 @@ let cold id () =
       |]
       (Unix.environment ())
   in
-  let null = Unix.openfile Filename.null [ Unix.O_WRONLY ] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close null) @@ fun () ->
   let pid =
-    Unix.create_process_env exe [| exe; "--cold"; id |] env Unix.stdin null
-      Unix.stderr
+    Unix.create_process_env exe [| exe; "--cold"; id |] env Unix.stdin
+      Unix.stdout Unix.stderr
   in
   match snd (Unix.waitpid [] pid) with
   | Unix.WEXITED 0 -> ()
@@ -485,17 +463,25 @@ let compile argv =
        cold_cases)
 
 let run () =
+  let posteriors = Posteriordb.all "../test/model/support/posteriordb.golden" in
+  let (Posteriordb.Posterior gp) =
+    List.find
+      (fun (Posteriordb.Posterior p) -> p.name = "gp_pois_regr-gp_pois_regr")
+      posteriors
+  in
+  let eager_schools = eager_model ~warmed:50 "schools/4" (schools_model ()) y in
+  let eager_gp = eager_model ~warmed:20 "gp_pois_regr/4" gp.model gp.y in
   let cuda = if cuda_opens () then [ cuda_nuts_step ] else [] in
   Thumper.run "norn"
     [
       Thumper.group "nuts"
         ([
-          nuts_step 4;
-          nuts_step 64;
-          eager_schools eager_nuts;
-          eager_gp eager_nuts;
-          eager_banana eager_nuts;
-        ]
+           nuts_step 4;
+           nuts_step 64;
+           eager_schools eager_nuts;
+           eager_gp eager_nuts;
+           eager_banana eager_nuts;
+         ]
         @ cuda);
       Thumper.group "hmc"
         [
@@ -512,19 +498,16 @@ let run () =
       Thumper.group "smc"
         [ smc_step Norn.Smc.Hmc "hmc"; smc_step Norn.Smc.Slice "slice" ];
       Thumper.group "model" [ log_density ];
-      Thumper.group "dist" (count_factors @ continuous_factors @ new_factors);
+      Thumper.group "dist" (count_factors @ continuous_factors @ new_factors ());
       Thumper.group "diag" [ rhat ];
-      Thumper.group "posteriordb" posteriordb;
+      Thumper.group "posteriordb" (List.map posterior posteriors);
     ]
 
 let () =
   match Array.to_list Sys.argv with
   | [ _; "--cold"; id ] -> (
       match List.assoc_opt id cold_cases with
-      | Some f ->
-          let t0 = Unix.gettimeofday () in
-          f ();
-          Printf.printf "%.3f\n" ((Unix.gettimeofday () -. t0) *. 1000.)
+      | Some f -> f ()
       | None ->
           prerr_endline ("bench_norn: no case " ^ id);
           exit 2)
