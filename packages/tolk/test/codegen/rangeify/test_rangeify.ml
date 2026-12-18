@@ -1910,9 +1910,24 @@ let largest sink =
     0
     (calls (schedule sink))
 
+(* [n] bisections of the bounds [lo] and [hi], each step's bounds and midpoint
+   read several times by the next, the last bounds' sum stored flat. *)
+let bisections n =
+  let target = input 3 in
+  let rec go n lo hi =
+    if n = 0 then Ops.O.(lo + hi)
+    else
+      let mid = Ops.O.((lo + hi) * float 0.5) in
+      let below = Ops.O.(mid < target) in
+      go (n - 1) (Ops.where below mid lo) (Ops.where below hi mid)
+  in
+  stores (Shape.reshape (go n (input 1) (input 2)) (ints [ 16 ]))
+
 let copies =
   group "get_kernel_graph › copies of a stage a store reads"
     [
+      test "a search's steps run as one kernel" (fun () ->
+          equal int 1 (kernels_of (bisections 100)));
       test "a value of 1200 nodes read at one index is inlined" (fun () ->
           equal (list int) []
             (new_storage (sum_reads (once (staged (chain 600))))));
@@ -2651,6 +2666,15 @@ let selected_and_broadcast =
    load the kernels share, the value beneath is weighed. A value of no device is
    stored on the device of each kernel that reads it. *)
 
+(* A matrix less [shift] of its sum, added to its transpose, and [beside] of the
+   sum stored too. *)
+let shifted_and_transposed ?(beside = fun _ -> []) shift =
+  let x = input 1 in
+  let sum = Shape.rop x Add [ 0; 1 ] in
+  let shift = Shape.reshape (shift sum) (ints [ 1; 1 ]) in
+  let d = Ops.O.(x - Shape.expand shift (ints [ 4; 4 ])) in
+  Ops.sink (output 0 Ops.O.(d + Shape.permute d [ 1; 0 ]) :: beside sum)
+
 (* The one element of slot [slot], of type [dt]. *)
 let scalar ?(dt = Dtype.Float32) slot =
   Shape.reshape (Shape.param ~device:cpu ~shape:[ Int 1 ] slot dt) []
@@ -2769,6 +2793,22 @@ let shared_scalars =
         "a value of no range read by two kernels past the budget is stored \
          once, in one element" (fun () ->
           equal (list int) [ 1 ] (made (past_the_budget_twice ())));
+      test "a matrix less its mean is computed where each element is read"
+        (fun () ->
+          let sink =
+            shifted_and_transposed (fun sum -> Ops.O.(sum * float 0.0625))
+          in
+          equal (list int) [ 1 ] (made sink);
+          writes sink);
+      (* The square is computed in the loop, and reads the sum that the second
+         output stores. *)
+      test "so is one less a value of one element that reads its sum" (fun () ->
+          let beside sum = [ output 9 (Shape.reshape sum (ints [ 1 ])) ] in
+          let sink =
+            shifted_and_transposed ~beside (fun sum -> Ops.O.(sum * sum))
+          in
+          equal (list int) [ 1 ] (made sink);
+          writes sink);
       (* Three kernels make two copies past the first: [2 (2k)] nodes. *)
       test "a value three kernels read within the budget is computed in each"
         (fun () ->
@@ -2917,6 +2957,25 @@ let shared_scalars =
 
 (* Max_kernel_buffers *)
 
+let limited n f =
+  Setting.context [ Setting.B (Setting.max_kernel_buffers, n) ] f
+
+(* The kernels of [graph] that take more than [n] storages, by how many. *)
+let over n graph =
+  List.filter
+    (fun taken -> taken > n)
+    (List.map (fun c -> List.length (List.tl (Ops.src c))) (calls graph))
+
+(* A matrix that sums [f] of six vectors, each broadcast along the rows. *)
+let sum_of_broadcasts f =
+  let row slot =
+    Shape.expand
+      (Shape.reshape (f (input ~shape:[ 4 ] slot)) (ints [ 1; 4 ]))
+      (ints [ 4; 4 ])
+  in
+  let rows = List.init 6 (fun i -> row (i + 1)) in
+  stores (List.fold_left Ops.O.( + ) (List.hd rows) (List.tl rows))
+
 let buffer_limit =
   group "get_kernel_graph › max_kernel_buffers"
     [
@@ -2927,18 +2986,18 @@ let buffer_limit =
           "many_matrices_limited";
           "many_cubes_limited";
           "many_sums_limited";
-        ] (fun name ->
-          let accessed =
-            List.map
-              (fun c -> List.length (List.tl (Ops.src c)))
-              (calls (kernel_graph name))
-          in
-          equal (list int) [] (List.filter (fun n -> n > 4) accessed));
+        ] (fun name -> equal (list int) [] (over 4 (kernel_graph name)));
+      cases "of 4 counts" ~id:fst
+        [
+          ("a value stored where a broadcast reads it", Ops.exp2);
+          ("a value computed where a broadcast reads it", halve);
+        ]
+        (fun (_, f) ->
+          let graph = limited 4 (fun () -> schedule (sum_of_broadcasts f)) in
+          equal (list int) [] (over 4 graph));
       test "at 0 lets one kernel read every storage" (fun () ->
           let graph =
-            Setting.context
-              [ Setting.B (Setting.max_kernel_buffers, 0) ]
-              (fun () ->
+            limited 0 (fun () ->
                 Rangeify.get_kernel_graph ~cores:Cores.host
                   (recorded "many_inputs"))
           in
@@ -3427,6 +3486,14 @@ let linear words_of n =
 let allocation =
   group "get_kernel_graph › words allocated"
     [
+      test
+        "twice the steps of a search allocate at most 2.2 times the words to \
+         schedule" (fun () ->
+          linear
+            (fun n ->
+              let sink = bisections n in
+              words (fun () -> schedule sink))
+            200);
       test
         "twice the steps of a chain of staged values allocate at most 2.2 \
          times the words to schedule" (fun () ->

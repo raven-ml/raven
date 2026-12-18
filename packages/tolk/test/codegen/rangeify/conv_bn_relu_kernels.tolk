@@ -1,4 +1,4 @@
-# tolk D24 golden=79f3bd0bf811b5b88798b58180a6a190
+# tolk D24 D525 golden=79f3bd0bf811b5b88798b58180a6a190
 0 Ops.CONST dtypes.weakint [] 144
 1 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
@@ -18,9 +18,9 @@
 16 Ops.PARAM dtypes.f32 [15] ParamArg(slot=1, dtype=dtypes.f32)
 17 Ops.CONST dtypes.weakint [] 3
 18 Ops.RANGE dtypes.weakint [17] (AxisType.WEAK, 2)
-19 Ops.ADD dtypes.weakint [18, 6]
+19 Ops.ADD dtypes.weakint [6, 18]
 20 Ops.RANGE dtypes.weakint [17] (AxisType.WEAK, 1)
-21 Ops.ADD dtypes.weakint [20, 4]
+21 Ops.ADD dtypes.weakint [4, 20]
 22 Ops.CONST dtypes.weakint [] 8
 23 Ops.MUL dtypes.weakint [21, 22]
 24 Ops.ADD dtypes.weakint [19, 23]

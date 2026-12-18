@@ -83,25 +83,44 @@ and transcendental_work () =
 (* The nodes [nodes] stand for, each as it weighs. *)
 let weight nodes = List.fold_left (fun n x -> n + spelled x) 0 nodes
 
+let is_free x =
+  Option.is_none (device x)
+  &&
+  let computed = toposort ~calls:Skip x in
+  weight computed < transcendental_work ()
+  && not (List.exists (fun u -> op u = Op.Reduce) computed)
+
 (* Reads *)
 
 (* The ranges of the stage [st]. *)
 let stage_ranges st = List.filter (fun r -> op r = Op.Range) (List.tl (src st))
 
-(* Whether [u] is a stage of one element whose storage is yet to be decided
-   ({!store_scalars}). *)
-let is_scalar_stage u = op u = Op.Stage && is_removable u && stage_ranges u = []
+let is_broadcast st =
+  match arg st with Stage { keep = Broadcast; _ } -> true | _ -> false
+
+(* Whether [u] is the stage of a value of one element, whose storage is yet to
+   be decided: it has no index, and stands for the element itself. *)
+let is_scalar_stage u =
+  op u = Op.Stage && is_removable u && List.is_empty (List.tl (src u))
+
+(* The element of the stage [st] of one element, read from storage. *)
+let stored_scalar st = index (replace st ~src:[ nth st 0; int 0 ]) [ int 0 ]
+
+(* Whether a kernel loads [x] where it reads it: storage, a state of it, or a
+   stage, but one of one element, which the kernel may yet compute. *)
+let is_loaded x =
+  kernel_boundary x || (op x = Op.Stage && not (is_scalar_stage x))
 
 (* Whether [x] reads storage, searched until the first read: a stage's value is
    new to the graph a question is asked of, so a memo over its whole slice would
    be built for one question. *)
 let storage x =
-  let gate u =
-    if kernel_boundary u || (op u = Op.Stage && not (is_scalar_stage u)) then
-      raise_notrace Exit
-    else true
-  in
+  let gate u = if is_loaded u then raise_notrace Exit else true in
   match toposort ~calls:Skip ~gate x with _ -> false | exception Exit -> true
+
+(* Whether one of the nodes [computed] reduces storage. *)
+let reduces_storage computed =
+  List.exists (fun x -> op x = Op.Reduce && storage (nth x 0)) computed
 
 (* Whether the sum [red] over one range is computed at one trip
    ({!Simplify.load_collapse}). Only the part of the sum that runs in its range
@@ -144,52 +163,34 @@ let collapses red =
       )
   | _ -> false
 
-(* The product of the largest sizes of the ranges among [rs], a float since it
-   can pass [max_int]. *)
-let extent rs =
-  let size n r =
-    if op r <> Op.Range then n else n *. Dtype.Value.to_float (vmax (nth r 0))
-  in
-  List.fold_left size 1. rs
-
 (* The ranges the indices [xs] run in, each once. *)
 let read_ranges xs =
   let add r rs = if List.memq r rs then rs else r :: rs in
   List.fold_left (fun rs x -> Nodes.fold add (ranges x) rs) [] xs
 
-(* The copies a read makes: [no] where its sum over the range [sum] is computed
-   at every trip, [yes] where at one, [no] alone where it reads no such sum or
-   the answer is known. [cover] is the times the read computes each element of
-   the stage, unfloored, under the answer that computes more: [0.5] for a read
-   of half the elements, infinite where a reduction runs it. *)
-type share = {
-  no : float;
-  yes : float;
-  sum : Ops.t option;
-  cover : float;
-  once : bool; (* Whether the read's index reaches each element once at most. *)
-}
+(* Sums
 
-(* What reads the stages of a graph, and the reductions their reads run in.
-   [readers] gives each node's readers, [closing] the reduction that closes each
-   range a reduction closes, [selections] the ranges each such reduction's sum
-   is computed at when it selects one trip, and [collapses] whether it does,
-   each once asked. [shares] holds the copies each stage's reads make of its
-   value once inlined ({!read_copies}), and [across] the most outputs at which a
-   reduction reads a stage again, where its reads do not count them
-   ({!mark_across}). [threads] holds the devices whose kernels run their points
-   at once. *)
-type reads = {
-  readers : t -> t list;
+   Inside a sum that selects one trip, where an index equals the range it
+   closes, a value is computed at that trip alone. *)
+
+(* The sums of a graph: the reduction that closes each range a reduction closes,
+   and, once asked, the ranges it is computed at if it selects one trip
+   ({!selected}) and whether it does ({!collapsed}). *)
+type sums = {
   closing : t Tbl.t;
   selections : t list Tbl.t;
   collapses : bool Tbl.t;
-  shares : share list Tbl.t;
-  across : float Tbl.t;
-  threads : device list;
 }
 
-let reduced reads r = Tbl.mem reads.closing r
+let sums nodes =
+  let closing = Tbl.create 16 in
+  let close u r = if op r = Op.Range then Tbl.replace closing r u in
+  List.iter
+    (fun u -> if op u = Op.Reduce then List.iter (close u) (List.tl (src u)))
+    nodes;
+  { closing; selections = Tbl.create 16; collapses = Tbl.create 16 }
+
+let reduced sums r = Tbl.mem sums.closing r
 
 (* The ranges the sum over [r] is computed at when it selects one trip, if a
    reduction closes [r]: those its conditions that compare [r] with a value of
@@ -198,8 +199,8 @@ let reduced reads r = Tbl.mem reads.closing r
    as a padding gate's, selects nothing. [where (ids (j) = e) (v (e, d) * y (m))
    0] summed over [e] is computed at [v (ids (j), d)], once a point of [j] and
    [d]: [y (m)] broadcasts it along [m], as it would a read at that index. *)
-let selected reads r =
-  match (Tbl.find_opt reads.selections r, Tbl.find_opt reads.closing r) with
+let selected sums r =
+  match (Tbl.find_opt sums.selections r, Tbl.find_opt sums.closing r) with
   | (Some _ as s), _ -> s
   | None, None -> None
   | None, Some red ->
@@ -217,17 +218,17 @@ let selected reads r =
         if conditions = [] then Nodes.to_list (ranges red)
         else List.filter (fun x -> x != r) (read_ranges conditions)
       in
-      Tbl.replace reads.selections r s;
+      Tbl.replace sums.selections r s;
       Some s
 
 (* Whether the sum over [r], which a reduction closes, is computed at one trip
    ({!Simplify.load_collapse}). *)
-let collapsed reads r =
-  match Tbl.find_opt reads.collapses r with
+let collapsed sums r =
+  match Tbl.find_opt sums.collapses r with
   | Some c -> c
   | None ->
-      let c = collapses (Tbl.find reads.closing r) in
-      Tbl.replace reads.collapses r c;
+      let c = collapses (Tbl.find sums.closing r) in
+      Tbl.replace sums.collapses r c;
       c
 
 (* The axes of the stage [idx] reads: each range with the index it is read
@@ -240,53 +241,57 @@ let axes_read idx =
 
 (* The ranges the read [idx] runs in whose sums may select one trip, each with
    the ranges its sum is then computed at. *)
-let selecting reads idx =
-  let sum r = Option.map (fun at -> (r, at)) (selected reads r) in
+let selecting sums idx =
+  let sum r = Option.map (fun at -> (r, at)) (selected sums r) in
   List.filter_map sum (read_ranges (List.map snd (axes_read idx)))
 
 (* Whether the read [idx] runs in a sum that selects one trip. *)
-let selects reads idx =
-  List.exists (fun (r, _) -> collapsed reads r) (selecting reads idx)
+let selects sums idx =
+  List.exists (fun (r, _) -> collapsed sums r) (selecting sums idx)
 
-(* The copies the read [idx] of the stage [buf] makes of the stage's value once
-   inlined: one, or one per trip of the reductions its index runs in, as a
-   running sum's windows of [w] compute each element they read [w] times. A trip
-   is counted only where it computes an element again, which storing would save,
-   so the count is at most the trips of the index per element: a sum that reads
-   each element once computes each once. A read whose index runs in no
-   reduction, as a broadcast through an expand, a reshape or padding, copies the
-   value once. Trips in padding count, since only the inlined value's loads are
-   gated there. A sum that selects one trip, where an index equals its range, is
-   computed at that index alone ({!Simplify.load_collapse}), once for each point
-   of the ranges the index runs in: its range counts as those ranges, the ranges
-   its selecting conditions read besides it, as a read at the selected index
-   would, and a factor over another range inside the sum broadcasts the selected
-   value as it would that read. A coordinate the value does not vary along
-   counts neither elements nor trips: substituting its index leaves the value as
-   it is. An output range of constant size that each component reading it reads
-   through one chain of floor divisions and remainders by constants dividing
-   what they apply to ({!Indexing.digit}), in components reading no other range,
-   repeats the value across the outputs that differ only in the digits the
-   chains drop, which read it at one index: [r / 16] of the rows of 16-row
-   blocks, or [r mod n] of rows merged with [n] columns. The codegen splits a
-   range at a remainder by a constant dividing it and shares a quotient's
-   repeats in its tiles, as it shares a broadcast, so that reuse, the extent of
-   such ranges over the extent of the axes their components index, is no copy,
-   unless another component, or a sum computed at one trip, also runs in the
-   range. Reduction ranges keep their count. A symbolic size counts at its
-   largest.
+(* Copies
 
-   A read of one such range leaves the test pending, with its copies either way,
-   for the stage's decision to ask only where the answer changes it; a read of
-   several asks it now. With the copies come the ranges of the sums the read
-   runs in that may select one trip. *)
-let read_copies reads idx =
-  let live = axes_read idx in
+   Once inlined, a read computes the stage's value: one copy, or one per trip of
+   the reductions its index runs in, as a running sum's windows of [w] compute
+   each element they read [w] times. *)
+
+(* The copies a read makes: [no] where its sum over the range [sum] is computed
+   at every trip, [yes] where at one, until the sum is asked. *)
+type copies =
+  | Known of float
+  | If_selected of { sum : t; no : float; yes : float }
+
+type share = {
+  read : t;
+  copies : copies;
+  cover : float;
+      (* The times the read computes each element of the stage, unfloored, under
+         the answer that computes more: [0.5] for a read of half of them. *)
+  reduced : bool; (* Whether a reduction runs the read. *)
+}
+
+(* The copies the read [read] of a stage makes. A read whose index runs in no
+   reduction, as a broadcast through an expand, a reshape or padding, makes one.
+   Trips in padding count, since only the inlined value's loads are gated there.
+   A symbolic size counts at its largest.
+
+   Whether a sum selects one trip is asked by rebuilding it. A read in one such
+   range leaves the question to the stage's decision, which asks only where the
+   answer changes it; a read in several asks it now. *)
+let share sums read =
+  (* A coordinate the value does not vary along counts neither elements nor
+     trips: substituting its index leaves the value as it is. *)
+  let live = axes_read read in
   let rs = read_ranges (List.map snd live) in
   let elements = extent (List.map fst live) in
+  (* An output range read through its digits alone ({!Indexing.digit}) repeats
+     the value across the outputs that differ in the digits dropped, as [r / 16]
+     across 16-row blocks: they read one element. Codegen shares that repeat in
+     its tiles, as it shares a broadcast, so it is no copy. Reduction ranges
+     keep their count. *)
   let chained (_, x) =
     match digit x with
-    | Some r -> x != r && op (nth r 0) = Op.Const && not (reduced reads r)
+    | Some r -> x != r && op (nth r 0) = Op.Const && not (reduced sums r)
     | None -> false
   in
   let pure, others = List.partition chained live in
@@ -294,11 +299,12 @@ let read_copies reads idx =
   let counted = read_ranges (List.map snd others) in
   let digit d = List.memq d digits in
   let reuse = Float.max 1. (extent digits /. extent (List.map fst pure)) in
-  (* The copies and the cover when the sums over the ranges of [collapsing] are
-     computed at one trip, each range then counting as its sum's [selected]. *)
+  (* The copies, the cover and whether a reduction runs the read, when the sums
+     over the ranges of [collapsing] are computed at one trip: each range then
+     counts as the ranges its sum is computed at, as a read there would. *)
   let count collapsing =
     let add rs r = if List.memq r rs then rs else r :: rs in
-    let read =
+    let run =
       List.fold_left
         (fun rs r ->
           match List.assq_opt r collapsing with
@@ -306,66 +312,65 @@ let read_copies reads idx =
           | Some selected -> List.fold_left add rs selected)
         [] rs
     in
-    let reduce = List.filter (reduced reads) read in
+    let reductions = List.filter (reduced sums) run in
+    (* No repeat where another component, or a sum computed at one trip, runs in
+       the same range. *)
     let shared =
-      if List.exists digit counted then 1.
-      else if List.exists (fun (_, o) -> List.exists digit o) collapsing then 1.
+      if
+        List.exists digit counted
+        || List.exists (fun (_, at) -> List.exists digit at) collapsing
+      then 1.
       else reuse
     in
-    if elements <= 0. then (1., 0., true)
+    if elements <= 0. then (1., 0., false)
     else
-      let cover = extent read /. elements /. shared in
-      ( Float.max 1. (Float.min (extent reduce) cover),
-        (if reduce = [] then cover else Float.infinity),
-        cover <= 1. )
+      let cover = extent run /. elements /. shared in
+      (* A trip counts only where it computes an element again, which storing
+         would save: a sum that reads each element once computes each once. *)
+      let copies = Float.max 1. (Float.min (extent reductions) cover) in
+      (copies, cover, reductions <> [])
   in
-  let known (c, cover, once) = { no = c; yes = c; sum = None; cover; once } in
-  match selecting reads idx with
-  | [] -> known (count [])
-  | [ ((r, _) as sum) ] ->
-      let no, c0, once = count [] and yes, c1, once' = count [ sum ] in
-      let cover = Float.max c0 c1 and once = once && once' in
-      if no = yes then known (no, cover, once)
-      else { no; yes; sum = Some r; cover; once }
-  | sums -> known (count (List.filter (fun (r, _) -> collapsed reads r) sums))
+  match selecting sums read with
+  | [ ((sum, _) as one) ] ->
+      let no, cover, reduced = count []
+      and yes, cover', reduced' = count [ one ] in
+      let copies =
+        if no = yes then Known no else If_selected { sum; no; yes }
+      in
+      let cover = Float.max cover cover' and reduced = reduced || reduced' in
+      { read; copies; cover; reduced }
+  | several ->
+      let collapsing = List.filter (fun (r, _) -> collapsed sums r) several in
+      let copies, cover, reduced = count collapsing in
+      { read; copies = Known copies; cover; reduced }
 
 (* The nodes the value [v] computes in its kernel, each after its sources, and
-   the number of storages and variables they read: the walk stops at storage, a
-   state of it and a stage stored before the kernel. A stage of one element may
-   yet be computed here ({!store_scalars}), and is walked. *)
+   the number of storages and variables they read: the walk stops at what the
+   kernel loads. *)
 let computed_and_buffers v =
   let read = Tbl.create 8 in
   let gate x =
-    let stored =
-      kernel_boundary x || (op x = Op.Stage && not (is_scalar_stage x))
-    in
-    if stored || is_variable x then Tbl.replace read x ();
-    not stored
+    let loaded = is_loaded x in
+    if loaded || is_variable x then Tbl.replace read x ();
+    not loaded
   in
   let computed = toposort ~calls:Skip ~gate v in
   (computed, Tbl.length read)
 
-(* Whether one of the nodes [computed] reduces storage. *)
-let reduces_storage computed =
-  List.exists (fun x -> op x = Op.Reduce && storage (nth x 0)) computed
-
 (* Whether every output of a reduction reads a stage at [idx], as a
    matrix-vector product reads its vector: the index runs only along ranges that
    reductions close. *)
-let read_by_every_output reads idx =
+let read_by_every_output sums idx =
   let read = read_ranges (List.tl (src idx)) in
-  read <> [] && List.for_all (reduced reads) read
-
-let is_broadcast st =
-  match arg st with Stage { keep = Broadcast; _ } -> true | _ -> false
+  read <> [] && List.for_all (reduced sums) read
 
 (* The reads of the stage [st]. *)
-let reads_of reads st =
-  List.filter (fun p -> op p = Op.Index && nth p 0 == st) (reads.readers st)
+let reads_of readers st =
+  List.filter (fun p -> op p = Op.Index && nth p 0 == st) (readers st)
 
 (* Whether every read of the stage [st] is computed in a value stored as it is,
    which no decision inlines: one that a store or a stage kept whole holds. *)
-let stored_readers reads st =
+let stored_readers readers st =
   let seen = Tbl.create 16 in
   let rec up u =
     Tbl.mem seen u
@@ -374,9 +379,9 @@ let stored_readers reads st =
      match op u with
      | Op.Store | Op.Sink -> true
      | Op.Stage -> is_kept u
-     | _ -> List.for_all up (reads.readers u))
+     | _ -> List.for_all up (readers u))
   in
-  List.for_all up (reads.readers st)
+  List.for_all up (readers st)
 
 (* Values read again
 
@@ -408,7 +413,7 @@ let data_reads root =
    stage, in its value and on its data path, if it does: [u] runs along a range
    [red] closes, whose sum does not select one trip, and [red]'s outputs run
    along ranges [u] does not, the extent of those. *)
-let reread_across reads red u =
+let reread_across sums red u =
   let read = read_ranges (List.tl (src u)) in
   let closed = List.tl (src red) in
   let outputs =
@@ -416,28 +421,25 @@ let reread_across reads red u =
       (fun o -> op o = Op.Range && not (List.memq o read))
       (Nodes.to_list (ranges red))
   in
-  let summed r = List.memq r closed && not (collapsed reads r) in
+  let summed r = List.memq r closed && not (collapsed sums r) in
   if outputs <> [] && List.exists summed read then Some (extent outputs)
   else None
 
-(* Records in [reads.across] the stages that a reduction of [nodes] reads again.
-   Once such a stage is inlined, a read in its value is read again with it, at
-   its outputs, as the stage it reads is inlined in turn: so is each stage read
-   on the data path of the value of a marked stage that may be inlined, through
-   an index that runs over at least as many points as the stage holds, as a read
-   of every element does. A stage that stays stored runs its reads once: one
-   kept whole, one that reduces storage, and one of more than one storage that
-   every output of a reduction reads at each of its reads ({!stays_stored}):
-   inlining a stage it reads brings that stage's storages, at least one where a
-   mark matters. A read of fewer points, as of a row of a running count, reads
-   only those again. *)
-let mark_across reads nodes =
+(* The most outputs at which a reduction of [nodes] reads each stage again, of
+   the stages one does. Once such a stage is inlined, a read in its value is
+   read again with it, at its outputs, as the stage it reads is inlined in turn:
+   so is each stage read on the data path of the value of a marked stage that
+   may be inlined, through an index that runs over at least as many points as
+   the stage holds, as a read of every element does. A read of fewer points, as
+   of a row of a running count, reads only those again. *)
+let mark_across sums readers nodes =
+  let across = Tbl.create 16 in
   (* Whether marking [st] at [outputs] raised its count. *)
   let mark st outputs =
-    match Tbl.find_opt reads.across st with
+    match Tbl.find_opt across st with
     | Some o when o >= outputs -> false
     | _ ->
-        Tbl.replace reads.across st outputs;
+        Tbl.replace across st outputs;
         true
   in
   let mark_reads red =
@@ -445,23 +447,28 @@ let mark_across reads nodes =
       (fun u ->
         Option.iter
           (fun outputs -> ignore (mark (nth u 0) outputs))
-          (reread_across reads red u))
+          (reread_across sums red u))
       (data_reads (nth red 0))
   in
   List.iter (fun u -> if op u = Op.Reduce then mark_reads u) nodes;
-  let stays_stored st =
+  (* A stage that stays stored runs its reads once. Of the rules that decide it
+     ({!stays_stored}), two hold before any stage is inlined: it reduces
+     storage, or each of its reads is one that every output of a reduction
+     makes, and it reads several storages: inlining a stage it reads brings that
+     stage's, at least one where a mark matters. *)
+  let surely_stored st =
     let computed, buffers = computed_and_buffers (nth st 0) in
     reduces_storage computed
     || is_broadcast st && buffers > 1
-       && List.for_all (read_by_every_output reads) (reads_of reads st)
+       && List.for_all (read_by_every_output sums) (reads_of readers st)
   in
   let stages =
     List.filter
       (fun st ->
         op st = Op.Stage
         && is_removable st
-        && (not (is_scalar_stage st))
-        && not (stays_stored st))
+        && stage_ranges st <> []
+        && not (surely_stored st))
       nodes
   in
   let whole u =
@@ -470,7 +477,7 @@ let mark_across reads nodes =
   (* A count only grows, to one of finitely many, so the spread ends. *)
   let rec spread () =
     let spread_from st =
-      match Tbl.find_opt reads.across st with
+      match Tbl.find_opt across st with
       | None -> false
       | Some outputs ->
           List.fold_left
@@ -487,58 +494,107 @@ let mark_across reads nodes =
     if List.fold_left (fun grew st -> spread_from st || grew) false stages then
       spread ()
   in
-  spread ()
+  spread ();
+  across
 
-let reads ~threads tsink =
-  let nodes = toposort ~calls:Skip tsink in
-  let reads =
-    {
-      readers = readers nodes;
-      closing = Tbl.create 16;
-      selections = Tbl.create 16;
-      collapses = Tbl.create 16;
-      shares = Tbl.create 16;
-      across = Tbl.create 16;
-      threads;
-    }
+let outputs across st = Option.value (Tbl.find_opt across st) ~default:0.
+
+(* Whether consumers all read the stage [st] at one index, its one [share]'s:
+   they share the loops that compute it, so where each element is computed once,
+   storing saves nothing. *)
+let read_at_one_index ~across st = function
+  | [ { read; cover; _ } ] ->
+      cover <= 1.
+      && outputs across st = 0.
+      && (not (is_broadcast st))
+      && Nodes.cardinal (ranges read) > 0
+  | _ -> false
+
+(* The reads of each stage of [nodes], as the kernels that compute their values
+   make them, with their copies, and the range that each range of a stage
+   computed at one index becomes. A stage read at one index is computed there,
+   so a read in its value is one at that index: two values of one loop that each
+   read a third then read it at one index too, as the steps of a search read the
+   bounds before them. Readers come first, so that each index is placed in the
+   loops that end up computing it. The ranges that stand for one index become
+   one, so that inlining a chain of stages renames each once, where it would
+   rename what each holds in turn. *)
+let place_reads sums ~across readers nodes =
+  let shares = Tbl.create 16 and loops = Tbl.create 16 in
+  let at = Tbl.create 16 and standing = Tbl.create 16 in
+  let place_range (r, x) =
+    Tbl.replace at r x;
+    if op x = Op.Range then Tbl.replace loops r x
+    else
+      match Tbl.find_opt standing x with
+      | Some s -> Tbl.replace loops r s
+      | None -> Tbl.replace standing x r
   in
-  List.iter
-    (fun u ->
-      if op u = Op.Reduce then
-        List.iter
-          (fun r -> if op r = Op.Range then Tbl.replace reads.closing r u)
-          (List.tl (src u)))
-    nodes;
-  mark_across reads nodes;
-  List.iter
-    (fun st ->
-      if op st = Op.Stage then
-        Tbl.replace reads.shares st
-          (List.map (read_copies reads) (reads_of reads st)))
-    nodes;
-  reads
+  let placed i =
+    let place idx =
+      let moved r = Option.map (fun x -> (r, x)) (Tbl.find_opt at r) in
+      match List.filter_map moved (Nodes.to_list (ranges idx)) with
+      | [] -> idx
+      | subs -> with_ranges idx subs
+    in
+    replace i ~src:(nth i 0 :: List.map place (List.tl (src i)))
+  in
+  let visit st =
+    let placed = dedup_nodes (List.map placed (reads_of readers st)) in
+    let own = List.map (share sums) placed in
+    Tbl.replace shares st own;
+    match own with
+    | [ { read; _ } ] when is_removable st && read_at_one_index ~across st own
+      ->
+        List.iter place_range (axes_read read)
+    | _ -> ()
+  in
+  List.iter visit (List.filter (fun u -> op u = Op.Stage) (List.rev nodes));
+  (shares, loops)
+
+(* What reads the stages of a graph, each made from those before it. *)
+type reads = {
+  readers : t -> t list; (* Each node's readers. *)
+  sums : sums;
+  across : float Tbl.t; (* {!mark_across}. *)
+  shares : share list Tbl.t;
+  loops : t Tbl.t; (* {!place_reads}, as the shares. *)
+}
+
+let reads tsink =
+  let nodes = toposort ~calls:Skip tsink in
+  let readers = readers nodes and sums = sums nodes in
+  let across = mark_across sums readers nodes in
+  let shares, loops = place_reads sums ~across readers nodes in
+  { readers; sums; across; shares; loops }
 
 (* The copies of a stage *)
 
-let total f shares = List.fold_left (fun n c -> n +. f c) 0. shares
-
-(* The times the reads of a stage compute each of its elements, in all. *)
-let cover shares = total (fun c -> c.cover) shares
+(* The times the reads of a stage compute each of its elements, in all: without
+   bound where a reduction runs one. *)
+let cover shares =
+  if List.exists (fun (s : share) -> s.reduced) shares then Float.infinity
+  else List.fold_left (fun n (s : share) -> n +. s.cover) 0. shares
 
 (* Whether [test] holds of the copies the reads [shares] make of a stage's
    value, one at least. [test] changes at most once as the copies grow, so the
-   sums the reads leave pending ({!share}) are asked only where the least and
-   the most copies answer differently: asking rebuilds a sum. *)
-let on_copies reads shares test =
-  let copies f = Float.max 1. (total f shares) in
-  let lo = test (copies (fun c -> Float.min c.no c.yes))
-  and hi = test (copies (fun c -> Float.max c.no c.yes)) in
-  if lo = hi then lo
+   sums the reads leave pending ({!copies}) are asked only where the least and
+   the most copies answer differently. *)
+let on_copies sums shares test =
+  let copies f =
+    Float.max 1. (List.fold_left (fun n s -> n +. f s.copies) 0. shares)
+  in
+  let pending pick = function
+    | Known n -> n
+    | If_selected { no; yes; _ } -> pick no yes
+  in
+  let least = test (copies (pending Float.min)) in
+  if least = test (copies (pending Float.max)) then least
   else
-    let asked c =
-      match c.sum with Some r when collapsed reads r -> c.yes | _ -> c.no
-    in
-    test (copies asked)
+    test
+      (copies (function
+        | Known n -> n
+        | If_selected { sum; no; yes } -> if collapsed sums sum then yes else no))
 
 (* Decisions
 
@@ -551,15 +607,15 @@ let on_copies reads shares test =
    make beyond the one storing computes. Taken as operations, it also bounds
    what computing a value again at each output of a reduction may add
    ([reread]), and what several kernels computing a value of one element do
-   ({!store_scalars}). Copies compound: [k] values each reading the one before
-   at two positions are [2^k] copies of the first. Bounded so, the kernels of a
+   ({!store_shared}). Copies compound: [k] values each reading the one before at
+   two positions are [2^k] copies of the first. Bounded so, the kernels of a
    program grow at most linearly in it. *)
 let inline_budget = 360.
 
-(* The most times a device whose points run at once may compute each element of
-   an expansion inlined, and the work of an element up to which it may compute
-   it that often: about where storing it, once at 4 bytes an element, and
-   reading it again is as fast as decoding it at each read. A Q4_K weight's
+(* The most times a device whose points run in parallel may compute each element
+   of an expansion inlined, and the work of an element up to which it may
+   compute it that often: about where storing it, once at 4 bytes an element,
+   and reading it again is as fast as decoding it at each read. A Q4_K weight's
    decode does 46 operations an element. Inlined, a decoded Q4_K matrix of 4096
    by 4096 read by 32 to 64 float32 rows on an RTX 5000 Ada took 15-56% less
    time than stored, by 96 rows 15% more, and by 128 to 512 1.5 to 2.6 times as
@@ -588,39 +644,26 @@ let read_bytes computed =
 (* A stage to decide, its value as the kernels that read it would compute it. *)
 type candidate = {
   st : t; (* The stage in the graph its reads were taken from. *)
-  uses : t list; (* Its reads. *)
-  shares : share list; (* The copies they make. *)
+  shares : share list; (* Its reads, and the copies they make. *)
   cover : float; (* The times they compute each element, in all. *)
-  across : float;
+  outputs : float;
       (* The outputs at which a reduction reads it again, 0 if none does. *)
   value : t;
   computed : t list; (* The nodes its value computes. *)
   buffers : int; (* The storages they read. *)
 }
 
-let candidate (reads : reads) st x =
-  let shares = Option.value (Tbl.find_opt reads.shares st) ~default:[] in
+let candidate (reads : reads) st x shares =
   let computed, buffers = computed_and_buffers (nth x 0) in
   {
     st;
-    uses = reads_of reads st;
     shares;
     cover = cover shares;
-    across = Option.value (Tbl.find_opt reads.across st) ~default:0.;
+    outputs = outputs reads.across st;
     value = nth x 0;
     computed;
     buffers;
   }
-
-(* Consumers that all read the value at one index share the loops that compute
-   it: where each element is computed once, storing saves nothing. *)
-let read_at_one_index c =
-  match (c.uses, c.shares) with
-  | [ i ], [ { once; _ } ] ->
-      once && c.across = 0.
-      && (not (is_broadcast c.st))
-      && Nodes.cardinal (ranges i) > 0
-  | _ -> false
 
 (* A value of more than three storages is inlined only where every reader is
    stored as it is and its reads compute each of its elements at most once in
@@ -628,10 +671,12 @@ let read_at_one_index c =
    storing it does, and the storages it brings change no decision taken for a
    reader, which could be pushed past the limit and stored in its place, once
    for each reader. *)
-let reads_many reads c =
+let reads_many (reads : reads) c =
   c.buffers > 3
   && not
-       ((not (is_broadcast c.st)) && c.cover <= 1. && stored_readers reads c.st)
+       ((not (is_broadcast c.st))
+       && c.cover <= 1.
+       && stored_readers reads.readers c.st)
 
 let runs_transcendental c =
   List.exists (fun u -> Op.Set.mem (op u) transcendental) c.computed
@@ -640,150 +685,192 @@ let runs_transcendental c =
    bytes than it reads, as a decode of packed weights does, costs its work once
    and its held bytes twice stored, written and read again, and inlined its work
    at each time its reads compute an element, reading fewer bytes. On a device
-   whose points run at once it is inlined where its reads compute each element
-   at most [expansion_copies] times in all, and at most [expansion_copies] times
-   [expansion_work] operations: the copies its reads make, each at the outputs a
-   reduction reads it again at and, gathered, at its reads' cover, times the
-   [work] of an element. *)
-let expands reads c ~work ~held ~read =
+   whose points run in parallel it is inlined where its reads compute each
+   element at most [expansion_copies] times in all, and at most
+   [expansion_copies] times [expansion_work] operations: the copies its reads
+   make, each at the outputs a reduction reads it again at and, gathered, at its
+   reads' cover, times the [work] of an element. *)
+let expands sums c ~work ~held ~read =
   (not (List.exists (fun u -> op u = Op.Reduce) c.computed))
   && (not (runs_transcendental c))
   && read > 0. && held > read
   &&
   let gathered = if Float.is_finite c.cover then Float.max c.cover 1. else 1. in
-  on_copies reads c.shares (fun copies ->
-      let n = copies *. Float.max 1. c.across *. gathered in
+  on_copies sums c.shares (fun copies ->
+      let n = copies *. Float.max 1. c.outputs *. gathered in
       n <= expansion_copies && n *. work <= expansion_copies *. expansion_work)
 
 (* Inlined where it is broadcast, the value is computed again for each element
    of the ranges it does not vary along: one that runs a transcendental
    operation, or does at least the work of tolk's exponential inside its ranges,
    as rune's restatement of nx's exponential does, stays stored, unless its
-   device runs a kernel's points at once, as a GPU's threads, and each point
+   device runs a kernel's points in parallel, as a GPU's threads, and each point
    computes it once. There a kernel computes it once a thread, or once for the
    loops that only broadcast it, which costs far less than the launch storing it
    does. The work test is left to the budget for a read that runs in a sum that
    selects one trip, whose copies count at the selected index. *)
-let recomputed reads c ~at_once ~work =
+let recomputed sums c ~at_once ~work =
   is_broadcast c.st
   && (runs_transcendental c
      || work >= float_of_int (transcendental_work ())
-        && not (List.for_all (selects reads) c.uses))
-  && not (at_once && c.cover <= 1. && c.across <= 0.)
+        && not (List.for_all (fun s -> selects sums s.read) c.shares))
+  && not (at_once && c.cover <= 1. && c.outputs <= 0.)
 
 (* Whether the stage [x], the stage [st] of the graph [reads] was taken from
    over the sources decided before it, is stored. *)
-let stays_stored (reads : reads) st x =
-  let c = candidate reads st x in
-  if read_at_one_index c then false
-  else if reads_many reads c || reduces_storage c.computed then true
+let stays_stored ~cores (reads : reads) st x =
+  let shares = Option.value (Tbl.find_opt reads.shares st) ~default:[] in
+  (not (read_at_one_index ~across:reads.across st shares))
+  &&
+  let c = candidate reads st x shares in
+  reads_many reads c || reduces_storage c.computed
+  ||
+  let over = stage_ranges st in
+  let inside =
+    List.filter
+      (fun u -> List.exists (fun r -> Nodes.mem r (ranges u)) over)
+      c.computed
+  in
+  let work = float_of_int (work inside) in
+  let elements = extent over in
+  let held =
+    elements *. float_of_int (Dtype.itemsize (dtype (stored_value x)))
+  in
+  let read = read_bytes c.computed in
+  let at_once =
+    match Heuristic.find_cores cores x with
+    | Some c -> c.at_once
+    | None -> false
+  in
+  (* A view of storage, whose index computes only positions, is loaded where it
+     is read however many copies its reads make: stored, it would be a copy of
+     storage its readers can load in place. *)
+  let view = op c.value = Op.Index && not (List.exists does_work c.computed) in
+  let exceeds copies =
+    (copies -. 1.) *. float_of_int (weight inside) > inline_budget
+  in
+  (* The budget bounds an expansion's copies at distinct indices, the code its
+     inlining adds: a read counts once there, whatever its trips. *)
+  if at_once && (not view) && expands reads.sums c ~work ~held ~read then
+    exceeds (float_of_int (List.length c.shares))
   else
-    let over = stage_ranges st in
-    let inside =
-      List.filter
-        (fun u -> List.exists (fun r -> Nodes.mem r (ranges u)) over)
-        c.computed
+    let reloads = is_broadcast st && c.buffers > 1 in
+    (* Read by every output of a reduction, as a matrix-vector product reads its
+       vector, the value would be computed again for each output and each of its
+       storages loaded again. *)
+    let read_by_outputs =
+      reloads
+      && List.exists (fun s -> read_by_every_output reads.sums s.read) c.shares
     in
-    let work = float_of_int (work inside) in
-    let elements = extent over in
-    let held =
-      elements *. float_of_int (Dtype.itemsize (dtype (stored_value x)))
+    (* Read in a reduction again at outputs its index does not count, as a
+       product's tiles along its output columns read its rows, the value would
+       be computed again at each such tile and each of its storages loaded
+       again; stored, a tile loads one. Storing costs a launch, which the
+       schedule does not price: a value whose whole work is within the budget is
+       inlined, since computing it again adds to each output of its reader no
+       more than an inlining may add, as a decode step's rotated query. *)
+    let reread =
+      reloads && (not view) && c.outputs > 0. && held <= read
+      && elements *. work > inline_budget
     in
-    let read = read_bytes c.computed in
-    let at_once =
-      match device x with Some d -> List.mem d reads.threads | None -> false
-    in
-    (* A view of storage, whose index computes only positions, is loaded where
-       it is read however many copies its reads make: stored, it would be a copy
-       of storage its readers can load in place. *)
-    let view =
-      op c.value = Op.Index && not (List.exists does_work c.computed)
-    in
-    let exceeds copies =
-      (copies -. 1.) *. float_of_int (weight inside) > inline_budget
-    in
-    (* The budget bounds an expansion's copies at distinct indices, the code its
-       inlining adds: a read counts once there, whatever its trips. *)
-    if at_once && (not view) && expands reads c ~work ~held ~read then
-      exceeds (float_of_int (List.length c.shares))
-    else
-      let reloads = is_broadcast st && c.buffers > 1 in
-      (* Read by every output of a reduction, as a matrix-vector product reads
-         its vector, the value would be computed again for each output and each
-         of its storages loaded again. *)
-      let read_by_outputs =
-        reloads && List.exists (read_by_every_output reads) c.uses
-      in
-      (* Read in a reduction again at outputs its index does not count, as a
-         product's tiles along its output columns read its rows, the value would
-         be computed again at each such tile and each of its storages loaded
-         again; stored, a tile loads one. Storing costs a launch, which the
-         schedule does not price: a value whose whole work is within the budget
-         is inlined, since computing it again adds to each output of its reader
-         no more than an inlining may add, as a decode step's rotated query. *)
-      let reread =
-        reloads && (not view) && c.across > 0. && held <= read
-        && elements *. work > inline_budget
-      in
-      recomputed reads c ~at_once ~work
-      || read_by_outputs || reread
-      || ((not view) && on_copies reads c.shares exceeds)
+    recomputed reads.sums c ~at_once ~work
+    || read_by_outputs || reread
+    || ((not view) && on_copies reads.sums c.shares exceeds)
 
-(* The sources that compute of a node that reads as many storages as a kernel
-   takes ({!Setting.max_kernel_buffers}), stored before it. [storages] holds
-   those each node reads. *)
-let limit_storages last storages x =
+(* [x] with its sources that compute stored before it where it reads as many
+   storages as a kernel takes ({!Setting.max_kernel_buffers}). [storages] holds
+   those each node asked for reads: a stage that stays stored is one. *)
+let limit_storages fresh storages x =
   let limit = Setting.value Setting.max_kernel_buffers in
   let computes u = Op.Set.mem (op u) Op.Set.elementwise || op u = Op.Stack in
-  let read u = Option.value (Tbl.find_opt storages u) ~default:[] in
-  let of_source s =
-    if kernel_boundary s || is_variable s then [ s ] else read s
-  in
-  if limit = 0 then x
+  let rec read u =
+    match Tbl.find_opt storages u with
+    | Some bufs -> bufs
+    | None ->
+        let loaded = is_loaded u || is_variable u in
+        let bufs = if loaded then [ u ] else read_by (src_without_body u) in
+        Tbl.replace storages u bufs;
+        bufs
+  and read_by us = dedup_nodes (List.concat_map read us) in
+  if limit = 0 || not (computes x && List.length (read x) >= limit) then x
   else
-    let bufs = dedup_nodes (List.concat_map of_source (src_without_body x)) in
-    let x', bufs =
-      if computes x && List.length bufs >= limit then
-        let source s =
-          if computes s && not (is_virtual s) then
-            stage_apart ?device:(device x) last s
-          else s
-        in
-        let x' = replace x ~src:(List.map source (src x)) in
-        let of_split s s' = if s == s' then of_source s else [ nth s' 0 ] in
-        (x', dedup_nodes (List.concat (List.map2 of_split (src x) (src x'))))
-      else (x, bufs)
+    let source s =
+      if computes s && not (is_virtual s) then
+        stage_apart ?device:(device x) fresh s
+      else s
     in
-    Tbl.replace storages x' bufs;
-    x'
+    replace x ~src:(List.map source (src x))
 
-let fuse ~threads last tsink =
-  let reads = reads ~threads tsink in
+(* Leaves the nodes of its context whole. *)
+let pm_not_simple =
+  Pattern_matcher.v (fun () ->
+      [
+        Pattern_matcher.rule_ctx (Upat.v ~op:Op.Set.all ~name:"x" ())
+          (fun simple m ->
+            if Tbl.mem simple (m "x") then raise Bottom_up_gate else None);
+      ])
+
+(* [x] simplified down to the nodes of [simple], which are simple already.
+   Inlining a value gives its arithmetic the indices it is read at, and its
+   reader the value: read at [i = 256 * o + k], [i % 2] is [k % 2]. *)
+let simplify simple x =
+  let before = pm_not_simple
+  and after = Pattern_matcher.with_ctx Shape.symbolic in
+  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:simple x
+    (Around_sources { before; after })
+
+(* [tsink] with the stages of several elements that cost less computed where
+   they are read computed there. *)
+let fuse_elements ~cores fresh tsink =
+  let reads = reads tsink in
   let inlined = Tbl.create 16 and storages = Tbl.create 16 in
+  let simple = Tbl.create 256 in
+  let rebuilt u x =
+    match op u with
+    | Op.Range -> Option.value (Tbl.find_opt reads.loops u) ~default:x
+    | Op.Stage when is_removable u && stage_ranges u <> [] ->
+        if not (stays_stored ~cores reads u x) then Tbl.replace inlined u ();
+        x
+    | Op.Index when Tbl.mem inlined (nth u 0) ->
+        inline (nth x 0) (List.tl (src x))
+    | _ -> limit_storages fresh storages x
+  in
   rebuild
     (fun u x ->
-      match op u with
-      | Op.Stage when is_removable u && stage_ranges u <> [] ->
-          if not (stays_stored reads u x) then Tbl.replace inlined u ();
-          x
-      | Op.Index when Tbl.mem inlined (nth u 0) ->
-          inline (nth x 0) (List.tl (src x))
-      | _ -> limit_storages last storages x)
+      let y = rebuilt u x in
+      let y = if y == u then y else simplify simple y in
+      Tbl.replace simple y ();
+      y)
     tsink
 
 (* Values of one element
 
-   A value of no range is computed in each kernel that reads it, or stored once,
-   in one element. One that holds a reduction is stored where a broadcast reads
-   it, since each element would reduce it again, and where two kernels read it:
-   its work grows with what it reads, and each kernel may combine a float sum's
-   terms in its own order, which would give its readers different bits. Any
-   other is stored where the nodes its [k] kernels compute again past the first,
-   [(k - 1) n] for the [n] nodes of its value, and those computed again for the
-   values that read it, exceed {!inline_budget} in all: a chain of values that
-   [m] kernels read at [m] steps is stored once in a while. Values are decided
-   from the kernels down: one that is not stored is computed in its readers'
-   kernels, and so are those it reads. *)
+   A value of no range is stored once, in one element, or computed in each
+   kernel that reads it. *)
+
+(* [tsink] with each value of one element that reduces storage and that a
+   broadcast reads stored: each element of the broadcast would reduce it again.
+   A value of one element that reduces nothing is computed where it is read, so
+   a broadcast of it reads its sources as often. *)
+let store_broadcast tsink =
+  let broadcast = Tbl.create 8 in
+  let visit st =
+    if is_scalar_stage st && (is_broadcast st || Tbl.mem broadcast st) then begin
+      Tbl.replace broadcast st ();
+      let read = region (nth st 0) in
+      if not (List.exists (fun u -> op u = Op.Reduce) read) then
+        List.iter
+          (fun s -> if is_scalar_stage s then Tbl.replace broadcast s ())
+          (List.concat_map src read)
+    end
+  in
+  List.iter visit (List.rev (toposort ~calls:Skip tsink));
+  let store u x =
+    if Tbl.mem broadcast u && reduces_storage (region (nth x 0)) then
+      stored_scalar x
+    else x
+  in
+  if Tbl.length broadcast = 0 then tsink else rebuild store tsink
 
 (* The kernels, by number, of two sorted lists. Past the budget's worth, how
    many more there are changes no decision. *)
@@ -808,7 +895,10 @@ let join_computed a b =
   }
 
 (* Where the scalar stage [st], read in [at], is computed, or [None] if it is
-   stored. *)
+   stored. The work of a reduction grows with what it reads, and each kernel may
+   combine a float sum's terms in its own order, which would give its readers
+   different bits. For any other, [k] kernels compute [(k - 1) n] nodes again,
+   of the [n] of its value. *)
 let computed_again at st =
   let computed = region (nth st 0) in
   let computes u =
@@ -819,13 +909,14 @@ let computed_again at st =
   let copies = List.length at.kernels - 1 in
   let n = weight (List.filter computes computed) in
   let again = at.again +. float_of_int (copies * n) in
-  if
-    (copies > 0 && (reduces || again > inline_budget))
-    || (is_broadcast st && reduces_storage computed)
-  then None
+  if copies > 0 && (reduces || again > inline_budget) then None
   else Some { at with again }
 
-let store_scalars tsink =
+(* [tsink] with each stage of one element stored or computed in its readers'
+   kernels. Decided from the kernels down: one that is not stored is computed in
+   its readers' kernels, and so are those it reads, so that a chain of values
+   that [m] kernels read at [m] steps is stored once in a while. *)
+let store_shared tsink =
   let computed_in = Tbl.create 256 and stored = Tbl.create 8 in
   let at u =
     let nowhere = { kernels = []; again = 0. } in
@@ -853,12 +944,12 @@ let store_scalars tsink =
         (dedup_nodes (src u))
   in
   List.iteri visit (List.rev (toposort ~calls:Skip tsink));
-  let one_element st = index (replace st ~src:[ nth st 0; int 0 ]) [ int 0 ] in
   rebuild
     (fun u x ->
-      match op u with
-      | Op.Index when is_scalar_stage (nth u 0) -> nth x 0
-      | Op.Stage when is_scalar_stage u ->
-          if Tbl.mem stored u then one_element x else nth x 0
-      | _ -> x)
+      if Tbl.mem stored u then stored_scalar x
+      else if is_scalar_stage u then nth x 0
+      else x)
     tsink
+
+let fuse ~cores fresh tsink =
+  store_broadcast tsink |> fuse_elements ~cores fresh |> store_shared

@@ -2852,7 +2852,7 @@ let work_bounds =
           let kernels n g =
             Lowered.kernels (fun () -> rows_op ~n ~k:16 ~j:17 g)
           in
-          equal (list int) [ 7; 9; 10; 12 ]
+          equal (list int) [ 6; 8; 9; 11 ]
             [ kernels 256 1; kernels 257 1; kernels 300 256; kernels 300 257 ]);
       (* The routing does not depend on [k]: the work added by a deeper
          contraction is the products', which pad blocks of 8 rows at 8 rows

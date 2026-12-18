@@ -1906,9 +1906,9 @@ the width, and devectorizes no expanded scalar into a stack; with it
 - **tolk:** `Rangeify.count_uses`, which stages a value a broadcast reads, and a
   gather's source its gathers read at more positions than it holds, `Broadcast`
   (`Ops.keep`, in place of `removable`); `Fusion.stays_stored`, its `recomputed`
-  and `expansion`, with `Fusion.work`, `Fusion.transcendental_work`,
+  and `expands`, with `Fusion.work`, `Fusion.transcendental_work`,
   `Fusion.selects`, `Fusion.cover` (D163), `Fusion.expansion_copies`,
-  `Fusion.expansion_work` and the outputs `Fusion.mark_across` records;
+  `Fusion.expansion_work` and the outputs `Fusion.mark_across` gives;
   `Heuristic.cores`'s `at_once`, whether a device's renderer launches workgroups
   of threads (`Renderer.t`'s `has_local`), which each device's cores carry into
   the schedule and its key.
@@ -2811,7 +2811,7 @@ A matrix-vector workgroup's rows were the matrix's own; merged into D89.
 
 - **tinygrad:** `codegen/rangeify.py` `count_uses`, which drops the removable
   stage of a value of no axes, so each element of a broadcast computes it.
-- **tolk:** `Rangeify.count_uses`, which stages it, and `Fusion.store_scalars`.
+- **tolk:** `Rangeify.count_uses`, which stages it, and `Fusion.store_broadcast`.
 - **Differs:** a value of no axes that a broadcast reads, and whose value
   reduces storage, is stored as one element, as a value with axes is. One
   without such a reduction, such as an offset, is weighed as any value of one
@@ -4393,15 +4393,17 @@ A divisor past its operand's width was read in its operand's type
   axes), `count_buffers` (keeps a stage whose value reads more than three
   buffers or reduces one) and `pm_stage_to_store` (computes any other at every
   position and trip it is read at).
-- **tolk:** `Fusion`: `stays_stored`, through `extent`, `read_ranges`,
-  `read_copies` (the copies a read makes of a stage's value) and `digit_of` (a
-  range read through floor divisions and remainders); `collapses`, `selected`
-  and `collapsed` (a sum that selects one trip, asked only where the answer
-  changes a stage's decision), through `Simplify.load_collapse`, which
-  `Simplify.pm_load_collapse` applies; `on_copies`, `inline_budget`, `weight`,
-  `spelled`, `threefry_work`, `transcendental_work` and `does_work`; for values
-  of one element, `store_scalars`, through `computed_again`. `Rangeify.is_free`
-  and `Rangeify.simplify_read`.
+- **tolk:** `Fusion`: `stays_stored`, through `Indexing.extent`, `read_ranges`,
+  `share` (the copies a read makes of a stage's value) and `place_reads`
+  (the reads of each stage), with `Indexing.digit` (a range read through floor
+  divisions and remainders); `collapses`, `selected` and `collapsed` (a sum that
+  selects one trip, asked only where the answer changes a stage's decision),
+  through `Simplify.load_collapse`, which `Simplify.pm_load_collapse` applies;
+  `on_copies`, `inline_budget`, `weight`, `spelled`, `threefry_work`,
+  `transcendental_work` and `does_work`; for values of one element,
+  `store_broadcast` and `store_shared`, through `computed_again`.
+  `Fusion.is_free` and
+  `Rangeify.simplify_read`.
 - **Differs:**
   - **The budget.** A stage whose reads make `c` copies of its value stays
     stored when `n * (c - 1) > 360`, where `n` counts the nodes of its value,
@@ -4426,7 +4428,9 @@ A divisor past its operand's width was read in its operand's type
     each read once, whatever its trips: that bound weighs its work, and the
     budget the code its copies at distinct indices add. A stage read at one
     index, each element at most once, is inlined whatever its value is, as it
-    adds no work and no copy.
+    adds no work and no copy. What its value reads is counted at that index, in
+    the loops that end up computing it: a search's steps, each read twice by the
+    next, are one chain in one loop.
   - **What is weighed.** A view of storage, a read whose index computes only
     positions, is inlined at any count, as tinygrad inlines it: stored, it would
     copy storage its readers load in place. Positions are weak integers and
@@ -4435,7 +4439,8 @@ A divisor past its operand's width was read in its operand's type
     computes; each is weighed. A value of no device that runs no reduction and
     weighs less than an exponential is computed wherever it is read, as
     tinygrad, which keeps it weak, computes it: a mask of positions, or a
-    range's. A `THREEFRY`, which code generation spells out after scheduling, is
+    range's, and so is one element that fills a stage kept whole. A
+    `THREEFRY`, which code generation spells out after scheduling, is
     weighed as its spelled form in the nodes and in the work, here and across
     kernels, a transcendental operation (`EXP2`, `LOG2`, `SIN`, `POW`) as D77's
     float32 exponential, and a multiply-add as two: the scheduler keeps them
@@ -4488,14 +4493,18 @@ A divisor past its operand's width was read in its operand's type
     read it, and what those kernels compute again for the values between. One
     walk, kernels first, decides each value after those that read it: a stored
     one is a kernel of its own, and one that is not is computed in its readers'
-    kernels, which count for the values it reads. The nodes add up along a chain
-    of readers, so a long chain of scalars, each read by a kernel of its own, is
-    stored once in a while and its kernels stop growing. A weak value is never
-    staged, since it takes its readers' widths and has no storage of its own.
-    The walk is linear in the nodes: a node's kernels are counted exactly to
-    361. A value with ranges is computed in several kernels only through a range
-    they share; it is left as it is, since storing it would hold its extent
-    alive between its kernels (RFC 0005's bound).
+    kernels, which count for the values it reads. A reduction of storage that a
+    broadcast reads is always stored, so a value that reads it counts one load
+    for it, and a matrix less its mean is inlined. A broadcast that reads a
+    value of one element that reduces nothing reads that value's sources as
+    often (`Fusion.store_broadcast`). The nodes add up along a
+    chain of readers, so a long chain of scalars, each read by a kernel of its
+    own, is stored once in a while and its kernels stop growing. A weak value is
+    never staged, since it takes its readers' widths and has no storage of its
+    own. The walk is linear in the nodes: a node's kernels are counted exactly
+    to 361. A value with ranges is computed in several kernels only through a
+    range they share; it is left as it is, since storing it would hold its
+    extent alive between its kernels (RFC 0005's bound).
   - **The bound.** A program of `N` nodes makes kernels of at most `N` nodes
     plus 360 for each stage inlined, and for each chain of values of no range
     left in several kernels; nodes with ranges that several kernels share, which
@@ -4542,10 +4551,13 @@ A divisor past its operand's width was read in its operand's type
   pending the scheduled re-record. An expansion's reads counted once: D77's
   reason.
 - **Pinned by:** the Rangeify suite's `threefry_work`, and `copies of a stage a
-  reduction reads › a draw read at the indices its weight allows is inlined` and
-  `› a draw read at one index more is stored`; rune's `rows › a row gathered
-  along the first axis keeps its kernels`; the Rangeify suite's kernel goldens
-  and their `.tolk`s: across kernels, `scalar_read_by_two` (computed in each),
+  reduction reads › a draw read at the indices its weight allows is inlined`
+  and `› a draw read at one index more is stored`; its `a matrix less its mean
+  is computed where each element is read`, `so is one less a value of one
+  element that reads its sum`, `a search's steps run as one kernel` and
+  `get_kernel_graph › max_kernel_buffers`; rune's `rows › a row gathered along
+  the first axis keeps its kernels`; the Rangeify suite's kernel goldens and
+  their `.tolk`s: across kernels, `scalar_read_by_two` (computed in each),
   `long_scalar_read_by_two` (stored) and `scalar_chain` (two stored);
   `read_at_offsets` (stored), `windowed_chain` (stored), `windowed_pair`
   (stored), `windowed_scaled` (inlined), `windowed_scaled_long` (inlined into
@@ -9802,14 +9814,14 @@ D466.
 - **tinygrad:** `codegen/rangeify.py` `count_buffers`, which keeps a stage whose
   value reads more than three buffers, whoever reads it, once its producers are
   decided.
-- **tolk:** `Fusion.stays_stored`'s `limited`, with `Fusion.stored_readers`
+- **tolk:** `Fusion.reads_many`, with `Fusion.stored_readers`
   (whether every read of a stage is computed in a value stored as it is), and
-  the `cover` of `Fusion.read_copies`' `share`, summed by `Fusion.cover`.
+  the `cover` of a `Fusion.share`, summed by `Fusion.cover`.
 - **Differs:** a `Removable` stage whose value reads more than three buffers is
   inlined, the other tests of `stays_stored` applying, when every read of it is
   computed in a value stored as it is (a store, the sink, a stage kept `Whole`)
   and its reads compute each of its elements at most once in all. A read's cover
-  is the unfloored count `read_copies` computes, the elements its index runs
+  is the unfloored count `Fusion.share` computes, the elements its index runs
   over by the stage's, `0.5` for a read of half of them, and infinite where a
   reduction runs the read. Inlined there, the value loads no buffer more often
   than storing it does, and no decision is left that its buffers could change: a
@@ -11012,7 +11024,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `codegen/rangeify.py` `count_uses`, which drops the removable
   stage of a value of no axes, so each kernel that reads it computes it.
-- **tolk:** `Fusion.store_scalars`, through `Fusion.computed_again`, of the
+- **tolk:** `Fusion.store_shared`, through `Fusion.computed_again`, of the
   stages `Rangeify.insert_stages` places on each device.
 - **Differs:** a value of no range that holds a reduction, of any type and
   size, is staged in one element on each device where two kernels or more
@@ -11336,3 +11348,25 @@ follows it, a shrink of several axes included, which neither proves per axis.
   (D342).
 - **Pinned by:** `Tolk_engine › link and run › a pad of a quotient by a constant
   table writes what it computes`.
+
+## D525. A value inlined is simplified at the indices it is read at
+
+- **tinygrad:** `codegen/rangeify.py` `pm_stage_to_store`, which puts the
+  indices a removed stage is read at into its value and leaves the arithmetic
+  to code generation.
+- **tolk:** `Fusion.fuse`, through `Fusion.simplify`.
+- **Differs:** what an inlining rewrites, the value at its new indices and the
+  nodes that read it, is simplified by `Shape.symbolic`, so kernel graphs hold
+  simpler arithmetic than tinygrad's, with sums in their canonical order.
+- **Reason:** (d): code generation splits the ranges a remainder reads before
+  it simplifies, so `(65536 o + 256 i + k) % 2`, a packed weight's code under
+  the order of its experts, kept `k` whole. The cost rules also count what they
+  inline (D77, D163), and counted 45 operations for a decode of 41, past an
+  exponential's 42. rune's `Jit/experts-mxfp4-16x4of32-256` stored the decoded
+  weights, 2.6 million floats, and took 203 us against 111 us, and 180 us
+  decoded in the product with `k` whole. tolk's `*/kernel_graph` rows take the
+  same time with it as without.
+- **Pinned by:** the Rangeify suite's recorded `shared_view`, `conv`,
+  `maxpool`, `long_cumsum`, `padded_pair`, `padded_twice`, `windowed_pair`,
+  `windowed_scaled` and `conv_bn_relu` kernel graphs; rune's
+  `Jit/experts-mxfp4-16x4of32-256` bench row.

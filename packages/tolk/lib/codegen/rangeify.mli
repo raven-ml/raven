@@ -29,8 +29,8 @@
       needs. A padded element is a [0] the value selects.
     + {b Simplification.} The graph is simplified ({!Shape.val-symbolic},
       {!Simplify.pm_reduce_simplify}). A stage drops the axes its value does not
-      vary along, and one of no device that runs no reduction and less work than
-      an exponential is computed where it is read.
+      vary along, and a free one ({!Fusion.is_free}) is computed where it is
+      read.
     + {b Loops.} {!Loops} stores apart, joins and shares loops.
     + {b Fusion.} {!Fusion} computes stages where they are read or stores them,
       then {!Rows} computes those that reduce a row in the kernels laid out

@@ -375,37 +375,30 @@ let insert_stages tsink =
 
 (* Simplification *)
 
-(* Whether the value [x] costs nothing to compute where it is read: arithmetic
-   on constants and positions, which is on no device, smaller than an
-   exponential. A value holds those inlined into it, so a chain of them stops
-   growing. *)
-let is_free x =
-  Option.is_none (device x)
-  &&
-  let computed = toposort ~calls:Skip x in
-  Fusion.weight computed < Fusion.transcendental_work ()
-  && not (List.exists (fun u -> op u = Op.Reduce) computed)
-
 (* A read of a stage, computed in place where the value simplified costs
    nothing, as an [arange] does once its sum is closed, or where a stage kept
    whole holds one such value throughout. Else the stage holds one element along
-   each axis its value does not vary along. *)
+   each axis its value does not vary along: the stage of a value that varies
+   along none has no index. *)
 let simplify_read i =
   let st = nth i 0 and idx = List.tl (src i) in
   match src st with
   | value :: _
-    when (is_removable st || Nodes.cardinal (ranges value) = 0) && is_free value
-    ->
+    when (is_removable st || Nodes.cardinal (ranges value) = 0)
+         && Fusion.is_free value ->
       Some (inline st idx)
   | value :: over when is_removable st ->
       let varying = ranges value in
-      let over =
-        List.map (fun r -> if Nodes.mem r varying then r else int 0) over
-      in
-      let idx =
-        List.map2 (fun i r -> if op r = Op.Const then r else i) idx over
-      in
-      Some (index (replace st ~src:(value :: over)) idx)
+      if not (List.exists (fun r -> Nodes.mem r varying) over) then
+        Some (replace st ~src:[ value ])
+      else
+        let over =
+          List.map (fun r -> if Nodes.mem r varying then r else int 0) over
+        in
+        let idx =
+          List.map2 (fun i r -> if op r = Op.Const then r else i) idx over
+        in
+        Some (index (replace st ~src:(value :: over)) idx)
   | _ -> None
 
 let pm_simplify_graph =
@@ -777,13 +770,8 @@ let get_kernel_graph ~cores tsink =
   let after_sources ?(pass = Fixed_point) ctx pm u =
     graph_rewrite ~calls:Skip ~pass ~ctx u (After_sources pm)
   in
-  let threads =
-    List.filter_map
-      (fun (d, (c : Heuristic.cores)) -> if c.at_once then Some d else None)
-      cores
-  in
   let first = unique_num () in
-  let fuse u = Fusion.store_scalars (Fusion.fuse ~threads fresh u) in
+  let fuse = Fusion.fuse ~cores fresh in
   let tsink =
     insert_stages (Mapped.store tsink)
     |> after_sources ~pass:Once fresh

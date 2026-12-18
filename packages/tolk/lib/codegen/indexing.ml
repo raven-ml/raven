@@ -259,10 +259,10 @@ let inline stage idx =
   let value = nth stage 0 in
   let subs =
     List.filter
-      (fun (r, _) -> op r = Op.Range)
+      (fun (r, i) -> op r = Op.Range && r != i)
       (List.combine (List.tl (src stage)) idx)
   in
-  gated idx (with_ranges value subs)
+  gated idx (if subs = [] then value else with_ranges value subs)
 
 let stage_apart ?device:home fresh u =
   let device = match device u with Some _ as d -> d | None -> home in
