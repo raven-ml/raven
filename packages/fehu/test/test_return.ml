@@ -357,11 +357,8 @@ let gradient_case ?log_ratio () =
   let* r =
     rows ~discount:smooth_discount ?log_ratio (one_lane (int_range 1 12))
   in
-  (* At γ = 0 an unused next value cannot affect the discount gradient. *)
-  let r =
-    if r.gamma = 0. then { r with next_value = Array.make (length r) Float.nan }
-    else r
-  in
+  let unused t x = if r.gamma = 0. || terminal r t then Float.nan else x in
+  let r = { r with next_value = Array.mapi unused r.next_value } in
   let per_row = array ~size:(int_range (length r) (length r)) in
   let unit = per_row (float_range (-1.) 1.) in
   let+ w1 = unit
@@ -448,7 +445,8 @@ let is_gae_plus_correction (chain, r) =
 
 let lambda_gradient (r, (w, _), d) =
   cover "γ = 0 with NaN next values" (r.gamma = 0.);
-  cover "a terminal row" (some_row r (terminal r));
+  cover "a terminal row with nonzero γ"
+    (r.gamma <> 0. && some_row r (terminal r));
   cover "a cut inside the rows"
     (some_row r (fun t -> r.last.(t) && t < length r - 1));
   cover "λ strictly between 0 and 1" (0. < r.lambda && r.lambda < 1.);
@@ -556,7 +554,8 @@ let vtrace_gradients (r, (w1, w2), d) =
   let ratios = Array.map exp r.log_ratio in
   cover "a ratio clipped" (Array.exists (fun x -> x > 1.5) ratios);
   cover "a ratio unclipped" (Array.exists (fun x -> x < 0.75) ratios);
-  cover "a terminal row" (some_row r (terminal r));
+  cover "a terminal row with nonzero γ"
+    (r.gamma <> 0. && some_row r (terminal r));
   let tensor = floats_of r in
   let loss ((reward, discount, value, next_value), log_ratio) =
     let ~targets, ~advantages =

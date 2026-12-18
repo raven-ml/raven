@@ -40,15 +40,17 @@ let affine_reverse ~ends ~a ~b =
   let _, (_, g) = Nx.associative_scan s combine (flip ends, (flip a, flip b)) in
   flip g
 
-(* A cut bootstraps from its own next value. A zero discount drops it. At γ = 0
-   the callers omit the scan altogether. Masking its result would still multiply
-   a zero cotangent by a possibly non-finite next value. *)
+(* At a cut we still bootstrap. At zero discount mask both factors before
+   multiplying. Masking the product alone lets a non-finite next value reach the
+   discount gradient through a zero cotangent. *)
 let discounting ~gamma ~discount ~last =
-  let gamma_t = Nx.mul_s discount gamma in
   let terminal = Nx.equal_s discount 0. in
   let cut = Nx.logical_or last (final_row last) in
   let ends = Nx.logical_or cut terminal in
-  let ahead x = Nx.where terminal (Nx.zeros_like x) (Nx.mul gamma_t x) in
+  let zero = Nx.zeros_like discount in
+  let active x = Nx.where terminal zero x in
+  let gamma_t = active (Nx.mul_s discount gamma) in
+  let ahead x = Nx.mul gamma_t (active x) in
   (gamma_t, cut, ends, ahead)
 
 let lambda ~gamma ~lambda ~reward ~discount ~last ~next_value =
