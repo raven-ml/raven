@@ -142,7 +142,7 @@ and partitioned : type r d.
    other operations check nothing, and positions read where they lie check
    one placement each. *)
 and gather : type r.
-    Partition.engine -> by:string -> unit Route.t -> r prim -> r prim =
+    Partition.engine -> by:string -> Route.t -> r prim -> r prim =
  fun e ~by route op ->
   match op with
   | Gather g when moves route 0 g.idx ->
@@ -155,7 +155,7 @@ and gather : type r.
       Gather_ranges { g with starts; ends = at 1 g.ends }
   | _ -> op
 
-and moves : type v s d. unit Route.t -> int -> (v, s, d) t -> bool =
+and moves : type v s d. Route.t -> int -> (v, s, d) t -> bool =
  fun route i x ->
   let p = Prim.placement x in
   (not (Devices.equal p route.operands.(i)))
@@ -168,7 +168,7 @@ and moves : type v s d. unit Route.t -> int -> (v, s, d) t -> bool =
 and moved : type v s d.
     Partition.engine ->
     by:string ->
-    unit Route.t ->
+    Route.t ->
     int ->
     (v, s, d) t ->
     (v, s, d) t =

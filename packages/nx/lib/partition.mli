@@ -147,7 +147,7 @@ val windows :
   by:string ->
   ?into:'d Value.any ->
   ?origin:Prim.origin ->
-  unit Route.t ->
+  Route.t ->
   Nx_array.Layout.t array ->
   'r Value.prim ->
   'r

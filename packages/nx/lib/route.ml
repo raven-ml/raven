@@ -21,9 +21,9 @@ type rule = Elementwise | Axes of axis array array
 type compute = Windows | Partials
 type terms = Closes | Keeps | Sums
 
-type 'd t = {
-  operands : 'd Devices.placement array;
-  result : 'd Devices.placement;
+type t = {
+  operands : unit Devices.placement array;
+  result : unit Devices.placement;
   compute : compute;
 }
 

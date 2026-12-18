@@ -261,14 +261,14 @@ type terms =
           the results a sum over them too, in place of copies, each device
           computing its term from its tiles ({!Partial}). *)
 
-type 'd t = {
-  operands : 'd Devices.placement array;
+type t = {
+  operands : unit Devices.placement array;
       (** Where each operand is read, in the operation's operand order: its
           own placement, one whose window on each device its own holds
           there, or, for an operand of positions that no order reads where
           it lies, one it moves to before the devices compute
           ({!gathers}). *)
-  result : 'd Devices.placement;
+  result : unit Devices.placement;
   compute : compute;
 }
 
@@ -291,9 +291,9 @@ val route :
   ?terms:terms ->
   ?addend:int ->
   rule ->
-  'd Devices.placement array ->
+  unit Devices.placement array ->
   int array array ->
-  'd t
+  t
 (** [route ~by ~named ~positions ~terms ~addend r ps shapes] routes an operation
     of rule [r] over operands at [ps] of [shapes], as the module's preamble
     states, the operands numbered in [positions] (default none) holding
@@ -338,7 +338,7 @@ val holds : 'd Devices.placement -> int array -> 'e Devices.placement -> bool
     device of [q], the window [q] gives that device, so that a view of the array
     there reads it. A device holds every empty window. *)
 
-val gathers : 'd t -> int -> 'e Devices.placement -> int array -> bool
+val gathers : t -> int -> 'e Devices.placement -> int array -> bool
 (** [gathers r i p s] is [true] iff [r] reads its operand [i], at [p] of shape
     [s], at a placement [p] does not hold on each device: the operand moves
     there first, each device receiving the part of its window it lacks. It

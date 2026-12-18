@@ -353,7 +353,7 @@ val off_first : 'r prim -> (int -> bool) -> 'r prim
 
 (** The type for what an operation's rule decides. *)
 type routed = {
-  route : unit Route.t option;
+  route : Route.t option;
       (** Where it reads each operand, in {!val-operands}' order, where its
           results lie and how its devices compute them: [None] for [Place]
           and [Check], which are not routed. A reduction's or a scan's of no

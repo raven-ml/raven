@@ -1878,7 +1878,7 @@ let rec summable_outs : type d r. by:string -> (d, r) outs -> unit =
 (* Raises unless each result [op] makes at the sum [route]'s result may be
    one: a contraction's, a map's, a creation's included. Every route asks,
    so a result that is no sum allocates nothing. *)
-let summed_results (type r) ~by (op : r prim) (route : unit Route.t) =
+let summed_results (type r) ~by (op : r prim) (route : Route.t) =
   if Devices.partial route.result then
     match op with
     | Contract { out; _ } -> summable ~by out
@@ -1908,7 +1908,7 @@ let unloaded_route (type r) ~by (op : r prim) p (layout : L.t) =
    as over a load at the placement it names ({!unloaded_route}); a scan of no
    loads from a carry is routed by its carry, which lies there. Any other
    operation of no operands lies on the host. *)
-let route_of (type r) ~by (op : r prim) : unit Route.t =
+let route_of (type r) ~by (op : r prim) : Route.t =
   match (op, together op) with
   | Reduce { at = Some p; layout; _ }, _ -> unloaded_route ~by op p layout
   | Scan { at = Some p; layout; carry = None; _ }, _ ->
@@ -2465,7 +2465,7 @@ let check_dtypes (type r) ~by (op : r prim) =
            ~loads:loads_view loads)
   | _ -> ()
 
-type routed = { route : unit Route.t option; layouts : L.t array }
+type routed = { route : Route.t option; layouts : L.t array }
 
 let route : type r. by:string -> r prim -> routed =
  fun ~by op ->

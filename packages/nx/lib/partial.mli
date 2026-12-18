@@ -430,7 +430,7 @@ val place :
     Raises what {!Partition.place} raises, and [Invalid_argument] naming
     [by] for a sum [p] of a dtype no sum has. *)
 
-val run : Partition.engine -> by:string -> unit Route.t -> 'r Value.prim -> 'r
+val run : Partition.engine -> by:string -> Route.t -> 'r Value.prim -> 'r
 (** [run e ~by route op] is [op], its operands lying where [route], its
     route, reads them, computed as stated above on [e].
 

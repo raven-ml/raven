@@ -135,7 +135,7 @@ let identity (type v s d) e ~by (here : d Devices.placement)
 
 (* Windows *)
 
-let is_local (route : unit Route.t) op =
+let is_local (route : Route.t) op =
   let p = route.result in
   Devices.size p = 1 && Prim.lies_at p op
 
@@ -180,7 +180,7 @@ let windows : type r d.
     by:string ->
     ?into:d Value.any ->
     ?origin:Prim.origin ->
-    unit Route.t ->
+    Route.t ->
     L.t array ->
     r Value.prim ->
     r =

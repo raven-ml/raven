@@ -47,7 +47,7 @@ let reads rule i shape (w : M.range array) tile =
 (* The tile of each device of [route]'s result, in order: its window along
    [axes] of [operand], of [shape], where [route] reads it. The route reads
    every operand that holds them alike along them. *)
-let tiles (route : unit Route.t) ~operand shape axes =
+let tiles (route : Route.t) ~operand shape axes =
   let q = route.operands.(operand) in
   Array.init (Devices.size route.result) (fun j ->
       let w = Devices.window q shape j in
@@ -446,7 +446,7 @@ type closing = {
 (* The closing of a fold over the folded [axes] of [operand], in any order,
    each of [extent a] elements, into results of [shape] at [route]'s
    result. *)
-let closing ~by (route : unit Route.t) ~operand ~axes ~extent shape =
+let closing ~by (route : Route.t) ~operand ~axes ~extent shape =
   let r = route.result and like = route.operands.(operand) in
   (* Sorted, so that the slots lie in C order of the tiles' first indices
      whatever the order of [axes], as a contraction's pairs give them. *)
@@ -744,7 +744,7 @@ let reduced (type v s w q a b d) eng ~by c shape ?(then_ = Fun.id)
 (* Reductions of any results. *)
 type 'd reductions = Reductions : ('d, 'r) Value.reductions -> 'd reductions
 
-let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
+let reduce (type d r) eng ~by (route : Route.t) rule layout axes prog
     (rs : (d, r) Value.reductions) (loads : d Value.load iarray) : r =
   let shape = Iarray.to_array (L.shape layout) in
   let ax = Array.of_list (List.sort Int.compare (Iarray.to_list axes)) in
@@ -986,8 +986,8 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
    η doubled and ε = 3 ε_max + ε_n + (2b + ln tk + 5) u, which bounds lse
    too. The fused sum over n parts adds n roundings to the parts' chains:
    γ(tk + n + 1, 2u). *)
-let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
-    prog scale (acc : (float, a) D.t) (out : (w, q) D.t) (q : (v, s, d) Value.t)
+let attention_parts (type v s w q a d) eng ~by (route : Route.t) rule prog scale
+    (acc : (float, a) D.t) (out : (w, q) D.t) (q : (v, s, d) Value.t)
     (kv : (v, s, d) Value.kv) (lengths : d Value.index option)
     (starts : d Value.index option) (loads : d Value.any iarray) :
     (w, q, d) Value.t * (float, a, d) Value.t =
@@ -1120,7 +1120,8 @@ let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
   (Prim.expect out (List.hd o), lse)
 
 let attention : type r.
-    Partition.engine -> by:string -> unit Route.t -> Route.rule -> r Value.prim -> r =
+    Partition.engine -> by:string -> Route.t -> Route.rule -> r Value.prim -> r
+    =
  fun eng ~by route rule op ->
   match op with
   | Value.Attention { prog; scale; acc; out; q; kv; lengths; starts; loads } ->
@@ -1130,7 +1131,7 @@ let attention : type r.
 
 (* Scans *)
 
-let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
+let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
     (r : (d, a) Value.reduction) (loads : d Value.load iarray) : a =
   let shape = Iarray.to_array (L.shape layout) in
   let p = route.result in
@@ -1326,7 +1327,7 @@ let closed_sum (type v s d) eng ~by route ~operand ~folded ~of_folded shape
   let s = stack eng cl ad shape partial in
   reduced eng ~by cl shape out (Monoid (Sum, 0, out)) s
 
-let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
+let contract (type v s d a b c e) eng ~by (route : Route.t) rule ~batch
     ~contracting ~acc ~segments (out : (v, s) D.t) (a : (a, b, d) Value.t)
     (b : (c, e, d) Value.t) (init : (v, s, d) Value.t option)
     (a_scale : d Value.scale option) (b_scale : d Value.scale option) :
@@ -1576,7 +1577,7 @@ let bits_of (type v s) (dt : (v, s) D.t) : D.any =
   | 64 | 128 -> D.Any D.Uint64
   | n -> invalid_argf "Partial.bits_of: a dtype of %d bits" n
 
-let gather (type v s d) eng ~by (route : unit Route.t) rule axis
+let gather (type v s d) eng ~by (route : Route.t) rule axis
     (idx : d Value.index) (x : (v, s, d) Value.t) : (v, s, d) Value.t =
   let p = route.result in
   let out = Prim.shape idx and sx = Prim.shape x in
@@ -1611,7 +1612,7 @@ let gather (type v s d) eng ~by (route : unit Route.t) rule axis
    tile's start, so that each position reads its element in the one tile
    holding it and zero bits in every other. Positions are [int64] sums
    modulo 2^64, so the move commutes with them however they wrap. *)
-let gather_ranges (type v s d) eng ~by (route : unit Route.t) rule size
+let gather_ranges (type v s d) eng ~by (route : Route.t) rule size
     (starts : d Value.index) (ends : d Value.index) (x : (v, s, d) Value.t) :
     (v, s, d) Value.t =
   let p = route.result in
@@ -1644,7 +1645,7 @@ let gather_ranges (type v s d) eng ~by (route : unit Route.t) rule size
 
 (* Scatters *)
 
-let scatter (type v s d) eng ~by (route : unit Route.t) rule combine unique axis
+let scatter (type v s d) eng ~by (route : Route.t) rule combine unique axis
     (idx : d Value.index) (updates : (v, s, d) Value.t)
     (into : (v, s, d) Value.t) : (v, s, d) Value.t =
   let p = route.result in
@@ -1685,7 +1686,7 @@ let scatter (type v s d) eng ~by (route : unit Route.t) rule combine unique axis
    - [Set]: every tile into [into]'s window, beside a flag of the targets it
    wrote; a later tile's flagged target replaces the earlier's, so a target
    keeps its last tile's last update. *)
-let summed (type v s d) eng ~by (route : unit Route.t) rule
+let summed (type v s d) eng ~by (route : Route.t) rule
     (combine : Nx_kernel.combine) unique axis (idx : d Value.index)
     (updates : (v, s, d) Value.t) (into : (v, s, d) Value.t) :
     (v, s, d) Value.t =
