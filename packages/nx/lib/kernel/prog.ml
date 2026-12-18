@@ -177,19 +177,40 @@ let bits : type v s. (v, s) D.t -> v -> string =
 
 (* Programs *)
 
-type node =
+type 'a node_over =
   | In of int
   | Coord of int
   | Const of D.any * string
-  | Op1 of op1 * D.any * int
-  | Op2 of op2 * int * int
-  | Op3 of op3 * int * int * int
+  | Op1 of op1 * D.any * 'a
+  | Op2 of op2 * 'a * 'a
+  | Op3 of op3 * 'a * 'a * 'a
+
+type node = int node_over
+
+let map f = function
+  | In k -> In k
+  | Coord a -> Coord a
+  | Const (dt, b) -> Const (dt, b)
+  | Op1 (k, dt, a) -> Op1 (k, dt, f a)
+  | Op2 (k, a, b) ->
+      let a = f a in
+      Op2 (k, a, f b)
+  | Op3 (k, a, b, c) ->
+      let a = f a in
+      let b = f b in
+      Op3 (k, a, b, f c)
+
+let operands = function
+  | In _ | Coord _ | Const _ -> []
+  | Op1 (_, _, a) -> [ a ]
+  | Op2 (_, a, b) -> [ a; b ]
+  | Op3 (_, a, b, c) -> [ a; b; c ]
 
 type t = { ins : D.any iarray; nodes : node iarray; outs : int iarray }
 
 (* Whether [n]'s kind takes node operands of the dtypes [d0], [d1] and [d2],
    in order, past its arity unread. *)
-let takes n d0 d1 d2 =
+let node_takes n d0 d1 d2 =
   match n with
   | In _ | Coord _ | Const _ -> true
   | Op1 (k, D.Any y, _) ->
@@ -241,18 +262,18 @@ let node_problem ins ty env i nd =
   | In _ | Coord _ | Const _ -> None
   | Op1 (_, _, a) ->
       if not (before i a) then refers i a
-      else if takes nd (ty env a) (ty env a) (ty env a) then None
+      else if node_takes nd (ty env a) (ty env a) (ty env a) then None
       else refused i
   | Op2 (_, a, b) ->
       if not (before i a) then refers i a
       else if not (before i b) then refers i b
-      else if takes nd (ty env a) (ty env b) (ty env b) then None
+      else if node_takes nd (ty env a) (ty env b) (ty env b) then None
       else refused i
   | Op3 (_, a, b, c) ->
       if not (before i a) then refers i a
       else if not (before i b) then refers i b
       else if not (before i c) then refers i c
-      else if takes nd (ty env a) (ty env b) (ty env c) then None
+      else if node_takes nd (ty env a) (ty env b) (ty env c) then None
       else refused i
 
 (* [nd]'s dtype over operands of dtypes [ins], [ty env k] being an earlier
@@ -333,6 +354,23 @@ let dtype p i =
   if i < 0 || i >= Iarray.length p.nodes then
     invalid_arg (strf "Nx_kernel.Prog.dtype: no node %d" i);
   dtype_of p i
+
+(* The first node is a leaf, so its value fills the array the others read. *)
+let fold f p =
+  let first = f 0 (map (fun _ -> assert false) (Iarray.get p.nodes 0)) in
+  let values = Array.make (Iarray.length p.nodes) first in
+  let value = Array.get values in
+  for i = 1 to Array.length values - 1 do
+    values.(i) <- f i (map value (Iarray.get p.nodes i))
+  done;
+  values
+
+let dtypes p =
+  let types = Array.make (Iarray.length p.nodes) (D.Any D.Bool) in
+  for i = 0 to Array.length types - 1 do
+    types.(i) <- node_dtype p.ins Array.get types (Iarray.get p.nodes i)
+  done;
+  types
 
 let is_identity p =
   Iarray.length p.ins = 1
@@ -447,67 +485,70 @@ module E = struct
       invalid_arg (strf "Nx_kernel.Prog.E.input: no operand %d" k);
     In { id = fresh (); k; dt }
 
-  let coord a =
+  (* Refused in the name of [by]. *)
+  let axis by a =
     if a < 0 || a >= Nx_array.Layout.max_rank then
-      invalid_arg (strf "Nx_kernel.Prog.E.coord: no axis %d" a);
+      invalid_arg (strf "Nx_kernel.Prog.E.%s: no axis %d" by a);
     Coord { id = fresh (); axis = a }
+
+  let coord a = axis "coord" a
 
   (* The constant of [dt] whose bits are [b], an element of [dt]. *)
   let of_bits dt b = Const { id = fresh (); dt; bits = b }
   let const dt x = of_bits dt (bits dt x)
 
-  let op1 k dt x =
+  (* Each refuses its node in the name of [by]. *)
+  let op1 by k dt x =
     let a = dtype x in
-    if not (accepts1 k a dt) then refuse "op1" [ D.Any a; D.Any dt ];
+    if not (accepts1 k a dt) then refuse by [ D.Any a; D.Any dt ];
     make1 k dt x
 
-  (* [k], a kind of two operands, over [x] and [y]. *)
   let op2 by k x y =
     let a = dtype x in
     if not (accepts2 k a) then refuse by [ D.Any a ];
     make2 k a x y
 
+  let op3 by k c x y =
+    let a = dtype c and b = dtype x in
+    if not (accepts3 k a b) then refuse by [ D.Any a; D.Any b ];
+    make3 k b c x y
+
   let binary k x y = op2 "binary" (Binary k) x y
   let compare k x y = make2 (Compare k) D.Bool x y
-
-  let op3 k c x y =
-    let a = dtype c and b = dtype x in
-    if not (accepts3 k a b) then refuse "op3" [ D.Any a; D.Any b ];
-    make3 k b c x y
 
   (* Kinds. The types of those whose domain a type states, the floats', the
      booleans' and every dtype's, make their nodes valid; the others check.
      Each names its kind as a literal, which allocates nothing. *)
 
-  let unary k x = op1 k (dtype x) x
-  let neg x = unary (Unary Neg) x
-  let recip x = unary (Unary Recip) x
-  let abs x = unary (Unary Abs) x
-  let sign x = unary (Unary Sign) x
-  let sqrt x = unary (Unary Sqrt) x
-  let exp x = unary (Unary Exp) x
-  let exp2 x = unary (Unary Exp2) x
-  let log x = unary (Unary Log) x
-  let log2 x = unary (Unary Log2) x
+  let unary by k x = op1 by k (dtype x) x
+  let neg x = unary "neg" (Unary Neg) x
+  let recip x = unary "recip" (Unary Recip) x
+  let abs x = unary "abs" (Unary Abs) x
+  let sign x = unary "sign" (Unary Sign) x
+  let sqrt x = unary "sqrt" (Unary Sqrt) x
+  let exp x = unary "exp" (Unary Exp) x
+  let exp2 x = unary "exp2" (Unary Exp2) x
+  let log x = unary "log" (Unary Log) x
+  let log2 x = unary "log2" (Unary Log2) x
   let log1p x = make1 (Unary Log1p) (dtype x) x
   let expm1 x = make1 (Unary Expm1) (dtype x) x
-  let sin x = unary (Unary Sin) x
-  let cos x = unary (Unary Cos) x
-  let tan x = unary (Unary Tan) x
-  let asin x = unary (Unary Asin) x
-  let acos x = unary (Unary Acos) x
-  let atan x = unary (Unary Atan) x
-  let sinh x = unary (Unary Sinh) x
-  let cosh x = unary (Unary Cosh) x
-  let tanh x = unary (Unary Tanh) x
-  let asinh x = unary (Unary Asinh) x
-  let acosh x = unary (Unary Acosh) x
-  let atanh x = unary (Unary Atanh) x
+  let sin x = unary "sin" (Unary Sin) x
+  let cos x = unary "cos" (Unary Cos) x
+  let tan x = unary "tan" (Unary Tan) x
+  let asin x = unary "asin" (Unary Asin) x
+  let acos x = unary "acos" (Unary Acos) x
+  let atan x = unary "atan" (Unary Atan) x
+  let sinh x = unary "sinh" (Unary Sinh) x
+  let cosh x = unary "cosh" (Unary Cosh) x
+  let tanh x = unary "tanh" (Unary Tanh) x
+  let asinh x = unary "asinh" (Unary Asinh) x
+  let acosh x = unary "acosh" (Unary Acosh) x
+  let atanh x = unary "atanh" (Unary Atanh) x
   let erf x = make1 (Unary Erf) (dtype x) x
-  let floor x = unary (Unary Floor) x
-  let ceil x = unary (Unary Ceil) x
-  let round x = unary (Unary Round) x
-  let trunc x = unary (Unary Trunc) x
+  let floor x = unary "floor" (Unary Floor) x
+  let ceil x = unary "ceil" (Unary Ceil) x
+  let round x = unary "round" (Unary Round) x
+  let trunc x = unary "trunc" (Unary Trunc) x
   let add x y = op2 "add" (Binary Add) x y
   let sub x y = op2 "sub" (Binary Sub) x y
   let mul x y = op2 "mul" (Binary Mul) x y
@@ -534,9 +575,32 @@ module E = struct
     match D.equal_witness (dtype x) dt with
     | Some Type.Equal -> x
     | None -> make1 Cast dt x
-  let bitcast dt x = op1 Bitcast dt x
+  let bitcast dt x = op1 "bitcast" Bitcast dt x
   let where c x y = make3 Where (dtype x) c x y
-  let fma x y z = op3 Fma x y z
+  let fma x y z = op3 "fma" Fma x y z
+  let any_dtype (Any e) = D.Any (dtype e)
+
+  (* An untyped node is its constructor's where its operands' dtypes are those
+     the constructor's type asks for. *)
+  let node (nd : any node_over) =
+    match nd with
+    | In _ -> invalid_arg "Nx_kernel.Prog.E.node: an In has no dtype"
+    | Coord a -> Any (axis "node" a)
+    | Const ((D.Any d as dt), b) ->
+        if not (is_element dt b) then
+          invalid_arg "Nx_kernel.Prog.E.node: bits of no element";
+        Any (of_bits d b)
+    | Op1 (k, D.Any dt, Any x) -> Any (op1 "node" k dt x)
+    | Op2 (k, Any x, Any y) -> (
+        match (D.equal_witness (dtype y) (dtype x), k) with
+        | Some Type.Equal, Binary _ -> Any (op2 "node" k x y)
+        | Some Type.Equal, Compare k -> Any (compare k x y)
+        | None, _ -> refuse "node" [ D.Any (dtype x); D.Any (dtype y) ])
+    | Op3 (k, Any c, Any x, Any y) -> (
+        match D.equal_witness (dtype y) (dtype x) with
+        | Some Type.Equal -> Any (op3 "node" k c x y)
+        | None ->
+            refuse "node" [ D.Any (dtype c); D.Any (dtype x); D.Any (dtype y) ])
 
   (* Operators *)
 
@@ -655,6 +719,11 @@ let small = 40
 
 (* The walked expressions a scan holds at most. *)
 let walked_bound = 2 * small
+
+(* The nodes a lowering past [small] makes room for when it does not know its
+   size: the most buckets a table allocates in the minor heap. Growing a table
+   rehashes it, which for 128 to 256 nodes cost more than lowering them. *)
+let large = 256
 
 (* [a] of [n] elements in an array twice as long, filled with [fill]. *)
 let grown a n fill =
@@ -781,6 +850,20 @@ let lowered l outs =
   let nodes = l.nodes in
   { ins = l.operands; nodes = Iarray.init l.count (Array.get nodes); outs }
 
+(* [n] plus the expressions [e] is made of, counted at each use and up to [small
+   + 1]. At most [small] bounds the lowering's nodes and walked expressions,
+   which it scans; past it, the lowering builds its tables at once: scanning
+   first took twice as long for a derivative of 74 nodes. *)
+let rec reach : type v s. int -> (v, s) E.t -> int =
+ fun n e ->
+  if n > small then n
+  else
+    match e with
+    | In _ | Coord _ | Const _ -> n + 1
+    | Op1 { x; _ } -> reach (n + 1) x
+    | Op2 { x; y; _ } -> reach (reach (n + 1) x) y
+    | Op3 { c; x; y; _ } -> reach (reach (reach (n + 1) c) x) y
+
 (* One output that reads no other node, as a fill's constant is, is its one
    node: no table is needed to share it. *)
 let lower fn ~ins outs =
@@ -789,7 +872,8 @@ let lower fn ~ins outs =
   match if Iarray.length outs = 1 then leaf ins first else None with
   | Some n -> { ins; nodes = [| n |]; outs = [| 0 |] }
   | None ->
-      let l = lowering fn ~ins 16 in
+      let n = Iarray.fold_left (fun n (E.Any e) -> reach n e) 0 outs in
+      let l = lowering fn ~ins (if n > small then large else n) in
       let out o =
         let (E.Any e) = Iarray.get outs o in
         walk l e
@@ -841,21 +925,8 @@ let subst ?outs ~ins f (p : t) =
     else
       let r =
         match Iarray.get p.nodes i with
-        | In k as nd -> leaf i nd (Iarray.get p.ins k)
-        | Coord _ as nd -> leaf i nd (D.Any D.Int64)
-        | Const (dt, _) as nd -> leaf i nd dt
-        | Op1 (k, dt, a) ->
-            let a = go a in
-            add l (Op1 (k, dt, a))
-        | Op2 (k, a, b) ->
-            let a = go a in
-            let b = go b in
-            add l (Op2 (k, a, b))
-        | Op3 (k, a, b, c) ->
-            let a = go a in
-            let b = go b in
-            let c = go c in
-            add l (Op3 (k, a, b, c))
+        | (In _ | Coord _ | Const _) as nd -> leaf i nd (dtype_of p i)
+        | (Op1 _ | Op2 _ | Op3 _) as nd -> add l (map go nd)
       in
       index.(i) <- r;
       r

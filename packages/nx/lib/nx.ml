@@ -7495,38 +7495,27 @@ let causal p =
   comparison ~by (Compare Less_equal) p.k seen
 
 (* A mask, a score or a keep runs once on stand-ins for a pair's values, under
-   an interpretation that records each map it receives as cells of one list, so
+   an interpretation that records each map it receives as cells of one array, so
    that it computes at every pair as part of one program:
 
      stand-ins --maps--> cells --pair_program--> the map over every pair
 
-   A recorded value keeps its cell and the arrays its cells capture, each
-   with its number, at the value's brand. *)
+   A cell is named by its index, and a node reads earlier cells. A recorded
+   value keeps its cell and the arrays its cells capture, each with its cell, at
+   the value's brand. *)
 
 type leaf = Score | Query | Key | Length
-type cell = Leaf of leaf | Capture of int | Node of P.node
+type cell = Leaf of leaf | Capture | Node of P.node
 
-type recording = {
-  mutable cells : cell list;  (* Newest first. *)
-  mutable count : int;
-  mutable captures : int;
-}
-
-(* An array a mask, score or keep captures, with its number. *)
+(* An array a mask, score or keep captures, with its cell. *)
 type +'d captured = Captured : int * ('v, 's, 'd) t -> 'd captured
 
 type ('v, 's, 'd) Value.payload +=
   | Cell : int * 'd captured list -> ('v, 's, 'd) Value.payload
 
-let push st c =
-  st.cells <- c :: st.cells;
-  st.count <- st.count + 1;
-  st.count - 1
-
-let capture st =
-  let c = st.captures in
-  st.captures <- c + 1;
-  (c, push st (Capture c))
+let push cells c =
+  Dynarray.add_last cells c;
+  Dynarray.length cells - 1
 
 let cell i x =
   match Eval.payload i x with Some (Cell (n, cs)) -> Some (n, cs) | _ -> None
@@ -7555,7 +7544,7 @@ let rec captured : type d r.
       in
       (y, captured i outs cs rest)
 
-let record (type r) st i ~by (op : r Value.prim) : r =
+let record (type r) cells i ~by (op : r Value.prim) : r =
   match op with
   | Value.Map { prog; outs; loads; _ } ->
       let cs = ref [] in
@@ -7567,24 +7556,17 @@ let record (type r) st i ~by (op : r Value.prim) : r =
                 cs := more @ !cs;
                 n
             | None ->
-                let c, n = capture st in
-                cs := Captured (c, x) :: !cs;
+                let n = push cells Capture in
+                cs := Captured (n, x) :: !cs;
                 n)
       in
       let ins = Iarray.map operand loads in
-      let at = Array.make (Iarray.length prog.nodes) 0 in
-      Iarray.iteri
-        (fun j (node : P.node) ->
-          at.(j) <-
-            (match node with
-            | In o -> Iarray.get ins o
-            | Coord _ -> refuse by
-            | Const _ -> push st (Node node)
-            | Op1 (k, dt, a) -> push st (Node (Op1 (k, dt, at.(a))))
-            | Op2 (k, a, b) -> push st (Node (Op2 (k, at.(a), at.(b))))
-            | Op3 (k, a, b, c) ->
-                push st (Node (Op3 (k, at.(a), at.(b), at.(c))))))
-        prog.nodes;
+      let node _ : P.node -> int = function
+        | In o -> Iarray.get ins o
+        | Coord _ -> refuse by
+        | nd -> push cells (Node nd)
+      in
+      let at = P.fold node prog in
       let results =
         Prim.results ~by
           (fun k form ->
@@ -7604,22 +7586,22 @@ let record (type r) st i ~by (op : r Value.prim) : r =
           Eval.traced i (Prim.form y) (Cell (n, cs)))
   | _ -> refuse by
 
-(* [mask] and [score] applied to stand-ins at [at]: the recording, and each
+(* [mask] and [score] applied to stand-ins at [at]: the cells recorded, and each
    one's cell, captures and shape. A result that no stand-in reaches is a
    capture. *)
 let recorded (type a d) ~(at : d Devices.placement) ~(acc : (float, a) D.t) ~tq
     ?mask ?score ?keep () =
-  let st = { cells = []; count = 0; captures = 0 } in
+  let cells = Dynarray.create () in
   let stand_in i dt leaf =
     let layout = Nx_array.Layout.contiguous [||] in
     let form : (_, _, d) Value.form =
       { dtype = dt; layout; placement = at }
     in
-    Eval.traced i form (Cell (push st (Leaf leaf), []))
+    Eval.traced i form (Cell (push cells (Leaf leaf), []))
   in
   let i, m, s, kp =
     Eval.interpret ~name:"Nx.attention" Values
-      (fun i ~by op -> record st i ~by op)
+      (fun i ~by op -> record cells i ~by op)
       (fun i ->
         let p =
           {
@@ -7639,43 +7621,40 @@ let recorded (type a d) ~(at : d Devices.placement) ~(acc : (float, a) D.t) ~tq
     match cell i y with
     | Some (n, cs) -> (n, cs, shape y)
     | None ->
-        let c, n = capture st in
-        (n, [ Captured (c, y) ], shape y)
+        let n = push cells Capture in
+        (n, [ Captured (n, y) ], shape y)
   in
-  (st, Option.map result m, Option.map result s, Option.map result kp)
+  (cells, Option.map result m, Option.map result s, Option.map result kp)
 
 (* The pair program over the loop [[lead…; hq; tq; tk]] ({!Nx_kernel}'s
    attention): operand 0 the scaled score in [acc], then the captures
-   [captures], each a number and a dtype, then, at [length] where given, the
-   rows' lengths; output 0 [mask]'s cell, or [true], output 1 [score]'s cell, or
-   the score, output 2 [keep]'s cell, or [true]. A pair's length reads that
-   operand, or the constant [tk].
+   [captures], each a cell and a dtype, then, at [length] where given, the rows'
+   lengths; output 0 [mask]'s cell, or [true], output 1 [score]'s cell, or the
+   score, output 2 [keep]'s cell, or [true]. A pair's length reads that operand,
+   or the constant [tk].
 
    Without lengths, [causal]'s [len - tq] is a difference of constants, which
    [causal] can't see: [len] is a value there. So int64 sums and differences
    of constants, and [x + 0], are folded here, and every backend is given
    [k <= q], or [k <= q + c]. *)
-let pair_program ~acc ~rank ~tk ?length st ~mask ~score ~keep captures =
-  let nodes = ref [] and count = ref 0 in
-  (* The int64 constants by their nodes. *)
-  let ints = ref [] in
-  let add (n : P.node) =
-    (match n with
-    | Const (D.Any D.Int64, b) ->
-        ints := (!count, String.get_int64_ne b 0) :: !ints
-    | _ -> ());
-    nodes := n :: !nodes;
-    incr count;
-    !count - 1
+let pair_program ~acc ~rank ~tk ?length cells ~mask ~score ~keep captures =
+  let nodes = Dynarray.create () in
+  let add n = push nodes n in
+  let constant a =
+    match Dynarray.get nodes a with
+    | P.Const (D.Any D.Int64, b) -> Some (String.get_int64_ne b 0)
+    | _ -> None
   in
   let int x = add (Const (D.Any D.Int64, P.bits D.Int64 x)) in
-  let binary k a b =
-    match (k, List.assoc_opt a !ints, List.assoc_opt b !ints) with
-    | P.Binary Add, Some x, Some y -> int (Int64.add x y)
-    | Binary Sub, Some x, Some y -> int (Int64.sub x y)
-    | Binary Add, Some 0L, None -> b
-    | Binary Add, None, Some 0L -> a
-    | _ -> add (Op2 (k, a, b))
+  let folded : P.node -> int = function
+    | Op2 (Binary ((Add | Sub) as k), a, b) as n -> (
+        match (k, constant a, constant b) with
+        | Add, Some x, Some y -> int (Int64.add x y)
+        | Sub, Some x, Some y -> int (Int64.sub x y)
+        | Add, Some 0L, None -> b
+        | Add, None, Some 0L -> a
+        | _ -> add n)
+    | n -> add n
   in
   let score_in = add (In 0) in
   let operands =
@@ -7687,31 +7666,18 @@ let pair_program ~acc ~rank ~tk ?length st ~mask ~score ~keep captures =
     | None -> int (Int64.of_int tk)
   in
   let query = add (Coord (rank - 2)) and key = add (Coord (rank - 1)) in
-  let cells = Array.of_list (List.rev st.cells) in
-  let at = Array.make (Array.length cells) (-1) in
+  let at = Array.make (Dynarray.length cells) (-1) in
   let rec node c =
     if at.(c) >= 0 then at.(c)
     else
       let n =
-        match cells.(c) with
+        match Dynarray.get cells c with
         | Leaf Score -> score_in
         | Leaf Query -> query
         | Leaf Key -> key
         | Leaf Length -> len
-        | Capture j -> List.assoc j operands
-        | Node (Op1 (k, dt, a)) ->
-            let a = node a in
-            add (Op1 (k, dt, a))
-        | Node (Op2 (k, a, b)) ->
-            let a = node a in
-            let b = node b in
-            binary k a b
-        | Node (Op3 (k, a, b, d)) ->
-            let a = node a in
-            let b = node b in
-            let d = node d in
-            add (Op3 (k, a, b, d))
-        | Node n -> add n
+        | Capture -> List.assoc c operands
+        | Node n -> folded (P.map node n)
       in
       at.(c) <- n;
       n
@@ -7724,27 +7690,23 @@ let pair_program ~acc ~rank ~tk ?length st ~mask ~score ~keep captures =
     (acc :: List.map snd captures)
     @ match length with Some _ -> [ D.Any D.Int64 ] | None -> []
   in
-  let nodes = Iarray.of_list (List.rev !nodes) in
+  let nodes = Iarray.init (Dynarray.length nodes) (Dynarray.get nodes) in
   P.v ~ins:(Iarray.of_list ins) nodes ~outs:[| visible; out; kept |]
 
-(* Whether [cell] of [st], or a cell it reads, is a pair's length. *)
-let reads_length st cells =
-  let all = Array.of_list (List.rev st.cells) in
-  let seen = Array.make (Array.length all) false in
+(* Whether one of the cells [roots], or a cell it reads, is a pair's length. *)
+let reads_length cells roots =
+  let seen = Array.make (Dynarray.length cells) false in
   let rec reads c =
     if seen.(c) then false
     else begin
       seen.(c) <- true;
-      match all.(c) with
+      match Dynarray.get cells c with
       | Leaf Length -> true
-      | Leaf _ | Capture _ -> false
-      | Node (Op1 (_, _, a)) -> reads a
-      | Node (Op2 (_, a, b)) -> reads a || reads b
-      | Node (Op3 (_, a, b, d)) -> reads a || reads b || reads d
-      | Node _ -> false
+      | Leaf _ | Capture -> false
+      | Node nd -> List.exists reads (P.operands nd)
     end
   in
-  List.exists reads cells
+  List.exists reads roots
 
 (* Dtypes as Nx_kernel's rules read them. *)
 let dtype_array = { Nx_kernel.arrays = Array.length; dtype = Array.get }
@@ -7809,7 +7771,7 @@ let attention_op (type v s a d) ?scale ?lengths ?starts ?mask ?score ?keep
     | None -> 1. /. Float.sqrt (Float.of_int dk)
   in
   let at = beside q in
-  let st, mask, score, keep = recorded ~at ~acc ~tq ?mask ?score ?keep () in
+  let cells, mask, score, keep = recorded ~at ~acc ~tq ?mask ?score ?keep () in
   let captures =
     List.filter_map Fun.id [ mask; score; keep ]
     |> List.concat_map (fun (_, cs, _) -> cs)
@@ -7831,18 +7793,18 @@ let attention_op (type v s a d) ?scale ?lengths ?starts ?mask ?score ?keep
     (fun (Captured (_, x)) -> fits "a captured array of shape" (shape x))
     captures;
   let cell (n, _, _) = n in
-  let cells = List.filter_map (Option.map cell) [ mask; score; keep ] in
+  let roots = List.filter_map (Option.map cell) [ mask; score; keep ] in
   (* A pair's length is an operand of its program where lengths are given and
      the mask, the score or the keep reads it. *)
   let length =
     match lengths with
-    | Some l when reads_length st cells -> Some l
+    | Some l when reads_length cells roots -> Some l
     | Some _ | None -> None
   in
   let prog =
     pair_program ~acc:(D.Any acc) ~rank:r ~tk
       ?length:(Option.map (fun _ -> 1 + List.length captures) length)
-      st ~mask:(Option.map cell mask) ~score:(Option.map cell score)
+      cells ~mask:(Option.map cell mask) ~score:(Option.map cell score)
       ~keep:(Option.map cell keep)
       (List.map (fun (Captured (c, x)) -> (c, D.Any (dtype x))) captures)
   in

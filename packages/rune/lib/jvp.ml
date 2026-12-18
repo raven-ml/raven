@@ -146,18 +146,18 @@ let run_map (type d) ~at ~by layout (p : P.t) (loads : d Prim.load iarray) :
 type plan = { prog : P.t; flags : bool array; any : bool }
 
 let plan prog tangents =
-  let b = Scalar.start prog ~tangents ~extra:[||] in
-  let m = Scalar.outputs b in
-  let flags = Array.init m (fun k -> Scalar.tangent b k <> None) in
+  let d = Scalar.derivative prog ~tangents ~extra:[||] in
+  let m = Scalar.outputs d in
+  let flags = Array.init m (fun k -> Scalar.tangent d k <> None) in
   let outs =
     List.concat
       (List.init m (fun k ->
-           match Scalar.tangent b k with
-           | Some t -> [ Scalar.value b k; t ]
-           | None -> [ Scalar.value b k ]))
+           match Scalar.tangent d k with
+           | Some t -> [ Scalar.value d k; t ]
+           | None -> [ Scalar.value d k ]))
   in
   {
-    prog = Scalar.finish b ~outs:(Array.of_list outs);
+    prog = Scalar.program d ~outs:(Array.of_list outs);
     flags;
     any = Array.exists Fun.id flags;
   }
@@ -307,29 +307,26 @@ let others ~axes x =
   Nx.transpose ~axes:(Array.to_list inverse) (Nx.reshape (Nx.shape moved) o)
 
 (* A reduction's tangent: the primal results it reads, broadcast over the loop;
-   and, given the derivative builder and their nodes, the tangent reductions it
+   and, given the derivative and their expressions, the tangent reductions it
    adds and how their means give its dual result. *)
 type ('d, 'a) part = {
   extra : 'd Prim.load list;
   emit :
     Scalar.t ->
     'd Prim.load iarray ->
-    int list ->
-    (int * (int -> 'd red)) list * ('d Prim.any list -> 'a);
+    P.E.any list ->
+    (P.E.any * (int -> 'd red)) list * ('d Prim.any list -> 'a);
 }
 
 let none y = { extra = []; emit = (fun _ _ _ -> ([], fun _ -> y)) }
 
-(* [b]'s node [n] in [dt]. *)
-let in_dtype b dt n = if Scalar.dtype b n = dt then n else Scalar.cast b dt n
-
 (* The wider of two dtypes, the first of one width. *)
 let wider (D.Any a as x) (D.Any c as y) = if D.bits c > D.bits a then y else x
 
-(* The dtype a reduction of [b]'s node [n] into [dt] computes in: the wider of
-   their carriers. *)
-let carrier b n dt =
-  wider (Nx_kernel.carrier (Scalar.dtype b n)) (Nx_kernel.carrier dt)
+(* The dtype a reduction of [x] into [dt] computes in: the wider of their
+   carriers. *)
+let carrier x dt =
+  wider (Nx_kernel.carrier (Scalar.dtype x)) (Nx_kernel.carrier dt)
 
 let sum dt o = Red (Monoid (Sum, o, dt))
 let mean dt o = Red (Moments (o, dt))
@@ -343,17 +340,17 @@ let reduce_part (type d a) i ~by ~layout ~axes (r : (d, a) Prim.reduction)
     in
     Plain (Nx.broadcast_to loop (Nx.reshape kept y))
   in
-  (* Output [k]'s tangent reductions into [dt]: [nodes b v t es] the outputs
-     they reduce and how, [finish] what their means give. None where [dt] has no
+  (* Output [k]'s tangent reductions into [dt]: [nodes v t es] the outputs they
+     reduce and how, [finish] what their means give. None where [dt] has no
      derivative. *)
   let reduces (type v s) (dt : (v, s) D.t) k extra
       (nodes :
-        Scalar.t -> int -> int -> int list -> (int * (int -> d red)) list)
+        P.E.any -> P.E.any -> P.E.any list -> (P.E.any * (int -> d red)) list)
       (finish : (v, s, d) Nx.t list -> a) : (d, a) part =
-    let emit b _ es =
-      match Scalar.tangent b k with
+    let emit d _ es =
+      match Scalar.tangent d k with
       | Some t when Scalar.tangible (D.Any dt) ->
-          ( nodes b (Scalar.value b k) t es,
+          ( nodes (Scalar.value d k) t es,
             fun l -> finish (List.map (expect dt) l) )
       | _ -> ([], fun _ -> y)
     in
@@ -368,38 +365,36 @@ let reduce_part (type d a) i ~by ~layout ~axes (r : (d, a) Prim.reduction)
     let (D.Any c) = Nx_kernel.carrier (D.Any dt) in
     reduces c k
       [ spread y ]
-      (fun b v t es ->
-        let dk = Scalar.dtype b t in
-        let at = Scalar.equal b (in_dtype b (D.Any dt) v) (List.hd es) in
-        let zero = Scalar.const b dk 0. and one = Scalar.const b dk 1. in
-        [
-          (Scalar.where b at t zero, sum c); (Scalar.where b at one zero, sum c);
-        ])
+      (fun v t es ->
+        let dk = Scalar.dtype t in
+        let at = Scalar.equal (Scalar.cast (D.Any dt) v) (List.hd es) in
+        let zero = Scalar.const dk 0. and one = Scalar.const dk 1. in
+        [ (Scalar.where at t zero, sum c); (Scalar.where at one zero, sum c) ])
       (function
         | [ n; m ] -> wrap (dual i ~fresh:true y (Nx.cast dt (Nx.div n m)))
         | _ -> wrap y)
   in
-  (* The nodes of [v], [t] and [e] in the wider of [v]'s dtype and [dt]. *)
-  let widened b dt v t e =
-    let w = wider (Scalar.dtype b v) (D.Any dt) in
-    (in_dtype b w v, in_dtype b w t, in_dtype b w e, w)
+  (* [v], [t] and [e] in the wider of [v]'s dtype and [dt]. *)
+  let widened dt v t e =
+    let w = wider (Scalar.dtype v) (D.Any dt) in
+    (Scalar.cast w v, Scalar.cast w t, Scalar.cast w e, w)
   in
   match r with
   | Monoid (Sum, k, dt) ->
       reduces dt k []
-        (fun _ _ t _ -> [ (t, sum dt) ])
+        (fun _ t _ -> [ (t, sum dt) ])
         (function [ t ] -> dual i ~fresh:true y t | _ -> y)
   | Monoid (Prod, k, dt) ->
       (* The products of the others, in the reduction's carrier, rounded once
          into [dt]. *)
-      let emit b loads _ =
-        match Scalar.tangent b k with
+      let emit d loads _ =
+        match Scalar.tangent d k with
         | Some t when Scalar.tangible (D.Any dt) ->
-            let (D.Any c) = carrier b (Scalar.value b k) (D.Any dt) in
+            let (D.Any c) = carrier (Scalar.value d k) (D.Any dt) in
             let w = D.Any c in
             let prog =
-              Scalar.finish b
-                ~outs:[| in_dtype b w (Scalar.value b k); in_dtype b w t |]
+              Scalar.program d
+                ~outs:[| Scalar.cast w (Scalar.value d k); Scalar.cast w t |]
             in
             (* A tangent's load is among [loads]. *)
             let vs = run_map ~at:None ~by layout prog loads in
@@ -421,14 +416,13 @@ let reduce_part (type d a) i ~by ~layout ~axes (r : (d, a) Prim.reduction)
       let (D.Any c) = Nx_kernel.carrier (D.Any dt) in
       reduces c k
         [ spread y ]
-        (fun b v t es ->
-          let v, t, e, w = widened b c v t (List.hd es) in
-          let one = Scalar.const b w 1. in
+        (fun v t es ->
+          let v, t, e, w = widened c v t (List.hd es) in
+          let one = Scalar.const w 1. in
           let u =
-            Scalar.where b (Scalar.equal b v e) one
-              (Scalar.exp b (Scalar.sub b v e))
+            Scalar.where (Scalar.equal v e) one (Scalar.exp (Scalar.sub v e))
           in
-          [ (Scalar.mul b u t, sum c); (u, sum c) ])
+          [ (Scalar.mul u t, sum c); (u, sum c) ])
         (function
           | [ n; d ] -> dual i ~fresh:true y (Nx.cast dt (Nx.div n d)) | _ -> y)
   | Moments (k, dt) ->
@@ -438,10 +432,10 @@ let reduce_part (type d a) i ~by ~layout ~axes (r : (d, a) Prim.reduction)
       let m, var = y in
       reduces dt k
         [ spread m ]
-        (fun b v t es ->
-          let v, t, e, _ = widened b dt v t (List.hd es) in
-          let c = Scalar.sub b v e in
-          [ (t, mean dt); (Scalar.mul b c t, mean dt); (c, mean dt) ])
+        (fun v t es ->
+          let v, t, e, _ = widened dt v t (List.hd es) in
+          let c = Scalar.sub v e in
+          [ (t, mean dt); (Scalar.mul c t, mean dt); (c, mean dt) ])
         (function
           | [ dm; ct; cm ] ->
               let two = Nx.scalar_like dm (D.of_float dt 2.) in
@@ -465,9 +459,9 @@ let rec reduce_parts : type d r.
       let h = reduce_part i ~by ~layout ~axes r y0 in
       let q = reduce_parts i ~by ~layout ~axes rest yq in
       let n = List.length h.extra in
-      let emit b loads es =
+      let emit d loads es =
         let e1, e2 = split n es in
-        let r1, f1 = h.emit b loads e1 and r2, f2 = q.emit b loads e2 in
+        let r1, f1 = h.emit d loads e1 and r2, f2 = q.emit d loads e2 in
         ( r1 @ r2,
           fun l ->
             let l1, l2 = split (List.length r1) l in
@@ -502,24 +496,24 @@ let rec jreds : type d r.
       JR (r :: q, fun (y, z) -> (y, f z))
 
 (* The tangents [rs]'s sums reduce, in order. *)
-let rec sum_tangents : type d r. Scalar.t -> (d, r) Prim.reductions -> int list
-    =
- fun b rs ->
+let rec sum_tangents : type d r.
+    Scalar.t -> (d, r) Prim.reductions -> P.E.any list =
+ fun d rs ->
   match rs with
   | [] -> []
   | Monoid (Sum, k, dt) :: rest -> (
-      match Scalar.tangent b k with
-      | Some t when Scalar.tangible (D.Any dt) -> t :: sum_tangents b rest
-      | _ -> sum_tangents b rest)
-  | (Monoid _ | Logsumexp _ | Moments _ | Arg _) :: rest -> sum_tangents b rest
+      match Scalar.tangent d k with
+      | Some t when Scalar.tangible (D.Any dt) -> t :: sum_tangents d rest
+      | _ -> sum_tangents d rest)
+  | (Monoid _ | Logsumexp _ | Moments _ | Arg _) :: rest -> sum_tangents d rest
 
 (* Whether each of [rs] with a tangent is a sum. *)
 let rec sums_only : type d r. Scalar.t -> (d, r) Prim.reductions -> bool =
- fun b rs ->
-  let plain k rest = Scalar.tangent b k = None && sums_only b rest in
+ fun d rs ->
+  let plain k rest = Scalar.tangent d k = None && sums_only d rest in
   match rs with
   | [] -> true
-  | Monoid (Sum, _, _) :: rest -> sums_only b rest
+  | Monoid (Sum, _, _) :: rest -> sums_only d rest
   | Monoid ((Prod | Max | Min), k, _) :: rest -> plain k rest
   | Logsumexp (k, _) :: rest -> plain k rest
   | Moments (k, _) :: rest -> plain k rest
@@ -536,18 +530,18 @@ type reduce_plan =
   | Parts
 
 let reduce_plan prog tangents reductions =
-  let b = Scalar.start prog ~tangents ~extra:[||] in
-  if not (sums_only b reductions) then Parts
+  let d = Scalar.derivative prog ~tangents ~extra:[||] in
+  if not (sums_only d reductions) then Parts
   else
-    match sum_tangents b reductions with
+    match sum_tangents d reductions with
     | [] -> Primal
     | sums ->
-        let k = Scalar.outputs b in
-        let has_tangent = Array.init k (fun o -> Scalar.tangent b o <> None) in
+        let k = Scalar.outputs d in
+        let has_tangent = Array.init k (fun o -> Scalar.tangent d o <> None) in
         let outs =
-          Array.append (Array.init k (Scalar.value b)) (Array.of_list sums)
+          Array.append (Array.init k (Scalar.value d)) (Array.of_list sums)
         in
-        Fused { prog = Scalar.finish b ~outs; has_tangent }
+        Fused { prog = Scalar.program d ~outs; has_tangent }
 
 (* What a reduction's plan reads of it: its output, whether it is a sum and
    whether its dtype has a derivative. *)
@@ -623,19 +617,17 @@ let reduce_rule (type d r) i ~by layout axes (prog : P.t)
       let y = primal () in
       let part = reduce_parts i ~by ~layout ~axes reductions y in
       let extra = Array.of_list part.extra in
-      let b = Scalar.start prog ~tangents ~extra:(Array.map load_dtype extra) in
-      let base = Array.length (Scalar.ins b) - Array.length extra in
-      let es =
-        List.init (Array.length extra) (fun e -> Scalar.operand b (base + e))
+      let d =
+        Scalar.derivative prog ~tangents ~extra:(Array.map load_dtype extra)
       in
       let loads = Iarray.append jl (Iarray.of_array extra) in
-      match part.emit b loads es with
+      match part.emit d loads (Scalar.extra d) with
       | [], finish -> finish []
       | reds, finish ->
           let nodes = Array.of_list (List.map fst reds) in
           let makers = List.map snd reds in
           let (Reds (rs, read)) = reds_of (List.mapi (fun o f -> f o) makers) in
-          let prog = Scalar.finish b ~outs:nodes in
+          let prog = Scalar.program d ~outs:nodes in
           let at = if Iarray.length loads = 0 then at else None in
           finish
             (read
@@ -671,29 +663,29 @@ let scan_rule (type d r) i ~by layout axis (prog : P.t)
     | Some (Any c) -> Option.map (fun t -> Prim.Any t) (tangent i c)
     | None -> None
   in
-  let b = Scalar.start prog ~tangents:(has i loads) ~extra:[||] in
+  let d = Scalar.derivative prog ~tangents:(has i loads) ~extra:[||] in
   let jl = jvp_loads i loads in
   (* Output [k] and its tangent in [w], computed into arrays; none where neither
      it nor the carry has a tangent, or [dt] has no derivative. *)
   let parts (type v s c q) (dt : (v, s) D.t) (w : (c, q) D.t) k =
-    match (Scalar.tangent b k, ct) with
+    match (Scalar.tangent d k, ct) with
     | None, None -> None
     | _ when not (Scalar.tangible (D.Any dt)) -> None
     | t, _ ->
         let w' = D.Any w in
-        let v = in_dtype b w' (Scalar.value b k) in
+        let v = Scalar.cast w' (Scalar.value d k) in
         let t =
-          match t with
-          | Some t -> in_dtype b w' t
-          | None -> Scalar.const b w' 0.
+          match t with Some t -> Scalar.cast w' t | None -> Scalar.const w' 0.
         in
-        let vs = run_map ~at ~by layout (Scalar.finish b ~outs:[| v; t |]) jl in
+        let vs =
+          run_map ~at ~by layout (Scalar.program d ~outs:[| v; t |]) jl
+        in
         Some (expect w vs.(0), expect w vs.(1))
   in
   (* The tangents [g] computes in output [k]'s carrier or [dt]'s, the wider,
      rounded once into [dt]. *)
   let in_carrier (type v s) (dt : (v, s) D.t) k (g : (v, s, d) carried) =
-    let (D.Any c) = carrier b (Scalar.value b k) (D.Any dt) in
+    let (D.Any c) = carrier (Scalar.value d k) (D.Any dt) in
     Option.map
       (fun (v, t) -> List.map (Nx.cast dt) (g.f c (Nx.cast c) v t))
       (parts dt c k)

@@ -961,18 +961,7 @@ type printer = {
 let printer (p : P.t) roots =
   let reads = Array.make (Iarray.length p.nodes) 0 in
   let read j = reads.(j) <- reads.(j) + 1 in
-  for i = 0 to Iarray.length p.nodes - 1 do
-    match Iarray.get p.nodes i with
-    | In _ | Coord _ | Const _ -> ()
-    | Op1 (_, _, j) -> read j
-    | Op2 (_, j, l) ->
-        read j;
-        read l
-    | Op3 (_, j, l, n) ->
-        read j;
-        read l;
-        read n
-  done;
+  Iarray.iter (fun nd -> List.iter read (P.operands nd)) p.nodes;
   List.iter read roots;
   let shared i =
     reads.(i) > 1
@@ -1801,47 +1790,35 @@ let joined (prog : P.t) summed =
   match linear prog summed with
   | None -> invalid_arg "Prim.joined: a program not linear in its sums"
   | Some d ->
-      let nodes = ref ([] : P.node list) and count = ref 0 in
-      let push node =
-        nodes := List.cons node !nodes;
-        incr count;
-        !count - 1
-      in
-      let identity ~negative i =
-        let (D.Any dt) = P.dtype prog i in
-        let zero = push (P.Const (D.Any dt, P.bits dt (D.zero dt))) in
+      let identity ~negative e =
+        let (D.Any dt) = P.E.any_dtype e in
+        let zero = P.E.const dt (D.zero dt) in
         match D.kind dt with
-        | (D.Float | D.Complex) when negative ->
-            push (P.Op1 (Unary Neg, D.Any dt, zero))
-        | D.Float | D.Complex | D.Signed | D.Unsigned | D.Boolean -> zero
+        | (D.Float | D.Complex) when negative -> P.E.any (P.E.neg zero)
+        | D.Float | D.Complex | D.Signed | D.Unsigned | D.Boolean ->
+            P.E.any zero
       in
-      let m = Array.make (Iarray.length prog.nodes) 0 in
-      Iarray.iteri
-        (fun i (node : P.node) ->
-          m.(i) <-
-            (match node with
-            | In _ | Coord _ | Const _ -> push node
-            | Op1 (k, dt, j) -> push (Op1 (k, dt, m.(j)))
-            | Op2 ((Binary ((Add | Sub) as b) as k), j, l) when d.(j) <> d.(l)
-              ->
-                let j' = if d.(j) then m.(j) else identity ~negative:true j in
-                let l' =
-                  if d.(l) then m.(l)
-                  else identity ~negative:(b = P.Add) l
-                in
-                push (Op2 (k, j', l'))
-            | Op2 (k, j, l) -> push (Op2 (k, m.(j), m.(l)))
-            | Op3 (Where, c, j, l) when d.(j) <> d.(l) ->
-                let case j = if d.(j) then m.(j) else identity ~negative:true j in
-                push (Op3 (Where, m.(c), case j, case l))
-            | Op3 (k, j, l, o) -> push (Op3 (k, m.(j), m.(l), m.(o)))))
-        prog.nodes;
-      let outs =
-        Iarray.map
-          (fun o -> if d.(o) then m.(o) else identity ~negative:true o)
-          prog.outs
+      (* Each node's expression and whether it reads a sum. *)
+      let term ~negative (e, sums) = if sums then e else identity ~negative e in
+      let addend = term ~negative:true in
+      let node i (nd : (P.E.any * bool) P.node_over) =
+        let e =
+          match nd with
+          | In k ->
+              let (D.Any dt) = Iarray.get prog.ins k in
+              P.E.any (P.E.input k dt)
+          | Op2 (Binary Add, x, y) when snd x <> snd y ->
+              P.E.node (Op2 (Binary Add, addend x, addend y))
+          | Op2 (Binary Sub, x, y) when snd x <> snd y ->
+              P.E.node (Op2 (Binary Sub, addend x, term ~negative:false y))
+          | Op3 (Where, c, x, y) when snd x <> snd y ->
+              P.E.node (Op3 (Where, fst c, addend x, addend y))
+          | nd -> P.E.node (P.map fst nd)
+        in
+        (e, d.(i))
       in
-      P.v ~ins:prog.ins (Iarray.of_list (List.rev !nodes)) ~outs
+      let each = P.fold node prog in
+      P.of_exprs ~ins:prog.ins (Iarray.map (fun o -> addend each.(o)) prog.outs)
 
 (* Whether a load of [loads] is padded and reads a sum. *)
 let padded_sum (loads : 'd load iarray) summed =

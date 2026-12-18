@@ -38,8 +38,9 @@
 
     {!v} makes a program from its nodes, {!of_node} from one kind over its
     operands, and {!of_exprs} from {e expressions} ({!E}), nodes written as
-    values whose operands are expressions. {!subst} rewrites a program's
-    leaves. Programs are plain data, compared and hashed structurally.
+    values whose operands are expressions. {!subst} rewrites a program's leaves,
+    and {!fold} computes a value for each node from its operands' values.
+    Programs are plain data, compared and hashed structurally.
 
     This program draws a normal number from two uniform draws [u1] and
     [u2] of float32 by Box-Muller, written with the operators of a local
@@ -336,8 +337,8 @@ val bits : ('v, 's) Nx_array.Dtype.t -> 'v -> string
     index. Every program holds together as {!v} states: {!v} checks it, and
     {!of_node}, {!of_exprs} and {!subst} make programs that hold. *)
 
-(** The type for a program's nodes. *)
-type node =
+(** The type for nodes over operands of type ['a]. *)
+type 'a node_over =
   | In of int  (** [In i] is operand [i] at the iteration index. *)
   | Coord of int
       (** [Coord i] is the iteration index along axis [i], as an [int64]. *)
@@ -347,11 +348,21 @@ type node =
           string of {!Nx_array.Dtype.bytes}[ dt 1] bytes, NaN payloads
           included, for [bool] any byte, [true] iff it is not zero, and for
           [bit] a byte of [0] or [1] alone, as {!v} checks. *)
-  | Op1 of op1 * Nx_array.Dtype.any * int
-      (** [Op1 (k, dt, i)] is [k] of node [i] into [dt]. *)
-  | Op2 of op2 * int * int  (** [Op2 (k, i, j)] is [k] of nodes [i] and [j]. *)
-  | Op3 of op3 * int * int * int
-      (** [Op3 (k, i, j, l)] is [k] of nodes [i], [j] and [l]. *)
+  | Op1 of op1 * Nx_array.Dtype.any * 'a
+      (** [Op1 (k, dt, x)] is [k] of [x] into [dt]. *)
+  | Op2 of op2 * 'a * 'a  (** [Op2 (k, x, y)] is [k] of [x] and [y]. *)
+  | Op3 of op3 * 'a * 'a * 'a
+      (** [Op3 (k, x, y, z)] is [k] of [x], [y] and [z]. *)
+
+type node = int node_over
+(** The type for a program's nodes, each over earlier nodes' indices. *)
+
+val map : ('a -> 'b) -> 'a node_over -> 'b node_over
+(** [map f n] is [n] over [f x] for each operand [x], called left to right. *)
+
+val operands : 'a node_over -> 'a list
+(** [operands n] is the operands of [n]'s kind, left to right, and [[]] for a
+    leaf. *)
 
 type t = private {
   ins : Nx_array.Dtype.any iarray;  (** The operands' dtypes, in order. *)
@@ -389,6 +400,16 @@ val dtype : t -> int -> Nx_array.Dtype.any
     [Op3].
 
     Raises [Invalid_argument] if [i] is not a node of [p]. *)
+
+val dtypes : t -> Nx_array.Dtype.any array
+(** [dtypes p] is the dtype of each node of [p], found in one pass. {!val-dtype}
+    follows a node's operands back to one that names its dtype, so asking it of
+    every node takes time quadratic in a chain's length. *)
+
+val fold : (int -> 'a node_over -> 'a) -> t -> 'a array
+(** [fold f p] is a value for each node of [p]: node [i]'s is [f i n], where [n]
+    is the node over its operands' values. [f] is called on each node once, in
+    order. *)
 
 val is_identity : t -> bool
 (** [is_identity p] is [true] iff [p] has one operand and one output, and its
@@ -431,6 +452,9 @@ module E : sig
   val dtype : ('v, 's) t -> ('v, 's) Nx_array.Dtype.t
   (** [dtype e] is [e]'s dtype. *)
 
+  val any_dtype : any -> Nx_array.Dtype.any
+  (** [any_dtype e] is [e]'s dtype. *)
+
   (** {1:nodes Nodes} *)
 
   val input : int -> ('v, 's) Nx_array.Dtype.t -> ('v, 's) t
@@ -449,26 +473,24 @@ module E : sig
 
       Raises [Invalid_argument] as {!Prog.val-bits} does. *)
 
-  val op1 : op1 -> ('w, 'r) Nx_array.Dtype.t -> ('v, 's) t -> ('w, 'r) t
-  (** [op1 k dt x] is [Op1 (k, dt, x)]. *)
-
   val binary : binary -> ('v, 's) t -> ('v, 's) t -> ('v, 's) t
   (** [binary k x y] is [Op2 (Binary k, x, y)]. *)
 
-  val compare :
-    compare -> ('v, 's) t -> ('v, 's) t -> (bool, Nx_array.Dtype.bool_elt) t
-  (** [compare k x y] is [Op2 (Compare k, x, y)]. *)
+  val node : any node_over -> any
+  (** [node n] is the node [n], for code that learns its operands' dtypes as it
+      runs, as one that makes a program from another with {!Prog.fold} does.
 
-  val op3 : op3 -> ('c, 'e) t -> ('v, 's) t -> ('v, 's) t -> ('v, 's) t
-  (** [op3 k c x y] is [Op3 (k, c, x, y)]. *)
+      Raises [Invalid_argument] where {!Prog.v} refuses the node, or if [n] is
+      an [In], which {!input} makes with its dtype. *)
 
   (** {1:kinds Kinds}
 
       Each function makes the node of the kind it names: [sqrt x] is
-      [op1 (Unary Sqrt) (dtype x) x], [rem x y] is [binary Mod x y],
-      [less x y] is [compare Less x y], [cast dt x] is [op1 Cast dt x] and
-      [where c x y] is [op3 Where c x y]; but [cast dt x] is [x] itself
-      where [dt] is {!val-dtype}[ x], a cast that computes nothing. *)
+      [Op1 (Unary Sqrt, dtype x, x)], [rem x y] is [Op2 (Binary Mod, x, y)],
+      [less x y] is [Op2 (Compare Less, x, y)], [cast dt x] is
+      [Op1 (Cast, dt, x)] and [where c x y] is [Op3 (Where, c, x, y)]; but
+      [cast dt x] is [x] itself where [dt] is {!val-dtype}[ x], a cast that
+      computes nothing. *)
 
   val neg : ('v, 's) t -> ('v, 's) t
   val recip : ('v, 's) t -> ('v, 's) t

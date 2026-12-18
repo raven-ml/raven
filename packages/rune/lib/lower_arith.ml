@@ -612,7 +612,7 @@ let coord s a =
 
 (* The parts of each output of [p], its leaves' parts given by [leaf]. *)
 let run (p : P.t) leaf =
-  let dtype_of i = P.dtype p i in
+  let dtype_of = Array.get (P.dtypes p) in
   let values = Array.make (Iarray.length p.nodes) [] in
   Iarray.iteri
     (fun i (n : P.node) ->

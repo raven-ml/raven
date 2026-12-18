@@ -892,6 +892,175 @@ let test_error (_, message, f) =
       | Is e -> equal string e m
       | Starts p -> starts_with ~prefix:p m)
 
+(* Programs of several nodes
+
+   A program's tangents are its nodes', each taken in its turn: a map of the
+   program, and a map of each node over the results before it, give the same
+   bits, as do their tangents. The tangents above hold each kind to differences.
+   The program reads two operands that have a tangent, one that has none, a
+   coordinate and a constant. *)
+
+let unaries =
+  P.
+    [
+      Neg;
+      Recip;
+      Abs;
+      Sign;
+      Sqrt;
+      Exp;
+      Exp2;
+      Log;
+      Log2;
+      Log1p;
+      Expm1;
+      Sin;
+      Cos;
+      Tan;
+      Asin;
+      Acos;
+      Atan;
+      Sinh;
+      Cosh;
+      Tanh;
+      Asinh;
+      Acosh;
+      Atanh;
+      Erf;
+      Floor;
+      Ceil;
+      Round;
+      Trunc;
+    ]
+
+let binaries =
+  P.
+    [
+      Add; Sub; Mul; Fdiv; Idiv; Mod; Pow; Atan2; Maximum; Minimum; And; Or; Xor;
+    ]
+
+let op1s = P.[ Copy; Cast; Bitcast ] @ List.map (fun u -> P.Unary u) unaries
+
+let op2s =
+  List.map (fun b -> P.Binary b) binaries
+  @ List.map (fun c -> P.Compare c) P.[ Equal; Not_equal; Less; Less_equal ]
+
+let boolean = D.Any Nx.bool
+let node_dtypes = [ D.Any f64; D.Any Nx.float32; D.Any Nx.int64; boolean ]
+let program_ins : D.any iarray = [| D.Any f64; D.Any f64; D.Any f64 |]
+
+(* The program [choices] gives: the leaves, then a kind for each four of them
+   over earlier nodes, half the time over the last. Its outputs are its last
+   four nodes. *)
+let grown choices =
+  let nodes =
+    Dynarray.of_list
+      P.[ In 0; In 1; In 2; Coord 0; Const (D.Any f64, bits f64 0.5) ]
+  in
+  let types =
+    Dynarray.of_list (List.map (fun dt -> D.Any dt) [ f64; f64; f64 ])
+  in
+  Dynarray.append_list types [ D.Any Nx.int64; D.Any f64 ];
+  let step (a, b, c, k) =
+    let count = Dynarray.length nodes in
+    let of_dtype dt =
+      List.filter (fun i -> Dynarray.get types i = dt) (List.init count Fun.id)
+    in
+    let pick n l = List.nth l (n mod List.length l) in
+    let i = if a mod 2 = 0 then count - 1 else a / 2 mod count in
+    let (D.Any x as dt) = Dynarray.get types i in
+    let j = pick b (of_dtype dt) and l = pick c (of_dtype dt) in
+    let (D.Any y as into) = pick b node_dtypes in
+    let ones () =
+      let kinds = List.filter (fun o -> P.accepts1 o x y) op1s in
+      (P.Op1 (pick (k / 4) kinds, into, i), into)
+    in
+    let twos () =
+      match pick (k / 4) (List.filter (fun o -> P.accepts2 o x) op2s) with
+      | Compare _ as o -> (P.Op2 (o, i, j), boolean)
+      | Binary _ as o -> (Op2 (o, i, j), dt)
+    in
+    let node, dt =
+      match (k mod 4, of_dtype boolean) with
+      | 0, _ -> ones ()
+      | 1, (_ :: _ as cs) -> (P.Op3 (Where, pick c cs, i, j), dt)
+      | 2, _ when P.accepts3 Fma x x -> (Op3 (Fma, i, j, l), dt)
+      | _ -> twos ()
+    in
+    Dynarray.add_last nodes node;
+    Dynarray.add_last types dt
+  in
+  List.iter step choices;
+  let n = Dynarray.length nodes in
+  P.v ~ins:program_ins
+    (Iarray.of_list (Dynarray.to_list nodes))
+    ~outs:(Iarray.init 4 (fun k -> n - 4 + k))
+
+let map_of (prog : P.t) loads =
+  let dts = List.map (P.dtype prog) (Iarray.to_list prog.outs) in
+  let (Nx.Prim.Outputs (outs, read)) = Nx.Prim.outputs dts in
+  let at = if loads = [] then Some Nx.Host.on else None in
+  let loads =
+    Iarray.of_list (List.map (fun (Nx.Prim.Any x) -> Nx.Prim.Plain x) loads)
+  in
+  let layout = contiguous [| 3 |] in
+  read (Nx.Prim.eval ~by:"test" (Map { layout; prog; outs; loads; at }))
+
+(* [prog]'s outputs over [args], each node a map of its own. *)
+let node_by_node (prog : P.t) args =
+  let value _ = function
+    | P.In k -> List.nth args k
+    | nd ->
+        let operands = P.operands nd in
+        let ins =
+          List.map (fun (Nx.Prim.Any x) -> D.Any (Nx.dtype x)) operands
+        in
+        let next = ref (-1) in
+        let index _ =
+          incr next;
+          !next
+        in
+        let one = P.of_node ~ins:(Iarray.of_list ins) (P.map index nd) in
+        List.hd (map_of one operands)
+  in
+  let values = P.fold value prog in
+  List.map (Array.get values) (Iarray.to_list prog.outs)
+
+let pp_grown ppf (prog : P.t) =
+  let pp_node i nd =
+    let operands = List.map string_of_int (P.operands nd) in
+    Format.fprintf ppf "%d = %s(%s);@ " i (Nx.Prim.kind nd)
+      (String.concat ", " operands)
+  in
+  Iarray.iteri pp_node prog.nodes
+
+let grown_cases =
+  let open Gen in
+  let choice = int_range 0 9999 in
+  let elements = Operand.draw_as Plain [| 3 |] in
+  pair
+    (map grown (list ~size:(int_range 4 24) (quad choice choice choice choice))
+    |> with_pp pp_grown)
+    (array ~size:(constant 5) elements)
+
+let law_grown (prog, operands) =
+  let x k = Operand.make f64 [| 3 |] operands.(k) in
+  let dual f =
+    let floats (a, b) =
+      List.map
+        (fun (Nx.Prim.Any y) -> Nx.cast f64 y)
+        (f prog ([ Any a; Any b; Any (x 2) ] : _ Nx.Prim.any list))
+    in
+    Rune.jvp (two ()) T.(list tensor) floats (x 0, x 1) (x 3, x 4)
+  in
+  let y, dy = dual map_of and y', dy' = dual node_by_node in
+  cover "a tangent that is not zero"
+    (List.exists (fun d -> Array.exists (fun t -> t <> 0.) (Nx.to_array d)) dy);
+  cover "more than 16 kinds" (Iarray.length prog.nodes > 21);
+  let results = list bits_t in
+  equal ~msg:"results" results (List.map bits y') (List.map bits y);
+  equal ~msg:"tangents" results (List.map bits dy') (List.map bits dy)
+
 (* jvp of a compiled function
 
    A program is an expression of the functions a compiled call computes exactly
@@ -1292,6 +1461,8 @@ let () =
              test "vectors at repeated values are not finite" test_repeated;
              prop "reductions over shared programs, one after another"
                shared_draws shared_law;
+             prop "a program's tangents are its nodes' in turn" grown_cases
+               law_grown;
            ];
          group "interface"
            [

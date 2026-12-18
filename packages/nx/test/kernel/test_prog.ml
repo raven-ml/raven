@@ -376,21 +376,11 @@ let drawn = drawn_over (Gen.int_range 0 3)
 
 (* Expressions of drawn programs *)
 
-type ex = Ex : ('v, 's) P.E.t -> ex
-
-let any (Ex x) = P.E.any x
-
-(* [y] at [x]'s dtype, which a drawn node gives them both. *)
-let like (type v s w r) (x : (v, s) P.E.t) (y : (w, r) P.E.t) : (v, s) P.E.t =
-  match D.equal_witness (P.E.dtype y) (P.E.dtype x) with
-  | Some Equal -> y
-  | None -> failwith "a drawn node's operands differ in dtype"
-
 (* [d]'s nodes as expressions, each over its operands' expressions, so that a
    node read twice is one value. A leaf [n] is [e] where [leaf n] is [Some
    e]. *)
 let typed ?(leaf = fun _ -> None) d =
-  let e = Array.make (Array.length d.nodes) (Ex (P.E.coord 0)) in
+  let e = Array.make (Array.length d.nodes) P.E.(any (coord 0)) in
   let leaf_of = function
     | (P.In _ | Coord _ | Const _) as nd -> leaf nd
     | Op1 _ | Op2 _ | Op3 _ -> None
@@ -402,23 +392,8 @@ let typed ?(leaf = fun _ -> None) d =
         | _, Some x -> x
         | P.In k, None ->
             let (D.Any dt) = d.ins.(k) in
-            Ex (P.E.input k dt)
-        | Coord a, None -> Ex (P.E.coord a)
-        | Const (D.Any dt, b), None -> Ex (P.E.const dt (element dt b))
-        | Op1 (k, D.Any dt, a), None ->
-            let (Ex x) = e.(a) in
-            Ex (P.E.op1 k dt x)
-        | Op2 (k, a, b), None -> (
-            let (Ex x) = e.(a) in
-            let (Ex y) = e.(b) in
-            match k with
-            | Binary k -> Ex (P.E.binary k x (like x y))
-            | Compare k -> Ex (P.E.compare k x (like x y)))
-        | Op3 (k, a, b, c), None ->
-            let (Ex c') = e.(a) in
-            let (Ex x) = e.(b) in
-            let (Ex y) = e.(c) in
-            Ex (P.E.op3 k c' x (like x y))))
+            P.E.any (P.E.input k dt)
+        | nd, None -> P.E.node (P.map (Array.get e) nd)))
     d.nodes;
   e
 
@@ -486,17 +461,15 @@ let offsets =
     ]
 
 (* The substitution adding [off] to each coordinate. *)
-let shift off : P.node -> ex option = function
+let shift off : P.node -> P.E.any option = function
   | Coord c when off.(c) <> 0 ->
-      Some (Ex P.E.(coord c + const D.Int64 (Int64.of_int off.(c))))
+      Some P.E.(any (coord c + const D.Int64 (Int64.of_int off.(c))))
   | _ -> None
 
 (* subst of [d]'s program over [ins], each leaf [n] replaced by [f n]'s
    expression where it is [Some]. *)
 let subst ?outs ~ins f d =
-  P.subst ?outs ~ins:(Iarray.of_array ins)
-    (fun n -> Option.map any (f n))
-    (program d)
+  P.subst ?outs ~ins:(Iarray.of_array ins) f (program d)
 
 (* Programs *)
 
@@ -953,7 +926,7 @@ let law_holds_as_v (d, off) =
     equal ~msg:what structural p (P.v ~ins:p.ins p.nodes ~outs:p.outs)
   in
   let ins = Iarray.of_array d.ins in
-  let exprs = Array.map any (typed d) in
+  let exprs = typed d in
   check "of_exprs"
     (P.of_exprs ~ins (Iarray.of_array (Array.map (Array.get exprs) d.outs)));
   check "subst" (subst ~ins:d.ins (shift off) d)
@@ -1025,11 +998,25 @@ let stated_dtypes d =
     d.nodes;
   t
 
+(* Each node's value is its index, so a node over its operands' is itself. *)
+let law_fold d =
+  let seen = ref [] in
+  let f i nd =
+    seen := nd :: !seen;
+    i
+  in
+  let values = P.fold f (program d) in
+  equal ~msg:"nodes" (array node) d.nodes (Array.of_list (List.rev !seen));
+  equal ~msg:"values" (array int)
+    (Array.init (Array.length d.nodes) Fun.id)
+    values
+
 let law_dtype d =
   let p = program d in
-  equal (array string)
-    (Array.map name (stated_dtypes d))
-    (Array.init (Array.length d.nodes) (fun i -> name (P.dtype p i)))
+  let stated = Array.map name (stated_dtypes d) in
+  equal ~msg:"dtype" (array string) stated
+    (Array.init (Array.length d.nodes) (fun i -> name (P.dtype p i)));
+  equal ~msg:"dtypes" (array string) stated (Array.map name (P.dtypes p))
 
 let test_dtype_refuses at =
   let p = P.v ~ins:[| f32 |] [| P.In 0 |] ~outs:[| 0 |] in
@@ -1164,16 +1151,18 @@ let test_expr_dtypes () =
    complex64 and an int32. *)
 let fn_ins = [| f32; f32; boolean; D.Any D.Uint64; D.Any D.Complex64; i32 |]
 
-(* Each row: a kind function's expression, then its kind's constructor's. *)
+(* Each row: a kind function's expression, then its kind's node. *)
 let kind_functions =
   let x = P.E.input 0 D.Float32 and y = P.E.input 1 D.Float32 in
   let c = P.E.input 2 D.Bool and w = P.E.input 3 D.Uint64 in
   let z = P.E.input 4 D.Complex64 and n = P.E.input 5 D.Int32 in
   let u k f =
-    (unary_name k, P.E.any (f x), P.E.(any (op1 (Unary k) D.Float32 x)))
+    (unary_name k, P.E.any (f x), P.E.(node (Op1 (Unary k, f32, any x))))
   in
   let uz k f =
-    (unary_name k, P.E.any (f z), P.E.(any (op1 (Unary k) D.Complex64 z)))
+    ( unary_name k,
+      P.E.any (f z),
+      P.E.(node (Op1 (Unary k, any_dtype (any z), any z))) )
   in
   let b k f = (binary_name k, P.E.any (f x y), P.E.(any (binary k x y))) in
   let bi k f =
@@ -1182,7 +1171,9 @@ let kind_functions =
   let bw k f =
     (binary_name k ^ " on uint64", P.E.any (f w w), P.E.(any (binary k w w)))
   in
-  let cmp k f = (compare_name k, P.E.any (f x y), P.E.(any (compare k x y))) in
+  let cmp k f =
+    (compare_name k, P.E.any (f x y), P.E.(node (Op2 (Compare k, any x, any y))))
+  in
   P.E.
     [
       u Neg neg;
@@ -1231,11 +1222,11 @@ let kind_functions =
       cmp Not_equal not_equal;
       cmp Less less;
       cmp Less_equal less_equal;
-      ("copy", any (copy x), any (op1 Copy D.Float32 x));
-      ("cast", any (cast D.Int8 x), any (op1 Cast D.Int8 x));
-      ("bitcast", any (bitcast D.Int32 x), any (op1 Bitcast D.Int32 x));
-      ("where", any (where c x y), any (op3 Where c x y));
-      ("fma", any (fma x y x), any (op3 Fma x y x));
+      ("copy", any (copy x), node (Op1 (Copy, f32, any x)));
+      ("cast", any (cast D.Int8 x), node (Op1 (Cast, D.Any D.Int8, any x)));
+      ("bitcast", any (bitcast D.Int32 x), node (Op1 (Bitcast, i32, any x)));
+      ("where", any (where c x y), node (Op3 (Where, any c, any x, any y)));
+      ("fma", any (fma x y x), node (Op3 (Fma, any x, any y, any x)));
     ]
 
 let of_expr ~ins e = P.of_exprs ~ins:(Iarray.of_array ins) [| e |]
@@ -1289,51 +1280,59 @@ let takes ~msg f =
   | _ -> ()
   | exception Invalid_argument m -> failf "%s: refused (%s)" msg m
 
-let refuses ?msg f = raises_match ?msg Exn.invalid_arg f
+(* [f ()] raises [Invalid_argument], of E's function [by] where given. *)
+let refuses ?msg ?by f =
+  let sub = Option.map (strf "Nx_kernel.Prog.E.%s: ") by in
+  raises_match ?msg (Exn.invalid_arg ?sub) f
 
-let test_constructors () =
-  List.iter
-    (fun (D.Any a) ->
-      let x = P.E.input 0 a in
+(* E.node takes a kind where its domain says, over operands of every dtype. *)
+let test_node_domains () =
+  let operand k (D.Any dt) = P.E.any (P.E.input k dt) in
+  let check ~msg ok nd =
+    let f () = P.E.node nd in
+    if ok then takes ~msg f else refuses ~msg ~by:"node" f
+  in
+  let pairs f = List.iter (fun x -> List.iter (f x) D.all) D.all in
+  pairs (fun (D.Any a as x) (D.Any b as y) ->
+      let name kind = strf "%s %s %s" kind (D.name a) (D.name b) in
+      let e = operand 0 x and e' = operand 1 y in
       List.iter
-        (fun (D.Any y) ->
-          List.iter
-            (fun k ->
-              let msg =
-                strf "op1 %s %s %s" (op1_name k) (D.name a) (D.name y)
-              in
-              let f () = P.E.op1 k y x in
-              if P.accepts1 k a y then takes ~msg f else refuses ~msg f)
-            op1s)
-        D.all;
+        (fun k ->
+          let msg = name (op1_name k) in
+          check ~msg (P.accepts1 k a b) (P.Op1 (k, y, e)))
+        op1s;
       List.iter
-        (fun (k, kname) ->
-          let msg = strf "binary %s %s" kname (D.name a) in
-          let f () = P.E.binary k x x in
-          if P.accepts2 (Binary k) a then takes ~msg f else refuses ~msg f)
+        (fun (k, kind) ->
+          check ~msg:(name kind)
+            (D.equal a b && P.accepts2 (Binary k) a)
+            (Op2 (Binary k, e, e')))
         binaries;
       List.iter
-        (fun (D.Any c) ->
-          let c = P.E.input 1 c in
-          List.iter
-            (fun k ->
-              let msg =
-                strf "op3 %s %s %s" (op3_name k)
-                  (D.name (P.E.dtype c))
-                  (D.name a)
-              in
-              let f () = P.E.op3 k c x x in
-              if P.accepts3 k (P.E.dtype c) a then takes ~msg f
-              else refuses ~msg f)
-            op3s)
-        D.all)
-    D.all
+        (fun (k, kind) ->
+          check ~msg:(name kind) (D.equal a b) (Op2 (Compare k, e, e')))
+        compares;
+      List.iter
+        (fun k ->
+          let msg = name (op3_name k) in
+          check ~msg (P.accepts3 k a b) (P.Op3 (k, e, e', e'));
+          check ~msg (D.equal a b && P.accepts3 k a a) (P.Op3 (k, e, e, e')))
+        op3s)
+
+(* A leaf E.node refuses. *)
+let refused_leaves =
+  [
+    ("an operand, whose dtype it lacks", P.In 0);
+    ("an axis past the greatest rank", Coord Nx_array.Layout.max_rank);
+    ("a float32 of two bytes", Const (f32, "\000\000"));
+    ("a bit of 2", Const (bit, "\002"));
+  ]
 
 (* The kind functions whose operands any dtype types: each checks its operands
    as v does. *)
 type unary_fn = { unary : P.unary; f : 'v 's. ('v, 's) P.E.t -> ('v, 's) P.E.t }
 
 type binary_fn = {
+  fn : string;
   binary : P.binary;
   g : 'v 's. ('v, 's) P.E.t -> ('v, 's) P.E.t -> ('v, 's) P.E.t;
 }
@@ -1371,18 +1370,18 @@ let unary_fns =
 let binary_fns =
   P.E.
     [
-      { binary = Add; g = add };
-      { binary = Sub; g = sub };
-      { binary = Mul; g = mul };
-      { binary = Fdiv; g = fdiv };
-      { binary = Idiv; g = idiv };
-      { binary = Mod; g = rem };
-      { binary = Pow; g = pow };
-      { binary = Maximum; g = maximum };
-      { binary = Minimum; g = minimum };
-      { binary = And; g = logand };
-      { binary = Or; g = logor };
-      { binary = Xor; g = logxor };
+      { fn = "add"; binary = Add; g = add };
+      { fn = "sub"; binary = Sub; g = sub };
+      { fn = "mul"; binary = Mul; g = mul };
+      { fn = "fdiv"; binary = Fdiv; g = fdiv };
+      { fn = "idiv"; binary = Idiv; g = idiv };
+      { fn = "rem"; binary = Mod; g = rem };
+      { fn = "pow"; binary = Pow; g = pow };
+      { fn = "maximum"; binary = Maximum; g = maximum };
+      { fn = "minimum"; binary = Minimum; g = minimum };
+      { fn = "logand"; binary = And; g = logand };
+      { fn = "logor"; binary = Or; g = logor };
+      { fn = "logxor"; binary = Xor; g = logxor };
     ]
 
 let test_unary_fn r =
@@ -1390,7 +1389,8 @@ let test_unary_fn r =
     (fun (D.Any dt) ->
       let x = P.E.input 0 dt in
       let msg = D.name dt and f () = r.f x in
-      if P.accepts1 (Unary r.unary) dt dt then takes ~msg f else refuses ~msg f)
+      if P.accepts1 (Unary r.unary) dt dt then takes ~msg f
+      else refuses ~msg ~by:(unary_name r.unary) f)
     D.all
 
 let test_binary_fn r =
@@ -1398,8 +1398,36 @@ let test_binary_fn r =
     (fun (D.Any dt) ->
       let x = P.E.input 0 dt in
       let msg = D.name dt and f () = r.g x x in
-      if P.accepts2 (Binary r.binary) dt then takes ~msg f else refuses ~msg f)
+      if P.accepts2 (Binary r.binary) dt then takes ~msg f
+      else refuses ~msg ~by:r.fn f)
     D.all
+
+(* The functions whose kind or dtype is an argument. *)
+let test_bitcast_fn () =
+  let check (D.Any a) (D.Any b) =
+    let msg = strf "%s %s" (D.name a) (D.name b) in
+    let f () = P.E.bitcast b (P.E.input 0 a) in
+    if P.accepts1 Bitcast a b then takes ~msg f
+    else refuses ~msg ~by:"bitcast" f
+  in
+  List.iter (fun a -> List.iter (check a) D.all) D.all
+
+let test_fma_fn () =
+  let check (D.Any dt) =
+    let x = P.E.input 0 dt in
+    let msg = D.name dt and f () = P.E.fma x x x in
+    if P.accepts3 Fma dt dt then takes ~msg f else refuses ~msg ~by:"fma" f
+  in
+  List.iter check D.all
+
+let test_binary_of () =
+  let check (D.Any dt) (k, kind) =
+    let x = P.E.input 0 dt in
+    let msg = strf "%s %s" kind (D.name dt) and f () = P.E.binary k x x in
+    if P.accepts2 (Binary k) dt then takes ~msg f
+    else refuses ~msg ~by:"binary" f
+  in
+  List.iter (fun dt -> List.iter (check dt) binaries) D.all
 
 let leaf_refusals : (string * (unit -> unit)) list =
   [
@@ -1442,7 +1470,7 @@ let shared_constant (q : P.t) =
 let law_of_exprs d =
   (* The odd outputs from a second build, so that every node they reach is a
      value apart from the first build's and merges by its structure. *)
-  let first = Array.map any (typed d) and second = Array.map any (typed d) in
+  let first = typed d and second = typed d in
   let out k i = if k mod 2 = 0 then first.(i) else second.(i) in
   let q =
     P.of_exprs ~ins:(Iarray.of_array d.ins)
@@ -1542,7 +1570,7 @@ let test_of_exprs_refuses (_, ins, outs) =
 let substituted ~ins f d picked =
   let e = typed ~leaf:f d in
   P.of_exprs ~ins:(Iarray.of_array ins)
-    (Iarray.of_array (Array.map (fun o -> any e.(o)) picked))
+    (Iarray.of_array (Array.map (Array.get e) picked))
 
 let law_subst (d, off) =
   let reached = reach d d.outs in
@@ -1612,11 +1640,11 @@ let without k a =
 
 (* The substitution that binds operand [k] of [ins] to [x]: [In k] is [x], and
    [In i] for [i > k] is [In (i - 1)]. *)
-let binds ins k x : P.node -> ex option = function
+let binds ins k x : P.node -> P.E.any option = function
   | P.In i when i = k -> Some x
   | In i when i > k ->
       let (D.Any dt) = ins.(i) in
-      Some (Ex (P.E.input (i - 1) dt))
+      Some (P.E.any (P.E.input (i - 1) dt))
   | In _ | Coord _ | Const _ | Op1 _ | Op2 _ | Op3 _ -> None
 
 (* [d]'s operand [k] bound to [x], an expression over its other operands: the
@@ -1647,8 +1675,8 @@ let law_bind (d, k, x) =
   cover "an operand after k" (k < Array.length d.ins - 1);
   cover "k is 0" (k = 0);
   let (D.Any dt) = d.ins.(k) in
-  let (Ex e) = (typed x).(x.outs.(0)) in
-  check_bind d k (Ex (P.E.cast dt e))
+  let e = (typed x).(x.outs.(0)) in
+  check_bind d k (P.E.node (Op1 (Cast, D.Any dt, e)))
 
 let test_bind_leaf (_, d, k, x) = check_bind (drawn_of d) k x
 
@@ -1661,17 +1689,17 @@ let bind_leaves =
     ( "an operand",
       p [| f32; f32 |] [| P.In 0; In 1; Op2 (Binary Add, 0, 1) |] [| 2 |],
       0,
-      Ex (P.E.input 0 D.Float32) );
+      P.E.any (P.E.input 0 D.Float32) );
     ( "a coordinate",
       p [| i64; f32 |]
         [| P.In 0; In 1; Op1 (Cast, f32, 0); Op2 (Binary Mul, 2, 1) |]
         [| 3 |],
       0,
-      Ex (P.E.coord 1) );
+      P.E.any (P.E.coord 1) );
     ( "a constant, output as p's In k",
       p [| f32; f64 |] [| P.In 0; In 1 |] [| 0; 1 |],
       0,
-      Ex (P.E.const D.Float32 2.5) );
+      P.E.any (P.E.const D.Float32 2.5) );
   ]
 
 (* A program of a float32 operand, a float64 operand and a coordinate, each an
@@ -1804,10 +1832,10 @@ let law_with_constants (d, cs) =
   equal ~msg:"node for node" structural
     (program { d with ins; nodes = Array.map const d.nodes })
     q;
-  let f : P.node -> ex option = function
+  let f : P.node -> P.E.any option = function
     | In k when k >= kept ->
         let (D.Any dt) = d.ins.(k) in
-        Some (Ex (P.E.const dt (element dt (const_bits cs.(k - kept)))))
+        Some (P.E.any (P.E.const dt (element dt (const_bits cs.(k - kept)))))
     | _ -> None
   in
   equal ~msg:"subst's program" structural
@@ -2519,7 +2547,8 @@ let tests =
       ];
     group "dtype"
       [
-        prop "dtype is each node's as dtype states" drawn law_dtype;
+        prop "dtype and dtypes are each node's as dtype states" drawn law_dtype;
+        prop "fold gives each node over its operands' values" drawn law_fold;
         cases "dtype raises for a node past the program or negative"
           ~id:string_of_int [ 1; -1 ] test_dtype_refuses;
       ];
@@ -2555,13 +2584,24 @@ let tests =
         cases "each operator makes the node of the function it names"
           ~id:(fun (n, _, _, _) -> n)
           operators test_operator;
-        test "a constructor raises where v refuses its node" test_constructors;
-        cases "a kind function of one operand raises where v refuses its node"
+        test "node takes a kind over the dtypes of its domain alone"
+          test_node_domains;
+        cases "node raises for a leaf v refuses, and an operand" ~id:fst
+          refused_leaves (fun (_, nd) ->
+            refuses ~by:"node" (fun () -> P.E.node nd));
+        cases
+          "a kind function of one operand raises, naming itself, where v \
+           refuses its node"
           ~id:(fun r -> unary_name r.unary)
           unary_fns test_unary_fn;
-        cases "a kind function of two operands raises where v refuses its node"
+        cases
+          "a kind function of two operands raises, naming itself, where v \
+           refuses its node"
           ~id:(fun r -> binary_name r.binary)
           binary_fns test_binary_fn;
+        test "bitcast raises where v refuses its node" test_bitcast_fn;
+        test "fma raises where v refuses its node" test_fma_fn;
+        test "binary raises where v refuses its node" test_binary_of;
         cases "input, coord and const raise as stated" ~id:fst leaf_refusals
           test_leaf_refuses;
       ];

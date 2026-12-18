@@ -218,10 +218,10 @@ let make_plan (prog : P.t) tangents =
   let n = Iarray.length prog.ins in
   let one k (p : P.t) = P.pick [| k |] p in
   let marked = Array.init n (fun i -> i = 0 || tangents.(i - 1)) in
-  let b = Scalar.start prog ~tangents:marked ~extra:[||] in
+  let d = Scalar.derivative prog ~tangents:marked ~extra:[||] in
   let tangent =
-    match Scalar.tangent b 1 with
-    | Some t -> Some (Scalar.finish b ~outs:[| t |])
+    match Scalar.tangent d 1 with
+    | Some t -> Some (Scalar.program d ~outs:[| t |])
     | None -> None
   in
   let count = Array.fold_left (fun c t -> if t then c + 1 else c) 1 tangents in

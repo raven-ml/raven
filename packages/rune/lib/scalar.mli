@@ -5,15 +5,12 @@
 
 (** Tangents, parts and transposes of scalar programs.
 
-    A {e derivative builder} holds a scalar program ([Nx_kernel.Prog.t]), its
-    outputs' tangents ({!tangent}), and the nodes added to it since
-    ({!section-nodes}). A tangent is a node over the program's operands and the
-    tangents of those that have one, or nothing for zero. Only float and complex
-    nodes have tangents, and an added node has none. Operand [i] of the program
-    a builder builds is the program's operand [i]. The tangents' operands come
-    next, in the order of the operands that have one, and the {e extra} operands
-    last. Every node, output and operand index given to a builder must be one it
-    has.
+    A {e derivative} ({!t}) of a scalar program ([Nx_kernel.Prog.t]) is the
+    program's outputs and their tangents, as expressions over one run of
+    operands: the program's, then the tangents of those that have one, in the
+    order of the operands, then the {e extra} operands. A tangent is [None] for
+    zero. Only a float or complex expression has one. Every output and operand
+    index given to a derivative must be one it has.
 
     Each kind's tangent is its derivative applied to its operands' tangents
     ({!Nx_kernel.Prog.type-unary} and its siblings). At its kinks, [Abs] at a
@@ -27,50 +24,43 @@ module P := Nx_kernel.Prog
 module D := Nx_array.Dtype
 
 type t
-(** The type for derivative builders. *)
+(** The type for derivatives. *)
 
-val start : P.t -> tangents:bool array -> extra:D.any array -> t
-(** [start p ~tangents ~extra] is the builder of [p]. Operand [i] of [p] has a
-    tangent where [tangents.(i)] holds and its dtype is {!tangible}. [extra]
-    gives the extra operands' dtypes. [tangents] must have one element per
-    operand of [p]. *)
-
-val ins : t -> D.any array
-(** [ins b] is the dtypes of [b]'s operands. *)
+val derivative : P.t -> tangents:bool array -> extra:D.any array -> t
+(** [derivative p ~tangents ~extra] is the derivative of [p]. Operand [i] of [p]
+    has a tangent where [tangents.(i)] holds and its dtype is {!tangible}.
+    [extra] gives the extra operands' dtypes. [tangents] must have one element
+    per operand of [p]. *)
 
 val outputs : t -> int
-(** [outputs b] is the number of outputs of [b]'s program. *)
+(** [outputs d] is the number of outputs of [d]'s program. *)
 
-val value : t -> int -> int
-(** [value b k] is the node of [b]'s output [k]. *)
+val value : t -> int -> P.E.any
+(** [value d k] is output [k]. *)
 
-val tangent : t -> int -> int option
-(** [tangent b k] is the node of the tangent of [b]'s output [k], [None] for
-    zero. *)
+val tangent : t -> int -> P.E.any option
+(** [tangent d k] is the tangent of output [k], [None] for zero. *)
 
-val operand : t -> int -> int
-(** [operand b j] adds a node to [b] that reads [b]'s operand [j], and is its
-    index. *)
+val extra : t -> P.E.any list
+(** [extra d] is the extra operands, in order. *)
 
-val dtype : t -> int -> D.any
-(** [dtype b n] is node [n]'s dtype. *)
+val program : t -> outs:P.E.any array -> P.t
+(** [program d ~outs] is the program of [outs] over [d]'s operands
+    ({!Nx_kernel.Prog.of_exprs}). *)
 
-(** {1:nodes Nodes}
+(** {1:nodes Expressions} *)
 
-    Each of {!const} to {!where}, applied to [b], adds a node to [b] and is the
-    node's index, as {!operand} does. The node has no tangent. *)
+val dtype : P.E.any -> D.any
+val const : D.any -> float -> P.E.any
 
-val const : t -> D.any -> float -> int
-val cast : t -> D.any -> int -> int
-val mul : t -> int -> int -> int
-val sub : t -> int -> int -> int
-val exp : t -> int -> int
-val equal : t -> int -> int -> int
-val where : t -> int -> int -> int -> int
+val cast : D.any -> P.E.any -> P.E.any
+(** [cast dt x] is [x] in [dt], [x] itself where it is of [dt]. *)
 
-val finish : t -> outs:int array -> P.t
-(** [finish b ~outs] is [b]'s program with outputs [outs]. It holds the nodes
-    these outputs reach, each distinct subexpression once. *)
+val mul : P.E.any -> P.E.any -> P.E.any
+val sub : P.E.any -> P.E.any -> P.E.any
+val exp : P.E.any -> P.E.any
+val equal : P.E.any -> P.E.any -> P.E.any
+val where : P.E.any -> P.E.any -> P.E.any -> P.E.any
 
 val tangible : D.any -> bool
 (** [tangible dt] is [true] iff [dt] is a float or complex dtype. *)
