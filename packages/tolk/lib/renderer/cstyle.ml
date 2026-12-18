@@ -241,6 +241,14 @@ let special l v =
   else if Float.sign_bit v then "-" ^ l.infinity
   else l.infinity
 
+(* The constant [c] as a float32 literal, or [None] for a NaN, which the base
+   rule writes from its bits. *)
+let f32_literal l c =
+  match cval c with
+  | `Float v when Float.is_nan v -> None
+  | `Float v when not (Float.is_finite v) -> Some (special l v)
+  | _ -> Some (const_str c ^ "f")
+
 (* A NaN constant is a bitcast of its bits, which a conversion of the language's
    NaN would lose: its sign and payload, a signalling NaN's quiet bit included.
    A float64 NaN with bits 0x7ff0000020000000 is [__builtin_bit_cast(double,
@@ -1304,6 +1312,11 @@ let callees uops =
   |> List.fold_left (fun a c -> if List.memq c a then a else c :: a) []
   |> List.rev
 
+(* The instructions of the program [uops] and of the bodies among its
+   [callees]. *)
+let reached callees uops =
+  List.concat_map (fun c -> if is Op.Linear c then src c else []) callees @ uops
+
 (* The bodies that a call compiled on its own calls ({!Ops.call_info}): a
    compiler keeps them out of line, so that it compiles each once however many
    calls it has. *)
@@ -1357,14 +1370,13 @@ let program l uops =
           (String.concat "\n" (texts lines))
   in
   let name, kernel, bufs, statement = render_uops l uops in
-  let bodies = List.filter (is Op.Linear) callees in
   {
     parts = List.map declare callees;
     name;
     kernel;
     statement;
     bufs;
-    uops = List.concat_map src bodies @ uops;
+    uops = reached callees uops;
   }
 
 let prefix = function [] -> None | p -> Some p
@@ -2498,16 +2510,33 @@ let clang_in_pieces ~piece = clang_cut ~piece ~long:0
 
 (* Metal *)
 
+(* The field [x], [y] or [z] of [base] for the axis ['0'] to ['2']. *)
+let axis_field base c = strf "%s.%c" base "xyz".[Char.code c - Char.code '0']
+
 (* Metal can turn [s < 1 ? s : 1] for a square [s] into saturation, which gives
    zero at a NaN where the comparison selects one. Metal has no inline asm. A
    volatile read keeps the comparison's operand opaque at its type. *)
 let metal_opaque ctx u =
   strf "({volatile %s z = %s; z;})" (render_scalar ctx.lang (dtype u)) ctx.%{u}
 
+(* A bitcast of a value is [as_type] of its scalar types; one of an address is
+   the base rule's cast. *)
+let metal_bitcast =
+  Pattern_matcher.fold (fun () ->
+      [
+        rule_ctx (Upat.op ~name:"x" Op.Bitcast) (fun ctx m ->
+            let x = m "x" and l = ctx.lang in
+            let s = nth x 0 in
+            if is_ptr (addrspace x) then None
+            else
+              Some
+                (l.bitcast
+                   (render_scalar l (dtype x))
+                   (render_scalar l (dtype s))
+                   ctx.%{s}));
+      ])
+
 let metal_lang =
-  let axis base c =
-    strf "%s.%c" base (Char.chr (Char.code 'x' + Char.code c - Char.code '0'))
-  in
   {
     cstyle with
     kernel_typedef = (fun _ -> "kernel void");
@@ -2515,7 +2544,7 @@ let metal_lang =
     smem_prefix = "threadgroup __attribute__((aligned(16))) ";
     barrier = "threadgroup_barrier(mem_flags::mem_threadgroup);";
     float4 = Fun.id;
-    code_for_workitem = [ ('g', axis "gid"); ('l', axis "lid") ];
+    code_for_workitem = [ ('g', axis_field "gid"); ('l', axis_field "lid") ];
     extra_args =
       [
         "uint3 gid [[threadgroup_position_in_grid]]";
@@ -2524,7 +2553,7 @@ let metal_lang =
     type_map =
       (Dtype.Uint32, "uint") :: (Dtype.Bfloat16, "bfloat") :: cstyle.type_map;
     bitcast = strf "as_type<%s>((%s)(%s))";
-    (* Metal's vector types are named after one-word elements *)
+    (* Metal names a vector after its element's one-word name. *)
     vector_names =
       Dtype.
         [
@@ -2536,32 +2565,17 @@ let metal_lang =
         [
           opaque_constants ~hide:metal_opaque Constants
             Dtype.[ Float16; Bfloat16; Float32 ];
-          Pattern_matcher.fold (fun () ->
-              [
-                rule_ctx (Upat.op ~name:"x" Op.Bitcast) (fun ctx m ->
-                    let x = m "x" and l = ctx.lang in
-                    if is_ptr (addrspace x) then None
-                    else
-                      let s = nth x 0 in
-                      Some
-                        (l.bitcast
-                           (render_scalar l (dtype x))
-                           (render_scalar l (dtype s))
-                           ctx.%{s}));
-              ]);
+          metal_bitcast;
           base_rewrite;
         ];
   }
 
-(* upcast to float32 the operations that have no bfloat16: Metal computes them
-   in float, and a float does not convert to a bfloat implicitly *)
+(* The operations Metal has no bfloat16 form of compute in float32 and convert
+   back explicitly, since a float does not convert to a bfloat implicitly. *)
 let metal_extra_matcher =
-  Pattern_matcher.concat
-    [
-      pm_narrow_uint;
-      pm_wrap_signed;
-      pm_defined_div_shift;
-      Pattern_matcher.v (fun () -> [
+  let in_float32 =
+    Pattern_matcher.v (fun () ->
+        [
           rule
             (Upat.v
                ~op:(Op.Set.of_list Op.[ Sqrt; Exp2; Log2; Sin; Trunc ])
@@ -2569,31 +2583,33 @@ let metal_extra_matcher =
             (fun m ->
               let x = m "x" in
               let wide = List.map (fun v -> cast v Dtype.Float32) (src x) in
-              let computed = Ops.v ~src:wide ~arg:(arg x) (op x) in
-              Some (cast computed Dtype.Bfloat16));
-        ]);
+              Some (cast (Ops.v ~src:wide ~arg:(arg x) (op x)) Dtype.Bfloat16));
+        ])
+  in
+  Pattern_matcher.concat
+    [
+      pm_narrow_uint;
+      pm_wrap_signed;
+      pm_defined_div_shift;
+      in_float32;
       pm_manual_bf16_cast;
     ]
 
 (* Apple7's compiler service fails on a product of bfloat16 matrices with an
    operand it knows, such as literal zeros. A product into float32 multiplies
-   them as float matrices: bfloat16 has float32's exponents, so the product
-   of two bfloat16 values is exact in float32 while it stays in float32's
-   normal range, and the sums are float32's, as before. A product into bfloat16
-   stays one of bfloat16 matrices, whose sums widening would round
-   elsewhere; its helper is never inlined, so the compiler does not see the
-   operand. *)
+   them as float matrices: bfloat16 has float32's exponents, so the product of
+   two bfloat16 values is exact in float32 while it stays in float32's normal
+   range, and the sums are float32's, as before. A product into bfloat16 stays
+   one of bfloat16 matrices, whose sums widening would round elsewhere; its
+   helper is never inlined, so the compiler does not see the operand. *)
 let metal_wmma l (name, _, dtype_in, dtype_out, _) =
   let vec dt = render_dtype l dt ~sz:2 ~addrspace:(Some Dtype.Reg) in
   let out = vec dtype_out and in_ = vec dtype_in in
-  let widened =
-    Dtype.equal dtype_in Dtype.Bfloat16 && Dtype.equal dtype_out Dtype.Float32
-  in
+  let bf16 = Dtype.equal dtype_in Dtype.Bfloat16 in
+  let widened = bf16 && Dtype.equal dtype_out Dtype.Float32 in
   let matrix = if widened then dtype_out else dtype_in in
   let opaque =
-    if Dtype.equal dtype_in Dtype.Bfloat16 && not widened then
-      "__attribute__((noinline)) "
-    else ""
+    if bf16 && not widened then "__attribute__((noinline)) " else ""
   in
   let read v i =
     if widened then strf "%s(%s[%d])" (render_scalar l matrix) v i
@@ -2634,7 +2650,7 @@ let metal_with compiler (target : Helpers.Target.t) =
     if not (String.starts_with ~prefix:"Apple" arch) then None
     else
       match number_from 5 arch with
-      | Some f -> Some f
+      | Some _ as family -> family
       | None -> invalid_arg (strf "%S is not an Apple GPU family" arch)
   in
   let from f = match family with Some n -> n >= f | None -> false in
@@ -2642,42 +2658,39 @@ let metal_with compiler (target : Helpers.Target.t) =
     ((not (Dtype.equal dt Dtype.Bfloat16)) || from 6)
     && not (Dtype.mem dt (Dtype.Float64 :: Dtype.fp8s))
   in
-  (* fma of halves is "Correctly rounded" from Apple GPU family 4, fast math
-     off (MSL 4.1, Table 8.3; Compiler_metal); bfloat's table has no fma. *)
+  (* fma of halves is "Correctly rounded" from Apple GPU family 4, fast math off
+     (MSL 4.1, Table 8.3; Compiler_metal); bfloat's table has no fma. *)
   let fma dt =
     Dtype.equal dt Dtype.Float32 || (Dtype.equal dt Dtype.Float16 && from 4)
   in
   (* Fitted on an M1 Max (Apple7, 32 GPU cores): a float32 product of 1024
-     squared ran 1.18x faster keeping 32768 threads after its core's splits
-     than 16384, and a half vector times 16384 by 8192 1.74x faster
-     streaming with 16384 threads than 32768.
-
-     A launch selects a member of a power-of-two count of workgroups, laid
-     at a multiple of it, by an equality on the workgroup index, which
-     Metal's front end threads into a switch after each call: 874 switches
-     of 23,261 cases at 878 one-workgroup members, none for members of 3,
-     5, 6 or 12 workgroups. Under macOS 26.3 the time Metal then takes to
-     build the pipeline, a member, is least at 40 members (4.6-5.3 ms, 0.2 s
-     in all) and grows past them: 5.9-7.0 ms at 48, 7.5-10.3 at 64, 23-36 at
-     96 and 48-117 at 128, for one and two workgroups a member, three cold
-     builds each at load 4-6. 128 members of 4 or 8 workgroups took
-     6.2-6.4 s, of 3 or 6 workgroups 0.2 s, and 878 one-workgroup members
-     did not build in 4 minutes.
-
-     A threadgroup holds at most 1024 threads from Apple GPU family 4 and
-     512 on Apple2 and Apple3 ("Maximum threads per threadgroup", Metal's
-     feature set tables). A GPU of no Apple family (Mac2), which the tables
-     no longer list, keeps the 1024 every Metal renderer held. *)
+     squared ran 1.18x faster keeping 32768 threads after its core's splits than
+     16384, and a half vector times 16384 by 8192 1.74x faster streaming with
+     16384 threads than 32768. *)
+  let core_threads = 32768 and stream_threads = 16384 in
+  (* A launch selects a member of a power-of-two count of workgroups, laid at a
+     multiple of it, by an equality on the workgroup index, which Metal's front
+     end threads into a switch after each call: 874 switches of 23,261 cases at
+     878 one-workgroup members, none for members of 3, 5, 6 or 12 workgroups.
+     Under macOS 26.3 the time Metal then takes to build the pipeline, a member,
+     is least at 40 members (4.6-5.3 ms, 0.2 s in all) and grows past them:
+     5.9-7.0 ms at 48, 7.5-10.3 at 64, 23-36 at 96 and 48-117 at 128, for one
+     and two workgroups a member, three cold builds each at load 4-6. 128
+     members of 4 or 8 workgroups took 6.2-6.4 s, of 3 or 6 workgroups 0.2 s,
+     and 878 one-workgroup members did not build in 4 minutes. *)
+  let launch_members = 40 in
+  (* A threadgroup holds at most 1024 threads from Apple GPU family 4 and 512 on
+     Apple2 and Apple3 ("Maximum threads per threadgroup", Metal's feature set
+     tables). A GPU of no Apple family (Mac2), which the tables no longer list,
+     keeps the 1024 every Metal renderer held. *)
   let local_threads_max =
     match family with Some f when f < 4 -> 512 | _ -> 1024
   in
-  Renderer.v ~name:"MetalRenderer" ~launch_members:40 ~launch_locals:false
-    ~local_threads_max
-    ~core_threads:32768 ~stream_threads:16384
+  Renderer.v ~name:"MetalRenderer" ~launch_members ~launch_locals:false
+    ~local_threads_max ~core_threads ~stream_threads
     ~tensor_cores:(if from 7 then Tc.metal else [])
     ~extra_matcher:metal_extra_matcher ~packed_args:true
-    ~code_for_op:metal_lang.code_for_op
-    ~native ~fma
+    ~code_for_op:metal_lang.code_for_op ~native ~fma
     ~render:(render metal_kernel metal_lang)
     ~compiler:(compiler ()) target
 
@@ -2685,40 +2698,37 @@ let metal target = metal_with Compiler_metal.compiler target
 
 (* CUDA *)
 
-let nms =
-  List.map (String.make 1) (List.of_seq (String.to_seq "xyzwabcdefghijkl"))
+(* The names of a vector's lanes, as its struct's fields and its constructor's
+   parameters. *)
+let lane_names =
+  List.init 16 (fun i -> String.make 1 "xyzwabcdefghijkl".[i])
   @ List.init 16 (fun i -> strf "v%d" (i + 16))
-
-let rec take n = function x :: l when n > 0 -> x :: take (n - 1) l | _ -> []
 
 (* An e5m2 conversion, a constant's or a cast's, past the greatest finite value
    57344 is an infinity: cuda_fp8.hpp's __NV_NOSAT conversion gives one from
    61440, the tie to even past it, where __nv_fp8_e5m2's constructor saturates
    (__NV_SATFINITE). A double converts once; every other source is exact in
    float32 below 61440. e4m3, which has no infinity, saturates, as its
-   constructor does. A NaN constant stays written from its bits. *)
+   constructor does. *)
 let cuda_e5m2 ctx from v =
   ctx.lang.bitcast "__nv_fp8_e5m2" "unsigned char"
     (strf "__nv_cvt_%s_to_fp8(%s, __NV_NOSAT, __NV_E5M2)" from v)
 
 let cuda_fp8_rewrite =
-  Pattern_matcher.fold
-    (fun () -> [
-      rule_ctx (cast_of ~dtype:[ Dtype.Fp8e5m2 ] c) (fun ctx m ->
-          match cval (m "c") with
-          | `Float v when Float.is_nan v -> None
-          | `Float v when not (Float.is_finite v) ->
-              Some (cuda_e5m2 ctx "float" (special ctx.lang v))
-          | _ -> Some (cuda_e5m2 ctx "float" (const_str (m "c") ^ "f")));
-      rule_ctx (Upat.op ~dtype:[ Dtype.Fp8e5m2 ] ~name:"x" Op.Cast)
-        (fun ctx m ->
-          let s = nth (m "x") 0 in
-          match dtype s with
-          | _ when is Op.Const s -> None
-          | Dtype.Float64 -> Some (cuda_e5m2 ctx "double" ctx.%{s})
-          | Dtype.Float32 -> Some (cuda_e5m2 ctx "float" ctx.%{s})
-          | _ -> Some (cuda_e5m2 ctx "float" (strf "(float)(%s)" ctx.%{s})));
-    ])
+  Pattern_matcher.fold (fun () ->
+      [
+        rule_ctx (cast_of ~dtype:[ Dtype.Fp8e5m2 ] c) (fun ctx m ->
+            Option.map (cuda_e5m2 ctx "float") (f32_literal ctx.lang (m "c")));
+        rule_ctx (Upat.op ~dtype:[ Dtype.Fp8e5m2 ] ~name:"x" Op.Cast)
+          (fun ctx m ->
+            let s = nth (m "x") 0 in
+            if is Op.Const s then None
+            else
+              match dtype s with
+              | Dtype.Float64 -> Some (cuda_e5m2 ctx "double" ctx.%{s})
+              | Dtype.Float32 -> Some (cuda_e5m2 ctx "float" ctx.%{s})
+              | _ -> Some (cuda_e5m2 ctx "float" (strf "(float)(%s)" ctx.%{s})));
+      ])
 
 (* NVRTC has no statement expressions: CUDA hides a constant behind a call of
    [tg_opaque], which {!cuda_kernel} defines where a comparison needs it. *)
@@ -2751,12 +2761,8 @@ let cuda_lang =
   let h name =
     unary (fun x dt -> strf "%s%s(%s)" (if half dt then "h" else "") name x)
   in
-  let axis base c =
-    strf "%s.%c" base (Char.chr (Char.code 'x' + Char.code c - Char.code '0'))
-  in
   {
     cstyle with
-    (* https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html *)
     kernel_typedef = strf "extern \"C\" __global__ void __launch_bounds__(%d)";
     smem_prefix = "__shared__ __align__(16) ";
     inline_prefix = "__device__";
@@ -2765,7 +2771,8 @@ let cuda_lang =
     barrier = "__syncthreads();";
     float4 = (fun t -> "make_" ^ t);
     gep_arr_threshold = 8;
-    code_for_workitem = [ ('g', axis "blockIdx"); ('l', axis "threadIdx") ];
+    code_for_workitem =
+      [ ('g', axis_field "blockIdx"); ('l', axis_field "threadIdx") ];
     code_for_op =
       override code_for_op
         Op.
@@ -2803,17 +2810,19 @@ let cuda_lang =
 
 (* Asynchronous copies
 
-   A store into shared memory of a load from global memory of 8 or 16 bytes
-   is PTX's [cp.async], which copies without the thread waiting for
-   it; a gated load ignores its source where its gate fails and copies zeros
-   (PTX ISA §9.7.10.28.3.1, [ignore-src]). A thread waits only for its own
-   copies, so every barrier of a kernel holding one first waits for all of
-   them ([cp.async.wait_all]), then for the workgroup (CUDA C++ Programming
-   Guide §4.12.1: "if you use LDGSTS to prefetch some data that will be
-   shared with other threads, a __syncthreads() is necessary after
-   synchronizing with the LDGSTS completion mechanism"). *)
+   A store into shared memory of a load from global memory of 8 or 16 bytes is
+   PTX's [cp.async], which copies without the thread waiting for it; a gated
+   load ignores its source where its gate fails and copies zeros (PTX ISA
+   §9.7.10.28.3.1, [ignore-src]). A thread waits only for its own copies, so
+   every barrier of a kernel holding one first waits for all of them
+   ([cp.async.wait_all]), then for the workgroup (CUDA C++ Programming Guide
+   §4.12.1: "if you use LDGSTS to prefetch some data that will be shared with
+   other threads, a __syncthreads() is necessary after synchronizing with the
+   LDGSTS completion mechanism"). *)
 
-let zeros u =
+(* Whether [u] is [+0], or a vector of them: the zero bits a copy that ignores
+   its source writes. *)
+let is_zero u =
   let zero c =
     (is Op.Const c || (is Op.Cast c && is Op.Const (nth c 0)))
     &&
@@ -2824,27 +2833,34 @@ let zeros u =
   in
   zero u || (is Op.Stack u && List.for_all zero (src u))
 
-(* The bytes [u] copies asynchronously, if it is such a store. *)
+(* The bytes [u] copies asynchronously, if it is such a store: of a whole load,
+   ungated or gated with a zero alternative. *)
 let async_bytes u =
   match (op u, src u) with
-  | Op.Store, [ bidx; var ] when addrspace bidx = Some Dtype.Local -> (
-      let from = if is Op.Load var then Some (nth var 0) else None in
+  | Op.Store, [ bidx; var ]
+    when addrspace bidx = Some Dtype.Local && is Op.Load var ->
+      let from = nth var 0 in
       let bytes = max_numel bidx * Dtype.itemsize (dtype bidx) in
-      match (from, src var) with
-      | Some from, ([ _ ] | [ _; _; _ ])
-        when addrspace from = Some Dtype.Global
-             && max_numel from = max_numel bidx
-             && List.mem bytes [ 8; 16 ]
-             && (List.length (src var) = 1 || zeros (nth var 1)) ->
-          Some bytes
-      | _ -> None)
+      let zero_or_ungated =
+        match src var with
+        | [ _ ] -> true
+        | [ _; alt; _ ] -> is_zero alt
+        | _ -> false
+      in
+      if
+        addrspace from = Some Dtype.Global
+        && max_numel from = max_numel bidx
+        && List.mem bytes [ 8; 16 ]
+        && zero_or_ungated
+      then Some bytes
+      else None
   | _ -> None
 
-(* The copy of [bytes]: [.cg] caches a 16-byte copy in L2 alone; an 8-byte
-   copy has only [.ca], which caches in L1 too (PTX ISA §9.7.10.28.3.1:
-   "cp-size can only be 4, 8 and 16", [.cg] takes 16). A store of 4 bytes,
-   one value, stays a store: a shared-memory reduction stores so, and its
-   kernels keep their form. *)
+(* The copy of [bytes]: [.cg] caches a 16-byte copy in L2 alone; an 8-byte copy
+   has only [.ca], which caches in L1 too (PTX ISA §9.7.10.28.3.1: "cp-size can
+   only be 4, 8 and 16", [.cg] takes 16). A store of 4 bytes, one value, stays a
+   store: a shared-memory reduction stores so, and its kernels keep their
+   form. *)
 let cp_async_name = function 16 -> "tg_cp_async" | n -> strf "tg_cp_async%d" n
 
 let cp_async bytes =
@@ -2859,25 +2875,26 @@ let cp_async bytes =
     bytes
 
 let async_rewrite =
-  Pattern_matcher.fold
-    (fun () -> [
-      rule_ctx
-        (Upat.op ~name:"x" ~src:[ Upat.var "bidx"; Upat.var "var" ] Op.Store)
-        (fun ctx m ->
-          let x = m "x" and var = m "var" in
-          match async_bytes x with
-          | None -> None
-          | Some bytes ->
-              let ignore =
-                match src var with
-                | [ _; _; gate ] -> strf "!(%s)" ctx.%{gate}
-                | _ -> "0"
-              in
-              Some
-                (strf "%s(%s, %s, %s);" (cp_async_name bytes)
-                   (render_ptr ctx (m "bidx"))
-                   (render_ptr ctx (nth var 0)) ignore));
-    ])
+  Pattern_matcher.fold (fun () ->
+      [
+        rule_ctx
+          (Upat.op ~name:"x" ~src:[ Upat.var "bidx"; Upat.var "var" ] Op.Store)
+          (fun ctx m ->
+            let var = m "var" in
+            match async_bytes (m "x") with
+            | None -> None
+            | Some bytes ->
+                let ignore_src =
+                  match src var with
+                  | [ _; _; gate ] -> strf "!(%s)" ctx.%{gate}
+                  | _ -> "0"
+                in
+                Some
+                  (strf "%s(%s, %s, %s);" (cp_async_name bytes)
+                     (render_ptr ctx (m "bidx"))
+                     (render_ptr ctx (nth var 0))
+                     ignore_src));
+      ])
 
 let cuda_async_lang =
   {
@@ -2892,22 +2909,37 @@ let cuda_async_lang =
    constructor from an int calls, as it does for a bool or a char, converts
    three times to float, rounded up, down and towards zero, then compares and
    selects, to round once; from sm_90 it is one cvt.rn.bf16.s32. An integer
-   within 2^24 is exact in float32, so one conversion to float32, which
-   bfloat16 then rounds, rounds the same. A wider integer stays CUDA's: its
-   conversions round to odd, in fewer operations than a rounding to odd after
-   one conversion takes ({!Decomp_dtype.narrow}). *)
+   within 2^24 is exact in float32, so one conversion to float32, which bfloat16
+   then rounds, rounds the same. A wider integer stays CUDA's: its conversions
+   round to odd, in fewer operations than a rounding to odd after one conversion
+   takes ({!Decomp_dtype.narrow}). *)
 let pm_int_to_bf16 =
-  Pattern_matcher.v (fun () -> [
-      rule
-        (Upat.op ~dtype:[ Dtype.Bfloat16 ]
-           ~src:[ Upat.var ~dtype:(Dtype.Bool :: Dtype.ints) "x" ]
-           ~name:"y" Op.Cast)
-        (fun m ->
-          let x = m "x" in
-          if is Op.Const x || not (Decomp_dtype.exact x Dtype.Float32) then
-            None
-          else Some (cast (cast x Dtype.Float32) (dtype (m "y"))));
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        rule
+          (Upat.op ~dtype:[ Dtype.Bfloat16 ]
+             ~src:[ Upat.var ~dtype:(Dtype.Bool :: Dtype.ints) "x" ]
+             ~name:"y" Op.Cast)
+          (fun m ->
+            let x = m "x" in
+            if is Op.Const x || not (Decomp_dtype.exact x Dtype.Float32) then
+              None
+            else Some (cast (cast x Dtype.Float32) (dtype (m "y"))));
+      ])
+
+(* A conversion between 8-bit floats goes through float32. *)
+let pm_fp8_to_fp8 =
+  Pattern_matcher.v (fun () ->
+      [
+        rule
+          (Upat.op ~dtype:Dtype.fp8s
+             ~src:[ Upat.var ~dtype:Dtype.fp8s "x" ]
+             ~name:"y" Op.Cast)
+          (fun m ->
+            let x = m "x" and y = m "y" in
+            if Dtype.equal (dtype x) (dtype y) then None
+            else Some (cast (cast x Dtype.Float32) (dtype y)));
+      ])
 
 let cuda_extra_matcher ver =
   Pattern_matcher.concat
@@ -2916,30 +2948,21 @@ let cuda_extra_matcher ver =
        pm_wrap_signed;
        pm_defined_div_shift;
        create_non_native_float_pats ~casting:false Dtype.fp8s;
-       Pattern_matcher.v (fun () -> [
-           rule
-             (Upat.op ~dtype:Dtype.fp8s
-                ~src:[ Upat.var ~dtype:Dtype.fp8s "x" ]
-                ~name:"y" Op.Cast)
-             (fun m ->
-               let x = m "x" and y = m "y" in
-               if Dtype.equal (dtype x) (dtype y) then None
-               else Some (cast (cast x Dtype.Float32) (dtype y)));
-         ]);
+       pm_fp8_to_fp8;
      ]
     @ if ver < 90 then [ pm_int_to_bf16 ] else [])
 
 let cuda_vector_prefix l (dt, count) =
   let vec = render_dtype l dt ~sz:count ~addrspace:(Some Dtype.Reg)
   and scal = render_scalar l dt in
-  let names = take count nms in
+  let names = List.take count lane_names in
   let elems = String.concat ", " names in
-  let header = String.concat ", " (List.map (fun x -> scal ^ " " ^ x) names) in
+  let params = String.concat ", " (List.map (fun x -> scal ^ " " ^ x) names) in
   strf
     "struct __align__(%d) %s { %s %s; }; __device__ %s make_%s(%s) { %s \
      r={%s}; return r; }"
     (Dtype.itemsize dt * count)
-    vec scal elems vec vec header vec elems
+    vec scal elems vec vec params vec elems
 
 let cuda_wmma l (name, (n, m, k), dtype_in, dtype_out, upcast_sizes) =
   let dt_map_in = function
@@ -2962,7 +2985,7 @@ let cuda_wmma l (name, (n, m, k), dtype_in, dtype_out, upcast_sizes) =
   in
   let vec dt size = render_dtype l dt ~sz:size ~addrspace:(Some Dtype.Reg) in
   let ta = vec dtype_in sa and tb = vec dtype_in sb and tc = vec dtype_out sc in
-  (* 4 bytes is the size of a CUDA register *)
+  (* A CUDA register holds 4 bytes. *)
   let regs dt size = size * Dtype.itemsize dt / 4 in
   let na = regs dtype_in sa
   and nb = regs dtype_in sb
@@ -2975,7 +2998,8 @@ let cuda_wmma l (name, (n, m, k), dtype_in, dtype_out, upcast_sizes) =
       (List.init len (fun i -> strf "\"%s\"(%s_pk[%d])" kind name i))
   in
   let dt_in = dt_map_in dtype_in and dt_out = dt_map_out dtype_out in
-  (* mma operands => {c}, {a}, {b}, {c} *)
+  (* mma.sync writes its sum over its addend: its operands are {c}, {a}, {b},
+     {c}. *)
   String.concat "\n"
     [
       strf "__device__ %s __%s(%s a, %s b, %s c){" tc name ta tb tc;
@@ -2990,66 +3014,73 @@ let cuda_wmma l (name, (n, m, k), dtype_in, dtype_out, upcast_sizes) =
       "}";
     ]
 
-let cuda_kernel ?(copies = []) ?(prefix = []) l ~name
-    kernel bufs uops =
+let cuda_kernel ?(copies = []) ?(prefix = []) l ~name kernel bufs uops =
   let used = uops_to_dtypes uops in
   let uses p = List.exists (fun (dt, _) -> p dt) used in
   let is_fp8 dt = Dtype.mem dt Dtype.fp8s in
-  (* CUDA has no vector of unsigned bytes or shorts under the names written
-     here ([unsigned_short4]); a GPU that emulates a 16- or 8-bit float moves
-     its lanes as such vectors of its storage. *)
-  let vector (dt, count) =
-    (List.mem count [ 4; 8 ] && Dtype.mem dt [ Dtype.Float16; Dtype.Bfloat16 ])
-    || (List.mem count [ 2; 4; 8; 16 ] && is_fp8 dt)
-    || List.mem count [ 2; 4; 8; 16 ]
-       && Dtype.mem dt [ Dtype.Uint8; Dtype.Uint16 ]
+  (* The vectors CUDA's headers do not define: of halves and bfloat16 values, of
+     8-bit floats, and of unsigned bytes or shorts under the names written here
+     ([unsigned_short4]), as which a GPU that emulates a 16- or 8-bit float
+     moves its lanes. A vector that is an integer word is the word. *)
+  let undefined (dt, n) =
+    (not (word l dt n))
+    &&
+    match dt with
+    | Dtype.Float16 | Dtype.Bfloat16 -> n = 4 || n = 8
+    | dt ->
+        (is_fp8 dt || Dtype.mem dt Dtype.[ Uint8; Uint16 ])
+        && List.mem n [ 2; 4; 8; 16 ]
+  in
+  let hides_zeros =
+    let converted = converted_floats uops in
+    List.exists
+      (hides_constant ~converted:llvm_floats Zeros cuda_zeros converted)
+      uops
   in
   let defines =
-    [
-      "typedef unsigned int uint;";
-      "#define INFINITY (__int_as_float(0x7f800000))";
-      "#define NAN (__int_as_float(0x7fffffff))";
-      "template <class T, class F> __device__ __forceinline__ T tg_bitcast(F \
-       v) { union U { F f; T t; }; U u; u.f = v; return u.t; }";
-    ]
-    @ (let converted = converted_floats uops in
-       let hides =
-         hides_constant ~converted:llvm_floats Zeros cuda_zeros converted
-       in
-       if List.exists hides uops then cuda_opaque_defines else [])
-    @ (if uses is_fp8 then [ "#include <cuda_fp8.h>" ] else [])
-    @ (if uses (Dtype.equal Dtype.Float16) then [ "#include <cuda_fp16.h>" ]
-       else [])
-    @ (if uses (Dtype.equal Dtype.Bfloat16) then [ "#include <cuda_bf16.h>" ]
-       else [])
-    (* cuda_bf16.h defines the 2-lane vector [nv_bfloat162] and names its
-       constructor [make_bfloat162]. *)
-    @ (if List.exists (fun (dt, n) -> Dtype.equal dt Dtype.Bfloat16 && n = 2) used
-       then
-         [ "#define make_nv_bfloat162 make_bfloat162" ]
-       else [])
-    @ List.map cp_async copies
-    @ List.map (cuda_vector_prefix l)
-        (List.filter (fun (dt, n) -> vector (dt, n) && not (word l dt n)) used)
-    @ List.map (cuda_wmma l) (wmma_args uops)
+    List.concat
+      [
+        [
+          "typedef unsigned int uint;";
+          "#define INFINITY (__int_as_float(0x7f800000))";
+          "#define NAN (__int_as_float(0x7fffffff))";
+          "template <class T, class F> __device__ __forceinline__ T \
+           tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; \
+           }";
+        ];
+        (if hides_zeros then cuda_opaque_defines else []);
+        (if uses is_fp8 then [ "#include <cuda_fp8.h>" ] else []);
+        (if uses (Dtype.equal Dtype.Float16) then [ "#include <cuda_fp16.h>" ]
+         else []);
+        (if uses (Dtype.equal Dtype.Bfloat16) then [ "#include <cuda_bf16.h>" ]
+         else []);
+        (* cuda_bf16.h defines the 2-lane vector [nv_bfloat162] and names its
+           constructor [make_bfloat162]. *)
+        (if List.mem (Dtype.Bfloat16, 2) used then
+           [ "#define make_nv_bfloat162 make_bfloat162" ]
+         else []);
+        List.map cp_async copies;
+        List.map (cuda_vector_prefix l) (List.filter undefined used);
+        List.map (cuda_wmma l) (wmma_args uops);
+      ]
   in
   (* Its own definitions first, then the functions it calls. *)
   render_kernel l ~prefix:(defines @ prefix) ~name kernel bufs uops
 
 (* sm_89's facts are an RTX 5000 Ada's: its 100 SMs, and a copy's least trip
-   from memory, 0.32 us, times one SM's peak fill, 44 GB/s, which is 14080
-   bytes (a microbenchmark of one-stage cp.async copies of 16 bytes on a
-   small grid, and of one workgroup's copies a trip; DRAM 533 GB/s).
-   Sustaining 90% of a peak takes "about 1.3x" the bytes in flight of
-   minimum latency times peak throughput (Volkov, "Understanding Latency
-   Hiding on GPUs", UCB/EECS-2016-143, Sec. 6, printed p. 84): 18304. Other
-   parts are unmeasured and keep 0. *)
+   from memory, 0.32 us, times one SM's peak fill, 44 GB/s, which is 14080 bytes
+   (a microbenchmark of one-stage cp.async copies of 16 bytes on a small grid,
+   and of one workgroup's copies a trip; DRAM 533 GB/s). Sustaining 90% of a
+   peak takes "about 1.3x" the bytes in flight of minimum latency times peak
+   throughput (Volkov, "Understanding Latency Hiding on GPUs",
+   UCB/EECS-2016-143, Sec. 6, printed p. 84): 18304. Other parts are unmeasured
+   and keep 0. *)
 let sm89_units = 100
 let sm89_in_flight = 18304
 
-(* sm_89's L2 is that of the part its facts were measured on, fudge's RTX
-   5000 Ada: 64 MiB, its CUDA's cudaDevAttrL2CacheSize. Other sm_89 parts
-   hold other caches and take the same programs ({!Renderer.t.l2}). *)
+(* sm_89's L2 is that of the part its facts were measured on, fudge's RTX 5000
+   Ada: 64 MiB, its CUDA's cudaDevAttrL2CacheSize. Other sm_89 parts hold other
+   caches and take the same programs ({!Renderer.t.l2}). *)
 let sm89_l2 = 64 * 1024 * 1024
 
 (* The registers the heuristic lets a thread's values hold
@@ -3074,8 +3105,8 @@ let cuda_renderer ~sync compiler (target : Helpers.Target.t) =
     && ((not (Dtype.mem dt Dtype.fp8_ocp)) || ver >= 89)
     && not (Dtype.mem dt Dtype.fp8_fnuz)
   in
-  (* __hfma "Performs half fused multiply-add in round-to-nearest-even mode
-     ... rounding the result once", and likewise of nv_bfloat16 (cuda_fp16.h,
+  (* __hfma "Performs half fused multiply-add in round-to-nearest-even mode ...
+     rounding the result once", and likewise of nv_bfloat16 (cuda_fp16.h,
      cuda_bf16.h, CUDA 13.4), where the capability has the type. *)
   let fma dt =
     Dtype.mem dt Dtype.[ Float32; Float64 ]
@@ -3083,18 +3114,13 @@ let cuda_renderer ~sync compiler (target : Helpers.Target.t) =
     || (Dtype.equal dt Dtype.Bfloat16 && ver >= 80)
   in
   let compiler = compiler () in
-  (* cp.async "Requires sm_80 or higher" (PTX ISA §9.7.10.28.3.1). A kernel
-     that copies asynchronously renders its barriers to wait for the copies. *)
+  (* cp.async "Requires sm_80 or higher" (PTX ISA §9.7.10.28.3.1). A kernel that
+     copies asynchronously renders its barriers to wait for the copies. *)
   let async_copy = ver >= 80 && not sync in
-  let render uops =
+  let render_cuda uops =
     (* The program's choices read the bodies it calls too, whose loads and
        copies it renders. *)
-    let all =
-      List.concat_map
-        (fun b -> if is Op.Linear b then src b else [])
-        (callees uops)
-      @ uops
-    in
+    let all = reached (callees uops) uops in
     (* The sizes of its asynchronous copies, widest first. *)
     let copies =
       if not async_copy then []
@@ -3110,29 +3136,30 @@ let cuda_renderer ~sync compiler (target : Helpers.Target.t) =
   let units, in_flight, l2 =
     if ver = 89 then (sm89_units, sm89_in_flight, sm89_l2) else (0, 0, 0)
   in
-  (* A launch of 64 members runs fastest, and NVRTC's time a member, least
-     at 16 to 32, grows steeply past 64. On fudge with CUDA 13, 256 alike
-     pieces run in 40, 31, 25-26, 27 and 33 us at caps of 16, 32, 64, 128
-     and 256 members, and NVRTC takes 1.8, 1.8-1.9, 2.0, 3.3 and 6.8-7.0 ms
-     a member of their launch's program (tolk's bench rows
-     [launch/cuda/compile-256] and [launch/cuda/alike-64]). *)
-  (* NVRTC compiles without --ftz, and PTX's float multiplies keep
-     subnormals ("By default, subnormal numbers are supported", PTX ISA
-     §9.7.4.4, of half precision and bfloat16 too). On an RTX 5000 Ada,
-     gpt-oss-20b's MXFP4 gate and up product at 512 tokens took 831 us with
-     its codes decoded through the subnormal [2^-127], 888 with a select
-     that avoids it. *)
-  (* A block holds at most 1024 threads ("Maximum number of threads per
-     block", the CUDA guide's compute capabilities), and a thread at most
-     [cuda_thread_registers]. *)
+  (* A launch of 64 members runs fastest, and NVRTC's time a member, least at 16
+     to 32, grows steeply past 64. On fudge with CUDA 13, 256 alike pieces run
+     in 40, 31, 25-26, 27 and 33 us at caps of 16, 32, 64, 128 and 256 members,
+     and NVRTC takes 1.8, 1.8-1.9, 2.0, 3.3 and 6.8-7.0 ms a member of their
+     launch's program (tolk's bench rows [launch/cuda/compile-256] and
+     [launch/cuda/alike-64]). *)
+  let launch_members = 64 in
+  (* NVRTC compiles without --ftz, and PTX's float multiplies keep subnormals
+     ("By default, subnormal numbers are supported", PTX ISA §9.7.4.4, of half
+     precision and bfloat16 too). On an RTX 5000 Ada, gpt-oss-20b's MXFP4 gate
+     and up product at 512 tokens took 831 us with its codes decoded through the
+     subnormal [2^-127], 888 with a select that avoids it. *)
+  let full_rate_subnormals = true in
+  (* A block holds at most 1024 threads ("Maximum number of threads per block",
+     the CUDA guide's compute capabilities). *)
+  let local_threads_max = 1024 in
   Renderer.v ~name ~half8:true ~byte_words:cuda_lang.byte_words
-    ~thread_registers:cuda_thread_registers ~full_rate_subnormals:true
-    ~launch_members:64 ~launch_args:512
+    ~thread_registers:cuda_thread_registers ~full_rate_subnormals
+    ~launch_members ~launch_args:512
     ~global_max:[ 2147483647; 65535; 65535 ]
-    ~local_max:[ 1024; 1024; 64 ] ~local_threads_max:1024 ~shared_max:49152
-    ~async_copy ~tensor_cores
-    ~units ~in_flight ~l2 ~extra_matcher:(cuda_extra_matcher ver)
-    ~code_for_op:cuda_lang.code_for_op ~native ~fma ~render ~compiler target
+    ~local_max:[ 1024; 1024; 64 ] ~local_threads_max ~shared_max:49152
+    ~async_copy ~tensor_cores ~units ~in_flight ~l2
+    ~extra_matcher:(cuda_extra_matcher ver) ~code_for_op:cuda_lang.code_for_op
+    ~native ~fma ~render:render_cuda ~compiler target
 
 (* A cubin on every device: the disk cache keeps the GPU's code, which the
    driver loads as it is, where it would translate PTX at each load and keep its
@@ -3147,17 +3174,23 @@ let cuda target = cuda_renderer ~sync:false (nvrtc target) target
 
 (* HIP *)
 
-let fp8_index dt =
-  match dt with
+(* An 8-bit float's format among a conversion's or a product's: 0 for e4m3, 1
+   for e5m2. *)
+let fp8_index = function
   | Dtype.Fp8e4m3 | Dtype.Fp8e4m3fnuz -> 0
   | Dtype.Fp8e5m2 | Dtype.Fp8e5m2fnuz -> 1
   | dt -> invalid_arg (Format.asprintf "%a is not an 8-bit float" Dtype.pp dt)
 
+(* The name of an 8-bit float's format in AMD's builtins. *)
+let fp8_kind dt = if fp8_index dt = 0 then "fp8" else "bf8"
+
+(* The 8-bit floats the GPU [arch] has. *)
 let amd_fp8s = function
   | "gfx942" -> Dtype.fp8_fnuz
   | "gfx950" | "gfx1200" | "gfx1201" -> Dtype.fp8_ocp
   | _ -> []
 
+(* The device library's [op] of a float's width. *)
 let ocml op =
   unary (fun x dt ->
       let bits =
@@ -3165,96 +3198,93 @@ let ocml op =
       in
       strf "__ocml_%s_f%d(%s)" op bits x)
 
+(* The device library's functions of a float, each with the attribute a kernel
+   declares it with. *)
+let ocml_functions =
+  Op.
+    [
+      (Exp2, ("exp2", "pure"));
+      (Log2, ("log2", "pure"));
+      (Sqrt, ("sqrt", "const"));
+      (Sin, ("sin", ""));
+      (Trunc, ("trunc", ""));
+    ]
+
 let is_cdna arch = List.mem arch [ "gfx942"; "gfx950" ]
 
+(* A product of CDNA's tensor cores is a call of an MFMA builtin, whose
+   modifiers after its operands are 0; the scaled one, of K = 128, first takes
+   the 8-bit format of its operands, once for each. *)
 let cdna_rewrite =
-  Pattern_matcher.fold
-    (fun () -> [
-      rule_ctx (Upat.op ~name:"x" Op.Wmma) (fun ctx m ->
-          let x = m "x" in
-          match arg x with
-          | Wmma { dims = _, _, 128; _ } ->
-              let i = fp8_index (dtype (nth x 0)) in
-              Some
-                (strf "__%s(%s, %s, %s, %d, %d, 0, 0, 0, 0)" (wmma_name x)
-                   ctx.%{nth x 0}
-                   ctx.%{nth x 1}
-                   ctx.%{nth x 2}
-                   i i)
-          | _ -> None);
-      rule_ctx (Upat.op ~name:"x" Op.Wmma) (fun ctx m ->
-          let x = m "x" in
-          Some
-            (strf "__%s(%s, %s, %s, 0, 0, 0)" (wmma_name x)
-               ctx.%{nth x 0}
-               ctx.%{nth x 1}
-               ctx.%{nth x 2}));
-    ])
+  Pattern_matcher.fold (fun () ->
+      [
+        rule_ctx (Upat.op ~name:"x" Op.Wmma) (fun ctx m ->
+            let x = m "x" in
+            let a = nth x 0 in
+            let modifiers =
+              match arg x with
+              | Wmma { dims = _, _, 128; _ } ->
+                  let i = fp8_index (dtype a) in
+                  strf "%d, %d, 0, 0, 0, 0" i i
+              | _ -> "0, 0, 0"
+            in
+            Some
+              (strf "__%s(%s, %s, %s, %s)" (wmma_name x) ctx.%{a}
+                 ctx.%{nth x 1}
+                 ctx.%{nth x 2}
+                 modifiers));
+      ])
 
-(* the conversions of an architecture with 8-bit floats *)
+(* The conversions of a GPU with 8-bit floats: to one through the function
+   {!f32_to_fp8} defines, from one through the builtin. *)
 let fp8_rewrite =
-  Pattern_matcher.fold
-    (fun () -> [
-      rule_ctx (cast_of ~dtype:Dtype.fp8s ~name:"x" c) (fun ctx m ->
-          let l = ctx.lang in
-          let v =
-            match cval (m "c") with
-            | `Float v when Float.is_nan v -> None (* written from its bits *)
-            | `Float v when v = Float.infinity -> Some l.infinity
-            | `Float v when v = Float.neg_infinity -> Some ("-" ^ l.infinity)
-            | _ -> Some (const_str (m "c") ^ "f")
-          in
-          Option.map
-            (fun v -> strf "f32_to_fp8(%s, %d)" v (fp8_index (dtype (m "x"))))
-            v);
-      rule_ctx
-        (Upat.op ~dtype:Dtype.fp8s
-           ~src:[ Upat.v ~dtype:[ Dtype.Float32 ] () ]
-           ~name:"x" Op.Cast)
-        (fun ctx m ->
-          let x = m "x" in
-          Some (strf "f32_to_fp8(%s, %d)" ctx.%{nth x 0} (fp8_index (dtype x))));
-      rule_ctx
-        (Upat.op ~dtype:[ Dtype.Float32 ]
-           ~src:[ Upat.var ~dtype:Dtype.fp8s "y" ]
-           ~name:"x" Op.Cast)
-        (fun ctx m ->
-          let y = m "y" in
-          let kind = if fp8_index (dtype y) = 0 then "fp8" else "bf8" in
-          Some
-            (strf "__builtin_amdgcn_cvt_f32_%s((unsigned int)%s, 0)" kind
-               ctx.%{nth (m "x") 0}));
-    ])
+  let to_fp8 x v = strf "f32_to_fp8(%s, %d)" v (fp8_index (dtype x)) in
+  Pattern_matcher.fold (fun () ->
+      [
+        rule_ctx (cast_of ~dtype:Dtype.fp8s ~name:"x" c) (fun ctx m ->
+            Option.map (to_fp8 (m "x")) (f32_literal ctx.lang (m "c")));
+        rule_ctx
+          (Upat.op ~dtype:Dtype.fp8s
+             ~src:[ Upat.v ~dtype:[ Dtype.Float32 ] () ]
+             ~name:"x" Op.Cast)
+          (fun ctx m ->
+            let x = m "x" in
+            Some (to_fp8 x ctx.%{nth x 0}));
+        rule_ctx
+          (Upat.op ~dtype:[ Dtype.Float32 ]
+             ~src:[ Upat.var ~dtype:Dtype.fp8s "y" ]
+             ~name:"x" Op.Cast)
+          (fun ctx m ->
+            Some
+              (strf "__builtin_amdgcn_cvt_f32_%s((unsigned int)%s, 0)"
+                 (fp8_kind (dtype (m "y")))
+                 ctx.%{nth (m "x") 0}));
+      ])
 
-(* a load flagged nontemporal bypasses the caches (only used on global loads) *)
+(* A load marked nontemporal bypasses the caches; only global loads are. *)
 let nontemporal_rewrite =
-  Pattern_matcher.fold
-    (fun () -> [
-      rule_ctx
-        (Upat.op ~arg:(String "nontemporal") ~src:[ Upat.var "bidx" ] Op.Load)
-        (fun ctx m ->
-          Some
-            (strf "__builtin_nontemporal_load(%s)" (render_ptr ctx (m "bidx"))));
-    ])
+  Pattern_matcher.fold (fun () ->
+      [
+        rule_ctx
+          (Upat.op ~arg:(String "nontemporal") ~src:[ Upat.var "bidx" ] Op.Load)
+          (fun ctx m ->
+            Some
+              (strf "__builtin_nontemporal_load(%s)"
+                 (render_ptr ctx (m "bidx"))));
+      ])
 
 let hip_lang arch =
-  let rewrite =
-    if is_cdna arch then Pattern_matcher.append cdna_rewrite base_rewrite
-    else base_rewrite
-  in
-  let rewrite =
-    if amd_fp8s arch = [] then rewrite
-    else Pattern_matcher.append fp8_rewrite rewrite
-  in
-  let rewrite = Pattern_matcher.append nontemporal_rewrite rewrite in
   (* Clang for gfx1201 lowers a select of a value and a zero, by their
      comparison, to [v_min_num] or [v_max_num] at every float type, which RDNA4
      defines as IEEE 754-2019's minimumNumber and maximumNumber, [-0.] below
      [+0.]: HIP hides every zero a comparison reads ({!cuda_zeros}). *)
-  let rewrite =
-    Pattern_matcher.append
-      (opaque_constants ~hide:(opaque ~reg:"v") Zeros llvm_floats)
-      rewrite
+  let zeros = opaque_constants ~hide:(opaque ~reg:"v") Zeros llvm_floats in
+  let string_rewrite =
+    Pattern_matcher.concat
+      ([ zeros; nontemporal_rewrite ]
+      @ (if amd_fp8s arch = [] then [] else [ fp8_rewrite ])
+      @ (if is_cdna arch then [ cdna_rewrite ] else [])
+      @ [ base_rewrite ])
   in
   {
     cstyle with
@@ -3270,19 +3300,15 @@ let hip_lang arch =
       ];
     code_for_op =
       override code_for_op
-        Op.
-          [
-            (Trunc, ocml "trunc");
-            (Sin, ocml "sin");
-            (Log2, ocml "log2");
-            (Exp2, ocml "exp2");
-            (Sqrt, ocml "sqrt");
-            ( Mulacc,
+        (List.map (fun (o, (n, _)) -> (o, ocml n)) ocml_functions
+        @ [
+            ( Op.Mulacc,
               fma (fun dt ->
                   if Dtype.equal dt Dtype.Float16 then "__builtin_fmaf16"
-                  else by_width ~double:"__builtin_fma" ~single:"__builtin_fmaf" dt)
+                  else
+                    by_width ~double:"__builtin_fma" ~single:"__builtin_fmaf" dt)
             );
-          ];
+          ]);
     smem_prefix = "__attribute__((shared, aligned(16)))";
     smem_prefix_for_cast = false;
     inline_prefix = "__attribute__((device))";
@@ -3292,11 +3318,8 @@ let hip_lang arch =
       ^ "__builtin_amdgcn_fence(__ATOMIC_ACQUIRE, \"workgroup\");";
     float4 = (fun t -> "make_" ^ t);
     type_map =
-      List.map
-        (fun d -> (d, if fp8_index d = 0 then "hip_fp8" else "hip_bf8"))
-        Dtype.fp8s
-      @ cstyle.type_map;
-    string_rewrite = rewrite;
+      List.map (fun d -> (d, "hip_" ^ fp8_kind d)) Dtype.fp8s @ cstyle.type_map;
+    string_rewrite;
   }
 
 (* C reads [g ? p[i] : alt] in a branch, since [p[i]] may not be readable where
@@ -3306,40 +3329,40 @@ let hip_lang arch =
    trips to memory one after another. Such a load, of one scalar from global or
    workgroup memory that is not volatile and holds n >= 1 elements, reads
    instead at [clamp i 0 (n - 1)], ungated, and the gate selects between its
-   value and [alt], so the trip's loads issue together. Where [g] holds, [i]
-   is in bounds and the clamp leaves it; where [g] fails, the clamp keeps the
-   read inside the buffer, which a kernel's parameters and workgroup memory
-   hold whole. A buffer of symbolic size keeps its branch: its n is not known.
+   value and [alt], so the trip's loads issue together. Where [g] holds, [i] is
+   in bounds and the clamp leaves it; where [g] fails, the clamp keeps the read
+   inside the buffer, which a kernel's parameters and workgroup memory hold
+   whole. A buffer of symbolic size keeps its branch: its n is not known.
 
    The rule applies where [i] is the same for every thread of the workgroup
    ([Uniform.varying]): it depends on workgroup ids, loop variables, kernel
    variables, constants and loads of memory no thread of the launch writes, at
    such addresses, as a key length or a page table entry. The clamp keeps the
    address the workgroup's under a gate each thread holds, which [g ? i : 0]
-   would not. A load at an address of a thread's id keeps its branch:
-   ungated, such loads also issue together, but each holds its address and its
-   value in vector registers until used. In gpt-oss's expert matmul on gfx1201,
-   whose 32 gated bfloat16 loads at token ids already used all 255 vector
-   registers, the gated loads spilled 75 times and took 8.7 ms, and read
-   ungated they spilled 103 times and took 10.7 ms.
+   would not. A load at an address of a thread's id keeps its branch: ungated,
+   such loads also issue together, but each holds its address and its value in
+   vector registers until used. In gpt-oss's expert matmul on gfx1201, whose 32
+   gated bfloat16 loads at token ids already used all 255 vector registers, the
+   gated loads spilled 75 times and took 8.7 ms, and read ungated they spilled
+   103 times and took 10.7 ms.
 
-   [i] must also read a serial loop's variable. Read ungated, a load outside
-   any loop issues at the kernel's start and its value holds a register until
-   its use: in float32 attention under gpt-oss's mask on gfx1201, ungating 64
-   such loads of the mask raised the kernel's vector registers from 73 to 148
-   and its time from 50.8 to 66.6 us. Within a loop, a trip's loads issuing
-   together is the gain, and a load that reads no loop variable could be
-   hoisted out of the loop with the same cost.
+   [i] must also read a serial loop's variable. Read ungated, a load outside any
+   loop issues at the kernel's start and its value holds a register until its
+   use: in float32 attention under gpt-oss's mask on gfx1201, ungating 64 such
+   loads of the mask raised the kernel's vector registers from 73 to 148 and its
+   time from 50.8 to 66.6 us. Within a loop, a trip's loads issuing together is
+   the gain, and a load that reads no loop variable could be hoisted out of the
+   loop with the same cost.
 
    The rule applies on gfx12, the family the R9700 times. On gfx1100 the float32
    attention kernel spilled 160 scalar registers to vector lanes where it
    spilled 146, which costs vector instructions in the loop, and no RDNA3 or
    CDNA device has timed it.
 
-   A vector load keeps its branch: a clamped index can start a vector the
-   buffer does not hold whole, or off the alignment of its vectors. A volatile
-   buffer keeps its branch too, so it is read only where its kernel reads it.
-   tolk has no atomic load.
+   A vector load keeps its branch: a clamped index can start a vector the buffer
+   does not hold whole, or off the alignment of its vectors. A volatile buffer
+   keeps its branch too, so it is read only where its kernel reads it. tolk has
+   no atomic load.
 
    Where [g] fails, the clamped read may race with another thread's write to
    that element. C leaves such a race undefined; the compiler is LLVM, where a
@@ -3349,7 +3372,8 @@ let pm_select_gated_loads =
   let serial r =
     is Op.Range r && List.mem (axis_type r) Axis_type.[ Weak; Loop ]
   in
-  let in_bounds i n =
+  (* [i] clamped to [0, n - 1], or [i] where its bounds already lie there. *)
+  let clamped i n =
     let last = n - 1 in
     if Dtype.Value.(vmin i >= of_int 0 && vmax i <= of_int last) then i
     else
@@ -3368,26 +3392,27 @@ let pm_select_gated_loads =
           when memory && (not p.volatile) && n >= 1
                && (not (varying i))
                && List.exists serial (toposort ~calls:Skip i) ->
-            let bidx = replace bidx ~src:[ b; in_bounds i n ] in
+            let bidx = replace bidx ~src:[ b; clamped i n ] in
             Some (l, where gate (replace l ~src:[ bidx ]) alt)
         | _ -> None)
     | _ -> None
   in
-  Pattern_matcher.v
-    (fun () -> [
-      rule (Upat.op ~name:"k" Op.Sink) (fun m ->
-          let k = m "k" in
-          let nodes = toposort ~calls:Skip k in
-          let gated u = is Op.Load u && List.length (src u) = 3 in
-          (* most kernels hold no gated load *)
-          if not (List.exists gated nodes) then None
-          else
-            let varying = Uniform.varying k in
-            let ungate u = if gated u then ungate varying u else None in
-            match List.filter_map ungate nodes with
-            | [] -> None
-            | subs -> Some (substitute ~calls:Skip ~pass:Once k subs));
-    ])
+  let gated u = is Op.Load u && List.length (src u) = 3 in
+  Pattern_matcher.v (fun () ->
+      [
+        rule (Upat.op ~name:"k" Op.Sink) (fun m ->
+            let k = m "k" in
+            let nodes = toposort ~calls:Skip k in
+            (* Most kernels hold no gated load and skip the uniformity
+               analysis. *)
+            if not (List.exists gated nodes) then None
+            else
+              let varying = Uniform.varying k in
+              let ungated u = if gated u then ungate varying u else None in
+              match List.filter_map ungated nodes with
+              | [] -> None
+              | subs -> Some (substitute ~calls:Skip ~pass:Once k subs));
+      ])
 
 (* LLVM folds a float32 converted exactly from an integer and narrowed to
    bfloat16 into one conversion from the integer, through whatever float
@@ -3404,49 +3429,58 @@ let hip_extra_matcher arch =
        create_non_native_float_pats (Dtype.Bfloat16 :: Dtype.fp8s);
        pm_manual_bf16_cast;
      ]
-    @ (if String.starts_with ~prefix:"gfx12" arch then
-         [ pm_select_gated_loads ]
+    @ (if String.starts_with ~prefix:"gfx12" arch then [ pm_select_gated_loads ]
        else [])
     @
     if amd_fp8s arch = [] then []
-    else [ Tc.pm_wmma_fp8 (if is_cdna arch then Dtype.Uint64 else Dtype.Uint32) ])
+    else
+      [ Tc.pm_wmma_fp8 (if is_cdna arch then Dtype.Uint64 else Dtype.Uint32) ])
 
 let hip_vector_prefix l (dt, count) =
   let vec = render_dtype l dt ~sz:count ~addrspace:(Some Dtype.Reg)
   and scal = render_scalar l dt in
-  let names = take count nms in
+  let names = List.take count lane_names in
+  let elems = String.concat ", " names in
+  let params = String.concat ", " (List.map (fun x -> scal ^ " " ^ x) names) in
   strf
     "typedef %s %s __attribute__((ext_vector_type(%d)));\n\
      static inline __attribute__((device)) %s make_%s(%s) { return { %s }; }"
-    scal vec count vec vec
-    (String.concat ", " (List.map (fun x -> scal ^ " " ^ x) names))
-    (String.concat ", " names)
+    scal vec count vec vec params elems
 
-let hip_wmma arch tensor_cores type_map (name, (n, m, k), dtype_in, dtype_out, _)
-    =
+(* The suffix of each type in a tensor core builtin's name, which {!hip_wmma}
+   changes at CDNA's sizes. *)
+let wmma_types arch =
+  let fp8 d =
+    let k = fp8_kind d in
+    (if is_cdna arch then "_" else "") ^ k ^ "_" ^ k
+  in
+  Dtype.[ (Bfloat16, "bf16"); (Float32, "f32"); (Float16, "f16") ]
+  @ List.map (fun d -> (d, fp8 d)) Dtype.fp8s
+
+(* The builtin of a product of tensor cores, under its name. A CDNA product
+   renames its input types in [types] for the products after it too, as each of
+   its sizes names them. *)
+let hip_wmma arch ~rdna4 types (name, (n, m, k), dtype_in, dtype_out, _) =
   let tm dt =
-    match List.assoc_opt dt !type_map with
+    match List.assoc_opt dt !types with
     | Some s -> s
     | None ->
         invalid_arg (Format.asprintf "no tensor core takes %a" Dtype.pp dt)
   in
-  if is_cdna arch then begin
+  if is_cdna arch then (
     (match (n, m, k) with
-    | 16, 16, 16 -> type_map := (Dtype.Bfloat16, "bf16_1k") :: !type_map
+    | 16, 16, 16 -> types := (Dtype.Bfloat16, "bf16_1k") :: !types
     | 16, 16, 32 ->
-        type_map :=
-          (Dtype.Bfloat16, "_bf16") :: (Dtype.Float16, "_f16") :: !type_map
+        types := (Dtype.Bfloat16, "_bf16") :: (Dtype.Float16, "_f16") :: !types
     | 16, 16, 128 ->
-        type_map :=
-          (Dtype.Fp8e4m3, "_f8f6f4") :: (Dtype.Fp8e5m2, "_f8f6f4") :: !type_map
+        types :=
+          (Dtype.Fp8e4m3, "_f8f6f4") :: (Dtype.Fp8e5m2, "_f8f6f4") :: !types
     | _ -> ());
     strf "#define __%s __builtin_amdgcn_mfma_%sf32_%dx%dx%d%s" name
       (if k = 128 then "scale_" else "")
-      n m k (tm dtype_in)
-  end
+      n m k (tm dtype_in))
   else if Dtype.equal dtype_out Dtype.Int32 then
     (* RDNA 4 takes 8 int8 values per lane in 2 registers, RDNA 3 16 in 4. *)
-    let rdna4 = List.equal Tc.equal tensor_cores Tc.amd_rdna4 in
     let regs = if rdna4 then 2 else 4 in
     String.concat "\n"
       [
@@ -3464,15 +3498,15 @@ let hip_wmma arch tensor_cores type_map (name, (n, m, k), dtype_in, dtype_out, _
         strf "    true, __builtin_bit_cast(wmma_int%d, b), c, false);" regs;
         "}";
       ]
-  else if List.equal Tc.equal tensor_cores Tc.amd_rdna4 then
-    (* #define __WMMA_16_16_16_f16_f16
-       __builtin_amdgcn_wmma_f16_16x16x16_f16_w32_gfx12 *)
+  else if rdna4 then
     strf "#define __%s __builtin_amdgcn_wmma_%s_16x16x16_%s_w32_gfx12" name
       (tm dtype_out) (tm dtype_in)
   else if Dtype.equal dtype_out Dtype.Float32 then
     strf "#define __%s __builtin_amdgcn_wmma_f32_16x16x16_%s_w32" name
       (if Dtype.equal dtype_in Dtype.Float16 then "f16" else "bf16")
   else
+    (* RDNA 3's product into halves holds its sum's 8 halves at the even lanes
+       of 16, the low half of each register. *)
     String.concat "\n"
       [
         strf
@@ -3487,13 +3521,62 @@ let hip_wmma arch tensor_cores type_map (name, (n, m, k), dtype_in, dtype_out, _
         "}";
       ]
 
-let hip_kernel arch tensor_cores ?(prefix = []) l ~name kernel bufs uops =
+(* [f32_to_fp8], which converts a float32 to the 8-bit float of [arch] whose
+   {!fp8_index} it is given. The hardware sees a value it rounds without
+   overflow, an infinity of a format that has one, or a NaN. The fnuz formats
+   saturate a finite value, and the converter makes an infinity their NaN. On an
+   OCP GPU, e4m3, which has no infinity, saturates every value but NaN, an
+   infinity included, and e5m2 gives the infinity of its sign from 61440, the
+   tie to even past its greatest finite value, 57344. *)
+let f32_to_fp8 arch =
+  let fp8_max =
+    match amd_fp8s arch with
+    | dt :: _ -> Format.asprintf "%a" Dtype.pp_const (Dtype.max dt)
+    | [] -> invalid_arg (strf "%S has no 8-bit float" arch)
+  in
+  let clamp =
+    if amd_fp8s arch = Dtype.fp8_fnuz then
+      strf
+        "  v = \
+         (((*(unsigned*)&v)&0x7F800000)!=0x7F800000)?__builtin_amdgcn_fmed3f(v,is_bf8?57344.0f:%sf,is_bf8?-57344.0f:-%sf) \
+         : v;"
+        fp8_max fp8_max
+    else
+      strf
+        "  v = v!=v ? v : \
+         is_bf8?(__builtin_fabsf(v)>=61440.0f?__builtin_copysignf(__builtin_inff(),v):__builtin_amdgcn_fmed3f(v,57344.0f,-57344.0f)) \
+         : __builtin_amdgcn_fmed3f(v,%sf,-%sf);"
+        fp8_max fp8_max
+  in
+  String.concat "\n"
+    [
+      "static inline __attribute__((device)) unsigned char f32_to_fp8(float v, \
+       int is_bf8) {";
+      clamp;
+      "  return (unsigned \
+       char)(is_bf8?__builtin_amdgcn_cvt_pk_bf8_f32(v,v,0,false):__builtin_amdgcn_cvt_pk_fp8_f32(v,v,0,false));";
+      "}";
+    ]
+
+let hip_kernel arch ~rdna4 ?(prefix = []) l ~name kernel bufs uops =
   let used = uops_to_dtypes uops in
   let uses p = List.exists (fun (dt, _) -> p dt) used in
   let is_fp8 dt = Dtype.mem dt Dtype.fp8s in
-  let const_cast u = is Op.Cast u && is Op.Const (nth u 0) in
+  (* A conversion of an infinite or NaN constant, which may read [INFINITY] or
+     [NAN]. *)
   let non_finite u =
-    match cval (nth u 0) with `Float v -> not (Float.is_finite v) | _ -> false
+    is Op.Cast u
+    && is Op.Const (nth u 0)
+    &&
+    match cval (nth u 0) with
+    | `Float v -> not (Float.is_finite v)
+    | _ -> false
+  in
+  (* A conversion {!fp8_rewrite} may write as a call of [f32_to_fp8]. *)
+  let to_fp8 u =
+    is Op.Cast u
+    && is_fp8 (dtype u)
+    && (Dtype.equal (dtype (nth u 0)) Dtype.Float32 || is Op.Const (nth u 0))
   in
   let specials = List.exists (is Op.Special) uops in
   let ockl =
@@ -3503,18 +3586,8 @@ let hip_kernel arch tensor_cores ?(prefix = []) l ~name kernel bufs uops =
         (fun n -> (strf "__ockl_get_%s" n, "unsigned int", "size_t", "const"))
         [ "local_id"; "group_id"; "local_size" ]
   in
-  let ocml_ops =
-    Op.
-      [
-        (Exp2, ("exp2", "pure"));
-        (Log2, ("log2", "pure"));
-        (Sqrt, ("sqrt", "const"));
-        (Sin, ("sin", ""));
-        (Trunc, ("trunc", ""));
-      ]
-  in
-  let ocml (o, dt) =
-    match List.assoc_opt o ocml_ops with
+  let ocml_function (o, dt) =
+    match List.assoc_opt o ocml_functions with
     | Some (n, attr) when Dtype.mem dt Dtype.[ Float16; Float32; Float64 ] ->
         Some
           ( strf "__ocml_%s_f%d" n (Dtype.bitsize dt),
@@ -3523,120 +3596,77 @@ let hip_kernel arch tensor_cores ?(prefix = []) l ~name kernel bufs uops =
             attr )
     | _ -> None
   in
-  let ocml =
-    List.filter_map ocml (dedup (List.map (fun u -> (op u, dtype u)) uops))
-  in
-  let to_fp8 u =
-    is Op.Cast u
-    && is_fp8 (dtype u)
-    && (Dtype.equal (dtype (nth u 0)) Dtype.Float32 || is Op.Const (nth u 0))
-  in
-  let f32_to_fp8 () =
-    let fp8_max =
-      match amd_fp8s arch with
-      | dt :: _ -> Format.asprintf "%a" Dtype.pp_const (Dtype.max dt)
-      | [] -> invalid_arg (strf "%S has no 8-bit float" arch)
-    in
-    (* The hardware sees a value it rounds without overflow, an infinity of a
-       format that has one, or a NaN. The fnuz formats saturate a finite
-       value, and the converter makes an infinity their NaN. On an OCP GPU,
-       e4m3, which has no infinity, saturates every value but NaN, an
-       infinity included, and e5m2 gives the infinity of its sign from 61440,
-       the tie to even past its greatest finite value, 57344. *)
-    let clamp =
-      if amd_fp8s arch = Dtype.fp8_fnuz then
-        strf
-          "  v = \
-           (((*(unsigned*)&v)&0x7F800000)!=0x7F800000)?__builtin_amdgcn_fmed3f(v,is_bf8?57344.0f:%sf,is_bf8?-57344.0f:-%sf) \
-           : v;"
-          fp8_max fp8_max
-      else
-        strf
-          "  v = v!=v ? v : \
-           is_bf8?(__builtin_fabsf(v)>=61440.0f?__builtin_copysignf(__builtin_inff(),v):__builtin_amdgcn_fmed3f(v,57344.0f,-57344.0f)) \
-           : __builtin_amdgcn_fmed3f(v,%sf,-%sf);"
-          fp8_max fp8_max
-    in
-    String.concat "\n"
-      [
-        "static inline __attribute__((device)) unsigned char f32_to_fp8(float \
-         v, int is_bf8) {";
-        clamp;
-        "  return (unsigned \
-         char)(is_bf8?__builtin_amdgcn_cvt_pk_bf8_f32(v,v,0,false):__builtin_amdgcn_cvt_pk_fp8_f32(v,v,0,false));";
-        "}";
-      ]
+  let declared =
+    List.filter_map ocml_function
+      (dedup (List.map (fun u -> (op u, dtype u)) uops))
   in
   let declare (meth, dti, dto, attr) =
     strf "extern \"C\" __attribute__((device%s)) %s %s(%s);"
       (if attr = "" then "" else ", " ^ attr)
       dto meth dti
   in
-  let type_map =
-    ref
-      ((Dtype.Bfloat16, "bf16") :: (Dtype.Float32, "f32")
-     :: (Dtype.Float16, "f16")
-      :: List.map
-           (fun d ->
-             ( d,
-               (if is_cdna arch then "_" else "")
-               ^ if fp8_index d = 0 then "fp8_fp8" else "bf8_bf8" ))
-           Dtype.fp8s)
-  in
+  let types = ref (wmma_types arch) in
   let defines =
-    (if List.exists (fun u -> const_cast u && non_finite u) uops then
-       [
-         "#define INFINITY (__builtin_inff())";
-         "#define NAN (__builtin_nanf(\"\"))";
-       ]
-     else [])
-    @ (if specials then [ "typedef long unsigned int size_t;" ] else [])
-    @ (if uses (Dtype.equal Dtype.Float16) then [ "#define half _Float16" ]
-       else [])
-    @ (if uses is_fp8 then
-         [ "typedef unsigned char hip_bf8;"; "typedef unsigned char hip_fp8;" ]
-       else [])
-    @ (if List.exists to_fp8 uops then [ f32_to_fp8 () ] else [])
-    @ List.map declare (ockl @ ocml)
-    @ List.map (hip_vector_prefix l)
-        (List.filter (fun (_, count) -> count > 1) used)
-    @ List.map (hip_wmma arch tensor_cores type_map) (wmma_args uops)
+    List.concat
+      [
+        (if List.exists non_finite uops then
+           [
+             "#define INFINITY (__builtin_inff())";
+             "#define NAN (__builtin_nanf(\"\"))";
+           ]
+         else []);
+        (if specials then [ "typedef long unsigned int size_t;" ] else []);
+        (if uses (Dtype.equal Dtype.Float16) then [ "#define half _Float16" ]
+         else []);
+        (if uses is_fp8 then
+           [
+             "typedef unsigned char hip_bf8;"; "typedef unsigned char hip_fp8;";
+           ]
+         else []);
+        (if List.exists to_fp8 uops then [ f32_to_fp8 arch ] else []);
+        List.map declare (ockl @ declared);
+        List.map (hip_vector_prefix l)
+          (List.filter (fun (_, count) -> count > 1) used);
+        List.map (hip_wmma arch ~rdna4 types) (wmma_args uops);
+      ]
   in
   (* Its own definitions first, then the functions it calls. *)
   render_kernel l ~prefix:(defines @ prefix) ~name kernel bufs uops
 
 let hip_with compiler (target : Helpers.Target.t) =
-  (* gfx942 => MI300, gfx1100 => RX 7900, gfx1201 => RX 9700 *)
   let arch = target.arch in
   let tensor_cores = Tc.amd arch and lang = hip_lang arch in
+  let rdna4 = List.equal Tc.equal tensor_cores Tc.amd_rdna4 in
   let native dt =
     (not (Dtype.mem dt Dtype.fp8s)) || Dtype.mem dt (amd_fp8s arch)
   in
   (* __builtin_fmaf16 is LLVM's fma of halves, V_FMA_F16 on every GPU here: "D =
      S0 * S1 + S2", fused (RDNA4 ISA). *)
   let fma dt = Dtype.mem dt Dtype.[ Float16; Float32; Float64 ] in
-  (* A wave holds 64 threads on gfx9 and 32 from gfx10, which HIP compiles
-     for by default ("AMD devices return 64 for gfx9 and 32 for gfx10 and
-     above", HIP's [warpSize]), and a workgroup at most 1024 ("Maximum number
-     of threads per block", HIP's hardware features). *)
+  (* A wave holds 64 threads on gfx9 and 32 from gfx10, which HIP compiles for
+     by default ("AMD devices return 64 for gfx9 and 32 for gfx10 and above",
+     HIP's [warpSize]). *)
   let simd_threads =
     if String.starts_with ~prefix:"gfx9" arch then 64 else 32
   in
-  (* the global limit is only really needed on gfx12, though gfx11 reports the
-     same *)
+  (* A workgroup holds at most 1024 threads ("Maximum number of threads per
+     block", HIP's hardware features). *)
+  let local_threads_max = 1024 in
+  (* Only gfx12 needs the launch's limit, though gfx11 reports the same. *)
+  let global_max = [ 2147483647; 65535; 65535 ] in
   Renderer.v ~name:"HIPRenderer" ~half8:true ~shared_max:65536
-    ~local_threads_max:1024 ~simd_threads
-    ~global_max:[ 2147483647; 65535; 65535 ]
+    ~local_threads_max ~simd_threads ~global_max
     ~global_prod_max:[ 0xFFFFFFFF; 0xFFFFFFFF; 0xFFFFFFFF ]
     ~tensor_cores ~extra_matcher:(hip_extra_matcher arch)
     ~code_for_op:lang.code_for_op ~native ~fma
-    ~render:(render (hip_kernel arch tensor_cores) lang)
+    ~render:(render (hip_kernel arch ~rdna4) lang)
     ~compiler:(compiler arch) target
 
 let hip target = hip_with Compiler_amd.hip target
 
 (* Renderers for tests *)
 
+(* A compiler that returns the source it is given. *)
 let source = Renderer.Compiler.v Fun.id
 let cuda_sync target = cuda_renderer ~sync:true (fun () -> source) target
 

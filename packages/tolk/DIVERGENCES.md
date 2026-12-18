@@ -7263,15 +7263,16 @@ against 2.77).
 
 - **tinygrad:** `renderer/cstyle.py` (`CUDARenderer.barrier`,
   `__syncthreads()`), `base_rewrite` (a store is an assignment).
-- **tolk:** `Cstyle.cuda` (`copies_async`, `cuda_async_lang`, `cp_async`);
-  `Renderer.t.async_copy`, from sm_80.
+- **tolk:** `Cstyle.cuda` (`async_bytes`, `async_rewrite`, `cuda_async_lang`,
+  `cp_async`); `Renderer.t.async_copy`, from sm_80.
 - **Differs:** a store into shared memory of a 16-byte load from global
   memory prints as `cp.async.cg.shared.global`, a gated load with
   `ignore-src` where its gate fails, which copies zeros, and every barrier
   of a kernel holding one prints as `cp.async.wait_all; __syncthreads()`,
   since a thread waits only for its own copies. A kernel without one renders
   as tinygrad's. With at most one stage in flight, waiting for all copies
-  waits for none too many, so no group is counted.
+  waits for none too many, so no group is counted. An 8-byte load, which
+  D497's tile copies, prints as `cp.async.ca`, the only form of that size.
 - **Reason:** (d): the second stage of D262 overlaps the next trip's copy
   with this trip's cores only where the copy does not wait; its rows are
   D262's.

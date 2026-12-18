@@ -167,23 +167,22 @@ val metal : Helpers.Target.t -> Renderer.t
 val cuda : Helpers.Target.t -> Renderer.t
 (** [cuda target] renders CUDA C++ for an NVIDIA GPU, compiled with NVRTC.
     [target]'s architecture is the compute capability, as ["sm_89"]. The
-    compiler produces a cubin, the binary of that architecture, which the
-    driver loads without translating it. Its cache table is named after the
-    device.
+    compiler produces a cubin, the binary of that architecture, which the driver
+    loads without translating it. Its cache table is named after the device.
 
     A workgroup has at most 1024 by 1024 by 64 threads, a launch at most
     [2^31 - 1] by 65535 by 65535 workgroups, and a workgroup shares 48 KiB of
     memory. The tensor cores are those of the compute capability ({!Tc.cuda}).
-    From capability 80 a store into shared memory of a 16-byte load from global
-    memory is an asynchronous copy, PTX's [cp.async] ({!Renderer.t.async_copy}),
-    and each barrier of a kernel holding one first waits for the thread's
-    copies. {!Dtype.Float16} needs capability 53, {!Dtype.Bfloat16} 80, and the
-    8-bit floats {!Dtype.fp8_ocp} 89. The [fnuz] floats are not supported. A
-    conversion to an 8-bit float, of a constant or a cast, gives the value
-    {!Dtype.truncate} gives: past the greatest finite value, an infinity in
-    {!Dtype.Fp8e5m2} and the greatest finite value of the same sign in
-    {!Dtype.Fp8e4m3}, an infinity included. A conversion of an integer to
-    {!Dtype.Bfloat16} rounds once, to nearest with ties to even, as
+    From capability 80 a store into shared memory of an 8- or 16-byte load from
+    global memory is an asynchronous copy, PTX's [cp.async]
+    ({!Renderer.t.async_copy}), and each barrier of a kernel holding one first
+    waits for the thread's copies. {!Dtype.Float16} needs capability 53,
+    {!Dtype.Bfloat16} 80, and the 8-bit floats {!Dtype.fp8_ocp} 89. The [fnuz]
+    floats are not supported. A conversion to an 8-bit float, of a constant or a
+    cast, gives the value {!Dtype.truncate} gives: past the greatest finite
+    value, an infinity in {!Dtype.Fp8e5m2} and the greatest finite value of the
+    same sign in {!Dtype.Fp8e4m3}, an infinity included. A conversion of an
+    integer to {!Dtype.Bfloat16} rounds once, to nearest with ties to even, as
     [cuda_bf16.h]'s [__int2bfloat16_rn] does. The [CUDA] and [NV] devices of one
     architecture are given one source. Code generation hands the renderer a
     conversion of a vector, and a read of a vector's lane by a variable, one
@@ -228,9 +227,8 @@ val cuda_sync : Helpers.Target.t -> Renderer.t
 val without_compiler : Helpers.Target.t -> Renderer.t
 (** [without_compiler target] is the renderer {!clang}, {!metal}, {!cuda} or
     {!hip} makes for [target], as its renderer names it, with a compiler that
-    returns its source ({!Renderer.Compiler.v}): it is made without the
-    target's toolchain, so a test lowers and renders for any target on any
-    machine.
+    returns its source ({!Renderer.Compiler.v}): it is made without the target's
+    toolchain, so a test lowers and renders for any target on any machine.
 
     Raises [Invalid_argument] as that renderer does, or if [target] names
     another renderer. *)
