@@ -69,24 +69,21 @@ let controller_first () =
    the report has come. *)
 let agent_first () =
   with_key_file @@ fun file ->
-  let victim = start file in
-  let other = start ~vars:[ ("RIG_REMOTE_REPORT", "1") ] file in
-  let c = start_controller file "watch" [ victim; other ] in
-  Fun.protect
-    ~finally:(fun () -> List.iter kill [ c; victim; other ])
-    (fun () ->
-      equal ~msg:"the controller" string "connected" (input_line c.out);
-      let report =
-        stopped c (fun () ->
-            kill victim;
-            input_line other.out)
-      in
-      starts_with ~msg:"names the killed agent's machine"
-        ~prefix:("failed " ^ machine victim)
-        report;
-      let cause = String.sub report 7 (String.length report - 7) in
-      reports ~msg:"the other agent" cause (finish other);
-      reports ~msg:"the controller" cause (finish c))
+  with_agent file @@ fun victim ->
+  with_agent ~vars:[ ("RIG_REMOTE_REPORT", "1") ] file @@ fun other ->
+  with_controller file "watch" [ victim; other ] @@ fun c ->
+  equal ~msg:"the controller" string "connected" (input_line c.out);
+  let report =
+    stopped c (fun () ->
+        kill victim;
+        input_line other.out)
+  in
+  starts_with ~msg:"names the killed agent's machine"
+    ~prefix:("failed " ^ machine victim)
+    report;
+  let cause = String.sub report 7 (String.length report - 7) in
+  reports ~msg:"the other agent" cause (finish other);
+  reports ~msg:"the controller" cause (finish c)
 
 let () =
   exit

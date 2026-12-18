@@ -932,7 +932,10 @@ let reap pid =
   try
     match waitpid [ WNOHANG ] pid with
     | 0, _ ->
-        Unix.kill pid Sys.sigkill;
+        (* On Windows a child can exit between the poll and the kill. The wait
+           still has to close its process handle. *)
+        (try Unix.kill pid Sys.sigkill
+         with Unix.Unix_error (ESRCH, _, _) -> ());
         ignore (waitpid [] pid)
     | _ -> ()
   with Unix.Unix_error (Unix.ECHILD, _, _) -> ()

@@ -39,21 +39,15 @@ type pool = {
 }
 
 let remote =
-  fixture
-    ~teardown:(fun (j, a, _) ->
-      Rig_remote.close j;
-      kill a)
-    (fun () ->
-      let a = with_key_file start in
-      let j = connect [ a ] in
-      let h = List.hd (Rig_remote.hosts j) in
+  fixture (fun () ->
+      let h = shared_host () in
       let ds = with_host (Array.of_list (polled h)) in
-      (j, a, { ds; lock = Mutex.create (); idle = [] }))
+      { ds; lock = Mutex.create (); idle = [] })
 
 let timed = abstract "p"
 
 let load_timed () =
-  let _, _, pool = remote () in
+  let pool = remote () in
   let p =
     require_ok ~pp:Format.pp_print_string
       (G.load (unlooped (archs pool.ds)) (Iarray.of_array pool.ds))

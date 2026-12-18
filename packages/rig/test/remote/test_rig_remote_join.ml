@@ -24,13 +24,10 @@ let join_answer_s = answer_bound +. 1.
    agent's second dial would wait for its first. *)
 let held () =
   with_key_file @@ fun file ->
-  let gates = List.init 3 (fun _ -> Unix.pipe ~cloexec:true ()) in
-  let holding =
-    List.map (fun (r, _) -> start ~mode:"held" ~input:r file) gates
-  in
-  List.iter (fun (r, _) -> Unix.close r) gates;
-  let agents = start file :: holding in
-  Fun.protect ~finally:(fun () -> List.iter kill agents) @@ fun () ->
+  with_input @@ fun input release ->
+  with_servers ~n:3 ~mode:"held" ~input file @@ fun holding ->
+  with_agent file @@ fun first ->
+  let agents = first :: holding in
   let r = ref None in
   let t =
     Thread.create
@@ -46,11 +43,7 @@ let held () =
         equal ~msg string "dialled" (input_line a.out)
       done)
     holding;
-  List.iter
-    (fun (_, w) ->
-      ignore (Unix.write_substring w "go\n" 0 3);
-      Unix.close w)
-    gates;
+  close_out release;
   Thread.join t;
   match Option.get !r with
   | Error why -> failf "connect: %s" why
@@ -65,39 +58,34 @@ let held () =
    bound and a second, the test ends the second agent to end the wait. *)
 let unjoined () =
   with_key_file @@ fun file ->
-  let a1 = start file and a2 = start ~mode:"deaf" file in
-  Fun.protect
-    ~finally:(fun () -> List.iter kill [ a1; a2 ])
-    (fun () ->
-      let r = ref None in
-      let t0 = Rig_clock.now () in
-      let since () = Float.of_int (Rig_clock.now () - t0) /. 1e9 in
-      let t =
-        Thread.create
-          (fun () ->
-            r :=
-              Some
-                (Rig_remote.connect ~key:(as_key key)
-                   [ address a1; address a2 ]))
-          ()
-      in
-      while !r = None && since () < join_answer_s do
-        Thread.delay 0.05
-      done;
-      let took = since () in
-      if !r = None then kill a2;
-      Thread.join t;
-      less ~msg:"seconds connect took" float_exact ~than:join_answer_s took;
-      match Option.get !r with
-      | Ok j ->
-          Rig_remote.close j;
-          fail "a job whose agents cannot join"
-      | Error why ->
-          starts_with ~prefix:"127.0.0.1:" why;
-          contains ~msg:"names the first agent" ~sub:(machine a1) why;
-          contains ~msg:"names the second agent" ~sub:(machine a2) why;
-          equal ~msg:"the first agent, told the job failed" int 2
-            (fst (finish a1)))
+  with_agent file @@ fun a1 ->
+  with_agent ~mode:"deaf" file @@ fun a2 ->
+  let r = ref None in
+  let t0 = Rig_clock.now () in
+  let since () = Float.of_int (Rig_clock.now () - t0) /. 1e9 in
+  let t =
+    Thread.create
+      (fun () ->
+        r :=
+          Some (Rig_remote.connect ~key:(as_key key) [ address a1; address a2 ]))
+      ()
+  in
+  while !r = None && since () < join_answer_s do
+    Thread.delay 0.05
+  done;
+  let took = since () in
+  if !r = None then kill a2;
+  Thread.join t;
+  less ~msg:"seconds connect took" float_exact ~than:join_answer_s took;
+  match Option.get !r with
+  | Ok j ->
+      Rig_remote.close j;
+      fail "a job whose agents cannot join"
+  | Error why ->
+      starts_with ~prefix:"127.0.0.1:" why;
+      contains ~msg:"names the first agent" ~sub:(machine a1) why;
+      contains ~msg:"names the second agent" ~sub:(machine a2) why;
+      equal ~msg:"the first agent, told the job failed" int 2 (fst (finish a1))
 
 (* Relays
 
@@ -185,8 +173,7 @@ let relay port plans =
    The answer came in time, and the job joins. *)
 let controller_held () =
   with_key_file @@ fun file ->
-  let a = start file in
-  Fun.protect ~finally:(fun () -> kill a) @@ fun () ->
+  with_agent file @@ fun a ->
   let held = Atomic.make false and answer = gate () in
   let hold_answer src dst =
     let f () =
@@ -257,8 +244,8 @@ let held_silence_ns = 40_000_000_000
 let dialer_held () =
   if Sys.win32 then skip ~reason:"Windows has no signal that stops a process" ();
   with_key_file @@ fun file ->
-  let a1 = start file and a2 = start file in
-  Fun.protect ~finally:(fun () -> List.iter kill [ a1; a2 ]) @@ fun () ->
+  with_agent file @@ fun a1 ->
+  with_agent file @@ fun a2 ->
   let proved = Atomic.make None and answer = gate () in
   let mark () = Atomic.set proved (Some (Rig_clock.now ())) in
   let held_dial =

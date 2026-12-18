@@ -114,43 +114,55 @@ let child_text fd =
   set_binary_mode_in ic false;
   ic
 
-(* Starts an agent of the key in [file], with the variables [vars] added to its
-   environment, as its process and the pipe of its output. *)
-let spawn ?(mode = "") ?(vars = []) ?(input = Unix.stdin) file =
+let on_error cleanup f =
+  match f () with
+  | v -> v
+  | exception e ->
+      let bt = Printexc.get_raw_backtrace () in
+      cleanup ();
+      Printexc.raise_with_backtrace e bt
+
+(* On Windows, converting a pipe handle to a channel needs a free CRT descriptor
+   and can fail even after the pipe was created. *)
+let pipe wrap =
+  let r, w = Unix.pipe ~cloexec:true () in
+  on_error
+    (fun () ->
+      Unix.close r;
+      Unix.close w)
+    (fun () -> wrap r w)
+
+let output_pipe () = pipe (fun r w -> (child_text r, w))
+
+(* Keep the child and its output here until setup succeeds. *)
+let starting run f =
+  let out, w = output_pipe () in
+  on_error (fun () -> close_in_noerr out) @@ fun () ->
+  let pid = on_error (fun () -> Unix.close w) (fun () -> run w) in
+  Rig_support.reaping pid @@ fun () ->
+  Unix.close w;
+  f pid out
+
+(* Start them all before reading any port, so their starts overlap. Keep every
+   child under [starting] until the last port has arrived. *)
+let start_all ?(mode = "") ?(vars = []) ?(input = Unix.stdin) file n =
+  if n < 0 then invalid_arg "negative agent count";
   Rig_support.needs_loopback ();
-  let r, w = Unix.pipe ~cloexec:true () in
-  let args = [| agent_exe; file; mode |] in
-  let pid =
-    Unix.create_process_env agent_exe args (environment vars) input w
-      Unix.stderr
+  let args = [| agent_exe; file; mode |] and env = environment vars in
+  let run w = Unix.create_process_env agent_exe args env input w Unix.stderr in
+  let listening (pid, out) =
+    match input_line out with
+    | line -> (
+        match int_of_string_opt line with
+        | Some port -> { pid; port; out; status = None }
+        | None -> failf "the agent did not start: %s" line)
+    | exception End_of_file -> fail "the agent did not start"
   in
-  Unix.close w;
-  (pid, child_text r)
-
-(* The agent [spawn] started, once it listens. *)
-let listening (pid, out) =
-  match int_of_string (input_line out) with
-  | port -> { pid; port; out; status = None }
-  | exception (End_of_file | Failure _) ->
-      ignore (Unix.waitpid [] pid);
-      fail "the agent did not start"
-
-let start ?mode ?vars ?input file = listening (spawn ?mode ?vars ?input file)
-
-let controller_exe =
-  Filename.concat
-    (Filename.dirname Sys.executable_name)
-    "support/controller.exe"
-
-(* Starts support/controller.exe in [mode] with [agents], as an agent: its
-   output read by {!finish}. *)
-let start_controller file mode agents =
-  let r, w = Unix.pipe ~cloexec:true () in
-  let ports = List.map (fun a -> string_of_int a.port) agents in
-  let args = Array.of_list (controller_exe :: file :: mode :: ports) in
-  let pid = Unix.create_process controller_exe args Unix.stdin w Unix.stderr in
-  Unix.close w;
-  { pid; port = 0; out = child_text r; status = None }
+  let rec loop acc n =
+    if n = 0 then List.map listening (List.rev acc)
+    else starting run (fun pid out -> loop ((pid, out) :: acc) (n - 1))
+  in
+  loop [] n
 
 let exit_code pid =
   match snd (Unix.waitpid [] pid) with
@@ -179,19 +191,57 @@ let kill a =
     ignore (finish a)
   end
 
-(* Runs [f] with [n] agents of [key]; kills those still running after. *)
-let with_agents ?(n = 1) ?mode ?input f =
-  with_key_file @@ fun file ->
-  (* All start before any is waited for, so that their starts overlap: two
-     agents' starts are a third of each landing of a connect's walk. *)
-  let spawned = List.init n (fun _ -> spawn ?mode ?input file) in
-  let agents = List.map listening spawned in
+let controller_exe =
+  Filename.concat
+    (Filename.dirname Sys.executable_name)
+    "support/controller.exe"
+
+(* Starts support/controller.exe in [mode] with [agents], as an agent: its
+   output read by {!finish}. *)
+let with_controller file mode agents f =
+  let ports = List.map (fun a -> string_of_int a.port) agents in
+  let args = Array.of_list (controller_exe :: file :: mode :: ports) in
+  let run w =
+    Unix.create_process controller_exe args Unix.stdin w Unix.stderr
+  in
+  let c = starting run (fun pid out -> { pid; port = 0; out; status = None }) in
+  Fun.protect ~finally:(fun () -> kill c) (fun () -> f c)
+
+let with_servers ?(n = 1) ?mode ?input ?vars file f =
+  let agents = start_all ?mode ?input ?vars file n in
   Fun.protect ~finally:(fun () -> List.iter kill agents) (fun () -> f agents)
+
+let with_agent ?vars ?mode ?input file f =
+  with_servers ?vars ?mode ?input file (fun agents -> f (List.hd agents))
+
+(* Runs [f] with [n] agents of [key]; kills those still running after. *)
+let with_agents ?n ?mode f =
+  with_key_file @@ fun file -> with_servers ?n ?mode file f
+
+(* Closing the writer releases all agents waiting for EOF on [input]. *)
+let with_input f =
+  let input, commands = pipe (fun r w -> (r, Unix.out_channel_of_descr w)) in
+  Fun.protect ~finally:(fun () ->
+      close_out_noerr commands;
+      Unix.close input)
+  @@ fun () -> f input commands
 
 let connect agents =
   match Rig_remote.connect ~key:(as_key key) (List.map address agents) with
   | Ok j -> j
   | Error why -> failf "connect: %s" why
+
+(* A suite's shared remote host. Each fixture owns its resource even if
+   acquiring the next one fails. Windtrap releases them in reverse order. *)
+let shared_host =
+  let file = fixture ~teardown:Sys.remove (fun () -> write_file key) in
+  let agents =
+    fixture ~teardown:(List.iter kill) (fun () -> start_all (file ()) 1)
+  in
+  let job =
+    fixture ~teardown:Rig_remote.close (fun () -> connect (agents ()))
+  in
+  fun () -> List.hd (Rig_remote.hosts (job ()))
 
 (* Runs [f] with a job over [n] fresh agents, closed after unless it failed. *)
 let with_job ?n f =
@@ -248,13 +298,10 @@ let launch ?(args = []) ?(report = 0) ?(reader_gone = false)
     ?(observe = fun _ -> ()) vars mode =
   let argv = Array.of_list (launched_exe :: mode :: args) in
   let env = environment (("RIG_REMOTE_REPORT", string_of_int report) :: vars) in
-  let rr, rw = Unix.pipe ~cloexec:true () in
-  let sr, sw = Unix.pipe ~cloexec:true () in
-  let reports = child_text rr and said = child_text sr in
-  Fun.protect ~finally:(fun () ->
-      close_in_noerr reports;
-      close_in_noerr said)
-  @@ fun () ->
+  let reports, rw = output_pipe () in
+  Fun.protect ~finally:(fun () -> close_in_noerr reports) @@ fun () ->
+  let said, sw = on_error (fun () -> Unix.close rw) output_pipe in
+  Fun.protect ~finally:(fun () -> close_in_noerr said) @@ fun () ->
   let pid =
     Fun.protect ~finally:(fun () ->
         Unix.close rw;
@@ -270,10 +317,8 @@ let launch ?(args = []) ?(report = 0) ?(reader_gone = false)
   (exit_code pid, lines, words)
 
 (* Runs [f] with [n] agents of [hex_key]. *)
-let with_hex_agents ?(n = 1) ?vars f =
-  with_key_file ~key:hex_key @@ fun file ->
-  let agents = List.init n (fun _ -> start ?vars file) in
-  Fun.protect ~finally:(fun () -> List.iter kill agents) (fun () -> f agents)
+let with_hex_agents ?n ?vars f =
+  with_key_file ~key:hex_key @@ fun file -> with_servers ?n ?vars file f
 
 (* A raw controller *)
 
@@ -460,12 +505,11 @@ let child_start () =
    opened before the job closes. *)
 let with_gated f =
   with_key_file @@ fun file ->
-  let input, commands = Unix.pipe ~cloexec:true () in
-  let a = start ~mode:"gated" ~input file in
-  Unix.close input;
+  with_input @@ fun input commands ->
+  with_agent ~mode:"gated" ~input file @@ fun a ->
   let shut = ref [] in
   let tell line reply =
-    send commands (line ^ "\n");
+    Printf.fprintf commands "%s\n%!" line;
     equal ~msg:line string reply (input_line a.out);
     match line with
     | "gate" -> shut := "open" :: !shut
@@ -474,8 +518,6 @@ let with_gated f =
   in
   let j = connect [ a ] in
   Fun.protect ~finally:(fun () ->
-      List.iter (fun line -> send commands (line ^ "\n")) !shut;
-      Rig_remote.close j;
-      Unix.close commands;
-      kill a)
+      List.iter (fun line -> Printf.fprintf commands "%s\n%!" line) !shut;
+      Rig_remote.close j)
   @@ fun () -> f j tell

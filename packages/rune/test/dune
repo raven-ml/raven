@@ -86,7 +86,7 @@
  (name test_jit_remote)
  (modules test_jit_remote)
  (deps support/agent.exe)
- (libraries nx nx_array rig rig_remote rig_remote_job rune rune_support windtrap))
+ (libraries nx nx_array rig rig_remote_job rune rune_support windtrap))
 
 ; Opens this machine's first GPU, so it holds the lock GPU tests share.
 

@@ -160,19 +160,14 @@ let refuses_connection port =
 (* The helper waits for EOF and the agent waits for the helper. Probe the port
    as soon as close returns, while both processes still live. *)
 let listens_no_more () =
-  let input, release = Unix.pipe ~cloexec:true () in
-  let release = Unix.out_channel_of_descr release in
-  Fun.protect ~finally:(fun () ->
-      Unix.close input;
-      close_out_noerr release)
-  @@ fun () ->
-  with_agents ~mode:"helper" ~input @@ fun agents ->
-  let a = List.hd agents in
+  with_key_file @@ fun file ->
+  with_input @@ fun input release ->
+  with_agent ~mode:"helper" ~input file @@ fun a ->
   Fun.protect
     ~finally:(fun () -> close_out_noerr release)
     (fun () ->
       equal string "helper ready" (input_line a.out);
-      Rig_remote.close (connect agents);
+      Rig_remote.close (connect [ a ]);
       refuses_connection a.port;
       match Rig_remote.connect ~key:(as_key key) [ address a ] with
       | Ok j ->
@@ -245,19 +240,11 @@ let tried_s = 0.2
 let crowded () =
   if Sys.win32 then skip ~reason:"Windows has no limit of descriptors" ();
   with_key_file @@ fun file ->
-  let input, commands = Unix.pipe ~cloexec:true () in
-  let a = start ~mode:"crowded" ~input file in
-  Unix.close input;
+  with_input @@ fun input commands ->
+  with_agent ~mode:"crowded" ~input file @@ fun a ->
   let probe = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Fun.protect
-    ~finally:(fun () ->
-      List.iter Unix.close [ commands; probe ];
-      kill a)
-  @@ fun () ->
-  let tell line =
-    let s = line ^ "\n" in
-    ignore (Unix.write_substring commands s 0 (String.length s))
-  in
+  Fun.protect ~finally:(fun () -> Unix.close probe) @@ fun () ->
+  let tell line = Printf.fprintf commands "%s\n%!" line in
   let join () = Rig_remote.connect ~key:(as_key key) [ address a ] in
   let free () =
     tell "free";
@@ -1324,21 +1311,17 @@ let serve_closed () =
 
 let serve_failed () =
   with_key_file ~key:hex_key @@ fun file ->
-  let a = start ~vars:[ ("RIG_REMOTE_REPORT", "1") ] file in
-  let c = start_controller file "wait" [ a ] in
-  Fun.protect
-    ~finally:(fun () -> List.iter kill [ c; a ])
-    (fun () ->
-      equal ~msg:"the controller" string "connected" (input_line c.out);
-      kill c;
-      match finish a with
-      | 2, [ report; said ] ->
-          ends_with ~msg:"the report" ~suffix:"closed its connection" report;
-          equal ~msg:"the report's reason" string said
-            ("failed: " ^ String.sub report 7 (String.length report - 7))
-      | code, lines ->
-          failf "the agent exited %d, printing [%s]" code
-            (String.concat "; " lines))
+  with_agent ~vars:[ ("RIG_REMOTE_REPORT", "1") ] file @@ fun a ->
+  with_controller file "wait" [ a ] @@ fun c ->
+  equal ~msg:"the controller" string "connected" (input_line c.out);
+  kill c;
+  match finish a with
+  | 2, [ report; said ] ->
+      ends_with ~msg:"the report" ~suffix:"closed its connection" report;
+      equal ~msg:"the report's reason" string said
+        ("failed: " ^ String.sub report 7 (String.length report - 7))
+  | code, lines ->
+      failf "the agent exited %d, printing [%s]" code (String.concat "; " lines)
 
 let launching =
   group "launched"
@@ -1446,13 +1429,10 @@ let keys =
 (* Processes of a job *)
 
 (* Agents whose controller is support/controller.exe, in [mode]. *)
-let with_controller ?(n = 2) mode f =
+let with_job_controller mode f =
   with_key_file @@ fun file ->
-  let agents = List.init n (fun _ -> start file) in
-  let c = start_controller file mode agents in
-  Fun.protect
-    ~finally:(fun () -> List.iter kill (c :: agents))
-    (fun () -> f c agents)
+  with_servers ~n:2 file @@ fun agents ->
+  with_controller file mode agents @@ fun c -> f c agents
 
 (* The most an agent may take to end once its controller's process ended. *)
 let end_bound = 5.
@@ -1467,7 +1447,7 @@ let ends_in_bound agents =
 (* The controller's process exits without a close: it closes its job at exit,
    and every agent returns from serve with the job closed. *)
 let controller_exits () =
-  with_controller "exit" @@ fun c agents ->
+  with_job_controller "exit" @@ fun c agents ->
   equal ~msg:"the controller" exit_w (0, [ "connected" ]) (finish c);
   equal (list exit_w)
     [ (0, [ "closed" ]); (0, [ "closed" ]) ]
@@ -1476,7 +1456,7 @@ let controller_exits () =
 (* The controller's process is killed: its connections end without a close, and
    every agent returns from serve with the job failed. *)
 let controller_killed () =
-  with_controller "wait" @@ fun c agents ->
+  with_job_controller "wait" @@ fun c agents ->
   equal ~msg:"the controller" string "connected" (input_line c.out);
   kill c;
   List.iter

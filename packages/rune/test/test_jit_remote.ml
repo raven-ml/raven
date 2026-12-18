@@ -11,20 +11,10 @@
 
 open Windtrap
 
-(* The host of a job over one agent, which the run shares. *)
-let remote =
-  fixture
-    ~teardown:(fun (j, a) ->
-      Rig_remote.close j;
-      Remote_job.kill a)
-    (fun () ->
-      let a = Remote_job.with_key_file Remote_job.start in
-      (Remote_job.connect [ a ], a))
-
 (* The job's host, or skips the test where rig links no host code for it: no
    program compiles there. *)
 let host () =
-  let h = List.hd (Rig_remote.hosts (fst (remote ()))) in
+  let h = Remote_job.shared_host () in
   if not (Rig.Image.links h) then
     skip ~reason:("rig links no host code for " ^ Rig.instruction_set h) ();
   h

@@ -5,23 +5,11 @@ open Windtrap
 open Tolk
 module Engine = Tolk_engine
 
-(* The host of a job over one agent, which the suite shares. *)
-let remote =
-  fixture
-    ~teardown:(fun (j, a) ->
-      Rig_remote.close j;
-      Remote_job.kill a)
-    (fun () ->
-      let a = Remote_job.with_key_file Remote_job.start in
-      (Remote_job.connect [ a ], a))
-
-let host () = List.hd (Rig_remote.hosts (fst (remote ())))
-
 (* Another machine's host compiles for its arch: on x86-64 its level, which
    Clang takes as its processor, on arm64 the base architecture with the
    features its arch names, untuned. *)
 let compiles_for_its_arch () =
-  let h = host () in
+  let h = Remote_job.shared_host () in
   (* The target alone, which needs no Clang. *)
   let t =
     match Engine.target h with
@@ -58,7 +46,7 @@ let axpy size =
    which lies within the host's times around the call, and runs the schedule
    once there: one submit of its launch's values. *)
 let timed () =
-  let h = host () in
+  let h = Remote_job.shared_host () in
   let size = 1024 in
   let prg = Codegen.to_program (axpy size) (Run.renderer h) in
   let s =
