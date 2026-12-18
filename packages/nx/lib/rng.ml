@@ -4,10 +4,10 @@
   ---------------------------------------------------------------------------*)
 
 (* One splittable Threefry-2x32 generator. A key is an int32 array whose last
-   axis holds its two words, and a batch of keys adds leading axes. Every draw
-   is one map: each element computes, from its position in the drawn shape, the
-   Threefry blocks its words come from, so a draw computes where its key and
-   its parameters lie.
+   axis holds its two words, and a batch of keys adds leading axes. A draw's
+   random words come from one map: each element computes, from its position in
+   the drawn shape, the Threefry blocks its words come from, so a draw computes
+   where its key and its parameters lie.
 
    Block [i] encrypts the counter [i], a uint64, under the key: Threefry is a
    bijection of the counter under a key, so distinct counters give independent
@@ -841,13 +841,15 @@ let randint ?key ?low high =
 (* Permute *)
 
 (* Swap-or-not (Hoang, Morris and Rogaway, "An Enciphering Scheme Based on a
-   Card Shuffle", 2012), in the paper's [6 ⌈log2 n⌉] rounds. Round [j] pairs
-   [x] with [x' = (K - x) mod n] and moves [x] to [x'] where the bit of the
-   pair's larger element is 1. Both elements of a pair read that one bit, so
-   the round is an involution. [K] comes from the key's first split key and
-   the bits from its second, so that no bit reads a block [K] read. There is
-   a program per round count, which reads the key and [n] as operands. [n] is
-   below 2^62, so [K + n] fits. *)
+   Card Shuffle", 2012), in the paper's [6 ⌈log2 n⌉] rounds. Round [j] pairs [x]
+   with [x' = (K - x) mod n] and moves [x] to [x'] where the bit of the pair's
+   larger element is 1. Both elements of a pair read that one bit, so the round
+   is an involution. [K] comes from the key's first split key and the bits from
+   its second, so that no bit reads a block [K] read. Past the paper's bound,
+   tests of whole orderings at small [n] (position against image, adjacent
+   pairs, parity) find no departure from uniform. There is a program per round
+   count, which reads the key and [n] as operands. [n] is below 2^62, so [K + n]
+   fits. *)
 let permute_programs = Array.init 64 (fun _ -> Atomic.make [])
 
 (* [⌈log₂ n⌉] for [n >= 1], the bit length of [n - 1]. *)

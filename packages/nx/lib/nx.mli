@@ -5701,16 +5701,12 @@ val associative_scan :
     it is block [i 2{^32}] of [k], so [fold_in k 0] is block [0], the first
     of [k]'s {!Rng.split} keys.
 
-    A key's two words lie whole on one device: a placement that cuts the
-    words' axis holds no key. {!Rng.val-key} makes a host key, which
-    {!Rng.place} moves to a placement that keeps the words whole.
-    {!Rng.split} and {!Rng.fold_in} compute where their key lies, and
-    {!Rng.fold_in_tensor} where its key and index lie together. A scope at a
-    host key that no interpretation traces computes its keys on the host
-    when a draw takes one, and no interpretation receives that computation,
-    so its draws lie at any placement. A scope at any other key computes
-    them where that key lies, as {!Rng.fold_in} does, and draws only on that
-    key's set.
+    A key's two words lie whole on one device: a placement that cuts the words'
+    axis holds no key. {!Rng.val-key} makes a host key, which {!Rng.place} moves
+    to a placement that keeps the words whole. {!Rng.split} and {!Rng.fold_in}
+    compute where their key lies, and {!Rng.fold_in_tensor} where its key and
+    index lie together. {!Rng.with_key} states where a scope computes its keys
+    and where its draws lie.
 
     On a set without kernels ({!val-devices}) only a compiler's program
     computes from a key: {!Rng.split}, {!Rng.fold_in} and a draw from
@@ -5846,25 +5842,16 @@ module Rng : sig
   (** {1:samplers Samplers}
 
       A sampler draws from [~key], or without it from the scope's next key
-      ({!with_key}). The next key of a scope at a host key that no
-      interpretation traces is written into the sampler's program, its two
-      words as {!full} writes its value, so that no bytes move, at any
-      placement; that of a scope at another key is read as [~key] is, and
-      raises as it does. A sampler without an array parameter
-      draws on the host, and its [_at] form at the placement it is given,
-      each device computing its window: [placement (uniform_at p dt s)] is
-      [p]. On a set without kernels, a draw without [~key] is a creation,
-      made on the devices there with the host draw's bits
-      ({!Nx.val-devices}), and a draw from a
-      [~key] there reads the key, a computation, and raises as one, naming
-      {!with_key} where the sampler has no array parameter. An
-      [_at] form raises as its host form does, and raises
-      [Invalid_argument] naming itself where [p] cuts an axis the draw's
-      shape lacks, and where a device of [p] does not hold [key], naming the
-      {!place} to write. A sampler with array parameters draws where they
-      lie, reading [key] beside them as an operation reads its operands
-      ({!Nx.section-routing}). Float draws compute at float64 for float64
-      and at float32 for the other floats, and round once to their dtype.
+      ({!with_key}). A sampler without an array parameter draws on the host, and
+      its [_at] form at the placement it is given, each device computing its
+      window: [placement (uniform_at p dt s)] is [p]. An [_at] form raises as
+      its host form does, and raises [Invalid_argument] naming itself where [p]
+      cuts an axis the draw's shape lacks, and where a device of [p] does not
+      hold [key], naming the {!place} to write. A sampler with array parameters
+      draws where they lie, reading [key] beside them as an operation reads its
+      operands ({!Nx.section-routing}). Float draws compute at float64 for
+      float64 and at float32 for the other floats, and round once to their
+      dtype.
 
       A batch of keys broadcasts with a sampler's array parameters, as an
       operation's operands broadcast, and the shape a sampler takes as an
@@ -5937,8 +5924,9 @@ module Rng : sig
     ?key:host key -> (float, 's) dtype -> int array -> (float, 's, host) t
   (** [normal dt shape] is standard normal draws, by the Box-Muller transform:
       draws [2q] and [2q + 1] in C order are the cosine's and the sine's of one
-      transform, of the {!uniform} draws [2q] and [2q + 1] at the compute
-      dtype.
+      transform, of the {!uniform} draws [2q] and [2q + 1] at the compute dtype,
+      the first raised to the least positive such draw, so that every draw is
+      finite.
 
       Raises [Invalid_argument] if an extent is negative. *)
 
@@ -6155,30 +6143,25 @@ module Rng : sig
       all [n] words and keeps its window. *)
 
   val permute : ?key:'d key -> n:int -> 'd int64_t -> 'd int64_t
-  (** [permute ~n i] is the image of each element of [i] under a bijection
-      of [\[0, n)] that the key selects, computed from that element alone:
-      [permute ~n (Nx.arange Nx.int64 0 n 1)] orders [\[0, n)], and a few
-      elements cost a few elements' work. A batch of keys broadcasts with
-      [i] as a sampler's broadcasts with its parameters, a bijection per
-      key, and the images lie where [key] and [i] lie together.
+  (** [permute ~n i] is the image of each element of [i] under a bijection of
+      [\[0, n)] that the key selects, computed from that element alone:
+      [permute ~n (Nx.arange Nx.int64 0 n 1)] orders [\[0, n)]. A batch of keys
+      broadcasts with [i] as a sampler's broadcasts with its parameters, a
+      bijection per key, and the images lie where [key] and [i] lie together.
 
       It is the swap-or-not shuffle of Hoang, Morris and Rogaway ("An
       Enciphering Scheme Based on a Card Shuffle", CRYPTO 2012) in
-      [r = 6 ⌈log₂ n⌉] rounds. With [k] and [k'] the key's two {!split}
-      keys, round [j] maps [x] to [x' = (K - x) mod n], [K] draw [j] of
-      {!randint} below [n] from [k], where the low bit of block [max x x']
-      of [fold_in k' j] is 1, and to [x] otherwise. A round decides once for
-      each pair [{x, x'}], so it is a bijection. An element costs [4r + 2]
-      Threefry blocks.
+      [r = 6 ⌈log₂ n⌉] rounds, [4r + 2] Threefry blocks per element. With [k]
+      and [k'] the key's two {!split} keys, round [j] maps [x] to
+      [x' = (K - x) mod n], [K] draw [j] of {!randint} below [n] from [k], where
+      the low bit of block [max x x'] of [fold_in k' j] is 1, and to [x]
+      otherwise.
 
       The keys select at most [2{^64}] of the [n!] orderings, which
-      {!permutation} draws from. At [r] rounds the paper's bound (§1, Eq. 1)
-      on telling the ordering from a uniform one is below 1 only for a
-      reader of fewer than about a tenth of the [n] images, and about [0.02]
-      for one image at [n = 4.65·10{^8}]. Past that, the orderings' quality
-      rests on tests of whole orderings at small [n] (position against
-      image, adjacent pairs, parity), which find no departure from
-      uniform.
+      {!permutation} draws from. At [r] rounds the paper's bound (§1, Eq. 1) on
+      telling the ordering from a uniform one is below 1 only for a reader of
+      fewer than about a tenth of the [n] images, and about [0.02] for one image
+      at [n = 4.65·10{^8}].
 
       Epoch [e] of a stream of positions, positions [e n] to
       [(e + 1) n - 1], visits [\[0, n)] in an ordering of its own:
@@ -6202,14 +6185,16 @@ module Rng : sig
       operand takes no key. What [f] raises passes on with the backtrace of
       its raise.
 
-      [k] may be traced, as an interpretation's argument is: the scope's
-      keys are then computed from it by the interpretations around each
-      draw, so a function that receives a key draws what the same function
-      draws eagerly in a scope at that key's value. A scope at a host key
-      that no interpretation traces draws at any placement. A scope at any
-      other key, traced or on another set, draws only where a draw from
-      [~key] at [k] would: a draw elsewhere raises as that draw does, naming
-      the {!place} to write.
+      [k] may be traced, as an interpretation's argument is: the scope's keys
+      are then computed from it by the interpretations around each draw, so a
+      function that receives a key draws what the same function draws eagerly in
+      a scope at that key's value. A scope at a host key that no interpretation
+      traces computes each key on the host when a draw takes it, and no
+      interpretation receives that computation, so its draws lie at any
+      placement. A scope at any other key, traced or on another set, computes
+      its keys where [k] lies, as {!fold_in} does, and draws only where a draw
+      from [~key] at [k] would: a draw elsewhere raises as that draw does,
+      naming the {!place} to write.
 
       Raises [Invalid_argument] if [k] is dead or a batch, or traced by an
       interpretation that has returned or is a representation
