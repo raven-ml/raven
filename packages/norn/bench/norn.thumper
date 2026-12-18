@@ -8,8 +8,8 @@
 # forced: blessed dist/beta/100000 dist/beta/100000/grad dist/binomial/100000 dist/binomial/100000/grad dist/dirichlet/100000 dist/dirichlet/100000/grad dist/gamma/100000 dist/gamma/100000/grad dist/inverse_gamma/100000 dist/inverse_gamma/100000/grad dist/neg_binomial/100000 dist/neg_binomial/100000/grad dist/poisson/100000 dist/poisson/100000/grad dist/student_t/100000 dist/student_t/100000/grad under load 44.1 on 14 cores
 # forced: blessed dist/hmm/100 dist/hmm/100/grad dist/lkj_cholesky/10000 dist/lkj_cholesky/10000/grad dist/truncated_normal/100000 dist/truncated_normal/100000/grad dist/von_mises/100000 dist/von_mises/100000/grad under load 44.1 on 14 cores
 # forced: blessed nested/gaussian5/400 nested/run/gaussian5/100 under load 29.5 on 14 cores
-# forced: blessed nuts/schools/4 nuts/schools/64 nuts/eager/schools/4 nuts/eager/gp_pois_regr/4 hmc/eager/schools/4 hmc/eager/gp_pois_regr/4 under load 34.8 on 14 cores
-# forced: blessed nuts/schools/4 nuts/schools/64 nuts/eager/schools/4 nuts/eager/gp_pois_regr/4 under load 28.5 on 14 cores
+# forced: blessed nuts/schools/4 nuts/schools/64 under load 34.8 on 14 cores
+# forced: blessed nuts/schools/4 nuts/schools/64 under load 28.5 on 14 cores
 # pending: wall_time of diag/rhat/4x1000x10, to record on a quiet machine
 # pending: wall_time of ensemble/schools/64, to record on a quiet machine
 # pending: wall_time of hmc/schools/1024, to record on a quiet machine
@@ -62,10 +62,10 @@ dist/truncated_normal/100000/grad	alloc_words	exact	1508
 dist/von_mises/100000	alloc_words	exact	2207
 dist/von_mises/100000/grad	alloc_words	exact	1228
 ensemble/schools/64	alloc_words	exact	5769
-hmc/eager/gp_pois_regr/4	alloc_words	exact	552689
-hmc/eager/gp_pois_regr/4	wall_time	batch=2	n=20	2.814e-03	2.642e-03 2.663e-03 2.670e-03 2.671e-03 2.681e-03 2.687e-03 2.743e-03 2.799e-03 2.810e-03 2.812e-03 2.815e-03 2.858e-03 2.866e-03 2.866e-03 3.006e-03 3.069e-03 3.072e-03 3.078e-03 3.084e-03 3.088e-03
-hmc/eager/schools/4	alloc_words	exact	222132
-hmc/eager/schools/4	wall_time	batch=8	n=20	1.049e-03	9.866e-04 1.040e-03 1.043e-03 1.044e-03 1.046e-03 1.046e-03 1.046e-03 1.047e-03 1.048e-03 1.048e-03 1.050e-03 1.052e-03 1.053e-03 1.054e-03 1.054e-03 1.088e-03 1.088e-03 1.088e-03 1.089e-03 1.094e-03
+hmc/eager/gp_pois_regr/4	alloc_words	exact	501785
+hmc/eager/gp_pois_regr/4	wall_time	batch=2	n=20	2.484e-03	2.202e-03 2.389e-03 2.404e-03 2.407e-03 2.425e-03 2.442e-03 2.466e-03 2.467e-03 2.477e-03 2.481e-03 2.486e-03 2.489e-03 2.493e-03 2.507e-03 2.508e-03 2.516e-03 2.529e-03 2.599e-03 2.612e-03 2.634e-03
+hmc/eager/schools/4	alloc_words	exact	203050
+hmc/eager/schools/4	wall_time	batch=8	n=20	9.189e-04	8.976e-04 9.042e-04 9.067e-04 9.085e-04 9.086e-04 9.115e-04 9.117e-04 9.118e-04 9.136e-04 9.159e-04 9.219e-04 9.232e-04 9.363e-04 9.390e-04 9.406e-04 9.444e-04 9.460e-04 9.465e-04 9.466e-04 9.488e-04
 hmc/schools/1024	alloc_words	exact	8410
 hmc/schools/4	alloc_words	exact	8410
 hmc/schools/64	alloc_words	exact	8410
@@ -75,10 +75,10 @@ nested/gaussian5/400	alloc_words	exact	4655
 nested/gaussian5/400	wall_time	batch=1	n=20	7.258e-03	5.803e-03 6.644e-03 6.931e-03 7.143e-03 7.224e-03 7.235e-03 7.244e-03 7.245e-03 7.255e-03 7.257e-03 7.258e-03 7.271e-03 7.281e-03 7.283e-03 7.288e-03 7.292e-03 7.295e-03 7.369e-03 7.465e-03 7.645e-03
 nested/run/gaussian5/100	alloc_words	exact	3430
 nested/run/gaussian5/100	wall_time	batch=1	n=20	5.414e-02	5.280e-02 5.326e-02 5.333e-02 5.356e-02 5.369e-02 5.380e-02 5.384e-02 5.396e-02 5.408e-02 5.413e-02 5.415e-02 5.418e-02 5.425e-02 5.427e-02 5.438e-02 5.438e-02 5.455e-02 5.491e-02 5.601e-02 5.611e-02
-nuts/eager/gp_pois_regr/4	alloc_words	exact	9771537
-nuts/eager/gp_pois_regr/4	wall_time	batch=1	n=20	5.457e-02	5.381e-02 5.437e-02 5.437e-02 5.437e-02 5.444e-02 5.444e-02 5.450e-02 5.455e-02 5.456e-02 5.457e-02 5.458e-02 5.465e-02 5.467e-02 5.468e-02 5.468e-02 5.473e-02 5.474e-02 5.479e-02 5.489e-02 5.510e-02
-nuts/eager/schools/4	alloc_words	exact	997449
-nuts/eager/schools/4	wall_time	batch=1	n=20	5.149e-03	4.717e-03 4.974e-03 4.978e-03 4.979e-03 5.012e-03 5.013e-03 5.020e-03 5.134e-03 5.147e-03 5.148e-03 5.150e-03 5.189e-03 5.220e-03 5.220e-03 5.254e-03 5.277e-03 5.311e-03 5.336e-03 5.340e-03 5.379e-03
+nuts/eager/gp_pois_regr/4	alloc_words	exact	8749173
+nuts/eager/gp_pois_regr/4	wall_time	batch=1	n=20	4.627e-02	4.576e-02 4.596e-02 4.602e-02 4.604e-02 4.605e-02 4.605e-02 4.609e-02 4.622e-02 4.624e-02 4.626e-02 4.628e-02 4.629e-02 4.630e-02 4.630e-02 4.652e-02 4.658e-02 4.665e-02 4.670e-02 4.683e-02 4.687e-02
+nuts/eager/schools/4	alloc_words	exact	910794
+nuts/eager/schools/4	wall_time	batch=2	n=20	4.506e-03	4.270e-03 4.324e-03 4.353e-03 4.359e-03 4.369e-03 4.385e-03 4.394e-03 4.400e-03 4.501e-03 4.504e-03 4.508e-03 4.529e-03 4.546e-03 4.570e-03 4.575e-03 4.579e-03 4.585e-03 4.587e-03 4.590e-03 4.626e-03
 nuts/schools/4	alloc_words	exact	8481
 nuts/schools/64	alloc_words	exact	8481
 pathfinder/schools/4	alloc_words	exact	8296187
