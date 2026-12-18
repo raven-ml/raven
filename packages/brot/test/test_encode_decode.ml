@@ -533,6 +533,8 @@ let test_padding_raises_at_call =
     (fun (_, run) ->
       let t = unpadded_bert () and cfg = padding (`Fixed 1) in
       raises_match ~msg:"no token" Exn.invalid_arg (fun () -> run t cfg);
+      raises_match ~msg:"no token, padding disabled" Exn.invalid_arg (fun () ->
+          run t (padding (`To_multiple 0)));
       List.iter
         (fun id ->
           let padding = { cfg with pad_token = Some "f"; pad_id = Some id } in
@@ -550,23 +552,30 @@ let test_last_id () =
     [ [| 0; 1; top; top |] ]
     (rows (encode_batch_ids t ~padding [ "b" ]))
 
-(* An encoding truncated to its padding length is at its target, and its window
-   is padded all the same. HuggingFace, with [pad_id] 1: ids [2, 3], windows
-   [[3, 1]]. *)
-let test_padding_windows () =
-  let t =
-    wordpiece
-      ~vocab:[ ("[UNK]", 0); ("[PAD]", 1); ("a", 2); ("##a", 3) ]
-      ~unk_token:"[UNK]" ~pad_token:"[PAD]" ~pre:Pre_tokenizer.whitespace_split
-      ()
-  in
-  let enc =
-    encode t ~truncation:(truncation 2)
-      ~padding:(padding ~pad_id:1 ~pad_token:"[PAD]" (`Fixed 2))
-      "aaa"
-  in
-  equal ~msg:"ids" (array int) [| 2; 3 |] (Encoding.ids enc);
-  equal ~msg:"windows" (list (array int)) [ [| 3; 1 |] ] (windows enc)
+(* One word yields [2; 3; 3]. Truncation leaves the last [3] in a window shorter
+   than the main row. *)
+let test_padding_windows =
+  cases "a short overflow window takes the padding target"
+    ~id:(fun (length, _) -> length_name length)
+    [
+      (`Fixed 2, [| 3; 1 |]);
+      (`Batch_longest, [| 3; 1 |]);
+      (`To_multiple 2, [| 3; 1 |]);
+      (`To_multiple 0, [| 3 |]);
+      (`To_multiple (-2), [| 3 |]);
+    ]
+    (fun (length, expected) ->
+      let t =
+        wordpiece
+          ~vocab:[ ("[UNK]", 0); ("[PAD]", 1); ("a", 2); ("##a", 3) ]
+          ~unk_token:"[UNK]" ~pad_token:"[PAD]"
+          ~pre:Pre_tokenizer.whitespace_split ()
+      in
+      let enc =
+        encode t ~truncation:(truncation 2) ~padding:(padding length) "aaa"
+      in
+      equal ~msg:"ids" (array int) [| 2; 3 |] (Encoding.ids enc);
+      equal ~msg:"windows" (list (array int)) [ expected ] (windows enc))
 
 (* truncation *)
 
@@ -2423,8 +2432,7 @@ let () =
              test_padding_raises_at_call;
              test "the last int32 id survives both a separator and padding"
                test_last_id;
-             test "pads the windows of an encoding already at its length"
-               test_padding_windows;
+             test_padding_windows;
            ];
          group "truncation"
            [

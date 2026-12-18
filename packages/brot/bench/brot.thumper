@@ -11,37 +11,38 @@
 # forced: blessed GPT-2/Encode/single_long GPT-2/Encode/ids_long GPT-2/Encode/batch_ids_32 LLaMA/Encode/single_short LLaMA/Encode/single_long LLaMA/Encode/ids_long LLaMA/Encode/batch_32 LLaMA/Encode/batch_ids_32 LLaMA/Decode/long Llama-3/Encode/single_long Llama-3/Encode/ids_long Llama-3/Encode/batch_ids_32 Llama-3/Encode/ids_long_cold Mistral/Encode/single_short Mistral/Encode/single_long Mistral/Encode/ids_long Mistral/Encode/batch_32 Mistral/Encode/batch_ids_32 under load 15.1 on 14 cores
 
 BERT-base/Decode/long	alloc_words	exact	4687665
-BERT-base/Encode/batch_32	alloc_words	exact	119439
-BERT-base/Encode/batch_ids_32	alloc_words	exact	21124
+BERT-base/Encode/batch_32	alloc_words	exact	119244
+BERT-base/Encode/batch_ids_32	alloc_words	exact	21123
 BERT-base/Encode/ids_long	alloc_words	exact	36801
-BERT-base/Encode/single_long	alloc_words	exact	154818
-BERT-base/Encode/single_short	alloc_words	exact	3726
+BERT-base/Encode/single_long	alloc_words	exact	154815
+BERT-base/Encode/single_short	alloc_words	exact	3723
 GPT-2/Decode/long	alloc_words	exact	216476
-GPT-2/Encode/batch_32	alloc_words	exact	67087
-GPT-2/Encode/batch_ids_32	alloc_words	exact	5426
+GPT-2/Encode/batch_32	alloc_words	exact	66412
+GPT-2/Encode/batch_ids_32	alloc_words	exact	5105
+GPT-2/Encode/batch_ids_many	alloc_words	exact	5231
 GPT-2/Encode/ids_long	alloc_words	exact	14569
-GPT-2/Encode/single_long	alloc_words	exact	91431
-GPT-2/Encode/single_short	alloc_words	exact	2090
+GPT-2/Encode/single_long	alloc_words	exact	91413
+GPT-2/Encode/single_short	alloc_words	exact	2072
 LLaMA/Decode/long	alloc_words	exact	846889
-LLaMA/Encode/batch_32	alloc_words	exact	104527
-LLaMA/Encode/batch_ids_32	alloc_words	exact	12484
+LLaMA/Encode/batch_32	alloc_words	exact	104172
+LLaMA/Encode/batch_ids_32	alloc_words	exact	12163
 LLaMA/Encode/ids_long	alloc_words	exact	44696
-LLaMA/Encode/single_long	alloc_words	exact	151966
-LLaMA/Encode/single_short	alloc_words	exact	3260
+LLaMA/Encode/single_long	alloc_words	exact	151958
+LLaMA/Encode/single_short	alloc_words	exact	3252
 Llama-3/Decode/long	alloc_words	exact	208550
-Llama-3/Encode/batch_32	alloc_words	exact	100527
-Llama-3/Encode/batch_ids_32	alloc_words	exact	5902
+Llama-3/Encode/batch_32	alloc_words	exact	99852
+Llama-3/Encode/batch_ids_32	alloc_words	exact	5581
 Llama-3/Encode/ids_long	alloc_words	exact	27323
 Llama-3/Encode/ids_long_cold	alloc_words	exact	27271
 Llama-3/Encode/ids_long_cold	wall_time	batch=1	n=20	7.652e-04	5.676e-04 5.697e-04 5.784e-04 5.785e-04 5.871e-04 6.002e-04 6.134e-04 6.243e-04 7.425e-04 7.597e-04 7.707e-04 7.774e-04 8.563e-04 8.748e-04 8.760e-04 8.852e-04 8.953e-04 1.058e-03 1.103e-03 3.303e-03
-Llama-3/Encode/single_long	alloc_words	exact	140714
-Llama-3/Encode/single_short	alloc_words	exact	3135
+Llama-3/Encode/single_long	alloc_words	exact	140696
+Llama-3/Encode/single_short	alloc_words	exact	3117
 Mistral/Decode/long	alloc_words	exact	830037
-Mistral/Encode/batch_32	alloc_words	exact	99183
-Mistral/Encode/batch_ids_32	alloc_words	exact	12586
+Mistral/Encode/batch_32	alloc_words	exact	98828
+Mistral/Encode/batch_ids_32	alloc_words	exact	12265
 Mistral/Encode/ids_long	alloc_words	exact	43193
-Mistral/Encode/single_long	alloc_words	exact	145951
-Mistral/Encode/single_short	alloc_words	exact	3093
+Mistral/Encode/single_long	alloc_words	exact	145943
+Mistral/Encode/single_short	alloc_words	exact	3085
 Pre-tokenize/bert	alloc_words	exact	164180
 Pre-tokenize/byte_level	alloc_words	exact	209334
 Pre-tokenize/byte_level/short	alloc_words	exact	4656
@@ -55,11 +56,11 @@ Pre-tokenize/split_o200k	alloc_words	exact	169711
 Pre-tokenize/split_tekken	alloc_words	exact	174716
 Pre-tokenize/whitespace	alloc_words	exact	156914
 T5-base/Decode/long	alloc_words	exact	712956
-T5-base/Encode/batch_32	alloc_words	exact	497071
-T5-base/Encode/batch_ids_32	alloc_words	exact	223972
+T5-base/Encode/batch_32	alloc_words	exact	496876
+T5-base/Encode/batch_ids_32	alloc_words	exact	223971
 T5-base/Encode/ids_long	alloc_words	exact	364868
-T5-base/Encode/single_long	alloc_words	exact	758250
-T5-base/Encode/single_short	alloc_words	exact	15527
+T5-base/Encode/single_long	alloc_words	exact	758247
+T5-base/Encode/single_short	alloc_words	exact	15524
 
 # machine: 943935ae6b4f79ac
 # host: Thibauts-MacBook-2.local · Apple M1 Max · arm64 · macos

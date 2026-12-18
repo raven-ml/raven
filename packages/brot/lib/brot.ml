@@ -1184,7 +1184,7 @@ type pad = { padding : padding; token : string; id : int; type_id : int }
 
 let resolve_pad t = function
   | None -> None
-  | Some (padding : padding) ->
+  | Some (padding : padding) -> (
       let token =
         match (padding.pad_token, t.pad_token) with
         | Some token, _ | None, Some token -> token
@@ -1200,37 +1200,27 @@ let resolve_pad t = function
             | Some id -> id
             | None -> invalid_arg (err_pad_not_in_vocab token))
       in
-      let type_id = Option.value padding.pad_type_id ~default:0 in
-      Some { padding; token; id; type_id }
+      (* A disabled multiple has no target, even for overflow windows. *)
+      match padding.length with
+      | `To_multiple n when n <= 0 -> None
+      | _ ->
+          let type_id = Option.value padding.pad_type_id ~default:0 in
+          Some { padding; token; id; type_id })
 
 let round_up_to_multiple n m = if n mod m = 0 then n else (n + m - 1) / m * m
 
-(* How long a sequence of [length] tokens is padded to. Only `Batch_longest
-   looks past the sequence itself, so it is the caller's to resolve. *)
-let pad_target (cfg : padding) length =
-  match cfg.length with
+(* The target also applies to overflow windows. A fixed target may be shorter
+   than the main row. *)
+let pad_target pad ~longest length =
+  match pad.padding.length with
   | `Fixed n -> n
-  | `Batch_longest -> length
-  | `To_multiple m -> if m <= 0 then length else round_up_to_multiple length m
+  | `Batch_longest -> longest
+  | `To_multiple m -> round_up_to_multiple length m
 
-let apply_padding encodings = function
-  | None -> encodings
-  | Some { padding = cfg; token; id; type_id } ->
-      let pad enc target =
-        Encoding.pad enc ~target_length:target ~pad_id:id ~pad_type_id:type_id
-          ~pad_token:token ~direction:cfg.direction
-      in
-      let longest =
-        List.fold_left
-          (fun acc enc -> max acc (Encoding.length enc))
-          0 encodings
-      in
-      List.map
-        (fun enc ->
-          match cfg.length with
-          | `Batch_longest -> pad enc longest
-          | _ -> pad enc (pad_target cfg (Encoding.length enc)))
-        encodings
+let pad_encoding pad ~longest enc =
+  let target_length = pad_target pad ~longest (Encoding.length enc) in
+  Encoding.pad enc ~target_length ~pad_id:pad.id ~pad_type_id:pad.type_id
+    ~pad_token:pad.token ~direction:pad.padding.direction
 
 (* Batch driver *)
 
@@ -1322,31 +1312,26 @@ let run_chunks ?exec chunks work =
   | Some exec when Array.length chunks > 1 -> spread exec chunks work
   | _ -> Array.iteri (fun c _ -> work c) chunks
 
-let encode_sequences t sequences ~add_special_tokens ~padding ~truncation
-    ?exec () =
-  match sequences with
-  | [] -> []
-  | _ ->
-      let sequences = Array.of_list sequences in
-      let count = Array.length sequences in
-      let results = Array.make count Encoding.empty in
-      let bytes i =
-        let seq = sequences.(i) in
-        String.length seq.text
-        + match seq.pair with Some pair -> String.length pair | None -> 0
-      in
-      let total = ref 0 in
-      for i = 0 to count - 1 do
-        total := !total + bytes i
-      done;
-      let chunk = chunk_size ~exec !total in
-      let chunks = chunks_of ~chunk ~bytes count in
-      run_chunks ?exec chunks (fun c ->
-          for i = chunks.(c).first to chunks.(c).stop - 1 do
-            results.(i) <-
-              encode_single t ~add_special_tokens ~truncation sequences.(i)
-          done);
-      apply_padding (Array.to_list results) padding
+let encode_chunks ~exec encode sequences =
+  let sequences = Array.of_list sequences in
+  let count = Array.length sequences in
+  let results = Array.make count Encoding.empty in
+  let bytes i =
+    let seq = sequences.(i) in
+    String.length seq.text
+    + match seq.pair with Some pair -> String.length pair | None -> 0
+  in
+  let total = ref 0 in
+  for i = 0 to count - 1 do
+    total := !total + bytes i
+  done;
+  let chunk = chunk_size ~exec !total in
+  let chunks = chunks_of ~chunk ~bytes count in
+  run_chunks ?exec chunks (fun c ->
+      for i = chunks.(c).first to chunks.(c).stop - 1 do
+        results.(i) <- encode sequences.(i)
+      done);
+  Array.to_list results
 
 (* [t] with its special tokens left unmatched when the caller asks for their
    text to be encoded like any other. *)
@@ -1359,39 +1344,34 @@ let encode t ?pair ?(add_special_tokens = true) ?(match_special_tokens = true)
   check_stride t ~add_special_tokens truncation;
   let padding = resolve_pad t padding in
   let t = matching t ~match_special_tokens in
-  match
-    apply_padding
-      [ encode_single t ~add_special_tokens ~truncation { text; pair } ]
-      padding
-  with
-  | [ encoding ] -> encoding
-  | _ -> assert false
+  let enc = encode_single t ~add_special_tokens ~truncation { text; pair } in
+  match padding with
+  | None -> enc
+  | Some pad -> pad_encoding pad ~longest:(Encoding.length enc) enc
 
-let encode_batch t ?(add_special_tokens = true) ?(match_special_tokens = true)
-    ?padding ?truncation ?exec texts =
+let encode_many sequence t ?(add_special_tokens = true)
+    ?(match_special_tokens = true) ?padding ?truncation ?exec inputs =
   check_stride t ~add_special_tokens truncation;
   let padding = resolve_pad t padding in
-  match texts with
-  | [] -> []
-  | texts ->
-      let t = matching t ~match_special_tokens in
-      let sequences = List.map (fun text -> { text; pair = None }) texts in
-      encode_sequences t sequences ~add_special_tokens ~padding ~truncation
-        ?exec ()
-
-let encode_batch_pairs t ?(add_special_tokens = true)
-    ?(match_special_tokens = true) ?padding ?truncation ?exec pairs =
-  check_stride t ~add_special_tokens truncation;
-  let padding = resolve_pad t padding in
-  match pairs with
-  | [] -> []
-  | pairs ->
-      let t = matching t ~match_special_tokens in
-      let sequences =
-        List.map (fun (text, pair) -> { text; pair = Some pair }) pairs
+  let t = matching t ~match_special_tokens in
+  let encode = encode_single t ~add_special_tokens ~truncation in
+  let rows =
+    match exec with
+    | None -> List.map (fun x -> encode (sequence x)) inputs
+    | Some _ -> encode_chunks ~exec encode (List.map sequence inputs)
+  in
+  match padding with
+  | None -> rows
+  | Some pad ->
+      let longest =
+        List.fold_left (fun n enc -> max n (Encoding.length enc)) 0 rows
       in
-      encode_sequences t sequences ~add_special_tokens ~padding ~truncation
-        ?exec ()
+      List.map (pad_encoding pad ~longest) rows
+
+let encode_batch = encode_many (fun text -> { text; pair = None })
+
+let encode_batch_pairs =
+  encode_many (fun (text, pair) -> { text; pair = Some pair })
 
 (* Asked for the ids alone, there is no encoding to build whenever the
    post-processor only wraps the sequence: what is left is the body, a prefix
@@ -1404,17 +1384,18 @@ let affixes_of t ~add_special_tokens =
 
 let encode_ids t ?pair ?(add_special_tokens = true)
     ?(match_special_tokens = true) ?padding ?truncation text =
-  check_stride t ~add_special_tokens truncation;
-  let pad = resolve_pad t padding in
-  let t = matching t ~match_special_tokens in
   let affixes =
     match pair with Some _ -> None | None -> affixes_of t ~add_special_tokens
   in
   match affixes with
   | None ->
       Encoding.ids
-        (encode t ?pair ~add_special_tokens ?padding ?truncation text)
+        (encode t ?pair ~add_special_tokens ~match_special_tokens ?padding
+           ?truncation text)
   | Some (prefix, suffix) -> (
+      check_stride t ~add_special_tokens truncation;
+      let pad = resolve_pad t padding in
+      let t = matching t ~match_special_tokens in
       let body = ids_of_text t text in
       let body =
         match truncation with
@@ -1439,13 +1420,15 @@ let encode_ids t ?pair ?(add_special_tokens = true)
       let length = Array.length ids in
       match pad with
       | None -> ids
-      | Some { padding = cfg; id; _ } ->
-          let target = pad_target cfg length in
+      | Some pad ->
+          let target = pad_target pad ~longest:length length in
           if target <= length then ids
           else begin
-            let padded = Array.make target id in
+            let padded = Array.make target pad.id in
             let at =
-              match cfg.direction with `Left -> target - length | `Right -> 0
+              match pad.padding.direction with
+              | `Left -> target - length
+              | `Right -> 0
             in
             Array.blit ids 0 padded at length;
             padded
@@ -1770,17 +1753,11 @@ let encode_batch_ids t ?(add_special_tokens = true)
   | _ -> ());
   let content = Array.init nrows (fun row -> np + min body.(row) budget + ns) in
   let lengths =
-    match padding with
+    match pad with
     | None -> content
-    | Some cfg ->
+    | Some pad ->
         let longest = Array.fold_left max 0 content in
-        Array.map
-          (fun size ->
-            max size
-              (match cfg.length with
-              | `Batch_longest -> longest
-              | _ -> pad_target cfg size))
-          content
+        Array.map (fun size -> max size (pad_target pad ~longest size)) content
   in
   let offset = Array.make (nrows + 1) 0 in
   for row = 0 to nrows - 1 do
@@ -1791,7 +1768,7 @@ let encode_batch_ids t ?(add_special_tokens = true)
     match pad with Some { id; _ } -> Int32.of_int id | None -> 0l
   in
   let pad_left =
-    match padding with Some { direction = `Left; _ } -> true | _ -> false
+    match pad with Some p -> p.padding.direction = `Left | None -> false
   in
   let trim_left =
     match truncation with

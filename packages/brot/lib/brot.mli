@@ -1021,7 +1021,7 @@ type pad_length = [ `Batch_longest | `Fixed of int | `To_multiple of int ]
 (** The type for padding length strategies.
 
     - [`Batch_longest]: pad to the longest sequence in the batch. {!encode} and
-      {!encode_ids} encode a batch of one, so it adds nothing there.
+      {!encode_ids} encode a batch of one, so only overflow windows can grow.
     - [`Fixed n]: pad every sequence shorter than [n] tokens to [n]; a longer
       one is left as it is.
     - [`To_multiple n]: pad to the smallest multiple of [n] that is at least the
@@ -1034,9 +1034,9 @@ type padding = {
   pad_type_id : int option;
   pad_token : string option;
 }
-(** The type for padding configurations. An encoding's windows in
-    {!Encoding.overflowing} are padded to the length it is padded to, even when
-    it has that length already.
+(** The type for padding configurations. The same padding target applies to each
+    window in {!Encoding.overflowing}, even when the main row already meets the
+    target. A nonpositive [`To_multiple] leaves the windows unchanged.
 
     [pad_token] defaults to the tokenizer's padding token and [pad_type_id] to
     [0]. [pad_id] defaults to the identifier of the pad token in use. An encoder
