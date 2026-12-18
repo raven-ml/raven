@@ -748,8 +748,6 @@ let copied_nodes buf computed =
   in
   List.filter inside computed
 
-let copied buf computed = List.length (copied_nodes buf computed)
-
 (* Whether [x] does work. Positions are weak integers and their comparisons
    on no device; a node on a device, as a position loaded from storage, or of
    another type does work. *)
@@ -761,33 +759,65 @@ let does_work x =
   (Op.Set.mem (op x) Op.Set.elementwise || List.mem (op x) Op.[ Reduce; Call ])
   && not positional
 
-(* The operations [nodes] compute, a multiply-add counting as its product and
-   its sum. *)
-let work nodes =
-  let add n x =
-    if not (does_work x) then n else if op x = Op.Mulacc then n + 2 else n + 1
-  in
-  List.fold_left add 0 nodes
+(* The operation counts of the spelled forms below, computed once; domains
+   that race compute the same counts. *)
+let threefry_ops = Atomic.make (-1)
+let exp2_ops = Atomic.make (-1)
 
-(* The work of tolk's float32 exponential ({!Transcendental.xexp2}) of a value
-   on a device, simplified as the graphs it is compared with are: the least a
-   transcendental function computes spelled in elementwise operations.
-   Computed once; domains that race compute the same count. *)
-let exp2_work = Atomic.make (-1)
+(* What a node weighs, for the operations the scheduler keeps whole and code
+   generation spells out after it: a Threefry as its spelled form
+   ({!threefry_work}), a transcendental operation as tolk's float32
+   exponential ({!transcendental_work}); a multiply-add as its product and its
+   sum; any other node as one. *)
+let rec spelled x =
+  match op x with
+  | Op.Threefry -> threefry_work ()
+  | Op.Mulacc -> 2
+  | o when Op.Set.mem o transcendental -> transcendental_work ()
+  | _ -> 1
 
-let transcendental_work () =
-  let n = Atomic.get exp2_work in
+(* The operations [nodes] compute. *)
+and work nodes =
+  List.fold_left (fun n x -> if does_work x then n + spelled x else n) 0 nodes
+
+(* The work of the form [spell ()] gives over its parameters, simplified by
+   [pass]. Counted once into [ops]. *)
+and spelled_work ops pass spell =
+  let n = Atomic.get ops in
   if n >= 0 then n
   else
-    let x = param ~device:"CPU" 0 Float32 in
-    let e =
-      graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
-        (Transcendental.xexp2 x) (After_sources Shape.symbolic)
+    let params, t = spell () in
+    let t =
+      graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() t (After_sources pass)
     in
-    let reads_x u = List.memq x (toposort ~calls:Skip u) in
-    let n = work (List.filter reads_x (toposort ~calls:Skip e)) in
-    Atomic.set exp2_work n;
+    let reads u =
+      let below = toposort ~calls:Skip u in
+      List.exists (fun p -> List.memq p below) params
+    in
+    let n = work (List.filter reads (toposort ~calls:Skip t)) in
+    Atomic.set ops n;
     n
+
+(* The work of tolk's Threefry-2x32 ({!Decomp_op.threefry2x32}), spelled as
+   code generation spells it, after its last symbolic pass. *)
+and threefry_work () =
+  spelled_work threefry_ops Shape.symbolic_simple (fun () ->
+      let x = param ~device:"CPU" 0 Dtype.Uint64
+      and key = param ~device:"CPU" 1 Dtype.Uint64 in
+      ([ x; key ], Decomp_op.threefry2x32 x key))
+
+(* The work of tolk's float32 exponential ({!Transcendental.xexp2}) of a value
+   on a device, simplified as the graphs it is compared with are, where a
+   frontend's own spelling meets {!Shape.symbolic}: the least a transcendental
+   function computes spelled in elementwise operations. *)
+and transcendental_work () =
+  spelled_work exp2_ops Shape.symbolic (fun () ->
+      let x = param ~device:"CPU" 0 Float32 in
+      ([ x ], Transcendental.xexp2 x))
+
+(* The nodes [nodes] stand for, each as it weighs. *)
+let weight nodes = List.fold_left (fun n x -> n + spelled x) 0 nodes
+let copied buf computed = weight (copied_nodes buf computed)
 
 (* Whether a reduction reads the stage [buf] again at outputs its reads do
    not count ({!mark_across}). *)
@@ -922,7 +952,7 @@ let remove_bufferize ~reads src buf idx =
     (* The copied nodes are among the computed ones, so most values are under
        the budget before their copies are counted. *)
     let exceeds =
-      let n = float_of_int (List.length computed) in
+      let n = float_of_int (weight computed) in
       let copied = lazy (float_of_int (copied buf computed)) in
       fun c ->
         n *. (c -. 1.) > inline_budget
@@ -1776,9 +1806,9 @@ let union a b =
 (* The least [n] whose [(k - 1) n] passes the budget. *)
 let past_budget k = (int_of_float inline_budget / (k - 1)) + 1
 
-(* The computed nodes of [v]'s value, counted to [cap] at most, its walk
-   stopping at kernel boundaries and at the nodes [stop] accepts, which it
-   returns. *)
+(* The computed nodes of [v]'s value, each as it weighs, counted to [cap] at
+   most, its walk stopping at kernel boundaries and at the nodes [stop]
+   accepts, which it returns. *)
 let computed_nodes ~stop v cap =
   let seen = Tbl.create 64 in
   let rec go n below = function
@@ -1790,7 +1820,7 @@ let computed_nodes ~stop v cap =
         if x != v && stop x then go n (x :: below) rest
         else if x != v && kernel_boundary x then go n below rest
         else
-          let n = if computes x then n + 1 else n in
+          let n = if computes x then n + spelled x else n in
           go n below (List.rev_append (src x) rest)
   in
   go 0 [] [ v ]

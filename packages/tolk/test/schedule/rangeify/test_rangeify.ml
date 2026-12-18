@@ -1488,6 +1488,11 @@ let weighed ?(n = 4) v =
 
 let spelled () = Transcendental.xexp2 (input ~shape:[ 4 ] 1)
 
+(* A draw: the Threefry hash of a vector's elements, as floats. *)
+let drawn () =
+  let x = Ops.cast (input ~shape:[ 4 ] 1) Uint64 in
+  Ops.cast (Ops.alu x Threefry [ x ]) Float32
+
 (* [products n] is [n] products of a vector by itself: [n] operations. *)
 let products n =
   let x = input ~shape:[ 4 ] 1 in
@@ -1523,6 +1528,10 @@ let broadcast_exponentials =
         (fun () ->
           let v = products (Rangeify.transcendental_work () - 1) in
           equal (list int) [] (made (broadcast v)));
+      test "a draw broadcast stays stored" (fun () ->
+          equal (list int) [ 4 ] (made (broadcast (drawn ()))));
+      test "where points run at once, a draw broadcast is inlined" (fun () ->
+          equal (list int) [] (made ~cores:at_once (broadcast (drawn ()))));
       test "a cheap value broadcast is inlined" (fun () ->
           equal (list int) [] (made (broadcast (cheap ()))));
       test "where points run at once, an exponential broadcast is inlined"
@@ -1918,9 +1927,22 @@ let reducing ?(cores = Cores.host) ~width read =
    do: 256 trips over a stage of 32 elements, 8 an element. *)
 let windows v = reducing ~width:16 (fun i k -> Ops.index v [ Ops.O.(i + k) ])
 
-(* [read_200 v] reads [v] at 200 distinct indices. *)
-let read_200 v =
-  sum_reads (fun i -> List.init 200 (fun k -> Ops.index v (at k i)))
+(* [read_at n v] reads [v] at [n] distinct indices. *)
+let read_at n v =
+  sum_reads (fun i -> List.init n (fun k -> Ops.index v (at k i)))
+
+let read_200 = read_at 200
+
+(* A draw of [source]'s elements, staged: its copies are its Threefry, which
+   weighs [Rangeify.threefry_work ()], its two conversions, [s] and the read of
+   [source]. [drawn_reads] is the most reads at distinct indices whose copies
+   beyond the first stay within the budget. *)
+let staged_draw () =
+  staged (fun x ->
+      let x = Ops.cast x Uint64 in
+      Ops.cast (Ops.alu x Threefry [ x ]) Float32)
+
+let drawn_reads () = 1 + (budget / (Rangeify.threefry_work () + 4))
 
 let recomputation =
   group "get_kernel_graph › copies of a stage a reduction reads"
@@ -2030,6 +2052,13 @@ let recomputation =
             List.init 200 (fun k -> Ops.cast (Ops.index v (at k i)) Float32)
           in
           equal (list int) [ 216 ] (new_storage (sum_reads read)));
+      test "a draw read at the indices its weight allows is inlined"
+        (fun () ->
+          equal (list int) []
+            (new_storage (read_at (drawn_reads ()) (staged_draw ()))));
+      test "a draw read at one index more is stored" (fun () ->
+          equal (list int) [ 32 ]
+            (new_storage (read_at (drawn_reads () + 1) (staged_draw ()))));
       (* 120 stores write [out] at [positions (16 k + i)] through a stage of its
          gather there, whose copies pass the budget: each position takes the
          value stored there. *)
@@ -3148,6 +3177,19 @@ let transcendental =
           @@ __POS_OF__ {|42|});
     ]
 
+(* A baseline, from this build: [Decomp_op.threefry2x32] of a uint64 load and
+   key, spelled as code generation spells it, is 129 elementwise operations.
+   The tests of broadcast exponentials and of copies of a stage a reduction
+   reads state what a draw's weight decides. *)
+let threefry =
+  group "threefry_work"
+    [
+      test "is the work of tolk's Threefry-2x32 as code generation spells it"
+        (fun () ->
+          expect (string_of_int (Rangeify.threefry_work ()))
+          @@ __POS_OF__ {|129|});
+    ]
+
 (* The writes law over hand-built functions *)
 
 (* A staged value read at an index in padding is read nowhere. Here [s]'s two
@@ -3657,6 +3699,7 @@ let () =
          raising;
          allocation;
          transcendental;
+         threefry;
          own_ranges;
          store_checks;
        ])

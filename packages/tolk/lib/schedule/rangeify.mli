@@ -56,7 +56,10 @@ val get_kernel_graph :
           most once in all, none in a reduction, a read of half its elements
           computing each of them half a time. Its copies beyond the first are
           the nodes of its value inside its ranges, which each index copies,
-          times the copies its reads make less one. A read makes one copy at
+          times the copies its reads make less one. A {!Op.Threefry}, which
+          code generation spells out after this step, counts as its spelled
+          operations, a transcendental operation as tolk's float32
+          exponential's, and a multiply-add as two. A read makes one copy at
           each distinct index, and in a reduction one per trip of the
           reduction's ranges its index runs in, but at most its trips per
           element of the stage: a running sum's windows of [w] compute each
@@ -92,11 +95,12 @@ val get_kernel_graph :
           ({!Op.Exp2}, {!Op.Log2}, {!Op.Sin}, {!Op.Pow}), or does at least the
           work of tolk's float32 exponential ({!Transcendental.xexp2}),
           simplified, inside its ranges at a read outside a sum that selects one
-          trip, a multiply-add counting as two elementwise operations and
-          positions as none. On a device whose kernels run their points at once
-          it is inlined all the same where its reads compute each of its
-          elements at most once and no reduction reads it again at outputs its
-          index does not run in;
+          trip, a multiply-add counting as two elementwise operations, a
+          {!Op.Threefry} as its spelled ones, a transcendental operation as the
+          exponential's, and positions as none. On a device whose kernels run
+          their points at once it is inlined all the same where its reads
+          compute each of its elements at most once and no reduction reads it
+          again at outputs its index does not run in;
         - such a stage of more than one storage also stays stored where every
           output of a reduction reads it, its index running only along the
           reduction's ranges;
@@ -138,18 +142,18 @@ val get_kernel_graph :
         stage or a store or end whose ranges are all closed, is staged once,
         in one element, and read by each, when [(k - 1) n > 360], [n] the
         computed nodes of its value (elementwise operations and reductions on
-        a device) down to storage. Values are weighed from the kernels down,
-        each where some consumer computes it in fewer kernels; a weak value
-        is never staged, and below it, as below a load or a value with
-        ranges, the value beneath is weighed in its place. A
-        value whose nodes, counted down to the values staged below it, are
-        within the bound is computed in each kernel again, and those below it
-        count its kernels as theirs. A value of [n] nodes that 3 kernels
-        compute is staged past 180 nodes. With the bound on stages, a program
-        of [N] nodes makes kernels of at most [N] nodes plus 360 for each
-        stage inlined and for each value of no range left in several kernels;
-        values with ranges that several kernels share through a range are not
-        bounded;
+        a device), each counted as the nodes above count it, down to storage.
+        Values are weighed from the kernels down, each where some consumer
+        computes it in fewer kernels; a weak value is never staged, and below
+        it, as below a load or a value with ranges, the value beneath is weighed
+        in its place. A value whose nodes, counted down to the values staged
+        below it, are within the bound is computed in each kernel again, and
+        those below it count its kernels as theirs. A value of [n] nodes that 3
+        kernels compute is staged past 180 nodes. With the bound on stages, a
+        program of [N] nodes makes kernels of at most [N] nodes plus 360 for
+        each stage inlined and for each value of no range left in several
+        kernels; values with ranges that several kernels share through a range
+        are not bounded;
      }
      {- when a kernel may access at most [n] buffers (the setting
         {!Setting.max_kernel_buffers}, if not [0]), an operation that reads [n]
@@ -202,5 +206,13 @@ val get_kernel_graph :
 
 val transcendental_work : unit -> int
 (** [transcendental_work ()] is the work, in elementwise operations, of tolk's
-    float32 exponential, the bound of {!get_kernel_graph}'s step 3 for a stage
-    kept for being read where it is broadcast. For the suites. *)
+    float32 exponential, simplified as a frontend's spelling of it meets
+    {!Shape.symbolic}: the bound of {!get_kernel_graph}'s step 3 for a stage
+    kept for being read where it is broadcast, and what it weighs a
+    transcendental operation as. For the suites. *)
+
+val threefry_work : unit -> int
+(** [threefry_work ()] is the work, in elementwise operations, of tolk's
+    Threefry-2x32 ({!Decomp_op.threefry2x32}) spelled out as code generation
+    spells it: what {!get_kernel_graph} weighs an {!Op.Threefry} as. For the
+    suites. *)
