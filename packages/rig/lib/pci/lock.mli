@@ -46,14 +46,13 @@ val protect : t -> (unit -> 'a) -> 'a
     [l]. *)
 
 val take : t -> unit
-(** [take m] takes [m] as {!protect} does, for a caller whose first step
-    under it must allocate nothing, such as a store that marks what the
-    section began. *)
+(** [take l] takes [l] as {!protect} does, for a caller whose first step under
+    it must allocate nothing, such as a store marking what the section began. *)
 
 val try_take : t -> bool
-(** [try_take m] is [true] having taken [m] as {!take} does, or [false],
-    having taken nothing, if a holder has it, the calling thread included. *)
+(** [try_take l] is [true] having taken [l] as {!take} does, or [false], having
+    taken nothing, if a holder has it, the calling thread included. *)
 
 val give : t -> unit
-(** [give m] gives back [m], which {!take} took, with nothing that allocates
-    or polls. *)
+(** [give l] gives back [l], which {!take} took, with nothing that allocates or
+    polls. *)

@@ -18,8 +18,9 @@
 
     Values are little-endian on every processor where {!Function.take} takes a
     function; a big-endian processor, where it refuses, holds them in its own
-    order. Nothing is checked beyond the window's range. The mapping must stay
-    alive while the window is used: an access after it is unmapped is undefined.
+    order. An access checks only that it lies in the window and is aligned
+    ({!section-accesses}). The mapping must stay alive while the window is used:
+    an access after it is unmapped is undefined.
 
     A driver's C code accesses windows through [rig_pci.h], which states its
     contract. *)
@@ -67,19 +68,9 @@ val sub : t -> int -> int -> t
     A driver flushes each window it wrote ({!flush}) before the store that has
     the function read what it wrote, such as a doorbell.
 
-    {!read}, {!blit_string}, {!write} and {!fill} copy memory, at widths they
-    choose. On a mapped window they move a 32-bit word at a time, which memory
-    behind any BAR accepts. Through a window that combines, or on a
-    prefetchable BAR ({!Function.map}), they move 16 bytes at a time. On a
-    prefetchable BAR mapped without combining, {!blit_string}, {!write} and
-    {!fill} move 64 where the processor stores 64 bytes as one write (x86's
-    MOVDIR64B). A long copy lets the domain's other
-    threads and other domains' collections run meanwhile, and a long read or
-    write pays for that with a copy through a buffer.
-
-    Each access raises [Invalid_argument] if the bytes it accesses do not lie
-    in the window, a count below zero included, or if a 32- or 64-bit access is
-    at an address not aligned to its width. *)
+    Each access raises [Invalid_argument] if the bytes it accesses do not lie in
+    the window, a count below zero included, or if a 32- or 64-bit access is at
+    an address not aligned to its width. *)
 
 val get8 : t -> int -> int
 (** [get8 w off] is the byte at [off] of [w]. *)
@@ -98,6 +89,21 @@ val get64 : t -> int -> int64
 
 val set64 : t -> int -> int64 -> unit
 (** [set64 w off x] stores [x] at byte [off] of [w]. *)
+
+(** {1:copies Copies}
+
+    {!read}, {!blit_string}, {!write} and {!fill} copy memory, at widths they
+    choose. On a mapped window they move a 32-bit word at a time, which memory
+    behind any BAR accepts. Through a window that combines, or on a prefetchable
+    BAR ({!Function.map}), they move 16 bytes at a time. On a prefetchable BAR
+    mapped without combining, {!blit_string}, {!write} and {!fill} move 64 where
+    the processor stores 64 bytes as one write (x86's MOVDIR64B). A long copy
+    lets the domain's other threads and other domains' collections run
+    meanwhile, and a long read or write pays for that with a copy through a
+    buffer.
+
+    Each copy raises [Invalid_argument] if the bytes it copies do not lie in the
+    window, a count below zero included. *)
 
 val read : t -> int -> int -> string
 (** [read w off n] is a copy of the [n] bytes of [w] from byte [off]. *)

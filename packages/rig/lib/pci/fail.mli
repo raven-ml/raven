@@ -3,7 +3,9 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Refusals of a request by the system or the machine, inside the library.
+(** Errors inside the library: a request the system or the machine refused
+    ({!Failed}), a call on a released function, and a system call that fails
+    only if the library is wrong.
 
     {!Failed} never leaves the library. Each request converts it to [Error]
     with {!result}. *)
