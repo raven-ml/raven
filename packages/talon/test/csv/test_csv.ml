@@ -556,6 +556,8 @@ let values =
 
 (* Formats *)
 
+let schema_w = Testable.make ~pp:Schema.pp ~equal:Schema.equal
+let check_schema cols f = equal schema_w (Schema.v cols) (Csv.schema f)
 let two = [ ("a", any Type.int64); ("b", any Type.string) ]
 
 let formats =
@@ -619,13 +621,11 @@ let with_types =
   group "with_type"
     [
       test "changes the type of the column it names" (fun () ->
-          expect (format_text (Csv.with_type "a" (any Type.float32) f))
-          @@ __POS_OF__
-               {|
-            csv (2 columns, separator ',', quote '"', header)
-              a float32
-              b string
-            |});
+          let changed = Csv.with_type "a" (any Type.float32) f in
+          check_schema
+            [ ("a", any Type.float32); ("b", any Type.string) ]
+            changed;
+          check_schema two f);
       test "marks the type declared in a sniffed format" (fun () ->
           let s = sniffed "a,b\n1,x\n" in
           expect (format_text (Csv.with_type "a" (any Type.int8) s))
@@ -649,15 +649,16 @@ let dialect s = List.hd (String.split_on_char '\n' (format_text (sniffed s)))
 let pp_formats =
   group "pp_format"
     [
-      test "prints its null tokens quoted, and a tab as an escape" (fun () ->
+      test "quotes names and null tokens and escapes a tab" (fun () ->
+          let columns = [ ("a,\"b", any Type.int64); ("b", any Type.string) ] in
           expect
             (format_text
                (Csv.format ~sep:'\t' ~quote:'\'' ~header:false
-                  ~nulls:[ "NA"; "\"" ] two))
+                  ~nulls:[ "NA"; "\"" ] columns))
           @@ __POS_OF__
                {|
             csv (2 columns, separator '\t', quote '\'', no header, nulls ["NA"; "\""])
-              a int64
+              "a,\"b" int64
               b string
             |});
       test "counts the rows it sniffed from with thousands separators"
@@ -676,10 +677,8 @@ let pp_formats =
 
 (* Sniffing *)
 
-let column_types f =
-  List.tl (String.split_on_char '\n' (format_text f)) |> List.map String.trim
-
 let sniffing =
+  let x ty = [ ("x", any ty) ] in
   group "sniff"
     [
       cases
@@ -711,69 +710,70 @@ let sniffing =
       cases "infers the first type every value reads as"
         ~id:(fun (name, _, _) -> name)
         [
-          ("bool from true and false", "x\ntrue\nfalse\n", [ "x bool" ]);
-          ("string from True and FALSE", "x\nTrue\nFALSE\n", [ "x string" ]);
-          ("string from 0 and 1 with true", "x\n1\ntrue\n", [ "x string" ]);
-          ("int64 from integers", "x\n1\n-2\n+3\n", [ "x int64" ]);
+          ("bool from true and false", "x\ntrue\nfalse\n", x Type.bool);
+          ("string from True and FALSE", "x\nTrue\nFALSE\n", x Type.string);
+          ("string from 0 and 1 with true", "x\n1\ntrue\n", x Type.string);
+          ("int64 from integers", "x\n1\n-2\n+3\n", x Type.int64);
           ( "int64 at its extremes",
             "x\n9223372036854775807\n-9223372036854775808\n",
-            [ "x int64" ] );
+            x Type.int64 );
           ( "string from an integer int64 does not hold",
             "x\n1\n9223372036854775808\n",
-            [ "x string" ] );
+            x Type.string );
           ( "string from a negative integer int64 does not hold",
             "x\n-9223372036854775809\n",
-            [ "x string" ] );
+            x Type.string );
           ( "string from a float and an integer int64 does not hold",
             "x\n1.5\n9223372036854775808\n",
-            [ "x string" ] );
-          ("float64 from integers and a float", "x\n1\n2.5\n", [ "x float64" ]);
-          ("float64 from an exponent", "x\n1e3\n", [ "x float64" ]);
-          ("float64 from nan and inf", "x\nnan\n-inf\n1\n", [ "x float64" ]);
-          ("string from a leading zero", "x\n007\n1\n", [ "x string" ]);
+            x Type.string );
+          ("float64 from integers and a float", "x\n1\n2.5\n", x Type.float64);
+          ("float64 from an exponent", "x\n1e3\n", x Type.float64);
+          ("float64 from nan and inf", "x\nnan\n-inf\n1\n", x Type.float64);
+          ("string from a leading zero", "x\n007\n1\n", x Type.string);
           ( "string from a leading zero before a point",
             "x\n01.5\n",
-            [ "x string" ] );
-          ("float64 from a zero before a point", "x\n0.5\n0\n", [ "x float64" ]);
-          ("date from dates", "x\n2024-01-31\n0099-12-01\n", [ "x date" ]);
-          ("string from an invalid date", "x\n2023-02-29\n", [ "x string" ]);
+            x Type.string );
+          ("float64 from a zero before a point", "x\n0.5\n0\n", x Type.float64);
+          ("date from dates", "x\n2024-01-31\n0099-12-01\n", x Type.date);
+          ("string from an invalid date", "x\n2023-02-29\n", x Type.string);
           ( "datetime[us] from datetimes",
             "x\n2024-01-31T10:00:00\n2024-01-31 10:00:00.123456\n",
-            [ "x datetime[us]" ] );
+            x (Type.wall Us) );
           ( "datetime[ns] from a fraction finer than a microsecond",
             "x\n2024-01-31T10:00:00\n2024-01-31T10:00:00.1234567\n",
-            [ "x datetime[ns]" ] );
+            x (Type.wall Ns) );
           ( "datetime[us] from trailing zeros finer than a microsecond",
             "x\n2024-01-31T10:00:00.1234560\n",
-            [ "x datetime[us]" ] );
+            x (Type.wall Us) );
           ( "string when a fine fraction meets a date out of nanoseconds",
             "x\n2024-01-31T10:00:00.1234567\n1500-01-01T00:00:00\n",
-            [ "x string" ] );
+            x Type.string );
           ( "datetime[us, UTC] from offsets",
             "x\n2024-01-31T10:00:00Z\n2024-01-31T10:00:00+05:30\n",
-            [ "x datetime[us, UTC]" ] );
+            x (Type.instant Us) );
           ( "datetime[ns, UTC] from an offset and a fine fraction",
             "x\n2024-01-31T10:00:00Z\n2024-01-31T10:00:00.1234567+05:30\n",
-            [ "x datetime[ns, UTC]" ] );
+            x (Type.instant Ns) );
           ( "string from datetimes with and without offsets",
             "x\n2024-01-31T10:00:00Z\n2024-01-31T10:00:00\n",
-            [ "x string" ] );
+            x Type.string );
           ( "string from a date and a datetime",
             "x\n2024-01-31\n2024-01-31T10:00:00\n",
-            [ "x string" ] );
+            x Type.string );
           ( "string from a column of nulls",
             "x,y\n,1\n,2\n",
-            [ "x string"; "y int64" ] );
-          ("int64 past nulls", "x,y\n,a\n1,b\n,c\n", [ "x int64"; "y string" ]);
+            [ ("x", any Type.string); ("y", any Type.int64) ] );
+          ( "int64 past nulls",
+            "x,y\n,a\n1,b\n,c\n",
+            [ ("x", any Type.int64); ("y", any Type.string) ] );
           ( "int64 past empty lines",
             "x,y\n1,2\n\n3,4\n\n\n",
-            [ "x int64"; "y int64" ] );
-          ("string from a quoted empty string", "x\n\"\"\n1\n", [ "x string" ]);
-          ("int64 from a quoted integer", "x\n\"12\"\n", [ "x int64" ]);
-          ("never a categorical", "x\na\nb\na\nb\na\n", [ "x string" ]);
+            [ ("x", any Type.int64); ("y", any Type.int64) ] );
+          ("string from a quoted empty string", "x\n\"\"\n1\n", x Type.string);
+          ("int64 from a quoted integer", "x\n\"12\"\n", x Type.int64);
+          ("never a categorical", "x\na\nb\na\nb\na\n", x Type.string);
         ]
-        (fun (_, s, expected) ->
-          equal (list string) expected (column_types (sniffed s)));
+        (fun (_, s, expected) -> check_schema expected (sniffed s));
       cases
         "takes the first record as a header unless each typed column's first \
          field reads as its type"
@@ -781,27 +781,28 @@ let sniffing =
         [
           ( "a header over typed columns",
             "a,b\n1,x\n",
-            [ "a int64"; "b string" ] );
+            [ ("a", any Type.int64); ("b", any Type.string) ] );
           ( "no header when every typed column's first field reads as its type",
             "1,x\n2,y\n",
-            [ "column_1 int64"; "column_2 string" ] );
+            [ ("column_1", any Type.int64); ("column_2", any Type.string) ] );
           ( "no header when the first field is null",
             ",x\n2,y\n",
-            [ "column_1 int64"; "column_2 string" ] );
+            [ ("column_1", any Type.int64); ("column_2", any Type.string) ] );
           ( "a header when one typed column's first field does not read",
             "1,y\n2,3\n",
-            [ "1 int64"; "y int64" ] );
-          ("a header over string columns", "x\ny\n", [ "x string" ]);
-          ("a header over no other record", "a,b\n", [ "a string"; "b string" ]);
+            [ ("1", any Type.int64); ("y", any Type.int64) ] );
+          ("a header over string columns", "x\ny\n", x Type.string);
+          ( "a header over no other record",
+            "a,b\n",
+            [ ("a", any Type.string); ("b", any Type.string) ] );
         ]
-        (fun (_, s, expected) ->
-          equal (list string) expected (column_types (sniffed s)));
+        (fun (_, s, expected) -> check_schema expected (sniffed s));
       test "reads the header's quoted names undoubled" (fun () ->
-          equal (list string) [ "\"a,\\\"b\" int64" ]
-            (column_types (sniffed "\"a,\"\"b\"\n1\n")));
+          check_schema
+            [ ("a,\"b", any Type.int64) ]
+            (sniffed "\"a,\"\"b\"\n1\n"));
       test "skips a byte order mark" (fun () ->
-          equal (list string) [ "a int64" ]
-            (column_types (sniffed "\xEF\xBB\xBFa\n1\n")));
+          check_schema [ ("a", any Type.int64) ] (sniffed "\xEF\xBB\xBFa\n1\n"));
       test "infers types from the first rows records after the header"
         (fun () ->
           expect (format_text (sniffed ~rows:2 "x\n1\n2\nz\n"))
@@ -843,10 +844,12 @@ let sniffing =
                 (List.init 11999 (fun _ -> "1," ^ String.make 97 'a' ^ "\n"))
             ^ "z,b\n"
           in
-          equal (list string) [ "x string"; "y string" ]
-            (column_types (sniffed s));
-          equal (list string) [ "x int64"; "y string" ]
-            (column_types (sniffed ~rows:11999 s)));
+          check_schema
+            [ ("x", any Type.string); ("y", any Type.string) ]
+            (sniffed s);
+          check_schema
+            [ ("x", any Type.int64); ("y", any Type.string) ]
+            (sniffed ~rows:11999 s));
       test "skips its null tokens and keeps them in the format" (fun () ->
           expect (format_text (sniffed ~nulls:[ "NA" ] "x,y\nNA,1\n1,NA\n"))
           @@ __POS_OF__
@@ -856,8 +859,8 @@ let sniffing =
               y int64
             |});
       test "infers from a quoted null token, which is a value" (fun () ->
-          equal (list string) [ "x string" ]
-            (column_types (sniffed ~nulls:[ "NA" ] "x\nNA\n\"NA\"\n1\n")));
+          check_schema (x Type.string)
+            (sniffed ~nulls:[ "NA" ] "x\nNA\n\"NA\"\n1\n"));
       test "makes a format that reads its null tokens as null" (fun () ->
           let s = "x\nNA\n1\n-\n" in
           equal table

@@ -5,11 +5,7 @@
  (libraries windtrap talon talon.json talon_gen bytesrw nx unix)
  (deps
   (source_tree golden)
-  (source_tree support))
- (action
-  (progn
-   (run %{test} --corrected)
-   (diff? test_json.ml test_json.ml.corrected))))
+  (source_tree support)))
 
 (test
  (name test_fuzz)

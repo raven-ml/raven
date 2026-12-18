@@ -41,17 +41,15 @@ let place line column byte =
 let printed t name =
   Array.to_list (Column.options Kind.string (Column.print (column t name)))
 
-(* [sniffed_type rows] is the line of the column [a] in the format sniffed from
-   [rows]. *)
-let sniffed_type rows =
-  List.nth (String.split_on_char '\n' (format_text (sniffed (lines rows)))) 1
+let schema_w = Testable.make ~pp:Schema.pp ~equal:Schema.equal
+let check_schema cols f = equal schema_w (Schema.v cols) (J.schema f)
+let check_a ty f = check_schema [ ("a", ty) ] f
 
 (* [nested n s] is [n] JSON arrays around [s]. *)
 let nested n s = String.make n '[' ^ s ^ String.make n ']'
 
-(* [list_type n s] is [n] talon lists around the type text [s]. *)
-let list_type n s =
-  String.concat "" (List.init n (Fun.const "list[")) ^ s ^ String.make n ']'
+let rec list_type n (Type.Any t as ty) =
+  if n = 0 then ty else list_type (n - 1) (any (Type.list t))
 
 let table_w =
   let pp ppf t =
@@ -605,37 +603,39 @@ let sniffing =
       cases "a column's type joins its values"
         ~id:(fun (rows, _) -> String.concat " " rows)
         [
-          ([ {|{"a":true}|}; {|{"a":false}|} ], "bool");
-          ([ {|{"a":1}|}; {|{"a":-9223372036854775808}|} ], "int64");
-          ([ {|{"a":1}|}; {|{"a":null}|} ], "int64");
-          ([ {|{"a":-0}|} ], "int64");
-          ([ {|{"a":1}|}; {|{"a":1.5}|} ], "float64");
-          ([ {|{"a":1e2}|} ], "float64");
-          ([ {|{"a":9223372036854775808}|} ], "string");
-          ([ {|{"a":-9223372036854775809}|} ], "string");
-          ([ {|{"a":1.5}|}; {|{"a":9223372036854775808}|} ], "string");
-          ([ {|{"a":"x"}|}; {|{"a":1}|} ], "string");
-          ([ {|{"a":null}|} ], "string");
-          ([ {|{"a":"2024-01-01"}|} ], "string");
-          ([ {|{"a":[]}|} ], "list[string]");
-          ([ {|{"a":[1]}|}; {|{"a":[1.5]}|} ], "list[float64]");
-          ([ {|{"a":[[1.5]]}|} ], "list[list[float64]]");
+          ([ {|{"a":true}|}; {|{"a":false}|} ], any Type.bool);
+          ([ {|{"a":1}|}; {|{"a":-9223372036854775808}|} ], any Type.int64);
+          ([ {|{"a":1}|}; {|{"a":null}|} ], any Type.int64);
+          ([ {|{"a":-0}|} ], any Type.int64);
+          ([ {|{"a":1}|}; {|{"a":1.5}|} ], any Type.float64);
+          ([ {|{"a":1e2}|} ], any Type.float64);
+          ([ {|{"a":9223372036854775808}|} ], any Type.string);
+          ([ {|{"a":-9223372036854775809}|} ], any Type.string);
+          ([ {|{"a":1.5}|}; {|{"a":9223372036854775808}|} ], any Type.string);
+          ([ {|{"a":"x"}|}; {|{"a":1}|} ], any Type.string);
+          ([ {|{"a":null}|} ], any Type.string);
+          ([ {|{"a":"2024-01-01"}|} ], any Type.string);
+          ([ {|{"a":[]}|} ], any (Type.list Type.string));
+          ([ {|{"a":[1]}|}; {|{"a":[1.5]}|} ], any (Type.list Type.float64));
+          ([ {|{"a":[[1.5]]}|} ], any (Type.list (Type.list Type.float64)));
           ( [ {|{"a":{"x":1}}|}; {|{"a":{"y":"z"}}|} ],
-            "record[x int64, y string]" );
-          ([ {|{"a":{}}|} ], "string");
-          ([ {|{"a":{"x":1}}|}; {|{"a":1}|} ], "string");
+            any (Type.record [ ("x", any Type.int64); ("y", any Type.string) ])
+          );
+          ([ {|{"a":{}}|} ], any Type.string);
+          ([ {|{"a":{"x":1}}|}; {|{"a":1}|} ], any Type.string);
         ]
-        (fun (rows, ty) -> equal string ("  a " ^ ty) (sniffed_type rows));
+        (fun (rows, ty) -> check_a ty (sniffed (lines rows)));
       test "the columns are the keys in the order they first appear" (fun () ->
-          equal string
-            "json (3 columns, lines), types sniffed from 2 rows\n\
-            \  b bool\n\
-            \  i int64\n\
-            \  later int64"
-            (format_text
-               (sniffed
-                  (lines
-                     [ {|{"b":true,"i":1}|}; {|{"i":2,"later":7,"b":false}|} ]))));
+          let rows =
+            [ {|{"b":true,"i":1}|}; {|{"i":2,"later":7,"b":false}|} ]
+          in
+          check_schema
+            [
+              ("b", any Type.bool);
+              ("i", any Type.int64);
+              ("later", any Type.int64);
+            ]
+            (sniffed (lines rows)));
       test "a column of several JSON types reads as their JSON text" (fun () ->
           let s =
             lines [ {|{"a":1.50}|}; {|{"a":"x"}|}; {|{"a":{"b":[1, 2]}}|} ]
@@ -648,19 +648,19 @@ let sniffing =
       cases "a value 64 levels deep keeps its type, one deeper sniffs as string"
         ~id:fst
         [
-          ("63 arrays", (nested 63 "1", list_type 63 "int64"));
-          ("64 arrays", (nested 64 "1", list_type 63 "string"));
+          ("63 arrays", (nested 63 "1", list_type 63 (any Type.int64)));
+          ("64 arrays", (nested 64 "1", list_type 63 (any Type.string)));
         ]
-        (fun (_, (value, ty)) ->
-          equal string ("  a " ^ ty) (sniffed_type [ {|{"a":|} ^ value ^ "}" ]));
+        (fun (_, (value, ty)) -> check_a ty (sniffed ({|{"a":|} ^ value ^ "}")));
       (* Rendered as gen/corpus.py renders a list of strings. *)
       scoped small_stack
         "a value a million levels deep sniffs as string, holding its text"
         (fun () ->
           let row = {|{"a":|} ^ Lazy.force deep ^ "}" in
           let t = Error.get_ok (read (sniffed row) row) in
-          equal string (list_type 63 "string")
-            (type_text (Column.type_ (column t "a")));
+          equal schema_w
+            (Schema.v [ ("a", list_type 63 (any Type.string)) ])
+            (schema t);
           equal (list string)
             [ nested 63 ("\"" ^ nested (depth - 63) "" ^ "\"") ]
             (rendered t "a"));
@@ -701,8 +701,10 @@ let with_type =
           let sniffed_error = decode_error f s in
           starts_with ~prefix:(place 11 6 85) sniffed_error;
           contains ~sub:"sniffed from rows 1 to 4" sniffed_error;
-          not_contains ~sub:"sniffed"
-            (decode_error (J.with_type "a" (any Type.int32) f) s));
+          let changed = J.with_type "a" (any Type.int32) f in
+          check_a (any Type.int32) changed;
+          check_a (any Type.int64) f;
+          not_contains ~sub:"sniffed" (decode_error changed s));
       cases "raises for an unknown column or a type JSON does not read" ~id:fst
         [ ("z", any Type.bool); ("a", any (Type.clock S)) ]
         (fun (name, ty) ->
@@ -734,25 +736,23 @@ let sniff =
   group "sniff"
     [
       test "rows bounds the sample" (fun () ->
-          equal string "  a int64"
-            (List.nth
-               (String.split_on_char '\n'
-                  (format_text
-                     (sniffed ~rows:1 (lines [ {|{"a":1}|}; {|{"a":1.5}|} ]))))
-               1));
+          let s = lines [ {|{"a":1}|}; {|{"a":1.5}|} ] in
+          check_a (any Type.int64) (sniffed ~rows:1 s));
       cases "rows defaults to 16384" ~id:fst
         [
-          ("a fraction in row 16,384", (16_383, "float64"));
-          ("a fraction in row 16,385", (16_384, "int64"));
+          ("a fraction in row 16,384", (16_383, any Type.float64));
+          ("a fraction in row 16,385", (16_384, any Type.int64));
         ]
         (fun (_, (ints, ty)) ->
           let s =
             String.concat "" (List.init ints (Fun.const "{\"a\":1}\n"))
             ^ "{\"a\":1.5}\n"
           in
-          equal string
-            ("json (1 column, lines), types sniffed from 16,384 rows\n  a " ^ ty)
-            (format_text (sniffed s)));
+          let f = sniffed s in
+          check_a ty f;
+          starts_with
+            ~prefix:"json (1 column, lines), types sniffed from 16,384 rows"
+            (format_text f));
       test "sniff reads no further than its rows need" (fun () ->
           let row i = Printf.sprintf {|{"a":%d}|} i ^ "\n" in
           let s = String.concat "" (List.init 10_000 row) in

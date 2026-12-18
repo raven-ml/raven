@@ -92,6 +92,10 @@ csv (4 columns, separator ',', quote '"', header, nulls ["NA"]), types sniffed f
   note string
 ```
 
+To check a column before decoding, use
+`Schema.find (Talon_csv.schema format) "temp"`. The inferred type describes
+the sample. A later row may still fail to read.
+
 `Talon_csv.with_type` declares another type for a column, and
 `Talon_csv.format` states a whole format. `Talon_csv.decode` reads a reader
 into a table, and `Talon_csv.file ~format` reads a file as the format says:
@@ -181,11 +185,13 @@ json (4 columns, lines), types sniffed from 2 rows
   score float64
 ```
 
-A key the format does not name is skipped, and a column whose key a row lacks
-is null. A duplicate key fails the read. `Talon_json.with_type` declares a date
-or a datetime, which sniffing never infers, and `Talon_json.source` streams the
-rows in batches, so a large top-level array yields rows before its closing
-bracket is read:
+`Talon_json.schema format` gives the column names and types in order.
+A key named by the format gives a null when missing and fails the read when
+repeated. Other keys are skipped.
+
+`Talon_json.with_type` declares a date or a datetime, which sniffing never
+infers. `Talon_json.source` streams the rows in batches, so a large top-level
+array yields rows before its closing bracket is read.
 
 ```ocaml {.run}
 let table = Error.get_ok (Talon_json.decode format (reader ()))

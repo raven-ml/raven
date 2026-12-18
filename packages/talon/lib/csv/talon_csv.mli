@@ -122,6 +122,11 @@ val with_type : string -> Talon.Type.any -> format -> format
     Raises [Invalid_argument] if [f] has no column [name], or if [t] is not a
     type CSV reads ({{!values}values}). *)
 
+val schema : format -> Talon.Schema.t
+(** [schema f] is the names and types of [f]'s columns in order, including any
+    types declared with {!with_type}. After {!sniff}, the inferred types reflect
+    only the sampled rows. *)
+
 val pp_format : Format.formatter -> format -> unit
 (** [pp_format ppf f] formats [f] for people: a line with the number of columns
     and the dialect, followed, when {!sniff} made [f], by the number of rows its
