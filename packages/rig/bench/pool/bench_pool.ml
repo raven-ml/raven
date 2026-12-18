@@ -18,14 +18,13 @@
    the fewer threads take part, so a pool that wakes its workers late reads
    lower here.
 
-   Compute jobs are 65,536 units of 64 dependent multiply-adds, 8 chunks a
-   thread: on every core, and on the performance cores with the cost skewed (the
-   costliest units first, the threads balanced by claiming). Again in chunks of
-   one unit, claimed in runs, skewed on the performance cores, where a run must
-   not hold the costliest units on one thread; it runs as fast as 8 chunks a
-   thread. Uneven chunks are 12 units of about 2 us a thread in 8 chunks a
-   thread, of 2 units and of 1: each thread's strip must hold its share of the
-   units, not of the chunks, or some threads end late.
+   Compute jobs are 65,536 units of 64 dependent multiply-adds: on every core, 8
+   chunks a thread; and on the performance cores with the cost skewed (the
+   costliest units first), in chunks of one unit, claimed in runs, where a run
+   must not hold the costliest units on one thread. Uneven chunks are 12 units
+   of about 2 us a thread in 8 chunks a thread, of 2 units and of 1: each
+   thread's strip must hold its share of the units, not of the chunks, or some
+   threads end late.
 
    Memory jobs fill 4 MiB of floats on every core, 8 chunks a thread, which the
    cores' caches hold from one job to the next only if each core stores the same
@@ -78,8 +77,8 @@ let claim =
     ]
 
 let compute =
-  let job ?(skewed = false) threads () =
-    compute threads units (chunks_per_thread * threads) unit_steps skewed
+  let job threads () =
+    compute threads units (chunks_per_thread * threads) unit_steps false
   in
   (* 1.5 units a chunk: chunks of 2 units, then of 1, as an nx kernel of 8
      chunks a thread cuts a job of few, costly units. *)
@@ -90,7 +89,6 @@ let compute =
   Thumper.group "compute"
     [
       Thumper.bench "balanced-all-cores" (job cores);
-      Thumper.bench "skewed-performance-cores" (job ~skewed:true fast);
       Thumper.bench "uneven-chunks-all-cores" uneven;
       Thumper.bench "skewed-performance-cores-65536-chunks" (fun () ->
           compute fast units units unit_steps true);

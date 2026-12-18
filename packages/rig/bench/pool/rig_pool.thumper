@@ -11,9 +11,6 @@ claim/65536-empty-chunks-all-cores	wall_time	batch=16384	n=20	3.469e-06	3.380e-0
 compute/balanced-all-cores	alloc_words	exact	0
 compute/balanced-all-cores	cpu_time	batch=256	n=20	5.284e-03	5.182e-03 5.182e-03 5.190e-03 5.230e-03 5.235e-03 5.240e-03 5.245e-03 5.249e-03 5.255e-03 5.269e-03 5.298e-03 5.303e-03 5.316e-03 5.317e-03 5.365e-03 5.380e-03 5.381e-03 5.382e-03 5.406e-03 5.470e-03
 compute/balanced-all-cores	wall_time	batch=256	n=20	3.850e-04	3.769e-04 3.769e-04 3.779e-04 3.784e-04 3.794e-04 3.808e-04 3.812e-04 3.816e-04 3.829e-04 3.843e-04 3.857e-04 3.871e-04 3.873e-04 3.877e-04 3.899e-04 3.918e-04 3.945e-04 4.009e-04 4.028e-04 4.081e-04
-compute/skewed-performance-cores	alloc_words	exact	0
-compute/skewed-performance-cores	cpu_time	batch=256	n=20	5.254e-03	5.141e-03 5.216e-03 5.222e-03 5.227e-03 5.228e-03 5.237e-03 5.241e-03 5.244e-03 5.244e-03 5.247e-03 5.261e-03 5.261e-03 5.297e-03 5.302e-03 5.351e-03 5.401e-03 5.413e-03 5.417e-03 5.442e-03 5.562e-03
-compute/skewed-performance-cores	wall_time	batch=256	n=20	3.810e-04	3.775e-04 3.775e-04 3.778e-04 3.778e-04 3.782e-04 3.788e-04 3.801e-04 3.802e-04 3.806e-04 3.806e-04 3.813e-04 3.816e-04 3.817e-04 3.908e-04 3.914e-04 3.915e-04 4.004e-04 4.082e-04 4.105e-04 4.246e-04
 compute/skewed-performance-cores-65536-chunks	alloc_words	exact	0
 compute/skewed-performance-cores-65536-chunks	cpu_time	batch=256	n=20	5.014e-03	4.831e-03 4.841e-03 4.851e-03 4.918e-03 4.936e-03 4.938e-03 4.955e-03 4.957e-03 5.008e-03 5.013e-03 5.015e-03 5.016e-03 5.020e-03 5.023e-03 5.122e-03 5.139e-03 5.166e-03 5.187e-03 5.201e-03 5.264e-03
 compute/skewed-performance-cores-65536-chunks	wall_time	batch=256	n=20	3.609e-04	3.574e-04 3.575e-04 3.575e-04 3.584e-04 3.588e-04 3.593e-04 3.594e-04 3.597e-04 3.606e-04 3.609e-04 3.610e-04 3.634e-04 3.655e-04 3.670e-04 3.677e-04 3.722e-04 3.764e-04 3.830e-04 3.833e-04 4.186e-04
@@ -44,9 +41,6 @@ claim/65536-empty-chunks-all-cores	wall_time	batch=2048	n=20	4.345e-05	3.595e-05
 compute/balanced-all-cores	alloc_words	exact	0
 compute/balanced-all-cores	cpu_time	batch=128	n=20	6.361e-03	6.021e-03 6.061e-03 6.090e-03 6.188e-03 6.202e-03 6.206e-03 6.246e-03 6.275e-03 6.337e-03 6.343e-03 6.379e-03 6.397e-03 6.419e-03 6.442e-03 6.457e-03 6.459e-03 6.483e-03 6.503e-03 6.558e-03 6.789e-03
 compute/balanced-all-cores	wall_time	batch=128	n=20	6.654e-04	6.468e-04 6.504e-04 6.531e-04 6.570e-04 6.576e-04 6.583e-04 6.591e-04 6.605e-04 6.634e-04 6.644e-04 6.664e-04 6.674e-04 6.723e-04 6.768e-04 6.794e-04 6.817e-04 6.874e-04 6.883e-04 6.984e-04 7.020e-04
-compute/skewed-performance-cores	alloc_words	exact	0
-compute/skewed-performance-cores	cpu_time	batch=128	n=20	5.552e-03	5.099e-03 5.150e-03 5.211e-03 5.355e-03 5.363e-03 5.445e-03 5.446e-03 5.460e-03 5.493e-03 5.534e-03 5.569e-03 5.613e-03 5.626e-03 5.679e-03 5.701e-03 5.781e-03 5.816e-03 5.817e-03 5.826e-03 5.977e-03
-compute/skewed-performance-cores	wall_time	batch=128	n=20	6.961e-04	6.888e-04 6.889e-04 6.892e-04 6.912e-04 6.912e-04 6.918e-04 6.918e-04 6.928e-04 6.939e-04 6.956e-04 6.966e-04 6.973e-04 6.981e-04 6.990e-04 7.001e-04 7.019e-04 7.048e-04 7.078e-04 7.114e-04 7.197e-04
 compute/skewed-performance-cores-65536-chunks	alloc_words	exact	0
 compute/skewed-performance-cores-65536-chunks	cpu_time	batch=128	n=20	5.619e-03	5.324e-03 5.420e-03 5.529e-03 5.559e-03 5.572e-03 5.575e-03 5.590e-03 5.605e-03 5.609e-03 5.614e-03 5.623e-03 5.627e-03 5.627e-03 5.629e-03 5.631e-03 5.693e-03 5.769e-03 5.804e-03 6.043e-03 6.058e-03
 compute/skewed-performance-cores-65536-chunks	wall_time	batch=128	n=20	7.070e-04	7.046e-04 7.048e-04 7.048e-04 7.051e-04 7.054e-04 7.054e-04 7.055e-04 7.067e-04 7.069e-04 7.069e-04 7.070e-04 7.078e-04 7.079e-04 7.126e-04 7.160e-04 7.186e-04 7.188e-04 7.193e-04 7.238e-04 7.269e-04
@@ -73,9 +67,6 @@ claim/65536-empty-chunks-all-cores	wall_time	batch=8192	n=20	6.669e-06	6.651e-06
 compute/balanced-all-cores	alloc_words	exact	0
 compute/balanced-all-cores	cpu_time	batch=32	n=20	6.999e-03	6.655e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 6.999e-03 7.000e-03 7.000e-03 7.003e-03
 compute/balanced-all-cores	wall_time	batch=32	n=20	1.749e-03	1.749e-03 1.749e-03 1.749e-03 1.749e-03 1.749e-03 1.749e-03 1.749e-03 1.749e-03 1.749e-03 1.749e-03 1.749e-03 1.749e-03 1.749e-03 1.749e-03 1.749e-03 1.750e-03 1.750e-03 1.752e-03 1.753e-03 1.755e-03
-compute/skewed-performance-cores	alloc_words	exact	0
-compute/skewed-performance-cores	cpu_time	batch=32	n=20	6.993e-03	6.618e-03 6.666e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.994e-03 6.994e-03 6.997e-03
-compute/skewed-performance-cores	wall_time	batch=32	n=20	1.743e-03	1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.744e-03 1.744e-03 1.747e-03 1.748e-03
 compute/skewed-performance-cores-65536-chunks	alloc_words	exact	0
 compute/skewed-performance-cores-65536-chunks	cpu_time	batch=32	n=20	6.993e-03	6.619e-03 6.858e-03 6.992e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.993e-03 6.994e-03 6.994e-03
 compute/skewed-performance-cores-65536-chunks	wall_time	batch=32	n=20	1.743e-03	1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.743e-03 1.744e-03 1.744e-03 1.744e-03 1.748e-03
@@ -102,9 +93,6 @@ claim/65536-empty-chunks-all-cores	wall_time	batch=16384	n=20	3.404e-06	3.355e-0
 compute/balanced-all-cores	alloc_words	exact	0
 compute/balanced-all-cores	cpu_time	batch=256	n=20	5.251e-03	5.225e-03 5.245e-03 5.245e-03 5.251e-03 5.251e-03 5.251e-03 5.251e-03 5.251e-03 5.251e-03 5.251e-03 5.251e-03 5.251e-03 5.251e-03 5.251e-03 5.251e-03 5.253e-03 5.257e-03 5.258e-03 5.277e-03 5.454e-03
 compute/balanced-all-cores	wall_time	batch=256	n=20	3.765e-04	3.764e-04 3.764e-04 3.765e-04 3.765e-04 3.765e-04 3.765e-04 3.765e-04 3.765e-04 3.765e-04 3.765e-04 3.765e-04 3.765e-04 3.765e-04 3.765e-04 3.766e-04 3.766e-04 3.766e-04 3.766e-04 3.767e-04 3.770e-04
-compute/skewed-performance-cores	alloc_words	exact	0
-compute/skewed-performance-cores	cpu_time	batch=256	n=20	5.253e-03	5.234e-03 5.236e-03 5.249e-03 5.252e-03 5.253e-03 5.253e-03 5.253e-03 5.253e-03 5.253e-03 5.253e-03 5.253e-03 5.253e-03 5.254e-03 5.257e-03 5.271e-03 5.321e-03 5.389e-03 5.456e-03 5.457e-03 5.457e-03
-compute/skewed-performance-cores	wall_time	batch=256	n=20	3.786e-04	3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.786e-04 3.787e-04 3.788e-04 3.789e-04 3.792e-04
 compute/skewed-performance-cores-65536-chunks	alloc_words	exact	0
 compute/skewed-performance-cores-65536-chunks	cpu_time	batch=256	n=20	5.029e-03	4.825e-03 4.826e-03 4.828e-03 4.975e-03 5.026e-03 5.026e-03 5.028e-03 5.028e-03 5.028e-03 5.029e-03 5.029e-03 5.029e-03 5.029e-03 5.029e-03 5.029e-03 5.029e-03 5.029e-03 5.029e-03 5.029e-03 5.032e-03
 compute/skewed-performance-cores-65536-chunks	wall_time	batch=256	n=20	3.571e-04	3.571e-04 3.571e-04 3.571e-04 3.571e-04 3.571e-04 3.571e-04 3.571e-04 3.571e-04 3.571e-04 3.571e-04 3.572e-04 3.572e-04 3.572e-04 3.572e-04 3.572e-04 3.572e-04 3.573e-04 3.573e-04 3.574e-04 3.577e-04
