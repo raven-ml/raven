@@ -478,7 +478,7 @@ let tensor_cores ~core_threads k =
     List.find_map (fun l -> List.find_map (core l) [ 0; 1; 2 ]) levels
   else None
 
-(* Streamed contractions
+(*= Streamed contractions
 
    A contraction sums the products of two operands. Each element of an operand
    feeds as many outputs as the outputs that read it, its reuse [R]: the product
@@ -487,20 +487,23 @@ let tensor_cores ~core_threads k =
    twelve tokens' twelve times, a matrix read through a gather by each row once,
    and a matrix that blocks of 2 rows share twice:
 
-   row 0 1 | 2 3 | 4 5 W[owner[row / 2]] owner e0 | e3 | e1 R = 2
+     row     0  1 | 2  3 | 4  5        W[owner[row / 2]]
+     owner   e0   | e3   | e1          R = 2
 
    With little reuse a contraction runs as fast as memory feeds it its operand
    of least reuse, [W]: each element of [W] is loaded once for its [R] outputs,
    adjacent threads read adjacent elements, and each thread keeps several loads
    in flight. Its unit-stride range decides the layout:
 
-   rows along the reduce, W[n, k] columns along an output, W[k, n]
+     rows along the reduce, W[n, k]       columns along an output, W[k, n]
 
-   lanes k -> lanes n -> t0 t1 .. t31 t0 t1 .. t31 ... t0 t1 .. t31 (2 columns
-   each) a row's [lanes] threads read it the reduce splits into threads in turn,
-   [rows] rows a workgroup until [stream_threads] threads or a thread, unrolled
-   by up to run; with few outputs a workgroup [in_flight] takes as few as
-   [sector_lanes] across
+     lanes   k ->                         lanes   n ->
+     t0 t1 .. t31 t0 t1 .. t31 ...        t0 t1 .. t31   (2 columns each)
+     a row's [lanes] threads read it      the reduce splits into threads
+     in turn, [rows] rows a workgroup     until [stream_threads] threads
+     or a thread, unrolled by up to       run; with few outputs a workgroup
+     [in_flight]                          takes as few as [sector_lanes]
+                                          across
 
    and its reuse ranges are upcast, so that a thread holds the outputs that
    share each element it loads. *)

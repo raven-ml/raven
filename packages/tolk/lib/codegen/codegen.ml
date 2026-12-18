@@ -42,24 +42,24 @@ let int_shape s =
     s
 
 (* After the parameters, one slot per name, and one parameter: a run binds a
-   name to one value, which lies in the range of each variable of the name,
-   so each is the first one met, cast to its own type. *)
+   name to one value, which lies in the range of each variable of the name, so
+   each is the first one met, cast to its own type. *)
 let pm_number_params =
-  pm
-    (fun () -> [
-      rule_ctx (Upat.op Op.Param ~name:"x") (fun (first, names) m ->
-          match arg (m "x") with
-          | Param p when p.slot = -1 -> (
-              match Hashtbl.find_opt names p.name with
-              | Some x when Dtype.equal (dtype x) (dtype (m "x")) -> Some x
-              | Some x -> Some (cast x (dtype (m "x")))
-              | None ->
-                  let slot = first + Hashtbl.length names in
-                  let x = replace (m "x") ~arg:(Param { p with slot }) in
-                  Hashtbl.add names p.name x;
-                  Some x)
-          | _ -> None);
-    ])
+  pm (fun () ->
+      [
+        rule_ctx (Upat.op Op.Param ~name:"x") (fun (first, names) m ->
+            match arg (m "x") with
+            | Param p when p.slot = -1 -> (
+                match Hashtbl.find_opt names p.name with
+                | Some x when Dtype.equal (dtype x) (dtype (m "x")) -> Some x
+                | Some x -> Some (cast x (dtype (m "x")))
+                | None ->
+                    let slot = first + Hashtbl.length names in
+                    let x = replace (m "x") ~arg:(Param { p with slot }) in
+                    Hashtbl.add names p.name x;
+                    Some x)
+            | _ -> None);
+      ])
 
 let build_range_map sink =
   let ctx = Hashtbl.create 8 in
@@ -126,7 +126,8 @@ let expand_range ctx r =
   |> Option.map (fun axis ->
       let n = Dtype.Value.to_int (vmax r) + 1 in
       let c =
-        consts ~dtype:(dtype r) (List.map (fun i -> `Int (Bigint.of_int i)) (upto n))
+        consts ~dtype:(dtype r)
+          (List.map (fun i -> `Int (Bigint.of_int i)) (upto n))
       in
       reshape c
         (List.map
@@ -134,14 +135,14 @@ let expand_range ctx r =
            (upto (Hashtbl.length ctx))))
 
 let expander =
-  pm
-    (fun () -> [
-      rule (Upat.op Op.Reduce ~name:"r") (fun m -> expand_reduce (m "r"));
-      rule_ctx (Upat.op Op.Range ~name:"r") (fun ctx m ->
-          expand_range ctx (m "r"));
-      rule_ctx (Upat.op Op.Wmma ~name:"u") (fun ctx m ->
-          expand_wmma ctx (m "u"));
-    ])
+  pm (fun () ->
+      [
+        rule (Upat.op Op.Reduce ~name:"r") (fun m -> expand_reduce (m "r"));
+        rule_ctx (Upat.op Op.Range ~name:"r") (fun ctx m ->
+            expand_range ctx (m "r"));
+        rule_ctx (Upat.op Op.Wmma ~name:"u") (fun ctx m ->
+            expand_wmma ctx (m "u"));
+      ])
   ++ lift Simplify.pm_flatten_range
   ++ lift Shape.mop_cleanup
 
@@ -206,9 +207,9 @@ let rec into_core x add =
   | _ -> None
 
 (* [x] at position [k] of its axis [a], kept at size 1, computed by a core of
-   that position alone: a core's batch axes are independent cores, so taking
-   one position of the core's sources takes that core. [None] unless [a]
-   reaches a batch axis of a core whole through [x]'s reshapes and permutes. *)
+   that position alone: a core's batch axes are independent cores, so taking one
+   position of the core's sources takes that core. [None] unless [a] reaches a
+   batch axis of a core whole through [x]'s reshapes and permutes. *)
 let rec core_at x a k =
   let one s i = List.mapi (fun j d -> if j = i then Int 1 else d) s in
   if List.nth (max_shape x) a = 1 then Some x
@@ -224,11 +225,11 @@ let rec core_at x a k =
               (index (permute s (j :: others [ j ] (ndim s))) [ int k ])
               (one (shape s) j)
         in
-        if a >= nb then None
-        else Some (replace x ~src:(List.map pick (src x)))
+        if a >= nb then None else Some (replace x ~src:(List.map pick (src x)))
     | Op.Reshape -> (
         (* The source's axis of [a]'s size after as many elements as [a]. *)
-        let s = nth x 0 and out = max_shape x in
+        let s = nth x 0
+        and out = max_shape x in
         let below l i =
           List.fold_left ( * ) 1 (List.filteri (fun j _ -> j < i) l)
         in
@@ -245,18 +246,18 @@ let rec core_at x a k =
     | _ -> None
 
 let pm_expand_broadcast =
-  pm
-    (fun () -> [
-      rule
-        (Upat.v
-           ~op:
-             (Op.Set.union Op.Set.binary
-                (Op.Set.union Op.Set.ternary (ops [ Op.Store ])))
-           ~name:"x" ())
-        (fun m -> expand_broadcast (m "x"));
-      rule (Upat.op Op.Wmma ~name:"b") (fun m ->
-          broadcast_and_devec_wmma (m "b"));
-    ])
+  pm (fun () ->
+      [
+        rule
+          (Upat.v
+             ~op:
+               (Op.Set.union Op.Set.binary
+                  (Op.Set.union Op.Set.ternary (ops [ Op.Store ])))
+             ~name:"x" ())
+          (fun m -> expand_broadcast (m "x"));
+        rule (Upat.op Op.Wmma ~name:"b") (fun m ->
+            broadcast_and_devec_wmma (m "b"));
+      ])
 
 (* The scalar every lane of [x] holds, if [x] expands one. *)
 let splat x =
@@ -289,7 +290,9 @@ let rec lanes_of x =
         let lanes = Array.of_list l and sizes = int_shape (shape (nth x 0)) in
         let stride i = Helpers.prod (List.filteri (fun j _ -> j > i) sizes) in
         let at index =
-          List.fold_left2 (fun at axis i -> at + (stride axis * i)) 0 order index
+          List.fold_left2
+            (fun at axis i -> at + (stride axis * i))
+            0 order index
         in
         Some (List.map (fun i -> lanes.(at i)) (product (int_shape (shape x))))
     | _ -> None
@@ -304,8 +307,8 @@ let rec lanes_of x =
    stack of [n] lanes of values that move into a vector ([lanes_of]). A load
    fills every lane that reads it, and a lane of a computed vector any lanes
    that read it, through a broadcast or a permutation: the vector is put
-   together by a shuffle. A stack of lanes computed apart would be put
-   together lane by lane. *)
+   together by a shuffle. A stack of lanes computed apart would be put together
+   lane by lane. *)
 let in_order n x =
   let rec base x = if is Op.Reshape x then base (nth x 0) else x in
   let x = base x in
@@ -331,10 +334,10 @@ let lanes_at x a w =
     in
     stack (List.init w lane)
 
-(* The widths of the vectors [n] lanes split into, more than [lanes]: vectors
-   of [lanes] and a last of the rest. A rest of one lane would be computed
-   apart, which made Clang's loop strength reduction take seconds: the last
-   [lanes + 1] lanes are two vectors instead. *)
+(* The widths of the vectors [n] lanes split into, more than [lanes]: vectors of
+   [lanes] and a last of the rest. A rest of one lane would be computed apart,
+   which made Clang's loop strength reduction take seconds: the last [lanes + 1]
+   lanes are two vectors instead. *)
 let split_widths lanes n =
   let k = n / lanes and r = n mod lanes in
   let whole k = List.init k (fun _ -> lanes) in
@@ -354,9 +357,9 @@ let split_lanes lanes b src n =
 (* An elementwise operation of a renderer that computes on vectors keeps its
    lanes whole, on one axis, the flat order of its shape: each source is a
    vector of those lanes in order, or a scalar every lane reads. Where every
-   source is a scalar, the operation is computed once and expanded. An
-   operation of more lanes than the renderer's [lanes] computes them in vectors
-   of [lanes]: Clang's time grows faster than the lanes of the vectors it puts
+   source is a scalar, the operation is computed once and expanded. An operation
+   of more lanes than the renderer's [lanes] computes them in vectors of
+   [lanes]: Clang's time grows faster than the lanes of the vectors it puts
    together. *)
 let vector_operation lanes b s =
   let n = Helpers.prod (int_shape s) in
@@ -382,8 +385,8 @@ let vector_operation lanes b s =
 (* Whether an operation of [n] lanes on the sources [srcs], each a scalar every
    lane reads or a vector of the lanes in order, computes each lane once. A lane
    of a vector operation is its own, and a lane of a stack is its element: where
-   a load fills several lanes and every other source repeats them too, the
-   lanes repeat, and computed apart each is computed once. *)
+   a load fills several lanes and every other source repeats them too, the lanes
+   repeat, and computed apart each is computed once. *)
 let distinct_lanes n srcs =
   let vectors =
     List.filter_map
@@ -425,8 +428,8 @@ let index_lane memo x idx =
 (* Elementwise operations, loads and stores of vectors compute each lane apart,
    except an elementwise operation on the [vectors] types of several distinct
    lanes whose sources hold them in order ([in_order]): a source of lanes
-   computed apart would be put together lane by lane, and lanes that repeat
-   are computed once each apart. Such an operation computes vectors of at most
+   computed apart would be put together lane by lane, and lanes that repeat are
+   computed once each apart. Such an operation computes vectors of at most
    [lanes] lanes ({!vector_operation}). *)
 let do_devectorize (vectors, lanes, memo) b =
   let s = shape b in
@@ -457,9 +460,7 @@ let do_devectorize (vectors, lanes, memo) b =
       replace b
         ~src:
           (List.map
-             (fun x ->
-               if invalid x then base x
-               else index_lane memo x idx)
+             (fun x -> if invalid x then base x else index_lane memo x idx)
              (src b))
     in
     let lanes = List.map lane (product (int_shape s)) in
@@ -502,8 +503,8 @@ let is_shape_changing_bitcast u =
   is Op.Bitcast u && not (List.equal Sint.equal (shape u) (shape (nth u 0)))
 
 (* A tensor core reads each operand as the stack of its lanes. A bitcast that
-   changes the lane count stays whole: no lane of it is a lane of its source,
-   so its stack of lanes is only itself again. *)
+   changes the lane count stays whole: no lane of it is a lane of its source, so
+   its stack of lanes is only itself again. *)
 let do_stack_wmma u =
   let whole x = is Op.Stack x || is_shape_changing_bitcast x in
   if List.for_all (fun x -> whole x || is Op.Wmma x) (src u) then None
@@ -519,7 +520,6 @@ let do_stack_wmma u =
     Some (replace u ~src:(List.map unpack (src u)))
   end
 
-
 (* The boolean a constant is, if it is one. *)
 let boolean u =
   let c = if is Op.Cast u then nth u 0 else u in
@@ -532,8 +532,8 @@ let boolean u =
    lane. A selection by a vector of constant conditions picks each lane. A
    picked constant may be a bare weak literal, whose type the selection derived
    from its other branch ({!Uop_weak}): it takes the selection's type, which a
-   stack of lanes does not derive, so that a bitcast of the stack reads lanes
-   of that width and not of the literal's default int32. *)
+   stack of lanes does not derive, so that a bitcast of the stack reads lanes of
+   that width and not of the literal's default int32. *)
 let pm_vector_constants =
   pm (fun () ->
       [
@@ -573,106 +573,100 @@ let pm_vector_constants =
             match src (m "x") with [ e; _ ] -> splat e | _ -> None);
       ])
 
-(* The context of devectorizing: the vector types and lanes the renderer
-   takes, and the memo of the indices moved through movements. *)
+(* The context of devectorizing: the vector types and lanes the renderer takes,
+   and the memo of the indices moved through movements. *)
 let devectorizer2 =
   Prepare.pm_mops_in (fun (_, _, memo) -> memo)
-  ++ pm
-       (fun () -> [
-         (* unpack broadcasting *)
-         rule_ctx
-           (Upat.v
-              ~op:(Op.Set.union Op.Set.elementwise (ops [ Op.Load; Op.Store ]))
-              ~name:"b" ())
-           (fun ctx m -> do_devectorize ctx (m "b"));
-         (* an index of storage by a vector indexes each lane apart, at an
-            address computed lane by lane *)
-         rule
-           (Upat.op Op.Index
-              ~src:
-                [
-                  Upat.v ~op:Op.Set.defines ~name:"b" ();
-                  Upat.v ~op:Op.Set.elementwise ~name:"i" ();
-                ])
-           (fun m ->
-             match shape (m "i") with
-             | [ Int n ] ->
-                 let lane k =
-                   let l = index_ints (m "i") [ k ] in
-                   Option.value (address_lanes l) ~default:l
-                 in
-                 Some (index (m "b") [ stack (List.init n lane) ])
-             | _ -> None);
-         rule_ctx
-           (Upat.op Op.Index
-              ~src:[ Upat.v ~op:Op.Set.defines ~name:"b" (); Upat.var "i" ])
-           (fun (vectors, _, _) m ->
-             if vectors = [] || shape (m "i") <> [] then None
-             else
-               Option.map
-                 (fun i -> index (m "b") [ i ])
-                 (address_lanes (m "i")));
-         (* INDEX without src is nothing *)
-         rule (Upat.op Op.Index ~src:[ Upat.var "x" ]) (fun m -> Some (m "x"));
-         (* unpack WMMA *)
-         rule (Upat.op Op.Wmma ~name:"u") (fun m -> do_stack_wmma (m "u"));
-         (* reshape of a single element shaped value to scalar is an index *)
-         rule (Upat.op Op.Reshape ~name:"x") (fun m ->
-             let x = m "x" in
-             match (marg x, shape (nth x 0)) with
-             | Reshape [], [ Int 1 ] -> Some (index_ints (nth x 0) [ 0 ])
-             | _ -> None);
-         (* a scalar index into a STACK selects its lanes after the STACK and
-            the index, renderers only extract lanes at const indices *)
-         rule
-           (Upat.op Op.Index
-              ~src:[ Upat.op Op.Stack ~name:"a"; Upat.var "i" ])
-           (fun m ->
-             let a = m "a" and i = m "i" in
-             if shape i = [] && ndim a = 1 then
-               Some (after (Indexing.stack_select i (src a)) [ a; i ])
-             else None);
-       ])
+  ++ pm (fun () ->
+      [
+        (* unpack broadcasting *)
+        rule_ctx
+          (Upat.v
+             ~op:(Op.Set.union Op.Set.elementwise (ops [ Op.Load; Op.Store ]))
+             ~name:"b" ())
+          (fun ctx m -> do_devectorize ctx (m "b"));
+        (* an index of storage by a vector indexes each lane apart, at an
+           address computed lane by lane *)
+        rule
+          (Upat.op Op.Index
+             ~src:
+               [
+                 Upat.v ~op:Op.Set.defines ~name:"b" ();
+                 Upat.v ~op:Op.Set.elementwise ~name:"i" ();
+               ])
+          (fun m ->
+            match shape (m "i") with
+            | [ Int n ] ->
+                let lane k =
+                  let l = index_ints (m "i") [ k ] in
+                  Option.value (address_lanes l) ~default:l
+                in
+                Some (index (m "b") [ stack (List.init n lane) ])
+            | _ -> None);
+        rule_ctx
+          (Upat.op Op.Index
+             ~src:[ Upat.v ~op:Op.Set.defines ~name:"b" (); Upat.var "i" ])
+          (fun (vectors, _, _) m ->
+            if vectors = [] || shape (m "i") <> [] then None
+            else
+              Option.map (fun i -> index (m "b") [ i ]) (address_lanes (m "i")));
+        (* INDEX without src is nothing *)
+        rule (Upat.op Op.Index ~src:[ Upat.var "x" ]) (fun m -> Some (m "x"));
+        (* unpack WMMA *)
+        rule (Upat.op Op.Wmma ~name:"u") (fun m -> do_stack_wmma (m "u"));
+        (* reshape of a single element shaped value to scalar is an index *)
+        rule (Upat.op Op.Reshape ~name:"x") (fun m ->
+            let x = m "x" in
+            match (marg x, shape (nth x 0)) with
+            | Reshape [], [ Int 1 ] -> Some (index_ints (nth x 0) [ 0 ])
+            | _ -> None);
+        (* a scalar index into a STACK selects its lanes after the STACK and the
+           index, renderers only extract lanes at const indices *)
+        rule
+          (Upat.op Op.Index ~src:[ Upat.op Op.Stack ~name:"a"; Upat.var "i" ])
+          (fun m ->
+            let a = m "a" and i = m "i" in
+            if shape i = [] && ndim a = 1 then
+              Some (after (Indexing.stack_select i (src a)) [ a; i ])
+            else None);
+      ])
 
 (* Chains
 
    A float sum adds at most [chain] terms into one running sum before that sum
    is added into another: a sum's error bound grows with the longest chain of
-   roundings a term passes, and a running sum of [n] terms passes [n - 1].
-   After the kernel's optimisations, which fix how many terms each thread's
+   roundings a term passes, and a running sum of [n] terms passes [n - 1]. After
+   the kernel's optimisations, which fix how many terms each thread's
    accumulator takes, a float [Add] reduce whose serial ranges, its unrolled
-   lanes counted, take more than [chain] terms becomes an inner reduce over
-   its innermost ranges, at most [chain] terms from [+0], inside an outer one
-   over the rest, which adds the inner sums in order. Where the innermost
-   ranges that fit leave room, the next range splits at its greatest divisor
-   that fits: [4096] trips of [4] lanes are [64] blocks of [64] trips; where
-   none fills half the room, at the room, its last block padded.
+   lanes counted, take more than [chain] terms becomes an inner reduce over its
+   innermost ranges, at most [chain] terms from [+0], inside an outer one over
+   the rest, which adds the inner sums in order. Where the innermost ranges that
+   fit leave room, the next range splits at its greatest divisor that fits:
+   [4096] trips of [4] lanes are [64] blocks of [64] trips; where none fills
+   half the room, at the room, its last block padded.
 
    A term so passes at most [chain] additions in its block, a tensor core's
    step, which adds its products at once by aligning and truncating them,
-   counting [5/4] a product; then one per later block of its thread, a block
-   at least half the room, so at most [⌈t / 128⌉] blocks; then one per later
-   partial of its workgroup's [G] threads, at most [256], which a group adds
-   in order; then, where the scheduler splits a long sum into two kernels,
-   those of the second kernel's reduce of the partials, itself in blocks.
-   With [t] terms a thread, that is at most
-   [⌈5 min(t, 256) / 4⌉ + ⌈t / 128⌉ + G - 2] before the split, within
-   [β(t G) = ⌈5 min(t G, 256) / 4⌉ + ⌈t G / 128⌉], the bound the kernel
-   contract states, for every [t] up to [2{^20}] and [G] up to [256], and
-   beyond, where [t G / 128] grows faster than [t / 128 + G]; with a split's
-   [s - 1] more, its [8] to [256] partials added in order, for the [32768]
-   terms and more the scheduler splits. Staging reads the same blocks
-   ({!Chains}). *)
+   counting [5/4] a product; then one per later block of its thread, a block at
+   least half the room, so at most [⌈t / 128⌉] blocks; then one per later
+   partial of its workgroup's [G] threads, at most [256], which a group adds in
+   order; then, where the scheduler splits a long sum into two kernels, those of
+   the second kernel's reduce of the partials, itself in blocks. With [t] terms
+   a thread, that is at most [⌈5 min(t, 256) / 4⌉ + ⌈t / 128⌉ + G - 2] before
+   the split, within [β(t G) = ⌈5 min(t G, 256) / 4⌉ + ⌈t G / 128⌉], the bound
+   the kernel contract states, for every [t] up to [2{^20}] and [G] up to [256],
+   and beyond, where [t G / 128] grows faster than [t / 128 + G]; with a split's
+   [s - 1] more, its [8] to [256] partials added in order, for the [32768] terms
+   and more the scheduler splits. Staging reads the same blocks ({!Chains}). *)
 
 let chain = Chains.chain
 let held = Chains.held
-
 let serial = Chains.serial
 
-(* The bounds a loop's bound [b] selects between: a literal, or each arm of
-   a selection between literals, as a uniform gate lifted onto a loop bounds
-   it: [where g n 0] runs [n] trips or none ({!lift_uniform_gates}). Any
-   other bound selects none that a literal states. *)
+(* The bounds a loop's bound [b] selects between: a literal, or each arm of a
+   selection between literals, as a uniform gate lifted onto a loop bounds it:
+   [where g n 0] runs [n] trips or none ({!lift_uniform_gates}). Any other bound
+   selects none that a literal states. *)
 let selected b =
   if is_literal b then [ b ]
   else if is Op.Where b && is_literal (nth b 1) && is_literal (nth b 2) then
@@ -697,8 +691,8 @@ let rec core_terms x =
   | (Op.Reshape | Op.Permute | Op.Cast), _ -> core_terms (nth x 0)
   | _ -> 1
 
-(* The terms one trip of [r]'s ranges adds: its unrolled lanes, which it
-   reduces in place, each a core's products where it is a core's. *)
+(* The terms one trip of [r]'s ranges adds: its unrolled lanes, which it reduces
+   in place, each a core's products where it is a core's. *)
 let lane_terms r =
   let _, num_axes = reduce_arg r in
   let lanes = List.take num_axes (max_shape (nth r 0)) in
@@ -710,15 +704,16 @@ let caps (ren : Renderer.t) r =
   let bytes =
     List.fold_left
       (fun n -> function Int k -> n * k | Sym _ -> n)
-      (Dtype.itemsize (dtype r)) (shape r)
+      (Dtype.itemsize (dtype r))
+      (shape r)
   in
   Op.equal op Op.Add
   && Dtype.is_float (dtype r)
   && ((not ren.has_local) || bytes <= held)
 
-(* The innermost ranges of [r] whose trips fit [chain] with its lanes', and
-   the range after them with the trips left to fit, where there is one:
-   [None] where they all fit ({!Chains.cut}). *)
+(* The innermost ranges of [r] whose trips fit [chain] with its lanes', and the
+   range after them with the trips left to fit, where there is one: [None] where
+   they all fit ({!Chains.cut}). *)
 let inner r =
   let rs = Chains.innermost (srcs r) in
   match Chains.cut ~lanes:(lane_terms r) (List.map trips rs) with
@@ -726,14 +721,13 @@ let inner r =
   | Some (k, room) -> Some (List.take k rs, List.nth rs k, room)
 
 (* Each range a capped reduce must split, as [(range, trips, amount)]. Every
-   reduce over a range splits it alike, so that siblings still share a loop,
-   at the least room any of them leaves: a core's sum beside a plain one over
-   the same range takes the core's. A range splits at its greatest divisor
-   that fits where that is not 1 and fills at least half the room, else at
-   the room,
-   padded: its last block's trips past the range read nothing and add [+0].
-   A range of trips no literal states, as one a loaded count bounds, stays
-   whole; one a gate selects splits at its most trips. *)
+   reduce over a range splits it alike, so that siblings still share a loop, at
+   the least room any of them leaves: a core's sum beside a plain one over the
+   same range takes the core's. A range splits at its greatest divisor that fits
+   where that is not 1 and fills at least half the room, else at the room,
+   padded: its last block's trips past the range read nothing and add [+0]. A
+   range of trips no literal states, as one a loaded count bounds, stays whole;
+   one a gate selects splits at its most trips. *)
 let splits ren sink =
   let wanted = ref [] in
   List.iter
@@ -753,19 +747,19 @@ let splits ren sink =
     !wanted
 
 (* [sink] with the range [x] of [n] trips read in blocks of [d], at [o d + b]
-   for a range [o] of [⌈n / d⌉] trips and [b] of [d]. Where [d] does not
-   divide [n], the trips past [x]'s bound index no memory and add [+0] to each
-   sum over [x]. Where a gate selects [x]'s trips, [o]'s bound selects the
-   blocks of each, put in once the sums list [o] and [b]: flattened from
-   [o d + b], the ranges of [o]'s bound, which a gate reads, would be summed
-   over too ({!Simplify.pm_flatten_range}). *)
+   for a range [o] of [⌈n / d⌉] trips and [b] of [d]. Where [d] does not divide
+   [n], the trips past [x]'s bound index no memory and add [+0] to each sum over
+   [x]. Where a gate selects [x]'s trips, [o]'s bound selects the blocks of
+   each, put in once the sums list [o] and [b]: flattened from [o d + b], the
+   ranges of [o]'s bound, which a gate reads, would be summed over too
+   ({!Simplify.pm_flatten_range}). *)
 let split ren sink (x, n, d) =
   let blocks t =
     const_like (nth x 0) (`Int (Bigint.of_int ((t + d - 1) / d)))
   in
   let o = replace x ~src:[ blocks n ] in
-  (* The block nests just inside the blocks, outside the ranges after them,
-     so that the terms keep the order of their memory. *)
+  (* The block nests just inside the blocks, outside the ranges after them, so
+     that the terms keep the order of their memory. *)
   let b =
     range ~axis_type:(axis_type x) ~dtype:(dtype x) (Int d)
       (axis_id x @ [ chain ])
@@ -788,8 +782,8 @@ let split ren sink (x, n, d) =
       in
       let gate_reduce u =
         if caps ren u && List.memq x (srcs u) then
-          (* A product's operands are gated, so that it stays a product
-             its sum fuses. *)
+          (* A product's operands are gated, so that it stays a product its sum
+             fuses. *)
           let t = nth u 0 in
           let t =
             let gated a = where inside a (zero a) in
@@ -799,10 +793,10 @@ let split ren sink (x, n, d) =
           Some (replace u ~src:(t :: srcs u))
         else None
       in
-      (* Every index over the range is gated, in any memory, and each sum
-         over it after its sources: rewritten bottom-up, a sum is built from
-         its gated loads, and a buffer that a trip writes and reads takes one
-         gated index for both. *)
+      (* Every index over the range is gated, in any memory, and each sum over
+         it after its sources: rewritten bottom-up, a sum is built from its
+         gated loads, and a buffer that a trip writes and reads takes one gated
+         index for both. *)
       graph_rewrite ~calls:Skip ~pass:Once ~ctx:() sink
         (After_sources
            (pm (fun () ->
@@ -816,7 +810,8 @@ let split ren sink (x, n, d) =
   let sink =
     substitute
       ~extra_pm:(Pattern_matcher.with_ctx Simplify.pm_flatten_range)
-      ~calls:Skip ~pass:Fixed_point sink [ (x, at) ]
+      ~calls:Skip ~pass:Fixed_point sink
+      [ (x, at) ]
   in
   match ts with
   | [ _ ] -> sink
@@ -828,8 +823,8 @@ let split ren sink (x, n, d) =
 
 (* [sink] with each capped reduce of more than [chain] terms a thread nested.
    Where a trip's lanes leave no room for a range, past [chain / 2], the inner
-   reduce takes no range: each trip's lanes sum from [+0], in blocks of
-   [chain] ([lower_reduce]), and the outer reduce adds them. *)
+   reduce takes no range: each trip's lanes sum from [+0], in blocks of [chain]
+   ([lower_reduce]), and the outer reduce adds them. *)
 let nest_chains ren sink =
   let sink = List.fold_left (split ren) sink (splits ren sink) in
   let nested r =
@@ -864,8 +859,9 @@ let unblocked ren sink =
     let lanes = lane_terms r and plain = core_terms (nth r 0) = 1 in
     caps ren r && (not outer)
     && List.for_all Option.is_some ts
-    && (if rngs = [] && plain then false
-        else List.fold_left (fun n t -> n * Option.get t) lanes ts > chain)
+    &&
+    if rngs = [] && plain then false
+    else List.fold_left (fun n t -> n * Option.get t) lanes ts > chain
   in
   List.filter (fun r -> is Op.Reduce r && long r) (toposort ~calls:Skip sink)
 
@@ -917,8 +913,7 @@ let merge_reduce_ends sink =
   let range_to_ends =
     List.fold_left
       (fun acc u ->
-        if is Op.End u then add_to (srcs u) (List.equal ( == )) u acc
-        else acc)
+        if is Op.End u then add_to (srcs u) (List.equal ( == )) u acc else acc)
       [] slice
   in
   let subs = ref [] and claimed = Tbl.create 16 in
@@ -937,8 +932,8 @@ let merge_reduce_ends sink =
       replace rr ~arg:(Range { axis_type = axis_type rr; axis_id })
   in
   (* Ends of one context merge unless one reaches another: a copy that reads
-     what another copy of the same range stored runs after it, in a loop of
-     its own, and merged it would contain itself. *)
+     what another copy of the same range stored runs after it, in a loop of its
+     own, and merged it would contain itself. *)
   let slices = Tbl.create 8 in
   let reaches e x =
     let s =
@@ -1008,12 +1003,12 @@ let merge_reduce_ends sink =
 
 (* A sum adds each product of its source into its running sum as one
    multiply-add, rounded once, where the renderer [ren] writes one for its type,
-   in the order it adds them unfused. [fuses ren r x] is [true] iff the
-   reduce [r] of [x] adds products that way. Its additions are marked by the
-   argument [fusable] while the products are indexed down to their operands,
-   and [pm_fuse_products] fuses them. A reduce of unrolled lanes beside upcast ones sums a view of the
-   products, a permute that brings the unrolled axes first, so the product is
-   looked for under [x]'s movements. *)
+   in the order it adds them unfused. [fuses ren r x] is [true] iff the reduce
+   [r] of [x] adds products that way. Its additions are marked by the argument
+   [fusable] while the products are indexed down to their operands, and
+   [pm_fuse_products] fuses them. A reduce of unrolled lanes beside upcast ones
+   sums a view of the products, a permute that brings the unrolled axes first,
+   so the product is looked for under [x]'s movements. *)
 let fuses (ren : Renderer.t) r x =
   let op, _ = reduce_arg r and dt = dtype r in
   Op.equal op Op.Add
@@ -1026,35 +1021,32 @@ let fusable = String "fusable"
 let mark_fusable u = replace u ~arg:fusable
 
 (* The fewest lanes of a sum of products' run that code generation computes
-   through a bitcast and from a value's lanes ({!slicer}): 16 bytes of
-   float32, the narrowest vector every host computes whole. A narrower run
-   put together from a wider vector costs more than its lanes computed apart:
-   in runs of 3 rows, a dense MXFP4 product of 5760 by 2880 took 96 ms reading
-   runs of its decoded vector, against 20 ms reading its lanes apart. *)
+   through a bitcast and from a value's lanes ({!slicer}): 16 bytes of float32,
+   the narrowest vector every host computes whole. A narrower run put together
+   from a wider vector costs more than its lanes computed apart: in runs of 3
+   rows, a dense MXFP4 product of 5760 by 2880 took 96 ms reading runs of its
+   decoded vector, against 20 ms reading its lanes apart. *)
 let least_run = 4
 
-(* The lanes of [dt] a vector register of [ren] holds, at least
-   [least_run]. *)
+(* The lanes of [dt] a vector register of [ren] holds, at least [least_run]. *)
 let register_lanes (ren : Renderer.t) dt =
   match ren.registers with
   | Some file -> max least_run (file.bytes / Dtype.itemsize dt)
   | None -> least_run
 
-(* Whether a sum in runs of [width] lanes, [width] of the sum's type filling
-   a register of [ren] or not, computes the bitcast [u] one run at a time. A
-   run narrower than a register computes each operation at part of its
-   width. Where [u]'s lanes fill whole registers of its type, it is computed
-   whole and each run takes its lanes: in runs of 4 rows, the GGUF layout's
-   MXFP4 product of 4096 by 4096 (64 codes) took 3.94 ms decoding each run
-   (160 cycles an iteration by llvm-mca) against 2.63 ms decoding its codes
-   at once, and kaun's Q6_K product 6.09 ms against 4.06. Where they leave a
-   register part empty, it stays in runs: the routed MXFP4 product of 3
-   tokens, 12 codes, took 59.1 ms in runs against 64.1 whole. The rule is
-   fitted to these. *)
+(* Whether a sum in runs of [width] lanes, [width] of the sum's type filling a
+   register of [ren] or not, computes the bitcast [u] one run at a time. A run
+   narrower than a register computes each operation at part of its width. Where
+   [u]'s lanes fill whole registers of its type, it is computed whole and each
+   run takes its lanes: in runs of 4 rows, the GGUF layout's MXFP4 product of
+   4096 by 4096 (64 codes) took 3.94 ms decoding each run (160 cycles an
+   iteration by llvm-mca) against 2.63 ms decoding its codes at once, and kaun's
+   Q6_K product 6.09 ms against 4.06. Where they leave a register part empty, it
+   stays in runs: the routed MXFP4 product of 3 tokens, 12 codes, took 59.1 ms
+   in runs against 64.1 whole. The rule is fitted to these. *)
 let in_runs (ren : Renderer.t) ~width dt u =
   width >= register_lanes ren dt
-  ||
-  (not (all_known (shape u)))
+  || (not (all_known (shape u)))
   ||
   let n = Helpers.prod (int_shape (shape u)) in
   n mod register_lanes ren (dtype u) <> 0
@@ -1195,8 +1187,8 @@ let run_widest (_, (ren : Renderer.t)) r =
     let src = permuted inp (upto num_axes @ List.map (( + ) num_axes) order) in
     Some (permute (replace r ~src:(src :: srcs r)) (Helpers.argsort order))
 
-(* A reduce of [r]'s source over its first [num_axes] axes, in place, and
-   over the ranges after its source, into an accumulator. *)
+(* A reduce of [r]'s source over its first [num_axes] axes, in place, and over
+   the ranges after its source, into an accumulator. *)
 let lower_reduce (slots, ren) r =
   let op, num_axes = reduce_arg r and inp = nth r 0 and rngs = srcs r in
   let fused = fuses ren r inp in
@@ -1232,12 +1224,12 @@ let lower_reduce (slots, ren) r =
   (* A sum of products on a renderer that computes on vectors sums each run of
      its last lane axis as one vector: each unrolled lane's products of a run
      are one vector of the run's lanes, in their order, which the multiply-adds
-     add into the run's running sums. So a matrix product holds its block of
-     the output as rows of vectors, each step a rank-1 update of a broadcast by
-     a vector (Van Zee and van de Geijn, "BLIS: A Framework for Rapidly
-     Instantiating BLAS Functionality", ACM TOMS 41(3), 2015, Figure 11).
-     [runs] are the indices of the lane axes before the run's, the last of
-     more than one lane, with the axes of one lane after it, the widest
+     add into the run's running sums. So a matrix product holds its block of the
+     output as rows of vectors, each step a rank-1 update of a broadcast by a
+     vector (Van Zee and van de Geijn, "BLIS: A Framework for Rapidly
+     Instantiating BLAS Functionality", ACM TOMS 41(3), 2015, Figure 11). [runs]
+     are the indices of the lane axes before the run's, the last of more than
+     one lane, with the axes of one lane after it, the widest
      ({!run_widest}). *)
   let runs =
     if not (fused && ren.vector_lanes > 1) then None
@@ -1295,8 +1287,8 @@ let lower_reduce (slots, ren) r =
       store (after acc input_ranges) (const (identity_element op (dtype r)))
     in
     let acc_initted = after acc (acc_init :: rngs) in
-    (* The running sums add the sum of the unrolled lanes, or, with none,
-       their one term as a multiply-add. *)
+    (* The running sums add the sum of the unrolled lanes, or, with none, their
+       one term as a multiply-add. *)
     let into_sums acc ret =
       if num_axes = 0 then add acc ret else alu acc op [ ret ]
     in
@@ -1310,19 +1302,19 @@ let lower_reduce (slots, ren) r =
     Some (load (after acc [ end_ (store acc_initted update) rngs ]) [])
 
 let pm_reduce_local =
-  pm
-    (fun () -> [
-      (* fix group for reduce *)
-      rule (Upat.op Op.Reduce ~name:"x") (fun m ->
-          fix_group_for_reduce (m "x"));
-      (* remove reduces *)
-      rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ctx m ->
-          run_widest ctx (m "r"));
-      rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ctx m ->
-          lower_reduce ctx (m "r"));
-      rule (Upat.op Op.Sink ~name:"sink") (fun m ->
-          merge_reduce_ends (m "sink"));
-    ])
+  pm (fun () ->
+      [
+        (* fix group for reduce *)
+        rule (Upat.op Op.Reduce ~name:"x") (fun m ->
+            fix_group_for_reduce (m "x"));
+        (* remove reduces *)
+        rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ctx m ->
+            run_widest ctx (m "r"));
+        rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ctx m ->
+            lower_reduce ctx (m "r"));
+        rule (Upat.op Op.Sink ~name:"sink") (fun m ->
+            merge_reduce_ends (m "sink"));
+      ])
   ++ lift Symbolic.pm_clean_up_group_sink
 
 (* Loads and local buffers *)
@@ -1335,34 +1327,33 @@ let in_memory u =
 let maybe_load u = if in_memory u then load u [] else u
 
 let pm_add_loads =
-  pm
-    (fun () -> [
-      rule
-        (Upat.v
-           ~op:
-             (Op.Set.union Op.Set.elementwise
-                (ops [ Op.Wmma; Op.Stack ]))
-           ~name:"x" ())
-        (fun m ->
-          let x = m "x" in
-          if is_shape_changing_bitcast x then None
-          else Some (replace x ~src:(List.map maybe_load (src x))));
-      rule (Upat.op Op.Store ~name:"x") (fun m ->
-          match src (m "x") with
-          | p :: x :: rest ->
-              Some (replace (m "x") ~src:(p :: maybe_load x :: rest))
-          | _ -> None);
-    ])
+  pm (fun () ->
+      [
+        rule
+          (Upat.v
+             ~op:(Op.Set.union Op.Set.elementwise (ops [ Op.Wmma; Op.Stack ]))
+             ~name:"x" ())
+          (fun m ->
+            let x = m "x" in
+            if is_shape_changing_bitcast x then None
+            else Some (replace x ~src:(List.map maybe_load (src x))));
+        rule (Upat.op Op.Store ~name:"x") (fun m ->
+            match src (m "x") with
+            | p :: x :: rest ->
+                Some (replace (m "x") ~src:(p :: maybe_load x :: rest))
+            | _ -> None);
+      ])
 
 (* A bitcast of memory that changes the shape reinterprets the pointer; of a
    value, it is expanded here, since a hand-written kernel reaches codegen
    without the scheduler's expansion. *)
 let pm_expand_value_bitcast =
-  pm (fun () -> [
-      rule (Upat.op Op.Bitcast ~name:"bc") (fun m ->
-          let bc = m "bc" in
-          if in_memory bc then None else Prepare.expand_bitcast bc);
-    ])
+  pm (fun () ->
+      [
+        rule (Upat.op Op.Bitcast ~name:"bc") (fun m ->
+            let bc = m "bc" in
+            if in_memory bc then None else Prepare.expand_bitcast bc);
+      ])
 
 (* A local buffer is shared by the threads of a group: each of the hardware
    indices it is computed under, which its own indices leave out, gives it a
@@ -1384,35 +1375,33 @@ let add_local_buffer slots x =
       (List.map extent locals @ List.map (fun n -> Int n) (max_shape x))
       (dtype x)
   in
-  let stored =
-    end_ (store (index buf (locals @ srcs x)) (nth x 0)) (srcs x)
-  in
+  let stored = end_ (store (index buf (locals @ srcs x)) (nth x 0)) (srcs x) in
   Some (index (after buf [ stored ]) locals)
 
 let pm_add_local_buffers =
-  pm
-    (fun () -> [
-      rule_ctx (Upat.op Op.Stage ~name:"x") (fun slots m ->
-          add_local_buffer slots (m "x"));
-    ])
+  pm (fun () ->
+      [
+        rule_ctx (Upat.op Op.Stage ~name:"x") (fun slots m ->
+            add_local_buffer slots (m "x"));
+      ])
   ++ lift Prepare.pm_mops
 
 (* float ALUs need a float operand *)
 (* make that cast explicit before the decomps, which expand SIN/LOG2/EXP2 into
    float polynomials and assert a float operand *)
 let pm_cast_float_alu =
-  pm
-    (fun () -> [
-      rule
-        (Upat.v
-           ~op:(ops [ Op.Sin; Op.Log2; Op.Exp2; Op.Sqrt; Op.Recip ])
-           ~src:[ Upat.var "x" ]
-           ~name:"u" ())
-        (fun m ->
-          let u = m "u" and x = m "x" in
-          if Dtype.equal (dtype x) (dtype u) then None
-          else Some (replace u ~src:[ cast x (dtype u) ]));
-    ])
+  pm (fun () ->
+      [
+        rule
+          (Upat.v
+             ~op:(ops [ Op.Sin; Op.Log2; Op.Exp2; Op.Sqrt; Op.Recip ])
+             ~src:[ Upat.var "x" ]
+             ~name:"u" ())
+          (fun m ->
+            let u = m "u" and x = m "x" in
+            if Dtype.equal (dtype x) (dtype u) then None
+            else Some (replace u ~src:[ cast x (dtype u) ]));
+      ])
 
 (* The operands of the product [p] is, if it is one: a product, a lane of a
    product of vectors, or a vector of lanes of one product, its operands
@@ -1449,9 +1438,9 @@ let product_operands p =
         Some (at ks (nth m 0), at ks (nth m 1))
     | _ -> None
 
-(* The first term [s] of a sum of a product's lanes, when it is one lane, as
-   the product of its operands' lanes: every other lane fuses into a
-   multiply-add, so the product of vectors is then read by no lane. *)
+(* The first term [s] of a sum of a product's lanes, when it is one lane, as the
+   product of its operands' lanes: every other lane fuses into a multiply-add,
+   so the product of vectors is then read by no lane. *)
 let first_lane s =
   if not (is Op.Index s && shape s = []) then s
   else
@@ -1459,9 +1448,9 @@ let first_lane s =
     | Some (a, b) -> alu a Op.Mul [ b ]
     | None -> s
 
-(* A sum's addition of a product is one multiply-add: the product is the
-   second operand, the running sum the first. An addition that adds no product
-   keeps its two roundings. *)
+(* A sum's addition of a product is one multiply-add: the product is the second
+   operand, the running sum the first. An addition that adds no product keeps
+   its two roundings. *)
 let pm_fuse_products =
   pm (fun () ->
       [
@@ -1472,19 +1461,18 @@ let pm_fuse_products =
               match src s with
               | [ sum; p ] -> (
                   match product_operands p with
-                  | Some (a, b) ->
-                      Some (alu a Op.Mulacc [ b; first_lane sum ])
+                  | Some (a, b) -> Some (alu a Op.Mulacc [ b; first_lane sum ])
                   | None -> Some (replace s ~arg:No_arg))
               | _ -> Some (replace s ~arg:No_arg));
       ])
 
 (* A multiply-add of a float narrower than a float32, rounded once, where the
    renderer's does not round once ({!Renderer.t.fma}). Targets compute such a
-   float in a float32, where its multiply-add rounds once, and then round to
-   the narrow float: two roundings, which differ from one where the exact value
-   lies off a midpoint of the narrow float by less than a float32 resolves. So
-   the product is computed exactly in a float32, and the sum rounded to odd
-   there, which the cast then rounds as the exact value (Boldo and Melquiond,
+   float in a float32, where its multiply-add rounds once, and then round to the
+   narrow float: two roundings, which differ from one where the exact value lies
+   off a midpoint of the narrow float by less than a float32 resolves. So the
+   product is computed exactly in a float32, and the sum rounded to odd there,
+   which the cast then rounds as the exact value (Boldo and Melquiond,
    "Emulation of FMA and correctly-rounded sums: proved algorithms using
    rounding to odd", IEEE Trans. Computers 57(4), 2008, Theorem 3, for a float
    two bits more precise and at least two binades wider at the bottom).
@@ -1500,33 +1488,32 @@ let pm_fuse_products =
    keep its product exact or its rounding right. From [2^127], of finite
    operands, the product and the addend are halved, exactly, and the result
    doubled back: a sum that overflowed only through the product's float32 is
-   finite. A product of an infinite operand is infinite or NaN unscaled. A product past a
-   float32's range even halved is held at its greatest value, whose sum with
-   any addend overflows as the exact one does. A product that underflows
-   beside a zero addend is the result alone, so that it keeps its sign, which
-   [r = p + 0] loses. A product inexact in a float32's subnormals lies below
-   [2^-134], further from a bfloat16 midpoint than its error. Checked against
-   the exact sum rounded once on every pair of bfloat16s, NaNs and infinities
-   included, beside twenty addends chosen at the edges of the range, and on
-   4e9 random and cancelling triples.
+   finite. A product of an infinite operand is infinite or NaN unscaled. A
+   product past a float32's range even halved is held at its greatest value,
+   whose sum with any addend overflows as the exact one does. A product that
+   underflows beside a zero addend is the result alone, so that it keeps its
+   sign, which [r = p + 0] loses. A product inexact in a float32's subnormals
+   lies below [2^-134], further from a bfloat16 midpoint than its error. Checked
+   against the exact sum rounded once on every pair of bfloat16s, NaNs and
+   infinities included, beside twenty addends chosen at the edges of the range,
+   and on 4e9 random and cancelling triples.
 
-   A target may flush a float32's subnormals to zero, Metal among them (MSL
-   4.1, Section 8.1). On a lane whose operands, product, sum and result are
-   normal, a flush could change the result only where [r] is a midpoint of the
-   narrow float: elsewhere [odd] is [r] or its odd neighbour, which round as
-   [r] does. There [e] is the addend or zero, and every value TwoSum computes
-   is zero or normal. Halving an addend below [2^-125] would make it
-   subnormal, so it is kept whole: beside a product of at least [2^127] it
-   moves only the direction of the rounding, which its sign keeps. Nor is an
-   operand halved beside an infinite one: a first operand of the least normal
-   binade, whose half is subnormal, would flush to a zero, and the product
-   to NaN. Of finite operands, a product of at least [2^127] needs a first
-   operand of at least [2^-1]. Halves and 8-bit floats compute in multiples
-   of [2^-48], never subnormal. Checked with every float32 operation
-   flushing, on the lanes this holds: every pair of bfloat16s beside seven
-   addends, five of the least normal binade, and 4e9 random and cancelling
-   triples. A lane with an infinite operand, whose product is not normal, is
-   checked on Metal, which flushes. *)
+   A target may flush a float32's subnormals to zero, Metal among them (MSL 4.1,
+   Section 8.1). On a lane whose operands, product, sum and result are normal, a
+   flush could change the result only where [r] is a midpoint of the narrow
+   float: elsewhere [odd] is [r] or its odd neighbour, which round as [r] does.
+   There [e] is the addend or zero, and every value TwoSum computes is zero or
+   normal. Halving an addend below [2^-125] would make it subnormal, so it is
+   kept whole: beside a product of at least [2^127] it moves only the direction
+   of the rounding, which its sign keeps. Nor is an operand halved beside an
+   infinite one: a first operand of the least normal binade, whose half is
+   subnormal, would flush to a zero, and the product to NaN. Of finite operands,
+   a product of at least [2^127] needs a first operand of at least [2^-1].
+   Halves and 8-bit floats compute in multiples of [2^-48], never subnormal.
+   Checked with every float32 operation flushing, on the lanes this holds: every
+   pair of bfloat16s beside seven addends, five of the least normal binade, and
+   4e9 random and cancelling triples. A lane with an infinite operand, whose
+   product is not normal, is checked on Metal, which flushes. *)
 let narrow_mulacc x =
   let dt = dtype x in
   let a, b, c =
@@ -1570,9 +1557,11 @@ let narrow_mulacc x =
       (where alone p r, where alone zero e)
   in
   let below = e < zero and above = zero < e in
-  let toward_zero = (below land (zero < r)) lor (above land (r < zero)) in
+  let toward_zero = below land (zero < r) lor (above land (r < zero)) in
   let bits = bitcast r Uint32 in
-  let bits = where toward_zero (bits - const_like bits (`Int Bigint.one)) bits in
+  let bits =
+    where toward_zero (bits - const_like bits (`Int Bigint.one)) bits
+  in
   let odd = bitcast (bits lor cast (below lor above) Uint32) Float32 in
   cast (if bfloat16 then where scaled (odd * k 2.) odd else odd) dt
 
@@ -1586,9 +1575,7 @@ let narrow_mulacc x =
    on every finite triple of each, 16.2 and 16.6 million, the bound past which
    the type overflows included. *)
 let float32_rounds_once = Dtype.[ Fp8e4m3; Fp8e4m3fnuz ]
-
-let narrow_floats =
-  List.filter (fun dt -> Dtype.itemsize dt < 4) Dtype.floats
+let narrow_floats = List.filter (fun dt -> Dtype.itemsize dt < 4) Dtype.floats
 
 let pm_narrow_mulacc =
   pm (fun () ->
@@ -1605,16 +1592,14 @@ let pm_narrow_mulacc =
 (* Barriers *)
 
 let is_local_store x = is Op.Store x && addrspace (nth x 0) = Some Dtype.Local
-
 let is_local_load x = is Op.Load x && addrspace (nth x 0) = Some Dtype.Local
 
 (* A call's body is lowered alone, so its barriers order only its own accesses:
-   to order those it makes through its LOCAL arguments against its caller's,
-   the caller counts the call as an access of each of them. *)
+   to order those it makes through its LOCAL arguments against its caller's, the
+   caller counts the call as an access of each of them. *)
 let local_args x =
   List.filter_map
-    (fun a ->
-      if addrspace a = Some Dtype.Local then Some (buf_uop a) else None)
+    (fun a -> if addrspace a = Some Dtype.Local then Some (buf_uop a) else None)
     (src_without_body x)
 
 let body_has f x =
@@ -1676,21 +1661,19 @@ let add_war_barrier end_ =
     in
     (* a load whose buffer matches a local store's buffer is necessarily a local
        load *)
-    let read_back x =
-      List.exists (fun b -> List.memq b store_bufs) (reads x)
-    in
+    let read_back x = List.exists (fun b -> List.memq b store_bufs) (reads x) in
     if not (List.exists read_back sl) then None
     else Some (replace end_ ~src:(v Op.Barrier ~src:[ body ] :: srcs end_))
 
 let pm_implicit_barriers =
-  pm
-    (fun () -> [
-      rule (Upat.op Op.After ~name:"after") (fun m ->
-          add_raw_barrier (m "after"));
-      rule
-        (Upat.v ~op:(ops [ Op.End; Op.Backedge ]) ~name:"end" ())
-        (fun m -> add_war_barrier (m "end"));
-    ])
+  pm (fun () ->
+      [
+        rule (Upat.op Op.After ~name:"after") (fun m ->
+            add_raw_barrier (m "after"));
+        rule
+          (Upat.v ~op:(ops [ Op.End; Op.Backedge ]) ~name:"end" ())
+          (fun m -> add_war_barrier (m "end"));
+      ])
 
 (* Lowering *)
 
@@ -1794,17 +1777,20 @@ let transposes sink =
         | None -> groups
         | Some (rows, u, k, at) -> (
             match
-              List.find_opt (fun (r, _, _, _) -> List.equal ( == ) r rows) groups
+              List.find_opt
+                (fun (r, _, _, _) -> List.equal ( == ) r rows)
+                groups
             with
             | Some (_, _, _, cols) ->
                 cols := (k, s) :: !cols;
                 groups
             | None -> (rows, u, at, ref [ (k, s) ]) :: groups))
-      [] (toposort ~calls:Skip sink)
+      []
+      (toposort ~calls:Skip sink)
   in
   let network (rows, u, at, cols) =
-    (* Lane [i] of [x], indexed as the columns index their rows: an index by
-       a bare constant into a stack is that stack's source. *)
+    (* Lane [i] of [x], indexed as the columns index their rows: an index by a
+       bare constant into a stack is that stack's source. *)
     let lane x i =
       v Op.Index ~src:[ x; cast (int ~dtype:(dtype (nth at 0)) i) (dtype at) ]
     in
@@ -1828,7 +1814,8 @@ let transposes sink =
         in
         stack
           (List.concat_map
-             (fun i -> List.concat_map (fun t -> [ lane a t; lane b t ]) (block i))
+             (fun i ->
+               List.concat_map (fun t -> [ lane a t; lane b t ]) (block i))
              (List.init (c / p) Fun.id))
       in
       let rec stages z n =
@@ -1877,8 +1864,7 @@ let split_blocks sink =
   in
   let effects =
     List.filter
-      (fun u ->
-        (is Op.Store u && writes_memory u) || is Op.Call u)
+      (fun u -> (is Op.Store u && writes_memory u) || is Op.Call u)
       all
   in
   let looped = Postrange.in_backedges all in
@@ -2083,10 +2069,10 @@ let lift_uniform_gates sink =
     ~ctx:(lazy (Uniform.varying sink), lazy (consumers sink))
     sink (After_sources pm_lift_uniform_gates)
 
-(* Whether memory may bound a loop of [sink]: with every value taken as the
-   same for a workgroup's threads, as some optimisations may make a gate, the
-   lift bounds a loop by a value that reads memory ([Ops.bound_loads]). Such a
-   loop's trips are what memory holds. *)
+(* Whether memory may bound a loop of [sink]: with every value taken as the same
+   for a workgroup's threads, as some optimisations may make a gate, the lift
+   bounds a loop by a value that reads memory ([Ops.bound_loads]). Such a loop's
+   trips are what memory holds. *)
 let gated_by_memory sink =
   let lifted =
     graph_rewrite ~calls:Skip ~pass:Once
@@ -2097,8 +2083,7 @@ let gated_by_memory sink =
   &&
   let before = backward_slice_with_self ~calls:Skip sink in
   List.exists
-    (fun r ->
-      is Op.Range r && (not (Nodes.mem r before)) && bound_loads r)
+    (fun r -> is Op.Range r && (not (Nodes.mem r before)) && bound_loads r)
     (toposort ~calls:Skip lifted)
 
 type samples = { args : (int * int) list; vars : (string * int) list }
@@ -2363,9 +2348,9 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   (* add implicit barriers (stores/loads through LOCAL memory ordered by AFTER
      or across loop iterations need workgroup barriers) *)
   let sink = rewrite pm_implicit_barriers sink in
-  (* every barrier exists and every range keeps its role: a barrier or a
-     matrix multiply-accumulate in a loop whose trips differ between threads
-     hangs the workgroup or reads memory not yet written *)
+  (* every barrier exists and every range keeps its role: a barrier or a matrix
+     multiply-accumulate in a loop whose trips differ between threads hangs the
+     workgroup or reads memory not yet written *)
   Uniform.check sink;
   (* hardware ranges are no longer loops; preserve their already lowered
      bounds *)
@@ -2399,35 +2384,36 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
 
 (* inject IF/ENDIF. only needed if device doesn't support gated stores *)
 let pm_linearize_cleanups =
-  Pattern_matcher.fold
-    (fun () -> [
-      (* if statements are not allowed in graph *)
-      rule
-        (Upat.v ~op:(ops [ Op.If; Op.Endif ]) ())
-        (fun _ -> invalid_arg "if not allowed in graph");
-      (* gated STORE becomes IF-STORE-ENDIF. this is the only use of IF-ENDIF *)
-      rule
-        (Upat.op Op.Store ~name:"u"
-           ~src:
-             [
-               Upat.or_casted (Upat.v ~op:(ops [ Op.Index; Op.Shrink ]) ());
-               Upat.wild;
-               Upat.var ~dtype:[ Dtype.Bool ] "gate";
-             ])
-        (fun m ->
-          let u = m "u" in
-          let st = replace u ~src:[ nth u 0; nth u 1 ] in
-          let mif = v Op.If ~src:[ m "gate"; nth u 0 ] in
-          Some (st, [ mif; st; v Op.Endif ~src:[ mif ] ]));
-    ])
+  Pattern_matcher.fold (fun () ->
+      [
+        (* if statements are not allowed in graph *)
+        rule
+          (Upat.v ~op:(ops [ Op.If; Op.Endif ]) ())
+          (fun _ -> invalid_arg "if not allowed in graph");
+        (* gated STORE becomes IF-STORE-ENDIF. this is the only use of
+           IF-ENDIF *)
+        rule
+          (Upat.op Op.Store ~name:"u"
+             ~src:
+               [
+                 Upat.or_casted (Upat.v ~op:(ops [ Op.Index; Op.Shrink ]) ());
+                 Upat.wild;
+                 Upat.var ~dtype:[ Dtype.Bool ] "gate";
+               ])
+          (fun m ->
+            let u = m "u" in
+            let st = replace u ~src:[ nth u 0; nth u 1 ] in
+            let mif = v Op.If ~src:[ m "gate"; nth u 0 ] in
+            Some (st, [ mif; st; v Op.Endif ~src:[ mif ] ]));
+      ])
 
 let pm_alloc_to_buf =
-  Pattern_matcher.fold
-    (fun () -> [
-      rule (Upat.op Op.Alloc ~name:"x") (fun m ->
-          let buf = replace (m "x") ~op:Op.Buffer in
-          Some (buf, [ buf ]));
-    ])
+  Pattern_matcher.fold (fun () ->
+      [
+        rule (Upat.op Op.Alloc ~name:"x") (fun m ->
+            let buf = replace (m "x") ~op:Op.Buffer in
+            Some (buf, [ buf ]));
+      ])
 
 (* requires lst be toposorted. like graph rewrite, but for lines *)
 let line_rewrite lst m ctx =
@@ -2443,14 +2429,13 @@ let line_rewrite lst m ctx =
       lines)
     lst
 
-(* A call of a sink or of a program inside a kernel runs its body as code of
-   the kernel's program: the body, its own calls lowered first, becomes the
-   list of its lines, a sink's lowered alone and unoptimised, which the
-   renderer writes as a function of the kernel's program. The function is
-   named as its call, numbered where other bodies of the kernel take that
-   name: [names] holds each name's bodies in the order the kernel meets them.
-   A program already compiled to a binary has no instructions to inline, and
-   is refused. *)
+(* A call of a sink or of a program inside a kernel runs its body as code of the
+   kernel's program: the body, its own calls lowered first, becomes the list of
+   its lines, a sink's lowered alone and unoptimised, which the renderer writes
+   as a function of the kernel's program. The function is named as its call,
+   numbered where other bodies of the kernel take that name: [names] holds each
+   name's bodies in the order the kernel meets them. A program already compiled
+   to a binary has no instructions to inline, and is refused. *)
 type lower_ctx = { ren : Renderer.t; names : (string, t list) Hashtbl.t }
 
 let lower_calls = ref (Pattern_matcher.v (fun () -> []))
@@ -2491,8 +2476,7 @@ let lower_call ctx call b =
     in
     let lines =
       if op b = Op.Program then src (nth b 1)
-      else
-        Linearizer.linearize (full_rewrite_to_sink ~optimize:false b ctx.ren)
+      else Linearizer.linearize (full_rewrite_to_sink ~optimize:false b ctx.ren)
     in
     let lines =
       line_rewrite lines (pm_linearize_cleanups ++ pm_alloc_to_buf) ()
@@ -2586,10 +2570,10 @@ let with_estimates sink lin =
     Some (replace sink ~arg:(Kernel { k with estimates = Some estimates }))
 
 (* A kernel that takes its arguments as bytes reads them from one parameter,
-   [args], where each lies at its offset ({!Renderer.Tiny_elf.iter_sig}): a scalar
-   is the value loaded there, and a buffer the address loaded there, read as the
-   buffer ({!Op.Refparam}). Its estimates are taken before, while its loads
-   read its buffers. *)
+   [args], where each lies at its offset ({!Renderer.Tiny_elf.iter_sig}): a
+   scalar is the value loaded there, and a buffer the address loaded there, read
+   as the buffer ({!Op.Refparam}). Its estimates are taken before, while its
+   loads read its buffers. *)
 let pack_args sink params =
   let args =
     Shape.param ~shape:[ Int (8 * List.length params) ] ~name:"args" 0 Uint8
@@ -2612,40 +2596,39 @@ let do_render (ren : Renderer.t) prg lin =
 
 (* Compiled text
 
-   A kernel's source shows its name, which reads its shape, on a GPU its
-   launch sizes, in comments, and its parameters' names, which read their
-   buffers' sizes ([data0_4096]): kernels that compute alike over two
-   extents, or over buffers of two sizes, differ there alone. The text
-   compiled leaves these out, so that such kernels compile to one binary,
-   each launch passing its own sizes: its comments are dropped, its kernel
-   is named [symbol] in every program, and each parameter is named after
-   its slot ([tolk_arg0]).
+   A kernel's source shows its name, which reads its shape, on a GPU its launch
+   sizes, in comments, and its parameters' names, which read their buffers'
+   sizes ([data0_4096]): kernels that compute alike over two extents, or over
+   buffers of two sizes, differ there alone. The text compiled leaves these out,
+   so that such kernels compile to one binary, each launch passing its own
+   sizes: its comments are dropped, its kernel is named [symbol] in every
+   program, and each parameter is named after its slot ([tolk_arg0]).
 
    The source is read as the tokens of C and C++, every renderer writing a
-   dialect of one, and code in the target's language passing through as it
-   is written. A comment, [/* */] or [//] to its line's end, becomes a
-   space, as C reads it. A literal is kept as it is: a string or character
-   literal, a raw string [R"d( )d"], and a number, whose digit separators
-   ([1'000]) open no character literal. Every other word is an identifier or
-   a keyword. Each of the [trades] is a pair of identifiers that trade
-   places wherever either is one, which renames without changing what the
-   source means, the pairs being apart.
+   dialect of one, and code in the target's language passing through as it is
+   written. A comment, [/* */] or [//] to its line's end, becomes a space, as C
+   reads it. A literal is kept as it is: a string or character literal, a raw
+   string [R"d( )d"], and a number, whose digit separators ([1'000]) open no
+   character literal. Every other word is an identifier or a keyword. Each of
+   the [trades] is a pair of identifiers that trade places wherever either is
+   one, which renames without changing what the source means, the pairs being
+   apart.
 
-   The reading is conservative, not C's: C joins lines at a backslash before
-   a newline, which Clang allows blanks between, and reads [??/] as a
-   backslash where trigraphs are on, before any of this. A source holding
-   either, which no renderer writes but code passed through may, keeps its
-   comments, so that a comment misread can drop no code: only the renaming
-   applies, whose misreading leaves the name unrenamed, a missing symbol,
-   or renames text that is the name. Such kernels share no binary. *)
+   The reading is conservative, not C's: C joins lines at a backslash before a
+   newline, which Clang allows blanks between, and reads [??/] as a backslash
+   where trigraphs are on, before any of this. A source holding either, which no
+   renderer writes but code passed through may, keeps its comments, so that a
+   comment misread can drop no code: only the renaming applies, whose misreading
+   leaves the name unrenamed, a missing symbol, or renames text that is the
+   name. Such kernels share no binary. *)
 let symbol = "tolk_kernel"
 
-(* The trades of [name], a kernel's name, and of the parameters of [lin],
-   its instructions: [name] and [symbol], and each parameter's name and
-   [tolk_argN], [N] its slot. A parameter's name ends in [_] and any digits,
-   so it is never [tolk_argN]. A trade must be apart from the others, or its
-   two words would rename others' text: should the kernel's name be one of
-   the parameters' words, the parameters keep their names. *)
+(* The trades of [name], a kernel's name, and of the parameters of [lin], its
+   instructions: [name] and [symbol], and each parameter's name and [tolk_argN],
+   [N] its slot. A parameter's name ends in [_] and any digits, so it is never
+   [tolk_argN]. A trade must be apart from the others, or its two words would
+   rename others' text: should the kernel's name be one of the parameters'
+   words, the parameters keep their names. *)
 let trades name lin =
   let kernel = (name, symbol) in
   let params =
@@ -2686,8 +2669,8 @@ let without_display trades src =
       past_word number (i + 1)
     else i
   in
-  (* past the literal opened at [i - 1] by [q]: its closing quote, unescaped,
-     or the end of its line, which a literal does not cross *)
+  (* past the literal opened at [i - 1] by [q]: its closing quote, unescaped, or
+     the end of its line, which a literal does not cross *)
   let rec past_literal q i =
     if i >= n || src.[i] = '\n' then i
     else if src.[i] = '\\' then past_literal q (i + 2)
@@ -2701,13 +2684,14 @@ let without_display trades src =
     i < n
     && (at i "??"
        || (src.[i] = '\\'
-          && let rec blanks j =
-               j < n
-               && (src.[j] = '\n'
-                  || ((src.[j] = ' ' || src.[j] = '\t' || src.[j] = '\r')
-                     && blanks (j + 1)))
-             in
-             blanks (i + 1))
+          &&
+          let rec blanks j =
+            j < n
+            && (src.[j] = '\n'
+               || (src.[j] = ' ' || src.[j] = '\t' || src.[j] = '\r')
+                  && blanks (j + 1))
+          in
+          blanks (i + 1))
        || spliced (i + 1))
   in
   let comments = not (spliced 0) in
@@ -2718,8 +2702,10 @@ let without_display trades src =
     min n (find (")" ^ d ^ "\"") body + String.length d + 2)
   in
   let raw i j =
-    j < n && src.[j] = '"'
-    && List.exists (fun p -> j - i = String.length p && at i p)
+    j < n
+    && src.[j] = '"'
+    && List.exists
+         (fun p -> j - i = String.length p && at i p)
          [ "R"; "LR"; "uR"; "UR"; "u8R" ]
   in
   (* whether [src] from [i] to [j] is [w] *)
@@ -2768,15 +2754,14 @@ let without_display trades src =
    arguments, each at its offset ({!Renderer.Tiny_elf.iter_sig}), which the
    kernel itself takes. The call runs the iterations [first] to [end - 1], at
    most the loop's last: the launch's threads number the iterations. The kernel
-   is renamed [NAME_], [NAME] being [symbol], and [NAME] becomes the entry
-   that passes [p] on, or for a split program a copy of the bytes whose bounds
-   are [first] and [end], [end] at most the iterations of the whole loop,
-   which the launch passes as its bound [hi]. The copies are inline, where
-   Clang compiles a copy of many bytes as a call of [memcpy], which a remote
-   Windows host's object, compiled for no system, would call by the wrong
-   convention. On x86_64 Windows, whose object
-   calls by Windows' convention, the entry is declared System V's, by which rig
-   calls it (rig's host code). *)
+   is renamed [NAME_], [NAME] being [symbol], and [NAME] becomes the entry that
+   passes [p] on, or for a split program a copy of the bytes whose bounds are
+   [first] and [end], [end] at most the iterations of the whole loop, which the
+   launch passes as its bound [hi]. The copies are inline, where Clang compiles
+   a copy of many bytes as a call of [memcpy], which a remote Windows host's
+   object, compiled for no system, would call by the wrong convention. On x86_64
+   Windows, whose object calls by Windows' convention, the entry is declared
+   System V's, by which rig calls it (rig's host code). *)
 let host_entry ~arch prg source =
   let k = kernel_info (nth prg 0) in
   let name = symbol in
@@ -2809,8 +2794,8 @@ let host_entry ~arch prg source =
         Printf.sprintf
           "unsigned char a[%d] __attribute__((aligned(8))); \
            __builtin_memcpy_inline(a, p, sizeof a); %s hi; \
-           __builtin_memcpy_inline(&hi, a + %d, sizeof hi); if (end > hi) \
-           end = hi; if (first < end) { %s lo = first; hi = end; \
+           __builtin_memcpy_inline(&hi, a + %d, sizeof hi); if (end > hi) end \
+           = hi; if (first < end) { %s lo = first; hi = end; \
            __builtin_memcpy_inline(a + %d, &lo, sizeof lo); \
            __builtin_memcpy_inline(a + %d, &hi, sizeof hi); %s_(a); }"
           size hi_ty hi lo_ty lo hi name
@@ -2858,45 +2843,44 @@ let program_with srcs = Upat.op Op.Program ~src:srcs ~name:"prg"
 
 let pm_linearize =
   let sink = Upat.op Op.Sink ~name:"sink" in
-  pm
-    (fun () -> [
-      rule (program_with [ sink ]) (fun m ->
-          Some (do_linearize (m "prg") (m "sink")));
-    ])
+  pm (fun () ->
+      [
+        rule (program_with [ sink ]) (fun m ->
+            Some (do_linearize (m "prg") (m "sink")));
+      ])
 
 (* Its context is the renderer and how a source is compiled. *)
 let pm_compile =
   let lin = Upat.op Op.Linear ~name:"lin" in
-  pm
-    (fun () -> [
-      rule_ctx
-        (program_with [ Upat.wild; lin ])
-        (fun (ren, _) m -> do_render ren (m "prg") (m "lin"));
-      rule_ctx
-        (program_with
-           [ Upat.wild; Upat.op Op.Linear; Upat.op Op.Source ~name:"source" ])
-        (fun ctx m -> do_compile ctx (m "prg") (m "source"));
-    ])
+  pm (fun () ->
+      [
+        rule_ctx
+          (program_with [ Upat.wild; lin ])
+          (fun (ren, _) m -> do_render ren (m "prg") (m "lin"));
+        rule_ctx
+          (program_with
+             [ Upat.wild; Upat.op Op.Linear; Upat.op Op.Source ~name:"source" ])
+          (fun ctx m -> do_compile ctx (m "prg") (m "source"));
+      ])
 
 let kernel_of ast =
   match (op ast, arg ast) with
   | Op.Sink, Kernel k -> k
   | _ -> invalid_arg "a program is made of a sink with kernel information"
 
-(* Launches
+(*= Launches
 
-   A launch's members run as one program. Each member is lowered as a kernel
-   of its own: its optimisations, its uniform gates and its launch
-   dimensions, checked ({!Uniform.check}) while its hardware indices are
-   still indices. Its hardware indices then become parameters, and on the
-   host its split loop's bounds stay parameters, its named variables too,
-   and its instructions become a body the launch calls, alike members one
-   body.
+   A launch's members run as one program. Each member is lowered as a kernel of
+   its own: its optimisations, its uniform gates and its launch dimensions,
+   checked ({!Uniform.check}) while its hardware indices are still indices. Its
+   hardware indices then become parameters, and on the host its split loop's
+   bounds stay parameters, its named variables too, and its instructions become
+   a body the launch calls, alike members one body.
 
-   On a GPU, the launch's workgroups are its members' laid end to end, and
-   its threads the most any member has. Member [i] runs inside a loop of one
-   trip where the workgroup index [g] falls in its workgroups, and its
-   threads, none past its own:
+   On a GPU, the launch's workgroups are its members' laid end to end, and its
+   threads the most any member has. Member [i] runs inside a loop of one trip
+   where the workgroup index [g] falls in its workgroups, and its threads, none
+   past its own:
 
      g:  0 .. nb_0 - 1 | nb_0 .. nb_0 + nb_1 - 1 | ...
          member 0       member 1
@@ -2916,9 +2900,9 @@ let kernel_of ast =
    members. *)
 
 type member = {
-  m_body : t;  (* the member's instructions, as a body *)
-  m_slots : int;  (* the slots its body takes *)
-  m_vars : (int * t) list;  (* each named variable's slot, and the variable *)
+  m_body : t; (* the member's instructions, as a body *)
+  m_slots : int; (* the slots its body takes *)
+  m_vars : (int * t) list; (* each named variable's slot, and the variable *)
   m_specials : (char * int * int * int * Dtype.t) list;
       (* each hardware index: its kind, axis, size, slot and type *)
   m_split : (split * Dtype.t) option;
@@ -3082,8 +3066,9 @@ let lower_member ?beam ?samples ?lowered ctx b ~nargs =
           let slot = !next in
           incr next;
           let p =
-            param ~vmin_vmax:(vmin u, vmax u) ~addrspace:Dtype.Alu slot
-              (dtype u)
+            param
+              ~vmin_vmax:(vmin u, vmax u)
+              ~addrspace:Dtype.Alu slot (dtype u)
           in
           Some
             ( (u, p),
@@ -3130,8 +3115,8 @@ let sizes kind m =
 
 let prod = List.fold_left ( * ) 1
 
-(* The index on axis [ax] of sizes [ns] of the linear index [i], the first
-   axis fastest. *)
+(* The index on axis [ax] of sizes [ns] of the linear index [i], the first axis
+   fastest. *)
 let decomposed i ns ax =
   let open O in
   let below = prod (List.filteri (fun j _ -> Stdlib.(j < ax)) ns) in
@@ -3267,9 +3252,7 @@ let launcher ?beam ?samples ?lowered ren ast =
     let names =
       List.concat_map
         (fun (m, _) ->
-          List.filter_map
-            (fun (_, v) -> (param_arg_of v).name)
-            m.m_vars)
+          List.filter_map (fun (_, v) -> (param_arg_of v).name) m.m_vars)
         ms
     in
     let rec fresh ?(i = 0) base =
@@ -3329,9 +3312,7 @@ let linearized ?beam ?samples ?optimize ?lowered ast (ren : Renderer.t) =
   in
   let given = optimize in
   let optimize =
-    match optimize with
-    | Some o -> o
-    | None -> not (kernel_of ast).optimized
+    match optimize with Some o -> o | None -> not (kernel_of ast).optimized
   in
   let called = calls_lowered { ren; names = Hashtbl.create 8 } ast in
   (* A kernel {!workgroup} lowered as this would lower it is taken. *)
@@ -3371,10 +3352,9 @@ let compiled compile_source prg (ren : Renderer.t) =
 
 let compile prg ren = compiled Renderer.Compiler.compile prg ren
 
-(* The key of a program, in memory and on disk: the kernel, the renderer and
-   its target, the table
-   of its compiler's binaries, which names the compiler and its options, every
-   setting and variable that shapes what compilation makes
+(* The key of a program, in memory and on disk: the kernel, the renderer and its
+   target, the table of its compiler's binaries, which names the compiler and
+   its options, every setting and variable that shapes what compilation makes
    ([Setting.shaping]), and the digest of this library's sources, of which a
    program is a function. The part past the kernel is kept while the renderer
    and the settings' list stay the same, as the list does while no setting
@@ -3412,8 +3392,8 @@ let program_key ast ren = keyed (params ast) ren
 (* A program is kept on disk up to its source, only while its compiler's
    binaries are, under a table that names the compiler: its binary is the
    compiler's entry for that source, so each binary is stored once. A kernel
-   that asks for a beam search is not kept, since its program is what the
-   search found. *)
+   that asks for a beam search is not kept, since its program is what the search
+   found. *)
 let kept width (ren : Renderer.t) =
   Setting.value Setting.ccache
   && Option.is_some (Renderer.Compiler.cachekey ren.compiler)
@@ -3425,21 +3405,18 @@ let searched_width ast =
   let k = kernel_of ast in
   if not (Shape.is_launch ast) then k.beam
   else
-    List.fold_left
-      (fun w m -> max w (kernel_of (body m)).beam)
-      k.beam (src ast)
+    List.fold_left (fun w m -> max w (kernel_of (body m)).beam) k.beam (src ast)
 
 let rendered prg = op prg = Op.Program && List.length (src prg) = 3
-
 let programs_made = Atomic.make 0
 let programs () = Atomic.get programs_made
 
-(* Raised by a making that only reads ([only_read]) and finds no program or
-   no binary kept on disk. *)
+(* Raised by a making that only reads ([only_read]) and finds no program or no
+   binary kept on disk. *)
 exception Unkept
 
-(* A program up to its source, made or read back from disk. [only_read]
-   raises [Unkept] where it would render. *)
+(* A program up to its source, made or read back from disk. [only_read] raises
+   [Unkept] where it would render. *)
 let rendered_program ?beam ?samples ?lowered ~only_read ~key ~width ast
     (ren : Renderer.t) =
   let render () =
@@ -3450,10 +3427,10 @@ let rendered_program ?beam ?samples ?lowered ~only_read ~key ~width ast
   if not (kept width ren) then render ()
   else fst (Graph.cached ~table:"to_program" ~key ~valid:rendered render)
 
-(* A program read back is compiled as a made one is, so it shows its source
-   from DEBUG 4 and its instructions from 7. [only_read] makes the program
-   from what the disk keeps alone, and raises [Unkept] for want of it, before
-   it shows anything. *)
+(* A program read back is compiled as a made one is, so it shows its source from
+   DEBUG 4 and its instructions from 7. [only_read] makes the program from what
+   the disk keeps alone, and raises [Unkept] for want of it, before it shows
+   anything. *)
 let made_program ?beam ?samples ?lowered ~only_read ~key ~width ast
     (ren : Renderer.t) =
   let prg =
@@ -3577,8 +3554,8 @@ let workgroups ?lowered kernels =
 (* A kernel's program up to its source, to be compiled. *)
 type pending = { ren : Renderer.t; key : string; prg : Ops.t; source : string }
 
-(* A text a worker of [to_programs] took to compile: its lock is held while
-   it is compiled, and [lib] is its binary once made. *)
+(* A text a worker of [to_programs] took to compile: its lock is held while it
+   is compiled, and [lib] is its binary once made. *)
 type text = { lock : Mutex.t; mutable lib : string option }
 
 let to_programs ?beam ?(samples = []) ?lowered kernels =
@@ -3610,94 +3587,96 @@ let to_programs ?beam ?(samples = []) ?lowered kernels =
         ignore (program_of ?beam ?samples ?lowered ast ren))
       kernels
   else
-  (* Each of up to [PARALLEL] workers takes kernels to render until none is
-     left, then compiles its sources, each compiler's in one call, which
-     starts its toolchain once for them. A worker that starts once the
-     kernels are taken does nothing. *)
-  let kernels = Array.of_list kernels and next = Atomic.make 0 in
-  (* Kernels of two keys can render one text, as two that differ in their
-     names alone. Each text is compiled by the first worker to reach its
-     compile, which takes it and holds its lock until the compile ends;
-     another that renders it waits on that lock for its binary. A worker
-     compiles every text it took before it waits, so a text waited for is
-     being compiled, whatever the order the workers run in. A waiter that
-     finds no binary, the taker's compile having raised, compiles the text
-     itself. *)
-  let lock = Mutex.create () and taken = ref [] in
-  let texts c =
-    match List.assq_opt c !taken with
-    | Some t -> t
-    | None ->
-        let t = Hashtbl.create 16 in
-        taken := (c, t) :: !taken;
-        t
-  in
-  (* A text is locked and kept in [mine] before the table shows it, so that
-     its taker unlocks every text another worker can wait on, whatever
-     raises, Ctrl-C's [Sys.Break] included. *)
-  let claim c ks mine =
-    let t = texts c in
-    List.iter
-      (fun k ->
-        if not (Hashtbl.mem t k.source) then begin
-          let text = { lock = Mutex.create (); lib = None } in
-          Mutex.lock text.lock;
-          mine := (k.source, text) :: !mine;
-          Hashtbl.replace t k.source text
-        end)
-      ks
-  in
-  let compile_taken c ks =
-    let mine = ref [] in
-    Fun.protect
-      ~finally:(fun () -> List.iter (fun (_, t) -> Mutex.unlock t.lock) !mine)
-      (fun () ->
-        Mutex.protect lock (fun () -> claim c ks mine);
-        let mine = !mine in
-        let libs = Renderer.Compiler.compile_all c (List.map fst mine) in
-        List.iter2 (fun (_, t) lib -> t.lib <- Some lib) mine libs)
-  in
-  let binary c k =
-    let text = Mutex.protect lock (fun () -> Hashtbl.find (texts c) k.source) in
-    Mutex.protect text.lock (fun () ->
-        match text.lib with
-        | Some lib -> lib
-        | None ->
-            let lib = Renderer.Compiler.compile_cached c k.source in
-            text.lib <- Some lib;
-            lib)
-  in
-  let compile mine =
-    let compilers =
-      List.rev
-        (List.fold_left
-           (fun cs k ->
-             if List.memq k.ren.compiler cs then cs else k.ren.compiler :: cs)
-           [] mine)
+    (* Each of up to [PARALLEL] workers takes kernels to render until none is
+       left, then compiles its sources, each compiler's in one call, which
+       starts its toolchain once for them. A worker that starts once the kernels
+       are taken does nothing. *)
+    let kernels = Array.of_list kernels and next = Atomic.make 0 in
+    (* Kernels of two keys can render one text, as two that differ in their
+       names alone. Each text is compiled by the first worker to reach its
+       compile, which takes it and holds its lock until the compile ends;
+       another that renders it waits on that lock for its binary. A worker
+       compiles every text it took before it waits, so a text waited for is
+       being compiled, whatever the order the workers run in. A waiter that
+       finds no binary, the taker's compile having raised, compiles the text
+       itself. *)
+    let lock = Mutex.create () and taken = ref [] in
+    let texts c =
+      match List.assq_opt c !taken with
+      | Some t -> t
+      | None ->
+          let t = Hashtbl.create 16 in
+          taken := (c, t) :: !taken;
+          t
     in
-    let by c = List.filter (fun k -> k.ren.compiler == c) mine in
-    List.iter (fun c -> compile_taken c (by c)) compilers;
-    List.concat_map
-      (fun c -> List.map (fun k -> (k, binary c k)) (by c))
-      compilers
-  in
-  let work _ =
-    let rec take mine =
-      let i = Atomic.fetch_and_add next 1 in
-      if i >= Array.length kernels then List.rev mine
-      else take (render kernels.(i) :: mine)
+    (* A text is locked and kept in [mine] before the table shows it, so that
+       its taker unlocks every text another worker can wait on, whatever raises,
+       Ctrl-C's [Sys.Break] included. *)
+    let claim c ks mine =
+      let t = texts c in
+      List.iter
+        (fun k ->
+          if not (Hashtbl.mem t k.source) then begin
+            let text = { lock = Mutex.create (); lib = None } in
+            Mutex.lock text.lock;
+            mine := (k.source, text) :: !mine;
+            Hashtbl.replace t k.source text
+          end)
+        ks
     in
-    compile (take [])
-  in
-  let keep (k, lib) =
-    let made () =
-      let prg = with_binary k.ren k.prg lib in
-      Atomic.incr programs_made;
-      prg
+    let compile_taken c ks =
+      let mine = ref [] in
+      Fun.protect
+        ~finally:(fun () -> List.iter (fun (_, t) -> Mutex.unlock t.lock) !mine)
+        (fun () ->
+          Mutex.protect lock (fun () -> claim c ks mine);
+          let mine = !mine in
+          let libs = Renderer.Compiler.compile_all c (List.map fst mine) in
+          List.iter2 (fun (_, t) lib -> t.lib <- Some lib) mine libs)
     in
-    ignore (Helpers.Memo.get to_program_cache k.key made)
-  in
-  let workers =
-    min (max 1 (Setting.value Setting.parallel)) (Array.length kernels)
-  in
-  List.init workers Fun.id |> Worker.map work |> List.concat |> List.iter keep
+    let binary c k =
+      let text =
+        Mutex.protect lock (fun () -> Hashtbl.find (texts c) k.source)
+      in
+      Mutex.protect text.lock (fun () ->
+          match text.lib with
+          | Some lib -> lib
+          | None ->
+              let lib = Renderer.Compiler.compile_cached c k.source in
+              text.lib <- Some lib;
+              lib)
+    in
+    let compile mine =
+      let compilers =
+        List.rev
+          (List.fold_left
+             (fun cs k ->
+               if List.memq k.ren.compiler cs then cs else k.ren.compiler :: cs)
+             [] mine)
+      in
+      let by c = List.filter (fun k -> k.ren.compiler == c) mine in
+      List.iter (fun c -> compile_taken c (by c)) compilers;
+      List.concat_map
+        (fun c -> List.map (fun k -> (k, binary c k)) (by c))
+        compilers
+    in
+    let work _ =
+      let rec take mine =
+        let i = Atomic.fetch_and_add next 1 in
+        if i >= Array.length kernels then List.rev mine
+        else take (render kernels.(i) :: mine)
+      in
+      compile (take [])
+    in
+    let keep (k, lib) =
+      let made () =
+        let prg = with_binary k.ren k.prg lib in
+        Atomic.incr programs_made;
+        prg
+      in
+      ignore (Helpers.Memo.get to_program_cache k.key made)
+    in
+    let workers =
+      min (max 1 (Setting.value Setting.parallel)) (Array.length kernels)
+    in
+    List.init workers Fun.id |> Worker.map work |> List.concat |> List.iter keep

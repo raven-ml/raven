@@ -56,14 +56,14 @@
     choices {!cuda} makes for a program, its asynchronous copies and matrix
     loads, read the bodies it calls too.
 
-    A sum, difference, product, negation, left shift or multiply-add of a
-    signed integer wraps at its width, as {!Ops.exec_alu} computes it. These
-    languages leave the overflow of a signed integer undefined, and a left
-    shift of a negative one, which a compiler may take for impossible: such an
-    operation is computed in the unsigned integer of [int]'s width, or of
-    [long long]'s for a 64-bit one, and converted back, unless its operands'
-    bounds ({!Ops.operand_bounds}) keep each exact result it forms in that
-    type and a shifted value from being negative, as an index's do.
+    A sum, difference, product, negation, left shift or multiply-add of a signed
+    integer wraps at its width, as {!Ops.exec_alu} computes it. These languages
+    leave the overflow of a signed integer undefined, and a left shift of a
+    negative one, which a compiler may take for impossible: such an operation is
+    computed in the unsigned integer of [int]'s width, or of [long long]'s for a
+    64-bit one, and converted back, unless its operands' bounds
+    ({!Ops.operand_bounds}) keep each exact result it forms in that type and a
+    shifted value from being negative, as an index's do.
 
     An operation on a scalar of 8 or 16 bits, an integer or, in {!clang}, a
     half, gives a value of its type, wrapping or rounding as {!Ops.exec_alu}
@@ -72,17 +72,17 @@
     negation, left shift or multiply-add of an unsigned one is computed in
     [unsigned int] and converted back.
 
-    An integer division by 0, a signed division of the least value by -1 and
-    a shift by a count at or past the width are what {!Ops.exec_alu} computes
-    too: a quotient by 0 is 0 and a remainder by 0 the dividend; the least
-    value's quotient by -1 is itself and its remainder 0; a left shift and an
-    unsigned right shift give 0, and a signed right shift 0 or -1. The
-    languages leave each undefined, so a quotient or remainder whose
-    divisor's bounds reach 0 divides by 1 where the divisor is 0 and selects
-    its value there; one whose operands' bounds reach the least value and -1
-    divides their magnitudes in the unsigned integer of its width and takes
-    its sign after; and a shift whose count's own bounds leave the width
-    shifts by the count's low bits and selects the result past it.
+    An integer division by 0, a signed division of the least value by -1 and a
+    shift by a count at or past the width are what {!Ops.exec_alu} computes too:
+    a quotient by 0 is 0 and a remainder by 0 the dividend; the least value's
+    quotient by -1 is itself and its remainder 0; a left shift and an unsigned
+    right shift give 0, and a signed right shift 0 or -1. The languages leave
+    each undefined, so a quotient or remainder whose divisor's bounds reach 0
+    divides by 1 where the divisor is 0 and selects its value there; one whose
+    operands' bounds reach the least value and -1 divides their magnitudes in
+    the unsigned integer of its width and takes its sign after; and a shift
+    whose count's own bounds leave the width shifts by the count's low bits and
+    selects the result past it.
 
     An operation on a float the language has no arithmetic for,
     {!Dtype.Bfloat16} in {!clang} and {!hip} and the 8-bit floats in {!cuda} and
@@ -135,13 +135,13 @@ val clang : Helpers.Target.t -> Renderer.t
 
     Clang's time on one function grows faster than the function, so a long
     kernel for a CPU is written as several functions called in order, which
-    compile in less time and run a little slower. A value read in a function
-    it was not declared in is held in a frame on the kernel's stack, no larger
-    than the values alive at one time.
+    compile in less time and run a little slower. A value read in a function it
+    was not declared in is held in a frame on the kernel's stack, no larger than
+    the values alive at one time.
 
-    Under [x86_64-windows], whose objects call by Windows' convention and
-    whose [long] has 32 bits, a 64-bit integer is a [long long], its literals
-    end in [ll], and the kernel is declared [__attribute__((sysv_abi))].
+    Under [x86_64-windows], whose objects call by Windows' convention and whose
+    [long] has 32 bits, a 64-bit integer is a [long long], its literals end in
+    [ll], and the kernel is declared [__attribute__((sysv_abi))].
 
     Raises [Invalid_argument] if the architecture has fewer than two fields or
     its machine is not [x86_64], [arm64] or [riscv64]. *)
@@ -215,9 +215,9 @@ val hip : Helpers.Target.t -> Renderer.t
 
 val clang_in_pieces : piece:int -> Helpers.Target.t -> Renderer.t
 (** [clang_in_pieces ~piece target] is {!clang} with each kernel for a CPU,
-    however short, written as functions of at most [piece] operations, or of
-    one statement where it holds more, a block too long for one left in the
-    kernel and cut inside: a test's kernel reaches the long kernels' code. *)
+    however short, written as functions of at most [piece] operations, or of one
+    statement where it holds more, a block too long for one left in the kernel
+    and cut inside: a test's kernel reaches the long kernels' code. *)
 
 val cuda_sync : Helpers.Target.t -> Renderer.t
 (** [cuda_sync target] is {!without_compiler}'s {!cuda} without asynchronous

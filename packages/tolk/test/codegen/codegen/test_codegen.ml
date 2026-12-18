@@ -95,8 +95,8 @@ let lowered row =
 let program row =
   under row (fun () -> Codegen.to_program (kernel row) (renderer_of_row row))
 
-(* Every float sum of a lowered kernel past 256 terms a thread is in blocks,
-   or one of the exceptions the lowering states. *)
+(* Every float sum of a lowered kernel past 256 terms a thread is in blocks, or
+   one of the exceptions the lowering states. *)
 let blocked row =
   let k = kernel row and ren = renderer_of_row row in
   under row (fun () ->
@@ -106,10 +106,10 @@ let blocked row =
       in
       equal ~msg:"sums left in one chain" (list string) [] left)
 
-(* A float32 sum of 480 terms a row, unrolled by 32 then 3: 96 lanes a trip
-   over 5 trips. The lanes leave room for 2 trips a block, and no divisor of 5
-   above 1 fits it, so the range pads to blocks of 2. A block of 1 trip would
-   be the range itself, whose split would contain itself. *)
+(* A float32 sum of 480 terms a row, unrolled by 32 then 3: 96 lanes a trip over
+   5 trips. The lanes leave room for 2 trips a block, and no divisor of 5 above
+   1 fits it, so the range pads to blocks of 2. A block of 1 trip would be the
+   range itself, whose split would contain itself. *)
 let odd_trips_sum =
   let rows = 4 and terms = 480 in
   let c = Shape.param ~shape:[ Ops.Int rows ] 0 Float32
@@ -133,9 +133,9 @@ let pads_odd_trips () =
   equal ~msg:"sums left in one chain" (list string) [] left;
   ignore (Codegen.full_rewrite_to_sink odd_trips_sum clang)
 
-(* The padded trips of [odd_trips_sum]'s last block read nothing: each index
-   of [A] that its blocks could take past its 1920 elements is gated, so the
-   kernel reads no memory past the buffer. *)
+(* The padded trips of [odd_trips_sum]'s last block read nothing: each index of
+   [A] that its blocks could take past its 1920 elements is gated, so the kernel
+   reads no memory past the buffer. *)
 let gates_padded_trips () =
   let sink = Codegen.blocked_sums odd_trips_sum clang in
   let is o u = Op.equal (Ops.op u) o in
@@ -156,19 +156,19 @@ let gates_padded_trips () =
   equal (list Uops.uop) [] (List.filter past reads)
 
 (* Each index of [sink]'s blocked sums into any buffer that its index's bounds
-   could take past the buffer's elements: a padded trip's index into a held
-   tile or a decoded panel too, which holds the range's real trips alone. An
-   index over a split range, whose trip is [o * d + b] for the blocks [o] and
-   the block [b] of [d] trips, must be gated by the condition [o * d + b < n]
-   that drops the padded trips' terms; any other gated index reads nothing
-   past its buffer. A block's identity is its range's with [256], the most
-   terms of a running sum, after it. *)
+   could take past the buffer's elements: a padded trip's index into a held tile
+   or a decoded panel too, which holds the range's real trips alone. An index
+   over a split range, whose trip is [o * d + b] for the blocks [o] and the
+   block [b] of [d] trips, must be gated by the condition [o * d + b < n] that
+   drops the padded trips' terms; any other gated index reads nothing past its
+   buffer. A block's identity is its range's with [256], the most terms of a
+   running sum, after it. *)
 let past_reads ast ren =
   let sink = Codegen.blocked_sums ast ren in
   let nodes = Ops.toposort ~calls:Skip sink in
   let is o u = Op.equal (Ops.op u) o in
-  (* Each block of a split range, with the condition that drops its sums'
-     padded terms. *)
+  (* Each block of a split range, with the condition that drops its sums' padded
+     terms. *)
   let blocks =
     let ranges = List.filter (is Op.Range) nodes in
     let inside o b =
@@ -260,24 +260,24 @@ let mxfp4_product ~t ~k ~n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index c [ (i * int n) + j ]) sum) [ i; j ] ]
 
-(* On sm_89 the product at K = 704 holds its scales whole in shared memory,
-   176 bytes, and pads its 22 trips of 32 to blocks: a padded trip's scale
-   would be bytes 176-177. *)
+(* On sm_89 the product at K = 704 holds its scales whole in shared memory, 176
+   bytes, and pads its 22 trips of 32 to blocks: a padded trip's scale would be
+   bytes 176-177. *)
 let gates_held_tile () =
   past_reads
     (mxfp4_product ~t:64 ~k:704 ~n:128)
     (renderer_for (target "CUDA" "CUDA" "sm_89"))
 
-(* On the host the product at K = 3104 decodes a panel of 4 rows of codes into
-   a register buffer of 12416 floats, which a padded trip would read to 13311:
+(* On the host the product at K = 3104 decodes a panel of 4 rows of codes into a
+   register buffer of 12416 floats, which a padded trip would read to 13311:
    past a C array. *)
 let gates_host_panel () = past_reads (mxfp4_product ~t:64 ~k:3104 ~n:128) clang
 
 (* Accesses of global memory
 
-   [c = dt (Σ_r float32 (dt a.(i, r)) * float32 (dt b.(r, j)))] of [a] of [m]
-   by [k] and [b] of [k] by [n], of [src]: as rune lowers [Nx.matmul (Nx.cast
-   dt a) (Nx.cast dt b)]. *)
+   [c = dt (Σ_r float32 (dt a.(i, r)) * float32 (dt b.(r, j)))] of [a] of [m] by
+   [k] and [b] of [k] by [n], of [src]: as rune lowers [Nx.matmul (Nx.cast dt a)
+   (Nx.cast dt b)]. *)
 let cast_product ~src ~dt ~m ~k ~n =
   let c = Shape.param ~shape:[ Ops.Int (m * n) ] 0 dt
   and a = Shape.param ~shape:[ Ops.Int (m * k) ] 1 src
@@ -321,9 +321,9 @@ let holds_at env u =
 
 (* The accesses of global memory of the program [prg] past their buffer where
    their gates hold, at each trip of its loops, for each thread of the first
-   workgroup and of the last, as a GPU runs them: each instruction's first,
-   as its operation, the buffer's slot and the element. A copy into shared
-   memory accesses global memory through its load. *)
+   workgroup and of the last, as a GPU runs them: each instruction's first, as
+   its operation, the buffer's slot and the element. A copy into shared memory
+   accesses global memory through its load. *)
 let strays prg =
   let instrs = Array.of_list (Ops.src (Ops.nth prg 1)) in
   let size u = Dtype.Value.to_int (Ops.vmax u) + 1 in
@@ -391,7 +391,9 @@ let strays prg =
       match Ops.op u with
       | Op.Range ->
           let close = ref (i + 1) in
-          while not (closes u instrs.(!close)) do incr close done;
+          while not (closes u instrs.(!close)) do
+            incr close
+          done;
           for t = 0 to size u - 1 do
             from ((u, t) :: trips) conds (i + 1) !close
           done;
@@ -405,14 +407,14 @@ let strays prg =
   from [] [] 0 (Array.length instrs);
   List.rev !found
 
-(* On sm_89 a product over [K = 440] pads its core's [K] to 448, 14 trips of
-   32 that copy the next trip's tiles in two stages, the last trip's gated
-   off. The padded trip's reads of shared memory are gated by the trip too,
-   and their slot is ordered after those copies: the reads' gate assumed in
-   their slot, the copies of rows 448-471 of [b] would run ungated, past its
-   440 rows. A float32 [b] of 1320 columns, cast to bfloat16, is the GPU
-   lane's product, which faulted on NV; a float16 one of 1792 columns reads
-   past [b] where its float32 twin does not. *)
+(* On sm_89 a product over [K = 440] pads its core's [K] to 448, 14 trips of 32
+   that copy the next trip's tiles in two stages, the last trip's gated off. The
+   padded trip's reads of shared memory are gated by the trip too, and their
+   slot is ordered after those copies: the reads' gate assumed in their slot,
+   the copies of rows 448-471 of [b] would run ungated, past its 440 rows. A
+   float32 [b] of 1320 columns, cast to bfloat16, is the GPU lane's product,
+   which faulted on NV; a float16 one of 1792 columns reads past [b] where its
+   float32 twin does not. *)
 let staged_cast_product ~src ~n () =
   let k = cast_product ~src ~dt:Bfloat16 ~m:16384 ~k:440 ~n in
   let prg =
@@ -445,7 +447,8 @@ let per_row ?(only = fun _ -> true) check =
 
 (* An emulated float8 converts as IEEE does, where the goldens' programs
    saturate and flush (D9, D508), so these programs' graphs differ from their
-   goldens' in their conversions; `values on the host` pins what they compute. *)
+   goldens' in their conversions; `values on the host` pins what they
+   compute. *)
 let emulated_fp8 = [ "fp8_clang"; "fp8_metal"; "fp8_hip" ]
 let d9 row = List.mem (row "name") emulated_fp8
 
@@ -516,7 +519,9 @@ let recorded_outputs =
              if not (compiles row) then None
              else
                Some
-                 (Golden.graph (row "name" ^ ".golden") (fun () ->
+                 (Golden.graph
+                    (row "name" ^ ".golden")
+                    (fun () ->
                       Ops.sink
                         [ lowered row; first 3 (program_as_recorded row) ])))
            rows);
@@ -1030,8 +1035,8 @@ let keeps_its_programs () =
   same_graph p again;
   equal int ~msg:"compilations" 1 (Atomic.get compiled)
 
-(* Two renderers of one target made apart, as each device of a target makes
-   its own: one key, and the program made with one serves the other. *)
+(* Two renderers of one target made apart, as each device of a target makes its
+   own: one key, and the program made with one serves the other. *)
 let serves_renderers () =
   let compiled = Atomic.make 0 in
   let compiler =
@@ -1208,9 +1213,9 @@ let shared_text_raises () =
   raises (Renderer.Compiler.Compile_error "rejected") make;
   equal int ~msg:"compiles" 2 (Atomic.get calls)
 
-(* Workers' compiles of six kernels, the fourth's source rejected until the
-   test accepts it: the first call raises, and the next makes every program
-   the first did not keep. *)
+(* Workers' compiles of six kernels, the fourth's source rejected until the test
+   accepts it: the first call raises, and the next makes every program the first
+   did not keep. *)
 let remakes_after_raise () =
   let ks = List.init 6 (fun _ -> fresh_kernel ()) in
   (* What the compiler is given for the fourth: its text compiled, which the
@@ -1246,8 +1251,8 @@ let remakes_after_raise () =
       | None -> fail (Printf.sprintf "kernel %d has no program" i))
     ks
 
-(* A compiler that rejects its first source: the call that raises keeps
-   nothing, and the next makes the program. *)
+(* A compiler that rejects its first source: the call that raises keeps nothing,
+   and the next makes the program. *)
 let raising_keeps_nothing () =
   let compiled = Atomic.make 0 in
   let compiler =
@@ -1349,9 +1354,7 @@ let serves_commuted_index () =
     let read =
       Ops.add (Ops.index x [ index r0 r1 ]) (Ops.float ~dtype:Float32 value)
     in
-    let store =
-      Ops.store (Ops.index out [ Ops.O.((r0 * int 4) + r1) ]) read
-    in
+    let store = Ops.store (Ops.index out [ Ops.O.((r0 * int 4) + r1) ]) read in
     Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ r0; r1 ] ]
   in
   let k = kernel Ops.add and k' = kernel (fun r0 r1 -> Ops.add r1 r0) in
@@ -1406,8 +1409,8 @@ let separates_compilers_without_ccache () =
   equal int ~msg:"compilations" 2 (Atomic.get compiled)
 
 (* [read] waits for no program being made: a compiler that starts compiling,
-   then holds the compilation, and with it the program's entry, until [read]
-   has answered. *)
+   then holds the compilation, and with it the program's entry, until [read] has
+   answered. *)
 let read_waits_for_none () =
   let started = Atomic.make false and answered = Atomic.make false in
   let compiler =
@@ -1432,10 +1435,10 @@ let read_waits_for_none () =
 
 (* One binary per source *)
 
-(* [out[i] = 2 inp[i]] over the first [n] floats of buffers of [size],
-   [n] by default, named [name], as kernels of one operation over two extents
-   are, their names after their shapes. [inp] has [inp_size], [size] by
-   default, and the name [input], if given. *)
+(* [out[i] = 2 inp[i]] over the first [n] floats of buffers of [size], [n] by
+   default, named [name], as kernels of one operation over two extents are,
+   their names after their shapes. [inp] has [inp_size], [size] by default, and
+   the name [input], if given. *)
 let doubled ?size ?inp_size ?input ~name n =
   let size = Option.value size ~default:n in
   let inp_size = Option.value inp_size ~default:size in
@@ -1450,8 +1453,7 @@ let doubled ?size ?inp_size ?input ~name n =
 let renaming_keeps_the_binary () =
   let a = Codegen.to_program (doubled ~name:"twice_a" 64) clang
   and b = Codegen.to_program (doubled ~name:"twice_b" 64) clang in
-  not_equal string ~msg:"sources, which show their names" (source a)
-    (source b);
+  not_equal string ~msg:"sources, which show their names" (source a) (source b);
   equal string ~msg:"binaries" (Uops.binary_of a) (Uops.binary_of b)
 
 (* On a GPU, the launch sizes show in the source, in comments, and are no part
@@ -1465,18 +1467,20 @@ let gpu_extents_keep_the_binary () =
       cuda
   in
   let small = at 4096 and large = at 8192 in
-  not_equal string ~msg:"sources, which show their launch sizes"
-    (source small) (source large);
+  not_equal string ~msg:"sources, which show their launch sizes" (source small)
+    (source large);
   equal string ~msg:"binaries" (Uops.binary_of small) (Uops.binary_of large)
 
-(* On a GPU, a parameter's name shows its buffer's size, and is no part of
-   the binary: kernels over buffers of two sizes, or whose parameters are
-   named apart, compile once. *)
+(* On a GPU, a parameter's name shows its buffer's size, and is no part of the
+   binary: kernels over buffers of two sizes, or whose parameters are named
+   apart, compile once. *)
 let gpu_buffer_sizes_compile_once () =
   let compiled = Atomic.make 0 in
   let table = fresh_table () in
   let compiler =
-    Renderer.Compiler.v ~cachekey:(fun () -> table) (fun src ->
+    Renderer.Compiler.v
+      ~cachekey:(fun () -> table)
+      (fun src ->
         Atomic.incr compiled;
         src)
   in
@@ -1490,8 +1494,8 @@ let gpu_buffer_sizes_compile_once () =
   ignore (over ~input:"x" 8192);
   equal int ~msg:"compilations" 1 (Atomic.get compiled)
 
-(* The identifiers of [text] in order, outside its comments, which the
-   renderers write as [/* */]. *)
+(* The identifiers of [text] in order, outside its comments, which the renderers
+   write as [/* */]. *)
 let identifiers text =
   let n = String.length text in
   let word c =
@@ -1517,9 +1521,9 @@ let identifiers text =
   in
   from 0 []
 
-(* The text a GPU kernel compiles renames its source's identifiers one to
-   one, so it means what the source means, even where the kernel's name is
-   one a parameter takes there. *)
+(* The text a GPU kernel compiles renames its source's identifiers one to one,
+   so it means what the source means, even where the kernel's name is one a
+   parameter takes there. *)
 let gpu_renaming =
   [
     ("buffers of 4096 floats", doubled ~size:4096 ~name:"twice" 64);
@@ -1546,8 +1550,8 @@ let renames_one_to_one (_, kernel) =
       agree back b a)
     shown compiled
 
-(* Kernels over two extents on the host compile to one binary, which runs
-   each over its own extent: the launch passes it. *)
+(* Kernels over two extents on the host compile to one binary, which runs each
+   over its own extent: the launch passes it. *)
 let host_extents_share_a_binary () =
   let host = Lazy.force host in
   let at n =
@@ -1573,7 +1577,9 @@ let compiles_once_per_source () =
   let compiled = Atomic.make 0 in
   let table = fresh_table () in
   let compiler =
-    Renderer.Compiler.v ~cachekey:(fun () -> table) (fun src ->
+    Renderer.Compiler.v
+      ~cachekey:(fun () -> table)
+      (fun src ->
         Atomic.incr compiled;
         src)
   in
@@ -1583,8 +1589,7 @@ let compiles_once_per_source () =
     [ "once_a"; "once_b" ];
   equal int ~msg:"compilations" 1 (Atomic.get compiled)
 
-(* A kernel of code in the target's language, [code], on [out], named
-   [name]. *)
+(* A kernel of code in the target's language, [code], on [out], named [name]. *)
 let coded ?(name = "coded") code =
   let out = Shape.param ~shape:[ Ops.Int 2 ] 0 Float32 in
   Ops.sink ~kernel:(Ops.kernel_info ~name ())
@@ -1594,10 +1599,10 @@ let compiled code = Uops.binary_of (Codegen.to_program (coded code) clang)
 
 (* The text compiled means what the source means: kernels whose code differs
    after what a reader could take for a comment's opener or closer keep two
-   binaries, where a reader that took it for one would drop the code
-   between. Each row is code whose [HOLE] the two kernels fill apart. Line
-   splices (a backslash, blanks and a newline) and trigraphs ([??/], a
-   backslash before C++17) join or end comments before C reads them. *)
+   binaries, where a reader that took it for one would drop the code between.
+   Each row is code whose [HOLE] the two kernels fill apart. Line splices (a
+   backslash, blanks and a newline) and trigraphs ([??/], a backslash before
+   C++17) join or end comments before C reads them. *)
 let apart =
   [
     ( "a line comment holding a block comment's opener",
@@ -1631,8 +1636,7 @@ let keeps_apart (_, template) =
     (compiled (filled template "1.0f"))
     (compiled (filled template "22.0f"))
 
-(* A comment after a C++ digit separator is a comment, which no binary
-   holds. *)
+(* A comment after a C++ digit separator is a comment, which no binary holds. *)
 let reads_digit_separators () =
   equal string ~msg:"binaries"
     (compiled "{0}[0] = 1'000; /* one */")
@@ -1651,8 +1655,7 @@ let sharing =
       test "host kernels over two extents run one binary"
         host_extents_share_a_binary;
       test "kernels of one source compile once" compiles_once_per_source;
-      cases "kernels of two sources keep two binaries"
-        ~id:fst apart keeps_apart;
+      cases "kernels of two sources keep two binaries" ~id:fst apart keeps_apart;
       test "a comment after a digit separator is no part of a binary"
         reads_digit_separators;
     ]
@@ -1966,8 +1969,7 @@ let ignores_other_builds () =
    nothing, and is none without either, keeping nothing. *)
 let read_reads_back () =
   let db = Disk_cache.fresh () in
-  equal outcome ~msg:"nothing kept" (Ok "none")
-    (read_from_disk ~part:"read" db);
+  equal outcome ~msg:"nothing kept" (Ok "none") (read_from_disk ~part:"read" db);
   equal (list string) ~msg:"kept nothing" []
     (Disk_cache.entries ~table:"to_program" db);
   equal outcome ~msg:"made" (the_program ()) (made db);
@@ -2153,9 +2155,7 @@ let ten_scalars () =
     List.assoc (Ops.expr v) (List.mapi (fun i v -> (Ops.expr v, i + 1)) vars)
   in
   let info = match Ops.arg p with Program info -> info | _ -> assert false in
-  let scalars =
-    List.filter (fun u -> Ops.addrspace u = Some Alu) info.params
-  in
+  let scalars = List.filter (fun u -> Ops.addrspace u = Some Alu) info.params in
   let result = Bigarray.(Array1.create int32 c_layout 1) in
   (* The parameters are the pointer to [out], then each variable, a 32-bit
      integer. *)
@@ -2203,8 +2203,8 @@ let one_name_twice () =
     ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
     [ Ops.store (Ops.index out [ Ops.int 0 ]) (Ops.add (n 10) (n 20)) ]
 
-(* [out[i] = x1[i] + ... + xn[i]] over 1024 floats: a split program, whose
-   entry copies the structure of its n + 1 pointers and its bounds. *)
+(* [out[i] = x1[i] + ... + xn[i]] over 1024 floats: a split program, whose entry
+   copies the structure of its n + 1 pointers and its bounds. *)
 let sum_of n =
   let x k = Ops.index (Shape.param ~shape:[ Int 1024 ] k Float32) in
   let i = Ops.range ~axis_type:Weak (Int 1024) [ 0 ] in
@@ -2214,10 +2214,10 @@ let sum_of n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index out [ i ]) sum) [ i ] ]
 
-(* The functions that the object of host program [p] calls and does not
-   define, which rig takes from the process. On x86_64 Windows those follow a
-   convention other than the object's (rig's host Symbols), so the object must
-   call none. *)
+(* The functions that the object of host program [p] calls and does not define,
+   which rig takes from the process. On x86_64 Windows those follow a convention
+   other than the object's (rig's host Symbols), so the object must call
+   none. *)
 let undefined_calls p =
   match Rig_elf.of_string (Uops.binary_of p) with
   | Error why -> fail why
@@ -2235,10 +2235,9 @@ let calls_only_its_own n () =
   is_some ~msg:"the program is split" (kernel_info (Ops.nth p 0)).split;
   equal (list string) [] (undefined_calls p)
 
-(* [renamed name src] is [src] with each [name] written [into],
-   [Codegen.symbol] by default, and [uncommented src] with each comment a
-   space: [src] holds [name] as an identifier alone, and no literal holds a
-   comment's marks. *)
+(* [renamed name src] is [src] with each [name] written [into], [Codegen.symbol]
+   by default, and [uncommented src] with each comment a space: [src] holds
+   [name] as an identifier alone, and no literal holds a comment's marks. *)
 let renamed ?(into = Codegen.symbol) name src =
   let n = String.length name and b = Buffer.create (String.length src) in
   let rec from i =
@@ -2519,8 +2518,7 @@ let claims =
       claim "zero_fold_upcast" "stacks two values without arithmetic"
         (fun row -> equal (list Uops.uop) [] (alu (instructions row)));
       claim "stack_select_noopt"
-        "selects a stack's element through no division or remainder"
-        (fun row ->
+        "selects a stack's element through no division or remainder" (fun row ->
           equal (list Uops.uop) []
             (List.filter
                (fun u ->
@@ -2892,8 +2890,7 @@ let divisions =
       dtype_cases "a floor remainder by a power of two is a mask"
         [ Int32; Uint32 ] (fun dt ->
           let uops =
-            instructions_of
-              [ Ops.alu (loaded ~size:9 dt 8) Mod [ Ops.int 8 ] ]
+            instructions_of [ Ops.alu (loaded ~size:9 dt 8) Mod [ Ops.int 8 ] ]
           in
           has And uops;
           lacks Truncmod uops;
@@ -2912,8 +2909,7 @@ let divisions =
           let x =
             Ops.add (Ops.maximum (loaded Int32 2) (Ops.int 0)) (Ops.int 1)
           in
-          has Truncmod
-            (instructions_of ~ren:without_max [ Ops.O.(x // int 3) ]));
+          has Truncmod (instructions_of ~ren:without_max [ Ops.O.(x // int 3) ]));
       dtype_cases "a floor division by a power of two is a shift"
         [ Int32; Uint32; Int64; Uint64 ] (fun dt ->
           let uops =
@@ -2959,14 +2955,17 @@ let divisions =
                    [
                      Ops.alu
                        (Ops.range ~axis_type:Weak (Int 20) [ 0 ])
-                       o [ Ops.int d ];
+                       o
+                       [ Ops.int d ];
                    ])));
       test "a remainder the fast division declines stays a remainder" (fun () ->
           Setting.context fast_idiv (fun () ->
               has Truncmod
                 (instructions_of
                    [
-                     Ops.alu (Ops.range ~axis_type:Weak (Int 30) [ 0 ]) Truncmod
+                     Ops.alu
+                       (Ops.range ~axis_type:Weak (Int 30) [ 0 ])
+                       Truncmod
                        [ loaded ~size:4 Int32 0 ];
                    ]);
               has Truncmod
@@ -3144,10 +3143,13 @@ let widened_product ?opts_to_apply ?(out = fun dt -> dt) dt (m, k, n) =
     Ops.reduce (at a ((i * int k) + r) * at b ((r * int n) + j)) Add [ r ]
   in
   let store =
-    Ops.store (Ops.index c [ (i * int n) + j ])
+    Ops.store
+      (Ops.index c [ (i * int n) + j ])
       (Ops.cast (sum + float 0.) (out dt))
   in
-  Ops.sink ~kernel:(Ops.kernel_info ?opts_to_apply ()) [ Ops.end_ store [ i; j ] ]
+  Ops.sink
+    ~kernel:(Ops.kernel_info ?opts_to_apply ())
+    [ Ops.end_ store [ i; j ] ]
 
 let cuda = lazy (Rig.open_ (Rig_cuda.gpu 0))
 
@@ -3216,7 +3218,8 @@ let products_gen =
         (16 * tm) (16 * tk) (16 * tk) (16 * tn) seed)
     (Gen.triple
        (Gen.of_list [ Dtype.Float16; Dtype.Bfloat16 ])
-       tiles (Gen.int_range 0 1_000_000))
+       tiles
+       (Gen.int_range 0 1_000_000))
 
 (* [c = a + b] over 64 bfloat16s, each thread adding [lanes] of them: a GPU
    loads and stores the lanes of a thread as one vector. *)
@@ -3247,7 +3250,8 @@ let bfloat16_vectors_on_cuda =
   group "bfloat16 vectors on CUDA"
     [
       cases "a bfloat16 sum of lanes loaded and stored together is exact"
-        ~id:(Printf.sprintf "%d lanes") [ 2; 4 ] sum_on_cuda;
+        ~id:(Printf.sprintf "%d lanes")
+        [ 2; 4 ] sum_on_cuda;
     ]
 
 (* [s[i] = Σ_l (x[i, l] - max_k x[i, k])] over [rows] rows of [n] float32: the
@@ -3311,9 +3315,9 @@ let older_cuda arch =
   | compiler -> (d, renderer_for ~compiler (target "CUDA" "CUDA" arch))
   | exception Failure why -> skip ~reason:why ()
 
-(* [c = a] over [n] elements of [dt], every code by default, each thread
-   copying [lanes] of them: a GPU that emulates [dt] moves a thread's lanes as
-   one vector of its storage. *)
+(* [c = a] over [n] elements of [dt], every code by default, each thread copying
+   [lanes] of them: a GPU that emulates [dt] moves a thread's lanes as one
+   vector of its storage. *)
 let copy_of_codes ?(n = 0) dt lanes =
   let n = if n > 0 then n else 1 lsl Dtype.bitsize dt in
   let c = Shape.param ~shape:[ Ops.Int n ] 0 dt
@@ -3365,7 +3369,9 @@ let emulated_vectors_on_cuda =
         (fun () ->
           let r = renderer_for (target "CUDA" "CUDA" "sm_75") in
           let prg = Codegen.to_program (copy_of_codes ~n:8 Bfloat16 4) r in
-          expect (source prg) @@ __POS_OF__ {|
+          expect (source prg)
+          @@ __POS_OF__
+               {|
             typedef unsigned int uint;
             #define INFINITY (__int_as_float(0x7f800000))
             #define NAN (__int_as_float(0x7fffffff))
@@ -3386,8 +3392,8 @@ let emulated_vectors_on_cuda =
    [lo = a.(2 i + 1 + off)] and [hi = a.(2 i + off)], each thread assembling
    two: bytes in descending addresses, which LLVM's load combine folds into a
    byte-swapped load at the address of the first byte's vector, the wrong one
-   where that byte is not its vector's first. Merged, a thread's four bytes
-   are one word, [hi] of its second value at the word's byte 2. *)
+   where that byte is not its vector's first. Merged, a thread's four bytes are
+   one word, [hi] of its second value at the word's byte 2. *)
 
 let assemblies = [ "or"; "masked or"; "masked add"; "xor"; "times 256" ]
 
@@ -3396,9 +3402,7 @@ let assembly dt form off =
   let c = Shape.param ~shape:[ Ops.Int n ] 0 Int32
   and a = Shape.param ~shape:[ Ops.Int ((2 * n) + 4) ] 1 dt in
   let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
-  let byte o =
-    Ops.cast (Ops.index a [ Ops.O.((i * int 2) + int o) ]) Int32
-  in
+  let byte o = Ops.cast (Ops.index a [ Ops.O.((i * int 2) + int o) ]) Int32 in
   let k v = Ops.int ~dtype:Int32 v in
   let lo = byte (off + 1) and hi = byte off in
   let mask x = Ops.bitwise_and x (k 255) in
@@ -3451,22 +3455,22 @@ let assembles (dt, form, off) =
   if Dtype.equal dt Dtype.Uint8 && off = 0 then
     equal ~msg:"loads of a word" int 1 (List.length words);
   let stored = Array.map (fun v -> `Int (Bigint.of_int v)) a in
-  equal (array Dtypes.value) exact
-    (List.assoc 0 (Run.on d prg [ (1, stored) ]))
+  equal (array Dtypes.value) exact (List.assoc 0 (Run.on d prg [ (1, stored) ]))
 
 (* Words of bytes on CUDA
 
-   [c.(i) = int32 a.(stride i)] over 64 values, each thread loading four, from
-   a buffer [a] whose first byte lies [phase] bytes past a 16-byte boundary:
-   the loads merge into words only where their bytes start on a word's or a
-   half's boundary, and a merge that ignored the phase would read the wrong
-   bytes or fault. Stride 0 is a broadcast, every thread reading [a.(0)]. *)
+   [c.(i) = int32 a.(stride i)] over 64 values, each thread loading four, from a
+   buffer [a] whose first byte lies [phase] bytes past a 16-byte boundary: the
+   loads merge into words only where their bytes start on a word's or a half's
+   boundary, and a merge that ignored the phase would read the wrong bytes or
+   fault. Stride 0 is a broadcast, every thread reading [a.(0)]. *)
 let word_copy ~phase ~stride =
   let n = 64 in
   let c = Shape.param ~shape:[ Ops.Int n ] 0 Int32
   and a =
-    Shape.param ~shape:[ Ops.Int ((max 1 stride * n) + 4) ] ~phase ~align:16 1
-      Uint8
+    Shape.param
+      ~shape:[ Ops.Int ((max 1 stride * n) + 4) ]
+      ~phase ~align:16 1 Uint8
   in
   let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
   let v = Ops.cast (Ops.index a [ Ops.O.(i * int stride) ]) Int32 in
@@ -3491,9 +3495,9 @@ let copies_words (phase, stride) =
   let d, r = on_cuda () in
   let a = byte_values ((max 1 stride * 64) + 4) in
   let prg = compiled_for r (word_copy ~phase ~stride) in
-  (* A thread's bytes [4 t + phase .. 4 t + phase + 3] from the boundary:
-     one word at phase 0, two halves at 2, the one aligned half at 1 and 3;
-     lanes apart merge nothing. *)
+  (* A thread's bytes [4 t + phase .. 4 t + phase + 3] from the boundary: one
+     word at phase 0, two halves at 2, the one aligned half at 1 and 3; lanes
+     apart merge nothing. *)
   let widths =
     match (stride, phase) with
     | 1, 0 -> [ 4 ]
@@ -3504,14 +3508,13 @@ let copies_words (phase, stride) =
   equal ~msg:"merged loads" (slist int compare) widths (merged_loads prg);
   let exact = Array.init 64 (fun i -> `Int (Bigint.of_int a.(stride * i))) in
   let stored = Array.map (fun v -> `Int (Bigint.of_int v)) a in
-  equal (array Dtypes.value) exact
-    (List.assoc 0 (Run.on d prg [ (1, stored) ]))
+  equal (array Dtypes.value) exact (List.assoc 0 (Run.on d prg [ (1, stored) ]))
 
-(* [c.(i) = uint8 a.(i)] over 64 values, each thread storing four, into a
-   buffer [c] whose first byte lies [phase] bytes past a 16-byte boundary: the
-   stores merge into words only where their bytes start on a word's or a
-   half's boundary, and a merge that ignored the phase would write the wrong
-   bytes or fault. *)
+(* [c.(i) = uint8 a.(i)] over 64 values, each thread storing four, into a buffer
+   [c] whose first byte lies [phase] bytes past a 16-byte boundary: the stores
+   merge into words only where their bytes start on a word's or a half's
+   boundary, and a merge that ignored the phase would write the wrong bytes or
+   fault. *)
 let word_store ~phase =
   let n = 64 in
   let c = Shape.param ~shape:[ Ops.Int n ] ~phase ~align:16 0 Uint8
@@ -3538,16 +3541,16 @@ let stores_words phase =
           if n > 1 then Some n else None)
       (Ops.src (Ops.nth prg 1))
   in
-  (* As the loads of {!copies_words}: one word at phase 0, two halves at 2,
-     the one aligned half at 1 and 3. *)
+  (* As the loads of {!copies_words}: one word at phase 0, two halves at 2, the
+     one aligned half at 1 and 3. *)
   let widths = match phase with 0 -> [ 4 ] | 2 -> [ 2; 2 ] | _ -> [ 2 ] in
   equal ~msg:"merged stores" (slist int compare) widths merged;
   let values = Array.map (fun v -> `Int (Bigint.of_int v)) a in
   equal (array Dtypes.value) values
     (List.assoc 0 (Run.on d prg [ (1, values) ]))
 
-(* [c.(i) = uint8 a.(i)] stored where [i < 40] alone, each thread storing
-   four: a gated word, written by the threads whose gate holds. *)
+(* [c.(i) = uint8 a.(i)] stored where [i < 40] alone, each thread storing four:
+   a gated word, written by the threads whose gate holds. *)
 let gated_store =
   let n = 64 in
   let c = Shape.param ~shape:[ Ops.Int n ] 0 Uint8
@@ -3562,10 +3565,10 @@ let gated_store =
     ~kernel:(Ops.kernel_info ~opts_to_apply ())
     [ Ops.end_ (Ops.store (Ops.index c [ at ]) v) [ i ] ]
 
-(* [c.(i) = a.(63 - i)] over 64 bytes, each thread storing four, from a
-   buffer [a] whose first byte lies [phase] bytes past a 16-byte boundary:
-   each word stored is built from bytes read in descending addresses, the
-   pattern a compiler's load combine may fold. *)
+(* [c.(i) = a.(63 - i)] over 64 bytes, each thread storing four, from a buffer
+   [a] whose first byte lies [phase] bytes past a 16-byte boundary: each word
+   stored is built from bytes read in descending addresses, the pattern a
+   compiler's load combine may fold. *)
 let reversed_bytes ~phase =
   let n = 64 in
   let c = Shape.param ~shape:[ Ops.Int n ] 0 Uint8
@@ -3589,17 +3592,15 @@ let reverses_bytes phase =
     (Array.init 64 (fun i -> values.(63 - i)))
     (List.assoc 0 (Run.on d prg [ (1, values) ]))
 
-(* [c.(i) = int32 a.(i)] where [i < 40], else [0], each thread loading four:
-   a gated load of a word, whose alternative is a word of zeros built from
-   its lanes. *)
+(* [c.(i) = int32 a.(i)] where [i < 40], else [0], each thread loading four: a
+   gated load of a word, whose alternative is a word of zeros built from its
+   lanes. *)
 let gated_word =
   let n = 64 in
   let c = Shape.param ~shape:[ Ops.Int n ] 0 Int32
   and a = Shape.param ~shape:[ Ops.Int n ] 1 Uint8 in
   let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
-  let at =
-    Ops.where Ops.O.(i < int 40) i (Shape.const_like i `Invalid)
-  in
+  let at = Ops.where Ops.O.(i < int 40) i (Shape.const_like i `Invalid) in
   let v = Ops.cast (Ops.index a [ at ]) Int32 in
   let opts_to_apply =
     [ Opt.Split { axis = 0; amount = 4; target = Upcast; top = false } ]
@@ -3627,9 +3628,9 @@ let selected_codes dt =
     ~kernel:(Ops.kernel_info ~opts_to_apply ())
     [ Ops.end_ (Ops.store (at c) v) [ i ] ]
 
-(* The selection of 64 codes of [dt], every lane's choice from [sel], on
-   the GPU through CUDA's renderer of [arch]: each output's code is its
-   lane's choice, bit for bit. *)
+(* The selection of 64 codes of [dt], every lane's choice from [sel], on the GPU
+   through CUDA's renderer of [arch]: each output's code is its lane's choice,
+   bit for bit. *)
 let selects_codes (dt, arch) =
   let d, r = if arch = "sm_89" then on_cuda () else older_cuda arch in
   let x = Array.init 64 (fun j -> ((j * 37) + 11) mod 256)
@@ -3666,7 +3667,8 @@ let words_on_cuda =
            [ 1; 2; 0 ])
         copies_words;
       cases "bytes stored at any phase keep their values"
-        ~id:(Printf.sprintf "phase %d") [ 0; 1; 2; 3 ] stores_words;
+        ~id:(Printf.sprintf "phase %d")
+        [ 0; 1; 2; 3 ] stores_words;
       test "a gated word of bytes is stored where the gate holds" (fun () ->
           let d, r = on_cuda () in
           let a = byte_values 64 in
@@ -3683,7 +3685,8 @@ let words_on_cuda =
                  if i < 40 then values.(i) else `Int Bigint.zero))
             (List.assoc 0 (Run.on d prg [ (1, values) ])));
       cases "words of bytes read in descending addresses keep their values"
-        ~id:(Printf.sprintf "phase %d") [ 0; 1; 2; 3 ] reverses_bytes;
+        ~id:(Printf.sprintf "phase %d")
+        [ 0; 1; 2; 3 ] reverses_bytes;
       test "a gated word reads its bytes where the gate holds, zeros elsewhere"
         (fun () ->
           let d, r = on_cuda () in
@@ -3700,7 +3703,9 @@ let words_on_cuda =
       test "writes a gated word's alternative as a word of zero bytes"
         (fun () ->
           let r = renderer_for (target "CUDA" "CUDA" "sm_89") in
-          expect (source (Codegen.to_program gated_word r)) @@ __POS_OF__ {|
+          expect (source (Codegen.to_program gated_word r))
+          @@ __POS_OF__
+               {|
             typedef unsigned int uint;
             #define INFINITY (__int_as_float(0x7f800000))
             #define NAN (__int_as_float(0x7fffffff))
@@ -3712,14 +3717,17 @@ let words_on_cuda =
               *((int4*)((data0_64+alu0))) = make_int4(((int)(((unsigned char)(val0>>0u)))),((int)(((unsigned char)(val0>>8u)))),((int)(((unsigned char)(val0>>16u)))),((int)(((unsigned char)(val0>>24u)))));
             }
             |});
-      cases "an emulated float's selected lanes, stored as a word, keep each code"
+      cases
+        "an emulated float's selected lanes, stored as a word, keep each code"
         ~id:(fun (dt, arch) -> Format.asprintf "%a on %s" Dtype.pp dt arch)
         Dtype.[ (Fp8e4m3, "sm_80"); (Fp8e4m3fnuz, "sm_89") ]
         selects_codes;
       test "writes an sm_80 store of selected 8-bit floats as a word" (fun () ->
           let r = renderer_for (target "CUDA" "CUDA" "sm_80") in
           let prg = Codegen.to_program (selected_codes Dtype.Fp8e4m3) r in
-          expect (source prg) @@ __POS_OF__ {|
+          expect (source prg)
+          @@ __POS_OF__
+               {|
             typedef unsigned int uint;
             #define INFINITY (__int_as_float(0x7f800000))
             #define NAN (__int_as_float(0x7fffffff))
@@ -3748,14 +3756,17 @@ let byte_assemblies_on_cuda =
         (List.concat_map
            (fun dt ->
              List.concat_map
-               (fun form -> List.map (fun off -> (dt, form, off)) [ 0; 1; 2; 3 ])
+               (fun form ->
+                 List.map (fun off -> (dt, form, off)) [ 0; 1; 2; 3 ])
                assemblies)
            Dtype.[ Uint8; Int8 ])
         assembles;
       test "writes a thread's four bytes as a word read by shifts" (fun () ->
           let r = renderer_for (target "CUDA" "CUDA" "sm_89") in
           let prg = Codegen.to_program (assembly Dtype.Uint8 "or" 0) r in
-          expect (source prg) @@ __POS_OF__ {|
+          expect (source prg)
+          @@ __POS_OF__
+               {|
             typedef unsigned int uint;
             #define INFINITY (__int_as_float(0x7f800000))
             #define NAN (__int_as_float(0x7fffffff))
@@ -3769,9 +3780,9 @@ let byte_assemblies_on_cuda =
     ]
 
 (* [c = Σ_r a.(i, r) * float32 b.(r, j)] for a float32 [a] and a bfloat16 [b],
-   as attention's values multiply float32 weights by bfloat16 values: a
-   bfloat16 core would round [a], which the program does not round, so no core
-   takes it. *)
+   as attention's values multiply float32 weights by bfloat16 values: a bfloat16
+   core would round [a], which the program does not round, so no core takes
+   it. *)
 let mixed_product (m, k, n) =
   let c = Shape.param ~shape:[ Ops.Int (m * n) ] 0 Float32
   and a = Shape.param ~shape:[ Ops.Int (m * k) ] 1 Float32
@@ -3821,8 +3832,8 @@ let unrolled ast r =
 
    A sum of tensor cores starts each core from a zero accumulator, which the
    running sum replaces: no loop adds [+0.] to it. The rule is codegen's, so a
-   renderer that has only a target's tensor cores, and no compiler, states it
-   on any machine. *)
+   renderer that has only a target's tensor cores, and no compiler, states it on
+   any machine. *)
 
 let tensor_core_targets =
   [
@@ -3845,8 +3856,8 @@ let zero_terms acc =
     (fun u -> Dtype.is_float (Ops.dtype u) && (is Const u || is Add u))
     (Ops.toposort ~gate:enter ~calls:Enter acc)
 
-(* A float16 product of 32 by 128 by 32 summed in float32 from its tensor
-   cores, [steps] steps of K a trip (1 or 2), in a loop of two trips or more. *)
+(* A float16 product of 32 by 128 by 32 summed in float32 from its tensor cores,
+   [steps] steps of K a trip (1 or 2), in a loop of two trips or more. *)
 let replaces_a_zero ((_, t, cores), steps) =
   let r = Renderer.v ~tensor_cores:cores t in
   let shape = (32, 128, 32) in
@@ -3859,9 +3870,7 @@ let replaces_a_zero ((_, t, cores), steps) =
       (Ops.toposort ~calls:Enter (Codegen.full_rewrite_to_sink k r))
   in
   greater ~msg:"tensor cores" int ~than:0 (List.length wmmas);
-  List.iter
-    (fun w -> equal (list Uops.uop) [] (zero_terms (Ops.nth w 2)))
-    wmmas
+  List.iter (fun w -> equal (list Uops.uop) [] (zero_terms (Ops.nth w 2))) wmmas
 
 let accumulators =
   group "tensor-core accumulators"
@@ -3873,8 +3882,8 @@ let accumulators =
         replaces_a_zero;
     ]
 
-(* Floats of magnitudes from [2^-8] to [2^8]: the sums of their products
-   round, so that a sum's order shows in its bits. *)
+(* Floats of magnitudes from [2^-8] to [2^8]: the sums of their products round,
+   so that a sum's order shows in its bits. *)
 let fractions seed size =
   let st = Random.State.make [| seed |] in
   Array.init size (fun _ ->
@@ -3901,7 +3910,8 @@ let sums_gen =
       Format.fprintf ppf "%a K = %d, seed %d" Dtype.pp dt (32 * tk) seed)
     (Gen.triple
        (Gen.of_list [ Dtype.Float16; Dtype.Bfloat16 ])
-       (Gen.int_range 1 4) (Gen.int_range 0 1_000_000))
+       (Gen.int_range 1 4)
+       (Gen.int_range 0 1_000_000))
 
 (* A 3 by 3 convolution of [c] channels into [o], over a [w + 2] square input
    padded by hand: its window reads [y + ky] and [x + kx], so it reduces over
@@ -3927,8 +3937,11 @@ let conv_kernel ?opts_to_apply dt (c, o, w) =
       * at f ((oc * int c9) + (ci * int 9) + (ky * int 3) + kx))
       Add [ ci; ky; kx ]
   in
-  let store = Ops.store (Ops.index out [ (oc * int ww) + (y * int w) + xx ]) sum in
-  Ops.sink ~kernel:(Ops.kernel_info ?opts_to_apply ())
+  let store =
+    Ops.store (Ops.index out [ (oc * int ww) + (y * int w) + xx ]) sum
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ?opts_to_apply ())
     [ Ops.end_ store [ oc; y; xx ] ]
 
 (* The first GPU of [kind] and its renderer, skipping without them. *)
@@ -3958,7 +3971,9 @@ let conv_on device dt =
   let p = w + 2 in
   let x = small_integers 1 (c * p * p) and f = small_integers 2 (o * c * 9) in
   let exact =
-    Array.init (o * w * w) (fun e ->
+    Array.init
+      (o * w * w)
+      (fun e ->
         let oc = e / (w * w) and y = e / w mod w and xx = e mod w in
         let t = ref 0 in
         for ci = 0 to c - 1 do
@@ -3977,12 +3992,11 @@ let conv_on device dt =
   equal (array Dtypes.value) exact
     (on_a_core (device ()) k [ (1, of_ints x); (2, of_ints f) ])
 
-(* An out projection of [h] heads of [e] elements, each head's element of a
-   row scaled by the row's [s] for that head, as attention's sinks scale it:
-   [c[i, j] = Σ_g Σ_d dt(a[i, g, d] · s[i, g]) · w[g, d, j]]. The scale reads
-   the head apart from its elements, so the sum keeps two reduce axes, a core
-   taking one. Integers from -2 to 2 times scales of 1 or 2: every sum is
-   exact. *)
+(* An out projection of [h] heads of [e] elements, each head's element of a row
+   scaled by the row's [s] for that head, as attention's sinks scale it: [c[i,
+   j] = Σ_g Σ_d dt(a[i, g, d] · s[i, g]) · w[g, d, j]]. The scale reads the head
+   apart from its elements, so the sum keeps two reduce axes, a core taking one.
+   Integers from -2 to 2 times scales of 1 or 2: every sum is exact. *)
 let projection = (32, 4, 32, 64)
 
 let projection_kernel ?opts_to_apply dt =
@@ -4010,7 +4024,8 @@ let projection_kernel ?opts_to_apply dt =
     Ops.reduce (scaled * at w ((g * int en) + (d * int n) + j)) Add [ g; d ]
   in
   let store = Ops.store (Ops.index c [ (i * int n) + j ]) sum in
-  Ops.sink ~kernel:(Ops.kernel_info ?opts_to_apply ())
+  Ops.sink
+    ~kernel:(Ops.kernel_info ?opts_to_apply ())
     [ Ops.end_ store [ i; j ] ]
 
 let projection_on device dt =
@@ -4037,11 +4052,11 @@ let projection_on device dt =
     (on_a_core (device ()) k
        [ (1, of_ints a); (2, of_ints sc); (3, of_ints w) ])
 
-(* A product by a matrix of 4-bit codes, two to a byte, low code first:
-   [c[i, j] = Σ_b Σ_h a[i, 2b + h] · (w[j, b] >> 4h & 15 - 8)]. The codes
-   split the sum into bytes and a byte's two codes, which [a] reads at
-   [2b + h]: the core takes the bytes, and the heuristic unrolls the codes.
-   Integers from -2 to 2 times codes from -8 to 7: every sum is exact. *)
+(* A product by a matrix of 4-bit codes, two to a byte, low code first: [c[i, j]
+   = Σ_b Σ_h a[i, 2b + h] · (w[j, b] >> 4h & 15 - 8)]. The codes split the sum
+   into bytes and a byte's two codes, which [a] reads at [2b + h]: the core
+   takes the bytes, and the heuristic unrolls the codes. Integers from -2 to 2
+   times codes from -8 to 7: every sum is exact. *)
 let codes = (32, 32, 64)
 
 let codes_kernel ?opts_to_apply dt =
@@ -4067,7 +4082,8 @@ let codes_kernel ?opts_to_apply dt =
   let x = Ops.cast (Ops.index a [ (i * int row) + (b * int 2) + h ]) Float32 in
   let sum = Ops.reduce (x * value) Add [ b; h ] in
   let store = Ops.store (Ops.index c [ (i * int n) + j ]) sum in
-  Ops.sink ~kernel:(Ops.kernel_info ?opts_to_apply ())
+  Ops.sink
+    ~kernel:(Ops.kernel_info ?opts_to_apply ())
     [ Ops.end_ store [ i; j ] ]
 
 let codes_on device dt =
@@ -4091,8 +4107,8 @@ let codes_on device dt =
   in
   let ((_, r) as device) = device () in
   let k ?opts_to_apply () = codes_kernel ?opts_to_apply dt in
-  (* The ranges each whole upcast of the heuristic's opts splits, replayed:
-     the codes, [h] of id 3. *)
+  (* The ranges each whole upcast of the heuristic's opts splits, replayed: the
+     codes, [h] of id 3. *)
   let unrolled =
     let module S = Postrange.Scheduler in
     let s = S.v (k ()) r in
@@ -4116,8 +4132,8 @@ let codes_on device dt =
     (on_a_core device k
        [ (1, of_ints a); (2, Array.map (fun v -> `Int (Bigint.of_int v)) w) ])
 
-(* Products of several reduce axes on each GPU present, whose core takes one
-   of them. *)
+(* Products of several reduce axes on each GPU present, whose core takes one of
+   them. *)
 let cores_on kind =
   let narrow = [ Dtype.Float16; Dtype.Bfloat16 ] in
   let id = Format.asprintf "%a" Dtype.pp in
@@ -4151,9 +4167,9 @@ let tensor_cores_on_cuda =
         mixed_on_cuda;
       cases
         "a product summed in one step of the core, with the splits after it, \
-         is the exact product"
-        ~id:(Format.asprintf "%a" Dtype.pp) [ Dtype.Float16; Dtype.Bfloat16 ]
-        (fun dt -> product_on_cuda (dt, (16, 1, 16), 0));
+         is the exact product" ~id:(Format.asprintf "%a" Dtype.pp)
+        [ Dtype.Float16; Dtype.Bfloat16 ] (fun dt ->
+          product_on_cuda (dt, (16, 1, 16), 0));
       prop ~count:24
         ~examples:
           [ (Dtype.Float16, (1, 1, 1), 0); (Dtype.Bfloat16, (1, 1, 1), 0) ]
@@ -4169,12 +4185,12 @@ let tensor_cores_on_cuda =
 
 (* Tensor cores written by hand
 
-   A kernel of [warps] warps, a [Local] range of warps and a [Warp] range of
-   32 lanes, computes one product of CUDA's 8 x 16 x 16 bfloat16 tensor core a
+   A kernel of [warps] warps, a [Local] range of warps and a [Warp] range of 32
+   lanes, computes one product of CUDA's 8 x 16 x 16 bfloat16 tensor core a
    warp: each thread loads the elements of its fragments of A and B
-   ({!Tc.frag_coords}), laid out by thread, and stores its four elements of
-   the product. With [words], it loads each two elements as one 32-bit word
-   and bitcasts its words to bfloat16. *)
+   ({!Tc.frag_coords}), laid out by thread, and stores its four elements of the
+   product. With [words], it loads each two elements as one 32-bit word and
+   bitcasts its words to bfloat16. *)
 
 let bf16_core =
   List.find
@@ -4204,22 +4220,25 @@ let by_hand ~warps ~words =
   in
   let out = Shape.param ~shape:[ Int (warps * 32 * 4) ] 0 Float32 in
   let store e =
-    Ops.store (Ops.index out [ at 4 e ])
+    Ops.store
+      (Ops.index out [ at 4 e ])
       (Ops.index d [ Ops.int ~dtype:Int32 e ])
   in
   Ops.sink
     ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
     [ Ops.end_ (Ops.group (List.init 4 store)) [ w; lane ] ]
 
-(* Warp [k]'s A, 16 by 16, and B, 16 by 8, of integers from -2 to 2, laid out
-   as its threads' fragments, and the product's elements as they hold them. *)
+(* Warp [k]'s A, 16 by 16, and B, 16 by 8, of integers from -2 to 2, laid out as
+   its threads' fragments, and the product's elements as they hold them. *)
 let by_hand_on_cuda (warps, words) =
   let d, r = on_cuda () in
   let fa, fb, fc = Tc.frag_coords bf16_core in
   let a = Array.init warps (fun k -> small_integers (2 * k) 256)
   and b = Array.init warps (fun k -> small_integers ((2 * k) + 1) 128) in
   let laid frag n x =
-    Array.init (warps * 32 * n) (fun i ->
+    Array.init
+      (warps * 32 * n)
+      (fun i ->
         let k = i / (32 * n) and lane = i / n mod 32 and e = i mod n in
         let row, col = frag.(lane).(e) in
         `Float (Float.of_int (x k row col)))
@@ -4235,8 +4254,7 @@ let by_hand_on_cuda (warps, words) =
   in
   let prg = compiled_for r (by_hand ~warps ~words) in
   equal (array Dtypes.value) (laid fc 4 product)
-    (List.assoc 0
-       (Run.on d prg [ (1, laid fa 8 a_at); (2, laid fb 4 b_at) ]))
+    (List.assoc 0 (Run.on d prg [ (1, laid fa 8 a_at); (2, laid fb 4 b_at) ]))
 
 (* [D[i] = bitcast uint16 (lane i of the bitcast of four words to eight
    bfloat16)]: the lanes of a bitcast are the words' halves, the low half
@@ -4252,7 +4270,8 @@ let halves () =
       Bfloat16
   in
   let store e =
-    Ops.store (Ops.index d [ Ops.int ~dtype:Int32 e ])
+    Ops.store
+      (Ops.index d [ Ops.int ~dtype:Int32 e ])
       (Ops.bitcast (Ops.index lanes [ Ops.int ~dtype:Int32 e ]) Uint16)
   in
   Ops.sink ~kernel:(Ops.kernel_info ~opts_to_apply:[] ()) (List.init 8 store)
@@ -4296,8 +4315,9 @@ let tensor_cores_by_hand =
           let prg = Codegen.to_program (by_hand ~warps:1 ~words:true) r in
           let wmmas = List.filter (is Wmma) (Ops.src (Ops.nth prg 1)) in
           equal ~msg:"tensor cores" int 1 (List.length wmmas));
-      prop "a bitcast of words to bfloat16 lanes takes each word's low half \
-            first, on the host"
+      prop
+        "a bitcast of words to bfloat16 lanes takes each word's low half \
+         first, on the host"
         words_gen
         (bitcast_halves (fun words ->
              Run.on_host
@@ -4309,9 +4329,7 @@ let tensor_cores_by_hand =
         words_gen
         (bitcast_halves (fun words ->
              let d, r = on_cuda () in
-             Run.on d
-               (compiled_for r (halves ()))
-               [ (1, words_values words) ]));
+             Run.on d (compiled_for r (halves ())) [ (1, words_values words) ]));
     ]
 
 (* Kernels whose builder fixed their threads
@@ -4733,9 +4751,7 @@ module Gated = struct
     let holds =
       match side with `First -> before | `Last -> Ops.logical_not before
     in
-    let at =
-      Ops.where holds ((i * int k) + kk) (Shape.const_like i `Invalid)
-    in
+    let at = Ops.where holds ((i * int k) + kk) (Shape.const_like i `Invalid) in
     let x = Ops.load (Ops.index a [ at ]) [] * ld b ((kk * int n) + j) in
     let sum = Ops.reduce x Op.Add [ kk ] in
     let rest = Ops.float ~dtype:Float32 rest_value in
@@ -5010,7 +5026,9 @@ let one_loop_each (_, r) =
       (fun u -> if is Range u then Some (Ops.axis_id u) else None)
       (Ops.src (Ops.nth prg 1))
   in
-  equal (list (list int)) (List.sort_uniq compare identities)
+  equal
+    (list (list int))
+    (List.sort_uniq compare identities)
     (List.sort compare identities)
 
 let group_opt top = Opt.Split { axis = 1; amount = 16; target = Local; top }
@@ -5175,10 +5193,10 @@ let staged_on_cuda pattern =
 let cuda_renderer () = renderer_for (target "CUDA" "CUDA" "sm_89")
 let host_renderer () = Lazy.force host_uncompiled
 
-(* A gated sum of 2880 terms a row, on the host: the gate bounds its loop
-   [where (fl <> 0, n, 0)], whose trips no literal states, and the sum still
-   runs in blocks of at most 256 terms, the gate bounding the blocks' loop.
-   Each block is [k]'s range with [256] after its identity. *)
+(* A gated sum of 2880 terms a row, on the host: the gate bounds its loop [where
+   (fl <> 0, n, 0)], whose trips no literal states, and the sum still runs in
+   blocks of at most 256 terms, the gate bounding the blocks' loop. Each block
+   is [k]'s range with [256] after its identity. *)
 let gated_blocks () =
   let r = host_renderer () in
   let k = Gated.product Stored ~dt:Float32 (4 * gate_block, 2880, gated_n) in
@@ -5188,11 +5206,12 @@ let gated_blocks () =
   let bounded u = is Where (Ops.nth u 0) in
   equal ~msg:"sums left in one chain" (list Uops.uop) []
     (Codegen.unblocked r sink);
-  equal ~msg:"blocks of the sum" int 1
-    (List.length (List.filter block ranges));
+  equal ~msg:"blocks of the sum" int 1 (List.length (List.filter block ranges));
   let blocks = List.find block ranges in
   let id = List.rev (List.tl (List.rev (Ops.axis_id blocks))) in
-  equal ~msg:"the blocks' loop is the gated one" (list (list int)) [ id ]
+  equal ~msg:"the blocks' loop is the gated one"
+    (list (list int))
+    [ id ]
     (List.map Ops.axis_id (List.filter bounded ranges))
 
 let reduces_under_gates =
@@ -5242,8 +5261,7 @@ let reduces_under_gates =
         "a sum gated by a clause its loads are gated by too, holding before \
          the row, on the host, is the reference to"
         ~id:(Printf.sprintf "row %d") [ 0; 1; 100; 191; 192 ] (some_rows `First);
-      cases "a loop the gate of its loads bounds stays one loop, for"
-        ~id:fst
+      cases "a loop the gate of its loads bounds stays one loop, for" ~id:fst
         [
           ("the host", host_renderer);
           ("Metal", fun () -> metal ());
@@ -5373,12 +5391,17 @@ let few_gen =
       (if heuristic then "the heuristic" else "no optimisation")
   in
   with_pp pp
-    (let+ m = size and+ k = trips and+ n = size and+ index = index
-     and+ rop = rop and+ gate = gate and+ heuristic = bool in
+    (let+ m = size
+     and+ k = trips
+     and+ n = size
+     and+ index = index
+     and+ rop = rop
+     and+ gate = gate
+     and+ heuristic = bool in
      { shape = (m, k, n); index; rop; gate; heuristic })
 
-(* What [few_kernel f] writes, evaluated node by node over [buffers], on
-   [out] filled with {!sentinel}. *)
+(* What [few_kernel f] writes, evaluated node by node over [buffers], on [out]
+   filled with {!sentinel}. *)
 let few_expected f buffers =
   let m, _, n = f.shape in
   let out = Array.make (m * n) (`Float sentinel) in
@@ -5403,8 +5426,7 @@ let few_trips device f =
   in
   let run = gated_runner device (few_kernel f) in
   equal (array Dtypes.value) (few_expected f buffers)
-    (List.assoc 0
-       (run ((0, floats (Array.make (m * n) sentinel)) :: buffers)))
+    (List.assoc 0 (run ((0, floats (Array.make (m * n) sentinel)) :: buffers)))
 
 (* The examples reach every cover; the draws add new kernels each run. Drawn
    alone, 32 cases miss a reduce of no trip or of one trip with odds 8e-4, a
@@ -5567,7 +5589,8 @@ let compiled_table kernels rows check =
   let made =
     lazy
       (try compiled_together (List.concat_map kernels rows)
-       with Invalid_argument _ | Failure _ | Renderer.Compiler.Compile_error _ ->
+       with
+       | Invalid_argument _ | Failure _ | Renderer.Compiler.Compile_error _ ->
          ())
   in
   fun row ->
@@ -8301,8 +8324,8 @@ let long_casts =
 
    A cast to Fp8e4m3 or Fp8e5m2 gives the value Dtype.truncate gives, folded,
    emulated or native: past the greatest finite value, Fp8e5m2's infinity from
-   61440, the tie to even past 57344, and Fp8e4m3's 448, an infinity included.
-   A kernel casts [fp8_values src] of each source type into both formats, and
+   61440, the tie to even past 57344, and Fp8e4m3's 448, an infinity included. A
+   kernel casts [fp8_values src] of each source type into both formats, and
    stores Fp8e5m2's infinities as constants into an Fp8e5m2 buffer, which a
    target writes through its own conversion. *)
 
@@ -8318,8 +8341,8 @@ let near_value =
 
 let near_values = array near_value
 
-(* [on_each_device law] is [law d] for the host and for each GPU, whose
-   tests skip without one. *)
+(* [on_each_device law] is [law d] for the host and for each GPU, whose tests
+   skip without one. *)
 let on_each_device law =
   [
     group "on the host" [ law (fun () -> Rig.host) ];
@@ -8333,15 +8356,27 @@ let fp8_sources = Dtype.[ Float32; Float64; Float16; Int32 ]
 
 let fp8_values src =
   let floats =
-    [ 448.; 464. -. 0x1p-15; 464.; 464. +. 0x1p-15; 480.; 57344.;
-      61440. -. 0x1p-8; 61440.; 61440. +. 0x1p-8; 65536.; 1e10;
-      Float.infinity ]
+    [
+      448.;
+      464. -. 0x1p-15;
+      464.;
+      464. +. 0x1p-15;
+      480.;
+      57344.;
+      61440. -. 0x1p-8;
+      61440.;
+      61440. +. 0x1p-8;
+      65536.;
+      1e10;
+      Float.infinity;
+    ]
   in
   let xs =
     match (src : Dtype.t) with
     | Float64 -> floats @ [ Float.pred 61440.; Float.succ 61440.; 1e300 ]
     | Float16 -> [ 448.; 464.; 480.; 57344.; 61440.; 65504.; Float.infinity ]
-    | Int32 -> [ 448.; 464.; 480.; 57344.; 61439.; 61440.; 65536.; 0x1p31 -. 1. ]
+    | Int32 ->
+        [ 448.; 464.; 480.; 57344.; 61439.; 61440.; 65536.; 0x1p31 -. 1. ]
     | _ -> floats
   in
   let xs = xs @ List.map Float.neg xs in
@@ -8353,8 +8388,8 @@ let fp8_values src =
          else `Int (Bigint.of_float x))
        xs)
 
-(* A narrow type's elements move as the unsigned integers of their width,
-   which an emulating target stores them as. *)
+(* A narrow type's elements move as the unsigned integers of their width, which
+   an emulating target stores them as. *)
 let held dt = if Dtype.equal dt Float16 then Dtype.Uint16 else dt
 
 let fp8_kernel src n =
@@ -8363,7 +8398,9 @@ let fp8_kernel src n =
   let x = at 2 (held src) in
   let x = if Dtype.equal (held src) src then x else Ops.bitcast x src in
   let code y = Ops.bitcast y Uint8 in
-  let infinity s = Ops.float ~dtype:Fp8e5m2 (Float.copy_sign Float.infinity s) in
+  let infinity s =
+    Ops.float ~dtype:Fp8e5m2 (Float.copy_sign Float.infinity s)
+  in
   Ops.sink
     ~kernel:(Ops.kernel_info ~name:"fp8_casts" ~opts_to_apply:[] ())
     [
@@ -8889,16 +8926,25 @@ let of_int dt n = Dtype.truncate dt (`Int (Bigint.of_int n))
 (* The least and greatest values, their neighbours, and -1 to 2. *)
 let edges dt =
   let near v d = Dtype.truncate dt Dtype.Value.(v + of_int d) in
-  [ Dtype.min dt; near (Dtype.min dt) 1; of_int dt (-1); of_int dt 0;
-    of_int dt 1; of_int dt 2; near (Dtype.max dt) (-1); Dtype.max dt ]
+  [
+    Dtype.min dt;
+    near (Dtype.min dt) 1;
+    of_int dt (-1);
+    of_int dt 0;
+    of_int dt 1;
+    of_int dt 2;
+    near (Dtype.max dt) (-1);
+    Dtype.max dt;
+  ]
 
 (* Shifts by counts of any size
 
    A count is a number of bits, not a value of its operand's type: a weak
    literal or a weak expression past the type's range, or past the width, must
-   not wrap there. Written against what a count means: past the width of [dt]
-   a left shift is 0 and a right shift the sign fill; below it, [x 2^k] modulo
-   [2^w] and the floor of [x / 2^k]. [shifted] computes it on the type's bits. *)
+   not wrap there. Written against what a count means: past the width of [dt] a
+   left shift is 0 and a right shift the sign fill; below it, [x 2^k] modulo
+   [2^w] and the floor of [x / 2^k]. [shifted] computes it on the type's
+   bits. *)
 
 let shifted dt op x k : Dtype.value =
   let past = Bigint.geq k (Bigint.of_int (Dtype.bitsize dt)) in
@@ -8911,15 +8957,13 @@ let shifted dt op x k : Dtype.value =
 
 (* A power of two and its neighbours. *)
 let around p = Bigint.[ pred p; p; succ p ]
-
 let power n = Bigint.shift_left Bigint.one n
 
 (* Counts either side of the width and of 2^8, 2^16, 2^32, 2^63 and 2^64. *)
 let count_literals dt =
   let w = Bigint.of_int (Dtype.bitsize dt) in
   List.sort_uniq Bigint.compare
-    (List.concat_map around
-       (w :: List.map power [ 8; 16; 32; 63; 64 ]))
+    (List.concat_map around (w :: List.map power [ 8; 16; 32; 63; 64 ]))
 
 (* A weak expression [v + c - 2], at [v] = 2. *)
 let count_expressions dt =
@@ -8928,7 +8972,9 @@ let count_expressions dt =
 
 let shift_lanes = 8
 let wide_bound = max_int - 1
-let v_name = "shift_v" and wide_name = "shift_wide"
+
+let v_name = "shift_v"
+and wide_name = "shift_wide"
 
 (* The kernel's shifts: literal counts, weak expressions [v + c - 2] of a
    variable bound at 2, and [wide + 1] of a variable whose bounds exceed every
@@ -8984,9 +9030,7 @@ let shift_counts_program =
 
 let shift_counts_compute d (dt, xs, wide) =
   let w = Dtype.bitsize dt in
-  let shifted_by o c x =
-    shifted dt o (Dtype.Value.to_z x) c
-  in
+  let shifted_by o c x = shifted dt o (Dtype.Value.to_z x) c in
   let references = shift_counts_references dt ~wide in
   let count_past =
     List.exists (fun (_, c) -> Bigint.geq c (Bigint.of_int w)) references
@@ -9015,15 +9059,13 @@ let shift_counts_compute d (dt, xs, wide) =
     [ (v_name, `Int (Bigint.of_int 2)); (wide_name, `Int (Bigint.of_int wide)) ]
   in
   let writes =
-    Interpreter.writes ~vars:bound ~buffers:[ (0, xs) ]
-      (shift_counts_kernel dt)
+    Interpreter.writes ~vars:bound ~buffers:[ (0, xs) ] (shift_counts_kernel dt)
   in
   let want =
     List.concat
       (List.mapi
          (fun j r ->
-           Array.to_list
-             (Array.mapi (fun i v -> (j + 1, i, v)) (expected r)))
+           Array.to_list (Array.mapi (fun i v -> (j + 1, i, v)) (expected r)))
          references)
   in
   let pp_write ppf (s, i, v) =
@@ -9039,7 +9081,8 @@ let shift_counts_gen =
   let* dt = of_list ~pp:Dtype.pp Dtype.ints in
   let e = edges dt in
   let any = map (of_int dt) int in
-  let+ xs = array ~size:(constant shift_lanes) (frequency [ (3, of_list e); (1, any) ])
+  let+ xs =
+    array ~size:(constant shift_lanes) (frequency [ (3, of_list e); (1, any) ])
   and+ wide =
     frequency
       [
@@ -9078,28 +9121,29 @@ let square_wrapping =
   in
   group "constants past the width"
     ([
-      by_type "a square of a product whose constant squares to 0 is 0"
-        (fun dt -> List.map (fun (_, _, k) -> k) (squares dt))
-        square_wraps;
-      by_type "like terms whose factors sum past the width wrap"
-        (fun dt -> List.map (fun (_, _, k) -> k) (like_terms dt))
-        like_terms_wrap;
-      by_type "a weak divisor past the width divides as its value there"
-        (fun dt -> List.map (fun (_, _, _, k) -> k) (divisor_kernels dt))
-        divisors_wrap;
-      by_type "a literal computes as its value at the operation's type"
-        (fun dt -> List.map snd (literal_kernels dt))
-        literals_compute;
-      test "a product or conjunction by a literal that is 0 at its type is 0"
-        zero_at_the_width;
-      test "a shift by a weak expression count keeps the count whole"
-        shift_counts_stay_numbers;
-      test "a shift by a weak count past 64 bits is refused or past the width"
-        shift_counts_past_64_bits;
-    ]
+       by_type "a square of a product whose constant squares to 0 is 0"
+         (fun dt -> List.map (fun (_, _, k) -> k) (squares dt))
+         square_wraps;
+       by_type "like terms whose factors sum past the width wrap"
+         (fun dt -> List.map (fun (_, _, k) -> k) (like_terms dt))
+         like_terms_wrap;
+       by_type "a weak divisor past the width divides as its value there"
+         (fun dt -> List.map (fun (_, _, _, k) -> k) (divisor_kernels dt))
+         divisors_wrap;
+       by_type "a literal computes as its value at the operation's type"
+         (fun dt -> List.map snd (literal_kernels dt))
+         literals_compute;
+       test "a product or conjunction by a literal that is 0 at its type is 0"
+         zero_at_the_width;
+       test "a shift by a weak expression count keeps the count whole"
+         shift_counts_stay_numbers;
+       test "a shift by a weak count past 64 bits is refused or past the width"
+         shift_counts_past_64_bits;
+     ]
     @ on_each_device
         (shift_counts_prop
-           "a shift by a literal or weak count of any size computes the shift"))
+           "a shift by a literal or weak count of any size computes the shift")
+    )
 
 (* Accumulators of a count of lanes that is no power of two *)
 
@@ -10592,9 +10636,9 @@ let int_powers =
    An exponent is a number, not a value of its base's type: a weak literal or a
    weak expression past the base's type must not wrap there. [powered dt b e] is
    the power on [dt]'s bits, by squares and products at the type's width: an
-   integer to a negative power truncates towards 0, so it is 0 but for 1 and,
-   in a signed type, -1. Its kernel is one per type, compiled once; Clang
-   takes most of two seconds for the eight, cold. *)
+   integer to a negative power truncates towards 0, so it is 0 but for 1 and, in
+   a signed type, -1. Its kernel is one per type, compiled once; Clang takes
+   most of two seconds for the eight, cold. *)
 
 let powered dt b e : Dtype.value =
   let two = Bigint.of_int 2 in
@@ -10603,7 +10647,9 @@ let powered dt b e : Dtype.value =
     let rec go acc b e =
       if Bigint.sign e = 0 then acc
       else
-        let acc = if Bigint.divisible e two then acc else Bigint.(rem (mul acc b) m) in
+        let acc =
+          if Bigint.divisible e two then acc else Bigint.(rem (mul acc b) m)
+        in
         go acc Bigint.(rem (mul b b) m) (Bigint.shift_right e 1)
     in
     Dtype.truncate dt (`Int (go Bigint.one (Bigint.rem b m) e))
@@ -10636,8 +10682,7 @@ let pow_kernel dt =
   let pow e = Ops.alu x Op.Pow [ e ] in
   let es = pow_exponents dt in
   let values =
-    pow loaded
-    :: List.map (fun e -> pow (lit e)) es
+    (pow loaded :: List.map (fun e -> pow (lit e)) es)
     @ List.map
         (fun e -> Ops.pow x Ops.O.(v + lit (Bigint.sub e (Bigint.of_int 2))))
         es
@@ -10646,8 +10691,7 @@ let pow_kernel dt =
     ~kernel:(Ops.kernel_info ~name:"powers" ~opts_to_apply:[] ())
     [
       Ops.end_
-        (Ops.group
-           (List.mapi (fun j p -> Ops.store (at (j + 2)) p) values))
+        (Ops.group (List.mapi (fun j p -> Ops.store (at (j + 2)) p) values))
         [ i ];
     ]
 
@@ -10678,7 +10722,9 @@ let pow_compute d (dt, xs, es) =
        xs);
   let zeros = Array.make pow_lanes (of_int dt 0) in
   let out =
-    Run.on ~vars:[ (pow_v, 2) ] d (pow_program d dt)
+    Run.on
+      ~vars:[ (pow_v, 2) ]
+      d (pow_program d dt)
       ((0, xs) :: (1, es) :: List.init n_stores (fun j -> (j + 2, zeros)))
   in
   let by e x = powered dt (Dtype.Value.to_z x) e in
@@ -10697,9 +10743,7 @@ let pow_compute d (dt, xs, es) =
   in
   List.iteri
     (fun j want ->
-      let msg =
-        Format.asprintf "%a ** %s" Dtype.pp dt (exponent_name j)
-      in
+      let msg = Format.asprintf "%a ** %s" Dtype.pp dt (exponent_name j) in
       equal ~msg near_values want (List.assoc (j + 2) out))
     expected;
   (* The same kernel through the interpreter. *)
@@ -10724,10 +10768,7 @@ let pow_compute d (dt, xs, es) =
 let pow_gen =
   let open Gen in
   let* dt = of_list ~pp:Dtype.pp Dtype.ints in
-  let bases =
-    edges dt
-    @ List.map (of_int dt) [ 3; 5; -2 ]
-  in
+  let bases = edges dt @ List.map (of_int dt) [ 3; 5; -2 ] in
   let any = map (of_int dt) int in
   let exponents =
     (* Exponents of the base's type: 0, 1, -1, 2, the width and the type's
@@ -10741,10 +10782,9 @@ let pow_gen =
     @ [ Dtype.max dt ]
   in
   let+ xs =
-    array ~size:(constant pow_lanes) (frequency [ (3, of_list bases); (1, any) ])
-  and+ es =
-    array ~size:(constant pow_lanes) (of_list exponents)
-  in
+    array ~size:(constant pow_lanes)
+      (frequency [ (3, of_list bases); (1, any) ])
+  and+ es = array ~size:(constant pow_lanes) (of_list exponents) in
   (dt, xs, es)
 
 let pow_prop =
@@ -10752,8 +10792,10 @@ let pow_prop =
     (Gen.with_pp
        (fun ppf (dt, xs, es) ->
          Format.fprintf ppf "%a: %a ** %a" Dtype.pp dt
-           (Testable.pp (array Dtypes.value)) xs
-           (Testable.pp (array Dtypes.value)) es)
+           (Testable.pp (array Dtypes.value))
+           xs
+           (Testable.pp (array Dtypes.value))
+           es)
        pow_gen)
     (fun c -> pow_compute Rig.host c)
 
@@ -12287,9 +12329,8 @@ let call_beside_read ?opts () =
       Ops.store (first_cell d) (first_cell a);
     ]
 
-(* Over a weak [l < 64], a loop whose trip adds 1 to the row [X[256 l + j]]
-   over a weak [j < 256], then counts [F[l]] down, repeated while it is above
-   0. *)
+(* Over a weak [l < 64], a loop whose trip adds 1 to the row [X[256 l + j]] over
+   a weak [j < 256], then counts [F[l]] down, repeated while it is above 0. *)
 let repeated_row ?opts () =
   let x = int_param ~name:"X" 0 (64 * 256) and f = int_param ~name:"F" 1 64 in
   let l = Ops.range ~axis_type:Weak (Int 64) [ 0 ]
@@ -12302,17 +12343,18 @@ let repeated_row ?opts () =
   let fr = Ops.after f [ row ] in
   let left = Ops.O.(element fr l - i32 1) in
   let step =
-    Ops.backedge (Ops.store (element fr l) left) ~loop:t
+    Ops.backedge
+      (Ops.store (element fr l) left)
+      ~loop:t
       ~cond:Ops.O.(i32 0 < left)
   in
   weak_kernel ?opts [ Ops.end_ step [ l ] ]
 
-(* Over weak [i < 32] and [j < 32], a loop whose trip adds [Σ_r A[i, r] B[r,
-   j]] over [r < 128] of float16 operands, summed in float32, to [C[i, j]],
-   then counts [F[i, j]] down, repeated while it is above 0: the sum over [r]
-   reads [A] as each trip leaves it, so it runs inside the back edge, and [i]
-   and [j] around it. A tensor core's first choice of axes takes [j], [i] and
-   [r]. *)
+(* Over weak [i < 32] and [j < 32], a loop whose trip adds [Σ_r A[i, r] B[r, j]]
+   over [r < 128] of float16 operands, summed in float32, to [C[i, j]], then
+   counts [F[i, j]] down, repeated while it is above 0: the sum over [r] reads
+   [A] as each trip leaves it, so it runs inside the back edge, and [i] and [j]
+   around it. A tensor core's first choice of axes takes [j], [i] and [r]. *)
 let repeated_product () =
   let m = 32 and k = 128 and n = 32 in
   let c = Shape.param ~shape:[ Ops.Int (m * n) ] 0 Float32
@@ -12336,13 +12378,14 @@ let repeated_product () =
   let step =
     Ops.backedge
       (Ops.store (element fr ((i * int n) + j)) left)
-      ~loop:t ~cond:(i32 0 < left)
+      ~loop:t
+      ~cond:(i32 0 < left)
   in
   weak_kernel [ Ops.end_ step [ i; j ] ]
 
-(* Over a weak [l < 64], a loop whose trip adds 1 to the row [X[w l + j]] over
-   a weak [j < w], [w] of 16384, repeated while [X[w l]] is below [T[l]]:
-   every store depends on [j], the larger range. *)
+(* Over a weak [l < 64], a loop whose trip adds 1 to the row [X[w l + j]] over a
+   weak [j < w], [w] of 16384, repeated while [X[w l]] is below [T[l]]: every
+   store depends on [j], the larger range. *)
 let repeated_wide_row () =
   let w = 16384 in
   let x = int_param ~name:"X" 0 (64 * w) and bound = int_param ~name:"T" 1 64 in
@@ -12541,8 +12584,7 @@ let lanes_and_threads =
           equal (list string) [ "gidx0"; "lidx0" ]
             (threads_on_cuda (fun () -> repeated_row ())));
       test "a range inside a back edge takes no local split" (fun () ->
-          raises_match (Exn.invalid_arg ~sub:"takes no threads")
-            (fun () ->
+          raises_match (Exn.invalid_arg ~sub:"takes no threads") (fun () ->
               Codegen.to_program
                 (repeated_row ~opts:[ local 1 16 ] ())
                 (cuda_target ())));

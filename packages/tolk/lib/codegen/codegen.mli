@@ -89,22 +89,21 @@ val full_rewrite_to_sink :
     is computed in a float32 and rounded once from there.
 
     The lowered kernel computes what [ast] computes, each operation on floats
-    but a sum's additions rounded once to its type, except that a
-    transcendental function is within the bound of its decomposition
-    ({!Transcendental.val-patterns}) and a target that flushes subnormals
-    reads and writes them as zeros of their sign. A float sum adds its terms
-    in the order its optimisations give it: an unrolled reduce adds its lanes
-    in place and adds that partial into the thread's running sum (above); a
-    tensor core's step adds its products at once, aligning and truncating
-    them; a workgroup adds its threads' partials in order; and a sum the
-    schedule splits into two kernels adds the second's partials in order.
-    Where [ren] writes a multiply-add of float32 or float64 values, a product
-    is added into its running sum, or into its unrolled lanes' partial, as one
-    multiply-add, rounded once, the first lane's product of a partial rounded
-    alone. A term of a sum of [n] terms so passes at most
-    [⌈5 min(n, 256) / 4⌉ + ⌈n / 128⌉] roundings, a core's step counting [5/4]
-    a product, and [s - 1] more where the schedule splits the sum into [s]
-    partials.
+    but a sum's additions rounded once to its type, except that a transcendental
+    function is within the bound of its decomposition
+    ({!Transcendental.val-patterns}) and a target that flushes subnormals reads
+    and writes them as zeros of their sign. A float sum adds its terms in the
+    order its optimisations give it: an unrolled reduce adds its lanes in place
+    and adds that partial into the thread's running sum (above); a tensor core's
+    step adds its products at once, aligning and truncating them; a workgroup
+    adds its threads' partials in order; and a sum the schedule splits into two
+    kernels adds the second's partials in order. Where [ren] writes a
+    multiply-add of float32 or float64 values, a product is added into its
+    running sum, or into its unrolled lanes' partial, as one multiply-add,
+    rounded once, the first lane's product of a partial rounded alone. A term of
+    a sum of [n] terms so passes at most [⌈5 min(n, 256) / 4⌉ + ⌈n / 128⌉]
+    roundings, a core's step counting [5/4] a product, and [s - 1] more where
+    the schedule splits the sum into [s] partials.
 
     Once its workgroup barriers are placed, the kernel is checked
     ({!Uniform.check}) whatever the setting {!Setting.spec}: a barrier or a
@@ -154,27 +153,26 @@ val to_program :
 (** [to_program ~beam ~samples ast ren] is the program of [ast] for [ren]: an
     {!Op.Program} whose argument is its {!Ops.program_info} for [ren]'s target,
     and whose sources are:
-    + the lowered sink ({!full_rewrite_to_sink}, optimised unless [ast]'s
-      kernel information is [optimized]), whose kernel information holds the
-      program's cost estimates: {!Renderer.Estimates.of_uops} of the sink
-      linearized ({!Linearizer.linearize}), not counting index arithmetic;
+    + the lowered sink ({!full_rewrite_to_sink}, optimised unless [ast]'s kernel
+      information is [optimized]), whose kernel information holds the program's
+      cost estimates: {!Renderer.Estimates.of_uops} of the sink linearized
+      ({!Linearizer.linearize}), not counting index arithmetic;
     + an {!Op.Linear} of the instructions: the sink linearized
       ({!Linearizer.linearize}), gated stores made conditional
       ({!pm_linearize_cleanups}), and each {!Op.Alloc} made a {!Op.Buffer};
     + an {!Op.Source} of the source [ren] writes for them;
     + an {!Op.Binary} of that source compiled by [ren]'s compiler
-      ({!Renderer.Compiler.compile_cached}), without what shows the kernel to
-      a reader: its comments, such as a GPU kernel's launch sizes, its name,
-      the kernel being {!symbol} in the binary, and its parameters' names,
-      which show their buffers' sizes, each parameter being [tolk_argN] for
-      its slot [N] unless the kernel's name is one of these names. Kernels
-      whose sources differ in those alone, as kernels of one operation over
-      two extents or over buffers of two sizes may, take one binary, which
-      each launch runs over its own sizes. On the host, {!symbol} is the
-      entry the host's launches call, [f (p, first, end)], [p] pointing to
-      the kernel's arguments laid out as {!Renderer.Tiny_elf.layout} lays them:
-      a split program's call runs its loop's trips from [first] to [end - 1],
-      up to its last.
+      ({!Renderer.Compiler.compile_cached}), without what shows the kernel to a
+      reader: its comments, such as a GPU kernel's launch sizes, its name, the
+      kernel being {!symbol} in the binary, and its parameters' names, which
+      show their buffers' sizes, each parameter being [tolk_argN] for its slot
+      [N] unless the kernel's name is one of these names. Kernels whose sources
+      differ in those alone, as kernels of one operation over two extents or
+      over buffers of two sizes may, take one binary, which each launch runs
+      over its own sizes. On the host, {!symbol} is the entry the host's
+      launches call, [f (p, first, end)], [p] pointing to the kernel's arguments
+      laid out as {!Renderer.Tiny_elf.layout} lays them: a split program's call
+      runs its loop's trips from [first] to [end - 1], up to its last.
 
     Lowering adds no access past a buffer: the trips that padding adds, as a
     padded running sum's ({!full_rewrite_to_sink}), are gated.
@@ -187,18 +185,17 @@ val to_program :
     instructions; such a program must have been made as a body another kernel
     calls ({!Ops.kernel_info.kernel} [false]) where [ren] packs arguments
     ({!Renderer.t.packed_args}), and is refused otherwise, its arguments being
-    packed for a launch. A call of a compiled program is refused. Each body is named
-    after its call ({!Helpers.to_function_name}), a second body of one name in
-    [ast] followed by [_1], and so on. The renderer writes such a body as a
-    function ({!Cstyle}). A body that stores to LOCAL memory writes each of its
-    call's LOCAL arguments, and one that loads from LOCAL memory reads them:
-    workgroup barriers order these accesses against the program's, as they
-    order the program's own, a read of a written buffer waiting at one and a
-    loop that writes and reads a buffer ending each trip with one. A body
-    is a scope of its own: the program's loops, the slots of its variables
-    (after those of its parameters) and of the storage it makes (after its own)
-    do not depend on a body's, even where a node of the body is one of the
-    program's.
+    packed for a launch. A call of a compiled program is refused. Each body is
+    named after its call ({!Helpers.to_function_name}), a second body of one
+    name in [ast] followed by [_1], and so on. The renderer writes such a body
+    as a function ({!Cstyle}). A body that stores to LOCAL memory writes each of
+    its call's LOCAL arguments, and one that loads from LOCAL memory reads them:
+    workgroup barriers order these accesses against the program's, as they order
+    the program's own, a read of a written buffer waiting at one and a loop that
+    writes and reads a buffer ending each trip with one. A body is a scope of
+    its own: the program's loops, the slots of its variables (after those of its
+    parameters) and of the storage it makes (after its own) do not depend on a
+    body's, even where a node of the body is one of the program's.
 
     A launch ({!Shape.is_launch}) runs its members at once. Each member is
     lowered as a kernel of its own, with its optimisations (a member that asks
@@ -230,14 +227,13 @@ val to_program :
     its target.
 
     Programs are kept: a second call with an [ast] equal to the first's, a
-    renderer of the same name and target whose compiler has the same name of
-    its toolchain and options ({!Renderer.Compiler.cachekey}), if any, and the
-    same values of the settings and variables that shape what compilation
-    makes ({!Setting.shaping}) returns the program the first made.
-    [to_program] may be called from several domains at once, and makes each
-    program once: a call that asks for a program another domain is making
-    waits for it. A call that raises keeps nothing, and the next call makes the
-    program anew.
+    renderer of the same name and target whose compiler has the same name of its
+    toolchain and options ({!Renderer.Compiler.cachekey}), if any, and the same
+    values of the settings and variables that shape what compilation makes
+    ({!Setting.shaping}) returns the program the first made. [to_program] may be
+    called from several domains at once, and makes each program once: a call
+    that asks for a program another domain is making waits for it. A call that
+    raises keeps nothing, and the next call makes the program anew.
 
     Programs are also kept on disk ({!Helpers.Diskcache}, table ["to_program"]),
     for later processes, up to their source: a program is read back under the
@@ -248,8 +244,8 @@ val to_program :
     read back is not checked against {!Spec.program} again. An entry that does
     not read as a program up to its source is made anew and replaced. A program
     is kept on disk only while its compiler keeps its binaries there, and the
-    program of a kernel that asks for a beam search, or of a launch one of
-    whose members does, is not.
+    program of a kernel that asks for a beam search, or of a launch one of whose
+    members does, is not.
 
     When the setting {!Setting.debug} is [3] or more, the optimisations applied
     are printed on standard output, from [4] the source too, and from [7] the
@@ -257,10 +253,10 @@ val to_program :
     read back from disk too.
 
     Raises [Invalid_argument] if [ast] is not an {!Op.Sink} with kernel
-    information, if a call of a sink inside it has no name, if a launch's
-    member has a symbolic launch dimension or split, or as
-    {!full_rewrite_to_sink} does. Raises
-    {!Renderer.Compiler.Compile_error} if the compiler rejects the source. *)
+    information, if a call of a sink inside it has no name, if a launch's member
+    has a symbolic launch dimension or split, or as {!full_rewrite_to_sink}
+    does. Raises {!Renderer.Compiler.Compile_error} if the compiler rejects the
+    source. *)
 
 val to_programs :
   ?beam:
@@ -299,13 +295,13 @@ val symbol : string
     ({!to_program}), by which a launch runs it. *)
 
 val program_key : Ops.t -> Renderer.t -> string
-(** [program_key ast ren] is the key under which {!to_program} keeps the
-    program of the kernel's sink [ast] for [ren], in memory and on disk: two
-    kernels of one key take one program. Kernels that differ only in the order
-    of a commutative index operation's operands have one key, and one program
-    made from either, with one source. The key names [ren] by its name, target
-    and compiler, and no device: renderers that agree in those make one
-    program ({!Renderer}). *)
+(** [program_key ast ren] is the key under which {!to_program} keeps the program
+    of the kernel's sink [ast] for [ren], in memory and on disk: two kernels of
+    one key take one program. Kernels that differ only in the order of a
+    commutative index operation's operands have one key, and one program made
+    from either, with one source. The key names [ren] by its name, target and
+    compiler, and no device: renderers that agree in those make one program
+    ({!Renderer}). *)
 
 val searched_width : Ops.t -> int
 (** [searched_width ast] is the widest beam search the kernel's sink [ast] asks
@@ -313,19 +309,18 @@ val searched_width : Ops.t -> int
     searched as a kernel of its own. [0] asks for none. *)
 
 val programs : unit -> int
-(** [programs ()] is the number of programs {!to_program} and {!read} have
-    made in this process, from their kernels or read back from disk. A call
-    that finds its program kept in memory makes none, and one that raises or
-    reads none makes none. *)
+(** [programs ()] is the number of programs {!to_program} and {!read} have made
+    in this process, from their kernels or read back from disk. A call that
+    finds its program kept in memory makes none, and one that raises or reads
+    none makes none. *)
 
 val read : Ops.t -> Renderer.t -> Ops.t option
 (** [read ast ren] is the program {!to_program} returns for [ast] and [ren] when
     it can do so without rendering or compiling: the program this process has
     made under the same key, or else one kept on disk whose binary its
-    compiler's table keeps too, which [read] then keeps as {!to_program}
-    would. It is [None] otherwise, and then renders, compiles, shows and keeps
-    nothing. It waits for no program being made: one another domain is making
-    is [None].
+    compiler's table keeps too, which [read] then keeps as {!to_program} would.
+    It is [None] otherwise, and then renders, compiles, shows and keeps nothing.
+    It waits for no program being made: one another domain is making is [None].
 
     Raises [Invalid_argument] as {!to_program} does before rendering. *)
 
@@ -359,15 +354,15 @@ val workgroups :
     domains ({!Worker.map}). *)
 
 val pack_args : Ops.t -> Ops.t list -> Ops.t
-(** [pack_args sink params] is the lowered kernel [sink] reading its
-    parameters [params] as bytes: one parameter, [args], of eight bytes per
-    parameter, holds each at its offset ({!Renderer.Tiny_elf.iter_sig}). A
-    scalar is the value loaded there, and a buffer the address loaded there,
-    read as the buffer ({!Op.Refparam}). [params] must be in slot order, the
-    order a launch lays the arguments out in; another order reads the wrong
-    bytes. {!linearize} packs so, after taking its estimates, the parameters
-    of a kernel the runtime launches ({!Ops.kernel_info.kernel}) for a
-    renderer with {!Renderer.t.packed_args}. *)
+(** [pack_args sink params] is the lowered kernel [sink] reading its parameters
+    [params] as bytes: one parameter, [args], of eight bytes per parameter,
+    holds each at its offset ({!Renderer.Tiny_elf.iter_sig}). A scalar is the
+    value loaded there, and a buffer the address loaded there, read as the
+    buffer ({!Op.Refparam}). [params] must be in slot order, the order a launch
+    lays the arguments out in; another order reads the wrong bytes. {!linearize}
+    packs so, after taking its estimates, the parameters of a kernel the runtime
+    launches ({!Ops.kernel_info.kernel}) for a renderer with
+    {!Renderer.t.packed_args}. *)
 
 val linearize : ?optimize:bool -> Ops.t -> Renderer.t -> Ops.t
 (** [linearize ~optimize ast ren] is the program of the kernel's sink [ast] for
@@ -375,8 +370,8 @@ val linearize : ?optimize:bool -> Ops.t -> Renderer.t -> Ops.t
     two of {!to_program}'s, the lowered sink ({!full_rewrite_to_sink}
     [~optimize], [optimize] defaulting to whether [ast]'s kernel information is
     not [optimized]) and the {!Op.Linear} of its instructions, and whose
-    argument is its {!Ops.program_info}. It renders, compiles and keeps
-    nothing. A kernel whose optimisations are applied
+    argument is its {!Ops.program_info}. It renders, compiles and keeps nothing.
+    A kernel whose optimisations are applied
     ({!Postrange.Scheduler.get_optimized_ast}), lowered with [optimize], is the
     program {!to_program} makes of the kernel it was optimised from with those
     optimisations: a search times that program ({!Search.beam_search}).
@@ -389,8 +384,8 @@ val compile : Ops.t -> Renderer.t -> Ops.t
     nowhere: neither the program, in memory or on disk, nor its binary, which
     [ren]'s compiler makes ({!Renderer.Compiler.compile}) without reading or
     filling its disk cache table, so that {!Setting.assert_compile} does not
-    apply. A beam search hands it a renderer whose compiler reads and fills
-    that table ({!Search.beam_search}).
+    apply. A beam search hands it a renderer whose compiler reads and fills that
+    table ({!Search.beam_search}).
 
     When the setting {!Setting.debug} is [4] or more, the source is printed on
     standard output, and from [7] the binary is disassembled.
@@ -410,8 +405,8 @@ val blocked_sums :
   Ops.t
 (** [blocked_sums ~optimize ~beam ~samples ast ren] is [ast] lowered as
     {!full_rewrite_to_sink} lowers it, up to its reductions: each float sum of
-    more than 256 terms a thread nested into blocks of at most 256 terms,
-    whose sums an outer reduce adds in order. *)
+    more than 256 terms a thread nested into blocks of at most 256 terms, whose
+    sums an outer reduce adds in order. *)
 
 val linearize_taking : lowered -> Ops.t -> Renderer.t -> Ops.t
 (** [linearize_taking lowered ast ren] is {!linearize}[ ast ren], its lowered
@@ -428,17 +423,15 @@ val prepared : Ops.t -> Ops.t
     {!Postrange.apply_opts}: lowered by the passes before the optimisations. *)
 
 val unblocked : Renderer.t -> Ops.t -> Ops.t list
-(** [unblocked ren sink] is each float [Add] reduce of [sink], a
-    {!blocked_sums} result, whose running sum takes more than 256 terms a
-    thread and is neither an outer sum of blocks nor a stated exception: a
-    range whose bound is neither a literal nor a selection between literals,
-    or accumulators past 320 bytes a thread on a renderer with local threads.
-    A range a gate bounds, [where g n 0], counts its [n] trips. For the
-    tests. *)
+(** [unblocked ren sink] is each float [Add] reduce of [sink], a {!blocked_sums}
+    result, whose running sum takes more than 256 terms a thread and is neither
+    an outer sum of blocks nor a stated exception: a range whose bound is
+    neither a literal nor a selection between literals, or accumulators past 320
+    bytes a thread on a renderer with local threads. A range a gate bounds,
+    [where g n 0], counts its [n] trips. For the tests. *)
 
 val index_lane : Indexing.memo -> Ops.t -> int list -> Ops.t
 (** [index_lane memo x lane] is [x] indexed at the constants [lane], the index
     moved through [x]'s movements to the node they view as {!Prepare.pm_mops}
-    moves an index of a movement. Each movement's result is read from [memo],
-    or computed and kept there ({!Indexing.apply_movement_op}). For the
-    tests. *)
+    moves an index of a movement. Each movement's result is read from [memo], or
+    computed and kept there ({!Indexing.apply_movement_op}). For the tests. *)

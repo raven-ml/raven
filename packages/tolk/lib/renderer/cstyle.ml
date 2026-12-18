@@ -1387,15 +1387,15 @@ let render render_kernel l uops =
 
 (* Long kernels
 
-   A compiler's passes grow faster than the function they read: Clang takes
-   308 s for a kernel of 80 000 statements, in EarlyCSE and in the register
+   A compiler's passes grow faster than the function they read: Clang takes 308
+   s for a kernel of 80 000 statements, in EarlyCSE and in the register
    allocator as much as anywhere, and no flag changes that. A long host kernel
    is written as functions of at most [piece] operations, which its body calls
-   in order, so each stays short. Operations are counted with those written
-   into their reader, since a chain of values read once is one statement.
-   Statements keep their order, but for the buffers a kernel declares, which
-   move to its start, so the kernel computes the same bits. A statement of
-   more operations than a function holds is a function of its own.
+   in order, so each stays short. Operations are counted with those written into
+   their reader, since a chain of values read once is one statement. Statements
+   keep their order, but for the buffers a kernel declares, which move to its
+   start, so the kernel computes the same bits. A statement of more operations
+   than a function holds is a function of its own.
 
    A value read outside the function that declares it lives in a frame on the
    kernel's stack, written where it is declared and read where a function first
@@ -1433,9 +1433,9 @@ let tree statements =
   fst (items [] statements)
 
 (* [items] cut into pieces of at most [budget] operations, in program order. A
-   block past the budget stays in the kernel's body, and its statements are
-   cut. Each piece and each end of a block takes a number in program order,
-   from 1: 0 is the kernel's start. *)
+   block past the budget stays in the kernel's body, and its statements are cut.
+   Each piece and each end of a block takes a number in program order, from 1: 0
+   is the kernel's start. *)
 let pieces budget items =
   let event = ref 0 in
   let next () =
@@ -1534,10 +1534,10 @@ module Slots = Set.Make (struct
     match Int.compare e0 e1 with 0 -> Int.compare s0 s1 | c -> c
 end)
 
-(* The frame's slot of each of [values], from a linear scan of them by the
-   event that declares them: within one type, a slot whose value was last read
-   before an event is free at it. Returns each value's slot, and each type's
-   number and count of slots. *)
+(* The frame's slot of each of [values], from a linear scan of them by the event
+   that declares them: within one type, a slot whose value was last read before
+   an event is free at it. Returns each value's slot, and each type's number and
+   count of slots. *)
 let slots nests known read_at values =
   let lifetime u =
     let n, t, d = Tbl.find known u in
@@ -1658,8 +1658,7 @@ let write_cut ~attrs ~name bufs held cut (known, read_at) =
   let parts = ref [] and locals = Tbl.create 16 and body = ref [] in
   let add s = body := s :: !body in
   let store u =
-    if frame u then
-      add (statement (strf "  f.%s = %s;" (slot u) (name_of u)))
+    if frame u then add (statement (strf "  f.%s = %s;" (slot u) (name_of u)))
   in
   let declared s = Option.iter (fun (u, _, _) -> store u) s.declares in
   let load s =
@@ -1772,9 +1771,9 @@ let mask_logic op a b =
   | Op.Cmplt -> Some (strf "((~%s)&%s)" a b)
   | _ -> None
 
-(* The most lanes a vector operation computes at once: Clang's time on a
-   vector it puts together from loaded rows grows much faster than its lanes
-   past 64, and vectors of 64 run as fast as wider ones. *)
+(* The most lanes a vector operation computes at once: Clang's time on a vector
+   it puts together from loaded rows grows much faster than its lanes past 64,
+   and vectors of 64 run as fast as wider ones. *)
 let clang_lanes = 64
 
 let clang_vectors =
@@ -1863,9 +1862,8 @@ let clang_vectors =
                 Some (strf "(%s?%s:%s)" (as_mask ctx c w n) a b));
         (* A cast between vectors reinterprets their bits, as a bitcast does,
            and Clang compiles it as one instruction: a long chain of
-           [__builtin_bit_cast]s, each a copy through memory, takes its
-           scalar replacement of aggregates a time that grows faster than
-           the chain. *)
+           [__builtin_bit_cast]s, each a copy through memory, takes its scalar
+           replacement of aggregates a time that grows faster than the chain. *)
         r (Upat.op ~name:"x" Op.Bitcast) (fun ctx m ->
             let x = m "x" in
             let s = nth x 0 in
@@ -1915,8 +1913,8 @@ let clang_vectors =
         (* A stack of lanes of one or two vectors of one type is one
            [__builtin_shufflevector], which reaches LLVM as one shuffle: put
            together lane by lane, LLVM folds a shuffle of shuffles back into a
-           gather from every vector they read, which a target builds a lane
-           at a time. *)
+           gather from every vector they read, which a target builds a lane at a
+           time. *)
         r (Upat.op ~name:"x" Op.Stack) (fun ctx m ->
             let x = m "x" in
             let lane y =
@@ -2126,9 +2124,7 @@ let llvm_floats = Dtype.[ Float16; Bfloat16; Float32; Float64 ]
 let opaque_constants ~hide ?(converted = []) hidden dts =
   Pattern_matcher.fold (fun () ->
       [
-        rule_ctx
-          (Upat.v ~op:Op.Set.comparison ~name:"x" ())
-          (fun ctx m ->
+        rule_ctx (Upat.v ~op:Op.Set.comparison ~name:"x" ()) (fun ctx m ->
             let x = m "x" in
             let hidden =
               hidden_constant ~converted hidden dts ctx.converted x
@@ -2155,8 +2151,8 @@ let opaque_constants ~hide ?(converted = []) hidden dts =
 (* Clang holds a [__fp16] as a storage format: C computes a selection between
    two of them, [c ? a : b], in float, and narrowing the result back quiets a
    signalling NaN, as x86's vcvtph2ps does, wherever LLVM's folds leave that
-   round trip. A backend without bfloat16 registers may move a [__bf16]
-   through float32 too: riscv64's, in clang 19, narrows a selected one with
+   round trip. A backend without bfloat16 registers may move a [__bf16] through
+   float32 too: riscv64's, in clang 19, narrows a selected one with
    [__truncsfbf2]. A selection moves its value: a scalar one of the 16-bit
    floats [dts], and the merge of a gated load with its alternative, choose
    between the values' bits. Vectors are not promoted. *)
@@ -2188,7 +2184,8 @@ let bit_loads dts =
             if max_numel x > 1 then None
             else
               Some
-                (bit_select ctx.lang (dtype x) ctx.%{m "gate"}
+                (bit_select ctx.lang (dtype x)
+                   ctx.%{m "gate"}
                    (render_access ctx (m "bidx"))
                    ctx.%{m "var"}));
       ])
@@ -2199,41 +2196,42 @@ let bit_loads dts =
    double rounded once.
 
    A 64-bit integer cast to float32 goes through a double rounded to odd too.
-   LLVM IR's [sitofp] and [uitofp] round once: "If the value cannot be
-   exactly represented, it is rounded using the default rounding mode" (LLVM
-   Language Reference, 'sitofp .. to' Instruction, Semantics), which is to
-   nearest. The AArch64 backends of Apple clang 17 and of LLVM 18 and 19
-   miscompile the packed conversion that LLVM's vectorizers make of the
-   scalar casts: doubles rounded to nearest ([ucvtf.2d]), then narrowed
-   ([fcvtn]), two roundings, which take 2^53 + 2^29 + 1 to 2^53, where one
-   takes it to 2^53 + 2^30. Whether a loop is packed is the compiler's
-   choice, so every such cast is rewritten whose bounds pass 2^53. Within
-   2^53, as a 32-bit integer always is, the double is exact, so even that
-   lowering rounds once. *)
+   LLVM IR's [sitofp] and [uitofp] round once: "If the value cannot be exactly
+   represented, it is rounded using the default rounding mode" (LLVM Language
+   Reference, 'sitofp .. to' Instruction, Semantics), which is to nearest. The
+   AArch64 backends of Apple clang 17 and of LLVM 18 and 19 miscompile the
+   packed conversion that LLVM's vectorizers make of the scalar casts: doubles
+   rounded to nearest ([ucvtf.2d]), then narrowed ([fcvtn]), two roundings,
+   which take 2^53 + 2^29 + 1 to 2^53, where one takes it to 2^53 + 2^30.
+   Whether a loop is packed is the compiler's choice, so every such cast is
+   rewritten whose bounds pass 2^53. Within 2^53, as a 32-bit integer always is,
+   the double is exact, so even that lowering rounds once. *)
 let clang_extra_matcher =
   Pattern_matcher.concat
     [
       pm_narrow_uint;
       pm_wrap_signed;
       pm_defined_div_shift;
-      Pattern_matcher.v
-        (fun () -> [
-          rule
-            (Upat.cast (Upat.var ~dtype:[ Dtype.Float64 ] "x") Dtype.Float16)
-            (fun m ->
-              Some
-                (cast (Decomp_dtype.narrow (m "x") Dtype.Float32) Dtype.Float16));
-          rule
-            (Upat.cast
-               (Upat.var ~dtype:Dtype.[ Int64; Uint64 ] "x")
-               Dtype.Float32)
-            (fun m ->
-              let x = m "x" in
-              if Decomp_dtype.exact x Dtype.Float64 then None
-              else
+      Pattern_matcher.v (fun () ->
+          [
+            rule
+              (Upat.cast (Upat.var ~dtype:[ Dtype.Float64 ] "x") Dtype.Float16)
+              (fun m ->
                 Some
-                  (cast (Decomp_dtype.narrow x Dtype.Float64) Dtype.Float32));
-        ]);
+                  (cast
+                     (Decomp_dtype.narrow (m "x") Dtype.Float32)
+                     Dtype.Float16));
+            rule
+              (Upat.cast
+                 (Upat.var ~dtype:Dtype.[ Int64; Uint64 ] "x")
+                 Dtype.Float32)
+              (fun m ->
+                let x = m "x" in
+                if Decomp_dtype.exact x Dtype.Float64 then None
+                else
+                  Some
+                    (cast (Decomp_dtype.narrow x Dtype.Float64) Dtype.Float32));
+          ]);
       create_non_native_float_pats [ Dtype.Bfloat16 ];
       pm_manual_bf16_cast;
     ]
@@ -2454,8 +2452,8 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
       }
   in
   (* On x86_64 Windows the object calls by Windows' convention, where a [long]
-     has 32 bits ({!Compiler_cpu.clang}): a 64-bit integer is a [long long],
-     and the kernel is called by System V's, as rig calls. *)
+     has 32 bits ({!Compiler_cpu.clang}): a 64-bit integer is a [long long], and
+     the kernel is called by System V's, as rig calls. *)
   let lang =
     if not (Cpu_arch.win64 cpu) then lang
     else
@@ -2493,11 +2491,11 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
         Pattern_matcher.append (bit_loads held) lang.string_rewrite;
     }
   in
-  Renderer.v ~name:"ClangRenderer" ?registers:(Cpu_arch.registers cpu)
-    (* A quarter of the stack is left to the frames that call the kernel. *)
+  Renderer.v ~name:"ClangRenderer"
+    ?registers:(Cpu_arch.registers cpu)
+      (* A quarter of the stack is left to the frames that call the kernel. *)
     ~private_max:(Renderer.host_stack * 3 / 4)
-    ~vector_lanes:clang_lanes ~has_local:false
-    ~local_threads_max:1
+    ~vector_lanes:clang_lanes ~has_local:false ~local_threads_max:1
     ~simd_threads:1 ~global_max:[ 1; 0; 0 ] ~extra_matcher:clang_extra_matcher
     ~packed_args:true ~code_for_op:lang.code_for_op ~native ~fma:once
     ~render:
