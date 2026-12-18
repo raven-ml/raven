@@ -3,8 +3,8 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Computations printed by the CUDA and AMD benches' [compare] commands. Fields
-    are space-separated. Shapes use [x] and axes use commas. *)
+(** Cases shared by the CUDA and AMD benches. Their [compare] commands print
+    space-separated fields. Shapes use [x] and axes use commas. *)
 
 open Nx_array.Dtype
 
@@ -72,10 +72,6 @@ val fft : string -> any -> int array -> axes:int list -> string
 (** [fft kind dt shape ~axes] gives the complex dtype. For [c2r], [shape] is the
     shape of the result. *)
 
-val matrix : string -> any -> int array -> mode:string -> string
-(** [matrix routine dt shape ~mode] gives the batch extent first and the number
-    of right-hand sides last for a solve. [mode] selects the vectors. *)
-
 val attention :
   any ->
   b:int ->
@@ -89,3 +85,30 @@ val attention :
 (** [attention dt ~b ~hq ~hk ~tq ~tk ~d ~mask] describes queries of shape
     [[b; hq; tq; d]] over keys and values of shape [[b; hk; tk; d]]. The
     [lengths] mask keeps [(i + 1) tk / b] keys for batch element [i]. *)
+
+(** {1:matrices Matrix routines} *)
+
+type routine = Lu | Qr | Chol | Solve | Eigh | Svd | Eig
+type vectors = Values | Vectors | Complete
+
+type matrix = private {
+  routine : routine;
+  vectors : vectors;
+  dtype : any;
+  b : int;
+  m : int;
+  n : int;
+  k : int;
+  name : string;
+  spec : string;
+  flops : float;
+}
+(** A batch of [b] matrices of [m] rows and [n] columns, [k = min m n]. For
+    [Solve], [n] counts right-hand sides. [Values] omits the vectors from an
+    eigendecomposition or SVD. [Complete] requests full singular vectors. [name]
+    identifies the row, [spec] describes it for [compare] and [flops] counts
+    real operations across the batch. *)
+
+val matrices : matrix list
+(** [matrices] are the cases shared by both comparisons. They use [Float32],
+    [Float64], [Complex64] and [Complex128]. *)

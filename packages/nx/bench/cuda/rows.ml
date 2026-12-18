@@ -1379,23 +1379,6 @@ let dominant (type v s) g (d : (v, s) D.t) shape : (v, s) A.t =
   S.write (A.buffer a) (Bytes.unsafe_to_string bytes);
   a
 
-type routine = Lu | Qr | Chol | Solve | Eigh | Svd | Eig
-type vectors = Values | Vectors | Complete
-
-let routine_name = function
-  | Lu -> "lu"
-  | Qr -> "qr"
-  | Chol -> "chol"
-  | Solve -> "solve"
-  | Eigh -> "eigh"
-  | Svd -> "svd"
-  | Eig -> "eig"
-
-let vectors_name = function
-  | Values -> "values"
-  | Vectors -> "vectors"
-  | Complete -> "complete"
-
 (* The real and complex dtypes of [d]'s precision *)
 let real_of (type v s) (d : (v, s) D.t) =
   match d with
@@ -1410,9 +1393,10 @@ let complex_of (type v s) (d : (v, s) D.t) =
 let empty_any g (D.Any d) shape = A.Any (empty g d shape)
 
 (* [r] on [a] into [dsts] by [Kn], a solve's right-hand sides [rhs]. *)
-let matrix_call (module Kn : K.S) r (dsts, A.Any a, rhs) =
+let matrix_call { Spec.routine = r; name; _ } (module Kn : K.S)
+    (dsts, A.Any a, rhs) =
   let like x = A.expect (A.dtype a) x in
-  let bad () = invalid_arg ("Rows.matrix_call: " ^ routine_name r) in
+  let bad () = invalid_arg ("Rows.matrix_call: " ^ name) in
   match (r, dsts, rhs) with
   | Lu, [ lu; pivots; perm ], _ ->
       Kn.lu ~lu:(like lu) ~pivots:(index pivots) ~perm:(index perm) a
@@ -1445,55 +1429,14 @@ let matrix_call (module Kn : K.S) r (dsts, A.Any a, rhs) =
       | _ -> bad ())
   | _ -> bad ()
 
-(* The row of [r] on [dt] matrices of [shape]: [b; m; n], [b; n] for a
-   Cholesky factorisation, [b; n; k] for a solve of [k] right-hand sides,
-   with [vectors] for eigh, svd and eig. Its work is LAPACK's count of the
-   factorisation's flops (qr's without forming q, eigh's tridiagonal
-   reduction, svd's bidiagonal one, eig's Hessenberg QR at 10 n^3), real
-   flops on complex matrices. *)
-let matrix_row ?(vectors = Vectors) r (D.Any d as dt) shape =
-  let short = function
-    | D.Any D.Float32 -> "f32"
-    | D.Any D.Float64 -> "f64"
-    | D.Any D.Complex64 -> "c64"
-    | _ -> "c128"
-  in
-  let mode =
-    match (r, vectors) with
-    | (Eigh | Svd | Eig), Values -> "-values"
-    | Svd, Complete -> "-complete"
-    | _ -> ""
-  in
-  let name =
-    strf "linalg/%s/%s/%s%s" (routine_name r) (short dt) (Spec.dims shape) mode
-  in
-  let b = shape.(0) in
-  let m = shape.(1) in
-  let n = if Array.length shape > 2 then shape.(2) else m in
-  let k = Int.min m n in
-  let cx = if D.is D.Complex d then 4. else 1. in
-  let fm = float m and fn = float n and fk = float k in
-  let flops =
-    float b *. cx
-    *.
-    match r with
-    | Lu ->
-        2.
-        *. ((fm *. fn *. fk)
-           -. ((fm +. fn) *. fk *. fk /. 2.)
-           +. (fk *. fk *. fk /. 3.))
-    | Qr -> (2. *. Float.max fm fn *. fk *. fk) -. (2. *. fk *. fk *. fk /. 3.)
-    | Chol -> fm *. fm *. fm /. 3.
-    | Solve -> fm *. fm *. fn
-    | Eigh -> 4. *. fm *. fm *. fm /. 3.
-    | Svd -> 4. *. fm *. fn *. fk
-    | Eig -> 10. *. fm *. fm *. fm
+let matrix_row row =
+  let { Spec.routine = r; vectors; dtype = D.Any d as dt; b; m; n; k; _ } =
+    row
   in
   let make g =
     let a =
       match r with
-      | Chol -> A.Any (dominant g d [| b; m; m |])
-      | Solve -> A.Any (dominant g d [| b; m; m |])
+      | Chol | Solve -> A.Any (dominant g d [| b; m; m |])
       | _ -> A.Any (draw g d [| b; m; n |])
     in
     let e = empty_any g in
@@ -1517,106 +1460,15 @@ let matrix_row ?(vectors = Vectors) r (D.Any d as dt) shape =
       | Eig, _ -> ([ e cplx [| b; m |]; e cplx [| b; m; m |] ], [])
     in
     let run =
-      kernel_run g name ~launches:matrix_launches ~dsts:(List.length dsts)
+      kernel_run g row.name ~launches:matrix_launches ~dsts:(List.length dsts)
         ~all:(fun (dsts, a, rhs) -> dsts @ (a :: rhs))
-        (dsts, a, rhs)
-        (fun kn t -> matrix_call kn r t)
+        (dsts, a, rhs) (matrix_call row)
     in
-    { run; work = Flops flops; floor = None }
+    { run; work = Flops row.flops; floor = None }
   in
-  {
-    name;
-    make;
-    spec =
-      Some (Spec.matrix (routine_name r) dt shape ~mode:(vectors_name vectors));
-  }
+  { name = row.name; make; spec = Some row.spec }
 
-let matrices =
-  let open D in
-  let f32 = Any Float32 and f64 = Any Float64 in
-  let c64 = Any Complex64 and c128 = Any Complex128 in
-  let batched =
-    List.concat_map
-      (fun dt ->
-        List.concat_map
-          (fun (b, n) ->
-            [
-              matrix_row Lu dt [| b; n; n |];
-              matrix_row Qr dt [| b; n; n |];
-              matrix_row Chol dt [| b; n |];
-              matrix_row Solve dt [| b; n; n |];
-            ])
-          [ (65536, 8); (4096, 32); (64, 256) ])
-      [ f32; f64; c64; c128 ]
-  in
-  let single = [| 1; 4096; 4096 |] and single8 = [| 1; 8192; 8192 |] in
-  let tall = [| 1; 65536; 64 |] in
-  batched
-  @ [
-      matrix_row Lu f32 single;
-      matrix_row Chol f32 [| 1; 4096 |];
-      matrix_row Qr f32 single;
-      matrix_row Solve f32 single;
-      matrix_row Solve f32 [| 1; 4096; 1 |];
-      matrix_row Lu f32 single8;
-      matrix_row Chol f32 [| 1; 8192 |];
-      matrix_row Qr f32 single8;
-      matrix_row Qr f32 tall;
-      matrix_row Lu f64 single;
-      matrix_row Chol f64 [| 1; 4096 |];
-      matrix_row Qr f64 single;
-      matrix_row Solve f64 single;
-      matrix_row Solve f64 [| 1; 4096; 1 |];
-      matrix_row Lu f64 single8;
-      matrix_row Chol f64 [| 1; 8192 |];
-      matrix_row Qr f64 single8;
-      matrix_row Qr f64 tall;
-      matrix_row Lu c64 single;
-      matrix_row Chol c64 [| 1; 4096 |];
-      matrix_row Qr c64 single;
-      matrix_row Qr c64 tall;
-      matrix_row Qr c128 tall;
-      (* the integration's additions: complex packs in the chain
-         products, P <= 16 panels over a long k, a transposed operand *)
-      matrix_row Lu c64 [| 1; 1024; 1024 |];
-      matrix_row Qr f32 [| 1; 2048; 1024 |];
-    ]
-  @ [
-      matrix_row Eigh f32 [| 16384; 8; 8 |];
-      matrix_row Eigh f64 [| 16384; 8; 8 |];
-      matrix_row Eigh c64 [| 16384; 8; 8 |];
-      matrix_row ~vectors:Values Eigh f32 [| 16384; 8; 8 |];
-      matrix_row Eigh f32 [| 1024; 32; 32 |];
-      matrix_row Eigh f64 [| 1024; 32; 32 |];
-      matrix_row Eigh c128 [| 1024; 32; 32 |];
-      matrix_row Eigh f32 [| 64; 256; 256 |];
-      matrix_row Eigh f64 [| 64; 256; 256 |];
-      matrix_row ~vectors:Values Eigh f32 [| 64; 256; 256 |];
-      matrix_row Eigh f32 [| 1; 2048; 2048 |];
-      matrix_row Eigh f64 [| 1; 2048; 2048 |];
-      matrix_row Eigh c64 [| 1; 2048; 2048 |];
-      matrix_row Eigh f32 single;
-      matrix_row ~vectors:Values Eigh f32 single;
-      matrix_row Svd f32 [| 16384; 8; 8 |];
-      matrix_row Svd f64 [| 16384; 8; 8 |];
-      matrix_row ~vectors:Values Svd f32 [| 16384; 8; 8 |];
-      matrix_row Svd f32 [| 1024; 32; 32 |];
-      matrix_row Svd c64 [| 1024; 32; 32 |];
-      matrix_row ~vectors:Complete Svd f32 [| 1024; 32; 32 |];
-      matrix_row Svd f32 [| 64; 256; 256 |];
-      matrix_row Svd f64 [| 64; 256; 256 |];
-      matrix_row ~vectors:Values Svd f32 [| 64; 256; 256 |];
-      matrix_row ~vectors:Values Svd f32 [| 1; 2048; 2048 |];
-      matrix_row Svd f32 tall;
-      matrix_row Svd f64 tall;
-      matrix_row ~vectors:Values Svd f32 tall;
-      matrix_row Eig f32 [| 16384; 8; 8 |];
-      matrix_row Eig f32 [| 1024; 32; 32 |];
-      matrix_row Eig c64 [| 1024; 32; 32 |];
-      matrix_row Eig f64 [| 1024; 32; 32 |];
-      matrix_row ~vectors:Values Eig f32 [| 1024; 32; 32 |];
-      matrix_row Eig f32 [| 64; 256; 256 |];
-    ]
+let matrices = List.map matrix_row Spec.matrices
 
 (* Attention *)
 
@@ -1760,23 +1612,29 @@ let probe_contracts =
    multiply-adds, and a large matrix and a batch of each factorization, solve
    and eigendecomposition. *)
 let all =
-  let batch = [| 64; 256; 256 |] and large = [| 1; 4096; 4096 |] in
+  let matrix r b n =
+    let matches (x : Spec.matrix) =
+      x.routine = r && x.vectors = Vectors && x.dtype = D.Any D.Float32
+      && x.b = b && x.m = n && x.n = n
+    in
+    matrix_row (List.find matches Spec.matrices)
+  in
   contracts @ reductions @ loops
   @ D.
       [
         attention_row (Any Float16) "causal" mid;
         attention_row (Any Float16) "full" decode;
         attention_row (Any Float32) "full" mid;
-        matrix_row Lu (Any Float32) large;
-        matrix_row Lu (Any Float32) batch;
-        matrix_row Qr (Any Float32) large;
-        matrix_row Qr (Any Float32) batch;
-        matrix_row Chol (Any Float32) [| 1; 4096 |];
-        matrix_row Chol (Any Float32) [| 64; 256 |];
-        matrix_row Solve (Any Float32) large;
-        matrix_row Solve (Any Float32) batch;
-        matrix_row Eigh (Any Float32) [| 1; 2048; 2048 |];
-        matrix_row Eigh (Any Float32) batch;
+        matrix Lu 1 4096;
+        matrix Lu 64 256;
+        matrix Qr 1 4096;
+        matrix Qr 64 256;
+        matrix Chol 1 4096;
+        matrix Chol 64 256;
+        matrix Solve 1 4096;
+        matrix Solve 64 256;
+        matrix Eigh 1 2048;
+        matrix Eigh 64 256;
       ]
 
 (* What compare and gate also time: the floors, and every family against
