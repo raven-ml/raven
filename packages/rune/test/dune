@@ -69,8 +69,8 @@
   tolk
   windtrap))
 
-; A variant compiled again in processes of other histories: the test runs
-; itself once for each.
+; The sole test compiles a fresh variant in its own worker, alongside
+; four processes that first compile other programs.
 
 (test
  (package rune)

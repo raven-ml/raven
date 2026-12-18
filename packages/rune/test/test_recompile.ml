@@ -3,17 +3,16 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Rune.jit compiled again, as rune.mli's Numerics states: a variant's
-   kernels are the same text in a fresh process, in processes that compiled
-   other programs first, in either order, and on a second domain. On the
-   host the kernels are Rune.jit's; for an NVIDIA, an Apple and an AMD GPU,
-   which a compiled call reaches only through a device, they are the
-   schedule of rune's lowering of each operation, rendered without the
-   device or its toolchain. Each process runs this executable again, with
-   tolk's disk caches off, so that each compiles every kernel. A node's
-   place in tolk's order follows when it was built, and for each target
-   some history builds the variant's nodes in another order, which the test
-   checks. *)
+(* Rune.jit compiled again, as rune.mli's Numerics states: a variant's kernels
+   are the same text in a fresh process, in processes that compiled other
+   programs first, in either order, and on a second domain. On the host the
+   kernels are Rune.jit's; for an NVIDIA, an Apple and an AMD GPU, which a
+   compiled call reaches only through a device, they are the schedule of rune's
+   lowering of each operation, rendered without the device or its toolchain.
+   Each history runs with tolk's disk caches off, so that it compiles every
+   kernel. A node's place in tolk's order follows when it was built. The test
+   checks that some history builds the variant's nodes in another order for each
+   target. *)
 
 open Windtrap
 
@@ -114,7 +113,6 @@ let target_kernels () =
 
 let histories =
   [
-    ("fresh", target_kernels);
     ( "others first",
       fun () ->
         List.iter compile others;
@@ -133,40 +131,31 @@ let histories =
         target_kernels () );
   ]
 
-let history_variable = "RUNE_TEST_HISTORY"
+let uncached f = Tolk.Setting.(context [ B (cachelevel, 0) ] f)
 
-(* A child process writes its kernels to its standard output. *)
-let child h =
-  let ks = (List.assoc h histories) () in
-  set_binary_mode_out stdout true;
-  output_value stdout (ks : kernel list);
-  exit 0
-
-(* A new process that runs history [h], and the file it writes its kernels
-   to. *)
-let start h =
-  let out = Windtrap.temp_file ~suffix:".bin" () in
-  let fd = Unix.openfile out [ Unix.O_WRONLY; O_TRUNC ] 0o600 in
-  let env =
-    Array.append
-      [| history_variable ^ "=" ^ h; "CACHELEVEL=0" |]
-      (Unix.environment ())
-  in
-  let exe = Sys.executable_name in
-  let pid =
-    Unix.create_process_env exe [| exe |] env Unix.stdin fd Unix.stderr
-  in
-  Unix.close fd;
-  (h, pid, out)
-
-(* The kernels the process [start] made wrote, once it ends. *)
-let finish (h, pid, out) =
-  match snd (Unix.waitpid [] pid) with
-  | Unix.WEXITED 0 ->
-      In_channel.with_open_bin out (fun ic -> (input_value ic : kernel list))
-  | Unix.WEXITED n -> failf "history %S exited %d" h n
-  | Unix.WSIGNALED n | Unix.WSTOPPED n ->
-      failf "history %S ended by signal %d" h n
+(* Start all the other histories before compiling the fresh one in this test's
+   own process. Drain each pipe before waiting for its writer. *)
+let rec compile_all = function
+  | [] -> (uncached target_kernels, [])
+  | (h, _) :: rest -> (
+      let exe = Sys.executable_name in
+      let ic = Unix.open_process_args_in exe [| exe; "--history"; h |] in
+      let fresh, others, data =
+        try
+          In_channel.set_binary_mode ic true;
+          let fresh, others = compile_all rest in
+          (fresh, others, In_channel.input_all ic)
+        with exn ->
+          ignore (Unix.close_process_in ic);
+          raise exn
+      in
+      match Unix.close_process_in ic with
+      | Unix.WEXITED 0 ->
+          let ks : kernel list = Marshal.from_string data 0 in
+          (fresh, (h, ks) :: others)
+      | Unix.WEXITED n -> failf "history %S exited %d" h n
+      | Unix.WSIGNALED n | Unix.WSTOPPED n ->
+          failf "history %S ended by signal %d" h n)
 
 (* The first line of [a] that differs from [b]'s, and [b]'s. *)
 let first_difference a b =
@@ -189,12 +178,9 @@ let same_sources h ~fresh ks =
           k.name k.target b a)
     fresh ks
 
-(* The processes run at once: each is a history of its own. *)
 let test_same_sources () =
   Rune_support.Compiled.here ();
-  let started = List.map (fun (h, _) -> start h) histories in
-  let kernels = List.map (fun ((h, _, _) as c) -> (h, finish c)) started in
-  let fresh = List.assoc "fresh" kernels in
+  let fresh, others = compile_all histories in
   let on t ks = List.filter (fun k -> k.target = t) ks in
   let targets = "host" :: List.map label gpus in
   List.iter
@@ -202,27 +188,22 @@ let test_same_sources () =
       let n = List.length (on t fresh) in
       if n < 3 then failf "the variant compiled %d kernels for %s" n t)
     targets;
-  let others =
-    List.filter_map
-      (fun (h, ks) ->
-        if h = "fresh" then None
-        else (
-          same_sources h ~fresh ks;
-          Some ks))
-      kernels
-  in
+  List.iter (fun (h, ks) -> same_sources h ~fresh ks) others;
   (* Each target's kernels are built in another order by some history. *)
   let orders t ks = List.map (fun k -> k.order) (on t ks) in
   List.iter
     (fun t ->
-      if List.for_all (fun ks -> orders t ks = orders t fresh) others then
+      if List.for_all (fun (_, ks) -> orders t ks = orders t fresh) others then
         failf "no history built the variant's nodes for %s in another order" t)
     targets
 
 let () =
-  match Sys.getenv_opt history_variable with
-  | Some h -> child h
-  | None ->
+  match Sys.argv with
+  | [| _; "--history"; h |] ->
+      let ks = uncached (List.assoc h histories) in
+      set_binary_mode_out stdout true;
+      output_value stdout ks
+  | _ ->
       exit
       @@ Windtrap.run "rune.recompile"
            [
