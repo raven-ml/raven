@@ -3567,12 +3567,15 @@ let lifecycle_tests =
               Session.resume ~provenance run ~step));
     ]
 
-(* What one session wrote, as a model: each sample's key, step and value, the
-   summary and the steps of the files. *)
+type logged = {
+  mutable a : (int * float) list;
+  mutable b : (int * float) list;
+  mutable files : int list;
+  mutable summary : (string * Value.t) list;
+}
+
 let logged_w :
-    ( (string * int * float) list ref * (string * float) list ref * int list ref,
-      Session.t * Session.metric * Session.metric * string )
-    abstract =
+    (logged, Session.t * Session.metric * Session.metric * string) abstract =
   abstract ~release:(fun (s, _, _, _) -> Session.finish s) "l"
 
 let metrics_tests =
@@ -3725,7 +3728,7 @@ let metrics_tests =
         [
           command "start"
             (Gen.unit @-> makes logged_w)
-            (fun () -> (ref [], ref [], ref []))
+            (fun () -> { a = []; b = []; files = []; summary = [] })
             (fun () ->
               let s = start (new_store ()) in
               ( s,
@@ -3735,49 +3738,41 @@ let metrics_tests =
           command "log"
             (Gen.pair (Gen.int_range 0 9) (Gen.float_range 0. 1.)
             @-> logged_w ^-> returns unit)
-            (fun (step, v) (samples, _, _) ->
-              samples := !samples @ [ ("a", step, v) ])
+            (fun pair m -> m.a <- m.a @ [ pair ])
             (fun (step, v) (_, a, _, _) -> Session.log a ~step v);
           command "log_metrics"
-            (Gen.int_range 0 9 @-> logged_w ^-> returns unit)
-            (fun step (samples, _, _) ->
-              samples := !samples @ [ ("b", step, 1.) ])
-            (fun step (s, _, b, _) -> Session.log_metrics s ~step [ (b, 1.) ]);
+            (Gen.pair (Gen.int_range 0 9) Gen.bool @-> logged_w ^-> returns unit)
+            (fun (step, both) m ->
+              if both then m.a <- m.a @ [ (step, 2.) ];
+              m.b <- m.b @ [ (step, 1.) ])
+            (fun (step, both) (s, a, b, _) ->
+              Session.log_metrics s ~step
+                (if both then [ (a, 2.); (b, 1.) ] else [ (b, 1.) ]));
           command "set_summary"
             (Gen.float_range 0. 1. @-> logged_w ^-> returns unit)
-            (fun v (_, summary, _) -> summary := [ ("k", v) ])
+            (fun v m -> m.summary <- [ ("k", `Float v) ])
             (fun v (s, _, _, _) -> Session.set_summary s [ ("k", `Float v) ]);
           command "log_file"
             (Gen.int_range 0 9 @-> logged_w ^-> returns unit)
-            (fun step (_, _, files) -> files := !files @ [ step ])
+            (fun step m -> m.files <- m.files @ [ step ])
             (fun step (s, _, _, src) -> Session.log_file s ~step ~key:"f" src);
           command "read"
             (logged_w
             ^-> returns
-                  (pair
-                     (pair (list (pair int float_exact)) (list int))
+                  (let series = list (pair int float_exact) in
+                   quad series series (list int)
                      (pair (list (pair string value)) int)))
-            (fun (samples, summary, files) ->
-              let of_key k =
-                List.filter_map
-                  (fun (k', step, v) -> if k' = k then Some (step, v) else None)
-                  !samples
-              in
-              ( (of_key "a" @ of_key "b", !files),
-                (List.map (fun (k, v) -> (k, `Float v)) !summary, 0) ))
+            (fun m -> (m.a, m.b, m.files, (m.summary, 0)))
             (fun (s, _, _, _) ->
-              let h =
-                History.read
-                  (require_some (Store.run (Session.store s) (Session.id s)))
-              in
+              let h = history (Session.store s) s in
               let pairs k =
-                List.map
-                  (fun (x : Metric.sample) -> (x.step, x.value))
-                  (samples_of (History.series h k))
+                let series = History.series h k in
+                List.init (Metric.length series) (fun i ->
+                    (Metric.step series i, Metric.value series i))
               in
-              ( ( pairs "a" @ pairs "b",
-                  List.map (fun (f : History.file) -> f.step) (History.files h)
-                ),
+              ( pairs "a",
+                pairs "b",
+                List.map (fun (f : History.file) -> f.step) (History.files h),
                 (History.summary h, History.damaged h) ));
         ];
     ]
