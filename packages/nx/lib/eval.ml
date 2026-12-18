@@ -476,6 +476,10 @@ let check (type d e) ~by (ok : (bool, D.bool_elt, d) t) (data : (d, e) data)
       in
       split_check { Exec.eager with run } ~by ok data fail
 
+(* A movement and a bitcast, built from their parts. *)
+let moving mv x = Move (mv, x)
+let casting dt x = Bitcast (dt, x)
+
 let rec run : type r. by:string -> r prim -> r =
  fun ~by op ->
   match op with
@@ -503,37 +507,9 @@ and general : type r. by:string -> r prim -> r =
 and donated : type r. by:string -> r prim -> r =
  fun ~by op ->
   match op with
-  | Move (mv, (Handle { over } as x)) ->
-      (* A view of a handle's one array, made here, leaves the memory
-         unshared, where [run]'s view would share it: the handle it passes on
-         lies over the same memory, so its consumer may still write into
-         it. *)
-      let moved () = run ~by (Move (mv, Donate.live x)) in
-      let over =
-        match over with
-        | Array r -> (
-            ignore (Prim.layouts ~by op);
-            match A.move mv r.a with
-            | Some a -> Array { r with a; dead = None }
-            | None -> moved ())
-        | Shards _ -> passed ~by (Move (mv, Donate.live x)) over
-        | Handle _ | Traced _ -> moved ()
-      in
-      Handle { over }
+  | Move (mv, (Handle { over } as x)) -> handed ~by A.move moving op mv x over
   | Bitcast (dt, (Handle { over } as x)) ->
-      (* As a movement's: a bitcast reads the bits where they lie. *)
-      let cast () = run ~by (Bitcast (dt, Donate.live x)) in
-      let over =
-        match over with
-        | Array r -> (
-            ignore (Prim.layouts ~by op);
-            match A.bitcast dt r.a with
-            | Some a -> Array { at = r.at; a; dead = None }
-            | None -> cast ())
-        | Shards _ -> passed ~by (Bitcast (dt, Donate.live x)) over
-        | Handle _ | Traced _ -> cast ()
-      in
-      Handle { over }
+      handed ~by A.bitcast casting op dt x over
   | Map _ | Reduce _ | Scan _ | Gather _ | Gather_ranges _ | Scatter _
   | Sort _ | Unique _ | Fft _ | Linalg _ | Fold _ | Assemble _ | Contract _
   | Copy _ | Move _ | Bitcast _ | Place _ | Check _ | Attention _ ->
@@ -542,6 +518,35 @@ and donated : type r. by:string -> r prim -> r =
       Donate.with_consumer ~by xs (fun c ->
           let op, into = Donate.called c r op in
           routed ~by ?into r op)
+
+(* The handle that [op], [make m x], passes on: the handle [x] over [over] moved
+   or bitcast by [f], [m] the movement or the dtype. A view of a handle's one
+   array, made here, leaves the memory unshared, where [run]'s view would share
+   it: the handle it passes on lies over the same memory, so its consumer may
+   still write into it. A bitcast reads the bits where they lie, as a movement
+   does. [f], [make] and [m] are passed apart, so a call allocates no
+   closure. *)
+and handed : type m v s w q d.
+    by:string ->
+    (m -> (v, s) A.t -> (w, q) A.t option) ->
+    (m -> (v, s, d) t -> (w, q, d) t prim) ->
+    (w, q, d) t prim ->
+    m ->
+    (v, s, d) t ->
+    (v, s, d) t ->
+    (w, q, d) t =
+ fun ~by f make op m x over ->
+  let over =
+    match over with
+    | Array r -> (
+        ignore (Prim.layouts ~by op);
+        match f m r.a with
+        | Some a -> Array { at = r.at; a; dead = None }
+        | None -> run ~by (make m (Donate.live x)))
+    | Shards _ -> passed ~by (make m (Donate.live x)) over
+    | Handle _ | Traced _ -> run ~by (make m (Donate.live x))
+  in
+  Handle { over }
 
 (* [op], a movement or a bitcast of the handle over [over], a value cut across
    devices, routed as any operation is. Each device's window of the result is a
@@ -1083,51 +1088,35 @@ let place ~by p x =
 
 (* Movements *)
 
-(* With no live [Extent], a live array moves where it lies, as {!Exec.windows}
-   moves it: a view of its memory, built without the operation, and a handle
-   over one array passes on a handle over that view, unshared, as {!donated}
-   does. A movement no layout expresses, one that does not apply, and any other
-   operand go through {!eval}, which copies or raises naming [by]. *)
-let move ~by mv x =
+(* [make m x]: [x] moved or bitcast by [f], [m] the movement or the dtype. With
+   no live [Extent], a live array moves where it lies, as {!Exec.windows} moves
+   it: a view of its memory, built without the operation, and a handle over one
+   array passes on a handle over that view, unshared, as {!handed} does. A
+   movement no layout expresses, one that does not apply, and any other operand
+   go through {!eval}, which copies or raises naming [by]. [f], [make] and [m]
+   are passed apart, so a call allocates no closure. *)
+let viewed ~by f make m x =
   match x with
   | Array ({ at; a; _ } as r) when r.dead == None && quiet () -> (
-      match A.move mv a with
+      match f m a with
       | Some v ->
           Exec.view_of a;
           let y = Array { at; a = v; dead = None } in
-          if not (Composite.idle ()) then note (Move (mv, x)) y;
+          if not (Composite.idle ()) then note (make m x) y;
           y
-      | None | (exception Invalid_argument _) -> eval ~by (Move (mv, x)))
+      | None | (exception Invalid_argument _) -> eval ~by (make m x))
   | Handle { over = Array ({ a; _ } as r) } when quiet () -> (
       Prim.alive ~by x;
-      match A.move mv a with
+      match f m a with
       | Some v ->
-          let y = Handle { over = Array { r with a = v; dead = None } } in
-          if not (Composite.idle ()) then note (Move (mv, x)) y;
+          let y = Handle { over = Array { at = r.at; a = v; dead = None } } in
+          if not (Composite.idle ()) then note (make m x) y;
           y
-      | None | (exception Invalid_argument _) -> eval ~by (Move (mv, x)))
-  | Array _ | Shards _ | Handle _ | Traced _ -> eval ~by (Move (mv, x))
+      | None | (exception Invalid_argument _) -> eval ~by (make m x))
+  | Array _ | Shards _ | Handle _ | Traced _ -> eval ~by (make m x)
 
-(* A bitcast, as {!move} is. *)
-let bitcast ~by dt x =
-  match x with
-  | Array ({ at; a; _ } as r) when r.dead == None && quiet () -> (
-      match A.bitcast dt a with
-      | Some v ->
-          Exec.view_of a;
-          let y = Array { at; a = v; dead = None } in
-          if not (Composite.idle ()) then note (Bitcast (dt, x)) y;
-          y
-      | None | (exception Invalid_argument _) -> eval ~by (Bitcast (dt, x)))
-  | Handle { over = Array ({ a; _ } as r) } when quiet () -> (
-      Prim.alive ~by x;
-      match A.bitcast dt a with
-      | Some v ->
-          let y = Handle { over = Array { r with a = v; dead = None } } in
-          if not (Composite.idle ()) then note (Bitcast (dt, x)) y;
-          y
-      | None | (exception Invalid_argument _) -> eval ~by (Bitcast (dt, x)))
-  | Array _ | Shards _ | Handle _ | Traced _ -> eval ~by (Bitcast (dt, x))
+let move ~by mv x = viewed ~by A.move moving mv x
+let bitcast ~by dt x = viewed ~by A.bitcast casting dt x
 
 (* A movement to the shape [x] holds makes no view: [x]'s memory stays
    unshared, so a later donation of [x] may still write into it. *)
