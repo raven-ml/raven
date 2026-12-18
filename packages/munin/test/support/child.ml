@@ -12,20 +12,20 @@
    "big", each beside a key 70 KiB long so that a record spans several writes,
    and finishes.
 
+   The next six modes wait for a line before the operation the parent watches. A
+   writer changing a run prints its id before waiting.
+
    [gc ROOT] collects the store and prints the number of entries it removed.
 
    [notes ROOT ID TEXT] sets the notes of the run ID to TEXT.
 
    [tags ROOT ID TAG] adds TAG to the run ID.
 
-   [starting ROOT] starts a run of the experiment "starting", prints its id and
-   finishes it.
+   [starting ROOT] starts a run of the experiment "starting" and finishes it.
 
-   [logging ROOT FILE] starts a run, prints its id, logs FILE at step 1 under
-   "viz" once a line reaches its standard input, and finishes.
+   [logging ROOT FILE] logs FILE at step 1 under "viz" and finishes the run.
 
-   [finishing ROOT] starts a run, prints its id, and finishes it once a line
-   reaches its standard input.
+   [finishing ROOT] finishes the run.
 
    The modes below run under a limit on file sizes that the parent set, with
    SIGXFSZ ignored, which would kill the child before the write can fail.
@@ -57,6 +57,12 @@ let provenance =
     env = [];
   }
 
+let wait () = ignore (read_line ())
+
+let ready id =
+  print_endline id;
+  wait ()
+
 let () =
   (* Windows ends a line with CR LF on a text channel, and the tests read the
      lines from a pipe byte for byte. *)
@@ -77,24 +83,28 @@ let () =
         Session.log_metrics s ~step [ (big, Float.of_int step); (wide, 0.) ]
       done;
       Session.finish s
-  | "tags" -> Store.add_tags store Sys.argv.(3) [ Sys.argv.(4) ]
+  | "tags" ->
+      ready Sys.argv.(3);
+      Store.add_tags store Sys.argv.(3) [ Sys.argv.(4) ]
   | "starting" ->
+      wait ();
       let s = Session.start ~store ~provenance ~experiment:"starting" () in
-      print_endline (Session.id s);
       Session.finish s
-  | "notes" -> Store.set_notes store Sys.argv.(3) (Some Sys.argv.(4))
+  | "notes" ->
+      ready Sys.argv.(3);
+      Store.set_notes store Sys.argv.(3) (Some Sys.argv.(4))
   | "logging" ->
       let s = Session.start ~store ~provenance ~experiment:"logging" () in
-      print_endline (Session.id s);
-      ignore (In_channel.input_line stdin);
+      ready (Session.id s);
       Session.log_file s ~step:1 ~key:"viz" Sys.argv.(3);
       Session.finish s
   | "finishing" ->
       let s = Session.start ~store ~provenance ~experiment:"finishing" () in
-      print_endline (Session.id s);
-      ignore (In_channel.input_line stdin);
+      ready (Session.id s);
       Session.finish s
-  | "gc" -> print_endline (string_of_int (Store.gc store))
+  | "gc" ->
+      wait ();
+      print_endline (string_of_int (Store.gc store))
   | "refused" -> (
       Sys.set_signal Sys.sigxfsz Sys.Signal_ignore;
       let s = Session.start ~store ~provenance ~experiment:"refused" () in

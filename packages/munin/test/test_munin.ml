@@ -496,47 +496,34 @@ let check_history ~msg records h =
 
 (* Processes *)
 
-(* [spawn args] runs the support program with a pipe on its standard input, and
-   is its pid, the pipe and its standard output. *)
-let spawn args =
-  let in_r, in_w = Unix.pipe ~cloexec:true () in
-  let out_r, out_w = Unix.pipe ~cloexec:true () in
-  let pid =
-    Unix.create_process child_exe
-      (Array.of_list (child_exe :: args))
-      in_r out_w Unix.stderr
-  in
-  Unix.close in_r;
-  Unix.close out_w;
-  (pid, in_w, Unix.in_channel_of_descr out_r)
+let with_process exe args f =
+  let child = Unix.open_process_args exe (Array.of_list (exe :: args)) in
+  match f child with
+  | result -> (
+      match Unix.close_process child with
+      | WEXITED 0 -> result
+      | WEXITED n -> failf "the child exited with %d" n
+      | WSIGNALED n | WSTOPPED n -> failf "the child received signal %d" n)
+  | exception e ->
+      ignore (Unix.close_process child);
+      raise e
 
-let wait pid =
-  match snd (Unix.waitpid [] pid) with
-  | Unix.WEXITED 0 -> ()
-  | _ -> fail "the child failed"
+let with_child args f = with_process child_exe args f
 
 (* [exited_run store] is a run whose writer, another process, exited without an
    end. *)
 let exited_run store =
-  let pid, stdin, out = spawn [ "hold"; Store.root store ] in
-  let id = input_line out in
-  Unix.close stdin;
-  wait pid;
-  close_in out;
+  let id =
+    with_child [ "hold"; Store.root store ] (fun (out, _) -> input_line out)
+  in
   require_some (Store.run store id)
 
-(* [limited args] runs the support program under a limit of 4 blocks of 512
-   bytes on each file it writes, and is the lines it printed. *)
+(* The shell limits each file the child writes to 4 blocks of 512 bytes. *)
 let limited args =
   if Sys.win32 then skip ~reason:"Windows has no ulimit" ();
-  let cmd =
-    Printf.sprintf "ulimit -f 4; exec %s"
-      (String.concat " " (List.map Filename.quote (child_exe :: args)))
-  in
-  let ic = Unix.open_process_in cmd in
-  let out = In_channel.input_all ic in
-  ignore (Unix.close_process_in ic);
-  lines out
+  with_process "/bin/sh"
+    ("-c" :: {|ulimit -f 4 && exec "$@"|} :: "sh" :: child_exe :: args)
+    (fun (out, _) -> lines (In_channel.input_all out))
 
 (* Store_format *)
 
@@ -1171,22 +1158,22 @@ let durability_tests =
           let store = new_store () in
           (* The child logs 40 samples of "big", each beside a key 70 KiB long,
              so that a record takes several writes. *)
-          let pid, stdin, out = spawn [ "log"; Store.root store; "40" ] in
-          Unix.close stdin;
-          let id = input_line out in
-          let run = require_some (Store.run store id) in
-          let rec poll h k =
-            let h = History.follow h in
-            let got = values_of (History.series h "big") in
-            equal ~msg:"a prefix" (list float_exact)
-              (List.init (List.length got) Float.of_int)
-              got;
-            if Run.status (History.run h) = `Running && k < 10_000 then
-              poll h (k + 1)
+          let id =
+            with_child [ "log"; Store.root store; "40" ] @@ fun (out, _) ->
+            let id = input_line out in
+            let run = require_some (Store.run store id) in
+            let rec poll h k =
+              let h = History.follow h in
+              let got = values_of (History.series h "big") in
+              equal ~msg:"a prefix" (list float_exact)
+                (List.init (List.length got) Float.of_int)
+                got;
+              if Run.status (History.run h) = `Running && k < 10_000 then
+                poll h (k + 1)
+            in
+            poll (History.read run) 0;
+            id
           in
-          poll (History.read run) 0;
-          wait pid;
-          close_in out;
           equal int 40
             (Metric.length
                (History.series
@@ -2963,24 +2950,19 @@ let await_waiter pid =
         in
         mem ~msg:"the child waits" string (string_of_int pid) waiters)
 
-(* [gc_while_held store entry] runs [Store.gc] in a child process while this
-   process holds the store's shared lock, as a writer does while its [.]-named
-   [entry] exists. It checks the entry is there while the child waits, and is
-   the count the child printed once the lock is let go. *)
+(* Start the operation only once the parent holds the opposing lock. *)
+let start_waiter child =
+  output_string (snd child) "go\n";
+  flush (snd child);
+  await_waiter (Unix.process_pid child)
+
 let gc_while_held store entry =
-  let pid, stdin, out =
-    Store.with_publication_lock store (fun () ->
-        write_file entry "x";
-        let ((pid, _, _) as child) = spawn [ "gc"; Store.root store ] in
-        await_waiter pid;
-        equal ~msg:"the entry while gc waits" string "x" (read_file entry);
-        child)
-  in
-  Unix.close stdin;
-  let removed = input_line out in
-  wait pid;
-  close_in out;
-  removed
+  with_child [ "gc"; Store.root store ] @@ fun child ->
+  Store.with_publication_lock store (fun () ->
+      write_file entry "x";
+      start_waiter child;
+      equal ~msg:"the entry while gc waits" string "x" (read_file entry));
+  input_line (fst child)
 
 let maintenance_tests =
   group "maintenance"
@@ -3049,77 +3031,50 @@ let maintenance_tests =
         ]
         (fun (_, writer) ->
           let store = new_store () in
-          let finished = start store in
-          Session.finish finished;
-          (* A child that writes in a session it started starts before the hold,
-             and writes once a line reaches it; the others write as they start,
-             inside the hold. *)
-          let started =
+          let root = Store.root store in
+          let finished () =
+            let s = start store in
+            Session.finish s;
+            Session.id s
+          in
+          let args, expected =
             match writer with
+            | `Start -> ([ "starting"; root ], "starting")
+            | `Tags -> ([ "tags"; root; finished (); "t" ], "t")
+            | `Notes -> ([ "notes"; root; finished (); "n" ], "n")
             | `Log_file ->
-                Some
-                  (spawn
-                     [
-                       "logging"; Store.root store; source ~suffix:".png" "png";
-                     ])
-            | `Finish -> Some (spawn [ "finishing"; Store.root store ])
-            | `Start | `Tags | `Notes -> None
+                ([ "logging"; root; source ~suffix:".png" "png" ], "1.png")
+            | `Finish -> ([ "finishing"; root ], "stats.json")
           in
-          let id =
-            match started with
-            | Some (_, _, out) -> input_line out
-            | None -> Session.id finished
-          in
-          let run () = require_some (Store.run store id) in
-          (* What the write leaves: the run started, the tag, the notes, the
-             file logged, the hint. *)
-          let written () =
-            match writer with
-            | `Start ->
-                List.filter_map
-                  (fun r ->
-                    if Run.experiment r = "starting" then Some "starting"
-                    else None)
-                  (Store.runs store)
-            | `Tags -> Run.tags (run ())
-            | `Notes -> Option.to_list (Run.notes (run ()))
-            | `Log_file ->
-                List.map
-                  (fun (f : History.file) -> Filename.basename f.path)
-                  (History.files (History.read (run ())))
-            | `Finish ->
-                List.filter (( = ) "stats.json")
-                  (Array.to_list (Sys.readdir (Run.dir (run ()))))
-          in
-          let expected =
-            match writer with
-            | `Start -> [ "starting" ]
-            | `Tags -> [ "t" ]
-            | `Notes -> [ "n" ]
-            | `Log_file -> [ "1.png" ]
-            | `Finish -> [ "stats.json" ]
-          in
-          let pid, stdin, out =
+          let written =
+            with_child args @@ fun ((out, _) as child) ->
+            (* A writer changing a run names it before waiting for the lock. *)
+            let of_run read =
+              let id = input_line out in
+              fun () -> read (require_some (Store.run store id))
+            in
+            let written =
+              match writer with
+              | `Start -> fun () -> List.map Run.experiment (Store.runs store)
+              | `Tags -> of_run Run.tags
+              | `Notes -> of_run (fun r -> Option.to_list (Run.notes r))
+              | `Log_file ->
+                  of_run (fun r ->
+                      List.map
+                        (fun (f : History.file) -> Filename.basename f.path)
+                        (History.files (History.read r)))
+              | `Finish ->
+                  of_run (fun r ->
+                      List.filter (( = ) "stats.json")
+                        (Array.to_list (Sys.readdir (Run.dir r))))
+            in
             Store.with_collection_lock store (fun () ->
-                let ((pid, stdin, _) as child) =
-                  match (started, writer) with
-                  | Some child, _ -> child
-                  | None, `Start -> spawn [ "starting"; Store.root store ]
-                  | None, `Tags -> spawn [ "tags"; Store.root store; id; "t" ]
-                  | None, _ -> spawn [ "notes"; Store.root store; id; "n" ]
-                in
-                (match started with
-                | Some _ -> ignore (Unix.write_substring stdin "go\n" 0 3)
-                | None -> ());
-                await_waiter pid;
+                start_waiter child;
                 equal ~msg:"written while gc holds the lock" (list string) []
-                  (written ());
-                child)
+                  (written ()));
+            written
           in
-          Unix.close stdin;
-          wait pid;
-          close_in out;
-          equal ~msg:"written after" (list string) expected (written ()));
+          equal ~msg:"written after" (list string) [ expected ] (written ()));
       test "gc follows no symbolic link below a run's directory" (fun () ->
           if Sys.win32 then skip ~reason:"a test makes symbolic links" ();
           (* Directories outside the store, each with a [.]-named file, that a
@@ -3272,19 +3227,14 @@ let maintenance_tests =
             (List.map fst (Store.check store)));
       test "check names no bytes after a running run's last line" (fun () ->
           let store = new_store () in
-          let pid, stdin, out = spawn [ "hold"; Store.root store ] in
+          with_child [ "hold"; Store.root store ] @@ fun (out, _) ->
           let id = input_line out in
           let log = log_path (require_some (Store.run store id)) in
-          let fd =
-            Unix.openfile log [ Unix.O_WRONLY; Unix.O_APPEND; Unix.O_CLOEXEC ] 0
-          in
-          ignore (Unix.write_substring fd {|{"type":"metr|} 0 13);
-          Unix.close fd;
-          let checked = List.map fst (Store.check store) in
-          Unix.close stdin;
-          wait pid;
-          close_in out;
-          equal (list string) [] checked);
+          Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ]
+            0 log (fun oc ->
+              output_string oc {|{"type":"metr|};
+              flush oc);
+          equal (list string) [] (List.map fst (Store.check store)));
       test "check names a damaged tag file" (fun () ->
           let store = new_store () in
           let s = start ~tags:[ "a" ] store in
