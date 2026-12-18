@@ -11373,3 +11373,21 @@ follows it, a shrink of several axes included, which neither proves per axis.
   of storage the program makes share a kernel`; rune's `rune grad › conventions
   › a construct gives +0. where its function reads none` and `rune scan ›
   compiled › scans in a chain each run once`.
+
+## D527. The clauses of a load's gate stand in one order
+
+- **tinygrad:** `uop/symbolic.py` `where_on_load`, which multiplies the clauses
+  a load's index already requires by the ones it moves, as the selection states
+  them.
+- **tolk:** `Symbolic.where_on_load`, through `Symbolic.by_priority`.
+- **Differs:** the clauses are ordered as `simplify_valid` orders them, then by
+  structure, so two selections that state the same clauses in different orders
+  give one load. tinygrad loads the element twice, once under each gate.
+- **Reason:** (d): a value read through two paddings carries the gate of each,
+  and its readers state them in different orders. A compiled max-pool's
+  gradient loaded each cotangent twice: kaun's
+  `Conv/max-pool-grad-compiled-8x56x56x64-3x3s2` takes 1.47 ms with one order
+  and 1.83 ms without, on an Intel Core Ultra 5 235.
+- **Pinned by:** the Symbolic suite (`test/uop/symbolic`):
+  `pm_move_where_on_load › gates a load alike in whatever order its clauses
+  stand` and `› drops a clause the index already requires`; kaun's bench row.

@@ -123,16 +123,19 @@ let valid_priority v valids =
       ( -List.length (List.filter depends valids),
         match side with `Le c -> c | `Ge c -> Bigint.neg c ))
 
+(* [valids] by priority, those of one priority as they stand. *)
+let by_priority valids =
+  let keyed = List.map (fun v -> (valid_priority v valids, v)) valids in
+  let order ((d0, c0), _) ((d1, c1), _) =
+    match Int.compare d0 d1 with 0 -> Bigint.compare c0 c1 | c -> c
+  in
+  List.map snd (List.stable_sort order keyed)
+
 let simplify_valid valid =
   (* a condition of an index's, never one that reads another index *)
   if op_in_backward_slice_with_self ~calls:Skip valid [ Op.Index ] then None
   else
-    let valids = split_uop valid Op.And in
-    let keyed = List.map (fun v -> (valid_priority v valids, v)) valids in
-    let order ((d0, c0), _) ((d1, c1), _) =
-      match Int.compare d0 d1 with 0 -> Bigint.compare c0 c1 | c -> c
-    in
-    let valids = List.map snd (List.stable_sort order keyed) in
+    let valids = by_priority (split_uop valid Op.And) in
     let given ret clause =
       let clause =
         match ret with
@@ -235,9 +238,12 @@ let where_on_load cond x zero =
       let moved, keep = List.partition can_move fresh in
       if List.compare_lengths keep clauses = 0 then None
       else
-        let gated =
-          index buf [ valid (get_idx idx) (uprod load_valid moved) ]
-        in
+        (* The clauses in one order, whichever the selection states them in: two
+           loads of one index under one gate are one load. *)
+        let always, gates = List.partition is_const (in_load @ moved) in
+        let gates = always @ by_priority (List.sort compare_structure gates) in
+        let gate = uprod (List.hd gates) (List.tl gates) in
+        let gated = index buf [ valid (get_idx idx) gate ] in
         let x = substitute ~calls:Skip ~pass:Fixed_point x [ (ld, gated) ] in
         Some (where (uprod (bool true) keep) x zero)
   | _ -> None

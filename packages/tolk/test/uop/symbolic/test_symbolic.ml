@@ -444,9 +444,18 @@ let move_where_on_load =
           let idx = Shape.valid a cond in
           equal uop
             (Ops.where (Ops.bool true)
-               (index (Shape.valid a (Ops.uprod cond [ other ])))
+               (index (Shape.valid a (Ops.uprod other [ cond ])))
                zero)
             (rewrite (Ops.where Ops.O.(cond land other) (index idx) zero)));
+      test "gates a load alike in whatever order its clauses stand" (fun () ->
+          let c0 = Ops.O.(a < int 3) and c1 = Ops.O.(a + b < int 9) in
+          let moved gate sel =
+            rewrite (Ops.where sel (index (Shape.valid a gate)) zero)
+          in
+          let expected = moved c0 Ops.O.(c1 land other) in
+          equal uop expected (moved c0 Ops.O.(other land c1));
+          equal uop expected (moved c1 Ops.O.(c0 land other));
+          equal uop expected (moved other Ops.O.(c1 land c0)));
       test "moves the clauses it can and keeps the others in the selection"
         (fun () ->
           let on_range = Ops.O.(r0 < int 2) in

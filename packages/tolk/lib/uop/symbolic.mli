@@ -54,10 +54,12 @@ val pm_move_where_on_load : (unit, Ops.t) Ops.Pattern_matcher.t
 
     A clause the index already requires is dropped. A clause moves when it is
     not constant, runs in no range the index lacks and reads no other
-    {!Op.Index}; the others stay in the selection. A gated load reads [+0.]
-    where its gate fails, which the casts and maxima keep, so the [0] must be a
-    positive zero of the value's type ({!Dtype.is_pos_zero}). A selection of
-    [-0.] moves only for a type without a negative zero. *)
+    {!Op.Index}; the others stay in the selection. The gate's clauses stand in
+    one order whatever the order the condition and the index state them in, so
+    two loads of one element under one gate are one node. A gated load reads
+    [+0.] where its gate fails, which the casts and maxima keep, so the [0] must
+    be a positive zero of the value's type ({!Dtype.is_pos_zero}). A selection
+    of [-0.] moves only for a type without a negative zero. *)
 
 val pm_clean_up_group_sink : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_clean_up_group_sink] splices into each sink the sources of its
