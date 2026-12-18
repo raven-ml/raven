@@ -14,6 +14,7 @@ let rule = Pattern_matcher.rule
 let ops l = Op.Set.of_list l
 let uint = Dtype.Uint32
 let longs = Dtype.[ Int64; Uint64 ]
+let narrow_floats = Dtype.(fp8s @ [ Bfloat16; Float16 ])
 let is_long dt = Dtype.mem dt longs
 
 (* Rounding *)
@@ -29,17 +30,6 @@ let f2f_dt dt =
       invalid_arg
         (Format.asprintf "%a has no unsigned integer of its width" Dtype.pp dt)
 
-(* [x] as a float32 or a double rounded to odd: towards zero, with the last bit
-   set if bits were dropped. A float of at least two bits less precision
-   rounded to nearest from it is [x] rounded to nearest once. Only a source
-   more precise than [to_] needs it, and an integer whose bounds lie within
-   2^p, [p] being [to_]'s precision, is exact in one. The conversion to [to_]
-   need only land on one of the two values around [x], as C11 6.3.1.4p2 and
-   6.3.1.5p1 promise: its exact conversion back says which. An integer that
-   lands on the power of two past its type's range cannot be cast back, and
-   rounded up. *)
-(* [x]'s bounds lie within 2^p, [p] being [to_]'s precision: every value is
-   exact in [to_]. A bool's bounds are 0 and 1. *)
 let exact x to_ =
   let src = dtype x in
   let limit = Bigint.shift_left Bigint.one (1 + snd (Dtype.finfo to_)) in
@@ -47,6 +37,11 @@ let exact x to_ =
   || Dtype.is_int src
      && Dtype.Value.(`Int (Bigint.neg limit) <= vmin x && vmax x <= `Int limit)
 
+(* The cast [y] lands on one of the two values of [to_] around [x], and its
+   exact conversion back says which: where [y] lies past [x], away from zero,
+   its bits step back towards zero, and where [y] is not [x] its last bit is
+   set. An integer whose [y] is the power of two past its type's range cannot be
+   converted back; it rounded up, so it reads as the value below. *)
 let narrow x to_ =
   let src = dtype x in
   let more_precise =
@@ -56,7 +51,6 @@ let narrow x to_ =
     | Float64 -> is_long src
     | _ -> false
   in
-  let precision () = 1 + snd (Dtype.finfo to_) in
   if (not more_precise) || exact x to_ then cast x to_
   else
     let word = f2f_dt to_ in
@@ -65,9 +59,10 @@ let narrow x to_ =
       if Dtype.is_float src then (Fun.id, cast y src)
       else
         let k = Dtype.bitsize src - if Dtype.is_unsigned src then 0 else 1 in
+        let precision = 1 + snd (Dtype.finfo to_) in
         let edge = Float.ldexp 1. k in
         let top = O.(float edge <= y) in
-        let below = float (edge -. Float.ldexp 1. (k - precision ())) in
+        let below = float (edge -. Float.ldexp 1. (k - precision)) in
         ((fun c -> O.(top lor c)), cast (where top below y) src)
     in
     let zero = const_like x (`Int Bigint.zero) in
@@ -103,35 +98,53 @@ let reindex ?(mul = 1) idx off =
       replace idx ~src:(buf :: O.((i * int mul) + int off) :: rest)
   | _ -> invalid_arg "reindex needs a buffer and an index"
 
-let pair = function [ a; b ] -> (a, b) | _ -> invalid_arg "expected two words"
+(* A long as its two words, low first. [dt], where an operation takes it, is the
+   words' type, [Int32] or [Uint32]. Section 4.3.1 of TAOCP. *)
+module Long = struct
+  let unsupported op =
+    invalid_arg
+      (Printf.sprintf "long decomposition of %s unsupported" (Op.name op))
 
-(* Section 4.3.1 of TAOCP. The result is the two words of a long, low first, or
-   one value for a comparison or a cast to another type. *)
-let rec l2i op dt uops =
-  let zero = const ~dtype:dt (`Int Bigint.zero) in
-  let bin () =
-    match uops with
-    | [ a0; a1; b0; b1 ] -> (a0, a1, b0, b1)
-    | _ ->
-        invalid_arg
-          (Printf.sprintf "long %s needs two long operands" (Op.name op))
-  in
-  (* A shift's operands: its count is a long, or a Uint32, whose bits are the
-     count's low word; the words it computes in stay [dt]. *)
-  let shift () =
-    match uops with
-    | [ a0; a1; b0; b1 ] -> (a0, a1, b0, b1)
-    | [ a0; a1; b ] -> (a0, a1, bitcast b dt, zero)
-    | _ ->
-        invalid_arg
-          (Printf.sprintf "long %s needs a long operand and a count"
-             (Op.name op))
-  in
-  (* [within b0 b1 x past] is [x] where the count is below 64 and [past]
+  let zero dt = const ~dtype:dt (`Int Bigint.zero)
+  let reinterpret dt (a0, a1) = (bitcast a0 dt, bitcast a1 dt)
+  let select c (a0, a1) (b0, b1) = (where c a0 b0, where c a1 b1)
+  let logic op (a0, a1) (b0, b1) = (v op ~src:[ a0; b0 ], v op ~src:[ a1; b1 ])
+
+  let add (a0, a1) (b0, b1) =
+    let low = O.(a0 + b0) in
+    (low, O.(a1 + b1 + (bitcast low uint < bitcast a0 uint)))
+
+  let sub (a0, a1) (b0, b1) =
+    (O.(a0 - b0), O.(a1 - b1 - (bitcast a0 uint < bitcast b0 uint)))
+
+  let neg dt a = sub (zero dt, zero dt) a
+
+  let mul dt (a0, a1) (b0, b1) =
+    let a00, a01 = unpack32 a0 and b00, b01 = unpack32 b0 in
+    (* [c] times 2^16, as a long. *)
+    let scaled c = (bitcast (shl c 16) dt, bitcast (shr c 16) dt) in
+    let mid = add (scaled O.(a00 * b01)) (scaled O.(a01 * b00)) in
+    add mid
+      ( bitcast O.(a00 * b00) dt,
+        O.(bitcast (a01 * b01) dt + (a0 * b1) + (a1 * b0)) )
+
+  let cmplt (a0, a1) (b0, b1) =
+    O.((a1 < b1) lor (eq a1 b1 land (bitcast a0 uint < bitcast b0 uint)))
+
+  let cmp op ((a0, a1) as a) ((b0, b1) as b) =
+    match op with
+    | Op.Cmplt -> cmplt a b
+    | Op.Cmpeq -> O.(eq a0 b0 land eq a1 b1)
+    | Op.Cmpne -> O.((a0 <> b0) lor (a1 <> b1))
+    | op -> unsupported op
+
+  let max a b = select (cmplt a b) b a
+
+  (* [within b x past] is [x] where the count [b] is below 64 and [past]
      elsewhere: the count is read whole, as the renderer's own shifts read
      theirs. A count whose bounds lie below 64 needs no check, and its low word
      alone decides the shift. *)
-  let within b0 b1 x past =
+  let within ((b0, b1) as b) x past =
     let below_64 =
       Dtype.Value.(
         vmin b1 = of_int 0
@@ -141,221 +154,136 @@ let rec l2i op dt uops =
     in
     if below_64 then x
     else
-      let inside =
-        List.hd
-          (l2i Op.Cmplt dt
-             [
-               b0;
-               b1;
-               const_like b0 (`Int (Bigint.of_int 64));
-               const_like b1 (`Int Bigint.zero);
-             ])
+      let limit =
+        ( const_like b0 (`Int (Bigint.of_int 64)),
+          const_like b1 (`Int Bigint.zero) )
       in
-      where inside x past
-  in
-  let words a0 a1 = [ a0; a1 ] in
-  match op with
-  | Op.Neg -> l2i Op.Sub dt (zero :: zero :: uops)
-  | Op.Cast when is_long dt && not (Dtype.is_float (dtype (List.hd uops))) ->
+      where (cmplt b limit) x past
+
+  let shift_left dt (a0, a1) ((b0, _) as b) =
+    let a0u = bitcast a0 uint and a1u = bitcast a1 uint in
+    let n = cast O.(b0 land int 31) uint in
+    let lo = bitcast O.(a0u lsl n) dt in
+    let hi =
+      bitcast O.((a1u lsl n) lor ((a0u lsr int 1) lsr (int 31 - n))) dt
+    in
+    let far = O.(b0 >= int 32) and zero = zero dt in
+    (within b (where far zero lo) zero, within b (where far lo hi) zero)
+
+  let shift_right dt (a0, a1) ((b0, _) as b) =
+    let a0u = bitcast a0 uint and a1u = bitcast a1 uint in
+    let n = cast O.(b0 land int 31) uint in
+    let lo =
+      bitcast O.((a0u lsr n) lor ((a1u lsl int 1) lsl (int 31 - n))) dt
+    in
+    let hi = O.(a1 lsr (b0 land int 31)) in
+    (* The vacated high word: sign bits when signed, else 0. *)
+    let fill = if Dtype.equal dt Int32 then O.(a1 lsr int 31) else zero dt in
+    let far = O.(b0 >= int 32) in
+    (within b (where far hi lo) fill, within b (where far fill hi) fill)
+
+  (* TAOCP's Algorithm 4.3.1D could be faster, but it must be parameterised over
+     the width of the divisor. *)
+  let div op dt a b =
+    let z = zero uint in
+    (* A signed long's sign, and the words of its magnitude. *)
+    let magnitude ((_, w1) as w) =
+      let u = reinterpret uint w in
+      let negative = O.(w1 < zero dt) in
+      (negative, select negative (neg uint u) u)
+    in
+    let signs, a, b =
+      if Dtype.equal dt Int32 then
+        let a_neg, a = magnitude a and b_neg, b = magnitude b in
+        (Some (a_neg, b_neg), a, b)
+      else (None, a, b)
+    in
+    let count n = (const ~dtype:uint (`Int (Bigint.of_int n)), z) in
+    (* Bit [i] of the quotient, from the top: the remainder takes the dividend's
+       bit [i], and loses the divisor where it holds it. *)
+    let step ((q0, q1), r) i =
+      let r0, r1 = shift_left uint r (count 1) in
+      let bit = fst (shift_right uint a (count i)) in
+      let r = (O.(r0 lor (bit land int 1)), r1) in
+      let holds = logical_not (cmplt r b) in
+      let set w = O.(w lor shl (cast holds uint) (i mod 32)) in
+      let q = if i < 32 then (set q0, q1) else (q0, set q1) in
+      (q, select holds (sub r b) r)
+    in
+    let q, r =
+      List.fold_left step ((z, z), (z, z)) (List.init 64 (fun k -> 63 - k))
+    in
+    (* No remainder is below a divisor of 0, so every quotient bit is set: the
+       quotient by 0 is 0. The remainder is already the dividend. *)
+    let b0, b1 = b in
+    let q = select O.(b0 lor b1 <> int 0) q (z, z) in
+    match signs with
+    | None -> if op = Op.Truncmod then r else q
+    | Some (a_neg, b_neg) ->
+        (* A quotient is negative where one operand is, a remainder where the
+           dividend is. *)
+        let signed w = (reinterpret dt (neg uint w), reinterpret dt w) in
+        if op = Op.Truncmod then
+          let nr, r = signed r in
+          select a_neg nr r
+        else
+          let nq, q = signed q in
+          select O.(a_neg lxor b_neg) nq q
+
+  (* [of_value x dt] is [x], of a type other than a long, cast to the long
+     [dt]. *)
+  let of_value x dt =
+    let wdt = l2i_dt dt in
+    if not (Dtype.is_float (dtype x)) then
       (* The high word is the sign extension; unsigned and bool sources zero
          extend. *)
-      let x = List.hd uops in
-      let lo = cast x (l2i_dt dt) in
+      let lo = cast x wdt in
       let zero = const_like lo (`Int Bigint.zero) in
       if Dtype.equal (dtype x) Bool || Dtype.mem (dtype x) Dtype.uints then
-        words lo zero
+        (lo, zero)
       else
-        words lo
-          (where
-             O.(x < const_like x (`Int Bigint.zero))
-             (const_like lo (`Int Bigint.minus_one))
-             zero)
-  | Op.Cast when is_long dt ->
+        let negative = O.(x < const_like x (`Int Bigint.zero)) in
+        (lo, where negative (const_like lo (`Int Bigint.minus_one)) zero)
+    else
       (* The words of |trunc x|, exact in the float; a negative x negates the
          pair. A float narrower than a float32 holds no 2^32, so it widens
          first. *)
-      let x = List.hd uops in
       let x = if Dtype.equal (dtype x) Float64 then x else cast x Float32 in
       let a = abs (trunc x) in
       let hi = trunc O.(a / int 0x1_0000_0000) in
-      let word v = bitcast (cast v uint) (l2i_dt dt) in
-      let w = [ word O.(a - (hi * int 0x1_0000_0000)); word hi ] in
-      List.map2
-        (fun n p -> where O.(x < int 0) n p)
-        (l2i Op.Neg (l2i_dt dt) w)
-        w
-  | Op.Cast when Dtype.equal dt Float64 ->
-      let a0, a1 = pair uops in
-      [ O.((cast a1 dt * int 0x1_0000_0000) + cast (bitcast a0 uint) dt) ]
-  | Op.Cast when Dtype.equal dt Float32 ->
-      (* 24-bit chunks are exact in a float32, so only their sum rounds; outside
-         [-2^47, 2^47) they are of x >> 16, with a sticky last bit. *)
-      let a0, a1 = pair uops in
-      let wdt = dtype a0 in
-      let small = eq O.(a1 lsr int 15) O.(a1 lsr int 31) in
-      let shifted n =
-        List.hd
-          (l2i Op.Shr wdt
-             [
-               a0;
-               a1;
-               const_like a0 (`Int (Bigint.of_int n));
-               const_like a0 (`Int Bigint.zero);
-             ])
-      in
-      let hi = where small (shifted 24) O.(a1 lsr int 8) in
-      let sticky = cast O.(a0 land int 0xffff <> int 0) wdt in
-      let lo = O.(where small a0 (shifted 16 lor sticky) land int 0xffffff) in
-      let scale = where small (float 1.) (float 65536.) in
-      [
+      let word v = bitcast (cast v uint) wdt in
+      let w = (word O.(a - (hi * int 0x1_0000_0000)), word hi) in
+      select O.(x < int 0) (neg wdt w) w
+
+  (* [to_value a dt] is the long [a] cast to [dt], a type other than a long. *)
+  let to_value ((a0, a1) as a) (dt : Dtype.t) =
+    match dt with
+    | Float64 ->
+        O.((cast a1 dt * int 0x1_0000_0000) + cast (bitcast a0 uint) dt)
+    | Float32 ->
+        (* 24-bit chunks are exact in a float32, so only their sum rounds;
+           outside [-2^47, 2^47) they are of x >> 16, with a sticky last bit. *)
+        let wdt = dtype a0 in
+        let small = eq O.(a1 lsr int 15) O.(a1 lsr int 31) in
+        let shifted n =
+          let n = const_like a0 (`Int (Bigint.of_int n)) in
+          fst (shift_right wdt a (n, const_like a0 (`Int Bigint.zero)))
+        in
+        let hi = where small (shifted 24) O.(a1 lsr int 8) in
+        let sticky = cast O.(a0 land int 0xffff <> int 0) wdt in
+        let lo = O.(where small a0 (shifted 16 lor sticky) land int 0xffffff) in
+        let scale = where small (float 1.) (float 65536.) in
         cast
           O.(((cast hi Float32 * int 0x1000000) + cast lo Float32) * scale)
-          dt;
-      ]
-  | Op.Cast when Dtype.is_float dt ->
-      (* Through a float32 rounded to nearest, a narrower float rounds twice. *)
-      invalid_arg
-        (Format.asprintf "a long casts to %a through a float32 rounded to odd"
-           Dtype.pp dt)
-  | Op.Cast -> [ cast (bitcast (List.hd uops) uint) dt ]
-  | Op.Bitcast ->
-      let a0, a1 = pair uops in
-      words (bitcast a0 dt) (bitcast a1 dt)
-  | Op.Shl ->
-      let a0, a1, b0, b1 = shift () in
-      let a0u = bitcast a0 uint and a1u = bitcast a1 uint in
-      let n = cast O.(b0 land int 31) uint in
-      let lo = bitcast O.(a0u lsl n) dt in
-      let hi =
-        bitcast O.((a1u lsl n) lor ((a0u lsr int 1) lsr (int 31 - n))) dt
-      in
-      let far = O.(b0 >= int 32) in
-      words
-        (within b0 b1 (where far zero lo) zero)
-        (within b0 b1 (where far lo hi) zero)
-  | Op.Shr ->
-      let a0, a1, b0, b1 = shift () in
-      let a0u = bitcast a0 uint and a1u = bitcast a1 uint in
-      let n = cast O.(b0 land int 31) uint in
-      let lo =
-        bitcast O.((a0u lsr n) lor ((a1u lsl int 1) lsl (int 31 - n))) dt
-      in
-      let hi = O.(a1 lsr (b0 land int 31)) in
-      (* The vacated high word: sign bits when signed, else 0. *)
-      let fill = if Dtype.equal dt Int32 then O.(a1 lsr int 31) else zero in
-      let far = O.(b0 >= int 32) in
-      words
-        (within b0 b1 (where far hi lo) fill)
-        (within b0 b1 (where far fill hi) fill)
-  | Op.Add ->
-      let a0, a1, b0, b1 = bin () in
-      let low = O.(a0 + b0) in
-      words low O.(a1 + b1 + (bitcast low uint < bitcast a0 uint))
-  | Op.Sub ->
-      let a0, a1, b0, b1 = bin () in
-      words O.(a0 - b0) O.(a1 - b1 - (bitcast a0 uint < bitcast b0 uint))
-  | Op.Mul ->
-      let a0, a1, b0, b1 = bin () in
-      let a00, a01 = unpack32 a0 and b00, b01 = unpack32 b0 in
-      let cross0 = O.(a00 * b01) and cross1 = O.(a01 * b00) in
-      let mid =
-        l2i Op.Add dt
-          [
-            bitcast (shl cross0 16) dt;
-            bitcast (shr cross0 16) dt;
-            bitcast (shl cross1 16) dt;
-            bitcast (shr cross1 16) dt;
-          ]
-      in
-      l2i Op.Add dt
-        (mid
-        @ [
-            bitcast O.(a00 * b00) dt;
-            O.(bitcast (a01 * b01) dt + (a0 * b1) + (a1 * b0));
-          ])
-  | Op.Truncdiv | Op.Truncmod -> long_division op dt (bin ())
-  | Op.Cmplt ->
-      let a0, a1, b0, b1 = bin () in
-      [ O.((a1 < b1) lor (eq a1 b1 land (bitcast a0 uint < bitcast b0 uint))) ]
-  | Op.Cmpeq ->
-      let a0, a1, b0, b1 = bin () in
-      [ O.(eq a0 b0 land eq a1 b1) ]
-  | Op.Cmpne ->
-      let a0, a1, b0, b1 = bin () in
-      [ O.((a0 <> b0) lor (a1 <> b1)) ]
-  | Op.Xor | Op.Or | Op.And ->
-      let a0, a1, b0, b1 = bin () in
-      words (v op ~src:[ a0; b0 ]) (v op ~src:[ a1; b1 ])
-  | Op.Where -> (
-      match uops with
-      | [ c; a0; a1; b0; b1 ] -> words (where c a0 b0) (where c a1 b1)
-      | _ -> invalid_arg "long WHERE needs a condition and two longs")
-  | Op.Max ->
-      let a0, a1, b0, b1 = bin () in
-      l2i Op.Where dt (l2i Op.Cmplt dt uops @ [ b0; b1; a0; a1 ])
-  | Op.Mulacc -> (
-      match uops with
-      | [ a0; a1; b0; b1; c0; c1 ] ->
-          l2i Op.Add dt (l2i Op.Mul dt [ a0; a1; b0; b1 ] @ [ c0; c1 ])
-      | _ -> invalid_arg "long MULACC needs three longs")
-  | op ->
-      invalid_arg
-        (Printf.sprintf "long decomposition of %s unsupported" (Op.name op))
-
-(* TAOCP's Algorithm 4.3.1D could be faster, but it must be parameterised over
-   the width of the divisor. *)
-and long_division op dt (a0, a1, b0, b1) =
-  let zero = const ~dtype:dt (`Int Bigint.zero) in
-  let signed = Dtype.equal dt Int32 in
-  let negate a0 a1 = pair (l2i Op.Neg uint [ a0; a1 ]) in
-  let magnitude w0 w1 =
-    let u0 = bitcast w0 uint and u1 = bitcast w1 uint in
-    let neg = O.(w1 < zero) in
-    let n0, n1 = negate u0 u1 in
-    (neg, where neg n0 u0, where neg n1 u1)
-  in
-  let a_neg, a0, a1, b_neg, b0, b1 =
-    if signed then
-      let a_neg, a0, a1 = magnitude a0 a1 and b_neg, b0, b1 = magnitude b0 b1 in
-      (Some a_neg, a0, a1, Some b_neg, b0, b1)
-    else (None, a0, a1, None, b0, b1)
-  in
-  let z = const ~dtype:uint (`Int Bigint.zero) in
-  let q = ref (z, z) and r = ref (z, z) in
-  for i = 63 downto 0 do
-    let r0, r1 = !r in
-    let r0, r1 =
-      pair (l2i Op.Shl uint [ r0; r1; const ~dtype:uint (`Int Bigint.one); z ])
-    in
-    let bit =
-      List.hd
-        (l2i Op.Shr uint
-           [ a0; a1; const ~dtype:uint (`Int (Bigint.of_int i)); z ])
-    in
-    let r0 = O.(r0 lor (bit land int 1)) in
-    let cond = logical_not (List.hd (l2i Op.Cmplt uint [ r0; r1; b0; b1 ])) in
-    let d0, d1 = pair (l2i Op.Sub uint [ r0; r1; b0; b1 ]) in
-    let set w = O.(w lor shl (cast cond uint) (i mod 32)) in
-    (q := match !q with q0, q1 -> if i < 32 then (set q0, q1) else (q0, set q1));
-    r := pair (l2i Op.Where uint [ cond; d0; d1; r0; r1 ])
-  done;
-  (* No remainder is below a divisor of 0, so every quotient bit is set: the
-     quotient by 0 is 0. The remainder is already the dividend. *)
-  let nonzero = O.(b0 lor b1 <> int 0) in
-  let (q0, q1), (r0, r1) =
-    ((match !q with q0, q1 -> (where nonzero q0 z, where nonzero q1 z)), !r)
-  in
-  match (a_neg, b_neg) with
-  | Some a_neg, Some b_neg ->
-      let as_dt (w0, w1) = pair (l2i Op.Bitcast dt [ w0; w1 ]) in
-      let nq0, nq1 = as_dt (negate q0 q1) in
-      let nr0, nr1 = as_dt (negate r0 r1) in
-      let q0, q1 = as_dt (q0, q1) and r0, r1 = as_dt (r0, r1) in
-      if op = Op.Truncmod then [ where a_neg nr0 r0; where a_neg nr1 r1 ]
-      else
-        let s = O.(a_neg lxor b_neg) in
-        [ where s nq0 q0; where s nq1 q1 ]
-  | _ -> if op = Op.Truncmod then [ r0; r1 ] else [ q0; q1 ]
+          dt
+    | dt when Dtype.is_float dt ->
+        (* Through a float32 rounded to nearest, a narrower float rounds
+           twice. *)
+        invalid_arg
+          (Format.asprintf "a long casts to %a through a float32 rounded to odd"
+             Dtype.pp dt)
+    | dt -> cast (bitcast a0 uint) dt
+end
 
 let l2i_define x =
   (* A variable cannot be decomposed. *)
@@ -378,14 +306,14 @@ let l2i_define x =
 let l2i_pair x =
   Upat.op Op.Bitcast ~name:"p" ~src:[ Upat.op Op.Stack ~src:[ x ] ]
 
-let l2i_words uops =
-  List.concat_map
-    (fun u ->
-      if not (is_long (dtype u)) then [ u ]
-      else
-        let p = bitcast (v Op.Stack ~src:[ u ]) (l2i_dt (dtype u)) in
-        [ index p [ int 0 ]; index p [ int 1 ] ])
-    uops
+let l2i_words x =
+  let p = bitcast (v Op.Stack ~src:[ x ]) (l2i_dt (dtype x)) in
+  (index p [ int 0 ], index p [ int 1 ])
+
+(* A shift's count: a long, or a [Uint32] whose bits are the count's low word.
+   [dt] is the words' type. *)
+let count dt n =
+  if is_long (dtype n) then l2i_words n else (bitcast n dt, Long.zero dt)
 
 let pm_long_decomp =
   let long = Upat.var ~dtype:longs in
@@ -409,28 +337,30 @@ let pm_long_decomp =
           (Upat.op Op.Store ~name:"st" ~src:[ long "idx"; long "val" ])
           (fun m ->
             let st = m "st" and idx = m "idx" in
+            let lo, hi = l2i_words (m "val") in
             Some
               (group
                  (List.mapi
                     (fun w x -> replace st ~src:[ reindex ~mul:2 idx w; x ])
-                    (l2i_words [ m "val" ]))));
+                    [ lo; hi ])));
         rule
           (Upat.v ~op:Op.Set.comparison
              ~perm:[ long "a"; Upat.wild ]
              ~name:"x" ())
           (fun m ->
-            let x = m "x" and dt = l2i_dt (dtype (m "a")) in
-            Some (List.hd (l2i (op x) dt (l2i_words (src x)))));
+            let x = m "x" in
+            let a = l2i_words (nth x 0) and b = l2i_words (nth x 1) in
+            Some (Long.cmp (op x) a b));
         rule
           (Upat.op Op.Cast ~src:[ long "a" ] ~name:"x")
           (fun m ->
             let x = m "x" and a = m "a" in
             let dt = dtype x in
             if is_long dt then None
-            else if Dtype.is_float dt && Dtype.bitsize dt < 32 then
+            else if Dtype.mem dt narrow_floats then
               (* A float32 rounded to odd, which the cast rounds once. *)
               Some (cast (narrow a Float32) dt)
-            else Some (List.hd (l2i Op.Cast dt (l2i_words [ a ]))));
+            else Some (Long.to_value (l2i_words a) dt));
         (* A pair becomes the stack of the long's two words. *)
         rule
           (l2i_pair (Upat.op Op.Load ~src:[ Upat.var "idx" ]))
@@ -458,16 +388,39 @@ let pm_long_decomp =
           (fun m ->
             let a = m "a" in
             if is_long (dtype a) then None
-            else Some (v Op.Stack ~src:(l2i Op.Cast (dtype (m "x")) [ a ])));
+            else
+              let lo, hi = Long.of_value a (dtype (m "x")) in
+              Some (v Op.Stack ~src:[ lo; hi ]));
         (* A cast between long types reinterprets the words; a bare constant
            source commits at the long type. *)
         rule
           (l2i_pair (Upat.v ~op:Op.Set.elementwise ~name:"x" ()))
           (fun m ->
-            let x = m "x" in
-            let op = if op x = Op.Cast then Op.Bitcast else op x in
-            let srcs = src (Uop_weak.commit_weak_consts x (Some (dtype x))) in
-            Some (v Op.Stack ~src:(l2i op (dtype (m "p")) (l2i_words srcs))));
+            let x = m "x" and dt = dtype (m "p") in
+            let w = l2i_words in
+            let lo, hi =
+              match
+                (op x, src (Uop_weak.commit_weak_consts x (Some (dtype x))))
+              with
+              | Op.Neg, [ a ] -> Long.neg dt (w a)
+              | (Op.Cast | Op.Bitcast), [ a ] when is_long (dtype a) ->
+                  Long.reinterpret dt (w a)
+              | Op.Add, [ a; b ] -> Long.add (w a) (w b)
+              | Op.Sub, [ a; b ] -> Long.sub (w a) (w b)
+              | Op.Mul, [ a; b ] -> Long.mul dt (w a) (w b)
+              | Op.Mulacc, [ a; b; c ] ->
+                  Long.add (Long.mul dt (w a) (w b)) (w c)
+              | ((Op.Truncdiv | Op.Truncmod) as op), [ a; b ] ->
+                  Long.div op dt (w a) (w b)
+              | ((Op.Xor | Op.Or | Op.And) as op), [ a; b ] ->
+                  Long.logic op (w a) (w b)
+              | Op.Max, [ a; b ] -> Long.max (w a) (w b)
+              | Op.Shl, [ a; n ] -> Long.shift_left dt (w a) (count dt n)
+              | Op.Shr, [ a; n ] -> Long.shift_right dt (w a) (count dt n)
+              | Op.Where, [ c; a; b ] -> Long.select c (w a) (w b)
+              | op, _ -> Long.unsupported op
+            in
+            Some (v Op.Stack ~src:[ lo; hi ]));
       ])
 
 (* Floats *)
@@ -481,10 +434,10 @@ let rne v s =
 
 (* The context of the float decomposition: the emulated float, and the rewrites
    of nodes within rules ({!f2f_rewrite}). *)
-type floats = { fr : Dtype.t; kept : Ops.t Tbl.t }
+type float_ctx = { fr : Dtype.t; kept : Ops.t Tbl.t }
 
-let rec f2f ?(sat = true) v fr to_ =
-  let is_narrow dt = Dtype.mem dt Dtype.(Float16 :: Bfloat16 :: fp8s) in
+let f2f ?(sat = true) v fr to_ =
+  let is_narrow dt = Dtype.mem dt narrow_floats in
   if
     not
       ((Dtype.equal fr Float32 && is_narrow to_)
@@ -585,17 +538,7 @@ let rec f2f ?(sat = true) v fr to_ =
     cast code tdt
   end
 
-(* Emulating [ctx.fr] as a float32. *)
-and f2f_load ctx x =
-  let storage_idx = f2f_rewrite ctx (nth x 0) in
-  let rest = List.tl (src x) in
-  let widened idx = f2f (load idx rest) ctx.fr Float32 in
-  match max_numel x with
-  | 1 -> widened storage_idx
-  | n ->
-      v Op.Stack ~src:(List.init n (fun i -> widened (reindex storage_idx i)))
-
-and f2f_store st idx value fr =
+let f2f_store st idx value fr =
   let narrowed x = f2f (bitcast x uint) Float32 fr in
   match max_numel value with
   | 1 -> replace st ~src:[ idx; narrowed value ]
@@ -603,6 +546,21 @@ and f2f_store st idx value fr =
       group
         (List.init n (fun i ->
              replace st ~src:[ reindex idx i; narrowed (index value [ int i ]) ]))
+
+(* [x], a float32, rounded to the emulated float [fr]: its bits encoded as
+   [fr]'s, decoded back. *)
+let rounded fr x = f2f (f2f (bitcast x uint) Float32 fr) fr Float32
+
+(* [f2f_load ctx x] is the load [x] of [ctx.fr], widened to float32, one load
+   per lane. *)
+let rec f2f_load ctx x =
+  let storage_idx = f2f_rewrite ctx (nth x 0) in
+  let rest = List.tl (src x) in
+  let widened idx = f2f (load idx rest) ctx.fr Float32 in
+  match max_numel x with
+  | 1 -> widened storage_idx
+  | n ->
+      v Op.Stack ~src:(List.init n (fun i -> widened (reindex storage_idx i)))
 
 (* The bits that [x], a value of the emulated float, moves from storage without
    arithmetic: a load, a constant, a bit reinterpretation of an integer, a
@@ -641,10 +599,6 @@ and moved ctx x =
   | Op.Index, lanes :: at when addrspace x = Some Dtype.Alu ->
       Option.map (fun lanes -> index lanes at) (moved ctx lanes)
   | _ -> None
-
-(* [x], a float32, rounded to the emulated float [fr]: its bits encoded as
-   [fr]'s, decoded back. *)
-and rounded fr x = f2f (f2f (bitcast x uint) Float32 fr) fr Float32
 
 (* A node's rewrite within a rule, kept for the pass: an address reaches through
    workgroup memory's stores to loads whose addresses are rewritten within it
@@ -783,36 +737,40 @@ let pm_float_decomp = Lazy.force pm_float_decomp
 
 (* Passes *)
 
-let emulable = Dtype.(fp8s @ [ Bfloat16; Float16; Int64; Uint64 ])
+let emulable = narrow_floats @ longs
 
 let computes r =
-  let among l dt = Dtype.mem dt l in
   let supported = Renderer.supported_dtypes r in
-  List.filter (fun dt -> among supported dt || among emulable dt) Dtype.all
+  List.filter
+    (fun dt -> Dtype.mem dt supported || Dtype.mem dt emulable)
+    Dtype.all
+
+(* [as_signed dt] is [dt], but [Int64] for [Uint64]: unsigned 64-bit integers
+   are emulated with signed ones. *)
+let as_signed dt = if Dtype.equal dt Uint64 then Dtype.Int64 else dt
 
 let emulates r =
   let named = Renderer.emulated () in
   let supported = Renderer.supported_dtypes r in
-  (* Unsigned 64-bit integers are emulated with signed ones. *)
   fun dt ->
-    let dt = if Dtype.equal dt Uint64 then Dtype.Int64 else dt in
+    let dt = as_signed dt in
     Dtype.mem dt emulable && (Dtype.mem dt named || not (Dtype.mem dt supported))
 
+(* Each type the kernel uses and the target emulates, in promotion order, is
+   rewritten by its own pass. *)
 let do_dtype_decomps r sink =
-  let present =
-    Nodes.fold
-      (fun u acc ->
-        let dt = match dtype u with Uint64 -> Dtype.Int64 | dt -> dt in
-        if Dtype.mem dt emulable && not (Dtype.mem dt acc) then dt :: acc
-        else acc)
-      (backward_slice ~calls:Skip sink)
-      []
+  let emulated = emulates r in
+  let types =
+    Nodes.to_list (backward_slice ~calls:Skip sink)
+    |> List.map (fun u -> as_signed (dtype u))
+    |> List.filter emulated
+    |> List.sort_uniq Dtype.compare
   in
   List.fold_left
     (fun sink fr ->
-      let to_ = if Dtype.equal fr Int64 then Dtype.Int32 else Float32 in
       if Setting.value Setting.debug >= 2 then
-        Format.eprintf "emulating %a as %a@." Dtype.pp fr Dtype.pp to_;
+        Format.eprintf "emulating %a as %a@." Dtype.pp fr Dtype.pp
+          (if Dtype.is_float fr then Dtype.Float32 else Int32);
       if Dtype.is_float fr then
         graph_rewrite ~calls:Skip ~pass:Fixed_point
           ~ctx:{ fr; kept = Tbl.create 64 }
@@ -820,8 +778,7 @@ let do_dtype_decomps r sink =
       else
         graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink
           (Before_sources pm_long_decomp))
-    sink
-    (List.sort Dtype.compare (List.filter (emulates r) present))
+    sink types
 
 let pm_dtype_decomps =
   Pattern_matcher.v (fun () ->

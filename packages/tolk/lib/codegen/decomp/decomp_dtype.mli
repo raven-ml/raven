@@ -11,7 +11,8 @@
 
     - A 64-bit integer ({!Dtype.Int64}, {!Dtype.Uint64}) is two 32-bit words,
       low first, of {!Dtype.Int32} or {!Dtype.Uint32}. Its storage holds twice
-      as many words, and its operations are built from 32-bit ones.
+      as many words, and its operations are built from 32-bit ones. A float
+      converts to it towards zero, and it converts to a float with one rounding.
     - A narrow float ({!Dtype.Float16}, {!Dtype.Bfloat16} and the 8-bit floats)
       is stored in its own format, as the unsigned integer of its width, and
       computed with as a {!Dtype.Float32}: a load converts it up, a store
