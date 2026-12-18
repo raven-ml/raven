@@ -268,7 +268,7 @@ buffer/host-create-16-x8192-8-domains	wall_time	batch=1	n=20	2.049e-02	7.289e-03
 buffer/host-create-1M	alloc_words	batch=16384	n=20	3.200e+01	3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01 3.200e+01
 buffer/host-create-1M	wall_time	batch=16384	n=20	2.460e-07	2.424e-07 2.442e-07 2.442e-07 2.445e-07 2.447e-07 2.447e-07 2.451e-07 2.453e-07 2.457e-07 2.459e-07 2.461e-07 2.463e-07 2.466e-07 2.466e-07 2.469e-07 2.476e-07 2.477e-07 2.479e-07 2.499e-07 2.510e-07
 buffer/memory-create-cached-4K	alloc_words	exact	44
-buffer/memory-create-cached-4K	wall_time	batch=8192	n=20	4.917e-07	4.111e-07 4.131e-07 4.155e-07 4.192e-07 4.257e-07 4.499e-07 4.517e-07 4.651e-07 4.832e-07 4.909e-07 4.926e-07 4.974e-07 5.027e-07 5.045e-07 5.080e-07 5.100e-07 5.106e-07 5.107e-07 5.138e-07 5.156e-07
+buffer/memory-create-cached-4K	wall_time	batch=16384	n=20	4.569e-07	4.461e-07 4.482e-07 4.484e-07 4.487e-07 4.497e-07 4.510e-07 4.513e-07 4.519e-07 4.535e-07 4.562e-07 4.575e-07 4.577e-07 4.611e-07 4.906e-07 4.914e-07 4.950e-07 4.950e-07 4.959e-07 4.996e-07 5.027e-07
 buffer/memory-drop-4M-x64/heap-6M-words	alloc_words	exact	2816
 buffer/memory-drop-4M-x64/heap-6M-words	wall_time	batch=1	n=20	9.307e-03	7.616e-03 8.177e-03 8.214e-03 8.316e-03 8.442e-03 8.554e-03 8.954e-03 8.993e-03 9.011e-03 9.261e-03 9.354e-03 9.681e-03 9.681e-03 9.989e-03 1.018e-02 1.025e-02 1.059e-02 1.082e-02 1.090e-02 1.119e-02
 buffer/read-64M	alloc_words	exact	14
@@ -294,8 +294,8 @@ copy/staged-4K	alloc_words	exact	65
 copy/staged-4K	wall_time	batch=4096	n=20	8.081e-07	8.063e-07 8.064e-07 8.070e-07 8.077e-07 8.077e-07 8.077e-07 8.078e-07 8.079e-07 8.080e-07 8.081e-07 8.081e-07 8.081e-07 8.082e-07 8.083e-07 8.084e-07 8.087e-07 8.089e-07 8.090e-07 8.090e-07 8.095e-07
 copy/staged-4K-two-domains	alloc_words	exact	65
 copy/staged-4K-two-domains	wall_time	batch=2048	n=20	2.070e-06	1.969e-06 1.970e-06 1.971e-06 1.984e-06 1.987e-06 2.011e-06 2.035e-06 2.048e-06 2.056e-06 2.066e-06 2.074e-06 2.105e-06 2.111e-06 2.112e-06 2.120e-06 2.129e-06 2.132e-06 2.139e-06 2.152e-06 2.172e-06
-device/open-close-memory	alloc_words	exact	850
-device/open-close-memory	wall_time	batch=2048	n=20	2.026e-06	1.984e-06 1.990e-06 1.994e-06 1.997e-06 1.999e-06 1.999e-06 2.009e-06 2.015e-06 2.021e-06 2.022e-06 2.030e-06 2.036e-06 2.038e-06 2.038e-06 2.038e-06 2.038e-06 2.041e-06 2.042e-06 2.048e-06 2.054e-06
+device/open-close-memory	alloc_words	exact	794
+device/open-close-memory	wall_time	batch=4096	n=20	1.869e-06	1.787e-06 1.791e-06 1.829e-06 1.853e-06 1.855e-06 1.858e-06 1.860e-06 1.866e-06 1.866e-06 1.868e-06 1.870e-06 1.871e-06 1.872e-06 1.877e-06 1.879e-06 1.879e-06 1.880e-06 1.883e-06 1.888e-06 1.890e-06
 drain/allocate-4K/closed-devices-1024	alloc_words	exact	44
 drain/allocate-4K/closed-devices-1024	wall_time	batch=1024	n=20	4.719e-07	2.184e-07 2.198e-07 2.199e-07 2.201e-07 2.204e-07 2.207e-07 2.219e-07 2.926e-07 4.703e-07 4.712e-07 4.727e-07 4.736e-07 4.741e-07 4.854e-07 5.864e-07 5.865e-07 5.914e-07 5.923e-07 6.034e-07 6.237e-07
 drain/allocate-4K/closed-devices-64	alloc_words	exact	44
@@ -309,9 +309,9 @@ drain/allocate-4K/completed-kept-1024	wall_time	batch=1024	n=20	4.775e-07	2.227e
 drain/allocate-4K/pending-0	alloc_words	exact	44
 drain/allocate-4K/pending-0	wall_time	batch=1024	n=20	4.737e-07	2.209e-07 2.225e-07 2.226e-07 2.230e-07 2.261e-07 2.299e-07 2.486e-07 2.911e-07 4.668e-07 4.693e-07 4.781e-07 4.808e-07 4.818e-07 4.872e-07 5.997e-07 6.025e-07 6.042e-07 6.086e-07 6.090e-07 6.355e-07
 drain/allocate-4K/pending-buffers-1024	alloc_words	exact	44
-drain/allocate-4K/pending-buffers-1024	wall_time	batch=256	n=20	1.460e-05	1.456e-05 1.456e-05 1.456e-05 1.458e-05 1.458e-05 1.458e-05 1.458e-05 1.459e-05 1.459e-05 1.460e-05 1.460e-05 1.461e-05 1.461e-05 1.461e-05 1.462e-05 1.463e-05 1.465e-05 1.483e-05 1.565e-05 1.587e-05
+drain/allocate-4K/pending-buffers-1024	wall_time	batch=512	n=20	8.988e-06	8.876e-06 8.876e-06 8.883e-06 8.911e-06 8.916e-06 8.922e-06 8.950e-06 8.951e-06 8.976e-06 8.983e-06 8.993e-06 9.008e-06 9.063e-06 9.097e-06 9.758e-06 9.786e-06 9.795e-06 9.828e-06 9.835e-06 9.888e-06
 drain/allocate-4K/pending-buffers-64	alloc_words	exact	44
-drain/allocate-4K/pending-buffers-64	wall_time	batch=1024	n=20	1.453e-06	1.187e-06 1.189e-06 1.190e-06 1.193e-06 1.193e-06 1.194e-06 1.195e-06 1.435e-06 1.445e-06 1.453e-06 1.454e-06 1.459e-06 1.462e-06 1.487e-06 1.553e-06 1.558e-06 1.559e-06 1.569e-06 1.582e-06 1.604e-06
+drain/allocate-4K/pending-buffers-64	wall_time	batch=1024	n=20	1.005e-06	7.207e-07 7.217e-07 7.226e-07 7.387e-07 7.390e-07 7.396e-07 7.437e-07 9.872e-07 9.964e-07 1.005e-06 1.005e-06 1.008e-06 1.030e-06 1.032e-06 1.104e-06 1.114e-06 1.123e-06 1.129e-06 1.140e-06 1.151e-06
 drain/allocate-4K/pending-images-1024	alloc_words	exact	44
 drain/allocate-4K/pending-images-1024	wall_time	batch=1024	n=20	5.101e-07	2.514e-07 2.527e-07 2.554e-07 2.558e-07 2.559e-07 2.713e-07 2.715e-07 4.701e-07 5.065e-07 5.095e-07 5.107e-07 5.124e-07 5.193e-07 5.295e-07 6.356e-07 6.435e-07 6.569e-07 6.632e-07 6.652e-07 6.665e-07
 drain/allocate-4K/pending-images-64	alloc_words	exact	44
@@ -320,12 +320,12 @@ drain/allocate-4K/pending-kept-1024	alloc_words	exact	44
 drain/allocate-4K/pending-kept-1024	wall_time	batch=1024	n=20	5.074e-07	2.489e-07 2.489e-07 2.504e-07 2.515e-07 2.582e-07 2.602e-07 2.616e-07 3.213e-07 5.020e-07 5.041e-07 5.106e-07 5.117e-07 5.156e-07 5.246e-07 6.522e-07 6.609e-07 6.677e-07 6.748e-07 6.768e-07 6.782e-07
 drain/allocate-4K/pending-kept-64	alloc_words	exact	44
 drain/allocate-4K/pending-kept-64	wall_time	batch=1024	n=20	4.952e-07	2.400e-07 2.422e-07 2.427e-07 2.428e-07 2.450e-07 2.521e-07 2.583e-07 4.887e-07 4.940e-07 4.950e-07 4.953e-07 5.070e-07 5.113e-07 5.796e-07 6.174e-07 6.218e-07 6.285e-07 6.342e-07 6.359e-07 6.392e-07
-drain/deferred-frees-64	alloc_words	batch=64	n=20	1.434e+04	1.429e+04 1.429e+04 1.432e+04 1.432e+04 1.432e+04 1.432e+04 1.432e+04 1.432e+04 1.433e+04 1.434e+04 1.434e+04 1.434e+04 1.434e+04 1.434e+04 1.434e+04 1.434e+04 1.435e+04 1.437e+04 1.437e+04 1.437e+04
-drain/deferred-frees-64	wall_time	batch=64	n=20	1.142e-04	9.618e-05 9.724e-05 1.010e-04 1.029e-04 1.052e-04 1.082e-04 1.086e-04 1.095e-04 1.121e-04 1.140e-04 1.144e-04 1.197e-04 1.207e-04 1.247e-04 1.254e-04 1.265e-04 1.284e-04 1.287e-04 1.349e-04 1.403e-04
+drain/deferred-frees-64	alloc_words	batch=64	n=20	1.286e+04	1.280e+04 1.280e+04 1.283e+04 1.283e+04 1.286e+04 1.286e+04 1.286e+04 1.286e+04 1.286e+04 1.286e+04 1.286e+04 1.287e+04 1.287e+04 1.287e+04 1.287e+04 1.288e+04 1.288e+04 1.288e+04 1.288e+04 1.288e+04
+drain/deferred-frees-64	wall_time	batch=64	n=20	1.173e-04	9.406e-05 9.613e-05 9.668e-05 1.055e-04 1.071e-04 1.119e-04 1.155e-04 1.156e-04 1.165e-04 1.165e-04 1.181e-04 1.196e-04 1.220e-04 1.221e-04 1.256e-04 1.257e-04 1.293e-04 1.298e-04 1.308e-04 1.334e-04
 drain/dropped-1000	alloc_words	exact	44044
 drain/dropped-1000	wall_time	batch=8	n=20	7.415e-04	7.268e-04 7.314e-04 7.319e-04 7.353e-04 7.366e-04 7.374e-04 7.380e-04 7.381e-04 7.396e-04 7.409e-04 7.422e-04 7.450e-04 7.457e-04 7.457e-04 7.462e-04 7.493e-04 7.497e-04 7.531e-04 7.540e-04 7.599e-04
-drain/free-cache-1000	alloc_words	batch=4	n=20	9.113e+04	9.112e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04 9.113e+04
-drain/free-cache-1000	wall_time	batch=4	n=20	1.342e-03	1.314e-03 1.331e-03 1.331e-03 1.335e-03 1.336e-03 1.337e-03 1.339e-03 1.339e-03 1.340e-03 1.342e-03 1.342e-03 1.343e-03 1.344e-03 1.347e-03 1.347e-03 1.348e-03 1.349e-03 1.351e-03 1.355e-03 1.356e-03
+drain/free-cache-1000	alloc_words	exact	88112
+drain/free-cache-1000	wall_time	batch=4	n=20	1.318e-03	1.286e-03 1.305e-03 1.305e-03 1.306e-03 1.310e-03 1.314e-03 1.315e-03 1.315e-03 1.316e-03 1.317e-03 1.319e-03 1.326e-03 1.330e-03 1.331e-03 1.332e-03 1.339e-03 1.347e-03 1.374e-03 1.380e-03 1.395e-03
 heap/fill-4M-dropped	alloc_words	exact	32
 heap/fill-4M-dropped	wall_time	batch=64	n=20	9.742e-05	9.659e-05 9.669e-05 9.677e-05 9.684e-05 9.689e-05 9.697e-05 9.712e-05 9.725e-05 9.738e-05 9.741e-05 9.743e-05 9.751e-05 9.752e-05 9.753e-05 9.764e-05 9.782e-05 9.787e-05 9.788e-05 9.796e-05 9.846e-05
 heap/reuse-8M-x8	alloc_words	exact	265
@@ -346,8 +346,8 @@ submit/polled/foreign-24	alloc_words	exact	0
 submit/polled/foreign-24	wall_time	batch=8192	n=20	6.592e-07	6.580e-07 6.580e-07 6.581e-07 6.582e-07 6.582e-07 6.583e-07 6.586e-07 6.586e-07 6.588e-07 6.591e-07 6.593e-07 6.594e-07 6.601e-07 6.603e-07 6.607e-07 6.607e-07 6.616e-07 6.619e-07 6.629e-07 6.630e-07
 submit/polled/launch-refs-8	alloc_words	exact	0
 submit/polled/launch-refs-8	wall_time	batch=32768	n=20	2.149e-07	2.140e-07 2.141e-07 2.142e-07 2.145e-07 2.147e-07 2.148e-07 2.148e-07 2.149e-07 2.149e-07 2.149e-07 2.149e-07 2.151e-07 2.153e-07 2.153e-07 2.153e-07 2.153e-07 2.154e-07 2.156e-07 2.165e-07 2.168e-07
-submit/polled/make-4096	alloc_words	exact	134341
-submit/polled/make-4096	wall_time	batch=2	n=20	2.363e-03	2.115e-03 2.214e-03 2.227e-03 2.245e-03 2.270e-03 2.289e-03 2.337e-03 2.344e-03 2.347e-03 2.348e-03 2.377e-03 2.418e-03 2.453e-03 2.476e-03 2.487e-03 2.488e-03 2.508e-03 2.524e-03 2.553e-03 2.578e-03
+submit/polled/make-4096	alloc_words	exact	134339
+submit/polled/make-4096	wall_time	batch=1	n=20	2.352e-03	2.108e-03 2.113e-03 2.125e-03 2.145e-03 2.156e-03 2.224e-03 2.228e-03 2.241e-03 2.254e-03 2.344e-03 2.360e-03 2.373e-03 2.385e-03 2.405e-03 2.417e-03 2.540e-03 2.560e-03 2.613e-03 2.717e-03 2.904e-03
 submit/polled/pool-two-domains	alloc_words	exact	0
 submit/polled/pool-two-domains	wall_time	batch=8192	n=20	8.664e-07	8.488e-07 8.537e-07 8.556e-07 8.561e-07 8.563e-07 8.611e-07 8.648e-07 8.649e-07 8.658e-07 8.661e-07 8.667e-07 8.686e-07 8.701e-07 8.735e-07 8.739e-07 8.740e-07 8.741e-07 8.774e-07 8.777e-07 8.910e-07
 submit/polled/slots-24	alloc_words	exact	0
@@ -356,7 +356,7 @@ submit/polled/two-domains	alloc_words	exact	0
 submit/polled/two-domains	wall_time	batch=16384	n=20	4.922e-07	4.759e-07 4.769e-07 4.784e-07 4.826e-07 4.833e-07 4.858e-07 4.863e-07 4.884e-07 4.893e-07 4.898e-07 4.946e-07 4.971e-07 4.971e-07 4.971e-07 5.000e-07 5.004e-07 5.209e-07 5.300e-07 5.335e-07 5.386e-07
 submit/polled/waits-8	alloc_words	exact	0
 submit/polled/waits-8	wall_time	batch=8192	n=20	4.575e-07	4.564e-07 4.565e-07 4.566e-07 4.566e-07 4.569e-07 4.570e-07 4.570e-07 4.570e-07 4.573e-07 4.574e-07 4.575e-07 4.575e-07 4.576e-07 4.578e-07 4.578e-07 4.582e-07 4.586e-07 4.586e-07 4.599e-07 4.605e-07
-submit/polled/waits-8-mapped	alloc_words	exact	0
-submit/polled/waits-8-mapped	wall_time	batch=8192	n=20	7.868e-07	7.858e-07 7.858e-07 7.860e-07 7.861e-07 7.862e-07 7.862e-07 7.863e-07 7.865e-07 7.866e-07 7.867e-07 7.868e-07 7.869e-07 7.870e-07 7.870e-07 7.871e-07 7.875e-07 7.877e-07 7.884e-07 7.886e-07 7.891e-07
+submit/polled/waits-8-mapped	alloc_words	exact	24
+submit/polled/waits-8-mapped	wall_time	batch=8192	n=20	5.545e-07	5.525e-07 5.526e-07 5.526e-07 5.529e-07 5.538e-07 5.539e-07 5.539e-07 5.541e-07 5.542e-07 5.545e-07 5.545e-07 5.545e-07 5.558e-07 5.563e-07 5.581e-07 5.590e-07 5.595e-07 5.596e-07 5.625e-07 5.791e-07
 wait/memory/reached	alloc_words	exact	0
 wait/memory/reached	wall_time	batch=524288	n=20	7.643e-09	7.635e-09 7.636e-09 7.636e-09 7.637e-09 7.638e-09 7.639e-09 7.640e-09 7.640e-09 7.641e-09 7.642e-09 7.643e-09 7.643e-09 7.645e-09 7.646e-09 7.646e-09 7.646e-09 7.649e-09 7.649e-09 7.652e-09 7.654e-09
