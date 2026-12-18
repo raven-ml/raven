@@ -1,6 +1,27 @@
 # thumper baseline v1
 # suite: fehu
 
+# machine: 83e4f30ba5340e6b
+# host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
+# ocaml: 5.5.2 · 64-bit · release
+
+cartpole/eager-1	alloc_words	exact	11480
+cartpole/eager-1	wall_time	batch=128	n=20	3.870e-05	3.814e-05 3.815e-05 3.816e-05 3.823e-05 3.851e-05 3.854e-05 3.855e-05 3.863e-05 3.864e-05 3.866e-05 3.874e-05 3.875e-05 3.878e-05 3.882e-05 3.893e-05 3.893e-05 3.918e-05 3.939e-05 3.965e-05 3.965e-05
+cartpole/jit-scan-128x64	alloc_words	exact	3759
+cartpole/jit-scan-128x64	wall_time	batch=1	n=20	5.045e-04	5.009e-04 5.025e-04 5.027e-04 5.031e-04 5.032e-04 5.035e-04 5.038e-04 5.040e-04 5.042e-04 5.044e-04 5.045e-04 5.049e-04 5.050e-04 5.051e-04 5.051e-04 5.055e-04 5.069e-04 5.073e-04 5.180e-04 5.768e-04
+cartpole/vmap-64	alloc_words	exact	41306
+cartpole/vmap-64	wall_time	batch=64	n=20	1.129e-04	1.118e-04 1.121e-04 1.122e-04 1.123e-04 1.123e-04 1.123e-04 1.125e-04 1.126e-04 1.126e-04 1.128e-04 1.129e-04 1.135e-04 1.136e-04 1.136e-04 1.139e-04 1.141e-04 1.144e-04 1.145e-04 1.146e-04 1.151e-04
+pool/step-16	alloc_words	exact	4508
+pool/step-16	wall_time	batch=256	n=20	1.449e-05	1.431e-05 1.433e-05 1.435e-05 1.435e-05 1.436e-05 1.437e-05 1.440e-05 1.441e-05 1.444e-05 1.448e-05 1.449e-05 1.450e-05 1.453e-05 1.456e-05 1.459e-05 1.460e-05 1.464e-05 1.465e-05 1.465e-05 1.500e-05
+replay/uniform-1K	alloc_words	exact	1492
+replay/uniform-1K	wall_time	batch=1024	n=20	4.620e-06	4.548e-06 4.551e-06 4.557e-06 4.569e-06 4.577e-06 4.586e-06 4.588e-06 4.601e-06 4.616e-06 4.620e-06 4.620e-06 4.622e-06 4.631e-06 4.631e-06 4.637e-06 4.641e-06 4.644e-06 4.648e-06 4.649e-06 4.653e-06
+replay/uniform-1M	alloc_words	exact	1492
+replay/uniform-1M	wall_time	batch=1024	n=20	4.588e-06	4.514e-06 4.520e-06 4.523e-06 4.551e-06 4.570e-06 4.572e-06 4.572e-06 4.573e-06 4.580e-06 4.586e-06 4.590e-06 4.595e-06 4.598e-06 4.614e-06 4.617e-06 4.618e-06 4.626e-06 4.632e-06 4.635e-06 4.644e-06
+replay/weighted-1M	alloc_words	exact	1386
+replay/weighted-1M	wall_time	batch=16	n=20	5.406e-04	5.395e-04 5.401e-04 5.401e-04 5.401e-04 5.402e-04 5.402e-04 5.402e-04 5.403e-04 5.405e-04 5.405e-04 5.407e-04 5.407e-04 5.408e-04 5.408e-04 5.409e-04 5.409e-04 5.411e-04 5.426e-04 5.653e-04 5.714e-04
+return/lambda-128x4096	alloc_words	exact	930
+return/lambda-128x4096	wall_time	batch=16	n=20	4.108e-04	3.803e-04 3.807e-04 3.823e-04 3.833e-04 3.844e-04 4.070e-04 4.088e-04 4.096e-04 4.101e-04 4.105e-04 4.111e-04 4.126e-04 4.128e-04 4.138e-04 4.148e-04 4.157e-04 4.164e-04 4.570e-04 5.012e-04 5.492e-04
+
 # machine: d5a7e0f0caad05ce
 # host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
