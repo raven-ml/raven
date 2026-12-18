@@ -244,16 +244,25 @@ let seq = 4
    [dim] by [hidden], two norms. *)
 let block_bytes = 4 * ((4 * dim * dim) + (3 * dim * hidden) + (2 * dim))
 
-let make_block dt k =
-  Nx.Rng.with_key (Nx.Rng.key k) @@ fun () ->
+(* A footprint needs distinct buffers to donate, but never reads their values. A
+   scan takes all layers in one block with a leading layer axis. *)
+let block (type a b) (dt : (a, b) Nx.dtype) prefix =
+  let weight shape = Nx.ones dt (Array.append prefix shape) in
+  let norm () = { Rms_norm.gamma = weight [| dim |] } in
   let linear inputs outputs =
-    Linear.make ~key:(Nx.Rng.next_key ()) ~bias:false ~inputs ~outputs dt
+    { Linear.w = weight [| outputs; inputs |]; b = None }
   in
+  let projection () = linear dim dim in
   {
-    Block.attn_norm = Rms_norm.make ~dim dt Nx.Host.on;
+    Block.attn_norm = norm ();
     attn =
-      Attention.make ~key:(Nx.Rng.next_key ()) ~bias:false ~embed_dim:dim dt;
-    ffn_norm = Rms_norm.make ~dim dt Nx.Host.on;
+      {
+        Attention.q = projection ();
+        k = projection ();
+        v = projection ();
+        out = projection ();
+      };
+    ffn_norm = norm ();
     gate = linear dim hidden;
     up = linear dim hidden;
     down = linear hidden dim;
@@ -265,27 +274,6 @@ let apply_block (b : _ Block.t) x =
   let h = Rms_norm.apply b.ffn_norm x in
   let f = Nx.mul (Fn.silu (Linear.apply b.gate h)) (Linear.apply b.up h) in
   Nx.add x (Linear.apply b.down f)
-
-(* Each block's leaves stacked along a new axis 0, one block a row. *)
-let stack (bs : _ Block.t list) =
-  let st f = Nx.stack (List.map f bs) in
-  let norm f = { Rms_norm.gamma = st (fun b -> (f b).Rms_norm.gamma) } in
-  let lin f = { Linear.w = st (fun b -> (f b).Linear.w); b = None } in
-  let attn f = lin (fun b -> f b.Block.attn) in
-  {
-    Block.attn_norm = norm (fun b -> b.Block.attn_norm);
-    attn =
-      {
-        Attention.q = attn (fun a -> a.Attention.q);
-        k = attn (fun a -> a.Attention.k);
-        v = attn (fun a -> a.Attention.v);
-        out = attn (fun a -> a.Attention.out);
-      };
-    ffn_norm = norm (fun b -> b.Block.ffn_norm);
-    gate = lin (fun b -> b.Block.gate);
-    up = lin (fun b -> b.Block.up);
-    down = lin (fun b -> b.Block.down);
-  }
 
 let block_s () =
   Nx.Ptree.(pair (instantiate (module Block)) tensor @-> returns tensor)
@@ -322,7 +310,7 @@ type route =
 (* [bytes r layers] is the footprint of route [r]'s step over [layers]
    blocks. *)
 let bytes r layers =
-  let blocks dt = List.init layers (make_block dt) in
+  let blocks dt = List.init layers (fun _ -> block dt [||]) in
   let list () = Nx.Ptree.list (Nx.Ptree.instantiate (module Block)) in
   let x dt = Nx.ones dt [| 1; seq; dim |] in
   let fold f x0 ps = loss (List.fold_left (fun x b -> f (b, x)) x0 ps) in
@@ -350,14 +338,14 @@ let bytes r layers =
              (Rune.scan Nx.Ptree.tensor one Nx.Ptree.unit row
                 ~init:(x Nx.bfloat16) ws))
       in
-      step_bytes one (stack (blocks Nx.float32)) f
+      step_bytes one (block Nx.float32 [| layers |]) f
 
 (* A baseline of today's compiler: what a donated AdamW step of a Llama-shaped
    decoder allocates beyond its state, as rune and tolk store it today. rune.mli
    promises where results lie and that a remat's gradient that widens a narrower
    value is held narrow; how much else a step holds is the compiler's. A row
    that moves records a change in rune's or tolk's storage, to be explained
-   before the table is corrected. From [Rune.footprint] at 2 and 4 blocks, in
+   before the baseline is corrected. From [Rune.footprint] at 2 and 4 blocks, in
    one block's float32 bytes, a row gives what the step holds once and what it
    holds more for each block. One block's gradient held once is about 0.5 at
    bfloat16 and 1 at float32. The routes: float32; float32 with each block a
@@ -366,38 +354,33 @@ let bytes r layers =
    gradient at once; bfloat16 parameters and state with remats; float32
    parameters stacked and scanned, the step a remat casting its row to bfloat16,
    which holds every block's gradient at once, as the norm row does. *)
-let footprint_baseline () =
+let footprint name r baseline =
+  test name @@ fun () ->
   Compiled.here ();
-  let rows =
+  let b2 = bytes r 2 and b4 = bytes r 4 in
+  let growth = b4 - b2 in
+  let blocks n = float_of_int n /. float_of_int block_bytes in
+  expect
+    (Printf.sprintf "%.3f + %.3f per block"
+       (blocks (b2 - growth))
+       (blocks growth /. 2.))
+    baseline
+
+let footprints =
+  group "bytes a Llama-shaped donated step holds"
     [
-      ("float32", F32);
-      ("float32, remat", F32_remat);
-      ("float32 masters, remat, cast inside", Masters_remat);
-      ("the same, global norm", Masters_norm);
-      ("bfloat16 stored, remat", Bf16_remat);
-      ("scan of a remat'd block, cast inside", Scan_remat);
+      footprint "float32" F32 (__POS_OF__ {|0.016 + 0.095 per block|});
+      footprint "float32, remat" F32_remat
+        (__POS_OF__ {|1.019 + 0.010 per block|});
+      footprint "float32 masters, remat, cast inside" Masters_remat
+        (__POS_OF__ {|0.528 + 0.003 per block|});
+      footprint "float32 masters, remat, cast inside, global norm" Masters_norm
+        (__POS_OF__ {|0.008 + 0.502 per block|});
+      footprint "bfloat16 stored, remat" Bf16_remat
+        (__POS_OF__ {|0.006 + 0.502 per block|});
+      footprint "scan of a remat'd block, cast inside" Scan_remat
+        (__POS_OF__ {|0.357 + 0.503 per block|});
     ]
-  in
-  let per n = float_of_int n /. float_of_int block_bytes in
-  Printf.printf "%-38s %9s %7s\n" "in a block's float32 bytes" "held once"
-    "a block";
-  List.iter
-    (fun (name, r) ->
-      let b2 = bytes r 2 and b4 = bytes r 4 in
-      let g = b4 - b2 in
-      Printf.printf "%-38s %9.3f %7.3f\n" name (per (b2 - g)) (per g /. 2.))
-    rows;
-  expect (output ())
-  @@ __POS_OF__
-       {|
-    in a block's float32 bytes             held once a block
-    float32                                    0.016   0.095
-    float32, remat                             1.019   0.010
-    float32 masters, remat, cast inside        0.528   0.003
-    the same, global norm                      0.008   0.502
-    bfloat16 stored, remat                     0.006   0.502
-    scan of a remat'd block, cast inside       0.357   0.503
-    |}
 
 let () =
   exit
@@ -409,6 +392,6 @@ let () =
                "compiled with its state given up, over a batch split on two \
                 devices, follows one device"
                split_batch_follows_one_device;
-             test "bytes a Llama-shaped donated step holds" footprint_baseline;
+             footprints;
            ];
        ])
