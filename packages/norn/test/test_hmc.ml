@@ -690,16 +690,17 @@ module M = Norn_model
 module R = Recovery
 
 (* [recovered ()] asserts the recovery law on HMC's draws of posteriordb's dogs:
-   64 chains in superchains of eight, 300 warmup transitions, then 100. At 50
+   64 chains in superchains of eight, 150 warmup transitions, then 100. At 50
    draws keys 14 and 34 of 1 to 40 gave a finding (R-hat 1.012, an E-BFMI of
-   0.24); at 100 none did. *)
+   0.24), and after 50 warmup transitions keys 29 and 34 did (R-hat 1.015);
+   after 100, then 100 draws, none did. *)
 let recovered () =
   match R.posterior "dogs-dogs" with
   | Posteriordb.Posterior p as post ->
       let m = p.model in
       let u = M.coords m and lp = M.log_density m p.y in
       let s = H.init u lp (M.init m p.y ~chains:64 R.key) in
-      let s = H.warmup u lp R.key ~steps:300 s in
+      let s = H.warmup u lp R.key ~steps:150 s in
       let _, d, stats = H.sample u lp R.key ~draws:100 s in
       R.chains post ~superchains:8 ~stats
         (Norn.Draws.map u Posteriordb.latent (M.constrain m) d)

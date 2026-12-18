@@ -432,18 +432,15 @@ module R = Recovery
 
 (* [recovered ()] asserts the recovery law on ensemble sampling's draws of
    posteriordb's dogs. Two ensembles of 32 walkers, at least twice the
-   coordinates, each a superchain of nested R-hat. Walkers spread over a region
-   of another shape than a narrow, correlated posterior come back to it only
-   over many transitions, so they start where HMC leaves them after 600
-   transitions. R-hat 1.011 on one of keys 1 to 40 at 500 draws. *)
+   coordinates, from the model's starts, each a superchain of nested R-hat. On
+   keys 1 to 40 the law holds after 50 warmup transitions; at 500 draws one key
+   gave R-hat 1.012. *)
 let recovered () =
   match R.posterior "dogs-dogs" with
   | Posteriordb.Posterior p as post ->
       let m = p.model in
       let u = M.coords m and lp = M.log_density m p.y in
-      let h = Norn.Hmc.init u lp (M.init m p.y ~chains:64 R.key) in
-      let h = Norn.Hmc.warmup u lp (Nx.Rng.fold_in R.key 1) ~steps:600 h in
-      let s = E.init u ~ensembles:2 lp h.position in
+      let s = E.init u ~ensembles:2 lp (M.init m p.y ~chains:64 R.key) in
       let s = E.warmup u lp R.key ~steps:300 s in
       let _, d, _ = E.sample u lp R.key ~draws:800 s in
       R.chains post ~superchains:2
