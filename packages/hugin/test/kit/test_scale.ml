@@ -840,18 +840,54 @@ let invert =
           let t = Time.v S 9L in
           equal (option instant) (Some t)
             (Scale.invert (Scale.time ~domain:(t, t) ()) 3.));
-      test "a band inverts the step that holds a value" (fun () ->
-          let s = Scale.band ~padding:0.5 ~domain:(Labels [| "a"; "b" |]) () in
-          equal (option string) (Some "a") (Scale.invert s 0.1);
-          equal (option string) (Some "b") (Scale.invert s 0.9));
-      test "a band inverts a boundary to the earlier category" (fun () ->
-          let s = Scale.band ~padding:0.5 ~domain:(Labels [| "a"; "b" |]) () in
-          equal (option string) (Some "a") (Scale.invert s 0.5);
-          equal (option string) (Some "b") (Scale.invert s 0.51));
-      test "a reversed band inverts a boundary to the earlier category"
-        (fun () ->
-          let s = Scale.band ~reverse:true ~domain:(Labels [| "a"; "b" |]) () in
-          equal (option string) (Some "a") (Scale.invert s 0.5));
+      prop "a band inverts each edge and its neighbours in domain order"
+        ~examples:
+          [
+            band_of (2, 0., true, false);
+            band_of (2, 0.5, false, false);
+            (* Even padding that rounds away excludes both endpoints. *)
+            band_of (2, 0x1.4p-51, true, false);
+            band_of (2, Float.succ 0., false, false);
+            band_of (3, 9. *. Float.succ 0., false, false);
+            band_of (3, 0.5, false, true);
+            band_of (1, 1., true, true);
+          ]
+        gen_band
+        (fun { n; padding; reverse; b } ->
+          equal int n (Scale.band_count b);
+          let keys = names b and slots = List.init n Fun.id in
+          cover "reversed" reverse;
+          cover "empty" (n = 0);
+          let edge k =
+            let span = Float.of_int n +. padding in
+            let margin = padding /. (2. *. span) in
+            if k = 0 then margin
+            else if k = n then 1. -. margin
+            else (Float.of_int k +. (padding /. 2.)) /. span
+          in
+          let check u =
+            (* The first closed step containing [u] wins the tie. *)
+            let holds i =
+              let k = if reverse then n - 1 - i else i in
+              (padding = 0. || (0. < u && u < 1.))
+              && edge k <= u
+              && u <= edge (k + 1)
+            in
+            let i = List.find_opt holds slots in
+            let msg = Printf.sprintf "u = %.17g" u in
+            equal ~msg (option int) i (Scale.invert_index b u);
+            equal ~msg (option string)
+              (Option.map (Array.get keys) i)
+              (Scale.invert b u)
+          in
+          if n = 0 then check 0.5
+          else
+            for k = 0 to n do
+              let u = edge k in
+              check (Float.pred u);
+              check u;
+              check (Float.succ u)
+            done);
       test "a band inverts the padding, the outside and no category to nothing"
         (fun () ->
           let s = Scale.band ~padding:0.5 ~domain:(Labels [| "a"; "b" |]) () in
@@ -863,6 +899,7 @@ let invert =
           let s =
             Scale.band ~domain:(Indices [| (3, "the"); (7, "cat") |]) ()
           in
+          equal (option int) (Some 1) (Scale.invert_index s 0.75);
           equal (option string) (Some "7") (Scale.invert s 0.75));
     ]
 

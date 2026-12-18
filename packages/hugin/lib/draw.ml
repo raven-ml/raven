@@ -156,7 +156,7 @@ let band_cells cx reads index =
       let (F f) = cx.ctx.scales.(i) in
       match f.kind with
       | Categories ->
-          let n = List.length (category_names f.scale) in
+          let n = Scale.band_count f.scale in
           if n > 0 && Float.equal (Scale.bandwidth f.scale) (1. /. float n) then
             Some n
           else None

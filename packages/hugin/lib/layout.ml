@@ -183,7 +183,7 @@ let cover (F f) (mine : Common.id * Common.id * int) =
       | Some (lo, hi) ->
           span (Scale.normalize f.scale lo) (Scale.normalize f.scale hi))
   | Channel.Categories, Some _ -> (
-      match List.length (category_names f.scale) with
+      match Scale.band_count f.scale with
       | 0 -> None
       | n ->
           let u = Scale.normalize_index f.scale 0
@@ -550,7 +550,7 @@ let content (r : Resolved.t) asks scales pid c =
       let count i =
         match scale i with
         | Some (F { kind = Channel.Categories; scale; _ }) ->
-            List.length (category_names scale)
+            Scale.band_count scale
         | Some (F { kind = Channel.Quantities | Channel.Instants; _ }) | None ->
             0
       in

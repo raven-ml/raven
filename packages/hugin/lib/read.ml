@@ -239,11 +239,6 @@ let base : type r.
     else match levels ctx i with Some l -> step l | None -> Fun.id
   in
   let by_value g = By_value (fun u -> g (step u)) in
-  let n () =
-    match f.kind with
-    | Categories -> List.length (category_names f.scale)
-    | Quantities | Instants -> 0
-  in
   match range with
   | Role.Colors -> (
       let unknown =
@@ -255,7 +250,8 @@ let base : type r.
             Option.value (Scale.scheme f.scale)
               ~default:(Theme.palette ctx.theme)
           in
-          Some (By_index (Scheme.colors (n ()) scheme), unknown)
+          Some
+            (By_index (Scheme.colors (Scale.band_count f.scale) scheme), unknown)
       | Quantities | Instants ->
           let scheme =
             Option.value (Scale.scheme f.scale)
@@ -295,7 +291,9 @@ let base : type r.
           in
           let k = Array.length symbols in
           Some
-            ( By_index (Array.init (n ()) (fun i -> symbols.(i mod k))),
+            ( By_index
+                (Array.init (Scale.band_count f.scale) (fun i ->
+                     symbols.(i mod k))),
               symbols.(0) )
       | Quantities | Instants -> None)
   | Role.Dashes -> (
@@ -308,7 +306,9 @@ let base : type r.
           in
           let k = Array.length dashes in
           Some
-            ( By_index (Array.init (n ()) (fun i -> dashes.(i mod k))),
+            ( By_index
+                (Array.init (Scale.band_count f.scale) (fun i ->
+                     dashes.(i mod k))),
               dashes.(0) )
       | Quantities | Instants -> None)
   | Role.Panels -> (
@@ -318,13 +318,6 @@ let base : type r.
       | Quantities | Instants -> None)
   | Role.Texts | Role.Param _ -> None
 
-(* [index_at s] is the index of the category of the band scale [s] whose step
-   holds a normalised value, if any. *)
-let index_at s =
-  let index = Hashtbl.create 16 in
-  List.iteri (fun k c -> Hashtbl.replace index c k) (category_names s);
-  fun u -> Option.bind (Scale.invert s u) (Hashtbl.find_opt index)
-
 (* [fn s range missing g] maps a normalised value on [s] through [range] and the
    channel's [g]. A missing value bypasses both. *)
 let fn (F f) range missing g =
@@ -333,8 +326,10 @@ let fn (F f) range missing g =
   | By_index t -> (
       match f.kind with
       | Categories -> (
-          let index_at = index_at f.scale in
-          fun u -> match index_at u with None -> missing | Some k -> g t.(k))
+          fun u ->
+            match Scale.invert_index f.scale u with
+            | None -> missing
+            | Some k -> g t.(k))
       | Quantities | Instants -> fun _ -> missing)
 
 let colors ctx i =
@@ -703,7 +698,9 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
             Some
               (match f.kind with
               | Categories ->
-                  let k = Option.value ~default:(-1) (index_at f.scale u) in
+                  let k =
+                    Option.value ~default:(-1) (Scale.invert_index f.scale u)
+                  in
                   let band = Scale.bandwidth f.scale in
                   column ~cats:[| k |] ~band b.role [| fn u |]
               | Quantities ->

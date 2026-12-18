@@ -342,6 +342,9 @@ val name : 'd t -> string option
 val domain : 'd t -> 'd domain
 (** [domain s] is the domain of [s]: the one set, or the default. *)
 
+val band_count : string t -> int
+(** [band_count s] is the number of categories in the domain of [s]. *)
+
 val bandwidth : string t -> float
 (** [bandwidth s] is the width of the bands of [s] in normalised units,
     [(1 - p) / (n + p)] for [n] categories and padding [p], and [0.] if [s] has
@@ -423,6 +426,12 @@ val invert : 'd t -> float -> 'd option
       the earlier in domain order on the boundary of two steps, and [None] if no
       step contains [u]: in the outer padding, outside \[[0];[1]\], or without
       categories. *)
+
+val invert_index : string t -> float -> int option
+(** [invert_index s u] is the zero-based position in domain order of the
+    category that {!invert}[ s u] gives, or [None] when it gives [None]. For
+    [Indices [| (3, "a"); (7, "b") |]], the category ["7"] has position [1].
+    Reversing the scale keeps each category's position. *)
 
 (** {1:time_intervals Time intervals}
 

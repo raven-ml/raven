@@ -5,11 +5,11 @@
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
 
-budgets/100k-dots-to-PNG	alloc_words	exact	12758636
-budgets/10M-step-line-to-PNG	alloc_words	exact	902043
-budgets/1M-step-line-over-unsorted-x-to-PNG	alloc_words	exact	95186642
-budgets/1M-step-line-with-gaps-to-PNG	alloc_words	exact	1369263
-budgets/attention-at-T-128-to-PNG	alloc_words	exact	200460038
+budgets/100k-dots-to-PNG	alloc_words	exact	12758628
+budgets/10M-step-line-to-PNG	alloc_words	exact	902035
+budgets/1M-step-line-over-unsorted-x-to-PNG	alloc_words	exact	95186634
+budgets/1M-step-line-with-gaps-to-PNG	alloc_words	exact	1369255
+budgets/attention-at-T-128-to-PNG	alloc_words	exact	200123414
 stages/layout-of-nested-grids	alloc_words	exact	1441714
-stages/live-curve-redraw	alloc_words	exact	328081
-stages/plain-summary	alloc_words	exact	416719
+stages/live-curve-redraw	alloc_words	exact	328053
+stages/plain-summary	alloc_words	exact	416691

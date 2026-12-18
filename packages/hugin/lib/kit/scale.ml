@@ -315,11 +315,13 @@ let names = function
   | Labels l -> l
   | Indices ix -> Array.map (fun (i, _) -> string_of_int i) ix
 
-let size = function Labels l -> Array.length l | Indices ix -> Array.length ix
+let band_count (s : string t) =
+  match domain_of s with
+  | Categories (Labels l) -> Array.length l
+  | Categories (Indices ix) -> Array.length ix
 
 let bandwidth s =
-  let (Categories c) = domain_of s in
-  let n = Float.of_int (size c) and p = padding s in
+  let n = Float.of_int (band_count s) and p = padding s in
   if n = 0. then 0. else (1. -. p) /. (n +. p)
 
 let length : type d. d t -> float =
@@ -332,8 +334,8 @@ let length : type d. d t -> float =
         let t = forward tf a b in
         Float.abs (t b -. t a)
   | Instants (a, b) -> Float.abs (Steps.ns_diff b a) /. 1e9
-  | Categories c ->
-      let n = size c in
+  | Categories _ ->
+      let n = band_count s in
       if n = 0 then 0. else Float.of_int n +. padding s
 
 let wrap s = s.wrap
@@ -400,8 +402,7 @@ let band_index c =
 
 let normalize_index s =
   let finish = finish s in
-  let (Categories c) = domain_of s in
-  let k = size c in
+  let k = band_count s in
   let n = Float.of_int k and p = padding s in
   fun i ->
     if i < 0 || i >= k then Float.nan
@@ -441,13 +442,38 @@ let normalize : type d. d t -> d -> float =
       fun x ->
         match Hashtbl.find_opt index x with None -> Float.nan | Some i -> at i)
 
+let invert_index s u =
+  let n = band_count s and p = padding s in
+  let span = Float.of_int n +. p in
+  let inside =
+    if p = 0. then 0. <= u && u <= 1.
+    else
+      (* Positive padding excludes both ends even if a margin rounds away. *)
+      let margin = p /. (2. *. span) in
+      0. < u && u < 1. && margin <= u && u <= 1. -. margin
+  in
+  if n = 0 || not inside then None
+  else
+    (* Round the step coordinate to a nearby edge. Compare in display space:
+       subtracting [u] from 1 or scaling it can round a neighbour onto the edge.
+       A tie goes to the earlier category in domain order. *)
+    let k = Float.to_int ((u *. span) +. ((1. -. p) /. 2.)) in
+    let edge = (Float.of_int k +. (p /. 2.)) /. span in
+    let i =
+      if is_set s.reverse then if u < edge then n - k else n - k - 1
+      else if u <= edge then k - 1
+      else k
+    in
+    (* Only one category touches an outer edge. *)
+    Some (max 0 (min (n - 1) i))
+
 let invert : type d. d t -> float -> d option =
  fun s u ->
   if not (Float.is_finite u) then None
   else
-    let u = unfinish s u in
     match domain_of s with
     | Floats (a, b) ->
+        let u = unfinish s u in
         let tf = s.transform in
         let t = forward tf a b in
         let ta = t a and tb = t b in
@@ -456,26 +482,21 @@ let invert : type d. d t -> float -> d option =
           let x = backward tf a b (((1. -. u) *. ta) +. (u *. tb)) in
           if missing tf x then None else Some x
     | Instants (a, b) ->
+        let u = unfinish s u in
         if Time.equal a b then Some a
         else
           (* From the nearer end, so that both ends invert exactly. *)
           let w = Steps.ns_diff b a in
           if u <= 0.5 then ns_add a (Float.round (u *. w))
           else ns_add b (-.Float.round ((1. -. u) *. w))
-    | Categories c ->
-        let n = size c in
-        let p = padding s in
-        let j = (u *. (Float.of_int n +. p)) -. (p /. 2.) in
-        if n = 0 || j < 0. || j > Float.of_int n then None
-        else
-          let i =
-            if Float.is_integer j && j > 0. then Float.to_int j - 1
-            else Float.to_int j
-          in
-          Some
-            (match c with
-            | Labels l -> l.(i)
-            | Indices ix -> string_of_int (fst ix.(i)))
+    | Categories c -> (
+        match invert_index s u with
+        | None -> None
+        | Some i ->
+            Some
+              (match c with
+              | Labels l -> l.(i)
+              | Indices ix -> string_of_int (fst ix.(i))))
 
 (* Specifications and fitting *)
 
