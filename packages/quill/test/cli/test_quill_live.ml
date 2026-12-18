@@ -472,33 +472,22 @@ let small =
     idle = 0.3;
   }
 
-(* [received s ~within] is what [s] receives until the server closes it, which
-   must happen within [within] seconds. *)
-let received s ~within =
-  let deadline = Unix.gettimeofday () +. within in
-  let b = Buffer.create 256 and chunk = Bytes.create 4096 in
-  let rec go () =
-    let left = deadline -. Unix.gettimeofday () in
-    if left <= 0. then failf "the server kept the connection past %gs" within;
-    match Unix.select [ s ] [] [] left with
-    | [], _, _ -> go ()
-    | _ -> (
-        match Unix.read s chunk 0 (Bytes.length chunk) with
-        | 0 -> Buffer.contents b
-        | n ->
-            Buffer.add_subbytes b chunk 0 n;
-            go ()
-        | exception Unix.Unix_error (ECONNRESET, _, _) -> Buffer.contents b)
-  in
-  go ()
-
-(* [answer l raw] is the status the server answers [raw] with, once it has
-   closed the connection. *)
+(* A refusal may close the socket with part of the request unread. Read through
+   the close, including a reset, and check the response it sent. *)
 let answer l raw =
-  let s = connect l.port in
-  Fun.protect ~finally:(fun () -> Unix.close s) @@ fun () ->
-  ignore (Unix.write_substring s raw 0 (String.length raw));
-  (parse (received s ~within:10.)).status
+  with_response l.port raw @@ fun ic ->
+  let fd = Unix.descr_of_in_channel ic in
+  let b = Buffer.create 256 and chunk = Bytes.create 4096 in
+  let rec read () =
+    match Unix.read fd chunk 0 (Bytes.length chunk) with
+    | 0 -> ()
+    | n ->
+        Buffer.add_subbytes b chunk 0 n;
+        read ()
+    | exception Unix.Unix_error (ECONNRESET, _, _) -> ()
+  in
+  read ();
+  (parse (Buffer.contents b)).status
 
 let fields n = List.init n (fun i -> (strf "X-Field-%d" i, "v"))
 
@@ -550,20 +539,6 @@ let over_limits =
     (fun (_, raw, status) ->
       with_live ~limits:small (notebook [ "let x = 1" ]) @@ fun l ->
       equal int status (answer l (raw l)))
-
-(* [refused l] is whether a new connection is refused. *)
-let refused l = answer l (request l "GET" "/quill.js") = 503
-
-let connections =
-  test "Connections over the limit are refused" @@ fun () ->
-  let limits = { small with head = 30.; connections = 2 } in
-  with_live ~limits (notebook [ "let x = 1" ]) @@ fun l ->
-  let a = connect l.port and b = connect l.port in
-  Fun.protect ~finally:(fun () -> List.iter Unix.close [ a; b ]) @@ fun () ->
-  eventually ~within:10. (fun () -> equal ~msg:"full" bool true (refused l));
-  Unix.shutdown a SHUTDOWN_SEND;
-  Quill_cli.await_connections l.live 1;
-  equal ~msg:"freed" bool false (refused l)
 
 (* The buffers of a page's connection: its receive buffer, set before it
    connects so that the window it offers stays small, and the server's send
@@ -715,8 +690,15 @@ let rec until e p =
   let ev = event e in
   if p ev then ev else until e p
 
-let status l =
-  with_events l @@ fun e -> snd (until e (fun (n, _) -> n = "status"))
+let next_status e = snd (until e (fun (n, _) -> n = "status"))
+let status l = with_events l next_status
+
+(* The first status ends the initial page. A run started after the headers alone
+   can already be in that page and send no cell event. *)
+let with_updates l f =
+  with_events l @@ fun e ->
+  ignore (next_status e);
+  f e
 
 (* [ran l] holds when the session ran anything, as the status a stream starts
    with says. *)
@@ -753,9 +735,7 @@ let descriptors =
   equal ~msg:"an inheritable descriptor" int 1 (List.length found);
 
   with_live (notebook [ "let x = 1" ]) @@ fun l ->
-  with_events l @@ fun e ->
-  ignore (until e (fun (n, _) -> n = "status"));
-  equal (list int) [] (added ())
+  with_updates l @@ fun _ -> equal (list int) [] (added ())
 
 let stream_start =
   test "The stream starts with the digest, the page and the status" @@ fun () ->
@@ -773,8 +753,7 @@ let stream_start =
 let stream_edit =
   test "A change to the file streams the page" @@ fun () ->
   with_live (notebook [ "let x = 1" ]) @@ fun l ->
-  with_events l @@ fun e ->
-  ignore (until e (fun (n, _) -> n = "status"));
+  with_updates l @@ fun e ->
   write (Filename.concat l.dir "nb.md") (notebook [ "let x = 1"; "let y = 2" ]);
   let _, data = until e (fun (n, _) -> n = "page") in
   contains ~sub:(cell_start 1) data
@@ -800,7 +779,7 @@ let streaming =
   let gate = Filename.concat (temp_dir ()) "gate" in
   Unix.mkfifo gate 0o600;
   with_live (notebook [ gated gate ]) @@ fun l ->
-  with_events l @@ fun e ->
+  with_updates l @@ fun e ->
   posted l "/run" "0";
   let _, running = until e (printed "<samp>before") in
   contains ~sub:"data-mark=\"running\"" running;
@@ -826,6 +805,19 @@ let replacing =
       not_contains ~sub:"loss 2" c
   | cs -> failf "the page has %d cells" (List.length cs)
 
+(* A connection waiting for a request takes a slot. The next connection's event
+   headers tell us the server has accepted both. *)
+let connections =
+  test "Connections over the limit are refused before the request" @@ fun () ->
+  let limits = { small with head = 30.; connections = 2 } in
+  with_live ~limits (notebook [ "let x = 1" ]) @@ fun l ->
+  with_response l.port "" @@ fun pending ->
+  with_events l @@ fun _ ->
+  equal ~msg:"full" int 503 (answer l "");
+  Unix.shutdown (Unix.descr_of_in_channel pending) SHUTDOWN_SEND;
+  Quill_cli.await_connections l.live 1;
+  equal ~msg:"freed" int 200 (answer l (request l "GET" "/quill.js"))
+
 (* A closed stream's connection is freed once a comment fails, the first or the
    second: the test waits on the server's own count. *)
 let closed_streams =
@@ -835,9 +827,11 @@ let closed_streams =
   with_live ~limits (notebook [ "let x = 1" ]) @@ fun l ->
   with_events l (fun _ ->
       with_events l (fun _ ->
-          equal ~msg:"held" int 2 (Quill_cli.connections l.live)));
+          equal ~msg:"held" int 2 (Quill_cli.connections l.live);
+          equal ~msg:"full" int 503 (answer l "")));
   Quill_cli.await_connections l.live 0;
-  equal ~msg:"a connection is free" bool false (refused l)
+  equal ~msg:"a connection is free" int 200
+    (answer l (request l "GET" "/quill.js"))
 
 (* Stopping *)
 
@@ -851,7 +845,7 @@ let stopping =
      below it off the file"
   @@ fun () ->
   with_live (notebook [ "let x = 1"; spin; "let y = x" ]) @@ fun l ->
-  with_events l @@ fun e ->
+  with_updates l @@ fun e ->
   posted l "/run" "2";
   ignore (until e (printed "<samp>before"));
   posted l "/stop" "";
@@ -910,21 +904,15 @@ let stop_late =
   | [ _; c ] -> contains ~msg:"the cell ran" ~sub:"<samp>ran" c
   | cs -> failf "the page has %d cells" (List.length cs)
 
-(* A cell that takes SIGINT from quill, as C code that does not return. *)
-let deaf gate =
-  strf
-    "let () = Sys.set_signal Sys.sigint Sys.Signal_ignore; close_out (open_out \
-     %S); while true do () done"
-    gate
-
 let second_stop =
   test "A second Stop kills the runner" @@ fun () ->
-  let started = Filename.concat (temp_dir ()) "started" in
-  with_live (notebook [ deaf started ]) @@ fun l ->
+  let deaf = "let () = Sys.set_signal Sys.sigint Sys.Signal_ignore\n" ^ spin in
+  with_live (notebook [ deaf ]) @@ fun l ->
+  with_updates l @@ fun e ->
   posted l "/run" "0";
-  eventually ~within:30. (fun () ->
-      equal ~msg:"started" bool true (Sys.file_exists started));
+  ignore (until e (printed "<samp>before"));
   posted l "/stop" "";
+  contains ~sub:"Stopping cell 1" (status l);
   posted l "/stop" "";
   settle l;
   match cells (page l) with
@@ -1451,7 +1439,7 @@ let input_control =
   test "The page shows a control, a value set runs, and a value refused says so"
   @@ fun () ->
   with_live (notebook [ lr ]) @@ fun l ->
-  with_events l @@ fun e ->
+  with_updates l @@ fun e ->
   posted l "/run" "0";
   let _, ran = until e (printed "val lr : float = 0.001") in
   contains ~sub:"data-input=\"lr\"" ran;
@@ -1490,13 +1478,9 @@ let input_died =
 let input_stopped =
   test "A cell stopped after a value was set for what it read says so"
   @@ fun () ->
-  let source =
-    lr
-    ^ "\n\
-       let () = print_string \"before\\n\"; flush stdout; while true do () done"
-  in
+  let source = lr ^ "\n" ^ spin in
   with_live (notebook [ source ]) @@ fun l ->
-  with_events l @@ fun e ->
+  with_updates l @@ fun e ->
   posted l "/run" "0";
   ignore (until e (printed "before\n</samp>"));
   set l "lr" "0.5";
@@ -1516,12 +1500,12 @@ let input_edit_below =
   let reader =
     lr
     ^ "\n\
-       let () = print_string \"before\\n\"; flush stdout; if not \
-       (Sys.file_exists \"ran\") then (close_out (open_out \"ran\"); while \
-       true do () done)"
+       let () = if not (Sys.file_exists \"ran\") then (close_out (open_out \
+       \"ran\"); print_string \"before\\n\"; flush stdout; while true do () \
+       done)"
   in
   with_live (notebook [ reader; "let y = 1"; "let z = lr *. 2." ]) @@ fun l ->
-  with_events l @@ fun e ->
+  with_updates l @@ fun e ->
   posted l "/run" "2";
   ignore (until e (printed "before\n</samp>"));
   set l "lr" "0.5";
@@ -1553,7 +1537,7 @@ let input_during =
       gate gate gate lr
   in
   with_live (notebook [ source ]) @@ fun l ->
-  with_events l @@ fun e ->
+  with_updates l @@ fun e ->
   posted l "/run" "0";
   ignore (until e (printed "<samp>before"));
   set l "lr" "0.5";
@@ -2303,7 +2287,7 @@ let until_go =
 let run_all =
   test "Run all reruns a stopped cell and the cells below it" @@ fun () ->
   with_live (notebook [ "let x = 1"; until_go; "let y = x" ]) @@ fun l ->
-  with_events l @@ fun e ->
+  with_updates l @@ fun e ->
   posted l "/run" "2";
   ignore (until e (printed "<samp>before"));
   posted l "/stop" "";
@@ -2318,7 +2302,7 @@ let queued =
   test "A run marks the cells it has yet to reach as queued" @@ fun () ->
   let gate = fifo () in
   with_live (notebook [ gated gate; "let y = 1"; "let z = 2" ]) @@ fun l ->
-  with_events l @@ fun e ->
+  with_updates l @@ fun e ->
   posted l "/run" "1";
   ignore (until e (printed "<samp>before"));
   let shown = cells (page l) in
@@ -2665,7 +2649,7 @@ let placed_running =
     (notebook
        [ "let a = 1"; "let b = 2"; gated gate; "let d = 4"; "let e = 5" ])
   @@ fun l ->
-  with_events l @@ fun e ->
+  with_updates l @@ fun e ->
   posted l "/run" "4";
   ignore (until e (printed "<samp>before"));
   equal ~msg:"the delete" int 200 (cell_op l "delete" 1).status;
@@ -2714,7 +2698,7 @@ let changed_while_running =
   let gate = fifo () in
   let source = gated gate in
   with_live (notebook [ "let x = 1"; source ]) @@ fun l ->
-  with_events l @@ fun e ->
+  with_updates l @@ fun e ->
   posted l "/run" "1";
   ignore (until e (printed "<samp>before"));
   change l (source ^ " (* changed *)");
@@ -2738,7 +2722,7 @@ let edit_during =
   Unix.mkfifo gate 0o600;
   let dir = temp_dir () in
   with_live ~dir (notebook [ counting; gated gate; "let z = 1" ]) @@ fun l ->
-  with_events l @@ fun e ->
+  with_updates l @@ fun e ->
   posted l "/run" "2";
   ignore (until e (printed "<samp>before"));
   let r = edit l ~run:true 2 "let z = 2\n" in
