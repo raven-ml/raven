@@ -448,6 +448,9 @@ let is_combining c = 0x300 <= c && c <= 0x36F
    base. [next] is the character after [t]. *)
 let hide t =
   let before c ig = if Option.exists is_combining c then "" else ig in
+  (* The character after an ignorable put before [t]: an empty [t] passes on the
+     one after it. *)
+  let lead t next = match first t with None -> next | c -> c in
   let rec hide next = function
     | Str s ->
         let cs = decode s in
@@ -459,20 +462,16 @@ let hide t =
         in
         Cat
           [
-            Str (before (first (Str s)) "\u{200B}");
+            Str (before (lead (Str s) next) "\u{200B}");
             Str (String.concat "" inner);
             Str (before next "\u{FE0F}");
           ]
     | Cat ts ->
         let rec children = function
           | [] -> []
-          | t :: rest ->
-              let next =
-                Option.fold ~none:next ~some:Option.some (first (Cat rest))
-              in
-              hide next t :: children rest
+          | t :: rest -> hide (lead (Cat rest) next) t :: children rest
         in
-        Cat (Str (before (first (Cat ts)) "\u{E0001}") :: children ts)
+        Cat (Str (before (lead (Cat ts) next) "\u{E0001}") :: children ts)
     | Style (st, t) -> Style (st, hide next t)
   in
   hide None t
@@ -480,9 +479,11 @@ let hide t =
 (* Texts where a hidden character sits where it could change the layout: in a
    kerned pair, after a space that hangs, among leading spaces, between CR and
    LF, and alone; each but the empty one also with a mark, which sets its span
-   through the normalization of marks. *)
+   through the normalization of marks; and an empty span between a base and its
+   mark. *)
 let hidden_examples =
   [
+    (Cat [ Str "a"; Str ""; Str "\u{0302}" ], 0.);
     (Str "AV", 60.);
     (Str "x ", 60.);
     (Str "  x y", 0.);
