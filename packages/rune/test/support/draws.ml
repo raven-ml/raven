@@ -65,9 +65,13 @@ type returned = Directly | Reshaped | Copied
 let mask_returned (module S : Nx.Devices) rig how =
   Compiled.set S.v;
   (* A draw of a whole number of the device's least granules: a smaller one
-     could go and leave the footprint as it is. *)
+     could go and leave the footprint as it is. Two at least, since the sum the
+     program stores in its place, a row of [n] floats, takes one granule where a
+     granule holds the row, as 64 KiB do through NVIDIA's kernel driver. *)
   let granule = snd (List.hd (Rig.granules rig)) in
-  let rec side n = if n * n mod granule = 0 then n else side (2 * n) in
+  let rec side n =
+    if n * n mod granule = 0 && n * n > granule then n else side (2 * n)
+  in
   let n = side 64 in
   let x = Nx.create Nx.float32 [| n; n |] (Array.init (n * n) Float.of_int) in
   let read ?(drawn = true) (k, x) =
