@@ -153,11 +153,7 @@ let adapt s ~degree ~tol ~budget f a b =
     let flat v = Nx.reshape [| Nx.dim 0 v |] v in
     Partition.fractions dtype (flat level) (flat index)
   in
-  let points a b (t0, t1) =
-    let w = Nx.sub b a in
-    let x0 = Nx.add a (Nx.mul w t0) and x1 = Nx.add a (Nx.mul w t1) in
-    sample x0 x1
-  in
+  let points x (t0, t1) = sample (x t0) (x t1) in
   (* Each piece's tail against [tol]: the root mean square, over its components,
      of the larger of the last two coefficients' magnitudes over the scale of
      its largest. *)
@@ -181,11 +177,11 @@ let adapt s ~degree ~tol ~budget f a b =
   in
   let search_f x = Nx.Ptree.map s (fun _ y -> Rune.detach y) (f x) in
   let a0 = Rune.detach a and b0 = Rune.detach b in
-  let x t = Nx.add a0 (Nx.mul (Nx.sub b0 a0) t) in
+  let x = Cheb.interpolate a0 b0 in
   let p =
     Partition.refine s ~at:(Nx.beside a) ~budget ~lanes:[||] ~dims:1 ~cost:m
       ~evaluate:(fun level index ->
-        let c = fit fn s search_f (points a0 b0 (fractions level index)) in
+        let c = fit fn s search_f (points x (fractions level index)) in
         ( c,
           tails c,
           Nx.zeros_at (Nx.placement level) Nx.int64 [| Nx.dim 0 level |] ))
@@ -202,22 +198,15 @@ let adapt s ~degree ~tol ~budget f a b =
   (* The final partition in increasing order, unused slots last as empty pieces
      at b. *)
   let used_mask = Partition.in_use p in
-  let level = p.level and index = p.index in
-  let t0, _ = fractions level index in
+  let t0, _ = fractions p.level p.index in
   let order =
     Nx.argsort (Nx.where used_mask t0 (Nx.full_like t0 Float.infinity))
   in
   let sorted v = Nx.take ~axis:0 order v in
-  let level = sorted level
-  and index = sorted index
-  and live = sorted used_mask in
-  let t0, _ = fractions level index in
-  let t0 = Nx.where live t0 (Nx.ones_like t0) in
-  let series a b c =
-    let breaks =
-      Nx.concatenate ~axis:0
-        [ Nx.add a (Nx.mul (Nx.sub b a) t0); Nx.reshape [| 1 |] b ]
-    in
+  let live = sorted used_mask in
+  let t0 = Nx.where live (sorted t0) (Nx.ones_like t0) in
+  let series x b c =
+    let breaks = Nx.concatenate ~axis:0 [ x t0; Nx.reshape [| 1 |] b ] in
     let c =
       Nx.Ptree.map s
         (fun _ x ->
@@ -231,7 +220,7 @@ let adapt s ~degree ~tol ~budget f a b =
     in
     { s; breaks; coefficients = c; extension = Cheb.Bounded }
   in
-  let best = series a0 b0 (Nx.Ptree.map s (fun _ x -> sorted x) c) in
+  let best = series x b0 (Nx.Ptree.map s (fun _ x -> sorted x) c) in
   (* The answer interpolates f at the final pieces' points; a piece it drops is
      evaluated at the whole range's points, as the search first did, and
      zeroed. *)
@@ -242,9 +231,10 @@ let adapt s ~degree ~tol ~budget f a b =
       (best.breaks, best.coefficients)
       (fun () ->
         let level, index, _ = Partition.answer p in
+        let x = Cheb.interpolate a b in
         let answer =
-          series a b
-            (fit fn s f (points a b (fractions (sorted level) (sorted index))))
+          series x b
+            (fit fn s f (points x (fractions (sorted level) (sorted index))))
         in
         (answer.breaks, answer.coefficients))
   in

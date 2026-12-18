@@ -40,6 +40,14 @@ val nodes : int -> float array
 (** [nodes n] is the [n + 1] Chebyshev points of the second kind on [[−1, 1]] in
     increasing order, ends included: [[|0.|]] for [n = 0]. *)
 
+val interpolate :
+  (float, 'b, 'd) Nx.t ->
+  (float, 'b, 'd) Nx.t ->
+  (float, 'b, 'd) Nx.t ->
+  (float, 'b, 'd) Nx.t
+(** [interpolate a b w] is the fraction [w] of the way from [a] to [b]. For
+    finite ends, weights [0] and [1] give the ends even if [b - a] overflows. *)
+
 val points :
   degree:int ->
   like:(float, 'b, 'd) Nx.t ->

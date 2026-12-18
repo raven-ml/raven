@@ -108,10 +108,10 @@ ode-solve-kvaerno5-robertson/eager	alloc_words	exact	30083231
 ode-solve-kvaerno5-robertson/eager	wall_time	batch=1	n=20	1.311e-01	1.306e-01 1.308e-01 1.309e-01 1.310e-01 1.310e-01 1.310e-01 1.311e-01 1.311e-01 1.311e-01 1.311e-01 1.311e-01 1.311e-01 1.312e-01 1.312e-01 1.312e-01 1.313e-01 1.313e-01 1.314e-01 1.314e-01 1.316e-01
 ode-solve-kvaerno5-robertson/grad	alloc_words	exact	3073
 ode-solve-kvaerno5-robertson/grad	wall_time	batch=4	n=20	2.216e-03	2.198e-03 2.205e-03 2.205e-03 2.207e-03 2.208e-03 2.212e-03 2.213e-03 2.214e-03 2.215e-03 2.215e-03 2.217e-03 2.220e-03 2.220e-03 2.221e-03 2.224e-03 2.233e-03 2.244e-03 2.254e-03 2.304e-03 2.310e-03
-piecewise-adapt-kink/compiled	alloc_words	exact	1622
-piecewise-adapt-kink/compiled	wall_time	batch=128	n=20	5.062e-05	4.511e-05 4.617e-05 4.687e-05 4.988e-05 4.989e-05 5.004e-05 5.029e-05 5.035e-05 5.038e-05 5.056e-05 5.069e-05 5.073e-05 5.086e-05 5.115e-05 5.116e-05 5.178e-05 5.189e-05 5.417e-05 5.430e-05 5.701e-05
-piecewise-adapt-kink/eager	alloc_words	exact	444058
-piecewise-adapt-kink/eager	wall_time	batch=1	n=20	1.829e-03	1.751e-03 1.759e-03 1.772e-03 1.809e-03 1.810e-03 1.815e-03 1.818e-03 1.820e-03 1.821e-03 1.824e-03 1.833e-03 1.842e-03 1.851e-03 1.857e-03 1.861e-03 1.864e-03 1.914e-03 1.916e-03 1.965e-03 2.000e-03
+piecewise-adapt-kink/compiled	alloc_words	exact	1261
+piecewise-adapt-kink/compiled	wall_time	batch=128	n=20	3.018e-05	2.973e-05 2.975e-05 2.984e-05 2.986e-05 2.989e-05 2.992e-05 2.992e-05 3.013e-05 3.015e-05 3.017e-05 3.020e-05 3.027e-05 3.027e-05 3.028e-05 3.031e-05 3.034e-05 3.036e-05 3.037e-05 3.039e-05 3.040e-05
+piecewise-adapt-kink/eager	alloc_words	exact	426626
+piecewise-adapt-kink/eager	wall_time	batch=2	n=20	1.859e-03	1.789e-03 1.803e-03 1.804e-03 1.808e-03 1.809e-03 1.826e-03 1.833e-03 1.840e-03 1.843e-03 1.858e-03 1.860e-03 1.878e-03 1.882e-03 1.891e-03 1.895e-03 1.903e-03 1.928e-03 1.938e-03 1.952e-03 1.965e-03
 quad-adaptive-kronrod7-100/compiled	alloc_words	exact	1490
 quad-adaptive-kronrod7-100/compiled	wall_time	batch=16	n=20	3.601e-04	3.545e-04 3.555e-04 3.566e-04 3.569e-04 3.582e-04 3.583e-04 3.585e-04 3.590e-04 3.596e-04 3.598e-04 3.604e-04 3.606e-04 3.606e-04 3.607e-04 3.617e-04 3.622e-04 3.624e-04 3.626e-04 3.694e-04 3.947e-04
 quad-adaptive-kronrod7-100/eager	alloc_words	exact	428726

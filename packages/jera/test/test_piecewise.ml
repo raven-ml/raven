@@ -524,6 +524,30 @@ let chebyshev_tests =
           p +. 0.5 -. (0.5 *. Float.cos (Float.pi *. j /. 4.))
         in
         equal (list (array (float 1e-15))) [ Array.init 15 point ] !seen);
+    cases "the outer nodes and midpoint equal the prescribed points" ~id:fst
+      [
+        ( "subnormal midpoint",
+          (-0x1.0000000000003p-1022, 0x1.0000000000005p-1022, 0, [| 0x1p-1074 |])
+        );
+        ("rounded lower end", (0.2, 1., 1, [| 0.2; 1. |]));
+        ("rounded width", (-0x1.0000000000001p53, 0x1p53, 0, [| -1. |]));
+        ( "overflowing width",
+          ( -.Float.max_float,
+            Float.max_float,
+            2,
+            [| -.Float.max_float; 0.; Float.max_float |] ) );
+      ]
+      (fun (_, (a, b, degree, nodes)) ->
+        let f x =
+          equal (exact ()) (Nx.create f64 [| 1; degree + 1 |] nodes) x;
+          Nx.zeros_like x
+        in
+        ignore (chebyshev ~degree ~pieces:1 f (scalar a) (scalar b)));
+    test "a saturating sum keeps the middle break between the ends" (fun () ->
+        let scalar = Nx.scalar Nx.float8_e4m3fn in
+        let p = chebyshev ~degree:0 Nx.zeros_like (scalar 320.) (scalar 448.) in
+        equal (array float_exact) [| 320.; 384.; 448. |]
+          (Oracle.floats (Piecewise.breaks p)));
     test "a fit of exp converges to rounding" (fun () ->
         (* Degree 16 on pieces of width 1: truncation below 1e-19, so the error
            is Clenshaw's rounding, about 16 ε. *)
@@ -630,13 +654,10 @@ let adapt_tests =
           (Oracle.structure ~rel:1e-9 ~abs:1e-11 s2)
           (Nx.sin between, Nx.cos between)
           (Piecewise.eval p between));
-    test "the answer holds budget pieces, the last at b" (fun () ->
-        let b =
-          Oracle.floats
-            (Piecewise.breaks (Solution.get (adapt ~budget:16 Nx.exp 0. 2.)))
-        in
-        equal ~msg:"breaks" int 17 (Array.length b);
-        equal ~msg:"the last break" float_exact 2. b.(16));
+    test "unused pieces have both ends at the upper bound" (fun () ->
+        let b = -1e-20 in
+        let p = Solution.get (adapt ~budget:4 Nx.ones_like (-1.) b) in
+        equal (exact ()) (vec [| -1.; b; b; b; b |]) (Piecewise.breaks p));
     test "its error is a degree-0 series on its breaks" (fun () ->
         let s = adapt ~budget:16 Nx.exp 0. 2. in
         let e = Solution.error s in

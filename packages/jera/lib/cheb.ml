@@ -64,29 +64,38 @@ let nodes n =
     Array.init (n + 1) (fun j ->
         Float.sin (Float.pi *. float ((2 * j) - n) /. float (2 * n)))
 
+(* Add before halving to keep cancellation exact. At the dtype's limit halve
+   first, since the sum may have saturated or overflowed. Both halves of a
+   finite interval have finite width. *)
+let midpoint a b =
+  let sum = Nx.add a b in
+  Nx.where
+    (Nx.less_s (Nx.abs sum) (Num.huge (Nx.dtype sum)))
+    (Nx.mul_s sum 0.5)
+    (Nx.add (Nx.mul_s a 0.5) (Nx.mul_s b 0.5))
+
+let interpolate a b =
+  let mid = midpoint a b in
+  fun w ->
+    let near = Nx.where (Nx.less_s w 0.5) a b in
+    Nx.lerp near mid (Nx.mul_s (Nx.minimum w (Nx.rsub_s 1. w)) 2.)
+
 let points ~degree ~like =
-  let u =
-    Nx.reshape
-      [| 1; degree + 1 |]
-      (Num.constant (Nx.beside like) (Nx.dtype like) (nodes degree))
-  in
+  let u = Num.constant (Nx.beside like) (Nx.dtype like) (nodes degree) in
+  let left = Nx.less_s u 0. and distance = Nx.abs u in
   fun lo hi ->
     let column = Nx.reshape [| Nx.dim 0 lo; 1 |] in
-    let mid = Nx.div_s (Nx.add lo hi) 2.
-    and half = Nx.div_s (Nx.sub hi lo) 2. in
-    Nx.add (column mid) (Nx.mul (column half) u)
+    let ends = Nx.where left (column lo) (column hi) in
+    Nx.lerp (column (midpoint lo hi)) ends distance
 
 let uniform ~degree ~pieces ~like =
   let s =
     Num.constant (Nx.beside like) (Nx.dtype like)
-      (Array.init pieces (fun k -> float k /. float pieces))
+      (Array.init (pieces + 1) (fun k -> float k /. float pieces))
   in
   let points = points ~degree ~like in
   fun a b ->
-    let breaks =
-      Nx.concatenate ~axis:0
-        [ Nx.add a (Nx.mul (Nx.sub b a) s); Nx.reshape [| 1 |] b ]
-    in
+    let breaks = interpolate a b s in
     let lo = Nx.slice [ Nx.R (0, pieces) ] breaks
     and hi = Nx.slice [ Nx.R (1, pieces + 1) ] breaks in
     (breaks, points lo hi)
