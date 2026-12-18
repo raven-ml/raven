@@ -109,8 +109,8 @@ val equal : t -> t -> bool
 
 val pp : Format.formatter -> t -> unit
 (** [pp] formats a tensor core as its types and fragments:
-    [TensorCore(dtype_in=dtypes.f16, dtype_out=dtypes.f32, frag_a=(('k1',
-     'm0', ...), ('k0',)), frag_b=..., frag_c=...)]. *)
+    [TensorCore(dtype_in=dtypes.f16, dtype_out=dtypes.f32, frag_a=(('k1', 'm0',
+     ...), ('k0',)), frag_b=..., frag_c=...)]. *)
 
 (** {1:products Products} *)
 
@@ -124,18 +124,18 @@ val factor : t -> Ops.t -> Ops.t option
     every value. It is [None] otherwise. *)
 
 val takes : t -> acc:Dtype.t -> Ops.t -> Ops.t -> bool
-(** [takes tc ~acc a b] is [true] iff [tc] computes a sum of the products of
-    [a] and [b] accumulated in [acc]: [acc] is [tc]'s output type and [tc]
+(** [takes tc ~acc a b] is [true] iff [tc] computes a sum of the products of [a]
+    and [b] accumulated in [acc]: [acc] is [tc]'s output type and [tc]
     multiplies both factors ({!factor}). *)
 
 (** {1:chaining Chaining}
 
-    A product's accumulator can be the next product's operand in registers
-    when each element the operand needs is one its own lane holds, as an
-    attention kernel takes the scores' accumulator as the weights of the
-    values' product. As operand [A], the accumulator's rows stay the next
-    product's rows and its columns become [K]; as [B], its columns stay and
-    its rows become [K]. The dimension that stays is the kept dimension. *)
+    A product's accumulator can be the next product's operand in registers when
+    each element the operand needs is one its own lane holds, as an attention
+    kernel takes the scores' accumulator as the weights of the values' product.
+    As operand [A], the accumulator's rows stay the next product's rows and its
+    columns become [K]; as [B], its columns stay and its rows become [K]. The
+    dimension that stays is the kept dimension. *)
 
 (** The type for operands of a product. *)
 type operand =
@@ -170,12 +170,12 @@ val chain : t -> t -> operand -> chain option
     [op] needs an element another lane of [x]'s accumulator holds. *)
 
 val transpose : t -> t
-(** [transpose tc] is the core of [Dᵀ = Bᵀ Aᵀ + Cᵀ], which a program computes
-    by giving [tc] its operands in the other order: its [A] is [tc]'s [B]
-    and its [B] is [tc]'s [A], each with its [M] and [N] bits exchanged, and
-    its [C] is [tc]'s transposed. [transpose (transpose tc)] is [tc], and
-    [chain (transpose x) (transpose y) A] is [chain x y B]: an accumulator
-    that chains only as [B] chains as [A] in the transposes. *)
+(** [transpose tc] is the core of [Dᵀ = Bᵀ Aᵀ + Cᵀ], which a program computes by
+    giving [tc] its operands in the other order: its [A] is [tc]'s [B] and its
+    [B] is [tc]'s [A], each with its [M] and [N] bits exchanged, and its [C] is
+    [tc]'s transposed. [transpose (transpose tc)] is [tc], and
+    [chain (transpose x) (transpose y) A] is [chain x y B]: an accumulator that
+    chains only as [B] chains as [A] in the transposes. *)
 
 (** {1:targets Targets}
 
@@ -198,10 +198,12 @@ val cuda_sm89 : t list
 val cuda : string -> t list
 (** [cuda arch] is the tensor cores of the NVIDIA architecture [arch], named
     [sm_] followed by its compute capability: {!cuda_sm89} from [89],
-    {!cuda_sm80} from [80], {!cuda_sm75} from [75], and none below.
+    {!cuda_sm80} from [80], {!cuda_sm75} from [75], and none below. The
+    capability is the integer after [arch]'s first three characters, read by
+    {!Setting.parse_int}.
 
-    Raises [Invalid_argument] if [arch] has no compute capability after its
-    first three characters. *)
+    Raises [Invalid_argument] if [arch] has no such integer after its first
+    three characters. *)
 
 val amd_rdna3 : t list
 (** [amd_rdna3] is RDNA 3's [16 x 16 x 16] tensor cores. *)
@@ -226,12 +228,12 @@ val amd : string -> t list
 
 val pm_wmma_fp8 : Dtype.t -> ('ctx, Ops.t) Ops.Pattern_matcher.t
 (** [pm_wmma_fp8 dt] makes a tensor core product of 8 lanes of 8-bit floats into
-    {!Dtype.Float32} a product of its operands' bits as [dt]: the words in
-    which AMD's builtins take them. *)
+    {!Dtype.Float32} a product of its operands' bits as [dt]: the words in which
+    AMD's builtins take them. *)
 
 val metal : t list
-(** [metal] is Apple's [8 x 8 x 8] tensor cores. Metal leaves which thread
-    holds which element of a simdgroup matrix unspecified: these fragments
-    are those observed on Apple7 and later. A product on fragments that
-    compute it correctly stays correct when its accumulator is chained, so
-    a chain assumes nothing more than a product does. *)
+(** [metal] is Apple's [8 x 8 x 8] tensor cores. Metal leaves which thread holds
+    which element of a simdgroup matrix unspecified: these fragments are those
+    observed on Apple7 and later. A product on fragments that compute it
+    correctly stays correct when its accumulator is chained, so a chain assumes
+    nothing more than a product does. *)

@@ -60,9 +60,10 @@ let is_float t =
 
 let parse_int s =
   let t = strip s in
-  match if is_int t then int_of_string_opt t else None with
-  | Some n -> Ok n
-  | None -> Error (Printf.sprintf "%S is not an integer" s)
+  if is_int t then int_of_string_opt t else None
+
+let int_value s =
+  Option.to_result ~none:(Printf.sprintf "%S is not an integer" s) (parse_int s)
 
 let parse_float s =
   let t = strip s in
@@ -174,10 +175,10 @@ let v ~reach ~show key x =
   { key; reach; show; value }
 
 let int ~reach key default =
-  v ~reach ~show:string_of_int key (read key parse_int default)
+  v ~reach ~show:string_of_int key (read key int_value default)
 
 let bool ~reach key default =
-  let n = read key parse_int (Bool.to_int default) in
+  let n = read key int_value (Bool.to_int default) in
   v ~reach ~show:string_of_bool key (n <> 0)
 
 (* Numbers are shown in hexadecimal, each with a text of its own. *)
@@ -192,7 +193,7 @@ let string ~reach key default =
   v ~reach ~show:literal key (read key Result.ok default)
 
 let int_option ~reach key =
-  let parse s = Result.map Option.some (parse_int s) in
+  let parse s = Result.map Option.some (int_value s) in
   v ~reach
     ~show:(Option.fold ~none:"" ~some:string_of_int)
     key (read key parse None)
@@ -273,7 +274,7 @@ let cachelevel = int ~reach:Process "CACHELEVEL" 2
 (* A size is a number of bytes, [0] standing for no bound. *)
 let cachesize =
   let parse s =
-    Result.bind (parse_int s) @@ fun n ->
+    Result.bind (int_value s) @@ fun n ->
     if n < 0 then Error (Printf.sprintf "%S is negative" s) else Ok n
   in
   v ~reach:Process ~show:string_of_int "CACHESIZE"

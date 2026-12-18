@@ -76,7 +76,8 @@ def outcome(get, arch):
 @table
 def cuda():
     archs = ["sm_", "sm_x", "sm_7", "sm_70", "sm_74", "sm_75", "sm_79", "sm_80", "sm_86", "sm_88", "sm_89", "sm_90", "sm_90a",
-             "sm_120", "gfx89"]
+             "sm_120", "gfx89", "sm", "sm_075", "sm_ 89", "sm_\t80\n", "sm_+75", "sm_-90", "sm_+", "sm_ ", "sm_8_9", "sm_8__9",
+             "sm__89", "sm_89_", "sm_+_89"]
     return ["arch", "cores"], [(json.dumps(arch), outcome(tc.get_cuda, arch)) for arch in archs]
 
 

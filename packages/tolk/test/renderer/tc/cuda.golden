@@ -14,3 +14,16 @@ arch	cores
 "sm_90a"	raises ValueError
 "sm_120"	cuda_sm89
 "gfx89"	cuda_sm89
+"sm"	raises ValueError
+"sm_075"	cuda_sm75
+"sm_ 89"	cuda_sm89
+"sm_\t80\n"	cuda_sm80
+"sm_+75"	cuda_sm75
+"sm_-90"	none
+"sm_+"	raises ValueError
+"sm_ "	raises ValueError
+"sm_8_9"	cuda_sm89
+"sm_8__9"	raises ValueError
+"sm__89"	raises ValueError
+"sm_89_"	raises ValueError
+"sm_+_89"	raises ValueError

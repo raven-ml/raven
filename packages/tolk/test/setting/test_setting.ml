@@ -902,6 +902,32 @@ let library_settings =
         (fun () -> fails_at_start ~sub:"CACHESIZE" [ ("CACHESIZE", Some "-1") ]);
     ]
 
+let parse_int =
+  cases "parse_int reads an integer as a setting does"
+    ~id:(fun (s, _) -> Printf.sprintf "%S" s)
+    [
+      ("0", Some 0);
+      ("-0", Some 0);
+      ("+7", Some 7);
+      ("007", Some 7);
+      ("1_000", Some 1000);
+      ("1__000", None);
+      ("_1", None);
+      ("1_", None);
+      ("\t12\n", Some 12);
+      ("\x0b12\x0c", Some 12);
+      ("\x1c12", None);
+      ("1 2", None);
+      ("0x10", None);
+      ("", None);
+      ("  ", None);
+      ("4611686018427387903", Some max_int);
+      ("-4611686018427387904", Some min_int);
+      ("4611686018427387904", None);
+      ("-4611686018427387905", None);
+    ]
+    (fun (s, n) -> equal (option int) n (Setting.parse_int s))
+
 let () =
   Child.play (fun _ ->
       List.iter (fun d -> Printf.printf "%s\t%s\n" (key d) (current d)) defaults;
@@ -917,6 +943,7 @@ let () =
          float_;
          string_;
          int_option;
+         parse_int;
          key_;
          contexts;
          shaping_under;

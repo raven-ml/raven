@@ -15,7 +15,7 @@ let is o u = Op.equal (op u) o
 let number_from i s =
   if (String.length s < i) [@mutate off "an empty suffix is no integer either"]
   then None
-  else int_of_string_opt (String.sub s i (String.length s - i))
+  else Setting.parse_int (String.sub s i (String.length s - i))
 
 let dedup l =
   List.rev (List.fold_left (fun a x -> if List.mem x a then a else x :: a) [] l)

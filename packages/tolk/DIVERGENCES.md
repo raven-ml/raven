@@ -1146,7 +1146,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
 - **tinygrad:** `codegen/opt/postrange.py` `_apply_tc_opt` (a core applies
   only when both operands of the multiply have its input dtype) and
   `Scheduler._apply_tc_opt`.
-- **tolk:** `Postrange`'s `tc_operand`, `try_core` and `use_wmma`.
+- **tolk:** `Tc.factor`, and `Postrange`'s `try_core` and `use_wmma`.
 - **Differs:** a core whose input is a narrow float (`half`, `bfloat16`, an
   8-bit float) and whose output is `float32` also takes a `float32` operand
   that is a cast of its input dtype, and multiplies the narrow value. The core
@@ -9384,8 +9384,8 @@ one reads what the other left, and then they form a chain (D474).
 ## D451. A float32 cast of an integer enters a narrow core
 
 - **tinygrad:** `codegen/opt/postrange.py` (`_apply_tc_opt`: an operand is its
-  own value, of the core's input type, or tolk's float32 cast of it, D105).
-- **tolk:** `Postrange.Scheduler.tc_operand`.
+  own value, of the core's input type, or tolk's float32 cast of it, D29).
+- **tolk:** `Tc.factor`.
 - **Differs:** a float32 cast of an integer that the core's narrow input holds
   exactly (`Dtype.can_lossless_cast`, so `fp8` is refused) enters the core at
   that input. The cast through the narrow float is what a fold removed:

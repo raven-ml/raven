@@ -153,8 +153,8 @@ val metal : Helpers.Target.t -> Renderer.t
     otherwise give [0] as it does for saturation.
 
     Raises [Invalid_argument] if the architecture starts with [Apple] and is not
-    followed by an integer, and [Failure] if MTLCompiler is not found
-    ({!Compiler_metal.compiler}). *)
+    followed by an integer ({!Setting.parse_int}), and [Failure] if MTLCompiler
+    is not found ({!Compiler_metal.compiler}). *)
 
 val cuda : Helpers.Target.t -> Renderer.t
 (** [cuda target] renders CUDA C++ for an NVIDIA GPU, compiled with NVRTC.
@@ -183,8 +183,8 @@ val cuda : Helpers.Target.t -> Renderer.t
     rejects.
 
     Raises [Invalid_argument] if the architecture has no compute capability
-    after its first three characters, and [Failure] if no NVRTC is found
-    ({!Compiler_cuda.nvrtc}). *)
+    after its first three characters ({!Tc.cuda}), and [Failure] if no NVRTC is
+    found ({!Compiler_cuda.nvrtc}). *)
 
 val hip : Helpers.Target.t -> Renderer.t
 (** [hip target] renders HIP C++ for an AMD GPU, compiled with comgr. [target]'s

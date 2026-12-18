@@ -130,6 +130,12 @@ val shaping : unit -> (string * string) list
     the same list while it runs, and once a {!context} ends the list is the one
     it found, unless a setting was declared or changed meanwhile. *)
 
+(** {1:integers Integers} *)
+
+val parse_int : string -> int option
+(** [parse_int s] is the integer [s] holds, read as a setting reads one, or
+    [None] if [s] holds none or one out of [int]'s range. *)
+
 (** {1:tolk Tolk's settings}
 
     Levels and counts are integers; switches are [true] when their variable

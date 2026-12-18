@@ -3,6 +3,7 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/gpudims
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 dtype
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 helpers
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 renderer/tc
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 setting
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/op
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/ops

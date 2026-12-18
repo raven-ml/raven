@@ -206,11 +206,13 @@ let chain x y operand =
       in
       Some { k_bits = Array.to_list ks; same_lines }
 
-(* Dᵀ = Bᵀ Aᵀ + Cᵀ: B's fragment is the new A's and A's the new B's, each
-   with its M and N bits exchanged, and C's is transposed. *)
+(* Dᵀ = Bᵀ Aᵀ + Cᵀ: B's fragment is the new A's and A's the new B's, each with
+   its M and N bits exchanged, and C's is transposed. *)
 let transpose tc =
   let flip = function M i -> N i | N i -> M i | K i -> K i in
-  let flip f = { lanes = List.map flip f.lanes; elements = List.map flip f.elements } in
+  let flip f =
+    { lanes = List.map flip f.lanes; elements = List.map flip f.elements }
+  in
   v ~dtype_in:tc.dtype_in ~dtype_out:tc.dtype_out ~frag_a:(flip tc.frag_b)
     ~frag_b:(flip tc.frag_a) ~frag_c:(flip tc.frag_c)
 
@@ -256,14 +258,13 @@ let cuda_sm89 = cuda_sm80 @ cuda_81632_f8
 
 let cuda arch =
   let n = String.length arch - 3 in
-  let is_digit c = c >= '0' && c <= '9' in
-  if n <= 0 || not (String.for_all is_digit (String.sub arch 3 n)) then
-    invalid_arg (Printf.sprintf "%S has no compute capability" arch);
-  let ver = int_of_string (String.sub arch 3 n) in
-  if ver >= 89 then cuda_sm89
-  else if ver >= 80 then cuda_sm80
-  else if ver >= 75 then cuda_sm75
-  else []
+  let ver = if n < 0 then None else Setting.parse_int (String.sub arch 3 n) in
+  match ver with
+  | None -> invalid_arg (Printf.sprintf "%S has no compute capability" arch)
+  | Some v when v >= 89 -> cuda_sm89
+  | Some v when v >= 80 -> cuda_sm80
+  | Some v when v >= 75 -> cuda_sm75
+  | Some _ -> []
 
 (* AMD *)
 
@@ -341,8 +342,7 @@ let pm_wmma_fp8 word =
   Pattern_matcher.v (fun () ->
       [
         Pattern_matcher.rule
-          (Upat.op ~dtype:[ Dtype.Float32 ] ~name:"x" Op.Wmma)
-          (fun m ->
+          (Upat.op ~dtype:[ Dtype.Float32 ] ~name:"x" Op.Wmma) (fun m ->
             match src (m "x") with
             | [ a; b; acc ]
               when Dtype.mem (Ops.dtype a) Dtype.fp8s && Shape.max_numel a = 8
