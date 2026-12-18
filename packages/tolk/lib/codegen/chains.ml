@@ -252,7 +252,7 @@ let split ren sink (x, n, d) =
 (* [sink] with each capped reduce of more than [chain] terms a thread nested.
    Where a trip's lanes leave no room for a range, past [chain / 2], the inner
    reduce takes no range: each trip's lanes sum from [+0], in blocks of [chain]
-   ({!Codegen}), and the outer reduce adds them. *)
+   ({!Unrolled}), and the outer reduce adds them. *)
 let nest ren sink =
   let sink = List.fold_left (split ren) sink (splits ren sink) in
   let nested r =

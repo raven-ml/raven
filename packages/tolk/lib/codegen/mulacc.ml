@@ -14,16 +14,16 @@ let ops = Op.Set.of_list
 
 (* A sum adds each product of its source into its running sum as one
    multiply-add, rounded once, where the renderer [ren] writes one for its type,
-   in the order it adds them unfused. [fuses ren r x] is [true] iff the reduce
-   [r] of [x] adds products that way. Its additions are marked by the argument
-   [fusable] while the products are indexed down to their operands, and
-   [pm_fuse] fuses them. A reduce of unrolled lanes beside upcast ones sums a
-   view of the products, a permute that brings the unrolled axes first, so the
-   product is looked for under [x]'s movements. *)
-let fuses (ren : Renderer.t) r x =
+   in the order it adds them unfused. [fuses ren r] is [true] iff the reduce [r]
+   adds products that way. Its additions are marked by the argument [fusable]
+   while the products are indexed down to their operands, and [pm_fuse] fuses
+   them. A reduce of unrolled lanes beside upcast ones sums a view of the
+   products, a permute that brings the unrolled axes first, so the product is
+   looked for under its source's movements. *)
+let fuses (ren : Renderer.t) r =
   let op, _ = reduce_arg r and dt = dtype r in
   Op.equal op Op.Add
-  && is Op.Mul (base x)
+  && is Op.Mul (base (nth r 0))
   && List.mem_assoc Op.Mulacc ren.code_for_op
   && Dtype.mem dt Dtype.[ Float32; Float64 ]
   && ren.native dt

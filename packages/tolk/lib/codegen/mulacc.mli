@@ -15,10 +15,10 @@
     A kernel may also hold multiply-adds of a float narrower than a float32,
     which {!pm_round_once} computes where the renderer's round twice. *)
 
-val fuses : Renderer.t -> Ops.t -> Ops.t -> bool
-(** [fuses ren r x] is [true] iff the reduce [r] of [x] adds products that [ren]
-    writes as multiply-adds of [r]'s type: it is an [Add] of a float32 or a
-    float64 that [ren] computes natively, and [x] a product or a view of one. *)
+val fuses : Renderer.t -> Ops.t -> bool
+(** [fuses ren r] is [true] iff the reduce [r] adds products that [ren] writes
+    as multiply-adds of [r]'s type: it is an [Add] of a float32 or a float64
+    that [ren] computes natively, of a product or a view of one. *)
 
 val mark : Ops.t -> Ops.t
 (** [mark u] is the addition [u] of a product, its second source, marked for

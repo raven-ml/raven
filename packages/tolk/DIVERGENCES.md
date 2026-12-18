@@ -729,7 +729,7 @@ multi-device is out of scope, see README.
     keeps.
   - **Tensor-core accumulators.** tinygrad: `codegen/__init__.py`
     (`pm_wmma_add`, which adds the running sum to a WMMA's accumulator
-    operand). tolk: `Codegen.wmma_accumulate`, which the fold at the reduce
+    operand). tolk: `Unrolled.accumulate`, which the fold at the reduce
     calls (D260). The running sum replaces a zero accumulator: the sum's
     identity is the accumulator's initial value, set once before the loop,
     and the lowering adds `+0.` to the result, so only a partial sum's zero
@@ -799,7 +799,7 @@ multi-device is out of scope, see README.
   (`#pragma METAL fp contract(off)` before the source);
   `Helpers.Diskcache.version` 2, since a cached binary compiled with
   contraction answers the same key; `Mulacc.fuses`,
-  `Codegen.lower_reduce`, and the
+  `Unrolled.reduce`, and the
   operations `Codegen.full_rewrite_to_sink` decomposes with, without `Mulacc`;
   `Cstyle.fma` (`fma` in C-style and Metal, `__builtin_fmaf` and
   `__builtin_fma` in Clang and HIP, `__fmaf_rn` and `__fma_rn` in CUDA, and
@@ -3760,10 +3760,11 @@ driver signals its own (D146).
   `Codegen.selected_lane` (a vector's lane at a masked index is 0, as a
   STACK's is), `Codegen.pm_byte_access` (tinygrad's rules of boolean storage,
   applied before lanes split, a load of a view as the view of a load),
-  `Mulacc.product_operands`, `Mulacc.first_lane`, `Codegen.slicer`,
-  `Codegen.run_widest`, `Codegen.lower_reduce` and `Codegen.transposes`; `Coalesce.memory_coalescing`; `Cstyle.mask_widths`, `Cstyle.clang_lanes`, `Cstyle.clang_vectors` and
-  `Cstyle.clang_kernel`; `Decomp_dtype.emulates`; `Uop_weak.pm_commit_weak`'s
-  cast over a stack.
+  `Mulacc.product_operands`, `Mulacc.first_lane`, `Unrolled.slicer`,
+  `Unrolled.widest`, `Unrolled.reduce` and `Codegen.transposes`;
+  `Coalesce.memory_coalescing`; `Cstyle.mask_widths`, `Cstyle.clang_lanes`,
+  `Cstyle.clang_vectors` and `Cstyle.clang_kernel`; `Decomp_dtype.emulates`;
+  `Uop_weak.pm_commit_weak`'s cast over a stack.
 - **Differs:** a renderer may compute on vectors (`Renderer.vector_lanes` past
   1; Clang's is 64). There an elementwise operation of several lanes on a type
   the target computes natively stays one operation on a vector of its lanes,
@@ -3784,7 +3785,7 @@ driver signals its own (D146).
   compute each lane apart; an address is computed lane by lane through the
   vector operations it reads, so accesses still merge, register memory's too
   (D515; tinygrad merges memory's alone). A sum of products sums each run of
-  its widest lane axis, the last of them on a tie (`Codegen.run_widest`:
+  its widest lane axis, the last of them on a tie (`Unrolled.widest`:
   the sum is rebuilt over its source with that axis last, its running sums
   held in that order and permuted back once summed), with the axes of one
   lane after it, as one vector: each unrolled lane's products of a run are
@@ -3798,9 +3799,9 @@ driver signals its own (D146).
   lanes a broadcast repeats along the run read it computed whole), and, in
   a run of at least 4 lanes, bitcasts that keep the lane count (as an MXFP4 code's
   decode), unless the run is narrower than a vector register
-  (`Codegen.register_lanes`: 8 float32 lanes on AVX2, 4 on SSE or NEON)
+  (`Unrolled.register_lanes`: 8 float32 lanes on AVX2, 4 on SSE or NEON)
   and the bitcast's lanes fill whole registers of its type
-  (`Codegen.in_runs`), when it is computed whole and each run takes its
+  (`Unrolled.in_runs`), when it is computed whole and each run takes its
   lanes of it; in a run
   of at least 4 lanes any other node's slice is then the stack of its
   lanes, and each
@@ -6801,8 +6802,8 @@ against 2.77).
   permute of one, or of a permute of a reshape of one, folds the addend into
   the core's accumulator) and its use in `pm_expand_broadcast` and
   `pm_reduce_local`.
-- **tolk:** `Codegen.lower_reduce`, with `Codegen.into_core` and
-  `Codegen.core_at`.
+- **tolk:** `Unrolled.reduce`, with `Unrolled.into_core` and
+  `Unrolled.core_at`.
 - **Differs:** the reduce that builds a sum of cores' values feeds its
   running sum to each core as its accumulator, `D = A B + C`, through any
   chain of reshapes and permutes the expander leaves around the core, and

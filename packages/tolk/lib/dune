@@ -11,6 +11,7 @@
   lanes
   mulacc
   source_digest
+  unrolled
   vectors
   compiler_worker
   comgr_worker
