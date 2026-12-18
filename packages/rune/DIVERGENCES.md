@@ -726,8 +726,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   launches in place of `k`, each rank a reduce as long as a round's. By
   gpt-oss's router, the first 4 of 32 logits a token: `Cuda/top-k-4-of-1x32`
   and `Cuda/top-k-4-of-512x32` (the ranks), `Jit/top-k-4-of-512x32` (the
-  rounds) in `rune.thumper`, and `GptOss/decode-step-cache-1024` and
-  `GptOss/prefill-512` in `gpt_oss.thumper`; the `rune.thumper` rows'
+  rounds) in `rune.thumper`, and `decode/512` and `prefill/512` in
+  `gpt_oss.thumper`; the `rune.thumper` rows'
   baselines wait for the next scheduled re-record. Over one row of 4096 on
   an RTX 5000 Ada the first 64 take 346 us of kernels by rounds and 34 by
   ranks (`Cuda/top-k-64-of-1x4096`).
@@ -1216,7 +1216,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Reason:** (b). (d) for the comparisons in place of the scan and the
   search, which compute the same integers in fewer launches, by gpt-oss's
   routing: `Cuda/experts-bfloat16-{12,64,512}x4of32-2880x5760` in
-  `rune.thumper` and `GptOss/prefill-512` in `gpt_oss.thumper`.
+  `rune.thumper` and `prefill/512` in `gpt_oss.thumper`.
 - **Pinned by:** `Lower_reduce › contractions › segmented contractions give
   eager's integers and hold their bound`, `› contracting pairs in blocks give
   eager's integers and hold their bound`, `› rows in blocks give eager's
@@ -1320,17 +1320,17 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   underflow before its scale. An infinite scale may give an infinity where
   the flat form gives a NaN, and a zero sum after an `init` of `-0.` may be
   `-0.` (`rune.mli`'s Numerics).
-- **Reason:** (b). The partial form: (d) by `GptOss/prefill-512-Q8_0`, a
-  row whose baseline waits for the next scheduled re-record: on an RTX 5000
+- **Reason:** (b). The partial form: (d) by `prefill-q8_0/512`, measured as the
+  former `GptOss/prefill-512-Q8_0` (random weights), a row whose baseline waited
+  for the next scheduled re-record: on an RTX 5000
   Ada a 512-token prefill at Q8_0 of 24 blocks takes 104.8-107.1 ms against
   209.8-214.6 (3 interleaved rounds under the timing and GPU locks), its q, k,
   v and out projections on bfloat16 cores instead of streaming decoded
   blocks; a decode step keeps its programs and its 7.3 ms. The
-  `bfloat16` entry: none; it would be (d) by
-  `GptOss/experts-at-prefill-512` (`gpt_oss.thumper`), whose fudge baseline
-  holds allocated words alone. Its build in `bfloat16`: (d) by
-  `GptOss/prefill-512` and `prefill-12`, their wall baselines pending the
-  scheduled re-record: on fudge's RTX 5000 Ada, three interleaved rounds,
+  `bfloat16` entry: none, and no bench row times it now. Its build in
+  `bfloat16`: (d) by `prefill/512`, measured as the former `GptOss/prefill-512`
+  and `GptOss/prefill-12` (random weights), their wall baselines then pending
+  the scheduled re-record: on fudge's RTX 5000 Ada, three interleaved rounds,
   the prefill takes 49.9 ms at 512 tokens against 54.1 rounded from
   `float32`, 26.6 at 12 against 29.6, 30.5 at 64 against 31.5, and the
   decode step 8.60 against 8.74, words equal; with tolk's byte words
@@ -1445,8 +1445,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   over 4096 keys 52-55 to 15 us in bfloat16 and 52.3-53.5 to 54.8-55.0
   us in float32, a row a thread folding 128 runs of 32 keys whose
   combine is a second launch of about 4 us; gpt-oss's decode, 64 heads over 8, 315-319 to 15-16 us, and
-  kaun's `GptOss/prefill-512` 163.4-163.6 to 144.8-145.8 ms. On
-  the host, `Attention/jit-f32-8x512x64-causal` 3.8-5.8 to 2.5-4.5 ms,
+  kaun's former `GptOss/prefill-512` (random weights) 163.4-163.6 to 144.8-145.8
+  ms. On the host, `Attention/jit-f32-8x512x64-causal` 3.8-5.8 to 2.5-4.5 ms,
   and `Attention/jit-f32-decode-8x4096x64` 120-146 to 196-238 us, a
   decode step's 8 rows 8 host threads each adding its 64 columns one
   chain at a time; with each thread's columns a vector and the keys of

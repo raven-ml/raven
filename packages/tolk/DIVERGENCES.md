@@ -2005,13 +2005,12 @@ the width, and devectorizes no expanded scalar into a stack; with it
   computes a SwiGLU's sigmoid once per output column of the down projection.
   Since rune lowers `Nx.attention` to
   kernels of its own, gpt-oss's attention no longer meets this rule; the rest of
-  its layers still do. On fudge's RTX 5000 Ada `GptOss/prefill-512` takes 132 ms
-  against 265 ms without the rule. The prefill rows' fudge wall-time baselines
-  are pending the scheduled quiet re-record. The cost is memory: a kept value
-  holds a buffer while the call runs. Once rune compiled its exponentials to
-  nx's sequence, no rune graph ran the four operations, and gpt-oss's decode
-  computed its MoE activation in each of the down projection's 720
-  workgroups, 140 us a layer against a 33 us byte bound; its step at cache
+  its layers still do. On fudge's RTX 5000 Ada the former `GptOss/prefill-512`
+  (random weights) took 132 ms against 265 ms without the rule. The cost is
+  memory: a kept value holds a buffer while the call runs. Once rune compiled
+  its exponentials to nx's sequence, no rune graph ran the four operations, and
+  gpt-oss's decode computed its MoE activation in each of the down projection's
+  720 workgroups, 140 us a layer against a 33 us byte bound; its step at cache
   1024 on real weights took 10.84 ms against 8.76 ms at 726e08c6cb (one
   round each; with the work test, pending a quiet GPU). The work test is
   the cost of one exponential, the cost this rule already keeps a value for,
@@ -2057,10 +2056,10 @@ the width, and devectorizes no expanded scalar into a stack; with it
   `› broadcast exponentials` and `› a spelled exponential selected and
   broadcast`; rune's `jit › an exponential every output of a product reads is
   stored` and `› a routed product's sigmoid is stored` (`Nx.exp`, `Nx.sigmoid`,
-  `Nx.sin` and `Nx.log` as rune compiles them, at every float dtype); kaun's
-  `GptOss/prefill-512` and `GptOss/prefill-512-Q8_0`, and gpt-oss's
-  `decode-q8_0/512` and `decode/512`; on devices whose points run at once, the
-  Rangeify suite's `get_kernel_graph › broadcast exponentials › where points run
+  `Nx.sin` and `Nx.log` as rune compiles them, at every float dtype); gpt-oss's
+  `prefill/512`, `prefill-q8_0/512`, `decode-q8_0/512` and `decode/512`; on
+  devices whose points run at once, the Rangeify suite's `get_kernel_graph ›
+  broadcast exponentials › where points run
   at once, …` cases (an exponential or a draw broadcast, inlined; one a stored
   matrix reads where it broadcasts it, computed there; a value of an
   exponential's work every output reads, stored), `› gathers read where
@@ -2522,8 +2521,8 @@ Withdrawn: multi-device is out of scope, see README.
   sharing their matrices at 40-58 a byte stay streamed, and that band,
   1.1-1.55x slower on fudge, is the cost of one program per target. The
   constant is not measured on AMD's and Metal's cores: nonnormal's R9700
-  rows (`GptOss/experts-at-prefill-512`, `GptOss/prefill-512`) are pending,
-  and no machine a bench may run on holds a Metal device. Past `R = 16` the stream reads its operand in two passes or
+  row `prefill/512` is pending, and no machine a bench may run on holds a Metal
+  device. Past `R = 16` the stream reads its operand in two passes or
   more, and on sm_89 a core of two stages, its plan spread over the units,
   beat it on every shape measured, short of threads too; the rule reads no
   unit count, which would move a sum's order with one. Past `R = 32` float32
@@ -2965,14 +2964,13 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
 - **Reason:** (d): rune widens a product's `bfloat16` operands to `float32`
   before multiplying them (D29), so gpt-oss-20b stored `float32` values of
   `bfloat16`, twice the bytes, which no CUDA tensor core loads. On fudge,
-  kaun's `GptOss/prefill-512` takes 132 ms against 367-368 ms with each
-  stage stored at its committed type, and `GptOss/prefill-512-Q8_0` 141 ms
-  against 1.35-1.36 s. The rows' fudge wall-time baselines are pending the
-  scheduled quiet re-record.
+  kaun's former `GptOss/prefill-512` (random weights) took 132 ms against
+  367-368 ms with each stage stored at its committed type, and the former
+  `GptOss/prefill-512-Q8_0` (random weights) 141 ms against 1.35-1.36 s.
 - **Pinned by:** the Heuristic suite's `projection_of_stored` kernel, whose
   golden reads the stored attention output as `bfloat16`, and its cases
-  `projection_of_stored_{metal,cuda,amd}` (the tensor cores apply); kaun's
-  `GptOss/prefill-512` and `GptOss/prefill-512-Q8_0`. rune's loop rule: the
+  `projection_of_stored_{metal,cuda,amd}` (the tensor cores apply); gpt-oss's
+  `prefill/512` and `prefill-q8_0/512`. rune's loop rule: the
   `Rune.Loop` suite's `a widening is passed narrow, but to a call`, and its
   GPU suite's `products › a scan whose step narrows its weights computes,
   unoptimised, its steps' bits` and `› … is within the bound of its
@@ -3009,24 +3007,24 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
   bytes split the reduce into bytes and a byte's two values (D89), which
   tinygrad's heuristic leaves to the hand-coded path; a block of 8 fits
   CUDA's N of 8 and not its M of 16, so its rows are the core's B. On fudge,
-  kaun's `GptOss/experts-at-prefill-512` runs 4.66-4.68 ms on the cores
-  against 18.5-18.7 streamed. (e), the loop's range: a choice naming it was
-  refused for what the range is not, its trips not known at launch or its
-  size of one not padded, and numbered the choices after it apart from the
-  kernel's axes.
+  kaun's former `GptOss/experts-at-prefill-512` (random weights) took 4.66-4.68
+  ms on the cores against 18.5-18.7 streamed. (e), the loop's range: a choice
+  naming it was refused for what the range is not, its trips not known at launch
+  or its size of one not padded, and numbered the choices after it apart from
+  the kernel's axes.
 - **Pinned by:** the Heuristic suite's cases `routed_tiles_{metal,cuda,amd}`
   (the cores apply to a product in blocks of 64 rows) and
   `routed_shared_{metal,cuda,amd}` (blocks of 16 rows sharing their
   experts' matrices), and its
   `streaming › a recorded contraction streams before a tensor core up to 64
   multiply-adds per byte of its streamed operand` over gpt-oss-20b's expert
-  kernels; on fudge, kaun's `GptOss/experts-at-prefill-512` and
-  `GptOss/prefill-512`; the Postrange suite's `tc_operands_swapped`
-  (the second choice of a matmul makes its `in1` the core's A); the Codegen
-  suite's `lanes and threads › a reduction inside a back edge takes no tensor
-  core`, whose first choice takes the product's axes, not the loop. On rune, the
-  values on a GPU: missing (the old rune's `Rune.quant › gpus › CUDA › on
-  CUDA, a prompt's routes in blocks are eager's` went with its rewrite).
+  kernels; on fudge, gpt-oss's `prefill/512`; the Postrange suite's
+  `tc_operands_swapped` (the second choice of a matmul makes its `in1` the
+  core's A); the Codegen suite's `lanes and threads › a reduction inside a back
+  edge takes no tensor core`, whose first choice takes the product's axes, not
+  the loop. On rune, the values on a GPU: missing (the old rune's `Rune.quant ›
+  gpus › CUDA › on CUDA, a prompt's routes in blocks are eager's` went with its
+  rewrite).
 
 ## D106. A value a reduction reads again at its outputs stays stored
 
@@ -3072,11 +3070,11 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
 - **Reason:** (d): gpt-oss-20b on CUDA, whose projections computed the
   normalised activation again at each output, and whose experts' gathered
   rows, given the activation's buffers, were stored in its place. On
-  fudge, `GptOss/decode-step-cache-1024` took 10.2 ms against 11.2-11.3 ms
-  without the rule for a value every output reads. A stage every output
-  reads is not read again through: the attention sinks' weights, which the
-  map that weighs attention's output reads, are computed in that map (D77).
-  An expansion on a GPU: D77's reason.
+  fudge, the former `GptOss/decode-step-cache-1024` (random weights) took 10.2
+  ms against 11.2-11.3 ms without the rule for a value every output reads. A
+  stage every output reads is not read again through: the attention sinks'
+  weights, which the map that weighs attention's output reads, are computed in
+  that map (D77). An expansion on a GPU: D77's reason.
 - **Pinned by:** the Rangeify suite's `normed_vecmat` (a normalised vector
   read by a product), `normed_vecmats` (by two products, stored once),
   `normed_matmul` (a normalised matrix, stored), `rope_decode`,
@@ -4625,25 +4623,25 @@ A divisor past its operand's width was read in its operand's type
   running sum over 100 × 1213 negated logs of uniform draws, took 0.87 s a call
   inlined against 0.18 s stored; running sums of `2x` in windows of 400, before
   D194, took 0.59 ms stored against 1.24 ms inlined, and in windows of 16 `2x`
-  is inlined. 360 is placed by `GptOss/decode-step-Q8_0-cache-1024`, whose MXFP4
-  block scale, 341 nodes past the first copy, runs 1.011 times as long stored as
-  inlined, apart (so the bound is at least 341), while jera's
-  `root-newton-kepler-1k/compiled`, 371 nodes, overlaps in one round of high
-  load, so it does not decide, and its median asks for a bound under 371;
-  wall-clock baselines of these rows on fudge are pending the scheduled
-  re-record. A `THREEFRY` weighed as one node let rune's log-sum-exp of every
-  second column of a 256 by 256 normal draw compute the draw in each of the
-  sum's kernels in place of storing it once. Dropped digits: counted as copies,
-  they stored every decoded weight a quantised product of many rows reads, and
-  `GptOss/prefill-512` took 1.18-1.19 s against 0.44-0.45 s. The count is the
-  same on CUDA and AMD; inlined bfloat16 rows run slower on nonnormal's R9700
-  under the heuristic's kernels (64 rows 8.2-8.8 ms against 5.0-5.1 stored),
-  where a search over tolk's optimisations finds the inlined kernels faster on
-  both, so the count stands and the codegen owes its sharing (D230); float32
-  rows, which no core takes on CUDA, streamed (D230) take 4.98-6.68 ms at 64
-  rows, under the stored decode's 9.6; D89's order by multiply-adds per byte
-  takes the bfloat16 products of an MoE layer at 512 tokens to the tensor cores
-  (4.66-4.68 ms a layer). Positions in a selecting sum: a one-hot gather's
+  is inlined. 360 is placed by the former `GptOss/decode-step-Q8_0-cache-1024`
+  (random weights), whose MXFP4 block scale, 341 nodes past the first copy, runs
+  1.011 times as long stored as inlined, apart (so the bound is at least 341),
+  while jera's `root-newton-kepler-1k/compiled`, 371 nodes, overlaps in one
+  round of high load, so it does not decide, and its median asks for a bound
+  under 371. A `THREEFRY` weighed as one node let rune's log-sum-exp
+  of every second column of a 256 by 256 normal draw compute the draw in each of
+  the sum's kernels in place of storing it once. Dropped digits: counted as
+  copies, they stored every decoded weight a quantised product of many rows
+  reads, and the former `GptOss/prefill-512` (random weights) took 1.18-1.19 s
+  against 0.44-0.45 s. The count is the same on CUDA and AMD; inlined bfloat16
+  rows run slower on nonnormal's R9700 under the heuristic's kernels (64 rows
+  8.2-8.8 ms against 5.0-5.1 stored), where a search over tolk's optimisations
+  finds the inlined kernels faster on both, so the count stands and the codegen
+  owes its sharing (D230); float32 rows, which no core takes on CUDA, streamed
+  (D230) take 4.98-6.68 ms at 64 rows, under the stored decode's 9.6; D89's
+  order by multiply-adds per byte takes the bfloat16 products of an MoE layer at
+  512 tokens to the tensor cores (4.66-4.68 ms a layer). Positions in a
+  selecting sum: a one-hot gather's
   `arange`, counted at the sum's outer ranges, was stored past `k = 182`, and
   `Nx_quant.apply_experts` of gpt-oss-20b's gate and up projection at 512 tokens
   on fudge took 1.49 s, against 26.4-27.6 ms now. Across kernels, (d) too:
@@ -4707,7 +4705,7 @@ A divisor past its operand's width was read in its operand's type
   `Jit/cumsum-neg-log-uniform-8x1024`, `Jit/experts-mxfp4-16x4of32-256` and
   `Cuda/sin-read-by-two-float64-1000` rows of its bench, jera's
   `root-newton-kepler-1k/compiled` and `root-bracket-kepler-1k/compiled`,
-  gpt-oss's `GptOss/prefill-512` and `GptOss/experts-at-prefill-512`, and kaun's
+  gpt-oss's `prefill/512`, and kaun's
   `Quant/cuda/mxfp4-product-of-16384-*-tokens` and
   `Quant/host/mxfp4-product-of-1024-*-tokens`. Across kernels, the Rangeify
   suite's `get_kernel_graph › values that several kernels compute` (every test),
@@ -6340,17 +6338,16 @@ union, as fast on CUDA, on the host and in compile time.
 - **Reason:** (d): a warp whose rows cross runs loads a tile of each run's
   matrix. rune's routed product (`Lower_reduce`) takes blocks of 64 rows, so
   the rule fires where the block count is a multiple of 5: gpt-oss-20b's
-  experts at a prefill of 536 tokens (65 blocks), kaun's
-  `GptOss/experts-at-prefill-536`, take 3.02 ms a layer on fudge against
-  6.96 ms without it (upcast 4 against 5), measured with D211 and D122
-  withdrawn. At blocks of 16 rows no candidate
+  experts at a prefill of 536 tokens (65 blocks), the former
+  `GptOss/experts-at-prefill-536` (random weights), took 3.02 ms a layer on
+  fudge against 6.96 ms without it (upcast 4 against 5), measured with D211 and
+  D122 withdrawn. At blocks of 16 rows no candidate
   keeps a warp of 16-row tiles within a block, so tinygrad's candidate
   stands; an upcast of 5 over blocks of 16 is not measured.
 - **Pinned by:** the Heuristic suite: the `routed_run_16`, `routed_run_32`,
   `routed_run_64` and `routed_run_128` cases on each renderer, and `a core's
   warp holds rows of one run where an upcast of the core's rows keeps it in
-  one`; on fudge, kaun's `GptOss/experts-at-prefill-536` row, its baseline
-  pending the scheduled re-record.
+  one`.
 
 ## D201. A search's samples start from a clean, cold cache
 
@@ -7072,7 +7069,7 @@ against 2.77).
   16-bit floats` group (`the runs of eight 16-bit floats' loads and stores`,
   of `float16` and `bfloat16`; `half_cuda`, `half8_cuda` and
   `accesses_cuda`, generated from tinygrad with this rule); the Stage
-  suite's `sources` (`cp.async`); kaun's `GptOss/prefill-512`.
+  suite's `sources` (`cp.async`); gpt-oss's `prefill/512`.
 
 ## D262. A tensor core's operands are staged through shared memory
 
@@ -7191,7 +7188,8 @@ against 2.77).
     address gathers copies in one stage, so that no gather reads past the
     loop's bound.
 - **Reason:** (d), GPU time on fudge's RTX 5000 Ada unless marked:
-  - staging: kaun's `GptOss/prefill-512` 199.7-201.3 ms to 174.3-175.6 ms;
+  - staging: kaun's former `GptOss/prefill-512` (random weights) 199.7-201.3 ms
+    to 174.3-175.6 ms;
   - the warp tile's halving is a fit at two stages on fudge: the window
     lies between 5760 and 11520 threads, so a part of 142 SMs may leave SMs
     idle and one of 24 halve tiles it could keep;
@@ -7252,9 +7250,8 @@ against 2.77).
   and `bf16-512x512x2880` among them, `stream/output-projection-64` and
   `stream/key-projection-64`, `stream/mxfp4-64` and `stream/mxfp4-512`,
   rune's `Cuda/experts-bfloat16-64x4of32-2880x5760` and
-  `-512x4of32-2880x5760` and `Cuda/experts-mxfp4-prompt-64x4of32-2880x5760`
-  and kaun's `GptOss/experts-at-prefill-512`, their baselines pending the
-  scheduled re-record.
+  `-512x4of32-2880x5760` and `Cuda/experts-mxfp4-prompt-64x4of32-2880x5760`,
+  their baselines pending the scheduled re-record.
 
 ## D263. CUDA copies 16 bytes from global to shared memory asynchronously
 
@@ -7606,10 +7603,10 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   program depend on one model's data.
 - **Reason:** (d): rune's routed product (`Lower_reduce`, blocks of 64 rows
   of one group), whose blocks past the groups' hold only padding rows, which
-  it states as `Invalid` and the gated store carries. kaun's
-  `GptOss/experts-at-prefill-512` takes 3.29 ms without the rewrite and 2.80
-  ms with it (minima of four interleaved rounds); the rows' wall-clock baselines wait for the scheduled
-  re-record. Searched, the routed product at prefill 512 timed 6.84 us
+  it states as `Invalid` and the gated store carries. kaun's former
+  `GptOss/experts-at-prefill-512` (random weights) took 3.29 ms without the
+  rewrite and 2.80 ms with it (minima of four interleaved rounds). Searched, the
+  routed product at prefill 512 timed 6.84 us
   against 8810 us in the model, 94% of the step's loss under BEAM. Leaving a
   range whole in `fold_where_closure` is part of that
   rewrite: tinygrad makes no bound that holds a condition, and without it a
@@ -7619,7 +7616,7 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   bound keeps the condition whatever the branch`; the goldens
   `uniform_gate_reduce`, `uniform_gate_store` and `varying_gate_reduce`;
   rune's `rows in blocks give eager's integers and hold their bound`;
-  kaun's `GptOss/experts-at-prefill-512` and `GptOss/prefill-512`, and the
+  gpt-oss's `prefill/512`, and the
   tolk bench's `gated/bf16-2048-5-of-16-blocks-off` and
   `gated/bf16-2048-all-on`; `Tolk.Search on the host`'s `a gate read from
   memory › a kernel whose sum a gate read from memory selects is not
@@ -9178,7 +9175,8 @@ a view names its storage again (D426).
   compiler that names no toolchain, keeps nothing, and neither does one
   collected by `Realize.kernels`, since a hit makes no program to report.
 - **Reason:** (d) gpt-oss's first call of 12 tokens in a later process
-  (`apps/gpt-oss`'s bench, `GptOss/first-call-12`). The schedule
+  (`apps/gpt-oss`'s bench, `first-token/12`; the figures below are the former
+  `GptOss/first-call-12`'s, on zero weights). The schedule
   and program tables serve the kernels but still run the passes around them
   on every process start. On fudge, over the 24-block graph, the process's
   CPU time for the first call falls from 84.5 ms to 45.7 ms, and its
@@ -9370,7 +9368,7 @@ one reads what the other left, and then they form a chain (D474).
   tinygrad-shaped convolution are unmeasured.
 - **Pinned by:** the Heuristic suite's `projection_two_axes_{metal,cuda,amd}`,
   `q8_0_partial_{metal,cuda,amd}` and `conv_half_{metal,cuda,amd}`,
-  `conv_metal`; kaun's `GptOss/prefill-512`; the Stage suite's `operands ›
+  `conv_metal`; gpt-oss's `prefill/512`; the Stage suite's `operands ›
   computed › a computed operand whose loads step through another loop …`
   (D262); the
   Codegen suite's `tensor cores on CUDA › a convolution of three reduce axes
@@ -9387,14 +9385,13 @@ one reads what the other left, and then they form a chain (D474).
   `Cast(float32, Cast(bfloat16, int8))` is `Cast(float32, int8)`.
 - **Reason:** (d): a Q8_0 product's codes (rune's L9). An `int8` times a
   `bfloat16` is exact in float32 barring overflow, as the float32 product of
-  the program is. On fudge's RTX 5000 Ada, kaun's `GptOss/prefill-512-Q8_0`
-  takes 141 ms against 2.11 s with the codes cast to float32 and the
-  products off the cores. The decode step's Q8_0 products take no core and
-  are unchanged. The row's fudge wall-time baseline is pending the scheduled
-  quiet re-record.
+  the program is. On fudge's RTX 5000 Ada, kaun's former
+  `GptOss/prefill-512-Q8_0` (random weights) took 141 ms against 2.11 s with the
+  codes cast to float32 and the products off the cores. The decode step's Q8_0
+  products take no core and are unchanged.
 - **Pinned by:** the Heuristic suite's `rows_codes_{metal,cuda,amd}`,
   `q8_0_partial_{metal,cuda,amd}`; rune's `Jit_gpu › quantised products`;
-  kaun's `GptOss/prefill-512-Q8_0`.
+  gpt-oss's `prefill-q8_0/512`.
 
 ## D467. A group pads a long reduce axis that 16 does not divide
 
@@ -9440,8 +9437,7 @@ one reads what the other left, and then they form a chain (D474).
   rune's `Jit_gpu › an argmax or argmin over a length 16 does not divide is
   nx's position` and `› a sum and a product over a length 16 does not divide
   are exact`; rune's bench row `Cuda/argmax-bfloat16-201088` (baseline to
-  record) and kaun's `GptOss/decode-step-cache-1024` and
-  `GptOss/decode-step-Q8_0-cache-1024`, on fudge.
+  record) and gpt-oss's `decode/512` and `decode-q8_0/512`, on fudge.
 
 ## D468. Ties of the linear order compare by numbers
 
@@ -9580,19 +9576,19 @@ D466.
   where two trips read them two apart. A kernel of one reduce axis,
   tinygrad's, is unchanged; of the cases' kernels it reaches only the routed
   MXFP4 products (`routed_*`), on every GPU.
-- **Reason:** (d): kaun's `GptOss/prefill-512` on fudge's RTX 5000 Ada, CUDA
-  (128-byte L2 fetches), 85.00 ms to 78.52 (medians of 4 interleaved
-  rounds). Without 128-byte L2 fetches, which rig.nv does not request, the
-  unrolled gate and up product of gpt-oss's experts ran 7% slower in a
-  standalone harness (2 workgroups an SM at 174 registers, against 3). AMD
-  and Metal take the same unroll unmeasured.
+- **Reason:** (d): gpt-oss's `prefill/512`. kaun's former `GptOss/prefill-512`
+  (random weights) on fudge's RTX 5000 Ada, CUDA (128-byte L2 fetches), 85.00 ms
+  to 78.52 (medians of 4 interleaved rounds). Without 128-byte L2 fetches, which
+  rig.nv does not request, the unrolled gate and up product of gpt-oss's experts
+  ran 7% slower in a standalone harness (2 workgroups an SM at 174 registers,
+  against 3). AMD and Metal take the same unroll unmeasured.
 - **Pinned by:** the Heuristic suite's `routed_{tiles,shared,past_bound}`
   and `routed_run_{16,32,64,128}` on `metal`, `cuda` and `amd` (the recorded
   opts and kernels), and `tensor cores › the tensor core's floor`, whose
   model states the
   unroll and covers it; the Codegen suite's `tensor cores on each GPU › CUDA ›
   a product by 4-bit codes, the core on their bytes and a byte's two codes
-  unrolled, is the exact result`; kaun's `GptOss/prefill-512`.
+  unrolled, is the exact result`; gpt-oss's `prefill/512`.
 
 ## D472. A large reduction another reduces over is stored
 
@@ -9615,9 +9611,9 @@ D466.
   `Cuda/sum-of-contraction-4096x512x4096` takes 46.8 ms inlined and 1.0
   stored. Below `2^21` terms the inlined loop takes about a launch's 10 us.
   A short reduction costs little inlined: Q8_0's sums of blocks of 32 codes,
-  stored, took kaun's `GptOss/prefill-512-Q8_0` from 86 ms to 250. On the
-  host storing gained 4x on the row sums of 2048 x 2048 and lost 1.4x on a
-  sum over 64 of squared sums.
+  stored, took kaun's former `GptOss/prefill-512-Q8_0` (random weights) from 86
+  ms to 250. On the host storing gained 4x on the row sums of 2048 x 2048 and
+  lost 1.4x on a sum over 64 of squared sums.
 - **Pinned by:** rune's `Rune.jit on a GPU › a reduction another reads ›
   read by a reduction adds one kernel, its own` (a contraction and a sum,
   each under six readers), `› of 128 x 128 x 64 terms stays inside the one
@@ -9625,7 +9621,7 @@ D466.
   it`, `› holds its bound`, `› over a broadcast stores no broadcast`; the
   rows `Cuda/sum-of-contraction-4096x512x4096`,
   `Cuda/attention/jit-jvp-bf16-8x2048x64-full` and
-  `Cuda/sum-of-row-sums-4096x4096`, and kaun's `GptOss/prefill-512-Q8_0`.
+  `Cuda/sum-of-row-sums-4096x4096`, and gpt-oss's `prefill-q8_0/512`.
 
 ## D473. Effects are ordered by the states they name
 
@@ -10029,15 +10025,14 @@ D466.
 - **Reason:** (d), to re-measure on fudge. gpt-oss-20b's prefill MoE block
   on CUDA stored gate_up's bias add, `Y[slot[r]] + bias[ids[r]]`, as a
   scatter of its own; inlined into its store, the block takes one kernel
-  fewer and its bits are equal. `GptOss/experts-at-prefill-512` went from
-  1.80 to 1.71 ms, its allocated words unchanged; its fudge baseline holds words only, so the entry is to
-  re-measure on fudge until the scheduled re-record gives it a wall
-  baseline there. AMD and Metal take the rule unmeasured.
+  fewer and its bits are equal. The former `GptOss/experts-at-prefill-512`
+  (random weights) went from 1.80 to 1.71 ms, its allocated words unchanged; no
+  bench row times the block now. AMD and Metal take the rule unmeasured.
 - **Pinned by:** the Rangeify suite's `get_kernel_graph › the storages an
   inlined stage reads` (a value of four storages a store reads in halves is one
   kernel, and one a materialisation reads in halves is computed there; one that
   stages read, one a reduction reads in halves and one read where it is
-  broadcast stay stored), and the bench row `GptOss/experts-at-prefill-512`.
+  broadcast stay stored).
 
 ## D482. CUDA merges byte loads and stores into words
 
@@ -10081,9 +10076,8 @@ D466.
   emulated float's selected lanes, stored as a word, keep each code` and the
   sources they write; the Coalesce suite's `lengths › on a GPU that writes
   bytes as words, eight consecutive` (byte loads, byte stores) and `› on a
-  GPU that writes bytes as words, int8 loads stay apart`; kaun's
-  `GptOss/prefill-512`, `prefill-12` and `experts-at-prefill-512` rows, and
-  kaun's decode bench rows
+  GPU that writes bytes as words, int8 loads stay apart`; gpt-oss's
+  `prefill/512` row, and kaun's decode bench rows
   `Quant/cuda/mxfp4-product-of-16384-1-bfloat16-tokens` and `-512-`,
   their fudge baselines pending the scheduled re-record.
 
@@ -10110,8 +10104,8 @@ D466.
   4.1 §8.1, read, not run); and for AMD, unmeasured.
 - **Pinned by:** rune's `Jit_gpu › products › an MXFP4 product of bfloat16
   rows decodes each code at each scale exactly` and its host twin in
-  `Jit › classes`, for the values; for the speed, kaun's `GptOss/prefill-512`
-  and `prefill-12` rows on CUDA and its decode bench row
+  `Jit › classes`, for the values; for the speed, gpt-oss's `prefill/512` row on
+  CUDA and kaun's decode bench row
   `Quant/host/routed-product-of-8-experts-of-512-64-bfloat16-tokens` on the
   host, their fudge baselines pending the scheduled re-record.
 
@@ -10224,8 +10218,8 @@ D466.
   whose workgroup spans two axes, on Metal, CUDA and HIP); the heuristic and
   stage goldens of tinygrad's GPU renderers whose kernels take two or more
   local splits, as `.tolk` files headed `D486` or, blocked, `D212`; rune's `Cuda/rms-norm-bfloat16-512x2880` and
-  `Cuda/attention/jit-grad-bf16-2048x40x1024-full` rows and kaun's
-  `GptOss/prefill-512` row on CUDA, their baselines pending the scheduled
+  `Cuda/attention/jit-grad-bf16-2048x40x1024-full` rows and gpt-oss's
+  `prefill/512` row on CUDA, their baselines pending the scheduled
   re-record. AMD and Metal are untimed.
 
 ## D487. A group takes a SIMD group's threads along a long reduce
