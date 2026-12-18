@@ -2921,9 +2921,68 @@ let takes_rdna3 arch =
   let r = renderer_for (target "AMD" "HIP" arch) in
   equal string (render (hip ()) k) (render r k)
 
+(* A kernel of CDNA 4's products of [dt], each of a size, in the order
+   {!Tc.amd_cdna4} lists them, each product's sum the next one's addend. *)
+let cdna4_products dt =
+  let at slot dt =
+    Ops.index (Shape.param ~shape:[ Int 1 ] slot dt) [ Ops.int ~dtype:Int32 0 ]
+  in
+  let x = Ops.load (at 1 dt) [] in
+  let lanes n v = Shape.stack (List.init n (fun _ -> v)) in
+  let product acc (tc : Tc.t) =
+    let _, m, k = Tc.dims tc and threads = Tc.threads tc in
+    let a = lanes (m * k / threads) x in
+    Ops.wmma a a ~acc ~dims:(Tc.dims tc) ~threads
+  in
+  let cores =
+    List.filter (fun (tc : Tc.t) -> Dtype.equal tc.dtype_in dt) Tc.amd_cdna4
+  in
+  let d =
+    List.fold_left product (lanes 4 (Ops.float ~dtype:Float32 0.)) cores
+  in
+  Ops.toposort ~calls:Enter
+    (Ops.sink
+       [ Ops.store (at 0 Float32) (Ops.index d [ Ops.int ~dtype:Int32 0 ]) ])
+
+(* The builtin each of a source's products calls, as its define names it. *)
+let builtins src =
+  String.split_on_char '\n' src
+  |> List.filter (String.starts_with ~prefix:"#define __WMMA")
+  |> List.map (fun l -> List.hd (List.rev (String.split_on_char ' ' l)))
+
+(* Each size of a CDNA product names its builtin, whatever products precede it
+   in the kernel (LLVM's BuiltinsAMDGPU.def). *)
+let cdna_sizes =
+  [
+    ( "float16",
+      ( Dtype.Float16,
+        [
+          "__builtin_amdgcn_mfma_f32_16x16x32_f16";
+          "__builtin_amdgcn_mfma_f32_16x16x16f16";
+        ] ) );
+    ( "bfloat16",
+      ( Dtype.Bfloat16,
+        [
+          "__builtin_amdgcn_mfma_f32_16x16x32_bf16";
+          "__builtin_amdgcn_mfma_f32_16x16x16bf16_1k";
+        ] ) );
+    ( "fp8e4m3",
+      ( Dtype.Fp8e4m3,
+        [
+          "__builtin_amdgcn_mfma_scale_f32_16x16x128_f8f6f4";
+          "__builtin_amdgcn_mfma_f32_16x16x32_fp8_fp8";
+        ] ) );
+  ]
+
+let names_each_size (_, (dt, expected)) =
+  let r = renderer_for (target "AMD" "HIP" "gfx950") in
+  equal (list string) expected (builtins (render r (cdna4_products dt)))
+
 let hip_group =
   group "hip"
     [
+      cases "a CDNA product calls the builtin of its own size" ~id:fst
+        cdna_sizes names_each_size;
       cases "a processor no list names has RDNA 3's tensor cores" ~id:Fun.id
         unlisted_processors takes_rdna3;
       cases "a bfloat16 conversion leaves LLVM no conversion to fold"

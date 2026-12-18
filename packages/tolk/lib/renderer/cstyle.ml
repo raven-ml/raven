@@ -3447,38 +3447,39 @@ let hip_vector_prefix l (dt, count) =
      static inline __attribute__((device)) %s make_%s(%s) { return { %s }; }"
     scal vec count vec vec params elems
 
-(* The suffix of each type in a tensor core builtin's name, which {!hip_wmma}
-   changes at CDNA's sizes. *)
-let wmma_types arch =
-  let fp8 d =
-    let k = fp8_kind d in
-    (if is_cdna arch then "_" else "") ^ k ^ "_" ^ k
-  in
-  Dtype.[ (Bfloat16, "bf16"); (Float32, "f32"); (Float16, "f16") ]
-  @ List.map (fun d -> (d, fp8 d)) Dtype.fp8s
+(* An 8-bit float's pair of formats in a builtin's name, as [fp8_fp8]. *)
+let fp8_pair dt =
+  let k = fp8_kind dt in
+  k ^ "_" ^ k
 
-(* The builtin of a product of tensor cores, under its name. A CDNA product
-   renames its input types in [types] for the products after it too, as each of
-   its sizes names them. *)
-let hip_wmma arch ~rdna4 types (name, (n, m, k), dtype_in, dtype_out, _) =
-  let tm dt =
-    match List.assoc_opt dt !types with
-    | Some s -> s
-    | None ->
-        invalid_arg (Format.asprintf "no tensor core takes %a" Dtype.pp dt)
-  in
-  if is_cdna arch then (
-    (match (n, m, k) with
-    | 16, 16, 16 -> types := (Dtype.Bfloat16, "bf16_1k") :: !types
-    | 16, 16, 32 ->
-        types := (Dtype.Bfloat16, "_bf16") :: (Dtype.Float16, "_f16") :: !types
-    | 16, 16, 128 ->
-        types :=
-          (Dtype.Fp8e4m3, "_f8f6f4") :: (Dtype.Fp8e5m2, "_f8f6f4") :: !types
-    | _ -> ());
+(* The suffix of a CDNA product's builtin, which each size [k] writes for its
+   input type [dt]. *)
+let cdna_suffix k dt =
+  match (k, dt) with
+  | 16, Dtype.Bfloat16 -> "bf16_1k"
+  | 16, Dtype.Float16 -> "f16"
+  | 32, Dtype.Bfloat16 -> "_bf16"
+  | 32, Dtype.Float16 -> "_f16"
+  | 32, dt when Dtype.mem dt Dtype.fp8s -> "_" ^ fp8_pair dt
+  | 128, (Dtype.Fp8e4m3 | Dtype.Fp8e5m2) -> "_f8f6f4"
+  | _ ->
+      invalid_arg
+        (Format.asprintf "no CDNA core of K %d takes %a" k Dtype.pp dt)
+
+(* The name of a type in an RDNA 4 product's builtin. *)
+let rdna4_type = function
+  | Dtype.Bfloat16 -> "bf16"
+  | Dtype.Float32 -> "f32"
+  | Dtype.Float16 -> "f16"
+  | dt when Dtype.mem dt Dtype.fp8s -> fp8_pair dt
+  | dt -> invalid_arg (Format.asprintf "no tensor core takes %a" Dtype.pp dt)
+
+(* The builtin of a product of tensor cores, under its name. *)
+let hip_wmma arch ~rdna4 (name, (n, m, k), dtype_in, dtype_out, _) =
+  if is_cdna arch then
     strf "#define __%s __builtin_amdgcn_mfma_%sf32_%dx%dx%d%s" name
       (if k = 128 then "scale_" else "")
-      n m k (tm dtype_in))
+      n m k (cdna_suffix k dtype_in)
   else if Dtype.equal dtype_out Dtype.Int32 then
     (* RDNA 4 takes 8 int8 values per lane in 2 registers, RDNA 3 16 in 4. *)
     let regs = if rdna4 then 2 else 4 in
@@ -3500,7 +3501,7 @@ let hip_wmma arch ~rdna4 types (name, (n, m, k), dtype_in, dtype_out, _) =
       ]
   else if rdna4 then
     strf "#define __%s __builtin_amdgcn_wmma_%s_16x16x16_%s_w32_gfx12" name
-      (tm dtype_out) (tm dtype_in)
+      (rdna4_type dtype_out) (rdna4_type dtype_in)
   else if Dtype.equal dtype_out Dtype.Float32 then
     strf "#define __%s __builtin_amdgcn_wmma_f32_16x16x16_%s_w32" name
       (if Dtype.equal dtype_in Dtype.Float16 then "f16" else "bf16")
@@ -3605,7 +3606,6 @@ let hip_kernel arch ~rdna4 ?(prefix = []) l ~name kernel bufs uops =
       (if attr = "" then "" else ", " ^ attr)
       dto meth dti
   in
-  let types = ref (wmma_types arch) in
   let defines =
     List.concat
       [
@@ -3627,7 +3627,7 @@ let hip_kernel arch ~rdna4 ?(prefix = []) l ~name kernel bufs uops =
         List.map declare (ockl @ declared);
         List.map (hip_vector_prefix l)
           (List.filter (fun (_, count) -> count > 1) used);
-        List.map (hip_wmma arch ~rdna4 types) (wmma_args uops);
+        List.map (hip_wmma arch ~rdna4) (wmma_args uops);
       ]
   in
   (* Its own definitions first, then the functions it calls. *)

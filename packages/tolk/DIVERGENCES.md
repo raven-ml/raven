@@ -11462,3 +11462,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Shape suite's `symbolic_simple › casts › a bitcast to a
   boolean of a byte neither 0 nor 1 stays` and `sym_infer › a bitcast to a
   boolean of a byte neither 0 nor 1 is rejected`.
+
+## D519. A CDNA product's builtin is named by its own size
+
+- **tinygrad:** `renderer/cstyle.py` `HIPRenderer.render_kernel`, whose
+  `type_map` each CDNA product rewrites for the products after it.
+- **tolk:** `Cstyle.hip` (`cdna_suffix`, `hip_wmma`).
+- **Differs:** each product of a CDNA program calls the builtin its own size
+  and input type name. In tinygrad a float16 product of K 16 after one of K
+  32 calls `__builtin_amdgcn_mfma_f32_16x16x16_f16`, and an 8-bit float
+  product of K 32 after one of K 128 calls
+  `__builtin_amdgcn_mfma_f32_16x16x32_f8f6f4`; neither builtin exists. A
+  program of one size renders as tinygrad's.
+- **Reason:** (e): a launch of several members (D404) or a call holds the
+  products of several kernels in one program, which would not compile.
+- **Pinned by:** the Cstyle suite's `hip › a CDNA product calls the builtin
+  of its own size`.
