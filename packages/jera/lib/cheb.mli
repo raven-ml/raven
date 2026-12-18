@@ -40,6 +40,27 @@ val nodes : int -> float array
 (** [nodes n] is the [n + 1] Chebyshev points of the second kind on [[−1, 1]] in
     increasing order, ends included: [[|0.|]] for [n = 0]. *)
 
+val points :
+  degree:int ->
+  like:(float, 'b, 'd) Nx.t ->
+  (float, 'b, 'd) Nx.t ->
+  (float, 'b, 'd) Nx.t ->
+  (float, 'b, 'd) Nx.t
+(** [points ~degree ~like lo hi] maps the {!nodes} of [degree] to each of the
+    [p] intervals with ends [lo] and [hi], giving shape [[p; degree + 1]].
+    Partial application places the nodes beside [like] once. *)
+
+val uniform :
+  degree:int ->
+  pieces:int ->
+  like:(float, 'b, 'd) Nx.t ->
+  (float, 'b, 'd) Nx.t ->
+  (float, 'b, 'd) Nx.t ->
+  (float, 'b, 'd) Nx.t * (float, 'b, 'd) Nx.t
+(** [uniform ~degree ~pieces ~like a b] splits the interval from scalar [a] to
+    scalar [b] into [pieces] equal parts. It returns their breaks, ending at [b]
+    itself, and their {!points}. *)
+
 val fit : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
 (** [fit v] is the coefficients of the series of degree [n] that interpolates
     the values [v] at the {!nodes} [n] of each piece, [v] of shape

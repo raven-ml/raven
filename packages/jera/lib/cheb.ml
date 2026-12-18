@@ -64,6 +64,33 @@ let nodes n =
     Array.init (n + 1) (fun j ->
         Float.sin (Float.pi *. float ((2 * j) - n) /. float (2 * n)))
 
+let points ~degree ~like =
+  let u =
+    Nx.reshape
+      [| 1; degree + 1 |]
+      (Num.constant (Nx.beside like) (Nx.dtype like) (nodes degree))
+  in
+  fun lo hi ->
+    let column = Nx.reshape [| Nx.dim 0 lo; 1 |] in
+    let mid = Nx.div_s (Nx.add lo hi) 2.
+    and half = Nx.div_s (Nx.sub hi lo) 2. in
+    Nx.add (column mid) (Nx.mul (column half) u)
+
+let uniform ~degree ~pieces ~like =
+  let s =
+    Num.constant (Nx.beside like) (Nx.dtype like)
+      (Array.init pieces (fun k -> float k /. float pieces))
+  in
+  let points = points ~degree ~like in
+  fun a b ->
+    let breaks =
+      Nx.concatenate ~axis:0
+        [ Nx.add a (Nx.mul (Nx.sub b a) s); Nx.reshape [| 1 |] b ]
+    in
+    let lo = Nx.slice [ Nx.R (0, pieces) ] breaks
+    and hi = Nx.slice [ Nx.R (1, pieces + 1) ] breaks in
+    (breaks, points lo hi)
+
 (* [m] of [r] rows applied along axis 1 of [c] of shape [[p; k] @ rest]. *)
 let along m c =
   let shape = Nx.shape c in

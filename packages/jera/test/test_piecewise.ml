@@ -749,9 +749,10 @@ let adapt_tests =
             fit (vec [| 0. |]) (scalar 1.));
         raises_in "Jera.Piecewise.adapt" (fun () ->
             fit (scalar 0.) (vec [| 1. |])));
-    test "a leaf without the points' shape raises" (fun () ->
+    test "a leaf with one value per piece instead of per point raises"
+      (fun () ->
         raises_in "Jera.Piecewise.adapt" (fun () ->
-            adapt (fun x -> Nx.sum x) 0. 1.));
+            adapt (Nx.sum ~axes:[ 1 ] ~keepdims:true) 0. 1.));
   ]
 
 (* Evaluation *)

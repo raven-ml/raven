@@ -82,38 +82,21 @@ let chebyshev ~degree ~pieces f ~lo ~hi =
       (Num.shape (Nx.shape lo))
       (Num.shape (Nx.shape hi));
   let d = Nx.dim 0 lo and m = degree + 1 in
-  let dtype = Nx.dtype lo in
-  let at = Nx.beside lo in
-  let s =
-    Num.constant at dtype (Array.init pieces (fun k -> float k /. float pieces))
-  in
-  let u = Num.constant at dtype (Cheb.nodes degree) in
-  let breaks =
-    List.init d (fun k ->
-        let a = Nx.get [ k ] lo and b = Nx.get [ k ] hi in
-        Nx.concatenate ~axis:0
-          [ Nx.add a (Nx.mul (Nx.sub b a) s); Nx.reshape [| 1 |] b ])
+  let axis = Cheb.uniform ~degree ~pieces ~like:lo in
+  let breaks, nodes =
+    List.split (List.init d (fun k -> axis (Nx.get [ k ] lo) (Nx.get [ k ] hi)))
   in
   (* Axis k's coordinates, of shape [[P; m]], broadcast at axes 2k and 2k + 1 of
      the interleaved grid [[P; m; …; P; m]]. *)
   let grid = Array.concat (List.init d (fun _ -> [| pieces; m |])) in
-  let coordinate k b =
-    let lo = Nx.slice [ Nx.R (0, pieces) ] b
-    and hi = Nx.slice [ Nx.R (1, pieces + 1) ] b in
-    let mid = Nx.div_s (Nx.add lo hi) 2.
-    and half = Nx.div_s (Nx.sub hi lo) 2. in
-    let x =
-      Nx.add
-        (Nx.reshape [| pieces; 1 |] mid)
-        (Nx.mul (Nx.reshape [| pieces; 1 |] half) (Nx.reshape [| 1; m |] u))
-    in
+  let coordinate k x =
     let shape =
       Array.init (2 * d) (fun a ->
           if a = 2 * k then pieces else if a = (2 * k) + 1 then m else 1)
     in
     Nx.broadcast_to grid (Nx.reshape shape x)
   in
-  let points = Nx.stack ~axis:(-1) (List.mapi coordinate breaks) in
+  let points = Nx.stack ~axis:(-1) (List.mapi coordinate nodes) in
   let values = f points in
   let shape = Nx.shape values in
   let rank = Array.length shape in

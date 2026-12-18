@@ -107,54 +107,35 @@ let hermite x ~values ~slopes =
 
 (* Fits *)
 
-(* [k / pieces] of the way from [a] to [b], the last break [b] itself. *)
-let uniform_breaks ~pieces a b =
-  let s =
-    Num.constant (Nx.beside a) (Nx.dtype a)
-      (Array.init pieces (fun k -> float k /. float pieces))
-  in
-  Nx.concatenate ~axis:0
-    [ Nx.add a (Nx.mul (Nx.sub b a) s); Nx.reshape [| 1 |] b ]
+let check_ends fn a b =
+  if Nx.ndim a <> 0 || Nx.ndim b <> 0 then
+    fail fn "the ends must be scalars, got shapes %s and %s"
+      (Num.shape (Nx.shape a))
+      (Num.shape (Nx.shape b))
+
+let fit fn s f points =
+  Nx.Ptree.map s
+    (fun path x ->
+      let shape = Nx.shape x in
+      if
+        Array.length shape < 2
+        || shape.(0) <> Nx.dim 0 points
+        || shape.(1) <> Nx.dim 1 points
+      then
+        fail fn "%s: shape %s for points of shape %s"
+          (Nx.Ptree.Path.to_string path)
+          (Num.shape shape)
+          (Num.shape (Nx.shape points));
+      Num.on_float fn Cheb.fit x)
+    (f points)
 
 let chebyshev s ~degree ~pieces f a b =
   let fn = "Jera.Piecewise.chebyshev" in
   if degree < 0 then fail fn "degree = %d is negative" degree;
   if pieces < 1 then fail fn "pieces = %d is not positive" pieces;
-  if Nx.ndim a <> 0 || Nx.ndim b <> 0 then
-    fail fn "the ends must be scalars, got shapes %s and %s"
-      (Num.shape (Nx.shape a))
-      (Num.shape (Nx.shape b));
-  let breaks = uniform_breaks ~pieces a b in
-  let lo = Nx.slice [ Nx.R (0, pieces) ] breaks
-  and hi = Nx.slice [ Nx.R (1, pieces + 1) ] breaks in
-  let mid = Nx.div_s (Nx.add lo hi) 2. and half = Nx.div_s (Nx.sub hi lo) 2. in
-  let u =
-    Nx.reshape
-      [| 1; degree + 1 |]
-      (Num.constant (Nx.beside a) (Nx.dtype a) (Cheb.nodes degree))
-  in
-  let points =
-    Nx.add
-      (Nx.reshape [| pieces; 1 |] mid)
-      (Nx.mul (Nx.reshape [| pieces; 1 |] half) u)
-  in
-  let values = f points in
-  let coefficients =
-    Nx.Ptree.map s
-      (fun path x ->
-        let shape = Nx.shape x in
-        if
-          Array.length shape < 2
-          || shape.(0) <> pieces
-          || shape.(1) <> degree + 1
-        then
-          fail fn "%s: shape %s for points of shape %s"
-            (Nx.Ptree.Path.to_string path)
-            (Num.shape shape)
-            (Num.shape (Nx.shape points));
-        Num.on_float fn Cheb.fit x)
-      values
-  in
+  check_ends fn a b;
+  let breaks, points = Cheb.uniform ~degree ~pieces ~like:a a b in
+  let coefficients = fit fn s f points in
   { s; breaks; coefficients; extension = Cheb.Bounded }
 
 (* Adaptive fits *)
@@ -163,16 +144,10 @@ let adapt s ~degree ~tol ~budget f a b =
   let fn = "Jera.Piecewise.adapt" in
   if degree < 2 then fail fn "degree = %d is below 2" degree;
   if budget < 1 then fail fn "budget = %d is below 1" budget;
-  if Nx.ndim a <> 0 || Nx.ndim b <> 0 then
-    fail fn "the ends must be scalars, got shapes %s and %s"
-      (Num.shape (Nx.shape a))
-      (Num.shape (Nx.shape b));
+  check_ends fn a b;
   let dtype = Nx.dtype a in
   let m = degree + 1 in
-  let u =
-    Nx.reshape [| 1; m |]
-      (Num.constant (Nx.beside a) dtype (Cheb.nodes degree))
-  in
+  let sample = Cheb.points ~degree ~like:a in
   (* The pieces of [[0, 1]], [[k; 1]], as their ends' fractions. *)
   let fractions level index =
     let flat v = Nx.reshape [| Nx.dim 0 v |] v in
@@ -181,23 +156,7 @@ let adapt s ~degree ~tol ~budget f a b =
   let points a b (t0, t1) =
     let w = Nx.sub b a in
     let x0 = Nx.add a (Nx.mul w t0) and x1 = Nx.add a (Nx.mul w t1) in
-    let k = Nx.dim 0 t0 in
-    let mid = Nx.div_s (Nx.add x0 x1) 2.
-    and half = Nx.div_s (Nx.sub x1 x0) 2. in
-    Nx.add (Nx.reshape [| k; 1 |] mid) (Nx.mul (Nx.reshape [| k; 1 |] half) u)
-  in
-  let fit f pts =
-    Nx.Ptree.map s
-      (fun path y ->
-        let shape = Nx.shape y in
-        if Array.length shape < 2 || shape.(0) <> Nx.dim 0 pts || shape.(1) <> m
-        then
-          fail fn "%s: shape %s for points of shape %s"
-            (Nx.Ptree.Path.to_string path)
-            (Num.shape shape)
-            (Num.shape (Nx.shape pts));
-        Num.on_float fn Cheb.fit y)
-      (f pts)
+    sample x0 x1
   in
   (* Each piece's tail against [tol]: the root mean square, over its components,
      of the larger of the last two coefficients' magnitudes over the scale of
@@ -226,7 +185,7 @@ let adapt s ~degree ~tol ~budget f a b =
   let p =
     Partition.refine s ~at:(Nx.beside a) ~budget ~lanes:[||] ~dims:1 ~cost:m
       ~evaluate:(fun level index ->
-        let c = fit search_f (points a0 b0 (fractions level index)) in
+        let c = fit fn s search_f (points a0 b0 (fractions level index)) in
         ( c,
           tails c,
           Nx.zeros_at (Nx.placement level) Nx.int64 [| Nx.dim 0 level |] ))
@@ -285,7 +244,7 @@ let adapt s ~degree ~tol ~budget f a b =
         let level, index, _ = Partition.answer p in
         let answer =
           series a b
-            (fit f (points a b (fractions (sorted level) (sorted index))))
+            (fit fn s f (points a b (fractions (sorted level) (sorted index))))
         in
         (answer.breaks, answer.coefficients))
   in
