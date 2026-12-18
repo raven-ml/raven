@@ -68,8 +68,8 @@ type counts = {
    A start refers to its node too. It needs, in a store without a reach, the
    blocks of the nodes from it up to the root, counted by [below]; in a store
    with a reach, those of the nodes its window covers, counted by [need]; in the
-   [Sequence] store, its own node's. A needed entry keeps one slot, [pin]: the
-   least a row named when the need began. Idle starts, those no live sequence
+   [Sequence] store, its own node's. A needed entry keeps one slot, [pin],
+   sharing a row's copy while one exists. Idle starts, those no live sequence
    stands at, are keyed by the tick they became idle at, so the least is the
    one unused longest. *)
 
@@ -371,6 +371,29 @@ let pinned p s =
   let n = p.held.(s) in
   n != nil && n.pin.(p.index) = s
 
+(* The least slot of [p] holding [n] that a row names, [-1] if none. *)
+let least_named p n =
+  let least m s = if p.refs.(s) > 0 && (m < 0 || s < m) then s else m in
+  List.fold_left least (-1) n.holders.(p.index)
+
+(* A start shares a named copy whenever there is one. Otherwise a live row
+   could keep two slots busy for one entry, exceeding the floor of [sizes].
+   The first copy can become named by a write, or the last name of the
+   pinned copy can go while another row still holds the entry. *)
+let share e p n =
+  let i = p.index in
+  match n.holders.(i) with
+  | [] | [ _ ] -> ()
+  | _ ->
+      let old = n.pin.(i) in
+      if old >= 0 && p.refs.(old) = 0 then begin
+        let s = least_named p n in
+        if s >= 0 then begin
+          iset e n.pin i s;
+          enqueue e p old
+        end
+      end
+
 (* One cell or hold fewer names [s]; unnamed, it joins the free queue's tail
    unless it is kept for a start. *)
 let unname e p s =
@@ -378,16 +401,11 @@ let unname e p s =
   iset e p.refs s r;
   if r = 0 then begin
     iset e p.q q_named (p.q.(q_named) - 1);
-    if not (pinned p s) then enqueue e p s;
+    if pinned p s then share e p p.held.(s) else enqueue e p s;
     if p.held.(s) != nil then iset e p.q q_remembered (p.q.(q_remembered) + 1)
   end
 
 (* Starts *)
-
-(* The least slot of [p] holding [n] that a row names, [-1] if none. *)
-let least_named p n =
-  let least m s = if p.refs.(s) > 0 && (m < 0 || s < m) then s else m in
-  List.fold_left least (-1) n.holders.(p.index)
 
 (* Of the slots of [p] holding [n], the least a row names, else the one kept
    for a start, if any: naming either leaves another copy free, and the least
@@ -533,11 +551,10 @@ let hold e p s n =
       unref_node e old
     end;
     pset e p.held s n;
-    if n != nil then begin
-      pset e n.holders i (s :: n.holders.(i));
-      ref_node e n
-    end
-  end
+    pset e n.holders i (s :: n.holders.(i));
+    ref_node e n
+  end;
+  share e p n
 
 (* Cells *)
 

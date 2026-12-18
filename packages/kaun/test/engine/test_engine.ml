@@ -432,14 +432,30 @@ module R = struct
   (* Whether [x] is the slot kept for an entry of store [i]. *)
   let needed r i x = List.exists (fun ((j, _), y) -> j = i && y = x) r.pins
 
-  (* Slot [x] is named no more: it joins the queue unless it is kept. *)
-  let unnamed r i x = if not (needed r i x) then enqueue r i x
+  let named r i x = refs r i x > 0 || List.mem (i, x) !(r.deferred)
+
+  let holders r i k =
+    List.filter (fun x -> r.pre.(i).(x) = k) (List.init r.slots.(i) Fun.id)
+
+  (* Among copies of [k], a start only needs a free one when no row has one. *)
+  let share r i k =
+    match List.assoc_opt (i, k) r.pins with
+    | Some x when not (named r i x) -> (
+        match List.find_opt (named r i) (holders r i k) with
+        | None -> ()
+        | Some y ->
+            r.pins <- ((i, k), y) :: List.remove_assoc (i, k) r.pins;
+            enqueue r i x)
+    | _ -> ()
+
+  let unnamed r i x =
+    if needed r i x then share r i r.pre.(i).(x) else enqueue r i x
 
   (* Sets the starts to [l]. An entry a start comes to read keeps one slot, the
      least-numbered a row names, which leaves the queue; one no start reads any
      more frees its slot, latest position first. *)
   let set_starts r l =
-    let named i x = refs r i x > 0 || List.mem (i, x) !(r.deferred) in
+    let named = named r in
     r.starts <- l;
     let want = List.sort_uniq compare (List.concat_map (reads r) l) in
     let wanted (i, k) = List.exists (fun (j, k', _) -> j = i && k' = k) want in
@@ -449,11 +465,7 @@ module R = struct
         (fun (i, k, _) ->
           if List.mem_assoc (i, k) kept then None
           else
-            let holders =
-              List.filter
-                (fun x -> r.pre.(i).(x) = k)
-                (List.init r.slots.(i) Fun.id)
-            in
+            let holders = holders r i k in
             match (holders, List.filter (named i) holders) with
             | [], _ -> None
             | _, [] -> failwith "a start's entry is named by no row"
@@ -537,7 +549,8 @@ module R = struct
   let write r i x s n =
     r.pre.(i).(x) <- key_of s n;
     r.plen.(i).(x) <- n;
-    r.owner.(i).(x) <- (s.scope, Array.sub s.toks 0 n)
+    r.owner.(i).(x) <- (s.scope, Array.sub s.toks 0 n);
+    share r i r.pre.(i).(x)
 
   let names_slots r s =
     (s.spare && s.behind >= 0)
@@ -1100,10 +1113,10 @@ module R = struct
             (fun (i, a) (j, b) -> compare r.plen.(j).(b) r.plen.(i).(a))
             (List.rev !deferred)
         in
-        deferred := [];
         let rec go = function
           | [] -> ()
           | (i, x) :: rest ->
+              deferred := rest;
               if (not (List.mem (i, x) rest)) && refs r i x = 0 then
                 unnamed r i x;
               go rest
@@ -2503,6 +2516,42 @@ let applied = Exn.invalid_arg ~sub:"Kaun_engine.apply"
 
 (* sizes' floors *)
 
+(* A finished sequence left its state at the end of the prompt. The second
+   sequence writes that state again. The third joins one token earlier and needs
+   the spare slot for its own write. *)
+let repeated_state () =
+  let e = E.make ~rows:2 ~width:2 [ (E.Sequence { bytes = 1 }, 3) ] in
+  let admit () = Result.get_ok (E.admit e ~scope:"" [| 0; 0 |]) in
+  let a = admit () in
+  ignore (feed_all e a);
+  E.finish e a;
+  ignore (join_of e (admit ()));
+  equal int ~msg:"the third sequence joins after one token" 1
+    (join_of e (admit ()))
+
+(* Both lanes write the same window. Once the first row finishes, the second
+   still holds it. The two other rows can advance together at the floor of three
+   live positions and two writes. *)
+let repeated_window () =
+  let window =
+    E.Positions { reach = Some 2; every = 1; context = 2; bytes = 1 }
+  in
+  let e = E.make ~rows:3 ~width:2 [ (window, 5) ] in
+  let admit ids = Result.get_ok (E.admit e ~scope:"" ids) in
+  let call qs =
+    match E.call e { E.batch = 2; seq = 1; cells = 2 } qs with
+    | Ok c -> List.map (fun (l : E.lane) -> l.first) c.lanes
+    | Error _ -> fail "a call refused at the window's floor"
+  in
+  let a = admit [| 1 |] in
+  let b = admit [| 1 |] in
+  E.keep e a 1;
+  ignore (call [ a; b ]);
+  E.finish e a;
+  let qs = [ admit [| 2; 4 |]; admit [| 3; 5 |] ] in
+  ignore (call qs);
+  equal (list int) [ 1; 1 ] (call qs)
+
 let wide = E.Positions { reach = None; every = 1; context; bytes = 1 }
 
 type op = Admit of int array | Push of int | Finish of int | Call of int * int
@@ -3007,6 +3056,8 @@ let () =
          cases ~id:fst "keep raises" keep_rows (fun (_, f) ->
              raises_match kept_mark f);
          prop "apply sets cells and checks the number" apply_gen law_apply;
+         test "a repeated state leaves its old slot free" repeated_state;
+         test "a repeated window needs one live copy" repeated_window;
          prop "no refusal at sizes' floors" floors_gen law_floors;
          cases
            ~id:(fun (n, _, _) -> n)

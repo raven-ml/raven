@@ -36,7 +36,8 @@
     slot instead.
 
     The slots keep {e starts}: prefixes a later sequence may join at, with one
-    slot per entry a join there reads. A sequence keeps one where it stops,
+    slot per entry a join there reads. While a row names a copy of the entry,
+    the start shares a named copy. A sequence keeps a start where it stops,
     where {!keep} asks, every [n] positions of its admitted tokens ({!make}),
     and where it {e parts}: at its join, the longest prefix of its first
     [min committed (length - 1)] tokens that a slot, start or live sequence
