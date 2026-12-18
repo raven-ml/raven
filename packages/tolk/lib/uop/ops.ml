@@ -8,13 +8,6 @@
 let strf = Printf.sprintf
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 
-(* Lists *)
-
-(* The list without its first [n] elements, as Python's slice: a short list
-   gives what it has. *)
-let rec drop n l =
-  if n <= 0 then l else match l with [] -> [] | _ :: r -> drop (n - 1) r
-
 (* Axis types *)
 
 module Axis_type = struct
@@ -1018,6 +1011,13 @@ let pp_estimates ppf e = Format.pp_print_string ppf (repr_estimates e)
 
 type calls = Enter | Skip
 
+let skips_body ~calls u = calls = Skip && u.op = Op.Call
+
+let walked_srcs ~calls u =
+  if skips_body ~calls u then List.drop 1 u.src else u.src
+
+let src_without_body u = walked_srcs ~calls:Skip u
+
 (* Nodes no graph holds. Making an array of more than 256 words filled with a
    young value forces a minor collection, so the arrays below are filled with
    immediate values or with these nodes, made once at initialisation and old by
@@ -1382,9 +1382,7 @@ let toposort ?gate ~calls root =
         if visited = 0 then begin
           if match gate with None -> true | Some g -> g node then begin
             Work.push work l 1 0 0;
-            push_srcs
-              (if calls = Skip && node.op = Op.Call then drop 1 node.src
-               else node.src)
+            push_srcs (walked_srcs ~calls node)
           end
         end
         else begin
@@ -1456,10 +1454,7 @@ let memoized ~calls ~unset ~get ~set ~compute u =
   if x != unset then x
   else begin
     (* A new node is mostly built on nodes that have the property. *)
-    let srcs =
-      if calls = Skip && u.op = Op.Call then drop 1 u.src else u.src
-    in
-    if all_known unset get srcs then set u (compute u)
+    if all_known unset get (walked_srcs ~calls u) then set u (compute u)
     else
       List.iter
         (fun n -> set n (compute n))
@@ -1494,8 +1489,9 @@ let ops_reached u =
     ~get:(fun n -> n.memos.ops_reached_memo)
     ~set:(fun n s -> (own_memos n).ops_reached_memo <- s)
     ~compute:(fun n ->
-      let srcs = if n.op = Op.Call then drop 1 n.src else n.src in
-      let sets = List.map (fun s -> s.memos.ops_reached_memo) srcs in
+      let sets =
+        List.map (fun s -> s.memos.ops_reached_memo) (src_without_body n)
+      in
       let all = List.fold_left Op.Set.union (Op.Set.of_list [ n.op ]) sets in
       Option.value ~default:all (List.find_opt (Op.Set.equal all) sets))
     u
@@ -2763,11 +2759,11 @@ let rec ended_ranges u =
   else
     let l =
       match u.op with
-      | Op.End -> List.filter (fun r -> r.op = Op.Range) (drop 1 u.src)
+      | Op.End -> List.filter (fun r -> r.op = Op.Range) (List.drop 1 u.src)
       | Op.Backedge -> ( match u.src with _ :: loop :: _ -> [ loop ] | _ -> [])
       | op when Option.is_some (range_start op) ->
-          drop (Option.get (range_start op)) u.src
-      | Op.After -> List.concat_map ended_ranges (drop 1 u.src)
+          List.drop (Option.get (range_start op)) u.src
+      | Op.After -> List.concat_map ended_ranges (List.drop 1 u.src)
       | Op.Barrier -> List.concat_map ended_ranges u.src
       | _ -> []
     in
@@ -2992,8 +2988,7 @@ let value_nodes u =
       let srcs =
         match u.op with
         | Op.After -> [ first u.op u.src ]
-        | Op.Call -> drop 1 u.src
-        | _ -> u.src
+        | _ -> src_without_body u
       in
       List.fold_left walk (u :: acc) srcs
     end
@@ -4647,8 +4642,6 @@ end
 
 exception Bottom_up_gate
 
-let src_without_body u = if u.op = Op.Call then drop 1 u.src else u.src
-
 type pass = Fixed_point | Once
 
 type 'ctx rules =
@@ -4715,10 +4708,8 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
   let pm_rewrite x =
     match pm with None -> None | Some pm -> Pattern_matcher.rewrite pm ctx x
   in
-  let body_skipped n = n.op = Op.Call && calls = Skip in
-  let rest_of n = if body_skipped n then drop 1 n.src else n.src in
   let rebuilt n srcs =
-    let src = if body_skipped n then List.hd n.src :: srcs else srcs in
+    let src = if skips_body ~calls n then List.hd n.src :: srcs else srcs in
     kept_where_type n (v n.op ~src ~arg:n.arg)
   in
   let work = Work.create lease in
@@ -4762,11 +4753,11 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
           if r != placeholder then Local.set rows l 1 r
           else begin
             Work.push work l 1 0 0;
-            push_srcs (rest_of n)
+            push_srcs (walked_srcs ~calls n)
           end
         end
         else
-          let rest = rest_of n in
+          let rest = walked_srcs ~calls n in
           let srcs = sources rest in
           let new_n = if srcs == rest then n else rebuilt n srcs in
           let new_n =
@@ -4879,11 +4870,11 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
           | new_n ->
               let nl = if new_n == n then l else Local.add rows new_n in
               Work.push work l rebuild nl 0;
-              push_down (rest_of new_n)
+              push_down (walked_srcs ~calls new_n)
         end
         else if stage = rebuild then begin
           let new_n = Local.node rows other in
-          let rest = rest_of new_n in
+          let rest = walked_srcs ~calls new_n in
           match sources rest with
           | exception Blocked -> wait !blocker l rebuild other
           | srcs -> (
@@ -4993,12 +4984,12 @@ let unbound_output x =
   b.op = Op.Alloc && not (param_arg_of b).bind_on_realize
 
 let has_unbound_outputs c =
-  c.op = Op.Call && List.exists unbound_output (drop 1 c.src)
+  c.op = Op.Call && List.exists unbound_output (src_without_body c)
 
 let unbound_outputs c =
   List.filter_map
     (fun x -> if unbound_output x then Some (after x [ c ]) else None)
-    (drop 1 c.src)
+    (List.drop 1 c.src)
 
 (* Programs *)
 

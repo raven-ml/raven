@@ -7,13 +7,6 @@
 
 open Ops
 
-(* Lists *)
-
-(* The first [n] elements of a list, as Python's slice: a short list gives
-   what it has. *)
-let rec take n l =
-  if n <= 0 then [] else match l with [] -> [] | x :: r -> x :: take (n - 1) r
-
 module Value = Dtype.Value
 
 let min_max u = (vmin u, vmax u)
@@ -247,8 +240,9 @@ and compute_shape u : sint list option =
   | Op.Reshape when (op (src0 ())) = Op.Noop -> Some (marg_shape u)
   | Op.Noop -> ( match src u with s :: _ -> shape_opt s | [] -> None)
   | Op.Index ->
-      let buf = src0 () and idxs = drop 1 (src u) in
-      Some (List.concat_map shape idxs @ drop (List.length idxs) (shape buf))
+      let buf = src0 () and idxs = List.drop 1 (src u) in
+      Some
+        (List.concat_map shape idxs @ List.drop (List.length idxs) (shape buf))
   | Op.Stack -> (
       match src u with
       | [] -> Some []
@@ -263,7 +257,7 @@ and compute_shape u : sint list option =
       | ([] | [ _ ]) as s -> Some s
       | _ -> invalid_arg "storage has one axis")
   | Op.Stage ->
-      let rs = drop 1 (src u) in
+      let rs = List.drop 1 (src u) in
       Some
         (List.map
            (fun r -> Int (Value.to_int (Value.( + ) (vmax r) (`Int Bigint.one))))
@@ -272,7 +266,7 @@ and compute_shape u : sint list option =
   | Op.Wmma -> (
       match src u with
       | [ a; b; acc ] ->
-          let init s = take (List.length s - 1) s in
+          let init s = List.take (List.length s - 1) s in
           let last s = List.nth s (List.length s - 1) in
           Some
             (broadcast_shape
@@ -298,7 +292,7 @@ and compute_shape u : sint list option =
                 invalid_argf "a bitcast cannot resize an axis of %d" l
             | _ -> ());
             Some
-              (take (n - 1) ps
+              (List.take (n - 1) ps
               @ [ ssimplify_sint Sint.(last * Int in_sz // Int out_sz) ]))
   | op when Op.Set.mem op Op.Set.movement || op = Op.Reduce ->
       let ps =
@@ -355,7 +349,7 @@ and movement_shape u ps =
       match arg u with
       | Reduce { num_axes; _ } when num_axes >= 0 && num_axes <= List.length ps
         ->
-          drop num_axes ps
+          List.drop num_axes ps
       | _ -> invalid_argf "invalid reduction axes for %s" (repr_shape ps))
   | _ -> (
       match marg u with
@@ -500,7 +494,7 @@ let broadcast_to u new_shape =
     let expanded =
       mop squeezed
         (Expand
-           (take n_left new_shape
+           (List.take n_left new_shape
            @ List.map (fun i -> List.nth new_shape (n_left + i)) expand_at))
     in
     let index_of x l = Option.get (List.find_index (Int.equal x) l) in
@@ -617,14 +611,14 @@ let flatten ?(start = 0) ?(stop = -1) u =
   let start = resolve_dim u start and stop = resolve_dim u stop in
   let s = shape u in
   reshape u
-    (take start s
-    @ [ Sint.prod (take (stop - start + 1) (drop start s)) ]
-    @ drop (stop + 1) s)
+    (List.take start s
+    @ [ Sint.prod (List.take (stop - start + 1) (List.drop start s)) ]
+    @ List.drop (stop + 1) s)
 
 let unflatten u axis sizes =
   let axis = resolve_dim u axis in
   let s = shape u in
-  reshape u (take axis s @ sizes @ drop (axis + 1) s)
+  reshape u (List.take axis s @ sizes @ List.drop (axis + 1) s)
 
 let squeeze ?axis u =
   match axis with
@@ -637,7 +631,7 @@ let squeeze ?axis u =
 
 let unsqueeze u axis =
   let axis = resolve_dim ~extra:1 u axis in
-  reshape u (take axis (shape u) @ (Int 1 :: drop axis (shape u)))
+  reshape u (List.take axis (shape u) @ (Int 1 :: List.drop axis (shape u)))
 
 let transpose u a b =
   let a = resolve_dim u a and b = resolve_dim u b in
@@ -744,12 +738,13 @@ let pool ?stride ?dilation u kernel =
   if List.length stride <> n || List.length dilation <> n then
     invalid_arg "one stride and one dilation per kernel axis";
   let lead = ndim u - n in
-  let noop = take lead (shape u) and keep = List.init lead (fun _ -> None) in
+  let noop = List.take lead (shape u)
+  and keep = List.init lead (fun _ -> None) in
   let axes =
     List.map2
       (fun (k, s) (d, i) -> (k, s, d, i))
       (List.combine kernel stride)
-      (List.combine dilation (drop lead (shape u)))
+      (List.combine dilation (List.drop lead (shape u)))
   in
   let reach (k, _, d, _) = d * (k - 1) in
   List.iter
