@@ -941,12 +941,11 @@ let reader =
         | Timer -> "Timer"))
     [ Profile; Nested; Dropped; Timer ]
 
-(* The measures in [events], each with its launch, and the launches that were
-   not measured. *)
+(* A profile orders launches with the same start by duration. Match their
+   measures by label, including when a launch ends in its first clock tick. *)
 let measures events =
   ( List.filter_map
-      (function
-        | Prof.Counters c -> Some (c.name, List.map snd c.counters) | _ -> None)
+      (function Prof.Counters c -> Some (c.name, c.counters) | _ -> None)
       events,
     List.fold_left
       (fun n -> function Prof.Unmeasured u -> n + u.runs | _ -> n)
@@ -954,8 +953,8 @@ let measures events =
 
 (* Submissions of launches, given by their groups, on one device with a counter
    of two values and one of one. Each read finds the measures of its own
-   launches, in order, whatever the device still had to write for the values
-   before, and every time record is given back. *)
+   launches, whatever the device still had to write for the values before, and
+   every time record is given back. *)
 let test_measures work =
   cover "measures dropped before a read"
     (match List.rev work with
@@ -968,9 +967,9 @@ let test_measures work =
   let main = require_some (Rig.Image.resolve (functions d) "main") in
   let seen = List.length (P.violations ()) in
   let made groups =
-    let launch _ = Sub.launch main ~params:0 in
+    let launch i _ = Sub.launch ~label:(string_of_int i) main ~params:0 in
     let values g = { one with groups = (g, 1, 1) } in
-    ( Sub.make d (Array.of_list (List.map launch groups)),
+    ( Sub.make d (Array.of_list (List.mapi launch groups)),
       Array.of_list (List.map values groups) )
   in
   let submit groups =
@@ -979,11 +978,15 @@ let test_measures work =
   in
   let wait groups = Rig.Point.wait (submit groups) in
   let check groups events =
-    let counted g = ("main", [ [| g; 2 * g |]; [| 3 * g |] ]) in
-    let measured, others = List.partition (fun g -> g > 1) groups in
+    let counted i g =
+      if g = 1 then None
+      else Some (string_of_int i, [ ("A", [| g; 2 * g |]); ("B", [| 3 * g |]) ])
+    in
+    let measured = List.filter_map Fun.id (List.mapi counted groups) in
+    let launch = pair string (list (pair string (array int))) in
     equal
-      (pair (list (pair string (list (array int)))) int)
-      (List.map counted measured, List.length others)
+      (pair (slist launch compare) int)
+      (measured, List.length groups - List.length measured)
       (measures events);
     let start, stop =
       match device_spans d events with
