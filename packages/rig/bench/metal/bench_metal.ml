@@ -4,10 +4,9 @@
   ---------------------------------------------------------------------------*)
 
 (* The Mac's GPU through the driver, its work submitted through rig. A row waits
-   as a caller does, through rig's wait; the rows of [sleep] wait while spinning
-   threads hold every core. Memory and image rows call the driver. Each case
-   opens its device in its own worker, so that no process forks after Metal
-   started. *)
+   as a caller does, through rig's wait. Memory and image rows call the driver.
+   Each case opens its device in its own worker, so that no process forks after
+   Metal started. *)
 
 module M = Rig_metal
 module S = Rig_metal_support
@@ -19,14 +18,7 @@ let found : Rig_edge.entry_answer -> Rig_edge.entry = function
   | Absent -> failwith "no such function"
   | No_memory n -> failwith (Printf.sprintf "no memory for %d bytes" n)
 
-external default_class : unit -> unit = "rig_metal_bench_default_class"
-external load_start : int -> unit = "rig_metal_bench_load_start"
-external load_stop : unit -> unit = "rig_metal_bench_load_stop"
-
 let metallib = S.fixture ~dir:"../../test/metal/fixtures" "fill"
-
-(* The conformance suite's kernels, [wide] among them. *)
-let launch_lib = S.fixture ~dir:"../../test/metal/fixtures" "launch"
 let kib = 1024
 let mib = 1024 * kib
 
@@ -35,7 +27,6 @@ let mib = 1024 * kib
 type dev = {
   d : Rig.t;
   g : M.t;
-  mutable v : int;
   mutable last : Rig.Point.t;
   step : int;
   args : M.region;
@@ -68,29 +59,16 @@ let dev () =
   let image = get (Rig.Image.load d metallib) in
   let out = Rig.Buffer.create d 16 in
   let t =
-    {
-      d;
-      g;
-      v = 0;
-      last = first_point d;
-      step;
-      args;
-      image;
-      buffers = [| out |];
-    }
+    { d; g; last = first_point d; step; args; image; buffers = [| out |] }
   in
   H.set64 (host args) (address (alloc t 16));
   t
-
-(* The prepared submission of [parts] on [t], its buffers and its values. *)
-let prepare t parts = (Rig.Submission.make t.d parts, [||], [||])
 
 let prepare_fill t f = Rig_gpu_support.prepare t.d [ S.part f ]
 
 let submit t (s, buffers, args) =
   let p = Rig.submit s ~buffers ~args in
-  t.last <- p;
-  t.v <- Rig.Point.value p
+  t.last <- p
 
 (* The values of a launch over one thread with [n] bytes of parameters, 0. *)
 let one_thread n =
@@ -124,16 +102,6 @@ let spinning t =
   Bytes.set_int32_le args.params 8 (Int32.of_int spin_rounds);
   (Sub.make t.d [| spin |], t.buffers, [| args |])
 
-(* [wide] launched once over one thread with [n] bytes of parameters, its
-   ref writing [out]. *)
-let wide t n =
-  let module Sub = Rig.Submission in
-  let image = get (Rig.Image.load t.d launch_lib) in
-  let fn = Option.get (Rig.Image.resolve image "wide") in
-  let w = Sub.launch ~refs:[| Sub.write 0 ~at:0 |] fn ~params:n in
-  let s = Sub.make t.d [| w |] in
-  (s, t.buffers, [| one_thread n |])
-
 let wait t = Rig.Point.wait t.last
 
 let run t s =
@@ -166,24 +134,6 @@ let stepping () =
 
 let row name setup f = Thumper.bench_with_setup ~setup name f
 
-let release_rows =
-  let empty () =
-    let t = dev () in
-    (t, prepare t [||])
-  in
-  Thumper.group "release"
-    [
-      row "driver" empty (fun (t, s) -> run t s);
-      row "pipelined-256" empty (fun (t, s) ->
-          for _ = 1 to 256 do
-            submit t s
-          done;
-          wait t);
-      row "after-idle-20ms" empty (fun (t, s) ->
-          M.sleep t.g ~seen:t.v ~still_ms:20;
-          run t s);
-    ]
-
 let launch_rows =
   (* A submission of [n] launches of [step]. *)
   let launched n () =
@@ -192,14 +142,6 @@ let launch_rows =
   in
   let run_launches (t, s) =
     submit t s;
-    wait t
-  in
-  (* [n] submissions of one launch of [step] each, then a wait for the last:
-     [64]'s dispatches, one value each. *)
-  let submits n (t, s) =
-    for _ = 1 to n do
-      submit t s
-    done;
     wait t
   in
   (* [burst] submissions of a launch of {!spinning}, a wait for the [early]th,
@@ -226,18 +168,6 @@ let launch_rows =
     done;
     wait t
   in
-  (* [runs] submissions of one launch of [step] each, each after a wait for the
-     one [depth] back, as a program keeps [depth] steps in flight. *)
-  let depth = 3 and runs = 100 in
-  let pipelined (t, s) =
-    let points = Array.make depth t.last in
-    for k = 0 to runs - 1 do
-      if k >= depth then Rig.Point.wait points.(k mod depth);
-      submit t s;
-      points.(k mod depth) <- t.last
-    done;
-    wait t
-  in
   let live () =
     let t, s = launched 1 () in
     let regions = List.init 4096 (fun _ -> alloc t (64 * kib)) in
@@ -254,30 +184,11 @@ let launch_rows =
   Thumper.group "launch"
     [
       row "1" (launched 1) run_launches;
-      (* 8 KiB of parameters, which the launch copies into the arena. *)
-      row "params-8192"
-        (fun () ->
-          let t = dev () in
-          (t, wide t 8192))
-        run_launches;
       row "64" (launched 64) run_launches;
-      row "submits-64" (launched 1) (submits 64);
-      row "submits-1024" (launched 1) (submits 1024);
       row "early-16" spun early_results;
-      row "pipelined-100" (launched 1) pipelined;
       row "1-live-4096" live (fun (t, s, _) -> run_launches (t, s));
-      row "icb-1" (recorded 1) (fun (t, s) -> run t s);
       row "icb-64" (recorded 64) (fun (t, s) -> run t s);
     ]
-
-let split_rows =
-  let splitting () =
-    let t = dev () in
-    let f = S.dispatch ~pipeline:t.step t.args ~groups:1 ~threads:1 in
-    S.split f t.g 64 ~times:(host (alloc t (16 * 64)));
-    (t, prepare_fill t f)
-  in
-  Thumper.group "split" [ row "64" splitting (fun (t, s) -> run t s) ]
 
 let alloc_rows =
   let n_row name n = row name dev (fun t -> M.free t.g (alloc t n)) in
@@ -310,87 +221,14 @@ let map_host_rows =
             (Option.get (Rig_gpu_support.mapped (M.map_host t.g p n))));
     ]
 
-(* An image's load makes no pipeline; the prepares of its first entry make
-   one, which Metal's shader cache holds after the first run on the machine,
-   and the entry takes it. [load-resolve] is what a user calls: rig's load
-   and first resolve, which waits for Metal's asynchronous answer; the image
-   unloads once collected, in whichever later call runs the pending
-   releases, so the row pays the unloads amortised. *)
+(* rig's load of an image and its first resolve, which waits for Metal's
+   asynchronous answer; the image unloads once collected, in whichever later
+   call runs the pending releases, so the row pays the unloads amortised. *)
 let image_rows =
-  let first t =
-    let i = load t.g in
-    ignore (S.entry i "fill");
-    M.unload t.g i
-  in
   let resolved t =
     ignore (Rig.Image.resolve (get (Rig.Image.load t.d metallib)) "fill")
   in
-  Thumper.group "image"
-    [
-      row "fill" dev (fun t -> M.unload t.g (load t.g));
-      row "first-entry" dev first;
-      row "load-resolve" dev resolved;
-    ]
-
-let icb_rows =
-  let icb t =
-    let dispatch =
-      {
-        Rig_metal_abi.pipeline = t.step;
-        offset = 0;
-        groups = (1, 1, 1);
-        threads = (1, 1, 1);
-      }
-    in
-    ignore
-      (get ((M.capability t.g).icb (handle t.args) (Array.make 64 dispatch))
-        : Rig_metal_abi.icb)
-  in
-  Thumper.group "icb" [ row "64" dev icb ]
-
-(* A launch waited by rig, which blocks in the driver's [sleep], from a thread
-   of the default class, while one spinning thread per core competes for the
-   processor. On the M1 Max (macOS 26) a process's waits under this load return
-   either about 10 us or about 1.4 ms after the release, the same for the whole
-   process, whatever the waiting thread's class; raw Metal's wait does the
-   same. *)
-let sleep_rows =
-  let loaded setup () =
-    default_class ();
-    let x = setup () in
-    load_start (Domain.recommended_domain_count ());
-    x
-  in
-  let teardown _ = load_stop () in
-  Thumper.group "sleep"
-    [
-      Thumper.bench_with_setup ~setup:(loaded stepping) ~teardown "under-load"
-        (fun (t, s) ->
-          submit t s;
-          wait t);
-    ]
-
-(* A launch whose argument points into 1 GiB of memory, back to back and after 3
-   s idle. On the M1 Max (macOS 26) the first submission after an idle of 1.2 to
-   3 s or more waits 20 to 80 ms while the memory is made resident again; asking
-   for residency at that submission does not shorten it. *)
-let residency_rows =
-  let gib () =
-    let t = dev () in
-    let r = alloc t (1024 * mib) in
-    H.set64 (host t.args) (address r);
-    (t, step t)
-  in
-  Thumper.group "residency"
-    [
-      row "warm-1GiB" gib (fun (t, s) -> run t s);
-      row "after-idle-3s" gib (fun (t, s) ->
-          M.sleep t.g ~seen:t.v ~still_ms:3000;
-          run t s);
-    ]
-
-(* The idle row takes about 3 s a call. *)
-let config = Thumper.Config.(default |> deadline 120.)
+  Thumper.group "image" [ row "load-resolve" dev resolved ]
 
 (* Without Metal the suite skips, as a GPU suite does without its GPU. It looks
    for the framework: counting GPUs would start Metal in this process, and a
@@ -400,15 +238,5 @@ let () =
     print_endline "rig_metal: skipped, no Metal"
   else
     exit
-    @@ Thumper.run ~config "rig_metal"
-         [
-           release_rows;
-           launch_rows;
-           split_rows;
-           alloc_rows;
-           map_host_rows;
-           image_rows;
-           icb_rows;
-           sleep_rows;
-           residency_rows;
-         ]
+    @@ Thumper.run "rig_metal"
+         [ launch_rows; alloc_rows; map_host_rows; image_rows ]

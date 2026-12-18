@@ -3,16 +3,14 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Links over loopback, each row beside the floor that bounds it: the same bytes
-   over a loopback socket set up as a link sets up its own, sent and received
-   from C with nothing else. A row's distance to its floor is the link's: its
-   frames, threads, queues and the OCaml of its calls. *)
+(* Links over loopback: requests to an agent in another process, rails between
+   two ends of a link in this process, copies with an agent in another process,
+   and connects to two agents. *)
 
 open Rig_remote_bench
 module Wire = Rig_remote_proxy.Wire
 module Link = Rig_remote_proxy.Link
 module B = Rig.Buffer
-module Sub = Rig.Submission
 
 let strf = Printf.sprintf
 let kib = 1024
@@ -62,12 +60,9 @@ let forked f =
 let reap pid = ignore (Unix.waitpid [] pid)
 
 (* Requests: a round trip of a request to an agent in another process over
-   loopback, and the same bytes there and back. *)
+   loopback. *)
 
 let key = String.make 32 'k'
-
-(* Room for either frame. *)
-let message () = Bigarray.(Array1.create char c_layout request_bytes)
 
 (* The agent's end of a job with this process: it answers every allocation,
    allocating nothing, until the job fails. *)
@@ -108,23 +103,12 @@ let request_rows =
         (fun (_, l, _) ->
           if not (ok "request" (Result.map_error reason (Link.request l alloc)))
           then failwith "request: refused");
-      Thumper.bench_with_setup "floor"
-        ~setup:(fun () ->
-          ( message (),
-            forked (fun a ->
-                ignore (echo a (message ()) request_bytes answer_bytes)) ))
-        ~teardown:(fun (_, (fd, pid)) ->
-          Unix.close fd;
-          reap pid)
-        (fun (buf, (fd, _)) ->
-          check "ask" (ask fd buf request_bytes answer_bytes));
     ]
 
 (* Rails: one transfer of [n] bytes each run, from the controller's end of a
    link to the agent's end, both in this process over loopback: the sending
    machine's work stores [ready] and the receiving machine's waits for
-   [arrived]. The floor sends the same bytes on a connection and waits for a
-   thread receiving them on its other end. *)
+   [arrived]. *)
 
 let sizes = [ 4 * kib; 64 * mib ]
 
@@ -149,35 +133,18 @@ let run r =
   r.count <- r.count + 1;
   check "rail" (rail_run r.sender r.receiver r.count)
 
-let stream n () =
-  let d, a = connected () in
-  let st = stream_open d a n in
-  if st = 0n then failwith "stream: no memory or thread";
-  (st, d, a)
-
 let rail_rows =
   Thumper.group "rail"
-    (List.concat_map
+    (List.map
        (fun n ->
-         [
-           Thumper.bench_with_setup (size n) ~setup:(rail n)
-             ~teardown:(fun r -> Link.fail r.job "the bench ended")
-             run;
-           Thumper.bench_with_setup
-             (strf "floor-%s" (size n))
-             ~setup:(stream n)
-             ~teardown:(fun (st, d, a) ->
-               stream_close st;
-               Unix.close d;
-               Unix.close a)
-             (fun (st, _, _) -> check "stream" (stream_run st));
-         ])
+         Thumper.bench_with_setup (size n) ~setup:(rail n)
+           ~teardown:(fun r -> Link.fail r.job "the bench ended")
+           run)
        sizes)
 
 (* Copies: [n] bytes between this process's memory and memory of another
-   machine's host, each way, the job's agent [rig agent] in other processes over
-   loopback. Their floors are the rails': the same bytes one way over a
-   socket. *)
+   machine's host, each way, the job's agent [rig agent] in another process over
+   loopback. *)
 
 (* [rig agent], the binary built in packages/rig/bin, serving at a port it chooses:
    its process, its standard input, which ends it once closed, and its port.
@@ -265,38 +232,25 @@ let finished c =
 let copy_cap = 1024.
 
 let copy_rows =
+  let row name n f =
+    Thumper.bench_with_setup
+      (strf "%s-%s" name (size n))
+      ~setup:(copy n) ~teardown:finished f
+  in
+  let to_ c = B.copy ~src:c.near ~dst:c.far
+  and from c = B.copy ~src:c.far ~dst:c.near in
   Thumper.group
     ~budgets:[ Thumper.Budget.at_most ~metric:Thumper.Metric.alloc_words copy_cap ]
     "copy"
-    (Thumper.bench_with_setup "from-32x4K"
-       ~setup:(fun () ->
-         let c = copy (32 * 4 * kib) () in
-         let parts =
-           Array.init 32 (fun i ->
-               let view b = B.view b ~first:(i * 4 * kib) ~length:(4 * kib) in
-               let src = view c.far and dst = view c.near in
-               Sub.(copy ~src:(Buffer src) ~dst:(Buffer dst)))
-         in
-         (c, Sub.make (B.device c.far) parts))
-       ~teardown:(fun (c, _) -> finished c)
-       (fun (_, s) -> Rig.Point.wait (Rig.submit s ~buffers:[||] ~args:[||]))
-    :: List.concat_map
-         (fun n ->
-           let row name f =
-             Thumper.bench_with_setup
-               (strf "%s-%s" name (size n))
-               ~setup:(copy n) ~teardown:finished f
-           in
-           [
-             row "to" (fun c -> B.copy ~src:c.near ~dst:c.far);
-             row "from" (fun c -> B.copy ~src:c.far ~dst:c.near);
-           ])
-         sizes)
+    [
+      row "from" (4 * kib) from;
+      row "to" (64 * mib) to_;
+      row "from" (64 * mib) from;
+    ]
 
 (* Connects: a connect to two agents [rig agent] in other processes over
    loopback, with its close. Each run starts its own agents, since an agent
-   serves one job, so its floor starts and ends the same agents without a
-   job. *)
+   serves one job. *)
 
 let ended_agents agents =
   List.iter
@@ -319,11 +273,7 @@ let connected_agents () =
       failwith why
 
 let connect_rows =
-  Thumper.group "connect"
-    [
-      Thumper.bench "two-agents" connected_agents;
-      Thumper.bench "floor" (fun () -> ended_agents [ agent (); agent () ]);
-    ]
+  Thumper.group "connect" [ Thumper.bench "two-agents" connected_agents ]
 
 let () =
   exit

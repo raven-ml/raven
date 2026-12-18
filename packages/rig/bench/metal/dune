@@ -9,10 +9,7 @@
   rig_metal
   rig_metal_abi
   rig_metal_support
-  thumper)
- (foreign_stubs
-  (language c)
-  (names rig_metal_bench_stubs)))
+  thumper))
 
 (rule
  (alias bench)

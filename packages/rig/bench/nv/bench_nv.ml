@@ -141,10 +141,6 @@ let release_rows =
     let t = dev () in
     (t, submission t [||])
   in
-  let mapped () =
-    let t, s = empty () in
-    (t, s, B.create ~memory:Mapped t.d 4096)
-  in
   let switching () =
     let t, none = empty () in
     (* A copy of no bytes runs on the copy channel: it follows nothing. *)
@@ -156,8 +152,6 @@ let release_rows =
   in
   Thumper.group "release"
     [
-      row "driver" empty (fun (_, s) -> run s);
-      row "mapped" mapped (fun (_, s, _) -> run s);
       row "switch" switching (fun (t, copy, none) ->
           run (if Rig.submitted t.d land 1 = 0 then copy else none));
       row "no-wait-100" empty (fun (_, s) ->
@@ -190,8 +184,7 @@ let launching t count =
    launches as ring words of parts of one queue, each scheduled after a wait for
    idle, and [4096-parts] shows what the writer costs per part of a large
    submission. [4096] is 4,096 Launch parts in one submission, more than the
-   launch ring holds when the device opens. [submits-64] is 64 launches as 64
-   submissions. *)
+   launch ring holds when the device opens. *)
 let launch_rows =
   let launching_as count () =
     let t = dev () in
@@ -203,22 +196,11 @@ let launch_rows =
     let t = dev () in
     (t, launching t count)
   in
-  let submitting () =
-    let t = dev () in
-    (t, (), Array.init 64 (fun _ -> launching t 1))
-  in
-  let submit_all (_, _, ss) =
-    for i = 0 to Array.length ss - 2 do
-      ignore (submit ss.(i))
-    done;
-    Rig.Point.wait (submit ss.(Array.length ss - 1))
-  in
   Thumper.group "launch"
     [
       row "1" (launch_parts 1) (fun (_, s) -> run s);
       row "64" (launch_parts 64) (fun (_, s) -> run s);
       row "64-parts" (launching_as 64) (fun (_, _, s) -> run s);
-      row "submits-64" submitting submit_all;
       row "4096-parts" (launching_as 4096) (fun (_, _, s) -> run s);
       row "4096" (launch_parts 4096) (fun (_, s) -> run s);
     ]
@@ -291,21 +273,6 @@ let upload_rows =
         ];
     ]
 
-let copy_rows =
-  let copying n (dst, src) () =
-    let t = dev () in
-    let dst = B.create ~memory:dst t.d n and src = B.create ~memory:src t.d n in
-    B.fill src 'w';
-    submission t Sub.[| copy ~src:(Buffer src) ~dst:(Buffer dst) |]
-  in
-  let copy name n kinds = [ row name (copying n kinds) (fun s -> run s) ] in
-  let big = 256 * mib in
-  Thumper.group "copy"
-    (copy "16B" 16 (B.Device, B.Device)
-    @ copy "h2d-256MiB" big (B.Device, B.Pinned)
-    @ copy "d2h-256MiB" big (B.Pinned, B.Device)
-    @ copy "d2d-256MiB" big (B.Device, B.Device))
-
 (* A device with a live allocation of [kind], which keeps its page tables, as in
    a program's steady state. *)
 let live kind () =
@@ -319,7 +286,6 @@ let alloc_rows =
   in
   Thumper.group "alloc"
     [
-      alloc "64KiB" Device (64 * kib);
       alloc "64MiB" Device (64 * mib);
       alloc "pinned-64KiB" Pinned (64 * kib);
       alloc "pinned-64MiB" Pinned (64 * mib);
@@ -510,7 +476,6 @@ let () =
                release_rows;
                launch_rows;
                upload_rows;
-               copy_rows;
                alloc_rows;
                map_host_rows;
                image_rows;

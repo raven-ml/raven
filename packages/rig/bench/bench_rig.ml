@@ -7,11 +7,9 @@
    runs it, so that a row times rig's share of a submit and little else.
 
    A row that does not wait runs the queue every [drain] submits, so the queue
-   stays short. A replay row runs the queue once per run, before its submit:
-   the device completes run N-1 while the host prepares run N, with each
-   submit copying its parameters before the host writes them again. The
-   floor rows time what the host's memory and the runtime cost alone, which
-   bounds the rows of buffers, words and copies. *)
+   stays short. A replay row runs the queue once per run, before its submit: the
+   device completes run N-1 while the host prepares run N, with each submit
+   copying its parameters before the host writes them again. *)
 
 module B = Rig.Buffer
 module Sub = Rig.Submission
@@ -194,17 +192,6 @@ let launching () =
   let s = Sub.make t.d [| Sub.launch ~refs:rs fn ~params:(8 * refs) |] in
   (t, s, [| one_thread (8 * refs) |], words t.d refs)
 
-(* A launch of 30 words of parameters that each call writes anew, as a caller
-   of a compiled step does: 30 stores into its values and a submit. *)
-let stores = 30
-
-let storing () =
-  let t = dev () in
-  let image = Result.get_ok (Rig.Image.load t.d "functions") in
-  let fn = Option.get (Rig.Image.resolve image "main") in
-  let s = Sub.make t.d [| Sub.launch fn ~params:(4 * stores) |] in
-  (t, s, [| one_thread (4 * stores) |])
-
 (* One submission of a compiled decode block, each call writing its 4
    moving scalars into its values, as rig.program's run of a step does: 4
    stores and a submit. Its 31 launches have the parameter bytes of
@@ -276,28 +263,10 @@ let making () =
   let fixed = List.map (fun b -> (b, Rig.Read)) (Array.to_list (words t.d 4)) in
   (t, Array.init many part, fixed)
 
-(* A submission of 65,536 copies of 16 bytes, copy [k] from bytes [16 k] on of
-   one buffer into the same bytes of another, as a strided copy makes: making
-   it orders each part against the others on the copy engine. *)
-let copies = 65536
-
-let copying () =
-  let t = dev () in
-  let src = B.create t.d (16 * copies) and dst = B.create t.d (16 * copies) in
-  let part k =
-    let view b = B.view b ~first:(16 * k) ~length:16 in
-    Sub.(copy ~src:(Buffer (view src)) ~dst:(Buffer (view dst)))
-  in
-  (t, Array.init copies part)
-
 let submit_rows =
   let row name setup f = Thumper.bench_with_setup ~setup name f in
   Thumper.group "submit/polled"
     [
-      row "empty" empty (fun (t, w) ->
-          let p = submit w in
-          ignore (P.run t.p);
-          Rig.Point.wait p);
       row "cost" costing (fun (t, w) ->
           ignore (submit w);
           drained t);
@@ -318,21 +287,12 @@ let submit_rows =
           waited w);
       row "make-4096" making (fun (t, parts, fixed) ->
           ignore (Sub.make ~fixed t.d parts));
-      row "make-copies-64K" copying (fun (t, parts) ->
-          ignore (Sub.make t.d parts));
       row "launch-refs-8" launching (fun (t, s, args, buffers) ->
           let params = (Array.unsafe_get args 0).Sub.params in
           for k = 0 to refs - 1 do
             Bytes.set_int64_le params (8 * k) 0L
           done;
           ignore (Rig.submit s ~buffers ~args);
-          drained t);
-      row "stores-30" storing (fun (t, s, args) ->
-          let params = (Array.unsafe_get args 0).Sub.params in
-          for k = 0 to stores - 1 do
-            Bytes.set_int32_le params (4 * k) (Int32.of_int k)
-          done;
-          ignore (Rig.submit s ~buffers:[||] ~args);
           drained t);
       row "block-31" blocking (fun (t, s, args) ->
           for k = 0 to moving - 1 do
@@ -438,14 +398,6 @@ let host_written n =
   B.fill b 'w';
   b
 
-let chars n = Bigarray.Array1.create Bigarray.char Bigarray.c_layout n
-
-(* [n] bytes of a bigarray, written, as [host_written] writes its memory. *)
-let written_chars n =
-  let a = chars n in
-  Bigarray.Array1.fill a 'w';
-  a
-
 (* Buffers of [d] whose last write, a submission of [d], is reached. *)
 let written d n =
   let bs = Array.init n (fun _ -> B.create d 8) in
@@ -453,19 +405,6 @@ let written d n =
   let p = Rig.submit w.s ~buffers:bs ~args:w.args in
   Rig.Point.wait p;
   bs
-
-(* Host memory that two software devices wrote through borrows, each write
-   reached. *)
-let written_twice () =
-  let b = host 8 in
-  let write d =
-    let w = costing_work ~uses:[| Sub.write |] d in
-    let bd = Option.get (B.borrow d b) in
-    Rig.Point.wait (Rig.submit w.s ~buffers:[| bd |] ~args:w.args)
-  in
-  write (memory ());
-  write (memory ());
-  b
 
 let row name setup f = Thumper.bench_with_setup ~setup name f
 let create d n () = ignore (B.create d n)
@@ -531,20 +470,12 @@ let buffer_rows =
       row "borrow-software"
         (fun () -> (memory (), B.create (memory ()) 64))
         (fun (d, b) -> ignore (B.borrow d b));
-      (* A device's borrow of its own buffer, never used: most of its cost is
-         the checks that no device lost the memory. *)
-      row "borrow-own"
-        (fun () ->
-          let d = memory () in
-          (d, B.create d 64))
-        (fun (d, b) -> ignore (B.borrow d b));
       row "wait-reached-24"
         (fun () -> written (memory ()) slots)
         (fun bs ->
           for i = 0 to slots - 1 do
             B.wait (Array.unsafe_get bs i) Rig.Read_write
           done);
-      row "wait-written-2-devices" written_twice (fun b -> B.wait b Rig.Read);
       (* A view of 64 MiB a software device holds, read by the host directly:
          the view paces no collection. *)
       Thumper.bench_with_setup
@@ -555,23 +486,13 @@ let buffer_rows =
       row "blit-from-string-4K"
         (fun () -> (String.make (4 * kib) 's', host (4 * kib)))
         (fun (s, b) -> B.blit_from_string s 0 b 0 (4 * kib));
-      row "blit-to-bytes-4M"
-        (fun () -> (host_written large_bytes, Bytes.create large_bytes))
-        (fun (b, s) -> B.blit_to_bytes b 0 s 0 large_bytes);
     ]
 
 let claim_rows =
   Thumper.group "claim"
     [
-      (* A take of one buffer, the call an operation makes for the operand it
-         writes over, each of the buffer the last take gave. *)
-      row "take-1"
-        (fun () -> ref (host 16))
-        (fun r ->
-          match B.take ~why:"taken" [ !r ] with
-          | Some [ b ] -> r := b
-          | _ -> invalid_arg "take-1: refused");
-      (* A take of an operation's three operands, whole or not at all. *)
+      (* A take of an operation's three operands, whole or not at all, each of
+         the buffers the last take gave. *)
       row "take-3"
         (fun () -> ref [ host 16; host 16; host 16 ])
         (fun r ->
@@ -583,14 +504,6 @@ let claim_rows =
       row "keep-release-1"
         (fun () -> host 16)
         (fun b -> B.release (B.keep [ b ]));
-      (* A share of memory already shared, as a library makes on each value it
-         hands out over the same memory. *)
-      row "share-shared"
-        (fun () ->
-          let b = host 16 in
-          B.share b;
-          b)
-        B.share;
       row "c-read-release-3"
         (fun () -> (host 16, host 16, host 16))
         (fun (a, b, c) -> claim_3 a b c);
@@ -602,16 +515,8 @@ let unaddressed () =
   incr opened;
   fst (P.open_ ~host_visible:false (strf "bench:%d" !opened))
 
-(* A staged copy of [n] bytes after [closed] other devices copied through the
-   host's staging memory and were closed: the staging memory's records follow
-   the devices still open. *)
-let staged ~closed n () =
-  for _ = 1 to closed do
-    let d = unaddressed () in
-    B.copy ~src:(B.create Rig.host n) ~dst:(B.create d n);
-    Rig.close d
-  done;
-  (host_written n, B.create (unaddressed ()) n)
+(* A staged copy of [n] bytes, through the host's staging memory. *)
+let staged n () = (host_written n, B.create (unaddressed ()) n)
 
 (* [n] bytes of host memory, written, borrowed on [d]: a copy on [d]'s queue
    reads memory the host pages only through a borrow on [d]. *)
@@ -632,34 +537,12 @@ let copy_rows =
       row "host-4M"
         (fun () -> (host_written large_bytes, host large_bytes))
         copy;
-      row "memory-4K" (fun () -> pair (memory ()) (4 * kib) ()) copy;
       row "queue-64K"
         (fun () ->
           let d = unaddressed () in
           (borrowed d (64 * kib), B.create d (64 * kib)))
         copy;
-      (* Another domain copying on the same device until the row ends: both
-         submit the device's one copier at once. *)
-      Thumper.bench_with_setup
-        ~setup:(fun () ->
-          let d = unaddressed () in
-          let stop = Atomic.make false in
-          let rival =
-            Domain.spawn (fun () ->
-                let src = borrowed d (64 * kib)
-                and dst = B.create d (64 * kib) in
-                while not (Atomic.get stop) do
-                  B.copy ~src ~dst
-                done)
-          in
-          ((borrowed d (64 * kib), B.create d (64 * kib)), stop, rival))
-        ~teardown:(fun (_, stop, rival) ->
-          Atomic.set stop true;
-          Domain.join rival)
-        "queue-64K-two-domains"
-        (fun (ends, _, _) -> copy ends);
-      row "staged-4K" (staged ~closed:0 (4 * kib)) copy;
-      row "staged-4K/after-1024-closed" (staged ~closed:1024 (4 * kib)) copy;
+      row "staged-4K" (staged (4 * kib)) copy;
       (* Another domain copying through the host's staging memory until the row
          ends, to its own buffer on the same device: both take halves at
          once. *)
@@ -815,14 +698,6 @@ let drain_rows =
       allocation "allocate-4K/closed-devices-1024" (closed_devices 1024);
     ]
 
-(* [among] software devices open: an open of one of their names answers its
-   device, at a cost that does not grow with the others. *)
-let among = 4096
-
-let open_among () =
-  List.init among (fun k ->
-      Result.get_ok (Rig.software (strf "bench:among:%d" k)))
-
 (* An open of a software device, one submit, and its close: a closed device's
    slot goes to the next open, so a run makes as many opens as it likes at
    one cost. *)
@@ -833,9 +708,6 @@ let device_rows =
           let d = Result.get_ok (Rig.software "bench:open-close") in
           ignore (Rig.submit (Sub.make d [||]) ~buffers:[||] ~args:[||]);
           Rig.close d);
-      Thumper.bench_with_setup ~setup:open_among ~teardown:(List.iter Rig.close)
-        "open-again/among-4096" (fun _ ->
-          ignore (Rig.software "bench:among:0"));
     ]
 
 let wait_rows =
@@ -846,8 +718,6 @@ let wait_rows =
         Rig.Point.wait;
     ]
 
-(* A host buffer of 64 MiB collected: the end of the cycle returns it, being
-   more than the cache keeps. *)
 (* A host buffer of 64 KiB taken and dropped; the minor collection hands its
    memory back to the cache, from which the next take comes. *)
 let take () =
@@ -885,77 +755,10 @@ let result () = B.fill (host (4 * mib)) '\001'
 let heap_rows =
   Thumper.group "heap"
     [
-      Thumper.bench "trim-64M" (fun () ->
-          create Rig.host (64 * mib) ();
-          Gc.full_major ());
-      Thumper.bench "take-64K" take;
       row "take-64K-cached-100" caching take;
       Thumper.bench "reuse-8M-x8" round;
       Thumper.bench "fill-4M-dropped" result;
     ]
-
-let memory_floor_rows =
-  (* A word of host memory, beside the buffer that holds it. *)
-  let word () =
-    let b = host 8 in
-    (b, Support.Reader.host b)
-  in
-  let blit (src, dst) = Bigarray.Array1.blit src dst in
-  let chars2 n () = (written_chars n, chars n) in
-  (* A copy of [block-31]'s values into their blocks: 1,960 bytes from one
-     buffer per launch, a 32-byte header and the parameters each, at the
-     offsets of rig's block layout, a header and twice the parameters
-     rounded up to 16 bytes apart. *)
-  let blocks () =
-    let srcs = Array.map (fun p -> Bytes.make (32 + p) 'w') block_params in
-    let at = Array.make (Array.length block_params) 0 in
-    for k = 1 to Array.length at - 1 do
-      let p = block_params.(k - 1) in
-      at.(k) <- at.(k - 1) + 32 + (2 * ((p + 15) land -16))
-    done;
-    let last = Array.length at - 1 in
-    let bytes = at.(last) + Bytes.length srcs.(last) in
-    (srcs, at, Bytes.create bytes)
-  in
-  [
-    Thumper.bench "bigarray-create-16" (fun () -> chars 16);
-    Thumper.bench "bigarray-create-1M" (fun () -> chars mib);
-    row "word-load" word (fun (_, a) -> Support.load a);
-    row "word-load-24" word (fun (_, a) ->
-        for _ = 1 to slots do
-          ignore (Support.load a)
-        done);
-    row "atomic-cas-2"
-      (fun () -> Atomic.make 0)
-      (fun a ->
-        ignore (Atomic.compare_and_set a 0 1);
-        ignore (Atomic.compare_and_set a 1 0));
-    row "memcpy-4K" (chars2 (4 * kib)) blit;
-    row "memcpy-block-31" blocks (fun (srcs, at, dst) ->
-        for k = 0 to Array.length srcs - 1 do
-          let src = Array.unsafe_get srcs k in
-          Bytes.blit src 0 dst (Array.unsafe_get at k) (Bytes.length src)
-        done);
-    row "memcpy-4M"
-      (fun () -> (written_chars large_bytes, chars large_bytes))
-      blit;
-    Thumper.bench "bigarray-dropped-1000" (fun () ->
-        for _ = 1 to dropped do
-          ignore (chars (4 * kib))
-        done;
-        Gc.full_major ();
-        chars (4 * kib));
-    Thumper.bench "bigarray-collected-64M" (fun () ->
-        ignore (chars (64 * mib));
-        Gc.full_major ());
-  ]
-
-let floor_rows =
-  Thumper.group "floor"
-    (Thumper.bench_with_setup ~setup:Mutex.create "mutex-section" (fun m ->
-         Mutex.lock m;
-         Mutex.unlock m)
-    :: memory_floor_rows)
 
 let () =
   exit
@@ -970,5 +773,4 @@ let () =
          device_rows;
          wait_rows;
          heap_rows;
-         floor_rows;
        ]

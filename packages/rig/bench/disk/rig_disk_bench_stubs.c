@@ -3,30 +3,23 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* The floors of the disk bench: the system calls a copy, a borrow, an open and
-   a barrier make, alone, on a descriptor the bench holds. A call that can
-   block releases the runtime, as the disk's do, so floors of two domains run
-   at once. A failure crosses as a negated code: errno, or GetLastError on
-   Windows. */
+/* What the disk bench's cold rows need: a descriptor of a file, its written
+   bytes synced, and its pages dropped from the system's cache. A call that
+   can block releases the runtime, as the disk's do. A failure crosses as a
+   negated code: errno, or GetLastError on Windows. */
 
 #define _GNU_SOURCE
-
-#include <stdint.h>
-#include <string.h>
 
 #define CAML_NAME_SPACE
 #include <caml/memory.h>
 #include <caml/mlvalues.h>
 #include <caml/threads.h>
 
-#include "rig.h"
-
 #if defined(_WIN32)
 #include <windows.h>
 #else
 #include <errno.h>
 #include <fcntl.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -49,44 +42,8 @@ static intnat open_path(const char *path, int writable) {
   return (intnat)h;
 }
 
-static void close_handle(intnat h) { CloseHandle((HANDLE)h); }
-
-static intnat transfer(int write, intnat h, intnat pos, char *buf, intnat n) {
-  intnat done = 0;
-  while (done < n) {
-    OVERLAPPED ov;
-    DWORD moved = 0, len = (DWORD)(n - done < (1 << 30) ? n - done : 1 << 30);
-    memset(&ov, 0, sizeof ov);
-    ov.Offset = (DWORD)(uint64_t)(pos + done);
-    ov.OffsetHigh = (DWORD)((uint64_t)(pos + done) >> 32);
-    BOOL ok = write ? WriteFile((HANDLE)h, buf + done, len, &moved, &ov)
-                    : ReadFile((HANDLE)h, buf + done, len, &moved, &ov);
-    if (!ok)
-      return -(intnat)GetLastError();
-    if (moved == 0)
-      break;
-    done += moved;
-  }
-  return done;
-}
-
 static intnat sync_handle(intnat h) {
   return FlushFileBuffers((HANDLE)h) ? 0 : -(intnat)GetLastError();
-}
-
-static intnat map_read(intnat h, intnat n, char *dst) {
-  HANDLE m = CreateFileMappingW((HANDLE)h, NULL, PAGE_WRITECOPY, 0, 0, NULL);
-  if (m == NULL)
-    return -(intnat)GetLastError();
-  char *p = MapViewOfFile(m, FILE_MAP_COPY, 0, 0, (SIZE_T)n);
-  intnat code = p == NULL ? -(intnat)GetLastError() : 0;
-  CloseHandle(m);
-  if (p == NULL)
-    return code;
-  if (dst != NULL)
-    memcpy(dst, p, (size_t)n);
-  UnmapViewOfFile(p);
-  return 0;
 }
 
 #else
@@ -104,25 +61,6 @@ static intnat open_path(const char *path, int writable) {
   return fd;
 }
 
-static void close_handle(intnat h) { close((int)h); }
-
-static intnat transfer(int write, intnat h, intnat pos, char *buf, intnat n) {
-  intnat done = 0;
-  while (done < n) {
-    size_t len = (size_t)(n - done);
-    ssize_t moved = write ? pwrite((int)h, buf + done, len, (off_t)(pos + done))
-                          : pread((int)h, buf + done, len, (off_t)(pos + done));
-    if (moved < 0 && errno == EINTR)
-      continue;
-    if (moved < 0)
-      return -(intnat)errno;
-    if (moved == 0)
-      break;
-    done += moved;
-  }
-  return done;
-}
-
 /* The call the disk's barrier makes: on macOS, F_BARRIERFSYNC. */
 static intnat sync_handle(intnat h) {
 #if defined(__APPLE__)
@@ -133,17 +71,6 @@ static intnat sync_handle(intnat h) {
     return 0;
 #endif
   return -(intnat)errno;
-}
-
-static intnat map_read(intnat h, intnat n, char *dst) {
-  char *p =
-      mmap(NULL, (size_t)n, PROT_READ | PROT_WRITE, MAP_PRIVATE, (int)h, 0);
-  if (p == MAP_FAILED)
-    return -(intnat)errno;
-  if (dst != NULL)
-    memcpy(dst, p, (size_t)n);
-  munmap(p, (size_t)n);
-  return 0;
 }
 
 #endif
@@ -162,59 +89,11 @@ value rig_disk_bench_open(value v_path, value v_writable) {
   CAMLreturn(Val_long(h));
 }
 
-/* [close h] closes the descriptor [h]. Releases the runtime. */
-value rig_disk_bench_close(value v_h) {
-  caml_release_runtime_system();
-  close_handle(Long_val(v_h));
-  caml_acquire_runtime_system();
-  return Val_unit;
-}
-
-/* [read h pos dst n] reads the [n] bytes of [h] from [pos] into host memory at
-   [dst]: the bytes read, or a negated code. Releases the runtime. */
-intnat rig_disk_bench_read(intnat h, intnat pos, intnat dst, intnat n) {
-  caml_release_runtime_system();
-  intnat r = transfer(0, h, pos, (char *)dst, n);
-  caml_acquire_runtime_system();
-  return r;
-}
-
-value rig_disk_bench_read_byte(value h, value pos, value dst, value n) {
-  return Val_long(rig_disk_bench_read(Long_val(h), Long_val(pos),
-                                         Long_val(dst), Long_val(n)));
-}
-
-/* [write h pos src n] writes the [n] bytes at [src] into [h] from [pos]: the
-   bytes written, or a negated code. Releases the runtime. */
-intnat rig_disk_bench_write(intnat h, intnat pos, intnat src, intnat n) {
-  caml_release_runtime_system();
-  intnat r = transfer(1, h, pos, (char *)src, n);
-  caml_acquire_runtime_system();
-  return r;
-}
-
-value rig_disk_bench_write_byte(value h, value pos, value src, value n) {
-  return Val_long(rig_disk_bench_write(Long_val(h), Long_val(pos),
-                                          Long_val(src), Long_val(n)));
-}
-
 /* [sync h] orders [h]'s written bytes as the disk's barrier does: 0, or a
    negated code. Releases the runtime. */
 value rig_disk_bench_sync(value v_h) {
   caml_release_runtime_system();
   intnat r = sync_handle(Long_val(v_h));
-  caml_acquire_runtime_system();
-  return Val_long(r);
-}
-
-/* [map h n dst] maps the [n > 0] bytes of [h] copy-on-write, copies them to
-   host memory at [dst] unless [dst] is 0, and unmaps them: 0, or a negated
-   code. Releases the runtime. */
-value rig_disk_bench_map(value v_h, value v_n, value v_dst) {
-  intnat h = Long_val(v_h), n = Long_val(v_n);
-  char *dst = (char *)Long_val(v_dst);
-  caml_release_runtime_system();
-  intnat r = map_read(h, n, dst);
   caml_acquire_runtime_system();
   return Val_long(r);
 }
@@ -244,10 +123,4 @@ value rig_disk_bench_evicts(value unit) {
 #else
   return Val_false;
 #endif
-}
-
-/* [host b] is the host address of [b]'s first byte, which the floors hand
-   their calls. */
-value rig_disk_bench_host(value v_b) {
-  return Val_long((intnat)rig_buffer_host(v_b));
 }

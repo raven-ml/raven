@@ -6,8 +6,8 @@
 usage: uv run packages/rig/bench/compare/run.py SCENARIO
            [--torch PYTHON] [--jax PYTHON] [--tinygrad PYTHON] [FILE...]
 
-SCENARIO is ship, start, load (of the checkpoint files FILE...), fit, micro
-or vendor. run.py builds the probes, runs each stack interleaved over the
+SCENARIO is ship, start, load (of the checkpoint files FILE...), fit or
+micro. run.py builds the probes, runs each stack interleaved over the
 rounds, prints a table and writes results/GPU-DATE.json. README.md says
 what each scenario measures, what it needs and what a result holds.
 """
@@ -331,9 +331,7 @@ def load(probes, files):
         raise SystemExit('run.py: load takes the checkpoint files')
     paths = [str(Path(f).resolve()) for f in files]
     cases = ['cold', 'warm'] if sys.platform == 'linux' else ['warm']
-    native = next(stack for stack in probes if stack.name == 'native')
     reader = Stack('read', 'host', None)
-    pcie = Stack('floor', 'pcie', native.head)
     size = sum(Path(p).stat().st_size for p in paths)
     samples, sizes = {}, {}
     for _ in range(ROUNDS):
@@ -347,10 +345,6 @@ def load(probes, files):
                     elapsed = found['load_ns']
                 samples.setdefault((stack, case), []).append(elapsed)
                 sizes[stack] = size
-        if sys.platform == 'linux':
-            found, _ = pcie.run('pcie')
-            samples.setdefault((pcie, None), []).append(found['copy_ns'])
-            sizes[pcie] = found['bytes']
     rows = [row(stack, s, case=case, bytes=sizes[stack]) for (stack, case), s in samples.items()]
     return {'unit': 'ns', 'rows': rows}
 
@@ -365,43 +359,7 @@ def micro(probes, files):
     return {'unit': 'ns', 'rows': [row(stack, s, case=f'add{calls}') for (stack, calls), s in samples.items()]}
 
 
-# The vendor scenario's cases: each its name, the native probe's arguments,
-# and whether it needs a bus to copy across, which the Mac's unified memory
-# lacks. A case the probe answers [unsupported] for, such as in-queue waits
-# on a device whose queues wait on no word, is left out.
-MIB = 1 << 20
-VENDOR_CASES = [
-    ('release-1', ['release', 1], False),
-    ('release-100', ['release', 100], False),
-    ('waits-4', ['waits', 4], False),
-    ('copy-h2d-256M', ['copy', 'h2d', 256 * MIB], True),
-    ('copy-d2h-256M', ['copy', 'd2h', 256 * MIB], True),
-    ('copy-d2d-256M', ['copy', 'd2d', 256 * MIB], False),
-    ('copy-d2d-16B', ['copy', 'd2d', 16], False),
-    ('alloc-64K', ['alloc', 64 << 10], False),
-    ('alloc-64M', ['alloc', 64 * MIB], False),
-    ('map-host-256M', ['map_host', 256 * MIB], False),
-]
-
-
-def vendor(probes, files):
-    native = next(stack for stack in probes if stack.name == 'native')
-    cases = [c for c in VENDOR_CASES if platform() != 'metal' or not c[2]]
-    samples, unsupported = {}, set()
-    for _ in range(ROUNDS):
-        for name, args, _ in cases:
-            if name in unsupported:
-                continue
-            found, _ = native.run(*args)
-            if 'unsupported' in found:
-                unsupported.add(name)
-                print(f'run.py: native {native.device} has no {name}', file=sys.stderr)
-                continue
-            samples.setdefault(name, []).extend(int(t) for t in str(found['samples_ns']).split(','))
-    return {'unit': 'ns', 'rows': [row(native, s, case=name) for name, s in samples.items()]}
-
-
-SCENARIOS = {'ship': ship, 'start': start, 'load': load, 'fit': fit, 'micro': micro, 'vendor': vendor}
+SCENARIOS = {'ship': ship, 'start': start, 'load': load, 'fit': fit, 'micro': micro}
 
 
 def measure(scenario, frameworks, files):
@@ -451,14 +409,12 @@ COLUMNS = {
              ('total MiB', lambda r: mib(median(r)))],
     'start': [('median ms', lambda r: ms(median(r))), ('min ms', lambda r: ms(min(r['samples']))),
               ('max ms', lambda r: ms(max(r['samples'])))],
-    'load': [('cache', lambda r: r['case'] or ''), ('MiB', lambda r: mib(r['bytes'])),
+    'load': [('cache', lambda r: r['case']), ('MiB', lambda r: mib(r['bytes'])),
              ('median ms', lambda r: ms(median(r))), ('GB/s', lambda r: f"{r['bytes'] / median(r):.2f}"),
              ('min ms', lambda r: ms(min(r['samples'])))],
     'fit': [('median MiB', lambda r: mib(median(r)))],
     'micro': [('calls', calls), ('median us', lambda r: us(median(r))), ('us/call', lambda r: us(median(r) / calls(r))),
               ('min us', lambda r: us(min(r['samples'])))],
-    'vendor': [('case', lambda r: r['case']), ('median us', lambda r: us(median(r))),
-               ('min us', lambda r: us(min(r['samples'])))],
 }
 
 

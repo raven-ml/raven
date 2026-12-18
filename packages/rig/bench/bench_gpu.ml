@@ -119,30 +119,6 @@ let written_on g n =
   B.fill b 'w';
   b
 
-(* A copy between host memory and a borrow of host memory: a size whose two
-   buffers fit the last-level cache. A copy of a size that does not is bound by
-   the machine's memory bandwidth, which every process on the host shares, and
-   lands on levels up to 20% apart from one run to the next; in the cache a
-   second copy still doubles the time. *)
-let borrow_bytes = 4 lsl 20
-
-(* The host's copy of as many bytes, which bounds a staged copy, and of the
-   bytes a borrow copies. *)
-let host_rows =
-  let chars n () =
-    let b () = B.export (written n) Bigarray.char in
-    (b (), b ())
-  in
-  let blit (a, b) = Bigarray.Array1.blit a b in
-  let file () = (data "file" file_bytes, written file_bytes) in
-  Thumper.group "floor/host"
-    [
-      row "memcpy-256M" (chars copy_bytes) blit;
-      row "memcpy-4M" (chars borrow_bytes) blit;
-      row "load-256M" file (load ~cold:false);
-      row "load-cold-256M" file (load ~cold:true);
-    ]
-
 (* A copy of the step: its submission and the values it submits with, its
    argument, and the buffers each of its submits uses: the parameters and the
    argument, read, then its output, written. *)
@@ -206,26 +182,17 @@ let one_launch arch binary =
   }
 
 (* A GPU's submits through rig. [empty] and [cost] submit no work and wait for
-   each submit or every [drain]; [wait/reached] waits for a value reached;
-   [kernel] submits the part [kernel] makes over three buffers and waits every
-   [drain]. The replay rows run [depth] copies of a step over [slots]
-   parameters, each run waiting for its copy's last run: with no part, and with
-   the part [kernel] makes, a launch of the vendor's smallest kernel. The time
-   rows run the program of one launch of [ids] of the binary [launch] gives
-   and wait for it, or time it: their difference is what a time of the step
-   costs. Each case opens its GPU in its own worker with [opened], so that no
+   each submit or every [drain]; [kernel] submits the part [kernel] makes over
+   three buffers and waits every [drain]. The replay row runs [depth] copies of
+   a step over [slots] parameters, each run waiting for its copy's last run,
+   with the part [kernel] makes, a launch of the vendor's smallest kernel. The
+   time row times the program of one launch of [ids] of the binary [launch]
+   gives. Each case opens its GPU in its own worker with [opened], so that no
    process forks after a vendor library started. *)
 let gpu_rows v ~opened ~kernel ~launch =
   let rig () =
     let g, _ = opened () in
     (g, Sub.make g [||], ref 0)
-  in
-  (* A device whose last value is reached. *)
-  let reached () =
-    let _, s, _ = rig () in
-    let p = Rig.submit s ~buffers:[||] ~args:[||] in
-    Rig.Point.wait p;
-    p
   in
   (* A launch of [kernel] reading two buffers and writing a third, as an
      operation of two operands. *)
@@ -260,7 +227,6 @@ let gpu_rows v ~opened ~kernel ~launch =
     let p = ok (Rig_program.load t [| g |]) in
     (p,{ Rig_program.inputs = [| B.create g 4 |]; ints = [||] })
   in
-  let replaying () = replay (fst (opened ())) [] ignore in
   let part_replaying make () =
     let g, d = opened () in
     let k = make d g in
@@ -295,19 +261,12 @@ let gpu_rows v ~opened ~kernel ~launch =
     ( written_on g file_bytes,
       Rig_disk.buffer (ok (Rig_disk.create_file p file_bytes)) )
   in
-  (* Host memory and a borrow on the GPU of other host memory: the host copies
-     between them, as between any memory it addresses. *)
-  let borrowed () =
-    let g, _ = opened () in
-    (written borrow_bytes, Option.get (B.borrow g (written borrow_bytes)))
-  in
   let copying host ~to_device () =
     let g, _ = opened () in
     if to_device then (host (), B.create g copy_bytes)
     else (written_on g copy_bytes, host ())
   in
-  let paged () = written copy_bytes
-  and off_page () = written ~off:true copy_bytes in
+  let paged () = written copy_bytes in
   (* A read of [n] bytes of the GPU's memory into memory the host pages, as
      Nx.item reads an element and Nx.to_array a value. *)
   let reading n () =
@@ -329,20 +288,6 @@ let gpu_rows v ~opened ~kernel ~launch =
     B.create g (1 lsl 20)
   in
   let fresh_upload dst = B.copy ~src:(written (1 lsl 20)) ~dst in
-  (* Four host buffers of 256 MiB copied to the GPU and dropped, as a program
-     loads weights through host buffers, then collected, then a host buffer
-     made: no copy locked the four, so the create unlocks nothing. *)
-  let dropped () =
-    let g, _ = opened () in
-    B.create g copy_bytes
-  in
-  let drop_then_create dst =
-    for _ = 1 to 4 do
-      B.copy ~src:(written copy_bytes) ~dst
-    done;
-    Gc.full_major ();
-    B.create Rig.host (1 lsl 20)
-  in
   let within_device bytes () =
     let g, _ = opened () in
     let src = B.create g bytes and dst = B.create g bytes in
@@ -370,10 +315,6 @@ let gpu_rows v ~opened ~kernel ~launch =
     let g, _ = opened () in
     B.create g bytes
   in
-  let blit_into bytes () =
-    let g, _ = opened () in
-    (String.make bytes 'b', B.create g bytes)
-  in
   (* Thumper drops each returned buffer. Its warm-up fills the device's cache;
      measured batches include the collections and drains that make reuse
      possible. *)
@@ -386,21 +327,17 @@ let gpu_rows v ~opened ~kernel ~launch =
       name
       (fun d -> B.create d bytes)
   in
-  (* A create that takes the memory the call before freed from the cache, and
-     one that misses it: the call before returned its memory to the driver.
-     Both free their buffer at once, so every call hits, or every call misses,
+  (* A create that misses the device's cache: the call before returned its
+     memory to the driver. It frees its buffer at once, so every call misses,
      whatever the collector's phase. *)
-  let hit d = ignore (B.free (B.create d (64 lsl 10)) : bool) in
   let miss d =
-    hit d;
+    ignore (B.free (B.create d (64 lsl 10)) : bool);
     Rig.free_cache d
   in
   [
     Thumper.group (strf "buffer/%s" v)
       [
-        allocation "create-drop-64KiB" (64 lsl 10);
         allocation "create-drop-64MiB" (64 lsl 20);
-        row "create-free-hit-64KiB" allocating hit;
         row "create-free-miss-64KiB" allocating miss;
       ];
     Thumper.group (strf "file/%s" v)
@@ -414,20 +351,13 @@ let gpu_rows v ~opened ~kernel ~launch =
       [
         row "within-device-4K" (within_device (4 lsl 10)) copy;
         row "within-device-256M" (within_device copy_bytes) copy;
-        row "blit-from-string-4K" (blit_into (4 lsl 10)) (fun (s, b) ->
-            B.blit_from_string s 0 b 0 (String.length s));
-        row "host-to-borrow-4M" borrowed (fun (h, b) -> B.copy ~src:h ~dst:b);
-        row "borrow-to-host-4M" borrowed (fun (h, b) -> B.copy ~src:b ~dst:h);
         row "to-device-256M" (copying paged ~to_device:true) copy;
         row "from-device-256M" (copying paged ~to_device:false) copy;
         row "from-device-4B" (reading 4) copy;
         row "from-device-4M" (reading (4 lsl 20)) copy;
-        row "to-device-off-page-256M" (copying off_page ~to_device:true) copy;
         row "to-device-borrowed-256M" (borrowed_host ~to_device:true) copy;
         row "from-device-borrowed-256M" (borrowed_host ~to_device:false) copy;
         row "fresh-host-to-device-1M" fresh fresh_upload;
-        row "drop-4x256M-then-create" dropped drop_then_create;
-        row "from-device-off-page-256M" (copying off_page ~to_device:false) copy;
         row
           (strf "queued/host-to-device-%dx4K" queued)
           uploads upload_all;
@@ -440,8 +370,6 @@ let gpu_rows v ~opened ~kernel ~launch =
         row "device-64M" (filling (64 lsl 20)) (fun b -> B.fill b 'f');
         row "device-1B" (filling 1) (fun b -> B.fill b 'f');
       ];
-    Thumper.group (strf "wait/%s" v)
-      [ row "reached" reached Rig.Point.wait ];
     Thumper.group (strf "submit/%s" v)
       [
         row "empty" rig (fun (_, s, _) ->
@@ -459,17 +387,9 @@ let gpu_rows v ~opened ~kernel ~launch =
             end);
       ];
     Thumper.group (strf "time/%s" v)
-      [
-        row "run-1" program (fun (p, f) ->
-            Array.iter Rig.Point.wait (Rig_program.run p f));
-        row "time-1" program (fun (p, f) -> Rig_program.time p f);
-      ];
+      [ row "time-1" program (fun (p, f) -> Rig_program.time p f) ];
     Thumper.group (strf "replay/%s" v)
-      [
-        row "params-24" replaying run;
-        row "pipelined-100" replaying pipelined;
-        row "kernel-pipelined-100" (part_replaying kernel) pipelined;
-      ];
+      [ row "kernel-pipelined-100" (part_replaying kernel) pipelined ];
   ]
 
 (* Kernels: each vendor's smallest, as the work of one part of the first compute
@@ -573,5 +493,4 @@ let gpus =
        else []);
     ]
 
-let () =
-  exit @@ Thumper.run "rig-gpu" (if gpus = [] then [] else host_rows :: gpus)
+let () = exit @@ Thumper.run "rig-gpu" gpus

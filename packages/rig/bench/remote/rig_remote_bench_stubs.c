@@ -3,26 +3,23 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* The floors of the remote bench, and the caller's half of a rail's run.
+/* The floors of the two-machine measurement, and the caller's half of a
+   rail's run.
 
    A floor moves the bytes a row moves over a socket set up as a link sets
    up its own, with plain blocking sends and receives and nothing else: no
-   frames, no queue, no threads but the one that receives. A rail's run
-   stores [ready] and waits for [arrived], as work on either machine does.
-   Every call that waits releases the runtime. A failure crosses as a
+   frames, no queue, no threads. A rail's run stores [ready] and waits for
+   [arrived], as work on either machine does. Every call that waits releases
+   the runtime. A failure crosses as a
    negated code: errno, or WSAGetLastError on Windows. */
 
 #define _GNU_SOURCE
 
-#include <pthread.h>
 #include <sched.h>
 #include <stdatomic.h>
 #include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
 
 #define CAML_NAME_SPACE
-#include <caml/alloc.h>
 #include <caml/bigarray.h>
 #include <caml/memory.h>
 #include <caml/mlvalues.h>
@@ -34,7 +31,6 @@
 typedef SOCKET sock;
 #define sock_val(v) Socket_val(v)
 #define NOSIGNAL 0
-#define SHUT_BOTH SD_BOTH
 #else
 #include <errno.h>
 #include <netinet/in.h>
@@ -47,7 +43,6 @@ typedef int sock;
 #else
 #define NOSIGNAL 0
 #endif
-#define SHUT_BOTH SHUT_RDWR
 #endif
 
 static intnat sock_error(void) {
@@ -144,82 +139,6 @@ value rig_remote_bench_echo(value fd, value buf, value vin, value vout) {
   }
   caml_acquire_runtime_system();
   return Val_long(r);
-}
-
-/* Streams: one way, [n] bytes per run, a thread receiving each run whole and
-   counting it, as a rail's receiving thread places a transfer and stores
-   [arrived]. */
-
-struct stream {
-  sock out, in;
-  size_t n;
-  char *src, *dst;
-  uint64_t posted;
-  _Atomic uint64_t arrived; /* UINT64_MAX once the stream ended */
-  pthread_t thread;
-};
-
-static void *receive(void *arg) {
-  struct stream *st = arg;
-  for (;;) {
-    if (recv_all(st->in, st->dst, st->n) != 0) break;
-    atomic_fetch_add_explicit(&st->arrived, 1, memory_order_release);
-  }
-  atomic_store_explicit(&st->arrived, UINT64_MAX, memory_order_release);
-  return NULL;
-}
-
-/* [stream_open out in n] is a stream of [n > 0] bytes a run from [out] to
-   [in], the two ends of one connection, or 0 if memory or a thread ran out.
-   Does not release the runtime. */
-value rig_remote_bench_stream_open(value vout, value vin, value vn) {
-  struct stream *st = calloc(1, sizeof *st);
-  size_t n = (size_t)Long_val(vn);
-  if (st == NULL) return caml_copy_nativeint(0);
-  st->out = sock_val(vout);
-  st->in = sock_val(vin);
-  st->n = n;
-  st->src = malloc(n);
-  st->dst = malloc(n);
-  if (st->src != NULL) memset(st->src, 1, n);
-  if (st->src == NULL || st->dst == NULL ||
-      pthread_create(&st->thread, NULL, receive, st) != 0) {
-    free(st->src);
-    free(st->dst);
-    free(st);
-    return caml_copy_nativeint(0);
-  }
-  return caml_copy_nativeint((intnat)st);
-}
-
-/* [stream_run st] sends a run's bytes and waits until they arrived: 0, [1]
-   if the stream ended, or a negated code. Releases the runtime. */
-value rig_remote_bench_stream_run(value vst) {
-  struct stream *st = (struct stream *)Nativeint_val(vst);
-  caml_release_runtime_system();
-  intnat r = send_all(st->out, st->src, st->n);
-  if (r == 0) {
-    st->posted++;
-    await(&st->arrived, st->posted);
-    if (atomic_load(&st->arrived) == UINT64_MAX) r = 1;
-  }
-  caml_acquire_runtime_system();
-  return Val_long(r);
-}
-
-/* [stream_close st] shuts the connection down, ends the receiving thread and
-   frees [st]; the caller closes the sockets. Releases the runtime. */
-value rig_remote_bench_stream_close(value vst) {
-  struct stream *st = (struct stream *)Nativeint_val(vst);
-  caml_release_runtime_system();
-  shutdown(st->out, SHUT_BOTH);
-  shutdown(st->in, SHUT_BOTH);
-  pthread_join(st->thread, NULL);
-  caml_acquire_runtime_system();
-  free(st->src);
-  free(st->dst);
-  free(st);
-  return Val_unit;
 }
 
 /* Rails */

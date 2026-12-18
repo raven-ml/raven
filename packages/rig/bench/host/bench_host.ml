@@ -3,25 +3,16 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Loading and launching host code, each row beside the floors that bound it.
-
-   A load of affine.c, about 100 bytes of code, that no image holds is
-   bounded by mapping, installing and unmapping a page and by reading the
-   object; a load of linked.c adds a lookup in the process, and a load of
-   many.c, 2,000 relocations, its read. A load of affine.c while an image
-   holds it finds that image's link. A launch is bounded by releasing and
-   acquiring the runtime, and a launch over many groups by the pool's empty
-   job of the same threads and chunks, and a launch on a software device by
-   the host's. A compute-bound kernel over 4 Mi floats, in 4 groups per
-   worker, is bounded by its run in one group divided by the workers. *)
+(* Loading and launching host code. A load of affine.c, about 100 bytes of code,
+   that no image holds; a load of linked.c, which adds a lookup in the process;
+   a load of many.c, 2,000 relocations; and a load of affine.c while an image
+   holds it, which finds that image's link. A launch of an empty kernel, on the
+   host, on a software device and over one group per worker, and a compute-bound
+   kernel over 4 Mi floats, in 4 groups per worker. *)
 
 module B = Rig.Buffer
 module Sub = Rig.Submission
 module S = Rig_host_support
-
-external map_install_unmap : bytes -> unit = "rig_host_bench_map_install_unmap"
-external lookup : unit -> int = "rig_host_bench_lookup"
-external release_acquire : unit -> unit = "rig_host_bench_release_acquire"
 
 (* The host suite's code; that which other suites also run lives in
    test/fixtures. *)
@@ -36,18 +27,10 @@ let load o =
 (* A load of [o] as an object of its own at each call, so that no image's
    link serves it. Its copy of [o] adds a fraction of the load. *)
 let fresh o () = load (S.fresh o)
-
-let read o () =
-  match Rig_elf.of_string o with Ok o -> o | Error e -> failwith e
-
 let workers = S.workers ()
-
-(* As many bytes as [o]'s image. *)
-let image_of o = Bytes.create (Int.max 1 (read o ()).size)
 
 let load_rows =
   let affine = obj "affine" and linked = obj "linked" and many = obj "many" in
-  let affine_image = image_of affine and many_image = image_of many in
   Thumper.group "load"
     [
       Thumper.bench "affine" (fresh affine);
@@ -56,14 +39,6 @@ let load_rows =
       Thumper.bench_with_setup "affine-held"
         ~setup:(fun () -> load affine)
         (fun _ -> load affine);
-      Thumper.bench "floor-map-install-unmap-affine" (fun () ->
-          map_install_unmap affine_image);
-      Thumper.bench "floor-map-install-unmap-many" (fun () ->
-          map_install_unmap many_image);
-      Thumper.bench "floor-elf-affine" (read affine);
-      Thumper.bench "floor-elf-linked" (read linked);
-      Thumper.bench "floor-elf-many" (read many);
-      Thumper.bench "floor-lookup" lookup;
     ]
 
 (* A submission of one launch of [image]'s [f] on [device] (defaults to the
@@ -107,9 +82,6 @@ let launch_rows =
       Thumper.bench_with_setup "software-empty" ~setup:software_empty
         (fun l -> submit l [||] ());
       Thumper.bench "workers-empty" (submit all [||]);
-      Thumper.bench "floor-release-acquire" release_acquire;
-      Thumper.bench "floor-pool-job" (fun () ->
-          S.empty_job ~threads:workers ~total:workers ~chunks:workers);
     ]
 
 let scale_rows =
@@ -125,10 +97,7 @@ let scale_rows =
       ~threads:((n + groups - 1) / groups)
   in
   Thumper.group "split"
-    [
-      Thumper.bench "scale-4Mi" (submit (scale ~groups:(4 * workers)) buffers);
-      Thumper.bench "serial-scale-4Mi" (submit (scale ~groups:1) buffers);
-    ]
+    [ Thumper.bench "scale-4Mi" (submit (scale ~groups:(4 * workers)) buffers) ]
 
 let () =
   exit (Thumper.run "rig_host" [ load_rows; launch_rows; scale_rows ])

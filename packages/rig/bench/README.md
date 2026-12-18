@@ -25,20 +25,19 @@ From the repository root:
 | What | Command |
 |---|---|
 | Every suite | `dune build --profile release @packages/rig/bench` |
-| One directory's suites, such as `amd` or `amd/pci` | `dune build --profile release @@packages/rig/bench/DIR/bench` |
+| One directory's suites, such as `amd` or `amd/abi` | `dune build --profile release @@packages/rig/bench/DIR/bench` |
 | The comparison with the vendor's toolkit, PyTorch, JAX and tinygrad | `uv run packages/rig/bench/compare/run.py SCENARIO` |
 | Copies and a round trip between two machines | `packages/rig/bench/remote/lan.sh AGENT TREE` |
 
-A GPU suite has no rows on a machine without its GPU. The `amd/pci` suite
-parses an AMD GPU's firmware, which lives outside the repository. Fetch it
-into rig's firmware directory with
-`dune exec packages/rig/bin/main.exe -- firmware amd`. Without the images the
-suite skips. With `RIG_AMD_PCI_FIRMWARE=DIR` set, DIR holding the images,
-the `amd` suite opens GPU 0 with no kernel driver. That needs GPU 0
-detached from amdgpu by an administrator, and root or VFIO access to it, as
+A GPU suite has no rows on a machine without its GPU. With
+`RIG_AMD_PCI_FIRMWARE=DIR` set, DIR holding an AMD GPU's firmware images,
+the `amd` suite opens GPU 0 with no kernel driver. The images live outside
+the repository: `dune exec packages/rig/bin/main.exe -- firmware amd`
+fetches them into rig's firmware directory. A run with no kernel driver
+needs GPU 0 detached from amdgpu by an administrator, and root or VFIO
+access to it, as
 [../doc/06-gpus-without-a-driver.md](../doc/06-gpus-without-a-driver.md#preparing-the-machine)
-explains. On a machine whose GPU 0 is still attached, build `amd/pci` alone.
-The `amd` suite records its driver-less rows under the machine's key with
+explains. The `amd` suite records its driver-less rows under the machine's key with
 `-pci` appended, as the head of `amd/bench_amd.ml` says. Likewise, with GPU 0
 detached from NVIDIA's driver and the GSP's firmware found, in the
 directories `RIG_NV_PCI_FIRMWARE` names, rig's or `/lib/firmware`, the `nv`

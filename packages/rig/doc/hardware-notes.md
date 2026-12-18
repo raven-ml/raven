@@ -1005,12 +1005,10 @@ detaches an AMD GPU reloads the module before KFD's users come back.
 ## Round trips on these machines
 
 Medians of loops in C (Objective-C on the M1 Max) over each vendor's
-interface: what each operation costs with no runtime above it. The
-`vendor` scenario of [bench/compare](../bench/compare/README.md) runs the
-releases and copies through CUDA, HIP and Metal. The RM and KFD columns
-came from loops over the kernel drivers' own interfaces, which no program
-in the tree runs; compare's CUDA and HIP cases stand in for them on those
-GPUs.
+interface: what each operation costs with no runtime above it. The CUDA,
+HIP and Metal columns came from loops over the vendors' toolkits, the RM
+and KFD columns from loops over the kernel drivers' own interfaces. No
+program in the tree runs them.
 
 | | RTX 5000 Ada, RM | RTX 5000 Ada, CUDA | R9700, KFD | M1 Max, Metal |
 |---|---|---|---|---|

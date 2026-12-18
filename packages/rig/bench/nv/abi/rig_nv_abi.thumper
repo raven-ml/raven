@@ -13,34 +13,6 @@ cubin/of-string/nv-128-kernels	alloc_words	exact	64261
 cubin/of-string/nv-128-kernels	wall_time	batch=64	n=20	1.374e-04	1.356e-04 1.362e-04 1.363e-04 1.365e-04 1.365e-04 1.367e-04 1.370e-04 1.371e-04 1.372e-04 1.374e-04 1.374e-04 1.376e-04 1.377e-04 1.381e-04 1.386e-04 1.388e-04 1.388e-04 1.401e-04 1.498e-04 2.009e-04
 cubin/patches/128-relocations	alloc_words	exact	1156
 cubin/patches/128-relocations	wall_time	batch=8192	n=20	7.927e-07	6.870e-07 6.877e-07 6.967e-07 7.307e-07 7.313e-07 7.523e-07 7.635e-07 7.676e-07 7.679e-07 7.821e-07 8.034e-07 8.130e-07 8.157e-07 8.159e-07 8.333e-07 8.539e-07 8.755e-07 8.815e-07 8.838e-07 8.912e-07
-gpfifo/entry-encode	alloc_words	exact	9
-gpfifo/entry-encode	wall_time	batch=1048576	n=20	5.459e-09	5.425e-09 5.434e-09 5.437e-09 5.441e-09 5.442e-09 5.445e-09 5.446e-09 5.455e-09 5.456e-09 5.459e-09 5.459e-09 5.459e-09 5.466e-09 5.490e-09 5.534e-09 5.542e-09 5.549e-09 5.763e-09 6.143e-09 6.185e-09
-gpfifo/entry-fill-into-bytes	alloc_words	exact	0
-gpfifo/entry-fill-into-bytes	wall_time	batch=2097152	n=20	4.713e-09	4.697e-09 4.699e-09 4.700e-09 4.702e-09 4.705e-09 4.706e-09 4.708e-09 4.712e-09 4.712e-09 4.712e-09 4.713e-09 4.716e-09 4.716e-09 4.720e-09 4.722e-09 4.725e-09 4.725e-09 4.731e-09 4.751e-09 4.776e-09
-launch/driver-parameters-into-bytes/ada	alloc_words	exact	0
-launch/driver-parameters-into-bytes/ada	wall_time	batch=1048576	n=20	7.798e-09	7.788e-09 7.789e-09 7.790e-09 7.791e-09 7.792e-09 7.792e-09 7.794e-09 7.795e-09 7.795e-09 7.797e-09 7.798e-09 7.798e-09 7.800e-09 7.801e-09 7.802e-09 7.805e-09 7.805e-09 7.807e-09 7.815e-09 7.818e-09
-launch/driver-parameters/ada	alloc_words	exact	146
-launch/driver-parameters/ada	wall_time	batch=131072	n=20	7.072e-08	6.921e-08 6.939e-08 6.945e-08 6.990e-08 6.992e-08 6.994e-08 6.998e-08 7.015e-08 7.055e-08 7.065e-08 7.078e-08 7.092e-08 7.094e-08 7.103e-08 7.115e-08 7.137e-08 7.157e-08 7.172e-08 7.217e-08 7.343e-08
-launch/make/ada	alloc_words	exact	8
-launch/make/ada	wall_time	batch=1048576	n=20	6.063e-09	6.061e-09 6.061e-09 6.061e-09 6.062e-09 6.062e-09 6.062e-09 6.063e-09 6.063e-09 6.063e-09 6.063e-09 6.063e-09 6.063e-09 6.064e-09 6.064e-09 6.064e-09 6.064e-09 6.067e-09 6.068e-09 6.074e-09 6.101e-09
-method/placement-encode	alloc_words	exact	537
-method/placement-encode	wall_time	batch=16384	n=20	3.506e-07	3.454e-07 3.458e-07 3.462e-07 3.463e-07 3.480e-07 3.489e-07 3.498e-07 3.503e-07 3.506e-07 3.506e-07 3.506e-07 3.510e-07 3.519e-07 3.524e-07 3.608e-07 3.636e-07 3.758e-07 3.766e-07 3.766e-07 3.871e-07
-method/placement-fill-into-bytes	alloc_words	exact	0
-method/placement-fill-into-bytes	wall_time	batch=2097152	n=20	2.643e-09	2.636e-09 2.637e-09 2.637e-09 2.640e-09 2.641e-09 2.642e-09 2.642e-09 2.642e-09 2.643e-09 2.643e-09 2.644e-09 2.644e-09 2.644e-09 2.646e-09 2.647e-09 2.650e-09 2.651e-09 2.654e-09 2.664e-09 2.679e-09
-method/release-encode	alloc_words	exact	101
-method/release-encode	wall_time	batch=131072	n=20	6.573e-08	6.345e-08 6.440e-08 6.465e-08 6.490e-08 6.499e-08 6.510e-08 6.512e-08 6.561e-08 6.563e-08 6.571e-08 6.576e-08 6.582e-08 6.593e-08 6.699e-08 6.720e-08 6.720e-08 6.729e-08 6.747e-08 6.767e-08 6.974e-08
-method/release-fill-into-bytes	alloc_words	exact	0
-method/release-fill-into-bytes	wall_time	batch=2097152	n=20	4.687e-09	4.677e-09 4.678e-09 4.678e-09 4.679e-09 4.679e-09 4.681e-09 4.684e-09 4.685e-09 4.686e-09 4.686e-09 4.689e-09 4.689e-09 4.690e-09 4.690e-09 4.690e-09 4.696e-09 4.697e-09 4.703e-09 4.703e-09 4.715e-09
-method/release-template	alloc_words	exact	134
-method/release-template	wall_time	batch=65536	n=20	7.402e-08	7.151e-08 7.157e-08 7.228e-08 7.230e-08 7.303e-08 7.305e-08 7.330e-08 7.372e-08 7.382e-08 7.391e-08 7.412e-08 7.452e-08 7.473e-08 7.474e-08 7.478e-08 7.575e-08 7.614e-08 7.711e-08 7.796e-08 8.152e-08
-qmd/encode/ada	alloc_words	exact	66
-qmd/encode/ada	wall_time	batch=262144	n=20	2.588e-08	2.539e-08 2.541e-08 2.547e-08 2.553e-08 2.566e-08 2.567e-08 2.569e-08 2.584e-08 2.587e-08 2.588e-08 2.589e-08 2.590e-08 2.596e-08 2.603e-08 2.606e-08 2.609e-08 2.628e-08 2.633e-08 2.659e-08 2.676e-08
-qmd/fill-into-bytes/ada	alloc_words	exact	0
-qmd/fill-into-bytes/ada	wall_time	batch=1048576	n=20	6.146e-09	6.135e-09 6.135e-09 6.135e-09 6.136e-09 6.136e-09 6.138e-09 6.143e-09 6.143e-09 6.143e-09 6.146e-09 6.146e-09 6.147e-09 6.149e-09 6.150e-09 6.152e-09 6.155e-09 6.155e-09 6.157e-09 6.175e-09 6.268e-09
-qmd/launch/ada	alloc_words	exact	183
-qmd/launch/ada	wall_time	batch=32768	n=20	3.029e-07	3.001e-07 3.015e-07 3.015e-07 3.016e-07 3.017e-07 3.020e-07 3.020e-07 3.022e-07 3.024e-07 3.028e-07 3.031e-07 3.034e-07 3.035e-07 3.037e-07 3.040e-07 3.044e-07 3.048e-07 3.050e-07 3.072e-07 3.090e-07
-qmd/launch/blackwell	alloc_words	exact	199
-qmd/launch/blackwell	wall_time	batch=16384	n=20	3.183e-07	3.155e-07 3.156e-07 3.160e-07 3.162e-07 3.165e-07 3.167e-07 3.171e-07 3.171e-07 3.180e-07 3.182e-07 3.185e-07 3.186e-07 3.192e-07 3.194e-07 3.194e-07 3.195e-07 3.200e-07 3.201e-07 3.201e-07 3.207e-07
 
 # machine: 943935ae6b4f79ac
 # host: Thibauts-MacBook-2.local · Apple M1 Max · arm64 · macos
@@ -56,34 +28,6 @@ cubin/of-string/nv-128-kernels	alloc_words	exact	67062
 cubin/of-string/nv-128-kernels	wall_time	batch=32	n=20	2.078e-04	2.002e-04 2.018e-04 2.033e-04 2.034e-04 2.034e-04 2.036e-04 2.040e-04 2.058e-04 2.060e-04 2.075e-04 2.082e-04 2.111e-04 2.112e-04 2.126e-04 2.131e-04 2.133e-04 2.210e-04 2.276e-04 2.326e-04 2.588e-04
 cubin/patches/128-relocations	alloc_words	exact	1156
 cubin/patches/128-relocations	wall_time	batch=4096	n=20	1.530e-06	1.472e-06 1.485e-06 1.494e-06 1.497e-06 1.497e-06 1.501e-06 1.520e-06 1.522e-06 1.526e-06 1.527e-06 1.533e-06 1.549e-06 1.550e-06 1.567e-06 1.569e-06 1.575e-06 1.578e-06 1.589e-06 1.606e-06 1.616e-06
-gpfifo/entry-encode	alloc_words	exact	9
-gpfifo/entry-encode	wall_time	batch=262144	n=20	2.655e-08	2.598e-08 2.600e-08 2.615e-08 2.620e-08 2.624e-08 2.628e-08 2.631e-08 2.647e-08 2.654e-08 2.655e-08 2.655e-08 2.672e-08 2.679e-08 2.684e-08 2.699e-08 2.700e-08 2.707e-08 2.712e-08 2.715e-08 2.737e-08
-gpfifo/entry-fill-into-bytes	alloc_words	exact	0
-gpfifo/entry-fill-into-bytes	wall_time	batch=1048576	n=20	9.007e-09	8.804e-09 8.842e-09 8.861e-09 8.900e-09 8.925e-09 8.926e-09 8.933e-09 8.964e-09 8.968e-09 8.998e-09 9.016e-09 9.034e-09 9.060e-09 9.060e-09 9.070e-09 9.073e-09 9.081e-09 9.115e-09 9.130e-09 9.180e-09
-launch/driver-parameters-into-bytes/ada	alloc_words	exact	0
-launch/driver-parameters-into-bytes/ada	wall_time	batch=1048576	n=20	9.096e-09	8.915e-09 8.921e-09 8.960e-09 9.003e-09 9.009e-09 9.010e-09 9.043e-09 9.047e-09 9.058e-09 9.088e-09 9.105e-09 9.199e-09 9.213e-09 9.278e-09 9.283e-09 9.320e-09 9.413e-09 9.609e-09 9.810e-09 9.837e-09
-launch/driver-parameters/ada	alloc_words	exact	146
-launch/driver-parameters/ada	wall_time	batch=131072	n=20	4.594e-08	4.469e-08 4.491e-08 4.532e-08 4.548e-08 4.556e-08 4.568e-08 4.574e-08 4.579e-08 4.586e-08 4.588e-08 4.600e-08 4.631e-08 4.634e-08 4.642e-08 4.644e-08 4.668e-08 4.680e-08 4.682e-08 4.688e-08 4.720e-08
-launch/make/ada	alloc_words	exact	9
-launch/make/ada	wall_time	batch=524288	n=20	1.080e-08	1.040e-08 1.052e-08 1.060e-08 1.067e-08 1.067e-08 1.067e-08 1.070e-08 1.073e-08 1.073e-08 1.079e-08 1.080e-08 1.082e-08 1.090e-08 1.094e-08 1.096e-08 1.127e-08 1.190e-08 1.190e-08 2.150e-08 2.301e-08
-method/placement-encode	alloc_words	exact	539
-method/placement-encode	wall_time	batch=32768	n=20	1.979e-07	1.929e-07 1.955e-07 1.959e-07 1.963e-07 1.967e-07 1.971e-07 1.972e-07 1.972e-07 1.974e-07 1.979e-07 1.980e-07 1.988e-07 1.992e-07 1.997e-07 1.999e-07 2.001e-07 2.010e-07 2.014e-07 2.024e-07 2.044e-07
-method/placement-fill-into-bytes	alloc_words	exact	0
-method/placement-fill-into-bytes	wall_time	batch=262144	n=20	2.221e-08	2.155e-08 2.172e-08 2.172e-08 2.180e-08 2.183e-08 2.186e-08 2.190e-08 2.211e-08 2.220e-08 2.221e-08 2.221e-08 2.235e-08 2.246e-08 2.254e-08 2.254e-08 2.258e-08 2.262e-08 2.263e-08 2.270e-08 2.271e-08
-method/release-encode	alloc_words	exact	101
-method/release-encode	wall_time	batch=131072	n=20	5.396e-08	5.272e-08 5.281e-08 5.298e-08 5.309e-08 5.340e-08 5.346e-08 5.358e-08 5.361e-08 5.373e-08 5.394e-08 5.398e-08 5.404e-08 5.429e-08 5.481e-08 5.491e-08 5.505e-08 5.514e-08 5.547e-08 5.597e-08 5.613e-08
-method/release-fill-into-bytes	alloc_words	exact	0
-method/release-fill-into-bytes	wall_time	batch=524288	n=20	9.742e-09	9.352e-09 9.399e-09 9.480e-09 9.526e-09 9.588e-09 9.593e-09 9.657e-09 9.719e-09 9.727e-09 9.730e-09 9.755e-09 9.755e-09 9.765e-09 9.786e-09 9.789e-09 9.813e-09 9.816e-09 9.864e-09 1.003e-08 1.005e-08
-method/release-template	alloc_words	exact	134
-method/release-template	wall_time	batch=65536	n=20	8.526e-08	8.178e-08 8.292e-08 8.322e-08 8.415e-08 8.425e-08 8.427e-08 8.483e-08 8.492e-08 8.500e-08 8.526e-08 8.527e-08 8.533e-08 8.609e-08 8.686e-08 8.686e-08 8.718e-08 8.730e-08 8.952e-08 1.019e-07 1.301e-07
-qmd/encode/ada	alloc_words	exact	66
-qmd/encode/ada	wall_time	batch=32768	n=20	1.810e-07	1.759e-07 1.778e-07 1.780e-07 1.780e-07 1.781e-07 1.782e-07 1.783e-07 1.793e-07 1.799e-07 1.809e-07 1.812e-07 1.822e-07 1.825e-07 1.836e-07 1.840e-07 1.840e-07 1.848e-07 1.853e-07 1.863e-07 1.891e-07
-qmd/fill-into-bytes/ada	alloc_words	exact	0
-qmd/fill-into-bytes/ada	wall_time	batch=262144	n=20	3.306e-08	3.249e-08 3.258e-08 3.266e-08 3.267e-08 3.270e-08 3.273e-08 3.283e-08 3.284e-08 3.288e-08 3.306e-08 3.307e-08 3.308e-08 3.310e-08 3.315e-08 3.335e-08 3.335e-08 3.352e-08 3.369e-08 3.408e-08 3.409e-08
-qmd/launch/ada	alloc_words	exact	184
-qmd/launch/ada	wall_time	batch=8192	n=20	7.842e-07	7.728e-07 7.765e-07 7.767e-07 7.780e-07 7.791e-07 7.814e-07 7.815e-07 7.822e-07 7.826e-07 7.827e-07 7.856e-07 7.865e-07 7.884e-07 7.887e-07 7.920e-07 7.946e-07 7.947e-07 8.029e-07 8.039e-07 8.063e-07
-qmd/launch/blackwell	alloc_words	exact	200
-qmd/launch/blackwell	wall_time	batch=8192	n=20	8.111e-07	7.937e-07 8.013e-07 8.027e-07 8.033e-07 8.059e-07 8.085e-07 8.094e-07 8.098e-07 8.101e-07 8.104e-07 8.118e-07 8.124e-07 8.164e-07 8.167e-07 8.187e-07 8.215e-07 8.298e-07 8.368e-07 9.269e-07 1.102e-06
 
 # machine: baccbeca132e3ae9
 # host: nonnormal · Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz · x86_64 · linux
@@ -97,31 +41,3 @@ cubin/of-string/nv-128-kernels	alloc_words	exact	67062
 cubin/of-string/nv-128-kernels	wall_time	batch=32	n=20	2.213e-04	2.176e-04 2.195e-04 2.196e-04 2.198e-04 2.202e-04 2.202e-04 2.205e-04 2.206e-04 2.208e-04 2.212e-04 2.215e-04 2.216e-04 2.216e-04 2.216e-04 2.217e-04 2.217e-04 2.218e-04 2.218e-04 2.219e-04 2.219e-04
 cubin/patches/128-relocations	alloc_words	exact	1156
 cubin/patches/128-relocations	wall_time	batch=4096	n=20	1.295e-06	1.280e-06 1.282e-06 1.284e-06 1.286e-06 1.288e-06 1.289e-06 1.290e-06 1.290e-06 1.290e-06 1.294e-06 1.296e-06 1.296e-06 1.300e-06 1.300e-06 1.304e-06 1.308e-06 1.310e-06 1.312e-06 1.315e-06 1.316e-06
-gpfifo/entry-encode	alloc_words	exact	9
-gpfifo/entry-encode	wall_time	batch=262144	n=20	2.065e-08	2.003e-08 2.004e-08 2.004e-08 2.005e-08 2.012e-08 2.064e-08 2.064e-08 2.065e-08 2.065e-08 2.065e-08 2.065e-08 2.065e-08 2.065e-08 2.066e-08 2.066e-08 2.068e-08 2.076e-08 2.080e-08 2.083e-08 2.093e-08
-gpfifo/entry-fill-into-bytes	alloc_words	exact	0
-gpfifo/entry-fill-into-bytes	wall_time	batch=1048576	n=20	8.878e-09	8.876e-09 8.877e-09 8.877e-09 8.877e-09 8.877e-09 8.877e-09 8.877e-09 8.877e-09 8.877e-09 8.877e-09 8.878e-09 8.878e-09 8.878e-09 8.878e-09 8.879e-09 8.879e-09 8.880e-09 8.880e-09 8.883e-09 8.888e-09
-launch/driver-parameters-into-bytes/ada	alloc_words	exact	0
-launch/driver-parameters-into-bytes/ada	wall_time	batch=1048576	n=20	8.810e-09	8.751e-09 8.777e-09 8.794e-09 8.795e-09 8.796e-09 8.796e-09 8.797e-09 8.810e-09 8.810e-09 8.810e-09 8.810e-09 8.812e-09 8.812e-09 8.812e-09 8.824e-09 8.844e-09 8.855e-09 8.856e-09 8.857e-09 9.041e-09
-launch/driver-parameters/ada	alloc_words	exact	146
-launch/driver-parameters/ada	wall_time	batch=131072	n=20	4.052e-08	4.035e-08 4.035e-08 4.038e-08 4.039e-08 4.040e-08 4.041e-08 4.048e-08 4.049e-08 4.051e-08 4.051e-08 4.052e-08 4.052e-08 4.054e-08 4.055e-08 4.055e-08 4.055e-08 4.056e-08 4.065e-08 4.080e-08 4.085e-08
-launch/make/ada	alloc_words	exact	9
-launch/make/ada	wall_time	batch=1048576	n=20	9.258e-09	9.254e-09 9.254e-09 9.254e-09 9.255e-09 9.256e-09 9.257e-09 9.257e-09 9.258e-09 9.258e-09 9.258e-09 9.259e-09 9.259e-09 9.259e-09 9.259e-09 9.259e-09 9.260e-09 9.262e-09 9.262e-09 9.262e-09 9.264e-09
-method/placement-encode	alloc_words	exact	539
-method/placement-encode	wall_time	batch=32768	n=20	1.895e-07	1.892e-07 1.892e-07 1.893e-07 1.893e-07 1.893e-07 1.894e-07 1.894e-07 1.894e-07 1.894e-07 1.895e-07 1.895e-07 1.895e-07 1.895e-07 1.895e-07 1.895e-07 1.895e-07 1.896e-07 1.896e-07 1.896e-07 1.900e-07
-method/placement-fill-into-bytes	alloc_words	exact	0
-method/placement-fill-into-bytes	wall_time	batch=262144	n=20	2.211e-08	2.210e-08 2.210e-08 2.210e-08 2.210e-08 2.210e-08 2.211e-08 2.211e-08 2.211e-08 2.211e-08 2.211e-08 2.211e-08 2.211e-08 2.211e-08 2.212e-08 2.212e-08 2.213e-08 2.214e-08 2.215e-08 2.215e-08 2.218e-08
-method/release-encode	alloc_words	exact	101
-method/release-encode	wall_time	batch=131072	n=20	4.210e-08	4.195e-08 4.196e-08 4.197e-08 4.197e-08 4.198e-08 4.202e-08 4.204e-08 4.209e-08 4.210e-08 4.210e-08 4.210e-08 4.210e-08 4.210e-08 4.210e-08 4.210e-08 4.211e-08 4.211e-08 4.211e-08 4.211e-08 4.211e-08
-method/release-fill-into-bytes	alloc_words	exact	0
-method/release-fill-into-bytes	wall_time	batch=1048576	n=20	8.883e-09	8.875e-09 8.882e-09 8.882e-09 8.883e-09 8.883e-09 8.883e-09 8.883e-09 8.883e-09 8.883e-09 8.883e-09 8.884e-09 8.884e-09 8.884e-09 8.884e-09 8.885e-09 8.885e-09 8.885e-09 8.886e-09 8.920e-09 8.925e-09
-method/release-template	alloc_words	exact	134
-method/release-template	wall_time	batch=131072	n=20	7.276e-08	7.268e-08 7.269e-08 7.270e-08 7.270e-08 7.273e-08 7.274e-08 7.275e-08 7.275e-08 7.275e-08 7.276e-08 7.276e-08 7.276e-08 7.276e-08 7.277e-08 7.285e-08 7.290e-08 7.334e-08 7.336e-08 7.342e-08 7.342e-08
-qmd/encode/ada	alloc_words	exact	66
-qmd/encode/ada	wall_time	batch=32768	n=20	1.672e-07	1.671e-07 1.671e-07 1.671e-07 1.671e-07 1.672e-07 1.672e-07 1.672e-07 1.672e-07 1.672e-07 1.672e-07 1.672e-07 1.672e-07 1.672e-07 1.672e-07 1.672e-07 1.672e-07 1.673e-07 1.673e-07 1.673e-07 1.677e-07
-qmd/fill-into-bytes/ada	alloc_words	exact	0
-qmd/fill-into-bytes/ada	wall_time	batch=262144	n=20	3.173e-08	3.173e-08 3.173e-08 3.173e-08 3.173e-08 3.173e-08 3.173e-08 3.173e-08 3.173e-08 3.173e-08 3.173e-08 3.173e-08 3.174e-08 3.174e-08 3.174e-08 3.174e-08 3.175e-08 3.175e-08 3.175e-08 3.176e-08 3.185e-08
-qmd/launch/ada	alloc_words	exact	184
-qmd/launch/ada	wall_time	batch=8192	n=20	8.627e-07	8.537e-07 8.538e-07 8.538e-07 8.539e-07 8.544e-07 8.546e-07 8.550e-07 8.583e-07 8.588e-07 8.627e-07 8.627e-07 8.641e-07 8.641e-07 8.648e-07 8.654e-07 8.885e-07 8.887e-07 8.888e-07 8.893e-07 8.904e-07
-qmd/launch/blackwell	alloc_words	exact	200
-qmd/launch/blackwell	wall_time	batch=8192	n=20	9.039e-07	8.965e-07 8.971e-07 9.007e-07 9.008e-07 9.009e-07 9.011e-07 9.012e-07 9.018e-07 9.034e-07 9.038e-07 9.039e-07 9.039e-07 9.040e-07 9.041e-07 9.042e-07 9.044e-07 9.050e-07 9.053e-07 9.082e-07 9.084e-07

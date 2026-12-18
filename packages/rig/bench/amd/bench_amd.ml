@@ -26,13 +26,10 @@ module Packet = Abi.Packet
 module Pm4 = Abi.Pm4
 
 external pages : int -> int = "rig_amd_bench_pages"
-external read : int -> int -> int = "rig_amd_bench_read"
-external write : int -> string -> unit = "rig_amd_bench_write"
 
 let kib = 1024
 let mib = 1024 * kib
 let get = function Ok x -> x | Error why -> failwith why
-let host r = Option.get (A.locate r).host
 
 (* Whether the rows open the GPU with no kernel driver. *)
 let pci = Rig_amd_support.driverless ()
@@ -128,60 +125,9 @@ let load t =
   let empty = Option.get (Rig.Image.resolve p "empty") in
   (p, Rig.Image.entry empty - (kernel "empty").descriptor)
 
-(* Questions *)
-
-(* [asked f] is [f ()]'s answer, asked in a child, which opens GPU 0 as a
-   row's worker does: [Ok b] answers [b], and [Error why] fails the suite. *)
-let asked f =
-  match Unix.fork () with
-  | 0 ->
-      let code =
-        match f () with
-        | Ok true -> 0
-        | Ok false -> 1
-        | Error why ->
-            prerr_endline why;
-            2
-        | exception e ->
-            prerr_endline (Printexc.to_string e);
-            2
-      in
-      Rig_amd_support.release ();
-      Unix._exit code
-  | pid -> (
-      match snd (Unix.waitpid [] pid) with
-      | WEXITED 0 -> true
-      | WEXITED 1 -> false
-      | _ -> failwith "a question asked of GPU 0 failed")
-
-(* Gives [b] to its device's own PCI function: [Error why] where that
-   function cannot reach the memory. *)
-let give b =
-  match B.dma b ~fn:(Option.get (Rig.bus (B.device b))) with
-  | Ok (Bus _) -> Ok ()
-  | Ok (Dmabuf { fd; _ }) ->
-      Rig_gpu_support.Dmabuf.close fd;
-      Ok ()
-  | Error why -> Error why
-
-(* Whether GPU 0 gives its Device memory to its own function, which the
-   route from the function to the memory BAR decides, a refusal naming the
-   BAR. Any other refusal fails the suite. *)
-let gives_device () =
-  asked @@ fun () ->
-  match give (B.create (dev ()).d 4096) with
-  | Ok () -> Ok true
-  | Error why when Rig_gpu_support.has ~sub:"memory BAR" why -> Ok false
-  | Error why -> Error why
-
-(* Whether GPU 0 makes Mapped memory. *)
-let makes_mapped () = asked @@ fun () -> Ok (Rig.offers (dev ()).d Mapped)
-
 (* Rows *)
 
-(* The rows of releases, with [mapped] where GPU 0 makes Mapped memory and
-   [dma] where it gives its Device memory to its own function. *)
-let release_rows ~mapped ~dma =
+let release_rows =
   let empty () =
     let t = dev () in
     (t, prepare t [||])
@@ -191,46 +137,19 @@ let release_rows ~mapped ~dma =
     let t = dev () in
     (t, on_copy t, prepare t [||])
   in
-  let copying () =
-    let t = dev () in
-    (t, on_copy t)
-  in
-  (* Empty submissions of a device with live Mapped memory, which cost what
-     the driver's do: the host's writes into it are flushed by the writes. *)
-  let holding () =
-    let t = dev () in
-    (t, B.create ~memory:Mapped t.d 4096, prepare t [||])
-  in
-  (* Empty submissions of a device that gave its Device memory to a PCI
-     function, its own GPU's, whose writes pass the GPU's host data path:
-     each flushes that path, for the device's life. The region stays with
-     the row. *)
-  let given () =
-    let t = dev () in
-    let b = B.create t.d 4096 in
-    match give b with
-    | Ok () -> (t, b, prepare t [||])
-    | Error why -> failwith why
-  in
   Thumper.group "release"
-    ([
-       row "driver" empty (fun (t, s) -> run t s);
-       row "switch" switching (fun (t, copy, none) ->
-           run t (if t.v land 1 = 0 then copy else none));
-       row "copy" copying (fun (t, s) -> run t s);
-       row "no-wait-100" empty (fun (t, s) ->
-           for _ = 1 to 100 do
-             submit t s
-           done;
-           wait t);
-     ]
-    @ (if mapped then [ row "mapped" holding (fun (t, _, s) -> run t s) ]
-       else [])
-    @ if dma then [ row "dma" given (fun (t, _, s) -> run t s) ] else [])
+    [
+      row "driver" empty (fun (t, s) -> run t s);
+      row "switch" switching (fun (t, copy, none) ->
+          run t (if t.v land 1 = 0 then copy else none));
+      row "no-wait-100" empty (fun (t, s) ->
+          for _ = 1 to 100 do
+            submit t s
+          done;
+          wait t);
+    ]
 
-(* The rows of launches, with [1-mapped-args] where GPU 0 makes Mapped
-   memory. *)
-let launch_rows ~mapped =
+let launch_rows =
   (* [n] launches of [empty] over one work-item, a part each. *)
   let launching n () =
     let t = dev () in
@@ -251,41 +170,6 @@ let launch_rows ~mapped =
     in
     let r = prepare ~keep:p t (Array.make n (Rig.Submission.words one)) in
     (t, p, r)
-  in
-  (* [double_index] over 64 work-items, its argument the address of its
-     submit's buffer, which the hand-over adds to the offset its values hold. *)
-  let params () =
-    let t = dev () in
-    let p, _ = load t in
-    let out = B.create t.d 256 in
-    let fn = Option.get (Rig.Image.resolve p "double_index") in
-    let refs = Rig.Submission.[| write 0 ~at:0 |] in
-    let args = [| values ~threads:64 8 |] in
-    (t, p, prepare ~args t [| Rig.Submission.launch ~refs fn ~params:8 |],
-     [| out |])
-  in
-  (* [double_index] over 64 work-items, its arguments in Mapped memory, which
-     each step rewrites through Buffer.write, as compiled code would. *)
-  let mapped_args () =
-    let t = dev () in
-    let p, base = load t in
-    let gpu = (A.capability t.g).gpu in
-    let out = B.create t.d 256 in
-    let args = B.create ~memory:Mapped t.d 8 in
-    let encode args =
-      encode (dispatch gpu (kernel "double_index") ~base ~args ~threads:64)
-    in
-    let ws = B.create Rig.host (String.length (encode 0)) in
-    let s =
-      prepare ~keep:p
-        ~fixed:[ (args, Read); (out, Read_write) ]
-        t
-        [| Rig.Submission.words ws |]
-    in
-    let address = Rig.Submission.address (fst s) in
-    let bytes = encode (address args) in
-    B.blit_from_string bytes 0 ws 0 (String.length bytes);
-    (t, p, args, address out, s)
   in
   (* One launch of [args.cl]'s [name] over [groups] groups of 32 work-items,
      with [params] bytes of parameters, the first the address of a word per
@@ -313,20 +197,12 @@ let launch_rows ~mapped =
           Bytes.set_int32_le b (16 + (4 * i)) (Int32.of_int w)
         done)
   in
-  (* [scalars]' 256 bytes, which each wave reads by scalar loads, as most
-     kernels read their arguments. *)
-  let scalar_args =
-    reading "scalars" ~params:256 ~groups:1024 (fun b ->
-        for i = 0 to 61 do
-          Bytes.set_int32_le b (8 + (4 * i)) (Int32.of_int i)
-        done)
-  in
   let launched (t, _, (s, args), buffers) =
     let p = Rig.submit s ~buffers ~args in
     t.v <- Rig.Point.value p;
     wait t
   in
-  let rows =
+  Thumper.group "launch"
     [
       row "1" (launching 1) (fun (t, _, s) -> run t s);
       row "64" (launching 64) (fun (t, _, s) -> run t s);
@@ -336,17 +212,8 @@ let launch_rows ~mapped =
             submit t s
           done;
           wait t);
-      row "1-params" params launched;
       row "1024-4KiB-args" lap_args launched;
-      row "1024-256B-args" scalar_args launched;
     ]
-  in
-  let written (t, _, args, out, s) =
-    B.write args Bigarray.int64 (fun a -> a.{0} <- Int64.of_int out);
-    run t s
-  in
-  Thumper.group "launch"
-    (rows @ if mapped then [ row "1-mapped-args" mapped_args written ] else [])
 
 let copy_rows =
   let n = 256 * mib in
@@ -362,27 +229,12 @@ let copy_rows =
   let copy_row name n kinds =
     row name (copying n kinds) (fun (t, s) -> run t s)
   in
-  let both () =
-    let t = dev () in
-    let h2d = copy t ~dst:Device ~src:Pinned n in
-    let d2h = copy t ~dst:Pinned ~src:Device n in
-    (t, prepare t [| h2d; d2h |])
-  in
-  let host_n = 64 * mib in
-  let pinned () =
-    let t = dev () in
-    let r = Option.get (A.alloc t.g Rig_edge.Pinned host_n) in
-    write (host r) (String.make host_n '\001');
-    (t, host r)
-  in
   Thumper.group "copy"
     [
       copy_row "h2d-256MiB" n (B.Device, B.Pinned);
       copy_row "d2h-256MiB" n (B.Pinned, B.Device);
       copy_row "d2d-256MiB" n (B.Device, B.Device);
       copy_row "16B" 16 (B.Device, B.Device);
-      row "bidir-256MiB" both (fun (t, s) -> run t s);
-      row "host-read-pinned" pinned (fun (_, p) -> read p host_n);
     ]
 
 (* Boxes within the GPU's memory, as a strided view's copy submits them
@@ -503,9 +355,6 @@ let () =
       if pci then Thumper.Config.(deadline pci_deadline default)
       else Thumper.Config.default
     in
-    let mapped = makes_mapped () in
-    let release_rows = release_rows ~mapped ~dma:(gives_device ()) in
-    let launch_rows = launch_rows ~mapped in
     exit
     @@ Thumper.run ~config "rig_amd"
          ((if pci then [ open_rows ] else [])

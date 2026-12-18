@@ -3,14 +3,12 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* Host memory for the AMD bench's rows: pages the GPU maps, and reads and
-   writes of memory the host addresses. A failing call raises Failure with
-   its step and errno. Every stub holds the runtime. */
+/* Host memory for the AMD bench's rows: pages the GPU maps. A failing call
+   raises Failure with its step and errno. Every stub holds the runtime. */
 
 #define _GNU_SOURCE
 
 #include <errno.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,22 +17,6 @@
 #include <caml/fail.h>
 #include <caml/memory.h>
 #include <caml/mlvalues.h>
-
-#define Addr_val(v) ((void *)Long_val(v))
-
-/* Reads the [v_n] bytes at [v_p], 8 at a time: their sum. */
-value rig_amd_bench_read(value v_p, value v_n) {
-  const volatile uint64_t *p = Addr_val(v_p);
-  size_t n = (size_t)Long_val(v_n) / 8;
-  uint64_t s = 0;
-  for (size_t i = 0; i < n; i++) s += p[i];
-  return Val_long((intnat)s);
-}
-
-value rig_amd_bench_write(value v_p, value v_s) {
-  memcpy(Addr_val(v_p), String_val(v_s), caml_string_length(v_s));
-  return Val_unit;
-}
 
 #ifdef __linux__
 

@@ -3,11 +3,9 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Runs of programs, each row beside the floor that bounds it: the same
-   submissions made by hand and submitted with Rig.submit. A row's distance to
-   its floor is rig.program's share of a run. The step row times what a compiled
-   decode step's host does: its own devices' submissions and the runs it hands
-   to another machine, through a loopback [rig agent]. *)
+(* Runs of programs. The step row times what a compiled decode step's host does:
+   its own devices' submissions and the runs it hands to another machine,
+   through a loopback [rig agent]. *)
 
 module B = Rig.Buffer
 module Sub = Rig.Submission
@@ -89,47 +87,11 @@ let described steps () =
   in
   { ps; go = (fun () -> ignore (G.run p frame)); n = 0 }
 
-(* The same submissions, made by hand: one per step, each one's values made
-   once. *)
-let by_hand steps () =
-  let ds, ps, _ = fills steps in
-  let fills =
-    Array.map
-      (fun d ->
-        let image = Result.get_ok (Rig.Image.load d "functions") in
-        Option.get (Rig.Image.resolve image "fill"))
-      ds
-  in
-  let xs = Array.map (fun d -> [| B.create d 8 |]) ds in
-  let sub i =
-    let d = i land 1 in
-    let s =
-      Sub.make ds.(d)
-        [| Sub.launch ~refs:[| Sub.write 0 ~at:0 |] fills.(d) ~params:16 |]
-    in
-    let params = Bytes.make 16 '\000' in
-    Bytes.set_int64_le params 8 7L;
-    let args =
-      Sub.{ groups = (1, 1, 1); threads = (1, 1, 1); shared = 0; params }
-    in
-    (s, xs.(d), [| args |])
-  in
-  let subs = Array.init steps sub in
-  let go () =
-    Array.iter
-      (fun (s, buffers, args) -> ignore (Rig.submit s ~buffers ~args))
-      subs
-  in
-  { ps; go; n = 0 }
-
-(* One copy part of 8 bytes from memory into an input: from the memory's first
-   byte, or with [moving] from the byte a word of the run's ints names, so the
-   run passes a view of the memory. *)
-let copying ~moving () =
+(* One copy part of 8 bytes from memory into an input, from the byte a word of
+   the run's ints names, so the run passes a view of the memory. *)
+let copying () =
   let d, p = polled () in
-  let src_offset =
-    if moving then { G.add = 0; terms = [| (0, 8) |] } else fixed 0
-  in
+  let src_offset = { G.add = 0; terms = [| (0, 8) |] } in
   let t =
     {
       G.devices = [| Rig.arch d |];
@@ -179,15 +141,6 @@ let copying ~moving () =
   in
   { ps = [| p |]; go = (fun () -> ignore (G.run p' frame)); n = 0 }
 
-(* The same copy made by hand. *)
-let copy_by_hand () =
-  let d, p = polled () in
-  let src = B.view (B.create d 16) ~first:0 ~length:8 in
-  let s = Sub.make d [| Sub.copy ~src:(Buffer src) ~dst:(Slot 0) |] in
-  let buffers = [| B.create d 8 |] in
-  let go () = ignore (Rig.submit s ~buffers ~args:[||]) in
-  { ps = [| p |]; go; n = 0 }
-
 let polled_rows =
   let row name setup =
     Thumper.bench_with_setup ~setup name (fun r ->
@@ -195,15 +148,7 @@ let polled_rows =
         drained r)
   in
   Thumper.group "polled"
-    [
-      row "launch-1" (described 1);
-      row "floor-launch-1" (by_hand 1);
-      row "launches-64" (described 64);
-      row "floor-launches-64" (by_hand 64);
-      row "copy-1" (copying ~moving:false);
-      row "copy-moving-1" (copying ~moving:true);
-      row "floor-copy-1" copy_by_hand;
-    ]
+    [ row "launches-64" (described 64); row "copy-moving-1" copying ]
 
 (* A host step's orchestration around the same empty host launch. *)
 let empty_object () =
@@ -260,30 +205,11 @@ let host_step () =
   let p = Result.get_ok (G.load t [| Rig.host |]) in
   (p, { G.inputs = host_buffers (); ints = [||] })
 
-(* The same launch, submitted by hand. *)
-let host_submit () =
-  let image = Result.get_ok (Rig.Image.load Rig.host (empty_object ())) in
-  let refs = Sub.[| write 0 ~at:0; read 1 ~at:8 |] in
-  let fn = Option.get (Rig.Image.resolve image "empty") in
-  let s = Sub.make Rig.host [| Sub.launch ~refs fn ~params:16 |] in
-  let args =
-    Sub.
-      {
-        groups = (1, 1, 1);
-        threads = (1, 1, 1);
-        shared = 0;
-        params = Bytes.make 16 '\000';
-      }
-  in
-  (s, host_buffers (), [| args |])
-
 let host_rows =
   Thumper.group "host"
     [
       Thumper.bench_with_setup "call" ~setup:host_step (fun (p, frame) ->
           G.run p frame);
-      Thumper.bench_with_setup "floor-call" ~setup:host_submit
-        (fun (s, buffers, args) -> Rig.submit s ~buffers ~args);
     ]
 
 (* A decode step on two machines *)
@@ -573,21 +499,11 @@ let launches_of p =
   done;
   Rig.Point.wait !pt
 
-(* The floor: the same runs on a Polled device of this process that runs its
-   own queue, which no agent sits in front of. *)
-let filling_here () =
-  incr opened;
-  let d, _ = P.open_ ~runs:`Itself (strf "bench-fill:%d" !opened) in
-  filler d
-
 let agent_rows =
   Thumper.group "agent"
     [
       Thumper.bench_with_setup ~setup:filling ~teardown:filled
         (strf "fills-%d" launches) (fun f -> launches_of f.fprogram);
-      Thumper.bench_with_setup ~setup:filling_here
-        (strf "floor-fills-%d" launches)
-        launches_of;
     ]
 
 let () =

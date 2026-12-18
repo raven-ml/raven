@@ -3,8 +3,9 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** What the remote bench and its two-machine measurement share: the floors in
-    C, the caller's half of a rail's run, and the request the rows time.
+(** What the remote bench and its two-machine measurement share: the socket
+    options of a link, the floors in C, the caller's half of a rail's run, and
+    the request the rows time.
 
     Every function that waits releases the runtime. A failure crosses as a
     negated code: errno, or WSAGetLastError on Windows. *)
@@ -26,20 +27,6 @@ external echo : Unix.file_descr -> Rig_remote_abi.area -> int -> int -> int
   = "rig_remote_bench_echo"
 (** [echo fd buf in out] answers each [in] bytes received on [fd] with [out]
     bytes, through [buf], until the stream ends: [1] then, or a negated code. *)
-
-external stream_open : Unix.file_descr -> Unix.file_descr -> int -> nativeint
-  = "rig_remote_bench_stream_open"
-(** [stream_open out in n] is a stream of [n > 0] bytes a run from [out] to
-    [in], the two ends of one connection, whose own thread receives each run
-    whole; or [0n] if memory or a thread ran out. *)
-
-external stream_run : nativeint -> int = "rig_remote_bench_stream_run"
-(** [stream_run st] sends a run's bytes and waits until they arrived: [0], [1]
-    if the stream ended, or a negated code. *)
-
-external stream_close : nativeint -> unit = "rig_remote_bench_stream_close"
-(** [stream_close st] shuts the connection down, ends the receiving thread and
-    frees [st]. The caller closes the sockets. *)
 
 (** {1:rails Rail runs} *)
 

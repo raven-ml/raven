@@ -141,7 +141,6 @@ let release_rows =
   in
   Thumper.group "release"
     [
-      row "driver" empty (fun (t, s) -> run t s);
       row "switch" switching (fun (t, copy, empty) ->
           run t (if t.v land 1 = 0 then copy else empty));
       row "no-wait-100" empty (fun (t, s) ->
@@ -153,11 +152,10 @@ let release_rows =
 
 (* [n] launches as parts of one submission. A submit of one launches plain; a
    longer one plays through the graph of its functions, which its second play
-   made, and rewrites no node, so 31, 32, 33 and 64 time a graph's launch by its
-   length. [4096-parts] shows what the driver's ordering costs per part of a
-   large submission. [interleaved-8] alternates two submissions of 8 launches of
-   different functions, [empty] and [double_index], each played through its own
-   graph. *)
+   made, and rewrites no node, so 64 times a graph's launch. [4096-parts] shows
+   what the driver's ordering costs per part of a large submission.
+   [interleaved-8] alternates two submissions of 8 launches of different
+   functions, [empty] and [double_index], each played through its own graph. *)
 let launch_rows =
   let launching n () =
     let t = dev () in
@@ -169,14 +167,9 @@ let launch_rows =
   in
   let launch n = row (string_of_int n) (launching n) (fun (t, s) -> run t s) in
   Thumper.group "launch"
-    (List.map launch [ 1; 2; 8; 31; 32; 33; 64 ]
+    (List.map launch [ 1; 64 ]
     @ [
         row "4096-parts" (launching 4096) (fun (t, s) -> run t s);
-        row "submits-64" (launching 1) (fun (t, s) ->
-            for _ = 1 to 64 do
-              submit t s
-            done;
-            wait t);
         row "interleaved-8" interleaving (fun (t, even, odd) ->
             run t (if t.v land 1 = 0 then even else odd));
         row "layers-2x20" layering (fun (t, layers, buffers) ->
@@ -187,28 +180,11 @@ let launch_rows =
             wait t);
       ])
 
-let copy_rows =
-  let n = 256 * mib in
-  let copying (dst, src) () =
-    let t = dev () in
-    let create m = Rig.Buffer.create ~memory:m t.d n in
-    let dst = create dst and src = create src in
-    Rig.Buffer.fill src 'w';
-    (t, prepare t Rig.Submission.[| copy ~src:(Buffer src) ~dst:(Buffer dst) |])
-  in
-  let copy name kinds = row name (copying kinds) (fun (t, s) -> run t s) in
-  Thumper.group "copy"
-    [
-      copy "h2d-256MiB" (Device, Pinned);
-      copy "d2h-256MiB" (Pinned, Device);
-      copy "d2d-256MiB" (Device, Device);
-    ]
-
 let alloc_rows =
   let alloc name n =
     row name dev (fun t -> C.free t.g (Option.get (C.alloc t.g Device n)))
   in
-  Thumper.group "alloc" [ alloc "64KiB" (64 * kib); alloc "64MiB" (64 * mib) ]
+  Thumper.group "alloc" [ alloc "64MiB" (64 * mib) ]
 
 let map_host_rows =
   let n = 256 * mib in
@@ -260,7 +236,6 @@ let () =
          [
            release_rows;
            launch_rows;
-           copy_rows;
            alloc_rows;
            map_host_rows;
            image_rows;
