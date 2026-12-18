@@ -611,96 +611,8 @@ let close_device () =
   equal string "the host goes on"
     (read (far_of_string m.host "the host goes on"))
 
-(* A peer that reads every frame and never closes: the job closes, and stays
-   closing, from [Link.close] on. [closing ()] holds once its close came. *)
-let silent_peer p =
-  let closing = Atomic.make false in
-  let b = Bytes.create 4096 in
-  let rec drain () =
-    let n = try Unix.read p b 0 9 with Unix.Unix_error _ -> 0 in
-    if n = 9 then begin
-      let len = Int64.to_int (Bytes.get_int64_le b 0) in
-      if Char.code (Bytes.get b 8) = 10 then Atomic.set closing true;
-      let rec skip k =
-        if k > 0 then
-          let r =
-            try Unix.read p b 0 (min k 4096) with Unix.Unix_error _ -> 0
-          in
-          if r > 0 then skip (k - r)
-      in
-      skip len;
-      drain ()
-    end
-  in
-  let drained = spawn drain in
-  ((fun () -> Atomic.get closing), drained)
-
-(* The hand-over refuses a closing job's work; its reason names the close. *)
-let closing_handover () =
-  with_job @@ fun job ->
-  let d, p = connected () in
-  let closing, drained = silent_peer p in
-  let far = Link.make job d ~name:"far" ~peer:(Wire.Agent 1) in
-  let machine = fresh_machine () in
-  let host =
-    ok_or_fail
-      (Rig.open_host ~machine
-         (Proxy.device far (account 0 ~reaches:[])
-            (Rig_remote_abi.Host { machine; rail = no_rails })))
-  in
-  let closed = spawn (fun () -> Link.close job) in
-  Fun.protect
-    ~finally:(fun () ->
-      Link.fail job "the test ended";
-      (* A failed link reads its peer until the peer's stream ends. *)
-      Unix.shutdown p Unix.SHUTDOWN_SEND;
-      closed ();
-      Unix.close p;
-      drained ();
-      Rig.close host)
-    (fun () ->
-      until ~what:"the close" closing;
-      let words = host_buffer "\001\000\000\000" in
-      let s =
-        Sub.make host
-          [|
-            Sub.words words;
-          |]
-      in
-      match submit s with
-      | _ -> fail "a closing job took a hand-over"
-      | exception Rig.Lost (_, why) ->
-          contains ~msg:"the reason" ~sub:"clos" why)
-
-(* [n] bytes of [p], fewer once its stream ended. *)
-let read_n p n =
-  let b = Bytes.create n in
-  let rec go k =
-    if k = n then k
-    else
-      match Unix.read p b k (n - k) with
-      | 0 -> k
-      | r -> go (k + r)
-      | exception Unix.Unix_error _ -> k
-  in
-  Bytes.sub_string b 0 (go 0)
-
-(* Answers the request [p] reads next, an allocation, that it succeeded: the
-   allocation's id, the u64 after the request's tag. *)
-let grant_alloc p =
-  let h = read_n p 9 in
-  if String.length h < 9 then fail "the link ended before its request";
-  let request = read_n p (Int64.to_int (String.get_int64_le h 0)) in
-  let answer = "\000\001" in
-  let frame = Bytes.create (9 + String.length answer) in
-  Bytes.set_int64_le frame 0 (Int64.of_int (String.length answer));
-  Bytes.set frame 8 '\002';
-  Bytes.blit_string answer 0 frame 9 (String.length answer);
-  ignore (Unix.write p frame 0 (Bytes.length frame));
-  Int64.to_int (String.get_int64_le request 1)
-
-(* The host device of a job with one link, whose peer end [p] the test
-   serves, for [f host p]. *)
+(* The host device of a job with one link, whose peer end [p] the test serves,
+   for [f job host p]. *)
 let with_raw_host f =
   with_job @@ fun job ->
   let d, p = connected () in
@@ -717,14 +629,46 @@ let with_raw_host f =
       Link.fail job "the test ended";
       Unix.close p;
       Rig.close host)
-    (fun () -> f host p)
+    (fun () -> f job host p)
+
+(* Once the peer has read the close, the job is closing until it answers. The
+   hand-over must be refused and its reason must name the close. *)
+let closing_handover () =
+  with_raw_host @@ fun job host p ->
+  let closed = spawn (fun () -> Link.close job) in
+  Fun.protect
+    ~finally:(fun () ->
+      Link.fail job "the test ended";
+      Unix.shutdown p Unix.SHUTDOWN_SEND;
+      closed ())
+    (fun () ->
+      equal ~msg:"the close" (pair int string) (k_close, "") (require_frame p);
+      let words = host_buffer "\001\000\000\000" in
+      let s =
+        Sub.make host
+          [|
+            Sub.words words;
+          |]
+      in
+      match submit s with
+      | _ -> fail "a closing job took a hand-over"
+      | exception Rig.Lost (_, why) ->
+          contains ~msg:"the reason" ~sub:"clos" why)
+
+(* Answers the request [p] reads next, an allocation, that it succeeded: the
+   allocation's id, the u64 after the request's tag. *)
+let grant_alloc p =
+  let kind, request = require_frame p in
+  equal ~msg:"the allocation request" int k_request kind;
+  write p (frame k_answer "\000\001");
+  Int64.to_int (String.get_int64_le request 1)
 
 (* A hand-over sends its frame itself: to a peer that reads nothing, a copy from
    this process's memory larger than the sockets hold returns only once the peer
    took the frame. *)
 let handover_sends () =
   let n = 64 lsl 20 in
-  with_raw_host @@ fun host p ->
+  with_raw_host @@ fun _ host p ->
   let region = spawn (fun () -> B.create host n) in
   ignore (grant_alloc p : int);
   let dst = region () in
@@ -732,16 +676,16 @@ let handover_sends () =
   let returned, submitted =
     watch (fun () -> submit (copy_submission host ~src ~dst))
   in
-  (* Waits for the hand-over's first byte. *)
-  ignore (Unix.select [ p ] [] [] (-1.));
+  (* Keep the payload unread until the sender has had a chance to return. A beat
+     can come before the hand-over. *)
+  let kind, size = require_some (read_header p) in
   Thread.delay 0.2;
   let early = returned () in
-  let h = read_n p 9 in
-  let payload = read_n p (Int64.to_int (String.get_int64_le h 0)) in
+  let bytes = payload ~limit:(2 * n) p size in
   ignore (submitted ());
-  equal ~msg:"returned while its peer read nothing" bool false early;
-  equal ~msg:"the frame's kind" int 3 (Char.code h.[8]);
-  less ~msg:"the hand-over's bytes" int ~than:(String.length payload) n
+  equal ~msg:"returned before the peer took the payload" bool false early;
+  equal ~msg:"the frame's kind" int k_handover kind;
+  less ~msg:"the hand-over's bytes" int ~than:(String.length bytes) n
 
 (* A second proxy of one account would take the first's place in the link's
    table, and the first's reports would never reach it. *)

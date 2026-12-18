@@ -31,28 +31,6 @@ let call_ready image ~out ~counts ~fn v c =
   in
   ignore (Rig.submit s ~buffers:[| out; counts |] ~args:[| args |])
 
-let read fd n =
-  let b = Bytes.create n in
-  let rec loop off =
-    if off = n then Bytes.unsafe_to_string b
-    else
-      match Unix.read fd b off (n - off) with
-      | 0 -> failf "peer ended after %d of %d bytes" off n
-      | got -> loop (off + got)
-  in
-  loop 0
-
-let rec frame fd =
-  let h = read fd 9 in
-  let payload = read fd (Int64.to_int (String.get_int64_le h 0)) in
-  if Char.code h.[8] = 8 then frame fd else (Char.code h.[8], payload)
-
-(* [s] as wire.mli lays a string out: its length (u32), then its bytes. *)
-let str s =
-  let n = Bytes.create 4 in
-  Bytes.set_int32_le n 0 (Int32.of_int (String.length s));
-  Bytes.to_string n ^ s
-
 let connected = tcp_pair ~send:small_buffer
 
 (* The silence bound of every scene's job: an hour, past any scene's end. The
@@ -91,9 +69,9 @@ let joined_release () =
     ~fn:e.ready_fn 0 2;
   Probe.resume ();
   let dropping = spawn (fun () -> Link.drop link 99) in
-  let kind, payload = frame peer in
+  let kind, payload = require_frame peer in
   let rec after acc =
-    match frame peer with 7, _ -> after (acc + 1) | k, p -> (acc, k, p)
+    match require_frame peer with 7, _ -> after (acc + 1) | k, p -> (acc, k, p)
   in
   let extra, next, dropped = after 0 in
   first ();
@@ -160,7 +138,7 @@ let sent_after_failure () =
   let failing =
     spawn (fun () -> Link.fail job "failed before publishing sent")
   in
-  equal ~msg:"the other link" int 9 (fst (frame peer));
+  equal ~msg:"the other link" int 9 (fst (require_frame peer));
   Probe.resume ();
   failing ();
   Link.release_rail link 4;
@@ -168,18 +146,8 @@ let sent_after_failure () =
 
 let arrived_after_failure () =
   with_rail ~send:[||] ~receive:[| transfer |] @@ fun job link peer e ->
-  let frame = Bytes.make 30 '\000' in
-  Bytes.set_int64_le frame 0 21L;
-  Bytes.set frame 8 '\007';
-  Bytes.set_int64_le frame 9 4L;
-  Bytes.set_int64_le frame 17 1L;
-  Bytes.blit_string "hello" 0 frame 25 5;
   Probe.arm Arrived;
-  let rec write at =
-    if at < Bytes.length frame then
-      write (at + Unix.write peer frame at (Bytes.length frame - at))
-  in
-  write 0;
+  write peer (frame k_rail (u64 4 ^ u64 1 ^ "hello"));
   Rig_support.naming "arrived publication is held" Probe.held;
   Link.fail job "failed before publishing arrived";
   Probe.resume ();
@@ -210,16 +178,16 @@ let partial_before_abort () =
   Probe.arm Sending;
   e.ready 1;
   Rig_support.naming "the sender holds the partial transfer" Probe.held;
-  let h = read peer 9 in
-  equal ~msg:"the begun frame's kind and length" (pair int int)
-    (7, 16 + size)
-    (Char.code h.[8], Int64.to_int (String.get_int64_le h 0));
+  equal ~msg:"the begun frame's kind and length"
+    (option (pair int int))
+    (Some (k_rail, 16 + size))
+    (read_header peer);
   let why = "failed mid-transfer" in
   let failing = spawn (fun () -> Link.fail job why) in
-  let other = frame peer2 in
+  let other = require_frame peer2 in
   Probe.resume ();
-  let rail = read peer (16 + size) in
-  let last = frame peer in
+  let rail = payload peer (16 + size) in
+  let last = require_frame peer in
   failing ();
   let abort = (9, str why) in
   equal ~msg:"the other link" (pair int string) abort other;

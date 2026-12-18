@@ -35,10 +35,6 @@ let call_ready image ~out ~counts ~fn v c =
   in
   ignore (Rig.submit s ~buffers:[| out; counts |] ~args:[| args |])
 
-(* Frames' kinds, as wire.mli numbers them. *)
-
-(* A request's error: the agent refused it, or the job failed. *)
-
 (* A request's error as one reason, as the model below states it. *)
 let reason r = Result.map_error (function `Refused w | `Failed w -> w) r
 
@@ -46,40 +42,6 @@ let refused =
   Testable.structural ~pp:(fun ppf -> function
     | `Refused why -> Format.fprintf ppf "refused: %S" why
     | `Failed why -> Format.fprintf ppf "failed: %S" why)
-
-let k_request = 1
-let k_answer = 2
-let k_handover = 3
-let k_drop = 4
-let k_word = 5
-let k_bytes = 6
-let k_rail = 7
-let k_beat = 8
-let k_abort = 9
-let k_close = 10
-
-(* Bytes *)
-
-let u32 n =
-  let b = Bytes.create 4 in
-  Bytes.set_int32_le b 0 (Int32.of_int n);
-  Bytes.to_string b
-
-let u64 n =
-  let b = Bytes.create 8 in
-  Bytes.set_int64_le b 0 (Int64.of_int n);
-  Bytes.to_string b
-
-(* A u64 of any bits, which [u64] cannot write past [max_int]. *)
-let u64_bits v =
-  let b = Bytes.create 8 in
-  Bytes.set_int64_le b 0 v;
-  Bytes.to_string b
-
-let str s = u32 (String.length s) ^ s
-
-let frame kind payload =
-  u64 (String.length payload) ^ String.make 1 (Char.chr kind) ^ payload
 
 let of_area (a : Rig_remote_abi.area) =
   String.init (Bigarray.Array1.dim a) (fun i -> a.{i})
@@ -91,21 +53,6 @@ let pp_bytes ppf s =
 (* Sockets and threads *)
 
 let connected = tcp_pair ~receive:small_buffer
-
-(* The next [n] bytes of [fd], fewer if its stream ends first. *)
-let read_n fd n =
-  let b = Bytes.create n in
-  let rec go off =
-    if off = n then off
-    else
-      match Unix.read fd b off (n - off) with
-      | 0 -> off
-      | k -> go (off + k)
-      | exception Unix.Unix_error (Unix.ECONNRESET, _, _) -> off
-  in
-  Bytes.sub_string b 0 (go 0)
-
-let write fd s = ignore (Unix.write_substring fd s 0 (String.length s))
 
 let timed f =
   let t0 = Rig_clock.now () in
@@ -123,36 +70,7 @@ let within j ~what f =
     (fun () -> Rig_support.await what finished);
   join ()
 
-(* Raw frames *)
-
-(* The next frame of [fd], its kind and payload, or [None] once its stream
-   ends. *)
-let read_frame fd =
-  let h = read_n fd 9 in
-  if String.length h < 9 then None
-  else
-    let n = Int64.to_int (String.get_int64_le h 0) in
-    if n < 0 || n > 1 lsl 24 then failf "a frame of %d bytes" n;
-    let p = read_n fd n in
-    if String.length p < n then None else Some (Char.code h.[8], p)
-
-(* The frames of [fd] other than beats, until its stream ends. *)
-let frames fd =
-  let rec go acc =
-    match read_frame fd with
-    | None -> List.rev acc
-    | Some (k, _) when k = k_beat -> go acc
-    | Some f -> go (f :: acc)
-  in
-  go []
-
 let kinds fd = List.map fst (frames fd)
-
-(* The next frame of [fd] other than a beat. *)
-let rec next_frame fd =
-  match read_frame fd with
-  | Some (k, _) when k = k_beat -> next_frame fd
-  | f -> f
 
 (* Witnesses *)
 
@@ -643,7 +561,7 @@ let failures =
 
 let beats () =
   with_raw @@ fun _ _ p ->
-  let f, took = timed (fun () -> read_frame p) in
+  let f, took = timed (fun () -> next_frame ~beats:true p) in
   equal (option frame_w) (Some (k_beat, "")) f;
   less float_exact ~than:1.5 took
 

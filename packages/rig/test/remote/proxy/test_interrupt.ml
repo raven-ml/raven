@@ -478,30 +478,13 @@ let in_child_break f =
   let l = Link.make j fd ~name:"peer" ~peer:(Wire.Agent 1) in
   f j l peer
 
-let read fd n =
-  let b = Bytes.create n in
-  let rec go off =
-    if off < n then
-      match Unix.read fd b off (n - off) with
-      | 0 -> failf "the stream ended after %d of %d bytes" off n
-      | k -> go (off + k)
-  in
-  go 0;
-  Bytes.unsafe_to_string b
-
-(* The next frame [fd] reads other than a beat: its kind and payload. *)
-let rec frame fd =
-  let h = read fd 9 in
-  let payload = read fd (Int64.to_int (String.get_int64_le h 0)) in
-  if Char.code h.[8] = 8 then frame fd else (Char.code h.[8], payload)
-
 (* A frame's kind, then a rail frame's id, count and byte count. *)
 let rail_frame (kind, p) =
   let u64 at = Int64.to_int (String.get_int64_le p at) in
   [ kind; u64 0; u64 8; String.length p - 16 ]
 
 (* A close frame, as wire.mli lays it out. *)
-let close_frame = String.make 8 '\000' ^ String.make 1 (Char.chr 10)
+let close_frame = frame k_close ""
 let mib = 1 lsl 20
 
 (* [reading fd] reads [fd]'s next frame on a thread that blocks SIGINT, so
@@ -509,7 +492,7 @@ let mib = 1 lsl 20
    {!rail_frame} gives it. *)
 let reading fd =
   let mask = Thread.sigmask Unix.SIG_BLOCK [ Sys.sigint ] in
-  let join = spawn (fun () -> rail_frame (frame fd)) in
+  let join = spawn (fun () -> rail_frame (require_frame fd)) in
   ignore (Thread.sigmask Unix.SIG_SETMASK mask);
   join
 
@@ -535,7 +518,7 @@ let break_in_post () =
     let dropped = holding l (fun () -> broken (fun () -> Link.drop l 99)) in
     let sent = sent () in
     Link.drop l 98;
-    let kind, p = frame peer in
+    let kind, p = require_frame peer in
     (dropped, sent, (kind, String.get_int64_le p 0))
   in
   equal ~msg:"the drop" string raised_break dropped;
@@ -555,9 +538,9 @@ let break_in_close () =
       | Link.Failed why -> "failed " ^ why
     in
     let closed = broken (fun () -> Link.close j) in
-    let sent = fst (frame peer) in
+    let sent = fst (require_frame peer) in
     let between = state () in
-    ignore (Unix.write_substring peer close_frame 0 9);
+    write peer close_frame;
     let again = outcome (fun () -> Link.close j) in
     (closed, sent, between, again, state ())
   in

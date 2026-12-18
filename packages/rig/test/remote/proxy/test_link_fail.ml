@@ -16,13 +16,6 @@ module Wire = Rig_remote_proxy.Wire
 module Link = Rig_remote_proxy.Link
 module Probe = Rig_remote_proxy.Probe
 
-(* wire.mli's frame kinds *)
-let k_request = 1
-let k_bytes = 6
-let k_rail = 7
-let k_beat = 8
-let k_abort = 9
-
 (* The seconds this suite's links bear a silent peer or one that reads nothing,
    their job's silence bound, shortened from link.mli's 10. The test's peers
    beat every tenth of it, so their silence fails a job before the fault a scene
@@ -54,42 +47,13 @@ let why = "the test fails the job"
 
 let connected = tcp_pair ~send:small_buffer ~receive:small_buffer
 
-(* The next [n] bytes of [fd], fewer if its stream ends first. A link that
-   closed while its peer writes resets the connection: ECONNRESET, ECONNABORTED
-   on Windows. *)
-let read_n fd n =
-  let b = Bytes.create n in
-  let rec go off =
-    if off = n then off
-    else
-      match Unix.read fd b off (min (n - off) 65536) with
-      | 0 -> off
-      | k -> go (off + k)
-      | exception
-          Unix.Unix_error ((Unix.ECONNRESET | Unix.ECONNABORTED), _, _) ->
-          off
-  in
-  Bytes.sub_string b 0 (go 0)
-
-(* The bytes of [fd] until its stream ends. *)
-let read_all fd =
-  let buf = Buffer.create 65536 in
-  let rec go () =
-    let s = read_n fd 65536 in
-    Buffer.add_string buf s;
-    if String.length s = 65536 then go ()
-  in
-  go ();
-  Buffer.contents buf
-
-let write fd s = ignore (Unix.write_substring fd s 0 (String.length s))
-
 (* Writes [chunk] to the non-blocking [fd] until it takes none: whether it took
    any. *)
 let takes fd chunk =
   let rec go took =
-    match write fd chunk with
-    | () -> go true
+    match Unix.write_substring fd chunk 0 (String.length chunk) with
+    | 0 -> took
+    | _ -> go true
     | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> took
   in
   go false
@@ -136,37 +100,7 @@ let drain fd =
 
 (* Frames *)
 
-let str s =
-  let n = Bytes.create 4 in
-  Bytes.set_int32_le n 0 (Int32.of_int (String.length s));
-  Bytes.to_string n ^ s
-
-let beat =
-  let b = Bytes.make 9 '\000' in
-  Bytes.set b 8 (Char.chr k_beat);
-  Bytes.to_string b
-
-(* The kind and payload length of the next frame of [fd] other than a beat, or
-   [None] once its stream ends. *)
-let rec header fd =
-  let h = read_n fd 9 in
-  if String.length h < 9 then None
-  else
-    let n = Int64.to_int (String.get_int64_le h 0) and k = Char.code h.[8] in
-    if k = k_beat then header fd else Some (k, n)
-
-(* The frames of [fd] other than beats, until its stream ends: a link ends its
-   stream after its abort. *)
-let frames fd =
-  let rec go acc =
-    match header fd with
-    | None -> List.rev acc
-    | Some (k, n) ->
-        let p = read_n fd n in
-        if String.length p < n then failf "a frame of kind %d cut" k;
-        go ((k, p) :: acc)
-  in
-  go []
+let beat = frame k_beat ""
 
 (* The seconds between a peer's beats, a tenth of the bound, as a link's own
    come, and between its thread's looks at whether to stop. *)
@@ -291,8 +225,8 @@ let waiters s =
   let eh = Link.rail s.h ~id:1 ~send:[| t5 |] ~receive:[| t5 |] in
   let waited = spawn (fun () -> Proxy_machine.outcome s.job) in
   let requested = spawn (fun () -> Link.request s.h (Wire.Open "MEM")) in
-  (match header s.q with
-  | Some (k, n) when k = k_request -> ignore (read_n s.q n)
+  (match next_frame s.q with
+  | Some (k, _) when k = k_request -> ()
   | _ -> fail "the other link's peer was sent no request");
   fun ?received cause ->
     equal ~msg:"the job" state (Link.Failed cause) (waited ());
@@ -367,11 +301,7 @@ let seen_first () =
   Probe.arm Failing;
   let failed = spawn (fun () -> Link.fail s.job why) in
   Rig_support.naming "the failing thread is held" Probe.held;
-  let first =
-    match header s.q with
-    | Some (k, n) -> Some (k, read_n s.q n)
-    | None -> None
-  in
+  let first = next_frame s.q in
   Probe.resume ();
   failed ();
   equal ~msg:"the other link's peer's first frame" (option frame)
@@ -392,7 +322,7 @@ let started s kind byte =
   equal ~msg:"the frame"
     (option (pair int int))
     (Some (kind, fields + large))
-    (header s.p);
+    (read_header s.p);
   equal ~msg:"the two fields" int fields (String.length (read_n s.p fields));
   equal ~msg:"the first byte" string (String.make 1 byte) (read_n s.p 1)
 

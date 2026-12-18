@@ -23,11 +23,6 @@ let limit = 10.
 
 (* Bytes *)
 
-let u32 n =
-  let b = Bytes.create 4 in
-  Bytes.set_int32_le b 0 (Int32.of_int n);
-  Bytes.to_string b
-
 (* The protocol's version, as wire.mli states it. *)
 let version = 19
 
@@ -42,42 +37,6 @@ let pp_bytes ppf s =
   else Format.fprintf ppf "%d bytes %S..." (String.length s) (String.sub s 0 16)
 
 (* Sockets *)
-
-(* Whether a read or a write failed because the other end closed: [EPIPE] or
-   [ECONNRESET] on POSIX systems, [ECONNABORTED] too on Windows. *)
-let closed_by_peer = function
-  | Unix.Unix_error ((EPIPE | ECONNRESET | ECONNABORTED), _, _) -> true
-  | _ -> false
-
-(* The next [n] bytes of [fd], fewer if its stream ends first. *)
-let read_n fd n =
-  let b = Bytes.create n in
-  let rec go off =
-    if off = n then off
-    else
-      match Unix.read fd b off (n - off) with
-      | 0 -> off
-      | k -> go (off + k)
-      | exception e when closed_by_peer e -> off
-  in
-  Bytes.sub_string b 0 (go 0)
-
-(* Every byte of [fd] until its stream ends. *)
-let read_all fd =
-  let buf = Buffer.create 64 in
-  let b = Bytes.create 4096 in
-  let rec go () =
-    match Unix.read fd b 0 (Bytes.length b) with
-    | 0 -> ()
-    | k ->
-        Buffer.add_subbytes buf b 0 k;
-        go ()
-    | exception e when closed_by_peer e -> ()
-  in
-  go ();
-  Buffer.contents buf
-
-let write fd s = ignore (Unix.write_substring fd s 0 (String.length s))
 
 (* Whether a byte of [fd] is ready within [s] seconds. *)
 let readable fd s =
