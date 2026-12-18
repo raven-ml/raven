@@ -4047,10 +4047,29 @@ let session_tests =
       session_artifact_tests;
     ]
 
+(* Run first so the two writers share the first read of the host identity. *)
+let first_writers =
+  test "two domains can start their first sessions together" (fun () ->
+      let store = new_store () in
+      let ready = Semaphore.Binary.make false in
+      let write () = Session.finish (start store) in
+      let other =
+        Domain.spawn (fun () ->
+            Semaphore.Binary.release ready;
+            write ())
+      in
+      Fun.protect
+        ~finally:(fun () -> Domain.join other)
+        (fun () ->
+          Semaphore.Binary.acquire ready;
+          write ());
+      equal int 2 (List.length (Store.runs store)))
+
 let () =
   exit
     (run "munin"
        [
+         first_writers;
          store_format_tests;
          value_tests;
          provenance_tests;

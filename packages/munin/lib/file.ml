@@ -172,14 +172,18 @@ let cpu_model () =
           | _ -> None)
         (lines "/proc/cpuinfo")
 
+(* The first sessions on two domains can both ask for an identity before either
+   read has finished. *)
+let once read =
+  let mutex = Mutex.create () and value = Lazy.from_fun read in
+  let get () = Lazy.force value in
+  fun () -> Mutex.protect mutex get
+
 let boot_id =
-  let id =
-    lazy
-      (match read_small "/proc/sys/kernel/random/boot_id" with
+  once (fun () ->
+      match read_small "/proc/sys/kernel/random/boot_id" with
       | Some s when String.trim s <> "" -> Some (String.trim s)
       | _ -> sysctl_string "kern.bootsessionuuid")
-  in
-  fun () -> Lazy.force id
 
 (* Linux: the "btime" line of /proc/stat, seconds since the epoch. *)
 let boot_time () =
@@ -234,23 +238,20 @@ let digest_string s =
 let machine_key = "munin"
 
 let machine_id =
-  let id =
-    lazy
-      (let text =
-         match read_small "/etc/machine-id" with
-         | Some s ->
-             let s = String.trim s in
-             if String.length s = 32 then Some s else None
-         | None -> platform_uuid ()
-       in
-       Option.map
-         (fun t ->
-           let h = hasher ~key:machine_key () in
-           feed h (Bytes.of_string t) 0 (String.length t);
-           hex h)
-         text)
-  in
-  fun () -> Lazy.force id
+  once (fun () ->
+      let text =
+        match read_small "/etc/machine-id" with
+        | Some s ->
+            let s = String.trim s in
+            if String.length s = 32 then Some s else None
+        | None -> platform_uuid ()
+      in
+      Option.map
+        (fun t ->
+          let h = hasher ~key:machine_key () in
+          feed h (Bytes.of_string t) 0 (String.length t);
+          hex h)
+        text)
 
 (* Locks *)
 
