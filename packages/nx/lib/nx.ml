@@ -486,8 +486,8 @@ let sync x =
 let wait_checks = Check.wait_all
 
 (* A read in two steps: [read_copy] submits the copy, before any wait
-   ({!Check} says why), and [read_wait] waits for it and raises the oldest
-   failed check. The array may be [x]'s own, whose work may still run. *)
+   ({!Check.raise_oldest} says why), and [read_wait] waits for it and raises the
+   oldest failed check. The array may be [x]'s own, whose work may still run. *)
 let read_copy ~by x =
   let live = readable ~by x in
   (live, Exec.on_host ~by live)

@@ -3,25 +3,15 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Pending checks: the failures of checks off the host that waits raise,
-    which [Nx]'s waiting section states.
+(** Pending checks: the failures of checks off the host that waits raise, as
+    [Nx]'s waiting section states.
 
     A {e check} is a [Check] operation: boolean {e flags} [ok], {e data} of
-    their shape, and [fail], which makes the exception of the first false
-    flag in C order from its index and the data's elements there. On another
-    set than the host, {!Eval} reads a check at its issue where reading its
-    flags and data waits for nothing ({!written}): a passing one leaves no
-    trace and a failing one is kept as the builder of its exception, its
-    position and elements read on the host ({!add_read}). Otherwise it
-    computes the check as its partition ({!Eval.partition}) without reading
-    it: the check of one flag on one device, whose data are, for several
-    flags, the first false position and each datum's element there. It
-    copies that flag and those elements into memory the host addresses and
-    hands this module the {e pending} check ({!add}). On a device whose
-    memory the host addresses, the pending check holds that flag and those
-    elements in place instead, under a keep ({!Rig.Buffer.val-keep}) that
-    ends once the check is read, since a copy there would make the host wait
-    for the work that writes them.
+    their shape, and [fail], which makes the exception of the first false flag
+    in C order from its index and the data's elements there. {!Eval} issues each
+    check off the host and hands it here: read at its issue where that waits for
+    nothing ({!add_read}), and otherwise as a {e pending} check of one flag on
+    one device, which a later read reads ({!add}).
 
     The pending checks and failures are the process's, by set: every domain and
     systhread reaches them, and a set with none has no entry. Each check has a
@@ -42,27 +32,12 @@
     raises no failure, which would replace the one being built. {!wait_all}
     reads the checks of every set in stamp order.
 
-    Once a pending check's reduction, and its copy, are submitted, it records
-    the value its device has submitted ({!Rig.submitted}). Adding a check to a
-    set then reads that set's earlier unread checks whose reading waits for
-    nothing, where no other reader holds the claim, so that an issue never
-    waits for one: on a device the new check computes on, once the device has
-    reported that value ({!Rig.signaled}), which commits no work and waits
-    for none; on another, which may get no more work, as
-    {!Rig.Buffer.reached} finds it, which commits that device's work; and for
-    a check read in place, once its kept buffers are {!written}. It reads
-    them oldest first and stops at the first still running. A passing check
-    goes, and a failing one stays as its failure until a wait raises it. A
-    device reports its work at most its driver's batch of values late while
-    work is submitted on it, so the unread checks no wait follows are those
-    of the work in flight and of that batch; on a domain whose submits stop,
-    they stay until a wait.
+    Adding a check to a set reads that set's earlier unread checks whose reading
+    waits for nothing, oldest first, stopping at the first still running, where
+    no other reader holds the claim, so that an issue never waits. A passing
+    check goes, and a failing one stays as its failure until a wait raises it.
 
-    This module lies above {!Exec} and below {!Eval}, [Rng] and [Nx]. A read of
-    [Nx]'s, and a placement onto the host, submits its copy first and raises
-    what the value's set has pending after ({!raise_oldest}): work that another
-    domain submits during a wait made first would go ahead of the copy, which
-    would then wait for it. *)
+    This module lies above {!Exec} and below {!Eval}, [Rng] and [Nx]. *)
 
 val written : own:bool -> Rig.Buffer.t list -> bool
 (** [written ~own bs] is whether a host read of the buffers [bs] waits for
@@ -88,8 +63,12 @@ type pending = {
 
 val add : devices:Rig.t list -> int -> pending -> unit
 (** [add ~devices n c] adds [c] to the pending checks of the set numbered [n]
-    ({!Devices.number}), then reads that set's earlier checks as stated
-    above, [devices] being those [c] computed on.
+    ({!Devices.number}), then reads that set's earlier checks as stated above,
+    [devices] being those [c] computed on. An earlier check on one of [devices]
+    reads once its device reports its [mark] ({!Rig.signaled}), which commits
+    nothing; one on another device, which may get no more work, asks its buffer
+    ({!Rig.Buffer.reached}), which commits that device's work. A check read in
+    place also waits for its kept buffers ({!written}).
 
     Raises what reading an earlier check raises, such as {!Rig.Lost}, with
     [c] added. *)
@@ -102,7 +81,9 @@ val add_read : devices:Rig.t list -> int -> (unit -> exn) option -> unit
 val raise_oldest : ('v, 's, 'd) Value.t -> unit
 (** [raise_oldest x] raises the oldest failure pending on [x]'s set as stated
     above, unless it runs inside the build of a failure's exception. It waits
-    for the checks it reads, and not for [x].
+    for the checks it reads, and not for [x]. A read of [x] on the host submits
+    its copy first and calls it after: work that another domain submits during a
+    wait made first would go ahead of the copy, which would then wait for it.
 
     Raises that failure: what its [fail] returns or raises, or what reading it
     raises, such as {!Rig.Lost}. *)

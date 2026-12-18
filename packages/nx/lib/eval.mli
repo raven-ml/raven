@@ -12,23 +12,23 @@
     lies, and the operation computes by partials ({!Partial}) or by windows
     ({!Partition.windows}), as the route says, on {!Exec.eager}. An operation
     whose operands are live arrays at one placement ({!Prim.home}) computes
-    there by {!Exec.windows}, as its route would have it: its shapes are
-    checked first ({!Prim.val-layouts}), and its kernels refuse a loop's dtypes
-    and coordinates. An operation of no operands computes where
-    {!Prim.val-route} puts it, each device its window.
-    The operation consumes the donated handles among its operands as {!Donate}
-    states, after the route ({!Donate.with_consumer}): its first result takes
-    the memory of a handle that may hold it and lies where the route puts the
-    results ({!Donate.called}), and one that raises frees that memory when its
-    claim ends. A movement of a handle claims nothing.
-    It passes on a handle over the moved arrays. A [Place]
-    onto the host from another set first waits on that set ({!Check.wait}),
-    then places the value ({!Exec.place}) and waits for the copies that
-    wrote its arrays ({!Rig.Buffer.wait}). A [Check] on the host raises at
-    its issue. Elsewhere it is read at its issue where that waits for
-    nothing ({!Check.written}), and is otherwise computed as its partition
-    ({!partition}), whose check of one flag on one device {!Check} keeps
-    pending ({!Check.add}).
+    there by {!Exec.windows}, as its route would have it: its shapes are checked
+    first ({!Prim.val-layouts}), and its kernels refuse a loop's dtypes and
+    coordinates. An operation of no operands computes where {!Prim.val-route}
+    puts it, each device its window. The operation consumes the donated handles
+    among its operands as {!Donate} states, after the route
+    ({!Donate.with_consumer}): its first result takes the memory of a handle
+    that may hold it and lies where the route puts the results
+    ({!Donate.called}), and one that raises frees that memory when its claim
+    ends. A movement of a handle claims nothing. It passes on a handle over the
+    moved arrays. A [Place] onto the host from another set places the value
+    ({!Exec.place}), waits for the copies that write its arrays
+    ({!Rig.Buffer.wait}), then raises the oldest failure pending on that set
+    ({!Check.raise_oldest}). A [Check] on the host raises at its issue.
+    Elsewhere it is read at its issue where that waits for nothing
+    ({!Check.written}), and is otherwise computed as its partition
+    ({!partition}), whose check of one flag on one device {!Check} keeps pending
+    ({!Check.add}).
 
     Each interpretation's extent runs under a handler of its own. An operation
     that a live [Extent] or a traced operand may send to an interpretation
@@ -281,8 +281,9 @@ val reshape : by:string -> int array -> ('v, 's, 'd) t -> ('v, 's, 'd) t
     [Reshape s] otherwise. Returned as itself, [x] keeps its memory unshared,
     so an operation consuming a donation of [x] may write there.
 
-    Raises [Invalid_argument] naming [by] if [x] is dead, and as {!move}
-    does. *)
+    Raises [Invalid_argument] naming [by] if [x] is dead, if the reshape adds or
+    drops an axis of one element beside another ({!Route.ambiguous}), which the
+    caller states with an axis map ({!mapped}), and as {!move} does. *)
 
 val mapped : by:string -> int iarray -> ('v, 's, 'd) t -> ('v, 's, 'd) t
 (** [mapped ~by p x] is [x] itself where [p] is the identity of [x]'s axes,

@@ -25,7 +25,8 @@ let checked (type v s d) ~by (x : (v, s, d) t) =
 
 (* [x] placed at [p]. Onto the host from another set it is a wait: it submits
    the copies, waits for them, so that it returns with the elements there, then
-   raises what [x]'s set has pending ({!Check} says why in this order). *)
+   raises what [x]'s set has pending ({!Check.raise_oldest} says why in this
+   order). *)
 let placed ~by p x =
   let y = Exec.place ~by p x in
   if Devices.on_host_set p && not (Devices.on_host_set (Prim.placement x)) then begin
@@ -336,7 +337,7 @@ let only x =
    into host memory it does not map would wait for its work. Another
    machine's device copies into host memory, its agent sending the bytes back
    as one message. *)
-let readable a =
+let addressed a =
   let d = A.device a in
   if Rig.reaches Rig.host d then a
   else if not (Rig.equal (Rig.host_of d) Rig.host) then A.to_device Rig.host a
@@ -359,10 +360,10 @@ let rec elements : type d e. d pick -> (d, e) data -> unit -> e =
       fun () -> (get (), rest ())
 
 (* A pending check of one flag on one device: the flag and each datum's one
-   element, each copied where the host addresses it ({!readable}), or read
-   in place where the host addresses its device's memory and kept until the
-   check is read: a copy there is the host's, which waits for the work that
-   writes it ({!Rig.Buffer}'s copying section). *)
+   element, each copied where the host addresses it ({!addressed}), or read in
+   place where the host addresses its device's memory and kept until the check
+   is read: a copy there is the host's, which waits for the work that writes it
+   ({!Rig.Buffer}'s copying section). *)
 let one_flag ok data fail : Check.pending =
   let held = ref ([] : Rig.Buffer.t list) in
   let own a =
@@ -370,7 +371,7 @@ let one_flag ok data fail : Check.pending =
       held := A.buffer a :: !held;
       a
     end
-    else readable a
+    else addressed a
   in
   let pick x =
     let a = own (element x) in
@@ -945,7 +946,7 @@ let recopy ~by x =
             Ptree.Path.root (Prim.dtype x) x)
 
 (* Notes, inside a composite, [y] as an elementwise result of [xs]. *)
-let mapped xs y =
+let note_map xs y =
   let source (Any x) =
     Option.map (fun d -> (Prim.layout_shape x, d)) (Composite.source x)
   in
@@ -1007,7 +1008,7 @@ let apply1 ~by k dt x =
   | Array _ | Shards _ | Handle _ ->
       if quiet () then begin
         let y = fast1 ~by k dt x in
-        if not (Composite.idle ()) then mapped [| Any x |] y;
+        if not (Composite.idle ()) then note_map [| Any x |] y;
         y
       end
       else eval1 ~by k dt x
@@ -1018,7 +1019,7 @@ let apply2 ~by k dt x y =
   | _ ->
       if quiet () then begin
         let z = fast2 ~by k dt x y in
-        if not (Composite.idle ()) then mapped [| Any x; Any y |] z;
+        if not (Composite.idle ()) then note_map [| Any x; Any y |] z;
         z
       end
       else eval2 ~by k dt x y
@@ -1029,7 +1030,7 @@ let apply3 ~by k c x y =
   | _ ->
       if quiet () then begin
         let z = fast3 ~by k c x y in
-        if not (Composite.idle ()) then mapped [| Any c; Any x; Any y |] z;
+        if not (Composite.idle ()) then note_map [| Any c; Any x; Any y |] z;
         z
       end
       else eval3 ~by k c x y
@@ -1043,7 +1044,7 @@ let apply ~by prog dt x =
   match (x, Exec.live_kernels x) with
   | Array { at; a; _ }, Some kernels when quiet () ->
       let y = Exec.map ~by kernels at prog dt a [| Nx_kernel.Plain a |] in
-      if not (Composite.idle ()) then mapped [| Any x |] y;
+      if not (Composite.idle ()) then note_map [| Any x |] y;
       y
   | _ ->
       let v, () = eval ~by (map_of prog dt x) in
