@@ -5,12 +5,13 @@
   SPDX-License-Identifier: MIT AND ISC
   ---------------------------------------------------------------------------*)
 
+(* Bits and fragments *)
+
 type bit = N of int | M of int | K of int
 
 let equal_bit (b0 : bit) b1 = b0 = b1
 let dim = function N _ -> 'n' | M _ -> 'm' | K _ -> 'k'
 let index = function N i | M i | K i -> i
-let of_dim d i = match d with 'n' -> N i | 'm' -> M i | _ -> K i
 let pp_bit ppf b = Format.fprintf ppf "%c%d" (dim b) (index b)
 
 type fragment = { lanes : bit list; elements : bit list }
@@ -27,6 +28,11 @@ let pp_fragment ppf f =
   let pp_quoted ppf b = Format.fprintf ppf "'%a'" pp_bit b in
   pp_tuple (pp_tuple pp_quoted) ppf [ f.lanes; f.elements ]
 
+let bits f = f.lanes @ f.elements
+let of_dims ds = List.filter (fun b -> String.contains ds (dim b))
+
+(* Tensor cores *)
+
 type t = {
   dtype_in : Dtype.t;
   dtype_out : Dtype.t;
@@ -35,17 +41,14 @@ type t = {
   frag_c : fragment;
 }
 
-let bits f = f.lanes @ f.elements
-let of_dims ds = List.filter (fun b -> String.contains ds (dim b))
-
 let axis_coords tc =
   let used = bits tc.frag_a @ bits tc.frag_c in
-  let top d =
-    List.fold_left
-      (fun m b -> if dim b = d then max m (index b) else m)
-      (-1) used
+  (* [bit 0] to the highest bit of its dimension that [used] names. *)
+  let upto bit =
+    let top m b = if dim b = dim (bit 0) then max m (index b) else m in
+    List.init (List.fold_left top (-1) used + 1) bit
   in
-  List.concat_map (fun d -> List.init (top d + 1) (of_dim d)) [ 'n'; 'm'; 'k' ]
+  upto (fun i -> N i) @ upto (fun i -> M i) @ upto (fun i -> K i)
 
 let base_upcast_axes tc =
   List.rev (of_dims "k" (axis_coords tc) @ tc.frag_c.elements)
@@ -127,6 +130,8 @@ let pp ppf tc =
     Dtype.pp tc.dtype_in Dtype.pp tc.dtype_out pp_fragment tc.frag_a pp_fragment
     tc.frag_b pp_fragment tc.frag_c
 
+(* Products *)
+
 let factor tc u =
   let widened =
     Ops.op u = Op.Cast
@@ -136,19 +141,22 @@ let factor tc u =
     && Dtype.equal tc.dtype_out Dtype.Float32
   in
   if Dtype.equal (Ops.dtype u) tc.dtype_in then Some u
-  else if widened && Dtype.equal (Ops.dtype (Ops.nth u 0)) tc.dtype_in then
-    Some (Ops.nth u 0)
-  else if
-    widened
-    && Dtype.is_int (Ops.dtype (Ops.nth u 0))
-    && Dtype.can_lossless_cast (Ops.dtype (Ops.nth u 0)) tc.dtype_in
-  then Some (Ops.cast (Ops.nth u 0) tc.dtype_in)
-  else None
+  else if not widened then None
+  else
+    let x = Ops.nth u 0 in
+    if Dtype.equal (Ops.dtype x) tc.dtype_in then Some x
+    else if
+      Dtype.is_int (Ops.dtype x)
+      && Dtype.can_lossless_cast (Ops.dtype x) tc.dtype_in
+    then Some (Ops.cast x tc.dtype_in)
+    else None
 
 let takes tc ~acc a b =
   Dtype.equal tc.dtype_out acc
   && Option.is_some (factor tc a)
   && Option.is_some (factor tc b)
+
+(* Chaining *)
 
 type operand = A | B
 type chain = { k_bits : int list; same_lines : bool }
@@ -158,7 +166,9 @@ let chain x y operand =
   (* The dimension of x's accumulator the operand keeps, and the one that
      becomes y's K. *)
   let kept, moved = match operand with A -> ('m', 'n') | B -> ('n', 'm') in
-  let size d tc = List.length (of_dims (String.make 1 d) (axis_coords tc)) in
+  let size d tc =
+    List.length (List.filter (fun b -> dim b = d) (axis_coords tc))
+  in
   let ks = Array.make (size moved x) (-1) in
   (* A lane bit of the accumulator is the operand's at the same place: a kept
      bit itself, a moved bit a K bit. *)
@@ -209,20 +219,26 @@ let chain x y operand =
 (* Dᵀ = Bᵀ Aᵀ + Cᵀ: B's fragment is the new A's and A's the new B's, each with
    its M and N bits exchanged, and C's is transposed. *)
 let transpose tc =
-  let flip = function M i -> N i | N i -> M i | K i -> K i in
+  let swap_mn = function M i -> N i | N i -> M i | K i -> K i in
   let flip f =
-    { lanes = List.map flip f.lanes; elements = List.map flip f.elements }
+    { lanes = List.map swap_mn f.lanes; elements = List.map swap_mn f.elements }
   in
   v ~dtype_in:tc.dtype_in ~dtype_out:tc.dtype_out ~frag_a:(flip tc.frag_b)
     ~frag_b:(flip tc.frag_a) ~frag_c:(flip tc.frag_c)
 
+(* Targets *)
+
 let rec log2 n = if n <= 1 then 0 else 1 + log2 (n / 2)
 let ks n = List.init (log2 n) (fun i -> K i)
 
-(* The k bits from i to j, excluded, are the lane's; the others the
-   elements'. *)
-let split_k k i j =
-  (List.take (j - i) (List.drop i k), List.take i k @ List.drop j k)
+(* The two k bits from i are the lane's; the others the elements'. *)
+let split_k k i =
+  (List.take 2 (List.drop i k), List.take i k @ List.drop (i + 2) k)
+
+(* The cores of these fragments, one per pair of types. *)
+let cores ~frag_a ~frag_b ~frag_c =
+  List.map (fun (dtype_in, dtype_out) ->
+      v ~dtype_in ~dtype_out ~frag_a ~frag_b ~frag_c)
 
 (* NVIDIA *)
 
@@ -231,7 +247,7 @@ let split_k k i j =
    32-bit register, m3 (A's row + 8), then the other k bits. *)
 let mma k_size dtype_in dtype_out =
   let g = log2 (4 / Dtype.itemsize dtype_in) in
-  let lane, elem = split_k (ks k_size) g (g + 2) in
+  let lane, elem = split_k (ks k_size) g in
   v ~dtype_in ~dtype_out
     ~frag_a:
       (frag
@@ -268,10 +284,6 @@ let cuda arch =
 
 (* AMD *)
 
-let cores ~frag_a ~frag_b ~frag_c =
-  List.map (fun (dtype_in, dtype_out) ->
-      v ~dtype_in ~dtype_out ~frag_a ~frag_b ~frag_c)
-
 let amd_rdna3 =
   cores
     ~frag_a:(frag [ M 0; M 1; M 2; M 3; N 0 ] [ K 0; K 1; K 2; K 3 ])
@@ -306,7 +318,7 @@ let amd_rdna4 =
    element. *)
 let mfma k_size dtype_in dtype_out =
   let kl = log2 (min k_size 64 / 4) in
-  let lane, elem = split_k (ks k_size) kl (kl + 2) in
+  let lane, elem = split_k (ks k_size) kl in
   v ~dtype_in ~dtype_out
     ~frag_a:(frag ([ M 0; M 1; M 2; M 3 ] @ lane) elem)
     ~frag_b:(frag ([ N 0; N 1; N 2; N 3 ] @ lane) elem)
