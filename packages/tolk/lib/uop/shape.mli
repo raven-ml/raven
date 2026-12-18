@@ -61,6 +61,12 @@ val max_shape : Ops.t -> int list
 (** [max_shape u] is [u]'s shape with each symbolic size replaced by its
     greatest value ({!Ops.to_max_shape}). *)
 
+val all_known : Ops.sint list -> bool
+(** [all_known sizes] is [true] iff none of [sizes] is symbolic. *)
+
+val pp_shape : Format.formatter -> Ops.sint list -> unit
+(** [pp_shape] formats a shape as Python prints a tuple. *)
+
 val max_numel : Ops.t -> int
 (** [max_numel u] is the product of [max_shape u]. *)
 

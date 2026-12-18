@@ -1054,11 +1054,10 @@ let register_lanes (ren : Renderer.t) dt =
 let in_runs (ren : Renderer.t) ~width dt u =
   width >= register_lanes ren dt
   ||
-  match List.for_all (function Int _ -> true | Sym _ -> false) (shape u) with
-  | false -> true
-  | true ->
-      let n = Helpers.prod (int_shape (shape u)) in
-      n mod register_lanes ren (dtype u) <> 0
+  (not (all_known (shape u)))
+  ||
+  let n = Helpers.prod (int_shape (shape u)) in
+  n mod register_lanes ren (dtype u) <> 0
 
 (* [slicer ~lanes ~bitcasts x idx] is the slice of [x] at the leading indices
    [idx], computed in its own lanes: the slice of an elementwise operation is
@@ -1093,14 +1092,13 @@ let slicer ~lanes ~bitcasts =
          (fun s -> whole s || List.compare_lengths (shape s) (shape u) = 0)
          (src u)
   in
-  let known s = List.for_all (function Int _ -> true | Sym _ -> false) s in
   (* A view that keeps each element it shows one element of its source. A pad
      shows values its source does not hold. *)
   let view u =
     Op.Set.mem (op u) (ops [ Op.Reshape; Op.Expand; Op.Permute; Op.Shrink ])
-    && known (shape u)
-    && known (shape (nth u 0))
-    && match marg u with Shrink b -> known (List.map fst b) | _ -> true
+    && all_known (shape u)
+    && all_known (shape (nth u 0))
+    && match marg u with Shrink b -> all_known (List.map fst b) | _ -> true
   in
   let moves = Indexing.memo () in
   (* [x]'s element at the index [idx], under [x]'s views. *)
@@ -1146,7 +1144,7 @@ let slicer ~lanes ~bitcasts =
           else if elementwise x then parts x idx
           else
             let block = List.drop (List.length idx) (shape x) in
-            if lanes && known block then
+            if lanes && all_known block then
               let lane i = index_ints x (idx @ i) in
               reshape (stack (List.map lane (product (int_shape block)))) block
             else index_ints x idx

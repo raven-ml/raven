@@ -3054,6 +3054,15 @@ let of_ints sizes = List.map (fun n -> Int n) sizes
 let all_known sizes =
   List.for_all (function Int _ -> true | Sym _ -> false) sizes
 
+let pp_shape ppf = function
+  | [ s ] -> Format.fprintf ppf "(%a,)" Sint.pp s
+  | s ->
+      Format.fprintf ppf "(%a)"
+        (Format.pp_print_list
+           ~pp_sep:(fun ppf () -> Format.pp_print_string ppf ", ")
+           Sint.pp)
+        s
+
 let store ?gate p x =
   let x =
     if Option.is_some (shape_opt x) then broadcast_to x (shape p) else x

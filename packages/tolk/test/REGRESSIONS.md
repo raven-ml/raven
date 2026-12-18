@@ -1576,12 +1576,8 @@ element they place there, and `PR › contiguous_view`'s two laws that a view fo
 its storage and that shrinks and permutes are found exactly when they are one.
 The other groups state one rule each.
 
-Three mutants of `prepare.ml` survive, all equivalent: `op item = After && op s
-= Store` as `||` (an item that is not an after of a store is kept whichever
-source is taken), `s > 1` as `>=` in the split's axis ranges (an axis of one
-element has no divisor from 8 to 256, so whether it counts as broadcast never
-matters), and `ns > os` as `>=` in the bitcast expansion (equal sizes return
-before).
+One mutant of `prepare.ml` survives, equivalent: `ns > os` as `>=` in the
+bitcast expansion (equal sizes return before).
 
 ### tinygrad
 

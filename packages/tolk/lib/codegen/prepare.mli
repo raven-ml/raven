@@ -55,104 +55,45 @@ val expand_bitcast : Ops.t -> Ops.t option
 
 val prepare_rangeify :
   cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
-(** [prepare_rangeify ~cores sink] is the tensor graph of the function [sink]
-    in the form ranges index. Running it leaves in the function's
-    parameters and buffers what running [sink] leaves there, up to the
-    rounding of the reductions it splits. Call-local storage ({!Op.Alloc})
-    holds scratch values, which it may add or remove. In turn:
+(** [prepare_rangeify ~cores sink] is the tensor graph of the function [sink] in the
+    form {!Indexing.run_rangeify} indexes. Running it leaves in the function's
+    parameters and buffers what running [sink] leaves there, up to the rounding
+    of the reductions it splits. Call-local storage ({!Op.Alloc}) holds scratch
+    values, which it may add or remove. In that form:
 
-    {ol
-     {- each output that stores a value into storage stores it in place: a value
-        computed into new storage ({!Op.Alloc}) of the output's size is computed
-        into the output's storage directly, and every other use of it reads the
-        output. So is a value materialised by an {!Op.Stage}, when the output is
-        the store itself rather than storage ordered after it. A value that
-        reads the output's storage keeps storage of its own. A value stored into
-        several outputs is placed in the first output the sink lists that takes
-        it, and the others store that output;
-     }
-     {- movements and indices of storage ordered after effects are ordered after
-        them as {!pm_mops} orders them, no index moving through a movement; each
-        call to a function without its own compilation ({!Ops.is_inline_call})
-        is replaced by its body, its parameters bound to its arguments viewed as
-        flat storage and its local storage renamed, except a call a loop runs
-        ({!Op.End}, {!Op.Backedge}), which is compiled on its own, since its
-        body's stores would otherwise each run once over all the trips; an
-        {!Op.End} of an {!Op.End} of a call is one end over the outer end's
-        ranges followed by the inner's; and the movements and bitcasts of a copy
-        from a disk move to the copy's result;
-     }
-     {- the graph's effects are sequenced ({!sequence}); }
-     {- each loop of lanes ({!loop_of_lanes}) is one kernel over its lanes, its
-        call's body inlined ({!Ops.end_}), with the bytes a thread of each device
-        holds that [cores] states ({!Heuristic.private_bytes});
-     }
-     {- from the leaves up, with {!Shape.mop_cleanup}:
-        - a large reduction over few outputs is split in two, when the setting
-          {!Setting.split_reduceop} is on: the reduced axis of the input is
-          split by the largest divisor from [256] down to [8] that keeps the
-          first reduction's output within [2]{^ n} elements, [n] the setting
-          {!Setting.reduceop_split_size}, and the first reduction is
-          materialised. Where no such divisor divides a reduced axis, the
-          longest reduced axis of at least eight times the largest split those
-          bounds allow is padded at its end with the reduction's identity
-          ({!Ops.identity_element}) to a multiple of that split, and split by
-          it. It applies when the input's shape is known and the input has at
-          least {!Setting.reduceop_split_threshold} times as many elements as
-          the output, and only to an axis the input is not broadcast along;
-        - a call compiled on its own, a kernel given as code or a precompiled
-          call, takes an argument that is a run of storage's elements, or of a
-          state of it, of the storage's type, through any movements
-          ({!contiguous_view}), as one shrink of the storage
-          ({!Shape.run_of_storage}), or as the storage where the run is its
-          leading elements, which the call reads and writes in place; storage, a
-          state of it or a run that the call only reads, outside loops, that
-          starts elsewhere than its parameter assumes ({!Shape.storage_phase}),
-          and that the call does not write through another argument
-          ({!Shape.reads_storage_written}), is stored into new storage, where
-          new storage starts as the parameter assumes;
-        - a copy to the device the value is on is the value; a store of a copy
-          into storage on the copy's device, or into a run of its elements from
-          a constant start ({!contiguous_view}), stores the value, the store
-          being the copy; any other copy stores the value, padded to its
-          greatest shape, into new storage on the copy's device;
-        - a materialisation ({!Op.Stage}) of storage or of a copy is its source;
-          any other in global memory stores its source into new storage on its
-          device, each slice at the coordinates of the stage's ranges;
-        - a store of a reshape into a reshape of the same shape stores the
-          sources; a store across devices first materialises its value on its
-          own device; a store of a storage's contents into itself is dropped,
-          while a store of the value the store before it stored stays, a state
-          of its own; a store into a bitcast of storage stores the value bitcast
-          to the storage's type, and one into a reshape over a bitcast stores
-          the value, reshaped, into the bitcast; any other store through
-          movements and bitcasts whose elements are a run of whole elements of
-          storage or of a state of it ({!contiguous_view}) stores the value's
-          bits into that run; one whose elements are a run from a constant start
-          that begins or ends inside an element of the storage stores the
-          elements it touches, its bytes from the value and their others as they
-          were; and any other through a bitcast to a type of another size is
-          refused;
-        - a bitcast between types of different sizes is shifts and masks on
-          unsigned integers, except on a disk;
-        - a reduction of an empty axis to a non-empty result is the operation's
-          identity ({!Ops.identity_element}), and any other value with an empty
-          axis is [0];
-        - the items a sink lists, and the effects an {!Op.After} lists, lose the
-          movements, indices and bitcasts around them and around the storage of
-          each {!Op.After} among them, and {!Op.Noop}s among them are dropped.
-     }
-    }
+    - a value made in storage of its own for an output is computed into the
+      output, unless it reads the output's storage;
+    - an inline call ({!Ops.is_inline_call}) is its body on its arguments,
+      except one a loop runs, which is compiled on its own;
+    - effects are in one chain per storage ({!sequence});
+    - a loop of lanes ({!loop_of_lanes}) is one kernel over its lanes, its call's
+      body inlined ({!Ops.end_}), its carries in registers while they fit the
+      private memory [cores] states of a thread ({!Heuristic.private_bytes});
+    - a call compiled on its own takes a run of storage's elements
+      ({!contiguous_view}) as one shrink of the storage
+      ({!Shape.run_of_storage}), or as the storage where the run is its leading
+      elements. Outside loops, a run it only reads that starts elsewhere than
+      its parameter assumes ({!Shape.storage_phase}) is stored into new storage,
+      where new storage starts as the parameter assumes, unless the call also
+      writes it ({!Shape.reads_storage_written});
+    - a copy across devices is a store, of the whole value, into storage on its
+      device: the one it is stored into, where that is a run of it, or new
+      storage. A materialisation ({!Op.Stage}) is a store into new storage;
+    - a store through bitcasts stores the value's bits into the storage, and no
+      other bitcast changes the size of elements, except on a disk;
+    - no value has an empty axis;
+    - a large reduction over few outputs is two, the first materialised, as
+      {!Setting.split_reduceop}, {!Setting.reduceop_split_size} and
+      {!Setting.reduceop_split_threshold} say.
 
     Raises [Invalid_argument] if an inline call's argument does not fit its
     parameter: a storage parameter's size, a scalar's shape, or the data type.
     Raises [Invalid_argument] if a store's destination, inline calls inlined, is
     a broadcast: an {!Op.Expand} that stretches an axis of one element to more,
     a symbolic size included, or a movement, index, bitcast or {!Op.After} of
-    one. Several of its elements are one cell, which the store would write once
-    per element, in no order; a view of the broadcast whose elements share no
-    cell, such as one row of it, is refused too. An expand that only adds axes
-    of one, or empties an axis, stretches none. *)
+    one, even a view of it whose elements share no cell. Raises
+    [Invalid_argument] on a store through a bitcast to a type of another size as
+    {!Ops.store} says, and as {!sequence} does. *)
 
 val contiguous_view : Ops.t -> (Ops.t * Ops.sint) option
 (** [contiguous_view u] is [Some (b, offset)] if the elements of [u], in
@@ -180,12 +121,12 @@ val contiguous_view : Ops.t -> (Ops.t * Ops.sint) option
 
 val loop_of_lanes : Ops.t -> bool
 (** [loop_of_lanes e] is [true] iff [e] is a loop of lanes ({!Ops.end_}): an
-    {!Op.End} over weak ranges, or the [0] a range of one point simplifies
-    to, of a back edge of a call. *)
+    {!Op.End} over weak ranges, or the [0] a range of one point simplifies to, of
+    a back edge of a call. *)
 
 val lane_steps : Ops.t list -> Ops.t list
-(** [lane_steps nodes] is the back edges of the loops of lanes among
-    [nodes], each lane's step. *)
+(** [lane_steps nodes] is the back edges of the loops of lanes among [nodes],
+    each lane's step. *)
 
 val sequence : Ops.t -> Ops.t
 (** [sequence sink] is [sink] with each storage's states one chain, which holds

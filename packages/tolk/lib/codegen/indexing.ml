@@ -12,16 +12,6 @@ let ops l = Op.Set.of_list l
 let sint = sint_to_uop
 let zero = `Int Bigint.zero
 
-(* A shape as Python prints a tuple. *)
-let pp_shape ppf = function
-  | [ s ] -> Format.fprintf ppf "(%a,)" Sint.pp s
-  | s ->
-      Format.fprintf ppf "(%a)"
-        (Format.pp_print_list
-           ~pp_sep:(fun ppf () -> Format.pp_print_string ppf ", ")
-           Sint.pp)
-        s
-
 (* Indexing context *)
 
 type ctx = {

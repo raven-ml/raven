@@ -1435,9 +1435,6 @@ let callify_ctx () =
     params = Tbl.create 8;
   }
 
-let all_int shape =
-  List.for_all (function Int _ -> true | Sym _ -> false) shape
-
 let replace_input_buffer ctx b =
   ctx.replacements <- b :: ctx.replacements;
   param_like b (List.length ctx.replacements - 1)
@@ -1463,7 +1460,7 @@ let view_param ctx b =
 (* The run of a buffer the movements and bitcasts [src] select, as [c] takes
    it: the buffer and the run's first element. *)
 let run_of c src =
-  if not (all_int (shape c)) then None
+  if not (all_known (shape c)) then None
   else
     (* A store's run may start at bound variables, which its call knows: its
        kernel then knows the start modulo what they move it by. *)
