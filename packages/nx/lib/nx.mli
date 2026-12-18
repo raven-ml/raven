@@ -10,12 +10,13 @@
     Nothing changes a value.
 
     A device set is a module: [module Gpu = (val Nx.devices [ d0; d1 ])] mints a
-    brand [Gpu.d], and values of two sets never meet in typed code. A value
-    lies at a {e placement}: on the host, on one device of its set, whole on
-    every device of it, or cut into {e windows} across them, where each
-    device holds one window of the value. A value is made where it is asked:
-    on the host, at a placement with an [_at] form, or at another value's
-    placement with a [_like] form ({!section-creation}).
+    brand [Gpu.d], and values of two sets never meet in typed code; the host is
+    one such set ({!Host}). A value lies at a {e placement} over its set: on one
+    device of it, whole on every device, cut into {e windows} across them, where
+    each device holds one window of the value, or as a sum of terms across them
+    ({!Placement.partial}). A value is made where it is asked: on the host, at a
+    placement with an [_at] form, or at another value's placement with a [_like]
+    form ({!section-creation}).
 
     An operation computes where its operands lie. {!place} moves a value,
     and an operation whose operands do not lie together raises, naming the
