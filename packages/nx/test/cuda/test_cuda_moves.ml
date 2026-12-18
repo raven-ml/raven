@@ -16,6 +16,7 @@
 
 open Windtrap
 open Elements
+open Move_cases
 module Support = Nx_kernels_support
 
 (* Cases *)
@@ -133,38 +134,6 @@ let examples =
     { c with m = 40; cols = 0 };
   ]
 
-(* Values *)
-
-let narrow (D.Any dt) = D.is D.Float dt && D.bits dt < 32
-let complex (D.Any dt) = D.is D.Complex dt
-
-(* A part's value: an integer of up to 12 bits times a power of two, -0 now
-   and then, a NaN or an infinity now and then where [specials]; a narrow
-   float's within its range over 3000 terms. *)
-let value ?(specials = false) dt rs =
-  let r = Random.State.int rs 64 in
-  if r < 4 then -0.
-  else if specials && r = 4 then Float.nan
-  else if specials && r = 5 then Float.infinity
-  else if specials && r = 6 then Float.neg_infinity
-  else
-    let e = if narrow dt then 3 else 12 in
-    let k = Float.of_int (Random.State.int rs 4095 - 2047) in
-    Float.ldexp k (Random.State.int rs ((2 * e) + 1) - e - 11)
-
-(* Arithmetic in the format a sum computes in: float64, or float32. *)
-let wide (D.Any dt) = D.bits dt = if D.is D.Complex dt then 128 else 64
-let add dt a b = if wide dt then a +. b else round32 (a +. b)
-
-(* An element's parts and back. *)
-let parts dt e =
-  if narrow dt then [| decode dt e |]
-  else if complex dt then
-    let h = String.length e / 2 in
-    if h = 4 then [| get32 e 0; get32 e 4 |] else [| get64 e 0; get64 e 8 |]
-  else if String.length e = 4 then [| get32 e 0 |]
-  else [| get64 e 0 |]
-
 (* The codes of the narrow float [dt] nearest each of [xs], by one nx.cpu cast:
    one call, where a cast an element would cost the suite seconds. *)
 let encoded (D.Any dt) xs =
@@ -182,7 +151,7 @@ let of_parts dt ps =
 (* [n] elements drawn by [value] from [rs], in order. *)
 let drawn ?specials dt rs n =
   let part () = round32 (value ?specials dt rs) in
-  if narrow dt then encoded dt (Array.init n (fun _ -> part ()))
+  if is_narrow dt then encoded dt (Array.init n (fun _ -> part ()))
   else
     let k = if complex dt then 2 else 1 in
     Array.init n (fun _ -> of_parts dt (Array.init k (fun _ -> part ())))
@@ -238,7 +207,7 @@ let expected c into idx upd =
       into
   in
   let codes =
-    if narrow c.dt then
+    if is_narrow c.dt then
       encoded c.dt (Array.map (function Some s -> s.(0) | None -> 0.) sums)
     else [||]
   in
@@ -246,7 +215,7 @@ let expected c into idx upd =
     (fun t x ->
       match sums.(t) with
       | None -> x
-      | Some _ when narrow c.dt -> codes.(t)
+      | Some _ when is_narrow c.dt -> codes.(t)
       | Some s -> of_parts c.dt s)
     into
 
@@ -259,7 +228,7 @@ let law (b : Support.backend) c =
   cover "row tiles past one tile" (c.rows && c.m > 256);
   cover "targets of several updates" (c.m > c.d);
   cover "in place" c.in_place;
-  cover "a narrow float" (narrow c.dt);
+  cover "a narrow float" (is_narrow c.dt);
   cover "no update, target or column" (c.m = 0 || c.d = 0 || c.cols = 0);
   cover "NaNs and infinities" c.specials;
   let rs = Random.State.make [| c.seed |] in
@@ -304,125 +273,6 @@ let law (b : Support.backend) c =
   match K.scatter Add ~unique:false ~axis:c.axis ~dst ~into:into_a idx_a u with
   | A.Done -> equal (array (same c.dt)) want (elements (A.Any dst))
   | r -> failf "the kernels answered %a" Nx_array_support.pp_answer r
-
-(* Complex64 aligned to 4 bytes *)
-
-(* A complex64 array of shape [s] holding [es], on [b]'s device with its
-   first element at 4 mod 8 bytes, or on the host for nx.cpu. *)
-let c64 (b : Support.backend) s es =
-  let h = A.expect D.Complex64 (of_elements (D.Any D.Complex64) s es) in
-  if Rig.equal b.device Rig.host then h
-  else
-    let n = total s in
-    let buf = Rig.Buffer.create b.device ((8 * n) + 8) in
-    let view = Rig.Buffer.view buf ~first:4 ~length:(8 * n) in
-    let a = A.v D.Complex64 (L.contiguous (Iarray.of_array s)) view in
-    A.transfer ~src:h ~dst:a;
-    a
-
-let ints (b : Support.backend) s xs =
-  Support.on b
-    (A.of_array D.Int64 (Iarray.of_array s) (Array.map Int64.of_int xs))
-
-let c64s rs n =
-  Array.init n (fun _ ->
-      let part () =
-        if Random.State.int rs 8 = 0 then -0. else value (D.Any D.Float32) rs
-      in
-      f32 (round32 (part ())) ^ f32 (round32 (part ())))
-
-let done_ r =
-  if r <> A.Done then
-    failf "the kernels answered %a" Nx_array_support.pp_answer r
-
-(* Each move of complex64 arrays at 4 mod 8 bytes, by [b], as the elements
-   of its result. *)
-let misaligned_moves (b : Support.backend) =
-  let module K = (val b.kernels) in
-  let rs () = Random.State.make [| 7 |] in
-  let fresh s = c64 b s (Array.make (total s) (String.make 8 '\000')) in
-  let scatter c ~unique ?(in_place = false) ids =
-    let r = rs () in
-    let into = c64 b [| 5; 2 |] (c64s r 10) in
-    let u = c64 b [| 4; 2 |] (c64s r 8) in
-    let dst = if in_place then into else fresh [| 5; 2 |] in
-    done_ (K.scatter c ~unique ~axis:0 ~dst ~into (ints b [| 4; 2 |] ids) u);
-    dst
-  in
-  let same_ids = [| 1; 0; 1; 4; 1; 4; 3; -1 |] in
-  let distinct = [| 0; 4; 2; 1; 4; 0; 1; 3 |] in
-  [
-    ( "gather",
-      fun () ->
-        let x = c64 b [| 6; 3 |] (c64s (rs ()) 18) and dst = fresh [| 5; 3 |] in
-        let idx =
-          ints b [| 5; 3 |] (Array.init 15 (fun i -> (i * 7 mod 8) - 1))
-        in
-        done_ (K.gather ~axis:0 ~dst idx x);
-        dst );
-    ( "gather_ranges",
-      fun () ->
-        let x = c64 b [| 8; 2 |] (c64s (rs ()) 16) and dst = fresh [| 6; 2 |] in
-        done_
-          (K.gather_ranges ~dst
-             ~starts:(ints b [| 3 |] [| 5; 0; 2 |])
-             ~ends:(ints b [| 3 |] [| 2; 3; 7 |])
-             x);
-        dst );
-    ("scatter Set", fun () -> scatter Set ~unique:false same_ids);
-    ("scatter Set ~unique", fun () -> scatter Set ~unique:true distinct);
-    ("scatter Max", fun () -> scatter Max ~unique:false same_ids);
-    ( "scatter Min, in place",
-      fun () -> scatter Min ~unique:false ~in_place:true same_ids );
-    ("scatter Add", fun () -> scatter Add ~unique:false same_ids);
-    ("scatter Add ~unique", fun () -> scatter Add ~unique:true distinct);
-    ( "assemble",
-      fun () ->
-        let r = rs () in
-        let p0 = c64 b [| 2; 3 |] (c64s r 6)
-        and p1 = c64 b [| 3; 2 |] (c64s r 6) in
-        let dst = fresh [| 4; 4 |] in
-        let g start count = { M.start; count; step = 1 } in
-        done_
-          (K.assemble
-             ~fill:{ Complex.re = 1.5; im = -0. }
-             ~dst
-             [|
-               (Iarray.of_array [| g 0 2; g 0 3 |], p0);
-               (Iarray.of_array [| g 1 3; g 2 2 |], p1);
-             |]);
-        dst );
-    ( "fold",
-      fun () ->
-        let pad =
-          {
-            Nx_kernel.lo = Iarray.of_array [| 1; 0 |];
-            hi = Iarray.of_array [| 0; 1 |];
-            interior = Iarray.of_array [| 0; 1 |];
-            windows =
-              Iarray.of_array
-                [| { M.axis = 1; size = 2; step = 1; dilation = 2 } |];
-          }
-        in
-        let xs = Result.get_ok (Nx_kernel.Shape.padded pad [| 3; 3 |]) in
-        let x = c64 b xs (c64s (rs ()) (total xs)) and dst = fresh [| 3; 3 |] in
-        done_ (K.fold pad ~dst x);
-        dst );
-  ]
-
-let test_misaligned (b : Support.backend) () =
-  let want =
-    List.map
-      (fun (n, f) -> (n, elements (A.Any (f ()))))
-      (misaligned_moves Support.cpu)
-  in
-  List.iter2
-    (fun (n, w) (_, f) ->
-      equal ~msg:n
-        (array (same (D.Any D.Complex64)))
-        w
-        (elements (A.Any (f ()))))
-    want (misaligned_moves b)
 
 (* Nx_kernel: the last piece that holds an index gives its element, and the
    fill where none does, over 700 pieces, past the launches nx.cuda submits
@@ -537,8 +387,7 @@ let () =
                   "a float Add is x + S, S the position tree's sum of the \
                    updates"
                   cases (on law);
-                test "moves complex64 aligned to 4 bytes as nx.cpu does"
-                  (on test_misaligned);
+                misaligned b;
                 test "the last of 700 overlapping pieces gives an element"
                   (on test_many_pieces);
                 test
