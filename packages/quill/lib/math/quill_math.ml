@@ -1171,8 +1171,6 @@ let breaks_after prev n rest =
   | Some p, Op (Bin, _), _ :: _ -> not (is_operator p)
   | _ -> false
 
-let math_cut = "</math><math>"
-
 (* TeX sets no space around a relation, a binary operator or a punctuation mark
    in a script. An operator at a cut of inline math is explicitly infix, as it
    is in the whole formula, so that it keeps its spacing. *)
@@ -1294,11 +1292,10 @@ and scripts b ~display ~script base s =
   Buffer.add_string b (strf "</%s>" tag)
 
 (* [items b ~display ~script ns] prints a row's atoms, applying function names
-   to what follows them. With [~cut:true], it prints the top of inline math, and
-   ends one [<math>] and starts the next after each atom where TeX may break the
-   line. *)
-and items ?(cut = false) b ~display ~script ns =
-  let rec go prev ~cont = function
+   to what follows them. A cut before or after this row leaves an operator
+   beside the cut infix, just as in the unbroken row. *)
+and items ?(cut_before = false) ?(cut_after = false) b ~display ~script ns =
+  let rec go prev = function
     | [] -> ()
     | n :: rest ->
         if
@@ -1306,9 +1303,10 @@ and items ?(cut = false) b ~display ~script ns =
           && Option.fold ~none:false ~some:is_inner prev
           && is_inner n
         then Buffer.add_string b thin_space;
-        let breaks = cut && breaks_after prev n rest in
         (match n with
-        | Op (op, s) when breaks || cont -> operator b ~script ~infix:true op s
+        | Op (op, s) when (cut_before && prev = None) || (cut_after && rest = [])
+          ->
+            operator b ~script ~infix:true op s
         | n when is_function n -> (
             if Option.fold ~none:false ~some:is_ordinary prev then
               Buffer.add_string b thin_space;
@@ -1319,10 +1317,9 @@ and items ?(cut = false) b ~display ~script ns =
                 Buffer.add_string b thin_space
             | _ -> ())
         | n -> print b ~display ~script n);
-        if breaks then Buffer.add_string b math_cut;
-        go (Some n) ~cont:breaks rest
+        go (Some n) rest
   in
-  go None ~cont:false ns
+  go None ns
 
 (* A matrix's and a case's cells are in text style, an aligned one's in display
    style, as in TeX. Each left-aligned column of [aligned], the second of a
@@ -1359,20 +1356,9 @@ and table b ~script kind rows =
 
 type formula = { mathml : string; width : float; pieces : formula list }
 
-(* [split s sep] is [s] cut at each [sep]. *)
-let split s sep =
-  let n = String.length sep in
-  let rec go start i acc =
-    if i + n > String.length s then
-      List.rev (String.sub s start (String.length s - start) :: acc)
-    else if String.sub s i n = sep then
-      go (i + n) (i + n) (String.sub s start (i - start) :: acc)
-    else go start (i + 1) acc
-  in
-  go 0 0 []
-
-(* [groups nodes] is [nodes] cut after each atom where TeX may break a line, as
-   [items ~cut:true] cuts them. *)
+(* Split only the outer row of inline math. Each cut follows a relation or a
+   binary operator, so it cannot separate a function from its argument or two
+   groups that grow. *)
 let groups nodes =
   let rec go prev group acc = function
     | [] -> List.rev (List.rev group :: acc)
@@ -1386,31 +1372,33 @@ let groups nodes =
 let to_mathml ~display tex =
   match read tex with
   | exception Failed e -> Error e
-  | nodes -> (
+  | nodes ->
       let b = Buffer.create ((4 * String.length tex) + 32) in
+      let width ns = extent ~display ~script:false (Row ns) in
       Buffer.add_string b
         (if display then "<math display=\"block\">" else "<math>");
-      items b ~cut:(not display) ~display ~script:false nodes;
+      let pieces =
+        match if display then [] else groups nodes with
+        | [] | [ _ ] ->
+            items b ~display ~script:false nodes;
+            []
+        | rows ->
+            let last = List.length rows - 1 in
+            List.mapi
+              (fun i row ->
+                let start = Buffer.length b in
+                items ~cut_before:(i > 0) ~cut_after:(i < last) b ~display
+                  ~script:false row;
+                let body = Buffer.sub b start (Buffer.length b - start) in
+                {
+                  mathml = "<math>" ^ body ^ "</math>";
+                  width = width row;
+                  pieces = [];
+                })
+              rows
+      in
       Buffer.add_string b "</math>";
-      let width = extent ~display ~script:false (Row nodes) in
-      match split (Buffer.contents b) math_cut with
-      | [ mathml ] -> Ok { mathml; width; pieces = [] }
-      | parts ->
-          let piece part nodes =
-            let mathml =
-              (if String.starts_with ~prefix:"<math>" part then "" else "<math>")
-              ^ part
-              ^
-              if String.ends_with ~suffix:"</math>" part then "" else "</math>"
-            in
-            {
-              mathml;
-              width = extent ~display ~script:false (Row nodes);
-              pieces = [];
-            }
-          in
-          let mathml = String.concat "" parts in
-          Ok { mathml; width; pieces = List.map2 piece parts (groups nodes) })
+      Ok { mathml = Buffer.contents b; width = width nodes; pieces }
 
 (* Characters *)
 

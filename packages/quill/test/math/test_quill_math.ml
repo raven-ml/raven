@@ -311,6 +311,9 @@ let breaks =
   converts "cuts inline math after its top-level relations and operators"
     [
       ("a=b+c", mi "a" ^ infix "=" ^ cut ^ mi "b" ^ infix "+" ^ cut ^ mi "c");
+      ( "a=-b+c",
+        mi "a" ^ infix "=" ^ cut ^ infix "−" ^ mi "b" ^ infix "+" ^ cut ^ mi "c"
+      );
       ("a = -b", mi "a" ^ infix "=" ^ cut ^ infix "−" ^ mi "b");
       ("-x", mo "−" ^ mi "x");
       ("a=", mi "a" ^ mo "=");
