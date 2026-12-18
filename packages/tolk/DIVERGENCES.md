@@ -2387,8 +2387,8 @@ Withdrawn: multi-device is out of scope, see README.
   `Heuristic.units`, `Heuristic.main_access`, `Heuristic.layout`,
   `Heuristic.streamed`, `Heuristic.early`, `Heuristic.stream`,
   `Heuristic.streams` and their order in
-  `Heuristic.hand_coded_optimizations`; `Postrange.Scheduler.apply`'s check
-  of a group inside a reduce.
+  `Heuristic.hand_coded_optimizations`; `Postrange.Scheduler.split_axis`'s
+  check of a group inside a reduce.
 - **Differs:**
   - the contraction: of the kernel's reductions that sum a product of two
     computations of accesses, neither reading a reduction that runs in a
@@ -2869,7 +2869,8 @@ A matrix-vector workgroup's rows were the matrix's own; merged into D89.
   every lane of every upcast axis that is not reduced and every thread of
   the warp and local axes, whether or not the reduction reads them).
 - **tolk:** `Postrange.Scheduler.siblings`, `Postrange.Scheduler.smem` and
-  its use in `Postrange.Scheduler.apply`.
+  its use in `Postrange.Scheduler.split_axis` and
+  `Postrange.Scheduler.padto`.
 - **Differs:** a local split of an axis of reductions that no reduce axis
   encloses also splits, by the same threads, one axis of each other such
   reduction: its first weak axis that the reduction closes and the amount

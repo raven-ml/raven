@@ -92,8 +92,8 @@ let axis_id = Testable.with_compare (List.compare Int.compare) (list int)
 let raises_invalid_arg f = raises_match (fun e -> Exn.invalid_arg e) f
 
 (* [apply k o] applies [o], which must apply. *)
-let apply ?append_opt k o =
-  match K.apply_opt ?append_opt k o with
+let apply k o =
+  match K.apply_opt k o with
   | Ok axes -> axes
   | Error msg -> failf "%a does not apply: %s" Opt.pp o msg
 
@@ -275,11 +275,6 @@ let schedulers =
           equal (list Kernel_opts.opt)
             [ upcast_4; split 2 4 Upcast ]
             (K.applied_opts k));
-      test "apply_opt ~append_opt:false leaves the optimisation unrecorded"
-        (fun () ->
-          let k = sum_rows_64 () in
-          ignore (apply ~append_opt:false k upcast_4);
-          equal (list Kernel_opts.opt) [] (K.applied_opts k));
     ]
 
 (* Axes *)

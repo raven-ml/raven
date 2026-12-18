@@ -16,6 +16,7 @@ let strf = Printf.sprintf
 exception Refused of string
 
 let check cond msg = if not cond then raise_notrace (Refused msg)
+let refuse fmt = Format.kasprintf (fun msg -> raise_notrace (Refused msg)) fmt
 
 let role : Opt.target -> Axis_type.t = function
   | Global -> Global
@@ -38,10 +39,13 @@ let size r = Bigint.succ (V.to_z (vmax r))
 let z n = const (`Int n)
 let sint_of_z n = if Bigint.fits_int n then Int (Bigint.to_int n) else Sym (z n)
 let mem_ranges r u = Nodes.mem r (ranges u)
+let special_name u = match arg u with String s -> s | _ -> ""
+
+(* [r :: acc] unless [acc] holds [r]. *)
+let add_new r acc = if List.memq r acc then acc else r :: acc
 
 (* The argument of the kernel [ast], the default one where its sink has none. *)
 let info ast = match arg ast with Kernel i -> i | _ -> kernel_info ()
-let special_name u = match arg u with String s -> s | _ -> ""
 
 let misses r e =
   match (op e, src e) with
@@ -54,21 +58,20 @@ let misses r e =
    which weak ranges take no threads, because threads run unordered with the
    code outside them (the Rewriting section of postrange.mli). *)
 
-let is_storage u =
+(* The address space of [u], if it is storage or a scalar parameter. *)
+let space u =
   match (op u, arg u) with
-  | (Op.Param | Op.Buffer | Op.Alloc), Param p -> p.addrspace <> Dtype.Alu
-  | _ -> false
+  | (Op.Param | Op.Buffer | Op.Alloc), Param p -> Some p.addrspace
+  | _ -> None
 
-let is_reg u =
-  match (op u, arg u) with
-  | (Op.Param | Op.Buffer | Op.Alloc), Param p -> p.addrspace = Dtype.Reg
-  | _ -> false
+let is_storage u = match space u with Some s -> s <> Dtype.Alu | None -> false
+let is_reg u = space u = Some Dtype.Reg
 
 (* The ranges [roots] depend on in data. A register cell holds what the same
    step stored, so a load of one depends on its offsets and gate alone. *)
 let rec data_ranges roots =
   let seen = Tbl.create 64 and acc = ref [] in
-  let add r = if not (List.memq r !acc) then acc := r :: !acc in
+  let add r = acc := add_new r !acc in
   let rec go u =
     if not (Tbl.mem seen u) then begin
       Tbl.add seen u ();
@@ -138,9 +141,7 @@ let writers effects =
    or a pointer it passes, following an [After]'s first source. *)
 let reads stored e =
   let seen = Tbl.create 16 and acc = ref [] in
-  let note s =
-    if List.memq s stored && not (List.memq s !acc) then acc := s :: !acc
-  in
+  let note s = if List.memq s stored then acc := add_new s !acc in
   let rec go u =
     if not (Tbl.mem seen u) then begin
       Tbl.add seen u ();
@@ -233,8 +234,8 @@ module Scheduler = struct
     unread_by_opaque : Ops.t list;
     lane_bound : Ops.t list;
     in_backedges : Ops.t list;
-    mutable threadless : Ops.t list option;
-    mutable full_shape : sint list option;
+    threadless : Ops.t list Lazy.t;
+    full_shape : sint list Lazy.t;
   }
 
   type t = {
@@ -317,10 +318,7 @@ module Scheduler = struct
       List.fold_left
         (fun acc u ->
           if op u = Op.Range && src u <> [] then
-            Nodes.fold
-              (fun r acc -> if List.memq r acc then acc else r :: acc)
-              (ranges (nth u 0))
-              acc
+            Nodes.fold add_new (ranges (nth u 0)) acc
           else acc)
         [] slice
     in
@@ -329,18 +327,13 @@ module Scheduler = struct
        value for each source, so none of them can become lanes. Every thread
        runs a call, so a range one of them does not read cannot take threads. *)
     let opaque = List.filter (fun u -> op u = Op.Call) slice in
-    let reads u =
-      List.fold_left
-        (fun acc a ->
-          Nodes.fold
-            (fun r acc -> if List.memq r acc then acc else r :: acc)
-            (ranges a) acc)
-        [] (src_without_body u)
-    in
     let read_by_opaque =
       List.fold_left
-        (List.fold_left (fun acc r -> if List.memq r acc then acc else r :: acc))
-        [] (List.map reads opaque)
+        (fun acc u ->
+          List.fold_left
+            (fun acc a -> Nodes.fold add_new (ranges a) acc)
+            acc (src_without_body u))
+        [] opaque
     in
     let unread_by_opaque =
       if opaque = [] then []
@@ -354,6 +347,7 @@ module Scheduler = struct
         lane_bound slice
       else []
     in
+    let in_backedges = in_backedges slice in
     {
       of_ast = ast;
       slice;
@@ -365,9 +359,11 @@ module Scheduler = struct
       read_by_opaque;
       unread_by_opaque;
       lane_bound;
-      in_backedges = in_backedges slice;
-      threadless = None;
-      full_shape = None;
+      in_backedges;
+      (* Computed when a split into threads asks. *)
+      threadless =
+        lazy (unread_by_opaque @ in_backedges @ thread_bound slice rngs);
+      full_shape = lazy (List.map (fun r -> ssimplify (nth r 0)) rngs);
     }
 
   let view k =
@@ -388,30 +384,9 @@ module Scheduler = struct
   let read_by_opaque k = (view k).read_by_opaque
   let unread_by_opaque k = (view k).unread_by_opaque
   let lane_bound k = (view k).lane_bound
-
-  (* Computed when a split into threads asks. *)
-  let threadless k =
-    let w = view k in
-    match w.threadless with
-    | Some l -> l
-    | None ->
-        let l =
-          w.unread_by_opaque @ w.in_backedges @ thread_bound w.slice w.rngs
-        in
-        w.threadless <- Some l;
-        l
-
+  let threadless k = Lazy.force (view k).threadless
   let shape_len k = List.length (rngs k)
-
-  let full_shape k =
-    let w = view k in
-    match w.full_shape with
-    | Some shape -> shape
-    | None ->
-        let shape = List.map (fun r -> ssimplify (nth r 0)) w.rngs in
-        w.full_shape <- Some shape;
-        shape
-
+  let full_shape k = Lazy.force (view k).full_shape
   let axis_types k = List.map axis_type (rngs k)
 
   let positions p l =
@@ -463,17 +438,17 @@ module Scheduler = struct
 
   (* The bytes of shared memory the buffers of [grouped] take once the axes
      [split] are split by [amt] into threads or lanes, unrolled lanes if
-     [unrolled], with the axis [r] grown to [n] threads where [pad] is [(r, n)].
-     A reduction's buffer holds a value for each thread and lane of the warp,
-     local and upcast axes it reads, but not of an unrolled axis it closes,
-     whose lanes it combines before the buffer: a row's sum beside an output
-     axis of 16 lanes takes one value a thread, and a maximum inside a sum whose
-     axis is unrolled by 4 takes 4. The sizes may exceed an int, so the product
-     is a node. *)
-  let smem ?pad ?(split = []) ?(unrolled = false) k amt grouped =
+     [unrolled]. [grown] is [(r, n)] where a pad grows the axis [r] to [n]
+     threads. A reduction's buffer holds a value for each thread and lane of the
+     warp, local and upcast axes it reads, but not of an unrolled axis it
+     closes, whose lanes it combines before the buffer: a row's sum beside an
+     output axis of 16 lanes takes one value a thread, and a maximum inside a
+     sum whose axis is unrolled by 4 takes 4. The sizes may exceed an int, so
+     the product is a node. *)
+  let smem ?grown ?(split = []) ?(unrolled = false) k amt grouped =
     let shape = full_shape k and rngs = rngs k in
     let width a =
-      match pad with
+      match grown with
       | Some (r, n) when List.nth rngs a == r -> z n
       | _ -> sint_to_uop (List.nth shape a)
     in
@@ -503,8 +478,8 @@ module Scheduler = struct
     to_bool O.(smem ~split k amt grouped <= int k.ren.shared_max)
 
   (* prevents METAL compiler hangs *)
-  let check_smem ?pad ?split ?unrolled k amt grouped =
-    let bytes = smem ?pad ?split ?unrolled k amt grouped in
+  let check_smem ?grown ?split ?unrolled k amt grouped =
+    let bytes = smem ?grown ?split ?unrolled k amt grouped in
     check
       (to_bool O.(bytes <= int k.ren.shared_max))
       (strf "exceeds maximum shared memory size: needs %s, max %d"
@@ -518,9 +493,12 @@ module Scheduler = struct
 
      [check_workgroup k amt sums] refuses a split that multiplies [k]'s threads
      by [amt] past the target's bound, or the partials of a float sum of [sums]
-     past the running sum's. [sized r] is the threads the axis [r] takes, its
-     size unless a pad grows it. *)
-  let check_workgroup ?(sized = size) k amt sums =
+     past the running sum's. [grown] is [(r, n)] where a pad grows the axis [r]
+     to [n] threads. *)
+  let check_workgroup ?grown k amt sums =
+    let sized r =
+      match grown with Some (g, n) when g == r -> n | _ -> size r
+    in
     let threads rs =
       List.fold_left
         (fun n r ->
@@ -654,49 +632,45 @@ module Scheduler = struct
     k.next_range <- n + 1;
     range ~axis_type:(role t) ~dtype (sint_of_z amount) [ n ]
 
-  (* The size of [rng] divided by [amount], if [rng] can be split for
-     [target]. *)
+  (* The size of [rng] divided by [amount], refusing unless [rng] can be split
+     for [target]. *)
   let split_size k rng amount target =
     if not (List.mem (axis_type rng) (split_targets target)) then
-      Error
-        (Format.asprintf "a %a axis comes from a %a axis, not a %a one"
-           Axis_type.pp (role target) pp_types (split_targets target)
-           Axis_type.pp (axis_type rng))
-    else if not (is_literal (nth rng 0) || known_at_launch rng) then
-      (* Lanes and threads share one count of trips, known when the kernel
-         launches: a bound that reads memory or another range, as [j < 4 (i +
-         1)], is not. *)
-      Error
-        (strf "the trips of %s are not known at launch: it stays serial"
-           (Render.render rng))
-    else if
+      refuse "a %a axis comes from a %a axis, not a %a one" Axis_type.pp
+        (role target) pp_types (split_targets target) Axis_type.pp
+        (axis_type rng);
+    (* Lanes and threads share one count of trips, known when the kernel
+       launches: a bound that reads memory or another range, as [j < 4 (i + 1)],
+       is not. *)
+    if not (is_literal (nth rng 0) || known_at_launch rng) then
+      refuse "the trips of %s are not known at launch: it stays serial"
+        (Render.render rng);
+    if
       target = Upcast
       && (List.memq rng (read_by_bounds k) || List.memq rng (lane_bound k))
     then
-      Error
-        (strf
-           "a register store or a loop's bound or condition depends on %s: it \
-            takes no lanes"
-           (Render.render rng))
-    else if target = Local && List.memq rng (threadless k) then
-      Error
-        (strf
-           "%s takes no threads: it runs inside a back edge's loop, a call or \
-            custom code does not read it, or code outside it shares storage \
-            with its steps"
-           (Render.render rng))
-    else
-      match divides (nth rng 0) amount with
-      | Some s -> Ok s
-      | None ->
-          Error
-            (strf "%s does not divide %s in %s" (Bigint.to_string amount)
-               (Render.render (nth rng 0))
-               (colored_shape k))
+      refuse
+        "a register store or a loop's bound or condition depends on %s: it \
+         takes no lanes"
+        (Render.render rng);
+    if target = Local && List.memq rng (threadless k) then
+      refuse
+        "%s takes no threads: it runs inside a back edge's loop, a call or \
+         custom code does not read it, or code outside it shares storage with \
+         its steps"
+        (Render.render rng);
+    match divides (nth rng 0) amount with
+    | Some s -> s
+    | None ->
+        refuse "%s does not divide %s in %s" (Bigint.to_string amount)
+          (Render.render (nth rng 0))
+          (colored_shape k)
 
   let flatten = Pattern_matcher.with_ctx Simplify.pm_flatten_range
 
-  let shift_by ?(top = false) ?new_rng k rng amount target old_sz =
+  (* [shift_to] by an amount of any size, refusing where it cannot split. *)
+  let split ?(top = false) ?new_rng k rng amount target =
+    let old_sz = split_size k rng amount target in
     let new_rng =
       match new_rng with
       | Some r -> r
@@ -717,25 +691,15 @@ module Scheduler = struct
       (amount <= 1)
       [@mutate off "a split by 1 also fails, when its rewrite cycles"]
     then invalid_arg (strf "a split takes more than 1, not %d" amount);
-    let amount = Bigint.of_int amount in
-    match split_size k rng amount target with
-    | Ok old_sz -> shift_by ?top ?new_rng k rng amount target old_sz
-    | Error msg -> invalid_arg msg
-
-  (* [shift_to], refusing where it cannot split. *)
-  let split ?top ?new_rng k rng amount target =
-    match split_size k rng amount target with
-    | Ok old_sz -> shift_by ?top ?new_rng k rng amount target old_sz
-    | Error msg -> raise_notrace (Refused msg)
+    try split ?top ?new_rng k rng (Bigint.of_int amount) target
+    with Refused msg -> invalid_arg msg
 
   (* Whether [u] reads the range [r] only in whole tiles of [dim]: as [r / d]
      for a multiple [d] of [dim]. A tile of [r]'s values then reads one value of
-     [u], as an operand reads the axis the core's other operand runs along:
-
-     row 0 .. 15 | 16 .. 31 | ... rows x[row] M block 0 | 1 | weight W[owner[row
-     / 16]]
-
-     with [dim] 16 the core takes 16 rows of [x] against one block's matrix. *)
+     [u], as an operand reads the axis the core's other operand runs along: the
+     weight [W[owner[row / 16]]] of the rows [x[row]] is block 0's for rows 0 to
+     15 and block 1's for rows 16 to 31, so with [dim] 16 the core takes 16 rows
+     of [x] against one block's matrix. *)
   let in_tiles u r dim =
     let readers =
       List.filter
@@ -752,398 +716,214 @@ module Scheduler = struct
     in
     readers <> [] && List.for_all tile readers
 
-  let rec apply ?(append_opt = true) k (opt : Opt.t) =
-    let axis_rng axis =
+  let axis_rng k axis =
+    check
+      (0 <= axis && axis < shape_len k)
+      (strf "axis %d is not one of the kernel's %d axes" axis (shape_len k));
+    List.nth (rngs k) axis
+
+  (* A split of the axis [axis] of [k], and of a group's siblings. *)
+  let split_axis k ~axis ~amount ~(target : Opt.target) ~top =
+    let rng = axis_rng k axis in
+    check
+      (amount = 0 || amount > 1)
+      (strf "a split takes 0 or more than 1, not %d" amount);
+    if target = Local then begin
+      check k.ren.has_local "locals needed for opt";
       check
-        (0 <= axis && axis < shape_len k)
-        (strf "axis %d is not one of the kernel's %d axes" axis (shape_len k));
-      List.nth (rngs k) axis
-    in
-    let ret =
-      match opt with
-      | Split { axis; amount; target; top } ->
-          let rng = axis_rng axis in
-          check
-            (amount = 0 || amount > 1)
-            (strf "a split takes 0 or more than 1, not %d" amount);
-          if target = Local then begin
-            check k.ren.has_local "locals needed for opt";
-            check
-              (not (List.memq rng (unread_by_opaque k)))
-              (strf "a call or custom code does not read axis %d" axis)
-          end;
-          let amt = if amount = 0 then size rng else Bigint.of_int amount in
-          let is_reduce = List.memq rng (reduce_ranges k) in
-          if target = Upcast then begin
-            check
-              (not (List.memq rng (read_by_bounds k)))
-              (strf "a loop's bound reads axis %d" axis);
-            check
-              (not (List.memq rng (read_by_opaque k)))
-              (strf "a call or custom code reads axis %d" axis);
-            if is_reduce then
-              check
-                Bigint.(leq amt (of_int unroll_max))
-                "don't unroll more than 32"
-            else
-              check
-                Bigint.(leq amt (of_int upcast_max))
-                "don't upcast more than 16"
-          end;
-          let groups = target = Local && is_reduce in
-          (* A group's threads meet at barriers, which threads running a loop of
-             a different count of trips would not all reach. *)
-          if groups then
-            check
-              (List.is_empty (read_by_bounds k))
-              "groups need loops whose bounds read no axis";
-          let grouped = grouped_reduces k in
-          let grouped =
-            if groups then union grouped (closers k rng) else grouped
-          in
-          if groups || group_for_reduces k > 0 then begin
-            let unrolled = target = Upcast && is_reduce in
-            check_smem ~split:[ rng ] ~unrolled k amt grouped
-          end;
-          if groups then begin
-            let red = reduce_ranges k in
-            (* An enclosing reduce runs its iterations in turn, each storing and
-               reading the shared buffer between barriers; an unrolled one would
-               need a buffer per lane. *)
-            check
-              (not
-                 (List.exists
-                    (fun u -> List.memq u red && axis_type u = Axis_type.Upcast)
-                    (Nodes.to_list (ranges (List.hd (closers k rng))))))
-              "cannot have a group inside an unrolled reduce"
-          end;
-          let shared = if groups then siblings k rng amt grouped else [] in
-          if target = Local then
-            check_workgroup k amt
-              (if groups then List.concat_map (closers k) (rng :: shared)
-               else []);
-          let replaced, new_rng = split ~top k rng amt target in
-          List.iter
-            (fun r -> ignore (split ~top ~new_rng k r amt target))
-            shared;
-          [ replaced; new_rng ]
-      | Tc { axis; tc_select; tc_opt; use_tc } -> (
-          check (applied_opts k = []) "tensor core opts must be first";
-          check
-            (List.is_empty (read_by_bounds k))
-            "tensor cores need loops whose bounds read no axis";
-          check
-            (List.is_empty (opaque k))
-            "tensor cores need a kernel without calls or custom code";
-          check (axis >= 0) "tensor core opts must have an axis";
-          check
-            (-1 <= tc_select && tc_select < List.length k.ren.tensor_cores)
-            "tensor core opts must have valid tc_select";
-          check
-            (0 <= tc_opt && tc_opt <= 2)
-            "tensor core opts must have valid tc_opt";
-          check
-            (0 < use_tc && use_tc <= 2)
-            "use_tensor_cores value is not valid";
-          match apply_tc_opt k use_tc axis tc_select tc_opt with
-          | Some axes -> axes
-          | None -> raise_notrace (Refused "no tensor core available"))
-      | Padto { axis; amount } ->
-          let rng = axis_rng axis in
-          check (amount > 1) (strf "padto arg is a multiple > 1, not %d" amount);
-          check (is_literal (nth rng 0)) "only pad const axes";
-          check
-            (not (List.mem (axis_type rng) [ Axis_type.Upcast; Warp ]))
-            "cannot pad upcasted or warp";
-          let amount = Bigint.of_int amount in
-          let sz = size rng in
-          let new_sz = Bigint.(ceildiv sz amount * amount) in
-          check
-            Bigint.(gt sz (floordiv new_sz (of_int 4)))
-            "pad adds more than quadruple the work";
-          (* A local axis padded runs more threads, and a group's more partials
-             and buffers. *)
-          if axis_type rng = Local then begin
-            let sized r = if r == rng then new_sz else size r in
-            check_workgroup ~sized k Bigint.one (closers k rng);
-            if group_for_reduces k > 0 then
-              check_smem ~pad:(rng, new_sz) k Bigint.one (grouped_reduces k)
-          end;
-          let replaced_rng =
-            replace rng ~src:[ const_like (nth rng 0) (`Int new_sz) ]
-          in
-          let valid_ = O.(replaced_rng < z sz) in
-          let gate b =
-            let i = nth b 1 in
-            replace b
-              ~src:[ nth b 0; valid (get_idx i) O.(valid_ land get_valid i) ]
-          in
-          (* On the host, where no reduce sums the padded range, a load reads
-             its padded steps at the range's last real index instead of under
-             the gate (D502): the values reach only padded outputs, whose stores
-             {!pad_effect} gates, and a gated load is a select of each lane in
-             every step of the reduce around it, about a third of a padded
-             product's time. A load of an index a store writes keeps the gate.
-             So does every load where a reduce sums the range, which selects its
-             factors under the gate already (D490), or a loop's bound reads it,
-             and a load whose index an effect is ordered into: the substitution
-             would rebuild the loop or the effect. *)
-          let stores =
-            List.filter_map
-              (fun u ->
-                match (op u, src u) with
-                | Op.Store, i :: _ when op i = Op.Index -> Some i
-                | _ -> None)
-              (slice k)
-          in
-          let clamps =
-            k.ren.target.device = "CPU"
-            && (not (List.memq rng (read_by_bounds k)))
-            && not
-                 (List.exists
-                    (fun r -> List.memq rng (List.tl (src r)))
-                    (reduceops k))
-          in
-          let ordered b =
-            List.exists
-              (fun u -> op u = Op.After)
-              (Nodes.to_list (backward_slice ~calls:Skip (nth b 1)))
-          in
-          let last =
-            O.(where (replaced_rng < z sz) replaced_rng (z Bigint.(pred sz)))
-          in
-          let clamp b =
-            replace b
-              ~src:
-                [
-                  nth b 0;
-                  substitute ~calls:Skip ~pass:Once (nth b 1) [ (rng, last) ];
-                ]
-          in
-          let pad_buf b =
-            if not (mem_ranges rng (nth b 1)) then []
-            else if clamps && not (List.memq b stores || ordered b) then
-              [ (b, clamp b) ]
-            else [ (b, gate b) ]
-          in
-          (* The padded steps are no-ops: an indexed store's index and a loop's
-             back edge are gated; any other effect but a barrier cannot be
-             gated. *)
-          let pad_effect u =
-            if not (mem_ranges rng u) then []
-            else
-              match (op u, src u) with
-              | Op.Store, i :: rest when op i = Op.Index ->
-                  [ (u, replace u ~src:(gate i :: rest)) ]
-              | Op.Backedge, [ x; loop; cond ] ->
-                  [ (u, replace u ~src:[ x; loop; O.(valid_ land cond) ]) ]
-              | Op.Barrier, _ -> []
-              | o, _ ->
-                  if Op.Set.mem o Op.Set.effectful then
-                    raise_notrace
-                      (Refused
-                         (Format.asprintf "cannot gate %a in a padded range"
-                            Op.pp o))
-                  else []
-          in
-          (* A padded step adds the reduction's identity. A sum of products
-             multiplies its factors gated to [0] instead, each below its
-             widenings, where a tensor core reads its operand: [0 * 0] is [+0]
-             whatever the factors' producers give on the padding, and the step
-             keeps its multiply-add, so a padded sum computes the bits of the
-             sum of its factors with zeros appended. *)
-          let pad_reduce r =
-            if List.memq rng (List.tl (src r)) then
-              let rop =
-                match arg r with Reduce { op; _ } -> op | _ -> Op.Add
-              in
-              let rec gated x =
-                if Ops.widens x then replace x ~src:[ gated (nth x 0) ]
-                else where valid_ x (const ~dtype:(dtype x) (`Int Bigint.zero))
-              in
-              let factors m = replace m ~src:(List.map gated (src m)) in
-              let source =
-                let s = nth r 0 in
-                match (rop, op s) with
-                | Op.Add, Op.Mul -> factors s
-                | Op.Add, Op.Cast when op (nth s 0) = Op.Mul ->
-                    replace s ~src:[ factors (nth s 0) ]
-                | _ ->
-                    where valid_ s
-                      (const ~dtype:(dtype r) (identity_element rop (dtype r)))
-              in
-              [ (r, replace r ~src:(source :: List.tl (src r))) ]
-            else []
-          in
-          k.ast <-
-            substitute ~calls:Skip ~pass:Fixed_point k.ast
-              (((rng, replaced_rng) :: List.concat_map pad_buf (bufs k))
-              @ List.concat_map pad_effect (slice k)
-              @ List.concat_map pad_reduce (reduceops k));
-          [ replaced_rng ]
-      | Swap { axis; with_axis } ->
-          let rng = axis_rng axis in
-          check
-            (0 <= with_axis && with_axis < shape_len k)
-            (strf "axis %d is not one of the kernel's %d axes" with_axis
-               (shape_len k));
-          let altrng = List.nth (rngs k) with_axis in
-          check
-            (axis_type rng = Global && axis_type altrng = Global)
-            "swap only for globals";
-          let renamed r other =
-            replace r
-              ~arg:(Range { axis_type = axis_type r; axis_id = axis_id other })
-          in
-          k.ast <-
-            substitute ~calls:Skip ~pass:Once k.ast
-              [ (rng, renamed rng altrng); (altrng, renamed altrng rng) ];
-          []
-    in
-    if append_opt then begin
-      let i = info k.ast in
-      k.ast <-
-        replace k.ast
-          ~arg:(Kernel { i with applied_opts = i.applied_opts @ [ opt ] })
+        (not (List.memq rng (unread_by_opaque k)))
+        (strf "a call or custom code does not read axis %d" axis)
     end;
-    ret
-
-  and apply_tc_opt k use_tc axis tc_select opt_level =
-    let reduceop =
-      match reduceops k with
-      | r :: _ -> r
-      | [] -> raise_notrace (Refused "no reduce ops for TensorCore")
-    in
-    let mul =
-      let s = nth reduceop 0 in
-      if op s = Op.Cast then nth s 0 else s
-    in
-    match arg reduceop with
-    | Reduce { op = Op.Add; _ } when op mul = Op.Mul ->
-        let cores =
-          if tc_select = -1 then k.ren.tensor_cores
-          else [ List.nth k.ren.tensor_cores tc_select ]
-        in
-        List.find_map (try_core k use_tc axis opt_level reduceop mul) cores
-    | _ -> None
-
-  and try_core k use_tc axis opt_level reduceop mul (tc : Tc.t) =
-    let in0 = nth mul 0 and in1 = nth mul 1 in
-    if not (Renderer.takes_core k.ren tc) then None
-    else if not (Tc.takes tc ~acc:(dtype reduceop) in0 in1) then None
-    else
-      (* tensor cores have three ranges. X, Y, and REDUCE *)
-      let by_id_desc rs =
-        List.stable_sort (fun a b -> compare_range_arg b a) rs
-      in
-      let n_dim, m_dim, _ = Tc.dims tc in
-      let only a b dim =
-        by_id_desc
-          (List.filter
-             (fun u ->
-               List.memq u (rngs k)
-               && ((not (mem_ranges u b)) || in_tiles b u dim))
-             (Nodes.to_list (ranges a)))
-      in
-      let red_ranges = by_id_desc (List.tl (src reduceop)) in
-      (* pick ranges: the core's A runs along M and its B along N, tc.dims being
-         (N, M, K). Either operand may be A: in0 first, as tinygrad takes it,
-         then in1, whose ranges then run along M. *)
-      let roles swapped a b =
-        let a_ranges = only a b m_dim and b_ranges = only b a n_dim in
-        if Setting.value Setting.debug >= 3 then begin
-          let show rs =
-            String.concat ", "
-              (List.map
-                 (fun r ->
-                   strf "((%s), %s)"
-                     (String.concat ", " (List.map string_of_int (axis_id r)))
-                     (Bigint.to_string (size r)))
-                 rs)
-          in
-          Format.eprintf "TC(%d): [%s] [%s] [%s]@." axis (show a_ranges)
-            (show b_ranges) (show red_ranges)
-        end;
-        List.concat_map
-          (fun n ->
-            List.concat_map
-              (fun m -> List.map (fun r -> (swapped, [| n; m; r |])) red_ranges)
-              a_ranges)
-          b_ranges
-      in
-      let choices = roles false in0 in1 @ roles true in1 in0 in
-      if axis >= List.length choices then None
+    let amt = if amount = 0 then size rng else Bigint.of_int amount in
+    let is_reduce = List.memq rng (reduce_ranges k) in
+    if target = Upcast then begin
+      check
+        (not (List.memq rng (read_by_bounds k)))
+        (strf "a loop's bound reads axis %d" axis);
+      check
+        (not (List.memq rng (read_by_opaque k)))
+        (strf "a call or custom code reads axis %d" axis);
+      if is_reduce then
+        check Bigint.(leq amt (of_int unroll_max)) "don't unroll more than 32"
       else
-        let swapped, axes = List.nth choices axis in
-        let red = reduce_ranges k in
-        check
-          (not (List.memq axes.(0) red || List.memq axes.(1) red))
-          "tensor core N and M can't be contracted";
-        (* A core's instruction runs across its warp's threads together, and
-           they may leave a loop a back edge repeats at different trips. *)
-        check
-          (not (List.memq axes.(2) (view k).in_backedges))
-          (strf "%s runs inside a back edge's loop, so no tensor core"
-             (Render.render axes.(2)));
-        (* The core's threads join the workgroup the kernel already has. *)
-        check_workgroup k (Bigint.of_int (Tc.threads tc)) [];
-        (* do optimizations and save the ranges *)
-        let saved = k.ast in
-        let warp = range ~axis_type:Warp (Int (Tc.threads tc)) [ -1 ] in
-        let dims = match Tc.dims tc with n, m, d -> [| n; m; d |] in
-        let shape () =
-          Array.iteri
-            (fun i a ->
-              if
-                not
-                  (Bigint.equal
-                     (Bigint.rem (size a) (Bigint.of_int dims.(i)))
-                     Bigint.zero)
-              then begin
-                if opt_level < 2 then
-                  raise_notrace (Refused "tc padding requires opt_level >= 2");
-                (* PADTO might fail, and an extent of one trip is no axis to
-                   pad *)
-                let axis =
-                  match List.find_index (fun r -> r == a) (rngs k) with
-                  | Some axis -> axis
-                  | None -> raise_notrace (Refused "cannot pad a range of one")
-                in
-                axes.(i) <-
-                  List.hd
-                    (apply ~append_opt:false k
-                       (Padto { axis; amount = dims.(i) }))
-              end)
-            axes;
-          (* we create the warp as a whole thing, in case some of these ranges
-             are moved/removed later *)
-          List.map
-            (fun c ->
-              let d = match c with Tc.N _ -> 0 | M _ -> 1 | K _ -> 2 in
-              let replaced, r =
-                match index_of_bit c tc.frag_c.lanes with
-                | Some j ->
-                    split k axes.(d) (Bigint.of_int 2) Local
-                      ~new_rng:
-                        (let p = 1 lsl j in
-                         O.(warp // int p % int 2))
-                | None -> split k axes.(d) (Bigint.of_int 2) Upcast
-              in
-              axes.(d) <- replaced;
-              (c, r))
-            (Tc.axis_coords tc)
-        in
-        match shape () with
-        | exception Refused _ ->
-            k.ast <- saved;
-            None
-        | ne ->
-            (* Outside the handler: several reductions closing K refuse every
-               core alike, so the next is not tried. *)
-            if use_tc <> 2 then use_wmma k tc ~swapped axes ne;
-            Some (Array.to_list axes)
+        check Bigint.(leq amt (of_int upcast_max)) "don't upcast more than 16"
+    end;
+    let groups = target = Local && is_reduce in
+    (* A group's threads meet at barriers, which threads running a loop of a
+       different count of trips would not all reach. *)
+    if groups then
+      check
+        (List.is_empty (read_by_bounds k))
+        "groups need loops whose bounds read no axis";
+    let grouped = grouped_reduces k in
+    let grouped = if groups then union grouped (closers k rng) else grouped in
+    if groups || group_for_reduces k > 0 then begin
+      let unrolled = target = Upcast && is_reduce in
+      check_smem ~split:[ rng ] ~unrolled k amt grouped
+    end;
+    if groups then begin
+      let red = reduce_ranges k in
+      (* An enclosing reduce runs its iterations in turn, each storing and
+         reading the shared buffer between barriers; an unrolled one would need
+         a buffer per lane. *)
+      check
+        (not
+           (List.exists
+              (fun u -> List.memq u red && axis_type u = Axis_type.Upcast)
+              (Nodes.to_list (ranges (List.hd (closers k rng))))))
+        "cannot have a group inside an unrolled reduce"
+    end;
+    let shared = if groups then siblings k rng amt grouped else [] in
+    if target = Local then
+      check_workgroup k amt
+        (if groups then List.concat_map (closers k) (rng :: shared) else []);
+    let replaced, new_rng = split ~top k rng amt target in
+    List.iter (fun r -> ignore (split ~top ~new_rng k r amt target)) shared;
+    [ replaced; new_rng ]
 
-  and use_wmma k (tc : Tc.t) ~swapped axes ne =
+  (* [padto k rng amount] pads the axis [rng] of [k] to a multiple of [amount],
+     and is the grown axis. *)
+  let padto k rng amount =
+    check (amount > 1) (strf "padto arg is a multiple > 1, not %d" amount);
+    check (is_literal (nth rng 0)) "only pad const axes";
+    check
+      (not (List.mem (axis_type rng) [ Axis_type.Upcast; Warp ]))
+      "cannot pad upcasted or warp";
+    let amount = Bigint.of_int amount in
+    let sz = size rng in
+    let new_sz = Bigint.(ceildiv sz amount * amount) in
+    check
+      Bigint.(gt sz (floordiv new_sz (of_int 4)))
+      "pad adds more than quadruple the work";
+    (* A local axis padded runs more threads, and a group's more partials and
+       buffers. *)
+    if axis_type rng = Local then begin
+      let grown = (rng, new_sz) in
+      check_workgroup ~grown k Bigint.one (closers k rng);
+      if group_for_reduces k > 0 then
+        check_smem ~grown k Bigint.one (grouped_reduces k)
+    end;
+    let replaced_rng =
+      replace rng ~src:[ const_like (nth rng 0) (`Int new_sz) ]
+    in
+    let valid_ = O.(replaced_rng < z sz) in
+    let gate b =
+      let i = nth b 1 in
+      replace b ~src:[ nth b 0; valid (get_idx i) O.(valid_ land get_valid i) ]
+    in
+    (* On the host, where no reduce sums the padded range, a load reads its
+       padded steps at the range's last real index instead of under the gate:
+       the values reach only padded outputs, whose stores {!pad_effect} gates,
+       and a gated load is a select of each lane in every step of the reduce
+       around it, about a third of a padded product's time. A load of an index a
+       store writes keeps the gate. So does every load where a reduce sums the
+       range, which selects its factors under the gate already, or a loop's
+       bound reads it, and a load whose index an effect is ordered into: the
+       substitution would rebuild the loop or the effect. *)
+    let stores =
+      List.filter_map
+        (fun u ->
+          match (op u, src u) with
+          | Op.Store, i :: _ when op i = Op.Index -> Some i
+          | _ -> None)
+        (slice k)
+    in
+    let clamps =
+      k.ren.target.device = "CPU"
+      && (not (List.memq rng (read_by_bounds k)))
+      && not
+           (List.exists
+              (fun r -> List.memq rng (List.tl (src r)))
+              (reduceops k))
+    in
+    let ordered b =
+      List.exists
+        (fun u -> op u = Op.After)
+        (Nodes.to_list (backward_slice ~calls:Skip (nth b 1)))
+    in
+    let last =
+      O.(where (replaced_rng < z sz) replaced_rng (z Bigint.(pred sz)))
+    in
+    let clamp b =
+      replace b
+        ~src:
+          [
+            nth b 0; substitute ~calls:Skip ~pass:Once (nth b 1) [ (rng, last) ];
+          ]
+    in
+    let pad_buf b =
+      if not (mem_ranges rng (nth b 1)) then []
+      else if clamps && not (List.memq b stores || ordered b) then
+        [ (b, clamp b) ]
+      else [ (b, gate b) ]
+    in
+    (* The padded steps are no-ops: an indexed store's index and a loop's back
+       edge are gated; any other effect but a barrier cannot be gated. *)
+    let pad_effect u =
+      if not (mem_ranges rng u) then []
+      else
+        match (op u, src u) with
+        | Op.Store, i :: rest when op i = Op.Index ->
+            [ (u, replace u ~src:(gate i :: rest)) ]
+        | Op.Backedge, [ x; loop; cond ] ->
+            [ (u, replace u ~src:[ x; loop; O.(valid_ land cond) ]) ]
+        | Op.Barrier, _ -> []
+        | o, _ ->
+            if Op.Set.mem o Op.Set.effectful then
+              raise_notrace
+                (Refused
+                   (Format.asprintf "cannot gate %a in a padded range" Op.pp o))
+            else []
+    in
+    (* A padded step adds the reduction's identity. A sum of products multiplies
+       its factors gated to [0] instead, each below its widenings, where a
+       tensor core reads its operand: [0 * 0] is [+0] whatever the factors'
+       producers give on the padding, and the step keeps its multiply-add, so a
+       padded sum computes the bits of the sum of its factors with zeros
+       appended. *)
+    let pad_reduce r =
+      if List.memq rng (List.tl (src r)) then
+        let rop = match arg r with Reduce { op; _ } -> op | _ -> Op.Add in
+        let rec gated x =
+          if Ops.widens x then replace x ~src:[ gated (nth x 0) ]
+          else where valid_ x (const ~dtype:(dtype x) (`Int Bigint.zero))
+        in
+        let factors m = replace m ~src:(List.map gated (src m)) in
+        let source =
+          let s = nth r 0 in
+          match (rop, op s) with
+          | Op.Add, Op.Mul -> factors s
+          | Op.Add, Op.Cast when op (nth s 0) = Op.Mul ->
+              replace s ~src:[ factors (nth s 0) ]
+          | _ ->
+              where valid_ s
+                (const ~dtype:(dtype r) (identity_element rop (dtype r)))
+        in
+        [ (r, replace r ~src:(source :: List.tl (src r))) ]
+      else []
+    in
+    k.ast <-
+      substitute ~calls:Skip ~pass:Fixed_point k.ast
+        (((rng, replaced_rng) :: List.concat_map pad_buf (bufs k))
+        @ List.concat_map pad_effect (slice k)
+        @ List.concat_map pad_reduce (reduceops k));
+    replaced_rng
+
+  let swap k ~axis ~with_axis =
+    let rng = axis_rng k axis in
+    let altrng = axis_rng k with_axis in
+    check
+      (axis_type rng = Global && axis_type altrng = Global)
+      "swap only for globals";
+    let renamed r other =
+      replace r
+        ~arg:(Range { axis_type = axis_type r; axis_id = axis_id other })
+    in
+    k.ast <-
+      substitute ~calls:Skip ~pass:Once k.ast
+        [ (rng, renamed rng altrng); (altrng, renamed altrng rng) ]
+
+  let use_wmma k (tc : Tc.t) ~swapped axes ne =
     let ne_of c = snd (List.find (fun (b, _) -> Tc.equal_bit b c) ne) in
     let reduceop =
       match
@@ -1162,7 +942,9 @@ module Scheduler = struct
     let mul = if op r0 = Op.Cast then nth r0 0 else r0 in
     (* An operand read in whole tiles of the other's axis (see [in_tiles]) is
        one value over a tile: its reads of the other's bits, which stay below
-       the tile, are read at 0. A reads no N bit, and B no M bit. *)
+       the tile, are read at 0. A reads no N bit, and B no M bit. [try_core]
+       found both operands factors of the core ([Tc.takes]). Its pads and splits
+       since keep each operand's dtype, the only thing [Tc.factor] reads. *)
     let own bit x =
       substitute ~calls:Skip ~pass:Fixed_point
         (Option.get (Tc.factor tc x))
@@ -1233,21 +1015,172 @@ module Scheduler = struct
     k.ast <-
       substitute ~calls:Skip ~pass:Fixed_point k.ast [ (reduceop, tc_uop) ]
 
-  and index_of_bit b l =
-    let rec go i = function
-      | [] -> None
-      | y :: _ when Tc.equal_bit y b -> Some i
-      | _ :: r -> go (i + 1) r
-    in
-    go 0 l
+  let try_core k use_tc axis opt_level reduceop mul (tc : Tc.t) =
+    let in0 = nth mul 0 and in1 = nth mul 1 in
+    if not (Renderer.takes_core k.ren tc) then None
+    else if not (Tc.takes tc ~acc:(dtype reduceop) in0 in1) then None
+    else
+      (* tensor cores have three ranges. X, Y, and REDUCE *)
+      let by_id_desc rs =
+        List.stable_sort (fun a b -> compare_range_arg b a) rs
+      in
+      let n_dim, m_dim, _ = Tc.dims tc in
+      let only a b dim =
+        by_id_desc
+          (List.filter
+             (fun u ->
+               List.memq u (rngs k)
+               && ((not (mem_ranges u b)) || in_tiles b u dim))
+             (Nodes.to_list (ranges a)))
+      in
+      let red_ranges = by_id_desc (List.tl (src reduceop)) in
+      (* pick ranges: the core's A runs along M and its B along N, [Tc.dims]
+         being (N, M, K). Either operand may be A: [in0] first, then [in1],
+         whose ranges then run along M. *)
+      let roles swapped a b =
+        let a_ranges = only a b m_dim and b_ranges = only b a n_dim in
+        if Setting.value Setting.debug >= 3 then begin
+          let show rs =
+            String.concat ", "
+              (List.map
+                 (fun r ->
+                   strf "((%s), %s)"
+                     (String.concat ", " (List.map string_of_int (axis_id r)))
+                     (Bigint.to_string (size r)))
+                 rs)
+          in
+          Format.eprintf "TC(%d): [%s] [%s] [%s]@." axis (show a_ranges)
+            (show b_ranges) (show red_ranges)
+        end;
+        List.concat_map
+          (fun n ->
+            List.concat_map
+              (fun m -> List.map (fun r -> (swapped, [| n; m; r |])) red_ranges)
+              a_ranges)
+          b_ranges
+      in
+      let choices = roles false in0 in1 @ roles true in1 in0 in
+      if axis >= List.length choices then None
+      else
+        let swapped, axes = List.nth choices axis in
+        let red = reduce_ranges k in
+        check
+          (not (List.memq axes.(0) red || List.memq axes.(1) red))
+          "tensor core N and M can't be contracted";
+        (* A core's instruction runs across its warp's threads together, and
+           they may leave a loop a back edge repeats at different trips. *)
+        check
+          (not (List.memq axes.(2) (view k).in_backedges))
+          (strf "%s runs inside a back edge's loop, so no tensor core"
+             (Render.render axes.(2)));
+        (* The core's threads join the workgroup the kernel already has. *)
+        check_workgroup k (Bigint.of_int (Tc.threads tc)) [];
+        (* do optimizations and save the ranges *)
+        let saved = k.ast in
+        let warp = range ~axis_type:Warp (Int (Tc.threads tc)) [ -1 ] in
+        let dims = match Tc.dims tc with n, m, d -> [| n; m; d |] in
+        let shape () =
+          Array.iteri
+            (fun i a ->
+              if
+                not
+                  (Bigint.equal
+                     (Bigint.rem (size a) (Bigint.of_int dims.(i)))
+                     Bigint.zero)
+              then begin
+                check (opt_level >= 2) "tc padding requires opt_level >= 2";
+                (* A range missing from [rngs k] has one trip. *)
+                check (List.memq a (rngs k)) "cannot pad a range of one";
+                axes.(i) <- padto k a dims.(i)
+              end)
+            axes;
+          (* we create the warp as a whole thing, in case some of these ranges
+             are moved/removed later *)
+          List.map
+            (fun c ->
+              let d = match c with Tc.N _ -> 0 | M _ -> 1 | K _ -> 2 in
+              let replaced, r =
+                match List.find_index (Tc.equal_bit c) tc.frag_c.lanes with
+                | Some j ->
+                    split k axes.(d) (Bigint.of_int 2) Local
+                      ~new_rng:
+                        (let p = 1 lsl j in
+                         O.(warp // int p % int 2))
+                | None -> split k axes.(d) (Bigint.of_int 2) Upcast
+              in
+              axes.(d) <- replaced;
+              (c, r))
+            (Tc.axis_coords tc)
+        in
+        match shape () with
+        | exception Refused _ ->
+            k.ast <- saved;
+            None
+        | ne ->
+            (* Outside the handler: several reductions closing K refuse every
+               core alike, so the next is not tried. *)
+            if use_tc <> 2 then use_wmma k tc ~swapped axes ne;
+            Some (Array.to_list axes)
 
-  let apply_opt ?append_opt k opt =
+  let apply_tc_opt k use_tc axis tc_select opt_level =
+    let reduceop =
+      match reduceops k with
+      | r :: _ -> r
+      | [] -> raise_notrace (Refused "no reduce ops for TensorCore")
+    in
+    let mul =
+      let s = nth reduceop 0 in
+      if op s = Op.Cast then nth s 0 else s
+    in
+    match arg reduceop with
+    | Reduce { op = Op.Add; _ } when op mul = Op.Mul ->
+        let cores =
+          if tc_select = -1 then k.ren.tensor_cores
+          else [ List.nth k.ren.tensor_cores tc_select ]
+        in
+        List.find_map (try_core k use_tc axis opt_level reduceop mul) cores
+    | _ -> None
+
+  let tensor_core k ~axis ~tc_select ~tc_opt ~use_tc =
+    check (applied_opts k = []) "tensor core opts must be first";
+    check
+      (List.is_empty (read_by_bounds k))
+      "tensor cores need loops whose bounds read no axis";
+    check
+      (List.is_empty (opaque k))
+      "tensor cores need a kernel without calls or custom code";
+    check (axis >= 0) "tensor core opts must have an axis";
+    check
+      (-1 <= tc_select && tc_select < List.length k.ren.tensor_cores)
+      "tensor core opts must have valid tc_select";
+    check (0 <= tc_opt && tc_opt <= 2) "tensor core opts must have valid tc_opt";
+    check (0 < use_tc && use_tc <= 2) "use_tensor_cores value is not valid";
+    match apply_tc_opt k use_tc axis tc_select tc_opt with
+    | Some axes -> axes
+    | None -> raise_notrace (Refused "no tensor core available")
+
+  let apply_opt k (opt : Opt.t) =
     let saved = k.ast in
-    match apply ?append_opt k opt with
-    | axes -> Ok axes
+    let run = function
+      | Opt.Split { axis; amount; target; top } ->
+          split_axis k ~axis ~amount ~target ~top
+      | Tc { axis; tc_select; tc_opt; use_tc } ->
+          tensor_core k ~axis ~tc_select ~tc_opt ~use_tc
+      | Padto { axis; amount } -> [ padto k (axis_rng k axis) amount ]
+      | Swap { axis; with_axis } ->
+          swap k ~axis ~with_axis;
+          []
+    in
+    match run opt with
     | exception Refused msg ->
         k.ast <- saved;
         Error msg
+    | axes ->
+        let i = info k.ast in
+        k.ast <-
+          replace k.ast
+            ~arg:(Kernel { i with applied_opts = i.applied_opts @ [ opt ] });
+        Ok axes
 
   let get_optimized_ast ?name_override k =
     let name =
@@ -1350,7 +1283,7 @@ let cells set o =
 
 let weak_store st =
   let idx = nth st 0 in
-  let space = addrspace (buf_uop (nth idx 0)) in
+  let stored_in = addrspace (buf_uop (nth idx 0)) in
   (* A bound that is a constant or a variable reaches its greatest value at some
      launch, every such bound at one launch: then the product of the ranges'
      sizes counts points that one launch runs. *)
@@ -1372,7 +1305,7 @@ let weak_store st =
   let runs = Nodes.fold (fun r ok -> ok && Bigint.gt (size r) Bigint.zero) in
   let weak =
     if
-      (space = Some Dtype.Global || space = Some Dtype.Local)
+      (stored_in = Some Dtype.Global || stored_in = Some Dtype.Local)
       && runs (ranges st) true
     then
       Nodes.fold (fun r acc -> if weak r then r :: acc else acc) (ranges st) []
