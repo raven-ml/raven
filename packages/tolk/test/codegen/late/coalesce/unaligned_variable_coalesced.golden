@@ -9,7 +9,7 @@
 8 Ops.CONST dtypes.weakint [] 12
 9 Ops.PARAM dtypes.f32 [8] ParamArg(slot=2, dtype=dtypes.f32)
 10 Ops.STACK dtypes.void []
-11 Ops.PARAM dtypes.weakint [10] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(0, 2), name="k", addrspace=AddrSpace.ALU)
+11 Ops.PARAM dtypes.weakint [10] ParamArg(slot=3, dtype=dtypes.weakint, vmin_vmax=(0, 2), addrspace=AddrSpace.ALU)
 12 Ops.CONST dtypes.weakint [] 2
 13 Ops.MUL dtypes.weakint [11, 12]
 14 Ops.SHRINK dtypes.f32 [9, 13, 12]

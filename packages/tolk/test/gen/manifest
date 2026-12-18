@@ -3,6 +3,7 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/decomp/decomp_op
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/decomp/transcendental
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/gpudims
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/late/coalesce
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/late/gater
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/late/linearizer
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/simplify

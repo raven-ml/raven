@@ -1,4 +1,4 @@
-# tolk D187 D261 golden=18f6791446a086e4b457d6d0681f60af
+# tolk D187 D261 golden=a2e8cadbc8b688d94bde126fd7f566be
 0 Ops.CONST dtypes.weakint [] 64
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 0
@@ -52,7 +52,7 @@
 50 Ops.INDEX dtypes.f32 [48, 7]
 51 Ops.SINK dtypes.void [6, 8, 10, 12, 49, 50]
 52 Ops.CONST dtypes.weakint [] 16
-53 Ops.RANGE dtypes.weakint [52] (AxisType.WEAK, 0)
+53 Ops.RANGE dtypes.weakint [52] (AxisType.LOOP, 0)
 54 Ops.MUL dtypes.weakint [53, 3]
 55 Ops.SHRINK dtypes.f32 [1, 54, 3]
 56 Ops.LOAD dtypes.f32 [55]

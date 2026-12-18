@@ -40,7 +40,7 @@
 39 Ops.LOAD dtypes.f32 [38]
 40 Ops.SINK dtypes.void [4, 7, 10, 13, 36, 39]
 41 Ops.CONST dtypes.weakint [] 16
-42 Ops.RANGE dtypes.weakint [41] (AxisType.WEAK, 0)
+42 Ops.RANGE dtypes.weakint [41] (AxisType.LOOP, 0)
 43 Ops.MUL dtypes.weakint [42, 15]
 44 Ops.INDEX dtypes.f32 [1, 43]
 45 Ops.LOAD dtypes.f32 [44]

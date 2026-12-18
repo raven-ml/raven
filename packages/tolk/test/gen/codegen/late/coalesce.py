@@ -63,7 +63,7 @@ def last(tensor): return kernels(tensor)[-1]
 
 
 def last_with_vars(tensor):
-    return [call.src[0] for call in tensor.linear_with_vars()[0].src if call.src[0].op is Ops.SINK][-1]
+    return [call.src[0] for call in tensor.linear_with_externs()[0].src if call.src[0].op is Ops.SINK][-1]
 
 
 def add(shape, dtype): return lambda: last(empty(*shape, dtype=dtype) + empty(*shape, dtype=dtype))

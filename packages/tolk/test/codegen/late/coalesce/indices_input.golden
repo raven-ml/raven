@@ -19,18 +19,18 @@
 18 Ops.WHERE dtypes.weakint [13, 16, 17]
 19 Ops.INDEX dtypes.f32 [1, 18]
 20 Ops.LOAD dtypes.f32 [19]
-21 Ops.RANGE dtypes.weakint [4] (AxisType.WEAK, 0)
+21 Ops.RANGE dtypes.weakint [4] (AxisType.LOOP, 0)
 22 Ops.CONST dtypes.weakint [] 3
 23 Ops.MUL dtypes.weakint [21, 22]
-24 Ops.RANGE dtypes.weakint [4] (AxisType.WEAK, 1)
+24 Ops.RANGE dtypes.weakint [4] (AxisType.LOOP, 1)
 25 Ops.ADD dtypes.weakint [23, 24]
 26 Ops.CONST dtypes.weakint [] 8
 27 Ops.CMPLT dtypes.bool [25, 26]
 28 Ops.DIV dtypes.weakint [25, 26]
-29 Ops.RANGE dtypes.weakint [4] (AxisType.WEAK, 2)
+29 Ops.RANGE dtypes.weakint [4] (AxisType.LOOP, 2)
 30 Ops.MUL dtypes.weakint [29, 22]
 31 Ops.ADD dtypes.weakint [28, 30]
-32 Ops.RANGE dtypes.weakint [4] (AxisType.WEAK, 3)
+32 Ops.RANGE dtypes.weakint [4] (AxisType.LOOP, 3)
 33 Ops.ADD dtypes.weakint [31, 32]
 34 Ops.MOD dtypes.weakint [33, 4]
 35 Ops.CONST dtypes.weakint [] 2
@@ -42,11 +42,11 @@
 41 Ops.WHERE dtypes.weakint [37, 40, 17]
 42 Ops.INDEX dtypes.f32 [1, 41]
 43 Ops.LOAD dtypes.f32 [42]
-44 Ops.RANGE dtypes.weakint [35] (AxisType.WEAK, 2)
+44 Ops.RANGE dtypes.weakint [35] (AxisType.LOOP, 2)
 45 Ops.CONST dtypes.weakint [] 1
 46 Ops.CMPLT dtypes.bool [44, 45]
 47 Ops.CONST dtypes.weakint [] 7
-48 Ops.RANGE dtypes.weakint [47] (AxisType.WEAK, 1)
+48 Ops.RANGE dtypes.weakint [47] (AxisType.LOOP, 1)
 49 Ops.CONST dtypes.weakint [] 6
 50 Ops.CMPLT dtypes.bool [48, 49]
 51 Ops.AND dtypes.bool [46, 50]
@@ -60,7 +60,7 @@
 59 Ops.CONST dtypes.weakint [] 224
 60 Ops.DIV dtypes.weakint [58, 59]
 61 Ops.CONST dtypes.weakint [] 30
-62 Ops.RANGE dtypes.weakint [61] (AxisType.WEAK, 0)
+62 Ops.RANGE dtypes.weakint [61] (AxisType.LOOP, 0)
 63 Ops.ADD dtypes.weakint [60, 62]
 64 Ops.MOD dtypes.weakint [63, 61]
 65 Ops.CONST dtypes.weakint [] 1568
@@ -84,7 +84,7 @@
 83 Ops.WHERE dtypes.weakint [78, 82, 17]
 84 Ops.INDEX dtypes.f32 [1, 83]
 85 Ops.LOAD dtypes.f32 [84]
-86 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
+86 Ops.RANGE dtypes.weakint [0] (AxisType.LOOP, 0)
 87 Ops.MUL dtypes.weakint [24, 4]
 88 Ops.ADD dtypes.weakint [87, 29]
 89 Ops.CMPLT dtypes.bool [86, 88]

@@ -19,18 +19,18 @@
 18 Ops.WHERE dtypes.weakint [13, 16, 17]
 19 Ops.INDEX dtypes.f32 [1, 18]
 20 Ops.LOAD dtypes.f32 [19]
-21 Ops.RANGE dtypes.weakint [4] (AxisType.WEAK, 0)
+21 Ops.RANGE dtypes.weakint [4] (AxisType.LOOP, 0)
 22 Ops.CONST dtypes.weakint [] 3
 23 Ops.MUL dtypes.weakint [21, 22]
-24 Ops.RANGE dtypes.weakint [4] (AxisType.WEAK, 1)
+24 Ops.RANGE dtypes.weakint [4] (AxisType.LOOP, 1)
 25 Ops.ADD dtypes.weakint [23, 24]
 26 Ops.CONST dtypes.weakint [] 8
 27 Ops.CMPLT dtypes.bool [25, 26]
 28 Ops.DIV dtypes.weakint [25, 26]
-29 Ops.RANGE dtypes.weakint [4] (AxisType.WEAK, 2)
+29 Ops.RANGE dtypes.weakint [4] (AxisType.LOOP, 2)
 30 Ops.MUL dtypes.weakint [29, 22]
 31 Ops.ADD dtypes.weakint [28, 30]
-32 Ops.RANGE dtypes.weakint [4] (AxisType.WEAK, 3)
+32 Ops.RANGE dtypes.weakint [4] (AxisType.LOOP, 3)
 33 Ops.ADD dtypes.weakint [31, 32]
 34 Ops.MOD dtypes.weakint [33, 4]
 35 Ops.CONST dtypes.weakint [] 2
@@ -42,16 +42,16 @@
 41 Ops.WHERE dtypes.weakint [37, 40, 17]
 42 Ops.INDEX dtypes.f32 [1, 41]
 43 Ops.LOAD dtypes.f32 [42]
-44 Ops.RANGE dtypes.weakint [35] (AxisType.WEAK, 2)
+44 Ops.RANGE dtypes.weakint [35] (AxisType.LOOP, 2)
 45 Ops.CONST dtypes.weakint [] 1
 46 Ops.CMPLT dtypes.bool [44, 45]
 47 Ops.CONST dtypes.weakint [] 7
-48 Ops.RANGE dtypes.weakint [47] (AxisType.WEAK, 1)
+48 Ops.RANGE dtypes.weakint [47] (AxisType.LOOP, 1)
 49 Ops.CONST dtypes.weakint [] 6
 50 Ops.CMPLT dtypes.bool [48, 49]
 51 Ops.AND dtypes.bool [46, 50]
 52 Ops.CONST dtypes.weakint [] 30
-53 Ops.RANGE dtypes.weakint [52] (AxisType.WEAK, 0)
+53 Ops.RANGE dtypes.weakint [52] (AxisType.LOOP, 0)
 54 Ops.CONST dtypes.weakint [] 1568
 55 Ops.MUL dtypes.weakint [53, 54]
 56 Ops.WHERE dtypes.weakint [51, 55, 17]
@@ -72,7 +72,7 @@
 71 Ops.WHERE dtypes.weakint [66, 70, 17]
 72 Ops.INDEX dtypes.f32 [1, 71]
 73 Ops.LOAD dtypes.f32 [72]
-74 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
+74 Ops.RANGE dtypes.weakint [0] (AxisType.LOOP, 0)
 75 Ops.MUL dtypes.weakint [24, 4]
 76 Ops.ADD dtypes.weakint [75, 29]
 77 Ops.CMPLT dtypes.bool [74, 76]
