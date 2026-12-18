@@ -98,7 +98,7 @@ val wolfe :
   slope0:(float, 'b, 'd) Nx.t ->
   ((float, 'b, 'd) Nx.t -> 'p * (float, 'b, 'd) Nx.t * (float, 'b, 'd) Nx.t) ->
   'p ->
-  'p * 'd Nx.bool_t * 'd Nx.int32_t
+  'p * 'd Nx.bool_t * 'd Nx.int32_t * (float, 'b, 'd) Nx.t
 (** [wolfe p dtype ~trials ~running ~first ~longest ~phi0 ~slope0 trial origin]
     searches each running lane for a step length [α] that meets the strong Wolfe
     conditions on the merit [φ] with [φ 0 = phi0] and [φ' 0 = slope0 < 0]:
@@ -113,8 +113,10 @@ val wolfe :
     values are within [√ε |φ 0|] of [φ 0], and bisection when the bracket has
     not halved over two trials, for at most [trials] trials. The result is the
     accepted payload or, when the trials ran out, the one of least merit that
-    met the sufficient decrease; whether a lane found either; and the trials
-    each lane took. *)
+    met the sufficient decrease; whether a lane found either; the trials each
+    lane took; and, where they closed a bracket, the merit's curvature
+    [(φ' h − φ' 0) / h] over it, [h] its end that is not the payload's, NaN
+    elsewhere. *)
 
 (** {1:iterations Iterations} *)
 
@@ -199,6 +201,16 @@ val quotient :
     [tol]'s scale at the move's larger end over its largest component, where
     it is positive and finite, and NaN elsewhere. *)
 
+val bent :
+  Tol.t ->
+  x:(float, 'q, 'd) Nx.t ->
+  unit:(float, 'q, 'd) Nx.t ->
+  (float, 'q, 'd) Nx.t ->
+  (float, 'q, 'd) Nx.t
+(** [bent tol ~x ~unit c] is the {!quotient} of a move from [x] along [unit] too
+    short to change [tol]'s scale, [c] the curvature per [unit] that {!wolfe}
+    measured. *)
+
 val least : (float, 'q, 'd) Nx.t -> (float, 'q, 'd) Nx.t -> (float, 'q, 'd) Nx.t
 (** [least mu c] is [mu] lowered, per lane, to the {!quotient} [c]; NaN is
     none in either. *)
@@ -221,15 +233,15 @@ val judge :
     lane converges at [s.x + delta] where its error meets [tol] there. The error
     is [error q ~x:s.x ~f delta] with [q] the {!contraction}; with
     [mu = (mu, along)], [mu] the least curvature a quasi-Newton method's steps
-    measured, including along [delta] where [along] holds, a lane converges
-    only where [along] holds, at the floats' limit, or where [delta] is an
-    exact zero, and its error is at least the gradient's bound
-    [b = |σ g| / (m mu √n)] times each component's scale at [s.x + delta], [m]
-    that scale's largest component and [σ] the scale over [m], [g] the
-    gradient [f] holds, and at most [|delta| + b]; and with [resolution], at
-    least it, per component. A lane whose [map], the step
-    the method takes, cannot move its estimate, one within a unit in the last
-    place of every component or, where [resolution] alone fails [tol], of the
+    measured, including along [delta] where [along] holds, a lane converges only
+    where [along] holds, at the floats' limit, or where [delta] is an exact
+    zero, and its error is at least the gradient's bound [b = |σ g| / (m mu √n)]
+    times each component's scale at [s.x + delta], [m] that scale's largest
+    component and [σ] the scale over [m], [g] the gradient [f] holds, infinite
+    where [mu] is NaN and [g] is not 0, and at most [|delta| + b]; and with
+    [resolution], at least it, per component. A lane whose [map], the step the
+    method takes, cannot move its estimate, one within a unit in the last place
+    of every component or, where [resolution] alone fails [tol], of the
     estimate's largest magnitude, is at the floats' limit, and ends as {!limit}
     says. The result holds what {!limit} needs for the lanes the method's search
     leaves there. *)

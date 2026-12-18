@@ -322,7 +322,7 @@ type ('q, 'm, 'd) descent = {
     longest:('q, 'd) vector ->
     ('q, 'd) point ->
     ('q, 'd) vector ->
-    ('q, 'd) point * 'd Nx.bool_t * 'd Nx.int32_t;
+    ('q, 'd) point * 'd Nx.bool_t * 'd Nx.int32_t * (float, 'q, 'd) Nx.t;
   update : ('q, 'd) vector -> ('q, 'd) vector -> 'm -> 'm;
   boxed : ('q, 'm, 'd) boxed;
   curvature : bool;
@@ -366,12 +366,12 @@ let wolfe dtype ~trials evaluate ~running ~longest (p : _ point) delta =
     let q = evaluate (Nx.add p.x (Search.along beta unit)) in
     (pack q, q.value, Search.dot q.g unit)
   in
-  let q, found, tries =
+  let q, found, tries, bend =
     Search.wolfe (point_ptree ()) dtype ~trials ~running ~first:m
       ~longest:(Nx.mul longest m) ~phi0:p.value ~slope0:(Search.dot p.g unit)
       trial (pack p)
   in
-  (unpack q, found, tries)
+  (unpack q, found, tries, bend)
 
 (* A pair [s], [y] divided by a power of two [η] within a factor of 2 of [√(|s|∞
    |y|∞)], each magnitude clamped to the normal floats: the updates of BFGS and
@@ -660,7 +660,7 @@ let projected ~trials evaluate ~project ~residual ~running (p : _ point) d =
     Search.backtrack (point_ptree ()) dtype ~trials ~running ~shrink trial
       (pack p)
   in
-  (unpack q, found, tries)
+  (unpack q, found, tries, Nx.full_like p.value Float.nan)
 
 (* Newton solves [H δ = −g] with [linear] on Hessian-vector products, on the
    free coordinates: the operator is [H] there and the identity elsewhere. *)
@@ -879,24 +879,33 @@ let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
     (* The search from the lanes [running], and those it moved: a step below
        the floats' resolution is no decrease. *)
     let searched running =
-      let q, found, tries = search ~running in
+      let q, found, tries, bend = search ~running in
       let found =
         Nx.logical_and found
           (Nx.logical_not (Nx.all ~axes:[ -1 ] (Nx.equal q.x s.x)))
       in
-      (q, Nx.logical_and running found, tries)
+      (q, Nx.logical_and running found, tries, bend)
     in
     (* A quasi-Newton step is judged after its search, which measures the
        curvature along it: a lane converges only with that curvature in its
        bound. *)
     let s, at_limit, (q, moved, tries), mu =
       if m.curvature then
-        let q, moved, tries =
+        let q, moved, tries, bend =
           searched (Nx.logical_and (searching s.st) downhill)
         in
         let c = Search.quotient tol ~x:s.x ~x':q.x (Nx.sub q.g s.fx) in
         let c = Nx.where moved c (Nx.full_like c Float.nan) in
         let mu = Search.least mu c in
+        (* A first search that moved nowhere says where the minimum is only if
+           it closed a bracket: within the bracket's curvature of [x]. A lane
+           whose trials all round to [x] has no bound and stalls. *)
+        let mu =
+          Nx.where
+            (Nx.logical_or moved (Nx.logical_not (Nx.isnan mu)))
+            mu
+            (Search.bent tol ~x:s.x ~unit:(Nx.div delta (power delta)) bend)
+        in
         (* A search that spent its trials, measured no curvature and moved
            within the gradient's rounding cannot give the reading the judgement
            waits for, and the next search would do the same until the budget:
@@ -917,7 +926,10 @@ let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
           mu )
       else
         let s, at_limit = judge None in
-        (s, at_limit, searched (Nx.logical_and (searching s.st) downhill), mu)
+        let q, moved, tries, _ =
+          searched (Nx.logical_and (searching s.st) downhill)
+        in
+        (s, at_limit, (q, moved, tries), mu)
     in
     let st = settle s.st (Nx.logical_not downhill) Stalled in
     let s = Search.limit { s with st } at_limit ~at:(Nx.logical_not moved) in
@@ -970,7 +982,7 @@ let path ~steps (Method m) (p : _ point) =
         (Nx.logical_or failed (Nx.logical_or flat (Nx.logical_not downhill)))
     in
     let running = Nx.logical_not stopped in
-    let q, found, _ =
+    let q, found, _, _ =
       m.search ~running ~longest:(Nx.full_like p.value Float.infinity) p delta
     in
     let moved = Nx.logical_and running found in
@@ -1006,8 +1018,9 @@ let fix (st : Solution.status) _ =
   | Budget_spent -> "Raise the budget, or start nearer the minimum."
   | Stalled ->
       "The line search found no decrease, the step was not downhill, or the \
-       linear solve failed: the minimum may be below f's rounding, its \
-       gradient may not be smooth, or linear may not suit its Hessian."
+       linear solve failed: the minimum may be below f's rounding, f may be \
+       scaled too small for a step to move x, its gradient may not be smooth, \
+       or linear may not suit its Hessian."
   | Not_finite -> "f or its gradient is not finite at the start."
   | Converged | Not_bracketed -> ""
 

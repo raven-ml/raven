@@ -1072,6 +1072,51 @@ let error_tests =
             in
             not_equal ~msg:name Oracle.status_t Converged (Oracle.status s))
           quasi_newton);
+    cases "an f too small for a step to move x does not converge at its start"
+      ~id:(fun (c, box) ->
+        Printf.sprintf "scaled by %g%s" c (if box then " in a box" else ""))
+      [ (1e-20, true); (1e-100, false); (1e-100, true); (1e-290, false) ]
+      (fun (c, box) ->
+        (* [c ((x − 1)² + 4 (y + 2)²) / 2] from [(3, 1)]: every step the search
+           tries is below [x]'s ulps, so nothing tells how far the minimum
+           is. *)
+        let f x =
+          let e = Nx.sub x (vec [| 1.; -2. |]) in
+          Nx.mul_s (Nx.sum (Nx.mul (vec [| 1.; 4. |]) (Nx.square e))) (c /. 2.)
+        in
+        let lo = if box then Some (vec [| -10.; -10. |]) else None in
+        List.iter
+          (fun (name, m) ->
+            equal ~msg:name Oracle.status_t Stalled
+              (Oracle.status
+                 (Minimize.solve one m ?lo ~tol:(Tol.rel 1e-6) ~budget:200 f
+                    (vec [| 3.; 1. |]))))
+          quasi_newton);
+    test "a start an ulp from the minimum converges" (fun () ->
+        (* [49 x² / 2 − x + (y + 1)² / 2] from [x] = 1/49 rounded, where its
+           slope is [−ε / 2], and [y] at its minimum −1, or held at the bound 1
+           of a box. The search moves nowhere, but a trial one ulp on reverses
+           the slope, which holds the minimum within that ulp. *)
+        let f v =
+          let x = Nx.get [ 0 ] v and y = Nx.get [ 1 ] v in
+          Nx.add
+            (Nx.sub (Nx.mul_s (Nx.square x) 24.5) x)
+            (Nx.mul_s (Nx.square (Nx.add_s y 1.)) 0.5)
+        in
+        let x = 1. /. 49. in
+        less ~msg:"the slope at the start" float_exact ~than:0.
+          (Nx.item [ 0 ] (Rune.grad one f (vec [| x; -1. |])));
+        List.iter
+          (fun (name, m) ->
+            List.iter
+              (fun (lo, y) ->
+                let s =
+                  Minimize.solve one m ?lo ~tol:(Tol.rel 1e-12) ~budget:200 f
+                    (vec [| x; y |])
+                in
+                equal ~msg:name Oracle.status_t Converged (Oracle.status s))
+              [ (None, -1.); (Some (vec [| -10.; 1. |]), 1.) ])
+          quasi_newton);
     test
       "where f underflows to 0 a quasi-Newton answer is within κ + 1 + 1/k \
        tolerances" (fun () ->

@@ -335,7 +335,9 @@ let wolfe p dtype ~trials ~running ~first ~longest ~phi0 ~slope0 trial origin =
     Nx.logical_and running
       (Nx.logical_or (Nx.logical_not s.searching) (Nx.greater_s la 0.))
   in
-  (s.at, found, s.tries)
+  let h, (_, slope) = s.hi in
+  let bend = Nx.div (Nx.sub slope slope0) h in
+  (s.at, found, s.tries, Nx.where s.zoom bend (Nx.full_like bend Float.nan))
 
 
 (* Iterations
@@ -532,13 +534,13 @@ let still x step =
    reasonable for any gradient method (Iterative Methods for Optimization,
    1999, §2.3.2).
 
-   In [tol]'s scaled coordinates [u = x / σ], [σ] the scale at the answer,
-   the gradient is [σ g], and it is [Ĥ] times [u − u*], [Ĥ] the mean of the
-   Hessian in [u] on the segment from [u*] to [u]. Where [Ĥ]'s eigenvalues
-   are at least [μ], [|u − u*|₂ ≤ |σ g|₂ / μ], and the root mean square [tol]
-   measures, [|u − u*|₂ / √n], is at most [|σ g|₂ / (μ √n)]. Each component
-   carries that times its scale, whose root mean square is the bound: zero
-   where the gradient is, or before any step measured a curvature.
+   In [tol]'s scaled coordinates [u = x / σ], [σ] the scale at the answer, the
+   gradient is [σ g], and it is [Ĥ] times [u − u*], [Ĥ] the mean of the Hessian
+   in [u] on the segment from [u*] to [u]. Where [Ĥ]'s eigenvalues are at least
+   [μ], [|u − u*|₂ ≤ |σ g|₂ / μ], and the root mean square [tol] measures, [|u −
+   u*|₂ / √n], is at most [|σ g|₂ / (μ √n)]. Each component carries that times
+   its scale, whose root mean square is the bound: zero where the gradient is,
+   and elsewhere infinite before a curvature was measured.
 
    [μ] is not known. It is estimated by the least curvature the accepted
    steps [d] measured, [yᵀd / |d / σ|²]: [y = Ĥ' d] over each step, [Ĥ'] the
@@ -571,8 +573,14 @@ let gradient_bound ~scale ~mu g =
       (Nx.div (Nx.div size mu) (Nx.reshape (lanes scale) m))
       (Float.sqrt n)
   in
-  let none = Nx.logical_or (Nx.isnan mu) (Nx.equal_s size 0.) in
-  Nx.mul scale (column (Nx.where none (Nx.zeros_like b) b))
+  let b = Nx.where (Nx.isnan mu) (Nx.full_like b Float.infinity) b in
+  let b = Nx.where (Nx.equal_s size 0.) (Nx.zeros_like b) b in
+  Nx.mul scale (column b)
+
+(* A curvature where it is one, NaN elsewhere. *)
+let positive c =
+  let measured = Nx.logical_and (Nx.isfinite c) (Nx.greater_s c 0.) in
+  Nx.where measured c (Nx.full_like c Float.nan)
 
 (* [(σ y)ᵀ ŵ / |w|] with [w = d / σ] and [ŵ] its direction, [σ] the scale's
    shape at the move's larger end, whose terms neither underflow nor
@@ -582,9 +590,12 @@ let quotient tol ~x ~x' y =
   let sigma = Nx.div sigma (largest sigma) in
   let w = Nx.div (Nx.sub x' x) sigma in
   let size = norm w in
-  let c = Nx.div (dot (Nx.mul sigma y) (Nx.div w (column size))) size in
-  let measured = Nx.logical_and (Nx.isfinite c) (Nx.greater_s c 0.) in
-  Nx.where measured c (Nx.full_like c Float.nan)
+  positive (Nx.div (dot (Nx.mul sigma y) (Nx.div w (column size))) size)
+
+let bent tol ~x ~unit bend =
+  let sigma = floored tol (Nx.abs x) in
+  let size = norm (Nx.div unit (Nx.div sigma (largest sigma))) in
+  positive (Nx.div (Nx.div bend size) size)
 
 let least mu c =
   Nx.where (Nx.isnan c) mu (Nx.where (Nx.isnan mu) c (Nx.minimum mu c))
