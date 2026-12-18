@@ -46,8 +46,7 @@
  (enabled_if
   (= %{os_type} Win32)))
 
-; Prints the descriptors a process holds when it starts, for the suites'
-; descriptor tests.
+; Prints the descriptors a process inherits while a page is open.
 
 (executable
  (name fds)
@@ -59,7 +58,7 @@
 (test
  (name test_quill_cli)
  (modules test_quill_cli)
- (deps ../../bin/quill/main.bc.exe fds.exe)
+ (deps ../../bin/quill/main.bc.exe)
  (libraries quill_cli quill_doc unix windtrap))
 
 (test

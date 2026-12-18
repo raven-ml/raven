@@ -761,29 +761,30 @@ let inherited () =
       List.filter_map int_of_string_opt (String.split_on_char '\n' out)
   | _ -> failf "the process that lists its descriptors failed: %s" out
 
-(* [leaked f] is the descriptors that a process started by the [probe] [f] calls
-   holds, and one started before [f] did not. *)
-let leaked f =
-  if Sys.win32 then
-    skip ~reason:"a Windows process inherits handles, not descriptors" ();
-  let before = inherited () in
-  f (fun () -> List.filter (fun n -> not (List.mem n before)) (inherited ()))
-
 (* A page's connection, its stream of events, and the server's own socket and
    pipes stay out of a process started while they are open. *)
 let descriptors =
   test "A page's descriptors stay out of the processes started meanwhile"
   @@ fun () ->
-  let found =
-    leaked @@ fun probe ->
-    with_live (notebook [ "let x = 1" ]) @@ fun l ->
-    let e = events l in
-    Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-    opened e;
-    ignore (until e (fun (n, _) -> n = "status"));
-    probe ()
+  let before = inherited () in
+  let added () =
+    List.filter (fun n -> not (List.mem n before)) (inherited ())
   in
-  equal (list int) [] found
+
+  (* A probe that sees only the standard streams would pass every page. Check it
+     first with a descriptor the child must inherit. *)
+  let found =
+    let d = Unix.dup ~cloexec:false Unix.stdin in
+    Fun.protect ~finally:(fun () -> Unix.close d) added
+  in
+  equal ~msg:"an inheritable descriptor" int 1 (List.length found);
+
+  with_live (notebook [ "let x = 1" ]) @@ fun l ->
+  let e = events l in
+  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
+  opened e;
+  ignore (until e (fun (n, _) -> n = "status"));
+  equal (list int) [] (added ())
 
 let stream_start =
   test "The stream starts with the digest, the page and the status" @@ fun () ->
