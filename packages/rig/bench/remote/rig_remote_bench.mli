@@ -3,12 +3,12 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** What the remote bench and its two-machine measurement share: the socket
-    options of a link, the floors in C, the caller's half of a rail's run, and
-    the request the rows time.
+(** Loopback agents for the remote and program benchmarks, and the operations
+    shared with the two-machine measurement.
 
-    Every function that waits releases the runtime. A failure crosses as a
-    negated code: errno, or WSAGetLastError on Windows. *)
+    [ask], [echo] and [rail_run] release the runtime while they wait. A negative
+    result from [ask] or [echo] is the negated [errno] or, on Windows,
+    [WSAGetLastError]. *)
 
 (** {1:sockets Sockets} *)
 
@@ -45,3 +45,20 @@ val request_bytes : int
 
 val answer_bytes : int
 (** [answer_bytes] is the bytes of its answer's frame: 11. *)
+
+(** {1:agents Loopback agents}
+
+    Start agents one at a time in a dedicated worker. Each start sets [TMPDIR]
+    for the process and returns it to OCaml's temporary directory. *)
+
+val on_host : (Rig.t -> 'a) -> unit -> 'a * (unit -> unit)
+(** [on_host setup ()] starts a private [rig agent], connects and calls
+    [setup host] with its host. The result pairs the row's state with its
+    cleanup. A failed setup closes both the job and the agent. *)
+
+val finish : 'a * (unit -> unit) -> unit
+(** [finish state] closes the job and waits for the agent of [state] to exit. *)
+
+val connect_two : unit -> unit
+(** [connect_two ()] starts two agents, connects, closes the job and waits for
+    both agents to exit. *)

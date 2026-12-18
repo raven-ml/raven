@@ -146,82 +146,7 @@ let rail_rows =
    machine's host, each way, the job's agent [rig agent] in another process over
    loopback. *)
 
-(* [rig agent], the binary built in packages/rig/bin, serving at a port it chooses:
-   its process, its standard input, which ends it once closed, and its port.
-
-   An agent holds a lock in [TMPDIR], one agent of a user on a machine at a
-   time, and a connect row runs two: each gets a [TMPDIR] of its own. The
-   agent takes its lock before it listens and holds it by its descriptor, so
-   the directory goes once the agent listens.
-
-   The agent inherits the worker's environment, whose [TMPDIR] is set to the
-   directory first: a copy made in OCaml would count words for each variable
-   of the shell that ran the bench. Only agents read it; the worker's own
-   temporary files keep the directory OCaml read at its start. *)
-let agent () =
-  let exe =
-    Filename.concat (Filename.dirname Sys.executable_name) "../../bin/main.exe"
-  in
-  let dir = Filename.temp_dir "rig-bench-agent" "" in
-  let key_r, key_w = Unix.pipe ~cloexec:true () in
-  let out_r, out_w = Unix.pipe ~cloexec:true () in
-  Unix.putenv "TMPDIR" dir;
-  let pid =
-    Unix.create_process exe
-      [| exe; "agent"; "127.0.0.1:0" |]
-      key_r out_w Unix.stderr
-  in
-  Unix.close key_r;
-  Unix.close out_w;
-  let line = key ^ "\n" in
-  ignore (Unix.write_substring key_w line 0 (String.length line));
-  let ic = Unix.in_channel_of_descr out_r in
-  let rec port () =
-    match In_channel.input_line ic with
-    | None -> None
-    | Some l when String.starts_with ~prefix:"listening " l ->
-        let i = String.rindex l ':' in
-        int_of_string_opt (String.sub l (i + 1) (String.length l - i - 1))
-    | Some _ -> port ()
-  in
-  let port = port () in
-  close_in ic;
-  Array.iter (fun f -> Sys.remove (Filename.concat dir f)) (Sys.readdir dir);
-  Sys.rmdir dir;
-  match port with
-  | Some port -> (pid, key_w, port)
-  | None ->
-      Unix.close key_w;
-      reap pid;
-      failwith "rig agent: no port"
-
-type copy = {
-  job : Rig_remote.t;
-  pid : int;
-  input : Unix.file_descr;
-  near : B.t;
-  far : B.t;
-}
-
-let copy n () =
-  let pid, input, port = agent () in
-  match
-    Rig_remote.connect
-      ~key:(Result.get_ok (Rig_remote.key key))
-      [ ("127.0.0.1", port) ]
-  with
-  | Error why ->
-      Unix.close input;
-      reap pid;
-      failwith why
-  | Ok job ->
-      let h = List.hd (Rig_remote.hosts job) in
-      { job; pid; input; near = B.create Rig.host n; far = B.create h n }
-
-let finished c =
-  Rig_remote.close c.job;
-  Unix.close c.input;
-  reap c.pid
+let copy n host = (B.create Rig.host n, B.create host n)
 
 (* Copies to and from an agent's host. A copy waits for the agent's process,
    and the few words its wait takes move with that process's progress, which
@@ -235,10 +160,11 @@ let copy_rows =
   let row name n f =
     Thumper.bench_with_setup
       (strf "%s-%s" name (size n))
-      ~setup:(copy n) ~teardown:finished f
+      ~setup:(on_host (copy n))
+      ~teardown:finish f
   in
-  let to_ c = B.copy ~src:c.near ~dst:c.far
-  and from c = B.copy ~src:c.far ~dst:c.near in
+  let to_ ((near, far), _) = B.copy ~src:near ~dst:far
+  and from ((near, far), _) = B.copy ~src:far ~dst:near in
   Thumper.group
     ~budgets:[ Thumper.Budget.at_most ~metric:Thumper.Metric.alloc_words copy_cap ]
     "copy"
@@ -252,28 +178,8 @@ let copy_rows =
    loopback, with its close. Each run starts its own agents, since an agent
    serves one job. *)
 
-let ended_agents agents =
-  List.iter
-    (fun (pid, input, _) ->
-      Unix.close input;
-      reap pid)
-    agents
-
-let connected_agents () =
-  let agents = [ agent (); agent () ] in
-  let addresses = List.map (fun (_, _, port) -> ("127.0.0.1", port)) agents in
-  match
-    Rig_remote.connect ~key:(Result.get_ok (Rig_remote.key key)) addresses
-  with
-  | Ok job ->
-      Rig_remote.close job;
-      ended_agents agents
-  | Error why ->
-      ended_agents agents;
-      failwith why
-
 let connect_rows =
-  Thumper.group "connect" [ Thumper.bench "two-agents" connected_agents ]
+  Thumper.group "connect" [ Thumper.bench "two-agents" connect_two ]
 
 let () =
   exit

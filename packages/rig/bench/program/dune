@@ -1,6 +1,13 @@
 (executables
  (names bench_program bench_agent)
- (libraries rig rig_program rig_remote rig_support thumper unix))
+ (libraries
+  rig
+  rig_program
+  rig_remote
+  rig_remote_bench
+  rig_support
+  thumper
+  unix))
 
 (rule
  (alias bench)

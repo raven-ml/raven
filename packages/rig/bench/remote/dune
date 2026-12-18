@@ -1,7 +1,7 @@
 (library
  (name rig_remote_bench)
  (modules rig_remote_bench)
- (libraries rig_edge rig_remote_abi rig_remote_proxy unix)
+ (libraries rig rig_edge rig_remote rig_remote_abi rig_remote_proxy unix)
  (foreign_stubs
   (language c)
   (names rig_remote_bench_stubs)))
@@ -11,7 +11,6 @@
  (modules bench_remote)
  (libraries
   rig
-  rig_remote
   rig_remote_abi
   rig_remote_proxy
   rig_remote_bench

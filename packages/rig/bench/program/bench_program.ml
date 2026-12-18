@@ -214,42 +214,7 @@ let host_rows =
 
 (* A decode step on two machines *)
 
-let key = String.make 32 'k'
-
-(* [rig agent], built in packages/rig/bin, serving at a port it chooses: its process,
-   its standard input, which ends it once closed, and its port. *)
-let agent () =
-  let exe =
-    Filename.concat (Filename.dirname Sys.executable_name) "../../bin/main.exe"
-  in
-  let key_r, key_w = Unix.pipe ~cloexec:true () in
-  let out_r, out_w = Unix.pipe ~cloexec:true () in
-  let pid =
-    Unix.create_process exe
-      [| exe; "agent"; "127.0.0.1:0" |]
-      key_r out_w Unix.stderr
-  in
-  Unix.close key_r;
-  Unix.close out_w;
-  let line = key ^ "\n" in
-  ignore (Unix.write_substring key_w line 0 (String.length line));
-  let ic = Unix.in_channel_of_descr out_r in
-  let rec port () =
-    match In_channel.input_line ic with
-    | None -> None
-    | Some l when String.starts_with ~prefix:"listening " l ->
-        let i = String.rindex l ':' in
-        int_of_string_opt (String.sub l (i + 1) (String.length l - i - 1))
-    | Some _ -> port ()
-  in
-  let port = port () in
-  close_in ic;
-  match port with
-  | Some port -> (pid, key_w, port)
-  | None ->
-      Unix.close key_w;
-      ignore (Unix.waitpid [] pid);
-      failwith "rig agent: no port"
+module Remote = Rig_remote_bench
 
 (* The submissions a decode step makes on the controller's own devices, and the
    runs it hands each other machine: 4 KB of words each. *)
@@ -258,9 +223,6 @@ let shares = 2
 let ints = 500
 
 type step = {
-  job : Rig_remote.t;
-  pid : int;
-  input : Unix.file_descr;
   share : G.loaded;
   frame : G.frame;
   subs : (Sub.t * B.t array * Sub.args array) array;
@@ -268,69 +230,46 @@ type step = {
   mutable last : Rig.Point.t list; (* The host's points of the last two steps. *)
 }
 
-let stepping () =
-  let pid, input, port = agent () in
-  match
-    Rig_remote.connect
-      ~key:(Result.get_ok (Rig_remote.key key))
-      [ ("127.0.0.1", port) ]
-  with
-  | Error why ->
-      Unix.close input;
-      ignore (Unix.waitpid [] pid);
-      failwith why
-  | Ok job ->
-      let host = List.hd (Rig_remote.hosts job) in
-      let nothing =
-        {
-          G.devices = [| Rig.arch host |];
-          memory = [||];
-          images = [||];
-          inputs = [||];
-          ints;
-          steps = [||];
-        }
-      in
-      let share = Result.get_ok (G.load nothing [| host |]) in
-      let d = Result.get_ok (Rig.software (strf "bench-step:%d" pid)) in
-      let buffers = [| B.create d 8 |] in
-      let fill =
-        Sub.fill ~refs:[| Sub.write 0 ~at:0 |] Rig_support.bump ~params:8
-      in
-      let none =
-        Sub.
-          {
-            groups = (0, 0, 0);
-            threads = (0, 0, 0);
-            shared = 0;
-            params = Bytes.make 8 '\000';
-          }
-      in
-      let sub () = (Sub.make d [| fill |], buffers, [| none |]) in
+let stepping host =
+  let nothing =
+    {
+      G.devices = [| Rig.arch host |];
+      memory = [||];
+      images = [||];
+      inputs = [||];
+      ints;
+      steps = [||];
+    }
+  in
+  let share = Result.get_ok (G.load nothing [| host |]) in
+  incr opened;
+  let d = Result.get_ok (Rig.software (strf "bench-step:%d" !opened)) in
+  let buffers = [| B.create d 8 |] in
+  let fill =
+    Sub.fill ~refs:[| Sub.write 0 ~at:0 |] Rig_support.bump ~params:8
+  in
+  let none =
+    Sub.
       {
-        job;
-        pid;
-        input;
-        share;
-        frame =
-          {
-            G.inputs = [||];
-            ints = Array.make ints 1;
-          };
-        subs = Array.init local (fun _ -> sub ());
-        lock = Mutex.create ();
-        last = [];
+        groups = (0, 0, 0);
+        threads = (0, 0, 0);
+        shared = 0;
+        params = Bytes.make 8 '\000';
       }
-
-let stepped s =
-  Rig_remote.close s.job;
-  Unix.close s.input;
-  ignore (Unix.waitpid [] s.pid)
+  in
+  let sub () = (Sub.make d [| fill |], buffers, [| none |]) in
+  {
+    share;
+    frame = { G.inputs = [||]; ints = Array.make ints 1 };
+    subs = Array.init local (fun _ -> sub ());
+    lock = Mutex.create ();
+    last = [];
+  }
 
 (* One step: back-pressure on the step two before, then, under the hand-over
    lock, the other machine's runs and this machine's submissions. The clock
    stops when the last submit returns. *)
-let step s =
+let step (s, _) =
   (match s.last with [ _; p ] -> Rig.Point.wait p | _ -> ());
   Mutex.lock s.lock;
   let v = ref (G.run s.share s.frame).(0) in
@@ -347,8 +286,8 @@ let step s =
 let step_rows =
   Thumper.group "step"
     [
-      Thumper.bench_with_setup ~setup:stepping ~teardown:stepped "remote-1900"
-        step;
+      Thumper.bench_with_setup ~setup:(Remote.on_host stepping)
+        ~teardown:Remote.finish "remote-1900" step;
     ]
 
 (* A program's load on a real agent, the description's encoding and transport
@@ -357,62 +296,38 @@ let step_rows =
    unloads amortised, and the programs rig keeps stay bounded. Initializers
    make whole-description copies visible across sizes. *)
 type loading = {
-  ljob : Rig_remote.t;
-  lpid : int;
-  linput : Unix.file_descr;
   devices : Rig.t iarray;
   description : G.t;
 }
 
-let loading bytes () =
-  let lpid, linput, port = agent () in
-  match
-    Rig_remote.connect
-      ~key:(Result.get_ok (Rig_remote.key key))
-      [ ("127.0.0.1", port) ]
-  with
-  | Error why ->
-      Unix.close linput;
-      ignore (Unix.waitpid [] lpid);
-      failwith why
-  | Ok ljob ->
-      let host = List.hd (Rig_remote.hosts ljob) in
-      let description =
-        {
-          G.devices = [| Rig.arch host |];
-          memory =
-            [|
-              G.Alloc
-                {
-                  device = 0;
-                  kind = B.Device;
-                  bytes;
-                  init = String.make bytes 'x';
-                };
-            |];
-          images = [||];
-          inputs = [||];
-          ints = 0;
-          steps = [||];
-        }
-      in
-      { ljob; lpid; linput; devices = [| host |]; description }
-
-let loaded l =
-  Rig_remote.close l.ljob;
-  Unix.close l.linput;
-  ignore (Unix.waitpid [] l.lpid)
+let loading bytes host =
+  let description =
+    {
+      G.devices = [| Rig.arch host |];
+      memory =
+        [|
+          G.Alloc
+            { device = 0; kind = B.Device; bytes; init = String.make bytes 'x' };
+        |];
+      images = [||];
+      inputs = [||];
+      ints = 0;
+      steps = [||];
+    }
+  in
+  { devices = [| host |]; description }
 
 let load_rows =
-  let load l =
+  let load (l, _) =
     ignore (Result.get_ok (G.load l.description l.devices));
     Rig.free_cache (Iarray.get l.devices 0)
   in
   Thumper.group "remote-load"
     (List.map
        (fun (name, bytes) ->
-         Thumper.bench_with_setup ~setup:(loading bytes) ~teardown:loaded name
-           load)
+         Thumper.bench_with_setup
+           ~setup:(Remote.on_host (loading bytes))
+           ~teardown:Remote.finish name load)
        [ ("4K", 4096); ("64K", 65536); ("1M", 1048576) ])
 
 (* Runs whose work takes an agent's device a while *)
@@ -477,7 +392,7 @@ let filling () =
   let fjob =
     Result.get_ok
       (Rig_remote.connect
-         ~key:(Result.get_ok (Rig_remote.key key))
+         ~key:(Result.get_ok (Rig_remote.key (String.make 32 'k')))
          [ ("127.0.0.1", port) ])
   in
   let host = List.hd (Rig_remote.hosts fjob) in
