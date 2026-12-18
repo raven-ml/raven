@@ -17,10 +17,9 @@ let listed ?(root = "/") () =
 let counted ?(root = "/") () =
   require_ok ~pp:Format.pp_print_string (P.count_under ~root)
 
-(* Machines as their files show them, written under a temporary directory of
-   this process's own, which it removes at its exit, so that no two runs share a
-   tree: an R9700 (gfx1201) behind two bridges of its own, with its audio
-   function, as nonnormal's /sys lists them. *)
+(* Machines as their files show them. The R9700 (gfx1201) sits behind two
+   bridges of its own, with its audio function, as nonnormal's /sys lists
+   them. *)
 
 (* A machine's tree names directories by PCI bus address, whose colons Windows
    file names refuse. *)
@@ -30,20 +29,6 @@ let rec mkdirs d =
     mkdirs (Filename.dirname d);
     Sys.mkdir d 0o755
   end
-
-let rec remove p =
-  if Sys.file_exists p then
-    if Sys.is_directory p then begin
-      Array.iter (fun e -> remove (Filename.concat p e)) (Sys.readdir p);
-      Sys.rmdir p
-    end
-    else Sys.remove p
-
-let trees =
-  lazy
-    (let d = Filename.temp_dir "rig-amdgpu-trees" "" in
-     at_exit (fun () -> remove d);
-     d)
 
 (* [add root files] writes [files], paths from [root] and their contents. *)
 let add root files =
@@ -55,8 +40,7 @@ let add root files =
     files
 
 let tree name files =
-  let root = Filename.concat (Lazy.force trees) name in
-  remove root;
+  let root = temp_dir ~prefix:name () in
   add root files;
   root
 
@@ -407,7 +391,9 @@ let held =
             (list (pair string result_gpu))
             [ (bus, found) ]
             (P.gpus_of m);
-          remove (Filename.concat root "sys/devices");
+          Sys.rename
+            (Filename.concat root "sys/devices")
+            (Filename.concat root "detached");
           equal ~msg:"kept"
             (list (pair string result_gpu))
             [ (bus, found) ]

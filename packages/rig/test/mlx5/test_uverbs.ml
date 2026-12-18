@@ -3,10 +3,8 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* The machine's RDMA devices as their files show them, with no NIC: a tree
-   under a temporary directory of this process's own, with two ConnectX
-   functions, a Soft-RoCE device (no PCI function) and an Intel NIC, as Linux's
-   /sys/class/infiniband lists them. *)
+(* Linux's /sys/class/infiniband with two ConnectX functions, a Soft-RoCE device
+   (no PCI function) and an Intel NIC. *)
 
 open Windtrap
 module M = Rig_mlx5
@@ -21,20 +19,6 @@ let rec mkdirs d =
     mkdirs (Filename.dirname d);
     Sys.mkdir d 0o755
   end
-
-let rec remove p =
-  if Sys.file_exists p then
-    if Sys.is_directory p then begin
-      Array.iter (fun e -> remove (Filename.concat p e)) (Sys.readdir p);
-      Sys.rmdir p
-    end
-    else Sys.remove p
-
-(* A directory of this run's own, removed at its exit. *)
-let temp () =
-  let d = Filename.temp_dir "rig-mlx5" "" in
-  at_exit (fun () -> remove d);
-  d
 
 let write path s =
   mkdirs (Filename.dirname path);
@@ -57,17 +41,16 @@ let verbs root n name =
        (Printf.sprintf "sys/class/infiniband_verbs/uverbs%d/ibdev" n))
     (name ^ "\n")
 
-let machine =
-  fixture (fun () ->
-      let root = temp () in
-      device root "mlx5_1" ~driver:"mlx5_core" ~bus:"0000:2a:00.0" ();
-      device root "mlx5_0" ~driver:"mlx5_core" ();
-      device root "rxe0" ();
-      device root "irdma0" ~driver:"irdma" ();
-      verbs root 0 "mlx5_0";
-      verbs root 1 "mlx5_1";
-      verbs root 2 "rxe0";
-      root)
+let machine () =
+  let root = temp_dir () in
+  device root "mlx5_1" ~driver:"mlx5_core" ~bus:"0000:2a:00.0" ();
+  device root "mlx5_0" ~driver:"mlx5_core" ();
+  device root "rxe0" ();
+  device root "irdma0" ~driver:"irdma" ();
+  verbs root 0 "mlx5_0";
+  verbs root 1 "mlx5_1";
+  verbs root 2 "rxe0";
+  root
 
 let names = result (list string) string
 
@@ -78,49 +61,42 @@ let listing =
           equal names (Ok [ "mlx5_0"; "mlx5_1" ])
             (M.names_under ~root:(machine ()) ()));
       test "names sort as strings" (fun () ->
-          let root = temp () in
+          let root = temp_dir () in
           device root "mlx5_2" ~driver:"mlx5_core" ();
           device root "mlx5_10" ~driver:"mlx5_core" ~bus:"0000:2a:00.0" ();
           equal names (Ok [ "mlx5_10"; "mlx5_2" ]) (M.names_under ~root ()));
       test "a machine with no RDMA devices lists none" (fun () ->
-          equal names (Ok []) (M.names_under ~root:(temp ()) ()));
+          equal names (Ok []) (M.names_under ~root:(temp_dir ()) ()));
       test "a list of devices that cannot be read says why" (fun () ->
-          let root = temp () in
+          let root = temp_dir () in
           let dir = Filename.concat root "sys/class/infiniband" in
           write dir "";
           let why = require_error (M.names_under ~root ()) in
           starts_with ~prefix:(dir ^ ": ") why);
     ]
 
+let refusal call name dev sub =
+  test name (fun () ->
+      contains ~sub (require_error (call ~root:(machine ()) dev)))
+
 let opening =
-  let refused name sub =
-    test name (fun () ->
-        match M.open_under ~root:(machine ()) sub.(0) with
-        | Ok _ -> fail "opened"
-        | Error e -> contains ~sub:sub.(1) e)
-  in
+  let refused = refusal M.open_under in
   group "opening"
     [
-      refused "a device that does not exist"
-        [| "mlx5_7"; "mlx5_7: no RDMA device" |];
-      refused "a device of another driver"
-        [| "irdma0"; "irdma0: the mlx5_core driver does not hold it" |];
-      refused "a device of no PCI function"
-        [| "rxe0"; "the mlx5_core driver does not hold it" |];
+      refused "a device that does not exist" "mlx5_7" "mlx5_7: no RDMA device";
+      refused "a device of another driver" "irdma0"
+        "irdma0: the mlx5_core driver does not hold it";
+      refused "a device of no PCI function" "rxe0"
+        "the mlx5_core driver does not hold it";
       test "a verbs file that cannot be opened is named" (fun () ->
           let root = machine () in
-          match M.open_under ~root "mlx5_0" with
-          | Ok _ -> fail "opened"
-          | Error e -> starts_with ~prefix:(verbs_file root ^ ": ") e);
+          starts_with
+            ~prefix:(verbs_file root ^ ": ")
+            (require_error (M.open_under ~root "mlx5_0")));
     ]
 
 let paths =
-  let refused name dev sub =
-    test name (fun () ->
-        match M.path ~root:(machine ()) dev with
-        | Ok _ -> fail "a path"
-        | Error e -> contains ~sub e)
-  in
+  let refused = refusal (fun ~root -> M.path ~root) in
   group "paths"
     [
       refused "a device that does not exist" "mlx5_7" "mlx5_7";
