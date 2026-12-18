@@ -1119,7 +1119,18 @@ let cursor_wins =
 (* Law 8: without colour, each overlay ends in its letter. *)
 let letters =
   prop "without colour an overlay ends in its letter, with colour it does not"
-    (gen_draw_case ~min_height:3 ()) (fun c ->
+    ~examples:
+      (* A line within one cell, which its letter covers. *)
+      [
+        {
+          width = 1;
+          height = 3;
+          guides = `Y;
+          samples = [ (6, -0.); (7, 1.); (7, -1.) ];
+        };
+      ]
+    (gen_draw_case ~min_height:3 ())
+    (fun c ->
       let s = series_of c.samples in
       let ch = chart ~guides:c.guides (domain c.samples) in
       let runs = [ (Munin_tui.Plot.Overlay 'd', 1, s); (me, 0, s) ] in
@@ -1129,9 +1140,12 @@ let letters =
       in
       equal ~msg:"in colour" (list int) [] (letter truecolor);
       (* The line's last cell, and the cell right of it within the plot, whose
-         place in the grid the line's first dot column gives. *)
+         place in the grid the line's first dot column gives. The cursor's run
+         draws the line alone: the letter may cover the line's cells. *)
       let mono = theme `Mono in
-      let line = rows (ink (drawn mono ch ~width ~height:c.height runs)) in
+      let line =
+        rows (ink (drawn mono ch ~width ~height:c.height [ (me, 0, s) ]))
+      in
       cover "a line" (line <> []);
       match (line, Plot.dots mono ch ~width ~height:c.height) with
       | (first, _) :: _, Some (dots, dot) ->
