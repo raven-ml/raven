@@ -133,8 +133,8 @@ let values eng p shape compute =
 
 (* Values *)
 
-(* [x] by the axis map [p] ({!Eval.mapped}): an axis of one element added or
-   dropped at a stated place keeps every other axis's cut. *)
+(* [x] by the axis map [p]: an axis of one element added or dropped at a stated
+   place keeps every other axis's cut. *)
 let mapped (type v s d) eng ~by p (x : (v, s, d) Value.t) : (v, s, d) Value.t =
   let r = Array.length (Prim.shape x) in
   if Array.length p = r && Array.for_all2 ( = ) p (Array.init r Fun.id) then x
@@ -401,6 +401,41 @@ let renumber eng ~by ~(origin : Prim.origin) axes (w : M.range array) whole pos
     Value.Any (squeezed eng ~by (Array.to_list axes) q)
 
 (* Closings *)
+
+(* A reduction or a contraction closes so. Each device of a group computes its
+   part of the group's window of the results ([closing]'s [parts]) in pieces
+   whose slots hold at most [piece_bytes], a buffer of fixed size whatever the
+   result's (Rajbhandari et al., ZeRO, SC 2020, §6.2). For each piece in turn it
+   takes the slots one at a time, in C order of their indices, and combines each
+   with what the slots before it gave, by one map of the fold's monoid
+   ([running]). Every device folds a window's slots in one order, so each
+   result's bits depend on the slots and the architecture of the devices that
+   compute it alone, whatever the pieces. A [Logsumexp], which has no monoid,
+   takes a piece's slots at once, and one [Reduce] over the leading axes gives
+   the piece's results: where the kernels' association depends on the count of
+   terms alone, as nx.cpu's does, each result has the bits of one [Reduce] of
+   every slot of the window.
+
+   A device's partials are its slots: one in the carrier, for an [Arg] its
+   extreme and its position, for [Moments] the mean, whole, and the two sums of
+   deviations, for a scatter's [Max] or [Min] one in the dtype, and for its
+   [Set] one in the dtype and its flags. Where a group holds [s] slots, a device
+   holds, beside the operands, the larger of its partials and the results, its
+   part of the results, and at a time at most [piece_bytes] of one piece's slots
+   and [m] of the piece's results of at most [piece_bytes / s] each, [m] 2 where
+   a second map finishes a piece. Its partials go before the results' windows
+   are gathered. One loop computes a [Reduce]'s partials of all its reductions
+   but [Moments], so a device holds them all at once, and each goes once its
+   closing has taken it.
+
+   A device of a group of [N] tiles, [t] of which hold terms, receives, where an
+   axis of [e] indices took the leading axes' cut, its part of each slot but its
+   own, [⌊e / N⌋] or [⌈e / N⌉] of those indices of its window of the results
+   each, then the [N - 1] other parts of its window: [2 (N - 1) / N] of its
+   window where [t = N] and [N] divides [e]. Where none did, it receives each
+   slot but its own: [t - 1] windows of the results, [t] where its tile is
+   empty. An [Arg] moves an extreme and a position per output for each, and
+   [Moments] three such closings. No part of an operand moves. *)
 
 (* Where a reduction's or a contraction's partials close: [result], the route's;
    [stacked], the placement of the partials stacked along a new leading axis per
@@ -707,6 +742,33 @@ let reduced (type v s w q a b d) eng ~by c shape ?(then_ = Fun.id)
   Prim.expect dt (List.hd ys)
 
 (* Reductions *)
+
+(* The bounds nx.mli states over cut axes. A float sum: a tile of [m] terms sums
+   within [γ(β(m))] of its magnitudes, the slots within [γ(t - 1)] of theirs,
+   and [γ(j) + γ(k) + γ(j) γ(k) <= γ(j + k)] (Higham, Accuracy and Stability of
+   Numerical Algorithms, Lemma 3.3), so [γ(β(m) + t - 1) Σ|x|]. A complex
+   product's multiplications err by at most [2u] each. A logsumexp moves by no
+   more than its terms do, so it closes within [ε + ε_t]. A float or complex
+   [Max] or [Min] keeps one device's bits but a NaN's, since [Maximum] and
+   [Minimum] round nothing and put [-0] below [+0]. An [Arg]'s positions are
+   renumbered from C order of its tile's reduced indices into the whole's, and
+   its closing keeps the first extreme, a NaN before any number, and the smaller
+   of two positions of one bits, so the result is the whole's first extreme
+   whatever the tiles' order.
+
+   [Moments], to first order in [u] and for [n] exact in the carrier: a tile's
+   sum of [m] terms is within [β(m) u] of its magnitudes, and the closing's fold
+   of [t] slots adds [t - 1] roundings. Let [K = β(m) + t - 1] for the tile of
+   most terms, [M] the mean of the terms' magnitudes and [V] their variance. The
+   mean is within [A = K u M + u|μ|] of the exact [μ] and the variance within
+   [(K + 5) u V + 2 (K + 1) u A √V + (3K + 7) u A²]. For any [c], [Σ (x - c)² -
+   (Σ (x - c))² / n] is [n V], so [c]'s error reaches the variance only through
+   the roundings: [Σ d²] within a relative [(K + 3) u], and [Σ d] within [(K +
+   1) u Σ|d|], where [Σ|d| <= n (√V + A)] by Cauchy-Schwarz.
+
+   A [Reduce] runs one loop over each device's loads for all its reductions but
+   [Moments], which runs two over its terms, laid out once where they are not a
+   load. *)
 
 (* Reductions of any results. *)
 type 'd reductions = Reductions : ('d, 'r) Value.reductions -> 'd reductions
@@ -1082,6 +1144,23 @@ let attention (type v s w q a d) eng ~by (route : Route.t) rule prog scale
 
 (* Scans *)
 
+(* A [Scan] closes per group of its results' devices that hold one window of the
+   axes off its axis; a device's window along its axis is its tile, and the
+   group's tiles are in their order along it. A device scans its tile alone; its
+   tile's total is the last result of that scan. The totals, stacked along a new
+   leading axis cut as the axis is, of one slot per tile holding terms, move to
+   every device of the group whose window of the results holds elements. Each
+   device but the first then combines the totals of the tiles before its own
+   with each result of its tile. The results keep the axis's cut.
+
+   A float sum's result of [n] terms is within [γ(n - 1) Σ|x|]: each of its
+   terms passes fewer roundings in its tile's scan than the tile holds terms, at
+   most [j - 1] in the totals' scan of the [j] tiles before its own, and one in
+   the combination, and every tile before holds a term, so at most [n - 1] in
+   all. A device receives the totals of the other tiles of its group holding
+   terms, one row of its window off the axis each, two for an [Arg]. It runs one
+   loop over its loads, then one map over its results on each device but the
+   first, and on the first where the carrier is not the result's dtype. *)
 let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
     (r : (d, a) Value.reduction) (loads : d Value.load iarray) : a =
   let shape = Iarray.to_array (L.shape layout) in
@@ -1270,6 +1349,52 @@ let closed_sum (type v s d) eng ~by route ~operand ~folded ~of_folded shape
   let s = stack eng cl ad shape partial in
   reduced eng ~by cl shape out (Monoid (Sum, 0, out)) s
 
+(* A contraction's tile is its windows of [a] and [b] along the contracting
+   pairs, alike, or, for [Rows] whose [b] is cut along its groups, its window of
+   the groups, the pairs whole. A scale is read whole along the pairs and the
+   groups. Along each, a tile is cut at its scales' block edges into pieces,
+   each within one block of every scale there or from an edge they all share to
+   another: a tile of no scale is one piece, and a library that sums blocks of
+   its own sums them within each piece. A device contracts its tile's pieces in
+   C order of their first indices, each from the sum of those before it as its
+   [init], into the accumulator, each scale read at the blocks the piece spans,
+   once per piece. Where there is an [init], an output's first piece adds [-0]
+   on every tile, which keeps an output without products at [-0], and the
+   closing sums the slots in the accumulator, adds [init] as the accumulator
+   holds it, and rounds once into the result's dtype: [init] joins after every
+   product, as on one device. A segmented contraction cut along a pair never
+   computes so, nor one of [Contracting] groups.
+
+   A piece of groups [lo] to [hi - 1] of [Rows]' groups takes the ids of its
+   rows less [lo], so that an id outside the piece's groups falls in none of
+   them, and runs one [Scan] over its device's offsets. Every row outside a
+   device's groups has no products there and holds where its piece started.
+   Without [init], an output's slots so hold its sum on its group's device and
+   [+0] on the others, a sum from [+0] is never [-0], and the closing adds exact
+   zeros: each output has the bits it has with [b]'s groups whole on each device
+   where the kernels' association does not depend on the count of [b]'s groups,
+   as nx.cpu's. With [init], an output without products holds [-0] on every
+   tile, and the closing adds them to [init], which keeps its bits but a NaN's.
+
+   The bound nx.mli states: a float output is within [u|r| + (1 + u) γ(β(m) + p
+   + t - 2) Σ|a||b|] of the exact [r], [t] the tiles holding its products, [m]
+   the most products one holds and [p] the most pieces one is contracted in. A
+   piece of [k] products sums them within [γ(β(k))] of theirs, then adds the sum
+   [ŝ] of the pieces before it as its [init], one rounding but for the first
+   piece's [-0]. [|ŝ|] is at most the earlier products' magnitudes plus the
+   error so far, and [β] grows with [k], so after [q] pieces the error is within
+   [γ(β(m) + q - 1)] of those magnitudes (Higham, Lemma 3.3). The closing's
+   additions of the slots round within [u] each, but for those of an exact zero,
+   so a slot passes at most [t - 1] roundings, and [(1 + γ(j)) (1 + γ(k)) - 1 <=
+   γ(j + k)]; [init]'s addition errs by [u|r|] to first order.
+
+   A contraction asked for its sum does not close and moves nothing: each
+   device's partial, its first piece adding [init] on the device whose term is
+   its group's first, under [Rows] on the tile of the row's group, the first
+   tile taking the rows in no group, and [Partition.identity] on the others, is
+   its term, rounded once into the result's dtype. In the accumulator its terms
+   sum to within [γ(β(m) + p) (|init| + Σ|a||b|)] of the exact sum. It holds its
+   term and one piece's sum at a time. *)
 let contract (type v s d a b c e) eng ~by (route : Route.t) rule ~batch
     ~contracting ~acc ~segments (out : (v, s) D.t) (a : (a, b, d) Value.t)
     (b : (c, e, d) Value.t) (init : (v, s, d) Value.t option)
@@ -1518,6 +1643,17 @@ let bits_of (type v s) (dt : (v, s) D.t) : D.any =
   | 64 | 128 -> D.Any D.Uint64
   | n -> invalid_argf "Partial.bits_of: a dtype of %d bits" n
 
+(* A [Gather] closes as a [Reduce] of one reduction does, its tile its window of
+   [x] along the gathered axis, and moves no part of its positions. A device
+   gathers from its tile at its window of the positions, each moved by the
+   tile's start, so that one outside the tile reads the element of zero bits,
+   and reads the result's bits as {!bits_of}'s. The closing is the slots' [Max].
+   A position within the axis lies in one tile, whose slot holds its element's
+   bits there, every other slot zero bits; one outside the axis reads zero bits
+   from every tile. The results, read back as the dtype, so have the bits of the
+   gather on one device. A device runs one map shifting its positions where its
+   tile starts past [0], one gather and one bitcast, and one bitcast over the
+   results. *)
 let gather (type v s d) eng ~by (route : Route.t) rule axis
     (idx : d Value.index) (x : (v, s, d) Value.t) : (v, s, d) Value.t =
   let p = route.result in
@@ -1553,6 +1689,11 @@ let gather (type v s d) eng ~by (route : Route.t) rule axis
    tile's start, so that each position reads its element in the one tile
    holding it and zero bits in every other. Positions are [int64] sums
    modulo 2^64, so the move commutes with them however they wrap. *)
+(* A [Gather_ranges] of [x] cut along its ranged axis closes as a [Gather]
+   does: a device gathers the runs from its tile, their starts moved by the
+   tile's start. A run's positions are [int64] sums modulo [2^64], which the
+   move shifts as it shifts each of them, so each lies in the one tile it
+   lies in on one device. *)
 let gather_ranges (type v s d) eng ~by (route : Route.t) rule size
     (starts : d Value.index) (ends : d Value.index) (x : (v, s, d) Value.t) :
     (v, s, d) Value.t =
@@ -1586,6 +1727,10 @@ let gather_ranges (type v s d) eng ~by (route : Route.t) rule size
 
 (* Scatters *)
 
+(* A [Scatter] into an [into] cut along its axis moves nothing: each device
+   writes the updates that land in its window of [into], one map shifting its
+   positions where its window starts past [0], and one scatter. Each element so
+   takes the updates whose positions name it, in their order on one device. *)
 let scatter (type v s d) eng ~by (route : Route.t) rule combine unique axis
     (idx : d Value.index) (updates : (v, s, d) Value.t)
     (into : (v, s, d) Value.t) : (v, s, d) Value.t =
@@ -1625,7 +1770,17 @@ let scatter (type v s d) eng ~by (route : Route.t) rule combine unique axis
 
    - [Set]: every tile into [into]'s window, beside a flag of the targets it
    wrote; a later tile's flagged target replaces the earlier's, so a target
-   keeps its last tile's last update. *)
+   keeps its last tile's last update.
+
+   For finite operands, barring overflow, an [Add]'s float element of [k]
+   updates over [t] tiles holding updates is within [γ(k + t) (|x| + Σ|u|)] of
+   the exact sum, as nx.mli states: its tile's scatter is within the kernels'
+   [γ(k_j + 1)] for its [k_j] updates, and the slots add [t - 1] roundings. The
+   slots move as a [Reduce]'s of one reduction, a [Set]'s flags' slots too, and
+   no part of the positions or updates. A device runs its shift and its scatter,
+   twice for a [Set], once for its flags, an [Add] one map for its target and
+   one casting its updates where the carrier is not the dtype, then one map per
+   slot. *)
 let summed (type v s d) eng ~by (route : Route.t) rule
     (combine : Nx_kernel.combine) unique axis (idx : d Value.index)
     (updates : (v, s, d) Value.t) (into : (v, s, d) Value.t) :
@@ -1740,7 +1895,10 @@ let summed (type v s d) eng ~by (route : Route.t) rule
    over the mesh axes [x] sums over alone, a reduce-scatter; else its window of
    [x]'s placement closed, cut along the first axis it keeps whole that holds a
    term per device of a group, which each device then gathers, an all-reduce,
-   then placed at [p]. *)
+   then placed at [p]. Its terms move as a [Reduce]'s slots of one reduction,
+   every device's term holding terms; a reduce-scatter gathers no part, so each
+   device receives its part of each other term, [(q - 1) / q] of its window of
+   the sum where its group's [q] terms divide the cut axis. *)
 let close (type v s d e) eng ~by (p : e Devices.placement)
     (x : (v, s, d) Value.t) : (v, s, e) Value.t =
   let at = Prim.placement x and shape = Prim.shape x and dt = Prim.dtype x in

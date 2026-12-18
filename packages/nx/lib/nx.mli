@@ -2474,46 +2474,56 @@ val where : 'd bool_t -> ('v, 's, 'd) t -> ('v, 's, 'd) t -> ('v, 's, 'd) t
     A reduction folds [x]'s elements along [axes], every axis by default, a
     negative one counted from the end, and drops them, or keeps each with extent
     [1] where [keepdims]. The elements at one index of the other axes form a
-    {e lane} along [axes], and a reduction folds each lane into one element.
-    On one device it gives the same bits on every run of the same
-    computation, for the same values, shapes, dtypes, placement and devices
-    ({!Nx_kernel}); on nx.cpu ({!Nx_cpu.section-sums}) its
-    order of association depends on the shape alone. Over axes cut across
-    devices, each device reduces the part its window holds, and only
-    partial results move instead of [x]'s elements: one per output and
-    window holding terms; for {!argmax} and {!argmin}, each device's
-    extreme and its position. Each device computes its share of the
-    result piece by piece, each piece of at most 256 KiB of the partials
-    of every device, its own included. It combines a piece's partials one
-    at a time, in C order of the windows' first indices, each with the
-    combination of those before it, and a {!logsumexp}'s at once by the
-    kernels. So a {!sum}, {!prod}, {!max} or {!min} whose reduced axes are
-    cut into [N] windows, each holding terms and partials of [r] bytes,
-    and whose result of [r] bytes is whole on every device, holds on each
-    device, beside its operand, at most [r + r ⌈e / N⌉ / e] bytes and
-    [256 (1 + 1 / N)] KiB more, [e] the extent of the result's first axis
-    of at least [N] elements. Where the result has no such axis, it holds
-    at most [2r] bytes and [256 (1 + 1 / N)] KiB more. Integer and boolean
-    reductions, extremes and their positions keep the bits they have on
-    one device. A float or complex {!sum}, {!prod}, {!mean}, {!var},
-    {!std}, {!logsumexp} or {!logmeanexp} over cut axes has the kernels'
-    association over each window's terms and, over the partials, their
-    combination in turn, the kernels' association for {!logsumexp} and
-    {!logmeanexp}. It may differ from the result on one device within the
-    bounds below, and is the same on every run for a given placement and
-    set of devices. Barring overflow and underflow, a float sum of [n]
-    terms is within [γ(β(n)) Σ|x|] of the exact sum on one device, [γ] and
-    [β] as {!Nx_kernel.section-bounds} defines them, and within
-    [γ(β(m) + t - 1) Σ|x|] over cut axes, [m] the most terms a window
-    holds and [t] the windows holding terms. A float product is within a
-    relative [γ(n - 1)], a complex one within a normwise relative
-    [γ(2n - 2)], on one device as over cut axes. A
-    {!mean} is such a sum divided by [n]. {!var} and {!std} are within the
-    bound {!var} states. A {!logsumexp} is within [ε + ε{_t}] of the exact
-    one, [ε] the largest bound the kernels' library states for the
-    logsumexp of a window's terms and [ε{_t}] its bound for one of [t]
-    terms, [t] the windows holding terms, and {!logmeanexp} is that less
-    [log n].
+    {e lane} along [axes], and a reduction folds each lane into one element. On
+    one device it gives the same bits on every run of the same computation, for
+    the same values, shapes, dtypes, placement and devices ({!Nx_kernel}); on
+    nx.cpu ({!Nx_cpu.section-sums}) its order of association depends on the
+    shape alone. Over axes cut across devices, each device reduces the part its
+    window holds, and only partial results move instead of [x]'s elements: one
+    per output and window holding terms; for {!argmax} and {!argmin}, each
+    device's extreme and its position. Each device computes its share of the
+    result piece by piece, each piece of at most 256 KiB of the partials of
+    every device, its own included, but in one piece where the result is
+    narrower than a byte and the host does not address the device's memory. It
+    combines a piece's partials one at a time, in C order of the windows' first
+    indices, each with the combination of those before it, and a {!logsumexp}'s
+    at once by the kernels. The partials of {!var} and {!std} are the mean,
+    whole, and two sums of deviations. Beside its operand, a device so holds at
+    most the larger of its partials and the result, its share of the result, and
+    at a time a piece's partials, at most 256 KiB but where one element's are
+    more or the share is one piece, and [m] of the piece's results of at most
+    [256 / N] KiB each, [N] the windows holding terms: [m = 2] for {!argmax},
+    {!argmin}, {!var} and {!std}, which finish a piece by a second map, and
+    [m = 1] for the others. A contraction over cut summed axes, a {!scatter} of
+    updates cut along its axis and an {!val-attention} over cut keys hold so
+    too, with [m = 2] for a contraction with [init], a {!scatter}'s [Add] and an
+    attention, whose partials are its output and its logsumexp. A {!scatter}'s
+    [Set] holds a flag per element of its partials beside them. {!Prim.eval} of
+    a [Reduce] of several reductions holds the partials of all at once. So a
+    {!sum}, {!prod}, {!max} or {!min} computed in pieces, whose reduced axes are
+    cut into [N] windows, each holding terms and partials of [r] bytes, and
+    whose result of [r] bytes is whole on every device, holds on each device,
+    beside its operand, at most [r + r ⌈e / N⌉ / e] bytes and [256 (1 + 1 / N)]
+    KiB more, [e] the extent of the result's first axis of at least [N]
+    elements. Where the result has no such axis, it holds at most [2r] bytes and
+    [256 (1 + 1 / N)] KiB more. Integer and boolean reductions, extremes and
+    their positions keep the bits they have on one device. A float or complex
+    {!sum}, {!prod}, {!mean}, {!var}, {!std}, {!logsumexp} or {!logmeanexp} over
+    cut axes has the kernels' association over each window's terms and, over the
+    partials, their combination in turn, the kernels' association for
+    {!logsumexp} and {!logmeanexp}. It may differ from the result on one device
+    within the bounds below, and is the same on every run for a given placement
+    and set of devices. Barring overflow and underflow, a float sum of [n] terms
+    is within [γ(β(n)) Σ|x|] of the exact sum on one device, [γ] and [β] as
+    {!Nx_kernel.section-bounds} defines them, and within [γ(β(m) + t - 1) Σ|x|]
+    over cut axes, [m] the most terms a window holds and [t] the windows holding
+    terms. A float product is within a relative [γ(n - 1)], a complex one within
+    a normwise relative [γ(2n - 2)], on one device as over cut axes. A {!mean}
+    is such a sum divided by [n]. {!var} and {!std} are within the bound {!var}
+    states. A {!logsumexp} is within [ε + ε{_t}] of the exact one, [ε] the
+    largest bound the kernels' library states for the logsumexp of a window's
+    terms and [ε{_t}] its bound for one of [t] terms, [t] the windows holding
+    terms, and {!logmeanexp} is that less [log n].
 
     A scan along an axis cut across devices scans each device's window alone.
     The windows' totals, one row each, move only to the devices whose window of
