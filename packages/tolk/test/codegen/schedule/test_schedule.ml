@@ -3187,8 +3187,43 @@ let named o = Format.asprintf "%a" Op.pp o
 let calls_of big = Ops.src (unplanned big)
 
 let runs =
+  (* The schedule of a kernel that stores [int32]s of CPU:1 into ones of the
+     host, each over 16 bytes: element [i + 2] into [i + 1] for the [n] values
+     of [i]. *)
+  let copied_run n =
+    let bytes device = Ops.new_buffer device 16 Uint8 in
+    let dst = bytes cpu and from = bytes "CPU:1" in
+    let p slot = Shape.param ~shape:[ Int 4 ] slot Int32 in
+    let i = Ops.range ~axis_type:Weak n [ 0 ] in
+    let store =
+      Ops.store
+        (Ops.index (p 0) [ Ops.O.(i + int 1) ])
+        (Ops.index (p 1) [ Ops.O.(i + int 2) ])
+    in
+    let kernel =
+      Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ store [ i ] ]
+    in
+    let copied = Ops.after dst [ Ops.call kernel [ dst; from ] ] in
+    (dst, from, calls_of (Ops.sink [ copied ]))
+  in
   group "create_linear_with_vars › copies between devices"
     [
+      test "a kernel's run counts elements of its parameters" (fun () ->
+          let dst, from, calls = copied_run (Int 2) in
+          let words b lo =
+            Shape.shrink (Ops.bitcast b Int32) [ Some (Int lo, Int (lo + 2)) ]
+          in
+          match calls with
+          | [ c ] ->
+              equal string (named Store) (named (Ops.op (Ops.body c)));
+              equal (list uop)
+                [ words dst 1; words from 2 ]
+                (Ops.src_without_body c)
+          | _ -> failf "%d calls" (List.length calls));
+      test "a kernel over a run of a symbolic size is no copy" (fun () ->
+          let n = Ops.variable "n" (`Int Bigint.one) (`Int (Bigint.of_int 2)) in
+          raises_match (Exn.invalid_arg ~sub:"same device") (fun () ->
+              copied_run (Sym n)));
       test "a copy stored into rows of storage on its device copies into them"
         (fun () ->
           equal destinations

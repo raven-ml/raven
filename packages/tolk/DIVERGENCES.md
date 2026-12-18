@@ -4882,8 +4882,8 @@ and 0.4% of compile instructions, which did not pay for the scan.
   the call's device, which a call takes from its body (`codegen/compile.py`
   `_get_call_to_compile`), and the search names its parameters' device itself
   (`codegen/opt/search.py` `_try_compile`).
-- **tolk:** `Rangeify.storage_param`; `Schedule.is_copy`, `copy_runs`,
-  `assert_all_same_devices` and `copy_call`; `Codegen.program_key`
+- **tolk:** `Rangeify.storage_param`; `Schedule.is_copy`,
+  `copy_kernel_to_store`, `assert_all_same_devices` and `copy_call`; `Codegen.program_key`
   (`Codegen.params`); `Compile.get_call_to_compile`; `Search.timed_call`;
   `Spec.program`.
 - **Differs:** a kernel's parameters name no device: the device is its call's

@@ -57,6 +57,11 @@
       reduces a row {!Rows} placed, and whose layout fits
       ({!Heuristic.kernel_row}), is marked a row kernel ({!Ops.kernel_info}). *)
 
+val storage_param : Ops.t -> int -> Ops.t
+(** [storage_param u slot] is the parameter of [slot] by which a kernel takes
+    [u], a state of storage or a view of it: of its shape, type and start
+    ({!Shape.storage_phase}), and of no device. *)
+
 val get_kernel_graph :
   cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
 (** [get_kernel_graph ~cores sink] is the kernel graph of the prepared tensor

@@ -193,12 +193,8 @@ let copy_call ~slot ~start:(align, phase) s =
   let arg = param_arg ~slot ?device:(device buf) ~phase ~align (dtype buf) in
   let dst = v Op.Alloc ~src:[ size_src (Some n) ] ~arg:(Param arg) in
   let r = range ~axis_type:Weak (Int n) [ 0 ] in
-  (* The kernel's parameters name no device: its call's arguments do. *)
-  let param u slot =
-    let align, phase = Shape.storage_phase u in
-    Shape.param ?shape:(shape_opt u) ~phase ~align slot (dtype u)
-  in
-  let into = param dst 0 and from = param buf 1 in
+  let into = Rangeify.storage_param dst 0
+  and from = Rangeify.storage_param buf 1 in
   let body =
     sink ~kernel:(kernel_info ())
       [ end_ (store (index into [ r ]) (index from [ r ])) [ r ] ]
@@ -1135,79 +1131,43 @@ let assert_all_same_devices call =
 let is_copy dst src =
   (not (Option.equal String.equal (device dst) (device src))) || on_disk dst
 
-(* The element a copy kernel's index [i] of its range [r] starts at: [0] for
-   [r], [c] for [r + c]. *)
-let run_start r i =
-  if i == r then Some 0
-  else
-    match (op i, Ops.src i) with
-    | Op.Add, [ a; c ] when a == r -> (
-        match arg c with Const (`Int z) -> Some (Bigint.to_int z) | _ -> None)
-    | _ -> None
+(* [dst[r + a] = src[r + b]] for every [r] of a range of constant size, or for
+   one element, is a copy between runs of the arguments of [call], counted in
+   elements of the kernel's parameters. *)
+let copy_kernel_to_store call ?range dst src i j =
+  let arg p = nth call (1 + (param_arg_of p).slot) in
+  let size, start =
+    match range with
+    | None -> (Int 1, ssimplify)
+    | Some r -> (ssimplify (nth r 0), fun i -> ssimplify Ops.O.(i - r))
+  in
+  match (size, start i, start j) with
+  | Int n, Int a, Int b when is_copy (arg dst) (arg src) ->
+      let run p start =
+        shrink (bitcast (arg p) (dtype p)) [ Some (Int start, Int (start + n)) ]
+      in
+      let dst = run dst a and src = run src b in
+      let param = Rangeify.storage_param in
+      Some (replace call ~src:[ store (param dst 0) (param src 1); dst; src ])
+  | _ -> None
 
-(* The copy kernel [call] of the [n] elements of [src] from [s] into those of
-   [dst] from [d], a copy between the call's arguments where each run is its
-   argument whole, and between views of them otherwise, as a copy into a run of
-   storage is ({!Prepare}). *)
-let copy_runs call dst src ~n ~d ~s =
-  let args = Array.of_list (List.tl (Ops.src call)) in
-  let flat p = ndim args.((param_arg_of p).slot) = 1 in
-  let whole p start = start = 0 && max_numel p = n in
-  let arg p = args.((param_arg_of p).slot) in
-  if not (is_copy (arg dst) (arg src)) then None
-  else if not ((whole dst d || flat dst) && (whole src s || flat src)) then
-    None
-  else
-    let run p start =
-      if whole p start then p
-      else begin
-        let k = (param_arg_of p).slot in
-        args.(k) <- shrink args.(k) [ Some (Int start, Int (start + n)) ];
-        replace p ~src:[ Ops.const ~dtype:(dtype (nth p 0)) (`Int (Bigint.of_int n)) ]
-      end
-    in
-    let dst = run dst d and src = run src s in
-    Some (replace call ~src:(store dst src :: Array.to_list args))
-
-(* The copy kernels are code for copy engines. *)
-(* A kernel of a variable is no copy, though the variable has no device. *)
-(* Copy kernels become bulk stores. A copy of one element indexes each side at
-   its element. *)
 let pm_copy_kernel =
-  let const name = Upat.op Op.Const ~name in
-  let param name = Upat.op Op.Param ~name in
+  let element name at =
+    Upat.index (Upat.op Op.Param ~name) [ var at ]
+  in
+  let copy = Upat.store (element "dst" "i") [ element "src" "j" ] in
   let copy_call body =
     Upat.op Op.Call ~name:"call" ~allow_any_len:true ~src:[ Upat.sink [ body ] ]
   in
-  Pattern_matcher.v
-    (fun () -> [
+  let to_store ?range m =
+    copy_kernel_to_store (m "call") ?range (m "dst") (m "src") (m "i") (m "j")
+  in
+  Pattern_matcher.v (fun () -> [
+      (* The range of a copy of one element is folded. *)
+      rule (copy_call copy) to_store;
       rule
-        (copy_call
-           (Upat.store
-              (Upat.index (param "dst") [ const "di" ])
-              [ Upat.index (param "src") [ const "si" ] ]))
-        (fun m ->
-          match (arg (m "di"), arg (m "si")) with
-          | Const (`Int d), Const (`Int s) ->
-              copy_runs (m "call") (m "dst") (m "src") ~n:1
-                ~d:(Bigint.to_int d) ~s:(Bigint.to_int s)
-          | _ -> None);
-      rule
-        (copy_call
-           (Upat.end_
-              (Upat.store
-                 (Upat.index (param "dst") [ var "di" ])
-                 [ Upat.index (param "src") [ var "si" ] ])
-              [ Upat.op Op.Range ~name:"r" ]))
-        (fun m ->
-          let r = m "r" in
-          match
-            (run_start r (m "di"), run_start r (m "si"), arg (nth r 0))
-          with
-          | Some d, Some s, Const (`Int n) ->
-              copy_runs (m "call") (m "dst") (m "src") ~n:(Bigint.to_int n) ~d
-                ~s
-          | _ -> None);
+        (copy_call (Upat.end_ copy [ Upat.op Op.Range ~name:"r" ]))
+        (fun m -> to_store ~range:(m "r") m);
     ])
 
 (* A kernel between devices or onto a disk is a copy when its simplified body
