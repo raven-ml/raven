@@ -2644,13 +2644,13 @@ val submit :
     ({!Submission.make}), and its [j]th launch or fill, in the order of [s]'s
     parts, reads [args.(j)]. A submission with no launch or fill takes [[||]].
 
-    [submit] reads each element of [buffers] and of [args] once, and checks the
-    element of [args] it read, so a store into either array from another domain
-    or a callback while [submit] runs gives it the old element or the new, never
-    one it did not check. The bytes of a [params] written meanwhile are some of
-    each. [submit] copies the values before it returns, so a change to them
-    afterwards changes nothing of [v]'s work. Any number of domains submit [s]
-    at once, each with its own [args].
+    [submit] reads each element of [buffers] once, and uses the elements of
+    [args] that it checked, so a store into either array from another domain or
+    a callback while [submit] runs gives it the old element or the new, never
+    one it did not check, and a refusal names the values it refuses. The bytes
+    of a [params] written meanwhile are some of each. [submit] copies the values
+    before it returns, so a change to them afterwards changes nothing of [v]'s
+    work. Any number of domains submit [s] at once, each with its own [args].
 
     [submit] copies the values into blocks that rig keeps for later submits: as
     many sets as submits and {!free_cache}s of {!host} were ever under way at

@@ -1535,9 +1535,8 @@ external submit_end : call -> unit = "caml_rig_submit_end" [@@noalloc]
 external call_args : c -> call -> args array -> int = "caml_rig_call_args"
 [@@noalloc]
 
-(* Raises the refusal [r] of [args] that [call_args] answered: 4 times the
-   index of the element, or the length of [args], plus what it refuses. The
-   element is read again only to name its values. *)
+(* Raises the refusal [r] of [args] that [call_args] answered: 4 times the index
+   of the element, or the length of [args], plus what it refuses. *)
 let refuse_args s args r =
   let j = r lsr 2 in
   if r land 3 = 0 then
@@ -1565,6 +1564,17 @@ let refuse_args s args r =
         "Rig.%s: %s runs at most %d threads per group; args.(%d) sets %dx%dx%d"
         fn name most j x y z
 
+(* Copies the values of [args] into [c]'s blocks, or raises their refusal. A
+   store into [args] since C read it may have replaced the values refused, so a
+   refusal is made again from a copy of [args] that only this submit holds: C
+   refuses the copy, whose values the refusal names, or takes it. *)
+let take_args s c args =
+  if call_args s.c c args >= 0 then begin
+    let own = Array.copy args in
+    let r = call_args s.c c own in
+    if r >= 0 then refuse_args s own r
+  end
+
 (* Submits [s] with [buffers] and [args]. [submit_begin] takes a call, and is
    the last step before the trap that gives it back, so in native code an
    exception anywhere after it, such as one where the taking allocates, leaves
@@ -1580,8 +1590,7 @@ let submit_run ?timer s buffers args =
   let c = submit_begin s.c in
   let t = ref untaken in
   match
-    let r = call_args s.c c args in
-    if r >= 0 then refuse_args s args r;
+    take_args s c args;
     t := taking s buffers (Option.is_some timer);
     call_timed c (if !t == untaken then 0 else record_words s);
     (* The submission keeps its fixed and part-owned buffers, so they are live

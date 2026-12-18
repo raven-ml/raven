@@ -33,8 +33,9 @@
     + In one C call, it reads each element of the caller's [args] once,
       checks it against its part and copies it into its block: a launch's
       grid, threads and shared bytes, then the parameters, clearing past
-      them only what an earlier submit may have written. A refusal raises
-      there.
+      them only what an earlier submit may have written. Where it refuses
+      one, a second such call on a copy of [args] makes the refusal, so that
+      it names the values it refuses.
     + It takes a read claim on each fixed buffer and each of the submit's
       buffers, checks it live, and names it in the call's slot. For a slot
       that a copy names, it also records the buffer's side of the copy

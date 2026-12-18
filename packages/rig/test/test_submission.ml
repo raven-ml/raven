@@ -816,6 +816,34 @@ let test_fill_values_named () =
     (fun () -> submit e.poking ~buffers:[| e.unseen |]);
   equal ~msg:"no value assigned" int before (Rig.submitted e.d)
 
+(* A callback at each allocation of a submit replaces its refused values with
+   values the fill takes: the submit refuses the values it was given, naming
+   them, or runs with the new ones. *)
+let test_refused_values_replaced () =
+  let d, _ = P.open_ "submission:refused-replaced" in
+  let s = Sub.make d [| fill Support.poke |] and b = B.create d 8 in
+  let refusal =
+    "Rig.submit: args.(0) has 17 bytes of params, past the 16 of the fill of \
+     part 0"
+  in
+  let rec walk n =
+    let args = values (Bytes.create 17) in
+    let taken = values (poke_params ~offset:0 1) in
+    let replace () = args.(0) <- taken.(0) in
+    let refused = ref None in
+    let submit () =
+      match submit s ~buffers:[| b |] ~args with
+      | _ -> ()
+      | exception Invalid_argument why -> refused := Some why
+    in
+    let reached = Support.interrupted ~landing:(Call replace) n submit in
+    Option.iter
+      (equal ~msg:(Printf.sprintf "at allocation %d" n) string refusal)
+      !refused;
+    if reached then walk (n + 1) else n - 1
+  in
+  greater ~msg:"allocations reached" int ~than:0 (walk 1)
+
 (* A submit's buffer whose memory was taken through another buffer is dead: the
    borrow of a host buffer that was taken. *)
 let test_dead_slot () =
@@ -948,6 +976,8 @@ let tests =
           test_submit_misuse;
         test "a fill's submit of values it does not take names them"
           test_fill_values_named;
+        test "a refusal names the values refused, whatever replaces them"
+          test_refused_values_replaced;
         test "a submit of a buffer taken through another refuses it"
           test_dead_slot;
         test
