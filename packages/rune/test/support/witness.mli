@@ -42,16 +42,6 @@ val codes : ('v, 's, 'd) Nx.t -> codes
 val codes_t : codes Windtrap.Testable.t
 (** [codes_t] compares codes exactly. *)
 
-(** {1:ulps Distances} *)
-
-val ulps : (float, 's) Nx.dtype -> float -> float -> float
-(** [ulps dt a b] is the number of [dt] floats from [a] to [b], two [dt] values,
-    [-0.] and [+0.] one apart: [0.] between two NaNs, and infinite between a NaN
-    and a number or between an infinity and any other value, so that an infinity
-    is never within a bound of the largest finite float.
-
-    Raises [Invalid_argument] unless [dt] is [Float32] or [Float64]. *)
-
 (** {1:errors Errors} *)
 
 val error : float Windtrap.Testable.t

@@ -204,10 +204,6 @@ val ulp : (float, 's) Nx_array.Dtype.t -> float -> float
 
 (** {1:goldens Goldens} *)
 
-val log10_golden : string
-(** [log10_golden] is the text of log10's golden, which gen/special.py writes
-    from mpmath: a table of hexadecimal floats, one row per point and dtype. *)
-
 type row = {
   args : float array;  (** The arguments, each a float of the row's dtype. *)
   value : float;
@@ -220,10 +216,15 @@ type row = {
 }
 (** The type for a golden's rows. *)
 
-val golden : string -> (float, 's) Nx_array.Dtype.t -> row list
-(** [golden name dt] is the rows at [dt], float32 or float64, of [name]'s
-    golden, which gen/special.py writes: [log10_golden] for ["log10"], else
-    [golden/special/<name>.golden] beside the executable.
+val read_golden : string -> (float, 's) Nx_array.Dtype.t -> row list
+(** [read_golden file dt] reads the [dt] rows of a special function or
+    derivative table in [file], relative to the executable. The header names the
+    dtype column, the arguments, [f] and any extra column.
 
-    Raises [Invalid_argument] if [dt] is another dtype, and [Failure] if the
-    golden has no row at [dt]. *)
+    Raises [Invalid_argument] unless [dt] is float32 or float64, and [Failure]
+    if the table has no header or no row at [dt]. *)
+
+val golden : string -> (float, 's) Nx_array.Dtype.t -> row list
+(** [golden name dt] reads [name]'s rows as {!read_golden} does, from
+    [golden/special/<name>.golden] beside the executable or, for ["log10"], from
+    the table linked into this library. [gen/special.py] writes both. *)

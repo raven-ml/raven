@@ -66,27 +66,6 @@ let codes_t =
         c)
     ~equal:( = )
 
-(* Distances *)
-
-(* A float's magnitude bits at [dt]'s width: its rank among the floats of its
-   sign. *)
-let magnitude (type s) (dt : (float, s) Nx.dtype) x =
-  match dt with
-  | Nx.Dtype.Float64 -> Int64.logand (Int64.bits_of_float x) Int64.max_int
-  | Nx.Dtype.Float32 ->
-      Int64.of_int32 (Int32.logand (Int32.bits_of_float x) Int32.max_int)
-  | _ -> invalid_arg "Witness.ulps: a dtype other than float32 or float64"
-
-let ulps dt a b =
-  let ma = magnitude dt a and mb = magnitude dt b in
-  let infinite x = Float.abs x = Float.infinity in
-  if Float.is_nan a || Float.is_nan b then
-    if Float.is_nan a && Float.is_nan b then 0. else Float.infinity
-  else if infinite a || infinite b then if a = b then 0. else Float.infinity
-  else if Float.sign_bit a = Float.sign_bit b then
-    Int64.to_float (Int64.abs (Int64.sub ma mb))
-  else Int64.to_float (Int64.add (Int64.add ma mb) 1L)
-
 (* Errors *)
 
 let error =

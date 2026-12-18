@@ -603,22 +603,11 @@ let ulp (type s) (dt : (float, s) D.t) x =
 
 (* Goldens *)
 
-let log10_golden = Log10_golden.text
-
 type row = { args : float array; value : float; overflow : bool; extra : float }
-
-let golden_lines name =
-  if name = "log10" then String.split_on_char '\n' log10_golden
-  else
-    let dir = Filename.concat (Filename.dirname Sys.executable_name) "golden" in
-    let path =
-      Filename.concat (Filename.concat dir "special") (name ^ ".golden")
-    in
-    In_channel.with_open_bin path In_channel.input_lines
 
 (* A golden's first line past its comments names its columns: the dtype, the
    arguments, [f] and maybe one more. *)
-let golden (type s) name (dt : (float, s) D.t) =
+let parse_golden (type s) file lines (dt : (float, s) D.t) =
   let short =
     match dt with
     | D.Float32 -> "f32"
@@ -627,8 +616,8 @@ let golden (type s) name (dt : (float, s) D.t) =
   in
   let table l = l <> "" && not (String.starts_with ~prefix:"#" l) in
   let header, lines =
-    match List.filter table (golden_lines name) with
-    | [] -> failwith (name ^ ".golden: no header")
+    match List.filter table lines with
+    | [] -> failwith (file ^ ": no header")
     | header :: lines -> (header, lines)
   in
   let columns = String.split_on_char '\t' header in
@@ -657,5 +646,14 @@ let golden (type s) name (dt : (float, s) D.t) =
     | _ -> None
   in
   match List.filter_map row lines with
-  | [] -> failwith (Printf.sprintf "%s.golden: no %s row" name short)
+  | [] -> failwith (Printf.sprintf "%s: no %s row" file short)
   | rows -> rows
+
+let read_golden file dt =
+  let path = Filename.concat (Filename.dirname Sys.executable_name) file in
+  parse_golden file (In_channel.with_open_bin path In_channel.input_lines) dt
+
+let golden name dt =
+  if name = "log10" then
+    parse_golden "log10.golden" (String.split_on_char '\n' Log10_golden.text) dt
+  else read_golden (Filename.concat "golden/special" (name ^ ".golden")) dt

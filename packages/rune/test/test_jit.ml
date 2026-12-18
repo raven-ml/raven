@@ -1532,50 +1532,30 @@ let test_quant_decodes () =
     (fun (msg, eager) y -> equal ~msg bits_t eager y)
     expected (Batch.run calls)
 
-(* Bounded functions
-
-   A function of one kind is within the sum of its compiled bound and its eager
-   one, in ulps, of eager's result: each is within its own of the correctly
-   rounded result. One rune.mli states exact gives eager's bits. Special values
-   are exact in both. *)
+(* Exact unary functions *)
 
 type unary = {
   name : string;
   f : 's 'd. (float, 's, 'd) Nx.t -> (float, 's, 'd) Nx.t;
-  bound : int * int;  (** At float32, at float64. *)
 }
 
-(* rune.mli's bound, then nx's; 0 for an exact function. *)
 let unaries =
   [
-    { name = "exp"; f = Nx.exp; bound = (0, 0) };
-    { name = "log"; f = Nx.log; bound = (0, 0) };
-    { name = "sin"; f = Nx.sin; bound = (0, 0) };
-    { name = "cos"; f = Nx.cos; bound = (0, 0) };
-    { name = "tan"; f = Nx.tan; bound = (0, 0) };
-    { name = "asin"; f = Nx.asin; bound = (0, 0) };
-    { name = "acos"; f = Nx.acos; bound = (0, 0) };
-    { name = "atan"; f = Nx.atan; bound = (0, 0) };
-    { name = "sinh"; f = Nx.sinh; bound = (0, 0) };
-    { name = "cosh"; f = Nx.cosh; bound = (0, 0) };
-    { name = "tanh"; f = Nx.tanh; bound = (0, 0) };
-    { name = "expm1"; f = Nx.expm1; bound = (0, 0) };
-    { name = "log1p"; f = Nx.log1p; bound = (0, 0) };
-    { name = "erf"; f = Nx.erf; bound = (0, 0) };
+    { name = "exp"; f = Nx.exp };
+    { name = "log"; f = Nx.log };
+    { name = "sin"; f = Nx.sin };
+    { name = "cos"; f = Nx.cos };
+    { name = "tan"; f = Nx.tan };
+    { name = "asin"; f = Nx.asin };
+    { name = "acos"; f = Nx.acos };
+    { name = "atan"; f = Nx.atan };
+    { name = "sinh"; f = Nx.sinh };
+    { name = "cosh"; f = Nx.cosh };
+    { name = "tanh"; f = Nx.tanh };
+    { name = "expm1"; f = Nx.expm1 };
+    { name = "log1p"; f = Nx.log1p };
+    { name = "erf"; f = Nx.erf };
   ]
-
-let floats =
-  Format.pp_print_list ~pp_sep:Format.pp_print_space (fun ppf x ->
-      Format.fprintf ppf "%h" x)
-
-(* Arrays whose elements are at most [n] [dt] floats apart, an infinity only
-   against itself. *)
-let within dt n =
-  Testable.make
-    ~pp:(fun ppf a -> floats ppf (Array.to_list a))
-    ~equal:(fun a b ->
-      Array.length a = Array.length b
-      && Array.for_all2 (fun x y -> Witness.ulps dt x y <= Float.of_int n) a b)
 
 type unary_case =
   | Unary_case :
@@ -1594,40 +1574,27 @@ let unary_cases =
 
 let unary (Unary_case (dt, u, s, xo)) =
   let x = make dt s xo in
-  let wide = Nx.Dtype.equal dt f64 in
-  cover "float64" wide;
+  cover "float64" (Nx.Dtype.equal dt f64);
   cover "a view operand" (xo.view <> Plain);
   cover "a NaN, an infinity or a zero"
     (Array.exists
        (fun x -> (not (Float.is_finite x)) || x = 0.)
        (Nx.to_array x));
-  let n = if wide then snd u.bound else fst u.bound in
-  let eager = Value (Nx.to_array (u.f x)) in
-  Batch.check (Batch.call T.tensor x T.tensor u.f Nx.to_array) (fun y ->
-      equal (outcome_t (within dt n)) eager (outcome y))
+  checking bits_t (Value (bits (u.f x))) T.tensor x bits u.f
 
 (* A case draws eight functions, which compile to one program. *)
 let law_unary cs =
   Compiled.here ();
   Batch.checks (List.map unary cs)
 
-(* Special values are exact: each function at a zero of either sign, an infinity
-   of either sign and NaN gives eager's bits where eager's result is special
-   too, a zero, an infinity, NaN or an integer. *)
+(* Exercise every function on both signs of zero and infinity, and on NaN. *)
 let test_specials () =
   Compiled.here ();
   let specials = [| 0.; -0.; Float.infinity; Float.neg_infinity; Float.nan |] in
-  let special y = Float.is_integer y || not (Float.is_finite y) in
   let at (type s) (dt : (float, s) Nx.dtype) u =
     let x = Nx.create dt [| 5 |] specials in
     let msg = Format.asprintf "%s at %a" u.name Nx.pp_dtype dt in
-    let eager = Nx.to_array (u.f x) in
-    let pick y =
-      let y = List.filteri (fun i _ -> special eager.(i)) (Array.to_list y) in
-      bits (Nx.create f64 [| List.length y |] (Array.of_list y))
-    in
-    ( (msg, pick eager),
-      Batch.call T.tensor x T.tensor u.f (fun y -> pick (Nx.to_array y)) )
+    ((msg, bits (u.f x)), Batch.call T.tensor x T.tensor u.f bits)
   in
   let checks, calls =
     List.split (List.concat_map (fun u -> [ at f32 u; at f64 u ]) unaries)
@@ -1737,20 +1704,14 @@ let law_nan_to_num cs =
   Batch.checks (List.map nan_to_num cs)
 
 (* Nx.log10, compiled on the host, gives eager's bits at the points of nx's
-   golden (Nx_support.log10_golden) and at each power of ten the dtype holds: nx
-   composes it from Nx.log2, which compiles to nx's bits, and exact
-   functions. *)
+   golden and at each power of ten the dtype holds exactly. *)
 let test_log10 () =
   Compiled.here ();
-  let lines = String.split_on_char '\n' Nx_support.log10_golden in
-  let at (type s) (dt : (float, s) Nx.dtype) short most =
+  let at (type s) (dt : (float, s) Nx.dtype) most =
     let xs =
-      List.filter_map
-        (fun l ->
-          match String.split_on_char '\t' l with
-          | [ d; x; _ ] when d = short -> Some (float_of_string x)
-          | _ -> None)
-        lines
+      List.map
+        (fun (r : Nx_support.row) -> r.args.(0))
+        (Nx_support.golden "log10" dt)
     in
     let powers =
       List.init (most + 1) (fun k -> float_of_string (Printf.sprintf "1e%d" k))
@@ -1758,11 +1719,11 @@ let test_log10 () =
     let xs = Array.of_list (xs @ powers) in
     let x = Nx.create dt [| Array.length xs |] xs in
     let msg = Format.asprintf "%a" Nx.pp_dtype dt in
-    let y = compiled (fun () -> Nx.to_array (Rune.jit' Nx.log10 x)) in
-    equal ~msg (outcome_t (within dt 0)) (Value (Nx.to_array (Nx.log10 x))) y
+    let y = compiled (fun () -> bits (Rune.jit' Nx.log10 x)) in
+    equal ~msg (outcome_t bits_t) (Value (bits (Nx.log10 x))) y
   in
-  at f32 "f32" 10;
-  at f64 "f64" 22
+  at f32 10;
+  at f64 22
 
 (* Nx.log and Nx.asinh, compiled on the host, give eager's bits at positive
    float32 subnormals, values near [1.], [e^-3] rounded, whose exact log lies
@@ -1927,6 +1888,10 @@ let beta n = ceil_div (5 * min n 256) 4 + ceil_div n 128
 let scale = Float.ldexp 1. (-11)
 
 let sums_within ~wide ~terms ~magnitudes ~scaled ~finite =
+  let floats =
+    Format.pp_print_list ~pp_sep:Format.pp_print_space (fun ppf x ->
+        Format.fprintf ppf "%h" x)
+  in
   let greatest =
     if wide then Float.max_float else Int32.float_of_bits 0x7f7fffffl
   in
@@ -9913,7 +9878,7 @@ let () =
              prop ~count:13 "nan_to_num gives eager's bits at every dtype"
                (Batch.drawn 8 nan_cases) law_nan_to_num;
              test "special values are exact" test_specials;
-             prop ~count:13 "a function of one kind is within its bounds"
+             prop ~count:13 "a unary function gives eager's bits"
                (Batch.drawn 8 unary_cases)
                law_unary;
              test "log10 gives eager's bits" test_log10;

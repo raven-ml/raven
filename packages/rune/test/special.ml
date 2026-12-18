@@ -12,45 +12,7 @@
 
 open Windtrap
 
-(* [overflow] when [value] is an infinity a finite exact value rounds to past
-   the dtype's range. *)
-type row = { args : float array; value : float; overflow : bool; scale : float }
-
-(* The rows of [file] at the dtype named [short] ("f32", "f64"). *)
-let rows file short =
-  let path = Filename.concat (Filename.dirname Sys.executable_name) file in
-  let lines = In_channel.with_open_bin path In_channel.input_lines in
-  match List.filter (fun l -> not (String.starts_with ~prefix:"#" l)) lines with
-  | [] -> failwith (file ^ ": no header")
-  | header :: lines ->
-      (* The columns are the dtype, the arguments, [f] and maybe a scale. *)
-      let columns = String.split_on_char '\t' header in
-      let scaled = List.nth columns (List.length columns - 1) <> "f" in
-      let n = List.length columns - if scaled then 3 else 2 in
-      let float = function
-        | "overflow" -> Float.infinity
-        | "-overflow" -> Float.neg_infinity
-        | cell -> float_of_string cell
-      in
-      List.filter_map
-        (fun line ->
-          match String.split_on_char '\t' line with
-          | dtype :: cells when dtype = short ->
-              let overflow =
-                match List.nth cells n with
-                | "overflow" | "-overflow" -> true
-                | _ -> false
-              in
-              let cells = Array.of_list (List.map float cells) in
-              Some
-                {
-                  args = Array.sub cells 0 n;
-                  value = cells.(n);
-                  overflow;
-                  scale = (if scaled then cells.(n + 1) else Float.nan);
-                }
-          | _ -> None)
-        lines
+type row = Nx_support.row
 
 (* The forms of a bound: [k] ulps; [k] ulps or [|f̂ - f| <= a eps] where [|f| <
    1]; [k] ulps or [|f̂ - f| <= k eps scale]; an inverse's [k] ulps plus its
@@ -81,26 +43,6 @@ let pp_bound ppf = function
   | Relative_scaled (r64, r32) ->
       Format.fprintf ppf "%g relative (%g at float32) times the scale" r64 r32
 
-(* The position of a float of [width] bits [b] among its format's values in
-   order, [+0] at 0 and [-0] at -1. *)
-let rank ~width b =
-  let sign = Int64.shift_left 1L (width - 1) in
-  if Int64.logand b sign = 0L then b
-  else Int64.(sub (neg (logand b (sub sign 1L))) 1L)
-
-let rank_of ~f32 x =
-  if f32 then
-    rank ~width:32
-      (Int64.logand (Int64.of_int32 (Int32.bits_of_float x)) 0xffff_ffffL)
-  else rank ~width:64 (Int64.bits_of_float x)
-
-(* The distance between [a] and [b] in floats, as a float: zero between two
-   NaNs, infinite between a NaN and a number. *)
-let ulps ~f32 a b =
-  if Float.is_nan a || Float.is_nan b then
-    if Float.is_nan a && Float.is_nan b then 0. else Float.infinity
-  else Int64.to_float (Int64.abs (Int64.sub (rank_of ~f32 a) (rank_of ~f32 b)))
-
 (* [Inverse_density]'s bound in ulps at the condition number [kappa]. *)
 let density_ulps bound kappa =
   match bound with
@@ -113,10 +55,9 @@ let density_ulps bound kappa =
    where the value is an exact infinity or NaN. A derivative's zero is held
    without its sign. An overflow, read as the infinity one rank past the largest
    float, is held by rank to the bound in ulps. *)
-let within ~f32 bound row got =
+let within ~f32 bound (row : row) got d =
   let eps = if f32 then 0x1p-23 else 0x1p-52 in
   let r = row.value in
-  let d = ulps ~f32 r got in
   let error = Float.abs (got -. r) in
   if (not (Float.is_finite r)) && not row.overflow then d = 0.
   else if r = 0. && got = 0. then true
@@ -126,11 +67,11 @@ let within ~f32 bound row got =
     match bound with
     | Ulps k | Near_zeros (k, _) | Scaled k -> Float.of_int k
     | Inverse (k, forward) ->
-        Float.of_int k +. (row.scale *. Float.of_int forward)
-    | Inverse_density _ -> density_ulps bound row.scale
+        Float.of_int k +. (row.extra *. Float.of_int forward)
+    | Inverse_density _ -> density_ulps bound row.extra
     | Relative (r64, r32) -> (if f32 then r32 else r64) /. eps
     | Relative_scaled (r64, r32) ->
-        (if f32 then r32 else r64) *. row.scale /. eps
+        (if f32 then r32 else r64) *. row.extra /. eps
   else
     match bound with
     | Ulps k -> d <= Float.of_int k
@@ -138,28 +79,28 @@ let within ~f32 bound row got =
         d <= Float.of_int k
         || (Float.abs r < 1. && error <= Float.of_int a *. eps)
     | Scaled k ->
-        d <= Float.of_int k || error <= Float.of_int k *. eps *. row.scale
+        d <= Float.of_int k || error <= Float.of_int k *. eps *. row.extra
     | Inverse (k, forward) ->
-        d <= Float.of_int k +. (row.scale *. Float.of_int forward)
-    | Inverse_density _ -> d <= density_ulps bound row.scale
+        d <= Float.of_int k +. (row.extra *. Float.of_int forward)
+    | Inverse_density _ -> d <= density_ulps bound row.extra
     | Relative (r64, r32) ->
         d = 0. || error <= (if f32 then r32 else r64) *. Float.abs r
     | Relative_scaled (r64, r32) ->
         d = 0.
-        || error <= (if f32 then r32 else r64) *. row.scale *. Float.abs r
+        || error <= (if f32 then r32 else r64) *. row.extra *. Float.abs r
 
 type f = {
   f : 'b. (float, 'b, Nx.host) Nx.t array -> (float, 'b, Nx.host) Nx.t;
 }
 
 (* [args dt rows] is each argument of [rows] as an array of [dt]. *)
-let args (type b) (dt : (float, b) Nx.dtype) rows =
+let args (type b) (dt : (float, b) Nx.dtype) (rows : row list) =
   let n = List.length rows in
   let arity = match rows with [] -> 0 | r :: _ -> Array.length r.args in
   Array.init arity (fun i ->
       Nx.cast dt
         (Nx.create Nx.float64 [| n |]
-           (Array.of_list (List.map (fun r -> r.args.(i)) rows))))
+           (Array.of_list (List.map (fun (r : row) -> r.args.(i)) rows))))
 
 (* [read y] is [y]'s elements as floats. *)
 let read y = Nx.to_array (Nx.cast Nx.float64 y)
@@ -171,40 +112,43 @@ let eval (type b) (dt : (float, b) Nx.dtype) { f } rows =
    of [file] at one dtype, to [bound args] at every row, at float32 and float64,
    and fails listing the rows that miss it, worst first. *)
 let check_values ~bound file got =
-  List.map
-    (fun (short, f32) ->
-      test short (fun () ->
-          let rows = rows file short in
-          let got = got ~f32 rows in
-          let misses =
-            List.concat
-              (List.mapi
-                 (fun i row ->
-                   let b = bound row.args in
-                   if within ~f32 b row got.(i) then []
-                   else [ (ulps ~f32 row.value got.(i), row, got.(i), b) ])
-                 rows)
-          in
-          let misses =
-            List.sort (fun (a, _, _, _) (b, _, _, _) -> compare b a) misses
-          in
-          match misses with
-          | [] -> ()
-          | _ ->
-              let pp_miss ppf (d, row, got, b) =
-                Format.fprintf ppf "at (%a): %h, not %h (%g ulps), bound %a"
-                  (Format.pp_print_list
-                     ~pp_sep:(fun ppf () -> Format.pp_print_string ppf ", ")
-                     (fun ppf x -> Format.fprintf ppf "%h" x))
-                  (Array.to_list row.args) got row.value d pp_bound b;
-                if Float.is_finite row.scale then
-                  Format.fprintf ppf " (scale %g)" row.scale
-              in
-              failf "%d of %d rows miss their bound:@\n%a" (List.length misses)
-                (List.length rows)
-                (Format.pp_print_list pp_miss)
-                (List.filteri (fun i _ -> i < 8) misses)))
-    [ ("f32", true); ("f64", false) ]
+  let at (type s) (dt : (float, s) Nx.dtype) short =
+    test short (fun () ->
+        let f32 = Nx.Dtype.equal dt Nx.float32 in
+        let rows = Nx_support.read_golden file dt in
+        let got = got ~f32 rows in
+        equal ~msg:"results" int (List.length rows) (Array.length got);
+        let misses =
+          List.concat
+            (List.mapi
+               (fun i (row : row) ->
+                 let b = bound row.args in
+                 let d = Nx_support.ulps dt row.value got.(i) in
+                 if within ~f32 b row got.(i) d then []
+                 else [ (d, row, got.(i), b) ])
+               rows)
+        in
+        let misses =
+          List.sort (fun (a, _, _, _) (b, _, _, _) -> compare b a) misses
+        in
+        match misses with
+        | [] -> ()
+        | _ ->
+            let pp_miss ppf (d, (row : row), got, b) =
+              Format.fprintf ppf "at (%a): %h, not %h (%g ulps), bound %a"
+                (Format.pp_print_list
+                   ~pp_sep:(fun ppf () -> Format.pp_print_string ppf ", ")
+                   (fun ppf x -> Format.fprintf ppf "%h" x))
+                (Array.to_list row.args) got row.value d pp_bound b;
+              if Float.is_finite row.extra then
+                Format.fprintf ppf " (scale %g)" row.extra
+            in
+            failf "%d of %d rows miss their bound:@\n%a" (List.length misses)
+              (List.length rows)
+              (Format.pp_print_list pp_miss)
+              (List.take 8 misses))
+  in
+  [ at Nx.float32 "f32"; at Nx.float64 "f64" ]
 
 (* [check ~bound file f] is [check_values] of [f] at each dtype. *)
 let check ~bound file f =
@@ -243,11 +187,8 @@ let log_ulps k f =
 
 (* Derivatives
 
-   Each derivative is held to golden/special_grad/ (written by
-   gen/special_grad.py) eagerly and compiled, at the budgets rune's derivatives
-   of special functions promise: first derivatives within 16 times the
-   function's bound, second derivatives within [2^-40] relative at float64 and
-   [2^-16] at float32. *)
+   Each derivative is held to its bound in rune.mli, eagerly and compiled,
+   against golden/special_grad/ (written by gen/special_grad.py). *)
 
 let grad_golden name = "golden/special_grad/" ^ name ^ ".golden"
 
@@ -280,14 +221,24 @@ type joint = {
    [names] and then at the arguments [edge]; the [i]th array [g] returns is the
    partial named by the [i]th of [names]. *)
 let joint ?(edge = [||]) names { g } =
-  let at (type b) (dt : (float, b) Nx.dtype) short =
+  let at (type b) (dt : (float, b) Nx.dtype) =
     lazy
-      (let rows = List.map (fun name -> rows (grad_golden name) short) names in
+      (let rows =
+         List.map
+           (fun name -> Nx_support.read_golden (grad_golden name) dt)
+           names
+       in
        let edge =
          Array.to_list
            (Array.map
               (fun args ->
-                { args; value = Float.nan; overflow = false; scale = Float.nan })
+                Nx_support.
+                  {
+                    args;
+                    value = Float.nan;
+                    overflow = false;
+                    extra = Float.nan;
+                  })
               edge)
        in
        let got = Array.map read (g (args dt (List.concat (rows @ [ edge ])))) in
@@ -303,7 +254,7 @@ let joint ?(edge = [||]) names { g } =
          (fun i (name, part) -> (name, (part, at_edge i)))
          (List.combine names parts))
   in
-  let f32 = at Nx.float32 "f32" and f64 = at Nx.float64 "f64" in
+  let f32 = at Nx.float32 and f64 = at Nx.float64 in
   let get name single =
     List.assoc name (Lazy.force (if single then f32 else f64))
   in

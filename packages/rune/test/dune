@@ -187,7 +187,7 @@
  (package rune)
  (names test_special test_special_gamma test_special_beta_inverse)
  (modules special test_special test_special_gamma test_special_beta_inverse)
- (libraries nx rune rune_support windtrap)
+ (libraries nx nx_support rune rune_support windtrap)
  (deps
   (glob_files golden/special_grad/*.golden)))
 
