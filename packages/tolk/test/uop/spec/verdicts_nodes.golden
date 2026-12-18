@@ -193,202 +193,206 @@
 192 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=100, dtype=dtypes.f32, device="CPU")
 193 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=100, dtype=dtypes.f32)
 194 Ops.BUFFER dtypes.f32 [] ParamArg(slot=100, dtype=dtypes.f32, device="CPU")
-195 Ops.RANGE dtypes.weakint [16] (AxisType.LOOP, -1)
-196 Ops.BUFFER dtypes.f32 [0, 195] ParamArg(slot=100, dtype=dtypes.f32, device="CPU")
-197 Ops.BUFFER dtypes.f32 [142] ParamArg(slot=5, dtype=dtypes.f32, addrspace=AddrSpace.ALU)
-198 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=200, dtype=dtypes.f32)
-199 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=201, dtype=dtypes.f32, device="CPU")
-200 Ops.ALLOC dtypes.f32 [] ParamArg(slot=202, dtype=dtypes.f32)
-201 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=205, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
-202 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=206, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-203 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=207, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL, device="CPU")
-204 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=208, dtype=dtypes.f32, addrspace=AddrSpace.ALU)
-205 Ops.BINARY dtypes.u8 [] b"\x7fELF"
-206 Ops.CAST dtypes.u64 [2] dtypes.u64
-207 Ops.REFPARAM dtypes.f32 [0, 206] ParamArg(slot=0, dtype=dtypes.f32)
-208 Ops.INDEX dtypes.f32 [1, 16]
-209 Ops.STORE dtypes.void [208, 28]
-210 Ops.AFTER dtypes.void [18, 8, 209]
-211 Ops.AFTER dtypes.void [18, 8, 4]
-212 Ops.AFTER dtypes.f32 [1, 8]
-213 Ops.AFTER dtypes.f32 [3, 8]
-214 Ops.AFTER dtypes.f32 [149, 8]
-215 Ops.BITCAST dtypes.i32 [1] dtypes.i32
-216 Ops.AFTER dtypes.i32 [215, 8]
-217 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=209, dtype=dtypes.f32)
-218 Ops.AFTER dtypes.f32 [217, 8]
-219 Ops.EXTERN dtypes.f32 [142] ParamArg(slot=0, dtype=dtypes.f32, name="a", device="CPU")
-220 Ops.AFTER dtypes.f32 [219, 8]
-221 Ops.AFTER dtypes.u8 [205, 8]
-222 Ops.AFTER dtypes.f32 [207, 8]
-223 Ops.STAGE dtypes.f32 [4]
+195 Ops.PARAM dtypes.bool [0] ParamArg(slot=6, dtype=dtypes.bool)
+196 Ops.BUFFER dtypes.bool [142] ParamArg(slot=1, dtype=dtypes.bool, addrspace=AddrSpace.REG)
+197 Ops.INDEX dtypes.bool [195, 2]
+198 Ops.LOAD dtypes.bool [197]
+199 Ops.RANGE dtypes.weakint [16] (AxisType.LOOP, -1)
+200 Ops.BUFFER dtypes.f32 [0, 199] ParamArg(slot=100, dtype=dtypes.f32, device="CPU")
+201 Ops.BUFFER dtypes.f32 [142] ParamArg(slot=5, dtype=dtypes.f32, addrspace=AddrSpace.ALU)
+202 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=200, dtype=dtypes.f32)
+203 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=201, dtype=dtypes.f32, device="CPU")
+204 Ops.ALLOC dtypes.f32 [] ParamArg(slot=202, dtype=dtypes.f32)
+205 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=205, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
+206 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=206, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+207 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=207, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL, device="CPU")
+208 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=208, dtype=dtypes.f32, addrspace=AddrSpace.ALU)
+209 Ops.BINARY dtypes.u8 [] b"\x7fELF"
+210 Ops.CAST dtypes.u64 [2] dtypes.u64
+211 Ops.REFPARAM dtypes.f32 [0, 210] ParamArg(slot=0, dtype=dtypes.f32)
+212 Ops.INDEX dtypes.f32 [1, 16]
+213 Ops.STORE dtypes.void [212, 28]
+214 Ops.AFTER dtypes.void [18, 8, 213]
+215 Ops.AFTER dtypes.void [18, 8, 4]
+216 Ops.AFTER dtypes.f32 [1, 8]
+217 Ops.AFTER dtypes.f32 [3, 8]
+218 Ops.AFTER dtypes.f32 [149, 8]
+219 Ops.BITCAST dtypes.i32 [1] dtypes.i32
+220 Ops.AFTER dtypes.i32 [219, 8]
+221 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=209, dtype=dtypes.f32)
+222 Ops.AFTER dtypes.f32 [221, 8]
+223 Ops.EXTERN dtypes.f32 [142] ParamArg(slot=0, dtype=dtypes.f32, name="a", device="CPU")
 224 Ops.AFTER dtypes.f32 [223, 8]
-225 Ops.NATIVE dtypes.void [] NativeInfo(code="s_waitcnt")
-226 Ops.AFTER dtypes.void [225, 8]
-227 Ops.AFTER dtypes.f32 [212, 8]
-228 Ops.AFTER dtypes.weakint [16, 8]
-229 Ops.AFTER dtypes.f32 [4, 8]
-230 Ops.PARAM dtypes.i32 [0] ParamArg(slot=3, dtype=dtypes.i32)
-231 Ops.INDEX dtypes.i32 [230, 2]
-232 Ops.LOAD dtypes.i32 [231]
-233 Ops.AFTER dtypes.i32 [232, 138]
-234 Ops.RANGE dtypes.i32 [233] (AxisType.LOOP, 1)
-235 Ops.PARAM dtypes.f32 [18] ParamArg(slot=-1, dtype=dtypes.f32)
-236 Ops.NATIVE dtypes.f32 [235] NativeInfo(code="{0}+1", fmt=True)
-237 Ops.CALL dtypes.f32 [236, 4] CallInfo()
-238 Ops.NATIVE dtypes.f32 [235] NativeInfo(code="({0}*2)", fmt=True)
-239 Ops.CALL dtypes.f32 [238, 4] CallInfo(inline=True)
-240 Ops.NATIVE dtypes.void [] NativeInfo(code="__syncthreads();", fmt=True)
-241 Ops.CALL dtypes.void [240] CallInfo()
-242 Ops.NATIVE dtypes.f32 [1] NativeInfo(code="fn")
-243 Ops.NATIVE dtypes.void [] NativeInfo(code="fn")
-244 Ops.NATIVE dtypes.f32 [1, 1] NativeInfo(code="fn")
-245 Ops.SINK dtypes.void [8]
-246 Ops.CALL dtypes.void [245, 1, 6] CallInfo()
-247 Ops.CALL dtypes.void [8, 1, 6] CallInfo()
-248 Ops.PARAM dtypes.i32 [18] ParamArg(slot=-1, dtype=dtypes.i32)
-249 Ops.NATIVE dtypes.i32 [248] NativeInfo(code="fn")
-250 Ops.CALL dtypes.i32 [249, 1] CallInfo()
-251 Ops.CALL dtypes.weakint [16, 1] CallInfo()
-252 Ops.CALL dtypes.f32 [4] CallInfo()
-253 Ops.BARRIER dtypes.void [8]
-254 Ops.NATIVE dtypes.f32 [235] NativeInfo(code="v_mov")
-255 Ops.CALL dtypes.f32 [254, 4] CallInfo()
-256 Ops.EXTERN dtypes.i32 [18] ParamArg(slot=0, dtype=dtypes.i32, vmin_vmax=(-2147483648, 2147483647), name="n", addrspace=AddrSpace.ALU)
-257 Ops.EXTERN dtypes.f32 [142] ParamArg(slot=0, dtype=dtypes.f32, name="e", device="CPU")
-258 Ops.EXTERN dtypes.f32 [142, 195] ParamArg(slot=0, dtype=dtypes.f32, name="r", device="CPU")
-259 Ops.PARAM dtypes.f16 [18] ParamArg(slot=-1, dtype=dtypes.f16, vmin_vmax=(-10.0, 10.0), name="a", addrspace=AddrSpace.ALU)
-260 Ops.PARAM dtypes.f16 [18] ParamArg(slot=-1, dtype=dtypes.f16, vmin_vmax=(-10.0, 10.0), name="b", addrspace=AddrSpace.ALU)
-261 Ops.PARAM dtypes.f32 [18] ParamArg(slot=-1, dtype=dtypes.f32, vmin_vmax=(-10.0, 10.0), name="acc", addrspace=AddrSpace.ALU)
-262 Ops.WMMA dtypes.f32 [259, 260, 261] ((8, 8, 8), dtypes.f16, 32, None)
-263 Ops.CAST dtypes.i32 [3] dtypes.i32
-264 Ops.LOAD dtypes.i32 [263]
-265 Ops.CAST dtypes.i64 [263] dtypes.i64
-266 Ops.LOAD dtypes.i64 [265]
-267 Ops.BITCAST dtypes.i32 [3] dtypes.i32
+225 Ops.AFTER dtypes.u8 [209, 8]
+226 Ops.AFTER dtypes.f32 [211, 8]
+227 Ops.STAGE dtypes.f32 [4]
+228 Ops.AFTER dtypes.f32 [227, 8]
+229 Ops.NATIVE dtypes.void [] NativeInfo(code="s_waitcnt")
+230 Ops.AFTER dtypes.void [229, 8]
+231 Ops.AFTER dtypes.f32 [216, 8]
+232 Ops.AFTER dtypes.weakint [16, 8]
+233 Ops.AFTER dtypes.f32 [4, 8]
+234 Ops.PARAM dtypes.i32 [0] ParamArg(slot=3, dtype=dtypes.i32)
+235 Ops.INDEX dtypes.i32 [234, 2]
+236 Ops.LOAD dtypes.i32 [235]
+237 Ops.AFTER dtypes.i32 [236, 138]
+238 Ops.RANGE dtypes.i32 [237] (AxisType.LOOP, 1)
+239 Ops.PARAM dtypes.f32 [18] ParamArg(slot=-1, dtype=dtypes.f32)
+240 Ops.NATIVE dtypes.f32 [239] NativeInfo(code="{0}+1", fmt=True)
+241 Ops.CALL dtypes.f32 [240, 4] CallInfo()
+242 Ops.NATIVE dtypes.f32 [239] NativeInfo(code="({0}*2)", fmt=True)
+243 Ops.CALL dtypes.f32 [242, 4] CallInfo(inline=True)
+244 Ops.NATIVE dtypes.void [] NativeInfo(code="__syncthreads();", fmt=True)
+245 Ops.CALL dtypes.void [244] CallInfo()
+246 Ops.NATIVE dtypes.f32 [1] NativeInfo(code="fn")
+247 Ops.NATIVE dtypes.void [] NativeInfo(code="fn")
+248 Ops.NATIVE dtypes.f32 [1, 1] NativeInfo(code="fn")
+249 Ops.SINK dtypes.void [8]
+250 Ops.CALL dtypes.void [249, 1, 6] CallInfo()
+251 Ops.CALL dtypes.void [8, 1, 6] CallInfo()
+252 Ops.PARAM dtypes.i32 [18] ParamArg(slot=-1, dtype=dtypes.i32)
+253 Ops.NATIVE dtypes.i32 [252] NativeInfo(code="fn")
+254 Ops.CALL dtypes.i32 [253, 1] CallInfo()
+255 Ops.CALL dtypes.weakint [16, 1] CallInfo()
+256 Ops.CALL dtypes.f32 [4] CallInfo()
+257 Ops.BARRIER dtypes.void [8]
+258 Ops.NATIVE dtypes.f32 [239] NativeInfo(code="v_mov")
+259 Ops.CALL dtypes.f32 [258, 4] CallInfo()
+260 Ops.EXTERN dtypes.i32 [18] ParamArg(slot=0, dtype=dtypes.i32, vmin_vmax=(-2147483648, 2147483647), name="n", addrspace=AddrSpace.ALU)
+261 Ops.EXTERN dtypes.f32 [142] ParamArg(slot=0, dtype=dtypes.f32, name="e", device="CPU")
+262 Ops.EXTERN dtypes.f32 [142, 199] ParamArg(slot=0, dtype=dtypes.f32, name="r", device="CPU")
+263 Ops.PARAM dtypes.f16 [18] ParamArg(slot=-1, dtype=dtypes.f16, vmin_vmax=(-10.0, 10.0), name="a", addrspace=AddrSpace.ALU)
+264 Ops.PARAM dtypes.f16 [18] ParamArg(slot=-1, dtype=dtypes.f16, vmin_vmax=(-10.0, 10.0), name="b", addrspace=AddrSpace.ALU)
+265 Ops.PARAM dtypes.f32 [18] ParamArg(slot=-1, dtype=dtypes.f32, vmin_vmax=(-10.0, 10.0), name="acc", addrspace=AddrSpace.ALU)
+266 Ops.WMMA dtypes.f32 [263, 264, 265] ((8, 8, 8), dtypes.f16, 32, None)
+267 Ops.CAST dtypes.i32 [3] dtypes.i32
 268 Ops.LOAD dtypes.i32 [267]
-269 Ops.SHRINK dtypes.f32 [1, 2, 142]
-270 Ops.LOAD dtypes.f32 [269]
-271 Ops.LOAD dtypes.f32 [1]
-272 Ops.PARAM dtypes.bool [18] ParamArg(slot=-1, dtype=dtypes.bool, vmin_vmax=(False, True), name="g", addrspace=AddrSpace.ALU)
-273 Ops.LOAD dtypes.f32 [3, 163, 272]
-274 Ops.LOAD dtypes.f32 [3, 162, 272]
-275 Ops.CAST dtypes.i32 [2] dtypes.i32
-276 Ops.LOAD dtypes.f32 [3, 275, 272]
-277 Ops.LOAD dtypes.f32 [154, 15, 272]
-278 Ops.PARAM dtypes.i32 [18] ParamArg(slot=-1, dtype=dtypes.i32, vmin_vmax=(0, 10), name="g", addrspace=AddrSpace.ALU)
-279 Ops.LOAD dtypes.f32 [3, 163, 278]
-280 Ops.CAST dtypes.i32 [7] dtypes.i32
-281 Ops.STORE dtypes.void [280, 19]
-282 Ops.SHRINK dtypes.f32 [6, 2, 142]
-283 Ops.EXPAND dtypes.f32 [28, 142]
-284 Ops.STORE dtypes.void [282, 283]
-285 Ops.STORE dtypes.void [7, 4, 272]
-286 Ops.STORE dtypes.void [6, 4]
-287 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=210, dtype=dtypes.f32)
-288 Ops.STORE dtypes.void [287, 4]
-289 Ops.STORE dtypes.void [192, 4]
-290 Ops.STORE dtypes.void [223, 4]
-291 Ops.RESHAPE dtypes.f32 [6, 148]
+269 Ops.CAST dtypes.i64 [267] dtypes.i64
+270 Ops.LOAD dtypes.i64 [269]
+271 Ops.BITCAST dtypes.i32 [3] dtypes.i32
+272 Ops.LOAD dtypes.i32 [271]
+273 Ops.SHRINK dtypes.f32 [1, 2, 142]
+274 Ops.LOAD dtypes.f32 [273]
+275 Ops.LOAD dtypes.f32 [1]
+276 Ops.PARAM dtypes.bool [18] ParamArg(slot=-1, dtype=dtypes.bool, vmin_vmax=(False, True), name="g", addrspace=AddrSpace.ALU)
+277 Ops.LOAD dtypes.f32 [3, 163, 276]
+278 Ops.LOAD dtypes.f32 [3, 162, 276]
+279 Ops.CAST dtypes.i32 [2] dtypes.i32
+280 Ops.LOAD dtypes.f32 [3, 279, 276]
+281 Ops.LOAD dtypes.f32 [154, 15, 276]
+282 Ops.PARAM dtypes.i32 [18] ParamArg(slot=-1, dtype=dtypes.i32, vmin_vmax=(0, 10), name="g", addrspace=AddrSpace.ALU)
+283 Ops.LOAD dtypes.f32 [3, 163, 282]
+284 Ops.CAST dtypes.i32 [7] dtypes.i32
+285 Ops.STORE dtypes.void [284, 19]
+286 Ops.SHRINK dtypes.f32 [6, 2, 142]
+287 Ops.EXPAND dtypes.f32 [28, 142]
+288 Ops.STORE dtypes.void [286, 287]
+289 Ops.STORE dtypes.void [7, 4, 276]
+290 Ops.STORE dtypes.void [6, 4]
+291 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=210, dtype=dtypes.f32)
 292 Ops.STORE dtypes.void [291, 4]
-293 Ops.STORE dtypes.void [7, 37]
-294 Ops.STORE dtypes.void [7, 13]
-295 Ops.STORE dtypes.void [7, 16]
-296 Ops.AFTER dtypes.f32 [6, 8]
-297 Ops.STORE dtypes.void [296, 4]
-298 Ops.AFTER dtypes.f32 [7, 8]
-299 Ops.STORE dtypes.void [298, 4]
-300 Ops.STORE dtypes.void [16, 4]
-301 Ops.STORE dtypes.void [4, 4]
-302 Ops.SPECIAL dtypes.weakint [155] "gidx0"
-303 Ops.CAST dtypes.i32 [155] dtypes.i32
-304 Ops.SPECIAL dtypes.i32 [303] "lidx0"
-305 Ops.CONST dtypes.weakfloat [] 4.0
-306 Ops.CAST dtypes.f32 [305] dtypes.f32
-307 Ops.STACK dtypes.f32 [306, 306]
-308 Ops.RESHAPE dtypes.f32 [1, 307]
-309 Ops.STACK dtypes.weakint [16, 0]
-310 Ops.RESHAPE dtypes.f32 [1, 309]
-311 Ops.STACK dtypes.weakint [142, 0]
-312 Ops.EXPAND dtypes.f32 [310, 311]
-313 Ops.STACK dtypes.weakint [16]
-314 Ops.PAD dtypes.f32 [1, 313, 313]
-315 Ops.STACK dtypes.weakint [16, 16]
-316 Ops.PAD dtypes.f32 [149, 315, 313]
-317 Ops.STACK dtypes.weakint [20]
-318 Ops.CONST dtypes.weakint [] 10
-319 Ops.STACK dtypes.weakint [318]
-320 Ops.SHRINK dtypes.f32 [1, 317, 319]
-321 Ops.STACK dtypes.weakint [16, 2]
-322 Ops.PERMUTE dtypes.f32 [149, 321]
-323 Ops.STACK dtypes.weakint [142, 16, 142]
-324 Ops.RESHAPE dtypes.f32 [149, 323]
-325 Ops.STACK dtypes.weakint [2, 2, 2]
-326 Ops.STACK dtypes.weakint [142, 12, 142]
-327 Ops.PAD dtypes.f32 [324, 325, 326]
-328 Ops.CONST dtypes.weakint [] 12
-329 Ops.STACK dtypes.weakint [328, 142]
-330 Ops.RESHAPE dtypes.f32 [327, 329]
-331 Ops.STACK dtypes.weakint [12, 2]
-332 Ops.STACK dtypes.weakint [0, 142]
-333 Ops.PAD dtypes.f32 [330, 331, 332]
-334 Ops.STACK dtypes.weakint [142, 142, 142]
-335 Ops.RESHAPE dtypes.f32 [333, 334]
-336 Ops.STACK dtypes.weakint [16, 2, 20]
-337 Ops.PERMUTE dtypes.f32 [335, 336]
-338 Ops.RESHAPE dtypes.f32 [337, 332]
-339 Ops.SHRINK dtypes.f32 [338, 331, 329]
-340 Ops.RESHAPE dtypes.f32 [339, 326]
-341 Ops.SHRINK dtypes.f32 [340, 325, 323]
-342 Ops.RESHAPE dtypes.f32 [341, 148]
-343 Ops.REDUCE dtypes.f32 [1] (Ops.ADD, 1)
-344 Ops.REDUCE dtypes.f32 [4, 138, 166] (Ops.MAX, 0)
-345 Ops.RANGE dtypes.i32 [168] (AxisType.WEAK, 1)
-346 Ops.REDUCE dtypes.f32 [4, 345] (Ops.ADD, 0)
-347 Ops.CAST dtypes.u32 [142] dtypes.u32
-348 Ops.RANGE dtypes.u32 [347] (AxisType.LOOP, 1)
-349 Ops.REDUCE dtypes.f32 [4, 348] (Ops.ADD, 0)
-350 Ops.REDUCE dtypes.f32 [4, 187] (Ops.ADD, 0)
-351 Ops.REDUCE dtypes.f32 [1] (Ops.SIN, 1)
-352 Ops.COPY dtypes.f32 [1] "CPU"
-353 Ops.COPY dtypes.f32 [1] "DISK:/tmp/x"
-354 Ops.DETACH dtypes.f32 [1]
-355 Ops.CONTIGUOUS_BACKWARD dtypes.f32 [1]
-356 Ops.STAGE dtypes.f32 [4, 138]
-357 Ops.LINEAR dtypes.void [8]
-358 Ops.SOURCE dtypes.void [] "void k(){}"
-359 Ops.PROGRAM dtypes.void [245]
-360 Ops.PROGRAM dtypes.void [245, 357]
-361 Ops.PROGRAM dtypes.void [245, 357, 358]
-362 Ops.BINARY dtypes.u8 [] b"\x00"
-363 Ops.PROGRAM dtypes.void [245, 357, 358, 362]
-364 Ops.PROGRAM dtypes.void [357]
-365 Ops.PROGRAM dtypes.void [1]
-366 Ops.AFTER dtypes.f32 [192, 8]
-367 Ops.PROGRAM dtypes.void [366]
-368 Ops.SHRINK dtypes.f32 [1, 275, 168]
-369 Ops.SHRINK dtypes.i32 [215, 275, 168]
-370 Ops.SHRINK dtypes.f32 [1, 275, 66]
-371 Ops.SHRINK dtypes.f32 [4, 275, 168]
-372 Ops.IF dtypes.void [272, 3]
-373 Ops.CAST dtypes.i32 [4] dtypes.i32
-374 Ops.IF dtypes.void [272, 373]
-375 Ops.IF dtypes.void [272, 368]
-376 Ops.IF dtypes.void [272, 4]
-377 Ops.IF dtypes.void [278, 3]
-378 Ops.ENDIF dtypes.void [372]
-379 Ops.ENDIF dtypes.void [8]
-380 Ops.STACK dtypes.f32 [1, 6]
-381 Ops.ADD dtypes.weakint [16, 100]
-382 Ops.STACK dtypes.weakint [381]
-383 Ops.CAST dtypes.i64 [16] dtypes.i64
-384 Ops.BINARY dtypes.u8 []
-385 Ops.CALL dtypes.void [245, 1, 6]
-386 Ops.WMMA dtypes.f32 [259, 260, 261]
-387 Ops.SPECIAL dtypes.weakint [155]
-388 Ops.SPECIAL dtypes.i32 [303]
-389 Ops.PERMUTE dtypes.f32 [149]
-390 Ops.REDUCE dtypes.f32 [1]
-391 Ops.COPY dtypes.f32 [1]
-392 Ops.SINK dtypes.void [5, 9, 10, 11, 12, 13, 14, 15, 17, 18, 22, 23, 26, 29, 30, 34, 35, 36, 38, 39, 40, 42, 43, 44, 45, 46, 47, 48, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 63, 65, 67, 70, 71, 72, 73, 74, 75, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 102, 105, 108, 111, 112, 113, 114, 116, 117, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 141, 143, 144, 145, 147, 150, 152, 153, 154, 158, 160, 165, 167, 170, 171, 173, 174, 175, 176, 179, 180, 182, 183, 184, 1, 185, 186, 187, 66, 188, 189, 190, 191, 192, 193, 194, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 207, 210, 211, 212, 213, 214, 216, 218, 220, 221, 222, 224, 226, 227, 228, 229, 233, 234, 237, 239, 241, 242, 243, 244, 246, 247, 250, 251, 252, 253, 255, 256, 257, 258, 262, 4, 264, 266, 268, 270, 271, 273, 274, 276, 277, 279, 8, 281, 284, 285, 286, 288, 289, 290, 292, 293, 294, 295, 297, 299, 300, 301, 302, 304, 149, 308, 312, 314, 316, 320, 322, 342, 343, 344, 346, 349, 350, 351, 352, 353, 354, 355, 223, 356, 357, 358, 359, 360, 361, 363, 364, 365, 367, 98, 19, 368, 369, 370, 371, 372, 374, 375, 376, 377, 378, 379, 380, 382, 383, 384, 385, 386, 387, 388, 389, 390, 391]
+293 Ops.STORE dtypes.void [192, 4]
+294 Ops.STORE dtypes.void [227, 4]
+295 Ops.RESHAPE dtypes.f32 [6, 148]
+296 Ops.STORE dtypes.void [295, 4]
+297 Ops.STORE dtypes.void [7, 37]
+298 Ops.STORE dtypes.void [7, 13]
+299 Ops.STORE dtypes.void [7, 16]
+300 Ops.AFTER dtypes.f32 [6, 8]
+301 Ops.STORE dtypes.void [300, 4]
+302 Ops.AFTER dtypes.f32 [7, 8]
+303 Ops.STORE dtypes.void [302, 4]
+304 Ops.STORE dtypes.void [16, 4]
+305 Ops.STORE dtypes.void [4, 4]
+306 Ops.SPECIAL dtypes.weakint [155] "gidx0"
+307 Ops.CAST dtypes.i32 [155] dtypes.i32
+308 Ops.SPECIAL dtypes.i32 [307] "lidx0"
+309 Ops.CONST dtypes.weakfloat [] 4.0
+310 Ops.CAST dtypes.f32 [309] dtypes.f32
+311 Ops.STACK dtypes.f32 [310, 310]
+312 Ops.RESHAPE dtypes.f32 [1, 311]
+313 Ops.STACK dtypes.weakint [16, 0]
+314 Ops.RESHAPE dtypes.f32 [1, 313]
+315 Ops.STACK dtypes.weakint [142, 0]
+316 Ops.EXPAND dtypes.f32 [314, 315]
+317 Ops.STACK dtypes.weakint [16]
+318 Ops.PAD dtypes.f32 [1, 317, 317]
+319 Ops.STACK dtypes.weakint [16, 16]
+320 Ops.PAD dtypes.f32 [149, 319, 317]
+321 Ops.STACK dtypes.weakint [20]
+322 Ops.CONST dtypes.weakint [] 10
+323 Ops.STACK dtypes.weakint [322]
+324 Ops.SHRINK dtypes.f32 [1, 321, 323]
+325 Ops.STACK dtypes.weakint [16, 2]
+326 Ops.PERMUTE dtypes.f32 [149, 325]
+327 Ops.STACK dtypes.weakint [142, 16, 142]
+328 Ops.RESHAPE dtypes.f32 [149, 327]
+329 Ops.STACK dtypes.weakint [2, 2, 2]
+330 Ops.STACK dtypes.weakint [142, 12, 142]
+331 Ops.PAD dtypes.f32 [328, 329, 330]
+332 Ops.CONST dtypes.weakint [] 12
+333 Ops.STACK dtypes.weakint [332, 142]
+334 Ops.RESHAPE dtypes.f32 [331, 333]
+335 Ops.STACK dtypes.weakint [12, 2]
+336 Ops.STACK dtypes.weakint [0, 142]
+337 Ops.PAD dtypes.f32 [334, 335, 336]
+338 Ops.STACK dtypes.weakint [142, 142, 142]
+339 Ops.RESHAPE dtypes.f32 [337, 338]
+340 Ops.STACK dtypes.weakint [16, 2, 20]
+341 Ops.PERMUTE dtypes.f32 [339, 340]
+342 Ops.RESHAPE dtypes.f32 [341, 336]
+343 Ops.SHRINK dtypes.f32 [342, 335, 333]
+344 Ops.RESHAPE dtypes.f32 [343, 330]
+345 Ops.SHRINK dtypes.f32 [344, 329, 327]
+346 Ops.RESHAPE dtypes.f32 [345, 148]
+347 Ops.REDUCE dtypes.f32 [1] (Ops.ADD, 1)
+348 Ops.REDUCE dtypes.f32 [4, 138, 166] (Ops.MAX, 0)
+349 Ops.RANGE dtypes.i32 [168] (AxisType.WEAK, 1)
+350 Ops.REDUCE dtypes.f32 [4, 349] (Ops.ADD, 0)
+351 Ops.CAST dtypes.u32 [142] dtypes.u32
+352 Ops.RANGE dtypes.u32 [351] (AxisType.LOOP, 1)
+353 Ops.REDUCE dtypes.f32 [4, 352] (Ops.ADD, 0)
+354 Ops.REDUCE dtypes.f32 [4, 187] (Ops.ADD, 0)
+355 Ops.REDUCE dtypes.f32 [1] (Ops.SIN, 1)
+356 Ops.COPY dtypes.f32 [1] "CPU"
+357 Ops.COPY dtypes.f32 [1] "DISK:/tmp/x"
+358 Ops.DETACH dtypes.f32 [1]
+359 Ops.CONTIGUOUS_BACKWARD dtypes.f32 [1]
+360 Ops.STAGE dtypes.f32 [4, 138]
+361 Ops.LINEAR dtypes.void [8]
+362 Ops.SOURCE dtypes.void [] "void k(){}"
+363 Ops.PROGRAM dtypes.void [249]
+364 Ops.PROGRAM dtypes.void [249, 361]
+365 Ops.PROGRAM dtypes.void [249, 361, 362]
+366 Ops.BINARY dtypes.u8 [] b"\x00"
+367 Ops.PROGRAM dtypes.void [249, 361, 362, 366]
+368 Ops.PROGRAM dtypes.void [361]
+369 Ops.PROGRAM dtypes.void [1]
+370 Ops.AFTER dtypes.f32 [192, 8]
+371 Ops.PROGRAM dtypes.void [370]
+372 Ops.SHRINK dtypes.f32 [1, 279, 168]
+373 Ops.SHRINK dtypes.i32 [219, 279, 168]
+374 Ops.SHRINK dtypes.f32 [1, 279, 66]
+375 Ops.SHRINK dtypes.f32 [4, 279, 168]
+376 Ops.IF dtypes.void [276, 3]
+377 Ops.CAST dtypes.i32 [4] dtypes.i32
+378 Ops.IF dtypes.void [276, 377]
+379 Ops.IF dtypes.void [276, 372]
+380 Ops.IF dtypes.void [276, 4]
+381 Ops.IF dtypes.void [282, 3]
+382 Ops.ENDIF dtypes.void [376]
+383 Ops.ENDIF dtypes.void [8]
+384 Ops.STACK dtypes.f32 [1, 6]
+385 Ops.ADD dtypes.weakint [16, 100]
+386 Ops.STACK dtypes.weakint [385]
+387 Ops.CAST dtypes.i64 [16] dtypes.i64
+388 Ops.BINARY dtypes.u8 []
+389 Ops.CALL dtypes.void [249, 1, 6]
+390 Ops.WMMA dtypes.f32 [263, 264, 265]
+391 Ops.SPECIAL dtypes.weakint [155]
+392 Ops.SPECIAL dtypes.i32 [307]
+393 Ops.PERMUTE dtypes.f32 [149]
+394 Ops.REDUCE dtypes.f32 [1]
+395 Ops.COPY dtypes.f32 [1]
+396 Ops.SINK dtypes.void [5, 9, 10, 11, 12, 13, 14, 15, 17, 18, 22, 23, 26, 29, 30, 34, 35, 36, 38, 39, 40, 42, 43, 44, 45, 46, 47, 48, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 63, 65, 67, 70, 71, 72, 73, 74, 75, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 102, 105, 108, 111, 112, 113, 114, 116, 117, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 141, 143, 144, 145, 147, 150, 152, 153, 154, 158, 160, 165, 167, 170, 171, 173, 174, 175, 176, 179, 180, 182, 183, 184, 1, 185, 186, 187, 66, 188, 189, 190, 191, 192, 193, 194, 195, 196, 198, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 211, 214, 215, 216, 217, 218, 220, 222, 224, 225, 226, 228, 230, 231, 232, 233, 237, 238, 241, 243, 245, 246, 247, 248, 250, 251, 254, 255, 256, 257, 259, 260, 261, 262, 266, 4, 268, 270, 272, 274, 275, 277, 278, 280, 281, 283, 8, 285, 288, 289, 290, 292, 293, 294, 296, 297, 298, 299, 301, 303, 304, 305, 306, 308, 149, 312, 316, 318, 320, 324, 326, 346, 347, 348, 350, 353, 354, 355, 356, 357, 358, 359, 227, 360, 361, 362, 363, 364, 365, 367, 368, 369, 371, 98, 19, 372, 373, 374, 375, 376, 378, 379, 380, 381, 382, 383, 384, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395]
 

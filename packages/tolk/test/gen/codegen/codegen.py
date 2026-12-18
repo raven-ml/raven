@@ -40,8 +40,7 @@ from tinygrad.codegen.opt import KernelOptError, Opt, OptOps
 from tinygrad.dtype import AddrSpace, Invalid
 from tinygrad.helpers import DEV, Context, Target
 from tinygrad.renderer.cstyle import ClangRenderer, CUDARenderer, HIPRenderer, MetalRenderer
-from tinygrad.schedule.rangeify import BufferizeOpts
-from tinygrad.uop.ops import AxisType, GroupOp, KernelInfo, Ops, UOp
+from tinygrad.uop.ops import AxisType, GroupOp, KernelInfo, Ops, StageOpts, UOp
 
 TARGETS = {
     "clang": (ClangRenderer, Target("CPU", "CLANG", "x86_64,x86-64")),
@@ -84,7 +83,7 @@ def last(*tensors): return scheduled(*tensors)[-1]
 
 def with_vars(*tensors):
     """The last kernel of a program over bound variables."""
-    linear, _ = Tensor.linear_with_vars(*tensors)
+    linear = Tensor.schedule_linear(*tensors)
     return [c.src[0] for c in linear.src if c.op is Ops.CALL and c.src[0].op is Ops.SINK][-1]
 
 
@@ -457,7 +456,7 @@ def dependent_loop_bound():
     # null/test_linearizer_rewrite.py::test_dependent_loop_bound
     buf, out, counts = UOp.param(0, dtypes.int, 16), UOp.param(1, dtypes.int, 4), UOp.param(2, dtypes.int, 4)
     outer = UOp.range(4, 0, AxisType.LOOP)
-    inner = UOp.range(counts.index(outer).load().maximum(0).minimum(4), 1)
+    inner = UOp.range(counts.index(outer).load().maximum(0).minimum(4), 1, AxisType.WEAK)
     store = buf.index(outer * 4 + inner).store(UOp.const(1, dtypes.int)).end(inner)
     return out.after(store).index(outer).store(UOp.const(2, dtypes.int)).end(outer) \
         .sink(arg=KernelInfo(opts_to_apply=()))
@@ -478,7 +477,7 @@ def shared_loop(unbounded, same_buffer, barrier):
     read = (shared if same_buffer else local(11)).after(write).index(zero).load()
     body = out.index(zero).store(read)
     if barrier: body = UOp(Ops.BARRIER, src=(body,))
-    cond = UOp.param(2, dtypes.bool)
+    cond = UOp.param(2, dtypes.bool, addrspace=AddrSpace.ALU)
     return unoptimised_kernel(body.backedge(loop, cond) if unbounded else body.end(loop))
 
 
@@ -518,7 +517,7 @@ def explicit_local_slots():
     initialized = explicit.after(explicit.index(zero).store(UOp.const(3, dtypes.int)))
     inp, out = UOp.param(0, dtypes.int, 4), UOp.param(1, dtypes.int, 1)
     r = UOp.range(4, 0, AxisType.WEAK)
-    staged = inp.index(r).load().reduce(r, arg=Ops.ADD).bufferize(arg=BufferizeOpts(None, AddrSpace.LOCAL))
+    staged = inp.index(r).load().reduce(r, arg=Ops.ADD).stage(arg=StageOpts(None, AddrSpace.LOCAL))
     return unoptimised_kernel(out.index(zero).store(staged + initialized.index(zero).load()))
 
 
@@ -530,7 +529,7 @@ def anonymous_local():
 
 
 def weak_index_store():
-    p, r = UOp.param(0, dtypes.float, 8), UOp.range(8, 0)
+    p, r = UOp.param(0, dtypes.float, 8), UOp.range(8, 0, AxisType.WEAK)
     return unoptimised_kernel(p.index(r).store(UOp.const(1.0, dtypes.float)).end(r))
 
 
@@ -556,12 +555,12 @@ def comparison_extrema():
 # Custom kernels (runtime/test_custom_kernel.py)
 
 def custom_arange(C):
-    i = UOp.range(C.shape[0], 0)
+    i = UOp.range(C.shape[0], 0, AxisType.WEAK)
     return C[i].store(i.cast(C.dtype)).end(i).sink(arg=KernelInfo(name=f"custom_arange_{C.shape[0]}"))
 
 
 def custom_eye(C):
-    i, j = UOp.range(C.shape[0], 0), UOp.range(C.shape[1], 1)
+    i, j = UOp.range(C.shape[0], 0, AxisType.WEAK), UOp.range(C.shape[1], 1, AxisType.WEAK)
     return C[i, j].store((i.eq(j)).cast(C.dtype)).end(i, j).sink(arg=KernelInfo(name=f"custom_eye_{C.numel()}"))
 
 
@@ -573,7 +572,7 @@ def custom_sum(B, A):
 
 
 def custom_gemm(C, A, B):
-    i, j, k = UOp.range(C.shape[0], 0), UOp.range(C.shape[1], 1), UOp.range(A.shape[1], 2, axis_type=AxisType.LOOP)
+    i, j, k = UOp.range(C.shape[0], 0, AxisType.WEAK), UOp.range(C.shape[1], 1, AxisType.WEAK), UOp.range(A.shape[1], 2, axis_type=AxisType.LOOP)
     C = C[i, j].set(0.0)
     prog = C[i, j].store(C.after(k)[i, j] + A[i, k] * B[k, j]).end(k).end(i, j)
     return prog.sink(arg=KernelInfo(name=f"custom_gemm_{C.shape[0]}_{C.shape[1]}_{A.shape[1]}", opts_to_apply=()))
@@ -581,19 +580,19 @@ def custom_gemm(C, A, B):
 
 def custom_add(C, A, B):
     C, A, B = C.flatten(), A.flatten(), B.flatten()
-    i = UOp.range(C.numel(), 0)
+    i = UOp.range(C.numel(), 0, AxisType.WEAK)
     return C[i].store(A[i] + B[i]).end(i).sink(arg=KernelInfo(name=f"custom_add_kernel_{C.numel()}")).simplify()
 
 
 def flip_contract(dest, src):
-    i, j = UOp.range(dest.shape[0], 0), UOp.range(dest.shape[1], 1, AxisType.UPCAST)
+    i, j = UOp.range(dest.shape[0], 0, AxisType.WEAK), UOp.range(dest.shape[1], 1, AxisType.UPCAST)
     vec = src[i, j].contract(j)
     store = UOp.group(*[dest[i, k].store(vec.index(3 - k)) for k in range(4)])
     return store.end(i, j).sink(arg=KernelInfo(name=f"flip_contract_{dest.numel()}", opts_to_apply=()))
 
 
 def slice_sum(dest, src):
-    G = UOp.range(src.shape[0], 0, dtype=dtypes.int)
+    G = UOp.range(src.shape[0], 0, AxisType.WEAK, dtype=dtypes.int)
     reg = UOp.placeholder((1,), dest.dtype, 0, addrspace=AddrSpace.REG)
     reg = reg.after(G)[0].set(0)
     R = UOp.range(src.shape[1], 1, AxisType.LOOP)
@@ -603,7 +602,7 @@ def slice_sum(dest, src):
 
 def simple_qkv(O, Q, K, V):
     N, d = Q.shape[0], Q.shape[1]
-    i, d_out = UOp.range(N, 0), UOp.range(d, 1)
+    i, d_out = UOp.range(N, 0, AxisType.WEAK), UOp.range(d, 1, AxisType.WEAK)
     j, k_inner = UOp.range(N, 2, axis_type=AxisType.LOOP), UOp.range(d, 3, axis_type=AxisType.LOOP)
     qk_acc = UOp.placeholder((1,), Q.dtype, 0, addrspace=AddrSpace.REG)
     qk_acc = qk_acc.after(i, j)[0].set(0.0)
@@ -615,26 +614,26 @@ def simple_qkv(O, Q, K, V):
 
 
 def group_reduce_split_range(C, A):
-    i, j = UOp.range(4, 0), UOp.range(8, 1, AxisType.LOCAL)
+    i, j = UOp.range(4, 0, AxisType.WEAK), UOp.range(8, 1, AxisType.LOCAL)
     return C[i].store((A[i, j] * (j % 2).cast(A.dtype)).reduce(j, arg=Ops.ADD)).end(i).sink(arg=KernelInfo(opts_to_apply=()))
 
 
 def nested_group_reduce(C, B):
-    i, g1, g2 = UOp.range(4, 0), UOp.range(4, 1, AxisType.LOCAL), UOp.range(8, 2, AxisType.LOCAL)
+    i, g1, g2 = UOp.range(4, 0, AxisType.WEAK), UOp.range(4, 1, AxisType.LOCAL), UOp.range(8, 2, AxisType.LOCAL)
     return C[i].store(B[i, g1, g2].reduce(g2, arg=Ops.ADD).reduce(g1, arg=Ops.ADD)).end(i).sink(arg=KernelInfo(opts_to_apply=()))
 
 
 def thread_reduce(axis_type):
     def kernel(C, A):
-        i, j = UOp.range(4, 0), UOp.range(8, 1, axis_type)
+        i, j = UOp.range(4, 0, AxisType.WEAK), UOp.range(8, 1, axis_type)
         return C[i].store(A[i, j].reduce(j, arg=Ops.ADD)).end(i).sink(arg=KernelInfo(opts_to_apply=()))
     return kernel
 
 
 def stage_then_reduce(addrspace):
     def kernel(C, A):
-        i, j, jj = UOp.range(4, 0), UOp.range(8, 1, AxisType.LOOP), UOp.range(8, 2, AxisType.LOOP)
-        stage = (A[i, j] * 2).bufferize(j, arg=BufferizeOpts(None, addrspace))
+        i, j, jj = UOp.range(4, 0, AxisType.WEAK), UOp.range(8, 1, AxisType.LOOP), UOp.range(8, 2, AxisType.LOOP)
+        stage = (A[i, j] * 2).stage(j, arg=StageOpts(None, addrspace))
         return C[i].store(stage.index(jj).reduce(jj, arg=Ops.ADD)).end(i).sink(arg=KernelInfo(opts_to_apply=()))
     return kernel
 
@@ -642,19 +641,19 @@ def stage_then_reduce(addrspace):
 def stage_in_thread_range(C, A):
     # the stage is inside the thread range i, so every thread stages its own row
     i, j, jj = UOp.range(4, 0, AxisType.LOCAL), UOp.range(8, 1, AxisType.LOOP), UOp.range(8, 2, AxisType.LOOP)
-    stage = (A[i, j] * 2).bufferize(j, arg=BufferizeOpts(None, AddrSpace.LOCAL))
+    stage = (A[i, j] * 2).stage(j, arg=StageOpts(None, AddrSpace.LOCAL))
     return C[i].store(stage.index(jj).reduce(jj, arg=Ops.ADD)).end(i).sink(arg=KernelInfo(opts_to_apply=()))
 
 
 def reg_placeholder_then_reduce(C, A):
-    i, j = UOp.range(4, 0), UOp.range(8, 1, AxisType.WEAK)
+    i, j = UOp.range(4, 0, AxisType.WEAK), UOp.range(8, 1, AxisType.WEAK)
     reg = UOp.placeholder((1,), dtypes.float, 0, addrspace=AddrSpace.REG)
     reg = reg.after(i)[0].set(A[i, 0])
     return C[i].store(A[i, j].reduce(j, arg=Ops.ADD) + reg[0]).end(i).sink(arg=KernelInfo(opts_to_apply=()))
 
 
 def split_range_id_free_of_loop(C, A):
-    r, l = UOp.range(4, 0), UOp.loop(1)
+    r, l = UOp.range(4, 0, AxisType.WEAK), UOp.loop(1)
     cnt = UOp.placeholder((1,), dtypes.int, slot=0, addrspace=AddrSpace.REG)
     cnt = cnt.after(r)[0].set(0)
     cnt = cnt.after(cnt[0].store(nxt := cnt.after(l)[0] + 1).backedge(l, nxt < 3))

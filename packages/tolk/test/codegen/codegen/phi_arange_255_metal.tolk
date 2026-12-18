@@ -1,4 +1,4 @@
-# tolk D501 golden=1365006913598bdd9a456e0cb109db7b
+# tolk D501 golden=3a3ac2e74e5162eaa4bd224427cd4864
 0 Ops.CONST dtypes.weakint [] 255
 1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
 2 Ops.CONST dtypes.weakint [] 8
@@ -28,7 +28,7 @@
 26 Ops.SINK dtypes.void [25] KernelInfo(name="E_8_32", applied_opts=(Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), estimates=Estimates(ops=256, lds=1024, mem=1020), optimized=True)
 27 Ops.IF dtypes.void [14, 24]
 28 Ops.ENDIF dtypes.void [27]
-29 Ops.LINEAR dtypes.void [2, 17, 19, 20, 18, 21, 22, 3, 4, 8, 9, 10, 0, 23, 5, 6, 7, 11, 24, 13, 14, 27, 25, 28, 26]
+29 Ops.LINEAR dtypes.void [2, 17, 18, 19, 20, 21, 22, 0, 23, 3, 4, 5, 6, 7, 8, 9, 10, 11, 24, 13, 14, 27, 25, 28, 26]
 30 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_8_32(device unsigned char* args_8, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_8))+0));\n  int gidx0 = gid.x; /* 8 */\n  int lidx0 = lid.x; /* 32 */\n  int alu0 = ((gidx0<<5)+lidx0);\n  if ((alu0<255)) {\n    *(((device int*)(val0))+alu0) = alu0;\n  }\n}"
 31 Ops.PROGRAM dtypes.void [26, 29, 30] ProgramInfo(global_size=(8, 1, 1), local_size=(32, 1, 1), params=(%1,), globals=(0,), outs=(0,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 32 Ops.SINK dtypes.void [16, 31]

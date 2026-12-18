@@ -1,4 +1,4 @@
-# tolk D89 golden=e16fd194d9e69a3cab12260484e70b89
+# tolk D89 D342 golden=0f3b6ae13067b10acf742e9e038ebf80
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 16
 2 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32)
@@ -100,8 +100,8 @@
 98 Ops.STORE dtypes.void [85, 97]
 99 Ops.AFTER dtypes.void [0, 84, 98]
 100 Ops.SINK dtypes.void [99] KernelInfo(name="E_8_2", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL))), estimates=Estimates(ops=48, lds=136, mem=136), optimized=True)
-101 Ops.LINEAR dtypes.void [57, 58, 40, 41, 59, 67, 68, 9, 69, 11, 12, 13, 70, 71, 60, 61, 64, 65, 3, 4, 5, 7, 66, 72, 73, 18, 19, 74, 75, 23, 76, 77, 78, 79, 27, 28, 29, 30, 32, 33, 81, 80, 82, 83, 86, 87, 88, 89, 90, 91, 92, 93, 95, 94, 96, 97, 1, 62, 0, 63, 38, 85, 84, 98, 99, 100]
-102 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_8_2(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+1));\n  int2 val1 = (*((device int2*)((((device int*)(val0))+0))));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val3 = (*(((device unsigned long*)(args_24))+2));\n  int lidx0 = lid.x; /* 8 */\n  uint cast0 = ((uint)(lidx0));\n  float val4 = (((-1<val1.x)&(val1.x<32))?*(((device float*)(val3))+((int)((((uint)(((int)((((uint)(val1.x))<<3u)))))+cast0)))):0.0f);\n  float val5 = (((-1<val1.y)&(val1.y<32))?*(((device float*)(val3))+((int)((((uint)(((int)((((uint)(val1.y))<<3u)))))+cast0)))):0.0f);\n  *(((device float*)(val2))+lidx0) = val4;\n  *(((device float*)(val2))+(lidx0+8)) = val5;\n}"
+101 Ops.LINEAR dtypes.void [57, 58, 59, 11, 12, 60, 61, 9, 13, 64, 65, 40, 41, 67, 68, 69, 70, 71, 3, 4, 5, 7, 66, 72, 73, 18, 19, 74, 75, 76, 23, 77, 78, 79, 27, 28, 29, 30, 80, 32, 33, 81, 82, 83, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 0, 1, 62, 63, 38, 85, 84, 98, 99, 100]
+102 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_8_2(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+2));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+1));\n  int2 val3 = (*((device int2*)((((device int*)(val2))+0))));\n  int lidx0 = lid.x; /* 8 */\n  uint cast0 = ((uint)(lidx0));\n  float val4 = (((-1<val3.x)&(val3.x<32))?*(((device float*)(val1))+((int)((((uint)(((int)((((uint)(val3.x))<<3u)))))+cast0)))):0.0f);\n  float val5 = (((-1<val3.y)&(val3.y<32))?*(((device float*)(val1))+((int)((((uint)(((int)((((uint)(val3.y))<<3u)))))+cast0)))):0.0f);\n  *(((device float*)(val0))+lidx0) = val4;\n  *(((device float*)(val0))+(lidx0+8)) = val5;\n}"
 103 Ops.PROGRAM dtypes.void [100, 101, 102] ProgramInfo(local_size=(8, 1, 1), params=(%2, %10, %8), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 104 Ops.SINK dtypes.void [56, 103]
 

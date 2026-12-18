@@ -36,8 +36,8 @@
 35 Ops.STORE dtypes.void [26, 34]
 36 Ops.END dtypes.void [35, 3]
 37 Ops.SINK dtypes.void [36] KernelInfo(name="E_3", estimates=Estimates(ops=3, lds=36, mem=28), optimized=True)
-38 Ops.LINEAR dtypes.void [18, 19, 21, 22, 20, 23, 24, 9, 10, 27, 28, 0, 25, 5, 29, 2, 3, 11, 32, 33, 30, 31, 26, 34, 35, 36, 37]
-39 Ops.SOURCE dtypes.void [] "\nvoid E_3(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 3; Lidx0++) {\n    float val2 = (*(((float*)(val1))+(Lidx0+1)));\n    float val3 = (*(((float*)(val1))+Lidx0));\n    *(((float*)(val0))+Lidx0) = (val3+val2);\n  }\n}\n"
+38 Ops.LINEAR dtypes.void [18, 19, 20, 21, 22, 23, 24, 9, 10, 27, 28, 0, 25, 2, 5, 29, 3, 30, 31, 11, 32, 33, 26, 34, 35, 36, 37]
+39 Ops.SOURCE dtypes.void [] "\nvoid E_3(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 3; Lidx0++) {\n    float val2 = (*(((float*)(val1))+Lidx0));\n    float val3 = (*(((float*)(val1))+(Lidx0+1)));\n    *(((float*)(val0))+Lidx0) = (val2+val3);\n  }\n}\n"
 40 Ops.PROGRAM dtypes.void [37, 38, 39] ProgramInfo(params=(%1, %6), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 41 Ops.SINK dtypes.void [17, 40]
 

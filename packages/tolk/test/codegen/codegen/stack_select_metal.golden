@@ -58,7 +58,7 @@
 57 Ops.STORE dtypes.void [49, 56]
 58 Ops.AFTER dtypes.void [0, 57]
 59 Ops.SINK dtypes.void [58] KernelInfo(name="E_5_3_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(3, AxisType.LOCAL))), estimates=Estimates(ops=45, lds=480, mem=352), optimized=True)
-60 Ops.LINEAR dtypes.void [43, 44, 35, 36, 45, 46, 47, 50, 51, 52, 53, 3, 4, 5, 9, 10, 11, 19, 54, 29, 30, 31, 12, 13, 16, 17, 24, 25, 21, 22, 23, 26, 27, 55, 32, 33, 37, 34, 38, 56, 1, 48, 0, 6, 7, 8, 14, 15, 49, 57, 58, 59]
+60 Ops.LINEAR dtypes.void [43, 44, 45, 35, 36, 46, 47, 50, 51, 52, 53, 3, 4, 5, 9, 10, 11, 12, 13, 16, 17, 19, 54, 21, 22, 23, 24, 25, 26, 27, 55, 29, 30, 31, 32, 33, 34, 37, 38, 56, 0, 1, 48, 6, 7, 8, 14, 15, 49, 57, 58, 59]
 61 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_5_3_4(device unsigned char* args_16, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_16))+1));\n  int gidx0 = gid.x; /* 5 */\n  int lidx0 = lid.x; /* 3 */\n  int alu0 = ((gidx0*3)+lidx0);\n  float4 val2 = (((alu0<10)&(0<gidx0))?*((device float4*)((((device float*)(val1))+(((alu0+4)%7)<<2)))):float4(0.0f,0.0f,0.0f,0.0f));\n  *((device float4*)((((device float*)(val0))+((gidx0*12)+(lidx0<<2))))) = val2;\n}"
 62 Ops.PROGRAM dtypes.void [59, 60, 61] ProgramInfo(global_size=(5, 1, 1), local_size=(3, 1, 1), params=(%2, %20), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 63 Ops.SINK dtypes.void [42, 62]

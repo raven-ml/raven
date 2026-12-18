@@ -1,10 +1,10 @@
-# tolk D151 golden=15b339fb649dd23084432ff898e9629d
+# tolk D151 golden=25ad0a7020264de8fbf4dcf36779ef32
 0 Ops.CONST dtypes.weakint [] 1
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 0
 3 Ops.CAST dtypes.i32 [2] dtypes.i32
 4 Ops.INDEX dtypes.f32 [1, 3]
-5 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+5 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 6 Ops.INDEX dtypes.f32 [5, 3]
 7 Ops.CONST dtypes.weakfloat [] 0.0
 8 Ops.CAST dtypes.f32 [7] dtypes.f32
@@ -36,29 +36,23 @@
 34 Ops.LOAD dtypes.u64 [33]
 35 Ops.REFPARAM dtypes.f32 [0, 34] ParamArg(slot=0, dtype=dtypes.f32)
 36 Ops.INDEX dtypes.f32 [35, 3]
-37 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-38 Ops.INDEX dtypes.f32 [37, 3]
-39 Ops.STORE dtypes.void [38, 8]
-40 Ops.AFTER dtypes.f32 [37, 39, 12]
-41 Ops.INDEX dtypes.f32 [40, 3]
+37 Ops.CAST dtypes.i32 [0] dtypes.i32
+38 Ops.INDEX dtypes.u64 [32, 37]
+39 Ops.LOAD dtypes.u64 [38]
+40 Ops.REFPARAM dtypes.f32 [10, 39] ParamArg(slot=1, dtype=dtypes.f32)
+41 Ops.INDEX dtypes.f32 [40, 12]
 42 Ops.LOAD dtypes.f32 [41]
-43 Ops.CAST dtypes.i32 [0] dtypes.i32
-44 Ops.INDEX dtypes.u64 [32, 43]
-45 Ops.LOAD dtypes.u64 [44]
-46 Ops.REFPARAM dtypes.f32 [10, 45] ParamArg(slot=1, dtype=dtypes.f32)
-47 Ops.INDEX dtypes.f32 [46, 12]
+43 Ops.ADD dtypes.f32 [15, 42]
+44 Ops.STORE dtypes.void [14, 43]
+45 Ops.END dtypes.void [44, 12]
+46 Ops.AFTER dtypes.f32 [5, 45]
+47 Ops.INDEX dtypes.f32 [46, 3]
 48 Ops.LOAD dtypes.f32 [47]
-49 Ops.ADD dtypes.f32 [42, 48]
-50 Ops.STORE dtypes.void [41, 49]
-51 Ops.END dtypes.void [50, 12]
-52 Ops.AFTER dtypes.f32 [37, 51]
-53 Ops.INDEX dtypes.f32 [52, 3]
-54 Ops.LOAD dtypes.f32 [53]
-55 Ops.MUL dtypes.f32 [54, 26]
-56 Ops.STORE dtypes.void [36, 55]
-57 Ops.SINK dtypes.void [56] KernelInfo(name="r_2", estimates=Estimates(ops=3, lds=12, mem=12), optimized=True)
-58 Ops.LINEAR dtypes.void [30, 31, 0, 37, 43, 32, 44, 45, 10, 46, 2, 3, 38, 7, 8, 11, 39, 12, 47, 48, 40, 41, 42, 49, 50, 51, 33, 34, 52, 53, 54, 35, 36, 25, 26, 55, 56, 57]
-59 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void r_2(unsigned char* restrict args_16) {\n  float buf0[1];\n  unsigned long val0 = (*(((unsigned long*)(args_16))+1));\n  *(buf0+0) = 0.0f;\n  for (int Lidx0 = 0; Lidx0 < 2; Lidx0++) {\n    float val1 = (*(((float*)(val0))+Lidx0));\n    *(buf0+0) = ((*(buf0+0))+val1);\n  }\n  unsigned long val2 = (*(((unsigned long*)(args_16))+0));\n  *(((float*)(val2))+0) = ((*(buf0+0))*3.0f);\n}\n"
-60 Ops.PROGRAM dtypes.void [57, 58, 59] ProgramInfo(params=(%1, %16), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
-61 Ops.SINK dtypes.void [29, 60]
+49 Ops.MUL dtypes.f32 [48, 26]
+50 Ops.STORE dtypes.void [36, 49]
+51 Ops.SINK dtypes.void [50] KernelInfo(name="r_2", estimates=Estimates(ops=3, lds=12, mem=12), optimized=True)
+52 Ops.LINEAR dtypes.void [30, 31, 0, 5, 32, 37, 38, 39, 2, 3, 6, 7, 8, 10, 11, 40, 9, 12, 13, 14, 15, 41, 42, 43, 44, 45, 33, 34, 46, 47, 48, 35, 36, 25, 26, 49, 50, 51]
+53 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void r_2(unsigned char* restrict args_16) {\n  float buf0[1];\n  unsigned long val0 = (*(((unsigned long*)(args_16))+1));\n  *(buf0+0) = 0.0f;\n  for (int Lidx0 = 0; Lidx0 < 2; Lidx0++) {\n    float val1 = (*(((float*)(val0))+Lidx0));\n    *(buf0+0) = ((*(buf0+0))+val1);\n  }\n  unsigned long val2 = (*(((unsigned long*)(args_16))+0));\n  *(((float*)(val2))+0) = ((*(buf0+0))*3.0f);\n}\n"
+54 Ops.PROGRAM dtypes.void [51, 52, 53] ProgramInfo(params=(%1, %16), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
+55 Ops.SINK dtypes.void [29, 54]
 

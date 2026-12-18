@@ -1,4 +1,4 @@
-# tolk D486 golden=44340835769488a2a4d9b1ae7166a167
+# tolk D486 golden=9362f95ebbb8dce078b9b966dc05d773
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 64
 2 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32)
@@ -44,8 +44,8 @@
 42 Ops.STORE dtypes.void [41, 30]
 43 Ops.AFTER dtypes.void [0, 42]
 44 Ops.SINK dtypes.void [43] KernelInfo(name="custom_eye_64", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(2, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL))), estimates=Estimates(ops=112, lds=256, mem=256), optimized=True)
-45 Ops.LINEAR dtypes.void [7, 34, 36, 37, 35, 38, 39, 3, 4, 5, 8, 9, 1, 40, 0, 19, 20, 6, 21, 22, 23, 24, 25, 26, 10, 11, 27, 28, 29, 17, 18, 30, 14, 15, 12, 13, 41, 42, 43, 44]
-46 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void custom_eye_64(device unsigned char* args_8, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_8))+0));\n  int lidx0 = lid.x; /* 2 */\n  int lidx1 = lid.y; /* 8 */\n  int alu0 = (lidx0<<2);\n  *((device float4*)((((device float*)(val0))+(alu0+(lidx1<<3))))) = float4(((float)((lidx1==alu0))),((float)((lidx1==(alu0+1)))),((float)((lidx1==(alu0+2)))),((float)((lidx1==(alu0+3)))));\n}"
+45 Ops.LINEAR dtypes.void [7, 34, 35, 36, 37, 38, 39, 0, 1, 40, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 41, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 42, 43, 44]
+46 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void custom_eye_64(device unsigned char* args_8, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_8))+0));\n  int lidx0 = lid.x; /* 2 */\n  int alu0 = (lidx0<<2);\n  int lidx1 = lid.y; /* 8 */\n  *((device float4*)((((device float*)(val0))+(alu0+(lidx1<<3))))) = float4(((float)((lidx1==alu0))),((float)((lidx1==(alu0+1)))),((float)((lidx1==(alu0+2)))),((float)((lidx1==(alu0+3)))));\n}"
 47 Ops.PROGRAM dtypes.void [44, 45, 46] ProgramInfo(local_size=(2, 8, 1), params=(%2,), globals=(0,), outs=(0,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 48 Ops.SINK dtypes.void [33, 47]
 

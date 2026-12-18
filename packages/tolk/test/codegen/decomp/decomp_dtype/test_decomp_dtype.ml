@@ -1546,13 +1546,6 @@ let division_examples =
         ])
     longs
 
-(* A dividend of each type over a divisor of 0. *)
-let by_zero =
-  List.concat_map
-    (fun dt ->
-      List.map (fun a -> (dt, ints dt [ a; "0" ])) [ "-5"; "12345678901" ])
-    longs
-
 let division_covers dt = function
   | [ a; b ] ->
       let a = as_z a and b = as_z b in
@@ -1973,14 +1966,6 @@ let sixty_four_bits =
       binary ~examples:division_examples ~covers:division_covers ~b:nonzero
         "an emulated truncating remainder has the dividend's sign" Truncmod
         Bigint.rem;
-      binary ~count:20 ~examples:by_zero
-        ~b:(fun _ -> Gen.constant (`Int Bigint.zero))
-        "an emulated quotient by 0 is 0" Truncdiv
-        (fun _ _ -> Bigint.zero);
-      binary ~count:20 ~examples:by_zero
-        ~b:(fun _ -> Gen.constant (`Int Bigint.zero))
-        "an emulated remainder by 0 is the dividend" Truncmod
-        (fun a _ -> a);
       binary
         ~examples:(List.filteri (fun i _ -> i < 10) shift_examples)
         ~b:shift_count "an emulated shl shifts left by a count below 64" Shl

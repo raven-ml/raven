@@ -37,7 +37,7 @@
 36 Ops.AFTER dtypes.void [0, 35]
 37 Ops.END dtypes.void [36, 5]
 38 Ops.SINK dtypes.void [37] KernelInfo(name="custom_arange_16", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=12, lds=64, mem=64), optimized=True)
-39 Ops.LINEAR dtypes.void [26, 27, 29, 30, 28, 31, 32, 1, 33, 0, 11, 12, 6, 7, 17, 18, 3, 4, 5, 8, 13, 14, 15, 16, 19, 20, 10, 21, 34, 35, 36, 37, 38]
+39 Ops.LINEAR dtypes.void [26, 27, 28, 29, 30, 31, 32, 0, 1, 33, 3, 4, 6, 7, 11, 12, 17, 18, 5, 8, 34, 10, 13, 14, 15, 16, 19, 20, 21, 35, 36, 37, 38]
 40 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid custom_arange_16(unsigned char* restrict args_8) {\n  unsigned long val0 = (*(((unsigned long*)(args_8))+0));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    *((float4*)((((float*)(val0))+alu0))) = (float4){((float)(alu0)),((float)((alu0+1))),((float)((alu0+2))),((float)((alu0+3)))};\n  }\n}\n"
 41 Ops.PROGRAM dtypes.void [38, 39, 40] ProgramInfo(params=(%2,), globals=(0,), outs=(0,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 42 Ops.SINK dtypes.void [25, 41]

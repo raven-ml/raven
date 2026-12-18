@@ -49,8 +49,8 @@
 48 Ops.ADD dtypes.f32 [42, 47]
 49 Ops.STORE dtypes.void [46, 48]
 50 Ops.SINK dtypes.void [45, 45, 49] KernelInfo(name="E_3", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)),), estimates=Estimates(ops=3, lds=28, mem=28), optimized=True)
-51 Ops.LINEAR dtypes.void [27, 28, 2, 3, 29, 30, 31, 13, 14, 34, 35, 7, 36, 9, 37, 38, 0, 32, 39, 40, 4, 5, 42, 41, 43, 44, 46, 22, 47, 33, 48, 49, 45, 50]
-52 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_3(device unsigned char* args_16, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_16))+1));\n  float4 val2 = (*((device float4*)((((device float*)(val1))+0))));\n  *(((device float*)(val0))+2) = (val2.z+val2.w);\n  *((device float2*)((((device float*)(val0))+0))) = float2((val2.x+val2.y),(val2.y+val2.z));\n}"
+51 Ops.LINEAR dtypes.void [27, 28, 29, 2, 3, 30, 31, 13, 14, 34, 35, 7, 36, 9, 37, 38, 0, 32, 4, 5, 33, 39, 40, 41, 42, 43, 44, 46, 22, 47, 48, 45, 49, 50]
+52 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_3(device unsigned char* args_16, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_16))+1));\n  float4 val2 = (*((device float4*)((((device float*)(val1))+0))));\n  *((device float2*)((((device float*)(val0))+0))) = float2((val2.x+val2.y),(val2.y+val2.z));\n  *(((device float*)(val0))+2) = (val2.z+val2.w);\n}"
 53 Ops.PROGRAM dtypes.void [50, 51, 52] ProgramInfo(params=(%1, %8), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 54 Ops.SINK dtypes.void [26, 53]
 

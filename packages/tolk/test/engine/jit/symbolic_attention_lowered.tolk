@@ -136,7 +136,7 @@
 134 Ops.ADD dtypes.i32 [131, 133]
 135 Ops.SHL dtypes.i32 [134, 12]
 136 Ops.SHRINK dtypes.f32 [129, 135, 10]
-137 Ops.BUFFER dtypes.f32 [9] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+137 Ops.BUFFER dtypes.f32 [9] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 138 Ops.AFTER dtypes.f32 [137, 134]
 139 Ops.SHRINK dtypes.f32 [138, 5, 10]
 140 Ops.CONST dtypes.weakfloat [] -inf
@@ -533,7 +533,7 @@
 531 Ops.SHL dtypes.i32 [530, 47]
 532 Ops.ADD dtypes.i32 [45, 531]
 533 Ops.SHRINK dtypes.f32 [527, 532, 10]
-534 Ops.BUFFER dtypes.f32 [128] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+534 Ops.BUFFER dtypes.f32 [128] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 535 Ops.AFTER dtypes.f32 [534, 530, 13]
 536 Ops.SHRINK dtypes.f32 [535, 5, 10]
 537 Ops.STORE dtypes.void [536, 227]

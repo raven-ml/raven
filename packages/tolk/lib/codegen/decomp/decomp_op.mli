@@ -41,12 +41,15 @@ val simplifying_patterns : Op.Set.t -> (unit, Ops.t) Ops.Pattern_matcher.t
     - a floor division ({!Op.Div}) of an integer by a power of two, read in the
       integer's type, to a right shift if [ops] has {!Op.Shr}, and any other to
       a truncating division ({!Op.Truncdiv}), corrected where the operands'
-      signs can differ and the divisor is not [0], by which the quotient is [0];
+      signs can differ;
     - a floor remainder ({!Op.Mod}) of an integer by a power of two, read in the
       integer's type, to a mask if [ops] has {!Op.And}, and any other to a
       truncating remainder ({!Op.Truncmod}), corrected where the operands' signs
       can differ;
     - {!Op.Threefry} to {!threefry2x32} if [ops] lacks it.
+
+    A divisor is never 0: code generation divides by 1 where one is
+    ({!Codegen.full_rewrite_to_sink}).
 
     A division or remainder of a committed integer reads a weak constant divisor
     in the integer's type, here and in {!late_patterns}: on int8, a divisor of

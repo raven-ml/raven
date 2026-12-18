@@ -24,54 +24,52 @@
 23 Ops.PARAM dtypes.f32 [3] ParamArg(slot=2, dtype=dtypes.f32)
 24 Ops.INDEX dtypes.f32 [23, 5]
 25 Ops.LOAD dtypes.f32 [24]
-26 Ops.RECIP dtypes.f32 [25]
-27 Ops.MUL dtypes.f32 [22, 26]
-28 Ops.CONST dtypes.weakint [] 1
-29 Ops.CAST dtypes.i32 [28] dtypes.i32
-30 Ops.INDEX dtypes.f32 [19, 29]
-31 Ops.MUL dtypes.f32 [30, 26]
-32 Ops.INDEX dtypes.f32 [19, 13]
-33 Ops.MUL dtypes.f32 [32, 26]
-34 Ops.CONST dtypes.weakint [] 3
-35 Ops.CAST dtypes.i32 [34] dtypes.i32
-36 Ops.INDEX dtypes.f32 [19, 35]
-37 Ops.MUL dtypes.f32 [36, 26]
-38 Ops.STACK dtypes.f32 [27, 31, 33, 37]
-39 Ops.STORE dtypes.void [16, 38]
-40 Ops.AFTER dtypes.void [0, 39]
-41 Ops.SINK dtypes.void [40] KernelInfo(name="E_4_16_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL))), optimized=True)
-42 Ops.CONST dtypes.weakint [] 24
-43 Ops.PARAM dtypes.u8 [42] ParamArg(slot=0, dtype=dtypes.u8, name="args")
-44 Ops.BITCAST dtypes.u64 [43] dtypes.u64
-45 Ops.INDEX dtypes.u64 [44, 21]
-46 Ops.LOAD dtypes.u64 [45]
-47 Ops.REFPARAM dtypes.f32 [1, 46] ParamArg(slot=0, dtype=dtypes.f32)
-48 Ops.SHRINK dtypes.f32 [47, 15, 4]
-49 Ops.INDEX dtypes.u64 [44, 29]
-50 Ops.LOAD dtypes.u64 [49]
-51 Ops.REFPARAM dtypes.f32 [1, 50] ParamArg(slot=1, dtype=dtypes.f32)
-52 Ops.SHRINK dtypes.f32 [51, 15, 4]
-53 Ops.LOAD dtypes.f32 [52]
-54 Ops.INDEX dtypes.f32 [53, 21]
-55 Ops.INDEX dtypes.u64 [44, 13]
-56 Ops.LOAD dtypes.u64 [55]
-57 Ops.REFPARAM dtypes.f32 [3, 56] ParamArg(slot=2, dtype=dtypes.f32)
-58 Ops.INDEX dtypes.f32 [57, 5]
-59 Ops.LOAD dtypes.f32 [58]
-60 Ops.RECIP dtypes.f32 [59]
-61 Ops.MUL dtypes.f32 [54, 60]
-62 Ops.INDEX dtypes.f32 [53, 29]
-63 Ops.MUL dtypes.f32 [62, 60]
-64 Ops.INDEX dtypes.f32 [53, 13]
-65 Ops.MUL dtypes.f32 [64, 60]
-66 Ops.INDEX dtypes.f32 [53, 35]
-67 Ops.MUL dtypes.f32 [66, 60]
-68 Ops.STACK dtypes.f32 [61, 63, 65, 67]
-69 Ops.STORE dtypes.void [48, 68]
-70 Ops.AFTER dtypes.void [0, 69]
-71 Ops.SINK dtypes.void [70] KernelInfo(name="E_4_16_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL))), estimates=Estimates(ops=320, lds=2064, mem=2064), optimized=True)
-72 Ops.LINEAR dtypes.void [42, 43, 20, 21, 44, 45, 46, 28, 29, 49, 50, 12, 13, 55, 56, 3, 4, 5, 57, 58, 59, 9, 10, 11, 1, 51, 6, 7, 8, 14, 15, 52, 53, 47, 0, 54, 62, 64, 34, 35, 66, 60, 61, 63, 65, 67, 68, 48, 69, 70, 71]
-73 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_4_16_4(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));\n  int lidx0 = lid.x; /* 4 */\n  float val3 = (*(((device float*)(val2))+lidx0));\n  int lidx1 = lid.y; /* 16 */\n  int alu0 = ((lidx0<<6)+(lidx1<<2));\n  float4 val4 = (*((device float4*)((((device float*)(val1))+alu0))));\n  float alu1 = (1/val3);\n  *((device float4*)((((device float*)(val0))+alu0))) = float4((val4.x*alu1),(val4.y*alu1),(val4.z*alu1),(val4.w*alu1));\n}"
-74 Ops.PROGRAM dtypes.void [71, 72, 73] ProgramInfo(local_size=(4, 16, 1), params=(%2, %17, %23), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
-75 Ops.SINK dtypes.void [41, 74]
+26 Ops.MUL dtypes.f32 [22, 25]
+27 Ops.CONST dtypes.weakint [] 1
+28 Ops.CAST dtypes.i32 [27] dtypes.i32
+29 Ops.INDEX dtypes.f32 [19, 28]
+30 Ops.MUL dtypes.f32 [29, 25]
+31 Ops.INDEX dtypes.f32 [19, 13]
+32 Ops.MUL dtypes.f32 [31, 25]
+33 Ops.CONST dtypes.weakint [] 3
+34 Ops.CAST dtypes.i32 [33] dtypes.i32
+35 Ops.INDEX dtypes.f32 [19, 34]
+36 Ops.MUL dtypes.f32 [35, 25]
+37 Ops.STACK dtypes.f32 [26, 30, 32, 36]
+38 Ops.STORE dtypes.void [16, 37]
+39 Ops.AFTER dtypes.void [0, 38]
+40 Ops.SINK dtypes.void [39] KernelInfo(name="E_4_16_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL))), optimized=True)
+41 Ops.CONST dtypes.weakint [] 24
+42 Ops.PARAM dtypes.u8 [41] ParamArg(slot=0, dtype=dtypes.u8, name="args")
+43 Ops.BITCAST dtypes.u64 [42] dtypes.u64
+44 Ops.INDEX dtypes.u64 [43, 21]
+45 Ops.LOAD dtypes.u64 [44]
+46 Ops.REFPARAM dtypes.f32 [1, 45] ParamArg(slot=0, dtype=dtypes.f32)
+47 Ops.SHRINK dtypes.f32 [46, 15, 4]
+48 Ops.INDEX dtypes.u64 [43, 28]
+49 Ops.LOAD dtypes.u64 [48]
+50 Ops.REFPARAM dtypes.f32 [1, 49] ParamArg(slot=1, dtype=dtypes.f32)
+51 Ops.SHRINK dtypes.f32 [50, 15, 4]
+52 Ops.LOAD dtypes.f32 [51]
+53 Ops.INDEX dtypes.f32 [52, 21]
+54 Ops.INDEX dtypes.u64 [43, 13]
+55 Ops.LOAD dtypes.u64 [54]
+56 Ops.REFPARAM dtypes.f32 [3, 55] ParamArg(slot=2, dtype=dtypes.f32)
+57 Ops.INDEX dtypes.f32 [56, 5]
+58 Ops.LOAD dtypes.f32 [57]
+59 Ops.MUL dtypes.f32 [53, 58]
+60 Ops.INDEX dtypes.f32 [52, 28]
+61 Ops.MUL dtypes.f32 [60, 58]
+62 Ops.INDEX dtypes.f32 [52, 13]
+63 Ops.MUL dtypes.f32 [62, 58]
+64 Ops.INDEX dtypes.f32 [52, 34]
+65 Ops.MUL dtypes.f32 [64, 58]
+66 Ops.STACK dtypes.f32 [59, 61, 63, 65]
+67 Ops.STORE dtypes.void [47, 66]
+68 Ops.AFTER dtypes.void [0, 67]
+69 Ops.SINK dtypes.void [68] KernelInfo(name="E_4_16_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL))), estimates=Estimates(ops=256, lds=2304, mem=2064), optimized=True)
+70 Ops.LINEAR dtypes.void [41, 42, 43, 20, 21, 44, 45, 27, 28, 48, 49, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 50, 51, 52, 54, 55, 56, 57, 58, 0, 46, 47, 53, 59, 60, 61, 62, 63, 33, 34, 64, 65, 66, 67, 68, 69]
+71 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_4_16_4(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+1));\n  int lidx0 = lid.x; /* 4 */\n  int lidx1 = lid.y; /* 16 */\n  int alu0 = ((lidx0<<6)+(lidx1<<2));\n  float4 val2 = (*((device float4*)((((device float*)(val1))+alu0))));\n  unsigned long val3 = (*(((device unsigned long*)(args_24))+2));\n  float val4 = (*(((device float*)(val3))+lidx0));\n  *((device float4*)((((device float*)(val0))+alu0))) = float4((val2.x*val4),(val2.y*val4),(val2.z*val4),(val2.w*val4));\n}"
+72 Ops.PROGRAM dtypes.void [69, 70, 71] ProgramInfo(local_size=(4, 16, 1), params=(%2, %17, %23), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
+73 Ops.SINK dtypes.void [40, 72]
 

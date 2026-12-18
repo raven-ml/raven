@@ -11,7 +11,7 @@
 9 Ops.CONST dtypes.weakint [] 2
 10 Ops.CAST dtypes.i32 [9] dtypes.i32
 11 Ops.SHRINK dtypes.f32 [8, 5, 10]
-12 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+12 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 13 Ops.STACK dtypes.void []
 14 Ops.SHRINK dtypes.f32 [12, 5, 10]
 15 Ops.CONST dtypes.weakfloat [] 0.0

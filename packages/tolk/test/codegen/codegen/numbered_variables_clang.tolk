@@ -1,4 +1,4 @@
-# tolk D151 golden=e26ef8729ea98930bf865ba64f3c50cf
+# tolk D151 golden=71d7c5c417c458d76166e529a09c03f0
 0 Ops.CONST dtypes.weakint [] 1
 1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
 2 Ops.CONST dtypes.weakint [] 0
@@ -29,8 +29,8 @@
 27 Ops.ADD dtypes.i32 [22, 26]
 28 Ops.STORE dtypes.void [17, 27]
 29 Ops.SINK dtypes.void [28] KernelInfo(estimates=Estimates(ops=1, lds=4, mem=4), optimized=True)
-30 Ops.LINEAR dtypes.void [11, 12, 19, 20, 18, 21, 22, 23, 24, 25, 26, 2, 3, 13, 14, 15, 0, 16, 17, 27, 28, 29]
-31 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void test(unsigned char* restrict args_24) {\n  int val0 = (*(((int*)(args_24))+2));\n  int val1 = (*(((int*)(args_24))+3));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+0));\n  *(((int*)(val2))+0) = (val0+val1);\n}\n"
+30 Ops.LINEAR dtypes.void [11, 12, 13, 2, 3, 14, 15, 18, 19, 20, 21, 22, 23, 24, 25, 26, 0, 16, 17, 27, 28, 29]
+31 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void test(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  int val1 = (*(((int*)(args_24))+2));\n  int val2 = (*(((int*)(args_24))+3));\n  *(((int*)(val0))+0) = (val1+val2);\n}\n"
 32 Ops.PROGRAM dtypes.void [29, 30, 31] ProgramInfo(params=(%1, %6, %7), globals=(0,), outs=(0,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 33 Ops.SINK dtypes.void [10, 32]
 

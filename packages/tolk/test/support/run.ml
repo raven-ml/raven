@@ -14,7 +14,9 @@ let program r uops =
   let sink, uops =
     if not r.packed_args then (sink, uops)
     else
-      let reads = Ops.src (Codegen.pack_args (Ops.sink info.params) info.params) in
+      let reads =
+        Ops.src (Codegen.pack_args (Ops.sink info.params) info.params)
+      in
       let image = Ops.Tbl.create 64 in
       List.iter2 (fun p v -> Ops.Tbl.replace image p v) info.params reads;
       let rebuilt u =
@@ -25,7 +27,8 @@ let program r uops =
               Ops.replace u
                 ~src:
                   (List.map
-                     (fun s -> Option.value (Ops.Tbl.find_opt image s) ~default:s)
+                     (fun s ->
+                       Option.value (Ops.Tbl.find_opt image s) ~default:s)
                      (Ops.src u))
             in
             Ops.Tbl.replace image u v;
@@ -47,6 +50,10 @@ let program r uops =
        ~src:[ sink; Ops.v Op.Linear ~src:uops ]
        ~arg:(Program info))
     r
+
+let stored = function
+  | `Bool b -> `Int (if b then Bigint.one else Bigint.zero)
+  | v -> v
 
 (* Elements as their bytes, little-endian *)
 

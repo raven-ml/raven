@@ -1,4 +1,4 @@
-# tolk D89 golden=d9f949a6058c6a487dd0f8943f0b8d79
+# tolk D89 golden=d42715c63ae34c4bec76694a363ceb5a
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 16
 2 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32)
@@ -88,7 +88,7 @@
 86 Ops.STORE dtypes.void [55, 85]
 87 Ops.AFTER dtypes.void [0, 86]
 88 Ops.SINK dtypes.void [87] KernelInfo(name="E_4_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.LOCAL))), estimates=Estimates(ops=32, lds=96, mem=96), optimized=True)
-89 Ops.LINEAR dtypes.void [1, 50, 13, 14, 51, 52, 53, 24, 25, 56, 57, 3, 4, 5, 58, 6, 7, 8, 59, 60, 54, 0, 61, 67, 73, 38, 39, 79, 16, 17, 62, 63, 64, 68, 69, 70, 74, 75, 76, 80, 81, 82, 21, 65, 66, 71, 72, 77, 78, 83, 84, 85, 55, 86, 87, 88]
+89 Ops.LINEAR dtypes.void [1, 50, 51, 13, 14, 52, 53, 24, 25, 56, 57, 3, 4, 5, 6, 7, 8, 58, 59, 60, 0, 54, 55, 61, 16, 17, 62, 63, 64, 21, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 38, 39, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88]
 90 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_4_4(device unsigned char* args_16, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_16))+1));\n  int lidx0 = lid.x; /* 4 */\n  int alu0 = (lidx0<<2);\n  bfloat4 val2 = (*((device bfloat4*)((((device bfloat*)(val1))+alu0))));\n  *((device float4*)((((device float*)(val0))+alu0))) = float4(as_type<float>((uint)((((uint)(as_type<unsigned short>((bfloat)((val2.x+((bfloat)(1.0f)))))))<<16u))),as_type<float>((uint)((((uint)(as_type<unsigned short>((bfloat)((val2.y+((bfloat)(1.0f)))))))<<16u))),as_type<float>((uint)((((uint)(as_type<unsigned short>((bfloat)((val2.z+((bfloat)(1.0f)))))))<<16u))),as_type<float>((uint)((((uint)(as_type<unsigned short>((bfloat)((val2.w+((bfloat)(1.0f)))))))<<16u))));\n}"
 91 Ops.PROGRAM dtypes.void [88, 89, 90] ProgramInfo(local_size=(4, 1, 1), params=(%2, %10), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 92 Ops.SINK dtypes.void [49, 91]

@@ -1,10 +1,10 @@
-# tolk D89 D342 golden=7c5664c722c755c0eb830147eb633a8c
+# tolk D89 D342 golden=e8030d2c76a7a40adcd26fead884cc56
 0 Ops.CONST dtypes.weakint [] 1
 1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
 2 Ops.CONST dtypes.weakint [] 0
 3 Ops.CAST dtypes.i32 [2] dtypes.i32
 4 Ops.INDEX dtypes.i32 [1, 3]
-5 Ops.ALLOC dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32, addrspace=AddrSpace.REG)
+5 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32, addrspace=AddrSpace.REG)
 6 Ops.INDEX dtypes.i32 [5, 3]
 7 Ops.STORE dtypes.void [6, 3]
 8 Ops.CONST dtypes.weakint [] 3
@@ -35,32 +35,25 @@
 33 Ops.LOAD dtypes.u64 [32]
 34 Ops.REFPARAM dtypes.i32 [0, 33] ParamArg(slot=0, dtype=dtypes.i32)
 35 Ops.INDEX dtypes.i32 [34, 3]
-36 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32, addrspace=AddrSpace.REG)
-37 Ops.INDEX dtypes.i32 [36, 3]
-38 Ops.STORE dtypes.void [37, 3]
-39 Ops.AFTER dtypes.i32 [36, 38, 10]
-40 Ops.INDEX dtypes.i32 [39, 3]
-41 Ops.LOAD dtypes.i32 [40]
-42 Ops.CAST dtypes.u32 [41] dtypes.u32
-43 Ops.CAST dtypes.i32 [0] dtypes.i32
-44 Ops.INDEX dtypes.u64 [31, 43]
-45 Ops.LOAD dtypes.u64 [44]
-46 Ops.REFPARAM dtypes.i16 [8, 45] ParamArg(slot=1, dtype=dtypes.i16)
-47 Ops.INDEX dtypes.i16 [46, 10]
-48 Ops.LOAD dtypes.i16 [47]
-49 Ops.CAST dtypes.i32 [48] dtypes.i32
-50 Ops.CAST dtypes.u32 [49] dtypes.u32
-51 Ops.ADD dtypes.u32 [42, 50]
-52 Ops.CAST dtypes.i32 [51] dtypes.i32
-53 Ops.STORE dtypes.void [40, 52]
-54 Ops.END dtypes.void [53, 10]
-55 Ops.AFTER dtypes.i32 [36, 54]
-56 Ops.INDEX dtypes.i32 [55, 3]
-57 Ops.LOAD dtypes.i32 [56]
-58 Ops.STORE dtypes.void [35, 57]
-59 Ops.SINK dtypes.void [58] KernelInfo(name="r_3", estimates=Estimates(ops=3, lds=10, mem=10), optimized=True)
-60 Ops.LINEAR dtypes.void [29, 30, 0, 36, 43, 31, 44, 45, 8, 46, 2, 3, 37, 9, 38, 10, 47, 48, 39, 40, 41, 49, 42, 50, 51, 52, 53, 54, 55, 56, 57, 32, 33, 34, 35, 58, 59]
-61 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void r_3(device unsigned char* args_16, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  int buf0[1];\n  unsigned long val0 = (*(((device unsigned long*)(args_16))+1));\n  *(buf0+0) = 0;\n  for (int Lidx0 = 0; Lidx0 < 3; Lidx0++) {\n    short val1 = (*(((device short*)(val0))+Lidx0));\n    *(buf0+0) = ((int)((((uint)((*(buf0+0))))+((uint)(((int)(val1)))))));\n  }\n  unsigned long val2 = (*(((device unsigned long*)(args_16))+0));\n  *(((device int*)(val2))+0) = (*(buf0+0));\n}"
-62 Ops.PROGRAM dtypes.void [59, 60, 61] ProgramInfo(params=(%1, %15), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
-63 Ops.SINK dtypes.void [28, 62]
+36 Ops.CAST dtypes.i32 [0] dtypes.i32
+37 Ops.INDEX dtypes.u64 [31, 36]
+38 Ops.LOAD dtypes.u64 [37]
+39 Ops.REFPARAM dtypes.i16 [8, 38] ParamArg(slot=1, dtype=dtypes.i16)
+40 Ops.INDEX dtypes.i16 [39, 10]
+41 Ops.LOAD dtypes.i16 [40]
+42 Ops.CAST dtypes.i32 [41] dtypes.i32
+43 Ops.CAST dtypes.u32 [42] dtypes.u32
+44 Ops.ADD dtypes.u32 [14, 43]
+45 Ops.CAST dtypes.i32 [44] dtypes.i32
+46 Ops.STORE dtypes.void [12, 45]
+47 Ops.END dtypes.void [46, 10]
+48 Ops.AFTER dtypes.i32 [5, 47]
+49 Ops.INDEX dtypes.i32 [48, 3]
+50 Ops.LOAD dtypes.i32 [49]
+51 Ops.STORE dtypes.void [35, 50]
+52 Ops.SINK dtypes.void [51] KernelInfo(name="r_3", estimates=Estimates(ops=3, lds=10, mem=10), optimized=True)
+53 Ops.LINEAR dtypes.void [29, 30, 0, 5, 31, 36, 37, 38, 2, 3, 6, 8, 9, 39, 7, 10, 11, 12, 13, 40, 41, 14, 42, 43, 44, 45, 46, 47, 32, 33, 48, 49, 50, 34, 35, 51, 52]
+54 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void r_3(device unsigned char* args_16, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  int buf0[1];\n  unsigned long val0 = (*(((device unsigned long*)(args_16))+1));\n  *(buf0+0) = 0;\n  for (int Lidx0 = 0; Lidx0 < 3; Lidx0++) {\n    short val1 = (*(((device short*)(val0))+Lidx0));\n    *(buf0+0) = ((int)((((uint)((*(buf0+0))))+((uint)(((int)(val1)))))));\n  }\n  unsigned long val2 = (*(((device unsigned long*)(args_16))+0));\n  *(((device int*)(val2))+0) = (*(buf0+0));\n}"
+55 Ops.PROGRAM dtypes.void [52, 53, 54] ProgramInfo(params=(%1, %15), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
+56 Ops.SINK dtypes.void [28, 55]
 

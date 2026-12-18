@@ -1,4 +1,4 @@
-# tolk D151 golden=19b55ef3a82f6085f4bd61a16711622c
+# tolk D151 golden=8bd821e78d8582c5b8476b2ba2737748
 0 Ops.CONST dtypes.weakint [] 1
 1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
 2 Ops.CONST dtypes.weakint [] 0
@@ -30,8 +30,8 @@
 28 Ops.WHERE dtypes.i32 [27, 9, 26]
 29 Ops.STORE dtypes.void [20, 28]
 30 Ops.SINK dtypes.void [29] KernelInfo(name="E", estimates=Estimates(ops=2, lds=8, mem=8), optimized=True)
-31 Ops.LINEAR dtypes.void [14, 15, 0, 21, 16, 22, 23, 24, 2, 3, 25, 26, 17, 18, 19, 20, 8, 9, 27, 28, 29, 30]
-32 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void E(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+1));\n  int val1 = (*(((int*)(val0))+0));\n  unsigned long val2 = (*(((unsigned long*)(args_16))+0));\n  int alu0 = ((val1<-2147483647)?-2147483647:val1);\n  *(((int*)(val2))+0) = alu0;\n}\n"
+31 Ops.LINEAR dtypes.void [14, 15, 16, 2, 3, 17, 18, 0, 21, 22, 23, 24, 25, 26, 19, 20, 8, 9, 27, 28, 29, 30]
+32 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void E(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  int val2 = (*(((int*)(val1))+0));\n  int alu0 = ((val2<-2147483647)?-2147483647:val2);\n  *(((int*)(val0))+0) = alu0;\n}\n"
 33 Ops.PROGRAM dtypes.void [30, 31, 32] ProgramInfo(params=(%1, %5), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 34 Ops.SINK dtypes.void [13, 33]
 

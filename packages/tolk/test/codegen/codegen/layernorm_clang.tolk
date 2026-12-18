@@ -1,4 +1,4 @@
-# tolk D80 D141 D151 golden=30ea1f24f54b09ffac466bafcf0c9206
+# tolk D80 D141 D151 golden=59102043d351ba767d13af2398f11e32
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 1024
 2 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32)
@@ -61,158 +61,158 @@
 59 Ops.PARAM dtypes.f32 [11] ParamArg(slot=2, dtype=dtypes.f32)
 60 Ops.INDEX dtypes.f32 [59, 7]
 61 Ops.LOAD dtypes.f32 [60]
-62 Ops.SUB dtypes.f32 [58, 61]
-63 Ops.CONST dtypes.weakfloat [] 1.0
-64 Ops.CAST dtypes.f32 [63] dtypes.f32
-65 Ops.PARAM dtypes.f32 [11] ParamArg(slot=3, dtype=dtypes.f32)
-66 Ops.INDEX dtypes.f32 [65, 7]
-67 Ops.LOAD dtypes.f32 [66]
-68 Ops.FDIV dtypes.f32 [64, 67]
-69 Ops.MUL dtypes.f32 [62, 68]
-70 Ops.INDEX dtypes.f32 [69, 24]
-71 Ops.INDEX dtypes.f32 [69, 27]
-72 Ops.INDEX dtypes.f32 [69, 30]
-73 Ops.INDEX dtypes.f32 [69, 33]
-74 Ops.STACK dtypes.f32 [70, 71, 72, 73]
-75 Ops.STORE dtypes.void [19, 74]
-76 Ops.SHRINK dtypes.f32 [2, 35, 16]
-77 Ops.INDEX dtypes.f32 [69, 16]
-78 Ops.CONST dtypes.weakint [] 5
-79 Ops.CAST dtypes.i32 [78] dtypes.i32
-80 Ops.INDEX dtypes.f32 [69, 79]
-81 Ops.CONST dtypes.weakint [] 6
-82 Ops.CAST dtypes.i32 [81] dtypes.i32
-83 Ops.INDEX dtypes.f32 [69, 82]
-84 Ops.INDEX dtypes.f32 [69, 9]
-85 Ops.STACK dtypes.f32 [77, 80, 83, 84]
-86 Ops.STORE dtypes.void [76, 85]
-87 Ops.SHRINK dtypes.f32 [2, 42, 16]
-88 Ops.INDEX dtypes.f32 [69, 12]
-89 Ops.CONST dtypes.weakint [] 9
-90 Ops.CAST dtypes.i32 [89] dtypes.i32
-91 Ops.INDEX dtypes.f32 [69, 90]
-92 Ops.CONST dtypes.weakint [] 10
-93 Ops.CAST dtypes.i32 [92] dtypes.i32
-94 Ops.INDEX dtypes.f32 [69, 93]
-95 Ops.CONST dtypes.weakint [] 11
-96 Ops.CAST dtypes.i32 [95] dtypes.i32
-97 Ops.INDEX dtypes.f32 [69, 96]
-98 Ops.STACK dtypes.f32 [88, 91, 94, 97]
-99 Ops.STORE dtypes.void [87, 98]
-100 Ops.SHRINK dtypes.f32 [2, 51, 16]
-101 Ops.INDEX dtypes.f32 [69, 50]
-102 Ops.CONST dtypes.weakint [] 13
-103 Ops.CAST dtypes.i32 [102] dtypes.i32
-104 Ops.INDEX dtypes.f32 [69, 103]
-105 Ops.CONST dtypes.weakint [] 14
-106 Ops.CAST dtypes.i32 [105] dtypes.i32
-107 Ops.INDEX dtypes.f32 [69, 106]
-108 Ops.CONST dtypes.weakint [] 15
-109 Ops.CAST dtypes.i32 [108] dtypes.i32
-110 Ops.INDEX dtypes.f32 [69, 109]
-111 Ops.STACK dtypes.f32 [101, 104, 107, 110]
-112 Ops.STORE dtypes.void [100, 111]
-113 Ops.AFTER dtypes.void [0, 75, 86, 99, 112]
-114 Ops.END dtypes.void [113, 14]
-115 Ops.END dtypes.void [114, 6]
-116 Ops.SINK dtypes.void [115] KernelInfo(name="E_8_8_16", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.UPCAST)),), optimized=True, split=(8, 4, 5))
-117 Ops.CONST dtypes.weakint [] 48
-118 Ops.PARAM dtypes.u8 [117] ParamArg(slot=0, dtype=dtypes.u8, name="args")
-119 Ops.BITCAST dtypes.u64 [118] dtypes.u64
-120 Ops.INDEX dtypes.u64 [119, 24]
-121 Ops.LOAD dtypes.u64 [120]
-122 Ops.REFPARAM dtypes.f32 [1, 121] ParamArg(slot=0, dtype=dtypes.f32)
-123 Ops.BITCAST dtypes.i32 [118] dtypes.i32
-124 Ops.INDEX dtypes.i32 [123, 12]
-125 Ops.LOAD dtypes.i32 [124]
-126 Ops.INDEX dtypes.i32 [123, 90]
-127 Ops.LOAD dtypes.i32 [126]
-128 Ops.SUB dtypes.i32 [127, 125]
-129 Ops.RANGE dtypes.i32 [128] (AxisType.WEAK, 0)
-130 Ops.ADD dtypes.i32 [125, 129]
-131 Ops.SHL dtypes.i32 [130, 9]
-132 Ops.AFTER dtypes.i32 [12, 129]
-133 Ops.RANGE dtypes.i32 [132] (AxisType.WEAK, 1)
-134 Ops.SHL dtypes.i32 [133, 16]
-135 Ops.ADD dtypes.i32 [131, 134]
-136 Ops.SHRINK dtypes.f32 [122, 135, 16]
-137 Ops.INDEX dtypes.u64 [119, 27]
-138 Ops.LOAD dtypes.u64 [137]
-139 Ops.REFPARAM dtypes.f32 [1, 138] ParamArg(slot=1, dtype=dtypes.f32)
-140 Ops.SHRINK dtypes.f32 [139, 135, 16]
-141 Ops.LOAD dtypes.f32 [140]
-142 Ops.INDEX dtypes.f32 [141, 24]
-143 Ops.INDEX dtypes.f32 [141, 27]
-144 Ops.INDEX dtypes.f32 [141, 30]
-145 Ops.INDEX dtypes.f32 [141, 33]
-146 Ops.ADD dtypes.i32 [135, 16]
-147 Ops.SHRINK dtypes.f32 [139, 146, 16]
-148 Ops.LOAD dtypes.f32 [147]
-149 Ops.INDEX dtypes.f32 [148, 24]
-150 Ops.INDEX dtypes.f32 [148, 27]
-151 Ops.INDEX dtypes.f32 [148, 30]
-152 Ops.INDEX dtypes.f32 [148, 33]
-153 Ops.ADD dtypes.i32 [135, 12]
-154 Ops.SHRINK dtypes.f32 [139, 153, 16]
-155 Ops.LOAD dtypes.f32 [154]
-156 Ops.INDEX dtypes.f32 [155, 24]
-157 Ops.INDEX dtypes.f32 [155, 27]
-158 Ops.INDEX dtypes.f32 [155, 30]
-159 Ops.INDEX dtypes.f32 [155, 33]
-160 Ops.ADD dtypes.i32 [135, 50]
-161 Ops.SHRINK dtypes.f32 [139, 160, 16]
-162 Ops.LOAD dtypes.f32 [161]
-163 Ops.INDEX dtypes.f32 [162, 24]
-164 Ops.INDEX dtypes.f32 [162, 27]
-165 Ops.INDEX dtypes.f32 [162, 30]
-166 Ops.INDEX dtypes.f32 [162, 33]
-167 Ops.STACK dtypes.f32 [142, 143, 144, 145, 149, 150, 151, 152, 156, 157, 158, 159, 163, 164, 165, 166]
-168 Ops.INDEX dtypes.u64 [119, 30]
-169 Ops.LOAD dtypes.u64 [168]
-170 Ops.REFPARAM dtypes.f32 [11, 169] ParamArg(slot=2, dtype=dtypes.f32)
-171 Ops.INDEX dtypes.f32 [170, 130]
-172 Ops.LOAD dtypes.f32 [171]
-173 Ops.SUB dtypes.f32 [167, 172]
-174 Ops.INDEX dtypes.u64 [119, 33]
+62 Ops.STACK dtypes.f32 [61, 61, 61, 61, 61, 61, 61, 61, 61, 61, 61, 61, 61, 61, 61, 61]
+63 Ops.ADD dtypes.f32 [58, 62]
+64 Ops.PARAM dtypes.f32 [11] ParamArg(slot=3, dtype=dtypes.f32)
+65 Ops.INDEX dtypes.f32 [64, 7]
+66 Ops.LOAD dtypes.f32 [65]
+67 Ops.STACK dtypes.f32 [66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66]
+68 Ops.MUL dtypes.f32 [63, 67]
+69 Ops.INDEX dtypes.f32 [68, 24]
+70 Ops.INDEX dtypes.f32 [68, 27]
+71 Ops.INDEX dtypes.f32 [68, 30]
+72 Ops.INDEX dtypes.f32 [68, 33]
+73 Ops.STACK dtypes.f32 [69, 70, 71, 72]
+74 Ops.STORE dtypes.void [19, 73]
+75 Ops.SHRINK dtypes.f32 [2, 35, 16]
+76 Ops.INDEX dtypes.f32 [68, 16]
+77 Ops.CONST dtypes.weakint [] 5
+78 Ops.CAST dtypes.i32 [77] dtypes.i32
+79 Ops.INDEX dtypes.f32 [68, 78]
+80 Ops.CONST dtypes.weakint [] 6
+81 Ops.CAST dtypes.i32 [80] dtypes.i32
+82 Ops.INDEX dtypes.f32 [68, 81]
+83 Ops.INDEX dtypes.f32 [68, 9]
+84 Ops.STACK dtypes.f32 [76, 79, 82, 83]
+85 Ops.STORE dtypes.void [75, 84]
+86 Ops.SHRINK dtypes.f32 [2, 42, 16]
+87 Ops.INDEX dtypes.f32 [68, 12]
+88 Ops.CONST dtypes.weakint [] 9
+89 Ops.CAST dtypes.i32 [88] dtypes.i32
+90 Ops.INDEX dtypes.f32 [68, 89]
+91 Ops.CONST dtypes.weakint [] 10
+92 Ops.CAST dtypes.i32 [91] dtypes.i32
+93 Ops.INDEX dtypes.f32 [68, 92]
+94 Ops.CONST dtypes.weakint [] 11
+95 Ops.CAST dtypes.i32 [94] dtypes.i32
+96 Ops.INDEX dtypes.f32 [68, 95]
+97 Ops.STACK dtypes.f32 [87, 90, 93, 96]
+98 Ops.STORE dtypes.void [86, 97]
+99 Ops.SHRINK dtypes.f32 [2, 51, 16]
+100 Ops.INDEX dtypes.f32 [68, 50]
+101 Ops.CONST dtypes.weakint [] 13
+102 Ops.CAST dtypes.i32 [101] dtypes.i32
+103 Ops.INDEX dtypes.f32 [68, 102]
+104 Ops.CONST dtypes.weakint [] 14
+105 Ops.CAST dtypes.i32 [104] dtypes.i32
+106 Ops.INDEX dtypes.f32 [68, 105]
+107 Ops.CONST dtypes.weakint [] 15
+108 Ops.CAST dtypes.i32 [107] dtypes.i32
+109 Ops.INDEX dtypes.f32 [68, 108]
+110 Ops.STACK dtypes.f32 [100, 103, 106, 109]
+111 Ops.STORE dtypes.void [99, 110]
+112 Ops.AFTER dtypes.void [0, 74, 85, 98, 111]
+113 Ops.END dtypes.void [112, 14]
+114 Ops.END dtypes.void [113, 6]
+115 Ops.SINK dtypes.void [114] KernelInfo(name="E_8_8_16", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.UPCAST)),), optimized=True, split=(8, 4, 5))
+116 Ops.CONST dtypes.weakint [] 48
+117 Ops.PARAM dtypes.u8 [116] ParamArg(slot=0, dtype=dtypes.u8, name="args")
+118 Ops.BITCAST dtypes.u64 [117] dtypes.u64
+119 Ops.INDEX dtypes.u64 [118, 24]
+120 Ops.LOAD dtypes.u64 [119]
+121 Ops.REFPARAM dtypes.f32 [1, 120] ParamArg(slot=0, dtype=dtypes.f32)
+122 Ops.BITCAST dtypes.i32 [117] dtypes.i32
+123 Ops.INDEX dtypes.i32 [122, 12]
+124 Ops.LOAD dtypes.i32 [123]
+125 Ops.INDEX dtypes.i32 [122, 89]
+126 Ops.LOAD dtypes.i32 [125]
+127 Ops.SUB dtypes.i32 [126, 124]
+128 Ops.RANGE dtypes.i32 [127] (AxisType.WEAK, 0)
+129 Ops.ADD dtypes.i32 [124, 128]
+130 Ops.SHL dtypes.i32 [129, 9]
+131 Ops.AFTER dtypes.i32 [12, 128]
+132 Ops.RANGE dtypes.i32 [131] (AxisType.WEAK, 1)
+133 Ops.SHL dtypes.i32 [132, 16]
+134 Ops.ADD dtypes.i32 [130, 133]
+135 Ops.SHRINK dtypes.f32 [121, 134, 16]
+136 Ops.INDEX dtypes.u64 [118, 27]
+137 Ops.LOAD dtypes.u64 [136]
+138 Ops.REFPARAM dtypes.f32 [1, 137] ParamArg(slot=1, dtype=dtypes.f32)
+139 Ops.SHRINK dtypes.f32 [138, 134, 16]
+140 Ops.LOAD dtypes.f32 [139]
+141 Ops.INDEX dtypes.f32 [140, 24]
+142 Ops.INDEX dtypes.f32 [140, 27]
+143 Ops.INDEX dtypes.f32 [140, 30]
+144 Ops.INDEX dtypes.f32 [140, 33]
+145 Ops.ADD dtypes.i32 [134, 16]
+146 Ops.SHRINK dtypes.f32 [138, 145, 16]
+147 Ops.LOAD dtypes.f32 [146]
+148 Ops.INDEX dtypes.f32 [147, 24]
+149 Ops.INDEX dtypes.f32 [147, 27]
+150 Ops.INDEX dtypes.f32 [147, 30]
+151 Ops.INDEX dtypes.f32 [147, 33]
+152 Ops.ADD dtypes.i32 [134, 12]
+153 Ops.SHRINK dtypes.f32 [138, 152, 16]
+154 Ops.LOAD dtypes.f32 [153]
+155 Ops.INDEX dtypes.f32 [154, 24]
+156 Ops.INDEX dtypes.f32 [154, 27]
+157 Ops.INDEX dtypes.f32 [154, 30]
+158 Ops.INDEX dtypes.f32 [154, 33]
+159 Ops.ADD dtypes.i32 [134, 50]
+160 Ops.SHRINK dtypes.f32 [138, 159, 16]
+161 Ops.LOAD dtypes.f32 [160]
+162 Ops.INDEX dtypes.f32 [161, 24]
+163 Ops.INDEX dtypes.f32 [161, 27]
+164 Ops.INDEX dtypes.f32 [161, 30]
+165 Ops.INDEX dtypes.f32 [161, 33]
+166 Ops.STACK dtypes.f32 [141, 142, 143, 144, 148, 149, 150, 151, 155, 156, 157, 158, 162, 163, 164, 165]
+167 Ops.INDEX dtypes.u64 [118, 30]
+168 Ops.LOAD dtypes.u64 [167]
+169 Ops.REFPARAM dtypes.f32 [11, 168] ParamArg(slot=2, dtype=dtypes.f32)
+170 Ops.INDEX dtypes.f32 [169, 129]
+171 Ops.LOAD dtypes.f32 [170]
+172 Ops.STACK dtypes.f32 [171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171]
+173 Ops.ADD dtypes.f32 [166, 172]
+174 Ops.INDEX dtypes.u64 [118, 33]
 175 Ops.LOAD dtypes.u64 [174]
 176 Ops.REFPARAM dtypes.f32 [11, 175] ParamArg(slot=3, dtype=dtypes.f32)
-177 Ops.INDEX dtypes.f32 [176, 130]
+177 Ops.INDEX dtypes.f32 [176, 129]
 178 Ops.LOAD dtypes.f32 [177]
-179 Ops.FDIV dtypes.f32 [64, 178]
+179 Ops.STACK dtypes.f32 [178, 178, 178, 178, 178, 178, 178, 178, 178, 178, 178, 178, 178, 178, 178, 178]
 180 Ops.MUL dtypes.f32 [173, 179]
 181 Ops.INDEX dtypes.f32 [180, 24]
 182 Ops.INDEX dtypes.f32 [180, 27]
 183 Ops.INDEX dtypes.f32 [180, 30]
 184 Ops.INDEX dtypes.f32 [180, 33]
 185 Ops.STACK dtypes.f32 [181, 182, 183, 184]
-186 Ops.STORE dtypes.void [136, 185]
-187 Ops.SHRINK dtypes.f32 [122, 146, 16]
+186 Ops.STORE dtypes.void [135, 185]
+187 Ops.SHRINK dtypes.f32 [121, 145, 16]
 188 Ops.INDEX dtypes.f32 [180, 16]
-189 Ops.INDEX dtypes.f32 [180, 79]
-190 Ops.INDEX dtypes.f32 [180, 82]
+189 Ops.INDEX dtypes.f32 [180, 78]
+190 Ops.INDEX dtypes.f32 [180, 81]
 191 Ops.INDEX dtypes.f32 [180, 9]
 192 Ops.STACK dtypes.f32 [188, 189, 190, 191]
 193 Ops.STORE dtypes.void [187, 192]
-194 Ops.SHRINK dtypes.f32 [122, 153, 16]
+194 Ops.SHRINK dtypes.f32 [121, 152, 16]
 195 Ops.INDEX dtypes.f32 [180, 12]
-196 Ops.INDEX dtypes.f32 [180, 90]
-197 Ops.INDEX dtypes.f32 [180, 93]
-198 Ops.INDEX dtypes.f32 [180, 96]
+196 Ops.INDEX dtypes.f32 [180, 89]
+197 Ops.INDEX dtypes.f32 [180, 92]
+198 Ops.INDEX dtypes.f32 [180, 95]
 199 Ops.STACK dtypes.f32 [195, 196, 197, 198]
 200 Ops.STORE dtypes.void [194, 199]
-201 Ops.SHRINK dtypes.f32 [122, 160, 16]
+201 Ops.SHRINK dtypes.f32 [121, 159, 16]
 202 Ops.INDEX dtypes.f32 [180, 50]
-203 Ops.INDEX dtypes.f32 [180, 103]
-204 Ops.INDEX dtypes.f32 [180, 106]
-205 Ops.INDEX dtypes.f32 [180, 109]
+203 Ops.INDEX dtypes.f32 [180, 102]
+204 Ops.INDEX dtypes.f32 [180, 105]
+205 Ops.INDEX dtypes.f32 [180, 108]
 206 Ops.STACK dtypes.f32 [202, 203, 204, 205]
 207 Ops.STORE dtypes.void [201, 206]
 208 Ops.AFTER dtypes.void [0, 186, 193, 200, 207]
-209 Ops.END dtypes.void [208, 133]
-210 Ops.END dtypes.void [209, 129]
-211 Ops.SINK dtypes.void [210] KernelInfo(name="E_8_8_16", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.UPCAST)),), estimates=Estimates(ops=2056, lds=8256, mem=8256), optimized=True, split=(8, 4, 5))
-212 Ops.LINEAR dtypes.void [117, 118, 11, 12, 123, 124, 125, 89, 90, 126, 127, 23, 24, 119, 120, 121, 26, 27, 137, 138, 29, 30, 168, 169, 32, 33, 174, 175, 1, 122, 139, 170, 176, 0, 63, 64, 92, 93, 95, 96, 49, 50, 102, 103, 105, 106, 108, 109, 15, 16, 78, 79, 81, 82, 8, 9, 128, 129, 130, 171, 172, 177, 178, 132, 131, 179, 133, 134, 135, 160, 161, 162, 146, 147, 148, 153, 154, 155, 140, 141, 163, 164, 165, 166, 149, 150, 151, 152, 156, 157, 158, 159, 142, 143, 144, 145, 167, 173, 180, 181, 182, 183, 184, 185, 202, 203, 204, 205, 206, 188, 189, 190, 191, 192, 197, 198, 195, 196, 199, 201, 187, 194, 136, 207, 193, 200, 186, 208, 209, 210, 211]
-213 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\ntypedef float float16 __attribute__((aligned(4),ext_vector_type(16)));\n__attribute__((min_vector_width(512))) void E_8_8_16(unsigned char* restrict args_48) {\n  int val0 = (*(((int*)(args_48))+8));\n  int val1 = (*(((int*)(args_48))+9));\n  unsigned long val2 = (*(((unsigned long*)(args_48))+0));\n  unsigned long val3 = (*(((unsigned long*)(args_48))+1));\n  unsigned long val4 = (*(((unsigned long*)(args_48))+2));\n  unsigned long val5 = (*(((unsigned long*)(args_48))+3));\n  for (int Lidx0 = 0; Lidx0 < (val1-val0); Lidx0++) {\n    int alu0 = (val0+Lidx0);\n    float val6 = (*(((float*)(val4))+alu0));\n    float val7 = (*(((float*)(val5))+alu0));\n    for (int Lidx1 = 0; Lidx1 < 8; Lidx1++) {\n      int alu1 = ((alu0<<7)+(Lidx1<<4));\n      int alu2 = (alu1+12);\n      float4 val8 = (*((float4*)((((float*)(val3))+alu2))));\n      int alu3 = (alu1+4);\n      float4 val9 = (*((float4*)((((float*)(val3))+alu3))));\n      int alu4 = (alu1+8);\n      float4 val10 = (*((float4*)((((float*)(val3))+alu4))));\n      float4 val11 = (*((float4*)((((float*)(val3))+alu1))));\n      float16 alu5 = (((float16){val11[0],val11[1],val11[2],val11[3],val9[0],val9[1],val9[2],val9[3],val10[0],val10[1],val10[2],val10[3],val8[0],val8[1],val8[2],val8[3]}-val6)*(1.0f/val7));\n      *((float4*)((((float*)(val2))+alu2))) = ((float4)__builtin_shufflevector(alu5, alu5, 12, 13, 14, 15));\n      *((float4*)((((float*)(val2))+alu3))) = ((float4)__builtin_shufflevector(alu5, alu5, 4, 5, 6, 7));\n      *((float4*)((((float*)(val2))+alu4))) = ((float4)__builtin_shufflevector(alu5, alu5, 8, 9, 10, 11));\n      *((float4*)((((float*)(val2))+alu1))) = ((float4)__builtin_shufflevector(alu5, alu5, 0, 1, 2, 3));\n    }\n  }\n}\n"
-214 Ops.PROGRAM dtypes.void [211, 212, 213] ProgramInfo(global_size=(8, 1, 1), params=(%2, %20, %59, %65, %3, %4), globals=(0, 1, 2, 3), outs=(0,), ins=(1, 2, 3), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
-215 Ops.SINK dtypes.void [116, 214]
+209 Ops.END dtypes.void [208, 132]
+210 Ops.END dtypes.void [209, 128]
+211 Ops.SINK dtypes.void [210] KernelInfo(name="E_8_8_16", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.UPCAST)),), estimates=Estimates(ops=2048, lds=8256, mem=8256), optimized=True, split=(8, 4, 5))
+212 Ops.LINEAR dtypes.void [116, 117, 118, 23, 24, 119, 120, 122, 11, 12, 123, 124, 88, 89, 125, 126, 26, 27, 136, 137, 29, 30, 167, 168, 32, 33, 174, 175, 0, 1, 121, 127, 8, 9, 15, 16, 138, 49, 50, 169, 176, 77, 78, 80, 81, 91, 92, 94, 95, 101, 102, 104, 105, 107, 108, 128, 129, 170, 171, 177, 178, 130, 131, 172, 179, 132, 133, 134, 139, 140, 145, 146, 147, 152, 153, 154, 159, 160, 161, 135, 141, 142, 143, 144, 148, 149, 150, 151, 155, 156, 157, 158, 162, 163, 164, 165, 166, 173, 180, 181, 182, 183, 184, 185, 187, 188, 189, 190, 191, 192, 194, 195, 196, 197, 198, 199, 201, 202, 203, 204, 205, 206, 186, 193, 200, 207, 208, 209, 210, 211]
+213 Ops.SOURCE dtypes.void [] "typedef float float16 __attribute__((aligned(4),ext_vector_type(16)));\ntypedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void E_8_8_16(unsigned char* restrict args_48) {\n  unsigned long val0 = (*(((unsigned long*)(args_48))+0));\n  int val1 = (*(((int*)(args_48))+8));\n  int val2 = (*(((int*)(args_48))+9));\n  unsigned long val3 = (*(((unsigned long*)(args_48))+1));\n  unsigned long val4 = (*(((unsigned long*)(args_48))+2));\n  unsigned long val5 = (*(((unsigned long*)(args_48))+3));\n  for (int Lidx0 = 0; Lidx0 < (val2-val1); Lidx0++) {\n    int alu0 = (val1+Lidx0);\n    float val6 = (*(((float*)(val4))+alu0));\n    float val7 = (*(((float*)(val5))+alu0));\n    for (int Lidx1 = 0; Lidx1 < 8; Lidx1++) {\n      int alu1 = ((alu0<<7)+(Lidx1<<4));\n      float4 val8 = (*((float4*)((((float*)(val3))+alu1))));\n      int alu2 = (alu1+4);\n      float4 val9 = (*((float4*)((((float*)(val3))+alu2))));\n      int alu3 = (alu1+8);\n      float4 val10 = (*((float4*)((((float*)(val3))+alu3))));\n      int alu4 = (alu1+12);\n      float4 val11 = (*((float4*)((((float*)(val3))+alu4))));\n      float16 alu5 = (((float16){val8[0],val8[1],val8[2],val8[3],val9[0],val9[1],val9[2],val9[3],val10[0],val10[1],val10[2],val10[3],val11[0],val11[1],val11[2],val11[3]}+(float16){val6,val6,val6,val6,val6,val6,val6,val6,val6,val6,val6,val6,val6,val6,val6,val6})*(float16){val7,val7,val7,val7,val7,val7,val7,val7,val7,val7,val7,val7,val7,val7,val7,val7});\n      *((float4*)((((float*)(val0))+alu1))) = ((float4)__builtin_shufflevector(alu5, alu5, 0, 1, 2, 3));\n      *((float4*)((((float*)(val0))+alu2))) = ((float4)__builtin_shufflevector(alu5, alu5, 4, 5, 6, 7));\n      *((float4*)((((float*)(val0))+alu3))) = ((float4)__builtin_shufflevector(alu5, alu5, 8, 9, 10, 11));\n      *((float4*)((((float*)(val0))+alu4))) = ((float4)__builtin_shufflevector(alu5, alu5, 12, 13, 14, 15));\n    }\n  }\n}\n"
+214 Ops.PROGRAM dtypes.void [211, 212, 213] ProgramInfo(global_size=(8, 1, 1), params=(%2, %20, %59, %64, %3, %4), globals=(0, 1, 2, 3), outs=(0,), ins=(1, 2, 3), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
+215 Ops.SINK dtypes.void [115, 214]
 

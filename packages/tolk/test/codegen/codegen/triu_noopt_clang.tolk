@@ -1,4 +1,4 @@
-# tolk D80 D151 golden=51a5ffd717d79b4487ebdd325043b7df
+# tolk D80 D151 golden=87f8021fc465b81bd5fbd94bb7368c8b
 0 Ops.CONST dtypes.weakint [] 65536
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.STACK dtypes.void []
@@ -67,8 +67,8 @@
 65 Ops.END dtypes.void [64, 52]
 66 Ops.END dtypes.void [65, 48]
 67 Ops.SINK dtypes.void [66] KernelInfo(name="E_256_256", estimates=Estimates(ops=131072, lds=524288, mem=524288), optimized=True, split=(256, 2, 3))
-68 Ops.LINEAR dtypes.void [30, 31, 39, 40, 38, 41, 42, 43, 44, 45, 46, 33, 34, 32, 35, 36, 55, 56, 57, 58, 0, 37, 59, 22, 23, 19, 20, 11, 12, 8, 9, 47, 48, 51, 49, 50, 52, 53, 60, 61, 62, 63, 54, 64, 65, 66, 67]
-69 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void E_256_256(unsigned char* restrict args_32) {\n  int val0 = (*(((int*)(args_32))+4));\n  int val1 = (*(((int*)(args_32))+5));\n  unsigned long val2 = (*(((unsigned long*)(args_32))+0));\n  unsigned long val3 = (*(((unsigned long*)(args_32))+1));\n  for (int Lidx0 = 0; Lidx0 < (val1-val0); Lidx0++) {\n    int alu0 = (val0+Lidx0);\n    for (int Lidx1 = 0; Lidx1 < 256; Lidx1++) {\n      int alu1 = ((alu0<<8)+Lidx1);\n      float val4 = (((Lidx1<alu0)==0)?*(((float*)(val3))+alu1):0.0f);\n      *(((float*)(val2))+alu1) = val4;\n    }\n  }\n}\n"
+68 Ops.LINEAR dtypes.void [30, 31, 32, 33, 34, 35, 36, 38, 39, 40, 41, 42, 43, 44, 45, 46, 55, 56, 57, 58, 0, 37, 47, 8, 9, 11, 12, 59, 19, 20, 22, 23, 48, 49, 50, 51, 52, 53, 60, 61, 62, 63, 54, 64, 65, 66, 67]
+69 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void E_256_256(unsigned char* restrict args_32) {\n  unsigned long val0 = (*(((unsigned long*)(args_32))+0));\n  int val1 = (*(((int*)(args_32))+4));\n  int val2 = (*(((int*)(args_32))+5));\n  unsigned long val3 = (*(((unsigned long*)(args_32))+1));\n  for (int Lidx0 = 0; Lidx0 < (val2-val1); Lidx0++) {\n    int alu0 = (val1+Lidx0);\n    for (int Lidx1 = 0; Lidx1 < 256; Lidx1++) {\n      int alu1 = ((alu0<<8)+Lidx1);\n      float val4 = (((Lidx1<alu0)==0)?*(((float*)(val3))+alu1):0.0f);\n      *(((float*)(val0))+alu1) = val4;\n    }\n  }\n}\n"
 70 Ops.PROGRAM dtypes.void [67, 68, 69] ProgramInfo(global_size=(256, 1, 1), params=(%1, %17, %3, %4), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 71 Ops.SINK dtypes.void [29, 70]
 

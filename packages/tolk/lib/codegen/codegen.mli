@@ -48,7 +48,9 @@ val full_rewrite_to_sink :
     lowered for [ren], ready to be linearized. Each of its effects runs as often
     as in [ast], however its indices fold or its ranges shrink before the vector
     axes are expanded ({!Simplify.pin_effects}); an effect that reads an upcast
-    or unrolled range only through its own ordering runs once per lane group.
+    or unrolled range only through its own ordering runs once per lane group. An
+    effect that only the index of an {!Op.Stack}, or a lane no index selects, is
+    ordered after may not run: make it a source of [ast] too.
 
     If [optimize] (default [true]), its loops are first simplified and optimised
     ({!Postrange.apply_opts}), unless its kernel information is [optimized], its
@@ -87,6 +89,13 @@ val full_rewrite_to_sink :
     aside on a target that flushes them: where [ren]'s does not
     ({!Renderer.t.fma}) and its multiply-add in a float32 does not already, it
     is computed in a float32 and rounded once from there.
+
+    An integer division or remainder whose divisor's bounds reach 0 divides by 1
+    where the divisor is 0, and selects its value there: a quotient by 0 is 0,
+    and a remainder by 0 the dividend.
+
+    Boolean storage is stored as bytes: a store writes 0 or 1, and a load reads
+    any byte but 0 as true.
 
     The lowered kernel computes what [ast] computes, each operation on floats
     but a sum's additions rounded once to its type, except that a transcendental
@@ -159,7 +168,7 @@ val to_program :
       ({!Linearizer.linearize}), not counting index arithmetic;
     + an {!Op.Linear} of the instructions: the sink linearized
       ({!Linearizer.linearize}), gated stores made conditional
-      ({!pm_linearize_cleanups}), and each {!Op.Alloc} made a {!Op.Buffer};
+      ({!pm_linearize_cleanups});
     + an {!Op.Source} of the source [ren] writes for them;
     + an {!Op.Binary} of that source compiled by [ren]'s compiler
       ({!Renderer.Compiler.compile_cached}), without what shows the kernel to a
@@ -430,8 +439,9 @@ val unblocked : Renderer.t -> Ops.t -> Ops.t list
     bytes a thread on a renderer with local threads. A range a gate bounds,
     [where g n 0], counts its [n] trips. For the tests. *)
 
-val index_lane : Indexing.memo -> Ops.t -> int list -> Ops.t
-(** [index_lane memo x lane] is [x] indexed at the constants [lane], the index
-    moved through [x]'s movements to the node they view as {!Prepare.pm_mops}
-    moves an index of a movement. Each movement's result is read from [memo], or
-    computed and kept there ({!Indexing.apply_movement_op}). For the tests. *)
+val index_lanes : Ops.t -> Ops.t list
+(** [index_lanes x] is the lanes of [x], whose sizes are known, in the flat
+    order of its shape: lane [k] is [x] indexed at the constants of its
+    position, read from the node [x] views through reshapes, expansions and
+    permutations. A lane of a pad, a shrink or a flip is an index of it, which
+    {!Prepare.pm_mops} moves. For the tests. *)

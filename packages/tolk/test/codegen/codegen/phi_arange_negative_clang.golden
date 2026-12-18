@@ -43,7 +43,7 @@
 42 Ops.AFTER dtypes.void [0, 41]
 43 Ops.END dtypes.void [42, 5]
 44 Ops.SINK dtypes.void [43] KernelInfo(name="E_5_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=25, lds=80, mem=80), optimized=True)
-45 Ops.LINEAR dtypes.void [32, 33, 35, 36, 34, 37, 38, 1, 39, 0, 15, 16, 21, 22, 24, 25, 12, 13, 18, 19, 6, 7, 9, 10, 3, 4, 5, 14, 17, 23, 26, 20, 27, 8, 40, 41, 42, 43, 44]
+45 Ops.LINEAR dtypes.void [32, 33, 34, 35, 36, 37, 38, 0, 1, 39, 3, 4, 6, 7, 9, 10, 12, 13, 15, 16, 18, 19, 21, 22, 24, 25, 5, 8, 40, 14, 17, 20, 23, 26, 27, 41, 42, 43, 44]
 46 Ops.SOURCE dtypes.void [] "typedef int int4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid E_5_4(unsigned char* restrict args_8) {\n  unsigned long val0 = (*(((unsigned long*)(args_8))+0));\n  for (int Lidx0 = 0; Lidx0 < 5; Lidx0++) {\n    int alu0 = (Lidx0*-20);\n    *((int4*)((((int*)(val0))+(Lidx0<<2)))) = (int4){(alu0+-1),(alu0+-6),(alu0+-11),(alu0+-16)};\n  }\n}\n"
 47 Ops.PROGRAM dtypes.void [44, 45, 46] ProgramInfo(params=(%2,), globals=(0,), outs=(0,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 48 Ops.SINK dtypes.void [31, 47]

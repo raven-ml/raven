@@ -1,4 +1,4 @@
-# tolk D486 golden=01548b96230ba5a76174d77b4fbd7d0b
+# tolk D486 golden=f9b57266d78f0eb754ea2f48bd0f233c
 0 Ops.CONST dtypes.weakint [] 512
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 4
@@ -54,8 +54,8 @@
 52 Ops.STORE dtypes.void [19, 51]
 53 Ops.SINK dtypes.void [52] KernelInfo(name="r_4_8_16_2_2", applied_opts=(Opt(op=OptOps.SPLIT, axis=3, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(8, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL))), optimized=True)
 54 Ops.SINK dtypes.void [52] KernelInfo(name="r_4_8_16_2_2", applied_opts=(Opt(op=OptOps.SPLIT, axis=3, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(8, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL))), estimates=Estimates(ops=3072, lds=10240, mem=10240), optimized=True)
-55 Ops.LINEAR dtypes.void [0, 1, 20, 21, 2, 3, 4, 15, 16, 17, 8, 9, 10, 29, 30, 33, 34, 25, 26, 22, 23, 24, 27, 28, 31, 32, 43, 44, 45, 35, 36, 11, 12, 5, 6, 7, 13, 14, 18, 19, 37, 38, 46, 49, 39, 40, 41, 42, 47, 48, 50, 51, 52, 54]
-56 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(128) r_4_8_16_2_2(float* data0_512, float* data1_2048) {\n  int gidx0 = blockIdx.x; /* 4 */\n  int lidx0 = threadIdx.x; /* 8 */\n  int lidx1 = threadIdx.y; /* 16 */\n  int alu0 = ((gidx0<<9)+(lidx1<<5)+(lidx0<<1));\n  float2 val0 = (*((float2*)((data1_2048+(alu0+16)))));\n  float2 val1 = (*((float2*)((data1_2048+alu0))));\n  float alu1 = ((val1.x<val1.y)?val1.y:val1.x);\n  float alu2 = ((alu1<val0.x)?val0.x:alu1);\n  float alu3 = ((alu2<val0.y)?val0.y:alu2);\n  *(data0_512+((gidx0<<7)+(lidx1<<3)+lidx0)) = alu3;\n}"
+55 Ops.LINEAR dtypes.void [0, 1, 20, 21, 2, 3, 4, 8, 9, 10, 15, 16, 17, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 43, 44, 45, 5, 6, 7, 11, 12, 13, 14, 18, 19, 37, 38, 39, 40, 41, 42, 46, 47, 48, 49, 50, 51, 52, 54]
+56 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(128) r_4_8_16_2_2(float* data0_512, float* data1_2048) {\n  int gidx0 = blockIdx.x; /* 4 */\n  int lidx1 = threadIdx.y; /* 16 */\n  int lidx0 = threadIdx.x; /* 8 */\n  int alu0 = ((gidx0<<9)+(lidx1<<5)+(lidx0<<1));\n  float2 val0 = (*((float2*)((data1_2048+alu0))));\n  float2 val1 = (*((float2*)((data1_2048+(alu0+16)))));\n  float alu1 = ((val0.x<val0.y)?val0.y:val0.x);\n  float alu2 = ((alu1<val1.x)?val1.x:alu1);\n  float alu3 = ((alu2<val1.y)?val1.y:alu2);\n  *(data0_512+((gidx0<<7)+(lidx1<<3)+lidx0)) = alu3;\n}"
 57 Ops.PROGRAM dtypes.void [54, 55, 56] ProgramInfo(global_size=(4, 1, 1), local_size=(8, 16, 1), params=(%1, %21), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
 58 Ops.SINK dtypes.void [53, 57]
 

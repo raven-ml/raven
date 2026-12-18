@@ -1,4 +1,4 @@
-# tolk D486 golden=9919a84b06d29b42b7020f3433711bfa
+# tolk D486 golden=497691580973d6f965feef5515239c6a
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 64
 2 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32)
@@ -34,8 +34,8 @@
 32 Ops.AFTER dtypes.void [0, 31]
 33 Ops.SINK dtypes.void [32] KernelInfo(name="custom_eye_64", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(2, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL))), optimized=True)
 34 Ops.SINK dtypes.void [32] KernelInfo(name="custom_eye_64", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(2, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL))), estimates=Estimates(ops=112, lds=256, mem=256), optimized=True)
-35 Ops.LINEAR dtypes.void [1, 2, 3, 4, 5, 7, 8, 9, 0, 19, 20, 6, 21, 22, 23, 24, 25, 26, 10, 11, 27, 28, 29, 17, 18, 30, 14, 15, 12, 13, 16, 31, 32, 34]
-36 Ops.SOURCE dtypes.void [] "typedef long unsigned int size_t;\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_group_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_size(unsigned int);\ntypedef float float4 __attribute__((ext_vector_type(4)));\nstatic inline __attribute__((device)) float4 make_float4(float x, float y, float z, float w) { return { x, y, z, w }; }\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 16))) custom_eye_64(float* data0_64) {\n  int lidx0 = __ockl_get_local_id(0); /* 2 */\n  int lidx1 = __ockl_get_local_id(1); /* 8 */\n  int alu0 = (lidx0<<2);\n  *((float4*)((data0_64+(alu0+(lidx1<<3))))) = make_float4(((float)((lidx1==alu0))),((float)((lidx1==(alu0+1)))),((float)((lidx1==(alu0+2)))),((float)((lidx1==(alu0+3)))));\n}"
+35 Ops.LINEAR dtypes.void [1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34]
+36 Ops.SOURCE dtypes.void [] "typedef long unsigned int size_t;\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_group_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_size(unsigned int);\ntypedef float float4 __attribute__((ext_vector_type(4)));\nstatic inline __attribute__((device)) float4 make_float4(float x, float y, float z, float w) { return { x, y, z, w }; }\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 16))) custom_eye_64(float* data0_64) {\n  int lidx0 = __ockl_get_local_id(0); /* 2 */\n  int alu0 = (lidx0<<2);\n  int lidx1 = __ockl_get_local_id(1); /* 8 */\n  *((float4*)((data0_64+(alu0+(lidx1<<3))))) = make_float4(((float)((lidx1==alu0))),((float)((lidx1==(alu0+1)))),((float)((lidx1==(alu0+2)))),((float)((lidx1==(alu0+3)))));\n}"
 37 Ops.PROGRAM dtypes.void [34, 35, 36] ProgramInfo(local_size=(2, 8, 1), params=(%2,), globals=(0,), outs=(0,), target=Target(device="AMD", renderer="HIP", arch="gfx1100"))
 38 Ops.SINK dtypes.void [33, 37]
 

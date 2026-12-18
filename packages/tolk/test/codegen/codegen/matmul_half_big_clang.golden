@@ -17,7 +17,7 @@
 16 Ops.CAST dtypes.i32 [15] dtypes.i32
 17 Ops.SHRINK dtypes.f16 [2, 14, 16]
 18 Ops.CONST dtypes.weakint [] 16
-19 Ops.ALLOC dtypes.f32 [18] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+19 Ops.BUFFER dtypes.f32 [18] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 20 Ops.AFTER dtypes.f32 [19, 5, 10]
 21 Ops.CONST dtypes.weakint [] 0
 22 Ops.CAST dtypes.i32 [21] dtypes.i32
@@ -464,403 +464,336 @@
 463 Ops.LOAD dtypes.u64 [462]
 464 Ops.REFPARAM dtypes.f16 [1, 463] ParamArg(slot=0, dtype=dtypes.f16)
 465 Ops.SHRINK dtypes.f16 [464, 14, 16]
-466 Ops.BUFFER dtypes.f32 [18] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-467 Ops.AFTER dtypes.f32 [466, 5, 10]
-468 Ops.INDEX dtypes.f32 [467, 22]
-469 Ops.STORE dtypes.void [468, 25]
-470 Ops.INDEX dtypes.f32 [467, 28]
-471 Ops.STORE dtypes.void [470, 25]
-472 Ops.INDEX dtypes.f32 [467, 12]
-473 Ops.STORE dtypes.void [472, 25]
-474 Ops.INDEX dtypes.f32 [467, 34]
-475 Ops.STORE dtypes.void [474, 25]
-476 Ops.INDEX dtypes.f32 [467, 16]
-477 Ops.STORE dtypes.void [476, 25]
-478 Ops.INDEX dtypes.f32 [467, 40]
-479 Ops.STORE dtypes.void [478, 25]
-480 Ops.INDEX dtypes.f32 [467, 44]
-481 Ops.STORE dtypes.void [480, 25]
-482 Ops.INDEX dtypes.f32 [467, 48]
-483 Ops.STORE dtypes.void [482, 25]
-484 Ops.INDEX dtypes.f32 [467, 52]
-485 Ops.STORE dtypes.void [484, 25]
-486 Ops.INDEX dtypes.f32 [467, 56]
-487 Ops.STORE dtypes.void [486, 25]
-488 Ops.INDEX dtypes.f32 [467, 7]
-489 Ops.STORE dtypes.void [488, 25]
-490 Ops.INDEX dtypes.f32 [467, 62]
-491 Ops.STORE dtypes.void [490, 25]
-492 Ops.INDEX dtypes.f32 [467, 66]
-493 Ops.STORE dtypes.void [492, 25]
-494 Ops.INDEX dtypes.f32 [467, 70]
-495 Ops.STORE dtypes.void [494, 25]
-496 Ops.INDEX dtypes.f32 [467, 74]
-497 Ops.STORE dtypes.void [496, 25]
-498 Ops.INDEX dtypes.f32 [467, 78]
-499 Ops.STORE dtypes.void [498, 25]
-500 Ops.AFTER dtypes.f32 [466, 469, 471, 473, 475, 477, 479, 481, 483, 485, 487, 489, 491, 493, 495, 497, 499, 82]
-501 Ops.INDEX dtypes.f32 [500, 22]
-502 Ops.LOAD dtypes.f32 [501]
-503 Ops.INDEX dtypes.u64 [461, 28]
-504 Ops.LOAD dtypes.u64 [503]
-505 Ops.REFPARAM dtypes.f16 [1, 504] ParamArg(slot=1, dtype=dtypes.f16)
-506 Ops.SHRINK dtypes.f16 [505, 88, 16]
-507 Ops.LOAD dtypes.f16 [506]
-508 Ops.INDEX dtypes.f16 [507, 22]
-509 Ops.INDEX dtypes.u64 [461, 12]
-510 Ops.LOAD dtypes.u64 [509]
-511 Ops.REFPARAM dtypes.f16 [1, 510] ParamArg(slot=2, dtype=dtypes.f16)
-512 Ops.SHRINK dtypes.f16 [511, 94, 16]
-513 Ops.LOAD dtypes.f16 [512]
-514 Ops.INDEX dtypes.f16 [513, 22]
-515 Ops.MUL dtypes.f16 [508, 514]
+466 Ops.INDEX dtypes.u64 [461, 28]
+467 Ops.LOAD dtypes.u64 [466]
+468 Ops.REFPARAM dtypes.f16 [1, 467] ParamArg(slot=1, dtype=dtypes.f16)
+469 Ops.SHRINK dtypes.f16 [468, 88, 16]
+470 Ops.LOAD dtypes.f16 [469]
+471 Ops.INDEX dtypes.f16 [470, 22]
+472 Ops.INDEX dtypes.u64 [461, 12]
+473 Ops.LOAD dtypes.u64 [472]
+474 Ops.REFPARAM dtypes.f16 [1, 473] ParamArg(slot=2, dtype=dtypes.f16)
+475 Ops.SHRINK dtypes.f16 [474, 94, 16]
+476 Ops.LOAD dtypes.f16 [475]
+477 Ops.INDEX dtypes.f16 [476, 22]
+478 Ops.MUL dtypes.f16 [471, 477]
+479 Ops.CAST dtypes.f32 [478] dtypes.f32
+480 Ops.INDEX dtypes.f16 [470, 28]
+481 Ops.SHRINK dtypes.f16 [474, 103, 16]
+482 Ops.LOAD dtypes.f16 [481]
+483 Ops.INDEX dtypes.f16 [482, 22]
+484 Ops.MUL dtypes.f16 [480, 483]
+485 Ops.CAST dtypes.f32 [484] dtypes.f32
+486 Ops.ADD dtypes.f32 [479, 485]
+487 Ops.INDEX dtypes.f16 [470, 12]
+488 Ops.SHRINK dtypes.f16 [474, 113, 16]
+489 Ops.LOAD dtypes.f16 [488]
+490 Ops.INDEX dtypes.f16 [489, 22]
+491 Ops.MUL dtypes.f16 [487, 490]
+492 Ops.CAST dtypes.f32 [491] dtypes.f32
+493 Ops.ADD dtypes.f32 [486, 492]
+494 Ops.INDEX dtypes.f16 [470, 34]
+495 Ops.SHRINK dtypes.f16 [474, 123, 16]
+496 Ops.LOAD dtypes.f16 [495]
+497 Ops.INDEX dtypes.f16 [496, 22]
+498 Ops.MUL dtypes.f16 [494, 497]
+499 Ops.CAST dtypes.f32 [498] dtypes.f32
+500 Ops.ADD dtypes.f32 [493, 499]
+501 Ops.ADD dtypes.f32 [85, 500]
+502 Ops.STORE dtypes.void [84, 501]
+503 Ops.INDEX dtypes.f16 [476, 28]
+504 Ops.MUL dtypes.f16 [471, 503]
+505 Ops.CAST dtypes.f32 [504] dtypes.f32
+506 Ops.INDEX dtypes.f16 [482, 28]
+507 Ops.MUL dtypes.f16 [480, 506]
+508 Ops.CAST dtypes.f32 [507] dtypes.f32
+509 Ops.ADD dtypes.f32 [505, 508]
+510 Ops.INDEX dtypes.f16 [489, 28]
+511 Ops.MUL dtypes.f16 [487, 510]
+512 Ops.CAST dtypes.f32 [511] dtypes.f32
+513 Ops.ADD dtypes.f32 [509, 512]
+514 Ops.INDEX dtypes.f16 [496, 28]
+515 Ops.MUL dtypes.f16 [494, 514]
 516 Ops.CAST dtypes.f32 [515] dtypes.f32
-517 Ops.INDEX dtypes.f16 [507, 28]
-518 Ops.SHRINK dtypes.f16 [511, 103, 16]
-519 Ops.LOAD dtypes.f16 [518]
-520 Ops.INDEX dtypes.f16 [519, 22]
-521 Ops.MUL dtypes.f16 [517, 520]
+517 Ops.ADD dtypes.f32 [513, 516]
+518 Ops.ADD dtypes.f32 [133, 517]
+519 Ops.STORE dtypes.void [132, 518]
+520 Ops.INDEX dtypes.f16 [476, 12]
+521 Ops.MUL dtypes.f16 [471, 520]
 522 Ops.CAST dtypes.f32 [521] dtypes.f32
-523 Ops.ADD dtypes.f32 [516, 522]
-524 Ops.INDEX dtypes.f16 [507, 12]
-525 Ops.SHRINK dtypes.f16 [511, 113, 16]
-526 Ops.LOAD dtypes.f16 [525]
-527 Ops.INDEX dtypes.f16 [526, 22]
-528 Ops.MUL dtypes.f16 [524, 527]
+523 Ops.INDEX dtypes.f16 [482, 12]
+524 Ops.MUL dtypes.f16 [480, 523]
+525 Ops.CAST dtypes.f32 [524] dtypes.f32
+526 Ops.ADD dtypes.f32 [522, 525]
+527 Ops.INDEX dtypes.f16 [489, 12]
+528 Ops.MUL dtypes.f16 [487, 527]
 529 Ops.CAST dtypes.f32 [528] dtypes.f32
-530 Ops.ADD dtypes.f32 [523, 529]
-531 Ops.INDEX dtypes.f16 [507, 34]
-532 Ops.SHRINK dtypes.f16 [511, 123, 16]
-533 Ops.LOAD dtypes.f16 [532]
-534 Ops.INDEX dtypes.f16 [533, 22]
-535 Ops.MUL dtypes.f16 [531, 534]
-536 Ops.CAST dtypes.f32 [535] dtypes.f32
-537 Ops.ADD dtypes.f32 [530, 536]
-538 Ops.ADD dtypes.f32 [502, 537]
-539 Ops.STORE dtypes.void [501, 538]
-540 Ops.INDEX dtypes.f32 [500, 28]
-541 Ops.LOAD dtypes.f32 [540]
-542 Ops.INDEX dtypes.f16 [513, 28]
-543 Ops.MUL dtypes.f16 [508, 542]
-544 Ops.CAST dtypes.f32 [543] dtypes.f32
-545 Ops.INDEX dtypes.f16 [519, 28]
-546 Ops.MUL dtypes.f16 [517, 545]
-547 Ops.CAST dtypes.f32 [546] dtypes.f32
-548 Ops.ADD dtypes.f32 [544, 547]
-549 Ops.INDEX dtypes.f16 [526, 28]
-550 Ops.MUL dtypes.f16 [524, 549]
-551 Ops.CAST dtypes.f32 [550] dtypes.f32
-552 Ops.ADD dtypes.f32 [548, 551]
-553 Ops.INDEX dtypes.f16 [533, 28]
-554 Ops.MUL dtypes.f16 [531, 553]
-555 Ops.CAST dtypes.f32 [554] dtypes.f32
-556 Ops.ADD dtypes.f32 [552, 555]
-557 Ops.ADD dtypes.f32 [541, 556]
-558 Ops.STORE dtypes.void [540, 557]
-559 Ops.INDEX dtypes.f32 [500, 12]
-560 Ops.LOAD dtypes.f32 [559]
-561 Ops.INDEX dtypes.f16 [513, 12]
-562 Ops.MUL dtypes.f16 [508, 561]
-563 Ops.CAST dtypes.f32 [562] dtypes.f32
-564 Ops.INDEX dtypes.f16 [519, 12]
-565 Ops.MUL dtypes.f16 [517, 564]
-566 Ops.CAST dtypes.f32 [565] dtypes.f32
-567 Ops.ADD dtypes.f32 [563, 566]
-568 Ops.INDEX dtypes.f16 [526, 12]
-569 Ops.MUL dtypes.f16 [524, 568]
-570 Ops.CAST dtypes.f32 [569] dtypes.f32
-571 Ops.ADD dtypes.f32 [567, 570]
-572 Ops.INDEX dtypes.f16 [533, 12]
-573 Ops.MUL dtypes.f16 [531, 572]
+530 Ops.ADD dtypes.f32 [526, 529]
+531 Ops.INDEX dtypes.f16 [496, 12]
+532 Ops.MUL dtypes.f16 [494, 531]
+533 Ops.CAST dtypes.f32 [532] dtypes.f32
+534 Ops.ADD dtypes.f32 [530, 533]
+535 Ops.ADD dtypes.f32 [152, 534]
+536 Ops.STORE dtypes.void [151, 535]
+537 Ops.INDEX dtypes.f16 [476, 34]
+538 Ops.MUL dtypes.f16 [471, 537]
+539 Ops.CAST dtypes.f32 [538] dtypes.f32
+540 Ops.INDEX dtypes.f16 [482, 34]
+541 Ops.MUL dtypes.f16 [480, 540]
+542 Ops.CAST dtypes.f32 [541] dtypes.f32
+543 Ops.ADD dtypes.f32 [539, 542]
+544 Ops.INDEX dtypes.f16 [489, 34]
+545 Ops.MUL dtypes.f16 [487, 544]
+546 Ops.CAST dtypes.f32 [545] dtypes.f32
+547 Ops.ADD dtypes.f32 [543, 546]
+548 Ops.INDEX dtypes.f16 [496, 34]
+549 Ops.MUL dtypes.f16 [494, 548]
+550 Ops.CAST dtypes.f32 [549] dtypes.f32
+551 Ops.ADD dtypes.f32 [547, 550]
+552 Ops.ADD dtypes.f32 [171, 551]
+553 Ops.STORE dtypes.void [170, 552]
+554 Ops.SHRINK dtypes.f16 [468, 191, 16]
+555 Ops.LOAD dtypes.f16 [554]
+556 Ops.INDEX dtypes.f16 [555, 22]
+557 Ops.MUL dtypes.f16 [556, 477]
+558 Ops.CAST dtypes.f32 [557] dtypes.f32
+559 Ops.INDEX dtypes.f16 [555, 28]
+560 Ops.MUL dtypes.f16 [559, 483]
+561 Ops.CAST dtypes.f32 [560] dtypes.f32
+562 Ops.ADD dtypes.f32 [558, 561]
+563 Ops.INDEX dtypes.f16 [555, 12]
+564 Ops.MUL dtypes.f16 [563, 490]
+565 Ops.CAST dtypes.f32 [564] dtypes.f32
+566 Ops.ADD dtypes.f32 [562, 565]
+567 Ops.INDEX dtypes.f16 [555, 34]
+568 Ops.MUL dtypes.f16 [567, 497]
+569 Ops.CAST dtypes.f32 [568] dtypes.f32
+570 Ops.ADD dtypes.f32 [566, 569]
+571 Ops.ADD dtypes.f32 [190, 570]
+572 Ops.STORE dtypes.void [189, 571]
+573 Ops.MUL dtypes.f16 [556, 503]
 574 Ops.CAST dtypes.f32 [573] dtypes.f32
-575 Ops.ADD dtypes.f32 [571, 574]
-576 Ops.ADD dtypes.f32 [560, 575]
-577 Ops.STORE dtypes.void [559, 576]
-578 Ops.INDEX dtypes.f32 [500, 34]
-579 Ops.LOAD dtypes.f32 [578]
-580 Ops.INDEX dtypes.f16 [513, 34]
-581 Ops.MUL dtypes.f16 [508, 580]
+575 Ops.MUL dtypes.f16 [559, 506]
+576 Ops.CAST dtypes.f32 [575] dtypes.f32
+577 Ops.ADD dtypes.f32 [574, 576]
+578 Ops.MUL dtypes.f16 [563, 510]
+579 Ops.CAST dtypes.f32 [578] dtypes.f32
+580 Ops.ADD dtypes.f32 [577, 579]
+581 Ops.MUL dtypes.f16 [567, 514]
 582 Ops.CAST dtypes.f32 [581] dtypes.f32
-583 Ops.INDEX dtypes.f16 [519, 34]
-584 Ops.MUL dtypes.f16 [517, 583]
-585 Ops.CAST dtypes.f32 [584] dtypes.f32
-586 Ops.ADD dtypes.f32 [582, 585]
-587 Ops.INDEX dtypes.f16 [526, 34]
-588 Ops.MUL dtypes.f16 [524, 587]
+583 Ops.ADD dtypes.f32 [580, 582]
+584 Ops.ADD dtypes.f32 [212, 583]
+585 Ops.STORE dtypes.void [211, 584]
+586 Ops.MUL dtypes.f16 [556, 520]
+587 Ops.CAST dtypes.f32 [586] dtypes.f32
+588 Ops.MUL dtypes.f16 [559, 523]
 589 Ops.CAST dtypes.f32 [588] dtypes.f32
-590 Ops.ADD dtypes.f32 [586, 589]
-591 Ops.INDEX dtypes.f16 [533, 34]
-592 Ops.MUL dtypes.f16 [531, 591]
-593 Ops.CAST dtypes.f32 [592] dtypes.f32
-594 Ops.ADD dtypes.f32 [590, 593]
-595 Ops.ADD dtypes.f32 [579, 594]
-596 Ops.STORE dtypes.void [578, 595]
-597 Ops.INDEX dtypes.f32 [500, 16]
-598 Ops.LOAD dtypes.f32 [597]
-599 Ops.SHRINK dtypes.f16 [505, 191, 16]
-600 Ops.LOAD dtypes.f16 [599]
-601 Ops.INDEX dtypes.f16 [600, 22]
-602 Ops.MUL dtypes.f16 [601, 514]
-603 Ops.CAST dtypes.f32 [602] dtypes.f32
-604 Ops.INDEX dtypes.f16 [600, 28]
-605 Ops.MUL dtypes.f16 [604, 520]
-606 Ops.CAST dtypes.f32 [605] dtypes.f32
-607 Ops.ADD dtypes.f32 [603, 606]
-608 Ops.INDEX dtypes.f16 [600, 12]
-609 Ops.MUL dtypes.f16 [608, 527]
-610 Ops.CAST dtypes.f32 [609] dtypes.f32
-611 Ops.ADD dtypes.f32 [607, 610]
-612 Ops.INDEX dtypes.f16 [600, 34]
-613 Ops.MUL dtypes.f16 [612, 534]
-614 Ops.CAST dtypes.f32 [613] dtypes.f32
-615 Ops.ADD dtypes.f32 [611, 614]
-616 Ops.ADD dtypes.f32 [598, 615]
-617 Ops.STORE dtypes.void [597, 616]
-618 Ops.INDEX dtypes.f32 [500, 40]
-619 Ops.LOAD dtypes.f32 [618]
-620 Ops.MUL dtypes.f16 [601, 542]
-621 Ops.CAST dtypes.f32 [620] dtypes.f32
-622 Ops.MUL dtypes.f16 [604, 545]
+590 Ops.ADD dtypes.f32 [587, 589]
+591 Ops.MUL dtypes.f16 [563, 527]
+592 Ops.CAST dtypes.f32 [591] dtypes.f32
+593 Ops.ADD dtypes.f32 [590, 592]
+594 Ops.MUL dtypes.f16 [567, 531]
+595 Ops.CAST dtypes.f32 [594] dtypes.f32
+596 Ops.ADD dtypes.f32 [593, 595]
+597 Ops.ADD dtypes.f32 [227, 596]
+598 Ops.STORE dtypes.void [226, 597]
+599 Ops.MUL dtypes.f16 [556, 537]
+600 Ops.CAST dtypes.f32 [599] dtypes.f32
+601 Ops.MUL dtypes.f16 [559, 540]
+602 Ops.CAST dtypes.f32 [601] dtypes.f32
+603 Ops.ADD dtypes.f32 [600, 602]
+604 Ops.MUL dtypes.f16 [563, 544]
+605 Ops.CAST dtypes.f32 [604] dtypes.f32
+606 Ops.ADD dtypes.f32 [603, 605]
+607 Ops.MUL dtypes.f16 [567, 548]
+608 Ops.CAST dtypes.f32 [607] dtypes.f32
+609 Ops.ADD dtypes.f32 [606, 608]
+610 Ops.ADD dtypes.f32 [242, 609]
+611 Ops.STORE dtypes.void [241, 610]
+612 Ops.SHRINK dtypes.f16 [468, 258, 16]
+613 Ops.LOAD dtypes.f16 [612]
+614 Ops.INDEX dtypes.f16 [613, 22]
+615 Ops.MUL dtypes.f16 [614, 477]
+616 Ops.CAST dtypes.f32 [615] dtypes.f32
+617 Ops.INDEX dtypes.f16 [613, 28]
+618 Ops.MUL dtypes.f16 [617, 483]
+619 Ops.CAST dtypes.f32 [618] dtypes.f32
+620 Ops.ADD dtypes.f32 [616, 619]
+621 Ops.INDEX dtypes.f16 [613, 12]
+622 Ops.MUL dtypes.f16 [621, 490]
 623 Ops.CAST dtypes.f32 [622] dtypes.f32
-624 Ops.ADD dtypes.f32 [621, 623]
-625 Ops.MUL dtypes.f16 [608, 549]
-626 Ops.CAST dtypes.f32 [625] dtypes.f32
-627 Ops.ADD dtypes.f32 [624, 626]
-628 Ops.MUL dtypes.f16 [612, 553]
-629 Ops.CAST dtypes.f32 [628] dtypes.f32
-630 Ops.ADD dtypes.f32 [627, 629]
-631 Ops.ADD dtypes.f32 [619, 630]
-632 Ops.STORE dtypes.void [618, 631]
-633 Ops.INDEX dtypes.f32 [500, 44]
-634 Ops.LOAD dtypes.f32 [633]
-635 Ops.MUL dtypes.f16 [601, 561]
-636 Ops.CAST dtypes.f32 [635] dtypes.f32
-637 Ops.MUL dtypes.f16 [604, 564]
-638 Ops.CAST dtypes.f32 [637] dtypes.f32
-639 Ops.ADD dtypes.f32 [636, 638]
-640 Ops.MUL dtypes.f16 [608, 568]
-641 Ops.CAST dtypes.f32 [640] dtypes.f32
-642 Ops.ADD dtypes.f32 [639, 641]
-643 Ops.MUL dtypes.f16 [612, 572]
-644 Ops.CAST dtypes.f32 [643] dtypes.f32
-645 Ops.ADD dtypes.f32 [642, 644]
-646 Ops.ADD dtypes.f32 [634, 645]
-647 Ops.STORE dtypes.void [633, 646]
-648 Ops.INDEX dtypes.f32 [500, 48]
-649 Ops.LOAD dtypes.f32 [648]
-650 Ops.MUL dtypes.f16 [601, 580]
-651 Ops.CAST dtypes.f32 [650] dtypes.f32
-652 Ops.MUL dtypes.f16 [604, 583]
+624 Ops.ADD dtypes.f32 [620, 623]
+625 Ops.INDEX dtypes.f16 [613, 34]
+626 Ops.MUL dtypes.f16 [625, 497]
+627 Ops.CAST dtypes.f32 [626] dtypes.f32
+628 Ops.ADD dtypes.f32 [624, 627]
+629 Ops.ADD dtypes.f32 [257, 628]
+630 Ops.STORE dtypes.void [256, 629]
+631 Ops.MUL dtypes.f16 [614, 503]
+632 Ops.CAST dtypes.f32 [631] dtypes.f32
+633 Ops.MUL dtypes.f16 [617, 506]
+634 Ops.CAST dtypes.f32 [633] dtypes.f32
+635 Ops.ADD dtypes.f32 [632, 634]
+636 Ops.MUL dtypes.f16 [621, 510]
+637 Ops.CAST dtypes.f32 [636] dtypes.f32
+638 Ops.ADD dtypes.f32 [635, 637]
+639 Ops.MUL dtypes.f16 [625, 514]
+640 Ops.CAST dtypes.f32 [639] dtypes.f32
+641 Ops.ADD dtypes.f32 [638, 640]
+642 Ops.ADD dtypes.f32 [279, 641]
+643 Ops.STORE dtypes.void [278, 642]
+644 Ops.MUL dtypes.f16 [614, 520]
+645 Ops.CAST dtypes.f32 [644] dtypes.f32
+646 Ops.MUL dtypes.f16 [617, 523]
+647 Ops.CAST dtypes.f32 [646] dtypes.f32
+648 Ops.ADD dtypes.f32 [645, 647]
+649 Ops.MUL dtypes.f16 [621, 527]
+650 Ops.CAST dtypes.f32 [649] dtypes.f32
+651 Ops.ADD dtypes.f32 [648, 650]
+652 Ops.MUL dtypes.f16 [625, 531]
 653 Ops.CAST dtypes.f32 [652] dtypes.f32
 654 Ops.ADD dtypes.f32 [651, 653]
-655 Ops.MUL dtypes.f16 [608, 587]
-656 Ops.CAST dtypes.f32 [655] dtypes.f32
-657 Ops.ADD dtypes.f32 [654, 656]
-658 Ops.MUL dtypes.f16 [612, 591]
-659 Ops.CAST dtypes.f32 [658] dtypes.f32
-660 Ops.ADD dtypes.f32 [657, 659]
-661 Ops.ADD dtypes.f32 [649, 660]
-662 Ops.STORE dtypes.void [648, 661]
-663 Ops.INDEX dtypes.f32 [500, 52]
-664 Ops.LOAD dtypes.f32 [663]
-665 Ops.SHRINK dtypes.f16 [505, 258, 16]
-666 Ops.LOAD dtypes.f16 [665]
-667 Ops.INDEX dtypes.f16 [666, 22]
-668 Ops.MUL dtypes.f16 [667, 514]
-669 Ops.CAST dtypes.f32 [668] dtypes.f32
-670 Ops.INDEX dtypes.f16 [666, 28]
-671 Ops.MUL dtypes.f16 [670, 520]
-672 Ops.CAST dtypes.f32 [671] dtypes.f32
-673 Ops.ADD dtypes.f32 [669, 672]
-674 Ops.INDEX dtypes.f16 [666, 12]
-675 Ops.MUL dtypes.f16 [674, 527]
-676 Ops.CAST dtypes.f32 [675] dtypes.f32
-677 Ops.ADD dtypes.f32 [673, 676]
-678 Ops.INDEX dtypes.f16 [666, 34]
-679 Ops.MUL dtypes.f16 [678, 534]
-680 Ops.CAST dtypes.f32 [679] dtypes.f32
-681 Ops.ADD dtypes.f32 [677, 680]
-682 Ops.ADD dtypes.f32 [664, 681]
-683 Ops.STORE dtypes.void [663, 682]
-684 Ops.INDEX dtypes.f32 [500, 56]
-685 Ops.LOAD dtypes.f32 [684]
-686 Ops.MUL dtypes.f16 [667, 542]
-687 Ops.CAST dtypes.f32 [686] dtypes.f32
-688 Ops.MUL dtypes.f16 [670, 545]
-689 Ops.CAST dtypes.f32 [688] dtypes.f32
-690 Ops.ADD dtypes.f32 [687, 689]
-691 Ops.MUL dtypes.f16 [674, 549]
+655 Ops.ADD dtypes.f32 [294, 654]
+656 Ops.STORE dtypes.void [293, 655]
+657 Ops.MUL dtypes.f16 [614, 537]
+658 Ops.CAST dtypes.f32 [657] dtypes.f32
+659 Ops.MUL dtypes.f16 [617, 540]
+660 Ops.CAST dtypes.f32 [659] dtypes.f32
+661 Ops.ADD dtypes.f32 [658, 660]
+662 Ops.MUL dtypes.f16 [621, 544]
+663 Ops.CAST dtypes.f32 [662] dtypes.f32
+664 Ops.ADD dtypes.f32 [661, 663]
+665 Ops.MUL dtypes.f16 [625, 548]
+666 Ops.CAST dtypes.f32 [665] dtypes.f32
+667 Ops.ADD dtypes.f32 [664, 666]
+668 Ops.ADD dtypes.f32 [309, 667]
+669 Ops.STORE dtypes.void [308, 668]
+670 Ops.SHRINK dtypes.f16 [468, 325, 16]
+671 Ops.LOAD dtypes.f16 [670]
+672 Ops.INDEX dtypes.f16 [671, 22]
+673 Ops.MUL dtypes.f16 [672, 477]
+674 Ops.CAST dtypes.f32 [673] dtypes.f32
+675 Ops.INDEX dtypes.f16 [671, 28]
+676 Ops.MUL dtypes.f16 [675, 483]
+677 Ops.CAST dtypes.f32 [676] dtypes.f32
+678 Ops.ADD dtypes.f32 [674, 677]
+679 Ops.INDEX dtypes.f16 [671, 12]
+680 Ops.MUL dtypes.f16 [679, 490]
+681 Ops.CAST dtypes.f32 [680] dtypes.f32
+682 Ops.ADD dtypes.f32 [678, 681]
+683 Ops.INDEX dtypes.f16 [671, 34]
+684 Ops.MUL dtypes.f16 [683, 497]
+685 Ops.CAST dtypes.f32 [684] dtypes.f32
+686 Ops.ADD dtypes.f32 [682, 685]
+687 Ops.ADD dtypes.f32 [324, 686]
+688 Ops.STORE dtypes.void [323, 687]
+689 Ops.MUL dtypes.f16 [672, 503]
+690 Ops.CAST dtypes.f32 [689] dtypes.f32
+691 Ops.MUL dtypes.f16 [675, 506]
 692 Ops.CAST dtypes.f32 [691] dtypes.f32
 693 Ops.ADD dtypes.f32 [690, 692]
-694 Ops.MUL dtypes.f16 [678, 553]
+694 Ops.MUL dtypes.f16 [679, 510]
 695 Ops.CAST dtypes.f32 [694] dtypes.f32
 696 Ops.ADD dtypes.f32 [693, 695]
-697 Ops.ADD dtypes.f32 [685, 696]
-698 Ops.STORE dtypes.void [684, 697]
-699 Ops.INDEX dtypes.f32 [500, 7]
-700 Ops.LOAD dtypes.f32 [699]
-701 Ops.MUL dtypes.f16 [667, 561]
-702 Ops.CAST dtypes.f32 [701] dtypes.f32
-703 Ops.MUL dtypes.f16 [670, 564]
-704 Ops.CAST dtypes.f32 [703] dtypes.f32
-705 Ops.ADD dtypes.f32 [702, 704]
-706 Ops.MUL dtypes.f16 [674, 568]
-707 Ops.CAST dtypes.f32 [706] dtypes.f32
-708 Ops.ADD dtypes.f32 [705, 707]
-709 Ops.MUL dtypes.f16 [678, 572]
-710 Ops.CAST dtypes.f32 [709] dtypes.f32
-711 Ops.ADD dtypes.f32 [708, 710]
-712 Ops.ADD dtypes.f32 [700, 711]
-713 Ops.STORE dtypes.void [699, 712]
-714 Ops.INDEX dtypes.f32 [500, 62]
-715 Ops.LOAD dtypes.f32 [714]
-716 Ops.MUL dtypes.f16 [667, 580]
-717 Ops.CAST dtypes.f32 [716] dtypes.f32
-718 Ops.MUL dtypes.f16 [670, 583]
-719 Ops.CAST dtypes.f32 [718] dtypes.f32
-720 Ops.ADD dtypes.f32 [717, 719]
-721 Ops.MUL dtypes.f16 [674, 587]
-722 Ops.CAST dtypes.f32 [721] dtypes.f32
-723 Ops.ADD dtypes.f32 [720, 722]
-724 Ops.MUL dtypes.f16 [678, 591]
-725 Ops.CAST dtypes.f32 [724] dtypes.f32
-726 Ops.ADD dtypes.f32 [723, 725]
-727 Ops.ADD dtypes.f32 [715, 726]
-728 Ops.STORE dtypes.void [714, 727]
-729 Ops.INDEX dtypes.f32 [500, 66]
-730 Ops.LOAD dtypes.f32 [729]
-731 Ops.SHRINK dtypes.f16 [505, 325, 16]
-732 Ops.LOAD dtypes.f16 [731]
-733 Ops.INDEX dtypes.f16 [732, 22]
-734 Ops.MUL dtypes.f16 [733, 514]
-735 Ops.CAST dtypes.f32 [734] dtypes.f32
-736 Ops.INDEX dtypes.f16 [732, 28]
-737 Ops.MUL dtypes.f16 [736, 520]
-738 Ops.CAST dtypes.f32 [737] dtypes.f32
-739 Ops.ADD dtypes.f32 [735, 738]
-740 Ops.INDEX dtypes.f16 [732, 12]
-741 Ops.MUL dtypes.f16 [740, 527]
-742 Ops.CAST dtypes.f32 [741] dtypes.f32
-743 Ops.ADD dtypes.f32 [739, 742]
-744 Ops.INDEX dtypes.f16 [732, 34]
-745 Ops.MUL dtypes.f16 [744, 534]
-746 Ops.CAST dtypes.f32 [745] dtypes.f32
-747 Ops.ADD dtypes.f32 [743, 746]
-748 Ops.ADD dtypes.f32 [730, 747]
-749 Ops.STORE dtypes.void [729, 748]
-750 Ops.INDEX dtypes.f32 [500, 70]
-751 Ops.LOAD dtypes.f32 [750]
-752 Ops.MUL dtypes.f16 [733, 542]
-753 Ops.CAST dtypes.f32 [752] dtypes.f32
-754 Ops.MUL dtypes.f16 [736, 545]
-755 Ops.CAST dtypes.f32 [754] dtypes.f32
-756 Ops.ADD dtypes.f32 [753, 755]
-757 Ops.MUL dtypes.f16 [740, 549]
-758 Ops.CAST dtypes.f32 [757] dtypes.f32
-759 Ops.ADD dtypes.f32 [756, 758]
-760 Ops.MUL dtypes.f16 [744, 553]
-761 Ops.CAST dtypes.f32 [760] dtypes.f32
-762 Ops.ADD dtypes.f32 [759, 761]
-763 Ops.ADD dtypes.f32 [751, 762]
-764 Ops.STORE dtypes.void [750, 763]
-765 Ops.INDEX dtypes.f32 [500, 74]
-766 Ops.LOAD dtypes.f32 [765]
-767 Ops.MUL dtypes.f16 [733, 561]
-768 Ops.CAST dtypes.f32 [767] dtypes.f32
-769 Ops.MUL dtypes.f16 [736, 564]
-770 Ops.CAST dtypes.f32 [769] dtypes.f32
-771 Ops.ADD dtypes.f32 [768, 770]
-772 Ops.MUL dtypes.f16 [740, 568]
-773 Ops.CAST dtypes.f32 [772] dtypes.f32
-774 Ops.ADD dtypes.f32 [771, 773]
-775 Ops.MUL dtypes.f16 [744, 572]
-776 Ops.CAST dtypes.f32 [775] dtypes.f32
-777 Ops.ADD dtypes.f32 [774, 776]
-778 Ops.ADD dtypes.f32 [766, 777]
-779 Ops.STORE dtypes.void [765, 778]
-780 Ops.INDEX dtypes.f32 [500, 78]
-781 Ops.LOAD dtypes.f32 [780]
-782 Ops.MUL dtypes.f16 [733, 580]
-783 Ops.CAST dtypes.f32 [782] dtypes.f32
-784 Ops.MUL dtypes.f16 [736, 583]
-785 Ops.CAST dtypes.f32 [784] dtypes.f32
-786 Ops.ADD dtypes.f32 [783, 785]
-787 Ops.MUL dtypes.f16 [740, 587]
-788 Ops.CAST dtypes.f32 [787] dtypes.f32
-789 Ops.ADD dtypes.f32 [786, 788]
-790 Ops.MUL dtypes.f16 [744, 591]
-791 Ops.CAST dtypes.f32 [790] dtypes.f32
-792 Ops.ADD dtypes.f32 [789, 791]
-793 Ops.ADD dtypes.f32 [781, 792]
-794 Ops.STORE dtypes.void [780, 793]
-795 Ops.AFTER dtypes.void [0, 539, 558, 577, 596, 617, 632, 647, 662, 683, 698, 713, 728, 749, 764, 779, 794]
-796 Ops.END dtypes.void [795, 82]
-797 Ops.AFTER dtypes.f32 [466, 796]
-798 Ops.INDEX dtypes.f32 [797, 22]
-799 Ops.LOAD dtypes.f32 [798]
-800 Ops.CAST dtypes.f16 [799] dtypes.f16
-801 Ops.INDEX dtypes.f32 [797, 28]
-802 Ops.LOAD dtypes.f32 [801]
-803 Ops.CAST dtypes.f16 [802] dtypes.f16
-804 Ops.INDEX dtypes.f32 [797, 12]
-805 Ops.LOAD dtypes.f32 [804]
-806 Ops.CAST dtypes.f16 [805] dtypes.f16
-807 Ops.INDEX dtypes.f32 [797, 34]
-808 Ops.LOAD dtypes.f32 [807]
-809 Ops.CAST dtypes.f16 [808] dtypes.f16
-810 Ops.STACK dtypes.f16 [800, 803, 806, 809]
-811 Ops.STORE dtypes.void [465, 810]
-812 Ops.SHRINK dtypes.f16 [464, 407, 16]
-813 Ops.INDEX dtypes.f32 [797, 16]
-814 Ops.LOAD dtypes.f32 [813]
-815 Ops.CAST dtypes.f16 [814] dtypes.f16
-816 Ops.INDEX dtypes.f32 [797, 40]
-817 Ops.LOAD dtypes.f32 [816]
-818 Ops.CAST dtypes.f16 [817] dtypes.f16
-819 Ops.INDEX dtypes.f32 [797, 44]
-820 Ops.LOAD dtypes.f32 [819]
-821 Ops.CAST dtypes.f16 [820] dtypes.f16
-822 Ops.INDEX dtypes.f32 [797, 48]
-823 Ops.LOAD dtypes.f32 [822]
-824 Ops.CAST dtypes.f16 [823] dtypes.f16
-825 Ops.STACK dtypes.f16 [815, 818, 821, 824]
-826 Ops.STORE dtypes.void [812, 825]
-827 Ops.SHRINK dtypes.f16 [464, 423, 16]
-828 Ops.INDEX dtypes.f32 [797, 52]
-829 Ops.LOAD dtypes.f32 [828]
-830 Ops.CAST dtypes.f16 [829] dtypes.f16
-831 Ops.INDEX dtypes.f32 [797, 56]
-832 Ops.LOAD dtypes.f32 [831]
-833 Ops.CAST dtypes.f16 [832] dtypes.f16
-834 Ops.INDEX dtypes.f32 [797, 7]
-835 Ops.LOAD dtypes.f32 [834]
-836 Ops.CAST dtypes.f16 [835] dtypes.f16
-837 Ops.INDEX dtypes.f32 [797, 62]
-838 Ops.LOAD dtypes.f32 [837]
-839 Ops.CAST dtypes.f16 [838] dtypes.f16
-840 Ops.STACK dtypes.f16 [830, 833, 836, 839]
-841 Ops.STORE dtypes.void [827, 840]
-842 Ops.SHRINK dtypes.f16 [464, 439, 16]
-843 Ops.INDEX dtypes.f32 [797, 66]
-844 Ops.LOAD dtypes.f32 [843]
-845 Ops.CAST dtypes.f16 [844] dtypes.f16
-846 Ops.INDEX dtypes.f32 [797, 70]
-847 Ops.LOAD dtypes.f32 [846]
-848 Ops.CAST dtypes.f16 [847] dtypes.f16
-849 Ops.INDEX dtypes.f32 [797, 74]
-850 Ops.LOAD dtypes.f32 [849]
-851 Ops.CAST dtypes.f16 [850] dtypes.f16
-852 Ops.INDEX dtypes.f32 [797, 78]
-853 Ops.LOAD dtypes.f32 [852]
-854 Ops.CAST dtypes.f16 [853] dtypes.f16
-855 Ops.STACK dtypes.f16 [845, 848, 851, 854]
-856 Ops.STORE dtypes.void [842, 855]
-857 Ops.AFTER dtypes.void [0, 811, 826, 841, 856]
-858 Ops.END dtypes.void [857, 10]
-859 Ops.END dtypes.void [858, 5]
-860 Ops.SINK dtypes.void [859] KernelInfo(name="r_64_64_4_4_64_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=4, arg=(4, AxisType.UPCAST))), estimates=Estimates(ops=33554432, lds=16908288, mem=393216), optimized=True)
-861 Ops.LINEAR dtypes.void [459, 460, 18, 466, 21, 22, 461, 462, 463, 27, 28, 503, 504, 11, 12, 509, 510, 1, 464, 505, 511, 0, 24, 25, 6, 7, 61, 62, 65, 66, 69, 70, 73, 74, 77, 78, 101, 102, 33, 34, 15, 16, 39, 40, 111, 112, 43, 44, 3, 4, 47, 48, 121, 122, 51, 52, 55, 56, 5, 9, 8, 10, 81, 467, 468, 470, 488, 490, 492, 494, 496, 498, 472, 474, 476, 478, 480, 482, 484, 486, 13, 469, 471, 489, 491, 493, 495, 497, 499, 473, 475, 477, 479, 481, 483, 485, 487, 82, 87, 88, 191, 599, 600, 258, 665, 666, 325, 731, 732, 506, 507, 93, 94, 103, 518, 519, 113, 525, 526, 123, 532, 533, 512, 513, 500, 501, 502, 540, 541, 699, 700, 714, 715, 729, 730, 750, 751, 765, 766, 780, 781, 559, 560, 578, 579, 597, 598, 618, 619, 633, 634, 648, 649, 663, 664, 684, 685, 601, 604, 608, 612, 667, 670, 674, 678, 733, 736, 740, 744, 508, 517, 524, 531, 520, 545, 564, 583, 527, 549, 568, 587, 534, 553, 572, 591, 514, 542, 561, 580, 602, 603, 620, 621, 635, 636, 650, 651, 605, 606, 622, 623, 637, 638, 652, 653, 609, 610, 625, 626, 640, 641, 655, 656, 613, 614, 628, 629, 643, 644, 658, 659, 668, 669, 686, 687, 701, 702, 716, 717, 671, 672, 688, 689, 703, 704, 718, 719, 675, 676, 691, 692, 706, 707, 721, 722, 679, 680, 694, 695, 709, 710, 724, 725, 734, 735, 752, 753, 767, 768, 782, 783, 737, 738, 754, 755, 769, 770, 784, 785, 741, 742, 757, 758, 772, 773, 787, 788, 745, 746, 760, 761, 775, 776, 790, 791, 515, 516, 543, 544, 562, 563, 581, 582, 521, 522, 546, 547, 565, 566, 584, 585, 528, 529, 550, 551, 569, 570, 588, 589, 535, 536, 554, 555, 573, 574, 592, 593, 523, 530, 537, 538, 548, 552, 556, 557, 705, 708, 711, 712, 720, 723, 726, 727, 739, 743, 747, 748, 756, 759, 762, 763, 771, 774, 777, 778, 786, 789, 792, 793, 567, 571, 575, 576, 586, 590, 594, 595, 607, 611, 615, 616, 624, 627, 630, 631, 639, 642, 645, 646, 654, 657, 660, 661, 673, 677, 681, 682, 690, 693, 696, 697, 539, 558, 713, 728, 749, 764, 779, 794, 577, 596, 617, 632, 647, 662, 683, 698, 795, 796, 797, 798, 799, 801, 802, 834, 835, 837, 838, 843, 844, 846, 847, 849, 850, 852, 853, 804, 805, 807, 808, 813, 814, 816, 817, 819, 820, 822, 823, 828, 829, 831, 832, 800, 803, 806, 809, 810, 845, 848, 851, 854, 855, 815, 818, 821, 824, 825, 836, 839, 830, 833, 840, 14, 407, 812, 423, 827, 439, 842, 465, 826, 841, 856, 811, 857, 858, 859, 860]
-862 Ops.SOURCE dtypes.void [] "typedef __fp16 __fp164 __attribute__((aligned(2),ext_vector_type(4)));\nvoid r_64_64_4_4_64_4(unsigned char* restrict args_24) {\n  float buf0[16];\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+2));\n  for (int Lidx1 = 0; Lidx1 < 64; Lidx1++) {\n    int alu0 = (Lidx1<<10);\n    for (int Lidx2 = 0; Lidx2 < 64; Lidx2++) {\n      int alu1 = (Lidx2<<2);\n      *(buf0+0) = 0.0f;\n      *(buf0+1) = 0.0f;\n      *(buf0+10) = 0.0f;\n      *(buf0+11) = 0.0f;\n      *(buf0+12) = 0.0f;\n      *(buf0+13) = 0.0f;\n      *(buf0+14) = 0.0f;\n      *(buf0+15) = 0.0f;\n      *(buf0+2) = 0.0f;\n      *(buf0+3) = 0.0f;\n      *(buf0+4) = 0.0f;\n      *(buf0+5) = 0.0f;\n      *(buf0+6) = 0.0f;\n      *(buf0+7) = 0.0f;\n      *(buf0+8) = 0.0f;\n      *(buf0+9) = 0.0f;\n      for (int Lidx0 = 0; Lidx0 < 64; Lidx0++) {\n        int alu18 = ((Lidx0<<2)+alu0);\n        __fp164 val3 = (*((__fp164*)((((__fp16*)(val1))+(alu18+256)))));\n        __fp164 val4 = (*((__fp164*)((((__fp16*)(val1))+(alu18+512)))));\n        __fp164 val5 = (*((__fp164*)((((__fp16*)(val1))+(alu18+768)))));\n        __fp164 val6 = (*((__fp164*)((((__fp16*)(val1))+alu18))));\n        int alu19 = ((Lidx0<<10)+alu1);\n        __fp164 val7 = (*((__fp164*)((((__fp16*)(val2))+(alu19+256)))));\n        __fp164 val8 = (*((__fp164*)((((__fp16*)(val2))+(alu19+512)))));\n        __fp164 val9 = (*((__fp164*)((((__fp16*)(val2))+(alu19+768)))));\n        __fp164 val10 = (*((__fp164*)((((__fp16*)(val2))+alu19))));\n        *(buf0+0) = ((*(buf0+0))+((float)((val6[0]*val10[0])))+((float)((val6[1]*val7[0])))+((float)((val6[2]*val8[0])))+((float)((val6[3]*val9[0]))));\n        *(buf0+1) = ((*(buf0+1))+((float)((val6[0]*val10[1])))+((float)((val6[1]*val7[1])))+((float)((val6[2]*val8[1])))+((float)((val6[3]*val9[1]))));\n        *(buf0+10) = ((*(buf0+10))+((float)((val4[0]*val10[2])))+((float)((val4[1]*val7[2])))+((float)((val4[2]*val8[2])))+((float)((val4[3]*val9[2]))));\n        *(buf0+11) = ((*(buf0+11))+((float)((val4[0]*val10[3])))+((float)((val4[1]*val7[3])))+((float)((val4[2]*val8[3])))+((float)((val4[3]*val9[3]))));\n        *(buf0+12) = ((*(buf0+12))+((float)((val5[0]*val10[0])))+((float)((val5[1]*val7[0])))+((float)((val5[2]*val8[0])))+((float)((val5[3]*val9[0]))));\n        *(buf0+13) = ((*(buf0+13))+((float)((val5[0]*val10[1])))+((float)((val5[1]*val7[1])))+((float)((val5[2]*val8[1])))+((float)((val5[3]*val9[1]))));\n        *(buf0+14) = ((*(buf0+14))+((float)((val5[0]*val10[2])))+((float)((val5[1]*val7[2])))+((float)((val5[2]*val8[2])))+((float)((val5[3]*val9[2]))));\n        *(buf0+15) = ((*(buf0+15))+((float)((val5[0]*val10[3])))+((float)((val5[1]*val7[3])))+((float)((val5[2]*val8[3])))+((float)((val5[3]*val9[3]))));\n        *(buf0+2) = ((*(buf0+2))+((float)((val6[0]*val10[2])))+((float)((val6[1]*val7[2])))+((float)((val6[2]*val8[2])))+((float)((val6[3]*val9[2]))));\n        *(buf0+3) = ((*(buf0+3))+((float)((val6[0]*val10[3])))+((float)((val6[1]*val7[3])))+((float)((val6[2]*val8[3])))+((float)((val6[3]*val9[3]))));\n        *(buf0+4) = ((*(buf0+4))+((float)((val3[0]*val10[0])))+((float)((val3[1]*val7[0])))+((float)((val3[2]*val8[0])))+((float)((val3[3]*val9[0]))));\n        *(buf0+5) = ((*(buf0+5))+((float)((val3[0]*val10[1])))+((float)((val3[1]*val7[1])))+((float)((val3[2]*val8[1])))+((float)((val3[3]*val9[1]))));\n        *(buf0+6) = ((*(buf0+6))+((float)((val3[0]*val10[2])))+((float)((val3[1]*val7[2])))+((float)((val3[2]*val8[2])))+((float)((val3[3]*val9[2]))));\n        *(buf0+7) = ((*(buf0+7))+((float)((val3[0]*val10[3])))+((float)((val3[1]*val7[3])))+((float)((val3[2]*val8[3])))+((float)((val3[3]*val9[3]))));\n        *(buf0+8) = ((*(buf0+8))+((float)((val4[0]*val10[0])))+((float)((val4[1]*val7[0])))+((float)((val4[2]*val8[0])))+((float)((val4[3]*val9[0]))));\n        *(buf0+9) = ((*(buf0+9))+((float)((val4[0]*val10[1])))+((float)((val4[1]*val7[1])))+((float)((val4[2]*val8[1])))+((float)((val4[3]*val9[1]))));\n      }\n      int alu37 = (alu0+alu1);\n      *((__fp164*)((((__fp16*)(val0))+(alu37+256)))) = (__fp164){((__fp16)((*(buf0+4)))),((__fp16)((*(buf0+5)))),((__fp16)((*(buf0+6)))),((__fp16)((*(buf0+7))))};\n      *((__fp164*)((((__fp16*)(val0))+(alu37+512)))) = (__fp164){((__fp16)((*(buf0+8)))),((__fp16)((*(buf0+9)))),((__fp16)((*(buf0+10)))),((__fp16)((*(buf0+11))))};\n      *((__fp164*)((((__fp16*)(val0))+(alu37+768)))) = (__fp164){((__fp16)((*(buf0+12)))),((__fp16)((*(buf0+13)))),((__fp16)((*(buf0+14)))),((__fp16)((*(buf0+15))))};\n      *((__fp164*)((((__fp16*)(val0))+alu37))) = (__fp164){((__fp16)((*(buf0+0)))),((__fp16)((*(buf0+1)))),((__fp16)((*(buf0+2)))),((__fp16)((*(buf0+3))))};\n    }\n  }\n}\n"
-863 Ops.PROGRAM dtypes.void [860, 861, 862] ProgramInfo(params=(%2, %86, %92), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
-864 Ops.SINK dtypes.void [458, 863]
+697 Ops.MUL dtypes.f16 [683, 514]
+698 Ops.CAST dtypes.f32 [697] dtypes.f32
+699 Ops.ADD dtypes.f32 [696, 698]
+700 Ops.ADD dtypes.f32 [346, 699]
+701 Ops.STORE dtypes.void [345, 700]
+702 Ops.MUL dtypes.f16 [672, 520]
+703 Ops.CAST dtypes.f32 [702] dtypes.f32
+704 Ops.MUL dtypes.f16 [675, 523]
+705 Ops.CAST dtypes.f32 [704] dtypes.f32
+706 Ops.ADD dtypes.f32 [703, 705]
+707 Ops.MUL dtypes.f16 [679, 527]
+708 Ops.CAST dtypes.f32 [707] dtypes.f32
+709 Ops.ADD dtypes.f32 [706, 708]
+710 Ops.MUL dtypes.f16 [683, 531]
+711 Ops.CAST dtypes.f32 [710] dtypes.f32
+712 Ops.ADD dtypes.f32 [709, 711]
+713 Ops.ADD dtypes.f32 [361, 712]
+714 Ops.STORE dtypes.void [360, 713]
+715 Ops.MUL dtypes.f16 [672, 537]
+716 Ops.CAST dtypes.f32 [715] dtypes.f32
+717 Ops.MUL dtypes.f16 [675, 540]
+718 Ops.CAST dtypes.f32 [717] dtypes.f32
+719 Ops.ADD dtypes.f32 [716, 718]
+720 Ops.MUL dtypes.f16 [679, 544]
+721 Ops.CAST dtypes.f32 [720] dtypes.f32
+722 Ops.ADD dtypes.f32 [719, 721]
+723 Ops.MUL dtypes.f16 [683, 548]
+724 Ops.CAST dtypes.f32 [723] dtypes.f32
+725 Ops.ADD dtypes.f32 [722, 724]
+726 Ops.ADD dtypes.f32 [376, 725]
+727 Ops.STORE dtypes.void [375, 726]
+728 Ops.AFTER dtypes.void [0, 502, 519, 536, 553, 572, 585, 598, 611, 630, 643, 656, 669, 688, 701, 714, 727]
+729 Ops.END dtypes.void [728, 82]
+730 Ops.AFTER dtypes.f32 [19, 729]
+731 Ops.INDEX dtypes.f32 [730, 22]
+732 Ops.LOAD dtypes.f32 [731]
+733 Ops.CAST dtypes.f16 [732] dtypes.f16
+734 Ops.INDEX dtypes.f32 [730, 28]
+735 Ops.LOAD dtypes.f32 [734]
+736 Ops.CAST dtypes.f16 [735] dtypes.f16
+737 Ops.INDEX dtypes.f32 [730, 12]
+738 Ops.LOAD dtypes.f32 [737]
+739 Ops.CAST dtypes.f16 [738] dtypes.f16
+740 Ops.INDEX dtypes.f32 [730, 34]
+741 Ops.LOAD dtypes.f32 [740]
+742 Ops.CAST dtypes.f16 [741] dtypes.f16
+743 Ops.STACK dtypes.f16 [733, 736, 739, 742]
+744 Ops.STORE dtypes.void [465, 743]
+745 Ops.SHRINK dtypes.f16 [464, 407, 16]
+746 Ops.INDEX dtypes.f32 [730, 16]
+747 Ops.LOAD dtypes.f32 [746]
+748 Ops.CAST dtypes.f16 [747] dtypes.f16
+749 Ops.INDEX dtypes.f32 [730, 40]
+750 Ops.LOAD dtypes.f32 [749]
+751 Ops.CAST dtypes.f16 [750] dtypes.f16
+752 Ops.INDEX dtypes.f32 [730, 44]
+753 Ops.LOAD dtypes.f32 [752]
+754 Ops.CAST dtypes.f16 [753] dtypes.f16
+755 Ops.INDEX dtypes.f32 [730, 48]
+756 Ops.LOAD dtypes.f32 [755]
+757 Ops.CAST dtypes.f16 [756] dtypes.f16
+758 Ops.STACK dtypes.f16 [748, 751, 754, 757]
+759 Ops.STORE dtypes.void [745, 758]
+760 Ops.SHRINK dtypes.f16 [464, 423, 16]
+761 Ops.INDEX dtypes.f32 [730, 52]
+762 Ops.LOAD dtypes.f32 [761]
+763 Ops.CAST dtypes.f16 [762] dtypes.f16
+764 Ops.INDEX dtypes.f32 [730, 56]
+765 Ops.LOAD dtypes.f32 [764]
+766 Ops.CAST dtypes.f16 [765] dtypes.f16
+767 Ops.INDEX dtypes.f32 [730, 7]
+768 Ops.LOAD dtypes.f32 [767]
+769 Ops.CAST dtypes.f16 [768] dtypes.f16
+770 Ops.INDEX dtypes.f32 [730, 62]
+771 Ops.LOAD dtypes.f32 [770]
+772 Ops.CAST dtypes.f16 [771] dtypes.f16
+773 Ops.STACK dtypes.f16 [763, 766, 769, 772]
+774 Ops.STORE dtypes.void [760, 773]
+775 Ops.SHRINK dtypes.f16 [464, 439, 16]
+776 Ops.INDEX dtypes.f32 [730, 66]
+777 Ops.LOAD dtypes.f32 [776]
+778 Ops.CAST dtypes.f16 [777] dtypes.f16
+779 Ops.INDEX dtypes.f32 [730, 70]
+780 Ops.LOAD dtypes.f32 [779]
+781 Ops.CAST dtypes.f16 [780] dtypes.f16
+782 Ops.INDEX dtypes.f32 [730, 74]
+783 Ops.LOAD dtypes.f32 [782]
+784 Ops.CAST dtypes.f16 [783] dtypes.f16
+785 Ops.INDEX dtypes.f32 [730, 78]
+786 Ops.LOAD dtypes.f32 [785]
+787 Ops.CAST dtypes.f16 [786] dtypes.f16
+788 Ops.STACK dtypes.f16 [778, 781, 784, 787]
+789 Ops.STORE dtypes.void [775, 788]
+790 Ops.AFTER dtypes.void [0, 744, 759, 774, 789]
+791 Ops.END dtypes.void [790, 10]
+792 Ops.END dtypes.void [791, 5]
+793 Ops.SINK dtypes.void [792] KernelInfo(name="r_64_64_4_4_64_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=4, arg=(4, AxisType.UPCAST))), estimates=Estimates(ops=33554432, lds=16908288, mem=393216), optimized=True)
+794 Ops.LINEAR dtypes.void [459, 460, 18, 19, 461, 21, 22, 462, 463, 27, 28, 466, 467, 11, 12, 472, 473, 0, 1, 464, 3, 4, 6, 7, 15, 16, 24, 25, 33, 34, 39, 40, 43, 44, 47, 48, 51, 52, 55, 56, 61, 62, 65, 66, 69, 70, 73, 74, 77, 78, 468, 474, 101, 102, 111, 112, 121, 122, 5, 8, 9, 10, 13, 20, 23, 29, 31, 35, 37, 41, 45, 49, 53, 57, 59, 63, 67, 71, 75, 79, 81, 26, 30, 32, 36, 38, 42, 46, 50, 54, 58, 60, 64, 68, 72, 76, 80, 82, 83, 84, 85, 87, 88, 469, 470, 93, 94, 475, 476, 103, 481, 482, 113, 488, 489, 123, 495, 496, 132, 133, 151, 152, 170, 171, 189, 190, 191, 554, 555, 211, 212, 226, 227, 241, 242, 256, 257, 258, 612, 613, 278, 279, 293, 294, 308, 309, 323, 324, 325, 670, 671, 345, 346, 360, 361, 375, 376, 471, 477, 478, 479, 480, 483, 484, 485, 486, 487, 490, 491, 492, 493, 494, 497, 498, 499, 500, 501, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 515, 516, 517, 518, 520, 521, 522, 523, 524, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535, 537, 538, 539, 540, 541, 542, 543, 544, 545, 546, 547, 548, 549, 550, 551, 552, 556, 557, 558, 559, 560, 561, 562, 563, 564, 565, 566, 567, 568, 569, 570, 571, 573, 574, 575, 576, 577, 578, 579, 580, 581, 582, 583, 584, 586, 587, 588, 589, 590, 591, 592, 593, 594, 595, 596, 597, 599, 600, 601, 602, 603, 604, 605, 606, 607, 608, 609, 610, 614, 615, 616, 617, 618, 619, 620, 621, 622, 623, 624, 625, 626, 627, 628, 629, 631, 632, 633, 634, 635, 636, 637, 638, 639, 640, 641, 642, 644, 645, 646, 647, 648, 649, 650, 651, 652, 653, 654, 655, 657, 658, 659, 660, 661, 662, 663, 664, 665, 666, 667, 668, 672, 673, 674, 675, 676, 677, 678, 679, 680, 681, 682, 683, 684, 685, 686, 687, 689, 690, 691, 692, 693, 694, 695, 696, 697, 698, 699, 700, 702, 703, 704, 705, 706, 707, 708, 709, 710, 711, 712, 713, 715, 716, 717, 718, 719, 720, 721, 722, 723, 724, 725, 726, 502, 519, 536, 553, 572, 585, 598, 611, 630, 643, 656, 669, 688, 701, 714, 727, 728, 729, 730, 731, 732, 734, 735, 737, 738, 740, 741, 746, 747, 749, 750, 752, 753, 755, 756, 761, 762, 764, 765, 767, 768, 770, 771, 776, 777, 779, 780, 782, 783, 785, 786, 14, 465, 733, 736, 739, 742, 743, 407, 745, 748, 751, 754, 757, 758, 423, 760, 763, 766, 769, 772, 773, 439, 775, 778, 781, 784, 787, 788, 744, 759, 774, 789, 790, 791, 792, 793]
+795 Ops.SOURCE dtypes.void [] "typedef __fp16 __fp164 __attribute__((aligned(2),ext_vector_type(4)));\nvoid r_64_64_4_4_64_4(unsigned char* restrict args_24) {\n  float buf0[16];\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+2));\n  for (int Lidx1 = 0; Lidx1 < 64; Lidx1++) {\n    int alu0 = (Lidx1<<10);\n    for (int Lidx2 = 0; Lidx2 < 64; Lidx2++) {\n      int alu1 = (Lidx2<<2);\n      *(buf0+0) = 0.0f;\n      *(buf0+1) = 0.0f;\n      *(buf0+2) = 0.0f;\n      *(buf0+3) = 0.0f;\n      *(buf0+4) = 0.0f;\n      *(buf0+5) = 0.0f;\n      *(buf0+6) = 0.0f;\n      *(buf0+7) = 0.0f;\n      *(buf0+8) = 0.0f;\n      *(buf0+9) = 0.0f;\n      *(buf0+10) = 0.0f;\n      *(buf0+11) = 0.0f;\n      *(buf0+12) = 0.0f;\n      *(buf0+13) = 0.0f;\n      *(buf0+14) = 0.0f;\n      *(buf0+15) = 0.0f;\n      for (int Lidx0 = 0; Lidx0 < 64; Lidx0++) {\n        int alu18 = ((Lidx0<<2)+alu0);\n        __fp164 val3 = (*((__fp164*)((((__fp16*)(val1))+alu18))));\n        int alu19 = ((Lidx0<<10)+alu1);\n        __fp164 val4 = (*((__fp164*)((((__fp16*)(val2))+alu19))));\n        __fp164 val5 = (*((__fp164*)((((__fp16*)(val2))+(alu19+256)))));\n        __fp164 val6 = (*((__fp164*)((((__fp16*)(val2))+(alu19+512)))));\n        __fp164 val7 = (*((__fp164*)((((__fp16*)(val2))+(alu19+768)))));\n        __fp164 val8 = (*((__fp164*)((((__fp16*)(val1))+(alu18+256)))));\n        __fp164 val9 = (*((__fp164*)((((__fp16*)(val1))+(alu18+512)))));\n        __fp164 val10 = (*((__fp164*)((((__fp16*)(val1))+(alu18+768)))));\n        *(buf0+0) = ((*(buf0+0))+((float)((val3[0]*val4[0])))+((float)((val3[1]*val5[0])))+((float)((val3[2]*val6[0])))+((float)((val3[3]*val7[0]))));\n        *(buf0+1) = ((*(buf0+1))+((float)((val3[0]*val4[1])))+((float)((val3[1]*val5[1])))+((float)((val3[2]*val6[1])))+((float)((val3[3]*val7[1]))));\n        *(buf0+2) = ((*(buf0+2))+((float)((val3[0]*val4[2])))+((float)((val3[1]*val5[2])))+((float)((val3[2]*val6[2])))+((float)((val3[3]*val7[2]))));\n        *(buf0+3) = ((*(buf0+3))+((float)((val3[0]*val4[3])))+((float)((val3[1]*val5[3])))+((float)((val3[2]*val6[3])))+((float)((val3[3]*val7[3]))));\n        *(buf0+4) = ((*(buf0+4))+((float)((val8[0]*val4[0])))+((float)((val8[1]*val5[0])))+((float)((val8[2]*val6[0])))+((float)((val8[3]*val7[0]))));\n        *(buf0+5) = ((*(buf0+5))+((float)((val8[0]*val4[1])))+((float)((val8[1]*val5[1])))+((float)((val8[2]*val6[1])))+((float)((val8[3]*val7[1]))));\n        *(buf0+6) = ((*(buf0+6))+((float)((val8[0]*val4[2])))+((float)((val8[1]*val5[2])))+((float)((val8[2]*val6[2])))+((float)((val8[3]*val7[2]))));\n        *(buf0+7) = ((*(buf0+7))+((float)((val8[0]*val4[3])))+((float)((val8[1]*val5[3])))+((float)((val8[2]*val6[3])))+((float)((val8[3]*val7[3]))));\n        *(buf0+8) = ((*(buf0+8))+((float)((val9[0]*val4[0])))+((float)((val9[1]*val5[0])))+((float)((val9[2]*val6[0])))+((float)((val9[3]*val7[0]))));\n        *(buf0+9) = ((*(buf0+9))+((float)((val9[0]*val4[1])))+((float)((val9[1]*val5[1])))+((float)((val9[2]*val6[1])))+((float)((val9[3]*val7[1]))));\n        *(buf0+10) = ((*(buf0+10))+((float)((val9[0]*val4[2])))+((float)((val9[1]*val5[2])))+((float)((val9[2]*val6[2])))+((float)((val9[3]*val7[2]))));\n        *(buf0+11) = ((*(buf0+11))+((float)((val9[0]*val4[3])))+((float)((val9[1]*val5[3])))+((float)((val9[2]*val6[3])))+((float)((val9[3]*val7[3]))));\n        *(buf0+12) = ((*(buf0+12))+((float)((val10[0]*val4[0])))+((float)((val10[1]*val5[0])))+((float)((val10[2]*val6[0])))+((float)((val10[3]*val7[0]))));\n        *(buf0+13) = ((*(buf0+13))+((float)((val10[0]*val4[1])))+((float)((val10[1]*val5[1])))+((float)((val10[2]*val6[1])))+((float)((val10[3]*val7[1]))));\n        *(buf0+14) = ((*(buf0+14))+((float)((val10[0]*val4[2])))+((float)((val10[1]*val5[2])))+((float)((val10[2]*val6[2])))+((float)((val10[3]*val7[2]))));\n        *(buf0+15) = ((*(buf0+15))+((float)((val10[0]*val4[3])))+((float)((val10[1]*val5[3])))+((float)((val10[2]*val6[3])))+((float)((val10[3]*val7[3]))));\n      }\n      int alu37 = (alu0+alu1);\n      *((__fp164*)((((__fp16*)(val0))+alu37))) = (__fp164){((__fp16)((*(buf0+0)))),((__fp16)((*(buf0+1)))),((__fp16)((*(buf0+2)))),((__fp16)((*(buf0+3))))};\n      *((__fp164*)((((__fp16*)(val0))+(alu37+256)))) = (__fp164){((__fp16)((*(buf0+4)))),((__fp16)((*(buf0+5)))),((__fp16)((*(buf0+6)))),((__fp16)((*(buf0+7))))};\n      *((__fp164*)((((__fp16*)(val0))+(alu37+512)))) = (__fp164){((__fp16)((*(buf0+8)))),((__fp16)((*(buf0+9)))),((__fp16)((*(buf0+10)))),((__fp16)((*(buf0+11))))};\n      *((__fp164*)((((__fp16*)(val0))+(alu37+768)))) = (__fp164){((__fp16)((*(buf0+12)))),((__fp16)((*(buf0+13)))),((__fp16)((*(buf0+14)))),((__fp16)((*(buf0+15))))};\n    }\n  }\n}\n"
+796 Ops.PROGRAM dtypes.void [793, 794, 795] ProgramInfo(params=(%2, %86, %92), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
+797 Ops.SINK dtypes.void [458, 796]
 

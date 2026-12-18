@@ -1,11 +1,11 @@
-# tolk D89 golden=a8d8227d8ebe02e9754f3e8febf8459e
+# tolk D89 golden=9db0b2960ab2399ffdfad4c99145efb0
 0 Ops.CONST dtypes.weakint [] 8
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32)
 2 Ops.CAST dtypes.i32 [0] dtypes.i32
 3 Ops.RANGE dtypes.i32 [2] (AxisType.LOOP, 0)
 4 Ops.INDEX dtypes.f32 [1, 3]
 5 Ops.CONST dtypes.weakint [] 1
-6 Ops.ALLOC dtypes.f32 [5] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+6 Ops.BUFFER dtypes.f32 [5] ParamArg(slot=2, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 7 Ops.AFTER dtypes.f32 [6, 3]
 8 Ops.CONST dtypes.weakint [] 0
 9 Ops.CAST dtypes.i32 [8] dtypes.i32
@@ -15,7 +15,7 @@
 13 Ops.STORE dtypes.void [10, 12]
 14 Ops.CONST dtypes.weakint [] 16
 15 Ops.CAST dtypes.i32 [14] dtypes.i32
-16 Ops.ALLOC dtypes.f32 [5] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+16 Ops.BUFFER dtypes.f32 [5] ParamArg(slot=3, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 17 Ops.SPECIAL dtypes.i32 [15] "lidx0"
 18 Ops.AFTER dtypes.f32 [16, 17, 3]
 19 Ops.INDEX dtypes.f32 [18, 9]
@@ -47,7 +47,7 @@
 45 Ops.AFTER dtypes.f32 [6, 13, 44]
 46 Ops.INDEX dtypes.f32 [45, 9]
 47 Ops.LOAD dtypes.f32 [46]
-48 Ops.ALLOC dtypes.f32 [14] ParamArg(slot=2, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
+48 Ops.BUFFER dtypes.f32 [14] ParamArg(slot=5, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
 49 Ops.INDEX dtypes.f32 [48, 17]
 50 Ops.AFTER dtypes.f32 [16, 42]
 51 Ops.INDEX dtypes.f32 [50, 9]
@@ -75,54 +75,41 @@
 73 Ops.LOAD dtypes.u64 [72]
 74 Ops.REFPARAM dtypes.f32 [0, 73] ParamArg(slot=1, dtype=dtypes.f32)
 75 Ops.INDEX dtypes.f32 [74, 3]
-76 Ops.BUFFER dtypes.f32 [5] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-77 Ops.AFTER dtypes.f32 [76, 3]
-78 Ops.INDEX dtypes.f32 [77, 9]
-79 Ops.STORE dtypes.void [78, 12]
-80 Ops.BUFFER dtypes.f32 [5] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-81 Ops.AFTER dtypes.f32 [80, 17, 3]
-82 Ops.INDEX dtypes.f32 [81, 9]
-83 Ops.STORE dtypes.void [82, 12]
-84 Ops.AFTER dtypes.f32 [80, 83, 24]
-85 Ops.INDEX dtypes.f32 [84, 9]
-86 Ops.LOAD dtypes.f32 [85]
-87 Ops.INDEX dtypes.u64 [70, 9]
-88 Ops.LOAD dtypes.u64 [87]
-89 Ops.REFPARAM dtypes.f32 [28, 88] ParamArg(slot=0, dtype=dtypes.f32)
-90 Ops.INDEX dtypes.f32 [89, 37]
+76 Ops.INDEX dtypes.u64 [70, 9]
+77 Ops.LOAD dtypes.u64 [76]
+78 Ops.REFPARAM dtypes.f32 [28, 77] ParamArg(slot=0, dtype=dtypes.f32)
+79 Ops.INDEX dtypes.f32 [78, 37]
+80 Ops.LOAD dtypes.f32 [79]
+81 Ops.ADD dtypes.f32 [27, 80]
+82 Ops.STORE dtypes.void [26, 81]
+83 Ops.END dtypes.void [82, 24]
+84 Ops.AFTER dtypes.i32 [15, 83]
+85 Ops.RANGE dtypes.i32 [84] (AxisType.WEAK, 102)
+86 Ops.AFTER dtypes.f32 [6, 13, 85]
+87 Ops.INDEX dtypes.f32 [86, 9]
+88 Ops.LOAD dtypes.f32 [87]
+89 Ops.AFTER dtypes.f32 [16, 83]
+90 Ops.INDEX dtypes.f32 [89, 9]
 91 Ops.LOAD dtypes.f32 [90]
-92 Ops.ADD dtypes.f32 [86, 91]
-93 Ops.STORE dtypes.void [85, 92]
-94 Ops.END dtypes.void [93, 24]
-95 Ops.AFTER dtypes.i32 [15, 94]
-96 Ops.RANGE dtypes.i32 [95] (AxisType.WEAK, 102)
-97 Ops.AFTER dtypes.f32 [76, 79, 96]
-98 Ops.INDEX dtypes.f32 [97, 9]
-99 Ops.LOAD dtypes.f32 [98]
-100 Ops.BUFFER dtypes.f32 [14] ParamArg(slot=2, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
-101 Ops.INDEX dtypes.f32 [100, 17]
-102 Ops.AFTER dtypes.f32 [80, 94]
-103 Ops.INDEX dtypes.f32 [102, 9]
-104 Ops.LOAD dtypes.f32 [103]
-105 Ops.STORE dtypes.void [101, 104]
-106 Ops.BARRIER dtypes.void [105]
-107 Ops.AFTER dtypes.f32 [100, 106]
-108 Ops.INDEX dtypes.f32 [107, 96]
-109 Ops.LOAD dtypes.f32 [108]
-110 Ops.ADD dtypes.f32 [99, 109]
-111 Ops.STORE dtypes.void [98, 110]
-112 Ops.END dtypes.void [111, 96]
-113 Ops.AFTER dtypes.f32 [76, 112]
-114 Ops.INDEX dtypes.f32 [113, 9]
-115 Ops.LOAD dtypes.f32 [114]
-116 Ops.STORE dtypes.void [75, 115]
-117 Ops.BARRIER dtypes.void [116]
-118 Ops.END dtypes.void [117, 3]
-119 Ops.SINK dtypes.void [118] KernelInfo(name="reduce_rows", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)),), estimates=Estimates(ops=2320, lds=10240, mem=1056), optimized=True)
-120 Ops.IF dtypes.void [64, 75]
-121 Ops.ENDIF dtypes.void [120]
-122 Ops.LINEAR dtypes.void [14, 69, 5, 80, 76, 100, 8, 9, 70, 87, 88, 71, 72, 73, 15, 17, 28, 89, 0, 74, 101, 11, 12, 21, 22, 30, 31, 34, 35, 2, 64, 3, 23, 81, 82, 36, 83, 24, 32, 33, 37, 90, 91, 84, 85, 86, 92, 93, 94, 102, 103, 104, 95, 77, 105, 106, 107, 78, 79, 96, 97, 98, 99, 108, 109, 110, 111, 112, 113, 114, 115, 75, 120, 116, 121, 117, 118, 119]
-123 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void reduce_rows(device unsigned char* args_16, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  float buf0[1];\n  float buf1[1];\n  threadgroup __attribute__((aligned(16))) float buf2[16];\n  unsigned long val0 = (*(((device unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_16))+1));\n  int lidx0 = lid.x; /* 16 */\n  for (int Lidx0 = 0; Lidx0 < 8; Lidx0++) {\n    *(buf0+0) = 0.0f;\n    for (int Lidx1 = 0; Lidx1 < 2; Lidx1++) {\n      float val2 = (*(((device float*)(val0))+((Lidx1<<4)+lidx0+(Lidx0<<5))));\n      *(buf0+0) = ((*(buf0+0))+val2);\n    }\n    *(buf2+lidx0) = (*(buf0+0));\n    threadgroup_barrier(mem_flags::mem_threadgroup);\n    *(buf1+0) = 0.0f;\n    for (int Lidx102 = 0; Lidx102 < 16; Lidx102++) {\n      float val3 = (*(buf2+Lidx102));\n      *(buf1+0) = ((*(buf1+0))+val3);\n    }\n    if ((lidx0==0)) {\n      *(((device float*)(val1))+Lidx0) = (*(buf1+0));\n    }\n    threadgroup_barrier(mem_flags::mem_threadgroup);\n  }\n}"
-124 Ops.PROGRAM dtypes.void [119, 122, 123] ProgramInfo(local_size=(16, 1, 1), params=(%29, %1), globals=(0, 1), outs=(1,), ins=(0,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
-125 Ops.SINK dtypes.void [68, 124]
+92 Ops.STORE dtypes.void [49, 91]
+93 Ops.BARRIER dtypes.void [92]
+94 Ops.AFTER dtypes.f32 [48, 93]
+95 Ops.INDEX dtypes.f32 [94, 85]
+96 Ops.LOAD dtypes.f32 [95]
+97 Ops.ADD dtypes.f32 [88, 96]
+98 Ops.STORE dtypes.void [87, 97]
+99 Ops.END dtypes.void [98, 85]
+100 Ops.AFTER dtypes.f32 [6, 99]
+101 Ops.INDEX dtypes.f32 [100, 9]
+102 Ops.LOAD dtypes.f32 [101]
+103 Ops.STORE dtypes.void [75, 102]
+104 Ops.BARRIER dtypes.void [103]
+105 Ops.END dtypes.void [104, 3]
+106 Ops.SINK dtypes.void [105] KernelInfo(name="reduce_rows", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)),), estimates=Estimates(ops=2320, lds=10240, mem=1056), optimized=True)
+107 Ops.IF dtypes.void [64, 75]
+108 Ops.ENDIF dtypes.void [107]
+109 Ops.LINEAR dtypes.void [14, 69, 5, 6, 16, 48, 70, 71, 72, 73, 8, 9, 76, 77, 0, 74, 2, 11, 12, 15, 17, 21, 22, 28, 78, 30, 31, 34, 35, 49, 64, 3, 18, 19, 23, 36, 20, 24, 25, 26, 27, 32, 33, 37, 79, 80, 81, 82, 83, 89, 90, 91, 7, 10, 84, 92, 93, 94, 13, 85, 86, 87, 88, 95, 96, 97, 98, 99, 100, 101, 102, 75, 107, 103, 108, 104, 105, 106]
+110 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void reduce_rows(device unsigned char* args_16, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  float buf0[1];\n  float buf1[1];\n  threadgroup __attribute__((aligned(16))) float buf2[16];\n  unsigned long val0 = (*(((device unsigned long*)(args_16))+1));\n  unsigned long val1 = (*(((device unsigned long*)(args_16))+0));\n  int lidx0 = lid.x; /* 16 */\n  for (int Lidx0 = 0; Lidx0 < 8; Lidx0++) {\n    *(buf1+0) = 0.0f;\n    for (int Lidx1 = 0; Lidx1 < 2; Lidx1++) {\n      float val2 = (*(((device float*)(val1))+((Lidx1<<4)+lidx0+(Lidx0<<5))));\n      *(buf1+0) = ((*(buf1+0))+val2);\n    }\n    *(buf2+lidx0) = (*(buf1+0));\n    threadgroup_barrier(mem_flags::mem_threadgroup);\n    *(buf0+0) = 0.0f;\n    for (int Lidx102 = 0; Lidx102 < 16; Lidx102++) {\n      float val3 = (*(buf2+Lidx102));\n      *(buf0+0) = ((*(buf0+0))+val3);\n    }\n    if ((lidx0==0)) {\n      *(((device float*)(val0))+Lidx0) = (*(buf0+0));\n    }\n    threadgroup_barrier(mem_flags::mem_threadgroup);\n  }\n}"
+111 Ops.PROGRAM dtypes.void [106, 109, 110] ProgramInfo(local_size=(16, 1, 1), params=(%29, %1), globals=(0, 1), outs=(1,), ins=(0,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
+112 Ops.SINK dtypes.void [68, 111]
 

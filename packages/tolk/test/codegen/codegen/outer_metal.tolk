@@ -1,4 +1,4 @@
-# tolk D486 D501 golden=27a94fe729c32fb1e9ceb2d7fbd575f4
+# tolk D486 D501 golden=7a89472ffe289016e70128bf7445e739
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 1536
 2 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32)
@@ -72,8 +72,8 @@
 70 Ops.STORE dtypes.void [50, 69]
 71 Ops.AFTER dtypes.void [0, 70]
 72 Ops.SINK dtypes.void [71] KernelInfo(name="E_3_4_32_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), estimates=Estimates(ops=1536, lds=12416, mem=6464), optimized=True)
-73 Ops.LINEAR dtypes.void [44, 45, 28, 29, 46, 47, 48, 32, 33, 51, 52, 10, 11, 56, 57, 14, 15, 16, 53, 54, 55, 3, 4, 5, 6, 7, 9, 17, 58, 8, 12, 13, 59, 60, 1, 49, 0, 61, 63, 65, 67, 62, 64, 66, 68, 69, 18, 19, 20, 50, 70, 71, 72]
-74 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_3_4_32_4(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));\n  int lidx1 = lid.y; /* 32 */\n  float val3 = (*(((device float*)(val1))+lidx1));\n  int gidx0 = gid.x; /* 3 */\n  int lidx0 = lid.x; /* 4 */\n  int alu0 = ((gidx0<<4)+(lidx0<<2));\n  float4 val4 = (*((device float4*)((((device float*)(val2))+alu0))));\n  *((device float4*)((((device float*)(val0))+(alu0+(lidx1*48))))) = float4((val3*val4.x),(val3*val4.y),(val3*val4.z),(val3*val4.w));\n}"
+73 Ops.LINEAR dtypes.void [44, 45, 46, 28, 29, 47, 48, 32, 33, 51, 52, 14, 15, 16, 53, 54, 55, 10, 11, 56, 57, 3, 4, 5, 6, 7, 8, 9, 12, 13, 17, 58, 59, 60, 0, 1, 49, 18, 19, 20, 50, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]
+74 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_3_4_32_4(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+1));\n  int lidx1 = lid.y; /* 32 */\n  float val2 = (*(((device float*)(val1))+lidx1));\n  unsigned long val3 = (*(((device unsigned long*)(args_24))+2));\n  int gidx0 = gid.x; /* 3 */\n  int lidx0 = lid.x; /* 4 */\n  int alu0 = ((gidx0<<4)+(lidx0<<2));\n  float4 val4 = (*((device float4*)((((device float*)(val3))+alu0))));\n  *((device float4*)((((device float*)(val0))+(alu0+(lidx1*48))))) = float4((val2*val4.x),(val2*val4.y),(val2*val4.z),(val2*val4.w));\n}"
 75 Ops.PROGRAM dtypes.void [72, 73, 74] ProgramInfo(global_size=(3, 1, 1), local_size=(4, 32, 1), params=(%2, %22, %25), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 76 Ops.SINK dtypes.void [43, 75]
 

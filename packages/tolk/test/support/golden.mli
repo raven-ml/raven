@@ -1,20 +1,15 @@
 (** Goldens: outputs of tinygrad, recorded by [test/gen/generate.py].
 
-    A golden is a file [<name>.golden] beside the suite that reads it: its
-    body and a final newline. A suite lists its goldens
-    and their {{!tolk}[.tolk]} files in its stanza's [deps], which copies them
-    beside its executable, and names
-    them by file name. A relative file name is read from there, whatever the
-    working directory.
+    A golden is a file [<name>.golden] beside the suite that reads it: its body
+    and a final newline. A suite lists its goldens and their {{!tolk}[.tolk]}
+    files in its stanza's [deps], which copies them beside its executable, and
+    names them by file name. A relative file name is read from there, whatever
+    the working directory.
 
     Each function here reads its golden when the test runs, except {!cases},
     which reads it when the suite is declared, to make its rows. A file that
     cannot be read raises [Sys_error], and one that is not a golden raises
-    [Failure].
-
-    A golden's [BufferizeOpts(...)] reads as the [StageOpts(...)] of the same
-    stage: [removable] is [True] by default in the first and [False] in the
-    second. A [.tolk]'s hash is of the golden's text as it is on disk. *)
+    [Failure]. *)
 
 (** {1:tolk Tolk's output}
 
@@ -42,9 +37,9 @@
     hash, for the header. *)
 
 val updating : bool
-(** [updating] is whether this run has windtrap's [-u], which writes each
-    output that differs from its golden as a [.tolk]. A suite whose golden is
-    compared in parts records the whole output only then. *)
+(** [updating] is whether this run has windtrap's [-u], which writes each output
+    that differs from its golden as a [.tolk]. A suite whose golden is compared
+    in parts records the whole output only then. *)
 
 val body : string -> string
 (** [body file] is the body of [file]'s [.tolk] when one exists, else of the

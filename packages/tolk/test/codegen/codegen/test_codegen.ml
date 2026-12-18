@@ -588,6 +588,7 @@ let variable_of uops slot =
    its whole loop. *)
 let keeps_writes row =
   let k = kernel row and u = lowered row in
+  let stored l = List.map (fun (slot, i, v) -> (slot, i, Run.stored v)) l in
   let whole =
     match (kernel_info u).split with
     | None -> []
@@ -598,10 +599,14 @@ let keeps_writes row =
         let hi = Shape.sym_infer s.iterations (Kernel_opts.variables k) in
         [ (name s.lo, `Int Bigint.zero); (name s.hi, `Int (Bigint.of_int hi)) ]
   in
-  equal (list Kernel_opts.write) (Kernel_opts.writes k)
-    (Interpreter.writes
-       ~vars:(whole @ bound k)
-       ~buffers:(Kernel_opts.inputs k) u)
+  let buffers =
+    List.map
+      (fun (slot, l) -> (slot, Array.map Run.stored l))
+      (Kernel_opts.inputs k)
+  in
+  equal (list Kernel_opts.write)
+    (stored (Kernel_opts.writes k))
+    (Interpreter.writes ~vars:(whole @ bound k) ~buffers u)
 
 (* The kernels that lower to stores alone, but that the interpreter does not
    read, each with its reason. *)
@@ -2627,18 +2632,14 @@ let slots_of op nodes =
     nodes
   |> List.sort compare
 
-let weak u = Dtype.equal (Ops.dtype u) Weak_int
+(* [nodes] hold [n] buffers, each of a slot of its own, and no allocation. *)
+let numbered_apart n nodes =
+  let slots = slots_of Buffer nodes in
+  equal int ~msg:"buffers" n (List.length slots);
+  equal int ~msg:"slots" n (List.length (List.sort_uniq compare slots));
+  equal (list int) ~msg:"allocations" [] (slots_of Alloc nodes)
 
-(* The constants a kernel stores, each committed to its type by a cast. *)
-let stored_constants row =
-  List.filter_map
-    (fun u ->
-      if is Store u then
-        let v = Ops.nth u 1 in
-        let v = if is Cast v then Ops.nth v 0 else v in
-        match Ops.arg v with Const c -> Some c | _ -> None
-      else None)
-    (lowered_nodes row)
+let weak u = Dtype.equal (Ops.dtype u) Weak_int
 
 let lowering_claims =
   group "the lowered recorded kernels"
@@ -2650,7 +2651,9 @@ let lowering_claims =
         "so does an unbounded loop, which keeps its condition" (fun row ->
           ends_with_a_barrier Backedge row;
           let e = one_ending Backedge row in
-          equal Uops.uop ~msg:"the condition" (Shape.param 2 Bool) (Ops.nth e 2));
+          equal Uops.uop ~msg:"the condition"
+            (Shape.param ~addrspace:Alu 2 Bool)
+            (Ops.nth e 2));
       claim "shared_backedge_two_buffers"
         "a loop that reads another local buffer needs no barrier" (fun row ->
           not_equal
@@ -2661,17 +2664,10 @@ let lowering_claims =
         "a barrier already there is kept alone"
         (ends_with_a_barrier Backedge);
       claim "explicit_local_slots"
-        "an accumulator and a staged buffer take the slots after the kernel's"
-        (fun row ->
-          equal (list int) [ 17; 18; 19 ] (slots_of Alloc (lowered_nodes row)));
-      claim "anonymous_local"
-        "a local buffer is allocated until the program declares it" (fun row ->
-          equal (list int) ~msg:"lowered" [ 17 ]
-            (slots_of Alloc (lowered_nodes row));
-          equal (list int) ~msg:"linearized, allocated" []
-            (slots_of Alloc (instructions row));
-          equal (list int) ~msg:"linearized, declared" [ 17 ]
-            (slots_of Buffer (instructions row)));
+        "a local buffer, an accumulator and a staged buffer take a slot each"
+        (fun row -> numbered_apart 3 (lowered_nodes row));
+      claim "anonymous_local" "a local allocation is lowered to a buffer"
+        (fun row -> numbered_apart 1 (lowered_nodes row));
       claim "weak_index_store" "leaves a weak type only to constants"
         (fun row ->
           equal (list Uops.uop) []
@@ -2700,9 +2696,13 @@ let lowering_claims =
           equal (slist int compare) [ 1; 2 ] (List.map snd variables));
       claim "comparison_extrema" "folds comparisons with the bounds of a long"
         (fun row ->
-          equal (list Dtypes.const)
-            [ `Bool false; `Bool true; `Bool true; `Bool false ]
-            (stored_constants row));
+          let bytes =
+            List.map (fun i -> `Int (Bigint.of_int i)) [ 0; 1; 1; 0 ]
+          in
+          (* no variable is bound: none is left *)
+          equal (list Kernel_opts.write)
+            (List.mapi (fun i v -> (0, i, v)) bytes)
+            (Interpreter.writes ~vars:[] ~buffers:[] (lowered row)));
     ]
 
 (* Whole graphs *)
@@ -2870,6 +2870,31 @@ let gated_stores =
           in
           gated_store_inside_its_if
             [ Ops.store (gated_index 0) forty_two; Ops.store ungated forty_two ]);
+    ]
+
+(* [O[i] = p[i] + 1] over [i < 10], [p] the positive part of 7 halves held as
+   floats, padded by one element before and two after: the pad selects 0 where
+   its index is masked. *)
+let padded_positive_part () =
+  let i = Ops.range ~axis_type:Weak (Int 10) [ 0 ] in
+  let inside = Ops.O.((i >= Ops.int 1) land (i < Ops.int 8)) in
+  let at = Shape.valid Ops.O.(i - Ops.int 1) inside in
+  let half = Ops.index (Shape.param ~shape:[ Int 7 ] 1 Float16) [ at ] in
+  let x = Ops.cast half Float32 in
+  let zero = Ops.float ~dtype:Float32 0. in
+  let positive = Ops.alu zero Max [ x ] in
+  let out = Shape.param ~shape:[ Int 10 ] 0 Float32 in
+  let v = Ops.add (Ops.where inside positive zero) (Ops.int 1) in
+  [ Ops.store (Ops.index out [ i ]) v ]
+
+let gated_loads =
+  group "gated loads"
+    [
+      test "a pad of a positive part gates its load alone" (fun () ->
+          let uops = instructions_of (padded_positive_part ()) in
+          equal int ~msg:"selections, the maximum's" 1 (count Where uops);
+          let gated u = Ops.op u = Load && List.length (Ops.src u) = 3 in
+          equal int ~msg:"gated loads" 1 (List.length (List.filter gated uops)));
     ]
 
 let divisions =
@@ -7204,6 +7229,65 @@ let holds_lanes rows cols () =
     (List.assoc 0
        (Run.on_host prg [ (1, float_values x); (2, float_values y) ]))
 
+(* The square of [x] where [m] and not [l], two stored masks, and of [y]
+   elsewhere, beside the mask they make, stored too, over [rows * cols] lanes,
+   both axes upcast whole: every row reads [m], of [cols] elements. *)
+let masked_kernel rows cols =
+  let n = rows * cols in
+  let open Ops.O in
+  let param slot n dt = Shape.param ~shape:[ Int n ] slot dt in
+  let i = Ops.range ~axis_type:Weak (Int rows) [ 0 ] in
+  let j = Ops.range ~axis_type:Weak (Int cols) [ 1 ] in
+  let at slot dt = Ops.index (param slot n dt) [ (i * int cols) + j ] in
+  let mask =
+    Ops.index (param 4 cols Bool) [ j ] land Ops.logical_not (at 5 Bool)
+  in
+  let picked = Ops.where mask (at 2 Float32) (at 3 Float32) in
+  let whole axis =
+    Opt.Split { axis; amount = 0; target = Upcast; top = false }
+  in
+  let stores =
+    [ Ops.store (at 0 Float32) (picked * picked); Ops.store (at 1 Bool) mask ]
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:[ whole 1; whole 0 ] ())
+    [ Ops.end_ (Ops.group stores) [ i; j ] ]
+
+(* A mask read from memory is a vector as any other value read there: what it
+   selects, and what is computed from that, stay on vectors. *)
+let selects_by_masks (rows, cols) =
+  let n = rows * cols in
+  let prg = Codegen.to_program (masked_kernel rows cols) (Lazy.force host) in
+  let apart u =
+    Op.Set.mem (Ops.op u) Op.Set.elementwise
+    && Shape.shape_opt u = Some []
+    && List.mem (Ops.dtype u) Dtype.[ Float32; Bool ]
+  in
+  equal (list op_w) []
+    (List.map Ops.op (List.filter apart (Ops.src (Ops.nth prg 1))));
+  let m j = j mod 3 <> 0 and l k = k mod 5 = 1 in
+  let x k = Float.of_int ((k * 7 mod 11) - 5)
+  and y k = Float.of_int ((k * 5 mod 9) - 4) in
+  let mask k = m (k mod cols) && not (l k) in
+  let picked k = if mask k then x k else y k in
+  let bools n f = Array.init n (fun k -> `Bool (f k)) in
+  let written =
+    Run.on_host prg
+      [
+        (2, float_values (Array.init n x));
+        (3, float_values (Array.init n y));
+        (4, bools cols m);
+        (5, bools n l);
+      ]
+  in
+  equal (array Dtypes.value)
+    (float_values (Array.init n (fun k -> picked k *. picked k)))
+    (List.assoc 0 written);
+  let byte b = `Int (if b then Bigint.one else Bigint.zero) in
+  equal ~msg:"the mask's bytes" (array Dtypes.value)
+    (Array.init n (fun k -> byte (mask k)))
+    (List.assoc 1 written)
+
 (* A dot product of 2 rows of [n] float64 pairs, the rows' axis upcast whole and
    the reduce unrolled: a sum of each row's [n] lanes of products. *)
 let dot_kernel n =
@@ -7939,6 +8023,10 @@ let vectors =
         ~id:(fun (rows, cols) -> Printf.sprintf "%d by %d lanes" rows cols)
         [ (12, 3); (4, 3) ]
         (fun (rows, cols) -> holds_lanes rows cols ());
+      cases "a host selection by stored masks computes no lane apart"
+        ~id:(fun (rows, cols) -> Printf.sprintf "%d by %d lanes" rows cols)
+        [ (2, 3); (2, 8); (4, 16) ]
+        selects_by_masks;
       cases "a host program of n lanes computes one vector"
         ~id:(Printf.sprintf "%d lanes") [ 3; 5; 7; 9; 12; 15; 16 ] (fun n ->
           selects_lanes n ());
@@ -8842,7 +8930,7 @@ let literals_compute dtype =
                       (Format.asprintf "%s %a %s"
                          (Bigint.to_string (Dtype.Value.to_z x))
                          Op.pp op (Bigint.to_string c))
-                    Dtypes.value want got.(j)
+                    Dtypes.value (Run.stored want) got.(j)
               | _ -> ())
             xs)
         cases)
@@ -10482,7 +10570,9 @@ let calls =
                 | _ -> None)
               (Ops.toposort ~calls:Skip (Ops.nth prg 1))
           in
-          equal (list int) [ 0 ] registers;
+          (* the sum's accumulator is allocated at 0, then numbered as a buffer
+             after it *)
+          equal (list int) [ 1 ] registers;
           equal (array Dtypes.value)
             (int_values [ 4; 10 ])
             (List.assoc 0 (Run.on_host prg [ (1, int_values [ 3; 2; 1; 4 ]) ])));
@@ -10529,8 +10619,8 @@ let calls =
           let body = Ops.sink [ Ops.store (first_cell p) (i32 1) ] in
           let c = int_param ~name:"C" 0 1 in
           let k = named_kernel "unnamed" [ Ops.call body [ first_cell c ] ] in
-          raises_match (Exn.invalid_arg ~sub:"needs a name") (fun () ->
-              Codegen.to_program k (Lazy.force host)));
+          raises_match (Exn.invalid_arg ~sub:"needs a body with a name")
+            (fun () -> Codegen.to_program k (Lazy.force host)));
       test "a kernel reads what a call writes to local memory after a barrier"
         (fun () ->
           let hip = renderer_for (target "AMD" "HIP" "gfx1100") in
@@ -12468,7 +12558,6 @@ let lanes_and_threads =
           ("R[r]; R[r + 1]", scratch_next, iota 8, upcast 0 4);
           ("S[0] = T[r]", register_table, [], upcast 0 4);
           ("S[0] = T[1] valid where r < 4", valid_where_low_load, [], upcast 0 8);
-          ("R[0] = 5 valid where r < 4", valid_where_low, [], upcast 0 4);
           ("a count to r + 1", to_step, iota 4, upcast 0 2);
           ("a count to T[r]", to_table, iota 4, upcast 0 2);
           ("R[0] = A[8i] then a sum, i upcast", then_reduce, iota 32, upcast 0 2);
@@ -12514,6 +12603,12 @@ let lanes_and_threads =
             iota 32,
             upcast 1 4,
             List.init 4 (fun i -> (64 * i) + 28) );
+          (* every store is gated by [r < 4], so the loop runs 4 trips *)
+          ( "R[0] = 5 valid where r < 4",
+            valid_where_low,
+            [],
+            upcast 0 4,
+            [ 5; 5; 5; 5; 0; 0; 0; 0 ] );
         ]
         (fun (_, k, inputs, opt, expected) ->
           writes (k [ opt ]) inputs [ expected ] ());
@@ -12936,16 +13031,13 @@ let gate_after_store () =
   let v = Ops.O.(element a (Shape.valid (Ops.int 0) g) + Ops.int 1) in
   effect_kernel [ Ops.end_ (Ops.store (element b i) v) [ i ] ]
 
-(* [B[0] = [2][i]], [i] a 0 after [A[0] += 1]: the lane is read after the
-   store. *)
-let stack_at_ordered () =
-  let a = int_param ~name:"A" 0 1 and b = int_param ~name:"B" 1 1 in
-  let incr =
-    Ops.store (first_cell a) Ops.O.(Ops.load (first_cell a) [] + Ops.int 1)
-  in
-  let i = Ops.after (i32 0) [ incr ] in
-  let lanes = Ops.v Op.Stack ~src:[ i32 2 ] in
-  effect_kernel [ Ops.store (first_cell b) (Ops.index lanes [ i ]) ]
+(* [A[r] = [7][0 if r < 2]] over [r < 4]. *)
+let stack_at_masked () =
+  let a = int_param ~name:"A" 0 4 and r = effect_loop 4 0 in
+  let i = Shape.valid (i32 0) Ops.O.(r < Ops.int 2) in
+  let lanes = Ops.v Op.Stack ~src:[ i32 7 ] in
+  effect_kernel
+    [ Ops.end_ (Ops.store (element a r) (Ops.index lanes [ i ])) [ r ] ]
 
 (* The table [[1; 2]; [3; 4]]. *)
 let table22 () =
@@ -12963,15 +13055,15 @@ let table_two_axes () =
   in
   effect_kernel [ Ops.end_ st [ j; i ] ]
 
-(* [B[0] = T[A[1]][j]], [j] a 1 after [A[0] += 1]. *)
+(* [B[0] = T[A[1]][1]] and [A[0] += 1]. *)
 let table_ordered_axis () =
   let a = int_param ~name:"A" 0 2 and b = int_param ~name:"B" 1 1 in
   let incr =
     Ops.store (first_cell a) Ops.O.(Ops.load (first_cell a) [] + Ops.int 1)
   in
-  let j = Ops.after (i32 1) [ incr ] in
   let row = Ops.load (element a (Ops.int 1)) [] in
-  effect_kernel [ Ops.store (first_cell b) (Ops.index (table22 ()) [ row; j ]) ]
+  effect_kernel
+    [ Ops.store (first_cell b) (Ops.index (table22 ()) [ row; i32 1 ]); incr ]
 
 (* [B[0] = T[A[0]][A[1]]], one index after the other. *)
 let table_row_then_lane () =
@@ -12980,26 +13072,30 @@ let table_row_then_lane () =
   let row = Ops.index (table22 ()) [ load 0 ] in
   effect_kernel [ Ops.store (first_cell b) (Ops.index row [ load 1 ]) ]
 
-(* Lane [j] of [n] is [A[j]] read after [A[j] = 7 + 2j]. *)
+(* The stores [A[j] = 7 + 2j] for [j < n], and the [n] lanes [A[j]] each read
+   after its own. *)
 let stored_lanes a n =
-  Shape.stack
-    (List.init n (fun j ->
-         let st = Ops.store (element a (Ops.int j)) (Ops.int (7 + (2 * j))) in
-         Ops.load (element (Ops.after a [ st ]) (Ops.int j)) []))
+  let stores =
+    List.init n (fun j ->
+        Ops.store (element a (Ops.int j)) (Ops.int (7 + (2 * j))))
+  in
+  let read j st = Ops.load (element (Ops.after a [ st ]) (Ops.int j)) [] in
+  (stores, Shape.stack (List.mapi read stores))
 
-(* [A[2] = L[0]], [L] two stored lanes: both stores run. *)
+(* [A[2] = L[0]], [L] two stored lanes. *)
 let lane_of_stored () =
   let a = int_param ~name:"A" 0 3 in
-  let l = stored_lanes a 2 in
-  effect_kernel [ Ops.store (element a (Ops.int 2)) (Ops.index l [ i32 0 ]) ]
+  let stores, l = stored_lanes a 2 in
+  let st = Ops.store (element a (Ops.int 2)) (Ops.index l [ i32 0 ]) in
+  effect_kernel (st :: stores)
 
-(* [A[4 + i] = L[i]] over [i < 2], [L] four stored lanes: every store runs. *)
+(* [A[4 + i] = L[i]] over [i < 2], [L] four stored lanes. *)
 let lanes_of_stored () =
   let a = int_param ~name:"A" 0 6 in
   let i = effect_loop 2 0 in
-  let l = stored_lanes a 4 in
+  let stores, l = stored_lanes a 4 in
   let st = Ops.store (element a Ops.O.(Ops.int 4 + i)) (Ops.index l [ i ]) in
-  effect_kernel [ Ops.end_ st [ i ] ]
+  effect_kernel (Ops.end_ st [ i ] :: stores)
 
 (* [A[r] = B[r + o] + 1] over an upcast [r < 4], [o] a 0 after [C[0] = 5]: each
    lane reads at its own address, after the store. *)
@@ -13053,6 +13149,200 @@ let shaped_after_counted () =
   let lane k = Ops.index s [ Ops.int k ] in
   effect_kernel [ Ops.store (first_cell b) Ops.O.(lane 0 + lane 1) ]
 
+(* [A[i + 1] = A[i]] over [i < 4]. *)
+let copies_forward () =
+  let a = int_param ~name:"A" 0 5 in
+  let i = effect_loop 4 0 in
+  let st = Ops.store (element a Ops.O.(i + Ops.int 1)) (element a i) in
+  effect_kernel [ Ops.end_ st [ i ] ]
+
+(* [A[1] = [7; 7; 7][A[0] % 3]] after [A[0] = 1]: the index of an expansion
+   waits on the store. *)
+let expansion_after_store () =
+  let a = int_param ~name:"A" 0 2 in
+  let a = Ops.after a [ Ops.store (first_cell a) (i32 1) ] in
+  let i = Ops.O.(Ops.load (first_cell a) [] % Ops.int 3) in
+  let sevens = Shape.expand (Ops.v Op.Stack ~src:[ i32 7 ]) [ Ops.Int 3 ] in
+  effect_kernel [ Ops.store (element a (Ops.int 1)) (Ops.index sevens [ i ]) ]
+
+(* [O[0] = C[1]], read where [F[0]] holds, after [S[0] = 77], where [F[1]]
+   holds. *)
+let gated_before_and_after () =
+  let o = int_param ~name:"O" 0 1
+  and f = Shape.param ~shape:[ Int 2 ] ~name:"F" 1 Bool
+  and s = int_param ~name:"S" 2 1
+  and c = int_param ~name:"C" 3 2 in
+  let flag k = element f (Ops.int k) in
+  let before = Shape.valid (Ops.int 1) (flag 0) in
+  let st = Ops.store (first_cell s) (i32 77) in
+  let at = Shape.valid (Ops.after before [ st ]) (flag 1) in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.store (first_cell o) (element c at) ]
+
+(* [C[i] = S[i] + S[i + n / 2]] over [i < n / 2], [S] a register stage over [r <
+   n] of [A + 1], four elements padded to [n], plus [r % 2] where [split]. *)
+let padded_stage (n, (before, after), split) () =
+  let c = int_param ~name:"C" 0 (n / 2) and a = int_param ~name:"A" 1 4 in
+  let r = effect_loop n 1 and i = effect_loop (n / 2) 0 in
+  let one_more = Ops.add (Ops.index a []) (Ops.int 1) in
+  let padded = Shape.pad one_more [ Some (Ops.Int before, Ops.Int after) ] in
+  let v = Ops.index padded [ r ] in
+  let v =
+    if split then Ops.add v (Ops.cast Ops.O.(r % Ops.int 2) Int32) else v
+  in
+  let stage =
+    Ops.v ~src:[ v; r ]
+      ~arg:(Stage { device = None; addrspace = Reg; keep = Whole })
+      Op.Stage
+  in
+  let at k = Ops.index stage [ Ops.add i (Ops.int k) ] in
+  effect_kernel
+    [ Ops.end_ (Ops.store (element c i) (Ops.add (at 0) (at (n / 2)))) [ i ] ]
+
+(* [B[i] = (A + A)[i - 1]], 0 where [i - 1] is past [A]'s 4 elements, over [i <
+   6]: the sum is one vector on a host. *)
+let vector_at_masked () =
+  let b = int_param ~name:"B" 0 6 and a = int_param ~name:"A" 1 4 in
+  let i = effect_loop 6 0 in
+  let inside = Ops.O.((i >= Ops.int 1) land (i < Ops.int 5)) in
+  let at = Shape.valid Ops.O.(i - Ops.int 1) inside in
+  let whole = Ops.index a [] in
+  let v = Ops.index (Ops.add whole whole) [ at ] in
+  effect_kernel [ Ops.end_ (Ops.store (element b i) v) [ i ] ]
+
+(* [B[0] = C[A[0]]], [A[0]] an index no load reads. *)
+let read_coordinate () =
+  let a = int_param ~name:"A" 0 1
+  and b = int_param ~name:"B" 1 1
+  and c = int_param ~name:"C" 2 3 in
+  effect_kernel [ Ops.store (first_cell b) (element c (first_cell a)) ]
+
+(* [R[0] = A[0]], then [S[0] = A[1]], then [B[0] = R[0] + S[0]]: [R] is
+   allocated and [S] a buffer, registers of one slot. *)
+let allocation_beside_buffer () =
+  let b = int_param ~name:"B" 0 1 and a = int_param ~name:"A" 1 2 in
+  let r = Shape.alloc ~slot:(-1) ~addrspace:Reg [ Int 1 ] Int32
+  and s = Shape.placeholder ~slot:(-1) ~addrspace:Reg [ 1 ] Int32 in
+  let r = Ops.after r [ Ops.store (first_cell r) (first_cell a) ] in
+  let set =
+    Ops.store (first_cell (Ops.after s [ r ])) (element a (Ops.int 1))
+  in
+  let sum =
+    Ops.O.(first_cell (Ops.after r [ set ]) + first_cell (Ops.after s [ set ]))
+  in
+  effect_kernel [ Ops.store (first_cell b) sum ]
+
+(* Booleans in storage
+
+   A boolean is a byte that is not 0: whatever bytes storage holds, a load reads
+   0 or 1 from them, and a store writes 0 or 1. *)
+
+let bool_param ~name slot n = Shape.param ~shape:[ Int n ] ~name slot Bool
+let any_bytes = [ 0; 1; 2; 255; 128; 0; 7; 1 ]
+let as_bits = List.map (fun b -> if b = 0 then 0 else 1)
+
+(* [C[i] = int B[i]] and [N[i] = not B[i]] over a weak [i < 8]. *)
+let reads_booleans opts () =
+  let c = int_param ~name:"C" 0 8
+  and n = bool_param ~name:"N" 1 8
+  and b = bool_param ~name:"B" 2 8 in
+  let i = Ops.range ~axis_type:Weak (Int 8) [ 0 ] in
+  let v = element b i in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:opts ())
+    [
+      Ops.end_
+        (Ops.group
+           [
+             Ops.store (element c i) (Ops.cast v Int32);
+             Ops.store (element n i) (Ops.logical_not v);
+           ])
+        [ i ];
+    ]
+
+(* [C[0]] counts the bytes of [W], four uint32, that are not 0: each is read
+   through a bitcast of [W] to booleans. *)
+let reads_bitcast_booleans () =
+  let c = int_param ~name:"C" 0 1
+  and w = Shape.param ~shape:[ Int 4 ] ~name:"W" 1 Uint32 in
+  let i = Ops.range ~axis_type:Weak (Int 16) [ 0 ] in
+  let v = Ops.load (element (Ops.bitcast w Bool) i) [] in
+  effect_kernel
+    [ Ops.store (first_cell c) (Ops.reduce (Ops.cast v Int32) Op.Add [ i ]) ]
+
+(* [N[0] = not B[0]] by a call that is passed both, and [C[0] = int B[1]]. *)
+let passes_booleans () =
+  let negate =
+    let out = bool_param ~name:"out" 0 1 and x = bool_param ~name:"x" 1 1 in
+    Ops.sink [ Ops.store (first_cell out) (Ops.logical_not (first_cell x)) ]
+  in
+  let c = int_param ~name:"C" 0 1
+  and n = bool_param ~name:"N" 1 1
+  and b = bool_param ~name:"B" 2 2 in
+  named_kernel "passes_booleans"
+    [
+      Ops.call (named "negate" negate) [ first_cell n; first_cell b ];
+      Ops.store (first_cell c) (Ops.cast (element b (Ops.int 1)) Int32);
+    ]
+
+(* [C[0] = int R[0]], [R] a register of one boolean, set to [B[0]]. *)
+let keeps_a_boolean () =
+  let c = int_param ~name:"C" 0 1 and b = bool_param ~name:"B" 1 1 in
+  let r = Shape.alloc ~slot:2 ~addrspace:Reg [ Int 1 ] Bool in
+  let r = Ops.after r [ Ops.store (first_cell r) (first_cell b) ] in
+  effect_kernel
+    [ Ops.store (first_cell c) (Ops.cast (Ops.load (first_cell r) []) Int32) ]
+
+let stored_booleans =
+  let negated = List.map (fun b -> 1 - b) (as_bits any_bytes) in
+  let reads opts =
+    writes (reads_booleans opts)
+      [ (2, int_values any_bytes) ]
+      [ as_bits any_bytes; negated ]
+  in
+  group "booleans in storage, on the host"
+    [
+      test "a byte that is not 0 reads as true, and true is stored as 1"
+        (reads []);
+      test "in lanes too" (reads [ upcast 0 4 ]);
+      test "through a bitcast of words"
+        (writes reads_bitcast_booleans
+           [ (1, int_values [ 0x0200ff00; 0; 1; 0x80808080 ]) ]
+           [ [ 7 ] ]);
+      test "where a call is passed the storage"
+        (writes passes_booleans [ (2, int_values [ 4; 2 ]) ] [ [ 1 ]; [ 0 ] ]);
+      test "through a register"
+        (writes keeps_a_boolean [ (1, int_values [ 255 ]) ] [ [ 1 ] ]);
+    ]
+
+(* Divisions by 0 of a 64-bit integer held as two words, whose quotient is
+   computed a bit at a time. *)
+let emulated_by_zero dt =
+  let xs = int_samples dt in
+  let n = Array.length xs in
+  let zeros = Array.make n (`Int Bigint.zero) in
+  let ops = Op.[ Div; Mod; Truncdiv; Truncmod ] in
+  let at slot = Shape.param ~shape:[ Int n ] slot dt in
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let a = element (at 4) i and b = element (at 5) i in
+  let k =
+    let store slot op = Ops.store (element (at slot) i) (Ops.alu a op [ b ]) in
+    effect_kernel [ Ops.end_ (Ops.group (List.mapi store ops)) [ i ] ]
+  in
+  Setting.context [ B (Setting.emulated_dtypes, [ "long" ]) ] @@ fun () ->
+  let out = compiled_on Rig.host (Lazy.force host) k [ (4, xs); (5, zeros) ] in
+  let value op x =
+    match Ops.exec_alu op dt [ (x :> Dtype.const); `Int Bigint.zero ] with
+    | #Dtype.value as v -> v
+    | `Invalid -> fail "an integer division has a value"
+  in
+  List.iteri
+    (fun slot op ->
+      equal ~msg:(Op.name op) (array Dtypes.value)
+        (Array.map (value op) xs)
+        (List.assoc slot out))
+    ops
+
 let hand_written =
   group "hand-written kernels on the host"
     [
@@ -13088,11 +13378,54 @@ let hand_written =
         (writes simplified_read [ (0, int_values [ 3 ]) ] [ [ 7 ]; [ 14 ] ]);
       test "a gate ordered after a store keeps it"
         (writes gate_after_store [ (0, int_values [ 3 ]) ] [ [ 7 ]; [ 1; 1 ] ]);
-      test "a stack's lane read at an index after a store reads after it"
-        (writes stack_at_ordered [ (1, int_values [ 9 ]) ] [ [ 1 ]; [ 2 ] ]);
+      test "a stack read at a masked index is 0"
+        (writes stack_at_masked
+           [ (0, int_values [ 5; 5; 5; 5 ]) ]
+           [ [ 7; 7; 0; 0 ] ]);
+      cases "a padded value staged in registers holds its padding"
+        ~id:(fun ((n, _, _), _) -> string_of_int n)
+        [
+          ((6, (1, 1), false), [ 3; 5; 2 ]); ((8, (0, 4), true), [ 1; 4; 3; 6 ]);
+        ]
+        (fun (row, expected) ->
+          writes (padded_stage row)
+            [ (1, int_values [ 0; 1; 2; 3 ]) ]
+            [ expected ] ());
+      cases "a read gated before and after a store keeps the store"
+        ~id:(fun (f, g) -> Printf.sprintf "%b, %b" f g)
+        [ (false, true); (true, false) ]
+        (fun (f, g) ->
+          let flags = [ Bool.to_int f; Bool.to_int g ] in
+          writes gated_before_and_after
+            [
+              (0, int_values [ -9 ]);
+              (1, int_values flags);
+              (3, int_values [ 7; 29 ]);
+            ]
+            [ [ 0 ]; flags; [ 77 ] ] ());
+      test "a vector read at a masked index is 0"
+        (writes vector_at_masked
+           [ (1, int_values [ 1; 2; 3; 4 ]) ]
+           [ [ 0; 2; 4; 6; 8; 0 ] ]);
+      test "each step reads what the step before stored"
+        (writes copies_forward
+           [ (0, int_values [ 1; 2; 3; 4; 5 ]) ]
+           [ [ 1; 1; 1; 1; 1 ] ]);
+      test "an expansion read at an index after a store keeps the store"
+        (writes expansion_after_store [] [ [ 1; 7 ] ]);
+      test "an index no load reads is loaded" (fun () ->
+          Setting.context
+            [ B (Setting.check_oob, false) ]
+            (writes read_coordinate
+               [ (0, int_values [ 2 ]); (2, int_values [ 10; 11; 12 ]) ]
+               [ [ 2 ]; [ 12 ] ]));
+      test "an allocation and a buffer of one slot are two registers"
+        (writes allocation_beside_buffer [ (1, int_values [ 2; 3 ]) ] [ [ 5 ] ]);
+      cases "an emulated 64-bit division by 0 is 0, its remainder the dividend"
+        ~id:Dtype.name [ Dtype.Int64; Uint64 ] emulated_by_zero;
       test "a table read at two ranges reads each element"
         (writes table_two_axes [] [ [ 1; 2; 3; 4 ] ]);
-      test "a table's trailing index after a store keeps the store"
+      test "a table's trailing index is read beside a store"
         (writes table_ordered_axis
            [ (0, int_values [ 0; 1 ]) ]
            [ [ 1; 1 ]; [ 4 ] ]);
@@ -13100,9 +13433,9 @@ let hand_written =
         (writes table_row_then_lane
            [ (0, int_values [ 1; 0 ]) ]
            [ [ 1; 0 ]; [ 3 ] ]);
-      test "a lane of stored lanes keeps every lane's store"
+      test "a lane of stored lanes is read after its store"
         (writes lane_of_stored [] [ [ 7; 9; 7 ] ]);
-      test "lanes read at a range keep every lane's store"
+      test "lanes read at a range are read after their stores"
         (writes lanes_of_stored [] [ [ 7; 9; 11; 13; 7; 9 ] ]);
       test "code whose value is a vector stores each of its lanes"
         (writes reversed_by_code
@@ -13132,82 +13465,74 @@ let hand_written =
         (writes before_empty_loop [] [ [ 8 ]; [ 0 ] ]);
     ]
 
-(* Lane indices
-
-   A lane's index starts as constants and moves through its source's movements:
-   here a window of a reshaped, permuted view, its start an integer or a load
-   from a storage state. A loaded start puts the load in the index, which the
-   reshape under the window simplifies. The state's store is gated by [r % 4]
-   where [r < 4], which only a simplification knowing the gate holds reduces:
-   rebuilt, the store would define the storage a second time. Each lane of the
-   window, through one memo, is the index the movement rules make, and holds the
-   state as it is. *)
-let lane_indices =
+(* The lanes of a value, each read from the value it views, in the flat order of
+   the view's shape. A window is read by an index, which the movement rules move
+   through it: its start is a load from a storage state, whose store is gated by
+   [r % 4] where [r < 4]. Rebuilt, the store would define the storage a second
+   time, so every lane holds the state as it is. *)
+let lanes_of_views =
   let mops u =
     Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u
       (After_sources Prepare.pm_mops)
   in
-  let states u =
-    List.filter (fun u -> Ops.op u = After) (Ops.toposort ~calls:Enter u)
+  let ints n =
+    Shape.stack (List.init n (fun i -> Ops.cast (Ops.int i) Int32))
   in
-  let lanes loaded =
+  let lane v i = Ops.nth v i in
+  let windowed () =
     let open Ops.O in
     let buf = Ops.new_buffer ~slot:2 "CPU" 4 Int32 in
     let r = Ops.range ~axis_type:Loop (Int 8) [ 2 ] in
     let gated = Shape.valid (r % Ops.int 4) (r < Ops.int 4) in
-    let state =
-      Ops.after buf
-        [
-          Ops.end_
-            (Ops.store (Ops.index buf [ gated ]) (Ops.cast r Int32))
-            [ r ];
-        ]
-    in
-    let start : Ops.sint =
-      if loaded then Sym (Ops.cast (Ops.index state [ Ops.int 0 ]) Weak_int)
-      else Int 2
-    in
+    let store = Ops.store (Ops.index buf [ gated ]) (Ops.cast r Int32) in
+    let state = Ops.after buf [ Ops.end_ store [ r ] ] in
+    let start = Ops.cast (Ops.index state [ Ops.int 0 ]) Weak_int in
     let x = Shape.param ~device:"CPU" ~shape:[ Int 8 ] 1 Float32 in
-    let viewed =
-      Shape.reshape
-        (Shape.permute (Shape.reshape x [ Int 2; Int 4 ]) [ 1; 0 ])
-        [ Int 8 ]
-    in
     let window =
-      Shape.shrink viewed [ Some (start, Shape.Sint.(start + Int 4)) ]
+      Shape.shrink x [ Some (Sym start, Shape.Sint.(Sym start + Int 4)) ]
     in
-    let memo = Indexing.memo () in
     List.iter
-      (fun k ->
-        let msg = Printf.sprintf "lane %d" k in
-        let lane = Codegen.index_lane memo window [ k ] in
-        equal Uops.uop ~msg (mops (Ops.index window [ Ops.int k ])) lane;
-        equal (list Uops.uop) ~msg
-          (if loaded then [ state ] else [])
-          (states lane))
-      [ 0; 1; 2; 3; 1 ]
+      (fun lane ->
+        let states =
+          List.filter
+            (fun u -> Ops.op u = After)
+            (Ops.toposort ~calls:Enter lane)
+        in
+        equal (list Uops.uop) [ state ] states)
+      (List.map mops (Codegen.index_lanes window))
   in
-  group "index_lane"
+  group "index_lanes"
     [
-      cases "a window's lane is the movement rules' index, with its state"
-        ~id:(fun loaded ->
-          if loaded then "a start loaded from a storage state"
-          else "an integer start")
-        [ false; true ] lanes;
-      (* The expand under the pad drops the index that the pad masks. *)
+      test "a permutation's lanes are its source's, in its own order" (fun () ->
+          let v = ints 8 in
+          let cube = Shape.reshape v [ Int 2; Int 2; Int 2 ] in
+          equal (list Uops.uop)
+            (List.map (lane v) [ 0; 4; 1; 5; 2; 6; 3; 7 ])
+            (Codegen.index_lanes (Shape.permute cube [ 1; 2; 0 ])));
+      test "an expansion repeats the lanes" (fun () ->
+          let v = ints 2 in
+          equal (list Uops.uop)
+            (List.map (lane v) [ 0; 1; 0; 1; 0; 1 ])
+            (Codegen.index_lanes (Shape.expand v [ Int 3; Int 2 ])));
+      test "a value of size 0 has no lane" (fun () ->
+          let x = Shape.param ~device:"CPU" ~shape:[ Int 0; Int 2 ] 1 Float32 in
+          equal (list Uops.uop) [] (Codegen.index_lanes x));
+      test "a window's lanes hold the state its start loads as it is" windowed;
       test "a lane that a pad places is zero" (fun () ->
           let x = Shape.param ~device:"CPU" ~shape:[ Int 2 ] 1 Float32 in
           let rows = Shape.expand x [ Int 2; Int 2 ] in
           let padded = Shape.pad rows [ Some (Int 1, Int 2); None ] in
-          let lane idx =
+          let value lane =
             Tensors.eval
               ~buffers:[ (1, [| `Float 5.; `Float 6. |]) ]
-              (mops (Codegen.index_lane (Indexing.memo ()) padded idx))
+              (mops lane)
           in
           equal
             (list (array Dtypes.const))
-            [ [| `Float 0. |]; [| `Float 5. |]; [| `Float 6. |] ]
-            (List.map lane [ [ 0; 1 ]; [ 1; 0 ]; [ 2; 1 ] ]));
+            (List.map
+               (fun f -> [| `Float f |])
+               [ 0.; 0.; 5.; 6.; 5.; 6.; 0.; 0.; 0.; 0. ])
+            (List.map value (Codegen.index_lanes padded)));
     ]
 
 let () =
@@ -13262,6 +13587,7 @@ let () =
            effects;
            folded_effects;
            stores_before;
+           stored_booleans;
            hand_written;
            counted_once;
            weak_ranges;
@@ -13288,6 +13614,7 @@ let () =
            kernel_information;
            (* line_rewrite, pm_linearize_cleanups *)
            line_rewrites;
+           gated_loads;
            gated_stores;
            cleanups;
            (* to_program *)
@@ -13301,6 +13628,6 @@ let () =
            compilers;
            (* linearize, compile *)
            linearizing;
-           (* index_lane *)
-           lane_indices;
+           (* index_lanes *)
+           lanes_of_views;
          ]))

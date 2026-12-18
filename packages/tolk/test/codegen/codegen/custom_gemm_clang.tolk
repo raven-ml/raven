@@ -1,4 +1,4 @@
-# tolk D80 D151 golden=33d88d47c2e0539136d2bb9f9cf03d5a
+# tolk D80 D151 golden=d9f1279ba4e704676206a8d222b3cf7f
 0 Ops.CONST dtypes.weakint [] 256
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.STACK dtypes.void []
@@ -99,8 +99,8 @@
 97 Ops.END dtypes.void [96, 65]
 98 Ops.END dtypes.void [97, 61]
 99 Ops.SINK dtypes.void [98] KernelInfo(name="custom_gemm_16_16_16", estimates=Estimates(ops=8192, lds=66560, mem=4096), optimized=True, split=(16, 3, 4))
-100 Ops.LINEAR dtypes.void [43, 44, 52, 53, 51, 54, 55, 56, 57, 58, 59, 46, 47, 45, 48, 49, 76, 77, 78, 79, 84, 85, 86, 87, 0, 50, 80, 88, 17, 18, 11, 12, 8, 9, 60, 61, 64, 62, 63, 65, 71, 66, 67, 68, 69, 70, 72, 81, 82, 83, 89, 90, 91, 92, 73, 74, 75, 93, 94, 95, 96, 97, 98, 99]
-101 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void custom_gemm_16_16_16(unsigned char* restrict args_40) {\n  int val0 = (*(((int*)(args_40))+6));\n  int val1 = (*(((int*)(args_40))+7));\n  unsigned long val2 = (*(((unsigned long*)(args_40))+0));\n  unsigned long val3 = (*(((unsigned long*)(args_40))+1));\n  unsigned long val4 = (*(((unsigned long*)(args_40))+2));\n  for (int Lidx0 = 0; Lidx0 < (val1-val0); Lidx0++) {\n    int alu0 = ((val0+Lidx0)<<4);\n    for (int Lidx1 = 0; Lidx1 < 16; Lidx1++) {\n      int alu1 = (alu0+Lidx1);\n      *(((float*)(val2))+alu1) = 0.0f;\n      for (int Lidx2 = 0; Lidx2 < 16; Lidx2++) {\n        float val5 = (*(((float*)(val3))+(alu0+Lidx2)));\n        float val6 = (*(((float*)(val4))+((Lidx2<<4)+Lidx1)));\n        float val7 = (*(((float*)(val2))+alu1));\n        *(((float*)(val2))+alu1) = (val7+(val5*val6));\n      }\n    }\n  }\n}\n"
+100 Ops.LINEAR dtypes.void [43, 44, 45, 46, 47, 48, 49, 51, 52, 53, 54, 55, 56, 57, 58, 59, 76, 77, 78, 79, 84, 85, 86, 87, 0, 50, 60, 8, 9, 11, 12, 17, 18, 80, 88, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 81, 82, 83, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99]
+101 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void custom_gemm_16_16_16(unsigned char* restrict args_40) {\n  unsigned long val0 = (*(((unsigned long*)(args_40))+0));\n  int val1 = (*(((int*)(args_40))+6));\n  int val2 = (*(((int*)(args_40))+7));\n  unsigned long val3 = (*(((unsigned long*)(args_40))+1));\n  unsigned long val4 = (*(((unsigned long*)(args_40))+2));\n  for (int Lidx0 = 0; Lidx0 < (val2-val1); Lidx0++) {\n    int alu0 = ((val1+Lidx0)<<4);\n    for (int Lidx1 = 0; Lidx1 < 16; Lidx1++) {\n      int alu1 = (alu0+Lidx1);\n      *(((float*)(val0))+alu1) = 0.0f;\n      for (int Lidx2 = 0; Lidx2 < 16; Lidx2++) {\n        float val5 = (*(((float*)(val0))+alu1));\n        float val6 = (*(((float*)(val3))+(alu0+Lidx2)));\n        float val7 = (*(((float*)(val4))+((Lidx2<<4)+Lidx1)));\n        *(((float*)(val0))+alu1) = (val5+(val6*val7));\n      }\n    }\n  }\n}\n"
 102 Ops.PROGRAM dtypes.void [99, 100, 101] ProgramInfo(global_size=(16, 1, 1), params=(%1, %27, %31, %3, %4), globals=(0, 1, 2), outs=(0,), ins=(0, 1, 2), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 103 Ops.SINK dtypes.void [42, 102]
 

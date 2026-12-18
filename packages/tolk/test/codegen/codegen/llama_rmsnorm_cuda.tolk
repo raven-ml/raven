@@ -1,4 +1,4 @@
-# tolk D25 D89 golden=6930865989679cd3e492c38e8065fd36
+# tolk D25 D89 golden=1a7ee8d66d835fb8cb5b4d5349d478be
 0 Ops.CONST dtypes.weakint [] 2
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CAST dtypes.i32 [0] dtypes.i32
@@ -43,11 +43,12 @@
 41 Ops.CAST dtypes.f32 [40] dtypes.f32
 42 Ops.ADD dtypes.f32 [39, 41]
 43 Ops.SQRT dtypes.f32 [42]
-44 Ops.STORE dtypes.void [4, 43]
-45 Ops.SINK dtypes.void [44] KernelInfo(name="r_2_8", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL))), optimized=True)
-46 Ops.SINK dtypes.void [44] KernelInfo(name="r_2_8", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL))), estimates=Estimates(ops=36, lds=72, mem=72), optimized=True)
-47 Ops.LINEAR dtypes.void [0, 1, 5, 6, 2, 3, 7, 8, 10, 11, 9, 12, 13, 14, 23, 24, 4, 20, 21, 22, 17, 18, 19, 16, 15, 28, 27, 26, 25, 37, 38, 40, 41, 29, 30, 31, 32, 33, 34, 35, 36, 39, 42, 43, 44, 46]
-48 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(2) r_2_8(float* data0_2, float* data1_16) {\n  int lidx0 = threadIdx.x; /* 2 */\n  int alu0 = (lidx0<<3);\n  float4 val0 = (*((float4*)((data1_16+(alu0+4)))));\n  float4 val1 = (*((float4*)((data1_16+alu0))));\n  *(data0_2+lidx0) = sqrt(((__fmaf_rn(val0.w,val0.w,__fmaf_rn(val0.z,val0.z,__fmaf_rn(val0.y,val0.y,__fmaf_rn(val0.x,val0.x,__fmaf_rn(val1.w,val1.w,__fmaf_rn(val1.z,val1.z,__fmaf_rn(val1.y,val1.y,(val1.x*val1.x))))))))*0.125f)+9.999999747378752e-06f));\n}"
-49 Ops.PROGRAM dtypes.void [46, 47, 48] ProgramInfo(local_size=(2, 1, 1), params=(%1, %6), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
-50 Ops.SINK dtypes.void [45, 49]
+44 Ops.RECIP dtypes.f32 [43]
+45 Ops.STORE dtypes.void [4, 44]
+46 Ops.SINK dtypes.void [45] KernelInfo(name="r_2_8", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL))), optimized=True)
+47 Ops.SINK dtypes.void [45] KernelInfo(name="r_2_8", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL))), estimates=Estimates(ops=38, lds=72, mem=72), optimized=True)
+48 Ops.LINEAR dtypes.void [0, 1, 5, 6, 2, 3, 7, 8, 9, 10, 11, 12, 13, 14, 23, 24, 4, 15, 16, 17, 18, 19, 20, 21, 22, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 47]
+49 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(2) r_2_8(float* data0_2, float* data1_16) {\n  int lidx0 = threadIdx.x; /* 2 */\n  int alu0 = (lidx0<<3);\n  float4 val0 = (*((float4*)((data1_16+(alu0+4)))));\n  float4 val1 = (*((float4*)((data1_16+alu0))));\n  *(data0_2+lidx0) = (1/sqrt(((__fmaf_rn(val0.w,val0.w,__fmaf_rn(val0.z,val0.z,__fmaf_rn(val0.y,val0.y,__fmaf_rn(val0.x,val0.x,__fmaf_rn(val1.w,val1.w,__fmaf_rn(val1.z,val1.z,__fmaf_rn(val1.y,val1.y,(val1.x*val1.x))))))))*0.125f)+9.999999747378752e-06f)));\n}"
+50 Ops.PROGRAM dtypes.void [47, 48, 49] ProgramInfo(local_size=(2, 1, 1), params=(%1, %6), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
+51 Ops.SINK dtypes.void [46, 50]
 

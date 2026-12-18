@@ -3,7 +3,7 @@
 2 Ops.CONST dtypes.weakint [] 0
 3 Ops.CAST dtypes.i32 [2] dtypes.i32
 4 Ops.INDEX dtypes.f32 [1, 3]
-5 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+5 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 6 Ops.INDEX dtypes.f32 [5, 3]
 7 Ops.CONST dtypes.weakfloat [] 0.0
 8 Ops.CAST dtypes.f32 [7] dtypes.f32
@@ -28,23 +28,9 @@
 27 Ops.MUL dtypes.f32 [24, 26]
 28 Ops.STORE dtypes.void [4, 27]
 29 Ops.SINK dtypes.void [28] KernelInfo(name="r_2", optimized=True)
-30 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-31 Ops.INDEX dtypes.f32 [30, 3]
-32 Ops.STORE dtypes.void [31, 8]
-33 Ops.AFTER dtypes.f32 [30, 32, 12]
-34 Ops.INDEX dtypes.f32 [33, 3]
-35 Ops.LOAD dtypes.f32 [34]
-36 Ops.ADD dtypes.f32 [35, 18]
-37 Ops.STORE dtypes.void [34, 36]
-38 Ops.END dtypes.void [37, 12]
-39 Ops.AFTER dtypes.f32 [30, 38]
-40 Ops.INDEX dtypes.f32 [39, 3]
-41 Ops.LOAD dtypes.f32 [40]
-42 Ops.MUL dtypes.f32 [41, 26]
-43 Ops.STORE dtypes.void [4, 42]
-44 Ops.SINK dtypes.void [43] KernelInfo(name="r_2", estimates=Estimates(ops=3, lds=12, mem=12), optimized=True)
-45 Ops.LINEAR dtypes.void [0, 1, 10, 16, 30, 2, 3, 31, 7, 8, 11, 32, 12, 17, 18, 33, 34, 35, 36, 37, 38, 39, 40, 41, 4, 25, 26, 42, 43, 44]
-46 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(1) r_2(float* data0_1, float* data1_2) {\n  float buf0[1];\n  *(buf0+0) = 0.0f;\n  for (int Lidx0 = 0; Lidx0 < 2; Lidx0++) {\n    float val0 = (*(data1_2+Lidx0));\n    *(buf0+0) = ((*(buf0+0))+val0);\n  }\n  *(data0_1+0) = ((*(buf0+0))*3.0f);\n}"
-47 Ops.PROGRAM dtypes.void [44, 45, 46] ProgramInfo(params=(%1, %16), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
-48 Ops.SINK dtypes.void [29, 47]
+30 Ops.SINK dtypes.void [28] KernelInfo(name="r_2", estimates=Estimates(ops=3, lds=12, mem=12), optimized=True)
+31 Ops.LINEAR dtypes.void [0, 1, 10, 16, 5, 2, 3, 6, 7, 8, 11, 9, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 4, 25, 26, 27, 28, 30]
+32 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(1) r_2(float* data0_1, float* data1_2) {\n  float buf0[1];\n  *(buf0+0) = 0.0f;\n  for (int Lidx0 = 0; Lidx0 < 2; Lidx0++) {\n    float val0 = (*(data1_2+Lidx0));\n    *(buf0+0) = ((*(buf0+0))+val0);\n  }\n  *(data0_1+0) = ((*(buf0+0))*3.0f);\n}"
+33 Ops.PROGRAM dtypes.void [30, 31, 32] ProgramInfo(params=(%1, %16), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
+34 Ops.SINK dtypes.void [29, 33]
 

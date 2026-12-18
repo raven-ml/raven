@@ -1,4 +1,4 @@
-# tolk D60 D146 D170 D220 D350 golden=b105b6dc14e185e12119a0ee4607dbb7
+# tolk D60 D146 D170 D220 D350 golden=2cfaac65d8c31e87a48bf476e4ead81b
 case	shared	tensor	program	full	kernel_graph
 a sink of a load	True	True	True	True	True
 a sink with kernel info	True	True	True	True	True
@@ -134,6 +134,9 @@ a register buffer	True	True	True	True	True
 a global buffer	False	True	False	True	True
 a global buffer without a device	False	False	False	False	True
 a global buffer without a size	None	None	None	None	None
+a parameter of booleans	True	True	False	True	True
+a register buffer of booleans	True	True	False	True	True
+a load of a boolean	True	True	True	True	None
 a buffer on one device with a range	None	False	None	False	False
 an alu buffer	False	False	False	False	False
 a global allocation	None	True	None	True	True

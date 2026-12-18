@@ -1774,8 +1774,7 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
   `pm_push_ranges`; `codegen/prepare.py` `_mop_index`.
 - **tolk:** `Indexing.is_gather`; `Rangeify.count_uses` (its `gathered`),
   `Rangeify.add_ranges`, `Rangeify.index_of_index` and `Rangeify.moved`;
-  `Prepare.mop_index`; `Indexing.hold_reads`, through which both move an index;
-  `Codegen.index_lane`.
+  `Prepare.mop_index`; `Indexing.hold_reads`, through which both move an index.
 - **Differs:** an `INDEX` whose one index source has axes, `INDEX(x, L)`,
   reads `x` at the row each element of `L` holds, and its shape is `L`'s
   followed by the rest of `x`'s. The scheduler takes it as a load:
@@ -1801,8 +1800,8 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
   `› a gather at positions its clamp decides reads that row`; the Prepare
   suite's `gather_of_self`, `gather_by_self` and `gather_of_reshape`, and
   `pm_mops › an index that loads from a storage state moves with the state as it
-  is`; `Tolk.Codegen › index_lane › a window's lane is the movement rules'
-  index, with its state` (both cases); rune's `Lower_index` suite: `gathers and
+  is`; `Tolk.Codegen › index_lanes › a window's lanes hold the state its start
+  loads as it is`; rune's `Lower_index` suite: `gathers and
   scatters › gathers give eager's bits`, compiled on the host.
 
 ## D74. Float arithmetic has bounds, and a bounded sine takes the short reduction
@@ -3760,6 +3759,9 @@ driver signals its own (D146).
   `Codegen.in_order`, `Codegen.vector_operation`, `Codegen.lanes_at`,
   `Codegen.split_widths`, `Codegen.split_lanes`, `Codegen.distinct_lanes`,
   `Codegen.vector_dtypes`, `Codegen.do_devectorize`,
+  `Codegen.selected_lane` (a vector's lane at a masked index is 0, as a
+  STACK's is), `Codegen.pm_byte_access` (tinygrad's rules of boolean storage,
+  applied before lanes split, a load of a view as the view of a load),
   `Codegen.address_lanes`, `Codegen.pm_vector_constants`,
   `Codegen.product_operands`, `Codegen.first_lane`, `Codegen.slicer`,
   `Codegen.run_widest`, `Codegen.lower_reduce` and `Codegen.transposes`; `Coalesce.memory_coalescing`; `Cstyle.mask_widths`, `Cstyle.clang_lanes`, `Cstyle.clang_vectors` and
@@ -3898,7 +3900,8 @@ driver signals its own (D146).
 - **Pinned by:** the Cstyle suite's `render › writes each recorded kernel as its golden states ›
   clang_vector_*`, and `clang › on the host › every kernel the interpreter
   runs writes what it computes, whole, cut into pieces and for Windows`; the Codegen suite's `vectors in programs › a host program
-  computes on vectors of its lanes` (every host case), `› a host program of 6
+  computes on vectors of its lanes` (every host case), `› a host selection by
+  stored masks computes no lane apart`, `› a host program of 6
   lanes computes one vector`, `› a host program of 48 lanes computes one
   vector`, `› a host program of 24 lanes computes one vector`, `› a host
   program of n lanes computes one vector`, `› a host program of 128 lanes
@@ -3925,7 +3928,8 @@ driver signals its own (D146).
   loads give eager's bits` (a complex128 signalling NaN fill); rune's `rune
   jit › classes › a uint4 sort along the last axis of every other row and
   column, flipped, gives eager's codes` and `› nx.quant's decodes compile`;
-  rune's compile bench: `shaped-4k-3-lanes` and `lanes/held-fp8-36`. On rune,
+  rune's compile bench: `shaped-4k-3-lanes` and `lanes/held-fp8-36`; the bench
+  row `host/select_mask/heuristic`. On rune,
   missing (went with the old rune's rewrite): its Rune.jit suite's `lanes`,
   `stated values › a window set into bits at an odd offset keeps the bits
   around it`, and lower_index's `quantised products › a product decodes a
@@ -3953,8 +3957,8 @@ merged into D137, which holds the loops that consumers of one domain share.
 
 ## D145. Withdrawn
 
-Padding divided an integer division by `where(valid, d, 1)`. D355 defines it,
-and the Tolk_engine suite's `a pad of integer divisions writes what its tensors
+Padding divided an integer division by `where(valid, d, 1)`. Code generation
+guards every divisor that can be 0, and the Tolk_engine suite's `a pad of integer divisions writes what its tensors
 compute` and `a pad of a quotient by a constant table writes what it computes`
 (on the host and each GPU) and the Codegen suite's `padto_idiv_upcast` keep the
 values.
@@ -4060,8 +4064,8 @@ values.
 - **Differs:** the condition is not assumed in the branches where it reaches
   the operand of a conversion of a float to an integer in one of them:
   `where c (cast (where c q 0)) f` stays. A guard of an integer divisor,
-  `where c (x // where c d 1) 0`, folds as tinygrad folds it: D355 defines the
-  division by any divisor whose bounds reach 0.
+  `where c (x // where c d 1) 0`, folds as tinygrad folds it: code generation
+  guards a divisor whose bounds reach 0 after the last pass that folds so.
 - **Reason:** (b). C leaves a conversion of an out-of-range float undefined,
   and Clang's vector selections keep the undefined lane, which LLVM folds into
   any value. rune guards the quadrant of a sine's reduction this way; without
@@ -4929,8 +4933,7 @@ kernel by `Rangeify.fix_store_hazard`, as tinygrad's is. rune's
 - **tolk:** `Ops.index`, which builds the `Index`; `Prepare.mop_index`, which
   moves it through the expansion to an `Index` of `Invalid`, and
   `Codegen.devectorizer2`'s rule for an `Index` without indices, which drops
-  it; `Codegen.do_devectorize`, which reads an `Invalid` source's base in each
-  lane.
+  it.
 - **Differs:** an index of a value whose base is `Invalid` is an `Index` node
   until the movement and devectorize rules fold it, where tinygrad folds it to
   an `Invalid` of the index's shape when it builds it. The kernels are the
@@ -6199,8 +6202,7 @@ union, as fast on CUDA, on the host and in compile time.
 - **Differs:**
   - a loop bounded by a load, as `j < x[i]`, compiles: a program's Spec
     accepts an AFTER of a scalar LOAD whose dependencies are ranges and loop
-    ends, the linearizer's edges, or loads, as a lane selected from loaded
-    lanes is; a graph's Spec refuses one, as tinygrad's does. An AFTER of a
+    ends, the linearizer's edges; a graph's Spec refuses one, as tinygrad's does. An AFTER of a
     load and a store is refused, where tinygrad's Spec accepts an AFTER of
     any scalar value: the linearizer orders the AFTER, not the load it holds,
     which would read before the store;
@@ -6229,9 +6231,8 @@ union, as fast on CUDA, on the host and in compile time.
   range and no memory`. The Postrange suite: `loops bounded by an axis`, and `axes.tolk`'s
   `padto_reduction_bound`. The Spec suite: `verdicts.tolk`'s `a load after a
   store`, and `verdicts.golden`'s `an int32 load after a range` and `a range
-  bounded by a load after a range`. The Codegen suite: `hand-written kernels on the host › a lane of
-  stored lanes keeps every lane's store` and `a loop whose bound reads memory
-  stays a loop of a kernel on threads`.
+  bounded by a load after a range`. The Codegen suite: `a loop whose bound reads memory stays a loop
+  of a kernel on threads`.
 
 ## D230. A GPU kernel decodes a value R rows read at most ceil(R / 16) times
 
@@ -7710,10 +7711,11 @@ assembly's maker states.
 
 ## D342. An integer operation is defined where C leaves it undefined
 
-Three parts of one rule, `Cstyle.pm_wrap_signed` and
-`Cstyle.pm_defined_div_shift`: tolk's integers wrap at their width,
-`Ops.exec_alu` states every value, and none of these operations is left to
-C's undefined behaviour.
+Two parts of one rule, `Cstyle.pm_wrap_signed` and
+`Cstyle.pm_defined_div_shift`, and a fold that keeps it, in
+`Shape.symbolic_simple`: tolk's integers wrap at their width, `Ops.exec_alu`
+states every value, and no operation is left to C's undefined behaviour or
+folded to another value.
 
 ### A signed operation that may overflow computes in its unsigned type
 
@@ -7779,7 +7781,7 @@ C's undefined behaviour.
     a signed right shift shifts by the count capped at the width less one.
     D342's shift reads its count so too.
   - An index's division by a positive constant and a shift by a constant
-    count keep tinygrad's source. A zero divisor is D355's.
+    count keep tinygrad's source.
   - A shift's count is a number of bits, read at no width.
     `Ops.operand_bounds` keeps a count's own bounds, and `Ops.exec_alu`
     takes a count of any size: a left shift's value is 0 at or past the
@@ -7831,63 +7833,23 @@ C's undefined behaviour.
   shift of constants folds by its count, of any size` and `a masked right
   shift past the width keeps its mask's sign`.
 
-### A division by zero is defined (D355)
+### A committed quotient by itself is 0 at 0 (D355)
 
-- **tinygrad:** `renderer/cstyle.py` `code_for_op` (writes `/` and `%`
-  whatever the divisor); `uop/symbolic.py` `symbolic_simple` (`x//x -> 1`);
-  `codegen/decomp/op.py` `floordiv_to_idiv` (corrects a negative dividend's
-  quotient whatever the divisor); `codegen/decomp/dtype.py` `l2i` (an
-  emulated 64-bit quotient, each bit of which a divisor of 0 sets);
-  `helpers.py` `cdiv` and `floordiv` (whose quotient by 0 is 0, which
-  `uop/ops.py` `python_alu` computes); `uop/ops.py` `_min_max` (bounds a
-  load of a constant table by the table's values, whatever its gate).
-- **tolk:** `Cstyle.pm_defined_div_shift`, in the extra matchers of
-  `Cstyle.clang`, `Cstyle.cuda`, `Cstyle.hip` and `Cstyle.metal`;
-  `Shape.symbolic_simple` (`x // x`); `Decomp_op.floordiv_to_idiv`;
-  `Decomp_dtype`'s `long_division`; `Ops.vmin` and `Ops.vmax` of a gated
-  load of a constant table.
-- **Differs:** C leaves an integer division by zero undefined, its
-  quotient's and its remainder's; CUDA, HIP and Metal follow C++, which does
-  the same. x86 traps on it, scalar or in a lane. tolk's committed integer
-  quotient by 0 is 0 and its remainder the dividend (`Op.Div`,
-  `Ops.exec_alu`), as nx states its values and as tinygrad's interpreter
-  computes them.
-  - A `Truncdiv` or `Truncmod` of an integer type whose divisor's bounds
-    (`Ops.operand_bounds`) reach 0 divides by `where (d <> 0) d 1` and
-    selects 0, or the dividend, where the divisor is 0; where D346 divides
-    magnitudes, it divides by the divisor's magnitude made so. The rule
-    reads such a divisor as nonzero, which its bounds cannot show.
-  - A committed integer's `x // x` folds to 1 only where `x`'s bounds hold
-    no 0. A weak integer's division by 0 is unspecified (`Op.Div`), so its
-    `x // x` folds to 1 whatever its bounds, as tinygrad's does. A floored
-    division's correction of a negative dividend skips a divisor of 0; an
-    emulated 64-bit quotient selects 0 where both words of the divisor are
-    0. A division whose divisor's bounds hold no 0, as an index's by a
-    positive constant, keeps tinygrad's source. rune divides as it lowers
-    any divisor (`Lower_arith.int_div`).
-  - A gated load of a constant table is bounded by its alternative too,
-    which it reads where its gate fails: a pad's padding reads 0 there,
-    which the table's values alone left out, so a division by such a load
-    went unguarded.
-- **Reason:** (e): at the pinned commit, the host's kernel of an integer
-  division by a loaded 0 dies with SIGFPE, and CUDA's uint8 quotient of 0
-  by 0 is 255, where tinygrad's interpreter gives 0.
+- **tinygrad:** `uop/symbolic.py` `symbolic_simple` (`x//x -> 1`).
+- **tolk:** `Shape.symbolic_simple` (`x // x`).
+- **Differs:** a committed integer's `x // x` folds to 1 only where `x`'s
+  bounds hold no 0: a quotient by 0 is 0 (`Op.Div`, `Ops.exec_alu`), which
+  tinygrad's codegen keeps for every other dividend (`guard_zero_divisor`). A
+  weak integer's division by 0 is unspecified, so its `x // x` folds to 1
+  whatever its bounds, as tinygrad's does.
+- **Reason:** (e): at the pinned commit, the host's kernel of an int32 `x // x`
+  writes 1 where `x` is 0, where tinygrad's interpreter gives 0.
 - **Pinned by:** the Cstyle suite's `a division by 0, the least value's by -1
   and a shift past the width are what Ops.exec_alu computes`, on the host
   (`clang › on the host`) and on each GPU (`metal › on Metal`, `cuda › on
-  CUDA` and `› on NV`, `hip › on AMD`, run on fudge's CUDA and NV), with 0
-  among the divisors, `a // a` and a constant 0, against `Ops.exec_alu`; the
+  CUDA` and `› on NV`, `hip › on AMD`), with `a // a` among its operations; the
   Symbolic suite's `identities › x // x is 1 where x's bounds hold no 0` and
-  `› a committed x // x stays where x's bounds hold 0`; the Decomp_dtype
-  suite's `pm_dtype_decomps › 64-bit integers › an emulated quotient by 0 is
-  0` and its neighbours; rune's `jit › integer arithmetic at its type's edges
-  gives eager's values`, its GPU suite's `integers ›` the same law, and
-  `Lower_arith › divisions by constants give eager's bits`; the Ops suite's
-  `vmin and vmax › of a gated load of a constant table take in its
-  alternative`; the Tolk_engine suite's `a pad of integer divisions writes
-  what its tensors compute`, `a pad of a quotient by a constant table writes
-  what it computes` on the host and on each GPU, and the Codegen suite's
-  `padto_idiv_upcast`.
+  `› a committed x // x stays where x's bounds hold 0`.
 
 ## D348. On the host, a decoded operand is decoded once for every row tile
 
@@ -8132,8 +8094,9 @@ into D342, which holds its rule, its reason and its pins.
 
 ## D355. Withdrawn
 
-A division by zero was defined; merged into D342, which holds its rule, its
-reason and its pins.
+A division by zero was defined. tinygrad's codegen guards the divisor
+(`guard_zero_divisor`), which `Codegen.guard_zero_divisor` ports; D342 keeps
+`x // x`.
 
 ## D357. A group's threads read consecutive addresses
 
@@ -10897,7 +10860,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
   constants alone, each a scalar or of the box's shape, read elsewhere
   through one node, of `d`'s type. Each map is computed at every element
   of `d`, where every elementwise operation gives a value: a committed
-  integer's quotient by 0 is defined, and the renderers guard it. A box
+  integer's quotient by 0 is defined, and code generation guards it. A box
   read raw and through a map, or through a map that fails these, is
   read raw; any other reader of `d` (an output, an `After`, a gradient's
   read of `d` itself, a box of symbolic bounds) leaves `d` as it is. Each

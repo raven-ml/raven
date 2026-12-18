@@ -3,7 +3,7 @@
 2 Ops.CONST dtypes.weakint [] 0
 3 Ops.CAST dtypes.i32 [2] dtypes.i32
 4 Ops.INDEX dtypes.f32 [1, 3]
-5 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+5 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=4, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 6 Ops.STACK dtypes.void []
 7 Ops.INDEX dtypes.f32 [5, 3]
 8 Ops.CONST dtypes.weakfloat [] 0.0
@@ -11,7 +11,7 @@
 10 Ops.STORE dtypes.void [7, 9]
 11 Ops.CONST dtypes.weakint [] 16
 12 Ops.CAST dtypes.i32 [11] dtypes.i32
-13 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+13 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=5, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 14 Ops.SPECIAL dtypes.i32 [12] "lidx0"
 15 Ops.AFTER dtypes.f32 [13, 14]
 16 Ops.INDEX dtypes.f32 [15, 3]
@@ -32,7 +32,7 @@
 31 Ops.LOAD dtypes.f32 [30]
 32 Ops.ADD dtypes.f32 [23, 31]
 33 Ops.STORE dtypes.void [22, 32]
-34 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+34 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=6, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 35 Ops.AFTER dtypes.f32 [34, 14]
 36 Ops.INDEX dtypes.f32 [35, 3]
 37 Ops.STORE dtypes.void [36, 9]
@@ -49,7 +49,7 @@
 48 Ops.AFTER dtypes.f32 [5, 10, 47]
 49 Ops.INDEX dtypes.f32 [48, 3]
 50 Ops.LOAD dtypes.f32 [49]
-51 Ops.ALLOC dtypes.f32 [11] ParamArg(slot=4, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
+51 Ops.BUFFER dtypes.f32 [11] ParamArg(slot=8, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
 52 Ops.INDEX dtypes.f32 [51, 14]
 53 Ops.AFTER dtypes.f32 [13, 45]
 54 Ops.INDEX dtypes.f32 [53, 3]
@@ -61,13 +61,13 @@
 60 Ops.LOAD dtypes.f32 [59]
 61 Ops.ADD dtypes.f32 [50, 60]
 62 Ops.STORE dtypes.void [49, 61]
-63 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+63 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=9, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 64 Ops.INDEX dtypes.f32 [63, 3]
 65 Ops.STORE dtypes.void [64, 9]
 66 Ops.AFTER dtypes.f32 [63, 65, 47]
 67 Ops.INDEX dtypes.f32 [66, 3]
 68 Ops.LOAD dtypes.f32 [67]
-69 Ops.ALLOC dtypes.f32 [11] ParamArg(slot=5, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
+69 Ops.BUFFER dtypes.f32 [11] ParamArg(slot=11, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
 70 Ops.INDEX dtypes.f32 [69, 14]
 71 Ops.AFTER dtypes.f32 [34, 45]
 72 Ops.INDEX dtypes.f32 [71, 3]
@@ -93,81 +93,15 @@
 92 Ops.LOAD dtypes.f32 [91]
 93 Ops.STORE dtypes.void [89, 92, 86]
 94 Ops.SINK dtypes.void [87, 93] KernelInfo(name="parallel_reduce", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL, True)),), optimized=True)
-95 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-96 Ops.INDEX dtypes.f32 [95, 3]
-97 Ops.STORE dtypes.void [96, 9]
-98 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-99 Ops.AFTER dtypes.f32 [98, 14]
-100 Ops.INDEX dtypes.f32 [99, 3]
-101 Ops.STORE dtypes.void [100, 9]
-102 Ops.AFTER dtypes.f32 [98, 101, 20]
-103 Ops.INDEX dtypes.f32 [102, 3]
-104 Ops.LOAD dtypes.f32 [103]
-105 Ops.ADD dtypes.f32 [104, 31]
-106 Ops.STORE dtypes.void [103, 105]
-107 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-108 Ops.AFTER dtypes.f32 [107, 14]
-109 Ops.INDEX dtypes.f32 [108, 3]
-110 Ops.STORE dtypes.void [109, 9]
-111 Ops.AFTER dtypes.f32 [107, 110, 20]
-112 Ops.INDEX dtypes.f32 [111, 3]
-113 Ops.LOAD dtypes.f32 [112]
-114 Ops.ADD dtypes.f32 [113, 41]
-115 Ops.STORE dtypes.void [112, 114]
-116 Ops.AFTER dtypes.void [6, 106, 115]
-117 Ops.END dtypes.void [116, 20]
-118 Ops.AFTER dtypes.i32 [12, 117]
-119 Ops.RANGE dtypes.i32 [118] (AxisType.WEAK, 101)
-120 Ops.AFTER dtypes.f32 [95, 97, 119]
-121 Ops.INDEX dtypes.f32 [120, 3]
-122 Ops.LOAD dtypes.f32 [121]
-123 Ops.BUFFER dtypes.f32 [11] ParamArg(slot=4, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
-124 Ops.INDEX dtypes.f32 [123, 14]
-125 Ops.AFTER dtypes.f32 [98, 117]
-126 Ops.INDEX dtypes.f32 [125, 3]
-127 Ops.LOAD dtypes.f32 [126]
-128 Ops.STORE dtypes.void [124, 127]
-129 Ops.BARRIER dtypes.void [128]
-130 Ops.AFTER dtypes.f32 [123, 129]
-131 Ops.INDEX dtypes.f32 [130, 119]
-132 Ops.LOAD dtypes.f32 [131]
-133 Ops.ADD dtypes.f32 [122, 132]
-134 Ops.STORE dtypes.void [121, 133]
-135 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-136 Ops.INDEX dtypes.f32 [135, 3]
-137 Ops.STORE dtypes.void [136, 9]
-138 Ops.AFTER dtypes.f32 [135, 137, 119]
-139 Ops.INDEX dtypes.f32 [138, 3]
-140 Ops.LOAD dtypes.f32 [139]
-141 Ops.BUFFER dtypes.f32 [11] ParamArg(slot=5, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
-142 Ops.INDEX dtypes.f32 [141, 14]
-143 Ops.AFTER dtypes.f32 [107, 117]
-144 Ops.INDEX dtypes.f32 [143, 3]
-145 Ops.LOAD dtypes.f32 [144]
-146 Ops.STORE dtypes.void [142, 145]
-147 Ops.BARRIER dtypes.void [146]
-148 Ops.AFTER dtypes.f32 [141, 147]
-149 Ops.INDEX dtypes.f32 [148, 119]
-150 Ops.LOAD dtypes.f32 [149]
-151 Ops.ADD dtypes.f32 [140, 150]
-152 Ops.STORE dtypes.void [139, 151]
-153 Ops.AFTER dtypes.void [6, 134, 152]
-154 Ops.END dtypes.void [153, 119]
-155 Ops.AFTER dtypes.f32 [95, 154]
-156 Ops.INDEX dtypes.f32 [155, 3]
-157 Ops.LOAD dtypes.f32 [156]
-158 Ops.STORE dtypes.void [4, 157]
-159 Ops.AFTER dtypes.f32 [135, 154]
-160 Ops.INDEX dtypes.f32 [159, 3]
-161 Ops.LOAD dtypes.f32 [160]
-162 Ops.STORE dtypes.void [89, 161]
-163 Ops.SINK dtypes.void [158, 162] KernelInfo(name="parallel_reduce", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL, True)),), estimates=Estimates(ops=912, lds=2816, mem=520), optimized=True)
-164 Ops.IF dtypes.void [86, 4]
-165 Ops.ENDIF dtypes.void [164]
-166 Ops.IF dtypes.void [86, 89]
-167 Ops.ENDIF dtypes.void [166]
-168 Ops.LINEAR dtypes.void [24, 25, 0, 1, 88, 98, 95, 107, 135, 11, 123, 141, 12, 14, 99, 108, 6, 2, 3, 100, 109, 8, 9, 26, 27, 18, 19, 28, 101, 110, 20, 29, 30, 31, 102, 103, 104, 111, 112, 113, 105, 41, 114, 106, 115, 116, 117, 125, 126, 127, 143, 144, 145, 118, 124, 128, 129, 130, 142, 146, 147, 148, 96, 136, 97, 137, 119, 120, 121, 122, 138, 139, 140, 131, 132, 149, 150, 133, 151, 134, 152, 153, 154, 155, 156, 157, 159, 160, 161, 4, 89, 86, 164, 158, 165, 166, 162, 167, 163]
-169 Ops.SOURCE dtypes.void [] "typedef long unsigned int size_t;\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_group_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_size(unsigned int);\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 16))) parallel_reduce(float* data0_128, float* data1_1, float* data2_1) {\n  float buf0[1];\n  float buf1[1];\n  float buf2[1];\n  float buf3[1];\n  __attribute__((shared, aligned(16)))float buf4[16];\n  __attribute__((shared, aligned(16)))float buf5[16];\n  int lidx0 = __ockl_get_local_id(0); /* 16 */\n  *(buf0+0) = 0.0f;\n  *(buf2+0) = 0.0f;\n  for (int Lidx0 = 0; Lidx0 < 8; Lidx0++) {\n    float val0 = (*(data0_128+((lidx0<<3)+Lidx0)));\n    *(buf0+0) = ((*(buf0+0))+val0);\n    *(buf2+0) = ((*(buf2+0))+(val0*val0));\n  }\n  *(buf4+lidx0) = (*(buf0+0));\n  __builtin_amdgcn_fence(__ATOMIC_RELEASE, \"workgroup\");__builtin_amdgcn_s_barrier();__builtin_amdgcn_fence(__ATOMIC_ACQUIRE, \"workgroup\");\n  *(buf5+lidx0) = (*(buf2+0));\n  __builtin_amdgcn_fence(__ATOMIC_RELEASE, \"workgroup\");__builtin_amdgcn_s_barrier();__builtin_amdgcn_fence(__ATOMIC_ACQUIRE, \"workgroup\");\n  *(buf1+0) = 0.0f;\n  *(buf3+0) = 0.0f;\n  for (int Lidx101 = 0; Lidx101 < 16; Lidx101++) {\n    float val1 = (*(buf4+Lidx101));\n    float val2 = (*(buf5+Lidx101));\n    *(buf1+0) = ((*(buf1+0))+val1);\n    *(buf3+0) = ((*(buf3+0))+val2);\n  }\n  bool alu14 = (lidx0==0);\n  if (alu14) {\n    *(data1_1+0) = (*(buf1+0));\n  }\n  if (alu14) {\n    *(data2_1+0) = (*(buf3+0));\n  }\n}"
-170 Ops.PROGRAM dtypes.void [163, 168, 169] ProgramInfo(local_size=(16, 1, 1), params=(%25, %1, %88), globals=(0, 1, 2), outs=(1, 2), ins=(0,), target=Target(device="AMD", renderer="HIP", arch="gfx1100"))
-171 Ops.SINK dtypes.void [94, 170]
+95 Ops.STORE dtypes.void [4, 85]
+96 Ops.STORE dtypes.void [89, 92]
+97 Ops.SINK dtypes.void [95, 96] KernelInfo(name="parallel_reduce", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL, True)),), estimates=Estimates(ops=912, lds=2816, mem=520), optimized=True)
+98 Ops.IF dtypes.void [86, 4]
+99 Ops.ENDIF dtypes.void [98]
+100 Ops.IF dtypes.void [86, 89]
+101 Ops.ENDIF dtypes.void [100]
+102 Ops.LINEAR dtypes.void [24, 25, 0, 1, 88, 5, 13, 34, 63, 11, 51, 69, 2, 3, 6, 8, 9, 12, 14, 15, 16, 18, 19, 26, 27, 28, 35, 36, 17, 37, 20, 21, 22, 23, 29, 30, 31, 38, 39, 40, 32, 41, 42, 33, 43, 44, 45, 53, 54, 55, 71, 72, 73, 7, 46, 52, 56, 57, 58, 64, 70, 74, 75, 76, 10, 65, 47, 48, 49, 50, 59, 60, 66, 67, 68, 77, 78, 61, 79, 62, 80, 81, 82, 83, 84, 85, 90, 91, 92, 4, 86, 89, 98, 95, 99, 100, 96, 101, 97]
+103 Ops.SOURCE dtypes.void [] "typedef long unsigned int size_t;\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_group_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_size(unsigned int);\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 16))) parallel_reduce(float* data0_128, float* data1_1, float* data2_1) {\n  float buf0[1];\n  float buf1[1];\n  float buf2[1];\n  float buf3[1];\n  __attribute__((shared, aligned(16)))float buf4[16];\n  __attribute__((shared, aligned(16)))float buf5[16];\n  int lidx0 = __ockl_get_local_id(0); /* 16 */\n  *(buf1+0) = 0.0f;\n  *(buf2+0) = 0.0f;\n  for (int Lidx0 = 0; Lidx0 < 8; Lidx0++) {\n    float val0 = (*(data0_128+((lidx0<<3)+Lidx0)));\n    *(buf1+0) = ((*(buf1+0))+val0);\n    *(buf2+0) = ((*(buf2+0))+(val0*val0));\n  }\n  *(buf4+lidx0) = (*(buf1+0));\n  __builtin_amdgcn_fence(__ATOMIC_RELEASE, \"workgroup\");__builtin_amdgcn_s_barrier();__builtin_amdgcn_fence(__ATOMIC_ACQUIRE, \"workgroup\");\n  *(buf5+lidx0) = (*(buf2+0));\n  __builtin_amdgcn_fence(__ATOMIC_RELEASE, \"workgroup\");__builtin_amdgcn_s_barrier();__builtin_amdgcn_fence(__ATOMIC_ACQUIRE, \"workgroup\");\n  *(buf0+0) = 0.0f;\n  *(buf3+0) = 0.0f;\n  for (int Lidx101 = 0; Lidx101 < 16; Lidx101++) {\n    float val1 = (*(buf4+Lidx101));\n    float val2 = (*(buf5+Lidx101));\n    *(buf0+0) = ((*(buf0+0))+val1);\n    *(buf3+0) = ((*(buf3+0))+val2);\n  }\n  bool alu14 = (lidx0==0);\n  if (alu14) {\n    *(data1_1+0) = (*(buf0+0));\n  }\n  if (alu14) {\n    *(data2_1+0) = (*(buf3+0));\n  }\n}"
+104 Ops.PROGRAM dtypes.void [97, 102, 103] ProgramInfo(local_size=(16, 1, 1), params=(%25, %1, %88), globals=(0, 1, 2), outs=(1, 2), ins=(0,), target=Target(device="AMD", renderer="HIP", arch="gfx1100"))
+105 Ops.SINK dtypes.void [94, 104]
 

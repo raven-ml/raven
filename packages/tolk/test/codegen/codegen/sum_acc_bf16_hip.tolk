@@ -1,10 +1,10 @@
-# tolk D430 golden=1104cc336eb990eb5a7049728c7b7ba4
+# tolk D430 golden=46cb326c53f0f0663749fc60cf1125fe
 0 Ops.CONST dtypes.weakint [] 1
 1 Ops.PARAM dtypes.bf16 [0] ParamArg(slot=0, dtype=dtypes.bf16)
 2 Ops.CONST dtypes.weakint [] 0
 3 Ops.CAST dtypes.i32 [2] dtypes.i32
 4 Ops.INDEX dtypes.bf16 [1, 3]
-5 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+5 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 6 Ops.INDEX dtypes.f32 [5, 3]
 7 Ops.CONST dtypes.weakfloat [] 0.0
 8 Ops.CAST dtypes.f32 [7] dtypes.f32
@@ -48,33 +48,9 @@
 46 Ops.BITCAST dtypes.bf16 [45] dtypes.bf16
 47 Ops.STORE dtypes.void [4, 46]
 48 Ops.SINK dtypes.void [47] KernelInfo(name="r_3", optimized=True)
-49 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-50 Ops.INDEX dtypes.f32 [49, 3]
-51 Ops.STORE dtypes.void [50, 8]
-52 Ops.AFTER dtypes.f32 [49, 51, 12]
-53 Ops.INDEX dtypes.f32 [52, 3]
-54 Ops.LOAD dtypes.f32 [53]
-55 Ops.ADD dtypes.f32 [54, 24]
-56 Ops.STORE dtypes.void [53, 55]
-57 Ops.END dtypes.void [56, 12]
-58 Ops.AFTER dtypes.f32 [49, 57]
-59 Ops.INDEX dtypes.f32 [58, 3]
-60 Ops.LOAD dtypes.f32 [59]
-61 Ops.CMPNE dtypes.bool [60, 60]
-62 Ops.BITCAST dtypes.u32 [60] dtypes.u32
-63 Ops.OR dtypes.u32 [62, 34]
-64 Ops.SHR dtypes.u32 [62, 22]
-65 Ops.AND dtypes.u32 [64, 37]
-66 Ops.ADD dtypes.u32 [62, 65]
-67 Ops.ADD dtypes.u32 [66, 41]
-68 Ops.WHERE dtypes.u32 [61, 63, 67]
-69 Ops.SHR dtypes.u32 [68, 22]
-70 Ops.CAST dtypes.u16 [69] dtypes.u16
-71 Ops.BITCAST dtypes.bf16 [70] dtypes.bf16
-72 Ops.STORE dtypes.void [4, 71]
-73 Ops.SINK dtypes.void [72] KernelInfo(name="r_3", estimates=Estimates(ops=14, lds=8, mem=8), optimized=True)
-74 Ops.LINEAR dtypes.void [0, 1, 10, 16, 49, 2, 3, 50, 7, 8, 11, 21, 22, 51, 12, 17, 18, 52, 53, 54, 19, 20, 23, 24, 55, 56, 57, 58, 59, 60, 4, 37, 40, 41, 33, 34, 62, 64, 65, 66, 67, 61, 63, 68, 69, 70, 71, 72, 73]
-75 Ops.SOURCE dtypes.void [] "\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 1))) r_3(__bf16* data0_1, __bf16* data1_3) {\n  float buf0[1];\n  *(buf0+0) = 0.0f;\n  for (int Lidx0 = 0; Lidx0 < 3; Lidx0++) {\n    __bf16 val0 = (*(data1_3+Lidx0));\n    *(buf0+0) = ((*(buf0+0))+__builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val0))))<<16u))));\n  }\n  float val1 = (*(buf0+0));\n  unsigned int cast0 = __builtin_bit_cast(unsigned int, (float)(val1));\n  unsigned int alu3 = ((val1!=val1)?(cast0|4194304u):(cast0+((cast0>>16u)&1u)+32767u));\n  *(data0_1+0) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu3>>16u)))));\n}"
-76 Ops.PROGRAM dtypes.void [73, 74, 75] ProgramInfo(params=(%1, %16), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="AMD", renderer="HIP", arch="gfx1100"))
-77 Ops.SINK dtypes.void [48, 76]
+49 Ops.SINK dtypes.void [47] KernelInfo(name="r_3", estimates=Estimates(ops=14, lds=8, mem=8), optimized=True)
+50 Ops.LINEAR dtypes.void [0, 1, 10, 16, 5, 2, 3, 6, 7, 8, 11, 21, 22, 9, 12, 13, 14, 15, 17, 18, 19, 20, 23, 24, 25, 26, 27, 28, 29, 30, 4, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 49]
+51 Ops.SOURCE dtypes.void [] "\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 1))) r_3(__bf16* data0_1, __bf16* data1_3) {\n  float buf0[1];\n  *(buf0+0) = 0.0f;\n  for (int Lidx0 = 0; Lidx0 < 3; Lidx0++) {\n    __bf16 val0 = (*(data1_3+Lidx0));\n    *(buf0+0) = ((*(buf0+0))+__builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val0))))<<16u))));\n  }\n  float val1 = (*(buf0+0));\n  unsigned int cast0 = __builtin_bit_cast(unsigned int, (float)(val1));\n  unsigned int alu3 = ((val1!=val1)?(cast0|4194304u):(cast0+((cast0>>16u)&1u)+32767u));\n  *(data0_1+0) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu3>>16u)))));\n}"
+52 Ops.PROGRAM dtypes.void [49, 50, 51] ProgramInfo(params=(%1, %16), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="AMD", renderer="HIP", arch="gfx1100"))
+53 Ops.SINK dtypes.void [48, 52]
 

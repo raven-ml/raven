@@ -48,7 +48,7 @@
 47 Ops.END dtypes.void [46, 12]
 48 Ops.END dtypes.void [47, 5]
 49 Ops.SINK dtypes.void [48] KernelInfo(name="custom_eye_64", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=112, lds=256, mem=256), optimized=True)
-50 Ops.LINEAR dtypes.void [3, 37, 39, 40, 38, 41, 42, 1, 43, 0, 20, 21, 9, 10, 6, 7, 15, 16, 4, 5, 11, 8, 12, 13, 22, 23, 24, 25, 26, 27, 28, 29, 30, 18, 19, 31, 14, 44, 45, 46, 47, 48, 49]
+50 Ops.LINEAR dtypes.void [3, 37, 38, 39, 40, 41, 42, 0, 1, 43, 4, 6, 7, 9, 10, 15, 16, 20, 21, 5, 8, 11, 12, 13, 14, 44, 18, 19, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 45, 46, 47, 48, 49]
 51 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid custom_eye_64(unsigned char* restrict args_8) {\n  unsigned long val0 = (*(((unsigned long*)(args_8))+0));\n  for (int Lidx0 = 0; Lidx0 < 8; Lidx0++) {\n    for (int Lidx1 = 0; Lidx1 < 2; Lidx1++) {\n      int alu0 = (Lidx1<<2);\n      *((float4*)((((float*)(val0))+((Lidx0<<3)+alu0)))) = (float4){((float)((Lidx0==alu0))),((float)((Lidx0==(alu0+1)))),((float)((Lidx0==(alu0+2)))),((float)((Lidx0==(alu0+3))))};\n    }\n  }\n}\n"
 52 Ops.PROGRAM dtypes.void [49, 50, 51] ProgramInfo(params=(%2,), globals=(0,), outs=(0,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 53 Ops.SINK dtypes.void [36, 52]

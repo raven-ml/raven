@@ -1,4 +1,4 @@
-# tolk D80 D151 golden=429d86eb9aa9bb6293a296cc77d4bf5c
+# tolk D80 D151 golden=59fd85558c793e5c0ad79c1491d2cff3
 0 Ops.CONST dtypes.weakint [] 64
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.STACK dtypes.void []
@@ -9,7 +9,7 @@
 7 Ops.ADD dtypes.i32 [3, 6]
 8 Ops.INDEX dtypes.f32 [1, 7]
 9 Ops.CONST dtypes.weakint [] 1
-10 Ops.ALLOC dtypes.f32 [9] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+10 Ops.BUFFER dtypes.f32 [9] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 11 Ops.AFTER dtypes.f32 [10, 7]
 12 Ops.CONST dtypes.weakint [] 0
 13 Ops.CAST dtypes.i32 [12] dtypes.i32
@@ -73,41 +73,40 @@
 71 Ops.RANGE dtypes.i32 [70] (AxisType.WEAK, 1)
 72 Ops.ADD dtypes.i32 [65, 71]
 73 Ops.INDEX dtypes.f32 [62, 72]
-74 Ops.BUFFER dtypes.f32 [9] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-75 Ops.AFTER dtypes.f32 [74, 72]
-76 Ops.INDEX dtypes.f32 [75, 13]
-77 Ops.STORE dtypes.void [76, 16]
-78 Ops.AFTER dtypes.i32 [19, 71]
-79 Ops.RANGE dtypes.i32 [78] (AxisType.WEAK, 0)
-80 Ops.AFTER dtypes.f32 [74, 77, 79]
-81 Ops.INDEX dtypes.f32 [80, 13]
-82 Ops.LOAD dtypes.f32 [81]
-83 Ops.INDEX dtypes.u64 [59, 39]
-84 Ops.LOAD dtypes.u64 [83]
-85 Ops.REFPARAM dtypes.f32 [25, 84] ParamArg(slot=1, dtype=dtypes.f32)
-86 Ops.SHL dtypes.i32 [79, 28]
-87 Ops.SHL dtypes.i32 [72, 31]
-88 Ops.ADD dtypes.i32 [86, 87]
-89 Ops.SHRINK dtypes.f32 [85, 88, 35]
-90 Ops.LOAD dtypes.f32 [89]
-91 Ops.INDEX dtypes.f32 [90, 13]
-92 Ops.INDEX dtypes.f32 [90, 39]
-93 Ops.ADD dtypes.f32 [91, 92]
-94 Ops.INDEX dtypes.f32 [90, 28]
-95 Ops.ADD dtypes.f32 [93, 94]
-96 Ops.INDEX dtypes.f32 [90, 45]
-97 Ops.ADD dtypes.f32 [95, 96]
-98 Ops.ADD dtypes.f32 [82, 97]
-99 Ops.STORE dtypes.void [81, 98]
-100 Ops.END dtypes.void [99, 79]
-101 Ops.AFTER dtypes.f32 [74, 100]
-102 Ops.INDEX dtypes.f32 [101, 13]
-103 Ops.LOAD dtypes.f32 [102]
-104 Ops.STORE dtypes.void [73, 103]
-105 Ops.END dtypes.void [104, 71]
-106 Ops.SINK dtypes.void [105] KernelInfo(name="r_64_16_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=4096, lds=16640, mem=16640), optimized=True, split=(64, 2, 3))
-107 Ops.LINEAR dtypes.void [57, 58, 9, 74, 34, 35, 63, 64, 65, 66, 67, 68, 69, 12, 13, 59, 60, 61, 39, 83, 84, 0, 62, 25, 85, 15, 16, 18, 19, 27, 28, 44, 45, 30, 31, 70, 71, 78, 72, 75, 76, 87, 77, 79, 80, 81, 82, 86, 88, 89, 90, 91, 92, 94, 96, 93, 95, 97, 98, 99, 100, 101, 102, 103, 73, 104, 105, 106]
-108 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void r_64_16_4(unsigned char* restrict args_32) {\n  float buf0[1];\n  int val0 = (*(((int*)(args_32))+4));\n  int val1 = (*(((int*)(args_32))+5));\n  unsigned long val2 = (*(((unsigned long*)(args_32))+0));\n  unsigned long val3 = (*(((unsigned long*)(args_32))+1));\n  for (int Lidx1 = 0; Lidx1 < (val1-val0); Lidx1++) {\n    int alu0 = (val0+Lidx1);\n    *(buf0+0) = 0.0f;\n    for (int Lidx0 = 0; Lidx0 < 16; Lidx0++) {\n      float4 val4 = (*((float4*)((((float*)(val3))+((Lidx0<<2)+(alu0<<6))))));\n      *(buf0+0) = ((*(buf0+0))+(val4[0]+val4[1]+val4[2]+val4[3]));\n    }\n    *(((float*)(val2))+alu0) = (*(buf0+0));\n  }\n}\n"
-109 Ops.PROGRAM dtypes.void [106, 107, 108] ProgramInfo(global_size=(64, 1, 1), params=(%1, %26, %3, %4), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
-110 Ops.SINK dtypes.void [56, 109]
+74 Ops.AFTER dtypes.f32 [10, 72]
+75 Ops.INDEX dtypes.f32 [74, 13]
+76 Ops.STORE dtypes.void [75, 16]
+77 Ops.AFTER dtypes.i32 [19, 71]
+78 Ops.RANGE dtypes.i32 [77] (AxisType.WEAK, 0)
+79 Ops.AFTER dtypes.f32 [10, 76, 78]
+80 Ops.INDEX dtypes.f32 [79, 13]
+81 Ops.LOAD dtypes.f32 [80]
+82 Ops.INDEX dtypes.u64 [59, 39]
+83 Ops.LOAD dtypes.u64 [82]
+84 Ops.REFPARAM dtypes.f32 [25, 83] ParamArg(slot=1, dtype=dtypes.f32)
+85 Ops.SHL dtypes.i32 [78, 28]
+86 Ops.SHL dtypes.i32 [72, 31]
+87 Ops.ADD dtypes.i32 [85, 86]
+88 Ops.SHRINK dtypes.f32 [84, 87, 35]
+89 Ops.LOAD dtypes.f32 [88]
+90 Ops.INDEX dtypes.f32 [89, 13]
+91 Ops.INDEX dtypes.f32 [89, 39]
+92 Ops.ADD dtypes.f32 [90, 91]
+93 Ops.INDEX dtypes.f32 [89, 28]
+94 Ops.ADD dtypes.f32 [92, 93]
+95 Ops.INDEX dtypes.f32 [89, 45]
+96 Ops.ADD dtypes.f32 [94, 95]
+97 Ops.ADD dtypes.f32 [81, 96]
+98 Ops.STORE dtypes.void [80, 97]
+99 Ops.END dtypes.void [98, 78]
+100 Ops.AFTER dtypes.f32 [10, 99]
+101 Ops.INDEX dtypes.f32 [100, 13]
+102 Ops.LOAD dtypes.f32 [101]
+103 Ops.STORE dtypes.void [73, 102]
+104 Ops.END dtypes.void [103, 71]
+105 Ops.SINK dtypes.void [104] KernelInfo(name="r_64_16_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=4096, lds=16640, mem=16640), optimized=True, split=(64, 2, 3))
+106 Ops.LINEAR dtypes.void [57, 58, 9, 10, 59, 12, 13, 60, 61, 63, 34, 35, 64, 65, 66, 67, 68, 69, 39, 82, 83, 0, 62, 70, 15, 16, 18, 19, 25, 84, 27, 28, 30, 31, 44, 45, 71, 72, 74, 75, 77, 86, 76, 78, 79, 80, 81, 85, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 73, 103, 104, 105]
+107 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void r_64_16_4(unsigned char* restrict args_32) {\n  float buf0[1];\n  unsigned long val0 = (*(((unsigned long*)(args_32))+0));\n  int val1 = (*(((int*)(args_32))+4));\n  int val2 = (*(((int*)(args_32))+5));\n  unsigned long val3 = (*(((unsigned long*)(args_32))+1));\n  for (int Lidx1 = 0; Lidx1 < (val2-val1); Lidx1++) {\n    int alu0 = (val1+Lidx1);\n    *(buf0+0) = 0.0f;\n    for (int Lidx0 = 0; Lidx0 < 16; Lidx0++) {\n      float4 val4 = (*((float4*)((((float*)(val3))+((Lidx0<<2)+(alu0<<6))))));\n      *(buf0+0) = ((*(buf0+0))+(val4[0]+val4[1]+val4[2]+val4[3]));\n    }\n    *(((float*)(val0))+alu0) = (*(buf0+0));\n  }\n}\n"
+108 Ops.PROGRAM dtypes.void [105, 106, 107] ProgramInfo(global_size=(64, 1, 1), params=(%1, %26, %3, %4), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
+109 Ops.SINK dtypes.void [56, 108]
 

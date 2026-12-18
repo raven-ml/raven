@@ -39,7 +39,7 @@
 38 Ops.LOAD dtypes.f32 [37, 12, 19]
 39 Ops.STORE dtypes.void [31, 38]
 40 Ops.SINK dtypes.void [39] KernelInfo(name="E_60", estimates=Estimates(ops=180, lds=480, mem=352), optimized=True)
-41 Ops.LINEAR dtypes.void [23, 24, 26, 27, 25, 28, 29, 32, 33, 34, 35, 0, 2, 3, 5, 36, 7, 8, 9, 37, 11, 12, 16, 17, 13, 14, 15, 18, 19, 38, 30, 31, 39, 40]
+41 Ops.LINEAR dtypes.void [23, 24, 25, 26, 27, 28, 29, 32, 33, 34, 35, 0, 2, 3, 5, 36, 7, 8, 9, 37, 11, 12, 13, 14, 15, 16, 17, 18, 19, 38, 30, 31, 39, 40]
 42 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_60(device unsigned char* args_16, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_16))+1));\n  int gidx0 = gid.x; /* 60 */\n  float val2 = (((gidx0<40)&(11<gidx0))?*(((device float*)(val1))+(gidx0+-12)):0.0f);\n  *(((device float*)(val0))+gidx0) = val2;\n}"
 43 Ops.PROGRAM dtypes.void [40, 41, 42] ProgramInfo(global_size=(60, 1, 1), params=(%1, %6), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 44 Ops.SINK dtypes.void [22, 43]

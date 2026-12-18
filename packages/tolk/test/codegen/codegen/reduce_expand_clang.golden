@@ -71,7 +71,7 @@
 70 Ops.END dtypes.void [69, 10]
 71 Ops.END dtypes.void [70, 5]
 72 Ops.SINK dtypes.void [71] KernelInfo(name="E_16_4_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=256, lds=2112, mem=2112), optimized=True)
-73 Ops.LINEAR dtypes.void [42, 43, 22, 23, 44, 45, 46, 26, 27, 49, 50, 11, 12, 54, 55, 1, 47, 3, 51, 56, 0, 4, 32, 33, 6, 7, 5, 52, 53, 9, 8, 10, 13, 14, 57, 58, 59, 61, 63, 65, 60, 62, 64, 66, 67, 48, 68, 69, 70, 71, 72]
+73 Ops.LINEAR dtypes.void [42, 43, 44, 22, 23, 45, 46, 26, 27, 49, 50, 11, 12, 54, 55, 0, 1, 47, 3, 4, 6, 7, 51, 56, 32, 33, 5, 52, 53, 8, 9, 10, 13, 14, 57, 58, 48, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]
 74 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid E_16_4_4(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+2));\n  for (int Lidx0 = 0; Lidx0 < 16; Lidx0++) {\n    float val3 = (*(((float*)(val1))+Lidx0));\n    for (int Lidx1 = 0; Lidx1 < 4; Lidx1++) {\n      int alu0 = ((Lidx0<<4)+(Lidx1<<2));\n      float4 val4 = (*((float4*)((((float*)(val2))+alu0))));\n      *((float4*)((((float*)(val0))+alu0))) = (float4){(val3+val4[0]),(val3+val4[1]),(val3+val4[2]),(val3+val4[3])};\n    }\n  }\n}\n"
 75 Ops.PROGRAM dtypes.void [72, 73, 74] ProgramInfo(params=(%2, %16, %19), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 76 Ops.SINK dtypes.void [41, 75]

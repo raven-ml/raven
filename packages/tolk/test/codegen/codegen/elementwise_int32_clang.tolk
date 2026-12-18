@@ -1,4 +1,4 @@
-# tolk D151 D342 golden=778a473d2a8e51f2f2c7eca4391ca98e
+# tolk D151 D342 golden=51c7e359fb66f49f43b6004ca6fb7f20
 0 Ops.CONST dtypes.weakint [] 256
 1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=2, dtype=dtypes.i32)
 2 Ops.CAST dtypes.i32 [0] dtypes.i32
@@ -47,8 +47,8 @@
 45 Ops.STORE dtypes.void [26, 44]
 46 Ops.END dtypes.void [45, 3]
 47 Ops.SINK dtypes.void [46] KernelInfo(name="elementwise_int32", estimates=Estimates(ops=256, lds=3072, mem=3072), optimized=True)
-48 Ops.LINEAR dtypes.void [18, 19, 27, 28, 20, 29, 30, 35, 36, 37, 38, 21, 22, 23, 24, 0, 31, 39, 25, 2, 3, 32, 33, 40, 41, 26, 34, 42, 43, 44, 45, 46, 47]
-49 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void elementwise_int32(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+2));\n  for (int Lidx0 = 0; Lidx0 < 256; Lidx0++) {\n    int val3 = (*(((int*)(val0))+Lidx0));\n    int val4 = (*(((int*)(val1))+Lidx0));\n    *(((int*)(val2))+Lidx0) = ((int)((((unsigned int)(val3))+((unsigned int)(val4)))));\n  }\n}\n"
+48 Ops.LINEAR dtypes.void [18, 19, 20, 21, 22, 23, 24, 27, 28, 29, 30, 35, 36, 37, 38, 0, 25, 2, 31, 39, 3, 32, 33, 40, 41, 26, 34, 42, 43, 44, 45, 46, 47]
+49 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void elementwise_int32(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+2));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+1));\n  for (int Lidx0 = 0; Lidx0 < 256; Lidx0++) {\n    int val3 = (*(((int*)(val1))+Lidx0));\n    int val4 = (*(((int*)(val2))+Lidx0));\n    *(((int*)(val0))+Lidx0) = ((int)((((unsigned int)(val3))+((unsigned int)(val4)))));\n  }\n}\n"
 50 Ops.PROGRAM dtypes.void [47, 48, 49] ProgramInfo(params=(%5, %9, %1), globals=(0, 1, 2), outs=(2,), ins=(0, 1), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 51 Ops.SINK dtypes.void [17, 50]
 

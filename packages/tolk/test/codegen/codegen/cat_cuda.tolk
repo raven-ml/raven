@@ -1,4 +1,4 @@
-# tolk D501 golden=f3d5d4a9a989e8ba0d353a92a43f658e
+# tolk D501 D527 golden=73edb65ebe4a221f7907dbd876c1be54
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 2049
 2 Ops.PARAM dtypes.i64 [1] ParamArg(slot=0, dtype=dtypes.i64)
@@ -63,7 +63,7 @@
 61 Ops.CONST dtypes.weakint [] 681
 62 Ops.CAST dtypes.i32 [61] dtypes.i32
 63 Ops.CMPLT dtypes.bool [62, 20]
-64 Ops.AND dtypes.bool [23, 63]
+64 Ops.AND dtypes.bool [63, 23]
 65 Ops.LOAD dtypes.u32 [59, 60, 64]
 66 Ops.CAST dtypes.i64 [65] dtypes.i64
 67 Ops.ADD dtypes.i64 [57, 66]
@@ -75,14 +75,14 @@
 73 Ops.STORE dtypes.void [50, 67]
 74 Ops.AFTER dtypes.void [0, 71, 72, 73]
 75 Ops.SINK dtypes.void [74] KernelInfo(name="E_22_32_3", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(3, AxisType.UPCAST)), Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), estimates=Estimates(ops=11264, lds=19716, mem=16400), optimized=True)
-76 Ops.IF dtypes.void [23, 41]
+76 Ops.IF dtypes.void [23, 16]
 77 Ops.ENDIF dtypes.void [76]
-78 Ops.IF dtypes.void [23, 50]
+78 Ops.IF dtypes.void [23, 41]
 79 Ops.ENDIF dtypes.void [78]
-80 Ops.IF dtypes.void [23, 16]
+80 Ops.IF dtypes.void [23, 50]
 81 Ops.ENDIF dtypes.void [80]
-82 Ops.LINEAR dtypes.void [1, 2, 28, 29, 58, 30, 31, 32, 33, 3, 4, 5, 9, 10, 11, 59, 17, 18, 61, 62, 21, 22, 60, 19, 20, 63, 23, 64, 65, 0, 39, 12, 13, 6, 7, 8, 14, 15, 40, 41, 47, 48, 49, 50, 16, 24, 25, 51, 52, 34, 66, 42, 43, 54, 55, 26, 27, 36, 44, 56, 35, 53, 57, 67, 45, 37, 76, 72, 77, 78, 73, 79, 80, 71, 81, 74, 75]
-83 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(32) E_22_32_3(long* data0_2049, uint* data1_1, uint* data2_1) {\n  uint val0 = (*(data1_1+0));\n  int gidx0 = blockIdx.x; /* 22 */\n  int lidx0 = threadIdx.x; /* 32 */\n  int alu0 = ((gidx0<<5)+lidx0);\n  bool alu1 = (alu0<683);\n  uint val1 = ((alu1&(681<alu0))?*(data2_1+0):0u);\n  int alu2 = ((gidx0*96)+(lidx0*3));\n  int alu3 = (alu2+1);\n  int alu4 = (alu2+2);\n  long cast0 = ((long)(val0));\n  long alu5 = ((alu0<682)?(((long)((alu4&1023)))+cast0):0l);\n  long alu6 = (alu1?(((long)((alu3&1023)))+cast0):0l);\n  long alu7 = (alu1?(((long)((alu2&1023)))+cast0):0l);\n  if (alu1) {\n    *(data0_2049+alu3) = alu6;\n  }\n  if (alu1) {\n    *(data0_2049+alu4) = (alu5+((long)(val1)));\n  }\n  if (alu1) {\n    *(data0_2049+alu2) = alu7;\n  }\n}"
+82 Ops.LINEAR dtypes.void [1, 2, 28, 29, 58, 30, 31, 32, 33, 3, 4, 5, 9, 10, 11, 17, 18, 19, 20, 21, 22, 23, 59, 60, 61, 62, 63, 64, 65, 0, 6, 7, 8, 12, 13, 14, 15, 16, 24, 25, 26, 27, 34, 35, 36, 37, 39, 40, 41, 42, 43, 44, 45, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 66, 67, 76, 71, 77, 78, 72, 79, 80, 73, 81, 74, 75]
+83 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(32) E_22_32_3(long* data0_2049, uint* data1_1, uint* data2_1) {\n  uint val0 = (*(data1_1+0));\n  int gidx0 = blockIdx.x; /* 22 */\n  int lidx0 = threadIdx.x; /* 32 */\n  int alu0 = ((gidx0<<5)+lidx0);\n  bool alu1 = (alu0<683);\n  uint val1 = (((681<alu0)&alu1)?*(data2_1+0):0u);\n  int alu2 = ((gidx0*96)+(lidx0*3));\n  long cast0 = ((long)(val0));\n  long alu3 = (alu1?(((long)((alu2&1023)))+cast0):0l);\n  int alu4 = (alu2+1);\n  long alu5 = (alu1?(((long)((alu4&1023)))+cast0):0l);\n  int alu6 = (alu2+2);\n  long alu7 = ((alu0<682)?(((long)((alu6&1023)))+cast0):0l);\n  if (alu1) {\n    *(data0_2049+alu2) = alu3;\n  }\n  if (alu1) {\n    *(data0_2049+alu4) = alu5;\n  }\n  if (alu1) {\n    *(data0_2049+alu6) = (alu7+((long)(val1)));\n  }\n}"
 84 Ops.PROGRAM dtypes.void [75, 82, 83] ProgramInfo(global_size=(22, 1, 1), local_size=(32, 1, 1), params=(%2, %29, %58), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
 85 Ops.SINK dtypes.void [70, 84]
 

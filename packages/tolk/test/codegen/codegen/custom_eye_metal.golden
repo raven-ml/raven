@@ -43,7 +43,7 @@
 42 Ops.STORE dtypes.void [41, 30]
 43 Ops.AFTER dtypes.void [0, 42]
 44 Ops.SINK dtypes.void [43] KernelInfo(name="custom_eye_64", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL))), estimates=Estimates(ops=112, lds=256, mem=256), optimized=True)
-45 Ops.LINEAR dtypes.void [3, 34, 36, 37, 35, 38, 39, 4, 5, 9, 10, 11, 1, 40, 0, 19, 20, 12, 21, 22, 23, 24, 25, 26, 6, 7, 27, 28, 29, 17, 18, 30, 14, 15, 8, 13, 41, 42, 43, 44]
+45 Ops.LINEAR dtypes.void [3, 34, 35, 36, 37, 38, 39, 0, 1, 40, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 41, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 42, 43, 44]
 46 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void custom_eye_64(device unsigned char* args_8, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_8))+0));\n  int lidx0 = lid.x; /* 8 */\n  int lidx1 = lid.y; /* 2 */\n  int alu0 = (lidx1<<2);\n  *((device float4*)((((device float*)(val0))+((lidx0<<3)+alu0)))) = float4(((float)((lidx0==alu0))),((float)((lidx0==(alu0+1)))),((float)((lidx0==(alu0+2)))),((float)((lidx0==(alu0+3)))));\n}"
 47 Ops.PROGRAM dtypes.void [44, 45, 46] ProgramInfo(local_size=(8, 2, 1), params=(%2,), globals=(0,), outs=(0,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 48 Ops.SINK dtypes.void [33, 47]

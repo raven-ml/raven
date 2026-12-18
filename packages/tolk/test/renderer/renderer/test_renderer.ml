@@ -601,8 +601,21 @@ let whole cell vars =
   | "-" -> vars
   | extent -> ("block_lo", 0) :: ("block_hi", int_of_string extent) :: vars
 
-let recorded_estimates kernels vars cell =
+(* The variables of [uops], each at [value]: those of the kernel, whose name is
+   its slot's, beside the bounds of a block. *)
+let variables uops value =
+  let bound u =
+    match Ops.arg u with
+    | Param { slot; name = None; addrspace = Alu; _ }
+      when Op.equal (Ops.op u) Op.Param && slot >= 0 ->
+        Some (Ops.expr u, value)
+    | _ -> None
+  in
+  List.filter_map bound uops
+
+let recorded_estimates kernels ?n cell =
   let uops = kernel kernels cell in
+  let vars = Option.fold ~none:[] ~some:(variables uops) n in
   let e = Renderer.Estimates.of_uops uops in
   let expect column s =
     equal int ~msg:column
@@ -670,12 +683,11 @@ let estimating =
         a_count_past_an_int_after_its_ranges;
       group "estimates each recorded kernel as its golden states"
         [
-          Golden.cases "estimates.golden" (recorded_estimates recorded []);
+          Golden.cases "estimates.golden" (fun cell ->
+              recorded_estimates recorded cell);
           Golden.cases "symbolic_estimates.golden" ~key:[ "case"; "n" ]
             (fun cell ->
-              recorded_estimates symbolic
-                [ ("n", int_of_string (cell "n")) ]
-                cell);
+              recorded_estimates symbolic ~n:(int_of_string (cell "n")) cell);
         ];
       cases "raises Invalid_argument for a malformed kernel" ~id:fst malformed
         (fun (_, f) -> rejects f);

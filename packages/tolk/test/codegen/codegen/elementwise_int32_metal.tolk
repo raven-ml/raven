@@ -1,4 +1,4 @@
-# tolk D89 D342 golden=292eee4eabb762fcc5993a92a9ffc73b
+# tolk D89 D342 golden=49403fceb92c57cb8533b81b1c71a5ac
 0 Ops.CONST dtypes.weakint [] 256
 1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=2, dtype=dtypes.i32)
 2 Ops.CAST dtypes.i32 [0] dtypes.i32
@@ -47,8 +47,8 @@
 45 Ops.STORE dtypes.void [26, 44]
 46 Ops.END dtypes.void [45, 3]
 47 Ops.SINK dtypes.void [46] KernelInfo(name="elementwise_int32", estimates=Estimates(ops=256, lds=3072, mem=3072), optimized=True)
-48 Ops.LINEAR dtypes.void [18, 19, 27, 28, 20, 29, 30, 35, 36, 37, 38, 21, 22, 23, 24, 0, 31, 39, 25, 2, 3, 32, 33, 40, 41, 26, 34, 42, 43, 44, 45, 46, 47]
-49 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void elementwise_int32(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));\n  for (int Lidx0 = 0; Lidx0 < 256; Lidx0++) {\n    int val3 = (*(((device int*)(val0))+Lidx0));\n    int val4 = (*(((device int*)(val1))+Lidx0));\n    *(((device int*)(val2))+Lidx0) = ((int)((((uint)(val3))+((uint)(val4)))));\n  }\n}"
+48 Ops.LINEAR dtypes.void [18, 19, 20, 21, 22, 23, 24, 27, 28, 29, 30, 35, 36, 37, 38, 0, 25, 2, 31, 39, 3, 32, 33, 40, 41, 26, 34, 42, 43, 44, 45, 46, 47]
+49 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void elementwise_int32(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+2));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+1));\n  for (int Lidx0 = 0; Lidx0 < 256; Lidx0++) {\n    int val3 = (*(((device int*)(val1))+Lidx0));\n    int val4 = (*(((device int*)(val2))+Lidx0));\n    *(((device int*)(val0))+Lidx0) = ((int)((((uint)(val3))+((uint)(val4)))));\n  }\n}"
 50 Ops.PROGRAM dtypes.void [47, 48, 49] ProgramInfo(params=(%5, %9, %1), globals=(0, 1, 2), outs=(2,), ins=(0, 1), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 51 Ops.SINK dtypes.void [17, 50]
 

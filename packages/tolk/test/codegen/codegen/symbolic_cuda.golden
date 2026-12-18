@@ -1,10 +1,10 @@
 0 Ops.CONST dtypes.weakint [] 64
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.STACK dtypes.void []
-3 Ops.PARAM dtypes.i32 [2] ParamArg(slot=2, dtype=dtypes.i32, vmin_vmax=(1, 64), name="n", addrspace=AddrSpace.ALU)
+3 Ops.PARAM dtypes.i32 [2] ParamArg(slot=1, dtype=dtypes.i32, vmin_vmax=(1, 64), addrspace=AddrSpace.ALU)
 4 Ops.SPECIAL dtypes.i32 [3] "gidx0"
 5 Ops.INDEX dtypes.f32 [1, 4]
-6 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32)
+6 Ops.PARAM dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32)
 7 Ops.INDEX dtypes.f32 [6, 4]
 8 Ops.LOAD dtypes.f32 [7]
 9 Ops.CONST dtypes.weakfloat [] 2.0
@@ -14,7 +14,7 @@
 13 Ops.CAST dtypes.f32 [12] dtypes.f32
 14 Ops.ADD dtypes.f32 [11, 13]
 15 Ops.STORE dtypes.void [5, 14]
-16 Ops.SINK dtypes.void [15] KernelInfo(name="E_n", optimized=True)
+16 Ops.SINK dtypes.void [15] KernelInfo(name="E_p1", optimized=True)
 17 Ops.CONST dtypes.weakint [] 2
 18 Ops.MUL dtypes.i32 [3, 17]
 19 Ops.CONST dtypes.weakint [] 0
@@ -27,10 +27,9 @@
 26 Ops.MUL dtypes.i32 [20, 3]
 27 Ops.ADD dtypes.i32 [19, 26]
 28 Ops.ADD dtypes.i32 [27, 26]
-29 Ops.SINK dtypes.void [15] KernelInfo(name="E_n", estimates=Estimates(ops=%18, lds=%25, mem=%28), optimized=True)
-30 Ops.LINEAR dtypes.void [0, 1, 6, 2, 3, 4, 7, 8, 5, 12, 13, 9, 10, 11, 14, 15, 29]
-31 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(1) E_n(float* data0_64, float* data1_64, const int n_) {\n  int gidx0 = blockIdx.x; /* n */\n  float val0 = (*(data1_64+gidx0));\n  *(data0_64+gidx0) = ((val0*2.0f)+1.0f);\n}"
-32 Ops.PARAM dtypes.i32 [2] ParamArg(slot=-1, dtype=dtypes.i32, vmin_vmax=(1, 64), name="n", addrspace=AddrSpace.ALU)
-33 Ops.PROGRAM dtypes.void [29, 30, 31] ProgramInfo(global_size=(%32, 1, 1), params=(%1, %6, %3), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
-34 Ops.SINK dtypes.void [16, 33]
+29 Ops.SINK dtypes.void [15] KernelInfo(name="E_p1", estimates=Estimates(ops=%18, lds=%25, mem=%28), optimized=True)
+30 Ops.LINEAR dtypes.void [0, 1, 2, 3, 6, 4, 7, 8, 5, 9, 10, 11, 12, 13, 14, 15, 29]
+31 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(1) E_p1(float* data0_64, const int data1_, float* data2_64) {\n  int gidx0 = blockIdx.x; /* p1 */\n  float val0 = (*(data2_64+gidx0));\n  *(data0_64+gidx0) = ((val0*2.0f)+1.0f);\n}"
+32 Ops.PROGRAM dtypes.void [29, 30, 31] ProgramInfo(global_size=(%3, 1, 1), params=(%1, %3, %6), globals=(0, 2), outs=(0,), ins=(2,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
+33 Ops.SINK dtypes.void [16, 32]
 

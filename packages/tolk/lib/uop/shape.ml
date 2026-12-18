@@ -3248,7 +3248,10 @@ let is_run s =
   in
   op s = Op.Shrink && run (List.combine (shape s) (shape (nth s 0)))
 
-let run_of_storage s = is_run s && has_buffer_identity ~after_ok:true (nth s 0)
+(* A shrink of no storage, as one of a value Spec judges, may have bounds that
+   its shape refuses: [is_run] reads the shape, so it comes last. *)
+let run_of_storage s =
+  op s = Op.Shrink && has_buffer_identity ~after_ok:true (nth s 0) && is_run s
 
 (* The start [(align, phase)] moved by [first] bytes and by multiples of [by]
    bytes: known modulo the largest power of two up to [align] that divides

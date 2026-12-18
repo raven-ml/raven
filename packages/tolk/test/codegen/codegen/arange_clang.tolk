@@ -1,4 +1,4 @@
-# tolk D80 D151 golden=1b8594e95e8c7fa5afd0dd0bc22360c6
+# tolk D80 D151 golden=03c50b876389ca11abc104664802d150
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 32
 2 Ops.PARAM dtypes.i32 [1] ParamArg(slot=0, dtype=dtypes.i32)
@@ -115,8 +115,8 @@
 113 Ops.AFTER dtypes.void [0, 91, 98, 105, 112]
 114 Ops.END dtypes.void [113, 83]
 115 Ops.SINK dtypes.void [114] KernelInfo(name="E_2_16", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.UPCAST)),), estimates=Estimates(ops=24, lds=128, mem=128), optimized=True, split=(2, 1, 2))
-116 Ops.LINEAR dtypes.void [69, 70, 15, 16, 77, 78, 79, 18, 19, 80, 81, 72, 73, 71, 74, 75, 1, 76, 0, 12, 13, 43, 44, 46, 47, 51, 52, 55, 56, 58, 59, 61, 62, 8, 9, 25, 26, 28, 29, 31, 32, 36, 37, 40, 41, 82, 83, 84, 85, 106, 108, 109, 110, 111, 92, 94, 95, 96, 97, 102, 103, 99, 101, 104, 87, 88, 89, 90, 107, 93, 100, 86, 112, 98, 105, 91, 113, 114, 115]
-117 Ops.SOURCE dtypes.void [] "typedef int int4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void E_2_16(unsigned char* restrict args_24) {\n  int val0 = (*(((int*)(args_24))+2));\n  int val1 = (*(((int*)(args_24))+3));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+0));\n  for (int Lidx0 = 0; Lidx0 < (val1-val0); Lidx0++) {\n    int alu0 = ((val0+Lidx0)<<4);\n    int alu1 = (alu0+12);\n    int alu2 = (alu0+4);\n    int alu3 = (alu0+8);\n    *((int4*)((((int*)(val2))+alu1))) = (int4){alu1,(alu0+13),(alu0+14),(alu0+15)};\n    *((int4*)((((int*)(val2))+alu2))) = (int4){alu2,(alu0+5),(alu0+6),(alu0+7)};\n    *((int4*)((((int*)(val2))+alu3))) = (int4){alu3,(alu0+9),(alu0+10),(alu0+11)};\n    *((int4*)((((int*)(val2))+alu0))) = (int4){alu0,(alu0+1),(alu0+2),(alu0+3)};\n  }\n}\n"
+116 Ops.LINEAR dtypes.void [69, 70, 71, 72, 73, 74, 75, 77, 15, 16, 78, 79, 18, 19, 80, 81, 0, 1, 76, 82, 8, 9, 12, 13, 25, 26, 28, 29, 31, 32, 36, 37, 40, 41, 43, 44, 46, 47, 51, 52, 55, 56, 58, 59, 61, 62, 83, 84, 85, 86, 87, 88, 89, 90, 92, 93, 94, 95, 96, 97, 99, 100, 101, 102, 103, 104, 106, 107, 108, 109, 110, 111, 91, 98, 105, 112, 113, 114, 115]
+117 Ops.SOURCE dtypes.void [] "typedef int int4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void E_2_16(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  int val1 = (*(((int*)(args_24))+2));\n  int val2 = (*(((int*)(args_24))+3));\n  for (int Lidx0 = 0; Lidx0 < (val2-val1); Lidx0++) {\n    int alu0 = ((val1+Lidx0)<<4);\n    int alu1 = (alu0+4);\n    int alu2 = (alu0+8);\n    int alu3 = (alu0+12);\n    *((int4*)((((int*)(val0))+alu0))) = (int4){alu0,(alu0+1),(alu0+2),(alu0+3)};\n    *((int4*)((((int*)(val0))+alu1))) = (int4){alu1,(alu0+5),(alu0+6),(alu0+7)};\n    *((int4*)((((int*)(val0))+alu2))) = (int4){alu2,(alu0+9),(alu0+10),(alu0+11)};\n    *((int4*)((((int*)(val0))+alu3))) = (int4){alu3,(alu0+13),(alu0+14),(alu0+15)};\n  }\n}\n"
 118 Ops.PROGRAM dtypes.void [115, 116, 117] ProgramInfo(global_size=(2, 1, 1), params=(%2, %3, %4), globals=(0,), outs=(0,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 119 Ops.SINK dtypes.void [68, 118]
 

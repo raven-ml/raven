@@ -213,10 +213,6 @@ module Long = struct
     let q, r =
       List.fold_left step ((z, z), (z, z)) (List.init 64 (fun k -> 63 - k))
     in
-    (* No remainder is below a divisor of 0, so every quotient bit is set: the
-       quotient by 0 is 0. The remainder is already the dividend. *)
-    let b0, b1 = b in
-    let q = select O.(b0 lor b1 <> int 0) q (z, z) in
     match signs with
     | None -> if op = Op.Truncmod then r else q
     | Some (a_neg, b_neg) ->

@@ -1,4 +1,4 @@
-# tolk D80 D151 golden=c8b2cd0a79fa58f658c65ae4fbdcd7b2
+# tolk D80 D151 golden=bc5606ff65beff751147e141885b7f4b
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 20
 2 Ops.PARAM dtypes.i32 [1] ParamArg(slot=0, dtype=dtypes.i32)
@@ -63,8 +63,8 @@
 61 Ops.AFTER dtypes.void [0, 60]
 62 Ops.END dtypes.void [61, 50]
 63 Ops.SINK dtypes.void [62] KernelInfo(name="E_5_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=25, lds=80, mem=80), optimized=True, split=(5, 1, 2))
-64 Ops.LINEAR dtypes.void [34, 35, 8, 9, 42, 43, 44, 45, 46, 47, 48, 37, 38, 36, 39, 40, 1, 41, 0, 17, 18, 23, 24, 26, 27, 14, 15, 20, 21, 11, 12, 49, 50, 51, 54, 55, 57, 58, 56, 59, 52, 53, 60, 61, 62, 63]
-65 Ops.SOURCE dtypes.void [] "typedef int int4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void E_5_4(unsigned char* restrict args_24) {\n  int val0 = (*(((int*)(args_24))+2));\n  int val1 = (*(((int*)(args_24))+3));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+0));\n  for (int Lidx0 = 0; Lidx0 < (val1-val0); Lidx0++) {\n    int alu0 = (val0+Lidx0);\n    int alu1 = (alu0*-20);\n    *((int4*)((((int*)(val2))+(alu0<<2)))) = (int4){(alu1+-1),(alu1+-6),(alu1+-11),(alu1+-16)};\n  }\n}\n"
+64 Ops.LINEAR dtypes.void [34, 35, 36, 37, 38, 39, 40, 42, 8, 9, 43, 44, 45, 46, 47, 48, 0, 1, 41, 49, 11, 12, 14, 15, 17, 18, 20, 21, 23, 24, 26, 27, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+65 Ops.SOURCE dtypes.void [] "typedef int int4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void E_5_4(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  int val1 = (*(((int*)(args_24))+2));\n  int val2 = (*(((int*)(args_24))+3));\n  for (int Lidx0 = 0; Lidx0 < (val2-val1); Lidx0++) {\n    int alu0 = (val1+Lidx0);\n    int alu1 = (alu0*-20);\n    *((int4*)((((int*)(val0))+(alu0<<2)))) = (int4){(alu1+-1),(alu1+-6),(alu1+-11),(alu1+-16)};\n  }\n}\n"
 66 Ops.PROGRAM dtypes.void [63, 64, 65] ProgramInfo(global_size=(5, 1, 1), params=(%2, %3, %4), globals=(0,), outs=(0,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 67 Ops.SINK dtypes.void [33, 66]
 

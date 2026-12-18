@@ -26,7 +26,7 @@
 25 Ops.INDEX dtypes.f32 [24, 3]
 26 Ops.STORE dtypes.void [25, 14]
 27 Ops.SINK dtypes.void [26] KernelInfo(name="E_299", estimates=Estimates(ops=897, lds=1196, mem=1196), optimized=True)
-28 Ops.LINEAR dtypes.void [17, 18, 20, 21, 19, 22, 23, 0, 2, 3, 24, 25, 5, 6, 7, 8, 12, 13, 9, 10, 11, 14, 26, 27]
+28 Ops.LINEAR dtypes.void [17, 18, 19, 20, 21, 22, 23, 0, 24, 2, 3, 25, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 26, 27]
 29 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_299(device unsigned char* args_8, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_8))+0));\n  int gidx0 = gid.x; /* 299 */\n  *(((device float*)(val0))+gidx0) = ((((float)((gidx0+1)))*3.5f)+2.0f);\n}"
 30 Ops.PROGRAM dtypes.void [27, 28, 29] ProgramInfo(global_size=(299, 1, 1), params=(%1,), globals=(0,), outs=(0,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 31 Ops.SINK dtypes.void [16, 30]

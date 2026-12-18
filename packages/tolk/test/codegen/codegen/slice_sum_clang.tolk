@@ -1,4 +1,4 @@
-# tolk D80 D151 golden=d399e95997dae9a1129a35ad0e667b06
+# tolk D80 D151 golden=3bd6ad482f07d38b385097789c57a7de
 0 Ops.CONST dtypes.weakint [] 8
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.STACK dtypes.void []
@@ -91,8 +91,8 @@
 89 Ops.STORE dtypes.void [63, 88]
 90 Ops.END dtypes.void [89, 61]
 91 Ops.SINK dtypes.void [52, 90] KernelInfo(name="slice_sum_8_16", estimates=Estimates(ops=128, lds=544, mem=544), optimized=True, split=(8, 2, 3))
-92 Ops.LINEAR dtypes.void [47, 48, 9, 10, 29, 30, 53, 54, 55, 56, 57, 58, 59, 12, 13, 49, 50, 51, 74, 75, 76, 0, 52, 27, 77, 15, 16, 33, 34, 20, 21, 60, 61, 69, 62, 64, 65, 66, 67, 68, 78, 70, 79, 80, 81, 82, 71, 72, 73, 83, 84, 85, 86, 87, 88, 63, 89, 90, 91]
-93 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void slice_sum_8_16(unsigned char* restrict args_32) {\n  float buf0[1];\n  int val0 = (*(((int*)(args_32))+4));\n  int val1 = (*(((int*)(args_32))+5));\n  unsigned long val2 = (*(((unsigned long*)(args_32))+0));\n  unsigned long val3 = (*(((unsigned long*)(args_32))+1));\n  for (int Lidx0 = 0; Lidx0 < (val1-val0); Lidx0++) {\n    int alu0 = (val0+Lidx0);\n    *(buf0+0) = 0.0f;\n    for (int Lidx1 = 0; Lidx1 < 16; Lidx1++) {\n      float val4 = (*(((float*)(val3))+((Lidx1+(alu0<<4))&127)));\n      *(buf0+0) = ((*(buf0+0))+val4);\n    }\n    *(((float*)(val2))+alu0) = (*(buf0+0));\n  }\n}\n"
+92 Ops.LINEAR dtypes.void [47, 48, 9, 10, 49, 12, 13, 50, 51, 53, 29, 30, 54, 55, 56, 57, 58, 59, 74, 75, 76, 0, 52, 60, 15, 16, 20, 21, 27, 77, 33, 34, 61, 62, 64, 65, 66, 67, 68, 69, 78, 70, 71, 72, 73, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 63, 89, 90, 91]
+93 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void slice_sum_8_16(unsigned char* restrict args_32) {\n  float buf0[1];\n  unsigned long val0 = (*(((unsigned long*)(args_32))+0));\n  int val1 = (*(((int*)(args_32))+4));\n  int val2 = (*(((int*)(args_32))+5));\n  unsigned long val3 = (*(((unsigned long*)(args_32))+1));\n  for (int Lidx0 = 0; Lidx0 < (val2-val1); Lidx0++) {\n    int alu0 = (val1+Lidx0);\n    *(buf0+0) = 0.0f;\n    for (int Lidx1 = 0; Lidx1 < 16; Lidx1++) {\n      float val4 = (*(((float*)(val3))+((Lidx1+(alu0<<4))&127)));\n      *(buf0+0) = ((*(buf0+0))+val4);\n    }\n    *(((float*)(val0))+alu0) = (*(buf0+0));\n  }\n}\n"
 94 Ops.PROGRAM dtypes.void [91, 92, 93] ProgramInfo(global_size=(8, 1, 1), params=(%1, %28, %3, %4), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 95 Ops.SINK dtypes.void [46, 94]
 

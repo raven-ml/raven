@@ -22,7 +22,7 @@
 21 Ops.SINK dtypes.void [20] KernelInfo(estimates=Estimates(ops=16, lds=64, mem=64), optimized=True)
 22 Ops.IF dtypes.void [7, 18]
 23 Ops.ENDIF dtypes.void [22]
-24 Ops.LINEAR dtypes.void [5, 11, 13, 14, 12, 15, 16, 0, 17, 2, 6, 3, 18, 7, 22, 19, 23, 20, 21]
+24 Ops.LINEAR dtypes.void [5, 11, 12, 13, 14, 15, 16, 0, 17, 2, 6, 3, 18, 7, 22, 19, 23, 20, 21]
 25 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void test(device unsigned char* args_8, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_8))+0));\n  for (int Lidx0 = 0; Lidx0 < 16; Lidx0++) {\n    if ((Lidx0<8)) {\n      *(((device int*)(val0))+Lidx0) = Lidx0;\n    }\n  }\n}"
 26 Ops.PROGRAM dtypes.void [21, 24, 25] ProgramInfo(params=(%1,), globals=(0,), outs=(0,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 27 Ops.SINK dtypes.void [10, 26]

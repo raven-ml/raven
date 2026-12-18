@@ -1,4 +1,4 @@
-# tolk D151 golden=7aca2c6bca8552313262a6f65e659eaa
+# tolk D151 golden=00b911c8a64193477a2412d6ec1e793a
 0 Ops.CONST dtypes.weakint [] 1
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 0
@@ -17,7 +17,7 @@
 15 Ops.INDEX dtypes.f32 [14, 3]
 16 Ops.STORE dtypes.void [15, 6]
 17 Ops.SINK dtypes.void [16] KernelInfo(name="E", estimates=Estimates(lds=4, mem=4), optimized=True)
-18 Ops.LINEAR dtypes.void [9, 10, 2, 3, 11, 12, 13, 0, 14, 15, 5, 6, 16, 17]
+18 Ops.LINEAR dtypes.void [9, 10, 11, 2, 3, 12, 13, 0, 14, 15, 5, 6, 16, 17]
 19 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void E(unsigned char* restrict args_8) {\n  unsigned long val0 = (*(((unsigned long*)(args_8))+0));\n  *(((float*)(val0))+0) = 12.0f;\n}\n"
 20 Ops.PROGRAM dtypes.void [17, 18, 19] ProgramInfo(params=(%1,), globals=(0,), outs=(0,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 21 Ops.SINK dtypes.void [8, 20]

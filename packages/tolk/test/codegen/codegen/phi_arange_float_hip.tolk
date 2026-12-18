@@ -1,4 +1,4 @@
-# tolk D501 golden=7337b448f1fd9da26e0b3471338479af
+# tolk D501 golden=2c2e21942adddee90232e7ac26852518
 0 Ops.CONST dtypes.weakint [] 299
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 10
@@ -30,7 +30,7 @@
 28 Ops.SINK dtypes.void [27] KernelInfo(name="E_10_32", applied_opts=(Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), estimates=Estimates(ops=1280, lds=1280, mem=1196), optimized=True)
 29 Ops.IF dtypes.void [24, 12]
 30 Ops.ENDIF dtypes.void [29]
-31 Ops.LINEAR dtypes.void [0, 1, 2, 3, 4, 8, 9, 10, 5, 6, 7, 11, 12, 13, 14, 15, 16, 20, 21, 17, 18, 23, 19, 22, 24, 29, 27, 30, 28]
+31 Ops.LINEAR dtypes.void [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 29, 27, 30, 28]
 32 Ops.SOURCE dtypes.void [] "typedef long unsigned int size_t;\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_group_id(unsigned int);\nextern \"C\" __attribute__((device, const)) size_t __ockl_get_local_size(unsigned int);\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 32))) E_10_32(float* data0_299) {\n  int gidx0 = __ockl_get_group_id(0); /* 10 */\n  int lidx0 = __ockl_get_local_id(0); /* 32 */\n  int alu0 = ((gidx0<<5)+lidx0);\n  if ((alu0<299)) {\n    *(data0_299+alu0) = ((((float)((alu0+1)))*3.5f)+2.0f);\n  }\n}"
 33 Ops.PROGRAM dtypes.void [28, 31, 32] ProgramInfo(global_size=(10, 1, 1), local_size=(32, 1, 1), params=(%1,), globals=(0,), outs=(0,), target=Target(device="AMD", renderer="HIP", arch="gfx1100"))
 34 Ops.SINK dtypes.void [26, 33]

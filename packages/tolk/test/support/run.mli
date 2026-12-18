@@ -1,8 +1,8 @@
 (** Running kernels on the host, or on a device, through the engine.
 
     Kernels are compiled for the host's target
-    ({!Tolk_engine.target}[ Rig.host]), or the device's, and run on buffers
-    made from arrays of values, whose contents after the run are read back. *)
+    ({!Tolk_engine.target}[ Rig.host]), or the device's, and run on buffers made
+    from arrays of values, whose contents after the run are read back. *)
 
 open Tolk
 
@@ -50,6 +50,10 @@ val on :
 (** [on ~vars d prg buffers] is {!on_host} on the device [d]: [prg], compiled
     for [d]'s target ({!Tolk_engine.target}), runs once on buffers of [d]. *)
 
+val stored : Dtype.value -> Dtype.value
+(** [stored v] is [v] as a program's buffer holds it: a boolean is the byte [0]
+    or [1], an integer of {!Dtype.Uint8}. *)
+
 (** {1:buffers Buffers of values} *)
 
 val buffer : Rig.t -> Dtype.t -> Dtype.value array -> Rig.Buffer.t
@@ -64,5 +68,5 @@ val values : Dtype.t -> Rig.Buffer.t -> Dtype.value array
 
 val devices : unit -> (string * Rig.t) list
 (** [devices ()] maps ["CPU"] to {!Rig.host}, and ["CPU:1"], ["CPU:2"] and
-    ["CPU:3"] to software devices ({!Rig.software}), which run the host's
-    code. The software devices are opened by the first call. *)
+    ["CPU:3"] to software devices ({!Rig.software}), which run the host's code.
+    The software devices are opened by the first call. *)

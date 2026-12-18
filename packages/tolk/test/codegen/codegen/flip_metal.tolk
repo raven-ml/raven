@@ -1,4 +1,4 @@
-# tolk D486 golden=be3ce288e83f65a1bb825e39cfe3758d
+# tolk D486 golden=4c1cce8cb9893ad3e771eea208d1cc2f
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 128
 2 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32)
@@ -58,7 +58,7 @@
 56 Ops.STORE dtypes.void [45, 55]
 57 Ops.AFTER dtypes.void [0, 56]
 58 Ops.SINK dtypes.void [57] KernelInfo(name="E_4_8_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL))), estimates=Estimates(lds=1024, mem=1024), optimized=True)
-59 Ops.LINEAR dtypes.void [39, 40, 32, 33, 41, 42, 43, 29, 30, 46, 47, 3, 4, 5, 9, 10, 11, 1, 48, 16, 17, 20, 21, 18, 12, 19, 22, 49, 50, 44, 0, 54, 53, 6, 7, 52, 25, 26, 51, 55, 8, 13, 45, 56, 57, 58]
+59 Ops.LINEAR dtypes.void [39, 40, 41, 32, 33, 42, 43, 29, 30, 46, 47, 1, 3, 4, 5, 9, 10, 11, 12, 48, 16, 17, 18, 19, 20, 21, 22, 49, 50, 0, 44, 6, 7, 8, 13, 45, 25, 26, 51, 52, 53, 54, 55, 56, 57, 58]
 60 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_4_8_4(device unsigned char* args_16, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_16))+1));\n  int lidx0 = lid.x; /* 4 */\n  int lidx1 = lid.y; /* 8 */\n  int alu0 = (lidx1<<4);\n  float4 val2 = (*((device float4*)((((device float*)(val1))+((lidx0*-4)+alu0+12)))));\n  *((device float4*)((((device float*)(val0))+((lidx0<<2)+alu0)))) = float4(val2.w,val2.z,val2.y,val2.x);\n}"
 61 Ops.PROGRAM dtypes.void [58, 59, 60] ProgramInfo(local_size=(4, 8, 1), params=(%2, %15), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 62 Ops.SINK dtypes.void [38, 61]

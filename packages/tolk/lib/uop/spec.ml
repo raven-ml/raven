@@ -513,6 +513,13 @@ let program : t =
   Pattern_matcher.append
     (Pattern_matcher.fold (fun () ->
          [
+           (* A boolean is a byte that is not 0, and its storage can hold any
+              byte, so a program holds boolean storage as bytes. *)
+           decide (Upat.v ~op:Op.Set.all ~dtype:[ Dtype.Bool ] ~name:"x" ()) "x"
+             (fun x ->
+               match addrspace x with
+               | Some Dtype.(Global | Local | Reg) -> Some false
+               | _ -> None);
            (* A program's parameters name no device: its call's arguments do. *)
            decide (pat [ Op.Param ] ~name:"x") "x" (fun x ->
                if Option.is_some (param_arg_of x).device then Some false
@@ -545,10 +552,6 @@ let program : t =
                     Upat.or_casted (pat [ Op.Const ]);
                   ]);
            reject (Upat.v ~op:Op.Set.movement ());
-           (* Local and register storage stays an allocation until linearizing
-              makes it a buffer, which [shared] judges. *)
-           check (pat [ Op.Alloc ] ~src:[ p_size ] ~name:"x") "x" (fun x ->
-               List.mem (addrspace x) Dtype.[ Some Reg; Some Local ]);
            reject (Upat.const `Invalid);
            accept
              (pat [ Op.If ] ~dtype:[ Dtype.Void ]
@@ -568,8 +571,7 @@ let program : t =
            (* The linearizer orders a loop bounded by a scalar load after the
               range or loop end before it by an after of the load. It orders no
               load after an effect: one that must read after a store reads
-              through an after of its buffer. A load after loads, as a lane
-              selected from loaded lanes is, needs no order. *)
+              through an after of its buffer. *)
            check
              (pat [ Op.After ] ~allow_any_len:true
                 ~src:[ Upat.v ~op:(ops [ Op.Load ]) () ]
@@ -578,8 +580,7 @@ let program : t =
              (fun a ->
                shape_opt (nth a 0) = Some []
                && List.for_all
-                    (fun d ->
-                      List.mem (op d) [ Op.Range; Op.End; Op.Backedge; Op.Load ])
+                    (fun d -> List.mem (op d) [ Op.Range; Op.End; Op.Backedge ])
                     (List.tl (src a)));
          ]))
     shared

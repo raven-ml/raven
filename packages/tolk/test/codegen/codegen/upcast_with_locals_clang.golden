@@ -6,7 +6,7 @@
 5 Ops.CONST dtypes.weakfloat [] 0.0
 6 Ops.CAST dtypes.f32 [5] dtypes.f32
 7 Ops.CONST dtypes.weakint [] 1
-8 Ops.ALLOC dtypes.f32 [7] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+8 Ops.BUFFER dtypes.f32 [7] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 9 Ops.AFTER dtypes.f32 [8, 3]
 10 Ops.CONST dtypes.weakint [] 0
 11 Ops.CAST dtypes.i32 [10] dtypes.i32
@@ -80,53 +80,46 @@
 79 Ops.LOAD dtypes.u64 [78]
 80 Ops.REFPARAM dtypes.f32 [0, 79] ParamArg(slot=0, dtype=dtypes.f32)
 81 Ops.INDEX dtypes.f32 [80, 3]
-82 Ops.BUFFER dtypes.f32 [7] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-83 Ops.AFTER dtypes.f32 [82, 3]
-84 Ops.INDEX dtypes.f32 [83, 11]
-85 Ops.STORE dtypes.void [84, 6]
-86 Ops.AFTER dtypes.f32 [82, 85, 17]
+82 Ops.INDEX dtypes.u64 [77, 39]
+83 Ops.LOAD dtypes.u64 [82]
+84 Ops.REFPARAM dtypes.f32 [0, 83] ParamArg(slot=1, dtype=dtypes.f32)
+85 Ops.SHRINK dtypes.f32 [84, 24, 26]
+86 Ops.LOAD dtypes.f32 [85]
 87 Ops.INDEX dtypes.f32 [86, 11]
-88 Ops.LOAD dtypes.f32 [87]
-89 Ops.INDEX dtypes.u64 [77, 39]
-90 Ops.LOAD dtypes.u64 [89]
-91 Ops.REFPARAM dtypes.f32 [0, 90] ParamArg(slot=1, dtype=dtypes.f32)
-92 Ops.SHRINK dtypes.f32 [91, 24, 26]
-93 Ops.LOAD dtypes.f32 [92]
-94 Ops.INDEX dtypes.f32 [93, 11]
-95 Ops.INDEX dtypes.u64 [77, 23]
-96 Ops.LOAD dtypes.u64 [95]
-97 Ops.REFPARAM dtypes.f32 [30, 96] ParamArg(slot=2, dtype=dtypes.f32)
-98 Ops.INDEX dtypes.f32 [97, 35]
-99 Ops.LOAD dtypes.f32 [98]
-100 Ops.MUL dtypes.f32 [94, 99]
-101 Ops.INDEX dtypes.f32 [93, 39]
-102 Ops.INDEX dtypes.f32 [97, 41]
-103 Ops.LOAD dtypes.f32 [102]
-104 Ops.MUL dtypes.f32 [101, 103]
-105 Ops.ADD dtypes.f32 [100, 104]
-106 Ops.INDEX dtypes.f32 [93, 23]
-107 Ops.INDEX dtypes.f32 [97, 49]
-108 Ops.LOAD dtypes.f32 [107]
-109 Ops.MUL dtypes.f32 [106, 108]
-110 Ops.ADD dtypes.f32 [105, 109]
-111 Ops.INDEX dtypes.f32 [93, 55]
-112 Ops.INDEX dtypes.f32 [97, 59]
-113 Ops.LOAD dtypes.f32 [112]
-114 Ops.MUL dtypes.f32 [111, 113]
-115 Ops.ADD dtypes.f32 [110, 114]
-116 Ops.ADD dtypes.f32 [88, 115]
-117 Ops.STORE dtypes.void [87, 116]
-118 Ops.END dtypes.void [117, 17]
-119 Ops.AFTER dtypes.f32 [82, 118]
-120 Ops.INDEX dtypes.f32 [119, 11]
-121 Ops.LOAD dtypes.f32 [120]
-122 Ops.CMPLT dtypes.bool [6, 121]
-123 Ops.WHERE dtypes.f32 [122, 121, 6]
-124 Ops.STORE dtypes.void [81, 123]
-125 Ops.END dtypes.void [124, 3]
-126 Ops.SINK dtypes.void [125] KernelInfo(name="r_128_32_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=33024, lds=131584, mem=66560), optimized=True)
-127 Ops.LINEAR dtypes.void [75, 76, 7, 82, 10, 11, 77, 78, 79, 39, 89, 90, 22, 23, 95, 96, 0, 80, 91, 30, 97, 5, 6, 2, 47, 48, 54, 55, 14, 15, 57, 58, 25, 26, 32, 33, 3, 16, 83, 84, 85, 17, 34, 35, 41, 102, 103, 49, 107, 108, 59, 112, 113, 98, 99, 86, 87, 88, 24, 92, 93, 94, 101, 106, 111, 100, 104, 105, 109, 110, 114, 115, 116, 117, 118, 119, 120, 121, 81, 122, 123, 124, 125, 126]
-128 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid r_128_32_4(unsigned char* restrict args_24) {\n  float buf0[1];\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+2));\n  for (int Lidx1 = 0; Lidx1 < 128; Lidx1++) {\n    *(buf0+0) = 0.0f;\n    for (int Lidx0 = 0; Lidx0 < 32; Lidx0++) {\n      int alu1 = ((Lidx0<<9)+Lidx1);\n      float val3 = (*(((float*)(val2))+(alu1+128)));\n      float val4 = (*(((float*)(val2))+(alu1+256)));\n      float val5 = (*(((float*)(val2))+(alu1+384)));\n      float val6 = (*(((float*)(val2))+alu1));\n      float4 val7 = (*((float4*)((((float*)(val1))+(Lidx0<<2)))));\n      *(buf0+0) = ((*(buf0+0))+(val7[0]*val6)+(val7[1]*val3)+(val7[2]*val4)+(val7[3]*val5));\n    }\n    float val8 = (*(buf0+0));\n    float alu4 = ((0.0f<val8)?val8:0.0f);\n    *(((float*)(val0))+Lidx1) = alu4;\n  }\n}\n"
-129 Ops.PROGRAM dtypes.void [126, 127, 128] ProgramInfo(params=(%1, %21, %31), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
-130 Ops.SINK dtypes.void [74, 129]
+88 Ops.INDEX dtypes.u64 [77, 23]
+89 Ops.LOAD dtypes.u64 [88]
+90 Ops.REFPARAM dtypes.f32 [30, 89] ParamArg(slot=2, dtype=dtypes.f32)
+91 Ops.INDEX dtypes.f32 [90, 35]
+92 Ops.LOAD dtypes.f32 [91]
+93 Ops.MUL dtypes.f32 [87, 92]
+94 Ops.INDEX dtypes.f32 [86, 39]
+95 Ops.INDEX dtypes.f32 [90, 41]
+96 Ops.LOAD dtypes.f32 [95]
+97 Ops.MUL dtypes.f32 [94, 96]
+98 Ops.ADD dtypes.f32 [93, 97]
+99 Ops.INDEX dtypes.f32 [86, 23]
+100 Ops.INDEX dtypes.f32 [90, 49]
+101 Ops.LOAD dtypes.f32 [100]
+102 Ops.MUL dtypes.f32 [99, 101]
+103 Ops.ADD dtypes.f32 [98, 102]
+104 Ops.INDEX dtypes.f32 [86, 55]
+105 Ops.INDEX dtypes.f32 [90, 59]
+106 Ops.LOAD dtypes.f32 [105]
+107 Ops.MUL dtypes.f32 [104, 106]
+108 Ops.ADD dtypes.f32 [103, 107]
+109 Ops.ADD dtypes.f32 [20, 108]
+110 Ops.STORE dtypes.void [19, 109]
+111 Ops.END dtypes.void [110, 17]
+112 Ops.AFTER dtypes.f32 [8, 111]
+113 Ops.INDEX dtypes.f32 [112, 11]
+114 Ops.LOAD dtypes.f32 [113]
+115 Ops.CMPLT dtypes.bool [6, 114]
+116 Ops.WHERE dtypes.f32 [115, 114, 6]
+117 Ops.STORE dtypes.void [81, 116]
+118 Ops.END dtypes.void [117, 3]
+119 Ops.SINK dtypes.void [118] KernelInfo(name="r_128_32_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)),), estimates=Estimates(ops=33024, lds=131584, mem=66560), optimized=True)
+120 Ops.LINEAR dtypes.void [75, 76, 7, 8, 77, 10, 11, 78, 79, 39, 82, 83, 22, 23, 88, 89, 0, 80, 2, 5, 6, 14, 15, 84, 25, 26, 30, 90, 32, 33, 47, 48, 54, 55, 57, 58, 3, 9, 12, 16, 13, 17, 18, 19, 20, 24, 85, 86, 34, 35, 91, 92, 41, 95, 96, 49, 100, 101, 59, 105, 106, 87, 93, 94, 97, 98, 99, 102, 103, 104, 107, 108, 109, 110, 111, 112, 113, 114, 81, 115, 116, 117, 118, 119]
+121 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\nvoid r_128_32_4(unsigned char* restrict args_24) {\n  float buf0[1];\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+2));\n  for (int Lidx1 = 0; Lidx1 < 128; Lidx1++) {\n    *(buf0+0) = 0.0f;\n    for (int Lidx0 = 0; Lidx0 < 32; Lidx0++) {\n      float4 val3 = (*((float4*)((((float*)(val1))+(Lidx0<<2)))));\n      int alu1 = ((Lidx0<<9)+Lidx1);\n      float val4 = (*(((float*)(val2))+alu1));\n      float val5 = (*(((float*)(val2))+(alu1+128)));\n      float val6 = (*(((float*)(val2))+(alu1+256)));\n      float val7 = (*(((float*)(val2))+(alu1+384)));\n      *(buf0+0) = ((*(buf0+0))+(val3[0]*val4)+(val3[1]*val5)+(val3[2]*val6)+(val3[3]*val7));\n    }\n    float val8 = (*(buf0+0));\n    float alu4 = ((0.0f<val8)?val8:0.0f);\n    *(((float*)(val0))+Lidx1) = alu4;\n  }\n}\n"
+122 Ops.PROGRAM dtypes.void [119, 120, 121] ProgramInfo(params=(%1, %21, %31), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
+123 Ops.SINK dtypes.void [74, 122]
 

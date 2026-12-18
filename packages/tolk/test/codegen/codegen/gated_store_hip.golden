@@ -1,28 +1,22 @@
 0 Ops.CONST dtypes.weakint [] 256
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32)
-2 Ops.CAST dtypes.i32 [0] dtypes.i32
-3 Ops.RANGE dtypes.i32 [2] (AxisType.LOOP, 0)
-4 Ops.INDEX dtypes.f32 [1, 3]
-5 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
-6 Ops.INDEX dtypes.f32 [5, 3]
-7 Ops.LOAD dtypes.f32 [6]
-8 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32)
-9 Ops.INDEX dtypes.f32 [8, 3]
-10 Ops.LOAD dtypes.f32 [9]
-11 Ops.ADD dtypes.f32 [7, 10]
-12 Ops.CONST dtypes.weakint [] 200
-13 Ops.CAST dtypes.i32 [12] dtypes.i32
-14 Ops.CMPLT dtypes.bool [3, 13]
-15 Ops.STORE dtypes.void [4, 11, 14]
-16 Ops.END dtypes.void [15, 3]
-17 Ops.SINK dtypes.void [16] KernelInfo(name="gated_store", optimized=True)
-18 Ops.STORE dtypes.void [4, 11]
-19 Ops.END dtypes.void [18, 3]
-20 Ops.SINK dtypes.void [19] KernelInfo(name="gated_store", estimates=Estimates(ops=512, lds=3072, mem=3072), optimized=True)
-21 Ops.IF dtypes.void [14, 4]
-22 Ops.ENDIF dtypes.void [21]
-23 Ops.LINEAR dtypes.void [0, 5, 8, 1, 12, 13, 2, 3, 6, 7, 9, 10, 4, 11, 14, 21, 18, 22, 19, 20]
-24 Ops.SOURCE dtypes.void [] "\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 1))) gated_store(float* data0_256, float* data1_256, float* data2_256) {\n  for (int Lidx0 = 0; Lidx0 < 256; Lidx0++) {\n    float val0 = (*(data0_256+Lidx0));\n    float val1 = (*(data1_256+Lidx0));\n    if ((Lidx0<200)) {\n      *(data2_256+Lidx0) = (val0+val1);\n    }\n  }\n}"
-25 Ops.PROGRAM dtypes.void [20, 23, 24] ProgramInfo(params=(%5, %8, %1), globals=(0, 1, 2), outs=(2,), ins=(0, 1), target=Target(device="AMD", renderer="HIP", arch="gfx1100"))
-26 Ops.SINK dtypes.void [17, 25]
+2 Ops.CONST dtypes.weakint [] 200
+3 Ops.CAST dtypes.i32 [2] dtypes.i32
+4 Ops.RANGE dtypes.i32 [3] (AxisType.LOOP, 0)
+5 Ops.INDEX dtypes.f32 [1, 4]
+6 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
+7 Ops.INDEX dtypes.f32 [6, 4]
+8 Ops.LOAD dtypes.f32 [7]
+9 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32)
+10 Ops.INDEX dtypes.f32 [9, 4]
+11 Ops.LOAD dtypes.f32 [10]
+12 Ops.ADD dtypes.f32 [8, 11]
+13 Ops.STORE dtypes.void [5, 12]
+14 Ops.END dtypes.void [13, 4]
+15 Ops.SINK dtypes.void [14] KernelInfo(name="gated_store", optimized=True)
+16 Ops.SINK dtypes.void [14] KernelInfo(name="gated_store", estimates=Estimates(ops=200, lds=2400, mem=2400), optimized=True)
+17 Ops.LINEAR dtypes.void [0, 6, 9, 1, 2, 3, 4, 7, 8, 10, 11, 5, 12, 13, 14, 16]
+18 Ops.SOURCE dtypes.void [] "\nextern \"C\" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 1))) gated_store(float* data0_256, float* data1_256, float* data2_256) {\n  for (int Lidx0 = 0; Lidx0 < 200; Lidx0++) {\n    float val0 = (*(data0_256+Lidx0));\n    float val1 = (*(data1_256+Lidx0));\n    *(data2_256+Lidx0) = (val0+val1);\n  }\n}"
+19 Ops.PROGRAM dtypes.void [16, 17, 18] ProgramInfo(params=(%6, %9, %1), globals=(0, 1, 2), outs=(2,), ins=(0, 1), target=Target(device="AMD", renderer="HIP", arch="gfx1100"))
+20 Ops.SINK dtypes.void [15, 19]
 

@@ -18,67 +18,10 @@ let exists file = Sys.file_exists (path file)
 let golden_body file =
   let contents = read file in
   let last = String.length contents - 1 in
-  if last < 0 || contents.[last] <> '\n' then
-    failwith (file ^ ": not a golden");
+  if last < 0 || contents.[last] <> '\n' then failwith (file ^ ": not a golden");
   String.sub contents 0 last
 
-(* Goldens recorded before the pin
-
-   tinygrad wrote a stage's options as [BufferizeOpts], whose [removable] is
-   [True] by default, until it named them [StageOpts], whose [removable] is
-   [False] by default. A golden recorded before is read as the pin writes it:
-   [BufferizeOpts(device="CPU")] as [StageOpts(device="CPU", removable=True)],
-   and [BufferizeOpts(device="CPU", removable=False)] as
-   [StageOpts(device="CPU")]. This goes once no golden holds a
-   [BufferizeOpts]. *)
-
-let old_stage = "BufferizeOpts("
-
-(* The fields of the [StageOpts] for [fields], the text between a
-   [BufferizeOpts]'s parentheses. [removable] is the last of these, written only
-   when [False]. *)
-let stage_fields fields =
-  if String.contains fields '(' then
-    failwith ("a BufferizeOpts of nested fields: " ^ fields);
-  let fields = List.map String.trim (String.split_on_char ',' fields) in
-  match List.rev fields with
-  | "removable=False" :: rest -> List.rev rest
-  | _ -> fields @ [ "removable=True" ]
-
-(* The position of [s] in [text] from [pos] on, if it is there. *)
-let rec find text s pos =
-  let n = String.length s in
-  match String.index_from_opt text pos s.[0] with
-  | None -> None
-  | Some i
-    when i + n <= String.length text && String.equal (String.sub text i n) s ->
-      Some i
-  | Some i -> find text s (i + 1)
-
-(* [body] with each [BufferizeOpts] written as a [StageOpts]. *)
-let restage body =
-  let b = Buffer.create (String.length body) in
-  let rec from pos =
-    match find body old_stage pos with
-    | None -> Buffer.add_substring b body pos (String.length body - pos)
-    | Some at ->
-        let start = at + String.length old_stage in
-        let close = String.index_from body start ')' in
-        Buffer.add_substring b body pos (at - pos);
-        Buffer.add_string b "StageOpts(";
-        Buffer.add_string b
-          (String.concat ", "
-             (stage_fields (String.sub body start (close - start))));
-        Buffer.add_char b ')';
-        from (close + 1)
-  in
-  from 0;
-  Buffer.contents b
-
-(* The body of the golden [file], in the pin's form. *)
-let upstream_body file = restage (golden_body file)
-
-(* Tolk's output
+(*= Tolk's output
 
    [x.tolk] sits beside [x.golden] where tolk differs from upstream on purpose.
    Its first line names the divergences it belongs to and the hash of the body
@@ -93,8 +36,8 @@ type header = { entries : string list; hash : string option }
 
 let tolk_name file = Filename.remove_extension file ^ ".tolk"
 
-(* [-u] is windtrap's flag, read from the program's arguments: only then does
-   a golden test write its [.tolk], so a plain run keeps a golden's own diff. *)
+(* [-u] is windtrap's flag, read from the program's arguments: only then does a
+   golden test write its [.tolk], so a plain run keeps a golden's own diff. *)
 let updating = Array.exists (fun a -> a = "-u" || a = "--update") Sys.argv
 
 (* A hash of a golden's body: stable across runs and machines, and available
@@ -137,9 +80,7 @@ let header tolk line =
   | _ -> failwith (tolk ^ ": not a golden")
 
 let render_header { entries; hash } =
-  let hash =
-    match hash with None -> [] | Some h -> [ hash_prefix ^ h ]
-  in
+  let hash = match hash with None -> [] | Some h -> [ hash_prefix ^ h ] in
   String.concat " " ([ "#"; "tolk" ] @ entries @ hash)
 
 (* The first line of a tolk file, which starts with [# tolk], and its body: the
@@ -186,13 +127,13 @@ let check_tolk file tolk { entries; hash } body =
           (Printf.sprintf
              "%s: %s moved beneath %s: the header says golden=%s, it now \
               hashes to %s. Check that the difference from the new golden is \
-              still intended, then rerun with -u for a text or graph golden \
-              or set the new hash in the header of a table or an input, or \
-              delete %s if the golden now matches tolk."
+              still intended, then rerun with -u for a text or graph golden or \
+              set the new hash in the header of a table or an input, or delete \
+              %s if the golden now matches tolk."
              tolk file
              (String.concat " " entries)
              h now tolk);
-      if String.equal (restage golden) body then
+      if String.equal golden body then
         failwith
           (Printf.sprintf
              "%s: its body is the same as %s: delete %s, tolk no longer differs"
@@ -202,7 +143,7 @@ let check_tolk file tolk { entries; hash } body =
    entries it names, to label a failure's diff. *)
 let expected file =
   let tolk = tolk_name file in
-  if not (exists tolk) then (upstream_body file, None)
+  if not (exists tolk) then (golden_body file, None)
   else begin
     let header, body = tolk_parts tolk in
     check_tolk file tolk header body;
@@ -222,7 +163,7 @@ let update file actual =
   let tolk = tolk_name file in
   let golden = if exists file then Some (golden_body file) else None in
   match golden with
-  | Some g when String.equal (restage g) actual ->
+  | Some g when String.equal g actual ->
       if exists tolk then
         Windtrap.fail
           (tolk ^ ": tolk's output is " ^ file ^ " again: delete " ^ tolk)
@@ -253,8 +194,7 @@ let graph file sink =
       compare_text file (Tolk.Graph.to_string (sink ())))
 
 let parsed file text =
-  try Tolk.Graph.of_string text
-  with Failure e -> failwith (file ^ ": " ^ e)
+  try Tolk.Graph.of_string text with Failure e -> failwith (file ^ ": " ^ e)
 
 (* Under [-u] a graph is read to rewrite it, so a [.tolk] whose golden moved is
    no failure: it is the file being repaired. *)
@@ -263,7 +203,7 @@ let sink file =
   if updating && exists tolk then parsed file (snd (tolk_parts tolk))
   else parsed file (body file)
 
-let upstream file = parsed file (upstream_body file)
+let upstream file = parsed file (golden_body file)
 
 (* Tables *)
 
@@ -312,8 +252,7 @@ let matches row pattern =
         | Some i, _ ->
             let n = String.length word - i - 1 in
             (String.sub word 0 i, String.sub word (i + 1) n) :: pairs
-        | None, (column, value) :: rest ->
-            (column, value ^ " " ^ word) :: rest
+        | None, (column, value) :: rest -> (column, value ^ " " ^ word) :: rest
         | None, [] -> [ ("", word) ])
       []
       (String.split_on_char ' ' pattern)
@@ -357,9 +296,8 @@ let differs_problem file name rows differs =
                 ps)
             differs );
         ( "is no entry of the .tolk's header",
-          List.filter
-            (fun e -> not (List.mem e entries))
-            (List.map fst differs) );
+          List.filter (fun e -> not (List.mem e entries)) (List.map fst differs)
+        );
       ]
     in
     match List.filter (fun (_, found) -> found <> []) problems with

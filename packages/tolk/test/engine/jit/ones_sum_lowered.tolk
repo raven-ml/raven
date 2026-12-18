@@ -9,7 +9,7 @@
 7 Ops.LOAD dtypes.u64 [6]
 8 Ops.REFPARAM dtypes.f32 [0, 7] ParamArg(slot=0, dtype=dtypes.f32)
 9 Ops.INDEX dtypes.f32 [8, 5]
-10 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+10 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 11 Ops.INDEX dtypes.f32 [10, 5]
 12 Ops.CONST dtypes.weakfloat [] 0.0
 13 Ops.CAST dtypes.f32 [12] dtypes.f32

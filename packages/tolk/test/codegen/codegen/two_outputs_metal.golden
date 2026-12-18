@@ -49,8 +49,8 @@
 48 Ops.AFTER dtypes.void [0, 39, 47]
 49 Ops.END dtypes.void [48, 4]
 50 Ops.SINK dtypes.void [49] KernelInfo(name="two_outputs", estimates=Estimates(ops=512, lds=3072, mem=3072), optimized=True)
-51 Ops.LINEAR dtypes.void [22, 23, 31, 32, 24, 33, 34, 25, 26, 27, 28, 40, 41, 42, 43, 1, 35, 29, 44, 0, 9, 10, 15, 16, 3, 4, 36, 37, 30, 45, 38, 46, 39, 47, 48, 49, 50]
-52 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void two_outputs(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));\n  for (int Lidx0 = 0; Lidx0 < 256; Lidx0++) {\n    float val3 = (*(((device float*)(val0))+Lidx0));\n    *(((device float*)(val1))+Lidx0) = (val3+1.0f);\n    *(((device float*)(val2))+Lidx0) = (val3*2.0f);\n  }\n}"
+51 Ops.LINEAR dtypes.void [22, 23, 24, 25, 26, 27, 28, 31, 32, 33, 34, 40, 41, 42, 43, 0, 1, 29, 3, 35, 9, 10, 44, 15, 16, 4, 36, 37, 30, 38, 45, 46, 39, 47, 48, 49, 50]
+52 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void two_outputs(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+1));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));\n  for (int Lidx0 = 0; Lidx0 < 256; Lidx0++) {\n    float val3 = (*(((device float*)(val1))+Lidx0));\n    *(((device float*)(val0))+Lidx0) = (val3+1.0f);\n    *(((device float*)(val2))+Lidx0) = (val3*2.0f);\n  }\n}"
 53 Ops.PROGRAM dtypes.void [50, 51, 52] ProgramInfo(params=(%6, %2, %13), globals=(0, 1, 2), outs=(1, 2), ins=(0,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 54 Ops.SINK dtypes.void [21, 53]
 

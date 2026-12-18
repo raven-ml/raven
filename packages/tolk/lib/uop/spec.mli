@@ -81,9 +81,10 @@ val program : t
     constant appears only under the cast that types it and nothing else is weak;
     there is no movement but a shrink of storage by a constant length, no global
     buffer, no parameter that names a device, since a program runs on the
-    devices of its call's arguments, and no {!Ops.invalid}. It adds local and
-    register storage not yet made a buffer ({!Op.Alloc}), conditionals
-    ({!Op.If}, {!Op.Endif}) and lowered, [int32] {!Op.Special}s. *)
+    devices of its call's arguments, no storage of booleans, which hold any byte
+    and are stored as [uint8]s, and no {!Ops.invalid}. Its local and register
+    storage is a {!Op.Buffer}. It adds conditionals ({!Op.If}, {!Op.Endif}) and
+    lowered, [int32] {!Op.Special}s. *)
 
 val full : t
 (** [full] is the rules of the forms between stages (ends of loops over any

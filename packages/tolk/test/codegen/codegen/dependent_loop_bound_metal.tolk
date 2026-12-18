@@ -1,4 +1,4 @@
-# tolk D89 D342 golden=49bdf28ecf396e10b165a4fe3b455efb
+# tolk D89 D342 golden=d3cbc016c910e8a4f0494442549a0963
 0 Ops.CONST dtypes.weakint [] 4
 1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32)
 2 Ops.CONST dtypes.weakint [] 16
@@ -72,8 +72,8 @@
 70 Ops.STORE dtypes.void [69, 7]
 71 Ops.END dtypes.void [70, 5]
 72 Ops.SINK dtypes.void [71] KernelInfo(name="E_(weakint)((max((max(p2[r0], 0)^-1), -5)^-1))_4", estimates=Estimates(lds=96, mem=96), optimized=True)
-73 Ops.LINEAR dtypes.void [40, 41, 13, 14, 42, 46, 47, 31, 32, 43, 44, 6, 7, 49, 50, 2, 48, 0, 45, 51, 17, 18, 20, 21, 4, 5, 52, 53, 54, 55, 56, 57, 58, 59, 60, 8, 9, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]
-74 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_28weakint292828max2828max28p25Br05D2C200295E2D1292C202D5295E2D12929_4(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int val3 = (*(((device int*)(val2))+Lidx0));\n    int alu0 = ((val3<0)?0:val3);\n    int alu1 = (alu0^-1);\n    int alu2 = ((alu1<-5)?-5:alu1);\n    for (int Lidx1 = 0; Lidx1 < (alu2^-1); Lidx1++) {\n      *(((device int*)(val0))+((int)((((uint)((Lidx0<<2)))+((uint)(Lidx1)))))) = 1;\n    }\n    *(((device int*)(val1))+Lidx0) = 2;\n  }\n}"
+73 Ops.LINEAR dtypes.void [40, 41, 42, 31, 32, 43, 44, 13, 14, 46, 47, 6, 7, 49, 50, 0, 45, 2, 48, 4, 51, 17, 18, 20, 21, 5, 52, 53, 8, 9, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]
+74 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_28weakint292828max2828max28p25Br05D2C200295E2D1292C202D5295E2D12929_4(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+1));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int val3 = (*(((device int*)(val2))+Lidx0));\n    int alu0 = ((val3<0)?0:val3);\n    int alu1 = (alu0^-1);\n    int alu2 = ((alu1<-5)?-5:alu1);\n    for (int Lidx1 = 0; Lidx1 < (alu2^-1); Lidx1++) {\n      *(((device int*)(val1))+((int)((((uint)((Lidx0<<2)))+((uint)(Lidx1)))))) = 1;\n    }\n    *(((device int*)(val0))+Lidx0) = 2;\n  }\n}"
 75 Ops.PROGRAM dtypes.void [72, 73, 74] ProgramInfo(params=(%3, %1, %10), globals=(0, 1, 2), outs=(0, 1), ins=(2,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 76 Ops.SINK dtypes.void [39, 75]
 

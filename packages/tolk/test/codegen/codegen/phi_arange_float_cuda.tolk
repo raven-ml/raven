@@ -1,4 +1,4 @@
-# tolk D501 golden=25dd01c547d1d654311ee16e95c29c8f
+# tolk D501 golden=2a6b5101750e1006bec8ad04fa9c2426
 0 Ops.CONST dtypes.weakint [] 299
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 10
@@ -30,7 +30,7 @@
 28 Ops.SINK dtypes.void [27] KernelInfo(name="E_10_32", applied_opts=(Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), estimates=Estimates(ops=1280, lds=1280, mem=1196), optimized=True)
 29 Ops.IF dtypes.void [24, 12]
 30 Ops.ENDIF dtypes.void [29]
-31 Ops.LINEAR dtypes.void [0, 1, 2, 3, 4, 8, 9, 10, 5, 6, 7, 11, 12, 13, 14, 15, 16, 20, 21, 17, 18, 23, 19, 22, 24, 29, 27, 30, 28]
+31 Ops.LINEAR dtypes.void [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 29, 27, 30, 28]
 32 Ops.SOURCE dtypes.void [] "typedef unsigned int uint;\n#define INFINITY (__int_as_float(0x7f800000))\n#define NAN (__int_as_float(0x7fffffff))\ntemplate <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union U { F f; T t; }; U u; u.f = v; return u.t; }\nextern \"C\" __global__ void __launch_bounds__(32) E_10_32(float* data0_299) {\n  int gidx0 = blockIdx.x; /* 10 */\n  int lidx0 = threadIdx.x; /* 32 */\n  int alu0 = ((gidx0<<5)+lidx0);\n  if ((alu0<299)) {\n    *(data0_299+alu0) = ((((float)((alu0+1)))*3.5f)+2.0f);\n  }\n}"
 33 Ops.PROGRAM dtypes.void [28, 31, 32] ProgramInfo(global_size=(10, 1, 1), local_size=(32, 1, 1), params=(%1,), globals=(0,), outs=(0,), target=Target(device="CUDA", renderer="CUDA", arch="sm_89"))
 34 Ops.SINK dtypes.void [26, 33]

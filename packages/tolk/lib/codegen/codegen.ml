@@ -35,6 +35,11 @@ let rec product = function
       let tails = product sizes in
       List.concat_map (fun i -> List.map (List.cons i) tails) (upto n)
 
+(* The columns of [rows], which are of one length. *)
+let rec transposed rows =
+  if List.for_all List.is_empty rows then []
+  else List.map List.hd rows :: transposed (List.map List.tl rows)
+
 let int_shape s =
   List.map
     (function
@@ -263,6 +268,17 @@ let pm_expand_broadcast =
 let splat x =
   if is Op.Expand x && shape (nth x 0) = [] then Some (nth x 0) else None
 
+(* The [lanes] of a value of sizes [sizes], in the flat order of its permutation
+   by [order]. *)
+let permuted_lanes lanes sizes order =
+  let lanes = Array.of_list lanes in
+  let stride axis = Helpers.prod (List.drop (axis + 1) sizes) in
+  let strides = List.map stride order in
+  let at idx = List.fold_left2 (fun at st i -> at + (st * i)) 0 strides idx in
+  List.map
+    (fun idx -> lanes.(at idx))
+    (product (List.map (List.nth sizes) order))
+
 (* The lanes [x] holds in the flat order of its shape, if it is a view of values
    that move into a vector as a literal, memory or registers do: constants,
    loads, an accumulator's in register memory among them, lanes of vectors and
@@ -287,14 +303,7 @@ let rec lanes_of x =
   else if is Op.Permute x then
     match (lanes_of (nth x 0), marg x) with
     | Some l, Permute order ->
-        let lanes = Array.of_list l and sizes = int_shape (shape (nth x 0)) in
-        let stride i = Helpers.prod (List.filteri (fun j _ -> j > i) sizes) in
-        let at index =
-          List.fold_left2
-            (fun at axis i -> at + (stride axis * i))
-            0 order index
-        in
-        Some (List.map (fun i -> lanes.(at i)) (product (int_shape (shape x))))
+        Some (permuted_lanes l (int_shape (shape (nth x 0))) order)
     | _ -> None
   else
     match shape x with
@@ -414,16 +423,24 @@ let vector_dtypes (ren : Renderer.t) =
     let emulated = Decomp_dtype.emulates ren in
     List.filter (fun dt -> not (emulated dt)) (Renderer.supported_dtypes ren)
 
-(* [x]'s element at the lane [idx], the index moved through [x]'s movements to
-   the storage or value they view, as the movement rules would move it. A lane
-   that a movement masks is left to those rules below the mask. *)
-let index_lane memo x idx =
-  let rec go u =
-    if op u = Op.Index && Op.Set.mem (op (nth u 0)) Op.Set.movement then
-      Option.fold ~none:u ~some:go (Prepare.mop_index ~memo u)
-    else u
-  in
-  go (index x (List.map int idx))
+(* The lanes of [x] in the flat order of its shape, each the element of the node
+   that [x] views through reshapes, which keep that order, expansions, which
+   repeat the lanes, and permutations. *)
+let rec index_lanes x =
+  if max_numel x = 0 then []
+  else
+    match op x with
+    | Op.Reshape when all_known (shape (nth x 0)) -> index_lanes (nth x 0)
+    | Op.Expand ->
+        let front = match marg x with Expand s -> s | _ -> assert false in
+        let lanes = index_lanes (nth x 0) in
+        List.concat
+          (List.init (Helpers.prod (int_shape front)) (fun _ -> lanes))
+    | Op.Permute ->
+        let order = match marg x with Permute o -> o | _ -> assert false in
+        permuted_lanes (index_lanes (nth x 0)) (max_shape (nth x 0)) order
+    | _ when shape x = [] -> [ x ]
+    | _ -> List.map (index_ints x) (product (int_shape (shape x)))
 
 (* Elementwise operations, loads and stores of vectors compute each lane apart,
    except an elementwise operation on the [vectors] types of several distinct
@@ -431,7 +448,7 @@ let index_lane memo x idx =
    computed apart would be put together lane by lane, and lanes that repeat are
    computed once each apart. Such an operation computes vectors of at most
    [lanes] lanes ({!vector_operation}). *)
-let do_devectorize (vectors, lanes, memo) b =
+let do_devectorize (vectors, lanes, _) b =
   let s = shape b in
   let invalid x = is_invalid (base x) in
   let on_vectors x = Dtype.mem (dtype x) vectors in
@@ -441,10 +458,7 @@ let do_devectorize (vectors, lanes, memo) b =
   in
   if
     s = []
-    || not
-         (List.for_all
-            (fun x -> List.equal Sint.equal (shape x) s || invalid x)
-            (src b))
+    || not (List.for_all (fun x -> List.equal Sint.equal (shape x) s) (src b))
   then None
   else if
     Op.Set.mem (op b) Op.Set.elementwise
@@ -456,14 +470,11 @@ let do_devectorize (vectors, lanes, memo) b =
          (List.filter (fun x -> not (invalid x)) (src b))
   then vector_operation lanes b s
   else
-    let lane idx =
-      replace b
-        ~src:
-          (List.map
-             (fun x -> if invalid x then base x else index_lane memo x idx)
-             (src b))
+    let lanes =
+      List.map
+        (fun src -> replace b ~src)
+        (transposed (List.map index_lanes (src b)))
     in
-    let lanes = List.map lane (product (int_shape s)) in
     Some (if is Op.Store b then group lanes else reshape (stack lanes) s)
 
 (* An address is computed lane by lane: an access reads or writes each lane at
@@ -573,6 +584,22 @@ let pm_vector_constants =
             match src (m "x") with [ e; _ ] -> splat e | _ -> None);
       ])
 
+let in_memory u =
+  match addrspace u with
+  | Some (Dtype.Global | Dtype.Local | Dtype.Reg) -> true
+  | _ -> false
+
+(* The lane of the vector [a] at the index [i], and 0 where [i] is masked. A
+   STACK's is selected from its lanes, since renderers extract a vector's lane
+   at any index and a STACK's at a constant alone. Storage keeps its index. *)
+let selected_lane a i =
+  let at = get_idx i in
+  if shape i <> [] || ndim a <> 1 then None
+  else if is Op.Stack a then
+    Some (Indexing.gated [ i ] (Indexing.stack_select at (src a)))
+  else if in_memory a || at == i then None
+  else Some (Indexing.gated [ i ] (index a [ at ]))
+
 (* The context of devectorizing: the vector types and lanes the renderer takes,
    and the memo of the indices moved through movements. *)
 let devectorizer2 =
@@ -620,15 +647,9 @@ let devectorizer2 =
             match (marg x, shape (nth x 0)) with
             | Reshape [], [ Int 1 ] -> Some (index_ints (nth x 0) [ 0 ])
             | _ -> None);
-        (* a scalar index into a STACK selects its lanes after the STACK and the
-           index, renderers only extract lanes at const indices *)
         rule
-          (Upat.op Op.Index ~src:[ Upat.op Op.Stack ~name:"a"; Upat.var "i" ])
-          (fun m ->
-            let a = m "a" and i = m "i" in
-            if shape i = [] && ndim a = 1 then
-              Some (after (Indexing.stack_select i (src a)) [ a; i ])
-            else None);
+          (Upat.op Op.Index ~src:[ Upat.var "a"; Upat.var "i" ])
+          (fun m -> selected_lane (m "a") (m "i"));
       ])
 
 (* Chains
@@ -1319,11 +1340,6 @@ let pm_reduce_local =
 
 (* Loads and local buffers *)
 
-let in_memory u =
-  match addrspace u with
-  | Some (Dtype.Global | Dtype.Local | Dtype.Reg) -> true
-  | _ -> false
-
 let maybe_load u = if in_memory u then load u [] else u
 
 let pm_add_loads =
@@ -1342,6 +1358,58 @@ let pm_add_loads =
             | p :: x :: rest ->
                 Some (replace (m "x") ~src:(p :: maybe_load x :: rest))
             | _ -> None);
+        rule (Upat.op Op.Index ~name:"x") (fun m ->
+            let x = m "x" in
+            Some (replace x ~src:(nth x 0 :: List.map maybe_load (srcs x))));
+      ])
+
+(* The access [x] of boolean storage through bytes. A boolean is a byte that is
+   not 0, and its storage can hold any byte: it is stored as a uint8 cast from
+   it, and loaded as a uint8 cast to it. *)
+let byte_access x =
+  let at = Renderer.with_storage (nth x 0) Dtype.Uint8 in
+  let src =
+    match srcs x with
+    | [] -> [ at ]
+    | v :: rest -> at :: cast v Dtype.Uint8 :: rest
+  in
+  let x' = replace x ~src in
+  if is Op.Store x then x' else cast x' Dtype.Bool
+
+(* The accesses are restated while they are vectors, so that a renderer that
+   computes on vectors converts a vector. A load of a view is the view of a
+   load, so that a byte that fills several lanes is converted once. *)
+let pm_byte_access =
+  let views = ops [ Op.Reshape; Op.Expand; Op.Permute ] in
+  pm (fun () ->
+      [
+        rule
+          (Upat.op Op.Load
+             ~src:[ Upat.v ~op:views ~dtype:[ Dtype.Bool ] ~name:"at" () ])
+          (fun m ->
+            let at = m "at" in
+            Some (with_first at (load (nth at 0) [])));
+        rule
+          (Upat.v
+             ~op:(ops [ Op.Load; Op.Store ])
+             ~src:[ Upat.var ~dtype:[ Dtype.Bool ] "at" ]
+             ~allow_any_len:true ~name:"x" ())
+          (fun m -> Some (byte_access (m "x")));
+      ])
+
+(* Once no access goes through boolean storage, what is left of it, a define or
+   a view that is a call's argument, is restated as bytes. *)
+let pm_bool_storage =
+  pm (fun () ->
+      [
+        rule
+          (Upat.v
+             ~op:(Op.Set.union Op.Set.defines (ops [ Op.Bitcast ]))
+             ~dtype:[ Dtype.Bool ] ~name:"x" ())
+          (fun m ->
+            let x = m "x" in
+            if in_memory x then Some (Renderer.with_storage x Dtype.Uint8)
+            else None);
       ])
 
 (* A bitcast of memory that changes the shape reinterprets the pointer; of a
@@ -1383,15 +1451,43 @@ let pm_add_local_buffers =
       [
         rule_ctx (Upat.op Op.Stage ~name:"x") (fun slots m ->
             add_local_buffer slots (m "x"));
+        (* storage allocated and storage of a buffer are lowered alike *)
+        rule_ctx (Upat.op Op.Alloc ~name:"x") (fun slots m ->
+            let x = m "x" in
+            let arg = Param { (param_arg_of x) with slot = slots () } in
+            Some (replace x ~op:Op.Buffer ~arg));
       ])
   ++ lift Prepare.pm_mops
 
-(* float ALUs need a float operand *)
-(* make that cast explicit before the decomps, which expand SIN/LOG2/EXP2 into
-   float polynomials and assert a float operand *)
-let pm_cast_float_alu =
+(* A target leaves an integer division by 0 undefined, and both arms of a
+   selection are computed: [u] divides by 1 where its divisor is 0, and its
+   value there, a quotient of 0 or a remainder of its dividend, is selected. The
+   constants have the operation's lanes: a selection that folds to one takes the
+   place of a vector, whose lanes are read. *)
+let guard_zero_divisor u =
+  let lanes like n = vconst_like like (`Int (Bigint.of_int n)) in
+  let a = nth u 0 and b = nth u 1 in
+  let lo, hi = operand_bounds u b and zero = Dtype.Value.of_int 0 in
+  if not Dtype.Value.(lo <= zero && zero <= hi) then None
+  else
+    let is_zero = eq b (lanes b 0) in
+    let divisor = where is_zero (lanes b 1) b in
+    let at_zero =
+      if List.mem (op u) Op.[ Mod; Truncmod ] then a else lanes u 0
+    in
+    Some (where is_zero at_zero (replace u ~src:[ a; divisor ]))
+
+(* The operands an operation needs before it is decomposed. *)
+let pm_prepare_alu =
   pm (fun () ->
       [
+        rule
+          (Upat.v
+             ~op:(ops [ Op.Div; Op.Mod; Op.Truncdiv; Op.Truncmod ])
+             ~name:"u" ())
+          (fun m -> guard_zero_divisor (m "u"));
+        (* a float operation needs a float operand: the decompositions of a
+           sine, a logarithm and an exponential into polynomials assert one *)
         rule
           (Upat.v
              ~op:(ops [ Op.Sin; Op.Log2; Op.Exp2; Op.Sqrt; Op.Recip ])
@@ -2229,7 +2325,12 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   let sink =
     rewrite
       (Pattern_matcher.concat
-         [ Shape.symbolic_simple; pm_expand_broadcast; pm_add_loads ])
+         [
+           Shape.symbolic_simple;
+           pm_expand_broadcast;
+           pm_add_loads;
+           pm_byte_access;
+         ])
       sink
   in
   let sink =
@@ -2245,7 +2346,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
             ]))
   in
   (* some coalescing misses without this *)
-  let sink = rewrite Symbolic.sym sink in
+  let sink = rewrite (Symbolic.sym ++ pm_bool_storage) sink in
   (* do memory coalescing (late) *)
   let sink = Coalesce.memory_coalescing sink ren in
   let sink =
@@ -2276,7 +2377,14 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   in
   (* final symbolic before decomp *)
   let sink = rewrite Shape.symbolic sink in
-  let sink = rewrite pm_cast_float_alu sink in
+  (* after the last full symbolic, whose fold of nested selections would strip a
+     divisor's guard, and before the decompositions, whose correction of a
+     quotient must see the guarded divisor. Once: a guarded divisor's bounds
+     still span 0 *)
+  let sink =
+    graph_rewrite ~calls:Skip ~pass:Once ~ctx:() sink
+      (After_sources pm_prepare_alu)
+  in
   let sink = rewrite pm_fuse_products sink in
   let sink =
     graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:ren sink
@@ -2407,14 +2515,6 @@ let pm_linearize_cleanups =
             Some (st, [ mif; st; v Op.Endif ~src:[ mif ] ]));
       ])
 
-let pm_alloc_to_buf =
-  Pattern_matcher.fold (fun () ->
-      [
-        rule (Upat.op Op.Alloc ~name:"x") (fun m ->
-            let buf = replace (m "x") ~op:Op.Buffer in
-            Some (buf, [ buf ]));
-      ])
-
 (* requires lst be toposorted. like graph rewrite, but for lines *)
 let line_rewrite lst m ctx =
   let replaced = Tbl.create 64 in
@@ -2428,6 +2528,8 @@ let line_rewrite lst m ctx =
       Tbl.replace replaced u ret;
       lines)
     lst
+
+let linearize_cleanups lst = line_rewrite lst pm_linearize_cleanups ()
 
 (* A call of a sink or of a program inside a kernel runs its body as code of the
    kernel's program: the body, its own calls lowered first, becomes the list of
@@ -2478,10 +2580,7 @@ let lower_call ctx call b =
       if op b = Op.Program then src (nth b 1)
       else Linearizer.linearize (full_rewrite_to_sink ~optimize:false b ctx.ren)
     in
-    let lines =
-      line_rewrite lines (pm_linearize_cleanups ++ pm_alloc_to_buf) ()
-    in
-    let body = v Op.Linear ~src:lines ~arg:(String name) in
+    let body = v Op.Linear ~src:(linearize_cleanups lines) ~arg:(String name) in
     Some (replace call ~src:(body :: src_without_body call))
 
 let pm_lower_calls =
@@ -2512,12 +2611,7 @@ let do_linearize prg sink =
   let k = kernel_info sink in
   if setting Setting.debug >= 3 && k.applied_opts <> [] then
     Format.printf "%-25s opts: %a@." (function_name k) pp_opts k.applied_opts;
-  let lst =
-    line_rewrite
-      (Linearizer.linearize sink)
-      (pm_linearize_cleanups ++ pm_alloc_to_buf)
-      ()
-  in
+  let lst = linearize_cleanups (Linearizer.linearize sink) in
   replace prg ~src:[ last lst; v Op.Linear ~src:lst ]
 
 (* A split kernel's estimates count all its blocks: its loop's variables span
@@ -3083,11 +3177,7 @@ let lower_member ?beam ?samples ?lowered ctx b ~nargs =
   let low =
     if subs = [] then low else substitute ~calls:Skip ~pass:Once low subs
   in
-  let lines =
-    line_rewrite (Linearizer.linearize low)
-      (pm_linearize_cleanups ++ pm_alloc_to_buf)
-      ()
-  in
+  let lines = linearize_cleanups (Linearizer.linearize low) in
   let name = numbered ctx "member" low in
   let m_body = v Op.Linear ~src:lines ~arg:(String name) in
   (* The member's hardware indices are now parameters, which count no
@@ -3487,8 +3577,7 @@ let threads_and_memory ren low =
       1 info.local_size
   in
   let bytes u =
-    if List.mem (op u) Op.[ Buffer; Alloc ] && addrspace u = Some Dtype.Local
-    then
+    if op u = Op.Buffer && addrspace u = Some Dtype.Local then
       Helpers.round_up (max_numel u * Dtype.itemsize (dtype u)) workgroup_align
     else 0
   in

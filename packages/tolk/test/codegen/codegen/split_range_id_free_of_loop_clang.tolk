@@ -1,4 +1,4 @@
-# tolk D80 D151 D342 golden=09b04ab93527efa66be9a00725fb8dbe
+# tolk D80 D151 D342 golden=7224e4014daf7b3a191b0c79e0168ebd
 0 Ops.CONST dtypes.weakint [] 4
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.STACK dtypes.void []
@@ -26,7 +26,7 @@
 24 Ops.INDEX dtypes.i32 [23, 20]
 25 Ops.NOOP dtypes.void []
 26 Ops.AFTER dtypes.void [25, 6]
-27 Ops.RANGE dtypes.void [26] (AxisType.WEAK, 1)
+27 Ops.RANGE dtypes.void [26] (AxisType.LOOP, 1)
 28 Ops.AFTER dtypes.i32 [23, 27]
 29 Ops.INDEX dtypes.i32 [28, 20]
 30 Ops.LOAD dtypes.i32 [29]
@@ -78,7 +78,7 @@
 76 Ops.AFTER dtypes.i32 [73, 75]
 77 Ops.INDEX dtypes.i32 [76, 20]
 78 Ops.AFTER dtypes.void [25, 64]
-79 Ops.RANGE dtypes.void [78] (AxisType.WEAK, 1)
+79 Ops.RANGE dtypes.void [78] (AxisType.LOOP, 1)
 80 Ops.AFTER dtypes.i32 [76, 79]
 81 Ops.INDEX dtypes.i32 [80, 20]
 82 Ops.LOAD dtypes.i32 [81]
@@ -97,8 +97,8 @@
 95 Ops.AFTER dtypes.void [2, 94]
 96 Ops.END dtypes.void [95, 64]
 97 Ops.SINK dtypes.void [54, 96] KernelInfo(name="E_2_2", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.UPCAST)),), estimates=Estimates(ops=8, lds=32, mem=32), optimized=True, split=(2, 2, 3))
-98 Ops.LINEAR dtypes.void [49, 50, 8, 17, 0, 56, 55, 57, 58, 59, 60, 61, 62, 19, 20, 51, 52, 53, 9, 68, 69, 25, 54, 70, 2, 11, 12, 36, 37, 32, 63, 64, 78, 65, 73, 74, 75, 76, 77, 79, 80, 81, 82, 83, 84, 85, 87, 86, 88, 89, 90, 91, 66, 71, 72, 67, 92, 93, 94, 95, 96, 97]
-99 Ops.SOURCE dtypes.void [] "typedef float float2 __attribute__((aligned(4),ext_vector_type(2)));\n__attribute__((min_vector_width(512))) void E_2_2(unsigned char* restrict args_32) {\n  int buf0[1];\n  int val0 = (*(((int*)(args_32))+4));\n  int val1 = (*(((int*)(args_32))+5));\n  unsigned long val2 = (*(((unsigned long*)(args_32))+0));\n  unsigned long val3 = (*(((unsigned long*)(args_32))+1));\n  for (int Lidx0 = 0; Lidx0 < (val1-val0); Lidx0++) {\n    int alu0 = (val0+Lidx0);\n    *(buf0+0) = 0;\n    for (;;) {\n      int cast0 = ((int)((((unsigned int)((*(buf0+0))))+1u)));\n      *(buf0+0) = cast0;\n      if (!((cast0<3))) { break; }\n    }\n    int alu4 = (alu0<<1);\n    float2 val4 = (*((float2*)((((float*)(val3))+alu4))));\n    *((float2*)((((float*)(val2))+alu4))) = (val4+((float)((*(buf0+0)))));\n  }\n}\n"
+98 Ops.LINEAR dtypes.void [49, 50, 8, 17, 51, 19, 20, 52, 53, 0, 55, 56, 57, 58, 59, 60, 61, 62, 9, 68, 69, 54, 2, 63, 11, 12, 70, 25, 32, 36, 37, 64, 65, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 87, 86, 88, 66, 71, 72, 89, 90, 91, 67, 92, 93, 94, 95, 96, 97]
+99 Ops.SOURCE dtypes.void [] "typedef float float2 __attribute__((aligned(4),ext_vector_type(2)));\n__attribute__((min_vector_width(512))) void E_2_2(unsigned char* restrict args_32) {\n  int buf0[1];\n  unsigned long val0 = (*(((unsigned long*)(args_32))+0));\n  int val1 = (*(((int*)(args_32))+4));\n  int val2 = (*(((int*)(args_32))+5));\n  unsigned long val3 = (*(((unsigned long*)(args_32))+1));\n  for (int Lidx0 = 0; Lidx0 < (val2-val1); Lidx0++) {\n    int alu0 = (val1+Lidx0);\n    *(buf0+0) = 0;\n    for (;;) {\n      int cast0 = ((int)((((unsigned int)((*(buf0+0))))+1u)));\n      *(buf0+0) = cast0;\n      if (!((cast0<3))) { break; }\n    }\n    int alu4 = (alu0<<1);\n    float2 val4 = (*((float2*)((((float*)(val3))+alu4))));\n    *((float2*)((((float*)(val0))+alu4))) = (val4+((float)((*(buf0+0)))));\n  }\n}\n"
 100 Ops.PROGRAM dtypes.void [97, 98, 99] ProgramInfo(global_size=(2, 1, 1), params=(%1, %14, %3, %4), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 101 Ops.SINK dtypes.void [48, 100]
 

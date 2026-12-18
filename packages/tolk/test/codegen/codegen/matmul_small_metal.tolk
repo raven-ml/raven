@@ -1,4 +1,4 @@
-# tolk D25 D89 golden=b5262659c31c3e787d2783366ca7d3e2
+# tolk D25 D89 golden=84bbd57d68b9ebc4083da73bc9a01daa
 0 Ops.CONST dtypes.weakint [] 16
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 4
@@ -83,8 +83,8 @@
 81 Ops.END dtypes.void [80, 9]
 82 Ops.END dtypes.void [81, 4]
 83 Ops.SINK dtypes.void [82] KernelInfo(name="matmul_small", applied_opts=(Opt(op=OptOps.SPLIT, axis=2, arg=(0, AxisType.UPCAST)),), estimates=Estimates(ops=112, lds=384, mem=192), optimized=True)
-84 Ops.LINEAR dtypes.void [49, 50, 36, 37, 51, 56, 57, 30, 31, 62, 63, 5, 6, 52, 53, 0, 58, 64, 54, 19, 20, 15, 16, 2, 3, 25, 26, 4, 7, 59, 60, 8, 73, 70, 67, 61, 9, 21, 65, 66, 33, 71, 72, 27, 68, 69, 74, 75, 10, 55, 76, 77, 78, 79, 80, 81, 82, 83]
-85 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void matmul_small(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    float4 val3 = (*((device float4*)((((device float*)(val0))+alu0))));\n    for (int Lidx1 = 0; Lidx1 < 4; Lidx1++) {\n      float val4 = (*(((device float*)(val1))+(Lidx1+12)));\n      float val5 = (*(((device float*)(val1))+(Lidx1+4)));\n      float val6 = (*(((device float*)(val1))+(Lidx1+8)));\n      float val7 = (*(((device float*)(val1))+Lidx1));\n      *(((device float*)(val2))+(alu0+Lidx1)) = fma(val3.w,val4,fma(val3.z,val6,fma(val3.y,val5,(val3.x*val7))));\n    }\n  }\n}"
+84 Ops.LINEAR dtypes.void [49, 50, 51, 5, 6, 52, 53, 36, 37, 56, 57, 30, 31, 62, 63, 0, 54, 2, 3, 58, 15, 16, 64, 19, 20, 25, 26, 4, 7, 59, 60, 8, 61, 67, 70, 73, 9, 21, 65, 66, 27, 68, 69, 33, 71, 72, 74, 75, 10, 55, 76, 77, 78, 79, 80, 81, 82, 83]
+85 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void matmul_small(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+2));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+1));\n  for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {\n    int alu0 = (Lidx0<<2);\n    float4 val3 = (*((device float4*)((((device float*)(val1))+alu0))));\n    for (int Lidx1 = 0; Lidx1 < 4; Lidx1++) {\n      float val4 = (*(((device float*)(val2))+(Lidx1+12)));\n      float val5 = (*(((device float*)(val2))+(Lidx1+8)));\n      float val6 = (*(((device float*)(val2))+(Lidx1+4)));\n      float val7 = (*(((device float*)(val2))+Lidx1));\n      *(((device float*)(val0))+(alu0+Lidx1)) = fma(val3.w,val4,fma(val3.z,val5,fma(val3.y,val6,(val3.x*val7))));\n    }\n  }\n}"
 86 Ops.PROGRAM dtypes.void [83, 84, 85] ProgramInfo(params=(%12, %18, %1), globals=(0, 1, 2), outs=(2,), ins=(0, 1), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 87 Ops.SINK dtypes.void [48, 86]
 

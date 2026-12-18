@@ -1,4 +1,4 @@
-# tolk D501 golden=ad0827f7cb0971b27972853097adf463
+# tolk D501 D527 golden=2a4a15f8974211ead0918cb633b99e2f
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 2049
 2 Ops.PARAM dtypes.i64 [1] ParamArg(slot=0, dtype=dtypes.i64)
@@ -63,7 +63,7 @@
 61 Ops.CONST dtypes.weakint [] 681
 62 Ops.CAST dtypes.i32 [61] dtypes.i32
 63 Ops.CMPLT dtypes.bool [62, 20]
-64 Ops.AND dtypes.bool [23, 63]
+64 Ops.AND dtypes.bool [63, 23]
 65 Ops.LOAD dtypes.u32 [59, 60, 64]
 66 Ops.CAST dtypes.i64 [65] dtypes.i64
 67 Ops.ADD dtypes.i64 [57, 66]
@@ -103,14 +103,14 @@
 101 Ops.STORE dtypes.void [91, 100]
 102 Ops.AFTER dtypes.void [0, 86, 90, 101]
 103 Ops.SINK dtypes.void [102] KernelInfo(name="E_22_32_3", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(3, AxisType.UPCAST)), Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(32, AxisType.LOCAL))), estimates=Estimates(ops=11264, lds=19716, mem=16400), optimized=True)
-104 Ops.IF dtypes.void [23, 87]
+104 Ops.IF dtypes.void [23, 77]
 105 Ops.ENDIF dtypes.void [104]
-106 Ops.IF dtypes.void [23, 91]
+106 Ops.IF dtypes.void [23, 87]
 107 Ops.ENDIF dtypes.void [106]
-108 Ops.IF dtypes.void [23, 77]
+108 Ops.IF dtypes.void [23, 91]
 109 Ops.ENDIF dtypes.void [108]
-110 Ops.LINEAR dtypes.void [71, 72, 28, 39, 73, 78, 79, 80, 30, 31, 81, 82, 47, 48, 94, 95, 3, 4, 5, 9, 10, 11, 96, 97, 17, 18, 61, 62, 21, 22, 60, 19, 20, 63, 23, 64, 98, 74, 75, 1, 76, 0, 12, 13, 6, 7, 8, 14, 15, 40, 87, 49, 91, 77, 24, 25, 51, 52, 83, 99, 42, 43, 54, 55, 26, 27, 36, 88, 92, 84, 53, 93, 100, 89, 85, 104, 90, 105, 106, 101, 107, 108, 86, 109, 102, 103]
-111 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_22_32_3(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+1));\n  uint val1 = (*(((device uint*)(val0))+0));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));\n  int gidx0 = gid.x; /* 22 */\n  int lidx0 = lid.x; /* 32 */\n  int alu0 = ((gidx0<<5)+lidx0);\n  bool alu1 = (alu0<683);\n  uint val3 = ((alu1&(681<alu0))?*(((device uint*)(val2))+0):0u);\n  unsigned long val4 = (*(((device unsigned long*)(args_24))+0));\n  int alu2 = ((gidx0*96)+(lidx0*3));\n  int alu3 = (alu2+1);\n  int alu4 = (alu2+2);\n  long cast0 = ((long)(val1));\n  long alu5 = ((alu0<682)?(((long)((alu4&1023)))+cast0):0l);\n  long alu6 = (alu1?(((long)((alu3&1023)))+cast0):0l);\n  long alu7 = (alu1?(((long)((alu2&1023)))+cast0):0l);\n  if (alu1) {\n    *(((device long*)(val4))+alu3) = alu6;\n  }\n  if (alu1) {\n    *(((device long*)(val4))+alu4) = (alu5+((long)(val3)));\n  }\n  if (alu1) {\n    *(((device long*)(val4))+alu2) = alu7;\n  }\n}"
+110 Ops.LINEAR dtypes.void [71, 72, 73, 30, 31, 74, 75, 28, 39, 78, 79, 80, 81, 82, 47, 48, 94, 95, 3, 4, 5, 9, 10, 11, 17, 18, 19, 20, 21, 22, 23, 96, 97, 60, 61, 62, 63, 64, 98, 0, 1, 76, 6, 7, 8, 12, 13, 14, 15, 77, 24, 25, 26, 27, 83, 84, 36, 85, 40, 87, 42, 43, 88, 89, 49, 91, 51, 52, 53, 54, 55, 92, 93, 99, 100, 104, 86, 105, 106, 90, 107, 108, 101, 109, 102, 103]
+111 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_22_32_3(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+1));\n  uint val2 = (*(((device uint*)(val1))+0));\n  unsigned long val3 = (*(((device unsigned long*)(args_24))+2));\n  int gidx0 = gid.x; /* 22 */\n  int lidx0 = lid.x; /* 32 */\n  int alu0 = ((gidx0<<5)+lidx0);\n  bool alu1 = (alu0<683);\n  uint val4 = (((681<alu0)&alu1)?*(((device uint*)(val3))+0):0u);\n  int alu2 = ((gidx0*96)+(lidx0*3));\n  long cast0 = ((long)(val2));\n  long alu3 = (alu1?(((long)((alu2&1023)))+cast0):0l);\n  int alu4 = (alu2+1);\n  long alu5 = (alu1?(((long)((alu4&1023)))+cast0):0l);\n  int alu6 = (alu2+2);\n  long alu7 = ((alu0<682)?(((long)((alu6&1023)))+cast0):0l);\n  if (alu1) {\n    *(((device long*)(val0))+alu2) = alu3;\n  }\n  if (alu1) {\n    *(((device long*)(val0))+alu4) = alu5;\n  }\n  if (alu1) {\n    *(((device long*)(val0))+alu6) = (alu7+((long)(val4)));\n  }\n}"
 112 Ops.PROGRAM dtypes.void [103, 110, 111] ProgramInfo(global_size=(22, 1, 1), local_size=(32, 1, 1), params=(%2, %29, %58), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 113 Ops.SINK dtypes.void [70, 112]
 

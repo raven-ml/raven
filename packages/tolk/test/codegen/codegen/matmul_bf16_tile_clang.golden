@@ -14,7 +14,7 @@
 13 Ops.SHL dtypes.i32 [10, 12]
 14 Ops.ADD dtypes.i32 [8, 13]
 15 Ops.INDEX dtypes.bf16 [2, 14]
-16 Ops.ALLOC dtypes.f32 [3] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+16 Ops.BUFFER dtypes.f32 [3] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 17 Ops.AFTER dtypes.f32 [16, 5, 10]
 18 Ops.CONST dtypes.weakint [] 0
 19 Ops.CAST dtypes.i32 [18] dtypes.i32
@@ -868,743 +868,676 @@
 867 Ops.LOAD dtypes.u64 [866]
 868 Ops.REFPARAM dtypes.bf16 [1, 867] ParamArg(slot=0, dtype=dtypes.bf16)
 869 Ops.INDEX dtypes.bf16 [868, 14]
-870 Ops.BUFFER dtypes.f32 [3] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-871 Ops.AFTER dtypes.f32 [870, 5, 10]
-872 Ops.INDEX dtypes.f32 [871, 19]
-873 Ops.STORE dtypes.void [872, 22]
-874 Ops.INDEX dtypes.f32 [871, 25]
-875 Ops.STORE dtypes.void [874, 22]
-876 Ops.INDEX dtypes.f32 [871, 12]
-877 Ops.STORE dtypes.void [876, 22]
-878 Ops.INDEX dtypes.f32 [871, 31]
-879 Ops.STORE dtypes.void [878, 22]
-880 Ops.INDEX dtypes.f32 [871, 35]
-881 Ops.STORE dtypes.void [880, 22]
-882 Ops.INDEX dtypes.f32 [871, 39]
-883 Ops.STORE dtypes.void [882, 22]
-884 Ops.INDEX dtypes.f32 [871, 43]
-885 Ops.STORE dtypes.void [884, 22]
-886 Ops.INDEX dtypes.f32 [871, 47]
-887 Ops.STORE dtypes.void [886, 22]
-888 Ops.INDEX dtypes.f32 [871, 7]
-889 Ops.STORE dtypes.void [888, 22]
-890 Ops.INDEX dtypes.f32 [871, 53]
-891 Ops.STORE dtypes.void [890, 22]
-892 Ops.INDEX dtypes.f32 [871, 57]
-893 Ops.STORE dtypes.void [892, 22]
-894 Ops.INDEX dtypes.f32 [871, 61]
-895 Ops.STORE dtypes.void [894, 22]
-896 Ops.INDEX dtypes.f32 [871, 65]
-897 Ops.STORE dtypes.void [896, 22]
-898 Ops.INDEX dtypes.f32 [871, 69]
-899 Ops.STORE dtypes.void [898, 22]
-900 Ops.INDEX dtypes.f32 [871, 73]
-901 Ops.STORE dtypes.void [900, 22]
-902 Ops.INDEX dtypes.f32 [871, 77]
-903 Ops.STORE dtypes.void [902, 22]
-904 Ops.AFTER dtypes.f32 [870, 873, 875, 877, 879, 881, 883, 885, 887, 889, 891, 893, 895, 897, 899, 901, 903, 81]
-905 Ops.INDEX dtypes.f32 [904, 19]
-906 Ops.LOAD dtypes.f32 [905]
-907 Ops.INDEX dtypes.u64 [865, 25]
-908 Ops.LOAD dtypes.u64 [907]
-909 Ops.REFPARAM dtypes.bf16 [1, 908] ParamArg(slot=1, dtype=dtypes.bf16)
-910 Ops.INDEX dtypes.bf16 [909, 87]
-911 Ops.LOAD dtypes.bf16 [910]
-912 Ops.BITCAST dtypes.u16 [911] dtypes.u16
-913 Ops.CAST dtypes.u32 [912] dtypes.u32
-914 Ops.SHL dtypes.u32 [913, 92]
-915 Ops.BITCAST dtypes.f32 [914] dtypes.f32
-916 Ops.INDEX dtypes.u64 [865, 12]
-917 Ops.LOAD dtypes.u64 [916]
-918 Ops.REFPARAM dtypes.bf16 [1, 917] ParamArg(slot=2, dtype=dtypes.bf16)
-919 Ops.INDEX dtypes.bf16 [918, 97]
-920 Ops.LOAD dtypes.bf16 [919]
-921 Ops.BITCAST dtypes.u16 [920] dtypes.u16
-922 Ops.CAST dtypes.u32 [921] dtypes.u32
-923 Ops.SHL dtypes.u32 [922, 92]
-924 Ops.BITCAST dtypes.f32 [923] dtypes.f32
-925 Ops.MUL dtypes.f32 [915, 924]
-926 Ops.INDEX dtypes.bf16 [909, 105]
-927 Ops.LOAD dtypes.bf16 [926]
-928 Ops.BITCAST dtypes.u16 [927] dtypes.u16
-929 Ops.CAST dtypes.u32 [928] dtypes.u32
-930 Ops.SHL dtypes.u32 [929, 92]
-931 Ops.BITCAST dtypes.f32 [930] dtypes.f32
-932 Ops.INDEX dtypes.bf16 [918, 114]
-933 Ops.LOAD dtypes.bf16 [932]
-934 Ops.BITCAST dtypes.u16 [933] dtypes.u16
-935 Ops.CAST dtypes.u32 [934] dtypes.u32
-936 Ops.SHL dtypes.u32 [935, 92]
-937 Ops.BITCAST dtypes.f32 [936] dtypes.f32
-938 Ops.MUL dtypes.f32 [931, 937]
-939 Ops.ADD dtypes.f32 [925, 938]
-940 Ops.INDEX dtypes.bf16 [909, 123]
+870 Ops.INDEX dtypes.u64 [865, 25]
+871 Ops.LOAD dtypes.u64 [870]
+872 Ops.REFPARAM dtypes.bf16 [1, 871] ParamArg(slot=1, dtype=dtypes.bf16)
+873 Ops.INDEX dtypes.bf16 [872, 87]
+874 Ops.LOAD dtypes.bf16 [873]
+875 Ops.BITCAST dtypes.u16 [874] dtypes.u16
+876 Ops.CAST dtypes.u32 [875] dtypes.u32
+877 Ops.SHL dtypes.u32 [876, 92]
+878 Ops.BITCAST dtypes.f32 [877] dtypes.f32
+879 Ops.INDEX dtypes.u64 [865, 12]
+880 Ops.LOAD dtypes.u64 [879]
+881 Ops.REFPARAM dtypes.bf16 [1, 880] ParamArg(slot=2, dtype=dtypes.bf16)
+882 Ops.INDEX dtypes.bf16 [881, 97]
+883 Ops.LOAD dtypes.bf16 [882]
+884 Ops.BITCAST dtypes.u16 [883] dtypes.u16
+885 Ops.CAST dtypes.u32 [884] dtypes.u32
+886 Ops.SHL dtypes.u32 [885, 92]
+887 Ops.BITCAST dtypes.f32 [886] dtypes.f32
+888 Ops.MUL dtypes.f32 [878, 887]
+889 Ops.INDEX dtypes.bf16 [872, 105]
+890 Ops.LOAD dtypes.bf16 [889]
+891 Ops.BITCAST dtypes.u16 [890] dtypes.u16
+892 Ops.CAST dtypes.u32 [891] dtypes.u32
+893 Ops.SHL dtypes.u32 [892, 92]
+894 Ops.BITCAST dtypes.f32 [893] dtypes.f32
+895 Ops.INDEX dtypes.bf16 [881, 114]
+896 Ops.LOAD dtypes.bf16 [895]
+897 Ops.BITCAST dtypes.u16 [896] dtypes.u16
+898 Ops.CAST dtypes.u32 [897] dtypes.u32
+899 Ops.SHL dtypes.u32 [898, 92]
+900 Ops.BITCAST dtypes.f32 [899] dtypes.f32
+901 Ops.MUL dtypes.f32 [894, 900]
+902 Ops.ADD dtypes.f32 [888, 901]
+903 Ops.INDEX dtypes.bf16 [872, 123]
+904 Ops.LOAD dtypes.bf16 [903]
+905 Ops.BITCAST dtypes.u16 [904] dtypes.u16
+906 Ops.CAST dtypes.u32 [905] dtypes.u32
+907 Ops.SHL dtypes.u32 [906, 92]
+908 Ops.BITCAST dtypes.f32 [907] dtypes.f32
+909 Ops.INDEX dtypes.bf16 [881, 132]
+910 Ops.LOAD dtypes.bf16 [909]
+911 Ops.BITCAST dtypes.u16 [910] dtypes.u16
+912 Ops.CAST dtypes.u32 [911] dtypes.u32
+913 Ops.SHL dtypes.u32 [912, 92]
+914 Ops.BITCAST dtypes.f32 [913] dtypes.f32
+915 Ops.MUL dtypes.f32 [908, 914]
+916 Ops.ADD dtypes.f32 [902, 915]
+917 Ops.INDEX dtypes.bf16 [872, 141]
+918 Ops.LOAD dtypes.bf16 [917]
+919 Ops.BITCAST dtypes.u16 [918] dtypes.u16
+920 Ops.CAST dtypes.u32 [919] dtypes.u32
+921 Ops.SHL dtypes.u32 [920, 92]
+922 Ops.BITCAST dtypes.f32 [921] dtypes.f32
+923 Ops.INDEX dtypes.bf16 [881, 150]
+924 Ops.LOAD dtypes.bf16 [923]
+925 Ops.BITCAST dtypes.u16 [924] dtypes.u16
+926 Ops.CAST dtypes.u32 [925] dtypes.u32
+927 Ops.SHL dtypes.u32 [926, 92]
+928 Ops.BITCAST dtypes.f32 [927] dtypes.f32
+929 Ops.MUL dtypes.f32 [922, 928]
+930 Ops.ADD dtypes.f32 [916, 929]
+931 Ops.ADD dtypes.f32 [84, 930]
+932 Ops.STORE dtypes.void [83, 931]
+933 Ops.INDEX dtypes.bf16 [881, 163]
+934 Ops.LOAD dtypes.bf16 [933]
+935 Ops.BITCAST dtypes.u16 [934] dtypes.u16
+936 Ops.CAST dtypes.u32 [935] dtypes.u32
+937 Ops.SHL dtypes.u32 [936, 92]
+938 Ops.BITCAST dtypes.f32 [937] dtypes.f32
+939 Ops.MUL dtypes.f32 [878, 938]
+940 Ops.INDEX dtypes.bf16 [881, 173]
 941 Ops.LOAD dtypes.bf16 [940]
 942 Ops.BITCAST dtypes.u16 [941] dtypes.u16
 943 Ops.CAST dtypes.u32 [942] dtypes.u32
 944 Ops.SHL dtypes.u32 [943, 92]
 945 Ops.BITCAST dtypes.f32 [944] dtypes.f32
-946 Ops.INDEX dtypes.bf16 [918, 132]
-947 Ops.LOAD dtypes.bf16 [946]
-948 Ops.BITCAST dtypes.u16 [947] dtypes.u16
-949 Ops.CAST dtypes.u32 [948] dtypes.u32
-950 Ops.SHL dtypes.u32 [949, 92]
-951 Ops.BITCAST dtypes.f32 [950] dtypes.f32
-952 Ops.MUL dtypes.f32 [945, 951]
-953 Ops.ADD dtypes.f32 [939, 952]
-954 Ops.INDEX dtypes.bf16 [909, 141]
-955 Ops.LOAD dtypes.bf16 [954]
-956 Ops.BITCAST dtypes.u16 [955] dtypes.u16
-957 Ops.CAST dtypes.u32 [956] dtypes.u32
-958 Ops.SHL dtypes.u32 [957, 92]
-959 Ops.BITCAST dtypes.f32 [958] dtypes.f32
-960 Ops.INDEX dtypes.bf16 [918, 150]
-961 Ops.LOAD dtypes.bf16 [960]
-962 Ops.BITCAST dtypes.u16 [961] dtypes.u16
-963 Ops.CAST dtypes.u32 [962] dtypes.u32
-964 Ops.SHL dtypes.u32 [963, 92]
-965 Ops.BITCAST dtypes.f32 [964] dtypes.f32
-966 Ops.MUL dtypes.f32 [959, 965]
-967 Ops.ADD dtypes.f32 [953, 966]
-968 Ops.ADD dtypes.f32 [906, 967]
-969 Ops.STORE dtypes.void [905, 968]
-970 Ops.INDEX dtypes.f32 [904, 25]
-971 Ops.LOAD dtypes.f32 [970]
-972 Ops.INDEX dtypes.bf16 [918, 163]
-973 Ops.LOAD dtypes.bf16 [972]
-974 Ops.BITCAST dtypes.u16 [973] dtypes.u16
-975 Ops.CAST dtypes.u32 [974] dtypes.u32
-976 Ops.SHL dtypes.u32 [975, 92]
-977 Ops.BITCAST dtypes.f32 [976] dtypes.f32
-978 Ops.MUL dtypes.f32 [915, 977]
-979 Ops.INDEX dtypes.bf16 [918, 173]
-980 Ops.LOAD dtypes.bf16 [979]
-981 Ops.BITCAST dtypes.u16 [980] dtypes.u16
-982 Ops.CAST dtypes.u32 [981] dtypes.u32
-983 Ops.SHL dtypes.u32 [982, 92]
-984 Ops.BITCAST dtypes.f32 [983] dtypes.f32
-985 Ops.MUL dtypes.f32 [931, 984]
-986 Ops.ADD dtypes.f32 [978, 985]
-987 Ops.INDEX dtypes.bf16 [918, 184]
-988 Ops.LOAD dtypes.bf16 [987]
-989 Ops.BITCAST dtypes.u16 [988] dtypes.u16
-990 Ops.CAST dtypes.u32 [989] dtypes.u32
-991 Ops.SHL dtypes.u32 [990, 92]
-992 Ops.BITCAST dtypes.f32 [991] dtypes.f32
-993 Ops.MUL dtypes.f32 [945, 992]
-994 Ops.ADD dtypes.f32 [986, 993]
-995 Ops.INDEX dtypes.bf16 [918, 195]
-996 Ops.LOAD dtypes.bf16 [995]
-997 Ops.BITCAST dtypes.u16 [996] dtypes.u16
-998 Ops.CAST dtypes.u32 [997] dtypes.u32
-999 Ops.SHL dtypes.u32 [998, 92]
-1000 Ops.BITCAST dtypes.f32 [999] dtypes.f32
-1001 Ops.MUL dtypes.f32 [959, 1000]
-1002 Ops.ADD dtypes.f32 [994, 1001]
-1003 Ops.ADD dtypes.f32 [971, 1002]
-1004 Ops.STORE dtypes.void [970, 1003]
-1005 Ops.INDEX dtypes.f32 [904, 12]
-1006 Ops.LOAD dtypes.f32 [1005]
-1007 Ops.INDEX dtypes.bf16 [918, 208]
-1008 Ops.LOAD dtypes.bf16 [1007]
-1009 Ops.BITCAST dtypes.u16 [1008] dtypes.u16
-1010 Ops.CAST dtypes.u32 [1009] dtypes.u32
-1011 Ops.SHL dtypes.u32 [1010, 92]
-1012 Ops.BITCAST dtypes.f32 [1011] dtypes.f32
-1013 Ops.MUL dtypes.f32 [915, 1012]
-1014 Ops.INDEX dtypes.bf16 [918, 218]
+946 Ops.MUL dtypes.f32 [894, 945]
+947 Ops.ADD dtypes.f32 [939, 946]
+948 Ops.INDEX dtypes.bf16 [881, 184]
+949 Ops.LOAD dtypes.bf16 [948]
+950 Ops.BITCAST dtypes.u16 [949] dtypes.u16
+951 Ops.CAST dtypes.u32 [950] dtypes.u32
+952 Ops.SHL dtypes.u32 [951, 92]
+953 Ops.BITCAST dtypes.f32 [952] dtypes.f32
+954 Ops.MUL dtypes.f32 [908, 953]
+955 Ops.ADD dtypes.f32 [947, 954]
+956 Ops.INDEX dtypes.bf16 [881, 195]
+957 Ops.LOAD dtypes.bf16 [956]
+958 Ops.BITCAST dtypes.u16 [957] dtypes.u16
+959 Ops.CAST dtypes.u32 [958] dtypes.u32
+960 Ops.SHL dtypes.u32 [959, 92]
+961 Ops.BITCAST dtypes.f32 [960] dtypes.f32
+962 Ops.MUL dtypes.f32 [922, 961]
+963 Ops.ADD dtypes.f32 [955, 962]
+964 Ops.ADD dtypes.f32 [162, 963]
+965 Ops.STORE dtypes.void [161, 964]
+966 Ops.INDEX dtypes.bf16 [881, 208]
+967 Ops.LOAD dtypes.bf16 [966]
+968 Ops.BITCAST dtypes.u16 [967] dtypes.u16
+969 Ops.CAST dtypes.u32 [968] dtypes.u32
+970 Ops.SHL dtypes.u32 [969, 92]
+971 Ops.BITCAST dtypes.f32 [970] dtypes.f32
+972 Ops.MUL dtypes.f32 [878, 971]
+973 Ops.INDEX dtypes.bf16 [881, 218]
+974 Ops.LOAD dtypes.bf16 [973]
+975 Ops.BITCAST dtypes.u16 [974] dtypes.u16
+976 Ops.CAST dtypes.u32 [975] dtypes.u32
+977 Ops.SHL dtypes.u32 [976, 92]
+978 Ops.BITCAST dtypes.f32 [977] dtypes.f32
+979 Ops.MUL dtypes.f32 [894, 978]
+980 Ops.ADD dtypes.f32 [972, 979]
+981 Ops.INDEX dtypes.bf16 [881, 229]
+982 Ops.LOAD dtypes.bf16 [981]
+983 Ops.BITCAST dtypes.u16 [982] dtypes.u16
+984 Ops.CAST dtypes.u32 [983] dtypes.u32
+985 Ops.SHL dtypes.u32 [984, 92]
+986 Ops.BITCAST dtypes.f32 [985] dtypes.f32
+987 Ops.MUL dtypes.f32 [908, 986]
+988 Ops.ADD dtypes.f32 [980, 987]
+989 Ops.INDEX dtypes.bf16 [881, 240]
+990 Ops.LOAD dtypes.bf16 [989]
+991 Ops.BITCAST dtypes.u16 [990] dtypes.u16
+992 Ops.CAST dtypes.u32 [991] dtypes.u32
+993 Ops.SHL dtypes.u32 [992, 92]
+994 Ops.BITCAST dtypes.f32 [993] dtypes.f32
+995 Ops.MUL dtypes.f32 [922, 994]
+996 Ops.ADD dtypes.f32 [988, 995]
+997 Ops.ADD dtypes.f32 [207, 996]
+998 Ops.STORE dtypes.void [206, 997]
+999 Ops.INDEX dtypes.bf16 [881, 253]
+1000 Ops.LOAD dtypes.bf16 [999]
+1001 Ops.BITCAST dtypes.u16 [1000] dtypes.u16
+1002 Ops.CAST dtypes.u32 [1001] dtypes.u32
+1003 Ops.SHL dtypes.u32 [1002, 92]
+1004 Ops.BITCAST dtypes.f32 [1003] dtypes.f32
+1005 Ops.MUL dtypes.f32 [878, 1004]
+1006 Ops.INDEX dtypes.bf16 [881, 263]
+1007 Ops.LOAD dtypes.bf16 [1006]
+1008 Ops.BITCAST dtypes.u16 [1007] dtypes.u16
+1009 Ops.CAST dtypes.u32 [1008] dtypes.u32
+1010 Ops.SHL dtypes.u32 [1009, 92]
+1011 Ops.BITCAST dtypes.f32 [1010] dtypes.f32
+1012 Ops.MUL dtypes.f32 [894, 1011]
+1013 Ops.ADD dtypes.f32 [1005, 1012]
+1014 Ops.INDEX dtypes.bf16 [881, 274]
 1015 Ops.LOAD dtypes.bf16 [1014]
 1016 Ops.BITCAST dtypes.u16 [1015] dtypes.u16
 1017 Ops.CAST dtypes.u32 [1016] dtypes.u32
 1018 Ops.SHL dtypes.u32 [1017, 92]
 1019 Ops.BITCAST dtypes.f32 [1018] dtypes.f32
-1020 Ops.MUL dtypes.f32 [931, 1019]
+1020 Ops.MUL dtypes.f32 [908, 1019]
 1021 Ops.ADD dtypes.f32 [1013, 1020]
-1022 Ops.INDEX dtypes.bf16 [918, 229]
+1022 Ops.INDEX dtypes.bf16 [881, 285]
 1023 Ops.LOAD dtypes.bf16 [1022]
 1024 Ops.BITCAST dtypes.u16 [1023] dtypes.u16
 1025 Ops.CAST dtypes.u32 [1024] dtypes.u32
 1026 Ops.SHL dtypes.u32 [1025, 92]
 1027 Ops.BITCAST dtypes.f32 [1026] dtypes.f32
-1028 Ops.MUL dtypes.f32 [945, 1027]
+1028 Ops.MUL dtypes.f32 [922, 1027]
 1029 Ops.ADD dtypes.f32 [1021, 1028]
-1030 Ops.INDEX dtypes.bf16 [918, 240]
-1031 Ops.LOAD dtypes.bf16 [1030]
-1032 Ops.BITCAST dtypes.u16 [1031] dtypes.u16
-1033 Ops.CAST dtypes.u32 [1032] dtypes.u32
-1034 Ops.SHL dtypes.u32 [1033, 92]
-1035 Ops.BITCAST dtypes.f32 [1034] dtypes.f32
-1036 Ops.MUL dtypes.f32 [959, 1035]
-1037 Ops.ADD dtypes.f32 [1029, 1036]
-1038 Ops.ADD dtypes.f32 [1006, 1037]
-1039 Ops.STORE dtypes.void [1005, 1038]
-1040 Ops.INDEX dtypes.f32 [904, 31]
-1041 Ops.LOAD dtypes.f32 [1040]
-1042 Ops.INDEX dtypes.bf16 [918, 253]
-1043 Ops.LOAD dtypes.bf16 [1042]
-1044 Ops.BITCAST dtypes.u16 [1043] dtypes.u16
-1045 Ops.CAST dtypes.u32 [1044] dtypes.u32
-1046 Ops.SHL dtypes.u32 [1045, 92]
-1047 Ops.BITCAST dtypes.f32 [1046] dtypes.f32
-1048 Ops.MUL dtypes.f32 [915, 1047]
-1049 Ops.INDEX dtypes.bf16 [918, 263]
-1050 Ops.LOAD dtypes.bf16 [1049]
-1051 Ops.BITCAST dtypes.u16 [1050] dtypes.u16
-1052 Ops.CAST dtypes.u32 [1051] dtypes.u32
-1053 Ops.SHL dtypes.u32 [1052, 92]
-1054 Ops.BITCAST dtypes.f32 [1053] dtypes.f32
-1055 Ops.MUL dtypes.f32 [931, 1054]
-1056 Ops.ADD dtypes.f32 [1048, 1055]
-1057 Ops.INDEX dtypes.bf16 [918, 274]
-1058 Ops.LOAD dtypes.bf16 [1057]
-1059 Ops.BITCAST dtypes.u16 [1058] dtypes.u16
-1060 Ops.CAST dtypes.u32 [1059] dtypes.u32
-1061 Ops.SHL dtypes.u32 [1060, 92]
-1062 Ops.BITCAST dtypes.f32 [1061] dtypes.f32
-1063 Ops.MUL dtypes.f32 [945, 1062]
-1064 Ops.ADD dtypes.f32 [1056, 1063]
-1065 Ops.INDEX dtypes.bf16 [918, 285]
-1066 Ops.LOAD dtypes.bf16 [1065]
-1067 Ops.BITCAST dtypes.u16 [1066] dtypes.u16
-1068 Ops.CAST dtypes.u32 [1067] dtypes.u32
-1069 Ops.SHL dtypes.u32 [1068, 92]
-1070 Ops.BITCAST dtypes.f32 [1069] dtypes.f32
-1071 Ops.MUL dtypes.f32 [959, 1070]
-1072 Ops.ADD dtypes.f32 [1064, 1071]
-1073 Ops.ADD dtypes.f32 [1041, 1072]
-1074 Ops.STORE dtypes.void [1040, 1073]
-1075 Ops.INDEX dtypes.f32 [904, 35]
-1076 Ops.LOAD dtypes.f32 [1075]
-1077 Ops.INDEX dtypes.bf16 [909, 298]
-1078 Ops.LOAD dtypes.bf16 [1077]
-1079 Ops.BITCAST dtypes.u16 [1078] dtypes.u16
-1080 Ops.CAST dtypes.u32 [1079] dtypes.u32
-1081 Ops.SHL dtypes.u32 [1080, 92]
-1082 Ops.BITCAST dtypes.f32 [1081] dtypes.f32
-1083 Ops.MUL dtypes.f32 [1082, 924]
-1084 Ops.INDEX dtypes.bf16 [909, 306]
-1085 Ops.LOAD dtypes.bf16 [1084]
-1086 Ops.BITCAST dtypes.u16 [1085] dtypes.u16
-1087 Ops.CAST dtypes.u32 [1086] dtypes.u32
-1088 Ops.SHL dtypes.u32 [1087, 92]
-1089 Ops.BITCAST dtypes.f32 [1088] dtypes.f32
-1090 Ops.MUL dtypes.f32 [1089, 937]
-1091 Ops.ADD dtypes.f32 [1083, 1090]
-1092 Ops.INDEX dtypes.bf16 [909, 315]
+1030 Ops.ADD dtypes.f32 [252, 1029]
+1031 Ops.STORE dtypes.void [251, 1030]
+1032 Ops.INDEX dtypes.bf16 [872, 298]
+1033 Ops.LOAD dtypes.bf16 [1032]
+1034 Ops.BITCAST dtypes.u16 [1033] dtypes.u16
+1035 Ops.CAST dtypes.u32 [1034] dtypes.u32
+1036 Ops.SHL dtypes.u32 [1035, 92]
+1037 Ops.BITCAST dtypes.f32 [1036] dtypes.f32
+1038 Ops.MUL dtypes.f32 [1037, 887]
+1039 Ops.INDEX dtypes.bf16 [872, 306]
+1040 Ops.LOAD dtypes.bf16 [1039]
+1041 Ops.BITCAST dtypes.u16 [1040] dtypes.u16
+1042 Ops.CAST dtypes.u32 [1041] dtypes.u32
+1043 Ops.SHL dtypes.u32 [1042, 92]
+1044 Ops.BITCAST dtypes.f32 [1043] dtypes.f32
+1045 Ops.MUL dtypes.f32 [1044, 900]
+1046 Ops.ADD dtypes.f32 [1038, 1045]
+1047 Ops.INDEX dtypes.bf16 [872, 315]
+1048 Ops.LOAD dtypes.bf16 [1047]
+1049 Ops.BITCAST dtypes.u16 [1048] dtypes.u16
+1050 Ops.CAST dtypes.u32 [1049] dtypes.u32
+1051 Ops.SHL dtypes.u32 [1050, 92]
+1052 Ops.BITCAST dtypes.f32 [1051] dtypes.f32
+1053 Ops.MUL dtypes.f32 [1052, 914]
+1054 Ops.ADD dtypes.f32 [1046, 1053]
+1055 Ops.INDEX dtypes.bf16 [872, 324]
+1056 Ops.LOAD dtypes.bf16 [1055]
+1057 Ops.BITCAST dtypes.u16 [1056] dtypes.u16
+1058 Ops.CAST dtypes.u32 [1057] dtypes.u32
+1059 Ops.SHL dtypes.u32 [1058, 92]
+1060 Ops.BITCAST dtypes.f32 [1059] dtypes.f32
+1061 Ops.MUL dtypes.f32 [1060, 928]
+1062 Ops.ADD dtypes.f32 [1054, 1061]
+1063 Ops.ADD dtypes.f32 [297, 1062]
+1064 Ops.STORE dtypes.void [296, 1063]
+1065 Ops.MUL dtypes.f32 [1037, 938]
+1066 Ops.MUL dtypes.f32 [1044, 945]
+1067 Ops.ADD dtypes.f32 [1065, 1066]
+1068 Ops.MUL dtypes.f32 [1052, 953]
+1069 Ops.ADD dtypes.f32 [1067, 1068]
+1070 Ops.MUL dtypes.f32 [1060, 961]
+1071 Ops.ADD dtypes.f32 [1069, 1070]
+1072 Ops.ADD dtypes.f32 [336, 1071]
+1073 Ops.STORE dtypes.void [335, 1072]
+1074 Ops.MUL dtypes.f32 [1037, 971]
+1075 Ops.MUL dtypes.f32 [1044, 978]
+1076 Ops.ADD dtypes.f32 [1074, 1075]
+1077 Ops.MUL dtypes.f32 [1052, 986]
+1078 Ops.ADD dtypes.f32 [1076, 1077]
+1079 Ops.MUL dtypes.f32 [1060, 994]
+1080 Ops.ADD dtypes.f32 [1078, 1079]
+1081 Ops.ADD dtypes.f32 [347, 1080]
+1082 Ops.STORE dtypes.void [346, 1081]
+1083 Ops.MUL dtypes.f32 [1037, 1004]
+1084 Ops.MUL dtypes.f32 [1044, 1011]
+1085 Ops.ADD dtypes.f32 [1083, 1084]
+1086 Ops.MUL dtypes.f32 [1052, 1019]
+1087 Ops.ADD dtypes.f32 [1085, 1086]
+1088 Ops.MUL dtypes.f32 [1060, 1027]
+1089 Ops.ADD dtypes.f32 [1087, 1088]
+1090 Ops.ADD dtypes.f32 [358, 1089]
+1091 Ops.STORE dtypes.void [357, 1090]
+1092 Ops.INDEX dtypes.bf16 [872, 370]
 1093 Ops.LOAD dtypes.bf16 [1092]
 1094 Ops.BITCAST dtypes.u16 [1093] dtypes.u16
 1095 Ops.CAST dtypes.u32 [1094] dtypes.u32
 1096 Ops.SHL dtypes.u32 [1095, 92]
 1097 Ops.BITCAST dtypes.f32 [1096] dtypes.f32
-1098 Ops.MUL dtypes.f32 [1097, 951]
-1099 Ops.ADD dtypes.f32 [1091, 1098]
-1100 Ops.INDEX dtypes.bf16 [909, 324]
-1101 Ops.LOAD dtypes.bf16 [1100]
-1102 Ops.BITCAST dtypes.u16 [1101] dtypes.u16
-1103 Ops.CAST dtypes.u32 [1102] dtypes.u32
-1104 Ops.SHL dtypes.u32 [1103, 92]
-1105 Ops.BITCAST dtypes.f32 [1104] dtypes.f32
-1106 Ops.MUL dtypes.f32 [1105, 965]
-1107 Ops.ADD dtypes.f32 [1099, 1106]
-1108 Ops.ADD dtypes.f32 [1076, 1107]
-1109 Ops.STORE dtypes.void [1075, 1108]
-1110 Ops.INDEX dtypes.f32 [904, 39]
-1111 Ops.LOAD dtypes.f32 [1110]
-1112 Ops.MUL dtypes.f32 [1082, 977]
-1113 Ops.MUL dtypes.f32 [1089, 984]
-1114 Ops.ADD dtypes.f32 [1112, 1113]
-1115 Ops.MUL dtypes.f32 [1097, 992]
-1116 Ops.ADD dtypes.f32 [1114, 1115]
-1117 Ops.MUL dtypes.f32 [1105, 1000]
-1118 Ops.ADD dtypes.f32 [1116, 1117]
-1119 Ops.ADD dtypes.f32 [1111, 1118]
-1120 Ops.STORE dtypes.void [1110, 1119]
-1121 Ops.INDEX dtypes.f32 [904, 43]
-1122 Ops.LOAD dtypes.f32 [1121]
-1123 Ops.MUL dtypes.f32 [1082, 1012]
-1124 Ops.MUL dtypes.f32 [1089, 1019]
-1125 Ops.ADD dtypes.f32 [1123, 1124]
-1126 Ops.MUL dtypes.f32 [1097, 1027]
+1098 Ops.MUL dtypes.f32 [1097, 887]
+1099 Ops.INDEX dtypes.bf16 [872, 378]
+1100 Ops.LOAD dtypes.bf16 [1099]
+1101 Ops.BITCAST dtypes.u16 [1100] dtypes.u16
+1102 Ops.CAST dtypes.u32 [1101] dtypes.u32
+1103 Ops.SHL dtypes.u32 [1102, 92]
+1104 Ops.BITCAST dtypes.f32 [1103] dtypes.f32
+1105 Ops.MUL dtypes.f32 [1104, 900]
+1106 Ops.ADD dtypes.f32 [1098, 1105]
+1107 Ops.INDEX dtypes.bf16 [872, 387]
+1108 Ops.LOAD dtypes.bf16 [1107]
+1109 Ops.BITCAST dtypes.u16 [1108] dtypes.u16
+1110 Ops.CAST dtypes.u32 [1109] dtypes.u32
+1111 Ops.SHL dtypes.u32 [1110, 92]
+1112 Ops.BITCAST dtypes.f32 [1111] dtypes.f32
+1113 Ops.MUL dtypes.f32 [1112, 914]
+1114 Ops.ADD dtypes.f32 [1106, 1113]
+1115 Ops.INDEX dtypes.bf16 [872, 396]
+1116 Ops.LOAD dtypes.bf16 [1115]
+1117 Ops.BITCAST dtypes.u16 [1116] dtypes.u16
+1118 Ops.CAST dtypes.u32 [1117] dtypes.u32
+1119 Ops.SHL dtypes.u32 [1118, 92]
+1120 Ops.BITCAST dtypes.f32 [1119] dtypes.f32
+1121 Ops.MUL dtypes.f32 [1120, 928]
+1122 Ops.ADD dtypes.f32 [1114, 1121]
+1123 Ops.ADD dtypes.f32 [369, 1122]
+1124 Ops.STORE dtypes.void [368, 1123]
+1125 Ops.MUL dtypes.f32 [1097, 938]
+1126 Ops.MUL dtypes.f32 [1104, 945]
 1127 Ops.ADD dtypes.f32 [1125, 1126]
-1128 Ops.MUL dtypes.f32 [1105, 1035]
+1128 Ops.MUL dtypes.f32 [1112, 953]
 1129 Ops.ADD dtypes.f32 [1127, 1128]
-1130 Ops.ADD dtypes.f32 [1122, 1129]
-1131 Ops.STORE dtypes.void [1121, 1130]
-1132 Ops.INDEX dtypes.f32 [904, 47]
-1133 Ops.LOAD dtypes.f32 [1132]
-1134 Ops.MUL dtypes.f32 [1082, 1047]
-1135 Ops.MUL dtypes.f32 [1089, 1054]
+1130 Ops.MUL dtypes.f32 [1120, 961]
+1131 Ops.ADD dtypes.f32 [1129, 1130]
+1132 Ops.ADD dtypes.f32 [408, 1131]
+1133 Ops.STORE dtypes.void [407, 1132]
+1134 Ops.MUL dtypes.f32 [1097, 971]
+1135 Ops.MUL dtypes.f32 [1104, 978]
 1136 Ops.ADD dtypes.f32 [1134, 1135]
-1137 Ops.MUL dtypes.f32 [1097, 1062]
+1137 Ops.MUL dtypes.f32 [1112, 986]
 1138 Ops.ADD dtypes.f32 [1136, 1137]
-1139 Ops.MUL dtypes.f32 [1105, 1070]
+1139 Ops.MUL dtypes.f32 [1120, 994]
 1140 Ops.ADD dtypes.f32 [1138, 1139]
-1141 Ops.ADD dtypes.f32 [1133, 1140]
-1142 Ops.STORE dtypes.void [1132, 1141]
-1143 Ops.INDEX dtypes.f32 [904, 7]
-1144 Ops.LOAD dtypes.f32 [1143]
-1145 Ops.INDEX dtypes.bf16 [909, 370]
-1146 Ops.LOAD dtypes.bf16 [1145]
-1147 Ops.BITCAST dtypes.u16 [1146] dtypes.u16
-1148 Ops.CAST dtypes.u32 [1147] dtypes.u32
-1149 Ops.SHL dtypes.u32 [1148, 92]
-1150 Ops.BITCAST dtypes.f32 [1149] dtypes.f32
-1151 Ops.MUL dtypes.f32 [1150, 924]
-1152 Ops.INDEX dtypes.bf16 [909, 378]
+1141 Ops.ADD dtypes.f32 [419, 1140]
+1142 Ops.STORE dtypes.void [418, 1141]
+1143 Ops.MUL dtypes.f32 [1097, 1004]
+1144 Ops.MUL dtypes.f32 [1104, 1011]
+1145 Ops.ADD dtypes.f32 [1143, 1144]
+1146 Ops.MUL dtypes.f32 [1112, 1019]
+1147 Ops.ADD dtypes.f32 [1145, 1146]
+1148 Ops.MUL dtypes.f32 [1120, 1027]
+1149 Ops.ADD dtypes.f32 [1147, 1148]
+1150 Ops.ADD dtypes.f32 [430, 1149]
+1151 Ops.STORE dtypes.void [429, 1150]
+1152 Ops.INDEX dtypes.bf16 [872, 442]
 1153 Ops.LOAD dtypes.bf16 [1152]
 1154 Ops.BITCAST dtypes.u16 [1153] dtypes.u16
 1155 Ops.CAST dtypes.u32 [1154] dtypes.u32
 1156 Ops.SHL dtypes.u32 [1155, 92]
 1157 Ops.BITCAST dtypes.f32 [1156] dtypes.f32
-1158 Ops.MUL dtypes.f32 [1157, 937]
-1159 Ops.ADD dtypes.f32 [1151, 1158]
-1160 Ops.INDEX dtypes.bf16 [909, 387]
-1161 Ops.LOAD dtypes.bf16 [1160]
-1162 Ops.BITCAST dtypes.u16 [1161] dtypes.u16
-1163 Ops.CAST dtypes.u32 [1162] dtypes.u32
-1164 Ops.SHL dtypes.u32 [1163, 92]
-1165 Ops.BITCAST dtypes.f32 [1164] dtypes.f32
-1166 Ops.MUL dtypes.f32 [1165, 951]
-1167 Ops.ADD dtypes.f32 [1159, 1166]
-1168 Ops.INDEX dtypes.bf16 [909, 396]
-1169 Ops.LOAD dtypes.bf16 [1168]
-1170 Ops.BITCAST dtypes.u16 [1169] dtypes.u16
-1171 Ops.CAST dtypes.u32 [1170] dtypes.u32
-1172 Ops.SHL dtypes.u32 [1171, 92]
-1173 Ops.BITCAST dtypes.f32 [1172] dtypes.f32
-1174 Ops.MUL dtypes.f32 [1173, 965]
-1175 Ops.ADD dtypes.f32 [1167, 1174]
-1176 Ops.ADD dtypes.f32 [1144, 1175]
-1177 Ops.STORE dtypes.void [1143, 1176]
-1178 Ops.INDEX dtypes.f32 [904, 53]
-1179 Ops.LOAD dtypes.f32 [1178]
-1180 Ops.MUL dtypes.f32 [1150, 977]
-1181 Ops.MUL dtypes.f32 [1157, 984]
-1182 Ops.ADD dtypes.f32 [1180, 1181]
-1183 Ops.MUL dtypes.f32 [1165, 992]
-1184 Ops.ADD dtypes.f32 [1182, 1183]
-1185 Ops.MUL dtypes.f32 [1173, 1000]
-1186 Ops.ADD dtypes.f32 [1184, 1185]
-1187 Ops.ADD dtypes.f32 [1179, 1186]
-1188 Ops.STORE dtypes.void [1178, 1187]
-1189 Ops.INDEX dtypes.f32 [904, 57]
-1190 Ops.LOAD dtypes.f32 [1189]
-1191 Ops.MUL dtypes.f32 [1150, 1012]
-1192 Ops.MUL dtypes.f32 [1157, 1019]
-1193 Ops.ADD dtypes.f32 [1191, 1192]
-1194 Ops.MUL dtypes.f32 [1165, 1027]
-1195 Ops.ADD dtypes.f32 [1193, 1194]
-1196 Ops.MUL dtypes.f32 [1173, 1035]
-1197 Ops.ADD dtypes.f32 [1195, 1196]
-1198 Ops.ADD dtypes.f32 [1190, 1197]
-1199 Ops.STORE dtypes.void [1189, 1198]
-1200 Ops.INDEX dtypes.f32 [904, 61]
-1201 Ops.LOAD dtypes.f32 [1200]
-1202 Ops.MUL dtypes.f32 [1150, 1047]
-1203 Ops.MUL dtypes.f32 [1157, 1054]
-1204 Ops.ADD dtypes.f32 [1202, 1203]
-1205 Ops.MUL dtypes.f32 [1165, 1062]
-1206 Ops.ADD dtypes.f32 [1204, 1205]
-1207 Ops.MUL dtypes.f32 [1173, 1070]
-1208 Ops.ADD dtypes.f32 [1206, 1207]
-1209 Ops.ADD dtypes.f32 [1201, 1208]
-1210 Ops.STORE dtypes.void [1200, 1209]
-1211 Ops.INDEX dtypes.f32 [904, 65]
-1212 Ops.LOAD dtypes.f32 [1211]
-1213 Ops.INDEX dtypes.bf16 [909, 442]
-1214 Ops.LOAD dtypes.bf16 [1213]
-1215 Ops.BITCAST dtypes.u16 [1214] dtypes.u16
-1216 Ops.CAST dtypes.u32 [1215] dtypes.u32
-1217 Ops.SHL dtypes.u32 [1216, 92]
-1218 Ops.BITCAST dtypes.f32 [1217] dtypes.f32
-1219 Ops.MUL dtypes.f32 [1218, 924]
-1220 Ops.INDEX dtypes.bf16 [909, 450]
-1221 Ops.LOAD dtypes.bf16 [1220]
-1222 Ops.BITCAST dtypes.u16 [1221] dtypes.u16
-1223 Ops.CAST dtypes.u32 [1222] dtypes.u32
-1224 Ops.SHL dtypes.u32 [1223, 92]
-1225 Ops.BITCAST dtypes.f32 [1224] dtypes.f32
-1226 Ops.MUL dtypes.f32 [1225, 937]
-1227 Ops.ADD dtypes.f32 [1219, 1226]
-1228 Ops.INDEX dtypes.bf16 [909, 459]
-1229 Ops.LOAD dtypes.bf16 [1228]
-1230 Ops.BITCAST dtypes.u16 [1229] dtypes.u16
-1231 Ops.CAST dtypes.u32 [1230] dtypes.u32
-1232 Ops.SHL dtypes.u32 [1231, 92]
-1233 Ops.BITCAST dtypes.f32 [1232] dtypes.f32
-1234 Ops.MUL dtypes.f32 [1233, 951]
-1235 Ops.ADD dtypes.f32 [1227, 1234]
-1236 Ops.INDEX dtypes.bf16 [909, 468]
-1237 Ops.LOAD dtypes.bf16 [1236]
-1238 Ops.BITCAST dtypes.u16 [1237] dtypes.u16
-1239 Ops.CAST dtypes.u32 [1238] dtypes.u32
-1240 Ops.SHL dtypes.u32 [1239, 92]
-1241 Ops.BITCAST dtypes.f32 [1240] dtypes.f32
-1242 Ops.MUL dtypes.f32 [1241, 965]
-1243 Ops.ADD dtypes.f32 [1235, 1242]
-1244 Ops.ADD dtypes.f32 [1212, 1243]
-1245 Ops.STORE dtypes.void [1211, 1244]
-1246 Ops.INDEX dtypes.f32 [904, 69]
-1247 Ops.LOAD dtypes.f32 [1246]
-1248 Ops.MUL dtypes.f32 [1218, 977]
-1249 Ops.MUL dtypes.f32 [1225, 984]
-1250 Ops.ADD dtypes.f32 [1248, 1249]
-1251 Ops.MUL dtypes.f32 [1233, 992]
-1252 Ops.ADD dtypes.f32 [1250, 1251]
-1253 Ops.MUL dtypes.f32 [1241, 1000]
-1254 Ops.ADD dtypes.f32 [1252, 1253]
-1255 Ops.ADD dtypes.f32 [1247, 1254]
-1256 Ops.STORE dtypes.void [1246, 1255]
-1257 Ops.INDEX dtypes.f32 [904, 73]
-1258 Ops.LOAD dtypes.f32 [1257]
-1259 Ops.MUL dtypes.f32 [1218, 1012]
-1260 Ops.MUL dtypes.f32 [1225, 1019]
-1261 Ops.ADD dtypes.f32 [1259, 1260]
-1262 Ops.MUL dtypes.f32 [1233, 1027]
-1263 Ops.ADD dtypes.f32 [1261, 1262]
-1264 Ops.MUL dtypes.f32 [1241, 1035]
-1265 Ops.ADD dtypes.f32 [1263, 1264]
-1266 Ops.ADD dtypes.f32 [1258, 1265]
-1267 Ops.STORE dtypes.void [1257, 1266]
-1268 Ops.INDEX dtypes.f32 [904, 77]
-1269 Ops.LOAD dtypes.f32 [1268]
-1270 Ops.MUL dtypes.f32 [1218, 1047]
-1271 Ops.MUL dtypes.f32 [1225, 1054]
-1272 Ops.ADD dtypes.f32 [1270, 1271]
-1273 Ops.MUL dtypes.f32 [1233, 1062]
-1274 Ops.ADD dtypes.f32 [1272, 1273]
-1275 Ops.MUL dtypes.f32 [1241, 1070]
-1276 Ops.ADD dtypes.f32 [1274, 1275]
-1277 Ops.ADD dtypes.f32 [1269, 1276]
-1278 Ops.STORE dtypes.void [1268, 1277]
-1279 Ops.AFTER dtypes.void [0, 969, 1004, 1039, 1074, 1109, 1120, 1131, 1142, 1177, 1188, 1199, 1210, 1245, 1256, 1267, 1278]
-1280 Ops.END dtypes.void [1279, 81]
-1281 Ops.AFTER dtypes.f32 [870, 1280]
-1282 Ops.INDEX dtypes.f32 [1281, 19]
-1283 Ops.LOAD dtypes.f32 [1282]
-1284 Ops.BITCAST dtypes.u32 [1283] dtypes.u32
-1285 Ops.NEG dtypes.u32 [1284]
-1286 Ops.AND dtypes.u32 [1285, 520]
-1287 Ops.CMPNE dtypes.bool [1286, 522]
-1288 Ops.SHR dtypes.u32 [1284, 92]
-1289 Ops.AND dtypes.u32 [1288, 525]
-1290 Ops.ADD dtypes.u32 [1284, 1289]
-1291 Ops.ADD dtypes.u32 [1290, 529]
-1292 Ops.AND dtypes.u32 [1284, 532]
-1293 Ops.CMPNE dtypes.bool [1292, 522]
-1294 Ops.OR dtypes.u32 [1284, 536]
-1295 Ops.WHERE dtypes.u32 [1293, 1294, 1284]
-1296 Ops.WHERE dtypes.u32 [1287, 1291, 1295]
-1297 Ops.SHR dtypes.u32 [1296, 92]
-1298 Ops.CAST dtypes.u16 [1297] dtypes.u16
-1299 Ops.BITCAST dtypes.bf16 [1298] dtypes.bf16
-1300 Ops.STORE dtypes.void [869, 1299]
-1301 Ops.INDEX dtypes.bf16 [868, 544]
-1302 Ops.INDEX dtypes.f32 [1281, 25]
-1303 Ops.LOAD dtypes.f32 [1302]
-1304 Ops.BITCAST dtypes.u32 [1303] dtypes.u32
-1305 Ops.NEG dtypes.u32 [1304]
-1306 Ops.AND dtypes.u32 [1305, 520]
-1307 Ops.CMPNE dtypes.bool [1306, 522]
-1308 Ops.SHR dtypes.u32 [1304, 92]
-1309 Ops.AND dtypes.u32 [1308, 525]
-1310 Ops.ADD dtypes.u32 [1304, 1309]
-1311 Ops.ADD dtypes.u32 [1310, 529]
-1312 Ops.AND dtypes.u32 [1304, 532]
-1313 Ops.CMPNE dtypes.bool [1312, 522]
-1314 Ops.OR dtypes.u32 [1304, 536]
-1315 Ops.WHERE dtypes.u32 [1313, 1314, 1304]
-1316 Ops.WHERE dtypes.u32 [1307, 1311, 1315]
-1317 Ops.SHR dtypes.u32 [1316, 92]
-1318 Ops.CAST dtypes.u16 [1317] dtypes.u16
-1319 Ops.BITCAST dtypes.bf16 [1318] dtypes.bf16
-1320 Ops.STORE dtypes.void [1301, 1319]
-1321 Ops.INDEX dtypes.bf16 [868, 565]
-1322 Ops.INDEX dtypes.f32 [1281, 12]
-1323 Ops.LOAD dtypes.f32 [1322]
-1324 Ops.BITCAST dtypes.u32 [1323] dtypes.u32
-1325 Ops.NEG dtypes.u32 [1324]
-1326 Ops.AND dtypes.u32 [1325, 520]
-1327 Ops.CMPNE dtypes.bool [1326, 522]
-1328 Ops.SHR dtypes.u32 [1324, 92]
-1329 Ops.AND dtypes.u32 [1328, 525]
-1330 Ops.ADD dtypes.u32 [1324, 1329]
-1331 Ops.ADD dtypes.u32 [1330, 529]
-1332 Ops.AND dtypes.u32 [1324, 532]
-1333 Ops.CMPNE dtypes.bool [1332, 522]
-1334 Ops.OR dtypes.u32 [1324, 536]
-1335 Ops.WHERE dtypes.u32 [1333, 1334, 1324]
-1336 Ops.WHERE dtypes.u32 [1327, 1331, 1335]
-1337 Ops.SHR dtypes.u32 [1336, 92]
-1338 Ops.CAST dtypes.u16 [1337] dtypes.u16
-1339 Ops.BITCAST dtypes.bf16 [1338] dtypes.bf16
-1340 Ops.STORE dtypes.void [1321, 1339]
-1341 Ops.INDEX dtypes.bf16 [868, 586]
-1342 Ops.INDEX dtypes.f32 [1281, 31]
-1343 Ops.LOAD dtypes.f32 [1342]
-1344 Ops.BITCAST dtypes.u32 [1343] dtypes.u32
-1345 Ops.NEG dtypes.u32 [1344]
-1346 Ops.AND dtypes.u32 [1345, 520]
-1347 Ops.CMPNE dtypes.bool [1346, 522]
-1348 Ops.SHR dtypes.u32 [1344, 92]
-1349 Ops.AND dtypes.u32 [1348, 525]
-1350 Ops.ADD dtypes.u32 [1344, 1349]
-1351 Ops.ADD dtypes.u32 [1350, 529]
-1352 Ops.AND dtypes.u32 [1344, 532]
-1353 Ops.CMPNE dtypes.bool [1352, 522]
-1354 Ops.OR dtypes.u32 [1344, 536]
-1355 Ops.WHERE dtypes.u32 [1353, 1354, 1344]
-1356 Ops.WHERE dtypes.u32 [1347, 1351, 1355]
-1357 Ops.SHR dtypes.u32 [1356, 92]
-1358 Ops.CAST dtypes.u16 [1357] dtypes.u16
-1359 Ops.BITCAST dtypes.bf16 [1358] dtypes.bf16
-1360 Ops.STORE dtypes.void [1341, 1359]
-1361 Ops.INDEX dtypes.bf16 [868, 607]
-1362 Ops.INDEX dtypes.f32 [1281, 35]
-1363 Ops.LOAD dtypes.f32 [1362]
-1364 Ops.BITCAST dtypes.u32 [1363] dtypes.u32
-1365 Ops.NEG dtypes.u32 [1364]
-1366 Ops.AND dtypes.u32 [1365, 520]
-1367 Ops.CMPNE dtypes.bool [1366, 522]
-1368 Ops.SHR dtypes.u32 [1364, 92]
-1369 Ops.AND dtypes.u32 [1368, 525]
-1370 Ops.ADD dtypes.u32 [1364, 1369]
-1371 Ops.ADD dtypes.u32 [1370, 529]
-1372 Ops.AND dtypes.u32 [1364, 532]
-1373 Ops.CMPNE dtypes.bool [1372, 522]
-1374 Ops.OR dtypes.u32 [1364, 536]
-1375 Ops.WHERE dtypes.u32 [1373, 1374, 1364]
-1376 Ops.WHERE dtypes.u32 [1367, 1371, 1375]
-1377 Ops.SHR dtypes.u32 [1376, 92]
-1378 Ops.CAST dtypes.u16 [1377] dtypes.u16
-1379 Ops.BITCAST dtypes.bf16 [1378] dtypes.bf16
-1380 Ops.STORE dtypes.void [1361, 1379]
-1381 Ops.INDEX dtypes.bf16 [868, 628]
-1382 Ops.INDEX dtypes.f32 [1281, 39]
-1383 Ops.LOAD dtypes.f32 [1382]
-1384 Ops.BITCAST dtypes.u32 [1383] dtypes.u32
-1385 Ops.NEG dtypes.u32 [1384]
-1386 Ops.AND dtypes.u32 [1385, 520]
-1387 Ops.CMPNE dtypes.bool [1386, 522]
-1388 Ops.SHR dtypes.u32 [1384, 92]
-1389 Ops.AND dtypes.u32 [1388, 525]
-1390 Ops.ADD dtypes.u32 [1384, 1389]
-1391 Ops.ADD dtypes.u32 [1390, 529]
-1392 Ops.AND dtypes.u32 [1384, 532]
-1393 Ops.CMPNE dtypes.bool [1392, 522]
-1394 Ops.OR dtypes.u32 [1384, 536]
-1395 Ops.WHERE dtypes.u32 [1393, 1394, 1384]
-1396 Ops.WHERE dtypes.u32 [1387, 1391, 1395]
-1397 Ops.SHR dtypes.u32 [1396, 92]
-1398 Ops.CAST dtypes.u16 [1397] dtypes.u16
-1399 Ops.BITCAST dtypes.bf16 [1398] dtypes.bf16
-1400 Ops.STORE dtypes.void [1381, 1399]
-1401 Ops.INDEX dtypes.bf16 [868, 649]
-1402 Ops.INDEX dtypes.f32 [1281, 43]
-1403 Ops.LOAD dtypes.f32 [1402]
-1404 Ops.BITCAST dtypes.u32 [1403] dtypes.u32
-1405 Ops.NEG dtypes.u32 [1404]
-1406 Ops.AND dtypes.u32 [1405, 520]
-1407 Ops.CMPNE dtypes.bool [1406, 522]
-1408 Ops.SHR dtypes.u32 [1404, 92]
-1409 Ops.AND dtypes.u32 [1408, 525]
-1410 Ops.ADD dtypes.u32 [1404, 1409]
-1411 Ops.ADD dtypes.u32 [1410, 529]
-1412 Ops.AND dtypes.u32 [1404, 532]
-1413 Ops.CMPNE dtypes.bool [1412, 522]
-1414 Ops.OR dtypes.u32 [1404, 536]
-1415 Ops.WHERE dtypes.u32 [1413, 1414, 1404]
-1416 Ops.WHERE dtypes.u32 [1407, 1411, 1415]
-1417 Ops.SHR dtypes.u32 [1416, 92]
-1418 Ops.CAST dtypes.u16 [1417] dtypes.u16
-1419 Ops.BITCAST dtypes.bf16 [1418] dtypes.bf16
-1420 Ops.STORE dtypes.void [1401, 1419]
-1421 Ops.INDEX dtypes.bf16 [868, 670]
-1422 Ops.INDEX dtypes.f32 [1281, 47]
-1423 Ops.LOAD dtypes.f32 [1422]
-1424 Ops.BITCAST dtypes.u32 [1423] dtypes.u32
-1425 Ops.NEG dtypes.u32 [1424]
-1426 Ops.AND dtypes.u32 [1425, 520]
-1427 Ops.CMPNE dtypes.bool [1426, 522]
-1428 Ops.SHR dtypes.u32 [1424, 92]
-1429 Ops.AND dtypes.u32 [1428, 525]
-1430 Ops.ADD dtypes.u32 [1424, 1429]
-1431 Ops.ADD dtypes.u32 [1430, 529]
-1432 Ops.AND dtypes.u32 [1424, 532]
-1433 Ops.CMPNE dtypes.bool [1432, 522]
-1434 Ops.OR dtypes.u32 [1424, 536]
-1435 Ops.WHERE dtypes.u32 [1433, 1434, 1424]
-1436 Ops.WHERE dtypes.u32 [1427, 1431, 1435]
-1437 Ops.SHR dtypes.u32 [1436, 92]
-1438 Ops.CAST dtypes.u16 [1437] dtypes.u16
-1439 Ops.BITCAST dtypes.bf16 [1438] dtypes.bf16
-1440 Ops.STORE dtypes.void [1421, 1439]
-1441 Ops.INDEX dtypes.bf16 [868, 691]
-1442 Ops.INDEX dtypes.f32 [1281, 7]
-1443 Ops.LOAD dtypes.f32 [1442]
-1444 Ops.BITCAST dtypes.u32 [1443] dtypes.u32
-1445 Ops.NEG dtypes.u32 [1444]
-1446 Ops.AND dtypes.u32 [1445, 520]
-1447 Ops.CMPNE dtypes.bool [1446, 522]
-1448 Ops.SHR dtypes.u32 [1444, 92]
-1449 Ops.AND dtypes.u32 [1448, 525]
-1450 Ops.ADD dtypes.u32 [1444, 1449]
-1451 Ops.ADD dtypes.u32 [1450, 529]
-1452 Ops.AND dtypes.u32 [1444, 532]
-1453 Ops.CMPNE dtypes.bool [1452, 522]
-1454 Ops.OR dtypes.u32 [1444, 536]
-1455 Ops.WHERE dtypes.u32 [1453, 1454, 1444]
-1456 Ops.WHERE dtypes.u32 [1447, 1451, 1455]
-1457 Ops.SHR dtypes.u32 [1456, 92]
-1458 Ops.CAST dtypes.u16 [1457] dtypes.u16
-1459 Ops.BITCAST dtypes.bf16 [1458] dtypes.bf16
-1460 Ops.STORE dtypes.void [1441, 1459]
-1461 Ops.INDEX dtypes.bf16 [868, 712]
-1462 Ops.INDEX dtypes.f32 [1281, 53]
-1463 Ops.LOAD dtypes.f32 [1462]
-1464 Ops.BITCAST dtypes.u32 [1463] dtypes.u32
-1465 Ops.NEG dtypes.u32 [1464]
-1466 Ops.AND dtypes.u32 [1465, 520]
-1467 Ops.CMPNE dtypes.bool [1466, 522]
-1468 Ops.SHR dtypes.u32 [1464, 92]
-1469 Ops.AND dtypes.u32 [1468, 525]
-1470 Ops.ADD dtypes.u32 [1464, 1469]
-1471 Ops.ADD dtypes.u32 [1470, 529]
-1472 Ops.AND dtypes.u32 [1464, 532]
-1473 Ops.CMPNE dtypes.bool [1472, 522]
-1474 Ops.OR dtypes.u32 [1464, 536]
-1475 Ops.WHERE dtypes.u32 [1473, 1474, 1464]
-1476 Ops.WHERE dtypes.u32 [1467, 1471, 1475]
-1477 Ops.SHR dtypes.u32 [1476, 92]
-1478 Ops.CAST dtypes.u16 [1477] dtypes.u16
-1479 Ops.BITCAST dtypes.bf16 [1478] dtypes.bf16
-1480 Ops.STORE dtypes.void [1461, 1479]
-1481 Ops.INDEX dtypes.bf16 [868, 733]
-1482 Ops.INDEX dtypes.f32 [1281, 57]
-1483 Ops.LOAD dtypes.f32 [1482]
-1484 Ops.BITCAST dtypes.u32 [1483] dtypes.u32
-1485 Ops.NEG dtypes.u32 [1484]
-1486 Ops.AND dtypes.u32 [1485, 520]
-1487 Ops.CMPNE dtypes.bool [1486, 522]
-1488 Ops.SHR dtypes.u32 [1484, 92]
-1489 Ops.AND dtypes.u32 [1488, 525]
-1490 Ops.ADD dtypes.u32 [1484, 1489]
-1491 Ops.ADD dtypes.u32 [1490, 529]
-1492 Ops.AND dtypes.u32 [1484, 532]
-1493 Ops.CMPNE dtypes.bool [1492, 522]
-1494 Ops.OR dtypes.u32 [1484, 536]
-1495 Ops.WHERE dtypes.u32 [1493, 1494, 1484]
-1496 Ops.WHERE dtypes.u32 [1487, 1491, 1495]
-1497 Ops.SHR dtypes.u32 [1496, 92]
-1498 Ops.CAST dtypes.u16 [1497] dtypes.u16
-1499 Ops.BITCAST dtypes.bf16 [1498] dtypes.bf16
-1500 Ops.STORE dtypes.void [1481, 1499]
-1501 Ops.INDEX dtypes.bf16 [868, 754]
-1502 Ops.INDEX dtypes.f32 [1281, 61]
-1503 Ops.LOAD dtypes.f32 [1502]
-1504 Ops.BITCAST dtypes.u32 [1503] dtypes.u32
-1505 Ops.NEG dtypes.u32 [1504]
-1506 Ops.AND dtypes.u32 [1505, 520]
-1507 Ops.CMPNE dtypes.bool [1506, 522]
-1508 Ops.SHR dtypes.u32 [1504, 92]
-1509 Ops.AND dtypes.u32 [1508, 525]
-1510 Ops.ADD dtypes.u32 [1504, 1509]
-1511 Ops.ADD dtypes.u32 [1510, 529]
-1512 Ops.AND dtypes.u32 [1504, 532]
-1513 Ops.CMPNE dtypes.bool [1512, 522]
-1514 Ops.OR dtypes.u32 [1504, 536]
-1515 Ops.WHERE dtypes.u32 [1513, 1514, 1504]
-1516 Ops.WHERE dtypes.u32 [1507, 1511, 1515]
-1517 Ops.SHR dtypes.u32 [1516, 92]
-1518 Ops.CAST dtypes.u16 [1517] dtypes.u16
-1519 Ops.BITCAST dtypes.bf16 [1518] dtypes.bf16
-1520 Ops.STORE dtypes.void [1501, 1519]
-1521 Ops.INDEX dtypes.bf16 [868, 775]
-1522 Ops.INDEX dtypes.f32 [1281, 65]
-1523 Ops.LOAD dtypes.f32 [1522]
-1524 Ops.BITCAST dtypes.u32 [1523] dtypes.u32
-1525 Ops.NEG dtypes.u32 [1524]
-1526 Ops.AND dtypes.u32 [1525, 520]
-1527 Ops.CMPNE dtypes.bool [1526, 522]
-1528 Ops.SHR dtypes.u32 [1524, 92]
-1529 Ops.AND dtypes.u32 [1528, 525]
-1530 Ops.ADD dtypes.u32 [1524, 1529]
-1531 Ops.ADD dtypes.u32 [1530, 529]
-1532 Ops.AND dtypes.u32 [1524, 532]
-1533 Ops.CMPNE dtypes.bool [1532, 522]
-1534 Ops.OR dtypes.u32 [1524, 536]
-1535 Ops.WHERE dtypes.u32 [1533, 1534, 1524]
-1536 Ops.WHERE dtypes.u32 [1527, 1531, 1535]
-1537 Ops.SHR dtypes.u32 [1536, 92]
-1538 Ops.CAST dtypes.u16 [1537] dtypes.u16
-1539 Ops.BITCAST dtypes.bf16 [1538] dtypes.bf16
-1540 Ops.STORE dtypes.void [1521, 1539]
-1541 Ops.INDEX dtypes.bf16 [868, 796]
-1542 Ops.INDEX dtypes.f32 [1281, 69]
-1543 Ops.LOAD dtypes.f32 [1542]
-1544 Ops.BITCAST dtypes.u32 [1543] dtypes.u32
-1545 Ops.NEG dtypes.u32 [1544]
-1546 Ops.AND dtypes.u32 [1545, 520]
-1547 Ops.CMPNE dtypes.bool [1546, 522]
-1548 Ops.SHR dtypes.u32 [1544, 92]
-1549 Ops.AND dtypes.u32 [1548, 525]
-1550 Ops.ADD dtypes.u32 [1544, 1549]
-1551 Ops.ADD dtypes.u32 [1550, 529]
-1552 Ops.AND dtypes.u32 [1544, 532]
-1553 Ops.CMPNE dtypes.bool [1552, 522]
-1554 Ops.OR dtypes.u32 [1544, 536]
-1555 Ops.WHERE dtypes.u32 [1553, 1554, 1544]
-1556 Ops.WHERE dtypes.u32 [1547, 1551, 1555]
-1557 Ops.SHR dtypes.u32 [1556, 92]
-1558 Ops.CAST dtypes.u16 [1557] dtypes.u16
-1559 Ops.BITCAST dtypes.bf16 [1558] dtypes.bf16
-1560 Ops.STORE dtypes.void [1541, 1559]
-1561 Ops.INDEX dtypes.bf16 [868, 817]
-1562 Ops.INDEX dtypes.f32 [1281, 73]
-1563 Ops.LOAD dtypes.f32 [1562]
-1564 Ops.BITCAST dtypes.u32 [1563] dtypes.u32
-1565 Ops.NEG dtypes.u32 [1564]
-1566 Ops.AND dtypes.u32 [1565, 520]
-1567 Ops.CMPNE dtypes.bool [1566, 522]
-1568 Ops.SHR dtypes.u32 [1564, 92]
-1569 Ops.AND dtypes.u32 [1568, 525]
-1570 Ops.ADD dtypes.u32 [1564, 1569]
-1571 Ops.ADD dtypes.u32 [1570, 529]
-1572 Ops.AND dtypes.u32 [1564, 532]
-1573 Ops.CMPNE dtypes.bool [1572, 522]
-1574 Ops.OR dtypes.u32 [1564, 536]
-1575 Ops.WHERE dtypes.u32 [1573, 1574, 1564]
-1576 Ops.WHERE dtypes.u32 [1567, 1571, 1575]
-1577 Ops.SHR dtypes.u32 [1576, 92]
-1578 Ops.CAST dtypes.u16 [1577] dtypes.u16
-1579 Ops.BITCAST dtypes.bf16 [1578] dtypes.bf16
-1580 Ops.STORE dtypes.void [1561, 1579]
-1581 Ops.INDEX dtypes.bf16 [868, 838]
-1582 Ops.INDEX dtypes.f32 [1281, 77]
-1583 Ops.LOAD dtypes.f32 [1582]
-1584 Ops.BITCAST dtypes.u32 [1583] dtypes.u32
-1585 Ops.NEG dtypes.u32 [1584]
-1586 Ops.AND dtypes.u32 [1585, 520]
-1587 Ops.CMPNE dtypes.bool [1586, 522]
-1588 Ops.SHR dtypes.u32 [1584, 92]
-1589 Ops.AND dtypes.u32 [1588, 525]
-1590 Ops.ADD dtypes.u32 [1584, 1589]
-1591 Ops.ADD dtypes.u32 [1590, 529]
-1592 Ops.AND dtypes.u32 [1584, 532]
-1593 Ops.CMPNE dtypes.bool [1592, 522]
-1594 Ops.OR dtypes.u32 [1584, 536]
-1595 Ops.WHERE dtypes.u32 [1593, 1594, 1584]
-1596 Ops.WHERE dtypes.u32 [1587, 1591, 1595]
-1597 Ops.SHR dtypes.u32 [1596, 92]
-1598 Ops.CAST dtypes.u16 [1597] dtypes.u16
-1599 Ops.BITCAST dtypes.bf16 [1598] dtypes.bf16
-1600 Ops.STORE dtypes.void [1581, 1599]
-1601 Ops.AFTER dtypes.void [0, 1300, 1320, 1340, 1360, 1380, 1400, 1420, 1440, 1460, 1480, 1500, 1520, 1540, 1560, 1580, 1600]
-1602 Ops.END dtypes.void [1601, 10]
-1603 Ops.END dtypes.void [1602, 5]
-1604 Ops.SINK dtypes.void [1603] KernelInfo(name="r_16_16_4_4_16_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=4, arg=(4, AxisType.UPCAST))), estimates=Estimates(ops=708608, lds=270336, mem=24576), optimized=True)
-1605 Ops.LINEAR dtypes.void [863, 864, 3, 870, 18, 19, 865, 866, 867, 24, 25, 907, 908, 11, 12, 916, 917, 1, 868, 909, 918, 0, 21, 22, 56, 57, 60, 61, 64, 65, 130, 131, 182, 183, 68, 69, 227, 228, 272, 273, 72, 73, 76, 77, 4, 148, 149, 193, 194, 238, 239, 283, 284, 30, 31, 34, 35, 38, 39, 42, 43, 112, 113, 171, 172, 216, 217, 261, 262, 46, 47, 6, 7, 52, 53, 522, 525, 92, 519, 520, 528, 529, 531, 532, 535, 536, 5, 9, 8, 10, 80, 871, 872, 874, 892, 894, 896, 898, 900, 902, 876, 878, 880, 882, 884, 886, 888, 890, 13, 873, 875, 893, 895, 897, 899, 901, 903, 877, 879, 881, 883, 885, 887, 889, 891, 81, 86, 87, 105, 926, 927, 370, 1145, 1146, 378, 1152, 1153, 387, 1160, 1161, 396, 1168, 1169, 442, 1213, 1214, 450, 1220, 1221, 459, 1228, 1229, 468, 1236, 1237, 123, 940, 941, 141, 954, 955, 298, 1077, 1078, 306, 1084, 1085, 315, 1092, 1093, 324, 1100, 1101, 910, 911, 96, 97, 163, 972, 973, 132, 946, 947, 184, 987, 988, 229, 1022, 1023, 274, 1057, 1058, 150, 960, 961, 195, 995, 996, 240, 1030, 1031, 285, 1065, 1066, 208, 1007, 1008, 253, 1042, 1043, 114, 932, 933, 173, 979, 980, 218, 1014, 1015, 263, 1049, 1050, 919, 920, 904, 905, 906, 970, 971, 1189, 1190, 1200, 1201, 1211, 1212, 1246, 1247, 1257, 1258, 1268, 1269, 1005, 1006, 1040, 1041, 1075, 1076, 1110, 1111, 1121, 1122, 1132, 1133, 1143, 1144, 1178, 1179, 928, 929, 1147, 1148, 1154, 1155, 1162, 1163, 1170, 1171, 1215, 1216, 1222, 1223, 1230, 1231, 1238, 1239, 942, 943, 956, 957, 1079, 1080, 1086, 1087, 1094, 1095, 1102, 1103, 912, 913, 974, 975, 948, 949, 989, 990, 1024, 1025, 1059, 1060, 962, 963, 997, 998, 1032, 1033, 1067, 1068, 1009, 1010, 1044, 1045, 934, 935, 981, 982, 1016, 1017, 1051, 1052, 921, 922, 930, 931, 1149, 1150, 1156, 1157, 1164, 1165, 1172, 1173, 1217, 1218, 1224, 1225, 1232, 1233, 1240, 1241, 944, 945, 958, 959, 1081, 1082, 1088, 1089, 1096, 1097, 1104, 1105, 914, 915, 976, 977, 950, 951, 991, 992, 1026, 1027, 1061, 1062, 964, 965, 999, 1000, 1034, 1035, 1069, 1070, 1011, 1012, 1046, 1047, 936, 937, 983, 984, 1018, 1019, 1053, 1054, 923, 924, 938, 925, 939, 952, 953, 966, 967, 968, 985, 978, 986, 993, 994, 1001, 1002, 1003, 1191, 1192, 1193, 1194, 1195, 1196, 1197, 1198, 1202, 1203, 1204, 1205, 1206, 1207, 1208, 1209, 1219, 1226, 1227, 1234, 1235, 1242, 1243, 1244, 1248, 1249, 1250, 1251, 1252, 1253, 1254, 1255, 1259, 1260, 1261, 1262, 1263, 1264, 1265, 1266, 1270, 1271, 1272, 1273, 1274, 1275, 1276, 1277, 1020, 1013, 1021, 1028, 1029, 1036, 1037, 1038, 1055, 1048, 1056, 1063, 1064, 1071, 1072, 1073, 1083, 1090, 1091, 1098, 1099, 1106, 1107, 1108, 1112, 1113, 1114, 1115, 1116, 1117, 1118, 1119, 1123, 1124, 1125, 1126, 1127, 1128, 1129, 1130, 1134, 1135, 1136, 1137, 1138, 1139, 1140, 1141, 1151, 1158, 1159, 1166, 1167, 1174, 1175, 1176, 1180, 1181, 1182, 1183, 1184, 1185, 1186, 1187, 969, 1004, 1199, 1210, 1245, 1256, 1267, 1278, 1039, 1074, 1109, 1120, 1131, 1142, 1177, 1188, 1279, 1280, 1281, 1282, 1283, 1302, 1303, 1482, 1483, 1502, 1503, 1522, 1523, 1542, 1543, 1562, 1563, 1582, 1583, 1322, 1323, 1342, 1343, 1362, 1363, 1382, 1383, 1402, 1403, 1422, 1423, 1442, 1443, 1462, 1463, 14, 544, 1301, 691, 1441, 712, 1461, 733, 1481, 754, 1501, 775, 1521, 796, 1541, 817, 1561, 838, 1581, 565, 1321, 586, 1341, 607, 1361, 628, 1381, 649, 1401, 670, 1421, 869, 1284, 1285, 1288, 1289, 1290, 1291, 1292, 1293, 1286, 1287, 1294, 1295, 1296, 1297, 1298, 1304, 1305, 1308, 1309, 1310, 1311, 1312, 1313, 1306, 1307, 1314, 1315, 1316, 1317, 1318, 1484, 1485, 1488, 1489, 1490, 1491, 1492, 1493, 1486, 1487, 1494, 1495, 1496, 1497, 1498, 1504, 1505, 1508, 1509, 1510, 1511, 1512, 1513, 1506, 1507, 1514, 1515, 1516, 1517, 1518, 1524, 1525, 1528, 1529, 1530, 1531, 1532, 1533, 1526, 1527, 1534, 1535, 1536, 1537, 1538, 1544, 1545, 1548, 1549, 1550, 1551, 1552, 1553, 1546, 1547, 1554, 1555, 1556, 1557, 1558, 1564, 1565, 1568, 1569, 1570, 1571, 1572, 1573, 1566, 1567, 1574, 1575, 1576, 1577, 1578, 1584, 1585, 1588, 1589, 1590, 1591, 1592, 1593, 1586, 1587, 1594, 1595, 1596, 1597, 1598, 1324, 1325, 1328, 1329, 1330, 1331, 1332, 1333, 1326, 1327, 1334, 1335, 1336, 1337, 1338, 1344, 1345, 1348, 1349, 1350, 1351, 1352, 1353, 1346, 1347, 1354, 1355, 1356, 1357, 1358, 1364, 1365, 1368, 1369, 1370, 1371, 1372, 1373, 1366, 1367, 1374, 1375, 1376, 1377, 1378, 1384, 1385, 1388, 1389, 1390, 1391, 1392, 1393, 1386, 1387, 1394, 1395, 1396, 1397, 1398, 1404, 1405, 1408, 1409, 1410, 1411, 1412, 1413, 1406, 1407, 1414, 1415, 1416, 1417, 1418, 1424, 1425, 1428, 1429, 1430, 1431, 1432, 1433, 1426, 1427, 1434, 1435, 1436, 1437, 1438, 1444, 1445, 1448, 1449, 1450, 1451, 1452, 1453, 1446, 1447, 1454, 1455, 1456, 1457, 1458, 1464, 1465, 1468, 1469, 1470, 1471, 1472, 1473, 1466, 1467, 1474, 1475, 1476, 1477, 1478, 1299, 1319, 1499, 1519, 1539, 1559, 1579, 1599, 1339, 1359, 1379, 1399, 1419, 1439, 1459, 1479, 1320, 1460, 1480, 1500, 1520, 1540, 1560, 1580, 1600, 1340, 1360, 1380, 1400, 1420, 1440, 1300, 1601, 1602, 1603, 1604]
-1606 Ops.SOURCE dtypes.void [] "\nvoid r_16_16_4_4_16_4(unsigned char* restrict args_24) {\n  float buf0[16];\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+2));\n  for (int Lidx1 = 0; Lidx1 < 16; Lidx1++) {\n    int alu0 = (Lidx1<<8);\n    for (int Lidx2 = 0; Lidx2 < 16; Lidx2++) {\n      int alu1 = (Lidx2<<2);\n      *(buf0+0) = 0.0f;\n      *(buf0+1) = 0.0f;\n      *(buf0+10) = 0.0f;\n      *(buf0+11) = 0.0f;\n      *(buf0+12) = 0.0f;\n      *(buf0+13) = 0.0f;\n      *(buf0+14) = 0.0f;\n      *(buf0+15) = 0.0f;\n      *(buf0+2) = 0.0f;\n      *(buf0+3) = 0.0f;\n      *(buf0+4) = 0.0f;\n      *(buf0+5) = 0.0f;\n      *(buf0+6) = 0.0f;\n      *(buf0+7) = 0.0f;\n      *(buf0+8) = 0.0f;\n      *(buf0+9) = 0.0f;\n      for (int Lidx0 = 0; Lidx0 < 16; Lidx0++) {\n        int alu18 = ((Lidx0<<2)+alu0);\n        __bf16 val3 = (*(((__bf16*)(val1))+(alu18+1)));\n        __bf16 val4 = (*(((__bf16*)(val1))+(alu18+128)));\n        __bf16 val5 = (*(((__bf16*)(val1))+(alu18+129)));\n        __bf16 val6 = (*(((__bf16*)(val1))+(alu18+130)));\n        __bf16 val7 = (*(((__bf16*)(val1))+(alu18+131)));\n        __bf16 val8 = (*(((__bf16*)(val1))+(alu18+192)));\n        __bf16 val9 = (*(((__bf16*)(val1))+(alu18+193)));\n        __bf16 val10 = (*(((__bf16*)(val1))+(alu18+194)));\n        __bf16 val11 = (*(((__bf16*)(val1))+(alu18+195)));\n        __bf16 val12 = (*(((__bf16*)(val1))+(alu18+2)));\n        __bf16 val13 = (*(((__bf16*)(val1))+(alu18+3)));\n        __bf16 val14 = (*(((__bf16*)(val1))+(alu18+64)));\n        __bf16 val15 = (*(((__bf16*)(val1))+(alu18+65)));\n        __bf16 val16 = (*(((__bf16*)(val1))+(alu18+66)));\n        __bf16 val17 = (*(((__bf16*)(val1))+(alu18+67)));\n        __bf16 val18 = (*(((__bf16*)(val1))+alu18));\n        int alu19 = ((Lidx0<<8)+alu1);\n        __bf16 val19 = (*(((__bf16*)(val2))+(alu19+1)));\n        __bf16 val20 = (*(((__bf16*)(val2))+(alu19+128)));\n        __bf16 val21 = (*(((__bf16*)(val2))+(alu19+129)));\n        __bf16 val22 = (*(((__bf16*)(val2))+(alu19+130)));\n        __bf16 val23 = (*(((__bf16*)(val2))+(alu19+131)));\n        __bf16 val24 = (*(((__bf16*)(val2))+(alu19+192)));\n        __bf16 val25 = (*(((__bf16*)(val2))+(alu19+193)));\n        __bf16 val26 = (*(((__bf16*)(val2))+(alu19+194)));\n        __bf16 val27 = (*(((__bf16*)(val2))+(alu19+195)));\n        __bf16 val28 = (*(((__bf16*)(val2))+(alu19+2)));\n        __bf16 val29 = (*(((__bf16*)(val2))+(alu19+3)));\n        __bf16 val30 = (*(((__bf16*)(val2))+(alu19+64)));\n        __bf16 val31 = (*(((__bf16*)(val2))+(alu19+65)));\n        __bf16 val32 = (*(((__bf16*)(val2))+(alu19+66)));\n        __bf16 val33 = (*(((__bf16*)(val2))+(alu19+67)));\n        __bf16 val34 = (*(((__bf16*)(val2))+alu19));\n        float cast0 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val3))))<<16u)));\n        float cast1 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val4))))<<16u)));\n        float cast2 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val5))))<<16u)));\n        float cast3 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val6))))<<16u)));\n        float cast4 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val7))))<<16u)));\n        float cast5 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val8))))<<16u)));\n        float cast6 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val9))))<<16u)));\n        float cast7 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val10))))<<16u)));\n        float cast8 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val11))))<<16u)));\n        float cast9 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val12))))<<16u)));\n        float cast10 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val13))))<<16u)));\n        float cast11 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val14))))<<16u)));\n        float cast12 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val15))))<<16u)));\n        float cast13 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val16))))<<16u)));\n        float cast14 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val17))))<<16u)));\n        float cast15 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val18))))<<16u)));\n        float cast16 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val19))))<<16u)));\n        float cast17 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val20))))<<16u)));\n        float cast18 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val21))))<<16u)));\n        float cast19 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val22))))<<16u)));\n        float cast20 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val23))))<<16u)));\n        float cast21 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val24))))<<16u)));\n        float cast22 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val25))))<<16u)));\n        float cast23 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val26))))<<16u)));\n        float cast24 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val27))))<<16u)));\n        float cast25 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val28))))<<16u)));\n        float cast26 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val29))))<<16u)));\n        float cast27 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val30))))<<16u)));\n        float cast28 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val31))))<<16u)));\n        float cast29 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val32))))<<16u)));\n        float cast30 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val33))))<<16u)));\n        float cast31 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val34))))<<16u)));\n        *(buf0+0) = ((*(buf0+0))+(cast15*cast31)+(cast0*cast27)+(cast9*cast17)+(cast10*cast21));\n        *(buf0+1) = ((*(buf0+1))+(cast15*cast16)+(cast0*cast28)+(cast9*cast18)+(cast10*cast22));\n        *(buf0+10) = ((*(buf0+10))+(cast1*cast25)+(cast2*cast29)+(cast3*cast19)+(cast4*cast23));\n        *(buf0+11) = ((*(buf0+11))+(cast1*cast26)+(cast2*cast30)+(cast3*cast20)+(cast4*cast24));\n        *(buf0+12) = ((*(buf0+12))+(cast5*cast31)+(cast6*cast27)+(cast7*cast17)+(cast8*cast21));\n        *(buf0+13) = ((*(buf0+13))+(cast5*cast16)+(cast6*cast28)+(cast7*cast18)+(cast8*cast22));\n        *(buf0+14) = ((*(buf0+14))+(cast5*cast25)+(cast6*cast29)+(cast7*cast19)+(cast8*cast23));\n        *(buf0+15) = ((*(buf0+15))+(cast5*cast26)+(cast6*cast30)+(cast7*cast20)+(cast8*cast24));\n        *(buf0+2) = ((*(buf0+2))+(cast15*cast25)+(cast0*cast29)+(cast9*cast19)+(cast10*cast23));\n        *(buf0+3) = ((*(buf0+3))+(cast15*cast26)+(cast0*cast30)+(cast9*cast20)+(cast10*cast24));\n        *(buf0+4) = ((*(buf0+4))+(cast11*cast31)+(cast12*cast27)+(cast13*cast17)+(cast14*cast21));\n        *(buf0+5) = ((*(buf0+5))+(cast11*cast16)+(cast12*cast28)+(cast13*cast18)+(cast14*cast22));\n        *(buf0+6) = ((*(buf0+6))+(cast11*cast25)+(cast12*cast29)+(cast13*cast19)+(cast14*cast23));\n        *(buf0+7) = ((*(buf0+7))+(cast11*cast26)+(cast12*cast30)+(cast13*cast20)+(cast14*cast24));\n        *(buf0+8) = ((*(buf0+8))+(cast1*cast31)+(cast2*cast27)+(cast3*cast17)+(cast4*cast21));\n        *(buf0+9) = ((*(buf0+9))+(cast1*cast16)+(cast2*cast28)+(cast3*cast18)+(cast4*cast22));\n      }\n      int alu37 = (alu0+alu1);\n      unsigned int cast32 = __builtin_bit_cast(unsigned int, (float)((*(buf0+0))));\n      unsigned int alu38 = (((cast32&65535u)!=0u)?(cast32|65536u):cast32);\n      unsigned int alu39 = (((-cast32&2139095040u)!=0u)?(cast32+((cast32>>16u)&1u)+32767u):alu38);\n      unsigned int cast33 = __builtin_bit_cast(unsigned int, (float)((*(buf0+1))));\n      unsigned int alu40 = (((cast33&65535u)!=0u)?(cast33|65536u):cast33);\n      unsigned int alu41 = (((-cast33&2139095040u)!=0u)?(cast33+((cast33>>16u)&1u)+32767u):alu40);\n      unsigned int cast34 = __builtin_bit_cast(unsigned int, (float)((*(buf0+10))));\n      unsigned int alu42 = (((cast34&65535u)!=0u)?(cast34|65536u):cast34);\n      unsigned int alu43 = (((-cast34&2139095040u)!=0u)?(cast34+((cast34>>16u)&1u)+32767u):alu42);\n      unsigned int cast35 = __builtin_bit_cast(unsigned int, (float)((*(buf0+11))));\n      unsigned int alu44 = (((cast35&65535u)!=0u)?(cast35|65536u):cast35);\n      unsigned int alu45 = (((-cast35&2139095040u)!=0u)?(cast35+((cast35>>16u)&1u)+32767u):alu44);\n      unsigned int cast36 = __builtin_bit_cast(unsigned int, (float)((*(buf0+12))));\n      unsigned int alu46 = (((cast36&65535u)!=0u)?(cast36|65536u):cast36);\n      unsigned int alu47 = (((-cast36&2139095040u)!=0u)?(cast36+((cast36>>16u)&1u)+32767u):alu46);\n      unsigned int cast37 = __builtin_bit_cast(unsigned int, (float)((*(buf0+13))));\n      unsigned int alu48 = (((cast37&65535u)!=0u)?(cast37|65536u):cast37);\n      unsigned int alu49 = (((-cast37&2139095040u)!=0u)?(cast37+((cast37>>16u)&1u)+32767u):alu48);\n      unsigned int cast38 = __builtin_bit_cast(unsigned int, (float)((*(buf0+14))));\n      unsigned int alu50 = (((cast38&65535u)!=0u)?(cast38|65536u):cast38);\n      unsigned int alu51 = (((-cast38&2139095040u)!=0u)?(cast38+((cast38>>16u)&1u)+32767u):alu50);\n      unsigned int cast39 = __builtin_bit_cast(unsigned int, (float)((*(buf0+15))));\n      unsigned int alu52 = (((cast39&65535u)!=0u)?(cast39|65536u):cast39);\n      unsigned int alu53 = (((-cast39&2139095040u)!=0u)?(cast39+((cast39>>16u)&1u)+32767u):alu52);\n      unsigned int cast40 = __builtin_bit_cast(unsigned int, (float)((*(buf0+2))));\n      unsigned int alu54 = (((cast40&65535u)!=0u)?(cast40|65536u):cast40);\n      unsigned int alu55 = (((-cast40&2139095040u)!=0u)?(cast40+((cast40>>16u)&1u)+32767u):alu54);\n      unsigned int cast41 = __builtin_bit_cast(unsigned int, (float)((*(buf0+3))));\n      unsigned int alu56 = (((cast41&65535u)!=0u)?(cast41|65536u):cast41);\n      unsigned int alu57 = (((-cast41&2139095040u)!=0u)?(cast41+((cast41>>16u)&1u)+32767u):alu56);\n      unsigned int cast42 = __builtin_bit_cast(unsigned int, (float)((*(buf0+4))));\n      unsigned int alu58 = (((cast42&65535u)!=0u)?(cast42|65536u):cast42);\n      unsigned int alu59 = (((-cast42&2139095040u)!=0u)?(cast42+((cast42>>16u)&1u)+32767u):alu58);\n      unsigned int cast43 = __builtin_bit_cast(unsigned int, (float)((*(buf0+5))));\n      unsigned int alu60 = (((cast43&65535u)!=0u)?(cast43|65536u):cast43);\n      unsigned int alu61 = (((-cast43&2139095040u)!=0u)?(cast43+((cast43>>16u)&1u)+32767u):alu60);\n      unsigned int cast44 = __builtin_bit_cast(unsigned int, (float)((*(buf0+6))));\n      unsigned int alu62 = (((cast44&65535u)!=0u)?(cast44|65536u):cast44);\n      unsigned int alu63 = (((-cast44&2139095040u)!=0u)?(cast44+((cast44>>16u)&1u)+32767u):alu62);\n      unsigned int cast45 = __builtin_bit_cast(unsigned int, (float)((*(buf0+7))));\n      unsigned int alu64 = (((cast45&65535u)!=0u)?(cast45|65536u):cast45);\n      unsigned int alu65 = (((-cast45&2139095040u)!=0u)?(cast45+((cast45>>16u)&1u)+32767u):alu64);\n      unsigned int cast46 = __builtin_bit_cast(unsigned int, (float)((*(buf0+8))));\n      unsigned int alu66 = (((cast46&65535u)!=0u)?(cast46|65536u):cast46);\n      unsigned int alu67 = (((-cast46&2139095040u)!=0u)?(cast46+((cast46>>16u)&1u)+32767u):alu66);\n      unsigned int cast47 = __builtin_bit_cast(unsigned int, (float)((*(buf0+9))));\n      unsigned int alu68 = (((cast47&65535u)!=0u)?(cast47|65536u):cast47);\n      unsigned int alu69 = (((-cast47&2139095040u)!=0u)?(cast47+((cast47>>16u)&1u)+32767u):alu68);\n      *(((__bf16*)(val0))+(alu37+1)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu41>>16u)))));\n      *(((__bf16*)(val0))+(alu37+128)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu67>>16u)))));\n      *(((__bf16*)(val0))+(alu37+129)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu69>>16u)))));\n      *(((__bf16*)(val0))+(alu37+130)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu43>>16u)))));\n      *(((__bf16*)(val0))+(alu37+131)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu45>>16u)))));\n      *(((__bf16*)(val0))+(alu37+192)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu47>>16u)))));\n      *(((__bf16*)(val0))+(alu37+193)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu49>>16u)))));\n      *(((__bf16*)(val0))+(alu37+194)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu51>>16u)))));\n      *(((__bf16*)(val0))+(alu37+195)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu53>>16u)))));\n      *(((__bf16*)(val0))+(alu37+2)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu55>>16u)))));\n      *(((__bf16*)(val0))+(alu37+3)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu57>>16u)))));\n      *(((__bf16*)(val0))+(alu37+64)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu59>>16u)))));\n      *(((__bf16*)(val0))+(alu37+65)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu61>>16u)))));\n      *(((__bf16*)(val0))+(alu37+66)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu63>>16u)))));\n      *(((__bf16*)(val0))+(alu37+67)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu65>>16u)))));\n      *(((__bf16*)(val0))+alu37) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu39>>16u)))));\n    }\n  }\n}\n"
-1607 Ops.PROGRAM dtypes.void [1604, 1605, 1606] ProgramInfo(params=(%2, %85, %95), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
-1608 Ops.SINK dtypes.void [862, 1607]
+1158 Ops.MUL dtypes.f32 [1157, 887]
+1159 Ops.INDEX dtypes.bf16 [872, 450]
+1160 Ops.LOAD dtypes.bf16 [1159]
+1161 Ops.BITCAST dtypes.u16 [1160] dtypes.u16
+1162 Ops.CAST dtypes.u32 [1161] dtypes.u32
+1163 Ops.SHL dtypes.u32 [1162, 92]
+1164 Ops.BITCAST dtypes.f32 [1163] dtypes.f32
+1165 Ops.MUL dtypes.f32 [1164, 900]
+1166 Ops.ADD dtypes.f32 [1158, 1165]
+1167 Ops.INDEX dtypes.bf16 [872, 459]
+1168 Ops.LOAD dtypes.bf16 [1167]
+1169 Ops.BITCAST dtypes.u16 [1168] dtypes.u16
+1170 Ops.CAST dtypes.u32 [1169] dtypes.u32
+1171 Ops.SHL dtypes.u32 [1170, 92]
+1172 Ops.BITCAST dtypes.f32 [1171] dtypes.f32
+1173 Ops.MUL dtypes.f32 [1172, 914]
+1174 Ops.ADD dtypes.f32 [1166, 1173]
+1175 Ops.INDEX dtypes.bf16 [872, 468]
+1176 Ops.LOAD dtypes.bf16 [1175]
+1177 Ops.BITCAST dtypes.u16 [1176] dtypes.u16
+1178 Ops.CAST dtypes.u32 [1177] dtypes.u32
+1179 Ops.SHL dtypes.u32 [1178, 92]
+1180 Ops.BITCAST dtypes.f32 [1179] dtypes.f32
+1181 Ops.MUL dtypes.f32 [1180, 928]
+1182 Ops.ADD dtypes.f32 [1174, 1181]
+1183 Ops.ADD dtypes.f32 [441, 1182]
+1184 Ops.STORE dtypes.void [440, 1183]
+1185 Ops.MUL dtypes.f32 [1157, 938]
+1186 Ops.MUL dtypes.f32 [1164, 945]
+1187 Ops.ADD dtypes.f32 [1185, 1186]
+1188 Ops.MUL dtypes.f32 [1172, 953]
+1189 Ops.ADD dtypes.f32 [1187, 1188]
+1190 Ops.MUL dtypes.f32 [1180, 961]
+1191 Ops.ADD dtypes.f32 [1189, 1190]
+1192 Ops.ADD dtypes.f32 [480, 1191]
+1193 Ops.STORE dtypes.void [479, 1192]
+1194 Ops.MUL dtypes.f32 [1157, 971]
+1195 Ops.MUL dtypes.f32 [1164, 978]
+1196 Ops.ADD dtypes.f32 [1194, 1195]
+1197 Ops.MUL dtypes.f32 [1172, 986]
+1198 Ops.ADD dtypes.f32 [1196, 1197]
+1199 Ops.MUL dtypes.f32 [1180, 994]
+1200 Ops.ADD dtypes.f32 [1198, 1199]
+1201 Ops.ADD dtypes.f32 [491, 1200]
+1202 Ops.STORE dtypes.void [490, 1201]
+1203 Ops.MUL dtypes.f32 [1157, 1004]
+1204 Ops.MUL dtypes.f32 [1164, 1011]
+1205 Ops.ADD dtypes.f32 [1203, 1204]
+1206 Ops.MUL dtypes.f32 [1172, 1019]
+1207 Ops.ADD dtypes.f32 [1205, 1206]
+1208 Ops.MUL dtypes.f32 [1180, 1027]
+1209 Ops.ADD dtypes.f32 [1207, 1208]
+1210 Ops.ADD dtypes.f32 [502, 1209]
+1211 Ops.STORE dtypes.void [501, 1210]
+1212 Ops.AFTER dtypes.void [0, 932, 965, 998, 1031, 1064, 1073, 1082, 1091, 1124, 1133, 1142, 1151, 1184, 1193, 1202, 1211]
+1213 Ops.END dtypes.void [1212, 81]
+1214 Ops.AFTER dtypes.f32 [16, 1213]
+1215 Ops.INDEX dtypes.f32 [1214, 19]
+1216 Ops.LOAD dtypes.f32 [1215]
+1217 Ops.BITCAST dtypes.u32 [1216] dtypes.u32
+1218 Ops.NEG dtypes.u32 [1217]
+1219 Ops.AND dtypes.u32 [1218, 520]
+1220 Ops.CMPNE dtypes.bool [1219, 522]
+1221 Ops.SHR dtypes.u32 [1217, 92]
+1222 Ops.AND dtypes.u32 [1221, 525]
+1223 Ops.ADD dtypes.u32 [1217, 1222]
+1224 Ops.ADD dtypes.u32 [1223, 529]
+1225 Ops.AND dtypes.u32 [1217, 532]
+1226 Ops.CMPNE dtypes.bool [1225, 522]
+1227 Ops.OR dtypes.u32 [1217, 536]
+1228 Ops.WHERE dtypes.u32 [1226, 1227, 1217]
+1229 Ops.WHERE dtypes.u32 [1220, 1224, 1228]
+1230 Ops.SHR dtypes.u32 [1229, 92]
+1231 Ops.CAST dtypes.u16 [1230] dtypes.u16
+1232 Ops.BITCAST dtypes.bf16 [1231] dtypes.bf16
+1233 Ops.STORE dtypes.void [869, 1232]
+1234 Ops.INDEX dtypes.bf16 [868, 544]
+1235 Ops.INDEX dtypes.f32 [1214, 25]
+1236 Ops.LOAD dtypes.f32 [1235]
+1237 Ops.BITCAST dtypes.u32 [1236] dtypes.u32
+1238 Ops.NEG dtypes.u32 [1237]
+1239 Ops.AND dtypes.u32 [1238, 520]
+1240 Ops.CMPNE dtypes.bool [1239, 522]
+1241 Ops.SHR dtypes.u32 [1237, 92]
+1242 Ops.AND dtypes.u32 [1241, 525]
+1243 Ops.ADD dtypes.u32 [1237, 1242]
+1244 Ops.ADD dtypes.u32 [1243, 529]
+1245 Ops.AND dtypes.u32 [1237, 532]
+1246 Ops.CMPNE dtypes.bool [1245, 522]
+1247 Ops.OR dtypes.u32 [1237, 536]
+1248 Ops.WHERE dtypes.u32 [1246, 1247, 1237]
+1249 Ops.WHERE dtypes.u32 [1240, 1244, 1248]
+1250 Ops.SHR dtypes.u32 [1249, 92]
+1251 Ops.CAST dtypes.u16 [1250] dtypes.u16
+1252 Ops.BITCAST dtypes.bf16 [1251] dtypes.bf16
+1253 Ops.STORE dtypes.void [1234, 1252]
+1254 Ops.INDEX dtypes.bf16 [868, 565]
+1255 Ops.INDEX dtypes.f32 [1214, 12]
+1256 Ops.LOAD dtypes.f32 [1255]
+1257 Ops.BITCAST dtypes.u32 [1256] dtypes.u32
+1258 Ops.NEG dtypes.u32 [1257]
+1259 Ops.AND dtypes.u32 [1258, 520]
+1260 Ops.CMPNE dtypes.bool [1259, 522]
+1261 Ops.SHR dtypes.u32 [1257, 92]
+1262 Ops.AND dtypes.u32 [1261, 525]
+1263 Ops.ADD dtypes.u32 [1257, 1262]
+1264 Ops.ADD dtypes.u32 [1263, 529]
+1265 Ops.AND dtypes.u32 [1257, 532]
+1266 Ops.CMPNE dtypes.bool [1265, 522]
+1267 Ops.OR dtypes.u32 [1257, 536]
+1268 Ops.WHERE dtypes.u32 [1266, 1267, 1257]
+1269 Ops.WHERE dtypes.u32 [1260, 1264, 1268]
+1270 Ops.SHR dtypes.u32 [1269, 92]
+1271 Ops.CAST dtypes.u16 [1270] dtypes.u16
+1272 Ops.BITCAST dtypes.bf16 [1271] dtypes.bf16
+1273 Ops.STORE dtypes.void [1254, 1272]
+1274 Ops.INDEX dtypes.bf16 [868, 586]
+1275 Ops.INDEX dtypes.f32 [1214, 31]
+1276 Ops.LOAD dtypes.f32 [1275]
+1277 Ops.BITCAST dtypes.u32 [1276] dtypes.u32
+1278 Ops.NEG dtypes.u32 [1277]
+1279 Ops.AND dtypes.u32 [1278, 520]
+1280 Ops.CMPNE dtypes.bool [1279, 522]
+1281 Ops.SHR dtypes.u32 [1277, 92]
+1282 Ops.AND dtypes.u32 [1281, 525]
+1283 Ops.ADD dtypes.u32 [1277, 1282]
+1284 Ops.ADD dtypes.u32 [1283, 529]
+1285 Ops.AND dtypes.u32 [1277, 532]
+1286 Ops.CMPNE dtypes.bool [1285, 522]
+1287 Ops.OR dtypes.u32 [1277, 536]
+1288 Ops.WHERE dtypes.u32 [1286, 1287, 1277]
+1289 Ops.WHERE dtypes.u32 [1280, 1284, 1288]
+1290 Ops.SHR dtypes.u32 [1289, 92]
+1291 Ops.CAST dtypes.u16 [1290] dtypes.u16
+1292 Ops.BITCAST dtypes.bf16 [1291] dtypes.bf16
+1293 Ops.STORE dtypes.void [1274, 1292]
+1294 Ops.INDEX dtypes.bf16 [868, 607]
+1295 Ops.INDEX dtypes.f32 [1214, 35]
+1296 Ops.LOAD dtypes.f32 [1295]
+1297 Ops.BITCAST dtypes.u32 [1296] dtypes.u32
+1298 Ops.NEG dtypes.u32 [1297]
+1299 Ops.AND dtypes.u32 [1298, 520]
+1300 Ops.CMPNE dtypes.bool [1299, 522]
+1301 Ops.SHR dtypes.u32 [1297, 92]
+1302 Ops.AND dtypes.u32 [1301, 525]
+1303 Ops.ADD dtypes.u32 [1297, 1302]
+1304 Ops.ADD dtypes.u32 [1303, 529]
+1305 Ops.AND dtypes.u32 [1297, 532]
+1306 Ops.CMPNE dtypes.bool [1305, 522]
+1307 Ops.OR dtypes.u32 [1297, 536]
+1308 Ops.WHERE dtypes.u32 [1306, 1307, 1297]
+1309 Ops.WHERE dtypes.u32 [1300, 1304, 1308]
+1310 Ops.SHR dtypes.u32 [1309, 92]
+1311 Ops.CAST dtypes.u16 [1310] dtypes.u16
+1312 Ops.BITCAST dtypes.bf16 [1311] dtypes.bf16
+1313 Ops.STORE dtypes.void [1294, 1312]
+1314 Ops.INDEX dtypes.bf16 [868, 628]
+1315 Ops.INDEX dtypes.f32 [1214, 39]
+1316 Ops.LOAD dtypes.f32 [1315]
+1317 Ops.BITCAST dtypes.u32 [1316] dtypes.u32
+1318 Ops.NEG dtypes.u32 [1317]
+1319 Ops.AND dtypes.u32 [1318, 520]
+1320 Ops.CMPNE dtypes.bool [1319, 522]
+1321 Ops.SHR dtypes.u32 [1317, 92]
+1322 Ops.AND dtypes.u32 [1321, 525]
+1323 Ops.ADD dtypes.u32 [1317, 1322]
+1324 Ops.ADD dtypes.u32 [1323, 529]
+1325 Ops.AND dtypes.u32 [1317, 532]
+1326 Ops.CMPNE dtypes.bool [1325, 522]
+1327 Ops.OR dtypes.u32 [1317, 536]
+1328 Ops.WHERE dtypes.u32 [1326, 1327, 1317]
+1329 Ops.WHERE dtypes.u32 [1320, 1324, 1328]
+1330 Ops.SHR dtypes.u32 [1329, 92]
+1331 Ops.CAST dtypes.u16 [1330] dtypes.u16
+1332 Ops.BITCAST dtypes.bf16 [1331] dtypes.bf16
+1333 Ops.STORE dtypes.void [1314, 1332]
+1334 Ops.INDEX dtypes.bf16 [868, 649]
+1335 Ops.INDEX dtypes.f32 [1214, 43]
+1336 Ops.LOAD dtypes.f32 [1335]
+1337 Ops.BITCAST dtypes.u32 [1336] dtypes.u32
+1338 Ops.NEG dtypes.u32 [1337]
+1339 Ops.AND dtypes.u32 [1338, 520]
+1340 Ops.CMPNE dtypes.bool [1339, 522]
+1341 Ops.SHR dtypes.u32 [1337, 92]
+1342 Ops.AND dtypes.u32 [1341, 525]
+1343 Ops.ADD dtypes.u32 [1337, 1342]
+1344 Ops.ADD dtypes.u32 [1343, 529]
+1345 Ops.AND dtypes.u32 [1337, 532]
+1346 Ops.CMPNE dtypes.bool [1345, 522]
+1347 Ops.OR dtypes.u32 [1337, 536]
+1348 Ops.WHERE dtypes.u32 [1346, 1347, 1337]
+1349 Ops.WHERE dtypes.u32 [1340, 1344, 1348]
+1350 Ops.SHR dtypes.u32 [1349, 92]
+1351 Ops.CAST dtypes.u16 [1350] dtypes.u16
+1352 Ops.BITCAST dtypes.bf16 [1351] dtypes.bf16
+1353 Ops.STORE dtypes.void [1334, 1352]
+1354 Ops.INDEX dtypes.bf16 [868, 670]
+1355 Ops.INDEX dtypes.f32 [1214, 47]
+1356 Ops.LOAD dtypes.f32 [1355]
+1357 Ops.BITCAST dtypes.u32 [1356] dtypes.u32
+1358 Ops.NEG dtypes.u32 [1357]
+1359 Ops.AND dtypes.u32 [1358, 520]
+1360 Ops.CMPNE dtypes.bool [1359, 522]
+1361 Ops.SHR dtypes.u32 [1357, 92]
+1362 Ops.AND dtypes.u32 [1361, 525]
+1363 Ops.ADD dtypes.u32 [1357, 1362]
+1364 Ops.ADD dtypes.u32 [1363, 529]
+1365 Ops.AND dtypes.u32 [1357, 532]
+1366 Ops.CMPNE dtypes.bool [1365, 522]
+1367 Ops.OR dtypes.u32 [1357, 536]
+1368 Ops.WHERE dtypes.u32 [1366, 1367, 1357]
+1369 Ops.WHERE dtypes.u32 [1360, 1364, 1368]
+1370 Ops.SHR dtypes.u32 [1369, 92]
+1371 Ops.CAST dtypes.u16 [1370] dtypes.u16
+1372 Ops.BITCAST dtypes.bf16 [1371] dtypes.bf16
+1373 Ops.STORE dtypes.void [1354, 1372]
+1374 Ops.INDEX dtypes.bf16 [868, 691]
+1375 Ops.INDEX dtypes.f32 [1214, 7]
+1376 Ops.LOAD dtypes.f32 [1375]
+1377 Ops.BITCAST dtypes.u32 [1376] dtypes.u32
+1378 Ops.NEG dtypes.u32 [1377]
+1379 Ops.AND dtypes.u32 [1378, 520]
+1380 Ops.CMPNE dtypes.bool [1379, 522]
+1381 Ops.SHR dtypes.u32 [1377, 92]
+1382 Ops.AND dtypes.u32 [1381, 525]
+1383 Ops.ADD dtypes.u32 [1377, 1382]
+1384 Ops.ADD dtypes.u32 [1383, 529]
+1385 Ops.AND dtypes.u32 [1377, 532]
+1386 Ops.CMPNE dtypes.bool [1385, 522]
+1387 Ops.OR dtypes.u32 [1377, 536]
+1388 Ops.WHERE dtypes.u32 [1386, 1387, 1377]
+1389 Ops.WHERE dtypes.u32 [1380, 1384, 1388]
+1390 Ops.SHR dtypes.u32 [1389, 92]
+1391 Ops.CAST dtypes.u16 [1390] dtypes.u16
+1392 Ops.BITCAST dtypes.bf16 [1391] dtypes.bf16
+1393 Ops.STORE dtypes.void [1374, 1392]
+1394 Ops.INDEX dtypes.bf16 [868, 712]
+1395 Ops.INDEX dtypes.f32 [1214, 53]
+1396 Ops.LOAD dtypes.f32 [1395]
+1397 Ops.BITCAST dtypes.u32 [1396] dtypes.u32
+1398 Ops.NEG dtypes.u32 [1397]
+1399 Ops.AND dtypes.u32 [1398, 520]
+1400 Ops.CMPNE dtypes.bool [1399, 522]
+1401 Ops.SHR dtypes.u32 [1397, 92]
+1402 Ops.AND dtypes.u32 [1401, 525]
+1403 Ops.ADD dtypes.u32 [1397, 1402]
+1404 Ops.ADD dtypes.u32 [1403, 529]
+1405 Ops.AND dtypes.u32 [1397, 532]
+1406 Ops.CMPNE dtypes.bool [1405, 522]
+1407 Ops.OR dtypes.u32 [1397, 536]
+1408 Ops.WHERE dtypes.u32 [1406, 1407, 1397]
+1409 Ops.WHERE dtypes.u32 [1400, 1404, 1408]
+1410 Ops.SHR dtypes.u32 [1409, 92]
+1411 Ops.CAST dtypes.u16 [1410] dtypes.u16
+1412 Ops.BITCAST dtypes.bf16 [1411] dtypes.bf16
+1413 Ops.STORE dtypes.void [1394, 1412]
+1414 Ops.INDEX dtypes.bf16 [868, 733]
+1415 Ops.INDEX dtypes.f32 [1214, 57]
+1416 Ops.LOAD dtypes.f32 [1415]
+1417 Ops.BITCAST dtypes.u32 [1416] dtypes.u32
+1418 Ops.NEG dtypes.u32 [1417]
+1419 Ops.AND dtypes.u32 [1418, 520]
+1420 Ops.CMPNE dtypes.bool [1419, 522]
+1421 Ops.SHR dtypes.u32 [1417, 92]
+1422 Ops.AND dtypes.u32 [1421, 525]
+1423 Ops.ADD dtypes.u32 [1417, 1422]
+1424 Ops.ADD dtypes.u32 [1423, 529]
+1425 Ops.AND dtypes.u32 [1417, 532]
+1426 Ops.CMPNE dtypes.bool [1425, 522]
+1427 Ops.OR dtypes.u32 [1417, 536]
+1428 Ops.WHERE dtypes.u32 [1426, 1427, 1417]
+1429 Ops.WHERE dtypes.u32 [1420, 1424, 1428]
+1430 Ops.SHR dtypes.u32 [1429, 92]
+1431 Ops.CAST dtypes.u16 [1430] dtypes.u16
+1432 Ops.BITCAST dtypes.bf16 [1431] dtypes.bf16
+1433 Ops.STORE dtypes.void [1414, 1432]
+1434 Ops.INDEX dtypes.bf16 [868, 754]
+1435 Ops.INDEX dtypes.f32 [1214, 61]
+1436 Ops.LOAD dtypes.f32 [1435]
+1437 Ops.BITCAST dtypes.u32 [1436] dtypes.u32
+1438 Ops.NEG dtypes.u32 [1437]
+1439 Ops.AND dtypes.u32 [1438, 520]
+1440 Ops.CMPNE dtypes.bool [1439, 522]
+1441 Ops.SHR dtypes.u32 [1437, 92]
+1442 Ops.AND dtypes.u32 [1441, 525]
+1443 Ops.ADD dtypes.u32 [1437, 1442]
+1444 Ops.ADD dtypes.u32 [1443, 529]
+1445 Ops.AND dtypes.u32 [1437, 532]
+1446 Ops.CMPNE dtypes.bool [1445, 522]
+1447 Ops.OR dtypes.u32 [1437, 536]
+1448 Ops.WHERE dtypes.u32 [1446, 1447, 1437]
+1449 Ops.WHERE dtypes.u32 [1440, 1444, 1448]
+1450 Ops.SHR dtypes.u32 [1449, 92]
+1451 Ops.CAST dtypes.u16 [1450] dtypes.u16
+1452 Ops.BITCAST dtypes.bf16 [1451] dtypes.bf16
+1453 Ops.STORE dtypes.void [1434, 1452]
+1454 Ops.INDEX dtypes.bf16 [868, 775]
+1455 Ops.INDEX dtypes.f32 [1214, 65]
+1456 Ops.LOAD dtypes.f32 [1455]
+1457 Ops.BITCAST dtypes.u32 [1456] dtypes.u32
+1458 Ops.NEG dtypes.u32 [1457]
+1459 Ops.AND dtypes.u32 [1458, 520]
+1460 Ops.CMPNE dtypes.bool [1459, 522]
+1461 Ops.SHR dtypes.u32 [1457, 92]
+1462 Ops.AND dtypes.u32 [1461, 525]
+1463 Ops.ADD dtypes.u32 [1457, 1462]
+1464 Ops.ADD dtypes.u32 [1463, 529]
+1465 Ops.AND dtypes.u32 [1457, 532]
+1466 Ops.CMPNE dtypes.bool [1465, 522]
+1467 Ops.OR dtypes.u32 [1457, 536]
+1468 Ops.WHERE dtypes.u32 [1466, 1467, 1457]
+1469 Ops.WHERE dtypes.u32 [1460, 1464, 1468]
+1470 Ops.SHR dtypes.u32 [1469, 92]
+1471 Ops.CAST dtypes.u16 [1470] dtypes.u16
+1472 Ops.BITCAST dtypes.bf16 [1471] dtypes.bf16
+1473 Ops.STORE dtypes.void [1454, 1472]
+1474 Ops.INDEX dtypes.bf16 [868, 796]
+1475 Ops.INDEX dtypes.f32 [1214, 69]
+1476 Ops.LOAD dtypes.f32 [1475]
+1477 Ops.BITCAST dtypes.u32 [1476] dtypes.u32
+1478 Ops.NEG dtypes.u32 [1477]
+1479 Ops.AND dtypes.u32 [1478, 520]
+1480 Ops.CMPNE dtypes.bool [1479, 522]
+1481 Ops.SHR dtypes.u32 [1477, 92]
+1482 Ops.AND dtypes.u32 [1481, 525]
+1483 Ops.ADD dtypes.u32 [1477, 1482]
+1484 Ops.ADD dtypes.u32 [1483, 529]
+1485 Ops.AND dtypes.u32 [1477, 532]
+1486 Ops.CMPNE dtypes.bool [1485, 522]
+1487 Ops.OR dtypes.u32 [1477, 536]
+1488 Ops.WHERE dtypes.u32 [1486, 1487, 1477]
+1489 Ops.WHERE dtypes.u32 [1480, 1484, 1488]
+1490 Ops.SHR dtypes.u32 [1489, 92]
+1491 Ops.CAST dtypes.u16 [1490] dtypes.u16
+1492 Ops.BITCAST dtypes.bf16 [1491] dtypes.bf16
+1493 Ops.STORE dtypes.void [1474, 1492]
+1494 Ops.INDEX dtypes.bf16 [868, 817]
+1495 Ops.INDEX dtypes.f32 [1214, 73]
+1496 Ops.LOAD dtypes.f32 [1495]
+1497 Ops.BITCAST dtypes.u32 [1496] dtypes.u32
+1498 Ops.NEG dtypes.u32 [1497]
+1499 Ops.AND dtypes.u32 [1498, 520]
+1500 Ops.CMPNE dtypes.bool [1499, 522]
+1501 Ops.SHR dtypes.u32 [1497, 92]
+1502 Ops.AND dtypes.u32 [1501, 525]
+1503 Ops.ADD dtypes.u32 [1497, 1502]
+1504 Ops.ADD dtypes.u32 [1503, 529]
+1505 Ops.AND dtypes.u32 [1497, 532]
+1506 Ops.CMPNE dtypes.bool [1505, 522]
+1507 Ops.OR dtypes.u32 [1497, 536]
+1508 Ops.WHERE dtypes.u32 [1506, 1507, 1497]
+1509 Ops.WHERE dtypes.u32 [1500, 1504, 1508]
+1510 Ops.SHR dtypes.u32 [1509, 92]
+1511 Ops.CAST dtypes.u16 [1510] dtypes.u16
+1512 Ops.BITCAST dtypes.bf16 [1511] dtypes.bf16
+1513 Ops.STORE dtypes.void [1494, 1512]
+1514 Ops.INDEX dtypes.bf16 [868, 838]
+1515 Ops.INDEX dtypes.f32 [1214, 77]
+1516 Ops.LOAD dtypes.f32 [1515]
+1517 Ops.BITCAST dtypes.u32 [1516] dtypes.u32
+1518 Ops.NEG dtypes.u32 [1517]
+1519 Ops.AND dtypes.u32 [1518, 520]
+1520 Ops.CMPNE dtypes.bool [1519, 522]
+1521 Ops.SHR dtypes.u32 [1517, 92]
+1522 Ops.AND dtypes.u32 [1521, 525]
+1523 Ops.ADD dtypes.u32 [1517, 1522]
+1524 Ops.ADD dtypes.u32 [1523, 529]
+1525 Ops.AND dtypes.u32 [1517, 532]
+1526 Ops.CMPNE dtypes.bool [1525, 522]
+1527 Ops.OR dtypes.u32 [1517, 536]
+1528 Ops.WHERE dtypes.u32 [1526, 1527, 1517]
+1529 Ops.WHERE dtypes.u32 [1520, 1524, 1528]
+1530 Ops.SHR dtypes.u32 [1529, 92]
+1531 Ops.CAST dtypes.u16 [1530] dtypes.u16
+1532 Ops.BITCAST dtypes.bf16 [1531] dtypes.bf16
+1533 Ops.STORE dtypes.void [1514, 1532]
+1534 Ops.AFTER dtypes.void [0, 1233, 1253, 1273, 1293, 1313, 1333, 1353, 1373, 1393, 1413, 1433, 1453, 1473, 1493, 1513, 1533]
+1535 Ops.END dtypes.void [1534, 10]
+1536 Ops.END dtypes.void [1535, 5]
+1537 Ops.SINK dtypes.void [1536] KernelInfo(name="r_16_16_4_4_16_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=4, arg=(4, AxisType.UPCAST))), estimates=Estimates(ops=708608, lds=270336, mem=24576), optimized=True)
+1538 Ops.LINEAR dtypes.void [863, 864, 3, 16, 865, 18, 19, 866, 867, 24, 25, 870, 871, 11, 12, 879, 880, 0, 1, 868, 4, 6, 7, 21, 22, 30, 31, 34, 35, 38, 39, 42, 43, 46, 47, 52, 53, 56, 57, 60, 61, 64, 65, 68, 69, 72, 73, 76, 77, 872, 92, 881, 112, 113, 130, 131, 148, 149, 171, 172, 182, 183, 193, 194, 216, 217, 227, 228, 238, 239, 261, 262, 272, 273, 283, 284, 519, 520, 522, 525, 528, 529, 531, 532, 535, 536, 5, 8, 9, 10, 13, 17, 20, 26, 28, 32, 36, 40, 44, 48, 50, 54, 58, 62, 66, 70, 74, 78, 80, 23, 27, 29, 33, 37, 41, 45, 49, 51, 55, 59, 63, 67, 71, 75, 79, 81, 82, 83, 84, 86, 87, 873, 874, 96, 97, 882, 883, 105, 889, 890, 114, 895, 896, 123, 903, 904, 132, 909, 910, 141, 917, 918, 150, 923, 924, 161, 162, 163, 933, 934, 173, 940, 941, 184, 948, 949, 195, 956, 957, 206, 207, 208, 966, 967, 218, 973, 974, 229, 981, 982, 240, 989, 990, 251, 252, 253, 999, 1000, 263, 1006, 1007, 274, 1014, 1015, 285, 1022, 1023, 296, 297, 298, 1032, 1033, 306, 1039, 1040, 315, 1047, 1048, 324, 1055, 1056, 335, 336, 346, 347, 357, 358, 368, 369, 370, 1092, 1093, 378, 1099, 1100, 387, 1107, 1108, 396, 1115, 1116, 407, 408, 418, 419, 429, 430, 440, 441, 442, 1152, 1153, 450, 1159, 1160, 459, 1167, 1168, 468, 1175, 1176, 479, 480, 490, 491, 501, 502, 875, 876, 877, 878, 884, 885, 886, 887, 888, 891, 892, 893, 894, 897, 898, 899, 900, 901, 902, 905, 906, 907, 908, 911, 912, 913, 914, 915, 916, 919, 920, 921, 922, 925, 926, 927, 928, 929, 930, 931, 935, 936, 937, 938, 939, 942, 943, 944, 945, 946, 947, 950, 951, 952, 953, 954, 955, 958, 959, 960, 961, 962, 963, 964, 968, 969, 970, 971, 972, 975, 976, 977, 978, 979, 980, 983, 984, 985, 986, 987, 988, 991, 992, 993, 994, 995, 996, 997, 1001, 1002, 1003, 1004, 1005, 1008, 1009, 1010, 1011, 1012, 1013, 1016, 1017, 1018, 1019, 1020, 1021, 1024, 1025, 1026, 1027, 1028, 1029, 1030, 1034, 1035, 1036, 1037, 1038, 1041, 1042, 1043, 1044, 1045, 1046, 1049, 1050, 1051, 1052, 1053, 1054, 1057, 1058, 1059, 1060, 1061, 1062, 1063, 1065, 1066, 1067, 1068, 1069, 1070, 1071, 1072, 1074, 1075, 1076, 1077, 1078, 1079, 1080, 1081, 1083, 1084, 1085, 1086, 1087, 1088, 1089, 1090, 1094, 1095, 1096, 1097, 1098, 1101, 1102, 1103, 1104, 1105, 1106, 1109, 1110, 1111, 1112, 1113, 1114, 1117, 1118, 1119, 1120, 1121, 1122, 1123, 1125, 1126, 1127, 1128, 1129, 1130, 1131, 1132, 1134, 1135, 1136, 1137, 1138, 1139, 1140, 1141, 1143, 1144, 1145, 1146, 1147, 1148, 1149, 1150, 1154, 1155, 1156, 1157, 1158, 1161, 1162, 1163, 1164, 1165, 1166, 1169, 1170, 1171, 1172, 1173, 1174, 1177, 1178, 1179, 1180, 1181, 1182, 1183, 1185, 1186, 1187, 1188, 1189, 1190, 1191, 1192, 1194, 1195, 1196, 1197, 1198, 1199, 1200, 1201, 1203, 1204, 1205, 1206, 1207, 1208, 1209, 1210, 932, 965, 998, 1031, 1064, 1073, 1082, 1091, 1124, 1133, 1142, 1151, 1184, 1193, 1202, 1211, 1212, 1213, 1214, 1215, 1216, 1235, 1236, 1255, 1256, 1275, 1276, 1295, 1296, 1315, 1316, 1335, 1336, 1355, 1356, 1375, 1376, 1395, 1396, 1415, 1416, 1435, 1436, 1455, 1456, 1475, 1476, 1495, 1496, 1515, 1516, 14, 869, 1217, 1218, 1219, 1220, 1221, 1222, 1223, 1224, 1225, 1226, 1227, 1228, 1229, 1230, 1231, 1232, 544, 1234, 1237, 1238, 1239, 1240, 1241, 1242, 1243, 1244, 1245, 1246, 1247, 1248, 1249, 1250, 1251, 1252, 565, 1254, 1257, 1258, 1259, 1260, 1261, 1262, 1263, 1264, 1265, 1266, 1267, 1268, 1269, 1270, 1271, 1272, 586, 1274, 1277, 1278, 1279, 1280, 1281, 1282, 1283, 1284, 1285, 1286, 1287, 1288, 1289, 1290, 1291, 1292, 607, 1294, 1297, 1298, 1299, 1300, 1301, 1302, 1303, 1304, 1305, 1306, 1307, 1308, 1309, 1310, 1311, 1312, 628, 1314, 1317, 1318, 1319, 1320, 1321, 1322, 1323, 1324, 1325, 1326, 1327, 1328, 1329, 1330, 1331, 1332, 649, 1334, 1337, 1338, 1339, 1340, 1341, 1342, 1343, 1344, 1345, 1346, 1347, 1348, 1349, 1350, 1351, 1352, 670, 1354, 1357, 1358, 1359, 1360, 1361, 1362, 1363, 1364, 1365, 1366, 1367, 1368, 1369, 1370, 1371, 1372, 691, 1374, 1377, 1378, 1379, 1380, 1381, 1382, 1383, 1384, 1385, 1386, 1387, 1388, 1389, 1390, 1391, 1392, 712, 1394, 1397, 1398, 1399, 1400, 1401, 1402, 1403, 1404, 1405, 1406, 1407, 1408, 1409, 1410, 1411, 1412, 733, 1414, 1417, 1418, 1419, 1420, 1421, 1422, 1423, 1424, 1425, 1426, 1427, 1428, 1429, 1430, 1431, 1432, 754, 1434, 1437, 1438, 1439, 1440, 1441, 1442, 1443, 1444, 1445, 1446, 1447, 1448, 1449, 1450, 1451, 1452, 775, 1454, 1457, 1458, 1459, 1460, 1461, 1462, 1463, 1464, 1465, 1466, 1467, 1468, 1469, 1470, 1471, 1472, 796, 1474, 1477, 1478, 1479, 1480, 1481, 1482, 1483, 1484, 1485, 1486, 1487, 1488, 1489, 1490, 1491, 1492, 817, 1494, 1497, 1498, 1499, 1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507, 1508, 1509, 1510, 1511, 1512, 838, 1514, 1517, 1518, 1519, 1520, 1521, 1522, 1523, 1524, 1525, 1526, 1527, 1528, 1529, 1530, 1531, 1532, 1233, 1253, 1273, 1293, 1313, 1333, 1353, 1373, 1393, 1413, 1433, 1453, 1473, 1493, 1513, 1533, 1534, 1535, 1536, 1537]
+1539 Ops.SOURCE dtypes.void [] "\nvoid r_16_16_4_4_16_4(unsigned char* restrict args_24) {\n  float buf0[16];\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+2));\n  for (int Lidx1 = 0; Lidx1 < 16; Lidx1++) {\n    int alu0 = (Lidx1<<8);\n    for (int Lidx2 = 0; Lidx2 < 16; Lidx2++) {\n      int alu1 = (Lidx2<<2);\n      *(buf0+0) = 0.0f;\n      *(buf0+1) = 0.0f;\n      *(buf0+2) = 0.0f;\n      *(buf0+3) = 0.0f;\n      *(buf0+4) = 0.0f;\n      *(buf0+5) = 0.0f;\n      *(buf0+6) = 0.0f;\n      *(buf0+7) = 0.0f;\n      *(buf0+8) = 0.0f;\n      *(buf0+9) = 0.0f;\n      *(buf0+10) = 0.0f;\n      *(buf0+11) = 0.0f;\n      *(buf0+12) = 0.0f;\n      *(buf0+13) = 0.0f;\n      *(buf0+14) = 0.0f;\n      *(buf0+15) = 0.0f;\n      for (int Lidx0 = 0; Lidx0 < 16; Lidx0++) {\n        int alu18 = ((Lidx0<<2)+alu0);\n        __bf16 val3 = (*(((__bf16*)(val1))+alu18));\n        int alu19 = ((Lidx0<<8)+alu1);\n        __bf16 val4 = (*(((__bf16*)(val2))+alu19));\n        __bf16 val5 = (*(((__bf16*)(val1))+(alu18+1)));\n        __bf16 val6 = (*(((__bf16*)(val2))+(alu19+64)));\n        __bf16 val7 = (*(((__bf16*)(val1))+(alu18+2)));\n        __bf16 val8 = (*(((__bf16*)(val2))+(alu19+128)));\n        __bf16 val9 = (*(((__bf16*)(val1))+(alu18+3)));\n        __bf16 val10 = (*(((__bf16*)(val2))+(alu19+192)));\n        __bf16 val11 = (*(((__bf16*)(val2))+(alu19+1)));\n        __bf16 val12 = (*(((__bf16*)(val2))+(alu19+65)));\n        __bf16 val13 = (*(((__bf16*)(val2))+(alu19+129)));\n        __bf16 val14 = (*(((__bf16*)(val2))+(alu19+193)));\n        __bf16 val15 = (*(((__bf16*)(val2))+(alu19+2)));\n        __bf16 val16 = (*(((__bf16*)(val2))+(alu19+66)));\n        __bf16 val17 = (*(((__bf16*)(val2))+(alu19+130)));\n        __bf16 val18 = (*(((__bf16*)(val2))+(alu19+194)));\n        __bf16 val19 = (*(((__bf16*)(val2))+(alu19+3)));\n        __bf16 val20 = (*(((__bf16*)(val2))+(alu19+67)));\n        __bf16 val21 = (*(((__bf16*)(val2))+(alu19+131)));\n        __bf16 val22 = (*(((__bf16*)(val2))+(alu19+195)));\n        __bf16 val23 = (*(((__bf16*)(val1))+(alu18+64)));\n        __bf16 val24 = (*(((__bf16*)(val1))+(alu18+65)));\n        __bf16 val25 = (*(((__bf16*)(val1))+(alu18+66)));\n        __bf16 val26 = (*(((__bf16*)(val1))+(alu18+67)));\n        __bf16 val27 = (*(((__bf16*)(val1))+(alu18+128)));\n        __bf16 val28 = (*(((__bf16*)(val1))+(alu18+129)));\n        __bf16 val29 = (*(((__bf16*)(val1))+(alu18+130)));\n        __bf16 val30 = (*(((__bf16*)(val1))+(alu18+131)));\n        __bf16 val31 = (*(((__bf16*)(val1))+(alu18+192)));\n        __bf16 val32 = (*(((__bf16*)(val1))+(alu18+193)));\n        __bf16 val33 = (*(((__bf16*)(val1))+(alu18+194)));\n        __bf16 val34 = (*(((__bf16*)(val1))+(alu18+195)));\n        float cast0 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val3))))<<16u)));\n        float cast1 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val4))))<<16u)));\n        float cast2 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val5))))<<16u)));\n        float cast3 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val6))))<<16u)));\n        float cast4 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val7))))<<16u)));\n        float cast5 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val8))))<<16u)));\n        float cast6 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val9))))<<16u)));\n        float cast7 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val10))))<<16u)));\n        float cast8 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val11))))<<16u)));\n        float cast9 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val12))))<<16u)));\n        float cast10 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val13))))<<16u)));\n        float cast11 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val14))))<<16u)));\n        float cast12 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val15))))<<16u)));\n        float cast13 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val16))))<<16u)));\n        float cast14 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val17))))<<16u)));\n        float cast15 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val18))))<<16u)));\n        float cast16 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val19))))<<16u)));\n        float cast17 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val20))))<<16u)));\n        float cast18 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val21))))<<16u)));\n        float cast19 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val22))))<<16u)));\n        float cast20 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val23))))<<16u)));\n        float cast21 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val24))))<<16u)));\n        float cast22 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val25))))<<16u)));\n        float cast23 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val26))))<<16u)));\n        float cast24 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val27))))<<16u)));\n        float cast25 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val28))))<<16u)));\n        float cast26 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val29))))<<16u)));\n        float cast27 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val30))))<<16u)));\n        float cast28 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val31))))<<16u)));\n        float cast29 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val32))))<<16u)));\n        float cast30 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val33))))<<16u)));\n        float cast31 = __builtin_bit_cast(float, (unsigned int)((((unsigned int)(__builtin_bit_cast(unsigned short, (__bf16)(val34))))<<16u)));\n        *(buf0+0) = ((*(buf0+0))+(cast0*cast1)+(cast2*cast3)+(cast4*cast5)+(cast6*cast7));\n        *(buf0+1) = ((*(buf0+1))+(cast0*cast8)+(cast2*cast9)+(cast4*cast10)+(cast6*cast11));\n        *(buf0+2) = ((*(buf0+2))+(cast0*cast12)+(cast2*cast13)+(cast4*cast14)+(cast6*cast15));\n        *(buf0+3) = ((*(buf0+3))+(cast0*cast16)+(cast2*cast17)+(cast4*cast18)+(cast6*cast19));\n        *(buf0+4) = ((*(buf0+4))+(cast20*cast1)+(cast21*cast3)+(cast22*cast5)+(cast23*cast7));\n        *(buf0+5) = ((*(buf0+5))+(cast20*cast8)+(cast21*cast9)+(cast22*cast10)+(cast23*cast11));\n        *(buf0+6) = ((*(buf0+6))+(cast20*cast12)+(cast21*cast13)+(cast22*cast14)+(cast23*cast15));\n        *(buf0+7) = ((*(buf0+7))+(cast20*cast16)+(cast21*cast17)+(cast22*cast18)+(cast23*cast19));\n        *(buf0+8) = ((*(buf0+8))+(cast24*cast1)+(cast25*cast3)+(cast26*cast5)+(cast27*cast7));\n        *(buf0+9) = ((*(buf0+9))+(cast24*cast8)+(cast25*cast9)+(cast26*cast10)+(cast27*cast11));\n        *(buf0+10) = ((*(buf0+10))+(cast24*cast12)+(cast25*cast13)+(cast26*cast14)+(cast27*cast15));\n        *(buf0+11) = ((*(buf0+11))+(cast24*cast16)+(cast25*cast17)+(cast26*cast18)+(cast27*cast19));\n        *(buf0+12) = ((*(buf0+12))+(cast28*cast1)+(cast29*cast3)+(cast30*cast5)+(cast31*cast7));\n        *(buf0+13) = ((*(buf0+13))+(cast28*cast8)+(cast29*cast9)+(cast30*cast10)+(cast31*cast11));\n        *(buf0+14) = ((*(buf0+14))+(cast28*cast12)+(cast29*cast13)+(cast30*cast14)+(cast31*cast15));\n        *(buf0+15) = ((*(buf0+15))+(cast28*cast16)+(cast29*cast17)+(cast30*cast18)+(cast31*cast19));\n      }\n      int alu37 = (alu0+alu1);\n      unsigned int cast32 = __builtin_bit_cast(unsigned int, (float)((*(buf0+0))));\n      unsigned int alu38 = (((cast32&65535u)!=0u)?(cast32|65536u):cast32);\n      unsigned int alu39 = ((((-cast32)&2139095040u)!=0u)?(cast32+((cast32>>16u)&1u)+32767u):alu38);\n      unsigned int cast33 = __builtin_bit_cast(unsigned int, (float)((*(buf0+1))));\n      unsigned int alu40 = (((cast33&65535u)!=0u)?(cast33|65536u):cast33);\n      unsigned int alu41 = ((((-cast33)&2139095040u)!=0u)?(cast33+((cast33>>16u)&1u)+32767u):alu40);\n      unsigned int cast34 = __builtin_bit_cast(unsigned int, (float)((*(buf0+2))));\n      unsigned int alu42 = (((cast34&65535u)!=0u)?(cast34|65536u):cast34);\n      unsigned int alu43 = ((((-cast34)&2139095040u)!=0u)?(cast34+((cast34>>16u)&1u)+32767u):alu42);\n      unsigned int cast35 = __builtin_bit_cast(unsigned int, (float)((*(buf0+3))));\n      unsigned int alu44 = (((cast35&65535u)!=0u)?(cast35|65536u):cast35);\n      unsigned int alu45 = ((((-cast35)&2139095040u)!=0u)?(cast35+((cast35>>16u)&1u)+32767u):alu44);\n      unsigned int cast36 = __builtin_bit_cast(unsigned int, (float)((*(buf0+4))));\n      unsigned int alu46 = (((cast36&65535u)!=0u)?(cast36|65536u):cast36);\n      unsigned int alu47 = ((((-cast36)&2139095040u)!=0u)?(cast36+((cast36>>16u)&1u)+32767u):alu46);\n      unsigned int cast37 = __builtin_bit_cast(unsigned int, (float)((*(buf0+5))));\n      unsigned int alu48 = (((cast37&65535u)!=0u)?(cast37|65536u):cast37);\n      unsigned int alu49 = ((((-cast37)&2139095040u)!=0u)?(cast37+((cast37>>16u)&1u)+32767u):alu48);\n      unsigned int cast38 = __builtin_bit_cast(unsigned int, (float)((*(buf0+6))));\n      unsigned int alu50 = (((cast38&65535u)!=0u)?(cast38|65536u):cast38);\n      unsigned int alu51 = ((((-cast38)&2139095040u)!=0u)?(cast38+((cast38>>16u)&1u)+32767u):alu50);\n      unsigned int cast39 = __builtin_bit_cast(unsigned int, (float)((*(buf0+7))));\n      unsigned int alu52 = (((cast39&65535u)!=0u)?(cast39|65536u):cast39);\n      unsigned int alu53 = ((((-cast39)&2139095040u)!=0u)?(cast39+((cast39>>16u)&1u)+32767u):alu52);\n      unsigned int cast40 = __builtin_bit_cast(unsigned int, (float)((*(buf0+8))));\n      unsigned int alu54 = (((cast40&65535u)!=0u)?(cast40|65536u):cast40);\n      unsigned int alu55 = ((((-cast40)&2139095040u)!=0u)?(cast40+((cast40>>16u)&1u)+32767u):alu54);\n      unsigned int cast41 = __builtin_bit_cast(unsigned int, (float)((*(buf0+9))));\n      unsigned int alu56 = (((cast41&65535u)!=0u)?(cast41|65536u):cast41);\n      unsigned int alu57 = ((((-cast41)&2139095040u)!=0u)?(cast41+((cast41>>16u)&1u)+32767u):alu56);\n      unsigned int cast42 = __builtin_bit_cast(unsigned int, (float)((*(buf0+10))));\n      unsigned int alu58 = (((cast42&65535u)!=0u)?(cast42|65536u):cast42);\n      unsigned int alu59 = ((((-cast42)&2139095040u)!=0u)?(cast42+((cast42>>16u)&1u)+32767u):alu58);\n      unsigned int cast43 = __builtin_bit_cast(unsigned int, (float)((*(buf0+11))));\n      unsigned int alu60 = (((cast43&65535u)!=0u)?(cast43|65536u):cast43);\n      unsigned int alu61 = ((((-cast43)&2139095040u)!=0u)?(cast43+((cast43>>16u)&1u)+32767u):alu60);\n      unsigned int cast44 = __builtin_bit_cast(unsigned int, (float)((*(buf0+12))));\n      unsigned int alu62 = (((cast44&65535u)!=0u)?(cast44|65536u):cast44);\n      unsigned int alu63 = ((((-cast44)&2139095040u)!=0u)?(cast44+((cast44>>16u)&1u)+32767u):alu62);\n      unsigned int cast45 = __builtin_bit_cast(unsigned int, (float)((*(buf0+13))));\n      unsigned int alu64 = (((cast45&65535u)!=0u)?(cast45|65536u):cast45);\n      unsigned int alu65 = ((((-cast45)&2139095040u)!=0u)?(cast45+((cast45>>16u)&1u)+32767u):alu64);\n      unsigned int cast46 = __builtin_bit_cast(unsigned int, (float)((*(buf0+14))));\n      unsigned int alu66 = (((cast46&65535u)!=0u)?(cast46|65536u):cast46);\n      unsigned int alu67 = ((((-cast46)&2139095040u)!=0u)?(cast46+((cast46>>16u)&1u)+32767u):alu66);\n      unsigned int cast47 = __builtin_bit_cast(unsigned int, (float)((*(buf0+15))));\n      unsigned int alu68 = (((cast47&65535u)!=0u)?(cast47|65536u):cast47);\n      unsigned int alu69 = ((((-cast47)&2139095040u)!=0u)?(cast47+((cast47>>16u)&1u)+32767u):alu68);\n      *(((__bf16*)(val0))+alu37) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu39>>16u)))));\n      *(((__bf16*)(val0))+(alu37+1)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu41>>16u)))));\n      *(((__bf16*)(val0))+(alu37+2)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu43>>16u)))));\n      *(((__bf16*)(val0))+(alu37+3)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu45>>16u)))));\n      *(((__bf16*)(val0))+(alu37+64)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu47>>16u)))));\n      *(((__bf16*)(val0))+(alu37+65)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu49>>16u)))));\n      *(((__bf16*)(val0))+(alu37+66)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu51>>16u)))));\n      *(((__bf16*)(val0))+(alu37+67)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu53>>16u)))));\n      *(((__bf16*)(val0))+(alu37+128)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu55>>16u)))));\n      *(((__bf16*)(val0))+(alu37+129)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu57>>16u)))));\n      *(((__bf16*)(val0))+(alu37+130)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu59>>16u)))));\n      *(((__bf16*)(val0))+(alu37+131)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu61>>16u)))));\n      *(((__bf16*)(val0))+(alu37+192)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu63>>16u)))));\n      *(((__bf16*)(val0))+(alu37+193)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu65>>16u)))));\n      *(((__bf16*)(val0))+(alu37+194)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu67>>16u)))));\n      *(((__bf16*)(val0))+(alu37+195)) = __builtin_bit_cast(__bf16, (unsigned short)(((unsigned short)((alu69>>16u)))));\n    }\n  }\n}\n"
+1540 Ops.PROGRAM dtypes.void [1537, 1538, 1539] ProgramInfo(params=(%2, %85, %95), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
+1541 Ops.SINK dtypes.void [862, 1540]
 

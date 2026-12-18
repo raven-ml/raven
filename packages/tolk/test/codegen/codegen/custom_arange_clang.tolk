@@ -1,4 +1,4 @@
-# tolk D151 golden=ec6bfb4f34abbee2422af056536a6246
+# tolk D151 golden=80db3a5a97c0c4bbec177bab54d69ba5
 0 Ops.CONST dtypes.weakint [] 16
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 0
@@ -68,8 +68,8 @@
 66 Ops.SHRINK dtypes.f32 [59, 42, 5]
 67 Ops.STORE dtypes.void [66, 52]
 68 Ops.SINK dtypes.void [61, 61, 61, 61, 63, 63, 63, 63, 65, 65, 65, 65, 67, 67, 67, 67] KernelInfo(name="custom_arange_16", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.UPCAST)),), estimates=Estimates(lds=64, mem=64), optimized=True)
-69 Ops.LINEAR dtypes.void [28, 55, 2, 3, 56, 57, 58, 0, 59, 7, 8, 9, 10, 11, 12, 13, 14, 15, 44, 45, 46, 47, 48, 49, 50, 51, 52, 18, 19, 20, 21, 22, 23, 24, 25, 26, 35, 36, 37, 38, 31, 32, 33, 34, 39, 4, 5, 60, 41, 42, 66, 62, 29, 64, 61, 67, 63, 65, 68]
-70 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void custom_arange_16(unsigned char* restrict args_8) {\n  unsigned long val0 = (*(((unsigned long*)(args_8))+0));\n  *((float4*)((((float*)(val0))+0))) = (float4){0.0f,1.0f,2.0f,3.0f};\n  *((float4*)((((float*)(val0))+12))) = (float4){12.0f,13.0f,14.0f,15.0f};\n  *((float4*)((((float*)(val0))+4))) = (float4){4.0f,5.0f,6.0f,7.0f};\n  *((float4*)((((float*)(val0))+8))) = (float4){8.0f,9.0f,10.0f,11.0f};\n}\n"
+69 Ops.LINEAR dtypes.void [28, 55, 56, 2, 3, 57, 58, 0, 59, 4, 5, 60, 7, 8, 9, 10, 11, 12, 13, 14, 15, 62, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29, 64, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 42, 66, 44, 45, 46, 47, 48, 49, 50, 51, 52, 61, 63, 65, 67, 68]
+70 Ops.SOURCE dtypes.void [] "typedef float float4 __attribute__((aligned(4),ext_vector_type(4)));\n__attribute__((min_vector_width(512))) void custom_arange_16(unsigned char* restrict args_8) {\n  unsigned long val0 = (*(((unsigned long*)(args_8))+0));\n  *((float4*)((((float*)(val0))+0))) = (float4){0.0f,1.0f,2.0f,3.0f};\n  *((float4*)((((float*)(val0))+4))) = (float4){4.0f,5.0f,6.0f,7.0f};\n  *((float4*)((((float*)(val0))+8))) = (float4){8.0f,9.0f,10.0f,11.0f};\n  *((float4*)((((float*)(val0))+12))) = (float4){12.0f,13.0f,14.0f,15.0f};\n}\n"
 71 Ops.PROGRAM dtypes.void [68, 69, 70] ProgramInfo(params=(%1,), globals=(0,), outs=(0,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 72 Ops.SINK dtypes.void [54, 71]
 

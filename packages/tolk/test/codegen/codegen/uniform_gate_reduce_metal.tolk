@@ -1,4 +1,4 @@
-# tolk D89 golden=6762766dc8615f55a82b5c5fc71bde8a
+# tolk D89 golden=7118f5427d3b26bf2144ab7579d64e62
 0 Ops.CONST dtypes.weakint [] 8
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32)
 2 Ops.CAST dtypes.i32 [0] dtypes.i32
@@ -8,7 +8,7 @@
 6 Ops.CAST dtypes.i32 [5] dtypes.i32
 7 Ops.CMPLT dtypes.bool [3, 6]
 8 Ops.CONST dtypes.weakint [] 1
-9 Ops.ALLOC dtypes.f32 [8] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+9 Ops.BUFFER dtypes.f32 [8] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 10 Ops.AFTER dtypes.f32 [9, 3]
 11 Ops.CONST dtypes.weakint [] 0
 12 Ops.CAST dtypes.i32 [11] dtypes.i32
@@ -48,30 +48,23 @@
 46 Ops.LOAD dtypes.u64 [45]
 47 Ops.REFPARAM dtypes.f32 [0, 46] ParamArg(slot=1, dtype=dtypes.f32)
 48 Ops.INDEX dtypes.f32 [47, 3]
-49 Ops.BUFFER dtypes.f32 [8] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-50 Ops.AFTER dtypes.f32 [49, 3]
-51 Ops.INDEX dtypes.f32 [50, 12]
-52 Ops.STORE dtypes.void [51, 15]
-53 Ops.AFTER dtypes.f32 [49, 52, 21]
-54 Ops.INDEX dtypes.f32 [53, 12]
-55 Ops.LOAD dtypes.f32 [54]
-56 Ops.INDEX dtypes.u64 [43, 12]
-57 Ops.LOAD dtypes.u64 [56]
-58 Ops.REFPARAM dtypes.f32 [25, 57] ParamArg(slot=0, dtype=dtypes.f32)
-59 Ops.INDEX dtypes.f32 [58, 28]
-60 Ops.LOAD dtypes.f32 [59]
-61 Ops.ADD dtypes.f32 [55, 60]
-62 Ops.STORE dtypes.void [54, 61]
-63 Ops.END dtypes.void [62, 21]
-64 Ops.AFTER dtypes.f32 [49, 63]
-65 Ops.INDEX dtypes.f32 [64, 12]
-66 Ops.LOAD dtypes.f32 [65]
-67 Ops.WHERE dtypes.f32 [7, 66, 15]
-68 Ops.STORE dtypes.void [48, 67]
-69 Ops.END dtypes.void [68, 3]
-70 Ops.SINK dtypes.void [69] KernelInfo(name="uniform_gate_reduce", estimates=Estimates(ops=264, lds=1056, mem=1056), optimized=True)
-71 Ops.LINEAR dtypes.void [41, 42, 8, 49, 11, 12, 43, 56, 57, 44, 45, 46, 25, 58, 0, 47, 14, 15, 17, 18, 5, 6, 2, 3, 7, 19, 20, 50, 51, 27, 52, 21, 28, 59, 60, 53, 54, 55, 61, 62, 63, 64, 65, 66, 48, 67, 68, 69, 70]
-72 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void uniform_gate_reduce(device unsigned char* args_16, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  float buf0[1];\n  unsigned long val0 = (*(((device unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_16))+1));\n  for (int Lidx0 = 0; Lidx0 < 8; Lidx0++) {\n    bool alu0 = (Lidx0<5);\n    int alu1 = (alu0?32:0);\n    *(buf0+0) = 0.0f;\n    for (int Lidx1 = 0; Lidx1 < alu1; Lidx1++) {\n      float val2 = (*(((device float*)(val0))+((Lidx0<<5)+Lidx1)));\n      *(buf0+0) = ((*(buf0+0))+val2);\n    }\n    float alu5 = (alu0?(*(buf0+0)):0.0f);\n    *(((device float*)(val1))+Lidx0) = alu5;\n  }\n}"
-73 Ops.PROGRAM dtypes.void [70, 71, 72] ProgramInfo(params=(%26, %1), globals=(0, 1), outs=(1,), ins=(0,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
-74 Ops.SINK dtypes.void [40, 73]
+49 Ops.INDEX dtypes.u64 [43, 12]
+50 Ops.LOAD dtypes.u64 [49]
+51 Ops.REFPARAM dtypes.f32 [25, 50] ParamArg(slot=0, dtype=dtypes.f32)
+52 Ops.INDEX dtypes.f32 [51, 28]
+53 Ops.LOAD dtypes.f32 [52]
+54 Ops.ADD dtypes.f32 [24, 53]
+55 Ops.STORE dtypes.void [23, 54]
+56 Ops.END dtypes.void [55, 21]
+57 Ops.AFTER dtypes.f32 [9, 56]
+58 Ops.INDEX dtypes.f32 [57, 12]
+59 Ops.LOAD dtypes.f32 [58]
+60 Ops.WHERE dtypes.f32 [7, 59, 15]
+61 Ops.STORE dtypes.void [48, 60]
+62 Ops.END dtypes.void [61, 3]
+63 Ops.SINK dtypes.void [62] KernelInfo(name="uniform_gate_reduce", estimates=Estimates(ops=264, lds=1056, mem=1056), optimized=True)
+64 Ops.LINEAR dtypes.void [41, 42, 8, 9, 43, 44, 45, 46, 11, 12, 49, 50, 0, 47, 2, 5, 6, 14, 15, 17, 18, 25, 51, 3, 7, 10, 13, 19, 20, 27, 16, 21, 22, 23, 24, 28, 52, 53, 54, 55, 56, 57, 58, 59, 48, 60, 61, 62, 63]
+65 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void uniform_gate_reduce(device unsigned char* args_16, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  float buf0[1];\n  unsigned long val0 = (*(((device unsigned long*)(args_16))+1));\n  unsigned long val1 = (*(((device unsigned long*)(args_16))+0));\n  for (int Lidx0 = 0; Lidx0 < 8; Lidx0++) {\n    bool alu0 = (Lidx0<5);\n    int alu1 = (alu0?32:0);\n    *(buf0+0) = 0.0f;\n    for (int Lidx1 = 0; Lidx1 < alu1; Lidx1++) {\n      float val2 = (*(((device float*)(val1))+((Lidx0<<5)+Lidx1)));\n      *(buf0+0) = ((*(buf0+0))+val2);\n    }\n    float alu5 = (alu0?(*(buf0+0)):0.0f);\n    *(((device float*)(val0))+Lidx0) = alu5;\n  }\n}"
+66 Ops.PROGRAM dtypes.void [63, 64, 65] ProgramInfo(params=(%26, %1), globals=(0, 1), outs=(1,), ins=(0,), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
+67 Ops.SINK dtypes.void [40, 66]
 

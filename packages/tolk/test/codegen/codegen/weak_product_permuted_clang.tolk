@@ -1,4 +1,4 @@
-# tolk D141 D151 golden=b1560a5c8d4f30ed3bf393d13be63aeb
+# tolk D141 D151 golden=75d051c5d8dbada8cf89d8f14a18a19c
 0 Ops.CONST dtypes.weakint [] 8
 1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
 2 Ops.CONST dtypes.weakint [] 0
@@ -91,8 +91,8 @@
 89 Ops.STACK dtypes.i32 [85, 86, 87, 88]
 90 Ops.STORE dtypes.void [84, 89]
 91 Ops.SINK dtypes.void [83, 83, 83, 83, 90, 90, 90, 90] KernelInfo(name="E_4_2", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.UPCAST))), estimates=Estimates(ops=8, lds=64, mem=64), optimized=True)
-92 Ops.LINEAR dtypes.void [52, 53, 18, 19, 54, 59, 60, 0, 61, 2, 3, 4, 5, 62, 63, 66, 67, 55, 56, 57, 64, 70, 11, 12, 65, 21, 22, 71, 68, 72, 69, 73, 74, 75, 28, 29, 76, 77, 78, 79, 80, 81, 82, 85, 40, 41, 86, 43, 44, 87, 46, 47, 88, 89, 58, 84, 83, 90, 91]
-93 Ops.SOURCE dtypes.void [] "typedef int int4 __attribute__((aligned(4),ext_vector_type(4)));\ntypedef int int8 __attribute__((aligned(4),ext_vector_type(8)));\ntypedef unsigned int unsigned_int8 __attribute__((aligned(4),ext_vector_type(8)));\n__attribute__((min_vector_width(512))) void E_4_2(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+1));\n  int4 val1 = (*((int4*)((((int*)(val0))+0))));\n  int4 val2 = (*((int4*)((((int*)(val0))+4))));\n  unsigned long val3 = (*(((unsigned long*)(args_16))+0));\n  unsigned_int8 cast0 = __builtin_convertvector(((int8)__builtin_shufflevector(val1, val2, 0, 2, 4, 6, 1, 3, 5, 7)), unsigned_int8);\n  int8 cast1 = __builtin_convertvector((cast0<<31u), int8);\n  *((int4*)((((int*)(val3))+0))) = ((int4)__builtin_shufflevector(cast1, cast1, 0, 1, 2, 3));\n  *((int4*)((((int*)(val3))+4))) = ((int4)__builtin_shufflevector(cast1, cast1, 4, 5, 6, 7));\n}\n"
+92 Ops.LINEAR dtypes.void [52, 53, 54, 2, 3, 55, 56, 18, 19, 59, 60, 0, 4, 5, 61, 62, 63, 66, 67, 57, 58, 64, 11, 12, 65, 68, 69, 70, 21, 22, 71, 72, 73, 74, 75, 28, 29, 76, 77, 78, 79, 80, 81, 82, 84, 85, 40, 41, 86, 43, 44, 87, 46, 47, 88, 89, 83, 90, 91]
+93 Ops.SOURCE dtypes.void [] "typedef int int4 __attribute__((aligned(4),ext_vector_type(4)));\ntypedef int int8 __attribute__((aligned(4),ext_vector_type(8)));\ntypedef unsigned int unsigned_int8 __attribute__((aligned(4),ext_vector_type(8)));\n__attribute__((min_vector_width(512))) void E_4_2(unsigned char* restrict args_16) {\n  unsigned long val0 = (*(((unsigned long*)(args_16))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_16))+1));\n  int4 val2 = (*((int4*)((((int*)(val1))+0))));\n  int4 val3 = (*((int4*)((((int*)(val1))+4))));\n  unsigned_int8 cast0 = __builtin_convertvector(((int8)__builtin_shufflevector(val2, val3, 0, 2, 4, 6, 1, 3, 5, 7)), unsigned_int8);\n  int8 cast1 = __builtin_convertvector((cast0<<31u), int8);\n  *((int4*)((((int*)(val0))+0))) = ((int4)__builtin_shufflevector(cast1, cast1, 0, 1, 2, 3));\n  *((int4*)((((int*)(val0))+4))) = ((int4)__builtin_shufflevector(cast1, cast1, 4, 5, 6, 7));\n}\n"
 94 Ops.PROGRAM dtypes.void [91, 92, 93] ProgramInfo(params=(%1, %7), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 95 Ops.SINK dtypes.void [51, 94]
 

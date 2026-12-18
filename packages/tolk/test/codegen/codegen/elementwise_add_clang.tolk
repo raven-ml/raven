@@ -1,4 +1,4 @@
-# tolk D151 golden=74d2c4301a7cd421271a3cf01ab6560b
+# tolk D151 golden=6e67d1c8b470fb2bb103de56e5dbdebf
 0 Ops.CONST dtypes.weakint [] 256
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32)
 2 Ops.CAST dtypes.i32 [0] dtypes.i32
@@ -41,8 +41,8 @@
 39 Ops.STORE dtypes.void [23, 38]
 40 Ops.END dtypes.void [39, 3]
 41 Ops.SINK dtypes.void [40] KernelInfo(name="elementwise_add", estimates=Estimates(ops=256, lds=3072, mem=3072), optimized=True)
-42 Ops.LINEAR dtypes.void [15, 16, 24, 25, 17, 26, 27, 31, 32, 33, 34, 18, 19, 20, 21, 0, 28, 35, 22, 2, 3, 29, 30, 36, 37, 23, 38, 39, 40, 41]
-43 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void elementwise_add(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+2));\n  for (int Lidx0 = 0; Lidx0 < 256; Lidx0++) {\n    float val3 = (*(((float*)(val0))+Lidx0));\n    float val4 = (*(((float*)(val1))+Lidx0));\n    *(((float*)(val2))+Lidx0) = (val3+val4);\n  }\n}\n"
+42 Ops.LINEAR dtypes.void [15, 16, 17, 18, 19, 20, 21, 24, 25, 26, 27, 31, 32, 33, 34, 0, 22, 2, 28, 35, 3, 29, 30, 36, 37, 23, 38, 39, 40, 41]
+43 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void elementwise_add(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+2));\n  unsigned long val1 = (*(((unsigned long*)(args_24))+0));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+1));\n  for (int Lidx0 = 0; Lidx0 < 256; Lidx0++) {\n    float val3 = (*(((float*)(val1))+Lidx0));\n    float val4 = (*(((float*)(val2))+Lidx0));\n    *(((float*)(val0))+Lidx0) = (val3+val4);\n  }\n}\n"
 44 Ops.PROGRAM dtypes.void [41, 42, 43] ProgramInfo(params=(%5, %8, %1), globals=(0, 1, 2), outs=(2,), ins=(0, 1), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 45 Ops.SINK dtypes.void [14, 44]
 

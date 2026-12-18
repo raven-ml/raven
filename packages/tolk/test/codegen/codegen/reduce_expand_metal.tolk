@@ -1,4 +1,4 @@
-# tolk D486 golden=f6beed690bba59dbd6fb36ca4d872187
+# tolk D486 golden=dce37b8b2dab6ff3adfde4fab6035a12
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 256
 2 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32)
@@ -67,8 +67,8 @@
 65 Ops.STORE dtypes.void [45, 64]
 66 Ops.AFTER dtypes.void [0, 65]
 67 Ops.SINK dtypes.void [66] KernelInfo(name="E_4_16_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL))), estimates=Estimates(ops=256, lds=2112, mem=2112), optimized=True)
-68 Ops.LINEAR dtypes.void [39, 40, 21, 22, 41, 42, 43, 25, 26, 46, 47, 6, 7, 51, 52, 9, 10, 11, 48, 49, 50, 3, 4, 5, 1, 53, 8, 12, 13, 54, 55, 44, 0, 56, 58, 60, 31, 32, 62, 57, 59, 61, 63, 64, 45, 65, 66, 67]
-69 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_4_16_4(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+1));\n  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));\n  int lidx1 = lid.y; /* 16 */\n  float val3 = (*(((device float*)(val1))+lidx1));\n  int lidx0 = lid.x; /* 4 */\n  int alu0 = ((lidx0<<2)+(lidx1<<4));\n  float4 val4 = (*((device float4*)((((device float*)(val2))+alu0))));\n  *((device float4*)((((device float*)(val0))+alu0))) = float4((val3+val4.x),(val3+val4.y),(val3+val4.z),(val3+val4.w));\n}"
+68 Ops.LINEAR dtypes.void [39, 40, 41, 21, 22, 42, 43, 25, 26, 46, 47, 9, 10, 11, 48, 49, 50, 6, 7, 51, 52, 1, 3, 4, 5, 8, 12, 13, 53, 54, 55, 0, 44, 45, 56, 57, 58, 59, 60, 61, 31, 32, 62, 63, 64, 65, 66, 67]
+69 Ops.SOURCE dtypes.void [] "#include <metal_stdlib>\nusing namespace metal;\nkernel void E_4_16_4(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {\n  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));\n  unsigned long val1 = (*(((device unsigned long*)(args_24))+1));\n  int lidx1 = lid.y; /* 16 */\n  float val2 = (*(((device float*)(val1))+lidx1));\n  unsigned long val3 = (*(((device unsigned long*)(args_24))+2));\n  int lidx0 = lid.x; /* 4 */\n  int alu0 = ((lidx0<<2)+(lidx1<<4));\n  float4 val4 = (*((device float4*)((((device float*)(val3))+alu0))));\n  *((device float4*)((((device float*)(val0))+alu0))) = float4((val2+val4.x),(val2+val4.y),(val2+val4.z),(val2+val4.w));\n}"
 70 Ops.PROGRAM dtypes.void [67, 68, 69] ProgramInfo(local_size=(4, 16, 1), params=(%2, %15, %18), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="METAL", renderer="METAL", arch="Apple9"))
 71 Ops.SINK dtypes.void [38, 70]
 

@@ -273,48 +273,6 @@ let upstreams =
           equal Uops.uop (Ops.sink []) (Golden.upstream "kept_graph.golden"));
     ]
 
-(* Three stages of one buffer, a removable one, one kept whole and a removable
-   one in local memory, as tinygrad wrote them before it named their options
-   StageOpts. *)
-let recorded_stages =
-  "0 Ops.CONST dtypes.weakint [] 4\n\
-   1 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, \
-   device=\"CPU\")\n\
-   2 Ops.STAGE dtypes.f32 [1] BufferizeOpts(device=\"CPU\")\n\
-   3 Ops.STAGE dtypes.f32 [1] BufferizeOpts(device=\"CPU\", removable=False)\n\
-   4 Ops.STAGE dtypes.f32 [1] BufferizeOpts(device=None, \
-   addrspace=AddrSpace.LOCAL)\n\
-   5 Ops.SINK dtypes.void [2, 3, 4]"
-
-let stages =
-  let buffer =
-    Ops.v
-      ~src:[ Ops.size_src (Some 4) ]
-      ~arg:(Param (Ops.param_arg ~slot:0 ~device:"CPU" Float32))
-      Buffer
-  in
-  let stage ?(device = Some "CPU") ?(addrspace = Dtype.Global) keep =
-    Ops.v ~src:[ buffer ] ~arg:(Stage { device; addrspace; keep }) Stage
-  in
-  Ops.sink
-    [
-      stage Removable;
-      stage Whole;
-      stage ~device:None ~addrspace:Local Removable;
-    ]
-
-let restaged =
-  group "a golden recorded with BufferizeOpts"
-    [
-      test "reads as its StageOpts" (fun () ->
-          let name = pair ~golden:recorded_stages () in
-          equal Uops.uop stages (Golden.sink name);
-          equal Uops.uop stages (Golden.upstream name));
-      test "has the body its StageOpts write" (fun () ->
-          let name = pair ~golden:recorded_stages () in
-          equal text (Graph.to_string stages) (Golden.body name ^ "\n"));
-    ]
-
 (* cases *)
 
 (* lattice.golden's column [lub] is the least upper bound of [a] and [b], of int
@@ -475,7 +433,6 @@ let () =
          graphs;
          sinks;
          upstreams;
-         restaged;
          cases_tests;
          columns;
          rows;

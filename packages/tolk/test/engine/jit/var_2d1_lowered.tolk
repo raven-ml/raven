@@ -22,7 +22,7 @@
 20 Ops.ADD dtypes.i32 [13, 19]
 21 Ops.INDEX dtypes.f32 [8, 20]
 22 Ops.CONST dtypes.weakint [] 1
-23 Ops.BUFFER dtypes.f32 [22] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+23 Ops.BUFFER dtypes.f32 [22] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 24 Ops.AFTER dtypes.f32 [23, 20]
 25 Ops.INDEX dtypes.f32 [24, 5]
 26 Ops.CONST dtypes.weakfloat [] 0.0

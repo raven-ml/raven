@@ -1115,9 +1115,9 @@ let bounds_a_block uops slot =
   | Some s -> slot = s.lo || slot = s.hi
   | None -> false
 
-(* The variables a run binds: those of the kernel, the bounds of a block left
-   out, and those that a split loop's iterations read, which the kernel may no
-   longer read. *)
+(* The variables a run binds, each by its name, which is its slot's where it has
+   none: those of the kernel, the bounds of a block left out, and those that a
+   split loop's iterations read, which the kernel may no longer read. *)
 let variables_of uops =
   let iterations =
     match split_of uops with
@@ -1129,13 +1129,12 @@ let variables_of uops =
     | Ops.Param
         {
           addrspace = Alu;
-          name = Some name;
           vmin_vmax = Some (`Int lo, `Int hi);
           slot;
           _;
         }
       when not (bounds_a_block uops slot) ->
-        Some (name, Bigint.to_int lo, Bigint.to_int hi)
+        Some (Ops.expr u, Bigint.to_int lo, Bigint.to_int hi)
     | _ -> None
   in
   List.sort_uniq compare (List.filter_map variable (uops @ iterations))
@@ -1192,7 +1191,17 @@ let interpreted_writes uops (buffers, vars) =
       (fun (name, v) -> (name, `Int (Bigint.of_int v)))
       (whole_loop uops vars @ vars)
   in
-  let writes = Interpreter.writes ~vars ~buffers sink in
+  (* the interpreter binds a nameless variable by its slot *)
+  let params =
+    List.filter_map
+      (fun u ->
+        match Ops.arg u with
+        | Ops.Param { addrspace = Alu; name = None; slot; _ } ->
+            Option.map (fun v -> (slot, v)) (List.assoc_opt (Ops.expr u) vars)
+        | _ -> None)
+      uops
+  in
+  let writes = Interpreter.writes ~vars ~params ~buffers sink in
   List.map
     (fun (slot, _, _) ->
       let a = Array.copy (List.assoc slot buffers) in
@@ -2040,11 +2049,12 @@ let wraps_on d dt op =
       (fun x y -> exec dt op (if Op.equal op Neg then [ x ] else [ x; y ]))
       a b
   in
-  let less = Array.map2 (fun r x -> `Bool Dtype.Value.(r < x)) r a in
+  let is_less x y = Run.stored (`Bool Dtype.Value.(x < y)) in
+  let less = Array.map2 is_less r a in
   let four = Array.map (fun y -> exec dt Mul [ y; Dtype.Value.of_int 4 ]) b in
   let mask = Array.map (fun x -> exec dt And [ x; Dtype.max dt ]) in
   let m = mask a and k = mask b in
-  let below f = Array.map2 (fun x y -> `Bool Dtype.Value.(f x y < x)) m k in
+  let below f = Array.map2 (fun x y -> is_less (f x y) x) m k in
   let one = Dtype.Value.of_int 1 in
   let sum x y = exec dt Add [ x; y ]
   and shifted x _ = exec dt Shr [ exec dt Shl [ x; one ]; one ] in

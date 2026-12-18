@@ -1,4 +1,4 @@
-# tolk D80 D151 golden=62882016aa75f003ad71fd934801b952
+# tolk D80 D151 golden=0ec5ab4fef1d64b74b8e259e8b80416e
 0 Ops.CONST dtypes.weakint [] 255
 1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
 2 Ops.STACK dtypes.void []
@@ -35,8 +35,8 @@
 33 Ops.STORE dtypes.void [32, 31]
 34 Ops.END dtypes.void [33, 30]
 35 Ops.SINK dtypes.void [34] KernelInfo(name="E_255", estimates=Estimates(lds=1020, mem=1020), optimized=True, split=(255, 1, 2))
-36 Ops.LINEAR dtypes.void [12, 13, 21, 22, 20, 23, 24, 25, 26, 27, 28, 15, 16, 14, 17, 18, 0, 19, 29, 30, 31, 32, 33, 34, 35]
-37 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void E_255(unsigned char* restrict args_24) {\n  int val0 = (*(((int*)(args_24))+2));\n  int val1 = (*(((int*)(args_24))+3));\n  unsigned long val2 = (*(((unsigned long*)(args_24))+0));\n  for (int Lidx0 = 0; Lidx0 < (val1-val0); Lidx0++) {\n    int alu0 = (val0+Lidx0);\n    *(((int*)(val2))+alu0) = alu0;\n  }\n}\n"
+36 Ops.LINEAR dtypes.void [12, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24, 25, 26, 27, 28, 0, 19, 29, 30, 31, 32, 33, 34, 35]
+37 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void E_255(unsigned char* restrict args_24) {\n  unsigned long val0 = (*(((unsigned long*)(args_24))+0));\n  int val1 = (*(((int*)(args_24))+2));\n  int val2 = (*(((int*)(args_24))+3));\n  for (int Lidx0 = 0; Lidx0 < (val2-val1); Lidx0++) {\n    int alu0 = (val1+Lidx0);\n    *(((int*)(val0))+alu0) = alu0;\n  }\n}\n"
 38 Ops.PROGRAM dtypes.void [35, 36, 37] ProgramInfo(global_size=(255, 1, 1), params=(%1, %3, %4), globals=(0,), outs=(0,), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 39 Ops.SINK dtypes.void [11, 38]
 

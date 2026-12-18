@@ -72,17 +72,16 @@
     negation, left shift or multiply-add of an unsigned one is computed in
     [unsigned int] and converted back.
 
-    An integer division by 0, a signed division of the least value by -1 and a
-    shift by a count at or past the width are what {!Ops.exec_alu} computes too:
-    a quotient by 0 is 0 and a remainder by 0 the dividend; the least value's
-    quotient by -1 is itself and its remainder 0; a left shift and an unsigned
-    right shift give 0, and a signed right shift 0 or -1. The languages leave
-    each undefined, so a quotient or remainder whose divisor's bounds reach 0
-    divides by 1 where the divisor is 0 and selects its value there; one whose
-    operands' bounds reach the least value and -1 divides their magnitudes in
-    the unsigned integer of its width and takes its sign after; and a shift
-    whose count's own bounds leave the width shifts by the count's low bits and
-    selects the result past it.
+    A signed division of the least value by -1 and a shift by a count at or past
+    the width are what {!Ops.exec_alu} computes too: the least value's quotient
+    by -1 is itself and its remainder 0; a left shift and an unsigned right
+    shift give 0, and a signed right shift 0 or -1. The languages leave each
+    undefined, so a quotient or remainder whose operands' bounds reach the least
+    value and -1 divides their magnitudes in the unsigned integer of its width
+    and takes its sign after, and a shift whose count's own bounds leave the
+    width shifts by the count's low bits and selects the result past it. A
+    division by 0 is left undefined: code generation hands the renderer none
+    ({!Codegen.full_rewrite_to_sink}).
 
     An operation on a float the language has no arithmetic for,
     {!Dtype.Bfloat16} in {!clang} and {!hip} and the 8-bit floats in {!cuda} and

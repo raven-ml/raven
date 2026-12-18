@@ -1,4 +1,4 @@
-# tolk D80 D151 golden=606a5086ebf44567023e158b439b2614
+# tolk D80 D151 golden=0b76499a2949dee01895fc170e95d3b0
 0 Ops.CONST dtypes.weakint [] 2049
 1 Ops.PARAM dtypes.i64 [0] ParamArg(slot=0, dtype=dtypes.i64)
 2 Ops.STACK dtypes.void []
@@ -81,8 +81,8 @@
 79 Ops.STORE dtypes.void [56, 78]
 80 Ops.END dtypes.void [79, 54]
 81 Ops.SINK dtypes.void [80] KernelInfo(name="E_2049", estimates=Estimates(ops=12294, lds=24592, mem=16400), optimized=True, split=(2049, 3, 4))
-82 Ops.LINEAR dtypes.void [38, 39, 45, 46, 44, 47, 48, 49, 50, 51, 52, 16, 60, 40, 61, 62, 63, 18, 19, 64, 65, 41, 42, 69, 70, 71, 72, 0, 43, 73, 74, 12, 13, 29, 30, 9, 10, 66, 24, 28, 53, 54, 55, 75, 76, 56, 77, 58, 59, 67, 57, 68, 78, 79, 80, 81]
-83 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void E_2049(unsigned char* restrict args_40) {\n  int val0 = (*(((int*)(args_40))+6));\n  int val1 = (*(((int*)(args_40))+7));\n  unsigned long val2 = (*(((unsigned long*)(args_40))+1));\n  unsigned int val3 = (*(((unsigned int*)(val2))+0));\n  unsigned long val4 = (*(((unsigned long*)(args_40))+0));\n  unsigned long val5 = (*(((unsigned long*)(args_40))+2));\n  for (int Lidx0 = 0; Lidx0 < (val1-val0); Lidx0++) {\n    int alu0 = (val0+Lidx0);\n    unsigned int val6 = ((2047<alu0)?*(((unsigned int*)(val5))+0):0u);\n    long alu1 = ((alu0<2048)?(((long)((alu0&1023)))+((long)(val3))):0l);\n    *(((long*)(val4))+alu0) = (alu1+((long)(val6)));\n  }\n}\n"
+82 Ops.LINEAR dtypes.void [38, 39, 40, 18, 19, 41, 42, 44, 45, 46, 47, 48, 49, 50, 51, 52, 16, 60, 61, 62, 63, 64, 65, 69, 70, 71, 72, 0, 43, 53, 9, 10, 12, 13, 66, 24, 73, 74, 28, 29, 30, 54, 55, 75, 76, 56, 57, 58, 59, 67, 68, 77, 78, 79, 80, 81]
+83 Ops.SOURCE dtypes.void [] "\n__attribute__((min_vector_width(512))) void E_2049(unsigned char* restrict args_40) {\n  unsigned long val0 = (*(((unsigned long*)(args_40))+0));\n  int val1 = (*(((int*)(args_40))+6));\n  int val2 = (*(((int*)(args_40))+7));\n  unsigned long val3 = (*(((unsigned long*)(args_40))+1));\n  unsigned int val4 = (*(((unsigned int*)(val3))+0));\n  unsigned long val5 = (*(((unsigned long*)(args_40))+2));\n  for (int Lidx0 = 0; Lidx0 < (val2-val1); Lidx0++) {\n    int alu0 = (val1+Lidx0);\n    unsigned int val6 = ((2047<alu0)?*(((unsigned int*)(val5))+0):0u);\n    long alu1 = ((alu0<2048)?(((long)((alu0&1023)))+((long)(val4))):0l);\n    *(((long*)(val0))+alu0) = (alu1+((long)(val6)));\n  }\n}\n"
 84 Ops.PROGRAM dtypes.void [81, 82, 83] ProgramInfo(global_size=(2049, 1, 1), params=(%1, %17, %26, %3, %4), globals=(0, 1, 2), outs=(0,), ins=(1, 2), target=Target(device="CPU", renderer="CLANG", arch="x86_64,x86-64"))
 85 Ops.SINK dtypes.void [37, 84]
 
