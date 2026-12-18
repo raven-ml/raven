@@ -8,6 +8,8 @@ open Munin
 
 (* Fixtures *)
 
+external posix_rename : Unix.file_descr -> bool = "munin_test_posix_rename"
+
 (* A fixed provenance keeps git out of every start. *)
 let provenance =
   {
@@ -2766,6 +2768,25 @@ let runs_tests =
           Session.finish s;
           raises_match Exn.invalid_arg (fun () ->
               Store.set_notes store (Session.id s) (Some "\xff")));
+      test "a reader of the old notes can finish after their replacement"
+        (fun () ->
+          let store = new_store () in
+          let s = start store in
+          Session.finish s;
+          let set text = Store.set_notes store (Session.id s) (Some text) in
+          set "old";
+          let path = Filename.concat (Run.dir (reread store s)) "notes" in
+          let fd =
+            Unix.openfile path [ O_RDONLY; O_SHARE_DELETE; O_CLOEXEC ] 0
+          in
+          let reader = Unix.in_channel_of_descr fd in
+          Fun.protect ~finally:(fun () -> close_in reader) @@ fun () ->
+          if not (posix_rename (Unix.descr_of_in_channel reader)) then
+            skip ~reason:"the volume lacks POSIX replacement" ();
+          set "new";
+          equal ~msg:"already open" string "old" (In_channel.input_all reader);
+          equal ~msg:"opened again" (option string) (Some "new")
+            (Run.notes (reread store s)));
       test "notes that another handle holds for a moment are removed" (fun () ->
           (* Windows refuses the removal until the handle closes, and set_notes
              waits for it. *)

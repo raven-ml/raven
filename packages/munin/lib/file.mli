@@ -10,9 +10,9 @@
     [Unix.Unix_error], except {!open_file} and {!rename}, which return the
     refusal for their caller to judge. Descriptors are opened close-on-exec.
 
-    On Windows a rename, a removal or an open is refused while another handle
-    holds the file. Each one here blocks briefly until the handle closes, then
-    reports the refusal. *)
+    On Windows another handle can prevent a rename, a removal or an open. Each
+    operation waits briefly for the handle to close before reporting the
+    refusal. *)
 
 (** {1:names Names} *)
 
@@ -171,7 +171,9 @@ val temp_name : string -> string
 val replace : ?parents:bool -> string -> string -> unit
 (** [replace path data] writes [data] to a [.]-named file beside [path], syncs
     it and renames it over [path]. It creates [path]'s missing directories
-    unless [parents] is [false] (defaults to [true]). *)
+    unless [parents] is [false] (defaults to [true]). On Windows, where the file
+    system supports POSIX replacement, readers that share deletion can keep
+    reading the old file through their open handles. *)
 
 val remove_tree : string -> unit
 (** [remove_tree p] removes the file or directory [p], if it exists. An entry

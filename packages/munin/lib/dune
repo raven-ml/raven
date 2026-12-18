@@ -15,7 +15,7 @@
  (libraries unix threads.posix munin_float_text)
  (foreign_stubs
   (language c)
-  (names munin_stubs munin_blake2_stubs))
+  (names munin_stubs munin_blake2_stubs munin_replace_stubs))
  (c_library_flags
   (:include c_library_flags.sexp)))
 

@@ -89,9 +89,10 @@ val remove_tags : t -> string -> string list -> unit
 val set_notes : t -> string -> string option -> unit
 (** [set_notes s id (Some text)] makes [text] the notes of the run [id],
     replacing them whole, and [set_notes s id None] removes them. When two
-    processes set one run's notes at once, the last to finish wins. On
-    Windows, it blocks briefly while another handle holds the notes, and
-    raises [Sys_error] if the handle outlasts the wait.
+    processes replace one run's notes at once, the last rename wins. A reader
+    that already has the file open can finish reading the old notes. On Windows,
+    if a handle prevents replacement or removal, [set_notes] waits briefly for
+    it to close and raises [Sys_error] if it outlasts the wait.
 
     Raises [Invalid_argument] if [text] is not UTF-8. *)
 

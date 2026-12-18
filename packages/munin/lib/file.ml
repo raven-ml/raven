@@ -45,14 +45,12 @@ external platform_uuid : unit -> string option = "caml_munin_platform_uuid"
    so that none lacks this retry.
 
    [shared f] is [f ()], tried again while Windows refuses it with EACCES
-   because another handle holds the file. Windows renames no file over one that
-   another handle has open, a reader's included: MoveFileEx, which OCaml's
-   [Unix.rename] calls with MOVEFILE_REPLACE_EXISTING, fails until that handle
-   closes, an open can fail while a rename replaces its file, and a removal can
-   fail while another handle or a rename holds the file. A reader holds a file
-   for one read and a rename is one call, so [f] is tried again after 1,
-   2, 4 ... 512 ms: at most 11 tries over about one second, then the failure is
-   raised. Elsewhere [f] is tried once. *)
+   because another handle holds the file. Even where [replace] can publish over
+   a reader, another program may have opened the file without sharing deletion.
+   An open or a removal can also meet a rename in progress. A reader holds a
+   file for one read, so [f] is tried again after 1, 2, 4 ... 512 ms: at most 11
+   tries over about one second, then the failure is raised. Elsewhere [f] is
+   tried once. *)
 let shared_tries = 11
 
 (* For tests: called after each refusal [shared] tries again, before it waits,
@@ -431,6 +429,16 @@ let temp_name dir =
   let r = Mutex.protect rand_lock (fun () -> Random.State.bits rand) in
   Filename.concat dir (Printf.sprintf ".tmp-%d-%08x" (pid ()) r)
 
+(* On Windows a reader can hold the old file longer than [shared] waits. Where
+   the file system supports it, replace the name while the reader keeps its
+   handle to the old bytes. *)
+external replace_open : string -> string -> bool = "caml_munin_replace_open"
+
+let publish tmp path =
+  try Unix.rename tmp path
+  with Unix.Unix_error (EACCES, _, _) as e when Sys.win32 ->
+    if not (replace_open tmp path) then raise e
+
 let replace ?(parents = true) path data =
   let dir = Filename.dirname path in
   if parents then mkdirs dir;
@@ -450,11 +458,10 @@ let replace ?(parents = true) path data =
       Unix.close fd;
       discard tmp;
       raise e);
-  match rename tmp path with
-  | Ok () -> ()
-  | Error e ->
-      discard tmp;
-      error path e
+  try shared (fun () -> publish tmp path)
+  with e ->
+    discard tmp;
+    raise e
 
 (* Windows refuses to remove a read-only file, which a POSIX system removes
    whatever its mode. Clearing the attribute first gives Windows that rule. *)
