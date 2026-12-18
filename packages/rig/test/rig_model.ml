@@ -831,9 +831,10 @@ type sworld = {
 and smem = {
   lock : Mutex.t;
   sid : int;
-  claims : int Atomic.t;
-      (** Read claims the program took from C and has not released: a release
-          from C ends one only where the caller holds it. *)
+  claims : B.t list Atomic.t;
+      (** The buffer of each read claim the program took from C and has not
+          released: a release from C ends one only through the buffer the caller
+          claimed. *)
   file : Rig_disk.file option;  (** The file whose bytes it is. *)
 }
 
@@ -894,7 +895,7 @@ let new_smem ?file w =
   {
     lock = Mutex.create ();
     sid = Atomic.fetch_and_add w.mems 1;
-    claims = Atomic.make 0;
+    claims = Atomic.make [];
     file;
   }
 
@@ -2245,11 +2246,15 @@ let claim_ref c outcome =
   waits_all vd b.mem;
   judge c.w vd outcome (fun () -> b.mem.readers <- b.mem.readers + 1)
 
+let rec push a b =
+  let held = Atomic.get a in
+  if not (Atomic.compare_and_set a held (b :: held)) then push a b
+
 let claim_sys c =
   let sb = get c in
   guard c.sw @@ fun () ->
   S.Reader.read sb.b;
-  Atomic.incr sb.m.claims
+  push sb.m.claims sb.b
 
 (* A release of no claim the program holds is skipped: from C it would end
    another reader's claim (rig.h). *)
@@ -2265,11 +2270,12 @@ let release_ref c outcome =
 
 let rec release_sys c =
   let sb = get c in
-  let n = Atomic.get sb.m.claims in
-  if n = 0 then raise Skipped;
-  if Atomic.compare_and_set sb.m.claims n (n - 1) then
-    guard c.sw @@ fun () -> S.Reader.release sb.b
-  else release_sys c
+  match Atomic.get sb.m.claims with
+  | [] -> raise Skipped
+  | b :: bs as held ->
+      if Atomic.compare_and_set sb.m.claims held bs then
+        guard c.sw @@ fun () -> S.Reader.release b
+      else release_sys c
 
 (* Whether a take finds [b]'s memory free: [b] spans it, and nothing claims or
    keeps it or puts it outside the claims. *)

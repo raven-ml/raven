@@ -1088,9 +1088,8 @@ let host_wait = -1
    budget. *)
 let word_array =
   let start, bytes = Rig_edge_primitive.words () in
-  Memory.whole_of
-    (Memory.make ~host:start ~address:start Dev.host
-       (Memory.entry ~room:0 Dev.host (Kept Nothing) bytes 0))
+  Memory.make ~host:start ~address:start Dev.host
+    (Memory.entry ~room:0 Dev.host (Kept Nothing) bytes 0)
 
 (* The pair of no device, which waits on the host. *)
 let undecided = { occupant = -1; way = host_wait; through = None }
@@ -1173,14 +1172,16 @@ let check_owner s b =
    machine's host, and [b] memory of that machine. *)
 let hosted d b = Dev.host_of d == d && Dev.same_machine b.mem.dev d
 
-(* Refuses [b], the submit's buffer [k], used with [use], unless it is live, on
-   [s]'s device, carried for copies alone or hosted for uses alone, and,
+(* Refuses [buffers.(k)], [b], whose claim a submit found ended. *)
+let refuse_slot k b =
+  invalid_argf "Rig.%s: buffers.(%d) is dead: %s" fn k
+    (Option.value (Buffer.dead b) ~default:"")
+
+(* Refuses [b], the submit's buffer [k], claimed, used with [use], unless it is
+   on [s]'s device, carried for copies alone or hosted for uses alone, and,
    written, admits writes; and hands its stamps and address to the call's slot
    [k], and what a copy passes the driver to its side [k]. *)
 let name_one s c use k b =
-  if not (Buffer.is_live b) then
-    invalid_argf "Rig.%s: buffers.(%d) is dead: %s" fn k
-      (Option.value (Buffer.dead b) ~default:"");
   let naming = Array.unsafe_get s.naming k in
   let elsewhere =
     match naming with
@@ -1301,18 +1302,18 @@ let rec go s c buffers k =
     match
       (* Each claim counted by the store after it, for the handler: a call
          of an OCaml function polls at its entry in bytecode. *)
-      Memory.claim_add b0;
+      if not (Memory.claim b0) then refuse_slot k b0;
       held := 1;
       if m > 1 then begin
-        Memory.claim_add b1;
+        if not (Memory.claim b1) then refuse_slot (k + 1) b1;
         held := 2
       end;
       if m > 2 then begin
-        Memory.claim_add b2;
+        if not (Memory.claim b2) then refuse_slot (k + 2) b2;
         held := 3
       end;
       if m > 3 then begin
-        Memory.claim_add b3;
+        if not (Memory.claim b3) then refuse_slot (k + 3) b3;
         held := 4
       end;
       let a = s.uses in

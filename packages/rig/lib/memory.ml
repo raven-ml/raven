@@ -286,43 +286,65 @@ let no_entry = entry ~room:0 Dev.host (Kept Nothing) 0 0
 (* Claim words *)
 
 let outside = 1
-
-(* A generation's low bit is set iff its buffers admit only reads: the first
-   one of memory that admits only reads, which no take raises. Each buffer
-   carries its generation, so it carries its access in no word of its
-   own. *)
-let admits g : access = if g land 1 = 1 then Read else Read_write
-let first_generation (e : entry) = if e.access = Read then 1 else 0
-
 let one_claim = 2
 
-external claim_retry : buffer -> unit = "caml_rig_claim_add" [@@noalloc]
+(* A step holds a word at -1. An ended claim's word is [ended], which no claim,
+   mark or step changes. *)
+let ended = -2
 
-(* One compare-and-set in OCaml: with one domain running, the runtime's is a
-   plain store, which a C take's locked one is not. A retry, after another
-   domain's claim beat it or while a take or free holds the word, loops in
-   C, since an OCaml loop's back edge polls. *)
-let[@poll error] claim_add b =
-  let a = b.mem.alloc in
-  let w = Atomic.Loc.get [%atomic.loc a.count] in
+let[@inline] word_of (c : claim) = Atomic.Loc.get [%atomic.loc c.word]
+let[@inline] ended_claim c = word_of c = ended
+
+(* A claim no buffer has, which stands for one where no claim is yet. *)
+let no_claim = { word = ended; why = "" }
+
+let[@inline] is_live b =
+  (not (ended_claim b.claim))
+  &&
+  match b.mem.lease with
+  | Unleased -> true
+  | Lease l -> not (ended_claim l.lease_claim)
+
+(* The reason [b] is dead: its lease's if the unborrow that ended the lease
+   found [b]'s claim live, else its claim's. Each is stored before its claim
+   ends, which the load of the word acquires. *)
+let why b =
+  match b.mem.lease with
+  | Lease l when ended_claim l.lease_claim && l.lease_on == b.claim ->
+      l.lease_claim.why
+  | Lease _ | Unleased -> if ended_claim b.claim then b.claim.why else ""
+
+external claim_slow : buffer -> bool = "caml_rig_claim_add" [@@noalloc]
+external lease_slow : buffer -> bool = "caml_rig_lease_claim_add" [@@noalloc]
+
+(* One compare-and-set per claim in OCaml: with one domain running, the
+   runtime's is a plain store, which a C step's locked one is not. A retry,
+   after another domain's claim beat it, while a step holds the word or once the
+   claim ended, loops in C, since an OCaml loop's back edge polls. *)
+let[@poll error] claim b =
+  let c = b.claim in
+  let w = word_of c in
   if
     not
       (w >= 0
-      && Atomic.Loc.compare_and_set [%atomic.loc a.count] w (w + one_claim))
-  then claim_retry b;
-  (* A claim through a borrow counts on its lease too, which an unborrow
-     waits on, as C's claims do ([lease_take] in rig_memory.c). *)
-  match b.mem.lease with
-  | Lease l ->
-      ignore (Atomic.Loc.fetch_and_add [%atomic.loc l.lease_count] 1 : int)
-  | Unleased -> ()
+      && Atomic.Loc.compare_and_set [%atomic.loc c.word] w (w + one_claim))
+  then claim_slow b
+  else
+    match b.mem.lease with
+    | Unleased -> true
+    | Lease l ->
+        let c = l.lease_claim in
+        let w = word_of c in
+        w >= 0
+        && Atomic.Loc.compare_and_set [%atomic.loc c.word] w (w + one_claim)
+        || lease_slow b
 
 external claim_drop : buffer -> unit = "caml_rig_claim_drop" [@@noalloc]
 
-(* The claim word of a new lifetime of [e] that keeps [keep]: outside the
-   claims for the caller's bigarray and an io library's region. Only an io
-   library's region admits only reads, so no take reaches such memory. *)
-let claim_word keep (e : entry) =
+(* The claim of a new lifetime of [e] that keeps [keep]: outside the claims for
+   the caller's bigarray and an io library's region. Only an io library's region
+   admits only reads, so no take reaches such memory. *)
+let first_claim keep (e : entry) =
   let reached =
     match keep with
     | Bigarray _ -> true
@@ -331,28 +353,21 @@ let claim_word keep (e : entry) =
         | Io_memory _ -> true
         | Driver_memory _ | Kept _ -> false)
   in
-  if reached then outside else 0
+  { word = (if reached then outside else 0); why = "" }
 
-(* A take or free holds the word for one C call: the mark waits it out. *)
-let rec mark_outside (a : alloc) =
-  let w = Atomic.Loc.get [%atomic.loc a.count] in
-  if w < 0 then begin
+(* A step holds the word for one C call: the mark waits it out. An ended claim
+   has nothing to mark. *)
+let rec mark_outside (c : claim) =
+  let w = word_of c in
+  if w = -1 then begin
     Domain.cpu_relax ();
-    mark_outside a
+    mark_outside c
   end
   else if
-    w land outside = 0
-    && not (Atomic.Loc.compare_and_set [%atomic.loc a.count] w (w lor outside))
-  then mark_outside a
-
-(* Leases *)
-
-(* The count a lease's end adds, past every count of claims; C's LEASE_END. *)
-let lease_end = 1 lsl 40
-let lease_ended m =
-  match m.lease with
-  | Unleased -> false
-  | Lease l -> Atomic.Loc.get [%atomic.loc l.lease_count] >= lease_end
+    w >= 0
+    && w land outside = 0
+    && not (Atomic.Loc.compare_and_set [%atomic.loc c.word] w (w lor outside))
+  then mark_outside c
 
 (* Host memory's size is its bigarray's, other memory's its entry's:
    [no_entry], of no bytes, for memory of no bytes. *)
@@ -368,21 +383,14 @@ let make ?(keep = Nothing) ?(host = -1) ?(address = -1) ?(handle = 0n) dev
     {
       owner = dev;
       host;
-      count = claim_word keep entry;
-      generation = first_generation entry;
-      why = "";
       entry;
       token = no_token;
       keep;
       size = keep_size keep entry;
     }
   in
-  { dev; host; address; handle; alloc; lease = Unleased }
-
-(* The buffer over all of [mem]. *)
-let whole_of mem =
-  let a = mem.alloc in
-  { mem; offset = 0; length = a.size; generation = a.generation }
+  let mem = { dev; host; address; handle; alloc; lease = Unleased } in
+  { mem; offset = 0; length = alloc.size; claim = first_claim keep entry }
 
 let memory_of ~lease alloc dev ~host ~address ~handle =
   { dev; host; address; handle; alloc; lease }
@@ -751,8 +759,8 @@ let word_memory_locked p =
           (Driver_memory { memory = Pinned; region; location = at })
           8 0
       in
-      let mem = make ?host:at.host ?address:at.address ~handle:at.handle p e in
-      l.word_memory <- Some (whole_of mem);
+      l.word_memory <-
+        Some (make ?host:at.host ?address:at.address ~handle:at.handle p e);
       l.word_memory
   | made, _ -> made
 
@@ -1134,14 +1142,11 @@ external hold_token : int -> holds -> int -> int -> int -> token
 
 external hold_record : int -> holds = "caml_rig_node_record" [@@noalloc]
 
-(* Releases the hold [i] of [taken] on [a]'s memory if it is taken, in one
-   step, so releases that run concurrently, on several domains or in a
-   callback that interrupts another at [Weak.get]'s allocation, and a release
-   that an asynchronous exception interrupts and a later drain runs again,
-   release each hold once, and none returns before the hold has ended. *)
-external unhold : Bytes.t -> int -> alloc -> lease -> unit
-  = "caml_rig_claim_unhold"
-[@@noalloc]
+(* Ends the claims of [h] if it holds them, in one step, so releases that run
+   concurrently, on several domains or in a callback, and a release that an
+   asynchronous exception interrupts and a later drain runs again, end them
+   once, and none returns before they have ended. *)
+external unhold : holds -> unit = "caml_rig_claims_unhold" [@@noalloc]
 
 let hold_list = release_list ()
 let hold_lock = Lock.create ()
@@ -1150,25 +1155,13 @@ let hold_token h = hold_token hold_list h 0 max_int (-1)
 (* The hold of no buffer, which has nothing to release. *)
 let no_hold = no_token
 
-let unhold_all (h : holds) =
-  for i = 0 to Weak.length h.allocs - 1 do
-    match Weak.get h.allocs i with
-    | Some a ->
-        (* A lease collected is one no buffer can use any more. *)
-        let l =
-          match Weak.get h.leases i with Some l -> l | None -> Unleased
-        in
-        unhold h.taken i a l
-    | None -> ()
-  done
-
 external token_link : token -> unit = "caml_rig_token_link" [@@noalloc]
 
 (* The holds released, the token's record goes on the list now, and the
    next drain only frees its node. It takes no lock, so a callback may run it
    inside one. *)
 let release_hold_now t h =
-  unhold_all h;
+  unhold h;
   token_link t
 
 (* Early release *)
@@ -1216,7 +1209,12 @@ let release_early (a : alloc) =
    buffers of free halves where it returns cached memory, as collected memory
    returns. *)
 
-external buffer_free : buffer -> string -> int = "caml_rig_buffer_free"
+(* The step of a take or a free ({!Claim.take}): -1 if it ended the claim of
+   every buffer of the list, -2 if a claim or a bit held a word or a memory is
+   twice in the list, or the index of a buffer it found dead or, with [lost],
+   lost, having changed nothing. *)
+external end_claims : buffer list -> string -> bool -> int
+  = "caml_rig_buffers_end"
 
 (* Under [l]'s lock: the buffers of [l]'s free halves, taken out of them,
    each half's cursor back at its start, and the list made before the
@@ -1240,7 +1238,7 @@ let take_free_halves l =
    still queued on it finishes first. A half that a claim holds is left to its
    collection. The caller holds no lock. *)
 let return_half b =
-  if buffer_free b "freed" = 1 then begin
+  if end_claims [ b ] "freed" false = -1 then begin
     release_early b.mem.alloc;
     let_go ()
   end
@@ -1256,7 +1254,7 @@ let release_hold () =
   let n = release_front hold_list in
   n <> 0
   && begin
-    unhold_all (hold_record n);
+    unhold (hold_record n);
     release_pop hold_list;
     owe_less hold_list;
     true
@@ -2150,11 +2148,11 @@ let[@poll error] record_new d r t (e : entry) =
     true
   end
 
-(* A memory record over the entry [e] of [d], with its token [t]. [Mapped]
-   memory has no host address in it: the host reaches its window only
-   inside rig's writes ([window]). *)
+(* The buffer over the entry [e] of [d], with its token [t]. [Mapped] memory has
+   no host address in it: the host reaches its window only inside rig's writes
+   ([window]). *)
 let of_entry d (e : entry) t =
-  let m =
+  let b =
     match e.backing with
     | Driver_memory { memory = Mapped; location = l; _ } ->
         make ?address:l.address ~handle:l.handle d e
@@ -2162,8 +2160,8 @@ let of_entry d (e : entry) t =
         make ?host:l.host ?address:l.address ~handle:l.handle d e
     | Io_memory _ | Kept _ -> make d e
   in
-  m.alloc.token <- t;
-  m
+  b.mem.alloc.token <- t;
+  b
 
 (* Drops the entry that a try recorded in [r] and whose memory was not made,
    with its room and its count: its token's, or its own as an image's code,
@@ -2254,10 +2252,9 @@ let bytes n made () =
 let empty = Bigarray.Array1.create Bigarray.char Bigarray.c_layout 0
 let empty_keep = Heap empty
 
-(* The claim word and first generation of host memory: its entry is
-   [no_entry] until a device borrows it. *)
-let host_count = claim_word empty_keep no_entry
-let host_generation = first_generation no_entry
+(* The first claim word of host memory: its entry is [no_entry] until a device
+   borrows it. *)
+let host_word = (first_claim empty_keep no_entry).word
 
 (* A buffer over all of the host memory at [addr] that keeps [keep]: its
    records in one allocation once inlined, beside [keep]'s. *)
@@ -2266,9 +2263,6 @@ let[@inline] host_records keep addr n =
     {
       owner = Dev.host;
       host = addr;
-      count = host_count;
-      generation = host_generation;
-      why = "";
       entry = no_entry;
       token = no_token;
       keep;
@@ -2285,7 +2279,7 @@ let[@inline] host_records keep addr n =
       lease = Unleased;
     }
   in
-  { mem; offset = 0; length = n; generation = host_generation }
+  { mem; offset = 0; length = n; claim = { word = host_word; why = "" } }
 
 let host_buffer n =
   drain Dev.host;
@@ -2635,8 +2629,8 @@ let owned (a : alloc) =
 let lease ?(t = no_token) at n =
   Lease
     {
-      lease_count = 0;
-      lease_why = "";
+      lease_claim = { word = 0; why = "" };
+      lease_on = no_claim;
       lease_token = t;
       lease_offset = at;
       lease_length = n;
@@ -2762,13 +2756,13 @@ let of_io d r ~access n =
   if Dev.is_lost d then Dev.raise_lost d;
   drain d;
   let e = entry ~access ~room:(whole n) d (Io_memory r) n (stamps_new ()) in
-  let m = make d e in
-  m.alloc.token <- token d.live.release (Memory (ref e)) n max_int (-1);
-  if m.alloc.token == no_token then begin
+  let b = make d e in
+  b.mem.alloc.token <- token d.live.release (Memory (ref e)) n max_int (-1);
+  if b.mem.alloc.token == no_token then begin
     stamps_unref e.stamps;
     Dev.raise_lost d
   end;
-  m
+  b
 
 let set_device_budget (d, n) =
   if d.budget <> n then begin

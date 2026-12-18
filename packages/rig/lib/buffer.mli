@@ -7,10 +7,9 @@
     {!Copy.copy}.
 
     A buffer is a range of a memory record ({!Def.memory}): the offset of its
-    first byte, its length, and the claim generation it was made in. It is
-    live while that generation is its claim's and its borrow's lease has not
-    ended ({!Def.lease}), and dead once {!Claim.take} or {!Claim.free} has
-    raised the claim's generation. Every view and borrow of an allocation
+    first byte, its length, and its claim ({!Def.claim}). It is live until
+    {!Claim.take} or {!Claim.free} ends its claim, or {!Claim.unborrow} its
+    lease's. Every view and borrow of an allocation made since its last take
     shares its claim, so a take kills every buffer over the allocation made
     before it; an unborrow kills only the borrow and its views.
 
@@ -46,8 +45,8 @@ type dma = Rig_edge.dma =
 type access = Def.access = Read | Read_write
 
 val is_live : t -> bool
-(** [is_live b] is [true] iff no take or free of [b]'s memory came after [b]
-    was made, and [b]'s borrow, if any, has not ended. *)
+(** [is_live b] is [true] iff no take or free of [b]'s memory came after [b] was
+    made, and [b]'s borrow, if any, has not ended ({!Memory.is_live}). *)
 
 val dead : t -> string option
 (** [dead b] is {!Rig.Buffer.dead}[ b]. *)
@@ -61,10 +60,6 @@ val check_live : string -> t -> unit
 
 val refuse_dead : string -> t -> 'a
 (** [refuse_dead fn b] raises what {!check_live} raises for the dead [b]. *)
-
-val of_memory : Def.memory -> int -> t
-(** [of_memory m n] is a live buffer over the first [n] bytes of [m]. It
-    checks nothing: [n <= m.bytes] must hold. *)
 
 val offers : device -> kind -> bool
 (** [offers d k] is {!Rig.offers}[ d k]. *)

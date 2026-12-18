@@ -6,38 +6,30 @@
 (** Claims: reads, takes and keeps of an allocation's memory, which
     {!Rig.section-claims} states.
 
-    Each lifetime of an allocation has one claim, in its {!Def.alloc}, which
-    every memory record over it shares: a claim word ({!Memory.section-claims}),
-    a generation, and the reason of the last take or free. A read claim and a
-    keep's hold each add one to their count in the word by compare-and-set.
+    A buffer lives by its claim ({!Def.claim}), which every buffer made over the
+    memory since its last take shares, and, for a borrow's, by its lease's claim
+    as well. A read claim and each claim of a keep add one to the word of each
+    by compare-and-set, which an ended claim refuses, so a claimed buffer is
+    live until the claim ends.
 
-    {!take} makes its checks and its effects in one C step. It turns the
-    word of each buffer's memory from 0, no claim, hold or bit, into -1,
-    checks each buffer live and its work no lost device's, then raises
-    each generation by 2 from its buffer's own, which kills every buffer
-    made before, and gives each word back 0. Where a word holds a claim,
-    hold or bit, it gives back the words it turned and answers [None]. Two
-    buffers over one memory find the word the step turned already, so they
-    answer [None]. A claim or hold that meets -1 spins until the step ends.
-    A step that meets another's -1 gives back the words it turned, spins
-    until that word is given back, and tries again: it waits only holding
-    no word, so every step ends whatever the spinners hold. A claim is
-    taken before its buffer is checked live: its compare-and-set reads the
-    word the step gave back, or a later one, so its check sees the new
-    generation.
+    {!take} makes its checks and its effects in one C step
+    ({!Memory.end_claims}). It turns the word of each buffer's claim from 0, no
+    claim or bit, into -1, checks the buffer live and its work no lost device's,
+    then ends each buffer's claim with its reason, which kills every buffer made
+    before. Where a word holds a claim or bit, or a buffer is dead, it gives
+    back the words it turned and answers. Two buffers over one memory find the
+    word the step turned already, so they answer [None]. A claim that meets -1
+    spins until the step ends. A step that meets another's -1, or a word that
+    counts unborrows alone, gives back the words it turned, spins until that
+    word is given back or counts none, and tries again: it waits only holding no
+    word, so every step ends whatever the spinners hold. The buffers the take
+    returns have a new claim.
 
-    A keep ({!val-keep}) adds a hold to each word, then checks its buffer live,
-    so either a take finds the hold and answers [None], or the keep finds the
-    buffer dead and raises. A release ({!release}) clears each hold's mark in
-    its record and takes it off the word in one C step, so each hold ends once,
-    whichever release, on any domain, or drain after the keep's collection comes
-    first.
-
-    {!Submission.submit} takes read claims of its own, with
-    {!Memory.claim_add}, on the buffers of a run, and releases them once the
-    driver's [submit] has returned. A submission keeps its fixed memory
-    ({!kept}) for its life. A copy, blit or fill ({!Copy}) holds read claims
-    on its buffers until it returns ({!reading2}, {!wait}). *)
+    {!Submission.submit} takes read claims of its own, with {!Memory.claim}, on
+    the buffers of a run, and releases them once the driver's [submit] has
+    returned. A submission keeps its fixed memory ({!kept}) for its life. A
+    copy, blit or fill ({!Copy}) holds read claims on its buffers until it
+    returns ({!reading2}, {!wait}). *)
 
 val read_bytes :
   Def.buffer ->
@@ -58,12 +50,11 @@ val write_bytes :
     the flush one counted call ({!Memory.stored}). *)
 
 val wait : string -> Def.access -> Def.buffer -> unit
-(** [wait fn access b] takes a read claim on [b]'s memory for a call of [fn],
-    then checks [b] under it and waits as {!Rig.Buffer.wait}[ b access] does.
-    The caller ends the claim with {!Memory.claim_drop}, also from a handler
-    whose trap is its next step: an OCaml function it applied first would
-    poll in bytecode. It allocates nothing when the work the access follows
-    is done.
+(** [wait fn access b] takes a read claim on [b]'s memory for a call of [fn] and
+    waits under it as {!Rig.Buffer.wait}[ b access] does. The caller ends the
+    claim with {!Memory.claim_drop}, also from a handler whose trap is its next
+    step: an OCaml function it applied first would poll in bytecode. It
+    allocates nothing when the work the access follows is done.
 
     Raises as {!reading} does, and {!Rig.Lost} as {!Rig.Buffer.wait} does,
     holding no claim. *)
@@ -78,8 +69,7 @@ val stored : string -> Def.buffer -> ('a -> 'b) -> 'a -> 'b
 
 val reading : string -> Def.buffer -> (unit -> 'a) -> 'a
 (** [reading fn b f] is [f ()] under a read claim on [b]'s memory for a call of
-    [fn]. It checks [b] live under the claim, and the claim ends in C as [f]
-    returns or raises.
+    [fn], which ends in C as [f] returns or raises.
 
     Raises [Invalid_argument] naming [fn] if [b] is dead. *)
 
@@ -108,21 +98,21 @@ val take : why:string -> Def.buffer list -> Def.buffer list option
 (** [take ~why bs] is {!Rig.Buffer.take}[ ~why bs]. *)
 
 val free : ?why:string -> Def.buffer -> bool
-(** [free ~why b] is {!Rig.Buffer.free}[ ~why b]. Its C step is {!take}'s
-    for one buffer, without the check for a loss, and waits out another take
-    or free of the memory under way. A borrow maps under a read claim, so no
-    free returns memory that a borrow maps meanwhile. *)
+(** [free ~why b] is {!Rig.Buffer.free}[ ~why b]. Its C step is {!take}'s for
+    one buffer, without the check for a loss. A borrow maps under a read claim,
+    so no free returns memory that a borrow maps meanwhile. *)
 
 val unborrow : ?why:string -> Def.buffer -> bool
-(** [unborrow ~why b] is {!Rig.Buffer.unborrow}[ ~why b]. A claim or a hold
-    through a borrow counts on its lease as well as on its memory's word
-    ({!Memory.claim_add}, [rig_buffer_claim]), and one C step moves the
-    lease's count from no claims or holds to its end, so a claim through the
-    borrow that follows finds its buffers dead. The memory's word is not
-    touched. *)
+(** [unborrow ~why b] is {!Rig.Buffer.unborrow}[ ~why b]. Its C step is
+    {!free}'s on the lease's claim, which a claim through the borrow counts on.
+    Meanwhile it counts on [b]'s claim as an unborrow, which keeps a take or
+    free of the memory waiting and refuses no claim, so the step either finds
+    [b]'s claim ended and answers dead, or ends the lease's under it. The lease
+    records that claim ({!Def.lease}), so {!Memory.why} gives each buffer the
+    reason of the call that killed it. *)
 
 type keep
-(** The type for keeps: a token whose collection releases their holds
+(** The type for keeps: a token whose collection ends their claims
     ({!Memory.hold_token}), and their record. *)
 
 val kept : string -> Def.buffer array -> keep

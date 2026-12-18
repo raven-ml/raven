@@ -8,11 +8,8 @@ open Def
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 
 let reading fn b f =
-  Memory.claim_add b;
-  match
-    Buffer.check_live fn b;
-    f ()
-  with
+  if not (Memory.claim b) then Buffer.refuse_dead fn b;
+  match f () with
   | r ->
       Memory.claim_drop b;
       r
@@ -26,12 +23,10 @@ let reading fn b f =
 let reading2 fn a b f x =
   let held = ref 0 in
   match
-    Memory.claim_add a;
+    if not (Memory.claim a) then Buffer.refuse_dead fn a;
     held := 1;
-    Memory.claim_add b;
+    if not (Memory.claim b) then Buffer.refuse_dead fn b;
     held := 2;
-    Buffer.check_live fn a;
-    Buffer.check_live fn b;
     f a b x
   with
   | r ->
@@ -49,9 +44,8 @@ let reading2 fn a b f x =
    trap whose handler drops the claim: an OCaml function applied before it
    polls in bytecode. *)
 let wait fn (access : access) b =
-  Memory.claim_add b;
+  if not (Memory.claim b) then Buffer.refuse_dead fn b;
   match
-    Buffer.check_live fn b;
     Memory.check_owner b.mem;
     Buffer.wait_points b access
   with
@@ -103,34 +97,25 @@ let write_bytes b k f =
 
 let mark b =
   Buffer.check_live "Buffer.share" b;
-  Memory.mark_outside b.mem.alloc;
-  (* A take between the check and the mark killed [b]: the memory stays
-     marked, which costs only its takes. *)
+  Memory.mark_outside b.claim;
+  (* A take between the check and the mark ended [b]'s claim, which the mark
+     leaves as it is. *)
   Buffer.check_live "Buffer.share" b
 
 (* Memory a library hands out again is marked already: loads answer, the word
    marked and no step holding it, then [b] live, with no call. *)
 let share b =
-  let c = b.mem.alloc in
-  let n = Atomic.Loc.get [%atomic.loc c.count] in
-  if
-    n < 0
-    || n land Memory.outside = 0
-    || Atomic.Loc.get [%atomic.loc c.generation] <> b.generation
-    || Memory.lease_ended b.mem
-  then mark b
+  let n = Memory.word_of b.claim in
+  if n < 0 || n land Memory.outside = 0 || not (Buffer.is_live b) then mark b
 
 (* Takes *)
 
 (* {!take}'s tests of [b] alone, by loads: [b] spans its memory, its word is
-   empty and [b] is live. A read claim, a hold, the bit of memory outside the
-   claims and a take or a free under way each leave the word other than empty,
-   and memory that admits only reads starts outside the claims
-   ({!Memory.claim_word}). *)
-let own b =
-  Buffer.spans b
-  && Atomic.Loc.get [%atomic.loc b.mem.alloc.count] = 0
-  && Buffer.is_live b
+   empty and [b] is live. A read claim, a keep, the bit of memory outside the
+   claims and a step under way each leave the word other than empty, and memory
+   that admits only reads starts outside the claims ({!Memory.first_claim}). A
+   claim through a borrow counts on its memory's word too. *)
+let own b = Buffer.spans b && Memory.word_of b.claim = 0 && Buffer.is_live b
 
 let rec check_live fn = function
   | [] -> ()
@@ -142,29 +127,21 @@ let rec spans_all = function
   | [] -> true
   | b :: bs -> Buffer.spans b && spans_all bs
 
-let raised b = { b with generation = b.generation + 2 }
+let renewed b = { b with claim = { word = 0; why = "" } }
 
-(* [take]'s step: -1 if it took every buffer of [bs], -2 if a claim, a hold
-   or a bit held a word or a memory is twice in [bs], or the index of a
-   buffer it found dead or lost, having changed nothing. It waits out
-   another take or free of the memory. It runs no OCaml code and allocates
-   nothing, but records the reason with [caml_modify], so it is no
-   [noalloc] external. *)
-external took : buffer list -> string -> int = "caml_rig_buffers_take"
-
-(* The result is built before the step, so that no allocation after it, where
-   an asynchronous exception lands, leaves the memory taken and no buffer
-   over it. The buffer [took] names raises: dead, or lost, which the check
-   finds under a read claim, so that no free returns the stamps it walks. A
-   buffer that passes both now, as when the step met a loss the check sees
-   otherwise, is tried again. *)
+(* The result is built before the step, so that no allocation after it, where an
+   asynchronous exception lands, leaves the memory taken and no buffer over it.
+   The buffer the step names raises: dead, or lost, which the check finds under
+   a read claim, so that no free returns the stamps it walks. A buffer that
+   passes both now, as when the step met a loss the check sees otherwise, is
+   tried again. *)
 let rec take ~why bs =
   let fn = "Buffer.take" in
   check_live fn bs;
   if not (spans_all bs) then None
   else
-    let taken = Some (List.map raised bs) in
-    match took bs why with
+    let taken = Some (List.map renewed bs) in
+    match Memory.end_claims bs why true with
     | -1 -> taken
     | -2 -> None
     | i ->
@@ -173,26 +150,22 @@ let rec take ~why bs =
         reading fn b (fun () -> Memory.check b.mem);
         take ~why bs
 
-(* [free]'s step: 1 if it freed [b]'s memory, 0 if a claim, a hold or a bit
-   of the word kept it, 2 if [b] is dead. *)
-external freed : buffer -> string -> int = "caml_rig_buffer_free"
-
 let free ?(why = "freed") b =
   let fn = "Buffer.free" in
   Dev.check_held fn;
   Buffer.check_live fn b;
   Buffer.spans b
   &&
-  match freed b why with
-  | 0 -> false
-  | 1 ->
+  match Memory.end_claims [ b ] why false with
+  | -2 -> false
+  | -1 ->
       Memory.release_early b.mem.alloc;
       true
   | _ -> Buffer.refuse_dead fn b
 
-(* The lease's step: 1 if it ended [b]'s lease, 0 if a claim or a hold
-   through the borrow kept it, 2 if [b] is dead. *)
-external lease_freed : buffer -> string -> int = "caml_rig_lease_free"
+(* The lease's step: 1 if it ended [b]'s lease's claim, 0 if a claim through the
+   borrow kept it, 2 if [b] is dead. *)
+external lease_ended : buffer -> string -> int = "caml_rig_lease_end"
 
 (* A borrow's end drops its hold of its mapping as its collection would
    ([Memory.section-leases]). *)
@@ -205,7 +178,7 @@ let unborrow ?(why = "unborrowed") b =
   | Lease l -> (
       if b.offset <> l.lease_offset || b.length <> l.lease_length then
         invalid_arg "Rig.Buffer.unborrow: the buffer is part of its borrow";
-      match lease_freed b why with
+      match lease_ended b why with
       | 0 -> false
       | 1 ->
           Memory.end_lease l.lease_token;
@@ -214,37 +187,38 @@ let unborrow ?(why = "unborrowed") b =
 
 (* Keeps *)
 
-(* A keep keeps its token: collected, the token puts the record on the list
-   of holds, whose next drain releases them. The record is made and the token
-   over it before the holds are taken, in one C step that marks each taken in
-   the record, so an asynchronous exception anywhere leaves either no hold or
-   a token that releases them. *)
+(* A keep keeps its token: collected, the token puts the record on the list of
+   holds, whose next drain ends its claims. The record is made and the token
+   over it before one C step takes the claims and marks the record held, so an
+   asynchronous exception anywhere leaves either no claim or a token that ends
+   them. The record names claims alone, which reach no memory. *)
 type keep = { token : token; record : holds }
 
-let no_record =
-  { allocs = Weak.create 0; leases = Weak.create 0; taken = Bytes.empty }
+let no_record = { claims = [||]; mark = 0 }
 
-(* Holds the memory of each buffer of [bs] and marks it in [taken]: -1, or
-   the index of a dead buffer, holding nothing. *)
-external take_holds : buffer array -> Bytes.t -> int = "caml_rig_claim_holds"
-[@@noalloc]
+(* Takes a claim on each claim of [h] and marks [h] held: whether it did,
+   holding none where a claim ended. *)
+external hold : holds -> bool = "caml_rig_claims_hold" [@@noalloc]
+
+(* Each buffer's claim, and its lease's for a borrow. *)
+let claims bs =
+  let add b cs =
+    match b.mem.lease with
+    | Lease l -> b.claim :: l.lease_claim :: cs
+    | Unleased -> b.claim :: cs
+  in
+  Array.of_list (Array.fold_right add bs [])
 
 let kept fn bs =
   Array.iter (Buffer.check_live fn) bs;
-  let n = Array.length bs in
-  if n = 0 then { token = Memory.no_hold; record = no_record }
+  if Array.length bs = 0 then { token = Memory.no_hold; record = no_record }
   else begin
-    let allocs = Weak.create n and leases = Weak.create n in
-    for i = 0 to n - 1 do
-      Weak.set allocs i (Some bs.(i).mem.alloc);
-      match bs.(i).mem.lease with
-      | Unleased -> ()
-      | Lease _ as l -> Weak.set leases i (Some l)
-    done;
-    let record = { allocs; leases; taken = Bytes.make n '\000' } in
+    let record = { claims = claims bs; mark = 0 } in
     let token = Memory.hold_token record in
-    let i = take_holds bs record.taken in
-    if i >= 0 then Buffer.refuse_dead fn bs.(i);
+    if not (hold record) then
+      (* An ended claim stays ended: the first dead buffer is the one. *)
+      Buffer.refuse_dead fn
+        (List.find (fun b -> not (Buffer.is_live b)) (Array.to_list bs));
     { token; record }
   end
 

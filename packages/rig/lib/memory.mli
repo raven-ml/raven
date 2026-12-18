@@ -7,14 +7,13 @@
     to its driver once nothing uses it.
 
     Each allocation has one entry ({!Def.entry}), the record its owner gives
-    back, which holds its stamps, its backing and the other devices'
-    mappings of it. Each lifetime of the allocation has one {!Def.alloc},
-    which holds its claim, and whose token puts the entry on its owner's
-    release list once the lifetime is collected. Each device that reaches the
-    allocation does so through a memory record ({!Def.memory}) over it: the
-    owner's, and one per borrow. Host memory has no entry ({!no_entry})
-    until a device borrows it ({!ensure_entry}), and its bytes return to the
-    host's budget when their bigarray is collected.
+    back, which holds its stamps, its backing and the other devices' mappings of
+    it. Each lifetime of the allocation has one {!Def.alloc}, whose token puts
+    the entry on its owner's release list once the lifetime is collected. Each
+    device that reaches the allocation does so through a memory record
+    ({!Def.memory}) over it: the owner's, and one per borrow. Host memory has no
+    entry ({!no_entry}) until a device borrows it ({!ensure_entry}), and its
+    bytes return to the host's budget when their bigarray is collected.
 
     This module implements {!Rig.section-reclaim}. The life of a device's
     allocation goes like this:
@@ -156,11 +155,12 @@ val make :
   ?handle:nativeint ->
   device ->
   entry ->
-  memory
-(** [make d e] is the owner's memory record of a new lifetime of [e] on [d],
-    with no token, a claim word whose bits come from [keep] and [e], and the
-    size of [keep]'s bigarray, or [e]'s for [Nothing]. [host] and [address]
-    default to [-1], and [handle] to [0n]. *)
+  buffer
+(** [make d e] is the first buffer over all of the owner's memory record of a
+    new lifetime of [e] on [d], with no token, and the first claim of the
+    lifetime ({!first_claim}). The memory has the size of [keep]'s bigarray, or
+    [e]'s for [Nothing]. [host] and [address] default to [-1], and [handle] to
+    [0n]. *)
 
 val word : int
 (** [word] is {!Rig.word}, the bytes of the unit rig orders memory by. *)
@@ -168,9 +168,6 @@ val word : int
 val whole : int -> int
 (** [whole n] is [n] rounded up to a multiple of {!word}: the bytes rig asks
     a driver for, and counts in the host's budget, for [n] bytes. *)
-
-val whole_of : memory -> buffer
-(** [whole_of m] is the buffer over all of [m]. *)
 
 val locate : region -> Rig_edge.location
 (** [locate r] is where [r] lies, as its driver states it. Raises
@@ -217,42 +214,50 @@ val stored : alloc -> ('a -> 'b) -> 'a -> 'b
 
 (** {1:claims Claim words}
 
-    An allocation's [count] is one word, so that a claim, a take, a hold and an
-    export are each one compare-and-set with one winner. A word from zero up
-    holds a bit and two counts. Bit 0 ({!outside}) is set once something outside
-    the claims reaches the memory: the bigarray {!Rig.Buffer.of_bigarray} was
-    given, an io library's region, which is the only memory that admits only
-    reads, an array {!Rig.Buffer.export} made, or a value {!Rig.Buffer.share}
-    marked. The read claims count from bit 1, and the holds of
-    {!Rig.Buffer.val-keep} from bit 32. A take or a free ({!Rig.Buffer.take},
-    {!Rig.Buffer.free}) turns only the word 0 into -1, for one C call that
-    checks its buffers, raises their generations and gives each word back 0; a
-    claim, hold or mark that meets -1 waits the call out. {!make} sets the bit.
-*)
+    A claim's [word] ({!Def.claim}) is one word, so that a claim, a step and a
+    mark are each one compare-and-set with one winner. A word from zero up holds
+    a bit and a count. Bit 0 ({!outside}) is set once something outside the
+    claims reaches the memory: the bigarray {!Rig.Buffer.of_bigarray} was given,
+    an io library's region, which is the only memory that admits only reads, an
+    array {!Rig.Buffer.export} made, or a value {!Rig.Buffer.share} marked. The
+    read claims and the claims of a {!Rig.Buffer.val-keep} count from bit 1, and
+    the unborrows under way of the buffers on the claim from bit 40. A take, a
+    free or an unborrow turns only the word 0 into -1, for one C step that ends
+    the claim, storing its reason, or gives the word back 0. An ended claim's
+    word is -2, for good: a claim that meets it is refused, and one that meets
+    -1 waits the step out, as a take or a free waits out unborrows. A buffer's
+    claims are its own and, for a borrow's, its lease's ({!Def.lease}). *)
 
 val outside : int
 (** [outside] is bit 0, set for memory outside the claims. *)
 
-val admits : int -> access
-(** [admits g] is what the buffers of the generation [g] admit: [Read] iff
-    [g] is odd. The first generation of memory that admits only reads is 1,
-    others' 0, and a take or a free raises it by 2. *)
+val is_live : buffer -> bool
+(** [is_live b] is [true] iff neither of [b]'s claims ended. *)
+
+val why : buffer -> string
+(** [why b] is the reason given to the take, free or unborrow that killed [b],
+    [""] if [b] is live. *)
+
+val word_of : claim -> int
+(** [word_of c] is [c]'s word. *)
+
+val first_claim : keep -> entry -> claim
+(** [first_claim k e] is the claim of a new lifetime of [e] that keeps [k],
+    outside the claims for a bigarray's and an io library's memory. *)
 
 val hold_token : holds -> token
-(** [hold_token h] is a token that puts [h] on the list of holds once
-    collected, whose holds the next {!drain} of any device then releases,
-    those taken over memory still live. Raises [Stdlib.Out_of_memory] if the
-    C heap has no room for it. *)
+(** [hold_token h] is a token that puts [h] on the list of holds once collected,
+    whose claims the next {!drain} of any device then ends. Raises
+    [Stdlib.Out_of_memory] if the C heap has no room for it. *)
 
 val no_hold : token
 (** [no_hold] is the hold of no buffer, which releases nothing. *)
 
 val release_hold_now : token -> holds -> unit
-(** [release_hold_now t h] releases the holds of [h], whose token is [t],
-    now, for a caller that gives them up: [t]'s record goes on the list of
-    holds with none left to release. Each hold is released once, however many
-    calls on any domains run it, and [t]'s collection then does nothing. It
-    takes no lock. *)
+(** [release_hold_now t h] ends the claims of [h], whose token is [t], now, for
+    a caller that gives them up: [t]'s record goes on the list of holds with
+    none left to end. They end once, however many calls on any domains run it,
+    and [t]'s collection then does nothing. It takes no lock. *)
 
 val release_early : alloc -> unit
 (** [release_early a] returns the memory of [a], whose buffers are dead, as
@@ -261,21 +266,30 @@ val release_early : alloc -> unit
     keeps a reference on the entry's stamps until it is collected, so a walk
     of them that began before the release reads live memory. *)
 
-val claim_add : buffer -> unit
-(** [claim_add b] adds a read claim to [b]'s memory, with no check of [b],
-    waiting out a take or free under way. A borrow's claim counts on its
-    lease too ({!section-leases}). It tries one compare-and-set and retries
-    in C, so in native code nothing in it polls or allocates, contended or
-    not. In bytecode its application polls before it claims, so a handler
-    that drops a sequence of claims counts those taken. *)
+val claim : buffer -> bool
+(** [claim b] adds a read claim to each of [b]'s claims and is [true], or is
+    [false], holding none, if one of them ended. It waits out a step under way.
+    It tries one compare-and-set and claims in C otherwise, so in native code
+    nothing in it polls or allocates, contended or not. In bytecode its
+    application polls before it claims, so a handler that drops a sequence of
+    claims counts those taken. *)
+
+val end_claims : buffer list -> string -> bool -> int
+(** [end_claims bs why lost] is the step of {!Rig.Buffer.take} and
+    {!Rig.Buffer.free}: [-1] if it ended the claim of every buffer of [bs] with
+    the reason [why], [-2] if a claim or the bit of memory outside the claims
+    held one of their words or a memory is twice in [bs], or the index of a
+    buffer it found dead or, with [lost], lost, having changed nothing. It waits
+    out another step under way. It runs no OCaml code and allocates nothing, but
+    records [why] with [caml_modify]. *)
 
 external claim_drop : buffer -> unit = "caml_rig_claim_drop" [@@noalloc]
 (** [claim_drop b] ends a read claim on [b]'s memory, in C, so no poll point
     comes between a section's end and the claim's. *)
 
-val mark_outside : alloc -> unit
-(** [mark_outside a] marks [a]'s memory outside the claims for good, waiting
-    out a take or free under way. *)
+val mark_outside : claim -> unit
+(** [mark_outside c] marks the memory of [c]'s buffers outside the claims for
+    good, waiting out a step under way. It marks nothing once [c] ended. *)
 
 val mark_reached : entry -> unit
 (** [mark_reached e] keeps [e] out of its owner's cache for good, since
@@ -305,10 +319,6 @@ val mark_reached : entry -> unit
     keeps it until the memory returns: rig's staging memory, and memory the host does
     not page that a copy reaches ({!reach_kept}). The memory's return gives
     back every mapping still held. *)
-
-val lease_ended : memory -> bool
-(** [lease_ended m] is whether [m] is a borrow's whose lease an unborrow
-    ended. *)
 
 val end_lease : token -> unit
 (** [end_lease t] puts the release record of [t], a lease's token, on its
@@ -357,11 +367,11 @@ val prefetch : device -> memory -> at:int -> len:int -> unit
     it from [at] ahead, unless [d] is the host. It drops the library's
     [Sys_error]. *)
 
-val of_io : device -> io_region -> access:access -> int -> memory
-(** [of_io d r ~access n] is a memory record over [n] bytes of the region [r]
-    an io library gave the io device [d], admitting [access], after draining
-    [d]. Its memory starts outside the claims and counts in no budget.
-    Raises {!Dev.Lost} if [d] is lost. *)
+val of_io : device -> io_region -> access:access -> int -> buffer
+(** [of_io d r ~access n] is the first buffer over a memory record over [n]
+    bytes of the region [r] an io library gave the io device [d], admitting
+    [access], after draining [d]. Its memory starts outside the claims and
+    counts in no budget. Raises {!Dev.Lost} if [d] is lost. *)
 
 (** {1:allocation Allocation and drains}
 
@@ -442,17 +452,17 @@ val kernel_entry : image -> string -> Rig_edge.entry option
     ({!section-allocation}). Raises {!Dev.Out_of_memory} if it still has none
     after the last. *)
 
-val alloc : device -> Rig_edge.memory -> int -> memory
-(** [alloc d kind n] is the owner's memory record of a new lifetime of a new
-    entry of [n] bytes of [d]'s memory of [kind], with its token. It drains [d],
-    then takes the memory from [d]'s cache or from its driver within the budget
-    the memory counts in, and on a refusal runs the ladder. Each try returns
-    what every device's cache held through an epoch that ended
-    ({!section-epochs}) after it looks in [d]'s cache and before it asks the
-    driver. Memory from the driver is recorded in its token before the driver is
-    asked. Raises {!Dev.Out_of_memory} immediately if [n] exceeds the budget the
-    memory counts in, and {!Dev.Lost}, giving the entry back, if [d]'s slot was
-    freed meanwhile. *)
+val alloc : device -> Rig_edge.memory -> int -> buffer
+(** [alloc d kind n] is the first buffer over the owner's memory record of a new
+    lifetime of a new entry of [n] bytes of [d]'s memory of [kind], with its
+    token. It drains [d], then takes the memory from [d]'s cache or from its
+    driver within the budget the memory counts in, and on a refusal runs the
+    ladder. Each try returns what every device's cache held through an epoch
+    that ended ({!section-epochs}) after it looks in [d]'s cache and before it
+    asks the driver. Memory from the driver is recorded in its token before the
+    driver is asked. Raises {!Dev.Out_of_memory} immediately if [n] exceeds the
+    budget the memory counts in, and {!Dev.Lost}, giving the entry back, if
+    [d]'s slot was freed meanwhile. *)
 
 val code_entry : device -> int -> ('a, 'r, 'i) loading -> entry
 (** [code_entry d n l] is a new entry of [n] bytes of [d]'s [Device] memory,

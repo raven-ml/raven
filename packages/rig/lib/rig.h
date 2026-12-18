@@ -107,8 +107,8 @@ enum rig_claim {
                    only reads (Rig.Buffer.access) */
 };
 
-/* Claims [b]'s memory for [access]. It claims, then checks [b] under the
-   claim, and undoes the claim on RIG_DEAD and RIG_READ_ONLY. It is
+/* Claims [b]'s memory for [access], and holds no claim on RIG_DEAD and
+   RIG_READ_ONLY. It is
    RIG_CLAIMED if the work submitted before the claim that the access must
    follow is done, as Rig.Buffer.wait states it; work
    submitted after it is the caller's to exclude. It is RIG_WAIT, holding
@@ -134,9 +134,11 @@ RIG_EXTERN enum rig_claim rig_buffer_claim(value b, enum rig_access access);
    among others; the claim stays held either way. */
 RIG_EXTERN caml_result rig_buffer_wait(value b, enum rig_access access);
 
-/* Ends a claim that rig_buffer_claim made; [b] may be dead. Ending a
-   claim the caller does not hold ends another reader's. If [b]'s memory
-   holds no read claim, it aborts the process. */
+/* Ends a claim that rig_buffer_claim made through [b], or through a buffer
+   that shares its claims: one that views, through Rig.Buffer.view, the
+   buffer [b] views or is. Buffers over the same memory from another take or
+   borrow do not share them. Ending a claim the caller does not hold ends
+   another reader's. */
 RIG_EXTERN void rig_buffer_release(value b);
 
 /* Claims the memory of buffers[0..n) for access[k], every claim or none,

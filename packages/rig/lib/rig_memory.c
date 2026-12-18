@@ -4,10 +4,8 @@
   ---------------------------------------------------------------------------*/
 
 /* The readers of buffers rig.h declares. Nothing here blocks but
-   rig_buffer_wait, which runs Rig.Buffer.wait. A claim that meets a take or
-   a free under way spins until that step ends. An unborrow, a take or a
-   free that meets an unborrow between its two steps spins until that
-   unborrow ends the lease or yields. */
+   rig_buffer_wait, which runs Rig.Buffer.wait. A claim, a take, a free or
+   an unborrow that meets another step under way spins until it ends. */
 
 #include <string.h>
 
@@ -56,29 +54,21 @@ value caml_rig_set_bytes(value v_b, value v_j, value v_n, value v_c) {
 
 /* Reading buffers
 
-   A buffer is the record { mem; offset; length; generation }, its
-   memory { dev; host; address; handle; alloc; lease }, its lease, the
-   immediate [Unleased] or a borrow's block [Lease { count; why; ... }], its
-   allocation { owner; host; count; generation; why; entry; token; keep;
+   A buffer is the record { mem; offset; length; claim }, its claim
+   { word; why }, its memory { dev; host; address; handle; alloc; lease },
+   its lease, the immediate [Unleased] or a borrow's block
+   [Lease { claim; on; ... }], its allocation { owner; host; entry; token; keep;
    ... }, the allocation's entry { owner; backing; bytes; access; stamps;
    ... } and a device { index; opened; name; machine; ... }, as rig's Def
    module lays them out. */
 
 enum { DEVICE_INDEX, DEVICE_OPENED, DEVICE_NAME, DEVICE_MACHINE };
-enum { BUFFER_MEM, BUFFER_OFFSET, BUFFER_LENGTH, BUFFER_GEN };
+enum { BUFFER_MEM, BUFFER_OFFSET, BUFFER_LENGTH, BUFFER_CLAIM };
+enum { CLAIM_WORD, CLAIM_WHY };
 enum { MEMORY_DEV, MEMORY_HOST, MEMORY_ADDRESS, MEMORY_HANDLE, MEMORY_ALLOC,
        MEMORY_LEASE };
-enum { LEASE_COUNT, LEASE_WHY };
-
-/* What a lease's end adds to its count, past every count of its claims, as
-   Memory.lease_end. An unborrow holds the count at LEASE_MARK, also past
-   every count of claims, while it stores its reason: a count from
-   LEASE_MARK and below LEASE_END is an unborrow under way, which claims read
-   as live. */
-#define LEASE_END ((intnat)1 << 40)
-#define LEASE_MARK (LEASE_END / 2)
-enum { ALLOC_OWNER, ALLOC_HOST, ALLOC_COUNT, ALLOC_GEN, ALLOC_WHY,
-       ALLOC_ENTRY, ALLOC_TOKEN, ALLOC_KEEP };
+enum { LEASE_CLAIM, LEASE_ON };
+enum { ALLOC_OWNER, ALLOC_HOST, ALLOC_ENTRY, ALLOC_TOKEN, ALLOC_KEEP };
 
 /* The tag of an allocation's keep [Bigarray _], the caller's bigarray, its
    second constructor with an argument, after [Heap _]. */
@@ -90,16 +80,18 @@ enum { ALLOC_OWNER, ALLOC_HOST, ALLOC_COUNT, ALLOC_GEN, ALLOC_WHY,
 enum { ENTRY_OWNER, ENTRY_BACKING, ENTRY_BYTES, ENTRY_ACCESS, ENTRY_STAMPS,
        ENTRY_MAPS, ENTRY_UNMAPS, ENTRY_PAGES };
 
-/* The claim word as rig's Memory module lays it out: from 0 up, a bit for
-   memory outside the claims, the step per read claim from bit 1 and the step
-   per hold from bit 32; CLAIM_TAKING while a take or a free holds the
-   memory, which only an empty word becomes. */
+/* A claim's word as rig's Memory module lays it out: from 0 up, a bit for
+   memory outside the claims, the step per claim from bit 1 and the step per
+   unborrow under way from bit 40; CLAIM_STEP while a take, a free or an
+   unborrow holds it, which only an empty word becomes; CLAIM_ENDED once one
+   ended the claim, for good. */
 #define CLAIM_ONE 2
-#define CLAIM_HOLD ((intnat)1 << 32)
-#define CLAIM_TAKING (-1)
+#define CLAIM_UNBORROW ((intnat)1 << 40)
+#define CLAIM_STEP (-1)
+#define CLAIM_ENDED (-2)
 
-/* A spin's pause while another domain's take or free holds a word at
-   CLAIM_TAKING: the core's hint that it spins, as rig's pool spins. */
+/* A spin's pause while another domain's step holds a word at CLAIM_STEP:
+   the core's hint that it spins, as rig's pool spins. */
 static inline void relax(void) {
 #if defined(__x86_64__) || defined(__i386__)
   __builtin_ia32_pause();
@@ -116,7 +108,7 @@ static value load_field(value v, int i) {
                               memory_order_relaxed);
 }
 
-/* The allocation [b] lies in, and its claim word. */
+/* The allocation [b] lies in. */
 static value alloc_of(value b) {
   return Field(Field(b, BUFFER_MEM), MEMORY_ALLOC);
 }
@@ -127,63 +119,73 @@ static value lease_of(value b) {
   return Field(Field(b, BUFFER_MEM), MEMORY_LEASE);
 }
 
-/* The count of a borrow's buffer [b]'s lease. */
-static _Atomic value *lease_count(value b) {
-  return (_Atomic value *)&Field(lease_of(b), LEASE_COUNT);
+static _Atomic value *word_of(value c) {
+  return (_Atomic value *)&Field(c, CLAIM_WORD);
 }
 
-/* Whether an unborrow ended [b]'s lease. It stores the reason first. */
-static int lease_ended(value b) {
-  return Is_block(lease_of(b)) &&
-         Long_val(atomic_load_explicit(lease_count(b), memory_order_acquire)) >=
-             LEASE_END;
+/* [b]'s claims: its own, and its lease's, Val_unit where it has none. */
+static value claim_of(value b) { return Field(b, BUFFER_CLAIM); }
+
+static value lease_claim(value b) {
+  value l = lease_of(b);
+  return Is_block(l) ? Field(l, LEASE_CLAIM) : Val_unit;
 }
 
-/* Counts a claim, a hold, a take or a free through a borrow's [b] on its
-   lease, which an unborrow refuses while it holds, and ends one. A count
-   past an end only marks claims that will find the borrow dead. Other
-   buffers have none. */
-static void lease_take(value b) {
-  if (Is_block(lease_of(b)))
-    atomic_fetch_add_explicit(lease_count(b), Val_long(1) - Val_long(0),
-                              memory_order_acquire);
+static int ended(value c) {
+  return atomic_load_explicit(word_of(c), memory_order_acquire) ==
+         Val_long(CLAIM_ENDED);
 }
 
-static void lease_give(value b) {
-  if (Is_block(lease_of(b)))
-    atomic_fetch_sub_explicit(lease_count(b), Val_long(1) - Val_long(0),
-                              memory_order_release);
-}
-
-static _Atomic value *claim_word(value b) {
-  return (_Atomic value *)&Field(alloc_of(b), ALLOC_COUNT);
-}
-
-/* Adds [step] to [word] once no take or free holds it at CLAIM_TAKING,
-   spinning while one does. The compare-and-set acquires, so the checks
-   after it see what such a step published. The loop is in C, so nothing
-   polls between its read and its add. */
-static void add_settled(_Atomic value *word, intnat step) {
+/* Adds [step] to [c]'s word once no step holds it at CLAIM_STEP, spinning
+   while one does: whether it did, which it does not once [c] ended. The
+   compare-and-set acquires. The loop is in C, so nothing polls between its
+   read and its add. */
+static int add_live(value c, intnat step) {
+  _Atomic value *word = word_of(c);
   value w = atomic_load_explicit(word, memory_order_relaxed);
   for (;;) {
-    if (Long_val(w) < 0) {
+    if (Long_val(w) >= 0) {
+      if (atomic_compare_exchange_weak_explicit(
+              word, &w, Val_long(Long_val(w) + step), memory_order_acquire,
+              memory_order_relaxed))
+        return 1;
+    } else if (w == Val_long(CLAIM_ENDED))
+      return 0;
+    else {
       relax();
       w = atomic_load_explicit(word, memory_order_relaxed);
-    } else if (atomic_compare_exchange_weak_explicit(
-                   word, &w, Val_long(Long_val(w) + step),
-                   memory_order_acquire, memory_order_relaxed))
-      return;
+    }
   }
 }
 
-/* Whether a take or free raised [b]'s memory's generation from [b]'s own. */
-static int raised(value b) {
-  return Long_val(load_field(alloc_of(b), ALLOC_GEN)) !=
-         Long_val(Field(b, BUFFER_GEN));
+/* Ends a claim on [c]: one subtraction of the tagged step. If [c] held no
+   claim, the word the subtraction left matches none of the claims' states,
+   so the process aborts. */
+static void word_end(value c, const char *who) {
+  value w = atomic_fetch_sub_explicit(
+      word_of(c), Val_long(CLAIM_ONE) - Val_long(0), memory_order_release);
+  if (Long_val(w) % CLAIM_UNBORROW < CLAIM_ONE)
+    caml_fatal_error("%s: no read claim to end", who);
 }
 
-/* Whether [b] is dead: raised, or an unborrow ended its lease. */
-static int dead(value b) { return raised(b) || lease_ended(b); }
+/* A claim on each of [b]'s claims: whether [b] is live, holding none
+   otherwise. */
+static int claim_add(value b) {
+  if (!add_live(claim_of(b), CLAIM_ONE)) return 0;
+  value l = lease_claim(b);
+  if (l != Val_unit && !add_live(l, CLAIM_ONE)) {
+    word_end(claim_of(b), "claim_add");
+    return 0;
+  }
+  return 1;
+}
+
+/* Ends a claim through [b]: its lease's, then its own. */
+static void claim_end(value b, const char *who) {
+  value l = lease_claim(b);
+  if (l != Val_unit) word_end(l, who);
+  word_end(claim_of(b), who);
+}
 
 void *rig_buffer_host(value b) {
   value mem = Field(b, BUFFER_MEM);
@@ -344,13 +346,14 @@ value caml_rig_span_first_byte(value b) {
   return Val_long(caml_rig_span_first(b));
 }
 
+/* As Memory.why: the lease's reason if its unborrow ended it under [b]'s
+   claim, else the claim's. */
 const char *rig_buffer_why(value b) {
-  value alloc = alloc_of(b);
-  value g = atomic_load_explicit((_Atomic value *)&Field(alloc, ALLOC_GEN),
-                                 memory_order_acquire);
-  if (Long_val(g) != Long_val(Field(b, BUFFER_GEN)))
-    return String_val(Field(alloc, ALLOC_WHY));
-  if (lease_ended(b)) return String_val(Field(lease_of(b), LEASE_WHY));
+  value l = lease_of(b), c = claim_of(b);
+  if (Is_block(l) && ended(Field(l, LEASE_CLAIM)) &&
+      Field(l, LEASE_ON) == c)
+    return String_val(Field(Field(l, LEASE_CLAIM), CLAIM_WHY));
+  if (ended(c)) return String_val(Field(c, CLAIM_WHY));
   return NULL;
 }
 
@@ -423,7 +426,7 @@ value caml_rig_stamps_folded(value v_st) {
 /* The work an access of the live [b] must follow, its every use if
    [every], else each device's last write: RIG_LOST if [b]'s device or its
    memory's owner is lost, else as follow_stamps answers. The caller holds
-   [b]'s word, so no free returns the stamps meanwhile. */
+   a claim of [b] or its words, so no free returns the stamps meanwhile. */
 static inline __attribute__((always_inline)) enum rig_claim
 followed(value b, int every) {
   value dev = Field(Field(b, BUFFER_MEM), MEMORY_DEV);
@@ -436,23 +439,16 @@ followed(value b, int every) {
   return s == NULL ? RIG_CLAIMED : follow_stamps(s, every);
 }
 
-/* Claims first, then checks [b] under the claim: the compare-and-set
-   follows the release of any take that raised the generation, so the
-   checks see it and the stamps. Work that is not done keeps the claim: the
-   caller waits under it, so no take writes the memory between the wait and
-   the access, and a loss's wait raises it. Inlined into each claim of a
-   list's buffers. */
+/* A claim refuses an ended claim, so a claimed buffer is live. Work that is
+   not done keeps the claim: the caller waits under it, so no take writes
+   the memory between the wait and the access, and a loss's wait raises
+   it. Inlined into each claim of a list's buffers. */
 static inline __attribute__((always_inline)) enum rig_claim
 claim_checked(value b, enum rig_access access, int every) {
-  /* A buffer admits only reads iff its generation is odd. */
-  if (access == RIG_READ_WRITE && (Long_val(Field(b, BUFFER_GEN)) & 1))
+  if (access == RIG_READ_WRITE &&
+      Field(load_field(alloc_of(b), ALLOC_ENTRY), ENTRY_ACCESS) == Val_int(0))
     return RIG_READ_ONLY;
-  add_settled(claim_word(b), CLAIM_ONE);
-  lease_take(b);
-  if (dead(b)) {
-    rig_buffer_release(b);
-    return RIG_DEAD;
-  }
+  if (!claim_add(b)) return RIG_DEAD;
   return followed(b, every);
 }
 
@@ -474,31 +470,20 @@ caml_result rig_buffer_wait(value b, enum rig_access access) {
   return caml_callback2_res(*f, b, Val_int(access));
 }
 
-/* A read claim on [v_b]'s memory, with no check of [v_b], for
-   Memory.claim_add once its own compare-and-set failed, to another
-   domain's claim or to a take or free under way. */
-value caml_rig_claim_add(value v_b) {
-  add_settled(claim_word(v_b), CLAIM_ONE);
-  return Val_unit;
+/* A read claim through [v_b] for Memory.claim, once its own
+   compare-and-set failed: whether [v_b] is live. */
+value caml_rig_claim_add(value v_b) { return Val_bool(claim_add(v_b)); }
+
+/* The claim of [v_b]'s lease for Memory.claim, which holds a claim of [v_b]'s
+   own and whose compare-and-set on the lease's failed: whether [v_b] is
+   live, holding neither claim otherwise. */
+value caml_rig_lease_claim_add(value v_b) {
+  if (add_live(lease_claim(v_b), CLAIM_ONE)) return Val_true;
+  word_end(claim_of(v_b), "caml_rig_lease_claim_add");
+  return Val_false;
 }
 
-/* Ends a read claim on [b]'s memory's word: one subtraction of the tagged
-   step. If the word's read claims were none, the word the subtraction left
-   matches none of the claims' states, so the process aborts. */
-static void word_end(value b, const char *who) {
-  value w = atomic_fetch_sub_explicit(
-      claim_word(b), Val_long(CLAIM_ONE) - Val_long(0), memory_order_release);
-  if (Long_val(w) < 0 || (Long_val(w) & (CLAIM_HOLD - 1)) < CLAIM_ONE)
-    caml_fatal_error("%s: no read claim to end", who);
-}
-
-/* Ends a read claim through [b]: its lease's count, then the word's. */
-static void claim_end(value b, const char *who) {
-  lease_give(b);
-  word_end(b, who);
-}
-
-/* Ends a read claim of Memory.claim_add. */
+/* Ends a read claim of Memory.claim. */
 value caml_rig_claim_drop(value v_b) {
   claim_end(v_b, "caml_rig_claim_drop");
   return Val_unit;
@@ -524,282 +509,216 @@ int rig_buffers_claim(int n, const value *buffers,
   return -1;
 }
 
-/* Takes and frees
+/* Steps
 
-   A take or a free holds each word it needs at CLAIM_TAKING, which only an
-   empty word becomes: no claim, hold or bit. Under it, the step checks its
-   buffer, records the reason, raises the generation by 2 from the buffer's
-   own, and gives the word back empty, generation first. A claim, hold or
-   mark that meets CLAIM_TAKING spins until the word comes back, so its
-   compare-and-set follows the raise and its check finds every earlier
-   buffer dead. Under a borrow's word, the step also counts on the borrow's
-   lease, as a claim does, so that an unborrow beside it either yields or
-   sees the raise (lease_give_settled). A step never waits while it holds a
-   word, so whatever a spinner holds, the step it waits for ends. */
+   A take or a free is one step. It holds the word of each claim it ends at
+   CLAIM_STEP, which only an empty word becomes: no claim or bit. Under them
+   it checks each buffer, then ends each claim, its reason first, or gives
+   every word back, changing nothing. A claim or mark that meets CLAIM_STEP
+   spins until the word comes back, and one that meets CLAIM_ENDED is
+   refused. A step never waits while it holds a word, so whatever a spinner
+   holds, the step it waits for ends.
 
-/* Raises [b]'s memory's generation by 2 from [b]'s own, with the reason
-   [why] first, so that a buffer found dead shows it. Its buffers then admit
-   what [b] admits (Memory.admits). The caller holds the word. */
-static void raise_generation(value b, value why) {
-  value alloc = alloc_of(b);
-  caml_modify(&Field(alloc, ALLOC_WHY), why);
-  atomic_store_explicit((_Atomic value *)&Field(alloc, ALLOC_GEN),
-                        Val_long(Long_val(Field(b, BUFFER_GEN)) + 2),
-                        memory_order_release);
-}
+   An unborrow counts on its buffer's claim, which a step waits out as it
+   waits out a held word, so no step ends the claim meanwhile, and holds its
+   lease's word to end it. It records the claim it ended the lease
+   under, so the reason of each buffer is that of the call that killed it:
+   the unborrow's for the buffers on that claim, and a take's or a free's
+   for those on an earlier one, dead before. */
 
-/* Holds the empty [word] at CLAIM_TAKING: whether it was empty. Otherwise
-   [*seen] is the word it found. Both reads acquire, so the caller's check of
-   its buffer sees the raise of any step whose word it read: a claim that
-   [*seen] counts may follow a free. */
+/* Holds the empty [word] at CLAIM_STEP: whether it was empty. Otherwise
+   [*seen] is the word it found. */
 static int hold_empty(_Atomic value *word, value *seen) {
   *seen = Val_long(0);
   return atomic_compare_exchange_strong_explicit(
-      word, seen, Val_long(CLAIM_TAKING), memory_order_acquire,
+      word, seen, Val_long(CLAIM_STEP), memory_order_acquire,
       memory_order_acquire);
 }
 
-static void give_back(_Atomic value *word) {
-  atomic_store_explicit(word, Val_long(0), memory_order_release);
+/* Ends the held claim [c] with the reason [why], stored first, so that a
+   buffer found dead shows it. */
+static void end_claim(value c, value why) {
+  caml_modify(&Field(c, CLAIM_WHY), why);
+  atomic_store_explicit(word_of(c), Val_long(CLAIM_ENDED),
+                        memory_order_release);
 }
 
-/* Spins until another step gives [word] back. */
+/* Whether a step that could not hold the word [w] waits it out: another
+   step holds it, or it counts unborrows alone. */
+static int waits(value w) {
+  return w == Val_long(CLAIM_STEP) ||
+         (Long_val(w) > 0 && Long_val(w) % CLAIM_UNBORROW == 0);
+}
+
+/* Spins while a step would wait [word] out. */
 static void await_given(_Atomic value *word) {
-  while (Long_val(atomic_load_explicit(word, memory_order_relaxed)) < 0)
-    relax();
+  while (waits(atomic_load_explicit(word, memory_order_relaxed))) relax();
 }
 
-/* Gives back the count a take or a free put on a borrow's [b] lease under
-   its word, once no unborrow is between its two steps. Such an unborrow
-   meets the count, so its second step fails and it backs out. A count
-   given back sooner would let that second step end the lease beside the
-   take's or free's success. An unborrow that marks the lease after the
-   count is given back sees the raise. While the count is on, no other
-   unborrow can mark the lease, so this waits for one at most. The caller
-   holds no word. */
-static void lease_give_settled(value b) {
-  if (!Is_block(lease_of(b))) return;
-  _Atomic value *count = lease_count(b);
-  for (;;) {
-    intnat n = Long_val(atomic_load_explicit(count, memory_order_acquire));
-    if (n < LEASE_MARK || n >= LEASE_END) break;
-    relax();
-  }
-  lease_give(b);
-}
+/* What the step of a take or a free answers when it ended every claim, and
+   when a word held a claim or bit; otherwise, the index of a buffer it
+   found dead or lost. STEP_BUSY is a try's answer alone: another step held
+   a word. */
+#define STEP_ALL (-1)
+#define STEP_USED (-2)
+#define STEP_BUSY (-3)
 
-/* Buffer.free's step: holds [v_b]'s word if it is empty, waiting out a take
-   or free under way, checks [v_b] live under it, and raises the generation
-   with the reason [v_why], so a claim that follows finds [v_b] dead. It is
-   1 if it freed the memory, 0 if a claim, hold or bit kept it, and 2 if
-   [v_b] is dead. */
-value caml_rig_buffer_free(value v_b, value v_why) {
-  _Atomic value *word = claim_word(v_b);
-  value seen;
-  while (!hold_empty(word, &seen)) {
-    if (Long_val(seen) >= 0) return Val_long(dead(v_b) ? 2 : 0);
-    await_given(word);
-  }
-  lease_take(v_b);
-  int live = !dead(v_b);
-  if (live) raise_generation(v_b, v_why);
-  give_back(word);
-  lease_give_settled(v_b);
-  return Val_long(live ? 1 : 2);
-}
-
-/* What the take step answers when it took every buffer, and when a word
-   held a claim, hold or bit; otherwise, the index of a buffer it found dead
-   or lost. TAKE_BUSY is a try's answer alone: another step held a word. */
-#define TAKE_ALL (-1)
-#define TAKE_USED (-2)
-#define TAKE_BUSY (-3)
-
-/* Whether [word] is that of one of the first [n] buffers of the list
+/* Whether [c] is the claim of one of the first [n] buffers of the list
    [bs]. */
-static int among(value bs, intnat n, _Atomic value *word) {
+static int among(value bs, intnat n, value c) {
   for (; n > 0; bs = Field(bs, 1), n--)
-    if (claim_word(Field(bs, 0)) == word) return 1;
+    if (claim_of(Field(bs, 0)) == c) return 1;
   return 0;
 }
 
-/* One try of the take step: holds each word of the buffers of [bs] in turn,
-   and stops at the first that is not empty. [*busy] is the word another
-   step held, for TAKE_BUSY. */
-static intnat take_try(value bs, value why, _Atomic value **busy) {
-  intnat held = 0, answer = TAKE_ALL;
-  for (value l = bs; l != Val_emptylist; l = Field(l, 1)) {
-    value b = Field(l, 0);
-    _Atomic value *word = claim_word(b);
-    value seen;
-    if (!hold_empty(word, &seen)) {
-      if (dead(b)) answer = held;
-      else if (Long_val(seen) >= 0 || among(bs, held, word)) answer = TAKE_USED;
+/* Gives back the words of the first [n] buffers of [bs]. */
+static void give_all(value bs, intnat n) {
+  for (; n > 0; bs = Field(bs, 1), n--)
+    atomic_store_explicit(word_of(claim_of(Field(bs, 0))), Val_long(0),
+                          memory_order_release);
+}
+
+/* One try of the step: holds the word of each buffer of [bs] in turn, and
+   stops at the first that is not empty or whose buffer is dead. The
+   buffer's lease cannot end under the hold, since an unborrow claims the
+   word first. [*busy] is the word another step held, for STEP_BUSY. */
+static intnat step_try(value bs, value why, int lost, _Atomic value **busy) {
+  intnat held = 0, answer = STEP_ALL, found = STEP_ALL;
+  value l;
+  for (l = bs; l != Val_emptylist; l = Field(l, 1), held++) {
+    value b = Field(l, 0), c = claim_of(b), lc = lease_claim(b), seen;
+    if (!hold_empty(word_of(c), &seen)) {
+      if (seen == Val_long(CLAIM_ENDED))
+        answer = held;
+      else if (!waits(seen) || among(bs, held, c))
+        answer = STEP_USED;
       else {
-        answer = TAKE_BUSY;
-        *busy = word;
+        *busy = word_of(c);
+        answer = STEP_BUSY;
       }
       break;
     }
-    lease_take(b);
-    held++;
-    if (answer == TAKE_ALL && (dead(b) || followed(b, 1) == RIG_LOST))
-      answer = held - 1;
+    if (lc != Val_unit && ended(lc)) {
+      answer = held++;
+      break;
+    }
+    if (lost && found == STEP_ALL && followed(b, 1) == RIG_LOST) found = held;
   }
-  if (answer == TAKE_ALL)
-    for (value l = bs; l != Val_emptylist; l = Field(l, 1))
-      raise_generation(Field(l, 0), why);
-  /* Every word goes back before any count, which may wait out an unborrow. */
-  intnat k = held;
-  for (value l = bs; k > 0; l = Field(l, 1), k--)
-    give_back(claim_word(Field(l, 0)));
-  for (value l = bs; held > 0; l = Field(l, 1), held--)
-    lease_give_settled(Field(l, 0));
-  return answer;
+  if (answer == STEP_ALL) answer = found;
+  if (answer != STEP_ALL) {
+    give_all(bs, held);
+    return answer;
+  }
+  for (l = bs; l != Val_emptylist; l = Field(l, 1))
+    end_claim(claim_of(Field(l, 0)), why);
+  return STEP_ALL;
 }
 
-/* Buffer.take's step over the buffers of the list [v_bs]: holds each one's
-   word if it is empty and checks the buffer under it, every use of the
-   memory meanwhile waiting. If every word was empty and every buffer is
-   live and its work no lost device's, it raises each generation with the
-   reason [v_why], then gives every word back; otherwise it gives back the
-   words it held, changing nothing. A word that is not empty answers before
-   a buffer found lost. A memory twice in [v_bs] finds its second word held
-   by the step itself: TAKE_USED. A word another step holds is waited for
-   with no word held, then the step tries again, so its answer is the one
-   it would give after that step. It allocates nothing, and a claim that
-   meets one of its words spins while one try holds them: for [n] buffers,
-   [n] compare-and-sets, counts on leases, checks and walks of stamps. With
-   its words given back, a try waits out at most one unborrow per borrowed
-   buffer (lease_give_settled). */
-value caml_rig_buffers_take(value v_bs, value v_why) {
+/* The step of Buffer.take and Buffer.free over the buffers of the list
+   [v_bs]: holds each one's word if it is empty, and checks it live and,
+   with [v_lost], its work no lost device's. If every word was empty and
+   every buffer live and, with [v_lost], no work lost, it ends each
+   buffer's claim with the reason [v_why], so that every buffer made before
+   is dead; otherwise it gives back the words it held, changing nothing. A
+   word that is not empty answers before a buffer found lost. A memory
+   twice in [v_bs] finds its second word held by the step itself:
+   STEP_USED. A word another step holds is waited for with no word held,
+   then the step tries again, so its answer is the one it would give after
+   that step. It allocates nothing, and a claim that meets one of its words
+   spins while one try holds them: for [n] buffers, [n] compare-and-sets,
+   and checks and walks of stamps. */
+value caml_rig_buffers_end(value v_bs, value v_why, value v_lost) {
   _Atomic value *busy = NULL;
   intnat answer;
-  while ((answer = take_try(v_bs, v_why, &busy)) == TAKE_BUSY)
+  while ((answer = step_try(v_bs, v_why, Bool_val(v_lost), &busy)) ==
+         STEP_BUSY)
     await_given(busy);
   return Val_long(answer);
 }
 
-/* Buffer.unborrow's step: ends [v_b]'s lease with the reason [v_why] where
-   no claim or hold through the borrow keeps it, so that the borrow's
-   buffers are dead and a claim through it that follows finds them so. The
-   memory's claims, of its other buffers, are not its. It moves the count
-   from none to LEASE_MARK, which keeps out every other unborrow, stores the
-   reason, then moves LEASE_MARK to LEASE_END, so a count from LEASE_END
-   always has its reason. A claim, hold, take or free that came between the
-   two keeps the count off LEASE_MARK: the step takes LEASE_MARK back and
-   yields to it. The second compare-and-set acquires, so the end follows the
-   accesses of a claim that came and went between them, and releases the
-   reason. Under the mark it checks [v_b]'s generation again: a take or free
-   that gave its count back before the mark raised it first
-   (lease_give_settled). It is 1 if it ended the lease, 0 if a claim, hold,
-   take or free through the borrow kept it, and 2 if [v_b] is dead. */
-value caml_rig_lease_free(value v_b, value v_why) {
-  if (raised(v_b)) return Val_long(2);
-  _Atomic value *count = lease_count(v_b);
-  value seen = Val_long(0);
-  while (!atomic_compare_exchange_strong_explicit(
-      count, &seen, Val_long(LEASE_MARK), memory_order_acquire,
-      memory_order_acquire)) {
-    if (Long_val(seen) >= LEASE_END) return Val_long(2);
-    if (Long_val(seen) < LEASE_MARK) return Val_long(0);
-    /* Another unborrow is between its two steps, which wait for nothing. */
-    relax();
-    seen = Val_long(0);
-  }
-  if (raised(v_b)) {
-    atomic_fetch_sub_explicit(count, Val_long(LEASE_MARK) - Val_long(0),
-                              memory_order_release);
-    return Val_long(2);
-  }
-  caml_modify(&Field(lease_of(v_b), LEASE_WHY), v_why);
-  value mark = Val_long(LEASE_MARK);
-  if (atomic_compare_exchange_strong_explicit(count, &mark, Val_long(LEASE_END),
-                                              memory_order_acq_rel,
-                                              memory_order_relaxed))
-    return Val_long(1);
-  atomic_fetch_sub_explicit(count, Val_long(LEASE_MARK) - Val_long(0),
-                            memory_order_release);
-  return Val_long(0);
-}
-
-/* Holds
-
-   A keep (Rig.Buffer.keep) holds its memory: it adds CLAIM_HOLD to the
-   word, waiting out a take or free under way, then checks its buffer live.
-   So either a take finds the hold and refuses, or the hold's check finds the
-   buffer dead. A keep's record marks each hold taken with a byte, which the
-   steps below set and clear with the word, so each hold is released once. */
-
-/* A hold's mark: taken, or being ended by a release; 0 once it has ended or
-   was never taken. */
-#define HOLD_TAKEN 1
-#define HOLD_ENDING 2
-
-static void unhold_word(_Atomic value *word) {
-  value w = atomic_fetch_sub_explicit(
-      word, Val_long(CLAIM_HOLD) - Val_long(0), memory_order_release);
-  if (Long_val(w) < CLAIM_HOLD)
-    caml_fatal_error("Rig.Buffer.release: no keep to end");
-}
-
-/* A hold of [b]'s memory, checked under it: false, holding nothing, if [b]
-   is dead. */
-static int hold_one(value b) {
-  _Atomic value *word = claim_word(b);
-  add_settled(word, CLAIM_HOLD);
-  lease_take(b);
-  if (dead(b)) {
-    lease_give(b);
-    unhold_word(word);
-    return 0;
-  }
-  return 1;
-}
-
-/* Holds the memory of each buffer [i] of [v_bs], and marks byte [i] of
-   [v_taken]: -1, or the index of the buffer refused, holding nothing. */
-value caml_rig_claim_holds(value v_bs, value v_taken) {
-  unsigned char *taken = Bytes_val(v_taken);
-  intnat n = (intnat)Wosize_val(v_bs);
-  for (intnat i = 0; i < n; i++) {
-    if (!hold_one(Field(v_bs, i))) {
-      for (intnat k = 0; k < i; k++) {
-        lease_give(Field(v_bs, k));
-        unhold_word(claim_word(Field(v_bs, k)));
-        taken[k] = 0;
-      }
-      return Val_long(i);
+/* Buffer.unborrow's step: ends [v_b]'s lease's claim with the reason [v_why]
+   where no claim through the borrow keeps it, so that the borrow's buffers
+   are dead and a claim through it that follows is refused. Its count on
+   [v_b]'s own claim keeps a take or free of the memory waiting until the
+   end, and fails if one ended the claim first. Another unborrow holding the
+   lease's word counts so too, and waits for nothing. It is 1 if it ended
+   the claim, 0 if a claim kept it, and 2 if [v_b] is dead. */
+value caml_rig_lease_end(value v_b, value v_why) {
+  value c = claim_of(v_b), l = lease_of(v_b), lc = Field(l, LEASE_CLAIM);
+  _Atomic value *word = word_of(lc);
+  value seen;
+  intnat answer = 1;
+  if (!add_live(c, CLAIM_UNBORROW)) return Val_long(2);
+  while (!hold_empty(word, &seen)) {
+    if (seen != Val_long(CLAIM_STEP)) {
+      answer = seen == Val_long(CLAIM_ENDED) ? 2 : 0;
+      break;
     }
-    taken[i] = HOLD_TAKEN;
+    await_given(word);
   }
-  return Val_long(-1);
+  if (answer == 1) {
+    caml_modify(&Field(l, LEASE_ON), c);
+    end_claim(lc, v_why);
+  }
+  atomic_fetch_sub_explicit(word_of(c),
+                            Val_long(CLAIM_UNBORROW) - Val_long(0),
+                            memory_order_release);
+  return Val_long(answer);
 }
 
-/* Ends the hold [v_i] of [v_taken] on the allocation [v_alloc]'s memory, if
-   it is taken, and its count on the lease it went through, [v_lease], which
-   is [Unleased] where it went through none or the lease was collected. A
-   release moves the mark from HOLD_TAKEN to HOLD_ENDING, ends the hold, then
-   clears the mark, so of two releases on two domains one ends the hold. The
-   other, finding HOLD_ENDING, spins until the mark clears: the first is
-   inside this call, which runs no OCaml code. Each returns once the hold has
+/* Keeps
+
+   A keep (Rig.Buffer.keep) claims each claim of its record, its buffers' and
+   their leases', in one step that runs no OCaml code, then marks the record
+   held, so a take either finds a claim and refuses, or ends a claim first
+   and the keep, refused, holds none. */
+
+/* The record's mark: held, or being ended by a release; 0 before and after,
+   or where it held nothing. */
+#define HOLDS_HELD 1
+#define HOLDS_ENDING 2
+enum { HOLDS_CLAIMS, HOLDS_MARK };
+
+static _Atomic value *held_of(value h) {
+  return (_Atomic value *)&Field(h, HOLDS_MARK);
+}
+
+/* Claims each claim of the record [v_h] and marks it held: whether it
+   did, holding none where one ended. */
+value caml_rig_claims_hold(value v_h) {
+  value cs = Field(v_h, HOLDS_CLAIMS);
+  mlsize_t n = Wosize_val(cs);
+  for (mlsize_t i = 0; i < n; i++)
+    if (!add_live(Field(cs, i), CLAIM_ONE)) {
+      while (i > 0) word_end(Field(cs, --i), "Rig.Buffer.keep");
+      return Val_false;
+    }
+  atomic_store_explicit(held_of(v_h), Val_long(HOLDS_HELD),
+                        memory_order_release);
+  return Val_true;
+}
+
+/* Ends the claims of the record [v_h] if it holds them. A release moves the
+   mark from HOLDS_HELD to HOLDS_ENDING, ends the claims, then clears the
+   mark, so of two releases on two domains one ends them. The other,
+   finding HOLDS_ENDING, spins until the mark clears: the first is inside
+   this call, which runs no OCaml code. Each returns once the claims have
    ended. */
-value caml_rig_claim_unhold(value v_taken, value v_i, value v_alloc,
-                            value v_lease) {
-  _Atomic unsigned char *mark =
-      (_Atomic unsigned char *)(Bytes_val(v_taken) + Long_val(v_i));
-  unsigned char seen = HOLD_TAKEN;
-  if (!atomic_compare_exchange_strong_explicit(mark, &seen, HOLD_ENDING,
+value caml_rig_claims_unhold(value v_h) {
+  _Atomic value *mark = held_of(v_h);
+  value seen = Val_long(HOLDS_HELD);
+  if (!atomic_compare_exchange_strong_explicit(mark, &seen,
+                                               Val_long(HOLDS_ENDING),
                                                memory_order_acquire,
                                                memory_order_acquire)) {
-    while (atomic_load_explicit(mark, memory_order_acquire) == HOLD_ENDING)
+    while (atomic_load_explicit(mark, memory_order_acquire) ==
+           Val_long(HOLDS_ENDING))
       relax();
     return Val_unit;
   }
-  if (Is_block(v_lease))
-    atomic_fetch_sub_explicit((_Atomic value *)&Field(v_lease, LEASE_COUNT),
-                              Val_long(1) - Val_long(0), memory_order_release);
-  unhold_word((_Atomic value *)&Field(v_alloc, ALLOC_COUNT));
-  atomic_store_explicit(mark, 0, memory_order_release);
+  value cs = Field(v_h, HOLDS_CLAIMS);
+  for (mlsize_t i = 0; i < Wosize_val(cs); i++)
+    word_end(Field(cs, i), "Rig.Buffer.release");
+  atomic_store_explicit(mark, Val_long(0), memory_order_release);
   return Val_unit;
 }

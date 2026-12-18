@@ -15,27 +15,18 @@ type dma = Rig_edge.dma =
   | Dmabuf of { fd : int; offset : int }
 type access = Def.access = Read | Read_write
 
-let generation (a : alloc) = Atomic.Loc.get [%atomic.loc a.generation]
+let is_live = Memory.is_live
+let dead b = if is_live b then None else Some (Memory.why b)
 
-(* A buffer is dead once a take or a free raised its memory's generation, or
-   its borrow's lease ended. *)
-let is_live b =
-  b.generation = generation b.mem.alloc && not (Memory.lease_ended b.mem)
+(* Only an io library's region admits only reads, and it is outside the claims,
+   so no take changes what its buffers admit. *)
+let access b = b.mem.alloc.entry.access
 
-let why b =
-  if b.generation <> generation b.mem.alloc then b.mem.alloc.why
-  else match b.mem.lease with Lease l -> l.lease_why | Unleased -> ""
-
-let dead b = if is_live b then None else Some (why b)
-let access b = Memory.admits b.generation
-
-let refuse_dead fn b = invalid_argf "Rig.%s: the buffer is dead: %s" fn (why b)
+let refuse_dead fn b =
+  invalid_argf "Rig.%s: the buffer is dead: %s" fn (Memory.why b)
 
 (* Inlined where it is called per buffer of a submit. *)
 let[@inline] check_live fn b = if not (is_live b) then refuse_dead fn b
-
-let of_memory mem length =
-  { mem; offset = 0; length; generation = generation mem.alloc }
 
 (* Whether its machine's host addresses all of [d]'s memory, which so has no
    [Pinned] memory: the host's own, a software device's, a driver's that
@@ -84,20 +75,17 @@ let create ?(memory = Device) d n =
       Memory.drain d;
       Dev.raise_lost d
     end;
-    let mem =
-      if n = 0 then begin
-        (* No memory: work of no bytes reads none, so 0 names it. *)
-        Memory.drain d;
-        Memory.make ~address:0 d Memory.no_entry
-      end
-      else
-        (* Where the host addresses [d]'s memory, Mapped memory is its own. *)
-        let memory =
-          if memory = Mapped && host_addresses d then Device else memory
-        in
-        Memory.alloc d memory n
-    in
-    of_memory mem n
+    if n = 0 then begin
+      (* No memory: work of no bytes reads none, so 0 names it. *)
+      Memory.drain d;
+      Memory.make ~address:0 d Memory.no_entry
+    end
+    else
+      (* Where the host addresses [d]'s memory, Mapped memory is its own. *)
+      let memory =
+        if memory = Mapped && host_addresses d then Device else memory
+      in
+      Memory.alloc d memory n
   end
 
 let of_io d m r ~access n =
@@ -105,15 +93,12 @@ let of_io d m r ~access n =
   if n < 0 then invalid_argf "Rig.Buffer.of_io: %d bytes is negative" n;
   if not (Dev.is_io d) then
     invalid_argf "Rig.Buffer.of_io: %s is no io device" d.name;
-  of_memory (Memory.of_io d (Io_region (m, r)) ~access n) n
+  Memory.of_io d (Io_region (m, r)) ~access n
 
 let of_bigarray ba =
-  let n = Bigarray.Array1.size_in_bytes ba in
   let addr = Memory.ba_address ba in
-  of_memory
-    (Memory.make ~keep:(Bigarray ba) ~host:addr ~address:addr Dev.host
-       Memory.no_entry)
-    n
+  Memory.make ~keep:(Bigarray ba) ~host:addr ~address:addr Dev.host
+    Memory.no_entry
 
 let device b = b.mem.dev
 let length b = b.length
@@ -173,11 +158,9 @@ let borrow d b =
     Some b
   end
   else begin
-    (* A read claim keeps a free from returning the memory while it maps: the
-       claim, then the checks under it, as every claim does. *)
-    Memory.claim_add b;
+    (* A read claim keeps a free from returning the memory while it maps. *)
+    if not (Memory.claim b) then refuse_dead "Buffer.borrow" b;
     match
-      check_live "Buffer.borrow" b;
       Memory.check b.mem;
       Memory.borrow d b
     with
@@ -290,9 +273,9 @@ let view_of fn ~export ~window (type a b) (k : (a, b) Bigarray.kind) b :
        elements"
       fn bytes b.offset size;
   if export then begin
-    Memory.mark_outside b.mem.alloc;
-    (* A take between the first check and the mark killed [b]: the memory
-       stays marked, which costs only its takes. *)
+    Memory.mark_outside b.claim;
+    (* A take between the first check and the mark ended [b]'s claim, which the
+       mark leaves as it is. *)
     check_live fn b
   end;
   let a = b.mem.alloc in
@@ -391,7 +374,7 @@ let dma b ~fn =
   | Driver_memory { region = Region { m; h; r = Some r; _ }; _ }
     when not a.owner.software ->
       let module D = (val m) in
-      Memory.mark_outside a;
+      Memory.mark_outside b.claim;
       check_live name b;
       let answer = Dev.counted a.owner Dev.Any (fun () -> D.dma h r ~fn) () in
       if Result.is_ok answer then Memory.mark_reached e;

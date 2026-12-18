@@ -390,13 +390,6 @@ and alloc = {
   owner : device;  (** The device whose memory it is. *)
   host : int;
       (** [owner]'s host address, [-1] if the host does not address it. *)
-  mutable count : int; [@atomic]
-      (** The claim word ({!Memory.section-claims}). *)
-  mutable generation : int; [@atomic]
-      (** Raised by each take or free, which kills the buffers of older
-          ones. Its low bit is set iff the buffers of the generation admit
-          only reads ({!Memory.admits}). *)
-  mutable why : string;  (** The last take's or free's reason. *)
   mutable entry : entry; [@atomic]
       (** The allocation's entry, {!Memory.no_entry} for host memory no
           device borrowed. Set under [owner]'s lock, and read without it: the
@@ -413,9 +406,9 @@ and alloc = {
       (** Its bytes: its bigarray's for host memory, its entry's otherwise.
           A free that lets [keep] go leaves it. *)
 }
-(** The type for one lifetime of an allocation, which every memory record
-    over it shares: its claim, and the token that releases its entry. A
-    cache hit wraps a reused entry in a new one. *)
+(** The type for one lifetime of an allocation, which every memory record over
+    it shares: its entry and the token that releases it. A cache hit wraps a
+    reused entry in a new one. *)
 
 and memory = {
   dev : device;  (** The device that reaches the allocation through it. *)
@@ -429,33 +422,38 @@ and memory = {
 (** The type for a device's reach of an allocation: the owner's, whose [dev]
     is [alloc]'s [owner], or a borrow's. *)
 
-(** The type for a reach's life: [Unleased] for a reach that lives as its
-    memory does, and a borrow's [Lease] ({!Rig.Buffer.borrow}), its own life
-    within its memory's, ended by {!Rig.Buffer.unborrow} or, through
-    [lease_token], its collection, with the range of the buffer the borrow
-    made. Its token, {!Memory.no_token} for a borrow that holds no mapping,
-    ends the borrow's hold of its mapping. C reads [lease_count] and
-    [lease_why], fields 0 and 1 of the [Lease] block, in this order. *)
+(** The type for a reach's life: [Unleased] for a reach that lives as its memory
+    does, and a borrow's [Lease] ({!Rig.Buffer.borrow}), its own life within its
+    memory's, with its claim, which {!Rig.Buffer.unborrow} ends, and the range
+    of the buffer the borrow made. Its token, {!Memory.no_token} for a borrow
+    that holds no mapping, ends the borrow's hold of its mapping once collected
+    or linked. C reads [lease_claim] and [lease_on], fields 0 and 1 of the
+    [Lease] block. *)
 and lease =
   | Unleased
   | Lease of {
-      mutable lease_count : int; [@atomic]
-          (** The claims and holds through the borrow and its takes and
-              frees under way, plus [lease_end] once an unborrow ended it,
-              which then makes the borrow's buffers dead. An unborrow under
-              way adds half [lease_end] while it stores [lease_why], which
-              reads as live. *)
-      mutable lease_why : string;
-          (** The unborrow's reason, set before its end by the one unborrow
-              under way. *)
+      lease_claim : claim;
+      mutable lease_on : claim;
+          (** The memory's claim the unborrow ended [lease_claim] under, set
+              before the end: the borrow's buffers on it died of the unborrow,
+              those on an earlier one of a take or a free. *)
       mutable lease_token : token;
       lease_offset : int;
       lease_length : int;
     }
 
-and buffer = { mem : memory; offset : int; length : int; generation : int }
-(** {!Rig.Buffer.t}: live while [generation] is its allocation's, whose low
-    bit says what it admits ({!Memory.admits}). *)
+and claim = { mutable word : int; [@atomic] mutable why : string }
+(** The type for claims: one life of the buffers that share it, ended at most
+    once, by a take, a free or an unborrow. The buffers over an allocation's
+    memory share a claim from one take to the next, and a borrow's buffers share
+    its lease's claim as well. [word] counts the claims on the life
+    ({!Memory.section-claims}), and [why] is the reason it ended, set before it
+    ends. C reads the fields in this order. A claim reaches no memory, so what
+    holds one keeps none from its return. *)
+
+and buffer = { mem : memory; offset : int; length : int; claim : claim }
+(** {!Rig.Buffer.t}: live while [claim] and its lease's claim, if any, are
+    ({!Memory.is_live}). *)
 
 (** The type for a half of a device's staging memory ({!Copy}), whose fields
     change under its device's lock, and its [buffer] and [cursor] also
@@ -481,13 +479,10 @@ and half = {
   stage : device;  (** The device whose [live] holds it. *)
 }
 
-type holds = { allocs : alloc Weak.t; leases : lease Weak.t; taken : Bytes.t }
-(** The type for the allocations a {!Rig.Buffer.val-keep} holds, by the index of
-    its buffer, and whether each hold is taken, ['\001'], which the C steps
-    that take and release a hold set. The allocations are weak, so a keep
-    keeps no memory from its return: a collected allocation needs no
-    release. [leases] holds the lease, also weakly, of each buffer that is
-    a borrow's, whose count the hold's release ends. *)
+type holds = { claims : claim array; mutable mark : int [@atomic] }
+(** The type for the claims a {!Rig.Buffer.val-keep} holds, each buffer's and
+    its lease's, and [mark], whether it holds them: [1], [2] while a release
+    ends them, [0] before and after. *)
 
 type image = { idev : device; loaded : loaded; itoken : token }
 (** {!Rig.Image.t}: its device, what the driver loaded, and the token that

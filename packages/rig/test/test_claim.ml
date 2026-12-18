@@ -1115,6 +1115,41 @@ let test_take_twice () =
   ignore (Sys.opaque_identity (B.create Rig.host B.paged_from));
   equal char 'c' (B.read b'' Bigarray.char (fun a -> a.{B.paged_from - 1}))
 
+(* Each buffer is dead with the reason of the call that killed it, whatever came
+   after. *)
+let test_reasons () =
+  let x = B.create Rig.host 8 in
+  let y = taken ~why:"donated to add" x in
+  let z = taken ~why:"donated to mul" y in
+  equal ~msg:"taken twice"
+    (list (option string))
+    [ Some "donated to add"; Some "donated to mul"; None ]
+    (deaths [ x; y; z ]);
+  let d = Result.get_ok (Rig.software "claim:reasons") in
+  let h = B.create Rig.host B.paged_from in
+  let b = require_some (B.borrow d h) in
+  equal ~msg:"unborrowed" bool true (B.unborrow ~why:"unborrowed" b);
+  let h' = taken ~why:"taken" h in
+  equal ~msg:"unborrowed, then its memory taken"
+    (list (option string))
+    [ Some "unborrowed"; Some "taken"; None ]
+    (deaths [ b; h; h' ]);
+  let b = require_some (B.borrow d h') in
+  let b' = taken ~why:"taken" b in
+  equal ~msg:"ended" bool true (B.unborrow ~why:"ended" b');
+  equal ~msg:"taken through the borrow, then its result unborrowed"
+    (list (option string))
+    [ Some "taken"; Some "taken"; Some "ended" ]
+    (deaths [ h'; b; b' ]);
+  let h = B.create Rig.host B.paged_from in
+  let b = require_some (B.borrow d h) in
+  equal ~msg:"unborrowed" bool true (B.unborrow ~why:"unborrowed" b);
+  equal ~msg:"freed" bool true (B.free ~why:"freed" h);
+  equal ~msg:"unborrowed, then its memory freed"
+    (list (option string))
+    [ Some "unborrowed"; Some "freed" ]
+    (deaths [ b; h ])
+
 (* The buffer the take gave is claimed. *)
 let test_dead_claims () =
   let b = B.create Rig.host 8 in
@@ -1829,6 +1864,8 @@ let tests =
           taken_cases taken_law;
         test "memory taken twice lives while its last buffer does"
           test_take_twice;
+        test "a buffer is dead with the reason of the call that killed it"
+          test_reasons;
         test "a dead buffer refuses claims and keeps" test_dead_claims;
         test "a take of memory a loss reaches raises and takes nothing"
           test_lost_take;

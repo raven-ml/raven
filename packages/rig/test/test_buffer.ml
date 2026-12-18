@@ -1164,14 +1164,17 @@ let test_free_dead () =
 
 (* A free of a borrow returns its memory, as a free of any buffer that spans it
    does: also of the buffer a take of the borrow gave. Every buffer over the
-   memory is then dead, and its mappings go once its work is done. *)
+   memory is then dead, each with the reason of the call that killed it, and its
+   mappings go once its work is done. *)
 let test_free_borrow () =
   let d, p = P.open_ "buffer:borrow-free" in
   let h = B.create Rig.host B.paged_from in
   let b = require_some (B.borrow d h) in
   let b' = require_some (Support.donated b) in
   equal ~msg:"freed" bool true (B.free b');
-  equal ~msg:"its memory's death" (option string) (Some "freed") (B.dead h);
+  equal ~msg:"its memory's death" (option string) (Some "donated") (B.dead h);
+  equal ~msg:"the taken borrow's death" (option string) (Some "freed")
+    (B.dead b');
   ignore (B.create Rig.host 0);
   ignore (B.create d 0);
   equal ~msg:"its mapping gone" (pair int int) (1, 0)

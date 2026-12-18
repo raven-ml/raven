@@ -1471,31 +1471,28 @@ module Buffer : sig
       ({!Rig_edge.Io.pages}). *)
 
   val free : ?why:string -> t -> bool
-  (** [free ~why b] tries to return [b]'s memory early, and is [false],
-      changing nothing, where {!take}[ ~why [b]] would be [None]: [b] does
-      not span its memory ({!spans}), something else claims it, it is
-      outside the claims, or it admits only [Read] ({!Rig.section-claims}).
-      Otherwise every buffer over the memory is dead with the reason [why]
-      (["freed"] by default), which {!dead} then answers, the memory returns
-      once the work using it is done, as collected memory does
-      ({!Rig.section-reclaim}), and it is [true]. A library that took [b]
-      for an operation passes the reason it took with, so that a later
-      refusal of the memory names that operation.
+  (** [free ~why b] tries to return [b]'s memory early, and is [false], changing
+      nothing, where {!take}[ ~why [b]] would be [None]: [b] does not span its
+      memory ({!spans}), something else claims it, it is outside the claims, or
+      it admits only [Read] ({!Rig.section-claims}). Otherwise every live buffer
+      over the memory is dead with the reason [why] (["freed"] by default),
+      which {!dead} then answers, the memory returns once the work using it is
+      done, as collected memory does ({!Rig.section-reclaim}), and it is [true].
 
       Raises [Invalid_argument] if [b] is dead. *)
 
   val unborrow : ?why:string -> t -> bool
   (** [unborrow ~why b] tries to end the borrow [b] early, and is [false],
-      changing nothing, if a claim or a hold through the borrow or one of
-      its views keeps it, such as a host access, a submit, a {!take} or a
-      {!val-free} through it on another domain, or a prepared submission that
-      names it ({!val-keep}). Otherwise every buffer of the borrow,
-      its views included, is dead with the reason [why] (["unborrowed"] by
-      default), which {!dead} then answers, the memory and its other
-      buffers live on, the borrow's hold of its mapping ends as at its
-      collection, and it is [true]. Claims of the memory through
-      its other buffers neither refuse it nor see it. A program ends a
-      borrow to unlock host memory it keeps.
+      changing nothing, if a claim or a hold through the borrow or one of its
+      views keeps it, such as a host access or a submit on another domain, or a
+      prepared submission that names it ({!val-keep}). Otherwise every live
+      buffer of the borrow, its views included, is dead with the reason [why]
+      (["unborrowed"] by default), which {!dead} then answers, the memory and
+      its other buffers live on, the borrow's hold of its mapping ends as at its
+      collection, and it is [true]. Claims of the memory through its other
+      buffers neither refuse it nor see it, and a take or free of the memory on
+      another domain waits for the unborrow. A program ends a borrow to unlock
+      host memory it keeps.
 
       Raises [Invalid_argument] if [b] is dead, is not a borrow on a device
       other than its memory's owner, or is a view of part of one. *)
@@ -1558,11 +1555,11 @@ module Buffer : sig
       itself. *)
 
   val dead : t -> string option
-  (** [dead b] is [Some why] if [b] is dead, where [why] is the reason its
-      memory was taken or freed with ({!take}, {!val-free}), or its borrow ended
-      with ({!unborrow}), and [None] otherwise. A
-      library that receives a buffer checks it first, so that it reports the
-      error itself. *)
+  (** [dead b] is [Some why] if [b] is dead, where [why] is the reason of the
+      call that killed it: the take or free of its memory ({!take}, {!val-free})
+      or the end of its borrow ({!unborrow}). It is [None] otherwise. A library
+      that receives a buffer checks it first, so that it reports the error
+      itself. *)
 
   (** {1:host_access Host access}
 
@@ -1937,25 +1934,25 @@ module Buffer : sig
       until a later release or [k]'s collection. *)
 
   val own : t -> bool
-  (** [own b] is [true] iff [b] is live, {!spans} its memory, and nothing
-      else claims that memory, as {!take} asks of each of its buffers. A
-      {!take} of [b] alone made now then takes the memory, or raises {!Lost}
-      as it does for a lost device's memory. [own] claims and changes
-      nothing and raises nothing, and it is [false] for a dead buffer. On
-      another domain a claim, a keep or a {!share} may follow the answer,
-      and while a take or a {!val-free} of the memory runs there the answer
-      is [false]. *)
+  (** [own b] is [true] iff [b] is live, {!spans} its memory, and nothing else
+      claims that memory, as {!take} asks of each of its buffers. A {!take} of
+      [b] alone made now then takes the memory, or raises {!Lost} as it does for
+      a lost device's memory. [own] claims and changes nothing and raises
+      nothing, and it is [false] for a dead buffer. On another domain a claim, a
+      keep or a {!share} may follow the answer, and while a take or a
+      {!val-free} of the memory, or an {!unborrow} of a borrow of it, runs there
+      the answer is [false]. *)
 
   val take : why:string -> t list -> t list option
   (** [take ~why bs] takes the memory of every buffer of [bs], or of none
       ({!Rig.section-claims}). It is [Some bs'] if each buffer {!spans} its
-      memory and nothing else claims any of that memory: no read claim or
-      keep, and no memory outside the claims or that admits only [Read].
-      Every buffer made over that memory until then is dead with the reason
-      [why], which {!dead} then answers, and [bs'] holds, in [bs]'s order,
-      the one live buffer over each memory, which admits writes. It is
-      [None] otherwise, and changes nothing. Two buffers of [bs] over one
-      memory each claim the other's, so [take] is [None] for them.
+      memory and nothing else claims any of that memory: no read claim or keep,
+      and no memory outside the claims or that admits only [Read]. Every live
+      buffer over that memory is dead with the reason [why], which {!dead} then
+      answers, and [bs'] holds, in [bs]'s order, the one live buffer over each
+      memory, which admits writes. It is [None] otherwise, and changes nothing.
+      Two buffers of [bs] over one memory each claim the other's, so [take] is
+      [None] for them.
 
       Raises [Invalid_argument] if a buffer of [bs] is dead, and {!Lost}
       where it would take memory that is a lost device's, or whose work a

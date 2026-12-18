@@ -21,10 +21,11 @@ type func = Def.func
 let place d (e : entry) region code =
   let n = String.length code in
   let l = Memory.locate region in
-  let m =
-    Memory.make ?host:l.host ?address:l.address ~handle:l.handle d e
+  (* The driver's bytes may fall short of the region ([Rig_edge.Place]). *)
+  let dst =
+    Buffer.view ~first:0 ~length:n
+      (Memory.make ?host:l.host ?address:l.address ~handle:l.handle d e)
   in
-  let dst = Buffer.of_memory m n in
   match d.live.copy_engine with
   | Some _ ->
       let memory = if Buffer.host_addresses d then Buffer.Device else Pinned in
