@@ -2181,6 +2181,26 @@ let dangling_alias store =
   Store.delete_artifact store a;
   Filename.concat (Store.root store) "artifacts/x/aliases/best"
 
+(* The writer can open the FIFO only once the reader has selected this version.
+   Publish its successor before letting the reader see the deletion. *)
+let publish_during_read store sel path publish =
+  Unix.mkfifo path 0o644;
+  let reader = Domain.spawn (fun () -> Store.artifact store "x" sel) in
+  let write oc =
+    let next = publish () in
+    output_string oc ({|{"format":1,"time":1.0,"deleted":true}|} ^ "\n");
+    flush oc;
+    next
+  in
+  match Out_channel.with_open_gen [ Open_wronly; Open_binary ] 0 path write with
+  | next ->
+      equal (option int)
+        (Some (Artifact.version next))
+        (Option.map Artifact.version (Domain.join reader))
+  | exception exn ->
+      ignore (Domain.join reader);
+      raise exn
+
 let artifact_tests =
   group "artifacts"
     [
@@ -2300,38 +2320,9 @@ let artifact_tests =
           Store.delete_artifact store v1;
           Store.delete_artifact store v2;
           let third = Filename.concat (Store.root store) "artifacts/x/3.json" in
-          Unix.mkfifo third 0o644;
-          let latest = ref None in
-          let reader =
-            Thread.create
-              (fun () -> latest := Store.artifact store "x" `Latest)
-              ()
-          in
-          (* A child writes the FIFO: its open returns once the reader has
-             opened it, and a reader that never opens it ends the child at its
-             alarm instead of holding the run. *)
-          let pid, stdin, out = spawn [ "fifo"; Store.root store; third ] in
-          let opened = In_channel.input_line out in
-          if opened <> Some "opened" then (
-            (* A reader blocked in the open is let go by an open for writing. *)
-            (try
-               Unix.close
-                 (Unix.openfile third [ Unix.O_WRONLY; Unix.O_NONBLOCK ] 0)
-             with Unix.Unix_error _ -> ());
-            Thread.join reader;
-            ignore (Unix.waitpid [] pid);
-            fail "the reader never opened version 3's file");
-          let v4 = Session.log_artifact s ~name:"x" (source "4") in
-          (* The child writes 3's tombstone once this line reaches it. *)
-          ignore (Unix.write_substring stdin "go\n" 0 3);
-          Unix.close stdin;
-          Thread.join reader;
-          wait pid;
-          close_in out;
-          Session.finish s;
-          equal (option int)
-            (Some (Artifact.version v4))
-            (Option.map Artifact.version !latest));
+          publish_during_read store `Latest third (fun () ->
+              Session.log_artifact s ~name:"x" (source "4"));
+          Session.finish s);
       test "a deleted latest number is never reused" (fun () ->
           let store = new_store () in
           let s = start store in
@@ -2383,35 +2374,12 @@ let artifact_tests =
           mkdir_p (Filename.concat dir "aliases");
           write_file (Filename.concat dir "aliases/best") "1\n";
           let first = Filename.concat dir "1.json" in
-          Unix.mkfifo first 0o644;
-          let read = ref None in
-          let reader =
-            Thread.create
-              (fun () -> read := Store.artifact store "x" (`Alias "best"))
-              ()
-          in
-          let pid, stdin, out = spawn [ "fifo"; Store.root store; first ] in
-          let opened = In_channel.input_line out in
-          if opened <> Some "opened" then (
-            (try
-               Unix.close
-                 (Unix.openfile first [ Unix.O_WRONLY; Unix.O_NONBLOCK ] 0)
-             with Unix.Unix_error _ -> ());
-            Thread.join reader;
-            ignore (Unix.waitpid [] pid);
-            fail "the reader never opened version 1's file");
-          let s = start store in
-          let v2 = Session.log_artifact s ~name:"x" (source "2") in
-          Session.finish s;
-          Store.set_alias store v2 "best";
-          ignore (Unix.write_substring stdin "go\n" 0 3);
-          Unix.close stdin;
-          Thread.join reader;
-          wait pid;
-          close_in out;
-          equal (option int)
-            (Some (Artifact.version v2))
-            (Option.map Artifact.version !read));
+          publish_during_read store (`Alias "best") first (fun () ->
+              let s = start store in
+              let v2 = Session.log_artifact s ~name:"x" (source "2") in
+              Session.finish s;
+              Store.set_alias store v2 "best";
+              v2));
       test "gc removes an alias of a deleted version" (fun () ->
           let store = new_store () in
           let alias = dangling_alias store in

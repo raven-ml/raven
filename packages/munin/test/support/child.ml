@@ -30,11 +30,6 @@
    [finishing ROOT] starts a run, prints its id, and finishes it once a line
    reaches its standard input.
 
-   [fifo ROOT FILE] opens the FIFO FILE for writing, which returns once a reader
-   has opened it, prints "opened", and writes a version's tombstone into it once
-   a line reaches its standard input. An alarm ends it after 10 s, so a reader
-   that never opens FILE does not hold the test.
-
    The modes below run under a limit on file sizes that the parent set, with
    SIGXFSZ ignored, which would kill the child before the write can fail.
 
@@ -90,14 +85,6 @@ let () =
       ignore (Session.resume ~provenance run ~step:0);
       print_endline "taken";
       ignore (In_channel.input_all stdin)
-  | "fifo" ->
-      ignore (Unix.alarm 10);
-      let fd = Unix.openfile Sys.argv.(3) [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0 in
-      print_endline "opened";
-      ignore (In_channel.input_line stdin);
-      let tombstone = {|{"format":1,"time":1.0,"deleted":true}|} ^ "\n" in
-      ignore (Unix.write_substring fd tombstone 0 (String.length tombstone));
-      Unix.close fd
   | "tags" -> Store.add_tags store Sys.argv.(3) [ Sys.argv.(4) ]
   | "starting" ->
       let s = Session.start ~store ~provenance ~experiment:"starting" () in
