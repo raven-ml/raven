@@ -16,6 +16,8 @@
 
 open Windtrap
 open Remote_job
+open Rig_proxy_support
+open Raw_controller
 
 let strf = Printf.sprintf
 
@@ -496,29 +498,13 @@ let dial port = Option.bind (connected port) proved
 (* Whether the agent at [port] answers the join of a job of it alone over
    [fd], so that it serves the job. *)
 let joins fd port =
-  let at = strf "127.0.0.1:%d" port in
-  send fd
-    (frame k_request
-       (u8 1 ^ u32 1 ^ str at ^ str "127.0.0.1" ^ u32 port ^ silence_ns));
-  match next_frame fd with
+  write fd (frame k_request (join_one port));
+  match read_frame fd with
   | Some (k, p) -> k = k_answer && p.[0] = '\000'
   | None -> false
 
-(* Closes the job of [fd]: sends its close, ends the stream once the agent's
-   close, abort or end came, and reads [fd] to its end. *)
 let ends fd =
-  send fd (frame k_close "");
-  let rec closed () =
-    match next_frame fd with
-    | Some (k, _) when k = k_close || k = k_abort -> ()
-    | Some _ -> closed ()
-    | None -> ()
-  in
-  closed ();
-  (try Unix.shutdown fd Unix.SHUTDOWN_SEND with Unix.Unix_error _ -> ());
-  let rec drain () = match next_frame fd with Some _ -> drain () | None -> () in
-  drain ();
-  Unix.close fd
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> close_job fd)
 
 (* Whether anything listens at [port] of the loopback. *)
 let listens port =
@@ -626,16 +612,14 @@ let cut_serve what landing n =
   in
   until ~what:"the connection queued for the agent" (fun () ->
       Rig_remote.Probe.waiting a);
-  let finished = ref false in
   let controller () =
     ignore (Thread.sigmask Unix.SIG_BLOCK [ Sys.sigint ]);
-    (match proved fd with
+    match proved fd with
     | Some fd when joins fd port -> ends fd
     | Some fd -> Unix.close fd
-    | None -> ());
-    finished := true
+    | None -> ()
   in
-  let t = Thread.create controller () in
+  let finished, join = watch controller in
   let not_apply = Fun.negate (in_agent "apply") in
   let reached =
     Rig_support.interrupted ~landing ~from:not_apply n (fun () ->
@@ -644,8 +628,8 @@ let cut_serve what landing n =
   (match Rig_remote.serve a [] with
   | Ok () | Error _ -> ()
   | exception Invalid_argument _ -> ());
-  until ~what:"the controller's end" (fun () -> !finished);
-  Thread.join t;
+  until ~what:"the controller's end" finished;
+  join ();
   equal ~msg:"the port listens" bool false (listens port);
   equal ~msg:"a connection waits" bool false (Rig_remote.Probe.waiting a);
   until ~what:"the agent's descriptors closed" (fun () ->
@@ -683,14 +667,10 @@ let quiet f x =
 (* The frames [fd] receives until its stream ends: the first, then the rest
    once this end has ended its own. *)
 let rest fd =
-  let first = next_frame fd in
+  Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
+  let first = read_frame fd in
   (try Unix.shutdown fd Unix.SHUTDOWN_SEND with Unix.Unix_error _ -> ());
-  let rec frames acc =
-    match next_frame fd with Some f -> frames (f :: acc) | None -> List.rev acc
-  in
-  let fs = Option.to_list first @ frames [] in
-  Unix.close fd;
-  fs
+  Option.to_list first @ frames ~limit fd
 
 (* A Ctrl-C while serve waits for a controller ends serve with [Sys.Break]
    without one, and the agent then listens no more. SIGINT comes once serve
@@ -728,7 +708,7 @@ let break_in_command () =
     let controller () =
       match dial port with
       | Some fd when joins fd port ->
-          send fd (frame k_request (u8 2 ^ str "BREAK"));
+          write fd (frame k_request (u8 2 ^ str "BREAK"));
           frames := rest fd
       | Some fd -> Unix.close fd
       | None -> ()
@@ -820,11 +800,11 @@ let break_in_join () =
     let controller () =
       match dial port with
       | Some fd ->
-          let agent name port = str name ^ str "127.0.0.1" ^ u32 port in
-          let agents =
-            agent (strf "127.0.0.1:%d" port) port ^ agent "deaf" deaf_port
+          let join =
+            join_request
+              [ (strf "127.0.0.1:%d" port, port); ("deaf", deaf_port) ]
           in
-          send fd (frame k_request (u8 1 ^ u32 2 ^ agents ^ silence_ns));
+          write fd (frame k_request join);
           ignore (Unix.select [ l ] [] [] (-1.));
           let fs, _ =
             Rig_support.interrupt_in_wait ~thread:serving ~timed:true

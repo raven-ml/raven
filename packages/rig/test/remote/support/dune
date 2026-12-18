@@ -1,3 +1,28 @@
+; Jobs over real agent processes, also used by nx, rune and tolk.
+
+(library
+ (name rig_remote_job)
+ (wrapped false)
+ (modules remote_job)
+ (libraries rig rig_remote rig_support threads.posix unix windtrap))
+
+; Rig's controllers and the program run by the suites of rig.program.
+
+(library
+ (name rig_remote_support)
+ (wrapped false)
+ (modules raw_controller remote_program)
+ (libraries
+  rig
+  rig_host_support
+  rig_program
+  rig_proxy_support
+  rig_remote
+  rig_remote_job
+  rig_remote_proxy
+  unix
+  windtrap))
+
 ; The agent for the suites, a library so that a suite of any package builds
 ; its own program of it: dune-project gives each package a directory, and a
 ; build of one package drops the programs of the others' directories.

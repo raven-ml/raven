@@ -93,6 +93,8 @@ let k_beat = 8
 let k_abort = 9
 let k_close = 10
 
+let u8 n = String.make 1 (Char.chr n)
+
 let u32 n =
   let b = Bytes.create 4 in
   Bytes.set_int32_le b 0 (Int32.of_int n);
@@ -105,9 +107,7 @@ let u64_bits n =
 
 let u64 n = u64_bits (Int64.of_int n)
 let str s = u32 (String.length s) ^ s
-
-let frame kind payload =
-  u64 (String.length payload) ^ String.make 1 (Char.chr kind) ^ payload
+let frame kind payload = u64 (String.length payload) ^ u8 kind ^ payload
 
 (* Some peers stop partway through a payload to hold a writer. *)
 let rec read_header ?(beats = false) fd =
@@ -131,19 +131,21 @@ let payload ?(limit = 1 lsl 24) fd n =
          n);
   p
 
-let next_frame ?beats fd =
+let next_frame ?beats ?limit fd =
   match read_header ?beats fd with
   | None -> None
-  | Some (kind, n) -> Some (kind, payload fd n)
+  | Some (kind, n) -> Some (kind, payload ?limit fd n)
 
 let require_frame fd =
   match next_frame fd with
   | Some f -> f
   | None -> failwith "the stream ended before the next frame"
 
-let frames fd =
+let frames ?limit fd =
   let rec loop acc =
-    match next_frame fd with None -> List.rev acc | Some f -> loop (f :: acc)
+    match next_frame ?limit fd with
+    | None -> List.rev acc
+    | Some f -> loop (f :: acc)
   in
   loop []
 

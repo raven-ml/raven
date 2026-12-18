@@ -8,6 +8,8 @@
 
 open Windtrap
 open Remote_job
+open Rig_proxy_support
+open Raw_controller
 module B = Rig.Buffer
 module Sub = Rig.Submission
 
@@ -46,10 +48,14 @@ let wrong_key () =
   Rig_remote.close j;
   equal exit_w (0, [ "closed" ]) (finish a)
 
+let ask fd r =
+  write fd (frame k_request r);
+  read_answer fd
+
 let close_agent a fd =
-  send fd (frame k_close "");
+  write fd (frame k_close "");
   equal ~msg:"the agent's close" (option int) (Some k_close)
-    (Option.map fst (next_frame fd));
+    (Option.map fst (read_frame fd));
   equal exit_w (0, [ "closed" ]) (finish a)
 
 (* A second controller proves the key to an agent in a job. *)
@@ -85,7 +91,8 @@ let two_controllers () =
           (match r' with Ok () -> "Ok" | Error e -> e)
   in
   contains ~sub:"another job" refused;
-  is_ok ~msg:"the join" ~pp:Format.pp_print_string (join_alone admitted a);
+  is_ok ~msg:"the join" ~pp:Format.pp_print_string
+    (ask admitted (join_one a.port));
   close_agent a admitted
 
 let connect_misuse () =
@@ -936,6 +943,26 @@ let forks =
 
 (* Frames rig.remote's controller never sends *)
 
+(* An allocation of [bytes] of the agent's host memory as [id]. *)
+let alloc_host id bytes = u8 3 ^ u64 id ^ u64 0 ^ u8 0 ^ u64 bytes
+
+(* A rail [id] with this process carrying [send] from the agent's machine, each
+   a transfer's source, destination and length. *)
+let rail_out id send =
+  let transfer (src, dst, length) = u64 src ^ u64 dst ^ u64 length in
+  u8 7 ^ u64 id ^ u32 0
+  ^ u32 (List.length send)
+  ^ String.concat "" (List.map transfer send)
+  ^ u32 0
+
+(* A hand-over of the host's work at [value]: one copy of [bytes] from memory
+   [src] at [src_at] to memory [dst] at [dst_at]. *)
+let copy_on_host ~value ~bytes (src, src_at) (dst, dst_at) =
+  let region id at = u8 0 ^ u64 id ^ u64 at in
+  (* One row of [bytes], at pitches of [bytes]. *)
+  let run = u64 bytes ^ u64 1 ^ u64 bytes ^ u64 bytes in
+  u64 0 ^ u64 value ^ u32 1 ^ u8 1 ^ run ^ region src src_at ^ region dst dst_at
+
 let answer_pp = Format.pp_print_string
 
 let with_raw_agent f =
@@ -943,7 +970,7 @@ let with_raw_agent f =
   with_agent file @@ fun a ->
   with_socket @@ fun fd ->
   is_ok ~msg:"the dial" ~pp:answer_pp (dial fd a.port 1);
-  is_ok ~msg:"the join" ~pp:answer_pp (join_alone fd a);
+  is_ok ~msg:"the join" ~pp:answer_pp (ask fd (join_one a.port));
   f a fd
 
 (* Requests an agent cannot apply are refused, and the job goes on: an id the
@@ -972,9 +999,9 @@ let refused_requests () =
 let outside_memory () =
   with_raw_agent @@ fun a fd ->
   is_ok ~msg:"memory 1" ~pp:answer_pp (ask fd (alloc_host 1 16));
-  send fd (frame k_handover (copy_on_host ~value:1 ~bytes:8 (1, 12) (1, 0)));
+  write fd (frame k_handover (copy_on_host ~value:1 ~bytes:8 (1, 12) (1, 0)));
   let why =
-    match next_frame fd with
+    match read_frame fd with
     | Some (k, p) when k = k_abort -> String.sub p 4 (String.length p - 4)
     | Some (k, _) -> failf "a frame of kind %d in place of the abort" k
     | None -> fail "the agent ended the connection in place of the abort"
@@ -988,9 +1015,9 @@ let outside_memory () =
    it with. *)
 let unknown_drop () =
   with_raw_agent @@ fun a fd ->
-  send fd (frame k_drop (u64 999));
+  write fd (frame k_drop (u64 999));
   equal ~msg:"the abort" (option int) (Some k_abort)
-    (Option.map fst (next_frame fd));
+    (Option.map fst (read_frame fd));
   Unix.shutdown fd Unix.SHUTDOWN_SEND;
   match finish a with
   | 2, [ why ] -> contains ~sub:"malformed" why
@@ -1003,19 +1030,18 @@ let unknown_drop () =
 let opener_raises () =
   with_raw_agent @@ fun a fd ->
   let why = {|Failure("the opener raised")|} in
-  send fd (frame k_request (u8 2 ^ str "RAISE"));
+  write fd (frame k_request (u8 2 ^ str "RAISE"));
   equal ~msg:"the abort"
     (option (pair int string))
     (Some (k_abort, str why))
-    (next_frame fd);
+    (read_frame fd);
   Unix.shutdown fd Unix.SHUTDOWN_SEND;
   equal exit_w (2, [ "failed: " ^ why ]) (finish a)
 
 (* A copy back to the controller sends its bytes before its timeline word. *)
 let check_copy a fd expected =
-  let k_word = 5 and k_bytes = 6 in
-  let bytes = next_frame fd in
-  let word = next_frame fd in
+  let bytes = read_frame fd in
+  let word = read_frame fd in
   equal
     (list (option (pair int string)))
     [ Some (k_bytes, u64 0 ^ u64 1 ^ expected); Some (k_word, u64 0 ^ u64 1) ]
@@ -1031,7 +1057,7 @@ let empty_upload () =
   let copy bytes src dst =
     u8 1 ^ u64 bytes ^ u64 1 ^ u64 bytes ^ u64 bytes ^ src ^ dst
   in
-  send fd
+  write fd
     (frame k_handover
        (u64 0 ^ u64 1 ^ u32 3 ^ copy 0 local memory ^ copy 4 local memory
       ^ copy 4 memory local ^ "abcd"));
@@ -1049,7 +1075,7 @@ let boxes_and_fills () =
     u8 1 ^ u64 width ^ u64 rows ^ u64 src_pitch ^ u64 dst_pitch ^ src ^ dst
   in
   let fill n c dst = u8 2 ^ u64 n ^ c ^ dst in
-  send fd
+  write fd
     (frame k_handover
        (u64 0 ^ u64 1 ^ u32 3
        ^ fill 16 "z" (memory 0)

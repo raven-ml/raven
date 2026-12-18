@@ -9,6 +9,8 @@
 
 open Windtrap
 open Remote_job
+open Rig_proxy_support
+open Raw_controller
 
 (* connect waits at most 10 s for each answer. *)
 let answer_bound = 10.
@@ -187,21 +189,6 @@ let controller_held () =
 
 module Wire = Rig_remote_proxy.Wire
 
-(* Closes the job of the controller's [fd]: sends its close, and reads [fd]
-   to its end once the agent's close or abort came. *)
-let close_job fd =
-  send fd (frame k_close "");
-  let rec closed () =
-    match next_frame fd with
-    | Some (k, _) when k = k_close || k = k_abort -> ()
-    | Some _ -> closed ()
-    | None -> ()
-  in
-  closed ();
-  (try Unix.shutdown fd Unix.SHUTDOWN_SEND with Unix.Unix_error _ -> ());
-  let rec drain () = match next_frame fd with Some _ -> drain () | None -> () in
-  drain ()
-
 (* The first agent's dial of the second is held past its join's deadline: the
    relay before the second agent passes the first agent's proof, which marks the
    time, and holds the second agent's answer. The test stops the first agent,
@@ -232,14 +219,11 @@ let dialer_held () =
       a2.port
   in
   let fds = [ first; second ] in
-  let entry name port = str name ^ str "127.0.0.1" ^ u32 port in
   let join =
-    u8 1 ^ u32 2
-    ^ entry (machine a1) a1.port
-    ^ entry (machine a2) port
-    ^ u64 held_silence_ns
+    join_request ~silence_ns:held_silence_ns
+      [ (machine a1, a1.port); (machine a2, port) ]
   in
-  List.iter (fun fd -> send fd (frame k_request join)) fds;
+  List.iter (fun fd -> write fd (frame k_request join)) fds;
   until ~what:"the first agent's proof" (fun () -> Atomic.get proved <> None);
   Unix.kill a1.pid Sys.sigstop;
   (match Unix.waitpid [ Unix.WUNTRACED ] a1.pid with
@@ -255,13 +239,9 @@ let dialer_held () =
   Unix.kill a1.pid Sys.sigcont;
   List.iteri
     (fun i fd ->
-      match next_frame fd with
-      | Some (k, p) when k = k_answer && p.[0] = '\000' -> ()
-      | Some (k, p) when k = k_answer ->
-          failf "agent %d refused its join: %s" (i + 1)
-            (String.sub p 5 (String.length p - 5))
-      | Some (k, _) -> failf "agent %d sent a frame of kind %d" (i + 1) k
-      | None -> failf "agent %d ended its connection" (i + 1))
+      is_ok
+        ~msg:(Printf.sprintf "agent %d's join" (i + 1))
+        ~pp:Format.pp_print_string (read_answer fd))
     fds;
   List.iter close_job fds;
   List.iter

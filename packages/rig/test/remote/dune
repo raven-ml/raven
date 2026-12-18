@@ -1,20 +1,3 @@
-; What every suite here shares: jobs over real agent processes.
-
-(library
- (name rig_remote_job)
- (wrapped false)
- (modules remote_job)
- (libraries rig rig_remote rig_remote_proxy rig_support threads.posix unix
-  windtrap))
-
-; The program that the suites of rig.program run, and the laws of its times.
-
-(library
- (name rig_remote_programs)
- (wrapped false)
- (modules remote_program)
- (libraries rig rig_program rig_remote rig_host_support windtrap))
-
 (tests
  (package rig)
  (names
@@ -30,8 +13,6 @@
  (modules
   :standard
   \
-  remote_job
-  remote_program
   test_rig_remote_rail
   test_rig_remote_dial
   test_rig_remote_metal)
@@ -46,9 +27,10 @@
   rig_edge
   rig_remote
   rig_remote_proxy
+  rig_proxy_support
   rig_remote_abi
   rig_remote_job
-  rig_remote_programs
+  rig_remote_support
   rig_program
   rig_support
   rig_host_support
