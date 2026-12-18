@@ -2062,6 +2062,11 @@ let history_tests =
 
 (* Store *)
 
+(* Keep the prefix short so the two domains act on the same run or artifact.
+   Every program runs 50 times and its writes sync to disk. A failure's shrink
+   can run another 10 000 programs. *)
+let race_steps = 4
+
 (* The artifacts of one name, as a model: each version's number, content and
    whether it is alive, and the number the alias "best" names: once that version
    is deleted, the alias names nothing. *)
@@ -2085,16 +2090,53 @@ let select_gen =
         | `Alias a -> "alias " ^ a))
     [ `Latest; `Version 1; `Version 2; `Version 3 ]
 
-(* A store with a file of each content, and a session per domain that publishes.
-   Whatever the calls, the store they leave breaks no rule of the format. *)
-let store_w : (model, Store.t * string) abstract =
-  abstract
-    ~release:(fun (store, _) ->
-      equal ~msg:"check" (list string) [] (List.map fst (Store.check store)))
-    "s"
+type checkpoint = {
+  store : Store.t;
+  name : string;
+  publish : bool * string -> int;
+}
 
-let session_w : (model, Session.t) abstract =
-  abstract ~release:(fun s -> Session.finish s) "p"
+(* Two writers can publish a checkpoint of either content. Each program uses
+   fresh artifact names, so their versions and aliases start empty. The writers
+   finish before the store is checked and its directory removed. *)
+let checkpoint =
+  let root = fixture ~teardown:rm_rf (fun () -> Filename.temp_dir "munin" "") in
+  let store =
+    fixture
+      ~teardown:(fun store ->
+        equal ~msg:"check" (list string) [] (List.map fst (Store.check store)))
+      (fun () ->
+        let dir = root () in
+        List.iter (fun c -> write_file (Filename.concat dir c) c) [ "a"; "b" ];
+        Store.open_ ~root:(Filename.concat dir "store") ())
+  in
+  let writer () =
+    fixture ~teardown:(fun s -> Session.finish s) (fun () -> start (store ()))
+  in
+  let left = writer () and right = writer () and next = ref 0 in
+  fun () ->
+    incr next;
+    let name = Printf.sprintf "ckpt-%d" !next in
+    let a = left () and b = right () and dir = root () in
+    let publish (first, c) =
+      let s = if first then a else b in
+      Artifact.version (Session.log_artifact s ~name (Filename.concat dir c))
+    in
+    { store = store (); name; publish }
+
+(* An artifact listing can span several publications and deletions. Compare it
+   with the model after every call before the concurrent branches. *)
+let checkpoint_w : (model, checkpoint) abstract =
+  abstract
+    ~invariant:(fun m ckpt ->
+      let live =
+        List.filter_map
+          (fun (n, _, live) -> if live then Some n else None)
+          m.versions
+      in
+      equal ~msg:"versions" (list int) live
+        (List.map Artifact.version (Store.artifacts ~name:ckpt.name ckpt.store)))
+    "s"
 
 (* What [Store.artifact] selects, as the model and the store give it: the
    version and its digest. *)
@@ -2119,10 +2161,10 @@ let select_ref sel m =
 
 (* A blob may go once its version is deleted, so the selection reads the
    version's digest and not its blob. *)
-let select_sys sel (store, _) =
+let select_sys sel ckpt =
   Option.map
     (fun a -> (Artifact.version a, Artifact.digest a))
-    (Store.artifact store "ckpt" sel)
+    (Store.artifact ckpt.store ckpt.name sel)
 
 let alias_gen =
   Gen.of_list
@@ -2142,59 +2184,27 @@ let dangling_alias store =
 let artifact_tests =
   group "artifacts"
     [
-      (* Two sessions publish one name at once in most programs, so the claim
-         this reaches on every run is that their numbers are distinct, from 1.
-         The rest holds in every order but is reached by chance; the sequential
-         tests below hold the cases a race could leave. About a second: each
-         publication syncs its blob, its version file and the producing run's
-         log (Munin.Store_format, durability), and fewer than 20 programs leave
-         a command uncalled on some seeds. *)
-      stateful ~count:20 ~domains:2
+      stateful ~count:26 ~steps:race_steps ~domains:2
         "publications, aliases and deletions read as some order left them"
         [
-          command "open"
-            (Gen.unit @-> makes store_w)
+          command "checkpoint"
+            (Gen.unit @-> makes checkpoint_w)
             (fun () -> { versions = []; best = None })
-            (fun () ->
-              let dir = temp_dir () in
-              List.iter
-                (fun c -> write_file (Filename.concat dir c) c)
-                [ "a"; "b" ];
-              (Store.open_ ~root:(Filename.concat dir "store") (), dir));
-          command "start"
-            (store_w ^-> makes session_w)
-            Fun.id
-            (fun (store, _) -> start store);
+            checkpoint;
           (* Distinct numbers from 1, whichever session publishes. *)
           command "publish"
-            (content @-> session_w ^-> returns int)
-            (fun c m ->
+            (Gen.pair Gen.bool content @-> checkpoint_w ^-> returns int)
+            (fun (_, c) m ->
               let n = List.length m.versions + 1 in
               m.versions <- m.versions @ [ (n, c, true) ];
               n)
-            (fun c s ->
-              let dir = Filename.dirname (Store.root (Session.store s)) in
-              Artifact.version
-                (Session.log_artifact s ~name:"ckpt" (Filename.concat dir c)));
+            (fun choice ckpt -> ckpt.publish choice);
           command "select"
-            (select_gen @-> store_w ^-> returns selected)
+            (select_gen @-> checkpoint_w ^-> returns selected)
             select_ref select_sys;
           command "select alias"
-            (alias_gen @-> store_w ^-> returns selected)
+            (alias_gen @-> checkpoint_w ^-> returns selected)
             select_ref select_sys;
-          (* The listing reads the numbers, then each version's file, so it can
-             see a version deleted after a later one was published and miss that
-             later one (Store.artifacts): it runs where no write runs beside
-             it. *)
-          command "versions"
-            ~pre:(fun _ -> true)
-            (store_w ^-> returns (list int))
-            (fun m ->
-              List.filter_map
-                (fun (n, _, live) -> if live then Some n else None)
-                m.versions)
-            (fun (store, _) ->
-              List.map Artifact.version (Store.artifacts ~name:"ckpt" store));
           (* A live version gets the alias, and an unpublished one is refused. A
              deleted one is refused when deleted before the call; deleted during
              it, it may get the alias after the deletion and after an alias set
@@ -2203,7 +2213,7 @@ let artifact_tests =
              deletion ran, and "set_alias refuses a deleted version" holds the
              refusal. *)
           command "alias"
-            (number @-> store_w ^-> judges bool)
+            (number @-> checkpoint_w ^-> judges bool)
             (fun n m outcome ->
               let set =
                 match outcome with Ok set -> set | Error e -> raise e
@@ -2212,35 +2222,35 @@ let artifact_tests =
               else if not (published m n) then
                 equal ~msg:"an unpublished version" bool false set;
               if set then m.best <- Some n)
-            (fun n (store, _) ->
-              match Store.artifact store "ckpt" (`Version n) with
+            (fun n ckpt ->
+              match Store.artifact ckpt.store ckpt.name (`Version n) with
               | None -> false
               | Some a -> (
-                  match Store.set_alias store a "best" with
+                  match Store.set_alias ckpt.store a "best" with
                   | () -> true
                   | exception Failure _ -> false));
           command "delete"
-            (number @-> store_w ^-> returns unit)
+            (number @-> checkpoint_w ^-> returns unit)
             (fun n m ->
               m.versions <-
                 List.map
                   (fun (n', c, live) -> (n', c, live && n' <> n))
                   m.versions)
-            (fun n (store, _) ->
+            (fun n ckpt ->
               Option.iter
-                (Store.delete_artifact store)
-                (Store.artifact store "ckpt" (`Version n)));
+                (Store.delete_artifact ckpt.store)
+                (Store.artifact ckpt.store ckpt.name (`Version n)));
           command "unalias"
-            (store_w ^-> returns unit)
+            (checkpoint_w ^-> returns unit)
             (fun m -> m.best <- None)
-            (fun (store, _) -> Store.remove_alias store ~name:"ckpt" "best");
+            (fun ckpt -> Store.remove_alias ckpt.store ~name:ckpt.name "best");
           command "aliases"
-            (store_w ^-> returns (list (pair string int)))
+            (checkpoint_w ^-> returns (list (pair string int)))
             (fun m ->
               match m.best with
               | Some n when alive m n -> [ ("best", n) ]
               | _ -> [])
-            (fun (store, _) -> Store.aliases store "ckpt");
+            (fun ckpt -> Store.aliases ckpt.store ckpt.name);
         ];
       test "a version reads back what its publication gave" (fun () ->
           let store = new_store () in
@@ -2529,12 +2539,6 @@ let ended_run =
 (* A run's notes as two domains set, remove and read them. A reference is the
    notes a run holds; a system side is its id. *)
 let notes_w : (string option ref, string) abstract = abstract "n"
-
-(* A conflict needs one run and two domains, so a program's prefix stays short:
-   a program syncs or deletes on most calls and runs 50 times, and a failure's
-   shrink runs up to 10 000 programs, with no limit on Windows, where one of
-   20-call programs took 688 s. *)
-let race_steps = 4
 
 (* A store's runs as a program writes and annotates them, and the model of what
    a reader must see: each run's samples, tags, notes, summary and end. *)
@@ -3743,10 +3747,11 @@ let metrics_tests =
           let s = start store in
           Fun.protect ~finally:(fun () -> Session.finish s) @@ fun () ->
           raises_match Exn.invalid_arg (fun () -> Session.set_summary s values));
-      (* The suite's slowest test: each of its 10 programs runs 50 times, and
-         each run starts and finishes a session, which syncs the log and its
-         directory, and copies a file. About 0.5 s on a quiet machine. *)
-      stateful ~count:10 ~domains:2
+      (* A single start leaves both domains writing the same session. A longer
+         prefix can spread their calls over different sessions, each syncing its
+         own log on start and finish. Draw more of the short programs since an
+         empty prefix gives the branches no session. *)
+      stateful ~count:40 ~steps:1 ~domains:2
         "writes of one session on two domains read back whole, each once"
         [
           command "start"
