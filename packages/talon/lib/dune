@@ -5,6 +5,7 @@
  (private_modules
   kind
   decimal
+  text_format
   record
   schema
   type

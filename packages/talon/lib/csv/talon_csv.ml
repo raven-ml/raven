@@ -4,10 +4,9 @@
   ---------------------------------------------------------------------------*)
 
 open Talon
+open Text_format
 module Reader = Bytesrw.Bytes.Reader
 module A1 = Bigarray.Array1
-
-type column = { name : string; ty : Type.any; declared : bool }
 
 type format = {
   sep : char;
@@ -18,27 +17,9 @@ type format = {
   sniffed : int option; (* The rows sniff inferred the types from. *)
 }
 
-let invalid fn fmt =
-  Printf.ksprintf (fun s -> invalid_arg ("Talon_csv." ^ fn ^ ": " ^ s)) fmt
-
-let type_name (Type.Any t) = Format.asprintf "%a" Type.pp t
-let plural n word = Printf.sprintf "%d %s%s" n word (if n = 1 then "" else "s")
-let quoted s = Format.asprintf "%a" Type.pp_quoted s
-
 (* Formats *)
 
 let is_break c = c = '\n' || c = '\r'
-
-let check_names fn names =
-  let seen = Hashtbl.create 16 in
-  List.iter
-    (fun n ->
-      if not (String.is_valid_utf_8 n) then
-        invalid fn "the column name %s is not UTF-8" (quoted n);
-      if Hashtbl.mem seen n then
-        invalid fn "two columns are named %s" (quoted n);
-      Hashtbl.add seen n ())
-    names
 
 let reads (Type.Any t) =
   match t with
@@ -48,64 +29,39 @@ let reads (Type.Any t) =
       true
   | Clock _ | Duration _ | List _ | Record _ | Tensor _ | Ext _ -> false
 
-let check_type fn name ty =
+let check_type ~by name ty =
   if not (reads ty) then
-    invalid fn "column %s: CSV does not read %s" (quoted name) (type_name ty)
+    invalid by "column %s: CSV does not read %s" (quoted name) (type_name ty)
 
-let check_nulls fn ~seps ~quote nulls =
+let check_nulls by ~seps ~quote nulls =
   List.iter
     (fun t ->
       if String.exists (fun c -> List.mem c seps || c = quote || is_break c) t
       then
-        invalid fn
+        invalid by
           "the null token %s holds a separator, the quote or a line break"
           (quoted t))
     nulls
 
 let format ?(sep = ',') ?(quote = '"') ?(header = true) ?(nulls = []) columns =
-  let fn = "format" in
-  if columns = [] then invalid fn "a format has at least one column";
+  let by = "Talon_csv.format" in
+  if columns = [] then invalid by "a format has at least one column";
   if is_break sep || is_break quote || sep >= '\x80' || quote >= '\x80' then
-    invalid fn
+    invalid by
       "the separator and the quote are ASCII bytes other than a line break";
-  if sep = quote then invalid fn "the separator and the quote are both %C" sep;
-  check_nulls fn ~seps:[ sep ] ~quote nulls;
-  check_names fn (List.map fst columns);
-  List.iter (fun (name, ty) -> check_type fn name ty) columns;
-  let columns =
-    Array.of_list
-      (List.map (fun (name, ty) -> { name; ty; declared = true }) columns)
-  in
+  if sep = quote then invalid by "the separator and the quote are both %C" sep;
+  check_nulls by ~seps:[ sep ] ~quote nulls;
+  let columns = declare ~by ~check:check_type columns in
   { sep; quote; header; nulls; columns; sniffed = None }
 
 let with_type name ty f =
-  let fn = "with_type" in
-  let rec index i =
-    if i = Array.length f.columns then
-      invalid fn "no column %s in the format" (quoted name)
-    else if String.equal f.columns.(i).name name then i
-    else index (i + 1)
+  let columns =
+    Text_format.with_type ~by:"Talon_csv.with_type" ~check:check_type name ty
+      f.columns
   in
-  let i = index 0 in
-  check_type fn name ty;
-  let columns = Array.copy f.columns in
-  columns.(i) <- { name; ty; declared = true };
   { f with columns }
 
-let thousands n =
-  let s = string_of_int n and b = Buffer.create 16 in
-  String.iteri
-    (fun i c ->
-      if i > 0 && (String.length s - i) mod 3 = 0 then Buffer.add_char b ',';
-      Buffer.add_char b c)
-    s;
-  Buffer.contents b
-
-(* [scalars s] is the number of Unicode scalar values of the UTF-8 [s]. *)
-let scalars s =
-  let n = ref 0 in
-  String.iter (fun c -> if Char.code c land 0xC0 <> 0x80 then incr n) s;
-  !n
+let schema f = Text_format.schema f.columns
 
 let pp_format ppf f =
   let n = Array.length f.columns in
@@ -116,29 +72,7 @@ let pp_format ppf f =
     Format.fprintf ppf ", nulls [%s]"
       (String.concat "; " (List.map quoted f.nulls));
   Format.fprintf ppf ")";
-  Option.iter
-    (fun rows ->
-      Format.fprintf ppf ", types sniffed from %s"
-        (match rows with
-        | 0 -> "no rows"
-        | 1 -> "1 row"
-        | n -> thousands n ^ " rows"))
-    f.sniffed;
-  let left =
-    Array.map
-      (fun c ->
-        let (Type.Any ty) = c.ty in
-        Format.asprintf "%a %a" Type.pp_name c.name Type.pp ty)
-      f.columns
-  in
-  let width = Array.fold_left (fun w s -> max w (scalars s)) 0 left in
-  Array.iteri
-    (fun i c ->
-      Format.fprintf ppf "@,  %s" left.(i);
-      if f.sniffed <> None && c.declared then
-        Format.fprintf ppf "%s declared"
-          (String.make (width - scalars left.(i)) ' '))
-    f.columns;
+  pp_columns ~sniffed:f.sniffed ppf f.columns;
   Format.fprintf ppf "@]"
 
 (* Errors *)
@@ -497,8 +431,8 @@ let sniff_from ?file ~rows ~nulls r =
 let sample_rows = 16384
 
 let sniff ?(rows = sample_rows) ?(nulls = []) r =
-  if rows < 1 then invalid "sniff" "rows is %d, not positive" rows;
-  check_nulls "sniff" ~seps:separators ~quote:'"' nulls;
+  if rows < 1 then invalid "Talon_csv.sniff" "rows is %d, not positive" rows;
+  check_nulls "Talon_csv.sniff" ~seps:separators ~quote:'"' nulls;
   sniff_from ~rows ~nulls r
 
 (* Reading *)
@@ -600,9 +534,6 @@ let rec next r =
     match b with Some _ -> b | None -> next r
   end
 
-let schema f =
-  Schema.v (Array.to_list (Array.map (fun c -> (c.name, c.ty)) f.columns))
-
 let decode_in_batches ?batch f r =
   protect @@ fun () ->
   let r =
@@ -623,14 +554,8 @@ let decode f r = decode_in_batches f r
 
 (* [open_ ()] is a reader and the function that closes it. *)
 let source_of ~name ?file f open_ =
-  let index n =
-    let rec find j =
-      if String.equal f.columns.(j).name n then j else find (j + 1)
-    in
-    find 0
-  in
   let parts (q : Source.request) =
-    let read = List.map index q.columns in
+    let read = indices f.columns q.columns in
     let open_ () =
       protect ?file @@ fun () ->
       let r, close = open_ () in
@@ -655,7 +580,8 @@ let file ?format ?nulls path =
   in
   match (format, nulls) with
   | Some _, Some _ ->
-      invalid "file" "a format holds its null tokens, so ~nulls is for sniffing"
+      invalid "Talon_csv.file"
+        "a format holds its null tokens, so ~nulls is for sniffing"
   | Some f, None ->
       (* A format needs no byte at the call, so the file is opened by each read
          alone, and a named pipe is read once. *)
@@ -663,7 +589,7 @@ let file ?format ?nulls path =
       else Error (Error.v ~file:path "No such file or directory")
   | None, nulls -> (
       let nulls = Option.value ~default:[] nulls in
-      check_nulls "file" ~seps:separators ~quote:'"' nulls;
+      check_nulls "Talon_csv.file" ~seps:separators ~quote:'"' nulls;
       match open_ () with
       | exception Sys_error msg -> Error (Error.v msg)
       | r, close ->
@@ -738,11 +664,7 @@ let cells c =
           Some { get; len = Int64.to_int o.(i + 1) - pos }
 
 let encode ?(eod = false) f q w =
-  let s = schema f in
-  if not (Schema.equal (Query.schema q) s) then
-    invalid "encode" "the query's columns are not the format's: %s, against %s"
-      (Format.asprintf "%a" Schema.pp (Query.schema q))
-      (Format.asprintf "%a" Schema.pp s);
+  check_schema ~by:"Talon_csv.encode" (schema f) (Query.schema q);
   protect @@ fun () ->
   let b = Buffer.create 65536 and line = ref 1 in
   let flush () =

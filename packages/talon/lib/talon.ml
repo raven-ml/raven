@@ -7,6 +7,7 @@ type t = Table.t
 
 module Binary = Binary
 module Decimal = Decimal
+module Text_format = Text_format
 module Time = Time
 module Kind = Kind
 module Record = Record

@@ -3866,6 +3866,55 @@ module Decimal : sig
       not parse is [Error why]. *)
 end
 
+module Text_format : sig
+  (** Columns of CSV and JSON formats. *)
+
+  type column = { name : string; ty : Type.any; declared : bool }
+  (** The type for a column. A declared type replaces any inferred type, even
+      when the two are equal. *)
+
+  val declare :
+    by:string ->
+    check:(by:string -> string -> Type.any -> unit) ->
+    (string * Type.any) list ->
+    column array
+  (** [declare ~by ~check cs] checks the names of [cs] for UTF-8 and duplicates,
+      then calls [check ~by name ty] for each column. Errors name [by]. *)
+
+  val with_type :
+    by:string ->
+    check:(by:string -> string -> Type.any -> unit) ->
+    string ->
+    Type.any ->
+    column array ->
+    column array
+  (** [with_type ~by ~check name ty cs] declares [ty] for [name] in a copy of
+      [cs]. It raises [Invalid_argument] for a missing column before checking
+      the type. *)
+
+  val indices : column array -> string list -> int list
+  (** [indices cs names] is the positions of [names] in [cs], in request order.
+      A source request names only columns of its schema. *)
+
+  val schema : column array -> Schema.t
+  (** [schema cs] is the names and types of [cs] in order. *)
+
+  val check_schema : by:string -> Schema.t -> Schema.t -> unit
+  (** [check_schema ~by expected actual] raises [Invalid_argument] if a query's
+      schema [actual] differs from the format's [expected]. *)
+
+  val pp_columns :
+    sniffed:int option -> Format.formatter -> column array -> unit
+  (** [pp_columns ~sniffed ppf cs] continues the format's heading with the
+      number of rows sampled, if any, then prints one line per column. *)
+
+  val invalid : string -> ('a, unit, string, 'b) format4 -> 'a
+  val type_name : Type.any -> string
+  val plural : int -> string -> string
+  val quoted : string -> string
+  val thousands : int -> string
+end
+
 (* For talon's tests. *)
 
 val duration_sum : int64 array -> copies:int -> int64 option

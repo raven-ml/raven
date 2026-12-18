@@ -4,11 +4,11 @@
   ---------------------------------------------------------------------------*)
 
 open Talon
+open Text_format
 module Reader = Bytesrw.Bytes.Reader
 module A1 = Bigarray.Array1
 
 type framing = Scan.framing = Lines | Array
-type column = { name : string; ty : Type.any; declared : bool }
 
 type format = {
   framing : framing;
@@ -16,25 +16,7 @@ type format = {
   sniffed : int option; (* The rows sniff inferred the types from. *)
 }
 
-let invalid fn fmt =
-  Printf.ksprintf (fun s -> invalid_arg ("Talon_json." ^ fn ^ ": " ^ s)) fmt
-
-let type_name (Type.Any t) = Format.asprintf "%a" Type.pp t
-let plural n word = Printf.sprintf "%d %s%s" n word (if n = 1 then "" else "s")
-let quoted s = Format.asprintf "%a" Type.pp_quoted s
-
 (* Formats *)
-
-let check_names fn names =
-  let seen = Hashtbl.create 16 in
-  List.iter
-    (fun n ->
-      if not (String.is_valid_utf_8 n) then
-        invalid fn "the column name %s is not UTF-8" (quoted n);
-      if Hashtbl.mem seen n then
-        invalid fn "two columns are named %s" (quoted n);
-      Hashtbl.add seen n ())
-    names
 
 let rec reads (Type.Any t) =
   match t with
@@ -46,74 +28,30 @@ let rec reads (Type.Any t) =
   | Record fields -> List.for_all (fun (_, ty) -> reads ty) fields
   | Clock _ | Duration _ | Tensor _ | Ext _ -> false
 
-let check_type fn name ty =
+let check_type ~by name ty =
   if not (reads ty) then
-    invalid fn "column %s: JSON does not read %s" (quoted name) (type_name ty)
+    invalid by "column %s: JSON does not read %s" (quoted name) (type_name ty)
 
 let format ?(framing = Lines) columns =
-  let fn = "format" in
-  if columns = [] then invalid fn "a format has at least one column";
-  check_names fn (List.map fst columns);
-  List.iter (fun (name, ty) -> check_type fn name ty) columns;
-  let columns =
-    Array.of_list
-      (List.map (fun (name, ty) -> { name; ty; declared = true }) columns)
-  in
+  let by = "Talon_json.format" in
+  if columns = [] then invalid by "a format has at least one column";
+  let columns = declare ~by ~check:check_type columns in
   { framing; columns; sniffed = None }
 
 let with_type name ty f =
-  let fn = "with_type" in
-  let rec index i =
-    if i = Array.length f.columns then
-      invalid fn "no column %s in the format" (quoted name)
-    else if String.equal f.columns.(i).name name then i
-    else index (i + 1)
+  let columns =
+    Text_format.with_type ~by:"Talon_json.with_type" ~check:check_type name ty
+      f.columns
   in
-  let i = index 0 in
-  check_type fn name ty;
-  let columns = Array.copy f.columns in
-  columns.(i) <- { name; ty; declared = true };
   { f with columns }
 
-let thousands n =
-  let s = string_of_int n and b = Buffer.create 16 in
-  String.iteri
-    (fun i c ->
-      if i > 0 && (String.length s - i) mod 3 = 0 then Buffer.add_char b ',';
-      Buffer.add_char b c)
-    s;
-  Buffer.contents b
-
-(* [scalars s] is the number of Unicode scalar values of the UTF-8 [s]. *)
-let scalars s =
-  let n = ref 0 in
-  String.iter (fun c -> if Char.code c land 0xC0 <> 0x80 then incr n) s;
-  !n
+let schema f = Text_format.schema f.columns
 
 let pp_format ppf f =
   let n = Array.length f.columns in
   Format.fprintf ppf "@[<v>json (%s, %s)" (plural n "column")
     (match f.framing with Lines -> "lines" | Array -> "array");
-  Option.iter
-    (fun rows ->
-      Format.fprintf ppf ", types sniffed from %s"
-        (match rows with 1 -> "1 row" | n -> thousands n ^ " rows"))
-    f.sniffed;
-  let left =
-    Array.map
-      (fun c ->
-        let (Type.Any ty) = c.ty in
-        Format.asprintf "%a %a" Type.pp_name c.name Type.pp ty)
-      f.columns
-  in
-  let width = Array.fold_left (fun w s -> max w (scalars s)) 0 left in
-  Array.iteri
-    (fun i c ->
-      Format.fprintf ppf "@,  %s" left.(i);
-      if f.sniffed <> None && c.declared then
-        Format.fprintf ppf "%s declared"
-          (String.make (width - scalars left.(i)) ' '))
-    f.columns;
+  pp_columns ~sniffed:f.sniffed ppf f.columns;
   Format.fprintf ppf "@]"
 
 (* Errors *)
@@ -693,9 +631,6 @@ and batch r ~rows =
       (Talon.v ~rows
          (List.map (fun (j, c) -> (r.f.columns.(j).name, Option.get c)) cols))
 
-let schema f =
-  Schema.v (Array.to_list (Array.map (fun c -> (c.name, c.ty)) f.columns))
-
 let decode f r =
   protect @@ fun () ->
   let read = List.init (Array.length f.columns) Fun.id in
@@ -717,14 +652,8 @@ let decode f r =
 
 (* [open_ ()] is a reader and the function that closes it. *)
 let source_of ~name ?file f open_ =
-  let index n =
-    let rec find j =
-      if String.equal f.columns.(j).name n then j else find (j + 1)
-    in
-    find 0
-  in
   let parts (q : Source.request) =
-    let read = List.map index q.columns in
+    let read = indices f.columns q.columns in
     let open_ () =
       protect ?file @@ fun () ->
       let r, close = open_ () in
@@ -915,7 +844,7 @@ let sniff_from ?file ~rows r =
 let sample_rows = 16384
 
 let sniff ?(rows = sample_rows) r =
-  if rows < 1 then invalid "sniff" "rows is %d, not positive" rows;
+  if rows < 1 then invalid "Talon_json.sniff" "rows is %d, not positive" rows;
   sniff_from ~rows r
 
 let file ?format path =
@@ -1080,11 +1009,7 @@ and add_object b members i =
   Buffer.add_char b '}'
 
 let encode ?(eod = false) f q w =
-  let s = schema f in
-  if not (Schema.equal (Query.schema q) s) then
-    invalid "encode" "the query's columns are not the format's: %s, against %s"
-      (Format.asprintf "%a" Schema.pp (Query.schema q))
-      (Format.asprintf "%a" Schema.pp s);
+  check_schema ~by:"Talon_json.encode" (schema f) (Query.schema q);
   protect @@ fun () ->
   let b = Buffer.create 65536 and row = ref 0 in
   let flush () =
