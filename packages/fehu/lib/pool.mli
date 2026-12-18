@@ -74,8 +74,11 @@ type ('o, 'a) binding = {
       (** [reset mask seeds] restarts the simulator of each lane [i] where
           [mask] holds, from element [i] of [seeds], and returns the
           observations, which must be shaped as [step]'s. It must leave the
-          other simulators untouched, and a pool ignores its result's rows
-          of the other lanes. *)
+          other simulators untouched, and a pool ignores its result's rows of
+          the other lanes.
+
+          The binding must not donate [mask], which may be the row's [last]. Use
+          [Nx.copy] to keep it independently of the row. *)
   step :
     'a ->
     observation:'o

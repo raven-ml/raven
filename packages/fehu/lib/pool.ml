@@ -124,18 +124,14 @@ let advance fn t a =
   check_lanewise fn b "reward" reward;
   check_lanewise fn b "terminated" terminated;
   check_lanewise fn b "truncated" truncated;
-  let adv =
-    Episode.advance ~limit:t.limit t.episode ~reward ~terminated ~truncated
-  in
-  let row =
-    Transition.v ~observation:t.observation ~action:a ~reward ~terminated
-      ~truncated:adv.cut ~next_observation ~score:adv.continued.score
-      ~length:adv.continued.length
+  let episode, row =
+    Episode.advance ~limit:t.limit t.episode ~observation:t.observation
+      ~action:a ~reward ~terminated ~truncated ~next_observation
   in
   let observation =
-    if not (Nx.item [] (Nx.any adv.last)) then next_observation
+    if not (Nx.item [] (Nx.any row.last)) then next_observation
     else
-      let reset = b.reset adv.last (seeds (Episode.next_reset_key t.episode)) in
+      let reset = b.reset row.last (seeds (Episode.next_reset_key t.episode)) in
       let reset =
         shaped_like fn b "reset observation" reset ~that:"in its step's"
           next_observation
@@ -145,11 +141,11 @@ let advance fn t a =
           let shape =
             Array.init (Nx.ndim o) (fun i -> if i = 0 then b.lanes else 1)
           in
-          Nx.where (Nx.reshape shape adv.last) r o)
+          Nx.where (Nx.reshape shape row.last) r o)
         reset next_observation
   in
   t.observation <- observation;
-  t.episode <- Episode.restart adv.last adv.continued;
+  t.episode <- episode;
   row
 
 let step t a =

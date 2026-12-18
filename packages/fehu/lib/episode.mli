@@ -6,20 +6,13 @@
 (** Episode bookkeeping shared by {!Lane} and {!Pool}, a module private to
     fehu.
 
-    Each array is elementwise over the lanes' shape: rank 0 for one lane,
-    and [[lanes]] for a pool. The keys are those of {!Lane.section-keys},
-    with [j] the episode's length so far, so the next step makes the row of
-    length [n = j + 1] and draws from k{_j+1}. After {!restart}, [length],
-    [score] and [compensation] are [0] where the episode ended, and
-    [episode] is one more. *)
+    Each array is elementwise over the lanes' shape: rank 0 for one lane, and
+    [[lanes]] for a pool. The keys are those of {!Lane.section-keys}, with [j]
+    the episode's length so far, so the next step makes the row of length
+    [n = j + 1] and draws from k{_ j+1}. *)
 
-type 'd t = {
-  key : 'd Nx.Rng.key;  (** The lanes' keys ℓ. *)
-  episode : 'd Nx.int64_t;  (** The episode e, from [0]. *)
-  length : 'd Nx.int64_t;  (** The episode's steps so far, j. *)
-  score : 'd Nx.float32_t;  (** The episode's score so far. *)
-  compensation : 'd Nx.float32_t;  (** The score's Kahan compensation. *)
-}
+type 'd t
+(** The type for episode bookkeeping on the device set ['d]. *)
 
 val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> 'd t -> 'e t
 
@@ -42,24 +35,20 @@ val env_key : 'd t -> 'd Nx.Rng.key
 (** [env_key t] is the environment's key at the next step,
     [Nx.Rng.fold_in] k{_j+1} [1]. *)
 
-type 'd advanced = {
-  continued : 'd t;  (** The bookkeeping after the step, before a restart. *)
-  last : 'd Nx.bool_t;  (** Where the episode ended. *)
-  cut : 'd Nx.bool_t;  (** Where the limit or a truncation cut it. *)
-}
-
 val advance :
   limit:int option ->
   'd t ->
+  observation:'o ->
+  action:'a ->
   reward:'d Nx.float32_t ->
   terminated:'d Nx.bool_t ->
   truncated:'d Nx.bool_t ->
-  'd advanced
-(** [advance ~limit t ~reward ~terminated ~truncated] counts the step and
-    adds its reward to the score with Kahan's compensation. Its [cut] is
-    [truncated], or the length after the step at least [limit], and its
-    [last] is [terminated] or [cut]. *)
+  next_observation:'o ->
+  'd t * ('o, 'a, 'd) Transition.t
+(** [advance ~limit t ~observation ~action ~reward ~terminated ~truncated
+     ~next_observation] is the next bookkeeping and the step's row. The row
+    counts the step and adds its reward to the score with Kahan's compensation.
+    Reaching [limit] counts as a truncation.
 
-val restart : 'd Nx.bool_t -> 'd t -> 'd t
-(** [restart last t] is the next episode's bookkeeping where [last] holds,
-    and [t] elsewhere. *)
+    Where the row's [last] holds, the next episode starts with zero length,
+    score and compensation. The row keeps the ending episode's values. *)

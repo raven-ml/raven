@@ -3,6 +3,8 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
+(* Each lane keeps its key across episodes. The counters and compensated score
+   describe the episode just before the next step. *)
 type 'd t = {
   key : 'd Nx.Rng.key;
   episode : 'd Nx.int64_t;
@@ -41,9 +43,8 @@ let next_draw t = draw t.key t.episode (Nx.add_s t.length 1L)
 let policy_key t = Nx.Rng.fold_in (next_draw t) 0
 let env_key t = Nx.Rng.fold_in (next_draw t) 1
 
-type 'd advanced = { continued : 'd t; last : 'd Nx.bool_t; cut : 'd Nx.bool_t }
-
-let advance ~limit t ~reward ~terminated ~truncated =
+let advance ~limit t ~observation ~action ~reward ~terminated ~truncated
+    ~next_observation =
   let length = Nx.add_s t.length 1L in
   (* Kahan: y = r - c, s' = s + y, c' = (s' - s) - y. *)
   let y = Nx.sub reward t.compensation in
@@ -55,15 +56,18 @@ let advance ~limit t ~reward ~terminated ~truncated =
     | Some n ->
         Nx.logical_or truncated (Nx.greater_equal_s length (Int64.of_int n))
   in
-  let last = Nx.logical_or terminated cut in
-  { continued = { t with length; score; compensation }; last; cut }
-
-let restart last t =
-  let select a b = Nx.where last a b in
-  {
-    key = t.key;
-    episode = select (Nx.add_s t.episode 1L) t.episode;
-    length = select (Nx.zeros_like t.length) t.length;
-    score = select (Nx.zeros_like t.score) t.score;
-    compensation = select (Nx.zeros_like t.compensation) t.compensation;
-  }
+  let row =
+    Transition.v ~observation ~action ~reward ~terminated ~truncated:cut
+      ~next_observation ~score ~length
+  in
+  let select a b = Nx.where row.last a b in
+  let next =
+    {
+      key = t.key;
+      episode = select (Nx.add_s t.episode 1L) t.episode;
+      length = select (Nx.zeros_like length) length;
+      score = select (Nx.zeros_like score) score;
+      compensation = select (Nx.zeros_like compensation) compensation;
+    }
+  in
+  (next, row)

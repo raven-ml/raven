@@ -72,24 +72,18 @@ let step (env : _ Env.t) t a =
          "Fehu.Lane.step: the environment's reward is %s and its termination \
           %s, not rank 0"
          (dims reward) (dims terminated));
-  let adv =
-    Episode.advance ~limit:t.limit ep ~reward ~terminated
-      ~truncated:(Nx.zeros_like terminated)
-  in
-  let row =
-    Transition.v ~observation:t.observation ~action:a ~reward ~terminated
-      ~truncated:adv.cut ~next_observation ~score:adv.continued.score
-      ~length:adv.continued.length
+  let episode, row =
+    Episode.advance ~limit:t.limit ep ~observation:t.observation ~action:a
+      ~reward ~terminated ~truncated:(Nx.zeros_like terminated)
+      ~next_observation
   in
   let ~state:s0, ~observation:o0 =
     Nx.Rng.refusing "Fehu.Lane.step" (fun () ->
         env.reset (Episode.next_reset_key ep))
   in
   let state, observation =
-    select env adv.last ~restarted:(s0, o0)
-      ~continued:(state, next_observation)
+    select env row.last ~restarted:(s0, o0) ~continued:(state, next_observation)
   in
-  let episode = Episode.restart adv.last adv.continued in
   ({ state; observation; episode; limit = t.limit }, row)
 
 let first_episodes ~limit ~last ~score ~length =
