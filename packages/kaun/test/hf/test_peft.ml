@@ -1375,17 +1375,9 @@ let save_blocked_config () =
 (* A save in a child whose files may not grow. Even restoring the old config by
    writing its bytes would fail. *)
 let save_full () =
-  if Sys.win32 then skip ~reason:"sh and ulimit are POSIX's" ();
   let dir = temp_dir () in
   Peft.save dir first_record;
-  let script = {|trap "" XFSZ; ulimit -f 0; exec ./save_restore.exe "$1"|} in
-  let ic =
-    Unix.open_process_args_in "/bin/sh" [| "sh"; "-c"; script; "sh"; dir |]
-  in
-  let message = In_channel.input_all ic in
-  (match Unix.close_process_in ic with
-  | WEXITED 0 -> ()
-  | _ -> failf "the child: %s" message);
+  let message = Rig_support.child_output [ "--save-full"; dir ] in
   equal ~msg:"the directory" (list string)
     [ config_file; weights_file ]
     (listing dir);
@@ -2672,7 +2664,7 @@ let merge_files_fails_partway () =
        (fun n -> not (String.ends_with ~suffix:".tmp" n))
        (listing dir))
 
-let () =
+let run_tests () =
   exit
     (run "kaun hf peft"
        [
@@ -2782,3 +2774,13 @@ let () =
                merge_files_fails_partway;
            ];
        ])
+
+let () =
+  match Sys.argv with
+  | [| _; "--save-full"; dir |] -> (
+      Rig_support.limit_file_size 0;
+      let t = Peft.load f32 dir in
+      match Peft.save dir t with
+      | () -> exit 1
+      | exception Failure m -> print_string m)
+  | _ -> run_tests ()

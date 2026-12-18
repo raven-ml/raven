@@ -4,9 +4,8 @@
   ---------------------------------------------------------------------------*/
 
 /* What the disk's suites ask of the system that OCaml's Unix does not give:
-   limits on this process's open files and file sizes, dropping a file's
-   cached pages and whether a file has an identity; and a compute job of the
-   host's pool that runs until released. */
+   dropping a file's cached pages, whether a file has an identity and a
+   compute job of the host's pool that runs until released. */
 
 #define _GNU_SOURCE
 
@@ -21,31 +20,12 @@
 
 #ifndef _WIN32
 #include <fcntl.h>
-#include <signal.h>
-#include <sys/resource.h>
 #include <unistd.h>
 #endif
 #if defined(__APPLE__)
 #include <string.h>
 #include <sys/mount.h>
 #endif
-
-/* [set_file_size n] sets this process's soft limit of a file's size to [n]
-   bytes and ignores SIGXFSZ, so growing a file past it fails with EFBIG: 0,
-   the errno, or -1 on Windows, which has no such limit. Keeps the runtime:
-   setrlimit does not block. */
-value rig_disk_test_set_file_size(value v_n) {
-#ifdef _WIN32
-  (void)v_n;
-  return Val_int(-1);
-#else
-  struct rlimit l;
-  if (getrlimit(RLIMIT_FSIZE, &l) != 0) return Val_int(errno);
-  l.rlim_cur = (rlim_t)Long_val(v_n);
-  if (signal(SIGXFSZ, SIG_IGN) == SIG_ERR) return Val_int(errno);
-  return Val_int(setrlimit(RLIMIT_FSIZE, &l) == 0 ? 0 : errno);
-#endif
-}
 
 /* [drop_pages path] writes the file at [path]'s dirty pages to storage and asks
    the system to drop its cached pages, so that the next read reaches storage:

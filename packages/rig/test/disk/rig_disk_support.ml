@@ -3,7 +3,6 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-external set_file_size : int -> int = "rig_disk_test_set_file_size"
 external drop_pages : string -> int = "rig_disk_test_drop_pages"
 external identified : string -> bool = "rig_disk_test_identified"
 external hold_pool : unit -> unit = "rig_disk_test_hold_pool"

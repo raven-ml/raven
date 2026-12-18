@@ -2292,6 +2292,23 @@ value rig_test_set_descriptor_limit(value v_n) {
 #endif
 }
 
+/* [set_file_size n] sets this process's soft file size limit to [n] bytes
+   and ignores SIGXFSZ. A nonempty write to a regular file starting at the
+   limit fails with EFBIG. Returns 0, the errno, or -1 on Windows. Keeps the
+   runtime: setrlimit does not block. */
+value rig_test_set_file_size(value v_n) {
+#ifdef _WIN32
+  (void)v_n;
+  return Val_int(-1);
+#else
+  struct rlimit l;
+  if (getrlimit(RLIMIT_FSIZE, &l) != 0) return Val_int(errno);
+  l.rlim_cur = (rlim_t)Long_val(v_n);
+  if (signal(SIGXFSZ, SIG_IGN) == SIG_ERR) return Val_int(errno);
+  return Val_int(setrlimit(RLIMIT_FSIZE, &l) == 0 ? 0 : errno);
+#endif
+}
+
 /* Memory */
 
 /* This process's resident memory in bytes: its working set on Windows. */

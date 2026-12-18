@@ -625,6 +625,14 @@ val set_descriptor_limit : int -> int
     descriptors to [n]: [0], the errno, or [-1] on Windows, which has no such
     limit. *)
 
+val limit_file_size : int -> unit
+(** [limit_file_size n] sets the process's soft file size limit to [n] bytes and
+    ignores [SIGXFSZ]. A nonempty write to a regular file starting at the limit
+    fails with [EFBIG]. Callers must run this in a child. Exits as {!skipped} on
+    Windows.
+
+    Raises [Failure] if the system refuses the limit. *)
+
 val set_process_limit : int -> int
 (** [set_process_limit n] sets the soft limit of the processes and threads
     the process's user may run to [n], or for a negative [n] puts back the

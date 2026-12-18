@@ -5,11 +5,6 @@
 
 (** What the disk's suites ask of the system. *)
 
-val set_file_size : int -> int
-(** [set_file_size n] sets this process's soft limit of a file's size to [n]
-    bytes and ignores [SIGXFSZ], so growing a file past it fails with [EFBIG]:
-    [0], the errno, or [-1] on Windows, which has no such limit. *)
-
 val drop_pages : string -> int
 (** [drop_pages path] writes the dirty pages of the file at [path] to storage
     and drops its cached pages, so that the next read reaches storage: [0], or

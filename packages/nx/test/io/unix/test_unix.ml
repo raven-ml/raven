@@ -421,21 +421,23 @@ let refused path =
   let decode ~name _ = failf "the decoder ran on %s" name in
   fails ~path (Nx_io_unix.load path decode)
 
-(* [full_child args] is the error [save_full.exe args] prints, run in a child
-   whose files may not grow, SIGXFSZ ignored, so that its first write fails with
-   EFBIG; the error names EFBIG. *)
-let full_child args =
-  let script = {|trap "" XFSZ; ulimit -f 0; exec ./save_full.exe "$@"|} in
-  let ic =
-    Unix.open_process_args_in "/bin/sh"
-      (Array.of_list ([ "sh"; "-c"; script; "sh" ] @ args))
+(* The outer write fails even when made from the inner encoder. Only the outer
+   save may catch its error. *)
+let save_full path inner =
+  Rig_support.limit_file_size 0;
+  let encode = Nx_io.Npy.encode (Nx.zeros Nx.uint8 [| 1 lsl 16 |]) in
+  let save =
+    match inner with
+    | None -> Nx_io_unix.save path encode
+    | Some other ->
+        Nx_io_unix.save path @@ fun outer ->
+        Nx_io_unix.save other (fun inner ->
+            encode (fun b ->
+                outer b;
+                inner b))
+        |> Result.error_to_failure
   in
-  let message = In_channel.input_all ic in
-  (match Unix.close_process_in ic with
-  | WEXITED 0 -> ()
-  | _ -> failf "the child: %s" message);
-  contains ~sub:(Unix.error_message EFBIG) message;
-  message
+  match save with Ok () -> exit 1 | Error m -> print_string m
 
 let errors =
   group "errors"
@@ -482,13 +484,14 @@ let errors =
         ~id:fst
         [ ("one save", false); ("its write from inside another save", true) ]
         (fun (_, nested) ->
-          if Sys.win32 then skip ~reason:"sh and ulimit are POSIX's" ();
           let dir = temp_dir () in
           let path = Filename.concat dir "x" in
           let args =
             if nested then [ path; Filename.concat dir "inner" ] else [ path ]
           in
-          starts_with ~prefix:(path ^ ": ") (full_child args);
+          let message = Rig_support.child_output ("--save-full" :: args) in
+          starts_with ~prefix:(path ^ ": ") message;
+          contains ~sub:(Unix.error_message EFBIG) message;
           equal ~msg:"the directory" (array string) [||] (Sys.readdir dir));
     ]
 
@@ -507,5 +510,9 @@ let writable dir =
   | exception Unix.Unix_error _ -> false
 
 let () =
-  if writable shm then Filename.set_temp_dir_name shm;
-  exit (run "nx.io.unix" [ saving; loaded; concurrent; errors ])
+  match Sys.argv with
+  | [| _; "--save-full"; path |] -> save_full path None
+  | [| _; "--save-full"; path; inner |] -> save_full path (Some inner)
+  | _ ->
+      if writable shm then Filename.set_temp_dir_name shm;
+      exit (run "nx.io.unix" [ saving; loaded; concurrent; errors ])

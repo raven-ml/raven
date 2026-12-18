@@ -1044,6 +1044,14 @@ let needs_loopback () =
 external descriptor_limit : unit -> int = "rig_test_descriptor_limit"
 
 external set_descriptor_limit : int -> int = "rig_test_set_descriptor_limit"
+external set_file_size : int -> int = "rig_test_set_file_size"
+
+let limit_file_size n =
+  match set_file_size n with
+  | 0 -> ()
+  | -1 -> skipped "Windows has no file size limit"
+  | e -> failwith (Printf.sprintf "file size limit: errno %d" e)
+
 external set_process_limit : int -> int = "rig_test_set_process_limit"
 
 external resident : unit -> int = "rig_test_resident"

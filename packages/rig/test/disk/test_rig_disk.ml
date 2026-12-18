@@ -2429,11 +2429,11 @@ let limited_child op path =
   let call =
     match op with
     | "create-sized" ->
-        checked (Support.set_file_size 4096);
+        Rig_support.limit_file_size 4096;
         fun () -> opened (Rig_disk.create_file path (1 lsl 20))
     | "copy-sized" ->
         let file = create path n in
-        checked (Support.set_file_size 4096);
+        Rig_support.limit_file_size 4096;
         fun () ->
           (match write file (pattern 1 n) with
           | () -> "copied"
@@ -2467,7 +2467,7 @@ let limited_child op path =
 (* Prints whether a file made under a file size limit of 4096 bytes takes a size
    of 1 MiB. *)
 let sizes_past_limit_child path =
-  checked (Support.set_file_size 4096);
+  Rig_support.limit_file_size 4096;
   let flags = Unix.[ O_RDWR; O_CREAT; O_EXCL; O_CLOEXEC ] in
   let fd = Unix.openfile path flags 0o600 in
   let sized =
