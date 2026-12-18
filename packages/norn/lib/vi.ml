@@ -53,12 +53,7 @@ let map2 f p q = { mu = f p.mu q.mu; diag = f p.diag q.diag; b = f p.b q.b }
 (* [noise dt keys ~m ~r ~d] is each chain's draws [z], [[c; m; r]], and [ε],
    [[c; m; d]], chain [i]'s from row [i] of [keys]. *)
 let noise dt keys ~m ~r ~d =
-  let draw j n =
-    Rune.vmap
-      P.(Nx.Rng.ptree @-> returns tensor)
-      (fun k -> Noise.normal (Nx.Rng.fold_in k j) dt [| m; n |])
-      keys
-  in
+  let draw j n = Noise.normal (Nx.Rng.fold_in keys j) dt [| m; n |] in
   (draw 0 r, draw 1 d)
 
 (* [w p] is [D⁻¹ B], [[c; d; r]]. *)
@@ -235,11 +230,10 @@ let vi u ?(rank = 0) ?(draws = 1) ~steps lp k start =
   let tile x =
     Nx.tile (Array.append [| e |] (Array.make (Nx.ndim x - 1) 1)) x
   in
+  let ids = Nx.reshape [| e; 1 |] (Nx.arange_at at Nx.int64 0 e 1) in
   let candidates j =
-    let k = Nx.Rng.fold_in keys j in
-    Nx.Rng.of_tensor
-      (Nx.concatenate ~axis:0
-         (List.init e (fun i -> Nx.Rng.to_tensor (Nx.Rng.fold_in k i))))
+    let k = Nx.Rng.fold_in_tensor (Nx.Rng.fold_in keys j) ids in
+    Nx.Rng.reshape [| e * c |] k
   in
   let all = Nx.place at (Nx.create dt [| e |] etas) in
   let like = P.map u (fun _ t -> tile t) start in

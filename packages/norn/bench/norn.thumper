@@ -81,8 +81,8 @@ nuts/eager/schools/4	alloc_words	exact	910794
 nuts/eager/schools/4	wall_time	batch=2	n=20	4.506e-03	4.270e-03 4.324e-03 4.353e-03 4.359e-03 4.369e-03 4.385e-03 4.394e-03 4.400e-03 4.501e-03 4.504e-03 4.508e-03 4.529e-03 4.546e-03 4.570e-03 4.575e-03 4.579e-03 4.585e-03 4.587e-03 4.590e-03 4.626e-03
 nuts/schools/4	alloc_words	exact	8481
 nuts/schools/64	alloc_words	exact	8481
-pathfinder/schools/4	alloc_words	exact	7441904
-pathfinder/schools/4	wall_time	batch=1	n=20	3.479e-02	3.448e-02 3.452e-02 3.453e-02 3.457e-02 3.459e-02 3.462e-02 3.463e-02 3.463e-02 3.468e-02 3.476e-02 3.482e-02 3.483e-02 3.484e-02 3.485e-02 3.485e-02 3.488e-02 3.489e-02 3.491e-02 3.496e-02 3.496e-02
+pathfinder/schools/4	alloc_words	exact	7582545
+pathfinder/schools/4	wall_time	batch=1	n=20	3.570e-02	3.535e-02 3.541e-02 3.548e-02 3.549e-02 3.558e-02 3.560e-02 3.561e-02 3.564e-02 3.568e-02 3.568e-02 3.571e-02 3.572e-02 3.572e-02 3.575e-02 3.577e-02 3.577e-02 3.581e-02 3.584e-02 3.587e-02 3.650e-02
 posteriordb/arK-arK	alloc_words	exact	2953
 posteriordb/dogs-dogs	alloc_words	exact	1709
 posteriordb/eight_schools-eight_schools_noncentered	alloc_words	exact	2953
@@ -92,8 +92,8 @@ posteriordb/sblrc-blr	alloc_words	exact	2331
 smc/hmc/gaussian5/400	alloc_words	exact	3807
 smc/slice/gaussian5/400	alloc_words	exact	3440
 smc/slice/gaussian5/400	wall_time	batch=8	n=20	7.829e-04	7.803e-04 7.808e-04 7.810e-04 7.812e-04 7.813e-04 7.816e-04 7.818e-04 7.821e-04 7.823e-04 7.829e-04 7.829e-04 7.835e-04 7.848e-04 7.849e-04 7.894e-04 7.894e-04 7.905e-04 7.915e-04 7.920e-04 7.969e-04
-vi/schools/4	alloc_words	exact	9286541
-vi/schools/4	wall_time	batch=1	n=20	4.598e-02	4.568e-02 4.573e-02 4.573e-02 4.575e-02 4.580e-02 4.585e-02 4.586e-02 4.587e-02 4.587e-02 4.594e-02 4.603e-02 4.603e-02 4.604e-02 4.617e-02 4.617e-02 4.620e-02 4.623e-02 4.626e-02 4.629e-02 4.643e-02
+vi/schools/4	alloc_words	exact	9270457
+vi/schools/4	wall_time	batch=1	n=20	4.634e-02	4.581e-02 4.608e-02 4.609e-02 4.612e-02 4.613e-02 4.613e-02 4.614e-02 4.618e-02 4.630e-02 4.630e-02 4.639e-02 4.640e-02 4.645e-02 4.645e-02 4.648e-02 4.650e-02 4.652e-02 4.665e-02 4.677e-02 4.682e-02
 
 # machine: 943935ae6b4f79ac
 # host: Thibauts-MacBook-2.local · Apple M1 Max · arm64 · macos
@@ -200,7 +200,7 @@ dist/von_mises/100000	alloc_words	exact	2207
 dist/von_mises/100000	wall_time	batch=64	n=20	9.263e-05	8.956e-05 8.974e-05 8.988e-05 9.040e-05 9.093e-05 9.102e-05 9.113e-05 9.159e-05 9.164e-05 9.252e-05 9.273e-05 9.274e-05 9.317e-05 9.391e-05 9.402e-05 9.403e-05 9.423e-05 9.509e-05 9.529e-05 9.859e-05
 dist/von_mises/100000/grad	alloc_words	exact	1228
 dist/von_mises/100000/grad	wall_time	batch=32	n=20	1.992e-04	1.972e-04 1.973e-04 1.976e-04 1.976e-04 1.976e-04 1.977e-04 1.987e-04 1.988e-04 1.989e-04 1.989e-04 1.995e-04 1.996e-04 2.004e-04 2.005e-04 2.136e-04 2.149e-04 2.150e-04 2.152e-04 2.166e-04 2.198e-04
-ensemble/eager/banana/64	alloc_words	exact	43729
+ensemble/eager/banana/64	alloc_words	exact	28035
 ensemble/eager/banana/64	wall_time	batch=32	n=40	1.469e-04	1.439e-04 1.448e-04 1.455e-04 1.456e-04 1.458e-04 1.459e-04 1.462e-04 1.463e-04 1.464e-04 1.464e-04 1.464e-04 1.464e-04 1.465e-04 1.465e-04 1.465e-04 1.466e-04 1.466e-04 1.466e-04 1.468e-04 1.469e-04 1.469e-04 1.471e-04 1.471e-04 1.472e-04 1.472e-04 1.472e-04 1.472e-04 1.475e-04 1.475e-04 1.476e-04 1.477e-04 1.483e-04 1.484e-04 1.484e-04 1.484e-04 1.487e-04 1.490e-04 1.495e-04 1.515e-04 1.534e-04
 ensemble/schools/64	alloc_words	exact	5769
 ensemble/schools/64	wall_time	batch=128	n=20	5.310e-05	4.085e-05 4.476e-05 4.564e-05 4.782e-05 4.803e-05 4.825e-05 4.910e-05 4.924e-05 5.040e-05 5.246e-05 5.373e-05 5.393e-05 5.480e-05 5.534e-05 5.552e-05 5.744e-05 5.806e-05 5.845e-05 5.864e-05 7.110e-05
@@ -232,7 +232,7 @@ nuts/schools/4	alloc_words	exact	8481
 nuts/schools/4	wall_time	batch=64	n=20	8.536e-05	7.856e-05 7.861e-05 7.873e-05 8.074e-05 8.174e-05 8.272e-05 8.284e-05 8.319e-05 8.519e-05 8.536e-05 8.536e-05 8.548e-05 9.093e-05 9.349e-05 9.372e-05 9.408e-05 9.412e-05 9.488e-05 9.646e-05 9.841e-05
 nuts/schools/64	alloc_words	exact	8481
 nuts/schools/64	wall_time	batch=8	n=20	5.287e-04	5.236e-04 5.250e-04 5.254e-04 5.256e-04 5.260e-04 5.267e-04 5.267e-04 5.276e-04 5.278e-04 5.285e-04 5.289e-04 5.865e-04 5.869e-04 5.928e-04 5.929e-04 5.962e-04 5.966e-04 6.040e-04 6.053e-04 6.080e-04
-pathfinder/schools/4	alloc_words	exact	7442245
+pathfinder/schools/4	alloc_words	exact	7582545
 pathfinder/schools/4	wall_time	batch=1	n=20	4.481e-02	4.446e-02 4.451e-02 4.456e-02 4.460e-02 4.463e-02 4.463e-02 4.474e-02 4.475e-02 4.475e-02 4.480e-02 4.482e-02 4.484e-02 4.486e-02 4.487e-02 4.488e-02 4.489e-02 4.492e-02 4.493e-02 4.499e-02 4.509e-02
 posteriordb/arK-arK	alloc_words	exact	2953
 posteriordb/arK-arK	wall_time	batch=256	n=20	2.676e-05	2.281e-05 2.459e-05 2.490e-05 2.519e-05 2.529e-05 2.534e-05 2.565e-05 2.579e-05 2.597e-05 2.637e-05 2.714e-05 2.746e-05 2.757e-05 2.762e-05 2.763e-05 2.780e-05 2.795e-05 2.809e-05 2.862e-05 3.068e-05
@@ -250,5 +250,5 @@ smc/hmc/gaussian5/400	alloc_words	exact	3807
 smc/hmc/gaussian5/400	wall_time	batch=32	n=20	2.006e-04	1.820e-04 1.823e-04 1.825e-04 1.831e-04 1.892e-04 1.982e-04 1.990e-04 1.990e-04 1.995e-04 2.006e-04 2.006e-04 2.015e-04 2.025e-04 2.054e-04 2.079e-04 2.087e-04 2.092e-04 2.176e-04 2.218e-04 2.612e-04
 smc/slice/gaussian5/400	alloc_words	exact	3807
 smc/slice/gaussian5/400	wall_time	batch=8	n=20	8.017e-04	7.991e-04 7.992e-04 7.992e-04 7.992e-04 7.994e-04 8.001e-04 8.005e-04 8.008e-04 8.015e-04 8.015e-04 8.019e-04 8.049e-04 8.188e-04 8.193e-04 8.280e-04 8.427e-04 8.465e-04 8.514e-04 8.605e-04 8.659e-04
-vi/schools/4	alloc_words	exact	10214370
+vi/schools/4	alloc_words	exact	9270457
 vi/schools/4	wall_time	batch=1	n=20	6.100e-02	6.030e-02 6.050e-02 6.065e-02 6.068e-02 6.074e-02 6.082e-02 6.088e-02 6.090e-02 6.094e-02 6.099e-02 6.100e-02 6.100e-02 6.100e-02 6.102e-02 6.106e-02 6.111e-02 6.112e-02 6.115e-02 6.119e-02 6.133e-02

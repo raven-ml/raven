@@ -218,12 +218,7 @@ let elbo u lp start keys ~draws a =
   let directions =
     Nx.where (last valid) a.directions (Nx.zeros_like a.directions)
   in
-  let z =
-    Rune.vmap
-      P.(Nx.Rng.ptree @-> returns tensor)
-      (fun k -> Noise.normal k dt [| n; draws; d |])
-      keys
-  in
+  let z = Noise.normal keys dt [| n; draws; d |] in
   let w = Nx.unsqueeze ~axes:[ 2 ] in
   let along =
     Nx.mul
