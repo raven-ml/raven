@@ -473,84 +473,20 @@ let test_step_gradient () =
         held)
     [ 1; 2; 4 ]
 
-(* A scan over [k] chunks of the batch whose step sums, in its carry, the
-   gradient of the chain at its chunk in each block's weights, separate
-   arrays: a step of gradient accumulation. Under remats each trip computes
-   its blocks again, its storage held within the trip, so the remats save
-   memory at every number of chunks, and a scan of more, smaller chunks holds
-   no more than one of the whole batch. On the host what the first call
-   holds is its footprint. *)
-let test_summed_step () =
-  Rune_support.Compiled.here ();
-  let pd = T.(list (pair tensor tensor)) in
-  let s = T.(pair pd tensor @-> returns (pair tensor pd)) in
-  let apart =
-    List.init layers (fun i ->
-        let w1, w2 = layer ws i in
-        (Nx.copy w1, Nx.copy w2))
+(* Each chunk adds its loss and gradients to the carry, whether the weights are
+   separate arrays or stacks read by rows. *)
+let accumulate p loss (weights, chunks) =
+  let step (l, sums) x =
+    let v, gs = Rune.value_and_grad p (fun w -> loss w x) weights in
+    ((Nx.add l v, T.map2 p (fun _ -> Nx.add) sums gs), ())
   in
-  let loss remat ws x =
-    Nx.sum
-      (List.fold_left
-         (fun a w ->
-           let b = block w in
-           if remat then rm b a else b a)
-         (Nx.sin x) ws)
-  in
-  let f remat k (ws, a) =
-    let chunks = Nx.reshape [| k; batch / k; dim |] a in
-    let step (l, sums) x =
-      let v, gs = Rune.value_and_grad pd (fun ws -> loss remat ws x) ws in
-      let add (s1, s2) (g1, g2) = (Nx.add s1 g1, Nx.add s2 g2) in
-      ((Nx.add l v, List.map2 add sums gs), ())
-    in
-    let zeros (w1, w2) = (Nx.zeros_like w1, Nx.zeros_like w2) in
-    fst
-      (Rune.scan T.(pair tensor pd) T.tensor T.unit step
-         ~init:(Nx.scalar f32 0., List.map zeros ws)
-         chunks)
-  in
-  let flat (l, sums) =
-    let row x = Nx.to_array (Nx.flatten x) in
-    Array.concat
-      (row l :: List.concat_map (fun (s1, s2) -> [ row s1; row s2 ]) sums)
-  in
-  let expected = flat (f false 1 (apart, a)) in
-  let on_host (r, _) = Rig.equal r Rig.host in
-  let measure remat k =
-    ignore (Rune.jit s (f remat k) (apart, a));
-    let g = Rune.jit s (f remat k) in
-    let before = Memory.settled Rig.host and calls = Rune.evaluations () in
-    let r = g (apart, a) in
-    let held = Memory.settled Rig.host - before in
-    Rune_support.Compiled.here ();
-    equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - calls);
-    equal ~msg:"the loss and the sums"
-      (array (float_rel ~rel:1e-4 ~abs:1e-4))
-      expected (flat r);
-    ignore (Sys.opaque_identity (g, r));
-    Rune_support.Compiled.here ();
-    equal
-      ~msg:(Printf.sprintf "%d chunks: the footprint" k)
-      int held
-      (snd (List.find on_host (Rune.footprint s (f remat k) (apart, a))));
-    held
-  in
-  let whole = measure true 1 in
-  List.iter
-    (fun k ->
-      let plain = measure false k and recomputed = measure true k in
-      less
-        ~msg:
-          (Printf.sprintf "%d chunks: %d bytes under remats, %d without" k
-             recomputed plain)
-        int ~than:plain recomputed;
-      less
-        ~msg:
-          (Printf.sprintf "%d chunks: %d bytes under remats, %d for one" k
-             recomputed whole)
-        int ~than:(whole + 1) recomputed)
-    [ 1; 2; 4 ]
+  let zeros = T.map p (fun _ -> Nx.zeros_like) weights in
+  fst
+    (Rune.scan
+       T.(pair tensor p)
+       T.tensor T.unit step
+       ~init:(Nx.scalar f32 0., zeros)
+       chunks)
 
 (* A scan over chunks of 2048 rows whose carry sums the loss and the weights'
    gradients of four remat'd residual layers, 256 to 1024 to 256: each trip
@@ -574,18 +510,7 @@ let test_deep_scan () =
     let layer a w = if remat then rm (block w) a else block w a in
     Nx.sum (List.fold_left layer x ws)
   in
-  let f remat (ws, xs) =
-    let step (l, sums) x =
-      let v, gs = Rune.value_and_grad pd (fun ws -> loss remat ws x) ws in
-      let add (s1, s2) (g1, g2) = (Nx.add s1 g1, Nx.add s2 g2) in
-      ((Nx.add l v, List.map2 add sums gs), ())
-    in
-    let zeros (w1, w2) = (Nx.zeros_like w1, Nx.zeros_like w2) in
-    fst
-      (Rune.scan T.(pair tensor pd) T.tensor T.unit step
-         ~init:(Nx.scalar f32 0., List.map zeros ws)
-         xs)
-  in
+  let f remat = accumulate pd (loss remat) in
   let on_host (r, _) = Rig.equal r Rig.host in
   Rune_support.Compiled.here ();
   let bytes ?(remat = true) g =
@@ -606,18 +531,18 @@ let test_deep_scan () =
   equal ~msg:"4 trips, as 2" int two (bytes 4);
   less ~msg:"without remats" int ~than:(bytes ~remat:false 2) two
 
-(* The stacks read by rows against separate arrays: each row's gradient is
-   its region of the stack's, so the gradient alone holds no more over the
-   stacks, with or without remats. Under remats an array apart is the storage
-   the remat's call wrote, and a stack's row the region of it the call
-   writes instead, so it holds no more under remats either. A step that sums
-   it in its carry over [k] chunks adds each row's gradient into its region
-   of the carry, in the carry's storage, so it holds no more either, with or
-   without remats: under remats each row's add runs once its row is
-   computed, the carry being storage its trip is given. *)
-let test_stacked_step () =
+(* The stacks read by rows against separate arrays: each row's gradient is its
+   region of the stack's, so the gradient alone holds no more over the stacks,
+   with or without remats. Under remats an array apart is the storage the
+   remat's call wrote, and a stack's row the region of it the call writes
+   instead, so it holds no more under remats either. A step that sums it in its
+   carry over [k] chunks adds each row's gradient into its region of the carry,
+   in the carry's storage, so it holds no more either, with or without remats:
+   under remats each row's add runs once its row is computed, the carry being
+   storage its trip is given. *)
+let stacked_steps =
   let pd = T.(list (pair tensor tensor)) and pt = T.(pair tensor tensor) in
-  let apart =
+  let apart () =
     List.init layers (fun i ->
         let w1, w2 = layer ws i in
         (Nx.copy w1, Nx.copy w2))
@@ -632,7 +557,6 @@ let test_stacked_step () =
   in
   let rows ws = List.init layers (layer ws) in
   let on_host (r, _) = Rig.equal r Rig.host in
-  Rune_support.Compiled.here ();
   let bytes s f x = snd (List.find on_host (Rune.footprint s f x)) in
   (* The results hold the same bytes, in two stacks or in a pair of arrays a
      row, but a stack's allocation may count more than its bytes
@@ -650,62 +574,104 @@ let test_stacked_step () =
       ~than:(x + slack + 1)
       y
   in
-  List.iter
-    (fun remat ->
-      let x =
-        bytes
-          T.(pair pd tensor @-> returns pd)
-          (fun (ws, a) -> Rune.grad pd (fun ws -> loss remat ws a) ws)
-          (apart, a)
-      and y =
-        bytes
-          T.(pair pt tensor @-> returns pt)
-          (fun (ws, a) -> Rune.grad pt (fun ws -> loss remat (rows ws) a) ws)
-          (ws, a)
-      in
-      no_more (Printf.sprintf "the gradient, remats %b" remat) ~apart:x
-        ~stacked:y)
-    [ false; true ];
-  let chunks k a = Nx.reshape [| k; batch / k; dim |] a in
-  let f_apart remat k (ws, a) =
-    let step (l, sums) x =
-      let v, gs = Rune.value_and_grad pd (fun ws -> loss remat ws x) ws in
-      let add (s1, s2) (g1, g2) = (Nx.add s1 g1, Nx.add s2 g2) in
-      ((Nx.add l v, List.map2 add sums gs), ())
-    in
-    let zeros (w1, w2) = (Nx.zeros_like w1, Nx.zeros_like w2) in
-    fst
-      (Rune.scan T.(pair tensor pd) T.tensor T.unit step
-         ~init:(Nx.scalar f32 0., List.map zeros ws)
-         (chunks k a))
+  let gradient () =
+    Rune_support.Compiled.here ();
+    let apart = apart () in
+    List.iter
+      (fun remat ->
+        let x =
+          bytes
+            T.(pair pd tensor @-> returns pd)
+            (fun (ws, a) -> Rune.grad pd (fun ws -> loss remat ws a) ws)
+            (apart, a)
+        and y =
+          bytes
+            T.(pair pt tensor @-> returns pt)
+            (fun (ws, a) -> Rune.grad pt (fun ws -> loss remat (rows ws) a) ws)
+            (ws, a)
+        in
+        no_more
+          (Printf.sprintf "the gradient, remats %b" remat)
+          ~apart:x ~stacked:y)
+      [ false; true ]
   in
-  let f_stacked remat k ((w1, w2), a) =
-    let step (l, (s1, s2)) x =
-      let v, (g1, g2) =
-        Rune.value_and_grad pt (fun ws -> loss remat (rows ws) x) (w1, w2)
-      in
-      ((Nx.add l v, (Nx.add s1 g1, Nx.add s2 g2)), ())
-    in
-    fst
-      (Rune.scan T.(pair tensor pt) T.tensor T.unit step
-         ~init:(Nx.scalar f32 0., (Nx.zeros_like w1, Nx.zeros_like w2))
-         (chunks k a))
+  let scan p rows remat k (ws, a) =
+    let chunks = Nx.reshape [| k; batch / k; dim |] a in
+    accumulate p (fun w -> loss remat (rows w)) (ws, chunks)
   in
-  List.iter
-    (fun (remat, k) ->
-      let x =
-        bytes
-          T.(pair pd tensor @-> returns (pair tensor pd))
-          (f_apart remat k) (apart, a)
-      and y =
-        bytes
-          T.(pair pt tensor @-> returns (pair tensor pt))
-          (f_stacked remat k) (ws, a)
-      in
-      no_more (Printf.sprintf "%d chunks, remats %b" k remat) ~apart:x
-        ~stacked:y)
-    (List.map (fun k -> (false, k)) [ 2; 4; 8 ]
-    @ List.map (fun k -> (true, k)) [ 1; 2; 4; 8 ])
+  let s = T.(pair pd tensor @-> returns (pair tensor pd)) in
+  let f = scan pd Fun.id in
+  let flat (l, sums) =
+    let row x = Nx.to_array (Nx.flatten x) in
+    Array.concat
+      (row l :: List.concat_map (fun (s1, s2) -> [ row s1; row s2 ]) sums)
+  in
+  let compare_stacks remat k apart =
+    let stacked =
+      bytes
+        T.(pair pt tensor @-> returns (pair tensor pt))
+        (scan pt rows remat k) (ws, a)
+    in
+    no_more (Printf.sprintf "%d chunks, remats %b" k remat) ~apart ~stacked
+  in
+  (* The separate arrays give both the measured footprint and the bound for the
+     stacks. With remats each trip holds its own storage, so smaller chunks need
+     no more than the whole batch. *)
+  let summed () =
+    Rune_support.Compiled.here ();
+    let apart = apart () in
+    let expected = flat (f false 1 (apart, a)) in
+    let measure remat k =
+      ignore (Rune.jit s (f remat k) (apart, a));
+      let g = Rune.jit s (f remat k) in
+      let before = Memory.settled Rig.host and calls = Rune.evaluations () in
+      let r = g (apart, a) in
+      let held = Memory.settled Rig.host - before in
+      Rune_support.Compiled.here ();
+      equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - calls);
+      equal ~msg:"the loss and the sums"
+        (array (float_rel ~rel:1e-4 ~abs:1e-4))
+        expected (flat r);
+      ignore (Sys.opaque_identity (g, r));
+      equal
+        ~msg:(Printf.sprintf "%d chunks: the footprint" k)
+        int held
+        (bytes s (f remat k) (apart, a));
+      held
+    in
+    let whole = measure true 1 in
+    List.iter
+      (fun k ->
+        let plain = measure false k in
+        let recomputed = if k = 1 then whole else measure true k in
+        less
+          ~msg:(Printf.sprintf "%d chunks: remats save memory" k)
+          int ~than:plain recomputed;
+        if k > 1 then begin
+          Windtrap.at_most
+            ~msg:(Printf.sprintf "%d chunks: one trip's storage" k)
+            int ~than:whole recomputed;
+          compare_stacks false k plain
+        end;
+        compare_stacks true k recomputed)
+      [ 1; 2; 4 ]
+  in
+  (* When the chunk has [dim] rows, its hidden activations take exactly a weight
+     matrix's bytes. Compare storage plans at that boundary too. *)
+  let square () =
+    Rune_support.Compiled.here ();
+    let apart = apart () and k = batch / dim in
+    List.iter
+      (fun remat -> compare_stacks remat k (bytes s (f remat k) (apart, a)))
+      [ false; true ]
+  in
+  group "stacks read by rows hold what separate arrays hold"
+    [
+      test "the gradient" gradient;
+      test "a step that sums a gradient in its carry holds a trip's storage"
+        summed;
+      test "the hidden activations fill one weight matrix" square;
+    ]
 
 (* Assemblies of the gradients of remat'd functions, each the storage of a
    remat's backward call, with eager's bits: a stack of rows of eight, which
@@ -942,14 +908,10 @@ let () =
              test "a step that takes a gradient holds a trip's storage"
                test_step_gradient;
              test
-               "a step that sums a gradient in its carry holds a trip's storage"
-               test_summed_step;
-             test
                "a scan of a remat'd chain holds a trip's storage at any number \
                 of trips"
                test_deep_scan;
-             test "stacks read by rows hold what separate arrays hold"
-               test_stacked_step;
+             stacked_steps;
            ];
          group "refusals"
            [ test "a signature of no argument raises" test_no_argument ];
