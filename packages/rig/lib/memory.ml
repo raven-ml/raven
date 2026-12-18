@@ -1358,6 +1358,12 @@ let uncache (d, pick) =
 
 let every _ = true
 
+(* Under [d]'s lock: [uncache] of all of [d]'s cache. A lost [d] caches nothing
+   more ([fate]), so the drains of a closed device find it empty and allocate
+   nothing here. *)
+let uncache_all d =
+  if not (Int_map.is_empty d.live.cache) then uncache (d, every)
+
 (* Waits for [d]'s value [v] on behalf of memory, never of [d]'s caller: a loss
    the wait finds, or found before, is [d]'s alone, whose memory then returns
    once it stopped. *)
@@ -1405,10 +1411,16 @@ let end_pairs d =
         | _ -> ())
       (Dev.protect d take_pairs d.live)
 
+let rec drop_maps d = function
+  | [] -> ()
+  | (e, mp) :: ms ->
+      drop_map d e mp;
+      drop_maps d ms
+
 (* Gives back the Stopped [d]'s mappings of memory that outlives it. *)
 let give_maps d =
   let mapped l = Int_map.fold (fun _ m ms -> m :: ms) l.mapped [] in
-  List.iter (fun (e, mp) -> drop_map d e mp) (Dev.protect d mapped d.live)
+  drop_maps d (Dev.protect d mapped d.live)
 
 (* Moves what became due: retiring memory no bigarray reads and whose uses
    are reached enters the cache, or is freed if [d] is lost and counts as
@@ -1420,7 +1432,7 @@ let due d =
     Dev.protect d (if stopped then judge_stopped else judge) d;
   if stopped then begin
     give_maps d;
-    Dev.protect d uncache (d, every)
+    Dev.protect d uncache_all d
   end
 
 (* Under [d]'s lock: takes the first of [d]'s pending releases if [w]
@@ -1619,22 +1631,23 @@ let[@poll error] unput_into l (c : ring) n w (e : entry) r by =
   stamps_reuse e.stamps by;
   r := e
 
-(* Under [l]'s lock: the latest entry of the key [k] taken out of the cache
-   into [r] ([unput_into]), or [no_entry]. *)
-let take_cached_key (l, k, r, by) =
+(* Under [l]'s lock: the latest entry of the key [k] taken out of the cache into
+   [r], which the token [t] counts from then on ([unput_into]), or
+   [no_entry]. *)
+let take_cached_key (l, k, (r, t)) =
   match Int_map.find k l.cache with
   | c when c.n = 0 -> no_entry
   | c ->
       let n = c.n - 1 in
       let e = c.entries.(place c n) in
-      unput_into l c n e.room e r by;
+      unput_into l c n e.room e r (if t == no_token then 0 else l.release);
       e
   | exception Not_found -> no_entry
 
-let take_cached d kind n (r, t) =
+(* The try's record goes to the lock whole: a take allocates one triple. *)
+let take_cached d kind n s =
   let l = d.live in
-  let by = if t == no_token then 0 else l.release in
-  Lock.protect l.lock take_cached_key (l, key n kind, r, by)
+  Lock.protect l.lock take_cached_key (l, key n kind, s)
 
 (* Epochs
 
