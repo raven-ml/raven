@@ -6,10 +6,10 @@
 (* Copies, borrows, opens and barriers of files on the disk. A read of more than
    2 MiB is cut into segments that several threads read at once.
 
-   The files live under this bench's directory in _build, cleared at its start
-   and removed at its end. A file is in the system's cache after a row's first
-   run, so the rows time the way between the cache and memory, where the disk's
-   own costs show, and reach the storage device only in a barrier. *)
+   The files live in a fresh directory on the filesystem of the bench. A file is
+   in the system's cache after a row's first run, so the rows time the way
+   between the cache and memory, where the disk's own costs show, and reach the
+   storage device only in a barrier. *)
 
 module B = Rig.Buffer
 
@@ -17,12 +17,8 @@ external open_ : string -> bool -> int = "rig_disk_bench_open"
 external sync : int -> int = "rig_disk_bench_sync"
 external evict : int -> int = "rig_disk_bench_evict"
 external evicts : unit -> bool = "rig_disk_bench_evicts"
-external no_huge_pages : unit -> unit = "rig_bench_no_huge_pages"
 
-(* On Linux the suite's host memory stays on base pages, 4 KiB on x86-64:
-   pages sized by the host's free memory at each fault would make its rows
-   measure the host's fragmentation. *)
-let () = no_huge_pages ()
+let () = Rig_bench.no_huge_pages ()
 
 let strf = Printf.sprintf
 let kib = 1024
@@ -31,47 +27,7 @@ let gib = 1024 * mib
 
 (* Files *)
 
-let dir = "files"
-
-let clear () =
-  if Sys.file_exists dir then
-    Array.iter (fun f -> Sys.remove (Filename.concat dir f)) (Sys.readdir dir)
-
-(* Thumper measures each row in a child that leaves without running [at_exit],
-   so only the bench's own process removes the files. *)
-let () =
-  clear ();
-  if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
-  at_exit (fun () ->
-      clear ();
-      Sys.rmdir dir)
-
-let path name = Filename.concat dir name
-
-(* [data name n] is the path of a file of [n] bytes, none zero, written once:
-   rows that follow find it written. *)
-let data name n =
-  let p = path name in
-  if not (Sys.file_exists p) then begin
-    let chunk =
-      String.init (Int.min n mib) (fun i -> Char.chr (1 + (i mod 255)))
-    in
-    Out_channel.with_open_bin (p ^ ".part") (fun oc ->
-        let left = ref n in
-        while !left > 0 do
-          let k = Int.min !left mib in
-          Out_channel.output_substring oc chunk 0 k;
-          left := !left - k
-        done);
-    Sys.rename (p ^ ".part") p
-  end;
-  p
-
-(* [fresh name] is the path [name], naming nothing. *)
-let fresh name =
-  let p = path name in
-  if Sys.file_exists p then Sys.remove p;
-  p
+let data, fresh = Rig_bench.files ()
 
 let ok = function Ok v -> v | Error why -> failwith why
 let host n = B.create Rig.host n

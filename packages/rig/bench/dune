@@ -6,7 +6,7 @@
 
 (library
  (name rig_bench)
- (modules)
+ (modules rig_bench)
  (libraries rig)
  (foreign_stubs
   (language c)
