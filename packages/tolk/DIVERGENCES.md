@@ -4792,7 +4792,8 @@ its float bound`, hold.
   `Compiler_cpu.without_loop_vectorizer`, and `Compiler_cpu.clang` (its `table`,
   which names both commands and the length); `Compiler_amd.hip`, whose
   compile's options carry `-mllvm -disable-loop-idiom-all`.
-- **Differs:** a Clang that states LLVM 18, 19 or 20 compiles every kernel with
+- **Differs:** a Clang of LLVM 18, 19 or 20, as it states its release or, where
+  it states none, as its `__clang_major__` names it, compiles every kernel with
   `-fno-slp-vectorize`, after `-O2`, which would turn the vectorizer back on,
   and so does Apple's Clang 17 for x86_64. Every Clang compiles a source of more
   than 400 000 bytes without the loop vectorizer: its compiler proper runs
@@ -6036,13 +6037,17 @@ into D183, which holds its rule, its reason and its pins.
   AVX-512 code under `-mno-avx512f`. Since such code can be wrong, nothing
   compiles, and the error says to name a processor or level without the
   `avx10.1` feature or `native`, or to use LLVM 22 or later; rig names an x86 host by its level, never `native`. A Clang that
-  states no release, such as one built on Clang that names itself, could be
-  of any release, so AVX-512 is off.
+  states no release, such as one built on Clang that names itself, is taken
+  at the release its `__clang_major__` names; one whose release is unknown,
+  as for `Compiler_cpu.flags` of such a version, could be of any release, so
+  AVX-512 is off.
 - **Pinned by:** `Tolk.Compiler_cpu › flags › under LLVM 18, x86_64 ends by
   disabling AVX10.1 and AVX-512:` (every row), `› x86_64,native ends by
   disabling AVX-512 before LLVM 23 and under a Clang that names no release:`
   (every row, `clang version 18.1.8` among them) and `› another machine under
-  LLVM 18 takes its own arguments alone:`;
+  LLVM 18 takes its own arguments alone:`; `Tolk.Compiler_cpu › the compiler
+  proper › under a Clang that states no release, the release its macros name
+  picks the options:`;
   `Tolk.Compiler_cpu › AVX-512 › a Clang that keeps AVX-512 on where flags turn
   it off compiles nothing, saying so:`, whose AVX10.1 rows Clang 21 refuses,
   and `› a loop of half casts compiles with AVX-512's half arithmetic on`, which crashes Clang 18 without the flags;

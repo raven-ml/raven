@@ -267,8 +267,7 @@ let long_source = 400_000
    its feature map applies AVX10.1 after every other feature, and AVX10.1
    enables AVX-512F again ([keeps_avx512]); [native] then compiles for its
    processor by name ([settled]). LLVM 22's disables it with AVX-512F. A Clang
-   that states no release, such as a compiler built on Clang that names itself,
-   is taken as one before LLVM 23.
+   of unknown release is taken as one before LLVM 23.
 
    It also keeps LLVM 18 off AVX-512's half arithmetic, with which it crashes in
    machine loop-invariant code motion on rune's casts from float16. *)
@@ -453,6 +452,15 @@ let macro_release macros =
   | Some r when defines macros "__apple_build_version__" -> Some (Apple r)
   | Some r -> Some (Llvm r)
 
+(* The release that [g]'s Clang states, or its macros name where it states none,
+   as a compiler built on Clang may: the release whose flags it compiles under.
+   Apple's Clang states its release, so its macros, which name LLVM's release of
+   Apple's number for an ELF target, are not read. *)
+let given_release g =
+  match stated_release g.version with
+  | Some _ as release -> release
+  | None -> macro_release g.macros
+
 (* Whether the macros [selected] gave under [asked]'s flags are also those under
    [release]'s: the flags are the same, or [release]'s only disable AVX10.1
    first and the macros define none of AVX10's. Then no AVX10 feature is on, nor
@@ -491,7 +499,7 @@ let dumped =
           match first with
           | Error _ as e -> e
           | Ok first ->
-              let release = stated_release first.version in
+              let release = given_release first in
               if release <> hinted then hint cc release;
               if same_macros selected ~asked ~release first.macros then Ok first
               else under release
@@ -503,23 +511,14 @@ let dumped =
             given
         | Error _ -> given)
 
-(* The release that [g]'s Clang states, or its macros name where it states none,
-   as a compiler built on Clang may. *)
-let given_release g =
-  match stated_release g.version with
-  | Some _ as release -> release
-  | None -> macro_release g.macros
-
 (* The macros of {!dumped}, none where the preprocessor gave none. *)
 let macros cc selected =
   match dumped cc selected with Ok g -> g.macros | Error _ -> []
 
-(* The release that [cc] states as it preprocesses for [selected], [None] where
-   it states none or the preprocessor gives nothing. *)
+(* The {!given_release} of [cc] as it preprocesses for [selected], [None] where
+   the preprocessor gives nothing. *)
 let release cc selected =
-  match dumped cc selected with
-  | Ok g -> stated_release g.version
-  | Error _ -> None
+  match dumped cc selected with Ok g -> given_release g | Error _ -> None
 
 (* What [cc] states it runs to compile [selected], under the flags of its
    release: Clang states its version and installation before its commands. *)

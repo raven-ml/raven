@@ -64,8 +64,8 @@ val clang : string -> Renderer.Compiler.t
     under Apple's Clang 17 for [x86_64], the straight-line vectorizer, which
     packs independent scalar operations into vectors, is off, since it writes
     invalid code or wrong values for some packed integer lanes. Under a Clang
-    before LLVM 23, under Apple's and under one that states no release, AVX-512
-    is off for [x86_64] ({!flags}). Where Clang keeps it on all the same for
+    before LLVM 23, under Apple's and under one of unknown release, AVX-512 is
+    off for [x86_64] ({!flags}). Where Clang keeps it on all the same for
     [native], as LLVM 21 does on a processor that states AVX10.1, [native] is
     the processor Clang resolves it to, by name, without AVX-512 and without the
     features the host has beyond that processor's; where it keeps it on for an
@@ -104,22 +104,24 @@ val clang : string -> Renderer.Compiler.t
     source's length counts without the conversions. The table is named whatever
     {!Setting.ccache} holds.
 
-    The options depend on the release of LLVM that Clang states. Once per
-    process, when the table or a compile first needs it, Clang's preprocessor
-    states its version and gives its macros under the options of the release it
-    stated to the last process, which the {!Helpers.Diskcache} keeps in the
-    table [clang_llvm] while {!Setting.ccache} holds, or under no release's if
-    it rejects those, and again under the options of another release it states,
-    unless they only disable AVX10.1 and the macros show none of it on; Clang
-    then states once what it runs for the options of its release. A run of the
-    preprocessor that fails is not kept, nor is what [native] resolves to
-    without it, and the next compile runs it again. {!Renderer.Compiler.compile}
-    raises {!Renderer.Compiler.Compile_error} with Clang's diagnostics if Clang
-    rejects the source or does not run, and before it compiles anything: naming
-    the Clang and its version under a Clang before LLVM 16 or Apple's before 15,
-    as it states its release, or as its macro [__clang_major__] names it where
-    it states none, which compile some selections between a value and a zero
-    into the zero of the wrong sign, as [x > 0.0f ? -0.0f : x] into [-0.0] at
+    The options depend on the release of LLVM that Clang states, or that its
+    macro [__clang_major__] names where it states none, as a compiler built on
+    Clang may. Once per process, when the table or a compile first needs it,
+    Clang's preprocessor states its version and gives its macros under the
+    options of the release it stated to the last process, which the
+    {!Helpers.Diskcache} keeps in the table [clang_llvm] while {!Setting.ccache}
+    holds, or under no release's if it rejects those, and again under the
+    options of another release it states, unless they only disable AVX10.1 and
+    the macros show none of it on; Clang then states once what it runs for the
+    options of its release. A run of the preprocessor that fails is not kept,
+    nor is what [native] resolves to without it, and the next compile runs it
+    again. {!Renderer.Compiler.compile} raises
+    {!Renderer.Compiler.Compile_error} with Clang's diagnostics if Clang rejects
+    the source or does not run, and before it compiles anything: naming the
+    Clang and its version under a Clang before LLVM 16 or Apple's before 15, as
+    it states its release, or as its macro [__clang_major__] names it where it
+    states none, which compile some selections between a value and a zero into
+    the zero of the wrong sign, as [x > 0.0f ? -0.0f : x] into [-0.0] at
     [x = +0.0]; naming why under a Clang whose preprocessor gives no macros; and
     naming SSE2 for an x86_64 [arch] that turns it off, without which Clang has
     no [_Float16]. {!Renderer.Compiler.disassemble} prints what [objdump -d]
@@ -133,15 +135,16 @@ val flags : version:string -> string -> string list
     states [version], such as ["Ubuntu clang version 18.1.3 (1ubuntu1)"],
     compile for [arch] as {!clang} reads it: its target, processor, features and
     the processor it tunes for, in that order. Under a Clang before LLVM 23,
-    under Apple's, and under one whose [version] names no release, an x86_64
-    [arch]'s arguments end by disabling AVX-512 ([-mno-avx512f]): these Clangs
-    write wrong values for some bitwise selections under AVX-512's write masks.
-    Under LLVM 18, 19 and 20 and Apple's Clang 17 they disable AVX10.1 first
-    ([-mno-avx10.1-512], [-mno-avx10.1-256]), which implies AVX-512 and which
-    [native] enables by name. The code is then AVX2's, of the same values. LLVM
-    21 keeps an AVX10.1 that [arch] or [native] names, and AVX-512 with it,
-    whatever follows: {!clang} then compiles [native] for the processor it
-    resolves to, by name, and nothing for an [arch] that names AVX10.1, whose
+    under Apple's, and under one whose [version] names no release, which
+    {!clang} reads from Clang's macros instead, an x86_64 [arch]'s arguments end
+    by disabling AVX-512 ([-mno-avx512f]): these Clangs write wrong values for
+    some bitwise selections under AVX-512's write masks. Under LLVM 18, 19 and
+    20 and Apple's Clang 17 they disable AVX10.1 first ([-mno-avx10.1-512],
+    [-mno-avx10.1-256]), which implies AVX-512 and which [native] enables by
+    name. The code is then AVX2's, of the same values. LLVM 21 keeps an AVX10.1
+    that [arch] or [native] names, and AVX-512 with it, whatever follows:
+    {!clang} then compiles [native] for the processor it resolves to, by name,
+    and nothing for an [arch] that names AVX10.1, whose
     {!Renderer.Compiler.Compile_error} says to name a processor or level without
     the [avx10.1] feature, or to use LLVM 22 or later. LLVM 23 and later and any
     other machine take [arch]'s arguments alone.

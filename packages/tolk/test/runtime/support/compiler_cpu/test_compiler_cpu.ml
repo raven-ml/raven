@@ -525,9 +525,10 @@ let received clang msg =
     failf "the compiler proper did not run: %s" msg;
   In_channel.with_open_bin args In_channel.input_lines
 
-(* A Clang of LLVM 23 whose compiler proper is itself ({!recorded_proper}). Its
-   preprocessor defines x86_64's, SSE2's and _Float16's macros. *)
-let recording =
+(* A Clang that states [version] and whose compiler proper is itself
+   ({!recorded_proper}). Its preprocessor defines x86_64's, SSE2's and
+   _Float16's macros, and [__clang_major__] as [major]. *)
+let recording_of ~version ~major =
   String.concat "\n"
     ([ "#!/bin/sh" ]
     @ recorded_proper ~cpu:"x86-64"
@@ -536,19 +537,23 @@ let recording =
         "echo '#define __x86_64__ 1'";
         "echo '#define __SSE2__ 1'";
         "echo '#define __FLT16_MAX__ 6.5504e+4F16'";
-        "echo 'clang version 23.1.0' >&2";
+        Printf.sprintf "echo '#define __clang_major__ %d'" major;
+        "echo " ^ Filename.quote version ^ " >&2";
         "exit 0;;";
         "esac";
-        "echo 'clang version 23.1.0' >&2";
+        "echo " ^ Filename.quote version ^ " >&2";
         "echo 'Target: x86_64-unknown-linux-gnu' >&2";
         {|stated "$@"|};
         "";
       ])
 
+(* A Clang of LLVM 23 that {!recording_of} stands in for. *)
+let recording = recording_of ~version:"clang version 23.1.0" ~major:23
+
 (* The arguments that the compiler proper receives for a compile for [arch]
-   under the Clang [recording] stands in for. *)
-let compiler_proper_args arch =
-  under_stand_in recording @@ fun clang ->
+   under the Clang [script] stands in for, by default [recording]. *)
+let compiler_proper_args ?(script = recording) arch =
+  under_stand_in script @@ fun clang ->
   match Compiler.compile (Compiler_cpu.clang arch) increment with
   | _ -> fail "a stand-in that compiles nothing compiled"
   | exception Compiler.Compile_error msg -> received clang msg
@@ -1279,6 +1284,12 @@ let loop_vectorizer =
    that runs Clang with the straight-line vectorizer on, whatever turns it off
    before. *)
 
+(* The options that depend on Clang's release. *)
+let release_options =
+  [
+    "-mno-avx10.1-512"; "-mno-avx10.1-256"; "-mno-avx512f"; "-fno-slp-vectorize";
+  ]
+
 let compiler_proper =
   group "the compiler proper"
     [
@@ -1289,6 +1300,30 @@ let compiler_proper =
             (List.filter
                (( = ) "-disable-llvm-verifier")
                (compiler_proper_args "x86_64,x86-64")));
+      (* A compiler built on Clang may name itself in place of Clang's version;
+         its macros still name the LLVM it is built on. *)
+      cases
+        "under a Clang that states no release, the release its macros name \
+         picks the options:"
+        ~id:(fun (major, _) -> string_of_int major)
+        [
+          ( 19,
+            [
+              "-mno-avx10.1-512";
+              "-mno-avx10.1-256";
+              "-mno-avx512f";
+              "-fno-slp-vectorize";
+            ] );
+          (23, []);
+        ]
+        (fun (major, expected) ->
+          let script =
+            recording_of ~version:"a compiler built on Clang" ~major
+          in
+          equal (list string) expected
+            (List.filter
+               (fun a -> List.mem a release_options)
+               (compiler_proper_args ~script "x86_64,x86-64")));
       tag "slp-clang"
       @@ test
            "a source that the straight-line vectorizer of LLVM 19 or Apple's \
