@@ -9,29 +9,42 @@ open Ops
 
 (* Linearizing *)
 
+(* A node's place in the ideal order: its depth, the number of ranges it runs
+   inside, then its kind, then a parameter's slot. *)
+type priority = { depth : int; kind : int; slot : int option }
+
+(* The kinds, a smaller one earlier in the ideal order: definitions first, in a
+   fixed order; a loop's end before the other nodes of its depth, so that the
+   loop closes as soon as its body is done; a range after them, so that it opens
+   just before its body. *)
 let priority u =
-  let rs = ranges u in
-  (* Smaller numbers are placed closer to the top. *)
-  let priority, extra =
+  let kind, slot =
     match (op u, arg u) with
     | Op.Param, Param p -> (-20, Some p.slot)
     | (Op.Buffer | Op.Alloc), _ ->
         ((if addrspace u = Some Dtype.Local then -17 else -18), None)
+    | (Op.End | Op.Backedge), _ -> (-5, None)
     | Op.Load, _ -> (-1, None)
     | Op.Store, _ -> (1, None)
     | Op.Range, _ -> (5, None)
-    | (Op.End | Op.Backedge), _ -> (-5, None)
     | _ -> (0, None)
   in
-  (* A node in more loops is placed later. *)
-  (Nodes.cardinal rs, priority, extra)
+  { depth = Nodes.cardinal (ranges u); kind; slot }
 
-let pp_priority ppf (depth, priority, extra) =
-  let pp_extra ppf = function
+let compare_priority p0 p1 =
+  let c = Int.compare p0.depth p1.depth in
+  if c <> 0 then c
+  else
+    let c = Int.compare p0.kind p1.kind in
+    if c <> 0 then c else Option.compare Int.compare p0.slot p1.slot
+
+(* As tinygrad prints its priority tuples. *)
+let pp_priority ppf { depth; kind; slot } =
+  let pp_slot ppf = function
     | None -> Format.pp_print_string ppf "None"
     | Some slot -> Format.pp_print_int ppf slot
   in
-  Format.fprintf ppf "(%d, %d, %a)" depth priority pp_extra extra
+  Format.fprintf ppf "(%d, %d, %a)" depth kind pp_slot slot
 
 (* A heap of distinct ints in [a.(0)] to [a.(n - 1)], the greatest at the
    root. *)
@@ -77,11 +90,9 @@ let linearize sink =
     else Array.make n 0
   in
   let ideal i0 i1 =
-    let d0, p0, e0 = priorities.(i0) and d1, p1, e1 = priorities.(i1) in
-    let c = Int.compare d0 d1 in
-    let c = if c <> 0 then c else Int.compare p0 p1 in
-    let c = if c <> 0 then c else Option.compare Int.compare e0 e1 in
-    if c <> 0 then c else Int.compare structure.(i0) structure.(i1)
+    match compare_priority priorities.(i0) priorities.(i1) with
+    | 0 -> Int.compare structure.(i0) structure.(i1)
+    | c -> c
   in
   let by_nkey = Array.init n Fun.id in
   Array.stable_sort ideal by_nkey;
@@ -126,72 +137,83 @@ let linearize sink =
 
 (* Chaining loops *)
 
-(* There are three relationships between the ranges x and y: nested, when ending
-   y depends on ending x and x depends on ending y; dependent, when ending y
-   depends on ending x and x does not depend on ending y; independent, when
-   ending y does not depend on ending x. Everything is nested inside the
+(* There are three relationships between the loops x and y: nested, when ending
+   x depends on ending y and ending y depends on range x; dependent, when ending
+   x depends on ending y and ending y does not depend on range x; independent,
+   when ending x does not depend on ending y. Everything is nested inside the
    sink. *)
 
 let is_loop u = match op u with Op.End | Op.Backedge -> true | _ -> false
 let union d0 d1 = d0 @ List.filter (fun x -> not (List.memq x d0)) d1
 
-let rec chain = function
-  | x :: (y :: _ as rest) -> (x, y) :: chain rest
+let rec pairs = function
+  | x :: (y :: _ as rest) -> (x, y) :: pairs rest
   | _ -> []
 
 let add_control_flow sink =
-  let deps = Tbl.create 256 and nesting = ref [] in
-  let nest u x =
-    let inside = op u = Op.Sink || List.memq (nth u 1) (Tbl.find deps x) in
-    if is_loop x && inside && not (List.mem_assq x !nesting) then
-      nesting := (x, u) :: !nesting
-  in
-  List.iter
-    (fun u ->
-      let d =
-        List.fold_left
-          (fun d s -> union d (Tbl.find deps s))
-          [] (src_without_body u)
-      in
-      if is_loop u || op u = Op.Sink then List.iter (nest u) d;
-      let self = match op u with Op.Range -> true | _ -> is_loop u in
-      Tbl.replace deps u (if self then d @ [ u ] else d))
-    (toposort ~calls:Skip sink);
-  let nesting = List.rev !nesting and edges = ref [] in
-  let add_edges k =
-    let v =
-      List.filter_map (fun (x, p) -> if p == k then Some x else None) nesting
+  (* Each node's ranges and loops, in the order they are met, a range or a loop
+     itself last; and each loop or sink with its children, the loops not yet
+     nested that it depends on and whose range they depend on. *)
+  let deps = Tbl.create 256 and nested = Tbl.create 64 and families = ref [] in
+  let visit u =
+    let d =
+      List.fold_left
+        (fun d s -> union d (Tbl.find deps s))
+        [] (src_without_body u)
     in
-    (* Ranges that depend on other siblings are scheduled after them. *)
-    let depended x =
-      List.length (List.filter (fun u -> List.memq u (Tbl.find deps x)) v)
+    if is_loop u || op u = Op.Sink then begin
+      let inside x = op u = Op.Sink || List.memq (nth u 1) (Tbl.find deps x) in
+      let children =
+        List.filter
+          (fun x -> is_loop x && (not (Tbl.mem nested x)) && inside x)
+          d
+      in
+      List.iter (fun x -> Tbl.replace nested x ()) children;
+      families := (u, children) :: !families
+    end;
+    let own = op u = Op.Range || is_loop u in
+    Tbl.replace deps u (if own then d @ [ u ] else d)
+  in
+  List.iter visit (toposort ~calls:Skip sink);
+  let subs = ref [] in
+  (* A loop's children run one after another, those that depend on fewer of
+     their siblings first, the first inside the loop's range. The ordering
+     dependency goes on the range's bound, wrapped in an AFTER, so that a range
+     keeps one source. *)
+  let chain (parent, children) =
+    let siblings_before x =
+      List.length
+        (List.filter (fun u -> List.memq u (Tbl.find deps x)) children)
     in
     let order =
-      List.stable_sort (fun x0 x1 -> Int.compare (depended x0) (depended x1)) v
+      List.map (fun x -> (siblings_before x, x)) children
+      |> List.stable_sort (fun (n0, _) (n1, _) -> Int.compare n0 n1)
+      |> List.map snd
     in
-    (* The ordering dependency goes on the bound, wrapped in an AFTER, so that a
-       range keeps one source. *)
-    let add (x, y) =
+    let after_previous (x, y) =
       let r = nth y 1 in
       if List.memq r (Tbl.find deps x) then
         invalid_arg
           (Printf.sprintf "range %s would run after a loop that depends on it"
              (range_str r));
-      edges := (r, replace ~src:[ after (nth r 0) [ x ] ] r) :: !edges
+      subs := (r, replace ~src:[ after (nth r 0) [ x ] ] r) :: !subs
     in
-    List.iter add (chain (if op k = Op.Sink then order else nth k 1 :: order))
+    let sequence =
+      if op parent = Op.Sink then order else nth parent 1 :: order
+    in
+    List.iter after_previous (pairs sequence)
   in
-  List.iter add_edges (Helpers.dedup (module Ops) (List.map snd nesting));
-  substitute ~calls:Skip ~pass:Fixed_point sink (List.rev !edges)
+  List.iter chain (List.rev !families);
+  substitute ~calls:Skip ~pass:Fixed_point sink (List.rev !subs)
 
 (* Splitting ends *)
 
+(* An end closes the ranges among its sources and those its other sources run
+   inside. *)
 let do_split_ends e =
-  let ranges_of s =
-    if op s = Op.Range then [ s ] else Nodes.to_list (ranges s)
-  in
+  let closed s = if op s = Op.Range then [ s ] else Nodes.to_list (ranges s) in
   let rngs =
-    Helpers.dedup (module Ops) (List.concat_map ranges_of (List.tl (src e)))
+    Helpers.dedup (module Ops) (List.concat_map closed (List.tl (src e)))
   in
   let innermost_first =
     List.stable_sort (fun r0 r1 -> compare_range_arg r1 r0) rngs
