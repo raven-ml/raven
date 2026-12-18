@@ -1279,25 +1279,18 @@ let wide =
      let () = Format.printf \"%a@.\" show ()\n\
      ```\n"
 
-(* [static ?files source] is the file of the static page of the notebook
-   [source], beside each [(name, bytes)] of [files], once [quill run] has stored
-   its outputs. *)
-let static ?(files = []) source =
+(* [static ?runner ?files source] exports [source] beside the [files]. Supply a
+   [runner] for a notebook with cells to run before export. *)
+let static ?runner ?(files = []) source =
   let dir = temp_dir () in
   let file = Filename.concat dir "nb.md" in
   write file source;
   List.iter (fun (name, bytes) -> write (Filename.concat dir name) bytes) files;
-  let pid =
-    Unix.create_process runner
-      [| runner; "run"; "--runner"; runner; file |]
-      Unix.stdin Unix.stdout Unix.stderr
-  in
-  (match Unix.waitpid [] pid with
-  | _, WEXITED 0 -> ()
-  | _ -> failf "quill run of %S failed" source);
-  match Quill_cli.export_page file with
-  | Ok page -> page
-  | Error e -> failf "%s does not export: %s" file e
+  Option.iter
+    (fun runner ->
+      require_ok ~pp:Format.pp_print_string (Quill_cli.store ~runner file))
+    runner;
+  require_ok ~pp:Format.pp_print_string (Quill_cli.export_page file)
 
 (* [viewport ?scale b ~width ~mobile] makes [b]'s screen [width] wide, of
    [scale] device pixels a CSS pixel, 1 by default. *)
@@ -1648,7 +1641,7 @@ let groups =
       test "A group shows one figure, and a chosen title shows its own"
         (fun () ->
           let b = browser () in
-          let page = static rates in
+          let page = static ~runner rates in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           open_static b ~width:1280 ~mobile:false page;
           equal ~msg:"the buttons" (list string) titles
@@ -1670,7 +1663,7 @@ let groups =
         "A group's titles are one radio group, one tab stop, whose arrows \
          choose the figure" (fun () ->
           let b = browser () in
-          let page = static rates in
+          let page = static ~runner rates in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           open_static b ~width:1280 ~mobile:false page;
           equal ~msg:"the group's role" string "radiogroup"
@@ -1720,7 +1713,7 @@ let groups =
         "Without script and in print, a group shows every figure under its \
          caption" (fun () ->
           let b = browser () in
-          let page = static rates in
+          let page = static ~runner rates in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           without_script b (fun () ->
               open_static b ~width:1280 ~mobile:false page;
@@ -1744,7 +1737,7 @@ let groups =
                 (display b "main .copy")));
       test "A block's copy button copies its code" (fun () ->
           let b = browser () in
-          let page = static rates in
+          let page = static ~runner rates in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           ignore
             (Devtools.call b.chrome "Browser.grantPermissions"
@@ -1901,7 +1894,7 @@ let static_page =
         "A wide figure scrolls in its frame, faded until its end, and the page \
          keeps the screen's width" (fun () ->
           let b = browser () in
-          let page = static wide in
+          let page = static ~runner wide in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           open_static b ~width:320 ~mobile:true page;
           equal ~msg:"frames" int 2
@@ -1927,7 +1920,7 @@ let static_page =
         (fun () ->
           let b = browser () in
           let page =
-            static
+            static ~runner
               ("# One\n\nA figure.\n\n"
               ^ cell
                   {|let band = {svg|<svg xmlns="http://www.w3.org/2000/svg" width="480" height="80"><rect width="480" height="80" fill="#888"/></svg>|svg}
@@ -1971,7 +1964,7 @@ let () = Format.printf "%a@." show ()|}
       test "A cut frame shows it under its image, and a whole one shows nothing"
         (fun () ->
           let b = browser () in
-          let page = static cut_and_whole in
+          let page = static ~runner cut_and_whole in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           open_static b ~width:320 ~mobile:true page;
           equal ~msg:"cut, whole" string "[true,false]" (cues b);
@@ -1983,7 +1976,7 @@ let () = Format.printf "%a@." show ()|}
       test "Tab reaches a one-line result, and the arrow keys scroll it"
         (fun () ->
           let b = browser () in
-          let page = static long_row in
+          let page = static ~runner long_row in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           open_static b ~width:1280 ~mobile:false page;
           (* The code's box comes first, its copy button, then the result's. *)
@@ -2002,7 +1995,7 @@ let () = Format.printf "%a@." show ()|}
       test "Tab reaches a frame that scrolls, and the arrow keys scroll it"
         (fun () ->
           let b = browser () in
-          let page = static wide in
+          let page = static ~runner wide in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           open_static b ~width:320 ~mobile:true page;
           (* The code's box, its copy button, the cell's other output, then the
@@ -2269,7 +2262,7 @@ let () = Format.printf "%a@." show ()|}
          pixel grid, and one that scrolls shows its shade up to its border"
         (fun () ->
           let b = browser () in
-          let page = static long_row in
+          let page = static ~runner long_row in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           (* At 1279 px the column starts half a pixel off the grid. *)
           open_static ~scale:2. b ~width:1279 ~mobile:false page;
@@ -2663,7 +2656,7 @@ let island_cases =
         "An island's frame takes its still's place at the height it reports; \
          one that throws keeps its still" (fun () ->
           let b = browser () in
-          let page = static islands in
+          let page = static ~runner islands in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           open_static b ~width:1280 ~mobile:false page;
           settled b "document.querySelector('main iframe.island.shown')";
@@ -2704,7 +2697,7 @@ let island_cases =
         "An island whose observer loops keeps its frame; one that throws null \
          once shown gives its still back" (fun () ->
           let b = browser () in
-          let page = static observer_islands in
+          let page = static ~runner observer_islands in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           open_static b ~width:1280 ~mobile:false page;
           ignore
@@ -2738,7 +2731,7 @@ let island_cases =
         "An island that breaks its frame's policy or shows nothing keeps its \
          still, and its frame reaches no file" (fun () ->
           let b = browser () in
-          let page = static refused_islands in
+          let page = static ~runner refused_islands in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           (* Chrome runs no animation frame in a frame off the screen: a screen
              as tall as the page shows every frame. *)
@@ -2764,7 +2757,7 @@ let island_cases =
             (texts b "[...new Set(window.heard)]"));
       test "Without script and in print, an island's still shows" (fun () ->
           let b = browser () in
-          let page = static islands in
+          let page = static ~runner islands in
           Fun.protect ~finally:(fun () -> leave_static b) @@ fun () ->
           without_script b (fun () ->
               open_static b ~width:1280 ~mobile:false page;

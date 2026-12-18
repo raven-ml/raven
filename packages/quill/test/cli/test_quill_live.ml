@@ -935,20 +935,18 @@ let second_stop =
 
 (* Runs *)
 
-(* [stored dir source] is the page's cells for what [quill run] stores of the
-   notebook [source], run as [nb.md] in [dir], as a live page of [source] shows
-   them: in [source], their locations at its lines. *)
-let stored dir source =
+(* [store dir source] is the notebook as [quill run] wrote it. *)
+let store dir source =
   let file = Filename.concat dir "nb.md" in
   write file source;
-  let pid =
-    Unix.create_process runner
-      [| runner; "run"; "--runner"; runner; file |]
-      Unix.stdin Unix.stdout Unix.stderr
-  in
-  (match Unix.waitpid [] pid with
-  | _, WEXITED 0 -> ()
-  | _ -> failf "quill run of %S failed" source);
+  require_ok ~pp:Format.pp_print_string (Quill_cli.store ~runner file);
+  read file
+
+(* [stored_cells dir source] renders the cells [quill run] stored with locations
+   at their lines in [source], as the live page shows them. *)
+let stored_cells dir source =
+  let file = Filename.concat dir "nb.md" in
+  let text = store dir source in
   let parse text =
     require_ok
       ~pp:(Format.pp_print_list Quill_doc.pp_error)
@@ -958,7 +956,7 @@ let stored dir source =
   let regions =
     List.map
       (fun (c : Quill_doc.cell) -> Quill_doc.placed before c.region)
-      (Quill_doc.cells (parse (read file)))
+      (Quill_doc.cells (parse text))
   in
   match
     Quill_html.render
@@ -987,7 +985,7 @@ let fresh_is_run =
     settle l;
     List.map outputs (cells (page l))
   in
-  equal (list string) (stored dir source) live
+  equal (list string) (stored_cells dir source) live
 
 (* Law 1: an unmarked output is a fresh run's. Whatever was run, stopped or
    changed, each cell the page shows unmarked shows what [quill run] stores for
@@ -1227,10 +1225,8 @@ let unmarked_is_fresh =
   cover "the page opens a file a run stored" from_store;
   let start = List.map (fun c -> (0, c)) start in
   let dir = temp_dir () in
-  if from_store then ignore (stored dir (of_model start));
-  let opened =
-    if from_store then read (Filename.concat dir "nb.md") else of_model start
-  in
+  let source = of_model start in
+  let opened = if from_store then store dir source else source in
   let final, live, ran =
     with_live ~dir opened @@ fun l ->
     let final = List.fold_left (act l) start actions in
@@ -1261,7 +1257,7 @@ let unmarked_is_fresh =
         in
         String.sub text 0 (Quill_doc.cell_end doc (k - 1)) ^ "\n"
   in
-  let fresh = stored dir reference in
+  let fresh = stored_cells dir reference in
   cover "a cell is marked" (List.exists marked live);
   cover "the page edited a cell"
     (List.exists
@@ -1430,8 +1426,7 @@ let run_defaults =
       settle l;
       set l "lr" "0.5";
       settle l);
-  ignore (stored dir source);
-  let file = read (Filename.concat dir "nb.md") in
+  let file = store dir source in
   contains ~sub:"val lr : float = 0.001" file;
   contains ~sub:"val y : float = 0.002" file;
   not_contains ~sub:"quill.input" file;
@@ -1649,7 +1644,7 @@ let prose_above =
     (after, live)
   in
   equal (list bool) [ false; false; false ] (List.map marked live);
-  equal (list string) (stored dir (of_model after)) live
+  equal (list string) (stored_cells dir (of_model after)) live
 
 (* Editing *)
 
@@ -2365,8 +2360,7 @@ let initial =
     [ ("as its run stored it", false); ("changed since its run", true) ]
   @@ fun (_, change) ->
   let dir = temp_dir () in
-  ignore (stored dir (notebook [ "let x = 1"; "let y = x + 1" ]));
-  let ran = read (Filename.concat dir "nb.md") in
+  let ran = store dir (notebook [ "let x = 1"; "let y = x + 1" ]) in
   let source = if change then replace ran "x + 1" "x + 2" else ran in
   with_live ~dir source @@ fun l ->
   let shown = cells (page l) in

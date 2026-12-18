@@ -65,10 +65,15 @@ let prepare ~runner ~rebuild file =
   in
   Notebook.run ~runner:exe ~libraries doc
 
-let run_file ~runner ~rebuild file =
+let store_file ~runner ~rebuild file =
+  let ( let* ) = Result.bind in
   let* run = prepare ~runner ~rebuild file in
   let* () = Notebook.write run in
-  summary (Notebook.result run);
+  Ok (Notebook.result run)
+
+let run_file ~runner ~rebuild file =
+  let* doc = store_file ~runner ~rebuild file in
+  summary doc;
   exit_ok
 
 let check_file ~runner ~rebuild file =
@@ -261,6 +266,11 @@ let error_text = function
   | Notebook.Failed e -> e
   | Malformed es ->
       String.concat "\n" (List.map (Format.asprintf "%a" Quill_doc.pp_error) es)
+
+let store ~runner file =
+  store_file ~runner:(Some runner) ~rebuild:false file
+  |> Result.map ignore
+  |> Result.map_error error_text
 
 let open_live ?limits ~runner file =
   Live.start ?limits ~runner:(fun _ -> Ok runner) file

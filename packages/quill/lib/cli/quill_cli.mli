@@ -74,6 +74,10 @@ type limits = {
 }
 (** The type for the limits of what a page's clients may hold. *)
 
+val store : runner:string -> string -> (unit, string) result
+(** [store ~runner file] runs the notebook [file] and stores its outputs as
+    [quill run --runner EXE FILE] does, or returns the error it reports. *)
+
 val open_live :
   ?limits:limits -> runner:string -> string -> (live, string) result
 (** [open_live ?limits ~runner file] serves the live page of [file], whose cells
