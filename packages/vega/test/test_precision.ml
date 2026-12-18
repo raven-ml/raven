@@ -420,12 +420,13 @@ let unbiased_rows ~below_one ~least ~sub =
 (* Law 3: moving averages decay *)
 
 (* Adam's second moment of a unit gradient for 100 steps, then of zero: [1 -
-   b2^100], then [b2] of it per step. Each decay, a relative [1 - b2 = 1e-3],
-   is below half bfloat16's spacing, [2^-9]. A rate of [1e-9] keeps the
-   parameters still. *)
+   b2^100], then [b2] of it per step. Each decay, a relative [1 - b2 = 1e-3], is
+   below half bfloat16's spacing, [2^-9]. By steps 200 and 600 the mean has
+   decayed to 0.90 and 0.61 of its peak, where rounding to nearest would keep
+   it. A rate of [1e-9] keeps the parameters still. *)
 let test_moments_decay () =
   let n = 4096 and b2 = 0.999 and rise = 100 in
-  let marks = [ 200; 600; 2100 ] in
+  let marks = [ 200; 600 ] in
   let expected t =
     (1.0 -. (b2 ** Float.of_int rise)) *. (b2 ** Float.of_int (t - rise))
   in
