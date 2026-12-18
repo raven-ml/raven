@@ -1,0 +1,15 @@
+; The OCaml compiler's target, for the suites that choose paths by it. The
+; library sits alone with no module list: a build of another package alone
+; drops the rule writing platform.ml, as it drops all of tolk's stanzas, and
+; the library is then empty instead of missing a module.
+
+(library
+ (name tolk_platform)
+ (wrapped false))
+
+(rule
+ (target platform.ml)
+ (action
+  (write-file
+   %{target}
+   "let system = \"%{ocaml-config:system}\"\nlet architecture = \"%{ocaml-config:architecture}\"\n")))
