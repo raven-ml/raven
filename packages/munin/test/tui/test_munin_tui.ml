@@ -1272,56 +1272,13 @@ let unknown_run =
       | Error why ->
           satisfies ~claim:"names the run" string (holds "absent") why)
 
-(* The seconds a child may take: a dashboard that starts there waits on input
-   forever, and the alarm ends it. *)
-let child_limit = 5
-
-(* [without_terminal f] is what [f ()] returns as text in a child whose standard
-   input and output are [/dev/null], not terminals, read back through a pipe,
-   and how the child ended. The child exits on every path, an exception's text
-   its output, and the parent reaps it. *)
-let without_terminal f =
-  let r, w = Unix.pipe ~cloexec:true () in
-  match Unix.fork () with
-  | 0 ->
-      ignore (Unix.alarm child_limit);
-      let text =
-        try
-          let input = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0
-          and output = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
-          Unix.dup2 input Unix.stdin;
-          Unix.dup2 output Unix.stdout;
-          f ()
-        with e -> "raised " ^ Printexc.to_string e
-      in
-      (try ignore (Unix.write_substring w text 0 (String.length text))
-       with _ -> ());
-      Unix._exit 0
-  | pid ->
-      Unix.close w;
-      let ic = Unix.in_channel_of_descr r in
-      let text = In_channel.input_all ic in
-      close_in ic;
-      let _, status = Unix.waitpid [] pid in
-      let ended =
-        match status with
-        | Unix.WEXITED n -> Printf.sprintf "exited %d" n
-        | Unix.WSIGNALED n -> Printf.sprintf "killed by signal %d" n
-        | Unix.WSTOPPED n -> Printf.sprintf "stopped by signal %d" n
-      in
-      (ended, text)
-
 let no_terminal =
   test "run is an error without a terminal" (fun () ->
-      if Sys.win32 then skip ~reason:"no fork on Windows" ();
+      (* Windtrap captures stdout unless the suite runs with --stream. *)
+      if Unix.isatty Unix.stdin && Unix.isatty Unix.stdout then
+        skip ~reason:"both input and output are terminals" ();
       with_store Fixture.[ short_amber ] @@ fun store ->
-      let outcome =
-        without_terminal (fun () ->
-            match Munin_tui.run store Munin_tui.Runs with
-            | Ok () -> "ran"
-            | Error _ -> "error")
-      in
-      equal (pair string string) ("exited 0", "error") outcome)
+      is_error (Munin_tui.run store Munin_tui.Runs))
 
 (* [tree root] is each file under [root], with its size and modification
    time. *)
