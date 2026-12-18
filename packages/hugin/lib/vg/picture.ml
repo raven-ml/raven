@@ -145,18 +145,19 @@ let tag t picture =
 (* Bounds *)
 
 (* [acc] is [minx; miny; maxx; maxy], empty while [minx > maxx]. *)
-let union acc b =
-  acc.(0) <- Float.min acc.(0) (Box2.minx b);
-  acc.(1) <- Float.min acc.(1) (Box2.miny b);
-  acc.(2) <- Float.max acc.(2) (Box2.maxx b);
-  acc.(3) <- Float.max acc.(3) (Box2.maxy b)
-
 let fresh () = [| infinity; infinity; neg_infinity; neg_infinity |]
+let is_empty (acc : float array) = acc.(0) > acc.(2)
 
-let to_box acc =
-  if acc.(0) <= acc.(2) then
-    Some (Box2.of_pts (P2.v acc.(0) acc.(1)) (P2.v acc.(2) acc.(3)))
-  else None
+let[@inline] extend acc x y x' y' =
+  acc.(0) <- Float.min acc.(0) x;
+  acc.(1) <- Float.min acc.(1) y;
+  acc.(2) <- Float.max acc.(2) x';
+  acc.(3) <- Float.max acc.(3) y'
+
+let union acc b =
+  extend acc (Box2.minx b) (Box2.miny b) (Box2.maxx b) (Box2.maxy b)
+
+let box acc = Box2.of_pts (P2.v acc.(0) acc.(1)) (P2.v acc.(2) acc.(3))
 
 let shift b dx dy =
   Box2.of_pts
@@ -214,12 +215,17 @@ let rec bounds_into add m clip pen = function
         done
       in
       match clip with
-      | Uncut -> (
+      | Uncut ->
           let t = fresh () in
           bounds_into (union t) (Affine.linear m) Uncut pen picture;
-          match to_box t with
-          | None -> ()
-          | Some b -> each_instance (fun dx dy -> add (shift b dx dy)))
+          if not (is_empty t) then begin
+            (* The least corner moves by the least offset on each axis, and the
+               greatest by the greatest. *)
+            let offsets = fresh () in
+            each_instance (fun x y -> extend offsets x y x y);
+            if not (is_empty offsets) then
+              add (box (Array.map2 Float.add t offsets))
+          end
       | Cut _ | Cut_later ->
           let boxes = ref [] in
           bounds_into
@@ -243,7 +249,7 @@ and leaf add m clip = function
 let bounds p =
   let acc = fresh () in
   bounds_into (union acc) Affine.id Uncut 1. p;
-  to_box acc
+  if is_empty acc then None else Some (box acc)
 
 (* Comparing *)
 

@@ -478,6 +478,8 @@ let bounds_ =
               (Path.polyline [| Float.nan; Float.nan |] [| 0.; 1. |]) );
           ( "a clip apart from its picture",
             Picture.clip (rect 50. 50. 1. 1.) dot );
+          ( "a stamp without a finite position",
+            Picture.stamp [| Float.nan; 0. |] [| 0.; infinity |] dot );
           ( "an instance of scale 0.",
             Picture.stamp ~scales:[| 0. |] [| 0. |] [| 0. |] dot );
         ]
@@ -520,6 +522,7 @@ let bounds_ =
             (bounds
                (Picture.clip (rect 0. 0. 30. 15.) (Picture.group [ dot; far ]))));
       prop "of a stamp are the union of its instances'"
+        ~examples:[ ({ Affine.id with xy = 1. }, ([| 0.; 10. |], dot)) ]
         (Gen.pair gen_placement (Gen.pair gen_positions gen_picture))
         (fun (m, s) ->
           let expected, got = instances (Picture.transform m) s in
