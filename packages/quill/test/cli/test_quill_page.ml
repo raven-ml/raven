@@ -23,16 +23,7 @@ let source =
   ^ "\nMiddle text.\n\n" ^ cell "let y = x + 1" ^ "\n" ^ cell "let z = y + 1"
   ^ "\nEnd.\n"
 
-let index_of sub s =
-  let n = String.length sub in
-  let rec go i =
-    if i + n > String.length s then None
-    else if String.sub s i n = sub then Some i
-    else go (i + 1)
-  in
-  go 0
-
-let has sub s = Option.is_some (index_of sub s)
+let has affix = String.includes ~affix
 
 (* The browser: one Chrome and one page for the run. *)
 
@@ -725,7 +716,7 @@ let text_edits =
           press p "Escape";
           until_file p "the text was written" (has "Middle text. More.");
           let before, after = ("\nMiddle text.\n", "\nMiddle text. More.\n") in
-          let i = Option.get (index_of before source) in
+          let i = Option.get (String.find_first ~sub:before source) in
           let expected =
             String.sub source 0 i ^ after
             ^ String.sub source
@@ -784,7 +775,7 @@ let text_pointer =
           click ~count:2 p (prose_at 0 ^ " em");
           equal string "textarea in prose 0" (focused p);
           let v = value p and at = int_of_string (caret p) in
-          let i = Option.get (index_of "three" v) in
+          let i = Option.get (String.find_first ~sub:"three" v) in
           if at < i || at > i + 5 then
             failf "the caret is at %d of %S, outside three" at v );
       ( "A link to another site opens in a new tab",
@@ -1112,11 +1103,14 @@ let stale p =
   focus p "main .prose[data-prose=\"0\"]"
 
 let rail_cases =
-  cases "The state rail" ~id:fst
+  cases "The state rail"
+    ~id:(fun (name, _, _) -> name)
     [
       ( "A notebook that never ran draws no rail",
+        three,
         fun p -> equal string "" (rails p) );
       ( "A stale range draws one rail, with its reason once, at its head",
+        three,
         fun p ->
           stale p;
           equal ~msg:"marks" string "- stale stale" (marks p);
@@ -1128,6 +1122,7 @@ let rail_cases =
                 b.closest('.cell').dataset.cell + ':' + b.dataset.to).join()")
       );
       ( "Each cell of a range describes its state",
+        three,
         fun p ->
           stale p;
           equal string "Stale · cell 1 changed"
@@ -1136,24 +1131,28 @@ let rail_cases =
                   "document.getElementById(document.querySelector('%s').getAttribute('aria-describedby')).textContent"
                   (cell_at 2))) );
       ( "A selected cell of a range shows its reason",
+        three,
         fun p ->
           stale p;
           focus p (cell_at 2);
           equal string "1: Stale · cell 1 changed; 2: Stale · cell 1 changed"
             (reasons p) );
       ( "Run to here runs to the range's last cell",
+        three,
         fun p ->
           stale p;
           click p (cell_at 1 ^ " .to");
           until p (strf "!document.querySelector('main .cell[data-mark]')");
           equal string "" (rails p) );
       ( "A failing cell draws no rail, and the cells below one blocked rail",
+        failing,
         fun p ->
           run_all p;
           equal ~msg:"marks" string "- - blocked" (marks p);
           equal ~msg:"rails" string "cell 2" (rails p);
           equal ~msg:"reasons" string "2: Blocked by cell 2" (reasons p) );
       ( "Editing a range's head shows its reason on the next cell",
+        three,
         fun p ->
           stale p;
           click p (cell_at 1 ^ " pre.code");
@@ -1161,6 +1160,7 @@ let rail_cases =
           type_text p " ";
           equal string "1: Edited; 2: Stale · cell 1 changed" (reasons p) );
       ( "A blocked range's head edits the failing cell at its error",
+        failing,
         fun p ->
           run_all p;
           equal ~msg:"the action" string "Edit cell 2"
@@ -1170,6 +1170,7 @@ let rail_cases =
           equal ~msg:"focus" string "textarea in cell 1" (focused p);
           equal ~msg:"selection" string "x" (picked p) );
       ( "An error's link selects the characters the error names",
+        failing,
         fun p ->
           run_all p;
           click p (cell_at 1 ^ " .outputs a[data-line]");
@@ -1177,6 +1178,7 @@ let rail_cases =
           equal ~msg:"selection" string "x" (picked p) );
       ( "After multi-byte text, an error's underline and link name its \
          characters",
+        failing_wide,
         fun p ->
           run_all p;
           equal ~msg:"underline" string "x"
@@ -1185,6 +1187,7 @@ let rail_cases =
           equal ~msg:"selection" string "x" (picked p) );
       ( "A run draws the running cell's rail with its timer, the queued \
          cells', and Stop a stopped rail with its time",
+        looping,
         fun p ->
           click p ".live-bar button.primary";
           until p
@@ -1208,8 +1211,9 @@ let rail_cases =
           Quill_cli.settle p.live;
           contains ~msg:"rails" ~sub:"cell 1" (rails p);
           let why = shown p (cell_at 1 ^ " .why") in
-          if not (has "Stopped after " why) then failf "the reason is %S" why );
+          contains ~msg:"the reason" ~sub:"Stopped after " why );
       ( "An input set off the file's value draws an off-file rail",
+        reading,
         fun p ->
           click p ".live-bar button.primary";
           until p (strf "document.querySelector('%s .outputs pre')" (cell_at 1));
@@ -1228,10 +1232,12 @@ let rail_cases =
           equal ~msg:"reasons" string
             "0: Off the file · lr = 0.5 here; the file has 0.001" (reasons p) );
       ( "An error underlines the characters it names",
+        failing,
         fun p ->
           run_all p;
           equal string "x" (shown p (cell_at 1 ^ " pre.code .error-at")) );
       ( "The underline stays while editing, until the code before it changes",
+        failing,
         fun p ->
           run_all p;
           click p (cell_at 1 ^ " pre.code");
@@ -1247,18 +1253,7 @@ let rail_cases =
             (strf "!document.querySelector('%s .editor .error-at')" (cell_at 1))
       );
     ]
-    (fun (name, f) ->
-      let source =
-        if has "run draws" name then looping
-        else if has "multi-byte" name then failing_wide
-        else if has "input" name then reading
-        else if
-          has "fail" name || has "underline" name || has "rror" name
-          || has "blocked" name
-        then failing
-        else three
-      in
-      with_page source f)
+    (fun (_, source, f) -> with_page source f)
 
 (* A static page *)
 
