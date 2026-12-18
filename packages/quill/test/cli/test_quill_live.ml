@@ -715,14 +715,12 @@ let rec until e p =
   let ev = event e in
   if p ev then ev else until e p
 
+let status l =
+  with_events l @@ fun e -> snd (until e (fun (n, _) -> n = "status"))
+
 (* [ran l] holds when the session ran anything, as the status a stream starts
    with says. *)
-let ran l =
-  with_events l @@ fun e ->
-  ignore (event e : string * string);
-  ignore (event e : string * string);
-  let _, status = event e in
-  not (String.ends_with ~suffix:"Nothing has run." status)
+let ran l = not (String.ends_with ~suffix:"Nothing has run." (status l))
 
 (* Descriptors. [inherited ()] is the descriptors above 2 that a process started
    now holds, as it lists them itself. *)
@@ -2133,6 +2131,36 @@ let run_to =
         ~sub:"<span class=\"why\" id=\"why-2\">Stale · cell 2 changed</span>" c
   | cs -> failf "the page has %d cells" (List.length cs)
 
+let earlier_run =
+  test "A later edit cannot make an earlier output stale" @@ fun () ->
+  with_live (notebook [ "let a = 1"; "let b = 2"; "let c = 3" ]) @@ fun l ->
+  posted l "/run" "2";
+  settle l;
+  equal ~msg:"the edit" int 204 (edit l 2 "let c = 4\n").status;
+  posted l "/run" "0";
+  settle l;
+  (match cells (page l) with
+  | [ _; b; c ] ->
+      contains ~sub:"cell 1 ran again" b;
+      contains ~sub:"edited since it ran" c
+  | cs -> failf "the page has %d cells" (List.length cs));
+  held Quill_cli.before_cell (fun ~reached ~release ->
+      posted l "/run" "0";
+      reached ();
+      posted l "/stop" "";
+      release ();
+      settle l);
+  let not_rerun i =
+    let a = List.nth (cells (page l)) i in
+    contains ~sub:"val a : int = 1" a;
+    not_contains ~sub:"ran again" a
+  in
+  not_rerun 0;
+  equal ~msg:"insert above" int 204 (cell_op l ~above:true "add" 0).status;
+  posted l "/run" "0";
+  settle l;
+  not_rerun 1
+
 let past_placed =
   test "An earlier run's outputs stay at their cells when a cell is added above"
   @@ fun () ->
@@ -2299,7 +2327,15 @@ let queued =
     (List.map mark_of shown);
   contains ~sub:"<span class=\"why\" id=\"why-1\">Queued</span>"
     (List.nth shown 1);
+  equal ~msg:"insert above" int 204 (cell_op l ~above:true "add" 0).status;
+  let moved = List.map mark_of (cells (page l)) in
+  let running = status l in
+  equal ~msg:"delete" int 200 (cell_op l "delete" 0).status;
   open_gate gate;
+  equal ~msg:"running and queued cells after insertion" (list string)
+    [ "running"; "queued"; "stale" ]
+    (List.tl moved);
+  contains ~sub:"Running cell 2." running;
   settle l;
   equal ~msg:"marks" (list string) [ ""; ""; "stale" ]
     (List.map mark_of (cells (page l)))
@@ -2942,6 +2978,7 @@ let () =
          group "Running"
            [
              run_to;
+             earlier_run;
              edited_reason;
              past_placed;
              never_run;
