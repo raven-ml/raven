@@ -123,7 +123,7 @@ let any_cases =
    elements of its init: eagerly, or where [jit] its step made exact and
    compiled once, at its first call. *)
 let any_agree ~jit (Any_case (dt, s, trips, max, _, g)) =
-  let step g (x, k) = (Nx.broadcast_to s (eval_any x x g), tick k) in
+  let step g (x, k) = (Nx.broadcast_to s (eval x x g), tick k) in
   let until (_, k) =
     Nx.greater_equal k (Nx.scalar Nx.int32 (Int32.of_int trips))
   in
@@ -931,11 +931,6 @@ let one_by_one f n (x, t) =
     let y = f (Nx.ones (Nx.dtype x) row, k0 ()) in
     Nx.zeros (Nx.dtype y) (Array.append [| 0 |] (Nx.shape y))
 
-(* [e] at [x] and [y], by the functions [dt] has. *)
-let eval_at (type v s d) (dt : (v, s) Nx.dtype) (x : (v, s, d) Nx.t)
-    (y : (v, s, d) Nx.t) e : (v, s, d) Nx.t =
-  match D.kind dt with Float -> eval x y e | _ -> eval_any x y e
-
 (* A float or complex array's bits, a complex one's real parts then its
    imaginary ones. *)
 let bits_at (type v s d) (dt : (v, s) Nx.dtype) (x : (v, s, d) Nx.t) =
@@ -977,7 +972,7 @@ let summed_at (type v s d) (dt : (v, s) Nx.dtype) (terms : (v, s, d) Nx.t list)
 let lanes_agree ~jit (Lanes c) =
   let n = Array.length c.trips in
   let step ?(g = c.g) ?(y = Nx.mul) w (x, k) =
-    (Nx.broadcast_to c.s (eval_at c.dt x (y x w) g), tick k)
+    (Nx.broadcast_to c.s (eval x (y x w) g), tick k)
   in
   let until t (_, k) = Nx.greater_equal k t in
   let iterated ?g ?y w (x, t) =
@@ -1373,7 +1368,7 @@ let apart_examples =
 (* The law's check of the program of [a]'s dtype, shape, lanes, [max] and step,
    compiled once at its first call, at trips and elements of [x]. *)
 let apart_agree (Apart (dt, s, lanes, _, max, g, _)) =
-  let step (x, k) = (Nx.broadcast_to s (eval_any x x g), tick k) in
+  let step (x, k) = (Nx.broadcast_to s (eval x x g), tick k) in
   let iterated (x, t) =
     fst
       (Rune.iterate (p2 ()) ~max

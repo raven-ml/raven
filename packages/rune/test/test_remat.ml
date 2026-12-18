@@ -8,6 +8,7 @@
 
 open Windtrap
 open Compose
+module Expr = Rune_support.Expr
 module T = Nx.Ptree
 module D = Nx.Dtype
 
@@ -17,19 +18,19 @@ let objective f (x, y) = Nx.sum (f x y)
 
 type case =
   | Case :
-      (float, 's) Nx.dtype * int array * operand * operand * operand * expr
+      (float, 's) Nx.dtype * int array * operand * operand * operand * Expr.t
       -> case
 
 let cases =
   let open Gen in
   (let* s = shape in
-   let* e = expr ~rank:(Array.length s) in
+   let* e = Expr.gen ~rank:(Array.length s) in
    let* x = operand s and+ y = operand s and+ t = operand s in
    let+ (D.Any dt) = of_list [ D.Any Nx.float32; Any Nx.float64 ] in
    match D.kind dt with Float -> Case (dt, s, x, y, t, e) | _ -> assert false)
   |> with_pp (fun ppf (Case (dt, s, x, y, _, e)) ->
       Format.fprintf ppf "%a %a, x %a, y %a: %a" Nx.pp_dtype dt pp_shape s
-        pp_view x.view pp_view y.view pp e)
+        pp_view x.view pp_view y.view Expr.pp e)
 
 (* Outside a jit, [remat s f] and [f] give the same bits and the same failure,
    eagerly and under each transformation and their compositions. *)
@@ -37,7 +38,7 @@ let law (Case (dt, s, xo, yo, to_, e)) =
   let x = make dt s xo and y = make dt s yo and t = make dt s to_ in
   cover "a view operand" (xo.view <> Plain || yo.view <> Plain);
   cover "a zero-size shape" (numel s = 0);
-  let f x y = eval x y e in
+  let f x y = Expr.eval x y e in
   let r = Rune.remat (two ()) f in
   let tt = outcome_t bits_t and t2 = outcome_t (Testable.pair bits_t bits_t) in
   let same msg g =
@@ -85,15 +86,15 @@ type program =
       s : int array;
       xv : view;
       yv : view;
-      e : expr;
+      e : Expr.t;
       call : (bool -> 's ft -> 's ft -> 's ft) Lazy.t;
       grad : (bool -> 's ft -> 's ft -> 's ft * 's ft) Lazy.t;
     }
       -> program
 
 let program (type s) (dt : (float, s) Nx.dtype) s xv yv e =
-  let e = elementwise (exact e) in
-  let f (x : s ft) y = eval x y e in
+  let e = Expr.unsummed (Expr.exact e) in
+  let f (x : s ft) y = Expr.eval x y e in
   let r = Rune.remat (two ()) f in
   (* [remat] picks the remat'd function's compiled form over [f]'s. *)
   let both mk =
@@ -117,7 +118,8 @@ let programs =
     program f64 [| 0; 3 |] Plain Flipped (Bin (Add, Un (Square, X), Y));
     program f32 [| 2; 3 |] Strided Broadcast
       (Bin (Maximum, Un (Neg, X), Bin (Mul, Y, Y)));
-    program f64 [| 3 |] Flipped Plain (Bin (Where_less, X, Bin (Div, Y, K 2.)));
+    program f64 [| 3 |] Flipped Plain
+      (Bin (Where_less, X, Bin (Div, Y, K (F 2.))));
     program f32 [| 2; 2; 2 |] Broadcast Strided
       (Un (Flip 2, Bin (Sub, X, Un (Exp, Y))));
     program f64 [| 4; 1 |] Plain Plain
@@ -126,13 +128,6 @@ let programs =
            Bin (Mul, Un (Abs, X), Un (Sqrt, Un (Abs, Y))),
            Un (Cumsum 0, Bin (Add, X, Y)) ));
   |]
-
-(* The elements an operand's storage holds in [view] at shape [s]. *)
-let storage view s =
-  match view with
-  | Plain | Flipped -> numel s
-  | Strided -> numel s * 2
-  | Broadcast -> if Array.length s = 0 then 1 else numel s / Int.max 1 s.(0)
 
 (* Elements as {!Compose.operand} draws them: 3 in 5 from its pool, 2 in 5 in
    [[-4, 4]]. *)
@@ -156,7 +151,7 @@ let pp_compiled ppf (i, xs, ys) =
       ppf a
   in
   Format.fprintf ppf "%a %a, x %a [%a], y %a [%a]: %a" Nx.pp_dtype p.dt pp_shape
-    p.s pp_view p.xv values xs pp_view p.yv values ys pp p.e
+    p.s pp_view p.xv values xs pp_view p.yv values ys Expr.pp p.e
 
 let compiled_cases =
   let open Gen in

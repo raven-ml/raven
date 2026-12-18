@@ -53,19 +53,15 @@ val constant : t -> bool
 
 (** {1:eval Evaluation} *)
 
-val eval :
-  (float, 's, 'd) Nx.t -> (float, 's, 'd) Nx.t -> t -> (float, 's, 'd) Nx.t
-(** [eval x y e] is [e] at [x] and [y], by nx. *)
+val eval : ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t -> t -> ('v, 's, 'd) Nx.t
+(** [eval x y e] is [e] at [x] and [y], by nx. For operands other than floats,
+    draw the expression from {!generic}. *)
 
 val generic : t -> t
-(** [generic e] is [e] with the functions only floats have replaced by ones
-    every dtype has: [sin], [exp], [sqrt], [log] by [abs]; [recip] by [neg];
-    [tanh], [sigmoid] by [square]; [mean] by [sum]; [div], [pow] by [mul]. *)
-
-val eval_any : ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t -> t -> ('v, 's, 'd) Nx.t
-(** [eval_any x y e] is [eval x y e] at any dtype.
-
-    Raises [Invalid_argument] if [e] is not {!generic}. *)
+(** [generic e] replaces [sin], [exp], [sqrt] and [log] by [abs], [recip] by
+    [neg], [tanh] and [sigmoid] by [square], [mean] by [sum], and [div] and
+    [pow] by [mul]. The result can still raise, for instance on a sum of
+    booleans. *)
 
 (** {1:subsets Subsets}
 

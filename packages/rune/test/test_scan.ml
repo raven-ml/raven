@@ -357,7 +357,7 @@ let law_any (Any_case (dt, s, n, co, xso, g, h)) =
   cover "an integer dtype"
     (match D.kind dt with Signed | Unsigned -> true | _ -> false);
   let step c x =
-    (Nx.broadcast_to s (eval_any c x g), Nx.broadcast_to s (eval_any c x h))
+    (Nx.broadcast_to s (eval c x g), Nx.broadcast_to s (eval c x h))
   in
   let expected =
     outcome (fun () ->

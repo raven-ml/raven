@@ -11,6 +11,7 @@
 
 open Windtrap
 open Compose
+module Expr = Rune_support.Expr
 module D = Nx.Dtype
 module L = Nx_array.Layout
 module P = Nx_kernel.Prog
@@ -683,7 +684,7 @@ let one_by_one2 f x y =
 
 type compose_case =
   | Pair :
-      ('v, 's) Nx.dtype * int array * operand * operand * bool * expr
+      ('v, 's) Nx.dtype * int array * operand * operand * bool * Expr.t
       -> compose_case
 
 (* Two arrays of [n] lanes, or one and a constant of a lane's shape, [y]. *)
@@ -700,7 +701,7 @@ let compositions ~dtypes ~expr:e =
       Format.fprintf ppf "%a %a, x %a, y %a%s: %a" Nx.pp_dtype dt pp_shape s
         pp_view x.view pp_view y.view
         (if both then "" else " (a constant)")
-        pp e)
+        Expr.pp e)
 
 let law_compose ~kinds (Pair (dt, s, xo, yo, both, e)) =
   cover "no lane" (s.(0) = 0);
@@ -713,7 +714,7 @@ let law_compose ~kinds (Pair (dt, s, xo, yo, both, e)) =
   let x = make_any dt s xo in
   let lane = Array.sub s 1 (Array.length s - 1) in
   let y = make_any dt (if both then s else lane) yo in
-  let f x y = eval_any x y e in
+  let f x y = Expr.eval x y e in
   let mapped, by_lane =
     if both then
       ( outcome (fun () ->
@@ -723,14 +724,19 @@ let law_compose ~kinds (Pair (dt, s, xo, yo, both, e)) =
       ( outcome (fun () -> codes (Rune.vmap' (fun x -> f x y) x)),
         outcome (fun () -> codes (one_by_one (fun x -> f x y) x)) )
   in
+  if not kinds then
+    cover "a float-only function returns a value"
+      (match by_lane with
+      | Value (_, values) -> Array.length values > 0 && e <> Expr.generic e
+      | Raised _ -> false);
   equal (outcome_t codes_t) by_lane mapped
 
 let float_compositions =
-  compositions ~dtypes:[ D.Any Nx.float32; Any f64 ] ~expr:(fun ~rank ->
-      expr ~rank)
+  compositions ~dtypes:[ D.Any Nx.float32; Any f64 ] ~expr:Expr.gen
 
 let every_dtype =
-  compositions ~dtypes:D.all ~expr:(fun ~rank -> Gen.map generic (expr ~rank))
+  compositions ~dtypes:D.all ~expr:(fun ~rank ->
+      Gen.map Expr.generic (Expr.gen ~rank))
 
 (* Named maps *)
 
@@ -1122,7 +1128,7 @@ let law_grad_compose (Pair (dt, s, xo, yo, both, e)) =
   let x = make_any dt s xo in
   let lane = Array.sub s 1 (Array.length s - 1) in
   let y = make_any dt (if both then s else lane) yo in
-  let g x y = Rune.grad' (fun x -> Nx.sum (eval_any x y e)) x in
+  let g x y = Rune.grad' (fun x -> Nx.sum (Expr.eval x y e)) x in
   let t = outcome_t codes_t in
   if both then begin
     let by_lane = outcome (fun () -> codes (one_by_one2 g x y)) in
@@ -1139,7 +1145,7 @@ let law_grad_compose (Pair (dt, s, xo, yo, both, e)) =
                   Nx.sum
                     (Rune.vmap
                        T.(tensor @-> tensor @-> returns tensor)
-                       (fun x y -> eval_any x y e)
+                       (fun x y -> Expr.eval x y e)
                        x y))
                 x)))
   end
@@ -1153,7 +1159,7 @@ let law_grad_compose (Pair (dt, s, xo, yo, both, e)) =
       (outcome (fun () ->
            codes
              (Rune.grad'
-                (fun x -> Nx.sum (Rune.vmap' (fun x -> eval_any x y e) x))
+                (fun x -> Nx.sum (Rune.vmap' (fun x -> Expr.eval x y e) x))
                 x)))
   end
 
@@ -1264,132 +1270,150 @@ let test_jacrev_one_pass () =
 
 (* Compiled functions *)
 
-(* A compiled call is eager's within rune.mli's classes: bit for bit where each
-   function is exact at the dtype, as test_jit's laws state it. A case draws the
-   values of one of a few programs, one per dtype, each of its own lanes' shape,
-   view and expression and compiled once, vmap of jit and jit of vmap; each
-   program is an example, so that every run compiles them all. The shapes hold
-   no lane, one lane, zero-size lanes and lanes of rank 0 to 3; the views take
-   each kind in turn. *)
-type compiled = { dt : D.any; s : int array; view : view; e : expr }
-
-let compiled_shapes =
-  [|
-    [| 3 |];
-    [| 2; 3 |];
-    [| 0; 2 |];
-    [| 3; 2; 2 |];
-    [| 1; 4 |];
-    [| 2; 0 |];
-    [| 2; 1; 2; 2 |];
-  |]
-
-let compiled_views = [| Plain; Flipped; Strided; Broadcast |]
-
-(* One expression per program, together every constructor, [X] and [Y], and
-   depths up to 5, each axis below its program's lanes' rank: programs 0, 7 and
-   14 map lanes of rank 0. [generic] and [exact_any] then replace the functions
-   the program's dtype does not compute exactly, as the drawn laws do. *)
-let compiled_exprs =
-  [|
-    Bin (Maximum, Un (Square, X), Un (Neg, Y));
-    Un (Cumsum 0, Bin (Mul, X, K (-3.)));
-    Bin (Where_less, X, Un (Flip 0, Y));
-    Bin (Sub, Un (Max 1, Bin (Add, X, Y)), Un (Abs, Un (Flip 0, X)));
-    Un (Sum 0, Bin (Add, Un (Sin, X), K 0.5));
-    Bin (Minimum, Un (Cumsum 0, Y), Un (Exp, X));
-    Un (Flip 2, Bin (Mul, Un (Sum 1, Bin (Sub, X, Y)), Un (Neg, Un (Max 2, X))));
-    Bin
-      ( Add,
-        Bin (Div, X, Y),
-        Bin (Minimum, K Float.infinity, Un (Abs, Bin (Sub, X, K 2.))) );
-    Un
-      ( Neg,
+(* Each compiled example must return a result. Choose the shape and expression
+   together: a reduction needs its axis, an extreme a nonempty one, and booleans
+   take comparisons and selections. Each function is exact at its dtype, so
+   eager and the two orders of jit and vmap agree bit for bit. *)
+let program (D.Any dt) : int array * view * Expr.t =
+  match dt with
+  | Float64 -> ([| 3 |], Plain, Bin (Maximum, Un (Square, X), Un (Neg, Y)))
+  | Float32 -> ([| 2; 3 |], Flipped, Un (Max 0, Bin (Mul, X, K (F (-3.)))))
+  | Float16 -> ([| 0; 2 |], Strided, Bin (Where_less, X, Un (Flip 0, Y)))
+  | Bfloat16 ->
+      ( [| 3; 2; 2 |],
+        Broadcast,
+        Bin (Sub, Un (Max 1, Bin (Add, X, Y)), Un (Abs, Un (Flip 0, X))) )
+  | Float8_e4m3fn ->
+      ([| 1; 4 |], Plain, Un (Max 0, Bin (Add, Un (Abs, X), K (F 0.5))))
+  | Float8_e5m2 ->
+      ([| 2; 3 |], Flipped, Bin (Minimum, Un (Max 0, Y), Un (Abs, X)))
+  | Float4_e2m1fn ->
+      ( [| 2; 1; 2; 2 |],
+        Strided,
+        Un
+          ( Flip 2,
+            Bin (Mul, Un (Max 1, Bin (Sub, X, Y)), Un (Neg, Un (Max 2, X))) ) )
+  | Int64 ->
+      ( [| 3 |],
+        Broadcast,
         Bin
-          (Maximum, Un (Cumsum 0, Un (Flip 0, X)), Bin (Where_less, Y, K (-0.)))
-      );
-    Bin (Sub, Un (Mean 0, Un (Square, X)), Un (Max 0, Bin (Minimum, X, Y)));
-    Bin (Where_less, Un (Cumsum 1, X), Bin (Add, Un (Flip 1, Y), K 0.));
-    Un (Max 0, Bin (Pow, Un (Neg, X), Un (Sum 0, Y)));
-    Un (Abs, Un (Cumsum 0, Bin (Sub, Un (Flip 0, X), Bin (Mul, Y, K 2.))));
-    Bin (Maximum, Un (Sum 1, Un (Cumsum 2, X)), Un (Flip 1, Un (Max 0, Y)));
-    Un
-      ( Square,
-        Un (Tanh, Bin (Where_less, Bin (Add, X, K 0.5), Un (Sqrt, Un (Abs, Y))))
-      );
-    Bin (Minimum, Un (Max 0, Bin (Add, X, Y)), Un (Sum 0, Un (Log, X)));
-    Bin (Mul, Un (Flip 0, Un (Cumsum 0, Y)), Bin (Maximum, X, K (-3.)));
-    Un (Sum 1, Bin (Sub, Bin (Where_less, X, Y), Un (Flip 0, Un (Sigmoid, X))));
-    Bin (Add, Un (Cumsum 0, X), Un (Max 0, Un (Abs, Y)));
-    Un (Neg, Un (Flip 0, Bin (Minimum, Y, Un (Sum 0, Un (Cumsum 0, X)))));
-    Bin
-      ( Where_less,
-        Un (Max 2, Bin (Sub, X, Y)),
-        Un (Cumsum 1, Bin (Mul, X, K 0.5)) );
-  |]
+          ( Add,
+            Bin (Mul, X, Y),
+            Bin (Minimum, K (F Float.infinity), Un (Abs, Bin (Sub, X, K (F 2.))))
+          ) )
+  | Uint64 ->
+      ( [| 2; 3 |],
+        Plain,
+        Un
+          ( Neg,
+            Bin
+              ( Maximum,
+                Un (Cumsum 0, Un (Flip 0, X)),
+                Bin (Where_less, Y, K (F (-0.))) ) ) )
+  | Int32 ->
+      ( [| 0; 2 |],
+        Flipped,
+        Bin (Sub, Un (Sum 0, Un (Square, X)), Un (Max 0, Bin (Minimum, X, Y)))
+      )
+  | Uint32 ->
+      ( [| 3; 2; 2 |],
+        Strided,
+        Bin (Where_less, Un (Cumsum 1, X), Bin (Add, Un (Flip 1, Y), K (F 0.)))
+      )
+  | Int16 ->
+      ([| 1; 4 |], Broadcast, Un (Max 0, Bin (Mul, Un (Neg, X), Un (Sum 0, Y))))
+  | Uint16 ->
+      ( [| 2; 0 |],
+        Plain,
+        Un
+          (Abs, Un (Cumsum 0, Bin (Sub, Un (Flip 0, X), Bin (Mul, Y, K (F 2.)))))
+      )
+  | Int8 ->
+      ( [| 2; 1; 2; 2 |],
+        Flipped,
+        Bin (Maximum, Un (Sum 1, Un (Cumsum 2, X)), Un (Flip 1, Un (Max 0, Y)))
+      )
+  | Uint8 ->
+      ( [| 3 |],
+        Strided,
+        Un
+          ( Square,
+            Un
+              ( Square,
+                Bin (Where_less, Bin (Add, X, K (F 0.5)), Un (Abs, Un (Abs, Y)))
+              ) ) )
+  | Int4 ->
+      ( [| 2; 3 |],
+        Broadcast,
+        Bin (Minimum, Un (Max 0, Bin (Add, X, Y)), Un (Sum 0, Un (Abs, X))) )
+  | Uint4 ->
+      ( [| 0; 2 |],
+        Plain,
+        Bin (Mul, Un (Flip 0, Un (Cumsum 0, Y)), Bin (Maximum, X, K (F (-3.))))
+      )
+  | Complex128 ->
+      ( [| 3; 2; 2 |],
+        Flipped,
+        Un (Flip 1, Bin (Sub, Bin (Where_less, X, Y), Un (Flip 0, Un (Neg, X))))
+      )
+  | Complex64 ->
+      ([| 1; 4 |], Strided, Bin (Add, Un (Flip 0, X), Un (Flip 0, Un (Neg, Y))))
+  | Bool -> ([| 2; 3 |], Broadcast, Bin (Minimum, Y, Un (Flip 0, X)))
+  | Bit ->
+      ([| 2; 1; 2; 2 |], Plain, Bin (Where_less, Un (Max 2, X), Un (Flip 1, Y)))
 
-let compiled_programs =
-  Array.of_list
-    (List.mapi
-       (fun i (D.Any dt as any) ->
-         let s = compiled_shapes.(i mod Array.length compiled_shapes) in
-         let view = compiled_views.(i mod Array.length compiled_views) in
-         {
-           dt = any;
-           s;
-           view;
-           e =
-             exact_any dt
-               (generic compiled_exprs.(i mod Array.length compiled_exprs));
-         })
-       D.all)
+(* Compile each program once, on its first draw. Every program is an example, so
+   even a short run exercises every dtype. *)
+type compiled = {
+  name : string;
+  size : int;
+  check : (float array -> unit) Lazy.t;
+}
 
-let size_of view s =
-  match view with
-  | Plain | Flipped -> numel s
-  | Strided -> numel s * 2
-  | Broadcast -> if Array.length s = 0 then 1 else numel s / Int.max 1 s.(0)
+let compiled (D.Any dt as dtype) =
+  let s, view, e = program dtype in
+  let name =
+    Format.asprintf "%a %a %a: %a" Nx.pp_dtype dt pp_shape s pp_view view
+      Expr.pp e
+  in
+  let check =
+    lazy
+      (let f x = Expr.eval x x e in
+       let map_of_jit = Rune.vmap' (Rune.jit' f)
+       and jit_of_map = Rune.jit' (Rune.vmap' f) in
+       fun values ->
+         let x = make_any dt s { view; values } in
+         let mapped = codes (Rune.vmap' f x) in
+         equal ~msg:"vmap of jit" codes_t mapped (codes (map_of_jit x));
+         equal ~msg:"jit of vmap" codes_t mapped (codes (jit_of_map x)))
+  in
+  { name; size = storage view s; check }
 
-(* Each program's map, vmap of jit and jit of vmap, the two compiled once, over
-   the values of a case. *)
-let compiled_runs =
-  Array.map
-    (fun { dt = D.Any dt; s; view; e } ->
-      lazy
-        (let f x = eval_any x x e in
-         let map_of_jit = Rune.vmap' (Rune.jit' f)
-         and jit_of_map = Rune.jit' (Rune.vmap' f) in
-         fun values ->
-           let x = make_any dt s ({ view; values } : operand) in
-           let run g = outcome (fun () -> codes (g x)) in
-           (run (Rune.vmap' f), run map_of_jit, run jit_of_map)))
-    compiled_programs
+let compiled_programs = List.map compiled D.all
 
 let compiled_case =
   let open Gen in
-  (let* i = int_range 0 (Array.length compiled_programs - 1) in
-   let c = compiled_programs.(i) in
-   let+ values = array ~size:(constant (size_of c.view c.s)) any_value in
-   (i, values))
-  |> with_pp (fun ppf (i, values) ->
-      let c = compiled_programs.(i) in
-      match c.dt with
-      | D.Any dt ->
-          Format.fprintf ppf "%a %a %a: %a, %a" Nx.pp_dtype dt pp_shape c.s
-            pp_view c.view pp c.e
-            (Format.pp_print_list Format.pp_print_float)
-            (Array.to_list values))
+  (let* c = of_list compiled_programs in
+   let+ values = array ~size:(constant c.size) any_value in
+   (c, values))
+  |> with_pp (fun ppf (c, values) ->
+      Format.fprintf ppf "%s, %a" c.name
+        (Format.pp_print_list
+           ~pp_sep:(fun ppf () -> Format.pp_print_string ppf " ")
+           Format.pp_print_float)
+        (Array.to_list values))
 
 let compiled_examples =
-  List.init (Array.length compiled_programs) (fun i ->
-      let c = compiled_programs.(i) and m = Array.length pool in
-      (i, Array.init (size_of c.view c.s) (fun k -> pool.(((k * 5) + i) mod m))))
+  (* Stride 13 visits all 15 values and gives both booleans even in the
+     three-element row of the broadcast Bool example. *)
+  let m = Array.length pool in
+  List.mapi
+    (fun i c -> (c, Array.init c.size (fun k -> pool.(((k * 13) + i) mod m))))
+    compiled_programs
 
-let law_jit (i, values) =
+let law_jit (c, values) =
   Rune_support.Compiled.here ();
-  let mapped, map_of_jit, jit_of_map = Lazy.force compiled_runs.(i) values in
-  equal ~msg:"vmap of jit" (outcome_t codes_t) mapped map_of_jit;
-  equal ~msg:"jit of vmap" (outcome_t codes_t) mapped jit_of_map
+  Lazy.force c.check values
 
 (* Loops *)
 

@@ -168,7 +168,7 @@ let exact_any (Any_case (dt, s, xo, yo, e)) =
     (fun c -> cover ("a " ^ c ^ " dtype") (k = c))
     [ "narrow float"; "complex"; "integer"; "boolean" ];
   cover "a sub-byte dtype" (Nx.Dtype.bits dt < 8);
-  let f (x, y) = Expr.eval_any x y e in
+  let f (x, y) = Expr.eval x y e in
   let eager = outcome (fun () -> codes (f (x, y))) in
   checking codes_t eager T.(pair tensor tensor) (x, y) codes f
 

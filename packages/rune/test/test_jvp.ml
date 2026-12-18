@@ -1072,12 +1072,6 @@ let law_grown (prog, operands) =
    tangents. Each program runs first as an example, so every run compiles each
    and covers every dtype. *)
 
-let eval (type v s) (dt : (v, s) Nx.dtype) e :
-    (v, s, 'd) Nx.t -> (v, s, 'd) Nx.t -> (v, s, 'd) Nx.t =
-  match D.kind dt with
-  | Float -> fun x y -> Expr.eval x y e
-  | _ -> fun x y -> Expr.eval_any x y e
-
 type ('v, 's) host = ('v, 's, Nx.host) Nx.t
 
 type jit_program =
@@ -1104,7 +1098,7 @@ let jit_program (type v s) (dt : (v, s) Nx.dtype) (shape, views, e) =
     | _ -> Expr.exact_at dt (Expr.generic e)
   in
   let e = Expr.unsummed e in
-  let f : (v, s) host -> (v, s) host -> (v, s) host = eval dt e in
+  let f x y = Expr.eval x y e in
   let g = lazy (Rune.jit T.(tensor @-> tensor @-> returns tensor) f) in
   let staged =
     lazy
@@ -1259,7 +1253,7 @@ let law_at (Jit_program p) vs =
   cover "a narrow float dtype"
     (D.is Float dt && not (D.equal dt f64 || D.equal dt Nx.float32));
   cover "an integer dtype" (D.is Signed dt || D.is Unsigned dt);
-  let f = eval dt p.e in
+  let f x y = Expr.eval x y p.e in
   let both (p, t) = (codes p, codes t) in
   let jvp f =
     outcome (fun () ->

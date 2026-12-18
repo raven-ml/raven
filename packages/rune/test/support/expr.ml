@@ -143,7 +143,7 @@ let constant e = not (reads_x e || reads_y e)
 
 (* Evaluation *)
 
-let un (type s d) u (x : (float, s, d) Nx.t) : (float, s, d) Nx.t =
+let un (type v s d) u (x : (v, s, d) Nx.t) : (v, s, d) Nx.t =
   match u with
   | Neg -> Nx.neg x
   | Abs -> Nx.abs x
@@ -154,7 +154,10 @@ let un (type s d) u (x : (float, s, d) Nx.t) : (float, s, d) Nx.t =
   | Tanh -> Nx.tanh x
   | Square -> Nx.square x
   | Log -> Nx.log x
-  | Sigmoid -> Nx.sigmoid x
+  | Sigmoid -> (
+      match Nx.Dtype.kind (Nx.dtype x) with
+      | Float -> Nx.sigmoid x
+      | _ -> failf "sigmoid at %a" Nx.pp_dtype (Nx.dtype x))
   | Cumsum a -> Nx.cumsum ~axis:a x
   | Flip a -> Nx.flip ~axes:[ a ] x
   | Sum a -> Nx.sum ~axes:[ a ] ~keepdims:true x
@@ -175,8 +178,8 @@ let bin (type v s d) b (x : (v, s, d) Nx.t) y : (v, s, d) Nx.t =
 let scalar (type v s d) (x : (v, s, d) Nx.t) c =
   Nx.scalar_like x (Operand.value (Nx.dtype x) c)
 
-let rec eval : type s d.
-    (float, s, d) Nx.t -> (float, s, d) Nx.t -> t -> (float, s, d) Nx.t =
+let rec eval : type v s d.
+    (v, s, d) Nx.t -> (v, s, d) Nx.t -> t -> (v, s, d) Nx.t =
  fun x y -> function
   | X -> x
   | Y -> y
@@ -199,28 +202,6 @@ let rec generic = function
   | Bin (b, e, e') ->
       let b = match b with Div | Pow -> Mul | b -> b in
       Bin (b, generic e, generic e')
-
-let un_any (type v s d) u (x : (v, s, d) Nx.t) : (v, s, d) Nx.t =
-  match u with
-  | Neg -> Nx.neg x
-  | Abs -> Nx.abs x
-  | Square -> Nx.square x
-  | Cumsum a -> Nx.cumsum ~axis:a x
-  | Flip a -> Nx.flip ~axes:[ a ] x
-  | Sum a -> Nx.sum ~axes:[ a ] ~keepdims:true x
-  | Max a -> Nx.max ~axes:[ a ] ~keepdims:true x
-  | Recip | Sin | Exp | Sqrt | Tanh | Log | Sigmoid | Mean _ ->
-      invalid_arg "Expr.eval_any: a float function"
-
-let rec eval_any : type v s d.
-    (v, s, d) Nx.t -> (v, s, d) Nx.t -> t -> (v, s, d) Nx.t =
- fun x y -> function
-  | X -> x
-  | Y -> y
-  | K c -> scalar x c
-  | Un (u, e) -> un_any u (eval_any x y e)
-  | Bin ((Div | Pow), _, _) -> invalid_arg "Expr.eval_any: a float function"
-  | Bin (b, e, e') -> bin b (eval_any x y e) (eval_any x y e')
 
 (* Subsets *)
 
