@@ -34,7 +34,7 @@ let rejection f =
    [__METAL_VERSION__] writes it. *)
 let metal_version () =
   let macos =
-    try Helpers.system "sw_vers -productVersion"
+    try Helpers.system "sw_vers" [ "-productVersion" ]
     with Failure _ -> skip ~reason:"not macOS" ()
   in
   match int_of_string (List.hd (String.split_on_char '.' macos)) with

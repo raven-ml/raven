@@ -59,10 +59,8 @@ let cuda_disassemble ~ptx arch lib =
         Out_channel.with_open_bin fn (fun oc ->
             output_string oc (if ptx then rstrip_nul lib else lib));
         if ptx then
-          ignore
-            (Helpers.system
-               (Printf.sprintf "ptxas -arch=%s -o %s %s" arch fn fn));
-        print_endline (Helpers.system ("nvdisasm " ^ fn))
+          ignore (Helpers.system "ptxas" [ "-arch=" ^ arch; "-o"; fn; fn ]);
+        print_endline (Helpers.system "nvdisasm" [ fn ])
       with Failure e | Sys_error e -> failed e)
 
 (* NVRTC *)

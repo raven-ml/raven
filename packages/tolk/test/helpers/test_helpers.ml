@@ -70,7 +70,7 @@ let play = function
       | () -> print_endline "put"
       | exception Sys_error _ -> print_endline "Sys_error");
       print_string (printed (Diskcache.get ~table "k"))
-  | [ "system" ] -> print_string (system "cat")
+  | [ "system" ] -> print_string (system "cat" [])
   | args -> failwith ("unknown child arguments: " ^ String.concat " " args)
 
 (* Asserts that a child started in [env] reads the values [expected]. *)
@@ -1446,12 +1446,12 @@ let diskcache =
 
 (* The bytes of the object of [src], compiled by the first of [compilers] that
    can, if any. *)
-let compiled ?(flags = "") compilers src =
+let compiled ?(flags = []) compilers src =
   let obj = temp_file ~suffix:".o" () in
   List.find_map
     (fun cc ->
       match
-        system ~input:src (Printf.sprintf "%s %s -c -x c - -o %s" cc flags obj)
+        system ~input:src cc (flags @ [ "-c"; "-x"; "c"; "-"; "-o"; obj ])
       with
       | _ -> Some (read obj)
       | exception Failure _ -> None)
@@ -1467,33 +1467,32 @@ let llvm_objdump () =
 let programs =
   group "Programs"
     [
-      test "system is the output of a command" (fun () ->
-          equal string "hello" (system "echo hello"));
-      test "system splits a command at runs of white space" (fun () ->
-          equal string "a b" (system "echo  a\t b"));
+      test "system preserves empty arguments and white space" (fun () ->
+          equal string "<a b><><c\td>"
+            (system "printf" [ "<%s>"; "a b"; ""; "c\td" ]));
       test "system gives the input on standard input" (fun () ->
-          equal string "abc" (system ~input:"abc" "cat"));
+          equal string "abc" (system ~input:"abc" "cat" []));
       test "system without input gives the process's standard input" (fun () ->
           let input = temp_file () in
           write input "abc";
           equal string "abc" (Child.output ~stdin:input [ "system" ]));
       test "system is standard output and standard error, stripped" (fun () ->
           equal string "out\nerr"
-            (system ~input:"echo; echo out; echo err 1>&2; echo" "sh"));
+            (system ~input:"echo; echo out; echo err 1>&2; echo" "sh" []));
       test "system fails naming the command, its exit code and its output"
         (fun () ->
-          match system ~input:"echo why; exit 3" "sh" with
+          match system ~input:"echo why; exit 3" "sh" [] with
           | _ -> fail "system returned"
           | exception Failure m -> in_order ~subs:[ "sh"; "3"; "why" ] m);
       test "system fails naming a program that does not exist" (fun () ->
           raises_match (Exn.failure ~sub:"tolk-no-such-program") (fun () ->
-              system "tolk-no-such-program"));
+              system "tolk-no-such-program" []));
       test "system prints how many bytes it returned, from DEBUG=1" (fun () ->
           ignore (output ());
           ignore
             (Setting.context
                [ B (Setting.debug, 1) ]
-               (fun () -> system "echo hello"));
+               (fun () -> system "echo" [ "hello" ]));
           contains ~sub:"5 bytes" (output ()));
       test "cpu_objdump prints the instructions of an object" (fun () ->
           match
@@ -1502,10 +1501,17 @@ let programs =
           | None -> skip ~reason:"no C compiler" ()
           | Some lib ->
               ignore (output ());
-              cpu_objdump lib;
+              let previous = Filename.get_temp_dir_name () in
+              let dir = Filename.concat (temp_dir ()) "object files" in
+              Unix.mkdir dir 0o700;
+              Fun.protect
+                ~finally:(fun () -> Filename.set_temp_dir_name previous)
+                (fun () ->
+                  Filename.set_temp_dir_name dir;
+                  cpu_objdump lib);
               contains ~sub:"Disassembly of section" (output ()));
       test "cpu_objdump fails on bytes objdump cannot read" (fun () ->
-          (match system "objdump --version" with
+          (match system "objdump" [ "--version" ] with
           | _ -> ()
           | exception Failure _ -> skip ~reason:"no objdump" ());
           raises_match (Exn.failure ~sub:"objdump") (fun () ->
@@ -1520,7 +1526,9 @@ let programs =
         "amdgpu_disassemble prints a code object up to its end, without padding"
         (fun () ->
           match
-            compiled ~flags:"--target=amdgcn-amd-amdhsa -mcpu=gfx1100 -nogpulib"
+            compiled
+              ~flags:
+                [ "--target=amdgcn-amd-amdhsa"; "-mcpu=gfx1100"; "-nogpulib" ]
               [
                 "/opt/homebrew/opt/llvm/bin/clang";
                 "/opt/rocm/llvm/bin/clang";

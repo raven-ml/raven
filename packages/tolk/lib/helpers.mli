@@ -291,16 +291,20 @@ end
 
 (** {1:exec Programs} *)
 
-val system : ?input:string -> string -> string
-(** [system ~input cmd] is the output of the command [cmd], a program and its
-    arguments separated by spaces, run with [input] on its standard input or,
-    without [input], with the process's: what it writes on its standard output
-    and standard error, together, without the white space that starts and ends
-    it. With {!Setting.debug} at least 1, it prints how many bytes [cmd]
-    returned and how long it took.
+val system : ?input:string -> string -> string list -> string
+(** [system prog args] runs [prog] with one argument per element of [args],
+    including empty strings and strings with spaces. It returns standard output
+    and standard error together, stripped of leading and trailing white space.
+    With [~input], the program reads [input] on standard input. Otherwise it
+    inherits the caller's standard input.
 
-    Raises [Failure] naming [cmd] with the reason and output if [cmd] cannot run
-    or exits otherwise than with status [0]. *)
+    With {!Setting.debug} at least 1, [system] prints how many bytes it returned
+    and how long the program took.
+
+    Raises [Failure] with the command, reason and output if the program fails to
+    start or exits with a status other than [0]. On Windows, if [prog] is a
+    [.bat] or [.cmd] script, {!Unix.create_process} may first raise [Failure]
+    naming an argument it cannot pass safely. *)
 
 val cpu_objdump : string -> unit
 (** [cpu_objdump lib] prints the instructions of the object file whose bytes are
@@ -349,7 +353,8 @@ val run_program :
     only one that runs in the wait kills it.
 
     It is [Error] naming [prog] with the reason if [prog] cannot start. Raises
-    [Unix.Unix_error] if a file cannot be opened. *)
+    [Unix.Unix_error] if a file cannot be opened, or [Failure] for an unsafe
+    Windows script argument as in {!system}. *)
 
 (** Tables that make each value once, for every domain. *)
 module Memo : sig

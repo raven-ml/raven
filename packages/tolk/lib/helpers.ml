@@ -990,17 +990,8 @@ let run_program ?stdin ~stdout ~stderr prog args =
       restore outer;
       reraise e
 
-let system ?input cmd =
+let system ?input prog args =
   let start = Unix.gettimeofday () in
-  let prog, args =
-    match
-      String.split_on_char ' '
-        (String.map (fun c -> if is_space c then ' ' else c) cmd)
-      |> List.filter (( <> ) "")
-    with
-    | [] -> ("", [])
-    | prog :: args -> (prog, args)
-  in
   let status, output =
     with_temp_file "" @@ fun out ->
     let run stdin = run_program ?stdin ~stdout:out ~stderr:out prog args in
@@ -1011,7 +1002,8 @@ let system ?input cmd =
     in
     (status, strip (read_file out))
   in
-  let fail why = failwith (Printf.sprintf "system: '%s' %s" cmd why) in
+  let command () = String.concat " " (prog :: args) in
+  let fail why = failwith (Printf.sprintf "system: '%s' %s" (command ()) why) in
   (match status with
   | Ok (Some (WEXITED 0)) -> ()
   | Ok (Some (WEXITED n)) ->
@@ -1021,13 +1013,14 @@ let system ?input cmd =
   | Ok None -> fail ("ended, its status lost\n" ^ output)
   | Error why -> fail ("did not run: " ^ why));
   if Setting.value Setting.debug >= 1 then
-    Printf.printf "system: '%s' returned %d bytes in %.2f ms\n%!" cmd
+    Printf.printf "system: '%s' returned %d bytes in %.2f ms\n%!" (command ())
       (String.length output)
       ((Unix.gettimeofday () -. start) *. 1e3);
   output
 
 let cpu_objdump lib =
-  with_temp_file lib (fun path -> print_endline (system ("objdump -d " ^ path)))
+  with_temp_file lib (fun path ->
+      print_endline (system "objdump" [ "-d"; path ]))
 
 let which program =
   let executable p =
@@ -1074,5 +1067,6 @@ let amdgpu_disassemble lib =
     | l :: rest when is_padding l -> drop_padding rest
     | asm -> asm
   in
-  String.split_on_char '\n' (system ~input:lib (find_llvm_objdump () ^ " -d -"))
+  String.split_on_char '\n'
+    (system ~input:lib (find_llvm_objdump ()) [ "-d"; "-" ])
   |> List.rev |> drop_padding |> List.rev |> String.concat "\n" |> print_endline

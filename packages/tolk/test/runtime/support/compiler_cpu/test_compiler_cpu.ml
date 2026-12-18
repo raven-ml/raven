@@ -261,7 +261,7 @@ let instruction_lines i operand text =
 
 (* What the Clang run states as its version, "" where it does not run. *)
 let cc_version () =
-  try Helpers.system (Setting.value Setting.cc ^ " --version")
+  try Helpers.system (Setting.value Setting.cc) [ "--version" ]
   with Failure _ -> ""
 
 let missing_clang = "/nonexistent/clang"
@@ -270,11 +270,8 @@ let missing_clang = "/nonexistent/clang"
    Clang that does not run, or rejects a feature's name, states none. *)
 let states_avx512f arch =
   let flags = Compiler_cpu.flags ~version:(cc_version ()) arch in
-  let preprocess =
-    String.concat " "
-      ((Setting.value Setting.cc :: flags) @ [ "-dM"; "-E"; "-x"; "c"; "-" ])
-  in
-  match Helpers.system ~input:"" preprocess with
+  let args = flags @ [ "-dM"; "-E"; "-x"; "c"; "-" ] in
+  match Helpers.system ~input:"" (Setting.value Setting.cc) args with
   | macros -> String.includes ~affix:"#define __AVX512F__ " macros
   | exception Failure _ -> false
 

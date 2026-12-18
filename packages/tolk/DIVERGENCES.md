@@ -11369,3 +11369,16 @@ D466.
   workgroup memory takes none of the heuristic's`; the Postrange case
   `apply_opts › hand-optimises a kernel through a register, each thread's
   own, into threads but no lanes`.
+
+## D514. A tool receives each argument whole
+
+- **tinygrad:** `helpers.py` `system` splits a command at white space.
+- **tolk:** `Helpers.system` takes the program and a list of arguments.
+- **Differs:** spaces in a path stay in the path. An empty argument reaches
+  the program.
+- **Reason:** (b): `Helpers.cpu_objdump` and `Compiler_cuda.cuda_disassemble`
+  pass a temporary file to a tool. Where the temporary directory's name
+  contains a space, splitting gives the tool two paths in place of one.
+- **Pinned by:** the Tolk.Helpers suite's `Programs › system preserves empty
+  arguments and white space` and `Programs › cpu_objdump prints the
+  instructions of an object`.
