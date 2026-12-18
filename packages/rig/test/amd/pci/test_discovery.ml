@@ -93,13 +93,6 @@ let discovery =
 
 (* A table damaged anywhere is refused or read, and reading never raises. *)
 
-let contains ~sub s =
-  let n = String.length sub in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = sub || at (i + 1))
-  in
-  at 0
-
 let damaged =
   let tables = [ "r9700.bin"; "r9700_wide.bin"; "r9700_fused.bin" ] in
   let length = Discovery.bytes in
@@ -121,7 +114,7 @@ let damaged =
         flips;
       let r = Discovery.of_string (Bytes.sub_string b 0 cut) in
       let refused sub =
-        match r with Error e -> contains ~sub e | Ok _ -> false
+        match r with Error e -> String.includes ~affix:sub e | Ok _ -> false
       in
       cover "read" (Result.is_ok r);
       cover "refused by a checksum" (refused "checksum");
@@ -216,8 +209,8 @@ let refusals =
     (fun (_, table, field, at) ->
       let t, was = table () in
       let why = require_error (Discovery.of_string t) in
-      Windtrap.contains ~sub:field why;
-      Windtrap.contains ~sub:(strf "at byte %d" (at was)) why)
+      contains ~sub:field why;
+      contains ~sub:(strf "at byte %d" (at was)) why)
 
 let dies =
   group "dies"

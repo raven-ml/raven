@@ -1867,8 +1867,8 @@ let exported d fn ~memory n =
   let b = B.create ~memory d n in
   B.fill b 'y';
   match B.dma b ~fn with
-  | Error why
-    when memory <> Pinned && Rig_gpu_support.has ~sub:"ACS controls" why ->
+  | Error why when memory <> Pinned && String.includes ~affix:"ACS controls" why
+    ->
       skip ~reason:why ()
   | Error why -> failf "%d bytes: %s" n why
   | Ok (Bus _) -> fail "the amdgpu path gives a dma-buf"
@@ -1905,7 +1905,7 @@ let exports_bus () =
   let b = B.create t.d n in
   B.fill b 'x';
   (match B.dma b ~fn with
-  | Error why when Rig_gpu_support.has ~sub:small_bar why ->
+  | Error why when String.includes ~affix:small_bar why ->
       S.close t;
       Rig_support.skipped why
   | Error why -> failf "refused: %s" why
@@ -3078,13 +3078,6 @@ let level () =
         (try Some (In_channel.with_open_text file In_channel.input_all)
          with Sys_error _ -> None)
 
-let contains ~sub s =
-  let n = String.length sub in
-  let rec go i =
-    i + n <= String.length s && (String.sub s i n = sub || go (i + 1))
-  in
-  go 0
-
 (* What an open to measure answers while another process holds the GPU's
    stable power state, and while a profile no process holds keeps the state
    from being taken ([Rig_amd_amdgpu]'s stable power state). The machine, not
@@ -3095,8 +3088,8 @@ let held = "another process holds the GPU's stable power state"
 let unheld = "and no process holds it"
 
 let machine_decides why =
-  if contains ~sub:held why then true
-  else if not (contains ~sub:unheld why) then false
+  if String.includes ~affix:held why then true
+  else if not (String.includes ~affix:unheld why) then false
   else
     match level () with
     | Some l when String.starts_with ~prefix:"profile_" l -> true
@@ -4034,32 +4027,32 @@ let refused_opens () =
     List.filter (fun n -> block n = "SQ" && not (List.mem n always)) names
   in
   let gl2c = List.find (fun n -> block n = "GL2C") names in
-  let says msg sub why =
-    equal bool ~msg:(strf "%s: %s" msg why) true (contains ~sub why)
-  in
-  says "an unknown counter" "SQ_FOO" (refused [ "SQ_FOO" ]);
-  says "a GL2C counter" gl2c (refused [ gl2c ]);
-  says "more than 4 SQ counters, SQ_WAVES and SQ_WAVES_SAVED two of them"
-    "at most 4"
+  contains ~msg:"an unknown counter" ~sub:"SQ_FOO" (refused [ "SQ_FOO" ]);
+  contains ~msg:"a GL2C counter" ~sub:gl2c (refused [ gl2c ]);
+  contains
+    ~msg:"more than 4 SQ counters, SQ_WAVES and SQ_WAVES_SAVED two of them"
+    ~sub:"at most 4"
     (refused (List.filteri (fun i _ -> i < 3) sq));
   (match open_measured (List.filteri (fun i _ -> i < 2) sq) with
   | Ok t -> Rig.close t.d
   | Error why ->
       failf "4 SQ counters, SQ_WAVES and SQ_WAVES_SAVED two of them: %s" why);
-  (S.with_ @@ fun _ ->
-   says "beside a plain device" "another device" (refused measured));
-  (measuring @@ fun _ ->
-   match Rig.open_ (S.gpu ()) with
-   | Ok d ->
-       Rig.close d;
-       fail "a plain device opened beside a measuring one"
-   | Error why -> says "a plain device beside" "measures counters" why);
-  (* A child process asks for the GPU's stable power state while this
-     process's measuring device holds it. *)
+  ( S.with_ @@ fun _ ->
+    contains ~msg:"beside a plain device" ~sub:"another device"
+      (refused measured) );
+  ( measuring @@ fun _ ->
+    match Rig.open_ (S.gpu ()) with
+    | Ok d ->
+        Rig.close d;
+        fail "a plain device opened beside a measuring one"
+    | Error why ->
+        contains ~msg:"a plain device beside" ~sub:"measures counters" why );
+  (* A child process asks for the GPU's stable power state while this process's
+     measuring device holds it. *)
   measuring @@ fun _ ->
   let child, said = measure_open_beside () in
   ignore (reap child);
-  says "another process's stable state" held said
+  contains ~msg:"another process's stable state" ~sub:held said
 
 (* 10. The stable power state, held while a measuring device is open and
    given back at its stop, then an open just after a stop in this process, and
@@ -4212,10 +4205,7 @@ let other_counters () =
   with
   | Ok _ -> fail "a second measuring device opened with other counters"
   | Error why ->
-      equal bool
-        ~msg:(strf "the second open's error: %s" why)
-        true
-        (contains ~sub:"measures counters" why)
+      contains ~msg:"the second open's error" ~sub:"measures counters" why
 
 (* 12. A drain whose filter word differs from its value's first launch's:
    the VMID moved again during the drain, so the value is unmeasured and

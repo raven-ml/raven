@@ -57,9 +57,6 @@ val nvidia_files : unit -> bool
     Linux's [/proc/devices] gives [nvidiactl]. A container that hides the GPU
     leaves no such file, or binds another device there. *)
 
-val has : sub:string -> string -> bool
-(** [has ~sub s] is [true] iff [sub] occurs in [s]. *)
-
 (** {1:memory GPU memory}
 
     A GPU's free memory is the whole GPU's, so each program on it moves it

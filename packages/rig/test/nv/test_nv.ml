@@ -528,7 +528,7 @@ let exports_dmabuf () =
   List.iter
     (fun n ->
       match B.dma (B.create d n) ~fn with
-      | Error why when Rig_gpu_support.has ~sub:"open kernel modules" why ->
+      | Error why when String.includes ~affix:"open kernel modules" why ->
           skip ~reason:why ()
       | Error why -> failf "%d bytes: %s" n why
       | Ok (Bus _) -> fail "the kernel driver's path gives a dma-buf"
@@ -555,7 +555,7 @@ let exports_bus () =
   let b = B.create t.d n in
   B.fill b 'x';
   (match B.dma b ~fn with
-  | Error why when Rig_gpu_support.has ~sub:small_bar why ->
+  | Error why when String.includes ~affix:small_bar why ->
       S.close t;
       Rig_support.skipped why
   | Error why -> failf "refused: %s" why

@@ -312,13 +312,7 @@ let making (a : Gc.Memprof.allocation) =
   let makes s =
     match Printexc.Slot.name s with
     | Some n ->
-        let has sub =
-          let k = String.length sub in
-          let rec at i =
-            i + k <= String.length n && (String.sub n i k = sub || at (i + 1))
-          in
-          at 0
-        in
+        let has affix = String.includes ~affix n in
         has ".make_client" || has ".make_unified" || has ".make_base"
         || has ".make_gpu" || has ".undoing" || has "Rm.client"
         || has "Rm.unified" || has "Rig_nv_nvidia.gpu"

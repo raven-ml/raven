@@ -362,7 +362,7 @@ let export_law d ~fn memory n =
   let b = B.create ~memory d n in
   let on_pages = B.phase b H.page = 0 && n mod H.page = 0 in
   match B.dma b ~fn with
-  | Error why when Rig_gpu_support.has ~sub:"_DMA_BUF_SUPPORTED is false" why ->
+  | Error why when String.includes ~affix:"_DMA_BUF_SUPPORTED is false" why ->
       skip ~reason:why ()
   | _ when not (B.spans b) -> ()
   | Error why ->

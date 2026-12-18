@@ -31,13 +31,6 @@ let listing =
 
 let version = triple int int int
 
-let contains ~sub s =
-  let n = String.length sub in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = sub || at (i + 1))
-  in
-  at 0
-
 (* Boot reports *)
 
 (* The blocks a boot programs: GC, SDMA0, MP0, MP1, MMHUB, OSSSYS, NBIF and HDP
@@ -399,19 +392,18 @@ let letting_go =
           Tree.add root
             (strf "sys/bus/pci/devices/%s/ip_discovery/die/0/GC/0/major" r9700)
             "12\n";
-          Windtrap.contains ~sub:"ip_discovery" (refusal root));
+          contains ~sub:"ip_discovery" (refusal root));
       test "an unbound GPU KFD's topology lists is refused an open" (fun () ->
           let root = unbound () in
           Tree.add root "sys/class/kfd/kfd/topology/nodes/1/properties"
             "domain 0\nlocation_id 1280\n";
-          Windtrap.contains ~sub:"topology" (refusal root));
+          contains ~sub:"topology" (refusal root));
       test "an unbound GPU amdgpu let go of is not refused for it" (fun () ->
           let root = unbound () in
           Tree.add root "sys/class/kfd/kfd/topology/nodes/1/properties"
             "domain 0\nlocation_id 17152\n";
-          let why = refusal root in
-          if contains ~sub:"not let go" why then
-            failf "refused as held by amdgpu: %s" why);
+          not_contains ~msg:"refused as held by amdgpu" ~sub:"not let go"
+            (refusal root));
       test "a machine the process dropped is collected after an open on it"
         test_dropped;
     ]

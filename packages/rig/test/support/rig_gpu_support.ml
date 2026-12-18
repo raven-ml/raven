@@ -143,13 +143,6 @@ let nvidia_files () =
   | exception Unix.Unix_error _ -> false
   | st -> st.st_kind = S_CHR && char_major "nvidiactl" = Some (major st.st_rdev)
 
-let has ~sub s =
-  let n = String.length sub in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = sub || at (i + 1))
-  in
-  at 0
-
 (* GPU memory *)
 
 external process_used : unit -> int = "rig_gpu_test_used"
