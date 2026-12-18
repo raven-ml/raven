@@ -46,25 +46,6 @@ let wrong_key () =
   Rig_remote.close j;
   equal exit_w (0, [ "closed" ]) (finish a)
 
-(* A port nothing listens at: one the system gave and took back. *)
-let unreachable () =
-  Rig_support.needs_loopback ();
-  let s = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
-  let port =
-    match Unix.getsockname s with
-    | Unix.ADDR_INET (_, p) -> p
-    | Unix.ADDR_UNIX _ -> assert false
-  in
-  Unix.close s;
-  match Rig_remote.connect ~key:(as_key key) [ ("127.0.0.1", port) ] with
-  | Ok j ->
-      Rig_remote.close j;
-      fail "a job with no agent"
-  | Error why ->
-      starts_with ~prefix:": "
-        (snd (split (Printf.sprintf "127.0.0.1:%d" port) why))
-
 (* A second controller proves the key to an agent in a job. *)
 let second_controller () =
   with_job @@ fun _ agents ->
@@ -169,21 +150,16 @@ let second_connection () =
     (Rig.name h2);
   equal exit_w (0, [ "closed" ]) (finish a)
 
-(* An agent's serve returned: it listens no more, though its process goes on. A
-   controller finds no listener there. *)
-let listens_no_more () =
-  with_agents ~mode:"linger" @@ fun agents ->
-  let a = List.hd agents in
-  Rig_remote.close (connect agents);
-  match Rig_remote.connect ~key:(as_key key) [ address a ] with
-  | Ok j ->
-      Rig_remote.close j;
-      fail "a second job at an agent of one"
-  | Error why -> not_contains ~sub:"another job" why
+let refuses_connection port =
+  let s = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Fun.protect ~finally:(fun () -> Unix.close s) @@ fun () ->
+  raises_match ~msg:"the port refuses a connection"
+    (function Unix.Unix_error (ECONNREFUSED, _, _) -> true | _ -> false)
+    (fun () -> Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port)))
 
-(* A process the agent started holds none of its sockets: once close returned,
-   nothing listens at the agent's port. *)
-let helper_holds_nothing () =
+(* The helper waits for EOF and the agent waits for the helper. Probe the port
+   as soon as close returns, while both processes still live. *)
+let listens_no_more () =
   let input, release = Unix.pipe ~cloexec:true () in
   let release = Unix.out_channel_of_descr release in
   Fun.protect ~finally:(fun () ->
@@ -197,18 +173,14 @@ let helper_holds_nothing () =
     (fun () ->
       equal string "helper ready" (input_line a.out);
       Rig_remote.close (connect agents);
-      let s = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-      let outcome =
-        Fun.protect ~finally:(fun () -> Unix.close s) @@ fun () ->
-        match
-          Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, a.port))
-        with
-        | () -> "accepted"
-        | exception Unix.Unix_error (e, _, _) -> Unix.error_message e
-      in
-      equal ~msg:"a connection to the agent's port" string
-        (Unix.error_message Unix.ECONNREFUSED)
-        outcome);
+      refuses_connection a.port;
+      match Rig_remote.connect ~key:(as_key key) [ address a ] with
+      | Ok j ->
+          Rig_remote.close j;
+          fail "a second job at an agent of one"
+      | Error why ->
+          starts_with ~prefix:": " (snd (split (machine a) why));
+          not_contains ~sub:"another job" why);
   equal exit_w (0, [ "closed"; "helper exited" ]) (finish a)
 
 (* More handshakes than a job of 65 machines has its last agent run at once:
@@ -432,7 +404,6 @@ let connecting =
         two_agents;
       test "an agent refuses a controller of another key, then serves the key's"
         wrong_key;
-      test "an address nothing listens at is an Error naming it" unreachable;
       test "every thread a job starts blocks the process's signals"
         threads_block;
       test "an agent in a job tells a second controller it serves another"
@@ -457,9 +428,8 @@ let connecting =
         opens_when_asked;
       test "a second job at one address is another machine, named #2"
         second_connection;
-      test "once close returned, no agent listens" listens_no_more;
-      test "a process the agent started keeps no listener open"
-        helper_holds_nothing;
+      test "after close neither the agent nor its child keeps the port open"
+        listens_no_more;
     ]
 
 (* Hosts and devices *)

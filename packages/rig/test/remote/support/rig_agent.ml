@@ -349,7 +349,6 @@ let main () =
     else serve a;
     relays_end ();
     if mode = "again" then serve (listen key (Rig_remote.port a));
-    if mode = "linger" then Unix.sleepf 2.;
     Option.iter
       (fun pid ->
         match snd (Unix.waitpid [] pid) with

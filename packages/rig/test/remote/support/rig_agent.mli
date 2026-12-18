@@ -14,29 +14,28 @@ val main : unit -> unit
     closed.
 
     In mode "again" it then listens at the same port and serves a second job
-    likewise. In mode "linger" it waits 2 s before it exits. In mode "twice" it
-    then calls serve again, and prints "serve raised" if that raised
-    Invalid_argument. In mode "helper" it starts a process, the program with the
-    argument [helper], that prints "helper ready" and waits for a line or the
-    end of stdin. It reaps that process before exiting. In mode "deaf" it is no
-    agent of rig.remote: it proves the key to the controller, then stops
-    listening, so no other agent of the job reaches it, and waits for the job to
-    end. In mode "crowded" it limits its descriptors to 256 and, while it
-    serves, takes lines on stdin: "fill" opens descriptors until the system
-    refuses one, then prints "full"; "free" closes them, then prints "freed". In
-    mode "high" it holds 1100 descriptors before it listens, its limit raised to
-    4096, so that every socket it makes has a number past 1100. In mode "gated"
-    it takes lines on stdin while it serves, each on GATED's device, which must
-    be open: "gate" gates its sleeps, then prints "gated"; "asleep" waits until
-    a sleep is blocked at the gate, then prints "asleep"; "open" opens the gate,
-    then prints "opened"; "gate locates", "locating" and "open locates" do the
-    same for its locates of the memory it maps, and print "locates gated",
-    "locating" and "locates opened". In mode "held" it is reached through a
-    relay, whose port it prints, that passes the first connection, the
-    controller's, at once, and holds each later one, an agent's dial, until a
-    line comes on stdin: it prints "dialled" as it takes each, so the dials in
-    flight at once can be counted. It exits once the relay has passed every byte
-    both ways, the agent's close included.
+    likewise. In mode "twice" it then calls serve again, and prints "serve
+    raised" if that raised Invalid_argument. In mode "helper" it starts a
+    process, the program with the argument [helper], that prints "helper ready"
+    and waits for a line or the end of stdin. It reaps that process before
+    exiting. In mode "deaf" it is no agent of rig.remote: it proves the key to
+    the controller, then stops listening, so no other agent of the job reaches
+    it, and waits for the job to end. In mode "crowded" it limits its
+    descriptors to 256 and, while it serves, takes lines on stdin: "fill" opens
+    descriptors until the system refuses one, then prints "full"; "free" closes
+    them, then prints "freed". In mode "high" it holds 1100 descriptors before
+    it listens, its limit raised to 4096, so that every socket it makes has a
+    number past 1100. In mode "gated" it takes lines on stdin while it serves,
+    each on GATED's device, which must be open: "gate" gates its sleeps, then
+    prints "gated"; "asleep" waits until a sleep is blocked at the gate, then
+    prints "asleep"; "open" opens the gate, then prints "opened"; "gate
+    locates", "locating" and "open locates" do the same for its locates of the
+    memory it maps, and print "locates gated", "locating" and "locates opened".
+    In mode "held" it is reached through a relay, whose port it prints, that
+    passes the first connection, the controller's, at once, and holds each later
+    one, an agent's dial, until a line comes on stdin: it prints "dialled" as it
+    takes each, so the dials in flight at once can be counted. It exits once the
+    relay has passed every byte both ways, the agent's close included.
 
     It serves fifteen kinds. "MEM" is two software devices. "POLLED" is two
     Polled devices, which launch Polled's host functions. "TIGHT" is a Polled
