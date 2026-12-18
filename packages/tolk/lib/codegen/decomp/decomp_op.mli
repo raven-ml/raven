@@ -38,15 +38,14 @@ val threefry2x32 : Ops.t -> Ops.t -> Ops.t
 
 val simplifying_patterns : Op.Set.t -> (unit, Ops.t) Ops.Pattern_matcher.t
 (** [simplifying_patterns ops] lowers, for a target with the operations [ops]:
-    - a floor division ({!Op.Div}) of an integer by a power of two, read
-      in the integer's type, to a right shift if [ops] has {!Op.Shr}, and any
-      other to a truncating division ({!Op.Truncdiv}), corrected where the
-      operands' signs can differ and the divisor is not [0], by which the
-      quotient is [0];
-    - a floor remainder ({!Op.Mod}) of an integer by a power of two, read
-      in the integer's type, to a mask if [ops] has {!Op.And}, and any other to
-      a truncating remainder ({!Op.Truncmod}), corrected where the operands'
-      signs can differ;
+    - a floor division ({!Op.Div}) of an integer by a power of two, read in the
+      integer's type, to a right shift if [ops] has {!Op.Shr}, and any other to
+      a truncating division ({!Op.Truncdiv}), corrected where the operands'
+      signs can differ and the divisor is not [0], by which the quotient is [0];
+    - a floor remainder ({!Op.Mod}) of an integer by a power of two, read in the
+      integer's type, to a mask if [ops] has {!Op.And}, and any other to a
+      truncating remainder ({!Op.Truncmod}), corrected where the operands' signs
+      can differ;
     - {!Op.Threefry} to {!threefry2x32} if [ops] lacks it.
 
     A division or remainder of a committed integer reads a weak constant divisor
@@ -63,6 +62,8 @@ val late_patterns :
   (Renderer.t, Ops.t) Ops.Pattern_matcher.t
 (** [late_patterns ~disable_fast_idiv ops] rewrites, for a target with the
     operations [ops] and rendered by the context:
+    - a bitcast between a {!Dtype.Bool} and an {!Dtype.Int8} or {!Dtype.Uint8}
+      to a conversion, since a boolean is whether its byte is not zero;
     - a minimum of a minimum against one value [c], or a maximum of a maximum,
       each a selection of its comparison's operands, to one selection, seen
       through a 16-bit float computed in {!Dtype.Float32}: each operand of the
@@ -81,9 +82,8 @@ val late_patterns :
       below the width, as on int32 [x * 2^32] is [x * 0];
     - if [ops] has {!Op.Shr}, a truncating division of an integer by a power of
       two, read in the integer's type, to a right shift, rounding negative
-      dividends up first; and, unless [disable_fast_idiv], a truncating
-      division or remainder by any other constant with {!fast_idiv} where it
-      applies;
+      dividends up first; and, unless [disable_fast_idiv], a truncating division
+      or remainder by any other constant with {!fast_idiv} where it applies;
     - multiplications by [-1] to {!Op.Neg}, and additions of a negation to
       {!Op.Sub}, if [ops] has them;
     - if [ops] has {!Op.Cmplt}, negated comparisons of signed integers with

@@ -654,6 +654,21 @@ let divisions () =
   Ops.O.
     [ Ops.reciprocal b; a * one_over b; one_over b * a; a * Ops.reciprocal b ]
 
+let bitcasts () =
+  let x = v ~dtype:Int8 "x" (-5) 5 and u = v ~dtype:Uint8 "u" 0 5 in
+  let b = param Bool in
+  [
+    Ops.bitcast x Bool;
+    Ops.bitcast u Bool;
+    Ops.bitcast b Int8;
+    Ops.bitcast b Uint8;
+    Ops.bitcast (Ops.bitcast u Bool) Uint8;
+    Ops.bitcast (Ops.int ~dtype:Uint8 2) Bool;
+    Ops.bitcast x Uint8;
+    Ops.bitcast (param ~slot:1 Fp8e4m3) Bool;
+    Ops.bitcast (v ~dtype:Int16 "s" (-5) 5) Float16;
+  ]
+
 let late_families =
   [
     ( "max",
@@ -676,6 +691,7 @@ let late_families =
       [ ("none", []); ("mulacc", [ Mulacc ]); ("mulacc_shl", [ Mulacc; Shl ]) ]
     );
     ("division", divisions, [ ("none", []); ("fdiv", [ Fdiv ]) ]);
+    ("bitcast", bitcasts, [ ("none", []) ]);
   ]
 
 let late_graphs =
@@ -1268,6 +1284,29 @@ let divisors_past_width =
             [ (lo, "whole"); (Bigint.zero, "non-negative") ])
         Dtype.[ Int8; Int16; Int32; Int64; Uint8; Uint16; Uint32; Uint64 ])
 
+(* Rewritten by the late patterns, a byte through a boolean and back is 1 where
+   it is not zero, and its negation 0, with no bitcast left. The interpreter
+   reads a bitcast the same way, so only the bitcasts' absence shows that the
+   rules apply. *)
+let bytes_through_booleans =
+  cases "a byte through a boolean and back is whether it is not zero"
+    ~id:(Format.asprintf "%a" Dtype.pp)
+    Dtype.[ Int8; Uint8 ]
+    (fun dt ->
+      let lo = Dtype.Value.to_z (Dtype.min dt)
+      and hi = Dtype.Value.to_z (Dtype.max dt) in
+      let b = Ops.bitcast (var ~dtype:dt "x" lo hi) Bool in
+      let back = Ops.bitcast b dt
+      and negated = Ops.bitcast (Ops.logical_not b) dt in
+      let r = late_with (ops []) (Ops.sink [ back; negated ]) in
+      equal (list Uops.uop) [] (nodes Bitcast r);
+      for n = Bigint.to_int lo to Bigint.to_int hi do
+        let vars = [ ("x", i n) ] and msg = string_of_int n in
+        let nonzero = if n = 0 then 0 else 1 in
+        equal ~msg const (i nonzero) (at vars (Ops.nth r 0));
+        equal ~msg const (i (1 - nonzero)) (at vars (Ops.nth r 1))
+      done)
+
 let late =
   let x = v "x" 0 100 in
   let divided disable_fast_idiv =
@@ -1287,6 +1326,7 @@ let late =
       powers_at_width;
       quotients_at_width;
       divisors_past_width;
+      bytes_through_booleans;
       (* The rules that read a constant factor, divisor or bound read an
          integer: a boolean, a float or [`Invalid] there is declined. *)
       test "a product by 2.0 is no shift" (fun () ->

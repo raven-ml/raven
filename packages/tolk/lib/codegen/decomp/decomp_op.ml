@@ -21,7 +21,8 @@ let magicgu vmax d =
     else
       let p = Bigint.shift_left Bigint.one s in
       let r = Bigint.rem (Bigint.pred p) d in
-      if Bigint.gt p Bigint.(nc * (d - one - r)) then (Bigint.((p + d - one - r) / d), s)
+      if Bigint.gt p Bigint.(nc * (d - one - r)) then
+        (Bigint.((p + d - one - r) / d), s)
       else search (s + 1)
   in
   search 0
@@ -51,7 +52,9 @@ let rec fast_idiv' ~dont_cast r x d =
         let k = Bigint.trailing_zeros d in
         match
           if k > 0 then
-            fast_idiv' ~dont_cast:true r O.(x lsr int k) (Bigint.shift_right d k)
+            fast_idiv' ~dont_cast:true r
+              O.(x lsr int k)
+              (Bigint.shift_right d k)
           else None
         with
         | Some q -> Some q
@@ -98,9 +101,9 @@ let same_sign a b =
 
 let sign_differs a b = O.(a < int 0 <> (b < int 0))
 
-(* A quotient by 0 is 0 and the remainder the dividend, whose sign differs
-   from 0's when it is negative: the correction skips a divisor of 0 where
-   the divisor's bounds reach it. *)
+(* A quotient by 0 is 0 and the remainder the dividend, whose sign differs from
+   0's when it is negative: the correction skips a divisor of 0 where the
+   divisor's bounds reach it. *)
 let floordiv_to_idiv a b =
   if same_sign a b then alu a Truncdiv [ b ]
   else
@@ -116,8 +119,6 @@ let floormod_to_mod a b =
   if same_sign a b then alu a Truncmod [ b ]
   else
     let r = alu a Truncmod [ b ] in
-    (* A selection, not a multiplication, so that no multiply-add fuses it:
-       64-bit integer emulation does not lower one. *)
     O.(
       r
       + where
@@ -132,7 +133,7 @@ let floormod_to_mod a b =
    it is no power of two. *)
 let power_of_two reading x c =
   match value c with
-  | `Int z -> (
+  | `Int z ->
       let z =
         match reading with
         | `Product when Bigint.sign z < 0 && Dtype.mem (dtype x) Dtype.ints ->
@@ -141,7 +142,7 @@ let power_of_two reading x c =
       in
       if Bigint.sign z > 0 && Bigint.popcount z = 1 && Bigint.numbits z <= 64
       then Some (Bigint.numbits z - 1)
-      else None)
+      else None
   | _ -> None
 
 (* As {!power_of_two}, 1 <= i: a shift by 0 is left as it is. *)
@@ -173,43 +174,46 @@ let simplifying_patterns ops =
   cached simplifying_made Op.Set.equal ops @@ fun () ->
   let x_int = Upat.var ~dtype:Dtype.ints "x" and c = Upat.cvar "c" in
   let a = Upat.var "a" and b = Upat.var "b" in
-  Pattern_matcher.v
-    (fun () -> List.concat
-       [
-         when_ ops Shr
-           [
-             rule
-               Upat.O.(x_int // c)
-               (fun m ->
-                 Option.map
-                   (fun v -> O.(m "x" lsr int v))
-                   (shift_of `Quotient (m "x") (m "c")));
-           ];
-         [
-           rule
-             Upat.O.(a // b)
-             (fun m -> Some (floordiv_to_idiv (m "a") (m "b")));
-         ];
-         when_ ops And
-           [
-             rule
-               Upat.O.(x_int % c)
-               (fun m ->
-                 Option.map
-                   (fun v -> O.(m "x" land z_const Bigint.(pred (shift_left one v))))
-                   (power_of_two `Quotient (m "x") (m "c")));
-           ];
-         [
-           rule Upat.O.(a % b) (fun m -> Some (floormod_to_mod (m "a") (m "b")));
-         ];
-         (if Op.Set.mem Threefry ops then []
-          else
+  Pattern_matcher.v (fun () ->
+      List.concat
+        [
+          when_ ops Shr
             [
               rule
-                (Upat.op Threefry ~src:[ Upat.var "x"; Upat.var "key" ])
-                (fun m -> Some (threefry2x32 (m "x") (m "key")));
-            ]);
-       ])
+                Upat.O.(x_int // c)
+                (fun m ->
+                  Option.map
+                    (fun v -> O.(m "x" lsr int v))
+                    (shift_of `Quotient (m "x") (m "c")));
+            ];
+          [
+            rule
+              Upat.O.(a // b)
+              (fun m -> Some (floordiv_to_idiv (m "a") (m "b")));
+          ];
+          when_ ops And
+            [
+              rule
+                Upat.O.(x_int % c)
+                (fun m ->
+                  Option.map
+                    (fun v ->
+                      O.(m "x" land z_const Bigint.(pred (shift_left one v))))
+                    (power_of_two `Quotient (m "x") (m "c")));
+            ];
+          [
+            rule
+              Upat.O.(a % b)
+              (fun m -> Some (floormod_to_mod (m "a") (m "b")));
+          ];
+          (if Op.Set.mem Threefry ops then []
+           else
+             [
+               rule
+                 (Upat.op Threefry ~src:[ Upat.var "x"; Upat.var "key" ])
+                 (fun m -> Some (threefry2x32 (m "x") (m "key")));
+             ]);
+        ])
 
 (* Nested extremes *)
 
@@ -224,10 +228,10 @@ let answers (memo : memo) dt =
       memo := (dt, t) :: !memo;
       t
 
-(* Whether every value of the float node [u] is a value of the float type
-   [dt]: a value of a type [dt] holds, a constant [dt] holds, a selection of
-   such values, or such a value converted without change. Each node's answer
-   is kept, so a graph costs its size however its nodes are shared. *)
+(* Whether every value of the float node [u] is a value of the float type [dt]:
+   a value of a type [dt] holds, a constant [dt] holds, a selection of such
+   values, or such a value converted without change. Each node's answer is kept,
+   so a graph costs its size however its nodes are shared. *)
 let rec holds memo dt u =
   let t = answers memo dt in
   match Ops.Tbl.find_opt t u with
@@ -261,8 +265,8 @@ and keeps memo u =
 (* [u] without the casts that keep its value. LLVM's InstCombine narrows a
    float32 selection of widened float16 values to a float16 selection, which
    keeps every value, and folds through a widening that keeps it, so a float16
-   selection widened to float32 and narrowed back, as rune computes one,
-   nests as the selection does. *)
+   selection widened to float32 and narrowed back, as rune computes one, nests
+   as the selection does. *)
 let unwrapped u =
   let memo = ref [] in
   let rec go u =
@@ -305,13 +309,13 @@ let extreme_of c u =
 
 (* A minimum of a minimum against one [c], or a maximum of a maximum, is one
    selection: the inner one where it picks [c] at a tie or the two pick alike,
-   and otherwise the one of [v] that picks [c] there, [(v < c) ? v : c] or
-   [(c < v) ? v : c], cast to the outer one's type, which holds its values.
-   LLVM's InstCombine folds the outer into the inner one whatever they pick:
-   with [m = (0.0 < v) ? 0.0 : v], [(m < 0.0) ? m : 0.0] becomes [m], -0.0 at
-   v = -0.0 where the selection gives 0.0, from -O1 on every target in clang
-   19, and in NVRTC 13.4. Made one here, LLVM finds no such nest to fold, up to
-   the casts {!unwrapped} sees through. *)
+   and otherwise the one of [v] that picks [c] there, [(v < c) ? v : c] or [(c <
+   v) ? v : c], cast to the outer one's type, which holds its values. LLVM's
+   InstCombine folds the outer into the inner one whatever they pick: with [m =
+   (0.0 < v) ? 0.0 : v], [(m < 0.0) ? m : 0.0] becomes [m], -0.0 at v = -0.0
+   where the selection gives 0.0, from -O1 on every target in clang 19, and in
+   NVRTC 13.4. Made one here, LLVM finds no such nest to fold, up to the casts
+   {!unwrapped} sees through. *)
 let nested_extreme o =
   match src o with
   | [ cond; _; _ ] when Op.equal (op cond) Cmplt ->
@@ -326,7 +330,8 @@ let nested_extreme o =
                 else if min_i then where O.(v < c) v c
                 else where O.(c < v) v c
               in
-              Some (if Dtype.equal (dtype r) (dtype o) then r else cast r (dtype o))
+              Some
+                (if Dtype.equal (dtype r) (dtype o) then r else cast r (dtype o))
           | _ -> None)
         (src cond)
   | _ -> None
@@ -342,147 +347,157 @@ let late_patterns ~disable_fast_idiv ops =
   let cdiv x d = Upat.op Truncdiv ~src:[ x; d ]
   and cmod x d = Upat.op Truncmod ~src:[ x; d ] in
   let int_value u = match value u with `Int z -> Some z | _ -> None in
-  let fast ctx m =
-    Option.bind (int_value (m "d")) (fast_idiv ctx (m "x"))
-  in
-  Pattern_matcher.v
-    (fun () -> List.concat
-       [
-         [ rule (Upat.op Where ~name:"o") (fun m -> nested_extreme (m "o")) ];
-         (if Op.Set.mem Max ops || not (Op.Set.mem Cmplt ops) then []
-          else
+  let fast ctx m = Option.bind (int_value (m "d")) (fast_idiv ctx (m "x")) in
+  Pattern_matcher.v (fun () ->
+      List.concat
+        [
+          [
+            rule
+              (Upat.op Bitcast ~dtype:[ Bool ]
+                 ~src:[ var ~dtype:[ Int8; Uint8 ] "x" ])
+              (fun m -> Some (cast (m "x") Bool));
+            rule
+              (Upat.op Bitcast ~dtype:[ Int8; Uint8 ]
+                 ~src:[ var ~dtype:[ Bool ] "x" ]
+                 ~name:"b")
+              (fun m -> Some (cast (m "x") (dtype (m "b"))));
+          ];
+          [ rule (Upat.op Where ~name:"o") (fun m -> nested_extreme (m "o")) ];
+          (if Op.Set.mem Max ops || not (Op.Set.mem Cmplt ops) then []
+           else
+             [
+               rule (Upat.op Max ~name:"m") (fun m ->
+                   let a = nth (m "m") 0 and b = nth (m "m") 1 in
+                   Some (where O.(a < b) b a));
+             ]);
+          when_ ops Or
             [
-              rule (Upat.op Max ~name:"m") (fun m ->
-                  let a = nth (m "m") 0 and b = nth (m "m") 1 in
-                  Some (where O.(a < b) b a));
-            ]);
-         when_ ops Or
-           [
-             rule
-               Upat.O.(
-                 Upat.logical_not (var ~dtype:[ Bool ] "x")
-                 land Upat.logical_not (var ~dtype:[ Bool ] "y"))
-               (fun m -> Some (logical_not O.(m "x" lor m "y")));
-           ];
-         when_ ops Shl
-           [
-             rule
-               Upat.O.(x_int * c)
+              rule
+                Upat.O.(
+                  Upat.logical_not (var ~dtype:[ Bool ] "x")
+                  land Upat.logical_not (var ~dtype:[ Bool ] "y"))
+                (fun m -> Some (logical_not O.(m "x" lor m "y")));
+            ];
+          when_ ops Shl
+            [
+              rule
+                Upat.O.(x_int * c)
+                (fun m ->
+                  Option.map
+                    (fun v -> O.(m "x" lsl int v))
+                    (shift_of `Product (m "x") (m "c")));
+            ];
+          when_ ops Shr
+            (List.concat
+               [
+                 [
+                   rule
+                     (cdiv (var ~dtype:Dtype.uints "x") c)
+                     (fun m ->
+                       Option.map
+                         (fun v -> O.(m "x" lsr int v))
+                         (shift_of `Quotient (m "x") (m "c")));
+                   rule (cdiv x_int c) (fun m ->
+                       Option.map
+                         (fun v ->
+                           let x = m "x" in
+                           let l = O.(x < int 0) in
+                           let l =
+                             if Dtype.Value.(vmin l = vmax l) then
+                               const_like l (vmin l :> Dtype.const)
+                             else l
+                           in
+                           O.((x + where l (m "c" - int 1) (int 0)) lsr int v))
+                         (shift_of `Quotient (m "x") (m "c")));
+                 ];
+                 (if disable_fast_idiv then []
+                  else
+                    [
+                      rule_ctx (cdiv x_int (cvar "d")) fast;
+                      rule_ctx
+                        (cmod x_int (cvar "d"))
+                        (fun ctx m ->
+                          Option.map
+                            (fun q -> O.(m "x" - (m "d" * q)))
+                            (fast ctx m));
+                    ]);
+               ]);
+          when_ ops Neg
+            (rule
+               Upat.O.(var "x" * Upat.cvar "c")
                (fun m ->
-                 Option.map
-                   (fun v -> O.(m "x" lsl int v))
-                   (shift_of `Product (m "x") (m "c")));
-           ];
-         when_ ops Shr
-           (List.concat
-              [
-                [
-                  rule
-                    (cdiv (var ~dtype:Dtype.uints "x") c)
-                    (fun m ->
-                      Option.map
-                        (fun v -> O.(m "x" lsr int v))
-                        (shift_of `Quotient (m "x") (m "c")));
-                  rule (cdiv x_int c) (fun m ->
-                      Option.map
-                        (fun v ->
-                          let x = m "x" in
-                          let l = O.(x < int 0) in
-                          let l =
-                            if Dtype.Value.(vmin l = vmax l) then
-                              const_like l (vmin l :> Dtype.const)
-                            else l
-                          in
-                          O.((x + where l (m "c" - int 1) (int 0)) lsr int v))
-                        (shift_of `Quotient (m "x") (m "c")));
-                ];
-                (if disable_fast_idiv then []
-                 else
-                   [
-                     rule_ctx (cdiv x_int (cvar "d")) fast;
-                     rule_ctx
-                       (cmod x_int (cvar "d"))
-                       (fun ctx m ->
-                         Option.map
-                           (fun q ->
-                             O.(m "x" - (m "d" * q)))
-                           (fast ctx m));
-                   ]);
-              ]);
-         when_ ops Neg
-           (rule
-              Upat.O.(var "x" * Upat.cvar "c")
-              (fun m ->
-                match
-                  (value (m "c"), Dtype.const (dtype (m "x")) (`Int Bigint.minus_one))
-                with
-                | (#Dtype.value as c), (#Dtype.value as minus_one)
-                  when Dtype.Value.(c = minus_one) ->
-                    Some (alu (m "x") Neg [])
-                | _ -> None)
-           :: when_ ops Sub
-                [
-                  rule
-                    Upat.O.(var "x" + Upat.alu (var "y") Neg [])
-                    (fun m -> Some (alu (m "x") Sub [ m "y" ]));
-                ]);
-         when_ ops Cmplt
-           [
-             (* not x < c is c-1 < x, and not c < x is x < c+1, unless c-1 or
-                c+1 wraps *)
-             rule
-               (Upat.logical_not Upat.O.(x_int < c))
-               (fun m ->
-                 if Dtype.Value.(vmin (m "c") = Dtype.min (dtype (m "x"))) then
-                   None
-                 else Some O.(m "c" - int 1 < m "x"));
-             rule
-               (Upat.logical_not Upat.O.(c < x_int))
-               (fun m ->
-                 if Dtype.Value.(vmin (m "c") = Dtype.max (dtype (m "x"))) then
-                   None
-                 else Some O.(m "x" < m "c" + int 1));
-             rule
-               Upat.O.((cvar "c1" < x_int) land (x_int < cvar "c2"))
-               (fun m ->
-                 match (value (m "c1"), value (m "c2")) with
-                 | (#Dtype.value as c1), (#Dtype.value as c2)
-                   when Dtype.Value.(c1 + of_int 1 = c2 - of_int 1) ->
-                     Some (eq (m "x") O.(m "c1" + int 1))
-                 | _ -> None);
-           ];
-         when_ ops Cmpne
-           [
-             rule
-               (Upat.logical_not (Upat.eq (var "x") (var "y")))
-               (fun m -> Some (alu (m "x") Cmpne [ m "y" ]));
-           ];
-         when_ ops Mulacc
-           (rule
-              Upat.O.((var "a" * var "b") + var "c")
-              (fun m -> Some (alu (m "a") Mulacc [ m "b"; m "c" ]))
-           :: when_ ops Shl
-                [
-                  rule
-                    Upat.O.(Upat.alu (var "x") Shl [ cvar "n" ] + var "c")
-                    (fun m ->
-                      Option.map
-                        (fun n ->
-                          let x = m "x" in
-                          alu x Mulacc
-                            [
-                              const_like x (`Int Bigint.(shift_left one (to_int n)));
-                              m "c";
-                            ])
-                        (int_value (m "n")));
-                ]);
-         (* A reciprocal is [1 / x], the same value rounded once. A product by
-            one stays a product: [a / b] would round once where [a * (1 / b)]
-            rounds twice, and change its value. *)
-         when_ ops Fdiv
-           [
-             rule
-               (Upat.reciprocal (var "x"))
-               (fun m -> Some (alu (float 1.0) Fdiv [ m "x" ]));
-           ];
-       ])
+                 match
+                   ( value (m "c"),
+                     Dtype.const (dtype (m "x")) (`Int Bigint.minus_one) )
+                 with
+                 | (#Dtype.value as c), (#Dtype.value as minus_one)
+                   when Dtype.Value.(c = minus_one) ->
+                     Some (alu (m "x") Neg [])
+                 | _ -> None)
+            :: when_ ops Sub
+                 [
+                   rule
+                     Upat.O.(var "x" + Upat.alu (var "y") Neg [])
+                     (fun m -> Some (alu (m "x") Sub [ m "y" ]));
+                 ]);
+          when_ ops Cmplt
+            [
+              (* not x < c is c-1 < x, and not c < x is x < c+1, unless c-1 or
+                 c+1 wraps *)
+              rule
+                (Upat.logical_not Upat.O.(x_int < c))
+                (fun m ->
+                  if Dtype.Value.(vmin (m "c") = Dtype.min (dtype (m "x"))) then
+                    None
+                  else Some O.(m "c" - int 1 < m "x"));
+              rule
+                (Upat.logical_not Upat.O.(c < x_int))
+                (fun m ->
+                  if Dtype.Value.(vmin (m "c") = Dtype.max (dtype (m "x"))) then
+                    None
+                  else Some O.(m "x" < m "c" + int 1));
+              rule
+                Upat.O.((cvar "c1" < x_int) land (x_int < cvar "c2"))
+                (fun m ->
+                  match (value (m "c1"), value (m "c2")) with
+                  | (#Dtype.value as c1), (#Dtype.value as c2)
+                    when Dtype.Value.(c1 + of_int 1 = c2 - of_int 1) ->
+                      Some (eq (m "x") O.(m "c1" + int 1))
+                  | _ -> None);
+            ];
+          when_ ops Cmpne
+            [
+              rule
+                (Upat.logical_not (Upat.eq (var "x") (var "y")))
+                (fun m -> Some (alu (m "x") Cmpne [ m "y" ]));
+            ];
+          when_ ops Mulacc
+            (rule
+               Upat.O.((var "a" * var "b") + var "c")
+               (fun m -> Some (alu (m "a") Mulacc [ m "b"; m "c" ]))
+            :: when_ ops Shl
+                 [
+                   rule
+                     Upat.O.(Upat.alu (var "x") Shl [ cvar "n" ] + var "c")
+                     (fun m ->
+                       Option.map
+                         (fun n ->
+                           let x = m "x" in
+                           alu x Mulacc
+                             [
+                               const_like x
+                                 (`Int Bigint.(shift_left one (to_int n)));
+                               m "c";
+                             ])
+                         (int_value (m "n")));
+                 ]);
+          (* A reciprocal is [1 / x], the same value rounded once. A product by
+             one stays a product: [a / b] would round once where [a * (1 / b)]
+             rounds twice, and change its value. *)
+          when_ ops Fdiv
+            [
+              rule
+                (Upat.reciprocal (var "x"))
+                (fun m -> Some (alu (float 1.0) Fdiv [ m "x" ]));
+            ];
+        ])

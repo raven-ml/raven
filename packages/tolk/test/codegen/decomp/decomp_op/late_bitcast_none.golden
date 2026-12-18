@@ -1,0 +1,27 @@
+0 Ops.STACK dtypes.void []
+1 Ops.PARAM dtypes.i8 [0] ParamArg(slot=-1, dtype=dtypes.i8, vmin_vmax=(-5, 5), name="x", addrspace=AddrSpace.ALU)
+2 Ops.BITCAST dtypes.bool [1] dtypes.bool
+3 Ops.PARAM dtypes.u8 [0] ParamArg(slot=-1, dtype=dtypes.u8, vmin_vmax=(0, 5), name="u", addrspace=AddrSpace.ALU)
+4 Ops.BITCAST dtypes.bool [3] dtypes.bool
+5 Ops.PARAM dtypes.bool [0] ParamArg(slot=0, dtype=dtypes.bool)
+6 Ops.BITCAST dtypes.i8 [5] dtypes.i8
+7 Ops.BITCAST dtypes.u8 [5] dtypes.u8
+8 Ops.BITCAST dtypes.u8 [4] dtypes.u8
+9 Ops.CONST dtypes.weakint [] 2
+10 Ops.CAST dtypes.u8 [9] dtypes.u8
+11 Ops.BITCAST dtypes.bool [10] dtypes.bool
+12 Ops.BITCAST dtypes.u8 [1] dtypes.u8
+13 Ops.PARAM dtypes.fp8e4m3 [0] ParamArg(slot=1, dtype=dtypes.fp8e4m3)
+14 Ops.BITCAST dtypes.bool [13] dtypes.bool
+15 Ops.PARAM dtypes.i16 [0] ParamArg(slot=-1, dtype=dtypes.i16, vmin_vmax=(-5, 5), name="s", addrspace=AddrSpace.ALU)
+16 Ops.BITCAST dtypes.f16 [15] dtypes.f16
+17 Ops.SINK dtypes.void [2, 4, 6, 7, 8, 11, 12, 14, 16]
+18 Ops.CAST dtypes.bool [1] dtypes.bool
+19 Ops.CAST dtypes.bool [3] dtypes.bool
+20 Ops.CAST dtypes.i8 [5] dtypes.i8
+21 Ops.CAST dtypes.u8 [5] dtypes.u8
+22 Ops.CAST dtypes.u8 [19] dtypes.u8
+23 Ops.CAST dtypes.bool [10] dtypes.bool
+24 Ops.SINK dtypes.void [18, 19, 20, 21, 22, 23, 12, 14, 16]
+25 Ops.SINK dtypes.void [17, 24]
+

@@ -199,6 +199,14 @@ def mulaccs():
     return [a * b + c, c + a * b, f * g + h, a.alu(Ops.SHL, UOp.const(3, dtypes.int32)) + c, a * 4 + c]
 
 
+def bitcasts():
+    x, u, b = v("x", -5, 5, dtypes.int8), v("u", 0, 5, dtypes.uint8), UOp.param(0, dtypes.bool)
+    return [x.bitcast(dtypes.bool), u.bitcast(dtypes.bool), b.bitcast(dtypes.int8), b.bitcast(dtypes.uint8),
+            u.bitcast(dtypes.bool).bitcast(dtypes.uint8), UOp.const(2, dtypes.uint8).bitcast(dtypes.bool),
+            x.bitcast(dtypes.uint8), UOp.param(1, dtypes.fp8e4m3).bitcast(dtypes.bool),
+            v("s", -5, 5, dtypes.int16).bitcast(dtypes.half)]
+
+
 def divisions():
     a, b = UOp.param(0, dtypes.float), UOp.param(1, dtypes.float)
     return [b.reciprocal(), a * UOp.const(1.0, dtypes.float).alu(Ops.FDIV, b),
@@ -216,6 +224,7 @@ LATE = {
     "nests": (nests, {"cmplt": (Ops.CMPLT,)}),
     "mulacc": (mulaccs, {"none": (), "mulacc": (Ops.MULACC,), "mulacc_shl": (Ops.MULACC, Ops.SHL)}),
     "division": (divisions, {"none": (), "fdiv": (Ops.FDIV,)}),
+    "bitcast": (bitcasts, {"none": ()}),
 }
 
 for family, (exprs, op_sets) in LATE.items():
