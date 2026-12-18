@@ -394,18 +394,8 @@ let test_exit (_, before) =
       [| exe; exiting; root; fn.bus |]
       Unix.stdin Unix.stdout Unix.stderr
   in
-  let status = ref None in
-  let exited () =
-    match Unix.waitpid [ WNOHANG ] pid with
-    | 0, _ -> false
-    | _, s ->
-        status := Some s;
-        true
-  in
-  Rig_support.reaping pid (fun () ->
-      poll (strf "the process holding %s exits" fn.bus) exited);
-  let code = match !status with Some (WEXITED c) -> c | _ -> -1 in
-  equal ~msg:"its child's exit left it mastering the bus" int 0 code;
+  equal ~msg:"its child's exit left it mastering the bus"
+    Rig_support.process_status (WEXITED 0) (wait_exit pid);
   equal ~msg:"its own exit stopped it" hex 0
     (command_in root fn.bus land bus_master);
   equal ~msg:"its own exit gave its INTx back" hex before
@@ -730,7 +720,7 @@ let left_by_death ?(how = "die") () =
   let pid, feed, said = holder how root fn.bus va in
   Unix.close feed;
   Unix.close said;
-  (match wait_exit pid with
+  (match wait_memory pid with
   | WSIGNALED s when s = Sys.sigkill -> ()
   | _ -> fail "the process holding the function did not die by SIGKILL");
   root
@@ -809,7 +799,7 @@ let test_reset_held () =
   let line = In_channel.input_line (Unix.in_channel_of_descr said) in
   if line <> Some "holding" then begin
     fed ();
-    ignore (wait_exit pid);
+    ignore (wait_memory pid);
     fail "the holder did not hold the function"
   end;
   let held = memory_files root in
@@ -817,7 +807,7 @@ let test_reset_held () =
   ignore (require_error (Driver.reset (fixture_gpus ()) (Machine.at root) 0));
   equal ~msg:"kept while held" (list string) held (memory_files root);
   fed ();
-  (match wait_exit pid with
+  (match wait_memory pid with
   | WEXITED 0 -> ()
   | _ -> fail "the holder did not exit");
   equal ~msg:"given back at the holder's exit" (list string) []
@@ -859,7 +849,7 @@ let test_released_holder how () =
   match how with
   | "released-die" ->
       fed ();
-      (match wait_exit pid with
+      (match wait_memory pid with
       | WSIGNALED s when s = Sys.sigkill -> ()
       | _ -> fail "the holder did not die by SIGKILL");
       equal ~msg:"nothing left by the dead process" (list string) []
@@ -870,14 +860,14 @@ let test_released_holder how () =
       if In_channel.input_line (Unix.in_channel_of_descr said) <> Some "holding"
       then begin
         fed ();
-        ignore (wait_exit pid);
+        ignore (wait_memory pid);
         fail "the holder did not hold the function"
       end;
       equal ~msg:"none while the holder lives" (list string) []
         (memory_files root);
       reset ();
       fed ();
-      (match wait_exit pid with
+      (match wait_memory pid with
       | WEXITED 0 -> ()
       | _ -> fail "the holder did not exit");
       equal ~msg:"none after its exit" (list string) [] (memory_files root)
@@ -890,8 +880,7 @@ let reading = "--exit-reading"
    the memory still reads what it held. *)
 let exit_reading root bus va =
   let f = take_mastering (Machine.at root) bus in
-  reserved f;
-  let w, _ = given (Function.alloc_dma ~va f mib) in
+  let w = child_dma f va in
   Window.set32 w 0 42;
   do_at_exit ();
   exit (if Window.get32 w 0 = 42 then 0 else 1)
@@ -911,8 +900,8 @@ let test_exit_memory () =
       [| exe; reading; root; fn.bus; string_of_int va |]
       Unix.stdin Unix.stdout Unix.stderr
   in
-  let code = match wait_exit pid with WEXITED c -> c | _ -> -1 in
-  equal ~msg:"read after the exit's functions ran" int 0 code;
+  equal ~msg:"read after the exit's functions ran" Rig_support.process_status
+    (WEXITED 0) (wait_memory pid);
   equal ~msg:"its function stopped" hex 0
     (command_in root fn.bus land bus_master);
   equal ~msg:"its memory file gone" (list string) [] (memory_files root)
@@ -2352,17 +2341,14 @@ let canary_file root i = Filename.concat root (strf "canary-%d" i)
    function could be taken again meanwhile, and 8 if it could not be taken
    again after the finish. *)
 let interrupted_release root bus va n =
-  let ok = function Ok x -> x | Error _ -> exit refused_code in
   let f = take_mastering (Machine.at root) bus in
-  ok (Machine.reserve (Function.machine f) ~base:free_base (8 * mib));
+  let alloc = child_dma f in
   List.iter
-    (fun i -> ignore (ok (Function.map ~length:4096 f i) : Window.t))
+    (fun i ->
+      ignore
+        (require_ok ~pp:Format.pp_print_string (Function.map ~length:4096 f i)
+          : Window.t))
     [ 0; 2; 5 ];
-  let alloc va =
-    match ok (Function.alloc_dma ~va f mib) with
-    | Some (w, _) -> w
-    | None -> exit refused_code
-  in
   Function.free_dma f (alloc va);
   let kept = alloc (va + (2 * mib)) in
   let reached = Rig_support.interrupted n (fun () -> Function.release f) in
@@ -2415,7 +2401,7 @@ let test_interrupted_release () =
     in
     let at what = strf "%s, interrupted at %d" what n in
     let reached =
-      match wait_exit pid with
+      match wait_memory pid with
       | WEXITED 0 -> true
       | WEXITED 4 -> false
       | WEXITED 5 -> failf "%s" (at "the finish closed a file")

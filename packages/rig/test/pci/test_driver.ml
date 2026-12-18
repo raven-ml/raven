@@ -2793,28 +2793,27 @@ let exit_inside_lock root =
 
 (* The lines the suite's executable run with [mode] on the tree [root]
    printed on standard output, and what it printed on standard error. *)
-let exiting ?(mode = exit_holding) root =
+let exiting mode root =
   let exe = Sys.executable_name in
-  let out_r, out_w = Unix.pipe ~cloexec:true () in
-  let err_r, err_w = Unix.pipe ~cloexec:true () in
-  let pid =
-    Unix.create_process exe [| exe; mode; root |] Unix.stdin out_w err_w
+  let out = temp_file () and err = temp_file () in
+  let status =
+    Out_channel.with_open_bin out @@ fun stdout ->
+    Out_channel.with_open_bin err @@ fun stderr ->
+    let pid =
+      Unix.create_process exe [| exe; mode; root |] Unix.stdin
+        (Unix.descr_of_out_channel stdout)
+        (Unix.descr_of_out_channel stderr)
+    in
+    wait_exit pid
   in
-  Unix.close out_w;
-  Unix.close err_w;
-  let exited () = fst (Unix.waitpid [ WNOHANG ] pid) <> 0 in
-  Rig_support.reaping pid (fun () ->
-      poll "the process holding GPUs exits" exited);
-  let read fd = In_channel.input_all (Unix.in_channel_of_descr fd) in
-  let out = read out_r and err = read err_r in
-  Unix.close out_r;
-  Unix.close err_r;
-  (List.filter (( <> ) "") (String.split_on_char '\n' out), err)
+  equal ~msg:"the child" Rig_support.process_status (WEXITED 0) status;
+  ( In_channel.with_open_bin out In_channel.input_lines,
+    In_channel.with_open_bin err In_channel.input_all )
 
 let test_exit () =
   needs_flock ();
   let root = Tree.make (List.map Tree.gpu gpu_buses) in
-  let out, err = exiting root in
+  let out, err = exiting exit_holding root in
   equal ~msg:"stopped, once each, still mastering" (list string)
     [ "stopped 0000:c3:00.0 mastering"; "stopped 0000:43:00.0 mastering" ]
     out;
@@ -2825,15 +2824,9 @@ let test_exit () =
 let test_exit_inside () =
   needs_flock ();
   let root = Tree.make (List.map Tree.gpu gpu_buses) in
-  let out, err = exiting ~mode:exit_inside root in
+  let out, err = exiting exit_inside root in
   equal ~msg:"stopped" (list string) [ "stopped 0000:43:00.0" ] out;
-  let at_exit l =
-    let k = String.length " at exit: " and n = String.length l in
-    let rec go i =
-      i + k <= n && (String.sub l i k = " at exit: " || go (i + 1))
-    in
-    go 0
-  in
+  let at_exit = String.includes ~affix:" at exit: " in
   equal ~msg:"stops that raised at exit" (list string) []
     (List.filter at_exit (String.split_on_char '\n' err))
 

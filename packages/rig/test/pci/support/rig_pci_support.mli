@@ -443,9 +443,11 @@ val holding : string
 (** [holding] is ["--hold-memory"], the first argument of {!hold_memory}'s
     process: [exe holding how root bus va]. *)
 
-val refused_code : int
-(** [refused_code] is the code {!hold_memory} exits with when the machine
-    refuses it the function's memory. *)
+val child_dma : Rig_pci.Function.t -> int -> Rig_pci.Window.t
+(** [child_dma f] reserves the fixture's addresses and returns a function that
+    allocates 1 MiB at the address it receives. In a child process only. If
+    either operation is refused, the child exits with the code that tells
+    {!wait_memory} to skip the test. *)
 
 val hold_memory : string -> string -> string -> int -> unit
 (** [hold_memory how root bus va] takes the function at [bus] of the tree
@@ -469,9 +471,12 @@ val reap : int -> unit
     pid may then name another process, which [reap] spares. *)
 
 val wait_exit : int -> Unix.process_status
-(** [wait_exit pid] is the status of the child [pid] once it exits. It skips the
-    test if the child exited with {!refused_code}. A wait that the test's
-    timeout ends kills and reaps the child. *)
+(** [wait_exit pid] is the status of the child [pid] once it exits. A wait that
+    the test's timeout ends kills and reaps the child. *)
+
+val wait_memory : int -> Unix.process_status
+(** [wait_memory pid] is [wait_exit pid] for a child that takes memory. It skips
+    the test if {!child_dma} could not reserve or allocate memory. *)
 
 val death : string -> Tree.fn -> unit
 (** [death root fn] checks that the memory a killed process left stays

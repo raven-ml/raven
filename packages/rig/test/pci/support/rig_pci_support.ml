@@ -74,17 +74,22 @@ external ofd_locks : unit -> bool = "rig_pci_test_ofd_locks"
 
 let ofd_locks = ofd_locks ()
 
-let poll what f =
-  match
-    while not (f ()) do
-      Unix.sleepf 0.0005
-    done
-  with
-  | () -> ()
+let poll_result what f =
+  let rec loop () =
+    match f () with
+    | Some v -> v
+    | None ->
+        Unix.sleepf 0.0005;
+        loop ()
+  in
+  match loop () with
+  | v -> v
   | exception e ->
       let bt = Printexc.get_raw_backtrace () in
       prerr_endline ("waiting until " ^ what);
       Printexc.raise_with_backtrace e bt
+
+let poll what f = poll_result what (fun () -> if f () then Some () else None)
 
 (* This machine's GPUs *)
 
@@ -898,31 +903,41 @@ let fixture_gpus ?(reset = fun _ -> Ok ()) ?(ready = fun _ -> Ok ()) () =
 let holding = "--hold-memory"
 let refused_code = 3
 
+(* These children run outside Windtrap. Only a refusal of memory lets the parent
+   skip the test. *)
+let child_dma f =
+  let open Rig_pci in
+  (match Machine.reserve (Function.machine f) ~base:free_base (8 * mib) with
+  | Error _ -> exit refused_code
+  | Ok () -> ());
+  fun va ->
+    match Function.alloc_dma ~va f mib with
+    | Ok (Some (w, _)) -> w
+    | Ok None | Error _ -> exit refused_code
+
 let hold_memory how root bus va =
   let open Rig_pci in
-  let ok = function Ok x -> x | Error _ -> exit refused_code in
-  if how = "renew-die" then begin
-    (* Opens the GPU, allocates its memory, renews it, and dies. *)
-    let g = fixture_gpus () in
-    ignore
-      (Driver.open_ g (Machine.at root) 0 (fun h f ->
-           ok (Machine.reserve (Function.machine f) ~base:free_base (8 * mib));
-           if Option.is_none (ok (Function.alloc_dma ~va f mib)) then
-             exit refused_code;
-           ok (Driver.renew h);
-           Unix.kill (Unix.getpid ()) Sys.sigkill;
-           Ok ()))
-  end;
-  let f = ok (Function.take (Machine.at root) bus) in
-  ok (Machine.reserve (Function.machine f) ~base:free_base (8 * mib));
-  if Option.is_none (ok (Function.alloc_dma ~va f mib)) then exit refused_code;
-  if String.starts_with ~prefix:"released-" how then Function.release f;
+  let m = Machine.at root in
+  let die () = Unix.kill (Unix.getpid ()) Sys.sigkill in
+  let ok r = require_ok ~pp:Format.pp_print_string r in
   match how with
-  | "die" | "released-die" -> Unix.kill (Unix.getpid ()) Sys.sigkill
-  | _ ->
-      print_endline "holding";
-      ignore (In_channel.input_all stdin);
-      exit 0
+  | "renew-die" ->
+      ok
+        (Driver.open_ (fixture_gpus ()) m 0 (fun h f ->
+             ignore (child_dma f va : Window.t);
+             ok (Driver.renew h);
+             die ();
+             Ok ()))
+  | _ -> (
+      let f = ok (Function.take m bus) in
+      ignore (child_dma f va : Window.t);
+      if String.starts_with ~prefix:"released-" how then Function.release f;
+      match how with
+      | "die" | "released-die" -> die ()
+      | _ ->
+          print_endline "holding";
+          ignore (In_channel.input_all stdin);
+          exit 0)
 
 let holder how root bus va =
   let exe = Sys.executable_name in
@@ -956,25 +971,23 @@ let rec reap pid =
   | exception Unix.Unix_error (Unix.ECHILD, _, _) -> ()
 
 let wait_exit pid =
-  let status = ref None in
   let exited () =
     match Unix.waitpid [ WNOHANG ] pid with
-    | 0, _ -> false
-    | _, s ->
-        status := Some s;
-        true
+    | 0, _ -> None
+    | _, status -> Some status
   in
-  (match poll (Printf.sprintf "the process %d exits" pid) exited with
-  | () -> ()
+  match poll_result (Printf.sprintf "the process %d exits" pid) exited with
+  | status -> status
   | exception e ->
       let bt = Printexc.get_raw_backtrace () in
       reap pid;
-      Printexc.raise_with_backtrace e bt);
-  match !status with
-  | Some (WEXITED c) when c = refused_code ->
+      Printexc.raise_with_backtrace e bt
+
+let wait_memory pid =
+  match wait_exit pid with
+  | WEXITED c when c = refused_code ->
       skip ~reason:"the machine refused the function's memory" ()
-  | Some s -> s
-  | None -> assert false
+  | status -> status
 
 let death root (fn : Tree.fn) =
   let open Rig_pci in
@@ -983,7 +996,7 @@ let death root (fn : Tree.fn) =
   let pid, feed, said = holder "die" root fn.bus va in
   Unix.close feed;
   Unix.close said;
-  (match wait_exit pid with
+  (match wait_memory pid with
   | WSIGNALED s when s = Sys.sigkill -> ()
   | _ -> fail "the process holding the function did not die by SIGKILL");
   let left = memory_files root in
