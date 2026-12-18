@@ -192,55 +192,68 @@ let pm_drop_and_clauses =
   pm
     (fun () -> [ rule invalid_gate (fun m -> drop_and_clauses (m "cond") (m "x") (m "i")) ])
 
-(* move conditions from where to load's valid, drop clauses already in load *)
-let where_on_load cond buf idx or_cast =
-  let where_clauses = split_uop cond Op.And and load_valid = get_valid idx in
-  let in_load = split_uop load_valid Op.And in
-  let idx_index =
-    List.filter
-      (fun u -> op u = Op.Index)
-      (Nodes.to_list (backward_slice_with_self ~calls:Skip idx))
-  in
-  let idx_ranges = Ops.ranges idx in
-  (* can move if: not a const, condition's ranges are subset of idx's ranges,
-     and no data dependent INDEX (only idx's INDEX allowed) *)
-  let can_move c =
-    let own u = op u <> Op.Index || List.memq u idx_index in
-    (not (is_const c))
-    && List.for_all
-         (fun r -> Nodes.mem r idx_ranges)
-         (Nodes.to_list (Ops.ranges c))
-    && List.for_all own (Nodes.to_list (backward_slice_with_self ~calls:Skip c))
-  in
-  let clauses =
-    List.filter (fun c -> not (List.memq c in_load)) where_clauses
-  in
-  let moved, keep = List.partition can_move clauses in
-  if List.compare_lengths keep where_clauses = 0 then None
-  else
-    let idx = index buf [ valid (get_idx idx) (uprod load_valid moved) ] in
-    let ret = if op or_cast = Op.Cast then cast idx (dtype or_cast) else idx in
-    Some (where (uprod (bool true) keep) ret (const_v ret zero))
+(* The load a selection's value reads through casts and maxima with 0, each of
+   which keeps the +0. a gated load reads where its gate fails. *)
+let rec loaded x =
+  match op x with
+  | Op.Cast -> loaded (nth x 0)
+  | Op.Max when nth x 0 == const_like (nth x 0) (`Int Bigint.zero) ->
+      loaded (nth x 1)
+  | _ -> x
 
-(* where after gated load becomes alt value. A gated load reads +0. where its
-   gate fails, so a selection of -0. stays. *)
+(* move conditions from where through CAST and MAX(0, x) to load's valid, drop
+   clauses already in load *)
+let where_on_load cond x zero =
+  let ld = loaded x in
+  match (op ld, src ld) with
+  | Op.Index, [ buf; idx ] when Dtype.is_pos_zero (dtype x) (value zero) ->
+      let where_clauses = split_uop cond Op.And
+      and load_valid = get_valid idx in
+      let in_load = split_uop load_valid Op.And in
+      let idx_index =
+        List.filter
+          (fun u -> op u = Op.Index)
+          (Nodes.to_list (backward_slice_with_self ~calls:Skip idx))
+      in
+      let idx_ranges = Ops.ranges idx in
+      (* can move if: not a const, condition's ranges are subset of idx's
+         ranges, and no data dependent INDEX (only idx's INDEX allowed) *)
+      let can_move c =
+        let own u = op u <> Op.Index || List.memq u idx_index in
+        (not (is_const c))
+        && List.for_all
+             (fun r -> Nodes.mem r idx_ranges)
+             (Nodes.to_list (Ops.ranges c))
+        && List.for_all own
+             (Nodes.to_list (backward_slice_with_self ~calls:Skip c))
+      in
+      let clauses =
+        List.filter (fun c -> not (List.memq c in_load)) where_clauses
+      in
+      let moved, keep = List.partition can_move clauses in
+      if List.compare_lengths keep where_clauses = 0 then None
+      else
+        let gated =
+          index buf [ valid (get_idx idx) (uprod load_valid moved) ]
+        in
+        let x = substitute ~calls:Skip ~pass:Fixed_point x [ (ld, gated) ] in
+        Some (where (uprod (bool true) keep) x zero)
+  | _ -> None
+
+(* A selection between a value read from a load and 0 becomes a gated load: the
+   load reads +0. where its gate fails, so the 0 must be a positive zero of the
+   value's type. *)
 let pm_move_where_on_load =
-  let loaded =
-    Upat.(or_casted ~name:"or_cast" (index (var "buf") [ var "idx" ]))
-  in
-  let zero = Upat.named "zero" (Upat.int 0) in
-  let on_load m cond =
-    match value (m "zero") with
-    | `Float z when Float.sign_bit z -> None
-    | _ -> where_on_load cond (m "buf") (m "idx") (m "or_cast")
-  in
-  pm
-    (fun () -> [
-      rule Upat.(where (var "cond") loaded zero) (fun m -> on_load m (m "cond"));
-      rule
-        Upat.(where (var "cond") zero loaded)
-        (fun m -> on_load m (logical_not (m "cond")));
-    ])
+  let zero = Upat.cvar ~arg:(`Int Bigint.zero) "zero" in
+  pm (fun () ->
+      [
+        rule
+          Upat.(where (var "cond") (var "x") zero)
+          (fun m -> where_on_load (m "cond") (m "x") (m "zero"));
+        rule
+          Upat.(where (var "cond") zero (var "x"))
+          (fun m -> where_on_load (logical_not (m "cond")) (m "x") (m "zero"));
+      ])
 
 (* pure index math only: a LOAD in x executes even where cond is false, so its
    own gate must survive the assumption. One element's load is addressed by an

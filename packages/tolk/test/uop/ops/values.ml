@@ -538,12 +538,14 @@ let bounds_group =
             Ops.O.(c huge lsl int 100)
             ( `Int (Bigint.shift_left huge 100),
               `Int (Bigint.shift_left huge 100) ));
-      cases "of a stack span its elements', its Invalid ones left out"
+      cases
+        "of a stack span its elements', an Invalid one 0 and 1 of an integer"
         ~id:(fun (what, _, _) -> what)
         [
           ( "integers and Invalid",
             [ i 0; i 4; `Invalid; `Invalid ],
             int_bounds 0 4 );
+          ("an integer above 1 and Invalid", [ i 2; `Invalid ], int_bounds 0 2);
           ("one integer", [ i 42 ], int_bounds 42 42);
           ("integers", [ i 10; i 20; i (-5); i 7 ], int_bounds (-5) 20);
           ( "booleans",
@@ -555,6 +557,13 @@ let bounds_group =
         ]
         (fun (_, values, expected) ->
           check_bounds (Shape.consts values) expected);
+      test "of an integer selection of 0 or Invalid are 0 and 1" (fun () ->
+          let c = Ops.O.(weak_var "x" 0 10 < int 5) in
+          check_bounds (Ops.where c (Ops.int 0) Ops.invalid) (int_bounds 0 1));
+      test "of a float selection of 1.5 or Invalid are 0. and 1.5" (fun () ->
+          let c = Ops.O.(weak_var "x" 0 10 < int 5) in
+          let x = Ops.float ~dtype:Float32 1.5 in
+          check_bounds (Ops.where c x Ops.invalid) (f 0., f 1.5));
       (* [vmin] is above [vmax] at an end of 0: such a node takes no value. *)
       cases "of a range or hardware index run from 0 to its end less 1"
         ~id:(fun (what, _, _) -> what)

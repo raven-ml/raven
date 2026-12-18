@@ -683,11 +683,13 @@ val vmax : t -> Dtype.value
     masked coordinate, take in [0]; elsewhere they are the bounds of [u]'s type.
     A constant is its own bounds, but a NaN, which no bounds hold, and
     [`Invalid], which has no value, have their type's. A stack's bounds span its
-    elements', its [`Invalid] ones left out. A committed integer wraps at its
-    width, and so does a weak integer operand of an operation on one
-    ({!operand_bounds}): an interval that leaves its type is one value wrapped,
-    or the type's bounds. A table holding a NaN has its type's bounds. A
-    comparison of floats is never bounded to [true]: a NaN compares false.
+    elements'. A number reads a boolean as [0] or [1], so a numeric stack or
+    selection with an [`Invalid] element, a boolean, spans [0] and [1] too. A
+    committed integer wraps at its width, and so does a weak integer operand of
+    an operation on one ({!operand_bounds}): an interval that leaves its type is
+    one value wrapped, or the type's bounds. A table holding a NaN has its
+    type's bounds. A comparison of floats is never bounded to [true]: a NaN
+    compares false.
 
     A sum, difference or product of committed floats with finite bounds has
     bounds that hold every rounded result and lie within the exact interval of

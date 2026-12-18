@@ -17,7 +17,6 @@ let r0 = Ops.range ~axis_type:Weak (Int 4) [ 0 ]
 let r1 = Ops.range ~axis_type:Weak (Int 4) [ 1 ]
 let reduce_range = Ops.range ~axis_type:Weak (Int 4) [ 2 ]
 let int32 n = Ops.int ~dtype:Int32 n
-let zero32 = Ops.float ~dtype:Float32 0.
 
 (* A node built as given, where the constructors would fold it: a group of one
    node, a stack. *)
@@ -421,53 +420,70 @@ let drop_and_clauses =
 let move_where_on_load =
   let rewrite = rewrite Symbolic.pm_move_where_on_load in
   let index idx = Ops.index buf [ idx ] in
+  let gated ?(buf = buf) c =
+    Ops.index buf [ Shape.valid a (Ops.uprod (Ops.bool true) [ c ]) ]
+  in
+  let zero = Ops.float 0. in
   group "pm_move_where_on_load"
     [
       test "moves a clause into the index's gate" (fun () ->
           equal uop
-            (Ops.where (Ops.bool true)
-               (index (Shape.valid a (Ops.uprod (Ops.bool true) [ cond ])))
-               zero32)
-            (rewrite (Ops.where cond (index a) (Ops.float 0.))));
+            (Ops.where (Ops.bool true) (gated cond) zero)
+            (rewrite (Ops.where cond (index a) zero)));
       test "moves the negated condition of a selection of 0 first" (fun () ->
           equal uop
-            (Ops.where (Ops.bool true)
-               (index
-                  (Shape.valid a
-                     (Ops.uprod (Ops.bool true) [ Ops.logical_not cond ])))
-               zero32)
-            (rewrite (Ops.where cond (Ops.float 0.) (index a))));
+            (Ops.where (Ops.bool true) (gated (Ops.logical_not cond)) zero)
+            (rewrite (Ops.where cond zero (index a))));
       test "drops a clause the index already requires" (fun () ->
           let idx = Shape.valid a cond in
           equal uop
             (Ops.where (Ops.bool true)
                (index (Shape.valid a (Ops.uprod cond [ other ])))
-               zero32)
-            (rewrite
-               (Ops.where Ops.O.(cond land other) (index idx) (Ops.float 0.))));
+               zero)
+            (rewrite (Ops.where Ops.O.(cond land other) (index idx) zero)));
       test "moves the clauses it can and keeps the others in the selection"
         (fun () ->
           let on_range = Ops.O.(r0 < int 2) in
           equal uop
             (Ops.where
                (Ops.uprod (Ops.bool true) [ on_range ])
-               (index (Shape.valid a (Ops.uprod (Ops.bool true) [ cond ])))
-               zero32)
-            (rewrite
-               (Ops.where Ops.O.(cond land on_range) (index a) (Ops.float 0.))));
+               (gated cond) zero)
+            (rewrite (Ops.where Ops.O.(cond land on_range) (index a) zero)));
+      test "moves a clause through casts and maxima with 0" (fun () ->
+          let through ld = Ops.cast (Ops.maximum zero ld) Float64 in
+          equal uop
+            (Ops.where (Ops.bool true) (through (gated cond)) zero)
+            (rewrite (Ops.where cond (through (index a)) zero)));
       test "keeps a clause on a range the index lacks" (fun () ->
-          let sel = Ops.where Ops.O.(r0 < int 2) (index a) zero32 in
+          let sel = Ops.where Ops.O.(r0 < int 2) (index a) zero in
           equal uop sel (rewrite sel));
       test "keeps a constant clause" (fun () ->
-          let sel = Ops.where (Ops.bool true) (index a) zero32 in
+          let sel = Ops.where (Ops.bool false) (index a) zero in
           equal uop sel (rewrite sel));
       test "keeps a clause that reads another index" (fun () ->
           let other_load = Ops.O.(Ops.index buf [ b ] < float 1.) in
-          let sel = Ops.where other_load (index a) zero32 in
+          let sel = Ops.where other_load (index a) zero in
           equal uop sel (rewrite sel));
-      test "leaves a selection of -0." (fun () ->
-          (* A gated load reads +0. where its gate fails. *)
-          let sel = Ops.where cond (index a) (Ops.float ~dtype:Float32 (-0.)) in
+      (* A gated load reads +0. where its gate fails. *)
+      test "leaves a selection of -0. of a type that has one" (fun () ->
+          let sel = Ops.where cond (index a) (Ops.float (-0.)) in
+          equal uop sel (rewrite sel));
+      test "moves a selection of -0. of a type that has none" (fun () ->
+          let fnuz = Shape.param ~shape:[ Int 16 ] 3 Dtype.Fp8e4m3fnuz in
+          let minus_zero = Ops.float (-0.) in
+          equal uop
+            (Ops.where (Ops.bool true) (gated ~buf:fnuz cond) minus_zero)
+            (rewrite (Ops.where cond (Ops.index fnuz [ a ]) minus_zero)));
+      test "leaves a selection of -0. over a cast of a type that has none"
+        (fun () ->
+          let fnuz = Shape.param ~shape:[ Int 16 ] 3 Dtype.Fp8e4m3fnuz in
+          let value = Ops.cast (Ops.index fnuz [ a ]) Float32 in
+          let sel = Ops.where cond value (Ops.float (-0.)) in
+          equal uop sel (rewrite sel));
+      test "leaves a maximum with -0." (fun () ->
+          let sel =
+            Ops.where cond (Ops.maximum (Ops.float (-0.)) (index a)) zero
+          in
           equal uop sel (rewrite sel));
     ]
 

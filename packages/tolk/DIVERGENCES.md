@@ -1398,19 +1398,12 @@ its dispatch packets (D146).
 An NV launch read its local memory size from a word of the device. rig's NV
 driver sizes local memory as it loads a function (D146).
 
-## D52. A -0. alternative of an fnuz load stays a selection
+## D52. Withdrawn
 
-- **tinygrad:** `uop/symbolic.py` `where_on_load`, which moves a selection's
-  condition into the load's gate when its alternative is a positive zero of
-  the selection's type (`DType.is_pos_zero`). A gated load reads `+0.` where
-  its gate fails. `-0.` of an fnuz type, which has no `-0.`, is `+0.`.
-- **tolk:** `Symbolic.pm_move_where_on_load`, which keeps the selection when
-  its alternative is the literal `-0.`, whatever the type.
-- **Differs:** a selection between a load of an fnuz type and `-0.` stays a
-  selection, where tinygrad moves its condition into the gate. Both give `+0.`
-  where the condition fails: the graphs differ, the values do not.
-- **Reason:** none.
-- **Pinned by:** none: values agree.
+A selection of `-0.` of an fnuz load stayed a selection.
+`Symbolic.pm_move_where_on_load` moves a selection whose `0` is a positive zero
+of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
+`where_on_load` does.
 
 ## D54. Storage says what it knows of where it starts within 16 bytes
 

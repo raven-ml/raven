@@ -2372,6 +2372,17 @@ let table_bounds dt b =
   | { op = Op.Binary; _ } -> invalid_arg "a constant table needs bytes"
   | _ -> unbounded dt
 
+(* A number reads a boolean as 0 or 1. An Invalid branch of a numeric selection
+   or stack is a boolean. *)
+let as_number dt ((lo, hi) : Dtype.value * Dtype.value) =
+  let read : Dtype.value -> Dtype.value = function
+    | `Bool b when Dtype.is_float dt -> `Float (if b then 1. else 0.)
+    | `Bool b when Dtype.is_int dt ->
+        `Int (if b then Bigint.one else Bigint.zero)
+    | v -> v
+  in
+  (read lo, read hi)
+
 (* A committed integer wraps at its width: bounds that leave its type are one
    value wrapped, or the type's. *)
 let at_width dt ((lo, hi) as b : Dtype.value * Dtype.value) =
@@ -2611,7 +2622,7 @@ let rec min_max u =
   let b = u.memos.min_max_memo in
   if b != unset_bounds then b
   else
-    let b = at_width u.dtype (compute_min_max u) in
+    let b = at_width u.dtype (as_number u.dtype (compute_min_max u)) in
     (own_memos u).min_max_memo <- b;
     b
 
@@ -2625,7 +2636,7 @@ and operand_bounds u s =
   | _ ->
       if Dtype.equal s.dtype Dtype.Weak_float && Dtype.mem operands Dtype.floats
       then rounded operands (min_max s)
-      else at_width operands (min_max s)
+      else at_width operands (as_number operands (min_max s))
 
 and compute_min_max u : Dtype.value * Dtype.value =
   let dt = u.dtype in

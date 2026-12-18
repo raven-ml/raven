@@ -47,12 +47,16 @@ val pm_drop_and_clauses : (unit, Ops.t) Ops.Pattern_matcher.t
     in none of the gated value's ranges. *)
 
 val pm_move_where_on_load : (unit, Ops.t) Ops.Pattern_matcher.t
-(** [pm_move_where_on_load] turns a selection between a load's index and [0]
-    into a load gated by the selection's condition: each clause that the index
-    does not already require, that is not constant, that runs in no range the
-    index lacks and that reads no other {!Op.Index} moves into the index's gate;
-    the others stay in the selection. A gated load reads [+0.] where its gate
-    fails, so a selection of [-0.] is left as it is. *)
+(** [pm_move_where_on_load] moves the condition of a selection between a value
+    and the constant [0] into the gate of the load the value reads, when the
+    value is the load's index under casts and maxima with a positive zero.
+
+    A clause the index already requires is dropped. A clause moves when it is
+    not constant, runs in no range the index lacks and reads no other
+    {!Op.Index}; the others stay in the selection. A gated load reads [+0.]
+    where its gate fails, which the casts and maxima keep, so the [0] must be a
+    positive zero of the value's type ({!Dtype.is_pos_zero}). A selection of
+    [-0.] moves only for a type without a negative zero. *)
 
 val pm_clean_up_group_sink : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_clean_up_group_sink] splices into each sink the sources of its
