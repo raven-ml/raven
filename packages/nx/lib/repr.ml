@@ -48,22 +48,27 @@ let unsafe_of_shards ~by p arrays =
       if Array.length s <> rank then
         invalid_argf "%s: array %d's rank differs from array 0's" by j)
     shapes;
-  let cuts = Devices.cuts p in
-  List.iter
-    (fun (axis, _) ->
-      if axis >= rank then
-        invalid_argf "%s: the placement cuts axis %d of arrays of rank %d" by
-          axis rank)
-    cuts;
-  (* Each of a cut's [t] tiles lies on [n / t] devices, so the whole's extent
-     along it is the sum of every array's extent along it, times [t / n]. The
-     windows of that shape then check each array. *)
+  Devices.check_rank ~by p rank;
+  (* Count each tile once. Copies, terms of a sum and cuts of other axes can all
+     repeat the same extent. Check every window below. *)
   let shape = Array.copy shapes.(0) in
-  List.iter
-    (fun (axis, t) ->
-      let sum = Array.fold_left (fun sum s -> sum + s.(axis)) 0 shapes in
-      shape.(axis) <- sum * t / n)
-    cuts;
+  let closed = Devices.closed p in
+  let merge (axis, _) =
+    let keep a _ = if a = axis then Some a else None in
+    let tiles = Devices.filter_map keep closed in
+    let total = ref 0 in
+    for j = 0 to n - 1 do
+      if Devices.leader tiles j = j then begin
+        let e = shapes.(j).(axis) in
+        if e > L.max_numel - !total then
+          invalid_argf "%s: axis %d exceeds %d elements" by axis L.max_numel;
+        total := !total + e
+      end
+    done;
+    shape.(axis) <- !total
+  in
+  List.iter merge (Devices.cuts p);
+  Prim.check_shape ~by (Iarray.of_array shape);
   Array.iteri
     (fun j s ->
       let w = Devices.window p shape j in

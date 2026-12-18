@@ -500,6 +500,20 @@ let repr =
         ~id:(fun (n, _, _) -> n)
         not_windows
         (fun (_, by, f) -> refuses ~by f);
+      cases "the whole shape must fit even when the shards are empty" ~id:fst
+        [
+          ("Nx.Repr.of_shards", Nx.Repr.of_shards);
+          ("Nx.Repr.unsafe_of_shards", Nx.Repr.unsafe_of_shards);
+        ]
+        (fun (by, make) ->
+          let join width =
+            let s = Iarray.of_array [| 2; width; 0 |] in
+            make (S2.split ~axis:0)
+              (Iarray.init 2 (fun j -> A.create (m j) D.Float32 s))
+          in
+          let limit = L.max_numel / 4 in
+          equal (array int) [| 4; limit; 0 |] (Nx.shape (join limit));
+          refuses ~by (fun () -> join (limit + 1)));
       prop
         "a value placed, its shards made a value again at its placement, is \
          the value"
