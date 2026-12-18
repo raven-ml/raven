@@ -91,31 +91,6 @@ let held_in_compile dir =
   | exception (Unix.Unix_error _ | Invalid_argument _) ->
       skip ~reason:"no FIFOs here" ()
 
-(* The temporary directory of worker [pid], its program's second argument, as
-   Linux's /proc/PID/cmdline lists them. *)
-let temp_of pid =
-  let cmdline = Printf.sprintf "/proc/%d/cmdline" pid in
-  match In_channel.with_open_bin cmdline In_channel.input_all with
-  | s -> (
-      match String.split_on_char '\000' s with
-      | _ :: _ :: temp :: _ -> Some temp
-      | _ -> None)
-  | exception Sys_error _ -> None
-
-(* Whether process [pid] has ended: there is none, or it waits for its parent to
-   collect it (Linux's /proc says so). *)
-let ended pid =
-  match Unix.kill pid 0 with
-  | exception Unix.Unix_error (ESRCH, _, _) -> true
-  | () -> (
-      let stat = Printf.sprintf "/proc/%d/stat" pid in
-      match In_channel.with_open_bin stat In_channel.input_all with
-      | exception Sys_error _ -> true
-      | s -> (
-          match String.rindex_opt s ')' with
-          | Some i -> i + 2 < String.length s && s.[i + 2] = 'Z'
-          | None -> false))
-
 (* The number of the openat system call on the host, as Linux's
    /proc/PID/syscall writes it first, from each architecture's system call table
    (unistd.h), where [uname -m] names one. *)
@@ -166,33 +141,6 @@ let rec until_in_fifo_open ~parent pid =
           until_in_fifo_open ~parent pid
       | _ -> fail "the compile returned instead of waiting on the FIFO")
 
-(* Returns once process [pid] has ended, asking every millisecond: no clock
-   decides, and WINDTRAP_TIMEOUT ends a wait for an end that never comes. *)
-let rec until_ended pid =
-  if not (ended pid) then begin
-    Unix.sleepf 0.001;
-    until_ended pid
-  end
-
-(* In the forked parent: forks a process that sleeps until killed, holding what
-   this one holds, and writes its pid to [out]. *)
-let fork_sleeper out =
-  match Unix.fork () with
-  | 0 ->
-      Unix.close out;
-      Unix.sleepf 60.;
-      Unix._exit 0
-  | pid ->
-      let s = string_of_int pid in
-      ignore (Unix.write_substring out s 0 (String.length s));
-      Unix.close out
-
-(* The pid that [fork_sleeper] writes to [input], once it has. *)
-let read_sleeper input =
-  let pid = In_channel.input_all (Unix.in_channel_of_descr input) in
-  Unix.close input;
-  require_some ~msg:"the forked process" (int_of_string_opt pid)
-
 (* The worker serves its parent's compile, which never returns, and is in it
    when the parent is killed. The forked process holds the parent's end of the
    worker's input open, so only the parent's death ends it. *)
@@ -205,29 +153,10 @@ let parent_death =
           if not (String.starts_with ~prefix:"binary" (first_compile ())) then
             skip ~reason:"NVRTC does not compile here" ();
           let held = held_in_compile (temp_dir ()) in
-          flush_all ();
-          let input, out = Unix.pipe ~cloexec:true () in
-          let parent =
-            match Unix.fork () with
-            | exception Invalid_argument _ -> skip ~reason:"no fork here" ()
-            | 0 ->
-                Unix.close input;
-                (try
-                   ignore (compile ());
-                   fork_sleeper out;
-                   ignore (cubin held)
-                 with _ -> ());
-                Unix._exit 0
-            | pid -> pid
-          in
-          Unix.close out;
-          let sleeper = read_sleeper input in
-          Fun.protect ~finally:(fun () -> Unix.kill sleeper Sys.sigkill)
-          @@ fun () ->
-          let workers =
-            List.filter (fun pid -> pid <> sleeper) (Spawn.children_of parent)
-          in
-          let temps = List.filter_map temp_of workers in
+          Spawn.parent_death
+            ~start:(fun () -> ignore (compile ()))
+            ~compile:(fun () -> ignore (cubin held))
+          @@ fun ~parent ~workers ~temps check ->
           List.iter (until_in_fifo_open ~parent) workers;
           (* What a compile leaves in its worker's directory goes with it. *)
           List.iter
@@ -236,13 +165,7 @@ let parent_death =
                 (Filename.concat temp "left-by-a-compile") (fun oc ->
                   output_string oc "x"))
             temps;
-          Unix.kill parent Sys.sigkill;
-          ignore (Unix.waitpid [] parent);
-          not_equal (list int) ~msg:"the parent's workers" [] workers;
-          List.iter until_ended workers;
-          not_equal (list string) [] temps;
-          equal (list string) ~msg:"their temporary directories" []
-            (List.filter Sys.file_exists temps));
+          check ());
     ]
 
 let () = exit (run "Tolk.Compiler_cuda (fork)" [ fork; parent_death ])

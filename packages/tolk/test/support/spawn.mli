@@ -5,12 +5,9 @@
 
 (** Child processes in the compiler suites. *)
 
-val children_of : int -> int list
-(** [children_of pid] lists the direct children of [pid] in PID order. Skips the
-    test if [pgrep] cannot list them. *)
-
 val children : unit -> int list
-(** [children ()] is [children_of (Unix.getpid ())]. *)
+(** [children ()] lists this process's children in PID order. Skips the test if
+    [pgrep] cannot list them. *)
 
 val idle_workers : unit -> int list
 (** [idle_workers ()] is [children ()] after a compile. Fails the test if there
@@ -27,3 +24,19 @@ val forbid : unit -> unit
     calls it in a process of its own.
 
     Raises [Failure] if the system refuses the limit. *)
+
+val parent_death :
+  start:(unit -> unit) ->
+  compile:(unit -> unit) ->
+  (parent:int ->
+  workers:int list ->
+  temps:string list ->
+  (unit -> unit) ->
+  unit) ->
+  unit
+(** [parent_death ~start ~compile during] forks a parent that starts its workers
+    with [start ()], forks a process that keeps their input open, then calls
+    [compile ()]. [during ~parent ~workers ~temps check] must call [check ()]
+    while the compile is blocked. It kills the parent and checks that the
+    workers exit and remove their temporary directories [temps] while the forked
+    process lives. *)

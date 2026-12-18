@@ -382,58 +382,6 @@ let archs = [ "gfx90a"; "gfx942"; "gfx1100"; "gfx1201" ]
    a writer to open [fifo], then for the writer to close it. *)
 let waiting fifo = Printf.sprintf "#include \"%s\"\n%s" fifo kernel
 
-(* The temporary directory of worker [pid], its program's second argument, as
-   Linux's /proc/PID/cmdline lists them. *)
-let temp_of pid =
-  let cmdline = Printf.sprintf "/proc/%d/cmdline" pid in
-  match In_channel.with_open_bin cmdline In_channel.input_all with
-  | s -> (
-      match String.split_on_char '\000' s with
-      | _ :: _ :: temp :: _ -> Some temp
-      | _ -> None)
-  | exception Sys_error _ -> None
-
-(* Whether process [pid] has ended: there is none, or it waits for its parent to
-   collect it (Linux's /proc says so). *)
-let ended pid =
-  match Unix.kill pid 0 with
-  | exception Unix.Unix_error (ESRCH, _, _) -> true
-  | () -> (
-      let stat = Printf.sprintf "/proc/%d/stat" pid in
-      match In_channel.with_open_bin stat In_channel.input_all with
-      | exception Sys_error _ -> true
-      | s -> (
-          match String.rindex_opt s ')' with
-          | Some i -> i + 2 < String.length s && s.[i + 2] = 'Z'
-          | None -> false))
-
-(* Returns once process [pid] has ended, asking every millisecond: no clock
-   decides, and WINDTRAP_TIMEOUT ends a wait for an end that never comes. *)
-let rec until_ended pid =
-  if not (ended pid) then begin
-    Unix.sleepf 0.001;
-    until_ended pid
-  end
-
-(* In the forked parent: forks a process that sleeps until killed, holding what
-   this one holds, and writes its pid to [out]. *)
-let fork_sleeper out =
-  match Unix.fork () with
-  | 0 ->
-      Unix.close out;
-      Unix.sleepf 60.;
-      Unix._exit 0
-  | pid ->
-      let s = string_of_int pid in
-      ignore (Unix.write_substring out s 0 (String.length s));
-      Unix.close out
-
-(* The pid that [fork_sleeper] writes to [input], once it has. *)
-let read_sleeper input =
-  let pid = In_channel.input_all (Unix.in_channel_of_descr input) in
-  Unix.close input;
-  require_some ~msg:"the forked process" (int_of_string_opt pid)
-
 (* The parent compiles [waiting fifo]; the test's open of [fifo] for writing
    returns once the compile has opened it, which then reads until the test
    closes it. The forked process holds the parent's end of the worker's input
@@ -446,37 +394,12 @@ let parent_dies_in_a_compile () =
   | () -> ()
   | exception (Unix.Unix_error _ | Invalid_argument _) ->
       skip ~reason:"no FIFOs here" ());
-  flush_all ();
-  let input, out = Unix.pipe ~cloexec:true () in
-  let parent =
-    match Unix.fork () with
-    | exception Invalid_argument _ -> skip ~reason:"no fork here" ()
-    | 0 ->
-        Unix.close input;
-        (try
-           ignore (compile kernel);
-           fork_sleeper out;
-           ignore (compile (waiting fifo))
-         with _ -> ());
-        Unix._exit 0
-    | pid -> pid
-  in
-  Unix.close out;
-  let sleeper = read_sleeper input in
-  Fun.protect ~finally:(fun () -> Unix.kill sleeper Sys.sigkill) @@ fun () ->
+  Spawn.parent_death
+    ~start:(fun () -> ignore (compile kernel))
+    ~compile:(fun () -> ignore (compile (waiting fifo)))
+  @@ fun ~parent:_ ~workers:_ ~temps:_ check ->
   let writer = Unix.openfile fifo [ O_WRONLY; O_CLOEXEC ] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close writer) @@ fun () ->
-  let workers =
-    List.filter (fun pid -> pid <> sleeper) (Spawn.children_of parent)
-  in
-  let temps = List.filter_map temp_of workers in
-  Unix.kill parent Sys.sigkill;
-  ignore (Unix.waitpid [] parent);
-  not_equal (list int) ~msg:"the parent's workers" [] workers;
-  List.iter until_ended workers;
-  not_equal (list string) [] temps;
-  equal (list string) ~msg:"their temporary directories" []
-    (List.filter Sys.file_exists temps)
+  Fun.protect ~finally:(fun () -> Unix.close writer) check
 
 let process =
   group "compiles in processes of their own"
