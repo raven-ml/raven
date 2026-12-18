@@ -166,6 +166,7 @@ let kept =
 
 let compiled_masks =
   test "compiled masks are eager's" (fun () ->
+      Compiled.here ();
       List.iter
         (fun pre ->
           let m = model pre in
@@ -252,6 +253,7 @@ let finite g = Nx.Ptree.fold net (fun _ a () -> equal int 0 (nonfinite a)) g ()
 let no_key =
   prop "a token that keeps no key leaves the value and gradient finite"
     ~count:10 (Synth.spec ()) (fun spec ->
+      Compiled.here ();
       let m = post_ln in
       let px, counts = training spec in
       let b, _ = Batch.pack packed px counts ~from:0 in
@@ -294,6 +296,7 @@ let sharp f (m : _ Model.t) =
 let far_key =
   prop "a dropped key far above the kept ones leaves the gradient finite"
     ~count:10 (Synth.spec ()) (fun spec ->
+      Compiled.here ();
       let m = sharp 30. post_ln in
       let px, counts = training spec in
       let b, _ = Batch.pack packed px counts ~from:0 in
@@ -663,6 +666,7 @@ let host_jit =
 
 let compiled =
   test "a compiled step is the eager step" (fun () ->
+      Compiled.here ();
       let spec = { Synth.s2 = [ 5; 9; 17 ]; s1 = [ 2; 7; 1 ]; seed = 4 } in
       let px, counts = training spec in
       let g = groups ~per:2 px counts (targets (Pixels.length px)) in

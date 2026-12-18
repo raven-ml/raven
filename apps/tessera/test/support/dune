@@ -1,6 +1,7 @@
-; Synthetic pixels, and the step test_parity checks against upstream/tiny.
+; Synthetic pixels, the step test_parity checks against upstream/tiny, and
+; Compiled.here, which skips a test where the host's programs cannot compile.
 
 (library
  (name support)
  (wrapped false)
- (libraries tessera nx nx.ragged windtrap))
+ (libraries tessera nx nx.ragged rig tolk tolk.engine windtrap))
