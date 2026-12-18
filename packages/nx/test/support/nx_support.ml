@@ -461,8 +461,12 @@ let large = Windtrap.Gen.constant ((128, 130) : int * int)
 
 let bits =
   Windtrap.Gen.(
-    with_pp pp_bits
-      (drawn_bits wide (frequency [ (3, pair extent extent); (1, large) ])))
+    (* Independent extents alone give a singleton only once in 25 small shapes.
+       Read laws need one even on a short run. *)
+    let shapes =
+      frequency [ (5, pair extent extent); (1, constant (1, 1)); (2, large) ]
+    in
+    with_pp pp_bits (drawn_bits wide shapes))
 
 let large_bits =
   let at_least_4 (D.Any dt) = D.bits dt >= 32 in

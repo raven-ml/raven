@@ -126,12 +126,12 @@ type bits = Bits : ('v, 's) Nx_array.t -> bits
 (** The type for host arrays of any dtype. *)
 
 val bits : bits Windtrap.Gen.t
-(** [bits] is host arrays of shape [[r; c]] of a dtype of a byte or more,
-    their bytes drawn, NaN payloads and [-0.] among them, laid out plainly,
-    transposed, flipped on both axes, at stride 2 along columns, broadcast
-    along rows or as windows over one axis, whose rows overlap. [r] and [c]
-    are mostly drawn from [0], [1], [2], [3] and [5]; one array in four is
-    [128] by [130]. *)
+(** [bits] is host arrays of shape [[r; c]] of a dtype of a byte or more, their
+    bytes drawn, NaN payloads and [-0.] among them, laid out plainly,
+    transposed, flipped on both axes, at stride 2 along columns, broadcast along
+    rows or as windows over one axis, whose rows overlap. The generator chooses
+    [128] by [130] with weight 2, [1] by [1] with weight 1, or two independent
+    draws from [0], [1], [2], [3] and [5] with weight 5. *)
 
 val large_bits : bits Windtrap.Gen.t
 (** [large_bits] is {!bits} of [128] by [130] elements of 4 bytes or more:

@@ -181,9 +181,17 @@ let narrow_bits =
 
 let off_case =
   Gen.(
-    pair
-      (frequency [ (6, Nx_support.bits); (1, narrow_bits) ])
-      (of_list ~pp:pp_read [ To_array; Item; Place_host ]))
+    let* (Bits a as source) =
+      frequency [ (6, Nx_support.bits); (1, narrow_bits) ]
+    in
+    (* [Item] needs an index and its single result must fill whole bytes. *)
+    let reads =
+      if L.numel (A.layout a) > 0 && D.bits (A.dtype a) >= 8 then
+        [ To_array; Item; Place_host ]
+      else [ To_array; Place_host ]
+    in
+    let+ read = of_list ~pp:pp_read reads in
+    (source, read))
   |> Gen.with_pp (fun ppf (Nx_support.Bits a, r) ->
       Format.fprintf ppf "%a %a, %a" D.pp (A.dtype a) L.pp (A.layout a) pp_read
         r)
@@ -220,7 +228,6 @@ let hide a =
 let law_off (Nx_support.Bits a, read) =
   let dt = A.dtype a and layout = A.layout a in
   let n = L.numel layout in
-  assume (read <> Item || (n > 0 && D.bits dt >= 8));
   cover "no element" (n = 0);
   cover "one element" (n = 1);
   cover "a strided layout" (n > 1 && not (L.is_contiguous layout));
