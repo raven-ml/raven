@@ -716,3 +716,10 @@ let replace ?perm path f =
   | Error (`File (e, call, file)) -> raise (Unix.Unix_error (e, call, file))
   | Error (`Rename (e, file)) -> raise (Unix.Unix_error (e, "rename", file))
   | Error (`Directory (e, dir)) -> raise (Unix.Unix_error (e, "fsync", dir))
+
+(* For the suite *)
+
+external fault : bool -> float -> unit = "caml_rig_disk_fault_reads"
+
+let fault_reads ~wait = fault true wait
+let restore_reads () = fault false 0.

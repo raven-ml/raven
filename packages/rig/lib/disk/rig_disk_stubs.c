@@ -210,7 +210,7 @@ static int fork_count(void) { return 0; }
    shorter than one still waits. */
 static void pause_ns(int64_t ns) { Sleep((DWORD)((ns + 999999) / 1000000)); }
 
-/* The error of a run the suite fails (rig_disk_fault_runs). */
+/* The error of a run the suite fails (caml_rig_disk_fault_reads). */
 #define FAULT_CODE ERROR_READ_FAULT
 
 static value handle_descr(intnat h) {
@@ -571,7 +571,7 @@ struct batch {
   _Atomic int error;
 };
 
-/* For the suite (rig_disk_fault_runs below): [fault_batch] is NULL, or
+/* For the suite (caml_rig_disk_fault_reads below): [fault_batch] is NULL, or
    [&fault_armed] until a run begins, then that run's batch until its read
    ends. */
 #define FAULT_POLL_NS 50000
@@ -740,15 +740,16 @@ value caml_rig_disk_read_runs(value v_h, value v_at, value v_dst,
   CAMLreturn(caml_alloc_some(found));
 }
 
-/* For rig.disk's suite, whose C stubs call it, outside Windows: with [armed],
-   the first run that begins after the call fails with an I/O error without
-   reading, and each other run of its read that began waits until that run
-   failed, then [wait_ns] ns, before it reads. Every other read of runs reads
-   as without the call, those after the failed one included. [armed] 0
-   restores the reads. */
-void rig_disk_fault_runs(int armed, int64_t wait_ns) {
-  atomic_store(&fault_wait, wait_ns);
-  atomic_store(&fault_batch, armed ? &fault_armed : NULL);
+/* [fault_reads armed wait], for rig.disk's suite: with [armed], the first
+   run that begins after the call fails with an I/O error without reading,
+   and each other run of its read that began waits until that run failed,
+   then [wait] seconds, before it reads. Every other read of runs reads as
+   without the call, those after the failed one included. [armed] false
+   restores the reads. Keeps the runtime. */
+value caml_rig_disk_fault_reads(value v_armed, value v_wait) {
+  atomic_store(&fault_wait, (int64_t)(Double_val(v_wait) * 1e9));
+  atomic_store(&fault_batch, Bool_val(v_armed) ? &fault_armed : NULL);
+  return Val_unit;
 }
 
 /* [write h pos src n] writes [n] bytes of host memory at [src] into the file

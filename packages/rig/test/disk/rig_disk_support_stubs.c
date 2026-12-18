@@ -30,24 +30,6 @@
 #include <sys/mount.h>
 #endif
 
-/* rig.disk's hook for its suite (rig_disk_stubs.c), outside Windows. */
-#ifndef _WIN32
-extern void rig_disk_fault_runs(int armed, int64_t wait_ns);
-#endif
-
-/* [fault_reads armed wait] is rig_disk_fault_runs (armed, wait in ns);
-   nothing on Windows, which reads the runs of a copy one after the other.
-   Keeps the runtime. */
-value rig_disk_test_fault_reads(value v_armed, value v_wait) {
-#ifndef _WIN32
-  rig_disk_fault_runs(Bool_val(v_armed), (int64_t)(Double_val(v_wait) * 1e9));
-#else
-  (void)v_armed;
-  (void)v_wait;
-#endif
-  return Val_unit;
-}
-
 /* [set_file_size n] sets this process's soft limit of a file's size to [n]
    bytes and ignores SIGXFSZ, so growing a file past it fails with EFBIG: 0,
    the errno, or -1 on Windows, which has no such limit. Keeps the runtime:

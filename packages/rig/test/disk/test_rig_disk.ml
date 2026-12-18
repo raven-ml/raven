@@ -611,9 +611,9 @@ let test_failed_runs () =
   let boxes =
     Array.init n (fun i -> B.row ~src_offset:(i * w) ~dst_offset:(i * w) w)
   in
-  Support.fault_reads ~wait:0.002;
+  Rig_disk.fault_reads ~wait:0.002;
   let raised =
-    Fun.protect ~finally:Support.restore_reads (fun () ->
+    Fun.protect ~finally:Rig_disk.restore_reads (fun () ->
         match B.submit_copy ~src ~dst boxes with
         | _ -> None
         | exception Sys_error why -> Some why)

@@ -331,3 +331,16 @@ val try_replace :
     callback inside a lock ({!Rig.section-domains}), raise [Invalid_argument],
     having changed nothing, and so does a copy or a borrow of a disk buffer. A
     buffer collected meanwhile closes its file's descriptor at a later call. *)
+
+(**/**)
+
+val fault_reads : wait:float -> unit
+(** [fault_reads ~wait] makes the first run of a read of runs that begins after
+    the call fail with an I/O error without reading, as storage that fails a
+    read does, and each other run of that read that began wait until it failed,
+    then [wait] seconds, before it reads. So at most one run a thread of the
+    read begins before the failure. *)
+
+val restore_reads : unit -> unit
+(** [restore_reads ()] undoes {!fault_reads}. A read of runs after the failed
+    one reads as without {!fault_reads}. *)
