@@ -398,18 +398,21 @@ let sample s ~every readings =
           Unix.sleepf (Float.min slice left);
           wait until)
     in
-    (* On a clock that never steps, so a wall clock set back or forward neither
-       stalls the sampler nor runs it back to back. A call that overran its
-       period skips the periods it missed. *)
+    (* Skip missed ticks in one step. Adding a period smaller than the spacing
+       of clock values can leave the deadline unchanged. *)
+    let after tick now =
+      let left = every -. Float.rem (now -. tick) every in
+      Float.max (Float.succ now) (now +. left)
+    in
     let rec loop next =
       if wait next then begin
         List.iter (call_reading s) readings;
-        let now = File.monotonic () in
-        let rec after t = if t > now then t else after (t +. every) in
-        loop (after (next +. every))
+        loop (after next (File.monotonic ()))
       end
     in
-    try loop (File.monotonic () +. every)
+    try
+      let start = File.monotonic () in
+      loop (after start start)
     with e ->
       let bt = Printexc.get_raw_backtrace () in
       Mutex.protect s.mutex (fun () ->

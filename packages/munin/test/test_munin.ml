@@ -3792,11 +3792,13 @@ let sampling_tests =
       test "finish raises what stopped a sampler, after the end" (fun () ->
           let store = new_store () in
           let s = start store in
+          (* The sampler must reach its second tick even when adding the period
+             leaves the clock reading unchanged. *)
           let reading, await, _ =
-            counting (fun n -> if n > 1 then raise Exit else [])
+            counting (fun n -> if n >= 3 then raise Exit else [])
           in
-          Session.sample s ~every:0.001 [ reading ];
-          await 2;
+          Session.sample s ~every:Float.min_float [ reading ];
+          await 3;
           raises Exit (fun () -> Session.finish s);
           equal status `Finished (Run.status (reread store s)));
       cases

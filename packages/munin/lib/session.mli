@@ -210,15 +210,18 @@ type reading = unit -> (string * float) list
 (** The type for readings. *)
 
 val sample : t -> every:float -> reading list -> unit
-(** [sample s ~every readings] calls each reading now, in the caller's
-    thread, then every [every] seconds on a thread of its own until [s]
-    finishes. It logs each call's pairs as one [reading] record, at the
-    time of the call and the session's latest step, and a call that gives
-    no pair logs nothing. A reading of rates gives nothing at its first
-    call, so its first samples come [every] seconds after [sample]. Samples of readings are never orphans
-    ({!Store_format.section-reading}). Each reading must be safe to call
-    from another thread, and must be given to one sampler only, since each
-    call moves its window.
+(** [sample s ~every readings] calls each reading now, in the caller's thread,
+    then every [every] seconds on a thread of its own until [s] finishes. The
+    sampler skips ticks missed during a call. It uses a monotonic clock. The
+    next tick is at least one representable clock value ahead.
+
+    It logs each call's pairs as one [reading] record, at the time of the call
+    and the session's latest step, and a call that gives no pair logs nothing. A
+    reading of rates gives nothing at its first call, so its first samples come
+    [every] seconds after [sample]. Samples of readings are never orphans
+    ({!Store_format.section-reading}). Each reading must be safe to call from
+    another thread, and must be given to one sampler only, since each call moves
+    its window.
 
     A call that raises [Sys_error] gives nothing that time. A call that raises
     another exception, or gives a key that is not a key, a key twice or the key
