@@ -23,4 +23,4 @@ offsets that point at the wrong bytes.
 
 ## Skip
 
-`bench/data/`, `bench/bench_rust/`, `bench/brot.thumper`.
+`bench/data/`, `bench/brot.thumper`.
