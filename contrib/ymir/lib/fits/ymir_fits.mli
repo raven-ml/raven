@@ -227,14 +227,14 @@ module Fits : sig
       [Error] naming both sums if either is absent or disagrees. *)
 
   val write : string -> hdu list -> (unit, string) result
-  (** [write path hdus] writes [hdus] to a new file beside [path] and renames
-      it over [path] with {!Rig_disk.replace}, so that after a crash [path]
+  (** [write path hdus] writes [hdus] to a new file beside [path] and renames it
+      over [path] with {!Rig_disk.try_replace}, so that after a crash [path]
       holds the old file or the whole new one. The file has mode 0640 less the
-      process's umask on POSIX systems, and is writable on Windows, which has
-      no modes. A failed write leaves [path] as it was and no file beside it,
-      except a failed sync of [path]'s directory, an [Error] that comes with
-      the new file at [path]. Values read by copy from a replaced file do not
-      change.
+      process's umask on POSIX systems, and is writable on Windows, which has no
+      modes. A failed write leaves [path] as it was unless the sync of [path]'s
+      directory failed, with the new file at [path]. If a refused rename leaves
+      a file beside [path] that cannot be removed, the [Error] names it. Values
+      read by copy from a replaced file do not change.
 
       {b Structure is the writer's.} The structural keywords are [SIMPLE],
       [XTENSION], [BITPIX], [NAXIS], [NAXISn], [EXTEND], [PCOUNT], [GCOUNT], an

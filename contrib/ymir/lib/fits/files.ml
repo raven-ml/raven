@@ -368,10 +368,8 @@ let write_hdu fd ~primary (hdu : Hdu.t) =
   write_string fd h2;
   ignore (Unix.lseek fd stop Unix.SEEK_SET)
 
-let remove_quietly p = try Sys.remove p with Sys_error _ -> ()
-
-(* A refused rename's file is removed: a failed write leaves nothing beside
-   [path]. A failed directory sync comes once [path] holds the new file. *)
+(* Only a refused rename by the disk identifies a file we may remove. A writer
+   or signal handler can raise its own rename error. *)
 let write path hdus =
   let hdus =
     match hdus with
@@ -379,20 +377,23 @@ let write path hdus =
     | [] -> [ empty_primary () ]
     | _ -> hdus
   in
-  let dir = Filename.dirname path in
-  match
-    Rig_disk.replace ~perm:0o640 path (fun fd ->
-        List.iteri (fun i h -> write_hdu fd ~primary:(i = 0) h) hdus)
-  with
-  | () -> Ok ()
+  let write fd =
+    try List.iteri (fun i h -> write_hdu fd ~primary:(i = 0) h) hdus with
+    | Sys_error e -> raise (Fail e)
+    | Unix.Unix_error (e, _, _) -> fail "%s: %s" path (Unix.error_message e)
+  in
+  match Rig_disk.try_replace ~perm:0o640 path write with
+  | Ok () -> Ok ()
   | exception Fail e -> Error e
-  | exception Sys_error e -> Error e
-  | exception Unix.Unix_error (e, "rename", file) ->
-      remove_quietly file;
-      Error (strf "cannot replace %s: %s" path (Unix.error_message e))
-  | exception Unix.Unix_error (e, "fsync", d) when d = dir ->
+  | Error (`Rename (e, file)) -> (
+      let why = strf "cannot replace %s: %s" path (Unix.error_message e) in
+      match Unix.unlink file with
+      | () -> Error why
+      | exception Unix.Unix_error (err, _, _) ->
+          Error
+            (strf "%s; cannot remove %s: %s" why file (Unix.error_message err)))
+  | Error (`Directory (e, dir)) ->
       Error
         (strf "%s: written, but its directory %s could not be synced: %s" path
            dir (Unix.error_message e))
-  | exception Unix.Unix_error (e, _, _) ->
-      Error (strf "%s: %s" path (Unix.error_message e))
+  | Error (`File (e, _, _)) -> Error (strf "%s: %s" path (Unix.error_message e))
