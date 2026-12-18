@@ -8,24 +8,27 @@
 open Ops
 open Shape
 
+(* Sizes *)
+
+(* The most a loop of size [d] runs: [d], or a symbolic size's upper bound. *)
 let dim_max = function
   | Int d -> Bigint.of_int d
   | Sym u -> Dtype.Value.to_z (vmax u)
 
 let cannot_limit dims max_sizes =
+  let pp_list pp =
+    Format.pp_print_list
+      ~pp_sep:(fun ppf () -> Format.pp_print_string ppf ", ")
+      pp
+  in
   invalid_arg
     (Format.asprintf "cannot limit dim dims=(%a), max_sizes=(%a)"
-       (Format.pp_print_list
-          ~pp_sep:(fun ppf () -> Format.pp_print_string ppf ", ")
-          Sint.pp)
-       dims
-       (Format.pp_print_list
-          ~pp_sep:(fun ppf () -> Format.pp_print_string ppf ", ")
-          Format.pp_print_int)
+       (pp_list Sint.pp) dims
+       (pp_list Format.pp_print_int)
        max_sizes)
 
-(* Merge the leftmost adjacent pair whose product fits its axis, until the dims
-   fit. *)
+(* Merging *)
+
 let rec group_dims dims max_sizes =
   let rec fit ds ms =
     match (ds, ms) with
@@ -45,112 +48,113 @@ let rec group_dims dims max_sizes =
   else
     Option.bind (merge dims max_sizes) (fun dims -> group_dims dims max_sizes)
 
-(* Sizes as the grouping computes them: exact integers, whose intermediate
-   products may pass [int], or nodes. *)
+(* Splitting *)
+
+(* Sizes as a split computes them: exact integers, whose products may pass
+   [int], or nodes. *)
 type size = N of Bigint.t | U of t
 
 let size = function Int n -> N (Bigint.of_int n) | Sym u -> U u
 let node = function N z -> const (`Int z) | U u -> u
+let is_one = function N z -> Bigint.equal z Bigint.one | U _ -> false
 
 let ( *! ) a b =
   match (a, b) with N x, N y -> N Bigint.(x * y) | _ -> U O.(node a * node b)
 
 let prod = List.fold_left ( *! ) (N Bigint.one)
 
-(* Split each dim that exceeds its axis by its least divisor, moving the divisor
-   to the next axis. *)
+let fits m = function
+  | N d -> Bigint.leq d (Bigint.of_int m)
+  | U u -> Bigint.leq (Dtype.Value.to_z (vmax (simplify u))) (Bigint.of_int m)
+
+(* A split lays sizes on at least three axes, a launch's x, y and z, padding
+   with 1. *)
+let min_axes = 3
+
+(* The least divisor of [d] from 2 to the ceiling of its square root, if any,
+   and none if [d] rounds to no finite float. *)
+let least_divisor d =
+  let root = Float.sqrt (Bigint.to_float d) in
+  if not (Float.is_finite root) then None
+  else
+    let last = Bigint.of_float (Float.ceil root) in
+    let rec from k =
+      if Bigint.gt k last then None
+      else if Bigint.divisible d k then Some k
+      else from (Bigint.succ k)
+    in
+    from (Bigint.of_int 2)
+
 let split_dims dims max_sizes =
-  let fits d m =
-    match d with
-    | N d -> Bigint.leq d (Bigint.of_int m)
-    | U u -> Bigint.leq (Dtype.Value.to_z (vmax (simplify u))) (Bigint.of_int m)
-  in
   let rec fit ds ms =
-    match (ds, ms) with d :: ds, m :: ms -> fits d m && fit ds ms | _ -> true
+    match (ds, ms) with d :: ds, m :: ms -> fits m d && fit ds ms | _ -> true
   in
   let sizes = List.map size dims in
   if fit sizes max_sizes then sizes
   else
-    let a =
-      Array.of_list
-        (sizes
-        @ List.init (max 0 (3 - List.length dims)) (fun _ -> N Bigint.one))
+    let pad =
+      List.init (max 0 (min_axes - List.length dims)) (fun _ -> N Bigint.one)
     in
+    let a = Array.of_list (sizes @ pad) in
     let n = Array.length a in
+    let rec limit i m =
+      match a.(i) with
+      | d when fits m d -> ()
+      | U _ -> cannot_limit dims max_sizes
+      | N d -> (
+          match least_divisor d with
+          | None -> cannot_limit dims max_sizes
+          | Some div ->
+              let next = (i + 1) mod n in
+              a.(i) <- N (Bigint.div d div);
+              a.(next) <- a.(next) *! N div;
+              limit i m)
+    in
     for i = 0 to n - 1 do
-      let m =
-        match List.nth_opt max_sizes i with
-        | Some m -> m
-        | None -> cannot_limit dims max_sizes
-      in
-      let rec limit () =
-        match a.(i) with
-        | N d when Bigint.gt d (Bigint.of_int m) ->
-            (* A size that rounds to no finite float is refused. *)
-            let root = Float.sqrt (Bigint.to_float d) in
-            let last =
-              if Float.is_finite root then Bigint.of_float (Float.ceil root)
-              else Bigint.one
-            in
-            let rec least k =
-              if Bigint.gt k last then Bigint.one
-              else if Bigint.(equal (rem d k) zero) then k
-              else least (Bigint.succ k)
-            in
-            let div = least (Bigint.of_int 2) in
-            if Bigint.equal div Bigint.one then cannot_limit dims max_sizes;
-            a.(i) <- N (Bigint.div d div);
-            let next = (i + 1) mod n in
-            a.(next) <- a.(next) *! N div;
-            limit ()
-        | N _ -> ()
-        (* A symbolic size that may exceed its bound cannot be split. *)
-        | U _ as d -> if not (fits d m) then cannot_limit dims max_sizes
-      in
-      limit ()
+      match List.nth_opt max_sizes i with
+      | Some m -> limit i m
+      | None -> cannot_limit dims max_sizes
     done;
     (* Axes from the third on go only if all are 1: dropping one of another size
        would leave its iterations unrun. *)
-    let is_one = function N z -> Bigint.equal z Bigint.one | U _ -> false in
-    let sizes = Array.to_list a in
-    if List.for_all is_one (List.filteri (fun i _ -> i >= 2) sizes) then
-      List.filteri (fun i _ -> i < 2) sizes
-    else sizes
+    match Array.to_list a with
+    | x :: y :: rest when List.for_all is_one rest -> [ x; y ]
+    | sizes -> sizes
+
+(* Indices *)
 
 (* The product of the sizes after each size. *)
 let rec suffix_prods = function
   | [] -> []
   | _ :: rest -> prod rest :: suffix_prods rest
 
-let rec grouped_dims ?(reverse = false) prefix dims max_sizes =
-  if reverse then List.rev (grouped_dims prefix (List.rev dims) max_sizes)
+let rec grouped_dims ?(reverse = false) axis dims max_sizes =
+  if reverse then List.rev (grouped_dims axis (List.rev dims) max_sizes)
   else
     let limited =
       match max_sizes with
       | None -> List.map size dims
-      | Some max_sizes ->
-          let limited =
-            match group_dims dims max_sizes with
-            | Some (_ :: _ as grouped) -> grouped
-            | _ -> dims
-          in
-          if List.compare_lengths limited max_sizes > 0 then
-            cannot_limit dims max_sizes;
-          if List.equal Sint.equal limited dims then split_dims dims max_sizes
-          else List.map size limited
+      | Some max_sizes -> (
+          (* A merge shortens the sizes, which then fit. *)
+          match group_dims dims max_sizes with
+          | Some grouped when List.compare_lengths grouped dims < 0 ->
+              List.map size grouped
+          | _ when List.compare_lengths dims max_sizes > 0 ->
+              cannot_limit dims max_sizes
+          | _ -> split_dims dims max_sizes)
     in
-    (* Keep hardware axes as ranges through index lowering. The axis id is the
-       hardware dimension. *)
+    (* The hardware indices stay ranges through index lowering, identified by
+       their axis. *)
     let axis_type =
-      if prefix = "gidx" then Axis_type.Global else Axis_type.Local
+      match axis with `Global -> Axis_type.Global | `Local -> Axis_type.Local
     in
-    let raw_idxs =
+    let hw =
       List.mapi (fun i s -> range ~axis_type (Sym (node s)) [ i ]) limited
     in
     let flat =
       List.fold_left2
         (fun acc idx p -> O.(acc + (idx * node p)))
-        (int 0) raw_idxs (suffix_prods limited)
+        (int 0) hw (suffix_prods limited)
     in
     let sizes = List.map size dims in
     List.mapi
@@ -158,6 +162,8 @@ let rec grouped_dims ?(reverse = false) prefix dims max_sizes =
         let q = O.(flat // node p) in
         simplify (if i = 0 then q else O.(q % node d)))
       (List.combine sizes (suffix_prods sizes))
+
+(* Kernels *)
 
 (* A tensor core's lanes are numbered as the hardware numbers a warp's threads,
    which only a warp of its threads on the first thread axis gives: threads of
@@ -169,144 +175,133 @@ let check_lanes s_topo locals local_shape =
     | l :: _, Int n :: _ when axis_type l = Axis_type.Warp -> n
     | _ -> 0
   in
-  List.iter
-    (fun u ->
-      match arg u with
-      | Wmma { threads; _ }
-        when op u = Op.Wmma && threads > 1 && warp <> threads ->
-          invalid_arg
-            (Printf.sprintf
-               "a tensor core of %d threads needs a warp range of %d threads"
-               threads threads)
-      | _ -> ())
-    s_topo
+  let check u =
+    match arg u with
+    | Wmma { threads; _ } when op u = Op.Wmma && threads > 1 && warp <> threads
+      ->
+        invalid_arg
+          (Printf.sprintf
+             "a tensor core of %d threads needs a warp range of %d threads"
+             threads threads)
+    | _ -> ()
+  in
+  List.iter check s_topo
 
-let group_gpudims (r : Renderer.t) s =
-  let s_topo = toposort ~calls:Skip s in
-  match arg s with
-  | Kernel _ when not (List.exists (fun x -> op x = Op.Special) s_topo) -> (
-      let all_ranges = Hashtbl.create 8 in
-      List.iter
-        (fun x ->
-          if op x = Op.Range then
-            Hashtbl.replace all_ranges (axis_type x, axis_id x) x)
-        s_topo;
-      let range key = Hashtbl.find all_ranges key in
-      let ranges_of types =
-        Hashtbl.fold
-          (fun _ x acc ->
-            if List.mem (axis_type x) types then x :: acc else acc)
-          all_ranges []
+(* The most workgroups on each axis: [r.global_max], and where [r] bounds
+   workgroups times their threads ([global_prod_max]), at most that bound over
+   the [threads] of a workgroup on the axis. *)
+let global_bounds (r : Renderer.t) threads =
+  match r.global_prod_max with
+  | None -> r.global_max
+  | Some prod_max ->
+      let rec mins gs ps ls =
+        match (gs, ps, ls) with
+        | g :: gs, p :: ps, l :: ls -> min g (p / l) :: mins gs ps ls
+        | _ -> []
       in
-      let key x = (axis_type x, axis_id x) in
-      let global_dims =
-        List.map key
-          (List.sort compare_range_arg (ranges_of [ Axis_type.Global ]))
-      in
-      (* WARP maps to hardware dimension zero, independently of nesting
-         order. *)
-      let local_dims =
-        let order x = (axis_type x <> Axis_type.Warp, axis_id x) in
-        List.map key
-          (List.sort
-             (fun a b -> Stdlib.compare (order a) (order b))
-             (ranges_of [ Axis_type.Warp; Axis_type.Local ]))
-      in
-      match (global_dims, local_dims) with
-      | [], [] -> None
-      | _ ->
-          let shape dims =
-            List.map (fun id -> ssimplify (nth (range id) 0)) dims
-          in
-          let global_shape = shape global_dims
-          and local_shape = shape local_dims in
-          check_lanes s_topo (List.map range local_dims) local_shape;
-          (* A warp keeps its own axis, so no other dim folds into it. *)
-          let local_max =
-            match (local_dims, local_shape, r.local_max) with
-            | l0 :: _, w :: _, _ :: rest
-              when axis_type (range l0) = Axis_type.Warp ->
-                Bigint.to_int (dim_max w) :: rest
-            | _ -> r.local_max
-          in
-          let local_idxs = grouped_dims "lidx" local_shape (Some local_max) in
-          let hw_local =
-            List.filter_map
-              (fun u ->
-                if op u = Op.Range then
-                  Some (Bigint.to_int (dim_max (Sym (nth u 0))))
-                else None)
-              local_idxs
-          in
-          let global_max =
-            match r.global_prod_max with
-            | None -> r.global_max
-            | Some prod_max ->
-                let rec mins gs ps ls =
-                  match (gs, ps, ls) with
-                  | g :: gs, p :: ps, l :: ls -> min g (p / l) :: mins gs ps ls
-                  | _ -> []
-                in
-                mins
-                  (if r.global_max = [] then prod_max else r.global_max)
-                  prod_max
-                  (hw_local @ [ 1; 1; 1 ])
-          in
-          let idxs =
-            grouped_dims ~reverse:true "gidx" global_shape (Some global_max)
-            @ local_idxs
-          in
-          let subs = Tbl.create 16 and masks = Tbl.create 4 in
-          let axes = global_dims @ local_dims in
-          let axis_ranges = List.map range axes in
-          List.iter
-            (fun x ->
-              (* A global store whose index does not use every workgroup and
-                 thread index is masked to the threads whose unused indices are
-                 0. One that no range holds runs once, and one that a range
-                 holds writes one cell from each of its points: a repeat would
-                 read another's write, as [n[0] = n[0] + 1] beside a store over
-                 workgroups does. *)
-              (if op x = Op.Store then
-                 let idx = nth x 0 in
-                 match src idx with
-                 | buf :: _ when addrspace buf = Some Dtype.Global -> (
-                     let missing =
-                       List.filter
-                         (fun rng -> Postrange.misses rng x)
-                         axis_ranges
-                     in
-                     match missing with
-                     | [] -> ()
-                     | m :: ms ->
-                         if List.length (src idx) <> 2 then
-                           invalid_arg
-                             "a global store's index misses a thread index but \
-                              has more than one index";
-                         let mask =
-                           uprod
-                             (eq m (int 0))
-                             (List.map (fun x -> eq x (int 0)) ms)
-                         in
-                         Tbl.replace masks idx
-                           (replace idx ~src:[ buf; valid (nth idx 1) mask ]))
-                 | _ -> ());
-              if op x = Op.Range then
-                match List.find_index (( = ) (key x)) axes with
-                | Some i -> Tbl.replace subs x (List.nth idxs i)
-                | None -> ())
-            s_topo;
-          let pairs t = Tbl.fold (fun k v acc -> (k, v) :: acc) t [] in
-          (* Hardware ids may coincide with logical ids: replace ranges
-             simultaneously, including those in the new masks. *)
-          let masked =
-            substitute ~calls:Skip ~pass:Fixed_point s (pairs masks)
-          in
-          Some (substitute ~calls:Skip ~pass:Once masked (pairs subs)))
+      let global_max = if r.global_max = [] then prod_max else r.global_max in
+      mins global_max prod_max (threads @ [ 1; 1; 1 ])
+
+(* The index of [store] and that index masked to the points where each of [axes]
+   it does not read, validity included, is 0, if [store] writes global memory
+   and misses one. A store that no range holds then runs once, and one that a
+   range holds writes one cell from each of its points: a repeat would read
+   another's write, as [n[0] = n[0] + 1] beside a store over workgroups does. *)
+let mask_store axes store =
+  let idx = nth store 0 in
+  match src idx with
+  | buf :: rest when addrspace buf = Some Dtype.Global -> (
+      let is_zero r = eq r (int 0) in
+      match (List.filter (fun r -> Postrange.misses r store) axes, rest) with
+      | [], _ -> None
+      | m :: ms, [ i ] ->
+          let mask = uprod (is_zero m) (List.map is_zero ms) in
+          Some (idx, replace idx ~src:[ buf; valid i mask ])
+      | _ :: _, _ ->
+          invalid_arg
+            "a global store that misses a launch index must have exactly one \
+             index")
   | _ -> None
 
-(* Run once: grouping creates new GLOBAL/LOCAL ranges, which must not be grouped
-   again. *)
+let group (r : Renderer.t) s s_topo =
+  (* One range of each identity, the last in [s_topo]. *)
+  let ranges = Hashtbl.create 8 in
+  List.iter
+    (fun x -> if op x = Op.Range then Hashtbl.replace ranges (arg x) x)
+    s_topo;
+  let of_types types =
+    Hashtbl.fold
+      (fun _ x acc -> if List.mem (axis_type x) types then x :: acc else acc)
+      ranges []
+  in
+  let globals = List.sort compare_range_arg (of_types [ Axis_type.Global ]) in
+  (* A warp takes the first thread axis, whatever the nesting order. *)
+  let locals =
+    let order x = (axis_type x <> Axis_type.Warp, axis_id x) in
+    List.sort
+      (fun a b -> Stdlib.compare (order a) (order b))
+      (of_types [ Axis_type.Warp; Axis_type.Local ])
+  in
+  match (globals, locals) with
+  | [], [] -> None
+  | _ ->
+      let shape = List.map (fun x -> ssimplify (nth x 0)) in
+      let local_shape = shape locals in
+      check_lanes s_topo locals local_shape;
+      (* A warp keeps its own axis: its size bounds the first, so no other loop
+         merges into it. *)
+      let local_max =
+        match (locals, local_shape, r.local_max) with
+        | w :: _, size :: _, _ :: rest when axis_type w = Axis_type.Warp ->
+            Bigint.to_int (dim_max size) :: rest
+        | _ -> r.local_max
+      in
+      let local_idxs = grouped_dims `Local local_shape (Some local_max) in
+      let threads =
+        List.filter_map
+          (fun u ->
+            if op u = Op.Range then
+              Some (Bigint.to_int (dim_max (Sym (nth u 0))))
+            else None)
+          local_idxs
+      in
+      let global_idxs =
+        grouped_dims ~reverse:true `Global (shape globals)
+          (Some (global_bounds r threads))
+      in
+      let axes = globals @ locals in
+      let idx_of = Hashtbl.create 8 in
+      List.iter2
+        (fun x idx -> Hashtbl.replace idx_of (arg x) idx)
+        axes (global_idxs @ local_idxs);
+      let masks =
+        List.filter_map
+          (fun x -> if op x = Op.Store then mask_store axes x else None)
+          s_topo
+      in
+      let subs =
+        List.filter_map
+          (fun x ->
+            if op x <> Op.Range then None
+            else
+              Option.map (fun idx -> (x, idx)) (Hashtbl.find_opt idx_of (arg x)))
+          s_topo
+      in
+      (* A hardware index may be the same node as a loop: replace every loop at
+         once, those in the masks included. *)
+      let masked = substitute ~calls:Skip ~pass:Fixed_point s masks in
+      Some (substitute ~calls:Skip ~pass:Once masked subs)
+
+let group_gpudims r s =
+  match arg s with
+  | Kernel _ ->
+      let s_topo = toposort ~calls:Skip s in
+      if List.exists (fun x -> op x = Op.Special) s_topo then None
+      else group r s s_topo
+  | _ -> None
+
+(* Rewrites *)
+
 let pm_group_gpudims =
   Pattern_matcher.v (fun () ->
       [
@@ -314,24 +309,22 @@ let pm_group_gpudims =
             group_gpudims r (m "s"));
       ])
 
+let special r =
+  let name prefix =
+    let id = axis_id r in
+    prefix ^ string_of_int (List.nth id (List.length id - 1))
+  in
+  match axis_type r with
+  | Axis_type.Global ->
+      Some (replace r ~op:Op.Special ~arg:(String (name "gidx")))
+  | Local -> Some (replace r ~op:Op.Special ~arg:(String (name "lidx")))
+  | _ -> None
+
 let pm_range_to_special =
   Pattern_matcher.append
     (Pattern_matcher.v (fun () ->
          [
            Pattern_matcher.rule (Upat.op Op.Range ~name:"r") (fun m ->
-               let r = m "r" in
-               let prefix =
-                 match axis_type r with
-                 | Axis_type.Global -> Some "gidx"
-                 | Local -> Some "lidx"
-                 | _ -> None
-               in
-               Option.map
-                 (fun prefix ->
-                   let id = axis_id r in
-                   let last = List.nth id (List.length id - 1) in
-                   replace r ~op:Op.Special
-                     ~arg:(String (prefix ^ string_of_int last)))
-                 prefix);
+               special (m "r"));
          ]))
     Linearizer.pm_split_ends

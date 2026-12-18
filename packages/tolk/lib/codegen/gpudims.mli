@@ -20,12 +20,16 @@
     [gidx1], ... and [lidx0], [lidx1], .... *)
 
 val grouped_dims :
-  ?reverse:bool -> string -> Ops.sint list -> int list option -> Ops.t list
-(** [grouped_dims ~reverse prefix dims max_sizes] is the index of each loop of
+  ?reverse:bool ->
+  [ `Global | `Local ] ->
+  Ops.sint list ->
+  int list option ->
+  Ops.t list
+(** [grouped_dims ~reverse axis dims max_sizes] is the index of each loop of
     sizes [dims], in terms of hardware indices, one per axis, whose sizes fit
     [max_sizes] if given. A hardware index is a range identified by its axis,
-    [0] first, {!Ops.Axis_type.Global} if [prefix] is ["gidx"] and
-    {!Ops.Axis_type.Local} otherwise. The sizes are fit as follows:
+    [0] first, {!Ops.Axis_type.Global} for [`Global] and {!Ops.Axis_type.Local}
+    for [`Local]. The sizes are fit as follows:
     - if [dims] has more sizes than [max_sizes] or one exceeds its bound
       (counting a symbolic size at its upper bound), adjacent sizes are merged,
       the leftmost pair that fits first, until they fit;
@@ -47,17 +51,17 @@ val grouped_dims :
 
 val group_gpudims : Renderer.t -> Ops.t -> Ops.t option
 (** [group_gpudims r sink] is the kernel [sink] with its global loops replaced
-    by workgroup indices ({!grouped_dims} [~reverse:true] with prefix ["gidx"])
-    and its warp and local loops by thread indices (prefix ["lidx"]), within
-    [r]'s bounds. Global loops take the order of their identities; a warp takes
-    the first thread axis, then local loops follow in the order of their
-    identities. A warp keeps its own thread axis. A store to global memory whose
-    index, its validity included, does not use every workgroup and thread index
-    is masked to the threads whose unused indices are [0], so it runs once for
-    each point of the indices it uses. Every loop is replaced at once, so a
-    hardware index that is the same node as a loop, of one identity, type and
-    size, stays. It is [None] if [sink] carries no kernel information, has
-    hardware indices already, or has no global or local loop.
+    by workgroup indices ({!grouped_dims} [~reverse:true `Global]) and its warp
+    and local loops by thread indices ([`Local]), within [r]'s bounds. Global
+    loops take the order of their identities; a warp takes the first thread
+    axis, then local loops follow in the order of their identities. A warp keeps
+    its own thread axis. A store to global memory whose index, its validity
+    included, does not use every workgroup and thread index is masked to the
+    threads whose unused indices are [0], so it runs once for each point of the
+    indices it uses. Every loop is replaced at once, so a hardware index that is
+    the same node as a loop, of one identity, type and size, stays. It is [None]
+    if [sink] carries no kernel information, has hardware indices already, or
+    has no global or local loop.
 
     A tensor core ({!Op.Wmma}) computes on its lanes as the hardware numbers a
     warp's threads, so a kernel holding one of more than one thread must have a
@@ -65,9 +69,9 @@ val group_gpudims : Renderer.t -> Ops.t -> Ops.t option
     kernel without global or local loops is not checked, and is [None] as above.
 
     Raises [Invalid_argument] if {!grouped_dims} does, if the index of a store
-    to mask has more than one index, or if [sink] has a global or local loop,
-    holds a tensor core of more than one thread, and its first thread loop is
-    not a warp of as many threads. *)
+    to mask does not have exactly one index, or if [sink] has a global or local
+    loop, holds a tensor core of more than one thread, and its first thread loop
+    is not a warp of as many threads. *)
 
 val pm_group_gpudims : (Renderer.t, Ops.t) Ops.Pattern_matcher.t
 (** [pm_group_gpudims] applies {!group_gpudims} to sinks. It is to run once

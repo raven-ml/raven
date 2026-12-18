@@ -16,8 +16,8 @@ let target = Helpers.Target.empty
 let renderer ?global_max ?local_max ?global_prod_max () =
   Renderer.v ?global_max ?local_max ?global_prod_max target
 
-let grouped ?reverse ?(prefix = "gidx") dims max_sizes =
-  Gpudims.grouped_dims ?reverse prefix dims max_sizes
+let grouped ?reverse ?(axis = `Global) dims max_sizes =
+  Gpudims.grouped_dims ?reverse axis dims max_sizes
 
 let rejects f = raises_match (Exn.invalid_arg ?sub:None) f
 
@@ -266,9 +266,7 @@ let grouped_dims =
         ([
            grouped_dims_golden;
            graph_of "grouped_thread_indices" (fun () ->
-               grouped ~prefix:"lidx"
-                 (ints [ 2; 3; 4; 5 ])
-                 (Some [ 16; 16; 16 ]));
+               grouped ~axis:`Local (ints [ 2; 3; 4; 5 ]) (Some [ 16; 16; 16 ]));
            graph_of "grouped_reversed_merge" (fun () ->
                grouped ~reverse:true (ints [ 2; 3; 4; 5 ]) (Some [ 32; 16; 16 ]));
          ]
