@@ -14,10 +14,10 @@
     and shorten chains of movements. Divisibility and the evaluation of symbolic
     integers are here too, since the rules read them.
 
-    Storage, variables and calls read shapes, so they are here too: storage
-    of a shape ({!param}, {!alloc}, {!placeholder}), variables bound to values
-    ({!bind}), calls that write new storage ({!call_with_outputs}) and the launch
-    information of a program ({!program_info_of_sink}).
+    Storage, variables and calls read shapes, so they are here too: storage of a
+    shape ({!param}, {!alloc}, {!placeholder}), variables bound to values
+    ({!bind}), calls that write new storage ({!call_with_outputs}) and the
+    launch information of a program ({!program_info_of_sink}).
 
     {b Errors.} A broken precondition raises [Invalid_argument]. *)
 
@@ -25,23 +25,26 @@
 
 val shape_opt : Ops.t -> Ops.sint list option
 (** [shape_opt u] is [u]'s shape, or [None] for nodes that have none, such as
-    effects and program structure. Movements check their argument against their
-    source's shape, and accept a reshape whose element counts are symbolic
-    unless simplification shows them different; broadcastable operations
-    broadcast their sources' shapes ({!Ops.broadcast_shape}), or, under
-    {!Setting.disallow_broadcast}, require them equal. A stack prepends its
-    number of sources to theirs; an index has its indices' shape, then its
-    source's axes past the indices; a bitcast scales its last axis by the ratio
-    of the item sizes; a reduction drops its first [num_axes] axes; a stage puts
-    its ranges' sizes in front; a call has its body's shape, code its
-    function's, and an instruction is a scalar; binary code is a vector of its
-    bytes; a multiply-accumulate has its accumulator's shape; an {!Op.After}, a
-    copy, {!Op.Detach}, {!Op.Contiguous_backward} and {!Op.Noop} keep their
+    effects, program structure and {!Op.Noop}. Movements check their argument
+    against their source's shape, and accept a reshape whose element counts are
+    symbolic unless simplification shows them different; broadcastable
+    operations broadcast their sources' shapes ({!Ops.broadcast_shape}), or,
+    under {!Setting.disallow_broadcast}, require them equal. {!Op.Stack}
+    prepends its number of sources to theirs; {!Op.Index} has its indices'
+    shape, then its first source's axes past the indices; {!Op.Bitcast} scales
+    its last axis by the ratio of the item sizes; {!Op.Reduce} drops its first
+    [num_axes] axes; {!Op.Stage} puts its ranges' sizes in front; {!Op.Call} has
+    its body's shape; {!Op.Native} has its first source's, or is a scalar
+    without sources; {!Op.Binary} is a vector of its bytes; {!Op.Wmma} has the
+    broadcast of its sources' shapes without their last axes, then its
+    accumulator's last axis; {!Op.Load}, {!Op.Store}, {!Op.End}, {!Op.After},
+    {!Op.Copy}, {!Op.Detach} and {!Op.Contiguous_backward} keep their first
     source's. Its stack use does not grow with the graph's depth.
 
     Raises [Invalid_argument] if a movement does not fit its source's shape, if
-    a bitcast's ratio does not divide its last axis, if a reduction has more
-    axes than its source, or if sources cannot be broadcast. *)
+    a bitcast's ratio does not divide its last axis, if a bitcast changes a
+    scalar's item size, if a reduction has more axes than its source, or if
+    sources cannot be broadcast. *)
 
 val shape : Ops.t -> Ops.sint list
 (** [shape u] is [u]'s shape.
@@ -186,8 +189,8 @@ val sym_compile_z : Ops.sint -> (Ops.t -> 'env -> int) -> 'env -> Bigint.t
     bounded by a value loaded from memory ({!Ops.type-estimates}). It costs what
     {!sym_compile} does where values fit an [int].
 
-    The function raises as {!sym_compile}'s does, but never for a value past
-    an [int]. *)
+    The function raises as {!sym_compile}'s does, but never for a value past an
+    [int]. *)
 
 (** {1:syntax Construction} *)
 
@@ -345,8 +348,7 @@ val repeat : Ops.t -> int list -> Ops.t
 (** [repeat u repeats] tiles [u] [repeats] times along each axis, the axes
     aligned to the right: a [repeats] longer than [u]'s shape adds leading axes.
 
-    Raises [Invalid_argument] if a repeat is negative, or if a movement does.
-    *)
+    Raises [Invalid_argument] if a repeat is negative, or if a movement does. *)
 
 val pool : ?stride:int list -> ?dilation:int list -> Ops.t -> int list -> Ops.t
 (** [pool ~stride ~dilation u kernel] is the windows of [kernel] over the last
@@ -386,8 +388,8 @@ val arange : ?start:int -> ?step:int -> ?dtype:Dtype.t -> int -> Ops.t
     for a negative [step], of type [dtype] (default the first of
     {!Dtype.default_int}, {!Dtype.Int32}, {!Dtype.Int64} and {!Dtype.Uint64}
     that holds them). It is empty if [stop] is not beyond [start]. Element [i]
-    is the integer [start + i * step], exact in an integer type. In a float
-    type it is computed in that type, or {!Dtype.Float32} if narrower, up to
+    is the integer [start + i * step], exact in an integer type. In a float type
+    it is computed in that type, or {!Dtype.Float32} if narrower, up to
     [1518500249] elements, and past that it is the integer rounded once.
 
     Raises [Invalid_argument] if [step] is [0], [dtype] does not hold the
@@ -556,7 +558,6 @@ val view_as : Ops.t -> Ops.sint list -> Ops.t
 val is_variable : Ops.t -> bool
 (** [is_variable u] is [true] iff [u] is a scalar variable with a range: an
     {!Op.Param} or an {!Op.Extern} of the ALU address space. *)
-
 
 val is_bound_var : Ops.t -> bool
 (** [is_bound_var u] is [true] iff [u] is a variable bound to a value. *)

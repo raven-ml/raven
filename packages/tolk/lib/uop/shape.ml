@@ -6,10 +6,18 @@
   ---------------------------------------------------------------------------*)
 
 open Ops
-
 module Value = Dtype.Value
 
-let min_max u = (vmin u, vmax u)
+(* Lists *)
+
+(* Every list of one element of each list, as itertools.product: the first list
+   varies slowest. *)
+let rec cartesian = function
+  | [] -> Seq.return []
+  | xs :: rest ->
+      Seq.flat_map
+        (fun x -> Seq.map (List.cons x) (cartesian rest))
+        (List.to_seq xs)
 
 (* Simplification *)
 
@@ -24,16 +32,20 @@ let simplify u =
     op s = Op.Const
     || (op s = Op.Stack && List.for_all (fun c -> op c = Op.Const) (src s))
   in
-  if op u = Op.Const then u
-  else if op u = Op.Sink && List.for_all constant (src u) then u
+  if op u = Op.Const || (op u = Op.Sink && List.for_all constant (src u)) then u
   else
     graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u
       (After_sources !simplify_rules)
 
+(* The least and the greatest value of [u]'s simplification. *)
+let simplified_bounds u =
+  let s = simplify u in
+  (vmin s, vmax s)
+
 let resolve ?(default = true) u =
   if not (Dtype.equal (dtype u) Dtype.Bool) then
     invalid_argf "only a boolean resolves, not a %s" (repr_dtype (dtype u));
-  let lo, hi = min_max (simplify u) in
+  let lo, hi = simplified_bounds u in
   if Value.( = ) lo hi then Value.to_bool lo else default
 
 let sint_of_const (c : Dtype.const) =
@@ -58,8 +70,7 @@ let ssimplify_sint = function Int n -> Int n | Sym u -> ssimplify u
 let eval u ~kinds ~what =
   if not (Dtype.mem (dtype u) kinds) then
     invalid_argf "a %s is not %s" (repr_dtype (dtype u)) what;
-  let s = simplify u in
-  let lo, hi = min_max s in
+  let lo, hi = simplified_bounds u in
   if not (Value.( = ) lo hi) then
     invalid_argf "the value ranges from %s to %s" (repr_const lo)
       (repr_const hi);
@@ -81,6 +92,16 @@ let to_float u =
   | v -> invalid_argf "%s is not a float" (repr_const v)
 
 (* Symbolic integers *)
+
+(* The exact product of [ns]. *)
+let z_prod ns =
+  List.fold_left (fun z n -> Bigint.mul z (Bigint.of_int n)) Bigint.one ns
+
+(* The symbolic sizes of [ss] and the integer ones, each in order. *)
+let split_sints ss =
+  List.partition_map
+    (function Sym u -> Either.Left u | Int n -> Either.Right n)
+    ss
 
 module Sint = struct
   type node = t
@@ -114,10 +135,9 @@ module Sint = struct
   (* A product of integers is taken whole, so that a zero makes it zero past
      partial products that do not fit. *)
   let prod l =
-    let ints = List.filter_map (function Int n -> Some n | Sym _ -> None) l in
-    if List.length ints = List.length l then
-      of_z (List.fold_left (fun z n -> Bigint.mul z (Bigint.of_int n)) Bigint.one ints)
-    else List.fold_left ( * ) (Int 1) l
+    match split_sints l with
+    | [], ints -> of_z (z_prod ints)
+    | _ -> List.fold_left ( * ) (Int 1) l
 
   type cond = Known of bool | Cond of node
 
@@ -139,18 +159,20 @@ module Sint = struct
   let pp ppf s = Format.pp_print_string ppf (repr_sint s)
 end
 
-(* The symbolic operands, then the extreme of the integer ones. *)
+(* The symbolic operands combined, then the extreme of the integer ones. *)
 let smax_smin ~name ~combine ~pick ss =
-  let syms = List.filter_map (function Sym u -> Some u | Int _ -> None) ss
-  and ints = List.filter_map (function Int n -> Some n | Sym _ -> None) ss in
-  let extreme = function
-    | [] -> []
-    | n :: rest -> [ List.fold_left pick n rest ]
+  let syms, ints = split_sints ss in
+  let extreme =
+    match ints with
+    | [] -> None
+    | n :: rest -> Some (List.fold_left pick n rest)
   in
-  match (syms, extreme ints) with
-  | [], [] -> invalid_argf "%s of nothing" name
-  | [], n -> Int (List.hd n)
-  | u :: rest, n -> ssimplify (List.fold_left combine u (rest @ List.map int n))
+  match (syms, extreme) with
+  | [], None -> invalid_argf "%s of nothing" name
+  | [], Some n -> Int n
+  | u :: rest, n ->
+      ssimplify
+        (List.fold_left combine u (rest @ List.map int (Option.to_list n)))
 
 let smax ss = smax_smin ~name:"smax" ~combine:maximum ~pick:Stdlib.max ss
 let smin ss = smax_smin ~name:"smin" ~combine:minimum ~pick:Stdlib.min ss
@@ -161,10 +183,9 @@ let size_of shape =
   else
     List.fold_left
       (fun acc n ->
-        if n <> 0 && abs acc > max_int / abs n then
+        if abs acc > max_int / abs n then
           invalid_argf "a shape of %s elements is larger than an int"
-            (Bigint.to_string
-               (List.fold_left (fun z n -> Bigint.mul z (Bigint.of_int n)) Bigint.one shape))
+            (Bigint.to_string (z_prod shape))
         else acc * n)
       1 shape
 
@@ -186,18 +207,18 @@ let as_shape u : sint list =
 
 let compute_marg u =
   let shape_src i = as_shape (nth u i) in
-  match (op u, arg u) with
-  | Op.Reshape, _ -> Reshape (shape_src 1)
-  | Op.Expand, _ -> Expand (shape_src 1)
-  | Op.Pad, _ -> Pad (List.combine (shape_src 1) (shape_src 2))
-  | Op.Shrink, _ -> Shrink (List.combine (shape_src 1) (shape_src 2))
-  | Op.Permute, _ ->
+  match op u with
+  | Op.Reshape -> Reshape (shape_src 1)
+  | Op.Expand -> Expand (shape_src 1)
+  | Op.Pad -> Pad (List.combine (shape_src 1) (shape_src 2))
+  | Op.Shrink -> Shrink (List.combine (shape_src 1) (shape_src 2))
+  | Op.Permute ->
       let axis = function
         | Int n -> n
         | Sym _ -> invalid_arg "a permutation of a symbolic axis"
       in
       Permute (List.map axis (shape_src 1))
-  | op, _ -> invalid_argf "%s is not a movement" (Op.name op)
+  | op -> invalid_argf "%s is not a movement" (Op.name op)
 
 let marg u = memoized_movement ~compute:compute_marg u
 
@@ -205,18 +226,18 @@ let broadcast_axes src out =
   let nleft = List.length out - List.length src in
   if nleft < 0 then
     invalid_argf "cannot broadcast %s into %s" (repr_shape src) (repr_shape out);
+  (* An axis of size 1 expands unless its size in [out] is known to be 1. *)
+  let expands i s =
+    let o = List.nth out (nleft + i) in
+    equal_sint s (Int 1) && Sint.resolve Sint.(o <> Int 1)
+  in
   List.init nleft Fun.id
   @ List.filter_map Fun.id
       (List.mapi
-         (fun i s ->
-           let one = match s with Int 1 -> true | _ -> false in
-           let o = List.nth out (nleft + i) in
-           if one && Sint.resolve Sint.(o <> Int 1) then Some (nleft + i)
-           else None)
+         (fun i s -> if expands i s then Some (nleft + i) else None)
          src)
 
-let rec shape_opt u =
-  memoized_shape ~compute:compute_shape u
+let rec shape_opt u = memoized_shape ~compute:compute_shape u
 
 and shape u =
   match shape_opt u with
@@ -244,14 +265,15 @@ and compute_shape u : sint list option =
       | Bytes b -> Some [ Int (String.length b) ]
       | _ -> invalid_arg "binary needs bytes")
   | Op.Buffer | Op.Alloc | Op.Extern | Op.Param | Op.Refparam -> (
-      match as_shape (first (op u) (src u)) with
+      match as_shape (src0 ()) with
       | ([] | [ _ ]) as s -> Some s
       | _ -> invalid_arg "storage has one axis")
   | Op.Stage ->
       let rs = List.drop 1 (src u) in
       Some
         (List.map
-           (fun r -> Int (Value.to_int (Value.( + ) (vmax r) (`Int Bigint.one))))
+           (fun r ->
+             Int (Value.to_int (Value.( + ) (vmax r) (`Int Bigint.one))))
            rs
         @ shape (src0 ()))
   | Op.Wmma -> (
@@ -264,8 +286,8 @@ and compute_shape u : sint list option =
                [ init (shape a); init (shape b); init (shape acc) ]
             @ [ last (shape acc) ])
       | _ -> invalid_arg "wmma needs three sources")
-  | Op.Detach | Op.Contiguous_backward | Op.After | Op.Load | Op.Copy
-  | Op.Store | Op.End | Op.Call ->
+  | Op.Detach | Op.Contiguous_backward | Op.After | Op.Load | Op.Copy | Op.Store
+  | Op.End | Op.Call ->
       shape_opt (src0 ())
   | Op.Bitcast -> (
       let out_sz = Dtype.itemsize (dtype u)
@@ -294,9 +316,8 @@ and compute_shape u : sint list option =
       in
       Some (movement_shape u ps)
   | op when Op.Set.mem op Op.Set.unary || op = Op.Cast ->
-      (match src u with
-      | [ _ ] -> ()
-      | _ -> invalid_argf "%s needs one source" (Op.name op));
+      if List.compare_length_with (src u) 1 <> 0 then
+        invalid_argf "%s needs one source" (Op.name op);
       shape_opt (src0 ())
   | op when Op.Set.mem op Op.Set.broadcastable ->
       let shapes =
@@ -321,18 +342,26 @@ and movement_shape u ps =
   let bad what =
     invalid_argf "invalid %s %s for %s" (Op.name (op u)) what (repr_shape ps)
   in
-  let ok = Sint.resolve ?default:None in
+  let holds c = Sint.resolve c in
   (* A size is a number: one that holds Invalid, such as the size of a shrink
      whose bounds carry a validity, evaluates to none. *)
   let numbers s =
     List.iter
       (function
         | Sym d when List.exists is_invalid (toposort ~calls:Skip d) ->
-            invalid_argf "%s of sizes %s, one holding Invalid, which is no number"
-              (Op.name (op u)) (repr_shape s)
+            invalid_argf
+              "%s of sizes %s, one holding Invalid, which is no number"
+              (Op.name (op u))
+              (repr_shape s)
         | _ -> ())
       s;
     s
+  in
+  (* The sizes of a pad or shrink whose bounds each [fits] an axis of [ps]. *)
+  let within what bounds fits =
+    if List.compare_lengths ps bounds <> 0 || not (List.for_all2 fits ps bounds)
+    then bad what;
+    numbers (List.map snd bounds)
   in
   match op u with
   | Op.Reduce -> (
@@ -344,7 +373,7 @@ and movement_shape u ps =
   | _ -> (
       match marg u with
       | Reshape s ->
-          if not (List.for_all (fun x -> ok Sint.(x >= Int 0)) s) then
+          if not (List.for_all (fun x -> holds Sint.(x >= Int 0)) s) then
             invalid_argf "a shape cannot hold negative sizes: %s" (repr_shape s);
           if Sint.resolve ~default:false Sint.(prod ps <> prod s) then
             invalid_argf "cannot reshape %s to %s" (repr_shape ps)
@@ -356,29 +385,15 @@ and movement_shape u ps =
           then bad (repr_tuple (List.map string_of_int order));
           List.map (List.nth ps) order
       | Pad bounds ->
-          if
-            List.length ps <> List.length bounds
-            || not
-                 (List.for_all2
-                    (fun s (o, sz) ->
-                      ok Sint.(sz >= Int 0)
-                      && ok Sint.(o >= Int 0)
-                      && ok Sint.(o + s <= sz))
-                    ps bounds)
-          then bad "padding";
-          numbers (List.map snd bounds)
+          within "padding" bounds (fun s (o, sz) ->
+              holds Sint.(sz >= Int 0)
+              && holds Sint.(o >= Int 0)
+              && holds Sint.(o + s <= sz))
       | Shrink bounds ->
-          if
-            List.length ps <> List.length bounds
-            || not
-                 (List.for_all2
-                    (fun s (o, sz) ->
-                      ok Sint.(o >= Int 0)
-                      && ok Sint.(sz >= Int 0)
-                      && ok Sint.(o + sz <= s))
-                    ps bounds)
-          then bad "bounds";
-          numbers (List.map snd bounds))
+          within "bounds" bounds (fun s (o, sz) ->
+              holds Sint.(o >= Int 0)
+              && holds Sint.(sz >= Int 0)
+              && holds Sint.(o + sz <= s)))
 
 let ndim u = List.length (shape u)
 let numel u = Sint.prod (shape u)
@@ -388,7 +403,7 @@ let max_numel u = size_of (max_shape u)
 (* Movement *)
 
 let shape_to_shape_arg (arg : sint list) =
-  let src = List.map (function Int n -> int n | Sym u -> u) arg in
+  let src = List.map Sint.node arg in
   List.iter
     (fun x ->
       if not (Dtype.is_int (dtype x)) then
@@ -448,8 +463,7 @@ let reshape u new_shape =
 
 let permute u order =
   let order = List.map (resolve_dim u) order in
-  let n = ndim u in
-  if List.sort Int.compare order <> List.init n Fun.id then
+  if List.sort Int.compare order <> List.init (ndim u) Fun.id then
     invalid_argf "%s is not a permutation"
       (repr_tuple (List.map string_of_int order));
   mop u (Permute order)
@@ -484,6 +498,7 @@ let rec broadcast_to u new_shape =
       mop squeezed (Expand (List.map (List.nth new_shape) expand_at))
     in
     let order = expand_at @ kept in
+    (* The inverse of [order]: where each axis moved, to move it back. *)
     let place i = Option.get (List.find_index (Int.equal i) order) in
     permute expanded (List.init (List.length order) place)
   end
@@ -513,6 +528,10 @@ let shrink u bounds =
 let shrink_to u new_shape =
   shrink u (List.map (Option.map (fun ns -> (Int 0, ns))) new_shape)
 
+(* [None] for each axis of [u] but [axis], which is [Some p]. *)
+let at_axis u axis p =
+  List.init (ndim u) (fun i -> if i = axis then Some p else None)
+
 let movement_pad u pads =
   check_rank u "padding" pads;
   mop u
@@ -522,18 +541,15 @@ let movement_pad u pads =
           pads (shape u)))
 
 let const_like ?dtype u c =
-  let ret = const ?dtype:(Some (Option.value dtype ~default:(Ops.dtype u))) c in
+  let ret = const ~dtype:(Option.value dtype ~default:(Ops.dtype u)) c in
   match shape_opt u with Some (_ :: _ as s) -> mop ret (Expand s) | _ -> ret
 
 let pad ?(value = `Int Bigint.zero) u padding =
   let pads = List.map (Option.value ~default:(Int 0, Int 0)) padding in
   check_rank u "padding" pads;
-  let has_neg =
-    not
-      (List.for_all
-         (fun p -> Sint.resolve Sint.(p >= Int 0))
-         (List.concat_map (fun (b, a) -> [ b; a ]) pads))
-  in
+  (* Negative padding shrinks first, then the rest pads. *)
+  let negative p = not (Sint.resolve Sint.(p >= Int 0)) in
+  let has_neg = List.exists (fun (b, a) -> negative b || negative a) pads in
   let x, pads =
     if not has_neg then (u, pads)
     else
@@ -605,13 +621,13 @@ let transpose u a b =
   permute u
     (List.init (ndim u) (fun i -> if i = a then b else if i = b then a else i))
 
-(* A flip of an axis of size n is made of the other movements. The axis is
-   moved to the front; its n values are padded and reshaped so that value i
-   lies at row i, column n - 1 - i of an m x m square; the square is transposed
-   and its anti-diagonal read back, which puts value i at n - 1 - i. Index
-   arithmetic folds the result to that index. An axis whose size may be below
-   2 is taken as m = n + 2 and cropped back, and so is an axis of the rest
-   whose size may be 0, so that every reshape keeps its elements. *)
+(* A flip of an axis of size n is made of the other movements. The axis is moved
+   to the front; its n values are padded and reshaped so that value i lies at
+   row i, column n - 1 - i of an m x m square; the square is transposed and its
+   anti-diagonal read back, which puts value i at n - 1 - i. Index arithmetic
+   folds the result to that index. An axis whose size may be below 2 is taken as
+   m = n + 2 and cropped back, and so is an axis of the rest whose size may be
+   0, so that every reshape keeps its elements. *)
 let flip u axes =
   let axes = List.map (resolve_dim u) axes in
   if ndim u = 0 && axes <> [] then invalid_arg "a scalar has no axis to flip";
@@ -670,11 +686,7 @@ let split ?(axis = 0) u sizes =
   if total <> n then
     invalid_argf "sizes that sum to %d split an axis of %d elements" total n;
   let cut (lo, pieces) k =
-    let bounds =
-      List.init (ndim u) (fun i ->
-          if i = axis then Some (Int lo, Int (lo + k)) else None)
-    in
-    (lo + k, shrink u bounds :: pieces)
+    (lo + k, shrink u (at_axis u axis (Int lo, Int (lo + k))) :: pieces)
   in
   List.rev (snd (List.fold_left cut (0, []) sizes))
 
@@ -696,6 +708,18 @@ let repeat u repeats =
     (expand (reshape u unsqueezed) expanded)
     (List.map (fun (r, s) -> Sint.(Int r * s)) pairs)
 
+(* A pooled axis: its kernel's size, stride and dilation, the input's [size],
+   the number of [windows] along it, and the factor that [scale]s the input so
+   that a stride can be cut from it. *)
+type pooled = {
+  kernel : int;
+  stride : int;
+  dilation : int;
+  size : sint;
+  windows : sint;
+  scale : sint;
+}
+
 let pool ?stride ?dilation u kernel =
   let n = List.length kernel in
   let given = function Some l -> l | None -> List.init n (fun _ -> 1) in
@@ -705,71 +729,67 @@ let pool ?stride ?dilation u kernel =
   if List.length stride <> n || List.length dilation <> n then
     invalid_arg "one stride and one dilation per kernel axis";
   let lead = ndim u - n in
-  let noop = List.take lead (shape u)
-  and keep = List.init lead (fun _ -> None) in
-  let axes =
-    List.map2
-      (fun (k, s) (d, i) -> (k, s, d, i))
+  let noop = List.take lead (shape u) and keep = List.init lead (fun _ -> None) in
+  let dims =
+    List.combine
       (List.combine kernel stride)
       (List.combine dilation (List.drop lead (shape u)))
   in
-  let reach (k, _, d, _) = d * (k - 1) in
+  let reach k d = d * (k - 1) in
   List.iter
-    (fun ((_, _, _, i) as a) ->
-      let need = reach a + 1 in
+    (fun ((k, _), (d, i)) ->
+      let need = reach k d + 1 in
       if not (Sint.resolve Sint.(Int need <= i)) then
         invalid_arg "kernel size cannot be greater than actual input size")
-    axes;
+    dims;
   let ceildiv a b = Sint.((a + b - Int 1) // b) in
-  let o =
-    List.map
-      (fun ((_, s, _, i) as a) -> ceildiv Sint.(i - Int (reach a)) (Int s))
-      axes
+  let pooled ((kernel, stride), (dilation, size)) =
+    let windows =
+      ceildiv Sint.(size - Int (reach kernel dilation)) (Int stride)
+    in
+    let scale =
+      smax [ Int 1; ceildiv Sint.((windows * Int stride) - Int dilation) size ]
+    in
+    { kernel; stride; dilation; size; windows; scale }
   in
-  (* Scales the input so that a stride can be cut from it. *)
-  let f =
-    List.map2
-      (fun (_, s, d, i) o ->
-        smax [ Int 1; ceildiv Sint.((o * Int s) - Int d) i ])
-      axes o
+  let axes = List.map pooled dims in
+  let row a = Sint.((a.size * a.scale) + Int a.dilation) in
+  let span a = Sint.(Int a.kernel * row a) in
+  let repeats a =
+    match ceildiv (span a) a.size with
+    | Int r -> r
+    | Sym _ -> invalid_arg "a symbolic pool needs a concrete repeat"
   in
-  let each g = List.map2 (fun a (o, f) -> g a o f) axes (List.combine o f) in
-  let span (k, _, d, i) f = Sint.(Int k * ((i * f) + Int d)) in
+  let x = repeat u (List.map (fun _ -> 1) noop @ List.map repeats axes) in
+  let x = shrink_to x (keep @ List.map (fun a -> Some (span a)) axes) in
   let x =
-    repeat u
-      (List.map (fun _ -> 1) noop
-      @ each (fun ((_, _, _, i) as a) _ f ->
-          match ceildiv (span a f) i with
-          | Int r -> r
-          | Sym _ -> invalid_arg "a symbolic pool needs a concrete repeat"))
+    reshape x (noop @ List.concat_map (fun a -> [ Int a.kernel; row a ]) axes)
   in
-  let x = shrink_to x (keep @ each (fun a _ f -> Some (span a f))) in
+  let x =
+    shrink_to x
+      (keep
+      @ List.concat_map
+          (fun a ->
+            [ Some (Int a.kernel); Some Sint.(a.windows * Int a.stride) ])
+          axes)
+  in
   let x =
     reshape x
       (noop
-      @ List.concat
-          (each (fun (k, _, d, i) _ f -> [ Int k; Sint.((i * f) + Int d) ])))
+      @ List.concat_map
+          (fun a -> [ Int a.kernel; a.windows; Int a.stride ])
+          axes)
   in
   let x =
     shrink_to x
       (keep
-      @ List.concat
-          (each (fun (k, s, _, _) o _ ->
-               [ Some (Int k); Some Sint.(o * Int s) ])))
+      @ List.concat_map
+          (fun a -> [ Some (Int a.kernel); Some a.windows; Some (Int 1) ])
+          axes)
   in
   let x =
     reshape x
-      (noop @ List.concat (each (fun (k, s, _, _) o _ -> [ Int k; o; Int s ])))
-  in
-  let x =
-    shrink_to x
-      (keep
-      @ List.concat
-          (each (fun (k, _, _, _) o _ -> [ Some (Int k); Some o; Some (Int 1) ]))
-      )
-  in
-  let x =
-    reshape x (noop @ List.concat (each (fun (k, _, _, _) o _ -> [ Int k; o ])))
+      (noop @ List.concat_map (fun a -> [ Int a.kernel; a.windows ]) axes)
   in
   permute x
     (List.init lead Fun.id
@@ -829,26 +849,16 @@ let rop u op axes =
     in
     if axes <> reduce_axes then reshape ret kept else ret
 
-(* Data types *)
-
-let nbytes u =
-  match numel u with
-  | Int n -> n * element_size u
-  | Sym s -> Bigint.to_int (to_z s) * element_size u
-
 let cat ?(axis = 0) u rest =
   let axis = resolve_dim u axis in
   let s = shape u in
+  let off_axis = List.filteri (fun i _ -> i <> axis) in
   List.iter
     (fun x ->
       let sx = shape x in
       if
-        List.length sx <> List.length s
-        || not
-             (List.for_all2
-                (fun (i, a) b -> i = axis || equal_sint a b)
-                (List.mapi (fun i a -> (i, a)) s)
-                sx)
+        List.compare_lengths sx s <> 0
+        || not (equal_shape (off_axis sx) (off_axis s))
       then
         invalid_argf "cannot concatenate %s and %s" (repr_shape s)
           (repr_shape sx))
@@ -868,25 +878,23 @@ let cat ?(axis = 0) u rest =
     let padded =
       List.mapi
         (fun i x ->
-          pad x
-            (List.init (ndim x) (fun j ->
-                 if j = axis then
-                   let next = List.nth starts (i + 1) in
-                   Some (List.nth starts i, Sint.(total - next))
-                 else None)))
+          let next = List.nth starts (i + 1) in
+          pad x (at_axis x axis (List.nth starts i, Sint.(total - next))))
         all
     in
     usum (List.hd padded) (List.tl padded)
+
+(* Data types *)
+
+let nbytes u =
+  let n = match numel u with Int n -> n | Sym s -> Bigint.to_int (to_z s) in
+  n * element_size u
 
 (* Running operations *)
 
 (* Chunks of 16: each element reduces a window of at most 16 elements, and each
    factor of 16 in the axis's length adds a stage. *)
 let split_cumalu = 16
-
-(* [None] for each axis of [u] but [axis], which is [Some p]. *)
-let at_axis u axis p =
-  List.init (ndim u) (fun i -> if i = axis then Some p else None)
 
 let running_size u axis =
   match List.nth (shape u) axis with
@@ -904,16 +912,17 @@ let pooled_cumalu u op =
     op
     [ last + 1 ]
 
-let combiner op =
-  if Op.equal op Op.Add then add
-  else if Op.equal op Op.Mul then mul
-  else maximum
+let combiner = function
+  | Op.Add -> add
+  | Op.Mul -> mul
+  | Op.Max -> maximum
+  | op -> invalid_argf "%s has no running form" (Op.name op)
 
 (* The running [op] along the last axis of [t], past 16 elements: chunks of 16
    from the axis's first element, each combined with the running [op] of the
    chunks' last elements before it. Chunks start at the axis's first element so
-   that an element's chunk, and the order of its operations, depend on its
-   index alone. *)
+   that an element's chunk, and the order of its operations, depend on its index
+   alone. *)
 let rec scan ~dense t op =
   let last = ndim t - 1 in
   let s = running_size t last in
@@ -926,14 +935,12 @@ let rec scan ~dense t op =
     let span = q * split_cumalu in
     (* Dense, the first stage runs over the axis's full chunks alone, whose
        loads are those of whole rows, and the tail joins after; otherwise the
-       last chunk is padded after, which the later stages, 16 times smaller,
-       can afford. *)
+       last chunk is padded after, which the later stages, 16 times smaller, can
+       afford. *)
     let body, n =
       if r = 0 then (t, q)
       else if dense then (along t 0 span, q)
-      else
-        ( pad ~value t (at_axis t last (Int 0, Int (split_cumalu - r))),
-          q + 1 )
+      else (pad ~value t (at_axis t last (Int 0, Int (split_cumalu - r))), q + 1)
     in
     let chunks =
       pooled_cumalu (unflatten body last [ Int n; Int split_cumalu ]) op
@@ -954,8 +961,8 @@ let rec scan ~dense t op =
     else if not dense then along whole 0 s
     else
       (* The tail runs as a chunk of its own and joins the full chunks by [op]
-         with its identity, which changes only a zero sum's sign or a
-         maximum's result at a NaN. *)
+         with its identity, which changes only a zero sum's sign or a maximum's
+         result at a NaN. *)
       let tail = along t span s in
       let tail =
         pad ~value tail (at_axis tail last (Int 0, Int (split_cumalu - r)))
@@ -969,6 +976,7 @@ let rec scan ~dense t op =
 
 let cumalu u axis op =
   let axis = resolve_dim u axis and last = ndim u - 1 in
+  (* A symbolic axis raises, even where another axis is empty. *)
   ignore (running_size u axis);
   if List.exists (fun d -> equal_sint d (Int 0)) (shape u) then u
   else transpose (scan ~dense:true (transpose u axis last) op) axis last
@@ -984,13 +992,12 @@ let pooled_run = 1518500249
 let longest_arange = max_int - (1 lsl 30)
 
 (* The [n] elements [start + i * step], of type [dt]. Past [pooled_run] they are
-   laid out in rows of [b] elements, [b] the power of two with
-   [b² <= n < 4b²]: a row's first element is an element of the run by
-   [b * step], to which the run by [step] of the offsets along the row is
-   added. The first elements are elements of the arange, and the offsets,
-   fewer than [b <= √n] steps, are far within [dt], so every element is
-   exact in an integer type, an unsigned one wrapping as it does in the
-   running sum. *)
+   laid out in rows of [b] elements, [b] the power of two with [b² <= n < 4b²]:
+   a row's first element is an element of the run by [b * step], to which the
+   run by [step] of the offsets along the row is added. The first elements are
+   elements of the arange, and the offsets, fewer than [b <= √n] steps, are far
+   within [dt], so every element is exact in an integer type, an unsigned one
+   wrapping as it does in the running sum. *)
 let rec run ~start ~step dt n =
   if n <= pooled_run then
     let before = Bigint.(sub (of_int start) (of_int step)) in
@@ -1010,8 +1017,8 @@ let arange ?(start = 0) ?(step = 1) ?dtype stop =
   let z = Bigint.of_int in
   let count = Bigint.(ceildiv (sub (z stop) (z start)) (z step)) in
   if Bigint.(gt count (z longest_arange)) then
-    invalid_argf "an arange [%d, %d) by %d has more than %d elements" start
-      stop step longest_arange;
+    invalid_argf "an arange [%d, %d) by %d has more than %d elements" start stop
+      step longest_arange;
   let n = if Bigint.sign count <= 0 then 0 else Bigint.to_int count in
   (* The bounds of the elements, [start] and the last; an empty arange's are
      tinygrad's, [start] and [stop - step]. *)
@@ -1022,9 +1029,7 @@ let arange ?(start = 0) ?(step = 1) ?dtype stop =
     in
     if step > 0 then (z start, last) else (last, z start)
   in
-  let dt =
-    match dtype with Some dt -> dt | None -> Dtype.commit_int lo hi
-  in
+  let dt = match dtype with Some dt -> dt | None -> Dtype.commit_int lo hi in
   if Value.(`Int lo < Dtype.min dt) || Value.(Dtype.max dt < `Int hi) then
     invalid_argf "arange [%d, %d) is not representable in %s" start stop
       (repr_dtype dt);
@@ -1055,13 +1060,13 @@ let is_variable u =
 
 let rec divides u (n : Bigint.t) =
   if Bigint.equal n Bigint.one then Some u
+  else if is_literal u then
+    let x = as_value (Dtype.const (dtype u) (value u)) and n = `Int n in
+    if Value.(x % n = of_int 0) then
+      Some (const_like u (Value.(x // n) :> Dtype.const))
+    else None
   else
     match op u with
-    | _ when is_literal u ->
-        let x = as_value (Dtype.const (dtype u) (value u)) and n = `Int n in
-        if Value.(x % n = of_int 0) then
-          Some (const_like u (Value.(x // n) :> Dtype.const))
-        else None
     | Op.Add -> (
         match (divides (nth u 0) n, divides (nth u 1) n) with
         | Some d0, Some d1 -> Some (add d0 d1)
@@ -1088,33 +1093,34 @@ let elements counts =
 let product start terms = List.fold_left mul start terms
 
 let gcd us =
+  let pop u = pop_const ~op:Op.Mul u in
+  let factor_counts u = count_terms (split_uop (fst (pop u)) Op.Mul) in
   match us with
   | [] -> invalid_arg "gcd of nothing"
-  | first_u :: _ ->
-      let popped = List.map (pop_const ~op:Op.Mul) us in
+  | u0 :: rest ->
       let common =
         List.fold_left
-          (fun acc (term, _) ->
-            let c = count_terms (split_uop term Op.Mul) in
+          (fun acc u ->
+            let c = factor_counts u in
             List.filter_map
               (fun (u, n) ->
                 match List.assq_opt u c with
                 | Some m when min n m > 0 -> Some (u, min n m)
                 | _ -> None)
               acc)
-          (count_terms (split_uop (fst (List.hd popped)) Op.Mul))
-          (List.tl popped)
+          (factor_counts u0) rest
       in
       let factors =
         if List.is_empty common then List.map const_factor us
-        else List.map (fun (_, c) -> integer c) popped
+        else List.map (fun u -> integer (snd (pop u))) us
       in
       (* The coefficient is a number, a scalar whatever the shape of [us]: a
          broadcast 1 would not read as 1, and divides no term. *)
-      product
-        (const ~dtype:(dtype first_u)
-           (`Int (List.fold_left Bigint.gcd Bigint.zero factors)))
-        (elements common)
+      let coefficient =
+        const ~dtype:(dtype u0)
+          (`Int (List.fold_left Bigint.gcd Bigint.zero factors))
+      in
+      product coefficient (elements common)
 
 let rec divide_exact u d =
   if u == d then Some (const_like u (`Int Bigint.one))
@@ -1227,7 +1233,7 @@ let compiled (s : sint) var =
         | _ when alu_param n ->
             let read = var n in
             fun env -> `Int (Bigint.of_int (read env))
-        (* an after is its first source: the rest only order it *)
+        (* An after is its first source: the rest only order it. *)
         | Op.After -> compute (first (op n) (src n))
         | Op.Cast ->
             let x = compute (first (op n) (src n)) in
@@ -1300,25 +1306,15 @@ let sym_infer s vars =
 (* Graph construction that rewrites *)
 
 let contract u rs =
-  List.iter
-    (fun r ->
-      if not (Axis_type.equal (axis_type r) Axis_type.Upcast) then
-        invalid_arg "contracted ranges must be upcast")
-    rs;
-  let rec product = function
-    | [] -> [ [] ]
-    | r :: rest ->
-        let n = Value.to_int (vmax r) + 1 in
-        List.concat_map
-          (fun i -> List.map (fun t -> i :: t) (product rest))
-          (List.init n Fun.id)
+  let upcast r = Axis_type.equal (axis_type r) Axis_type.Upcast in
+  if not (List.for_all upcast rs) then
+    invalid_arg "contracted ranges must be upcast";
+  let values r = List.init (Value.to_int (vmax r) + 1) Fun.id in
+  let at idx =
+    let value r i = (r, const_like r (`Int (Bigint.of_int i))) in
+    substitute ~calls:Skip ~pass:Fixed_point u (List.map2 value rs idx)
   in
-  stack
-    (List.map
-       (fun idx ->
-         substitute ~calls:Skip ~pass:Fixed_point u
-           (List.map2 (fun r i -> (r, const_like r (`Int (Bigint.of_int i)))) rs idx))
-       (product rs))
+  stack (List.of_seq (Seq.map at (cartesian (List.map values rs))))
 
 (* Symbolic rules *)
 
@@ -1417,14 +1413,6 @@ let all_ones x n =
 
 (* [first_rule rules] is the result of the first rule that applies. *)
 let first_rule = List.find_map (fun rule -> rule ())
-
-(* itertools.product: the first list varies slowest. *)
-let rec cartesian = function
-  | [] -> Seq.return []
-  | xs :: rest ->
-      Seq.flat_map
-        (fun x -> Seq.map (List.cons x) (cartesian rest))
-        (List.to_seq xs)
 
 (* Memoised on index nodes, for as long as the node lives; compilation runs on
    domains, so the table is locked. *)
