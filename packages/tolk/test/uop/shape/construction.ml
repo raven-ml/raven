@@ -523,6 +523,12 @@ let movement =
           rejects (fun () -> Shape.split p [ 1; 2 ]));
       test "repeat raises for a negative repeat" (fun () ->
           rejects (fun () -> Shape.repeat (param [ 1 ] 1 Float32) [ -1 ]));
+      test "pool raises for a stride or a dilation below 1" (fun () ->
+          let p = param [ 4 ] 0 Float32 in
+          rejects (fun () -> Shape.pool ~stride:[ 0 ] p [ 1 ]);
+          rejects (fun () -> Shape.pool ~stride:[ -1 ] p [ 1 ]);
+          rejects (fun () -> Shape.pool ~dilation:[ 0 ] p [ 2 ]);
+          rejects (fun () -> Shape.pool ~dilation:[ -1 ] p [ 2 ]));
       test "cat raises for shapes that differ off its axis" (fun () ->
           rejects (fun () -> Shape.cat p [ param [ 2; 4; 4 ] 1 Float32 ]));
       prop

@@ -359,8 +359,8 @@ val pool : ?stride:int list -> ?dilation:int list -> Ops.t -> int list -> Ops.t
     without padding.
 
     Raises [Invalid_argument] if [u] has fewer axes than [kernel], if [stride]
-    or [dilation] do not have one entry per kernel axis, or if a dilated kernel
-    is longer than its axis. *)
+    or [dilation] do not have one entry per kernel axis or have one below [1],
+    or if a dilated kernel is longer than its axis. *)
 
 val cat : ?axis:int -> Ops.t -> Ops.t list -> Ops.t
 (** [cat ~axis u rest] concatenates [u :: rest] along [axis] (default [0]).

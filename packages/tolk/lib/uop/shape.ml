@@ -728,6 +728,8 @@ let pool ?stride ?dilation u kernel =
     invalid_argf "cannot pool %s with %d kernel axes" (repr_shape (shape u)) n;
   if List.length stride <> n || List.length dilation <> n then
     invalid_arg "one stride and one dilation per kernel axis";
+  if List.exists (fun s -> s < 1) (stride @ dilation) then
+    invalid_arg "a stride and a dilation are at least 1";
   let lead = ndim u - n in
   let noop = List.take lead (shape u) and keep = List.init lead (fun _ -> None) in
   let dims =
