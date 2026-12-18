@@ -14,10 +14,10 @@ module Fixtures = struct
 
      The tokenizers are not committed. download_data.sh fetches them, each
      checked against its SHA-256, into data/, which dune copies beside the
-     executable with the script, as CI does before building. A tokenizer that
-     is not there is read from raven's cache, $RAVEN_CACHE_ROOT/brot (else
+     executable, as CI does before building. A tokenizer that is not there is
+     read from raven's cache, $RAVEN_CACHE_ROOT/brot (else
      $XDG_CACHE_HOME/raven/brot, else ~/.cache/raven/brot), into which the
-     script fetches them first if it lacks it. *)
+     script fetches them when given that directory. *)
   let exe_dir = Filename.dirname Sys.executable_name
 
   let cache =
@@ -32,23 +32,16 @@ module Fixtures = struct
     in
     Filename.concat root "brot"
 
-  let fetch =
-    lazy
-      (let script = Filename.concat exe_dir "download_data.sh" in
-       (* Its progress goes to stderr, out of a report or a list. *)
-       if
-         Sys.command (Filename.quote_command "bash" [ script; cache ] ^ " 1>&2")
-         <> 0
-       then failwith (script ^ " failed"))
-
   let locate name =
     let beside = Filename.concat (Filename.concat exe_dir "data") name in
     let cached = Filename.concat cache name in
     if Sys.file_exists beside then beside
-    else begin
-      if not (Sys.file_exists cached) then Lazy.force fetch;
-      cached
-    end
+    else if Sys.file_exists cached then cached
+    else
+      failwith
+        (Printf.sprintf
+           "%s is missing: packages/brot/bench/download_data.sh %s fetches it"
+           name cache)
 
   let read_file name =
     let path = locate name in
