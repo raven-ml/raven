@@ -33,6 +33,8 @@
     - a conversion of a float to an integer type that does not hold its
       truncation, NaN and infinities included, which C leaves undefined and
       tolk's code generation decides;
+    - a bitcast to a type of another size, which joins or splits the elements of
+      the last axis;
     - an operation that builds a node of neither a literal nor arithmetic, such
       as a movement;
     - an operation with an [`Invalid] operand. *)

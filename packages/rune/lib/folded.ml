@@ -250,8 +250,12 @@ let alu x op rest =
 let cast x dt =
   if varies x then Ops.cast x dt else unary (fun x -> Ops.cast x dt) x
 
+(* A bitcast to a type of another size reads its source's last axis, which a
+   scalar literal lacks. *)
 let bitcast x dt =
-  if varies x then Ops.bitcast x dt else unary (fun x -> Ops.bitcast x dt) x
+  if varies x || Dtype.itemsize (Ops.dtype x) <> Dtype.itemsize dt then
+    Ops.bitcast x dt
+  else unary (fun x -> Ops.bitcast x dt) x
 
 let add = binary Ops.add
 let mul = binary Ops.mul

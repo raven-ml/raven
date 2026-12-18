@@ -441,8 +441,8 @@ let int_values () =
     (List.map show (differing rows ~eq:Int64.equal compiled eager))
 
 (* Conversions: each float of [float_casts] to each integer dtype that holds its
-   truncation, a conversion C defines, and each integer of [int_specials] to
-   each float dtype. *)
+   truncation, a conversion C defines, each integer of [int_specials] to each
+   float dtype, and constants' bits read at another width. *)
 let float_casts =
   [
     0.;
@@ -504,7 +504,30 @@ let conversions () =
           ])
       int_specials
   in
-  let rows = to_ints @ to_floats in
+  let pair dt x v =
+    Nx.broadcast_to [| 1; 2 |] (Nx.cast dt (Nx.full_like x v))
+  in
+  let widths =
+    List.concat_map
+      (fun v ->
+        [
+          ( Printf.sprintf "two float32 %Ld to int64" v,
+            fun x -> Nx.bitcast Nx.int64 (pair Nx.float32 x v) );
+          ( Printf.sprintf "two uint8 %Ld to int16" v,
+            fun x -> Nx.cast Nx.int64 (Nx.bitcast Nx.int16 (pair Nx.uint8 x v))
+          );
+          ( Printf.sprintf "float64 %Ld to two int32" v,
+            fun x ->
+              let halves =
+                Nx.bitcast Nx.int32 (Nx.cast Nx.float64 (Nx.full_like x v))
+              in
+              Nx.sum ~axes:[ 1 ]
+                (Nx.mul (Nx.cast Nx.int64 halves)
+                   (Nx.create Nx.int64 [| 2 |] [| 1L; 3L |])) );
+        ])
+      int_specials
+  in
+  let rows = to_ints @ to_floats @ widths in
   let f x = Nx.mul x (assembled x (List.map (fun (_, g) -> g x) rows)) in
   let x = Nx.full Nx.int64 [| 1 |] 1L in
   let eager = Nx.to_array (f x) and compiled = Nx.to_array (Rune.jit' f x) in
