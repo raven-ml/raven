@@ -155,6 +155,17 @@ let saving =
           equal ~msg:"the file" string "old" (read path);
           equal ~msg:"the directory" (array string) [| "old" |]
             (Sys.readdir dir));
+      test "a directory sync error from the encoder escapes unchanged"
+        (fun () ->
+          let dir = temp_dir () in
+          let path = Filename.concat dir "old" in
+          write path "old";
+          let error = Unix.Unix_error (Unix.EIO, "fsync", dir) in
+          raises error (fun () ->
+              Nx_io_unix.replace path (fun sink ->
+                  Nx_io.Npy.encode (Nx.zeros Nx.int8 [| 4 |]) sink;
+                  raise error));
+          equal string "old" (read path));
       test "a save refused by its encoder leaves the file as it was" (fun () ->
           let dir = temp_dir () in
           let path = Filename.concat dir "old" in
@@ -174,9 +185,10 @@ let saving =
           Sys.mkdir path 0o755;
           write (Filename.concat path "occupant") "";
           let message =
-            match save s path with
+            match Nx_io_unix.replace path (s.save (host s)) with
             | Ok () -> fail "the rename over a directory was not refused"
-            | Error m -> m
+            | Error (`Replaced m) -> failf "reported a replacement: %s" m
+            | Error (`Unchanged m) -> m
           in
           let kept =
             List.filter (( <> ) "x") (Array.to_list (Sys.readdir dir))

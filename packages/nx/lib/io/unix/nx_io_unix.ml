@@ -17,10 +17,6 @@ let load path f =
 
 (* Saving *)
 
-(* What the encoder raised, carried out of [Rig_disk.replace] past the handler
-   that names [path] in the replace's own failures. *)
-exception Encoder of exn * Printexc.raw_backtrace
-
 (* A write of the sink that failed, with why, tagged with the [ended] flag of
    the save whose sink it was: that save returns it, and any other save it
    passes through, as when an encoder writes to the sinks of two nested saves,
@@ -36,21 +32,25 @@ let sink path fd ended b =
   with Unix.Unix_error (e, _, _) ->
     raise (Write (ended, named path (Unix.error_message e)))
 
-let save path f =
+let replace path f =
   let ended = ref false in
   let encode fd =
     Fun.protect ~finally:(fun () -> ended := true) @@ fun () ->
-    try f (sink path fd ended) with
-    | Write (s, _) as e when s == ended -> raise e
-    | e -> raise (Encoder (e, Printexc.get_raw_backtrace ()))
+    f (sink path fd ended)
   in
-  match Rig_disk.replace path encode with
-  | () -> Ok ()
-  | exception Encoder (e, bt) -> Printexc.raise_with_backtrace e bt
-  | exception Write (s, why) when s == ended -> Error why
-  | exception Unix.Unix_error (e, "rename", file) ->
+  let message e = path ^ ": " ^ Unix.error_message e in
+  match Rig_disk.try_replace path encode with
+  | Ok () -> Ok ()
+  | exception Write (s, why) when s == ended -> Error (`Unchanged why)
+  | Error (`File (e, _, _)) -> Error (`Unchanged (message e))
+  | Error (`Rename (e, file)) ->
       Error
-        (Printf.sprintf "%s: cannot be replaced (%s); the new file is %s" path
-           (Unix.error_message e) file)
-  | exception Unix.Unix_error (e, _, _) ->
-      Error (path ^ ": " ^ Unix.error_message e)
+        (`Unchanged
+           (Printf.sprintf "%s: cannot be replaced (%s); the new file is %s"
+              path (Unix.error_message e) file))
+  | Error (`Directory (e, _)) -> Error (`Replaced (message e))
+
+let save path f =
+  match replace path f with
+  | Ok () -> Ok ()
+  | Error (`Unchanged msg | `Replaced msg) -> Error msg

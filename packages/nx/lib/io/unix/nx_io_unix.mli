@@ -70,3 +70,16 @@ val save : string -> (Nx_io.sink -> unit) -> (unit, string) result
     and names it in [msg], or a failed sync of the directory, after the rename.
     What [f] raises passes unchanged, leaving [path] as it was and nothing
     beside it. *)
+
+val replace :
+  string ->
+  (Nx_io.sink -> unit) ->
+  (unit, [ `Unchanged of string | `Replaced of string ]) result
+(** [replace path f] is {!save}[ path f] with the outcome of the rename on
+    error. [Error (`Unchanged msg)] means this call did not replace [path].
+    [Error (`Replaced msg)] means it replaced [path] but could not sync the
+    directory. In both cases [msg] is the error of {!save}.
+
+    The outcome describes this call alone. A caller coordinating several files
+    must exclude concurrent changes. What [f] raises passes unchanged. A signal
+    handler that raises as the replacement returns gives no outcome. *)
