@@ -1170,6 +1170,27 @@ let local_batched_product threads =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index out [ at i j ]) r) [ l; i; j ] ]
 
+(* Two float32 sums of float16 products over one range [k], of [out0[i, j]] and
+   [out1[i, j]]: [a[i, k] * b[k, j]] and [a[i, k] * c[k, j]], each range of 32.
+   Both reductions close a core's K. *)
+let products_sharing_k () =
+  let n = 32 in
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int n) [ 1 ]
+  and k = Ops.range ~axis_type:Weak (Int n) [ 2 ] in
+  let at x y = Ops.O.((x * Ops.int n) + y) in
+  let param slot dt = Shape.param ~shape:[ Int (n * n) ] slot dt in
+  let a = param 2 Float16 and b = param 3 Float16 and c = param 4 Float16 in
+  let load x idx = Ops.cast (Ops.load (Ops.index x [ idx ]) []) Float32 in
+  let product w =
+    Ops.reduce Ops.O.(load a (at i k) * load w (at k j)) Op.Add [ k ]
+  in
+  let store slot w =
+    Ops.store (Ops.index (param slot Float32) [ at i j ]) (product w)
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.group [ store 0 b; store 1 c ]) [ i; j ] ]
+
 (* Steps: each is the optimisation it makes of the kernel it is given. *)
 
 (* A group of [n] threads of the first reduce axis, of the reduction of type
@@ -1530,10 +1551,23 @@ let fuzzer =
      writes"
     fuzzed_program fuzz
 
+let shared_k =
+  test
+    "a tensor core whose K two reductions close is refused, leaving the kernel \
+     as it was" (fun () ->
+      let k = K.v (products_sharing_k ()) (target_renderer sm_89) in
+      let before = K.ast k in
+      equal
+        (result (list Uops.uop) string)
+        (Error "2 reductions run over the tensor core's K axis, not one")
+        (K.apply_opt k tc);
+      equal Uops.uop before (K.ast k))
+
 let applying =
   group "apply_opt"
     [
       refusals;
+      shared_k;
       range_types;
       padding;
       workgroups;

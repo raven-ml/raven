@@ -1137,12 +1137,11 @@ module Scheduler = struct
         | exception Refused _ ->
             k.ast <- saved;
             None
-        | ne -> (
-            match if use_tc <> 2 then use_wmma k tc ~swapped axes ne with
-            | exception Refused _ ->
-                k.ast <- saved;
-                None
-            | () -> Some (Array.to_list axes))
+        | ne ->
+            (* Outside the handler: several reductions closing K refuse every
+               core alike, so the next is not tried. *)
+            if use_tc <> 2 then use_wmma k tc ~swapped axes ne;
+            Some (Array.to_list axes)
 
   and use_wmma k (tc : Tc.t) ~swapped axes ne =
     let ne_of c = snd (List.find (fun (b, _) -> Tc.equal_bit b c) ne) in
@@ -1243,9 +1242,12 @@ module Scheduler = struct
     go 0 l
 
   let apply_opt ?append_opt k opt =
+    let saved = k.ast in
     match apply ?append_opt k opt with
     | axes -> Ok axes
-    | exception Refused msg -> Error msg
+    | exception Refused msg ->
+        k.ast <- saved;
+        Error msg
 
   let get_optimized_ast ?name_override k =
     let name =

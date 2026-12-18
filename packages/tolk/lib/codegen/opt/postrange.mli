@@ -232,8 +232,7 @@ module Scheduler : sig
       first.
 
       It is [Error] with the reason if [opt] does not apply, leaving [k] as it
-      was unless a tensor core's reduction is found ambiguous after its axes are
-      split. It does not apply when its axis is out of range, a split's target
+      was. It does not apply when its axis is out of range, a split's target
       cannot come from its axis's role or its axis's trips are not known at
       launch ({!Ops.known_at_launch}), as [j < 4 (i + 1)]'s, its axis takes no
       lanes for an upcast or no threads for a local split
@@ -254,9 +253,9 @@ module Scheduler : sig
       quadruple, or holds an effect a guard cannot make a no-op: a call or a
       store not through an {!Op.Index}; or no tensor core fits, as none does a
       kernel where a range's bound reads an axis, one with an opaque operation,
-      or one whose reduction runs inside a loop a back edge repeats. Raises
-      [Invalid_argument] if the shared memory a split needs depends on a
-      symbolic size and cannot be decided. *)
+      one whose reduction runs inside a loop a back edge repeats, or one whose K
+      axis several reductions close. Raises [Invalid_argument] if the shared
+      memory a split needs depends on a symbolic size and cannot be decided. *)
 
   val get_optimized_ast : ?name_override:string -> t -> Ops.t
   (** [get_optimized_ast ~name_override k] is [k]'s kernel with its argument
