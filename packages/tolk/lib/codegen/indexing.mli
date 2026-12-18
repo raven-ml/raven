@@ -112,6 +112,11 @@ val kernel_boundary : Ops.t -> bool
 (** [kernel_boundary u] is whether a kernel reads [u] as storage computed before
     it: storage, a kept stage, or a state or a reshape of either. *)
 
+val run_of_stored : Ops.t -> bool
+(** [run_of_stored u] is whether [u] is a run ({!Shape.is_run}) of what
+    {!kernel_boundary} holds of: {!Shape.run_of_storage} once stages are stored.
+*)
+
 val region : Ops.t -> Ops.t list
 (** [region v] is the nodes the value [v] computes before it reads storage or a
     stage in global memory, sources first. A stage in a kernel's own memory is

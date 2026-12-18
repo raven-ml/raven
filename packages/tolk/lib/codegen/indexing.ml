@@ -227,6 +227,8 @@ let region v =
     ~gate:(fun u -> not (kernel_boundary u || is_removable u))
     v
 
+let run_of_stored u = is_run u && kernel_boundary (nth u 0)
+
 (* [u] with [subs] in the nodes whose ranges they replace: the others are shared
    as they are. *)
 let pm_reached =

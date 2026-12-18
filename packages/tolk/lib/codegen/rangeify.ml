@@ -142,18 +142,18 @@ let pp_start ppf (align, phase) =
   else Format.fprintf ppf "%d bytes past a %d-byte boundary" phase align
 
 (* Whether the argument [a] of the call [c] is one [c] takes as it is: storage
-   or a state of it, a variable, a run of storage ({!Shape.run_of_storage}), a
-   call's result or a load, and a scalar of a precompiled call. A run through
-   other movements is one shrink of the storage by then: preparing the graph
-   makes it one ({!Prepare.prepare_rangeify}). *)
+   or a state of it, a stage, a run of either ({!Indexing.run_of_stored}), a
+   variable, a call's result or a load, and a scalar of a precompiled call. A
+   run through other movements is one shrink of the storage by then: preparing
+   the graph makes it one ({!Prepare.prepare_rangeify}). *)
 let passed c a =
   let precompiled = match arg c with Call i -> i.precompile | _ -> false in
-  has_buffer_identity ~after_ok:true a
+  kernel_boundary a
   || is_scalar_param (without_after a)
   || op a = Op.Load
   || op a = Op.Call
   || (precompiled && addrspace a = Some Dtype.Alu && shape a = [])
-  || Shape.run_of_storage a
+  || run_of_stored a
 
 (* How the call [c] can take the argument [s]: as it is; as it is, but from the
    start its parameter assumes, the one named, where [s] starts elsewhere; or as
@@ -243,10 +243,7 @@ let stored_arguments c =
                  i pp_shape (shape a) why)
         (* Scheduling copies storage written elsewhere, once each trip in a
            loop: stored here, the copy would be made once. *)
-        | None
-          when has_buffer_identity ~after_ok:true s
-               && Shape.reads_storage_written c i ->
-            None
+        | None when kernel_boundary s && Shape.reads_storage_written c i -> None
         | None -> Some s)
   in
   List.filter_map Fun.id (List.mapi stored (List.tl (src c)))

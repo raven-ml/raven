@@ -3239,17 +3239,15 @@ let rec view_start u =
   | exception Stop s -> s
   | exception Division_by_zero -> No_view
 
-(* A shrink of storage whose axes of one element come first, its one partial
-   axis next, and whole axes after. *)
-let run_of_storage s =
+let is_run s =
   let rec run = function
     | (e, _) :: rest when Sint.equal e (Ops.Int 1) -> run rest
     | _ :: rest -> List.for_all (fun (e, f) -> Sint.equal e f) rest
     | [] -> true
   in
-  op s = Op.Shrink
-  && has_buffer_identity ~after_ok:true (nth s 0)
-  && run (List.combine (shape s) (shape (nth s 0)))
+  op s = Op.Shrink && run (List.combine (shape s) (shape (nth s 0)))
+
+let run_of_storage s = is_run s && has_buffer_identity ~after_ok:true (nth s 0)
 
 (* The start [(align, phase)] moved by [first] bytes and by multiples of [by]
    bytes: known modulo the largest power of two up to [align] that divides

@@ -8045,39 +8045,38 @@ into D342, which holds its rule, its reason and its pins.
   rewrites, which makes a run through any movements one shrink, or the storage
   where the run is its leading elements); `Rangeify.stored_arguments`, through
   `Rangeify.taken`, for a precompiled call's lowered body too;
-  `Shape.run_of_storage`; `Rangeify.pm_split_kernels` and `Schedule.scheduled`,
-  which keep a run as the call's argument; `Spec.tensor`, which leaves a call's
-  arguments to it, and `Spec.kernel_graph`, which accepts the run, its bounds
-  constants or variables outside loops.
+  `Indexing.run_of_stored`; `Shape.run_of_storage`; `Rangeify.pm_split_kernels`
+  and `Schedule.scheduled`, which keep a run as the call's argument;
+  `Spec.tensor`, which leaves a call's arguments to it, and `Spec.kernel_graph`,
+  which accepts the run, its bounds constants or variables outside loops.
 - **Differs:** for a call compiled on its own, a kernel given as code or a
-  precompiled call, scheduling passes storage, a state of it, a call's
-  result, a load, a scalar of a precompiled call and a run of storage (a
-  shrink of storage, or of a state of it, whose elements are a run, on each
-  trip where loops move it along), wherever the run starts, as they are,
-  and stores any other argument whole. The run stays the call's argument
-  in the kernel graph and the schedule, and the engine places it at its
-  start. It raises `Invalid_argument` where the call
-  writes such an argument (`Shape.written_params`, every argument where the
-  body does not show its writes), and where it reads a constant or another
-  value that loops move along. An argument passed as it is must start where
-  its parameter assumes (D54, `Shape.storage_phase`): one that does not is
-  stored whole, storage or a run of it the call only reads outside loops by
-  preparing the graph (`call_argument`), and it raises, naming both starts,
-  where the call writes it, where loops move it, and where the parameter
-  assumes a start off the 16 bytes new storage starts on. The tensor graph's
-  specification checks no call's arguments against its parameters, so these
-  copies and refusals are reached; the kernel graph's still checks them.
-  tinygrad stores any such argument whole and the kernel writes the copy: a
-  kernel copying four floats into `a[2:6]`, `a[::2]`, the first four of
-  `a`'s transpose or a broadcast of `a[0:1]` leaves `a` and the call's
-  result all zeros, and a kernel reading `a[4:8]` reads a copy of it, one
-  more kernel (`custom_kernel_of_views`: 2 kernels, against tinygrad's 3).
-  It passes a constant as it is, where the kernel expects storage.
-  tinygrad's precompiled functions copy every argument first
-  (`call_with_outputs`), so they write a copy; tolk's `Ops.call
-  ~precompile:true` takes its arguments as a kernel's call does, writing
-  through storage and a run of it, a loop's row among them, which rune's
-  loops update in place.
+  precompiled call, scheduling passes storage, a state of it, a call's result, a
+  load, a scalar of a precompiled call and a run of storage (a shrink of
+  storage, of a state of it, or of a stage the graph came with, which is stored,
+  whose elements are a run, on each trip where loops move it along), wherever
+  the run starts, as they are, and stores any other argument whole. The run
+  stays the call's argument in the kernel graph and the schedule, and the engine
+  places it at its start. It raises `Invalid_argument` where the call writes
+  such an argument (`Shape.written_params`, every argument where the body does
+  not show its writes), and where it reads a constant or another value that
+  loops move along. An argument passed as it is must start where its parameter
+  assumes (D54, `Shape.storage_phase`): one that does not is stored whole,
+  storage or a run of it the call only reads outside loops by preparing the
+  graph (`call_argument`), and it raises, naming both starts, where the call
+  writes it, where loops move it, and where the parameter assumes a start off
+  the 16 bytes new storage starts on. The tensor graph's specification checks no
+  call's arguments against its parameters, so these copies and refusals are
+  reached; the kernel graph's still checks them. tinygrad stores any such
+  argument whole and the kernel writes the copy: a kernel copying four floats
+  into `a[2:6]`, `a[::2]`, the first four of `a`'s transpose or a broadcast of
+  `a[0:1]` leaves `a` and the call's result all zeros, and a kernel reading
+  `a[4:8]` reads a copy of it, one more kernel (`custom_kernel_of_views`: 2
+  kernels, against tinygrad's 3). It passes a constant as it is, where the
+  kernel expects storage. tinygrad's precompiled functions copy every argument
+  first (`call_with_outputs`), so they write a copy; tolk's `Ops.call
+  ~precompile:true` takes its arguments as a kernel's call does, writing through
+  storage and a run of it, a loop's row among them, which rune's loops update in
+  place.
 - **Reason:** (e): the write landed in a copy, or at other elements, with
   no error, and a constant reached a kernel as no storage; with the
   specification checks off, a row off its parameter's boundary reached

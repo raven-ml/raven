@@ -7563,19 +7563,17 @@ let test_moved_kept () =
   let x = Nx.place Memory.On.on (Nx.ones f32 [| m; m |]) in
   let y = Nx.place Memory.On.on (Nx.full f32 [| m; m |] 0.5) in
   let w = Nx.place Memory.On.on (Nx.full f32 [| m; m |] 0.25) in
-  let extra body =
-    let call =
-      Memory.held (fun () ->
-          let g = Rune.jit (pair_fn ()) body in
-          (g, g x y))
-    in
-    let pullback =
-      Memory.held (fun () ->
-          let g = Rune.jit (pair_fn ()) body in
-          (g, Rune.vjp' (fun c -> g c y) x))
-    in
-    pullback - call
+  let call body =
+    Memory.held (fun () ->
+        let g = Rune.jit (pair_fn ()) body in
+        (g, g x y))
   in
+  let pullback body =
+    Memory.held (fun () ->
+        let g = Rune.jit (pair_fn ()) body in
+        (g, Rune.vjp' (fun c -> g c y) x))
+  in
+  let extra body = pullback body - call body in
   equal ~msg:"an argument's transpose" int 0
     (extra (fun c y -> Nx.mul c (Nx.transpose y)));
   equal ~msg:"a value and its transpose" int
@@ -7583,8 +7581,11 @@ let test_moved_kept () =
     (extra (fun c y ->
          let s = Nx.sin y in
          Nx.add (Nx.mul c s) (Nx.mul c (Nx.transpose s))));
-  equal ~msg:"a row of a value" int (4 * m)
-    (extra (fun c y -> Nx.mul c (Nx.slice [ Nx.R (0, 1) ] (Nx.sin y))));
+  (* The call stores the row too, beside its result, so the count is the
+     pullback's: the result and the row. *)
+  equal ~msg:"a row of a value" int
+    (4 * ((m * m) + m))
+    (pullback (fun c y -> Nx.mul c (Nx.slice [ Nx.R (0, 1) ] (Nx.sin y))));
   let part a b v = Nx.slice [ Nx.R (a, b) ] v in
   equal ~msg:"two overlapping slices of a value" int
     (4 * m * m)

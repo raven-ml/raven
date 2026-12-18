@@ -509,15 +509,18 @@ val param_like : ?name:string -> Ops.t -> int -> Ops.t
 
     Raises [Invalid_argument] if the phase does not fit [u]'s type. *)
 
+val is_run : Ops.t -> bool
+(** [is_run s] is whether [s] is an {!Op.Shrink} to a run of its source's
+    elements, in row-major order, wherever it starts: its axes of one element
+    come first, its one partial axis next and whole axes after. *)
+
 val run_of_storage : Ops.t -> bool
-(** [run_of_storage s] is whether [s] is a run of storage's elements, wherever
-    it starts: an {!Op.Shrink} of storage, or of a state of it, whose axes of
-    one element come first, its one partial axis next and whole axes after. A
-    reshape of storage counts as storage, its axes the reshape's; a reshape of a
-    run is no run. Where loops move it along, it is such a run on each trip. A
-    call compiled on its own takes such an argument as it is, written or read
-    ({!Rangeify.get_kernel_graph}), and the kernel graph keeps it as the call's
-    argument. *)
+(** [run_of_storage s] is whether [s] is a run ({!is_run}) of storage, or of a
+    state of it. A reshape of storage counts as storage, its axes the reshape's;
+    a reshape of a run is no run. Where loops move it along, it is such a run on
+    each trip. A call compiled on its own takes such an argument as it is,
+    written or read ({!Rangeify.get_kernel_graph}), and the kernel graph keeps
+    it as the call's argument. *)
 
 val storage_phase : Ops.t -> int * int
 (** [storage_phase u] is the alignment and phase [(align, phase)]

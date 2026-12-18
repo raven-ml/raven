@@ -3147,9 +3147,9 @@ let states =
 
 (* A scan of three trips over parameters: a carry [c] of four floats, updated in
    place, and rows of four of [xs] and [ys]. Each trip's call stores [c * 2]
-   into its row of [ys] and adds its row of [xs] to [c]. The call's body is
+   into its row of [ys] and adds its row of [rows xs] to [c]. The call's body is
    already scheduled, as calls inside a program are scheduled before it. *)
-let scan_loop () =
+let scan_loop ?(rows = Fun.id) () =
   let k = 4 and n = 3 in
   let p slot = Shape.param ~device:cpu ~shape:[ Int k ] slot Float32 in
   let body =
@@ -3170,7 +3170,7 @@ let scan_loop () =
       [ Some (Sym Ops.O.(r * int k), Sym Ops.O.((r * int k) + int k)) ]
   in
   let e =
-    Ops.end_ (Ops.call ~precompile:true body [ c; row xs; row ys ]) [ r ]
+    Ops.end_ (Ops.call ~precompile:true body [ c; row (rows xs); row ys ]) [ r ]
   in
   (Ops.sink [ Ops.after c [ e ]; Ops.after ys [ e ] ], r)
 
@@ -3200,6 +3200,15 @@ let loops =
             (List.map
                (fun a -> Ops.Nodes.mem r (Ops.ranges a))
                (Ops.src_without_body call)));
+      test "a loop's call reads each row of a stage where the stage is stored"
+        (fun () ->
+          let rows xs = Ops.contiguous Ops.O.(xs * xs) in
+          let sink, _ = scan_loop ~rows () in
+          equal int 1 (kernels_of sink);
+          let row = Ops.nth (Ops.nth (loop_end sink) 0) 2 in
+          is_true ~msg:"a run of storage" (Shape.run_of_storage row);
+          equal ~msg:"made for the stage" (list int) [ 12 ]
+            (new_storage (Ops.sink [ row ])));
     ]
 
 (* Arguments *)

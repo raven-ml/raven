@@ -653,25 +653,25 @@ let takes_copy u =
 
 let viewing = Op.Set.union Op.Set.movement (ops Op.[ Bitcast; After ])
 
-(* Whether [a] is movements, bitcasts and states of storage. *)
+(* Whether [a] is movements, bitcasts and states of storage, or of a stage,
+   which rangeify stores. *)
 let rec views_storage a =
-  has_buffer_identity ~after_ok:true a
+  Indexing.kernel_boundary a
   || (Op.Set.mem (op a) viewing && views_storage (nth a 0))
 
 (* [a] as one shrink of storage, or of a state of it, where its elements are a
    run of the storage's, of its type ({!contiguous_view}), through any
-   movements: the form a call takes as it is ({!Shape.run_of_storage}). *)
+   movements: the form a call takes as it is ({!Indexing.run_of_stored}). *)
 let as_run a =
   if
-    has_buffer_identity ~after_ok:true a
-    || (op a = Op.Shrink && has_buffer_identity ~after_ok:true (nth a 0))
+    Indexing.kernel_boundary a
+    || (op a = Op.Shrink && Indexing.kernel_boundary (nth a 0))
     || not (views_storage a)
   then a
   else
     match contiguous_view a with
     | Some (b, first)
-      when has_buffer_identity ~after_ok:true b
-           && Dtype.equal (dtype b) (dtype a) ->
+      when Indexing.kernel_boundary b && Dtype.equal (dtype b) (dtype a) ->
         shrink (flatten b) [ Some (first, Sint.(first + numel a)) ]
     | _ -> a
 
@@ -703,8 +703,8 @@ let reads_off_start c ~written ~starts i a =
    {!Rangeify.get_kernel_graph} to store whole. *)
 let call_argument c ~written ~starts i a =
   let a = as_run a in
-  let of_storage = has_buffer_identity ~after_ok:true a in
-  if not (of_storage || run_of_storage a) then a
+  let of_storage = Indexing.kernel_boundary a in
+  if not (of_storage || Indexing.run_of_stored a) then a
   else if reads_off_start c ~written ~starts i a then
     let buf = alloc ?device:(device a) (shape a) (dtype a) in
     after buf [ store buf a ]
