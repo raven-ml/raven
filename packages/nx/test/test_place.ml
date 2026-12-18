@@ -1221,6 +1221,39 @@ let law_internal c =
       holds_own h y)
     [ 2; 1 ]
 
+(* A shape of extents [0], [1] and [2], the axes [a] to [b] to merge, at least
+   one axis left, and an axis [c] they leave. *)
+let flatten_case =
+  let open Gen in
+  (let* rank = int_range 2 4 in
+   let* s =
+     array ~size:(constant rank)
+       (frequency [ (1, constant 0); (2, constant 1); (2, constant 2) ])
+   in
+   let* a = int_range 0 (rank - 1) in
+   let* b = int_range a (rank - 1) in
+   let b = if a = 0 && b = rank - 1 then b - 1 else b in
+   let left = List.filter (fun i -> i < a || i > b) (List.init rank Fun.id) in
+   let+ c = of_list left in
+   (s, a, b, c))
+  |> with_pp (fun ppf (s, a, b, c) ->
+      Format.fprintf ppf "%d to %d of %a split %d" a b pp_ints s c)
+
+(* Each axis flatten does not merge keeps its cut on the axis it becomes. *)
+let law_flatten (s, a, b, c) =
+  let rank = Array.length s in
+  cover "no element" (Array.mem 0 s);
+  cover "an axis of one element ends the merged ones before another"
+    (b + 1 < rank && s.(b) = 1 && s.(b + 1) = 1);
+  cover "a cut before the merged axes" (c < a);
+  cover "a cut after them" (c > b);
+  let c' = if c < a then c else c - (b - a) in
+  let y =
+    Nx.flatten ~start_dim:a ~end_dim:b (Nx.place (Mem.split ~axis:c) (iota s))
+  in
+  equal (placement ()) (Mem.split ~axis:c') (Nx.placement y);
+  holds_own (Nx.flatten ~start_dim:a ~end_dim:b (iota s)) y
+
 let units =
   group "axes of one element"
     [
@@ -1308,9 +1341,24 @@ let units =
             Nx.place (Mem.split ~axis:a) (Nx.zeros Nx.float32 s)
           in
           let y = Nx.reshape [| 0; 0 |] (empty [| 0; 0; 0 |] 2) in
-          equal (placement ()) Mem.on (Nx.placement y);
-          let z = Nx.flatten ~end_dim:1 (empty [| 0; 4; 4 |] 2) in
-          equal (placement ()) Mem.on (Nx.placement z));
+          equal (placement ()) Mem.on (Nx.placement y));
+      prop ~count:300 "flatten keeps the cut of each axis it does not merge"
+        flatten_case law_flatten;
+      cases "flatten merges a cut axis as a reshape does"
+        ~id:(fun (a, b, s, c, _) ->
+          Format.asprintf "%d to %d of %a split %d" a b pp_ints s c)
+        [
+          (* Before an axis of no element, the merged axes regroup. *)
+          (0, 1, [| 4; 2; 0 |], 0, 0);
+          (* Merged axes of one element each become the first of them. *)
+          (0, 1, [| 1; 1; 1; 4 |], 0, 0);
+          (1, 2, [| 0; 1; 1; 4 |], 1, 1);
+        ]
+        (fun (a, b, s, c, c') ->
+          let x = Nx.place (Mem.split ~axis:c) (iota s) in
+          let y = Nx.flatten ~start_dim:a ~end_dim:b x in
+          equal (placement ()) (Mem.split ~axis:c') (Nx.placement y);
+          holds_own (Nx.flatten ~start_dim:a ~end_dim:b (iota s)) y);
       cases "a reshape that regroups a cut axis in tiles that do not divide it \
              raises"
         ~id:(fun (s, s', _) -> Format.asprintf "%a to %a" pp_ints s pp_ints s')

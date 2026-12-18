@@ -1095,18 +1095,17 @@ val wait_checks : unit -> unit
     Over a value cut across devices, a movement keeps the cut of an axis it
     keeps in order, as a permutation, a broadcast that does not stretch the axis
     and a slice of all of it do. {!get}, {!squeeze}, {!unsqueeze}, {!slice}'s
-    [I] and [N], and {!rearrange} for a name that is an axis of its own on both
-    sides state which axes go and come, so each axis they keep keeps its cut on
-    the axis it becomes, whatever its extent: a batch of one or of none cut
-    across devices lies, folds and scans as a batch of two does. An axis they
-    drop is read whole. A reshape keeps the cut of an axis it factors or merges
-    where the tiles divide both extents, each window then holding whole rows,
-    and pairs axes of one element, and the axes after one of no element, front
-    to back, as it cannot know which is which. Any other axis it reads whole
-    ({!section-routing}), so {!flatten} or a merging reshape of a batch of one
-    cut across devices raises, as one of three over two devices does, and
-    {!flatten} of a [[0; 2; 2]] value merging its first two axes reads the last
-    whole. *)
+    [I] and [N], {!flatten} for an axis it does not merge, and {!rearrange} for
+    a name that is an axis of its own on both sides state which axes go and
+    come, so each axis they keep keeps its cut on the axis it becomes, whatever
+    its extent: a batch of one or of none cut across devices lies, folds and
+    scans as a batch of two does. An axis they drop is read whole. A reshape, as
+    {!flatten} for the axes it merges, keeps the cut of an axis it factors or
+    merges where the tiles divide both extents, each window then holding whole
+    rows. It pairs axes of one element, and the axes after one of no element,
+    front to back, as it cannot know which is which. Any other axis it reads
+    whole ({!section-routing}), so {!flatten} or a merging reshape of a batch of
+    one cut across devices raises, as one of three over two devices does. *)
 
 val ndim : ('v, 's, 'd) t -> int
 (** [ndim x] is [x]'s number of axes. *)
@@ -1180,7 +1179,8 @@ val flatten : ?start_dim:int -> ?end_dim:int -> ('v, 's, 'd) t -> ('v, 's, 'd) t
 (** [flatten ~start_dim ~end_dim x] is [x] with its axes [start_dim] to
     [end_dim], both included, merged into one. [start_dim] defaults to [0] and
     [end_dim] to [-1]; a 0-d [x] flattens as the [[1]] value it holds. A view
-    where strides express it, a copy otherwise.
+    where strides express it, a copy otherwise. Each axis it does not merge
+    keeps its cut ({!section-shapes}).
 
     Raises [Invalid_argument] if either is not an axis of [x] or [start_dim]
     comes after [end_dim]. *)

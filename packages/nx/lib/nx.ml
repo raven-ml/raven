@@ -1135,6 +1135,17 @@ let squeeze ?axes:l x =
 
 let unsqueeze ~axes x = unsqueeze_by ~by:"Nx.unsqueeze" ~axes x
 
+(* [y] at the shape [t]: its [k] axes from [axis] regrouped into [t]'s, each
+   axis before and after them kept ({!Route.stated}). *)
+let regrouped ~by axis k t y =
+  let r = Array.length t in
+  let k' = r - Prim.rank y + k in
+  let keep j =
+    if j < axis then j else if j < axis + k' then -1 else j - k' + k
+  in
+  let moves = Route.stated (shape y) t (Array.init r keep) in
+  List.fold_left (fun y m -> Eval.move ~by m y) y moves
+
 let flatten ?(start_dim = 0) ?(end_dim = -1) x =
   let by = "Nx.flatten" in
   (* A 0-d value flattens as the [[1]] it holds, in one movement. *)
@@ -1150,7 +1161,18 @@ let flatten ?(start_dim = 0) ?(end_dim = -1) x =
     else if i = a then merged
     else Prim.dim x (i + b - a)
   in
-  Eval.move ~by (Reshape (Iarray.init (r - (b - a)) dim)) x
+  (* A reshape pairs the axes after the merged ones by the product before them.
+     That guesses where [x] holds no element, and where an axis of one element
+     ends the merged ones and another starts the rest, as merging axes 0 and 1
+     of [[2; 1; 1]] does: there the movements state each kept axis. *)
+  let tail = b + 1 < rank && Prim.dim x b = 1 && Prim.dim x (b + 1) = 1 in
+  (* Merged axes of one element each become the first of them, as a reshape
+     pairs them, and the others go by a map. *)
+  if b > a && merged = 1 then
+    squeeze_by ~by ~axes:(List.init (b - a) (fun i -> a + 1 + i)) x
+  else if b > a && (numel x = 0 || tail) then
+    regrouped ~by a (b - a + 1) (Array.init (r - (b - a)) dim) x
+  else Eval.move ~by (Reshape (Iarray.init (r - (b - a)) dim)) x
 
 let permute ~by p x = Eval.move ~by (Permute (Iarray.of_array p)) x
 
@@ -1945,17 +1967,6 @@ let gather_axis ~by axis p y =
   wide.(axis) <- numel p;
   let idx = Eval.broadcast ~by wide (along_axis ~by (Array.length s) axis p) in
   Eval.eval ~by (Value.Gather { axis; idx; x = y })
-
-(* [y], of no element, at the shape [t]: its [k] axes from [axis] regrouped into
-   [t]'s, each axis before and after them kept ({!Route.stated}). *)
-let regrouped ~by axis k t y =
-  let r = Array.length t in
-  let k' = r - Prim.rank y + k in
-  let keep j =
-    if j < axis then j else if j < axis + k' then -1 else j - k' + k
-  in
-  let moves = Route.stated (shape y) t (Array.init r keep) in
-  List.fold_left (fun y m -> Eval.move ~by m y) y moves
 
 (* [y]'s axis [axis], of as many elements as [ps] holds, as the axes [ps]: those
    of more than one element by a reshape, by {!Route.stated} where [y] holds no
