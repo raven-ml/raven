@@ -44,21 +44,6 @@ let with_signal s behavior f =
    start with it ignored. *)
 let sigpipe_kills f = with_signal Sys.sigpipe Signal_default f
 
-(* The pids of this process's children, which pgrep lists, in order; the test
-   skips where pgrep does not run. *)
-let children () =
-  let pid = string_of_int (Unix.getpid ()) in
-  match Unix.open_process_args_in "pgrep" [| "pgrep"; "-P"; pid |] with
-  | exception Unix.Unix_error _ -> skip ~reason:"pgrep does not run" ()
-  | ic -> (
-      let listed = In_channel.input_all ic in
-      match Unix.close_process_in ic with
-      | WEXITED (0 | 1) ->
-          List.sort compare
-            (List.filter_map int_of_string_opt
-               (String.split_on_char '\n' listed))
-      | _ -> skip ~reason:"pgrep failed" ())
-
 (* Kills the processes [pids], idle workers, and waits for each to end. Where
    SIGCHLD is ignored the system reaps a child as it ends, and [waitpid] then
    fails once every child has ended. *)
@@ -70,7 +55,7 @@ let kill pids =
       with Unix.Unix_error (ECHILD, _, _) -> ())
     pids
 
-let kill_children () = kill (children ())
+let kill_children () = kill (Spawn.children ())
 
 (* This process's temporary directory, where workers' temporary directories are
    made from the first call: a directory of its own, removed at the end of the
@@ -78,9 +63,9 @@ let kill_children () = kill (children ())
    under it. *)
 let scratch =
   fixture ~teardown:remove (fun () ->
+      kill_children ();
       let dir = Filename.temp_dir "tolk-test-nvrtc" "" in
       Filename.set_temp_dir_name dir;
-      kill_children ();
       dir)
 
 (* The temporary directories of workers started since [scratch ()]. *)
@@ -214,10 +199,9 @@ let nvrtc_tests =
       @@ test "a compile in turn is served by the idle worker, with its answer"
            (fun () ->
              let first = load_failure () in
-             let workers = children () in
-             not_equal (list int) [] workers;
+             let workers = Spawn.idle_workers () in
              equal (option string) first (load_failure ());
-             equal (list int) ~msg:"workers" workers (children ()));
+             equal (list int) ~msg:"workers" workers (Spawn.children ()));
       tag "no-spawn"
       @@ test "a process that cannot start raises Failure naming the worker"
            (fun () ->
@@ -295,7 +279,7 @@ let held_in_compile dir =
 
 (* The one child of this process, once it has started. *)
 let rec started_worker () =
-  match children () with
+  match Spawn.children () with
   | [ worker ] -> worker
   | [] ->
       Domain.cpu_relax ();
@@ -404,15 +388,14 @@ let process =
       @@ test "a compile after its idle workers are killed gets the answer"
            (fun () ->
              let first = load_failure () in
-             kill_children ();
-             equal (list int) [] (children ());
+             kill (Spawn.idle_workers ());
              equal (option string) first (sigpipe_kills load_failure));
       no_library
       @@ test "the temporary directories of workers that ended are removed"
            (fun () ->
              ignore (scratch ());
              ignore (load_failure ());
-             kill_children ();
+             kill (Spawn.idle_workers ());
              ignore (load_failure ());
              let dirs = worker_dirs () in
              equal int ~msg:(String.concat " " dirs) 1 (List.length dirs));
@@ -430,7 +413,7 @@ let process =
                with_signal Sys.sigchld Signal_ignore (fun () ->
                    ignore (load_failure ())) );
              let worker =
-               match children () with
+               match Spawn.children () with
                | [ worker ] -> worker
                | workers -> failf "%d workers" (List.length workers)
              in
@@ -444,7 +427,7 @@ let process =
            "with SIGCHLD ignored, a compile after its idle workers are killed \
             gets the answer" (fun () ->
              let first = load_failure () in
-             let workers = children () in
+             let workers = Spawn.idle_workers () in
              with_signal Sys.sigchld Signal_ignore (fun () ->
                  kill workers;
                  equal (option string) first (sigpipe_kills load_failure)));

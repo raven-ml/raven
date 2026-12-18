@@ -73,29 +73,6 @@ let with_signal s behavior f =
   let previous = Sys.signal s behavior in
   Fun.protect ~finally:(fun () -> Sys.set_signal s previous) f
 
-(* The pids of this process's children, which pgrep lists, in order; the test
-   skips where pgrep does not run. *)
-let children () =
-  let pid = string_of_int (Unix.getpid ()) in
-  match Unix.open_process_args_in "pgrep" [| "pgrep"; "-P"; pid |] with
-  | exception Unix.Unix_error _ -> skip ~reason:"pgrep does not run" ()
-  | ic -> (
-      let listed = In_channel.input_all ic in
-      match Unix.close_process_in ic with
-      | WEXITED (0 | 1) ->
-          List.sort compare
-            (List.filter_map int_of_string_opt
-               (String.split_on_char '\n' listed))
-      | _ -> skip ~reason:"pgrep failed" ())
-
-(* Kills this process's children, idle workers, and waits for each to end. *)
-let kill_children () =
-  List.iter
-    (fun pid ->
-      Unix.kill pid Sys.sigkill;
-      ignore (Unix.waitpid [] pid))
-    (children ())
-
 let digest lib = Digest.to_hex (Digest.string lib)
 let compile src = Compiler.compile (Compiler_metal.compiler ()) src
 
@@ -142,9 +119,9 @@ let table_tests =
       test "a compile the table holds starts no process" (fun () ->
           let metal = with_metal Compiler_metal.compiler in
           let lib = Compiler.compile_cached metal (kernel "kept") in
-          kill_children ();
+          Spawn.kill_children ();
           let again = Compiler.compile_cached metal (kernel "kept") in
-          equal (list int) ~msg:"workers" [] (children ());
+          equal (list int) ~msg:"workers" [] (Spawn.children ());
           equal string (digest lib) (digest again));
     ]
 
@@ -161,10 +138,9 @@ let answers_why why =
     skip ~reason:"only macOS loads MTLCompiler" ();
   let msg = require_some (load_failure ()) in
   in_order ~subs:[ "MTLCompiler"; ".dylib"; why ] msg;
-  let workers = children () in
-  not_equal (list int) [] workers;
+  let workers = Spawn.idle_workers () in
   equal (option string) (Some msg) (load_failure ());
-  equal (list int) ~msg:"workers" workers (children ())
+  equal (list int) ~msg:"workers" workers (Spawn.children ())
 
 let compiler_tests =
   group "compiler"
@@ -219,9 +195,9 @@ let compiler_tests =
               contains ~sub:"undeclared_name" msg);
       no_library
       @@ test "making a compiler starts no process" (fun () ->
-          kill_children ();
+          Spawn.kill_children ();
           ignore (Compiler_metal.compiler ());
-          equal (list int) [] (children ()));
+          equal (list int) [] (Spawn.children ()));
       no_library
       @@ test "a library that does not load raises Compile_error naming it"
            (fun () ->
@@ -317,13 +293,12 @@ let process =
       @@ test "a compile in turn is served by the idle worker, with its answer"
            (fun () ->
              let first = load_failure () in
-             let workers = children () in
-             not_equal (list int) [] workers;
+             let workers = Spawn.idle_workers () in
              equal (option string) first (load_failure ());
-             equal (list int) ~msg:"workers" workers (children ()));
+             equal (list int) ~msg:"workers" workers (Spawn.children ()));
       test "a worker started with SIGCHLD ignored returns its binary" (fun () ->
           let lib = digest (with_metal (fun () -> compile (kernel "add"))) in
-          kill_children ();
+          Spawn.kill_children ();
           equal string lib
             (digest
                (with_signal Sys.sigchld Signal_ignore (fun () ->
@@ -357,7 +332,7 @@ let planted () =
 
 (* [program] replaced by a link to [target], while no worker runs. *)
 let link_over program target =
-  kill_children ();
+  Spawn.kill_children ();
   Sys.remove program;
   Unix.symlink target program
 
@@ -367,7 +342,7 @@ let not_run ~dir plant =
   let lib = digest (with_metal (fun () -> compile (kernel "add"))) in
   let script, marker = planted () in
   plant (program_in dir) script;
-  kill_children ();
+  Spawn.kill_children ();
   equal string lib (digest (compile (kernel "add")));
   equal (list string) ~msg:"the planted program's marks" []
     (List.filter Sys.file_exists [ marker ])
@@ -412,7 +387,7 @@ let program_changed =
          test "a program another process writes again while it is checked runs"
            (fun () ->
              let lib = digest (with_metal (fun () -> compile (kernel "add"))) in
-             kill_children ();
+             Spawn.kill_children ();
              let compiled () = digest (compile (kernel "add")) in
              equal string lib (while_checked rewrite_as_peer compiled));
          test "a link swapped in while the program is checked is not run"
@@ -443,7 +418,7 @@ let program_changed =
            (fun () ->
              let lib = digest (with_metal (fun () -> compile (kernel "add"))) in
              let program = program_in Helpers.cache_dir in
-             kill_children ();
+             Spawn.kill_children ();
              Unix.chmod program 0o777;
              equal string lib (digest (compile (kernel "add")));
              equal int ~msg:"the mode others can write" 0
@@ -451,7 +426,7 @@ let program_changed =
          test "a program removed after it ran is written again" (fun () ->
              let lib = digest (with_metal (fun () -> compile (kernel "add"))) in
              let program = program_in Helpers.cache_dir in
-             kill_children ();
+             Spawn.kill_children ();
              Sys.remove program;
              equal string lib (digest (compile (kernel "add"))));
          (* macOS holds the start of a quarantined program until the user
@@ -460,7 +435,7 @@ let program_changed =
          test "a quarantined program is replaced before it runs" (fun () ->
              let lib = digest (with_metal (fun () -> compile (kernel "add"))) in
              let program = program_in Helpers.cache_dir in
-             kill_children ();
+             Spawn.kill_children ();
              let bytes =
                In_channel.with_open_bin program In_channel.input_all
              in
@@ -495,7 +470,7 @@ let unrunnable_cache =
              List.iter
                (fun p -> Unix.chmod (Filename.concat Helpers.cache_dir p) 0o644)
                programs;
-             kill_children ();
+             Spawn.kill_children ();
              equal string lib (digest (compile (kernel "add"))));
        ]
 

@@ -48,12 +48,13 @@
   rig.nv.nvidia
   rig.amd.amdgpu))
 
-; Forbidding a process to start another, for the compilers' suites.
+; Child processes in the compiler suites.
 
 (library
  (name tolk_spawn)
  (modules spawn)
  (wrapped false)
+ (libraries unix windtrap)
  (foreign_stubs
   (language c)
   (names spawn_stubs)))

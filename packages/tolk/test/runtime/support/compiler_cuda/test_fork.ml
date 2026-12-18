@@ -27,24 +27,6 @@ let first_compile () =
   | exception Failure msg when String.includes ~affix:"NVRTC_PATH" msg ->
       skip ~reason:msg ()
 
-(* The pids of process [pid]'s children, which pgrep lists, in order; the test
-   skips where pgrep does not run. *)
-let children_of pid =
-  match
-    Unix.open_process_args_in "pgrep" [| "pgrep"; "-P"; string_of_int pid |]
-  with
-  | exception Unix.Unix_error _ -> skip ~reason:"pgrep does not run" ()
-  | ic -> (
-      let listed = In_channel.input_all ic in
-      match Unix.close_process_in ic with
-      | WEXITED (0 | 1) ->
-          List.sort compare
-            (List.filter_map int_of_string_opt
-               (String.split_on_char '\n' listed))
-      | _ -> skip ~reason:"pgrep failed" ())
-
-let children () = children_of (Unix.getpid ())
-
 (* [f ()] run in a forked child, which writes it to a pipe and exits: the text,
    or the exception it raised. The test skips where processes do not fork. *)
 let in_child f =
@@ -69,15 +51,16 @@ let fork =
     [
       test "starts workers of its own, and both compile alike" (fun () ->
           let first = first_compile () in
-          let workers = children () in
+          let workers = Spawn.children () in
           not_equal (list int) ~msg:first [] workers;
           let own = Printf.sprintf "%s, with workers of its own: %b" in
           equal string (own first true)
             (in_child (fun () ->
                  let outcome = compile () in
-                 own outcome (children () <> [])));
+                 own outcome (Spawn.children () <> [])));
           equal string first (compile ());
-          equal (list int) ~msg:"the parent's workers" workers (children ()));
+          equal (list int) ~msg:"the parent's workers" workers
+            (Spawn.children ()));
       test "with standard input, output and error closed compiles alike"
         (fun () ->
           let first = first_compile () in
@@ -242,7 +225,7 @@ let parent_death =
           Fun.protect ~finally:(fun () -> Unix.kill sleeper Sys.sigkill)
           @@ fun () ->
           let workers =
-            List.filter (fun pid -> pid <> sleeper) (children_of parent)
+            List.filter (fun pid -> pid <> sleeper) (Spawn.children_of parent)
           in
           let temps = List.filter_map temp_of workers in
           List.iter (until_in_fifo_open ~parent) workers;

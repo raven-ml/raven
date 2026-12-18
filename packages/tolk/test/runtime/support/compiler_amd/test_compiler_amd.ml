@@ -73,31 +73,6 @@ extern "C" __attribute__((global)) void f(int *a) { a[0] = wid(a[1]); }|}
 
 (* Workers *)
 
-(* The pids of process [pid]'s children, which pgrep lists, in order; the test
-   skips where pgrep does not run. *)
-let children_of pid =
-  let pid = string_of_int pid in
-  match Unix.open_process_args_in "pgrep" [| "pgrep"; "-P"; pid |] with
-  | exception Unix.Unix_error _ -> skip ~reason:"pgrep does not run" ()
-  | ic -> (
-      let listed = In_channel.input_all ic in
-      match Unix.close_process_in ic with
-      | WEXITED (0 | 1) ->
-          List.sort compare
-            (List.filter_map int_of_string_opt
-               (String.split_on_char '\n' listed))
-      | _ -> skip ~reason:"pgrep failed" ())
-
-let children () = children_of (Unix.getpid ())
-
-(* Kills this process's children, idle workers, and waits for each to end. *)
-let kill_children () =
-  List.iter
-    (fun pid ->
-      Unix.kill pid Sys.sigkill;
-      ignore (Unix.waitpid [] pid))
-    (children ())
-
 (* [remove path] removes the file or the directory tree at [path], following no
    symbolic link. *)
 let rec remove path =
@@ -114,10 +89,10 @@ let rec remove path =
    under it. *)
 let scratch =
   fixture ~teardown:remove (fun () ->
+      Spawn.kill_children ();
       let dir = Filename.temp_dir "tolk-test-comgr" "" in
       Filename.set_temp_dir_name dir;
       Unix.putenv "AMD_COMGR_CACHE_DIR" (Filename.concat dir "comgr-cache");
-      kill_children ();
       dir)
 
 let comgr_cache () = Filename.concat (scratch ()) "comgr-cache"
@@ -140,7 +115,7 @@ let rec comgr_files dir =
    no earlier compile can have touched. *)
 let fresh_reference () =
   ignore (hip "gfx1100");
-  kill_children ();
+  Spawn.kill_children ();
   compile kernel
 
 (* A library that does not load: these tests run in a process of their own,
@@ -491,7 +466,9 @@ let parent_dies_in_a_compile () =
   Fun.protect ~finally:(fun () -> Unix.kill sleeper Sys.sigkill) @@ fun () ->
   let writer = Unix.openfile fifo [ O_WRONLY; O_CLOEXEC ] 0 in
   Fun.protect ~finally:(fun () -> Unix.close writer) @@ fun () ->
-  let workers = List.filter (fun pid -> pid <> sleeper) (children_of parent) in
+  let workers =
+    List.filter (fun pid -> pid <> sleeper) (Spawn.children_of parent)
+  in
   let temps = List.filter_map temp_of workers in
   Unix.kill parent Sys.sigkill;
   ignore (Unix.waitpid [] parent);
@@ -518,10 +495,9 @@ let process =
       @@ test "a compile in turn is served by the idle worker, with its answer"
            (fun () ->
              let first = load_failure () in
-             let workers = children () in
-             not_equal (list int) [] workers;
+             let workers = Spawn.idle_workers () in
              equal (option string) first (load_failure ());
-             equal (list int) ~msg:"workers" workers (children ()));
+             equal (list int) ~msg:"workers" workers (Spawn.children ()));
       test "compiles in turn for other architectures are each one's" (fun () ->
           let lib = fresh_reference () in
           let other = compile ~arch:"gfx1201" kernel in

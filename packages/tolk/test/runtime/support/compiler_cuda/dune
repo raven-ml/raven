@@ -47,7 +47,7 @@
  (name test_fork)
  (modules test_fork)
  (package tolk)
- (libraries windtrap tolk unix)
+ (libraries windtrap tolk tolk_spawn unix)
  (deps
   (sandbox always)
   not_a_library)
