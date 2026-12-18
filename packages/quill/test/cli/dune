@@ -30,12 +30,12 @@
  (deps %{bin:quill-policy}))
 
 ; Live pages are not supported on Windows. The other crams here need a POSIX
-; shell. interrupt signals quill while a script stands in for dune. runner
-; starts a script and denies a directory by its mode. refusals passes quill the
-; shell's $PWD in OCAMLPATH, a path a native Windows program does not read.
+; shell. runner starts a script and denies a directory by its mode. refusals
+; passes quill the shell's $PWD in OCAMLPATH, a path a native Windows program
+; does not read.
 
 (cram
- (applies_to open interrupt runner refusals)
+ (applies_to open runner refusals)
  (enabled_if
   (<> %{os_type} Win32)))
 
@@ -59,7 +59,7 @@
  (name test_quill_cli)
  (modules test_quill_cli)
  (deps ../../bin/quill/main.bc.exe)
- (libraries quill_cli quill_doc unix windtrap))
+ (libraries quill_cli quill_command quill_doc unix windtrap))
 
 (test
  (name test_quill_live)
@@ -67,7 +67,14 @@
  (enabled_if
   (<> %{os_type} Win32))
  (deps ../../bin/quill/main.bc.exe fds.exe)
- (libraries cmarkit quill_cli quill_doc quill_html unix windtrap))
+ (libraries
+  cmarkit
+  quill_cli
+  quill_command
+  quill_doc
+  quill_html
+  unix
+  windtrap))
 
 ; The live page in headless Chrome, which the suite skips without.
 
@@ -77,4 +84,12 @@
  (enabled_if
   (<> %{os_type} Win32))
  (deps ../../bin/quill/main.bc.exe)
- (libraries jsont nx nx.io quill_cli quill_devtools unix windtrap))
+ (libraries
+  jsont
+  nx
+  nx.io
+  quill_cli
+  quill_command
+  quill_devtools
+  unix
+  windtrap))

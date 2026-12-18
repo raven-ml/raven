@@ -1,5 +1,11 @@
+(library
+ (name quill_command)
+ (modules quill_command)
+ (libraries unix windtrap))
+
 ; Headless Chrome over its DevTools pipe, for the live page's suite.
 
 (library
  (name quill_devtools)
+ (modules quill_devtools)
  (libraries unix jsont jsont.bytesrw windtrap))

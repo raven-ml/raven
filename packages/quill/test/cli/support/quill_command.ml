@@ -1,0 +1,87 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(* Running the quill command and checking that it stops its child. *)
+
+open Windtrap
+
+let beside name =
+  Filename.concat (Unix.realpath (Filename.dirname Sys.executable_name)) name
+
+let exe = beside "../../bin/quill/main.bc.exe"
+
+(* A bare cell has no Unix module. Its shell sees the runner as its parent.
+   Publish the pid atomically. If the test fails, Windtrap removes the notebook
+   directory and releases the loop without signalling a pid quill may already
+   have reaped. *)
+let loop =
+  if Sys.win32 then "while true do () done"
+  else
+    {|if Sys.command "echo $PPID > pid.tmp" <> 0 then failwith "runner pid";
+      Sys.rename "pid.tmp" "pid";
+      while Sys.file_exists "pid" do () done|}
+
+let read file = In_channel.with_open_bin file In_channel.input_all
+let child dir = int_of_string (String.trim (read (Filename.concat dir "pid")))
+
+let gone pid =
+  match Unix.kill pid 0 with
+  | () -> false
+  | exception Unix.Unix_error (ESRCH, _, _) -> true
+
+let status =
+  Testable.make
+    ~pp:(fun ppf -> function
+      | Unix.WEXITED n -> Format.fprintf ppf "exited %d" n
+      | WSIGNALED s -> Format.fprintf ppf "killed by signal %d" s
+      | WSTOPPED s -> Format.fprintf ppf "stopped by signal %d" s)
+    ~equal:( = )
+
+(* A failed test can leave quill waiting for a runner that loops forever. *)
+let terminate pid =
+  match Unix.waitpid [ WNOHANG ] pid with
+  | 0, _ ->
+      Unix.kill pid Sys.sigterm;
+      ignore (Unix.waitpid [] pid)
+  | _ -> ()
+  | exception Unix.Unix_error (ECHILD, _, _) -> ()
+
+(* The exit code of quill when told to stop. *)
+let interrupted = 130
+
+(* Wait for the child, signal quill, then check the exit of both processes.
+   Return the seconds from the signal to quill's exit. *)
+let interrupt ?log dir pid target =
+  let marker = Filename.concat dir "pid" in
+  let rec wait () =
+    if Sys.file_exists marker && (Unix.stat marker).st_size > 0 then child dir
+    else
+      match Unix.waitpid [ WNOHANG ] pid with
+      | 0, _ ->
+          Unix.sleepf 0.01;
+          wait ()
+      | _ ->
+          failf "quill stopped before its child wrote its pid%s"
+            (match log with None -> "" | Some path -> "\n" ^ read path)
+  in
+  let r = wait () in
+  Fun.protect ~finally:(fun () -> Sys.remove marker) @@ fun () ->
+  equal ~msg:"the child is running" bool false (gone r);
+  let signal =
+    match target with
+    | `Quill s -> s
+    | `Terminal ->
+        (* A terminal's Ctrl-C reaches both. Signal the runner first, while
+           quill cannot yet have killed it. *)
+        Unix.kill r Sys.sigint;
+        Sys.sigint
+  in
+  let signalled = Unix.gettimeofday () in
+  Unix.kill pid signal;
+  let _, ended = Unix.waitpid [] pid in
+  let took = Unix.gettimeofday () -. signalled in
+  equal status (WEXITED interrupted) ended;
+  equal ~msg:"the child is gone" bool true (gone r);
+  took

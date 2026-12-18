@@ -313,63 +313,34 @@ let locks = group "lock files" [ lock_cases ]
    seconds for it to exit, and then kills it; told to stop, it kills it at once.
    A notebook that declares no library runs in quill itself. *)
 
-let quill = Filename.concat (Sys.getcwd ()) "../../bin/quill/main.bc.exe"
+module Command = Quill_command
 let grace = 2.
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 
-(* Code for a cell that writes the runner's pid to the file [pid] of the
-   notebook's directory: the shell [Sys.command] starts is the runner's
-   child. *)
-let write_pid =
-  if Sys.win32 then "()"
-  else
-    {|ignore (Sys.command "echo $PPID > pid.tmp"); Sys.rename "pid.tmp" "pid"|}
-
-(* [start out source] starts [quill run] on a notebook of one cell in a fresh
-   directory, sending both output streams to [out]. *)
-let start out source =
-  let dir = temp_dir () in
+(* [start dir out source] starts [quill run] on a notebook of one cell in a
+   fresh directory, sending both output streams to [out]. *)
+let start dir out source =
   let nb = Filename.concat dir file in
   Out_channel.with_open_bin nb (fun oc ->
       output_string oc (notebook [ source ]));
-  let pid =
-    Unix.create_process quill [| quill; "run"; nb |] Unix.stdin out out
-  in
-  (dir, pid)
+  Unix.create_process Command.exe
+    [| Command.exe; "run"; nb |]
+    Unix.stdin out out
 
 (* [quill_run source] runs [quill run] as [start] does, and is the directory,
    the exit status and the seconds the run took. *)
 let quill_run source =
   let started = Unix.gettimeofday () in
-  let dir, pid = start Unix.stderr source in
+  let dir = temp_dir () in
+  let pid = start dir Unix.stderr source in
   let _, status = Unix.waitpid [] pid in
   (dir, status, Unix.gettimeofday () -. started)
-
-let runner dir =
-  int_of_string (String.trim (read_file (Filename.concat dir "pid")))
-
-(* [gone pid] is [true] when no process has the pid [pid]. *)
-let gone pid =
-  match Unix.kill pid 0 with
-  | () -> false
-  | exception Unix.Unix_error (ESRCH, _, _) -> true
 
 (* Windows's [Unix.kill] sends only SIGKILL, which ends a process without its
    handlers: there the one stop quill takes is the console's Ctrl-C, which a
    test cannot send. *)
 let posix () =
   if Sys.win32 then skip ~reason:"Windows sends no signal but SIGKILL" ()
-
-let status =
-  Testable.make
-    ~pp:(fun ppf -> function
-      | Unix.WEXITED n -> Format.fprintf ppf "exited %d" n
-      | WSIGNALED s -> Format.fprintf ppf "killed by signal %d" s
-      | WSTOPPED s -> Format.fprintf ppf "stopped by signal %d" s)
-    ~equal:( = )
-
-(* quill's exit code when told to stop. *)
-let interrupted = 130
 
 let at_exit_runs =
   test "A runner's at_exit functions run when quill is done with it"
@@ -378,68 +349,44 @@ let at_exit_runs =
     quill_run
       "let () = at_exit (fun () -> Out_channel.with_open_bin \"exited\" ignore)\n"
   in
-  equal status (WEXITED 0) ended;
+  equal Command.status (WEXITED 0) ended;
   equal ~msg:"exited exists" bool true
     (Sys.file_exists (Filename.concat dir "exited"))
 
 (* A runner that loops in its at_exit function. *)
-let stuck =
-  "let () = at_exit (fun () -> " ^ write_pid ^ "; while true do () done)\n"
+let stuck = "let () = at_exit (fun () -> " ^ Command.loop ^ ")\n"
 
 let stuck_killed =
   test "A runner that does not exit is killed after the grace period"
   @@ fun () ->
   let dir, ended, took = quill_run stuck in
-  equal status (WEXITED 0) ended;
+  equal Command.status (WEXITED 0) ended;
   (* quill exits once it reaped the runner it killed. Only POSIX can look for
      the runner from outside: Windows has no signal 0, and its shell no $PPID
      for the cell to write. *)
   if not Sys.win32 then
-    equal ~msg:"the runner is gone" bool true (gone (runner dir));
+    equal ~msg:"the runner is gone" bool true (Command.gone (Command.child dir));
   (* The run starts quill twice, as itself and as the runner, beside the grace
      period. *)
+  at_least float_exact ~than:grace took;
   less float_exact ~than:(grace +. 10.) took
 
-(* Both the looping cell and the at_exit handler publish the runner's pid. If
-   quill exits before that, report its error instead of waiting for a pid. *)
+let interrupt dir source target =
+  let log = temp_file () in
+  let pid =
+    Out_channel.with_open_bin log (fun oc ->
+        start dir (Unix.descr_of_out_channel oc) source)
+  in
+  Fun.protect ~finally:(fun () -> Command.terminate pid) @@ fun () ->
+  let took = Command.interrupt ~log dir pid target in
+  (took, read_file log)
+
 let stop source target =
   posix ();
-  let log = temp_file () in
-  let dir, pid =
-    Out_channel.with_open_bin log (fun oc ->
-        start (Unix.descr_of_out_channel oc) source)
-  in
-  let rec wait () =
-    if Sys.file_exists (Filename.concat dir "pid") then runner dir
-    else
-      match Unix.waitpid [ WNOHANG ] pid with
-      | 0, _ ->
-          Unix.sleepf 0.01;
-          wait ()
-      | _ ->
-          failf "quill stopped before the runner wrote its pid\n%s"
-            (read_file log)
-  in
-  let r = wait () in
-  Fun.protect ~finally:(fun () -> if not (gone r) then Unix.kill r Sys.sigkill)
-  @@ fun () ->
-  let signal =
-    match target with
-    | `Quill s -> s
-    | `Terminal ->
-        (* A terminal's Ctrl-C reaches both. Signal the runner first, while
-           quill cannot yet have killed it. *)
-        Unix.kill r Sys.sigint;
-        Sys.sigint
-  in
-  let signalled = Unix.gettimeofday () in
-  Unix.kill pid signal;
-  let _, ended = Unix.waitpid [] pid in
-  let took = Unix.gettimeofday () -. signalled in
-  equal status (WEXITED interrupted) ended;
-  equal ~msg:"the runner is gone" bool true (gone r);
+  let dir = temp_dir () in
+  let took, output = interrupt dir source target in
   less float_exact ~than:grace took;
-  equal ~msg:"command output" string "" (read_file log);
+  equal ~msg:"command output" string "" output;
   equal ~msg:"notebook" string (notebook [ source ])
     (read_file (Filename.concat dir file))
 
@@ -457,15 +404,47 @@ let stopped_at_once =
     | `Quill _ -> ""
     | `Terminal -> "Sys.set_signal Sys.sigint Signal_ignore; "
   in
-  stop ("let () = " ^ setup ^ write_pid ^ "; while true do () done\n") target
+  stop ("let () = " ^ setup ^ Command.loop ^ "\n") target
 
 let stopped_in_grace =
   test "A runner is killed when quill is told to stop in the grace period"
   @@ fun () -> stop stuck (`Quill Sys.sigterm)
 
+(* An interrupted first build leaves neither a project nor its lock. Stand in
+   for dune so the signal arrives while it builds the runner. *)
+let interrupted_build =
+  cases "An interrupted build leaves the cache empty" ~id:fst
+    [ ("interrupted", Sys.sigint); ("terminated", Sys.sigterm) ]
+  @@ fun (_, signal) ->
+  posix ();
+  let dir = Unix.realpath (temp_dir ()) in
+  let cache = Filename.concat dir "cache" in
+  let dune = Filename.concat dir "dune" in
+  Out_channel.with_open_bin dune (fun oc ->
+      output_string oc
+        {|#!/bin/sh
+case "$1" in
+installed-libraries) echo "known (version: 1.0)" ;;
+build) echo $$ > "$BUILDING"; while [ -e "$BUILDING" ]; do :; done ;;
+esac
+|});
+  Unix.chmod dune 0o755;
+  setenv "PATH" (Some dir);
+  setenv "BUILDING" (Some (Filename.concat dir "pid"));
+  setenv "XDG_CACHE_HOME" (Some cache);
+  ignore (interrupt dir (requires [ "known" ]) (`Quill signal));
+  equal (array string) [||]
+    (Sys.readdir (Filename.concat cache "quill/runners"))
+
 let shutdown =
   group "shutdown"
-    [ at_exit_runs; stuck_killed; stopped_at_once; stopped_in_grace ]
+    [
+      at_exit_runs;
+      stuck_killed;
+      stopped_at_once;
+      stopped_in_grace;
+      interrupted_build;
+    ]
 
 (* Export *)
 

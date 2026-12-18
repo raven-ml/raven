@@ -8,7 +8,7 @@
 open Windtrap
 
 let strf = Printf.sprintf
-let runner = Filename.concat (Sys.getcwd ()) "../../bin/quill/main.bc.exe"
+let runner = Quill_command.exe
 let cell source = "```ocaml {.run}\n" ^ source ^ "\n```\n"
 let notebook cells = "# Notebook\n\n" ^ String.concat "\n" (List.map cell cells)
 let write file s = Out_channel.with_open_bin file (fun oc -> output_string oc s)
@@ -726,7 +726,7 @@ let ran l =
 
 (* Descriptors. [inherited ()] is the descriptors above 2 that a process started
    now holds, as it lists them itself. *)
-let fds = Filename.concat (Sys.getcwd ()) "fds.exe"
+let fds = Quill_command.beside "fds.exe"
 
 let inherited () =
   let ic = Unix.open_process_args_in fds [| fds |] in
@@ -1305,37 +1305,6 @@ let unmarked_is_fresh =
 (* Signals. Interrupted, terminated or hung up, [quill open] kills the page's
    runner and exits with 130. *)
 
-(* Code for a cell that writes the runner's pid to the file [pid] of the
-   notebook's directory: the shell [Sys.command] starts is the runner's
-   child. *)
-let write_pid =
-  "ignore (Sys.command \"echo $PPID > pid.tmp && mv pid.tmp pid\")"
-
-(* [runner_pid dir] is the pid a cell wrote with [write_pid], once written. *)
-let rec runner_pid dir =
-  let path = Filename.concat dir "pid" in
-  if Sys.file_exists path then int_of_string (String.trim (read path))
-  else (
-    Unix.sleepf 0.01;
-    runner_pid dir)
-
-(* [gone pid] is [true] when no process has the pid [pid]. *)
-let gone pid =
-  match Unix.kill pid 0 with
-  | () -> false
-  | exception Unix.Unix_error (ESRCH, _, _) -> true
-
-let status =
-  Testable.make
-    ~pp:(fun ppf -> function
-      | Unix.WEXITED n -> Format.fprintf ppf "exited %d" n
-      | WSIGNALED s -> Format.fprintf ppf "killed by signal %d" s
-      | WSTOPPED s -> Format.fprintf ppf "stopped by signal %d" s)
-    ~equal:( = )
-
-(* quill's exit code when told to stop. *)
-let interrupted = 130
-
 (* [quill_open dir f] starts [quill open] on [nb.md] in [dir] and calls [f] on
    its pid and the line it prints. If [f] leaves it running, quill is
    terminated, which kills its runner. *)
@@ -1350,12 +1319,7 @@ let quill_open dir f =
   let ic = Unix.in_channel_of_descr r in
   let finally () =
     close_in_noerr ic;
-    match Unix.waitpid [ WNOHANG ] pid with
-    | 0, _ ->
-        Unix.kill pid Sys.sigterm;
-        ignore (Unix.waitpid [] pid)
-    | _ -> ()
-    | exception Unix.Unix_error (ECHILD, _, _) -> ()
+    Quill_command.terminate pid
   in
   Fun.protect ~finally @@ fun () ->
   match input_line ic with
@@ -1372,9 +1336,7 @@ let signalled =
   @@ fun (_, signal) ->
   loopback ();
   let dir = temp_dir () in
-  write
-    (Filename.concat dir "nb.md")
-    (notebook [ write_pid ^ "; while true do () done" ]);
+  write (Filename.concat dir "nb.md") (notebook [ Quill_command.loop ]);
   quill_open dir @@ fun pid line ->
   (* The token is 32 lowercase hex digits: [rest] is what follows them. *)
   let port, token, rest =
@@ -1397,13 +1359,7 @@ let signalled =
          host host token)
   in
   equal ~msg:"/run is accepted" int 204 run.status;
-  let r = runner_pid dir in
-  Fun.protect ~finally:(fun () -> if not (gone r) then Unix.kill r Sys.sigkill)
-  @@ fun () ->
-  Unix.kill pid signal;
-  let _, ended = Unix.waitpid [] pid in
-  equal status (WEXITED interrupted) ended;
-  equal ~msg:"the runner is gone" bool true (gone r)
+  ignore (Quill_command.interrupt dir pid (`Quill signal))
 
 (* Inputs *)
 

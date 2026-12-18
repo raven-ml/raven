@@ -12,7 +12,7 @@ module Devtools = Quill_devtools
 module J = Jsont.Json
 
 let strf = Printf.sprintf
-let runner = Filename.concat (Sys.getcwd ()) "../../bin/quill/main.bc.exe"
+let runner = Quill_command.exe
 let cell source = "```ocaml {.run}\n" ^ source ^ "\n```\n"
 let write file s = Out_channel.with_open_bin file (fun oc -> output_string oc s)
 let read file = In_channel.with_open_bin file In_channel.input_all
