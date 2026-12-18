@@ -162,10 +162,13 @@ val pp_addr_space : Format.formatter -> addr_space -> unit
 (** [pp_addr_space] formats an address space as [AddrSpace.GLOBAL],
     [AddrSpace.LOCAL], [AddrSpace.REG] or [AddrSpace.ALU]. *)
 
+val addr_space_name : addr_space -> string
+(** [addr_space_name a] is [a]'s name: [GLOBAL], [LOCAL], [REG] or [ALU], what
+    {!pp_addr_space} formats after [AddrSpace.]. *)
+
 val addr_space_of_string : string -> (addr_space, string) result
-(** [addr_space_of_string s] is the address space named [s]: [GLOBAL], [LOCAL],
-    [REG] or [ALU], the name {!pp_addr_space} formats after [AddrSpace.]. The
-    error names [s]. *)
+(** [addr_space_of_string s] is the address space named [s]
+    ({!addr_space_name}). The error names [s]. *)
 
 (** {1:dtypes Data types} *)
 

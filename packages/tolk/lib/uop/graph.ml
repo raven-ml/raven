@@ -368,16 +368,10 @@ let named prefix name of_string =
   in
   { write; read }
 
-(* The part of what [pp] prints after [prefix] and its dot. *)
-let after prefix pp x =
-  let s = Format.asprintf "%a" pp x and n = String.length prefix + 1 in
-  String.sub s n (String.length s - n)
-
 let dtype = named "dtypes" Dtype.name Dtype.of_string
 let op = named "Ops" Op.name Op.of_string
 
-let axis_type =
-  named "AxisType" (after "AxisType" Ops.Axis_type.pp) Ops.Axis_type.of_string
+let axis_type = named "AxisType" Ops.Axis_type.name Ops.Axis_type.of_string
 
 (* A range's argument is written as its axis type followed by its identity. *)
 let range_arg : (Ops.Axis_type.t * int list) codec =
@@ -389,9 +383,7 @@ let range_arg : (Ops.Axis_type.t * int list) codec =
   { write; read }
 
 let addr_space =
-  named "AddrSpace"
-    (after "AddrSpace" Dtype.pp_addr_space)
-    Dtype.addr_space_of_string
+  named "AddrSpace" Dtype.addr_space_name Dtype.addr_space_of_string
 
 let dvalue : Dtype.value codec =
   let read = function

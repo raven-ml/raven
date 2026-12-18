@@ -25,7 +25,7 @@ val render : ?simplify:bool -> Ops.t -> string
     - a constant, or a cast of one, is its value as {!Dtype.pp_const} writes it:
       [3], [1.5], [True], [Invalid];
     - any other cast is the type's name in parentheses before its operand:
-      [(float)(x)];
+      [(f32)(x)];
     - {!Op.Neg}, {!Op.Recip}, {!Op.Max}, {!Op.Mulacc}, {!Op.Where},
       {!Op.Truncdiv} and {!Op.Truncmod} are [(-x)], [(1/x)], [max(x, y)],
       [(x*y+z)], [(x if c else y)], [truncdiv(x, y)] and [truncmod(x, y)];

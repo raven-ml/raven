@@ -12,11 +12,7 @@ let strf = Printf.sprintf
 let to_string pp x = Format.asprintf "%a" pp x
 let str_const c = to_string Dtype.pp_const c
 
-let repr_ints = function
-  | [ n ] -> strf "(%d,)" n
-  | ns -> "(" ^ String.concat ", " (List.map string_of_int ns) ^ ")"
-
-(* For debug *)
+(* Infix operators *)
 
 let syms =
   Op.
@@ -65,6 +61,12 @@ let strip_binary_parens x left right =
         (if prec 0 <= p then Helpers.strip_parens left else left)
         (if prec 1 < p then Helpers.strip_parens right else right)
 
+(* Movements *)
+
+let repr_ints = function
+  | [ n ] -> strf "(%d,)" n
+  | ns -> "(" ^ String.concat ", " (List.map string_of_int ns) ^ ")"
+
 let tuple = function
   | [ p ] -> "(" ^ p ^ ",)"
   | ps -> "(" ^ String.concat "," ps ^ ")"
@@ -89,6 +91,8 @@ let render_marg ctx x =
            (fun (a0, a1) -> strf "(%s, %s)" (marg_str ctx a0) (marg_str ctx a1))
            b)
 
+(* Rules *)
+
 (* Each index of an access, in brackets: [[i][j + 1]]. *)
 let render_index srcs =
   String.concat "" (List.map (fun s -> "[" ^ Helpers.strip_parens s ^ "]") srcs)
@@ -98,10 +102,13 @@ let renderer =
   let x o = Upat.op o ~name:"x" and xs os = Upat.v ~op:os ~name:"x" () in
   let r ctx u = Tbl.find ctx.strs u in
   let src ctx m i = r ctx (nth (m "x") i) in
-  let named ~prefix m =
-    match arg (m "x") with
+  (* Storage without a name is its letter and its slot: [b3], [a2]. *)
+  let storage m =
+    let x = m "x" in
+    match arg x with
     | Param { name = Some n; _ } -> Some n
-    | Param p -> Some (strf "%s%d" prefix p.slot)
+    | Param p ->
+        Some (strf "%s%d" (if op x = Op.Alloc then "a" else "b") p.slot)
     | _ -> None
   in
   fold (fun () ->
@@ -109,10 +116,7 @@ let renderer =
         rule
           (xs (Op.Set.of_list [ Op.Param; Op.Extern ]))
           (fun m -> Some (expr (m "x")));
-        rule
-          (xs (Op.Set.of_list [ Op.Buffer; Op.Alloc ]))
-          (fun m ->
-            named ~prefix:(if op (m "x") = Op.Alloc then "a" else "b") m);
+        rule (xs (Op.Set.of_list [ Op.Buffer; Op.Alloc ])) storage;
         rule_ctx (x Op.After) (fun ctx m -> Some (src ctx m 0));
         rule (x Op.Special) (fun m ->
             match arg (m "x") with String s -> Some s | _ -> None);
@@ -125,10 +129,7 @@ let renderer =
           (Upat.f (Upat.cvar "c") Op.Cast)
           (fun m -> Some (str_const (value (m "c"))));
         rule_ctx (x Op.Cast) (fun ctx m ->
-            let dt = to_string Dtype.pp (dtype (m "x")) in
-            let n = String.length "dtypes." in
-            let name = String.sub dt n (String.length dt - n) in
-            Some (strf "(%s)(%s)" name (src ctx m 0)));
+            Some (strf "(%s)(%s)" (Dtype.name (dtype (m "x"))) (src ctx m 0)));
         rule_ctx (x Op.Neg) (fun ctx m -> Some (strf "(-%s)" (src ctx m 0)));
         rule_ctx (x Op.Recip) (fun ctx m -> Some (strf "(1/%s)" (src ctx m 0)));
         rule_ctx

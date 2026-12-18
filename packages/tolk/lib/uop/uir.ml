@@ -18,6 +18,7 @@ let rgb hex =
       int_of_string ("0x" ^ String.sub hex 2 2),
       int_of_string ("0x" ^ String.sub hex 4 2) )
 
+(* Each operation's colour, as tinygrad lists it. *)
 let uops_colors =
   Op.
     [
@@ -51,6 +52,8 @@ let uops_colors =
       (Backedge, "464752");
     ]
 
+(* The arithmetic and the movements have one colour each; the other operations
+   have none. *)
 let op_color o =
   match List.assoc_opt o uops_colors with
   | Some hex -> Some (rgb hex)
@@ -60,26 +63,18 @@ let op_color o =
 
 (* Values *)
 
-(* A value in an argument: a literal written as it is (a number, a boolean), a
-   name written bare (a type, an address space, an axis, an operation), a
-   string, bare if it is a word, a list, a node, written [%i] if an earlier line
-   holds it, and any other object, written as its repr between backticks. *)
+(* An argument's value, before [value_text] writes it. *)
 type value =
-  | Lit of string
-  | Name of string
+  | Bare of string
   | Str of string
   | List of value list
   | Node of t
   | Object of string
 
-(* An enumeration's name, without its type: [LOOP] for [AxisType.LOOP]. *)
-let member s =
-  let dot = String.index s '.' + 1 in
-  String.sub s dot (String.length s - dot)
-
 let const_text c = String.lowercase_ascii (to_string Dtype.pp_const c)
-let const c = Lit (const_text c)
-let int n = Lit (string_of_int n)
+let const c = Bare (const_text c)
+let int n = Bare (string_of_int n)
+let bool b = Bare (string_of_bool b)
 let sint = function Int n -> int n | Sym u -> Node u
 
 (* A bound float is held as a constant, an object: [`ConstFloat(1.5)`]. *)
@@ -87,16 +82,8 @@ let bound = function
   | `Float _ as c -> Object (to_string pp_arg (Const c))
   | c -> const c
 
-let flag k b = if b then [ (k, Lit "true") ] else []
-let some k f = function Some x -> [ (k, f x) ] | None -> []
-
-let addrspace = function
-  | Dtype.Global -> []
-  | a -> [ ("addrspace", Name (member (to_string Dtype.pp_addr_space a))) ]
-
 let keywords = [ "true"; "false"; "inf"; "nan"; "invalid" ]
 
-(* A letter or [_], then letters, digits and [_:.,+-]. *)
 let is_word s =
   let first = function 'a' .. 'z' | 'A' .. 'Z' | '_' -> true | _ -> false in
   let rest = function
@@ -108,115 +95,162 @@ let is_word s =
   s <> "" && first s.[0] && String.for_all rest s && not (List.mem s keywords)
 
 let backticked s =
-  let b = Buffer.create (String.length s + 2) in
-  Buffer.add_char b '`';
-  String.iter
-    (function
-      | '\n' -> Buffer.add_char b ' '
-      | '`' -> Buffer.add_string b "\\x60"
-      | c -> Buffer.add_char b c)
-    s;
-  Buffer.add_char b '`';
-  Buffer.contents b
+  let s = String.map (function '\n' -> ' ' | c -> c) s in
+  "`" ^ String.concat "\\x60" (String.split_on_char '`' s) ^ "`"
 
-let rec value_text ref = function
-  | Lit s | Name s -> s
+(* [line_of u] is the line that holds [u], if an earlier one does. *)
+let rec value_text line_of = function
+  | Bare s -> s
   | Str s when is_word s -> s
   | Str s -> to_string pp_arg (String s)
-  | List vs -> "[" ^ String.concat " " (List.map (value_text ref) vs) ^ "]"
+  | List vs -> "[" ^ String.concat " " (List.map (value_text line_of) vs) ^ "]"
   | Node u -> (
-      match ref u with Some r -> r | None -> backticked (to_string pp u))
+      match line_of u with Some l -> l | None -> backticked (to_string pp u))
   | Object s -> backticked s
+
+(* Fields *)
+
+(* Each field is left out where it equals its default: [false], [None], the
+   empty list, or [default]. *)
+let flag k b = if b then [ (k, bool true) ] else []
+let optional k f = function Some x -> [ (k, f x) ] | None -> []
+let items k f = function [] -> [] | l -> [ (k, List (List.map f l)) ]
+let changed k f ~default v = if v = default then [] else [ (k, f v) ]
+
+let addrspace = function
+  | Dtype.Global -> []
+  | a -> [ ("addrspace", Bare (Dtype.addr_space_name a)) ]
 
 (* Arguments *)
 
+(* The records are taken apart whole, so that a field added to one is a build
+   error here until it is written. *)
+
 let param_fields (p : param_arg) =
+  let {
+    slot;
+    dtype;
+    vmin_vmax;
+    name;
+    addrspace = space;
+    device;
+    volatile;
+    bind_on_realize;
+    bound = value;
+    phase;
+    align;
+  } =
+    p
+  in
+  let d = param_arg ~slot dtype in
   List.concat
     [
-      [ ("slot", int p.slot); ("dtype", Name (Dtype.name p.dtype)) ];
-      some "vmin_vmax" (fun (lo, hi) -> List [ const lo; const hi ]) p.vmin_vmax;
-      some "name" (fun n -> Str n) p.name;
-      addrspace p.addrspace;
-      some "device" (fun d -> Str d) p.device;
-      flag "volatile" p.volatile;
-      flag "bind_on_realize" p.bind_on_realize;
-      some "val" bound p.bound;
-      (if p.phase = 0 then [] else [ ("phase", int p.phase) ]);
-      (if p.align = 16 then [] else [ ("align", int p.align) ]);
+      [ ("slot", int slot); ("dtype", Bare (Dtype.name dtype)) ];
+      optional "vmin_vmax"
+        (fun (lo, hi) -> List [ const lo; const hi ])
+        vmin_vmax;
+      optional "name" (fun n -> Str n) name;
+      addrspace space;
+      optional "device" (fun s -> Str s) device;
+      flag "volatile" volatile;
+      flag "bind_on_realize" bind_on_realize;
+      optional "val" bound value;
+      changed "phase" int ~default:d.phase phase;
+      changed "align" int ~default:d.align align;
     ]
 
-let opt o = Object ("tinygrad.codegen.opt:" ^ to_string Opt.pp o)
+let optimisation o = Object ("tinygrad.codegen.opt:" ^ to_string Opt.pp o)
 
 let kernel_fields (k : kernel_info) =
+  let {
+    name;
+    applied_opts;
+    opts_to_apply;
+    estimates;
+    beam;
+    optimized;
+    kernel;
+    split;
+    row;
+  } =
+    k
+  in
+  let d = kernel_info () in
   List.concat
     [
-      [ ("name", Str k.name) ];
-      (match k.applied_opts with
-      | [] -> []
-      | os -> [ ("applied_opts", List (List.map opt os)) ]);
-      some "opts_to_apply" (fun os -> List (List.map opt os)) k.opts_to_apply;
-      some "estimates"
+      [ ("name", Str name) ];
+      items "applied_opts" optimisation applied_opts;
+      optional "opts_to_apply"
+        (fun os -> List (List.map optimisation os))
+        opts_to_apply;
+      optional "estimates"
         (fun e -> Object ("tinygrad.renderer:" ^ to_string pp_estimates e))
-        k.estimates;
-      (if k.beam = 0 then [] else [ ("beam", int k.beam) ]);
-      flag "optimized" k.optimized;
-      (if k.kernel then [] else [ ("kernel", Lit "false") ]);
-      some "split"
-        (fun s -> List [ sint s.iterations; int s.lo; int s.hi ])
-        k.split;
-      flag "row" k.row;
+        estimates;
+      changed "beam" int ~default:d.beam beam;
+      flag "optimized" optimized;
+      changed "kernel" bool ~default:d.kernel kernel;
+      optional "split"
+        (fun { iterations; lo; hi } -> List [ sint iterations; int lo; int hi ])
+        split;
+      flag "row" row;
     ]
 
 let call_fields (c : call_info) =
+  let { precompile; inline; loop; write } = c in
   List.concat
     [
-      flag "precompile" c.precompile;
-      flag "inline" c.inline;
-      flag "loop" c.loop;
-      (match c.write with
-      | [] -> []
-      | w ->
-          [ ("write", List (List.map (fun (n, i) -> List [ int n; int i ]) w)) ]);
+      flag "precompile" precompile;
+      flag "inline" inline;
+      flag "loop" loop;
+      items "write" (fun (n, i) -> List [ int n; int i ]) write;
     ]
 
 let native_fields = function
   | Symbol c -> [ ("code", Str c) ]
-  | Format c -> [ ("code", Str c); ("fmt", Lit "true") ]
+  | Format c -> [ ("code", Str c); ("fmt", bool true) ]
 
 let stage_fields (s : stage_opts) =
+  let { device; addrspace = space; keep } = s in
   List.concat
     [
       [
-        ("device", match s.device with Some d -> Str d | None -> Object "None");
+        ("device", match device with Some d -> Str d | None -> Object "None");
       ];
-      addrspace s.addrspace;
-      flag "removable" (s.keep = Removable || s.keep = Broadcast);
-      flag "broadcast" (s.keep = Broadcast);
-      flag "argument" (s.keep = Argument);
+      addrspace space;
+      flag "removable" (keep = Removable || keep = Broadcast);
+      flag "broadcast" (keep = Broadcast);
+      flag "argument" (keep = Argument);
     ]
 
 let program_fields (p : program_info) =
-  let ints k = function [] -> [] | ns -> [ (k, List (List.map int ns)) ] in
-  let target = to_string Helpers.Target.pp p.target in
+  let { global_size; local_size; params; globals; outs; ins; target } = p in
+  let target = to_string Helpers.Target.pp target in
   List.concat
     [
-      [ ("global_size", List (List.map sint p.global_size)) ];
-      (match p.local_size with
+      [ ("global_size", List (List.map sint global_size)) ];
+      (match local_size with
       | [ Int 1; Int 1; Int 1 ] -> []
       | s -> [ ("local_size", List (List.map sint s)) ]);
-      (match p.params with
-      | [] -> []
-      | ps -> [ ("params", List (List.map (fun u -> Node u) ps)) ]);
-      ints "globals" p.globals;
-      ints "outs" p.outs;
-      ints "ins" p.ins;
-      (if target = "" then [] else [ ("target", Str target) ]);
+      items "params" (fun u -> Node u) params;
+      items "globals" int globals;
+      items "outs" int outs;
+      items "ins" int ins;
+      changed "target" (fun t -> Str t) ~default:"" target;
     ]
 
 let axis_type t = Object (to_string Axis_type.pp t)
 
+(* The identity of a merged range is a list: [slot=[1 2]]. *)
+let range_fields t ids =
+  ("slot", match ids with [ id ] -> int id | ids -> List (List.map int ids))
+  :: (if t = Axis_type.Loop then [] else [ ("axis", Bare (Axis_type.name t)) ])
+
+let reduce_fields op num_axes =
+  ("op", Bare (String.lowercase_ascii (Op.name op)))
+  :: changed "pop" int ~default:0 num_axes
+
 let wmma_value (w : wmma) =
-  let m, n, k = w.dims in
+  let { dims = m, n, k; dtype_in; threads; upcast_axes } = w in
   let axes l =
     List
       (List.map
@@ -227,9 +261,9 @@ let wmma_value (w : wmma) =
   List
     [
       List [ int m; int n; int k ];
-      Object (repr_dtype w.dtype_in);
-      int w.threads;
-      (match w.upcast_axes with
+      Object (repr_dtype dtype_in);
+      int threads;
+      (match upcast_axes with
       | Some (a, b, c) -> List [ axes a; axes b; axes c ]
       | None -> Object "None");
     ]
@@ -241,40 +275,29 @@ let key = function
   | Op.Special -> "name"
   | _ -> "arg"
 
-let arg_text ref u =
-  let fields l =
-    String.concat " " (List.map (fun (k, v) -> k ^ "=" ^ value_text ref v) l)
+let arg_text line_of u =
+  let text l =
+    String.concat " "
+      (List.map (fun (k, v) -> k ^ "=" ^ value_text line_of v) l)
   in
-  let one v = fields [ (key (op u), v) ] in
+  let one v = text [ (key (op u), v) ] in
   match arg u with
   | No_arg -> ""
   | Const c -> const_text c
-  | Range { axis_type = t; axis_id } ->
-      fields
-        (( "slot",
-           match axis_id with
-           | [ id ] -> int id
-           | ids -> List (List.map int ids) )
-        ::
-        (if t = Axis_type.Loop then []
-         else [ ("axis", Name (member (to_string Axis_type.pp t))) ]))
-  | Reduce { op; num_axes } ->
-      fields
-        (("op", Name (String.lowercase_ascii (Op.name op)))
-        :: (if num_axes = 0 then [] else [ ("pop", int num_axes) ]))
-  | Param p -> fields (param_fields p)
-  | Kernel k -> fields (kernel_fields k)
-  | Call c -> fields (call_fields c)
-  | Native n -> fields (native_fields n)
-  | Stage s -> fields (stage_fields s)
-  | Program p -> fields (program_fields p)
-  | Dtype dt ->
-      if key (op u) = "dtype" then one (Name (Dtype.name dt))
-      else one (Object (repr_dtype dt))
+  | Range r -> text (range_fields r.axis_type r.axis_id)
+  | Reduce r -> text (reduce_fields r.op r.num_axes)
+  | Param p -> text (param_fields p)
+  | Kernel k -> text (kernel_fields k)
+  | Call c -> text (call_fields c)
+  | Native n -> text (native_fields n)
+  | Stage s -> text (stage_fields s)
+  | Program p -> text (program_fields p)
+  | Dtype dt when key (op u) = "dtype" -> one (Bare (Dtype.name dt))
+  | Dtype dt -> one (Object (repr_dtype dt))
   | Device s | String s -> one (Str s)
   | Bytes _ as a -> one (Object (to_string pp_arg a))
   | Wmma w -> one (wmma_value w)
-  | Disjoint -> one (Lit "true")
+  | Disjoint -> one (bool true)
 
 (* Lines *)
 
@@ -300,14 +323,12 @@ let listing ~color ?root uops =
       | Some c when color -> Helpers.colored c name
       | _ -> name
     in
-    (* A node in an argument is its line's number if an earlier line holds
-       it. *)
-    let ref v =
+    let line_of v =
       match Tbl.find_opt table v with
       | Some j when j < i -> Some (strf "%%%d" j)
       | _ -> None
     in
-    let arg = match arg_text ref u with "" -> [] | a -> [ a ] in
+    let arg = match arg_text line_of u with "" -> [] | a -> [ a ] in
     String.concat " "
       ((strf "%%%d = %s" i name :: List.map src_text (src u)) @ arg)
   in

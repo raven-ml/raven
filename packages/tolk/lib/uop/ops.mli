@@ -100,9 +100,13 @@ module Axis_type : sig
 
       Raises [Invalid_argument] on {!Placeholder}. *)
 
+  val name : t -> string
+  (** [name a] is [a]'s name in upper case, without its [AxisType.] prefix:
+      [WEAK]. *)
+
   val of_string : string -> (t, string) result
-  (** [of_string s] is the axis type named [s] in upper case, without its
-      [AxisType.] prefix: [WEAK]. The error names [s]. *)
+  (** [of_string s] is the axis type named [s] ({!name}). The error names [s].
+  *)
 
   val pp : Format.formatter -> t -> unit
   (** [pp] formats an axis type as [AxisType.] followed by its name in upper
