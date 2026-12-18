@@ -364,8 +364,7 @@ let compare_rows patterns =
   let one (r : Rows.row) =
     match r.spec with
     | None -> ()
-    | Some spec -> (
-        let text = Rows.spec_text spec in
+    | Some text -> (
         match r.make g with
         | exception Rows.Declined ->
             Printf.printf "%s\tdeclined\t-\t%s\n%!" r.name text

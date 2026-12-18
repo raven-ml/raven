@@ -208,8 +208,7 @@ let compare_rows patterns =
               (wall g p.run, "\twall"))
         in
         let t, note = t in
-        Printf.printf "%s\t%.3f\t%s%s\n%!" r.name (t *. 1e6)
-          (Rows.spec_text spec) note
+        Printf.printf "%s\t%.3f\t%s%s\n%!" r.name (t *. 1e6) spec note
   in
   List.iter one (List.filter (selected patterns) Rows.compared)
 

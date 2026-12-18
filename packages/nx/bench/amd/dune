@@ -15,6 +15,7 @@
   nx_amd
   nx_amd_support
   nx_gpu_ref
+  nx_bench_spec
   rig
   thumper
   unix))

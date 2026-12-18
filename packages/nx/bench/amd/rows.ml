@@ -14,6 +14,7 @@
 module S = Nx_amd_support
 module D = Nx_array.Dtype
 module A = Nx_array
+module Spec = Nx_bench_spec
 
 let strf = Printf.sprintf
 
@@ -32,135 +33,7 @@ exception Declined
 
 let unchecked () = ()
 
-(* Specs *)
-
-(* The axis of an operand of a contraction that is contiguous: its contracted
-   one ([`K]) or its free one ([`Free]). *)
-type layout = [ `K | `Free ]
-
-(* A computation of nx.amd's: y[z, i, j] = Σ_k a[z, i, k] · b[z, j, k] with a
-   [m; k] and b [n; k] of [dtype] per batch element, summed in [acc], y of
-   [out]; a reduction of [dtype] by [monoid] along [axes] of [shape]; or a scan
-   along [axis]. *)
-type spec =
-  | Contract of {
-      dtype : D.any;
-      acc : D.any;
-      out : D.any;
-      batch : int;
-      m : int;
-      n : int;
-      k : int;
-      la : layout;
-      lb : layout;
-    }
-  | Reduce of {
-      dtype : D.any;
-      monoid : Nx_kernel.monoid;
-      shape : int array;
-      axes : int list;
-    }
-  | Scan of {
-      dtype : D.any;
-      monoid : Nx_kernel.monoid;
-      shape : int array;
-      axis : int;
-    }
-  | Loop of { op : string; dtype : D.any; shape : int array }
-      (** The loop named [op], over [dtype] operands of [shape]. *)
-  | Sort of {
-      dtype : D.any;
-      shape : int array;
-      axis : int;
-      descending : bool;
-      k : int option;
-      range : int option;
-    }
-      (** A stable sort along [axis], keeping the first [k] along it, of
-          integers in \[0, [range]) or floats in \[-1, 1). *)
-  | Unique of { n : int; w : int; range : int option }
-      (** A numbering of the rows of int64 keys of [[n; w]], in \[0, [range]).
-      *)
-  | Move of { op : string; dtype : D.any }
-      (** The gather, scatter, assembly or fold named [op] (the moves' ROWS.md),
-          of [dtype] elements. *)
-  | Fft of { kind : string; dtype : D.any; shape : int array; axes : int list }
-      (** A forward transform ["c2c"], ["r2c"] or ["c2r"] (the inverse of a real
-          one) along [axes] of an operand of the complex [dtype] or of its real
-          precision, of [shape], a [c2r]'s that of its result. *)
-  | Matrix of {
-      routine : string;
-      dtype : D.any;
-      shape : int array;
-      mode : string;
-    }
-      (** A matrix routine named [routine] on [dtype] operands of [shape]
-          (batch, then the matrix's extents; a solve's right-hand sides last),
-          with [mode] ["values"], ["vectors"] or ["complete"] for its vectors.
-      *)
-  | Attention of {
-      dtype : D.any;
-      b : int;
-      hq : int;
-      hk : int;
-      tq : int;
-      tk : int;
-      d : int;
-      mask : string;
-    }
-      (** [Nx.attention] of a query [[b; hq; tq; d]] of [dtype] over dense keys
-          and values [[b; hk; tk; d]], with [mask] ["full"], ["causal"]
-          ([Nx.causal], at [tq = tk]) or ["lengths"]: batch element [i]'s keys
-          cut at [(i + 1) tk / b]. *)
-
-let dname (D.Any d) = D.name d
-
-let monoid_name : Nx_kernel.monoid -> string = function
-  | Sum -> "sum"
-  | Prod -> "prod"
-  | Max -> "max"
-  | Min -> "min"
-
-let ints sep xs = String.concat sep (List.map string_of_int xs)
-let dims shape = ints "x" (Array.to_list shape)
-let layout_name = function `K -> "k" | `Free -> "f"
-
-(* [s] as bench_amd.exe compare prints it: its kind, then its fields separated
-   by spaces, a shape's extents by [x] and axes by [,]:
-
-   contract DTYPE ACC OUT BATCH M N K LALB (LALB: kk, kf, fk or ff) reduce DTYPE
-   MONOID SHAPE AXES scan DTYPE MONOID SHAPE AXIS loop OP DTYPE SHAPE sort DTYPE
-   SHAPE AXIS DESCENDING K RANGE (K -1: every element; RANGE 0: the dtype's)
-   unique N W RANGE move OP DTYPE fft KIND DTYPE SHAPE AXES matrix ROUTINE DTYPE
-   SHAPE MODE attention DTYPE B HQ HK TQ TK D MASK *)
-let spec_text = function
-  | Contract c ->
-      strf "contract %s %s %s %d %d %d %d %s%s" (dname c.dtype) (dname c.acc)
-        (dname c.out) c.batch c.m c.n c.k (layout_name c.la) (layout_name c.lb)
-  | Reduce r ->
-      strf "reduce %s %s %s %s" (dname r.dtype) (monoid_name r.monoid)
-        (dims r.shape) (ints "," r.axes)
-  | Scan s ->
-      strf "scan %s %s %s %d" (dname s.dtype) (monoid_name s.monoid)
-        (dims s.shape) s.axis
-  | Loop l -> strf "loop %s %s %s" l.op (dname l.dtype) (dims l.shape)
-  | Sort o ->
-      strf "sort %s %s %d %b %d %d" (dname o.dtype) (dims o.shape) o.axis
-        o.descending
-        (Option.value o.k ~default:(-1))
-        (Option.value o.range ~default:0)
-  | Unique u -> strf "unique %d %d %d" u.n u.w (Option.value u.range ~default:0)
-  | Move m -> strf "move %s %s" m.op (dname m.dtype)
-  | Fft f ->
-      strf "fft %s %s %s %s" f.kind (dname f.dtype) (dims f.shape)
-        (ints "," f.axes)
-  | Matrix m ->
-      strf "matrix %s %s %s %s" m.routine (dname m.dtype) (dims m.shape) m.mode
-  | Attention a ->
-      strf "attention %s %d %d %d %d %d %d %s" (dname a.dtype) a.b a.hq a.hk
-        a.tq a.tk a.d a.mask
-
-type row = { name : string; make : S.gpu -> prepared; spec : spec option }
+type row = { name : string; make : S.gpu -> prepared; spec : string option }
 
 (* [n] as a row names a size: 64K, 16M. *)
 let size n =
@@ -272,7 +145,8 @@ let contract ?(batch = 1) ?(la = `K) ?(lb = `K) (D.Any d as dt) (D.Any c as acc)
     strf "contract/%s-%s%dx%dx%d%s" (D.name d)
       (if batch > 1 then strf "%dx" batch else "")
       m n k
-      (if la = `K && lb = `K then "" else "-" ^ layout_name la ^ layout_name lb)
+      (if la = `K && lb = `K then ""
+       else "-" ^ Spec.layout_name la ^ Spec.layout_name lb)
   in
   let complex = D.is D.Complex d in
   let make g =
@@ -305,7 +179,7 @@ let contract ?(batch = 1) ?(la = `K) ?(lb = `K) (D.Any d as dt) (D.Any c as acc)
       let floor = S.record [ S.floor_read g operands ] in
       { run; work = Bytes bytes; floor = Some floor; check }
   in
-  let spec = Contract { dtype = dt; acc; out; batch; m; n; k; la; lb } in
+  let spec = Spec.contract dt ~acc ~out ~batch ~m ~n ~k ~la ~lb in
   { name; make; spec = Some spec }
 
 let contracts =
@@ -489,8 +363,8 @@ let iter_terms shape axes o f =
 
 let reduce dt monoid shape axes =
   let name =
-    strf "reduce/%s-%s-%s-axes%s" (dname dt) (monoid_name monoid) (dims shape)
-      (ints "." axes)
+    strf "reduce/%s-%s-%s-axes%s" (Spec.dname dt) (Spec.monoid_name monoid)
+      (Spec.dims shape) (Spec.ints "." axes)
   in
   let make g =
     let x = operand g dt shape ~draw:true in
@@ -521,13 +395,13 @@ let reduce dt monoid shape axes =
     let bytes = Rig.Buffer.length x.buffer in
     { run; work = Bytes bytes; floor = Some floor; check }
   in
-  { name; make; spec = Some (Reduce { dtype = dt; monoid; shape; axes }) }
+  { name; make; spec = Some (Spec.reduce dt monoid shape ~axes) }
 
 (* A scan writes as many bytes as it reads: its floor copies. *)
 let scan dt monoid shape axis =
   let name =
-    strf "scan/%s-%s-%s-axis%d" (dname dt) (monoid_name monoid) (dims shape)
-      axis
+    strf "scan/%s-%s-%s-axis%d" (Spec.dname dt) (Spec.monoid_name monoid)
+      (Spec.dims shape) axis
   in
   let make g =
     let x = operand g dt shape ~draw:true
@@ -560,7 +434,7 @@ let scan dt monoid shape axis =
     in
     { run; work = Bytes (2 * bytes); floor = Some floor; check }
   in
-  { name; make; spec = Some (Scan { dtype = dt; monoid; shape; axis }) }
+  { name; make; spec = Some (Spec.scan dt monoid shape ~axis) }
 
 (* Each at 4 MiB, which the L2 holds, and 256 MiB, which it does not:
    whole-array, row and column sums and a row maximum, float64 and int32
@@ -891,12 +765,12 @@ let loop_op op (D.Any d as dt) shape g =
   | _ -> invalid_arg ("Rows.loop_op: " ^ op)
 
 let loop_row kind op dt shape =
-  let name = strf "%s/%s-%s-%s" kind op (dname dt) (dims shape) in
+  let name = strf "%s/%s-%s-%s" kind op (Spec.dname dt) (Spec.dims shape) in
   let make g =
     let run, check, bytes, floor = loop_op op dt shape g in
     { run; work = Bytes bytes; floor; check }
   in
-  { name; make; spec = Some (Loop { op; dtype = dt; shape }) }
+  { name; make; spec = Some (Spec.loop op dt shape) }
 
 (* The loops' rows, each at an L2 size and a DRAM size. *)
 let loops =
@@ -1038,7 +912,7 @@ let sort_row ?(axis = 1) ?(descending = false) ?k ?range name dt shape =
   {
     name = "sort/" ^ name;
     make;
-    spec = Some (Sort { dtype = dt; shape; axis; descending; k; range });
+    spec = Some (Spec.sort dt shape ~axis ~descending ~k ~range);
   }
 
 let unique_row ?range name n w =
@@ -1061,7 +935,7 @@ let unique_row ?range name n w =
     let run, check = checked_run g name ~check:true unique ~dsts x in
     { run; work = Bytes (8 * n * w); floor = None; check }
   in
-  { name = "sort/" ^ name; make; spec = Some (Unique { n; w; range }) }
+  { name = "sort/" ^ name; make; spec = Some (Spec.unique ~n ~w ~range) }
 
 let sorts =
   let open D in
@@ -1200,7 +1074,7 @@ let move_row name op dt ~bytes run =
       (fun g ->
         let run, check = run g in
         { run; work = Bytes bytes; floor = None; check });
-    spec = Some (Move { op; dtype = dt });
+    spec = Some (Spec.move op dt);
   }
 
 let small n = n <= 1 lsl 24
@@ -1471,7 +1345,7 @@ let fft_row ~double kind name shape axes =
       (fun g ->
         let run, check = run g in
         { run; work = Bytes bytes; floor = None; check });
-    spec = Some (Fft { kind; dtype = cdt; shape; axes });
+    spec = Some (Spec.fft kind cdt shape ~axes);
   }
 
 let transforms =
@@ -1614,7 +1488,7 @@ let matrix_row ?(vectors = Vectors) r (D.Any d as dt) shape =
     | _ -> ""
   in
   let name =
-    strf "linalg/%s/%s/%s%s" (routine_name r) (short dt) (dims shape) mode
+    strf "linalg/%s/%s/%s%s" (routine_name r) (short dt) (Spec.dims shape) mode
   in
   let b = shape.(0) in
   let m = shape.(1) in
@@ -1677,14 +1551,7 @@ let matrix_row ?(vectors = Vectors) r (D.Any d as dt) shape =
     name;
     make;
     spec =
-      Some
-        (Matrix
-           {
-             routine = routine_name r;
-             dtype = dt;
-             shape;
-             mode = vectors_name vectors;
-           });
+      Some (Spec.matrix (routine_name r) dt shape ~mode:(vectors_name vectors));
   }
 
 let matrices =
@@ -1865,11 +1732,7 @@ let attention_row (D.Any d as dt) mask ((b, hq, hk, tq, tk, dh) as s) =
     in
     { run; work = Flops flops; floor = None; check = unchecked }
   in
-  {
-    name;
-    make;
-    spec = Some (Attention { dtype = dt; b; hq; hk; tq; tk; d = dh; mask });
-  }
+  { name; make; spec = Some (Spec.attention dt ~b ~hq ~hk ~tq ~tk ~d:dh ~mask) }
 
 (* A prefill (tq = tk = 2048, 32 heads, d 128), a mid shape (tq = tk = 512, 16
    heads, d 64, a batch of 4) and a decode step (one row a head against 8192
@@ -1959,7 +1822,7 @@ let nx_run name call =
    carries, so a launch whose every group reads them from host memory slows with
    the program's length; the 4-op row beside it reads the same bytes. *)
 let nx_chain ops shape =
-  let name = strf "map/nx-chain%d-f32-%s" ops (dims shape) in
+  let name = strf "map/nx-chain%d-f32-%s" ops (Spec.dims shape) in
   let make g =
     let p = chain ops in
     let x = drawn g shape ~seed:1 in

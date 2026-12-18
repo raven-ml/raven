@@ -1,0 +1,91 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(** Computations printed by the CUDA and AMD benches' [compare] commands. Fields
+    are space-separated. Shapes use [x] and axes use commas. *)
+
+open Nx_array.Dtype
+
+val dname : any -> string
+(** [dname dt] is the dtype's name. *)
+
+val monoid_name : Nx_kernel.monoid -> string
+(** [monoid_name m] names the reduction. *)
+
+val ints : string -> int list -> string
+(** [ints sep xs] joins the integers in [xs] with [sep]. *)
+
+val dims : int array -> string
+(** [dims shape] joins the extents of [shape] with [x]. *)
+
+val layout_name : [ `K | `Free ] -> string
+(** [layout_name l] is ["k"] for a contiguous contraction axis, ["f"] for a
+    contiguous free axis. *)
+
+val contract :
+  any ->
+  acc:any ->
+  out:any ->
+  batch:int ->
+  m:int ->
+  n:int ->
+  k:int ->
+  la:[ `K | `Free ] ->
+  lb:[ `K | `Free ] ->
+  string
+(** [contract dt ~acc ~out ~batch ~m ~n ~k ~la ~lb] describes [batch] products
+    of [m] by [k] and [n] by [k] operands of [dt], summed over [k] in [acc] and
+    stored in [out]. The two layout letters form one field. *)
+
+val reduce : any -> Nx_kernel.monoid -> int array -> axes:int list -> string
+(** [reduce dt m shape ~axes] describes a reduction over [axes]. *)
+
+val scan : any -> Nx_kernel.monoid -> int array -> axis:int -> string
+(** [scan dt m shape ~axis] describes a scan along [axis]. *)
+
+val loop : string -> any -> int array -> string
+(** [loop op dt shape] describes the loop [op] on operands of [shape]. *)
+
+val sort :
+  any ->
+  int array ->
+  axis:int ->
+  descending:bool ->
+  k:int option ->
+  range:int option ->
+  string
+(** [sort dt shape ~axis ~descending ~k ~range] describes a stable sort. Keeping
+    all elements prints [-1] for [k]. [Some n] for [range] limits integers to
+    [\[0, n)]. [None] prints [0] and draws integers over their full range,
+    floats and complex parts in [\[-1, 1)]. *)
+
+val unique : n:int -> w:int -> range:int option -> string
+(** [unique ~n ~w ~range] describes numbering [n] rows of [w] int64 keys, with
+    [range] as in {!sort}. *)
+
+val move : string -> any -> string
+(** [move op dt] describes the gather, scatter, assembly or fold [op]. *)
+
+val fft : string -> any -> int array -> axes:int list -> string
+(** [fft kind dt shape ~axes] gives the complex dtype. For [c2r], [shape] is the
+    shape of the result. *)
+
+val matrix : string -> any -> int array -> mode:string -> string
+(** [matrix routine dt shape ~mode] gives the batch extent first and the number
+    of right-hand sides last for a solve. [mode] selects the vectors. *)
+
+val attention :
+  any ->
+  b:int ->
+  hq:int ->
+  hk:int ->
+  tq:int ->
+  tk:int ->
+  d:int ->
+  mask:string ->
+  string
+(** [attention dt ~b ~hq ~hk ~tq ~tk ~d ~mask] describes queries of shape
+    [[b; hq; tq; d]] over keys and values of shape [[b; hk; tk; d]]. The
+    [lengths] mask keeps [(i + 1) tk / b] keys for batch element [i]. *)
