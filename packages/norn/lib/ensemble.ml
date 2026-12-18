@@ -51,14 +51,7 @@ let grouped u e x =
         t)
     x
 
-let ungrouped u x =
-  P.map u
-    (fun _ t ->
-      let s = Nx.shape t in
-      Nx.reshape
-        (Array.append [| s.(0) * s.(1) |] (Array.sub s 2 (Array.length s - 2)))
-        t)
-    x
+let ungrouped u x = P.map u (fun _ t -> Nx.flatten ~end_dim:1 t) x
 
 let rows u lo hi x = P.map u (fun _ t -> Nx.slice [ Nx.A; Nx.R (lo, hi) ] t) x
 

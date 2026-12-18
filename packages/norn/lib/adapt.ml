@@ -400,17 +400,7 @@ let pooled (type u f) (u : (u, 'd) P.t) (dt : (float, f) Nx.dtype) ~rank
     let c, buffer =
       P.fold u (fun _ t _ -> ((Nx.shape t).(0), (Nx.shape t).(1))) w.xs (0, 0)
     in
-    let flat x =
-      P.map u
-        (fun _ t ->
-          let sh = Nx.shape t in
-          Nx.reshape
-            (Array.append
-               [| c * buffer |]
-               (Array.sub sh 2 (Array.length sh - 2)))
-            t)
-        x
-    in
+    let flat x = P.map u (fun _ t -> Nx.flatten ~end_dim:1 t) x in
     let draw = Nx.arange_at (Nx.beside w.n) Nx.int32 0 (c * buffer) 1 in
     let valid = Nx.less (Nx.mod_s draw (Int32.of_int buffer)) w.n in
     low_rank u dt ~rank valid ~moves:(moves u f) mean mg s (flat w.xs)

@@ -280,15 +280,7 @@ let step (type f) u ~prior ~likelihood k (s : (_, f, 'd) state) =
   in
   (* The ancestors, then each move's states: [P] rows of [M] chains. *)
   let stack first rest =
-    Nx.concatenate ~axis:0
-      [
-        first;
-        Nx.reshape
-          (Array.append
-             [| (p - 1) * m |]
-             (Array.sub (Nx.shape rest) 2 (Nx.ndim rest - 2)))
-          rest;
-      ]
+    Nx.concatenate ~axis:0 [ first; Nx.flatten ~end_dim:1 rest ]
   in
   {
     s with

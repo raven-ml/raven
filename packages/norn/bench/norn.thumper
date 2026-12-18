@@ -58,8 +58,8 @@ dist/truncated_normal/100000	alloc_words	exact	3601
 dist/truncated_normal/100000/grad	alloc_words	exact	1508
 dist/von_mises/100000	alloc_words	exact	2207
 dist/von_mises/100000/grad	alloc_words	exact	1228
-ensemble/eager/banana/64	alloc_words	exact	28067
-ensemble/eager/banana/64	wall_time	batch=64	n=20	8.956e-05	8.746e-05 8.782e-05 8.791e-05 8.813e-05 8.837e-05 8.878e-05 8.885e-05 8.894e-05 8.927e-05 8.951e-05 8.961e-05 8.968e-05 8.973e-05 8.986e-05 8.988e-05 8.992e-05 9.033e-05 9.042e-05 9.099e-05 9.150e-05
+ensemble/eager/banana/64	alloc_words	exact	28035
+ensemble/eager/banana/64	wall_time	batch=64	n=20	8.870e-05	8.702e-05 8.719e-05 8.751e-05 8.776e-05 8.795e-05 8.803e-05 8.842e-05 8.855e-05 8.863e-05 8.868e-05 8.872e-05 8.900e-05 8.915e-05 8.932e-05 8.938e-05 8.950e-05 8.964e-05 8.988e-05 9.020e-05 9.091e-05
 ensemble/schools/64	alloc_words	exact	4209
 ensemble/schools/64	wall_time	batch=256	n=20	1.765e-05	1.723e-05 1.736e-05 1.742e-05 1.743e-05 1.750e-05 1.755e-05 1.755e-05 1.755e-05 1.762e-05 1.765e-05 1.765e-05 1.766e-05 1.766e-05 1.766e-05 1.766e-05 1.768e-05 1.772e-05 1.773e-05 1.776e-05 1.799e-05
 hmc/eager/gp_pois_regr/4	alloc_words	exact	501785
@@ -81,8 +81,8 @@ nuts/eager/schools/4	alloc_words	exact	910794
 nuts/eager/schools/4	wall_time	batch=2	n=20	4.506e-03	4.270e-03 4.324e-03 4.353e-03 4.359e-03 4.369e-03 4.385e-03 4.394e-03 4.400e-03 4.501e-03 4.504e-03 4.508e-03 4.529e-03 4.546e-03 4.570e-03 4.575e-03 4.579e-03 4.585e-03 4.587e-03 4.590e-03 4.626e-03
 nuts/schools/4	alloc_words	exact	8481
 nuts/schools/64	alloc_words	exact	8481
-pathfinder/schools/4	alloc_words	exact	7442739
-pathfinder/schools/4	wall_time	batch=1	n=20	3.479e-02	3.432e-02 3.439e-02 3.441e-02 3.448e-02 3.449e-02 3.454e-02 3.457e-02 3.459e-02 3.465e-02 3.478e-02 3.480e-02 3.486e-02 3.486e-02 3.489e-02 3.491e-02 3.493e-02 3.496e-02 3.498e-02 3.501e-02 3.534e-02
+pathfinder/schools/4	alloc_words	exact	7441904
+pathfinder/schools/4	wall_time	batch=1	n=20	3.479e-02	3.448e-02 3.452e-02 3.453e-02 3.457e-02 3.459e-02 3.462e-02 3.463e-02 3.463e-02 3.468e-02 3.476e-02 3.482e-02 3.483e-02 3.484e-02 3.485e-02 3.485e-02 3.488e-02 3.489e-02 3.491e-02 3.496e-02 3.496e-02
 posteriordb/arK-arK	alloc_words	exact	2953
 posteriordb/dogs-dogs	alloc_words	exact	1709
 posteriordb/eight_schools-eight_schools_noncentered	alloc_words	exact	2953

@@ -38,22 +38,15 @@ let last x = Nx.unsqueeze ~axes:[ -1 ] x
 
 (* Paths *)
 
-(* [iterates u lp ~history ~steps c start] is the first [steps] iterates of
-   L-BFGS of memory [history] on [-lp] from each chain of [start], a position of
-   [c * steps] chains, chain by chain: under the map over chains each path
-   holds one point, to which it applies the density. *)
-let iterates u lp ~history ~steps c start =
+(* The first [steps] iterates of L-BFGS of memory [history] on [-lp] from each
+   chain of [start]. Flatten chains and steps so the density sees one point at a
+   time under the map over chains. *)
+let iterates u lp ~history ~steps start =
   let m = Jera.Minimize.lbfgs ~memory:history ~linear:Jera.Linear.dense in
   let objective y = Nx.neg (lp y) in
   let path x = Jera.Minimize.iterates u m ~steps objective x in
   let xs = Rune.vmap P.(u @-> returns u) path start in
-  P.map u
-    (fun _ t ->
-      let s = Nx.shape t in
-      Nx.reshape
-        (Array.append [| c * steps |] (Array.sub s 2 (Array.length s - 2)))
-        t)
-    xs
+  P.map u (fun _ t -> Nx.flatten ~end_dim:1 t) xs
 
 (* Diagonals and histories *)
 
@@ -279,7 +272,7 @@ let pathfinder u ?(history = 6) ?(elbo_draws = 5) ~steps lp k start =
   Rows.check_gradient context u g0;
   let at = Nx.beside l0 in
   let k = Nx.Rng.place at k in
-  let xs = iterates u lp ~history ~steps c start in
+  let xs = iterates u lp ~history ~steps start in
   let lx, gx = Rows.evaluate context u lp xs in
   let flat x = Nx.reshape [| c; steps; d |] (Rows.ravel u lx x) in
   let xs_flat = flat xs and gs = flat gx in
