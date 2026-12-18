@@ -12,91 +12,7 @@ module D = Nx_array.Dtype
 module P = Nx.Prim
 module K = Nx_kernel
 
-(* Elements
-
-   A case's elements are int64 raws: a float's bits, an integer's value modulo
-   its width, a boolean's low bit, and a complex number's two parts as float64
-   bits. *)
-
-let numel s = Array.fold_left ( * ) 1 s
-
-(* A float format's exponent and fraction widths. *)
-let format (type s) (dt : (float, s) D.t) =
-  match dt with
-  | D.Float64 -> (11, 52)
-  | D.Float32 -> (8, 23)
-  | D.Float16 -> (5, 10)
-  | D.Bfloat16 -> (8, 7)
-  | D.Float8_e4m3fn -> (4, 3)
-  | D.Float8_e5m2 -> (5, 2)
-  | D.Float4_e2m1fn -> (2, 1)
-
-let width (type v s) (dt : (v, s) D.t) =
-  match dt with
-  | D.Int64 | D.Uint64 -> 64
-  | D.Int32 | D.Uint32 -> 32
-  | D.Int16 | D.Uint16 -> 16
-  | D.Int8 | D.Uint8 -> 8
-  | D.Int4 | D.Uint4 -> 4
-  | _ -> 1
-
-let low w r = Int64.to_int r land ((1 lsl w) - 1)
-
-let signed w r =
-  let v = low w r in
-  if v >= 1 lsl (w - 1) then v - (1 lsl w) else v
-
-let complex raws n =
-  let part i = Int64.float_of_bits raws.(i) in
-  Array.init n (fun i -> { Complex.re = part (2 * i); im = part ((2 * i) + 1) })
-
-let value (type v s) (dt : (v, s) D.t) shape (raws : int64 array) :
-    (v, s, Nx.host) Nx.t =
-  let ints : type w r. (w, r) D.t -> (int64 -> w) -> (w, r, Nx.host) Nx.t =
-   fun d f -> Nx.create d shape (Array.map f raws)
-  in
-  match dt with
-  | D.Float64 -> Nx.bitcast dt (ints D.Int64 Fun.id)
-  | D.Float32 -> Nx.bitcast dt (ints D.Int32 Int64.to_int32)
-  | D.Float16 | D.Bfloat16 -> Nx.bitcast dt (ints D.Uint16 (low 16))
-  | D.Float8_e4m3fn | D.Float8_e5m2 -> Nx.bitcast dt (ints D.Uint8 (low 8))
-  | D.Float4_e2m1fn -> Nx.bitcast dt (ints D.Uint4 (low 4))
-  | D.Int64 -> ints dt Fun.id
-  | D.Uint64 -> ints dt Fun.id
-  | D.Int32 -> ints dt Int64.to_int32
-  | D.Uint32 -> ints dt Int64.to_int32
-  | D.Int16 -> ints dt (signed 16)
-  | D.Uint16 -> ints dt (low 16)
-  | D.Int8 -> ints dt (signed 8)
-  | D.Uint8 -> ints dt (low 8)
-  | D.Int4 -> ints dt (signed 4)
-  | D.Uint4 -> ints dt (low 4)
-  | D.Bool -> ints dt (fun r -> Int64.logand r 1L = 1L)
-  | D.Bit -> ints dt (fun r -> Int64.logand r 1L = 1L)
-  | D.Complex128 -> Nx.create dt shape (complex raws (numel shape))
-  | D.Complex64 -> Nx.create dt shape (complex raws (numel shape))
-
-(* The number of raws of [n] elements. *)
-let raws_of (D.Any dt) n = if D.is D.Complex dt then 2 * n else n
-
-(* Float classes *)
-
-type cls = Number | Zero | Inf | Nan | Subnormal
-
-let float_class (type s) (dt : (float, s) D.t) r =
-  let e, f = format dt in
-  let ex = low e (Int64.shift_right_logical r f) in
-  let fr = Int64.logand r (Int64.pred (Int64.shift_left 1L f)) in
-  let top = (1 lsl e) - 1 in
-  let zero () = if fr = 0L then Zero else Subnormal in
-  match dt with
-  | D.Float4_e2m1fn -> if ex = 0 then zero () else Number
-  | D.Float8_e4m3fn ->
-      if ex = top && fr = 7L then Nan else if ex = 0 then zero () else Number
-  | _ ->
-      if ex = top then if fr = 0L then Inf else Nan
-      else if ex = 0 then zero ()
-      else Number
+open Rune_support.Elements
 
 (* A NaN whose quiet bit, its fraction's top bit, is clear. *)
 let signalling (type s) (dt : (float, s) D.t) r =
@@ -105,29 +21,9 @@ let signalling (type s) (dt : (float, s) D.t) r =
   && (match dt with D.Float8_e4m3fn -> false | _ -> true)
   && Int64.logand r (Int64.shift_left 1L (f - 1)) = 0L
 
-let negative (type s) (dt : (float, s) D.t) r =
-  let e, f = format dt in
-  Int64.logand r (Int64.shift_left 1L (e + f)) <> 0L
-
-(* Generators *)
-
-let among xs = Gen.one_of (List.map Gen.constant xs)
-
-(* [float_raw ~special ~spread ~subnormal dt] draws a float of [dt] whose
-   finite numbers lie within [2^±spread], with zeros, infinities and NaNs of
-   any sign and payload, of weights [2 special], [special] and [2 special], and
-   subnormals of weight [subnormal] against the numbers' 10. *)
-let float_raw (type s) ?(special = 1) ~spread ~subnormal (dt : (float, s) D.t)
-    =
+let raw ?(special = 1) ~spread ~subnormal d =
   let open Gen in
-  let e, f = format dt in
-  let bias = (1 lsl (e - 1)) - 1 and top = (1 lsl e) - 1 in
-  let mask = Int64.pred (Int64.shift_left 1L f) in
-  let field sign ex fr =
-    let s = if sign then Int64.shift_left 1L (e + f) else 0L in
-    Int64.(logor s (logor (shift_left (of_int ex) f) fr))
-  in
-  let* cls =
+  let classes =
     frequency
       [
         (10, constant Number);
@@ -137,50 +33,9 @@ let float_raw (type s) ?(special = 1) ~spread ~subnormal (dt : (float, s) D.t)
         (subnormal, constant Subnormal);
       ]
   in
-  let* sign = bool in
-  let* ex = int_range (max 1 (bias - spread)) (min (top - 1) (bias + spread)) in
-  let+ fr = map (Int64.logand mask) int64 in
-  let some fr = if fr = 0L then 1L else fr in
-  match (cls, dt) with
-  | Number, _ | (Inf | Nan), D.Float4_e2m1fn | Inf, D.Float8_e4m3fn ->
-      field sign ex fr
-  | Zero, _ -> field sign 0 0L
-  | Subnormal, _ -> field sign 0 (some fr)
-  | Inf, _ -> field sign top 0L
-  | Nan, D.Float8_e4m3fn -> field sign top mask
-  | Nan, _ -> field sign top (some fr)
-
-(* [int_raw dt] draws an integer of [dt]: its extremes, small values, or any
-   bits. *)
-let int_raw (type v s) (dt : (v, s) D.t) =
-  let open Gen in
-  let w = width dt in
-  let lo, hi =
-    match (w, D.is D.Signed dt) with
-    | 64, true -> (Int64.min_int, Int64.max_int)
-    | 64, false -> (0L, -1L)
-    | w, true ->
-        (Int64.of_int (-(1 lsl (w - 1))), Int64.of_int ((1 lsl (w - 1)) - 1))
-    | w, false -> (0L, Int64.of_int ((1 lsl w) - 1))
-  in
-  if w = 1 then map Int64.of_int (int_range 0 1)
-  else
-    frequency
-      [
-        (1, among [ lo; hi ]);
-        (3, map Int64.of_int (int_range (-3) 3));
-        (1, int64);
-      ]
-
-let raw ?special ~spread ~subnormal (D.Any dt) =
-  match D.kind dt with
-  | D.Float -> float_raw ?special ~spread ~subnormal dt
-  | D.Complex -> float_raw ?special ~spread ~subnormal D.Float64
-  | _ -> int_raw dt
+  draw ~spread classes d
 
 (* Cases *)
-
-type view = Plain | Transposed | Flipped | Broadcast
 
 type case = {
   dt : D.any;
@@ -191,20 +46,6 @@ type case = {
   raws : int64 array;
   carry : int64 array option;
 }
-
-(* The shape of the array a view of shape [s] reads. *)
-let base view s =
-  match view with
-  | Plain | Flipped -> s
-  | Transposed -> Array.of_list (List.rev (Array.to_list s))
-  | Broadcast -> Array.mapi (fun i n -> if i = 0 then 1 else n) s
-
-let viewed view s x =
-  match view with
-  | Plain -> x
-  | Transposed -> Nx.transpose x
-  | Flipped -> Nx.flip x
-  | Broadcast -> Nx.broadcast_to s x
 
 (* The shape of a scan's carry along [axis]. *)
 let carried s axis = Array.mapi (fun i n -> if i = axis then 1 else n) s
@@ -224,12 +65,7 @@ let pp_case ppf c =
   Format.fprintf ppf "%s %s [%s] %s axes [%s] raws [%s]%s" (monoid_name c.m)
     (D.name dt)
     (ints (Array.to_list c.shape))
-    (match c.view with
-    | Plain -> "plain"
-    | Transposed -> "transposed"
-    | Flipped -> "flipped"
-    | Broadcast -> "broadcast")
-    (ints c.axes) (raws c.raws)
+    (view_name c.view) (ints c.axes) (raws c.raws)
     (match c.carry with None -> "" | Some a -> " carry [" ^ raws a ^ "]")
 
 (* Forms
@@ -275,9 +111,9 @@ let form ?(view = Plain) ?(carry = false) dt (m : K.monoid) shape axes =
   }
 
 (* [elements ~special ~spread ~subnormal ~long f] draws the elements of a case
-   of the form [f], as {!float_raw} draws a float, and its carry's where [f] has
-   one. Where [long], float terms are zeros, infinities and NaNs about once in
-   1600, so that most rows stay numbers through several chunks. *)
+   of the form [f] and its carry, if present. Where [long], float terms are
+   zeros, infinities and NaNs about once in 1600, so that most rows stay numbers
+   through several chunks. *)
 let elements ?special ?(spread = 4) ?(subnormal = 1) ?(long = false) f =
   let open Gen in
   let term =
@@ -307,8 +143,8 @@ let case ?spread ?subnormal ?long forms =
   Gen.with_pp pp_case
     (Gen.bind (among forms) (elements ?spread ?subnormal ?long))
 
-let operand (type v s) (dt : (v, s) D.t) c : (v, s, Nx.host) Nx.t =
-  viewed c.view c.shape (value dt (base c.view c.shape) c.raws)
+let input (type v s) (dt : (v, s) D.t) c : (v, s, Nx.host) Nx.t =
+  operand dt c.view c.shape c.raws
 
 (* Covers *)
 
@@ -371,7 +207,7 @@ let scan_op m axis x carry =
 
 (* [monoid_op dt ~scan c] is [c]'s reduction, or scan where [scan]. *)
 let monoid_op (type v s) (dt : (v, s) D.t) ~scan c () : (v, s, Nx.host) Nx.t =
-  let x = operand dt c in
+  let x = input dt c in
   if scan then
     let axis = List.hd c.axes in
     let carry =
@@ -533,7 +369,7 @@ let bounded ~scan c =
   in
   let e, l = results dt ~scan c in
   let axis = List.hd c.axes in
-  let xs = parts64 (operand dt c) in
+  let xs = parts64 (input dt c) in
   let carries =
     match c.carry with
     | None -> List.map (fun _ -> None) xs
@@ -1209,7 +1045,7 @@ let extreme c : K.extreme = if c.m = Max then Max else Min
 
 let arg_law ~scan c =
   let (D.Any dt) = c.dt in
-  let op = by ~scan (Arg (extreme c, 0, dt)) c (operand dt c) in
+  let op = by ~scan (Arg (extreme c, 0, dt)) c (input dt c) in
   same_values dt
     (Nx.to_array (fst (op ())))
     (Lowered.run (fun () -> fst (op ())));
@@ -1331,7 +1167,7 @@ let cover_slices tss =
 
 let float_law (type s) ~scan which c (dt : (float, s) D.t) =
   let (D.Any_float cd) = K.float_carrier dt in
-  let x = operand dt c in
+  let x = input dt c in
   let tss = slices ~scan c (Nx.to_array (Nx.cast D.Float64 x)) in
   cover_slices tss;
   cover "a narrow destination"
@@ -1397,7 +1233,7 @@ let float_graph ~scan which c =
   let (D.Any dt) = c.dt in
   match D.kind dt with
   | D.Float -> (
-      let x = operand dt c in
+      let x = input dt c in
       match which with
       | `Logsumexp -> [ Lowered.One (by ~scan (Logsumexp (0, dt)) c x) ]
       | `Moments -> each_result (by ~scan (Moments (0, dt)) c x))
@@ -1518,7 +1354,7 @@ let arg_prop ~scan ~count forms name =
   let graph c =
     let (D.Any dt) = c.dt in
     if (not scan) && refused c then []
-    else each_result (by ~scan (Arg (extreme c, 0, dt)) c (operand dt c))
+    else each_result (by ~scan (Arg (extreme c, 0, dt)) c (input dt c))
   in
   law ~on ~graph ~count forms name (fun c ->
       assume (scan || not (refused c));
@@ -1876,8 +1712,7 @@ let contraction ?crowd ?drop forms =
    examples' forms. *)
 (* An operand of shape [s], read through a transposed view where [t]. *)
 let contracted (type v s) (dt : (v, s) D.t) s t raws : (v, s, Nx.host) Nx.t =
-  if not t then value dt s raws
-  else Nx.transpose (value dt (Array.of_list (List.rev (Array.to_list s))) raws)
+  operand dt (if t then Transposed else Plain) s raws
 
 (* A scale's array, its values' magnitudes where [abs]. *)
 let scale_of ~abs : scale -> Nx.host P.scale = function

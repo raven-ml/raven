@@ -12,98 +12,13 @@ module D = Nx_array.Dtype
 module P = Nx.Prim
 module K = Nx_kernel
 
-(* Elements
+open Rune_support.Elements
 
-   A case's elements are int64 raws: a float's bits, an integer's value modulo
-   its width, a boolean's low bit, and a complex number's two parts as float64
-   bits. *)
-
-let numel s = Array.fold_left ( * ) 1 s
-
-let format (type s) (dt : (float, s) D.t) =
-  match dt with
-  | D.Float64 -> (11, 52)
-  | D.Float32 -> (8, 23)
-  | D.Float16 -> (5, 10)
-  | D.Bfloat16 -> (8, 7)
-  | D.Float8_e4m3fn -> (4, 3)
-  | D.Float8_e5m2 -> (5, 2)
-  | D.Float4_e2m1fn -> (2, 1)
-
-let width (type v s) (dt : (v, s) D.t) =
-  match dt with
-  | D.Int64 | D.Uint64 -> 64
-  | D.Int32 | D.Uint32 -> 32
-  | D.Int16 | D.Uint16 -> 16
-  | D.Int8 | D.Uint8 -> 8
-  | D.Int4 | D.Uint4 -> 4
-  | _ -> 1
-
-let low w r = Int64.to_int r land ((1 lsl w) - 1)
-
-let signed w r =
-  let v = low w r in
-  if v >= 1 lsl (w - 1) then v - (1 lsl w) else v
-
-let complex raws n =
-  let part i = Int64.float_of_bits raws.(i) in
-  Array.init n (fun i -> { Complex.re = part (2 * i); im = part ((2 * i) + 1) })
-
-let value (type v s) (dt : (v, s) D.t) shape (raws : int64 array) :
-    (v, s, Nx.host) Nx.t =
-  let ints : type w r. (w, r) D.t -> (int64 -> w) -> (w, r, Nx.host) Nx.t =
-   fun d f -> Nx.create d shape (Array.map f raws)
-  in
-  match dt with
-  | D.Float64 -> Nx.bitcast dt (ints D.Int64 Fun.id)
-  | D.Float32 -> Nx.bitcast dt (ints D.Int32 Int64.to_int32)
-  | D.Float16 | D.Bfloat16 -> Nx.bitcast dt (ints D.Uint16 (low 16))
-  | D.Float8_e4m3fn | D.Float8_e5m2 -> Nx.bitcast dt (ints D.Uint8 (low 8))
-  | D.Float4_e2m1fn -> Nx.bitcast dt (ints D.Uint4 (low 4))
-  | D.Int64 -> ints dt Fun.id
-  | D.Uint64 -> ints dt Fun.id
-  | D.Int32 -> ints dt Int64.to_int32
-  | D.Uint32 -> ints dt Int64.to_int32
-  | D.Int16 -> ints dt (signed 16)
-  | D.Uint16 -> ints dt (low 16)
-  | D.Int8 -> ints dt (signed 8)
-  | D.Uint8 -> ints dt (low 8)
-  | D.Int4 -> ints dt (signed 4)
-  | D.Uint4 -> ints dt (low 4)
-  | D.Bool -> ints dt (fun r -> Int64.logand r 1L = 1L)
-  | D.Bit -> ints dt (fun r -> Int64.logand r 1L = 1L)
-  | D.Complex128 -> Nx.create dt shape (complex raws (numel shape))
-  | D.Complex64 -> Nx.create dt shape (complex raws (numel shape))
-
-let raws_of (D.Any dt) n = if D.is D.Complex dt then 2 * n else n
 let name (D.Any d) = D.name d
 let is_float (D.Any d) = D.is D.Float d
 let is_complex (D.Any d) = D.is D.Complex d
 let is_bool (D.Any d) = D.is D.Boolean d
 let is_narrow (D.Any d) = D.is D.Float d && D.bits d < 32
-
-(* Float classes *)
-
-type cls = Number | Zero | Inf | Nan | Subnormal
-
-let float_class (type s) (dt : (float, s) D.t) r =
-  let e, f = format dt in
-  let ex = low e (Int64.shift_right_logical r f) in
-  let fr = Int64.logand r (Int64.pred (Int64.shift_left 1L f)) in
-  let top = (1 lsl e) - 1 in
-  let zero () = if fr = 0L then Zero else Subnormal in
-  match dt with
-  | D.Float4_e2m1fn -> if ex = 0 then zero () else Number
-  | D.Float8_e4m3fn ->
-      if ex = top && fr = 7L then Nan else if ex = 0 then zero () else Number
-  | _ ->
-      if ex = top then if fr = 0L then Inf else Nan
-      else if ex = 0 then zero ()
-      else Number
-
-let negative (type s) (dt : (float, s) D.t) r =
-  let e, f = format dt in
-  Int64.logand r (Int64.shift_left 1L (e + f)) <> 0L
 
 (* The classes of a case's float raws, a complex one's parts as float64. *)
 let classes (D.Any dt) raws =
@@ -123,20 +38,9 @@ let cover_floats d raws =
 
 (* Generators *)
 
-let among xs = Gen.one_of (List.map Gen.constant xs)
-
-(* A float of [dt] within [2^±4], with zeros, infinities and NaNs of any sign
-   and payload, and subnormals. *)
-let float_raw (type s) (dt : (float, s) D.t) =
+let raw d =
   let open Gen in
-  let e, f = format dt in
-  let bias = (1 lsl (e - 1)) - 1 and top = (1 lsl e) - 1 in
-  let mask = Int64.pred (Int64.shift_left 1L f) in
-  let field sign ex fr =
-    let s = if sign then Int64.shift_left 1L (e + f) else 0L in
-    Int64.(logor s (logor (shift_left (of_int ex) f) fr))
-  in
-  let* cls =
+  let classes =
     frequency
       [
         (10, constant Number);
@@ -146,44 +50,7 @@ let float_raw (type s) (dt : (float, s) D.t) =
         (1, constant Subnormal);
       ]
   in
-  let* sign = bool in
-  let* ex = int_range (max 1 (bias - 4)) (min (top - 1) (bias + 4)) in
-  let+ fr = map (Int64.logand mask) int64 in
-  let some fr = if fr = 0L then 1L else fr in
-  match (cls, dt) with
-  | Number, _ | (Inf | Nan), D.Float4_e2m1fn | Inf, D.Float8_e4m3fn ->
-      field sign ex fr
-  | Zero, _ -> field sign 0 0L
-  | Subnormal, _ -> field sign 0 (some fr)
-  | Inf, _ -> field sign top 0L
-  | Nan, D.Float8_e4m3fn -> field sign top mask
-  | Nan, _ -> field sign top (some fr)
-
-let int_raw (type v s) (dt : (v, s) D.t) =
-  let open Gen in
-  let w = width dt in
-  let lo, hi =
-    match (w, D.is D.Signed dt) with
-    | 64, true -> (Int64.min_int, Int64.max_int)
-    | 64, false -> (0L, -1L)
-    | w, true ->
-        (Int64.of_int (-(1 lsl (w - 1))), Int64.of_int ((1 lsl (w - 1)) - 1))
-    | w, false -> (0L, Int64.of_int ((1 lsl w) - 1))
-  in
-  if w = 1 then map Int64.of_int (int_range 0 1)
-  else
-    frequency
-      [
-        (1, among [ lo; hi ]);
-        (3, map Int64.of_int (int_range (-3) 3));
-        (1, int64);
-      ]
-
-let raw (D.Any dt) =
-  match D.kind dt with
-  | D.Float -> float_raw dt
-  | D.Complex -> float_raw D.Float64
-  | _ -> int_raw dt
+  draw ~spread:4 classes d
 
 (* [raws d n] draws the raws of [n] elements of [d], from a pool of three raws
    half the time, so that equal elements are frequent. *)
@@ -203,32 +70,7 @@ let redrawn examples data = Gen.bind (among examples) data
 
 (* Views *)
 
-type view = Plain | Transposed | Flipped | Broadcast
-
 let views = [ Plain; Transposed; Flipped; Broadcast ]
-
-let view_name = function
-  | Plain -> "plain"
-  | Transposed -> "transposed"
-  | Flipped -> "flipped"
-  | Broadcast -> "broadcast"
-
-(* The shape of the array a view of shape [s] reads. *)
-let base view s =
-  match view with
-  | Plain | Flipped -> s
-  | Transposed -> Array.of_list (List.rev (Array.to_list s))
-  | Broadcast -> Array.mapi (fun i n -> if i = 0 then 1 else n) s
-
-let viewed view s x =
-  match view with
-  | Plain -> x
-  | Transposed -> Nx.transpose x
-  | Flipped -> Nx.flip x
-  | Broadcast -> Nx.broadcast_to s x
-
-let operand (type v s) (dt : (v, s) D.t) view s raws : (v, s, Nx.host) Nx.t =
-  viewed view s (value dt (base view s) raws)
 
 let operand_gen d view s = raws d (numel (base view s))
 
@@ -520,15 +362,6 @@ let float_specials (type s) (dt : (float, s) D.t) =
     one;
     field true 0 0L;
   ]
-
-(* The least and the greatest raw of the integer dtype [dt]. *)
-let int_ends (type v s) (dt : (v, s) D.t) =
-  match (width dt, D.is D.Signed dt) with
-  | 64, true -> (Int64.min_int, Int64.max_int)
-  | 64, false -> (0L, -1L)
-  | w, true ->
-      (Int64.of_int (-(1 lsl (w - 1))), Int64.of_int ((1 lsl (w - 1)) - 1))
-  | w, false -> (0L, Int64.of_int ((1 lsl w) - 1))
 
 let specials (D.Any dt as d) =
   match D.kind dt with
