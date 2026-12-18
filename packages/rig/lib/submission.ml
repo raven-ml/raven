@@ -1376,15 +1376,18 @@ let moves_of s buffers =
     s.copies
 
 (* What a submit reads for the profiles taken before it hands its work over: the
-   profiles, each copy part's move, and when the copies were asked. *)
+   profiles, each copy part's move, when the copies were asked, and, while a
+   profile is taken, the copy of the caller's buffers that the moves and the
+   submit read. *)
 type taking = {
   ps : Profile.t list;
   moves : (device * device * int) array;
   asked : int;
+  buffers : buffer array;
 }
 
 (* The taking of a submit while no profile is taken. *)
-let untaken = { ps = []; moves = [||]; asked = 0 }
+let untaken = { ps = []; moves = [||]; asked = 0; buffers = [||] }
 
 (* Gives back [d]'s owed time records whose values [d] reached, one at a time,
    each once its driver settled it, after which the driver writes it no more. A
@@ -1494,7 +1497,7 @@ let counters s prof x work =
    submit, and otherwise at the read. A device of another machine records no
    work, so its times count as none. A settle that failed or found the device
    lost records nothing and raises [Lost]. *)
-let record s (lane, name) { ps; moves; asked } p x =
+let record s (lane, name) { ps; moves; asked; _ } p x =
   let device = s.dev in
   let here = Dev.same_machine device Dev.host in
   let seen = if Dev.is_done p then Rig_clock.now () else -1 in
@@ -1549,17 +1552,22 @@ let hold s span t p taken timer =
 (* The taking of a submit of [s] with [buffers], timed where [timed] or a
    profile is taken, which first gives back the device's owed records it can.
    The last profile may stop between the two reads: the work is then untimed,
-   unless [timed], since no entry would give its time record back. *)
+   unless [timed], since no entry would give its time record back. A profile
+   reads [buffers] through a copy, which the submit reads too, so that its moves
+   name the buffers the submit checks. *)
 let taking s buffers timed =
   match s.span with
   | None -> untaken
   | Some _ -> (
       match Profile.recording () with
       | [] when not timed -> untaken
+      | [] ->
+          give_owed s.dev;
+          { untaken with asked = Rig_clock.now () }
       | ps ->
           give_owed s.dev;
-          let moves = match ps with [] -> [||] | _ -> moves_of s buffers in
-          { ps; moves; asked = Rig_clock.now () })
+          let buffers = Array.copy buffers in
+          { ps; moves = moves_of s buffers; asked = Rig_clock.now (); buffers })
 
 external submit_begin : c -> int = "caml_rig_submit_begin"
 external submit_end : call -> unit = "caml_rig_submit_end" [@@noalloc]
@@ -1630,7 +1638,7 @@ let submit_run ?timer s buffers args =
     for i = 0 to Array.length s.fixed - 1 do
       check_owner s (Array.unsafe_get s.fixed i)
     done;
-    go s c buffers 0
+    go s c (match !t.ps with [] -> buffers | _ -> !t.buffers) 0
   with
   | p ->
       let taken = call_record c in

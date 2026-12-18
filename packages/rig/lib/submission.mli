@@ -65,13 +65,14 @@
     states.
 
     While a profile is being taken, a submit asks its driver for the times of
-    its value and reads, from its buffers, the devices and bytes of each copy
-    part. It leaves each profile an entry ({!Profile.pending}) that the
-    profile's {!Profile.take} reads once the value is reached: its [Work] and a
-    copy per copy part, with the driver's times, or, where the driver wrote
-    none, from the submit to that read. A submit of a {!Timer}'s step asks for
-    the times too, and the step and the entries share the value's time record,
-    which the last of them to end gives back. *)
+    its value and copies its buffers once: it reads from that copy the buffers
+    it submits and the devices and bytes of each copy part. It leaves each
+    profile an entry ({!Profile.pending}) that the profile's {!Profile.take}
+    reads once the value is reached: its [Work] and a copy per copy part, with
+    the driver's times, or, where the driver wrote none, from the submit to that
+    read. A submit of a {!Timer}'s step asks for the times too, and the step and
+    the entries share the value's time record, which the last of them to end
+    gives back. *)
 
 open Def
 
