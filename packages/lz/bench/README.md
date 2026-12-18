@@ -1,15 +1,19 @@
 # lz benchmarks
 
-`bench_lz.exe` times lz's codecs on three 8 MiB corpora that it builds
-when it starts, as the tests build them (`Lz_support.corpus`): `text`,
-words of made-up syllables, which compresses two- to threefold with no
-long-range repeats; `columns`, int64 keys with small gaps and float64
-prices of two decimals, as a Parquet page holds them; and `random`,
-incompressible bytes. Its decode rows read lz's own encodings of each
-corpus, encoded before the row runs; its encode and checksum rows read the
-raw bytes. Two last decode rows read lz's LZ4 block of 8 MiB of zeros,
-one long match, into a destination of exactly its size and into one with
-room past its output. Run it from the tree's root on a quiet machine:
+Each trial of `bench_lz.exe` builds its input before measurement. It asks
+`Lz_support.corpus` for the bytes it needs from one of three 8 MiB corpora.
+
+- `text` contains words of made-up syllables. It compresses two- to
+  threefold with no long-range repeats.
+- `columns` pairs int64 keys with small gaps and float64 prices of two
+  decimals, as a Parquet page holds them.
+- `random` holds incompressible bytes.
+
+Encode and checksum rows read the raw bytes. Decode rows read lz's own
+encodings, except for LZW, encoded by `Lz_support`, and the Zstandard
+stream built from 100-byte blocks. Two rows decode an LZ4 block of 8 MiB
+of zeros, one long match, into a destination of exactly its size and into
+one with room past its output. Run from the tree's root on a quiet machine:
 
     dune build @packages/lz/bench/bench
 
