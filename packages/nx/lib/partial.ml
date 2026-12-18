@@ -967,7 +967,7 @@ let reduce (type d r) eng ~by (route : Route.t) rule layout axes prog
    η doubled and ε = 3 ε_max + ε_n + (2b + ln tk + 5) u, which bounds lse
    too. The fused sum over n parts adds n roundings to the parts' chains:
    γ(tk + n + 1, 2u). *)
-let attention_parts (type v s w q a d) eng ~by (route : Route.t) rule prog scale
+let attention (type v s w q a d) eng ~by (route : Route.t) rule prog scale
     (acc : (float, a) D.t) (out : (w, q) D.t) (q : (v, s, d) Value.t)
     (kv : (v, s, d) Value.kv) (lengths : d Value.index option)
     (starts : d Value.index option) (loads : d Value.any iarray) :
@@ -1099,16 +1099,6 @@ let attention_parts (type v s w q a d) eng ~by (route : Route.t) rule prog scale
   in
   let o = closed eng co os [ D.Any out ] [ Value.Any os_; Value.Any ls_ ] sum in
   (Prim.expect out (List.hd o), lse)
-
-let attention : type r.
-    Partition.engine -> by:string -> Route.t -> Route.rule -> r Value.prim -> r
-    =
- fun eng ~by route rule op ->
-  match op with
-  | Value.Attention { prog; scale; acc; out; q; kv; lengths; starts; loads } ->
-      attention_parts eng ~by route rule prog scale acc out q kv lengths starts
-        loads
-  | _ -> invalid_arg "Partial.attention: not attention"
 
 (* Scans *)
 
@@ -1871,10 +1861,10 @@ let run (type r) eng ~by route (op : r Value.prim) : r =
         a_scale b_scale
   | Value.Contract { segments = Some (Contracting _); _ } ->
       invalid_arg "Partial.run: groups of a contracting pair by partials"
+  | Value.Attention { prog; scale; acc; out; q; kv; lengths; starts; loads } ->
+      attention eng ~by route rule prog scale acc out q kv lengths starts loads
   | Value.Scan { carry = Some _; _ }
-  | Value.Map _ | Value.Sort _ | Value.Unique _ | Value.Fft _
-  | Value.Linalg _ | Value.Fold _ | Value.Assemble _ | Value.Copy _
-  | Value.Move _ | Value.Bitcast _ | Value.Attention _ ->
-      attention eng ~by route rule op
-  | Value.Place _ | Value.Check _ ->
+  | Value.Map _ | Value.Sort _ | Value.Unique _ | Value.Fft _ | Value.Linalg _
+  | Value.Fold _ | Value.Assemble _ | Value.Copy _ | Value.Move _
+  | Value.Bitcast _ | Value.Place _ | Value.Check _ ->
       invalid_arg "Partial.run: an operation no route computes by partials"
