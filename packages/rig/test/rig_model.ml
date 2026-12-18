@@ -1703,7 +1703,9 @@ let queued_fill_ref seed last c outcome =
     let vd = verdict () in
     invalid_if vd (dead b);
     owned vd b;
-    if b.on.kind = Host || b.length > 0 then waits_all vd b.mem;
+    (* A fill is a write to the memory. Even an empty view borrowed on another
+       device can see a loss in its stamps. *)
+    waits_all vd b.mem;
     let lost () =
       unknown b;
       if device_work b.on then maybe_write b.mem.stamps b.on

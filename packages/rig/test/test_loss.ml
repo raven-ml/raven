@@ -228,6 +228,10 @@ let others =
     ("Buffer.wait Read_write", fun _ h _ -> B.wait h Rig.Read_write);
     ("Buffer.write", fun _ h _ -> B.write h Bigarray.char ignore);
     ("Buffer.fill", fun _ h _ -> B.fill h 'x');
+    ( "Buffer.submit_fill on an empty borrow",
+      fun _ _ on_e ->
+        let empty = B.view on_e ~first:0 ~length:0 in
+        ignore (B.submit_fill empty 'x' : Rig.Point.t) );
     ("Buffer.blit_from_string", fun _ h _ -> B.blit_from_string "x" 0 h 0 1);
     ( "a copy's destination",
       fun _ h _ -> B.copy ~src:(B.create Rig.host (B.length h)) ~dst:h );
