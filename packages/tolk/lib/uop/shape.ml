@@ -731,7 +731,8 @@ let pool ?stride ?dilation u kernel =
   if List.exists (fun s -> s < 1) (stride @ dilation) then
     invalid_arg "a stride and a dilation are at least 1";
   let lead = ndim u - n in
-  let noop = List.take lead (shape u) and keep = List.init lead (fun _ -> None) in
+  let noop = List.take lead (shape u)
+  and keep = List.init lead (fun _ -> None) in
   let dims =
     List.combine
       (List.combine kernel stride)
@@ -3538,8 +3539,6 @@ let reads_storage_written c i =
 let is_kernel_sink u =
   op u = Op.Sink && match arg u with Kernel _ -> true | _ -> false
 
-(* [c] calls a kernel's sink, compiled on its own iff [precompile]: a launch's
-   members are, the calls [launch] takes are not. *)
 let is_kernel_call ~precompile c =
   op c = Op.Call
   && is_kernel_sink (nth c 0)

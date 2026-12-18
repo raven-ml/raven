@@ -429,6 +429,11 @@ val replace : ?op:Op.t -> ?src:t list -> ?arg:arg -> t -> t
 (** [replace u] is [u] with the given fields replaced; [u] itself if none
     changes. *)
 
+val with_first : t -> t -> t
+(** [with_first u x] is [u] with [x] in place of its first source.
+
+    Raises [Invalid_argument] if [u] has no source. *)
+
 val equal : t -> t -> bool
 (** [equal u0 u1] is [u0 == u1]: structural equality, since nodes are
     hash-consed. *)
@@ -490,8 +495,18 @@ val key_with : arg:(t -> arg option) -> t -> string
 
     Raises as {!key} does. *)
 
-module Tbl : Hashtbl.S with type key = t
 (** Hash tables keyed by nodes. *)
+module Tbl : sig
+  include Hashtbl.S with type key = t
+
+  val listed : 'a list t -> key -> 'a list
+  (** [listed tbl u] is the list that [tbl] binds to [u], or [[]] if it binds
+      none. *)
+
+  val push : 'a list t -> key -> 'a -> unit
+  (** [push tbl u x] binds [u] to [x :: listed tbl u] in [tbl], in place of its
+      list. *)
+end
 
 (** Sets of nodes that remember the order in which nodes joined them. *)
 module Nodes : sig

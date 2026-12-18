@@ -1,7 +1,8 @@
-(* Tests of the states a schedule's kernels read and of its launches (Schedule):
-   each kernel reads a state as it was, an After's stores land in the order
-   listed, and calls that run in either order run as one launch, which writes
-   what its members apart write, bit for bit, on the host and each GPU present.
+(* Tests of the states a schedule's kernels read (Schedule) and of its launches
+   (Launches): each kernel reads a state as it was, an After's stores land in the
+   order listed, and calls that run in either order run as one launch, which
+   writes what its members apart write, bit for bit, on the host and each GPU
+   present.
 
    A program assembles pieces into the rows of one buffer, each piece a store
    into a run of rows of a value computed from buffers of its own: an
@@ -1014,9 +1015,9 @@ let held_counts_at_no_step () =
   let y = cpu_buffer 64 and u = cpu_buffer 64 in
   let l = linear [ add_one ~read:x ~write:t; add_one ~read:y ~write:u ] in
   equal (list int) ~msg:"t held" [ 2 ]
-    (members (Schedule.launches ~held:[ x; y; t ] l));
+    (members (Launches.group ~held:[ x; y; t ] l));
   equal (list int) ~msg:"t counted" [ 1; 1 ]
-    (members (Schedule.launches ~held:[ x; y ] l))
+    (members (Launches.group ~held:[ x; y ] l))
 
 (* [w] to [s] makes 8 KiB, read into [o]; then [x] to [t] makes 4 KiB and [y] to
    [u] 256 bytes beside it. In a loop, [s] is the loop's alone and the peak is
@@ -1030,9 +1031,9 @@ let loop_storage_counts_at_no_step () =
   let pair = [ add_one ~read:w ~write:s; add_one ~read:s ~write:o ] in
   let later = [ add_one ~read:x ~write:t; add_one ~read:y ~write:u ] in
   equal (list int) ~msg:"in a loop" [ 1; 1; 1 ]
-    (members (Schedule.launches ~held (linear (loop pair :: later))));
+    (members (Launches.group ~held (linear (loop pair :: later))));
   equal (list int) ~msg:"at the top level" [ 1; 1; 2 ]
-    (members (Schedule.launches ~held (linear (pair @ later))))
+    (members (Launches.group ~held (linear (pair @ later))))
 
 (* Schedules of calls of one more over buffers of one, 16 or 1024 floats, four
    of each. *)
@@ -1099,7 +1100,7 @@ let peak_bounds c =
            add_one ~read:(buf c.size c.read) ~write:(buf c.size c.write))
          c.calls)
   in
-  let launched = Schedule.launches ~held l in
+  let launched = Launches.group ~held l in
   cover "a launch" (List.exists (fun m -> m > 1) (members launched));
   cover "storage held" (held <> []);
   (* The peak counts storage of one element, which a call of one element moved
@@ -1115,7 +1116,7 @@ let two_calls device =
   let call i =
     add_one ~read:(List.nth bufs (2 * i)) ~write:(List.nth bufs ((2 * i) + 1))
   in
-  members (Schedule.launches ~held:bufs (linear [ call 0; call 1 ]))
+  members (Launches.group ~held:bufs (linear [ call 0; call 1 ]))
 
 (* A disk named after a directory, which scheduling never opens. *)
 let on_a_disk () =
@@ -1601,7 +1602,7 @@ let serial_counts name () =
   in
   let bufs = List.map snd calls in
   let held = List.concat_map (fun (_, o, i) -> [ o; i ]) bufs in
-  let launched = Schedule.launches ~held (linear (List.map fst calls)) in
+  let launched = Launches.group ~held (linear (List.map fst calls)) in
   equal (list int) ~msg:"members" [ 2 ] (members launched);
   let bound =
     List.concat_map

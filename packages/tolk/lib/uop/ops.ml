@@ -768,6 +768,11 @@ let replace ?op ?src ?arg u =
   if Op.equal op u.op && List.equal ( == ) src u.src && equal_arg arg u.arg then u
   else v ~src ~arg op
 
+let with_first u x =
+  match u.src with
+  | _ :: rest -> replace u ~src:(x :: rest)
+  | [] -> invalid_argf "%s has no source" (Op.name u.op)
+
 let equal u0 u1 = u0 == u1
 let compare u0 u1 = Int.compare u0.id u1.id
 let hash u = u.id
@@ -779,7 +784,12 @@ module Key = struct
   let hash u = u.id
 end
 
-module Tbl = Hashtbl.Make (Key)
+module Tbl = struct
+  include Hashtbl.Make (Key)
+
+  let listed tbl u = Option.value (find_opt tbl u) ~default:[]
+  let push tbl u x = replace tbl u (x :: listed tbl u)
+end
 
 let dedup_nodes l = Helpers.dedup (module Key) l
 

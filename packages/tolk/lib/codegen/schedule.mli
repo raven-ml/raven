@@ -45,7 +45,79 @@ val bindings : Ops.t array -> (string * int) list
     in increasing order. A name bound to several values is left out: the calls
     that read it pass each its own. *)
 
-(** {1:linear Linearizing} *)
+(** {1:ordering Ordering kernels}
+
+    A kernel graph ({!Rangeify.get_kernel_graph}) states what its kernels read
+    and write, and {!create_schedule} puts them in order.
+
+    {2:states States}
+
+    Each storage's {e states} form a chain. The storage is the first, and an
+    {!Op.After} of a state lists the kernels of the one {e write} over it, which
+    make the next. A kernel that an {!Op.After} of a later state of the same
+    storage lists again is no part of that write.
+
+    A kernel reads the states its arguments name: a join ({!Ops.is_join}) names
+    the state under it, and a view of a storage ({!Ops.whole}) that storage's
+    state. Through an argument it writes, a kernel reads the state its write is
+    over, and a view it stores through names the storage and no state. A call
+    that writes a state through one argument ({!Shape.written_params}) and reads
+    it through another reads it as it was before the call.
+
+    A kernel runs after the kernels that write the states it reads, those that
+    the joins it reads through wait for, and those of the write that made the
+    state it writes over. It runs before every other kernel of each write over a
+    state it reads, whichever elements each touches. The kernels of a write
+    marked disjoint ({!Ops.after_disjoint}) run in any order, whichever
+    {!Op.After}s list each: reading the state they write orders none before
+    another.
+
+    {2:copies Copies}
+
+    Those orders may form a cycle, as [b + a * 3] does where [b] read [a] before
+    [a] was assigned, or as two buffers swapped through values computed from
+    each do. One read on the cycle then reads a copy of its whole state, or of
+    its own run for a view of the state, in call-local storage ({!Op.Alloc}):
+    the read whose state is copied already, or else the one of fewest bytes. A
+    kernel of its own makes the copy once, before the overwrite and any loop. A
+    loop whose call writes a state through one argument and reads it through
+    another copies it in the loop, as each trip starts.
+
+    A copy starts where its state's storage does. Where that is off the start of
+    the parameter that reads it, for storage the call writes, the copy is made
+    whether or not there is a cycle, and starts where new storage does
+    ({!Shape.allocated_start}). A copy of storage of no device, a function's
+    parameter, has none either, and is placed with the call's arguments.
+
+    {2:picking Picking}
+
+    A kernel's number is its place in the order {!Ops.toposort} of the graph
+    meets it. The first kernel that takes a buffer some kernel writes {e makes}
+    all of it, and the last {e frees} it, through whichever views
+    ({!Memory.taken}), bytes unrounded. No kernel makes or frees storage that
+    the schedule is given ({!scope}). Of the kernels ready to run, the lowest
+    numbered runs of the first of these kinds that has one:
+    + in the schedule's [Own] graph, those that make no storage, so that an
+      update written over its own arguments runs as soon as its gradient is
+      made;
+    + those that free storage and make none;
+    + those that free storage and on no device make more than they free;
+    + the others.
+
+    So the order depends on the graph, the order of each node's sources
+    included, and on the scope, and on nothing the process built before. It is
+    no promise of the least storage.
+
+    {2:calls Calls}
+
+    Each call's arguments are the storage of its reads and writes, or the views
+    of it that move with the loops the call runs in, and the scalar arguments of
+    a precompiled call, such as an expression of a loop's trip. A bound variable
+    leaves its call. A loop of a call, an {!Op.End} of the call over
+    {!Ops.Axis_type.Loop} ranges, stays such an end around the call, or around
+    an {!Op.Linear} of the copies it makes as each trip starts and the call. A
+    back edge of a call ({!Ops.backedge}) stays a back edge, its condition the
+    storage it reads. *)
 
 (** The type for where a graph of kernels is scheduled, which decides the
     storage its schedule is given: storage that outlives the schedule, which no
@@ -66,73 +138,59 @@ type scope =
 
 val create_schedule : scope -> Ops.t -> Ops.t
 (** [create_schedule scope sched_sink] is the {!Op.Linear} of the kernel calls
-    of the kernel graph [sched_sink] ({!Rangeify.get_kernel_graph}), in an order
-    for [scope] that runs each kernel after those that write the storage it
-    reads, and before those that overwrite the storage it reads. The order
-    depends on the graph and on [scope] alone, the order of a node's sources
-    included, and on nothing the process built before it. A kernel's number is
-    its place in the order {!Ops.toposort} of the graph meets it, each node
-    after its sources in their order. Storage a kernel writes is counted by the
-    buffer, bytes unrounded: the first kernel that takes a buffer makes all of
-    it and the last frees it, through whichever views ({!Memory.taken},
-    {!Ops.whole}), but for storage the schedule is given. Of the ready kernels,
-    in the schedule's [Own] graph alone, the lowest numbered that makes no
-    storage runs. Else the lowest numbered that frees storage and makes none,
-    else the lowest numbered that frees storage and on no device makes more than
-    it frees. Else the lowest numbered. So an update that writes over its own
-    arguments runs as soon as its gradient is made. The order is this rule, and
-    no promise of the least storage. Each call's arguments are the storage of
-    its reads and writes, or the views of it that move with the loops the call
-    runs in, and the scalar arguments of a precompiled call, such as an
-    expression of a loop's trip. A bound variable leaves its call. A loop of a
-    call, an {!Op.End} of the call over {!Ops.Axis_type.Loop} ranges, stays such
-    an end around the call, or around an {!Op.Linear} of the copies it makes as
-    each trip starts and the call, and a back edge of a call ({!Ops.backedge})
-    stays a back edge, its condition the storage it reads.
-
-    Each storage's states form a chain: an {!Op.After} of a state lists the
-    kernels of the one write over it, which make the next state; a kernel listed
-    again by an {!Op.After} of a later state of the same storage is no part of
-    that write. A kernel reads the states its arguments name, a join
-    ({!Ops.is_join}) being the state under it and a view of a storage
-    ({!Ops.whole}) being that storage's state; through an argument it writes, it
-    reads the state its write is over, and a view it stores through names the
-    storage and no state. It runs after the kernels that write the states it
-    reads and those the joins it reads through wait for, after the kernels of
-    the write that made the state it writes over, and before every other kernel
-    of each write over a state it reads, whichever elements each touches. A call
-    that writes a state through an argument its body writes
-    ({!Shape.written_params}) and reads it through another reads it as it was
-    before the call. The kernels of a write marked disjoint
-    ({!Ops.after_disjoint}) run in any order, whichever {!Op.After}s list each,
-    none ordered before another by reading the state they write.
-
-    Where these orders form a cycle, one read on the cycle reads instead a copy
-    of its whole state, or of its own run for a view of the state, into
-    call-local storage ({!Op.Alloc}) at the state's phase, which a kernel of its
-    own makes before the state's overwrite; as [b + a * 3] does where [b] read
-    [a] before [a] was assigned, or as two buffers swapped through values
-    computed from each do. The read copied is one whose state is copied already,
-    else the one of fewest bytes. A loop whose call writes a state through one
-    argument and reads it through another copies it in the loop, as each trip
-    starts, for a state the loop itself writes; any other copy is made once,
-    before the loop. A copy starts as its state's storage does, or where new
-    storage starts ({!Shape.allocated_start}) for a parameter its state's
-    storage starts off: a call reads storage it writes off its parameter's start
-    through a copy, made whether or not its orders form a cycle. A copy of
-    storage of no device, a function's parameter, is call-local storage of no
-    device, placed with the call's arguments. A graph whose kernels form no
-    cycle gets no copy.
+    of the kernel graph [sched_sink], in order for [scope], with the kernels
+    that make its copies ({{!section-copies}Copies}), each call on its storage
+    ({{!section-calls}Calls}).
 
     Raises [Invalid_argument] if two {!Op.After}s of one state list different
-    kernels (two writes over one state), if a call whose body does not show its
-    writes takes one state at two arguments and writes it, if a cut graph still
-    has a cycle, if an effect is not a call, a loop of a call, a store or an
-    {!Op.After}, or if a kernel's argument, scalars and bound variables aside,
-    leads through its first sources to a leaf other than storage, such as a
-    constant. *)
+    kernels, if a call whose body does not show its writes takes one state at
+    two arguments and writes it, if a cycle is left that no copy cuts, if an
+    effect is not a call, a loop of a call, a store or an {!Op.After}, or if a
+    kernel's argument, scalars and bound variables aside, leads through its
+    first sources to a leaf other than storage, such as a constant. *)
 
-(** {1:schedules Schedules} *)
+(** {1:linear Linearizing}
+
+    {!create_linear} schedules a function and the bodies of the calls in it that
+    are compiled on their own, each in its {!scope}: the function as the
+    schedule's own, a call that an {!Op.End} over loop ranges holds as a loop's,
+    any other as a call's.
+
+    {2:steps Steps}
+
+    + The stores of the function, their effects sequenced ({!Prepare.sequence}),
+      become the body of a call compiled on its own. It takes as parameters the
+      contiguous views of storage that copies read and stores store into, so
+      that a kernel does not depend on where a view starts, and reads every
+      extern as it is.
+    + Each body is scheduled, and its schedule's parameters bound to its call's
+      arguments. A call makes its call-local storage anew, on its device or else
+      the first device its arguments are on. A kernel takes each variable it
+      reads as a nameless parameter, and its call passes the variable, whose
+      value a run that binds its name replaces: kernels that differ in that
+      value alone are one program. A call's other scalars, such as an expression
+      of a loop's trip, reach its kernels the same way.
+    + A kernel that only copies a buffer between devices, or to or from a disk,
+      becomes a call of a store, between views of its arguments where it copies
+      a run of one into a run of the other.
+    + The calls that can run in parallel become launches ({!Launches.group}),
+      the schedule being given the externs.
+    + If {!create_linear}'s [plan] is [true], the storage the schedule allocates
+      is placed in arenas ({!Memory.memory_plan_rewrite}).
+
+    {2:kept Kept schedules}
+
+    A body is scheduled once per scope when the setting {!Setting.scache} is [1]
+    or more: a call that asks for a body another domain is scheduling waits for
+    it. From [2], the default, schedules are also kept on disk
+    ({!Helpers.Diskcache}, table ["schedule_cache"]) for later processes.
+
+    A kept schedule serves the same body, up to its numbers of ranges and
+    storage ({!numbered}): each call gets it back in its own. It serves the same
+    scope, the same values of the settings and variables that shape what
+    compilation makes ({!Setting.shaping}), the same cores of each device, and
+    the same sources of this library. An entry that does not read as a schedule
+    is made anew and replaced. *)
 
 type numbering = {
   key : string;  (** The graph's key under that numbering. *)
@@ -153,105 +211,27 @@ val numbered : Ops.t -> numbering
     which costs a miss. Storage at a negative slot, which {!export} numbered, is
     left as it is. *)
 
-(** {2:launches Launches}
-
-    Calls of one device that run in either order run as one launch
-    ({!Shape.launch}), its members their kernels, whose work is laid end to end
-    at once. A launch keeps no order among its members: a call joins only where
-    it accesses no byte another member writes. It joins the earliest launch of
-    its device that starts after the last call it interferes with, so it moves
-    up only past calls whose bytes it does not touch, a view counting as the
-    bytes of its run of storage and any other view as its whole storage, and a
-    loop or copy writing its storage whole. Only where its order lets them,
-    kernels of one write whose regions no byte test shows apart, as an
-    assembly's columns are, join when their write is marked disjoint
-    ({!Ops.after_disjoint}), which exempts them on the state they write, and
-    only there. So at the top level the kernels of one write marked disjoint
-    that take only storage the schedule is given run as one launch, unless a
-    call between them interferes with one.
-
-    At the top level a call of one element, or one joining a launch that writes
-    storage it writes, moves up only where no storage's life grows: past the
-    first use of each storage it takes, unless it is given, an extern, or holds
-    one element. A call of many elements that joins no such launch joins the
-    launch of the call just before it where that launch is its device's latest
-    and no step from the launch's start up to the call would hold more bytes of
-    the entries' own storage ({!Memory.bytes}), from each buffer's first use to
-    its last, than they held at their peak before any call joined, with the
-    storage of more than one element the call makes. A call in a loop's body
-    joins the earliest launch at whose start the same holds. Storage that is
-    given, that entries outside a loop's body take, or that one loop alone
-    takes, which it places within a trip, counts at no step, and where the peak
-    decides a call joins no launch before a loop. On each device, the peak,
-    storage of one element included, bounds the bytes of the entries' own
-    storage of more than one element live at any step. A run of [k] calls each
-    joining the launch of the one before checks about [k²/2] steps.
-
-    A member is a call of a kernel whose ranges, but its serial loops
-    ({!Axis_type.Loop}), have constant sizes and whose storage lies on one
-    device that is no disk. Limits of the target ({!Compile.lower_and_compile})
-    split a launch after. *)
-
 val create_linear :
   ?plan:bool -> cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
 (** [create_linear ~plan ~cores fn] is the schedule that runs the function [fn]
     ({!export}), whose results are stored into its externs: calls whose
     arguments are the externs, views of them and storage the schedule allocates
     ({!Op.Alloc}). [cores] tell each device's kernels: their tensor cores, and
-    whether they run their points at once ({!Rangeify.get_kernel_graph}), a
-    device it does not list taking no core and running them in turn:
+    whether they run their points in parallel ({!Rangeify.get_kernel_graph}). A
+    device it does not list takes no core and runs them in turn.
 
-    + the stores of [fn], their effects sequenced ({!Prepare.sequence}), become
-      the body of a call compiled on its own, which takes as parameters the
-      contiguous views of storage that copies read and stores store into, so
-      that a kernel does not depend on where a view starts, and reads every
-      extern as it is;
-    + each call compiled on its own has its body scheduled ({!create_schedule})
-      in its {!scope}: the body above as the schedule's own, a call an {!Op.End}
-      over loop ranges holds as a loop's, any other as a call's. A body is
-      scheduled once per body and scope when the setting {!Setting.scache} is
-      [1] or more: a call that asks for a body another domain is scheduling
-      waits for it. From [2], the default, schedules are also kept on disk
-      ({!Helpers.Diskcache}, table ["schedule_cache"]) for later processes: a
-      schedule is read back for the same body, in the same scope, the same
-      values of the settings and variables that shape what compilation makes
-      ({!Setting.shaping}), the same [cores] for each device (the types of its
-      tensor cores, and whether it runs points at once), and the same sources of
-      this library; a body scheduled under other values is scheduled again, in
-      memory too; an entry that does not read as a schedule is made anew and
-      replaced. One schedule serves every numbering of a body ({!numbered}):
-      each call gets it back in its own ranges and storage;
-    + the schedule's parameters are bound to the call's arguments, and each call
-      makes its call-local storage anew, on its device or else the first device
-      its arguments are on. A kernel takes each variable it reads as a nameless
-      parameter, its own call passing the variable, whose value a run that binds
-      its name replaces, so that kernels which differ in that value alone are
-      one program. A call's other scalar arguments, such as an expression of a
-      loop's trip, reach its kernels the same way;
-    + a kernel that only copies a buffer between devices, or to or from a disk,
-      becomes a call of a store, between views of its arguments where it copies
-      a run of one into a run of the other;
-    + calls of one device that run in either order run as one launch
-      ({{!section-launches}Launches});
-    + if [plan] (default [true]), the storage the schedule allocates is placed
-      in arenas ({!Memory.memory_plan_rewrite}). A jit that joins schedules, or
-      binds their externs to storage of its own, plans it after
-      ({!Jit.jit_lower}).
+    The schedule is made by the steps above ({{!section-steps}Steps}), the last
+    if [plan] (default [true]). A jit that joins schedules, or binds their
+    externs to storage of its own, plans it after ({!Jit.jit_lower}).
 
     With the setting {!Setting.spec} at [1] or more, [fn] and each body are
     checked against {!Spec.tensor}. With {!Setting.debug} at [1] or more, each
     schedule of more than one call prints its size and time on standard output.
 
-    Raises [Invalid_argument] if a kernel that is not a copy accesses buffers on
-    several devices, on storage [fn] makes outside the calls compiled on their
-    own ({!Op.Alloc}) that names no device, on two writes over one state, an
-    effect listed over a state that needs it or a loop as {!Prepare.sequence}
-    refuses, on a store through a bitcast into bytes that are no run of its
-    storage ({!Prepare.prepare_rangeify}), on an argument of a call compiled on
-    its own that the call cannot take as it is and that it writes
-    ({!Shape.written_params}), that loops move along or that is a constant, or
-    whose copy cannot start where its parameter assumes
-    ({!Rangeify.get_kernel_graph}), or as {!create_schedule} does. *)
+    Raises [Invalid_argument] as {!create_schedule}, {!Prepare.sequence},
+    {!Prepare.prepare_rangeify} and {!Rangeify.get_kernel_graph} do, if a kernel
+    that is not a copy accesses buffers on several devices, or if storage that
+    [fn] makes outside the calls compiled on their own names no device. *)
 
 (**/**)
 
@@ -286,11 +266,6 @@ val is_store_after : Ops.t -> bool
 (** [is_store_after u] is [true] iff [u] is an {!Op.After} that orders a store
     into storage: storage other than call-local storage ({!Op.Alloc}), or any
     storage whose first effect is a store. *)
-
-val launches : held:Ops.t list -> Ops.t -> Ops.t
-(** [launches ~held linear] is the schedule [linear] with the calls that run at
-    once launched, as {!create_linear} launches them, [held] being the storage
-    the schedule is given. *)
 
 val copies : unit -> int
 (** [copies ()] is the number of copies of states {!create_schedule} has made,

@@ -3660,7 +3660,7 @@ let in_loop ~held calls =
   let linear =
     Ops.v Op.Linear ~src:[ Ops.end_ (Ops.v Op.Linear ~src:calls) [ r ] ]
   in
-  match Ops.src (Schedule.launches ~held linear) with
+  match Ops.src (Launches.group ~held linear) with
   | [ e ] -> Ops.src (Ops.nth e 0)
   | es -> failf "%d entries, not one loop" (List.length es)
 
@@ -3811,7 +3811,7 @@ let merged_calls =
          words to launch" (fun () ->
           let work n =
             let linear = chained_calls n in
-            words (fun () -> Schedule.launches ~held:[] linear)
+            words (fun () -> Launches.group ~held:[] linear)
           in
           let short = work 1000 and long = work 2000 in
           less float_exact ~than:(2.2 *. short) long);
@@ -3861,7 +3861,7 @@ let merged_calls =
                 ~src:[ add_one ~read:x ~write:o; add_one ~read:y ~write:t ]
             in
             List.length
-              (Ops.src (Schedule.launches ~held:([ x; o; y ] @ held) linear))
+              (Ops.src (Launches.group ~held:([ x; o; y ] @ held) linear))
           in
           let big = buf 4 in
           equal int ~msg:"storage of many elements" 2 (calls big ~held:[]);
@@ -3898,7 +3898,7 @@ let merged_calls =
             in
             List.length
               (Ops.src
-                 (Schedule.launches ~held:[ x; y; x'; o; o'; o'' ]
+                 (Launches.group ~held:[ x; y; x'; o; o'; o'' ]
                     (Ops.v Op.Linear ~src:body)))
           in
           equal int ~msg:"at t's peak" 4 (calls ~later:false);
@@ -3951,7 +3951,7 @@ let merged_calls =
               let planned src =
                 let linear = Ops.v Op.Linear ~src in
                 let plan l = arena (Memory.memory_plan_rewrite l) in
-                (plan linear, plan (Schedule.launches ~held linear))
+                (plan linear, plan (Launches.group ~held linear))
               in
               let before, after = planned (pairs @ [ loop ]) in
               equal int ~msg:(Printf.sprintf "%d pairs" k) before after;
@@ -3980,7 +3980,7 @@ let merged_calls =
               equal int
                 ~msg:(Printf.sprintf "%d pairs between loops" k)
                 (plan linear)
-                (plan (Schedule.launches ~held linear)))
+                (plan (Launches.group ~held linear)))
             [ 3; 6; 10 ]);
       (* [x0] to [t] makes [t] at step 1, which steps 1 and 2 hold; [y] to [u]
          would make [u] there too. *)

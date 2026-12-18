@@ -1545,8 +1545,8 @@ renderer.
 - **tolk:** `Prepare.pm_loop_calls`, `Prepare.check_loop`,
   `Indexing.moves_with_loop`, `Rangeify.is_kernel` and `Rangeify.pm_split_kernels`
   (which keeps a loop of a call, and a view that moves with its range, or a run
-  of storage, D350); `Schedule.create_schedule` (`loops`, `argument` and the
-  kept end); `Spec.loop`, `Spec.loop_bound` and `Spec.kernel_graph`.
+  of storage, D350); `Schedule.scheduled` (`argument` and the kept end);
+  `Spec.loop`, `Spec.loop_bound` and `Spec.kernel_graph`.
 - **Differs:** an end of a precompiled call over loop ranges
   (`Axis_type.Loop`), `AFTER(buf, END(CALL(fn, args), r))`, is an effect of
   the kernel graph and no kernel.
@@ -3330,7 +3330,7 @@ held only on another machine is no reason.
   in order).
 - **tolk:** `Spec.shared` and `Spec.kernel_graph` (a `Backedge` around
   calls, in the tensor and kernel-graph specs), `Schedule.is_loop` and
-  `Schedule.linearize` (`create_schedule` keeps a back edge of a call),
+  `Schedule.scheduled` (`create_schedule` keeps a back edge of a call),
   `Memory.lives` (the plan counts its calls and flag), and
   `Tolk_engine.loop`.
 - **Differs:** an `Op.Backedge` stands around a call of a schedule, or a
@@ -4296,7 +4296,7 @@ does.
   TestAssignOrdering::test_war_reader_already_depends_on_write` states the
   raise. A call given one buffer at two arguments, writing one, is ordered
   against no other kernel and races with itself.
-- **tolk:** `Schedule.schedule`, `Schedule.cuts`, `Schedule.copy_call`,
+- **tolk:** `Schedule.relation`, `Schedule.cuts`, `Schedule.copy_call`,
   `Schedule.copy_before_overwrites` and `Schedule.aliases`;
   `Prepare.sequence`; `Shape.written_params` and `Shape.custom_kernel`.
 - **Differs:** one relation orders every kernel of the graph: a call of a
@@ -5309,9 +5309,8 @@ and an initial value is added after it (D260).
   algorithm over a FIFO `deque`, so ready kernels run in the order they became
   ready).
 - **tolk:** `Schedule.storage_order`, the one order of `create_schedule`
-  and `create_linear`, and the storage `Schedule.schedule` sees
-  written; `Memory.taken`, the storage an entry takes as the memory plan
-  counts it; `Tolk_engine.footprint`, which counts what a link of the
+  and `create_linear`, and the storage it sees written; `Memory.taken`, the
+  storage an entry takes as the memory plan counts it; `Tolk_engine.footprint`, which counts what a link of the
   order makes. `Ops.call_info`'s `loop`, which tinygrad's `CallInfo` has
   not and `Ops.pp_arg` leaves out: set on a call that an end over loop
   ranges holds before the schedule enters its body. `Schedule.scope`:
@@ -6394,7 +6393,7 @@ union, as fast on CUDA, on the host and in compile time.
   state of `x` that `y`'s kernel writes.
 - **tolk:** `Shape.symbolic`'s ordering rule; `Ops.is_join`;
   `Prepare.sequence`; `Schedule.value_state`, `Schedule.swap` and the waits
-  of `Schedule.schedule`; `Rangeify.unjoin` and `Rangeify.add_argument`.
+  of `Schedule.relation`; `Rangeify.unjoin` and `Rangeify.add_argument`.
 - **Differs:** an `AFTER` of global storage stays among an `AFTER`'s
   dependencies. An `AFTER` whose dependencies are all `AFTER`s is a join:
   it names no state of its own and holds the value of the state under it.
@@ -7470,7 +7469,7 @@ rule, its reason and its pins.
   those edges form a cycle. One kernel per store (`codegen/rangeify.py`
   `split_kernel`) lists each kernel under one `AFTER`, so its stores never
   meet the case.
-- **tolk:** `Schedule.schedule`.
+- **tolk:** `Schedule.relation`.
 - **Differs:** a kernel reading a state runs before every other kernel of
   each write over it. A kernel of a write marked disjoint (D405) that two
   `AFTER`s list, as one whose stores share their loops (D137) into `p` and
@@ -8363,7 +8362,7 @@ reason and its pins.
   of the kernel graph); `sched_batches` (`codegen/hcq2.py`) only batches
   consecutive calls of a device into a queue program, D146's form. Kernels of several outputs were deleted upstream in
   `1fce864a6`.
-- **tolk:** `Schedule.launches` (`launch_linear`), after the schedule cache and
+- **tolk:** `Launches.group`, after the schedule cache and
   `pm_copy_from_store`, over the finished schedule; `Shape.launch`,
   `Shape.launch_members` and `Shape.is_launch`; `Codegen.lower_member`,
   `Codegen.member_args`, `Codegen.launcher`; `Cstyle.outlined`,
@@ -8621,13 +8620,13 @@ reason and its pins.
 
 - **tinygrad:** none. `codegen/__init__.py` makes no launches.
 - **tolk:** `Ops.after_disjoint`, `Ops.is_disjoint`, `Schedule.tagged`,
-  `Ops.call_info`'s `write`, read by `Schedule.launches`; rune's
+  `Ops.call_info`'s `write`, read by `Launches.group`; rune's
   `Compile.assembled`.
 - **Differs:** a maker that has proved the stores of one write write disjoint
   elements states it with `Ops.after_disjoint`; `Schedule` numbers each such
   write and tags each of its kernels with the number and the position of the
   state among its arguments (`call_info.write`, outside the program's and the
-  call's key). In `Schedule.launches` two kernels of one such write do not
+  call's key). In `Launches.group` two kernels of one such write do not
   interfere on that state. An unmarked `After` gets the byte relation (D404),
   so tolk's own API cannot make a race: overlapping stores of one unmarked
   write land in listed order (D427), and two stores of one state that may
@@ -8710,7 +8709,7 @@ reason and its pins.
   a state keyed by the buffer alone, so a kernel reading a run and a kernel
   storing through it are not related.
 - **tolk:** `Ops.whole`, `Schedule.view_param`, `Schedule.state_of`,
-  `Schedule.value_state`, the view filter of `Schedule.schedule`'s reads,
+  `Schedule.value_state`, `Schedule.read_arguments`,
   `Spec.shared` and `Spec.kernel_graph`.
 - **Differs:** a run of a buffer a store writes keeps a parameter of its own,
   which names its storage's parameter as a second source (`Ops.whole`). The
@@ -8745,7 +8744,7 @@ reason and its pins.
 - **tinygrad:** `codegen/__init__.py` (`create_schedule`): the stores of one
   `AFTER` are kernels in no order, and stores that overlap land in whichever
   order the kernels run.
-- **tolk:** `Prepare.sequence`, `Schedule.schedule` and `Schedule.cuts`,
+- **tolk:** `Prepare.sequence`, `Schedule.relation` and `Schedule.cuts`,
   `Loops.join_stores`.
 - **Differs:** an unmarked `AFTER` lists its effects in the order they land,
   the first over the state the `AFTER` names, an effect listed twice at its
@@ -8786,7 +8785,7 @@ reason and its pins.
   loop: scheduling makes the copy, per trip in a loop that writes the state, at
   the start new storage takes (`Shape.allocated_start`) where the state's own
   start does not fit the parameter, cycle or none
-  (`Schedule.copy_off_start_reads`). A read of an older state, or of storage
+  (`Schedule.off_start_reads`). A read of an older state, or of storage
   written before the loop, stays stored once, as the graph names it. A fixed
   run of storage the loop does not write is stored once.
 - **Reason:** (e): the loop read the run as it was before its first trip: a
@@ -9406,7 +9405,7 @@ D466.
 - **tolk:** `Prepare.sequence`, run in `Prepare.prepare_rangeify` after the
   calls are inlined and in `Schedule.create_linear` before the views of
   storage become parameters; `Prepare.pm_inline_calls`, which has no
-  `resolve_returned_after` rule; `Schedule.view_of`; `Schedule.schedule`;
+  `resolve_returned_after` rule; `Schedule.view_of`; `Schedule.relation`;
   `Ops.after` and `Ops.sink`.
 - **Differs:** a graph's stores, calls and loops of calls are its effects,
   each run once, ordered by the states they name alone: an effect runs after
@@ -9476,7 +9475,7 @@ D466.
   over views of one state count (c00c9ada9). An `AFTER` whose own state is
   taken is over the first free state of its storage that its kernels read;
   `test/runtime/test_after.py::TestAfterCounterexamples::test_sibling_afters_rejected`.
-- **tolk:** `Prepare.sequence`; `Schedule.schedule`; `Ops.after`.
+- **tolk:** `Prepare.sequence`; `Schedule.relation`; `Ops.after`.
 - **Differs:** tolk follows tinygrad's refusal: two writes over one state, an
   `After` over a view of a state being a write over that state, raise
   `Invalid_argument` when the graph is prepared or scheduled, naming the

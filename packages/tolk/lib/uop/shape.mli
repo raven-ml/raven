@@ -690,6 +690,16 @@ val custom_kernel : Ops.t list -> (Ops.t list -> Ops.t) -> Ops.t list
 
 (** {1:launches Launches} *)
 
+val is_kernel_sink : Ops.t -> bool
+(** [is_kernel_sink u] is [true] iff [u] is a kernel: an {!Op.Sink} with
+    {!Ops.type-kernel_info}. *)
+
+val is_kernel_call : precompile:bool -> Ops.t -> bool
+(** [is_kernel_call ~precompile u] is [true] iff [u] is a call of a kernel
+    ({!is_kernel_sink}) that is compiled on its own iff [precompile]
+    ({!Ops.type-call_info}): the calls {!launch} takes are not, and a launch's
+    members are. *)
+
 val is_launch : Ops.t -> bool
 (** [is_launch u] is [true] iff [u] is a launch: a kernel's {!Op.Sink} whose
     sources are calls of kernels compiled on their own ({!Ops.type-call_info}),
