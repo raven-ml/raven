@@ -2546,28 +2546,6 @@ let to_hex s =
        (fun c -> Printf.sprintf "%02x" (Char.code c))
        (List.of_seq (String.to_seq s)))
 
-(* [on_path name] is the executable [name] on [PATH], if there is one. *)
-let on_path name =
-  let sep = if Sys.win32 then ';' else ':' in
-  let name = if Sys.win32 then name ^ ".exe" else name in
-  String.split_on_char sep (Option.value ~default:"" (Sys.getenv_opt "PATH"))
-  |> List.find_map (fun dir ->
-      let file = Filename.concat dir name in
-      if dir <> "" && Sys.file_exists file then Some file else None)
-
-(* [openssl exe s] is the SHA-256 digest of [s] that the openssl program [exe]
-   computes. *)
-let openssl exe s =
-  let ic, oc =
-    Unix.open_process_args exe [| exe; "dgst"; "-sha256"; "-binary" |]
-  in
-  output_string oc s;
-  close_out oc;
-  let digest = In_channel.input_all ic in
-  match Unix.close_process (ic, oc) with
-  | WEXITED 0 -> digest
-  | _ -> failf "%s dgst failed" exe
-
 let sha256 =
   group "sha256"
     [
@@ -2597,19 +2575,39 @@ let sha256 =
         ]
         (fun (_, message, digest) ->
           equal string digest (to_hex (Quill_html.sha256 message)));
-      prop "agrees with openssl"
-        (Gen.string_of ~size:(Gen.int_range 0 200) Gen.char)
-        (fun s ->
-          let exe =
-            match on_path "openssl" with
-            | Some exe -> exe
-            | None -> skip ~reason:"no openssl on PATH" ()
-          in
-          let n = String.length s mod 64 in
-          cover ~share:0.05 "the length's bits spill into a block of their own"
-            (n >= 56);
-          cover ~share:0.2 "more than one block" (String.length s >= 64);
-          equal string (to_hex (openssl exe s)) (to_hex (Quill_html.sha256 s)));
+      (* NIST CAVP, SHA256ShortMsg.rsp. At 56 bytes the length needs a second
+         block. At 64 the message fills the first block. *)
+      cases "pads binary messages at the length and block boundaries"
+        ~id:(fun (s, _) -> Printf.sprintf "%d bytes" (String.length s))
+        [
+          ( "\x3e\xbf\xb0\x6d\xb8\xc3\x8d\x5b\xa0\x37\xf1\x36\x3e\x11\x85"
+            ^ "\x50\xaa\xd9\x46\x06\xe2\x68\x35\xa0\x1a\xf0\x50\x78\x53\x3c"
+            ^ "\xc2\x5f\x2f\x39\x57\x3c\x04\xb6\x32\xf6\x2f\x68\xc2\x94\xab"
+            ^ "\x31\xf2\xa3\xe2\xa1\xa0\xd8\xc2\xbe\x51",
+            "6595a2ef537a69ba8583dfbf7f5bec0ab1f93ce4c8ee1916eff44a93af5749c4"
+          );
+          ( "\x2d\x52\x44\x7d\x12\x44\xd2\xeb\xc2\x86\x50\xe7\xb0\x56\x54"
+            ^ "\xba\xd3\x5b\x3a\x68\xee\xdc\x7f\x85\x15\x30\x6b\x49\x6d\x75"
+            ^ "\xf3\xe7\x33\x85\xdd\x1b\x00\x26\x25\x02\x4b\x81\xa0\x2f\x2f"
+            ^ "\xd6\xdf\xfb\x6e\x6d\x56\x1c\xb7\xd0\xbd\x7a",
+            "cfb88d6faf2de3a69d36195acec2e255e2af2b7d933997f348e09f6ce5758360"
+          );
+          ( "\xe2\xf7\x6e\x97\x60\x6a\x87\x2e\x31\x74\x39\xf1\xa0\x3f\xcd"
+            ^ "\x92\xe6\x32\xe5\xbd\x4e\x7c\xbc\x4e\x97\xf1\xaf\xc1\x9a\x16"
+            ^ "\xfd\xe9\x2d\x77\xcb\xe5\x46\x41\x6b\x51\x64\x0c\xdd\xb9\x2a"
+            ^ "\xf9\x96\x53\x4d\xfd\x81\xed\xb1\x7c\x44\x24\xcf\x1a\xc4\xd7"
+            ^ "\x5a\xce\xeb",
+            "18041bd4665083001fba8c5411d2d748e8abbfdcdfd9218cb02b68a78e7d4c23"
+          );
+          ( "\x5a\x86\xb7\x37\xea\xea\x8e\xe9\x76\xa0\xa2\x4d\xa6\x3e\x7e"
+            ^ "\xd7\xee\xfa\xd1\x8a\x10\x1c\x12\x11\xe2\xb3\x65\x0c\x51\x87"
+            ^ "\xc2\xa8\xa6\x50\x54\x72\x08\x25\x1f\x6d\x42\x37\xe6\x61\xc7"
+            ^ "\xbf\x4c\x77\xf3\x35\x39\x03\x94\xc3\x7f\xa1\xa9\xf9\xbe\x83"
+            ^ "\x6a\xc2\x85\x09",
+            "42e61e174fbb3897d6dd6cef3dd2802fe67b331953b06114a65c772859dfc1aa"
+          );
+        ]
+        (fun (s, digest) -> equal string digest (to_hex (Quill_html.sha256 s)));
       test "names an inline script by its hash in base64" (fun () ->
           equal string "'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='"
             (Quill_html.script_source ""));
