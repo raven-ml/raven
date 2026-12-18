@@ -448,9 +448,9 @@ array/add-1-layout-shared	alloc_words	exact	39
 array/add-1-layout-shared	wall_time	batch=32768	n=20	1.399e-07	1.372e-07 1.378e-07 1.381e-07 1.389e-07 1.392e-07 1.395e-07 1.397e-07 1.397e-07 1.399e-07 1.399e-07 1.399e-07 1.401e-07 1.401e-07 1.403e-07 1.403e-07 1.404e-07 1.404e-07 1.408e-07 1.408e-07 1.408e-07
 array/bitcast-f32-i32-4	alloc_words	exact	8
 array/bitcast-f32-i32-4	wall_time	batch=262144	n=20	1.407e-08	1.402e-08 1.402e-08 1.403e-08 1.404e-08 1.405e-08 1.405e-08 1.405e-08 1.405e-08 1.406e-08 1.406e-08 1.407e-08 1.407e-08 1.408e-08 1.408e-08 1.409e-08 1.409e-08 1.411e-08 1.412e-08 1.412e-08 1.413e-08
-array/bitcast-f32-u8-4	alloc_words	exact	29
+array/bitcast-f32-u8-4	alloc_words	exact	27
 array/bitcast-f32-u8-4	wall_time	batch=65536	n=20	9.574e-08	9.547e-08 9.559e-08 9.562e-08 9.563e-08 9.565e-08 9.567e-08 9.570e-08 9.570e-08 9.571e-08 9.573e-08 9.574e-08 9.577e-08 9.577e-08 9.578e-08 9.579e-08 9.580e-08 9.589e-08 9.592e-08 9.615e-08 9.630e-08
-array/bitcast-u8-f32-4	alloc_words	exact	27
+array/bitcast-u8-f32-4	alloc_words	exact	25
 array/bitcast-u8-f32-4	wall_time	batch=65536	n=20	8.716e-08	8.681e-08 8.692e-08 8.696e-08 8.699e-08 8.704e-08 8.707e-08 8.711e-08 8.714e-08 8.715e-08 8.716e-08 8.717e-08 8.719e-08 8.724e-08 8.726e-08 8.726e-08 8.726e-08 8.729e-08 8.750e-08 8.754e-08 8.774e-08
 array/create-1	alloc_words	exact	45
 array/create-1	wall_time	batch=131072	n=20	5.799e-08	5.730e-08 5.745e-08 5.756e-08 5.759e-08 5.765e-08 5.780e-08 5.788e-08 5.788e-08 5.795e-08 5.796e-08 5.803e-08 5.807e-08 5.820e-08 5.828e-08 5.831e-08 5.838e-08 5.840e-08 5.841e-08 5.841e-08 5.847e-08
@@ -460,7 +460,7 @@ array/floor-host-create-16	alloc_words	exact	32
 array/floor-host-create-16	wall_time	batch=131072	n=20	4.866e-08	4.824e-08 4.829e-08 4.835e-08 4.835e-08 4.841e-08 4.848e-08 4.851e-08 4.851e-08 4.852e-08 4.862e-08 4.869e-08 4.883e-08 4.888e-08 4.891e-08 4.895e-08 4.904e-08 4.912e-08 4.916e-08 4.971e-08 4.981e-08
 array/move-permute-4	alloc_words	exact	25
 array/move-permute-4	wall_time	batch=131072	n=20	5.679e-08	5.643e-08 5.649e-08 5.649e-08 5.652e-08 5.654e-08 5.656e-08 5.670e-08 5.671e-08 5.676e-08 5.678e-08 5.680e-08 5.685e-08 5.690e-08 5.694e-08 5.703e-08 5.706e-08 5.709e-08 5.711e-08 5.720e-08 5.729e-08
-array/move-reshape-broadcast	alloc_words	exact	21
+array/move-reshape-broadcast	alloc_words	exact	18
 array/move-reshape-broadcast	wall_time	batch=131072	n=20	3.973e-08	3.969e-08 3.970e-08 3.970e-08 3.971e-08 3.971e-08 3.971e-08 3.971e-08 3.971e-08 3.972e-08 3.972e-08 3.973e-08 3.973e-08 3.974e-08 3.975e-08 3.975e-08 3.975e-08 3.975e-08 3.975e-08 3.976e-08 3.978e-08
 door/floor-claim-3	alloc_words	exact	0
 door/floor-claim-3	wall_time	batch=262144	n=20	2.928e-08	2.927e-08 2.927e-08 2.927e-08 2.927e-08 2.927e-08 2.927e-08 2.927e-08 2.928e-08 2.928e-08 2.928e-08 2.928e-08 2.928e-08 2.928e-08 2.928e-08 2.928e-08 2.928e-08 2.929e-08 2.929e-08 2.929e-08 2.931e-08
@@ -570,7 +570,7 @@ layout/is_contiguous-4x4	alloc_words	exact	0
 layout/is_contiguous-4x4	wall_time	batch=1048576	n=20	5.439e-09	5.437e-09 5.437e-09 5.437e-09 5.438e-09 5.438e-09 5.438e-09 5.438e-09 5.438e-09 5.438e-09 5.439e-09 5.439e-09 5.439e-09 5.440e-09 5.440e-09 5.440e-09 5.441e-09 5.446e-09 5.447e-09 5.451e-09 5.459e-09
 layout/permute-4	alloc_words	exact	19
 layout/permute-4	wall_time	batch=131072	n=20	5.513e-08	5.482e-08 5.488e-08 5.489e-08 5.492e-08 5.497e-08 5.498e-08 5.500e-08 5.503e-08 5.504e-08 5.510e-08 5.517e-08 5.518e-08 5.531e-08 5.539e-08 5.555e-08 5.574e-08 5.590e-08 5.618e-08 5.644e-08 5.656e-08
-layout/reshape-4	alloc_words	exact	15
+layout/reshape-4	alloc_words	exact	12
 layout/reshape-4	wall_time	batch=131072	n=20	4.710e-08	4.689e-08 4.691e-08 4.697e-08 4.704e-08 4.706e-08 4.706e-08 4.708e-08 4.708e-08 4.709e-08 4.710e-08 4.710e-08 4.711e-08 4.715e-08 4.715e-08 4.721e-08 4.730e-08 4.732e-08 4.733e-08 4.790e-08 4.818e-08
 layout/slice-4	alloc_words	exact	24
 layout/slice-4	wall_time	batch=65536	n=20	6.658e-08	6.627e-08 6.627e-08 6.633e-08 6.635e-08 6.637e-08 6.640e-08 6.642e-08 6.644e-08 6.647e-08 6.653e-08 6.663e-08 6.666e-08 6.668e-08 6.669e-08 6.670e-08 6.674e-08 6.675e-08 6.700e-08 6.701e-08 6.725e-08
