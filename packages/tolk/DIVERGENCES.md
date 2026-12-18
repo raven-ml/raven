@@ -6286,7 +6286,7 @@ union, as fast on CUDA, on the host and in compile time.
   where the factor that streams is decoded, the first at a tie, and the pad
   of an extent past 16 that no decoded factor reads uncounted, so that rune
   writes such rows of a Q8_0 matrix in the partial form a core takes, and
-  `Indexing` gives a product of a decoded factor a kernel of its own where
+  `Loops` gives a product of a decoded factor a kernel of its own where
   the core takes it (D137).
 
   A core decodes a value once a tile of its rows where its floor (D175)
