@@ -27,19 +27,18 @@ let of_front src c =
   List.iteri (fun i a -> inverse.(a) <- i) perm;
   Nx.transpose ~axes:(Array.to_list inverse) c
 
-(* Apply [f] from samples [[n] @ rest] to pieces [[P; D] @ rest] along each axis
-   in turn, then gather the pieces' axes in front of the series'. *)
-let build f d values =
+(* Each fit brings its samples to the front and returns [P; D] there. Put the
+   pair back where the samples were. After the last fit the even axes are the
+   piece indices, in order. *)
+let build breaks fit values =
   let c = ref values in
-  for k = 0 to d - 1 do
-    let front = to_front [ 2 * k ] !c in
-    c := of_front [ 2 * k; (2 * k) + 1 ] (f k front)
-  done;
-  let value = List.init (Nx.ndim !c - (2 * d)) (fun i -> (2 * d) + i) in
-  Nx.transpose
-    ~axes:
-      (List.init d (fun k -> 2 * k) @ List.init d (fun k -> (2 * k) + 1) @ value)
-    !c
+  List.iteri
+    (fun k knots ->
+      let i = 2 * k in
+      c := of_front [ i; i + 1 ] (fit i knots !c))
+    breaks;
+  let pieces = List.init (List.length breaks) (fun k -> 2 * k) in
+  { breaks; coefficients = to_front pieces !c }
 
 let check_axes fn axes values =
   if axes = [] then fail fn "no axis";
@@ -59,12 +58,7 @@ let check_axes fn axes values =
 
 let interpolant fn spline ~axes values =
   check_axes fn axes values;
-  let axes_a = Array.of_list axes in
-  {
-    breaks = axes;
-    coefficients =
-      build (fun k y -> spline axes_a.(k) y) (List.length axes) values;
-  }
+  build axes (fun i knots c -> spline knots (Nx.moveaxis i 0 c)) values
 
 let linear ~axes values =
   interpolant "Jera.Grid.linear" Spline.linear ~axes values
@@ -104,24 +98,7 @@ let chebyshev ~degree ~pieces f ~lo ~hi =
     fail fn "the function returned shape %s for points of shape %s"
       (Num.shape shape)
       (Num.shape (Nx.shape points));
-  let value = List.init (rank - (2 * d)) (fun i -> (2 * d) + i) in
-  let fit k c =
-    Cheb.fit (to_front [ 2 * k; (2 * k) + 1 ] c)
-    |> of_front [ 2 * k; (2 * k) + 1 ]
-  in
-  let c = ref values in
-  for k = 0 to d - 1 do
-    c := fit k !c
-  done;
-  let coefficients =
-    Nx.transpose
-      ~axes:
-        (List.init d (fun k -> 2 * k)
-        @ List.init d (fun k -> (2 * k) + 1)
-        @ value)
-      !c
-  in
-  { breaks; coefficients }
+  build breaks (fun i _ c -> Cheb.fit (to_front [ i; i + 1 ] c)) values
 
 (* Evaluation *)
 
@@ -133,29 +110,23 @@ let eval g x =
   if rank = 0 || shape.(rank - 1) <> d then
     fail fn "points of shape %s for a grid of %d axes" (Num.shape shape) d;
   let q = Array.sub shape 0 (rank - 1) in
-  let n = Array.fold_left ( * ) 1 q in
-  let flat = Nx.reshape [| n; d |] x in
+  let flat = Nx.reshape [| -1; d |] x in
   let located =
     List.mapi
       (fun k b ->
         Cheb.locate fn Cheb.Bounded b (Nx.slice [ Nx.A; Nx.I k ] flat))
       g.breaks
   in
-  (* The pieces' axes flattened in C order, then one gather per point. *)
+  (* The first axis already gives its piece index. Append each remaining index
+     in C order to gather the series for a point in one read. *)
   let index =
     List.fold_left2
       (fun acc b (i, _) ->
         Nx.add (Nx.mul_s acc (Int64.of_int (Nx.dim 0 b - 1))) i)
-      (Nx.zeros_at (Nx.beside g.coefficients) Nx.int64 [| n |])
-      g.breaks located
+      (fst (List.hd located))
+      (List.tl g.breaks) (List.tl located)
   in
-  let shape = Nx.shape g.coefficients in
-  let total = Array.fold_left ( * ) 1 (Array.sub shape 0 d) in
-  let c =
-    Nx.reshape
-      (Array.append [| total |] (Array.sub shape d (Array.length shape - d)))
-      g.coefficients
-  in
+  let c = Nx.flatten ~end_dim:(d - 1) g.coefficients in
   let y =
     List.fold_left
       (fun y (_, u) -> Cheb.clenshaw u y)
@@ -163,9 +134,9 @@ let eval g x =
   in
   (* A NaN coordinate is NaN whatever the degrees. *)
   let nan = Nx.any ~axes:[ 1 ] (Nx.isnan flat) in
-  let value = Array.sub shape (2 * d) (Array.length shape - (2 * d)) in
+  let value = Array.sub (Nx.shape y) 1 (Nx.ndim y - 1) in
   let mask =
-    Nx.reshape (Array.append [| n |] (Array.make (Array.length value) 1)) nan
+    Nx.reshape (Array.append [| -1 |] (Array.make (Array.length value) 1)) nan
   in
   let y = Nx.where mask (Nx.full_like y Float.nan) y in
   Nx.reshape (Array.append q value) y
