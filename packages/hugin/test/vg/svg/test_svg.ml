@@ -12,27 +12,13 @@ let svg ?(w = 100.) ?(h = 100.) p = Hugin_vg_svg.render (Renderable.v w h p)
 
 (* Reading documents *)
 
-let find_from s i sub =
-  let n = String.length sub in
-  let rec loop i =
-    if i + n > String.length s then None
-    else if String.sub s i n = sub then Some i
-    else loop (i + 1)
-  in
-  loop i
-
-(* [count s sub] is the number of occurrences of [sub] in [s]. *)
-let count s sub =
-  let rec loop i k =
-    match find_from s i sub with None -> k | Some j -> loop (j + 1) (k + 1)
-  in
-  loop 0 0
+let count s sub = String.find_all ~sub (fun _ n -> n + 1) s 0
 
 (* [attrs name s] is the values of the attributes [name] in [s], in order. *)
 let attrs name s =
   let key = " " ^ name ^ "=\"" in
   let rec loop i acc =
-    match find_from s i key with
+    match String.find_first ~sub:key ~start:i s with
     | None -> List.rev acc
     | Some j ->
         let start = j + String.length key in
@@ -54,7 +40,7 @@ let attr_or initial name s =
 (* [elements tag s] is the start tags of the elements [tag] of [s], in order. *)
 let elements tag s =
   let rec loop i acc =
-    match find_from s i ("<" ^ tag ^ " ") with
+    match String.find_first ~sub:("<" ^ tag ^ " ") ~start:i s with
     | None -> List.rev acc
     | Some i ->
         let stop = String.index_from s i '>' in
@@ -336,12 +322,14 @@ let png_of image =
    [s]. *)
 let fonts s =
   let field i key stop =
-    let start = Option.get (find_from s i key) + String.length key in
+    let start =
+      Option.get (String.find_first ~sub:key ~start:i s) + String.length key
+    in
     let j = String.index_from s start stop in
     (String.sub s start (j - start), j)
   in
   let rec loop i acc =
-    match find_from s i "@font-face{" with
+    match String.find_first ~sub:"@font-face{" ~start:i s with
     | None -> List.rev acc
     | Some i ->
         let family, i = field i "font-family:" ';' in
@@ -356,10 +344,12 @@ let fonts s =
 let masked s =
   let key = "base64," and b = Buffer.create (String.length s) in
   let rec loop i =
-    match find_from s i "@font-face{" with
+    match String.find_first ~sub:"@font-face{" ~start:i s with
     | None -> Buffer.add_string b (String.sub s i (String.length s - i))
     | Some j ->
-        let start = Option.get (find_from s j key) + String.length key in
+        let start =
+          Option.get (String.find_first ~sub:key ~start:j s) + String.length key
+        in
         let stop = String.index_from s start ')' in
         Buffer.add_string b (String.sub s i (start - i));
         Printf.bprintf b "<%d bytes>" (stop - start);
@@ -648,7 +638,7 @@ let mapping =
            equal (list string) (Option.to_list weight) (attrs "font-weight" s);
            equal (list string) (Option.to_list style) (attrs "font-style" s);
            let rule =
-             let i = Option.get (find_from s 0 "@font-face{") in
+             let i = Option.get (String.find_first ~sub:"@font-face{" s) in
              String.sub s i (String.index_from s i ',' - i)
            in
            let states name = function
@@ -1125,7 +1115,7 @@ let alpha_written a =
 let numbers_finite s =
   let b = Buffer.create (String.length s) in
   let rec loop i =
-    match find_from s i "base64," with
+    match String.find_first ~sub:"base64," ~start:i s with
     | None -> Buffer.add_string b (String.sub s i (String.length s - i))
     | Some j ->
         Buffer.add_string b (String.sub s i (j - i));
@@ -1686,7 +1676,7 @@ let accuracy =
               (Picture.clip (rect 0. 0. 20. 20.)
                  (Picture.glyphs red (P2.v at at) (Vg_corpus.typeset "Hi" 10.)))
           in
-          equal bool meets (count s "<text" > 0));
+          equal bool meets (String.includes ~affix:"<text" s));
       test "a clip whose box lies beyond the range of floats narrows nothing"
         (fun () ->
           let p = Picture.stamp [| 20. |] [| 20. |] (Picture.fill red disc) in
@@ -1956,21 +1946,6 @@ let themed ?(w = 100.) ?(h = 100.) ~dark p =
   Hugin_vg_svg.render ~dark:(Renderable.v w h dark) (Renderable.v w h p)
 
 let lines s = String.split_on_char '\n' s
-let contains s sub = Option.is_some (find_from s 0 sub)
-
-(* [remove s sub] is [s] without its occurrences of [sub]. *)
-let remove s sub =
-  let n = String.length sub in
-  let b = Buffer.create (String.length s) in
-  let rec go i =
-    match find_from s i sub with
-    | None -> Buffer.add_substring b s i (String.length s - i)
-    | Some j ->
-        Buffer.add_substring b s i (j - i);
-        go (j + n)
-  in
-  go 0;
-  Buffer.contents b
 
 let is_hex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
@@ -2012,7 +1987,7 @@ let sheet_line l = String.starts_with ~prefix:"<style>@media" l
 
 (* [classes l] is the classes of the element of the line [l]. *)
 let classes l =
-  match find_from l 0 " class=\"" with
+  match String.find_first ~sub:" class=\"" l with
   | None -> []
   | Some i ->
       let i = i + 8 in
@@ -2020,7 +1995,7 @@ let classes l =
       String.split_on_char ' ' (String.sub l i (j - i))
 
 let without_classes l =
-  match find_from l 0 " class=\"" with
+  match String.find_first ~sub:" class=\"" l with
   | None -> l
   | Some i ->
       let j = String.index_from l (i + 8) '"' in
@@ -2030,7 +2005,7 @@ let without_classes l =
    [#hex]. *)
 let set_paint l name hex =
   let key = Printf.sprintf " %s=\"#" name in
-  match find_from l 0 key with
+  match String.find_first ~sub:key l with
   | None -> failf "%s: no %s to set" l name
   | Some i ->
       let i = i + String.length key in
@@ -2047,7 +2022,10 @@ let shown ~dark s =
       else if List.mem "hd-light" cs then
         if dark then None else Some (without_classes l)
       else if List.mem "hd-dark" cs then
-        if dark then Some (remove (without_classes l) " display=\"none\"")
+        if dark then
+          Some
+            (String.replace_all ~sub:" display=\"none\"" ~by:""
+               (without_classes l))
         else None
       else if not dark then Some (without_classes l)
       else
@@ -2092,19 +2070,19 @@ let schemes =
           let s = themed ~dark:(im (inverse_pixels px)) (im px) in
           equal (list string) [ "hd-light"; "hd-dark" ]
             (List.concat_map classes
-               (List.filter (fun l -> contains l "<image") (lines s)));
+               (List.filter (String.includes ~affix:"<image") (lines s)));
           equal string "none" (attr_or "inline" "display" s));
       prop "a viewer of the light scheme shows the renderable" gen_themed
         (fun ((_, f, px), p) ->
           let s = themed ~dark:(recolor f px p) p in
-          cover "a dark class" (contains s "class=\"hd");
+          cover "a dark class" (String.includes ~affix:"class=\"hd" s);
           equal text (renumbered (svg p)) (shown ~dark:false s));
       prop "a viewer of the dark scheme shows the dark renderable" gen_themed
         (fun ((_, f, px), p) ->
           let d = recolor f px p in
           let s = themed ~dark:d p in
-          cover "a dark image" (contains s "hd-dark");
-          cover "a dark class" (contains s "class=\"hd");
+          cover "a dark image" (String.includes ~affix:"hd-dark" s);
+          cover "a dark class" (String.includes ~affix:"class=\"hd" s);
           equal text (renumbered (svg d)) (shown ~dark:true s));
       test "a dark scheme of other geometry is refused" (fun () ->
           raises_match (Exn.invalid_arg ~sub:"more than colours") (fun () ->

@@ -121,14 +121,8 @@ let tried size f =
   match layout size (resolve f) with
   | l -> Ok l
   | exception (Invalid_argument m as e) when too_small e ->
-      let key = "the figure needs " in
-      let rec at i =
-        if String.sub m i (String.length key) = key then i else at (i + 1)
-      in
-      let i = at 0 in
-      Scanf.sscanf
-        (String.sub m i (String.length m - i))
-        "the figure needs %f × %f pt"
+      let i = Option.get (String.find_first ~sub:"the figure needs " m) in
+      Scanf.sscanf (String.drop_first i m) "the figure needs %f × %f pt"
         (fun w h -> Error (w, h))
 
 (* [needs size f] is the size that [layout] names when [f] is too small for
@@ -618,18 +612,7 @@ let figure_of c =
   in
   let rec rows = function
     | [] -> []
-    | cells ->
-        let rec take n l =
-          if n = 0 then ([], l)
-          else
-            match l with
-            | [] -> ([], [])
-            | x :: l ->
-                let a, b = take (n - 1) l in
-                (x :: a, b)
-        in
-        let row, rest = take c.cols cells in
-        row :: rows rest
+    | cells -> List.take c.cols cells :: rows (List.drop c.cols cells)
   in
   let g = grid ~gap:c.gap (rows (List.mapi cell c.exps)) in
   let alone = List.mem Legend_alone c.forms && c.colour <> No_colour in

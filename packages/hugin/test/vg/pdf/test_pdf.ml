@@ -13,23 +13,7 @@ let picture = Testable.make ~pp:Picture.pp ~equal:Picture.equal
 
 (* Reading documents *)
 
-let find_from s i sub =
-  let n = String.length sub in
-  let rec loop i =
-    if i + n > String.length s then None
-    else if String.sub s i n = sub then Some i
-    else loop (i + 1)
-  in
-  loop i
-
-let occurs s sub = find_from s 0 sub <> None
-
-(* [count s sub] is the number of occurrences of [sub] in [s]. *)
-let count s sub =
-  let rec loop i k =
-    match find_from s i sub with None -> k | Some j -> loop (j + 1) (k + 1)
-  in
-  loop 0 0
+let count s sub = String.find_all ~sub (fun _ n -> n + 1) s 0
 
 (* [inflate n s] is the data of the zlib stream [s], object [n]'s, which ends at
    [s]'s end. *)
@@ -58,7 +42,9 @@ let inflate n s =
    numbers. *)
 let objects doc =
   let find sub i =
-    match find_from doc i sub with Some j -> j | None -> failf "no %S" sub
+    match String.find_first ~sub ~start:i doc with
+    | Some j -> j
+    | None -> failf "no %S" sub
   in
   let table = find "\nxref\n0 " 0 + 8 in
   let eol = String.index_from doc table '\n' in
@@ -71,12 +57,12 @@ let objects doc =
         failf "object %d is not at %d" n offset;
       let start = offset + String.length head in
       let body = String.sub doc start (find "\nendobj\n" start - start) in
-      match find_from body 0 "\nstream\n" with
+      match String.find_first ~sub:"\nstream\n" body with
       | None -> (n, body, None)
       | Some i ->
           let dict = String.sub body 0 i in
           let length =
-            let j = Option.get (find_from dict 0 "/Length ") + 8 in
+            let j = Option.get (String.find_first ~sub:"/Length " dict) + 8 in
             let k = ref j in
             while dict.[!k] >= '0' && dict.[!k] <= '9' do
               incr k
@@ -98,7 +84,9 @@ let dicts doc = String.concat "\n" (List.map (fun (_, d, _) -> d) (objects doc))
    [sub]. *)
 let stream_of doc sub =
   match
-    List.find_opt (fun (_, d, s) -> s <> None && occurs d sub) (objects doc)
+    List.find_opt
+      (fun (_, d, s) -> s <> None && String.includes ~affix:sub d)
+      (objects doc)
   with
   | Some (_, _, Some s) -> s
   | _ -> failf "no stream with %s" sub
@@ -109,7 +97,9 @@ let to_unicode doc =
   match
     List.find_map
       (fun (_, _, s) ->
-        match s with Some s when occurs s "beginbfchar" -> Some s | _ -> None)
+        match s with
+        | Some s when String.includes ~affix:"beginbfchar" s -> Some s
+        | _ -> None)
       (objects doc)
   with
   | Some map -> map
@@ -119,7 +109,7 @@ let to_unicode doc =
    [doc]. *)
 let subset_tag doc =
   let d = dicts doc and base = "/Subtype /Type0 /BaseFont /" in
-  match find_from d 0 base with
+  match String.find_first ~sub:base d with
   | Some i -> String.sub d (i + String.length base) 6
   | None -> fail "no Type0 font"
 
@@ -273,8 +263,8 @@ let shown s =
 (* [widths doc] is the glyph widths of the first font of [doc]. *)
 let widths doc =
   let d = dicts doc in
-  let start = Option.get (find_from d 0 "/W [") + 4 in
-  let stop = Option.get (find_from d start "] /CIDToGIDMap") in
+  let start = Option.get (String.find_first ~sub:"/W [" d) + 4 in
+  let stop = Option.get (String.find_first ~sub:"] /CIDToGIDMap" ~start d) in
   let rec loop acc = function
     | Num g :: Word "[" :: Num w :: Word "]" :: rest ->
         loop ((int_of_float g, w) :: acc) rest
@@ -308,7 +298,7 @@ let forms doc = count (dicts doc) "/Subtype /Form"
 (* [bbox doc] is the box of the first form of [doc]. *)
 let bbox doc =
   let d = dicts doc in
-  let start = Option.get (find_from d 0 "/BBox [") + 7 in
+  let start = Option.get (String.find_first ~sub:"/BBox [" d) + 7 in
   let stop = String.index_from d start ']' in
   match tokens (String.sub d start (stop - start)) with
   | [ Num a; Num b; Num c; Num d ] -> (a, b, c, d)
@@ -375,8 +365,10 @@ let document =
           let unfiltered =
             List.filter_map
               (fun (n, d, s) ->
-                if s <> None && not (occurs d "/Filter /FlateDecode") then
-                  Some n
+                if
+                  s <> None
+                  && not (String.includes ~affix:"/Filter /FlateDecode" d)
+                then Some n
                 else None)
               (objects (pdf Vg_corpus.(Renderable.picture marks)))
           in
@@ -673,7 +665,8 @@ let images =
           equal (list string)
             [ samples px; "\243\244"; samples other ]
             (List.filter_map
-               (fun (_, d, s) -> if occurs d "/Subtype /Image" then s else None)
+               (fun (_, d, s) ->
+                 if String.includes ~affix:"/Subtype /Image" d then s else None)
                (objects doc));
           equal int 3 (count (content doc) " Do\n"));
       test "a grey image is DeviceGray, without a mask" (fun () ->
@@ -1050,7 +1043,7 @@ let stamps =
             String.concat ""
               (List.filter_map
                  (fun (_, d, s) ->
-                   if occurs d "/Subtype /Form" then s else None)
+                   if String.includes ~affix:"/Subtype /Form" d then s else None)
                  (objects doc))
           in
           equal int ~msg:"instances" 1 (count forms " Do\n");
@@ -1234,7 +1227,9 @@ let numbers_finite doc =
       let text =
         match stream with
         | Some data
-          when not (occurs dict "/Length1" || occurs dict "/Subtype /Image") ->
+          when not
+                 (String.includes ~affix:"/Length1" dict
+                 || String.includes ~affix:"/Subtype /Image" dict) ->
             dict ^ "\n" ^ data
         | _ -> dict
       in
@@ -1397,7 +1392,7 @@ let accuracy =
                     (Picture.glyphs red (P2.v at at)
                        (Vg_corpus.typeset "Hi" 10.))))
           in
-          equal bool meets (count s "TJ" > 0));
+          equal bool meets (String.includes ~affix:"TJ" s));
       test "glyphs beyond the margin are left out, the run keeping its text"
         (fun () ->
           (* The margin spans -100 to 200: the ink of the first four glyphs,
@@ -1642,9 +1637,9 @@ let dump doc =
       Printf.bprintf b "%d 0 obj\n%s\n" n dict;
       match stream with
       | None -> ()
-      | Some data when occurs dict "/Length1" ->
+      | Some data when String.includes ~affix:"/Length1" dict ->
           Printf.bprintf b "stream <%d bytes>\n" (String.length data)
-      | Some data when occurs dict "/Subtype /Image" ->
+      | Some data when String.includes ~affix:"/Subtype /Image" dict ->
           Buffer.add_string b "stream\n";
           String.iteri
             (fun i c ->

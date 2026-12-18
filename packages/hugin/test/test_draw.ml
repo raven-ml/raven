@@ -6400,13 +6400,9 @@ let read_file p = In_channel.with_open_bin p In_channel.input_all
 
 (* [chunk name data] is the bytes after the PNG chunk type [name] in [data]. *)
 let chunk name data =
-  let rec find i =
-    if i + 4 > String.length data then failf "no %s chunk" name
-    else if String.sub data i 4 = name then i + 4
-    else find (i + 1)
-  in
-  let at = find 0 in
-  String.sub data at (String.length data - at)
+  match String.split_first ~sep:name data with
+  | Some (_, bytes) -> bytes
+  | None -> failf "no %s chunk" name
 
 let u32 s i = Int32.to_int (String.get_int32_be s i)
 
@@ -6539,13 +6535,6 @@ let by_ink ?(dark = fun () -> Picture.empty) () =
         let xs, ys = Mark.points rows in
         Picture.stroke (Stroke.v 2.) (Theme.ink th) (Path.polyline xs ys))
 
-let contains sub s =
-  let n = String.length sub in
-  let rec loop i =
-    i + n <= String.length s && (String.sub s i n = sub || loop (i + 1))
-  in
-  loop 0
-
 (* Figures and the summaries pp's contract gives them. *)
 let summaries =
   let dots () =
@@ -6670,16 +6659,13 @@ let pps =
       test "pp's figure is as wide as a prose column of 496 px" (fun () ->
           let svg = List.hd (tags_of pp (other ())) in
           (* 496 px at 0.75 point a pixel. *)
-          satisfies ~claim:"372pt wide" text (contains "width=\"372pt\"") svg);
+          contains ~sub:"width=\"372pt\"" svg);
       cases "every benchmark figure displays in both schemes"
         ~id:(fun (n, _, _, _) -> n)
         Hugin_test_figures.Figures.goldens
         (fun (_, f, _, _) ->
           match tags_of pp (f ()) with
-          | [ s ] ->
-              satisfies ~claim:"a dark scheme" text
-                (contains "prefers-color-scheme:dark")
-                s
+          | [ s ] -> contains ~sub:"prefers-color-scheme:dark" s
           | l -> failf "%d tags" (List.length l));
     ]
 
