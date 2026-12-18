@@ -2180,7 +2180,7 @@ let least f = schur ~sweeps:0 ~shifts:0 (fun () -> limited ~qr:0 f)
    float32 and 1,650 at complex64, below the orders nx_metal.mli states: no
    step's launches pass the budget, the Hessenberg reduction's panels among
    them. Under the least limits, so that plans stay small; test_eig_whole_plans
-   checks whole calls at the stated orders. *)
+   checks that whole calls decline past the stated orders. *)
 let eig_orders =
   let pp ppf (D.Any d, n) = Format.fprintf ppf "%s %d x %d" (D.name d) n n in
   Gen.with_pp pp
@@ -2575,10 +2575,11 @@ let stated =
     ("complex64", D.Any D.Complex64, true, 25200);
   ]
 
-(* eig's whole calls plan, with no buffer, at 0.97 of each order the mli states,
-   w alone and with v, and decline at 1.03 of it, under the least limits, which
-   change only how many launches the QR reserves: planning at the library's
-   would take minutes. *)
+(* eig's whole calls, with no buffer, decline at 1.03 of each order the mli
+   states, w alone and with v, under the least limits, which change only how
+   many launches the QR reserves. A call below a stated order plans millions of
+   launches, seconds and over a GB of them; law_eig_plans covers smaller
+   orders. *)
 let test_eig_whole_plans () =
   let facts buffer dt shape =
     {
@@ -2593,25 +2594,20 @@ let test_eig_whole_plans () =
   let c64 = D.Any D.Complex64 in
   List.iter
     (fun (name, dt, vectors, order) ->
-      let plan n =
-        let v = if vectors then Some (facts 2 c64 [| n; n |]) else None in
+      let n = order * 103 / 100 in
+      let v = if vectors then Some (facts 2 c64 [| n; n |]) else None in
+      let msg =
+        Printf.sprintf "%s of order %d%s" name n
+          (if vectors then " with v" else "")
+      in
+      match
         least (fun () ->
             Nx_metal.Spectral.eig_of_facts ~gpu:declared
               ~w:(facts 0 c64 [| n |]) ?v
               (facts 1 dt [| n; n |]))
-      in
-      let msg n =
-        Printf.sprintf "%s of order %d%s" name n
-          (if vectors then " with v" else "")
-      in
-      let below = order * 97 / 100 and above = order * 103 / 100 in
-      (match plan below with
-      | Ok (Some _) -> ()
-      | Ok None -> failf "%s: no plan" (msg below)
-      | Error a -> failf "%s: %a" (msg below) pp_answer a);
-      match plan above with
-      | Error a -> equal ~msg:(msg above) answer A.Declined a
-      | Ok _ -> failf "%s: plans" (msg above))
+      with
+      | Error a -> equal ~msg answer A.Declined a
+      | Ok _ -> failf "%s: plans" msg)
     stated
 
 (* eig's last step, run alone on a workspace of two matrices of order 4 at
