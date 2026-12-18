@@ -95,7 +95,7 @@ val default_limits : limits
 
 val start :
   ?limits:limits ->
-  runner:(string list -> (string, string) result) ->
+  runner:(check:(unit -> unit) -> string list -> (string, string) result) ->
   string ->
   (t, Notebook.error) result
 (** [start ?limits ~runner file] reads the notebook [file] and serves its live

@@ -64,7 +64,7 @@ type shelf = {
    [working] holds the requests and last cell of the run in progress, before any
    edits during the run. [in_cell] holds while a cell runs. *)
 type t = {
-  runner : string list -> (string, string) result;
+  runner : check:(unit -> unit) -> string list -> (string, string) result;
   lock : Mutex.t;
   changed : Condition.t;
   mutable generation : int;
@@ -556,20 +556,38 @@ let replace t book ~libraries why =
     old
   in
   Option.iter Child.close old;
-  let started =
-    Result.bind (t.runner libraries) (fun runner ->
-        Notebook.spawn ~runner ~libraries book.doc)
+  (* Until a runner is ready, only the worker owns its process. The same
+     cancellation check covers waiting for the cache lock, the build and the
+     first reply. Check again as the session takes ownership. *)
+  let exception Cancelled in
+  let cancelled () = t.closed || t.stopping || t.asked = Some Fresh in
+  let check () = if locked t cancelled then raise Cancelled in
+  let start () =
+    check ();
+    Result.bind (t.runner ~check libraries) (fun runner ->
+        Notebook.spawn ~check ~runner ~libraries book.doc)
   in
-  match started with
-  | Error e ->
-      set_status t e;
+  let stopped = "Stopped before cell 1." in
+  let result = try start () with Cancelled -> Error stopped in
+  let keep =
+    locked t @@ fun () ->
+    if cancelled () then begin
+      if t.stopping then t.status <- stopped;
       false
-  | Ok child ->
-      locked t (fun () ->
+    end
+    else
+      match result with
+      | Error e ->
+          t.status <- e;
+          false
+      | Ok child ->
           t.child <- Some child;
           t.note <- why;
-          changed t);
-      true
+          changed t;
+          true
+  in
+  if not keep then Result.iter Child.kill result;
+  keep
 
 (* [prepare t book ~libraries ask] readies the runner for [ask]: a fresh one, or
    the one there, gone back to the restore point. It is [false] when nothing can

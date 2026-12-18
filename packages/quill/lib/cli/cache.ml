@@ -198,20 +198,43 @@ let locks fd file =
   | now -> held.st_dev = now.st_dev && held.st_ino = now.st_ino
   | exception Unix.Unix_error ((ENOENT | EACCES), _, _) -> false
 
-(* [with_lock file f] is [f ()], run holding a lock on [file], which it creates.
-   [f] may remove [file], which Windows allows only to a descriptor opened with
-   [O_SHARE_DELETE]. *)
-let rec with_lock file f =
+(* Outside a live session the system call waits until it succeeds or is
+   interrupted. A session must also notice a Stop in another thread. *)
+let poll_interval = 0.05
+
+(* Try first. Once we create a lock file we must take its lock before a
+   cancellation can remove it. Only a contended lock may be left behind. *)
+let rec poll check attempt =
+  match attempt () with
+  | Some v -> v
+  | None ->
+      check ();
+      Unix.sleepf poll_interval;
+      poll check attempt
+
+let lock check fd =
+  match check with
+  | None -> Unix.lockf fd F_LOCK 0
+  | Some check -> (
+      poll check @@ fun () ->
+      match Unix.lockf fd F_TLOCK 0 with
+      | () -> Some ()
+      | exception Unix.Unix_error ((EAGAIN | EACCES), _, _) -> None)
+
+(* [with_lock ?check file f] is [f ()], run holding a lock on [file], which it
+   creates. [f] may remove [file], which Windows allows only to a descriptor
+   opened with [O_SHARE_DELETE]. *)
+let rec with_lock ?check file f =
   let fd =
     Unix.openfile file [ O_RDWR; O_CREAT; O_CLOEXEC; O_SHARE_DELETE ] 0o644
   in
   match
-    Unix.lockf fd F_LOCK 0;
+    lock check fd;
     locks fd file
   with
   | false ->
       Unix.close fd;
-      with_lock file f
+      with_lock ?check file f
   | true -> Fun.protect ~finally:(fun () -> Unix.close fd) f
   | exception e ->
       Unix.close fd;
@@ -223,10 +246,21 @@ let rec reap pid =
   try ignore (Unix.waitpid [] pid)
   with Unix.Unix_error (EINTR, _, _) -> reap pid
 
-(* [dune ~show dir args] runs [dune args] in the project [dir]. Its output goes
-   to quill's standard error when [show], where dune shows its progress, and is
-   captured otherwise. It is whether dune succeeded and what it captured. *)
-let dune ~show dir args =
+let wait_build check pid =
+  match check with
+  | None -> snd (Unix.waitpid [] pid)
+  | Some check -> (
+      poll check @@ fun () ->
+      match Unix.waitpid [ WNOHANG ] pid with
+      | 0, _ -> None
+      | _, status -> Some status)
+
+(* [dune ?check ~show dir args] runs [dune args] in the project [dir]. Its
+   output goes to quill's standard error when [show], where dune shows its
+   progress, and is captured otherwise. It is whether dune succeeded and what it
+   captured. *)
+let dune ?check ~show dir args =
+  Option.iter (fun f -> f ()) check;
   let log = Filename.temp_file "quill" ".log" in
   Fun.protect ~finally:(fun () -> Sys.remove log) @@ fun () ->
   let out =
@@ -249,8 +283,8 @@ let dune ~show dir args =
   | Error ENOENT -> Error "building a runner needs dune, and no dune is on PATH"
   | Error e -> Error ("dune: " ^ Unix.error_message e)
   | Ok pid -> (
-      match Unix.waitpid [] pid with
-      | _, status -> Ok (status = WEXITED 0, read_file log)
+      match wait_build check pid with
+      | status -> Ok (status = WEXITED 0, read_file log)
       | exception e ->
           (* Interrupted: dune stops before quill removes what it builds. On
              Windows, waitpid waits through an interrupt and returns once dune,
@@ -262,10 +296,10 @@ let dune ~show dir args =
           end;
           raise e)
 
-(* [installed dir] is each library installed, with its version, as dune lists
-   them: [NAME (version: VERSION)]. *)
-let installed dir =
-  let* ok, out = dune ~show:false dir [ "installed-libraries" ] in
+(* [installed ?check dir] is each library installed, with its version, as dune
+   lists them: [NAME (version: VERSION)]. *)
+let installed ?check dir =
+  let* ok, out = dune ?check ~show:false dir [ "installed-libraries" ] in
   if not ok then Error ("dune cannot list the installed libraries:\n" ^ out)
   else
     let library line =
@@ -329,7 +363,7 @@ let problem installed name =
            "%s is a preprocessor (ppx), and cells are not preprocessed" name)
   | true, _ -> None
 
-let check installed libraries =
+let check_libraries installed libraries =
   match List.filter_map (problem installed) libraries with
   | [] -> Ok ()
   | problems ->
@@ -352,14 +386,14 @@ let report ~installed libraries =
   flush stderr
 
 (* The first build of a declaration checks it and shows dune's progress. *)
-let first_build dir libraries =
+let first_build ?check dir libraries =
   write_files dir [ dune_project ];
-  let* installed = installed dir in
-  let* () = check installed libraries in
+  let* installed = installed ?check dir in
+  let* () = check_libraries installed libraries in
   Printf.eprintf "quill: building the runner for %s, kept in %s\n%!"
     (declaration libraries) dir;
   write_files dir (files libraries);
-  let* ok, _ = dune ~show:true dir [ "build" ] in
+  let* ok, _ = dune ?check ~show:true dir [ "build" ] in
   if not ok then
     Error
       (Printf.sprintf "the runner for %s did not build" (declaration libraries))
@@ -367,23 +401,23 @@ let first_build dir libraries =
 
 (* Later builds are silent unless they fail: dune does nothing unless an
    installed library changed. *)
-let build dir libraries =
-  let* ok, out = dune ~show:false dir [ "build" ] in
+let build ?check dir libraries =
+  let* ok, out = dune ?check ~show:false dir [ "build" ] in
   if ok then Ok ()
   else
     Error
       (Printf.sprintf "the runner for %s did not build:\n%s"
          (declaration libraries) out)
 
-let runner ~rebuild libraries =
+let runner ?check ~rebuild libraries =
   let* cache = cache_dir () in
   let dir = cache / digest libraries in
   match
     mkdirs cache;
     let lock = dir ^ ".lock" in
-    with_lock lock @@ fun () ->
+    with_lock ?check lock @@ fun () ->
     if rebuild then remove dir;
-    if Sys.file_exists (dir / "dune") then build dir libraries
+    if Sys.file_exists (dir / "dune") then build ?check dir libraries
     else
       (* A runner whose first build failed or was interrupted leaves nothing:
          the next use builds it from the start. The directory goes first: a
@@ -393,7 +427,7 @@ let runner ~rebuild libraries =
         remove dir;
         remove lock
       in
-      match first_build dir libraries with
+      match first_build ?check dir libraries with
       | Ok () -> Ok ()
       | Error _ as e ->
           forget ();

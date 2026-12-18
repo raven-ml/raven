@@ -289,9 +289,9 @@ let mismatch ~runner ~linked ~declared =
             links %s, which it does not declare"
            runner (names missing) (names extra))
 
-let spawn ~runner ~libraries doc =
+let spawn ?check ~runner ~libraries doc =
   let file = Quill_doc.file doc in
-  match Child.spawn ~exe:runner ~dir:(Filename.dirname file) with
+  match Child.spawn ?check ~dir:(Filename.dirname file) runner with
   | Error e -> Error (Printf.sprintf "%s: %s" file e)
   | Ok child -> (
       match

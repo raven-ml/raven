@@ -323,12 +323,7 @@ let start ?runner dir out source =
   let nb = Filename.concat dir file in
   Out_channel.with_open_bin nb (fun oc ->
       output_string oc (notebook [ source ]));
-  let args =
-    match runner with None -> [ nb ] | Some exe -> [ "--runner"; exe; nb ]
-  in
-  Unix.create_process Command.exe
-    (Array.of_list (Command.exe :: "run" :: args))
-    Unix.stdin out out
+  Command.start ?runner "run" nb out out
 
 (* [quill_run source] runs [quill run] as [start] does, and is the directory,
    the exit status and the seconds the run took. *)
@@ -413,27 +408,11 @@ let stopped_in_grace =
   test "A runner is killed when quill is told to stop in the grace period"
   @@ fun () -> stop stuck (`Quill Sys.sigterm)
 
-(* Stand in for a runner before its first reply or for dune building it.
-   Removing the marker lets the child exit even if quill left it running. *)
-let waiting dir name =
-  let exe = Filename.concat dir name in
-  Out_channel.with_open_bin exe (fun oc ->
-      output_string oc
-        {|#!/bin/sh
-case "${0##*/}:$1" in
-dune:installed-libraries) echo "known (version: 1.0)" ;;
-dune:build|runner:*) echo $$ > "$MARKER"; while [ -e "$MARKER" ]; do :; done ;;
-esac
-|});
-  Unix.chmod exe 0o755;
-  setenv "MARKER" (Some (Filename.concat dir "pid"));
-  exe
-
 let interrupted_start =
   test "An interrupt kills a runner before its first reply" @@ fun () ->
   posix ();
   let dir = Unix.realpath (temp_dir ()) in
-  let runner = waiting dir "runner" in
+  let runner = Command.waiting dir "runner" in
   ignore (interrupt ~runner dir "let x = 1\n" (`Quill Sys.sigint))
 
 let interrupted_build =
@@ -442,10 +421,7 @@ let interrupted_build =
   @@ fun (_, signal) ->
   posix ();
   let dir = Unix.realpath (temp_dir ()) in
-  let cache = Filename.concat dir "cache" in
-  ignore (waiting dir "dune");
-  setenv "PATH" (Some dir);
-  setenv "XDG_CACHE_HOME" (Some cache);
+  let cache = Command.waiting_build dir in
   ignore (interrupt dir (requires [ "known" ]) (`Quill signal));
   equal (array string) [||]
     (Sys.readdir (Filename.concat cache "quill/runners"))

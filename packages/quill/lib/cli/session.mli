@@ -48,10 +48,14 @@
 type t
 (** The type for live notebooks. A thread of their own runs their cells. *)
 
-val create : runner:(string list -> (string, string) result) -> Quill_doc.t -> t
-(** [create ~runner doc] is a session of [doc] that has run nothing. [runner l]
-    is the runner of a notebook that declares the libraries [l], or a report
-    ready to print. *)
+val create :
+  runner:(check:(unit -> unit) -> string list -> (string, string) result) ->
+  Quill_doc.t ->
+  t
+(** [create ~runner doc] is a session of [doc] that has run nothing.
+    [runner ~check l] is the runner of a notebook that declares the libraries
+    [l], or a report ready to print. [check ()] raises if the session cancelled
+    the run while the runner builds. *)
 
 val edit : t -> Quill_doc.t -> unit
 (** [edit t doc] makes [doc], a change from outside the page, the notebook, and
@@ -86,9 +90,9 @@ val fresh : t -> unit
 (** [fresh t] asks for a run of every cell in a new runner, to the end. *)
 
 val stop : t -> unit
-(** [stop t] cancels the runs asked for, and stops the running cell: the first
-    [stop] interrupts it, and a second, before it stopped, kills the runner,
-    whose replacement runs from the first cell. *)
+(** [stop t] cancels the runs asked for, cancels a runner starting up, and stops
+    the running cell: the first [stop] interrupts it, and a second, before it
+    stopped, kills the runner, whose replacement runs from the first cell. *)
 
 type cell = {
   region : Quill_doc.region;  (** What the cell shows. *)

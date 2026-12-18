@@ -55,30 +55,24 @@ let look t =
         t.reaped <- true;
         `Reaped
 
-(* [reap t] waits for [t] to end and is how it ended, or [None] when another
-   thread reaped it. It polls, so that no thread waits on a runner that does not
-   die. *)
-let rec reap t =
+(* [reap ?check ?by t] waits until [by] for [t] to end. It is [None] if another
+   thread reaped it or the deadline passed. Between looks another thread can
+   still signal the runner. *)
+let rec reap ?check ?(by = infinity) t =
+  Option.iter (fun f -> f ()) check;
   match look t with
   | `Ended status -> Some status
   | `Reaped -> None
+  | `Running when Unix.gettimeofday () >= by -> None
   | `Running ->
       Unix.sleepf reap_interval;
-      reap t
+      reap ?check ~by t
 
-(* [ends t ~by] waits until [t] ended or the time [by] passed, and is whether it
-   ended. *)
-let rec ends t ~by =
-  match look t with
-  | `Ended _ | `Reaped -> true
-  | `Running when Unix.gettimeofday () >= by -> false
-  | `Running ->
-      Unix.sleepf reap_interval;
-      ends t ~by
-
-(* [died t] waits for [t], whose replies ended, and says how it died. *)
-let died t =
-  match reap t with Some status -> describe status | None -> "was killed"
+(* [died ?check t] waits for [t], whose replies ended, and says how it died. *)
+let died ?check t =
+  match reap ?check t with
+  | Some status -> describe status
+  | None -> "was killed"
 
 let signal t s =
   Mutex.protect t.reaping @@ fun () ->
@@ -106,7 +100,9 @@ let kill t =
 let close t =
   close_out_noerr t.requests;
   Fun.protect ~finally:(fun () -> kill t) @@ fun () ->
-  ignore (ends t ~by:(Unix.gettimeofday () +. exit_grace) : bool)
+  ignore
+    (reap t ~by:(Unix.gettimeofday () +. exit_grace)
+      : Unix.process_status option)
 
 (* Replies *)
 
@@ -126,11 +122,12 @@ let read t =
       true
   | exception Unix.Unix_error (EINTR, _, _) -> true
 
-(* [receive t ~timeout] waits at most [timeout] seconds, or without end when it
-   is negative, for the replies to hold a byte, then reads every byte they hold.
-   It is [false] at their end. *)
-let receive t ~timeout =
+(* [receive ?check t ~timeout] waits at most [timeout] seconds, or without end
+   when it is negative, for the replies to hold a byte, then reads every byte
+   they hold. It is [false] at their end. *)
+let receive ?check t ~timeout =
   let rec more timeout =
+    Option.iter (fun f -> f ()) check;
     match Unix.select [ t.replies ] [] [] timeout with
     | [], _, _ -> true
     | _ -> read t && more 0.
@@ -167,28 +164,32 @@ let line t =
       s)
     (find 0)
 
-(* [next t get] waits for what [get] takes, and is [None] at the replies'
+(* A live session can be stopped while it waits for the first reply. *)
+let startup_interval = 0.05
+
+(* [next ?check t get] waits for what [get] takes, and is [None] at the replies'
    end. *)
-let rec next t get =
+let rec next ?check t get =
   match get t with
   | Some v -> Some v
   | None ->
-      let open_ = receive t ~timeout:(-1.) in
-      if open_ then next t get else get t
+      let timeout = if Option.is_some check then startup_interval else -1. in
+      let open_ = receive ?check t ~timeout in
+      if open_ then next ?check t get else get t
 
 (* Starting *)
 
-(* [ready ~exe t] reads the version line and the ready reply. *)
-let ready ~exe t =
+(* [ready ?check ~exe t] reads the version line and the ready reply. *)
+let ready ?check ~exe t =
   let fail e = Error (Printf.sprintf "the runner %s %s" exe e) in
-  let ended () = fail (died t ^ " before it was ready") in
-  match next t line with
+  let ended () = fail (died ?check t ^ " before it was ready") in
+  match next ?check t line with
   | None -> ended ()
   | Some l -> (
       match Quill_protocol.check_version l with
       | Error e -> fail e
       | Ok () -> (
-          match next t take with
+          match next ?check t take with
           | None -> ended ()
           | Some (Ready (Ok libraries)) -> Ok { t with libraries }
           | Some (Ready (Error e)) -> fail ("cannot run cells: " ^ e)
@@ -251,7 +252,8 @@ let launch ~exe ~dir path =
 
 (* Remove the capture's name once the runner has opened it. An interruption
    before its first reply must also stop the runner. *)
-let spawn ~exe ~dir =
+let spawn ?check ~dir exe =
+  Option.iter (fun f -> f ()) check;
   let fail e = Error (Printf.sprintf "the runner %s: %s" exe e) in
   try
     let path = Filename.temp_file "quill" ".out" in
@@ -259,7 +261,7 @@ let spawn ~exe ~dir =
         try Sys.remove path with Sys_error _ -> ())
     @@ fun () ->
     let t = launch ~exe ~dir path in
-    match on_failure (fun () -> kill t) (fun () -> ready ~exe t) with
+    match on_failure (fun () -> kill t) (fun () -> ready ?check ~exe t) with
     | Ok _ as ready -> ready
     | Error _ as error ->
         kill t;

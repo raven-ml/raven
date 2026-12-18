@@ -41,14 +41,15 @@ let summary doc =
 
 let ( let* ) r f = match r with Ok v -> f v | Error e -> report e
 
-(* [runner_for ~given ~rebuild libraries] is the runner of a notebook that
-   declares [libraries]: [given] when there is one, quill itself for a notebook
-   that declares nothing, and otherwise the one built for the declaration. *)
-let runner_for ~given ~rebuild libraries =
+(* [runner_for ~given ~rebuild ?check libraries] is the runner of a notebook
+   that declares [libraries]: [given] when there is one, quill itself for a
+   notebook that declares nothing, and otherwise the one built for the
+   declaration. *)
+let runner_for ~given ~rebuild ?check libraries =
   match (given, libraries) with
   | Some exe, _ -> Ok exe
   | None, [] -> Ok Sys.executable_name
-  | None, libraries -> Cache.runner ~rebuild libraries
+  | None, libraries -> Cache.runner ?check ~rebuild libraries
 
 (* [prepare ~runner ~rebuild file] reads and runs the notebook [file]. *)
 let prepare ~runner ~rebuild file =
@@ -158,7 +159,7 @@ let until_quit () =
     wait ()
 
 let open_file runner file =
-  let runner = runner_for ~given:runner ~rebuild:false in
+  let runner ~check = runner_for ~given:runner ~rebuild:false ~check in
   let* live = Live.start ~runner file in
   let wait = until_quit () in
   print_endline ("quill: " ^ Live.url live);
@@ -273,7 +274,7 @@ let store ~runner file =
   |> Result.map_error error_text
 
 let open_live ?limits ~runner file =
-  Live.start ?limits ~runner:(fun _ -> Ok runner) file
+  Live.start ?limits ~runner:(fun ~check:_ _ -> Ok runner) file
   |> Result.map_error error_text
 
 let export_page file =

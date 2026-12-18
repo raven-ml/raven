@@ -37,10 +37,11 @@ let loopback () =
          ^ Unix.error_message e)
         ()
 
-(* [with_live ?dir ?files ?limits source f] serves the notebook [source] as
-   [nb.md] in [dir], beside [files], under [limits], and closes it when [f]
+(* [with_live ?dir ?files ?limits ?runner source f] serves the notebook [source]
+   as [nb.md] in [dir], beside [files], under [limits], and closes it when [f]
    returns or raises. *)
-let with_live ?(dir = temp_dir ()) ?(files = []) ?limits source f =
+let with_live ?(dir = temp_dir ()) ?(files = []) ?limits ?(runner = runner)
+    source f =
   loopback ();
   let file = Filename.concat dir "nb.md" in
   write file source;
@@ -907,6 +908,24 @@ let stop_before =
   | [ c ] -> not_contains ~msg:"the cell ran" ~sub:"<samp>ran" c
   | cs -> failf "the page has %d cells" (List.length cs)
 
+let stop_startup =
+  test "Stop during a fresh start reports that no cell ran" @@ fun () ->
+  let dir = Unix.realpath (temp_dir ()) in
+  let exe = Filename.concat dir "runner" in
+  Unix.symlink runner exe;
+  with_live ~dir ~runner:exe (notebook [ "let x = 1" ]) @@ fun l ->
+  posted l "/fresh" "";
+  settle l;
+  contains ~sub:"Ran every cell." (status l);
+  Unix.unlink exe;
+  ignore (Quill_command.waiting dir "runner");
+  posted l "/fresh" "";
+  let pid = Quill_command.wait_child dir in
+  posted l "/stop" "";
+  settle l;
+  equal ~msg:"the runner is gone" bool true (Quill_command.gone pid);
+  contains ~sub:"Stopped before cell 1." (status l)
+
 let stop_late =
   test "A Stop that lands as a cell ends does not stop a later run" @@ fun () ->
   with_live (notebook [ "let x = 1"; "let () = print_string \"ran\"" ])
@@ -1313,15 +1332,23 @@ let unmarked_is_fresh =
 (* [quill_open dir f] starts [quill open] on [nb.md] in [dir] and calls [f] on
    its pid and the line it prints. If [f] leaves it running, quill is
    terminated, which kills its runner. *)
-let quill_open dir f =
+let quill_open ?runner dir f =
   let r, w = Unix.pipe ~cloexec:true () in
-  let pid =
-    Unix.create_process runner
-      [| runner; "open"; Filename.concat dir "nb.md" |]
-      Unix.stdin w Unix.stderr
-  in
-  Unix.close w;
   let ic = Unix.in_channel_of_descr r in
+  let pid =
+    match
+      Quill_command.start ?runner "open"
+        (Filename.concat dir "nb.md")
+        w Unix.stderr
+    with
+    | pid ->
+        Unix.close w;
+        pid
+    | exception e ->
+        Unix.close w;
+        close_in_noerr ic;
+        raise e
+  in
   let finally () =
     close_in_noerr ic;
     Quill_command.terminate pid
@@ -1334,15 +1361,26 @@ let quill_open dir f =
 let signalled =
   cases "quill open, told to stop, kills the runner and exits" ~id:fst
     [
-      ("interrupted", Sys.sigint);
-      ("terminated", Sys.sigterm);
-      ("hung up", Sys.sighup);
+      ("interrupted", `Cell Sys.sigint);
+      ("terminated", `Cell Sys.sigterm);
+      ("hung up", `Cell Sys.sighup);
+      ("interrupted before the first reply", `Startup);
+      ("terminated during the first build", `Build);
     ]
-  @@ fun (_, signal) ->
+  @@ fun (_, phase) ->
   loopback ();
-  let dir = temp_dir () in
-  write (Filename.concat dir "nb.md") (notebook [ Quill_command.loop ]);
-  quill_open dir @@ fun pid line ->
+  let dir = Unix.realpath (temp_dir ()) in
+  let runner, signal, source =
+    match phase with
+    | `Cell signal -> (None, signal, Quill_command.loop)
+    | `Startup ->
+        (Some (Quill_command.waiting dir "runner"), Sys.sigint, "let x = 1")
+    | `Build ->
+        ignore (Quill_command.waiting_build dir);
+        (None, Sys.sigterm, "#require \"known\"")
+  in
+  write (Filename.concat dir "nb.md") (notebook [ source ]);
+  quill_open ?runner dir @@ fun pid line ->
   (* The token is 32 lowercase hex digits: [rest] is what follows them. *)
   let port, token, rest =
     Scanf.sscanf line "quill: http://127.0.0.1:%d/?t=%[0-9a-f]%s%!"
@@ -1985,13 +2023,11 @@ let undone =
    to a log. *)
 let start_run file =
   let log = Filename.concat (temp_dir ()) "log" in
-  let fd = Unix.openfile log [ O_WRONLY; O_CREAT; O_CLOEXEC ] 0o600 in
   let pid =
-    Unix.create_process runner
-      [| runner; "run"; "--runner"; runner; file |]
-      Unix.stdin fd fd
+    Out_channel.with_open_bin log (fun oc ->
+        let fd = Unix.descr_of_out_channel oc in
+        Quill_command.start ~runner "run" file fd fd)
   in
-  Unix.close fd;
   (pid, log)
 
 (* [finish run] waits for [run] to end, and is its exit code and its log. *)
@@ -2973,7 +3009,8 @@ let () =
          group "Limits" [ over_limits; connections; closed_streams; dropped ];
          group "Events" [ stream_start; stream_edit; descriptors ];
          group "Streaming" [ streaming; replacing ];
-         group "Stopping" [ stopping; stop_before; stop_late; second_stop ];
+         group "Stopping"
+           [ stopping; stop_before; stop_startup; stop_late; second_stop ];
          group "Runs" [ fresh_is_run; blocked; prose_above; unmarked_is_fresh ];
          group "Signals" [ signalled ];
          group "Inputs"

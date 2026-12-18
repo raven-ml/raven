@@ -84,13 +84,15 @@ val judge :
 (** {1:runs Runs} *)
 
 val spawn :
+  ?check:(unit -> unit) ->
   runner:string ->
   libraries:string list ->
   Quill_doc.t ->
   (Child.t, string) result
-(** [spawn ~runner ~libraries doc] starts a fresh process of the runner [runner]
-    in the directory of [doc], once it says it links exactly [libraries], the
-    libraries [doc] declares. [Error] is a report ready to print. *)
+(** [spawn ?check ~runner ~libraries doc] starts a fresh process of the runner
+    [runner] in the directory of [doc], once it says it links exactly
+    [libraries], the libraries [doc] declares. [check ()] may interrupt startup
+    by raising. [Error] is a report ready to print. *)
 
 type run
 (** The type for a finished run: the document it would write and the figures it

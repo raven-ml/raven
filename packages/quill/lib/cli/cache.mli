@@ -41,13 +41,18 @@
     leaves neither the project nor its lock, and an interrupted one stops dune.
 *)
 
-val runner : rebuild:bool -> string list -> (string, string) result
-(** [runner ~rebuild libraries] is the path of the runner built for the
-    declaration [libraries], which is not empty. With [rebuild], the project is
-    removed first and built as if for the first time. [Error] is a report ready
-    to print: dune is not on [PATH], a declared library is not installed, with
-    the installed names a typo away, or is a preprocessor, the build failed, or
-    the cache cannot be written. A later build's failure includes dune's output,
+val runner :
+  ?check:(unit -> unit) ->
+  rebuild:bool ->
+  string list ->
+  (string, string) result
+(** [runner ?check ~rebuild libraries] is the path of the runner built for the
+    declaration [libraries], which is not empty. [check ()] may interrupt a wait
+    for the lock or a build by raising. With [rebuild], the project is removed
+    first and built as if for the first time. [Error] is a report ready to
+    print: dune is not on [PATH], a declared library is not installed, with the
+    installed names a typo away, or is a preprocessor, the build failed, or the
+    cache cannot be written. A later build's failure includes dune's output,
     which a first build showed as it ran. *)
 
 (**/**)
