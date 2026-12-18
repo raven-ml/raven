@@ -213,19 +213,28 @@ let moves (a : Quill_protocol.cell list) (b : Quill_protocol.cell list) =
   walk 0 0 0 0;
   moved
 
-(* [place ran links now] is each of [links], by its cell's index in [ran], by
-   its cell's index in [now], where it has one. *)
-let place ran links now =
-  let moved = moves ran now in
-  List.filter_map
-    (fun (o, l) ->
-      Option.map
-        (fun j -> (j, l))
-        (if o < Array.length moved then moved.(o) else None))
-    links
-
-(* [numbered l] is each element of [l] with its index. *)
-let numbered l = List.mapi (fun i x -> (i, x)) l
+(* [below t ~kept now] places the links below the prefix that stays, the
+   runner's first, then earlier runs' where the runner has none. The same moves
+   place the cell that made the earlier links stale. *)
+let below t ~kept now =
+  let place before links =
+    let moved = moves before now in
+    let at i = if i < Array.length moved then moved.(i) else None in
+    let placed =
+      List.filter_map (fun (i, l) -> Option.map (fun j -> (j, l)) (at i)) links
+    in
+    (placed, at)
+  in
+  let live, _ =
+    List.drop kept t.links
+    |> List.mapi (fun i l -> (kept + i, l))
+    |> place t.ran
+  in
+  let past, at = place t.past.against t.past.kept in
+  let past =
+    List.filter (fun (j, _) -> j >= kept && not (List.mem_assoc j live)) past
+  in
+  (live, past, at)
 
 (* A cell with outputs in the file. *)
 let stores (c : Quill_doc.cell) =
@@ -291,13 +300,7 @@ let view_cells (t : t) =
     | _ -> (i, blocked)
   in
   let k, blocked = walk 0 None None t.links in
-  let now = requests doc in
-  let below = List.filter (fun (o, _) -> o >= k) (numbered t.links) in
-  let live = place t.ran below now in
-  let past =
-    place t.past.against t.past.kept now
-    |> List.filter (fun (j, _) -> not (List.mem_assoc j live))
-  in
+  let live, past, at = below t ~kept:k (requests doc) in
   let stale why =
     List.iter (fun (j, l) ->
         if j >= k && j < n then
@@ -314,8 +317,7 @@ let view_cells (t : t) =
   in
   let past_why =
     let named, what = t.past.why in
-    let moved = moves t.past.against now in
-    match if named < Array.length moved then moved.(named) else None with
+    match at named with
     | Some j -> strf "cell %d %s" (j + 1) what
     | None -> strf "a cell above %s" what
   in
@@ -492,22 +494,16 @@ let set_note t s =
   t.note <- s;
   changed t
 
-let take n l = List.filteri (fun i _ -> i < n) l
-
 (* [shelve t doc ~kept why] keeps the links from cell [kept + 1] down, the
    runner's and the past ones, newest first, as the past links of [doc]'s cells,
    stale for [why]: the index of a cell of [doc], and what it did. Call with the
-   lock held, before [t.ran] becomes [doc]'s. *)
+   lock held. The runner keeps the first [kept] links. *)
 let shelve t doc ~kept why =
   let now = requests doc in
-  let live =
-    place t.ran (List.filter (fun (o, _) -> o >= kept) (numbered t.links)) now
-  in
-  let past =
-    place t.past.against t.past.kept now
-    |> List.filter (fun (j, _) -> j >= kept && not (List.mem_assoc j live))
-  in
-  t.past <- { against = now; kept = live @ past; why }
+  let live, past, _ = below t ~kept now in
+  t.past <- { against = now; kept = live @ past; why };
+  t.links <- List.take kept t.links;
+  t.ran <- now
 
 (* [replace t doc ~libraries why] replaces the runner with a fresh one. *)
 let replace t doc ~libraries why =
@@ -517,8 +513,6 @@ let replace t doc ~libraries why =
     t.child <- None;
     t.late_stop <- false;
     shelve t doc ~kept:0 (0, "ran again");
-    t.links <- [];
-    t.ran <- requests doc;
     changed t;
     old
   in
@@ -554,7 +548,7 @@ let prepare t doc ~libraries ask =
       let ran = List.length t.links in
       let differs =
         first_difference
-          (take ran (requests doc))
+          (List.take ran (requests doc))
           (List.map (fun l -> l.request) t.links)
       in
       let from = Option.fold ~none:k ~some:(min k) differs in
@@ -580,8 +574,6 @@ let prepare t doc ~libraries ask =
                   | None -> (kept, "ran again")
                 in
                 shelve t doc ~kept why;
-                t.links <- take kept t.links;
-                t.ran <- requests doc;
                 t.note <- moved_note kept moved;
                 changed t);
             true
@@ -603,7 +595,8 @@ let blocks doc c l =
       Option.is_some (Notebook.judge doc c l.outputs ended).failure
       && not l.stopped
 
-let set_last t l = t.links <- take (List.length t.links - 1) t.links @ [ l ]
+let set_last t l =
+  t.links <- List.take (List.length t.links - 1) t.links @ [ l ]
 
 (* [away i] says that the cell read the input [i] away from its default, if it
    did. *)
@@ -656,7 +649,9 @@ let rec run_cells t doc child ~upto =
       else if Option.is_some t.asked then `Asked
       else
         match
-          first_difference (take i (requests doc)) (take i (requests t.doc))
+          first_difference
+            (List.take i (requests doc))
+            (List.take i (requests t.doc))
         with
         | Some d -> `Changed d
         | None -> begin
