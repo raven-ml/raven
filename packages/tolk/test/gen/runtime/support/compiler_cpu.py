@@ -19,8 +19,9 @@ linearizes them for Clang:
 """
 
 from golden import graph
+import graph as graphs
 from tinygrad import Tensor, dtypes
-from tinygrad.codegen import full_rewrite_to_sink, line_rewrite, pm_alloc_to_buf, pm_linearize_cleanups
+from tinygrad.codegen import full_rewrite_to_sink, linearize_cleanups
 from tinygrad.codegen.late.linearizer import linearize
 from tinygrad.helpers import Target
 from tinygrad.renderer.cstyle import ClangRenderer
@@ -32,10 +33,8 @@ def empty(*shape, dtype=dtypes.float):
 
 
 def linearized(out, ren):
-    lin, _ = Tensor.linear_with_vars(out)
-    (ast,) = [c.src[0] for c in lin.src if c.op is Ops.CALL and c.src[0].op is Ops.SINK]
-    full = full_rewrite_to_sink(ast, ren, optimize=True)
-    return line_rewrite(linearize(full), pm_linearize_cleanups + pm_alloc_to_buf)
+    (ast,) = graphs.kernels(out)
+    return linearize_cleanups(linearize(full_rewrite_to_sink(ast, ren, optimize=True)))
 
 
 # An absolute value and a copysign of halves as rune writes them: the bits
