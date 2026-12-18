@@ -23,7 +23,9 @@ let start ?runner command file stdout stderr =
     Unix.stdin stdout stderr
 
 (* Stand in for a runner before its first reply or for dune building it.
-   Removing the marker lets the child exit even if quill left it running. *)
+   Removing the marker lets the child exit even if quill left it running. With
+   [AGAIN] set, the child, told to stop, stops quill again and takes a second to
+   exit. *)
 let waiting dir name =
   let exe = Filename.concat dir name in
   Out_channel.with_open_bin exe (fun oc ->
@@ -31,7 +33,9 @@ let waiting dir name =
         {|#!/bin/sh
 case "${0##*/}:$1" in
 dune:installed-libraries) echo "known (version: 1.0)" ;;
-dune:build|runner:*) echo $$ > "$MARKER"; while [ -e "$MARKER" ]; do :; done ;;
+dune:build|runner:*)
+  [ -z "$AGAIN" ] || trap 'kill -TERM $PPID; /bin/sleep 1; exit' TERM
+  echo $$ > "$MARKER"; while [ -e "$MARKER" ]; do :; done ;;
 esac
 |});
   Unix.chmod exe 0o755;

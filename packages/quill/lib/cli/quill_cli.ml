@@ -41,15 +41,41 @@ let summary doc =
 
 let ( let* ) r f = match r with Ok v -> f v | Error e -> report e
 
-(* [runner_for ~given ~rebuild ?check libraries] is the runner of a notebook
+(* Stops *)
+
+(* The signals beside SIGINT that stop quill as an interrupt does. Windows has
+   no SIGHUP and never generates SIGTERM: its console's Ctrl-C and Ctrl-Break,
+   which arrive as SIGINT, are the only stops a process there can catch. *)
+let stops = if Sys.win32 then [] else [ Sys.sigterm; Sys.sighup ]
+
+(* No handler raises. An exception raised where a signal lands could come
+   between the start of a process and the code that stops it, or in the middle
+   of stopping one. A run's waits call [check] instead, which raises [Sys.Break]
+   once a stop arrived. *)
+let stopped = Atomic.make false
+let check () = if Atomic.get stopped then raise Sys.Break
+
+let stop_runs () =
+  let stop = Sys.Signal_handle (fun _ -> Atomic.set stopped true) in
+  List.iter (fun s -> Sys.set_signal s stop) (Sys.sigint :: stops)
+
+(* [quill html] starts no process, so a stop may raise where it lands: the files
+   it writes remove their temporary files as the exception passes. *)
+let raise_stops () =
+  let stop = Sys.Signal_handle (fun _ -> raise Sys.Break) in
+  List.iter (fun s -> Sys.set_signal s stop) (Sys.sigint :: stops)
+
+(* Runs *)
+
+(* [runner_for ~given ~rebuild ~check libraries] is the runner of a notebook
    that declares [libraries]: [given] when there is one, quill itself for a
    notebook that declares nothing, and otherwise the one built for the
    declaration. *)
-let runner_for ~given ~rebuild ?check libraries =
+let runner_for ~given ~rebuild ~check libraries =
   match (given, libraries) with
   | Some exe, _ -> Ok exe
   | None, [] -> Ok Sys.executable_name
-  | None, libraries -> Cache.runner ?check ~rebuild libraries
+  | None, libraries -> Cache.runner ~check ~rebuild libraries
 
 (* [prepare ~runner ~rebuild file] reads and runs the notebook [file]. *)
 let prepare ~runner ~rebuild file =
@@ -60,15 +86,16 @@ let prepare ~runner ~rebuild file =
     |> Result.map_error (fun es -> Notebook.Malformed es)
   in
   let* exe =
-    runner_for ~given:runner ~rebuild libraries
+    runner_for ~given:runner ~rebuild ~check libraries
     |> Result.map_error (fun e ->
         Notebook.Failed (Quill_doc.file doc ^ ": " ^ e))
   in
-  Notebook.run ~runner:exe ~libraries doc
+  Notebook.run ~check ~runner:exe ~libraries doc
 
 let store_file ~runner ~rebuild file =
   let ( let* ) = Result.bind in
   let* run = prepare ~runner ~rebuild file in
+  check ();
   let* () = Notebook.write run in
   Ok (Notebook.result run)
 
@@ -79,6 +106,7 @@ let run_file ~runner ~rebuild file =
 
 let check_file ~runner ~rebuild file =
   let* run = prepare ~runner ~rebuild file in
+  check ();
   match Notebook.diff run with
   | None ->
       let* () = Export.islands (Notebook.result run) in
@@ -87,12 +115,19 @@ let check_file ~runner ~rebuild file =
       print_report diff;
       exit_failed
 
-(* Each file runs on its own; the exit code is the worst of theirs. *)
+(* Each file runs on its own; the exit code is the worst of theirs. A stop is
+   checked again before a notebook is written or reported, and once all are
+   done. *)
 let each f runner rebuild files =
+  stop_runs ();
+  let file code file =
+    check ();
+    max code (f ~runner ~rebuild file)
+  in
   match
-    List.fold_left
-      (fun code file -> max code (f ~runner ~rebuild file))
-      exit_ok files
+    let code = List.fold_left file exit_ok files in
+    check ();
+    code
   with
   | code -> code
   | exception Sys.Break -> exit_interrupted
@@ -134,11 +169,6 @@ let check_cmd =
   in
   Cmd.v (Cmd.info "check" ~doc) (notebooks check_file)
 
-(* The signals beside SIGINT that stop quill as an interrupt does. Windows has
-   no SIGHUP and never generates SIGTERM: its console's Ctrl-C and Ctrl-Break,
-   which arrive as SIGINT, are the only stops a process there can catch. *)
-let stops = if Sys.win32 then [] else [ Sys.sigterm; Sys.sighup ]
-
 (* [until_quit ()] waits until quill is interrupted, terminated or hung up. The
    handlers only write to a pipe, so whichever thread runs them stops nothing
    but this wait. No thread blocks the signals: a runner inherits the mask of
@@ -160,8 +190,8 @@ let until_quit () =
 
 let open_file runner file =
   let runner ~check = runner_for ~given:runner ~rebuild:false ~check in
-  let* live = Live.start ~runner file in
   let wait = until_quit () in
+  let* live = Live.start ~runner file in
   print_endline ("quill: " ^ Live.url live);
   wait ();
   Live.close live;
@@ -188,7 +218,7 @@ let open_cmd =
 
 let err_site = "is a book's index: name the site's directory with -o DIR"
 
-let html_file output file =
+let html output file =
   let* doc = Notebook.read file in
   match output with
   | Some dir ->
@@ -201,6 +231,12 @@ let html_file output file =
       let* path = Export.page doc in
       Printf.printf "quill: wrote %s\n%!" path;
       exit_ok
+
+let html_file output file =
+  raise_stops ();
+  match html output file with
+  | code -> code
+  | exception Sys.Break -> exit_interrupted
 
 let html_cmd =
   let doc = "Write a notebook's page, or a book's site" in
@@ -235,14 +271,7 @@ let cmd =
   let doc = "Notebooks that are pages" in
   Cmd.group (Cmd.info "quill" ~doc) [ run_cmd; check_cmd; html_cmd; open_cmd ]
 
-(* Terminated or hung up, quill stops as when interrupted: the run unwinds,
-   which kills the runner, and writes nothing. *)
-let stop_on signal =
-  Sys.set_signal signal (Signal_handle (fun _ -> raise Sys.Break))
-
 let main () =
-  Sys.catch_break true;
-  List.iter stop_on stops;
   match Cmd.eval_value' cmd with
   | `Ok code -> exit code
   | `Exit code when code = Cmd.Exit.cli_error -> exit exit_malformed

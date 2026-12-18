@@ -95,13 +95,13 @@ let kill t =
 
 (* A runner that reads the end of its requests exits 0. The replies stay open
    while it exits, so that what its [at_exit] functions write breaks no pipe.
-   The kill comes last however the wait ends, so that a Break during it leaves
-   no runner behind. *)
-let close t =
+   The kill comes last however the wait ends, so that a [check] that raises
+   leaves no runner behind. *)
+let close ?check t =
   close_out_noerr t.requests;
   Fun.protect ~finally:(fun () -> kill t) @@ fun () ->
   ignore
-    (reap t ~by:(Unix.gettimeofday () +. exit_grace)
+    (reap ?check t ~by:(Unix.gettimeofday () +. exit_grace)
       : Unix.process_status option)
 
 (* Replies *)
@@ -164,8 +164,13 @@ let line t =
       s)
     (find 0)
 
-(* A live session can be stopped while it waits for the first reply. *)
-let startup_interval = 0.05
+(* How often a wait calls its [check]. A signal can come just before the wait
+   blocks, and interrupt nothing. *)
+let check_interval = 0.05
+
+(* [wait check] is how long a wait for replies blocks: without a [check], until
+   they come. *)
+let wait check = if Option.is_some check then check_interval else -1.
 
 (* [next ?check t get] waits for what [get] takes, and is [None] at the replies'
    end. *)
@@ -173,23 +178,22 @@ let rec next ?check t get =
   match get t with
   | Some v -> Some v
   | None ->
-      let timeout = if Option.is_some check then startup_interval else -1. in
-      let open_ = receive ?check t ~timeout in
+      let open_ = receive ?check t ~timeout:(wait check) in
       if open_ then next ?check t get else get t
 
 (* Starting *)
 
-(* [ready ?check ~exe t] reads the version line and the ready reply. *)
-let ready ?check ~exe t =
+(* [ready ~check ~exe t] reads the version line and the ready reply. *)
+let ready ~check ~exe t =
   let fail e = Error (Printf.sprintf "the runner %s %s" exe e) in
-  let ended () = fail (died ?check t ^ " before it was ready") in
-  match next ?check t line with
+  let ended () = fail (died ~check t ^ " before it was ready") in
+  match next ~check t line with
   | None -> ended ()
   | Some l -> (
       match Quill_protocol.check_version l with
       | Error e -> fail e
       | Ok () -> (
-          match next ?check t take with
+          match next ~check t take with
           | None -> ended ()
           | Some (Ready (Ok libraries)) -> Ok { t with libraries }
           | Some (Ready (Error e)) -> fail ("cannot run cells: " ^ e)
@@ -252,8 +256,8 @@ let launch ~exe ~dir path =
 
 (* Remove the capture's name once the runner has opened it. An interruption
    before its first reply must also stop the runner. *)
-let spawn ?check ~dir exe =
-  Option.iter (fun f -> f ()) check;
+let spawn ~check ~dir exe =
+  check ();
   let fail e = Error (Printf.sprintf "the runner %s: %s" exe e) in
   try
     let path = Filename.temp_file "quill" ".out" in
@@ -261,7 +265,7 @@ let spawn ?check ~dir exe =
         try Sys.remove path with Sys_error _ -> ())
     @@ fun () ->
     let t = launch ~exe ~dir path in
-    match on_failure (fun () -> kill t) (fun () -> ready ?check ~exe t) with
+    match on_failure (fun () -> kill t) (fun () -> ready ~check ~exe t) with
     | Ok _ as ready -> ready
     | Error _ as error ->
         kill t;
@@ -311,7 +315,7 @@ type shown = {
 (* Each round reads the capture's size before the replies, so every mark at an
    offset below that size was sent before the replies were read, and is among
    them: a cut at that size never shows a display's text as plain text. *)
-let run ?progress ~unstop ~values t cell =
+let run ?check ?progress ~unstop ~values t cell =
   Unix.ftruncate t.capture 0;
   let sent = send t (Run { cell; unstop; values }) in
   let inputs = ref [] in
@@ -343,17 +347,17 @@ let run ?progress ~unstop ~values t cell =
   let shown = ref { outputs = []; inputs = [] } in
   let rec loop () =
     let size = capture_size t in
-    let open_ = sent && receive t ~timeout:0. in
+    let open_ = sent && receive ?check t ~timeout:0. in
     match decoded () with
     | `Ran ended -> (outputs (capture_size t), Ok ended)
     | `Out_of_turn ->
         (outputs size, Error "the cell's process answered out of turn")
     | `More when not open_ ->
-        let why = died t in
+        let why = died ?check t in
         (outputs (capture_size t), Error ("the cell's process " ^ why))
     | `More ->
         (match progress with
-        | None -> ignore (receive t ~timeout:(-1.))
+        | None -> ignore (receive ?check t ~timeout:(wait check))
         | Some f ->
             feed size;
             if !grew then begin
@@ -364,7 +368,7 @@ let run ?progress ~unstop ~values t cell =
                 f now
               end
             end;
-            ignore (receive t ~timeout:stream_interval));
+            ignore (receive ?check t ~timeout:stream_interval));
         loop ()
   in
   loop ()

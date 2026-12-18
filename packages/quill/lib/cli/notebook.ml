@@ -289,9 +289,9 @@ let mismatch ~runner ~linked ~declared =
             links %s, which it does not declare"
            runner (names missing) (names extra))
 
-let spawn ?check ~runner ~libraries doc =
+let spawn ~check ~runner ~libraries doc =
   let file = Quill_doc.file doc in
-  match Child.spawn ?check ~dir:(Filename.dirname file) runner with
+  match Child.spawn ~check ~dir:(Filename.dirname file) runner with
   | Error e -> Error (Printf.sprintf "%s: %s" file e)
   | Ok child -> (
       match
@@ -302,8 +302,8 @@ let spawn ?check ~runner ~libraries doc =
           Child.kill child;
           Error (Printf.sprintf "%s: %s" file e))
 
-let run ~runner ~libraries doc =
-  match spawn ~runner ~libraries doc with
+let run ~check ~runner ~libraries doc =
+  match spawn ~check ~runner ~libraries doc with
   | Error e -> Error (Failed e)
   | Ok child -> (
       (* Done with the runner, quill lets it exit; told to stop, or failing, it
@@ -312,7 +312,7 @@ let run ~runner ~libraries doc =
         | [] -> Ok (List.rev regions, figures)
         | c :: rest -> (
             let shown, ended =
-              Child.run ~unstop:false ~values:[] child (request doc i c)
+              Child.run ~check ~unstop:false ~values:[] child (request doc i c)
             in
             match judge doc c shown.outputs ended with
             | { failure = Some f; _ } -> Error (Failed f)
@@ -325,7 +325,7 @@ let run ~runner ~libraries doc =
           Child.kill child;
           Printexc.raise_with_backtrace e bt
       | ran ->
-          Child.close child;
+          Child.close ~check child;
           let* regions, figures = ran in
           Ok { doc; result = Quill_doc.with_regions doc regions; figures })
 

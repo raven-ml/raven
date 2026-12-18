@@ -84,27 +84,33 @@ val judge :
 (** {1:runs Runs} *)
 
 val spawn :
-  ?check:(unit -> unit) ->
+  check:(unit -> unit) ->
   runner:string ->
   libraries:string list ->
   Quill_doc.t ->
   (Child.t, string) result
-(** [spawn ?check ~runner ~libraries doc] starts a fresh process of the runner
+(** [spawn ~check ~runner ~libraries doc] starts a fresh process of the runner
     [runner] in the directory of [doc], once it says it links exactly
-    [libraries], the libraries [doc] declares. [check ()] may interrupt startup
-    by raising. [Error] is a report ready to print. *)
+    [libraries], the libraries [doc] declares. It calls [check ()] while it
+    waits, as {!Child.spawn} does. [Error] is a report ready to print. *)
 
 type run
 (** The type for a finished run: the document it would write and the figures it
     drew. *)
 
 val run :
-  runner:string -> libraries:string list -> Quill_doc.t -> (run, error) result
-(** [run ~runner ~libraries doc] runs every cell of [doc] in order in a fresh
-    process of the runner [runner], once it says it links exactly [libraries],
-    the libraries [doc] declares. A cell that fails, unless it has [.fails],
-    stops the run; so does a [.fails] cell that succeeds, and a cell with [#id]
-    or a caption that draws no figure. *)
+  check:(unit -> unit) ->
+  runner:string ->
+  libraries:string list ->
+  Quill_doc.t ->
+  (run, error) result
+(** [run ~check ~runner ~libraries doc] runs every cell of [doc] in order in a
+    fresh process of the runner [runner], once it says it links exactly
+    [libraries], the libraries [doc] declares. A cell that fails, unless it has
+    [.fails], stops the run; so does a [.fails] cell that succeeds, and a cell
+    with [#id] or a caption that draws no figure. [check ()] is called while the
+    run waits for the runner; if it raises, the runner is killed and the
+    exception passes on. *)
 
 val result : run -> Quill_doc.t
 (** [result r] is the document with the run's regions and stamp. *)

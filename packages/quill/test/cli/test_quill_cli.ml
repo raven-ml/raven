@@ -415,13 +415,21 @@ let interrupted_start =
   let runner = Command.waiting dir "runner" in
   ignore (interrupt ~runner dir "let x = 1\n" (`Quill Sys.sigint))
 
+(* A stop that comes while quill stops dune, as a second Ctrl-C does, must not
+   cut its wait for dune short. *)
 let interrupted_build =
-  cases "An interrupted build leaves the cache empty" ~id:fst
-    [ ("interrupted", Sys.sigint); ("terminated", Sys.sigterm) ]
-  @@ fun (_, signal) ->
+  cases "An interrupted build leaves the cache empty"
+    ~id:(fun (name, _, _) -> name)
+    [
+      ("interrupted", Sys.sigint, false);
+      ("terminated", Sys.sigterm, false);
+      ("stopped again as dune stops", Sys.sigterm, true);
+    ]
+  @@ fun (_, signal, again) ->
   posix ();
   let dir = Unix.realpath (temp_dir ()) in
   let cache = Command.waiting_build dir in
+  if again then setenv "AGAIN" (Some "1");
   ignore (interrupt dir (requires [ "known" ]) (`Quill signal));
   equal (array string) [||]
     (Sys.readdir (Filename.concat cache "quill/runners"))

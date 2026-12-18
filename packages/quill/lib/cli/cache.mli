@@ -42,17 +42,15 @@
 *)
 
 val runner :
-  ?check:(unit -> unit) ->
-  rebuild:bool ->
-  string list ->
-  (string, string) result
-(** [runner ?check ~rebuild libraries] is the path of the runner built for the
-    declaration [libraries], which is not empty. [check ()] may interrupt a wait
-    for the lock or a build by raising. With [rebuild], the project is removed
-    first and built as if for the first time. [Error] is a report ready to
-    print: dune is not on [PATH], a declared library is not installed, with the
-    installed names a typo away, or is a preprocessor, the build failed, or the
-    cache cannot be written. A later build's failure includes dune's output,
+  check:(unit -> unit) -> rebuild:bool -> string list -> (string, string) result
+(** [runner ~check ~rebuild libraries] is the path of the runner built for the
+    declaration [libraries], which is not empty. It calls [check ()] while it
+    waits for the lock or a build; [check] stops the wait by raising, and the
+    exception passes on once dune is stopped. With [rebuild], the project is
+    removed first and built as if for the first time. [Error] is a report ready
+    to print: dune is not on [PATH], a declared library is not installed, with
+    the installed names a typo away, or is a preprocessor, the build failed, or
+    the cache cannot be written. A later build's failure includes dune's output,
     which a first build showed as it ran. *)
 
 (**/**)
