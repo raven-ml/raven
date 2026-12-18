@@ -11,13 +11,6 @@ module Pm4 = Abi.Pm4
 
 let strf = Printf.sprintf
 
-let contains_sub s sub =
-  let n = String.length sub in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = sub || at (i + 1))
-  in
-  at 0
-
 let read_fixture name =
   In_channel.with_open_bin ("fixtures/" ^ name) In_channel.input_all
 
@@ -137,7 +130,8 @@ let unread () =
       exit 1
   | Error why ->
       prerr_endline why;
-      exit (if contains_sub why "faulted in this process" then 0 else 1)
+      exit
+        (if String.includes ~affix:"faulted in this process" why then 0 else 1)
 
 (* The children below exit 0 once their checks hold, 1 naming the first that
    does not. *)
@@ -152,7 +146,8 @@ let faulted what v =
   match Rig.Point.wait v with
   | () -> check (what ^ " raised no Lost") false
   | exception Rig.Lost (_, why) ->
-      check (strf "%s: %s" what why) (contains_sub why "memory fault at")
+      check (strf "%s: %s" what why)
+        (String.includes ~affix:"memory fault at" why)
 
 (* A sleep of no length raises a fault no sleep read, where an interrupt of
    earlier work, whose wait spun and slept on none, would end it too. *)
@@ -164,7 +159,8 @@ let behind_interrupt () =
   spend ();
   (match A.sleep g ~seen:(S.signaled g) ~still_ms:0 with
   | () -> check "a sleep of no length after the fault raised no Fault" false
-  | exception A.Fault why -> check why (contains_sub why "memory fault at"));
+  | exception A.Fault why ->
+      check why (String.includes ~affix:"memory fault at" why));
   exit 0
 
 (* GPU 1 faults while GPU 0 works, whose interrupts may wake GPU 1's sleeps, and
@@ -222,27 +218,16 @@ let keeps_faults () =
   in
   Scanf.sscanf release "%d.%d" (fun a b -> (a, b)) >= (6, 7)
 
-(* The checks that take a process of their own, by the name [in_child] runs each
-   under. *)
-let children =
-  [
-    ("after", after);
-    ("unread", unread);
-    ("behind_interrupt", behind_interrupt);
-    ("one_of_two", one_of_two);
-    ("both", both);
-  ]
-
-let child_env = "RIG_AMD_FAULT_CHILD"
-
+(* A fault leaves the GPU unusable in the process that raised it. *)
 let in_child name =
-  Sys.command
-    (strf "%s=%s %s" child_env name (Filename.quote Sys.executable_name))
+  let out, status = Rig_support.child [ "--fault"; name ] in
+  print_string out;
+  equal ~msg:name Rig_support.process_status (WEXITED 0) status
 
 let test_behind_interrupt () =
   if not (S.present ()) then skip ~reason:"the machine has no AMD GPU" ();
   if S.driverless () then skip ~reason:"the reports are amdgpu's" ();
-  equal int ~msg:"the child's exit" 0 (in_child "behind_interrupt")
+  in_child "behind_interrupt"
 
 let need_two () =
   if S.driverless () then skip ~reason:"the reports are amdgpu's" ();
@@ -250,13 +235,13 @@ let need_two () =
 
 let test_one_of_two () =
   need_two ();
-  equal int ~msg:"the child's exit" 0 (in_child "one_of_two")
+  in_child "one_of_two"
 
 let test_both () =
   need_two ();
   if not (keeps_faults ()) then
     skip ~reason:"Linux before 6.7 keeps the last GPU's page fault alone" ();
-  equal int ~msg:"the child's exit" 0 (in_child "both")
+  in_child "both"
 
 (* Value 1 stores to address 0, which no GPU maps; value 2, queued behind it,
    would copy into a watched buffer. The kernel driver reports the fault: the
@@ -314,14 +299,10 @@ let faults () =
     | Ok None -> fail "the render node keeps no page fault"
     | Error why -> fail why
   end;
-  equal int ~msg:"an open after a fault no sleep read, in a new process" 0
-    (in_child "unread");
-  equal int ~msg:"a new process's copy" 0 (in_child "after")
+  in_child "unread";
+  in_child "after"
 
-let () =
-  (match Sys.getenv_opt child_env with
-  | Some name -> (List.assoc name children) ()
-  | None -> ());
+let tests () =
   exit
     (run "rig_amd fault"
        [
@@ -335,3 +316,12 @@ let () =
              test "two GPUs' faults each reach their own GPU's waits" test_both;
            ];
        ])
+
+let () =
+  match Sys.argv with
+  | [| _; "--fault"; "after" |] -> after ()
+  | [| _; "--fault"; "unread" |] -> unread ()
+  | [| _; "--fault"; "behind_interrupt" |] -> behind_interrupt ()
+  | [| _; "--fault"; "one_of_two" |] -> one_of_two ()
+  | [| _; "--fault"; "both" |] -> both ()
+  | _ -> tests ()
