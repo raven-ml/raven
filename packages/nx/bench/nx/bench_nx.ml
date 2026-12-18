@@ -19,6 +19,18 @@ module D = Nx_array.Dtype
    fork is lost in it. *)
 let memory k = Result.get_ok (Rig.software (Printf.sprintf "bench-m%d" k))
 
+(* Holds rig's cache epochs past a row's measurement. An epoch ends after a
+   count of the collector's major cycles, and the call that ends one returns
+   every device's idle cached memory, allocating as it does. Where an end falls
+   among the measured calls turns on all the worker allocated before, which
+   changes with the build, and the row's words would change with it. The running
+   epoch ends at the next cycle; the allocation after it starts one that
+   outlasts the run. *)
+let hold_epochs () =
+  ignore (Rig.set_cache_epoch 1 : int);
+  ignore (Rig.set_cache_epoch (1 lsl 30) : int);
+  Gc.full_major ()
+
 let filled dt s v =
   let n = Array.fold_left ( * ) 1 s in
   Nx.Repr.of_array Nx.Host.v
@@ -992,6 +1004,7 @@ let take_along_grad rows cols () =
    each range folded by the sparse table, whose cost does not grow with
    [w]. *)
 let windows_f64_64k w () =
+  hold_epochs ();
   let n = 1 lsl 16 in
   let x = Nx.Rng.uniform ~key:(Nx.Rng.key 16) D.Float64 [| n |] in
   let hi = on_host (Nx.add_s (Nx.arange D.Int64 0 n 1) 1L) in
@@ -1650,6 +1663,7 @@ type cut_experts =
       -> cut_experts
 
 let experts_four ~axis () =
+  hold_epochs ();
   let module Four = (val Nx.devices [ memory 0; memory 1; memory 2; memory 3 ])
   in
   let ids, x, ws, turn = experts () in

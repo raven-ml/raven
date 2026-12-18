@@ -620,6 +620,18 @@ let software_set =
     Nx.devices
       (List.init n (fun i -> Result.get_ok (Rig.software (name i))))
 
+(* Holds rig's cache epochs past a row's measurement. An epoch ends after a
+   count of the collector's major cycles, and the call that ends one returns
+   every device's idle cached memory, allocating as it does. Where an end falls
+   among the measured calls turns on all the worker allocated before, which
+   changes with the build, and the row's words would change with it. The running
+   epoch ends at the next cycle; the allocation after it starts one that
+   outlasts the run. *)
+let hold_epochs () =
+  ignore (Rig.set_cache_epoch 1 : int);
+  ignore (Rig.set_cache_epoch (1 lsl 30) : int);
+  Gc.full_major ()
+
 let sine shape seed =
   let n = Array.fold_left ( * ) 1 shape in
   Nx.create f32 shape
@@ -723,6 +735,7 @@ let sharded_check () =
 let sharded_backward () =
   warm "devices/fsdp-backward-8"
     (fun () ->
+      hold_epochs ();
       let (module S) = software_set 8 in
       let d = 512 in
       let layer (w, h) =

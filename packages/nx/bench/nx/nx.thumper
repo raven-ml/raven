@@ -1378,9 +1378,9 @@ quant/mxfp4-gemv-4096-n-split4	alloc_words	exact	9242
 quant/mxfp4-gemv-4096-n-split4	wall_time	batch=32	n=20	2.963e-04	2.940e-04 2.941e-04 2.943e-04 2.943e-04 2.946e-04 2.947e-04 2.951e-04 2.951e-04 2.951e-04 2.953e-04 2.972e-04 2.976e-04 2.980e-04 2.981e-04 2.982e-04 3.042e-04 3.114e-04 3.194e-04 3.221e-04 3.252e-04
 quant/mxfp4-moe-64x8of32	alloc_words	exact	814
 quant/mxfp4-moe-64x8of32	wall_time	batch=1	n=20	6.875e-03	6.790e-03 6.812e-03 6.815e-03 6.822e-03 6.837e-03 6.840e-03 6.848e-03 6.857e-03 6.864e-03 6.874e-03 6.877e-03 6.880e-03 6.887e-03 6.928e-03 6.978e-03 7.024e-03 7.154e-03 8.263e-03 9.512e-03 1.039e-02
-quant/mxfp4-moe-64x8of32-experts-split4	alloc_words	exact	82018
+quant/mxfp4-moe-64x8of32-experts-split4	alloc_words	exact	81907
 quant/mxfp4-moe-64x8of32-experts-split4	wall_time	batch=1	n=20	1.361e-02	1.305e-02 1.314e-02 1.314e-02 1.315e-02 1.320e-02 1.329e-02 1.330e-02 1.332e-02 1.342e-02 1.360e-02 1.362e-02 1.371e-02 1.375e-02 1.389e-02 1.423e-02 1.457e-02 1.467e-02 1.505e-02 1.510e-02 1.589e-02
-quant/mxfp4-moe-64x8of32-k-split4	alloc_words	exact	82055
+quant/mxfp4-moe-64x8of32-k-split4	alloc_words	exact	82008
 quant/mxfp4-moe-64x8of32-k-split4	wall_time	batch=1	n=20	1.519e-02	1.235e-02 1.245e-02 1.250e-02 1.254e-02 1.270e-02 1.408e-02 1.419e-02 1.504e-02 1.506e-02 1.512e-02 1.525e-02 1.555e-02 1.581e-02 1.660e-02 1.661e-02 1.716e-02 1.738e-02 1.756e-02 1.789e-02 1.817e-02
 quant/q4_k-gemm-64x4096	alloc_words	exact	5818
 quant/q4_k-gemm-64x4096	wall_time	batch=1	n=20	1.082e-02	1.008e-02 1.022e-02 1.024e-02 1.039e-02 1.041e-02 1.057e-02 1.061e-02 1.064e-02 1.066e-02 1.074e-02 1.090e-02 1.111e-02 1.114e-02 1.122e-02 1.151e-02 1.165e-02 1.264e-02 1.274e-02 1.281e-02 1.325e-02
