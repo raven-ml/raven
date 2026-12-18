@@ -24,85 +24,38 @@ let near_boot = "near/boot.bc.exe"
 let near_boot_late = "near/boot_late.bc.exe"
 
 (* A runner appends what its cells write to [capture], which [launch] made. *)
-type runner = {
-  pid : int;
-  requests : out_channel;
-  replies : in_channel;
-  capture : string;
-}
+type runner = { replies : in_channel; requests : out_channel; capture : string }
 
-let environment ~observers =
-  let ours v =
-    String.starts_with ~prefix:"OCAMLRUNPARAM=" v
-    || String.starts_with ~prefix:"QUILL_TEST_OBSERVERS=" v
-  in
-  Unix.environment () |> Array.to_list
-  |> List.filter (fun v -> not (ours v))
-  |> List.cons ("QUILL_TEST_OBSERVERS=" ^ if observers then "1" else "0")
-  |> Array.of_list
+let process r = (r.replies, r.requests)
+let interrupt r = Unix.kill (Unix.process_pid (process r)) Sys.sigint
 
-(* [start exe ~observers] starts the runner [exe], whose answers are unread. *)
-let start exe ~observers =
-  let request_out, request_in = Unix.pipe ~cloexec:true () in
-  let reply_out, reply_in = Unix.pipe ~cloexec:true () in
-  let capture = Filename.temp_file "quill-test" ".out" in
-  let pid =
-    Unix.create_process_env exe
-      [| exe; P.child_argument; "."; capture |]
-      (environment ~observers) request_out reply_in Unix.stderr
-  in
-  Unix.close request_out;
-  Unix.close reply_in;
-  {
-    pid;
-    requests = Unix.out_channel_of_descr request_in;
-    replies = Unix.in_channel_of_descr reply_out;
-    capture;
-  }
-
+(* A cell may still be running when an assertion fails. *)
 let close r =
-  close_out_noerr r.requests;
-  close_in_noerr r.replies;
-  (try Unix.kill r.pid Sys.sigkill with Unix.Unix_error _ -> ());
-  ignore (Unix.waitpid [] r.pid);
-  Sys.remove r.capture
+  let child = process r in
+  (try Unix.kill (Unix.process_pid child) Sys.sigkill
+   with Unix.Unix_error _ -> ());
+  ignore (Unix.close_process child)
 
-(* A runner's start takes most of a test's time. A spare runner of each
-   executable and observer setting starts while the one taken works, so that
-   tests wait for no start; a spare has done nothing, as one started on demand
-   has not. *)
-let spares : ((string * bool) * runner) list ref = ref []
-
-(* The spares close as the process that started them ends, which removes their
-   captures. *)
-let closing = ref false
-
-let close_spares () =
-  List.iter (fun (_, r) -> close r) !spares;
-  spares := []
-
-(* [launch exe ~observers] is a runner of [exe] that has done nothing, with what
-   it answered once ready. *)
+(* [launch exe ~observers] starts one runner and reads its greeting. A refusal
+   to run cells is itself the answer some tests check. *)
 let launch exe ~observers =
-  let key = (exe, observers) in
-  if not !closing then begin
-    closing := true;
-    at_exit close_spares
-  end;
-  let r =
-    match List.assoc_opt key !spares with
-    | Some r ->
-        spares := List.remove_assoc key !spares;
-        r
-    | None -> start exe ~observers
+  setenv "OCAMLRUNPARAM" None;
+  setenv "QUILL_TEST_OBSERVERS" (Some (if observers then "1" else "0"));
+  let capture = temp_file ~suffix:".out" () in
+  let replies, requests =
+    Unix.open_process_args exe [| exe; P.child_argument; "."; capture |]
   in
-  spares := (key, start exe ~observers) :: !spares;
-  (match P.read_version r.replies with
-  | Ok () -> ()
-  | Error e -> failf "the runner %s" e);
-  match P.read_reply r.replies with
-  | Ready ready -> (r, ready)
-  | _ -> failf "the runner answered before it was ready"
+  let r = { replies; requests; capture } in
+  try
+    (match P.read_version replies with
+    | Ok () -> ()
+    | Error e -> failf "the runner %s" e);
+    match P.read_reply replies with
+    | Ready ready -> (r, ready)
+    | _ -> failf "the runner answered before it was ready"
+  with exn ->
+    close r;
+    raise exn
 
 let spawn ?(exe = box) ~observers () =
   match launch exe ~observers with
@@ -295,8 +248,9 @@ let change s step =
     (match reply with
     | Restored { kept; _ } -> run_from s kept
     | Replace _ ->
-        close s.runner;
+        let old = s.runner in
         s.runner <- spawn ~exe:s.exe ~observers:s.observers ();
+        close old;
         run_from s 0
     | _ -> failf "the runner did not answer Restore");
     Some reply
@@ -765,7 +719,7 @@ let examples =
       name = "an input channel";
       cells =
         [
-          "let ic = open_in \"data.txt\"";
+          "let ic = open_in \"lines.txt\"";
           "let l1 = input_line ic";
           "let l2 = input_line ic";
         ];
@@ -1248,31 +1202,23 @@ let posix () =
 (* [stop_running r] runs a cell that writes to a fifo then loops, and stops it
    once it wrote. *)
 let stop_running r =
-  let dir = Filename.temp_dir "quill-stop" "" in
-  let fifo = Filename.concat dir "running" in
+  let fifo = Filename.concat (temp_dir ()) "running" in
   Unix.mkfifo fifo 0o600;
-  Fun.protect
-    ~finally:(fun () ->
-      Unix.unlink fifo;
-      Unix.rmdir dir)
-    (fun () ->
-      let source =
-        Printf.sprintf
-          "let () =\n\
-          \  n := 1;\n\
-          \  Quill_test_box.later (fun () -> print_string \"waited\");\n\
-          \  let oc = open_out %S in\n\
-          \  output_char oc 'x';\n\
-          \  close_out oc;\n\
-          \  while true do incr n done"
-          fifo
-      in
-      start_cell r (cell source);
-      let ic = open_in fifo in
-      ignore (input_char ic);
-      close_in ic;
-      Unix.kill r.pid Sys.sigint;
-      ended r)
+  let source =
+    Printf.sprintf
+      "let () =\n\
+      \  n := 1;\n\
+      \  Quill_test_box.later (fun () -> print_string \"waited\");\n\
+      \  let oc = open_out %S in\n\
+      \  output_char oc 'x';\n\
+      \  close_out oc;\n\
+      \  while true do incr n done"
+      fifo
+  in
+  start_cell r (cell source);
+  In_channel.with_open_bin fifo (fun ic -> ignore (input_char ic));
+  interrupt r;
+  ended r
 
 (* [answered r ~within] waits at most [within] seconds for the runner's next
    reply, so that a cell that never stops fails the test and is killed. *)
@@ -1300,7 +1246,7 @@ let stop_typing r =
   Fun.protect ~finally:(fun () -> Unix.close gate) @@ fun () ->
   start_cell r (cell "let () = while true do incr n done");
   In_channel.with_open_bin signal (fun ic -> ignore (input_char ic));
-  Unix.kill r.pid Sys.sigint;
+  interrupt r;
   ignore (Unix.write_substring gate "x" 0 1);
   answered r ~within:10.;
   ended r
@@ -1365,7 +1311,7 @@ let stops =
                       fifo));
               In_channel.with_open_bin fifo (fun ic ->
                   ignore (In_channel.input_all ic));
-              Unix.kill r.pid Sys.sigint;
+              interrupt r;
               answered r ~within:2.;
               let o = ended r in
               equal bool true o.stopped;
@@ -1383,7 +1329,7 @@ let stops =
               (* The reply to [Forget] comes after the previous cell ended, so
                  the SIGINT lands while the runner waits between cells. *)
               equal string "forgot" (describe (ask r (Forget 1)));
-              Unix.kill r.pid Sys.sigint;
+              interrupt r;
               equal string "forgot" (describe (ask r (Forget 1)));
               let o = view (run_cell r "let b = a + 1") in
               equal views [ { text = ""; error = None; stopped = true } ] [ o ];
@@ -1399,7 +1345,7 @@ let stops =
           with_runner (fun r ->
               ignore (run_cell r "let a = 1");
               equal string "forgot" (describe (ask r (Forget 1)));
-              Unix.kill r.pid Sys.sigint;
+              interrupt r;
               start_cell ~unstop:true r (cell "let b = a + 1");
               equal views
                 [
@@ -2938,7 +2884,7 @@ let themes =
       uses = [ "let () = incr rb"; "let rn = rm + !rb" ];
     };
     {
-      setup = [ "let ic = open_in \"data.txt\"" ];
+      setup = [ "let ic = open_in \"lines.txt\"" ];
       uses =
         [
           "let line = input_line ic";
@@ -3118,12 +3064,10 @@ let length_after n = function
   | Insert _ -> n + 1
   | Delete _ -> n - 1
 
-(* Each case starts a runner per change. Eighty cases reach every covered label
-   in all but about one run in a million, and take about 8 s on a quiet machine,
-   which a loaded one can triple; [--prop-count] runs more. *)
+(* Eighty cases reach every covered label in all but about one run in a million.
+   [--prop-count] runs more. *)
 let random_notebooks =
-  prop ~count:80 ~timeout:120.
-    "every output is a fresh run's on random notebooks"
+  prop ~count:80 "every output is a fresh run's on random notebooks"
     (Gen.with_pp pp_notebook notebook) (fun nb ->
       let _, steps =
         List.fold_left
@@ -3294,11 +3238,10 @@ let printed =
     ]
 
 let () =
-  Out_channel.with_open_text "data.txt" (fun oc ->
-      output_string oc "one\ntwo\nthree\n");
   exit
   @@ run "quill_runner"
        [
+         random_notebooks;
          counterexamples;
          error_spans;
          restore_points;
@@ -3328,5 +3271,4 @@ let () =
          declared_labels;
          input_changes;
          streamed_reads;
-         random_notebooks;
        ]

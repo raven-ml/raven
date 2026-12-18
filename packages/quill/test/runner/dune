@@ -7,7 +7,12 @@
 (test
  (name test_quill_runner)
  (modules test_quill_runner)
+ ; Run the two fresh-run laws side by side. Each worker starts only the
+ ; runners its own notebooks need.
+ (action
+  (run %{test} -j %{env:WINDTRAP_JOBS=2}))
  (deps
+  lines.txt
   support/runner.bc.exe
   near/runner.bc.exe
   near/late.bc.exe
