@@ -1018,6 +1018,36 @@ let points =
       [ "let a = ref 0"; "let b = ref 0"; "let () = incr a"; "let s = !b" ]
       (Edit (3, "let () = ()"))
       "kept 2";
+    point
+      ~before:[ Edit (2, "let y = 1") ]
+      "a later read moves before a write a restore discarded"
+      [ "let x = ref 0"; "let () = incr x" ]
+      (Insert (3, "let z = !x"))
+      "kept 0, x of cell 1 changed";
+    point
+      ~before:[ Edit (2, "let y = 1"); Forget 2 ]
+      "a discarded write can require a forgotten checkpoint"
+      [ "let x = ref 0"; "let () = incr x" ]
+      (Insert (3, "let z = !x"))
+      "replace: the checkpoint the change needs was forgotten by Forget above";
+    point
+      ~before:[ Edit (2, "let w : int Weak.t = Weak.create 1") ]
+      "an append keeps an opaque value made after the discarded write"
+      [ "let x = ref 0"; "let () = incr x" ]
+      (Insert (3, "let n = Weak.length w"))
+      "kept 2";
+    point
+      ~before:
+        [
+          Edit (4, "let () = ()");
+          Forget 4;
+          Insert (5, "let () = Gc.full_major ()");
+          Insert (6, "let y = 0");
+        ]
+      "a discarded write survives through an alias after collection"
+      [ "let a = ref (ref 0)"; "let b = !a"; "let a = 0"; "let () = incr b" ]
+      (Edit (6, "let z = !b"))
+      "replace: the checkpoint the change needs was forgotten by Forget above";
     point "a value read through a closure moves it"
       [ "let a = ref 0"; "let f () = !a"; "let () = incr a"; "let s = f ()" ]
       (Edit (3, "let () = ()"))
@@ -1168,6 +1198,19 @@ let points =
       [ "let v = Domain.join (Domain.spawn (fun () -> 1))"; "let w = v + 1" ]
       (Edit (2, "let w = v + 2"))
       "kept 1";
+    point
+      ~before:
+        [
+          Edit
+            ( 2,
+              "let m = Mutex.create ()\n\
+               let () = Mutex.lock m\n\
+               let d = Domain.spawn (fun () -> Mutex.lock m)" );
+        ]
+      "an append can join a domain without going back"
+      [ "let x = ref 0"; "let () = incr x" ]
+      (Insert (3, "let () = Mutex.unlock m; Domain.join d"))
+      "kept 2";
     point "a domain still running replaces the runner"
       [
         "let m = Mutex.create ()\nlet () = Mutex.lock m";

@@ -585,7 +585,7 @@ let prepare t book ~libraries ask =
   | None -> replace t book ~libraries ""
   | Some (k, child) -> (
       let ran = List.length t.links in
-      let differs = first_difference ~upto:ran book.requests t.ran in
+      let differs = first_difference book.requests t.ran in
       let from = Option.fold ~none:k ~some:(min k) differs in
       (* A run starts at the latest at the first stale cell. *)
       let stale =
@@ -595,7 +595,9 @@ let prepare t book ~libraries ask =
       let from =
         Option.fold ~none:from ~some:(fun j -> min from (j + 1)) stale
       in
-      if from > ran then true
+      (* After a rewind that kept some cells, even an edit below the last run
+         cell can introduce a read of a discarded write. *)
+      if from > ran && Option.is_none differs then true
       else
         let sources =
           Array.fold_right
@@ -603,6 +605,7 @@ let prepare t book ~libraries ask =
             book.cells []
         in
         match Child.restore child ~cell:from ~cells:sources with
+        | Ok (Restored { kept; _ }) when kept = ran -> true
         | Ok (Restored { kept; moved }) ->
             locked t (fun () ->
                 shelve t book ~kept ~edited:(differs = Some (kept + 1));

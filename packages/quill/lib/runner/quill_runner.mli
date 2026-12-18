@@ -79,13 +79,15 @@
     there the values a type's {e instances} list, a function [unit -> t list]
     that lists values of [t], such as the devices of tensors. Without them, a
     value reaching unreadable state, such as C memory or a weak array, counts as
-    changed at every restore: slower, never wrong.
+    changed whenever the runner goes back to an earlier checkpoint. An appended
+    cell can use such a value directly unless a previous rewind may have left it
+    changed.
 
     The state equals a fresh run's when only cells change it. A thread a cell
     started that runs on after the cell can write values between cells, which a
     restore may not see: the runner does not detect such threads. While a domain
-    a cell spawned runs, the runner cannot read values, and each change starts a
-    fresh runner.
+    a cell spawned runs, the runner cannot read values, and a change that needs
+    an earlier checkpoint starts a fresh runner.
 
     A restore never resets a library's globals, such as a counter or a cache. An
     output that shows one, such as a printer that numbers the objects made so

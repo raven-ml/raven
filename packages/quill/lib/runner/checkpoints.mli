@@ -23,6 +23,11 @@
     cells below that point, and it repeats. A restore never undoes the types a
     phrase that ran fixed.
 
+    A restore can leave a discarded write in a value no remaining cell reads.
+    Later checkpoints keep the fingerprints of that value and its aliases from
+    the restore point. An append checks only these changes. It need not inspect
+    the heap unless a new read takes it back to an earlier checkpoint.
+
     Values change only while a cell runs. A thread that a cell started and that
     runs on after it can write them between cells, after the walk that a
     checkpoint or a restore takes: {!restore} does not detect such a thread, and
@@ -55,9 +60,9 @@ val restore : t -> cell:int -> cells:string list -> Quill_protocol.reply
 (** [restore t ~cell ~cells] goes back for a change at cell [cell], the
     notebook's cells being now [cells], and discards the later checkpoints. It
     is [Restored] with the checkpoint it went back to, or [Replace], with [t]
-    unchanged, when another domain runs ({!Walk.alone}), when the checkpoint it
-    needs was forgotten, or when state without an inverse changed since that
-    checkpoint was taken. *)
+    unchanged, when it must go back while another domain runs ({!Walk.alone}),
+    when the checkpoint it needs was forgotten, or when state without an inverse
+    changed since that checkpoint was taken. *)
 
 val forget : t -> int -> unit
 (** [forget t k] drops the checkpoints before checkpoint [k - 1]. *)

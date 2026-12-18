@@ -2236,6 +2236,25 @@ let unrun_reasons =
       contains ~msg:"none" ~sub:">Stale · not run yet</span>" z
   | cs -> failf "the page has %d cells" (List.length cs)
 
+(* A restore can keep [x] while no cell reads it. A later edit can read it
+   again, even after another cell has taken a checkpoint. *)
+let discarded_write =
+  cases "A later read cannot see a write the page discarded" ~id:fst
+    [ ("delete the writer", []); ("replace it", [ (0, "let y = 1") ]) ]
+  @@ fun (_, kept) ->
+  with_live (of_model [ (0, "let () = incr x") ]) @@ fun l ->
+  posted l "/all" "";
+  settle l;
+  ignore (save l kept);
+  posted l "/all" "";
+  settle l;
+  ignore (save l (kept @ [ (0, "let answer = !x") ]));
+  posted l "/all" "";
+  settle l;
+  let answer = List.nth (cells (page l)) (List.length kept + 1) in
+  equal ~msg:"the read ran" bool false (marked answer);
+  contains ~sub:"val answer : int = 0" answer
+
 let edited_reason =
   test "An edited cell is stale as edited, and the cells below by it"
   @@ fun () ->
@@ -2992,6 +3011,7 @@ let () =
              shift_enter;
              saved;
              deleted;
+             discarded_write;
              stale;
              changed_while_running;
              placed;

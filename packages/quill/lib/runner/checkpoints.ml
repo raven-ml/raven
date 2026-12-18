@@ -29,7 +29,7 @@ type checkpoint = {
   values : Obj.t String_map.t; (* Every bare slot set so far. *)
   globals : Globals.t;
   roots : root array; (* In the order they were bound. *)
-  prints : Walk.fingerprint array; (* Of [roots], when it was taken. *)
+  prints : Walk.fingerprint array; (* Expected state of [roots]. *)
 }
 
 (* A weak type variable a cell's binding made, the id of the variable that stood
@@ -49,6 +49,8 @@ type t = {
   mutable checkpoints : checkpoint Dynarray.t;
       (* Checkpoint [floor + i] at index [i]. *)
   mutable floor : int; (* The checkpoints before [floor] are forgotten. *)
+  mutable discarded : int list;
+      (* Roots changed by discarded cells and unread below the restore point. *)
   mutable weak : weak list;
   reads : Ident.t list Ident.Tbl.t;
       (* What the cell that bound each name read. *)
@@ -221,14 +223,12 @@ let take t ~reads =
   in
   fix bound t.weak;
   t.weak <- weak_vars bound previous.env env @ t.weak;
+  let prints = fingerprints roots in
+  (* A discarded write can still be in the heap. Keep the state a later reader
+     should see. New roots only extend the array. *)
+  List.iter (fun i -> prints.(i) <- previous.prints.(i)) t.discarded;
   Dynarray.add_last t.checkpoints
-    {
-      env;
-      values = values env previous.values fresh;
-      globals;
-      roots;
-      prints = fingerprints roots;
-    }
+    { env; values = values env previous.values fresh; globals; roots; prints }
 
 let create capture =
   Result.map
@@ -238,6 +238,7 @@ let create capture =
           capture;
           checkpoints = Dynarray.create ();
           floor = 0;
+          discarded = [];
           weak = [];
           reads = Ident.Tbl.create 64;
         }
@@ -300,48 +301,52 @@ let changed_by t k i =
   in
   find (k + 1)
 
-(* [point t k cells] is the restore point at or above checkpoint [k], and why it
-   moved there, or [None] when it would need a forgotten checkpoint. *)
-let rec point t k moved cells =
-  if k < t.floor then None
-  else
-    let cp = get t k in
-    let reads = reads_below t k cells in
-    let now = fingerprints cp.roots in
-    (* The roots compared: those read, and the roots they name in either walk,
-       transitively, which hold the blocks they reach through them. *)
-    let compared = Array.make (Array.length cp.roots) false in
-    let rec compare i =
-      if not compared.(i) then begin
-        compared.(i) <- true;
-        List.iter compare (Walk.names cp.prints.(i));
-        List.iter compare (Walk.names now.(i))
-      end
-    in
-    Array.iteri
-      (fun i (r : root) -> if Ident.Set.mem r.ident reads then compare i)
-      cp.roots;
-    let earliest = ref (k, moved) in
-    let move bound why =
-      if bound - 1 < fst !earliest then earliest := (bound - 1, Some why)
-    in
-    Array.iteri
-      (fun i (r : root) ->
-        let name = Ident.name r.ident and bound = r.bound in
-        if compared.(i) && not (Walk.unchanged ~was:cp.prints.(i) now.(i)) then
+(* [point t k cells] gives the checkpoint a read moves us back to, if any, and
+   the roots left changed if we stay at [k]. *)
+let point t k cells =
+  let cp = get t k in
+  let reads = reads_below t k cells in
+  (* An append discards no cells. Only writes left by an earlier rewind can be
+     stale, even when the runner cannot inspect a value. *)
+  let append = k = last t in
+  let now = if append then cp.prints else fingerprints cp.roots in
+  (* [changes.(i)] is the first changed root that root [i] reaches, or [n] if
+     none. *)
+  let n = Array.length cp.roots in
+  let changes = Array.make n n in
+  if append then List.iter (fun i -> changes.(i) <- i) t.discarded;
+  let earliest = ref (k, None) in
+  let move bound why =
+    if bound - 1 < fst !earliest then earliest := (bound - 1, Some why)
+  in
+  let discarded = ref [] in
+  (* Each root names only earlier roots. Carry the earliest change through both
+     walks, so an alias stays stale even if the first name of its block is later
+     collected. *)
+  Array.iteri
+    (fun i (r : root) ->
+      if (not append) && not (Walk.unchanged ~was:cp.prints.(i) now.(i)) then
+        changes.(i) <- i;
+      let inherit_change j = changes.(i) <- min changes.(i) changes.(j) in
+      List.iter inherit_change (Walk.names cp.prints.(i));
+      if not append then List.iter inherit_change (Walk.names now.(i));
+      let j = changes.(i) in
+      if j < n then
+        if Ident.Set.mem r.ident reads then
+          let { ident; bound; _ } = cp.roots.(j) in
+          let name = Ident.name ident in
           move bound
-            (if Walk.opaque now.(i) then Unobservable { name; bound }
-             else Changed { name; bound; by = changed_by t k i }))
-      cp.roots;
-    List.iter
-      (fun w ->
-        let since = match w.fixed with Some c -> c > k | None -> false in
-        if w.bound <= k && since then
-          move w.bound (Retyped { name = w.name; bound = w.bound }))
-      t.weak;
-    match !earliest with
-    | k', moved when k' < k -> point t k' moved cells
-    | _ -> Some (k, moved)
+            (if Walk.opaque now.(j) then Unobservable { name; bound }
+             else Changed { name; bound; by = changed_by t k j })
+        else discarded := i :: !discarded)
+    cp.roots;
+  List.iter
+    (fun w ->
+      let since = match w.fixed with Some c -> c > k | None -> false in
+      if w.bound <= k && since then
+        move w.bound (Retyped { name = w.name; bound = w.bound }))
+    t.weak;
+  (!earliest, !discarded)
 
 let go_back t k =
   let cp = get t k in
@@ -355,20 +360,30 @@ let go_back t k =
   t.weak <- List.filter (fun w -> w.bound <= k) t.weak
 
 let restore t ~cell ~cells =
-  if not (Walk.alone ()) then
-    Replace
-      "another domain is running, so the runner cannot read the notebook's \
-       state"
-  else
-    match point t (min (cell - 1) (last t)) None cells with
-    | None ->
-        Replace "the checkpoint the change needs was forgotten by Forget above"
-    | Some (k, moved) -> (
-        match Globals.irreversible ~was:(get t k).globals (Globals.save ()) with
-        | Some why -> Replace why
-        | None ->
-            go_back t k;
-            Restored { kept = k; moved })
+  let rec seek k moved =
+    if k < t.floor then
+      Replace "the checkpoint the change needs was forgotten by Forget above"
+    else if k < last t && not (Walk.alone ()) then
+      Replace
+        "another domain is running, so the runner cannot read the notebook's \
+         state"
+    else
+      match point t k cells with
+      | (earlier, why), _ when earlier < k -> seek earlier why
+      | _ when k = last t -> Restored { kept = k; moved }
+      | _, discarded -> (
+          match
+            Globals.irreversible ~was:(get t k).globals (Globals.save ())
+          with
+          | Some why -> Replace why
+          | None ->
+              go_back t k;
+              t.discarded <- discarded;
+              Restored { kept = k; moved })
+  in
+  if cell > last t && t.discarded = [] then
+    Restored { kept = last t; moved = None }
+  else seek (min (cell - 1) (last t)) None
 
 let forget t k =
   let keep = min (k - 1) (last t) in
