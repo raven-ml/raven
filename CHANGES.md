@@ -949,6 +949,9 @@ times each format and level against its vendor.
 
 ### Kaun
 
+- `Kaun_hf.load_safetensors` rejects ambiguous weight indexes before
+  fetching shards. An index must have one `weight_map` with distinct,
+  nonempty tensor names other than `__metadata__`.
 - `Kaun_datasets.mnist` raises `Failure` on truncated IDX headers and
   rejects splits with different numbers of images and labels.
 

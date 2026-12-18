@@ -194,11 +194,9 @@ val load_safetensors :
 
     Raises [Invalid_argument] as {!download_file}, and [Failure] as
     {!resolve_revision} does, if the repository has neither an index nor a
-    [model.safetensors] file, if the index names a tensor twice or a tensor its
-    shard lacks, or on download or parse errors. Raises [Failure] naming the
-    index, before any shard is fetched, if it gives a shard a name that is not a
-    plain file name: an empty one, [.], [..], or one that holds [/], a backslash
-    or a NUL. *)
+    [model.safetensors] file, if the index names a tensor its shard lacks, or on
+    download or parse errors. It checks the index as {!safetensors_files} does
+    before fetching any shard. *)
 
 val safetensors_files :
   ?token:string ->
@@ -218,10 +216,11 @@ val safetensors_files :
     fails. Optional arguments are those of {!download_file}.
 
     Raises [Invalid_argument] as {!download_file}, and [Failure] as
-    {!resolve_revision} does, if the index is not JSON, or its [weight_map] is
-    not an object of names or is empty. Raises [Failure] naming the index, as
-    {!load_safetensors} does, if it gives a shard a name that is not a plain
-    file name. *)
+    {!resolve_revision} does or if the index is not JSON. Raises [Failure]
+    naming the index unless it holds exactly one [weight_map], a nonempty object
+    mapping distinct tensor names to shard file names. A tensor name must be
+    nonempty and cannot be ["__metadata__"]. A shard name must be a plain file
+    name. It cannot be empty, [.] or [..], or hold [/], a backslash or a NUL. *)
 
 val local_safetensors_files : string -> string list
 (** [local_safetensors_files dir] is the paths of the files that hold the

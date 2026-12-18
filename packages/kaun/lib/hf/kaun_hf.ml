@@ -431,22 +431,25 @@ let plain_file_name s =
    a cache path and a URL, and the repository's owner wrote it. *)
 let weight_map index_path =
   let bad () = failwith (err_bad_weight_map index_path) in
-  let shard = function
-    | (name, _), Jsont.String (shard, _) when plain_file_name shard ->
-        (name, shard)
-    | (name, _), Jsont.String (shard, _) ->
-        failwith (err_bad_shard index_path name shard)
-    | _ -> bad ()
-  in
   let entries =
     match read_json_file index_path with
     | Jsont.Object (mems, _) -> (
-        match Jsont.Json.find_mem "weight_map" mems with
-        | Some (_, Jsont.Object (entries, _)) -> entries
+        match List.filter (fun ((k, _), _) -> k = "weight_map") mems with
+        | [ (_, Jsont.Object ((_ :: _ as entries), _)) ] -> entries
         | _ -> bad ())
     | _ -> bad ()
   in
-  if entries = [] then bad ();
+  let names = Hashtbl.create (List.length entries) in
+  let shard = function
+    | (name, _), Jsont.String (file, _) ->
+        if name = "" || name = "__metadata__" || Hashtbl.mem names name then
+          bad ();
+        if not (plain_file_name file) then
+          failwith (err_bad_shard index_path name file);
+        Hashtbl.add names name ();
+        (name, file)
+    | _ -> bad ()
+  in
   List.map shard entries
 
 (* The entries the index [index_path] names, each from its shard. *)
@@ -464,10 +467,7 @@ let load_sharded ~download repo_id index_path =
         Hashtbl.add shards file archive;
         archive
   in
-  let names = Hashtbl.create (List.length weight_map) in
   let entry (name, file) =
-    if Hashtbl.mem names name then failwith (err_bad_weight_map index_path);
-    Hashtbl.add names name ();
     match Nx_io.Archive.find name (shard file) with
     | Some x -> (name, x)
     | None -> failwith (err_missing_tensor repo_id name file)
@@ -486,21 +486,21 @@ let index_path files =
   if cached single_file && not (cached index_file) then None
   else try_fetch files index_file
 
+let shard_names = function
+  | None -> [ single_file ]
+  | Some path -> List.sort_uniq String.compare (List.map snd (weight_map path))
+
 let safetensors_files ?token ?cache_dir ?offline ?revision repo_id =
   let files =
     files ~by:"Kaun_hf.safetensors_files" ?token ?cache_dir ?offline ?revision
       repo_id
   in
-  match index_path files with
-  | None -> [ single_file ]
-  | Some path -> List.sort_uniq String.compare (List.map snd (weight_map path))
+  shard_names (index_path files)
 
 let local_safetensors_files dir =
   let index = Filename.concat dir index_file in
   let names =
-    if Sys.file_exists index then
-      List.sort_uniq String.compare (List.map snd (weight_map index))
-    else [ single_file ]
+    shard_names (if Sys.file_exists index then Some index else None)
   in
   let path name =
     let p = Filename.concat dir name in

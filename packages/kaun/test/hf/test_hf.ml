@@ -858,18 +858,6 @@ let load_refusals =
             ]
           [ ("model-00001.safetensors", [ ("a", [| 1. |]) ]) ]
           () );
-    ( "a tensor named twice",
-      fun () ->
-        sharded_repo
-          ~weight_map:
-            [
-              ("a", "model-00001.safetensors"); ("a", "model-00002.safetensors");
-            ]
-          [
-            ("model-00001.safetensors", [ ("a", [| 1. |]) ]);
-            ("model-00002.safetensors", [ ("a", [| 2. |]) ]);
-          ]
-          () );
     ( "neither an index nor model.safetensors",
       fun () ->
         Hf.load_safetensors ~cache_dir:(temp_dir ()) ~offline:true "acme/empty"
@@ -894,25 +882,31 @@ let bad_shards =
     ("a NUL", {|model\u0000.safetensors|}, "model\000.safetensors");
   ]
 
-(* [call ~cache_dir repo] refuses the index before it fetches a shard. *)
-let refuses_shard call (_, json, shard) =
-  let log = curl_stand_in () in
-  let cache_dir = temp_dir () in
+let index_file = "model.safetensors.index.json"
+
+(* All three readers must reject the same index before touching a shard. Windows
+   cannot run the shell stand-in, so read the seeded cache offline. *)
+let refuses_index ?reason text =
+  let log = if Sys.win32 then None else Some (curl_stand_in ()) in
+  let cache_dir = temp_dir () and repo_id = "acme/sharded" in
   let index =
-    seed ~cache_dir ~repo_id:"acme/sharded" ~file:"model.safetensors.index.json"
-      (fun p -> write p (Printf.sprintf {|{"weight_map": {"a": "%s"}}|} json))
+    seed ~cache_dir ~repo_id ~file:index_file (fun p -> write p text)
   in
-  raises
-    (Failure
-       (Printf.sprintf "%s: the shard %S of \"a\" is not a plain file name"
-          index shard))
-    (fun () -> ignore (call ~cache_dir "acme/sharded"));
-  curl_never_ran log;
-  equal ~msg:"the cache" (list string)
-    [ "model.safetensors.index.json" ]
-    (listing (path [ cache_dir; "acme-sharded"; commit ]));
+  let dir = Filename.dirname index in
+  let check msg f =
+    match reason with
+    | None -> raises_match ~msg Exn.failure f
+    | Some why -> raises ~msg (Failure (index ^ ": " ^ why)) f
+  in
+  check "local_safetensors_files" (fun () -> Hf.local_safetensors_files dir);
+  check "safetensors_files" (fun () ->
+      Hf.safetensors_files ~cache_dir ~offline:Sys.win32 repo_id);
+  check "load_safetensors" (fun () ->
+      Hf.load_safetensors ~cache_dir ~offline:Sys.win32 repo_id);
+  Option.iter curl_never_ran log;
+  equal ~msg:"the cache" (list string) [ index_file ] (listing dir);
   equal ~msg:"beside the commit" (list string) [ commit; "refs" ]
-    (listing (path [ cache_dir; "acme-sharded" ]))
+    (listing (Filename.dirname dir))
 
 (* safetensors_files *)
 
@@ -994,17 +988,18 @@ let files_no_index () =
 
 let files_refusals =
   [
-    ("an index that is not JSON", {|{"weight_map": |});
     ("an index that is no object", {|[]|});
     ("no weight_map", {|{"metadata": {}}|});
     ("a weight_map that is no object", {|{"weight_map": []}|});
     ("a shard that is no name", {|{"weight_map": {"a": 1}}|});
     ("an empty weight_map", {|{"weight_map": {}}|});
+    ("two maps", {|{"weight_map":{"a":"x"},"weight_map":{"b":"y"}}|});
+    ("a repeated tensor", {|{"weight_map":{"a":"x","a":"y"}}|});
+    ("an empty tensor name", {|{"weight_map":{"":"x"}}|});
+    ("the metadata key", {|{"weight_map":{"__metadata__":"x"}}|});
   ]
 
 (* local_safetensors_files *)
-
-let index_file = "model.safetensors.index.json"
 
 let local_sharded () =
   let dir = temp_dir () in
@@ -1606,6 +1601,24 @@ let () =
            ];
          group "rope_parameters"
            [ test_rope_parameters; rope_parameters_refuses ];
+         group "SafeTensors index"
+           [
+             test "rejects malformed JSON" (fun () ->
+                 refuses_index {|{"weight_map": |});
+             cases "rejects an invalid weight map" ~id:fst files_refusals
+               (fun (_, text) ->
+                 refuses_index ~reason:"missing or malformed weight_map" text);
+             cases "rejects a shard that is not a plain file name"
+               ~id:(fun (id, _, _) -> id)
+               bad_shards
+               (fun (_, json, shard) ->
+                 let reason =
+                   Printf.sprintf
+                     "the shard %S of \"a\" is not a plain file name" shard
+                 in
+                 refuses_index ~reason
+                   (Printf.sprintf {|{"weight_map": {"a": "%s"}}|} json));
+           ];
          group "load_safetensors"
            [
              test "loads the single model.safetensors" single_file;
@@ -1617,12 +1630,6 @@ let () =
                  let log = curl_stand_in () in
                  raises_match (fun e -> Exn.failure e) load;
                  curl_never_ran log);
-             cases
-               "raises Failure on an index whose shard is no plain file name"
-               ~id:(fun (id, _, _) -> id)
-               bad_shards
-               (refuses_shard (fun ~cache_dir r ->
-                    Hf.load_safetensors ~cache_dir r));
            ];
          group "safetensors_files"
            [
@@ -1637,24 +1644,6 @@ let () =
                offline_readers unresolved_reader;
              test "counts an index that cannot be fetched as none"
                files_no_index;
-             cases
-               "raises Failure on an index whose shard is no plain file name"
-               ~id:(fun (id, _, _) -> id)
-               bad_shards
-               (refuses_shard (fun ~cache_dir r ->
-                    Hf.safetensors_files ~cache_dir r));
-             cases "raises Failure on a broken index" ~id:fst files_refusals
-               (fun (_, text) ->
-                 let log = curl_stand_in () in
-                 let cache_dir = temp_dir () in
-                 ignore
-                   (seed ~cache_dir ~repo_id:"acme/sharded"
-                      ~file:"model.safetensors.index.json" (fun p ->
-                        write p text));
-                 raises_match
-                   (fun e -> Exn.failure e)
-                   (fun () -> Hf.safetensors_files ~cache_dir "acme/sharded");
-                 curl_never_ran log);
            ];
          group "local_safetensors_files"
            [
@@ -1662,28 +1651,6 @@ let () =
                local_sharded;
              test "is model.safetensors's path without an index" local_single;
              local_missing;
-             cases
-               "raises Failure on an index whose shard is no plain file name"
-               ~id:(fun (id, _, _) -> id)
-               bad_shards
-               (fun (_, json, shard) ->
-                 let dir = temp_dir () in
-                 let index = Filename.concat dir index_file in
-                 write index
-                   (Printf.sprintf {|{"weight_map": {"a": "%s"}}|} json);
-                 raises
-                   (Failure
-                      (Printf.sprintf
-                         "%s: the shard %S of \"a\" is not a plain file name"
-                         index shard))
-                   (fun () -> Hf.local_safetensors_files dir));
-             cases "raises Failure on a broken index" ~id:fst files_refusals
-               (fun (_, text) ->
-                 let dir = temp_dir () in
-                 write (Filename.concat dir index_file) text;
-                 raises_match
-                   (fun e -> Exn.failure e)
-                   (fun () -> Hf.local_safetensors_files dir));
            ];
          group "load_gguf"
            [
