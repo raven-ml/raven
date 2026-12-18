@@ -46,57 +46,47 @@ let wrong_key () =
   Rig_remote.close j;
   equal exit_w (0, [ "closed" ]) (finish a)
 
+let close_agent a fd =
+  send fd (frame k_close "");
+  equal ~msg:"the agent's close" (option int) (Some k_close)
+    (Option.map fst (next_frame fd));
+  equal exit_w (0, [ "closed" ]) (finish a)
+
 (* A second controller proves the key to an agent in a job. *)
 let second_controller () =
   with_job @@ fun _ agents ->
-  let a = List.hd agents in
-  let fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Fun.protect
-    ~finally:(fun () -> Unix.close fd)
-    (fun () ->
-      Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, a.port));
-      let module Wire = Rig_remote_proxy.Wire in
-      let why =
-        require_error
-          (Wire.dial fd ~key ~self:Wire.Controller ~peer:(Wire.Agent 1))
-      in
-      contains ~sub:"another job" why)
+  with_socket @@ fun fd ->
+  let why = require_error (dial fd (List.hd agents).port 1) in
+  contains ~sub:"another job" why
 
 (* Two controllers prove the key to an idle agent at once: the agent admits one
    and tells the other it serves another job. *)
 let two_controllers () =
-  with_agents @@ fun agents ->
-  let a = List.hd agents in
-  let dial () =
-    let fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-    Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, a.port));
-    let module Wire = Rig_remote_proxy.Wire in
-    (fd, Wire.dial fd ~key ~self:Wire.Controller ~peer:(Wire.Agent 1))
+  with_key_file @@ fun file ->
+  with_agent file @@ fun a ->
+  with_socket @@ fun first ->
+  with_socket @@ fun second ->
+  let answer = ref None in
+  let other =
+    Thread.create (fun () -> answer := Some (dial second a.port 1)) ()
   in
-  let second = ref None in
-  let other = Thread.create (fun () -> second := Some (dial ())) () in
-  let first = dial () in
-  Thread.join other;
-  let second = Option.get !second in
+  let result =
+    Fun.protect
+      ~finally:(fun () -> Thread.join other)
+      (fun () -> dial first a.port 1)
+  in
   let admitted, refused =
-    match (first, second) with
-    | (fd, Ok ()), (fd', Error why) | (fd', Error why), (fd, Ok ()) ->
-        Unix.close fd';
-        (fd, why)
-    | (fd, r), (fd', r') ->
-        Unix.close fd;
-        Unix.close fd';
+    match (result, require_some ~msg:"the second dial answered" !answer) with
+    | Ok (), Error why -> (first, why)
+    | Error why, Ok () -> (second, why)
+    | r, r' ->
         failf "the dials answered %s and %s"
           (match r with Ok () -> "Ok" | Error e -> e)
           (match r' with Ok () -> "Ok" | Error e -> e)
   in
   contains ~sub:"another job" refused;
-  Fun.protect ~finally:(fun () -> Unix.close admitted) @@ fun () ->
   is_ok ~msg:"the join" ~pp:Format.pp_print_string (join_alone admitted a);
-  send admitted (frame k_close "");
-  equal ~msg:"the agent's close" (option int) (Some k_close)
-    (Option.map fst (next_frame admitted));
-  equal exit_w (0, [ "closed" ]) (finish a)
+  close_agent a admitted
 
 let connect_misuse () =
   with_job @@ fun _ agents ->
@@ -151,8 +141,7 @@ let second_connection () =
   equal exit_w (0, [ "closed" ]) (finish a)
 
 let refuses_connection port =
-  let s = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Fun.protect ~finally:(fun () -> Unix.close s) @@ fun () ->
+  with_socket @@ fun s ->
   raises_match ~msg:"the port refuses a connection"
     (function Unix.Unix_error (ECONNREFUSED, _, _) -> true | _ -> false)
     (fun () -> Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port)))
@@ -193,22 +182,19 @@ let status_at = 12
 let many_waiting () =
   with_agents ~n:2 @@ fun agents ->
   let a = List.nth agents 1 in
-  let dial () =
-    let fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-    Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, a.port));
-    fd
+  let rec hold i f =
+    if i > held then f ()
+    else
+      with_socket @@ fun fd ->
+      Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, a.port));
+      let greeting = read_n fd greeting_bytes in
+      equal
+        ~msg:(Printf.sprintf "connection %d's greeting status" i)
+        int 0
+        (Char.code greeting.[status_at]);
+      hold (i + 1) f
   in
-  let fds = ref [] in
-  Fun.protect ~finally:(fun () -> List.iter Unix.close !fds) @@ fun () ->
-  for i = 1 to held do
-    let fd = dial () in
-    fds := fd :: !fds;
-    let greeting = read_n fd greeting_bytes in
-    equal
-      ~msg:(Printf.sprintf "connection %d's greeting status" i)
-      int 0
-      (Char.code greeting.[status_at])
-  done;
+  hold 1 @@ fun () ->
   let j = connect agents in
   let h = List.nth (Rig_remote.hosts j) 1 in
   let s = "to " ^ machine a in
@@ -242,8 +228,7 @@ let crowded () =
   with_key_file @@ fun file ->
   with_input @@ fun input commands ->
   with_agent ~mode:"crowded" ~input file @@ fun a ->
-  let probe = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Fun.protect ~finally:(fun () -> Unix.close probe) @@ fun () ->
+  with_socket @@ fun probe ->
   let tell line = Printf.fprintf commands "%s\n%!" line in
   let join () = Rig_remote.connect ~key:(as_key key) [ address a ] in
   let free () =
@@ -953,16 +938,20 @@ let forks =
 
 let answer_pp = Format.pp_print_string
 
+let with_raw_agent f =
+  with_key_file @@ fun file ->
+  with_agent file @@ fun a ->
+  with_socket @@ fun fd ->
+  is_ok ~msg:"the dial" ~pp:answer_pp (dial fd a.port 1);
+  is_ok ~msg:"the join" ~pp:answer_pp (join_alone fd a);
+  f a fd
+
 (* Requests an agent cannot apply are refused, and the job goes on: an id the
    job holds already, a map of memory the job does not hold, a rail of no
    transfer, of an empty one, of one past its areas' bound, or of areas larger
    than the agent's memory. *)
 let refused_requests () =
-  with_agents @@ fun agents ->
-  let a = List.hd agents in
-  let fd = raw_controller a in
-  Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
-  is_ok ~msg:"the join" ~pp:answer_pp (join_alone fd a);
+  with_raw_agent @@ fun a fd ->
   is_ok ~msg:"memory 1" ~pp:answer_pp (ask fd (alloc_host 1 16));
   is_error ~msg:"memory 1 again" (ask fd (alloc_host 1 16));
   is_error ~msg:"a map of no memory" (ask fd (u8 4 ^ u64 5 ^ u64 0 ^ u64 999));
@@ -976,19 +965,12 @@ let refused_requests () =
     (ask fd (rail_out 5 [ (max_int, 0, 1) ]));
   is_error ~msg:"a rail of 2^61 bytes"
     (ask fd (rail_out 6 [ ((1 lsl 60) - 1, 0, 1) ]));
-  send fd (frame k_close "");
-  equal ~msg:"the agent's close" (option int) (Some k_close)
-    (Option.map fst (next_frame fd));
-  equal exit_w (0, [ "closed" ]) (finish a)
+  close_agent a fd
 
 (* A hand-over naming bytes outside its memory fails the job: the agent ends
    with it, and does not die of it. *)
 let outside_memory () =
-  with_agents @@ fun agents ->
-  let a = List.hd agents in
-  let fd = raw_controller a in
-  Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
-  is_ok ~msg:"the join" ~pp:answer_pp (join_alone fd a);
+  with_raw_agent @@ fun a fd ->
   is_ok ~msg:"memory 1" ~pp:answer_pp (ask fd (alloc_host 1 16));
   send fd (frame k_handover (copy_on_host ~value:1 ~bytes:8 (1, 12) (1, 0)));
   let why =
@@ -1005,11 +987,7 @@ let outside_memory () =
 (* A drop naming no object of the job fails it: a drop has no answer to refuse
    it with. *)
 let unknown_drop () =
-  with_agents @@ fun agents ->
-  let a = List.hd agents in
-  let fd = raw_controller a in
-  Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
-  is_ok ~msg:"the join" ~pp:answer_pp (join_alone fd a);
+  with_raw_agent @@ fun a fd ->
   send fd (frame k_drop (u64 999));
   equal ~msg:"the abort" (option int) (Some k_abort)
     (Option.map fst (next_frame fd));
@@ -1023,11 +1001,7 @@ let unknown_drop () =
    its text: the controller receives it as the abort's reason, and the agent's
    serve answers it. *)
 let opener_raises () =
-  with_agents @@ fun agents ->
-  let a = List.hd agents in
-  let fd = raw_controller a in
-  Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
-  is_ok ~msg:"the join" ~pp:answer_pp (join_alone fd a);
+  with_raw_agent @@ fun a fd ->
   let why = {|Failure("the opener raised")|} in
   send fd (frame k_request (u8 2 ^ str "RAISE"));
   equal ~msg:"the abort"
@@ -1037,14 +1011,21 @@ let opener_raises () =
   Unix.shutdown fd Unix.SHUTDOWN_SEND;
   equal exit_w (2, [ "failed: " ^ why ]) (finish a)
 
+(* A copy back to the controller sends its bytes before its timeline word. *)
+let check_copy a fd expected =
+  let k_word = 5 and k_bytes = 6 in
+  let bytes = next_frame fd in
+  let word = next_frame fd in
+  equal
+    (list (option (pair int string)))
+    [ Some (k_bytes, u64 0 ^ u64 1 ^ expected); Some (k_word, u64 0 ^ u64 1) ]
+    [ bytes; word ];
+  close_agent a fd
+
 (* Each upload has its bytes, an empty one included: a hand-over uploads
    nothing, then "abcd", to memory 1, and reads it back. *)
 let empty_upload () =
-  with_agents @@ fun agents ->
-  let a = List.hd agents in
-  let fd = raw_controller a in
-  Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
-  is_ok ~msg:"the join" ~pp:answer_pp (join_alone fd a);
+  with_raw_agent @@ fun a fd ->
   is_ok ~msg:"memory 1" ~pp:answer_pp (ask fd (alloc_host 1 16));
   let local = u8 1 and memory = u8 0 ^ u64 1 ^ u64 0 in
   let copy bytes src dst =
@@ -1054,28 +1035,14 @@ let empty_upload () =
     (frame k_handover
        (u64 0 ^ u64 1 ^ u32 3 ^ copy 0 local memory ^ copy 4 local memory
       ^ copy 4 memory local ^ "abcd"));
-  let k_word = 5 and k_bytes = 6 in
-  let bytes = next_frame fd in
-  let word = next_frame fd in
-  send fd (frame k_close "");
-  equal
-    (list (option (pair int string)))
-    [ Some (k_bytes, u64 0 ^ u64 1 ^ "abcd"); Some (k_word, u64 0 ^ u64 1) ]
-    [ bytes; word ];
-  equal ~msg:"the agent's close" (option int) (Some k_close)
-    (Option.map fst (next_frame fd));
-  equal exit_w (0, [ "closed" ]) (finish a)
+  check_copy a fd "abcd"
 
 (* An agent runs a hand-over's boxes and fills as wire.mli lays them out: it
    fills memory 1's 16 bytes with 'z', writes "abcdef" into it as three rows
    of two bytes 5 apart from byte 1, and reads back two rows of three bytes 8
    apart from byte 0: "zab" and "zzz". *)
 let boxes_and_fills () =
-  with_agents @@ fun agents ->
-  let a = List.hd agents in
-  let fd = raw_controller a in
-  Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
-  is_ok ~msg:"the join" ~pp:answer_pp (join_alone fd a);
+  with_raw_agent @@ fun a fd ->
   is_ok ~msg:"memory 1" ~pp:answer_pp (ask fd (alloc_host 1 16));
   let local = u8 1 and memory at = u8 0 ^ u64 1 ^ u64 at in
   let box ~width ~rows ~src_pitch ~dst_pitch src dst =
@@ -1089,17 +1056,7 @@ let boxes_and_fills () =
        ^ box ~width:2 ~rows:3 ~src_pitch:2 ~dst_pitch:5 local (memory 1)
        ^ box ~width:3 ~rows:2 ~src_pitch:8 ~dst_pitch:3 (memory 0) local
        ^ "abcdef"));
-  let k_word = 5 and k_bytes = 6 in
-  let bytes = next_frame fd in
-  let word = next_frame fd in
-  send fd (frame k_close "");
-  equal
-    (list (option (pair int string)))
-    [ Some (k_bytes, u64 0 ^ u64 1 ^ "zabzzz"); Some (k_word, u64 0 ^ u64 1) ]
-    [ bytes; word ];
-  equal ~msg:"the agent's close" (option int) (Some k_close)
-    (Option.map fst (next_frame fd));
-  equal exit_w (0, [ "closed" ]) (finish a)
+  check_copy a fd "zabzzz"
 
 let frames =
   group "frames"
@@ -1169,15 +1126,11 @@ let agent_killed () =
 (* A port nothing listens at. *)
 let dead_port () =
   Rig_support.needs_loopback ();
-  let s = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+  with_socket @@ fun s ->
   Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
-  let port =
-    match Unix.getsockname s with
-    | Unix.ADDR_INET (_, p) -> p
-    | Unix.ADDR_UNIX _ -> assert false
-  in
-  Unix.close s;
-  port
+  match Unix.getsockname s with
+  | Unix.ADDR_INET (_, p) -> p
+  | Unix.ADDR_UNIX _ -> assert false
 
 (* [vars] makes the variables as the test runs, which binds a dead port. *)
 let failed_start (vars, affix) =
@@ -1507,15 +1460,10 @@ let bad_report () =
   Rig_support.needs_loopback ();
   match Rig_remote.listen ~key:(as_key key) "127.0.0.1" 0 with
   | Error why -> fail why
-  | Ok a -> (
+  | Ok a ->
       setenv "RIG_REMOTE_REPORT" (Some "bad");
       is_error ~msg:"serve" (Rig_remote.serve a []);
-      let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-      Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
-      let at = Unix.ADDR_INET (Unix.inet_addr_loopback, Rig_remote.port a) in
-      match Unix.connect fd at with
-      | () -> fail "the agent's port still listens"
-      | exception Unix.Unix_error (Unix.ECONNREFUSED, _, _) -> ())
+      refuses_connection (Rig_remote.port a)
 
 let processes =
   group "process"

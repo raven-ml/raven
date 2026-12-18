@@ -347,17 +347,14 @@ let u64 n =
 let str s = u32 (String.length s) ^ s
 let frame kind payload = u64 (String.length payload) ^ u8 kind ^ payload
 
-(* A connection to agent [a] as its controller, once the handshake proved
-   [key]. *)
-let raw_controller a =
-  let module Wire = Rig_remote_proxy.Wire in
+let with_socket f =
   let fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, a.port));
-  match Wire.dial fd ~key ~self:Wire.Controller ~peer:(Wire.Agent 1) with
-  | Error why ->
-      Unix.close fd;
-      failf "dial: %s" why
-  | Ok () -> fd
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> f fd)
+
+(* Connect [fd] to agent [i] on loopback and prove the job's key. *)
+let dial ?(self = Rig_remote_proxy.Wire.Controller) fd port i =
+  Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+  Rig_remote_proxy.Wire.dial fd ~key ~self ~peer:(Rig_remote_proxy.Wire.Agent i)
 
 let send fd s = ignore (Unix.write_substring fd s 0 (String.length s))
 

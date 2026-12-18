@@ -208,13 +208,6 @@ let controller_held () =
 
 module Wire = Rig_remote_proxy.Wire
 
-(* A connection to the agent at [port] of the loopback, and the handshake's
-   answer to [self] dialing it as [peer]. *)
-let dial port self peer =
-  let fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
-  (fd, Wire.dial fd ~key ~self ~peer)
-
 (* Closes the job of the controller's [fd]: sends its close, and reads [fd]
    to its end once the agent's close or abort came. *)
 let close_job fd =
@@ -228,8 +221,7 @@ let close_job fd =
   closed ();
   (try Unix.shutdown fd Unix.SHUTDOWN_SEND with Unix.Unix_error _ -> ());
   let rec drain () = match next_frame fd with Some _ -> drain () | None -> () in
-  drain ();
-  Unix.close fd
+  drain ()
 
 (* The first agent's dial of the second is held past its join's deadline: the
    relay before the second agent passes the first agent's proof, which marks the
@@ -253,12 +245,12 @@ let dialer_held () =
       copy ~at:greeting_size ~f:(fun () -> pass answer) )
   in
   let port = relay a2.port [ held_dial ] in
-  let controller a i =
-    match dial a.port Wire.Controller (Wire.Agent i) with
-    | fd, Ok () -> fd
-    | _, Error why -> failf "dial of agent %d: %s" i why
-  in
-  let fds = [ controller a1 1; controller a2 2 ] in
+  with_socket @@ fun first ->
+  with_socket @@ fun second ->
+  is_ok ~msg:"dial of agent 1" ~pp:Format.pp_print_string (dial first a1.port 1);
+  is_ok ~msg:"dial of agent 2" ~pp:Format.pp_print_string
+    (dial second a2.port 2);
+  let fds = [ first; second ] in
   let entry name port = str name ^ str "127.0.0.1" ^ u32 port in
   let join =
     u8 1 ^ u32 2
@@ -297,9 +289,9 @@ let dialer_held () =
 
 (* An agent replies to its controller before it serves the job, and the
    controller then joins the job's agents, which dial each other. A dial that
-   comes in between is admitted once the agent serves: here the job's second
-   agent is held after its reply while the first dials it, in a child, since
-   a job this process serves is no other test's state. *)
+   comes in between from another controller is refused. The first agent's dial
+   waits until the second serves. Hold the second after its reply in a child,
+   since a job this process serves is no other test's state. *)
 let dialled_while_replying () =
   in_child "" @@ fun () ->
   child_start ();
@@ -313,28 +305,31 @@ let dialled_while_replying () =
   let serving =
     Thread.create (fun () -> served := Some (Rig_remote.serve a [])) ()
   in
+  with_socket @@ fun controller ->
+  with_socket @@ fun peer ->
   let answer = ref None in
   Rig_remote.Probe.arm ();
-  let controller, dialling =
+  let dialling =
     Fun.protect ~finally:Rig_remote.Probe.resume @@ fun () ->
-    let controller, replied = dial port Wire.Controller (Wire.Agent 2) in
+    let replied = dial controller port 2 in
     equal ~msg:"the controller's handshake" (result unit string) (Ok ())
       replied;
     waiting ~what:"the hold after the reply" Rig_remote.Probe.held;
+    with_socket (fun other ->
+        let why = require_error (dial other port 2) in
+        contains ~sub:"another job" why);
     let dialling =
       Thread.create
-        (fun () -> answer := Some (dial port (Wire.Agent 1) (Wire.Agent 2)))
+        (fun () -> answer := Some (dial ~self:(Wire.Agent 1) peer port 2))
         ()
     in
     waiting ~what:"the dial's admission to start" Rig_remote.Probe.dialled;
-    (controller, dialling)
+    dialling
   in
   Thread.join dialling;
-  let peer, admitted = Option.get !answer in
-  equal ~msg:"the dial" (result unit string) (Ok ()) admitted;
+  equal ~msg:"the dial" (option (result unit string)) (Some (Ok ())) !answer;
   close_job controller;
   Thread.join serving;
-  Unix.close peer;
   equal ~msg:"serve" (option (result unit string)) (Some (Ok ())) !served
 
 let () =
@@ -344,7 +339,7 @@ let () =
          group "rig_remote"
            [
              test "a join dials its later agents at once" held;
-             test "an agent's dial during the controller's reply is admitted"
+             test "during a reply only an agent can join the controller"
                dialled_while_replying;
              test "two agents that cannot reach each other fail the join"
                unjoined;
