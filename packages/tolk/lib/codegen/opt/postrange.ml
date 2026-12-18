@@ -535,15 +535,15 @@ module Scheduler = struct
      outermost reductions, as a check of many values combines many, or a
      softmax's sum reads its maximum: without them each thread runs the others
      whole. [rng]'s reductions must be outermost. Each other outermost reduction
-     gives its first reduce axis that [amt] divides and that only outermost
-     reductions close, while the buffers fit in shared memory along with
-     [grouped]'s. A reduction that reads another reads the other's final value,
-     which every thread combines from the shared buffer before its own partial:
-     the final reductions run in turn, one loop each. The first output axis of
-     [rng]'s size that no reduction reads, as a norm's output along the row it
-     sums, takes the threads last: its points then read the reductions every
-     thread combined, once a workgroup, where a workgroup for each point would
-     reduce the row again. *)
+     gives its first reduce axis that can take threads, that [amt] divides and
+     that only outermost reductions close, while the buffers fit in shared
+     memory along with [grouped]'s. A reduction that reads another reads the
+     other's final value, which every thread combines from the shared buffer
+     before its own partial: the final reductions run in turn, one loop each.
+     The first output axis of [rng]'s size that no reduction reads, as a norm's
+     output along the row it sums, takes the threads last: its points then read
+     the reductions every thread combined, once a workgroup, where a workgroup
+     for each point would reduce the row again. *)
   let siblings k rng amt grouped =
     let top = outermost k in
     let red = reduce_ranges k in
@@ -553,6 +553,8 @@ module Scheduler = struct
           axis_type r = Axis_type.Weak
           && List.memq r red
           && List.memq r (List.tl (src u))
+          && (is_literal (nth r 0) || known_at_launch r)
+          && (not (List.memq r (threadless k)))
           && Option.is_some (divides (nth r 0) amt)
           && List.for_all (fun c -> List.memq c top) (closers k r))
         (rngs k)

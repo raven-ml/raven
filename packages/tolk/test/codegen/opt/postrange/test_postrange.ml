@@ -1070,12 +1070,13 @@ let copy_of m n =
   in
   Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ st [ i; j ] ]
 
-(* How the float sum of [sums] meets the int32 sum. *)
-type meeting = Apart | Reads_int | Read_by_int
+(* How the float sum of [sums] meets the int32 sum: [Called] is apart, the int32
+   sum adding the values custom code makes of [a[i]], which miss the float sum's
+   range. *)
+type meeting = Apart | Reads_int | Read_by_int | Called
 
 (* An int32 sum of [n] values and a float32 sum of [m], over two ranges, apart
-   or one reading the other: a group of the first takes the second as a sibling
-   only when they are apart. *)
+   or one reading the other. *)
 let sums ?(meeting = Apart) ?(m = 0) n =
   let m = if m = 0 then n else m in
   let i = Ops.range ~axis_type:Weak (Int n) [ 0 ]
@@ -1090,13 +1091,16 @@ let sums ?(meeting = Apart) ?(m = 0) n =
   let int_value =
     match meeting with
     | Read_by_int -> Ops.O.(load a i + Ops.cast float_sum Int32)
+    | Called ->
+        let code = Ops.native ~returns:(Ops.Scalar Int32) (Ops.Format "{0}") in
+        Ops.call ~inline:true code [ load a i ]
     | Apart | Reads_int -> load a i
   in
   let int_sum = sum int_value i in
   let float_sum =
     match meeting with
     | Reads_int -> sum Ops.O.(load b j + Ops.cast int_sum Float32) j
-    | Apart | Read_by_int -> float_sum
+    | Apart | Read_by_int | Called -> float_sum
   in
   Ops.sink ~kernel:(Ops.kernel_info ())
     [
@@ -1388,7 +1392,7 @@ let workgroups =
       cases
         "a group of an int32 sum splits the float sum beside it into its \
          threads, one reading the other or not, unless the amount does not \
-         divide it or its buffer does not fit"
+         divide it, its buffer does not fit or its axis takes no threads"
         ~id:fst
         (let on_sm_89 ast split = (ast, target_renderer sm_89, 256, split) in
          [
@@ -1398,6 +1402,9 @@ let workgroups =
            ( "the int32 sum reads the float sum",
              on_sm_89 (sums ~meeting:Read_by_int 1024) true );
            ("the float sum of 1000 values", on_sm_89 (sums ~m:1000 1024) false);
+           ( "the int32 sum adds custom code's values, which miss the float \
+              sum's axis",
+             on_sm_89 (sums ~meeting:Called 1024) false );
            (* A group of 16 takes 64 bytes for the int32 sum's buffer, all of
               the renderer's 64, and 128 with the float sum's. *)
            ( "a float sum whose buffer exceeds the shared memory",

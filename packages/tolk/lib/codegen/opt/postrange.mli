@@ -216,20 +216,21 @@ module Scheduler : sig
       encloses, also splits by its amount, into the same new axis, an axis of
       each sibling: each other reduction no reduce axis encloses, whether or not
       it reads a grouped reduction or a grouped reduction reads it. The axis is
-      the sibling's first weak reduce axis that the amount divides and that only
-      such reductions close, while the group's buffers fit in shared memory. The
-      group's threads then share each sibling, which each thread would otherwise
-      run whole. The group then splits, last, the first global or weak output
-      axis of the split axis's size, of a known size, that no reduction reads
-      and that can take threads ({!threadless}), as a norm's output along the
-      row it reduces: its points read what each thread of the group combined. A
-      reduction that reads another reads the other's final value: the reductions
-      that combine the threads' partials run one after another, each after those
-      it reads. The shared memory a group's buffers take is checked whenever a
-      kernel holding a group splits an axis: a buffer holds a value for each
-      thread and lane of the warp, local and upcast axes its reduction reads,
-      but not of an unrolled axis its reduction closes, whose lanes it combines
-      first.
+      the sibling's first weak reduce axis that can take threads, of trips known
+      at launch ({!threadless}, {!Ops.known_at_launch}), that the amount divides
+      and that only such reductions close, while the group's buffers fit in
+      shared memory. The group's threads then share each sibling, which each
+      thread would otherwise run whole. The group then splits, last, the first
+      global or weak output axis of the split axis's size, of a known size, that
+      no reduction reads and that can take threads ({!threadless}), as a norm's
+      output along the row it reduces: its points read what each thread of the
+      group combined. A reduction that reads another reads the other's final
+      value: the reductions that combine the threads' partials run one after
+      another, each after those it reads. The shared memory a group's buffers
+      take is checked whenever a kernel holding a group splits an axis: a buffer
+      holds a value for each thread and lane of the warp, local and upcast axes
+      its reduction reads, but not of an unrolled axis its reduction closes,
+      whose lanes it combines first.
 
       It is [Error] with the reason if [opt] does not apply, leaving [k] as it
       was. It does not apply when its axis is out of range, a split's target
