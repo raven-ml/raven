@@ -8,11 +8,11 @@
    logging a record; and what the dashboard does on a key, a resize and a
    frame.
 
-   The stores are written once, before any row, in a temporary directory removed
-   at exit; each row's worker reads them. A fold costs the bytes of its log, so
-   the fold row's 10^5 steps of 12 keys shows a regression that 10^6 steps
-   would, within the suite's time. [--tiny] shrinks every input to see that the
-   rows work, with no timing worth keeping. *)
+   The parent owns the directory, so even a worker stopped before teardown
+   leaves no log behind. The read-only stores are ready before the workers
+   start. Folding costs the bytes of the log. At 10^5 steps of 12 keys the row
+   shows the same regressions as at 10^6 and fits the suite's time. [--tiny]
+   shrinks the inputs to check the rows without keeping timings. *)
 
 open Munin
 
@@ -46,31 +46,19 @@ let provenance =
 
 let rec rm_rf p =
   match Unix.lstat p with
-  | exception Unix.Unix_error _ -> ()
   | { Unix.st_kind = Unix.S_DIR; _ } ->
       Array.iter (fun e -> rm_rf (Filename.concat p e)) (Sys.readdir p);
       Unix.rmdir p
   | _ -> Sys.remove p
 
-(* Workers are forked from this process and exit through [at_exit] too: only the
-   process that made a store removes it. *)
-let temp_store name =
-  let root = Filename.temp_dir ("munin-bench-" ^ name) "" in
-  let owner = Unix.getpid () in
-  at_exit (fun () -> if Unix.getpid () = owner then rm_rf root);
-  Store.open_ ~root ()
-
-(* A finished run of [steps] records of 12 keys. *)
-let long_run () =
-  let store = temp_store "long" in
-  let s = Session.start ~store ~provenance ~experiment:"long" () in
+let goal_run store ~experiment ~steps keys =
+  Session.within (Session.start ~store ~provenance ~experiment ()) @@ fun s ->
   let handles = List.map (fun k -> Session.metric s ~goal:`Minimize k) keys in
   for step = 0 to steps - 1 do
     Session.log_metrics s ~step
       (List.mapi (fun i m -> (m, Float.of_int (step + i) /. 7.)) handles)
   done;
-  Session.finish s;
-  Option.get (Store.run store (Session.id s))
+  Session.id s
 
 (* [before_tail run] is the byte offset of [run]'s log where its last [tail]
    records, the end included, begin. *)
@@ -91,22 +79,7 @@ let rec age t p =
     Array.iter (fun e -> age t (Filename.concat p e)) (Sys.readdir p);
   Unix.utimes p t t
 
-(* A store of [runs] finished runs: one run, its directory copied. Its files are
-   aged a minute, past any file system's time resolution, as a dashboard's store
-   is from its second refresh on: a listing then takes a run's tags and notes
-   from the previous one after a stat of each. *)
-let many_runs () =
-  let store = temp_store "many" in
-  let s =
-    Session.start ~store ~provenance ~experiment:"many" ~tags:[ "a" ] ()
-  in
-  let m = Session.metric s "loss" in
-  for step = 0 to 9 do
-    Session.log m ~step (Float.of_int step)
-  done;
-  Session.finish s;
-  let runs_dir = Filename.concat (Store.root store) "runs" in
-  let src = Filename.concat runs_dir (Session.id s) in
+let replicate store id ~file ~width count =
   let rec copy src dst =
     if Sys.is_directory src then begin
       Unix.mkdir dst 0o755;
@@ -114,46 +87,43 @@ let many_runs () =
         (fun e -> copy (Filename.concat src e) (Filename.concat dst e))
         (Sys.readdir src)
     end
-    else
-      Out_channel.with_open_bin dst (fun oc ->
-          Out_channel.output_string oc
-            (In_channel.with_open_bin src In_channel.input_all))
+    else file src dst
   in
-  for i = 1 to runs - 1 do
-    copy src
-      (Filename.concat runs_dir (Printf.sprintf "%s-%05d" (Session.id s) i))
-  done;
-  age (Unix.gettimeofday () -. 60.) runs_dir;
-  store
+  let dir = Filename.concat (Store.root store) "runs" in
+  let src = Filename.concat dir id in
+  for i = 1 to count - 1 do
+    copy src (Filename.concat dir (Printf.sprintf "%s-%0*d" id width i))
+  done
 
-(* Five finished runs of [samples] steps of four goal metrics, an experiment
-   whose charts draw four metrics. The four runs after the first link its
-   files, so that the store holds the samples once. *)
-let five_runs () =
-  let store = temp_store "five" in
-  let s = Session.start ~store ~provenance ~experiment:"five" () in
-  let goals = List.filteri (fun i _ -> i < 4) keys in
-  let handles = List.map (fun k -> Session.metric s ~goal:`Minimize k) goals in
-  for step = 0 to samples - 1 do
-    Session.log_metrics s ~step
-      (List.mapi (fun i m -> (m, Float.of_int (step + i) /. 7.)) handles)
-  done;
-  Session.finish s;
-  let runs_dir = Filename.concat (Store.root store) "runs" in
-  let src = Filename.concat runs_dir (Session.id s) in
-  let rec link src dst =
-    if Sys.is_directory src then begin
-      Unix.mkdir dst 0o755;
-      Array.iter
-        (fun e -> link (Filename.concat src e) (Filename.concat dst e))
-        (Sys.readdir src)
-    end
-    else Unix.link src dst
+(* A store of [runs] finished runs: one run, its directory copied. Its files are
+   aged a minute, past any file system's time resolution, as a dashboard's store
+   is from its second refresh on: a listing then takes a run's tags and notes
+   from the previous one after a stat of each. *)
+let many_runs store =
+  let id =
+    Session.within
+      (Session.start ~store ~provenance ~experiment:"many" ~tags:[ "a" ] ())
+    @@ fun s ->
+    let m = Session.metric s "loss" in
+    for step = 0 to 9 do
+      Session.log m ~step (Float.of_int step)
+    done;
+    Session.id s
   in
-  for i = 1 to 4 do
-    link src (Filename.concat runs_dir (Printf.sprintf "%s-%d" (Session.id s) i))
-  done;
-  store
+  let copy src dst =
+    Out_channel.with_open_bin dst (fun oc ->
+        Out_channel.output_string oc
+          (In_channel.with_open_bin src In_channel.input_all))
+  in
+  replicate store id ~file:copy ~width:5 runs;
+  age (Unix.gettimeofday () -. 60.) (Filename.concat (Store.root store) "runs")
+
+(* Each chart draws five runs. Link the files so the store holds the samples
+   once. *)
+let five_runs store =
+  let goals = List.take 4 keys in
+  let id = goal_run store ~experiment:"five" ~steps:samples goals in
+  replicate store id ~file:(Unix.link ?follow:None) ~width:1 5
 
 (* The dashboard *)
 
@@ -210,7 +180,7 @@ let overlay_four screen =
   done;
   screen.read (char 'g')
 
-let suite ~run ~store ~on_run ~on_runs ~on_five ~on_others =
+let suite ~run ~store ~log ~on_run ~on_runs ~on_five ~on_others =
   let limit = before_tail run in
   let listing = Store.runs store in
   (* Down and back up, so that each call leaves the screen as it found it. *)
@@ -261,45 +231,45 @@ let suite ~run ~store ~on_run ~on_runs ~on_five ~on_others =
       (fun () -> down_up on_others.press);
     Thumper.bench_with_setup
       ~setup:(fun () ->
-        (* Made in the worker, which removes it in the teardown. *)
-        let root = Filename.temp_dir "munin-bench-log" "" in
-        let store = Store.open_ ~root () in
-        let s = Session.start ~store ~provenance ~experiment:"log" () in
-        let handles = List.map (fun k -> Session.metric s k) keys in
-        (root, s, List.map (fun m -> (m, 0.5)) handles))
-      ~teardown:(fun (root, s, _) ->
-        Session.finish s;
-        rm_rf root)
+        let s = Session.start ~store:log ~provenance ~experiment:"log" () in
+        let pairs = List.map (fun k -> (Session.metric s k, 0.5)) keys in
+        (s, pairs))
+      ~teardown:(fun (s, _) -> Session.finish s)
       "log a record of 12 keys"
-      (fun (_, s, pairs) -> Session.log_metrics s ~step:1 pairs);
+      (fun (s, pairs) -> Session.log_metrics s ~step:1 pairs);
   ]
 
 let config = Thumper.Config.(default |> deadline 60.)
 
-let () =
-  let run = long_run () in
-  let store = many_runs () in
-  let five = five_runs () in
+let main () =
+  let dir = Filename.temp_dir "munin-bench" "" in
+  Fun.protect ~finally:(fun () -> rm_rf dir) @@ fun () ->
+  let store name = Store.open_ ~root:(Filename.concat dir name) () in
+  let long = store "long" and many = store "many" and five = store "five" in
+  let id = goal_run long ~experiment:"long" ~steps keys in
+  let run = Option.get (Store.run long id) in
+  many_runs many;
+  five_runs five;
   let run_app =
-    Munin_tui.app ~clock:Unix.gettimeofday
-      (Store.open_ ~root:(Filename.dirname (Filename.dirname (Run.dir run))) ())
-      (Munin_tui.Run (Some (Run.id run)))
+    Munin_tui.app ~clock:Unix.gettimeofday long (Munin_tui.Run (Some id))
   in
-  let runs_app () = Munin_tui.app ~clock:Unix.gettimeofday store Munin_tui.Runs in
+  let runs_app () =
+    Munin_tui.app ~clock:Unix.gettimeofday many Munin_tui.Runs
+  in
   let five_app = Munin_tui.app ~clock:Unix.gettimeofday five Munin_tui.Runs in
-  let code =
-    on_screen run_app @@ fun on_run ->
-    on_screen (runs_app ()) @@ fun on_runs ->
-    on_screen five_app @@ fun on_five ->
-    overlay_four on_five;
-    on_screen (runs_app ()) @@ fun on_others ->
-    on_others.read (char 'r');
-    Thumper.run "munin" ~config ~argv
-      ~budgets:
-        [
-          Thumper.Budget.no_slower_than 0.05;
-          Thumper.Budget.no_more_alloc_than 0.01;
-        ]
-      (suite ~run ~store ~on_run ~on_runs ~on_five ~on_others)
-  in
-  exit code
+  on_screen run_app @@ fun on_run ->
+  on_screen (runs_app ()) @@ fun on_runs ->
+  on_screen five_app @@ fun on_five ->
+  overlay_four on_five;
+  on_screen (runs_app ()) @@ fun on_others ->
+  on_others.read (char 'r');
+  Thumper.run "munin" ~config ~argv
+    ~budgets:
+      [
+        Thumper.Budget.no_slower_than 0.05;
+        Thumper.Budget.no_more_alloc_than 0.01;
+      ]
+    (suite ~run ~store:many ~log:(store "log") ~on_run ~on_runs ~on_five
+       ~on_others)
+
+let () = exit (main ())
