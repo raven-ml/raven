@@ -197,8 +197,7 @@ let loading =
           List.iter
             (fun pre ->
               let m = model pre and a = arch pre in
-              let file = Filename.temp_file "tessera" ".safetensors" in
-              Fun.protect ~finally:(fun () -> Sys.remove file) @@ fun () ->
+              let file = temp_file ~suffix:".safetensors" () in
               Model.save file m;
               equal
                 (list (pair string string))

@@ -434,8 +434,7 @@ let resume =
       let s = Nx.Ptree.instantiate (module Distil.State) in
       let straight, ls = run start 0 4 in
       let half_way, ls1 = run start 0 2 in
-      let file = Filename.temp_file "tessera" ".safetensors" in
-      Fun.protect ~finally:(fun () -> Sys.remove file) @@ fun () ->
+      let file = temp_file ~suffix:".safetensors" () in
       Checkpoint.save file (module Distil.State) half_way ~key:root ~position:2;
       let back, key, position =
         Checkpoint.load file (module Distil.State) ~like:start
@@ -458,11 +457,8 @@ let windows =
     (fun () ->
       let rows = Nx.create Nx.float16 [| 3; 2 |] [| 0.; 1.; 2.; 3.; 4.; 5. |] in
       let ids l = Nx.create Nx.int64 [| List.length l |] (Array.of_list l) in
-      let file = Filename.temp_file "tessera" ".npy" in
-      let next = Filename.temp_file "tessera" ".npy" in
-      let remove f = if Sys.file_exists f then Sys.remove f in
-      Fun.protect ~finally:(fun () -> List.iter remove [ file; next ])
-      @@ fun () ->
+      let file = temp_file ~suffix:".npy" () in
+      let next = temp_file ~suffix:".npy" () in
       Nx_io_unix.save file (Nx_io.Npy.encode rows) |> Result.error_to_failure;
       let t =
         Nx_io_unix.load file Nx_io.Npy.decode |> Result.error_to_failure

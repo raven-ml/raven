@@ -61,105 +61,83 @@ let round_trip =
 
 (* Files *)
 
-let with_dir f =
-  let dir = Filename.temp_dir "tessera" "out" in
-  Fun.protect
-    ~finally:(fun () ->
-      Array.iter (fun n -> Sys.remove (Filename.concat dir n)) (Sys.readdir dir);
-      Sys.rmdir dir)
-    (fun () -> f dir)
+let tile () = Filename.concat (temp_dir ()) "tile"
 
-let shape_of file =
+let shape_of dt file =
   Nx.shape
-    (Nx.unpack Nx.float32
+    (Nx.unpack dt
        (Nx_io_unix.load file Nx_io.Npy.decode |> Result.error_to_failure))
+
+let write file x =
+  Nx_io_unix.save file (Nx_io.Npy.encode x) |> Result.error_to_failure
 
 let files =
   group "files"
     [
       test "save writes float32 [h; w; dims]" (fun () ->
-          with_dir (fun dir ->
-              let name = Filename.concat dir "tile" in
-              Embedding.save name (Nx.ones Nx.float32 [| 2; 3; 4 |]);
-              equal (array int) [| 2; 3; 4 |] (shape_of (name ^ ".npy"))));
+          let name = tile () in
+          Embedding.save name (Nx.ones Nx.float32 [| 2; 3; 4 |]);
+          equal (array int) [| 2; 3; 4 |] (shape_of Nx.float32 (name ^ ".npy")));
       test "save_int8 writes GeoTessera's codes and scales" (fun () ->
-          with_dir (fun dir ->
-              let name = Filename.concat dir "tile" in
-              Embedding.save_int8 name (Nx.ones Nx.float32 [| 2; 3; 4 |]);
-              let codes =
-                Nx.unpack Nx.int8
-                  (Nx_io_unix.load (name ^ ".npy") Nx_io.Npy.decode
-                  |> Result.error_to_failure)
-              in
-              equal (array int) [| 2; 3; 4 |] (Nx.shape codes);
-              equal (array int) [| 2; 3 |] (shape_of (name ^ "_scales.npy"))));
+          let name = tile () in
+          Embedding.save_int8 name (Nx.ones Nx.float32 [| 2; 3; 4 |]);
+          equal (array int) [| 2; 3; 4 |] (shape_of Nx.int8 (name ^ ".npy"));
+          equal (array int) [| 2; 3 |]
+            (shape_of Nx.float32 (name ^ "_scales.npy")));
       test "load reads save's file back" (fun () ->
-          with_dir (fun dir ->
-              let name = Filename.concat dir "tile" in
-              let e =
-                Nx.reshape [| 1; 2; 3 |] (rows 3 [ 1.; -2.; 0.5; 3.; 0.; -1. ])
-              in
-              Embedding.save name e;
-              equal (array float_exact) (Nx.to_array e)
-                (Nx.to_array (Embedding.load name))));
+          let name = tile () in
+          let e =
+            Nx.reshape [| 1; 2; 3 |] (rows 3 [ 1.; -2.; 0.5; 3.; 0.; -1. ])
+          in
+          Embedding.save name e;
+          equal (array float_exact) (Nx.to_array e)
+            (Nx.to_array (Embedding.load name)));
       test "load reads codes times scale, NaN where the scale is not finite"
         (fun () ->
-          with_dir (fun dir ->
-              let name = Filename.concat dir "tile" in
-              Nx_io_unix.save (name ^ ".npy")
-                (Nx_io.Npy.encode
-                   (Nx.create Nx.int8 [| 1; 3; 2 |] [| 3; -127; 0; 0; 5; 1 |]))
-              |> Result.error_to_failure;
-              Nx_io_unix.save (name ^ "_scales.npy")
-                (Nx_io.Npy.encode
-                   (Nx.create Nx.float32 [| 1; 3 |]
-                      [| 0.5; Float.nan; Float.infinity |]))
-              |> Result.error_to_failure;
-              let e = Nx.to_array (Embedding.load name) in
-              equal (array float_exact) [| 1.5; -63.5 |] (Array.sub e 0 2);
-              equal ~msg:"no data" (array bool) [| true; true; true; true |]
-                (Array.map Float.is_nan (Array.sub e 2 4))));
+          let name = tile () in
+          write (name ^ ".npy")
+            (Nx.create Nx.int8 [| 1; 3; 2 |] [| 3; -127; 0; 0; 5; 1 |]);
+          write (name ^ "_scales.npy")
+            (Nx.create Nx.float32 [| 1; 3 |]
+               [| 0.5; Float.nan; Float.infinity |]);
+          let e = Nx.to_array (Embedding.load name) in
+          equal (array float_exact) [| 1.5; -63.5 |] (Array.sub e 0 2);
+          equal ~msg:"no data" (array bool)
+            [| true; true; true; true |]
+            (Array.map Float.is_nan (Array.sub e 2 4)));
       test "load of save_int8's files is the int8 form's values" (fun () ->
-          with_dir (fun dir ->
-              let name = Filename.concat dir "tile" in
-              let e =
-                Nx.reshape [| 2; 1; 3 |]
-                  (rows 3 [ 1.; -2.; 0.5; Float.nan; Float.nan; Float.nan ])
-              in
-              Embedding.save_int8 name e;
-              let codes, scales = Embedding.quantize e in
-              let want =
-                Nx.mul (Nx.cast Nx.float32 codes)
-                  (Nx.unsqueeze ~axes:[ -1 ] scales)
-              in
-              equal (array float_exact) (Nx.to_array want)
-                (Nx.to_array (Embedding.load name))));
+          let name = tile () in
+          let e =
+            Nx.reshape [| 2; 1; 3 |]
+              (rows 3 [ 1.; -2.; 0.5; Float.nan; Float.nan; Float.nan ])
+          in
+          Embedding.save_int8 name e;
+          let codes, scales = Embedding.quantize e in
+          let want =
+            Nx.mul (Nx.cast Nx.float32 codes) (Nx.unsqueeze ~axes:[ -1 ] scales)
+          in
+          equal (array float_exact) (Nx.to_array want)
+            (Nx.to_array (Embedding.load name)));
       prop "load of save_int8's files is within (1/2 + 2⁻¹⁵) of a scale"
         Gen.(list ~size:(int_range 1 40) (float_range (-6.) 6.))
         (fun l ->
-          with_dir (fun dir ->
-              let name = Filename.concat dir "tile" in
-              let n = List.length l in
-              let e = Nx.reshape [| 1; 1; n |] (rows n l) in
-              Embedding.save_int8 name e;
-              let s = Nx.item [ 0; 0 ] (snd (Embedding.quantize e)) in
-              let got = Embedding.load name in
-              for i = 0 to n - 1 do
-                at_most float_exact
-                  ~than:(s *. (0.5 +. ldexp 1. (-15)))
-                  (Float.abs (Nx.item [ 0; 0; i ] got -. Nx.item [ 0; 0; i ] e))
-              done));
+          let name = tile () in
+          let n = List.length l in
+          let e = Nx.reshape [| 1; 1; n |] (rows n l) in
+          Embedding.save_int8 name e;
+          let s = Nx.item [ 0; 0 ] (snd (Embedding.quantize e)) in
+          let got = Embedding.load name in
+          for i = 0 to n - 1 do
+            at_most float_exact
+              ~than:(s *. (0.5 +. ldexp 1. (-15)))
+              (Float.abs (Nx.item [ 0; 0; i ] got -. Nx.item [ 0; 0; i ] e))
+          done);
       test "load refuses scales of another shape than the codes'" (fun () ->
-          with_dir (fun dir ->
-              let name = Filename.concat dir "tile" in
-              Nx_io_unix.save (name ^ ".npy")
-                (Nx_io.Npy.encode (Nx.zeros Nx.int8 [| 2; 3; 4 |]))
-              |> Result.error_to_failure;
-              Nx_io_unix.save (name ^ "_scales.npy")
-                (Nx_io.Npy.encode (Nx.ones Nx.float32 [| 3; 2 |]))
-              |> Result.error_to_failure;
-              raises_match (Exn.failure ~sub:"_scales.npy") (fun () ->
-                  Embedding.load name)));
+          let name = tile () in
+          write (name ^ ".npy") (Nx.zeros Nx.int8 [| 2; 3; 4 |]);
+          write (name ^ "_scales.npy") (Nx.ones Nx.float32 [| 3; 2 |]);
+          raises_match (Exn.failure ~sub:"_scales.npy") (fun () ->
+              Embedding.load name));
     ]
 
 (* Encoding *)
@@ -221,8 +199,12 @@ let ok = function Ok x -> x | Error e -> failf "%s" e
 (* What the file states: its grid, nodata and band descriptions, and its
    bands. *)
 let read_geotiff file =
+  (* Keep each draw's bytes in memory so the file can go before the next. *)
+  let bytes = In_channel.with_open_bin file In_channel.input_all in
+  Sys.remove file;
   let ifd =
-    List.hd (Nx_io_unix.load file Nx_io.Tiff.decode |> Result.error_to_failure)
+    Nx_io.Tiff.decode ~name:file (Rig.Buffer.of_string bytes)
+    |> Result.error_to_failure |> List.hd
   in
   let tags = Nx_io.Tiff.tags ifd in
   let descriptions =
@@ -268,17 +250,16 @@ let geotiff =
     (fun (rows, cols) ->
       cover "more than a tile down" (rows > 256);
       cover "more than a tile across" (cols > 256);
-      with_dir (fun dir ->
-          let name = Filename.concat dir "tile" in
-          let g = grid ~rows ~cols in
-          let e = distinct ~rows ~cols ~dims:3 in
-          Embedding.save_geotiff name ~grid:g e;
-          let g', nodata, descriptions, bands = read_geotiff (name ^ ".tiff") in
-          equal grid_t g g';
-          equal (option float_exact) (Some Float.nan) nodata;
-          equal string gdal_descriptions descriptions;
-          equal (array int) [| rows; cols; 3 |] (Nx.shape bands);
-          equal (array float_exact) (Nx.to_array e) (Nx.to_array bands)))
+      let name = tile () in
+      let g = grid ~rows ~cols in
+      let e = distinct ~rows ~cols ~dims:3 in
+      Embedding.save_geotiff name ~grid:g e;
+      let g', nodata, descriptions, bands = read_geotiff (name ^ ".tiff") in
+      equal grid_t g g';
+      equal (option float_exact) (Some Float.nan) nodata;
+      equal string gdal_descriptions descriptions;
+      equal (array int) [| rows; cols; 3 |] (Nx.shape bands);
+      equal (array float_exact) (Nx.to_array e) (Nx.to_array bands))
 
 let () =
   exit
