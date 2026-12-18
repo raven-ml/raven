@@ -1417,18 +1417,14 @@ static int record_waits(struct rig_device *d, struct rig_call *r) {
      so a read is a cache miss on every submit. */
   if (d->nrecord == 0 && r->nwaits == 0) return SUBMIT_OK;
   drop_reached(d);
-  int k = d->nrecord;
-  int n = 0;
-  for (int j = 0; j < r->nwaits; j++) {
+  int k = d->nrecord, n = r->nwaits;
+  for (int j = 0; j < n; j++) {
     uint64_t p = RIG_POINT(r->producers[j], r->waits[j].value);
     if (rig_point_lost(p)) {
       r->producer = p;
       return SUBMIT_PRODUCER_LOST;
     }
-    r->producers[n] = r->producers[j];
-    r->waits[n++] = r->waits[j];
   }
-  r->nwaits = n;
   if (n == 0) return SUBMIT_OK;
   if (k + n > d->crecord) {
     int c = 2 * (k + n) < 8 ? 8 : 2 * (k + n);
