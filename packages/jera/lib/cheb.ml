@@ -12,6 +12,26 @@ type ('v, 'b, 'd) series = {
   extension : extension;
 }
 
+(* u = 2 (x − lo) / (hi − lo) − 1. Double before dividing so small fractions
+   survive rounding and the reverse pass divides before doubling. When doubling
+   may overflow, halve the divisor instead. When a difference itself may
+   overflow or saturate, halve all three points first. *)
+let coordinate e lo hi x =
+  let width = Nx.sub hi lo and offset = Nx.sub x lo in
+  let span =
+    match e with
+    | Bounded | Hold -> width
+    | Polynomial -> Nx.maximum width (Nx.abs offset)
+  in
+  let limit = Num.huge (Nx.dtype x) in
+  let small = Nx.less_equal_s span (0.5 *. limit) in
+  let fits = Nx.less_s span limit in
+  let start = Nx.mul_s lo 0.5 in
+  let distance y d = Nx.where fits d (Nx.sub (Nx.mul_s y 0.5) start) in
+  let num = Nx.where small (Nx.mul_s offset 2.) (distance x offset) in
+  let den = Nx.where small width (Nx.mul_s (distance hi width) 0.5) in
+  Nx.sub_s (Nx.div num den) 1.
+
 let locate fn e breaks x =
   let n = Nx.dim 0 breaks - 1 in
   let first = Nx.get [ 0 ] breaks and last = Nx.get [ n ] breaks in
@@ -55,7 +75,7 @@ let locate fn e breaks x =
   let i = Nx.clamp ~min:0L ~max:(Int64.of_int (n - 1)) i in
   let x = match e with Hold -> inside | Bounded | Polynomial -> x in
   let lo = Nx.take i breaks and hi = Nx.take (Nx.add_s i 1L) breaks in
-  (i, Nx.sub_s (Nx.div (Nx.mul_s (Nx.sub x lo) 2.) (Nx.sub hi lo)) 1.)
+  (i, coordinate e lo hi x)
 
 let nodes n =
   if n = 0 then [| 0. |]

@@ -785,6 +785,46 @@ let eval_tests =
       (Nx.create f64 [| 2; 1 |] [| 5.; 7. |])
   in
   [
+    cases "the local coordinate spans the whole piece" ~id:fst
+      [
+        ("double the width overflows", (0., Float.max_float));
+        ("the width overflows", (-.Float.max_float, Float.max_float));
+        ("the width is subnormal", (0., 0x1p-1073));
+      ]
+      (fun (_, (a, b)) ->
+        (* The series T₁ returns the local coordinate. *)
+        let p = Piecewise.linear (vec [| a; b |]) (vec [| -1.; 1. |]) in
+        let mid = (a *. 0.5) +. (b *. 0.5) in
+        equal (exact ())
+          (vec [| -1.; 0.; 1. |])
+          (Piecewise.eval p (vec [| a; mid; b |])));
+    cases "a representable coordinate survives float4 rounding" ~id:fst
+      [
+        ("quarter", (0., 2., 0.5, -0.5));
+        ("midpoint", (-3., 2., -0.5, 0.));
+        ("upper break", (-3., 0.5, 0.5, 1.));
+      ]
+      (fun (_, (a, b, x, u)) ->
+        let v = Nx.create Nx.float4_e2m1fn [| 2 |] in
+        let p = Piecewise.linear (v [| a; b |]) (v [| -1.; 1. |]) in
+        let scalar = Nx.scalar Nx.float4_e2m1fn in
+        equal (exact ()) (scalar u) (Piecewise.eval p (scalar x)));
+    test "the derivative of a steep line stays finite" (fun () ->
+        let p =
+          Piecewise.v Nx.Ptree.tensor
+            ~breaks:(vec [| 0.; 4. |])
+            (Nx.create f64 [| 1; 2 |] [| 0.; Float.max_float |])
+        in
+        equal (exact ())
+          (scalar (Float.max_float /. 2.))
+          (Rune.grad' (Piecewise.eval p) (scalar 2.)));
+    test "a finite extrapolation can span more than the largest float"
+      (fun () ->
+        let m = Float.max_float in
+        let p = Piecewise.linear (vec [| -.m; 0. |]) (vec [| -1.; 1. |]) in
+        let at e = Piecewise.eval (Piecewise.extend e p) (scalar m) in
+        equal (exact ()) (scalar 1.) (at `Hold);
+        equal (exact ()) (scalar 3.) (at `Polynomial));
     test "the last break is in the last piece" (fun () ->
         equal (exact ()) (vec [| 3. |]) (Piecewise.eval broken (vec [| 2. |])));
     test "an interior break is in the piece that ends there" (fun () ->

@@ -235,6 +235,13 @@ let chebyshev_tests =
 let eval_tests =
   let g = Grid.linear ~axes values in
   [
+    test "a saturated axis width keeps the midpoint and both ends" (fun () ->
+        let v = Nx.create Nx.float8_e4m3fn in
+        let axis = v [| 2 |] [| -448.; 448. |] in
+        let g = Grid.linear ~axes:[ axis ] (v [| 2 |] [| -1.; 1. |]) in
+        let pts = v [| 3; 1 |] [| -448.; 0.; 448. |] in
+        equal (array float_exact) [| -1.; 0.; 1. |]
+          (Oracle.floats (Grid.eval g pts)));
     test "a point outside raises" (fun () ->
         raises_in "Jera.Grid.eval" (fun () ->
             Grid.eval g (Nx.create f64 [| 1; 2 |] [| 2.5; 0. |])));

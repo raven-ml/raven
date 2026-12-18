@@ -8,10 +8,10 @@
 # forced: blessed system-broyden-16/eager minimize-lbfgs-rosenbrock-64/eager minimize-lbfgs-nnls-200/eager minimize-bfgs-convex-16/eager minimize-newton-convex-16/eager minimize-lm-exponential-200/eager under load 37.4 on 14 cores
 # forced: blessed minimize-lbfgs-rosenbrock-64/eager minimize-lbfgs-nnls-200/eager minimize-bfgs-convex-16/eager under load 26.4 on 14 cores
 
-grid-cubic-16x16-eval-1k/compiled	alloc_words	exact	1765
-grid-cubic-16x16-eval-1k/compiled	wall_time	batch=128	n=20	5.796e-05	5.281e-05 5.296e-05 5.436e-05 5.475e-05 5.570e-05 5.718e-05 5.759e-05 5.777e-05 5.778e-05 5.788e-05 5.804e-05 5.938e-05 5.945e-05 6.128e-05 6.140e-05 6.216e-05 6.494e-05 6.522e-05 6.538e-05 6.539e-05
-grid-cubic-16x16-eval-1k/eager	alloc_words	exact	138692
-grid-cubic-16x16-eval-1k/eager	wall_time	batch=16	n=20	5.983e-04	5.928e-04 5.934e-04 5.938e-04 5.952e-04 5.964e-04 5.977e-04 5.978e-04 5.979e-04 5.980e-04 5.983e-04 5.984e-04 5.989e-04 5.991e-04 5.997e-04 6.012e-04 6.019e-04 6.022e-04 6.047e-04 6.072e-04 6.122e-04
+grid-cubic-16x16-eval-1k/compiled	alloc_words	exact	1348
+grid-cubic-16x16-eval-1k/compiled	wall_time	batch=128	n=20	5.138e-05	5.063e-05 5.064e-05 5.066e-05 5.070e-05 5.073e-05 5.082e-05 5.127e-05 5.135e-05 5.135e-05 5.136e-05 5.139e-05 5.139e-05 5.141e-05 5.141e-05 5.142e-05 5.142e-05 5.144e-05 5.145e-05 5.148e-05 5.152e-05
+grid-cubic-16x16-eval-1k/eager	alloc_words	exact	142110
+grid-cubic-16x16-eval-1k/eager	wall_time	batch=16	n=20	5.807e-04	5.711e-04 5.726e-04 5.743e-04 5.744e-04 5.746e-04 5.749e-04 5.776e-04 5.783e-04 5.785e-04 5.797e-04 5.817e-04 5.823e-04 5.834e-04 5.836e-04 5.851e-04 5.852e-04 5.857e-04 5.857e-04 5.875e-04 5.909e-04
 linear-banded-poisson-256/compiled	alloc_words	exact	1281
 linear-banded-poisson-256/compiled	wall_time	batch=32	n=20	1.866e-04	1.857e-04 1.858e-04 1.860e-04 1.862e-04 1.862e-04 1.863e-04 1.863e-04 1.865e-04 1.865e-04 1.865e-04 1.866e-04 1.868e-04 1.870e-04 1.871e-04 1.872e-04 1.875e-04 1.909e-04 2.022e-04 2.043e-04 2.054e-04
 linear-banded-poisson-256/eager	alloc_words	exact	2016490
@@ -154,12 +154,12 @@ sde-euler-maruyama-100/compiled	alloc_words	exact	2055
 sde-euler-maruyama-100/compiled	wall_time	batch=16	n=20	3.970e-04	3.956e-04 3.960e-04 3.961e-04 3.961e-04 3.961e-04 3.963e-04 3.964e-04 3.964e-04 3.968e-04 3.969e-04 3.971e-04 3.972e-04 3.973e-04 3.977e-04 3.984e-04 3.998e-04 4.023e-04 4.220e-04 4.391e-04 4.397e-04
 sde-euler-maruyama-100/eager	alloc_words	exact	670363
 sde-euler-maruyama-100/eager	wall_time	batch=1	n=20	4.325e-03	4.154e-03 4.197e-03 4.198e-03 4.216e-03 4.233e-03 4.292e-03 4.296e-03 4.312e-03 4.314e-03 4.318e-03 4.331e-03 4.357e-03 4.365e-03 4.380e-03 4.384e-03 4.416e-03 4.454e-03 4.455e-03 4.458e-03 4.488e-03
-spline-100-eval-1k/compiled	alloc_words	exact	1295
-spline-100-eval-1k/compiled	wall_time	batch=256	n=20	2.098e-05	1.861e-05 1.880e-05 1.989e-05 2.005e-05 2.010e-05 2.029e-05 2.032e-05 2.039e-05 2.062e-05 2.073e-05 2.124e-05 2.139e-05 2.143e-05 2.163e-05 2.181e-05 2.198e-05 2.215e-05 2.222e-05 2.325e-05 2.331e-05
-spline-100-eval-1k/eager	alloc_words	exact	103054
-spline-100-eval-1k/eager	wall_time	batch=1	n=20	3.647e-04	3.462e-04 3.466e-04 3.472e-04 3.497e-04 3.524e-04 3.528e-04 3.548e-04 3.549e-04 3.623e-04 3.627e-04 3.666e-04 3.672e-04 3.876e-04 3.885e-04 3.910e-04 3.942e-04 3.961e-04 3.967e-04 3.983e-04 4.159e-04
-spline-100-eval-1k/grad	alloc_words	exact	1289
-spline-100-eval-1k/grad	wall_time	batch=256	n=20	3.317e-05	3.114e-05 3.116e-05 3.146e-05 3.159e-05 3.165e-05 3.189e-05 3.196e-05 3.224e-05 3.294e-05 3.306e-05 3.328e-05 3.330e-05 3.346e-05 3.381e-05 3.406e-05 3.412e-05 3.481e-05 3.482e-05 3.488e-05 3.578e-05
+spline-100-eval-1k/compiled	alloc_words	exact	1053
+spline-100-eval-1k/compiled	wall_time	batch=512	n=20	1.515e-05	1.512e-05 1.513e-05 1.513e-05 1.513e-05 1.513e-05 1.515e-05 1.515e-05 1.515e-05 1.515e-05 1.515e-05 1.515e-05 1.515e-05 1.516e-05 1.516e-05 1.516e-05 1.518e-05 1.519e-05 1.521e-05 1.528e-05 1.547e-05
+spline-100-eval-1k/eager	alloc_words	exact	106405
+spline-100-eval-1k/eager	wall_time	batch=16	n=20	3.590e-04	3.532e-04 3.536e-04 3.540e-04 3.547e-04 3.564e-04 3.577e-04 3.578e-04 3.581e-04 3.586e-04 3.589e-04 3.591e-04 3.595e-04 3.596e-04 3.608e-04 3.609e-04 3.626e-04 3.629e-04 3.646e-04 3.653e-04 3.661e-04
+spline-100-eval-1k/grad	alloc_words	exact	1047
+spline-100-eval-1k/grad	wall_time	batch=256	n=20	2.458e-05	2.448e-05 2.450e-05 2.451e-05 2.451e-05 2.453e-05 2.454e-05 2.455e-05 2.455e-05 2.456e-05 2.457e-05 2.458e-05 2.458e-05 2.458e-05 2.459e-05 2.462e-05 2.463e-05 2.463e-05 2.465e-05 2.472e-05 2.489e-05
 split-yoshida4-100-pendulums/compiled	alloc_words	exact	1029
 split-yoshida4-100-pendulums/compiled	wall_time	batch=32	n=20	1.822e-04	1.810e-04 1.810e-04 1.811e-04 1.811e-04 1.812e-04 1.812e-04 1.813e-04 1.813e-04 1.813e-04 1.821e-04 1.823e-04 1.824e-04 1.824e-04 1.824e-04 1.825e-04 1.826e-04 1.833e-04 1.871e-04 1.921e-04 1.939e-04
 split-yoshida4-100-pendulums/eager	alloc_words	exact	127516
