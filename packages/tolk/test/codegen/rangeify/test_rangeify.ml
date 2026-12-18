@@ -849,6 +849,31 @@ let two_sum_outputs () =
   let hi, lo = two_sum (input 1) (input 2) in
   stores2 hi lo
 
+(* A product of the two ends of a two-sum of inputs of [shape], each stored by a
+   stage of its own. *)
+let staged_two_sum shape =
+  let hi, lo = two_sum (input ~shape 1) (input ~shape 2) in
+  stores Ops.O.(Ops.contiguous hi * Ops.contiguous lo)
+
+(* The same product, the sum's stage returned too. *)
+let returned_two_sum shape =
+  let hi, lo = two_sum (input ~shape 1) (input ~shape 2) in
+  let hi = Ops.contiguous hi in
+  stores2 hi Ops.O.(hi * Ops.contiguous lo)
+
+(* A stage of one column, returned, and a value that reads it and what it
+   stores. *)
+let returned_column () =
+  let t = Ops.O.(input ~shape:[ 4; 1 ] 1 + float 1.) in
+  let y = Ops.contiguous t in
+  stores2 ~size:4 Ops.O.(y * t) y
+
+(* The sums of rows, stored as a column by a stage, returned and read twice. *)
+let returned_row_sums () =
+  let sums = Shape.reshape (Shape.rop (input 1) Add [ 1 ]) (ints [ 4; 1 ]) in
+  let y = Ops.contiguous sums in
+  Ops.sink [ output 0 y; output 4 Ops.O.(y + sums); output 5 Ops.O.(y * sums) ]
+
 (* A kernel over four rows [i] that keeps the four elements [f i j] in registers
    and stores the third. *)
 let kept_in_registers f =
@@ -945,6 +970,11 @@ let shared =
     [
       test "a two-sum's sum and error run as one kernel" (fun () ->
           equal int 1 (kernels_of (two_sum_outputs ())));
+      cases
+        "a two-sum's stored sum and error run as one kernel, read by another"
+        ~id:(fun shape -> String.concat "x" (List.map string_of_int shape))
+        [ [ 4; 4 ]; [ 4; 1; 4 ]; [ 16; 1 ] ]
+        (fun shape -> equal int 2 (kernels_of (staged_two_sum shape)));
       test "outputs that store their own storage back are no kernel" (fun () ->
           (* [flip u] flips [u]'s sign bit, through a mask the stores share:
              flipped twice, each stores its storage's own value. *)
@@ -3194,6 +3224,52 @@ let states =
                (stores Ops.O.(rows (flat 1) + rows (assigned ())))));
     ]
 
+(* Stages the graph came with *)
+
+(* The outputs [view e], through a stage the graph came with, and the sum of
+   [e], for [n] nested exponentials [e] of a matrix. *)
+let staged_and_summed n view =
+  let rec nested n = if n = 0 then input 1 else Ops.exp2 (nested (n - 1)) in
+  let e = nested n in
+  let out = Shape.param ~device:cpu ~shape:[ Int 1 ] 4 Float32 in
+  let sum = Shape.reshape (Shape.rop e Add [ 0; 1 ]) (ints [ 1 ]) in
+  Ops.sink
+    [
+      Ops.after (flat 0)
+        [
+          Ops.store (flat 0)
+            (Shape.reshape (Ops.contiguous (view e)) (ints [ 16 ]));
+        ];
+      Ops.after out [ Ops.store out sum ];
+    ]
+
+let computing o sink =
+  let computes c =
+    List.exists (fun u -> Ops.op u = o) (Ops.toposort ~calls:Skip (Ops.body c))
+  in
+  List.length (List.filter computes (calls (schedule sink)))
+
+let staged_whole =
+  let transposed e = Shape.permute e [ 1; 0 ] in
+  let flattened e = Shape.reshape e (ints [ 16 ]) in
+  let views =
+    [ ("as it is", Fun.id); ("transposed", transposed); ("flat", flattened) ]
+  in
+  group "get_kernel_graph › a value a stage stores whole"
+    [
+      cases
+        "is computed once where computing it again costs more than storing it"
+        ~id:fst views (fun (_, view) ->
+          let sink = staged_and_summed 20 view in
+          equal int 1 (computing Op.Exp2 sink);
+          writes sink);
+      cases "is computed again where that costs less" ~id:fst views
+        (fun (_, view) ->
+          let sink = staged_and_summed 1 view in
+          equal int 2 (computing Op.Exp2 sink);
+          writes sink);
+    ]
+
 (* Loops of calls *)
 
 (* A scan of three trips over parameters: a carry [c] of four floats, updated in
@@ -3565,6 +3641,17 @@ let hand_built =
     ( "a value whose destination another store reads",
       host,
       read_by_another_store );
+    ( "a product of a two-sum's stages, one returned",
+      host,
+      fun () -> returned_two_sum [ 4; 4 ] );
+    ( "a product of a two-sum's stages of one column, one returned",
+      host,
+      fun () -> returned_two_sum [ 16; 1 ] );
+    ( "a product of a two-sum's stages with an axis of one element, one returned",
+      host,
+      fun () -> returned_two_sum [ 4; 1; 4 ] );
+    ("a returned stage of one column read by another", host, returned_column);
+    ("row sums returned as a column and read twice", host, returned_row_sums);
     ("a loaded row updated by a product of it", host, updates_loaded_row);
     ( "a loaded row updated by a product of it, its points at once",
       at_once,
@@ -3986,6 +4073,7 @@ let () =
          invalid_writes;
          calls_group;
          states;
+         staged_whole;
          loops;
          arguments;
          spec;

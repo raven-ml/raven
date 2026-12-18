@@ -5559,7 +5559,8 @@ let boundary =
 
    A value stored for readers that index it differently is stored once: where a
    program also stores it whole into an output, in its order, that output holds
-   it, unless something else reads or writes the output, as
+   it, unless something else reads or writes the output: one only read once
+   stored, or written in parts, is written beside the stored value, as
    Rangeify.get_kernel_graph states. Here [o] takes the row sums of the 4 x 4
    [x], which [x] less them, into [o'], reads broadcast. *)
 let kernels_of big =
@@ -5602,7 +5603,7 @@ let outputs =
           let big = Ops.sink (Ops.src big @ [ assign o'' Ops.O.(o + fl 1.) ]) in
           equal int ~msg:"kernels" 4 (kernels_of big);
           computes big);
-      test "an output another output reads once stored keeps its copy"
+      test "an output another output reads once stored is written beside it"
         (fun () ->
           let o = f32 ~n:4 2 and o'' = f32 ~n:4 4 in
           let big = row_sums ~o (fun _ x -> x) () in
@@ -5610,7 +5611,20 @@ let outputs =
           let big =
             Ops.sink (Ops.src big @ [ assign o'' Ops.O.(stored + fl 1.) ])
           in
-          equal int ~msg:"kernels" 4 (kernels_of big);
+          equal int ~msg:"kernels" 3 (kernels_of big);
+          computes big);
+      test "a part of an output written in parts is written beside it" (fun () ->
+          let o = f32 ~n:8 4 and x = f32 ~n:16 1 in
+          let part lo = Shape.shrink o [ Some (Int lo, Int (lo + 4)) ] in
+          let big = row_sums ~o:(part 0) (fun _ x -> x) () in
+          let sums = Ops.nth (Ops.nth (List.hd (Ops.src big)) 1) 1 in
+          let first = Shape.shrink x [ Some (Int 0, Int 4) ] in
+          let parts =
+            Ops.after_disjoint o
+              [ Ops.store (part 0) sums; Ops.store (part 4) first ]
+          in
+          let big = Ops.sink (parts :: List.tl (Ops.src big)) in
+          equal int ~msg:"kernels" 3 (kernels_of big);
           computes big);
     ]
 

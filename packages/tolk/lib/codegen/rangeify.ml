@@ -347,14 +347,9 @@ let insert_stages tsink =
           | Op.Call, _, body :: args -> replace u ~src:(body :: sources args)
           | Op.Store, _, dst :: rest ->
               replace u ~src:(destination home dst :: sources rest)
-          | Op.Stage, a, s ->
-              let arg =
-                match a with
-                | Stage ({ addrspace = Global; device = None; _ } as o) ->
-                    Stage { o with device = home }
-                | a -> a
-              in
-              replace u ~src:(List.map (image home) s) ~arg
+          | Op.Stage, Stage ({ addrspace = Global; device = None; _ } as o), s
+            ->
+              replace u ~src:(sources s) ~arg:(Stage { o with device = home })
           | _, _, srcs -> replace u ~src:(sources srcs)
         in
         Tbl.replace images u ((home, x) :: seen);
@@ -392,12 +387,16 @@ let is_free x =
   && not (List.exists (fun u -> op u = Op.Reduce) computed)
 
 (* A read of a stage, computed in place where the value simplified costs
-   nothing, as an [arange] does once its sum is closed. Else the stage holds one
-   element along each axis its value does not vary along. *)
+   nothing, as an [arange] does once its sum is closed, or where a stage kept
+   whole holds one such value throughout. Else the stage holds one element along
+   each axis its value does not vary along. *)
 let simplify_read i =
   let st = nth i 0 and idx = List.tl (src i) in
   match src st with
-  | value :: _ when is_removable st && is_free value -> Some (inline st idx)
+  | value :: _
+    when (is_removable st || Nodes.cardinal (ranges value) = 0) && is_free value
+    ->
+      Some (inline st idx)
   | value :: over when is_removable st ->
       let varying = ranges value in
       let over =
@@ -460,80 +459,113 @@ let pm_simplify_graph =
             | left -> Some (replace (m "x") ~src:(state :: left)));
       ])
 
-(* Outputs that hold a stage
+(* Storage
 
-   A stage that an output of the graph stores whole, in the stage's order and
-   type, into storage nothing else reads or writes is stored there: stored
-   apart, the output would be a copy of it. *)
+   A stage is stored in storage of its own, or in an output of the graph that
+   stores it whole, in its order and type, into storage nothing else reads or
+   writes: stored apart, the output would be a copy of it. An output of several
+   disjoint writes takes a state once, after them all, so the kernel that stores
+   the stage apart writes such an output's part beside it. *)
 
-(* The stage, if any, whose value the item [u] of a graph's sink stores whole
-   and can hold, and that another item reads: dropped, the copy would take with
-   it the store of a stage no other item reads. [readers] gives the readers of
-   each node of the graph. A stage stored narrow ({!stored_value}) keeps its own
+(* Whether only the output [u] writes the storage [b], or a part of it, and
+   nothing reads it. [readers] gives the readers of each node. *)
+let rec only_output readers u b =
+  let is_target r =
+    match readers r with [ w ] -> op w = Op.Store && nth w 0 == r | _ -> false
+  in
+  List.for_all
+    (fun r ->
+      r == u
+      || (op r = Op.Index && is_target r)
+      || (op r = Op.Param && only_output readers u r))
+    (readers b)
+
+(* The end that writes [value], the stage [st]'s, to each of [targets] over the
+   ranges of [st]'s axes: an axis of one element has none. *)
+let written st value targets =
+  let loops = List.filter (fun r -> op r = Op.Range) (List.tl (src st)) in
+  end_ (Ops.group (List.map (fun dst -> store dst value) targets)) loops
+
+(* Where the kernel that computes a stage an output copies writes it: in the
+   output's storage alone, or in storage of its own too. *)
+type copy = Held of t | Beside of t
+
+(* The stage, if any, that the end [e] of the output [u] stores whole, and that
+   another node reads: dropped, the copy would take with it the store of a stage
+   nothing else reads. A stage stored narrow ({!stored_value}) keeps its own
    storage, which its readers read at half the bytes. *)
-let held_stage readers u =
+let copied_stage readers u e =
   let only p x = List.for_all (( == ) p) (readers x) in
-  match src u with
-  | [ b; e ] when op u = Op.After && op e = Op.End -> (
-      let write = nth e 0 in
-      match src write with
-      | [ dst; i ]
-        when op write = Op.Store
-             && op dst = Op.Index
-             && nth dst 0 == b
-             && op i = Op.Index
-             && op (nth i 0) = Op.Stage ->
-          let st = nth i 0 in
-          let same_order () =
-            List.equal ( == )
-              (List.tl (src dst))
-              (apply_movement_op (shape b)
-                 (Reshape (shape st))
-                 (List.tl (src i)))
-          in
-          if
-            List.mem (op b) Op.[ Param; Extern; Buffer ]
-            && Option.equal String.equal (device st) (device b)
-            && max_numel st = max_numel b
-            && Dtype.equal (dtype (stored_value st)) (dtype b)
-            && List.for_all (fun p -> p == dst || p == u) (readers b)
-            && only write dst
-            && List.for_all (fun p -> op p = Op.Sink) (readers u)
-            && (not (only i st && only write i))
-            && same_order ()
-          then Some st
-          else None
-      | _ -> None)
+  match if op e = Op.End then src (nth e 0) else [] with
+  | [ dst; i ]
+    when op (nth e 0) = Op.Store
+         && op dst = Op.Index
+         && op i = Op.Index
+         && op (nth i 0) = Op.Stage ->
+      let out = nth u 0 and b = nth dst 0 and st = nth i 0 in
+      let same_order () =
+        List.equal ( == )
+          (List.tl (src dst))
+          (apply_movement_op (shape b) (Reshape (shape st)) (List.tl (src i)))
+      in
+      if
+        (b == out || (op b = Op.Param && List.memq out (src b)))
+        && Option.equal String.equal (device st) (device b)
+        && max_numel st = max_numel b
+        && Dtype.equal (dtype (stored_value st)) (dtype b)
+        && (not (only i st && only (nth e 0) i))
+        && same_order ()
+      then
+        let unread = List.for_all (fun p -> op p = Op.Sink) (readers u) in
+        Some (st, if unread && not (is_disjoint u) then Held b else Beside b)
+      else None
   | _ -> None
 
-let hold_stages tsink =
+(* The graph with each stage [which] holds of and an output copies stored by one
+   kernel, in the output or beside it. *)
+let store_copied ~which tsink =
   let readers = readers (toposort ~calls:Skip tsink) in
-  let held = Tbl.create 4 and holders = Tbl.create 4 in
+  let copies = Tbl.create 4 and stages = Tbl.create 4 in
+  let visit u e =
+    match copied_stage readers u e with
+    | Some (st, c) when which st && not (Tbl.mem copies st) ->
+        Tbl.replace copies st c;
+        Tbl.replace stages e st
+    | _ -> ()
+  in
+  let is_output u =
+    op u = Op.After
+    && List.mem (op (nth u 0)) Op.[ Param; Extern; Buffer ]
+    && (List.compare_length_with (src u) 2 = 0 || is_disjoint u)
+    && only_output readers u (nth u 0)
+  in
   List.iter
-    (fun u ->
-      match held_stage readers u with
-      | Some st when not (Tbl.mem held st) ->
-          Tbl.replace held st (nth u 0);
-          Tbl.replace holders u st
-      | _ -> ())
+    (fun u -> if is_output u then List.iter (visit u) (List.tl (src u)))
     (src tsink);
-  if Tbl.length held = 0 then tsink
+  if Tbl.length copies = 0 then tsink
   else
-    let states = Tbl.create 4 in
-    let hold u x =
-      match (Tbl.find_opt held u, Tbl.find_opt holders u) with
-      | Some b, _ ->
-          let over = List.tl (src x) in
-          let at = apply_movement_op (shape b) (Reshape (shape u)) over in
-          let state = after b [ end_ (store (index b at) (nth x 0)) over ] in
-          Tbl.replace states u state;
-          reshape state (shape u)
-      | None, Some st -> Tbl.find states st
+    let ends = Tbl.create 4 in
+    let place u x =
+      match (Tbl.find_opt copies u, Tbl.find_opt stages u) with
+      | Some c, _ ->
+          let over = List.tl (src x) and s = shape u in
+          let target b =
+            index b (apply_movement_op (shape b) (Reshape s) over)
+          in
+          let buf, targets =
+            match c with
+            | Held b -> (b, [ target b ])
+            | Beside b ->
+                let own = alloc ?device:(device u) s (dtype u) in
+                (base own, [ index own over; target b ])
+          in
+          let e = written x (nth x 0) targets in
+          Tbl.replace ends u e;
+          reshape (after buf [ e ]) s
+      | None, Some st -> Tbl.find ends st
       | None, None -> x
     in
-    rebuild hold tsink
-
-(* Storage *)
+    rebuild place tsink
 
 let stage_to_store st =
   match (arg st, src st) with
@@ -544,10 +576,21 @@ let stage_to_store st =
       let buf = alloc ~device (shape st) (dtype stored) in
       if is_invalid value then Some buf
       else
-        let written = end_ (store (index buf over) stored) over in
-        let state = view_as (after (base buf) [ written ]) (shape st) in
+        let e = written st stored [ index buf over ] in
+        let state = view_as (after (base buf) [ e ]) (shape st) in
         Some (cast state (dtype st))
   | _ -> None
+
+(* The graph with its kept stages stored, so that they share loops as stores do
+   ({!Loops.join_stores}). Their reads keep an index an axis, which simplifies
+   once its ranges are replaced ({!Fusion.fuse}). *)
+let store_kept tsink =
+  let stored u x =
+    if op u = Op.Stage && is_kept u then
+      Option.value (stage_to_store x) ~default:x
+    else x
+  in
+  rebuild stored (store_copied ~which:is_kept tsink)
 
 (* A store whose value reads its destination at another index than the one it
    writes would overwrite elements the value has yet to read: the value is
@@ -739,6 +782,7 @@ let get_kernel_graph ~cores tsink =
       (fun (d, (c : Heuristic.cores)) -> if c.at_once then Some d else None)
       cores
   in
+  let first = unique_num () in
   let fuse u = Fusion.store_scalars (Fusion.fuse ~threads fresh u) in
   let tsink =
     insert_stages (Mapped.store tsink)
@@ -754,7 +798,7 @@ let get_kernel_graph ~cores tsink =
               Simplify.pm_reduce_simplify;
             ])
     |> Loops.store_reductions ~cores fresh
-    |> Loops.join_stores |> Loops.share_reductions |> fuse
+    |> store_kept |> Loops.join_stores |> Loops.share_reductions |> fuse
   in
   (* Without optimisations a row kernel would reduce its row again at each
      output. *)
@@ -766,8 +810,7 @@ let get_kernel_graph ~cores tsink =
       | _, [] -> (tsink, [])
       | tsink, rows -> (fuse tsink, rows)
   in
-  let tsink = hold_stages tsink in
-  let first = unique_num () in
+  let tsink = store_copied ~which:is_removable tsink in
   let tsink = top_down () (pm_stage_to_store ~first fresh) tsink in
   let tsink = top_down () (pm_split_kernels ~cores ~rows) tsink in
   if Setting.value Setting.spec <> 0 then

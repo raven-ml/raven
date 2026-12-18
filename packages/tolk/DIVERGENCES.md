@@ -3535,7 +3535,10 @@ driver signals its own (D146).
   share is indexed alike and computed once.
 
   Stores: once the graph is simplified and before its stages are decided, the
-  stores that have a loop are grouped. Two join when:
+  stages it came with become stores (`Rangeify.store_kept`), and the stores that
+  have a loop are grouped. The value of such a stage that another node reads too
+  takes a removable stage both read (`Rangeify.insert_stages`), where tinygrad
+  computes it in the stage and stages it for the others. Two join when:
   - they run over ranges of the same sizes, on one device, and write different
     storage;
   - they read, through one another, a removable stage both read;
@@ -3591,20 +3594,24 @@ driver signals its own (D146).
   end; tinygrad does so only for an end at a different depth. No recorded
   kernel has such ends.
 - **Reason:** for stores, (d): `Nx_wide`'s high and low parts and rune's
-  gradients of several arguments share one chain; without the grouping,
-  rune's `compile/special/betainccinv-grad-f32` row ran 593 kernels in place
-  of one, with a first call of 29.7 s against 6.1 s on fudge. Through views,
-  (b): rune's fully sharded training (RFC 0005's memory bound), where grouped
-  slices were all live at once. The check costs kernel graphs up to 2% more
-  words (tolk's `*/kernel_graph` rows). For reductions, (d):
-  rune's reverse mode sums one reduction per broadcasting operation; on
-  fudge, rune's `Jit/grad-broadcast-radius-float64-104x104` takes 215 us as
-  one loop against 383 us as 28. For products a core takes, (d): `Postrange`'s
-  `use_wmma` takes a core for one reduction over its K, so a kernel of
-  several products runs each without one; tessera's distillation step on an
-  RTX 5000 Ada spent 596 ms of 1.55 s in the in-projection's input
-  gradient, three products of one cotangent in one SIMT kernel. Splitting
-  them is owed its GPU measurement.
+  gradients of several arguments share one chain, and the real and imaginary
+  parts of each step of `Nx.fft`, stages of their own, one product: kept apart
+  they took rune's `Jit/fft-4096` 131 us against 76 us on mochi. Without the
+  grouping, rune's `compile/special/betainccinv-grad-f32` row ran 593 kernels in
+  place of one, with a first call of 29.7 s against 6.1 s on fudge. Through
+  views, (b): rune's fully sharded training (RFC 0005's memory bound), where
+  grouped slices were all live at once. The check costs kernel graphs up to 2%
+  more words (tolk's `*/kernel_graph` rows). For reductions, (d): rune's reverse
+  mode sums one reduction per broadcasting operation; on fudge, rune's
+  `Jit/grad-broadcast-radius-float64-104x104` takes 215 us as one loop against
+  383 us as 28, and on mochi the gradient of kaun's
+  `Attention/causal-8x256x64-grad-compiled` sums its value products and its rows
+  in one loop, 0.93 ms against 1.1. For products a core takes, (d):
+  `Postrange`'s `use_wmma` takes a core for one reduction over its K, so a
+  kernel of several products runs each without one; tessera's distillation step
+  on an RTX 5000 Ada spent 596 ms of 1.55 s in the in-projection's input
+  gradient, three products of one cotangent in one SIMT kernel. Splitting them
+  is owed its GPU measurement.
 - **Pinned by:** for stores, the Rangeify suite (`test/codegen/rangeify`):
   `get_kernel_graph › outputs that share a computation` (every test, `slices of
   one product through two views run as two kernels`, `slices that also share a
@@ -9636,7 +9643,8 @@ D466.
   storage; an assign of a value another reader stores apart copies it:
   `out.assign(c)` of a contraction `c` realized with `c.sum()` is 4 kernels, `c`
   realized with its sum 3.
-- **tolk:** `Rangeify.hold_stages`, through `Rangeify.held_stage`.
+- **tolk:** `Rangeify.store_copied`, through `Rangeify.copied_stage` and
+  `Rangeify.only_output`.
 - **Differs:** a stage that an item of the graph, `AFTER(b, STORE(b, s))`,
   stores whole into `b`, in the stage's order, at its type and device, is stored
   into `b` where `b` is storage that nothing else in the graph reads or writes,
@@ -9647,23 +9655,34 @@ D466.
   maximum folds to the sum, keeps its own storage: dropped with its only reader,
   its store would be lost. A stage stored narrower than its readers read it
   (`Ops.widens`) keeps its storage. Where tinygrad stores the stage apart and
-  copies it into `b`, tolk writes `b` once. tinygrad's own fix, every reader of
-  a returned value reading its output, belongs to rune's lowering, where it
-  would make a reader of a cheap value read the whole output and wait for the
-  output's kernel; the rule acts only where rangeify stores the value anyway.  A
-  stage the graph holds before rangeify, `Ops.contiguous`'s, is one such stage.
+  copies it into `b`, tolk writes `b` once. Where `b` is a part of an output of
+  several disjoint writes (`Ops.after_disjoint`), which takes a state once,
+  after them all, or where something else reads the output once stored, the
+  stage keeps its storage and the kernel that computes it writes `b` beside it.
+  tinygrad's own fix, every reader of a returned value reading its output,
+  belongs to rune's lowering, where it would make a reader of a cheap value read
+  the whole output and wait for the output's kernel; the rule acts only where
+  rangeify stores the value anyway. A stage the graph holds before rangeify,
+  `Ops.contiguous`'s, is one such stage.
 - **Reason:** (d): rune hands tolk each output as such a store into fresh
   storage, and its readers read the value, so a returned value that another
   reader needs stored was copied whole into its output. On fudge's RTX 5000
   Ada, rune's `Cuda/logits-and-loss-2048x1024x8192` takes 2.06 ms copied and
-  1.83 stored once.
+  1.83 stored once. A value reduced across devices is stored in each device's
+  part of the result and read by the others: copied, a gather along a cut axis
+  ran two more kernels over two devices.
 - **Pinned by:** the `Tolk.Schedule` suite's `create_linear_with_vars ›
   outputs that hold a stored value`; the Rangeify suite's `get_kernel_graph ›
   writes what its tensor graph writes › for a generated function`, whose
-  programs return values along the way, and its examples `[2], then sum 0,
-  expand, max 0` and `[4; 4], then sum 1, return, x - sum 0`; rune's
+  programs return values along the way, its examples `[2], then sum 0,
+  expand, max 0` and `[4; 4], then sum 1, return, x - sum 0`, and the
+  hand-built programs that return a stage (`a product of a two-sum's stages …,
+  one returned`, `a returned stage of one column read by another`, `row sums
+  returned as a column and read twice`); rune's
   `Rune.jit on a GPU › a reduction another reads › returned too is stored
-  once`; the row above.
+  once` and `Rune.jit over several devices › several devices › partials › a
+  fold, scan, gather or scatter over a cut axis gives eager's bits in programs
+  that do not grow`; the row above.
 
 ## D479. A reduce starved of threads groups past 2048 outputs
 
