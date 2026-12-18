@@ -23,29 +23,6 @@ let convert ~display tex =
 let math body = "<math>" ^ body ^ "</math>"
 let block body = "<math display=\"block\">" ^ body ^ "</math>"
 
-(* [occurrences ~sub s] is how many times [sub] occurs in [s]. *)
-let occurrences ~sub s =
-  let n = String.length sub in
-  let rec go i k =
-    if i + n > String.length s then k
-    else if String.sub s i n = sub then go (i + n) (k + 1)
-    else go (i + 1) k
-  in
-  go 0 0
-
-(* [without ~sub s] is [s] without its occurrences of [sub]. *)
-let without ~sub s =
-  let n = String.length sub in
-  let b = Buffer.create (String.length s) in
-  let rec go i =
-    if i >= String.length s then Buffer.contents b
-    else if i + n <= String.length s && String.sub s i n = sub then go (i + n)
-    else (
-      Buffer.add_char b s.[i];
-      go (i + 1))
-  in
-  go 0
-
 (* Pieces of the shapes the interface states. *)
 
 let mi s = strf "<mi>%s</mi>" s
@@ -704,14 +681,16 @@ let laws =
               failf "%S fails at %d-%d: %s" tex e.first e.last e.message
           | Ok { pieces = []; mathml; _ } ->
               cover "whole" true;
-              equal int 1 (occurrences ~sub:"<math>" mathml)
+              equal int 1
+                (String.find_all ~sub:"<math>" (fun _ n -> n + 1) mathml 0)
           | Ok { pieces; mathml; width } ->
               cover "cut" true;
               let joined =
                 String.concat ""
                   (List.map (fun (p : Quill_math.formula) -> p.mathml) pieces)
               in
-              equal string mathml (without ~sub:"</math><math>" joined);
+              equal string mathml
+                (String.replace_all ~sub:"</math><math>" ~by:"" joined);
               List.iter
                 (fun (p : Quill_math.formula) ->
                   equal int 0 (List.length p.pieces);

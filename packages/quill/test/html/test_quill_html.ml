@@ -35,16 +35,7 @@ let messages ?book ?link t =
   List.map (fun (e : Quill_doc.error) -> e.message) (errors ?book ?link t)
 
 (* [occurrences ~sub s] is the positions of [sub] in [s]. *)
-let occurrences ~sub s =
-  let n = String.length sub in
-  let rec loop i acc =
-    if i + n > String.length s then List.rev acc
-    else if String.sub s i n = sub then loop (i + n) (i :: acc)
-    else loop (i + 1) acc
-  in
-  loop 0 []
-
-let contains_sub ~sub s = occurrences ~sub s <> []
+let occurrences ~sub s = List.rev (String.find_all ~sub List.cons s [])
 
 let escape s =
   let b = Buffer.create (String.length s) in
@@ -276,9 +267,9 @@ let highlight =
           equal string s (text_of_html (Quill_html.highlight s)));
       prop "keeps the text of OCaml" ocaml (fun s ->
           let h = Quill_html.highlight s in
-          cover "a comment" (contains_sub ~sub:"hl-comment" h);
-          cover "a string" (contains_sub ~sub:"hl-string" h);
-          cover "a keyword" (contains_sub ~sub:"hl-keyword" h);
+          cover "a comment" (String.includes ~affix:"hl-comment" h);
+          cover "a string" (String.includes ~affix:"hl-string" h);
+          cover "a keyword" (String.includes ~affix:"hl-keyword" h);
           equal string s (text_of_html h));
       cases "colours a token of its kind as one span" ~id:fst tokens
         (fun (s, kind) ->
@@ -1400,7 +1391,7 @@ let math =
         (fun () ->
           let tab tex =
             let body = (page ("# T\n\n```math\n" ^ tex ^ "\n```\n")).body in
-            contains_sub ~sub:"tabindex" body
+            String.includes ~affix:"tabindex" body
           in
           let sum n = String.concat "+" (List.init n (fun _ -> "x")) in
           equal ~msg:"x" bool false (tab "x");
@@ -1548,7 +1539,9 @@ let one_line =
 let caption_text = pieces (without [ '`'; '"'; '\n'; '\r' ] nasty_pieces)
 
 let tricky s =
-  List.exists (fun sub -> contains_sub ~sub s) [ "<"; "&"; "\""; "</"; "-->" ]
+  List.exists
+    (fun affix -> String.includes ~affix s)
+    [ "<"; "&"; "\""; "</"; "-->" ]
 
 (* [elements ~start ~stop h] is the text of each part of [h] between [start] and
    the next [stop]. *)
@@ -1556,7 +1549,7 @@ let elements ~start ~stop h =
   List.map
     (fun i ->
       let i = i + String.length start in
-      let j = List.find (fun j -> j >= i) (occurrences ~sub:stop h) in
+      let j = Option.get (String.find_first ~sub:stop ~start:i h) in
       text_of_html (String.sub h i (j - i)))
     (occurrences ~sub:start h)
 

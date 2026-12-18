@@ -18,23 +18,7 @@
 let strf = Printf.sprintf
 let read file = In_channel.with_open_bin file In_channel.input_all
 
-let find ?(from = 0) sub s =
-  let n = String.length sub in
-  let rec go i =
-    if i + n > String.length s then None
-    else if String.sub s i n = sub then Some i
-    else go (i + 1)
-  in
-  go from
-
-(* [all sub s] is the positions of [sub] in [s]. *)
-let all sub s =
-  let rec go from acc =
-    match find ~from sub s with
-    | None -> List.rev acc
-    | Some i -> go (i + 1) (i :: acc)
-  in
-  go 0 []
+let all sub s = List.rev (String.find_all ~sub List.cons s [])
 
 let policy page =
   let key = "<meta http-equiv=\"Content-Security-Policy\" content=\"" in
@@ -69,7 +53,7 @@ let scripts page =
       Error (strf "a script with attributes at byte %d" i)
     else
       let start = tag_end + 1 in
-      match find ~from:start "</script>" page with
+      match String.find_first ~sub:"</script>" ~start page with
       | Some _ when is_data -> Ok None
       | Some stop -> Ok (Some (String.sub page start (stop - start)))
       | None -> Error (strf "an unclosed script at byte %d" i)

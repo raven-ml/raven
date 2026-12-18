@@ -74,25 +74,19 @@ let split_head s =
   | status :: fields ->
       let status = Scanf.sscanf status "HTTP/1.1 %d" Fun.id in
       let field l =
-        match String.index_opt l ':' with
+        match String.split_first ~sep:":" l with
         | None -> None
-        | Some i ->
-            Some
-              ( String.lowercase_ascii (String.sub l 0 i),
-                String.trim (String.sub l (i + 1) (String.length l - i - 1)) )
+        | Some (name, value) ->
+            Some (String.lowercase_ascii name, String.trim value)
       in
       (status, List.filter_map field fields)
 
 let parse s =
-  let crlf = "\r\n\r\n" in
-  let rec find i =
-    if i + 4 > String.length s then failf "%S has no end of head" s
-    else if String.sub s i 4 = crlf then i
-    else find (i + 1)
-  in
-  let i = find 0 in
-  let status, headers = split_head (String.sub s 0 i) in
-  { status; headers; body = String.sub s (i + 4) (String.length s - i - 4) }
+  match String.split_first ~sep:"\r\n\r\n" s with
+  | None -> failf "%S has no end of head" s
+  | Some (head, body) ->
+      let status, headers = split_head head in
+      { status; headers; body }
 
 (* [exchange port raw] sends the bytes [raw] and reads the response, until the
    server closes the connection. *)
@@ -144,15 +138,6 @@ let header r name = List.assoc_opt name r.headers
 
 let cell_start i = strf "<div class=\"cell\" data-cell=\"%d\"" i
 
-let find_from s i sub =
-  let n = String.length sub in
-  let rec go i =
-    if i + n > String.length s then None
-    else if String.sub s i n = sub then Some i
-    else go (i + 1)
-  in
-  go i
-
 let at s i sub =
   i + String.length sub <= String.length s
   && String.sub s i (String.length sub) = sub
@@ -175,7 +160,7 @@ let element_end page a =
 (* [cells page] is the element of each cell in the HTML [page]. *)
 let cells page =
   let rec go i acc =
-    match find_from page 0 (cell_start i) with
+    match String.find_first ~sub:(cell_start i) page with
     | None -> List.rev acc
     | Some a -> (
         match element_end page a with
@@ -187,29 +172,12 @@ let cells page =
 (* [cut element start stop] is [element] without each run from [start] to the
    next [stop]. *)
 let rec cut element start stop =
-  match find_from element 0 start with
+  match String.split_first ~sep:start element with
   | None -> element
-  | Some a -> (
-      match find_from element a stop with
+  | Some (before, tail) -> (
+      match String.split_first ~sep:stop tail with
       | None -> failf "%S does not end in %S" start element
-      | Some b ->
-          let b = b + String.length stop in
-          cut
-            (String.sub element 0 a
-            ^ String.sub element b (String.length element - b))
-            start stop)
-
-(* [cut_attr element start] is [element] without each attribute that starts with
-   [start], such as an error's [id]. *)
-let rec cut_attr element start =
-  match find_from element 0 start with
-  | None -> element
-  | Some a ->
-      let b = String.index_from element (a + String.length start) '"' + 1 in
-      cut_attr
-        (String.sub element 0 a
-        ^ String.sub element b (String.length element - b))
-        start
+      | Some (_, after) -> cut (before ^ after) start stop)
 
 (* [text_of html] is the text of [html], its tags removed and its character
    references read. *)
@@ -240,10 +208,10 @@ let text_of html =
    does, without the underline of its error. *)
 let plain_code element =
   let open_code = "<pre class=\"code\"" and close = "</code></pre>" in
-  match find_from element 0 open_code with
+  match String.find_first ~sub:open_code element with
   | None -> element
   | Some a ->
-      let b = Option.get (find_from element a close) in
+      let b = Option.get (String.find_first ~sub:close ~start:a element) in
       let start = String.index_from element a '>' + 1 in
       let code = String.sub element start (b - start) in
       let source = text_of code in
@@ -258,41 +226,36 @@ let plain_code element =
    tab stop. *)
 let outputs element =
   let element = plain_code element in
-  let element = cut_attr element " aria-describedby=\"" in
-  let element = cut_attr element " id=\"error-" in
+  let element = cut element " aria-describedby=\"" "\"" in
+  let element = cut element " id=\"error-" "\"" in
   let element = cut element "<div class=\"input\"" "</div>\n" in
   let element = cut element "<span class=\"tools\">" "</button></span>" in
   let element = cut element "<span class=\"time\">" "</span>" in
-  let element = cut element "<p class=\"state\"></p>\n" "\n" in
+  let element =
+    String.replace_all ~sub:"<p class=\"state\"></p>\n" ~by:"" element
+  in
   let element = cut element "<div class=\"insert\">" "</div>\n" in
   let group = " role=\"group\" aria-label=\"" in
   let element =
-    match find_from element 0 group with
+    match String.split_first ~sep:group element with
     | None -> element
-    | Some i -> (
-        match find_from element (i + String.length group) "\"" with
+    | Some (before, tail) -> (
+        match String.split_first ~sep:"\"" tail with
         | None -> element
-        | Some j ->
-            String.sub element 0 i
-            ^ String.sub element (j + 1) (String.length element - j - 1))
+        | Some (_, after) -> before ^ after)
   in
   let code = "<pre class=\"code\"" in
-  match find_from element 0 code with
-  | None -> element
-  | Some i ->
-      let j = i + String.length code in
-      String.sub element 0 j ^ " tabindex=\"0\""
-      ^ String.sub element j (String.length element - j)
+  String.replace_first ~sub:code ~by:(code ^ " tabindex=\"0\"") element
 
 let marked element =
   let head = String.sub element 0 (String.index element '\n') in
-  Option.is_some (find_from head 0 "data-mark=")
+  String.includes ~affix:"data-mark=" head
 
 (* [mark_of element] is the cell's [data-mark], or [""]. *)
 let mark_of element =
   let head = String.sub element 0 (String.index element '\n') in
   let attr = "data-mark=\"" in
-  match find_from head 0 attr with
+  match String.find_first ~sub:attr head with
   | None -> ""
   | Some i ->
       let i = i + String.length attr in
@@ -708,7 +671,7 @@ let images =
       let page = image_page ~setup img in
       let data = "data:image/png;base64," ^ base64_of secret_bytes in
       equal ~msg:"the image's bytes are in the page" bool shown
-        (Option.is_some (find_from page 0 data)))
+        (String.includes ~affix:data page))
 
 (* Events *)
 
@@ -729,11 +692,9 @@ let chunk = Bytes.create 65536
 let take e sep ~within =
   let deadline = Unix.gettimeofday () +. within in
   let rec go () =
-    match find_from e.pending 0 sep with
-    | Some i ->
-        let s = String.sub e.pending 0 i in
-        let rest = i + String.length sep in
-        e.pending <- String.sub e.pending rest (String.length e.pending - rest);
+    match String.split_first ~sep e.pending with
+    | Some (s, rest) ->
+        e.pending <- rest;
         s
     | None -> (
         let left = deadline -. Unix.gettimeofday () in
@@ -864,7 +825,7 @@ let open_gate gate = write gate "go\n"
 (* [printed html (name, data)] holds of a [cell] event whose element holds
    [html], which outputs and not the cell's code hold. *)
 let printed html (name, data) =
-  name = "cell" && Option.is_some (find_from data 0 html)
+  name = "cell" && String.includes ~affix:html data
 
 let streaming =
   test "A running cell streams its outputs" @@ fun () ->
@@ -973,9 +934,7 @@ let stop_before =
   release ();
   settle l;
   match cells (page l) with
-  | [ c ] ->
-      equal ~msg:"the cell ran" bool false
-        (Option.is_some (find_from c 0 "<samp>ran"))
+  | [ c ] -> not_contains ~msg:"the cell ran" ~sub:"<samp>ran" c
   | cs -> failf "the page has %d cells" (List.length cs)
 
 let stop_late =
@@ -991,9 +950,7 @@ let stop_late =
   posted l "/run" "1";
   settle l;
   match cells (page l) with
-  | [ _; c ] ->
-      equal ~msg:"the cell ran" bool true
-        (Option.is_some (find_from c 0 "<samp>ran"))
+  | [ _; c ] -> contains ~msg:"the cell ran" ~sub:"<samp>ran" c
   | cs -> failf "the page has %d cells" (List.length cs)
 
 (* A cell that takes SIGINT from quill, as C code that does not return. *)
@@ -1354,16 +1311,16 @@ let unmarked_is_fresh =
   cover "the page added or deleted a cell"
     (List.exists (function Add _ | Delete _ -> true | _ -> false) actions);
   cover "a set reached a cell that read it"
-    (List.exists (fun c -> Option.is_some (find_from c 0 "n = 5 here")) live);
+    (List.exists (String.includes ~affix:"n = 5 here") live);
   cover "a cell that ran is unmarked"
     (List.exists
-       (fun c -> (not (marked c)) && Option.is_some (find_from c 0 "<samp>"))
+       (fun c -> (not (marked c)) && String.includes ~affix:"<samp>" c)
        live);
   (* Before any run, a cell without outputs shows none of a run's, and Law 1
      says nothing of it. *)
   let counts c =
     ran
-    || Option.is_none (find_from (outputs c) 0 "<div class=\"outputs\"></div>")
+    || not (String.includes ~affix:"<div class=\"outputs\"></div>" (outputs c))
   in
   let compared = List.filteri (fun i _ -> i < List.length fresh) live in
   List.iteri
@@ -1378,8 +1335,8 @@ let unmarked_is_fresh =
          stale too. *)
       let failed =
         let c = List.nth live k in
-        Option.is_some (find_from c 0 "Exception: Failure")
-        && Option.is_none (find_from c 0 "data-mark=\"stale\"")
+        String.includes ~affix:"Exception: Failure" c
+        && not (String.includes ~affix:"data-mark=\"stale\"" c)
       in
       let below = List.filteri (fun i _ -> i > k) live in
       cover "a cell below a failure is blocked" (failed && below <> []);
@@ -2243,8 +2200,6 @@ let fifo () =
   Unix.mkfifo gate 0o600;
   gate
 
-let has sub s = Option.is_some (find_from s 0 sub)
-
 (* Running *)
 
 (* A cell that counts its runs in the file [name]. *)
@@ -2455,11 +2410,9 @@ let queued =
 
 (* [replace s a b] is [s] with its first [a] replaced by [b]. *)
 let replace s a b =
-  match find_from s 0 a with
+  match String.split_first ~sep:a s with
   | None -> failf "%S holds no %S" s a
-  | Some i ->
-      let j = i + String.length a in
-      String.sub s 0 i ^ b ^ String.sub s j (String.length s - j)
+  | Some (before, after) -> before ^ b ^ after
 
 let initial =
   cases "An unopened page marks the stored outputs once the file changed"
@@ -2553,15 +2506,6 @@ let prose_source =
   "# Notebook\n\nIntro.\n\n" ^ cell counting ^ "\nMiddle.\n\n"
   ^ cell "let y = 2" ^ "\nEnd.\n"
 
-let replaced s a b =
-  match find_from s 0 a with
-  | None -> failf "%S holds no %S" s a
-  | Some i ->
-      String.sub s 0 i ^ b
-      ^ String.sub s
-          (i + String.length a)
-          (String.length s - i - String.length a)
-
 (* A prose edit runs nothing and marks nothing, and the page shows the block as
    a static page renders it. *)
 let prose_written =
@@ -2576,7 +2520,7 @@ let prose_written =
     (Some (hex (read (nb l))))
     (header r "x-quill-digest");
   equal ~msg:"the file" string
-    (replaced ran "Middle." "Middle, *edited*.")
+    (replace ran "Middle." "Middle, *edited*.")
     (read (nb l));
   settle l;
   equal ~msg:"runs" string "x" (runs l "runs");
@@ -2779,7 +2723,7 @@ let placed =
   | [ a; c; e; d ] ->
       contains ~sub:"val a : int = 1" a;
       contains ~sub:"val c : int = 3" c;
-      equal ~msg:"outputs of the added cell" bool false (has "<samp>" e);
+      not_contains ~msg:"outputs of the added cell" ~sub:"<samp>" e;
       contains ~sub:"val d : int = 4" d
   | cs -> failf "the page has %d cells" (List.length cs)
 
@@ -2800,7 +2744,9 @@ let placed_running =
   let _, data =
     until e (fun (n, d) -> n = "page" && List.length (cells d) = 5)
   in
-  let running = List.map (has "data-mark=\"running\"") (cells data) in
+  let running =
+    List.map (String.includes ~affix:"data-mark=\"running\"") (cells data)
+  in
   equal ~msg:"running" (list bool) [ false; true; false; false; false ] running;
   contains ~sub:"<samp>before" (List.nth (cells data) 1);
   open_gate gate;
@@ -2809,7 +2755,7 @@ let placed_running =
   | [ _; g; d; _; _ ] ->
       contains ~sub:"before\nafter\n</samp>" g;
       contains ~sub:"data-mark=\"stale\"" g;
-      equal ~msg:"outputs of cell 3" bool false (has "<samp>" d)
+      not_contains ~msg:"outputs of cell 3" ~sub:"<samp>" d
   | cs -> failf "the page has %d cells" (List.length cs)
 
 (* A notebook keeps its mode through an edit. *)
@@ -2847,7 +2793,7 @@ let changed_while_running =
   change l (source ^ " (* changed *)");
   let _, data =
     until e (fun (n, d) ->
-        n = "page" && Option.is_some (find_from d 0 "(* changed *)"))
+        n = "page" && String.includes ~affix:"(* changed *)" d)
   in
   let running = List.nth (cells data) 1 in
   contains ~msg:"while it runs" ~sub:"data-mark=\"running\"" running;
@@ -3009,9 +2955,8 @@ let island_route =
           let e = events l in
           Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
           opened e;
-          let without =
-            String.sub island_notebook 0
-              (Option.get (find_from island_notebook 0 "```html"))
+          let without, _ =
+            Option.get (String.split_first ~sep:"```html" island_notebook)
           in
           write (nb l) without;
           ignore (until e (fun ev -> ev = ("file", hex without)));
@@ -3046,10 +2991,12 @@ let island_route =
           (* The frame's name and the still, as cell 0's element shows them. *)
           let shown () =
             let p = page l in
-            let from = Option.get (find_from p 0 (cell_start 0)) in
-            let upto = Option.get (find_from p from (cell_start 1)) in
+            let from = Option.get (String.find_first ~sub:(cell_start 0) p) in
+            let upto =
+              Option.get (String.find_first ~sub:(cell_start 1) ~start:from p)
+            in
             let after key =
-              match find_from p from key with
+              match String.find_first ~sub:key ~start:from p with
               | Some i when i < upto ->
                   let start = i + String.length key in
                   String.sub p start (String.index_from p start '"' - start)
