@@ -3722,9 +3722,66 @@ let metrics_tests =
         ];
     ]
 
+(* Hold a reading until both finishers are waiting for it or have returned. The
+   first reading runs in the caller, the next on the sampler thread. *)
+let finish_together (_, call) =
+  let store = new_store () in
+  let s = start store in
+  let entered = Semaphore.Binary.make false
+  and resume = Semaphore.Binary.make false in
+  let reading, _, _ =
+    counting (fun n ->
+        if n <> call then []
+        else begin
+          Semaphore.Binary.release entered;
+          Semaphore.Binary.acquire resume;
+          [ ("sys/x", 7.) ]
+        end)
+  in
+  let sample () = Session.sample s ~every:0.001 [ reading ] in
+  let caller =
+    if call = 1 then Some (Domain.spawn sample)
+    else (
+      sample ();
+      None)
+  in
+  Semaphore.Binary.acquire entered;
+  let waiting = Atomic.make 0 in
+  let finish () =
+    let ready = Semaphore.Binary.make false in
+    let signal () = Semaphore.Binary.release ready in
+    let d =
+      Domain.spawn (fun () ->
+          Fun.protect ~finally:signal (fun () ->
+              Session.finish_waiting
+                ~waiting:(fun () ->
+                  Atomic.incr waiting;
+                  signal ())
+                s))
+    in
+    Semaphore.Binary.acquire ready;
+    d
+  in
+  let a = finish () in
+  let b = finish () in
+  Semaphore.Binary.release resume;
+  Option.iter Domain.join caller;
+  Fun.protect ~finally:(fun () -> Domain.join b) (fun () -> Domain.join a);
+  equal ~msg:"both finishers waited" int 2 (Atomic.get waiting);
+  let run = reread store s in
+  equal status `Finished (Run.status run);
+  equal (list float_exact) [ 7. ]
+    (values_of (History.series (History.read run) "sys/x"));
+  equal ~msg:"start, reading and end" int 3
+    (List.length (lines (read_file (log_path run))))
+
 let sampling_tests =
   group "sampling"
     [
+      cases "concurrent finishes wait for the reading and end the run once"
+        ~id:fst
+        [ ("first call", 1); ("sampler thread", 2) ]
+        finish_together;
       test "readings are logged at the session's latest step" (fun () ->
           let store = new_store () in
           let s = start store in

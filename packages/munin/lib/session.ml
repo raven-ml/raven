@@ -29,7 +29,8 @@ type t = {
   mutable defs : (Metric.goal option * string option) Smap.t;
       (* each declared metric's goal and step metric *)
   store : Store.t;
-  mutable samplers : Thread.t list;
+  mutable samplers : int;
+  stopped : Condition.t;
   mutable failure : (exn * Printexc.raw_backtrace) option;
   buf : Buffer.t; (* each record is encoded here *)
 }
@@ -72,7 +73,6 @@ let ensure_open fn s =
           records written before it"
          fn s.id)
 
-(* [append s r] writes [r] under [s.mutex]. *)
 (* [append ?time s r] writes [r] under [s.mutex]. *)
 let append ?(time = Unix.gettimeofday ()) s r =
   let line = Record.encode ~buf:s.buf ~time r in
@@ -153,7 +153,8 @@ let make ~store ~dir ~id ~fd ~good =
     kinds = Smap.empty;
     accs = Smap.empty;
     defs = Smap.empty;
-    samplers = [];
+    samplers = 0;
+    stopped = Condition.create ();
     failure = None;
     buf = Buffer.create 256;
   }
@@ -363,17 +364,14 @@ let log_reading s pairs =
     | None -> ());
     let time = Unix.gettimeofday () in
     Mutex.protect s.mutex @@ fun () ->
-    if not s.finished then begin
-      List.iter
-        (fun (k, _) ->
-          if Smap.find_opt k s.kinds = Some `Metric then
-            invalid "Session.sample: a reading gave %S, a metric of run %s" k
-              s.id)
-        pairs;
-      let step = Atomic.get s.latest in
-      append ~time s (Record.Reading { step; values = pairs });
-      add_samples s `Reading ~step ~time pairs
-    end
+    List.iter
+      (fun (k, _) ->
+        if Smap.find_opt k s.kinds = Some `Metric then
+          invalid "Session.sample: a reading gave %S, a metric of run %s" k s.id)
+      pairs;
+    let step = Atomic.get s.latest in
+    append ~time s (Record.Reading { step; values = pairs });
+    add_samples s `Reading ~step ~time pairs
   end
 
 let call_reading s r =
@@ -386,8 +384,11 @@ let slice = 0.1
 let sample s ~every readings =
   if not (Float.is_finite every && every > 0.) then
     invalid "Session.sample: every %g is not positive and finite" every;
-  Mutex.protect s.mutex (fun () -> ensure_open "sample" s);
-  List.iter (call_reading s) readings;
+  let retire () =
+    Mutex.protect s.mutex @@ fun () ->
+    s.samplers <- s.samplers - 1;
+    if s.samplers = 0 then Condition.broadcast s.stopped
+  in
   let run () =
     let rec wait until =
       if Atomic.get s.stopping then false
@@ -418,8 +419,21 @@ let sample s ~every readings =
       Mutex.protect s.mutex (fun () ->
           if s.failure = None then s.failure <- Some (e, bt))
   in
-  let th = Thread.create run () in
-  Mutex.protect s.mutex (fun () -> s.samplers <- th :: s.samplers)
+  (* Count the sampler across the handoff from the first reading in the caller
+     to the background thread. Readings run outside the writer lock. *)
+  Mutex.protect s.mutex (fun () ->
+      ensure_open "sample" s;
+      if Atomic.get s.stopping then
+        invalid "Session.sample: the session is ending";
+      s.samplers <- s.samplers + 1);
+  try
+    List.iter (call_reading s) readings;
+    if Atomic.get s.stopping then retire ()
+    else ignore (Thread.create (fun () -> Fun.protect ~finally:retire run) ())
+  with e ->
+    let bt = Printexc.get_raw_backtrace () in
+    retire ();
+    Printexc.raise_with_backtrace e bt
 
 (* Files *)
 
@@ -481,14 +495,16 @@ let use_artifact s a =
 
 (* Ending *)
 
-let finish ?(status = `Finished) s =
-  let already = Mutex.protect s.mutex (fun () -> s.finished) in
-  if not already then begin
-    Atomic.set s.stopping true;
-    let samplers = Mutex.protect s.mutex (fun () -> s.samplers) in
-    List.iter Thread.join samplers;
+let finish_with ~waiting ~status s =
+  Mutex.protect s.mutex @@ fun () ->
+  Atomic.set s.stopping true;
+  if s.samplers > 0 then waiting ();
+  while s.samplers > 0 do
+    Condition.wait s.stopped s.mutex
+  done;
+  (* Only the first finisher to regain the lock ends the log and closes it. *)
+  if not s.finished then begin
     let hint_error =
-      Mutex.protect s.mutex @@ fun () ->
       Fun.protect ~finally:(fun () ->
           s.finished <- true;
           (* Closing releases the lock. *)
@@ -529,6 +545,9 @@ let finish ?(status = `Finished) s =
     | None -> ());
     Option.iter raise hint_error
   end
+
+let finish ?(status = `Finished) s = finish_with ~waiting:ignore ~status s
+let finish_waiting ~waiting s = finish_with ~waiting ~status:`Finished s
 
 let within s f =
   match f s with

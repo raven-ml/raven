@@ -126,10 +126,12 @@ val within : t -> (t -> 'a) -> 'a
 
 val finish : ?status:[ `Finished | `Failed of string | `Killed ] -> t -> unit
 (** [finish s] stops [s]'s samplers, waiting for a reading in progress,
-    writes the run's end with [status], syncs the log, writes the run's
-    statistics hint ({!Store_format.section-stats}) and releases the
-    lock. [status] defaults to [`Finished]. [s] is finished even if this
-    raises, and finishing a finished session does nothing.
+    including its first call in {!sample}, writes the run's end with [status],
+    syncs the log, writes the run's statistics hint
+    ({!Store_format.section-stats}) and releases the lock. [status] defaults to
+    [`Finished]. [s] is finished even if this raises, and finishing a finished
+    session does nothing. Concurrent calls wait for the same readings. Only the
+    call that ends the run reports a sampler failure.
 
     Raises what stopped a sampler ({!sample}), after it has written the
     end with [status]. Raises [Sys_error] if the hint cannot be written
@@ -229,8 +231,11 @@ val sample : t -> every:float -> reading list -> unit
     {!finish} raises the first exception that stopped a sampler of [s],
     [Invalid_argument] for a pair the format refuses.
 
-    Raises [Invalid_argument] if [every] is not positive and finite, and
-    what a reading's first call raises, other than [Sys_error]. *)
+    A reading must not finish its own session, since {!finish} waits for it.
+
+    Raises [Invalid_argument] if [every] is not positive and finite or [s] has
+    begun to finish, and what a reading's first call raises, other than
+    [Sys_error]. *)
 
 (** {1:files Files} *)
 
@@ -270,3 +275,11 @@ val log_artifact :
 val use_artifact : t -> Artifact.t -> unit
 (** [use_artifact s a] appends a [use] record: [s]'s run used the version
     [a]. *)
+
+(**/**)
+
+(* For tests. [finish_waiting ~waiting s] calls [waiting ()] once just before
+   [finish s] waits for a sampler. *)
+val finish_waiting : waiting:(unit -> unit) -> t -> unit
+
+(**/**)
