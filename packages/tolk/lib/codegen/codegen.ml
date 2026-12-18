@@ -18,27 +18,12 @@ let upto n = List.init n Fun.id
 let srcs u = List.tl (src u)
 let without_last l = List.rev (List.tl (List.rev l))
 let last l = List.hd (List.rev l)
-let index_ints u idx = index u (List.map int idx)
-
 let others dims n = List.filter (fun i -> not (List.mem i dims)) (upto n)
-
-(* The tuples of [List.map upto sizes], the last position varying fastest. *)
-let rec product = function
-  | [] -> [ [] ]
-  | n :: sizes ->
-      let tails = product sizes in
-      List.concat_map (fun i -> List.map (List.cons i) tails) (upto n)
 
 (* The columns of [rows], which are of one length. *)
 let rec transposed rows =
   if List.for_all List.is_empty rows then []
   else List.map List.hd rows :: transposed (List.map List.tl rows)
-
-let int_shape s =
-  List.map
-    (function
-      | Int n -> n | Sym _ -> invalid_arg "a symbolic axis has no lanes")
-    s
 
 (* After the parameters, one slot per name, and one parameter: a run binds a
    name to one value, which lies in the range of each variable of the name, so
@@ -166,9 +151,9 @@ let broadcast_and_devec_wmma b =
       List.map (fun u -> expand u (s @ [ last (shape u) ])) (src b)
     in
     let lane idx =
-      replace b ~src:(List.map (fun x -> index_ints x idx) expanded)
+      replace b ~src:(List.map (fun x -> Lanes.at x idx) expanded)
     in
-    let lanes = product (int_shape (without_last (shape b))) in
+    let lanes = Lanes.positions (Lanes.sizes (without_last (shape b))) in
     Some (reshape (stack (List.map lane lanes)) (shape b))
 
 (* A sum's identity is the zero accumulator a WMMA starts from: the running sum
@@ -262,17 +247,6 @@ let pm_expand_broadcast =
 let splat x =
   if is Op.Expand x && shape (nth x 0) = [] then Some (nth x 0) else None
 
-(* The [lanes] of a value of sizes [sizes], in the flat order of its permutation
-   by [order]. *)
-let permuted_lanes lanes sizes order =
-  let lanes = Array.of_list lanes in
-  let stride axis = Helpers.prod (List.drop (axis + 1) sizes) in
-  let strides = List.map stride order in
-  let at idx = List.fold_left2 (fun at st i -> at + (st * i)) 0 strides idx in
-  List.map
-    (fun idx -> lanes.(at idx))
-    (product (List.map (List.nth sizes) order))
-
 (* The lanes [x] holds in the flat order of its shape, if it is a view of values
    that move into a vector as a literal, memory or registers do: constants,
    loads, an accumulator's in register memory among them, lanes of vectors and
@@ -291,18 +265,18 @@ let rec lanes_of x =
   else if is Op.Expand x then
     match (lanes_of (nth x 0), marg x) with
     | Some l, Expand front when List.for_all known front ->
-        let copies = Helpers.prod (int_shape front) in
+        let copies = Helpers.prod (Lanes.sizes front) in
         Some (List.concat (List.init copies (fun _ -> l)))
     | _ -> None
   else if is Op.Permute x then
     match (lanes_of (nth x 0), marg x) with
     | Some l, Permute order ->
-        Some (permuted_lanes l (int_shape (shape (nth x 0))) order)
+        Some (Lanes.permuted l (Lanes.sizes (shape (nth x 0))) order)
     | _ -> None
   else
     match shape x with
     | [ Int m ] when is_elementwise x ->
-        Some (List.init m (fun k -> index_ints x [ k ]))
+        Some (List.init m (fun k -> Lanes.at x [ k ]))
     | _ -> None
 
 (* The vector [x] is of [n] lanes in the flat order of its shape, if it holds
@@ -330,7 +304,7 @@ let lanes_at x a w =
   if shape x = [] || is_invalid x then x
   else
     let lane k =
-      if is Op.Stack x then nth x (a + k) else index_ints x [ a + k ]
+      if is Op.Stack x then nth x (a + k) else Lanes.at x [ a + k ]
     in
     stack (List.init w lane)
 
@@ -350,7 +324,7 @@ let split_widths lanes n =
 let split_lanes lanes b src n =
   let chunk (a, chunks) w =
     let c = replace b ~src:(List.map (fun x -> lanes_at x a w) src) in
-    (a + w, List.rev_append (List.init w (fun k -> index_ints c [ k ])) chunks)
+    (a + w, List.rev_append (List.init w (fun k -> Lanes.at c [ k ])) chunks)
   in
   stack (List.rev (snd (List.fold_left chunk (0, []) (split_widths lanes n))))
 
@@ -362,7 +336,7 @@ let split_lanes lanes b src n =
    [lanes]: Clang's time grows faster than the lanes of the vectors it puts
    together. *)
 let vector_operation lanes b s =
-  let n = Helpers.prod (int_shape s) in
+  let n = Helpers.prod (Lanes.sizes s) in
   let operand x =
     if is_invalid (base x) then base x
     else
@@ -426,14 +400,14 @@ let rec index_lanes x =
         let front = match marg x with Expand s -> s | _ -> assert false in
         let lanes = index_lanes (nth x 0) in
         List.concat
-          (List.init (Helpers.prod (int_shape front)) (fun _ -> lanes))
+          (List.init (Helpers.prod (Lanes.sizes front)) (fun _ -> lanes))
     | Op.Permute ->
-        permuted_lanes
+        Lanes.permuted
           (index_lanes (nth x 0))
           (max_shape (nth x 0))
           (permute_arg x)
     | _ when shape x = [] -> [ x ]
-    | _ -> List.map (index_ints x) (product (int_shape (shape x)))
+    | _ -> List.map (Lanes.at x) (Lanes.positions (Lanes.sizes (shape x)))
 
 (* Elementwise operations, loads and stores of vectors compute each lane apart,
    except an elementwise operation on the [vectors] types of several distinct
@@ -447,7 +421,8 @@ let do_devectorize vectors lanes b =
   let on_vectors x = Dtype.mem (dtype x) vectors in
   let in_lanes x =
     Option.is_some (splat x)
-    || (on_vectors x && Option.is_some (in_order (Helpers.prod (int_shape s)) x))
+    || on_vectors x
+       && Option.is_some (in_order (Helpers.prod (Lanes.sizes s)) x)
   in
   if
     s = []
@@ -455,11 +430,11 @@ let do_devectorize vectors lanes b =
   then None
   else if
     is_elementwise b
-    && Helpers.prod (int_shape s) > 1
+    && Helpers.prod (Lanes.sizes s) > 1
     && on_vectors b
     && List.for_all (fun x -> invalid x || in_lanes x) (src b)
     && distinct_lanes
-         (Helpers.prod (int_shape s))
+         (Helpers.prod (Lanes.sizes s))
          (List.filter (fun x -> not (invalid x)) (src b))
   then vector_operation lanes b s
   else
@@ -502,14 +477,11 @@ let address_lanes e =
   let e' = go e in
   if e' == e then None else Some e'
 
-let is_shape_changing_bitcast u =
-  is Op.Bitcast u && not (List.equal Sint.equal (shape u) (shape (nth u 0)))
-
 (* A tensor core reads each operand as the stack of its lanes. A bitcast that
    changes the lane count stays whole: no lane of it is a lane of its source, so
    its stack of lanes is only itself again. *)
 let do_stack_wmma u =
-  let whole x = is Op.Stack x || is_shape_changing_bitcast x in
+  let whole x = is Op.Stack x || Lanes.is_shape_changing_bitcast x in
   if List.for_all (fun x -> whole x || is Op.Wmma x) (src u) then None
   else begin
     assert (ndim u = 1);
@@ -517,7 +489,7 @@ let do_stack_wmma u =
       if whole b then b
       else
         stack
-          (List.map (index_ints b)
+          (List.map (Lanes.at b)
              (List.map (fun i -> [ i ]) (upto (max_numel b))))
     in
     Some (replace u ~src:(List.map unpack (src u)))
@@ -547,7 +519,7 @@ let pm_vector_constants =
                 match List.map boolean (src c) with
                 | picks when List.for_all Option.is_some picks ->
                     let lane y i =
-                      if shape y = [] then y else index_ints y [ i ]
+                      if shape y = [] then y else Lanes.at y [ i ]
                     in
                     let lanes =
                       stack
@@ -617,7 +589,7 @@ let devectorizer2 =
             match shape (m "i") with
             | [ Int n ] ->
                 let lane k =
-                  let l = index_ints (m "i") [ k ] in
+                  let l = Lanes.at (m "i") [ k ] in
                   Option.value (address_lanes l) ~default:l
                 in
                 Some (index (m "b") [ stack (List.init n lane) ])
@@ -637,242 +609,12 @@ let devectorizer2 =
         rule (Upat.op Op.Reshape ~name:"x") (fun m ->
             let x = m "x" in
             match (marg x, shape (nth x 0)) with
-            | Reshape [], [ Int 1 ] -> Some (index_ints (nth x 0) [ 0 ])
+            | Reshape [], [ Int 1 ] -> Some (Lanes.at (nth x 0) [ 0 ])
             | _ -> None);
         rule
           (Upat.op Op.Index ~src:[ Upat.var "a"; Upat.var "i" ])
           (fun m -> selected_lane (m "a") (m "i"));
       ])
-
-(* Chains
-
-   A float sum adds at most [Chains.chain] terms into one running sum before
-   that sum is added into another: a sum's error bound grows with the longest
-   chain of roundings a term passes, and a running sum of [n] terms passes one
-   fewer. After the kernel's optimisations, which fix how many terms each
-   thread's accumulator takes, a float [Add] reduce whose serial ranges, its
-   unrolled lanes counted, take more than [chain] terms becomes an inner reduce
-   over its innermost ranges, at most [chain] terms from [+0], inside an outer
-   one over the rest, which adds the inner sums in order. Where the innermost
-   ranges that fit leave room, the next range splits at its greatest divisor
-   that fits: [4096] trips of [4] lanes are [64] blocks of [64] trips; where
-   none fills half the room, at the room, its last block padded.
-
-   A term so passes at most [chain] additions in its block, a tensor core's
-   step, which adds its products at once by aligning and truncating them,
-   counting [5/4] a product; then one per later block of its thread, a block at
-   least half the room, so at most [⌈t / 128⌉] blocks; then one per later
-   partial of its workgroup's [G] threads, at most [256], which a group adds in
-   order; then, where the scheduler splits a long sum into two kernels, those of
-   the second kernel's reduce of the partials, itself in blocks. With [t] terms
-   a thread, that is at most [⌈5 min(t, 256) / 4⌉ + ⌈t / 128⌉ + G - 2] before
-   the split, within [β(t G) = ⌈5 min(t G, 256) / 4⌉ + ⌈t G / 128⌉], the bound
-   the kernel contract states, for every [t] up to [2{^20}] and [G] up to [256],
-   and beyond, where [t G / 128] grows faster than [t / 128 + G]; with a split's
-   [s - 1] more, its [8] to [256] partials added in order, for the [32768] terms
-   and more the scheduler splits. Staging reads the same blocks ({!Chains}). *)
-
-(* The bounds a loop's bound [b] selects between: a literal, or each arm of a
-   selection between literals, as a uniform gate lifted onto a loop bounds it:
-   [where g n 0] runs [n] trips or none ({!lift_uniform_gates}). Any other bound
-   selects none that a literal states. *)
-let selected b =
-  if is_literal b then [ b ]
-  else if is Op.Where b && is_literal (nth b 1) && is_literal (nth b 2) then
-    [ nth b 1; nth b 2 ]
-  else []
-
-(* The most trips of [r], if its bound is a literal or selects between
-   literals. *)
-let trips r =
-  match selected (nth r 0) with
-  | [] -> None
-  | _ ->
-      let n = Bigint.succ (Dtype.Value.to_z (vmax r)) in
-      if Bigint.fits_int n then Some (Bigint.to_int n) else None
-
-(* The products a core adds into its accumulator at once. *)
-let rec core_terms x =
-  match (op x, arg x) with
-  | Op.Wmma, Wmma w ->
-      let _, _, k = w.dims in
-      k
-  | (Op.Reshape | Op.Permute | Op.Cast), _ -> core_terms (nth x 0)
-  | _ -> 1
-
-(* The terms one trip of [r]'s ranges adds: its unrolled lanes, which it reduces
-   in place, each a core's products where it is a core's. *)
-let lane_terms r =
-  let _, num_axes = reduce_arg r in
-  let lanes = List.take num_axes (max_shape (nth r 0)) in
-  List.fold_left ( * ) (core_terms (nth r 0)) lanes
-
-(* Whether [r] is a float sum whose running sums a thread holds on [ren]. *)
-let caps (ren : Renderer.t) r =
-  let op, _ = reduce_arg r in
-  let bytes =
-    List.fold_left
-      (fun n -> function Int k -> n * k | Sym _ -> n)
-      (Dtype.itemsize (dtype r))
-      (shape r)
-  in
-  Op.equal op Op.Add
-  && Dtype.is_float (dtype r)
-  && ((not ren.has_local) || bytes <= Chains.held)
-
-(* The innermost ranges of [r] whose trips fit [chain] with its lanes', and the
-   range after them with the trips left to fit, where there is one: [None] where
-   they all fit ({!Chains.cut}). *)
-let inner r =
-  let rs = Chains.innermost (srcs r) in
-  match Chains.cut ~lanes:(lane_terms r) (List.map trips rs) with
-  | None -> None
-  | Some (k, room) -> Some (List.take k rs, List.nth rs k, room)
-
-(* Each range a capped reduce must split, as [(range, trips, amount)]. Every
-   reduce over a range splits it alike, so that siblings still share a loop, at
-   the least room any of them leaves: a core's sum beside a plain one over the
-   same range takes the core's. A range splits at its greatest divisor that fits
-   where that is not 1 and fills at least half the room, else at the room,
-   padded: its last block's trips past the range read nothing and add [+0]. A
-   range of trips no literal states, as one a loaded count bounds, stays whole;
-   one a gate selects splits at its most trips. *)
-let splits ren sink =
-  let wanted = ref [] in
-  List.iter
-    (fun r ->
-      if is Op.Reduce r && caps ren r then
-        match inner r with
-        | Some (_, x, room) when room >= 2 && Option.is_some (trips x) -> (
-            match List.assq_opt x !wanted with
-            | Some least when least <= room -> ()
-            | _ -> wanted := (x, room) :: List.remove_assq x !wanted)
-        | _ -> ())
-    (toposort ~calls:Skip sink);
-  List.rev_map
-    (fun (x, room) ->
-      let n = Option.get (trips x) in
-      (x, n, Chains.divisor n room))
-    !wanted
-
-(* [sink] with the range [x] of [n] trips read in blocks of [d], at [o d + b]
-   for a range [o] of [⌈n / d⌉] trips and [b] of [d]. Where [d] does not divide
-   [n], the trips past [x]'s bound index no memory and add [+0] to each sum over
-   [x]. Where a gate selects [x]'s trips, [o]'s bound selects the blocks of
-   each, put in once the sums list [o] and [b]: flattened from [o d + b], the
-   ranges of [o]'s bound, which a gate reads, would be summed over too
-   ({!Simplify.pm_flatten_range}). *)
-let split ren sink (x, n, d) =
-  let blocks t =
-    const_like (nth x 0) (`Int (Bigint.of_int ((t + d - 1) / d)))
-  in
-  let o = replace x ~src:[ blocks n ] in
-  (* The block nests just inside the blocks, outside the ranges after them, so
-     that the terms keep the order of their memory. *)
-  let b =
-    range ~axis_type:(axis_type x) ~dtype:(dtype x) (Int d)
-      (axis_id x @ [ Chains.chain ])
-  in
-  let at = O.((o * int d) + b) in
-  let ts =
-    List.map (fun c -> Dtype.Value.to_int (vmax c)) (selected (nth x 0))
-  in
-  let sink =
-    if List.for_all (fun t -> t mod d = 0) ts then sink
-    else
-      let inside = O.(at < nth x 0) in
-      let zero u = const ~dtype:(dtype u) (identity_element Op.Add (dtype u)) in
-      let gate_index u =
-        if List.length (src u) = 2 && Nodes.mem x (ranges (nth u 1)) then
-          let i = nth u 1 in
-          let i = valid (get_idx i) O.(inside land get_valid i) in
-          Some (replace u ~src:[ nth u 0; i ])
-        else None
-      in
-      let gate_reduce u =
-        if caps ren u && List.memq x (srcs u) then
-          (* A product's operands are gated, so that it stays a product its sum
-             fuses. *)
-          let t = nth u 0 in
-          let t =
-            let gated a = where inside a (zero a) in
-            if is Op.Mul t then replace t ~src:(List.map gated (src t))
-            else gated t
-          in
-          Some (with_first u t)
-        else None
-      in
-      (* Every index over the range is gated, in any memory, and each sum over
-         it after its sources: rewritten bottom-up, a sum is built from its
-         gated loads, and a buffer that a trip writes and reads takes one gated
-         index for both. *)
-      graph_rewrite ~calls:Skip ~pass:Once ~ctx:() sink
-        (After_sources
-           (pm (fun () ->
-                [
-                  rule (Upat.op Op.Index ~name:"u") (fun m ->
-                      gate_index (m "u"));
-                  rule (Upat.op Op.Reduce ~name:"u") (fun m ->
-                      gate_reduce (m "u"));
-                ])))
-  in
-  let sink =
-    substitute
-      ~extra_pm:(Pattern_matcher.with_ctx Simplify.pm_flatten_range)
-      ~calls:Skip ~pass:Fixed_point sink
-      [ (x, at) ]
-  in
-  match ts with
-  | [ _ ] -> sink
-  | ts ->
-      let bound = nth x 0 in
-      let gated = replace bound ~src:(nth bound 0 :: List.map blocks ts) in
-      substitute ~calls:Skip ~pass:Fixed_point sink
-        [ (o, replace o ~src:[ gated ]) ]
-
-(* [sink] with each capped reduce of more than [chain] terms a thread nested.
-   Where a trip's lanes leave no room for a range, past [chain / 2], the inner
-   reduce takes no range: each trip's lanes sum from [+0], in blocks of [chain]
-   ([lower_reduce]), and the outer reduce adds them. *)
-let nest_chains ren sink =
-  let sink = List.fold_left (split ren) sink (splits ren sink) in
-  let nested r =
-    if not (is Op.Reduce r && caps ren r) then None
-    else
-      match inner r with
-      | Some (taken, _, room) when taken <> [] || room < 2 ->
-          let outer = List.filter (fun x -> not (List.memq x taken)) (srcs r) in
-          let op, _ = reduce_arg r in
-          Some (r, reduce (replace r ~src:(nth r 0 :: taken)) op outer)
-      | _ -> None
-  in
-  match List.filter_map nested (toposort ~calls:Skip sink) with
-  | [] -> sink
-  | subs -> substitute ~calls:Skip ~pass:Once sink subs
-
-(* The reduce under [x]'s reshapes and permutes, which the expander leaves
-   between an outer sum and its blocks. *)
-let rec under x =
-  match op x with
-  | Op.Reduce -> Some x
-  | Op.Reshape | Op.Permute -> under (nth x 0)
-  | _ -> None
-
-let unblocked ren sink =
-  let long r =
-    let outer =
-      match under (nth r 0) with Some x -> caps ren x | None -> false
-    in
-    let rngs = List.filter Chains.serial (srcs r) in
-    let ts = List.map trips rngs in
-    let lanes = lane_terms r and plain = core_terms (nth r 0) = 1 in
-    caps ren r && (not outer)
-    && List.for_all Option.is_some ts
-    &&
-    if rngs = [] && plain then false
-    else List.fold_left (fun n t -> n * Option.get t) lanes ts > Chains.chain
-  in
-  List.filter (fun r -> is Op.Reduce r && long r) (toposort ~calls:Skip sink)
 
 (* Reductions *)
 
@@ -1010,25 +752,6 @@ let merge_reduce_ends sink =
   | [] -> None
   | subs -> Some (substitute ~calls:Skip ~pass:Fixed_point sink (List.rev subs))
 
-(* A sum adds each product of its source into its running sum as one
-   multiply-add, rounded once, where the renderer [ren] writes one for its type,
-   in the order it adds them unfused. [fuses ren r x] is [true] iff the reduce
-   [r] of [x] adds products that way. Its additions are marked by the argument
-   [fusable] while the products are indexed down to their operands, and
-   [pm_fuse_products] fuses them. A reduce of unrolled lanes beside upcast ones
-   sums a view of the products, a permute that brings the unrolled axes first,
-   so the product is looked for under [x]'s movements. *)
-let fuses (ren : Renderer.t) r x =
-  let op, _ = reduce_arg r and dt = dtype r in
-  Op.equal op Op.Add
-  && is Op.Mul (base x)
-  && List.mem_assoc Op.Mulacc ren.code_for_op
-  && Dtype.mem dt Dtype.[ Float32; Float64 ]
-  && ren.native dt
-
-let fusable = String "fusable"
-let mark_fusable u = replace u ~arg:fusable
-
 (* The fewest lanes of a sum of products' run that code generation computes
    through a bitcast and from a value's lanes ({!slicer}): 16 bytes of float32,
    the narrowest vector every host computes whole. A narrower run put together
@@ -1057,7 +780,7 @@ let in_runs (ren : Renderer.t) ~width dt u =
   width >= register_lanes ren dt
   || (not (all_known (shape u)))
   ||
-  let n = Helpers.prod (int_shape (shape u)) in
+  let n = Helpers.prod (Lanes.sizes (shape u)) in
   n mod register_lanes ren (dtype u) <> 0
 
 (* [slicer ~lanes ~bitcasts x idx] is the slice of [x] at the leading indices
@@ -1087,7 +810,7 @@ let slicer ~lanes ~bitcasts =
   let elementwise u =
     is_elementwise u
     && ((not (is Op.Bitcast u))
-       || ((not (is_shape_changing_bitcast u)) && bitcasts u))
+       || ((not (Lanes.is_shape_changing_bitcast u)) && bitcasts u))
     && shape u <> []
     && List.for_all
          (fun s -> whole s || List.compare_lengths (shape s) (shape u) = 0)
@@ -1117,9 +840,9 @@ let slicer ~lanes ~bitcasts =
     view x
     && elementwise (base x)
     &&
-    let block = int_shape (List.drop (List.length idx) (shape x)) in
+    let block = Lanes.sizes (List.drop (List.length idx) (shape x)) in
     let element i = under x (List.map int (idx @ i)) in
-    let lanes = List.map element (product block) in
+    let lanes = List.map element (Lanes.positions block) in
     let at l = List.for_all is_literal (List.tl (src l)) in
     let seen = Tbl.create 64 in
     List.iter (fun l -> Tbl.replace seen l ()) lanes;
@@ -1146,9 +869,11 @@ let slicer ~lanes ~bitcasts =
           else
             let block = List.drop (List.length idx) (shape x) in
             if lanes && all_known block then
-              let lane i = index_ints x (idx @ i) in
-              reshape (stack (List.map lane (product (int_shape block)))) block
-            else index_ints x idx
+              let lane i = Lanes.at x (idx @ i) in
+              reshape
+                (stack (List.map lane (Lanes.positions (Lanes.sizes block))))
+                block
+            else Lanes.at x idx
         in
         Tbl.replace memo x ((idx, sl) :: seen);
         sl
@@ -1189,7 +914,8 @@ let run_widest (_, (ren : Renderer.t)) r =
   let _, num_axes = reduce_arg r and inp = nth r 0 in
   let out = List.drop num_axes (max_shape inp) in
   let last, widest = wide_axes out in
-  if widest = last || not (fuses ren r inp && ren.vector_lanes > 1) then None
+  if widest = last || not (Mulacc.fuses ren r inp && ren.vector_lanes > 1) then
+    None
   else
     let rest = List.filter (( <> ) widest) (upto (List.length out)) in
     let order = rest @ [ widest ] in
@@ -1200,17 +926,17 @@ let run_widest (_, (ren : Renderer.t)) r =
    the ranges after its source, into an accumulator. *)
 let lower_reduce (slots, ren) r =
   let op, num_axes = reduce_arg r and inp = nth r 0 and rngs = srcs r in
-  let fused = fuses ren r inp in
+  let fused = Mulacc.fuses ren r inp in
   let dims = max_shape inp in
   (* All runs use the same unrolled indices. An empty output can have no runs
      even when the reduced axes are large. *)
-  let lanes = lazy (product (List.take num_axes dims)) in
+  let lanes = lazy (Lanes.positions (List.take num_axes dims)) in
   let out = List.drop num_axes dims in
   let rest = List.drop num_axes (shape inp) in
   let last_wide, _ = wide_axes out in
   let add x y =
     let u = alu x op [ y ] in
-    if fused then mark_fusable u else u
+    if fused then Mulacc.mark u else u
   in
   (* A float sum of its lanes adds them in blocks of [chain], each from its
      first lane, the blocks' sums in order. *)
@@ -1242,7 +968,7 @@ let lower_reduce (slots, ren) r =
      ({!run_widest}). *)
   let runs =
     if not (fused && ren.vector_lanes > 1) then None
-    else Some (product (List.take last_wide out))
+    else Some (Lanes.positions (List.take last_wide out))
   in
   let width = Helpers.prod (List.drop last_wide out) in
   let slice =
@@ -1256,7 +982,7 @@ let lower_reduce (slots, ren) r =
     | Some [ [] ] -> run []
     | Some js -> per_run js run
     | None when num_axes = 0 -> inp
-    | None -> sum (List.map (index_ints inp) (Lazy.force lanes))
+    | None -> sum (List.map (Lanes.at inp) (Lazy.force lanes))
   in
   (* A sum of cores' values adds each core's term in order, the running sum
      entering each core as its accumulator. *)
@@ -1339,7 +1065,7 @@ let pm_add_loads =
              ~name:"x" ())
           (fun m ->
             let x = m "x" in
-            if is_shape_changing_bitcast x then None
+            if Lanes.is_shape_changing_bitcast x then None
             else Some (replace x ~src:(List.map maybe_load (src x))));
         rule (Upat.op Op.Store ~name:"x") (fun m ->
             match src (m "x") with
@@ -1485,192 +1211,6 @@ let pm_prepare_alu =
             let u = m "u" and x = m "x" in
             if Dtype.equal (dtype x) (dtype u) then None
             else Some (replace u ~src:[ cast x (dtype u) ]));
-      ])
-
-(* The operands of the product [p] is, if it is one: a product, a lane of a
-   product of vectors, or a vector of lanes of one product, its operands
-   gathered as the lanes are. *)
-let product_operands p =
-  let lane l =
-    match src l with
-    | [ m; k ] when is Op.Index l && is Op.Mul m && shape m <> [] -> Some (m, k)
-    | _ -> None
-  in
-  (* Lane [k] of [x]: a stack's element, through reshapes, at a constant
-     lane. *)
-  let rec elements x = if is Op.Reshape x then elements (nth x 0) else x in
-  let lane_of x k =
-    let e = elements x in
-    if
-      is Op.Stack e && is_literal k
-      && List.for_all (fun l -> shape l = []) (src e)
-    then nth e (Dtype.Value.to_int (vmax k))
-    else index x [ k ]
-  in
-  let at ks x = if shape x = [] then x else stack (List.map (lane_of x) ks) in
-  if is Op.Mul p then Some (nth p 0, nth p 1)
-  else
-    match (lane p, List.filter_map lane (src p)) with
-    | Some (m, k), _ ->
-        let at x = if shape x = [] then x else lane_of x k in
-        Some (at (nth m 0), at (nth m 1))
-    | None, ((m, _) :: _ as lanes)
-      when is Op.Stack p
-           && List.compare_lengths lanes (src p) = 0
-           && List.for_all (fun (m', _) -> m' == m) lanes ->
-        let ks = List.map snd lanes in
-        Some (at ks (nth m 0), at ks (nth m 1))
-    | _ -> None
-
-(* The first term [s] of a sum of a product's lanes, when it is one lane, as the
-   product of its operands' lanes: every other lane fuses into a multiply-add,
-   so the product of vectors is then read by no lane. *)
-let first_lane s =
-  if not (is Op.Index s && shape s = []) then s
-  else
-    match product_operands s with
-    | Some (a, b) -> alu a Op.Mul [ b ]
-    | None -> s
-
-(* A sum's addition of a product is one multiply-add: the product is the second
-   operand, the running sum the first. An addition that adds no product keeps
-   its two roundings. *)
-let pm_fuse_products =
-  pm (fun () ->
-      [
-        rule (Upat.op ~name:"s" Op.Add) (fun m ->
-            let s = m "s" in
-            if not (equal_arg (arg s) fusable) then None
-            else
-              match src s with
-              | [ sum; p ] -> (
-                  match product_operands p with
-                  | Some (a, b) -> Some (alu a Op.Mulacc [ b; first_lane sum ])
-                  | None -> Some (replace s ~arg:No_arg))
-              | _ -> Some (replace s ~arg:No_arg));
-      ])
-
-(* A multiply-add of a float narrower than a float32, rounded once, where the
-   renderer's does not round once ({!Renderer.t.fma}). Targets compute such a
-   float in a float32, where its multiply-add rounds once, and then round to the
-   narrow float: two roundings, which differ from one where the exact value lies
-   off a midpoint of the narrow float by less than a float32 resolves. So the
-   product is computed exactly in a float32, and the sum rounded to odd there,
-   which the cast then rounds as the exact value (Boldo and Melquiond,
-   "Emulation of FMA and correctly-rounded sums: proved algorithms using
-   rounding to odd", IEEE Trans. Computers 57(4), 2008, Theorem 3, for a float
-   two bits more precise and at least two binades wider at the bottom).
-
-   Rounded to odd is rounded toward zero with the last bit set if inexact
-   (Section 2.B). The sum [r] rounded to nearest and its exact error [e]
-   (Knuth's TwoSum) give it: [r] steps one value toward zero where [e] has the
-   other sign, then its last bit is set where [e] is not zero. A NaN or an
-   infinity makes [e] NaN, which no comparison holds, and [r] passes.
-
-   A product of halves or 8-bit floats has at most 22 bits and lies within a
-   float32's normal range. A bfloat16 has a float32's range, so three guards
-   keep its product exact or its rounding right. From [2^127], of finite
-   operands, the product and the addend are halved, exactly, and the result
-   doubled back: a sum that overflowed only through the product's float32 is
-   finite. A product of an infinite operand is infinite or NaN unscaled. A
-   product past a float32's range even halved is held at its greatest value,
-   whose sum with any addend overflows as the exact one does. A product that
-   underflows beside a zero addend is the result alone, so that it keeps its
-   sign, which [r = p + 0] loses. A product inexact in a float32's subnormals
-   lies below [2^-134], further from a bfloat16 midpoint than its error. Checked
-   against the exact sum rounded once on every pair of bfloat16s, NaNs and
-   infinities included, beside twenty addends chosen at the edges of the range,
-   and on 4e9 random and cancelling triples.
-
-   A target may flush a float32's subnormals to zero, Metal among them (MSL 4.1,
-   Section 8.1). On a lane whose operands, product, sum and result are normal, a
-   flush could change the result only where [r] is a midpoint of the narrow
-   float: elsewhere [odd] is [r] or its odd neighbour, which round as [r] does.
-   There [e] is the addend or zero, and every value TwoSum computes is zero or
-   normal. Halving an addend below [2^-125] would make it subnormal, so it is
-   kept whole: beside a product of at least [2^127] it moves only the direction
-   of the rounding, which its sign keeps. Nor is an operand halved beside an
-   infinite one: a first operand of the least normal binade, whose half is
-   subnormal, would flush to a zero, and the product to NaN. Of finite operands,
-   a product of at least [2^127] needs a first operand of at least [2^-1].
-   Halves and 8-bit floats compute in multiples of [2^-48], never subnormal.
-   Checked with every float32 operation flushing, on the lanes this holds: every
-   pair of bfloat16s beside seven addends, five of the least normal binade, and
-   4e9 random and cancelling triples. A lane with an infinite operand, whose
-   product is not normal, is checked on Metal, which flushes. *)
-let narrow_mulacc x =
-  let dt = dtype x in
-  let a, b, c =
-    match src x with
-    | [ a; b; c ] -> (cast a Float32, cast b Float32, cast c Float32)
-    | _ -> invalid_arg "a multiply-add takes three operands"
-  in
-  let open O in
-  let k v = const_like a (`Float v) in
-  let zero = k 0. in
-  let bfloat16 = Dtype.equal dt Dtype.Bfloat16 in
-  let greatest = 0x1.fffffep127 in
-  let infinite v = (k greatest < v) lor (v < k (-.greatest)) in
-  let big =
-    let p = a * b in
-    lnot ((p < k 0x1p127) land (k (-0x1p127) < p))
-  in
-  let infinite_operand = infinite a lor infinite b in
-  let scaled = big land lnot infinite_operand in
-  let half = where scaled (k 0.5) (k 1.) in
-  let p = if bfloat16 then a * half * b else a * b in
-  let p =
-    if not bfloat16 then p
-    else
-      let held = infinite p land lnot infinite_operand in
-      where held (where (p < zero) (k (-.greatest)) (k greatest)) p
-  in
-  let c =
-    if not bfloat16 then c
-    else
-      let whole = (k (-0x1p-125) < c) land (c < k 0x1p-125) in
-      where whole c (c * half)
-  in
-  let r = p + c in
-  let d = r - p in
-  let e = p - (r - d) + (c - d) in
-  let r, e =
-    if not bfloat16 then (r, e)
-    else
-      let alone = lnot (c <> zero) land (a <> zero) land (b <> zero) in
-      (where alone p r, where alone zero e)
-  in
-  let below = e < zero and above = zero < e in
-  let toward_zero = below land (zero < r) lor (above land (r < zero)) in
-  let bits = bitcast r Uint32 in
-  let bits =
-    where toward_zero (bits - const_like bits (`Int Bigint.one)) bits
-  in
-  let odd = bitcast (bits lor cast (below lor above) Uint32) Float32 in
-  cast (if bfloat16 then where scaled (odd * k 2.) odd else odd) dt
-
-(* The narrow floats whose multiply-add a float32 computes, rounded there and
-   then to the type, rounds once. A product of e4m3s has at most 8 bits and is
-   exact in a float32, so the float32 sum [S] is rounded once; where it is
-   inexact, [|S| >= 2^6] (every sum is a multiple of 2^-18), and for [S] to land
-   on a midpoint [M <= 464] of the type within half a float32 spacing, the
-   addend would have to cancel the product's distance from [M], at least
-   [2^(e(M) - 8)], to [2^(e(M) - 24)], which a value of 4 bits cannot. Checked
-   on every finite triple of each, 16.2 and 16.6 million, the bound past which
-   the type overflows included. *)
-let float32_rounds_once = Dtype.[ Fp8e4m3; Fp8e4m3fnuz ]
-let narrow_floats = List.filter (fun dt -> Dtype.itemsize dt < 4) Dtype.floats
-
-let pm_narrow_mulacc =
-  pm (fun () ->
-      [
-        rule_ctx
-          (Upat.v ~op:(ops [ Op.Mulacc ]) ~dtype:narrow_floats ~name:"x" ())
-          (fun (ren : Renderer.t) m ->
-            let x = m "x" in
-            let dt = dtype x in
-            if ren.fma dt || Dtype.mem dt float32_rounds_once then None
-            else Some (narrow_mulacc x));
       ])
 
 (* Barriers *)
@@ -2272,8 +1812,9 @@ let blocked_sums ?(optimize = true) ?beam ?samples ast ren =
     graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(build_range_map sink) sink
       (After_sources expander)
   in
-  nest_chains ren sink
+  Chains.nest ren sink
 
+let unblocked = Chains.unblocked
 let lowerings_made = Atomic.make 0
 let lowerings () = Atomic.get lowerings_made
 
@@ -2374,10 +1915,10 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
     graph_rewrite ~calls:Skip ~pass:Once ~ctx:() sink
       (After_sources pm_prepare_alu)
   in
-  let sink = rewrite pm_fuse_products sink in
+  let sink = rewrite Mulacc.pm_fuse sink in
   let sink =
     graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:ren sink
-      (After_sources pm_narrow_mulacc)
+      (After_sources Mulacc.pm_round_once)
   in
   (* floordiv+mod / dtype decomp (early) *)
   (* a multiply-add is a sum's alone, which pm_reduce_local makes: a product

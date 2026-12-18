@@ -57,6 +57,24 @@ The mixins have no files: the methods `UOp` keeps from `mixin/*.py` are
 folded into `Ops`, and those that read shapes into `Shape`. No other in-scope file shares its name with
 another or with a Stdlib module. An empty `__init__.py` has no module.
 
+What tolk adds to a file and forms one concept is a module beside it, so that
+the file's own module reads as the file does. Those of code generation, under
+`lib/codegen/`:
+
+| module | what it holds |
+|---|---|
+| `Mapped` | values stored with their readers' maps applied |
+| `Loops` | values that share a loop, and values kept out of one |
+| `Rows` | rows reduced where they are read |
+| `Fusion` | which stages are stored, and which are computed where they are read |
+| `Launches` | the calls of a schedule that run as one |
+| `Heuristic_common`, `Heuristic_host` | `Heuristic`'s rules for every target and for the host |
+| `Stage` | tensor cores' operands staged through shared memory, and a host's decoded panels |
+| `Chains` | a float sum's terms in blocks |
+| `Mulacc` | multiply-adds: those of sums of products, and narrow ones rounded once |
+| `Lanes` | the lanes of a value, by position |
+| `Uniform` | values the same for every thread of a workgroup |
+
 ## Exclusions
 
 What tolk does not port from tinygrad, and why. Keeping part of a file

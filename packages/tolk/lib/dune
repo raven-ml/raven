@@ -8,6 +8,8 @@
   heuristic_common
   heuristic_host
   host_config
+  lanes
+  mulacc
   source_digest
   compiler_worker
   comgr_worker

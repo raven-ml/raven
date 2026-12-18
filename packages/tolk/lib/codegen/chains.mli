@@ -6,12 +6,12 @@
 
 (** The blocks of a float sum's running sums.
 
-    Code generation adds a float sum's terms into running sums of at most
-    {!chain} terms each, then adds those sums in order ({!Codegen}). Staging
-    chooses how many terms a trip of a tensor core's loop ({!Stage.tile}) or of
-    a staged product's ({!Stage.stages_product}) takes among the trips that
-    leave those blocks as they are, so that it never moves the order of a sum.
-    Both read the blocks here. *)
+    A float sum adds its terms into running sums of at most {!chain} terms each,
+    then adds those sums in order: {!nest} gives a kernel's sums that form.
+    Staging chooses how many terms a trip of a tensor core's loop
+    ({!Stage.tile}) or of a staged product's ({!Stage.stages_product}) takes
+    among the trips that leave those blocks as they are ({!val-block}), so that
+    it never moves the order of a sum. *)
 
 val chain : int
 (** [chain] is the most terms a float sum adds into one running sum: [256]. *)
@@ -22,27 +22,29 @@ val held : int
     more keeps one running sum, since a nested sum holds two of each and its
     thread's registers would spill. *)
 
-val serial : Ops.t -> bool
-(** [serial r] is [true] iff the range [r] runs its trips in one thread, one
-    after another: a weak range, a loop or an upcast's lanes. *)
-
 val innermost : Ops.t list -> Ops.t list
 (** [innermost rs] is the serial ranges of a sum's ranges [rs], innermost first:
-    ranges nest by axis type, then by identity. *)
-
-val cut : lanes:int -> int option list -> (int * int) option
-(** [cut ~lanes trips] is where a sum whose trips add [lanes] terms each, over
-    ranges of [trips] trips innermost first ([None] for a count no literal
-    states), passes {!chain}: [Some (k, room)] where its [k] innermost ranges
-    fit and the next fits [room] trips of theirs, [None] where they all fit. *)
-
-val divisor : int -> int -> int
-(** [divisor n room] is the trips of a block of a range of [n] trips whose
-    blocks take at most [room] of them: [n]'s greatest divisor up to [room]
-    where it is not [1] and fills at least half of [room], else [room], the last
-    block padded with trips that add [+0]. *)
+    those that run their trips in one thread, one after another (a weak range, a
+    loop, an upcast's lanes), which nest by axis type, then by identity. *)
 
 val block : lanes:int -> int -> int
 (** [block ~lanes n] is the trips of a block of a sum's innermost range of [n]
-    trips, each adding [lanes] terms ({!cut}): [n] where they all fit, [1] where
-    a trip's lanes leave room for fewer than two, and {!divisor} otherwise. *)
+    trips, each adding [lanes] terms: [n] where they all fit in {!chain} terms,
+    and [1] where a trip's lanes leave room for fewer than two. Otherwise it is
+    [n]'s greatest divisor that fits, where that is not [1] and fills at least
+    half the room, or else the room, the last block padded with trips that add
+    [+0]. *)
+
+val nest : Renderer.t -> Ops.t -> Ops.t
+(** [nest ren sink] is the kernel [sink], its axes expanded into lanes, with
+    each float [Add] reduce that adds more than {!chain} terms a thread nested:
+    an inner reduce of at most {!chain} terms from [+0], inside an outer one
+    that adds the inner sums in order. A range that a block cuts is split, and
+    the trips that pad its last block read and write nothing and add [+0].
+
+    A reduce over a range whose trips no literal, nor a selection between
+    literals, states is not cut along it, and on a renderer with local threads
+    one whose accumulators take more than {!held} bytes is not nested. *)
+
+val unblocked : Renderer.t -> Ops.t -> Ops.t list
+(** [unblocked] is {!Codegen.unblocked}, on a result of {!nest}. *)

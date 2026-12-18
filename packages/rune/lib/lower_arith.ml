@@ -480,7 +480,7 @@ let narrowed d f xs =
 
    - float16 and bfloat16, held in their own types, give a Mulacc of that
      type, which tolk's codegen rounds once on every target
-     (pm_narrow_mulacc in Codegen.full_rewrite_to_sink).
+     (Mulacc.pm_round_once in Codegen.full_rewrite_to_sink).
    - float8_e4m3fn and float4_e2m1fn give a Mulacc of their decoded
      float32s, encoded after: two roundings that equal one on every triple
      of codes, each format checked exhaustively against the exact value.

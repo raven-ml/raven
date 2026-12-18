@@ -798,14 +798,14 @@ multi-device is out of scope, see README.
   (`-ffp-contract=off`), `Compiler_cuda` (`--fmad=false`), `Compiler_metal`
   (`#pragma METAL fp contract(off)` before the source);
   `Helpers.Diskcache.version` 2, since a cached binary compiled with
-  contraction answers the same key; `Codegen.fuses`,
+  contraction answers the same key; `Mulacc.fuses`,
   `Codegen.lower_reduce`, and the
   operations `Codegen.full_rewrite_to_sink` decomposes with, without `Mulacc`;
   `Cstyle.fma` (`fma` in C-style and Metal, `__builtin_fmaf` and
   `__builtin_fma` in Clang and HIP, `__fmaf_rn` and `__fma_rn` in CUDA, and
   for halves `__hfma` in CUDA, of bfloat16s too, and `__builtin_fmaf16` in
   HIP); `Ops.mulacc`, and its arm in `Ops.exec_alu`; `Shape.pm_data_invalid`'s
-  `Mulacc` rule; `Renderer.t.fma`, and `Codegen.narrow_mulacc`, which
+  `Mulacc` rule; `Renderer.t.fma`, and `Mulacc.pm_round_once`, which
   `Codegen.full_rewrite_to_sink` applies after the products fuse.
 - **Differs:**
   - no compiler contracts a product and a sum that a rendered expression
@@ -3763,7 +3763,7 @@ driver signals its own (D146).
   STACK's is), `Codegen.pm_byte_access` (tinygrad's rules of boolean storage,
   applied before lanes split, a load of a view as the view of a load),
   `Codegen.address_lanes`, `Codegen.pm_vector_constants`,
-  `Codegen.product_operands`, `Codegen.first_lane`, `Codegen.slicer`,
+  `Mulacc.product_operands`, `Mulacc.first_lane`, `Codegen.slicer`,
   `Codegen.run_widest`, `Codegen.lower_reduce` and `Codegen.transposes`; `Coalesce.memory_coalescing`; `Cstyle.mask_widths`, `Cstyle.clang_lanes`, `Cstyle.clang_vectors` and
   `Cstyle.clang_kernel`; `Decomp_dtype.emulates`; `Uop_weak.pm_commit_weak`'s
   cast over a stack.
@@ -9701,7 +9701,7 @@ D466.
 - **tinygrad:** `codegen/__init__.py` (`lower_reduce`), which gives each
   reduce one register accumulator over all of its ranges, however many
   terms they take.
-- **tolk:** `Codegen.nest_chains`, which `Codegen.full_rewrite_to_sink`
+- **tolk:** `Chains.nest`, which `Codegen.full_rewrite_to_sink`
   applies after the expander, before `pm_reduce_local`; `Chains.chain`,
   `Chains.held`, `Chains.cut` and `Chains.divisor`, whose blocks staging
   keeps (D262, D497).

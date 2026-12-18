@@ -600,7 +600,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Differs:** A1's rule, a `float32` fma then the narrowing, rounds twice:
   `3 * 683 + 2^-14` in halves is 2048, not 2050. fma at `float16` and
   `bfloat16` is a Mulacc of that type, which tolk's codegen rounds once
-  (`pm_narrow_mulacc` in `Codegen.full_rewrite_to_sink`). At
+  (`Mulacc.pm_round_once` in `Codegen.full_rewrite_to_sink`). At
   `float8_e4m3fn` and `float4_e2m1fn` A1's rule stands: its two roundings
   equal one on every triple of codes. At `float8_e5m2`, held as bytes, the
   lowering rounds the exact value to odd in `float32` from TwoSum's error,
