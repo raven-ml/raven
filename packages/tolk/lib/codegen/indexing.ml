@@ -217,6 +217,11 @@ let extent rs =
 
 let moves_with_loop u = List.exists is_loop_range (Nodes.to_list (ranges u))
 
+let in_backedge u =
+  List.exists
+    (fun r -> Dtype.equal (dtype r) Dtype.Void)
+    (Nodes.to_list (ranges u))
+
 let rec digit x =
   match (op x, src x) with
   | Op.Range, _ -> Some x
@@ -244,6 +249,15 @@ let rec kernel_boundary u =
   || has_buffer_identity ~after_ok:true u
   || (List.mem (op u) Op.[ Reshape; After ] && kernel_boundary (nth u 0))
 
+let is_register u = addrspace u = Some Dtype.Reg
+
+let rec runs_inside u =
+  match op u with
+  | Op.Range -> true
+  | Op.Store | Op.End | Op.Backedge -> Nodes.cardinal (ranges u) > 0
+  | Op.After -> is_register u || List.exists runs_inside (src u)
+  | _ -> false
+
 let run_of_stored u = is_run u && kernel_boundary (nth u 0)
 
 let region v =
@@ -259,10 +273,15 @@ let inline stage idx =
   in
   gated idx (if subs = [] then value else with_ranges value subs)
 
-let stage_apart ?device:home fresh u =
+let stage_apart ?device:home ?closed fresh u =
   let device = match device u with Some _ as d -> d | None -> home in
   let opts = { device; addrspace = Dtype.Global; keep = Whole } in
-  match Nodes.to_list (ranges u) with
+  let own =
+    match closed with
+    | None -> Fun.const true
+    | Some closed -> fun r -> List.memq r closed
+  in
+  match List.filter own (Nodes.to_list (ranges u)) with
   | [] -> index (stage ~opts u [ int 0 ]) [ int 0 ]
   | at ->
       let over = new_ranges fresh (List.map (fun r -> Sym (nth r 0)) at) in

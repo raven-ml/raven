@@ -27,11 +27,14 @@ val join_stores : Ops.t -> Ops.t
 (** [join_stores graph] is [graph] with the stores that compute the same
     reductions from the stages they share in one loop, and so in one kernel,
     which computes the reductions once. They are on one device, write different
-    storage over ranges of the same sizes, read each stage they share at the
-    same elements, and none waits for another. *)
+    storage over ranges of the same sizes, under the same ranges they leave
+    open, read each stage they share at the same elements, and none waits for
+    another. *)
 
 val share_reductions : Ops.t -> Ops.t
-(** [share_reductions graph] is [graph] with the reductions of each stored value
-    closing the same ranges where they close ranges of the same sizes, the
-    outputs of one are among the other's, and neither reads the other or runs in
-    the ranges it closes: what they share is then computed once, in one loop. *)
+(** [share_reductions graph] is [graph] with the reductions of each stored value,
+    and those of each loop a back edge repeats, closing the same ranges where
+    they close ranges of the same sizes, the outputs of one are among the
+    other's, and neither reads the other, through the loops of others too, or
+    runs in the ranges it closes: what they share is then computed once, in one
+    loop. *)

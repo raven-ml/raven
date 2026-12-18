@@ -345,13 +345,14 @@ let share sums read =
       { read; copies = Known copies; cover; reduced }
 
 (* The nodes the value [v] computes in its kernel, each after its sources, and
-   the number of storages and variables they read: the walk stops at what the
-   kernel loads. *)
+   the number of storages and variables they read, registers apart: the walk
+   stops at what the kernel loads. *)
 let computed_and_buffers v =
   let read = Tbl.create 8 in
   let gate x =
     let loaded = is_loaded x in
-    if loaded || is_variable x then Tbl.replace read x ();
+    if (loaded && not (is_register x)) || is_variable x then
+      Tbl.replace read x ();
     not loaded
   in
   let computed = toposort ~calls:Skip ~gate v in
@@ -779,7 +780,9 @@ let stays_stored ~cores (reads : reads) st x =
 
 (* [x] with its sources that compute stored before it where it reads as many
    storages as a kernel takes ({!Setting.max_kernel_buffers}). [storages] holds
-   those each node asked for reads: a stage that stays stored is one. *)
+   those each node asked for reads: a stage that stays stored is one. Nothing a
+   back edge repeats can be stored before it: {!Rangeify} refuses a kernel of
+   one that takes too many. *)
 let limit_storages fresh storages x =
   let limit = Setting.value Setting.max_kernel_buffers in
   let computes u = Op.Set.mem (op u) Op.Set.elementwise || op u = Op.Stack in
@@ -792,7 +795,10 @@ let limit_storages fresh storages x =
         Tbl.replace storages u bufs;
         bufs
   and read_by us = dedup_nodes (List.concat_map read us) in
-  if limit = 0 || not (computes x && List.length (read x) >= limit) then x
+  if
+    limit = 0
+    || not (computes x && (not (in_backedge x)) && List.length (read x) >= limit)
+  then x
   else
     let source s =
       if computes s && not (is_virtual s) then
@@ -926,9 +932,9 @@ let store_shared tsink =
     let own = { kernels = [ k ]; again = 0. } in
     let at_sources =
       match op u with
+      | Op.After when runs_inside u -> at u
       | Op.Sink | Op.Call | Op.After -> { own with kernels = [] }
-      | Op.End -> own
-      | Op.Store when (at u).kernels = [] -> own
+      | (Op.End | Op.Store) when (at u).kernels = [] -> own
       | Op.Stage when is_scalar_stage u -> (
           match computed_again (at u) u with
           | Some at -> at

@@ -3535,6 +3535,8 @@ driver signals its own (D146).
   computes it in the stage and stages it for the others. Two join when:
   - they run over ranges of the same sizes, on one device, and write different
     storage;
+  - the ranges they leave open, a loop of lanes' lane and trip (D513), are the
+    same;
   - they read, through one another, a removable stage both read;
   - they read each stage they both read at the same elements, so two stored
     slices of one reduction stay two kernels;
@@ -3550,10 +3552,11 @@ driver signals its own (D146).
   group of the stores, which the kernel split makes one kernel. Outputs that
   share only loads stay apart; finished calls may still share a launch (D404).
 
-  Reductions: of the reductions one stored value computes, one that closes
-  ranges of the same sizes as another closes the same ranges when the outputs of
-  one are among the other's, it reads no reduction of the group, through
-  anything, and neither runs in the ranges the other closes. A group of a loop
+  Reductions: of the reductions one stored value computes, or one loop that a
+  back edge repeats (D513), one that closes ranges of the same sizes as another
+  closes the same ranges when the outputs of one are among the other's, neither
+  reads the other, through anything, the loops of other groups included, and
+  neither runs in the ranges the other closes. A group of a loop
   that several reductions close takes a buffer of shared memory for each (D101).
   Two ranges that reductions close merge in every reduction that closes them or
   not at all, as tinygrad merges ranges since df93a6cb8. A sum over a range its
@@ -7628,8 +7631,9 @@ assembly's maker states.
   `upcastable_dims` for lanes; `Shape.written_params`.
 - **Differs:**
   - Lanes: the lanes of a range share one thread's registers, so a range
-    takes no lanes where a register store's cells, value or gate, or the
-    condition a back edge repeats on, depends on it in data, a register load
+    takes no lanes where a register store's cells, value or gate, a register
+    stage's cells, or the condition a back edge repeats on, depends on it in
+    data, a register load
     by its offsets and gate alone, an `After` by its first source, a
     reduction by its value less the ranges it closes. Under the weak
     promise a step reads a register cell only after writing it, or one no
@@ -11039,26 +11043,29 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D513. A loop of lanes is one kernel
 
-- **tinygrad:** none: `schedule/prepare.py` `resolve_function` inlines a
+- **tinygrad:** none: `codegen/prepare.py` `resolve_function` inlines a
   call into stores each run once over all its ranges, and no back edge runs
-  outside a kernel; `schedule/indexing.py`
-  `create_bufferize_and_index_based_on_ranges` stages a value in global
-  memory; `schedule/rangeify.py` `handle_after` makes each state of storage
-  outside workgroup memory its buffer, and the state the kernel's argument,
-  and `_limit_bufs` stages past the buffer limit; `codegen/opt/postrange.py`
+  outside a kernel; `codegen/rangeify.py` `count_uses` stages a value in
+  global memory, `add_arg` makes each state of storage a kernel's argument,
+  `fix_store_hazard` stages a value over every range it is computed over, and
+  `count_buffers` stages past the buffer limit; `codegen/opt/postrange.py`
   `apply_opts` hand-optimises no kernel holding a `STAGE`.
-- **tolk:** `Prepare.loop_of_lanes`, `lane_steps`, `check_lanes`,
-  `last_state`, `lane_kernel`, `inline_lanes` and `prepare_rangeify`
+- **tolk:** `Prepare.loop_of_lanes`, `lane_steps`, `check_lane_writes`,
+  `check_lanes`, `final_state`, `lane_kernel`, `inline_lanes` and
+  `prepare_rangeify`
   (`~cores`, `Heuristic.cores.private_bytes`), `Prepare.argument` (a weak
   scalar argument cast to its parameter's type); `Schedule.schedule_key`
-  (a thread's private bytes), `pm_schedule` (a lane step, and every tensor
-  call it reaches, is no call of its own) and `trip_reads` (no host loop
-  wraps a lane's back edge);
-  `Indexing.create_bufferize_and_index_based_on_ranges` (a group's stores)
-  and `Indexing.stage_over` (a stage under an open range);
-  `Rangeify.handle_after` (`own_effect`), `to_define_global`
-  (register storage is no parameter), `stage` and `fix_store_hazard` (over
-  the ranges the store's end closes), `limit_bufs` (`in_backedge`);
+  (a thread's private bytes), `pm_export` (the buffers a step names are
+  checked before they become its arguments) and `pm_schedule` (a lane step,
+  and every tensor call it reaches, is no call of its own);
+  `Prepare.trip_reads` (no host loop wraps a lane's back edge);
+  `Indexing.runs_inside` (the states and effects that are a part of the
+  kernel reading them), `in_backedge` and `is_register`, which `Loops`
+  (nothing stored apart from a back edge; a trip's stores join, and its
+  reductions share loops, as those of one kernel, D137), `Fusion` (registers count as no storage, one kernel's stores as
+  one) and `Rows` read; `Rangeify.stage_to_store` (a stage under an open
+  range lies in registers), `fix_hazards` (over the ranges the store's ends
+  close), `add_argument` (registers are no parameter) and `check_buffers`;
   `Heuristic.prod_at` (a product past an int); `Stage.check_frame`;
   `Spec`'s back edge; `Postrange.apply_opts` (the stage gate).
 - **Differs:**
@@ -11080,7 +11087,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
     runs loops in turn, whose sizes multiply past an int.
   - The heuristic is withheld from a kernel staging in workgroup memory,
     not from one staging in registers; register storage does not fix a
-    kernel's threads (D285).
+    kernel's threads (D285), and the ranges a register stage closes take no lanes
+    (D340).
 - **Reason:** (b): rune's lanes loop runs a solver's step at each lane
   until the lane's flag stops it (the photon step of `_science/transport`,
   tsit5's adaptive step). Inlined as tinygrad inlines, the step's stores
@@ -11100,8 +11108,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
   into storage not passed, a flag of two booleans, two ranges of lanes, a
   shared write, a row written twice, a whole read and a neighbour's row of
   written storage, a row over bytes, rows that overlap,
-  `MAX_KERNEL_BUFFERS`, a back edge whose flag moves), `› a loop of lanes past 2^31 elements indexes them in 64 bits`,
-  `› the photon step's loop of lanes renders for` HIP and Metal, and the
+  `MAX_KERNEL_BUFFERS`, a back edge whose flag moves), a value several
+  carries read in one loop, sums that read each other, `› a loop of lanes
+  past 2^31 elements indexes them in 64 bits`, `› the photon step's loop of lanes renders for` HIP and Metal, and the
   frame rows (D348); the Codegen suite's `full_rewrite_to_sink › a kernel
   that buffers values in registers takes the heuristic's` and `› … in
   workgroup memory takes none of the heuristic's`; the Postrange case

@@ -127,6 +127,13 @@ val loop_of_lanes : Ops.t -> bool
     {!Op.End} over weak ranges, or the [0] a range of one point simplifies to,
     of a back edge of a call. *)
 
+val check_lane_writes : Ops.t -> unit
+(** [check_lane_writes e] checks that the step of the loop of lanes [e] writes
+    none of the buffers it names. {!Schedule.export} makes this check, before it
+    passes the step those buffers as arguments, which a step may write.
+
+    Raises [Invalid_argument] if it does. *)
+
 val lane_steps : Ops.t list -> Ops.t list
 (** [lane_steps nodes] is the back edges of the loops of lanes among [nodes],
     each lane's step. *)
@@ -154,9 +161,10 @@ val sequence : Ops.t -> Ops.t
     over a state that needs it, and on a loop that runs anything but one call,
     or a call over a range that is no {!Ops.Axis_type.Loop} ({!Ops.end_},
     {!Ops.backedge}). On a loop of lanes it raises as {!Ops.end_} lists: a step
-    holding a loop or code, a write to storage the step is not passed, carries
-    whose lanes overlap, a row written twice, or a flag that is no carry of one
-    boolean. *)
+    holding a loop or code, carries whose lanes overlap, a row written twice, or
+    a flag that is no carry of one boolean. It does not refuse a write to
+    storage the step is not passed: {!Schedule.export} does
+    ({!check_lane_writes}). *)
 
 val trip_reads : Ops.t -> Ops.t
 (** [trip_reads sink] is [sink], a sequenced graph ({!sequence}), with each

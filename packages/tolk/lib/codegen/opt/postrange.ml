@@ -91,9 +91,14 @@ let rec data_ranges roots =
   List.iter go roots;
   !acc
 
-(* The ranges a register store's cells, value or gate depend on, or the
-   condition that repeats a loop: none of them takes lanes, nor do those a
-   loop's bound reads ({!Scheduler.read_by_bounds}). *)
+(* Whether [u] is a stage in registers: a register store to be, whose cells hold
+   each lane of the value but are numbered by one lane's indices. *)
+let in_registers u =
+  match arg u with Stage { addrspace = Reg; _ } -> true | _ -> false
+
+(* The ranges a register store's cells, value or gate depend on, a register
+   stage's cells, or the condition that repeats a loop: none of them takes
+   lanes, nor do those a loop's bound reads ({!Scheduler.read_by_bounds}). *)
 let lane_bound slice =
   let roots =
     List.fold_left
@@ -101,6 +106,7 @@ let lane_bound slice =
         match (op u, src u) with
         | Op.Store, at :: rest when op at = Op.Index && is_reg (buf_uop at) ->
             List.tl (src at) @ rest @ acc
+        | Op.Stage, _ :: cells when in_registers u -> cells @ acc
         | Op.Backedge, [ _; _; cond ] -> cond :: acc
         | _ -> acc)
       [] slice
@@ -343,9 +349,8 @@ module Scheduler = struct
           slice
     in
     let lane_bound =
-      if List.exists (fun u -> is_reg u || op u = Op.Backedge) slice then
-        lane_bound slice
-      else []
+      let binds u = is_reg u || in_registers u || op u = Op.Backedge in
+      if List.exists binds slice then lane_bound slice else []
     in
     let in_backedges = in_backedges slice in
     {

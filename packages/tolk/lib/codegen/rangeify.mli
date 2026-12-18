@@ -47,14 +47,19 @@
       another reader, that storage holds the stage. If the item is several
       disjoint writes ({!Ops.after_disjoint}), or is read itself, the stage's
       kernel writes both storages. A store whose value reads its destination at
-      another element than the one it writes stores its value first.
+      another element than the one it writes stores its value first, over the
+      ranges its ends close. A stage under a range it leaves open, as one in a
+      loop of lanes ({!Ops.end_}), stays a stage, in the registers of the kernel
+      that reads it.
     + {b Kernels.} Each store becomes a call to a kernel of its own. The
       kernel's parameters name no device and are numbered from [0], the call
       passing at slot [k] its [k]th argument: the storage the kernel reads and
-      writes, each state of it once, and the variables it reads. A state read
-      through a join ({!Ops.is_join}) is the state under it, after what the join
-      waits for. The kernel's ranges are numbered from [0]. A kernel that
-      reduces a row {!Rows} placed, and whose layout fits
+      writes, each state of it once, and the variables it reads. Register
+      storage is the kernel's own, and so is a state that waits for an effect of
+      the kernel ({!Indexing.runs_inside}): the kernel takes its storage. A
+      state read through a join ({!Ops.is_join}) is the state under it, after
+      what the join waits for. The kernel's ranges are numbered from [0]. A
+      kernel that reduces a row {!Rows} placed, and whose layout fits
       ({!Heuristic.kernel_row}), is marked a row kernel ({!Ops.kernel_info}). *)
 
 val storage_param : Ops.t -> int -> Ops.t
@@ -81,4 +86,6 @@ val get_kernel_graph :
     holds it, such as a constant after a store. Raises [Invalid_argument] if a
     call compiled on its own can neither take an argument as it is nor read a
     copy of it, such as one it writes that is not a run of storage. Raises
+    [Invalid_argument] if a kernel that a back edge repeats takes more buffers
+    than {!Setting.max_kernel_buffers}, since no stage can split it. Raises
     [Invalid_argument] if the check fails. *)

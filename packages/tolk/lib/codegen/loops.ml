@@ -101,8 +101,9 @@ let stored_as readers p =
 
 (* The matrix products of [tsink] stored apart from the others their kernels
    compute, of which neither reads the other: a core computes one product a
-   kernel. The first of a kernel stays. Each is kept whole: its one reader would
-   take it back into its kernel. *)
+   kernel, and none inside a loop a back edge repeats. The first of a kernel
+   stays. Each is kept whole: its one reader would take it back into its
+   kernel. *)
 let products ~cores tsink =
   let cores_of u =
     match Heuristic.find_cores cores u with Some c -> c.tensor | None -> []
@@ -112,6 +113,7 @@ let products ~cores tsink =
   let rec split value =
     let product u =
       op u = Op.Reduce
+      && (not (in_backedge u))
       && match cores_of u with [] -> false | cs -> core_product cs u
     in
     let keep kept p =
@@ -143,7 +145,8 @@ let products ~cores tsink =
    inside the other's loop and stays: Q8_0's sum of each block of 32 codes,
    stored, took gpt-oss's 512-token prefill from 86 ms to 250. On a host, whose
    few threads lose less inside the loop, storing gained 4x on the row sums of
-   2048 x 2048 and lost 1.4x on a sum over 64 of 4096 x 64 x 64. *)
+   2048 x 2048 and lost 1.4x on a sum over 64 of 4096 x 64 x 64. A reduction in
+   a loop a back edge repeats stays in its kernel. *)
 let nested_terms = 2097152. (* 2^21 *)
 let inline_terms = 32.
 
@@ -156,6 +159,7 @@ let nested tsink =
     (fun u ->
       let inside = Nodes.to_list (ranges u) in
       List.exists (fun r -> List.memq r reduced) inside
+      && (not (in_backedge u))
       && extent (closed u) > inline_terms
       && extent (closed u @ inside) >= nested_terms)
     reductions
@@ -171,6 +175,19 @@ let store_reductions ~cores fresh tsink =
         else x)
       tsink
 
+(* Whether [goal] holds of the group [g], or of one it reads, by [reads],
+   through others of [groups]. *)
+let reaches ~reads groups g goal =
+  let rec go unseen = function
+    | [] -> false
+    | g :: rest ->
+        goal g
+        ||
+        let read, unseen = List.partition (reads g) unseen in
+        go unseen (read @ rest)
+  in
+  go groups [ g ]
+
 (* Stores that share their loops *)
 
 (* A store over a loop of its own: the end [e] of a store, with what its kernel
@@ -179,7 +196,9 @@ type store = {
   e : t;
   at : int; (* Its place in the graph. *)
   state : t; (* The state of storage it writes over. *)
-  listed : t option; (* The state the {!Op.After} that lists it is over. *)
+  listed : t option;
+      (* The state of its storage, written through a view too, that the
+         {!Op.After} listing it is over. *)
   stages : t list;
       (* The removable stages it reads, through one another, that compute. *)
   reductions : t list; (* Those it and the stages it reads compute. *)
@@ -253,6 +272,7 @@ let joinable a b =
     && List.for_all (fun v -> List.memq v us) vs
   in
   List.equal ( == ) (sizes (closed a.e)) (sizes (closed b.e))
+  && same (Nodes.to_list (ranges a.e)) (Nodes.to_list (ranges b.e))
   && Option.equal String.equal (device (dst a)) (device (dst b))
   && buf_uop (dst a) != buf_uop (dst b)
   && same a.reductions b.reductions
@@ -261,37 +281,30 @@ let joinable a b =
 
 let join_stores tsink =
   let nodes = toposort ~calls:Skip tsink in
-  let listed = Tbl.create 16 in
-  List.iter
-    (fun u ->
-      if op u = Op.After && not (is_join u) then
-        List.iter (fun d -> Tbl.replace listed d (nth u 0)) (List.tl (src u)))
-    nodes;
   let is_store u =
     op u = Op.End && op (nth u 0) = Op.Store && op (nth (nth u 0) 0) = Op.Index
   in
+  let listed = Tbl.create 16 in
+  let storage u = whole (buf_uop u) in
+  (* Another storage's state may wait for a store too, as a carry's for every
+     write of its trip: it lists none of them. *)
+  let note_listing st d =
+    if is_store d && storage (nth (nth d 0) 0) == storage st then
+      Tbl.replace listed d st
+  in
+  List.iter
+    (fun u ->
+      if op u = Op.After && not (is_join u) then
+        List.iter (note_listing (nth u 0)) (List.tl (src u)))
+    nodes;
   let stores = List.mapi (store_of ~listed) (List.filter is_store nodes) in
   (* Each store's group, by its members in order. *)
   let groups = Tbl.create 16 in
   List.iter (fun s -> Tbl.replace groups s.e [ s ]) stores;
   let group s = Tbl.find groups s.e in
-  (* Whether the group [g] reads a store of [g'], through the stores of
-     others. *)
-  let reaches g g' =
-    let seen = Tbl.create 8 in
-    let rec go g =
-      let first = (List.hd g).e in
-      first == (List.hd g').e
-      || (not (Tbl.mem seen first))
-         && begin
-           Tbl.replace seen first ();
-           let read s =
-             List.filter (fun t -> Nodes.mem t.e (Lazy.force s.slice)) stores
-           in
-           List.exists (fun s -> List.exists (fun t -> go (group t)) (read s)) g
-         end
-    in
-    go g
+  let reads g h =
+    let read s = List.exists (fun t -> Nodes.mem t.e (Lazy.force s.slice)) h in
+    List.exists read g
   in
   (* Pairs of groups that cannot join, by their first stores. A group only grows
      and keeps its first store, or stops being a group, so a pair that failed
@@ -304,7 +317,12 @@ let join_stores tsink =
     if i <> j && not (Hashtbl.mem apart pair) then
       if
         List.for_all (fun s -> List.for_all (joinable s) gb) ga
-        && not (reaches ga gb || reaches gb ga)
+        &&
+        let heads = List.filter (fun s -> List.hd (group s) == s) stores in
+        let reaches g g' =
+          reaches ~reads (List.map group heads) g (( == ) g')
+        in
+        not (reaches ga gb || reaches gb ga)
       then
         let g = List.merge (fun s t -> Int.compare s.at t.at) ga gb in
         List.iter (fun s -> Tbl.replace groups s.e g) g
@@ -350,28 +368,35 @@ let join_stores tsink =
    mode makes such reductions: the cotangent of a value that operations
    broadcast sums one reduction per operation, each over the same cotangent
    computation. Readers come first: two sums that close the same ranges give
-   those their sources reduce the same outputs. *)
+   those their sources reduce the same outputs. A loop that a back edge repeats
+   is one kernel, so its reductions are weighed together, whichever of its
+   stores computes them. *)
 let share_reductions tsink =
   let taken = Tbl.create 8 and merged = Tbl.create 8 in
   let at r = Option.value (Tbl.find_opt merged r) ~default:r in
   let outputs x = List.map at (Nodes.to_list (ranges x)) in
   let within rs rs' = List.for_all (fun r -> List.memq r rs') rs in
-  let share value =
+  (* Shares loops among [reductions], each after those it reads. *)
+  let share reductions =
     let join groups x =
       let over = outputs x in
+      let waits_for m =
+        List.exists (fun (_, s) -> Nodes.mem m (Lazy.force s))
+      in
+      let reads g h = List.exists (fun (m, _) -> waits_for m g) h in
       let fits group =
         let first = fst (List.hd group) in
-        let apart (m, slice) =
+        let apart (m, _) =
           let over' = outputs m in
           let runs_in rs y =
             List.exists (fun r -> List.memq (at r) rs) (closed y)
           in
           (within over over' || within over' over)
-          && (not (runs_in over m || runs_in over' x))
-          && not (Nodes.mem x (Lazy.force slice))
+          && not (runs_in over m || runs_in over' x)
         in
         List.equal ( == ) (sizes (closed first)) (sizes (closed x))
         && List.for_all apart group
+        && not (reaches ~reads groups group (waits_for x))
       in
       let own = (x, lazy (backward_slice ~calls:Skip x)) in
       let rec go = function
@@ -385,11 +410,19 @@ let share_reductions tsink =
       in
       go groups
     in
-    let reduction u = op u = Op.Reduce && closed u <> [] in
-    let reductions = List.filter reduction (region value) in
     ignore (List.fold_left join [] (List.rev reductions))
   in
-  List.iter share (stored_values tsink);
+  let reduction u = op u = Op.Reduce && closed u <> [] in
+  let computed value =
+    List.filter (fun u -> reduction u && not (in_backedge u)) (region value)
+  in
+  List.iter (fun v -> share (computed v)) (stored_values tsink);
+  let nodes = toposort ~calls:Skip tsink in
+  let run_in loop u = reduction u && Nodes.mem loop (ranges u) in
+  List.iter
+    (fun u ->
+      if op u = Op.Backedge then share (List.filter (run_in (nth u 1)) nodes))
+    nodes;
   if Tbl.length taken = 0 then tsink
   else
     rebuild

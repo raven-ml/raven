@@ -65,6 +65,10 @@
    with every block on: a block flagged off skips its loop. Without a CUDA GPU
    the group is empty.
 
+   [lanes] runs, on the host, 1024 lanes of 16 Heun steps each over rows of 64,
+   as one kernel whose trips compute the two slopes once for the state and the
+   error.
+
    [launch] runs assemblies whose pieces' stores, of one state, run as one
    launch, on the host and on the first CUDA GPU: 64 alike pieces of 64 rows
    of [2^x], and 16 products of a [64; 1024] matrix and a vector, each piece
@@ -596,9 +600,9 @@ let assembly d ~n ~width ~k =
   Ops.sink
     [ Ops.after out (List.init n (fun i -> Ops.store (region i) (piece ()))) ]
 
-(* A run of [big]'s schedule on [d], linked, which returns once its writes are
-   done. *)
-let scheduled d big =
+(* A run of [big]'s schedule on [d], linked over buffers of the values [element]
+   gives, which returns once its writes are done. *)
+let scheduled ?(element = element) d big =
   let devices _ = d in
   let linear, vars = Schedule.create_linear_with_vars ~cores:Cores.host big in
   let compiled =
@@ -695,6 +699,57 @@ let launch device =
         (fun k -> Codegen.linearize k renderer);
     ]
 
+(* Loops of lanes *)
+
+(* A loop of [n] lanes on the host, each of [trips] Heun steps of [y' = 1/2 - y
+   / sqrt (y^2 + 1)] over rows of [width], whose state and error are carries
+   that read both slopes. The flag a step keeps on stops no lane. *)
+let heun ~n ~width ~trips =
+  let h = 0.125 and d = "CPU" in
+  let p slot k dt = Shape.param ~shape:[ Int k ] ~device:d slot dt in
+  let y = p 0 width Dtype.Float32 and err = p 1 width Float32 in
+  let slope y = Ops.O.(float 0.5 - (y / Ops.sqrt ((y * y) + float 1.))) in
+  let k1 = slope y in
+  let k2 = slope Ops.O.(y + (k1 * float h)) in
+  let step =
+    Ops.sink
+      [
+        Ops.store y Ops.O.(y + ((k1 + k2) * float (h /. 2.)));
+        Ops.store err Ops.O.((k2 - k1) * float (h /. 2.));
+        Ops.store (p 2 1 Bool) (Shape.reshape (Ops.const (`Bool true)) [ Int 1 ]);
+      ]
+  in
+  let l = Ops.range ~axis_type:Weak (Int n) [ 0 ]
+  and t = Ops.range ~axis_type:Loop (Int trips) [ 1 ] in
+  let row (b, k) =
+    Shape.reshape
+      (Shape.shrink
+         (Shape.reshape b [ Int n; Int k ])
+         [ Some (Sym l, Sym Ops.O.(l + int 1)); None ])
+      [ Int k ]
+  in
+  let buf slot k dt = (Ops.new_buffer ~slot d (n * k) dt, k) in
+  let bufs = [ buf 0 width Float32; buf 1 width Float32; buf 2 1 Bool ] in
+  let rows = List.map row bufs in
+  let trip =
+    Ops.backedge
+      (Ops.call ~precompile:true step rows)
+      ~loop:t ~cond:(List.nth rows 2)
+  in
+  let e = Ops.end_ trip [ l ] in
+  Ops.sink (List.map (fun (b, _) -> Ops.after b [ e ]) bufs)
+
+let lanes =
+  let on dt n i = if Dtype.is_bool dt then `Bool true else element dt n i in
+  Thumper.group "lanes"
+    [
+      Thumper.bench_with_setup
+        ~setup:(fun () ->
+          scheduled ~element:on Rig.host (heun ~n:1024 ~width:64 ~trips:16))
+        "heun-64"
+        (fun run -> run ());
+    ]
+
 (* [outputs] builds and schedules a program of many outputs of one element in
    two chains, each output one more than the output two before it, as a chain
    of scalars makes: the whole of [Schedule.create_linear_with_vars], over
@@ -768,6 +823,7 @@ let kernel_groups () =
     gpu_group cuda "contract" (gpu_rows Contract_kernels.all);
     gpu_group cuda "gated" gated;
     launch cuda;
+    lanes;
   ]
 
 let suite () =

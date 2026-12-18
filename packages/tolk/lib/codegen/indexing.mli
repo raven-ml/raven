@@ -108,6 +108,11 @@ val moves_with_loop : Ops.t -> bool
 (** [moves_with_loop u] is whether [u] moves along a loop around a call, in the
     sense that a range it varies with is an {!Ops.Axis_type.Loop}. *)
 
+val in_backedge : Ops.t -> bool
+(** [in_backedge u] is whether [u] runs in a loop that a back edge repeats
+    inside a kernel. A store of it outside the kernel would split the loop into
+    a kernel a trip. *)
+
 val digit : Ops.t -> Ops.t option
 (** [digit x] is the range [x] is, or reads through floor divisions and
     remainders by positive constants alone, each dividing the size of what it is
@@ -126,6 +131,16 @@ val kernel_boundary : Ops.t -> bool
 (** [kernel_boundary u] is whether a kernel reads [u] as storage computed before
     it: storage, a kept stage, or a state or a reshape of either. *)
 
+val is_register : Ops.t -> bool
+(** [is_register u] is whether [u] is storage in a thread's registers, or a view
+    or a state of it. No kernel is passed it as a buffer. *)
+
+val runs_inside : Ops.t -> bool
+(** [runs_inside u] is whether [u] is a part of the kernel that reads it: a
+    range, a store or an end under a range it leaves open, which no kernel of
+    its own could run, a state that waits for one of these, or a state of a
+    thread's registers. *)
+
 val run_of_stored : Ops.t -> bool
 (** [run_of_stored u] is whether [u] is a run ({!Shape.is_run}) of what
     {!kernel_boundary} holds of. It is {!Shape.run_of_storage} of the graph once
@@ -139,10 +154,12 @@ val region : Ops.t -> Ops.t list
 val inline : Ops.t -> Ops.t list -> Ops.t
 (** [inline stage idx] is the element of [stage] at [idx], computed there. *)
 
-val stage_apart : ?device:Ops.device -> fresh -> Ops.t -> Ops.t
-(** [stage_apart ~device fresh u] is [u] read back from a kept stage over ranges
-    of its own, one per range [u] is computed over. The stage is on [u]'s
-    device, or on [device] where [u] has none. *)
+val stage_apart :
+  ?device:Ops.device -> ?closed:Ops.t list -> fresh -> Ops.t -> Ops.t
+(** [stage_apart ~device ~closed fresh u] is [u] read back from a kept stage
+    over ranges of its own, one per range [u] is computed over, or per range of
+    these in [closed], if given. The stage is on [u]'s device, or on [device]
+    where [u] has none. *)
 
 val stored_value : Ops.t -> Ops.t
 (** [stored_value stage] is the value [stage]'s storage holds. It is [stage]'s

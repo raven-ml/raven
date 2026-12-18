@@ -93,7 +93,8 @@ let round ~cores tsink =
   let reduces_row c taken st =
     let reads = readers st and computed = region (nth st 0) in
     let reads_taken x = op x = Op.Index && List.memq (nth x 0) taken in
-    List.for_all (is_read_of st) reads
+    Nodes.cardinal (ranges st) = 0
+    && List.for_all (is_read_of st) reads
     && List.exists (fun x -> op x = Op.Reduce) computed
     && (not (List.exists reads_taken computed))
     &&

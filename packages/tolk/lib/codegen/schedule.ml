@@ -1143,6 +1143,11 @@ let pm_export =
             canonicalize_alloc ctx (m "b"));
         rule_ctx (Upat.op Op.Call ~name:"c") (fun ctx m ->
             Some (export_call ctx (m "c")));
+        (* Checked while the storage a step names is no argument yet. *)
+        rule (Upat.op Op.End ~name:"e" ~allow_any_len:true) (fun m ->
+            if Prepare.loop_of_lanes (m "e") then
+              Prepare.check_lane_writes (m "e");
+            None);
         (* What marks a value for its gradient alone. *)
         rule (Upat.v ~op:gradient ~name:"x" ()) (fun m -> Some (nth (m "x") 0));
       ])

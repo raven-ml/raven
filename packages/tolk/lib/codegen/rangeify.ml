@@ -587,8 +587,14 @@ let store_copied ~which tsink =
   in
   if Tbl.length copies = 0 then tsink else rebuild place tsink
 
+(* A stage under a range it leaves open, as a lane's or a trip's, is a part of
+   the kernel that reads it, and lies in a thread's registers: one value a point
+   of the ranges it closes. *)
 let stage_to_store st =
   match (arg st, src st) with
+  | Stage ({ addrspace = Global; _ } as o), _
+    when Nodes.cardinal (ranges st) > 0 ->
+      Some (replace st ~arg:(Stage { o with addrspace = Reg }))
   | Stage { addrspace = Global; device = None; _ }, _ ->
       invalid_arg "a stage in global memory needs a device"
   | Stage { addrspace = Global; device = Some device; _ }, value :: over ->
@@ -614,11 +620,12 @@ let store_kept tsink =
   in
   rebuild stored (store_copied ~which:is_kept tsink)
 
-(* [st] storing its value from a stage, if the value reads the destination at
-   another index than the one [st] writes: stored as it is, it would overwrite
-   elements it has yet to read. Storage made here, from the slot [first] on, is
-   written once. *)
-let fix_store_hazard ~first fresh st =
+(* [st] storing its value from a stage over the ranges [closed], those the ends
+   of [st] close, if the value reads the destination at another index than the
+   one [st] writes: stored as it is, it would overwrite elements it has yet to
+   read. A stage that no range of [closed] repeats has read its elements before.
+   Storage made here, from the slot [first] on, is written once. *)
+let fix_store_hazard ~first fresh ~closed st =
   match src st with
   | [ dst; value ] when op dst = Op.Index ->
       let buf = buf_uop dst in
@@ -629,20 +636,44 @@ let fix_store_hazard ~first fresh st =
       in
       let reads u = op u = Op.Index && buf_uop u == buf in
       let at u = get_idx (nth u 1) in
+      let repeated u = List.exists (fun r -> Nodes.mem r (ranges u)) closed in
+      let gate u =
+        not
+          (kernel_boundary u || is_removable u
+          || (op u = Op.Stage && not (repeated u)))
+      in
       if
         made
         || List.for_all
              (fun u -> at u == at dst)
-             (List.filter reads (region value))
-      then None
-      else Some (store dst (stage_apart ?device:(device dst) fresh value))
-  | _ -> None
+             (List.filter reads (toposort ~calls:Skip ~gate value))
+      then st
+      else store dst (stage_apart ?device:(device dst) ~closed fresh value)
+  | _ -> st
+
+(* [x], a store or an end, with the hazards of its stores fixed, through the
+   groups and the ends it holds. An end comes before those in it, so a store's
+   stage closes each range an end closes around the store. The others are a
+   loop's, as a lane's trips, each of whose steps reads the whole value before
+   it writes any of it. *)
+let fix_hazards ~first fresh x =
+  let rec fix closed x =
+    match op x with
+    | Op.Store -> fix_store_hazard ~first fresh ~closed x
+    | Op.End ->
+        let over = List.tl (src x) in
+        replace x ~src:(fix (over @ closed) (nth x 0) :: over)
+    | _ when is_group x ->
+        replace x ~src:(nth x 0 :: List.map (fix closed) (List.tl (src x)))
+    | _ -> x
+  in
+  match fix [] x with x' when x' == x -> None | x' -> Some x'
 
 let pm_stage_to_store ~first fresh =
   Pattern_matcher.concat
     [
       on [ Op.Stage ] (fun () st -> stage_to_store st);
-      on [ Op.Store ] (fun () st -> fix_store_hazard ~first fresh st);
+      on [ Op.Store; Op.End ] (fun () x -> fix_hazards ~first fresh x);
       pm_push_ranges;
     ]
 
@@ -680,10 +711,17 @@ let storage_param state slot =
   Shape.param ~shape:(shape state) ~phase ~align slot (dtype state)
 
 (* The parameter that stands for [x] in the kernel, if [x] is an argument. A
-   table of constants stays in the kernel's source. *)
+   table of constants stays in the kernel's source, a thread's registers are the
+   kernel's own, on no device, and a state that waits for effects of the kernel
+   orders its reads of the storage the kernel takes. *)
 let add_argument args x =
   if is_scalar_param (without_after x) then Some (pass args x (param_like x))
-  else if op x = Op.Binary then None
+  else if op x = Op.Binary || runs_inside x then None
+  else if is_register x then
+    match (op x, arg x) with
+    | Op.Alloc, Param ({ device = Some _; _ } as p) ->
+        Some (replace x ~arg:(Param { p with device = None }))
+    | _ -> None
   else if kernel_boundary x then begin
     let state, deps = unjoin x in
     let waits = Option.value (Tbl.find_opt args.waits state) ~default:[] in
@@ -760,15 +798,33 @@ let is_row ~cores ~rows x nodes kernel =
       Option.is_some (Heuristic.kernel_row c (after_sources () symbolic kernel))
   | None -> false
 
+(* A kernel that a back edge repeats is whole: no stage can come between its
+   trips. *)
+let check_buffers nodes args =
+  let limit = Setting.value Setting.max_kernel_buffers
+  and n = Tbl.length args.params in
+  if limit > 0 && n > limit && List.exists (fun u -> op u = Op.Backedge) nodes
+  then
+    invalid_arg
+      (Printf.sprintf
+         "a loop a back edge repeats runs in one kernel, and its trips read %d \
+          buffers, with its output, past MAX_KERNEL_BUFFERS, %d: pass it fewer \
+          buffers, or raise MAX_KERNEL_BUFFERS"
+         n limit)
+
 (* [x], a store or the end of one, as a call of a kernel of its own. *)
 let split_kernel ~cores ~rows x =
   let body = if op x = Op.End then nth x 0 else x in
-  let nodes = region body in
+  let nodes =
+    let gate u = runs_inside u || not (kernel_boundary u) in
+    toposort ~calls:Skip ~gate body
+  in
   let args = no_arguments () in
   let kernel =
     let body = in_kernel args (numbers nodes) body in
     end_ body (List.sort compare_range_arg (Nodes.to_list (ranges body)))
   in
+  check_buffers nodes args;
   let row = is_row ~cores ~rows x nodes kernel in
   call (Ops.sink ~kernel:(kernel_info ~row ()) [ kernel ]) (call_arguments args)
 

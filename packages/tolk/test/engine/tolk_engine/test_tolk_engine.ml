@@ -5472,6 +5472,33 @@ let inlines_a_nested_call ?devices d () =
          :: counter_rows lims)
        step)
 
+(* A step that stores [sum (y * sum x)] and [sum (x * sum y)]: one loop could
+   hold both sums over [x]'s 100 elements, or both over [y]'s 300, and each
+   pair's loop would then run before and after the other's. *)
+let sums_in_turn ?devices d () =
+  let p slot n = Shape.param ~shape:[ Int n ] ~device:d slot Dtype.Float32 in
+  let x = p 0 100 and y = p 1 300 in
+  let sum v = Shape.reshape (Shape.rop v Op.Add [ 0 ]) [ Int 1 ] in
+  let by v s n = Ops.O.(v * Shape.expand (sum s) [ Int n ]) in
+  let step =
+    Ops.sink
+      (Ops.store x Ops.O.(x * float 0.5)
+      :: Ops.store y Ops.O.(y * float 0.5)
+      :: Ops.store (p 2 1) (sum (by y x 300))
+      :: Ops.store (p 3 1) (sum (by x y 100))
+      :: lane_counter d [ 100; 300; 1; 1 ])
+  in
+  let row k =
+    ( k,
+      Dtype.Float32,
+      fun i -> floats (Array.init k (fun j -> Float.of_int ((i + j) mod 4))) )
+  in
+  let lims = Array.init 6 Float.of_int in
+  ignore
+    (lanes_agree ?devices d ~n:6 ~max:4 ~flag:5
+       ~rows:([ row 100; row 300; row 1; row 1 ] @ counter_rows lims)
+       step)
+
 (* The bytes of a host kernel's frame. *)
 let host_frame =
   Option.get (List.assoc "CPU" Cores.host).Heuristic.private_bytes
@@ -6071,6 +6098,51 @@ let renders_photons target =
   in
   contains ~sub:"for (;;)" source
 
+(* A trip of a Heun step over a row [x] of 64: its slopes, at [x] and at the
+   step's end, each call a square root. The state [x], the error and, with
+   [norms], the sums of their squares are carries that read both slopes: one
+   loop computes the slopes for the rows, and one for the sums. *)
+let shares_slopes ~norms () =
+  let n = 40 and width = 64 and h = 0.125 in
+  let p slot (k, dt) = Shape.param ~shape:[ Int k ] ~device:"CPU" slot dt in
+  let slope y = Ops.O.(Ops.sqrt ((y * y) + float 1.) * float (-0.5)) in
+  let x = p 0 (width, Dtype.Float32) in
+  let k1 = slope x in
+  let k2 = slope Ops.O.(x + (k1 * float h)) in
+  let x' = Ops.O.(x + ((k1 + k2) * float (h /. 2.)))
+  and err = Ops.O.((k2 - k1) * float (h /. 2.)) in
+  let squares v =
+    Shape.reshape (Shape.rop Ops.O.(v * v) Op.Add [ 0 ]) [ Int 1 ]
+  in
+  let row v = ((width, Dtype.Float32), v)
+  and one (dt : Dtype.t) v = ((1, dt), v) in
+  let carries =
+    [ row x'; row err ]
+    @ (if norms then [ one Float32 (squares x'); one Float32 (squares err) ]
+       else [])
+    @ [ one Bool (Shape.reshape (Ops.const (`Bool true)) [ Int 1 ]) ]
+  in
+  let step =
+    Ops.sink (List.mapi (fun i (r, v) -> Ops.store (p i r) v) carries)
+  in
+  let bufs =
+    List.map (fun ((k, dt), _) -> (Ops.new_buffer "CPU" (n * k) dt, k)) carries
+  in
+  let e =
+    lanes_loop ~n ~max:8
+      ~flag:(List.length carries - 1)
+      step
+      (fun l _ -> List.map (fun (b, k) -> lane_row n l b k) bufs)
+  in
+  let source =
+    lane_source ("AMD", "HIP", "gfx1100")
+      (Ops.sink (List.map (fun (b, _) -> Ops.after b [ e ]) bufs))
+  in
+  let loops = List.tl (String.split_all ~sep:"for (" source) in
+  equal int
+    (if norms then 2 else 1)
+    (List.length (List.filter (String.includes ~affix:"sqrt") loops))
+
 (* A loop of 2^22 + 15 lanes whose rows of 1024 floats pass 2^31 elements,
    rendered for CUDA: its rows' indices are 64 bits wide, as a plain
    kernel's over the same buffer are. *)
@@ -6117,6 +6189,7 @@ let lanes_on ?devices d =
       (lists_its_end_through_a_view ?devices d);
     test "a step's call of a step of tensors inlines with it"
       (inlines_a_nested_call ?devices d);
+    test "sums that read each other run in turn" (sums_in_turn ?devices d);
     test "photons fly through a slab each to its own fate"
       (runs_photons ?devices d);
     test "lanes of tsit5 each take their own steps to the end of their span"
@@ -6137,6 +6210,10 @@ let lanes =
             ("Metal", ("METAL", "METAL", "Apple9"));
           ]
           (fun (_, target) -> renders_photons target);
+        test "carries that read one value compute it in one loop"
+          (shares_slopes ~norms:false);
+        test "sums that read one value compute it in one loop"
+          (shares_slopes ~norms:true);
         test "a loop of lanes past MAX_KERNEL_BUFFERS is refused"
           refuses_past_the_buffers;
         test "carries past a host kernel's frame lie in rows of storage"

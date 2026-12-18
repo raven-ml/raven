@@ -1100,6 +1100,16 @@ let holds_loop u =
   (op u = Op.End || op u = Op.Backedge)
   && List.mem (op (nth u 0)) Op.[ Call; Backedge; Linear; End ]
 
+let check_lane_writes e =
+  let writes_buffer u =
+    op u = Op.Store && op (storage_base (nth u 0)) = Op.Buffer
+  in
+  let step = body (nth (nth e 0) 0) in
+  if List.exists writes_buffer (toposort ~calls:Enter step) then
+    invalid_arg
+      "a loop of lanes writes storage its step is not passed: pass each lane's \
+       row of it"
+
 (* The loop of lanes [e] checked: the slot of its flag's carry, and the slots of
    its other carries. *)
 let check_lanes e =
@@ -1137,11 +1147,6 @@ let check_lanes e =
       else
         fail "runs a step of tensors, and its step calls %s, given as code" name
   | None -> ());
-  if
-    List.exists
-      (fun u -> op u = Op.Store && op (storage_base (nth u 0)) = Op.Buffer)
-      reached
-  then fail "writes storage its step is not passed: pass each lane's row of it";
   let written =
     match Shape.written_params (body c) with
     | Some w -> w
@@ -1915,7 +1920,7 @@ let trip_reads sink =
 (* The last state of the storage [s] in [sink], which {!sequence} made: the
    state of [s] the sink lists, through any view, over every other state of [s]
    it lists. *)
-let last_state sink s =
+let final_state sink s =
   let states =
     List.filter_map
       (fun u ->
@@ -2102,7 +2107,7 @@ let lane_kernel ~cores e =
       (fun (k, _, cur) ->
         Option.map
           (fun t ->
-            match last_state body (storage_base t) with
+            match final_state body (storage_base t) with
             | Some st -> (cur, st)
             | None ->
                 invalid_arg
