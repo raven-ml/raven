@@ -54,30 +54,18 @@ let held () =
         agents
 
 (* The second agent stops listening once the controller reached it, and answers
-   nothing, so the first cannot join it. If connect has not returned within the
-   bound and a second, the test ends the second agent to end the wait. *)
+   nothing, so the first cannot join it. *)
 let unjoined () =
   with_key_file @@ fun file ->
   with_agent file @@ fun a1 ->
   with_agent ~mode:"deaf" file @@ fun a2 ->
-  let r = ref None in
   let t0 = Rig_clock.now () in
-  let since () = Float.of_int (Rig_clock.now () - t0) /. 1e9 in
-  let t =
-    Thread.create
-      (fun () ->
-        r :=
-          Some (Rig_remote.connect ~key:(as_key key) [ address a1; address a2 ]))
-      ()
+  let result =
+    Rig_remote.connect ~key:(as_key key) [ address a1; address a2 ]
   in
-  while !r = None && since () < join_answer_s do
-    Thread.delay 0.05
-  done;
-  let took = since () in
-  if !r = None then kill a2;
-  Thread.join t;
+  let took = Float.of_int (Rig_clock.now () - t0) /. 1e9 in
   less ~msg:"seconds connect took" float_exact ~than:join_answer_s took;
-  match Option.get !r with
+  match result with
   | Ok j ->
       Rig_remote.close j;
       fail "a job whose agents cannot join"
@@ -89,8 +77,8 @@ let unjoined () =
 
 (* Relays
 
-   A relay stands at a port of the loopback before an agent and copies each
-   connection it takes both ways, so a test can hold an agent's bytes. *)
+   A relay stands at a port of the loopback before an agent and copies one
+   connection both ways, so a test can hold an agent's bytes. *)
 
 (* The handshake's messages, in bytes (wire.mli): the accepting end's greeting,
    the dialing end's proof and the accepting end's answer. *)
@@ -98,21 +86,12 @@ let greeting_size = 8 + 4 + 1 + 32
 let proof_size = 32 + 4 + 4 + 32
 let answer_size = 1 + 32
 
-(* A gate that holds a relay's bytes until the test opens it. *)
-type gate = { m : Mutex.t; c : Condition.t; mutable opened : bool }
-
-let gate () = { m = Mutex.create (); c = Condition.create (); opened = false }
-
-let open_gate g =
-  Mutex.protect g.m @@ fun () ->
-  g.opened <- true;
-  Condition.broadcast g.c
-
-let pass g =
-  Mutex.protect g.m @@ fun () ->
-  while not g.opened do
-    Condition.wait g.c g.m
-  done
+(* Each relay pauses once. Release it even if the test fails. *)
+let with_gate f =
+  let gate = Semaphore.Binary.make false in
+  let release () = Semaphore.Binary.release gate in
+  Fun.protect ~finally:release @@ fun () ->
+  f ~wait:(fun () -> Semaphore.Binary.acquire gate) ~release
 
 (* Copies [src]'s bytes to [dst] until [src] ends, then ends [dst]'s; once [at]
    bytes have passed, it runs [f] before it copies more. *)
@@ -135,31 +114,30 @@ let copy ?(at = -1) ?(f = ignore) src dst =
   in
   go 0
 
-(* A relay before the agent at [port] that takes one connection for each of
-   [plans], the [k]-th through the [k]-th plan: the copy towards the agent and
-   the copy from it. Its port. A copy to an end that closed fails it instead of
-   ending the test's process with SIGPIPE. *)
-let relay port plans =
+(* The listener serves one connection. Its thread takes one direction and waits
+   for the other before closing either end. *)
+let relay ?(towards = fun src dst -> copy src dst) ~from port =
   if not Sys.win32 then Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   let l = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Unix.bind l (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
-  Unix.listen l 8;
-  let take (towards, from) =
-    let fd, _ = Unix.accept ~cloexec:true l in
-    let up = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+  let close () = Unix.close l in
+  let serve () =
+    let fd, _ =
+      Fun.protect ~finally:close (fun () -> Unix.accept ~cloexec:true l)
+    in
+    Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
+    with_socket @@ fun up ->
     Unix.connect up (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
-    ignore (Thread.create (fun () -> towards fd up) ());
-    ignore (Thread.create (fun () -> from up fd) ())
+    let sending = Thread.create (fun () -> towards fd up) () in
+    Fun.protect ~finally:(fun () -> Thread.join sending) (fun () -> from up fd)
   in
-  ignore
-    (Thread.create
-       (fun () ->
-         Fun.protect ~finally:(fun () -> Unix.close l) @@ fun () ->
-         List.iter take plans)
-       ());
+  on_error close @@ fun () ->
+  Unix.bind l (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  Unix.listen l 1;
   match Unix.getsockname l with
-  | Unix.ADDR_INET (_, p) -> p
   | Unix.ADDR_UNIX _ -> assert false
+  | Unix.ADDR_INET (_, p) ->
+      ignore (Thread.create serve ());
+      p
 
 (* A deadline passed
 
@@ -174,19 +152,20 @@ let relay port plans =
 let controller_held () =
   with_key_file @@ fun file ->
   with_agent file @@ fun a ->
-  let held = Atomic.make false and answer = gate () in
+  with_gate @@ fun ~wait ~release ->
+  let held = Atomic.make false in
   let hold_answer src dst =
     let f () =
       ignore (Unix.select [ src ] [] [] (-1.));
       Atomic.set held true;
-      pass answer
+      wait ()
     in
     copy ~at:(greeting_size + answer_size) ~f src dst
   in
-  let port = relay a.port [ ((fun src dst -> copy src dst), hold_answer) ] in
+  let port = relay ~from:hold_answer a.port in
   let r = ref None in
   let landing () =
-    open_gate answer;
+    release ();
     Thread.delay (join_answer_s +. 0.5)
   in
   let reached =
@@ -238,18 +217,20 @@ let dialer_held () =
   with_key_file @@ fun file ->
   with_agent file @@ fun a1 ->
   with_agent file @@ fun a2 ->
-  let proved = Atomic.make None and answer = gate () in
-  let mark () = Atomic.set proved (Some (Rig_clock.now ())) in
-  let held_dial =
-    ( copy ~at:proof_size ~f:mark,
-      copy ~at:greeting_size ~f:(fun () -> pass answer) )
-  in
-  let port = relay a2.port [ held_dial ] in
   with_socket @@ fun first ->
   with_socket @@ fun second ->
   is_ok ~msg:"dial of agent 1" ~pp:Format.pp_print_string (dial first a1.port 1);
   is_ok ~msg:"dial of agent 2" ~pp:Format.pp_print_string
     (dial second a2.port 2);
+  with_gate @@ fun ~wait ~release ->
+  let proved = Atomic.make None in
+  let mark () = Atomic.set proved (Some (Rig_clock.now ())) in
+  let port =
+    relay
+      ~towards:(copy ~at:proof_size ~f:mark)
+      ~from:(copy ~at:greeting_size ~f:wait)
+      a2.port
+  in
   let fds = [ first; second ] in
   let entry name port = str name ^ str "127.0.0.1" ^ u32 port in
   let join =
@@ -264,7 +245,7 @@ let dialer_held () =
   (match Unix.waitpid [ Unix.WUNTRACED ] a1.pid with
   | _, Unix.WSTOPPED _ -> ()
   | _ -> fail "the first agent did not stop");
-  open_gate answer;
+  release ();
   let past =
     Option.get (Atomic.get proved) + Float.to_int ((answer_bound +. 1.) *. 1e9)
   in
