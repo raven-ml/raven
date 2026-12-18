@@ -196,20 +196,19 @@ val cuda : Helpers.Target.t -> Renderer.t
 
 val hip : Helpers.Target.t -> Renderer.t
 (** [hip target] renders HIP C++ for an AMD GPU, compiled with comgr. [target]'s
-    architecture is the gfx target, as ["gfx1100"] or
-    ["gfx942:sramecc+:xnack-"]; its part before the first [:] names the GPU.
+    architecture is the GPU's processor, the name a device reports, as
+    ["gfx1100"] or ["gfx942"].
 
     A launch has at most [2^31 - 1] by 65535 by 65535 workgroups and [2^32 - 1]
     threads on each axis, and a workgroup shares 64 KiB of memory. The tensor
-    cores are those of the GPU ({!Tc.amd}). The 8-bit floats are the [fnuz] ones
-    on ["gfx942"] and {!Dtype.fp8_ocp} on ["gfx950"], ["gfx1200"] and
-    ["gfx1201"], and none elsewhere. A conversion to one from any type, of a
+    cores are those of the processor ({!Tc.amd}). The 8-bit floats are the
+    [fnuz] ones on ["gfx942"] and {!Dtype.fp8_ocp} on ["gfx950"], ["gfx1200"]
+    and ["gfx1201"], and none elsewhere. A conversion to one from any type, of a
     constant too, gives the value {!Dtype.truncate} gives, rounding once
-    ({!Decomp_dtype.narrow}). A load marked ["nontemporal"]
-    bypasses the caches. A conversion to
-    {!Dtype.Bfloat16} from an integer or a {!Dtype.Float32} rounds once, to
-    nearest with ties to even, a NaN staying a NaN, and one from it to a
-    {!Dtype.Float32} is exact. Each is written on the value's bits.
+    ({!Decomp_dtype.narrow}). A load marked ["nontemporal"] bypasses the caches.
+    A conversion to {!Dtype.Bfloat16} from an integer or a {!Dtype.Float32}
+    rounds once, to nearest with ties to even, a NaN staying a NaN, and one from
+    it to a {!Dtype.Float32} is exact. Each is written on the value's bits.
 
     Raises [Failure] if no comgr is found ({!Compiler_amd.hip}). *)
 

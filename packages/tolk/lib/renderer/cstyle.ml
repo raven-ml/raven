@@ -3165,8 +3165,7 @@ let ocml op =
       in
       strf "__ocml_%s_f%d(%s)" op bits x)
 
-let gpu arch = List.hd (String.split_on_char ':' arch)
-let is_cdna arch = List.mem (gpu arch) [ "gfx942"; "gfx950" ]
+let is_cdna arch = List.mem arch [ "gfx942"; "gfx950" ]
 
 let cdna_rewrite =
   Pattern_matcher.fold
@@ -3405,7 +3404,7 @@ let hip_extra_matcher arch =
        create_non_native_float_pats (Dtype.Bfloat16 :: Dtype.fp8s);
        pm_manual_bf16_cast;
      ]
-    @ (if String.starts_with ~prefix:"gfx12" (gpu arch) then
+    @ (if String.starts_with ~prefix:"gfx12" arch then
          [ pm_select_gated_loads ]
        else [])
     @

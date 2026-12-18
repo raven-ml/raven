@@ -2912,9 +2912,20 @@ let widens_bf16_codes arch =
     (fun c got -> same_float Float32 (f32_of_bits (c lsl 16)) got)
     bf16_codes (written_by k elements)
 
+(* A processor {!Tc.amd} does not list, as gfx1101 or a name with features, has
+   RDNA 3's tensor cores: a product renders as on gfx1100. *)
+let unlisted_processors = [ "gfx1101"; "gfx942:sramecc+:xnack-" ]
+
+let takes_rdna3 arch =
+  let k = kernel (find_case "hip_tc_f16_f32_16_16_16") in
+  let r = renderer_for (target "AMD" "HIP" arch) in
+  equal string (render (hip ()) k) (render r k)
+
 let hip_group =
   group "hip"
     [
+      cases "a processor no list names has RDNA 3's tensor cores" ~id:Fun.id
+        unlisted_processors takes_rdna3;
       cases "a bfloat16 conversion leaves LLVM no conversion to fold"
         ~id:(fun (arch, (name, _, _, _)) -> arch ^ " " ^ name)
         on_archs leaves_no_conversion;
