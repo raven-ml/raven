@@ -1,4 +1,4 @@
-# tolk D486 golden=aa8c8e0e2babf534bf3e6c527d4007c0
+# tolk D486 golden=5d389c23c8939bf59836a3bbb8a7076f
 0 Ops.CONST dtypes.weakint [] 8192
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakint [] 4
@@ -24,17 +24,14 @@
 22 Ops.CONST dtypes.weakint [] 32
 23 Ops.PARAM dtypes.f32 [22] ParamArg(slot=2, dtype=dtypes.f32)
 24 Ops.INDEX dtypes.f32 [23, 7]
-25 Ops.CONST dtypes.weakfloat [] -1.0
-26 Ops.MUL dtypes.f32 [24, 25]
-27 Ops.ADD dtypes.f32 [21, 26]
-28 Ops.CONST dtypes.weakfloat [] 1.4426950408889634
-29 Ops.MUL dtypes.f32 [27, 28]
-30 Ops.EXP2 dtypes.f32 [29]
-31 Ops.PARAM dtypes.f32 [22] ParamArg(slot=3, dtype=dtypes.f32)
-32 Ops.INDEX dtypes.f32 [31, 7]
-33 Ops.RECIP dtypes.f32 [32]
-34 Ops.MUL dtypes.f32 [30, 33]
-35 Ops.STORE dtypes.void [19, 34]
-36 Ops.END dtypes.void [35, 3, 6, 10, 13, 16]
-37 Ops.SINK dtypes.void [36] KernelInfo(name="E_4_4_16_8_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL))), optimized=True)
+25 Ops.ADD dtypes.f32 [21, 24]
+26 Ops.CONST dtypes.weakfloat [] 1.4426950408889634
+27 Ops.MUL dtypes.f32 [25, 26]
+28 Ops.EXP2 dtypes.f32 [27]
+29 Ops.PARAM dtypes.f32 [22] ParamArg(slot=3, dtype=dtypes.f32)
+30 Ops.INDEX dtypes.f32 [29, 7]
+31 Ops.MUL dtypes.f32 [28, 30]
+32 Ops.STORE dtypes.void [19, 31]
+33 Ops.END dtypes.void [32, 3, 6, 10, 13, 16]
+34 Ops.SINK dtypes.void [33] KernelInfo(name="E_4_4_16_8_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(16, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(8, AxisType.LOCAL))), optimized=True)
 

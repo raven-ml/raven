@@ -1,8 +1,8 @@
-# tolk D89 golden=1972e278a57a17e7b3b2a77b3362d000
+# tolk D89 golden=83fd2282b9336107e79912bfdf26897d
 0 Ops.CONST dtypes.weakint [] 1048576
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.STACK dtypes.void []
-3 Ops.PARAM dtypes.weakint [2] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(1, 64), name="n", addrspace=AddrSpace.ALU)
+3 Ops.PARAM dtypes.weakint [2] ParamArg(slot=1, dtype=dtypes.weakint, vmin_vmax=(1, 64), addrspace=AddrSpace.ALU)
 4 Ops.CONST dtypes.weakint [] 2
 5 Ops.MUL dtypes.weakint [3, 4]
 6 Ops.RANGE dtypes.weakint [5] (AxisType.GLOBAL, 1)
@@ -52,7 +52,7 @@
 50 Ops.ADD dtypes.weakint [48, 49]
 51 Ops.ADD dtypes.weakint [31, 50]
 52 Ops.INDEX dtypes.f32 [1, 51]
-53 Ops.PARAM dtypes.f16 [0] ParamArg(slot=1, dtype=dtypes.f16)
+53 Ops.PARAM dtypes.f16 [0] ParamArg(slot=2, dtype=dtypes.f16)
 54 Ops.ADD dtypes.weakint [11, 49]
 55 Ops.MUL dtypes.weakint [54, 4]
 56 Ops.ADD dtypes.weakint [55, 19]
@@ -74,7 +74,7 @@
 72 Ops.ADD dtypes.weakint [61, 71]
 73 Ops.INDEX dtypes.f16 [53, 72]
 74 Ops.CONST dtypes.weakint [] 16384
-75 Ops.PARAM dtypes.f16 [74] ParamArg(slot=2, dtype=dtypes.f16)
+75 Ops.PARAM dtypes.f16 [74] ParamArg(slot=3, dtype=dtypes.f16)
 76 Ops.ADD dtypes.weakint [69, 49]
 77 Ops.MUL dtypes.weakint [76, 30]
 78 Ops.ADD dtypes.weakint [39, 19]
@@ -91,5 +91,5 @@
 89 Ops.REDUCE dtypes.f32 [88, 62] (Ops.ADD, 0)
 90 Ops.STORE dtypes.void [52, 89]
 91 Ops.END dtypes.void [90, 6, 9, 12, 16, 32, 34, 37, 49]
-92 Ops.SINK dtypes.void [91] KernelInfo(name="r_(n*2)_2_2_32_2_2_2_4_4_8", applied_opts=(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(2, AxisType.LOCAL))), optimized=True)
+92 Ops.SINK dtypes.void [91] KernelInfo(name="r_(p1*2)_2_2_32_2_2_2_4_4_8", applied_opts=(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(2, AxisType.LOCAL))), optimized=True)
 

@@ -6,6 +6,7 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/late/coalesce
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/late/gater
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/late/linearizer
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/opt/heuristic
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/opt/opt
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/opt/postrange
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/simplify
@@ -1476,6 +1477,7 @@ codegen/opt/heuristic/paired_products_avx2.golden
 codegen/opt/heuristic/paired_products_cpu.golden
 codegen/opt/heuristic/paired_products_cuda.golden
 codegen/opt/heuristic/paired_products_metal.golden
+codegen/opt/heuristic/products_pair.golden
 codegen/opt/heuristic/projection_of_stored.golden
 codegen/opt/heuristic/projection_of_stored_amd.golden
 codegen/opt/heuristic/projection_of_stored_avx2.golden

@@ -64,7 +64,8 @@ val variables : Ops.t -> (string * int) list
 
 val writes : Ops.t -> (int * int * Dtype.value) list
 (** [writes k] is what the kernel [k] writes ({!Interpreter.writes}) from its
-    {!inputs}, its {!variables} bound. *)
+    {!inputs}, its {!variables} and the variables its scalar parameters hold
+    bound to their greatest values. *)
 
 val write : (int * int * Dtype.value) Windtrap.testable
 (** [write] compares writes ({!Interpreter.writes}) by slot, index and value,

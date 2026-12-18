@@ -90,7 +90,7 @@ def normed(k):
 
 
 def with_vars(*tensors):
-    return [c.src[0] for c in Tensor.linear_with_vars(*tensors)[0].src if c.src[0].op is Ops.SINK][-1]
+    return [c.src[0] for c in Tensor.linear_with_externs(*tensors)[0].src if c.src[0].op is Ops.SINK][-1]
 
 
 KERNELS = {
@@ -302,6 +302,10 @@ DECODED = {f"decoded_rows_{rows}_{name}": (lambda rows=rows, dtype=dtype: decode
 DECODED.update({f"decoded_small_{rows}_{name}": (lambda rows=rows, dtype=dtype: decoded_rows(rows, dtype, 32, 128))
                 for rows, name, dtype in [(17, "bfloat16", dtypes.bfloat16), (19, "half", dtypes.half), (64, "float", dtypes.float)]})
 
+# Two products summed into one output, each over a reduce of its own, as a recurrent cell sums x W + h U: on the host the rows
+# of one matrix are read on every term of their own sum, however many terms the other sums; a kernel without cases
+APART = {"products_pair": lambda: last(empty(8, 64) @ empty(256, 64).T + empty(8, 128) @ empty(256, 128).T)}
+
 # Reductions of few outputs over long sums on the host, whose launch runs its output loop in blocks on the host's cores: 8
 # products of 2^20 values, 64 of 2^15 widened from bfloat16, and the sums of 64 columns over 2^17 rows, each one kernel as rune
 # lowers it rather than a sum split in two
@@ -345,7 +349,7 @@ INPUTS = {}
 
 def kernel_input(kernel):
     if kernel not in INPUTS:
-        with Context(DEV="CPU"): INPUTS[kernel] = stage("apply_opts", {**KERNELS, **DECODED}[kernel](), RENDERERS["cpu"])
+        with Context(DEV="CPU"): INPUTS[kernel] = stage("apply_opts", {**KERNELS, **DECODED, **APART}[kernel](), RENDERERS["cpu"])
     return INPUTS[kernel]
 
 
@@ -382,7 +386,7 @@ def declare(name, fn):
     graph(fn)
 
 
-for kernel in [*KERNELS, *DECODED]:
+for kernel in [*KERNELS, *DECODED, *APART]:
     declare(kernel, lambda kernel=kernel: kernel_input(kernel))
 for name, optimized in OUTCOMES.items():
     declare(name, lambda optimized=optimized: optimized)

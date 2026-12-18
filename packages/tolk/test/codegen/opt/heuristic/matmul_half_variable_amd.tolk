@@ -1,8 +1,8 @@
-# tolk D175 golden=6bfb4bd45b9f559f17292b6f79b39065
+# tolk D175 golden=98c502fedf77b535059a3faa7f518572
 0 Ops.CONST dtypes.weakint [] 1048576
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.STACK dtypes.void []
-3 Ops.PARAM dtypes.weakint [2] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(1, 64), name="n", addrspace=AddrSpace.ALU)
+3 Ops.PARAM dtypes.weakint [2] ParamArg(slot=1, dtype=dtypes.weakint, vmin_vmax=(1, 64), addrspace=AddrSpace.ALU)
 4 Ops.CONST dtypes.weakint [] 2
 5 Ops.MUL dtypes.weakint [3, 4]
 6 Ops.RANGE dtypes.weakint [5] (AxisType.GLOBAL, 1)
@@ -52,7 +52,7 @@
 50 Ops.ADD dtypes.weakint [46, 49]
 51 Ops.ADD dtypes.weakint [28, 50]
 52 Ops.INDEX dtypes.f32 [1, 51]
-53 Ops.PARAM dtypes.f16 [0] ParamArg(slot=1, dtype=dtypes.f16)
+53 Ops.PARAM dtypes.f16 [0] ParamArg(slot=2, dtype=dtypes.f16)
 54 Ops.ADD dtypes.weakint [11, 36]
 55 Ops.MUL dtypes.weakint [54, 4]
 56 Ops.ADD dtypes.weakint [55, 40]
@@ -74,7 +74,7 @@
 72 Ops.ADD dtypes.weakint [61, 71]
 73 Ops.INDEX dtypes.f16 [53, 72]
 74 Ops.CONST dtypes.weakint [] 16384
-75 Ops.PARAM dtypes.f16 [74] ParamArg(slot=2, dtype=dtypes.f16)
+75 Ops.PARAM dtypes.f16 [74] ParamArg(slot=3, dtype=dtypes.f16)
 76 Ops.MUL dtypes.weakint [71, 27]
 77 Ops.ADD dtypes.weakint [76, 50]
 78 Ops.INDEX dtypes.f16 [75, 77]
@@ -85,5 +85,5 @@
 83 Ops.REDUCE dtypes.f32 [82, 62] (Ops.ADD, 0)
 84 Ops.STORE dtypes.void [52, 83]
 85 Ops.END dtypes.void [84, 6, 9, 12, 15, 18, 22, 29, 31]
-86 Ops.SINK dtypes.void [85] KernelInfo(name="r_(n*2)_2_4_32_2_2_2_2_4_8", applied_opts=(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL))), optimized=True)
+86 Ops.SINK dtypes.void [85] KernelInfo(name="r_(p1*2)_2_4_32_2_2_2_2_4_8", applied_opts=(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.LOCAL))), optimized=True)
 

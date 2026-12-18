@@ -167,9 +167,19 @@ let variables k =
       | _ -> invalid_arg ("variable " ^ Ops.expr v ^ " is no integer"))
     (Shape.variables k)
 
+(* Each scalar parameter's slot, bound to its greatest value. *)
+let scalars k =
+  Ops.toposort ~calls:Enter k
+  |> List.filter_map (fun u ->
+      match (Ops.op u, Ops.arg u) with
+      | Op.Param, Param { slot; _ } when slot >= 0 && Shape.max_shape u = [] ->
+          Some (slot, Ops.vmax u)
+      | _ -> None)
+  |> List.sort_uniq (fun (s0, _) (s1, _) -> Int.compare s0 s1)
+
 let writes k =
   let vars = List.map (fun v -> (Ops.expr v, Ops.vmax v)) (Shape.variables k) in
-  Interpreter.writes ~vars ~buffers:(inputs k) k
+  Interpreter.writes ~vars ~params:(scalars k) ~buffers:(inputs k) k
 
 let close_values v0 v1 =
   match (v0, v1) with

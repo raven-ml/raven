@@ -16,17 +16,14 @@
 15 Ops.INDEX dtypes.f32 [14, 12]
 16 Ops.PARAM dtypes.f32 [2] ParamArg(slot=2, dtype=dtypes.f32)
 17 Ops.INDEX dtypes.f32 [16, 3]
-18 Ops.CONST dtypes.weakfloat [] -1.0
-19 Ops.MUL dtypes.f32 [17, 18]
-20 Ops.ADD dtypes.f32 [15, 19]
-21 Ops.CONST dtypes.weakfloat [] 1.4426950408889634
-22 Ops.MUL dtypes.f32 [20, 21]
-23 Ops.EXP2 dtypes.f32 [22]
-24 Ops.PARAM dtypes.f32 [2] ParamArg(slot=3, dtype=dtypes.f32)
-25 Ops.INDEX dtypes.f32 [24, 3]
-26 Ops.RECIP dtypes.f32 [25]
-27 Ops.MUL dtypes.f32 [23, 26]
-28 Ops.STORE dtypes.void [13, 27]
-29 Ops.END dtypes.void [28, 3, 7, 10]
-30 Ops.SINK dtypes.void [29] KernelInfo(name="E_32_64_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)),), optimized=True)
+18 Ops.ADD dtypes.f32 [15, 17]
+19 Ops.CONST dtypes.weakfloat [] 1.4426950408889634
+20 Ops.MUL dtypes.f32 [18, 19]
+21 Ops.EXP2 dtypes.f32 [20]
+22 Ops.PARAM dtypes.f32 [2] ParamArg(slot=3, dtype=dtypes.f32)
+23 Ops.INDEX dtypes.f32 [22, 3]
+24 Ops.MUL dtypes.f32 [21, 23]
+25 Ops.STORE dtypes.void [13, 24]
+26 Ops.END dtypes.void [25, 3, 7, 10]
+27 Ops.SINK dtypes.void [26] KernelInfo(name="E_32_64_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=1, arg=(4, AxisType.UPCAST)),), optimized=True)
 

@@ -544,21 +544,22 @@ let block_terms = 16
 
 (* On the host, the first output upcast of a reduce kernel takes the axis its
    stores write at unit stride to a host vector of the accumulators' type
-   ([host_vector_bytes]), the largest power of two that divides it and fits:
-   as the target's vector width splits a contiguous dimension, its stores fill
-   each register. Every access that reads the axis must read it at unit
-   stride, or, in a kernel that sums products, read it apart in one of two
-   ways. It may gather it as a transpose: read at unit stride the last reduce
-   axis it reads, past which every reduce axis is short enough to unroll
-   whole, as the rows of a matrix stored [out; in] are read by a product
-   summed along [in], or a row of MXFP4 codes, two codes a byte, by its
-   bytes. Such an access's lanes along the axis are the columns of the rows it
-   loads along the sum, which code generation computes by an in-register
-   transpose ({!Codegen}) for the products' vectors, and the axis is said to
-   be gathered. Or it may read the sum only in blocks of at least
-   [block_terms], every reduce axis it reads as such a quotient, as a row's
-   scales are read once a block of its codes: its lanes are loaded apart once
-   a block. *)
+   ([host_vector_bytes]), the largest power of two that divides it and fits: as
+   the target's vector width splits a contiguous dimension, its stores fill each
+   register. Every access that reads the axis must read it at unit stride, or,
+   in a kernel that sums products, read it apart in one of two ways. It may
+   gather it as a transpose: read at unit stride the last reduce axis it reads,
+   past which every reduce axis is short enough to unroll whole, as the rows of
+   a matrix stored [out; in] are read by a product summed along [in], or a row
+   of MXFP4 codes, two codes a byte, by its bytes. Such an access's lanes along
+   the axis are the columns of the rows it loads along the sum, which code
+   generation computes by an in-register transpose ({!Codegen}) for the
+   products' vectors, and the axis is said to be gathered. Or it may read the
+   sum only in blocks of at least [block_terms] consecutive terms, as a row's
+   scales are read once a block of its codes: its lanes are loaded apart once a
+   block. A block is the run of the last reduce axis the access reads times the
+   terms of the reduce axes after it whose loops run around the access, so an
+   access read on every term of its own sum is no block of a sibling sum's. *)
 let stored_contiguous k =
   let stored = stored_addresses k in
   let unit r i = List.exists (fun t -> t == r) (split_uop i Op.Add) in
@@ -570,26 +571,45 @@ let stored_contiguous k =
         (fun a -> (List.nth (K.rngs k) a, known_size (shape_at k a)))
         (K.upcastable_dims ~reduce:true k)
   in
-  (* The last reduce axis [b] reads, if every reduce axis after it is short
-     enough to unroll whole: the unroll then reaches it. *)
-  let rec last_read b = function
+  (* The last reduce axis [b] reads, and the reduce axes after it. *)
+  let rec innermost b after = function
     | [] -> None
-    | (s, _) :: _ when reads s b -> Some s
-    | (_, Some n) :: rest when Bigint.(leq n (of_int 3)) -> last_read b rest
-    | _ -> None
+    | (s, _) :: _ when reads s b -> Some (s, after)
+    | a :: rest -> innermost b (a :: after) rest
+  in
+  let short (_, n) =
+    match n with Some n -> Bigint.(leq n (of_int 3)) | None -> false
   in
   let gathers r b =
     (not (unit r (idx b)))
-    && match last_read b summed with Some s -> unit s (idx b) | None -> false
+    &&
+    match innermost b [] summed with
+    | Some (s, after) -> unit s (idx b) && List.for_all short after
+    | None -> false
   in
-  let blocked r b =
-    (not (unit r (idx b)))
-    && List.exists (fun (s, _) -> reads s b) summed
-    && List.for_all
-         (fun (s, _) ->
-           (not (reads s b))
-           || Bigint.(geq (run (idx b) s) (of_int block_terms)))
-         summed
+  (* The reduce axes whose loops run around [b]: those of each reduce whose
+     value reads it. A sibling reduce's loop runs apart. *)
+  let around b =
+    List.concat_map
+      (fun u ->
+        if Nodes.mem b (backward_slice ~calls:Skip (nth u 0)) then
+          List.tl (src u)
+        else [])
+      (K.reduceops k)
+  in
+  (* An axis of unknown size counts 1. *)
+  let blocked b =
+    match innermost b [] summed with
+    | Some (s, after) ->
+        let around = around b in
+        let terms t (a, n) =
+          if List.memq a around then
+            Bigint.mul t (Option.value n ~default:Bigint.one)
+          else t
+        in
+        let n = List.fold_left terms (run (idx b) s) after in
+        Bigint.(geq n (of_int block_terms))
+    | None -> false
   in
   List.find_map
     (fun axis ->
@@ -598,7 +618,7 @@ let stored_contiguous k =
       if
         List.exists (fun b -> List.memq b stored && unit r (idx b)) (K.bufs k)
         && List.for_all
-             (fun b -> unit r (idx b) || gathers r b || blocked r b)
+             (fun b -> unit r (idx b) || gathers r b || blocked b)
              readers
       then Some (axis, List.filter (gathers r) readers)
       else None)

@@ -3616,6 +3616,22 @@ let remainder_tiles =
       in
       equal int 64 (output_lanes (optimized k (16, 32))))
 
+(* [products_pair] sums [x1 W1ᵀ + x2 W2ᵀ] in one kernel of two reduces, of 64
+   and 128 terms, each matrix stored [out; in]. W1's rows are read apart along
+   the stored axis on every term of their own sum, and W2's 128 terms, summed in
+   a loop of their own, make no block of them. The stored axis is not gathered:
+   it takes the upcast by 4 of the general rules, where the gathered layout
+   would take a register of lanes, 8 on AVX2 and 16 on a file of 64 bytes. *)
+let sibling_sums =
+  cases "on the host a matrix read on every term of its own sum is not gathered"
+    ~id:file_id
+    [ (16, 32); (32, 64) ]
+    (fun file ->
+      let o = optimized (kernel "products_pair") file in
+      equal Kernel_opts.opt
+        (Opt.Split { axis = 1; amount = 4; target = Opt.Upcast; top = false })
+        (List.hd (K.applied_opts o)))
+
 (* The tensor core's floor *)
 
 (* A renderer of CDNA's cores, whose workgroup is 64 threads. *)
@@ -5995,6 +6011,7 @@ let () =
                  unbudgeted_unroll;
                  remainder_tiles;
                  vectors_bounded;
+                 sibling_sums;
                ];
            ];
          cores_cases;

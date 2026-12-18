@@ -5854,8 +5854,12 @@ into D183, which holds its rule, its reason and its pins.
   is read by its product, or a row of MXFP4 codes by its bytes: its lanes
   along the axis are gathered by a transpose (D141), where every reduce axis
   after that one is short enough to unroll whole; or when it reads the sum
-  only in blocks of at least 16 terms, every reduce axis it reads as such a
-  quotient, as a row's scales are read once a block of 32 codes.
+  only in blocks of at least 16 consecutive terms, as a row's scales are read
+  once a block of 32 codes: the run of the last reduce axis it reads times
+  the terms of the reduce axes after it whose loops run around it, whether
+  the blocks are a quotient of one axis or an axis of their own, as Q8_0's
+  are. A sibling sum's terms make no block: in x1 W1ᵀ + x2 W2ᵀ, W1's rows
+  are read on every term of their own sum.
   Such a gathered axis takes one register of lanes, and the output axis the
   gathering accesses do not read, or read only as a quotient by d, as a block
   of d routed rows reads its expert's matrix, is then upcast by the largest
@@ -5947,18 +5951,18 @@ into D183, which holds its rule, its reason and its pins.
   `vecmat_decoded`, `gpt_oss_gate_up`, `routed_blocks`, `routed_tiles` and
   `experts_down`, and the gathered axes of `scores`, `scores_biased`,
   `scores_biased_first`, `matmul_256_kt`, `matmul_256_kt_128`, `matvec`,
-  `matvec_tall`, `rows_m4`, `rows_m12`, `rows_m32`, `rows_short` and
-  `routed_by_argmax`, the padded axes of `heads_projection` and
-  `heads_projection_biased`, on `cpu` and `avx2`, with `the host's budget ›
-  the register budget › r_128 on AVX2 reads 8 registers once its stored axis
-  is padded`, `the host's decodes › on AVX2 decoded rows that no tile of
-  rows divides pad to tiles of 8` and `› on the host a larger register file
-  decodes a value no more times` (whose one exception, 17 rows of a narrow
-  float on 32 registers of 64 bytes, says why), and `the host's lanes › on
-  AVX2 a
-  recorded host kernel of few outputs takes its lanes` (`matvec_tall`) and `›
-  on AVX2 a host product whose conversion runs along its output unrolls`
-  (both cases); rune's
+  `matvec_tall`, `rows_m4`, `rows_m12`, `rows_m32`, `rows_short`,
+  `routed_by_argmax`, `q8_0_blocks` and `gguf_mxfp4`, the padded axes of
+  `heads_projection` and `heads_projection_biased`, on `cpu` and `avx2`,
+  with `the host's budget › the register budget › r_128 on AVX2 reads 8
+  registers once its stored axis is padded`, `the host's decodes › on AVX2
+  decoded rows that no tile of rows divides pad to tiles of 8` and `› on
+  the host a larger register file decodes a value no more times` (whose one
+  exception, 17 rows of a narrow float on 32 registers of 64 bytes, says
+  why), and `the host's lanes › on AVX2 a recorded host kernel of few
+  outputs takes its lanes` (`matvec_tall`), `› on AVX2 a host product whose
+  conversion runs along its output unrolls` (both cases) and `› on the host
+  a matrix read on every term of its own sum is not gathered`; rune's
   `Jit/linear-float32-3328x440-to-1792`; the tolk bench's `host/*/heuristic` rows
   and rune's compile bench `trig/sin-nested-8` on fudge. On rune: missing for
   a quantised product decoding a checkpoint's codes 16 at once on the host.
@@ -10217,7 +10221,8 @@ D466.
 
 - **tinygrad:** `codegen/opt/heuristic.py` (`hand_coded_optimizations`'
   local splits: outside its QCOM branch, the ranked splits applied in
-  ascending axis order, `sorted(to_local[:3])`); `codegen/opt/postrange.py`
+  ascending axis order, `sorted(to_local[:3], key=lambda x:
+  k.rngs.index(x[0]))`); `codegen/opt/postrange.py`
   (`shift_to`, a new range numbered after every existing one);
   `codegen/gpudims.py` `group_gpudims` (local ranges sorted by number, the
   first `lidx0`).
@@ -10233,11 +10238,8 @@ D466.
   threads a wavefront holds is unread; Metal's order unread), so its lanes store and load consecutive elements,
   where in ascending order a two-axis map gave `lidx0` to the rows:
   `Nx.rms_norm`'s scaled map over 512 rows of 2880 bfloat16
-  (`E_16_60_8_16_3_4`) spread a warp's 2-byte loads over 8 rows. Each
-  split finds its axis by its range, since an earlier split may delete an
-  axis or place a local before a weak one, where tinygrad corrects a planned
-  index for deleted axes alone (`deleted_shape`). Kernels that group, stream
-  or take a tensor core keep their threads (D357, D89); a contraction
+  (`E_16_60_8_16_3_4`) spread a warp's 2-byte loads over 8 rows. Kernels
+  that group, stream or take a tensor core keep their threads (D357, D89); a contraction
   takes the order as a map does, blocked or not: blocked in workgroups of
   128 threads (D212), rows on `lidx0` ran 2048 cubed and 4096 by 512 by
   4096 1.7 to 1.8 times as long.

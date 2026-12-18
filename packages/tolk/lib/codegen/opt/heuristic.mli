@@ -341,15 +341,24 @@
     hold.
 
     The first upcasts the axis its stores write at unit stride, when every
-    access that reads the axis reads it at unit stride, by the largest power
-    of two, at most 16, that keeps the lanes within a vector of the
-    accumulators' type, divides the axis and fits; the upcasts by 3 or 4
-    follow while they fit, whatever the lanes; when none is left, one more,
-    by 2, of an output axis that an access reading a reduce axis does not
-    index, while it fits. The unroll takes what fits while the lanes upcast
-    fill fewer registers than the target has, and next to a wholly unrolled
-    axis of at most 3, unrolls the next reduce axis by the largest power of
-    two that keeps the unrolled lanes within a vector of the reduce's type.
+    access that reads the axis reads it at unit stride, by the largest power of
+    two, at most 16, that keeps the lanes within a vector of the accumulators'
+    type, divides the axis and fits. In a kernel that sums products, an access
+    may instead read the axis apart in two ways. It may gather it: read at unit
+    stride the last reduce axis it reads, past which every reduce axis holds at
+    most 3, as a matrix stored [[out; in]] is read by its product. Or it may
+    read it in blocks: its index stays the same over at least 16 consecutive
+    terms of its sum, the run of the last reduce axis it reads times the terms
+    of the reduce axes after it whose loops run around it, as a row's scales are
+    read once a block of its codes. A gathered axis takes the largest power of
+    two that fills one register and fits, and the output axis the gathering
+    accesses do not read the largest that fits beside it. The upcasts by 3 or 4
+    follow while they fit, whatever the lanes; when none is left, one more, by
+    2, of an output axis that an access reading a reduce axis does not index,
+    while it fits. The unroll takes what fits while the lanes upcast fill fewer
+    registers than the target has, and next to a wholly unrolled axis of at most
+    3, unrolls the next reduce axis by the largest power of two that keeps the
+    unrolled lanes within a vector of the reduce's type.
 
     On a host that knows its registers, where the last unrollable axis is a
     sum's that does not run at once with the kernel's contraction

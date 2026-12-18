@@ -95,15 +95,18 @@ val upcast_vectors : Postrange.Scheduler.t -> unit
 
 val upcast_contiguous : Postrange.Scheduler.t -> unit
 (** [upcast_contiguous k] upcasts the axis [k]'s stores write at unit stride,
-    when every access reading it does so at unit stride, by the largest power
-    of two that fills a vector and fits the budget. In a kernel that sums
-    products an access may instead read the axis apart and the last reduce
-    axis at unit stride, its lanes gathered by a transpose: the axis then
-    takes the largest power of two that fills one register and fits, and the
-    output axis the gathering accesses do not read the largest that fits
-    beside it. In a kernel that sums products, an axis whose largest
-    power-of-two divisor holds fewer than 16 bytes of lanes is first padded to
-    a multiple of 16 bytes, where that adds at most a third of its extent. *)
+    when every access reading it does so at unit stride, by the largest power of
+    two that fills a vector and fits the budget. In a kernel that sums products
+    an access may instead read the axis apart and the last reduce axis at unit
+    stride, its lanes gathered by a transpose: the axis then takes the largest
+    power of two that fills one register and fits, and the output axis the
+    gathering accesses do not read the largest that fits beside it. An access
+    may also read the axis apart in blocks of at least 16 consecutive terms of
+    its sum: the run of the last reduce axis it reads times the terms of the
+    reduce axes after it whose loops run around it. In a kernel that sums
+    products, an axis whose largest power-of-two divisor holds fewer than 16
+    bytes of lanes is first padded to a multiple of 16 bytes, where that adds at
+    most a third of its extent. *)
 
 val unroll_vector : Postrange.Scheduler.t -> fits:(int -> bool) -> int -> int -> unit
 (** [unroll_vector k ~fits unrolled axis] unrolls [axis] by the largest power
