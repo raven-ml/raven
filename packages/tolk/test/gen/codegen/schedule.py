@@ -269,6 +269,14 @@ def readers_after_older_write():
     return Tensor(y) + 0, Tensor(y.after(first)).expand(2) + 0
 
 
+def write_over_written():
+    """A write listed over a state whose kernel stores into the state after it
+    (runtime/test_after.py, test_write_into_newer_state_allowed): 2 and 1."""
+    x = empty(1).uop
+    a = x.after(x.store(1))
+    return Tensor(x.after(a.store(2))) + 0, Tensor(a) + 0
+
+
 def after_part_of_older_write():
     """A state after one of the kernels of a write under it, which writes nothing
     over it (test_shared_readers_after_older_dependency's rule): 3 and 3."""
@@ -378,6 +386,7 @@ PROGRAMS = {
     "call_given_one_state_twice": call_given_one_state_twice,
     "after_older_write": after_older_write,
     "readers_after_older_write": readers_after_older_write,
+    "write_over_written": write_over_written,
     "after_part_of_older_write": after_part_of_older_write,
     "after_older_and_new_write": after_older_and_new_write,
     "copy_of_overwritten": copy_of_overwritten,

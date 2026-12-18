@@ -1,4 +1,4 @@
-# tolk D160 D202 D330 golden=a754d062b34edf1465e27318fd893367
+# tolk D160 D202 golden=8c18724fd674cbd2b03994a548bbb3cd
 graph	arguments
 add_kernels	-
 sum_kernels	-

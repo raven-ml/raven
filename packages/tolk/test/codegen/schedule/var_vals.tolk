@@ -1,4 +1,4 @@
-# tolk D160 D202 D330 golden=164e738da50c7cf2babd47e1932a060a
+# tolk D160 D202 golden=8180171eba339d2f5b9748ed494d52e8
 program	var_vals
 add	-
 sum	-

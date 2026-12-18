@@ -4361,8 +4361,7 @@ does.
   `after_older_write`, `readers_after_older_write` and
   `after_older_and_new_write`, whose recorded schedules and linears and whose
   values (`create_linear_with_vars › writes what each recorded program's
-  tensors compute`); `write_over_written`'s linear
-  and values; the kernel graph of `after_part_of_older_write`, whose schedule
+  tensors compute`); the kernel graph of `after_part_of_older_write`, whose schedule
   and linear differ by D184; and the `Tolk.Rangeify` suite's `get_kernel_graph
   › buffer states`.
 
@@ -9474,7 +9473,8 @@ D466.
 - **tinygrad:** `codegen/__init__.py` (`create_schedule`), which raises
   "sibling AFTERs detected in assign graph" at a second `AFTER` over one
   state, the state `_unwrap_src` reaches through movements, so that `AFTER`s
-  over views of one state count (c00c9ada9);
+  over views of one state count (c00c9ada9). An `AFTER` whose own state is
+  taken is over the first free state of its storage that its kernels read;
   `test/runtime/test_after.py::TestAfterCounterexamples::test_sibling_afters_rejected`.
 - **tolk:** `Prepare.sequence`; `Schedule.schedule`; `Ops.after`.
 - **Differs:** tolk follows tinygrad's refusal: two writes over one state, an
@@ -9483,16 +9483,17 @@ D466.
   storage's slot, both writes and the two ways to order them ("list one over
   the After of the other, or list both in one After"), whichever order the
   sink lists them in. `create_schedule` refuses a kernel graph whose two
-  `After`s of one state list different kernels. A write no `After` of its
+  `After`s of one state list different kernels, `sequence` having made each
+  write of a program a state of its own. A write no `After` of its
   storage lists is over the state its destination names, so two such stores
   into one storage are two writes over one state, refused in either order. In
   a program, a write is no second write over a state where it reads what the
   write that made the state left, or a value ordered after that write, where
   its destination or an argument it writes names that state, where an effect
   listed before it in its `After` made it, or where that state holds it
-  already: `sequence` puts it over that state, a chain. tinygrad refuses
-  these: its test's `x.after(a.store(2))` beside `a = x.after(x.store(1))`
-  raises, where tolk stores `2` over `a`.
+  already: `sequence` puts it over that state, a chain, before any kernel is
+  made. tinygrad chains a write to a state its kernel reads or writes, and
+  refuses the others.
 - **Reason:** (b): each carry of a rune loop (`Loop`) is stored first as
   `first = s.after(s.store init)`, passed as the argument the loop's call
   writes, and named after the loop as `s.after(loop)`: two `AFTER`s over `s`,
@@ -9505,8 +9506,7 @@ D466.
   names, a kernel graph refused), and `› the order of a sink's items changes
   no result`,
   which covers refused and computed programs; the program
-  `write_over_written`, tinygrad's test, whose linear and values tolk
-  computes; `Tolk.Launch › create_schedule › an After's stores › an After of
+  `write_over_written`; `Tolk.Launch › create_schedule › an After's stores › an After of
   a state and one of a view of it raise, in either listing`; the `Tolk.Launch`
   suite's `create_schedule › states › a whole state holds the sibling store
   its own store reads`, and the refusals beside it

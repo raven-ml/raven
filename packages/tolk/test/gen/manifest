@@ -3175,6 +3175,10 @@ codegen/schedule/variable_unused.golden
 codegen/schedule/variable_unused_kernels.golden
 codegen/schedule/variable_unused_linear.golden
 codegen/schedule/variable_unused_schedule.golden
+codegen/schedule/write_over_written.golden
+codegen/schedule/write_over_written_kernels.golden
+codegen/schedule/write_over_written_linear.golden
+codegen/schedule/write_over_written_schedule.golden
 codegen/simplify/arange.golden
 codegen/simplify/arange_collapsed.golden
 codegen/simplify/arange_index.golden
