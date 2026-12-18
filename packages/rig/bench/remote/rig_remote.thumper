@@ -4,10 +4,10 @@
 # machine: 83e4f30ba5340e6b
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
-# forced: blessed connect/two-agents connect/floor under load 4.9 on 2 cores
+# forced: blessed connect/floor under load 4.9 on 2 cores
 
-connect/two-agents	alloc_words	exact	3834
-connect/two-agents	wall_time	batch=1	n=20	8.873e-03	7.898e-03 8.218e-03 8.230e-03 8.291e-03 8.355e-03 8.463e-03 8.660e-03 8.685e-03 8.783e-03 8.797e-03 8.949e-03 8.971e-03 8.979e-03 9.027e-03 9.212e-03 9.243e-03 9.255e-03 9.258e-03 9.417e-03 1.017e-02
+connect/two-agents	alloc_words	exact	3897
+connect/two-agents	wall_time	batch=1	n=20	9.596e-03	9.205e-03 9.322e-03 9.379e-03 9.387e-03 9.457e-03 9.478e-03 9.489e-03 9.541e-03 9.581e-03 9.585e-03 9.607e-03 9.661e-03 9.679e-03 9.684e-03 9.694e-03 9.713e-03 9.715e-03 9.723e-03 9.758e-03 9.987e-03
 copy/from-4K	alloc_words	exact	7
 copy/from-4K	wall_time	batch=512	n=20	1.494e-05	1.482e-05 1.485e-05 1.487e-05 1.487e-05 1.487e-05 1.489e-05 1.491e-05 1.491e-05 1.493e-05 1.494e-05 1.494e-05 1.498e-05 1.498e-05 1.500e-05 1.501e-05 1.506e-05 1.507e-05 1.522e-05 1.574e-05 2.354e-05
 copy/from-64M	alloc_words	exact	7
