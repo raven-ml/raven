@@ -12,41 +12,28 @@ external release_pool : unit -> unit = "rig_disk_test_release_pool"
 
 let max_descriptors = 64
 
-let exe =
-  let e = Sys.executable_name in
-  if Filename.is_relative e then Filename.concat (Sys.getcwd ()) e else e
+(* A worker can die while testing a directory without read permission. *)
+let rec remove path =
+  match Unix.lstat path with
+  | { st_kind = S_DIR; st_perm; _ } ->
+      if st_perm land 0o700 <> 0o700 then Unix.chmod path 0o700;
+      Array.iter (fun f -> remove (Filename.concat path f)) (Sys.readdir path);
+      Unix.rmdir path
+  | _ -> Unix.unlink path
+  | exception Unix.Unix_error (ENOENT, _, _) -> ()
 
-let root = Filename.dirname exe
-let owner = Unix.getpid ()
-let dir = Filename.concat root (Printf.sprintf "files-%d" owner)
-
-let clear d =
-  Array.iter (fun f -> Sys.remove (Filename.concat d f)) (Sys.readdir d)
-
-(* Only ESRCH proves that a directory's owner is gone. *)
-let gone pid =
-  match Unix.kill pid 0 with
-  | () -> false
-  | exception Unix.Unix_error (ESRCH, _, _) -> true
-  | exception _ -> false
-
-(* A signal or timeout can leave a worker's files behind. Two workers can try to
-   remove the same directory at once. *)
-let sweep name =
-  match Scanf.sscanf_opt name "files-%d%!" Fun.id with
-  | Some pid when gone pid -> (
-      let d = Filename.concat root name in
-      try
-        clear d;
-        Sys.rmdir d
-      with Sys_error _ -> ())
-  | _ -> ()
-
-let own_dir () =
-  Array.iter sweep (Sys.readdir root);
-  if Sys.file_exists dir then clear dir else Sys.mkdir dir 0o755;
-  at_exit (fun () ->
-      if Unix.getpid () = owner then begin
-        clear dir;
-        Sys.rmdir dir
-      end)
+(* Windtrap starts workers by running the executable again. Nest their files
+   under the runner's so it can remove them even if a worker is killed. *)
+let dir =
+  let key = "RIG_DISK_TEST_DIR" in
+  let temp_dir =
+    match Sys.getenv_opt key with
+    | Some parent -> parent
+    | None -> Filename.dirname Sys.executable_name
+  in
+  let temp_dir = Unix.realpath temp_dir in
+  let d = Filename.temp_dir ~temp_dir "rig-disk-" "" in
+  let owner = Unix.getpid () in
+  at_exit (fun () -> if Unix.getpid () = owner then remove d);
+  Unix.putenv key d;
+  d

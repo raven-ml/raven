@@ -1171,7 +1171,6 @@ let test_recreated () =
    gives no identity keeps all 150 open until their buffers are collected, which
    would leave the suite's later tests short of descriptors. *)
 let bound_child () =
-  Support.own_dir ();
   let files =
     List.init 150 (fun i ->
         let s = pattern i (1 + i) in
@@ -2303,7 +2302,6 @@ let without_descriptors f =
 (* Lowers this process's limit of open files, opens 8 files on the disk, takes
    every descriptor left, then opens a ninth file and reads the first again. *)
 let open_files_child () =
-  Support.own_dir ();
   let paths = Array.init 9 (fun i -> make_file (strf "f%d" i)) in
   limit_open_files ();
   let said i = function
@@ -2494,7 +2492,6 @@ let () =
   | [ _; "truncated-borrow"; op; kind; path ] ->
       truncated_borrow_child op kind path
   | _ ->
-      Support.own_dir ();
       exit
         (run "rig_disk"
            [

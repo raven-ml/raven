@@ -38,9 +38,8 @@ val max_descriptors : int
 (** [max_descriptors] bounds idle descriptors for files the disk can reopen. *)
 
 val dir : string
-(** [dir] is this worker's directory beside the suite's executable. *)
-
-val own_dir : unit -> unit
-(** [own_dir ()] removes files left by dead workers and makes {!dir}. Each
-    process that writes its own files calls this once at startup. Only the owner
-    removes the directory at exit, so a fork can use it too. *)
+(** [dir] is a fresh directory under [RIG_DISK_TEST_DIR], by default beside the
+    suite's executable. This process sets [RIG_DISK_TEST_DIR] to [dir] for its
+    children. A fork shares [dir]. On normal exit the creator removes [dir],
+    including files left by its children. If the runner itself is killed, its
+    directory stays. *)

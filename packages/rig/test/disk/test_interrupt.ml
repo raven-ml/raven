@@ -19,7 +19,6 @@ let strf = Printf.sprintf
 (* Files *)
 
 let dir = Support.dir
-let () = Support.own_dir ()
 let path name = Filename.concat dir name
 
 (* One file more than the disk keeps open, each holding its index. *)
