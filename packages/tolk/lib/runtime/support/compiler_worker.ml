@@ -12,8 +12,7 @@ external above_stdio : Unix.file_descr -> Unix.file_descr
 
 external no_sigpipe : Unix.file_descr -> unit = "caml_tolk_worker_no_sigpipe"
 
-external quarantined : Unix.file_descr -> bool
-  = "caml_tolk_worker_quarantined"
+external quarantined : Unix.file_descr -> bool = "caml_tolk_worker_quarantined"
 [@@noalloc]
 
 external spawn :
@@ -24,9 +23,9 @@ external spawn :
   Unix.file_descr ->
   int = "caml_tolk_worker_spawn"
 
-(* A serving worker: the process that started it, its process, the library
-   it loaded, the descriptors of its replies and its requests (one socket but
-   on Windows), and of its diagnostics, a file that no name reaches, and the
+(* A serving worker: the process that started it, its process, the library it
+   loaded, the descriptors of its replies and its requests (one socket but on
+   Windows), and of its diagnostics, a file that no name reaches, and the
    directory of its temporary files. *)
 type serving = {
   owner : int;
@@ -63,9 +62,9 @@ let rec remove_tree path =
   | _ -> Unix.unlink path
 
 (* Removes the file or directory tree [path], following no symbolic link: the
-   temporary directory of a worker that crashed, which could not. What cannot
-   be removed stays: it is in the system's temporary directory, and the
-   compile it served has its outcome already. *)
+   temporary directory of a worker that crashed, which could not. What cannot be
+   removed stays: it is in the system's temporary directory, and the compile it
+   served has its outcome already. *)
 let remove path =
   try remove_tree path with Unix.Unix_error _ | Sys_error _ -> ()
 
@@ -121,10 +120,9 @@ let trusted w path =
       && Digest.to_hex (Digest.channel ic (-1)) = digest w
 
 (* The program in [dir]: [program_name w dir] if it is [trusted], or else
-   written aside under a name no other process can take and renamed there.
-   Where that name holds another user's file, which a sticky directory keeps,
-   the program runs from the file written aside, removed when this process
-   exits. *)
+   written aside under a name no other process can take and renamed there. Where
+   that name holds another user's file, which a sticky directory keeps, the
+   program runs from the file written aside, removed when this process exits. *)
 let program_file w dir =
   let path = program_name w dir in
   let fail e = failwith (Printf.sprintf "%s worker %s: %s" w.name path e) in
@@ -321,7 +319,8 @@ let rec start w library =
     | e -> raise e
   in
   let temp =
-    try Filename.temp_dir ("tolk-" ^ w.name ^ "-") "" with e -> fail (reason e)
+    try Filename.temp_dir ("tolk-" ^ w.name ^ "-") ""
+    with e -> fail (reason e)
   in
   let fail_removing e =
     remove temp;
@@ -350,9 +349,9 @@ let rec start w library =
       close_all ();
       fail_removing e
 
-(* An idle worker of [library]. Workers started by another process, the one
-   this process was forked from, are dropped, their descriptors closed: their
-   parent serves its own compiles with them, and only it can wait for them. *)
+(* An idle worker of [library]. Workers started by another process, the one this
+   process was forked from, are dropped, their descriptors closed: their parent
+   serves its own compiles with them, and only it can wait for them. *)
 let take w library =
   Mutex.protect w.lock @@ fun () ->
   let mine, inherited =
@@ -377,19 +376,13 @@ let give w p = Mutex.protect w.lock @@ fun () -> w.idle <- p :: w.idle
 let write p message =
   if not Sys.win32 then send p.requests message
   else
-    match
-      Unix.write_substring p.requests message 0 (String.length message)
-    with
+    match Unix.write_substring p.requests message 0 (String.length message) with
     | _ -> true
     | exception Unix.Unix_error (EPIPE, _, _) -> false
 
 (* What a worker answers: a reply; nothing, its end closed before the request
    was sent or before the reply was whole; or something that is no reply. *)
-type outcome =
-  | Reply of (string, string) result
-  | Unsent
-  | Ended
-  | Broken
+type outcome = Reply of (string, string) result | Unsent | Ended | Broken
 
 (* Reads the worker's reply: [Ended] if its end closes first, [Broken] if what
    it sends is no reply. *)
@@ -403,10 +396,8 @@ let read_reply p =
   in
   (* "ok N" or "error N", at most 26 bytes, then a line break. *)
   let rec header seen =
-    match String.index_opt seen '\n' with
-    | Some i ->
-        let rest = String.sub seen (i + 1) (String.length seen - i - 1) in
-        Ok (String.sub seen 0 i, rest)
+    match String.split_first ~sep:"\n" seen with
+    | Some header -> Ok header
     | None when String.length seen > 26 -> Error Broken
     | None -> (
         match read chunk 0 (Bytes.length chunk) with
@@ -452,9 +443,8 @@ let log_since p printed =
 
 (* Ends [p], killing it if [kill], and says how it ended. *)
 let stop p ~kill =
-  if kill then (
-    try Unix.kill p.pid Sys.sigkill
-    with Unix.Unix_error (ESRCH, _, _) -> ());
+  (if kill then
+     try Unix.kill p.pid Sys.sigkill with Unix.Unix_error (ESRCH, _, _) -> ());
   let rec wait () =
     match Unix.waitpid [] p.pid with
     | _, status -> Some status
@@ -467,10 +457,17 @@ let stop p ~kill =
   remove p.temp;
   ending status
 
+(* Requests *)
+
+let request fields src =
+  String.concat "" (List.map (fun f -> f ^ "\000") fields) ^ src
+
+let counted l = string_of_int (List.length l) :: l
+
 (* A worker taken idle whose end is closed when the request is sent died
    meanwhile: the request never reached it, and the next worker gets it. A
-   worker started for the request fails it. An exception in the exchange
-   stops the worker, so that none is left half through a request. *)
+   worker started for the request fails it. An exception in the exchange stops
+   the worker, so that none is left half through a request. *)
 let call w library request =
   let message = string_of_int (String.length request) ^ "\n" ^ request in
   let rec exchange () =

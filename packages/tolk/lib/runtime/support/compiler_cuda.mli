@@ -42,16 +42,15 @@ val nvrtc : ?ptx:bool -> ?cache_key:string -> string -> Renderer.Compiler.t
 
     With {!Setting.ccache}, binaries are cached in the table [compile_K_A_D],
     where [K] is [cache_key] (default ["cuda"]), [A] is [arch], and [D] the
-    digest of NVRTC's library ({!C.identity}), the program that runs it,
-    whether it makes PTX, and its options: a binary is read back only for its
-    source, compiled by the same NVRTC with the same options.
-    Raises [Failure] naming [NVRTC_PATH] if no NVRTC is found.
-    {!Renderer.Compiler.compile} raises {!Renderer.Compiler.Compile_error} with
-    NVRTC's error and log if NVRTC rejects the source, with the reason if NVRTC
-    cannot be loaded or reports no version, and with how the process ended, as
-    the signal that killed it, and what it printed if it ends without
-    answering, which fails that compile only; it raises [Failure] if a process
-    cannot be started.
+    digest of NVRTC's library ({!C.identity}), the program that runs it, whether
+    it makes PTX, and its options: a binary is read back only for its source,
+    compiled by the same NVRTC with the same options. Raises [Failure] naming
+    [NVRTC_PATH] if no NVRTC is found. {!Renderer.Compiler.compile} raises
+    {!Renderer.Compiler.Compile_error} with NVRTC's error and log if NVRTC
+    rejects the source, with the reason if NVRTC cannot be loaded or reports no
+    version, and with how the process ended, as the signal that killed it, and
+    what it printed if it ends without answering, which fails that compile only;
+    it raises [Failure] if a process cannot be started.
     {!Renderer.Compiler.disassemble} prints the GPU's instructions, which the
     CUDA toolkit's [ptxas] and [nvdisasm] find, or else why they could not, and
     leaves no file behind. *)

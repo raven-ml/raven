@@ -285,37 +285,35 @@ let library ?(at = second) () =
 let identity =
   group "identity"
     [
-      test "no library is none" (fun () ->
-          equal string "none" (C.identity None));
       test "a library names its path" (fun () ->
           let file = library () in
-          contains ~sub:file (C.identity (Some file)));
+          contains ~sub:file (C.identity file));
       test "a library rewritten at another size changes its identity" (fun () ->
           let file = library () in
-          let before = C.identity (Some file) in
+          let before = C.identity file in
           write file (elf ^ elf);
           Unix.utimes file second second;
-          not_equal string before (C.identity (Some file)));
+          not_equal string before (C.identity file));
       test
         "a library rewritten at its size within a second changes its identity"
         (fun () ->
           let file = library ~at:early () in
           if Float.is_integer (Unix.stat file).st_mtime then
             skip ~reason:"the file system keeps whole seconds" ();
-          let before = C.identity (Some file) in
+          let before = C.identity file in
           Unix.utimes file late late;
-          not_equal string before (C.identity (Some file)));
+          not_equal string before (C.identity file));
       test "a library replaced by a rename changes its identity" (fun () ->
           let file = library () in
-          let before = C.identity (Some file) in
+          let before = C.identity file in
           let copy = file ^ ".new" in
           write copy elf;
           Unix.utimes copy second second;
           Sys.rename copy file;
-          not_equal string before (C.identity (Some file)));
+          not_equal string before (C.identity file));
       test "a library that cannot be found is its path" (fun () ->
           let absent = Filename.concat (temp_dir ()) "libx.so" in
-          equal string absent (C.identity (Some absent)));
+          equal string absent (C.identity absent));
     ]
 
 let () = exit (run "Tolk.C" [ multiarch; findlib; identity ])

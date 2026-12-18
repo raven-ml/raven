@@ -23,42 +23,52 @@
     program runs from the file written aside, removed when this process exits.
 
     A request is the worker's own fields and source. A reply is [ok N\n] then
-    [N] bytes of binary, or [error N\n] then [N] bytes of message, whole if
-    and only if it is [N] bytes past its header. What a worker prints goes to
-    its diagnostics, a file. A worker serves compiles in turn ({!call}).
+    [N] bytes of binary, or [error N\n] then [N] bytes of message, whole if and
+    only if it is [N] bytes past its header. What a worker prints goes to its
+    diagnostics, a file. A worker serves compiles in turn ({!call}).
     [compiler_worker.h] holds the worker's side. *)
 
 type t
 (** The type for workers. *)
 
 val v : name:string -> string -> t
-(** [v ~name program] is the worker whose executable is [program], named
-    [name] in its files and its errors. Nothing is written until {!call}. *)
+(** [v ~name program] is the worker whose executable is [program], named [name]
+    in its files and its errors. Nothing is written until {!call}. *)
+
+val digest : t -> string
+(** [digest w] is the digest of [w]'s program, in hexadecimal, which names the
+    program's file. *)
+
+val request : string list -> string -> string
+(** [request fields src] is the request of the worker's [fields], each followed
+    by a NUL, then of [src]. *)
+
+val counted : string list -> string list
+(** [counted l] is the fields of the list [l]: its length, in decimal, then its
+    elements. *)
 
 val call : t -> string -> string -> (string, string) result
 (** [call w library request] has a worker of [w] serving [library] answer
     [request]: one that is idle, or else one it starts, as
-    [PROGRAM LIBRARY TEMP PARENT], [PARENT] this process's pid. A serving
-    worker reads requests, each [N\n] then [N] bytes, on its standard input,
-    replies to each on its standard output once it has read it whole, and
-    ends when its input does or when this process ends, killed or not: a
-    worker in a compile that does not return ends then too, within a
-    second. A process
-    forked from this one starts workers of its own: those it inherits are its
-    parent's, and it closes its copies of their descriptors when it first
-    calls with [w].
+    [PROGRAM LIBRARY TEMP PARENT], [PARENT] this process's pid. A serving worker
+    reads requests, each [N\n] then [N] bytes, on its standard input, replies to
+    each on its standard output once it has read it whole, and ends when its
+    input does or when this process ends, killed or not: a worker in a compile
+    that does not return ends then too, within a second. A process forked from
+    this one starts workers of its own: those it inherits are its parent's, and
+    it closes its copies of their descriptors when it first calls with [w].
 
-    [TEMP] is a directory of the worker's own in
-    [Filename.get_temp_dir_name], made its temporary directory. The worker
-    removes it, with all in it, when it ends as above, but for what a compile
-    creates while the directory is being removed, when this process ends
-    during that compile; this process removes it when it finds the worker
-    ended, so that what a crashed compile leaves goes with it. The directory
-    of a worker killed while idle stays until a call of this process for its
-    library finds it ended, or for good if this process exits first.
+    [TEMP] is a directory of the worker's own in [Filename.get_temp_dir_name],
+    made its temporary directory. The worker removes it, with all in it, when it
+    ends as above, but for what a compile creates while the directory is being
+    removed, when this process ends during that compile; this process removes it
+    when it finds the worker ended, so that what a crashed compile leaves goes
+    with it. The directory of a worker killed while idle stays until a call of
+    this process for its library finds it ended, or for good if this process
+    exits first.
 
-    A worker is idle between calls, from any domain; there is no limit to
-    their number. On Windows a worker inherits only its own three handles.
+    A worker is idle between calls, from any domain; there is no limit to their
+    number. On Windows a worker inherits only its own three handles.
 
     It is [Ok binary] or [Error message] as the worker replies. A worker that
     ends without a whole reply, or sends what is no reply, fails the request,
@@ -77,8 +87,8 @@ val call : t -> string -> string -> (string, string) result
     whose are open, and nothing it writes to a descriptor that takes their place
     reaches a worker.
 
-    A worker that ends never raises [SIGPIPE] here: requests go to a socket
-    sent to without the signal, or on Windows, which has none, to a pipe.
+    A worker that ends never raises [SIGPIPE] here: requests go to a socket sent
+    to without the signal, or on Windows, which has none, to a pipe.
 
     Raises [Failure] naming the worker if its program can be placed nowhere, or
     cannot be started; the failure names each place's. *)

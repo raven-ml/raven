@@ -16,7 +16,6 @@ let library () = C.findlib "MTLCompiler" [ "MTLCompiler" ]
    program embedded in the library ([compiler_metal_worker.c]), each serving
    compiles in turn. *)
 let worker = Compiler_worker.v ~name:"metal" Mtlcompiler_worker.program
-let worker_digest = Digest.to_hex (Digest.string Mtlcompiler_worker.program)
 
 (* MetalCompiler *)
 
@@ -77,8 +76,8 @@ let table library () =
     String.concat "\n"
       [
         macos_build ();
-        C.identity (Some library);
-        worker_digest;
+        C.identity library;
+        Compiler_worker.digest worker;
         options ();
         prologue;
       ]

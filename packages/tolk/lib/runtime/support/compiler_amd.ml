@@ -16,7 +16,6 @@ let library () =
    run in processes of their own: workers, a C program embedded in the library
    ([compiler_amd_worker.c]), each serving compiles in turn. *)
 let worker = Compiler_worker.v ~name:"comgr" Comgr_worker.program
-let worker_digest = Digest.to_hex (Digest.string Comgr_worker.program)
 
 (* The options of comgr's one compile of HIP, which links the device libraries
    and generates the relocatable object at -O3. Loop idiom recognition is off:
@@ -24,50 +23,49 @@ let worker_digest = Digest.to_hex (Digest.string Comgr_worker.program)
    computes, and from LLVM 22 its CRC recogniser takes time exponential in a
    chain of selections that each read the last twice. *)
 let compile_options arch =
-  String.concat " "
-    [
-      "-O3";
-      "-ffp-contract=off";
-      "-mcumode";
-      "--hip-version=6.0.32830";
-      "-DHIP_VERSION_MAJOR=6";
-      "-DHIP_VERSION_MINOR=0";
-      "-DHIP_VERSION_PATCH=32830";
-      "-D__HIPCC_RTC__";
-      "-std=c++14";
-      "-nogpuinc";
-      "-Wno-gnu-line-marker";
-      "-Wno-missing-prototypes";
-      "--offload-arch=" ^ arch;
-      "-I/opt/rocm/include";
-      "-Xclang -aux-triple";
-      "-Xclang x86_64-unknown-linux-gnu";
-      "-mllvm -amdgpu-internalize-symbols";
-      "-mllvm -disable-loop-idiom-all";
-    ]
+  [
+    "-O3";
+    "-ffp-contract=off";
+    "-mcumode";
+    "--hip-version=6.0.32830";
+    "-DHIP_VERSION_MAJOR=6";
+    "-DHIP_VERSION_MINOR=0";
+    "-DHIP_VERSION_PATCH=32830";
+    "-D__HIPCC_RTC__";
+    "-std=c++14";
+    "-nogpuinc";
+    "-Wno-gnu-line-marker";
+    "-Wno-missing-prototypes";
+    "--offload-arch=" ^ arch;
+    "-I/opt/rocm/include";
+    "-Xclang";
+    "-aux-triple";
+    "-Xclang";
+    "x86_64-unknown-linux-gnu";
+    "-mllvm";
+    "-amdgpu-internalize-symbols";
+    "-mllvm";
+    "-disable-loop-idiom-all";
+  ]
 
 (* comgr runs Clang's driver, which in a release build has the compiler proper
    skip LLVM's verifier. From comgr 2.8 (ROCm 6.2, LLVM 18), the driver takes
    [verified], which turns it back on, so that IR an optimization makes invalid
    stops the compile; earlier drivers reject the option. *)
-let verified_from = ("2", "8")
-let verified = "-fverify-intermediate-code"
+let verified_from = (2, 8)
+let verified = [ "-fverify-intermediate-code" ]
 
 (* The worker's request: the ISA, the assemble flag, the count and options of
    the compile, the version from which it is given [verified], its count and
    itself, NUL-terminated, then the source. *)
 let request src ~arch ~asm =
-  let options s =
-    let o = String.split_on_char ' ' s in
-    string_of_int (List.length o) :: o
-  in
-  let fields =
-    [ "amdgcn-amd-amdhsa--" ^ arch; (if asm then "1" else "0") ]
-    @ options (compile_options arch)
-    @ [ fst verified_from; snd verified_from ]
-    @ options verified
-  in
-  String.concat "" (List.map (fun f -> f ^ "\000") fields) ^ src
+  let major, minor = verified_from in
+  Compiler_worker.request
+    ([ "amdgcn-amd-amdhsa--" ^ arch; (if asm then "1" else "0") ]
+    @ Compiler_worker.counted (compile_options arch)
+    @ [ string_of_int major; string_of_int minor ]
+    @ Compiler_worker.counted verified)
+    src
 
 let compile_hip comgr src ~arch ~asm =
   Compiler_worker.call worker comgr (request src ~arch ~asm)
@@ -100,10 +98,11 @@ let hip arch =
     let identity =
       String.concat "\n"
         [
-          C.identity (Some comgr);
-          worker_digest;
-          compile_options arch;
-          fst verified_from ^ "." ^ snd verified_from ^ " " ^ verified;
+          C.identity comgr;
+          Compiler_worker.digest worker;
+          String.concat " " (compile_options arch);
+          Printf.sprintf "%d.%d %s" (fst verified_from) (snd verified_from)
+            (String.concat " " verified);
         ]
     in
     Printf.sprintf "compile_hip_%s_%s" arch

@@ -17,23 +17,20 @@ let cuda_targets =
 (* NVRTC's library. *)
 let library () = C.findlib ~extra_paths:cuda_targets "nvrtc" [ "nvrtc" ]
 
-(* NVRTC's assembler crashes on some valid sources, so compiles run in
-   processes of their own: workers, a C program embedded in the library
+(* NVRTC's assembler crashes on some valid sources, so compiles run in processes
+   of their own: workers, a C program embedded in the library
    ([compiler_cuda_worker.c]), each serving compiles in turn. *)
 let worker = Compiler_worker.v ~name:"nvrtc" Nvrtc_worker.program
-let worker_digest = Digest.to_hex (Digest.string Nvrtc_worker.program)
 
 (* The worker's request: whether to make PTX, the count then the options, the
    version from which NVRTC is given the next options, the count then those,
    NUL-terminated, then the source. From version 12.4, NVRTC compiles faster
    without textures, surfaces and the device runtime API. *)
 let request src ~ptx options =
-  let list o = string_of_int (List.length o) :: o in
-  let fields =
-    ((if ptx then "1" else "0") :: list options)
-    @ ("12" :: "4" :: list [ "--minimal" ])
-  in
-  String.concat "" (List.map (fun f -> f ^ "\000") fields) ^ src
+  Compiler_worker.request
+    (((if ptx then "1" else "0") :: Compiler_worker.counted options)
+    @ ("12" :: "4" :: Compiler_worker.counted [ "--minimal" ]))
+    src
 
 (* The binary goes to a file of its own in the temporary directory, removed once
    [ptxas] and [nvdisasm] have read it. *)
@@ -44,11 +41,6 @@ let cuda_disassemble ~ptx arch lib =
      ^ " Make sure your PATH contains ptxas/nvdisasm binary of compatible \
         version.")
   in
-  let rec rstrip_nul s =
-    if String.ends_with ~suffix:"\000" s then
-      rstrip_nul (String.sub s 0 (String.length s - 1))
-    else s
-  in
   match Filename.temp_file "tinycuda_" "" with
   | exception Sys_error e -> failed e
   | fn -> (
@@ -57,7 +49,9 @@ let cuda_disassemble ~ptx arch lib =
       @@ fun () ->
       try
         Out_channel.with_open_bin fn (fun oc ->
-            output_string oc (if ptx then rstrip_nul lib else lib));
+            output_string oc
+              (if ptx then String.drop_last_while (Char.equal '\000') lib
+               else lib));
         if ptx then
           ignore (Helpers.system "ptxas" [ "-arch=" ^ arch; "-o"; fn; fn ]);
         print_endline (Helpers.system "nvdisasm" [ fn ])
@@ -89,8 +83,9 @@ let nvrtc ?(ptx = true) ?(cache_key = "cuda") arch =
   let table () =
     let identity =
       String.concat "\n"
-        (C.identity (Some nvrtc) :: worker_digest :: string_of_bool ptx
-       :: options)
+        (C.identity nvrtc
+        :: Compiler_worker.digest worker
+        :: string_of_bool ptx :: options)
     in
     Printf.sprintf "compile_%s_%s_%s" cache_key arch
       (Digest.to_hex (Digest.string identity))

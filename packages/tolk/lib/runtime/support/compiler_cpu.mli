@@ -8,26 +8,26 @@
 (** The compiler of C for processors.
 
     Clang compiles the source to a relocatable ELF object that is freestanding:
-    it links against nothing, so a loader places it in memory and runs it as
-    it is, taking each function it does not define from the process. Where the
-    processor lacks an instruction, Clang calls the C math library instead,
-    such as [truncf] for a truncation without SSE4.1 and [fmaf] for a fused
+    it links against nothing, so a loader places it in memory and runs it as it
+    is, taking each function it does not define from the process. Where the
+    processor lacks an instruction, Clang calls the C math library instead, such
+    as [truncf] for a truncation without SSE4.1 and [fmaf] for a fused
     multiply-add without FMA, which the process holds; the half conversions it
-    would call from its own runtime, which no library of the process holds,
-    each object whose source names a half type defines ({!clang}). The Clang
-    run is {!Setting.cc} when the compiler is made. *)
+    would call from its own runtime, which no library of the process holds, each
+    object whose source names a half type defines ({!clang}). The Clang run is
+    {!Setting.cc} when the compiler is made. *)
 
 val clang : string -> Renderer.Compiler.t
 (** [clang arch] is the compiler of C source to objects for [arch], written
     [MACHINE[-SYSTEM],CPU[,FEATURE]...], as in ["x86_64,znver2,avx,-avx512f"]:
     - [MACHINE] is [x86_64], [arm64] or [riscv64];
     - [SYSTEM] is the operating system the code runs on. [x86_64-windows]
-      compiles for Windows' calling convention, that of the process's
-      functions, which the object calls by name or which Clang calls itself,
-      such as [fma] or [memcpy], and for its LLP64 types, where a [long] has
-      32 bits ({!Cstyle.clang} renders for them). The function rig calls must
-      be declared [__attribute__((sysv_abi))], since rig calls by System V.
-      Any other system compiles as no system;
+      compiles for Windows' calling convention, that of the process's functions,
+      which the object calls by name or which Clang calls itself, such as [fma]
+      or [memcpy], and for its LLP64 types, where a [long] has 32 bits
+      ({!Cstyle.clang} renders for them). The function rig calls must be
+      declared [__attribute__((sysv_abi))], since rig calls by System V. Any
+      other system compiles as no system;
     - [CPU] is a processor model that Clang knows, [native] for the host's. On
       [riscv64], [native] is [rv64g];
     - each [FEATURE] is an instruction set extension to enable, or to disable if
@@ -43,39 +43,39 @@ val clang : string -> Renderer.Compiler.t
     do not set [errno], so that a square root is one instruction. Clang fuses
     only the multiply-adds the source writes ([-ffp-contract=off]), and rounds
     each other product and sum to its type. For an x86_64 processor without
-    F16C, which converts no half in hardware, each object whose source names
-    a 16-bit float type, [__fp16] or [_Float16], defines the conversions
-    between halves and floats that Clang calls ([__extendhfsf2] and
-    [__truncsfhf2]): IEEE's, rounding to nearest with ties to even, with
-    subnormals and infinities, and a NaN made quiet with the high bits of its
-    payload, as the processors' conversions make it. A source that holds a
-    half without naming either type, as through a [_Float16] literal or
-    built-in alone, names one, as in a declaration, to have them; otherwise
-    its object refers to them undefined. On [arm64] the register
-    [x18] is left alone, since macOS and Windows clobber it, and LLVM's
-    interleaved load combine, which combines loads that shuffles put together
-    into wide loads, is off, since its time grows much faster than the lanes of
-    a vector gathered from loads; the compiler proper receives
-    [-mllvm -disable-interleaved-load-combine]. Loop idiom recognition, which
-    replaces a loop by the library call or table it computes, is off, since the
-    source makes no such call and under LLVM 22 and 23 its time grows
-    exponentially with a chain of selections that each read the last twice; the
-    compiler proper receives [-mllvm -disable-loop-idiom-all]. Under a Clang of
-    LLVM 18, 19 or 20, and under Apple's Clang 17 for [x86_64], the
-    straight-line vectorizer, which packs independent scalar operations into
-    vectors, is off, since it writes invalid code or wrong values for some
-    packed integer lanes. Under a Clang before LLVM 23, under Apple's and under
-    one that states no release, AVX-512 is off for [x86_64] ({!flags}). Where
-    Clang keeps it on all the same for [native], as LLVM 21 does on a processor
-    that states AVX10.1, [native] is the processor Clang resolves it to, by
-    name, without AVX-512 and without the features the host has beyond that
-    processor's; where it keeps it on for an AVX10.1 that [arch] names, a
-    compile raises {!Renderer.Compiler.Compile_error} saying so. On x86_64
-    Windows the stack is not probed, since rig commits a thread's stack before
-    it runs linked code, and nothing is kept below the stack pointer, which
-    Windows may write. A source of more than 400 000 bytes compiles without the
-    loop vectorizer, which packs a loop's iterations into vectors, so that a
-    long source compiles in a fraction of the time.
+    F16C, which converts no half in hardware, each object whose source names a
+    16-bit float type, [__fp16] or [_Float16], defines the conversions between
+    halves and floats that Clang calls ([__extendhfsf2] and [__truncsfhf2]):
+    IEEE's, rounding to nearest with ties to even, with subnormals and
+    infinities, and a NaN made quiet with the high bits of its payload, as the
+    processors' conversions make it. A source that holds a half without naming
+    either type, as through a [_Float16] literal or built-in alone, names one,
+    as in a declaration, to have them; otherwise its object refers to them
+    undefined. On [arm64] the register [x18] is left alone, since macOS and
+    Windows clobber it, and LLVM's interleaved load combine, which combines
+    loads that shuffles put together into wide loads, is off, since its time
+    grows much faster than the lanes of a vector gathered from loads; the
+    compiler proper receives [-mllvm -disable-interleaved-load-combine]. Loop
+    idiom recognition, which replaces a loop by the library call or table it
+    computes, is off, since the source makes no such call and under LLVM 22 and
+    23 its time grows exponentially with a chain of selections that each read
+    the last twice; the compiler proper receives
+    [-mllvm -disable-loop-idiom-all]. Under a Clang of LLVM 18, 19 or 20, and
+    under Apple's Clang 17 for [x86_64], the straight-line vectorizer, which
+    packs independent scalar operations into vectors, is off, since it writes
+    invalid code or wrong values for some packed integer lanes. Under a Clang
+    before LLVM 23, under Apple's and under one that states no release, AVX-512
+    is off for [x86_64] ({!flags}). Where Clang keeps it on all the same for
+    [native], as LLVM 21 does on a processor that states AVX10.1, [native] is
+    the processor Clang resolves it to, by name, without AVX-512 and without the
+    features the host has beyond that processor's; where it keeps it on for an
+    AVX10.1 that [arch] names, a compile raises
+    {!Renderer.Compiler.Compile_error} saying so. On x86_64 Windows the stack is
+    not probed, since rig commits a thread's stack before it runs linked code,
+    and nothing is kept below the stack pointer, which Windows may write. A
+    source of more than 400 000 bytes compiles without the loop vectorizer,
+    which packs a loop's iterations into vectors, so that a long source compiles
+    in a fraction of the time.
 
     Clang's compiler proper runs as Clang states it runs for these options
     ([clang -###]), its [-cc1] command, with LLVM's IR verifier on, which a
@@ -97,12 +97,12 @@ val clang : string -> Renderer.Compiler.t
     it runs for these options, which starts with its version and installation,
     of the commands of its compiler proper that compile a source of at most and
     of more than 400 000 bytes, of that length, and of the half conversions an
-    object defines with the type names that select them: the commands name
-    the processor and features they compile for and every option, or are
-    replaced by why Clang rejects them or does not run. An object is read
-    back only for its source, compiled by the same Clang with the same options
-    and conversions. A source's length counts without the conversions. The
-    table is named whatever {!Setting.ccache} holds.
+    object defines with the type names that select them: the commands name the
+    processor and features they compile for and every option, or are replaced by
+    why Clang rejects them or does not run. An object is read back only for its
+    source, compiled by the same Clang with the same options and conversions. A
+    source's length counts without the conversions. The table is named whatever
+    {!Setting.ccache} holds.
 
     The options depend on the release of LLVM that Clang states. Once per
     process, when the table or a compile first needs it, Clang's preprocessor

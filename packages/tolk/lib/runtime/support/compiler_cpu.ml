@@ -26,7 +26,6 @@ let run prog args src =
   | Ok None -> Error (prog ^ ": its exit status is lost")
   | Error why -> Error why
 
-
 (* What Clang states it runs for [args] ([-###]), without running it: its
    version and installation, then the command of its compiler proper, which
    holds the processor and features [native] resolves to and every option. An
@@ -115,22 +114,23 @@ let without_loop_vectorizer (prog, args) =
 
 (* Several sources compiled by one run of Clang's compiler proper, each from a
    file of its own, as Clang's driver would compile it alone: the driver runs
-   the compiler proper in its own process for one source, and starts one
-   process for each of several, whose start costs about what a small kernel's
-   compile does. Each source is the file [-] in a directory of its own, which
-   the object names as it names standard input, and starts with a line marker
-   that names it [<stdin>], as its diagnostics and [__FILE__] then do: the
-   object is the one the driver makes of the source from standard input,
-   wherever the directory is. The compiler writes it beside the source as
-   [-.o]. The inputs are named in a response file, since Windows bounds a
-   command line to 32767 characters. *)
+   the compiler proper in its own process for one source, and starts one process
+   for each of several, whose start costs about what a small kernel's compile
+   does. Each source is the file [-] in a directory of its own, which the object
+   names as it names standard input, and starts with a line marker that names it
+   [<stdin>], as its diagnostics and [__FILE__] then do: the object is the one
+   the driver makes of the source from standard input, wherever the directory
+   is. The compiler writes it beside the source as [-.o]. The inputs are named
+   in a response file, since Windows bounds a command line to 32767
+   characters. *)
 let compile_files (prog, args) srcs =
-  let out = Filename.temp_file "tolk" "" and err = Filename.temp_file "tolk" "" in
+  let out = Filename.temp_file "tolk" ""
+  and err = Filename.temp_file "tolk" "" in
   let rsp = Filename.temp_file "tolk" ".rsp" in
   let dir = Filename.temp_dir "tolk" "" in
   let input i = Filename.concat (Filename.concat dir (string_of_int i)) "-" in
-  (* A Clang killed mid-compile leaves its own temporary files beside an
-     input, so each directory is emptied of whatever it holds. *)
+  (* A Clang killed mid-compile leaves its own temporary files beside an input,
+     so each directory is emptied of whatever it holds. *)
   let remove () =
     let rm f = if Sys.file_exists f then Sys.remove f in
     let rm_dir d =
@@ -181,33 +181,27 @@ let compile_files (prog, args) srcs =
 (* A Clang's major release: LLVM's, or Apple's, which numbers its own. *)
 type release = Llvm of int | Apple of int
 
-(* The major release that a statement names, as in "Ubuntu clang version
-   18.1.3" or "Apple clang version 17.0.0 (clang-1700.6.4.2)". *)
+(* The major release that a statement names, as in "Ubuntu clang version 18.1.3"
+   or "Apple clang version 17.0.0 (clang-1700.6.4.2)". *)
 let stated_release stated =
   let key = "clang version " in
-  let n = String.length key and len = String.length stated in
-  let rec find i =
-    if i + n > len then None
-    else if String.sub stated i n = key then Some i
-    else find (i + 1)
+  let major at =
+    String.drop_first (at + String.length key) stated
+    |> String.take_first_while (fun c -> c >= '0' && c <= '9')
+    |> int_of_string_opt
   in
-  let major first =
-    let rec last j =
-      if j < len && stated.[j] >= '0' && stated.[j] <= '9' then last (j + 1)
-      else j
-    in
-    int_of_string_opt (String.sub stated first (last first - first))
+  let apple at =
+    String.ends_with ~suffix:"Apple " (String.take_first at stated)
   in
-  match find 0 with
+  match String.find_first ~sub:key stated with
   | None -> None
-  | Some i when i >= 6 && String.sub stated (i - 6) 6 = "Apple " ->
-      Option.map (fun r -> Apple r) (major (i + n))
-  | Some i -> Option.map (fun r -> Llvm r) (major (i + n))
+  | Some at when apple at -> Option.map (fun r -> Apple r) (major at)
+  | Some at -> Option.map (fun r -> Llvm r) (major at)
 
 (* The line of a statement that names its Clang's version, as "Ubuntu clang
    version 14.0.0-1ubuntu1.1", or the statement if none does. *)
 let version_line stated =
-  let named l = String.length l > 0 && Option.is_some (stated_release l) in
+  let named l = Option.is_some (stated_release l) in
   match List.find_opt named (String.split_on_char '\n' stated) with
   | Some l -> String.trim l
   | None -> stated
@@ -220,11 +214,10 @@ let release_to_string = function
 
 let release_of_string l =
   let apple = "apple" in
-  let n = String.length apple in
   if String.starts_with ~prefix:apple l then
     Option.map
       (fun r -> Apple r)
-      (int_of_string_opt (String.sub l n (String.length l - n)))
+      (int_of_string_opt (String.drop_first (String.length apple) l))
   else Option.map (fun r -> Llvm r) (int_of_string_opt l)
 
 (* The release of each Clang, as the last process that asked it found it: a
@@ -247,12 +240,12 @@ let hint cc release =
 
 (* LLVM's loop vectorizer weighs each width it could pack a loop's iterations
    into against the whole body, and its time grows faster than the body: the
-   scalar loop of float64 [betainccinv]'s gradient, 1.3 MB of C, took Clang
-   19.7 s with it and 5.7 s without, loaded. A source of more than
-   [long_source] bytes compiles without it. Of the kernels of tolk's bench and
-   rune's compile bench and test suites, those past it are rune's gradients of
-   special functions, of 432 KB to 1.3 MB, and a chain of incomplete betas
-   without a loop, whose object stays the same; every other is under 140 KB. *)
+   scalar loop of float64 [betainccinv]'s gradient, 1.3 MB of C, took Clang 19.7
+   s with it and 5.7 s without, loaded. A source of more than [long_source]
+   bytes compiles without it. Of the kernels of tolk's bench and rune's compile
+   bench and test suites, those past it are rune's gradients of special
+   functions, of 432 KB to 1.3 MB, and a chain of incomplete betas without a
+   loop, whose object stays the same; every other is under 140 KB. *)
 let long_source = 400_000
 
 (* Clang *)
@@ -303,9 +296,7 @@ let selection arch =
        clobbers it on context switches, and Windows keeps a pointer to the
        thread environment block in it. *)
     | "arm64" ->
-        let feat f =
-          if off f then "no" ^ String.sub f 1 (String.length f - 1) else f
-        in
+        let feat f = if off f then "no" ^ String.drop_first 1 f else f in
         [
           "-ffixed-x18";
           "-mcpu=" ^ String.concat "+" (cpu :: List.map feat feats);
@@ -319,9 +310,9 @@ let selection arch =
      of the process's functions, which it calls by name or which Clang calls
      itself, such as [fma] or [memcpy]; its entry is declared System V's, by
      which rig calls it. [w64-windows-gnu] is the system's triple that takes
-     -fPIC. rig commits a thread's stack before it runs linked code (rig's
-     host code), so the code probes none, and Windows may write below the
-     stack pointer, so the code keeps nothing there. On arm64, Windows' convention for
+     -fPIC. rig commits a thread's stack before it runs linked code (rig's host
+     code), so the code probes none, and Windows may write below the stack
+     pointer, so the code keeps nothing there. On arm64, Windows' convention for
      functions of fixed arguments is the ELF object's. *)
   let triple =
     if Cpu_arch.win64 a then
@@ -346,44 +337,41 @@ let flags ~version arch =
    own rounding, as the graph states them. -ffile-compilation-dir=. keeps the
    working directory out of the object, and out of what Clang states.
 
-   The straight-line vectorizers of LLVM 18 and 19 narrow the integer lanes
-   they pack and can then cast a lane to a type of the wrong width, which is
-   invalid IR. For four clamped gather indices on a processor with AVX-512,
-   LLVM 18 wrote [sext <4 x i32> to <4 x i16>], on which instruction selection
-   crashed. For four lanes of a binary search on a processor with AVX2, LLVM 19
-   wrote [trunc <4 x i8> to <4 x i32>], which a Clang without its IR verifier
-   compiles into wrong values: rune's routed rows read garbage row numbers, and
-   with it ([cc1]) the compile fails. LLVM 19 and 20 also narrow lanes into
-   valid IR of wrong values: a signed lane that is converted to float as
-   unsigned can be narrowed to too few bits (LLVM issue 129244, fixed in
-   LLVM 21). Two int64 halves converted this way became
-   [uitofp <2 x i8>], so that a low half of 2^32 - 1 converted to 255. Apple's
-   Clang 17 writes the binary search's invalid IR for x86_64 too, and neither
-   kernel's defect for arm64, where without the vectorizer its objects of 466
-   kernels of tolk's and rune's tests hold 9.5% more instructions.
-   Under LLVM 18, 19 and 20, and under Apple's Clang 17 for x86_64, that
-   vectorizer is off, so that other Clangs compile as before. The flags
-   follow -O2, which would turn the vectorizers back on.
+   The straight-line vectorizers of LLVM 18 and 19 narrow the integer lanes they
+   pack and can then cast a lane to a type of the wrong width, which is invalid
+   IR. For four clamped gather indices on a processor with AVX-512, LLVM 18
+   wrote [sext <4 x i32> to <4 x i16>], on which instruction selection crashed.
+   For four lanes of a binary search on a processor with AVX2, LLVM 19 wrote
+   [trunc <4 x i8> to <4 x i32>], which a Clang without its IR verifier compiles
+   into wrong values: rune's routed rows read garbage row numbers, and with it
+   ([cc1]) the compile fails. LLVM 19 and 20 also narrow lanes into valid IR of
+   wrong values: a signed lane that is converted to float as unsigned can be
+   narrowed to too few bits (LLVM issue 129244, fixed in LLVM 21). Two int64
+   halves converted this way became [uitofp <2 x i8>], so that a low half of
+   2^32 - 1 converted to 255. Apple's Clang 17 writes the binary search's
+   invalid IR for x86_64 too, and neither kernel's defect for arm64, where
+   without the vectorizer its objects of 466 kernels of tolk's and rune's tests
+   hold 9.5% more instructions. Under LLVM 18, 19 and 20, and under Apple's
+   Clang 17 for x86_64, that vectorizer is off, so that other Clangs compile as
+   before. The flags follow -O2, which would turn the vectorizers back on.
 
    On arm64, LLVM's interleaved load combine looks for loads that shuffles put
    together into an interleaved vector, to read them with one ldN, and its time
    grows much faster than the lanes it meets: a host kernel of rune's
-   contraction of 8 groups of data-chosen rows that computes 1024 lanes
-   gathered from 32 loaded rows took Clang 19 for apple-m1 293 s, 274 s of
-   them in that pass, and 8 s without it. Every Clang compiles arm64 without
-   it.
+   contraction of 8 groups of data-chosen rows that computes 1024 lanes gathered
+   from 32 loaded rows took Clang 19 for apple-m1 293 s, 274 s of them in that
+   pass, and 8 s without it. Every Clang compiles arm64 without it.
 
    LLVM's loop idiom recognition replaces a loop by the library call it
    computes, which a freestanding source has none of, by a bit-counting
-   instruction for a loop that exits on its data, which no kernel tolk
-   produces has, and from LLVM 22 a CRC's loop by a table. It changes no
-   object of 10 213 kernels of rune's linear algebra and suites under Clang
-   19, nor of 8694 of them under Clang 18 and LLVM 23. For a loop of a multiple
-   of 8 trips, LLVM 22's and 23's CRC recogniser walks every path through the
-   operands of the loop's running selection: the 32 maxima of rune's 32 x 32
-   eigh, each reading the last twice, are 2^31 paths, which LLVM 23 did not
-   walk in 300 s; without the pass the kernel compiles in 0.01 s. Every Clang
-   compiles without it. *)
+   instruction for a loop that exits on its data, which no kernel tolk produces
+   has, and from LLVM 22 a CRC's loop by a table. It changes no object of 10 213
+   kernels of rune's linear algebra and suites under Clang 19, nor of 8694 of
+   them under Clang 18 and LLVM 23. For a loop of a multiple of 8 trips, LLVM
+   22's and 23's CRC recogniser walks every path through the operands of the
+   loop's running selection: the 32 maxima of rune's 32 x 32 eigh, each reading
+   the last twice, are 2^31 paths, which LLVM 23 did not walk in 300 s; without
+   the pass the kernel compiles in 0.01 s. Every Clang compiles without it. *)
 let compile_args selected ~release =
   let slp =
     match (release, fst selected) with
@@ -446,11 +434,10 @@ let preprocessed =
 (* The value of the macro [m] among [macros], if it is defined. *)
 let value macros m =
   let prefix = "#define " ^ m ^ " " in
-  let n = String.length prefix in
   List.find_map
     (fun l ->
       if String.starts_with ~prefix l then
-        Some (String.sub l n (String.length l - n))
+        Some (String.drop_first (String.length prefix) l)
       else None)
     macros
 
@@ -588,9 +575,9 @@ let per_clang f =
 (* The conversions between halves and floats that Clang calls where an x86_64
    processor has no F16C, which compiler-rt defines and no library of the
    process holds: rounded to nearest, ties to even, a subnormal half's value
-   exact in a float, and a NaN made quiet with its payload's high bits, as
-   F16C and arm64's conversions make it. Clang passes a half in a vector
-   register, as a [_Float16]. *)
+   exact in a float, and a NaN made quiet with its payload's high bits, as F16C
+   and arm64's conversions make it. Clang passes a half in a vector register, as
+   a [_Float16]. *)
 let half_conversions =
   {|
 __attribute__((visibility("hidden"))) float __extendhfsf2(_Float16 x) {
@@ -635,18 +622,12 @@ __attribute__((visibility("hidden"))) _Float16 __truncsfhf2(float f) {
    such a source makes Clang call {!half_conversions}. *)
 let half_types = [ "__fp16"; "_Float16" ]
 
-(* Whether [s] holds [w] from some position. *)
-let holds s w =
-  let n = String.length w and m = String.length s in
-  let rec from i j = j = n || (s.[i + j] = w.[j] && from i (j + 1)) in
-  let rec at i = i + n <= m && (from i 0 || at (i + 1)) in
-  at 0
-
-let names_half src = List.exists (holds src) half_types
+let names_half src =
+  List.exists (fun t -> String.includes ~affix:t src) half_types
 
 (* Whether an object for [arch] defines {!half_conversions} where its source
-   names a half type: an x86_64 processor without F16C, or a Clang that does
-   not run. *)
+   names a half type: an x86_64 processor without F16C, or a Clang that does not
+   run. *)
 let converts_halves =
   per_clang @@ fun cc selected ->
   fst selected = "x86_64" && not (defines (macros cc selected) "__F16C__")

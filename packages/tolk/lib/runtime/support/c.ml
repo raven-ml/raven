@@ -44,8 +44,7 @@ let is_versioned_so p f =
   String.starts_with ~prefix:base f
   && String.for_all
        (fun c -> c = '.' || (c >= '0' && c <= '9'))
-       (String.sub f (String.length base)
-          (String.length f - String.length base))
+       (String.drop_first (String.length base) f)
 
 let library_in p dir =
   if macos then
@@ -90,28 +89,25 @@ let findlib ?(extra_paths = []) name paths =
     in
     (if path = "" then [] else [ path ]) @ system @ extra_paths
   in
-  if is_file path then Some path
-  else
-    List.find_map
-      (fun p ->
-        if not (Filename.is_relative p) then if is_file p then Some p else None
-        else
-          List.find_map
-            (fun dir ->
-              if Sys.file_exists dir && Sys.is_directory dir then
-                library_in p dir
-              else None)
-            (dirs p))
-      paths
+  (* A path is the file itself if it is absolute, and else a library's name. *)
+  let find p =
+    if Filename.is_relative p then
+      List.find_map
+        (fun dir ->
+          if Sys.file_exists dir && Sys.is_directory dir then library_in p dir
+          else None)
+        (dirs p)
+    else if is_file p then Some p
+    else None
+  in
+  if is_file path then Some path else List.find_map find paths
 
 (* The inode tells a library renamed into place, as an upgrade installs one,
    from the file it replaced. The device is left out, since it changes across
    reboots on btrfs, APFS and overlay file systems and would miss every cached
    binary. The time is the float [Unix.stat] gives, written exactly in
    hexadecimal, which resolves a fraction of a microsecond at today's times. *)
-let identity = function
-  | None -> "none"
-  | Some path -> (
-      match Unix.stat path with
-      | st -> Printf.sprintf "%s %d %d %h" path st.st_ino st.st_size st.st_mtime
-      | exception Unix.Unix_error _ -> path)
+let identity path =
+  match Unix.stat path with
+  | st -> Printf.sprintf "%s %d %d %h" path st.st_ino st.st_size st.st_mtime
+  | exception Unix.Unix_error _ -> path
