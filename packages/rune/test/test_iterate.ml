@@ -42,21 +42,6 @@ let looped ~max ~until f init =
   in
   go 0 init
 
-(* Bits, but for zeros' signs, and with [nan] NaNs the second value has: a
-   loop's derivative holds a tangent or cotangent of a carry at every step, a
-   zero where a step gives none, whose products are zeros of either sign, and
-   NaNs with an infinite partial derivative, where the steps written out have no
-   term. *)
-let lenient ~nan =
-  let zero x = x = 0L || x = Int64.min_int in
-  Testable.make ~pp:(Testable.pp bits_t) ~equal:(fun (s, a) (s', b) ->
-      s = s'
-      && Array.length a = Array.length b
-      && Array.for_all2
-           (fun x y ->
-             x = y || (nan && y = Int64.minus_one) || (zero x && zero y))
-           a b)
-
 (* [f ()], covering that a call of a loop compiled: no call it made was
    evaluated. *)
 let compiled f =
@@ -562,7 +547,7 @@ let deriv_agree ~jit (Case c) =
     if not jit then begin
       (* A carry whose step reads nothing keeps a zero tangent and cotangent
          where the loop written out has none. *)
-      let l = if constant c.g then lenient ~nan:true else bits_t in
+      let l = if constant c.g then loop_bits ~nan:true else bits_t in
       let expected = jvp (written c.g) in
       cover "a refused step"
         (match expected with Raised _ -> true | _ -> false);
@@ -590,7 +575,7 @@ let deriv_agree ~jit (Case c) =
       let expected = grad (written c.g) in
       let lp = outcome_t (Testable.pair l l) in
       equal ~msg:"grad" lp expected (grad (iterated c.g));
-      let capture = if c.max > c.trips then lenient ~nan:true else l in
+      let capture = if c.max > c.trips then loop_bits ~nan:true else l in
       let room = outcome_t (Testable.pair l capture) in
       (* Inside a remat reverse mode keeps room for [max] steps, as compiled. *)
       let remat f = Rune.remat T.(p2 () @-> returns tensor) f in
@@ -611,7 +596,7 @@ let deriv_agree ~jit (Case c) =
          sign, or NaN, in the carry's and the capture's tangents alike
          (Sums). *)
       equal ~msg:"jvp of grad"
-        (outcome_t (Testable.pair (lenient ~nan:true) (lenient ~nan:true)))
+        (outcome_t (Testable.pair (loop_bits ~nan:true) (loop_bits ~nan:true)))
         (jvp_grad (written c.g))
         (jvp_grad (iterated c.g))
     end
@@ -619,8 +604,8 @@ let deriv_agree ~jit (Case c) =
       (* Compiled, reverse mode keeps room for [max] steps, and where the loop
          takes fewer the capture receives a zero cotangent, NaN where it meets
          an infinite partial derivative. Its bits are the written loop's. *)
-      let le = if constant ge then lenient ~nan:true else bits_t in
-      let le_capture = if c.max > c.trips then lenient ~nan:true else le in
+      let le = if constant ge then loop_bits ~nan:true else bits_t in
+      let le_capture = if c.max > c.trips then loop_bits ~nan:true else le in
       let calls = Rune.evaluations () in
       equal ~msg:"jit of grad"
         (outcome_t (Testable.pair le le_capture))
@@ -1066,7 +1051,9 @@ let lanes_agree ~jit (Lanes c) =
     (* Each lane's gradient is its own loop's; a stopped lane's is finite where
        its own steps are. *)
     if Option.is_none first_short then begin
-      let l = outcome_t (if constant c.g then lenient ~nan:true else bits_t) in
+      let l =
+        outcome_t (if constant c.g then loop_bits ~nan:true else bits_t)
+      in
       let bits = bits_at c.dt in
       if jit then begin
         let exact_lanes =

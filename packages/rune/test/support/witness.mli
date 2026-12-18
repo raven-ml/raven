@@ -17,6 +17,14 @@ val outcome : (unit -> 'a) -> 'a outcome
 val outcome_t : 'a Windtrap.Testable.t -> 'a outcome Windtrap.Testable.t
 (** [outcome_t t] compares values by [t] and messages exactly. *)
 
+val raised_at : exn -> (unit -> 'a) -> (string * int) option
+(** [raised_at e f] is the file name and line of the first frame when [f ()]
+    raises [e], or [None] if that frame has no location. It records backtraces
+    during the call. A return or a different exception fails the test. *)
+
+val site_t : (string * int) option Windtrap.Testable.t
+(** [site_t] compares the locations from {!raised_at}. *)
+
 (** {1:bits Bits} *)
 
 val code : float -> int64
@@ -31,6 +39,12 @@ val bits : (float, 's, 'd) Nx.t -> bits
 
 val bits_t : bits Windtrap.Testable.t
 (** [bits_t] compares bits exactly and prints elements as [%h]. *)
+
+val loop_bits : nan:bool -> bits Windtrap.Testable.t
+(** [loop_bits ~nan] compares a loop derivative with the steps written out,
+    ignoring the sign of zero. With [nan:true], it also accepts a NaN in the
+    actual result. A loop carries a zero tangent or cotangent where the steps
+    have no term. Its product with an infinite partial derivative gives NaN. *)
 
 type codes = int array * string array
 (** The type for an array's shape and elements as text. *)

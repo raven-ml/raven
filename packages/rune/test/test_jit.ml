@@ -8273,8 +8273,8 @@ let raising x =
 
 let test_backtrace () =
   let jit = Rune.jit T.(tensor @-> returns tensor) raising in
-  let at = Compose.raised_at Exit (fun () -> jit (v [| 1. |])) in
-  equal ~msg:"the first slot" Compose.site_t (Some ("test_jit.ml", !raised)) at
+  let at = raised_at Exit (fun () -> jit (v [| 1. |])) in
+  equal ~msg:"the first slot" site_t (Some ("test_jit.ml", !raised)) at
 
 (* Donation, as users step state *)
 

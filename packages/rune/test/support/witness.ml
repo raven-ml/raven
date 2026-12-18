@@ -23,6 +23,28 @@ let outcome_t t =
       | Raised a, Raised b -> String.equal a b
       | _ -> false)
 
+(* Raise sites *)
+
+let raised_at e f =
+  let recording = Printexc.backtrace_status () in
+  Printexc.record_backtrace true;
+  let bt =
+    Fun.protect ~finally:(fun () -> Printexc.record_backtrace recording)
+    @@ fun () ->
+    match f () with
+    | _ -> fail "the call returned"
+    | exception x when x = e -> Printexc.get_raw_backtrace ()
+  in
+  match Printexc.backtrace_slots bt with
+  | Some slots when Array.length slots > 0 ->
+      Option.map
+        (fun (l : Printexc.location) ->
+          (Filename.basename l.filename, l.line_number))
+        (Printexc.Slot.location slots.(0))
+  | _ -> None
+
+let site_t = option (pair string int)
+
 (* Bits *)
 
 let code f = if Float.is_nan f then Int64.minus_one else Int64.bits_of_float f
@@ -44,6 +66,16 @@ let bits_t =
              Format.fprintf ppf "%h" (Int64.float_of_bits b)))
         b)
     ~equal:( = )
+
+let loop_bits ~nan =
+  let zero x = x = 0L || x = Int64.min_int in
+  Testable.make ~pp:(Testable.pp bits_t) ~equal:(fun (s, a) (s', b) ->
+      s = s'
+      && Array.length a = Array.length b
+      && Array.for_all2
+           (fun x y ->
+             x = y || (nan && y = Int64.minus_one) || (zero x && zero y))
+           a b)
 
 type codes = int array * string array
 

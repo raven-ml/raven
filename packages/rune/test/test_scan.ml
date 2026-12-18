@@ -32,22 +32,6 @@ let fold step ~init xs =
   in
   go 0 init []
 
-(* Bits, but for zeros' signs, and with [nan] NaNs the second value has: a
-   loop's derivative holds a tangent or cotangent of a carry at every step, a
-   zero where a step gives none, whose products are zeros of either sign, and
-   NaNs with an infinite partial derivative, where the steps written out have no
-   term; and it sums a row's contributions as stacked rows, where the steps
-   written out add each row's slice padded with [+0.]. *)
-let lenient ~nan =
-  let zero x = x = 0L || x = Int64.min_int in
-  Testable.make ~pp:(Testable.pp bits_t) ~equal:(fun (s, a) (s', b) ->
-      s = s'
-      && Array.length a = Array.length b
-      && Array.for_all2
-           (fun x y ->
-             x = y || (nan && y = Int64.minus_one) || (zero x && zero y))
-           a b)
-
 (* Host leaves in every view: a carry of shape [s], [n] rows, the step's next
    carry [g] and output [h] of the carry [X] and the row [Y], and tangents of
    the carry and the rows. *)
@@ -146,7 +130,7 @@ let law_derived (Case (dt, s, n, o, g, h) as case) =
   cover "a refused step" (match expected with Raised _ -> true | _ -> false);
   (* A carry whose step reads nothing keeps a zero tangent where the fold's has
      none. *)
-  let l = if constant g then lenient ~nan:true else bits_t in
+  let l = if constant g then loop_bits ~nan:true else bits_t in
   let tj = outcome_t (Testable.pair pp2 (Testable.pair l l)) in
   equal ~msg:"jvp" tj expected (jvp scanned);
   let objective f x =
@@ -155,7 +139,7 @@ let law_derived (Case (dt, s, n, o, g, h) as case) =
   in
   let grad f = outcome (fun () -> pair_bits (Rune.grad p (objective f) x)) in
   (* The carry's cotangent is a zero where the step reads no carry. *)
-  let l = lenient ~nan:(not (reads_x g || reads_x h)) in
+  let l = loop_bits ~nan:(not (reads_x g || reads_x h)) in
   equal ~msg:"grad" (outcome_t (Testable.pair l l)) (grad folded) (grad scanned);
   let init, xs = x in
   let flat f c =
@@ -317,7 +301,7 @@ let law_derived_compiled (i, o) =
     loops f.dt f.s f.n (unsummed (exact f.g)) (unsummed (exact f.h))
   in
   let pair_bits' (y, t) = (pair_bits y, pair_bits t) in
-  let l = if constant f.g then lenient ~nan:true else bits_t in
+  let l = if constant f.g then loop_bits ~nan:true else bits_t in
   let tj = outcome_t (Testable.pair pp2 (Testable.pair l l)) in
   equal tj
     (outcome (fun () -> pair_bits' (Rune.jvp p p folded (c, xs) (tc, txs))))
@@ -539,7 +523,7 @@ let scoped_agree ~scan ~grad k draws c0 n =
   equal ~msg:"outputs" (list bits_t) (List.map bits ys')
     (List.init n (fun i -> bits (Nx.get [ i ] ys)));
   let loss c0 = Nx.sum (fst (scoped_fold k draws c0 n)) in
-  equal ~msg:"gradient" (lenient ~nan:false)
+  equal ~msg:"gradient" (loop_bits ~nan:false)
     (bits (Rune.grad' loss c0))
     (bits (grad k c0))
 
@@ -1303,7 +1287,7 @@ let law_jvp_at (type s) ?(calls : s calls option) (dt : (float, s) Nx.dtype) s n
   refused ~compiled:(Option.is_some calls) expected;
   (* A carry whose step reads nothing keeps a zero tangent where the fold's has
      none. *)
-  let l = if constant g then lenient ~nan:true else bits_t in
+  let l = if constant g then loop_bits ~nan:true else bits_t in
   let tt = outcome_t' (Testable.pair t3 (Testable.triple l l l)) in
   equal ~msg:"eager" tt expected (outcome (fun () -> both (jvp scanned)));
   match calls with
@@ -1348,7 +1332,7 @@ let law_grad_at (type s) ?(calls : s calls option) (dt : (float, s) Nx.dtype) s
   let expected = grad folded in
   refused ~compiled:(Option.is_some calls) expected;
   (* [c1]'s cotangent is a zero where the step reads no [c1]. *)
-  let l = lenient ~nan:(unread case) in
+  let l = loop_bits ~nan:(unread case) in
   let tt = outcome_t' (Testable.triple l l l) in
   equal ~msg:"eager" tt expected (grad scanned);
   match calls with
@@ -1618,7 +1602,7 @@ let law_compose (Case c as case) =
   let plain = (ps, pf) in
   (* jvp of a scan whose step scans, against its fold's from a zero tangent of
      [c1] where it gains one, as [law_jvp]. *)
-  let jl = if constant c.g then lenient ~nan:true else bits_t in
+  let jl = if constant c.g then loop_bits ~nan:true else bits_t in
   let reference =
     outcome (fun () ->
         if not (gains case) then bits3 (snd (Rune.jvp p p nested_f x t))
@@ -1636,7 +1620,7 @@ let law_compose (Case c as case) =
     (outcome_t' (Testable.triple jl jl jl))
     reference
     (outcome (fun () -> bits3 (snd (Rune.jvp p p nested_s x t))));
-  let l = lenient ~nan:(unread case) in
+  let l = loop_bits ~nan:(unread case) in
   check "grad of a nested scan" l nested (fun f -> Rune.grad p (objective f) x);
   let lanes f =
     let batch = Nx.stack [ c0; Nx.neg c0 ] in
@@ -2959,7 +2943,7 @@ let moved_parts c =
   let grad f = outcome (fun () -> bits4 (Rune.grad p (moved_objective f) x)) in
   (x, scanned, folded, bits4, grad)
 
-let moved_t = outcome_t (list (lenient ~nan:false))
+let moved_t = outcome_t (list (loop_bits ~nan:false))
 
 (* The gradient of a scan whose step reads values through movements is its
    fold's. *)

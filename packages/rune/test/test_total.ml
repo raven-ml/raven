@@ -8,6 +8,7 @@
 
 open Windtrap
 open Compose
+open Rune_support.Witness
 module Total = Rune.Total
 module Batch = Rune_support.Batch
 
@@ -649,7 +650,7 @@ let law_chained c =
          either sign where the additions written out give none. A custom rule's
          additions are its primal's, which forward mode runs on the primals. *)
       if c.inner <> Custom_in then
-        let l = lenient ~nan:false in
+        let l = loop_bits ~nan:false in
         equal (Testable.pair l l)
           (both (snd (jvp written)))
           (both (snd jvp_run))

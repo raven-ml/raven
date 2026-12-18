@@ -369,12 +369,10 @@ let raising x =
 
 let test_backtrace () =
   let at =
-    Compose.raised_at Exit (fun () ->
+    raised_at Exit (fun () ->
         Rune.linear_transpose T.tensor T.tensor raising (vec [| 1. |]))
   in
-  equal ~msg:"the first slot" Compose.site_t
-    (Some ("test_linear.ml", !raised))
-    at
+  equal ~msg:"the first slot" site_t (Some ("test_linear.ml", !raised)) at
 
 let test_affine () =
   let f x = Nx.add (Nx.mul_s x 3.) (Nx.ones_like x) in

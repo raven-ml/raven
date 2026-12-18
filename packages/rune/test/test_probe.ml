@@ -8,6 +8,7 @@
 
 open Windtrap
 open Compose
+open Rune_support.Witness
 module T = Nx.Ptree
 module D = Nx.Dtype
 module Probe = Rune.Probe

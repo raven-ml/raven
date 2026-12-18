@@ -11,6 +11,7 @@
 
 open Windtrap
 open Compose
+open Rune_support.Witness
 module Expr = Rune_support.Expr
 module D = Nx.Dtype
 module L = Nx_array.Layout

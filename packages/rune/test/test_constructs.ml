@@ -8,7 +8,7 @@
    and lane_index with no map. *)
 
 open Windtrap
-open Compose
+open Rune_support.Witness
 module Total = Rune.Total
 module T = Nx.Ptree
 
