@@ -121,14 +121,22 @@ let at : type r d.
 (* [op] at [x]'s placement. *)
 let on eng ~by x op = at eng ~by (Prim.placement x) op
 
-(* For each device [j] of [p] that [holds] a window of a result, in order,
-   [compute j], or, on a device that copies a replica ({!Partition.source}),
-   [copy here] of its source's, [here] its one-device placement. *)
-let replicated (type a d) (p : d Devices.placement) ~holds ~(compute : int -> a)
+(* Whether the device at [j] of [p] computes its window of a value of [shape]:
+   where the window holds elements, the first where no device's does, so that
+   the kernels answer for the operation as on one device. Balanced windows put
+   the empty ones last, so the first device's is empty only where every device's
+   is. *)
+let computes p shape j = j = 0 || not (Route.empty (Devices.window p shape j))
+
+(* For each device [j] of [p] that {!computes} its window of results of [shape],
+   in order, [compute j], or, on a device that copies a replica
+   ({!Partition.source}), [copy here] of its source's, [here] its one-device
+   placement. *)
+let replicated (type a d) (p : d Devices.placement) shape ~(compute : int -> a)
     ~(copy : d Devices.placement -> a -> a) : a option array =
   let rs = Array.make (Devices.size p) None in
   for j = 0 to Devices.size p - 1 do
-    if holds j then
+    if computes p shape j then
       let i = Partition.source p j in
       rs.(j) <-
         Some
@@ -138,8 +146,8 @@ let replicated (type a d) (p : d Devices.placement) ~holds ~(compute : int -> a)
   rs
 
 (* {!replicated} of values. *)
-let values eng p ~holds compute =
-  replicated p ~holds ~compute ~copy:(Partition.copy eng)
+let values eng p shape compute =
+  replicated p shape ~compute ~copy:(Partition.copy eng)
 
 (* Values *)
 
@@ -500,9 +508,8 @@ let stack (type v s d) eng c (dt : (v, s) D.t) shape
   let shape = Array.append (Array.of_list c.held) shape in
   let w j = Devices.window c.stacked shape j in
   let slots =
-    values eng c.stacked
-      ~holds:(fun j -> not (Route.empty (w j)))
-      (fun j -> eng.Partition.view (M.Reshape (Route.extents (w j))) (partial j))
+    values eng c.stacked shape (fun j ->
+        eng.Partition.view (M.Reshape (Route.extents (w j))) (partial j))
   in
   eng.assemble c.stacked shape dt slots
 
@@ -623,19 +630,11 @@ let closed (type d) (eng : Partition.engine) c shape dts
   in
   (* A device that copies a replica of a part ({!Partition.source}) copies its
      source's pieces. *)
-  let n = Devices.size c.parts in
-  let parts = Array.make n [] in
-  for j = 0 to n - 1 do
-    let i = Partition.source c.parts j in
-    let empty = Route.empty (Devices.window c.parts shape j) in
-    parts.(j) <-
-      (if i = j || empty then device j
-       else
-         let copy (Value.Any y) =
-           Value.Any (Partition.copy eng (Devices.nth c.parts j) y)
-         in
-         List.map (fun (p, ys) -> (p, List.map copy ys)) parts.(i))
-  done;
+  let copy here ps =
+    let copy (Value.Any y) = Value.Any (Partition.copy eng here y) in
+    List.map (fun (p, ys) -> (p, List.map copy ys)) ps
+  in
+  let parts = replicated c.parts shape ~compute:device ~copy in
   let r = c.result in
   List.mapi
     (fun i (D.Any dt) ->
@@ -657,8 +656,8 @@ let closed (type d) (eng : Partition.engine) c shape dts
                 then within := (p, nth ys) :: !within)
               ps
           in
-          add parts.(j);
-          Array.iter add parts;
+          Option.iter add parts.(j);
+          Array.iter (Option.iter add) parts;
           let start (p, _) = Array.map (fun (q : M.range) -> q.start) p in
           match List.sort (fun a b -> compare (start a) (start b)) !within with
           | [ (p, y) ] when p = w -> Some y
@@ -1202,7 +1201,6 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
   let wide j (Value.Any x : d Value.any) =
     Value.Any (spread eng ~by (counts (win j)) x)
   in
-  let held j = not (Route.empty (win j)) in
   match r with
   | Monoid (m, o, dt) ->
       (* Each tile scans alone into the carrier; the totals' scan gives each
@@ -1211,9 +1209,7 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
       let (D.Any c) =
         Nx_kernel.carrier (P.dtype prog (Iarray.get prog.outs o))
       in
-      let ys =
-        values eng p ~holds:held (fun j -> scanned j (Monoid (m, o, c)))
-      in
+      let ys = values eng p shape (fun j -> scanned j (Monoid (m, o, c))) in
       let prefix =
         let x = totals c (fun j -> Option.map (last j) ys.(j)) in
         let x = Partition.place eng placed x in
@@ -1249,7 +1245,7 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
           in
           Prim.expect dt (List.hd v)
       in
-      eng.assemble p shape dt (values eng p ~holds:held combined)
+      eng.assemble p shape dt (values eng p shape combined)
   | Arg (e, o, dt) ->
       (* Each tile scans alone, its positions from the axis's start; the
          first extreme of the tiles before its own, in tile order, combines
@@ -1262,7 +1258,7 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
         (Partition.copy eng here v, Partition.copy eng here q)
       in
       let pairs =
-        replicated p ~holds:held ~copy:pair ~compute:(fun j ->
+        replicated p shape ~copy:pair ~compute:(fun j ->
             let v, q = scanned j (Arg (e, o, dt)) in
             let s = (win j).(axis).start in
             let q = shift eng ~by E.( + ) s shape.(axis) (Value.Any q) in
@@ -1307,7 +1303,7 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
           | [ x; y ] -> (Prim.expect dt x, Prim.expect D.Int64 y)
           | _ -> invalid_arg "Partial.scan: an extreme and its position"
       in
-      let results = replicated p ~holds:held ~compute:result ~copy:pair in
+      let results = replicated p shape ~compute:result ~copy:pair in
       ( eng.assemble p shape dt (Array.map (Option.map fst) results),
         eng.assemble p shape D.Int64 (Array.map (Option.map snd) results) )
   | Logsumexp _ | Moments _ ->
@@ -1464,8 +1460,7 @@ let contract (type v s d a b c e) eng ~by (route : Route.t) rule ~batch
           let e = E.any (E.cast out E.(input 0 ad + input 1 ad)) in
           Prim.expect out (List.hd (map eng ~by (here j) [ s; i ] [ e ]))
         in
-        let holds j = not (Route.empty (resw j)) in
-        eng.assemble p shape out (values eng p ~holds joined)
+        eng.assemble p shape out (values eng p shape joined)
   else
     (* Under [Rows], an output's products lie on the devices holding its row's
        group: one where the pairs are whole, one for each window of a cut pair.
@@ -1559,8 +1554,7 @@ let contract (type v s d a b c e) eng ~by (route : Route.t) rule ~batch
     let rounded j =
       Prim.expect out (cast eng ~by (D.Any out) (Value.Any (term j)))
     in
-    let holds j = not (Route.empty (resw j)) in
-    eng.assemble p shape out (values eng p ~holds rounded)
+    eng.assemble p shape out (values eng p shape rounded)
 
 (* Gathers *)
 
@@ -1664,8 +1658,7 @@ let scatter (type v s d) eng ~by (route : Route.t) rule combine unique axis
     let updates = read 1 updates and into = read 2 into in
     at eng ~by here (Value.Scatter { combine; unique; axis; idx; updates; into })
   in
-  let holds j = not (Route.empty (w j)) in
-  eng.assemble p shape (Prim.dtype into) (values eng p ~holds own)
+  eng.assemble p shape (Prim.dtype into) (values eng p shape own)
 
 (* A scatter of updates cut along one or more of their [k] axes from [axis],
    which replace [into]'s: device [j] writes its tile of them, at the positions

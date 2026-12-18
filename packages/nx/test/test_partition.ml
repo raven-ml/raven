@@ -358,6 +358,66 @@ let test_empty_windows () =
   runs 3;
   runs 0
 
+(* The devices whose windows of [y] hold elements, or the first where none does:
+   the devices nx.mli lets compute it. *)
+let holders y =
+  let holds (_, (w : Nx_array.Move.range array)) =
+    Array.for_all (fun (r : Nx_array.Move.range) -> r.count > 0) w
+  in
+  match
+    List.filter holds
+      (Array.to_list (Nx.Prim.pieces (Nx.placement y) (Nx.shape y)))
+  with
+  | [] -> [ "m0" ]
+  | hs -> List.map (fun (here, _) -> device_name (device_of here)) hs
+
+let mesh = Nx.Mesh.v Four.v [ ("a", 2); ("b", 2) ]
+
+(* A fold over a cut axis: its partials and their closing run on the devices
+   that hold a window of its results alone, and where none does, on the first,
+   which computes the operation itself. *)
+let test_empty_folds () =
+  let ran_on f =
+    let ran = ref [] in
+    let y = f ran in
+    (y, List.sort_uniq compare (List.map (fun r -> r.device) !ran))
+  in
+  let fold name f =
+    let y, devices = ran_on (fun ran -> partitioned ran f) in
+    equal ~msg:name (list string) (holders y) devices
+  in
+  (* One row over "a", so m2 and m3 hold no row of the results. *)
+  let x =
+    Nx.place
+      (Nx.Placement.mesh mesh [ (0, [ "a" ]); (1, [ "b" ]) ])
+      (value [| 1; 8 |])
+  in
+  let w =
+    Nx.place (Nx.Placement.mesh mesh [ (0, [ "b" ]) ]) (value [| 8; 3 |])
+  in
+  fold "sum" (fun () -> Nx.sum ~axes:[ 1 ] x);
+  fold "argmax" (fun () -> Nx.argmax ~axis:1 x);
+  fold "var" (fun () -> Nx.var ~axes:[ 1 ] x);
+  fold "logsumexp" (fun () -> Nx.logsumexp ~axes:[ 1 ] x);
+  fold "matmul" (fun () -> Nx.matmul x w);
+  let s = Nx.matmul ~sum:true x w in
+  fold "a sum closed" (fun () ->
+      Nx.place (Nx.Placement.mesh mesh [ (0, [ "a" ]) ]) s);
+  (* No element in the results: the first device runs the contraction. *)
+  let a = Nx.place (Four.split ~axis:1) (value [| 0; 8 |]) in
+  let b = Nx.place (Four.split ~axis:0) (value [| 8; 3 |]) in
+  let no_rows name f =
+    let ran = ref [] in
+    ignore (partitioned ran f);
+    let on = List.sort_uniq compare (List.map (fun r -> r.device) !ran) in
+    let names = List.map (fun r -> r.name) !ran in
+    equal ~msg:name (list string) [ "m0" ] on;
+    equal ~msg:name (list string) [ "Contract" ]
+      (List.sort_uniq compare (List.filter (String.equal "Contract") names))
+  in
+  no_rows "matmul" (fun () -> Nx.matmul a b);
+  no_rows "matmul, its sum" (fun () -> Nx.matmul ~sum:true a b)
+
 let test_step_raises () =
   let x = Nx.place (Two.split ~axis:0) (value [| 4; 2 |]) in
   let failing =
@@ -454,6 +514,10 @@ let () =
                "a device whose windows are all empty computes nothing, but the \
                 first"
                test_empty_windows;
+             test
+               "a fold over a cut axis computes where its results lie, else on \
+                the first"
+               test_empty_folds;
              test "raises what its engine's steps raise" test_step_raises;
            ];
          group "offset"
