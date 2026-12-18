@@ -47,11 +47,11 @@ val pm_simplify_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
 
 val pm_split_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
 (** [pm_split_ranges] splits a range of constant size [n] whose remainder by a
-    constant [c] dividing [n] is taken, and that is neither a warp nor a device
-    axis, into an outer range of size [n / c] and an inner one of size [c], with
-    a context that starts empty. The first such [c] found splits the range. The
-    split is applied, and the result simplified, when the kernel's {!Op.Sink} is
-    reached; only a sink carrying kernel information is rewritten. *)
+    constant [c] dividing [n] is taken, and that is not a warp axis, into an
+    outer range of size [n / c] and an inner one of size [c], with a context
+    that starts empty. The first such [c] found splits the range. The split is
+    applied, and the result simplified, when the kernel's {!Op.Sink} is reached;
+    only a sink carrying kernel information is rewritten. *)
 
 val pm_split_row_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
 (** [pm_split_row_ranges] marks for {!pm_split_ranges}, which it runs before in
@@ -120,7 +120,8 @@ val pm_reduce_simplify : (unit, Ops.t) Ops.Pattern_matcher.t
     without any range by its closed form. Each range is collapsed in turn, with
     the values its part of the graph reads from outside standing for variables
     bounded as those values are; a sum whose part holds an effect
-    ({!Op.Set.effectful}) or another reduction is left as it is.
+    ({!Op.Set.effectful}) or another reduction is left as it is. A sum over a
+    range of size [1] is its value where the range is [0].
 
     Raises [Invalid_argument] as {!pm_reduce_unparented} does. *)
 

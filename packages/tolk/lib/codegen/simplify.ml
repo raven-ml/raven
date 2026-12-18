@@ -9,6 +9,8 @@ open Ops
 open Shape
 module V = Dtype.Value
 
+(* Ranges *)
+
 let flatten_range r =
   let off = Option.get (range_start (op r)) in
   let flat =
@@ -130,37 +132,46 @@ let merge_ranges u =
     (fun p -> if merges p then merge p else None)
     (List.rev candidates)
 
-(* [mark_gated ctx u] records in [ctx] the size each range may shrink to, for an
-   effect [u]. Only an effect makes a step observable: a read is gated by what
-   consumes it. *)
-let mark_gated ctx u =
-  (* A store is the only effect with an index of its own. *)
+(* [whole ctx r] records that the range [r] keeps its size. *)
+let whole ctx r = Tbl.replace ctx r (nth r 0)
+
+(* The guards [r < c] of the effect [u], by range: the comparisons of a range
+   with a constant among the conjuncts of the validity of its index's offset,
+   the last one for a range compared twice. Only a store's guards count: a call
+   runs at every step of its ranges, whatever the validities of the indices it
+   takes. *)
+let guards u =
   let guards = Tbl.create 4 in
-  (match src u with
-  | idx :: _ when op u = Op.Store && op idx = Op.Index -> (
+  let guard g =
+    match src g with
+    | [ r; c ] when op g = Op.Cmplt && op r = Op.Range && is_literal c ->
+        Tbl.replace guards r c
+    | _ -> ()
+  in
+  (match (op u, src u) with
+  | Op.Store, idx :: _ when op idx = Op.Index -> (
       match src idx with
       | _ :: v :: _ when op v = Op.Where ->
-          List.iter
-            (fun g ->
-              match src g with
-              | [ r; c ] when op g = Op.Cmplt && op r = Op.Range && is_literal c
-                ->
-                  Tbl.replace guards r c
-              | _ -> ())
-            (split_uop (get_valid v) Op.And)
+          List.iter guard (split_uop (get_valid v) Op.And)
       | _ -> ())
   | _ -> ());
-  (* The greatest bound [c] over the guards [r < c], within the range's size,
-     which may be a variable... *)
+  guards
+
+(* [mark_gated ctx u] records in [ctx] the size each range may shrink to, for an
+   effect [u]: the greatest bound [c] over the guards [r < c], within the
+   range's size, which may be a variable, but the whole range where [u] runs
+   unguarded at it. Only an effect makes a step observable: a read is gated by
+   what consumes it. *)
+let mark_gated ctx u =
+  let guards = guards u in
   Tbl.iter
     (fun r c ->
       match Tbl.find_opt ctx r with
       | Some b when not V.(vmax b < vmax c) -> ()
       | _ -> Tbl.replace ctx r (minimum c (nth r 0)))
     guards;
-  (* ...but an effect runs at every step of a range its index does not guard. *)
   List.iter
-    (fun r -> if not (Tbl.mem guards r) then Tbl.replace ctx r (nth r 0))
+    (fun r -> if not (Tbl.mem guards r) then whole ctx r)
     (Nodes.to_list (ranges u))
 
 let do_substitute ctx x sub =
@@ -194,10 +205,7 @@ let pm_simplify_ranges =
           (Upat.v ~op:(Op.Set.of_list [ Op.Reduce; Op.Stage ]) ~name:"x" ())
           (fun ctx m ->
             List.iter
-              (fun e ->
-                List.iter
-                  (fun r -> Tbl.replace ctx r (nth r 0))
-                  (Nodes.to_list (ranges e)))
+              (fun e -> List.iter (whole ctx) (Nodes.to_list (ranges e)))
               (ended_ranges (m "x"));
             None);
         rule_ctx (Upat.op Op.Sink ~name:"x") (fun ctx m ->
@@ -235,39 +243,34 @@ let pm_split_ranges =
             do_substitute ctx (m "x") split);
       ])
 
-(* A reduction over [n] reading a range it does not close as its quotient by
-   [n], as a row's reductions read a flat range of rows and their elements, [r /
-   n], splits the range, so that the reduction runs in the quotient's range
-   alone and the remainder's points share it. *)
+(* [split_rows ctx red] marks for splitting each range that the reduction [red]
+   reads as its quotient [r / n] without closing it, where [n] is the constant
+   size of a range [red] closes. *)
+let split_rows ctx red =
+  let closed = List.filter (fun r -> op r = Op.Range) (List.tl (src red)) in
+  let closes_size c =
+    List.exists
+      (fun r ->
+        is_literal (nth r 0) && Dtype.equal_const (value (nth r 0)) (value c))
+      closed
+  in
+  let mark x =
+    match src x with
+    | [ r; c ]
+      when op x = Op.Div
+           && op r = Op.Range
+           && is_literal c && closes_size c
+           && not (List.memq r closed) ->
+        mark_range_mod ctx r c
+    | _ -> ()
+  in
+  List.iter mark (toposort ~calls:Skip (nth red 0))
+
 let pm_split_row_ranges =
   Pattern_matcher.v (fun () ->
       [
         rule_ctx (Upat.op Op.Reduce ~name:"red") (fun ctx m ->
-            let red = m "red" in
-            let closed =
-              List.filter (fun r -> op r = Op.Range) (List.tl (src red))
-            in
-            let row c =
-              List.exists
-                (fun r ->
-                  is_literal (nth r 0)
-                  &&
-                  match (value (nth r 0), value c) with
-                  | `Int a, `Int b -> Bigint.equal a b
-                  | _ -> false)
-                closed
-            in
-            List.iter
-              (fun x ->
-                match src x with
-                | [ r; c ]
-                  when op x = Op.Div
-                       && op r = Op.Range
-                       && is_literal c && row c
-                       && not (List.memq r closed) ->
-                    mark_range_mod ctx r c
-                | _ -> ())
-              (toposort ~calls:Skip (nth red 0));
+            split_rows ctx (m "red");
             None);
       ])
 
@@ -281,6 +284,9 @@ let pm_split_row_ranges =
    fold to. A load of that storage keeps its ranges too: the effect it reads may
    run at each step. *)
 
+(* The effects that take an index. *)
+let indexed = Op.Set.of_list [ Op.Store; Op.Call ]
+
 (* An effect's index: a store's destination, or the first index a call takes. *)
 let effect_index u =
   match op u with
@@ -292,41 +298,40 @@ let effect_index u =
    [deps]. *)
 let pin idx deps = replace idx ~src:(after (nth idx 0) deps :: List.tl (src idx))
 
+(* [with_index x idx idx'] is [x] taking the index [idx'] where it takes
+   [idx]. *)
+let with_index x idx idx' =
+  replace x ~src:(List.map (fun s -> if s == idx then idx' else s) (src x))
+
 let offset_ranges idx =
   dedup_nodes
     (List.concat_map (fun s -> Nodes.to_list (ranges s)) (List.tl (src idx)))
+
+(* [pin_index stored x] is the index [x] of storage an effect writes, among
+   [stored], reading it after the ranges its offsets read. *)
+let pin_index stored x =
+  let deps = offset_ranges x in
+  if deps = [] || not (List.memq (buf_uop (nth x 0)) stored) then None
+  else Some (pin x deps)
+
+(* [pin_effect x] is the effect [x] reading its index's storage after the ranges
+   [x] runs inside that its index does not. *)
+let pin_effect x =
+  match effect_index x with
+  | None -> None
+  | Some idx ->
+      let held = ranges idx in
+      let extra =
+        List.filter (fun r -> not (Nodes.mem r held)) (Nodes.to_list (ranges x))
+      in
+      if extra = [] then None else Some (with_index x idx (pin idx extra))
 
 let pm_pin_effects =
   Pattern_matcher.v (fun () ->
       [
         rule_ctx (Upat.op Op.Index ~name:"x") (fun stored m ->
-            let x = m "x" in
-            let deps = offset_ranges x in
-            if deps = [] || not (List.memq (buf_uop (nth x 0)) stored) then None
-            else Some (pin x deps));
-        (* an effect whose other sources read ranges its index does not *)
-        rule_ctx
-          (Upat.v ~op:(Op.Set.of_list [ Op.Store; Op.Call ]) ~name:"x" ())
-          (fun _ m ->
-            let x = m "x" in
-            match effect_index x with
-            | None -> None
-            | Some idx ->
-                let held = ranges idx in
-                let extra =
-                  List.filter
-                    (fun r -> not (Nodes.mem r held))
-                    (Nodes.to_list (ranges x))
-                in
-                if extra = [] then None
-                else
-                  let pinned = pin idx extra in
-                  Some
-                    (replace x
-                       ~src:
-                         (List.map
-                            (fun s -> if s == idx then pinned else s)
-                            (src x))));
+            pin_index stored (m "x"));
+        rule (Upat.v ~op:indexed ~name:"x" ()) (fun m -> pin_effect (m "x"));
       ])
 
 (* The storage an effect may write: that of each index it takes. *)
@@ -360,12 +365,7 @@ let unpin x idx =
     None
   else
     let bare = replace idx ~src:(nth b 0 :: List.tl (src idx)) in
-    let x =
-      if x == idx then bare
-      else
-        replace x
-          ~src:(List.map (fun s -> if s == idx then bare else s) (src x))
-    in
+    let x = if x == idx then bare else with_index x idx bare in
     let rs = ranges x in
     if List.for_all (fun d -> Nodes.mem d rs) deps then Some x else None
 
@@ -373,9 +373,7 @@ let pm_unpin_effects =
   Pattern_matcher.v (fun () ->
       [
         rule (Upat.op Op.Index ~name:"x") (fun m -> unpin (m "x") (m "x"));
-        rule
-          (Upat.v ~op:(Op.Set.of_list [ Op.Store; Op.Call ]) ~name:"x" ())
-          (fun m ->
+        rule (Upat.v ~op:indexed ~name:"x" ()) (fun m ->
             let x = m "x" in
             Option.bind (effect_index x) (unpin x));
       ])
@@ -408,7 +406,7 @@ let reduce_unparented red =
             else replace red ~src:(value :: parented)
           in
           let n = uprod (nth r 0) (List.map (fun r -> nth r 0) rs) in
-          let ret =
+          let folded =
             match rop with
             | _ when Dtype.equal (dtype red) Dtype.Bool -> ret
             | Op.Add -> O.(ret * n)
@@ -416,7 +414,7 @@ let reduce_unparented red =
             | _ -> ret
           in
           let identity = identity_element rop (dtype red) in
-          Some (where O.(int 0 < n) ret (const_like ret identity)))
+          Some (where O.(int 0 < n) folded (const_like ret identity)))
   | _ -> None
 
 let pm_reduce_unparented =
@@ -608,59 +606,60 @@ let collapse_rewrite =
 let load_collapse_rewrite =
   Pattern_matcher.append pm_flatten_range pm_reduce_load_collapse
 
-let reduce_collapse ?(pm = collapse_rewrite) red u =
-  let rec collapse u = function
-    | [] -> Some u
-    | r :: rest ->
-        let included =
-          toposort ~calls:Skip ~gate:(fun x -> Nodes.mem r (ranges x)) u
-        in
-        if
-          List.exists
-            (fun x -> Op.Set.mem (op x) Op.Set.effectful || op x = Op.Reduce)
-            included
-        then None
-        else
-          let inside = Tbl.create 64 in
-          List.iter (fun x -> Tbl.replace inside x ()) included;
-          let replaces = Tbl.create 16 and order = ref [] in
-          List.iter
-            (fun x ->
-              List.iter
-                (fun s ->
-                  if
-                    not
-                      (Tbl.mem inside s
-                      || (Tbl.mem replaces s
-                         || op s = Op.Const
-                         || Op.Set.mem (op s) Op.Set.defines)
-                         [@mutate
-                           off
-                             "a constant, parameter or replaced node folds \
-                              back unchanged"])
-                  then begin
-                    let name = Printf.sprintf "in%d" (Tbl.length replaces) in
-                    let v = variable ~dtype:(dtype s) name (vmin s) (vmax s) in
-                    Tbl.replace replaces s v;
-                    order := (s, v) :: !order
-                  end)
-                (src x))
-            included;
-          let sink =
-            graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
-              (reduce
-                 (substitute ~calls:Skip ~pass:Fixed_point u !order)
-                 Op.Add [ r ])
-              (After_sources pm)
-          in
-          if not (no_range sink) then None
-          else
-            collapse
-              (substitute ~calls:Skip ~pass:Fixed_point sink
-                 (List.map (fun (k, v) -> (v, k)) !order))
-              rest
+(* The variables [in0], [in1], ... that stand for the values the part [included]
+   of a sum reads from outside it, bounded as those values are, each paired with
+   the value it stands for. Constants and definitions stand for themselves. *)
+let stand_ins included =
+  let inside = Tbl.create 64 and replaces = Tbl.create 16 in
+  List.iter (fun x -> Tbl.replace inside x ()) included;
+  let kept s =
+    Tbl.mem inside s
+    || (Tbl.mem replaces s
+       || op s = Op.Const
+       || Op.Set.mem (op s) Op.Set.defines)
+       [@mutate
+         off "a constant, parameter or replaced node folds back unchanged"]
   in
-  collapse u (List.tl (src red))
+  let stand_in order s =
+    if kept s then order
+    else
+      let name = Printf.sprintf "in%d" (Tbl.length replaces) in
+      let v = variable ~dtype:(dtype s) name (vmin s) (vmax s) in
+      Tbl.replace replaces s v;
+      (s, v) :: order
+  in
+  List.fold_left
+    (fun order x -> List.fold_left stand_in order (src x))
+    [] included
+
+(* [collapse_range pm u r] is [u] summed over the range [r] without it, by the
+   closed forms of [pm], with the values its part of the graph reads from
+   outside it standing for variables while [pm] runs. It is [None] where that
+   part holds an effect or a reduction, or a range is left. *)
+let collapse_range pm u r =
+  let included =
+    toposort ~calls:Skip ~gate:(fun x -> Nodes.mem r (ranges x)) u
+  in
+  let blocks x = Op.Set.mem (op x) Op.Set.effectful || op x = Op.Reduce in
+  if List.exists blocks included then None
+  else
+    let subs = stand_ins included in
+    let sum =
+      graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
+        (reduce (substitute ~calls:Skip ~pass:Fixed_point u subs) Op.Add [ r ])
+        (After_sources pm)
+    in
+    if not (no_range sum) then None
+    else
+      Some
+        (substitute ~calls:Skip ~pass:Fixed_point sum
+           (List.map (fun (k, v) -> (v, k)) subs))
+
+let reduce_collapse pm red u =
+  List.fold_left
+    (fun u r -> Option.bind u (fun u -> collapse_range pm u r))
+    (Some u)
+    (List.tl (src red))
 
 (* Remove a reduction without loads: arange and indexing. *)
 let pm_reduce_simplify =
@@ -673,7 +672,7 @@ let pm_reduce_simplify =
               (Upat.op Op.Reduce ~name:"red" ~allow_any_len:true
                  ~arg:(Reduce { op = Op.Add; num_axes = 0 })
                  ~src:[ Upat.var "u" ])
-              (fun m -> reduce_collapse (m "red") (m "u"));
+              (fun m -> reduce_collapse collapse_rewrite (m "red") (m "u"));
           ]);
     ]
 
@@ -683,7 +682,7 @@ let no_load u = not (op_in_backward_slice_with_self ~calls:Skip u [ Op.Index ])
 let load_collapse red =
   match (arg red, src red) with
   | Reduce { op = Op.Add; num_axes = 0 }, [ u; _ ] ->
-      reduce_collapse ~pm:load_collapse_rewrite red u
+      reduce_collapse load_collapse_rewrite red u
   | _ -> None
 
 let pm_load_collapse =
