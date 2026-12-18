@@ -3066,6 +3066,11 @@ let () = simplify_rules := symbolic
 
 (* Storage *)
 
+let of_ints sizes = List.map (fun n -> Int n) sizes
+
+let all_known sizes =
+  List.for_all (function Int _ -> true | Sym _ -> false) sizes
+
 let store ?gate p x =
   let x =
     if Option.is_some (shape_opt x) then broadcast_to x (shape p) else x
@@ -3074,48 +3079,42 @@ let store ?gate p x =
 
 let empty ?device new_shape dt =
   weak_storage dt;
-  let max_shape = to_max_shape new_shape in
+  let sizes = to_max_shape new_shape in
   let u =
     v Op.Alloc
-      ~src:[ size_src (Some (size_of max_shape)) ]
+      ~src:[ size_src (Some (size_of sizes)) ]
       ~arg:
         (Param
            (param_arg ~slot:(unique_num ()) ?device ~bind_on_realize:true dt))
   in
-  shrink_to
-    (reshape u (List.map (fun n -> Int n) max_shape))
-    (List.map Option.some new_shape)
+  shrink_to (reshape u (of_ints sizes)) (List.map Option.some new_shape)
 
 let view_as u new_shape =
   let new_shape = List.map ssimplify_sint new_shape in
-  let max_shape = List.map (fun n -> Int n) (to_max_shape new_shape) in
-  let ret = if new_shape = [] then u else reshape u max_shape in
-  if (List.equal Sint.equal) max_shape new_shape then ret
+  let sizes = of_ints (to_max_shape new_shape) in
+  let ret = if List.is_empty new_shape then u else reshape u sizes in
+  if List.equal Sint.equal sizes new_shape then ret
   else shrink_to ret (List.map Option.some new_shape)
 
 let empty_like ?dtype ?device:dev u =
-  let dev = match dev with Some d -> Some d | None -> device u in
+  let dev = match dev with Some _ -> dev | None -> device u in
   let dtype = match dtype with Some dt -> dt | None -> commit_dtype u in
   empty ?device:dev (shape u) dtype
 
 let clone ?device:dev u =
-  let dev = match dev with Some d -> Some d | None -> device u in
-  (match dev with
-  | Some d when Helpers.is_disk_device d ->
-      invalid_arg "cannot clone a disk; store into a disk buffer instead"
-  | _ -> ());
+  let dev = match dev with Some _ -> dev | None -> device u in
+  if Option.exists Helpers.is_disk_device dev then
+    invalid_arg "cannot clone a disk; store into a disk buffer instead";
   let ret = empty_like ?device:dev u in
   let src =
     match (device u, dev) with
-    | None, _ -> u
-    | Some d, Some d' when String.equal d d' -> u
-    | _, Some d' -> copy_to_device u d'
-    | _, None -> u
+    | Some d, Some d' when not (String.equal d d') -> copy_to_device u d'
+    | _ -> u
   in
   after ret [ store ret (cast src (dtype ret)) ]
 
-(* A slot given by hand is taken, or a later fresh one would be the same number,
-   and storage of the same size and type the same node. *)
+(* A slot given by hand is taken: a later fresh slot would repeat it, and
+   storage of the same size and type in that slot would be the same node. *)
 let take_slot = function
   | None -> unique_num ()
   | Some s ->
@@ -3127,52 +3126,43 @@ let alloc ?slot ?(addrspace = Dtype.Global) ?device new_shape dt =
   let ret =
     v Op.Alloc
       ~src:[ size_src (Some (size_of (to_max_shape new_shape))) ]
-      ~arg:
-        (Param
-           (param_arg ~slot ~addrspace ?device (Dtype.strong dt)))
+      ~arg:(Param (param_arg ~slot ~addrspace ?device (Dtype.strong dt)))
   in
-  if List.is_empty new_shape then reshape ret []
-  else view_as ret new_shape
+  if List.is_empty new_shape then reshape ret [] else view_as ret new_shape
 
 let alloc_like ?slot ?addrspace u =
-  alloc ?slot ?addrspace
-    (List.map (fun n -> Int n) (max_shape u))
-    (dtype u)
+  alloc ?slot ?addrspace (of_ints (max_shape u)) (dtype u)
 
 let placeholder ?slot ?(addrspace = Dtype.Global) ?phase ?align new_shape dt =
   let dt = Dtype.strong dt in
   let slot = take_slot slot in
   let src = [ size_src (Some (size_of new_shape)) ] in
-  let ret =
+  let kind =
     match addrspace with
-    | Dtype.Global ->
-        v Op.Param ~src
-          ~arg:(Param (param_arg ~slot ~addrspace ?phase ?align dt))
-    | Dtype.Local | Dtype.Reg ->
-        v Op.Buffer ~src
-          ~arg:(Param (param_arg ~slot ~addrspace ?phase ?align dt))
+    | Dtype.Global -> Op.Param
+    | Dtype.Local | Dtype.Reg -> Op.Buffer
     | Dtype.Alu -> invalid_arg "a placeholder cannot be a scalar variable"
   in
-  if List.length new_shape > 1 then
-    reshape ret (List.map (fun n -> Int n) new_shape)
-  else ret
+  let ret =
+    v kind ~src ~arg:(Param (param_arg ~slot ~addrspace ?phase ?align dt))
+  in
+  if List.length new_shape > 1 then reshape ret (of_ints new_shape) else ret
 
 let placeholder_like ?phase ?align u slot =
-  if not (List.for_all (function Int _ -> true | Sym _ -> false) (shape u))
-  then invalid_arg "a placeholder needs a shape of known sizes";
+  if not (all_known (shape u)) then
+    invalid_arg "a placeholder needs a shape of known sizes";
   placeholder ~slot ?phase ?align (max_shape u) (dtype u)
 
-let param ?shape:new_shape ?device ?vmin_vmax ?name
-    ?(addrspace = Dtype.Global) ?(volatile = false) ?phase ?align slot dt
-    =
+let param ?shape:new_shape ?device ?vmin_vmax ?name ?(addrspace = Dtype.Global)
+    ?(volatile = false) ?phase ?align slot dt =
   weak_storage dt;
   let make size =
     v Op.Param
       ~src:[ size_src size ]
       ~arg:
         (Param
-           (param_arg ?vmin_vmax ?name ~addrspace ?device
-              ~volatile ?phase ?align ~slot dt))
+           (param_arg ?vmin_vmax ?name ~addrspace ?device ~volatile ?phase
+              ?align ~slot dt))
   in
   match new_shape with
   | None | Some [] -> make None
@@ -3180,12 +3170,14 @@ let param ?shape:new_shape ?device ?vmin_vmax ?name
 
 (* Phases of storage *)
 
+let allocated_start = (16, 0)
+
 (* Where a stage's view of a buffer, through movements and bitcasts, starts if
    it can be a contiguous run of the buffer: the buffer's alignment and the byte
    its first element lies at, an index taken through each movement to its
    source's. A run's last element lies as many elements past its first as the
-   view has elements less one; a view whose first or last element is padding,
-   or whose ends lie otherwise, is no run. *)
+   view has elements less one; a view whose first or last element is padding, or
+   whose ends lie otherwise, is no run. *)
 type view_start =
   | Start of int * int
   | Unknown (* A size or a bound is symbolic. *)
@@ -3252,14 +3244,6 @@ let rec view_start u =
   | exception Stop s -> s
   | exception Division_by_zero -> No_view
 
-(* The alignment and phase of the storage [u] views: its storage's, moved by
-   the bytes a shrink of storage seen whole skips, known modulo fewer bytes when
-   the shrink's start is symbolic. Any other view keeps its storage's, as views
-   are taken to start aligned, unless a symbolic start moves it; storage the
-   graph allocates starts on a boundary. A stage of a view of a buffer is that
-   view when the view is contiguous, which scheduling decides
-   ([Schedule.contiguous_mops_to_view]), and storage of its own otherwise: its
-   phase is what the two agree on. *)
 (* A shrink of storage whose axes of one element come first, its one partial
    axis next, and whole axes after. *)
 let run_of_storage s =
@@ -3272,59 +3256,67 @@ let run_of_storage s =
   && has_buffer_identity ~after_ok:true (nth s 0)
   && run (List.combine (shape s) (shape (nth s 0)))
 
+(* The start [(align, phase)] moved by [first] bytes and by multiples of [by]
+   bytes: known modulo the largest power of two up to [align] that divides
+   [by]. *)
+let moved (align, phase) ~by first =
+  let rec known a =
+    if a < align && Bigint.divisible by (Bigint.of_int (2 * a)) then
+      known (2 * a)
+    else a
+  in
+  let a = known 1 in
+  (a, (((phase + first) mod a) + a) mod a)
+
+(* A shrink of storage seen whole starts where its storage does, moved by the
+   bytes it skips, and known modulo fewer bytes when its start is symbolic.
+   Other views start where their storage does, unless a symbolic start moves
+   them. A stage of a view of a buffer is that view when the view is contiguous,
+   which scheduling decides ([Schedule.contiguous_mops_to_view]), and storage of
+   its own, allocated on a boundary, otherwise: its start is what the two agree
+   on. *)
 let rec storage_phase u =
-  let rec whole v =
+  let rec seen_whole v =
     match (op v, src v) with
     | (Op.Buffer | Op.Param | Op.Alloc | Op.Stage), _ -> true
-    | (Op.Bitcast | Op.Reshape | Op.After), v :: _ -> whole v
+    | (Op.Bitcast | Op.Reshape | Op.After), v :: _ -> seen_whole v
     | _ -> false
   in
-  let ints l = List.for_all (function Int _ -> true | Sym _ -> false) l in
   match (op u, src u) with
   | _ when on_disk u -> (16, 0)
   | (Op.Buffer | Op.Param | Op.Alloc), _ ->
       let p = param_arg_of u in
       (p.align, p.phase)
   | Op.Shrink, x :: _ -> (
-      let align, phase = storage_phase x in
+      let start = storage_phase x in
       let bytes = element_size x in
-      (* The start moved by [first] bytes and by multiples of [by] bytes: known
-         modulo the largest power of two up to [align] that divides [by]. *)
-      let moved by first =
-        let rec known a =
-          if a < align && Bigint.divisible by (Bigint.of_int (2 * a)) then known (2 * a)
-          else a
-        in
-        let a = known 1 in
-        (a, (((phase + first) mod a) + a) mod a)
-      in
       match marg u with
-      | Shrink bounds when whole x && ints (shape x) -> (
+      | Shrink bounds when seen_whole x && all_known (shape x) -> (
           (* The element the shrink starts at, by the row-major strides of [x]'s
              shape: a constant, and multiples of a constant that move. *)
           let offset =
             List.fold_left2
-              (fun acc (start, _) size -> Sint.((acc * size) + start))
+              (fun acc (first, _) size -> Sint.((acc * size) + first))
               (Int 0) bounds (shape x)
           in
           match offset with
-          | Int n -> moved Bigint.zero (n * bytes)
+          | Int n -> moved start ~by:Bigint.zero (n * bytes)
           | Sym e ->
               let rest, c = pop_const (simplify e) in
-              moved
-                (Bigint.mul (const_factor rest) (Bigint.of_int bytes))
+              moved start
+                ~by:(Bigint.mul (const_factor rest) (Bigint.of_int bytes))
                 (Bigint.to_int (integer c) * bytes))
-      | Shrink bounds when not (ints (List.map fst bounds)) ->
+      | Shrink bounds when not (all_known (List.map fst bounds)) ->
           (* A symbolic start into a view that reorders or pads its storage
              moves by bytes unknown here: only the element's size holds. *)
-          moved (Bigint.of_int bytes) 0
-      | _ -> (align, phase))
+          moved start ~by:(Bigint.of_int bytes) 0
+      | _ -> start)
   | (Op.Bitcast | Op.After), x :: _ -> storage_phase x
   | o, x :: _ when Op.Set.mem o Op.Set.movement -> storage_phase x
   | Op.Stage, x :: _ when op x = Op.Bitcast || Op.Set.mem (op x) Op.Set.movement
     -> (
       match view_start x with
-      | No_view -> (16, 0)
+      | No_view -> allocated_start
       | Unknown -> (1, 0)
       | Start (align, phase) ->
           (* The largest power of two up to [align] that [phase] is a multiple
@@ -3334,7 +3326,6 @@ let rec storage_phase u =
   | _ -> (16, 0)
 
 let fits_start ~param:(align, phase) (a, p) = a >= align && p mod align = phase
-let allocated_start = (16, 0)
 
 let param_starts body =
   List.filter_map
@@ -3380,8 +3371,8 @@ let unbound var =
   replace var ~arg:(Param { (param_arg_of var) with bound = None })
 
 let unbind var =
-  match (is_bound_var var, arg var) with
-  | true, Param { bound = Some x; _ } -> (unbound var, x)
+  match arg var with
+  | Param { bound = Some x; _ } when is_variable var -> (unbound var, x)
   | _ -> invalid_arg "only a bound variable unbinds"
 
 let unbind_all u =
@@ -3389,9 +3380,10 @@ let unbind_all u =
     List.filter is_bound_var
       (Nodes.to_list (backward_slice_with_self ~calls:Skip u))
   in
-  let pairs = List.map (fun x -> (x, unbound x)) bound in
-  ( substitute ~calls:Skip ~pass:Once u pairs,
-    List.map (fun (x, var) -> (var, snd (unbind x))) pairs )
+  let pairs = List.map (fun x -> (x, unbind x)) bound in
+  ( substitute ~calls:Skip ~pass:Once u
+      (List.map (fun (x, (var, _)) -> (x, var)) pairs),
+    List.map snd pairs )
 
 let variables u =
   let found =
@@ -3415,12 +3407,23 @@ let store_call dst src =
 
 let pm_resolve_params : (t option array, t) Pattern_matcher.t =
   Pattern_matcher.(
-    v
-      (fun () -> [
-        rule_ctx (Upat.op Op.Param ~name:"p") (fun params m ->
-            let slot = (param_arg_of (m "p")).slot in
-            if slot >= 0 then params.(slot) else None);
-      ]))
+    v (fun () ->
+        [
+          rule_ctx (Upat.op Op.Param ~name:"p") (fun params m ->
+              let slot = (param_arg_of (m "p")).slot in
+              if slot >= 0 then params.(slot) else None);
+        ]))
+
+(* [outs] at the ascending positions [pos], and [ins] in order at the others:
+   [interleave [1] [o] [a; b]] is [[a; o; b]]. *)
+let interleave pos outs ins =
+  let rec go i pos outs ins =
+    match (pos, outs, ins) with
+    | p :: pos, o :: outs, _ when p = i -> o :: go (i + 1) pos outs ins
+    | _, _, a :: ins -> a :: go (i + 1) pos outs ins
+    | _ -> []
+  in
+  go 0 pos outs ins
 
 let call_with_outputs ?(precompile = false) ?output_pos values args =
   let n = List.length args + List.length values in
@@ -3443,51 +3446,36 @@ let call_with_outputs ?(precompile = false) ?output_pos values args =
     invalid_arg "output_pos must be strictly ascending";
   if not (List.for_all (fun p -> p >= 0 && p < n) pos) then
     invalid_arg "output_pos must be within the argument list";
-  let params = Array.make n None in
-  let remaining = ref args in
-  for i = 0 to n - 1 do
-    if not (List.mem i pos) then
-      match !remaining with
-      | a :: rest ->
-          params.(i) <- Some a;
-          remaining := rest
-      | [] -> ()
-  done;
-  let mint o p =
-    let dev = match device o with Some d -> Some d | None -> default_dev in
+  (* The call's arguments by slot, outputs unknown: an output's size may read a
+     variable the call is passed. *)
+  let params =
+    Array.of_list
+      (interleave pos
+         (List.map (fun _ -> None) values)
+         (List.map Option.some args))
+  in
+  let resolve = function
+    | Int _ as n -> n
+    | Sym s ->
+        Sym
+          (graph_rewrite ~calls:Skip ~pass:Once ~ctx:params s
+             (After_sources pm_resolve_params))
+  in
+  (* Each output is storage of its value's shape, its sizes read from the
+     arguments, and the parameter of the body the value is stored into. *)
+  let output o p =
+    let dev = match device o with Some _ as d -> d | None -> default_dev in
     let buf = alloc (shape o) (dtype o) ?device:dev in
-    let resolved =
-      List.map
-        (function
-          | Int k -> Int k
-          | Sym s ->
-              Sym
-                (graph_rewrite ~calls:Skip ~pass:Once ~ctx:params s
-                   (After_sources pm_resolve_params)))
-        (shape o)
-    in
-    ( alloc resolved (dtype o)
-        ~slot:(param_arg_of (buf_uop buf)).slot
-        ?device:dev,
+    let sizes = List.map resolve (shape o) in
+    ( alloc sizes (dtype o) ~slot:(param_arg_of (buf_uop buf)).slot ?device:dev,
       param_like buf p )
   in
-  let outputs = List.map2 mint values pos in
+  let outputs = List.map2 output values pos in
   let body = sink (List.map2 (fun x (_, p) -> store p x) values outputs) in
-  let inputs =
-    ref (List.map (fun x -> if precompile then contiguous x else x) args)
+  let inputs = if precompile then List.map contiguous args else args in
+  let c =
+    call body (interleave pos (List.map fst outputs) inputs) ~precompile
   in
-  let call_args =
-    List.init n (fun i ->
-        match List.find_index (Int.equal i) pos with
-        | Some k -> fst (List.nth outputs k)
-        | None -> (
-            match !inputs with
-            | x :: rest ->
-                inputs := rest;
-                x
-            | [] -> invalid_arg "too few arguments"))
-  in
-  let c = call body call_args ~precompile in
   List.map (fun (r, _) -> after r [ c ]) outputs
 
 let call_with_output ?precompile value args =
@@ -3500,52 +3488,40 @@ let rec param_under u =
   | _ -> ( match src u with x :: _ -> param_under x | [] -> None)
 
 let rec written_params body =
-  let slots = ref [] in
-  let add u =
+  let slot u =
     match param_under u with
-    | Some p ->
-        let s = (param_arg_of p).slot in
-        if s >= 0 && not (List.mem s !slots) then slots := s :: !slots
-    | None -> ()
+    | Some p when (param_arg_of p).slot >= 0 -> [ (param_arg_of p).slot ]
+    | _ -> []
   in
   (* A call writes its arguments at the positions its body writes, or every
      argument where the body does not show them. *)
   let call c =
-    let args = Array.of_list (List.tl (src c)) in
+    let args = Array.of_list (src_without_body c) in
     match written_params (nth c 0) with
     | Some w ->
-        List.iter (fun i -> if i < Array.length args then add args.(i)) w
-    | None -> Array.iter add args
+        List.concat_map
+          (fun i -> if i < Array.length args then slot args.(i) else [])
+          w
+    | None -> List.concat_map slot (Array.to_list args)
   in
-  let rec entry e =
+  let write u =
+    match op u with Op.Store -> slot (nth u 0) | Op.Call -> call u | _ -> []
+  in
+  (* A schedule's calls, or a kernel's lines: a body lowered inside a kernel
+     holds its stores and calls. *)
+  let rec line e =
     match op e with
-    | Op.Call -> call e
-    | Op.Store -> add (nth e 0)
-    | Op.End | Op.Backedge -> entry (nth e 0)
-    | Op.Linear -> List.iter entry (src e)
-    | _ -> ()
+    | Op.End | Op.Backedge -> line (nth e 0)
+    | Op.Linear -> List.concat_map line (src e)
+    | _ -> write e
   in
-  let shown () = Some (List.sort Int.compare !slots) in
+  let shown visit nodes =
+    Some (List.sort_uniq Int.compare (List.concat_map visit nodes))
+  in
   match op body with
-  | Op.Sink ->
-      List.iter
-        (fun u ->
-          match op u with
-          | Op.Store -> add (nth u 0)
-          | Op.Call -> call u
-          | _ -> ())
-        (toposort ~calls:Skip body);
-      shown ()
-  | Op.Linear ->
-      (* A schedule's calls, or a kernel's lines: a body lowered inside a
-         kernel holds its stores and calls. *)
-      List.iter entry (src body);
-      shown ()
-  | Op.Custom_function -> (
-      match arg body with Custom_function f -> f.writes | _ -> None)
-  | Op.Store ->
-      add (nth body 0);
-      shown ()
+  | Op.Sink -> shown write (toposort ~calls:Skip body)
+  | Op.Linear -> shown line (src body)
+  | Op.Store -> shown write [ body ]
   | _ -> None
 
 (* Launches *)
@@ -3554,37 +3530,33 @@ let reads_storage_written c i =
   let storage a = whole (storage_base a) in
   let args = src_without_body c in
   match written_params (body c) with
-  | None -> false
-  | Some w when i >= List.length args || List.mem i w -> false
-  | Some w ->
+  | Some w when i < List.length args && not (List.mem i w) ->
       let read = storage (List.nth args i) in
       List.exists
         (fun j -> j < List.length args && storage (List.nth args j) == read)
         w
+  | _ -> false
 
 let is_kernel_sink u =
   op u = Op.Sink && match arg u with Kernel _ -> true | _ -> false
 
-(* A launch's calls of its members are compiled on their own. *)
-let is_member_call c =
+(* [c] calls a kernel's sink, compiled on its own iff [precompile]: a launch's
+   members are, the calls [launch] takes are not. *)
+let is_kernel_call ~precompile c =
   op c = Op.Call
   && is_kernel_sink (nth c 0)
-  && match arg c with Call { precompile; _ } -> precompile | _ -> false
+  && match arg c with Call i -> i.precompile = precompile | _ -> false
 
 let is_launch u =
-  is_kernel_sink u && src u <> [] && List.for_all is_member_call (src u)
+  is_kernel_sink u
+  && src u <> []
+  && List.for_all (is_kernel_call ~precompile:true) (src u)
 
-(* The launch's parameters are its calls' arguments, each once, storage
-   first: members then read one parameter where they share storage. *)
+(* The launch's parameters are its calls' arguments, each once, storage first:
+   members then read one parameter where they share storage. *)
 let launch calls =
-  List.iter
-    (fun c ->
-      if
-        op c <> Op.Call
-        || (not (is_kernel_sink (nth c 0)))
-        || match arg c with Call { precompile; _ } -> precompile | _ -> true
-      then invalid_arg "a launch's member is a call of a kernel")
-    calls;
+  if not (List.for_all (is_kernel_call ~precompile:false) calls) then
+    invalid_arg "a launch's member is a call of a kernel";
   let seen = Tbl.create 16 and order = ref [] in
   List.iter
     (fun c ->
@@ -3597,13 +3569,11 @@ let launch calls =
         (src_without_body c))
     calls;
   let scalar a = addrspace a = Some Dtype.Alu in
-  let order = List.rev !order in
-  let args =
-    List.filter (fun a -> not (scalar a)) order @ List.filter scalar order
-  in
-  (* A member's variable its call binds is read from the call's argument, in
-     its slot: a launch binds each name once, and members may bind one name
-     to two values. *)
+  let scalars, storage = List.partition scalar (List.rev !order) in
+  let args = storage @ scalars in
+  (* A member's variable its call binds is read from the call's argument, in its
+     slot: a launch binds each name once, and members may bind one name to two
+     values. *)
   let nameless c =
     let b = nth c 0 and nargs = List.length (src_without_body c) in
     let unnamed =
@@ -3611,8 +3581,9 @@ let launch calls =
         (fun u ->
           match arg u with
           | Param p
-            when op u = Op.Param && p.name <> None && p.slot >= 0
-                 && p.slot < nargs && is_variable u ->
+            when op u = Op.Param
+                 && p.name <> None && p.slot >= 0 && p.slot < nargs
+                 && is_variable u ->
               Some (u, replace u ~arg:(Param { p with name = None }))
           | _ -> None)
         (toposort ~calls:Skip b)
@@ -3620,8 +3591,8 @@ let launch calls =
     if unnamed = [] then b else substitute ~calls:Skip ~pass:Once b unnamed
   in
   (* A launch's storage parameter starts where its members take it to: an
-     argument may be a view moving with a trip, whose known start is weaker
-     than the start a member's body was compiled for. *)
+     argument may be a view moving with a trip, whose known start is weaker than
+     the start a member's body was compiled for. *)
   let start_wanted = Tbl.create 16 in
   List.iter
     (fun c ->
@@ -3630,7 +3601,8 @@ let launch calls =
         (fun u ->
           match arg u with
           | Param p
-            when op u = Op.Param && p.addrspace = Dtype.Global && p.slot >= 0
+            when op u = Op.Param
+                 && p.addrspace = Dtype.Global && p.slot >= 0
                  && p.slot < Array.length passed -> (
               let a = passed.(p.slot) in
               match Tbl.find_opt start_wanted a with
@@ -3647,7 +3619,9 @@ let launch calls =
         if scalar a then
           if op a = Op.Param then param_like a i
           else
-            param ~vmin_vmax:(vmin a, vmax a) ~addrspace:Dtype.Alu i
+            param
+              ~vmin_vmax:(vmin a, vmax a)
+              ~addrspace:Dtype.Alu i
               (Dtype.strong (dtype a))
         else
           let p = param_like a i in
@@ -3698,10 +3672,13 @@ let custom_kernel args f =
      stays on the boundary. *)
   let start s =
     let align, phase = storage_phase s in
-    if phase mod Int.min (Dtype.itemsize (dtype s)) align <> 0 then (16, 0)
+    if phase mod Int.min (Dtype.itemsize (dtype s)) align <> 0 then
+      allocated_start
     else if has_buffer_identity ~after_ok:true s || run_of_storage s then
       (align, phase)
     else
+      (* The lowest bit set in [align], [16] and [phase]: the largest power of
+         two up to 16 that both [align] and [phase] are multiples of. *)
       let d = align lor 16 lor phase in
       let align = d land -d in
       (align, phase mod align)
@@ -3726,20 +3703,20 @@ let custom_kernel args f =
 
 (* Programs *)
 
-(* The slot of the buffer parameter that the load or store [u] accesses, and
-   how. *)
+(* How the load or store [u] accesses a buffer parameter, and its slot. *)
 let accessed u =
-  if op u <> Op.Store && op u <> Op.Load then None
-  else
-    let buf = buf_uop (nth u 0) in
-    if op buf <> Op.Param then None
-    else
-      Some
-        ((if op u = Op.Store then `Write else `Read), (param_arg_of buf).slot)
+  match op u with
+  | Op.Store | Op.Load ->
+      let buf = buf_uop (nth u 0) in
+      if op buf <> Op.Param then None
+      else
+        let how = if op u = Op.Store then `Write else `Read in
+        Some (how, (param_arg_of buf).slot)
+  | _ -> None
 
-(* The slots of the buffer parameters of its caller that the call [c] writes
-   and reads, through the loads and stores of its body, an instruction list
-   or a sink, and of the calls the body makes. *)
+(* The slots of the buffer parameters of its caller that the call [c] writes and
+   reads, through the loads and stores of its body, an instruction list or a
+   sink, and of the calls the body makes. *)
 let rec call_accesses c =
   let b = nth c 0 in
   let nodes =
@@ -3749,15 +3726,10 @@ let rec call_accesses c =
     | _ -> []
   in
   let args = Array.of_list (src_without_body c) in
-  let rec param_of a =
-    match op a with
-    | Op.Param -> if addrspace a = Some Dtype.Alu then None else Some a
-    | _ -> ( match src a with x :: _ -> param_of x | [] -> None)
-  in
   let passed slot =
     if slot < 0 || slot >= Array.length args then []
     else
-      match param_of args.(slot) with
+      match param_under args.(slot) with
       | Some p -> [ (param_arg_of p).slot ]
       | None -> []
   in
@@ -3772,6 +3744,20 @@ let rec call_accesses c =
       | None -> (w, r))
     ([], []) nodes
 
+(* The launch size [size] with each named variable it reads in slot [-1], as the
+   launch binds it by name; a nameless scalar is its call's argument in its
+   slot. *)
+let bound_by_name size =
+  let named =
+    List.filter_map
+      (fun v ->
+        if is_variable v && (param_arg_of v).name <> None then
+          Some (v, replace v ~arg:(Param { (param_arg_of v) with slot = -1 }))
+        else None)
+      (toposort ~calls:Skip size)
+  in
+  ssimplify (substitute ~calls:Skip ~pass:Once size named)
+
 let program_info_of_sink ?(target = Helpers.Target.empty) sink =
   let params = ref [] and globals = ref [] and outs = ref [] and ins = ref [] in
   let global_size = Array.make 3 (Int 1)
@@ -3779,47 +3765,36 @@ let program_info_of_sink ?(target = Helpers.Target.empty) sink =
   (match arg sink with
   | Kernel { split = Some s; _ } -> global_size.(0) <- s.iterations
   | _ -> ());
-  List.iter
-    (fun u ->
-      if op u = Op.Param then begin
+  let visit u =
+    match op u with
+    | Op.Param ->
         params := u :: !params;
         if addrspace u <> Some Dtype.Alu then
           globals := (param_arg_of u).slot :: !globals
-      end;
-      (match accessed u with
-      | Some (`Write, slot) -> outs := slot :: !outs
-      | Some (`Read, slot) -> ins := slot :: !ins
-      | None -> ());
-      (* A call writes and reads its arguments where its body does. *)
-      if op u = Op.Call then begin
+    | Op.Load | Op.Store -> (
+        match accessed u with
+        | Some (`Write, slot) -> outs := slot :: !outs
+        | Some (`Read, slot) -> ins := slot :: !ins
+        | None -> ())
+    | Op.Call ->
+        (* A call writes and reads its arguments where its body does. *)
         let w, r = call_accesses u in
         outs := w @ !outs;
         ins := r @ !ins
-      end;
-      if op u = Op.Special then
+    | Op.Special -> (
         match arg u with
         | String name ->
+            (* [gidx1] sizes the global launch's axis 1, [lidx0] the local
+               launch's axis 0. *)
             let axis =
               Char.code name.[String.length name - 1] - Char.code '0'
             in
             let sizes = if name.[0] = 'l' then local_size else global_size in
-            (* A size reads each named variable as the launch binds it, by
-               name; a nameless scalar is its call's argument in its slot. *)
-            let free =
-              List.filter_map
-                (fun v ->
-                  if is_variable v && (param_arg_of v).name <> None then
-                    Some
-                      ( v,
-                        replace v
-                          ~arg:(Param { (param_arg_of v) with slot = -1 }) )
-                  else None)
-                (toposort ~calls:Skip (nth u 0))
-            in
-            sizes.(axis) <-
-              ssimplify (substitute ~calls:Skip ~pass:Once (nth u 0) free)
+            sizes.(axis) <- bound_by_name (nth u 0)
         | _ -> invalid_arg "a hardware index needs a name")
-    (toposort ~calls:Skip sink);
+    | _ -> ()
+  in
+  List.iter visit (toposort ~calls:Skip sink);
   let sorted l = List.sort_uniq Int.compare l in
   let outs, ins =
     if List.is_empty !outs && List.is_empty !ins then (!globals, !globals)
@@ -3844,8 +3819,8 @@ let kernel_params prg =
   match (op prg, arg prg, src prg) with
   | Op.Program, Program info, _ :: linear :: _ ->
       let slot u = (param_arg_of u).slot in
-      (* The linear holds each of the program's instructions: its parameters
-         are told by their operation before the lookup. *)
+      (* The linear holds each of the program's instructions: its parameters are
+         told by their operation before the lookup. *)
       let params =
         List.filter
           (fun u -> op u = Op.Param && List.memq u info.params)
@@ -3855,9 +3830,7 @@ let kernel_params prg =
       let rest =
         List.filter (fun p -> not (List.mem (slot p) taken)) info.params
       in
-      List.stable_sort
-        (fun a b -> Int.compare (slot a) (slot b))
-        (params @ rest)
+      List.stable_sort (fun a b -> Int.compare (slot a) (slot b)) (params @ rest)
   | _ -> invalid_arg "kernel_params takes a linearized program"
 
 let launch_dims (p : program_info) vars =

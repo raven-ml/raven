@@ -419,8 +419,10 @@ val empty : ?device:Ops.device -> Ops.sint list -> Dtype.t -> Ops.t
     Raises [Invalid_argument] if [dt] is weak. *)
 
 val empty_like : ?dtype:Dtype.t -> ?device:Ops.device -> Ops.t -> Ops.t
-(** [empty_like u] is uninitialised storage of [u]'s shape, type and
-    placement. *)
+(** [empty_like ~dtype ~device u] is uninitialised storage of [u]'s shape, of
+    type [dtype] (default [u]'s, committed) on [device] (default [u]'s).
+
+    Raises [Invalid_argument] if [dtype] is weak. *)
 
 val clone : ?device:Ops.device -> Ops.t -> Ops.t
 (** [clone ~device u] is a copy of [u] into new storage on [device] (default
@@ -436,11 +438,10 @@ val alloc :
   Dtype.t ->
   Ops.t
 (** [alloc ~slot shape dt] is call-local storage of [shape], in [slot] (default
-    {!Ops.unique_num}). A given
-    [slot] is taken ({!Ops.take_unique}), so {!Ops.unique_num} returns a greater
-    number afterwards. [slot] must not be a number {!Ops.unique_num} returned for
-    other storage: allocs equal in slot, size, type and device are one node and
-    one storage.
+    {!Ops.unique_num}). A given [slot] is taken ({!Ops.take_unique}), so
+    {!Ops.unique_num} returns a greater number afterwards. [slot] must not be a
+    number {!Ops.unique_num} returned for other storage: allocs equal in slot,
+    size, type and device are one node and one storage.
 
     Raises [Invalid_argument] if [slot] is [max_int]. *)
 
@@ -491,13 +492,14 @@ val param :
     otherwise, whose first element lies [phase] bytes past a multiple of [align]
     (defaults [0] and [16]; see {!Ops.type-param_arg}).
 
-    Raises [Invalid_argument] if [dt] is weak. *)
+    Raises [Invalid_argument] if [dt] is weak, or [phase] and [align] are not as
+    {!Ops.val-param_arg} takes them. *)
 
 val param_like : ?name:string -> Ops.t -> int -> Ops.t
 (** [param_like ~name u slot] is a parameter in [slot], named [name] (default
     none), that [u] can be passed to: a scalar variable or extern without its
-    value, or storage of [u]'s shape. Storage has the phase
-    and alignment of the storage [u] views ({!storage_phase}).
+    value, or storage of [u]'s shape. Storage has the phase and alignment of the
+    storage [u] views ({!storage_phase}).
 
     Raises [Invalid_argument] if the phase does not fit [u]'s type. *)
 
@@ -520,16 +522,16 @@ val storage_phase : Ops.t -> int * int
     such as a window that moves with a range, lowers the alignment to the
     largest power of two those bytes are a multiple of, and a symbolic start
     into a view that reorders or pads the storage keeps only the element's size.
-    Any other view keeps its storage's: a reordering, a bitcast or an
-    ordering. A stage of a view of a buffer through movements and
-    bitcasts is the view when scheduling finds it contiguous, and storage of its
-    own on a 16-byte boundary otherwise, so it has what both hold: phase [0] and
-    the largest power of two up to the buffer's alignment that the view's first
-    byte is a multiple of; [(1, 0)] when a size is symbolic. A view whose first or last element is padding, or whose last
-    element does not lie as many elements past its first as a run of its size,
-    is no run, and its stage has [(16, 0)]. Storage on a disk, which no vector
-    access reads, and anything else that is not storage or a view of it have
-    [(16, 0)]. *)
+    Any other view keeps its storage's: a reordering, a bitcast or an ordering.
+    A stage of a view of a buffer through movements and bitcasts is the view
+    when scheduling finds it contiguous, and storage of its own on a 16-byte
+    boundary otherwise, so it has what both hold: phase [0] and the largest
+    power of two up to the buffer's alignment that the view's first byte is a
+    multiple of; [(1, 0)] when a size is symbolic. A view whose first or last
+    element is padding, or whose last element does not lie as many elements past
+    its first as a run of its size, is no run, and its stage has [(16, 0)].
+    Storage on a disk, which no vector access reads, and anything else that is
+    not storage or a view of it have [(16, 0)]. *)
 
 val fits_start : param:int * int -> int * int -> bool
 (** [fits_start ~param start] is [true] iff storage that starts at [start]
@@ -622,34 +624,33 @@ val call_with_outputs :
 (** [call_with_outputs values args] calls a body that computes [values] from
     [args], and is the outputs, each ordered after the call. Each output is new
     storage passed to the call at its position in [output_pos] (default after
-    [args]); [args] fill the other positions in order. Each value is stored
-    into its output broadcast to its shape ({!store}). A call none of whose
-    values and arguments names a device is not precompiled, whatever
-    [precompile]: it cannot run on its own, and is inlined where its values are
-    read.
+    [args]); [args] fill the other positions in order. Each value is stored into
+    its output broadcast to its shape ({!store}). A call none of whose values
+    and arguments names a device is not precompiled, whatever [precompile]: it
+    cannot run on its own, and is inlined where its values are read.
 
-    Raises [Invalid_argument] if [output_pos] is not strictly ascending within
-    the argument list. *)
+    Raises [Invalid_argument] if [output_pos] does not hold one position per
+    value, strictly ascending within the argument list. *)
 
 val call_with_output : ?precompile:bool -> Ops.t -> Ops.t list -> Ops.t
 (** [call_with_output value args] is the one output of
     [call_with_outputs [value] args]. *)
 
 val written_params : Ops.t -> int list option
-(** [written_params body] is the slots of the storage parameters the call
-    body [body] writes, in increasing order: those a store of a {!Op.Sink} or
-    an {!Op.Store} stores into, through indices, movements and {!Op.After}s,
-    and, for a call the body makes, the parameters it passes where that call's
-    body writes, at any depth; a call whose body does not show its writes
-    writes every parameter it is passed. A body of an {!Op.Linear}, a
-    schedule's calls or the lines a body inside a kernel is lowered to, writes
-    what its calls and stores write, in loops too. [None] when [body] does not
-    show what it writes: a {!Op.Program} or a {!Op.Native}, the body of a
-    call of code in the target's language among them. *)
+(** [written_params body] is the slots of the storage parameters the call body
+    [body] writes, in increasing order: those a store of a {!Op.Sink} or an
+    {!Op.Store} stores into, through indices, movements and {!Op.After}s, and,
+    for a call the body makes, the parameters it passes where that call's body
+    writes, at any depth; a call whose body does not show its writes writes
+    every parameter it is passed. A body of an {!Op.Linear}, a schedule's calls
+    or the lines a body inside a kernel is lowered to, writes what its calls and
+    stores write, in loops too. [None] when [body] does not show what it writes:
+    a {!Op.Program} or a {!Op.Native}, the body of a call of code in the
+    target's language among them. *)
 
 val reads_storage_written : Ops.t -> int -> bool
-(** [reads_storage_written c i] is [true] iff the call [c], whose body shows
-    its writes ({!written_params}), only reads its argument [i] and writes the
+(** [reads_storage_written c i] is [true] iff the call [c], whose body shows its
+    writes ({!written_params}), only reads its argument [i] and writes the
     storage it holds ({!Ops.storage_base}, {!Ops.whole}) through another. *)
 
 val custom_kernel : Ops.t list -> (Ops.t list -> Ops.t) -> Ops.t list
@@ -671,26 +672,25 @@ val custom_kernel : Ops.t list -> (Ops.t list -> Ops.t) -> Ops.t list
 
 val is_launch : Ops.t -> bool
 (** [is_launch u] is [true] iff [u] is a launch: a kernel's {!Op.Sink} whose
-    sources are calls of kernels compiled on their own
-    ({!Ops.type-call_info}), its members. A launch runs its members at once,
-    each lowered as a kernel of its own ({!Codegen.to_program}), so a member
-    must touch no element that another writes. *)
+    sources are calls of kernels compiled on their own ({!Ops.type-call_info}),
+    its members. A launch runs its members at once, each lowered as a kernel of
+    its own ({!Codegen.to_program}), so a member must touch no element that
+    another writes. *)
 
 val launch : Ops.t list -> Ops.t
 (** [launch calls] is the call of the launch of the kernel calls [calls]: its
     arguments are those of [calls], each once, storage first, and each member
-    calls its kernel, compiled on its own, on the launch's parameters at
-    those arguments, a variable its kernel holds in an argument's slot
-    becoming a nameless parameter of that slot. The launch's kernel
-    information is named ["launch"] and [optimized], since each member keeps
-    its own optimisations.
+    calls its kernel, compiled on its own, on the launch's parameters at those
+    arguments, a variable its kernel holds in an argument's slot becoming a
+    nameless parameter of that slot. The launch's kernel information is named
+    ["launch"] and [optimized], since each member keeps its own optimisations.
 
     Raises [Invalid_argument] if a call is not of a kernel's sink, or is
     compiled on its own. *)
 
 val launch_members : Ops.t -> Ops.t list
-(** [launch_members c] is the calls of the members of the launch [c] calls,
-    each on [c]'s arguments: [launch_members (launch cs)] is [cs].
+(** [launch_members c] is the calls of the members of the launch [c] calls, each
+    on [c]'s arguments: [launch_members (launch cs)] is [cs].
 
     Raises [Invalid_argument] if [c] is not a call of a launch. *)
 
@@ -703,13 +703,16 @@ val program_info_of_sink : ?target:Helpers.Target.t -> Ops.t -> Ops.program_info
     nodes; and which buffers it reads and writes from its loads and stores
     through a view of a buffer parameter, and those of the bodies of the calls
     it makes at the arguments they pass. When none is found reading or writing,
-    every buffer is taken to do both. [target] defaults to the empty target. *)
+    every buffer is taken to do both. [target] defaults to the empty target.
+
+    Raises [Invalid_argument] if an {!Op.Special} node has no name, or one that
+    does not end in its axis, [0] to [2]. *)
 
 val kernel_params : Ops.t -> Ops.t list
-(** [kernel_params prg] is the parameters of the linearized {!Op.Program}
-    [prg] in slot order, the order its kernel takes them, as parameters or
-    packed into one: those of {!Ops.program_info.params} its linear order
-    holds, then each other one whose slot none of those takes.
+(** [kernel_params prg] is the parameters of the linearized {!Op.Program} [prg]
+    in slot order, the order its kernel takes them, as parameters or packed into
+    one: those of {!Ops.program_info.params} its linear order holds, then each
+    other one whose slot none of those takes.
 
     Raises [Invalid_argument] if [prg] is not a linearized program. *)
 
