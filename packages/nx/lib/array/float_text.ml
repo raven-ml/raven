@@ -178,22 +178,16 @@ let align a e p =
 
 (* Floats *)
 
-(* [decode f x] is [(c, q)] with [|x| = c 2^q], [c] below [2^precision] and
-   [q] at least the subnormals' exponent, [c] as a float, which holds it
-   exactly. A precision past 53 would let [c] pass 2^53, where [limbs]'s float
-   arithmetic rounds. *)
+(* [decode f x] is [(c, q)] with [|x| = c 2^q] and [c] below [2^precision]. A
+   nonzero value smaller than one step cannot belong to [f]. Reject it before
+   scaling, which could round its coefficient to zero. *)
 let decode f x =
-  if f.precision < 1 || f.precision > 53 then
-    invalid_arg "Float_text: precision outside 1 to 53";
   if not (Float.is_finite x) then invalid_arg "Float_text: not finite";
   let x = Float.abs x in
-  let q =
-    Int.max (snd (Float.frexp x) - f.precision) (f.emin - f.precision + 1)
-  in
-  let c = Float.ldexp x (-q) in
-  if not (Float.is_integer c) then
-    invalid_arg "Float_text: not a value of the format";
-  (c, q)
+  let e = snd (Float.frexp x) - 1 in
+  let q = Int.max e f.emin - (f.precision - 1) in
+  if x <> 0. && q > e then invalid_arg "Float_text: not a value of the format";
+  (Float.ldexp x (-q), q)
 
 (* [limbs c d] is [4c + d], [c] an integer below 2^53 and [d] from 0 to 3,
    read from the float by exact remainders. [base] is a multiple of 4, so the
@@ -235,12 +229,16 @@ let quarter q = if q >= 2 then (pow 2 (q - 2), 0) else (pow 5 (2 - q), q - 2)
    is no wider than v, so s 10^k lies between it and v: inside, and
    nearer. *)
 let shortest f x =
+  if f.precision < 1 || f.precision > 53 then
+    invalid_arg "Float_text: precision outside 1 to 53";
   let c, q = decode f x in
+  if not (Float.is_integer c) then
+    invalid_arg "Float_text: not a value of the format";
   if c = 0. then ("0", 0)
   else
     let u, e = quarter q in
     let closer =
-      c = Float.ldexp 1. (f.precision - 1) && q > f.emin - f.precision + 1
+      c = Float.ldexp 1. (f.precision - 1) && q + (f.precision - 1) > f.emin
     in
     let k = e + ndigits (scale u (if closer then 3 else 4)) - 1 in
     let u, i, e = align u e k in

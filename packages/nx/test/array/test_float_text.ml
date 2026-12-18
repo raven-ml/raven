@@ -506,6 +506,7 @@ let shortest_refused =
     ("precision 64", { F.precision = 64; emin = -16382 }, 0.1);
     ("precision 54", { F.precision = 54; emin = -1022 }, 1.);
     ("precision 0", { F.precision = 0; emin = 0 }, 1.);
+    ("below the smallest step", { F.precision = 1; emin = 1 }, 5e-324);
     ("binary32 0.1", F.binary32, 0.1);
     ("e4m3fn 0.1", narrow "float8_e4m3fn", 0.1);
   ]
