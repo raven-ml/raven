@@ -1134,6 +1134,7 @@ let frames =
 let report_w = triple int (list string) (list string)
 
 let without_variables () =
+  setenv "RIG_REMOTE_REPORT" None;
   equal ~msg:"no RIG_REMOTE_REPORT" (option string) None
     (Option.map (fun _ -> "a job") (Rig_remote.launched ()));
   raises_match ~msg:"a second call" Exn.invalid_arg (fun () ->
@@ -1141,7 +1142,7 @@ let without_variables () =
 
 let started_closed () =
   with_hex_agents ~n:2 @@ fun agents ->
-  let e = ended (launch (launch_vars agents) "close") in
+  let e = launch (launch_vars agents) "close" in
   equal report_w
     (0, [ "started"; "closed" ], [ "connected"; "CPU@m1"; "CPU@m2" ])
     e;
@@ -1151,7 +1152,7 @@ let started_closed () =
 
 let exits_unclosed () =
   with_hex_agents @@ fun agents ->
-  let e = ended (launch (launch_vars agents) "exit") in
+  let e = launch (launch_vars agents) "exit" in
   equal report_w (0, [ "started"; "closed" ], [ "connected"; "CPU@m1" ]) e;
   equal (list exit_w) [ (0, [ "closed" ]) ] (List.map finish agents)
 
@@ -1159,7 +1160,7 @@ let exits_unclosed () =
    SIGPIPE ends it. *)
 let reader_gone () =
   with_hex_agents @@ fun agents ->
-  let e = ended (launch ~reader_gone:true (launch_vars agents) "close") in
+  let e = launch ~reader_gone:true (launch_vars agents) "close" in
   equal report_w (0, [], [ "connected"; "CPU@m1" ]) e;
   equal (list exit_w) [ (0, [ "closed" ]) ] (List.map finish agents)
 
@@ -1167,21 +1168,16 @@ let reader_gone () =
    which it saw itself or which m2 relayed. *)
 let agent_killed () =
   with_hex_agents ~n:2 @@ fun agents ->
-  let p = launch (launch_vars agents) "watch" in
-  Fun.protect
-    ~finally:(fun () ->
-      try Unix.kill p.lpid Sys.sigkill with Unix.Unix_error _ -> ())
-    (fun () ->
-      equal ~msg:"connected" string "connected" (said_line p);
-      kill (List.hd agents);
-      let seen why =
-        (0, [ "started"; "failed " ^ why ], [ "CPU@m1"; "CPU@m2" ])
-      in
-      let own = seen "m1: closed its connection" in
-      let relayed = seen "m2 aborted: m1: closed its connection" in
-      match ended p with
-      | e when e = relayed -> ()
-      | e -> equal report_w own e)
+  let observe said =
+    equal ~msg:"connected" string "connected" (input_line said);
+    kill (List.hd agents)
+  in
+  let seen why = (0, [ "started"; "failed " ^ why ], [ "CPU@m1"; "CPU@m2" ]) in
+  let own = seen "m1: closed its connection" in
+  let relayed = seen "m2 aborted: m1: closed its connection" in
+  match launch ~observe (launch_vars agents) "watch" with
+  | e when e = relayed -> ()
+  | e -> equal report_w own e
 
 (* A port nothing listens at. *)
 let dead_port () =
@@ -1198,7 +1194,7 @@ let dead_port () =
 
 (* [vars] makes the variables as the test runs, which binds a dead port. *)
 let failed_start (vars, affix) =
-  let code, report, said = ended (launch (vars ()) "close") in
+  let code, report, said = launch (vars ()) "close" in
   equal ~msg:"exit code" int 1 code;
   (match report with
   | [ l ] -> starts_with ~msg:"the report" ~prefix:("failed " ^ affix) l
@@ -1210,7 +1206,6 @@ let failed_start (vars, affix) =
 let bad_starts =
   let vars ?(agents = "m1=127.0.0.1:1") ?(key = hex_key) () () =
     [
-      ("RIG_REMOTE_REPORT", "3");
       ("RIG_REMOTE_AGENTS", agents);
       ("RIG_REMOTE_KEY", key);
     ]
@@ -1242,18 +1237,16 @@ let bad_starts =
     ( "a key not hexadecimal",
       (vars ~key:(String.make 64 'x') (), "RIG_REMOTE_KEY") );
     ( "no key",
-      ( (fun () ->
-          [ ("RIG_REMOTE_REPORT", "3"); ("RIG_REMOTE_AGENTS", "m1=127.0.0.1:1") ]),
-        "RIG_REMOTE_KEY" ) );
+      ((fun () -> [ ("RIG_REMOTE_AGENTS", "m1=127.0.0.1:1") ]), "RIG_REMOTE_KEY")
+    );
   ]
 
-(* A descriptor's number is not cut to 32 bits: 2^32 + 3 is no descriptor, though
-   3 is the report's. *)
+(* A descriptor's number is not cut to 32 bits: 2^32 is no descriptor, though 0
+   is the report's. *)
 let wide_descriptor () =
-  let n = (1 lsl 32) + 3 in
+  let n = 1 lsl 32 in
   let vars =
     [
-      ("RIG_REMOTE_REPORT", string_of_int n);
       ("RIG_REMOTE_AGENTS", "m1=127.0.0.1:1");
       ("RIG_REMOTE_KEY", hex_key);
     ]
@@ -1261,7 +1254,7 @@ let wide_descriptor () =
   let why =
     Printf.sprintf "RIG_REMOTE_REPORT=\"%d\" is no open file descriptor" n
   in
-  equal report_w (1, [], [ "error: " ^ why ]) (ended (launch vars "close"))
+  equal report_w (1, [], [ "error: " ^ why ]) (launch ~report:n vars "close")
 
 (* launched raises with a job of the process open, once the descriptor and
    the variables are valid; it writes nothing on the report. *)
@@ -1269,12 +1262,12 @@ let launched_open () =
   with_hex_agents ~n:2 @@ fun agents ->
   match agents with
   | [ first; second ] ->
-      let p =
+      let result =
         launch
           ~args:[ string_of_int first.port ]
           (launch_vars [ second ]) "open"
       in
-      equal report_w (0, [], [ "raised" ]) (ended p);
+      equal report_w (0, [], [ "raised" ]) result;
       equal exit_w (0, [ "closed" ]) (finish first)
   | _ -> fail "two agents"
 
@@ -1283,38 +1276,42 @@ let launched_open () =
 let newline_reason () =
   let vars =
     [
-      ("RIG_REMOTE_REPORT", "3");
       ("RIG_REMOTE_AGENTS", Printf.sprintf "m\n1=127.0.0.1:%d" (dead_port ()));
       ("RIG_REMOTE_KEY", hex_key);
     ]
   in
-  match ended (launch vars "close") with
+  match launch vars "close" with
   | 1, [ l ], _ -> starts_with ~prefix:"failed m 1: " l
   | code, report, _ ->
       failf "exited %d, reporting [%s]" code (String.concat "; " report)
 
 let forked () =
+  Rig_support.needs_fork ();
   with_hex_agents @@ fun agents ->
-  let e = ended (launch (launch_vars agents) "fork") in
+  let e = launch (launch_vars agents) "fork" in
   equal report_w
     (0, [ "started"; "closed" ], [ "connected"; "CPU@m1"; "going on" ])
     e;
   equal (list exit_w) [ (0, [ "closed" ]) ] (List.map finish agents)
 
-(* The program runs a shell that counts the variables it sees and writes on
-   descriptor 3, which the report's close-on-exec closed there. *)
+(* The same shell sees all four variables and writes on the report before
+   launched, then sees none and cannot write on the report. *)
 let execs () =
+  if Sys.win32 then skip ~reason:"the probe runs a POSIX shell" ();
   with_hex_agents @@ fun agents ->
-  let p =
-    launch
-      ~args:[ "env | grep -c '^RIG_REMOTE_'; echo leaked >&3" ]
-      (launch_vars agents) "exec"
-  in
-  let code, report, said = ended p in
-  equal ~msg:"exit code" int 0 code;
-  equal ~msg:"the report" (list string) [ "started"; "closed" ] report;
-  equal ~msg:"variables the shell saw" bool true (List.mem "0" said);
-  ignore (List.map finish agents)
+  let silence = string_of_float Rig_remote.default_silence in
+  let vars = ("RIG_REMOTE_SILENCE", silence) :: launch_vars agents in
+  equal report_w
+    ( 0,
+      [ "probe"; "started"; "closed" ],
+      [
+        "inherited report agents key silence";
+        "connected";
+        "CPU@m1";
+        "inherited";
+      ] )
+    (launch vars "exec");
+  equal (list exit_w) [ (0, [ "closed" ]) ] (List.map finish agents)
 
 (* An agent under RIG_REMOTE_REPORT, here its standard output, reports its job's
    end there before support/agent.exe prints its own. *)
@@ -1531,7 +1528,7 @@ let bad_report () =
   match Rig_remote.listen ~key:(as_key key) "127.0.0.1" 0 with
   | Error why -> fail why
   | Ok a -> (
-      Unix.putenv "RIG_REMOTE_REPORT" "bad";
+      setenv "RIG_REMOTE_REPORT" (Some "bad");
       is_error ~msg:"serve" (Rig_remote.serve a []);
       let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
       Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->

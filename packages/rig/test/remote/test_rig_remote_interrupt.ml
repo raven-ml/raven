@@ -925,7 +925,7 @@ let close_walk mode check =
   walk (fun n ->
       with_hex_agents @@ fun agents ->
       let args = [ string_of_int n ] in
-      let code, report, said = ended (launch ~args (launch_vars agents) mode) in
+      let code, report, said = launch ~args (launch_vars agents) mode in
       let msg what = strf "from allocation %d, %s" n what in
       let words =
         match said with

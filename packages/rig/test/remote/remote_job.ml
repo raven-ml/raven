@@ -95,10 +95,17 @@ let at a s =
       | name, "" -> name
       | _ -> failf "%S names no machine but %s's" s (machine a))
 
-(* This process's environment and the variables [vars]. *)
+(* As in rig run, only this launcher supplies the job's variables. *)
 let environment vars =
-  Array.append (Unix.environment ())
-    (Array.of_list (List.map (fun (k, v) -> k ^ "=" ^ v) vars))
+  let inherit_var s =
+    let s = if Sys.win32 then String.uppercase_ascii s else s in
+    not (String.starts_with ~prefix:"RIG_REMOTE_" s)
+  in
+  let inherited =
+    List.filter inherit_var (Array.to_list (Unix.environment ()))
+  in
+  let bindings = List.map (fun (k, v) -> k ^ "=" ^ v) vars in
+  Array.of_list (bindings @ inherited)
 
 (* The text a child writes to [fd], its lines ended by LF on every system:
    Windows ends a child's lines with CRLF. *)
@@ -145,25 +152,20 @@ let start_controller file mode agents =
   Unix.close w;
   { pid; port = 0; out = child_text r; status = None }
 
+let exit_code pid =
+  match snd (Unix.waitpid [] pid) with
+  | Unix.WEXITED n -> n
+  | Unix.WSIGNALED n | Unix.WSTOPPED n -> -n
+
 (* The agent's exit code and the lines it printed after its port, once it
    exited. *)
 let finish a =
   match a.status with
   | Some s -> s
   | None ->
-      let rec lines acc =
-        match input_line a.out with
-        | l -> lines (l :: acc)
-        | exception End_of_file -> List.rev acc
-      in
-      let printed = lines [] in
+      let printed = In_channel.input_lines a.out in
       close_in a.out;
-      let code =
-        match snd (Unix.waitpid [] a.pid) with
-        | Unix.WEXITED n -> n
-        | Unix.WSIGNALED n | Unix.WSTOPPED n -> -n
-      in
-      let s = (code, printed) in
+      let s = (exit_code a.pid, printed) in
       a.status <- Some s;
       s
 
@@ -230,106 +232,42 @@ let hex_key = String.init 64 (fun i -> "0123456789abcdef".[i * 7 mod 16])
 let launched_exe =
   Filename.concat (Filename.dirname Sys.executable_name) "support/launched.exe"
 
-(* The variables a launcher sets for a program whose report descriptor is 3,
-   each agent named [mi] for the [i]th. *)
+(* The agents and key a launcher gives a program, naming agent [i] as [mi]. *)
 let launch_vars agents =
   let item i a = Printf.sprintf "m%d=127.0.0.1:%d" (i + 1) a.port in
   [
-    ("RIG_REMOTE_REPORT", "3");
     ("RIG_REMOTE_AGENTS", String.concat "," (List.mapi item agents));
     ("RIG_REMOTE_KEY", hex_key);
   ]
 
-type launch = {
-  lpid : int;
-  report : in_channel;
-  said : in_channel;
-  mutable heard : bool;  (** A line of [said] was read. *)
-}
-
-(* Starts support/launched.exe in [mode] with the variables [vars] added to its
-   environment, as a launcher does: its descriptor 3 is a pipe read here, the
-   report, and its standard output and error another, what it said. With
-   [~reader_gone:true] the report's reader is closed before the program starts,
-   so each of its report writes fails, and the report reads as no lines. *)
-let launch ?(args = []) ?(reader_gone = false) vars mode =
-  if Sys.win32 then skip ~reason:"the launch runs /bin/sh" ();
+(* The program reads nothing, so descriptor 0 can carry the report. Its standard
+   output carries what it saw and its diagnostics go to the test's standard
+   error. [observe] may consume the first lines before the program exits.
+   [reader_gone] closes the report reader before the first write. *)
+let launch ?(args = []) ?(report = 0) ?(reader_gone = false)
+    ?(observe = fun _ -> ()) vars mode =
+  let argv = Array.of_list (launched_exe :: mode :: args) in
+  let env = environment (("RIG_REMOTE_REPORT", string_of_int report) :: vars) in
   let rr, rw = Unix.pipe ~cloexec:true () in
-  let rr =
-    if not reader_gone then rr
-    else begin
-      Unix.close rr;
-      let er, ew = Unix.pipe ~cloexec:true () in
-      Unix.close ew;
-      er
-    end
-  in
   let sr, sw = Unix.pipe ~cloexec:true () in
-  let sh = "/bin/sh" in
-  let argv =
-    Array.of_list
-      ([ sh; "-c"; "exec \"$0\" \"$@\" 3>&1 >&2"; launched_exe; mode ] @ args)
+  let reports = child_text rr and said = child_text sr in
+  Fun.protect ~finally:(fun () ->
+      close_in_noerr reports;
+      close_in_noerr said)
+  @@ fun () ->
+  let pid =
+    Fun.protect ~finally:(fun () ->
+        Unix.close rw;
+        Unix.close sw)
+    @@ fun () ->
+    if reader_gone then close_in reports;
+    Unix.create_process_env launched_exe argv env rw sw Unix.stderr
   in
-  let lpid =
-    Unix.create_process_env sh argv (environment vars) Unix.stdin rw sw
-  in
-  Unix.close rw;
-  Unix.close sw;
-  {
-    lpid;
-    report = child_text rr;
-    said = child_text sr;
-    heard = false;
-  }
-
-let lines ic =
-  let rec go acc =
-    match input_line ic with
-    | l -> go (l :: acc)
-    | exception End_of_file -> List.rev acc
-  in
-  let ls = go [] in
-  close_in ic;
-  ls
-
-(* The debug runtime, which the sanitize profile links, starts a program's
-   standard error with these lines, before anything the program says. *)
-let banner =
-  [
-    "### OCaml runtime: debug mode ###";
-    "### set OCAMLRUNPARAM=v=0 to silence this message";
-  ]
-
-(* The next line the program said: past the runtime's banner, for the first. *)
-let said_line p =
-  let rec past = function
-    | [] -> input_line p.said
-    | b :: bs ->
-        let l = input_line p.said in
-        if String.equal l b then past bs else l
-  in
-  let first = not p.heard in
-  p.heard <- true;
-  if first then past banner else input_line p.said
-
-(* The program's exit code, its report's lines and what it said, once it
-   exited. *)
-let ended p =
-  let report = lines p.report in
-  let rec go acc =
-    match said_line p with
-    | l -> go (l :: acc)
-    | exception End_of_file ->
-        close_in p.said;
-        List.rev acc
-  in
-  let said = go [] in
-  let code =
-    match snd (Unix.waitpid [] p.lpid) with
-    | Unix.WEXITED n -> n
-    | Unix.WSIGNALED n | Unix.WSTOPPED n -> -n
-  in
-  (code, report, said)
+  Rig_support.reaping pid @@ fun () ->
+  observe said;
+  let lines = if reader_gone then [] else In_channel.input_lines reports in
+  let words = In_channel.input_lines said in
+  (exit_code pid, lines, words)
 
 (* Runs [f] with [n] agents of [hex_key]. *)
 let with_hex_agents ?(n = 1) ?vars f =

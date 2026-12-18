@@ -10,19 +10,18 @@
    answers an error. Otherwise it prints "connected" and its hosts' names, then:
 
    - "close" closes the job and exits 0; - "exit" exits 0 without closing it; -
-   "watch" waits until its job failed, then exits 0 without closing it; -
-   "fork" forks a child
-   that exits 0, then prints "going on" if its job did not fail, and closes it;
-   - "exec" runs [sh -c SCRIPT], SCRIPT its second argument, then closes the
-   job; - "reenter" closes its hosts, then closes the job with another close
-   from a Gc.Memprof callback at its allocation N, its second argument, which
-   may raise Invalid_argument, and prints "reached" if the close reached it
-   and "past" otherwise; - "exit-in-close" closes its hosts, then closes the
-   job with an [exit 0] from a Gc.Memprof callback at its allocation N, and
-   prints "past" if the close did not reach it; - "raise-in-close" closes its
-   hosts, then closes the job with [Exit] raised at its allocation N and each
-   one after it, prints "reached" or "past" likewise, and exits 0, which
-   closes the job again.
+   "watch" waits until its job failed, then exits 0 without closing it; - "fork"
+   forks a child that exits 0, then prints "going on" if its job did not fail,
+   and closes it; - "exec" probes what a shell inherits before and after
+   launched, then closes the job; - "reenter" closes its hosts, then closes the
+   job with another close from a Gc.Memprof callback at its allocation N, its
+   second argument, which may raise Invalid_argument, and prints "reached" if
+   the close reached it and "past" otherwise; - "exit-in-close" closes its
+   hosts, then closes the job with an [exit 0] from a Gc.Memprof callback at its
+   allocation N, and prints "past" if the close did not reach it; -
+   "raise-in-close" closes its hosts, then closes the job with [Exit] raised at
+   its allocation N and each one after it, prints "reached" or "past" likewise,
+   and exits 0, which closes the job again.
 
    In mode "open", its second argument a PORT, it first connects to the agent
    at the loopback's PORT with the launcher's key, then calls launched with
@@ -58,6 +57,15 @@ let reenter j n =
   in
   close_under (Call call) j n
 
+(* Try the report before and after launched sets close-on-exec. Only the second
+   write should fail. Print the names of the variables still present. *)
+let probe () =
+  let script =
+    {|echo probe 2>/dev/null >&0
+echo "inherited${RIG_REMOTE_REPORT+ report}${RIG_REMOTE_AGENTS+ agents}${RIG_REMOTE_KEY+ key}${RIG_REMOTE_SILENCE+ silence}"|}
+  in
+  if Sys.command script <> 0 then failwith "could not probe the launcher"
+
 let run mode j =
   match mode with
   | "close" -> Rig_remote.close j
@@ -71,13 +79,7 @@ let run mode j =
           if Rig_remote.failed j = None then print_endline "going on";
           Rig_remote.close j)
   | "exec" ->
-      let sh = "/bin/sh" in
-      let pid =
-        Unix.create_process sh
-          [| sh; "-c"; Sys.argv.(2) |]
-          Unix.stdin Unix.stdout Unix.stderr
-      in
-      ignore (Unix.waitpid [] pid);
+      probe ();
       Rig_remote.close j
   | "reenter" -> reenter j (int_of_string Sys.argv.(2))
   | "exit-in-close" ->
@@ -100,6 +102,7 @@ let open_first port =
 
 let () =
   if Sys.argv.(1) = "open" then open_first Sys.argv.(2);
+  if Sys.argv.(1) = "exec" then probe ();
   match Rig_remote.launched () with
   | None ->
       print_endline "none";
