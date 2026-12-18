@@ -25,6 +25,10 @@ let is o u = Op.equal (op u) o
 let serial r = is Op.Range r && List.mem (axis_type r) Axis_type.[ Weak; Loop ]
 let unbounded r = Dtype.equal (dtype r) Dtype.Void
 
+(* [r] is a serial loop whose trips may differ between threads: [cause] finds
+   its index varying. *)
+let trips_vary cause r = serial r && not (is_uniform (cause r))
+
 (* The storage an access through [p] reaches, if [p] names one. *)
 let storage p =
   let b = buf_uop p in
@@ -99,18 +103,14 @@ let causes ~launched ~writes ~marked =
     | Global -> uniform
     | Local | Warp | Upcast -> Lanes [ r ]
     | Placeholder -> Any
-    | Weak | Loop ->
-        let trips_vary =
-          if unbounded r then Tbl.mem marked r
-          else not (is_uniform (cause (nth r 0)))
-        in
-        if trips_vary then Any else uniform
+    | (Weak | Loop) when unbounded r ->
+        if Tbl.mem marked r then Any else uniform
+    | Weak | Loop -> if is_uniform (cause (nth r 0)) then uniform else Any
   (* A reduction removes the thread indices and lanes it reduces over; over a
      loop whose trips vary, its result varies with them. *)
   and reduce u =
     let closed = ended_ranges u in
-    if List.exists (fun r -> serial r && not (is_uniform (cause r))) closed then
-      Any
+    if List.exists (trips_vary cause) closed then Any
     else
       match cause (nth u 0) with
       | Any -> Any
@@ -131,15 +131,12 @@ let causes ~launched ~writes ~marked =
   in
   cause
 
-(* A register buffer varies when one of its writes leaves it varying: a call or
-   custom code, or a store of a varying value, index or gate, or in a loop whose
-   trips vary. *)
+(* A register buffer varies when one of its writes leaves it varying: a call, or
+   a store of a varying value, index or gate, or in a loop whose trips vary. *)
 let leaves_varying cause w =
   (not (is Op.Store w))
   || (not (is_uniform (cause w)))
-  || Nodes.fold
-       (fun r v -> v || (serial r && not (is_uniform (cause r))))
-       (ranges w) false
+  || Nodes.fold (fun r v -> v || trips_vary cause r) (ranges w) false
 
 let varying sink =
   let launched = match arg sink with Kernel k -> k.kernel | _ -> false in
@@ -187,7 +184,8 @@ let check sink =
   let name =
     match arg sink with Kernel k -> "kernel " ^ k.name | _ -> "a called body"
   in
-  (* most kernels hold no barrier in a loop of a computed bound *)
+  (* computed only for a synchronising operation in a loop whose bound is not a
+     constant, which most kernels lack *)
   let varying = lazy (varying sink) in
   let check_loop w r =
     if serial r && (not (constant_bound r)) && Lazy.force varying r then
@@ -197,12 +195,12 @@ let check sink =
             of a workgroup"
            name w (range_str r))
   in
-  (* the operations a kernel reaches are known without a walk *)
+  (* a kernel that reaches none of these operations needs no walk *)
   if op_in_backward_slice_with_self ~calls:Skip sink Op.[ Barrier; Wmma; Call ]
   then
     List.iter
       (fun u ->
-        match what u with
-        | None -> ()
-        | Some w -> Nodes.fold (fun r () -> check_loop w r) (ranges u) ())
+        Option.iter
+          (fun w -> Nodes.fold (fun r () -> check_loop w r) (ranges u) ())
+          (what u))
       (toposort ~calls:Skip sink)

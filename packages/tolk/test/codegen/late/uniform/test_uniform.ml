@@ -125,7 +125,7 @@ let varying_values =
     ("a vector lane", range Upcast (Int 4) 6);
     ("a thread index named lidx", Ops.special (Int ls) "lidx0");
     ("a tensor core's product", product);
-    ("custom code", Ops.call ~inline:true custom []);
+    ("code in the target's language", Ops.call ~inline:true custom []);
     ("an instruction", Ops.ins ~dtype:Int32 (Ops.int 0) "s_nop" []);
     ("a loop's index of a varying bound", serial O.(l + int 1) 8);
     ( "a sum over a loop of a varying bound",

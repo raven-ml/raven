@@ -43,9 +43,10 @@ val varying : Ops.t -> Ops.t -> bool
     Varying are thread indices and vector lanes ({!Ops.Axis_type.Local},
     {!Ops.Axis_type.Warp} and {!Ops.Axis_type.Upcast} ranges, any other
     {!Op.Special}), the parameters and variables of a body another kernel calls,
-    which each thread's call passes, matrix multiply-accumulates, instructions,
-    custom code and calls, a loop's index whose bound varies, an unbounded
-    loop's whose condition varies, a reduction over such a loop, and a load:
+    which each thread's call passes, matrix multiply-accumulates, calls, of an
+    instruction ({!Ops.ins}) or of code in the target's language ({!Ops.native})
+    among them, a loop's index whose bound varies, an unbounded loop's whose
+    condition varies, a reduction over such a loop, and a load:
     - at a varying index, or under a varying gate;
     - of a global buffer [sink] writes, or of a volatile parameter, which the
       host may change during the launch;
@@ -53,7 +54,7 @@ val varying : Ops.t -> Ops.t -> bool
       the load by a barrier;
     - of a register buffer that one of its writes leaves varying: a store of a
       varying value, at a varying index or under a varying gate, a store in a
-      loop whose trips vary, or a call or custom code that writes it.
+      loop whose trips vary, or a call that writes it.
 
     Register buffers are marked varying until none is left to mark, from none
     marked: a buffer whose stores carry only uniform values stays uniform. *)
