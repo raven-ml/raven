@@ -21,7 +21,7 @@
    TinyLlama 1.1B (untied head, the standard schedule). Three more hold
    TinyLlama's GGUF checkpoints in Q8_0, Q6_K and Q4_K_M (Q4_K and Q6_K blocks),
    recorded by [reference_gguf.py] over the weights the gguf package decodes,
-   and are read through [Llama.from_gguf]. [Nx_quant.dequant] decodes a block as
+   and are read through [Llama.of_gguf]. [Nx_quant.dequant] decodes a block as
    ggml's float32 dequantisation does, so the model's weights are the
    reference's and these meet the float32 tolerance too.
 
@@ -279,13 +279,17 @@ let () =
   let run ~jit at =
     let placement _ ~axis:_ = at in
     let cfg, p =
-      let download file = Kaun_hf.download_file ~file:(string file) repo in
       let gguf =
-        if !gguf <> "" then Some !gguf
-        else Option.map download (mem_opt "file" fx)
+        if !gguf <> "" then Some (Kaun_hf.local_gguf !gguf)
+        else
+          Option.map
+            (fun file -> Kaun_hf.load_gguf ~file:(string file) repo)
+            (mem_opt "file" fx)
       in
       match gguf with
-      | Some path -> Llama.from_gguf ~placement dt path
+      | Some g ->
+          let cfg = Llama.config_of_gguf g in
+          (cfg, Llama.of_gguf ~placement cfg dt g)
       | None when !weights = "" ->
           Llama.from_pretrained ~placement ~repo_id:repo dt
       | None ->

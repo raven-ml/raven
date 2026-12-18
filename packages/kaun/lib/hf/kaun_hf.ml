@@ -525,18 +525,22 @@ let load_safetensors ?token ?cache_dir ?offline ?revision repo_id =
 
 (* GGUF files *)
 
-let load_gguf ?token ?cache_dir ?offline ?revision ~file repo_id =
-  let files =
-    files ~by:"Kaun_hf.load_gguf" ?token ?cache_dir ?offline ?revision repo_id
-  in
+let read_gguf fetch file =
   let load file =
-    Nx_io_unix.load (files.fetch file) Nx_io.Gguf.decode
-    |> Result.error_to_failure
+    Nx_io_unix.load (fetch file) Nx_io.Gguf.decode |> Result.error_to_failure
   in
   let g = load file in
   let names = Nx_io.Gguf.part_names file g |> Result.error_to_failure in
   let part name = if name = file then g else load name in
   Nx_io.Gguf.join (List.map part names) |> Result.error_to_failure
+
+let local_gguf = read_gguf Fun.id
+
+let load_gguf ?token ?cache_dir ?offline ?revision ~file repo_id =
+  let files =
+    files ~by:"Kaun_hf.load_gguf" ?token ?cache_dir ?offline ?revision repo_id
+  in
+  read_gguf files.fetch file
 
 let gguf_type_name : Nx_io.Gguf.dtype -> string = function
   | F32 -> "F32"

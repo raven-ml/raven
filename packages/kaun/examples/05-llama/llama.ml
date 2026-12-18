@@ -528,11 +528,6 @@ let from_file ~placement cfg dt path =
   of_hf ~placement cfg dt
     (Nx_io_unix.load path Nx_io.Safetensors.decode |> Result.error_to_failure)
 
-let from_gguf ~placement dt path =
-  let g = Nx_io_unix.load path Nx_io.Gguf.decode |> Result.error_to_failure in
-  let cfg = config_of_gguf g in
-  (cfg, of_gguf ~placement cfg dt g)
-
 (* An ungated mirror whose weight files are byte-identical to Meta's. *)
 let default_repo = "NousResearch/Llama-3.2-1B"
 

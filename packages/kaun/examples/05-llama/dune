@@ -47,6 +47,5 @@
   rig
   rig.gpus
   nx.io
-  nx.io.unix
   rune
   unix))

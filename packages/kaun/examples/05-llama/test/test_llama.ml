@@ -75,15 +75,14 @@ let kv_string key s = (key, Nx_io.Gguf.String s)
 let listed (name, tag, shape, bytes) =
   (name, tag, Array.of_list (List.rev (Array.to_list shape)), bytes)
 
-(* Each import trial maps a whole model. Remove it before the next draw. *)
-let with_gguf kvs tensors f =
-  let path = Filename.temp_file "llama" ".gguf" in
-  Fun.protect
-    ~finally:(fun () -> Sys.remove path)
-    (fun () ->
-      Out_channel.with_open_bin path (fun oc ->
-          output_string oc (Gguf_file.file kvs (List.map listed tensors)));
-      f (Nx_io_unix.load path Nx_io.Gguf.decode |> Result.error_to_failure))
+let write_gguf path kvs tensors =
+  Out_channel.with_open_bin path (fun oc ->
+      output_string oc (Gguf_file.file kvs (List.map listed tensors)))
+
+let gguf kvs tensors =
+  let path = temp_file ~suffix:".gguf" () in
+  write_gguf path kvs tensors;
+  Kaun_hf.local_gguf path
 
 (* The storage formats, each with a range of integers it holds exactly at the
    scales [encode] writes: Q8_0 at d = 1, Q4_K at d = dmin = 1 with every
@@ -291,16 +290,32 @@ let leaves p =
     (fun (name, Nx.P x) -> (name, Nx.to_array (Nx.cast Nx.float64 x)))
     (Nx_io.Archive.to_list a)
 
+let check_import hf g =
+  let cfg = Llama.config_of_gguf g in
+  equal ~msg:"tied" bool false cfg.tied;
+  equal
+    (list (pair string (array float_exact)))
+    (leaves (Llama.of_hf ~placement:host cfg Nx.float32 hf))
+    (leaves (Llama.of_gguf ~placement:host cfg Nx.float32 g))
+
 let test_import =
   prop ~count:8 "a converted file loads as the HuggingFace one" Gen.nat
     (fun seed ->
       let tensors, hf = convert (Random.State.make [| seed |]) in
-      with_gguf metadata tensors @@ fun g ->
-      let cfg = Llama.config_of_gguf g in
-      equal
-        (list (pair string (array float_exact)))
-        (leaves (Llama.of_hf ~placement:host cfg Nx.float32 hf))
-        (leaves (Llama.of_gguf ~placement:host cfg Nx.float32 g)))
+      check_import hf (gguf metadata tensors))
+
+let test_split_head () =
+  let tensors, hf = convert (Random.State.make [| 0 |]) in
+  let head, body =
+    List.partition (fun (name, _, _, _) -> name = "output.weight") tensors
+  in
+  let dir = temp_dir () in
+  let first = Filename.concat dir "m-00001-of-00002.gguf" in
+  let second = Filename.concat dir "m-00002-of-00002.gguf" in
+  let part i = [ kv_u32 "split.no" i; kv_u32 "split.count" 2 ] in
+  write_gguf first (part 0 @ metadata) body;
+  write_gguf second (part 1) head;
+  check_import hf (Kaun_hf.local_gguf first)
 
 let summary (c : _ Llama.config) =
   ( [
@@ -330,7 +345,7 @@ let config_tensors =
   [ matrix "token_embd.weight" Q4_K; matrix "output.weight" Q6_K ]
 
 let test_config () =
-  let cfg = with_gguf metadata config_tensors Llama.config_of_gguf in
+  let cfg = Llama.config_of_gguf (gguf metadata config_tensors) in
   equal
     (pair (list int) bool)
     ([ vocab; dim; n_layers; heads; kv_heads; head_dim; hidden; context ], false)
@@ -360,7 +375,7 @@ let test_llama3_config () =
         encode F32 (Array.map int_of_float divisors) );
     ]
   in
-  with_gguf (kv_u32 "llama.vocab_size" 7 :: metadata) tensors @@ fun g ->
+  let g = gguf (kv_u32 "llama.vocab_size" 7 :: metadata) tensors in
   let cfg = Llama.config_of_gguf g in
   equal
     (pair (list int) bool)
@@ -392,7 +407,7 @@ let test_config_errors =
            64" ) );
     ]
     (fun (_, (kvs, message)) ->
-      with_gguf kvs config_tensors @@ fun g ->
+      let g = gguf kvs config_tensors in
       raises (Failure message) (fun () -> Llama.config_of_gguf g))
 
 (* A block format nx_quant does not hold, Q4_0 (tag 2, 18 bytes per 32
@@ -408,7 +423,7 @@ let test_unknown_format () =
           (name, 2, shape, String.make (shape.(0) * shape.(1) / 32 * 18) '\000'))
       tensors
   in
-  with_gguf metadata tensors @@ fun g ->
+  let g = gguf metadata tensors in
   let cfg = Llama.config_of_gguf g in
   raises
     (Failure
@@ -1100,6 +1115,7 @@ let () =
          group "gguf"
            [
              test_import;
+             test "a head in another part stays untied" test_split_head;
              test "the configuration" test_config;
              test "a tied Llama 3 configuration" test_llama3_config;
              test_config_errors;

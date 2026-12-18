@@ -949,6 +949,9 @@ times each format and level against its vendor.
 
 ### Kaun
 
+- The Llama example reads all parts of a local GGUF checkpoint with
+  `Kaun_hf.local_gguf`. A separate output head in a later part could
+  otherwise be mistaken for a tied head.
 - `Kaun_hf.load_safetensors` rejects ambiguous weight indexes before
   fetching shards. An index must have one `weight_map` with distinct,
   nonempty tensor names other than `__metadata__`.

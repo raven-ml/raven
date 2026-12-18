@@ -31,20 +31,6 @@ let checkpoint model =
         (List.map load (Kaun_hf.local_safetensors_files model)) )
   else (Kaun_hf.load_config model, Kaun_hf.load_safetensors model)
 
-(* The GGUF file [file], local or of the Hub repository [repo], with its other
-   parts when it is one of several. *)
-let gguf ~repo file =
-  if repo <> "" then Kaun_hf.load_gguf ~file repo
-  else
-    let load path =
-      Result.error_to_failure (Nx_io_unix.load path Nx_io.Gguf.decode)
-    in
-    let g = load file in
-    let names = Result.error_to_failure (Nx_io.Gguf.part_names file g) in
-    Result.error_to_failure
-      (Nx_io.Gguf.join
-         (List.map (fun n -> if n = file then g else load n) names))
-
 type dtype = Dtype : (float, 'b) Nx.dtype -> dtype
 
 (* The dtype the checkpoint stores its embedding at. *)
@@ -162,7 +148,10 @@ let () =
     generate ~at:D.on ~count:!count ~piece:!piece cfg dt p prompt
   in
   if !file <> "" then begin
-    let g = gguf ~repo:!model !file in
+    let g =
+      if !model = "" then Kaun_hf.local_gguf !file
+      else Kaun_hf.load_gguf ~file:!file !model
+    in
     let cfg = Config.of_gguf g in
     let p = Load.of_gguf ~placement:D.on cfg Nx.float32 g in
     generate cfg Nx.float32 p

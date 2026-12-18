@@ -262,8 +262,7 @@ let () =
   end;
   let checkpoint =
     if !gguf = "" then Hf (Kaun_hf.load_safetensors !repo)
-    else
-      Gguf (Nx_io_unix.load !gguf Nx_io.Gguf.decode |> Result.error_to_failure)
+    else Gguf (Kaun_hf.local_gguf !gguf)
   in
   let cfg =
     match checkpoint with

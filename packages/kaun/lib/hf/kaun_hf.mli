@@ -254,14 +254,23 @@ val load_gguf :
     is a part of a file stored in parts, as ["m-00001-of-00003.gguf"], it is the
     file its parts make ({!Nx_io.Gguf.join}): each part that
     {!Nx_io.Gguf.part_names} names for [file] is fetched as [file] is, at the
-    same commit. [file] may be any of the parts. Loading reads headers only; the
-    arrays stay in the cached files (see {!Nx_io_unix.load}). Optional arguments
-    are those of {!download_file}.
+    same commit. [file] may be any of the parts. See {!Nx_io_unix.load} for
+    mapping and file lifetime. Optional arguments are those of {!download_file}.
 
     Raises [Invalid_argument] as {!download_file}, and [Failure] as
     {!resolve_revision} does, on download errors, if a file is not a GGUF file
     ({!Nx_io.Gguf.decode}), or if the parts' names or the parts do not make one
     file ({!Nx_io.Gguf.part_names}, {!Nx_io.Gguf.join}), with their message. *)
+
+val local_gguf : string -> Nx_io.Gguf.t
+(** [local_gguf path] reads a GGUF checkpoint on disk. For a checkpoint in
+    parts, [path] can name any part. The other parts are read beside it
+    ({!Nx_io.Gguf.part_names}). See {!Nx_io_unix.load} for mapping and file
+    lifetime.
+
+    Raises [Failure] if a file cannot be opened or decoded, or the parts' names
+    or contents do not make one checkpoint ({!Nx_io.Gguf.join}). Buffer
+    exceptions propagate as in {!Nx_io_unix.load}. *)
 
 val gguf_weight :
   ?shape:int array ->

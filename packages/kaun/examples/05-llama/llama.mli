@@ -259,14 +259,6 @@ val of_gguf :
     shape than [cfg] says, or is stored as a type {!Kaun_hf.gguf_weight} or
     {!Nx_io.Archive.float} refuses. *)
 
-val from_gguf :
-  placement:(role -> axis:int -> 'd Nx.Placement.t) ->
-  (float, 'b) Nx.dtype ->
-  string ->
-  Nx.host config * ((float, 'b, 'd) Nx.t, 'd) params
-(** [from_gguf ~placement dt path] is the configuration and the parameters at
-    [dt] of the GGUF file [path] ({!Nx_io.Gguf.decode}). *)
-
 type dtype =
   | Dtype : (float, 'b) Nx.dtype -> dtype
       (** A floating-point dtype chosen at run time. *)
