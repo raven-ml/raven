@@ -47,10 +47,16 @@ let extensible ?(rate = 8000) ?(mask = 0) ~code ~channels ~container valid =
 
 let wav ?id fmt data = riff ?id [ chunk "fmt " fmt; chunk "data" data ]
 let pcm16 = plain ~code:1 ~channels:1 ~container:2 16
-let read_audio path = Nx_io_unix.load path Nx_io.Audio.decode
-let load_audio path = Result.error_to_failure (read_audio path)
-let samples_of path = Result.bind (read_audio path) Audio.samples
-let load_one path = Result.error_to_failure (samples_of path)
+
+let decode bytes =
+  Audio.decode ~name:"sample.wav" (Rig.Buffer.of_string bytes)
+  |> Result.error_to_failure
+
+let load_audio path =
+  Nx_io_unix.load path Audio.decode |> Result.error_to_failure
+
+let samples a = Audio.samples a |> Result.error_to_failure
+let load_one path = samples (load_audio path)
 
 (* [ok_blocks] is {!Audio.blocks} where every block decodes. *)
 let ok_blocks ?row a ~rows =
@@ -173,7 +179,7 @@ let pcm_gen =
         | Some m -> Printf.sprintf "extensible, mask 0x%x" m))
     pcm_gen
 
-let pcm_file p =
+let pcm_bytes p =
   let fmt =
     match p.mask with
     | Some mask ->
@@ -181,7 +187,7 @@ let pcm_file p =
           p.valid
     | None -> plain ~rate:p.rate ~code:1 ~channels:p.c ~container:p.k p.valid
   in
-  file ~suffix:".wav" (wav fmt p.data)
+  wav fmt p.data
 
 (* The draws reach containers of 1, 3 and 8 bytes with p = 1/8 each, plain fmt
    chunks with p = 0.17 and no row with p = 1/6: at 200 cases the rarest misses
@@ -201,12 +207,10 @@ let containers =
       cover "more than 2 channels" (p.c > 2);
       cover "no row" (p.rows = 0);
       cover "a rate of 0" (p.rate = 0);
-      let a = load_audio (pcm_file p) in
+      let a = decode (pcm_bytes p) in
       let mask = Option.value p.mask ~default:(default_mask p.c) in
       equal facts_t ((p.rate, p.rows, p.c), (p.valid, mask)) (facts a);
-      equal packed
-        (expected ~k:p.k ~c:p.c p.data)
-        (Audio.samples a |> Result.error_to_failure))
+      equal packed (expected ~k:p.k ~c:p.c p.data) (samples a))
 
 (* Two rows of two floats' bytes: a signalling NaN, a NaN with a payload, -0.
    and an infinity, at both widths. *)
@@ -241,15 +245,9 @@ let floats =
       let (D.Any dt) = if k = 8 then D.Any D.Float64 else D.Any D.Float32 in
       List.iter
         (fun fmt ->
-          let a =
-            Nx_io.Audio.decode ~name:"f.wav"
-              (Rig.Buffer.of_string (wav fmt data))
-            |> Result.error_to_failure
-          in
+          let a = decode (wav fmt data) in
           equal facts_t ((8000, rows, c), (8 * k, 3)) (facts a);
-          equal packed
-            (of_le dt [| rows; c |] data)
-            (Audio.samples a |> Result.error_to_failure))
+          equal packed (of_le dt [| rows; c |] data) (samples a))
         [
           plain ~code:3 ~channels:c ~container:k (8 * k);
           extensible ~mask:3 ~code:3 ~channels:c ~container:k (8 * k);
@@ -257,17 +255,17 @@ let floats =
 
 (* G.711 *)
 
-(* A file of one channel of [codes], A-law (6) or mu-law (7), plain or
+(* One channel of [codes], A-law (6) or mu-law (7), plain or
    WAVEFORMATEXTENSIBLE. *)
-let g711_file ~code ~ext codes =
+let g711 ~code ~ext codes =
   let fmt =
     if ext then extensible ~mask:4 ~code ~channels:1 ~container:1 8
     else plain ~code ~channels:1 ~container:1 8
   in
-  file (wav fmt codes)
+  decode (wav fmt codes)
 
 let g711_one ~code ~ext byte =
-  let x = load_one (g711_file ~code ~ext (String.make 1 (Char.chr byte))) in
+  let x = samples (g711 ~code ~ext (String.make 1 (Char.chr byte))) in
   (Nx.to_array (Nx.unpack Nx.int16 x)).(0)
 
 let g711_tables =
@@ -317,9 +315,9 @@ let g711_libsndfile =
       let codes = String.init 256 Char.chr in
       List.iter
         (fun ext ->
-          let a = load_audio (g711_file ~code ~ext codes) in
+          let a = g711 ~code ~ext codes in
           equal facts_t ((8000, 256, 1), (bits, 4)) (facts a);
-          equal packed reference (Audio.samples a |> Result.error_to_failure))
+          equal packed reference (samples a))
         [ false; true ];
       equal packed reference (load_one (fixture (name ^ ".wav"))))
 
@@ -341,7 +339,7 @@ let libsndfile =
       equal packed
         (Nx_io_unix.load (fixture (name ^ ".npy")) Nx_io.Npy.decode
         |> Result.error_to_failure)
-        (Audio.samples a |> Result.error_to_failure))
+        (samples a))
 
 (* Layout *)
 
@@ -381,7 +379,7 @@ let wav_files =
           let s =
             riff [ junk 1; chunk "fmt " pcm16; junk 5; chunk "data" data ]
           in
-          equal packed (of_le D.Int16 [| 1; 1 |] data) (load_one (file s)));
+          equal packed (of_le D.Int16 [| 1; 1 |] data) (samples (decode s)));
       cases "nothing after the data chunk is read" ~id:fst
         [
           ( "a chunk past the file's end",
@@ -389,34 +387,19 @@ let wav_files =
           ( "the bytes of a row, after data of no row",
             (riff [ chunk "fmt " pcm16; chunk "data" "" ] ^ "\001\002", 0) );
         ]
-        (fun (_, (s, rows)) ->
-          equal int rows
-            (Audio.length
-               (Nx_io.Audio.decode ~name:"s.wav" (Rig.Buffer.of_string s)
-               |> Result.error_to_failure)));
+        (fun (_, (s, rows)) -> equal int rows (Audio.length (decode s)));
       test "a data size of 0xFFFFFFFF runs to the end of the file" (fun () ->
           let fmt = chunk "fmt " (plain ~code:1 ~channels:2 ~container:2 16) in
           let data = "\001\002\003\004\005\006\007\008" in
           let s = riff [ fmt ] ^ "data" ^ le 4 0xffffffff ^ data in
-          let a =
-            Nx_io.Audio.decode ~name:"s.wav" (Rig.Buffer.of_string s)
-            |> Result.error_to_failure
-          in
+          let a = decode s in
           equal int 2 (Audio.length a);
-          equal packed
-            (of_le D.Int16 [| 2; 2 |] data)
-            (Audio.samples a |> Result.error_to_failure));
+          equal packed (of_le D.Int16 [| 2; 2 |] data) (samples a));
       test "an RF64 file's ds64 chunk states the sizes of 0xFFFFFFFF" (fun () ->
           let data = "\001\002\003\004\005\006\007\008" in
-          let a =
-            Nx_io.Audio.decode ~name:"rf64.wav"
-              (Rig.Buffer.of_string (rf64 data))
-            |> Result.error_to_failure
-          in
+          let a = decode (rf64 data) in
           equal int 2 (Audio.length a);
-          equal packed
-            (of_le D.Int16 [| 2; 2 |] data)
-            (Audio.samples a |> Result.error_to_failure));
+          equal packed (of_le D.Int16 [| 2; 2 |] data) (samples a));
       cases
         "samples lie over the file's pages where their valid bits fill \
          containers of 1, 2, 4 or 8 bytes at a multiple of their size"
@@ -441,10 +424,11 @@ let wav_files =
 
 (* Audio.samples *)
 
-let samples =
+let sample_errors =
   group "Audio.samples"
     [
-      cases "a set bit below the valid bits raises naming the row" ~id:fst
+      cases "a set bit below the valid bits returns an error naming the row"
+        ~id:fst
         [
           ("20 bits in 3 bytes", (3, 20));
           ("24 bits in 4 bytes", (4, 24));
@@ -560,7 +544,7 @@ let small =
 let load =
   group "Audio.decode"
     [
-      cases "a file a load does not read raises naming it" ~id:fst
+      cases "a malformed WAV returns an error naming the file" ~id:fst
         [
           ("a RIFX form", (wav ~id:"RIFX" pcm16 "\000\001", "RIFX"));
           ( "a RIFF form that is not WAVE",
@@ -669,13 +653,13 @@ let load =
         (fun (_, (s, naming)) ->
           let path = file ~suffix:".wav" s in
           within_budget @@ fun () ->
-          fails ~naming ~path (fun () -> read_audio path));
+          fails ~naming ~path (fun () -> Nx_io_unix.load path Audio.decode));
       test "a directory fails, naming it" (fun () ->
           let path = temp_dir () in
-          fails ~path (fun () -> read_audio path));
-      test "every proper prefix of a file raises" (fun () ->
+          fails ~path (fun () -> Nx_io_unix.load path Audio.decode));
+      test "every proper prefix of a file returns an error" (fun () ->
           prefixes_fail Nx_io.Audio.decode small);
-      test "a flipped byte loads or raises Failure" (fun () ->
+      test "a flipped byte decodes or returns an error" (fun () ->
           flips_load_or_fail
             (fun ~name b ->
               Result.bind (Nx_io.Audio.decode ~name b) Audio.samples)
@@ -753,8 +737,8 @@ let samples_of s =
   | _ -> Nx.P x
 
 (* The fmt chunk's format tag and whether the file holds a fact chunk. *)
-let form_of path =
-  let cs = chunks_of (read path) in
+let form_of bytes =
+  let cs = chunks_of bytes in
   (String.get_uint16_le (List.assoc "fmt " cs) 0, List.mem_assoc "fact" cs)
 
 let plain_pcm = 1
@@ -793,7 +777,7 @@ let save =
           equal facts_t
             ((s.rate, n, c), (Option.value s.bits ~default:(8 * w), mask))
             (facts a);
-          equal packed (Nx.P x) (Audio.samples a |> Result.error_to_failure));
+          equal packed (Nx.P x) (samples a));
       cases
         "the fmt chunk is WAVEFORMATEXTENSIBLE past two channels, for PCM of \
          more than 16 bits, other bits than its container's or a mask other \
@@ -846,11 +830,10 @@ let save =
               (wave_extensible, true) ) );
         ]
         (fun (_, (Nx.P x, bits, channel_mask, form)) ->
-          let path = temp_file ~suffix:".wav" () in
-          Nx_io_unix.save path
-            (Nx_io.Audio.encode_wav ?bits ?channel_mask ~rate:8000 x)
-          |> Result.error_to_failure;
-          equal (pair int bool) form (form_of path));
+          let bytes =
+            Nx_io.to_string (Audio.encode_wav ?bits ?channel_mask ~rate:8000 x)
+          in
+          equal (pair int bool) form (form_of bytes));
       test "samples of 4 and 8 bytes load back over the file's pages" (fun () ->
           List.iter
             (fun (Nx.P x) ->
@@ -883,14 +866,8 @@ let save =
       test "a value of another set saves as its host copy" (fun () ->
           let module M = (val Nx.devices [ Nx_support.memory 0 ]) in
           let x = Nx.create Nx.int16 [| 3; 2 |] [| 1; -2; 3; -4; 5; -6 |] in
-          let host = temp_file ~suffix:".wav" () in
-          let other = temp_file ~suffix:".wav" () in
-          Nx_io_unix.save host (Nx_io.Audio.encode_wav ~rate:8000 x)
-          |> Result.error_to_failure;
-          Nx_io_unix.save other
-            (Nx_io.Audio.encode_wav ~rate:8000 (Nx.place M.on x))
-          |> Result.error_to_failure;
-          equal string (read host) (read other));
+          let encode x = Nx_io.to_string (Audio.encode_wav ~rate:8000 x) in
+          equal string (encode x) (encode (Nx.place M.on x)));
       test "a set bit below the bits raises naming the row and leaves the file"
         (fun () ->
           let path = file ~suffix:".wav" "before" in
@@ -901,7 +878,8 @@ let save =
                 (Nx_io.Audio.encode_wav ~bits:24 ~rate:8000 x)
               |> Result.error_to_failure);
           equal string "before" (read path));
-      cases "a value WAV does not store raises naming Audio.encode_wav" ~id:fst
+      cases "invalid parameters are refused before Audio.encode_wav writes"
+        ~id:fst
         [
           ( "a vector",
             (Nx.P (Nx.zeros Nx.int16 [| 4 |]), None, None, 8000, "1 axes") );
@@ -962,33 +940,25 @@ let save =
               "mask" ) );
         ]
         (fun (_, (Nx.P x, bits, channel_mask, rate, sub)) ->
-          let path = temp_file ~suffix:".wav" () in
           raises_match
             (function
               | Invalid_argument m as e ->
                   String.starts_with ~prefix:"Nx_io.Audio.encode_wav: " m
                   && Exn.invalid_arg ~sub e
               | _ -> false)
-            (fun () ->
-              Nx_io_unix.save path
-                (Nx_io.Audio.encode_wav ?bits ?channel_mask ~rate x)
-              |> Result.error_to_failure));
+            (fun () -> unwritten (Audio.encode_wav ?bits ?channel_mask ~rate x)));
       test "a traced value raises naming Audio.encode_wav" (fun () ->
           let x = Nx.zeros Nx.int16 [| 4; 1 |] in
-          let path = temp_file ~suffix:".wav" () in
           traced @@ fun trace ->
           invalid ~by:"Nx_io.Audio.encode_wav" (fun () ->
-              Nx_io_unix.save path (Nx_io.Audio.encode_wav ~rate:8000 (trace x))
-              |> Result.error_to_failure));
+              Nx_io.to_string (Audio.encode_wav ~rate:8000 (trace x))));
       test "a dead value raises naming Audio.encode_wav" (fun () ->
           let x = Nx.zeros Nx.int16 [| 4; 1 |] in
           ignore (Nx.neg (Nx.donate x));
           invalid ~by:"Nx_io.Audio.encode_wav" (fun () ->
-              Nx_io_unix.save
-                (temp_file ~suffix:".wav" ())
-                (Nx_io.Audio.encode_wav ~rate:8000 x)
-              |> Result.error_to_failure));
+              Nx_io.to_string (Audio.encode_wav ~rate:8000 x)));
     ]
 
 let () =
-  exit (run "nx.io WAV" [ wav_files; samples; blocks; window; load; save ])
+  exit
+    (run "nx.io WAV" [ wav_files; sample_errors; blocks; window; load; save ])
