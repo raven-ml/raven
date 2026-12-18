@@ -1261,7 +1261,7 @@ encodes its own releases (D146).
 - **tinygrad:** `codegen/memory.py` `memory_plan_rewrite` (`buf_hold`, a
   copy's buffer living `last - first + 1` calls past its last; `_key`, a lane
   for a device's copies and one for its kernels).
-- **tolk:** `Memory.memory_plan_rewrite`'s lifetimes and lanes (`key`).
+- **tolk:** `Memory.lives` and `Memory.plan_device`.
 - **Differs:**
   - A copy's buffer is free from the call after its last, as a kernel's is,
     where tinygrad holds it as many calls again.
@@ -3363,7 +3363,7 @@ held only on another machine is no reason.
 - **tolk:** `Spec.shared` and `Spec.kernel_graph` (a `Backedge` around
   calls, in the tensor and kernel-graph specs), `Schedule.is_loop` and
   `Schedule.linearize` (`create_schedule` keeps a back edge of a call),
-  `Memory.uses` (the plan counts its calls and flag), and
+  `Memory.lives` (the plan counts its calls and flag), and
   `Tolk_engine.loop`.
 - **Differs:** an `Op.Backedge` stands around a call of a schedule, or a
   linear of calls, with a loop range of at most as many trips and a flag, one
@@ -9794,8 +9794,7 @@ D466.
   count entries of the schedule, each a call: no loop holds calls. It would
   take a loop's sources after the first, its ranges, so storage used inside
   the loop would live only where it is used outside it.
-- **tolk:** `Memory.uses`, `Memory.steps` and `Memory.life`, which give
-  `Memory.memory_plan_rewrite`'s lifetimes.
+- **tolk:** `Memory.entry`, `Memory.arguments` and `Memory.lives`.
 - **Differs:** an `END` or `BACKEDGE` of loop ranges around calls takes the
   storage of each call it runs, and a back edge first its flag, which it
   reads before each trip. The calls of a loop take steps of their own, in
@@ -9836,7 +9835,7 @@ D466.
   `TLSFAllocator` per lane allocates each buffer as its life starts and
   frees it as its life ends); `runtime/support/memory.py`
   (`TLSFAllocator`).
-- **tolk:** `Memory.memory_plan_rewrite`; tolk has no TLSF allocator.
+- **tolk:** `Memory.place` and `Memory.pack`; tolk has no TLSF allocator.
 - **Differs:** a lane's buffers are placed largest first, ties in the
   order they first appear, each at the start of the smallest gap that
   holds it between the buffers already placed whose lives meet its, else

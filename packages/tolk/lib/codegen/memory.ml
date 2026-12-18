@@ -8,244 +8,165 @@
 open Ops
 open Shape
 
-(* What an entry of a schedule takes: the arguments of each call it runs, and
-   the flag of each loop that stops on one, which the loop reads between its
-   calls. *)
-let rec uses si =
-  match op si with
-  | Op.End | Op.Backedge ->
-      let body = nth si 0 in
-      let calls = if op body = Op.Linear then src body else [ body ] in
-      let flag = if op si = Op.Backedge then [ [ nth si 2 ] ] else [] in
-      flag @ List.concat_map uses calls
-  | _ -> [ List.tl (src si) ]
+(* Entries *)
 
-(* Only storage the schedule allocates is planned: whoever made any other holds
-   it outside the schedule. *)
-let can_plan b =
-  op b = Op.Alloc
-  &&
-  match device b with
-  | Some d -> not (Helpers.is_disk_device d)
-  | None -> false
+(* A call, with its arguments, or a loop, with the flag it reads before each
+   trip, if it is a back edge, and the entries a trip runs. *)
+type entry =
+  | Call of Ops.t list
+  | Loop of { flag : Ops.t list; body : Ops.t list }
+
+let entry e =
+  let body () =
+    let b = nth e 0 in
+    if op b = Op.Linear then src b else [ b ]
+  in
+  match op e with
+  | Op.End -> Loop { flag = []; body = body () }
+  | Op.Backedge -> Loop { flag = [ nth e 2 ]; body = body () }
+  | _ -> Call (List.tl (src e))
+
+(* The flags an entry's loops read and the arguments of the calls it runs. *)
+let rec arguments e =
+  match entry e with
+  | Call args -> args
+  | Loop { flag; body } -> flag @ List.concat_map arguments body
 
 let storage_ops = Op.Set.of_list Op.[ Buffer; Alloc; Param ]
 
-(* The storage an entry takes, each once, in the order its calls take it. *)
-let taken si =
-  let seen = Tbl.create 8 and acc = ref [] in
-  List.iter
-    (fun args ->
-      List.iter
-        (fun a ->
-          let b = storage_base a in
-          if
-            Op.Set.mem (op b) storage_ops
-            && not (Tbl.mem seen b)
-          then begin
-            Tbl.replace seen b ();
-            acc := b :: !acc
-          end)
-        args)
-    (uses si);
-  List.rev !acc
+let taken e =
+  List.map storage_base (arguments e)
+  |> List.filter (fun b -> Op.Set.mem (op b) storage_ops)
+  |> Helpers.dedup (module Ops)
 
-(* Each call of the schedule [linear] at its place in the order calls run, a
-   loop's once, at the steps [first] to [last]: the arguments it takes, those
-   steps, and the loops around it, innermost first, by their number. A back
-   edge's flag is taken at every step of its loop, by the loop, before its
-   calls: it is read before each trip. Also the steps of each loop. *)
-let steps linear =
-  let step = ref 0 and loops = ref 0 and taken = ref [] in
-  let spans = Hashtbl.create 8 in
-  let rec walk around si =
-    match op si with
-    | Op.End | Op.Backedge ->
-        let id = !loops and first = !step in
-        incr loops;
-        let body = nth si 0 in
-        let calls = if op body = Op.Linear then src body else [ body ] in
-        let before = !taken in
-        taken := [];
-        List.iter (walk (id :: around)) calls;
-        let last = !step - 1 in
-        Hashtbl.replace spans id (first, last);
-        let flag =
-          if op si = Op.Backedge then [ ([ nth si 2 ], first, last, around) ]
-          else []
-        in
-        taken := !taken @ flag @ before
-    | _ ->
-        taken := (List.tl (src si), !step, !step, around) :: !taken;
-        incr step
-  in
-  List.iter (walk []) (src linear);
-  (List.rev !taken, Hashtbl.find spans)
+(* Lives *)
 
-(* The steps a buffer taken at [uses] lives, each a use's steps and the loops
-   around it: within one trip where every use lies in one loop, from the first
-   use to the last, and otherwise across each loop a use lies in that not all
-   do, from its first step to its last, as if that loop were one call. *)
-let life spans uses =
-  let paths = List.map (fun (_, _, around) -> List.rev around) uses in
-  let rec common = function
-    | (l :: _) :: _ as ps
-      when List.for_all (function l' :: _ -> l' = l | [] -> false) ps ->
-        1 + common (List.map List.tl ps)
-    | _ -> 0
-  in
-  let depth = common paths in
-  let span (first, last, _) path =
-    match List.nth_opt path depth with
-    | Some loop -> spans loop
-    | None -> (first, last)
-  in
-  List.fold_left2
-    (fun (lo, hi) u path ->
-      let first, last = span u path in
-      (min lo first, max hi last))
-    (max_int, min_int) uses paths
+(* [lives first entries] is the storage that [entries] take, in the order they
+   first take it, each with the first and last step it lives, and the step after
+   [entries]. Their calls run at the steps from [first] on, a loop's in the
+   order of one trip.
 
-(* An arena's buffers start at multiples of this many bytes. A buffer whose
-   first byte lies [phase] bytes past a 16-byte boundary, which its kernels
-   read it at, lies as far past its place. *)
+   Where step 0 takes [a], a loop of steps 1 to 3 takes [a] and [b], then [b],
+   then [c], and step 4 takes [d], [a] lives from 0 to 3, [b] from 1 to 2, and
+   [c] at 3. *)
+let rec lives first entries =
+  (* Each storage's life so far, and the first step of the first entry that
+     takes it, where its life starts once another entry takes it too. *)
+  let found = Tbl.create 16 and order = ref [] in
+  (* An entry of steps [lo] to [hi] takes [b], which lives [life] if no other
+     entry does. *)
+  let take ~lo ~hi (b, life) =
+    match Tbl.find_opt found b with
+    | Some (_, start) -> Tbl.replace found b ((start, hi), start)
+    | None ->
+        Tbl.replace found b (life, lo);
+        order := b :: !order
+  in
+  let enter lo e =
+    let takes, next =
+      match entry e with
+      | Call _ -> (List.map (fun b -> (b, (lo, lo))) (taken e), lo + 1)
+      | Loop { flag; body } ->
+          let inner, next = lives lo body in
+          let whole f = (storage_base f, (lo, next - 1)) in
+          (List.map whole flag @ inner, next)
+    in
+    List.iter (take ~lo ~hi:(next - 1)) takes;
+    next
+  in
+  let next = List.fold_left enter first entries in
+  let life b = (b, fst (Tbl.find found b)) in
+  (List.rev_map life !order, next)
+
+(* Placing *)
+
+(* Buffers lie at multiples of this many bytes of their arena. *)
 let block_size = 256
-let phase b = match arg b with Param p -> p.phase | _ -> 0
-let size b = phase b + (max_numel b * element_size b)
-let bytes b = Helpers.round_up (size b) block_size
 
+(* A buffer whose first byte lies [phase] bytes past a 16-byte boundary, where
+   its kernels take it to lie, lies as far past its place. *)
+let phase b = (param_arg_of b).phase
+let bytes b = Helpers.round_up (phase b + nbytes b) block_size
+
+(* The device whose arena holds [b], if it is planned. Only storage the schedule
+   allocates is: whoever made any other holds it outside the schedule. *)
+let arena_device b =
+  match (op b, device b) with
+  | Op.Alloc, Some d when not (Helpers.is_disk_device d) -> Some d
+  | _ -> None
+
+type buffer = { node : Ops.t; device : string; life : int * int; bytes : int }
+
+let planned (node, life) =
+  let on device = { node; device; life; bytes = bytes node } in
+  Option.map on (arena_device node)
+
+let meet (first, last) (first', last') = first <= last' && first' <= last
+
+(* [place placed b] adds [b] to [placed], the buffers of an arena by increasing
+   place. It takes the start of the smallest gap that holds it between those
+   whose lives meet its, the lowest of equal gaps, or else the first place past
+   them. *)
+let place placed b =
+  let fit (gap, top) (at, b') =
+    let room = at - top in
+    let gap =
+      match gap with
+      | Some (_, least) when least <= room -> gap
+      | _ -> if room >= b.bytes then Some (top, room) else gap
+    in
+    (gap, Int.max top (at + b'.bytes))
+  in
+  let met = List.filter (fun (_, b') -> meet b.life b'.life) placed in
+  let gap, top = List.fold_left fit (None, 0) met in
+  let at = match gap with Some (start, _) -> start | None -> top in
+  List.merge (fun (at, _) (at', _) -> Int.compare at at') placed [ (at, b) ]
+
+(* [buffers] with their places in one arena, and the bytes it takes. Placed
+   largest first, buffers often take no more than they live at once, where
+   placing each as its life starts can leave a gap too small for a later one. *)
+let pack buffers =
+  let larger a b = Int.compare b.bytes a.bytes in
+  let placed = List.fold_left place [] (List.stable_sort larger buffers) in
+  let reach top (at, b) = Int.max top (at + b.bytes) in
+  (placed, List.fold_left reach 0 placed)
+
+(* Planning *)
+
+(* Each buffer of [buffers] on [device] with the view of a new arena that
+   replaces it, and the bytes of the arena. *)
+let plan_device buffers device =
+  let on_device b = String.equal b.device device in
+  let placed, size = pack (List.filter on_device buffers) in
+  let arena = alloc ~device [ Int size ] Dtype.Int8 in
+  let view (at, { node; _ }) =
+    let first = at + phase node in
+    let run = shrink arena [ Some (Int first, Int (first + nbytes node)) ] in
+    (node, bitcast run (dtype node))
+  in
+  (List.map view placed, size)
+
+let report buffers sizes =
+  let before = List.fold_left (fun n b -> n + b.bytes) 0 buffers
+  and after = List.fold_left ( + ) 0 sizes in
+  let megabytes n = float_of_int n /. 1e6 in
+  if before <> after then
+    Printf.printf "memory reduced from %.2f MB -> %.2f MB, %d -> %d bufs\n%!"
+      (megabytes before) (megabytes after) (List.length buffers)
+      (List.length sizes)
+
+(* A device's copies and kernels share its arena. An arena of copies would keep
+   reuse from ordering a copy against a kernel, which the device's order of its
+   work makes moot on one device, and would add its peak to the kernels'. Across
+   devices it would avoid a wait only in part. *)
 let memory_plan_rewrite linear =
   if Setting.value Setting.no_memory_planner then linear
-  else begin
-    (* The uses of the buffers that can be planned, in order of first
-       appearance. A call takes the buffers it passes and those it views: a
-       store into a run of a buffer passes a view of it. *)
-    let taken, spans = steps linear in
-    let used = Tbl.create 64 and order = ref [] in
-    List.iter
-      (fun ((args, _, _, _) as use) ->
-        List.iter
-          (fun b ->
-            match Tbl.find_opt used b with
-            | Some us -> Tbl.replace used b (use :: us)
-            | None ->
-                Tbl.replace used b [ use ];
-                order := b :: !order)
-          (List.filter can_plan (List.map storage_base args)))
-      taken;
-    let bufs = List.rev !order in
-    let first = Tbl.create 64 and last = Tbl.create 64 in
-    List.iter
-      (fun b ->
-        let uses = List.map (fun (_, f, l, a) -> (f, l, a)) (Tbl.find used b) in
-        let f, l = life spans uses in
-        Tbl.replace first b f;
-        Tbl.replace last b l)
-      bufs;
-    if List.is_empty bufs then linear
-    else begin
-      (* A device's copies and kernels plan in one lane: a lane of copies would
-         keep reuse from ordering a copy against a kernel, which the device's
-         order of its work makes moot on one device, and would add its peak to
-         the kernels'. Across devices it would avoid a wait only in part. A
-         buffer's bytes are free once its last call is: an arena is one
-         allocation, and work that writes an allocation follows every earlier
-         use of it. *)
-      let key b = Option.get (device b) in
-      (* A lane's buffers are placed largest first, each in the smallest gap
-         that fits it between the buffers already placed whose lives meet its,
-         else above the highest of them: placed so, a lane often needs no more
-         than the bytes its buffers live at once, where placing each as its
-         life starts can leave a gap too small for a later one. The placed
-         buffers are kept sorted by offset, each inserted in its place, so a
-         lane of [b] buffers costs [O(b²)]. *)
-      let meets b b' =
-        Tbl.find first b <= Tbl.find last b'
-        && Tbl.find first b' <= Tbl.find last b
-      in
-      let offsets = Tbl.create 64 in
-      let place placed b =
-        let n = bytes b in
-        let around =
-          List.filter_map
-            (fun (o, b') -> if meets b b' then Some (o, bytes b') else None)
-            placed
-        in
-        let fit (best, top) (o, m) =
-          let gap = o - top in
-          let best =
-            match best with
-            | Some (_, g) when g <= gap -> best
-            | _ when gap >= n -> Some (top, gap)
-            | _ -> best
-          in
-          (best, max top (o + m))
-        in
-        let off =
-          match List.fold_left fit (None, 0) around with
-          | Some (o, _), _ -> o
-          | None, top -> top
-        in
-        Tbl.replace offsets b off;
-        let rec insert = function
-          | (o, _) :: _ as rest when off < o -> (off, b) :: rest
-          | p :: rest -> p :: insert rest
-          | [] -> [ (off, b) ]
-        in
-        insert placed
-      in
-      let lanes =
-        List.fold_left
-          (fun ks b -> if List.mem (key b) ks then ks else ks @ [ key b ])
-          [] bufs
-      in
-      let lanes =
-        List.map
-          (fun k ->
-            let mine = List.filter (fun b -> String.equal (key b) k) bufs in
-            let largest =
-              List.stable_sort
-                (fun a b -> Int.compare (bytes b) (bytes a))
-                mine
-            in
-            ignore (List.fold_left place [] largest);
-            let top b = Tbl.find offsets b + size b in
-            (k, List.fold_left (fun p b -> max p (top b)) 0 mine))
-          lanes
-      in
-      (* Each buffer becomes a view of its lane's arena, at its offset. *)
-      let arenas =
-        List.map
-          (fun (d, peak) ->
-            let size = Int (Helpers.round_up peak block_size) in
-            (d, Shape.alloc ~device:d [ size ] Dtype.Int8))
-          lanes
-      in
-      let replace_map =
-        List.map
-          (fun b ->
-            let arena = List.assoc (key b) arenas in
-            let off = Tbl.find offsets b + phase b in
-            ( b,
-              bitcast
-                (shrink arena [ Some (Int off, Int (off + nbytes b)) ])
-                (dtype b) ))
-          bufs
-      in
-      if Setting.value Setting.debug >= 1 then begin
-        let mb n = float_of_int n /. 1e6 in
-        let omem = mb (List.fold_left (fun n b -> n + bytes b) 0 bufs)
-        and nmem =
-          mb
-            (List.fold_left
-               (fun n (_, peak) -> n + Helpers.round_up peak block_size)
-               0 lanes)
-        in
-        if omem <> nmem then
-          Printf.printf
-            "memory reduced from %.2f MB -> %.2f MB, %d -> %d bufs\n%!" omem
-            nmem (List.length bufs) (List.length arenas)
-      end;
-      substitute ~calls:Skip ~pass:Once linear replace_map
-    end
-  end
+  else
+    let lives, _ = lives 0 (src linear) in
+    let buffers = List.filter_map planned lives in
+    let devices =
+      Helpers.dedup (module String) (List.map (fun b -> b.device) buffers)
+    in
+    let views, sizes = List.split (List.map (plan_device buffers) devices) in
+    if Setting.value Setting.debug >= 1 then report buffers sizes;
+    substitute ~calls:Skip ~pass:Once linear (List.concat views)
