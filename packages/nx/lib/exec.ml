@@ -23,8 +23,15 @@ let refuses ~by ~kernels kind d dts =
   invalid_argf "%s: %s does not compute %s on %s (%s); %s" by kernels kind
     (names dts) (Rig.name d) move
 
-let declined ~by ~kernels node d dts =
-  refuses ~by ~kernels (Prim.kind node) d dts
+(* Raises for a map of [prog] over operands of [dts] that [kernels] on [d]
+   declined: a one-node map is named by its node, its result's dtype listed
+   first. *)
+let map_declined ~by ~kernels d (prog : P.t) dts =
+  match P.single prog with
+  | Some node ->
+      let out = P.dtype prog (Iarray.get prog.outs 0) in
+      refuses ~by ~kernels (Prim.kind node) d (out :: dts)
+  | None -> refuses ~by ~kernels "Map" d dts
 
 let kernels_of ~by ~op set : (module Nx_kernel.S) =
   match Devices.kernels set with
@@ -100,9 +107,7 @@ let copy_array ~by kernels a =
   let dst = A.create (A.device a) (A.dtype a) (L.shape (A.layout a)) in
   let copied = map1 kernels Copy ~dst a in
   if not (ran ~by copied [| A.Any dst |] [| A.Any a |]) then
-    declined ~by ~kernels:K.name
-      (Op1 (Copy, D.Any (A.dtype a), 0))
-      (A.device a) [ D.Any (A.dtype a) ];
+    refuses ~by ~kernels:K.name "Copy" (A.device a) [ D.Any (A.dtype a) ];
   dst
 
 (* [f m a] for [f] of [A.move] and [A.bitcast]: a view over [a]'s memory where a
@@ -374,10 +379,9 @@ let call : type r.
       A.refused by refusal
         (Iarray.to_list (dsts op r) @ List.map operand xs)
 
-(* Raises for [op], whose kernels on [d] declined it. A routine is named by
-   its routine, a reduction and a scan by what they compute, as
-   ["Reduce Sum and Moments"], and a one-node map by its node, its result's
-   dtype listed first. *)
+(* Raises for [op], whose kernels on [d] declined it. A routine is named by its
+   routine, a reduction and a scan by what they compute, as ["Reduce Sum and
+   Moments"], and a map as {!map_declined} names it. *)
 let refused : type r. by:string -> kernels:string -> Rig.t -> r Value.prim -> 'a
     =
  fun ~by ~kernels d op ->
@@ -393,12 +397,7 @@ let refused : type r. by:string -> kernels:string -> Rig.t -> r Value.prim -> 'a
   | Value.Scan { reduction; _ } ->
       let r, _, _ = Prim.reduction reduction in
       refuses ~by ~kernels ("Scan " ^ Prim.reduction_name r) d dts
-  | Value.Map { prog; _ } -> (
-      match P.single prog with
-      | Some node ->
-          let out = P.dtype prog (Iarray.get prog.outs 0) in
-          refuses ~by ~kernels (Prim.kind node) d (out :: dts)
-      | None -> refuses ~by ~kernels (Prim.name op) d dts)
+  | Value.Map { prog; _ } -> map_declined ~by ~kernels d prog dts
   | _ -> refuses ~by ~kernels (Prim.name op) d dts
 
 (* A destination for a result of [dt] beside [x]: over [x]'s layout where it is
@@ -425,20 +424,14 @@ let beside (type v s w r d) (x : (v, s, d) Value.t) (y : (w, r, d) Value.t) =
 let any (load : Nx_kernel.load) =
   match load with Plain a -> A.Any a | Padded { x; _ } -> A.Any x
 
-(* The map [p] of one result computed by [K] into [dst] at [at], over
-   [loads]. A decline raises as {!refused} names a map, and a refusal naming
-   [by]. *)
+(* The map [p] of one result computed by [K] into [dst] at [at], over [loads]. A
+   decline raises as {!map_declined} does, and a refusal naming [by]. *)
 let mapped (type w r d) ~by (module K : Nx_kernel.S) (at : d Devices.placement)
     p (dst : (w, r) A.t) loads : (w, r, d) Value.t =
   match K.map p ~dsts:[| A.Any dst |] loads with
   | Done -> Value.Array { at; a = dst; dead = None }
-  | Declined -> (
-      let ins = Iarray.to_list p.ins in
-      match P.single p with
-      | Some node ->
-          declined ~by ~kernels:K.name node (A.device dst)
-            (D.Any (A.dtype dst) :: ins)
-      | None -> refuses ~by ~kernels:K.name "Map" (A.device dst) ins)
+  | Declined ->
+      map_declined ~by ~kernels:K.name (A.device dst) p (Iarray.to_list p.ins)
   | refusal ->
       A.refused by refusal (A.Any dst :: List.map any (Iarray.to_list loads))
 
