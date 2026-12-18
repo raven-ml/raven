@@ -396,7 +396,12 @@ type t = private {
           float32 otherwise, unless its multiply-add in a float32 already rounds
           once ({!Codegen.full_rewrite_to_sink}). *)
   render : Ops.t list -> string;
-      (** [render uops] is the source of the linearized kernel [uops]. *)
+      (** [render uops] is the source of the linearized kernel [uops]: a listing
+          of its instructions, where [isa] is some. *)
+  isa : Isa.t option;
+      (** The instructions a kernel is written in, if tolk encodes the target's
+          machine code itself. [compiler] then compiles nothing: it names these
+          programs' key on disk ({!Compiler.cachekey}) and disassembles them. *)
   compiler : Compiler.t;  (** The compiler of the rendered source. *)
 }
 (** The type for renderers. *)
@@ -445,6 +450,7 @@ val v :
   ?native:(Dtype.t -> bool) ->
   ?fma:(Dtype.t -> bool) ->
   ?render:(Ops.t list -> string) ->
+  ?isa:Isa.t ->
   ?compiler:Compiler.t ->
   Helpers.Target.t ->
   t
@@ -471,7 +477,7 @@ val v :
     - [packed_args] is [false];
     - [native] holds for every data type, and [fma] for {!Dtype.Float32} and
       {!Dtype.Float64};
-    - [render] raises [Invalid_argument];
+    - [render] raises [Invalid_argument], and [isa] is [None];
     - [compiler] returns its source unchanged, and caches nothing. *)
 
 val with_compiler : Compiler.t -> t -> t

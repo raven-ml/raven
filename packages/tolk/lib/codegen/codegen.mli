@@ -17,7 +17,8 @@
       into ones it has;
     - {!Linearizer.linearize} orders those nodes into a list of instructions;
     - the renderer writes the list as source, and its compiler turns the source
-      into a binary ({!Renderer.Compiler}).
+      into a binary ({!Renderer.Compiler}), or, for a renderer of instructions
+      ({!Isa}), the list itself is encoded.
 
     {!to_program} runs the three and returns an {!Op.Program} that holds each
     step's result, which it keeps for later calls and processes. {!linearize}
@@ -183,6 +184,10 @@ val to_program :
       laid out as {!Renderer.Tiny_elf.layout} lays them: a split program's call
       runs its loop's trips from [first] to [end - 1], up to its last.
 
+    Where [ren] has an instruction set ({!Renderer.t.isa}), the lowered sink is
+    rewritten into its instructions once its estimates are taken and its
+    arguments packed, and the binary is the machine code {!Isa.t.asm} gives.
+
     Lowering adds no access past a buffer: the trips that padding adds, as a
     padded running sum's ({!full_rewrite_to_sink}), are gated.
 
@@ -252,9 +257,10 @@ val to_program :
     table keeps for its source ({!Renderer.Compiler.compile_cached}). A program
     read back is not checked against {!Spec.program} again. An entry that does
     not read as a program up to its source is made anew and replaced. A program
-    is kept on disk only while its compiler keeps its binaries there, and the
-    program of a kernel that asks for a beam search, or of a launch one of whose
-    members does, is not.
+    in instructions is encoded again when it is read back. A program is kept on
+    disk only while its compiler keeps its binaries there, and the program of a
+    kernel that asks for a beam search, or of a launch one of whose members
+    does, is not.
 
     When the setting {!Setting.debug} is [3] or more, the optimisations applied
     are printed on standard output, from [4] the source too, and from [7] the
@@ -262,9 +268,10 @@ val to_program :
     read back from disk too.
 
     Raises [Invalid_argument] if [ast] is not an {!Op.Sink} with kernel
-    information, if a call of a sink inside it has no name, if a launch's member
-    has a symbolic launch dimension or split, or as {!full_rewrite_to_sink}
-    does. Raises {!Renderer.Compiler.Compile_error} if the compiler rejects the
+    information, if a call of a sink inside it has no name, if it calls a body
+    or is a launch and [ren] has an instruction set, if a launch's member has a
+    symbolic launch dimension or split, or as {!full_rewrite_to_sink} does.
+    Raises {!Renderer.Compiler.Compile_error} if the compiler rejects the
     source. *)
 
 val to_programs :
@@ -285,16 +292,18 @@ val to_programs :
     none is left, then compiles its sources, each compiler's by one call of
     {!Renderer.Compiler.compile_all}, so that a compiler that compiles several
     sources in one run of its toolchain ({!Renderer.Compiler.batch}) starts it
-    once per worker. Kernels of several keys can make one compiled text, as two
-    that differ in their names alone: the text is compiled once, by the first
-    worker to reach its compile, and another worker that renders it waits for
-    that compile, and compiles it itself if that compile raised. When a kernel,
-    or a member of a launch, asks for a beam search, whose timings concurrent
-    compiles would disturb, each kernel is made in turn, in order, by
-    {!to_program}. A kernel another domain is making at once may be made twice,
-    and one program is kept: a {!to_program} call holds the kernel's key from
-    when it begins making the program, and [to_programs] keeps a program only
-    where no other call holds or has kept its key once it has compiled it.
+    once per worker. A kernel in instructions ({!Renderer.t.isa}) has no source
+    to compile: the worker that takes it makes it whole. Kernels of several keys
+    can make one compiled text, as two that differ in their names alone: the
+    text is compiled once, by the first worker to reach its compile, and another
+    worker that renders it waits for that compile, and compiles it itself if
+    that compile raised. When a kernel, or a member of a launch, asks for a beam
+    search, whose timings concurrent compiles would disturb, each kernel is made
+    in turn, in order, by {!to_program}. A kernel another domain is making at
+    once may be made twice, and one program is kept: a {!to_program} call holds
+    the kernel's key from when it begins making the program, and [to_programs]
+    keeps a program only where no other call holds or has kept its key once it
+    has compiled it.
 
     Raises what {!to_program} raises. A call that raises may have kept some of
     the programs, in memory or on disk, and a later call makes the rest. *)
@@ -326,10 +335,11 @@ val programs : unit -> int
 val read : Ops.t -> Renderer.t -> Ops.t option
 (** [read ast ren] is the program {!to_program} returns for [ast] and [ren] when
     it can do so without rendering or compiling: the program this process has
-    made under the same key, or else one kept on disk whose binary its
-    compiler's table keeps too, which [read] then keeps as {!to_program} would.
-    It is [None] otherwise, and then renders, compiles, shows and keeps nothing.
-    It waits for no program being made: one another domain is making is [None].
+    made under the same key, or else one kept on disk, whose binary its
+    compiler's table keeps too or whose instructions [read] encodes
+    ({!Renderer.t.isa}), which [read] then keeps as {!to_program} would. It is
+    [None] otherwise, and then renders, compiles, shows and keeps nothing. It
+    waits for no program being made: one another domain is making is [None].
 
     Raises [Invalid_argument] as {!to_program} does before rendering. *)
 
@@ -389,10 +399,10 @@ val linearize : ?optimize:bool -> Ops.t -> Renderer.t -> Ops.t
 
 val compile : Ops.t -> Renderer.t -> Ops.t
 (** [compile prg ren] is the program {!linearize} made, [prg], completed for
-    [ren] with the source [ren] writes and its binary, made anew and kept
-    nowhere: neither the program, in memory or on disk, nor its binary, which
-    [ren]'s compiler makes ({!Renderer.Compiler.compile}) without reading or
-    filling its disk cache table, so that {!Setting.assert_compile} does not
+    [ren] with its source and its binary as {!to_program} makes them, anew and
+    kept nowhere: neither the program, in memory or on disk, nor its binary,
+    which [ren]'s compiler makes ({!Renderer.Compiler.compile}) without reading
+    or filling its disk cache table, so that {!Setting.assert_compile} does not
     apply. A beam search hands it a renderer whose compiler reads and fills that
     table ({!Search.beam_search}).
 

@@ -1845,6 +1845,154 @@ let linearizing =
         compile_keeps_no_binary;
     ]
 
+(* Instructions
+
+   A toy instruction set, whose one instruction is the store [st]. Its matchers
+   report each node they see. Its listing is its instructions' names on a line,
+   and its machine code the same names, one a line. *)
+
+type seen = Readied of Op.t * int | Selected of Op.t | Assembled
+
+let pp_seen ppf = function
+  | Readied (o, slot) -> Format.fprintf ppf "Readied (%a, %d)" Op.pp o slot
+  | Selected o -> Format.fprintf ppf "Selected %a" Op.pp o
+  | Assembled -> Format.fprintf ppf "Assembled"
+
+let codes uops =
+  List.filter_map
+    (fun u ->
+      match (Ops.op u, Ops.src u) with
+      | Op.Call, code :: _ -> (
+          match Ops.arg code with
+          | Ops.Native (Symbol name) -> Some name
+          | _ -> None)
+      | _ -> None)
+    uops
+
+let listing uops = String.concat ", " (codes uops)
+
+let stores_only see =
+  let any = Ops.Upat.v ~op:Op.Set.all ~name:"u" () in
+  let rules f =
+    Ops.Pattern_matcher.v (fun () -> [ Ops.Pattern_matcher.rule_ctx any f ])
+  in
+  let ready slots m =
+    see (Readied (Ops.op (m "u"), slots ()));
+    None
+  in
+  let select () m =
+    let u = m "u" in
+    see (Selected (Ops.op u));
+    match (Ops.op u, Ops.src u) with
+    | Op.Store, at :: v -> Some (Ops.ins ~dtype:Void at "st" v)
+    | _ -> None
+  in
+  let asm prg lin =
+    see Assembled;
+    same_graph ~msg:"the instructions" (Ops.nth prg 1) lin;
+    String.concat "\n" (codes (Ops.src lin))
+  in
+  { Isa.pre_isel_matcher = rules ready; isel_matcher = rules select; asm }
+
+(* A renderer of the toy's target, which takes a kernel's arguments packed, and
+   whose compiler keeps its programs in [table] and refuses to compile. *)
+let toy_renderer ?isa table =
+  let refuse _ = failwith "a kernel in instructions was compiled" in
+  let compiler = Renderer.Compiler.v ~cachekey:(fun () -> table) refuse in
+  Renderer.v ~name:"Toy" ~code_for_op:clang.code_for_op ~render:listing ?isa
+    ~packed_args:true ~compiler ~has_local:false ~global_max:[]
+    (target "CPU" "TOY" "toy")
+
+let instructing ?(see = ignore) table =
+  toy_renderer ~isa:(stores_only see) table
+
+(* [O[0] = R[0]], [R] a register of slot -3 set to [A[0]]. *)
+let through_register () =
+  let o = Shape.param ~shape:[ Int 1 ] 0 Int32
+  and a = Shape.param ~shape:[ Int 1 ] 1 Int32 in
+  let r = Shape.placeholder ~slot:(-3) ~addrspace:Reg [ 1 ] Int32 in
+  let first u = Ops.index u [ Ops.int 0 ] in
+  let r = Ops.after r [ Ops.store (first r) (first a) ] in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
+    [ Ops.store (first o) (first r) ]
+
+let selects_then_assembles () =
+  let seen = ref [] in
+  let see e = seen := e :: !seen in
+  let toy = instructing ~see (fresh_table ()) in
+  let prg = Codegen.to_program (through_register ()) toy in
+  let seen = List.rev !seen in
+  let step = Testable.make ~pp:pp_seen ~equal:( = ) in
+  let is_ready = function Readied _ -> true | _ -> false in
+  let readied, rest = List.partition is_ready seen in
+  equal (list step) ~msg:"readied first" seen (readied @ rest);
+  equal step ~msg:"the sink readied first, below the registers' slots"
+    (Readied (Sink, -4))
+    (List.hd readied);
+  equal (list int) ~msg:"each slot below the last"
+    (List.mapi (fun i _ -> -4 - i) readied)
+    (List.map (function Readied (_, s) -> s | _ -> 0) readied);
+  equal step ~msg:"the sink selected first" (Selected Sink) (List.hd rest);
+  equal (list step) ~msg:"assembled once, last" [ Assembled ]
+    (List.filteri (fun i s -> s = Assembled || i = List.length rest - 1) rest);
+  prg
+
+let in_four_sources () =
+  let prg = selects_then_assembles () in
+  let op = Testable.make ~pp:Op.pp ~equal:Op.equal in
+  equal (list op) ~msg:"its sources"
+    [ Sink; Linear; Source; Binary ]
+    (List.map Ops.op (Ops.src prg));
+  let lin = Ops.nth prg 1 in
+  equal (list string) ~msg:"its instructions" [ "st"; "st" ]
+    (codes (Ops.src lin));
+  equal string ~msg:"its listing" "st, st" (source prg);
+  equal string ~msg:"its machine code" "st\nst" (Uops.binary_of prg)
+
+(* Selection sees the one parameter that holds the kernel's packed arguments,
+   and the program's estimates are its kernel's before selection. *)
+let selects_packed () =
+  let params = ref 0 in
+  let see = function Selected Param -> incr params | _ -> () in
+  let table = fresh_table () in
+  let linearized ren = Codegen.linearize (through_register ()) ren in
+  let selected = linearized (instructing ~see table) in
+  equal int ~msg:"parameters selected" 1 !params;
+  equal string ~msg:"estimates"
+    (estimates_of (linearized (toy_renderer table)))
+    (estimates_of selected)
+
+(* Kernels in instructions among kernels that are compiled. *)
+let assembles_among_compiled () =
+  let assembled = Atomic.make 0 in
+  let see = function Assembled -> Atomic.incr assembled | _ -> () in
+  let toy = instructing ~see (fresh_table ()) in
+  let ks = List.init 6 (fun _ -> fresh_kernel ()) in
+  let rens =
+    List.mapi (fun i k -> (k, if i mod 2 = 0 then toy else clang)) ks
+  in
+  Setting.context
+    [ B (Setting.parallel, 3) ]
+    (fun () -> Codegen.to_programs rens);
+  equal int ~msg:"kernels assembled" 3 (Atomic.get assembled);
+  List.iter
+    (fun (k, ren) -> is_some ~msg:"each is kept" (Codegen.read k ren))
+    rens
+
+let in_instructions =
+  group "instructions"
+    [
+      test
+        "a kernel is readied, selected and assembled into a program of four \
+         sources"
+        in_four_sources;
+      test "selection follows the estimates and the packing of arguments"
+        selects_packed;
+      test "to_programs assembles kernels among others it compiles"
+        assembles_among_compiled;
+    ]
+
 (* Programs on disk
 
    A child makes the program of add_clang's kernel and prints it. With
@@ -1902,6 +2050,19 @@ let parts =
           (Graph.to_string
              (Codegen.to_program ~beam ~samples:no_scalars k kept)) );
     ("name a device", plant);
+    ( "instructions",
+      fun () ->
+        printed
+          ~kernel:(lazy (through_register ()))
+          (instructing "test_codegen_toy")
+          () );
+    ( "instructions read",
+      fun () ->
+        match
+          Codegen.read (through_register ()) (instructing "test_codegen_toy")
+        with
+        | Some prg -> print_string (Graph.to_string prg)
+        | None -> print_string "none" );
   ]
 
 let made ?env ?(part = "program") db = Disk_cache.child ?env ~cachedb:db part
@@ -1955,6 +2116,20 @@ let shows_its_source () =
   match read_from_disk ~env:[ ("DEBUG", "4") ] db with
   | Ok out -> contains ~sub:(source prg) out
   | Error err -> failf "the child failed: %s" err
+
+(* A program in instructions is kept up to its listing, and assembled again when
+   it is read. *)
+let reads_instructions () =
+  let db = Disk_cache.fresh () in
+  equal outcome ~msg:"read before" (Ok "none")
+    (made ~part:"instructions read" db);
+  let prg = made ~part:"instructions" db in
+  equal outcome ~msg:"made" prg
+    (Ok
+       (Graph.to_string
+          (Codegen.to_program (through_register ())
+             (instructing "test_codegen_toy"))));
+  equal outcome ~msg:"read back" prg (made ~part:"instructions read" db)
 
 (* An entry of another build is made anew, and replaced by this build's. *)
 let ignores_other_builds () =
@@ -2073,6 +2248,8 @@ let on_disk =
            (fun (name, value) -> test name (misses_on [ (name, value) ]))
            (other_values ()));
       test "a program read back shows its source at DEBUG 4" shows_its_source;
+      test "a program in instructions is read back by the next process"
+        reads_instructions;
       test "a program read back takes its binary from its compiler's table"
         takes_its_binary;
       group "a damaged entry is made anew, and replaced"
@@ -10538,6 +10715,10 @@ let calls =
           let host = Lazy.force host in
           raises_match (Exn.invalid_arg ~sub:"compiled program") (fun () ->
               ignore (Codegen.to_program (program_call body) host)));
+      test "a kernel in instructions that calls a body is refused" (fun () ->
+          let toy = instructing (fresh_table ()) in
+          raises_match (Exn.invalid_arg ~sub:"the body add") (fun () ->
+              ignore (Codegen.to_program (call_scalar ()) toy)));
       test "a call passes a scalar argument to its body"
         (runs_on_host call_scalar
            [ (1, int_values [ 1; 2; 3; 4 ]) ]
@@ -13628,6 +13809,7 @@ let () =
            compilers;
            (* linearize, compile *)
            linearizing;
+           in_instructions;
            (* index_lanes *)
            lanes_of_views;
          ]))

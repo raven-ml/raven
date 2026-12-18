@@ -339,6 +339,7 @@ type t = {
   native : Dtype.t -> bool;
   fma : Dtype.t -> bool;
   render : Ops.t list -> string;
+  isa : Isa.t option;
   compiler : Compiler.t;
 }
 
@@ -360,7 +361,7 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     ?(launch_members = max_int) ?(launch_args = max_int) ?(launch_locals = true)
     ?(packed_args = false) ?(code_for_op = []) ?(native = fun _ -> true)
     ?(fma = fun dt -> Dtype.mem dt Dtype.[ Float32; Float64 ])
-    ?(render = fun _ -> invalid_arg "needs a renderer")
+    ?(render = fun _ -> invalid_arg "needs a renderer") ?isa
     ?(compiler = Compiler.v Fun.id) target =
   {
     name;
@@ -400,6 +401,7 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     native;
     fma;
     render;
+    isa;
     compiler;
   }
 

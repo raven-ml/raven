@@ -11366,3 +11366,24 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Symbolic suite (`test/uop/symbolic`):
   `pm_move_where_on_load › gates a load alike in whatever order its clauses
   stand` and `› drops a clause the index already requires`; kaun's bench row.
+
+## D528. An instruction set is a value, and its programs are encoded from their listing on
+
+- **tinygrad:** `renderer/x86.py` `ISARenderer`, a class of renderers;
+  `codegen/__init__.py` `do_assemble`, which writes a program's source, its
+  graph's text, and its binary at once, and `pm_to_program`, which renders
+  where a line is no call of native code.
+- **tolk:** `Isa.t` and `Renderer.t.isa`; `Codegen.do_render`,
+  `Codegen.do_assemble`, `Codegen.select_instructions`.
+- **Differs:** an instruction set is an optional field of the renderer, with the
+  fields that have a caller: tolk allocates no register yet. `do_render` writes
+  the listing as any source, by `Renderer.t.render`, and `do_assemble` encodes a
+  program that has one. A renderer with an instruction set compiles no program,
+  whatever its lines. A kernel that calls a body is refused before selection,
+  which sees no node of the body.
+- **Reason:** (a): `Renderer.t` is a record, and each instruction set makes one.
+  (c): programs are kept on disk up to their source, so one function encodes a
+  program made and one read back.
+- **Pinned by:** the Codegen suite's `instructions` (every test), `programs are
+  kept on disk › a program in instructions is read back by the next process` and
+  `a kernel in instructions that calls a body is refused`.

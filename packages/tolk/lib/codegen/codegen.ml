@@ -2684,6 +2684,31 @@ let pack_args sink params =
   let loads = List.map load (Renderer.Tiny_elf.layout params) in
   substitute ~calls:Skip ~pass:Fixed_point sink (List.map2 read params loads)
 
+(* [sink] in [isa]'s instructions. A body it calls would keep the nodes of its
+   own list, which no instruction set encodes. *)
+let select_instructions (isa : Isa.t) sink =
+  let nodes = toposort ~calls:Skip sink in
+  let refuse_body u =
+    match (op u, src u) with
+    | Op.Call, body :: _ when is Op.Linear body ->
+        invalid_argf "a kernel in instructions calls the body %s"
+          (match arg body with String name -> name | _ -> assert false)
+    | _ -> ()
+  in
+  List.iter refuse_body nodes;
+  let below lo u =
+    match (op u, arg u) with Op.Buffer, Param p -> Int.min lo p.slot | _ -> lo
+  in
+  let slot = ref (List.fold_left below 0 nodes) in
+  let slots () =
+    decr slot;
+    !slot
+  in
+  let rewrite ctx m sink =
+    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx sink (Before_sources m)
+  in
+  sink |> rewrite slots isa.pre_isel_matcher |> rewrite () isa.isel_matcher
+
 let do_render (ren : Renderer.t) prg lin =
   let source = ren.render (src lin) in
   Some (replace prg ~src:(src prg @ [ v Op.Source ~arg:(String source) ]))
@@ -2919,15 +2944,26 @@ let compiled_text (ren : Renderer.t) prg source =
   if ren.target.device = "CPU" then host_entry ~arch:ren.target.arch prg source
   else source
 
+let show_source source =
+  if setting Setting.debug >= 4 then print_endline (text source)
+
 (* [compiled_text], printing the program's source from DEBUG 4. *)
 let compiled_source ren prg source =
-  if setting Setting.debug >= 4 then print_endline (text source);
+  show_source source;
   compiled_text ren prg source
 
 let with_binary (ren : Renderer.t) prg lib =
   if setting Setting.debug >= 7 then
     Renderer.Compiler.disassemble ren.compiler lib;
   replace prg ~src:(src prg @ [ v Op.Binary ~arg:(Bytes lib) ])
+
+(* Instructions are encoded, where any other source is compiled. *)
+let do_assemble (ren : Renderer.t) prg source =
+  let assembled (isa : Isa.t) =
+    show_source source;
+    with_binary ren prg (isa.asm prg (nth prg 1))
+  in
+  Option.map assembled ren.isa
 
 let do_compile ((ren : Renderer.t), compile) prg source =
   let lib = compile ren.compiler (compiled_source ren prg source) in
@@ -2946,15 +2982,17 @@ let pm_linearize =
 (* Its context is the renderer and how a source is compiled. *)
 let pm_compile =
   let lin = Upat.op Op.Linear ~name:"lin" in
+  let source = Upat.op Op.Source ~name:"source" in
+  let with_source = program_with [ Upat.wild; Upat.op Op.Linear; source ] in
   pm (fun () ->
       [
         rule_ctx
           (program_with [ Upat.wild; lin ])
           (fun (ren, _) m -> do_render ren (m "prg") (m "lin"));
-        rule_ctx
-          (program_with
-             [ Upat.wild; Upat.op Op.Linear; Upat.op Op.Source ~name:"source" ])
-          (fun ctx m -> do_compile ctx (m "prg") (m "source"));
+        rule_ctx with_source (fun (ren, _) m ->
+            do_assemble ren (m "prg") (m "source"));
+        rule_ctx with_source (fun ctx m ->
+            do_compile ctx (m "prg") (m "source"));
       ])
 
 let kernel_of ast =
@@ -3425,6 +3463,11 @@ let linearized ?beam ?samples ?optimize ?lowered ast (ren : Renderer.t) =
       pack_args full_sink info.params
     else full_sink
   in
+  let full_sink =
+    match ren.isa with
+    | None -> full_sink
+    | Some isa -> select_instructions isa full_sink
+  in
   graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
     (v Op.Program ~src:[ full_sink ] ~arg:(Program info))
     (After_sources pm_linearize)
@@ -3517,24 +3560,33 @@ let rendered_program ?beam ?samples ?lowered ~only_read ~key ~width ast
   if not (kept width ren) then render ()
   else fst (Graph.cached ~table:"to_program" ~key ~valid:rendered render)
 
-(* A program read back is compiled as a made one is, so it shows its source from
-   DEBUG 4 and its instructions from 7. [only_read] makes the program from what
-   the disk keeps alone, and raises [Unkept] for want of it, before it shows
-   anything. *)
+(* A program read back is compiled, or assembled, as a made one is, so it shows
+   its source from DEBUG 4 and its instructions from 7. [only_read] makes the
+   program from what the disk keeps alone, and raises [Unkept] for want of it,
+   before it shows anything. *)
 let made_program ?beam ?samples ?lowered ~only_read ~key ~width ast
     (ren : Renderer.t) =
   let prg =
     rendered_program ?beam ?samples ?lowered ~only_read ~key ~width ast ren
   in
-  let compile =
-    if not only_read then Renderer.Compiler.compile_cached
-    else
-      let source = compiled_text ren prg (nth prg 2) in
-      match Renderer.Compiler.kept ren.compiler source with
-      | Some lib -> fun _ _ -> lib
-      | None -> raise_notrace Unkept
+  let source = nth prg 2 in
+  let compiled () =
+    let compile =
+      if not only_read then Renderer.Compiler.compile_cached
+      else
+        match
+          Renderer.Compiler.kept ren.compiler (compiled_text ren prg source)
+        with
+        | Some lib -> fun _ _ -> lib
+        | None -> raise_notrace Unkept
+    in
+    Option.get (do_compile (ren, compile) prg source)
   in
-  let prg = Option.get (do_compile (ren, compile) prg (nth prg 2)) in
+  let prg =
+    match do_assemble ren prg source with
+    | Some prg -> prg
+    | None -> compiled ()
+  in
   Atomic.incr programs_made;
   prg
 
@@ -3655,16 +3707,23 @@ let to_programs ?beam ?(samples = []) ?lowered kernels =
     Hashtbl.replace seen key ();
     fresh
   in
-  (* As {!to_program}, the program is made from the kernel its key reads. *)
+  (* As {!to_program}, the program is made from the kernel its key reads. One in
+     instructions leaves nothing to compile: it is made whole. *)
   let render (ast, (ren : Renderer.t)) =
-    let width = searched_width ast in
-    let p = params ast in
-    let key = keyed p ren in
-    let prg =
-      rendered_program ?beam ?lowered ~only_read:false ~key ~width p.kernel ren
-    in
-    let source = compiled_source ren prg (nth prg 2) in
-    { ren; key; prg; source }
+    if Option.is_some ren.isa then begin
+      ignore (program_of ?beam ?lowered ast ren);
+      None
+    end
+    else
+      let width = searched_width ast in
+      let p = params ast in
+      let key = keyed p ren in
+      let prg =
+        rendered_program ?beam ?lowered ~only_read:false ~key ~width p.kernel
+          ren
+      in
+      let source = compiled_source ren prg (nth prg 2) in
+      Some { ren; key; prg; source }
   in
   let kernels = List.filter fresh kernels in
   (* A beam search times its candidates, which concurrent compiles would
@@ -3753,7 +3812,7 @@ let to_programs ?beam ?(samples = []) ?lowered kernels =
       let rec take mine =
         let i = Atomic.fetch_and_add next 1 in
         if i >= Array.length kernels then List.rev mine
-        else take (render kernels.(i) :: mine)
+        else take (Option.to_list (render kernels.(i)) @ mine)
       in
       compile (take [])
     in
