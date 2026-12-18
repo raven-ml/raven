@@ -828,29 +828,8 @@ let test_scopes_inside () =
 
 module Two = (val Nx.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
 
-type where = Whole | Dev of int
-
-let pp_where ppf = function
-  | Whole -> Format.pp_print_string ppf "both devices"
-  | Dev k -> Format.fprintf ppf "device %d" k
-
-(* A leaf of shape [s]: a host operand's values placed on a device, or whole on
-   both a formula, [a + i b] at the element [i] in C order, [a] and [b] the
-   operand's first values. *)
-let put (type s) w (dt : (float, s) Nx.dtype) shape o : (float, s, Two.d) Nx.t =
-  match w with
-  | Dev k ->
-      Nx.place
-        (Nx.Placement.device Two.v (Nx_support.memory k))
-        (Operand.make dt shape o)
-  | Whole ->
-      let at j =
-        if j < Array.length o.values then Operand.value dt o.values.(j) else 1.
-      in
-      let here = Nx.Placement.on Two.v in
-      let n = Float.of_int (Operand.numel shape) in
-      let i = Nx.reshape shape (Nx.arange_f_at here dt 0. n 1.) in
-      Nx.add (Nx.full_at here dt shape (at 0)) (Nx.mul_s i (at 1))
+let device k = Nx.Placement.device Two.v (Nx_support.memory k)
+let put at dt shape o = Nx.place at (Operand.make dt shape o)
 
 (* A law's draw: dtype, row shape, rows, the step's three expressions, the
    operands of [c0], [c1], [xs], [w] and their tangents, and where each leaf
@@ -865,7 +844,7 @@ type rule =
       h : Expr.t;
       ops : Operand.t array;
       tans : Operand.t array;
-      at : where array;
+      at : Two.d Nx.Placement.t array;
           (** Of [c0], [c1], [xs] and [w]; a tangent lies at its array's. *)
       free : bool;  (** Whether [c1'] reads [c0] only where [k] reads [Y]. *)
     }
@@ -875,8 +854,9 @@ let pp_case ppf (Case c) =
   Format.fprintf ppf "%s; " (if c.free then "c1' as k" else "c1' + c0 w");
   Format.fprintf ppf
     "%a %a, %d rows: c0' %a, c1' %a, y %a; c0 %a, c1 %a, xs %a, w %a"
-    Nx.pp_dtype c.dt Operand.pp_shape c.s c.n pp c.g pp c.k pp c.h pp_where
-    c.at.(0) pp_where c.at.(1) pp_where c.at.(2) pp_where c.at.(3)
+    Nx.pp_dtype c.dt Operand.pp_shape c.s c.n pp c.g pp c.k pp c.h
+    Nx.Placement.pp c.at.(0) Nx.Placement.pp c.at.(1) Nx.Placement.pp c.at.(2)
+    Nx.Placement.pp c.at.(3)
 
 (* An operand of [-0.] at every element, in a case of its own: a drawn operand's
    [-0.], one value in 40, reaches the second orders' leaves in about one case
@@ -904,7 +884,7 @@ let rule_cases =
    (* One device of the set's two per case: values on two devices meet only
       where the program places one beside the other. *)
    let* d = int_range 0 1 in
-   let where = frequency [ (1, constant Whole); (1, constant (Dev d)) ] in
+   let where = of_list [ Two.on; device d ] in
    let* at = array ~size:(constant 4) where in
    let* free = bool in
    let+ (D.Any dt) = of_list [ D.Any Nx.float32; Any Nx.float64 ] in
@@ -1019,9 +999,10 @@ let unread (Case c) =
 let rule_covers (Case c) =
   cover "no row" (c.n = 0);
   cover "several rows" (c.n > 1);
-  cover "a placed leaf" (Array.exists (fun w -> w <> Whole) c.at);
-  cover "the second device" (Array.exists (fun w -> w = Dev 1) c.at);
-  cover "a leaf on both devices" (Array.exists (fun w -> w = Whole) c.at)
+  cover "a leaf on one device"
+    (Array.exists (fun p -> not (Nx.Placement.equal Two.on p)) c.at);
+  cover "the second device" (Array.exists (Nx.Placement.equal (device 1)) c.at);
+  cover "a leaf on both devices" (Array.exists (Nx.Placement.equal Two.on) c.at)
 
 (* The tangents of [c0], [xs] and [w], each at its array's placement. *)
 let tangents (type s) (dt : (float, s) Nx.dtype) s n (tans : Operand.t array)
@@ -1211,6 +1192,8 @@ let rule_shapes (Rule_form f) =
   let rows = Array.append [| f.n |] f.s in
   ([| f.s; f.s; rows; f.s |], [| f.s; rows; f.s |])
 
+let compiled_at = Array.make 4 (device 0)
+
 (* The rule case of a form and its operands and tangents, all on device 0. *)
 let rule_case (Rule_form f) ops tans =
   Case
@@ -1223,7 +1206,7 @@ let rule_case (Rule_form f) ops tans =
       h = f.h;
       ops;
       tans;
-      at = Array.make 4 (Dev 0);
+      at = compiled_at;
       free = f.free;
     }
 
@@ -1312,7 +1295,7 @@ let law_jvp (Case c) =
 let law_jvp_compiled (i, ops, tans) =
   let (Rule_form f) = rule_forms.(i) in
   law_jvp_at ~calls:(Lazy.force f.calls) f.dt f.s f.n f.g f.k f.h ~free:f.free
-    ops tans (Array.make 4 (Dev 0))
+    ops tans compiled_at
 
 let law_grad_at (type s) ?(calls : s calls option) (dt : (float, s) Nx.dtype) s
     n g k h ~free ops tans at =
@@ -1351,7 +1334,7 @@ let law_grad (Case c) =
 let law_grad_compiled (i, ops, tans) =
   let (Rule_form f) = rule_forms.(i) in
   law_grad_at ~calls:(Lazy.force f.calls) f.dt f.s f.n f.g f.k f.h ~free:f.free
-    ops tans (Array.make 4 (Dev 0))
+    ops tans compiled_at
 
 (* Maps: one of [c0], [xs] and [w] has lanes, the others are captured. *)
 type mapped = Carry | Rows | Capture
@@ -1514,7 +1497,7 @@ let map_form_examples =
 let law_vmap_compiled (j, ops, tans) =
   let (Map_form f) = map_forms.(j) in
   law_vmap_at ~calls:(Lazy.force f.calls) f.dt f.s f.n f.g f.k f.h ~free:f.free
-    ops tans (Array.make 4 (Dev 0)) (f.m, f.lanes)
+    ops tans compiled_at (f.m, f.lanes)
 
 (* Compositions: a scan whose step scans, under jvp, grad and a map, and second
    orders through a scan. Their zeros are a loop's wherever a step reads no
@@ -1581,7 +1564,6 @@ let law_compose (Case c as case) =
   let o = operands c.dt c.s c.n c.ops c.at in
   let c0 = o.(0) and c1 = o.(1) and xs = o.(2) and w = o.(3) in
   let x = (c0, (xs, w)) in
-  let rows = Array.append [| c.n |] c.s in
   let t = tangents c.dt c.s c.n c.tans c.at in
   let p = triple () in
   let objective f p =
@@ -1662,10 +1644,7 @@ let law_compose (Case c as case) =
   let f64 = Nx.float64 in
   let o2 = operands f64 c.s c.n (Array.map moderated c.ops) c.at in
   let x2 = (o2.(0), (o2.(2), o2.(3))) in
-  let t2 =
-    let m k j sh = put c.at.(j) f64 sh (moderated c.tans.(k)) in
-    (m 0 0 c.s, (m 1 2 rows, m 2 3 c.s))
-  in
+  let t2 = tangents f64 c.s c.n (Array.map moderated c.tans) c.at in
   let s2, f2, _ =
     functions ~free:c.free f64 c.s c.n (smoothed c.g) (smoothed c.k)
       (smoothed c.h) o2.(1)
@@ -1816,7 +1795,7 @@ let law_compose (Case c as case) =
 
 (* Compiled loops at the edges a program's loops meet *)
 
-let on0 x = Nx.place (Nx.Placement.device Two.v (Nx_support.memory 0)) x
+let on0 x = Nx.place (device 0) x
 
 (* [f x] compiled, with no call evaluated, against [f x] eagerly. *)
 let compiles ~msg f x =
@@ -2182,7 +2161,7 @@ let test_constant_addition () =
 
 (* Leaves that swap devices of one set bind as traced: one trace. *)
 let test_swap () =
-  let on k x = Nx.place (Nx.Placement.device Two.v (Nx_support.memory k)) x in
+  let on k x = Nx.place (device k) x in
   let traces = ref 0 in
   let (a, b), _ =
     Rune.scan (Nx.Ptree.pair t t) t t
