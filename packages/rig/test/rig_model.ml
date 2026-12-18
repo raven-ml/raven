@@ -1541,16 +1541,18 @@ let file_ref (v : rdevv) n seed writable c outcome =
 
 let file_sys (_, w) n seed writable c =
   let path = file_path w in
-  let f =
+  let get = function Ok v -> v | Error e -> failwith e in
+  let b, file =
     if writable then
-      match Rig_disk.create_file path n with Ok f -> f | Error e -> failwith e
+      let f = get (Rig_disk.create_file path n) in
+      (Rig_disk.buffer f, Some f)
     else begin
       Out_channel.with_open_bin path (fun oc ->
           Out_channel.output_bytes oc (pattern seed n));
-      match Rig_disk.of_file path with Ok f -> f | Error e -> failwith e
+      (get (Rig_disk.of_file path), None)
     end
   in
-  Atomic.set c.cell (Some { b = Rig_disk.buffer f; m = new_smem ~file:f w })
+  Atomic.set c.cell (Some { b; m = new_smem ?file w })
 
 (* Borrows *)
 
@@ -2512,8 +2514,8 @@ let free_cache_sys ((s : sdev), w) =
 let barrier_ref last c outcome =
   with_buf c outcome @@ fun b ->
   let vd = verdict () in
-  (* A barrier returns at once on a file opened for reading or of no bytes
-     (rig_disk.mli). *)
+  (* A barrier returns at once on a file of no bytes (rig_disk.mli). A file
+     opened for reading has no barrier. *)
   (match b.mem.mkind with
   | File true when b.mem.size > 0 -> reads vd b.mem
   | _ -> ());

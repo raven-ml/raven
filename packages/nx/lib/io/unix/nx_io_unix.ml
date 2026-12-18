@@ -13,7 +13,7 @@ let named path m =
 let load path f =
   match Rig_disk.of_file path with
   | Error why -> Error (named path why)
-  | Ok file -> f ~name:path (Rig_disk.buffer file)
+  | Ok file -> f ~name:path file
 
 (* Saving *)
 

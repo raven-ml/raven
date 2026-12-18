@@ -3038,7 +3038,7 @@ let test_ints_refusal () =
 let read_only d =
   let path = Filename.concat (temp_dir ()) "word" in
   Out_channel.with_open_bin path (fun oc -> output_string oc (le64 5));
-  let file = Rig_disk.buffer (Result.get_ok (Rig_disk.of_file path)) in
+  let file = Result.get_ok (Rig_disk.of_file path) in
   (path, require_some (B.borrow d file))
 
 (* A device and a program on it whose step 1 writes its input 0, of 8 bytes, by

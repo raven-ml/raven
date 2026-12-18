@@ -313,7 +313,7 @@ let walk ~name src =
 let read path =
   match Rig_disk.of_file path with
   | Error e -> Error e
-  | Ok f -> catch (fun () -> walk ~name:path (Rig_disk.buffer f))
+  | Ok b -> catch (fun () -> walk ~name:path b)
 
 let of_bytes ~name t =
   catch (fun () -> walk ~name (bytes ~by:"Fits.of_bytes" t))

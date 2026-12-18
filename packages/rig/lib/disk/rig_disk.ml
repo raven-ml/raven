@@ -520,9 +520,9 @@ let device =
   | Ok d -> d
   | Error why -> failwith (strf "Rig_disk.device: cannot open DISK: %s" why)
 
-(* A file as the disk hands it out: its region, which the descriptor table
-   holds, and its buffer, which the table must not hold, so that collecting the
-   buffer closes the descriptor. *)
+(* A file [create_file] made, as the disk hands it out: its region, which the
+   descriptor table holds, and its buffer, which the table must not hold, so
+   that collecting the buffer closes the descriptor. *)
 type file = { region : region; buffer : Rig.Buffer.t }
 
 let buffer h = h.buffer
@@ -570,7 +570,7 @@ let open_file path mode n =
             if f == ring then close fd else locked close_fd f;
             reraise e)
 
-let open_read path () = open_file path read_mode 0
+let open_read path () = Result.map buffer (open_file path read_mode 0)
 let of_file path = guarded "of_file" open_read path ()
 
 let open_create path n =
@@ -608,8 +608,8 @@ let sync_file f = protect (sync_lock f) sync_due f
 
 let sync_handle h () =
   let f = h.region in
-  (* Nothing writes a file opened for reading or a file of no bytes. *)
-  if f.writable && f.size > 0 then begin
+  (* Nothing writes a file of no bytes. *)
+  if f.size > 0 then begin
     (* A device's work writing through a borrow writes the file once done: the
        barrier orders after it, as a copy reading the buffer would. *)
     Rig.Buffer.wait h.buffer Read;

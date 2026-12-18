@@ -69,9 +69,7 @@ let interrupt ?landing n =
   Rig_support.fork_result ~what:at (fun () ->
       let base = descriptors () in
       let files = List.map Rig_disk.of_file (Lazy.force paths) in
-      let files =
-        List.map (fun f -> Rig_disk.buffer (Result.get_ok f)) files
-      in
+      let files = List.map Result.get_ok files in
       List.iter (fun b -> ignore (read b)) files;
       let full = descriptors () in
       let kept =
@@ -115,7 +113,7 @@ let interrupt_barrier n =
         Result.get_ok (Rig_disk.of_file (List.hd (Lazy.force paths)))
       in
       B.copy ~src:(B.of_string "barriers") ~dst:(Rig_disk.buffer b);
-      ignore (read (Rig_disk.buffer other));
+      ignore (read other);
       let reached = Rig_support.interrupted n (fun () -> Rig_disk.barrier b) in
       equal ~msg:"locks held after" int 0 (Rig_edge_primitive.holds ());
       Rig_disk.barrier b;
@@ -259,9 +257,7 @@ let called n =
   Rig_support.fork_result ~what:at (fun () ->
       let base = descriptors () in
       let files = List.map Rig_disk.of_file (Lazy.force paths) in
-      let files =
-        List.map (fun f -> Rig_disk.buffer (Result.get_ok f)) files
-      in
+      let files = List.map Result.get_ok files in
       if Sys.file_exists (path "written") then Sys.remove (path "written");
       if Sys.file_exists (path "by-call") then Sys.remove (path "by-call");
       let written = Result.get_ok (Rig_disk.create_file (path "written") 8) in
@@ -325,9 +321,7 @@ let called n =
         (fun i b -> equal ~msg:(strf "file %d" i) string (bytes i) (read b))
         files;
       Option.iter
-        (fun f ->
-          equal ~msg:"the opened file" string "opened"
-            (read (Rig_disk.buffer f)))
+        (fun f -> equal ~msg:"the opened file" string "opened" (read f))
         !opened;
       Rig_disk.barrier written;
       equal ~msg:"the written file" string

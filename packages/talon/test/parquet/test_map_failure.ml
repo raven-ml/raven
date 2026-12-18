@@ -46,8 +46,8 @@ let sniff_fails () =
   with_sparse_file @@ fun path ->
   match Rig_disk.of_file path with
   | Error why -> failf "the file did not open: %s" why
-  | Ok f -> (
-      match Talon_parquet.sniff (Rig_disk.buffer f) with
+  | Ok b -> (
+      match Talon_parquet.sniff b with
       | Ok _ -> fail "a file beyond the address space must not map"
       (* The zeros of the sparse file are not Parquet, so an error that says so
          read them. *)

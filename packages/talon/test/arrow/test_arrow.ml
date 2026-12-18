@@ -13,7 +13,7 @@ let error_text e = Format.asprintf "%a" Error.pp e
 let support = Filename.concat "support"
 
 (* The buffer of the file at [path]. *)
-let opened path = Rig_disk.buffer (Result.get_ok (Rig_disk.of_file path))
+let opened path = Result.get_ok (Rig_disk.of_file path)
 let sniffed path = Error.get_ok (A.sniff (opened path))
 let run_source s = Query.run (Query.of_source s)
 let read path = Error.get_ok (run_source (Error.get_ok (A.file path)))

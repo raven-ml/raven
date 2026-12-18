@@ -5,13 +5,13 @@
 
 (** Files as an io device.
 
-    The {e disk} is this machine's io device whose memory is files
-    ({!device}). {!of_file} and {!create_file} each open a {!type-file}, whose
-    {!val-buffer} is one allocation over the bytes of the file. Its views
-    ({!Rig.Buffer.view}) are ranges of those bytes, at any offset. The disk
-    runs no work and has no timeline. A program reaches a file's bytes
-    through {!Rig.Buffer.copy} and {!Rig.Buffer.borrow}, which return when
-    done ({!copies}).
+    The {e disk} is this machine's io device whose memory is files ({!device}).
+    {!of_file} and {!create_file} each open a file as one allocation over its
+    bytes: {!of_file} gives its buffer, and {!create_file} a {!type-file}, whose
+    {!val-buffer} it is. The buffer's views ({!Rig.Buffer.view}) are ranges of
+    those bytes, at any offset. The disk runs no work and has no timeline. A
+    program reaches a file's bytes through {!Rig.Buffer.copy} and
+    {!Rig.Buffer.borrow}, which return when done ({!copies}).
 
     The life of a file's buffer goes like this:
     {ol
@@ -70,16 +70,17 @@ val device : Rig.t
     gives new files. *)
 
 type file
-(** The type for open files. *)
+(** The type for files {!create_file} made, which a program writes and orders
+    ({!barrier}). *)
 
 val buffer : file -> Rig.Buffer.t
 (** [buffer f] is [f]'s bytes, as a buffer on {!device}. *)
 
-val of_file : string -> (file, string) result
-(** [of_file path] is the regular file [path], whose buffer holds its bytes
-    for reading only ({!Rig.Buffer.val-access}), as long as the file was when
-    opened. Each call makes an allocation of its own, so two opens of one
-    file do not overlap ({!Rig.Buffer.overlaps}).
+val of_file : string -> (Rig.Buffer.t, string) result
+(** [of_file path] is the bytes of the regular file [path], as a buffer on
+    {!device} for reading only ({!Rig.Buffer.val-access}), as long as the file
+    was when opened. Each call makes an allocation of its own, so two opens of
+    one file do not overlap ({!Rig.Buffer.overlaps}).
 
     The result is [Error why] if [path] holds a NUL byte, cannot be opened
     for reading, or names no regular file, such as a directory or a FIFO.
@@ -152,11 +153,10 @@ val create_file : string -> int -> (file, string) result
     returns, such as a rename of the file, is seen only with those bytes. A
     crash may lose both, since {!barrier} does not make the bytes durable.
 
-    Where the file system offers no barrier and no flush of the drive's cache
-    to its medium, such as some network file systems on macOS, {!barrier} is
-    the system's [fsync] and the ordering is the file system's own.
-    {!barrier} returns immediately on a file {!of_file} opened and an empty
-    file, since nothing writes them.
+    Where the file system offers no barrier and no flush of the drive's cache to
+    its medium, such as some network file systems on macOS, {!barrier} is the
+    system's [fsync] and the ordering is the file system's own. {!barrier}
+    returns immediately on an empty file, since nothing writes it.
 
     A copy also raises [Sys_error] on a read past the end of a file that
     something outside the process cut short. A failed read raises once no

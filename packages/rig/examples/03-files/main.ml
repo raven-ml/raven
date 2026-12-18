@@ -40,7 +40,7 @@ let () =
 
   (* Read: a view of a file is a range of its bytes, and a copy reads just
      those. *)
-  let opened = Rig_disk.buffer (Result.get_ok (Rig_disk.of_file path)) in
+  let opened = Result.get_ok (Rig_disk.of_file path) in
   Printf.printf "%s holds %d bytes\n" path (Buffer.length opened);
   let middle = Buffer.create host 8 in
   Buffer.copy ~src:(Buffer.view opened ~first:4 ~length:8) ~dst:middle;

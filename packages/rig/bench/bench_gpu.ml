@@ -54,7 +54,7 @@ let load ~cold (p, dst) =
   ignore (B.create (B.device dst) 0);
   Gc.full_major ();
   if cold then evicted p;
-  B.copy ~src:(Rig_disk.buffer (ok (Rig_disk.of_file p))) ~dst
+  B.copy ~src:(ok (Rig_disk.of_file p)) ~dst
 
 (* Copies: 256 MiB between a GPU's memory and the host's, both ways. A copy maps
    no host memory it does not name through a borrow, so the bytes of a host
@@ -212,8 +212,7 @@ let gpu_rows v ~opened ~kernel ~launch =
   in
   let to_device () =
     let g, _ = opened () in
-    ( Rig_disk.buffer (ok (Rig_disk.of_file (data "file" file_bytes))),
-      B.create g file_bytes )
+    (ok (Rig_disk.of_file (data "file" file_bytes)), B.create g file_bytes)
   in
   let loading () =
     let g, _ = opened () in

@@ -154,11 +154,8 @@ let create_file path n =
   register path;
   f
 
-let open_file path =
-  require_ok ~pp:Format.pp_print_string (Rig_disk.of_file path)
-
 let create path n = Rig_disk.buffer (create_file path n)
-let of_file path = Rig_disk.buffer (open_file path)
+let of_file path = require_ok ~pp:Format.pp_print_string (Rig_disk.of_file path)
 
 (* [open_where ours] is the number of this process's descriptors whose /dev/fd
    entry [ours] holds. *)
@@ -923,8 +920,8 @@ let test_nul_path () =
   List.iter
     (fun (what, r) -> refused ~msg:what r path)
     [
-      ("of_file", Rig_disk.of_file path);
-      ("create_file", Rig_disk.create_file path 1);
+      ("of_file", Result.map ignore (Rig_disk.of_file path));
+      ("create_file", Result.map ignore (Rig_disk.create_file path 1));
     ]
 
 type taken = File | Link_to_file | Dangling_link | A_directory | No_directory
@@ -1083,15 +1080,14 @@ let test_replaced (kind, how, k, op) =
   let path = new_path () in
   removing [ path ] @@ fun () ->
   ignore (others ());
-  let f =
+  let file, created =
     match kind with
-    | Opened -> open_file (make_file ~path s)
+    | Opened -> (of_file (make_file ~path s), None)
     | Created ->
         let f = create_file path 64 in
         write (Rig_disk.buffer f) s;
-        f
+        (Rig_disk.buffer f, Some f)
   in
-  let file = Rig_disk.buffer f in
   equal octets ~msg:"before" s (read file);
   equal (list int) ~msg:"other files that read wrong" [] (use_others k);
   replace path how;
@@ -1099,13 +1095,14 @@ let test_replaced (kind, how, k, op) =
     (k >= Support.max_descriptors);
   cover "renamed over" (how = Rename);
   cover "recreated" (how = Recreate);
-  match op with
+  (* A file opened for reading has no barrier: it is copied from. *)
+  match if Option.is_none created then Copy else op with
   | Copy -> (
       match read file with
       | got -> equal octets ~msg:"its own bytes" s got
       | exception Sys_error m -> equal string names_file (naming path m))
   | Barrier -> (
-      match Rig_disk.barrier f with
+      match Option.iter Rig_disk.barrier created with
       | () -> ()
       | exception Sys_error m -> equal string names_file (naming path m))
 
@@ -1642,9 +1639,6 @@ let test_failed_close () =
 let barriers =
   group "barriers"
     [
-      test "barrier returns on a file opened for reading" (fun () ->
-          let path = make_file "abc" in
-          removing [ path ] @@ fun () -> Rig_disk.barrier (open_file path));
       test "barrier raises the loss of a device whose work writes the file"
         test_barrier_lost;
       test "every barrier on a file raises once one failed to write its bytes"
@@ -1991,7 +1985,8 @@ type model = {
   mutable after_others : bool;
 }
 
-type file = { path : string; disk : Rig_disk.file; buf : B.t }
+(* [disk] is the file a create made, which a barrier orders. *)
+type file = { path : string; disk : Rig_disk.file option; buf : B.t }
 
 let model kind bytes = { kind; bytes; replaced = false; after_others = false }
 let file = abstract "f" ~release:(fun f -> remove f.path)
@@ -2018,15 +2013,14 @@ let model_commands =
       (fun (seed, n) -> model Opened (Bytes.of_string (pattern seed n)))
       (fun (seed, n) ->
         let path = make_file (pattern seed n) in
-        let disk = open_file path in
-        { path; disk; buf = Rig_disk.buffer disk });
+        { path; disk = None; buf = of_file path });
     command "create_file"
       (sizes @-> makes file)
       (fun n -> model Created (Bytes.make n '\000'))
       (fun n ->
         let path = new_path () in
         let disk = create_file path n in
-        { path; disk; buf = Rig_disk.buffer disk });
+        { path; disk = Some disk; buf = Rig_disk.buffer disk });
     command "copy into"
       (file ^-> ranges @-> letters @-> judges (result unit string))
       (fun m r c outcome ->
@@ -2082,7 +2076,7 @@ let model_commands =
     command "barrier"
       (file ^-> judges (result unit string))
       (fun m outcome -> judged m outcome Fun.id)
-      (fun f -> sys_result f (fun () -> Rig_disk.barrier f.disk));
+      (fun f -> sys_result f (fun () -> Option.iter Rig_disk.barrier f.disk));
     command "replace its path"
       ~pre:(fun m _ -> not m.replaced)
       (file ^-> Gen.of_list ~pp:pp_how hows @-> returns unit)
@@ -2142,7 +2136,7 @@ let shelf =
            let disk = create_file path n in
            let buf = Rig_disk.buffer disk in
            B.copy ~src:held ~dst:buf;
-           ({ path; disk; buf }, held))
+           ({ path; disk = Some disk; buf }, held))
          sizes)
   in
   { opened; written }
@@ -2305,7 +2299,7 @@ let open_files_child () =
   let paths = Array.init 9 (fun i -> make_file (strf "f%d" i)) in
   limit_open_files ();
   let said i = function
-    | Ok f -> read (Rig_disk.buffer f)
+    | Ok b -> read b
     | Error why when why = strf "%s: %s" paths.(i) (Unix.error_message EMFILE)
       ->
         "refused for too many open files"
@@ -2371,7 +2365,7 @@ let fork_child path out =
         in
         B.copy ~src:opened ~dst:(Rig_disk.buffer created);
         Rig_disk.barrier created;
-        read (Rig_disk.buffer (Result.get_ok (Rig_disk.of_file out))) = s
+        read (Result.get_ok (Rig_disk.of_file out)) = s
       in
       Unix._exit
         (match copied () with true -> 0 | false -> 1 | exception _ -> 2)

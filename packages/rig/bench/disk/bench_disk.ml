@@ -66,7 +66,7 @@ let sizes = [ 4 * kib; 64 * mib ]
 let read_rows =
   let reading n () =
     let p = data (strf "read-%s" (size n)) n in
-    (Rig_disk.buffer (ok (Rig_disk.of_file p)), host n)
+    (ok (Rig_disk.of_file p), host n)
   in
   Thumper.group "read"
     (List.map
@@ -146,7 +146,7 @@ let cold_rows =
         (fun i k -> B.row ~src_offset:(k * page) ~dst_offset:(i * page) page)
         (scattered_pages ())
     in
-    let file = Rig_disk.buffer (ok (Rig_disk.of_file p)) in
+    let file = ok (Rig_disk.of_file p) in
     (h, file, host (scattered * page), boxes)
   in
   Thumper.group "read"
@@ -156,7 +156,7 @@ let cold_rows =
          row "cold-64M"
            (fun () ->
              let p, h = cold "cold-64M" n in
-             (h, Rig_disk.buffer (ok (Rig_disk.of_file p)), host n))
+             (h, ok (Rig_disk.of_file p), host n))
            (fun (h, file, dst) ->
              dropped h;
              B.copy ~src:file ~dst);
@@ -189,7 +189,7 @@ let borrow_rows =
     }
   in
   let pages t =
-    let file = Rig_disk.buffer (ok (Rig_disk.of_file (next t))) in
+    let file = ok (Rig_disk.of_file (next t)) in
     Option.get (B.borrow Rig.host file)
   in
   let into () = (turn (), B.export (host borrowed) Bigarray.char) in
@@ -226,7 +226,7 @@ let borrow_rows =
         row "cold-read-64M"
           (fun () -> (cold (), B.export (host borrowed) Bigarray.char))
           (fun (c, dst) ->
-            let file = Rig_disk.buffer (ok (Rig_disk.of_file (dropped c))) in
+            let file = ok (Rig_disk.of_file (dropped c)) in
             let pages = Option.get (B.borrow Rig.host file) in
             B.read pages Bigarray.char (fun a -> Bigarray.Array1.blit a dst));
       ])
@@ -305,7 +305,7 @@ let stop (stop, d) =
 let parallel_rows =
   let small () = data "read-4K" (4 * kib) and large () = data "read-1G" gib in
   let disk_read p n () =
-    let file = Rig_disk.buffer (ok (Rig_disk.of_file p)) and h = host n in
+    let file = ok (Rig_disk.of_file p) and h = host n in
     fun () -> B.copy ~src:file ~dst:h
   in
   let next_to name read (p, n) (p', n') =
