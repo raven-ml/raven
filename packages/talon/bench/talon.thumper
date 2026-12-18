@@ -32,7 +32,6 @@
 # pending: wall_time of Talon/Text/lower-ascii-64k, to record on a quiet machine
 # pending: wall_time of Talon/Text/lower-ascii-nulls-64k, to record on a quiet machine
 # pending: wall_time of Talon/Text/lower-greek-64k, to record on a quiet machine
-# pending: wall_time of Talon/Text/upper-greek-64k, to record on a quiet machine
 # pending: wall_time of Talon_arrow/read-nullable, to record on a quiet machine
 # pending: wall_time of Talon_arrow/write-nullable, to record on a quiet machine
 # pending: wall_time of Talon_json/read-ndjson, to record on a quiet machine
@@ -56,7 +55,6 @@ Talon/Group/var-many-groups	alloc_words	exact	6500
 Talon/Hash/int-1M	alloc_words	exact	2020
 Talon/Hash/text-1M	alloc_words	exact	2457
 Talon/Join/asof-1M-64k	alloc_words	exact	122202
-Talon/Join/asof-as-range-1M-64k	alloc_words	exact	101224
 Talon/Join/customer_lookup	alloc_words	exact	13546
 Talon/Join/customer_lookup	wall_time	batch=1	n=20	7.039e-03	4.747e-03 4.775e-03 4.824e-03 4.975e-03 6.219e-03 6.254e-03 6.267e-03 6.546e-03 6.876e-03 7.024e-03 7.054e-03 7.297e-03 8.402e-03 8.715e-03 8.988e-03 9.073e-03 1.082e-02 1.091e-02 1.399e-02 2.261e-02
 Talon/Join/few_of_repeated_keys	alloc_words	exact	20418
@@ -90,12 +88,9 @@ Talon/Sort/amount_desc	alloc_words	exact	244937
 Talon/Text/lower-ascii-64k	alloc_words	exact	2830
 Talon/Text/lower-ascii-nulls-64k	alloc_words	exact	68801
 Talon/Text/lower-greek-64k	alloc_words	exact	68623
-Talon/Text/upper-greek-64k	alloc_words	exact	68623
 Talon/Window/rolling-mean-28-1M	alloc_words	exact	104220
-Talon/Window/rolling-std-28-64k	alloc_words	exact	167102
 Talon/Window/rolling-std-365-64k	alloc_words	exact	167102
 Talon/Window/rolling-sum-on-1M	alloc_words	exact	96836
-Talon/Window/running-max-1M	alloc_words	exact	67488
 Talon/Window/running-std-1M	alloc_words	exact	151116
 Talon/Window/running-sum-1M	alloc_words	exact	64212
 Talon_arrow/read-nullable	alloc_words	exact	23440
@@ -199,8 +194,6 @@ Talon/Hash/text-1M	alloc_words	exact	2457
 Talon/Hash/text-1M	wall_time	batch=1	n=20	3.832e-03	3.693e-03 3.708e-03 3.755e-03 3.782e-03 3.792e-03 3.799e-03 3.799e-03 3.806e-03 3.811e-03 3.816e-03 3.848e-03 3.864e-03 3.884e-03 3.975e-03 3.995e-03 4.070e-03 4.071e-03 4.100e-03 4.168e-03 5.117e-03
 Talon/Join/asof-1M-64k	alloc_words	exact	122273
 Talon/Join/asof-1M-64k	wall_time	batch=1	n=20	4.399e-02	3.994e-02 4.010e-02 4.016e-02 4.059e-02 4.102e-02 4.107e-02 4.214e-02 4.273e-02 4.297e-02 4.332e-02 4.466e-02 4.514e-02 4.556e-02 4.679e-02 4.694e-02 4.721e-02 4.953e-02 4.965e-02 5.209e-02 5.687e-02
-Talon/Join/asof-as-range-1M-64k	alloc_words	exact	102148
-Talon/Join/asof-as-range-1M-64k	wall_time	batch=1	n=20	3.611e-02	3.189e-02 3.195e-02 3.393e-02 3.400e-02 3.409e-02 3.458e-02 3.505e-02 3.531e-02 3.585e-02 3.607e-02 3.616e-02 3.617e-02 3.630e-02 3.705e-02 3.724e-02 3.747e-02 3.810e-02 3.866e-02 3.927e-02 4.090e-02
 Talon/Join/customer_lookup	alloc_words	exact	13546
 Talon/Join/customer_lookup	wall_time	batch=4	n=20	2.619e-04	2.501e-04 2.518e-04 2.523e-04 2.536e-04 2.559e-04 2.568e-04 2.585e-04 2.596e-04 2.612e-04 2.614e-04 2.624e-04 2.640e-04 2.676e-04 2.684e-04 2.688e-04 2.699e-04 2.726e-04 2.737e-04 2.771e-04 3.726e-04
 Talon/Join/few_of_repeated_keys	alloc_words	exact	20418
@@ -261,18 +254,12 @@ Talon/Text/lower-ascii-nulls-64k	alloc_words	exact	68801
 Talon/Text/lower-ascii-nulls-64k	wall_time	batch=2	n=20	1.062e-03	1.022e-03 1.026e-03 1.030e-03 1.039e-03 1.041e-03 1.047e-03 1.051e-03 1.057e-03 1.059e-03 1.060e-03 1.064e-03 1.078e-03 1.084e-03 1.086e-03 1.090e-03 1.093e-03 1.099e-03 1.104e-03 1.112e-03 1.129e-03
 Talon/Text/lower-greek-64k	alloc_words	exact	68623
 Talon/Text/lower-greek-64k	wall_time	batch=1	n=20	7.491e-03	7.419e-03 7.435e-03 7.441e-03 7.449e-03 7.452e-03 7.465e-03 7.476e-03 7.477e-03 7.481e-03 7.482e-03 7.500e-03 7.501e-03 7.543e-03 7.794e-03 7.824e-03 7.866e-03 7.906e-03 7.910e-03 8.010e-03 8.448e-03
-Talon/Text/upper-greek-64k	alloc_words	exact	68623
-Talon/Text/upper-greek-64k	wall_time	batch=1	n=20	2.009e-03	1.973e-03 1.982e-03 1.986e-03 1.995e-03 1.995e-03 2.004e-03 2.007e-03 2.008e-03 2.008e-03 2.009e-03 2.009e-03 2.011e-03 2.013e-03 2.014e-03 2.024e-03 2.026e-03 2.034e-03 2.067e-03 2.106e-03 2.124e-03
 Talon/Window/rolling-mean-28-1M	alloc_words	exact	104220
 Talon/Window/rolling-mean-28-1M	wall_time	batch=1	n=20	1.106e-01	1.087e-01 1.087e-01 1.089e-01 1.094e-01 1.097e-01 1.098e-01 1.101e-01 1.103e-01 1.104e-01 1.106e-01 1.106e-01 1.106e-01 1.108e-01 1.109e-01 1.109e-01 1.114e-01 1.116e-01 1.118e-01 1.120e-01 1.146e-01
-Talon/Window/rolling-std-28-64k	alloc_words	exact	167102
-Talon/Window/rolling-std-28-64k	wall_time	batch=1	n=20	1.212e-02	1.146e-02 1.156e-02 1.170e-02 1.171e-02 1.174e-02 1.181e-02 1.192e-02 1.192e-02 1.205e-02 1.209e-02 1.214e-02 1.216e-02 1.219e-02 1.223e-02 1.225e-02 1.233e-02 1.238e-02 1.241e-02 1.280e-02 1.294e-02
 Talon/Window/rolling-std-365-64k	alloc_words	exact	167102
 Talon/Window/rolling-std-365-64k	wall_time	batch=1	n=20	1.172e-02	1.117e-02 1.118e-02 1.122e-02 1.132e-02 1.137e-02 1.150e-02 1.150e-02 1.154e-02 1.159e-02 1.170e-02 1.174e-02 1.175e-02 1.178e-02 1.180e-02 1.190e-02 1.196e-02 1.199e-02 1.201e-02 1.208e-02 1.208e-02
 Talon/Window/rolling-sum-on-1M	alloc_words	exact	96840
 Talon/Window/rolling-sum-on-1M	wall_time	batch=1	n=20	9.430e-02	9.167e-02 9.176e-02 9.212e-02 9.221e-02 9.276e-02 9.303e-02 9.333e-02 9.366e-02 9.387e-02 9.421e-02 9.439e-02 9.531e-02 9.549e-02 9.577e-02 9.612e-02 9.628e-02 9.678e-02 9.745e-02 9.817e-02 9.852e-02
-Talon/Window/running-max-1M	alloc_words	exact	67567
-Talon/Window/running-max-1M	wall_time	batch=1	n=20	1.960e-02	1.895e-02 1.917e-02 1.924e-02 1.931e-02 1.940e-02 1.941e-02 1.950e-02 1.952e-02 1.959e-02 1.960e-02 1.961e-02 1.983e-02 2.047e-02 2.064e-02 2.080e-02 2.110e-02 2.111e-02 2.122e-02 2.167e-02 2.233e-02
 Talon/Window/running-std-1M	alloc_words	exact	151195
 Talon/Window/running-std-1M	wall_time	batch=1	n=20	3.254e-02	3.026e-02 3.033e-02 3.080e-02 3.163e-02 3.169e-02 3.174e-02 3.179e-02 3.221e-02 3.243e-02 3.245e-02 3.263e-02 3.265e-02 3.272e-02 3.294e-02 3.357e-02 3.418e-02 3.448e-02 3.468e-02 3.520e-02 3.859e-02
 Talon/Window/running-sum-1M	alloc_words	exact	64291

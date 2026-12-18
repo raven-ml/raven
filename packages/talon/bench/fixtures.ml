@@ -3,10 +3,9 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* The texts of customers.csv and transactions.csv, the filter, group, join
-   and sort rows' fixture, drawn from Nx's generator with one key, so they
-   are the same on every machine. bench_talon.exe reads them from memory,
-   and bench_talon.py from the files write_fixtures.exe writes. *)
+(* The texts of customers.csv and transactions.csv, the filter, group, join and
+   sort rows' fixture, drawn from Nx's generator with one key, so they are the
+   same on every machine. bench_talon.exe reads them from memory. *)
 
 let customers = 1500
 let transactions = 40000

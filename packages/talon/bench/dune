@@ -1,6 +1,6 @@
-(executables
- (names bench_talon write_fixtures)
- (modules bench_talon write_fixtures fixtures)
+(executable
+ (name bench_talon)
+ (modules bench_talon fixtures)
  (libraries talon talon.csv talon.json talon.parquet talon.arrow bytesrw nx rig thumper))
 
 ; Not attached to runtest on purpose: run with `dune build @bench`

@@ -3,12 +3,11 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Filter, group, join and sort over the 40k-row fixture, the same work as
-   bench_talon.py does in pandas; then the operations that read validities, over
-   a generated table with nulls, a read of float texts, a read of a CSV text of
-   mixed columns, and reads of a Parquet file with nulls, of one of
-   dictionary-encoded text, unfiltered and filtered, and of one of sorted
-   keys. *)
+(* Filter, group, join and sort over the 40k-row fixture; then the operations
+   that read validities, over a generated table with nulls, a read of float
+   texts, a read of a CSV text of mixed columns, and reads of a Parquet file
+   with nulls, of one of dictionary-encoded text, unfiltered and filtered, and
+   of one of sorted keys. *)
 
 open Talon
 
@@ -141,7 +140,7 @@ let check name ~rows:expected_rows ~amount:expected q value =
       (Printf.sprintf "%s: %d rows and %.17g, expected %d and %.17g" name
          got_rows value expected_rows expected)
 
-(* The rows and amounts that bench_talon.py's pandas computes. *)
+(* The rows and amounts that pandas computes over the same fixture. *)
 let () =
   check "filter" ~rows:514 ~amount:78520.97 (filtered ()) (total (filtered ()));
   check "group" ~rows:24 ~amount:2608626.10 (grouped ()) (total (grouped ()));
@@ -658,10 +657,8 @@ let read_json () =
   Error.get_ok
     (Talon_json.decode json_format (Bytesrw.Bytes.Reader.of_string json_text))
 
-(* As-of: 2^20 left rows [x] and 2^16 right rows [y] in 100 groups, in no
-   order, each left row with the right row of its group at or before it. The
-   same picks as a range join, each right row holding up to its group's next
-   [y], show the cost of the range mechanism beside the window's. *)
+(* As-of: 2^20 left rows [x] and 2^16 right rows [y] in 100 groups, in no order,
+   each left row with the right row of its group at or before it. *)
 let asof =
   let keys = Nx.Rng.split ~n:4 (Nx.Rng.key 29) in
   let side k rows x =
@@ -680,20 +677,6 @@ let asof =
 let asof_window () =
   let left, right = asof in
   run (Kit.join_asof ~by:[ "g" ] ~on:("x", "y") right left)
-
-let asof_range () =
-  let left, right = asof in
-  let y = Col.float "y" in
-  let next = Expr.(over ~by:[ "g" ] ~order:[ Order.asc "y" ] (shift (-1) y)) in
-  let right =
-    Query.derive Expr.[ "y_next" := coalesce [ next; float infinity ] ] right
-  in
-  run
-    Query.(
-      left
-      |> join ~kind:Left
-           ~on:Join.(keys [ "g" ] && ge "x" "y" && lt "x" "y_next")
-           right)
 
 (* [window e] is [e] over [nulls]'s 2^20 rows: [f] has 10% nulls and [i] ties
    over a million values, in no order. *)
@@ -876,7 +859,6 @@ let () =
           Thumper.bench "Reshape/wider-2000-100" reshape_wider;
           Thumper.bench "Reshape/longer-2000-100" reshape_longer;
           Thumper.bench "Join/asof-1M-64k" asof_window;
-          Thumper.bench "Join/asof-as-range-1M-64k" asof_range;
           Thumper.bench "Group/text-100-1M" (fun () -> by "t");
           Thumper.bench "Group/int32-100-1M" (fun () -> by "k");
           Thumper.bench "Group/minmax-int32-100-1M" (fun () ->
@@ -919,8 +901,6 @@ let () =
               map_case Expr.Str.lower case_nulls);
           Thumper.bench "Text/lower-greek-64k" (fun () ->
               map_case Expr.Str.lower greek);
-          Thumper.bench "Text/upper-greek-64k" (fun () ->
-              map_case Expr.Str.upper greek);
           Thumper.bench "Hash/int-1M" (fun () -> hash_keys (Col.int "i"));
           Thumper.bench "Hash/text-1M" (fun () -> hash_keys (Col.string "s"));
           Thumper.bench "Window/rolling-mean-28-1M" (fun () ->
@@ -930,14 +910,11 @@ let () =
                 Expr.(
                   window ~on:(Col.int "i") ~before:(int 1000)
                     (sum (Col.float "f"))));
-          Thumper.bench "Window/rolling-std-28-64k" (rolling_std 28);
           Thumper.bench "Window/rolling-std-365-64k" (rolling_std 365);
           Thumper.bench "Window/running-std-1M" (fun () ->
               window Expr.(window (std (Col.float "f"))));
           Thumper.bench "Window/running-sum-1M" (fun () ->
               window Expr.(window (sum (Col.float "f"))));
-          Thumper.bench "Window/running-max-1M" (fun () ->
-              window Expr.(window (max (Col.float "f"))));
         ];
       Thumper.group "Talon_text"
         [

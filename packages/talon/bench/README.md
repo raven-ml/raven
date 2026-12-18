@@ -1,8 +1,7 @@
 # Talon Benchmarks
 
-This directory hosts lightweight benchmarks for Talon alongside a reference
-implementation in pandas: filter, group, join and sort over a 40k-row fixture.
-Both load the same text columns as categoricals.
+This directory hosts lightweight benchmarks for Talon: filter, group, join and
+sort over a 40k-row fixture, whose text columns load as categoricals.
 
 ## Fixtures
 
@@ -14,13 +13,7 @@ Both load the same text columns as categoricals.
 - `transactions.csv`: 40k point-of-sale transactions linked to customers with
   category, channel, discount, and amount columns.
 
-`bench_talon.exe` draws them when it starts. `write_fixtures.exe DIR` writes
-them for pandas:
-
-```bash
-dune build packages/talon/bench/write_fixtures.exe
-_build/default/packages/talon/bench/write_fixtures.exe DIR
-```
+`bench_talon.exe` draws them when it starts.
 
 `data/nulls.parquet` holds 2^20 rows of a nullable float64 and a nullable bool
 column, 10% nulls each, for the `Talon_parquet/read-nullable` row. pyarrow
@@ -76,8 +69,7 @@ holds about 10^7 spikes. `Talon/Join/keyed_inequality` joins 2^16 rows with
 2^10 on a key of 100 values and `ge`, neither side in order.
 `Talon/Join/asof-1M-64k` takes, for each of 2^20 rows, the last of 2^16 rows
 at or before it within a key of 100 values, neither side in order, with
-`Kit.join_asof`. `Talon/Join/asof-as-range-1M-64k` finds the same rows with a
-range join, each right row holding up to the next one of its key.
+`Kit.join_asof`.
 `Talon/List/per-list-sum-64k-32` reduces with `Expr.per_list`, over 2^16 rows
 of 0 to 64 float64 elements, each element times the row's factor.
 
@@ -87,19 +79,9 @@ with quoted fields.
 
 ## Running the benchmarks
 
-### Talon (OCaml)
-
 ```bash
 dune build @packages/talon/bench/bench
 ```
 
 The executable first checks each query's rows and amount against what pandas
 computes, then measures. `talon.thumper` holds the per-machine baselines.
-
-### Pandas (Python)
-
-```bash
-uv run packages/talon/bench/bench_talon.py DIR
-```
-
-Compare the two by alternating runs of each under the same load.
