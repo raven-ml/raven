@@ -64,6 +64,7 @@ let compiled =
   prop "compiled equals eager, bit for bit"
     Gen.(array ~size:(constant 40) number)
     (fun z ->
+      Compiled.here ();
       let z = Nx.create Nx.float32 [| 4; 10 |] z in
       let k = Lfq.encode z in
       equal (array int) (ints k) (ints (encode_c z));
@@ -78,6 +79,7 @@ let refusals =
     [
       cases "decode refuses a code outside [0, 1024), eagerly and compiled"
         ~id:string_of_int [ -1; 1024 ] (fun k ->
+          Compiled.here ();
           let sub = Printf.sprintf "code %d at [1] outside [0, 1024)" k in
           refuses ~sub (fun () ->
               Lfq.decode Nx.float32 ~bits:10 (codes [| 0; k |]));

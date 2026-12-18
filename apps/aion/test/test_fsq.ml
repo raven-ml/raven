@@ -211,6 +211,7 @@ let compiled =
       let+ k = array ~size:(constant 3) (int_range 0 (n - 1)) in
       (levels, z, k))
     (fun (levels, z, k) ->
+      Compiled.here ();
       cover "the segmentation map's levels" (levels = segmap);
       cover "levels of another quantizer of four" (levels <> segmap);
       let nan = Array.exists Float.is_nan z in
@@ -243,10 +244,12 @@ let refusals =
         (fun l -> refuses (fun () -> Fsq.v l));
       cases "decode refuses a code outside [0, size)" ~id:string_of_int
         [ -1; 4375; 10_000 ] (fun k ->
+          Compiled.here ();
           let sub = Printf.sprintf "code %d at [1] outside [0, 4375)" k in
           refuses ~sub (fun () -> Fsq.decode Nx.float32 q (codes [| 0; k |]));
           refuses ~sub (fun () -> decode32 q (codes [| 0; k |])));
       test "encode refuses NaN" (fun () ->
+          Compiled.here ();
           let z = vec Nx.float32 [| 0.; Float.nan; 0.; 0.; 0. |] in
           refuses ~sub:"NaN at [0; 1]" (fun () -> Fsq.encode q z);
           refuses ~sub:"NaN at [0; 1]" (fun () -> encode32 q z));

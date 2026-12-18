@@ -463,6 +463,7 @@ let compiled =
       row_id (p, name, ()) ^ if soft then " on a set without kernels" else "")
     (List.mapi (fun i row -> (row, i = 1 || i = 2)) rows)
     (fun ((p, name, bs), soft) ->
+      Compiled.here ();
       let spread part =
         let key = "s." ^ scale p ^ "." ^ name ^ "." ^ part in
         Array.map
@@ -529,6 +530,7 @@ let refusals =
         Decode (Image.[ Des_g ], code) );
     ]
     (fun (_, sub, call) ->
+      Compiled.here ();
       let t = codec () in
       let refuses f = raises_match (Exn.invalid_arg ~sub) f in
       match call with

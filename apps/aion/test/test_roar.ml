@@ -270,6 +270,7 @@ let draws =
         (rows schedules [ 1.; 0.5; 2.; 0. ]
         @ soft (rows [ ("linear 8", linear8) ] [ 1.; 0. ]))
         (fun (name, reveal, temperature) ->
+          Compiled.here ();
           let keys = keys 19 in
           let draw =
             Lazy.force
@@ -280,6 +281,7 @@ let draws =
             (ints (sample ~keys ~temperature ~reveal xp))
             (ints (draw ~keys ~temperature ~reveal target inputs)));
       test "every positive temperature shares one step program" (fun () ->
+          Compiled.here ();
           let traces = ref 0 in
           let draw = Compiled.draw ~traces Nx.Host.on in
           let run temperature =
@@ -320,6 +322,7 @@ let draws =
           equal bool ~msg:"step" false (has step));
       test "a step on a set without eager kernels refuses at a later wait"
         (fun () ->
+          Compiled.here ();
           (* Of 55 positions, the second step's last 5 are the first's. *)
           raises_match (Exn.invalid_arg ~sub:"already revealed") (fun () ->
               (Lazy.force on_soft) ~keys:(keys 0) ~reveal:[ 30; 30 ] target
@@ -415,6 +418,7 @@ let refusals =
             steps ~inputs:(List.map bad inputs) linear8 );
         ]
         (fun (_, sub, f) ->
+          Compiled.here ();
           List.iter
             (fun m -> raises_match (Exn.invalid_arg ~sub) (fun () -> f m))
             modes);

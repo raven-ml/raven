@@ -168,6 +168,7 @@ let compiled_law =
       and+ soft = bool in
       (rows, step, perm, zs, soft))
     (fun (rows, step, perm, zs, soft) ->
+      Compiled.here ();
       cover "one object" (List.length rows = 1);
       cover "a repeated object"
         (List.length (List.sort_uniq compare rows) < List.length rows);
@@ -190,6 +191,7 @@ let one m k = tokens m [| 1; 1 |] k
 let later_wait =
   test "on a set without eager kernels a refusal raises at a later wait"
     (fun () ->
+      Compiled.here ();
       let t =
         Nx.Ptree.place (module Transformer) Soft.on (Fixture.transformer ())
       in
@@ -292,6 +294,7 @@ let refusals =
         positions [| [| 0L |]; [| 1L |] |] );
     ]
     (fun (_, sub, f) ->
+      Compiled.here ();
       raises_match (Exn.invalid_arg ~sub) (fun () ->
           f Transformer.{ encode; decode; forward; embedding });
       raises_match (Exn.invalid_arg ~sub) (fun () -> f on_host))

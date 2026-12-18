@@ -746,6 +746,7 @@ let compiled =
         (list ~size:(of_list [ 1; 4 ]) (int_range 0 15))
         bool)
     (fun ((name, pad), rows, soft) ->
+      Compiled.here ();
       cover "padded" (name <> "base");
       cover "unpadded" (name = "base");
       cover "a batch of 4" (List.length rows = 4);
@@ -845,6 +846,7 @@ let refusals =
       ("a token past 1023", token 1024, Decode (tokens [| 0L; 1024L; 0L |]));
     ]
     (fun (_, sub, call) ->
+      Compiled.here ();
       let t = random 5 in
       let refuses f = raises_match (Exn.invalid_arg ~sub) f in
       match call with

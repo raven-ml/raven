@@ -175,6 +175,7 @@ let compiled =
       in
       (m, c, n, v, k))
     (fun (m, c, n, v, k) ->
+      Compiled.here ();
       cover "a codebook of NaN edges" (m = Mag_g);
       cover "an absent value"
         (m <> Mag_g && Array.exists (fun x -> not (Float.is_finite x)) v);

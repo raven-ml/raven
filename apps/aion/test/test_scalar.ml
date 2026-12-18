@@ -262,6 +262,7 @@ let decode_c = Rune.jit (signature ()) Scalar.decode
 let out_of_range =
   cases "decode refuses a token outside the codebook" ~id:string_of_int
     [ -1; 3; 100; 1024 ] (fun k ->
+      Compiled.here ();
       let n = if k = 1024 then 1024 else 3 in
       let t = Scalar.v Identity (row (Array.init n Float.of_int)) in
       let sub =
@@ -431,6 +432,7 @@ let compiled =
   prop "compiled equals eager, bit for bit"
     Gen.(bind codec (fun t -> pair (constant t) (values_of t)))
     (fun (t, v) ->
+      Compiled.here ();
       cover "a floor other than AION-1's"
         (match Scalar.transform t with Log f -> f = 0.05 | _ -> false);
       cover "a codec of 55 channels" (Nx.dim 0 (Scalar.edges t) = 55);

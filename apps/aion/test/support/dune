@@ -2,9 +2,20 @@
 ; by nx's error bounds (bounds), and their reading of aion's codecs
 ; (scalar_bounds, decisions); Hub caches planted with test codecs (hub_cache);
 ; the narrow upstream fixtures (fixture) and the narrow transformer and draws
-; compiled against eager ones (compiled).
+; compiled against eager ones, and the skip of a test where the host's
+; programs cannot compile (compiled).
 
 (library
  (name aion_support)
  (wrapped false)
- (libraries aion kaun.hf nx nx.io nx.io.unix rune windtrap))
+ (libraries
+  aion
+  kaun.hf
+  nx
+  nx.io
+  nx.io.unix
+  rig
+  rune
+  tolk
+  tolk.engine
+  windtrap))
