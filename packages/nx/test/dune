@@ -47,49 +47,7 @@
   test_sums
   test_alone)
  (modules
-  test_devices
-  test_values
-  test_place
-  test_exec
-  test_elementwise
-  test_reduce
-  test_activations
-  test_attention
-  test_order
-  test_sort
-  test_fft
-  test_linalg
-  test_padded
-  test_interp
-  test_donate
-  test_shapes
-  test_patterns
-  test_contract
-  test_rng
-  test_indexing
-  test_data
-  test_creation
-  test_logic
-  test_math
-  test_operators
-  test_complex
-  test_matrices
-  test_print
-  test_special
-  test_patches
-  test_segments
-  test_moments
-  test_spread
-  test_composite
-  test_ptree
-  test_check
-  test_scan
-  test_partial
-  test_partition
-  test_windows
-  test_stack
-  test_sums
-  test_alone)
+  (:standard \ test_widths test_check_remote test_place_gpu))
  (libraries
   nx
   nx_array

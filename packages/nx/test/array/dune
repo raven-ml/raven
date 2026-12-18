@@ -8,12 +8,7 @@
   test_array
   test_door)
  (modules
-  test_dtype
-  test_float_text
-  test_move
-  test_layout
-  test_array
-  test_door)
+  (:standard \ test_array_gpu))
  (libraries
   nx_array
   nx_array_support

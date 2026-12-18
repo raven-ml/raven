@@ -7,12 +7,7 @@
   test_loss_scale
   test_precision)
  (modules
-  test_vega
-  test_steps
-  test_muon
-  test_schedule
-  test_loss_scale
-  test_precision)
+  (:standard \ test_vega_jit))
  (package vega)
  (libraries vega nx nx.array rig windtrap))
 

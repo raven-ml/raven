@@ -29,20 +29,7 @@
   test_flac
   test_hostile)
  (modules
-  test_save
-  test_archive
-  test_npy
-  test_safetensors
-  test_gguf
-  test_txt
-  test_image
-  test_pytorch
-  test_tiff
-  test_hdf5
-  test_wav
-  test_flac
-  test_hostile
-  io_support)
+  (:standard \ written test_io_gpu))
  (libraries
   nx
   nx_array

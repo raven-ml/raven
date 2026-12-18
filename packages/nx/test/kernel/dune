@@ -25,19 +25,7 @@
   test_attention
   test_fft)
  (modules
-  test_kinds
-  test_kernels
-  test_contract
-  test_reduce
-  test_index
-  test_ranges
-  test_sort
-  test_unique
-  test_fold
-  test_assemble
-  test_linalg
-  test_attention
-  test_fft)
+  (:standard \ test_prog test_shape))
  (libraries
   nx_array
   nx_array_gen
