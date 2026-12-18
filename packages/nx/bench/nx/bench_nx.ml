@@ -538,6 +538,16 @@ let dot_rows =
 let rows_by_weight = Nx.Pattern.v "m k, n k -> m n | k"
 let einsum p (a, b) = Nx.Repr.array ~by:"bench" (Nx.einsum p [ a; b ])
 
+(* A linear layer's product, its weight stored [out; in]: the row rune's [Jit]
+   group times compiled under the same name. *)
+let linear_rows =
+  [
+    Thumper.bench_with_setup "linear-float32-3328x440-to-1792"
+      ~setup:(pair D.Float32 [| 3328; 440 |] [| 1792; 440 |] 1.)
+      (fun (x, w) ->
+        Nx.Repr.array ~by:"bench" (Nx.contract D.Float32 rows_by_weight x w));
+  ]
+
 let decode_rows =
   let f32 = pair D.Float32 [| 1; 4096 |] [| 4096; 4096 |] 1. in
   [
@@ -726,7 +736,7 @@ let contract_rows =
   Thumper.group "contract"
     (matmul_rows 4 @ matmul_rows 8 @ matmul_rows 16 @ matmul_rows 32
    @ matmul_rows 64 @ matmul_rows 1024 @ dot_rows @ tile_rows @ split_rows
-   @ decode_rows @ chain_rows @ attention_rows @ gradient_rows
+   @ linear_rows @ decode_rows @ chain_rows @ attention_rows @ gradient_rows
    @ [ plan_row 11 ] @ dtype_rows)
 
 (* Convolution and pooling over images of [8; 56; 56; 64] float32 channels last,
