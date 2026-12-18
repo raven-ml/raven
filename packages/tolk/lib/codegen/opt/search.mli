@@ -56,9 +56,8 @@ val get_kernel_actions :
     - [k'] has more upcast lanes than [max_up] (default
       {!Setting.beam_upcast_max}), not counting a tensor core's product for each
       of its threads, or more warp and local threads than
-      {!Setting.beam_local_max}. Under
-      {!Setting.beam_log_surpass_max}, these are reported on standard
-      output.
+      {!Setting.beam_local_max}. Under {!Setting.beam_log_surpass_max}, these
+      are reported on standard output.
 
     Raises [Invalid_argument] as {!Postrange.Scheduler.apply_opt} does, and if
     whether a kernel has too many lanes or threads depends on the value of a
@@ -113,17 +112,16 @@ val beam_search :
 
     [part] names the physical part of the device that [time] measures on, such
     as its model. Devices of one target run one program alike, but each part
-    runs it at its own speed, so what a search finds fastest on one part may
-    not be on another.
+    runs it at its own speed, so what a search finds fastest on one part may not
+    be on another.
 
-    A kernel is compiled for [k]'s renderer named ["test"], as the compile
-    of the kernel it chooses lowers it: staged and, on the host, in blocks. A
+    A kernel is compiled for [k]'s renderer named ["test"], as the compile of
+    the kernel it chooses lowers it: staged and, on the host, in blocks. A
     launch's member is compiled and timed as a kernel of its own, outside its
-    launch ({!Codegen.to_program}).
-    It is first linearized ({!Codegen.linearize} [~optimize:true]), so its
-    binary is the one that runs with its optimisations, and dropped if it has
-    {!Setting.beam_uops_max}
-    instructions or more, unless that is [0] or less. It is then completed
+    launch ({!Codegen.to_program}). It is first linearized ({!Codegen.linearize}
+    [~optimize:true]), so its binary is the one that runs with its
+    optimisations, and dropped if it has {!Setting.beam_uops_max} instructions
+    or more, unless that is [0] or less. It is then completed
     ({!Codegen.compile}), its binary read from or kept in its compiler's disk
     cache ({!Renderer.Compiler.compile_cached}); its program is not kept past
     the search. A kernel whose compilation raises [Failure] is dropped, and so
@@ -131,31 +129,31 @@ val beam_search :
     {!Setting.beam_strict_mode} holds and the exception is raised.
 
     A candidate is first timed up to three times, stopping once its least time
-    exceeds an early stop. Its samples are the times of this first timing; the
-    times a round takes again, below, are not samples.
+    exceeds an early stop. Its time is the least of these; the times a round
+    takes again, below, leave it as it is.
 
     The beam holds up to [amt] kernels, and starts as [k], untimed, of an
     infinite time. Each round:
     + The candidates are the kernels {!get_kernel_actions} makes of the beam's
-      kernels, in order. They are compiled on the domains {!Worker.iter}
-      spreads them over while the calling domain times those compiled, in the
-      order their compilations end.
-    + In that order, a candidate is dropped if its binary was timed before in this
-      search, or if its program's estimated operations ({!Ops.type-estimates},
-      [0] if unknown) are more than [1000] times the fewest of this round's
-      programs so far. Each other one is timed with an early stop of three times
-      the least sample of the beam's first kernel.
-    + The fastest candidate is the one of least sample, the first timed of ties.
-      The first round compares [k]'s infinite time with the fastest's least
-      sample. In a later round, the beam's first kernel and the fastest are
-      timed again in turn, three times each, starting with the beam's first, and
-      the round compares the least of each one's three times; a time that raises
-      [Failure] counts as infinite.
+      kernels, in order. They are compiled on the domains {!Worker.iter} spreads
+      them over while the calling domain times those compiled, in the order
+      their compilations end.
+    + In that order, a candidate is dropped if its binary was timed before in
+      this search, or if its program's estimated operations
+      ({!Ops.type-estimates}, [0] if unknown) are more than [1000] times the
+      fewest of this round's programs so far. Each other one is timed with an
+      early stop of three times the time of the beam's first kernel.
+    + The fastest candidate is the one of least time, the first timed of ties.
+      The first round compares [k]'s infinite time with the fastest's time. In a
+      later round, the beam's first kernel and the fastest are timed again in
+      turn, three times each, starting with the beam's first, and the round
+      compares the least of each one's three times; a time that raises [Failure]
+      counts as infinite.
     + The search ends if no candidate was timed, if the fastest took less than
       {!Setting.beam_min_progress} microseconds, or if it beats the beam's first
       kernel by less than that, or not at all. It then keeps the fastest
       candidate alone if it is faster than the beam's first kernel. Otherwise
-      the beam becomes the [amt] candidates of least sample, ties in the order
+      the beam becomes the [amt] candidates of least time, ties in the order
       they were timed, and a new round starts.
 
     The result is the beam's first kernel.
@@ -165,18 +163,17 @@ val beam_search :
     temperature, as a GPU's boost and idle states and a host's turbo do, so
     times taken rounds apart may have run at different clocks; the beam's first
     kernel and the fastest, timed in turn, run at nearly the same. A clock that
-    moves within a round still shifts that round's samples against each other,
-    and the early stop, three times the beam's first kernel's least sample from
-    the round that kept it, can cut a candidate's samples short. A [time] that
-    holds its device's clocks removes both, and measures the device at the held
-    clocks.
+    moves within a round still shifts that round's times against each other, and
+    the early stop, three times the beam's first kernel's time from the round
+    that kept it, can cut a candidate's timing short. A [time] that holds its
+    device's clocks removes both, and measures the device at the held clocks.
 
     With [allow_test_size] (default {!Setting.beam_estimate}), a program
     launching more than [65536] workgroups is timed launching fewer: of its
     global sizes, the last one greater than [16] is halved until their product
     is at most [65536], and its time is scaled up by the ratio of the products.
-    A host program whose loop runs in blocks ({!Ops.kernel_info.split})
-    launches no workgroups and is timed whole.
+    A host program whose loop runs in blocks ({!Ops.kernel_info.split}) launches
+    no workgroups and is timed whole.
 
     While the setting {!Setting.cachelevel} is positive, each search keeps the
     optimisations it finds in the {!Helpers.Diskcache} table ["beam_search"],

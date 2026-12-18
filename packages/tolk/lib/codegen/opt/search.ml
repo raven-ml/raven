@@ -13,6 +13,8 @@ let setting = Setting.value
 let debug () = setting Setting.debug
 let upto n = List.init n Fun.id
 
+(* Actions *)
+
 (* The level of the search's tensor cores: [2] admits every kernel that [0] and
    [1] admit, and more, and the search measures what it admits. *)
 let tc_opt_all = 2
@@ -46,11 +48,21 @@ let actions () =
         (upto 5);
     ]
 
+(* Timing *)
+
+(* The workgroups a program is timed on at most, with [allow_test_size]. *)
+let max_global_size = 65536
+
+(* The runs of a timing, at most, and the factor of the beam's first kernel's
+   time past which a candidate's timing stops. *)
+let runs_per_timing = 3
+let early_stop_factor = 3.
+
 (* Products in integers of any size, as Python's: the sizes of a launch, and the
    lanes and threads of a kernel, can multiply past an int. *)
 let zprod l = List.fold_left (fun z n -> Bigint.(z * of_int n)) Bigint.one l
 
-let get_test_global_size input max_global_size =
+let get_test_global_size input =
   let rec halve_last_above_16 = function
     | [] -> []
     | n :: rest when n > 16 -> (n / 2) :: rest
@@ -63,12 +75,10 @@ let get_test_global_size input max_global_size =
   let size = shrink input in
   (size, Bigint.to_float (zprod input) /. Bigint.to_float (zprod size))
 
-let least = List.fold_left Float.min infinity
-
 (* The program timed for [prg]: with [allow_test_size], one launching fewer
-   workgroups, and the factor that scales its times up. A host program that
-   runs its loop in blocks counts the loop's iterations as its global size, and
-   its launch runs them all whatever that size: it launches no workgroups. *)
+   workgroups, and the factor that scales its times up. A host program that runs
+   its loop in blocks counts the loop's iterations as its global size, and its
+   launch runs them all whatever that size: it launches no workgroups. *)
 let test_size ~allow_test_size ~value prg =
   let split =
     match arg (nth prg 0) with Kernel k -> Option.is_some k.split | _ -> false
@@ -79,30 +89,28 @@ let test_size ~allow_test_size ~value prg =
       let infer s = sym_compile s (fun v () -> value v) () in
       let size = List.map infer info.global_size in
       let global_size, factor =
-        if allow_test_size then get_test_global_size size 65536 else (size, 1.)
+        if allow_test_size then get_test_global_size size else (size, 1.)
       in
       let global_size = List.map (fun n -> Int n) global_size in
       let local_size = List.map (fun s -> Int (infer s)) info.local_size in
       (replace prg ~arg:(Program { info with global_size; local_size }), factor)
-  | _ -> (prg, 1.)
+  | _ -> invalid_arg "a candidate without its program"
 
 (* A candidate is timed through its call: storage keeps its slots, named by the
-   target's device, which [link] places on a device of the target, and each
+   target's [device], which [link] places on a device of the target, and each
    variable is passed itself, which [time] binds. [positionals] holds the
    kernel's positional scalars in their slots, each passed its sample, whether
    or not the program reads it as a parameter: a launch may read it alone, as a
    host program in blocks counts its iterations. An unused slot holds 0. *)
-let timed_call ~positionals prg =
-  let info = match arg prg with Program p -> p | _ -> assert false in
-  let device = info.target.device in
-  let argument u =
+let timed_call ~device ~positionals prg =
+  let passed u =
     match arg u with
     | Param p when op u = Op.Param && p.addrspace <> Dtype.Alu ->
         Some (p.slot, replace u ~arg:(Param { p with device = Some device }))
     | Param { name = Some _; slot; _ } when op u = Op.Param -> Some (slot, u)
     | _ -> None
   in
-  let arguments = positionals @ List.filter_map argument (kernel_params prg) in
+  let arguments = positionals @ List.filter_map passed (kernel_params prg) in
   let n = List.fold_left (fun n (slot, _) -> max n (slot + 1)) 0 arguments in
   let argument slot =
     match List.assoc_opt slot arguments with
@@ -111,22 +119,21 @@ let timed_call ~positionals prg =
   in
   call prg (List.init n argument)
 
-(* [linked] timed up to [cnt] times, stopping once its least exceeds
-   [early_stop]: the samples. *)
-let time_program ~time ~early_stop ~factor ~vars ?(cnt = 3) linked =
-  let rec go samples cnt =
-    let samples = (time ~vars linked *. factor) :: samples in
-    if cnt = 1 || early_stop < least samples then samples
-    else go samples (cnt - 1)
+(* The least time of [linked], run up to [runs_per_timing] times, stopping once
+   it exceeds [early_stop]. *)
+let time_program ~time ~early_stop ~factor ~vars linked =
+  let rec go tm n =
+    let tm = Float.min tm (time ~vars linked *. factor) in
+    if n = 1 || early_stop < tm then tm else go tm (n - 1)
   in
-  go [] cnt
+  go infinity runs_per_timing
 
 (* The least times of [a] and [b], each a linked program and the factor that
-   scales its times up, sampled three times each in turn, [a] first, so that
-   both run at the clocks of one moment. A sample whose time raises [Failure] is
-   infinite. *)
+   scales its times up, run [runs_per_timing] times each in turn, [a] first, so
+   that both run at the clocks of one moment. A run whose time raises [Failure]
+   is infinite. *)
 let time_pair ~time ~vars (a, fa) (b, fb) =
-  let sample linked factor =
+  let run linked factor =
     match time ~vars linked with
     | t -> t *. factor
     | exception Failure _ -> infinity
@@ -134,11 +141,13 @@ let time_pair ~time ~vars (a, fa) (b, fb) =
   let rec go n ta tb =
     if n = 0 then (ta, tb)
     else
-      let ta = Float.min ta (sample a fa) in
-      let tb = Float.min tb (sample b fb) in
+      let ta = Float.min ta (run a fa) in
+      let tb = Float.min tb (run b fb) in
       go (n - 1) ta tb
   in
-  go 3 infinity infinity
+  go runs_per_timing infinity infinity
+
+(* Compiling *)
 
 (* The seconds since [start], a reading of the host's monotonic clock. *)
 let since start = Float.of_int (Rig_clock.now () - start) *. 1e-9
@@ -170,6 +179,8 @@ let try_compile (ren : Renderer.t) k =
       None
   | exception e when setting Setting.beam_strict_mode -> raise e
   | exception _ -> None
+
+(* Candidates *)
 
 (* The least and greatest product of [sizes] over their variables' values. *)
 let product_bounds sizes =
@@ -238,12 +249,63 @@ let get_kernel_actions ?max_up k =
   in
   List.filter_map act actions
 
+(* Samples *)
+
+type samples = Codegen.samples = {
+  args : (int * int) list;
+  vars : (string * int) list;
+}
+
+(* The sample of the scalar [v] of a kernel, found by its name, or by its slot
+   within this kernel, as [Realize.call_samples] keys it: lowering may change a
+   parameter's dtype. *)
+let sample samples v =
+  let found =
+    match param_arg_of v with
+    | { name = Some name; _ } -> List.assoc_opt name samples.vars
+    | { slot; _ } -> List.assoc_opt slot samples.args
+  in
+  match found with
+  | Some x -> x
+  | None -> invalid_arg (Format.asprintf "the scalar %a has no sample" pp v)
+
+(* The named variables of [ast] at their samples. Raises [Invalid_argument] if a
+   scalar of [ast] has none. *)
+let named samples ast =
+  List.filter_map
+    (fun v ->
+      let x = sample samples v in
+      Option.map (fun n -> (n, x)) (param_arg_of v).name)
+    (variables ast)
+
+(* A constant of each positional scalar of [ast] at its sample, by its slot. *)
+let positionals samples ast =
+  let positional v =
+    match arg v with
+    | Param { name = None; slot; _ } when op v = Op.Param ->
+        let sample = `Int (Bigint.of_int (sample samples v)) in
+        Some (slot, const ~dtype:(dtype v) sample)
+    | _ -> None
+  in
+  List.filter_map positional (variables ast)
+
+(* The operations [prg]'s kernel estimates at the samples, [0] if unknown. *)
+let compute_ops samples prg =
+  match arg (nth prg 0) with
+  | Kernel { estimates = Some e; _ } ->
+      Bigint.to_float (sym_compile_z e.ops (fun v () -> sample samples v) ())
+  | _ -> 0.
+
+(* The cache *)
+
 (* The cache keeps each optimisation as five integers: its kind, axis and
    arguments. *)
 let opt_ints = function
   | Opt.Tc t -> [ 0; t.axis; t.tc_select; t.tc_opt; t.use_tc ]
   | Split s ->
-      let target = match s.target with Upcast -> 0 | Global -> 1 | Local -> 2 in
+      let target =
+        match s.target with Upcast -> 0 | Global -> 1 | Local -> 2
+      in
       [ 1; s.axis; s.amount; target; Bool.to_int s.top ]
   | Padto p -> [ 2; p.axis; p.amount; 0; 0 ]
   | Swap s -> [ 3; s.axis; s.with_axis; 0; 0 ]
@@ -275,6 +337,49 @@ let decode_opts s =
   in
   if s = "" then [] else opts (List.map int (String.split_on_char ' ' s))
 
+(* What a search's result is a function of, but the times it measures: the
+   kernel, the search, the renderer, its compiler, the part it times on, what
+   shapes compilation, among which the settings that pick the candidates, and
+   this library's sources. *)
+let cache_key ~part ~allow_test_size amt s =
+  let ren = K.ren s in
+  String.concat "\x00"
+    ([
+       Source_digest.digest;
+       key (K.ast s);
+       string_of_int amt;
+       string_of_bool allow_test_size;
+       ren.name;
+       Helpers.Target.key ren.target;
+       Option.value (Renderer.Compiler.cachekey ren.compiler) ~default:"";
+       part;
+     ]
+    @ List.map (fun (k, v) -> k ^ "=" ^ v) (Setting.shaping ()))
+
+(* The optimisations kept under [key]. A damaged entry is searched again, as one
+   never kept. *)
+let kept key =
+  if setting Setting.ignore_beam_cache then None
+  else
+    try Helpers.Diskcache.get ~table:"beam_search" key
+    with Failure _ | Sys_error _ -> None
+
+(* A copy of [s] with the optimisations [opts] holds beyond those [s] has. *)
+let reapplied s opts =
+  let k = K.copy s in
+  let applied = List.length (K.applied_opts s) in
+  let apply o =
+    match K.apply_opt k o with Ok _ -> () | Error msg -> failwith msg
+  in
+  List.iter apply (List.drop applied (decode_opts opts));
+  k
+
+(* Rounds *)
+
+(* A candidate whose estimated operations exceed this many times the fewest of
+   its round so far is not timed. *)
+let compute_ratio = 1000.
+
 let pp_opts =
   Format.(pp_print_list ~pp_sep:(fun ppf () -> pp_print_string ppf ", ") Opt.pp)
 
@@ -283,103 +388,42 @@ let binary prg =
   | Bytes lib -> lib
   | _ -> invalid_arg "a program without its binary"
 
-type samples = Codegen.samples = {
-  args : (int * int) list;
-  vars : (string * int) list;
-}
+(* A round's decision from the times of the beam's first and the round's
+   fastest. [inf -. inf] is NaN, so two infinite times stop the search. *)
+type verdict = Go_on | Stop | Stop_at_fastest
 
-(* Lowering may change a parameter's dtype. Its binding is still identified by
-   its name, or by its slot within this kernel. *)
-let scalar_key v =
-  let p = match arg v with Param p -> p | _ -> assert false in
-  match p.name with Some name -> `Name name | None -> `Slot p.slot
-
-(* The sample of the scalar [v] of a kernel. *)
-let sample samples v =
-  let found =
-    match scalar_key v with
-    | `Name name -> List.assoc_opt name samples.vars
-    | `Slot slot -> List.assoc_opt slot samples.args
-  in
-  match found with
-  | Some x -> x
-  | None -> invalid_arg (Format.asprintf "the scalar %a has no sample" pp v)
+let verdict ~min_progress ~first ~fastest =
+  if fastest >= min_progress && first -. fastest >= min_progress then Go_on
+  else if fastest < first then Stop_at_fastest
+  else Stop
 
 let beam_search ~part ~link ~time ~samples ?allow_test_size amt s =
   if amt < 1 then
     invalid_arg
       (Printf.sprintf "a beam search needs a positive width, not %d" amt);
-  let values =
-    List.map (fun v -> (scalar_key v, sample samples v)) (variables (K.ast s))
-  in
+  (* Read before the cache, so that a scalar without a sample raises. *)
+  let vars = named samples (K.ast s) in
   let allow_test_size =
-    match allow_test_size with
-    | Some allow -> allow
-    | None -> setting Setting.beam_estimate
+    Option.value allow_test_size ~default:(setting Setting.beam_estimate)
   in
-  let beam_debug = setting Setting.beam_debug in
-  let ren = K.ren s in
-  (* What a search's result is a function of, but the times it measures: the
-     kernel, the search, the renderer, its compiler, the part it times on,
-     what shapes compilation, among which the settings that pick the
-     candidates, and this library's sources. *)
-  let key =
-    String.concat "\x00"
-      ([
-         Source_digest.digest;
-         key (K.ast s);
-         string_of_int amt;
-         string_of_bool allow_test_size;
-         ren.name;
-         Helpers.Target.key ren.target;
-         Option.value (Renderer.Compiler.cachekey ren.compiler) ~default:"";
-         part;
-       ]
-      @ List.map (fun (k, v) -> k ^ "=" ^ v) (Setting.shaping ()))
-  in
-  (* A damaged entry is searched again, as one never kept. *)
-  let cached =
-    if Setting.value Setting.ignore_beam_cache then None
-    else
-      try Helpers.Diskcache.get ~table:"beam_search" key
-      with Failure _ | Sys_error _ -> None
-  in
-  match cached with
-  | Some opts ->
-      let ret = K.copy s in
-      let apply i o =
-        if i >= List.length (K.applied_opts s) then
-          match K.apply_opt ret o with Ok _ -> () | Error msg -> failwith msg
-      in
-      List.iteri apply (decode_opts opts);
-      ret
+  let key = cache_key ~part ~allow_test_size amt s in
+  match kept key with
+  | Some opts -> reapplied s opts
   | None ->
-      let value v = List.assoc (scalar_key v) values in
-      let positionals =
-        List.filter_map
-          (fun v ->
-            match arg v with
-            | Param { name = None; slot; _ } when op v = Op.Param ->
-                let sample = `Int (Bigint.of_int (value v)) in
-                Some (slot, const ~dtype:(dtype v) sample)
-            | _ -> None)
-          (variables (K.ast s))
-      in
-      let vars =
-        List.filter_map
-          (function `Name n, x -> Some (n, x) | `Slot _, _ -> None)
-          values
-      in
+      let beam_debug = setting Setting.beam_debug in
+      let positionals = positionals samples (K.ast s) in
       let min_progress = setting Setting.beam_min_progress /. 1e6 in
       let seen_libs = Hashtbl.create 256 in
       (* Candidates compile through the compiler's disk cache. *)
       let ren =
+        let ren = K.ren s in
         Renderer.with_compiler
           (Renderer.Compiler.v
              ~disassemble:(Renderer.Compiler.disassemble ren.compiler)
              (Renderer.Compiler.compile_cached ren.compiler))
           ren
       in
+      let device = ren.target.device in
       (* [f i k] applied to each kernel [k] of [ks], the [i]th, and its
          compilation, in the order the compilations end, while other domains
          compile the rest. *)
@@ -390,12 +434,13 @@ let beam_search ~part ~link ~time ~samples ?allow_test_size amt s =
           (List.mapi (fun i k -> (i, k)) ks)
       in
       (* [k]'s program linked, with the factor that scales its times up, and its
-         samples with an early stop, or [None] if its linking or timing
-         failed. *)
-      let sampled k prg ~early_stop =
+         time with an early stop, or [None] if its linking or timing failed. *)
+      let timing k prg ~early_stop =
         match
-          let prg, factor = test_size ~allow_test_size ~value prg in
-          let linked = link (timed_call ~positionals prg) in
+          let prg, factor =
+            test_size ~allow_test_size ~value:(sample samples) prg
+          in
+          let linked = link (timed_call ~device ~positionals prg) in
           ((linked, factor), time_program ~time ~vars ~early_stop ~factor linked)
         with
         | r -> Some r
@@ -419,7 +464,7 @@ let beam_search ~part ~link ~time ~samples ?allow_test_size amt s =
       (* [first] is the beam's first kernel's linked program and factor, [None]
          while the beam is [s], untimed. *)
       let rec search beam first =
-        let best = least (snd (List.hd beam)) in
+        let best = snd (List.hd beam) in
         let candidates =
           List.concat_map
             (fun (k, _) -> List.map snd (get_kernel_actions k))
@@ -427,113 +472,111 @@ let beam_search ~part ~link ~time ~samples ?allow_test_size amt s =
         in
         let n = List.length candidates in
         let timed = ref [] and least_compute_ops = ref infinity in
-        (* The fastest candidate so far, as [opts] orders them: its least sample
-           and its linked program, the only one kept past its samples. *)
+        (* The fastest candidate so far, as [opts] orders them: its kernel, its
+           time and its linked program, the only one kept past its timing. *)
         let fastest = ref None in
-        let consider i cand compiled =
-          match compiled with
-          | Some (prg, compile_et) when not (Hashtbl.mem seen_libs (binary prg))
-            ->
-              let this_compute_ops =
-                match arg (nth prg 0) with
-                | Kernel { estimates = Some e; _ } ->
-                    Bigint.to_float
-                      (sym_compile_z e.ops (fun v () -> value v) ())
-                | _ -> 0.
-              in
-              least_compute_ops := Float.min this_compute_ops !least_compute_ops;
-              (* filter out kernels that use 1000x more compute than the
-                 smallest *)
-              if !least_compute_ops *. 1000. < this_compute_ops then (
-                if setting Setting.beam_log_surpass_max then
-                  Printf.printf "too much compute. %g when least is %g\n%!"
-                    this_compute_ops !least_compute_ops)
-              else (
-                Hashtbl.add seen_libs (binary prg) ();
-                match sampled cand prg ~early_stop:(best *. 3.) with
-                | None -> ()
-                | Some (linked, samples) ->
-                    timed := (cand, samples) :: !timed;
-                    (match !fastest with
-                    | Some (t, _) when Float.compare t (least samples) <= 0 ->
-                        ()
-                    | _ -> fastest := Some (least samples, linked));
-                    let tm = Helpers.time_to_str ~w:12 (least samples) in
-                    let progress = List.length !timed in
-                    if beam_debug > 1 then
-                      Printf.printf
-                        "%7.2fs: %5d %5d uops %s compile/%s run       \
-                         %4d/%4d         %s\n\
-                         %!"
-                        (elapsed ()) i
-                        (List.length (src (nth prg 1)))
-                        (Helpers.time_to_str ~w:12 compile_et)
-                        tm progress n (K.colored_shape cand)
-                    else if debug () >= 2 then
-                      Printf.printf
-                        "\r%7.2fs: %s       %4d/%4d         %s\027[K%!"
-                        (elapsed ()) tm progress n (K.colored_shape cand))
-          | _ -> ()
+        let print_timed i cand prg compile_et tm =
+          let verbose = beam_debug > 1 in
+          if verbose || debug () >= 2 then
+            let tm = Helpers.time_to_str ~w:12 tm in
+            let progress = List.length !timed in
+            if verbose then
+              Printf.printf
+                "%7.2fs: %5d %5d uops %s compile/%s run       %4d/%4d         %s\n\
+                 %!"
+                (elapsed ()) i
+                (List.length (src (nth prg 1)))
+                (Helpers.time_to_str ~w:12 compile_et)
+                tm progress n (K.colored_shape cand)
+            else
+              Printf.printf "\r%7.2fs: %s       %4d/%4d         %s\027[K%!"
+                (elapsed ()) tm progress n (K.colored_shape cand)
+        in
+        (* Whether [prg]'s estimated operations exceed [compute_ratio] times the
+           fewest of this round's programs so far, its own counted. *)
+        let too_costly prg =
+          let ops = compute_ops samples prg in
+          least_compute_ops := Float.min ops !least_compute_ops;
+          let costly = !least_compute_ops *. compute_ratio < ops in
+          if costly && setting Setting.beam_log_surpass_max then
+            Printf.printf "too much compute. %g when least is %g\n%!" ops
+              !least_compute_ops;
+          costly
+        in
+        let time_candidate i cand prg lib compile_et =
+          Hashtbl.add seen_libs lib ();
+          match timing cand prg ~early_stop:(best *. early_stop_factor) with
+          | None -> ()
+          | Some (linked, tm) ->
+              timed := (cand, tm) :: !timed;
+              (match !fastest with
+              | Some (_, t, _) when Float.compare t tm <= 0 -> ()
+              | _ -> fastest := Some (cand, tm, linked));
+              print_timed i cand prg compile_et tm
+        in
+        (* A binary timed before is dropped before its cost is counted. *)
+        let consider i cand = function
+          | None -> ()
+          | Some (prg, compile_et) ->
+              let lib = binary prg in
+              if not (Hashtbl.mem seen_libs lib || too_costly prg) then
+                time_candidate i cand prg lib compile_et
         in
         compile candidates consider;
         let opts =
           List.stable_sort
-            (fun (_, t0) (_, t1) -> Float.compare (least t0) (least t1))
+            (fun (_, t0) (_, t1) -> Float.compare t0 t1)
             (List.rev !timed)
         in
-        (* The beam's first and the fastest, timed again in turn: a clock that
-           moved since the beam's first was timed, rounds ago, moves both. *)
-        let compared =
-          match (!fastest, first) with
-          | None, _ -> None
-          | Some (t, _), None -> Some (infinity, t)
-          | Some (t, linked), Some first ->
-              let again = time_pair ~time ~vars first linked in
-              if beam_debug > 0 then
-                Printf.printf
-                  "BEAM_SEARCH: the beam's first %s, %s before, against the \
-                   fastest %s, %s before\n\
-                   %!"
-                  (Helpers.time_to_str ~w:0 (fst again))
-                  (Helpers.time_to_str ~w:0 best)
-                  (Helpers.time_to_str ~w:0 (snd again))
-                  (Helpers.time_to_str ~w:0 t);
-              Some again
+        let report ~exiting beam =
+          if debug () >= 2 then
+            let tm = Helpers.time_to_str ~w:12 (snd (List.hd beam)) in
+            Printf.printf "\r%7.2fs: %s from %3d -> %3d actions\027[K %s\n%!"
+              (elapsed ())
+              (if exiting then Helpers.colored Green tm else tm)
+              n (List.length opts)
+              (K.colored_shape (fst (List.hd beam)))
         in
-        (* The search ends when nothing was timed, when the fastest took less
-           than [min_progress], or when it beat the beam's first by less, or not
-           at all, as two infinite times do; it then keeps the fastest alone if
-           it beat the beam's first. *)
-        let exiting, keep =
-          match compared with
-          | None -> (true, false)
-          | Some (incumbent, t) ->
-              let exiting =
-                t < min_progress || not (incumbent -. t >= min_progress)
-              in
-              (exiting, exiting && t < incumbent)
+        let stop beam =
+          report ~exiting:true beam;
+          beam
         in
-        let beam =
-          match opts with
-          | fastest :: _ when keep -> [ fastest ]
-          | _ when exiting -> beam
-          | _ -> List.filteri (fun i _ -> i < amt) opts
-        in
-        (if debug () >= 2 then
-           let tm = Helpers.time_to_str ~w:12 (least (snd (List.hd beam))) in
-           Printf.printf "\r%7.2fs: %s from %3d -> %3d actions\027[K %s\n%!"
-             (elapsed ())
-             (if exiting then Helpers.colored Green tm else tm)
-             n (List.length opts)
-             (K.colored_shape (fst (List.hd beam))));
-        if exiting then beam else search beam (Option.map snd !fastest)
+        match !fastest with
+        | None -> stop beam
+        | Some (k, tm, linked) -> (
+            (* The beam's first and the fastest, timed again in turn: a clock
+               that moved since the beam's first was timed, rounds ago, moves
+               both. *)
+            let first_tm, fastest_tm =
+              match first with
+              | None -> (infinity, tm)
+              | Some first ->
+                  let again = time_pair ~time ~vars first linked in
+                  if beam_debug > 0 then
+                    Printf.printf
+                      "BEAM_SEARCH: the beam's first %s, %s before, against \
+                       the fastest %s, %s before\n\
+                       %!"
+                      (Helpers.time_to_str ~w:0 (fst again))
+                      (Helpers.time_to_str ~w:0 best)
+                      (Helpers.time_to_str ~w:0 (snd again))
+                      (Helpers.time_to_str ~w:0 tm);
+                  again
+            in
+            match verdict ~min_progress ~first:first_tm ~fastest:fastest_tm with
+            | Go_on ->
+                let beam = List.take amt opts in
+                report ~exiting:false beam;
+                search beam (Some linked)
+            | Stop_at_fastest -> stop [ (k, tm) ]
+            | Stop -> stop beam)
       in
       (* [s] starts the beam, untimed, of an infinite time. *)
-      let k, samples = List.hd (search [ (s, [ infinity ]) ] None) in
+      let k, tm = List.hd (search [ (s, infinity) ] None) in
       Helpers.Diskcache.put ~table:"beam_search" key
         (encode_opts (K.applied_opts k));
       if beam_debug > 0 then
         Format.printf "BEAM_SEARCH: final tm=%s, applied_opts=[%a]@."
-          (Helpers.time_to_str ~w:0 (least samples))
+          (Helpers.time_to_str ~w:0 tm)
           pp_opts (K.applied_opts k);
       k
