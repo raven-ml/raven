@@ -178,13 +178,10 @@ end
 (** A compiled program's parameters, as a runtime packs them. *)
 module Tiny_elf : sig
   type param = {
-    name : string option;  (** The parameter's name, if it has one. *)
     addrspace : Dtype.addr_space;
         (** {!Dtype.Alu} for a scalar, passed as its value; any other for a
             buffer, passed as its address. *)
     dtype : Dtype.t;  (** The type of its elements. *)
-    shape : int list;
-        (** [[n]] for a buffer of [n] elements, [[]] for a scalar. *)
   }
   (** The type for the parameters of a program. *)
 

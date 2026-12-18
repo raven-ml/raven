@@ -1173,17 +1173,9 @@ let gen_kinds =
 
 let is_buffer (addrspace, _) = addrspace <> Dtype.Alu
 
-(* The parameter of [kind] in [slot]: a buffer of [slot + 1] elements or a
-   scalar, named after its slot. *)
-let elf_param slot ((addrspace, dtype) as kind) : Elf.param =
-  {
-    name = Some (Printf.sprintf "p%d" slot);
-    addrspace;
-    dtype;
-    shape = (if is_buffer kind then [ slot + 1 ] else []);
-  }
+let signature kinds =
+  List.map (fun (addrspace, dtype) : Elf.param -> { addrspace; dtype }) kinds
 
-let signature kinds = List.mapi elf_param kinds
 let layout_w = list (pair int Dtypes.dtype)
 
 (* Compiled programs *)
@@ -1191,18 +1183,12 @@ let layout_w = list (pair int Dtypes.dtype)
 let program_of case = Golden.sink (case ^ "_program.golden")
 
 (* The signature tinygrad's [TinyELF.from_program] gives a program, which the
-   golden's generator packs: each parameter's name, address space, type and
-   shape, in slot order. *)
+   golden's generator packs: each parameter's address space and type, in slot
+   order. *)
 let to_elf_signature prg : Elf.param list =
   List.map
     (fun u : Elf.param ->
-      let p = Ops.param_arg_of u in
-      {
-        name = p.name;
-        addrspace = p.addrspace;
-        dtype = Ops.dtype u;
-        shape = Shape.max_shape u;
-      })
+      { addrspace = (Ops.param_arg_of u).addrspace; dtype = Ops.dtype u })
     (Shape.kernel_params prg)
 
 let programs =

@@ -33,7 +33,9 @@ module Estimates = struct
 
   let is o u = Op.equal (op u) o
 
-  (* hardware indices are already counted in the multiplier *)
+  (* [without_specials m] is the multiplier [m] with each hardware index at 0: a
+     trip count that reads one is taken at index 0, since the multiplier already
+     counts the index's size. *)
   let without_specials = function
     | Int n -> Int n
     | Sym m ->
@@ -46,7 +48,7 @@ module Estimates = struct
   (* Counts are exact: a range bounded by a value loaded from memory runs up to
      its type's greatest count, whose products outgrow an [int]. An integer
      result is an [Int] where it fits one, else a constant node. *)
-  module X = struct
+  module Exact = struct
     let of_z z =
       if Bigint.fits_int z then Int (Bigint.to_int z) else Sym (const (`Int z))
 
@@ -64,60 +66,66 @@ module Estimates = struct
   end
 
   let add e o =
-    X.{ ops = e.ops + o.ops; lds = e.lds + o.lds; mem = e.mem + o.mem }
+    Exact.{ ops = e.ops + o.ops; lds = e.lds + o.lds; mem = e.mem + o.mem }
+
+  (* The storage an access reaches through first sources: a define, or the last
+     node, which has no source. *)
+  let rec storage u =
+    match src u with
+    | s :: _ when not (Op.Set.mem (op u) Op.Set.defines) -> storage s
+    | _ -> u
+
+  (* The nodes that compute the indices of [uops]' INDEX and SHRINK nodes. The
+     walk stops at an END or BACKEDGE, so that a loop whose result an index
+     reads still counts its body. *)
+  let indexing uops =
+    let indices u =
+      if is Op.Index u || is Op.Shrink u then List.tl (src u) else []
+    in
+    let gate x = not (is Op.End x || is Op.Backedge x) in
+    let excluded = Tbl.create 16 in
+    toposort ~calls:Skip ~gate (sink (List.concat_map indices uops))
+    |> List.iter (fun x -> Tbl.replace excluded x ());
+    excluded
 
   let of_uops ?(ignore_indexing = false) uops =
-    let flops = ref (Int 0) and lds = ref (Int 0) and mults = ref (Int 1) in
+    let flops = ref (Int 0) and lds = ref (Int 0) in
+    let mults = ref (Int 1) and mult_stack = ref [] in
     (* The ALU operations counted since [mults] last changed, which join [flops]
        as one product: under a symbolic multiplier, such as a split loop's,
        [ssimplify] then folds one term per loop body. *)
     let work = ref Bigint.zero in
     let flush () =
       if not (Bigint.equal !work Bigint.zero) then begin
-        (flops := X.(!flops + (!mults * of_z !work)));
+        (flops := Exact.(!flops + (!mults * of_z !work)));
         work := Bigint.zero
       end
     in
-    let mem = ref [] and mult_stack = ref [] and excluded = Tbl.create 16 in
-    (* The operations of indices count no flops. The walk stops at an END or
-       BACKEDGE, so that a loop's body still counts. *)
-    if ignore_indexing then begin
-      let idxs =
-        List.concat_map
-          (fun u ->
-            if is Op.Index u || is Op.Shrink u then List.tl (src u) else [])
-          uops
-      in
-      let gate x = not (is Op.End x || is Op.Backedge x) in
-      toposort ~calls:Skip ~gate (sink idxs)
-      |> List.iter (fun x -> Tbl.replace excluded x ())
-    end;
+    (* The operations of indices count no flops. *)
+    let excluded = if ignore_indexing then indexing uops else Tbl.create 0 in
     let counted u = not (Tbl.mem excluded u) in
     let bytes u dt = Int (max_numel u * Dtype.itemsize dt) in
-    let times n = X.(n * !mults) in
+    let times n = Exact.(n * !mults) in
+    (* The bytes each parameter loads and stores, apart, newest first. *)
+    let mem = ref [] in
     let access buf o =
       let same ((b, o'), _) = b == buf && Op.equal o o' in
       match List.find_opt same !mem with
       | Some (_, total) -> total
       | None ->
           let total = ref (Int 0) in
-          mem := !mem @ [ ((buf, o), total) ];
+          mem := ((buf, o), total) :: !mem;
           total
     in
     List.iter
       (fun u ->
         let o = op u in
         (if is Op.Load u || is Op.Store u then
-           let rec storage b =
-             match src b with
-             | s :: _ when not (Op.Set.mem (op b) Op.Set.defines) -> storage s
-             | _ -> b
-           in
            let buf = storage u in
            if is Op.Param buf then
              (* capped at the buffer's size, for re-reads such as a matmul's *)
              let total = access buf o and idx = nth u 0 in
-             let accessed = X.(!total + times (bytes idx (dtype idx))) in
+             let accessed = Exact.(!total + times (bytes idx (dtype idx))) in
              total := smin [ accessed; bytes buf (dtype buf) ]);
         match o with
         | Op.Range ->
@@ -129,9 +137,9 @@ module Estimates = struct
               let bound = Shape.simplify (without_after (nth u 0)) in
               let n =
                 if known_at_launch u then ssimplify bound
-                else X.of_value (vmax bound)
+                else Exact.of_value (vmax bound)
               in
-              mults := without_specials X.(!mults * n)
+              mults := without_specials Exact.(!mults * n)
         | Op.End | Op.Backedge -> (
             flush ();
             match !mult_stack with
@@ -141,24 +149,26 @@ module Estimates = struct
             | [] -> invalid_arg "an END or BACKEDGE closes no RANGE")
         | Op.Special ->
             flush ();
-            mults := X.(!mults * ssimplify (nth u 0))
+            mults := Exact.(!mults * ssimplify (nth u 0))
         | Op.Load when addrspace (nth u 0) <> Some Dtype.Reg ->
-            lds := X.(!lds + times (bytes u (dtype u)))
+            lds := Exact.(!lds + times (bytes u (dtype u)))
         | Op.Store when addrspace (nth u 0) <> Some Dtype.Reg ->
-            lds := X.(!lds + times (bytes u (dtype (nth u 1))))
+            lds := Exact.(!lds + times (bytes u (dtype (nth u 1))))
         | Op.Wmma when counted u -> (
             match arg u with
             | Wmma { dims = n, m, k; threads; _ } ->
                 let per_thread = 2 * n * m * k / threads in
                 flush ();
-                flops := X.(!flops + times (Int per_thread))
+                flops := Exact.(!flops + times (Int per_thread))
             | _ -> invalid_arg "a WMMA without its tensor core argument")
         | o when Op.Set.mem o Op.Set.alu && counted u ->
             let per = if Op.equal o Op.Mulacc then 2 else 1 in
             work := Bigint.add !work (Bigint.of_int (per * max_numel u))
         | _ -> ())
       uops;
-    let mem = List.fold_left (fun s (_, t) -> X.(s + !t)) (Int 0) !mem in
+    let mem =
+      List.fold_left (fun s (_, t) -> Exact.(s + !t)) (Int 0) (List.rev !mem)
+    in
     flush ();
     { ops = ssimplify_sint !flops; lds = !lds; mem }
 end
@@ -268,12 +278,7 @@ end
 (* Compiled programs' parameters *)
 
 module Tiny_elf = struct
-  type param = {
-    name : string option;
-    addrspace : Dtype.addr_space;
-    dtype : Dtype.t;
-    shape : int list;
-  }
+  type param = { addrspace : Dtype.addr_space; dtype : Dtype.t }
 
   let iter_sig ?(offset = 0) signature =
     let place offset p =
@@ -287,8 +292,7 @@ module Tiny_elf = struct
 
   let layout params =
     let param u =
-      let addrspace = (Ops.param_arg_of u).addrspace in
-      { name = None; addrspace; dtype = Ops.dtype u; shape = [] }
+      { addrspace = (Ops.param_arg_of u).addrspace; dtype = dtype u }
     in
     iter_sig (List.map param params)
 end
@@ -346,12 +350,12 @@ let int32_max = [ 0x8FFFFFFF; 0x8FFFFFFF; 0x8FFFFFFF ]
 let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     ?(half8 = false) ?(byte_words = false) ?(full_rate_subnormals = false)
     ?registers ?thread_registers ?private_max ?(vector_lanes = 1)
-    ?(has_local = true)
-    ?(has_shared = true) ?(global_max = int32_max) ?(local_max = int32_max)
-    ?(local_threads_max = 1024) ?(simd_threads = 32) ?global_prod_max
-    ?(shared_max = 32768) ?(async_copy = false) ?(tensor_cores = [])
-    ?(per_byte_first = 64) ?(core_threads = 16384) ?(stream_threads = 32768)
-    ?(local_workgroups = 256) ?(units = 0) ?(in_flight = 0) ?(l2 = 0)
+    ?(has_local = true) ?(has_shared = true) ?(global_max = int32_max)
+    ?(local_max = int32_max) ?(local_threads_max = 1024) ?(simd_threads = 32)
+    ?global_prod_max ?(shared_max = 32768) ?(async_copy = false)
+    ?(tensor_cores = []) ?(per_byte_first = 64) ?(core_threads = 16384)
+    ?(stream_threads = 32768) ?(local_workgroups = 256) ?(units = 0)
+    ?(in_flight = 0) ?(l2 = 0)
     ?(extra_matcher = Pattern_matcher.v (fun () -> []))
     ?(launch_members = max_int) ?(launch_args = max_int) ?(launch_locals = true)
     ?(packed_args = false) ?(code_for_op = []) ?(native = fun _ -> true)

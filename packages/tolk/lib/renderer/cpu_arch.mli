@@ -14,7 +14,7 @@
     order the compiler applies them, and [tune=CPU], the processor the code is
     tuned for. *)
 
-type t = {
+type t = private {
   machine : string;  (** The machine, as ["x86_64"]. *)
   system : string;  (** The system, as ["windows"], or [""]. *)
   cpu : string;  (** The processor, as ["x86-64-v3"] or ["native"]. *)
