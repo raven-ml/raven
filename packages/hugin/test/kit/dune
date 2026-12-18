@@ -24,15 +24,11 @@
    (run %{test} --corrected)
    (diff? test_ticks.ml test_ticks.ml.corrected))))
 
-(test
- (name test_scheme)
- (modules test_scheme)
+(tests
+ (names test_scheme test_symbol)
+ (modules test_scheme test_symbol)
  (package hugin)
- (libraries hugin.gg hugin.kit windtrap)
- (action
-  (progn
-   (run %{test} --corrected)
-   (diff? test_scheme.ml test_scheme.ml.corrected))))
+ (libraries hugin.gg hugin.kit windtrap))
 
 (test
  (name test_curve)
@@ -53,16 +49,6 @@
   (progn
    (run %{test} --corrected)
    (diff? test_dash.ml test_dash.ml.corrected))))
-
-(test
- (name test_symbol)
- (modules test_symbol)
- (package hugin)
- (libraries hugin.gg hugin.kit windtrap)
- (action
-  (progn
-   (run %{test} --corrected)
-   (diff? test_symbol.ml test_symbol.ml.corrected))))
 
 (tests
  (names test_stack test_stats)
