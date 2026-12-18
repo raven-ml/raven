@@ -1764,6 +1764,16 @@ let test_raised t =
   equal ~msg:"beside the path" (list string) before (beside path);
   if t = A_file then equal ~msg:"the path's bytes" string "old" (contents path)
 
+let test_writer_error () =
+  let path = make_file "old" in
+  removing [ path ] @@ fun () ->
+  let error = Unix.Unix_error (EIO, "fsync", Filename.dirname path) in
+  raises error (fun () ->
+      Rig_disk.try_replace path (fun fd ->
+          put "new" fd;
+          raise error));
+  equal string "old" (contents path)
+
 (* A directory at the path, holding a file, which no rename of a file
    replaces. *)
 let test_refused () =
@@ -1943,6 +1953,7 @@ let replacing =
       cases "an exception from f passes, leaving the path and its directory"
         ~id:(Format.asprintf "%a" pp_target)
         [ Absent; A_file ] test_raised;
+      test "try_replace passes through a writer's Unix error" test_writer_error;
       cases "a signal's handler runs while f runs" ~id:fst
         [ ("set", "ran in f, path"); ("raise", "raised, path") ]
         test_signal;

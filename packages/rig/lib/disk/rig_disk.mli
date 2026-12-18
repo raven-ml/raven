@@ -248,6 +248,27 @@ val replace : ?perm:int -> string -> (Unix.file_descr -> 'a) -> 'a
     Raises [Invalid_argument] if called from a callback inside a lock
     ({!descriptors}), checked as it starts, having changed nothing. *)
 
+val try_replace :
+  ?perm:int ->
+  string ->
+  (Unix.file_descr -> 'a) ->
+  ( 'a,
+    [ `File of Unix.error * string * string
+    | `Rename of Unix.error * string
+    | `Directory of Unix.error * string ] )
+  result
+(** [try_replace path f] is [Ok v] when {!replace}[ path f] returns [v]. It
+    reports the file system's errors separately from what [f] or a signal
+    handler raises, which passes unchanged.
+
+    - [Error (`File (e, call, file))] gives the arguments of the
+      [Unix.Unix_error] creating, syncing or closing the new file. [path] is
+      unchanged.
+    - [Error (`Rename (e, file))] leaves [path] unchanged and keeps the new file
+      at [file].
+    - [Error (`Directory (e, dir))] leaves the new file at [path]. The sync of
+      its directory [dir] failed. *)
+
 (** {1:borrows Borrows}
 
     A borrow of a disk buffer on the host, or on a device that addresses the

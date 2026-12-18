@@ -667,37 +667,52 @@ let rec replacing perm path dir f left =
   let temp = temp_name path in
   let stage = ref 0 in
   match Unix.openfile temp creation perm with
-  | exception Unix.Unix_error (EEXIST, _, _) when left > 1 ->
-      replacing perm path dir f (left - 1)
+  | exception Unix.Unix_error (e, call, file) when file == temp ->
+      if e = EEXIST && left > 1 then replacing perm path dir f (left - 1)
+      else Error (`File (e, call, file))
   | fd -> (
       match
         let v = f fd in
         Rig_edge_primitive.mask ();
         stage := 1;
         (try commit fd temp path dir
-         with Unix.Unix_error (_, "rename", _) when Sys.win32 ->
+         with
+         | Unix.Unix_error (_, "rename", src) when Sys.win32 && src == temp ->
            rename_again temp path);
         stage := 2;
         v
       with
       | v ->
           Rig_edge_primitive.unmask ();
-          v
+          Ok v
+      (* The stubs pass our path object back in the error. A writer's exception,
+         or a signal handler's as we unmask, must escape even when it names the
+         same call and file. *)
+      | exception Unix.Unix_error (e, call, arg)
+        when !stage = 1 && (arg == temp || arg == dir) ->
+          if arg == temp && call <> "rename" then ignore (remove temp : bool);
+          Rig_edge_primitive.unmask ();
+          if arg == dir then Error (`Directory (e, dir))
+          else if call = "rename" then Error (`Rename (e, temp))
+          else Error (`File (e, call, temp))
       | exception e ->
-          (match (!stage, e) with
-          | 0, _ ->
-              Rig_edge_primitive.mask ();
-              discard fd temp
-          | 1, Unix.Unix_error (_, "rename", _) -> ()
-          | 1, Unix.Unix_error (_, "fsync", arg) when arg == dir -> ()
-          | 1, _ -> ignore (remove temp : bool)
-          | _ -> ());
+          if !stage = 0 then (
+            Rig_edge_primitive.mask ();
+            discard fd temp)
+          else if !stage = 1 then ignore (remove temp : bool);
           Rig_edge_primitive.unmask ();
           reraise e)
 
-let replace ?(perm = 0o666) path f =
+let try_replace ?(perm = 0o666) path f =
   if Rig_edge_primitive.holds () <> 0 then
     invalid_arg
       "Rig_disk.replace: called from a signal handler, finaliser or Gc.Memprof \
        callback inside a lock of the calling thread's";
   replacing perm path (Filename.dirname path) f draws
+
+let replace ?perm path f =
+  match try_replace ?perm path f with
+  | Ok v -> v
+  | Error (`File (e, call, file)) -> raise (Unix.Unix_error (e, call, file))
+  | Error (`Rename (e, file)) -> raise (Unix.Unix_error (e, "rename", file))
+  | Error (`Directory (e, dir)) -> raise (Unix.Unix_error (e, "fsync", dir))
