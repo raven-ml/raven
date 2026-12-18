@@ -498,8 +498,7 @@ roles, as `line ~x:(num steps) ~y:(num losses) ()`. Each channel reads a scale
 found by name, and axes and legends follow from the scales. Code written for
 alpha3 has to be ported, since every mark but `image` takes channels where it
 took tensors. `title`, `grid`, `image`, `pp`, `Theme.default`, `Color.green`,
-`Color.blue` and `Color.mix` build as they were, except `grid ?gap` and
-`image ?extent`.
+`Color.blue` and `Color.mix` build as they were, except `image ?extent`.
 
 These calls build unchanged, or after the port in the next list, and now
 behave differently:
@@ -511,12 +510,23 @@ behave differently:
   `~stroke:(dim 0)` colours them apart, with a legend.
 - `title s f` aligns the title with the left edge of the data areas, where
   alpha3 centred it. ``title ~align:`Center s f`` centres it.
+- `title s f` over one cell of several in a grid sets the title as an axis
+  title, regular at the theme's size. alpha3 set every title in bold, larger
+  than axis titles, as `hugin` still sets the whole figure's.
 - `grid rows` shares every scale but its cells' positions and facets, so a
   category takes one colour in every cell under one legend. alpha3 drew each
   cell as a plot of its own, with its own legend and its palette starting at
   the first colour.
   ``share [ ("color", `Independent) ] (grid rows)`` gives each cell its own
   colour scale and legend.
+- `grid rows` lines up the data areas of each row and column, and the axis
+  titles of neighbours, and a title longer than its panel lengthens its row or
+  column. alpha3 cut the figure into equal cells, inset each plot by its own
+  labels and let a long title run into the next cell.
+- `grid ~gap` is the room between cells, in em, beyond what their axes and
+  titles take, where alpha3's was a fraction of the figure's size.
+- A y title reads from bottom to top in every format, where alpha3's PNG and
+  PDF read it from top to bottom.
 - `image px` covers 0 to its width on x and 0 to its height on y, row 0 at the
   top, with square pixels and no axes. alpha3 stretched it over the plot area
   between axes in PNG and PDF, though its doc said it kept the aspect ratio.
