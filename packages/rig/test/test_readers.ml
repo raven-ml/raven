@@ -212,12 +212,6 @@ let test_same () =
    whole cache where the system does not say which. macOS counts a perflevel's
    processors sharing an L2, two a core with Hyper-Threading. *)
 
-let sysctl name =
-  let ic = Unix.open_process_args_in "sysctl" [| "sysctl"; "-n"; name |] in
-  let v = In_channel.input_all ic in
-  ignore (Unix.close_process_in ic);
-  Option.value ~default:0 (int_of_string_opt (String.trim v))
-
 let read file =
   match In_channel.with_open_text file In_channel.input_all with
   | s -> Some (String.trim s)
@@ -285,6 +279,15 @@ let linux () =
   go 0 (0, 0)
 
 let macos () =
+  let lines, status =
+    Rig_support.with_child "/usr/sbin/sysctl" [ "-e"; "hw" ]
+      In_channel.input_lines
+  in
+  equal ~msg:"sysctl hw" Rig_support.process_status (Unix.WEXITED 0) status;
+  let fields = List.filter_map (String.split_first ~sep:"=") lines in
+  let sysctl name =
+    Option.fold ~none:0 ~some:int_of_string (List.assoc_opt name fields)
+  in
   let level i name = sysctl (Printf.sprintf "hw.perflevel%d.%s" i name) in
   let shares =
     List.init (sysctl "hw.nperflevels") (fun i ->
