@@ -29,12 +29,27 @@ type ask = Run of { from : int; upto : int } | Fresh
 (* The last cell of a run to the end. *)
 let the_end = max_int
 
+(* A run and a view of the same revision share its cells, their requests and one
+   check of the stamp. Placing earlier outputs needs only the requests, so the
+   session can let go of older documents. *)
+type revision = {
+  doc : Quill_doc.t;
+  cells : Quill_doc.cell array;
+  requests : Quill_protocol.cell array;
+  stale : bool;
+}
+
+let revision doc =
+  let cells = Array.of_list (Quill_doc.cells doc) in
+  let requests = Array.mapi (fun i -> Notebook.request doc (i + 1)) cells in
+  { doc; cells; requests; stale = Quill_doc.stale doc }
+
 (* Links of earlier runs, each with its cell's index in [against], the requests
    of the notebook when they were kept, which places them in a notebook changed
    since. [first] is the index where the runner went back to, [edited] whether
    that cell changed. A run can stop before it reaches that cell. *)
 type shelf = {
-  against : Quill_protocol.cell list;
+  against : Quill_protocol.cell array;
   kept : (int * link) list;
   first : int;
   edited : bool;
@@ -45,7 +60,7 @@ type shelf = {
    until the next run. [ran] is the requests of the notebook the links ran from,
    which places them in a notebook changed since: the links agree with its first
    cells. [past] holds the links of earlier runs below them. [target] is the
-   last cell, from 1, of the last run, in [doc]'s cells, or {!the_end}.
+   last cell, from 1, of the last run, in [current]'s cells, or {!the_end}.
    [working] holds the requests and last cell of the run in progress, before any
    edits during the run. [in_cell] holds while a cell runs. *)
 type t = {
@@ -53,15 +68,15 @@ type t = {
   lock : Mutex.t;
   changed : Condition.t;
   mutable generation : int;
-  mutable doc : Quill_doc.t;
+  mutable current : revision;
   mutable values : (string * string) list; (* Of inputs, by label. *)
   mutable child : Child.t option;
   mutable links : link list;
-  mutable ran : Quill_protocol.cell list;
+  mutable ran : Quill_protocol.cell array;
   mutable past : shelf;
   mutable target : int;
   mutable asked : ask option;
-  mutable working : (Quill_protocol.cell list * int) option;
+  mutable working : (Quill_protocol.cell array * int) option;
   mutable in_cell : int option;
   mutable stopping : bool;
   mutable late_stop : bool;
@@ -89,9 +104,6 @@ let changed t =
   Condition.broadcast t.changed;
   List.iter notify t.awaiting;
   t.awaiting <- []
-
-let requests doc =
-  List.mapi (fun i -> Notebook.request doc (i + 1)) (Quill_doc.cells doc)
 
 (* What a session shows *)
 
@@ -168,8 +180,7 @@ let shown doc c l ~stale =
    has one: the cells of [a] and [b] that a longest common subsequence pairs, by
    source and [.fails], and inside each hunk between them of as many cells on
    both sides, the cells in turn. Other cells of [a] are gone. *)
-let moves (a : Quill_protocol.cell list) (b : Quill_protocol.cell list) =
-  let a = Array.of_list a and b = Array.of_list b in
+let moves (a : Quill_protocol.cell array) (b : Quill_protocol.cell array) =
   let n = Array.length a and m = Array.length b in
   let same i j = a.(i).source = b.(j).source && a.(i).fails = b.(j).fails in
   let moved = Array.make n None in
@@ -262,13 +273,12 @@ let edited = "edited since it ran"
 let started (t : t) = t.status <> never_ran || Option.is_some t.in_cell
 
 let view_cells (t : t) =
-  let doc = t.doc in
-  let cells = Array.of_list (Quill_doc.cells doc) in
+  let { doc; cells; requests = now; stale } = t.current in
   let n = Array.length cells in
   (* Once anything ran, a cell the file stores outputs for was not run since the
      file changed, and one it stores none for was not run yet. *)
   let unrun c =
-    if not (Quill_doc.stale doc) then None
+    if not stale then None
     else if t.status = never_ran then Some (Quill_html.Stale "")
     else if stores c then
       Some (Quill_html.Stale "not run since the file changed")
@@ -291,8 +301,7 @@ let view_cells (t : t) =
   (* A value set for an input a cell read, which no run read since, makes the
      cell and the cells below it stale. *)
   let rec walk i stale blocked = function
-    | l :: links
-      when i < n && l.request = Notebook.request doc (i + 1) cells.(i) ->
+    | l :: links when i < n && l.request = now.(i) ->
         let stale =
           match stale with Some _ -> stale | None -> unset t.values l
         in
@@ -301,7 +310,6 @@ let view_cells (t : t) =
     | _ -> (i, blocked)
   in
   let k, blocked = walk 0 None None t.links in
-  let now = requests doc in
   let (live, run_at), (past, past_at) = below t ~kept:k now in
   let stale why =
     List.iter (fun (j, l) ->
@@ -330,7 +338,8 @@ let view_cells (t : t) =
          a different cell at the same position. *)
       match List.nth_opt t.links first with
       | Some l
-        when List.nth_opt t.past.against first = Some l.request
+        when first < Array.length t.past.against
+             && t.past.against.(first) = l.request
              && run_at first = past_at first ->
           name "ran again"
       | _ -> ""
@@ -353,7 +362,7 @@ let view_cells (t : t) =
           let moved = moves asked now in
           Array.get moved
       in
-      for i = List.length t.links to min upto (List.length asked) - 1 do
+      for i = List.length t.links to min upto (Array.length asked) - 1 do
         match at i with
         | None -> ()
         | Some j -> out.(j) <- { (out.(j)) with mark = Some Queued }
@@ -378,12 +387,19 @@ let view (t : t) =
           cell
     | Some cell -> strf "Running %s.%s" cell t.note
     | None
-      when t.status = never_ran && Quill_doc.stale t.doc
-           && List.exists stores (Quill_doc.cells t.doc) ->
+      when t.status = never_ran && t.current.stale
+           && Array.exists stores t.current.cells ->
         older ^ t.note
     | None -> t.status ^ t.note
   in
-  { doc = t.doc; cells; values = t.values; figures; busy = busy t; status }
+  {
+    doc = t.current.doc;
+    cells;
+    values = t.values;
+    figures;
+    busy = busy t;
+    status;
+  }
 
 (* Asking *)
 
@@ -423,16 +439,16 @@ let stop t =
     end;
   changed t
 
-(* [first_difference a b] is the first position, from 1, at which [a] and [b]
-   differ, if they do. *)
-let first_difference a b =
-  let rec go i a b =
-    match (a, b) with
-    | [], [] -> None
-    | x :: a, y :: b when x = y -> go (i + 1) a b
-    | _ -> Some i
+(* The first cell, from 1, at which the two revisions differ through [upto]. A
+   missing cell differs from a present one. *)
+let first_difference ?(upto = the_end) a b =
+  let n = min upto (Array.length a) and m = min upto (Array.length b) in
+  let rec go i =
+    if i = n && i = m then None
+    else if i = n || i = m || a.(i) <> b.(i) then Some (i + 1)
+    else go (i + 1)
   in
-  go 1 a b
+  if a == b then None else go 0
 
 (* [retarget a b k] is the cell, from 1, of the cells [b] where the cell [k] of
    the cells [a] now is, or else the nearest above it that stays. *)
@@ -447,25 +463,27 @@ let retarget a b k =
     back (min k (Array.length moved) - 1)
 
 (* Call with the lock held. *)
-let take_doc (t : t) doc =
-  t.target <- retarget (requests t.doc) (requests doc) t.target;
-  t.doc <- doc
+let take_doc t next =
+  t.target <- retarget t.current.requests next.requests t.target;
+  t.current <- next
 
 let edit t doc =
+  let next = revision doc in
   locked t @@ fun () ->
-  let before = requests t.doc and now = requests doc in
-  take_doc t doc;
-  (match first_difference before now with
+  let before = t.current.requests in
+  take_doc t next;
+  (match first_difference before next.requests with
   | Some d
     when Option.is_some t.child && t.links <> []
-         && d <= min t.target (List.length now) ->
+         && d <= min t.target (Array.length next.requests) ->
       ask t (Run { from = d; upto = t.target })
   | _ -> ());
   changed t
 
 let write ?run t doc =
+  let next = revision doc in
   locked t @@ fun () ->
-  take_doc t doc;
+  take_doc t next;
   Option.iter (fun k -> ask t (Run { from = k; upto = k })) run;
   changed t
 
@@ -516,31 +534,31 @@ let set_note t s =
   t.note <- s;
   changed t
 
-(* [shelve t doc ~kept ~edited] keeps the first [kept] links on the runner and
-   saves the rest with earlier runs' outputs at their places in [doc]. Call with
-   the lock held. *)
-let shelve t doc ~kept ~edited =
-  let now = requests doc in
+(* [shelve t book ~kept ~edited] keeps the first [kept] links on the runner and
+   saves the rest with earlier runs' outputs at their places in [book]. Call
+   with the lock held. *)
+let shelve t book ~kept ~edited =
+  let now = book.requests in
   let (live, _), (past, _) = below t ~kept now in
   t.past <- { against = now; kept = live @ past; first = kept; edited };
   t.links <- List.take kept t.links;
   t.ran <- now
 
-(* [replace t doc ~libraries why] replaces the runner with a fresh one. *)
-let replace t doc ~libraries why =
+(* [replace t book ~libraries why] replaces the runner with a fresh one. *)
+let replace t book ~libraries why =
   let old =
     locked t @@ fun () ->
     let old = t.child in
     t.child <- None;
     t.late_stop <- false;
-    shelve t doc ~kept:0 ~edited:false;
+    shelve t book ~kept:0 ~edited:false;
     changed t;
     old
   in
   Option.iter Child.close old;
   let started =
     Result.bind (t.runner libraries) (fun runner ->
-        Notebook.spawn ~runner ~libraries doc)
+        Notebook.spawn ~runner ~libraries book.doc)
   in
   match started with
   | Error e ->
@@ -553,10 +571,10 @@ let replace t doc ~libraries why =
           changed t);
       true
 
-(* [prepare t doc ~libraries ask] readies the runner for [ask]: a fresh one, or
+(* [prepare t book ~libraries ask] readies the runner for [ask]: a fresh one, or
    the one there, gone back to the restore point. It is [false] when nothing can
    run. *)
-let prepare t doc ~libraries ask =
+let prepare t book ~libraries ask =
   let reusable =
     match (ask, t.child) with
     | Run { from; _ }, Some child when Child.libraries child = libraries ->
@@ -564,14 +582,10 @@ let prepare t doc ~libraries ask =
     | _ -> None
   in
   match reusable with
-  | None -> replace t doc ~libraries ""
+  | None -> replace t book ~libraries ""
   | Some (k, child) -> (
       let ran = List.length t.links in
-      let differs =
-        first_difference
-          (List.take ran (requests doc))
-          (List.map (fun l -> l.request) t.links)
-      in
+      let differs = first_difference ~upto:ran book.requests t.ran in
       let from = Option.fold ~none:k ~some:(min k) differs in
       (* A run starts at the latest at the first stale cell. *)
       let stale =
@@ -584,17 +598,19 @@ let prepare t doc ~libraries ask =
       if from > ran then true
       else
         let sources =
-          List.map (fun (c : Quill_doc.cell) -> c.source) (Quill_doc.cells doc)
+          Array.fold_right
+            (fun (c : Quill_doc.cell) acc -> c.source :: acc)
+            book.cells []
         in
         match Child.restore child ~cell:from ~cells:sources with
         | Ok (Restored { kept; moved }) ->
             locked t (fun () ->
-                shelve t doc ~kept ~edited:(differs = Some (kept + 1));
+                shelve t book ~kept ~edited:(differs = Some (kept + 1));
                 t.note <- moved_note kept moved;
                 changed t);
             true
         | Ok (Replace why) ->
-            replace t doc ~libraries (strf " In a fresh runner: %s." why)
+            replace t book ~libraries (strf " In a fresh runner: %s." why)
         | Ok _ -> false
         | Error e ->
             Child.kill child;
@@ -626,27 +642,24 @@ let away (i : Quill_protocol.input) =
 let before_cell = ref ignore
 let after_cell = ref ignore
 
-(* [run_cells t doc child ~upto] runs the cells below the runner's links, one by
-   one, to the cell [upto], until one fails or stops, or something else is asked
-   for. *)
-let rec run_cells t doc child ~upto =
-  let cells = Quill_doc.cells doc in
+(* [run_cells t book child ~upto] runs the cells below the runner's links, one
+   by one, to the cell [upto], until one fails or stops, or something else is
+   asked for. *)
+let rec run_cells t (book : revision) child ~upto =
+  let cells = book.cells in
   let i = List.length t.links + 1 in
   let last = match List.rev t.links with l :: _ -> Some l | [] -> None in
   let blocked =
-    match last with
-    | Some l -> blocks doc (List.nth cells (i - 2)) l
-    | None -> false
+    match last with Some l -> blocks book.doc cells.(i - 2) l | None -> false
   in
   if blocked then set_status t (strf "Cell %d failed." (i - 1))
-  else if i > List.length cells then set_status t "Ran every cell."
+  else if i > Array.length cells then set_status t "Ran every cell."
   else if i > upto then set_status t (strf "Ran to cell %d." upto)
   else begin
-    let c = List.nth cells (i - 1) in
     let off = match last with Some l -> l.off | None -> [] in
     let link =
       {
-        request = Notebook.request doc i c;
+        request = book.requests.(i - 1);
         values = [];
         outputs = [];
         inputs = [];
@@ -664,16 +677,12 @@ let rec run_cells t doc child ~upto =
       if t.stopping || t.closed then `Stopped
       else if Option.is_some t.asked then `Asked
       else
-        match
-          first_difference
-            (List.take i (requests doc))
-            (List.take i (requests t.doc))
-        with
+        match first_difference ~upto:i book.requests t.current.requests with
         | Some d -> `Changed d
         | None -> begin
             let link = { link with values = t.values } in
             t.links <- t.links @ [ link ];
-            t.ran <- requests doc;
+            t.ran <- book.requests;
             t.in_cell <- Some i;
             changed t;
             let unstop = t.late_stop in
@@ -685,10 +694,10 @@ let rec run_cells t doc child ~upto =
     | `Stopped -> set_status t (strf "Stopped before cell %d." i)
     | `Asked -> ()
     | `Changed d -> set_status t (strf "Cell %d changed during the run." d)
-    | `Run (unstop, link) -> run_link t doc child i link ~unstop ~upto
+    | `Run (unstop, link) -> run_link t book child i link ~unstop ~upto
   end
 
-and run_link t doc child i link ~unstop ~upto =
+and run_link t book child i link ~unstop ~upto =
   let values = link.values in
   let start = Unix.gettimeofday () in
   let progress (shown : Child.shown) =
@@ -736,19 +745,19 @@ and run_link t doc child i link ~unstop ~upto =
           if not t.stopping then
             t.status <- strf "The runner died in cell %d: %s." i e;
           changed t)
-  | Ok _ -> if continue then run_cells t doc child ~upto
+  | Ok _ -> if continue then run_cells t book child ~upto
 
-let execute t doc ask ~upto =
+let execute t (book : revision) ask ~upto =
   set_note t "";
-  match Declaration.libraries doc with
+  match Declaration.libraries book.doc with
   | Error es ->
       set_status t
         (String.concat "\n"
            (List.map (Format.asprintf "%a" Quill_doc.pp_error) es))
   | Ok libraries -> (
-      if prepare t doc ~libraries ask then
+      if prepare t book ~libraries ask then
         match t.child with
-        | Some child -> run_cells t doc child ~upto
+        | Some child -> run_cells t book child ~upto
         | None -> ())
 
 let rec work t =
@@ -764,15 +773,15 @@ let rec work t =
         let upto = match a with Run { upto; _ } -> upto | Fresh -> the_end in
         t.asked <- None;
         t.target <- upto;
-        t.working <- Some (requests t.doc, upto);
+        t.working <- Some (t.current.requests, upto);
         t.stopping <- false;
         changed t;
-        Some (a, t.doc, upto)
+        Some (a, t.current, upto)
   in
   match asked with
   | None -> ()
-  | Some (a, doc, upto) ->
-      (try execute t doc a ~upto
+  | Some (a, book, upto) ->
+      (try execute t book a ~upto
        with exn -> set_status t ("quill failed: " ^ Printexc.to_string exn));
       locked t (fun () ->
           t.working <- None;
@@ -782,18 +791,19 @@ let rec work t =
       work t
 
 let create ~runner doc =
+  let current = revision doc in
   let t =
     {
       runner;
       lock = Mutex.create ();
       changed = Condition.create ();
       generation = 0;
-      doc;
+      current;
       values = [];
       child = None;
       links = [];
-      ran = requests doc;
-      past = { against = []; kept = []; first = 0; edited = false };
+      ran = current.requests;
+      past = { against = [||]; kept = []; first = 0; edited = false };
       target = 0;
       asked = None;
       working = None;
