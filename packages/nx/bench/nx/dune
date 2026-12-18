@@ -4,7 +4,6 @@
  (libraries
   nx
   nx_array
-  nx_cpu
   nx_io
   nx_io_unix
   nx_kernel

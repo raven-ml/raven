@@ -32,8 +32,8 @@ type row = {
   make : check:bool -> Rig.t -> prepared;
       (** Its operands on the device, the call checked where [check]. *)
   spec : string;
-      (** The computation as compare.py reads it, its fields separated by
-          spaces, a shape's extents by [x] and axes by [,]:
+      (** The computation as bench_metal.exe compare prints it, its fields
+          separated by spaces, a shape's extents by [x] and axes by [,]:
           [loop OP DTYPE SHAPE], [reduce DTYPE MONOID SHAPE AXES],
           [scan DTYPE MONOID SHAPE AXIS],
           [contract DTYPE BDTYPE ACC OUT BATCH M N K LALB], a's dtype then b's,

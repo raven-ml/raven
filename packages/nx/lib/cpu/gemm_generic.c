@@ -23,7 +23,7 @@
    on every product. It was measured for x86-64's baseline with glibc,
    where each fused multiply-add is a call of the C library's fma: on a
    performance core of fudge they run 1.4 GFLOP/s of float32 and 1.3 of
-   float64, against the 151 GB/s its memcpy moves (floor-copy-256K-1t).
+   float64, against the 151 GB/s a memcpy of 256 KiB moves on that core.
    Another target or C library runs them at its own speed. */
 #define SPEED 0.01
 

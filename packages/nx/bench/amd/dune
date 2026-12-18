@@ -1,7 +1,7 @@
 ; bench_amd.exe holds the AMD rows against this machine's baseline;
 ; bench_amd.exe verify checks the suite's rows and times nothing;
 ; bench_amd.exe gate prints their device times and floors, and
-; bench_amd.exe compare their idle times for compare.py. The alias checks
+; bench_amd.exe compare their idle times for a comparison. The alias checks
 ; every row once, then times them.
 
 (executable

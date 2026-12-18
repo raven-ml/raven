@@ -7,24 +7,22 @@
    fixed count of its row's calls, about 2 ms of their floors divided by the
    row's slowness, issued one after another into the same destinations, and
    waits for the last: its time is theirs, each call's submission included, and
-   its name ends with [/xC], its C calls. Each row has a floor case,
-   [floor/copy-N/xC], the copy of its N bytes by nx.metal, timed alike.
-   [bench_metal.exe verify [PATTERN...]] makes each row, or each whose name
-   contains a pattern, and checks its result against nx.cpu's, once: a loop's
-   bits, a contraction's within its bound, then a contraction's GPU time against
-   its estimate on the M1 Max, an attention's bits or within its bound. It times
-   nothing else, and a trial's setup checks nothing. [bench_metal.exe compare]
-   times the rows for compare.py, which times MLX and PyTorch alike and
-   interleaves them (see Compare). [bench_metal.exe first] prints the times of a
-   process's first calls, each to its end: opening GPU 0 with nx.metal's
-   metallib, a float32 contraction of 64 rows, columns and terms, that call
-   again, a float16 one, of another family, a float32 scan of squares along
-   1024^2's rows and one of exps down its columns, with Metal's cache as the
-   machine holds it: warm once the machine has run them. [bench_metal.exe cold]
-   times one call of a contraction and one of a copy, each after the GPU idles,
-   against the margin plan.ml states for a GPU's low clock. [bench_metal.exe
-   launches [PATTERN...]] prints the launches of one call of each row, or of
-   each whose name starts with a pattern.
+   its name ends with [/xC], its C calls. [bench_metal.exe verify [PATTERN...]]
+   makes each row, or each whose name contains a pattern, and checks its result
+   against nx.cpu's, once: a loop's bits, a contraction's within its bound, then
+   a contraction's GPU time against its estimate on the M1 Max, an attention's
+   bits or within its bound. It times nothing else, and a trial's setup checks
+   nothing. [bench_metal.exe compare] times the rows for a comparison that times
+   MLX and PyTorch alike and interleaves them (see Compare). [bench_metal.exe
+   first] prints the times of a process's first calls, each to its end: opening
+   GPU 0 with nx.metal's metallib, a float32 contraction of 64 rows, columns and
+   terms, that call again, a float16 one, of another family, a float32 scan of
+   squares along 1024^2's rows and one of exps down its columns, with Metal's
+   cache as the machine holds it: warm once the machine has run them.
+   [bench_metal.exe cold] times one call of a contraction and one of a copy,
+   each after the GPU idles, against the margin plan.ml states for a GPU's low
+   clock. [bench_metal.exe launches [PATTERN...]] prints the launches of one
+   call of each row, or of each whose name starts with a pattern.
 
    Calls are timed chained: each starts once the one before has ended, so a
    row's time is one call's, never several calls overlapping. rig.metal runs
@@ -53,8 +51,8 @@ let device () =
   | Error e -> failwith e
 
 (* A submission's 3 µs at 400 GB/s: a call of fewer bytes takes a submission's
-   time whatever its bytes (the floor cases' copies of 8 bytes to 256 KiB take
-   2.8 to 3.5 µs a call). *)
+   time whatever its bytes (nx.metal's copies of 8 bytes to 256 KiB take 2.8 to
+   3.5 µs a call). *)
 let submission_bytes = 1_200_000
 
 (* Calls a case issues for [bytes] a call, a call taking [slow] times its floor,
@@ -114,20 +112,6 @@ let case (r : Rows.row) =
   T.Bench.bench_with_setup ~setup (name r.name count)
     (fun (p : Rows.prepared) -> calls p.run p.wait ~count)
 
-(* The floors: a copy of each count of bytes a row moves. *)
-let floors =
-  let bytes =
-    List.sort_uniq compare (List.map (fun (r : Rows.row) -> r.bytes) Rows.all)
-  in
-  List.map
-    (fun n ->
-      let setup () = Rows.copy_floor (warmed_device ~slow:1 n) n in
-      let count = count n in
-      T.Bench.bench_with_setup ~setup
-        (name (Printf.sprintf "floor/copy-%d" n) count)
-        (fun (run, wait) -> calls run wait ~count))
-    bytes
-
 (* Checks the rows whose names contain one of [patterns], every row without any,
    each once the rows before it are collected, so that their buffers are freed
    before it makes its own. *)
@@ -162,8 +146,8 @@ let verify patterns =
    bench_metal.exe compare ROW row|floor makes the row's call, or its floor's
    copy, and prints [ready]. Then, for each line [COUNT] it reads, it issues
    COUNT calls back to back from an idle GPU and prints [s] and their seconds,
-   separated by a tab, until its input ends. compare.py holds the protocol and
-   interleaves these measurements with its references'. *)
+   separated by a tab, until its input ends. A comparison interleaves these
+   measurements with its references'. *)
 
 type side = Row | Floor
 
@@ -287,4 +271,4 @@ let () =
       in
       exit
         (T.Cli.main ~config ~argv:Sys.argv ~name:"nx_metal"
-           (List.map case Rows.all @ floors))
+           (List.map case Rows.all))

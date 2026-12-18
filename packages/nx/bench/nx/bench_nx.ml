@@ -4,11 +4,10 @@
   ---------------------------------------------------------------------------*)
 
 (* nx's per-call costs above the array layer, each row what a user calls: an
-   operation on one-element host values, its kernel called as nx calls it and
-   directly, a decode step's cache update, a view, creations, an operation
-   over two devices, reading a value's shape and its array, placing,
-   operations beside and under interpretations, an npz save and a TIFF
-   load.
+   operation on one-element host values, a decode step's cache update, a view,
+   creations, an operation over two devices, reading a value's shape and its
+   array, placing, operations beside and under interpretations, an npz save and
+   a TIFF load.
 
    Each row builds its inputs in its setup, in the worker that times it, so
    that a worker holds one row's inputs. *)
@@ -29,23 +28,6 @@ let host n = filled D.Float32 [| n |] 1.
 let one () = host 1
 let on_host x = Nx.place Nx.Host.on x
 
-(* A float32 add's program. *)
-let add_f32 =
-  let f = D.Any D.Float32 in
-  Nx_kernel.Prog.of_node ~ins:[| f; f |] (Op2 (Binary Add, 0, 1))
-
-(* K1's steps over nx.array and nx.cpu, the kernel called statically: the floor
-   [dispatch/add-1]'s indirect call is judged against. *)
-let add_direct a =
-  let l = A.layout a in
-  let dst =
-    A.v D.Float32 l (Rig.Buffer.create (A.device a) (D.bytes D.Float32 1))
-  in
-  let loads : Nx_kernel.load iarray = [| Plain a; Plain a |] in
-  match Nx_cpu.map add_f32 ~dsts:[| A.Any dst |] loads with
-  | Done -> Nx.Repr.of_array Nx.Host.v dst
-  | refusal -> A.refused "add-1-direct" refusal [ A.Any dst; A.Any a ]
-
 let chain half n =
   let rec go k x = if k = 0 then x else go (k - 1) (Nx.add x half) in
   go n (Nx.zeros D.Float32 [| 1 |])
@@ -62,48 +44,6 @@ let kv_cache () =
   let pos = on_host (Nx.scalar D.Int64 2048L) in
   (ref cache, row, Nx.[ A; A; D (pos, 1); A ])
 
-(* A float32 sine of [x] built as an operation once, as an interpreter that
-   evaluates a program holds it. *)
-let sin_op x : ((float, D.float32_elt, Nx.host) Nx.t * unit) Nx.Prim.t =
-  let prog =
-    Nx_kernel.Prog.of_node ~ins:[| D.Any D.Float32 |]
-      (Op1 (Unary Sin, D.Any D.Float32, 0))
-  in
-  Map
-    {
-      layout = Nx_array.Layout.contiguous (Iarray.of_array (Nx.shape x));
-      prog;
-      outs = Nx.Prim.[ D.Float32 ];
-      loads = [| Plain x |];
-      at = None;
-    }
-
-(* The sum of [xs], float32 arrays of one shape, built as one map of an
-   output and a load each, as a compiler fusing maps or a derivative builds
-   one. *)
-let sum_op xs : ((float, D.float32_elt, Nx.host) Nx.t * unit) Nx.Prim.t =
-  let n = Array.length xs and f = D.Any D.Float32 in
-  let nodes =
-    List.init n (fun k -> Nx_kernel.Prog.In k)
-    @ List.init (n - 1) (fun i ->
-          let acc = if i = 0 then 0 else n + i - 1 in
-          Nx_kernel.Prog.Op2 (Binary Add, acc, i + 1))
-  in
-  let prog =
-    Nx_kernel.Prog.v
-      ~ins:(Iarray.init n (fun _ -> f))
-      (Iarray.of_list nodes)
-      ~outs:[| List.length nodes - 1 |]
-  in
-  Map
-    {
-      layout = Nx_array.Layout.contiguous (Iarray.of_array (Nx.shape xs.(0)));
-      prog;
-      outs = Nx.Prim.[ D.Float32 ];
-      loads = Iarray.map (fun x -> Nx.Prim.Plain x) (Iarray.of_array xs);
-      at = None;
-    }
-
 let dispatch_rows =
   Thumper.group "dispatch"
     [
@@ -113,18 +53,7 @@ let dispatch_rows =
           Nx.Repr.read ~by:"bench" x A.layout);
       Thumper.bench_with_setup "add-1" ~setup:one (fun x -> Nx.add x x);
       Thumper.bench_with_setup "sin-1" ~setup:one Nx.sin;
-      Thumper.bench_with_setup "prim-eval-sin-1"
-        ~setup:(fun () -> sin_op (one ()))
-        (fun op -> fst (Nx.Prim.eval ~by:"bench" op));
-      Thumper.bench_with_setup "add-1-direct"
-        ~setup:(fun () -> Option.get (Nx.Repr.array ~by:"bench" (one ())))
-        add_direct;
       Thumper.bench_with_setup "less-1" ~setup:one (fun x -> Nx.less x x);
-      Thumper.bench_with_setup "where-1"
-        ~setup:(fun () ->
-          let x = one () in
-          (Nx.less x x, x))
-        (fun (b, x) -> Nx.where b x x);
       Thumper.bench_with_setup "cast-1" ~setup:one (Nx.cast D.Float64);
       Thumper.bench_with_setup "reshape-1" ~setup:one (Nx.reshape [| 1; 1 |]);
       Thumper.bench_with_setup "get-1-of-4x4"
@@ -229,17 +158,17 @@ let small_rows =
         step;
     ]
 
-(* Elementwise operations of one element to past the caches: an add at
-   float32, float16 and bfloat16, a where, host creations (a fill and two
-   ranges), adds of a transposed operand, of a row broadcast along a
-   matrix and of one element a row broadcast along each row of a batch of
-   8 x 512 x 512, a where between two such operands, as the derivative of
-   a maximum along each row takes, and a float64 pow of 16K elements, a
-   costly kind whose threads follow its call's price. *)
+(* Elementwise operations of one element to past the caches: an add at float32,
+   float16 and bfloat16, a where, host creations (a fill and a range), adds of a
+   transposed operand, of a row broadcast along a matrix and of one element a
+   row broadcast along each row of a batch of 8 x 512 x 512, a where between two
+   such operands, as the derivative of a maximum along each row takes, and a
+   float64 pow of 16K elements, a costly kind whose threads follow its call's
+   price. *)
 let elementwise_rows =
   let m = 1 lsl 20 in
   let sizes = [ (1, "1"); (4096, "4K"); (m, "1M") ] in
-  let add name dt =
+  let add name dt sizes =
     List.map
       (fun (n, size) ->
         Thumper.bench_with_setup
@@ -258,23 +187,19 @@ let elementwise_rows =
   in
   let square () = filled D.Float32 [| 1024; 1024 |] 1. in
   Thumper.group "elementwise"
-    (add "f32" D.Float32 @ add "f16" D.Float16 @ add "bf16" D.Bfloat16
+    ((* dispatch/add-1 is the float32 add of one element. *)
+     add "f32" D.Float32 (List.tl sizes)
+    @ add "f16" D.Float16 sizes
+    @ add "bf16" D.Bfloat16 sizes
     @ List.map where sizes
     @ [
         Thumper.bench "full-f32-1M" (fun () ->
             on_host (Nx.full D.Float32 [| m |] 1.5));
         Thumper.bench "arange-i64-1M" (fun () ->
             on_host (Nx.arange D.Int64 0 m 1));
-        Thumper.bench "arange-f32-1M" (fun () ->
-            on_host (Nx.arange D.Float32 0 m 1));
         Thumper.bench_with_setup "add-f32-1M-transposed"
           ~setup:(fun () -> (Nx.transpose (square ()), square ()))
           (fun (t, y) -> Nx.add t y);
-        Thumper.bench_with_setup "map-sum-24-f32-64K"
-          ~setup:(fun () ->
-            let x () = filled D.Float32 [| 1 lsl 16 |] 1. in
-            sum_op (Array.init 23 (fun _ -> x ())))
-          (fun op -> fst (Nx.Prim.eval ~by:"bench" op));
         Thumper.bench_with_setup "add-f32-1M-broadcast"
           ~setup:(fun () -> (square (), filled D.Float32 [| 1024 |] 1.))
           (fun (x, row) -> Nx.add x row);
@@ -519,29 +444,6 @@ let draw x = Nx.Repr.array ~by:"bench" (Nx.place Nx.Host.on x)
 (* A key and a float32 parameter of shape [s] filled with [v]. *)
 let keyed s v () = (key (), filled D.Float32 s v)
 
-(* The draws' floor: nx.cpu's Threefry called directly over 1M counters under
-   one broadcast key, the one block per element that bits and uniform compute,
-   without the counters' and words' arithmetic around it. *)
-let threefry_operands () =
-  let counters = A.of_array D.Uint64 [| mib |] (Array.init mib Int64.of_int) in
-  let one_key =
-    Option.get
-      (A.move (A.Move.Broadcast [| mib |])
-         (A.of_array D.Uint64 [| 1 |] [| 0L |]))
-  in
-  (counters, one_key)
-
-let threefry =
-  let u = D.Any D.Uint64 in
-  Nx_kernel.Prog.of_node ~ins:[| u; u |] (Op2 (Binary Threefry, 0, 1))
-
-let threefry_direct (c, one_key) =
-  let dst = A.create (A.device c) D.Uint64 [| mib |] in
-  let loads : Nx_kernel.load iarray = [| Plain c; Plain one_key |] in
-  match Nx_cpu.map threefry ~dsts:[| A.Any dst |] loads with
-  | Done -> dst
-  | refusal -> A.refused "threefry-1M-direct" refusal [ A.Any dst; A.Any c ]
-
 (* An epoch's order at TESSERA v2's size, 1.4e10 examples in 204 rounds:
    16K positions across an epoch's end, each keyed by its epoch, as
    [Nx.Rng.permute]'s doc composes it. *)
@@ -558,8 +460,6 @@ let epoch_order key p =
 let rng_rows =
   Thumper.group "rng"
     [
-      Thumper.bench_with_setup "threefry-1M-direct" ~setup:threefry_operands
-        threefry_direct;
       Thumper.bench_with_setup "bits-1M" ~setup:key (fun key ->
           draw (Nx.Rng.bits ~key [| mib |]));
       Thumper.bench_with_setup "uniform-f32-1M" ~setup:key (fun key ->
@@ -600,10 +500,9 @@ let rng_rows =
         (fun (key, p) -> draw (epoch_order key p));
     ]
 
-(* Contractions, each beside its kernel called directly, so that the
-   frontend's cost over it shows: squares, from 4³, summed in lane order,
-   through those a call's fixed cost and its choice of hardware decide, and a
-   decode step's one row against a weight stored as [n × k]. *)
+(* Contractions: squares, from 4³, summed in lane order, through those a call's
+   fixed cost and its choice of hardware decide, and a decode step's one row
+   against a weight stored as [n × k]. *)
 
 let matrix dt s = filled dt s 1.
 
@@ -611,36 +510,10 @@ let matrix dt s = filled dt s 1.
 let pair dt sa sb v () = (filled dt sa v, filled dt sb v)
 let matmul (a, b) = Nx.Repr.array ~by:"bench" (Nx.matmul a b)
 
-(* [make]'s operands as arrays, and the product of those into a new [s]
-   float32 array by nx.cpu's kernel. *)
-let direct_operands make () =
-  let a, b = make () in
-  let plain x : Nx_kernel.operand =
-    { array = A.Any (Option.get (Nx.Repr.array ~by:"bench" x)); scale = None }
-  in
-  (plain a, plain b)
-
-let contract_direct ~contracting s (a, b) =
-  let dst = A.create Rig.host D.Float32 s in
-  match
-    Nx_cpu.contract ~batch:[||] ~contracting ~segments:None
-      ~acc:(D.Any D.Float32) ~dst ~init:None a b
-  with
-  | Done -> dst
-  | refusal -> A.refused "contract-direct" refusal [ A.Any dst ]
-
-let direct name ~contracting s make =
-  Thumper.bench_with_setup name
-    ~setup:(direct_operands make)
-    (contract_direct ~contracting s)
-
 let matmul_rows n =
   let operands = pair D.Float32 [| n; n |] [| n; n |] 1. in
   let name = Printf.sprintf "matmul-f32-%d" n in
-  [
-    Thumper.bench_with_setup name ~setup:operands matmul;
-    direct (name ^ "-direct") ~contracting:[| (1, 0) |] [| n; n |] operands;
-  ]
+  [ Thumper.bench_with_setup name ~setup:operands matmul ]
 
 (* Nx.dot of two matrices, the product Nx.matmul times beside it. *)
 let dot_rows =
@@ -658,8 +531,6 @@ let decode_rows =
   [
     Thumper.bench_with_setup "einsum-f32-m1x4096x4096" ~setup:f32
       (einsum rows_by_weight);
-    direct "einsum-f32-m1x4096x4096-direct" ~contracting:[| (1, 1) |]
-      [| 1; 4096 |] f32;
     Thumper.bench_with_setup "einsum-bf16-m1x5120x2880"
       ~setup:(pair D.Bfloat16 [| 1; 2880 |] [| 5120; 2880 |] 1.)
       (einsum rows_by_weight);
@@ -755,8 +626,6 @@ let tile_rows =
   let f32 = pair D.Float32 [| 4; 64 |] [| 64; 64 |] 1. in
   [
     Thumper.bench_with_setup "matmul-f32-4x64x64" ~setup:f32 matmul;
-    direct "matmul-f32-4x64x64-direct" ~contracting:[| (1, 0) |] [| 4; 64 |]
-      f32;
     Thumper.bench_with_setup "matmul-f64-4x64x64"
       ~setup:(pair D.Float64 [| 4; 64 |] [| 64; 64 |] 1.)
       matmul;

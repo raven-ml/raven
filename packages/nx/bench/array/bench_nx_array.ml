@@ -3,11 +3,10 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* The array layer's own costs, each row beside the floor that bounds it: the
-   store rule and the conversions a kernel runs per element, against loops of
-   the same bytes; movements and the coalescer; the per-op cost of an array
-   kernel over rig's buffer; the door; and bulk element access against the OCaml
-   and Bigarray allocations it fills. *)
+(* The array layer's own costs, each row beside the floor that bounds it:
+   movements and the coalescer; the per-op cost of an array kernel over rig's
+   buffer; the door; and bulk element access against the OCaml and Bigarray
+   allocations it fills. *)
 
 module A = Nx_array
 module D = Nx_array.Dtype
@@ -33,148 +32,20 @@ let one () = A.of_array f32 [| 1 |] [| 1. |]
 let rank4 : int iarray = [| 2; 3; 4; 5 |]
 let no_alloc = [ Thumper.Budget.at_most ~metric:Thumper.Metric.alloc_words 0. ]
 
-(* Dtypes *)
-
-type ('v, 's) vec = ('v, 's, Bigarray.c_layout) A1.t
-type f32 = (float, Bigarray.float32_elt) vec
-type f64 = (float, Bigarray.float64_elt) vec
-type u16 = (int, Bigarray.int16_unsigned_elt) vec
-type u8 = (int, Bigarray.int8_unsigned_elt) vec
-type i32 = (int32, Bigarray.int32_elt) vec
-
-external f32_to_f16 : f32 -> u16 -> unit = "nx_array_bench_f32_to_f16"
-[@@noalloc]
-
-external f16_to_f32 : u16 -> f32 -> unit = "nx_array_bench_f16_to_f32"
-[@@noalloc]
-
-external f32_to_bf16 : f32 -> u16 -> unit = "nx_array_bench_f32_to_bf16"
-[@@noalloc]
-
-external bf16_to_f32 : u16 -> f32 -> unit = "nx_array_bench_bf16_to_f32"
-[@@noalloc]
-
-external f32_to_e4m3fn : f32 -> u8 -> unit = "nx_array_bench_f32_to_e4m3fn"
-[@@noalloc]
-
-external e4m3fn_to_f32 : u8 -> f32 -> unit = "nx_array_bench_e4m3fn_to_f32"
-[@@noalloc]
-
-external f32_to_e5m2 : f32 -> u8 -> unit = "nx_array_bench_f32_to_e5m2"
-[@@noalloc]
-
-external e5m2_to_f32 : u8 -> f32 -> unit = "nx_array_bench_e5m2_to_f32"
-[@@noalloc]
-
-external f32_to_e2m1fn : f32 -> u8 -> unit = "nx_array_bench_f32_to_e2m1fn"
-[@@noalloc]
-
-external e2m1fn_to_f32 : u8 -> f32 -> unit = "nx_array_bench_e2m1fn_to_f32"
-[@@noalloc]
-
-external f64_to_f16 : f64 -> u16 -> unit = "nx_array_bench_f64_to_f16"
-[@@noalloc]
-
-external f64_to_i32 : f64 -> i32 -> unit = "nx_array_bench_f64_to_i32"
-[@@noalloc]
-
-external f64_to_e4m3fn : f64 -> u8 -> unit = "nx_array_bench_f64_to_e4m3fn"
-[@@noalloc]
-
-external floor_f32_to_u16 : f32 -> u16 -> unit
-  = "nx_array_bench_floor_f32_to_u16"
-[@@noalloc]
-
-external floor_f32_to_u8 : f32 -> u8 -> unit = "nx_array_bench_floor_f32_to_u8"
-[@@noalloc]
-
-external floor_u16_to_f32 : u16 -> f32 -> unit
-  = "nx_array_bench_floor_u16_to_f32"
-[@@noalloc]
-
-external floor_u8_to_f32 : u8 -> f32 -> unit = "nx_array_bench_floor_u8_to_f32"
-[@@noalloc]
-
-external floor_f64_to_u16 : f64 -> u16 -> unit
-  = "nx_array_bench_floor_f64_to_u16"
-[@@noalloc]
-
-external floor_f64_to_i32 : f64 -> i32 -> unit
-  = "nx_array_bench_floor_f64_to_i32"
-[@@noalloc]
-
 (* A vector of 1 Mi elements over a rig host buffer, which starts on a page as
    an array's does: a loop's speed can depend on where its data starts. *)
 let vec k =
   B.export (B.create Rig.host (mib * Bigarray.kind_size_in_bytes k)) k
 
 let float32 = Bigarray.float32
-let float64 = Bigarray.float64
 
-(* 1 Mi values drawn uniformly from [-bound, bound], the same in every trial.
-   [bound] defaults to 100: normal in every float format but e2m1fn, which takes
-   8 to stay mostly in range. *)
-let values ?(bound = 100.) k =
+(* 1 Mi values drawn uniformly from [-100, 100], the same in every trial. *)
+let values k =
   let st = Random.State.make [| 32 |] and x = vec k in
   for i = 0 to mib - 1 do
-    A1.unsafe_set x i (Random.State.float st (2. *. bound) -. bound)
+    A1.unsafe_set x i (Random.State.float st 200. -. 100.)
   done;
   x
-
-(* [f] from the values in [k] into a vector of [k']. *)
-let convert ?bound name k k' f =
-  row name (fun () -> (values ?bound k, vec k')) (fun (x, y) -> f x y)
-
-(* [f] from the codes [codes] stores from the binary32 values into a vector of
-   [k]. *)
-let decode ?bound name k' ~codes k f =
-  let setup () =
-    let c = vec k' in
-    codes (values ?bound float32) c;
-    (c, vec k)
-  in
-  row name setup (fun (c, y) -> f c y)
-
-let dtype_rows =
-  let u16 = Bigarray.int16_unsigned and u8 = Bigarray.int8_unsigned in
-  let of_float name dt =
-    Thumper.bench ("of_float-" ^ name) (fun () ->
-        D.of_float dt (Thumper.black_box 0.1))
-  in
-  Thumper.group "dtype"
-    [
-      of_float "f32" f32;
-      of_float "f16" D.Float16;
-      of_float "bf16" D.Bfloat16;
-      of_float "e4m3fn" D.Float8_e4m3fn;
-      of_float "i32" D.Int32;
-      of_float "u8" D.Uint8;
-      convert "f32-to-f16-1M" float32 u16 f32_to_f16;
-      convert "f32-to-bf16-1M" float32 u16 f32_to_bf16;
-      convert "floor-f32-to-u16-1M" float32 u16 floor_f32_to_u16;
-      decode "f16-to-f32-1M" u16 ~codes:f32_to_f16 float32 f16_to_f32;
-      decode "bf16-to-f32-1M" u16 ~codes:f32_to_bf16 float32 bf16_to_f32;
-      decode "floor-u16-to-f32-1M" u16 ~codes:f32_to_f16 float32
-        floor_u16_to_f32;
-      convert "f32-to-e4m3fn-1M" float32 u8 f32_to_e4m3fn;
-      convert "f32-to-e5m2-1M" float32 u8 f32_to_e5m2;
-      convert ~bound:8. "f32-to-e2m1fn-1M" float32 u8 f32_to_e2m1fn;
-      convert "floor-f32-to-u8-1M" float32 u8 floor_f32_to_u8;
-      decode "e4m3fn-to-f32-1M" u8 ~codes:f32_to_e4m3fn float32 e4m3fn_to_f32;
-      decode "e5m2-to-f32-1M" u8 ~codes:f32_to_e5m2 float32 e5m2_to_f32;
-      decode ~bound:8. "e2m1fn-to-f32-1M" u8 ~codes:f32_to_e2m1fn float32
-        e2m1fn_to_f32;
-      decode "floor-u8-to-f32-1M" u8 ~codes:f32_to_e4m3fn float32
-        floor_u8_to_f32;
-      convert "f64-to-f16-1M" float64 u16 f64_to_f16;
-      convert "f64-to-e4m3fn-1M" float64 u8 f64_to_e4m3fn;
-      convert "floor-f64-to-u16-1M" float64 u16 floor_f64_to_u16;
-      convert "f64-to-i32-1M" float64 Bigarray.int32 f64_to_i32;
-      convert "floor-f64-to-i32-1M" float64 Bigarray.int32 floor_f64_to_i32;
-      row "floor-copy-f32-1M"
-        (fun () -> (values float32, vec float32))
-        (fun (x, y) -> A1.blit x y);
-    ]
 
 (* Movements and layouts, of a rank-4 layout of 120 elements. *)
 
@@ -345,8 +216,8 @@ let door_rows =
 
 (* Element and bulk access over 1 Mi float32 elements, each beside the
    allocation it fills or the copy that bounds it. Narrow floats store and load
-   1 Mi values drawn as the dtype rows draw them. Copies of sub-byte views and
-   of windows take the shapes their names give. *)
+   1 Mi values drawn uniformly from [-100, 100]. Copies of sub-byte views and of
+   windows take the shapes their names give. *)
 let access_rows =
   let n = mib in
   let host x = A.of_array f32 [| n |] (Array.make n x) in
@@ -443,31 +314,6 @@ let access_rows =
           y);
     ]
 
-(* Copies to a device, here the host, with no kernel: the bytes a layout
-   reaches, between its first and last position, or a view's elements alone
-   where they are fewer, as for a column. *)
-let column () =
-  let m = 1024 in
-  let a = A.of_array f32 [| m; m |] (Array.make (m * m) 1.5) in
-  let all = { M.start = 0; count = m; step = 1 } in
-  let first = { M.start = 0; count = 1; step = 1 } in
-  Option.get (A.move (M.Slice [| all; first |]) a)
-
-let placement_rows =
-  let n = mib in
-  Thumper.group "placement"
-    [
-      row "to_device-f32-1" one (A.to_device Rig.host);
-      row "to_device-f32-1M"
-        (fun () -> A.of_array f32 [| n |] (Array.make n 1.5))
-        (A.to_device Rig.host);
-      row "to_device-transposed-512x512"
-        (fun () ->
-          transpose (A.of_array f32 [| 512; 512 |] (Array.make (512 * 512) 1.5)))
-        (A.to_device Rig.host);
-      row "to_device-column-1024x1024" column (A.to_device Rig.host);
-    ]
-
 (* A kernel after device work: a submit on Late writes [z], and the door waits
    for it under its claims before the kernel runs. Beside it, the submit and the
    wait alone, and the kernel over the same operands with nothing pending. *)
@@ -551,13 +397,11 @@ let () =
   exit
   @@ Thumper.run "nx_array"
        [
-         dtype_rows;
          move_rows;
          layout_rows;
          array_rows;
          door_rows;
          access_rows;
-         placement_rows;
          kernel_rows;
          kinds_rows;
        ]

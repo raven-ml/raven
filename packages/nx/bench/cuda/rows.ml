@@ -6,8 +6,8 @@
 (* The CUDA rows: each prepares its operands on the GPU, checks its result once,
    and gives the run to time, with the floor kernel that moves its bytes in its
    directions where it is memory-bound. A row of nx.cuda's kernels has a spec,
-   which bench_cuda.exe compare hands to compare.py, so that PyTorch times
-   the same computation. *)
+   which bench_cuda.exe compare prints, so that PyTorch can time the same
+   computation. *)
 
 module S = Nx_cuda_support
 module D = Nx_array.Dtype
@@ -53,8 +53,7 @@ type spec =
       axis : int;
     }
   | Loop of { op : string; dtype : D.any; shape : int array }
-      (** The loop compare.py knows by [op], over [dtype] operands of
-          [shape]. *)
+      (** The loop named [op], over [dtype] operands of [shape]. *)
   | Sort of {
       dtype : D.any;
       shape : int array;
@@ -69,8 +68,8 @@ type spec =
       (** A numbering of the rows of int64 keys of [[n; w]], in \[0,
           [range]). *)
   | Move of { op : string; dtype : D.any }
-      (** The gather, scatter, assembly or fold compare.py knows by [op] (the
-          moves' ROWS.md), of [dtype] elements. *)
+      (** The gather, scatter, assembly or fold named [op] (the moves' ROWS.md),
+          of [dtype] elements. *)
   | Fft of { kind : string; dtype : D.any; shape : int array; axes : int list }
       (** A forward transform ["c2c"], ["r2c"] or ["c2r"] (the inverse of a
           real one) along [axes] of an operand of the complex [dtype] or of
@@ -81,10 +80,10 @@ type spec =
       shape : int array;
       mode : string;
     }
-      (** A matrix routine compare.py knows by [routine] on [dtype] operands
-          of [shape] (batch, then the matrix's extents; a solve's right-hand
-          sides last), with [mode] ["values"], ["vectors"] or ["complete"]
-          for its vectors. *)
+      (** A matrix routine named [routine] on [dtype] operands of [shape]
+          (batch, then the matrix's extents; a solve's right-hand sides last),
+          with [mode] ["values"], ["vectors"] or ["complete"] for its vectors.
+      *)
   | Attention of {
       dtype : D.any;
       b : int;
@@ -112,8 +111,8 @@ let ints sep xs = String.concat sep (List.map string_of_int xs)
 let dims shape = ints "x" (Array.to_list shape)
 let layout_name = function `K -> "k" | `Free -> "f"
 
-(* [s] as compare.py reads it: its kind, then its fields separated by
-   spaces, a shape's extents by [x] and axes by [,]:
+(* [s] as bench_cuda.exe compare prints it: its kind, then its fields separated
+   by spaces, a shape's extents by [x] and axes by [,]:
 
    contract DTYPE ACC OUT BATCH M N K LALB   (LALB: kk, kf, fk or ff)
    reduce DTYPE MONOID SHAPE AXES
@@ -1899,13 +1898,13 @@ let probe_contracts =
   @ [ kf f64 1 4096 4096; kf f64 8 4096 4096; kf ~batch:256 f64 64 64 64 ]
   @ [ kf c64 1024 1024 1024 ]
 
-(* The bench's suite: floors, contractions, reductions, scans and loops, an
-   attention on the matrix units under a mask, one of a row a head, and one on
-   fused multiply-adds, and a large matrix and a batch of each factorization,
-   solve and eigendecomposition. *)
+(* The bench's suite: contractions, reductions, scans and loops, an attention on
+   the matrix units under a mask, one of a row a head, and one on fused
+   multiply-adds, and a large matrix and a batch of each factorization, solve
+   and eigendecomposition. *)
 let all =
   let batch = [| 64; 256; 256 |] and large = [| 1; 4096; 4096 |] in
-  floors @ contracts @ reductions @ loops
+  contracts @ reductions @ loops
   @ D.
       [
         attention_row (Any Float16) "causal" mid;
@@ -1923,9 +1922,10 @@ let all =
         matrix_row Eigh (Any Float32) batch;
       ]
 
-(* What compare and gate also time: every family against PyTorch. *)
+(* What compare and gate also time: the floors, and every family against
+   PyTorch. *)
 let compared =
   let more r = not (List.exists (fun x -> x.name = r.name) all) in
-  all
+  floors @ all
   @ List.filter more
       (probe_contracts @ sorts @ moves @ transforms @ matrices @ attentions)

@@ -1,6 +1,6 @@
 ; bench_metal.exe holds the Metal rows against this machine's baseline;
 ; bench_metal.exe verify checks each row's result and times nothing;
-; bench_metal.exe compare times the rows for compare.py. bench_metal.exe
+; bench_metal.exe compare times the rows for a comparison. bench_metal.exe
 ; first prints the times of a process's first calls, which only a fresh
 ; process shows, with Metal's cache as the machine holds it;
 ; bench_metal.exe cold checks the margin for a GPU's low clock. The alias

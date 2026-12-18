@@ -7,7 +7,7 @@
    fixed count of times behind a hold and returns once they are done: its wall
    time is their span on the GPU and a submission's round trip. [bench_cuda.exe
    gate] prints the device times themselves, and [bench_cuda.exe compare] the
-   idle times of the rows that PyTorch can time too (compare.py). *)
+   idle times of the rows that PyTorch can time too. *)
 
 module S = Nx_cuda_support
 module D = Nx_array.Dtype
@@ -65,7 +65,7 @@ let host =
    after it agree within 1%. Then:
 
    - idle: the median of 30 measurements, each of enough runs to span 10 ms of
-   the GPU's time, after the GPU idled 20 ms, as compare.py times PyTorch, so
+   the GPU's time, after the GPU idled 20 ms, as a comparison times PyTorch, so
    that both run in the same power state; a run longer than 100 ms runs alone
    in a measurement, measured as often as 3 s of runs allow, at least 5
    times;
@@ -82,10 +82,10 @@ let host =
    bench_cuda.exe compare [PATTERN...]
 
    prints, for each selected row with a spec, its name, its idle time in
-   microseconds and its spec, separated by tabs: what compare.py reads. A
-   row whose runs a hold cannot queue, as a call of more launches than the
-   stream holds behind it, is timed from the host instead, each run
-   submitted and waited for, and adds a fourth field, [wall]. *)
+   microseconds and its spec, separated by tabs: what a comparison reads. A row
+   whose runs a hold cannot queue, as a call of more launches than the stream
+   holds behind it, is timed from the host instead, each run submitted and
+   waited for, and adds a fourth field, [wall]. *)
 
 let strf = Printf.sprintf
 let span = 10e-3

@@ -6,11 +6,11 @@
 (* The AMD rows against this machine's baseline. A call runs a row's kernel
    behind a hold a fixed number of times, about 2 ms of the GPU ({!runs}), and
    returns once they are done: its wall time is their span on the GPU and a
-   submission's round trip.
-   [bench_amd.exe gate] prints the device times themselves, [bench_amd.exe
-   compare] the idle times of the rows that PyTorch can time too (compare.py),
-   and [bench_amd.exe verify] each row's check alone, which the bench alias runs
-   once over the suite's rows before timing them: a trial checks nothing.
+   submission's round trip. [bench_amd.exe gate] prints the device times
+   themselves, [bench_amd.exe compare] the idle times of the rows that PyTorch
+   can time too, and [bench_amd.exe verify] each row's check alone, which the
+   bench alias runs once over the suite's rows before timing them: a trial
+   checks nothing.
 
    A row whose kernel nx.amd declines fails the suite, as a wrong result fails
    verify; gate, compare and verify print it as declined and go on. *)
@@ -52,11 +52,6 @@ let call_span = 2e-3
    baseline. *)
 let runs =
   [
-    ("floor/launch", 3774);
-    ("floor/submission", 1134);
-    ("floor/copy-256MB", 2);
-    ("floor/read-256MB", 5);
-    ("floor/wmma-bf16-peak", 1);
     ("contract/bfloat16-256x256x256", 239);
     ("contract/bfloat16-4096x4096x4096", 1);
     ("contract/float32-256x256x256", 153);
@@ -220,8 +215,8 @@ let config = Thumper.Config.(warmup 0. default)
 
    - idle: the median of 30 measurements, each of enough runs to span 10 ms of
    the GPU's time, after the GPU idled 20 ms and then ran the row unmeasured
-   until two clocks read 50 ms apart agree within 1%, 300 ms at most, as
-   compare.py times PyTorch, which runs 300 ms, reading no clock: the clock that
+   until two clocks read 50 ms apart agree within 1%, 300 ms at most, as a
+   comparison times PyTorch, which runs 300 ms, reading no clock: the clock that
    idling lowered climbs back, where a 10 ms span alone would run at the idle
    clock; a run longer than 100 ms runs alone in a measurement, after one
    unmeasured run, measured as often as 3 s of runs allow, at least 5 times;
@@ -238,7 +233,7 @@ let config = Thumper.Config.(warmup 0. default)
 
    prints, for each selected row with a spec, its name, its idle time in
    microseconds, its floor kernel's idle time in microseconds ([-] for a row
-   with none) and its spec, separated by tabs: what compare.py reads. A row
+   with none) and its spec, separated by tabs: what a comparison reads. A row
    nx.amd declines prints [declined] in place of its times. A row whose runs a
    hold cannot queue is timed from the host instead, each run submitted and
    waited for, and adds a fifth field, [wall]. *)

@@ -75,11 +75,12 @@
 #define TEMPS 4
 
 /* The most bytes a slot holds. Slots of half apply.c's NX_CPU_SLOT ran
-   faster on both machines: on the M1 Max map-add-f32-1M took 23.6 us in 8
-   KiB slots, 33.5 in 16 and 27.6 in 4; on kimchi map-6-f32-1M 52.2 us in 8
-   KiB, 57.3 in 16. Larger slots evict the slots later nodes read again:
-   in a simulated 48 KiB L1, map-6-f32-1M in 16 KiB slots took 3% fewer
-   instructions and missed on 57% more writes. */
+   faster on both machines: on the M1 Max a fused add of 1M float32 took
+   23.6 us in 8 KiB slots, 33.5 in 16 and 27.6 in 4; on kimchi a fused map
+   of six nodes over 1M float32 took 52.2 us in 8 KiB, 57.3 in 16. Larger
+   slots evict the slots later nodes read again: in a simulated 48 KiB L1,
+   that map in 16 KiB slots took 3% fewer instructions and missed on 57%
+   more writes. */
 #define SLOT (8 * 1024)
 
 /* The most bytes an arena's slots take, past which each is cut to its

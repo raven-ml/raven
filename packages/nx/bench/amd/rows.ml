@@ -8,7 +8,7 @@
    calls nx.amd's kernel once, and gives the run to time, with the floor kernel
    that moves its bytes in its directions where it is memory-bound, and the
    check of its result. A row of nx.amd's kernels has a spec, which
-   bench_amd.exe compare hands to compare.py, so that PyTorch times the same
+   bench_amd.exe compare prints, so that PyTorch can time the same
    computation. *)
 
 module S = Nx_amd_support
@@ -67,8 +67,7 @@ type spec =
       axis : int;
     }
   | Loop of { op : string; dtype : D.any; shape : int array }
-      (** The loop compare.py knows by [op], over [dtype] operands of [shape].
-      *)
+      (** The loop named [op], over [dtype] operands of [shape]. *)
   | Sort of {
       dtype : D.any;
       shape : int array;
@@ -83,8 +82,8 @@ type spec =
       (** A numbering of the rows of int64 keys of [[n; w]], in \[0, [range]).
       *)
   | Move of { op : string; dtype : D.any }
-      (** The gather, scatter, assembly or fold compare.py knows by [op] (the
-          moves' ROWS.md), of [dtype] elements. *)
+      (** The gather, scatter, assembly or fold named [op] (the moves' ROWS.md),
+          of [dtype] elements. *)
   | Fft of { kind : string; dtype : D.any; shape : int array; axes : int list }
       (** A forward transform ["c2c"], ["r2c"] or ["c2r"] (the inverse of a real
           one) along [axes] of an operand of the complex [dtype] or of its real
@@ -95,10 +94,10 @@ type spec =
       shape : int array;
       mode : string;
     }
-      (** A matrix routine compare.py knows by [routine] on [dtype] operands of
-          [shape] (batch, then the matrix's extents; a solve's right-hand sides
-          last), with [mode] ["values"], ["vectors"] or ["complete"] for its
-          vectors. *)
+      (** A matrix routine named [routine] on [dtype] operands of [shape]
+          (batch, then the matrix's extents; a solve's right-hand sides last),
+          with [mode] ["values"], ["vectors"] or ["complete"] for its vectors.
+      *)
   | Attention of {
       dtype : D.any;
       b : int;
@@ -126,8 +125,8 @@ let ints sep xs = String.concat sep (List.map string_of_int xs)
 let dims shape = ints "x" (Array.to_list shape)
 let layout_name = function `K -> "k" | `Free -> "f"
 
-(* [s] as compare.py reads it: its kind, then its fields separated by spaces, a
-   shape's extents by [x] and axes by [,]:
+(* [s] as bench_amd.exe compare prints it: its kind, then its fields separated
+   by spaces, a shape's extents by [x] and axes by [,]:
 
    contract DTYPE ACC OUT BATCH M N K LALB (LALB: kk, kf, fk or ff) reduce DTYPE
    MONOID SHAPE AXES scan DTYPE MONOID SHAPE AXIS loop OP DTYPE SHAPE sort DTYPE
@@ -2062,13 +2061,6 @@ let compared =
    path stay in {!compared}. *)
 let suite_names =
   [
-    (* floors: a launch, a submission, a copy and a read past the caches,
-       the matrix units' peak *)
-    "floor/launch";
-    "floor/submission";
-    "floor/copy-256MB";
-    "floor/read-256MB";
-    "floor/wmma-bf16-peak";
     (* contractions: small and large tiles, packed layouts, SIMT, batches,
        each matrix unit's dtype family, gemv's dtypes and its read of
        1.1 GB, a few rows, long sums, A @ x, windows, an integer sum *)
