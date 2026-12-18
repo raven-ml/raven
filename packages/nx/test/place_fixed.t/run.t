@@ -1,17 +1,14 @@
 place_fixed takes a walk of fixed arrays only. One compiles to a function of
 any placement; a walk that reaches positions of a parameter fails to compile.
 
-  $ for d in $(echo "$OCAMLPATH" | tr ':' ' '); do
-  >   if [ -f "$d/nx/META" ]; then nx=$d/nx; fi
-  > done
-  $ ocamlc_nx () {
-  >   ocamlc -I $nx -I $nx/array -I $nx/kernel "$@"
-  > }
+  $ ocaml -noinit include_args.ml > include.args
+  $ ocamlc_nx () { ocamlc -args include.args "$@"; }
   $ ocamlc_nx -c walk.ml
 
 A walk of fixed arrays:
 
-  $ ocamlc_nx -i accepted.ml
+  $ ocamlc_nx -i accepted.ml > accepted.mli
+  $ tr -d '\r' < accepted.mli
   val steps : Nx.host Walk.steps
   val on : 'a Nx.Placement.t -> 'b Walk.steps -> 'a Walk.steps
   val placed : Nx.Host.d Walk.steps
