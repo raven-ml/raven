@@ -123,15 +123,9 @@ let tokenizer name = (List.assoc name law_tokenizers) ()
 
 (* Pretrained tokenizers, each loaded once per worker. A download that is
    missing skips the test. *)
-let load model =
-  Fixture.with_tokenizer_file model (fun path ->
-      match of_string (Fixture.contents path) with
-      | Ok t -> t
-      | Error msg -> failf "failed to load %s: %s" path msg)
-
 let pretrained_fixtures =
   List.map
-    (fun model -> (model, fixture (fun () -> load model)))
+    (fun model -> (model, fixture (fun () -> Fixture.tokenizer model)))
     [ "gpt2"; "bert_base"; "llama"; "roberta_base"; "llama3"; "gpt_oss" ]
 
 let pretrained model = (List.assoc model pretrained_fixtures) ()
@@ -141,13 +135,7 @@ let parity_documents corpus =
   let text =
     Fixture.read (Filename.concat "support/parity" (corpus ^ ".txt"))
   in
-  let join current = String.concat "\n" (List.rev current) in
-  let rec split docs current = function
-    | [] -> List.rev (join current :: docs)
-    | "====" :: rest -> split (join current :: docs) [] rest
-    | line :: rest -> split docs (line :: current) rest
-  in
-  split [] [] (String.split_on_char '\n' text)
+  Fixture.documents text
 
 (* [text] repeated to at least [length] bytes. *)
 let repeat text length =

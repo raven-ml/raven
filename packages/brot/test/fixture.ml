@@ -3,71 +3,66 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Locating the data files the tests read. Paths are relative to
-   packages/brot/test: the build directory comes first, so that files declared
-   as dune dependencies win, then the source tree, which is where files that are
-   downloaded rather than committed live. *)
-
 open Windtrap
 
-let locate relative =
-  let candidates =
-    relative
-    ::
-    (match Sys.getenv_opt "DUNE_SOURCEROOT" with
-    | Some root ->
-        [ Filename.concat root (Filename.concat "packages/brot/test" relative) ]
-    | None -> [])
+(* Dune runs the tests beside their fixtures. Windtrap's [dune exec] replay
+   starts in the caller's directory. Pick one tree for the whole run. *)
+let resolve =
+  match Sys.getenv_opt "DUNE_SOURCEROOT" with
+  | Some root when not (Sys.file_exists "support/parity") ->
+      Filename.concat (Filename.concat root "packages/brot/test")
+  | _ -> Fun.id
+
+let read path = In_channel.with_open_bin (resolve path) In_channel.input_all
+
+(* A corpus is split on lines of [====]. Keep any final newline in the last
+   document unless the caller has removed it for a golden. *)
+let documents text =
+  let join current = String.concat "\n" (List.rev current) in
+  let rec split docs current = function
+    | [] -> List.rev (join current :: docs)
+    | "====" :: rest -> split (join current :: docs) [] rest
+    | line :: rest -> split docs (line :: current) rest
   in
-  List.find_opt Sys.file_exists candidates
+  split [] [] (String.split_on_char '\n' text)
 
-let contents path = In_channel.with_open_bin path In_channel.input_all
-
-let read relative =
-  match locate relative with
-  | None -> failf "missing fixture %s" relative
-  | Some path -> contents path
-
-(* Pretrained tokenizers. A test reads the full file bench/download_data.sh
-   writes when it is there, as on CI. Without it, a tokenizer whose licence
-   allows a copy in the repository is read from the one
-   test/gen/trim_parity_tokenizers.py writes, which encodes the parity corpora,
-   and the texts it lists, as the full file does; a test that needs one of the
-   others skips, saying why. *)
-
-let downloaded =
-  [
-    ("llama", "its model card states no licence");
-    ("llama3", "the Llama 3.2 Community License binds whoever redistributes it");
-  ]
-
-let full_file name = Filename.concat "../bench/data" (name ^ ".json")
-
-let tokenizer_file name =
-  if List.mem_assoc name downloaded then full_file name
+(* Prefer the downloaded tokenizer to the file trimmed to the parity corpora by
+   gen/trim_parity_tokenizers.py. Only the two tokenizers without a checked-in
+   copy may skip when the download is missing. *)
+let find_tokenizer name =
+  let file = name ^ ".json" in
+  let path = Filename.concat "../bench/data" file in
+  if Sys.file_exists (resolve path) then Ok path
   else
-    match locate (full_file name) with
-    | Some path -> path
-    | None -> Filename.concat "support/tokenizers" (name ^ ".json")
-
-(* A downloaded tokenizer is optional, so that a fresh checkout still has a
-   green test suite. Setting BROT_REQUIRE_FIXTURES turns its absence into a
-   failure, which is what CI wants: there, a skipped parity test is a hole in
-   the gate. *)
-let with_tokenizer_file name f =
-  let path = tokenizer_file name in
-  match (locate path, List.assoc_opt name downloaded) with
-  | Some path, _ -> f path
-  | None, None -> failf "missing fixture %s" path
-  | None, Some licence ->
+    let missing licence =
       let run =
         Printf.sprintf
           "packages/brot/bench/download_data.sh (not committed: %s)" licence
       in
       if Sys.getenv_opt "BROT_REQUIRE_FIXTURES" = None then
-        skip ~reason:(Printf.sprintf "%s is missing; run %s" path run) ()
+        Error (Printf.sprintf "%s is missing; run %s" path run)
       else
-        failf "%s is missing and BROT_REQUIRE_FIXTURES is set; run %s" path run
+        failwith
+          (Printf.sprintf
+             "%s is missing and BROT_REQUIRE_FIXTURES is set; run %s" path run)
+    in
+    match name with
+    | "llama" -> missing "its model card states no licence"
+    | "llama3" ->
+        missing "the Llama 3.2 Community License binds whoever redistributes it"
+    | _ -> Ok (Filename.concat "support/tokenizers" file)
+
+let tokenizer_file name =
+  match find_tokenizer name with
+  | Ok path -> path
+  | Error reason -> skip ~reason ()
+
+let load path =
+  match Brot.of_string (read path) with
+  | Ok t -> t
+  | Error msg -> failwith (Printf.sprintf "%s: %s" path msg)
+
+let tokenizer name = load (tokenizer_file name)
 
 (* Executors *)
 

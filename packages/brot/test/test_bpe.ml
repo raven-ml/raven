@@ -30,11 +30,6 @@ let characters text =
   in
   go 0 []
 
-let load path =
-  match of_string (Fixture.contents path) with
-  | Ok t -> t
-  | Error msg -> failf "%s: %s" path msg
-
 let quoted = Gen.with_pp (fun ppf s -> Format.fprintf ppf "%S" s)
 let words list = Gen.of_list ~pp:(fun ppf s -> Format.fprintf ppf "%S" s) list
 let capacities = Gen.of_list ~pp:Format.pp_print_int [ 1; 4; 16; 4096; 262144 ]
@@ -293,12 +288,12 @@ let test_full_table () =
 
 (* gpt2's vocabulary and merges, under each capacity, on real text. *)
 let test_real_text () =
-  Fixture.with_tokenizer_file "gpt2" @@ fun path ->
+  let path = Fixture.tokenizer_file "gpt2" in
   let model = file_model path in
   let vocab =
     Hashtbl.fold (fun token id acc -> (token, id) :: acc) model.ids []
   in
-  let pre = pre_tokenizer (load path) in
+  let pre = pre_tokenizer (Fixture.load path) in
   let make cache_capacity =
     bpe ?pre ~vocab ~merges:model.merges ~cache_capacity ()
   in
@@ -530,8 +525,8 @@ let batch_rows t docs =
 let phi4_law =
   let loaded =
     lazy
-      (Fixture.with_tokenizer_file "phi4" (fun path ->
-           (load path, phi4_reference (file_model path))))
+      (let path = Fixture.tokenizer_file "phi4" in
+       (Fixture.load path, phi4_reference (file_model path)))
   in
   prop ~count:60 "encodes phi4's text as its pattern's pieces merged by rank"
     (quoted
@@ -698,7 +693,7 @@ let random_docs n =
   List.init n (fun _ -> doc ())
 
 let test_crossing_entry () =
-  Fixture.with_tokenizer_file "mistral" @@ fun path ->
+  let path = Fixture.tokenizer_file "mistral" in
   let json =
     match Jsont_bytesrw.decode_string Jsont.json (Fixture.read path) with
     | Ok json -> json

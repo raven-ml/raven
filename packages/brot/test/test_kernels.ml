@@ -1010,10 +1010,8 @@ let test_stray_lead_byte =
       ("\xC3 x\x80 y", "\xEF\xBF\xBD x\xEF\xBF\xBD y");
     ]
     (fun (text, decoded) ->
-      Fixture.with_tokenizer_file "llama" (fun path ->
-          match Brot.of_string (Fixture.contents path) with
-          | Error e -> failf "%s: %s" path e
-          | Ok tok -> equal string decoded (Brot.decode tok (ids tok text))))
+      let tok = Fixture.tokenizer "llama" in
+      equal string decoded (Brot.decode tok (ids tok text)))
 
 (* A cache grows to hold the vocabulary's short entries, then doubles while the
    kernels fill it, from their stores and from OCaml's, under the tables the
@@ -1128,10 +1126,8 @@ let test_released_state () =
 let law ~text ~cover name reference =
   let loaded =
     lazy
-      (Fixture.with_tokenizer_file name (fun path ->
-           match Brot.of_string (Fixture.contents path) with
-           | Ok tok -> (tok, reference (reference_of path))
-           | Error e -> failf "%s: %s" path e))
+      (let path = Fixture.tokenizer_file name in
+       (Fixture.load path, reference (reference_of path)))
   in
   prop ~count:300
     (Printf.sprintf

@@ -47,16 +47,6 @@ let rand_int bound =
        (Int64.logand (rand64 ()) 0x7FFFFFFFFFFFFFFFL)
        (Int64.of_int bound))
 
-(* Files, resolved as the parity suite resolves them. *)
-
-let read_file path =
-  let ic = open_in_bin path in
-  Fun.protect
-    ~finally:(fun () -> close_in ic)
-    (fun () -> really_input_string ic (in_channel_length ic))
-
-let read_opt path = if Sys.file_exists path then Some (read_file path) else None
-
 (* Output: a sequence of values in full when it is short, and otherwise its
    length and the digest of its values' bytes, so the dump stays small while
    covering megabytes. Digesting bytes, rather than the printed values, keeps
@@ -347,18 +337,6 @@ let adversarial =
       (Printf.sprintf "random_pieces_%d" i, random_pieces (50 + rand_int 1500)))
   @ batch_alignments @ chunk_seams
 
-(* The parity corpora, whole and split into their documents. *)
-
-let documents text =
-  let lines = String.split_on_char '\n' text in
-  let join current = String.concat "\n" (List.rev current) in
-  let rec split docs current = function
-    | [] -> List.rev (join current :: docs)
-    | "====" :: rest -> split (join current :: docs) [] rest
-    | line :: rest -> split docs (line :: current) rest
-  in
-  split [] [] lines
-
 (* Synthetic byte-level models, always present. The alphabet mapping is the
    fixed GPT-2 one, restated here because the library does not expose the
    encoding direction. *)
@@ -599,41 +577,22 @@ let args () =
 
 let () =
   let against_stdin, (k, n) = args () in
-  let fixture name = read_opt (Filename.concat "support/parity" name) in
-  let data name = read_opt (Filename.concat "../bench/data" name) in
-  let file_tok name =
-    let path = Fixture.tokenizer_file name in
-    if not (Sys.file_exists path) then None
-    else
-      match Brot.of_string (Fixture.contents path) with
-      | Ok tok -> Some tok
-      | Error _ -> None
+  let corpus name = Fixture.read ("support/parity/" ^ name ^ ".txt") in
+  let with_documents name =
+    let text = corpus name in
+    (name, text)
+    :: List.mapi
+         (fun i d -> (Printf.sprintf "%s.%d" name i, d))
+         (Fixture.documents text)
   in
   let texts =
-    List.concat
-      [
-        (match fixture "sample.txt" with
-        | None -> []
-        | Some text ->
-            ("sample", text)
-            :: List.mapi
-                 (fun i d -> (Printf.sprintf "sample.%d" i, d))
-                 (documents text));
-        (match fixture "edge_cases.txt" with
-        | None -> []
-        | Some text ->
-            ("edge_cases", text)
-            :: List.mapi
-                 (fun i d -> (Printf.sprintf "edge_cases.%d" i, d))
-                 (documents text));
-        (match fixture "unicode_code.txt" with
-        | None -> []
-        | Some text -> [ ("unicode_code", text) ]);
-        (match data "wiki_64k.txt" with
-        | None -> []
-        | Some text -> [ ("wiki_64k", text) ]);
-        adversarial;
+    with_documents "sample"
+    @ with_documents "edge_cases"
+    @ [
+        ("unicode_code", corpus "unicode_code");
+        ("wiki_64k", Fixture.read "../bench/data/wiki_64k.txt");
       ]
+    @ adversarial
   in
   let tokenizer = ref (-1) in
   let mine j = (!tokenizer + j) mod n = k - 1 in
@@ -649,17 +608,11 @@ let () =
     if mine (List.length texts) then dump_batch tok name (List.map snd texts)
   in
   let from_file name =
-    match file_tok name with
-    | Some tok -> run name tok
-    | None -> (
-        let path = Fixture.tokenizer_file name in
-        match List.assoc_opt name Fixture.downloaded with
-        | None -> failwith (Printf.sprintf "cannot load %s" path)
-        | Some licence ->
-            incr tokenizer;
-            if mine 0 then
-              pf "%s: skipped, %s is missing (not committed: %s)\n" name path
-                licence)
+    match Fixture.find_tokenizer name with
+    | Ok path -> run name (Fixture.load path)
+    | Error reason ->
+        incr tokenizer;
+        if mine 0 then pf "%s: skipped, %s\n" name reason
   in
   from_file "gpt2";
   from_file "roberta_base";

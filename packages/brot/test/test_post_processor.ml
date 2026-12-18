@@ -775,10 +775,9 @@ let pretrained =
   ]
 
 let writes_pretrained (model, expected) =
-  Fixture.with_tokenizer_file model (fun path ->
-      let t = require_ok (of_string (Fixture.contents path)) in
-      let p = require_some (post_processor t) in
-      equal string expected (written p))
+  let t = Fixture.tokenizer model in
+  let p = require_some (post_processor t) in
+  equal string expected (written p)
 
 let () =
   exit

@@ -55,24 +55,17 @@ let path corpus suffix = Printf.sprintf "support/parity/%s%s" corpus suffix
 
 (* The last byte of a fixture is a newline that belongs to the file, not to the
    last document or the last row. *)
-let lines text =
+let drop_newline text =
   let n = String.length text in
-  let text =
-    if n > 0 && text.[n - 1] = '\n' then String.sub text 0 (n - 1) else text
-  in
-  String.split_on_char '\n' text
+  if n > 0 && text.[n - 1] = '\n' then String.sub text 0 (n - 1) else text
+
+let lines text = String.split_on_char '\n' (drop_newline text)
 
 (* A corpus as one text, and as its documents, which lines of [====]
    separate. *)
 let documents corpus =
-  let text = lines (Fixture.read (path corpus ".txt")) in
-  let join current = String.concat "\n" (List.rev current) in
-  let rec split docs current = function
-    | [] -> List.rev (join current :: docs)
-    | "====" :: rest -> split (join current :: docs) [] rest
-    | line :: rest -> split docs (line :: current) rest
-  in
-  (String.concat "\n" text, Array.of_list (split [] [] text))
+  let text = drop_newline (Fixture.read (path corpus ".txt")) in
+  (text, Array.of_list (Fixture.documents text))
 
 let json file codec text =
   match Jsont_bytesrw.decode_string codec text with
@@ -139,13 +132,7 @@ let read_expected corpus model =
    tests of its model. *)
 let tokenizers =
   List.map
-    (fun (model, _) ->
-      ( model,
-        fixture (fun () ->
-            Fixture.with_tokenizer_file model (fun file ->
-                match of_string (Fixture.contents file) with
-                | Ok t -> t
-                | Error msg -> failf "failed to load %s: %s" file msg)) ))
+    (fun (model, _) -> (model, fixture (fun () -> Fixture.tokenizer model)))
     models
 
 let tokenizer model = (List.assoc model tokenizers) ()

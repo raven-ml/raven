@@ -69,10 +69,6 @@ let number_texts text =
   in
   List.rev (numbers [] (decode_with_locs text))
 
-let pretrained name =
-  Fixture.with_tokenizer_file name (fun path ->
-      require_ok ~pp:Format.pp_print_string (of_string (Fixture.contents path)))
-
 let hex = Printf.sprintf "%h"
 
 (* Unigram scores: support/parity/unigram_scores.txt, written by
@@ -259,7 +255,7 @@ let test_scores_refused () =
 
 (* T5's [---] reads one unit in the last place above its decimal, so a run of
    dashes does not tie. *)
-let t5 = fixture (fun () -> pretrained "t5_base")
+let t5 = fixture (fun () -> Fixture.tokenizer "t5_base")
 
 let d = "-"
 and d3 = "---"
@@ -297,7 +293,7 @@ let llama_rows =
     ("a\xc2\x85b", [| 263; 197; 136; 29890 |]);
   ]
 
-let llama = fixture (fun () -> pretrained "llama")
+let llama = fixture (fun () -> Fixture.tokenizer "llama")
 
 let test_llama () =
   let t = llama () in
@@ -323,7 +319,9 @@ let test_file_decoder =
       );
     ]
     (fun (name, expected) ->
-      let d = require_some ~msg:"a decoder" (decoder (pretrained name)) in
+      let d =
+        require_some ~msg:"a decoder" (decoder (Fixture.tokenizer name))
+      in
       equal string expected (json_text (Decoder.to_json d)))
 
 (* GPT-2's keeps [add_prefix_space], without which tokenizers refuses the
@@ -342,7 +340,8 @@ let test_file_post_processor =
     ]
     (fun (name, expected) ->
       let p =
-        require_some ~msg:"a post-processor" (post_processor (pretrained name))
+        require_some ~msg:"a post-processor"
+          (post_processor (Fixture.tokenizer name))
       in
       equal string expected (json_text (Post_processor.to_json p)))
 
@@ -769,7 +768,7 @@ let test_llama_read_back () =
 let test_saved_file =
   cases "is a text of_string reads back into the same pipeline, encoding alike"
     ~id:Fun.id [ "gpt2"; "bert_base" ] (fun name ->
-      let t = pretrained name in
+      let t = Fixture.tokenizer name in
       let read =
         require_ok ~pp:Format.pp_print_string (of_string (to_string t))
       in

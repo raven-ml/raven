@@ -1,11 +1,9 @@
 (data_only_dirs support gen)
 
-; Data-file location shared by both suites below; a module cannot belong to
-; two stanzas, so it is a library.
 (library
  (name fixture)
  (modules fixture)
- (libraries windtrap))
+ (libraries brot windtrap))
 
 (tests
  (names
@@ -24,22 +22,16 @@
   test_tiktoken
   test_float_text)
  (modules
-  test_encoding
-  test_normalizer
-  test_pre_tokenizer
-  test_post_processor
-  test_decoder
-  test_models
-  test_bpe
-  test_vocab
-  test_encode_decode
-  test_training
-  test_huggingface
-  test_unigram_load
-  test_tiktoken
-  test_float_text)
+  (:standard
+   \
+   fixture
+   test_parity
+   test_kernels
+   test_added_tokens
+   dump_kernels))
  (package brot)
  (deps
+  (env_var BROT_REQUIRE_FIXTURES)
   (glob_files support/parity/*)
   (glob_files support/precompiled/*)
   (glob_files support/tiktoken/*)
@@ -48,7 +40,7 @@
   (glob_files support/tokenizers/*)
   ; Downloaded by bench/download_data.sh; a missing tokenizer is skipped
   ; unless BROT_REQUIRE_FIXTURES is set.
-  (glob_files %{project_root}/packages/brot/bench/data/*.json))
+  (glob_files ../bench/data/*.json))
  (libraries
   brot
   fixture
@@ -62,48 +54,40 @@
 ; These suites run twice: the native binary exercises the C kernels, the
 ; byte_complete one (stubs linked statically; a plain .bc could not find them)
 ; the OCaml reference that Sys.backend_type selects. The tests stanza runs
-; only the native exe on runtest, so the bytecode runs are explicit rules.
+; only the native exe on runtest, so the bytecode runs share one rule.
+
 (tests
  (names test_parity test_kernels test_added_tokens)
  (modules test_parity test_kernels test_added_tokens)
  (modes exe byte_complete)
  (package brot)
  (deps
+  (env_var BROT_REQUIRE_FIXTURES)
   (glob_files support/parity/*)
   (glob_files support/tokenizers/*)
-  (glob_files %{project_root}/packages/brot/bench/data/*.json))
+  (glob_files ../bench/data/*.json))
  (libraries brot fixture windtrap jsont jsont.bytesrw))
 
 (rule
  (alias runtest)
  (package brot)
  (deps
+  (env_var BROT_REQUIRE_FIXTURES)
   (glob_files support/parity/*)
   (glob_files support/tokenizers/*)
-  (glob_files %{project_root}/packages/brot/bench/data/*.json))
+  (glob_files ../bench/data/*.json))
  (action
-  (run %{dep:test_parity.bc.exe})))
-
-(rule
- (alias runtest)
- (package brot)
- (deps
-  (glob_files support/parity/*)
-  (glob_files %{project_root}/packages/brot/bench/data/*.json))
- (action
-  (run %{dep:test_kernels.bc.exe})))
-
-(rule
- (alias runtest)
- (package brot)
- (action
-  (run %{dep:test_added_tokens.bc.exe})))
+  (concurrent
+   (run %{dep:test_parity.bc.exe})
+   (run %{dep:test_kernels.bc.exe})
+   (run %{dep:test_added_tokens.bc.exe}))))
 
 ; The native-vs-bytecode differential: the same deterministic dump from the
 ; kernel and from the reference must be byte-identical. The native binary reads
 ; the bytecode one's dump on stdin and compares it with its own, leaving no file
 ; that @default would build. The reference in bytecode takes about 40 s of CPU
 ; over the whole dump, so it runs as eight shards, which dune runs in parallel.
+
 (executable
  (name dump_kernels)
  (modules dump_kernels)
@@ -114,94 +98,34 @@
  (alias runtest)
  (package brot)
  (deps
+  (env_var BROT_REQUIRE_FIXTURES)
   (glob_files support/parity/*)
   (glob_files support/tokenizers/*)
-  (glob_files %{project_root}/packages/brot/bench/data/*))
+  (glob_files ../bench/data/*.json)
+  ../bench/data/wiki_64k.txt)
  (action
-  (pipe-stdout
-   (run %{dep:dump_kernels.bc.exe} --shard 1/8)
-   (run %{dep:dump_kernels.exe} --compare --shard 1/8))))
-
-(rule
- (alias runtest)
- (package brot)
- (deps
-  (glob_files support/parity/*)
-  (glob_files support/tokenizers/*)
-  (glob_files %{project_root}/packages/brot/bench/data/*))
- (action
-  (pipe-stdout
-   (run %{dep:dump_kernels.bc.exe} --shard 2/8)
-   (run %{dep:dump_kernels.exe} --compare --shard 2/8))))
-
-(rule
- (alias runtest)
- (package brot)
- (deps
-  (glob_files support/parity/*)
-  (glob_files support/tokenizers/*)
-  (glob_files %{project_root}/packages/brot/bench/data/*))
- (action
-  (pipe-stdout
-   (run %{dep:dump_kernels.bc.exe} --shard 3/8)
-   (run %{dep:dump_kernels.exe} --compare --shard 3/8))))
-
-(rule
- (alias runtest)
- (package brot)
- (deps
-  (glob_files support/parity/*)
-  (glob_files support/tokenizers/*)
-  (glob_files %{project_root}/packages/brot/bench/data/*))
- (action
-  (pipe-stdout
-   (run %{dep:dump_kernels.bc.exe} --shard 4/8)
-   (run %{dep:dump_kernels.exe} --compare --shard 4/8))))
-
-(rule
- (alias runtest)
- (package brot)
- (deps
-  (glob_files support/parity/*)
-  (glob_files support/tokenizers/*)
-  (glob_files %{project_root}/packages/brot/bench/data/*))
- (action
-  (pipe-stdout
-   (run %{dep:dump_kernels.bc.exe} --shard 5/8)
-   (run %{dep:dump_kernels.exe} --compare --shard 5/8))))
-
-(rule
- (alias runtest)
- (package brot)
- (deps
-  (glob_files support/parity/*)
-  (glob_files support/tokenizers/*)
-  (glob_files %{project_root}/packages/brot/bench/data/*))
- (action
-  (pipe-stdout
-   (run %{dep:dump_kernels.bc.exe} --shard 6/8)
-   (run %{dep:dump_kernels.exe} --compare --shard 6/8))))
-
-(rule
- (alias runtest)
- (package brot)
- (deps
-  (glob_files support/parity/*)
-  (glob_files support/tokenizers/*)
-  (glob_files %{project_root}/packages/brot/bench/data/*))
- (action
-  (pipe-stdout
-   (run %{dep:dump_kernels.bc.exe} --shard 7/8)
-   (run %{dep:dump_kernels.exe} --compare --shard 7/8))))
-
-(rule
- (alias runtest)
- (package brot)
- (deps
-  (glob_files support/parity/*)
-  (glob_files support/tokenizers/*)
-  (glob_files %{project_root}/packages/brot/bench/data/*))
- (action
-  (pipe-stdout
-   (run %{dep:dump_kernels.bc.exe} --shard 8/8)
-   (run %{dep:dump_kernels.exe} --compare --shard 8/8))))
+  (concurrent
+   (pipe-stdout
+    (run %{dep:dump_kernels.bc.exe} --shard 1/8)
+    (run %{dep:dump_kernels.exe} --compare --shard 1/8))
+   (pipe-stdout
+    (run %{dep:dump_kernels.bc.exe} --shard 2/8)
+    (run %{dep:dump_kernels.exe} --compare --shard 2/8))
+   (pipe-stdout
+    (run %{dep:dump_kernels.bc.exe} --shard 3/8)
+    (run %{dep:dump_kernels.exe} --compare --shard 3/8))
+   (pipe-stdout
+    (run %{dep:dump_kernels.bc.exe} --shard 4/8)
+    (run %{dep:dump_kernels.exe} --compare --shard 4/8))
+   (pipe-stdout
+    (run %{dep:dump_kernels.bc.exe} --shard 5/8)
+    (run %{dep:dump_kernels.exe} --compare --shard 5/8))
+   (pipe-stdout
+    (run %{dep:dump_kernels.bc.exe} --shard 6/8)
+    (run %{dep:dump_kernels.exe} --compare --shard 6/8))
+   (pipe-stdout
+    (run %{dep:dump_kernels.bc.exe} --shard 7/8)
+    (run %{dep:dump_kernels.exe} --compare --shard 7/8))
+   (pipe-stdout
+    (run %{dep:dump_kernels.bc.exe} --shard 8/8)
+    (run %{dep:dump_kernels.exe} --compare --shard 8/8)))))
