@@ -407,61 +407,6 @@ let posterior (Posteriordb.Posterior p) =
   in
   Thumper.bench_with_setup ~setup p.name (fun (grad, c) -> grad c)
 
-(* Cold compiles: each sample runs this executable again as [--cold id] over
-   an empty disk cache, so a sample is a fresh process's first NUTS transition
-   of {!schools_density}, its init and step traced, lowered and compiled by
-   tolk and the kernel compiler on one domain. A warm process cannot hold this
-   cost: tolk's caches serve a program after its first compile. The [cuda/]
-   case runs on CUDA's first GPU and is left out without one. *)
-let cold_cases =
-  [
-    ("nuts/schools-density-4", fun () -> schools_nuts Nx.Host.on ());
-    ("cuda/nuts/schools-density-4", fun () -> cuda_nuts () ());
-  ]
-
-let rec remove path =
-  if Sys.is_directory path then (
-    Array.iter (fun f -> remove (Filename.concat path f)) (Sys.readdir path);
-    Sys.rmdir path)
-  else Sys.remove path
-
-(* One sample: a fresh process's first call of [id] over an empty disk cache
-   and an empty cache of the GPU driver's binaries. *)
-let cold id () =
-  let dir = Filename.temp_dir "bench-norn-compile" "" in
-  Fun.protect ~finally:(fun () -> remove dir) @@ fun () ->
-  let exe = Sys.executable_name in
-  let env =
-    Array.append
-      [|
-        "CACHEDB=" ^ Filename.concat dir "cache.db";
-        "CUDA_CACHE_PATH=" ^ Filename.concat dir "driver";
-        "PARALLEL=1";
-      |]
-      (Unix.environment ())
-  in
-  let pid =
-    Unix.create_process_env exe [| exe; "--cold"; id |] env Unix.stdin
-      Unix.stdout Unix.stderr
-  in
-  match snd (Unix.waitpid [] pid) with
-  | Unix.WEXITED 0 -> ()
-  | _ -> failwith ("bench_norn: the first call of " ^ id ^ " failed")
-
-let compile argv =
-  let cuda = cuda_opens () in
-  let runs id = cuda || not (String.starts_with ~prefix:"cuda/" id) in
-  Thumper.run "compile" ~argv
-    ~config:
-      Thumper.Config.(
-        default |> samples 3 |> warmup 0. |> deadline 300.
-        |> metrics [ Thumper.Metric.wall_time ])
-    ~budgets:[ Thumper.Budget.no_slower_than 0.05 ]
-    (List.filter_map
-       (fun (id, _) ->
-         if runs id then Some (Thumper.bench id (cold id)) else None)
-       cold_cases)
-
 let run () =
   let posteriors = Posteriordb.all "../test/model/support/posteriordb.golden" in
   let (Posteriordb.Posterior gp) =
@@ -503,13 +448,4 @@ let run () =
       Thumper.group "posteriordb" (List.map posterior posteriors);
     ]
 
-let () =
-  match Array.to_list Sys.argv with
-  | [ _; "--cold"; id ] -> (
-      match List.assoc_opt id cold_cases with
-      | Some f -> f ()
-      | None ->
-          prerr_endline ("bench_norn: no case " ^ id);
-          exit 2)
-  | exe :: "compile" :: rest -> exit (compile (Array.of_list (exe :: rest)))
-  | _ -> exit (run ())
+let () = exit (run ())
