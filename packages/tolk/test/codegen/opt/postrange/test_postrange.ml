@@ -468,7 +468,7 @@ let bounded_loops =
           let before = K.ast k in
           equal
             (result (list Uops.uop) string)
-            (Error "a loop's bound reads axis 0")
+            (Error (Render.render i ^ " takes no lanes: a loop's bound reads it"))
             (K.apply_opt k (split (position i k) 4 Upcast));
           equal Uops.uop before (K.ast k);
           equal (list Kernel_opts.opt) [] (K.applied_opts k));
@@ -573,8 +573,12 @@ let with_opaque o k =
   let y = Shape.param ~shape:[ Int 4096 ] 11 Int32 in
   Ops.replace ast ~src:(Ops.src ast @ [ Ops.end_ (opaque o y r) [ r ] ])
 
-let refused axis =
-  Error (Printf.sprintf "a call or custom code reads axis %d" axis)
+(* Why [r] takes no lanes, and why no threads. *)
+let no_lanes r =
+  Render.render r ^ " takes no lanes: a call or custom code reads it"
+
+let no_threads r =
+  Render.render r ^ " takes no threads: a call or custom code does not read it"
 
 let ungated = Error "cannot gate Ops.CALL in a padded range"
 
@@ -608,10 +612,17 @@ let called_axes =
           let before = K.ast k in
           equal
             (result (list Uops.uop) string)
-            (refused (position i k))
+            (Error (no_lanes i))
             (K.apply_opt k (split (position i k) 4 Upcast));
           equal Uops.uop before (K.ast k);
           equal (list Kernel_opts.opt) [] (K.applied_opts k));
+      opaque_cases "shift_to refuses an upcast of an axis its sources read"
+        (fun o ->
+          let i, _, ast = called_rows o in
+          let k = K.v ast (renderer "cpu") in
+          raises
+            (Invalid_argument (no_lanes i))
+            (fun () -> K.shift_to k i 4 Upcast));
       opaque_cases "apply_opt refuses a pad of an axis its sources read"
         (fun o ->
           let i, _, ast = called_rows o in
@@ -655,9 +666,7 @@ let called_axes =
           let k = K.v ast (renderer "cuda") in
           equal
             (result (list Uops.uop) string)
-            (Error
-               (Printf.sprintf "a call or custom code does not read axis %d"
-                  (position n k)))
+            (Error (no_threads n))
             (K.apply_opt k (split (position n k) 2 Local)));
       opaque_cases
         "a group is refused over a reduce axis its sources do not read"
@@ -668,13 +677,15 @@ let called_axes =
             K.apply_opt k (split axis 4 Local)
           in
           is_ok ~pp:Format.pp_print_string (group (K.copy k));
-          let axis = List.hd (K.axes_of ~reduce:true k []) in
+          let called = K.v (with_opaque o k) (renderer "cuda") in
+          let r =
+            List.nth (K.rngs called)
+              (List.hd (K.axes_of ~reduce:true called []))
+          in
           equal
             (result (list Uops.uop) string)
-            (Error
-               (Printf.sprintf "a call or custom code does not read axis %d"
-                  axis))
-            (group (K.v (with_opaque o k) (renderer "cuda"))));
+            (Error (no_threads r))
+            (group called));
       opaque_cases "a tensor core is refused in a kernel with one" (fun o ->
           let k = K.v (kernel "tc_metal_0") (renderer "metal") in
           is_ok ~pp:Format.pp_print_string (K.apply_opt (K.copy k) tc);

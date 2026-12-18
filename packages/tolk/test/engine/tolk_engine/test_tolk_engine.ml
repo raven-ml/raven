@@ -4864,8 +4864,9 @@ let loaded_bounds ?(devices = devices) ?(d = "CPU") () =
         test name (fun () -> equal values (counted_floats l) (counted ()))
     | _ when l.own || l.count = Rows ->
         test (name ^ ", refused") (fun () ->
-            raises (Invalid_argument "a loop's bound reads axis 0") (fun () ->
-                counted ~opts:upcast_rows ()))
+            raises
+              (Invalid_argument "r0 takes no lanes: a loop's bound reads it")
+              (fun () -> counted ~opts:upcast_rows ()))
     | _ ->
         test name (fun () ->
             equal values (counted_floats l) (counted ~opts:upcast_rows ()))

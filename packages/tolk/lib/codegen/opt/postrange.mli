@@ -194,9 +194,9 @@ module Scheduler : sig
       Raises [Invalid_argument] if [amount] is not greater than [1], if [r]'s
       role is not among [split_targets target], if [r]'s trips are not known at
       launch ({!Ops.known_at_launch}), if [target] is {!Opt.Upcast} and [r]
-      takes no lanes ({!read_by_bounds}, {!section-rewriting}), or {!Opt.Local}
-      and [r] takes no threads ({!threadless}), or if [amount] does not divide
-      [r]'s size. *)
+      takes no lanes ({!read_by_bounds}, {!read_by_opaque},
+      {!section-rewriting}), or {!Opt.Local} and [r] takes no threads
+      ({!threadless}), or if [amount] does not divide [r]'s size. *)
 
   val upcast_max : int
   (** [upcast_max] is the most values an upcast of an axis that no reduction
@@ -282,8 +282,8 @@ val fixes_threads : Ops.t -> bool
 val threads_fixed : Ops.t -> bool
 (** [threads_fixed ast] is [true] iff the builder of the kernel [ast], or of a
     body it calls, fixed its threads: it holds workgroup storage
-    ({!Dtype.Local}), a barrier, a matrix multiply-accumulate or a call of
-    code in the target's language. *)
+    ({!Dtype.Local}), a barrier, a matrix multiply-accumulate or a call of code
+    in the target's language. *)
 
 val in_backedges : Ops.t list -> Ops.t list
 (** [in_backedges slice] is the ranges inside a loop a back edge repeats

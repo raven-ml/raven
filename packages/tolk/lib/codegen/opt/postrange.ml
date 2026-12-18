@@ -385,6 +385,25 @@ module Scheduler = struct
   let unread_by_opaque k = (view k).unread_by_opaque
   let lane_bound k = (view k).lane_bound
   let threadless k = Lazy.force (view k).threadless
+
+  (* Why [r] takes no lanes, if it takes none. *)
+  let laneless k r =
+    if List.memq r (read_by_bounds k) then Some "a loop's bound reads it"
+    else if List.memq r (read_by_opaque k) then
+      Some "a call or custom code reads it"
+    else if List.memq r (lane_bound k) then
+      Some "a register store or a loop's condition depends on it"
+    else None
+
+  (* Why [r] takes no threads, if it takes none. *)
+  let no_threads k r =
+    if not (List.memq r (threadless k)) then None
+    else if List.memq r (unread_by_opaque k) then
+      Some "a call or custom code does not read it"
+    else if List.memq r (view k).in_backedges then
+      Some "it runs inside a back edge's loop"
+    else Some "code outside it shares storage with its steps"
+
   let shape_len k = List.length (rngs k)
   let full_shape k = Lazy.force (view k).full_shape
   let axis_types k = List.map axis_type (rngs k)
@@ -414,9 +433,7 @@ module Scheduler = struct
       (fun i ->
         let r = List.nth rngs i in
         Option.is_some (known_size (List.nth shape i))
-        && (not (List.memq r (read_by_bounds k)))
-        && (not (List.memq r (read_by_opaque k)))
-        && not (List.memq r (lane_bound k)))
+        && Option.is_none (laneless k r))
       (axes_of ~reduce k (split_targets Upcast))
 
   let group_for_reduces k = List.length (axes_of ~reduce:true k [ Warp; Local ])
@@ -647,20 +664,13 @@ module Scheduler = struct
     if not (is_literal (nth rng 0) || known_at_launch rng) then
       refuse "the trips of %s are not known at launch: it stays serial"
         (Render.render rng);
-    if
-      target = Upcast
-      && (List.memq rng (read_by_bounds k) || List.memq rng (lane_bound k))
-    then
-      refuse
-        "a register store or a loop's bound or condition depends on %s: it \
-         takes no lanes"
-        (Render.render rng);
-    if target = Local && List.memq rng (threadless k) then
-      refuse
-        "%s takes no threads: it runs inside a back edge's loop, a call or \
-         custom code does not read it, or code outside it shares storage with \
-         its steps"
-        (Render.render rng);
+    let why =
+      match target with
+      | Upcast -> Option.map (strf "takes no lanes: %s") (laneless k rng)
+      | Local -> Option.map (strf "takes no threads: %s") (no_threads k rng)
+      | Global -> None
+    in
+    Option.iter (fun why -> refuse "%s %s" (Render.render rng) why) why;
     match divides (nth rng 0) amount with
     | Some s -> s
     | None ->
@@ -730,26 +740,13 @@ module Scheduler = struct
     check
       (amount = 0 || amount > 1)
       (strf "a split takes 0 or more than 1, not %d" amount);
-    if target = Local then begin
-      check k.ren.has_local "locals needed for opt";
-      check
-        (not (List.memq rng (unread_by_opaque k)))
-        (strf "a call or custom code does not read axis %d" axis)
-    end;
+    if target = Local then check k.ren.has_local "locals needed for opt";
     let amt = if amount = 0 then size rng else Bigint.of_int amount in
     let is_reduce = List.memq rng (reduce_ranges k) in
-    if target = Upcast then begin
-      check
-        (not (List.memq rng (read_by_bounds k)))
-        (strf "a loop's bound reads axis %d" axis);
-      check
-        (not (List.memq rng (read_by_opaque k)))
-        (strf "a call or custom code reads axis %d" axis);
-      if is_reduce then
-        check Bigint.(leq amt (of_int unroll_max)) "don't unroll more than 32"
-      else
-        check Bigint.(leq amt (of_int upcast_max)) "don't upcast more than 16"
-    end;
+    if target = Upcast && is_reduce then
+      check Bigint.(leq amt (of_int unroll_max)) "don't unroll more than 32";
+    if target = Upcast && not is_reduce then
+      check Bigint.(leq amt (of_int upcast_max)) "don't upcast more than 16";
     let groups = target = Local && is_reduce in
     (* A group's threads meet at barriers, which threads running a loop of a
        different count of trips would not all reach. *)
@@ -1221,9 +1218,9 @@ let bound_by_memory ast =
    one workgroup, a barrier every thread must reach, a matrix
    multiply-accumulate on a warp's lanes, or code in the target's language. A
    split of an axis into threads or lanes would leave each of them as the
-   builder made it, for threads it did not make. Registers are each thread's
-   own at any split: the ranges their cells, values and readers depend on
-   take no lanes or threads ({!split_size}). *)
+   builder made it, for threads it did not make. Registers are each thread's own
+   at any split: the ranges their cells, values and readers depend on take no
+   lanes or threads ({!split_size}). *)
 let fixes_threads u =
   match (op u, arg u) with
   | (Op.Param | Op.Buffer | Op.Alloc), Param p -> p.addrspace = Dtype.Local
