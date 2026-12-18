@@ -2200,7 +2200,7 @@ let row (c : cores) at v =
              each point of a range around it it does not read, unless the range
              is the row's, whose threads share it. *)
           let around = Tbl.create 64 in
-          let get x = Option.value (Tbl.find_opt around x) ~default:[] in
+          let get x = Tbl.listed around x in
           let add x rs =
             let have = get x in
             Tbl.replace around x

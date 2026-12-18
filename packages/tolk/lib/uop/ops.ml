@@ -749,6 +749,7 @@ and literals_at op src arg =
       src
 
 let op u = u.op
+let is o u = Op.equal u.op o
 let dtype u = u.dtype
 let src u = u.src
 let arg u = u.arg

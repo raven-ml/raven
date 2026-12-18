@@ -4,6 +4,7 @@ open Tolk
 (* The host's target, as the engine gives it. *)
 let host_target () = Run.target Rig.host
 let rejects f = raises_match (Exn.invalid_arg ?sub:None) f
+let is = Ops.is
 
 (* Two graphs are the same when their texts are, and a failure is the diff of
    the texts. *)
@@ -138,7 +139,6 @@ let pads_odd_trips () =
    reads no memory past the buffer. *)
 let gates_padded_trips () =
   let sink = Codegen.blocked_sums odd_trips_sum clang in
-  let is o u = Op.equal (Ops.op u) o in
   let reads_a u =
     is Op.Index u
     && match Ops.arg (Ops.nth u 0) with Param p -> p.slot = 1 | _ -> false
@@ -166,7 +166,6 @@ let gates_padded_trips () =
 let past_reads ast ren =
   let sink = Codegen.blocked_sums ast ren in
   let nodes = Ops.toposort ~calls:Skip sink in
-  let is o u = Op.equal (Ops.op u) o in
   (* Each block of a split range, with the condition that drops its sums' padded
      terms. *)
   let blocks =
@@ -2584,7 +2583,6 @@ let programs =
 (* Claims on the programs of recorded kernels *)
 
 let instructions row = Ops.src (Ops.nth (program row) 1)
-let is op u = Op.equal (Ops.op u) op
 let count op uops = List.length (List.filter (is op) uops)
 let alu uops = List.filter (fun u -> Op.Set.mem (Ops.op u) Op.Set.alu) uops
 let in_space space u = Ops.addrspace u = Some space

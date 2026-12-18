@@ -296,7 +296,7 @@ let effect_index u =
 
 (* [pin idx deps] is the index [idx] reading its storage after the ranges
    [deps]. *)
-let pin idx deps = replace idx ~src:(after (nth idx 0) deps :: List.tl (src idx))
+let pin idx deps = with_first idx (after (nth idx 0) deps)
 
 (* [with_index x idx idx'] is [x] taking the index [idx'] where it takes
    [idx]. *)
@@ -364,7 +364,7 @@ let unpin x idx =
   if op b <> Op.After || not (List.for_all (fun d -> op d = Op.Range) deps) then
     None
   else
-    let bare = replace idx ~src:(nth b 0 :: List.tl (src idx)) in
+    let bare = with_first idx (nth b 0) in
     let x = if x == idx then bare else with_index x idx bare in
     let rs = ranges x in
     if List.for_all (fun d -> Nodes.mem d rs) deps then Some x else None

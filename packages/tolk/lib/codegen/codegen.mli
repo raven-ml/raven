@@ -37,10 +37,15 @@ type samples = {
     times its candidates on ({!Search.beam_search}): values one of its calls
     passes. *)
 
+type search =
+  samples:samples -> int -> Postrange.Scheduler.t -> Postrange.Scheduler.t
+(** The type for beam searches: [search ~samples w k] is [k] with the
+    optimisations that a search of width [w] picks, its candidates timed on
+    [samples]. *)
+
 val full_rewrite_to_sink :
   ?optimize:bool ->
-  ?beam:
-    (samples:samples -> int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?beam:search ->
   ?samples:samples ->
   Ops.t ->
   Renderer.t ->
@@ -154,12 +159,7 @@ val lowered : unit -> lowered
 (** [lowered ()] is an empty store. *)
 
 val to_program :
-  ?beam:
-    (samples:samples -> int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
-  ?samples:samples ->
-  Ops.t ->
-  Renderer.t ->
-  Ops.t
+  ?beam:search -> ?samples:samples -> Ops.t -> Renderer.t -> Ops.t
 (** [to_program ~beam ~samples ast ren] is the program of [ast] for [ren]: an
     {!Op.Program} whose argument is its {!Ops.program_info} for [ren]'s target,
     and whose sources are:
@@ -275,8 +275,7 @@ val to_program :
     source. *)
 
 val to_programs :
-  ?beam:
-    (samples:samples -> int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?beam:search ->
   ?samples:(string * samples) list ->
   ?lowered:lowered ->
   (Ops.t * Renderer.t) list ->
@@ -416,8 +415,7 @@ val compile : Ops.t -> Renderer.t -> Ops.t
 
 val blocked_sums :
   ?optimize:bool ->
-  ?beam:
-    (samples:samples -> int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?beam:search ->
   ?samples:samples ->
   Ops.t ->
   Renderer.t ->

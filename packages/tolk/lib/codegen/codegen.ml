@@ -14,7 +14,6 @@ let ( ++ ) = Pattern_matcher.append
 let lift = Pattern_matcher.with_ctx
 let ops l = Op.Set.of_list l
 let setting = Setting.value
-let is o u = Op.equal (op u) o
 let upto n = List.init n Fun.id
 let srcs u = List.tl (src u)
 let without_last l = List.rev (List.tl (List.rev l))
@@ -448,7 +447,7 @@ let rec index_lanes x =
    computed apart would be put together lane by lane, and lanes that repeat are
    computed once each apart. Such an operation computes vectors of at most
    [lanes] lanes ({!vector_operation}). *)
-let do_devectorize (vectors, lanes, _) b =
+let do_devectorize vectors lanes b =
   let s = shape b in
   let invalid x = is_invalid (base x) in
   let on_vectors x = Dtype.mem (dtype x) vectors in
@@ -601,7 +600,7 @@ let selected_lane a i =
   else Some (Indexing.gated [ i ] (index a [ at ]))
 
 (* The context of devectorizing: the vector types and lanes the renderer takes,
-   and the memo of the indices moved through movements. *)
+   and the movement rules' memo. *)
 let devectorizer2 =
   Prepare.pm_mops_in (fun (_, _, memo) -> memo)
   ++ pm (fun () ->
@@ -611,7 +610,7 @@ let devectorizer2 =
           (Upat.v
              ~op:(Op.Set.union Op.Set.elementwise (ops [ Op.Load; Op.Store ]))
              ~name:"b" ())
-          (fun ctx m -> do_devectorize ctx (m "b"));
+          (fun (vectors, lanes, _) m -> do_devectorize vectors lanes (m "b"));
         (* an index of storage by a vector indexes each lane apart, at an
            address computed lane by lane *)
         rule
@@ -654,17 +653,17 @@ let devectorizer2 =
 
 (* Chains
 
-   A float sum adds at most [chain] terms into one running sum before that sum
-   is added into another: a sum's error bound grows with the longest chain of
-   roundings a term passes, and a running sum of [n] terms passes [n - 1]. After
-   the kernel's optimisations, which fix how many terms each thread's
-   accumulator takes, a float [Add] reduce whose serial ranges, its unrolled
-   lanes counted, take more than [chain] terms becomes an inner reduce over its
-   innermost ranges, at most [chain] terms from [+0], inside an outer one over
-   the rest, which adds the inner sums in order. Where the innermost ranges that
-   fit leave room, the next range splits at its greatest divisor that fits:
-   [4096] trips of [4] lanes are [64] blocks of [64] trips; where none fills
-   half the room, at the room, its last block padded.
+   A float sum adds at most [Chains.chain] terms into one running sum before
+   that sum is added into another: a sum's error bound grows with the longest
+   chain of roundings a term passes, and a running sum of [n] terms passes one
+   fewer. After the kernel's optimisations, which fix how many terms each
+   thread's accumulator takes, a float [Add] reduce whose serial ranges, its
+   unrolled lanes counted, take more than [chain] terms becomes an inner reduce
+   over its innermost ranges, at most [chain] terms from [+0], inside an outer
+   one over the rest, which adds the inner sums in order. Where the innermost
+   ranges that fit leave room, the next range splits at its greatest divisor
+   that fits: [4096] trips of [4] lanes are [64] blocks of [64] trips; where
+   none fills half the room, at the room, its last block padded.
 
    A term so passes at most [chain] additions in its block, a tensor core's
    step, which adds its products at once by aligning and truncating them,
@@ -679,10 +678,6 @@ let devectorizer2 =
    and beyond, where [t G / 128] grows faster than [t / 128 + G]; with a split's
    [s - 1] more, its [8] to [256] partials added in order, for the [32768] terms
    and more the scheduler splits. Staging reads the same blocks ({!Chains}). *)
-
-let chain = Chains.chain
-let held = Chains.held
-let serial = Chains.serial
 
 (* The bounds a loop's bound [b] selects between: a literal, or each arm of a
    selection between literals, as a uniform gate lifted onto a loop bounds it:
@@ -730,7 +725,7 @@ let caps (ren : Renderer.t) r =
   in
   Op.equal op Op.Add
   && Dtype.is_float (dtype r)
-  && ((not ren.has_local) || bytes <= held)
+  && ((not ren.has_local) || bytes <= Chains.held)
 
 (* The innermost ranges of [r] whose trips fit [chain] with its lanes', and the
    range after them with the trips left to fit, where there is one: [None] where
@@ -783,7 +778,7 @@ let split ren sink (x, n, d) =
      that the terms keep the order of their memory. *)
   let b =
     range ~axis_type:(axis_type x) ~dtype:(dtype x) (Int d)
-      (axis_id x @ [ chain ])
+      (axis_id x @ [ Chains.chain ])
   in
   let at = O.((o * int d) + b) in
   let ts =
@@ -811,7 +806,7 @@ let split ren sink (x, n, d) =
             if is Op.Mul t then replace t ~src:(List.map gated (src t))
             else gated t
           in
-          Some (replace u ~src:(t :: srcs u))
+          Some (with_first u t)
         else None
       in
       (* Every index over the range is gated, in any memory, and each sum over
@@ -875,14 +870,14 @@ let unblocked ren sink =
     let outer =
       match under (nth r 0) with Some x -> caps ren x | None -> false
     in
-    let rngs = List.filter serial (srcs r) in
+    let rngs = List.filter Chains.serial (srcs r) in
     let ts = List.map trips rngs in
     let lanes = lane_terms r and plain = core_terms (nth r 0) = 1 in
     caps ren r && (not outer)
     && List.for_all Option.is_some ts
     &&
     if rngs = [] && plain then false
-    else List.fold_left (fun n t -> n * Option.get t) lanes ts > chain
+    else List.fold_left (fun n t -> n * Option.get t) lanes ts > Chains.chain
   in
   List.filter (fun r -> is Op.Reduce r && long r) (toposort ~calls:Skip sink)
 
@@ -1147,7 +1142,7 @@ let slicer ~lanes ~bitcasts =
       replace e ~src:(List.map viewed (src e))
   in
   let rec slice x idx =
-    let seen = Option.value (Tbl.find_opt memo x) ~default:[] in
+    let seen = Tbl.listed memo x in
     match List.assoc_opt idx seen with
     | Some sl -> sl
     | None ->
@@ -1206,7 +1201,7 @@ let run_widest (_, (ren : Renderer.t)) r =
     let rest = List.filter (( <> ) widest) (upto (List.length out)) in
     let order = rest @ [ widest ] in
     let src = permuted inp (upto num_axes @ List.map (( + ) num_axes) order) in
-    Some (permute (replace r ~src:(src :: srcs r)) (Helpers.argsort order))
+    Some (permute (with_first r src) (Helpers.argsort order))
 
 (* A reduce of [r]'s source over its first [num_axes] axes, in place, and over
    the ranges after its source, into an accumulator. *)
@@ -1228,7 +1223,7 @@ let lower_reduce (slots, ren) r =
      first lane, the blocks' sums in order. *)
   let rec blocks = function
     | [] -> []
-    | vs -> List.take chain vs :: blocks (List.drop chain vs)
+    | vs -> List.take Chains.chain vs :: blocks (List.drop Chains.chain vs)
   in
   let fold = function
     | v0 :: vals -> List.fold_left add v0 vals
@@ -2038,9 +2033,7 @@ let consumers sink =
   List.iter
     (fun u ->
       List.iter
-        (fun s ->
-          let us = Option.value ~default:[] (Tbl.find_opt tbl s) in
-          if not (List.memq u us) then Tbl.replace tbl s (u :: us))
+        (fun s -> if not (List.memq u (Tbl.listed tbl s)) then Tbl.push tbl s u)
         (src u))
     (toposort ~calls:Skip sink);
   tbl
@@ -2092,7 +2085,7 @@ let bounded (varying, users) read v =
       0
   in
   let users = Lazy.force users in
-  let read_by x = Option.value ~default:[] (Tbl.find_opt users x) in
+  let read_by x = Tbl.listed users x in
   (* each node of the path read by the one above it alone, [v] once *)
   let rec once = function
     | u :: (x :: _ as rest) -> (
@@ -2183,6 +2176,9 @@ let gated_by_memory sink =
     (toposort ~calls:Skip lifted)
 
 type samples = { args : (int * int) list; vars : (string * int) list }
+
+type search =
+  samples:samples -> int -> Postrange.Scheduler.t -> Postrange.Scheduler.t
 
 let apply_opts ?beam ?samples sink ren =
   let k = kernel_info sink in
@@ -2534,7 +2530,7 @@ let linearize_cleanups lst = line_rewrite lst pm_linearize_cleanups ()
 (* A call of a sink or of a program inside a kernel runs its body as code of the
    kernel's program: the body, its own calls lowered first, becomes the list of
    its lines, a sink's lowered alone and unoptimised, which the renderer writes
-   as a function of the kernel's program. The function is named as its call,
+   as a function of the kernel's program. The function is named as its body,
    numbered where other bodies of the kernel take that name: [names] holds each
    name's bodies in the order the kernel meets them. A program already compiled
    to a binary has no instructions to inline, and is refused. *)

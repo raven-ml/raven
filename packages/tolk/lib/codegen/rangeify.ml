@@ -358,7 +358,7 @@ let insert_stages tsink =
   in
   let rec image home u =
     let home = home_of home u in
-    let seen = Option.value (Tbl.find_opt images u) ~default:[] in
+    let seen = Tbl.listed images u in
     match List.assoc_opt home seen with
     | Some x -> x
     | None ->
@@ -724,7 +724,7 @@ let add_argument args x =
     | _ -> None
   else if kernel_boundary x then begin
     let state, deps = unjoin x in
-    let waits = Option.value (Tbl.find_opt args.waits state) ~default:[] in
+    let waits = Tbl.listed args.waits state in
     Tbl.replace args.waits state (waits @ deps);
     match Tbl.find_opt args.params state with
     | Some _ as p -> p

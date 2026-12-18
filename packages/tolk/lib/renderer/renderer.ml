@@ -17,7 +17,7 @@ let rec with_storage x dt =
   | Op.Bitcast -> replace x ~arg:(Dtype dt)
   | _ ->
       let storage = with_storage (nth x 0) dt in
-      replace x ~src:(storage :: List.tl (src x))
+      with_first x storage
 
 (* Estimates *)
 
@@ -30,8 +30,6 @@ module Estimates = struct
   let simplify e =
     let s = ssimplify_sint in
     { ops = s e.ops; lds = s e.lds; mem = s e.mem }
-
-  let is o u = Op.equal (op u) o
 
   (* [without_specials m] is the multiplier [m] with each hardware index at 0: a
      trip count that reads one is taken at index 0, since the multiplier already

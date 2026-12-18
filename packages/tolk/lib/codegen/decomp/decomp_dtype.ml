@@ -646,7 +646,7 @@ and pm_float_decomp =
                if not (emulated ctx x) then None
                else
                  let idx = f2f_rewrite ctx (nth x 0) in
-                 Some (replace x ~src:(idx :: List.tl (src x))));
+                 Some (with_first x idx));
            rule_ctx (Upat.op Op.Load ~dtype:floats ~name:"x") (fun ctx m ->
                let x = m "x" in
                if emulated ctx x then Some (f2f_load ctx x) else None);

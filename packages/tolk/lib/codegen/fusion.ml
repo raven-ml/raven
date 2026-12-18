@@ -720,7 +720,7 @@ let recomputed sums c ~at_once ~work =
 (* Whether the stage [x], the stage [st] of the graph [reads] was taken from
    over the sources decided before it, is stored. *)
 let stays_stored ~cores (reads : reads) st x =
-  let shares = Option.value (Tbl.find_opt reads.shares st) ~default:[] in
+  let shares = Tbl.listed reads.shares st in
   (not (read_at_one_index ~across:reads.across st shares))
   &&
   let c = candidate reads st x shares in

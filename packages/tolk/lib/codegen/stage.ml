@@ -17,7 +17,6 @@ open Ops
 let line = 128
 let copy = 16
 let sector = 32
-let is o u = Op.equal (op u) o
 let extent u = Dtype.Value.to_int (vmax u) + 1
 
 (* A staged product in registers takes several steps of its loop a trip

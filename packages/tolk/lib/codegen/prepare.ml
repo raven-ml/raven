@@ -211,7 +211,7 @@ let pm_views =
             let r = m "r" and a = m "a" in
             if addrspace r = Some Dtype.Alu then None
             else
-              let a = replace a ~src:(nth r 0 :: List.tl (src a)) in
+              let a = with_first a (nth r 0) in
               Some (v (op r) ~src:(a :: List.tl (src r)) ~arg:(arg r)));
         (* An index of a value keeps the value's after outside it. *)
         rule
@@ -810,7 +810,7 @@ let pm_disk_copy =
             if not (on_disk x) then None
             else
               let copy = replace (m "copy") ~src:[ nth x 0 ] in
-              Some (replace x ~src:(copy :: List.tl (src x))));
+              Some (with_first x copy));
       ])
 
 (* An effect without the movements, indices and bitcasts over it. *)
@@ -819,7 +819,7 @@ let rec walk_mop u =
   | Op.Index | Op.Bitcast -> walk_mop (nth u 0)
   | Op.After ->
       let x = walk_mop (nth u 0) in
-      if x == nth u 0 then u else replace u ~src:(x :: List.tl (src u))
+      if x == nth u 0 then u else with_first u x
   | _ -> if is_movement u then walk_mop (nth u 0) else u
 
 let earliest_rewrites =
@@ -992,9 +992,7 @@ let rec same_size_bitcast s =
     ->
       Some (nth s 0)
   | _ when is_movement s ->
-      Option.map
-        (fun x -> replace s ~src:(x :: List.tl (src s)))
-        (same_size_bitcast (nth s 0))
+      Option.map (fun x -> with_first s x) (same_size_bitcast (nth s 0))
   | _ -> None
 
 (* Storage and effects as a refusal names them. *)
@@ -1339,8 +1337,6 @@ type effects = {
       (* The disjoint write that each of its effects is part of. *)
 }
 
-let find_list tbl u = Option.value (Tbl.find_opt tbl u) ~default:[]
-
 let is_effect fx u =
   (not (Tbl.mem fx.inner u))
   &&
@@ -1376,7 +1372,7 @@ let effects_of ~key nodes =
       if is_disjoint u then List.iter (fun e -> Tbl.replace disjoint e u) listed;
       let list_over storage earlier e =
         let listing = { storage; state = u; earlier } in
-        Tbl.replace listings e (listing :: find_list listings e);
+        Tbl.push listings e listing;
         e :: earlier
       in
       Option.iter
@@ -1393,7 +1389,7 @@ let writes fx e =
     List.filter_map fx.key (Option.value (written_args c) ~default:[])
   in
   match List.concat_map destinations (accesses e) with
-  | [] -> dedup_nodes (List.map (fun l -> l.storage) (find_list fx.listings e))
+  | [] -> dedup_nodes (List.map (fun l -> l.storage) (Tbl.listed fx.listings e))
   | written -> dedup_nodes written
 
 (* How far the walk has come with a node. *)
@@ -1417,7 +1413,7 @@ let run_order fx sink =
         (if is_effect fx u then
            let written = writes fx u in
            List.iter (visit_before u written)
-             (List.rev (find_list fx.listings u)));
+             (List.rev (Tbl.listed fx.listings u)));
         List.iter visit (if op u = Op.Call then List.tl (src u) else src u);
         Tbl.replace marks u Done;
         order := u :: !order
@@ -1479,9 +1475,8 @@ let rec reroot ch x st =
   else
     match op x with
     | Op.After -> reroot ch (nth x 0) st
-    | Op.Bitcast -> replace x ~src:(reroot ch (nth x 0) st :: List.tl (src x))
-    | _ when is_movement x ->
-        replace x ~src:(reroot ch (nth x 0) st :: List.tl (src x))
+    | Op.Bitcast -> with_first x (reroot ch (nth x 0) st)
+    | _ when is_movement x -> with_first x (reroot ch (nth x 0) st)
     | _ -> rebuilt ch x
 
 (* Refuses two writes over one state: the effect [e] writes each storage [s]
@@ -1514,11 +1509,11 @@ let refuse_siblings ch e written =
              pp_storage s (describe e) (describe by))
     | _ -> ()
   in
-  let listings = find_list ch.fx.listings e in
+  let listings = Tbl.listed ch.fx.listings e in
   let check_listing { storage = s; state; earlier } =
     let over = nth state 0 and t = state_under ch e s in
     let makes_it d =
-      List.exists (fun (s', st) -> s' == s && st == t) (find_list ch.made d)
+      List.exists (fun (s', st) -> s' == s && st == t) (Tbl.listed ch.made d)
     in
     if
       List.memq s written
@@ -1591,7 +1586,7 @@ let run_effect ch e =
     if not (Tbl.mem ch.last s) then ch.started <- s :: ch.started;
     let st = next_state ch e e' s in
     Tbl.replace ch.last s st;
-    Tbl.replace ch.made e ((s, st) :: find_list ch.made e);
+    Tbl.push ch.made e (s, st);
     Tbl.replace ch.makers st { by = e; place = Tbl.length ch.makers }
   in
   List.iter write written
@@ -1611,7 +1606,7 @@ let latest_state ch u s =
   in
   let listed = listed_by u in
   let best =
-    List.filter_map (fun e -> List.assq_opt s (find_list ch.made e)) listed
+    List.filter_map (fun e -> List.assq_opt s (Tbl.listed ch.made e)) listed
     |> List.fold_left later (stamped (nth u 0))
   in
   (* Only a state older than the chain's last can be passed by one the effects
@@ -1850,7 +1845,7 @@ let wrap_loop k =
         wrap_trip_values c ~written ~trip:(fun n -> List.memq n priors)
       in
       refuse_moving_stage (Option.value c' ~default:c);
-      Option.map (fun c' -> replace k ~src:(c' :: List.tl (src k))) c'
+      Option.map (fun c' -> with_first k c') c'
 
 (* The body a call runs that is no kernel. *)
 let callee u =
@@ -1882,8 +1877,7 @@ let trip_reads sink =
       | None -> None
       | Some b ->
           let b' = of_body b in
-          if b' == b then None
-          else Some (u, replace u ~src:(b' :: List.tl (src u)))
+          if b' == b then None else Some (u, with_first u b')
     in
     let substituted g f =
       match List.filter_map f (toposort ~calls:Skip g) with

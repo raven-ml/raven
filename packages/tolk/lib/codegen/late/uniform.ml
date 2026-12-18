@@ -21,7 +21,6 @@ let join c0 c1 =
   | Lanes r0, Lanes r1 ->
       Lanes (r0 @ List.filter (fun r -> not (List.memq r r0)) r1)
 
-let is o u = Op.equal (op u) o
 let serial r = is Op.Range r && List.mem (axis_type r) Axis_type.[ Weak; Loop ]
 let unbounded r = Dtype.equal (dtype r) Dtype.Void
 
@@ -40,9 +39,7 @@ let space b = match arg b with Param p -> Some p.addrspace | _ -> None
    calls it is a memory argument of. *)
 let writers nodes =
   let tbl = Tbl.create 16 in
-  let add w b =
-    Tbl.replace tbl b (w :: Option.value ~default:[] (Tbl.find_opt tbl b))
-  in
+  let add w b = Tbl.push tbl b w in
   let memory a =
     List.mem (addrspace a) Dtype.[ Some Global; Some Local; Some Reg ]
   in
@@ -119,7 +116,7 @@ let causes ~launched ~writes ~marked =
     match storage (nth load 0) with
     | None -> Any
     | Some b -> (
-        let ws = Option.value ~default:[] (Tbl.find_opt writes b) in
+        let ws = Tbl.listed writes b in
         match (op b, space b, arg b) with
         | Op.Binary, _, _ -> uniform
         | _, Some Global, Param p ->

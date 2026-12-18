@@ -903,7 +903,7 @@ module Scheduler = struct
               where valid_ s
                 (const ~dtype:(dtype r) (identity_element rop (dtype r)))
         in
-        [ (r, replace r ~src:(source :: List.tl (src r))) ]
+        [ (r, with_first r source) ]
       else []
     in
     k.ast <-

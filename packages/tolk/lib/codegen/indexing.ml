@@ -296,12 +296,11 @@ let compiled_on_its_own c =
 
 let readers nodes =
   let readers = Tbl.create 256 in
-  let of_node s = Option.value (Tbl.find_opt readers s) ~default:[] in
-  let reads u s = Tbl.replace readers s (u :: of_node s) in
+  let reads u s = Tbl.push readers s u in
   List.iter
     (fun u -> List.iter (reads u) (dedup_nodes (src_without_body u)))
     nodes;
-  of_node
+  Tbl.listed readers
 
 let rebuild ?gate f root =
   let image = Tbl.create 256 in

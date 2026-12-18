@@ -411,6 +411,9 @@ val v : ?src:t list -> ?arg:arg -> Op.t -> t
 val op : t -> Op.t
 (** [op u] is [u]'s operation. *)
 
+val is : Op.t -> t -> bool
+(** [is o u] is [true] iff [u]'s operation is [o]. *)
+
 val dtype : t -> Dtype.t
 (** [dtype u] is [u]'s data type. *)
 

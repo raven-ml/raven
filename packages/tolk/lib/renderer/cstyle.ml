@@ -9,7 +9,6 @@ open Ops
 open Shape
 
 let strf = Printf.sprintf
-let is o u = Op.equal (op u) o
 
 (* The integer [s] holds from its [i]th character on. *)
 let number_from i s =
@@ -1064,11 +1063,7 @@ let rec seen_through u =
 let converted_floats uops =
   let converted = Tbl.create 16 in
   let add u =
-    let mark v =
-      let dts = Option.value (Tbl.find_opt converted v) ~default:[] in
-      Tbl.replace converted v (dtype u :: dts)
-    in
-    List.iter mark (seen_through (nth u 0))
+    List.iter (fun v -> Tbl.push converted v (dtype u)) (seen_through (nth u 0))
   in
   List.iter
     (fun u ->
@@ -1459,9 +1454,8 @@ let declared_and_read bufs held cut =
   let read e s =
     List.iter
       (fun u ->
-        if Tbl.mem known u then
-          let at = Option.value (Tbl.find_opt read_at u) ~default:[] in
-          if not (List.mem e at) then Tbl.replace read_at u (e :: at))
+        if Tbl.mem known u && not (List.mem e (Tbl.listed read_at u)) then
+          Tbl.push read_at u e)
       s.reads
   in
   each declare;
@@ -2048,7 +2042,7 @@ let converts fs converted v =
     (is Op.Cast u && is Op.Const (nth u 0)) || constant_lanes u
   in
   let converted_at u =
-    let to_fs = Option.value (Tbl.find_opt converted u) ~default:[] in
+    let to_fs = Tbl.listed converted u in
     (is Op.Cast u && (not (constant u)) && Dtype.mem (dtype (nth u 0)) fs)
     || List.exists (fun dt -> Dtype.mem dt fs) to_fs
   in

@@ -1,7 +1,7 @@
 open Windtrap
 open Tolk
 
-let is o u = Op.equal (Ops.op u) o
+let is = Ops.is
 
 (* Products
 

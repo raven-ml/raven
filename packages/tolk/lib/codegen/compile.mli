@@ -73,11 +73,7 @@
 (** {1:compiling Compiling kernels} *)
 
 val lower_and_compile :
-  ?search:
-    (samples:Search.samples ->
-    int ->
-    Postrange.Scheduler.t ->
-    Postrange.Scheduler.t) ->
+  ?search:Codegen.search ->
   targets:(string -> Helpers.Target.t) ->
   Ops.t ->
   Ops.t
@@ -117,11 +113,7 @@ val kernels : (unit -> 'a) -> 'a * kernel list
 (** {1:schedules Compiling schedules} *)
 
 val compile_linear :
-  ?search:
-    (samples:Search.samples ->
-    int ->
-    Postrange.Scheduler.t ->
-    Postrange.Scheduler.t) ->
+  ?search:Codegen.search ->
   targets:(string -> Helpers.Target.t) ->
   Ops.t ->
   Ops.t
