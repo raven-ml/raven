@@ -4467,18 +4467,19 @@ let gets =
 let ranges =
   group "Mark.range"
     [
-      test "a value on a band scale that no step holds is missing" (fun () ->
-          let f =
-            rows_of
-              [
-                Mark.bind Role.fill
-                  (strings
-                     ~scale:(Scale.band ~padding:0.5 ~unknown:Color.red ())
-                     [| "a"; "b" |]);
-              ]
-              (fun r -> Mark.range r Role.fill)
+      test "band padding has a position and no category colour" (fun () ->
+          let band () =
+            strings
+              ~scale:(Scale.band ~padding:0.5 ~unknown:Color.red ())
+              [| "a"; "b" |]
           in
-          equal color Color.red ((Option.get f) 0.01));
+          let x, fill =
+            rows_of
+              [ Mark.bind Role.x (band ()); Mark.bind Role.fill (band ()) ]
+              (fun r -> (Mark.range r Role.x, Mark.range r Role.fill))
+          in
+          equal near 0.01 ((Option.get x) 0.01);
+          equal color Color.red ((Option.get fill) 0.01));
       prop "get is the range of normalized on a continuous scale"
         (Gen.pair (Gen.list ~size:(Gen.int_range 1 6) value_gen) Gen.bool)
         continuous_fill;

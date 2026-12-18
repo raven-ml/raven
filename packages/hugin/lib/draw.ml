@@ -809,7 +809,8 @@ let paint cx notes (g : Guide.t) =
     | Line _ | Rules _ | Grid_lines _ -> Picture.empty
     | Bar { box; scale; vertical } -> (
         let (F { tint; _ }) = cx.ctx.scales.(scale) in
-        let colour u = tint (Read.colors cx.ctx scale u) in
+        let colors = Read.colors cx.ctx scale in
+        let colour u = tint (colors u) in
         match Read.levels cx.ctx scale with
         | Some levels -> stepped box ~vertical colour levels
         | None ->

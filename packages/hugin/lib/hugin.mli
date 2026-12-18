@@ -1874,13 +1874,17 @@ module Mark : sig
   (** [range rows r] is [Some f] if [r] is bound to a channel that reads a
       scale, and [None] if it is unbound, bound to a constant or reads no scale.
       [f u] is the value of [r] at the normalised value [u], mapped by the
-      channel's {!map_range}: on a continuous scale, the value the range of [r]
-      gives [u] ({!Hugin.section-roles}), as the scale's specification or else
-      the theme sets it, and for a position the point [u] of the image of the
-      domain, in the panel's normalised positions; on a band scale, the value of
-      the category whose step holds [u] ({!Scale.invert}). For [nan], and on a
-      band scale for a [u] that no step holds, it is the value {!get} gives a
-      missing value. With [range rows r = Some f], [get rows r] is
+      channel's {!map_range}. The scale's specification or else the theme sets
+      the range ({!Hugin.section-roles}).
+
+      A position gives the point [u] of the image of the domain in the panel's
+      normalised positions. On a band scale, positions, widths and opacities use
+      [u] directly, even in the outer padding. Other roles on a band scale take
+      the value of the category whose step holds [u] ({!Scale.invert}).
+
+      For [nan], or where a role needs a category and no step holds [u], [f u]
+      is the value {!get} gives a missing value, without applying {!map_range}.
+      With [range rows r = Some f], [get rows r] is
       [Option.map (Array.map f) (normalized rows r)]. *)
 
   val scale : rows -> [ `X | `Y ] -> 'd Scale.kind -> 'd Scale.t option

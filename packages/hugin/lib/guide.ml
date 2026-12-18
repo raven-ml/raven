@@ -554,14 +554,14 @@ let colour_bar cx g ~length ~wrap ~title scale (t : Ticks.t) =
    vertical and as many as fit in [wrap] if horizontal. A legend of areas leaves
    out an entry of area 0, and its swatches hold the circle of the largest. *)
 let entries cx g ~ncol ~wrap ~top s scale (t : Ticks.t) =
-  let area =
-    Read.area
-      { Read.theme = cx.theme; scales = cx.scales; frozen = cx.ticks }
-      scale
-  in
   let major, circle =
     if not (sized s) then (t.major, 0.)
     else
+      let area =
+        Read.area
+          { Read.theme = cx.theme; scales = cx.scales; frozen = cx.ticks }
+          scale
+      in
       let major =
         List.filter (fun (tk : Ticks.tick) -> area tk.position > 0.) t.major
       in

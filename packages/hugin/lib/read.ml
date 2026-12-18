@@ -185,7 +185,7 @@ let lerp (a, b) u =
 
 (* How a role's range maps the values of a scale: by the normalised value, or on
    a band scale by the category's index in its domain. *)
-type 'r range = By_value of (float -> 'r option) | By_index of 'r array
+type 'r range = By_value of (float -> 'r) | By_index of 'r array
 
 (* Steps *)
 
@@ -218,11 +218,11 @@ let step levels u =
   let k = find 0 (Array.length levels - 1) in
   (levels.(k) +. levels.(k + 1)) /. 2.
 
-(* [base ctx ~stroked ~steps ~room use range i] is how a role of [use] maps the
-   values of the scale [i], [None] where they are missing, and the value of a
-   missing one. A position maps them onto the panel's side less the rooms
-   [room], as fractions of the side. With [steps] false a stepped scale's values
-   are mapped as they are, without stepping. *)
+(* [base ctx ~stroked ~steps ~room use range i] gives the range and missing
+   value of a role of [use] on scale [i], or [None] if they are incompatible. A
+   position maps onto the panel's side less the rooms [room], as fractions of
+   the side. With [steps] false a stepped scale's values are mapped as they are,
+   without stepping. *)
 let base : type r.
     ctx ->
     stroked:bool ->
@@ -238,9 +238,7 @@ let base : type r.
     if not steps then Fun.id
     else match levels ctx i with Some l -> step l | None -> Fun.id
   in
-  let finite g =
-    By_value (fun u -> if Float.is_nan u then None else Some (g (step u)))
-  in
+  let by_value g = By_value (fun u -> g (step u)) in
   let n () =
     match f.kind with
     | Categories -> List.length (category_names f.scale)
@@ -263,7 +261,7 @@ let base : type r.
             Option.value (Scale.scheme f.scale)
               ~default:(Theme.scheme ctx.theme)
           in
-          Some (finite (Scheme.color scheme), unknown))
+          Some (by_value (Scheme.color scheme), unknown))
   | Role.Floats ->
       let areas : float * float =
         let circle = Float.pi *. Float.pow (em ctx size_em /. 2.) 2. in
@@ -284,7 +282,7 @@ let base : type r.
         | Encoding { map = Color | Shape | Pattern; _ } | Facet _ | Value ->
             Fun.id
       in
-      Some (finite g, Float.nan)
+      Some (by_value g, Float.nan)
   | Role.Symbols -> (
       match f.kind with
       | Categories ->
@@ -327,28 +325,27 @@ let index_at s =
   List.iteri (fun k c -> Hashtbl.replace index c k) (category_names s);
   fun u -> Option.bind (Scale.invert s u) (Hashtbl.find_opt index)
 
-(* [at s range] is the value [range] gives a normalised value on [s]. *)
-let at (F f) = function
-  | By_value at -> at
+(* [fn s range missing g] maps a normalised value on [s] through [range] and the
+   channel's [g]. A missing value bypasses both. *)
+let fn (F f) range missing g =
+  match range with
+  | By_value at -> fun u -> if Float.is_nan u then missing else g (at u)
   | By_index t -> (
       match f.kind with
-      | Categories ->
+      | Categories -> (
           let index_at = index_at f.scale in
-          fun u -> Option.map (Array.get t) (index_at u)
-      | Quantities | Instants -> fun _ -> None)
+          fun u -> match index_at u with None -> missing | Some k -> g t.(k))
+      | Quantities | Instants -> fun _ -> missing)
 
 let colors ctx i =
   match base ctx ~stroked:false Role.fill.use Role.Colors i with
-  | Some (range, missing) ->
-      let at = at ctx.scales.(i) range in
-      fun u -> Option.value (at u) ~default:missing
+  | Some (range, missing) -> fn ctx.scales.(i) range missing Fun.id
   | None -> fun _ -> Color.transparent
 
-let area ctx i u =
+let area ctx i =
   match base ctx ~stroked:false Role.size.use Role.Floats i with
-  | Some (range, _) ->
-      Option.value (at ctx.scales.(i) range u) ~default:Float.nan
-  | None -> Float.nan
+  | Some (range, missing) -> fn ctx.scales.(i) range missing Fun.id
+  | None -> fun _ -> Float.nan
 
 (* Columns *)
 
@@ -374,12 +371,6 @@ let column ?norm ?unclamped ?fn ?ticks ?levels ?normalize ?cats ?band ?zero
 let zero (s : float Scale.t) =
   let (Scale.Floats (a, b)) = Scale.domain s in
   Scale.normalize s (Float.max (Float.min a b) (Float.min (Float.max a b) 0.))
-
-(* [fn s range missing g] is the value of a channel that [g] maps, on [s] in
-   [range], at a normalised value. *)
-let fn s range missing g =
-  let at = at s range in
-  fun u -> match at u with None -> missing | Some v -> g v
 
 let ticks ctx i =
   Array.of_list
