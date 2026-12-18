@@ -17,6 +17,31 @@ open Nested_runs
 
 let calibration = 200
 
+(* With 200 keys a map waits for the slowest walker of each slice move and takes
+   twice the processor time on the banana. Compile one run instead. *)
+let runs m =
+  Compiled.here ();
+  let moments x =
+    let x1 = Nx.slice [ Nx.I 0 ] x in
+    Nx.stack ~axis:0 [ x1; Nx.square x1 ]
+  in
+  let ez = Norn.Evidence.ptree t in
+  let one =
+    Rune.jit
+      Nx.Ptree.(Nx.Rng.ptree @-> returns (pair ez (pair tensor tensor)))
+      (fun k ->
+        let z = nest m 50 k in
+        (z, Norn.Evidence.expectation t moments z))
+  in
+  let keys = Nx.Rng.split_batch ~n:calibration (Nx.Rng.key 70) in
+  let row i = Nx.Ptree.map Nx.Rng.ptree (fun _ k -> Nx.slice [ I i ] k) keys in
+  let samples = Array.init calibration (fun i -> one (row i)) in
+  subtest "every run converges" (fun () ->
+      Array.iter
+        (fun (z, _) -> equal stop Converged (Norn.Evidence.stop z))
+        samples);
+  samples
+
 let cut =
   let inside = 1. -. Float.erfc (4. /. Float.sqrt 2.) in
   let phi4 = Float.exp (-8.) /. Float.sqrt (2. *. Float.pi) in
@@ -104,10 +129,12 @@ let () =
     (run "Norn.Nested expectations"
        [
          test conjugate.name (fun () ->
-             let samples = runs ~live:50 conjugate calibration in
-             check_evidence conjugate samples;
+             let samples = runs conjugate in
+             check_log_z conjugate
+               (Array.map (fun (z, _) -> ln_z z) samples)
+               (Array.map (fun (z, _) -> error z) samples);
              interval_holds samples conjugate_moments;
              centre_holds samples conjugate_moments);
          test banana.name (fun () ->
-             interval_holds (runs ~live:50 banana calibration) banana_moments);
+             interval_holds (runs banana) banana_moments);
        ])

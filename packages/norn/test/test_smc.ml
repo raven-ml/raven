@@ -394,29 +394,11 @@ let keyed_run m k x =
   Norn.Smc.evidence
     (go (Norn.Smc.init t ~prior:m.prior ~likelihood:m.likelihood x))
 
-(* The ln Z laws read [runs] runs on a model, compiled as one function mapped
-   over their keys: eager, the ten-dimensional Gaussian's take ten times as
-   long. *)
-let runs = 20
-
 let calibration m =
-  test m.name (fun () ->
-      Compiled.here ();
-      let ez = Norn.Evidence.ptree t in
-      let one k =
-        Norn.Smc.run t ~budget ~prior:m.prior ~likelihood:m.likelihood
-          (Nx.Rng.fold_in k 0)
-          (m.draw (Nx.Rng.fold_in k 1) particles)
-      in
-      let all =
-        Rune.jit
-          Nx.Ptree.(Nx.Rng.ptree @-> returns ez)
-          (Rune.vmap Nx.Ptree.(Nx.Rng.ptree @-> returns ez) one)
-          (Nx.Rng.split_batch ~n:runs (Nx.Rng.key 80))
-      in
-      check_log_z m
-        (Nx.to_array (Norn.Evidence.log_evidence all))
-        (Nx.to_array (Norn.Evidence.error all)))
+  log_z_test ~n:20 ~key:(Nx.Rng.key 80) m (fun k ->
+      Norn.Smc.run t ~budget ~prior:m.prior ~likelihood:m.likelihood
+        (Nx.Rng.fold_in k 0)
+        (m.draw (Nx.Rng.fold_in k 1) particles))
 
 (* Two runs of the ten-dimensional Gaussian with a budget of two temperatures,
    a map over their likelihood's scale: at scale 0 the likelihood is constant and the run

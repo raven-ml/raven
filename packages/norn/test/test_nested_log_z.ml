@@ -16,8 +16,7 @@ open Nested_runs
    ten-dimensional Gaussian keeps 200 live points: at 100 its [ln Z] lay 0.32 ±
    0.25 errors above the truth. *)
 
-let calibration ~live m n =
-  test m.name (fun () -> check_evidence m (runs ~live m n))
+let calibration ~live m n = log_z_test ~n ~key:(Nx.Rng.key 70) m (nest m live)
 
 let () =
   exit

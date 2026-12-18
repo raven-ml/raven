@@ -223,3 +223,22 @@ let check_log_z m values errors =
       let msg = "the spread of ln Z over the mean error" in
       greater float_exact ~than:0.5 ~msg ratio;
       less float_exact ~than:2. ~msg ratio)
+
+(* Map the sampler over independent keys. Only the estimates, their errors and
+   the convergence flags need to leave the compiled run. *)
+let log_z_test ~n ~key m sample =
+  test m.name (fun () ->
+      Compiled.here ();
+      let one k =
+        let z = sample k in
+        Norn.Evidence.(log_evidence z, error z, converged z)
+      in
+      let signature =
+        Nx.Ptree.(Nx.Rng.ptree @-> returns (triple tensor tensor tensor))
+      in
+      let values, errors, converged =
+        Rune.jit signature (Rune.vmap signature one) (Nx.Rng.split_batch ~n key)
+      in
+      subtest "every run converges" (fun () ->
+          equal (array bool) (Array.make n true) (Nx.to_array converged));
+      check_log_z m (Nx.to_array values) (Nx.to_array errors))
