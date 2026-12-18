@@ -722,7 +722,7 @@ let rec core_terms x =
    reduces in place, each a core's products where it is a core's. *)
 let lane_terms r =
   let _, num_axes = reduce_arg r in
-  let lanes = List.filteri (fun a _ -> a < num_axes) (max_shape (nth r 0)) in
+  let lanes = List.take num_axes (max_shape (nth r 0)) in
   List.fold_left ( * ) (core_terms (nth r 0)) lanes
 
 (* Whether [r] is a float sum whose running sums a thread holds on [ren]. *)
@@ -744,8 +744,7 @@ let inner r =
   let rs = Chains.innermost (srcs r) in
   match Chains.cut ~lanes:(lane_terms r) (List.map trips rs) with
   | None -> None
-  | Some (k, room) ->
-      Some (List.filteri (fun i _ -> i < k) rs, List.nth rs k, room)
+  | Some (k, room) -> Some (List.take k rs, List.nth rs k, room)
 
 (* Each range a capped reduce must split, as [(range, trips, amount)]. Every
    reduce over a range splits it alike, so that siblings still share a loop,
@@ -1182,13 +1181,16 @@ let slicer ~lanes ~bitcasts =
   in
   slice
 
-(* The last of the lane axes [out] of more than one lane, [0] where none is. *)
-let last_wide out =
-  List.fold_left2
-    (fun l a n -> if n > 1 then a else l)
-    0
-    (List.mapi (fun a _ -> a) out)
-    out
+(* The last and the widest output axes with more than one lane. The last wins a
+   tie. Both are zero when no axis has more than one lane. *)
+let wide_axes out =
+  let rec loop i last widest width = function
+    | [] -> (last, widest)
+    | n :: ns when n <= 1 -> loop (i + 1) last widest width ns
+    | n :: ns when n >= width -> loop (i + 1) i i n ns
+    | _ :: ns -> loop (i + 1) i widest width ns
+  in
+  loop 0 0 0 1 out
 
 (* [x] with its axes in [order]: a permutation of a permutation is one. *)
 let permuted x order =
@@ -1206,14 +1208,8 @@ let permuted x order =
    that order and permuted back once summed. *)
 let run_widest (_, (ren : Renderer.t)) r =
   let _, num_axes = reduce_arg r and inp = nth r 0 in
-  let out = List.filteri (fun a _ -> a >= num_axes) (max_shape inp) in
-  let last = last_wide out in
-  let widest =
-    List.fold_left
-      (fun w (a, n) -> if n > 1 && n >= List.nth out w then a else w)
-      last
-      (List.mapi (fun a n -> (a, n)) out)
-  in
+  let out = List.drop num_axes (max_shape inp) in
+  let last, widest = wide_axes out in
   if widest = last || not (fuses ren r inp && ren.vector_lanes > 1) then None
   else
     let rest = List.filter (( <> ) widest) (upto (List.length out)) in
@@ -1226,8 +1222,13 @@ let run_widest (_, (ren : Renderer.t)) r =
 let lower_reduce (slots, ren) r =
   let op, num_axes = reduce_arg r and inp = nth r 0 and rngs = srcs r in
   let fused = fuses ren r inp in
-  let out = List.filteri (fun a _ -> a >= num_axes) (max_shape inp) in
-  let last_wide = last_wide out in
+  let dims = max_shape inp in
+  (* All runs use the same unrolled indices. An empty output can have no runs
+     even when the reduced axes are large. *)
+  let lanes = lazy (product (List.take num_axes dims)) in
+  let out = List.drop num_axes dims in
+  let rest = List.drop num_axes (shape inp) in
+  let last_wide, _ = wide_axes out in
   let add x y =
     let u = alu x op [ y ] in
     if fused then mark_fusable u else u
@@ -1236,9 +1237,7 @@ let lower_reduce (slots, ren) r =
      first lane, the blocks' sums in order. *)
   let rec blocks = function
     | [] -> []
-    | vs ->
-        let block = List.filteri (fun i _ -> i < chain) vs in
-        block :: blocks (List.filteri (fun i _ -> i >= chain) vs)
+    | vs -> List.take chain vs :: blocks (List.drop chain vs)
   in
   let fold = function
     | v0 :: vals -> List.fold_left add v0 vals
@@ -1252,8 +1251,6 @@ let lower_reduce (slots, ren) r =
       | s0 :: sums -> List.fold_left (fun a b -> alu a op [ b ]) s0 sums
       | [] -> assert false
   in
-  let sizes = List.filteri (fun a _ -> a < num_axes) (max_shape inp) in
-  let rest = List.filteri (fun a _ -> a >= num_axes) (shape inp) in
   (* A sum of products on a renderer that computes on vectors sums each run of
      its last lane axis as one vector: each unrolled lane's products of a run
      are one vector of the run's lanes, in their order, which the multiply-adds
@@ -1266,21 +1263,21 @@ let lower_reduce (slots, ren) r =
      ({!run_widest}). *)
   let runs =
     if not (fused && ren.vector_lanes > 1) then None
-    else Some (product (List.filteri (fun a _ -> a < last_wide) out))
+    else Some (product (List.take last_wide out))
   in
-  let width = Helpers.prod (List.filteri (fun a _ -> a >= last_wide) out) in
+  let width = Helpers.prod (List.drop last_wide out) in
   let slice =
     slicer ~lanes:(width >= least_run) ~bitcasts:(fun u ->
         width >= least_run && in_runs ren ~width (dtype r) u)
   in
-  let run j = sum (List.map (fun k -> slice inp (k @ j)) (product sizes)) in
-  let per_run f = reshape (stack (List.map f (Option.get runs))) rest in
+  let run j = sum (List.map (fun k -> slice inp (k @ j)) (Lazy.force lanes)) in
+  let per_run js f = reshape (stack (List.map f js)) rest in
   let ret =
     match runs with
     | Some [ [] ] -> run []
-    | Some _ -> per_run run
+    | Some js -> per_run js run
     | None when num_axes = 0 -> inp
-    | None -> sum (List.map (index_ints inp) (product sizes))
+    | None -> sum (List.map (index_ints inp) (Lazy.force lanes))
   in
   (* A sum of cores' values adds each core's term in order, the running sum
      entering each core as its accumulator. *)
@@ -1301,8 +1298,7 @@ let lower_reduce (slots, ren) r =
   let folded acc =
     if not (Op.equal op Op.Add) then None
     else
-      let sizes = List.filteri (fun a _ -> a < num_axes) (max_shape inp) in
-      match product sizes with
+      match Lazy.force lanes with
       | [] -> None
       | i0 :: is -> (
           match acc with
@@ -1329,8 +1325,8 @@ let lower_reduce (slots, ren) r =
     let update =
       match (folded (Some acc_initted), runs) with
       | Some u, _ -> u
-      | None, Some (_ :: _ :: _) ->
-          per_run (fun j -> into_sums (slice acc_initted j) (run j))
+      | None, Some (_ :: _ :: _ as js) ->
+          per_run js (fun j -> into_sums (slice acc_initted j) (run j))
       | None, _ -> into_sums acc_initted ret
     in
     Some (load (after acc [ end_ (store acc_initted update) rngs ]) [])
