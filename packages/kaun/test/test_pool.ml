@@ -5,37 +5,27 @@
 
 open Windtrap
 open Kaun
-
-(* A tensor's shape and its values widened to float64, which every float dtype
-   widens to exactly: equal bits, NaN equal to NaN. *)
-let tensor = pair (array int) (array float_exact)
-let bits t = (Nx.shape t, Nx.to_array (Nx.cast Nx.float64 t))
-let floats shape values = Nx.create Nx.float32 shape values
-
-type dtype = Dtype : (float, 'b) Nx.dtype -> dtype
-
-let dtype_name (Dtype dt) = Nx.Dtype.name dt
-let pp_dtype ppf d = Format.pp_print_string ppf (dtype_name d)
+open Float_tensor
 
 (* Each float dtype, with max's padding, its least value: -∞ where the format
    has an infinity, else its least finite value, -448 for E4M3 and -6 for E2M1
    (OCP 8-bit floating point and microscaling formats); and the values beyond
    integers [x] may hold: -0., NaN where the format has one (all but E2M1), and
    the infinities where it has them. *)
-type format = { dtype : dtype; least : float; specials : float array }
+type format = { dtype : D.any_float; least : float; specials : float array }
 
 let formats =
   let format dtype least specials = { dtype; least; specials } in
   let all = [| -0.; Float.nan; Float.infinity; Float.neg_infinity |] in
   let neg_inf = Float.neg_infinity in
   [
-    format (Dtype Nx.float16) neg_inf all;
-    format (Dtype Nx.bfloat16) neg_inf all;
-    format (Dtype Nx.float32) neg_inf all;
-    format (Dtype Nx.float64) neg_inf all;
-    format (Dtype Nx.float8_e4m3fn) (-448.) [| -0.; Float.nan |];
-    format (Dtype Nx.float8_e5m2) neg_inf all;
-    format (Dtype Nx.float4_e2m1fn) (-6.) [| -0. |];
+    format (D.Any_float Nx.float16) neg_inf all;
+    format (D.Any_float Nx.bfloat16) neg_inf all;
+    format (D.Any_float Nx.float32) neg_inf all;
+    format (D.Any_float Nx.float64) neg_inf all;
+    format (D.Any_float Nx.float8_e4m3fn) (-448.) [| -0.; Float.nan |];
+    format (D.Any_float Nx.float8_e5m2) neg_inf all;
+    format (D.Any_float Nx.float4_e2m1fn) (-6.) [| -0. |];
   ]
 
 (* C-order index arithmetic over flat arrays. *)
@@ -74,7 +64,7 @@ let windows ~window ~stride ~padding x =
   let out =
     Array.concat [ [| xs.(0) |]; Array.init k extent; [| xs.(k + 1) |] ]
   in
-  let xv = Nx.to_array (Nx.cast Nx.float64 x) in
+  let xv = Nx.to_array x in
   let taps = Array.fold_left ( * ) 1 window in
   let elements f =
     let idx = unflat out f in
@@ -104,19 +94,17 @@ type case = {
   seed : int;
 }
 
-let ints a = String.concat "; " (Array.to_list (Array.map string_of_int a))
-
-let pairs a =
-  let pair (l, h) = Printf.sprintf "(%d, %d)" l h in
-  String.concat "; " (Array.to_list (Array.map pair a))
-
 let pp_case ppf c =
-  let opt f = function None -> "default" | Some a -> "[|" ^ f a ^ "|]" in
+  let ints = Testable.pp (array int) in
   Format.fprintf ppf
-    "%a, batch %d, spatial [|%s|], channels %d, window [|%s|], stride %s, \
-     padding %s, specials %b, seed %d"
-    pp_dtype c.format.dtype c.batch (ints c.spatial) c.channels (ints c.window)
-    (opt ints c.stride) (opt pairs c.padding) c.specials c.seed
+    "%s, batch %d, spatial %a, channels %d, window %a, stride %a, padding %a, \
+     specials %b, seed %d"
+    (dtype_name c.format.dtype)
+    c.batch ints c.spatial c.channels ints c.window
+    (Testable.pp (option (array int)))
+    c.stride
+    (Testable.pp (option (array (pair int int))))
+    c.padding c.specials c.seed
 
 let case =
   let open Gen in
@@ -146,7 +134,11 @@ let element rng (f : format) ~specials =
 let empty_axis =
   {
     format =
-      { dtype = Dtype Nx.float32; least = Float.neg_infinity; specials = [||] };
+      {
+        dtype = D.Any_float Nx.float32;
+        least = Float.neg_infinity;
+        specials = [||];
+      };
     batch = 1;
     spatial = [| 0 |];
     channels = 1;
@@ -212,13 +204,14 @@ let cover_finite c result =
 let draw_x (type b) (dt : (float, b) Nx.dtype) c =
   let rng = Random.State.make [| c.seed |] in
   let shape = Array.concat [ [| c.batch |]; c.spatial; [| c.channels |] ] in
-  Nx.cast dt
-    (Nx.init Nx.float64 shape (fun _ ->
-         element rng c.format ~specials:c.specials))
+  Nx.init dt shape (fun _ -> element rng c.format ~specials:c.specials)
 
 (* max *)
 
-let law_max_at (type b) (dt : (float, b) Nx.dtype) c =
+let law_max c =
+  assume (fits c);
+  cover_case c;
+  let (D.Any_float dt) = c.format.dtype in
   let x = draw_x dt c in
   let shape, windows =
     windows ~window:c.window ~stride:(stride c) ~padding:(padding c) x
@@ -234,24 +227,18 @@ let law_max_at (type b) (dt : (float, b) Nx.dtype) c =
   in
   let expected = Array.map greatest windows in
   cover_finite c expected;
-  equal tensor (shape, expected)
-    (bits (Pool.max ~window:c.window ?stride:c.stride ?padding:c.padding x))
-
-let law_max c =
-  assume (fits c);
-  cover_case c;
-  match c.format.dtype with Dtype dt -> law_max_at dt c
+  equal value (shape, expected)
+    (value_of (Pool.max ~window:c.window ?stride:c.stride ?padding:c.padding x))
 
 (* x = [-3; -2] padded (2, 1), windows of 2 at stride 1: the first lies in
    padding alone, the last meets x. *)
 let max_padding f =
-  match f.dtype with
-  | Dtype dt ->
-      let x = Nx.cast dt (floats [| 1; 2; 1 |] [| -3.; -2. |]) in
-      equal tensor
-        ([| 1; 4; 1 |], [| f.least; -3.; -2.; -2. |])
-        (bits
-           (Pool.max ~window:[| 2 |] ~stride:[| 1 |] ~padding:[| (2, 1) |] x))
+  let (D.Any_float dt) = f.dtype in
+  let x = Nx.create dt [| 1; 2; 1 |] [| -3.; -2. |] in
+  equal value
+    ([| 1; 4; 1 |], [| f.least; -3.; -2.; -2. |])
+    (value_of
+       (Pool.max ~window:[| 2 |] ~stride:[| 1 |] ~padding:[| (2, 1) |] x))
 
 let ok = function Ok () -> () | Error m -> fail m
 let squares y = Nx.sum (Nx.mul y y)
@@ -296,7 +283,10 @@ let max_refuses r =
 
 (* avg *)
 
-let law_avg_at (type b) (dt : (float, b) Nx.dtype) c =
+let law_avg c =
+  assume (fits c);
+  cover_case c;
+  let (D.Any_float dt) = c.format.dtype in
   let x = draw_x dt c in
   let shape, windows =
     windows ~window:c.window ~stride:(stride c) ~padding:(padding c) x
@@ -305,30 +295,23 @@ let law_avg_at (type b) (dt : (float, b) Nx.dtype) c =
   let mean w =
     List.fold_left (fun s v -> s +. Option.value v ~default:0.) 0. w /. size
   in
-  (* pool.mli: avg is Nx.mean over each window's elements, which adds them from
-     +0 and rounds once. The sum is exact, so the quotient rounded to float64,
-     then to [dt], is the quotient rounded once to [dt]: float64 holds more than
-     twice [dt]'s significand bits. *)
-  let expected =
-    Nx.cast dt (Nx.create Nx.float64 shape (Array.map mean windows))
-  in
-  cover_finite c (snd (bits expected));
-  equal tensor (bits expected)
-    (bits (Pool.avg ~window:c.window ?stride:c.stride ?padding:c.padding x))
-
-let law_avg c =
-  assume (fits c);
-  cover_case c;
-  match c.format.dtype with Dtype dt -> law_avg_at dt c
+  (* A finite sum is exact. At float64 the division rounds once. For a narrower
+     format the mean is an integer divided by at most 27. Unless exactly
+     halfway, it misses the midpoint by at least 1/54 of the target spacing, too
+     far for float64 rounding to reach it. *)
+  let expected = value_of (Nx.create dt shape (Array.map mean windows)) in
+  cover_finite c (snd expected);
+  equal value expected
+    (value_of (Pool.avg ~window:c.window ?stride:c.stride ?padding:c.padding x))
 
 (* Windows of 2 over [2; 4; 6; 8; 10] padded (0, 1): the last window holds 10
    and one zero of padding. *)
 let test_mean_of_elements () =
-  let x = floats [| 1; 5; 1 |] [| 2.; 4.; 6.; 8.; 10. |] in
+  let x = Nx.create Nx.float32 [| 1; 5; 1 |] [| 2.; 4.; 6.; 8.; 10. |] in
   let avg x = Pool.avg ~window:[| 2 |] ~padding:[| (0, 1) |] x in
-  equal tensor
+  equal value
     ([| 1; 3; 1 |], [| 3.; 7.; 10. |])
-    (bits (Nx.div (avg x) (avg (Nx.ones_like x))))
+    (value_of (Nx.div (avg x) (avg (Nx.ones_like x))))
 
 let test_avg_differentiable () =
   let x = Nx.Rng.normal ~key:(Nx.Rng.key 2) Nx.float64 [| 1; 4; 4; 2 |] in
