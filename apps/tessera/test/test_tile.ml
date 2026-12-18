@@ -6,18 +6,6 @@
 open Windtrap
 open Tessera
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Array.iter (fun n -> rm_rf (Filename.concat path n)) (Sys.readdir path);
-      Sys.rmdir path
-    end
-    else Sys.remove path
-
-let with_dir f =
-  let dir = Filename.temp_dir "tessera" "tile" in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)
-
 let read file = In_channel.with_open_bin file In_channel.input_all
 let ints x = Nx.to_array (Nx.cast Nx.int32 x)
 
@@ -73,95 +61,117 @@ let files =
   group "files"
     [
       test "save then load gives the tile back, with its place" (fun () ->
-          with_dir (fun dir ->
-              let t = tile () in
-              Tile.save dir t;
-              let t' = Tile.load dir in
-              same_tile t t';
-              match t'.place with
-              | None -> fail "no place"
-              | Some p ->
-                  equal grid_t grid p.grid;
-                  equal string "mpc" p.source;
-                  equal (array int32) (ints place.roi) (ints p.roi)));
+          let dir = temp_dir () in
+          let t = tile () in
+          Tile.save dir t;
+          let t' = Tile.load dir in
+          same_tile t t';
+          match t'.place with
+          | None -> fail "no place"
+          | Some p ->
+              equal grid_t grid p.grid;
+              equal string "mpc" p.source;
+              equal (array int32) (ints place.roi) (ints p.roi));
+      cases "replacing a tile without a place clears the previous place" ~id:fst
+        [
+          ("save", Tile.save);
+          ("concat", fun dir t -> Tile.concat ~place:None dir [ t; t ]);
+        ]
+        (fun (_, write) ->
+          let dir = temp_dir () in
+          let t = tile () in
+          Tile.save dir t;
+          write dir { t with place = None };
+          is_none (Tile.load dir).place);
+      test "a refused bands file leaves the previous place intact" (fun () ->
+          let dir = temp_dir () in
+          let t = tile () in
+          Tile.save dir t;
+          let bands = Filename.concat dir "bands.npy" in
+          let roi = Filename.concat dir "roi.tiff" in
+          let before = read roi in
+          Sys.remove bands;
+          Sys.mkdir bands 0o700;
+          raises_match (Exn.failure ~sub:"bands.npy") (fun () ->
+              Tile.save dir { t with place = None });
+          equal string before (read roi));
       (* A saturated DN at frame 0's cell (0, 0) and frame 1's (1, 2), both
          observed, and at frame 0's (0, 2), unobserved. *)
       test "reads a uint16 value above 32767 as an invalid observation"
         (fun () ->
-          with_dir (fun dir ->
-              Tile.save dir (tile ());
-              let at t c b = (((t * 6) + c) * 10) + b in
-              let saturated = [ at 0 0 3; at 1 5 9; at 0 2 0 ] in
-              let value i =
-                if i = at 1 5 9 then 64535
-                else if List.mem i saturated then 65535
-                else 1000 + i
-              in
-              Nx_io_unix.save
-                (Filename.concat dir "bands.npy")
-                (Nx_io.Npy.encode
-                   (Nx.create Nx.uint16 [| 2; 2; 3; 10 |] (Array.init 120 value)))
-              |> Result.error_to_failure;
-              let t = Tile.load dir in
-              let gone i = List.exists (fun s -> s / 10 = i / 10) saturated in
-              equal (array int32)
-                (Array.init 120 (fun i ->
-                     Int32.of_int (if gone i then 0 else 1000 + i)))
-                (ints t.bands);
-              equal (array int32)
-                (Array.map Int32.of_int
-                   [| 0; 1; 0; 1; 0; 1; 0; 1; 0; 0; 0; 0 |])
-                (ints t.masks)));
+          let dir = temp_dir () in
+          Tile.save dir (tile ());
+          let at t c b = (((t * 6) + c) * 10) + b in
+          let saturated = [ at 0 0 3; at 1 5 9; at 0 2 0 ] in
+          let value i =
+            if i = at 1 5 9 then 64535
+            else if List.mem i saturated then 65535
+            else 1000 + i
+          in
+          Nx_io_unix.save
+            (Filename.concat dir "bands.npy")
+            (Nx_io.Npy.encode
+               (Nx.create Nx.uint16 [| 2; 2; 3; 10 |] (Array.init 120 value)))
+          |> Result.error_to_failure;
+          let t = Tile.load dir in
+          let gone i = List.exists (fun s -> s / 10 = i / 10) saturated in
+          equal (array int32)
+            (Array.init 120 (fun i ->
+                 Int32.of_int (if gone i then 0 else 1000 + i)))
+            (ints t.bands);
+          equal (array int32)
+            (Array.map Int32.of_int [| 0; 1; 0; 1; 0; 1; 0; 1; 0; 0; 0; 0 |])
+            (ints t.masks));
       test "reads missing masks, days, orbits and place as none" (fun () ->
-          with_dir (fun dir ->
-              Tile.save dir (tile ());
-              List.iter
-                (fun f -> Sys.remove (Filename.concat dir f))
-                [
-                  "masks.npy";
-                  "doys.npy";
-                  "sar_ascending.npy";
-                  "sar_ascending_doy.npy";
-                  "roi.tiff";
-                ];
-              let t = Tile.load dir in
-              equal (array int32) (Array.make 12 0l) (ints t.masks);
-              equal (array int32) [| 0l; 0l |] (ints t.doys);
-              equal (array int) [| 0; 2; 3; 2 |] (Nx.shape t.ascending);
-              is_none t.place));
+          let dir = temp_dir () in
+          Tile.save dir (tile ());
+          List.iter
+            (fun f -> Sys.remove (Filename.concat dir f))
+            [
+              "masks.npy";
+              "doys.npy";
+              "sar_ascending.npy";
+              "sar_ascending_doy.npy";
+              "roi.tiff";
+            ];
+          let t = Tile.load dir in
+          equal (array int32) (Array.make 12 0l) (ints t.masks);
+          equal (array int32) [| 0l; 0l |] (ints t.doys);
+          equal (array int) [| 0; 2; 3; 2 |] (Nx.shape t.ascending);
+          is_none t.place);
       test "refuses a tile without bands" (fun () ->
-          with_dir (fun dir ->
-              Tile.save dir (tile ());
-              Sys.remove (Filename.concat dir "bands.npy");
-              raises_match (Exn.failure ~sub:"bands.npy") (fun () ->
-                  ignore (Tile.load dir))));
+          let dir = temp_dir () in
+          Tile.save dir (tile ());
+          Sys.remove (Filename.concat dir "bands.npy");
+          raises_match (Exn.failure ~sub:"bands.npy") (fun () ->
+              ignore (Tile.load dir)));
       test "concat joins the frames of tiles in order" (fun () ->
-          with_dir (fun dir ->
-              let a = tile () in
-              let b =
-                {
-                  (Tile.empty ~place (2, 3)) with
-                  descending = Nx.ones Nx.int16 [| 1; 2; 3; 2 |];
-                  descending_doys = Nx.create Nx.int16 [| 1 |] [| 200 |];
-                }
-              in
-              Tile.save (Filename.concat dir "a") a;
-              Tile.save (Filename.concat dir "b") b;
-              let shards =
-                List.map
-                  (fun n -> Tile.load (Filename.concat dir n))
-                  [ "a"; "b"; "a" ]
-              in
-              let out = Filename.concat dir "out" in
-              Tile.concat ~place:(Some place) out shards;
-              let t = Tile.load (Filename.concat dir "out") in
-              equal (array int32)
-                (Array.append (ints a.bands) (ints a.bands))
-                (ints t.bands);
-              equal (array int32) [| 60l; 366l; 60l; 366l |] (ints t.doys);
-              equal (array int32) [| 61l; 61l |] (ints t.ascending_doys);
-              equal (array int32) [| 200l |] (ints t.descending_doys);
-              is_some t.place));
+          let dir = temp_dir () in
+          let a = tile () in
+          let b =
+            {
+              (Tile.empty ~place (2, 3)) with
+              descending = Nx.ones Nx.int16 [| 1; 2; 3; 2 |];
+              descending_doys = Nx.create Nx.int16 [| 1 |] [| 200 |];
+            }
+          in
+          Tile.save (Filename.concat dir "a") a;
+          Tile.save (Filename.concat dir "b") b;
+          let shards =
+            List.map
+              (fun n -> Tile.load (Filename.concat dir n))
+              [ "a"; "b"; "a" ]
+          in
+          let out = Filename.concat dir "out" in
+          Tile.concat ~place:(Some place) out shards;
+          let t = Tile.load out in
+          equal (array int32)
+            (Array.append (ints a.bands) (ints a.bands))
+            (ints t.bands);
+          equal (array int32) [| 60l; 366l; 60l; 366l |] (ints t.doys);
+          equal (array int32) [| 61l; 61l |] (ints t.ascending_doys);
+          equal (array int32) [| 200l |] (ints t.descending_doys);
+          is_some t.place);
       cases "day_of_year counts from the first of January"
         ~id:(fun ((y, m, d), _) -> Printf.sprintf "%d-%d-%d" y m d)
         [
@@ -282,28 +292,28 @@ let save_landmask ?(two = false) dt values file =
 let landmask_files =
   [
     test "a landmask file is of_landmask of its grid and first band" (fun () ->
-        with_dir (fun dir ->
-            let file = Filename.concat dir "landmask.tiff" in
-            let check ?two dt values =
-              let g, mask = save_landmask ?two dt values file in
-              let p = Tile.load_landmask ~source:"mpc" file in
-              let want = Tile.of_landmask ~source:"mpc" g mask in
-              equal grid_t want.grid p.grid;
-              equal (list int32) (roi_list want) (roi_list p)
-            in
-            check Nx.uint8 [| 0; 1; 7; 1; 0; 255 |];
-            check Nx.int16 [| -3; 1; 0; 2; 0; 9 |];
-            check Nx.float32 [| -1.; 0.5; 0.; 0.5; Float.nan; 0.5 |];
-            check ~two:true Nx.uint8 [| 1; 0; 1; 1; 0; 1 |]));
+        let dir = temp_dir () in
+        let file = Filename.concat dir "landmask.tiff" in
+        let check ?two dt values =
+          let g, mask = save_landmask ?two dt values file in
+          let p = Tile.load_landmask ~source:"mpc" file in
+          let want = Tile.of_landmask ~source:"mpc" g mask in
+          equal grid_t want.grid p.grid;
+          equal (list int32) (roi_list want) (roi_list p)
+        in
+        check Nx.uint8 [| 0; 1; 7; 1; 0; 255 |];
+        check Nx.int16 [| -3; 1; 0; 2; 0; 9 |];
+        check Nx.float32 [| -1.; 0.5; 0.; 0.5; Float.nan; 0.5 |];
+        check ~two:true Nx.uint8 [| 1; 0; 1; 1; 0; 1 |]);
     test "a landmask file without a grid is refused, naming it" (fun () ->
-        with_dir (fun dir ->
-            let file = Filename.concat dir "plain.tiff" in
-            Nx_io_unix.save file
-              (Nx_io.Tiff.encode (Nx.ones Nx.uint8 [| 2; 3; 1 |]))
-            |> Result.error_to_failure;
-            raises_match
-              (Exn.failure ~sub:("Tessera.Tile.load_landmask: " ^ file))
-              (fun () -> Tile.load_landmask ~source:"mpc" file)));
+        let dir = temp_dir () in
+        let file = Filename.concat dir "plain.tiff" in
+        Nx_io_unix.save file
+          (Nx_io.Tiff.encode (Nx.ones Nx.uint8 [| 2; 3; 1 |]))
+        |> Result.error_to_failure;
+        raises_match
+          (Exn.failure ~sub:("Tessera.Tile.load_landmask: " ^ file))
+          (fun () -> Tile.load_landmask ~source:"mpc" file));
   ]
 
 let landmasks =
@@ -468,23 +478,23 @@ let stacking =
           `S2 "2024-12-31";
         ]
       in
-      with_dir (fun dir ->
-          Tile.concat ~place:None dir (List.map shard days);
-          List.iter
-            (fun f ->
-              let mine = Filename.concat dir f
-              and theirs = Filename.concat "upstream/l2/stacked" f in
-              equal ~msg:f string (shape_text theirs) (shape_text mine);
-              equal ~msg:f string (payload theirs) (payload mine))
-            [
-              "bands.npy";
-              "masks.npy";
-              "doys.npy";
-              "sar_ascending.npy";
-              "sar_ascending_doy.npy";
-              "sar_descending.npy";
-              "sar_descending_doy.npy";
-            ]))
+      let dir = temp_dir () in
+      Tile.concat ~place:None dir (List.map shard days);
+      List.iter
+        (fun f ->
+          let mine = Filename.concat dir f
+          and theirs = Filename.concat "upstream/l2/stacked" f in
+          equal ~msg:f string (shape_text theirs) (shape_text mine);
+          equal ~msg:f string (payload theirs) (payload mine))
+        [
+          "bands.npy";
+          "masks.npy";
+          "doys.npy";
+          "sar_ascending.npy";
+          "sar_ascending_doy.npy";
+          "sar_descending.npy";
+          "sar_descending_doy.npy";
+        ])
 
 let shard_place =
   test "a day's shard lies at its place, its frames of that day" (fun () ->

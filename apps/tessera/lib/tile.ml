@@ -182,31 +182,39 @@ let rec mkdir_p d =
     Sys.mkdir d 0o755
   end
 
+(* Each checked field keeps its cell shape and dtype. Only its number of frames
+   changes when more tiles follow the first. *)
+let write ~place dir first rest =
+  mkdir_p dir;
+  let path file = Filename.concat dir file in
+  let field file get =
+    let x = get first in
+    let tail = List.map get rest in
+    let dims = Nx.shape x in
+    dims.(0) <- List.fold_left (fun n y -> n + Nx.dim 0 y) dims.(0) tail;
+    Nx_io_unix.save (path file)
+      (Nx_io.Npy.encode_concat (Nx.dtype x) dims (List.to_seq (x :: tail)))
+    |> Result.error_to_failure
+  in
+  field bands_file (fun t -> t.bands);
+  field masks_file (fun t -> t.masks);
+  field doys_file (fun t -> t.doys);
+  field (orbit_file "ascending") (fun t -> t.ascending);
+  field (orbit_doys_file "ascending") (fun t -> t.ascending_doys);
+  field (orbit_file "descending") (fun t -> t.descending);
+  field (orbit_doys_file "descending") (fun t -> t.descending_doys);
+  let roi = path roi_file in
+  match place with
+  | Some p -> save_place roi p
+  | None -> (
+      try Unix.unlink roi with
+      | Unix.Unix_error (ENOENT, _, _) -> ()
+      | Unix.Unix_error (e, _, _) -> failwith (roi ^ ": " ^ Unix.error_message e)
+      )
+
 let save dir t =
   check invalid_arg "save" t;
-  mkdir_p dir;
-  let path f = Filename.concat dir f in
-  Nx_io_unix.save (path bands_file) (Nx_io.Npy.encode t.bands)
-  |> Result.error_to_failure;
-  Nx_io_unix.save (path masks_file) (Nx_io.Npy.encode t.masks)
-  |> Result.error_to_failure;
-  Nx_io_unix.save (path doys_file) (Nx_io.Npy.encode t.doys)
-  |> Result.error_to_failure;
-  Nx_io_unix.save (path (orbit_file "ascending")) (Nx_io.Npy.encode t.ascending)
-  |> Result.error_to_failure;
-  Nx_io_unix.save
-    (path (orbit_doys_file "ascending"))
-    (Nx_io.Npy.encode t.ascending_doys)
-  |> Result.error_to_failure;
-  Nx_io_unix.save
-    (path (orbit_file "descending"))
-    (Nx_io.Npy.encode t.descending)
-  |> Result.error_to_failure;
-  Nx_io_unix.save
-    (path (orbit_doys_file "descending"))
-    (Nx_io.Npy.encode t.descending_doys)
-  |> Result.error_to_failure;
-  Option.iter (save_place (path roi_file)) t.place
+  write ~place:t.place dir t []
 
 let unpack path dt x =
   match Nx.unpack dt x with
@@ -287,13 +295,13 @@ let load dir =
 (* Joining *)
 
 let concat ~place dir ts =
-  let first =
+  let first, rest =
     match ts with
-    | t :: _ -> t
+    | t :: rest -> (t, rest)
     | [] -> invalid_arg "Tessera.Tile.concat: no tile"
   in
   List.iter (check invalid_arg "concat") ts;
-  let ((h, w) as cells) = shape first in
+  let cells = shape first in
   let same t =
     shape t = cells
     &&
@@ -304,25 +312,7 @@ let concat ~place dir ts =
   in
   if not (List.for_all same ts) then
     invalid_arg "Tessera.Tile.concat: a tile of other cells or another place";
-  mkdir_p dir;
-  let join file dt cell field =
-    let rows = List.fold_left (fun k t -> k + (Nx.shape (field t)).(0)) 0 ts in
-    Nx_io_unix.save (Filename.concat dir file)
-      (Nx_io.Npy.encode_concat dt
-         (Array.append [| rows |] cell)
-         (List.to_seq (List.map field ts)))
-    |> Result.error_to_failure
-  in
-  join bands_file Nx.int16 [| h; w; s2_bands |] (fun t -> t.bands);
-  join masks_file Nx.uint8 [| h; w |] (fun t -> t.masks);
-  join doys_file Nx.uint16 [||] (fun t -> t.doys);
-  let s1 = [| h; w; s1_bands |] in
-  join (orbit_file "ascending") Nx.int16 s1 (fun t -> t.ascending);
-  join (orbit_doys_file "ascending") Nx.int16 [||] (fun t -> t.ascending_doys);
-  join (orbit_file "descending") Nx.int16 s1 (fun t -> t.descending);
-  join (orbit_doys_file "descending") Nx.int16 [||] (fun t ->
-      t.descending_doys);
-  Option.iter (save_place (Filename.concat dir roi_file)) place
+  write ~place dir first rest
 
 (* Places on the 10 m lattice *)
 

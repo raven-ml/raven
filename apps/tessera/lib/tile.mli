@@ -89,8 +89,9 @@ val shard :
     and {!day_of_year} do. *)
 
 val save : string -> t -> unit
-(** [save dir t] writes [t]'s files to [dir], made if missing, [roi.tiff] only
-    if [t] has a place.
+(** [save dir t] writes [t]'s files to [dir], made if missing. After writing the
+    arrays it writes [roi.tiff] if [t] has a place and removes any previous
+    [roi.tiff] otherwise. A failed write can leave a partial tile.
 
     Raises [Invalid_argument] if an array's shape is not its file's, as {!load}
     checks it. *)
@@ -117,7 +118,9 @@ val concat : place:place option -> string -> t list -> unit
     order, at [place]: each file joins its arrays along the frames' axis
     ({!Nx_io.Npy.encode_concat}), holding one tile's at a time, so tiles larger
     than memory are joined from their files ({!load}). A frame keeps its day, so
-    [ts] are given in day order.
+    [ts] are given in day order. As with {!save}, [~place:None] removes any
+    previous [roi.tiff] after writing the arrays, and a failed write can leave a
+    partial tile.
 
     Raises [Invalid_argument] if [ts] is empty, or one of its tiles has other
     cells than the first or another place than [place]. *)
