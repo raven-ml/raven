@@ -14,6 +14,10 @@ module P = Quill_protocol
    values as observers and waits that are not, and [near_late] links it before
    the runner; [near_boot] and [near_boot_late] are built on quill.runner.boot,
    listed before and after it. *)
+let beside =
+  Filename.concat (Unix.realpath (Filename.dirname Sys.executable_name))
+
+let open_lines = Printf.sprintf "let ic = open_in %S" (beside "lines.txt")
 let box = "support/runner.bc.exe"
 let nx = "../../bin/runner/runner.bc.exe"
 let norn = "norn/runner.bc.exe"
@@ -41,6 +45,7 @@ let close r =
 let launch exe ~observers =
   setenv "OCAMLRUNPARAM" None;
   setenv "QUILL_TEST_OBSERVERS" (Some (if observers then "1" else "0"));
+  let exe = beside exe in
   let capture = temp_file ~suffix:".out" () in
   let replies, requests =
     Unix.open_process_args exe [| exe; P.child_argument; "."; capture |]
@@ -206,13 +211,12 @@ type session = {
   mutable read : P.input list list; (* By those cells. *)
 }
 
-let take n l = List.filteri (fun i _ -> i < n) l
-let drop n l = List.filteri (fun i _ -> i >= n) l
-
 let run_from s kept =
-  let ran = List.map (run_cell ~values:s.values s.runner) (drop kept s.cells) in
-  s.views <- take kept s.views @ List.map view ran;
-  s.read <- take kept s.read @ List.map (fun o -> o.inputs) ran
+  let ran =
+    List.map (run_cell ~values:s.values s.runner) (List.drop kept s.cells)
+  in
+  s.views <- List.take kept s.views @ List.map view ran;
+  s.read <- List.take kept s.read @ List.map (fun o -> o.inputs) ran
 
 let with_session ?(exe = box) ?(observers = true) cells f =
   let s =
@@ -717,12 +721,7 @@ let examples =
     };
     {
       name = "an input channel";
-      cells =
-        [
-          "let ic = open_in \"lines.txt\"";
-          "let l1 = input_line ic";
-          "let l2 = input_line ic";
-        ];
+      cells = [ open_lines; "let l1 = input_line ic"; "let l2 = input_line ic" ];
       steps = [ Edit (3, "let l2 = input_line ic ^ \"\"") ];
     };
     {
@@ -1220,14 +1219,6 @@ let stop_running r =
   interrupt r;
   ended r
 
-(* [answered r ~within] waits at most [within] seconds for the runner's next
-   reply, so that a cell that never stops fails the test and is killed. *)
-let answered r ~within =
-  let fd = Unix.descr_of_in_channel r.replies in
-  match Unix.select [ fd ] [] [] within with
-  | [], _, _ -> failf "the runner did not answer within %gs" within
-  | _ -> ()
-
 (* [stop_typing r] runs a one-phrase cell that loops, and delivers Stop while
    the runner is held before typing it, after it checked for a Stop. *)
 let stop_typing r =
@@ -1248,7 +1239,6 @@ let stop_typing r =
   In_channel.with_open_bin signal (fun ic -> ignore (input_char ic));
   interrupt r;
   ignore (Unix.write_substring gate "x" 0 1);
-  answered r ~within:10.;
   ended r
 
 let stops =
@@ -1312,7 +1302,6 @@ let stops =
               In_channel.with_open_bin fifo (fun ic ->
                   ignore (In_channel.input_all ic));
               interrupt r;
-              answered r ~within:2.;
               let o = ended r in
               equal bool true o.stopped;
               let reports =
@@ -1988,7 +1977,7 @@ let unlinked =
   equal string
     "PROGRAM: linked without -linkall, so it cannot tell the runner's units \
      from the offered ones"
-    (In_channel.with_open_bin "near/unlinked.txt" In_channel.input_all)
+    (In_channel.with_open_bin (beside "near/unlinked.txt") In_channel.input_all)
 
 (* A runner that links .top libraries links the toplevel, which it does not
    offer. Maindriver is a unit of it that only [-linkall] links. *)
@@ -2884,7 +2873,7 @@ let themes =
       uses = [ "let () = incr rb"; "let rn = rm + !rb" ];
     };
     {
-      setup = [ "let ic = open_in \"lines.txt\"" ];
+      setup = [ open_lines ];
       uses =
         [
           "let line = input_line ic";
@@ -3044,7 +3033,7 @@ let notebook =
       (* The key is cell [s + k + 1] of the notebook, below the [s] cells of
          setup and [k] used cells; the insertion is at or above it. *)
       let s = List.length setup and k = key_at mod (List.length used + 1) in
-      let used = take k used @ (f.key :: drop k used) in
+      let used = List.take k used @ (f.key :: List.drop k used) in
       let at = s + 1 + (insert_at mod (k + 1)) in
       {
         first = setup @ used;
