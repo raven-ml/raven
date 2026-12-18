@@ -10,10 +10,8 @@ module P = Rig_pool_probe
 
 let strf = Printf.sprintf
 
-(* A process this executable starts, to see the pool under an affinity of its
-   own. The variable holds the commands it runs, in order, and it writes what
-   they read, a line each (see in_child). *)
-let child_variable = "RIG_POOL_TEST_CHILD"
+(* Run the commands in this process before the suite reads the core count. *)
+let child_args commands = Sys.executable_name :: "--pool-child" :: commands
 
 (* The threads of a job of [kind] in a child's [traits]: a blocking job's
    outnumber the cores, and a compute job's are at most the CPUs of the calling
@@ -44,16 +42,13 @@ let rec set ok rest =
 
 and run_commands = function
   | [] -> ()
-  | "cores" :: rest ->
-      Printf.printf "%d\n" (P.cores ());
-      run_commands rest
   | "performance" :: rest ->
       Printf.printf "%d\n" (P.performance_cores ());
       run_commands rest
   | "quota" :: rest ->
       Printf.printf "%d\n" (P.cgroup_cpus "");
       run_commands rest
-  | "cores?" :: rest ->
+  | "cores" :: rest ->
       (match P.cores () with
       | n -> Printf.printf "%d\n" n
       | exception Invalid_argument m -> print_endline m);
@@ -119,6 +114,9 @@ and run_commands = function
   | "pin" :: n :: rest ->
       if not (P.pin (int_of_string n)) then failwith "pin";
       run_commands rest
+  | "exec" :: rest ->
+      (* The pool counts the cores at startup, under the new affinity. *)
+      Unix.execv Sys.executable_name (Array.of_list (child_args rest))
   | "unpin" :: rest ->
       if not (P.unpin ()) then failwith "unpin";
       run_commands rest
@@ -148,24 +146,13 @@ and run_commands = function
           | _ -> failwith "the child of fork failed"))
   | command :: _ -> failwith ("a child command " ^ command)
 
-let in_child commands =
-  (match String.split_on_char ' ' commands with
-  | "under" :: n :: rest ->
-      (* The program starts again, its first thread on [n] CPUs. *)
-      if not (P.pin (int_of_string n)) then failwith "pin";
-      let mine v = String.starts_with ~prefix:(child_variable ^ "=") v in
-      let env =
-        Array.map
-          (fun v ->
-            if mine v then child_variable ^ "=" ^ String.concat " " rest else v)
-          (Unix.environment ())
-      in
-      let exe = Sys.executable_name in
-      Unix.execve exe [| exe |] env
-  | commands -> run_commands commands);
-  exit 0
+let () =
+  match Array.to_list Sys.argv with
+  | _ :: "--pool-child" :: commands ->
+      run_commands commands;
+      exit 0
+  | _ -> ()
 
-let () = Option.iter in_child (Sys.getenv_opt child_variable)
 let cores = P.cores ()
 
 (* Jobs by rig_pool.h *)
@@ -1028,33 +1015,12 @@ let job_commands =
 
 (* Affinity *)
 
-(* The name of a variable of the environment, from its entry [name=value]. *)
-let name v =
-  match String.index_opt v '=' with Some i -> String.sub v 0 i | None -> v
-
-(* This process's environment without the variables named in [unset]. *)
-let inherited unset =
-  Unix.environment () |> Array.to_list
-  |> List.filter (fun v -> not (List.mem (name v) unset))
-  |> Array.of_list
-
-(* [spawn ?via ?env ?unset ?at_wait commands] runs a process of this executable
-   on [commands] (see in_child), started by the command line [via] where given,
-   whose environment is this process's without the variables of [unset] and of
-   [env], with [env]. With [at_wait], once the process writes "ready" at [wait],
-   [at_wait pid] changes the process [pid], and is whether it could, before the
-   process reads on. It is the lines the process wrote, its status and what it
-   wrote on its standard error. *)
-let spawn ?(via = []) ?(env = []) ?(unset = []) ?at_wait commands =
-  let env =
-    Array.concat
-      [
-        inherited (unset @ List.map name env);
-        Array.of_list env;
-        [| child_variable ^ "=" ^ commands |];
-      ]
+(* [via] can start the child in a new systemd scope. At [wait], the child writes
+   "ready" and waits for [at_wait] to change its settings. *)
+let spawn ?(via = []) ?(env = Unix.environment ()) ?at_wait commands =
+  let args =
+    Array.of_list (via @ child_args (String.split_on_char ' ' commands))
   in
-  let args = Array.of_list (via @ [ Sys.executable_name ]) in
   let ((out, into, err) as process) =
     Unix.open_process_args_full args.(0) args env
   in
@@ -1081,8 +1047,8 @@ let spawn ?(via = []) ?(env = []) ?(unset = []) ?at_wait commands =
   (lines, status, errors)
 
 (* [child] is [spawn]'s lines, failing the test unless the process exited 0. *)
-let child ?via ?env ?unset ?at_wait commands =
-  match spawn ?via ?env ?unset ?at_wait commands with
+let child ?via ?env ?at_wait commands =
+  match spawn ?via ?env ?at_wait commands with
   | lines, Unix.WEXITED 0, _ -> lines
   | _, Unix.WEXITED c, errors ->
       failf "the child %S exited %d: %s" commands c errors
@@ -1125,7 +1091,7 @@ let test_started_under n =
   equal ~msg:"cores and performance cores read once the first thread widened"
     (list string)
     [ string_of_int k; string_of_int (rated (first n cpus) k) ]
-    (child (strf "under %d unpin cores performance" n))
+    (child (strf "pin %d exec unpin cores performance" n))
 
 (* The process's first thread pins itself to one CPU before it reads the
    cores. *)
@@ -1188,7 +1154,7 @@ let test_fork_widened () =
   P.needs_fork ();
   let k = bounded 2 in
   let fast = rated (first 2 cpus) k in
-  match child "under 2 performance unpin fork mask cores performance" with
+  match child "pin 2 exec performance unpin fork mask cores performance" with
   | [ parent; mask; child_cores; child_fast ] ->
       let mask = List.map int_of_string (String.split_on_char ' ' mask) in
       equal ~msg:"the parent's performance cores, the child's two counts"
@@ -1212,7 +1178,7 @@ let test_fork_rated () =
   equal ~msg:"the parent's performance cores, the child's two counts"
     (list string) [ "1"; "2"; "1" ]
     (available
-       (child "under 2 lower 1 performance unpin fork cores performance"))
+       (child "pin 2 exec lower 1 performance unpin fork cores performance"))
 
 (* Another process narrows every thread of the process to two CPUs after it
    started, before its first job of [kind]. Under [forbid], a filter kills the
@@ -1311,8 +1277,12 @@ let test_per_thread () =
       equal ~msg:"threads the first thread's job made" int (cores - 1) (t2 - t1)
   | lines -> failf "the child wrote %d lines" (List.length lines)
 
-(* A child started with RIG_CORES set to [v]. *)
-let env_cores v = [ "RIG_CORES=" ^ v ]
+let without_cores () =
+  Unix.environment () |> Array.to_list
+  |> List.filter (fun v -> not (String.starts_with ~prefix:"RIG_CORES=" v))
+  |> Array.of_list
+
+let env_cores v = Array.append [| "RIG_CORES=" ^ v |] (without_cores ())
 
 let test_env_lowers () =
   P.needs_two_cores ();
@@ -1321,7 +1291,7 @@ let test_env_lowers () =
     (child ~env:(env_cores "1") "cores" @ child ~env:(env_cores "2") "cores")
 
 let test_env_above () =
-  let host = child ~unset:[ "RIG_CORES" ] "cores" in
+  let host = child ~env:(without_cores ()) "cores" in
   let past = string_of_int (int_of_string (List.hd host) + 1) in
   equal ~msg:"cores under RIG_CORES past them" (list string) (host @ host)
     (child ~env:(env_cores past) "cores"
@@ -1331,7 +1301,7 @@ let test_env_above () =
 let refused_values = [ "0"; ""; "-1"; "+2"; " 2"; "2 "; "two"; "2x"; "1.5" ]
 
 let test_env_refused v =
-  match child ~env:(env_cores v) "cores?" with
+  match child ~env:(env_cores v) "cores" with
   | [ line ] -> starts_with ~msg:"the message" ~prefix:"RIG_CORES=" line
   | lines -> failf "the child wrote %S" (String.concat "\n" lines)
 
