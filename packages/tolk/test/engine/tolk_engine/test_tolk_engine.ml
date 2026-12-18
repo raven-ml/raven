@@ -3573,32 +3573,31 @@ let refusals =
    once. A run allocates and loads nothing, and a linked schedule holds its
    storage while reachable. *)
 
-(* A schedule on [d] that adds its parameter 0, one float, times its variable
-   [k] to [x], one float from zero, bound to a buffer of [d]. Is it linked,
-   and [x]'s buffer. *)
+(* The linked schedule adds parameter 0 times [k] to [x], initially zero. A host
+   read racing a run may see different bytes at different moments. Use one byte.
+   Even eight sequential calls and five on each domain add at most 18 × 4 × 3 =
+   216. *)
 let accumulating ?(devices = devices) d =
-  let x = Ops.new_buffer d 1 Float32 and inc = Ops.new_buffer d 1 Float32 in
+  let x = Ops.new_buffer d 1 Uint8 and inc = Ops.new_buffer d 1 Uint8 in
   let k =
     Shape.bind
       (Ops.variable ~dtype:Int32 "k" (Dtype.Value.of_int 1)
          (Dtype.Value.of_int 3))
       (`Int Bigint.one)
   in
-  let k1 = Shape.reshape (Ops.cast k Float32) [ Int 1 ] in
+  let k1 = Shape.reshape (Ops.cast k Uint8) [ Int 1 ] in
   let added = Ops.O.(x + (inc * k1)) in
   let big = Ops.sink [ Ops.after x [ Ops.store x added ] ] in
   let linear, _ = Schedule.create_linear_with_vars ~cores:Cores.host big in
   let linear =
     Ops.substitute ~calls:Skip ~pass:Fixed_point linear
-      [ (inc, Shape.param ~shape:[ Ops.Int 1 ] ~device:d 0 Float32) ]
+      [ (inc, Shape.param ~shape:[ Ops.Int 1 ] ~device:d 0 Uint8) ]
   in
-  let xb = Run.buffer (devices d) Float32 [| `Float 0. |] in
+  let xb = Run.buffer (devices d) Uint8 [| Dtype.Value.of_int 0 |] in
   (Engine.link ~devices ~bound:[ (x, xb) ] (compile ~devices linear), xb)
 
-(* The model of a schedule is the sum its runs added: a run of [a] and [k]
-   adds [a * k]. A run lost to another domain's, or one that took another
-   run's parameter or variable, leaves a sum no order of the calls explains.
-   A read is of one float, which a concurrent run cannot tear. *)
+(* Losing a run or taking another run's parameter or variable can leave a sum no
+   order of the calls explains. *)
 let serialized ?(devices = devices) d =
   let schedule = abstract "s" in
   let a = Gen.int_range 1 4 and k = Gen.int_range 1 3 in
@@ -3613,14 +3612,12 @@ let serialized ?(devices = devices) d =
         (a @-> k @-> schedule ^-> returns unit)
         (fun a k sum -> sum := !sum + (a * k))
         (fun a k (s, _) ->
-          let inc =
-            Run.buffer (devices d) Float32 [| `Float (Float.of_int a) |]
-          in
+          let inc = Run.buffer (devices d) Uint8 [| Dtype.Value.of_int a |] in
           Engine.run ~vars:[ ("k", k) ] s [| Some inc |]);
       command "read"
         (schedule ^-> returns values)
-        (fun sum -> [| `Float (Float.of_int !sum) |])
-        (fun (_, xb) -> Run.values Float32 xb);
+        (fun sum -> [| Dtype.Value.of_int !sum |])
+        (fun (_, xb) -> Run.values Uint8 xb);
     ]
 
 (* The allocations and loads a profile of [f] records. *)
