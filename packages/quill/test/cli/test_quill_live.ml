@@ -555,7 +555,7 @@ let over_limits =
 let refused l = answer l (request l "GET" "/quill.js") = 503
 
 let connections =
-  test ~timeout:30. "Connections over the limit are refused" @@ fun () ->
+  test "Connections over the limit are refused" @@ fun () ->
   let limits = { small with head = 30.; connections = 2 } in
   with_live ~limits (notebook [ "let x = 1" ]) @@ fun l ->
   let a = connect l.port and b = connect l.port in
@@ -583,8 +583,7 @@ let channel = 65_536
 let unbuffered = 1 lsl 20
 
 let dropped =
-  test ~timeout:30. "A page that does not read its events is dropped"
-  @@ fun () ->
+  test "A page that does not read its events is dropped" @@ fun () ->
   let limits =
     { small with head = 30.; connections = 2; send_buffer = Some send_buffer }
   in
@@ -832,8 +831,7 @@ let replacing =
 (* A closed stream's connection is freed once a comment fails, the first or the
    second: the test waits on the server's own count. *)
 let closed_streams =
-  test ~timeout:30.
-    "Streams closed while nothing changes free their connections"
+  test "Streams closed while nothing changes free their connections"
   @@ fun () ->
   let limits = { small with head = 30.; connections = 2 } in
   with_live ~limits (notebook [ "let x = 1" ]) @@ fun l ->
@@ -871,24 +869,19 @@ let stopping =
 
 (* [held hook f] runs [f] while the session is held at [hook], once. *)
 let held hook f =
-  let signal_out, signal_in = Unix.pipe ~cloexec:true ()
-  and until_out, until_in = Unix.pipe ~cloexec:true () in
-  let byte = Bytes.create 1 in
+  let entered = Semaphore.Binary.make false in
+  let resume = Semaphore.Binary.make false in
+  let release () = Semaphore.Binary.release resume in
+  Fun.protect ~finally:(fun () ->
+      hook := ignore;
+      release ())
+  @@ fun () ->
   (hook :=
      fun () ->
        hook := ignore;
-       ignore (Unix.write_substring signal_in "x" 0 1);
-       ignore (Unix.read until_out byte 0 1));
-  Fun.protect ~finally:(fun () ->
-      hook := ignore;
-      List.iter Unix.close [ signal_out; signal_in; until_out; until_in ])
-  @@ fun () ->
-  f
-    ~reached:(fun () ->
-      match Unix.select [ signal_out ] [] [] 30. with
-      | [], _, _ -> failf "the session did not reach the hook"
-      | _ -> ignore (Unix.read signal_out byte 0 1))
-    ~release:(fun () -> ignore (Unix.write_substring until_in "x" 0 1))
+       Semaphore.Binary.release entered;
+       Semaphore.Binary.acquire resume);
+  f ~reached:(fun () -> Semaphore.Binary.acquire entered) ~release
 
 let stop_before =
   test "Stop as the session reaches a cell stops it before it runs" @@ fun () ->
@@ -2779,7 +2772,7 @@ let edit_during =
   | cs -> failf "the page has %d cells" (List.length cs)
 
 let edit_holds =
-  test ~timeout:60. "A run's write is refused while an edit writes" @@ fun () ->
+  test "A run's write is refused while an edit writes" @@ fun () ->
   with_live (notebook [ "let x = 1" ]) @@ fun l ->
   held Quill_cli.writing @@ fun ~reached ~release ->
   with_response l.port (edit_raw l 0 "let x = 2\n") @@ fun ic ->
@@ -2792,7 +2785,7 @@ let edit_holds =
   equal ~msg:"the file" string (notebook [ "let x = 2" ]) (read (nb l))
 
 let run_refused =
-  test ~timeout:60. "A run's write is refused once an edit wrote" @@ fun () ->
+  test "A run's write is refused once an edit wrote" @@ fun () ->
   let gate = Filename.concat (temp_dir ()) "gate" in
   Unix.mkfifo gate 0o600;
   let waiting = strf "let () = ignore (input_line (open_in %S))" gate in
