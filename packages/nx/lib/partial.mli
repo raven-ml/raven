@@ -218,14 +218,15 @@
 
     {1:scans Scans}
 
-    A [Scan] closes per group of its results' devices that hold one window
-    of the axes off its axis; a device's window along its axis is its tile,
-    and the group's tiles are in their order along it. A device scans its
-    tile alone. Its tile's {e total} is the last result of that scan. The
-    totals, stacked along a new leading axis cut as the axis is, of one
-    slot per tile holding terms, move to every device of the group. Each
-    device but the first then combines the totals of the tiles before its
-    own with each result of its tile. The results keep the axis's cut.
+    A [Scan] closes per group of its results' devices that hold one window of
+    the axes off its axis; a device's window along its axis is its tile, and the
+    group's tiles are in their order along it. A device scans its tile alone.
+    Its tile's {e total} is the last result of that scan. The totals, stacked
+    along a new leading axis cut as the axis is, of one slot per tile holding
+    terms, move to every device of the group whose window of the results holds
+    elements. Each device but the first then combines the totals of the tiles
+    before its own with each result of its tile. The results keep the axis's
+    cut.
 
     - A [Sum], [Prod], [Max] or [Min] tile scans into the carrier. One
       [Scan] of the monoid along the slots gives each device, at slot [i],

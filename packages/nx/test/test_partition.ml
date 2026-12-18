@@ -373,9 +373,9 @@ let holders y =
 
 let mesh = Nx.Mesh.v Four.v [ ("a", 2); ("b", 2) ]
 
-(* A fold over a cut axis: its partials and their closing run on the devices
-   that hold a window of its results alone, and where none does, on the first,
-   which computes the operation itself. *)
+(* A fold over a cut axis: its partials, their closing and a scan's totals run
+   on the devices that hold a window of its results alone, and where none does,
+   on the first, which computes the operation itself. *)
 let test_empty_folds () =
   let ran_on f =
     let ran = ref [] in
@@ -403,6 +403,23 @@ let test_empty_folds () =
   let s = Nx.matmul ~sum:true x w in
   fold "a sum closed" (fun () ->
       Nx.place (Nx.Placement.mesh mesh [ (0, [ "a" ]) ]) s);
+  fold "cumsum along a cut axis" (fun () ->
+      Nx.cumsum ~axis:1 (Nx.place (Four.split ~axis:1) (value [| 2; 2 |])));
+  fold "cumsum along a cut axis, beside a cut" (fun () -> Nx.cumsum ~axis:1 x);
+  fold "a running argmax along a cut axis" (fun () ->
+      let x = Nx.place (Four.split ~axis:1) (value [| 2; 2 |]) in
+      fst
+        (Nx.Prim.eval ~by
+           (Scan
+              {
+                layout = L.contiguous [| 2; 2 |];
+                axis = 1;
+                prog = Nx_kernel.Prog.identity Nx_array.Dtype.Float32;
+                reduction = Arg (Max, 0, Nx_array.Dtype.Float32);
+                loads = [| Plain x |];
+                carry = None;
+                at = None;
+              })));
   (* No element in the results: the first device runs the contraction. *)
   let a = Nx.place (Four.split ~axis:1) (value [| 0; 8 |]) in
   let b = Nx.place (Four.split ~axis:0) (value [| 8; 3 |]) in

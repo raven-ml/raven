@@ -1145,9 +1145,10 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
       loads
   in
   (* The tiles' totals, each of the results' shape but one element along the
-     axis, stacked along a new leading axis cut as the axis is, of one slot
-     per tile holding terms; then placed whole on each device. The tiles
-     holding terms come first, so the others hold no slot. *)
+     axis, stacked along a new leading axis cut as the axis is, of one slot per
+     tile holding terms; then taken whole along it by each device that computes
+     results, its window of [placed]. The tiles holding terms come first, so the
+     others hold no slot. *)
   let tiles = Devices.tiles p axis in
   let row = Array.copy shape in
   row.(axis) <- 1;
@@ -1188,15 +1189,35 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
       (slot : int -> (v, s, d) Value.t option) : (v, s, d) Value.t =
     eng.assemble stacked stack_shape dt (Array.init (Devices.size p) slot)
   in
-  (* Slot [i] of [x], a stack at [placed], on device [j]: its row of the
-     results' shape. The slot is brought from [j]'s own piece, which holds every
-     slot: a move of a window, whose start an engine may bind when the program
-     runs, so that each device's program is every device's. *)
+  (* Device [j]'s window of [placed] of the stack [x], taken from its slots. *)
+  let taken j (h : (_, _, d) Partition.held) =
+    Partition.take eng h (here j) (Devices.window placed stack_shape j)
+  in
+  (* The scan [r] along the leading axis of [x], on device [j]. *)
+  let along (type v s a) j (x : (v, s, d) Value.t) (r : (d, a) Value.reduction)
+      : a =
+    let layout = L.contiguous (Iarray.of_array (Prim.shape x)) in
+    let prog = P.identity (Prim.dtype x) in
+    at eng ~by (here j)
+      (Value.Scan
+         {
+           layout;
+           axis = 0;
+           prog;
+           reduction = r;
+           loads = [| Plain x |];
+           carry = None;
+           at = None;
+         })
+  in
+  (* Slot [i] of [x], a stack whole along its leading axis on device [j]: its
+     row of the results' shape. The slot is brought from [x]: a move of a
+     window, whose start an engine may bind when the program runs, so that each
+     device's program is every device's. *)
   let earlier (type v s) j i (x : (v, s, d) Value.t) : (v, s, d) Value.t =
-    let held = Devices.window placed stack_shape j in
-    let w = Array.map (fun (r : M.range) -> { r with start = 0 }) held in
+    let w = Array.map Route.full (Prim.shape x) in
     w.(0) <- { M.start = i; count = 1; step = 1 };
-    squeezed eng ~by [ 0 ] (eng.bring (here j) [ (eng.piece x j, w) ])
+    squeezed eng ~by [ 0 ] (eng.bring (here j) [ (x, w) ])
   in
   let wide j (Value.Any x : d Value.any) =
     Value.Any (spread eng ~by (counts (win j)) x)
@@ -1211,21 +1232,10 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
       in
       let ys = values eng p shape (fun j -> scanned j (Monoid (m, o, c))) in
       let prefix =
-        let x = totals c (fun j -> Option.map (last j) ys.(j)) in
-        let x = Partition.place eng placed x in
-        let op =
-          Value.Scan
-            {
-              layout = L.contiguous (Iarray.of_array stack_shape);
-              axis = 0;
-              prog = P.identity c;
-              reduction = Monoid (m, 0, c);
-              loads = [| Plain x |];
-              carry = None;
-              at = None;
-            }
+        let h =
+          Partition.held (totals c (fun j -> Option.map (last j) ys.(j)))
         in
-        at eng ~by placed op
+        values eng p shape (fun j -> along j (taken j h) (Monoid (m, 0, c)))
       in
       let combined j =
         let y = Option.get ys.(j) and t = index j in
@@ -1236,7 +1246,7 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
         in
         if t = 0 then Prim.expect dt (cast eng ~by (D.Any dt) (Value.Any y))
         else
-          let carry = earlier j (t - 1) prefix in
+          let carry = earlier j (t - 1) (Option.get prefix.(j)) in
           let carry = spread eng ~by (counts (win j)) carry in
           let e = E.binary (binary m) (E.input 0 c) (E.input 1 c) in
           let v =
@@ -1269,28 +1279,19 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
       and qs =
         totals D.Int64 (fun j -> Option.map (fun (_, q) -> last j q) pairs.(j))
       in
-      let xs = Partition.place eng placed xs
-      and qs = Partition.place eng placed qs in
-      let firsts, slots =
-        at eng ~by placed
-          (Value.Scan
-             {
-               layout = L.contiguous (Iarray.of_array stack_shape);
-               axis = 0;
-               prog = P.identity dt;
-               reduction = Arg (e, 0, dt);
-               loads = [| Plain xs |];
-               carry = None;
-               at = None;
-             })
-      in
-      let positions =
-        at eng ~by placed (Value.Gather { axis = 0; idx = slots; x = qs })
+      let xs = Partition.held xs and qs = Partition.held qs in
+      let firsts =
+        replicated p shape ~copy:pair ~compute:(fun j ->
+            let first, slot = along j (taken j xs) (Arg (e, 0, dt)) in
+            let x = taken j qs in
+            ( first,
+              at eng ~by (here j) (Value.Gather { axis = 0; idx = slot; x }) ))
       in
       let result j =
         let v, q = Option.get pairs.(j) and t = index j in
         if t = 0 then (v, q)
         else
+          let firsts, positions = Option.get firsts.(j) in
           let carry =
             [
               Value.Any (earlier j (t - 1) firsts);

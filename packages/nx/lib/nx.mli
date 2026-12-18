@@ -2515,18 +2515,17 @@ val where : 'd bool_t -> ('v, 's, 'd) t -> ('v, 's, 'd) t -> ('v, 's, 'd) t
     terms, [t] the windows holding terms, and {!logmeanexp} is that less
     [log n].
 
-    A scan along an axis cut across devices scans each device's window
-    alone. The windows' totals, one row each, move to every device that
-    holds a window of the same rows, and scan once in the windows' order;
-    each window but the first combines each of its results with the
-    totals' scan of the windows before it. Over integers and booleans, and
-    for {!cummax} and {!cummin}, it keeps the bits it has on one device.
-    Barring overflow and underflow, {!cumsum} of floats and complex
-    numbers is within [γ(n - 1) Σ|x|] of the exact sum of a result's [n]
-    terms, part by part for a complex one, and {!cumprod} within a
-    product's bound above, on one device as over cut axes
-    ({!Nx_kernel.section-bounds}). {!ewma} and {!logcumsumexp} read their
-    axis whole on each device, so a value cut along it raises
+    A scan along an axis cut across devices scans each device's window alone.
+    The windows' totals, one row each, move only to the devices whose window of
+    the results in the same rows holds elements, and scan once in the windows'
+    order; each window but the first combines each of its results with the
+    totals' scan of the windows before it. Over integers and booleans, and for
+    {!cummax} and {!cummin}, it keeps the bits it has on one device. Barring
+    overflow and underflow, {!cumsum} of floats and complex numbers is within
+    [γ(n - 1) Σ|x|] of the exact sum of a result's [n] terms, part by part for a
+    complex one, and {!cumprod} within a product's bound above, on one device as
+    over cut axes ({!Nx_kernel.section-bounds}). {!ewma} and {!logcumsumexp}
+    read their axis whole on each device, so a value cut along it raises
     ({!section-routing}).
 
     A float result that a NaN reaches is a NaN; which NaN, its sign and its
