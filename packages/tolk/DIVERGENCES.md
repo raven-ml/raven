@@ -893,23 +893,25 @@ multi-device is out of scope, see README.
 ## D26. A minus never meets a minus in C-style source
 
 - **tinygrad:** `renderer/cstyle.py` `CStyleLanguage.code_for_op` (`Ops.NEG` is
-  `-{x}`, `Ops.SUB` is `({a}-{b})`).
+  `(-{x})`, `Ops.SUB` is `({a}-{b})`) and `base_rewrite` (a negative constant
+  is written with its sign, `-1.0f`).
 - **tolk:** `Cstyle.joined`, `Cstyle.infix`, and `Neg` in
   `Cstyle.code_for_op`.
-- **Differs:** a negation or a subtraction whose operand starts with a minus
-  sign, itself a negation or a negative constant, is written with a space
-  between the two signs: `(a- -b)`, `- -b`. tinygrad writes `(a--b)`, which
-  C, Metal, CUDA and HIP read as the decrement operator and reject. Every
-  other source is written as tinygrad writes it.
+- **Differs:** a subtraction or a negation whose operand is a negative
+  constant is written with a space between the two signs: `(a- -1.0f)`,
+  `(- -1.0f)`. tinygrad writes `(a--1.0f)` and `(--1.0f)`, which C, Metal,
+  CUDA and HIP read as the decrement operator and reject. Every other source
+  is written as tinygrad writes it.
 - **Reason:** (b). rune lowers `Nx.sub` to `Ops.sub` (rune's
-  `Lower_real.binary`) and its FFT's twiddles with `Ops.neg` (rune's
-  `Lower_fft`), so a difference of a negative constant, as `Nx.sub_s x (-1.)`
-  states, or a negation of a negation can reach the renderer, and a rejected
-  source is a failed program. No rune test is shown to reach it.
+  `Lower_real.binary`), so a difference of a negative constant, as
+  `Nx.sub_s x (-1.)` states, can reach the renderer, and a rejected source is
+  a failed program. No rune test is shown to reach it. A negation is spaced
+  the same way so that no source holds `--`; no known path brings it a
+  negative constant, since constant folding turns a negated literal into a
+  literal.
 - **Pinned by:** `Tolk.Cstyle › render › a minus before an operand's minus
-  stays apart › *` (every renderer), `› the host computes a difference with a
-  negated operand` and `› the host computes a difference with a negative
-  constant`.
+  stays apart › *` (every renderer) and `› the host computes a difference
+  with a negative constant`.
 
 ## D27. A constant or a move keeps a NaN's bits
 
@@ -2921,13 +2923,11 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
 - **tolk:** `Cstyle.int_const`.
 - **Differs:** a constant of an integer type is written as the value the type
   holds: the integer part of a float, wrapped to the type's width, with the
-  suffix or cast of its type. The least `int64` is written
-  `(-9223372036854775807l-1)`. An infinity or a NaN, which has no integer
-  value, is a conversion of the float as the program runs. tinygrad writes
-  the least `int64` as an unsigned literal negated.
+  suffix or cast of its type. An infinity or a NaN, which has no integer
+  value, is a conversion of the float as the program runs.
 - **Reason:** (b): rune compiles integer constants at every width's
-  extremes, the least `int64` among them; a float constant converted to an
-  integer was written as a literal past 64 bits, which C refuses.
+  extremes; a float constant converted to an integer was written as a literal
+  past 64 bits, which C refuses.
 - **Pinned by:** the Cstyle suite: `clang › on the host › stores each
   integer constant as its type holds it` and `› converts an infinity or a NaN
   to an integer type`; `clang_transcendental_f16.golden`; rune's `rune jit` suite:
@@ -4303,9 +4303,8 @@ rule, its reason and its pins.
   bound costs against holding long texts aside and writing them out once,
   with 120 more lines of code: `chains/render-sum`'s 8,000 loads allocate 48%
   more words (21.5 M against 14.5 M), and a cold first call of rune's
-  `special/betaincinv-grad-f64` 196.7 M words against 195.8 M; unbounded, with
-  D468, it allocated 244.9 M. No raven consumer builds a chain of inline
-  calls.
+  `special/betaincinv-grad-f64` 196.7 M words against 195.8 M. No raven
+  consumer builds a chain of inline calls.
 - **Pinned by:** nesting, the Cstyle suite: `render › a chain of any length
   nests a bounded number of brackets`, which renders chains of 1 to 300 steps
   with each renderer, and `render › the host computes a chain too deep for one

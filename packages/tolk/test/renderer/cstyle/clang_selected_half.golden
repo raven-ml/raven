@@ -1,11 +1,11 @@
 
-void selected_half(__fp16* restrict data0_2, __fp16* restrict data1_1, float* restrict data2_1, _Bool* restrict data3_1, __fp16* restrict data4_2) {
-  _Bool val0 = (*(data3_1+0));
-  __fp16 val1 = (*(data1_1+0));
-  __fp16 val2 = (val0?*(data4_2+1):((__fp16)(0.0f)));
-  float val3 = (*(data2_1+0));
-  __fp16 alu0 = (val0?val1:((__fp16)(val3)));
+void selected_half(__fp16* restrict data0_2, __fp16* restrict data1_1, float* restrict data2_1, unsigned char* restrict data3_1, __fp16* restrict data4_2) {
+  unsigned char val0 = (*(data3_1+0));
+  float val1 = (*(data2_1+0));
+  __fp16 val2 = (*(data1_1+0));
+  __fp16 val3 = ((val0!=((unsigned char)(0u)))?*(data4_2+1):((__fp16)(0.0f)));
+  __fp16 alu0 = ((val0==((unsigned char)(0u)))?((__fp16)(val1)):val2);
   *(data0_2+0) = alu0;
-  *(data0_2+1) = val2;
+  *(data0_2+1) = val3;
 }
 

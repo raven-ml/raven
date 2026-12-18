@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 using namespace metal;
 kernel void named(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {
-  int val0 = (*(((device int*)(args_24))+4));
+  unsigned long val0 = (*(((device unsigned long*)(args_24))+1));
   unsigned long val1 = (*(((device unsigned long*)(args_24))+0));
-  unsigned long val2 = (*(((device unsigned long*)(args_24))+1));
+  int val2 = (*(((device int*)(args_24))+4));
   for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {
     float val3 = (*(((device float*)(val1))+Lidx0));
-    *(((device float*)(val2))+Lidx0) = (val3+((float)(val0)));
+    *(((device float*)(val0))+Lidx0) = (val3+((float)(val2)));
   }
 }

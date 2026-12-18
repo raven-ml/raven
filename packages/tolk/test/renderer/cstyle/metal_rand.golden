@@ -1,29 +1,29 @@
 #include <metal_stdlib>
 using namespace metal;
 kernel void E_8_2(device float* data0_16, device unsigned long* data1_1, device uint* data2_2, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {
-  uint2 val0 = (*((device uint2*)((data2_2+0))));
-  unsigned long val1 = (*(data1_1+0));
+  unsigned long val0 = (*(data1_1+0));
+  uint2 val1 = (*((device uint2*)((data2_2+0))));
   int lidx0 = lid.x; /* 8 */
   uint cast0 = ((uint)((lidx0+1)));
-  unsigned long alu0 = (val1+18446744073709551600ul);
-  uint alu1 = (((uint)((alu0>>32ul)))+val0.y);
-  uint alu2 = (((uint)(alu0))+val0.x+alu1);
+  unsigned long alu0 = (val0+18446744073709551600ul);
+  uint alu1 = (((uint)((alu0>>32ul)))+val1.y);
+  uint alu2 = (((uint)(alu0))+val1.x+alu1);
   uint alu3 = (alu2^((alu1<<13u)+(alu1>>19u)));
   uint alu4 = (alu2+alu3);
   uint alu5 = (alu4^((alu3<<15u)+(alu3>>17u)));
   uint alu6 = (alu4+alu5);
   uint alu7 = (alu6^((alu5<<26u)+(alu5>>6u)));
   uint alu8 = (alu6+alu7);
-  uint alu9 = (val0.x^val0.y^466688986u);
+  uint alu9 = (val1.x^val1.y^466688986u);
   uint alu10 = ((alu8^((alu7<<6u)+(alu7>>26u)))+alu9+1u);
-  uint alu11 = (alu8+val0.y+alu10);
+  uint alu11 = (alu8+val1.y+alu10);
   uint alu12 = (alu11^((alu10<<17u)+(alu10>>15u)));
   uint alu13 = (alu11+alu12);
   uint alu14 = (alu13^((alu12<<29u)+(alu12>>3u)));
   uint alu15 = (alu13+alu14);
   uint alu16 = (alu15^((alu14<<16u)+(alu14>>16u)));
   uint alu17 = (alu15+alu16);
-  uint alu18 = ((alu17^((alu16<<24u)+(alu16>>8u)))+val0.x+2u);
+  uint alu18 = ((alu17^((alu16<<24u)+(alu16>>8u)))+val1.x+2u);
   uint alu19 = (alu17+alu9+alu18);
   uint alu20 = (alu19^((alu18<<13u)+(alu18>>19u)));
   uint alu21 = (alu19+alu20);
@@ -31,8 +31,8 @@ kernel void E_8_2(device float* data0_16, device unsigned long* data1_1, device 
   uint alu23 = (alu21+alu22);
   uint alu24 = (alu23^((alu22<<26u)+(alu22>>6u)));
   uint alu25 = (alu23+alu24);
-  uint alu26 = ((alu25^((alu24<<6u)+(alu24>>26u)))+val0.y+3u);
-  uint alu27 = (alu25+val0.x+alu26);
+  uint alu26 = ((alu25^((alu24<<6u)+(alu24>>26u)))+val1.y+3u);
+  uint alu27 = (alu25+val1.x+alu26);
   uint alu28 = (alu27^((alu26<<17u)+(alu26>>15u)));
   uint alu29 = (alu27+alu28);
   uint alu30 = (alu29^((alu28<<29u)+(alu28>>3u)));
@@ -40,7 +40,7 @@ kernel void E_8_2(device float* data0_16, device unsigned long* data1_1, device 
   uint alu32 = (alu31^((alu30<<16u)+(alu30>>16u)));
   uint alu33 = (alu31+alu32);
   uint alu34 = ((alu33^((alu32<<24u)+(alu32>>8u)))+alu9+4u);
-  uint alu35 = (alu33+val0.y+alu34);
+  uint alu35 = (alu33+val1.y+alu34);
   uint alu36 = (alu35^((alu34<<13u)+(alu34>>19u)));
   uint alu37 = (alu35+alu36);
   uint alu38 = (alu37^((alu36<<15u)+(alu36>>17u)));
@@ -48,7 +48,7 @@ kernel void E_8_2(device float* data0_16, device unsigned long* data1_1, device 
   uint alu40 = (alu39^((alu38<<26u)+(alu38>>6u)));
   uint alu41 = (alu39+alu40);
   uint alu42 = (alu41+alu9);
-  uint alu43 = ((alu41^((alu40<<6u)+(alu40>>26u)))+val0.x+5u);
+  uint alu43 = ((alu41^((alu40<<6u)+(alu40>>26u)))+val1.x+5u);
   uint alu44 = (cast0+7u+alu43);
   uint alu45 = (cast0+4294967295u+alu42+alu44);
   uint alu46 = (alu45^((alu44<<13u)+(alu44>>19u)));

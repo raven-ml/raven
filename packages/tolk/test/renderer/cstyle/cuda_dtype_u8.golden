@@ -5,10 +5,10 @@ template <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union
 extern "C" __global__ void __launch_bounds__(4) E_4_4(float* data0_16, float* data1_16, unsigned char* data2_16) {
   int lidx0 = threadIdx.x; /* 4 */
   int alu0 = (lidx0<<2);
-  unsigned char val0 = (*(data2_16+(alu0+1)));
-  unsigned char val1 = (*(data2_16+(alu0+2)));
-  unsigned char val2 = (*(data2_16+(alu0+3)));
-  unsigned char val3 = (*(data2_16+alu0));
-  float4 val4 = (*((float4*)((data1_16+alu0))));
-  *((float4*)((data0_16+alu0))) = make_float4(((float)(((unsigned char)((((uint)(((unsigned char)((((uint)(((unsigned char)(val4.x))))+((uint)(val3)))))))*3u))))),((float)(((unsigned char)((((uint)(((unsigned char)((((uint)(((unsigned char)(val4.y))))+((uint)(val0)))))))*3u))))),((float)(((unsigned char)((((uint)(((unsigned char)((((uint)(((unsigned char)(val4.z))))+((uint)(val1)))))))*3u))))),((float)(((unsigned char)((((uint)(((unsigned char)((((uint)(((unsigned char)(val4.w))))+((uint)(val2)))))))*3u))))));
+  float4 val0 = (*((float4*)((data1_16+alu0))));
+  unsigned char val1 = (*(data2_16+alu0));
+  unsigned char val2 = (*(data2_16+(alu0+1)));
+  unsigned char val3 = (*(data2_16+(alu0+2)));
+  unsigned char val4 = (*(data2_16+(alu0+3)));
+  *((float4*)((data0_16+alu0))) = make_float4(((float)(((unsigned char)((((uint)(((unsigned char)((((uint)(((unsigned char)(val0.x))))+((uint)(val1)))))))*3u))))),((float)(((unsigned char)((((uint)(((unsigned char)((((uint)(((unsigned char)(val0.y))))+((uint)(val2)))))))*3u))))),((float)(((unsigned char)((((uint)(((unsigned char)((((uint)(((unsigned char)(val0.z))))+((uint)(val3)))))))*3u))))),((float)(((unsigned char)((((uint)(((unsigned char)((((uint)(((unsigned char)(val0.w))))+((uint)(val4)))))))*3u))))));
 }

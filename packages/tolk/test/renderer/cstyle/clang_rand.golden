@@ -1,26 +1,26 @@
 typedef unsigned int unsigned_int2 __attribute__((aligned(4),ext_vector_type(2)));
 void E_8_2(float* restrict data0_16, unsigned long* restrict data1_1, unsigned int* restrict data2_2) {
-  unsigned_int2 val0 = (*((unsigned_int2*)((data2_2+0))));
-  unsigned long val1 = (*(data1_1+0));
-  unsigned long alu0 = (val1+18446744073709551600ul);
-  unsigned int alu1 = (((unsigned int)((alu0>>32ul)))+val0[1]);
-  unsigned int alu2 = (((unsigned int)(alu0))+val0[0]+alu1);
+  unsigned long val0 = (*(data1_1+0));
+  unsigned_int2 val1 = (*((unsigned_int2*)((data2_2+0))));
+  unsigned long alu0 = (val0+18446744073709551600ul);
+  unsigned int alu1 = (((unsigned int)((alu0>>32ul)))+val1[1]);
+  unsigned int alu2 = (((unsigned int)(alu0))+val1[0]+alu1);
   unsigned int alu3 = (alu2^((alu1<<13u)+(alu1>>19u)));
   unsigned int alu4 = (alu2+alu3);
   unsigned int alu5 = (alu4^((alu3<<15u)+(alu3>>17u)));
   unsigned int alu6 = (alu4+alu5);
   unsigned int alu7 = (alu6^((alu5<<26u)+(alu5>>6u)));
   unsigned int alu8 = (alu6+alu7);
-  unsigned int alu9 = (val0[0]^val0[1]^466688986u);
+  unsigned int alu9 = (val1[0]^val1[1]^466688986u);
   unsigned int alu10 = ((alu8^((alu7<<6u)+(alu7>>26u)))+alu9+1u);
-  unsigned int alu11 = (alu8+val0[1]+alu10);
+  unsigned int alu11 = (alu8+val1[1]+alu10);
   unsigned int alu12 = (alu11^((alu10<<17u)+(alu10>>15u)));
   unsigned int alu13 = (alu11+alu12);
   unsigned int alu14 = (alu13^((alu12<<29u)+(alu12>>3u)));
   unsigned int alu15 = (alu13+alu14);
   unsigned int alu16 = (alu15^((alu14<<16u)+(alu14>>16u)));
   unsigned int alu17 = (alu15+alu16);
-  unsigned int alu18 = ((alu17^((alu16<<24u)+(alu16>>8u)))+val0[0]+2u);
+  unsigned int alu18 = ((alu17^((alu16<<24u)+(alu16>>8u)))+val1[0]+2u);
   unsigned int alu19 = (alu17+alu9+alu18);
   unsigned int alu20 = (alu19^((alu18<<13u)+(alu18>>19u)));
   unsigned int alu21 = (alu19+alu20);
@@ -28,8 +28,8 @@ void E_8_2(float* restrict data0_16, unsigned long* restrict data1_1, unsigned i
   unsigned int alu23 = (alu21+alu22);
   unsigned int alu24 = (alu23^((alu22<<26u)+(alu22>>6u)));
   unsigned int alu25 = (alu23+alu24);
-  unsigned int alu26 = ((alu25^((alu24<<6u)+(alu24>>26u)))+val0[1]+3u);
-  unsigned int alu27 = (alu25+val0[0]+alu26);
+  unsigned int alu26 = ((alu25^((alu24<<6u)+(alu24>>26u)))+val1[1]+3u);
+  unsigned int alu27 = (alu25+val1[0]+alu26);
   unsigned int alu28 = (alu27^((alu26<<17u)+(alu26>>15u)));
   unsigned int alu29 = (alu27+alu28);
   unsigned int alu30 = (alu29^((alu28<<29u)+(alu28>>3u)));
@@ -37,7 +37,7 @@ void E_8_2(float* restrict data0_16, unsigned long* restrict data1_1, unsigned i
   unsigned int alu32 = (alu31^((alu30<<16u)+(alu30>>16u)));
   unsigned int alu33 = (alu31+alu32);
   unsigned int alu34 = ((alu33^((alu32<<24u)+(alu32>>8u)))+alu9+4u);
-  unsigned int alu35 = (alu33+val0[1]+alu34);
+  unsigned int alu35 = (alu33+val1[1]+alu34);
   unsigned int alu36 = (alu35^((alu34<<13u)+(alu34>>19u)));
   unsigned int alu37 = (alu35+alu36);
   unsigned int alu38 = (alu37^((alu36<<15u)+(alu36>>17u)));
@@ -45,7 +45,7 @@ void E_8_2(float* restrict data0_16, unsigned long* restrict data1_1, unsigned i
   unsigned int alu40 = (alu39^((alu38<<26u)+(alu38>>6u)));
   unsigned int alu41 = (alu39+alu40);
   unsigned int alu42 = (alu41+alu9);
-  unsigned int alu43 = ((alu41^((alu40<<6u)+(alu40>>26u)))+val0[0]+5u);
+  unsigned int alu43 = ((alu41^((alu40<<6u)+(alu40>>26u)))+val1[0]+5u);
   unsigned int alu44 = (alu42^alu43^466688986u);
   for (int Lidx0_1 = 0; Lidx0_1 < 8; Lidx0_1++) {
     unsigned int cast0 = ((unsigned int)((Lidx0_1+1)));
@@ -89,8 +89,8 @@ void E_8_2(float* restrict data0_16, unsigned long* restrict data1_1, unsigned i
     unsigned int alu82 = (alu80+alu81);
     unsigned int alu83 = (alu82^((alu81<<26u)+(alu81>>6u)));
     unsigned int alu84 = (alu82+alu83);
-    *(data0_16+(Lidx0_1+8)) = (__builtin_bit_cast(float, (unsigned int)(((((alu84^((alu83<<6u)+(alu83>>26u)))+alu42+5u)>>9u)|1065353216u)))+-1.0f);
     *(data0_16+Lidx0_1) = (__builtin_bit_cast(float, (unsigned int)((((alu84+alu44)>>9u)|1065353216u)))+-1.0f);
+    *(data0_16+(Lidx0_1+8)) = (__builtin_bit_cast(float, (unsigned int)(((((alu84^((alu83<<6u)+(alu83>>26u)))+alu42+5u)>>9u)|1065353216u)))+-1.0f);
   }
 }
 

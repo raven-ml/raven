@@ -7,7 +7,7 @@ struct __align__(8) half4 { half x, y, z, w; }; __device__ half4 make_half4(half
 extern "C" __global__ void __launch_bounds__(4) E_4_4(float* data0_16, float* data1_16, half* data2_16) {
   int lidx0 = threadIdx.x; /* 4 */
   int alu0 = (lidx0<<2);
-  half4 val0 = (*((half4*)((data2_16+alu0))));
-  float4 val1 = (*((float4*)((data1_16+alu0))));
-  *((float4*)((data0_16+alu0))) = make_float4(((float)(((((half)(val1.x))+val0.x)*((half)(3.0f))))),((float)(((((half)(val1.y))+val0.y)*((half)(3.0f))))),((float)(((((half)(val1.z))+val0.z)*((half)(3.0f))))),((float)(((((half)(val1.w))+val0.w)*((half)(3.0f))))));
+  float4 val0 = (*((float4*)((data1_16+alu0))));
+  half4 val1 = (*((half4*)((data2_16+alu0))));
+  *((float4*)((data0_16+alu0))) = make_float4(((float)(((((half)(val0.x))+val1.x)*((half)(3.0f))))),((float)(((((half)(val0.y))+val1.y)*((half)(3.0f))))),((float)(((((half)(val0.z))+val1.z)*((half)(3.0f))))),((float)(((((half)(val0.w))+val1.w)*((half)(3.0f))))));
 }

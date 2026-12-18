@@ -1,12 +1,12 @@
 #include <metal_stdlib>
 using namespace metal;
-kernel void E_28n2A429(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {
-  int val0 = (*(((device int*)(args_24))+4));
-  unsigned long val1 = (*(((device unsigned long*)(args_24))+0));
-  unsigned long val2 = (*(((device unsigned long*)(args_24))+1));
+kernel void E_28p12A429(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {
+  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));
+  int val1 = (*(((device int*)(args_24))+2));
+  unsigned long val2 = (*(((device unsigned long*)(args_24))+2));
   int gidx0 = gid.x; /* (UOp(Ops.BITCAST, arg=dtypes.i32, src=(
     UOp(Ops.PARAM, arg=ParamArg(0, dtypes.u8, name='args'), src=(
-      UOp(Ops.CONST, arg=24, src=()),)),))[4]<<2) */
+      UOp(Ops.CONST, arg=24, src=()),)),))[2]<<2) */
   float val3 = (*(((device float*)(val2))+gidx0));
-  *(((device float*)(val1))+gidx0) = (val3+1.0f);
+  *(((device float*)(val0))+gidx0) = (val3+1.0f);
 }

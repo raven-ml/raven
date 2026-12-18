@@ -1,11 +1,11 @@
 
-void E(_Bool* restrict data0_1, _Bool* restrict data1_1, _Bool* restrict data2_1, _Bool* restrict data3_1, _Bool* restrict data4_1, _Bool* restrict data5_1, _Bool* restrict data6_1) {
-  _Bool val0 = (*(data1_1+0));
-  _Bool val1 = (*(data2_1+0));
-  _Bool val2 = (*(data3_1+0));
-  _Bool val3 = (*(data4_1+0));
-  _Bool val4 = (*(data5_1+0));
-  _Bool val5 = (*(data6_1+0));
-  *(data0_1+0) = (val0&val1&val2&val3&val4&val5);
+void E(unsigned char* restrict data0_1, unsigned char* restrict data1_1, unsigned char* restrict data2_1, unsigned char* restrict data3_1, unsigned char* restrict data4_1, unsigned char* restrict data5_1, unsigned char* restrict data6_1) {
+  unsigned char val0 = (*(data1_1+0));
+  unsigned char val1 = (*(data2_1+0));
+  unsigned char val2 = (*(data3_1+0));
+  unsigned char val3 = (*(data4_1+0));
+  unsigned char val4 = (*(data5_1+0));
+  unsigned char val5 = (*(data6_1+0));
+  *(data0_1+0) = ((unsigned char)(((val0!=((unsigned char)(0u)))&(val1!=((unsigned char)(0u)))&(val2!=((unsigned char)(0u)))&(val3!=((unsigned char)(0u)))&(val4!=((unsigned char)(0u)))&(val5!=((unsigned char)(0u))))));
 }
 

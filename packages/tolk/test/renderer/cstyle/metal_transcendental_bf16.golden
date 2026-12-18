@@ -5,18 +5,18 @@ kernel void E(device bfloat* data0_1, device bfloat* data1_1, uint3 gid [[thread
   float cast0 = as_type<float>((uint)((((uint)(as_type<unsigned short>((bfloat)(val0))))<<16u)));
   uint cast1 = as_type<uint>((float)(exp2(cast0)));
   uint alu0 = (((cast1&65535u)!=0u)?(cast1|65536u):cast1);
-  uint alu1 = (((-cast1&2139095040u)!=0u)?(cast1+((cast1>>16u)&1u)+32767u):alu0);
+  uint alu1 = ((((-cast1)&2139095040u)!=0u)?(cast1+((cast1>>16u)&1u)+32767u):alu0);
   uint cast2 = as_type<uint>((float)(log2(cast0)));
   uint alu2 = (((cast2&65535u)!=0u)?(cast2|65536u):cast2);
-  uint alu3 = (((-cast2&2139095040u)!=0u)?(cast2+((cast2>>16u)&1u)+32767u):alu2);
+  uint alu3 = ((((-cast2)&2139095040u)!=0u)?(cast2+((cast2>>16u)&1u)+32767u):alu2);
   uint cast3 = as_type<uint>((float)(precise::sin(cast0)));
   uint alu4 = (((cast3&65535u)!=0u)?(cast3|65536u):cast3);
-  uint alu5 = (((-cast3&2139095040u)!=0u)?(cast3+((cast3>>16u)&1u)+32767u):alu4);
+  uint alu5 = ((((-cast3)&2139095040u)!=0u)?(cast3+((cast3>>16u)&1u)+32767u):alu4);
   uint cast4 = as_type<uint>((float)(sqrt(cast0)));
   uint alu6 = (((cast4&65535u)!=0u)?(cast4|65536u):cast4);
-  uint alu7 = (((-cast4&2139095040u)!=0u)?(cast4+((cast4>>16u)&1u)+32767u):alu6);
+  uint alu7 = ((((-cast4)&2139095040u)!=0u)?(cast4+((cast4>>16u)&1u)+32767u):alu6);
   uint cast5 = as_type<uint>((float)(trunc(cast0)));
   uint alu8 = (((cast5&65535u)!=0u)?(cast5|65536u):cast5);
-  uint alu9 = (((-cast5&2139095040u)!=0u)?(cast5+((cast5>>16u)&1u)+32767u):alu8);
+  uint alu9 = ((((-cast5)&2139095040u)!=0u)?(cast5+((cast5>>16u)&1u)+32767u):alu8);
   *(data0_1+0) = (as_type<bfloat>((unsigned short)(((unsigned short)((alu1>>16u)))))+as_type<bfloat>((unsigned short)(((unsigned short)((alu3>>16u)))))+as_type<bfloat>((unsigned short)(((unsigned short)((alu5>>16u)))))+as_type<bfloat>((unsigned short)(((unsigned short)((alu7>>16u)))))+(1/val0)+as_type<bfloat>((unsigned short)(((unsigned short)((alu9>>16u))))));
 }

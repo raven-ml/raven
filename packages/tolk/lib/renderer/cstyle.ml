@@ -682,22 +682,19 @@ let pm_defined_div_shift =
     ])
 
 let create_non_native_float_pats ?(casting = true) dts =
-  let in_dts u = Dtype.mem (dtype u) dts in
-  let x = Upat.var ~dtype:dts "x" and y = Upat.var ~dtype:dts "y" in
+  let y = Upat.var ~dtype:dts "y" in
   Pattern_matcher.v
     (fun () -> [
-       (* a weak CONST states no width and cannot be restated: commit it at the
-          emulated dtype a sibling src states *)
-       rule (Upat.v ~op:Op.Set.alu ~name:"x" ()) (fun m ->
+       (* an emulated operation computes in float32 on its operands at their
+          meet, to which a weak constant is committed first *)
+       rule (Upat.v ~op:alu_but_where ~name:"x" ()) (fun m ->
            let x = m "x" in
-           let dt = Option.map dtype (List.find_opt in_dts (src x)) in
-           Some (Uop_weak.commit_weak_consts x dt));
-       rule (Upat.v ~op:alu_but_where ~dtype:dts ~name:"x" ()) (fun m ->
-           Some (cast (on_floats (m "x")) (dtype (m "x"))));
-       rule
-         (Upat.v ~op:Op.Set.alu ~dtype:[ Dtype.Bool ] ~src:[ x; y ] ~name:"alu"
-            ())
-         (fun m -> Some (on_floats (m "alu")));
+           let dt = promo_dtype (src x) in
+           if not (Dtype.mem dt dts) then None
+           else
+             let on_float s = cast (ccast s dt) Dtype.Float32 in
+             let x' = replace x ~src:(List.map on_float (src x)) in
+             Some (cast x' (dtype x)));
      ]
     @
     if not casting then []
@@ -850,7 +847,7 @@ let unary f args dt =
 let call name = unary (fun x _ -> strf "%s(%s)" name x)
 
 (* [o ^ x], with a space where a minus sign would meet the minus that starts
-   [x], a negation or a negative constant: [--] is the decrement operator. *)
+   [x], a negative constant: [--] is the decrement operator. *)
 let joined o x =
   if String.ends_with ~suffix:"-" o && String.starts_with ~prefix:"-" x then
     o ^ " " ^ x
@@ -885,7 +882,7 @@ let code_for_op =
     [
       (Sqrt, call "sqrt");
       (Recip, unary (fun x _ -> strf "(1/%s)" x));
-      (Neg, unary (fun x _ -> joined "-" x));
+      (Neg, unary (fun x _ -> strf "(%s)" (joined "-" x)));
       (Exp2, call "exp2");
       (Log2, call "log2");
       (Sin, call "sin");

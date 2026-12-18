@@ -13,13 +13,13 @@ kernel void r_32_2_2(device float* data0_64, device float* data1_128, device flo
   int alu0 = (lidx0>>4);
   int alu1 = ((lidx0>>1)&3);
   int alu2 = ((alu0<<5)+(alu1<<3));
-  int alu3 = ((lidx0&1)<<1);
-  int alu4 = (((lidx0>>3)&1)<<2);
-  int alu5 = (alu4+alu3);
+  int alu3 = (((lidx0>>3)&1)<<2);
+  int alu4 = ((lidx0&1)<<1);
+  int alu5 = (alu3+alu4);
   *(buf0+0) = 0.0f;
   *(buf0+1) = 0.0f;
   for (int Lidx0 = 0; Lidx0 < 2; Lidx0++) {
-    float2 val0 = (*((device float2*)((data1_128+(alu4+(Lidx0<<3)+alu3+((alu0<<6)+(alu1<<4)))))));
+    float2 val0 = (*((device float2*)((data1_128+(alu3+(Lidx0<<3)+alu4+((alu0<<6)+(alu1<<4)))))));
     float2 val1 = (*((device float2*)((data2_128+(alu2+(Lidx0<<6)+alu5)))));
     float2 wmma0 = __WMMA_8_8_8_f32_f32(val0, val1, float2((*(buf0+0)),(*(buf0+1))));
     *(buf0+0) = wmma0.x;

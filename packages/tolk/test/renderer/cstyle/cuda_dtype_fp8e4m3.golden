@@ -7,7 +7,7 @@ struct __align__(4) __nv_fp8_e4m34 { __nv_fp8_e4m3 x, y, z, w; }; __device__ __n
 extern "C" __global__ void __launch_bounds__(4) E_4_4(float* data0_16, float* data1_16, __nv_fp8_e4m3* data2_16) {
   int lidx0 = threadIdx.x; /* 4 */
   int alu0 = (lidx0<<2);
-  __nv_fp8_e4m34 val0 = (*((__nv_fp8_e4m34*)((data2_16+alu0))));
-  float4 val1 = (*((float4*)((data1_16+alu0))));
-  *((float4*)((data0_16+alu0))) = make_float4(((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)(val1.x))))+((float)(val0.x)))))))*3.0f))))),((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)(val1.y))))+((float)(val0.y)))))))*3.0f))))),((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)(val1.z))))+((float)(val0.z)))))))*3.0f))))),((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)(val1.w))))+((float)(val0.w)))))))*3.0f))))));
+  float4 val0 = (*((float4*)((data1_16+alu0))));
+  __nv_fp8_e4m34 val1 = (*((__nv_fp8_e4m34*)((data2_16+alu0))));
+  *((float4*)((data0_16+alu0))) = make_float4(((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)(val0.x))))+((float)(val1.x)))))))*3.0f))))),((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)(val0.y))))+((float)(val1.y)))))))*3.0f))))),((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)(val0.z))))+((float)(val1.z)))))))*3.0f))))),((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)((((float)(((__nv_fp8_e4m3)(val0.w))))+((float)(val1.w)))))))*3.0f))))));
 }

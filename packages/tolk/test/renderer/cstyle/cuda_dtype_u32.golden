@@ -5,7 +5,7 @@ template <class T, class F> __device__ __forceinline__ T tg_bitcast(F v) { union
 extern "C" __global__ void __launch_bounds__(4) E_4_4(float* data0_16, float* data1_16, uint* data2_16) {
   int lidx0 = threadIdx.x; /* 4 */
   int alu0 = (lidx0<<2);
-  uint4 val0 = (*((uint4*)((data2_16+alu0))));
-  float4 val1 = (*((float4*)((data1_16+alu0))));
-  *((float4*)((data0_16+alu0))) = make_float4(((float)(((((uint)(val1.x))+val0.x)*3u))),((float)(((((uint)(val1.y))+val0.y)*3u))),((float)(((((uint)(val1.z))+val0.z)*3u))),((float)(((((uint)(val1.w))+val0.w)*3u))));
+  float4 val0 = (*((float4*)((data1_16+alu0))));
+  uint4 val1 = (*((uint4*)((data2_16+alu0))));
+  *((float4*)((data0_16+alu0))) = make_float4(((float)(((((uint)(val0.x))+val1.x)*3u))),((float)(((((uint)(val0.y))+val1.y)*3u))),((float)(((((uint)(val0.z))+val1.z)*3u))),((float)(((((uint)(val0.w))+val1.w)*3u))));
 }

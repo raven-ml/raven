@@ -2,14 +2,14 @@ typedef long unsigned int size_t;
 extern "C" __attribute__((device, const)) size_t __ockl_get_local_id(unsigned int);
 extern "C" __attribute__((device, const)) size_t __ockl_get_group_id(unsigned int);
 extern "C" __attribute__((device, const)) size_t __ockl_get_local_size(unsigned int);
-typedef int int4 __attribute__((ext_vector_type(4)));
-static inline __attribute__((device)) int4 make_int4(int x, int y, int z, int w) { return { x, y, z, w }; }
 typedef float float4 __attribute__((ext_vector_type(4)));
 static inline __attribute__((device)) float4 make_float4(float x, float y, float z, float w) { return { x, y, z, w }; }
+typedef int int4 __attribute__((ext_vector_type(4)));
+static inline __attribute__((device)) int4 make_int4(int x, int y, int z, int w) { return { x, y, z, w }; }
 extern "C" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_size(1, 4))) E_4_4(float* data0_16, float* data1_16, int* data2_16) {
   int lidx0 = __ockl_get_local_id(0); /* 4 */
   int alu0 = (lidx0<<2);
-  int4 val0 = (*((int4*)((data2_16+alu0))));
-  float4 val1 = (*((float4*)((data1_16+alu0))));
-  *((float4*)((data0_16+alu0))) = make_float4(((float)(((((int)(val1.x))+val0.x)*3))),((float)(((((int)(val1.y))+val0.y)*3))),((float)(((((int)(val1.z))+val0.z)*3))),((float)(((((int)(val1.w))+val0.w)*3))));
+  float4 val0 = (*((float4*)((data1_16+alu0))));
+  int4 val1 = (*((int4*)((data2_16+alu0))));
+  *((float4*)((data0_16+alu0))) = make_float4(((float)(((((int)(val0.x))+val1.x)*3))),((float)(((((int)(val0.y))+val1.y)*3))),((float)(((((int)(val0.z))+val1.z)*3))),((float)(((((int)(val0.w))+val1.w)*3))));
 }

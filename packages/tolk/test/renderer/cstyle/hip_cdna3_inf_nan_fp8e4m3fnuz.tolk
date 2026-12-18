@@ -1,4 +1,4 @@
-# tolk D27 D88 D342 golden=c0cc47999967b7bc88a0d4d59c92e396
+# tolk D27 D88 D342 golden=adcd5b440fbd355a5e074ec31062ed0b
 #define INFINITY (__builtin_inff())
 #define NAN (__builtin_nanf(""))
 typedef long unsigned int size_t;
@@ -18,20 +18,20 @@ extern "C" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_si
   int alu0 = (lidx0<<2);
   hip_fp84 val0 = (*((hip_fp84*)((data1_16+alu0))));
   float cast0 = __builtin_amdgcn_cvt_f32_fp8((unsigned int)val0.x, 0);
+  hip_fp8 alu1 = ((({float z = 0.0f; __asm__("" : "+v"(z)); z;})<cast0)?val0.x:__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)));
+  hip_fp8 alu2 = ((cast0<-1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.x);
+  hip_fp8 alu3 = ((cast0<1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.x);
   float cast1 = __builtin_amdgcn_cvt_f32_fp8((unsigned int)val0.y, 0);
-  float cast2 = __builtin_amdgcn_cvt_f32_fp8((unsigned int)val0.z, 0);
-  float cast3 = __builtin_amdgcn_cvt_f32_fp8((unsigned int)val0.w, 0);
-  hip_fp8 alu1 = ((cast0<-1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.x);
-  hip_fp8 alu2 = ((({float z = 0.0f; __asm__("" : "+v"(z)); z;})<cast0)?val0.x:__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)));
-  hip_fp8 alu3 = ((cast1<-1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.y);
   hip_fp8 alu4 = ((({float z = 0.0f; __asm__("" : "+v"(z)); z;})<cast1)?val0.y:__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)));
-  hip_fp8 alu5 = ((cast2<-1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.z);
-  hip_fp8 alu6 = ((({float z = 0.0f; __asm__("" : "+v"(z)); z;})<cast2)?val0.z:__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)));
-  hip_fp8 alu7 = ((cast3<-1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.w);
-  hip_fp8 alu8 = ((({float z = 0.0f; __asm__("" : "+v"(z)); z;})<cast3)?val0.w:__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)));
-  hip_fp8 alu9 = ((cast0<1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.x);
-  hip_fp8 alu10 = ((cast1<1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.y);
-  hip_fp8 alu11 = ((cast2<1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.z);
+  hip_fp8 alu5 = ((cast1<-1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.y);
+  hip_fp8 alu6 = ((cast1<1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.y);
+  float cast2 = __builtin_amdgcn_cvt_f32_fp8((unsigned int)val0.z, 0);
+  hip_fp8 alu7 = ((({float z = 0.0f; __asm__("" : "+v"(z)); z;})<cast2)?val0.z:__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)));
+  hip_fp8 alu8 = ((cast2<-1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.z);
+  hip_fp8 alu9 = ((cast2<1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.z);
+  float cast3 = __builtin_amdgcn_cvt_f32_fp8((unsigned int)val0.w, 0);
+  hip_fp8 alu10 = ((({float z = 0.0f; __asm__("" : "+v"(z)); z;})<cast3)?val0.w:__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)));
+  hip_fp8 alu11 = ((cast3<-1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.w);
   hip_fp8 alu12 = ((cast3<1.0f)?__builtin_bit_cast(hip_fp8, (unsigned char)(0x80u)):val0.w);
-  *((hip_fp84*)((data0_16+alu0))) = make_hip_fp84(f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu2, 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu1, 0)), 0), 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu9, 0)), 0),f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu4, 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu3, 0)), 0), 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu10, 0)), 0),f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu6, 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu5, 0)), 0), 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu11, 0)), 0),f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu8, 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu7, 0)), 0), 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu12, 0)), 0));
+  *((hip_fp84*)((data0_16+alu0))) = make_hip_fp84(f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu1, 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu2, 0)), 0), 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu3, 0)), 0),f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu4, 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu5, 0)), 0), 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu6, 0)), 0),f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu7, 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu8, 0)), 0), 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu9, 0)), 0),f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)f32_to_fp8((__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu10, 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu11, 0)), 0), 0)+__builtin_amdgcn_cvt_f32_fp8((unsigned int)alu12, 0)), 0));
 }

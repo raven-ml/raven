@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 using namespace metal;
 kernel void scalars(device unsigned char* args_24, uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]]) {
-  int val0 = (*(((device int*)(args_24))+2));
-  long val1 = (*(((device long*)(args_24))+2));
-  unsigned long val2 = (*(((device unsigned long*)(args_24))+0));
+  unsigned long val0 = (*(((device unsigned long*)(args_24))+0));
+  int val1 = (*(((device int*)(args_24))+2));
+  long val2 = (*(((device long*)(args_24))+2));
   for (int Lidx0 = 0; Lidx0 < 4; Lidx0++) {
-    *(((device long*)(val2))+Lidx0) = (((long)((Lidx0+val0)))+val1);
+    *(((device long*)(val0))+Lidx0) = (((long)((Lidx0+val1)))+val2);
   }
 }

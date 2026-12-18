@@ -47,7 +47,7 @@ compiler_amd.c.DLL._loaded_[compiler_amd.comgr.dll.nm] = compiler_amd.comgr.dll
 
 from golden import graph, table, text
 from tinygrad import Tensor, Variable, dtypes
-from tinygrad.codegen import full_rewrite_to_sink, line_rewrite, pack_args, pm_alloc_to_buf, pm_linearize_cleanups
+from tinygrad.codegen import full_rewrite_to_sink, linearize_cleanups, pack_args
 from tinygrad.codegen.late.linearizer import linearize
 from tinygrad.codegen.opt import Opt, OptOps
 from tinygrad.dtype import AddrSpace
@@ -110,7 +110,7 @@ def launched(sink, ren):
 
 def lowered(sink, ren, optimize=False):
     full = launched(full_rewrite_to_sink(sink, ren, optimize=optimize), ren)
-    return line_rewrite(linearize(full), pm_linearize_cleanups + pm_alloc_to_buf)
+    return linearize_cleanups(linearize(full))
 
 
 def ast(make):
@@ -292,12 +292,21 @@ def unbounded_loop():
     return UOp(Ops.BACKEDGE, src=(step, r, done)).sink(arg=KernelInfo(name="unbounded"))
 
 
-def reinterpreted(retype):
-    """A load of four chars as one uint, through a cast or a bitcast of their
-    address, from null/test_renderer_failures.py."""
+def reinterpreted(word):
+    """A load of four chars as one uint, through a cast of their address, from
+    null/test_renderer_failures.py, or a bitcast of their buffer, from
+    null/test_uops.py's TestBitcastBufferView."""
     b = UOp.param(0, dtypes.char, 4)
-    idx = b.index(int32(0))
-    return idx.store(retype(idx).load() & UOp.const(0xffffff00).cast(dtypes.uint32)).sink(arg=KernelInfo(name="packed"))
+    mask = UOp.const(0xffffff00).cast(dtypes.uint32)
+    return b.index(int32(0)).store(word(b).load() & mask).sink(arg=KernelInfo(name="packed"))
+
+
+def shrunk_bitcast():
+    """Slots 1 and 2 of four uints read as one ulong through a bitcast of the
+    shrunk buffer, from null/test_uops.py's TestBitcastBufferView."""
+    out, src = UOp.param(0, dtypes.uint64, 1), UOp.param(1, dtypes.uint32, 4)
+    word = src.shrink(((1, 3),)).bitcast(dtypes.uint64).index(int32(0)).load()
+    return out.index(int32(0)).store(word).sink(arg=KernelInfo(name="shrunk_bitcast"))
 
 
 def selected_half():
@@ -475,8 +484,9 @@ def common(ren):
         ("volatile", ast(volatile)),
         ("scalar_params", ast(scalar_params)),
         ("unbounded_loop", raw(unbounded_loop)),
-        ("packed_cast", raw(lambda: reinterpreted(lambda idx: idx.cast(dtypes.uint32)))),
-        ("packed_bitcast", raw(lambda: reinterpreted(lambda idx: idx.bitcast(dtypes.uint32)))),
+        ("packed_cast", raw(lambda: reinterpreted(lambda b: b.index(int32(0)).cast(dtypes.uint32)))),
+        ("packed_bitcast", raw(lambda: reinterpreted(lambda b: b.bitcast(dtypes.uint32).index(int32(0))))),
+        ("shrunk_bitcast", ast(shrunk_bitcast)),
         ("dynamic_lane", raw(dynamic_lane)),
         ("vector_cast", raw(vector_cast)),
         ("constants", raw_for(constants)),

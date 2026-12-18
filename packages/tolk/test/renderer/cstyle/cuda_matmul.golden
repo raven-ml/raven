@@ -6,8 +6,8 @@ extern "C" __global__ void __launch_bounds__(16) r_16_16_16(float* data0_256, fl
   float buf0[1];
   __shared__ __align__(16) float buf1[16];
   int gidx1 = blockIdx.y; /* 16 */
-  int lidx0 = threadIdx.x; /* 16 */
   int alu0 = (gidx1<<4);
+  int lidx0 = threadIdx.x; /* 16 */
   float val0 = (*(data1_256+(alu0+lidx0)));
   int gidx0 = blockIdx.x; /* 16 */
   float val1 = (*(data2_256+((lidx0<<4)+gidx0)));

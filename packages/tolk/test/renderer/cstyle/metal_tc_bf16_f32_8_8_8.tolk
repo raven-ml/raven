@@ -1,4 +1,4 @@
-# tolk D419 golden=baf35cf1260fa96727a5e9947afdc241
+# tolk D419 golden=77be407630eba91042c7b4066c25859d
 #include <metal_stdlib>
 using namespace metal;
 float2 __WMMA_8_8_8_bf16_f32(bfloat2 a, bfloat2 b, float2 c){
@@ -14,19 +14,19 @@ kernel void r_32_2_2(device float* data0_64, device bfloat* data1_128, device bf
   int alu0 = (lidx0>>4);
   int alu1 = ((lidx0>>1)&3);
   int alu2 = ((alu0<<5)+(alu1<<3));
-  int alu3 = ((lidx0&1)<<1);
-  int alu4 = (((lidx0>>3)&1)<<2);
-  int alu5 = (alu4+alu3);
+  int alu3 = (((lidx0>>3)&1)<<2);
+  int alu4 = ((lidx0&1)<<1);
+  int alu5 = (alu3+alu4);
   *(buf0+0) = 0.0f;
   *(buf0+1) = 0.0f;
   for (int Lidx0 = 0; Lidx0 < 2; Lidx0++) {
-    int alu8 = (alu4+(Lidx0<<3)+alu3+((alu0<<6)+(alu1<<4)));
-    bfloat val0 = (*(data1_128+(alu8+1)));
-    bfloat val1 = (*(data1_128+alu8));
+    int alu8 = (alu3+(Lidx0<<3)+alu4+((alu0<<6)+(alu1<<4)));
+    bfloat val0 = (*(data1_128+alu8));
+    bfloat val1 = (*(data1_128+(alu8+1)));
     int alu9 = (alu2+(Lidx0<<6)+alu5);
-    bfloat val2 = (*(data2_128+(alu9+1)));
-    bfloat val3 = (*(data2_128+alu9));
-    float2 wmma0 = __WMMA_8_8_8_bf16_f32(bfloat2(val1,val0), bfloat2(val3,val2), float2((*(buf0+0)),(*(buf0+1))));
+    bfloat val2 = (*(data2_128+alu9));
+    bfloat val3 = (*(data2_128+(alu9+1)));
+    float2 wmma0 = __WMMA_8_8_8_bf16_f32(bfloat2(val0,val1), bfloat2(val2,val3), float2((*(buf0+0)),(*(buf0+1))));
     *(buf0+0) = wmma0.x;
     *(buf0+1) = wmma0.y;
   }

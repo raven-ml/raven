@@ -4,7 +4,7 @@ kernel void E_4_4(device float* data0_16, device float* data1_14, uint3 gid [[th
   int lidx0 = lid.x; /* 4 */
   int alu0 = (lidx0<<2);
   float val0 = ((0<lidx0)?*(data1_14+(alu0+-1)):0.0f);
-  float val1 = ((lidx0<3)?*(data1_14+(alu0+2)):0.0f);
-  float2 val2 = (*((device float2*)((data1_14+alu0))));
-  *((device float4*)((data0_16+alu0))) = float4((val0+1.0f),(val2.x+1.0f),(val2.y+1.0f),(val1+1.0f));
+  float2 val1 = (*((device float2*)((data1_14+alu0))));
+  float val2 = ((lidx0<3)?*(data1_14+(alu0+2)):0.0f);
+  *((device float4*)((data0_16+alu0))) = float4((val0+1.0f),(val1.x+1.0f),(val1.y+1.0f),(val2+1.0f));
 }

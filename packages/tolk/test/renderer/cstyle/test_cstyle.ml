@@ -123,6 +123,7 @@ let not_interpreted =
     ("clang_transcendental_f64", "divides with Ops.FDIV");
     ("clang_packed_cast", "reads memory at another type");
     ("clang_packed_bitcast", "reads memory at another type");
+    ("clang_shrunk_bitcast", "reads memory at another type");
     ("clang_dynamic_lane", "indexes a vector value");
     ("clang_vector_cast", "stores a vector value");
     ("clang_register_cast", "reads registers at another type");
@@ -232,7 +233,6 @@ let lane f =
 
 let minus x y = Ops.alu x Sub [ y ]
 let times x y = Ops.alu x Mul [ y ]
-let minus_negated = lane (fun x y _ -> minus x (Ops.alu y Neg []))
 
 let minus_constant =
   lane (fun x _ _ -> minus x (Ops.float ~dtype:Float32 (-1.5)))
@@ -364,12 +364,7 @@ let written_kernels =
   batched host
     (compile_all
        [
-         minus_negated;
-         minus_constant;
-         grouped;
-         chain chain_steps;
-         sum long_sum;
-         nan_constants;
+         minus_constant; grouped; chain chain_steps; sum long_sum; nan_constants;
        ])
 
 (* 300 steps of [chain], 600 brackets deep if written as one expression. The
@@ -572,16 +567,9 @@ let render_group =
           let neg = List.assoc Op.Neg r.code_for_op
           and sub = List.assoc Op.Sub r.code_for_op in
           equal string "(a- -b)" (sub [ "a"; "-b" ] Float32);
-          equal string "- -b" (neg [ "-b" ] Float32);
+          equal string "(- -b)" (neg [ "-b" ] Float32);
           equal string "(a-b)" (sub [ "a"; "b" ] Float32);
-          equal string "-b" (neg [ "b" ] Float32));
-      test "the host computes a difference with a negated operand" (fun () ->
-          let out =
-            Run.on_host
-              (program written_kernels minus_negated)
-              [ (1, floats [| 1. |]); (2, floats [| 2. |]) ]
-          in
-          equal values (floats [| 3. |]) (slot 0 out));
+          equal string "(-b)" (neg [ "b" ] Float32));
       test "the host computes a difference with a negative constant" (fun () ->
           let out =
             Run.on_host
@@ -1028,6 +1016,13 @@ let reads_chars_as_a_uint name r () =
   let out = Run.on_host (loaded r name) [ (0, ints [| 1; 2; 3; 4 |]) ] in
   equal values (ints [| 0; 2; 3; 4 |]) (slot 0 out)
 
+(* Slots 1 and 2 hold the uints 0x55667788 and 0x11223344, read as one
+   little-endian ulong. *)
+let reads_shrunk_uints_as_a_ulong r () =
+  let words = ints [| 0; 0x55667788; 0x11223344; 0 |] in
+  let out = Run.on_host (loaded r "clang_shrunk_bitcast") [ (1, words) ] in
+  equal values [| `Int (Bigint.of_string "0x1122334455667788") |] (slot 0 out)
+
 (* The registers hold the uints 1 and 2, read as one little-endian ulong. *)
 let reads_registers_as_a_ulong r () =
   let out = Run.on_host (loaded r "clang_register_cast") [] in
@@ -1067,8 +1062,10 @@ let runs =
     ("runs custom code", runs_custom_code);
     ( "reads four chars as a uint through a cast of their address",
       reads_chars_as_a_uint "clang_packed_cast" );
-    ( "reads four chars as a uint through a bitcast of their address",
+    ( "reads four chars as a uint through a bitcast of their buffer",
       reads_chars_as_a_uint "clang_packed_bitcast" );
+    ( "reads two uints as a ulong through a bitcast of a shrunk buffer",
+      reads_shrunk_uints_as_a_ulong );
     ("picks a lane of a vector by a variable", picks_a_lane_by_a_variable);
     ( "reads two uint registers as a ulong through a cast of their address",
       reads_registers_as_a_ulong );

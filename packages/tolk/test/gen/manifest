@@ -9,6 +9,7 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/simplify
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 dtype
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 helpers
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 renderer/cstyle
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 renderer/renderer
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 renderer/tc
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 runtime/support/c
@@ -2651,6 +2652,7 @@ renderer/cstyle/clang_register_cast.golden
 renderer/cstyle/clang_scalar_params.golden
 renderer/cstyle/clang_selected_half.golden
 renderer/cstyle/clang_shrunk.golden
+renderer/cstyle/clang_shrunk_bitcast.golden
 renderer/cstyle/clang_sum.golden
 renderer/cstyle/clang_table.golden
 renderer/cstyle/clang_transcendental_bf16.golden
@@ -2732,6 +2734,7 @@ renderer/cstyle/cuda_padded.golden
 renderer/cstyle/cuda_rand.golden
 renderer/cstyle/cuda_scalar_params.golden
 renderer/cstyle/cuda_shrunk.golden
+renderer/cstyle/cuda_shrunk_bitcast.golden
 renderer/cstyle/cuda_sum.golden
 renderer/cstyle/cuda_tc_bf16_f32_8_16_16.golden
 renderer/cstyle/cuda_tc_f16_f16_8_16_16.golden
@@ -2833,6 +2836,7 @@ renderer/cstyle/hip_rdna4_tc_fp8e5m2_f32_16_16_16.golden
 renderer/cstyle/hip_rdna4_tc_i8_i32_16_16_16.golden
 renderer/cstyle/hip_scalar_params.golden
 renderer/cstyle/hip_shrunk.golden
+renderer/cstyle/hip_shrunk_bitcast.golden
 renderer/cstyle/hip_sum.golden
 renderer/cstyle/hip_tc_bf16_f32_16_16_16.golden
 renderer/cstyle/hip_tc_f16_f16_16_16_16.golden
@@ -2886,6 +2890,7 @@ renderer/cstyle/metal_padded.golden
 renderer/cstyle/metal_rand.golden
 renderer/cstyle/metal_scalar_params.golden
 renderer/cstyle/metal_shrunk.golden
+renderer/cstyle/metal_shrunk_bitcast.golden
 renderer/cstyle/metal_sum.golden
 renderer/cstyle/metal_tc_bf16_bf16_8_8_8.golden
 renderer/cstyle/metal_tc_bf16_f32_8_8_8.golden
