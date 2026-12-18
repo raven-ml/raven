@@ -707,87 +707,86 @@ let save (type c) dir (t : c t) =
     write_json b 0 config;
     Buffer.contents b
   in
+  let weights_path = Filename.concat dir weights_file in
   let config_path = Filename.concat dir config_file in
-  (* [f ()], its failures to write as a [Failure] that names [path]. *)
   let writing path f =
     try f () with
     | Unix.Unix_error (e, _, _) -> failf by "%s: %s" path (Unix.error_message e)
     | Sys_error m | Failure m -> failf by "%s" m
   in
-  let weights_path = Filename.concat dir weights_file in
-  (* The config is written beside [config_path] and renamed over it. A refused
-     rename keeps the [which] config, as Nx_io keeps new factors. *)
-  let write_config which text =
-    let tmp, oc =
-      Filename.open_temp_file ~mode:[ Open_binary ] ~perms:0o644 ~temp_dir:dir
-        ("." ^ config_file ^ ".")
-        ".tmp"
-    in
-    match
-      Fun.protect
-        ~finally:(fun () -> close_out_noerr oc)
-        (fun () ->
-          write_all (Unix.descr_of_out_channel oc) text 0 (String.length text);
-          close_out oc)
-    with
-    | exception e ->
-        (try Sys.remove tmp with Sys_error _ -> ());
-        raise e
-    | () -> (
-        try Unix.rename tmp config_path
-        with Unix.Unix_error (e, _, _) ->
-          failwith
-            (Printf.sprintf
-               "%s: cannot be replaced (%s); the %s config is kept as %s"
-               config_path (Unix.error_message e) which tmp))
-  in
   writing dir (fun () -> Kaun_download.mkdir_p dir);
-  let old =
+  let prefix = "." ^ config_file ^ "." in
+  let fresh, oc =
     writing config_path (fun () ->
-        if not (Sys.file_exists config_path) then None
-        else Some (In_channel.with_open_bin config_path In_channel.input_all))
+        Filename.open_temp_file ~mode:[ Open_binary ] ~perms:0o644 ~temp_dir:dir
+          prefix ".tmp")
   in
-  (* The config goes, the factors are replaced, and the config comes back.
-     Between the two the directory holds none, so no load reads new factors at
-     the old scale or old factors at the new one. Nx_io replaces the factors in
-     one step, also where a loaded record maps them, so a failure leaves the old
-     ones beside which the old config goes back. Nx_io refuses a dtype before it
-     writes. *)
-  writing config_path (fun () ->
-      Option.iter (fun _ -> Sys.remove config_path) old);
-  (try
-     writing weights_path (fun () ->
-         try
-           Nx_io_unix.save weights_path
-             (Nx_io.Safetensors.encode
-                ~metadata:[ ("format", "pt") ]
-                (Archive.of_list entries))
-           |> Result.error_to_failure
-         with Invalid_argument m -> invalidf by "%s" m)
-   with e -> (
-     let restored =
-       match old with
-       | None -> Ok ()
-       | Some text -> (
-           match write_config "old" text with
-           | () -> Ok ()
-           | exception Unix.Unix_error (err, _, _) ->
-               Error (config_path ^ ": " ^ Unix.error_message err)
-           | exception (Sys_error m | Failure m) -> Error m)
-     in
-     match restored with
-     | Ok () -> raise e
-     | Error r ->
-         let m =
-           match e with
-           | Failure m | Invalid_argument m -> m
-           | e -> Printexc.to_string e
-         in
-         failwith
+  let remove path = try Sys.remove path with Sys_error _ -> () in
+  let discard () =
+    close_out_noerr oc;
+    remove fresh
+  in
+  (* Leave the old pair readable until both writes finish. A rename can put the
+     old config back even when there is no space to write it. *)
+  let old = ref None in
+  let encode sink =
+    (try
+       Nx_io.Safetensors.encode
+         ~metadata:[ ("format", "pt") ]
+         (Archive.of_list entries) sink
+     with Invalid_argument m -> invalidf by "%s" m);
+    writing config_path (fun () ->
+        write_all (Unix.descr_of_out_channel oc) text 0 (String.length text);
+        close_out oc;
+        let backup = Filename.temp_file ~temp_dir:dir prefix ".old" in
+        match Unix.rename config_path backup with
+        | () -> old := Some backup
+        | exception Unix.Unix_error (e, "rename", src) when src == config_path
+          ->
+            remove backup;
+            if e <> ENOENT then raise (Unix.Unix_error (e, "rename", src)))
+  in
+  let publish which path =
+    match Unix.rename path config_path with
+    | () -> Ok ()
+    | exception Unix.Unix_error (e, "rename", src) when src == path ->
+        Error
+          (Printf.sprintf
+             "%s: cannot be replaced (%s); the %s config is kept as %s"
+             config_path (Unix.error_message e) which path)
+  in
+  let finish outcome =
+    Option.iter
+      (fun backup ->
+        try Sys.remove backup
+        with Sys_error m ->
+          let reason =
+            match outcome with
+            | Ok () -> "the new adapters are in place"
+            | Error m -> m
+          in
+          failf by "%s; cannot remove the old config %s (%s)" reason backup m)
+      !old;
+    Result.iter_error (failf by "%s") outcome
+  in
+  (* Only a known failure before the rename permits rollback. A directory sync
+     can fail with the new factors already in place. *)
+  match Nx_io_unix.replace weights_path encode with
+  | exception e ->
+      discard ();
+      raise e
+  | Error (`Unchanged msg) -> (
+      discard ();
+      match Option.map (publish "old") !old with
+      | Some (Error why) -> failf by "%s; %s" msg why
+      | None | Some (Ok ()) -> failf by "%s" msg)
+  | Error (`Replaced msg) ->
+      finish
+        (Error
            (Printf.sprintf
-              "%s; the old config cannot be written back (%s): %s holds no %s" m
-              r dir config_file)));
-  writing config_path (fun () -> write_config "new" text)
+              "%s; the new factors are in place, the new config is kept as %s"
+              msg fresh))
+  | Ok () -> finish (publish "new" fresh)
 
 (* Models *)
 

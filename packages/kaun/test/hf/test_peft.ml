@@ -1344,12 +1344,13 @@ let second_record =
     ~embedding:[ ("e", adapter f32 ~rank:1 ~outputs:5 ~inputs:2 ()) ]
     ()
 
-(* The factors cannot replace the old ones: the save fails after it removed the
-   config, and writes it back. *)
+(* The factors cannot replace the old ones. Reinstating the config must preserve
+   even content the loader would not understand. *)
 let save_fails_factors () =
   let dir = temp_dir () in
   Peft.save dir first_record;
-  let config = read (dir // config_file) in
+  let config = "an earlier config" in
+  write (dir // config_file) config;
   Sys.remove (dir // weights_file);
   blocked (dir // weights_file);
   raises_match
@@ -1359,10 +1360,21 @@ let save_fails_factors () =
   equal ~msg:"the factors" (list string) [ "held" ]
     (listing (dir // weights_file))
 
-(* A save in a child whose files may not grow, SIGXFSZ ignored, so that each
-   write fails with EFBIG: the factors cannot be written, nor the old config
-   back. *)
-let save_fails_restore () =
+let save_blocked_config () =
+  let dir = temp_dir () in
+  Peft.save dir first_record;
+  let weights = read (dir // weights_file) in
+  Sys.remove (dir // config_file);
+  blocked (dir // config_file);
+  raises_match (Exn.failure ~sub:config_file) (fun () ->
+      Peft.save dir second_record);
+  equal string weights (read (dir // weights_file));
+  equal (list string) [ "held" ] (listing (dir // config_file));
+  equal (list string) [ config_file; weights_file ] (listing dir)
+
+(* A save in a child whose files may not grow. Even restoring the old config by
+   writing its bytes would fail. *)
+let save_full () =
   if Sys.win32 then skip ~reason:"sh and ulimit are POSIX's" ();
   let dir = temp_dir () in
   Peft.save dir first_record;
@@ -1374,15 +1386,14 @@ let save_fails_restore () =
   (match Unix.close_process_in ic with
   | WEXITED 0 -> ()
   | _ -> failf "the child: %s" message);
-  let efbig = Unix.error_message EFBIG in
+  equal ~msg:"the directory" (list string)
+    [ config_file; weights_file ]
+    (listing dir);
+  same_record first_record (Peft.load f32 dir);
   equal ~msg:"the failure" string
-    (Printf.sprintf
-       "%s: %s: %s; the old config cannot be written back (%s: %s): %s holds \
-        no %s"
-       by_save (dir // weights_file) efbig (dir // config_file) efbig dir
-       config_file)
-    message;
-  equal ~msg:"the directory" (list string) [ weights_file ] (listing dir)
+    (Printf.sprintf "%s: %s: %s" by_save (dir // weights_file)
+       (Unix.error_message EFBIG))
+    message
 
 (* A record loaded from a directory reads its factors where the file is mapped.
    A save over the directory replaces the file, and the record keeps reading the
@@ -2698,13 +2709,12 @@ let () =
              save_ranks;
              save_refuses;
              test "replaces the directory's two files" save_replaces;
-             test
-               "writes the old config back when the factors cannot be written"
+             test "restores the old config when the factors cannot be replaced"
                save_fails_factors;
-             test
-               "raises Failure naming both failures when the old config cannot \
-                be written back, leaving no config"
-               save_fails_restore;
+             test "leaves the factors in place if the config cannot move"
+               save_blocked_config;
+             test "keeps the previous adapters readable when writes fail"
+               save_full;
              test "replaces the files of a record that is still in use"
                save_over_loaded;
              test "raises Failure when the directory cannot be made"

@@ -200,11 +200,14 @@ val save : string -> 'c t -> unit
     PEFT 0.22.0 loads the directory onto [t]'s base model with the meaning
     {!load} reads.
 
-    It removes [adapter_config.json], writes [adapter_model.safetensors], then
-    writes [adapter_config.json], each file beside its name and then renamed
-    over it. A save stopped before the removal leaves the files [dir] held, and
-    one stopped between the two leaves [dir] without a config, which {!load}
-    refuses.
+    Callers must exclude other saves and loads of [dir] while saving. A load
+    opens the two files separately.
+
+    It writes the two files beside their destinations. Once both writes finish,
+    it moves any old [adapter_config.json] aside, replaces
+    [adapter_model.safetensors], then puts the new config in place. A save
+    stopped between the two config moves leaves [dir] without a config, which
+    {!load} refuses.
 
     Raises [Invalid_argument], before it changes a file of [dir]:
     - naming the module, if it is in both lists or twice in one, its factors are
@@ -218,14 +221,16 @@ val save : string -> 'c t -> unit
 
     Raises [Invalid_argument] as {!Nx_io.Safetensors.encode} does, naming the
     entry of [t.base] whose dtype SafeTensors does not store, and [Failure]
-    naming the file if one cannot be written, with the error of
-    {!Nx_io_unix.save} of {!Nx_io.Safetensors.encode}. If the factors cannot be
-    written, [save] writes the old config back, and the config and the factors
-    of [dir] are then as they were; if the old config cannot be written back
-    either, [dir] holds no [adapter_config.json], and [save] raises [Failure]
-    naming both failures. If the config cannot be written, [dir] holds the new
-    factors and no [adapter_config.json]. Where a config's rename was refused,
-    the [Failure] names the file beside them that keeps it, old or new. *)
+    naming the file if a write fails. A failed write leaves the old pair in
+    place. If the factors cannot replace the old ones, [save] moves the old
+    config back. If that move also fails, [Failure] names both errors and the
+    file holding the old config.
+
+    A directory sync can fail after the new factors replace the old ones. Then,
+    as when the new config cannot move into place, [dir] has the new factors and
+    no [adapter_config.json]. The [Failure] names the file that holds the new
+    config. If removing the old config fails after replacement, [Failure] names
+    the file that keeps it. *)
 
 (** {1:models Models} *)
 
