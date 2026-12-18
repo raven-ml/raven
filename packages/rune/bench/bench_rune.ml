@@ -2008,17 +2008,6 @@ let train_rows () =
         synced l);
   ]
 
-(* Probes: [ops] emits of a pair with no collect open, which do nothing. *)
-let probe_rows () =
-  let p = Rune.Probe.make Nx.Ptree.(pair tensor tensor) in
-  let v = (one (), one ()) in
-  [
-    Thumper.bench "emit-100-closed" (fun () ->
-        for _ = 1 to ops do
-          Rune.Probe.emit p v
-        done);
-  ]
-
 (* GPUs: compiled calls on the first CUDA GPU and on the first AMD GPU, where
    one opens. *)
 
@@ -3686,7 +3675,6 @@ let () =
          Thumper.group "Bodies" (body_rows ());
          Thumper.group "Totals" (total_rows ());
          Thumper.group "Roots" (root_rows ());
-         Thumper.group "Probes" (probe_rows ());
          Thumper.group ~metrics:[ Thumper.Metric.wall_time ] "Cuda"
            (gpu_rows Cuda);
          Thumper.group "CudaWords" (gpu_word_rows Cuda);

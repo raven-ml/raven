@@ -335,8 +335,6 @@ PerSampleGrads/per-sample-grads-ew	alloc_words	exact	6182
 PerSampleGrads/per-sample-grads-ew	wall_time	batch=64	n=20	9.473e-05	8.996e-05 9.058e-05 9.087e-05 9.108e-05 9.138e-05 9.181e-05 9.185e-05 9.302e-05 9.399e-05 9.462e-05 9.484e-05 9.527e-05 9.573e-05 9.658e-05 9.727e-05 9.982e-05 1.041e-04 1.067e-04 1.162e-04 1.342e-04
 PerSampleGrads/per-sample-mlp-w3-grads	alloc_words	exact	9890
 PerSampleGrads/per-sample-mlp-w3-grads	wall_time	batch=32	n=20	1.218e-04	1.145e-04 1.153e-04 1.155e-04 1.160e-04 1.170e-04 1.171e-04 1.171e-04 1.173e-04 1.176e-04 1.212e-04 1.223e-04 1.229e-04 1.232e-04 1.249e-04 1.253e-04 1.254e-04 1.275e-04 1.276e-04 1.286e-04 1.328e-04
-Probes/emit-100-closed	alloc_words	exact	900
-Probes/emit-100-closed	wall_time	batch=2048	n=20	2.567e-06	2.531e-06 2.535e-06 2.538e-06 2.540e-06 2.553e-06 2.556e-06 2.556e-06 2.559e-06 2.563e-06 2.567e-06 2.567e-06 2.570e-06 2.578e-06 2.580e-06 2.580e-06 2.582e-06 2.586e-06 2.588e-06 2.598e-06 2.640e-06
 Remat/chain-grad	alloc_words	exact	91057
 Remat/chain-grad	wall_time	batch=16	n=20	2.681e-04	2.584e-04 2.602e-04 2.617e-04 2.619e-04 2.622e-04 2.626e-04 2.646e-04 2.663e-04 2.665e-04 2.673e-04 2.690e-04 2.698e-04 2.703e-04 2.704e-04 2.714e-04 2.721e-04 2.742e-04 2.762e-04 2.794e-04 2.810e-04
 Roots/grad-root-in-scan-16-eager	alloc_words	exact	159591
@@ -774,8 +772,6 @@ PerSampleGrads/per-sample-grads-ew	alloc_words	exact	6208
 PerSampleGrads/per-sample-grads-ew	wall_time	batch=64	n=20	1.030e-04	9.869e-05 9.909e-05 9.931e-05 9.936e-05 9.976e-05 1.009e-04 1.014e-04 1.025e-04 1.025e-04 1.029e-04 1.032e-04 1.033e-04 1.035e-04 1.036e-04 1.047e-04 1.063e-04 1.067e-04 1.069e-04 1.075e-04 1.076e-04
 PerSampleGrads/per-sample-mlp-w3-grads	alloc_words	exact	9909
 PerSampleGrads/per-sample-mlp-w3-grads	wall_time	batch=32	n=20	1.235e-04	1.192e-04 1.195e-04 1.204e-04 1.207e-04 1.216e-04 1.220e-04 1.223e-04 1.225e-04 1.230e-04 1.234e-04 1.237e-04 1.237e-04 1.265e-04 1.266e-04 1.281e-04 1.300e-04 1.309e-04 1.373e-04 1.382e-04 1.512e-04
-Probes/emit-100-closed	alloc_words	exact	900
-Probes/emit-100-closed	wall_time	batch=2048	n=20	2.682e-06	2.656e-06 2.657e-06 2.660e-06 2.665e-06 2.668e-06 2.673e-06 2.675e-06 2.678e-06 2.679e-06 2.679e-06 2.684e-06 2.687e-06 2.688e-06 2.691e-06 2.692e-06 2.693e-06 2.694e-06 2.695e-06 2.699e-06 2.706e-06
 Remat/chain-grad	alloc_words	exact	89990
 Remat/chain-grad	wall_time	batch=16	n=20	2.786e-04	2.605e-04 2.704e-04 2.738e-04 2.742e-04 2.758e-04 2.767e-04 2.776e-04 2.780e-04 2.784e-04 2.786e-04 2.786e-04 2.787e-04 2.796e-04 2.797e-04 2.803e-04 2.811e-04 2.817e-04 2.858e-04 2.861e-04 2.886e-04
 Roots/grad-root-in-scan-16-eager	alloc_words	exact	159576
