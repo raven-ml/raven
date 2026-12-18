@@ -68,11 +68,10 @@ let scratch =
       Filename.set_temp_dir_name dir;
       dir)
 
-(* The temporary directories of workers started since [scratch ()]. *)
-let worker_dirs () =
+let worker_dirs dir =
   List.filter
     (String.starts_with ~prefix:"tolk-nvrtc-")
-    (Array.to_list (Sys.readdir (scratch ())))
+    (Array.to_list (Sys.readdir dir))
 
 (* A library that does not load: these tests run in a process of their own,
    where NVRTC_PATH names a file that is no library, which the compiler finds
@@ -152,6 +151,19 @@ let table_tests =
           not_equal string (made_in "") (made_in (temp_dir ())));
     ]
 
+(* Only the disassembler uses this directory. Check it after each call, even on
+   machines where the compiler workers cannot be listed. *)
+let disassemble compiler lib =
+  let dir = temp_dir () and previous = Filename.get_temp_dir_name () in
+  Fun.protect
+    ~finally:(fun () -> Filename.set_temp_dir_name previous)
+    (fun () ->
+      Filename.set_temp_dir_name dir;
+      Compiler.disassemble compiler lib);
+  flush stdout;
+  equal ~msg:"files left by disassembly" (array string) [||] (Sys.readdir dir);
+  output ()
+
 let nvrtc_tests =
   group "nvrtc"
     [
@@ -208,25 +220,23 @@ let nvrtc_tests =
              Spawn.forbid ();
              raises_match (Exn.failure ~sub:"nvrtc worker") (fun () ->
                  Compiler.compile (Compiler_cuda.nvrtc "sm_89") kernel));
-      test "disassembling a PTX that ptxas cannot assemble prints why"
-        (fun () ->
-          Compiler.disassemble (nvrtc "sm_89") "not ptx";
-          flush stdout;
-          contains ~sub:"ptxas -arch=sm_89 " (output ()));
-      test "disassembling a cubin that nvdisasm cannot read prints why"
-        (fun () ->
-          Compiler.disassemble (nvrtc ~ptx:false "sm_89") "not a cubin";
-          flush stdout;
-          let text = output () in
-          contains ~sub:"nvdisasm " text;
-          not_contains ~sub:"ptxas -arch" text);
-      test "disassembly leaves no file in the temporary directory" (fun () ->
-          let dir = scratch () in
-          let files () = List.sort compare (Array.to_list (Sys.readdir dir)) in
-          let before = files () in
-          Compiler.disassemble (nvrtc "sm_89") "not ptx";
-          Compiler.disassemble (nvrtc ~ptx:false "sm_89") "not a cubin";
-          equal (list string) before (files ()));
+      (* Disassembly runs the toolkit programs without compiling or loading
+         NVRTC. *)
+      no_library
+      @@ test "disassembling invalid PTX prints why and leaves no file"
+           (fun () ->
+             let text = disassemble (Compiler_cuda.nvrtc "sm_89") "not ptx" in
+             contains ~sub:"ptxas -arch=sm_89 " text);
+      no_library
+      @@ test "disassembling an invalid cubin prints why and leaves no file"
+           (fun () ->
+             let text =
+               disassemble
+                 (Compiler_cuda.nvrtc ~ptx:false "sm_89")
+                 "not a cubin"
+             in
+             contains ~sub:"nvdisasm " text;
+             not_contains ~sub:"ptxas -arch" text);
     ]
 
 (* Compiles in processes of their own *)
@@ -393,11 +403,11 @@ let process =
       no_library
       @@ test "the temporary directories of workers that ended are removed"
            (fun () ->
-             ignore (scratch ());
+             let dir = scratch () in
              ignore (load_failure ());
              kill (Spawn.idle_workers ());
              ignore (load_failure ());
-             let dirs = worker_dirs () in
+             let dirs = worker_dirs dir in
              equal int ~msg:(String.concat " " dirs) 1 (List.length dirs));
       no_library
       @@ test
