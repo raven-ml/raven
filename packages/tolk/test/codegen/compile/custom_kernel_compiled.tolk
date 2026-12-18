@@ -1,4 +1,4 @@
-# tolk D141 D151 golden=fe6d6b53300d0bcc980528d971debcf7
+# tolk D141 D151 golden=a43c5606a3b22c72f7a82610a552f9aa
 0 Ops.CONST dtypes.weakint [] 16
 1 Ops.PARAM dtypes.u8 [0] ParamArg(slot=0, dtype=dtypes.u8, name="args")
 2 Ops.BITCAST dtypes.u64 [1] dtypes.u64
@@ -104,7 +104,7 @@
 102 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32)
 103 Ops.PROGRAM dtypes.void [97, 98, 99, 100] ProgramInfo(params=(%101, %102), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", arch="x86_64,x86-64"))
 104 Ops.CONST dtypes.weakint [] 256
-105 Ops.ALLOC dtypes.i8 [104] ParamArg(slot=6, dtype=dtypes.i8, device="CPU")
+105 Ops.ALLOC dtypes.i8 [104] ParamArg(slot=-1, dtype=dtypes.i8, device="CPU")
 106 Ops.CONST dtypes.weakint [] 64
 107 Ops.SHRINK dtypes.i8 [105, 3, 106]
 108 Ops.BITCAST dtypes.f32 [107] dtypes.f32

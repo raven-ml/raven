@@ -1,4 +1,4 @@
-# tolk D80 D141 D151 golden=2a5adb08b8a024677b4fedc7a5867dba
+# tolk D80 D141 D151 golden=fdd9196033c05000229591b3f6def011
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 10
 2 Ops.CONST dtypes.weakint [] 40
@@ -56,7 +56,7 @@
 54 Ops.PARAM dtypes.i32 [0] ParamArg(slot=4, dtype=dtypes.i32, vmin_vmax=(0, 5), name="block_hi", addrspace=AddrSpace.ALU)
 55 Ops.PROGRAM dtypes.void [46, 47, 48, 49] ProgramInfo(global_size=(5, 1, 1), params=(%50, %51, %52, %53, %54), globals=(0, 2), outs=(0,), ins=(2,), target=Target(device="CPU", arch="x86_64,x86-64"))
 56 Ops.CONST dtypes.weakint [] 256
-57 Ops.ALLOC dtypes.i8 [56] ParamArg(slot=8, dtype=dtypes.i8, device="CPU")
+57 Ops.ALLOC dtypes.i8 [56] ParamArg(slot=-1, dtype=dtypes.i8, device="CPU")
 58 Ops.SHRINK dtypes.i8 [57, 5, 2]
 59 Ops.BITCAST dtypes.f32 [58] dtypes.f32
 60 Ops.PARAM dtypes.weakint [0] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(1, 10), name="v", addrspace=AddrSpace.ALU, val=3)
@@ -64,7 +64,7 @@
 62 Ops.CALL dtypes.void [55, 59, 60, 61] CallInfo()
 63 Ops.PARAM dtypes.f32 [1] ParamArg(slot=1, dtype=dtypes.f32)
 64 Ops.STORE dtypes.void [50, 63]
-65 Ops.ALLOC dtypes.i8 [56] ParamArg(slot=9, dtype=dtypes.i8, device="CPU:1")
+65 Ops.ALLOC dtypes.i8 [56] ParamArg(slot=-2, dtype=dtypes.i8, device="CPU:1")
 66 Ops.SHRINK dtypes.i8 [65, 5, 2]
 67 Ops.BITCAST dtypes.f32 [66] dtypes.f32
 68 Ops.CALL dtypes.void [64, 67, 59] CallInfo()

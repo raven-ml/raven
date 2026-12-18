@@ -14,7 +14,7 @@
 13 Ops.END dtypes.void [12, 3, 5]
 14 Ops.SINK dtypes.void [13] KernelInfo()
 15 Ops.CONST dtypes.weakint [] 256
-16 Ops.ALLOC dtypes.i8 [15] ParamArg(slot=6, dtype=dtypes.i8, device="CPU")
+16 Ops.ALLOC dtypes.i8 [15] ParamArg(slot=-1, dtype=dtypes.i8, device="CPU")
 17 Ops.CONST dtypes.weakint [] 0
 18 Ops.CONST dtypes.weakint [] 64
 19 Ops.SHRINK dtypes.i8 [16, 17, 18]

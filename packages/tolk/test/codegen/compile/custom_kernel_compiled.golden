@@ -45,7 +45,7 @@
 44 Ops.PARAM dtypes.f32 [1] ParamArg(slot=1, dtype=dtypes.f32)
 45 Ops.PROGRAM dtypes.void [39, 40, 41, 42] ProgramInfo(params=(%43, %44), globals=(0, 1), outs=(0,), ins=(1,), target=Target(device="CPU", arch="x86_64,x86-64"))
 46 Ops.CONST dtypes.weakint [] 256
-47 Ops.ALLOC dtypes.i8 [46] ParamArg(slot=6, dtype=dtypes.i8, device="CPU")
+47 Ops.ALLOC dtypes.i8 [46] ParamArg(slot=-1, dtype=dtypes.i8, device="CPU")
 48 Ops.CONST dtypes.weakint [] 64
 49 Ops.SHRINK dtypes.i8 [47, 4, 48]
 50 Ops.BITCAST dtypes.f32 [49] dtypes.f32

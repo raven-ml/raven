@@ -1,10 +1,10 @@
-# tolk D80 D141 D151 golden=b0438078bd02d2bea01057a06e03d3ce
+# tolk D80 D141 D151 golden=f7715e352354658a3b913b999c3c1396
 0 Ops.CONST dtypes.weakint [] 32
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32)
 3 Ops.STORE dtypes.void [1, 2]
 4 Ops.CONST dtypes.weakint [] 256
-5 Ops.ALLOC dtypes.i8 [4] ParamArg(slot=4, dtype=dtypes.i8, device="CPU:1")
+5 Ops.ALLOC dtypes.i8 [4] ParamArg(slot=-1, dtype=dtypes.i8, device="CPU:1")
 6 Ops.CONST dtypes.weakint [] 0
 7 Ops.CONST dtypes.weakint [] 128
 8 Ops.SHRINK dtypes.i8 [5, 6, 7]

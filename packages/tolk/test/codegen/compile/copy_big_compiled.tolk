@@ -1,9 +1,9 @@
-# tolk D80 D141 D151 golden=8ae0c511ac80d1ebdc49260ce606eb2e
+# tolk D80 D141 D151 golden=1dfc3bc99509a6a97b2791174c8dd1b0
 0 Ops.CONST dtypes.weakint [] 1048576
 1 Ops.PARAM dtypes.u8 [0] ParamArg(slot=0, dtype=dtypes.u8)
 2 Ops.PARAM dtypes.u8 [0] ParamArg(slot=1, dtype=dtypes.u8)
 3 Ops.STORE dtypes.void [1, 2]
-4 Ops.ALLOC dtypes.i8 [0] ParamArg(slot=6, dtype=dtypes.i8, device="CPU:1")
+4 Ops.ALLOC dtypes.i8 [0] ParamArg(slot=-1, dtype=dtypes.i8, device="CPU:1")
 5 Ops.BITCAST dtypes.u8 [4] dtypes.u8
 6 Ops.BUFFER dtypes.u8 [0] ParamArg(slot=1, dtype=dtypes.u8, device="CPU")
 7 Ops.CALL dtypes.void [3, 5, 6] CallInfo()

@@ -34,12 +34,14 @@ compiler.get_worker_pool = lambda: None
 
 
 def scheduled(program):
-    """The schedule that realizing the tensors of `program()` runs, its externs
-    bound, and the value of each variable it is given."""
+    """The schedule that realizing the tensors of `program()` runs, its storage
+    numbered as `compile_linear` numbers it and its externs bound, and the value
+    of each variable it is given."""
     first, *rest = tensors if isinstance(tensors := program(), tuple) else (tensors,)
     linear, externs = first.linear_with_externs(*rest)
     given = {x.as_extern(i): x for i, x in enumerate(externs)}
-    return linear.substitute(given, walk=True), {x.expr: x.arg.val for x in externs if x.is_bound_var}
+    linear = compiler.canonical_alloc_slots(linear).substitute(given, walk=True)
+    return linear, {x.expr: x.arg.val for x in externs if x.is_bound_var}
 
 
 def empty(*shape, dtype=dtypes.float, device=None): return Tensor.empty(*shape, dtype=dtype, device=device)
