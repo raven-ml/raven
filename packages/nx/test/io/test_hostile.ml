@@ -56,13 +56,10 @@ let npz =
          fails"
         (limited (fun () ->
              let s = read (fixture "unaligned.npz") in
-             let rec find signature i =
-               if String.sub s i 4 = signature then i else find signature (i + 1)
-             in
              (* The uncompressed size of the local and the central header. *)
              let b = Bytes.of_string s in
-             Bytes.set_int32_le b (find "PK\003\004" 0 + 22) 0x40000000l;
-             Bytes.set_int32_le b (find "PK\001\002" 0 + 24) 0x40000000l;
+             Bytes.set_int32_le b (byte_offset s "PK\003\004" + 22) 0x40000000l;
+             Bytes.set_int32_le b (byte_offset s "PK\001\002" + 24) 0x40000000l;
              let path = file (Bytes.to_string b) in
              fails ~path ~naming:"declares more data" (fun () ->
                  Nx_io_unix.load path Nx_io.Npz.decode)));

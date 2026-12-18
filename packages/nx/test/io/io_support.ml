@@ -18,6 +18,25 @@ module L = Nx_array.Layout
 let fixture name = Filename.concat "support" name
 let read path = In_channel.with_open_bin path In_channel.input_all
 
+let byte_offset ?(start = 0) s sub =
+  require_some
+    ~msg:(Printf.sprintf "%S from byte %d" sub start)
+    (String.find_first ~sub ~start s)
+
+(* Names in these ZIP fixtures start just after the fixed header. *)
+let zip_record kind s name =
+  let signature, width =
+    match kind with
+    | `Local -> ("PK\003\004", 30)
+    | `Central -> ("PK\001\002", 46)
+  in
+  let rec seek start =
+    let i = byte_offset ~start s signature in
+    if String.sub s (i + width) (String.length name) = name then i
+    else seek (i + 1)
+  in
+  seek 0
+
 let write path s =
   Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc s)
 

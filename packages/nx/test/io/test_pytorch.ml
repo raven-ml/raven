@@ -299,20 +299,9 @@ let meta ~proto : Pt.value =
           ] );
     ]
 
-(* The byte of [s] where the local record of its entry [name] starts, and the
-   one where its data does. *)
-let local_of s name =
-  let rec find i =
-    if
-      String.sub s i 4 = "PK\003\004"
-      && String.sub s (i + 30) (String.length name) = name
-    then i
-    else find (i + 1)
-  in
-  find 0
-
+(* The start of the data of ZIP entry [name]. *)
 let data_of s name =
-  let i = local_of s name in
+  let i = zip_record `Local s name in
   i + 30 + String.get_uint16_le s (i + 26) + String.get_uint16_le s (i + 28)
 
 let torch_files =
@@ -449,11 +438,9 @@ let torch_files =
       test "a file written with CRCs off loads, its CRCs 0" (fun () ->
           let path = fixture "pt_nocrc.pt" in
           let s = read path in
-          let rec cd i =
-            if String.sub s i 4 = "PK\001\002" then i else cd (i + 1)
-          in
           equal ~msg:"the first entry's CRC" int 0
-            (String.get_int32_le s (cd 0 + 16) |> Int32.to_int);
+            (String.get_int32_le s (byte_offset s "PK\001\002" + 16)
+            |> Int32.to_int);
           equal value
             (f32 [| 4 |] [| 0.; 1.; 2.; 3. |])
             (field "w"
@@ -539,14 +526,7 @@ let torch_files =
           let name = "pt_views/data/0" in
           (* The size the entry's central record states, torch writing its local
              record's in a descriptor. *)
-          let rec central i =
-            if
-              String.sub s i 4 = "PK\001\002"
-              && String.sub s (i + 46) (String.length name) = name
-            then i
-            else central (i + 1)
-          in
-          let size = String.get_int32_le s (central 0 + 20) in
+          let size = String.get_int32_le s (zip_record `Central s name + 20) in
           let path =
             file ~suffix:".pt"
               (flip_byte s (data_of s name + (k mod Int32.to_int size)))
@@ -1420,13 +1400,8 @@ let legacy_views =
       (let value = pickle (legacy_tensor "0" 4 4) in
        let whole = legacy value [ "0" ] [ base ] in
        let edited a b =
-         let n = String.length a in
-         let rec find i =
-           if String.sub whole i n = a then i else find (i + 1)
-         in
-         let i = find 0 in
-         String.sub whole 0 i ^ b
-         ^ String.sub whole (i + n) (String.length whole - i - n)
+         let left, right = require_some (String.split_first ~sep:a whole) in
+         left ^ b ^ right
        in
        cases "a legacy file that is not as torch writes it is refused" ~id:fst
          [
@@ -1506,15 +1481,10 @@ let descriptors =
         ~id:fst
         [ ("8-byte sizes", (true, 8)); ("4-byte sizes", (false, 4)) ]
         (fun (_, (zip64, width)) ->
-          let b =
-            Bytes.of_string
-              (ckpt (In_descriptor { zip64; width; signed = true }))
-          in
+          let s = ckpt (In_descriptor { zip64; width; signed = true }) in
           (* The compressed size in the first entry's descriptor, off by one. *)
-          let rec size i =
-            if Bytes.sub_string b i 4 = "PK\007\008" then i + 8 else size (i + 1)
-          in
-          let i = size 0 in
+          let i = byte_offset s "PK\007\008" + 8 in
+          let b = Bytes.of_string s in
           Bytes.set_uint8 b i (Bytes.get_uint8 b i lxor 1);
           refused ~naming:"descriptor" (Bytes.to_string b));
     ]

@@ -423,11 +423,10 @@ let tensors =
           in
           (* b's offset, after its name, rank, extent and type. *)
           let info = gstring "b" ^ le 1 4 ^ u64 1 ^ le 0 4 in
-          let rec at i =
-            if String.sub s i (String.length info) = info then i else at (i + 1)
-          in
           let b = Bytes.of_string s in
-          Bytes.blit_string (u64 0) 0 b (at 0 + String.length info) 8;
+          Bytes.blit_string (u64 0) 0 b
+            (byte_offset s info + String.length info)
+            8;
           let g =
             Nx_io_unix.load (file (Bytes.to_string b)) Nx_io.Gguf.decode
             |> Result.error_to_failure

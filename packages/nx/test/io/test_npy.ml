@@ -696,6 +696,10 @@ let zeros () = Nx.zeros Nx.uint8 [| 70_000 |]
 let stored_npz () = saved ".npz" save_npz [ ("w", Nx.P (noise ())) ]
 let stored_bytes = lazy (read (stored_npz ()))
 
+(* The two CRC-32 fields of a single-entry archive. *)
+let crc_offsets s =
+  (byte_offset s "PK\007\008" + 4, byte_offset s "PK\001\002" + 16)
+
 (* Zip entries at the 32-bit boundary *)
 
 let le n v = String.init n (fun i -> Char.chr ((v lsr (8 * i)) land 0xff))
@@ -845,15 +849,8 @@ let load_npz =
           ( "an entry of another name whose local name differs from its record",
             fun () ->
               let s = read (fixture "other_names.npz") in
-              let rec local i =
-                if
-                  String.sub s i 4 = "PK\003\004"
-                  && String.sub s (i + 30) 6 = "README"
-                then i + 30
-                else local (i + 1)
-              in
               let b = Bytes.of_string s in
-              Bytes.set b (local 0) 'X';
+              Bytes.set b (zip_record `Local s "README" + 30) 'X';
               Bytes.to_string b );
         ]
         (fun (_, contents) ->
@@ -920,24 +917,17 @@ let load_npz =
           (* The CRC-32 the entry's descriptor and its central record state,
              both flipped, so that they agree with each other. *)
           let s = contents () in
-          let rec at signature i =
-            if String.sub s i 4 = signature then i else at signature (i + 1)
-          in
-          let s = flip_byte s (at "PK\007\008" 0 + 4) in
-          let path = file (flip_byte s (at "PK\001\002" 0 + 16)) in
+          let crc, central_crc = crc_offsets s in
+          let path = file (flip_byte (flip_byte s crc) central_crc) in
           fails ~path ~naming:"CRC-32" (fun () ->
               Nx_io_unix.load path Nx_io.Npz.decode));
       test "an entry whose stated checksum is 0 loads unchecked" (fun () ->
           let x = Nx.P (Nx.arange Nx.int16 0 5 1) in
-          let b = Bytes.of_string (read (saved ".npz" save_npz [ ("w", x) ])) in
-          (* The CRC-32 of the data descriptor and of the central directory. *)
-          let rec zero signature at i =
-            if Bytes.sub_string b i 4 = signature then
-              Bytes.set_int32_le b (i + at) 0l
-            else zero signature at (i + 1)
-          in
-          zero "PK\007\008" 4 0;
-          zero "PK\001\002" 16 0;
+          let s = read (saved ".npz" save_npz [ ("w", x) ]) in
+          let b = Bytes.of_string s in
+          let crc, central_crc = crc_offsets s in
+          Bytes.set_int32_le b crc 0l;
+          Bytes.set_int32_le b central_crc 0l;
           equal packed x
             (find
                (Nx_io_unix.load (file (Bytes.to_string b)) Nx_io.Npz.decode
@@ -963,12 +953,8 @@ let load_npz =
           let data =
             30 + String.get_uint16_le s 26 + String.get_uint16_le s 28
           in
-          let rec descriptor i =
-            if String.sub s i 4 = "PK\007\008" then i else descriptor (i + 1)
-          in
-          let size =
-            Int64.to_int (String.get_int64_le s (descriptor data + 8))
-          in
+          let descriptor = byte_offset ~start:data s "PK\007\008" in
+          let size = Int64.to_int (String.get_int64_le s (descriptor + 8)) in
           let path = file (flip_byte s (data + (k mod size))) in
           fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npz.decode));
     ]

@@ -1850,12 +1850,7 @@ let loads =
        test "a version-2 header whose byte is flipped fails its checksum"
          (fun () ->
            let whole = read (fixture file) in
-           let at =
-             let rec find i =
-               if String.sub whole i 4 = "OHDR" then i else find (i + 1)
-             in
-             find 0
-           in
+           let at = byte_offset whole "OHDR" in
            let path = Io_support.file (flip_byte whole (at + 12)) in
            fails ~path ~naming:"fails its checksum" (fun () ->
                Nx_io_unix.load path Nx_io.Hdf5.decode)));
@@ -2209,14 +2204,6 @@ let refusals =
         w "65531 attributes, over the 65530 an object header holds" ) );
   ]
 
-(* Whether [s] holds [part]. *)
-let holds s part =
-  let n = String.length part in
-  let rec from i =
-    i + n <= String.length s && (String.sub s i n = part || from (i + 1))
-  in
-  from 0
-
 (* [n] bytes of noise, which deflate does not shrink. *)
 let noise n =
   let s = Random.State.make [| n |] in
@@ -2265,7 +2252,7 @@ let writes =
           let chunk =
             String.of_seq (Seq.map Char.chr (Array.to_seq (bytes x)))
           in
-          is_true ~msg:"the chunk's bytes in the file" (holds file chunk));
+          contains ~msg:"the chunk's bytes in the file" ~sub:chunk file);
       (* 65480 bytes of int8 make a message of 65528 bytes, the most a
          message's size counts. *)
       test "an attribute of the most bytes a message holds loads as written"

@@ -515,14 +515,7 @@ let saves =
           let header =
             String.sub s 8 (Int64.to_int (String.get_int64_le s 0))
           in
-          let at n =
-            let key = Printf.sprintf "%S:" n in
-            let rec go i =
-              if String.sub header i (String.length key) = key then i
-              else go (i + 1)
-            in
-            go 0
-          in
+          let at n = byte_offset header (Printf.sprintf "%S:" n) in
           let names = List.mapi (fun i _ -> name i) order in
           equal (list string) names
             (List.sort (fun a b -> compare (at a) (at b)) names));
