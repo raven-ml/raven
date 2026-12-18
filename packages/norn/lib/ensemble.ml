@@ -93,12 +93,8 @@ let half (type f) u lp e keys walkers j position (lp0 : (float, f, 'd) Nx.t) =
   let keys, _ = split Nx.Rng.ptree keys in
   let walkers, _ = split P.tensor walkers in
   let x = ungrouped u x and l = ungrouped P.tensor l in
-  let draw i =
-    Rune.vmap
-      P.(Nx.Rng.ptree @-> returns tensor)
-      (fun k -> Noise.uniform (Nx.Rng.fold_in (Nx.Rng.fold_in k j) i) dt [||])
-      (ungrouped Nx.Rng.ptree keys)
-  in
+  let keys = Nx.Rng.fold_in (ungrouped Nx.Rng.ptree keys) j in
+  let draw i = Noise.uniform (Nx.Rng.fold_in keys i) dt [||] in
   (* A partner drawn from the held half of the walker's own group. *)
   let pick =
     Nx.minimum_s
@@ -184,32 +180,24 @@ let init u ?(ensembles = 1) lp position =
    the number of groups. Splitting the shuffled groups in halves splits each
    group at random, which mixes faster than fixed halves. *)
 let split e keys =
-  let c = (Nx.shape (keys : 'd Nx.Rng.key :> 'd Nx.int32_t)).(0) in
+  let words = Nx.Rng.to_tensor keys in
+  let c = Nx.dim 0 words in
   let n = c / e in
-  let firsts =
-    Nx.Rng.of_tensor
-      (Nx.slice [ Nx.A; Nx.I 0 ]
-         (Nx.reshape [| e; n; 2 |] (keys : 'd Nx.Rng.key :> 'd Nx.int32_t)))
-  in
+  let firsts = Nx.Rng.of_tensor (Nx.slice [ Nx.Rs (0, c, n) ] words) in
   let order =
-    Rune.vmap
-      P.(Nx.Rng.ptree @-> returns tensor)
-      (fun k ->
-        Nx.argsort (Noise.uniform (Nx.Rng.fold_in k 2) Nx.float32 [| n |]))
-      firsts
+    Nx.argsort (Noise.uniform (Nx.Rng.fold_in firsts 2) Nx.float32 [| n |])
   in
   let first =
     Nx.mul_s (Nx.arange_at (Nx.beside order) Nx.int64 0 e 1) (Int64.of_int n)
   in
-  Nx.reshape [| c |]
-    (Nx.add (Nx.reshape [| e; 1 |] first) (Nx.cast Nx.int64 order))
+  Nx.reshape [| c |] (Nx.add (Nx.reshape [| e; 1 |] first) order)
 
 let step u lp k (s : (_, _, 'd) state) =
   let k = Nx.Rng.place (Nx.beside s.lp) k in
   let c = (Nx.shape s.lp).(0) in
   let keys = Nx.Rng.split_batch ~n:c k in
   let perm = split s.ensembles keys in
-  let back = Nx.cast Nx.int64 (Nx.argsort perm) in
+  let back = Nx.argsort perm in
   let take p v = P.map p (fun _ t -> Nx.take ~axis:0 perm t) v in
   let untake p v = P.map p (fun _ t -> Nx.take ~axis:0 back t) v in
   let keys' = take Nx.Rng.ptree keys in
