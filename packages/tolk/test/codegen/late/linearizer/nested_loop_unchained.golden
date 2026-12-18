@@ -9,10 +9,10 @@
 8 Ops.AFTER dtypes.i32 [5, 7]
 9 Ops.INDEX dtypes.i32 [8, 3]
 10 Ops.NOOP dtypes.void []
-11 Ops.RANGE dtypes.void [10] (AxisType.WEAK, 1)
+11 Ops.RANGE dtypes.void [10] (AxisType.LOOP, 1)
 12 Ops.CONST dtypes.weakint [] 4
 13 Ops.CAST dtypes.i32 [12] dtypes.i32
-14 Ops.RANGE dtypes.i32 [13] (AxisType.WEAK, 0)
+14 Ops.RANGE dtypes.i32 [13] (AxisType.LOOP, 0)
 15 Ops.AFTER dtypes.i32 [8, 11, 14]
 16 Ops.INDEX dtypes.i32 [15, 3]
 17 Ops.LOAD dtypes.i32 [16]

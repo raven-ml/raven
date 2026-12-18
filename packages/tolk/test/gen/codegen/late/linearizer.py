@@ -6,9 +6,8 @@ pipeline builds on the way: `<kernel>.golden` is the sink `linearize` receives
 and `<kernel>_linear.golden` the list it returns, as the sources of a
 `LINEAR`; `<kernel>_unsplit.golden` is the sink the final rewrite receives and
 `<kernel>_split.golden` that sink after `pm_split_ends` alone;
-`<kernel>_unchained.golden` is the sink `pm_add_control_flow` receives and
-`<kernel>_chained.golden` its result. `<kernel>_linear_toposort.golden` is the
-list without the structural tie-break (TUPLE_ORDER=0).
+`<kernel>_unchained.golden` is the sink `add_control_flow` receives and
+`<kernel>_chained.golden` its result.
 
 Hand-built cases come as three goldens: a table naming each case by its
 position, an input sink whose sources are the cases, and an output sink whose
@@ -18,18 +17,24 @@ sources are their results, in the same order.
 import contextlib
 import io
 import os
+import sys
+import types
 
 from golden import graph, table, text
 from graph import kernels, stage
 from tinygrad import Tensor, Variable, dtypes
-from tinygrad.codegen.late.linearizer import CFGContext, linearize, pm_add_control_flow, pm_split_ends
+from tinygrad.codegen.late.linearizer import add_control_flow, linearize, pm_split_ends
 from tinygrad.codegen.opt import Opt, OptOps
 from tinygrad.dtype import AddrSpace
-from tinygrad.helpers import Context, Target
+from tinygrad.helpers import Target
 from tinygrad.renderer import Renderer
 from tinygrad.renderer.cstyle import ClangRenderer, CUDARenderer
 from tinygrad.uop.ops import AxisType, KernelInfo, Ops, UOp, graph_rewrite
-from test.runtime.test_wait_loop import loop_in_loop_kernel, nested_loop_kernel, two_loops_kernel, wait_loop_kernel
+
+# test_wait_loop runs its kernels with test.helpers, which needs numpy; its
+# kernels need neither
+sys.modules["test.helpers"] = types.SimpleNamespace(run_schedule=None)
+from test.runtime.test_wait_loop import nested_loop_kernel, two_loops_kernel, wait_loop_kernel  # noqa: E402
 
 CPU = ClangRenderer(Target("CPU", "CLANG", "x86_64,x86-64"))
 CUDA = CUDARenderer(Target("CUDA", "CUDA", "sm_80"))
@@ -44,7 +49,7 @@ def last(*tensors): return kernels(*tensors)[-1]
 
 
 def dependent_loop_bound():
-    # test/null/test_linearizer_rewrite.py::test_dependent_loop_bound
+    # test/null/test_linearizer.py::TestLinearizerRewrite::test_dependent_loop_bound
     buf, out, counts = UOp.param(0, dtypes.int, 16), UOp.param(1, dtypes.int, 4), UOp.param(2, dtypes.int, 4)
     outer = UOp.range(4, 0, AxisType.LOOP)
     inner = UOp.range(counts.index(outer).load().maximum(0).minimum(4), 1)
@@ -59,6 +64,18 @@ def sibling_loops_shared_value():
     r1 = UOp.range(g, 1, dtype=dtypes.int)
     r2 = UOp.range(g.after(o.index(i * 2 + r1).store(v).end(r1)), 2, dtype=dtypes.int)
     return o.index(i * 2 + 1 + r2).store(v).end(r2).end(i).sink(arg=KernelInfo(opts_to_apply=()))
+
+
+def loop_in_loop_kernel(C):
+    # test/runtime/test_wait_loop.py at c22edff: a do-while loop in another, the
+    # outer closing the inner, counting to 12
+    l1, l2 = UOp.loop(0), UOp.loop(1)
+    i = UOp.placeholder((1,), dtypes.int, 0, addrspace=AddrSpace.REG)
+    i = i.after(i[0].store(0))
+    inc = i.after(l1, l2)[0].load() + 1
+    e2 = i[0].store(inc).backedge(l2, inc % 4 != 0)
+    i = i.after(e2.backedge(l1, i.after(e2)[0].load() < 12))
+    return C[0].store(i[0].load()).sink(arg=KernelInfo(name="loop_in_loop", opts_to_apply=()))
 
 
 def wait_loop(fxn):
@@ -79,9 +96,7 @@ KERNELS = {
         Tensor.empty(3, 2, 3, 3, device="CPU"), padding=1)), []), CPU, "sc"),
     "two_sums": (cpu(lambda: Tensor.empty(64, device="CPU").sum() + Tensor.empty(128, device="CPU").max()), CPU, "sc"),
     "transpose": (cpu(lambda: Tensor.empty(3, 5, 7, device="CPU").permute(2, 0, 1).contiguous()), CPU, "sc"),
-    "variable": (lambda: [c.src[0] for c in Tensor.linear_with_vars(
-        Tensor.empty(10, device="CPU")[:Variable("n", 1, 10).bind(4)].contiguous() + 1)[0].src
-        if c.src[0].op is Ops.SINK][-1], CPU, ""),
+    "variable": (cpu(lambda: Tensor.empty(10, device="CPU")[:Variable("n", 1, 10).bind(4)].contiguous() + 1), CPU, ""),
     "dependent_loop_bound": (dependent_loop_bound, NULL, "c"),
     "sum_group": (cpu(lambda: Tensor.empty(4096, device="CPU").sum()), CUDA, "sc"),
     "matmul_local": (lambda: with_opts(last(Tensor.empty(64, 64, device="CPU") @ Tensor.empty(64, 64, device="CPU")),
@@ -108,9 +123,6 @@ KERNELS = {
 def linear(lst): return UOp(Ops.LINEAR, src=tuple(lst))
 
 
-def chain(sink): return graph_rewrite(sink, pm_add_control_flow, ctx=CFGContext(sink), bottom_up=True)
-
-
 def declare(name, kernel, renderer, stages):
     def at(pass_name): return lambda: stage(pass_name, kernel(), renderer)
 
@@ -124,22 +136,12 @@ def declare(name, kernel, renderer, stages):
         graph(named(at("final rewrite"), "_unsplit"))
         graph(named(lambda: graph_rewrite(at("final rewrite")(), pm_split_ends), "_split"))
     if "c" in stages:
-        graph(named(at("add control flow"), "_unchained"))
-        graph(named(lambda: chain(at("add control flow")()), "_chained"))
+        graph(named(at("add_control_flow"), "_unchained"))
+        graph(named(lambda: add_control_flow(at("add_control_flow")()), "_chained"))
 
 
 for name, (kernel, renderer, stages) in KERNELS.items():
     declare(name, kernel, renderer, stages)
-
-
-@graph
-def matmul_linear_toposort():
-    with Context(TUPLE_ORDER=0): return linear(linearize(stage("linearize", KERNELS["matmul"][0](), CPU)))
-
-
-@graph
-def conv_linear_toposort():
-    with Context(TUPLE_ORDER=0): return linear(linearize(stage("linearize", KERNELS["conv"][0](), CPU)))
 
 
 @text
@@ -185,15 +187,15 @@ def orders():
     return [
         ("empty", UOp.sink()),
         ("params_by_slot", UOp.sink(load(p2, 0) + load(p0, 0) + load(p1, 0))),
-        ("variables_by_name", UOp.sink(UOp.variable("b", 0, 9, dtypes.int) + UOp.variable("a", 0, 9, dtypes.int))),
+        ("variables_in_toposort_order", UOp.sink(UOp.variable("b", 0, 9, dtypes.int) + UOp.variable("a", 0, 9, dtypes.int))),
         ("params_before_constants", UOp.sink(p1.index(UOp.const(3)).store(UOp.const(2.0, dtypes.float)))),
         ("buffers_before_local_buffers", UOp.sink(
             local.index(UOp.const(0)).store(UOp.const(0.0, dtypes.float)),
             reg.index(UOp.const(0)).store(UOp.const(0.0, dtypes.float)))),
         ("loads_early_stores_late", UOp.sink(
             p0.index(UOp.const(0)).store(load(p1, 0) + 1.0), p0.index(UOp.const(1)).store(load(p2, 0) * 2.0))),
-        ("structure_breaks_ties", UOp.sink(UOp.const(1) + UOp.const(2), UOp.const(2) - UOp.const(1))),
-        ("constants_by_their_text", UOp.sink(load(p0, 2), load(p0, 10), load(p0, 100))),
+        ("ties_in_toposort_order", UOp.sink(UOp.const(1) + UOp.const(2), UOp.const(2) - UOp.const(1))),
+        ("constants_in_toposort_order", UOp.sink(load(p0, 2), load(p0, 10), load(p0, 100))),
         ("hoisted_load", UOp.sink(p1.index(r0).store(load(p0, 0) + r0.cast(dtypes.float)).end(r0))),
         ("run_count", UOp.sink(p1.index(r0 * 8 + r1).store(
             p0.index(r0).load() + p0.index(r1).load()).end(r0, r1))),
@@ -207,11 +209,6 @@ def orders():
 
 
 cases("orders", orders, lambda u: linear(linearize(u)))
-
-
-@graph
-def orders_output_toposort():
-    with Context(TUPLE_ORDER=0): return UOp.sink(*[linear(linearize(u)) for _, u in orders()])
 
 
 # Splitting ends: each case is an END, and its result the END rewritten.
@@ -269,7 +266,7 @@ def chains():
     ]
 
 
-cases("chains", chains, chain)
+cases("chains", chains, add_control_flow)
 
 
 @graph

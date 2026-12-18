@@ -13,28 +13,28 @@
     after. Before a kernel is linearized its loops are made explicit, in two
     steps: each {!Op.End} is split to close one range ({!pm_split_ends}), and
     the loops that share an enclosing loop are chained, each range after the
-    loop it must follow ({!pm_add_control_flow}). {!linearize} then lists the
-    nodes in a topological order, as close as it can to an ideal one. *)
+    loop it must follow ({!add_control_flow}). {!linearize} then lists the nodes
+    in a topological order, as close as it can to an ideal one. *)
 
 (** {1:order Linearizing} *)
 
 val linearize : Ops.t -> Ops.t list
-(** [linearize sink] is the nodes [sink] reaches outside the bodies of its
-    calls ({!Ops.toposort}[ ~calls:Skip]), each after its sources, [sink]
-    last.
+(** [linearize sink] is the nodes [sink] reaches outside the bodies of its calls
+    ({!Ops.toposort}[ ~calls:Skip]), each after its sources, [sink] last.
 
     Among the topological orders, it takes the one closest to the ideal order,
     which sorts nodes by, in turn:
 
-    - their depth, the number of ranges they run inside ({!Ops.val-ranges}):
-      a loop's body comes after the nodes around the loop, so that work
-      leaves the loops it does not need, and a node before a loop stays
-      before it when the loop runs no time;
+    - their depth, the number of ranges they run inside ({!Ops.val-ranges}): a
+      loop's body comes after the nodes around the loop, so that work leaves the
+      loops it does not need, and a node before a loop stays before it when the
+      loop runs no time;
     - their kind: parameters first, by slot; then buffers outside local memory,
       buffers in local memory, loop ends ({!Op.End} and {!Op.Backedge}), loads,
       the other nodes, stores, and ranges last;
-    - their structure ({!Ops.compare_structure}) if {!Setting.tuple_order}
-      holds;
+    - their structure ({!Ops.compare_structure}), if {!Setting.tuple_order}
+      holds: copies of one computation, as the lanes of an unrolled loop, are
+      then listed operation by operation;
     - their position in {!Ops.toposort}.
 
     The list is built from its end: starting with [sink], each step places the
@@ -45,26 +45,20 @@ val linearize : Ops.t -> Ops.t list
 
 (** {1:cfg Chaining loops} *)
 
-type cfg_context
-(** The type for the order a kernel's loops run in. *)
-
-val cfg_context : Ops.t -> cfg_context
-(** [cfg_context sink] is the order the loops of [sink] run in. A loop is nested
-    in the first loop, in {!Ops.toposort}'s order, that depends on it and whose
-    range it depends on, or in the sink if there is none. The loops nested in
-    the same one are its children, ordered by the number of their siblings each
-    depends on, fewest first, then by position in {!Ops.toposort}. Each child
-    runs after the one before it; the first child of a loop runs inside the
-    loop's range, and the first child of the sink runs first.
+val add_control_flow : Ops.t -> Ops.t
+(** [add_control_flow sink] is [sink] with its loops chained in the order they
+    run. A loop is nested in the first loop, in {!Ops.toposort}'s order, that
+    depends on it and whose range it depends on, or in the sink if there is
+    none. The loops nested in the same one are its children, ordered by the
+    number of their siblings each depends on, fewest first, then in the order
+    {!Ops.toposort}[ ~calls:Skip] of the loop or sink they are nested in meets
+    them. Each child runs after the one before it; the first child of a loop
+    runs inside the loop's range, and the first child of the sink runs first. A
+    range runs after the loop or range before it by an {!Op.After} of that loop
+    or range around its bound.
 
     Raises [Invalid_argument] if a range would run after a loop that depends on
     the range. *)
-
-val pm_add_control_flow : (cfg_context, Ops.t) Ops.Pattern_matcher.t
-(** [pm_add_control_flow] adds to each range of a context's sink, as its last
-    source, the loop or the range it runs after in that context. It is applied
-    bottom-up ({!Ops.graph_rewrite}) to the sink the context was computed from.
-*)
 
 val pm_split_ends : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_split_ends] rewrites an {!Op.End} of [u] into nested ends of one range

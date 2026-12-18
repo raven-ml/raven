@@ -7,74 +7,74 @@
 6 Ops.CONST dtypes.weakint [] 16
 7 Ops.PARAM dtypes.f32 [6] ParamArg(slot=3, dtype=dtypes.f32)
 8 Ops.CONST dtypes.weakint [] 1
-9 Ops.ALLOC dtypes.f32 [8] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
-10 Ops.CONST dtypes.weakfloat [] 0.0
-11 Ops.CAST dtypes.f32 [10] dtypes.f32
-12 Ops.CONST dtypes.weakint [] 0
-13 Ops.CAST dtypes.i32 [12] dtypes.i32
-14 Ops.CONST dtypes.weakint [] 14
-15 Ops.CAST dtypes.i32 [14] dtypes.i32
-16 Ops.CAST dtypes.i32 [6] dtypes.i32
-17 Ops.CONST dtypes.weakint [] 196
-18 Ops.CAST dtypes.i32 [17] dtypes.i32
-19 Ops.CONST dtypes.weakint [] 27
+9 Ops.BUFFER dtypes.f32 [8] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.REG)
+10 Ops.CONST dtypes.weakint [] 14
+11 Ops.CAST dtypes.i32 [10] dtypes.i32
+12 Ops.CAST dtypes.i32 [6] dtypes.i32
+13 Ops.CONST dtypes.weakint [] 196
+14 Ops.CAST dtypes.i32 [13] dtypes.i32
+15 Ops.CONST dtypes.weakint [] 0
+16 Ops.CAST dtypes.i32 [15] dtypes.i32
+17 Ops.CONST dtypes.weakfloat [] 0.0
+18 Ops.CAST dtypes.f32 [17] dtypes.f32
+19 Ops.CONST dtypes.weakint [] 3
 20 Ops.CAST dtypes.i32 [19] dtypes.i32
-21 Ops.CONST dtypes.weakint [] 3
+21 Ops.CONST dtypes.weakint [] 4
 22 Ops.CAST dtypes.i32 [21] dtypes.i32
-23 Ops.CONST dtypes.weakint [] 4
+23 Ops.CONST dtypes.weakint [] 8
 24 Ops.CAST dtypes.i32 [23] dtypes.i32
-25 Ops.CONST dtypes.weakint [] 8
+25 Ops.CONST dtypes.weakint [] 9
 26 Ops.CAST dtypes.i32 [25] dtypes.i32
-27 Ops.CONST dtypes.weakint [] 9
+27 Ops.CONST dtypes.weakint [] 27
 28 Ops.CAST dtypes.i32 [27] dtypes.i32
-29 Ops.RANGE dtypes.i32 [16] (AxisType.WEAK, 3)
+29 Ops.RANGE dtypes.i32 [12] (AxisType.WEAK, 3)
 30 Ops.INDEX dtypes.f32 [7, 29]
 31 Ops.LOAD dtypes.f32 [30]
-32 Ops.AFTER dtypes.i32 [15, 29]
-33 Ops.MUL dtypes.i32 [29, 18]
-34 Ops.MUL dtypes.i32 [29, 20]
+32 Ops.AFTER dtypes.i32 [11, 29]
+33 Ops.MUL dtypes.i32 [29, 14]
+34 Ops.MUL dtypes.i32 [29, 28]
 35 Ops.RANGE dtypes.i32 [32] (AxisType.WEAK, 4)
-36 Ops.AFTER dtypes.i32 [15, 35]
-37 Ops.MUL dtypes.i32 [35, 15]
-38 Ops.SHL dtypes.i32 [35, 24]
-39 Ops.RANGE dtypes.i32 [36] (AxisType.WEAK, 5)
-40 Ops.AFTER dtypes.i32 [22, 39]
-41 Ops.AFTER dtypes.f32 [9, 35, 39, 29]
-42 Ops.INDEX dtypes.f32 [41, 13]
-43 Ops.STORE dtypes.void [42, 11]
-44 Ops.RANGE dtypes.i32 [40] (AxisType.WEAK, 0)
-45 Ops.AFTER dtypes.i32 [22, 44]
-46 Ops.MUL dtypes.i32 [44, 28]
-47 Ops.SHL dtypes.i32 [44, 26]
+36 Ops.MUL dtypes.i32 [35, 11]
+37 Ops.AFTER dtypes.i32 [11, 35]
+38 Ops.SHL dtypes.i32 [35, 22]
+39 Ops.RANGE dtypes.i32 [37] (AxisType.WEAK, 5)
+40 Ops.AFTER dtypes.f32 [9, 35, 39, 29]
+41 Ops.INDEX dtypes.f32 [40, 16]
+42 Ops.AFTER dtypes.i32 [20, 39]
+43 Ops.STORE dtypes.void [41, 18]
+44 Ops.RANGE dtypes.i32 [42] (AxisType.WEAK, 0)
+45 Ops.AFTER dtypes.i32 [20, 44]
+46 Ops.SHL dtypes.i32 [44, 24]
+47 Ops.MUL dtypes.i32 [44, 26]
 48 Ops.RANGE dtypes.i32 [45] (AxisType.WEAK, 1)
-49 Ops.AFTER dtypes.i32 [22, 48]
-50 Ops.SHL dtypes.i32 [48, 24]
+49 Ops.AFTER dtypes.i32 [20, 48]
+50 Ops.SHL dtypes.i32 [48, 22]
 51 Ops.ADD dtypes.i32 [50, 38]
-52 Ops.MUL dtypes.i32 [48, 22]
+52 Ops.MUL dtypes.i32 [48, 20]
 53 Ops.RANGE dtypes.i32 [49] (AxisType.WEAK, 2)
-54 Ops.ADD dtypes.i32 [53, 39]
-55 Ops.ADD dtypes.i32 [51, 54]
-56 Ops.ADD dtypes.i32 [55, 47]
-57 Ops.INDEX dtypes.f32 [3, 56]
-58 Ops.LOAD dtypes.f32 [57]
-59 Ops.ADD dtypes.i32 [52, 53]
-60 Ops.ADD dtypes.i32 [59, 46]
-61 Ops.ADD dtypes.i32 [60, 34]
-62 Ops.INDEX dtypes.f32 [5, 61]
-63 Ops.LOAD dtypes.f32 [62]
-64 Ops.AFTER dtypes.f32 [9, 43, 44, 48, 53]
-65 Ops.INDEX dtypes.f32 [64, 13]
+54 Ops.AFTER dtypes.f32 [9, 43, 44, 48, 53]
+55 Ops.INDEX dtypes.f32 [54, 16]
+56 Ops.LOAD dtypes.f32 [55]
+57 Ops.ADD dtypes.i32 [53, 39]
+58 Ops.ADD dtypes.i32 [51, 57]
+59 Ops.ADD dtypes.i32 [58, 46]
+60 Ops.INDEX dtypes.f32 [3, 59]
+61 Ops.LOAD dtypes.f32 [60]
+62 Ops.ADD dtypes.i32 [52, 53]
+63 Ops.ADD dtypes.i32 [62, 47]
+64 Ops.ADD dtypes.i32 [63, 34]
+65 Ops.INDEX dtypes.f32 [5, 64]
 66 Ops.LOAD dtypes.f32 [65]
-67 Ops.MUL dtypes.f32 [58, 63]
-68 Ops.ADD dtypes.f32 [66, 67]
-69 Ops.STORE dtypes.void [65, 68]
+67 Ops.MUL dtypes.f32 [61, 66]
+68 Ops.ADD dtypes.f32 [56, 67]
+69 Ops.STORE dtypes.void [55, 68]
 70 Ops.END dtypes.void [69, 53]
 71 Ops.END dtypes.void [70, 48]
 72 Ops.END dtypes.void [71, 44]
 73 Ops.AFTER dtypes.f32 [9, 72]
-74 Ops.INDEX dtypes.f32 [73, 13]
+74 Ops.INDEX dtypes.f32 [73, 16]
 75 Ops.LOAD dtypes.f32 [74]
-76 Ops.ADD dtypes.i32 [37, 39]
+76 Ops.ADD dtypes.i32 [36, 39]
 77 Ops.ADD dtypes.i32 [76, 33]
 78 Ops.INDEX dtypes.f32 [1, 77]
 79 Ops.ADD dtypes.f32 [75, 31]

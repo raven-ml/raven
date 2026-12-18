@@ -859,7 +859,8 @@ let writers =
     ("pp", fun u -> ignore (str Ops.pp u));
     ("compare_structure", fun u -> ignore (Ops.compare_structure u (Ops.int 1)));
     ( "structure_ranks",
-      fun u -> ignore (Ops.structure_ranks (Ops.sink [ u; Ops.int 1 ]) u) );
+      fun u -> ignore (Ops.structure_ranks (Ops.sink [ u; Ops.int 1 ]) [| u |])
+    );
     ("key", fun u -> ignore (Ops.key u));
   ]
 
@@ -942,20 +943,20 @@ let ranks =
           let sink =
             Ops.sink (List.map (build vars) (chain length :: recipes))
           in
-          let rank = Ops.structure_ranks sink in
-          let order a b = Int.compare (rank a) (rank b) in
           let sorted =
             List.stable_sort Ops.compare_structure
               (Ops.toposort ~calls:Enter sink)
           in
+          let ranks = Ops.structure_ranks sink (Array.of_list sorted) in
           (* The sign of each step along the order, by both. *)
-          let rec steps = function
+          let rec steps i = function
             | a :: (b :: _ as rest) ->
-                (sign (Ops.compare_structure a b), sign (order a b))
-                :: steps rest
+                let by_rank = Int.compare ranks.(i) ranks.(i + 1) in
+                (sign (Ops.compare_structure a b), sign by_rank)
+                :: steps (i + 1) rest
             | _ -> []
           in
-          let steps = steps sorted in
+          let steps = steps 0 sorted in
           equal (list int) (List.map fst steps) (List.map snd steps));
       test "numbers NaNs of different bits alike" (fun () ->
           let nan bits = Ops.float (Int64.float_of_bits bits) in
@@ -966,15 +967,17 @@ let ranks =
             if n = 0 then u else chain (n - 1) Ops.O.(u + x)
           in
           let sa = chain 3 a and sb = chain 3 b in
-          let rank = Ops.structure_ranks (Ops.sink [ sa; sb ]) in
-          let order a b = Int.compare (rank a) (rank b) in
+          let order a b =
+            let ranks = Ops.structure_ranks (Ops.sink [ sa; sb ]) [| a; b |] in
+            Int.compare ranks.(0) ranks.(1)
+          in
           not_equal uop a b;
           equal int 0 (order sa sb);
           equal int 0 (order a b);
           equal int 0 (order Ops.O.(a + x) Ops.O.(b + x)));
-      test "raises Not_found on a node the graph does not reach" (fun () ->
-          let rank = Ops.structure_ranks Ops.O.(var "a" 0 4 + int 1) in
-          raises Not_found (fun () -> rank (var "b" 0 4)));
+      test "refuses a node the graph does not reach" (fun () ->
+          rejects (fun () ->
+              Ops.structure_ranks Ops.O.(var "a" 0 4 + int 1) [| var "b" 0 4 |]));
     ]
 
 (* Short texts of quotes, escapes and bytes past ASCII, often equal. *)
@@ -1512,10 +1515,10 @@ let walk_errors =
       test
         "a walk its gate moves to another domain keeps its order, as do later \
          walks on each domain" (fun () ->
-          (* The gate moves the walk at its first node, after it took its
-             first arrays from this domain's pool: the chain's 40 sums then
-             grow its rows and pairs, and it gives everything back, on the
-             other domain. *)
+          (* The gate moves the walk at its first node, after it took its first
+             arrays from this domain's pool: the chain's 40 sums then grow its
+             rows and pairs, and it gives everything back, on the other
+             domain. *)
           let leaf = var "leaf" 0 4 in
           let rec chain n u =
             if n = 0 then u else chain (n - 1) Ops.O.(u + Ops.int n)

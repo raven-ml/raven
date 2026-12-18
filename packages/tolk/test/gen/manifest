@@ -4,6 +4,7 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/decomp/transcendental
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/gpudims
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/late/gater
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/late/linearizer
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/simplify
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 dtype
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 helpers
@@ -1023,7 +1024,6 @@ codegen/late/linearizer/chains_output.golden
 codegen/late/linearizer/conv.golden
 codegen/late/linearizer/conv_chained.golden
 codegen/late/linearizer/conv_linear.golden
-codegen/late/linearizer/conv_linear_toposort.golden
 codegen/late/linearizer/conv_split.golden
 codegen/late/linearizer/conv_unchained.golden
 codegen/late/linearizer/conv_unsplit.golden
@@ -1042,7 +1042,6 @@ codegen/late/linearizer/loop_in_loop_unchained.golden
 codegen/late/linearizer/matmul.golden
 codegen/late/linearizer/matmul_chained.golden
 codegen/late/linearizer/matmul_linear.golden
-codegen/late/linearizer/matmul_linear_toposort.golden
 codegen/late/linearizer/matmul_local.golden
 codegen/late/linearizer/matmul_local_linear.golden
 codegen/late/linearizer/matmul_local_split.golden
@@ -1063,7 +1062,6 @@ codegen/late/linearizer/nested_loop_unchained.golden
 codegen/late/linearizer/orders.golden
 codegen/late/linearizer/orders_input.golden
 codegen/late/linearizer/orders_output.golden
-codegen/late/linearizer/orders_output_toposort.golden
 codegen/late/linearizer/range_outer_op_before_phi.golden
 codegen/late/linearizer/range_outer_op_before_phi_linear.golden
 codegen/late/linearizer/sibling_loops_shared_value.golden

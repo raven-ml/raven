@@ -5,20 +5,20 @@
 4 Ops.PARAM dtypes.f32 [2] ParamArg(slot=1, dtype=dtypes.f32)
 5 Ops.PARAM dtypes.f32 [2] ParamArg(slot=2, dtype=dtypes.f32)
 6 Ops.CONST dtypes.weakint [] 0
-7 Ops.INDEX dtypes.f32 [3, 6]
+7 Ops.INDEX dtypes.f32 [5, 6]
 8 Ops.LOAD dtypes.f32 [7]
-9 Ops.INDEX dtypes.f32 [4, 6]
+9 Ops.INDEX dtypes.f32 [3, 6]
 10 Ops.LOAD dtypes.f32 [9]
-11 Ops.INDEX dtypes.f32 [5, 6]
+11 Ops.INDEX dtypes.f32 [4, 6]
 12 Ops.LOAD dtypes.f32 [11]
-13 Ops.ADD dtypes.f32 [12, 8]
-14 Ops.ADD dtypes.f32 [13, 10]
+13 Ops.ADD dtypes.f32 [8, 10]
+14 Ops.ADD dtypes.f32 [13, 12]
 15 Ops.SINK dtypes.void [14]
 16 Ops.LINEAR dtypes.void [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 17 Ops.STACK dtypes.void []
-18 Ops.PARAM dtypes.i32 [17] ParamArg(slot=-1, dtype=dtypes.i32, vmin_vmax=(0, 9), name="a", addrspace=AddrSpace.ALU)
-19 Ops.PARAM dtypes.i32 [17] ParamArg(slot=-1, dtype=dtypes.i32, vmin_vmax=(0, 9), name="b", addrspace=AddrSpace.ALU)
-20 Ops.ADD dtypes.i32 [19, 18]
+18 Ops.PARAM dtypes.i32 [17] ParamArg(slot=-1, dtype=dtypes.i32, vmin_vmax=(0, 9), name="b", addrspace=AddrSpace.ALU)
+19 Ops.PARAM dtypes.i32 [17] ParamArg(slot=-1, dtype=dtypes.i32, vmin_vmax=(0, 9), name="a", addrspace=AddrSpace.ALU)
+20 Ops.ADD dtypes.i32 [18, 19]
 21 Ops.SINK dtypes.void [20]
 22 Ops.LINEAR dtypes.void [17, 18, 19, 20, 21]
 23 Ops.CONST dtypes.weakint [] 3
@@ -32,22 +32,22 @@
 31 Ops.BUFFER dtypes.f32 [30] ParamArg(slot=0, dtype=dtypes.f32, addrspace=AddrSpace.REG)
 32 Ops.CONST dtypes.weakint [] 4
 33 Ops.BUFFER dtypes.f32 [32] ParamArg(slot=1, dtype=dtypes.f32, addrspace=AddrSpace.LOCAL)
-34 Ops.INDEX dtypes.f32 [31, 6]
-35 Ops.INDEX dtypes.f32 [33, 6]
-36 Ops.CONST dtypes.weakfloat [] 0.0
-37 Ops.CAST dtypes.f32 [36] dtypes.f32
-38 Ops.STORE dtypes.void [34, 37]
-39 Ops.STORE dtypes.void [35, 37]
-40 Ops.SINK dtypes.void [39, 38]
+34 Ops.INDEX dtypes.f32 [33, 6]
+35 Ops.CONST dtypes.weakfloat [] 0.0
+36 Ops.CAST dtypes.f32 [35] dtypes.f32
+37 Ops.INDEX dtypes.f32 [31, 6]
+38 Ops.STORE dtypes.void [34, 36]
+39 Ops.STORE dtypes.void [37, 36]
+40 Ops.SINK dtypes.void [38, 39]
 41 Ops.LINEAR dtypes.void [30, 31, 32, 33, 6, 34, 35, 36, 37, 38, 39, 40]
-42 Ops.INDEX dtypes.f32 [3, 30]
-43 Ops.CONST dtypes.weakfloat [] 1.0
-44 Ops.ADD dtypes.f32 [10, 43]
-45 Ops.MUL dtypes.f32 [12, 25]
-46 Ops.STORE dtypes.void [7, 44]
-47 Ops.STORE dtypes.void [42, 45]
+42 Ops.CONST dtypes.weakfloat [] 1.0
+43 Ops.ADD dtypes.f32 [12, 42]
+44 Ops.INDEX dtypes.f32 [3, 30]
+45 Ops.MUL dtypes.f32 [8, 25]
+46 Ops.STORE dtypes.void [9, 43]
+47 Ops.STORE dtypes.void [44, 45]
 48 Ops.SINK dtypes.void [46, 47]
-49 Ops.LINEAR dtypes.void [2, 3, 4, 5, 6, 9, 10, 11, 12, 7, 30, 42, 43, 44, 25, 45, 46, 47, 48]
+49 Ops.LINEAR dtypes.void [2, 3, 4, 5, 6, 11, 12, 7, 8, 9, 42, 43, 30, 44, 25, 45, 46, 47, 48]
 50 Ops.CONST dtypes.weakint [] 2
 51 Ops.ADD dtypes.weakint [30, 50]
 52 Ops.CONST dtypes.weakint [] -1
@@ -55,24 +55,24 @@
 54 Ops.ADD dtypes.weakint [50, 53]
 55 Ops.SINK dtypes.void [51, 54]
 56 Ops.LINEAR dtypes.void [30, 50, 51, 52, 53, 54, 55]
-57 Ops.CONST dtypes.weakint [] 10
-58 Ops.INDEX dtypes.f32 [3, 57]
-59 Ops.LOAD dtypes.f32 [58]
-60 Ops.CONST dtypes.weakint [] 100
-61 Ops.INDEX dtypes.f32 [3, 60]
-62 Ops.LOAD dtypes.f32 [61]
-63 Ops.INDEX dtypes.f32 [3, 50]
+57 Ops.INDEX dtypes.f32 [3, 50]
+58 Ops.LOAD dtypes.f32 [57]
+59 Ops.CONST dtypes.weakint [] 10
+60 Ops.INDEX dtypes.f32 [3, 59]
+61 Ops.LOAD dtypes.f32 [60]
+62 Ops.CONST dtypes.weakint [] 100
+63 Ops.INDEX dtypes.f32 [3, 62]
 64 Ops.LOAD dtypes.f32 [63]
-65 Ops.SINK dtypes.void [64, 59, 62]
-66 Ops.LINEAR dtypes.void [2, 3, 57, 58, 59, 60, 61, 62, 50, 63, 64, 65]
+65 Ops.SINK dtypes.void [58, 61, 64]
+66 Ops.LINEAR dtypes.void [2, 3, 50, 57, 58, 59, 60, 61, 62, 63, 64, 65]
 67 Ops.RANGE dtypes.weakint [32] (AxisType.LOOP, 0)
 68 Ops.INDEX dtypes.f32 [4, 67]
 69 Ops.CAST dtypes.f32 [67] dtypes.f32
-70 Ops.ADD dtypes.f32 [8, 69]
+70 Ops.ADD dtypes.f32 [10, 69]
 71 Ops.STORE dtypes.void [68, 70]
 72 Ops.END dtypes.void [71, 67]
 73 Ops.SINK dtypes.void [72]
-74 Ops.LINEAR dtypes.void [2, 3, 4, 6, 7, 8, 32, 67, 68, 69, 70, 71, 72, 73]
+74 Ops.LINEAR dtypes.void [2, 3, 4, 6, 9, 10, 32, 67, 68, 69, 70, 71, 72, 73]
 75 Ops.CONST dtypes.weakint [] 8
 76 Ops.INDEX dtypes.f32 [3, 67]
 77 Ops.LOAD dtypes.f32 [76]
@@ -87,31 +87,31 @@
 86 Ops.END dtypes.void [85, 67, 78]
 87 Ops.SINK dtypes.void [86]
 88 Ops.LINEAR dtypes.void [2, 3, 4, 32, 75, 67, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87]
-89 Ops.ADD dtypes.f32 [8, 43]
+89 Ops.ADD dtypes.f32 [10, 42]
 90 Ops.RANGE dtypes.weakint [6] (AxisType.LOOP, 2)
 91 Ops.INDEX dtypes.f32 [4, 90]
 92 Ops.STORE dtypes.void [91, 89]
 93 Ops.END dtypes.void [92, 90]
-94 Ops.SINK dtypes.void [93, 12]
-95 Ops.LINEAR dtypes.void [2, 3, 4, 5, 6, 7, 8, 43, 89, 90, 91, 92, 93, 11, 12, 94]
-96 Ops.CAST dtypes.f32 [43] dtypes.f32
+94 Ops.SINK dtypes.void [93, 8]
+95 Ops.LINEAR dtypes.void [2, 3, 4, 5, 6, 9, 10, 42, 89, 90, 91, 92, 93, 7, 8, 94]
+96 Ops.CAST dtypes.f32 [42] dtypes.f32
 97 Ops.STORE dtypes.void [68, 96]
 98 Ops.END dtypes.void [97, 67]
 99 Ops.INDEX dtypes.f32 [5, 23]
 100 Ops.LOAD dtypes.f32 [99]
 101 Ops.SINK dtypes.void [98, 100]
-102 Ops.LINEAR dtypes.void [2, 4, 5, 43, 96, 32, 67, 68, 97, 98, 23, 99, 100, 101]
-103 Ops.STORE dtypes.void [68, 8]
+102 Ops.LINEAR dtypes.void [2, 4, 5, 32, 42, 96, 67, 68, 97, 98, 23, 99, 100, 101]
+103 Ops.STORE dtypes.void [68, 10]
 104 Ops.SINK dtypes.void [103]
-105 Ops.LINEAR dtypes.void [2, 3, 4, 6, 7, 8, 32, 67, 68, 103, 104]
-106 Ops.AFTER dtypes.f32 [8, 96]
+105 Ops.LINEAR dtypes.void [2, 3, 4, 6, 9, 10, 32, 67, 68, 103, 104]
+106 Ops.AFTER dtypes.f32 [10, 96]
 107 Ops.SINK dtypes.void [106]
-108 Ops.LINEAR dtypes.void [2, 3, 6, 7, 8, 43, 96, 106, 107]
-109 Ops.STORE dtypes.void [7, 96]
-110 Ops.STORE dtypes.void [42, 26]
+108 Ops.LINEAR dtypes.void [2, 3, 6, 9, 10, 42, 96, 106, 107]
+109 Ops.STORE dtypes.void [9, 96]
+110 Ops.STORE dtypes.void [44, 26]
 111 Ops.AFTER dtypes.void [109, 110]
 112 Ops.SINK dtypes.void [111]
-113 Ops.LINEAR dtypes.void [2, 3, 6, 7, 30, 42, 43, 96, 25, 26, 109, 110, 111, 112]
+113 Ops.LINEAR dtypes.void [2, 3, 6, 9, 42, 96, 30, 44, 25, 26, 109, 110, 111, 112]
 114 Ops.SINK dtypes.void [17]
 115 Ops.LINEAR dtypes.void [17, 114]
 116 Ops.SINK dtypes.void [1, 16, 22, 29, 41, 49, 56, 66, 74, 88, 95, 102, 105, 108, 113, 115]

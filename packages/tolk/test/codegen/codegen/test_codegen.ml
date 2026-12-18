@@ -428,6 +428,12 @@ let staged_cast_product ~src ~n () =
 let recorded row = Golden.sink (row "name" ^ ".golden")
 let recorded_lowering row = Ops.nth (recorded row) 0
 let recorded_program row = Ops.nth (recorded row) 1
+
+(* The program of a case, its instructions of equal priority in topological
+   order, as tinygrad lists them (D468). *)
+let program_as_recorded row =
+  Setting.context [ B (Setting.tuple_order, false) ] (fun () -> program row)
+
 let compiles row = row "outcome" = "ok"
 
 (* A test of each row [only] keeps, named after the row. *)
@@ -460,7 +466,7 @@ let estimates_of p =
 (* A program is compared without its binary, and without its lowered sink's
    graph, which the lowering rows compare; its source is compared apart. *)
 let programs_as_recorded row =
-  let recorded = recorded_program row and made = program row in
+  let recorded = recorded_program row and made = program_as_recorded row in
   same_graph ~msg:"instructions" (Ops.nth recorded 1) (Ops.nth made 1);
   equal string ~msg:"argument" (program_info recorded) (program_info made);
   equal string ~msg:"estimates" (estimates_of recorded) (estimates_of made)
@@ -468,12 +474,12 @@ let programs_as_recorded row =
 let launches_as_recorded row =
   equal string
     (program_info (recorded_program row))
-    (program_info (program row))
+    (program_info (program_as_recorded row))
 
 (* A narrowed program's source is its golden's for its instructions with the
    casts that narrow, <name>_narrowed. *)
 let writes_as_recorded row =
-  equal text (source (recorded_program row)) (source (program row))
+  equal text (source (recorded_program row)) (source (program_as_recorded row))
 
 let sources =
   List.filter_map
@@ -484,7 +490,7 @@ let sources =
           if row "narrowed" = "True" then
             Golden.text
               (row "name" ^ "_narrowed.golden")
-              (fun () -> source (program row))
+              (fun () -> source (program_as_recorded row))
           else test (row "name") (fun () -> writes_as_recorded row)
         in
         Some t)
@@ -511,7 +517,8 @@ let recorded_outputs =
              else
                Some
                  (Golden.graph (row "name" ^ ".golden") (fun () ->
-                      Ops.sink [ lowered row; first 3 (program row) ])))
+                      Ops.sink
+                        [ lowered row; first 3 (program_as_recorded row) ])))
            rows);
     ]
 

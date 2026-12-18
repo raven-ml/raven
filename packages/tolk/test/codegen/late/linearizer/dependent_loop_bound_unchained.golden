@@ -18,7 +18,7 @@
 17 Ops.CAST dtypes.i32 [16] dtypes.i32
 18 Ops.MAX dtypes.i32 [15, 17]
 19 Ops.XOR dtypes.i32 [18, 14]
-20 Ops.RANGE dtypes.i32 [19] (AxisType.WEAK, 1)
+20 Ops.RANGE dtypes.i32 [19] (AxisType.LOOP, 1)
 21 Ops.ADD dtypes.i32 [6, 20]
 22 Ops.INDEX dtypes.i32 [3, 21]
 23 Ops.CONST dtypes.weakint [] 1
@@ -31,5 +31,5 @@
 30 Ops.CAST dtypes.i32 [29] dtypes.i32
 31 Ops.STORE dtypes.void [28, 30]
 32 Ops.END dtypes.void [31, 5]
-33 Ops.SINK dtypes.void [32] KernelInfo(name="E_(weakint)((max((max(p2[r0], 0)^-1), -5)^-1))_4", optimized=True)
+33 Ops.SINK dtypes.void [32] KernelInfo(name="E_4_(weakint)((max((max(p2[r0], 0)^-1), -5)^-1))", optimized=True)
 

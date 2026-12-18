@@ -1,19 +1,19 @@
 0 Ops.CONST dtypes.weakint [] 105
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32)
-3 Ops.CONST dtypes.weakint [] 15
+3 Ops.CONST dtypes.weakint [] 7
 4 Ops.CAST dtypes.i32 [3] dtypes.i32
-5 Ops.CONST dtypes.weakint [] 7
+5 Ops.CONST dtypes.weakint [] 15
 6 Ops.CAST dtypes.i32 [5] dtypes.i32
-7 Ops.RANGE dtypes.i32 [6] (AxisType.WEAK, 0)
-8 Ops.AFTER dtypes.i32 [4, 7]
-9 Ops.MUL dtypes.i32 [7, 4]
-10 Ops.RANGE dtypes.i32 [8] (AxisType.WEAK, 1)
-11 Ops.MUL dtypes.i32 [10, 6]
+7 Ops.RANGE dtypes.i32 [4] (AxisType.WEAK, 0)
+8 Ops.MUL dtypes.i32 [7, 6]
+9 Ops.AFTER dtypes.i32 [6, 7]
+10 Ops.RANGE dtypes.i32 [9] (AxisType.WEAK, 1)
+11 Ops.MUL dtypes.i32 [10, 4]
 12 Ops.ADD dtypes.i32 [11, 7]
 13 Ops.INDEX dtypes.f32 [2, 12]
 14 Ops.LOAD dtypes.f32 [13]
-15 Ops.ADD dtypes.i32 [9, 10]
+15 Ops.ADD dtypes.i32 [8, 10]
 16 Ops.INDEX dtypes.f32 [1, 15]
 17 Ops.STORE dtypes.void [16, 14]
 18 Ops.END dtypes.void [17, 10]

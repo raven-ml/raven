@@ -73,8 +73,7 @@ let linearize sink =
   let priorities = Array.map priority lst in
   (* Number the nodes in the ideal order. *)
   let structure =
-    if Setting.value Setting.tuple_order then
-      Array.map (structure_ranks sink) lst
+    if Setting.value Setting.tuple_order then structure_ranks sink lst
     else Array.make n 0
   in
   let ideal i0 i1 =
@@ -133,8 +132,6 @@ let linearize sink =
    ending y does not depend on ending x. Everything is nested inside the
    sink. *)
 
-type cfg_context = t Tbl.t
-
 let is_loop u = match op u with Op.End | Op.Backedge -> true | _ -> false
 let union d0 d1 = d0 @ List.filter (fun x -> not (List.memq x d0)) d1
 
@@ -142,7 +139,7 @@ let rec chain = function
   | x :: (y :: _ as rest) -> (x, y) :: chain rest
   | _ -> []
 
-let cfg_context sink =
+let add_control_flow sink =
   let deps = Tbl.create 256 and nesting = ref [] in
   let nest u x =
     let inside = op u = Op.Sink || List.memq (nth u 1) (Tbl.find deps x) in
@@ -160,7 +157,7 @@ let cfg_context sink =
       let self = match op u with Op.Range -> true | _ -> is_loop u in
       Tbl.replace deps u (if self then d @ [ u ] else d))
     (toposort ~calls:Skip sink);
-  let nesting = List.rev !nesting and edges = Tbl.create 16 in
+  let nesting = List.rev !nesting and edges = ref [] in
   let add_edges k =
     let v =
       List.filter_map (fun (x, p) -> if p == k then Some x else None) nesting
@@ -172,29 +169,20 @@ let cfg_context sink =
     let order =
       List.stable_sort (fun x0 x1 -> Int.compare (depended x0) (depended x1)) v
     in
+    (* The ordering dependency goes on the bound, wrapped in an AFTER, so that a
+       range keeps one source. *)
     let add (x, y) =
       let r = nth y 1 in
-      if Nodes.mem r (backward_slice_with_self ~calls:Skip x) then
+      if List.memq r (Tbl.find deps x) then
         invalid_arg
           (Printf.sprintf "range %s would run after a loop that depends on it"
              (range_str r));
-      Tbl.replace edges r x
+      edges := (r, replace ~src:[ after (nth r 0) [ x ] ] r) :: !edges
     in
     List.iter add (chain (if op k = Op.Sink then order else nth k 1 :: order))
   in
   List.iter add_edges (Helpers.dedup (module Ops) (List.map snd nesting));
-  edges
-
-let pm_add_control_flow =
-  Pattern_matcher.(
-    v
-      (fun () -> [
-        rule_ctx (Upat.op Op.Range ~name:"x") (fun edges m ->
-            let x = m "x" in
-            Option.map
-              (fun y -> replace ~src:[ after (nth x 0) [ y ] ] x)
-              (Tbl.find_opt edges x));
-      ]))
+  substitute ~calls:Skip ~pass:Fixed_point sink (List.rev !edges)
 
 (* Splitting ends *)
 
@@ -212,4 +200,5 @@ let do_split_ends e =
 
 let pm_split_ends =
   Pattern_matcher.(
-    v (fun () -> [ rule (Upat.op Op.End ~name:"e") (fun m -> do_split_ends (m "e")) ]))
+    v (fun () ->
+        [ rule (Upat.op Op.End ~name:"e") (fun m -> do_split_ends (m "e")) ]))

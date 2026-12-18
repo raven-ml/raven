@@ -1,12 +1,12 @@
 case	src
 empty	0
 params_by_slot	1
-variables_by_name	2
+variables_in_toposort_order	2
 params_before_constants	3
 buffers_before_local_buffers	4
 loads_early_stores_late	5
-structure_breaks_ties	6
-constants_by_their_text	7
+ties_in_toposort_order	6
+constants_in_toposort_order	7
 hoisted_load	8
 run_count	9
 empty_range_runs_none	10

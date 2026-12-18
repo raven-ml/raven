@@ -201,8 +201,8 @@ def kernels(*tensors):
 
 def stage(name, kernel, renderer):
     """The sink that compiling `kernel` for `renderer` hands to the pass `name`
-    of the codegen pipeline: a `graph_rewrite` by its name, "apply_opts", or
-    "linearize"."""
+    of the codegen pipeline: a `graph_rewrite` by its name, "apply_opts",
+    "add_control_flow", or "linearize"."""
     import tinygrad.codegen
     from tinygrad.uop.ops import KernelInfo
 
@@ -217,16 +217,17 @@ def stage(name, kernel, renderer):
         if name == wanted: raise Captured(sink)
         return rewrite(sink, *args, name=name, **kwargs)
 
-    def capture_opts(sink, *args, **kwargs):
+    def capture_pass(sink, *args, **kwargs):
         raise Captured(sink)
 
-    wanted, rewrite, opts = name, tinygrad.codegen.graph_rewrite, tinygrad.codegen.apply_opts
-    if name == "apply_opts": tinygrad.codegen.apply_opts = capture_opts
-    else: tinygrad.codegen.graph_rewrite = capture
+    # a pass that is a function of its own replaces it; any other is a graph_rewrite
+    wanted, field = name, name if name in ("apply_opts", "add_control_flow") else "graph_rewrite"
+    rewrite = getattr(tinygrad.codegen, field)
+    setattr(tinygrad.codegen, field, capture if field == "graph_rewrite" else capture_pass)
     try:
         full()
     except Captured as e:
         return e.args[0]
     finally:
-        tinygrad.codegen.graph_rewrite, tinygrad.codegen.apply_opts = rewrite, opts
+        setattr(tinygrad.codegen, field, rewrite)
     raise RuntimeError(f"compiling the kernel runs no pass {name!r}")

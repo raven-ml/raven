@@ -14,14 +14,11 @@ let to_special u =
   Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u
     (After_sources Gpudims.pm_range_to_special)
 
-let chain sink =
-  Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point
-    ~ctx:(Linearizer.cfg_context sink)
-    sink (Before_sources Linearizer.pm_add_control_flow)
-
 (* A linearization is written as the sources of a [LINEAR], a program in
    execution order. *)
 let linear sink = Ops.v Op.Linear ~src:(Linearizer.linearize sink)
+
+(* [f ()], with ties in topological order, as tinygrad lists them. *)
 let toposorted f = Setting.context [ B (Setting.tuple_order, false) ] f
 
 (* The cases of an input golden are its sink's sources, in order. *)
@@ -30,8 +27,8 @@ let case file cell =
 
 (* Kernels recorded by gen/codegen/late/linearizer.py, with the passes their
    goldens record besides linearization: [`Split] for pm_split_ends, [`Chain]
-   for pm_add_control_flow. The CPU kernels are compiled for Clang; [sum_group]
-   and [matmul_local] for CUDA, with workgroup memory and barriers;
+   for add_control_flow. The CPU kernels are compiled for Clang; [sum_group] and
+   [matmul_local] for CUDA, with workgroup memory and barriers;
    [dependent_loop_bound] for no target in particular. [late_bias_load] and the
    three after it pin an order: a bias loaded after the reduction's loop ends, a
    load and its index between two ranges, a load hoisted before the range,
@@ -70,14 +67,15 @@ let recorded pass =
     kernels
 
 let linearized name =
-  Golden.graph (golden name "_linear") (fun () -> linear (sink name ""))
+  Golden.graph (golden name "_linear") (fun () ->
+      toposorted (fun () -> linear (sink name "")))
 
 let split_kernel name =
   Golden.graph (golden name "_split") (fun () -> split (sink name "_unsplit"))
 
 let chained_kernel name =
   Golden.graph (golden name "_chained") (fun () ->
-      chain (sink name "_unchained"))
+      Linearizer.add_control_flow (sink name "_unchained"))
 
 (* Laws *)
 
@@ -243,7 +241,8 @@ let kernels_gen =
     (fun ppf k -> Format.pp_print_string ppf (Graph.to_string k))
     (Gen.map kernel (Gen.list ~size:(Gen.int_range 1 3) (item 3)))
 
-let compiled sink = Linearizer.linearize (chain (to_special (split sink)))
+let compiled sink =
+  Linearizer.linearize (Linearizer.add_control_flow (to_special (split sink)))
 
 (* The ranges that run once or no time, whose bodies only the depth or the floor
    of one run places after the nodes around them: a variable size of at most 1,
@@ -295,27 +294,34 @@ let loops =
 
 (* Tests *)
 
-let ops lines =
-  List.map (fun (i, u) -> (i, Format.asprintf "%a" Op.pp (Ops.op u))) lines
-
-(* The position and operation that begin each printed line. *)
-let printed_ops text =
-  String.split_on_char '\n' text
-  |> List.filter (fun l -> String.trim l <> "")
-  |> List.map (fun l ->
-      match String.split_on_char ' ' l |> List.filter (( <> ) "") with
-      | i :: op :: _ -> (int_of_string i, op)
-      | _ -> failf "%S names no position and operation" l)
+(* Two nodes of one operation and depth tie. Where the second of them, next to
+   the first in [order], does not read it, either could come first. *)
+let ties_by_structure order =
+  let tie a b =
+    Op.equal (Ops.op a) (Ops.op b)
+    && (not (List.mem (Ops.op a) Op.[ Param; Buffer ]))
+    && Ops.Nodes.cardinal (Ops.ranges a) = Ops.Nodes.cardinal (Ops.ranges b)
+    && not (List.memq a (Ops.src_without_body b))
+  in
+  let rec check = function
+    | a :: (b :: _ as rest) ->
+        if tie a b then at_most int ~than:0 (Ops.compare_structure a b);
+        check rest
+    | _ -> ()
+  in
+  check order
 
 let printing setting k =
   ignore (output ());
-  let order =
-    Setting.context
-      [ B (Setting.debug_linearize, setting); B (Setting.no_color, true) ]
-      (fun () -> Linearizer.linearize k)
-  in
+  Setting.context
+    [
+      B (Setting.debug_linearize, setting);
+      B (Setting.no_color, true);
+      B (Setting.tuple_order, false);
+    ]
+    (fun () -> ignore (Linearizer.linearize k));
   flush stdout;
-  (order, output ())
+  output ()
 
 let linearize =
   group "linearize"
@@ -323,37 +329,25 @@ let linearize =
       prop "is a topological order of the sink's nodes, the sink last"
         ~examples:linearize_inputs kernels_gen (fun k ->
           is_topological k (Linearizer.linearize k));
-      prop "without the structural tie-break, is a topological order"
+      prop "lists nodes that tie in the order of their structure"
+        ~examples:linearize_inputs kernels_gen (fun k ->
+          ties_by_structure (Linearizer.linearize k));
+      prop "without tuple_order, is a topological order"
         ~examples:linearize_inputs kernels_gen (fun k ->
           toposorted (fun () -> is_topological k (Linearizer.linearize k)));
-      group "orders each kernel as its golden states"
+      group "without tuple_order, orders each kernel as its golden states"
         (Golden.cases "orders.golden" (fun cell ->
              equal Uops.uop
                (case "orders_output.golden" cell)
-               (linear (case "orders_input.golden" cell)))
+               (toposorted (fun () -> linear (case "orders_input.golden" cell))))
         :: List.map (fun (name, _) -> linearized name) kernels);
-      group
-        "without the structural tie-break, orders each kernel as its golden \
-         states"
+      group "under debug_linearize, prints each node as its golden states"
         [
-          Golden.graph "matmul_linear_toposort.golden" (fun () ->
-              toposorted (fun () -> linear (sink "matmul" "")));
-          Golden.graph "conv_linear_toposort.golden" (fun () ->
-              toposorted (fun () -> linear (sink "conv" "")));
-          Golden.graph "orders_output_toposort.golden" (fun () ->
-              let cases = Ops.src (Golden.sink "orders_input.golden") in
-              toposorted (fun () -> Ops.sink (List.map linear cases)));
+          Golden.text "debug_linearize.golden" (fun () ->
+              printing true (sink "dependent_loop_bound" ""));
         ];
-      test "under debug_linearize, prints each node's position and operation"
-        (fun () ->
-          let order, text = printing true (sink "dependent_loop_bound" "") in
-          equal
-            (list (pair int string))
-            (ops (List.mapi (fun i u -> (i, u)) order))
-            (printed_ops text));
       test "without debug_linearize, prints nothing" (fun () ->
-          let _, text = printing false (sink "dependent_loop_bound" "") in
-          equal string "" text);
+          equal string "" (printing false (sink "dependent_loop_bound" "")));
     ]
 
 (* Identities are ordered lexicographically, a prefix first, then axis types in
@@ -419,22 +413,22 @@ let pm_split_ends =
           equal (list Uops.uop) (closed k) (closed (split k)));
     ]
 
-let pm_add_control_flow =
-  group "pm_add_control_flow"
+let add_control_flow =
+  group "add_control_flow"
     [
       group "chains each kernel's loops as its golden states"
         (Golden.cases "chains.golden" (fun cell ->
              equal Uops.uop
                (case "chains_output.golden" cell)
-               (chain (case "chains_input.golden" cell)))
+               (Linearizer.add_control_flow (case "chains_input.golden" cell)))
         :: List.map chained_kernel (recorded `Chain));
       test "a range that would run after a loop depending on it is rejected"
         (fun () ->
           rejects (fun () ->
-              Linearizer.cfg_context (Golden.sink "cyclic.golden")));
+              Linearizer.add_control_flow (Golden.sink "cyclic.golden")));
     ]
 
 let () =
   exit
     (run "Tolk.Linearizer"
-       [ loops; linearize; pm_add_control_flow; pm_split_ends ])
+       [ loops; linearize; add_control_flow; pm_split_ends ])

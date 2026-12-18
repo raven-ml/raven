@@ -2,7 +2,7 @@
 1 Ops.PARAM dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32)
 2 Ops.CONST dtypes.weakint [] 2
 3 Ops.CAST dtypes.i32 [2] dtypes.i32
-4 Ops.RANGE dtypes.i32 [3] (AxisType.WEAK, 0)
+4 Ops.RANGE dtypes.i32 [3] (AxisType.LOOP, 0)
 5 Ops.CONST dtypes.weakint [] 1
 6 Ops.CAST dtypes.i32 [5] dtypes.i32
 7 Ops.SHL dtypes.i32 [4, 6]
@@ -15,7 +15,7 @@
 14 Ops.CMPEQ dtypes.bool [13, 11]
 15 Ops.CAST dtypes.i32 [14] dtypes.i32
 16 Ops.AFTER dtypes.i32 [15, 4]
-17 Ops.RANGE dtypes.i32 [16] (AxisType.WEAK, 1)
+17 Ops.RANGE dtypes.i32 [16] (AxisType.LOOP, 1)
 18 Ops.ADD dtypes.i32 [7, 17]
 19 Ops.INDEX dtypes.i32 [1, 18]
 20 Ops.ADD dtypes.i32 [13, 4]
@@ -23,7 +23,7 @@
 22 Ops.END dtypes.void [21, 17]
 23 Ops.AFTER dtypes.i32 [15, 22]
 24 Ops.AFTER dtypes.i32 [23, 22]
-25 Ops.RANGE dtypes.i32 [24] (AxisType.WEAK, 2)
+25 Ops.RANGE dtypes.i32 [24] (AxisType.LOOP, 2)
 26 Ops.ADD dtypes.i32 [7, 25]
 27 Ops.ADD dtypes.i32 [26, 6]
 28 Ops.INDEX dtypes.i32 [1, 27]

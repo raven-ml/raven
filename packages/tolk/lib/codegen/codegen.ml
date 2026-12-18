@@ -2393,11 +2393,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
      bounds *)
   let sink = rewrite Gpudims.pm_range_to_special sink in
   (* this was the linearizer *)
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point
-      ~ctx:(Linearizer.cfg_context sink)
-      sink (Before_sources Linearizer.pm_add_control_flow)
-  in
+  let sink = Linearizer.add_control_flow sink in
   (* put the variables in slots, past every slot a PARAM takes: the slots can
      skip some, and a split's bounds take the first two past the others *)
   let num_params =

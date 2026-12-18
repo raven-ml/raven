@@ -18,7 +18,7 @@
 17 Ops.PARAM dtypes.f32 [2] ParamArg(slot=2, dtype=dtypes.f32)
 18 Ops.INDEX dtypes.f32 [17, 4]
 19 Ops.LOAD dtypes.f32 [18]
-20 Ops.SUB dtypes.f32 [16, 19]
+20 Ops.ADD dtypes.f32 [16, 19]
 21 Ops.CONST dtypes.weakfloat [] 1.4426950216293335
 22 Ops.CAST dtypes.f32 [21] dtypes.f32
 23 Ops.MUL dtypes.f32 [20, 22]
@@ -103,7 +103,7 @@
 102 Ops.PARAM dtypes.f32 [2] ParamArg(slot=3, dtype=dtypes.f32)
 103 Ops.INDEX dtypes.f32 [102, 4]
 104 Ops.LOAD dtypes.f32 [103]
-105 Ops.FDIV dtypes.f32 [101, 104]
+105 Ops.MUL dtypes.f32 [101, 104]
 106 Ops.STORE dtypes.void [13, 105]
 107 Ops.END dtypes.void [106, 11]
 108 Ops.END dtypes.void [107, 4]

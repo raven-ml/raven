@@ -1210,12 +1210,13 @@ module Local = struct
     lease : Pool.lease;
   }
 
-  let create lease ~width ~iwidth =
-    let nodes = Pool.nodes lease (8 * width) in
+  (* Room for about [size] nodes, which a walk that meets more outgrows. *)
+  let create ?(size = 8) lease ~width ~iwidth =
+    let nodes = Pool.nodes lease (size * width) and bits = log2_up size in
     let rows = Array.length nodes / width in
     {
-      slots = Pool.pairs lease 16;
-      bits = 3;
+      slots = Pool.pairs lease (2 lsl bits);
+      bits;
       count = 0;
       rows;
       nodes;
@@ -1521,15 +1522,16 @@ let rec split_uop u sep =
    Equal arguments or types, which most ties have, compare without the
    arguments' reprs or the types' order. *)
 let[@inline] compare_fields u0 u1 =
-  let c = Int.compare (Op.to_int u0.op) (Op.to_int u1.op) in
-  if c <> 0 then c
-  else
-    let c =
-      if u0.arg == u1.arg then 0 else String.compare (arg_repr u0) (arg_repr u1)
-    in
-    if c <> 0 then c
-    else if u0.dtype = u1.dtype then 0
-    else Dtype.compare u0.dtype u1.dtype
+  match Int.compare (Op.to_int u0.op) (Op.to_int u1.op) with
+  | 0 -> (
+      match
+        if u0.arg == u1.arg then 0
+        else String.compare (arg_repr u0) (arg_repr u1)
+      with
+      | 0 ->
+          if u0.dtype = u1.dtype then 0 else Dtype.compare u0.dtype u1.dtype
+      | c -> c)
+  | c -> c
 
 (* Two lists of sources, in order, by [cmp], a shorter prefix first. *)
 let rec compare_srcs cmp l0 l1 =
@@ -1627,13 +1629,15 @@ end
    the greatest smaller one. A treap's shape is that of the tree its
    elements would make inserted by decreasing [priority], so its depth stays
    logarithmic, whatever the order of the insertions. *)
-let structure_ranks u =
+let structure_ranks u ranked =
   let nodes = toposort ~calls:Enter u in
   let n = List.length nodes in
   let order = Order.create n in
   let left = Array.make (n + 1) 0 and right = Array.make (n + 1) 0 in
-  let rep = Array.make (n + 1) u and element = Tbl.create n in
-  let label n = order.label.(Tbl.find element n) in
+  let rep = Array.make (n + 1) u in
+  (* Each node met, its int its class. *)
+  let met = Local.create ~size:n (Pool.lease ()) ~width:1 ~iwidth:1 in
+  let label x = order.label.(Local.iget met (Local.find met x) 0) in
   let by_label s0 s1 = Int.compare (label s0) (label s1) in
   (* A hash of [e], which fixes the treap's shape. *)
   let priority e =
@@ -1651,36 +1655,49 @@ let structure_ranks u =
     left.(r) <- e;
     r
   in
+  let joins x e = Local.iset met (Local.add met x) 0 e in
   (* Under [e], the class of [x], made after [after] if no class there is
      equal to [x], and the root of the subtree. *)
   let rec join e after x =
-    if e = 0 then (
+    if e = 0 then begin
       let y = Order.insert_after order after in
       rep.(y) <- x;
-      Tbl.replace element x y;
-      y)
+      joins x y;
+      y
+    end
     else
-      let c =
+      match
         match compare_fields x rep.(e) with
         | 0 -> compare_srcs by_label x.src rep.(e).src
         | c -> c
-      in
-      if c = 0 then begin
-        Tbl.replace element x e;
-        e
-      end
-      else if c < 0 then begin
-        let l = join left.(e) after x in
-        left.(e) <- l;
-        if priority l > priority e then rotate_right e else e
-      end
-      else
-        let r = join right.(e) e x in
-        right.(e) <- r;
-        if priority r > priority e then rotate_left e else e
+      with
+      | 0 ->
+          joins x e;
+          e
+      | c when c < 0 ->
+          let l = join left.(e) after x in
+          left.(e) <- l;
+          if priority l > priority e then rotate_right e else e
+      | _ ->
+          let r = join right.(e) e x in
+          right.(e) <- r;
+          if priority r > priority e then rotate_left e else e
   in
-  ignore (List.fold_left (fun root x -> join root 0 x) 0 nodes);
-  label
+  let rank x =
+    if Local.find met x = Ids.free then
+      invalid_arg "structure_ranks: a node the graph does not reach";
+    label x
+  in
+  match
+    ignore (List.fold_left (fun root x -> join root 0 x) 0 nodes);
+    Array.map rank ranked
+  with
+  | ranks ->
+      Local.release met;
+      ranks
+  | exception e ->
+      Local.release met;
+      reraise e
 
 (* Keys *)
 

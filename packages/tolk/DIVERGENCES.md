@@ -1675,9 +1675,9 @@ rule, its reason and its pins.
     caller included; a setting of the process alone, such as `DEBUG`,
     `PARALLEL` or `CC`, is not. One key serves memory and disk, so a setting
     changed by `context` makes the result again. tinygrad's keys take the
-    settings `to_program_config` and `schedule_config` list, and its
-    in-memory keys leave out `TUPLE_ORDER`. The compile cache's table names
-    the compiler `CC` runs, where tinygrad's names Clang alone.
+    settings `to_program_config` and `schedule_config` list. The compile
+    cache's table names the compiler `CC` runs, where tinygrad's names Clang
+    alone.
   - An entry that does not read as a program or a schedule is a miss, and is
     replaced. The program of a kernel that asks for a beam search is not kept.
     A kernel's name holds no colour, where tinygrad colours it unless
@@ -6379,7 +6379,7 @@ union, as fast on CUDA, on the host and in compile time.
   computed value, a LOAD's among them, after any dependencies, which
   `spec_program` includes), which `codegen/__init__.py`
   `full_rewrite_to_sink` checks under `SPEC`, 1 by default;
-  `codegen/late/linearizer.py` `pm_add_control_flow` (wraps a nested loop's
+  `codegen/late/linearizer.py` `add_control_flow` (wraps a nested loop's
   bound in an AFTER of the range or loop end it follows);
   `codegen/opt/postrange.py` `convert_loop_to_global`, `upcastable_dims` and
   `apply_opt`.
@@ -6549,7 +6549,7 @@ union, as fast on CUDA, on the host and in compile time.
   the scores, what the copy before it staged, and merged would contain
   itself); unmerged, the ends share their ranges, and over a loop range the
   linearizer refuses the kernel (`codegen/late/linearizer.py`
-  `CFGContext.__init__`).
+  `add_control_flow`).
 - **tolk:** `Codegen.merge_reduce_ends`.
 - **Differs:** ends of one context that reach each other go apart, each a
   loop of its own: the later one takes cloned ranges, as an end of another
@@ -9451,28 +9451,36 @@ one reads what the other left, and then they form a chain (D474).
   are exact`; rune's bench row `Cuda/argmax-bfloat16-201088` (baseline to
   record) and gpt-oss's `decode/512` and `decode-q8_0/512`, on fudge.
 
-## D468. Ties of the linear order compare by numbers
+## D468. Ties of the linear order compare by structure
 
-- **tinygrad:** `codegen/late/linearizer.py` (`linearize`) sorts the nodes by
-  their priority and, under `TUPLE_ORDER`, by `UOp.tuplize` (`uop/ops.py`), a
-  tuple of the operation, the argument's repr, the type and the sources'
-  tuples, whose comparison walks both graphs.
-- **tolk:** `Linearizer.linearize` and `Ops.structure_ranks`.
-- **Differs:** the order is the same, ties included. Under `TUPLE_ORDER` the
-  kernel's nodes are first numbered in that order, once, by inserting them,
-  sources first, into a treap over an order-maintenance list, where a node's
-  sources compare by their numbers; ties then compare numbers. tinygrad walks
-  the two graphs at each comparison, so a chain of operations each read once
-  by the next costs the square of its length.
-- **Reason:** (d): compile time. On fudge a chain of products and sums read
-  once, ordered alone, takes over 120 s against 0.17 s at 100,000
-  operations, in the same order; rune's compile row `long/pendulum-200`,
-  cold, runs 20.48 G instructions against 16.58 G (Clang excluded). A kernel
-  without long chains pays the numbering: tolk's linearize stage rows take
-  30% to 55% longer and allocate about 30% more words.
-- **Pinned by:** tolk's bench `chains/linearize`, on fudge;
-  `Tolk.Ops › structure_ranks › numbers a graph's nodes in
-  compare_structure's order` and `› numbers NaNs of different bits alike`.
+- **tinygrad:** `codegen/late/linearizer.py` `linearize` sorts the nodes by
+  their priority alone, ties in toposort order.
+- **tolk:** `Linearizer.linearize`, `Setting.tuple_order` and
+  `Ops.structure_ranks`.
+- **Differs:** nodes of equal priority compare by their structure
+  (`Ops.compare_structure`: the operation, the argument's text, the type, then
+  the sources), as tinygrad compared them before 57f9e9e. The kernel's nodes
+  are numbered in that order once, by inserting them, sources first, into a
+  treap over an order-maintenance list, where a node's sources compare by their
+  numbers; ties then compare numbers. `TUPLE_ORDER=0` keeps tinygrad's order.
+- **Reason:** (d): the order of the statements reaches NVRTC's scheduler and
+  Clang's, which keep much of it. On mochi's RTX 5000 Ada (to re-measure on
+  fudge), in toposort order against this one: `stream/q8_0-512` 173 µs and 147,
+  rune's `Cuda/wide-sum-1e6` 1.19 times as long,
+  `Cuda/experts-mxfp4-4x2of8-14336x4096` 1.15,
+  `CudaWords/remat-chains-2x4-grad-hit` 1.07 and
+  `Cuda/matmul-float32-merged-heads-16384x4x110x440` 1.06.
+  `Cuda/matmul-float32-heads-16384x440x4x110` (0.91) and
+  `Cuda/logits-and-loss-2048x1024x8192` (0.95) lose by this one. Orders by
+  height, by height then fewer sources, by level, and depth first each lose a
+  row by 7% or more. Numbering is 40% to 48% of the linearize stage's
+  instructions.
+- **Pinned by:** tolk's bench `stream/q8_0-512` and `chains/linearize`, rune's
+  bench rows above; `Tolk.Linearizer › linearize › lists nodes that tie in the
+  order of their structure`; `Tolk.Ops › structure_ranks › numbers a graph's
+  nodes in compare_structure's order` and `› numbers NaNs of different bits
+  alike`. The tests that compare with tinygrad's goldens take
+  `TUPLE_ORDER=0`.
 
 ## D469. Withdrawn
 
