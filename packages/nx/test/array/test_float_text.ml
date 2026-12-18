@@ -253,8 +253,11 @@ let decimals_hold n x (d, e) =
   let m = if d = "0" then "0" else d ^ String.make (e + n) '0' in
   let even = Char.code m.[String.length m - 1] land 1 = 0 in
   let side o = o < 0 || (o = 0 && even) in
-  (m = "0" || side (R.compare (pred_digits m ^ "5", -n - 1) x))
-  && side (-R.compare (m ^ "5", -n - 1) x)
+  let lo = if m = "0" then -1 else R.compare (pred_digits m ^ "5", -n - 1) x in
+  let hi = R.compare (m ^ "5", -n - 1) x in
+  cover "rounds up at a tie" (lo = 0);
+  cover "rounds down at a tie" (hi = 0);
+  side lo && side (-hi)
 
 (* The exponent of the leading digit of the finite, nonzero [x]: [10^l <= |x|
    < 10^(l+1)], settled exactly from the float's estimate. *)
@@ -270,12 +273,24 @@ let lead x =
 
 let finite = Gen.one_of [ double; float32 ]
 
+(* Odd eighths lie halfway between consecutive hundredths. *)
+let midpoints =
+  Gen.map
+    (fun k -> Float.of_int ((2 * k) + 1) /. 8.)
+    (Gen.int_range (-40_000) 39_999)
+
 (* Places past 40, which reach the end of long expansions. *)
 let places = Gen.int_range 41 1100
 
 let test_decimals =
   prop "decimals rounds to nearest, ties to even" ~count:2000
-    Gen.(pair (frequency [ (9, int_range (-30) 40); (1, places) ]) finite)
+    Gen.(
+      frequency
+        [
+          (8, pair (int_range (-30) 40) finite);
+          (1, pair places finite);
+          (1, map (fun x -> (2, x)) midpoints);
+        ])
     (fun (n, x) ->
       let de = F.decimals n x in
       cover "zero" (de = ("0", 0));
@@ -286,12 +301,20 @@ let test_decimals =
    [decimals (n - 1 - lead x) x], and has at most [n] digits. *)
 let test_significant =
   prop "significant is decimals at the nth digit" ~count:2000
-    Gen.(pair (int_range 1 40) finite)
+    Gen.(
+      frequency
+        [
+          (9, pair (int_range 1 40) finite);
+          (1, map (fun x -> (lead x + 3, x)) midpoints);
+        ])
     (fun (n, x) ->
       let de = F.significant n x in
       if x = 0. then equal digits ("0", 0) de
       else begin
-        equal digits (F.decimals (n - 1 - lead x) x) de;
+        let places = n - 1 - lead x in
+        equal digits (F.decimals places x) de;
+        satisfies ~claim:"nearest at the nth digit, ties to even" digits
+          (decimals_hold places x) de;
         at_most ~msg:"digits" int ~than:n (String.length (fst de))
       end)
 
