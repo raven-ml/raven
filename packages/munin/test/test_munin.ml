@@ -2000,6 +2000,25 @@ let history_tests =
             (list (pair string int))
             [ ("x", 2); ("x", 1) ]
             (History.uses (history store s)));
+      test "a run uses only versions of its own store" (fun () ->
+          let store = new_store () in
+          let s = start store and other = start (new_store ()) in
+          let file = source "1" in
+          let foreign = Session.log_artifact other ~name:"x" file in
+          Session.finish other;
+          ignore (Session.log_artifact s ~name:"x" file);
+          let root = Filename.concat (Store.root store) "." in
+          let local =
+            Option.get (Store.artifact (Store.open_ ~root ()) "x" `Latest)
+          in
+          Session.use_artifact s local;
+          raises_match Exn.invalid_arg (fun () ->
+              Session.use_artifact s foreign);
+          Session.finish s;
+          equal
+            (list (pair string int))
+            [ ("x", 1) ]
+            (History.uses (history store s)));
       test "files are the files a run logged that are not orphans" (fun () ->
           let store = new_store () in
           let run = abandoned_file store in
@@ -2155,8 +2174,8 @@ let dangling_alias store =
   let s = start store in
   let a = Session.log_artifact s ~name:"x" (source "1") in
   Session.finish s;
-  Store.set_alias store a "best";
-  Store.delete_artifact store a;
+  Artifact.set_alias a "best";
+  Artifact.delete a;
   Filename.concat (Store.root store) "artifacts/x/aliases/best"
 
 (* The writer can open the FIFO only once the reader has selected this version.
@@ -2206,8 +2225,8 @@ let artifact_tests =
           (* A live version gets the alias, and an unpublished one is refused. A
              deleted one is refused when deleted before the call; deleted during
              it, it may get the alias after the deletion and after an alias set
-             meanwhile, so the alias names nothing (Store.set_alias). The judge
-             accepts both for a deleted version: it cannot tell when the
+             meanwhile, so the alias names nothing (Artifact.set_alias). The
+             judge accepts both for a deleted version: it cannot tell when the
              deletion ran, and "set_alias refuses a deleted version" holds the
              refusal. *)
           command "alias"
@@ -2224,7 +2243,7 @@ let artifact_tests =
               match Store.artifact ckpt.store ckpt.name (`Version n) with
               | None -> false
               | Some a -> (
-                  match Store.set_alias ckpt.store a "best" with
+                  match Artifact.set_alias a "best" with
                   | () -> true
                   | exception Failure _ -> false));
           command "delete"
@@ -2235,8 +2254,7 @@ let artifact_tests =
                   (fun (n', c, live) -> (n', c, live && n' <> n))
                   m.versions)
             (fun n ckpt ->
-              Option.iter
-                (Store.delete_artifact ckpt.store)
+              Option.iter Artifact.delete
                 (Store.artifact ckpt.store ckpt.name (`Version n)));
           command "unalias"
             (checkpoint_w ^-> returns unit)
@@ -2278,7 +2296,7 @@ let artifact_tests =
           ignore (Session.log_artifact s ~name:"x" (source "1"));
           let v2 = Session.log_artifact s ~name:"x" (source "2") in
           let v3 = Session.log_artifact s ~name:"x" (source "3") in
-          Store.delete_artifact store v2;
+          Artifact.delete v2;
           Session.finish s;
           equal (option int)
             (Some (Artifact.version v3))
@@ -2295,8 +2313,8 @@ let artifact_tests =
           let s = start store in
           let v1 = Session.log_artifact s ~name:"x" (source "1") in
           let v2 = Session.log_artifact s ~name:"x" (source "2") in
-          Store.delete_artifact store v1;
-          Store.delete_artifact store v2;
+          Artifact.delete v1;
+          Artifact.delete v2;
           let third = Filename.concat (Store.root store) "artifacts/x/3.json" in
           publish_during_read store `Latest third (fun () ->
               Session.log_artifact s ~name:"x" (source "4"));
@@ -2306,7 +2324,7 @@ let artifact_tests =
           let s = start store in
           ignore (Session.log_artifact s ~name:"x" (source "1"));
           let v2 = Session.log_artifact s ~name:"x" (source "2") in
-          Store.delete_artifact store v2;
+          Artifact.delete v2;
           let v3 = Session.log_artifact s ~name:"x" (source "3") in
           Session.finish s;
           equal ~msg:"number" int 3 (Artifact.version v3);
@@ -2332,7 +2350,7 @@ let artifact_tests =
           let v1 = Session.log_artifact s ~name:"x" (source "1") in
           let v2 = Session.log_artifact s ~name:"x" (source "2") in
           Session.finish s;
-          Store.delete_artifact store v1;
+          Artifact.delete v1;
           ignore (Store.gc store);
           equal (list string)
             [ Filename.basename (Artifact.path v2) ]
@@ -2356,7 +2374,7 @@ let artifact_tests =
               let s = start store in
               let v2 = Session.log_artifact s ~name:"x" (source "2") in
               Session.finish s;
-              Store.set_alias store v2 "best";
+              Artifact.set_alias v2 "best";
               v2));
       test "gc removes an alias of a deleted version" (fun () ->
           let store = new_store () in
@@ -2369,18 +2387,19 @@ let artifact_tests =
           ignore (dangling_alias store);
           equal (list string) [] (List.map fst (Store.check store)));
       test "set_alias refuses a version its store cannot read" (fun () ->
-          let store = new_store () and other = new_store () in
-          let s = start other in
+          let store = new_store () in
+          let s = start store in
           let a = Session.log_artifact s ~name:"x" (source "1") in
           Session.finish s;
-          raises_match Exn.failure (fun () -> Store.set_alias store a "best"));
+          Sys.remove (Filename.concat (Store.root store) "artifacts/x/1.json");
+          raises_match Exn.failure (fun () -> Artifact.set_alias a "best"));
       test "set_alias refuses a deleted version" (fun () ->
           let store = new_store () in
           let s = start store in
           let a = Session.log_artifact s ~name:"x" (source "1") in
           Session.finish s;
-          Store.delete_artifact store a;
-          raises_match Exn.failure (fun () -> Store.set_alias store a "best");
+          Artifact.delete a;
+          raises_match Exn.failure (fun () -> Artifact.set_alias a "best");
           let aliases =
             Filename.concat (Store.root store) "artifacts/x/aliases"
           in
@@ -2392,7 +2411,7 @@ let artifact_tests =
           let a1 = Session.log_artifact s ~name:"x" (source "1") in
           ignore (Session.log_artifact s ~name:"x" (source "2"));
           Session.finish s;
-          Store.set_alias store a1 "2";
+          Artifact.set_alias a1 "2";
           equal (option int) (Some 1)
             (Option.map Artifact.version
                (Store.artifact store "x" (`Alias "2"))));
@@ -2423,7 +2442,7 @@ let artifact_tests =
           let s = start store in
           let a = Session.log_artifact s ~name:"x" (source "1") in
           Session.finish s;
-          raises_match Exn.invalid_arg (fun () -> Store.set_alias store a alias));
+          raises_match Exn.invalid_arg (fun () -> Artifact.set_alias a alias));
     ]
 
 (* Runs that two domains delete and annotate at once. A run's reference is

@@ -139,6 +139,10 @@ val read_all : string -> string
 val read_opt : string -> string option
 (** [read_opt p] is [p]'s content, or [None] if [p] does not exist. *)
 
+val same_file : string -> string -> bool
+(** [same_file a b] is [true] if the paths are equal or name the same file or
+    directory, following symbolic links. *)
+
 val fstat : Unix.file_descr -> Unix.stats
 
 val pread : Unix.file_descr -> pos:int -> len:int -> string

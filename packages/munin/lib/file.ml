@@ -343,6 +343,13 @@ let sync_dir dir =
     try Unix.fsync fd
     with Unix.Unix_error ((Unix.EINVAL | Unix.EBADF), _, _) -> ()
 
+let same_file a b =
+  let stat p = wrap p (fun () -> Unix.stat p) in
+  a = b
+  ||
+  let x = stat a and y = stat b in
+  x.st_dev = y.st_dev && x.st_ino = y.st_ino
+
 let fstat fd = wrap "fstat" (fun () -> Unix.fstat fd)
 
 let pread fd ~pos ~len =

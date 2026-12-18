@@ -492,6 +492,8 @@ let log_artifact s ?step ?(metadata = []) ~name path =
 let use_artifact s a =
   Mutex.protect s.mutex @@ fun () ->
   ensure_open "use_artifact" s;
+  if not (File.same_file (Store.root s.store) a.Version.root) then
+    invalid_arg "Session.use_artifact: the version belongs to another store";
   append s (Record.Use { name = Artifact.name a; version = Artifact.version a })
 
 (* Ending *)

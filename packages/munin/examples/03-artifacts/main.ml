@@ -36,7 +36,7 @@ let analyse store =
     (Printf.sprintf "rows read: %d\npeak: 550.0\n"
        (List.length (String.split_on_char '\n' (String.trim rows)) - 1));
   let result = Session.log_artifact s ~name:"analysis" path in
-  Store.set_alias store result "reviewed";
+  Artifact.set_alias result "reviewed";
   Session.id s
 
 let () =

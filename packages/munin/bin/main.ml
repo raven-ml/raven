@@ -342,7 +342,7 @@ let alias ~remove args store =
   match (remove, args) with
   | false, [ name; version; alias ] ->
       let a = find_version store name (version_number version) in
-      Store.set_alias store a alias;
+      Artifact.set_alias a alias;
       `Ok 0
   | true, [ name; alias ] ->
       Store.remove_alias store ~name alias;
@@ -404,7 +404,7 @@ let end_run id store =
       0
 
 let rm_artifact name version store =
-  Store.delete_artifact store (find_version store name version);
+  Artifact.delete (find_version store name version);
   0
 
 let gc store =

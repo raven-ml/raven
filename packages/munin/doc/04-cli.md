@@ -129,8 +129,8 @@ measurements	1	blake2b-256:a5ecbd1f67bc64c46c3b72fff516a42c0a2855f27793098809ba3
 
 `munin alias NAME VERSION ALIAS` makes `ALIAS` name that version, and
 `munin alias --remove NAME ALIAS` removes it. `munin rm-artifact NAME
-VERSION` deletes a version and the aliases that name it
-(`Store.delete_artifact` in [`store.mli`](../lib/store.mli)).
+VERSION` deletes a version. Its aliases stop resolving and `munin gc`
+removes them (see `Artifact.delete` in [`artifact.mli`](../lib/artifact.mli)).
 
 ## Tags and notes
 

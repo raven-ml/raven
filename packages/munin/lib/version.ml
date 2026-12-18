@@ -6,8 +6,8 @@
 type t = {
   name : string;
   version : int;
-  digest : string;
-  path : string;
+  root : string;
+  hex : string;
   size_bytes : int;
   metadata : (string * Value.t) list;
   run : string;
@@ -21,6 +21,9 @@ let algorithm = "blake2b-256"
 let blob_dir root = Filename.concat (Filename.concat root "blobs") algorithm
 let lock_path root = Filename.concat root "lock"
 let name_dir root name = Filename.concat (Filename.concat root "artifacts") name
+
+let alias_dir root name = Filename.concat (name_dir root name) "aliases"
+let digest a = algorithm ^ ":" ^ a.hex
 
 let version_file root name n =
   Filename.concat (name_dir root name) (string_of_int n ^ ".json")
@@ -85,8 +88,8 @@ let decode ~root ~name ~version s =
                 {
                   name;
                   version;
-                  digest;
-                  path = Filename.concat (blob_dir root) hex;
+                  root;
+                  hex;
                   size_bytes;
                   metadata;
                   run;
@@ -115,7 +118,7 @@ let encode a =
       | None -> []
       | Some s -> [ ("step", fun b -> Json.add_int b s) ])
     @ [
-        ("digest", str a.digest);
+        ("digest", str (digest a));
         ("size", fun b -> Json.add_int b a.size_bytes);
         ( "metadata",
           fun b ->
@@ -127,7 +130,7 @@ let encode a =
   Buffer.add_char b '\n';
   Buffer.contents b
 
-let tombstone ~root a =
+let tombstone a =
   let b = Buffer.create 64 in
   Json.add_object b
     [
@@ -136,7 +139,7 @@ let tombstone ~root a =
       ("deleted", fun b -> Buffer.add_string b "true");
     ];
   Buffer.add_char b '\n';
-  File.replace (version_file root a.name a.version) (Buffer.contents b)
+  File.replace (version_file a.root a.name a.version) (Buffer.contents b)
 
 (* Blobs *)
 
@@ -232,8 +235,8 @@ let publish ~root ~run ~step ~metadata ~name path =
     {
       name;
       version = 0;
-      digest = algorithm ^ ":" ^ hex;
-      path = blob;
+      root;
+      hex;
       size_bytes;
       metadata;
       run;

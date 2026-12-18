@@ -273,8 +273,12 @@ val log_artifact :
     read. *)
 
 val use_artifact : t -> Artifact.t -> unit
-(** [use_artifact s a] appends a [use] record: [s]'s run used the version
-    [a]. *)
+(** [use_artifact s a] records that [s]'s run used [a], by name and version
+    number. The number still identifies [a] after deletion.
+
+    Two paths to the same directory name the same store. Raises
+    [Invalid_argument] if [a] comes from another store and [Sys_error] if the
+    system cannot identify either directory. *)
 
 (**/**)
 

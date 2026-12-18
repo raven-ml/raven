@@ -5,13 +5,13 @@
 
 (** Version files and blobs ({!Store_format.section-artifacts},
     {!Store_format.section-blobs}): the representation of {!Artifact.t}, and how
-    {!Session} publishes and {!Store} reads, deletes and checks. *)
+    {!Session} publishes and {!Store} reads and checks. *)
 
 type t = {
   name : string;
   version : int;
-  digest : string;
-  path : string;
+  root : string;
+  hex : string;
   size_bytes : int;
   metadata : (string * Value.t) list;
   run : string;
@@ -40,7 +40,9 @@ val publish :
   t
 (** [publish] stores a version under the store's shared lock. *)
 
-val tombstone : root:string -> t -> unit
+val tombstone : t -> unit
+val digest : t -> string
+val alias_dir : string -> string -> string
 val blob_dir : string -> string
 
 val with_lock : string -> [ `Exclusive | `Shared ] -> (unit -> 'a) -> 'a

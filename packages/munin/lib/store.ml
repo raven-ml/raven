@@ -209,13 +209,10 @@ let artifacts ?name s =
           (Version.numbers ~root:s.root n))
     names
 
-let alias_dir s name =
-  Filename.concat
-    (Filename.concat (Filename.concat s.root "artifacts") name)
-    "aliases"
-
 let alias_target s name alias =
-  match File.read_opt (Filename.concat (alias_dir s name) alias) with
+  match
+    File.read_opt (Filename.concat (Version.alias_dir s.root name) alias)
+  with
   | Some text -> int_of_string_opt (String.trim text)
   | None | (exception Sys_error _) -> None
 
@@ -269,7 +266,7 @@ let artifact s name sel =
 (* [alias_files s name] is each alias file of [name] and the number it holds,
    whether that version is alive or not. *)
 let alias_files s name =
-  File.entries (alias_dir s name)
+  File.entries (Version.alias_dir s.root name)
   |> List.filter_map (fun a ->
       Option.map (fun n -> (a, n)) (alias_target s name a))
 
@@ -281,40 +278,13 @@ let is_deleted s name n =
 let aliases s name =
   if not (File.is_segment name) then []
   else
-    File.entries (alias_dir s name)
+    File.entries (Version.alias_dir s.root name)
     |> List.filter_map (fun a ->
         Option.map (fun v -> (a, Artifact.version v)) (resolve s name a))
 
-(* An alias and a tombstone are written through a [.]-named temporary under
-   [artifacts/], which gc removes under its exclusive lock: their writers hold
-   the shared lock, as a publication does, so gc never removes one in progress
-   (Store_format, section blobs). *)
-let set_alias s a alias =
-  if not (File.is_segment alias) then
-    invalid_arg (Printf.sprintf "Store.set_alias: %S is not a name" alias);
-  let name = Artifact.name a and n = Artifact.version a in
-  Version.with_lock s.root `Shared @@ fun () ->
-  (match Version.load ~root:s.root name n with
-  | `Version _ -> ()
-  | `Deleted ->
-      failwith
-        (Printf.sprintf "Store.set_alias: version %d of %s is deleted" n name)
-  | `Missing ->
-      failwith
-        (Printf.sprintf "Store.set_alias: version %d of %s cannot be read in %s"
-           n name s.root));
-  File.replace
-    (Filename.concat (alias_dir s name) alias)
-    (string_of_int n ^ "\n")
-
 let remove_alias s ~name alias =
   if File.is_segment name && File.is_segment alias then
-    File.remove_tree (Filename.concat (alias_dir s name) alias)
-
-(* The tombstone alone: from then on the version's aliases name nothing, and gc
-   removes them under its exclusive lock, which no set_alias can race. *)
-let delete_artifact s a =
-  Version.with_lock s.root `Shared @@ fun () -> Version.tombstone ~root:s.root a
+    File.remove_tree (Filename.concat (Version.alias_dir s.root name) alias)
 
 (* Maintenance *)
 
@@ -338,9 +308,7 @@ let with_refusal = File.with_refusal
 let gc s =
   with_store_lock s `Exclusive @@ fun () ->
   let named = Hashtbl.create 64 in
-  List.iter
-    (fun a -> Hashtbl.replace named (Filename.basename (Artifact.path a)) ())
-    (artifacts s);
+  List.iter (fun a -> Hashtbl.replace named a.Version.hex ()) (artifacts s);
   let blobs = Version.blob_dir s.root in
   let unnamed =
     File.entries blobs
@@ -375,7 +343,7 @@ let gc s =
         List.filter_map
           (fun (alias, v) ->
             if is_deleted s n v then
-              Some (Filename.concat (alias_dir s n) alias)
+              Some (Filename.concat (Version.alias_dir s.root n) alias)
             else None)
           (alias_files s n))
       (Version.names ~root:s.root)
@@ -504,12 +472,13 @@ let check s =
                 "unreadable version file"
           | `Deleted -> ()
           | `Version a ->
-              if not (Sys.file_exists (Artifact.path a)) then
-                add (Artifact.path a) "a version's blob is missing"
+              let path = Artifact.path a in
+              if not (Sys.file_exists path) then
+                add path "a version's blob is missing"
               else
-                let hex, _ = Version.tree (Artifact.path a) in
-                if "blake2b-256:" ^ hex <> Artifact.digest a then
-                  add (Artifact.path a) "content does not match its digest")
+                let hex, _ = Version.tree path in
+                if hex <> a.hex then
+                  add path "content does not match its digest")
         versions;
       List.iter
         (fun alias ->

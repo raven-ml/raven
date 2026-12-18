@@ -5,13 +5,12 @@
 
 (** Stores: a root directory and what it holds.
 
-    A {e store} is a directory that holds runs, artifacts and blobs in the
-    files {!Store_format} specifies. Opening one reads and creates nothing. A
-    missing root is an empty store, and the first write creates it. This
-    module lists and finds what a store holds, changes what may change
-    after it was written (a run's tags and notes, an artifact's aliases),
-    and deletes and collects. A {!Session} writes runs and
-    publishes versions.
+    A {e store} is a directory that holds runs, artifacts and blobs in the files
+    {!Store_format} specifies. Opening one reads and creates nothing. A missing
+    root is an empty store, and the first write creates it. This module lists
+    and finds what a store holds, edits runs and collects unused files. A
+    {!Session} writes runs and publishes versions. {!Artifact} sets aliases and
+    deletes versions.
 
     Unless a value's doc says otherwise, a value that reads or writes the
     store raises [Sys_error] when a file cannot be read or written, and a
@@ -29,6 +28,9 @@ val open_ : ?root:string -> unit -> t
       absolute path;
     - [$HOME/.local/share/raven/munin], when [$HOME] is set and not empty;
     - on Windows, [%LOCALAPPDATA%\raven\munin].
+
+    Once created, [root] must keep naming the same directory while the store or
+    any value read from it is in use.
 
     Raises [Failure] if [root] is not given and none applies. *)
 
@@ -146,25 +148,9 @@ val aliases : t -> string -> (string * int) list
     name, sorted by alias. An alias that names nothing
     ({!Store_format.section-artifacts}) is left out. *)
 
-val set_alias : t -> Artifact.t -> string -> unit
-(** [set_alias s a alias] makes [alias] name the version [a] of its
-    artifact, replacing what it named. When two processes set one alias
-    at once, the last to finish wins.
-
-    Raises [Invalid_argument] if [alias] is not a name
-    ({!Store_format.section-names}), and [Failure] if [a] is deleted or its
-    version file cannot be read. A deletion of [a] that runs at once may leave
-    [alias] naming nothing ({!Store_format.section-artifacts}). *)
-
 val remove_alias : t -> name:string -> string -> unit
 (** [remove_alias s ~name alias] removes [name]'s alias [alias], if it
     has one. *)
-
-val delete_artifact : t -> Artifact.t -> unit
-(** [delete_artifact s a] deletes the version [a]. Its number never names
-    another version, and the aliases that name it name nothing
-    ({!Store_format.section-artifacts}). Its blob and those aliases stay until a
-    {!gc} removes them. *)
 
 (** {1:maintenance Maintenance} *)
 

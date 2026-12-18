@@ -73,7 +73,7 @@ let train =
   in
   let first = checkpoint 100 in
   ignore (checkpoint 200);
-  Store.set_alias store first "best";
+  Artifact.set_alias first "best";
   s
 ```
 
@@ -143,9 +143,9 @@ content, so a program reads it and never writes to it.
 
 ## Using a version
 
-A run that reads a version records it with `Session.use_artifact`. The
-version knows the run that produced it, and the using run's history lists
-what it used:
+A run records the versions it uses with `Session.use_artifact`. The run
+and the version must belong to the same store. Each store assigns its
+own version numbers.
 
 ```ocaml {.run}
 let evaluation =
@@ -297,13 +297,13 @@ to 29 after it, and the resume made them orphans.
 
 ## Deleting versions
 
-`Store.delete_artifact` deletes one version and the aliases that name it.
-Its number never names another version. Its blob stays until `Store.gc`
-finds that no version names it:
+`Artifact.delete` deletes one version. Its number never names another
+version, and its aliases stop resolving immediately. `Store.gc` removes
+those aliases and the blob once no version names it.
 
 ```ocaml {.run}
 let v2 = Option.get (Store.artifact store "model" (`Version 2)) in
-Store.delete_artifact store v2
+Artifact.delete v2
 ```
 
 ```output
@@ -330,4 +330,4 @@ Store.gc store
 wait for it, so it never removes a blob a version is about to name (the
 blobs section of [`store_format.mli`](../lib/store_format.mli)).
 
-<!-- quill 235447af27646e55f2c6722f2391a456 -->
+<!-- quill c68bdc70e19f8fc6d9fa80ff8081360a -->
