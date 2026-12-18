@@ -23,8 +23,9 @@
    borrow a driver may refuse, a budget's refusal while memory may be cached.
 
    The caller's own exclusion is a lock per memory, taken by the calls that
-   access bytes on the host: rig orders device work, and leaves host accesses to
-   its caller. *)
+   access bytes on the host and by submits: rig orders a host access after the
+   work submitted before it, and leaves to its caller the work submitted while
+   one runs (rig.mli, Host access). *)
 
 open Windtrap
 module B = Rig.Buffer
@@ -851,13 +852,21 @@ and scell = {
           on two domains, as the prefix left them while the branches run. *)
 }
 
-and ssub = { s : Sub.t; sd : Rig.t; work : work; slotted : bool }
+and ssub = {
+  s : Sub.t;
+  sd : Rig.t;
+  work : work;
+  slotted : bool;
+  mems : smem list;
+      (** The memories of its copy's buffers, which submits lock. *)
+}
 
 and sscell = {
   ss : ssub option Atomic.t;
   ssw : sworld;
   scl : smem;
-  mutable sleft : int option;  (** Its submission's device, as [left]. *)
+  mutable sleft : (int * int list) option;
+      (** Its submission's device and its copy's memories, as [left]. *)
 }
 
 type skcell = {
@@ -952,13 +961,17 @@ let leave w =
             (Atomic.get c.cell))
       w.scells;
     List.iter
-      (fun c -> c.sleft <- Option.map (fun s -> index w s.sd) (Atomic.get c.ss))
+      (fun c ->
+        c.sleft <-
+          Option.map
+            (fun s -> (index w s.sd, List.map (fun m -> m.sid) s.mems))
+            (Atomic.get c.ss))
       w.ssubs
   end
 
 (* What a call uses through a cell or a submission as the prefix left it
    ([leave]), by its lock's id: a buffer's memory and device, a file's memory, a
-   submission's device. *)
+   submission's device and its copy's memories. *)
 let buffer_of c =
   ( c.cl.sid,
     match c.left with Some (m, d) -> [ `Memory m; `Device d ] | None -> [] )
@@ -967,7 +980,10 @@ let file_of c =
   (c.cl.sid, match c.left with Some (m, _) -> [ `Memory m ] | None -> [])
 
 let work_of c =
-  (c.scl.sid, match c.sleft with Some d -> [ `Device d ] | None -> [])
+  ( c.scl.sid,
+    match c.sleft with
+    | Some (d, ms) -> `Device d :: List.map (fun m -> `Memory m) ms
+    | None -> [] )
 
 let get c = match Atomic.get c.cell with Some sb -> sb | None -> raise Empty
 
@@ -1979,25 +1995,27 @@ let make_sys ?keep ?at ((s : sdev), w) pair sc =
       (fun c -> match Atomic.get c.sk with Some v -> v | None -> raise Empty)
       keep
   in
-  let part, work =
+  let part, work, mems =
     match pair with
     | Some (src, dst) ->
-        let src, dst =
+        let src = get src and dst = get dst in
+        let a, b =
           match at with
-          | None -> prefixes_sys (get src).b (get dst).b
-          | Some at -> within_sys at (get src).b (get dst).b
+          | None -> prefixes_sys src.b dst.b
+          | Some at -> within_sys at src.b dst.b
         in
-        (Sub.(copy ~src:(Buffer src) ~dst:(Buffer dst)), Copy)
+        (Sub.(copy ~src:(Buffer a) ~dst:(Buffer b)), Copy, [ src.m; dst.m ])
     | None ->
         (match s.skind with Gpu _ -> raise Skipped | _ -> ());
         ( Sub.fill
             ~refs:[| Sub.write 1 ~at:0; Sub.read 0 ~at:8 |]
             S.carry ~params:24,
-          Fill )
+          Fill,
+          [] )
   in
   let sub = Sub.make ?keep s.d (named s part work) in
   let slotted = slotted s.skind in
-  Atomic.set sc.ss (Some { s = sub; sd = s.d; work; slotted })
+  Atomic.set sc.ss (Some { s = sub; sd = s.d; work; slotted; mems })
 
 (* A copy between two buffers of [n] bytes that the submission alone holds. *)
 let make_own_ref (v : rdevv) n sc outcome =
@@ -2043,7 +2061,7 @@ let make_own_sys ((s : sdev), w) n sc =
   let part = Sub.(copy ~src:(Buffer src) ~dst:(Buffer dst)) in
   let sub = Sub.make s.d (named s part Copy) in
   let slotted = slotted s.skind in
-  Atomic.set sc.ss (Some { s = sub; sd = s.d; work = Copy; slotted })
+  Atomic.set sc.ss (Some { s = sub; sd = s.d; work = Copy; slotted; mems = [] })
 
 (* A launch of Polled's "copy" over its read slot and its write slot, which runs
    as a fill that copies them (rig_support.mli), or words that use the read slot
@@ -2080,7 +2098,8 @@ let make_launch_sys ((s : sdev), w) sc =
   let copy = require_some (Rig.Image.resolve image "copy") in
   let part = Sub.launch ~refs:launch_refs copy ~params:launch_params in
   let sub = Sub.make s.d [| part |] in
-  Atomic.set sc.ss (Some { s = sub; sd = s.d; work = Launch; slotted = true })
+  Atomic.set sc.ss
+    (Some { s = sub; sd = s.d; work = Launch; slotted = true; mems = [] })
 
 let make_words_sys ((s : sdev), w) sc =
   if Option.is_none s.p then raise Skipped;
@@ -2088,7 +2107,8 @@ let make_words_sys ((s : sdev), w) sc =
   guard w @@ fun () ->
   let uses = [| (0, Rig.Read); (1, Rig.Read_write) |] in
   let sub = Sub.make s.d [| Sub.words ~uses (B.create Rig.host 4) |] in
-  Atomic.set sc.ss (Some { s = sub; sd = s.d; work = Words; slotted = true })
+  Atomic.set sc.ss
+    (Some { s = sub; sd = s.d; work = Words; slotted = true; mems = [] })
 
 let submit_ref last rc wc sc outcome =
   match sc.sub with
@@ -2188,6 +2208,7 @@ let submit_sys last rc wc sc =
   end;
   let w = rc.sw in
   guard w @@ fun () ->
+  locked (r.m :: wb.m :: sub.mems) @@ fun () ->
   (* The submit's buffers are on the device: a borrow where they are not. *)
   let onto b =
     if Rig.equal (B.device b) sub.sd then b
@@ -3085,6 +3106,7 @@ let commands ~two ~fork =
       (fun l a b sc ->
         cells ~ws:[ a.sw; b.sw; sc.ssw ]
           ~reaches:[ buffer_of a; buffer_of b; work_of sc ]
+          ~memories:true
           ~changes:(emptied l [ a; b ])
           [ a.cl; b.cl; sc.scl ]
           (fun () -> submit_sys l a b sc))
