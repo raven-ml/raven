@@ -1,13 +1,14 @@
-(executables
- (names bench_program bench_agent)
- (libraries
-  rig
-  rig_program
-  rig_remote
-  rig_remote_bench
-  rig_support
-  thumper
-  unix))
+(executable
+ (name bench_program)
+ (modules bench_program)
+ (libraries rig rig_program rig_remote rig_remote_bench rig_support thumper))
+
+(executable
+ (name bench_agent)
+ (modules bench_agent)
+ (enabled_if
+  (<> %{os_type} Win32))
+ (libraries rig_bin rig_support))
 
 (rule
  (alias bench)

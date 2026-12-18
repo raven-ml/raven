@@ -337,8 +337,6 @@ let load_rows =
 let groups = 1 lsl 13
 let launches = 16
 
-type filling = { fjob : Rig_remote.t; fpid : int; fprogram : G.loaded }
-
 (* A program of one step on the Polled device [d]: a launch of [fill] of
    [groups] groups over memory 0, a word each. *)
 let filler d =
@@ -377,36 +375,14 @@ let filler d =
   in
   Result.get_ok (G.load t [| d |])
 
-(* bench_agent.exe, whose Polled device runs its own queue, and the filler on
-   it. *)
-let filling () =
-  let exe =
-    Filename.concat (Filename.dirname Sys.executable_name) "bench_agent.exe"
-  in
-  let out_r, out_w = Unix.pipe ~cloexec:true () in
-  let fpid = Unix.create_process exe [| exe |] Unix.stdin out_w Unix.stderr in
-  Unix.close out_w;
-  let ic = Unix.in_channel_of_descr out_r in
-  let port = int_of_string (input_line ic) in
-  close_in ic;
-  let fjob =
-    Result.get_ok
-      (Rig_remote.connect
-         ~key:(Result.get_ok (Rig_remote.key (String.make 32 'k')))
-         [ ("127.0.0.1", port) ])
-  in
-  let host = List.hd (Rig_remote.hosts fjob) in
-  let d = List.hd (Result.get_ok (Rig_remote.devices host "POLLED")) in
-  { fjob; fpid; fprogram = filler d }
-
-let filled f =
-  Rig_remote.close f.fjob;
-  ignore (Unix.waitpid [] f.fpid)
+let filling host =
+  let devices = Rig_remote.devices host "POLLED" |> Result.error_to_failure in
+  filler (List.hd devices)
 
 (* [launches] runs handed over at once, until the controller sees the last
    one's value: each run's launch, plus what the agent does between them that
    its device does not overlap. *)
-let launches_of p =
+let launches_of (p, _) =
   let frame = { G.inputs = [||]; ints = [||] } in
   let pt = ref (G.run p frame).(0) in
   for _ = 2 to launches do
@@ -417,8 +393,9 @@ let launches_of p =
 let agent_rows =
   Thumper.group "agent"
     [
-      Thumper.bench_with_setup ~setup:filling ~teardown:filled
-        (strf "fills-%d" launches) (fun f -> launches_of f.fprogram);
+      Thumper.bench_with_setup
+        ~setup:(Remote.on_host ~agent:"bench_agent.exe" filling)
+        ~teardown:Remote.finish (strf "fills-%d" launches) launches_of;
     ]
 
 let () =

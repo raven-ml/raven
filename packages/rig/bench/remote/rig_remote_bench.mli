@@ -51,10 +51,13 @@ val answer_bytes : int
     Start agents one at a time in a dedicated worker. Each start sets [TMPDIR]
     for the process and returns it to OCaml's temporary directory. *)
 
-val on_host : (Rig.t -> 'a) -> unit -> 'a * (unit -> unit)
-(** [on_host setup ()] starts a private [rig agent], connects and calls
-    [setup host] with its host. The result pairs the row's state with its
-    cleanup. A failed setup closes both the job and the agent. *)
+val on_host : ?agent:string -> (Rig.t -> 'a) -> unit -> 'a * (unit -> unit)
+(** [on_host ?agent setup ()] starts a private [rig agent], connects and calls
+    [setup host] with its host. [~agent] instead runs the named executable
+    beside the bench with no arguments. It must read the key and print the
+    listening line as [rig agent] does, and exit when its input ends, even
+    before a connection. The result pairs the row's state with its cleanup. A
+    failed setup closes both the job and the agent. *)
 
 val finish : 'a * (unit -> unit) -> unit
 (** [finish state] closes the job and waits for the agent of [state] to exit. *)

@@ -171,7 +171,7 @@ let kinds firmware =
   in
   List.map kind (Rig_gpus.paths ~firmware ())
 
-let agent ~firmware host port =
+let serve ~kinds host port =
   let key =
     match Result.bind (read_key Unix.stdin) Rig_remote.key with
     | Ok k -> k
@@ -185,6 +185,6 @@ let agent ~firmware host port =
     | Error why -> fail why
   in
   say (Line.Listening (Address.with_port host (Rig_remote.port a)));
-  match Rig_remote.serve a (kinds firmware) with
-  | Ok () -> exit 0
-  | Error _ -> exit 123
+  match Rig_remote.serve a kinds with Ok () -> exit 0 | Error _ -> exit 123
+
+let agent ~firmware = serve ~kinds:(kinds firmware)

@@ -40,9 +40,12 @@ let stop child = ignore (Unix.close_process child)
    a directory of its own so it can run alongside another agent. Set TMPDIR in
    the bench worker so the timed connect never copies the shell's environment.
    The lock stays on the open descriptor. *)
-let agent () =
-  let exe =
-    Filename.concat (Filename.dirname Sys.executable_name) "../../bin/main.exe"
+let start agent =
+  let exe name = Filename.concat (Filename.dirname Sys.executable_name) name in
+  let args =
+    match agent with
+    | None -> [| exe "../../bin/main.exe"; "agent"; "127.0.0.1:0" |]
+    | Some name -> [| exe name |]
   in
   let dir = Filename.temp_dir "rig-bench-agent" "" in
   let cleanup () =
@@ -52,7 +55,7 @@ let agent () =
   in
   let spawn () =
     Unix.putenv "TMPDIR" dir;
-    Unix.open_process_args exe [| exe; "agent"; "127.0.0.1:0" |]
+    Unix.open_process_args args.(0) args
   in
   let ((ic, oc) as child) =
     match spawn () with
@@ -86,8 +89,8 @@ let connect addresses =
   | Ok job -> job
   | Error why -> failwith why
 
-let on_host setup () =
-  let child, address = agent () in
+let on_host ?agent setup () =
+  let child, address = start agent in
   match connect [ address ] with
   | exception e ->
       stop child;
@@ -107,8 +110,8 @@ let on_host setup () =
 let finish (_, close) = close ()
 
 let connect_two () =
-  let a, first = agent () in
+  let a, first = start None in
   Fun.protect ~finally:(fun () -> stop a) @@ fun () ->
-  let b, second = agent () in
+  let b, second = start None in
   Fun.protect ~finally:(fun () -> stop b) @@ fun () ->
   Rig_remote.close (connect [ first; second ])

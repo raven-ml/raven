@@ -17,6 +17,17 @@ val half : firmware:string list -> string -> 'a
     as written, which passes [firmware] on to its agent. It exits: 0 once the
     job closed, 123 otherwise. *)
 
+val serve :
+  kinds:(string * (unit -> (Rig.t list, string) result)) list ->
+  string ->
+  int ->
+  'a
+(** [serve ~kinds host port] reads the key on standard input, takes the
+    machine's lock and listens at [host] and [port] for one job with the device
+    openers [kinds] of {!Rig_remote.serve}. It prints [listening HOST:PORT] once
+    ready. It exits 0 once the job closes, 123 if the job fails or its input
+    ends. *)
+
 val agent : firmware:string list -> string -> int -> 'a
 (** [agent ~firmware host port] is the agent listening at [host] and [port]. Its
     driver-less paths read firmware images from the directories [firmware], in
