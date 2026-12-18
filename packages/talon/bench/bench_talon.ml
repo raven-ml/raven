@@ -192,30 +192,29 @@ let batched t =
 (* Streamed aggregates of 2^20 rows in batches: over the [groups] keys, few
    groups, and over a key that repeats every 4 rows, a quarter as many groups
    as rows. *)
-let streamed_few = lazy (batched groups)
+let streamed_few () = batched groups
 
-let many_groups =
-  lazy
-    (let n = 1 lsl 20 in
-     Talon.v
-       [
-         ("k", Column.of_tensor (Nx.repeat ~axis:0 4 (Nx.arange Nx.int64 0 n 4)));
-         ("v", Column.of_tensor (Nx.arange Nx.int64 0 n 1));
-       ])
+let many_groups () =
+  let n = 1 lsl 20 in
+  Talon.v
+    [
+      ("k", Column.of_tensor (Nx.repeat ~axis:0 4 (Nx.arange Nx.int64 0 n 4)));
+      ("v", Column.of_tensor (Nx.arange Nx.int64 0 n 1));
+    ]
 
-let streamed_many = lazy (batched (Lazy.force many_groups))
+let streamed_many () = batched (many_groups ())
 
 let streamed t =
   run
     Query.(
-      of_table (Lazy.force t)
+      of_table t
       |> aggregate ~by:[ "k" ]
            Expr.[ "s" := sum (Col.int "v"); "c" := count (Col.int "v") ])
 
 let streamed_moments t =
   run
     Query.(
-      of_table (Lazy.force t)
+      of_table t
       |> aggregate ~by:[ "k" ]
            Expr.[ "v" := var (Col.int "v"); "d" := std (Col.int "v") ])
 
@@ -451,89 +450,76 @@ let write_table t =
    codes of decision-support tables, which gather as rows of one length. *)
 let flags_rows = 1 lsl 18
 
-let flags_bytes =
-  lazy
-    (let flag i = if i mod 7 < 4 then "A" else if i mod 7 = 4 then "N" else "R" in
-     let t = Talon.v [ ("f", Column.v Type.string (Array.init flags_rows flag)) ] in
-     let q = Query.of_table t in
-     let f = Talon_parquet.format (Query.schema q) in
-     let b = Buffer.create (1 lsl 16) in
-     Error.get_ok (Talon_parquet.encode f q (Bytesrw.Bytes.Writer.of_buffer b));
-     (f, Rig.Buffer.of_string (Buffer.contents b)))
+let flags_bytes () =
+  let flag i = if i mod 7 < 4 then "A" else if i mod 7 = 4 then "N" else "R" in
+  let t =
+    Talon.v [ ("f", Column.v Type.string (Array.init flags_rows flag)) ]
+  in
+  let q = Query.of_table t in
+  let f = Talon_parquet.format (Query.schema q) in
+  let b = Buffer.create (1 lsl 16) in
+  Error.get_ok (Talon_parquet.encode f q (Bytesrw.Bytes.Writer.of_buffer b));
+  (f, Rig.Buffer.of_string (Buffer.contents b))
 
-let read_flags () =
-  let f, b = Lazy.force flags_bytes in
-  run (Query.of_source (Talon_parquet.source f b))
+let read_flags (f, b) = run (Query.of_source (Talon_parquet.source f b))
 
 (* One row group of 512 images of 4 x 64 x 64 float32s, 32 MiB in Snappy
    pages of about 1 MiB, read as tensors: the first 16 rows need its first
    page, and a read that decoded the group would show here. *)
-let images_bytes =
-  lazy
-    (let rows = 512 and cell = [| 4; 64; 64 |] in
-     let n = Array.fold_left ( * ) rows cell in
-     let x =
-       Nx.reshape (Array.append [| rows |] cell)
-         (Nx.cast Nx.float32 (Nx.arange Nx.int32 0 n 1))
-     in
-     let q = Query.of_table (v [ ("image", Column.of_tensor x) ]) in
-     let f = Talon_parquet.format ~row_group:rows (Query.schema q) in
-     let b = Buffer.create (1 lsl 25) in
-     Error.get_ok
-       (Talon_parquet.encode f q (Bytesrw.Bytes.Writer.of_buffer b));
-     let b = Rig.Buffer.of_string (Buffer.contents b) in
-     let ty = Type.Any (Type.tensor Nx.float32 cell) in
-     let sniffed = Error.get_ok (Talon_parquet.sniff b) in
-     (Talon_parquet.with_type "image" ty sniffed, b))
+let images_bytes () =
+  let rows = 512 and cell = [| 4; 64; 64 |] in
+  let n = Array.fold_left ( * ) rows cell in
+  let x =
+    Nx.reshape
+      (Array.append [| rows |] cell)
+      (Nx.cast Nx.float32 (Nx.arange Nx.int32 0 n 1))
+  in
+  let q = Query.of_table (v [ ("image", Column.of_tensor x) ]) in
+  let f = Talon_parquet.format ~row_group:rows (Query.schema q) in
+  let b = Buffer.create (1 lsl 25) in
+  Error.get_ok (Talon_parquet.encode f q (Bytesrw.Bytes.Writer.of_buffer b));
+  let b = Rig.Buffer.of_string (Buffer.contents b) in
+  let ty = Type.Any (Type.tensor Nx.float32 cell) in
+  let sniffed = Error.get_ok (Talon_parquet.sniff b) in
+  (Talon_parquet.with_type "image" ty sniffed, b)
 
-let head_images () =
-  let f, b = Lazy.force images_bytes in
+let head_images (f, b) =
   run
     Query.(of_source (Talon_parquet.source f b) |> slice ~offset:0 ~length:16)
 
-let nulls_table = lazy (read_parquet ())
-let text_table = lazy (read_text ())
 (* Regular expressions over text.parquet's words: a filter the DFA decides, with
    no literal to skip rows by, and a group extraction through the Pike VM. *)
-let regex_filter () =
+let regex_filter t =
   run
     Query.(
-      of_table (Lazy.force text_table)
+      of_table t
       |> filter Expr.Str.(matches (regex {|[a-z]+ \d+ -+$|}) (Col.string "s")))
 
-let regex_extract () =
+let regex_extract t =
   run
     Query.(
-      of_table (Lazy.force text_table)
+      of_table t
       |> select
            Expr.
              [ "n" := Str.extract ~group:1 (Str.regex {|[a-z]+ (\d+)|}) (Col.string "s") ])
 
-let write_nulls () = write_table (Lazy.force nulls_table)
-let write_text () = write_table (Lazy.force text_table)
-
 (* The nullable table as an Arrow file: a read maps its buffers. *)
-let arrow_bytes =
-  lazy
-    (let q = Query.of_table (Lazy.force nulls_table) in
-     let b = Buffer.create (1 lsl 24) in
-     let f = Talon_arrow.format (Query.schema q) in
-     let w = Bytesrw.Bytes.Writer.of_buffer b in
-     Error.get_ok (Talon_arrow.encode f q w);
-     Buffer.contents b)
+let encode_arrow t writer =
+  let q = Query.of_table t in
+  Error.get_ok
+    (Talon_arrow.encode (Talon_arrow.format (Query.schema q)) q writer)
 
-let read_arrow () =
-  let b = Rig.Buffer.of_string (Lazy.force arrow_bytes) in
+let arrow_bytes () =
+  let b = Buffer.create (1 lsl 24) in
+  encode_arrow (read_parquet ()) (Bytesrw.Bytes.Writer.of_buffer b);
+  Buffer.contents b
+
+let read_arrow bytes =
+  let b = Rig.Buffer.of_string bytes in
   let f = Error.get_ok (Talon_arrow.sniff b) in
   run (Query.of_source (Talon_arrow.source f b))
 
-let write_arrow () =
-  let q = Query.of_table (Lazy.force nulls_table) in
-  Error.get_ok
-    (Talon_arrow.encode
-       (Talon_arrow.format (Query.schema q))
-       q
-       (Bytesrw.Bytes.Writer.ignore ()))
+let write_arrow t = encode_arrow t (Bytesrw.Bytes.Writer.ignore ())
 
 (* CSV *)
 
@@ -691,36 +677,30 @@ let per_list_sum () =
    of many groups over few columns looks like; the two rows time what a user
    calls, so they survive a rewrite of the kernel. *)
 
-let reshape_long =
-  lazy
-    (let k = 100 and g = 2000 in
-     let n = g * k in
-     let dictionary = Array.init k (Printf.sprintf "k%d") in
-     let ids = Array.init n (fun i -> Int64.of_int (i / k)) in
-     let keys = Array.init n (fun i -> Some dictionary.(i mod k)) in
-     let xs = Array.init n float_of_int in
-     Talon.v
-       [
-         ("id", Column.of_tensor (Nx.create Nx.int64 [| n |] ids));
-         ("k", Column.of_options (Type.categorical dictionary) keys);
-         ("x", Column.of_tensor (Nx.create Nx.float64 [| n |] xs));
-       ])
+let reshape_long () =
+  let k = 100 and g = 2000 in
+  let n = g * k in
+  let dictionary = Array.init k (Printf.sprintf "k%d") in
+  let ids = Array.init n (fun i -> Int64.of_int (i / k)) in
+  let keys = Array.init n (fun i -> Some dictionary.(i mod k)) in
+  let xs = Array.init n float_of_int in
+  Talon.v
+    [
+      ("id", Column.of_tensor (Nx.create Nx.int64 [| n |] ids));
+      ("k", Column.of_options (Type.categorical dictionary) keys);
+      ("x", Column.of_tensor (Nx.create Nx.float64 [| n |] xs));
+    ]
 
-let wider q = Kit.wider ~by:[ "id" ] ~key:"k" ~value:"x" q
+let reshape_wider t =
+  run (Kit.wider ~by:[ "id" ] ~key:"k" ~value:"x" (Query.of_table t))
 
-let reshape_wide =
-  lazy (run (wider (Query.of_table (Lazy.force reshape_long))))
+let reshape_wide () = reshape_wider (reshape_long ())
 
-let reshape_wider () =
-  ignore (run (wider (Query.of_table (Lazy.force reshape_long))))
-
-let reshape_longer () =
-  let wide = Lazy.force reshape_wide in
-  ignore
-    (run
-       (Kit.longer ~name:"k" ~value:"x"
-          Sel.(all - names [ "id" ])
-          (Query.of_table wide)))
+let reshape_longer wide =
+  run
+    (Kit.longer ~name:"k" ~value:"x"
+       Sel.(all - names [ "id" ])
+       (Query.of_table wide))
 
 let unnest_keep () =
   run
@@ -797,26 +777,28 @@ let suite dir =
           Thumper.bench "Join/keyed_inequality" below;
           Thumper.bench "List/per-list-sum-64k-32" per_list_sum;
           Thumper.bench "List/unnest-keep-64k-32" unnest_keep;
-          Thumper.bench "Reshape/wider-2000-100" reshape_wider;
-          Thumper.bench "Reshape/longer-2000-100" reshape_longer;
+          Thumper.bench_with_setup "Reshape/wider-2000-100" ~setup:reshape_long
+            reshape_wider;
+          Thumper.bench_with_setup "Reshape/longer-2000-100" ~setup:reshape_wide
+            reshape_longer;
           Thumper.bench "Join/asof-1M-64k" asof_window;
           Thumper.bench "Group/text-100-1M" (fun () -> by "t");
           Thumper.bench "Group/int32-100-1M" (fun () -> by "k");
           Thumper.bench "Group/minmax-int32-100-1M" (fun () ->
               let v = Col.int "v" in
               over_k Expr.[ "r" := max v - min v ]);
-          Thumper.bench "Group/streamed-few-groups" (fun () ->
-              streamed streamed_few);
-          Thumper.bench "Group/streamed-many-groups" (fun () ->
-              streamed streamed_many);
+          Thumper.bench_with_setup "Group/streamed-few-groups"
+            ~setup:streamed_few streamed;
+          Thumper.bench_with_setup "Group/streamed-many-groups"
+            ~setup:streamed_many streamed;
           Thumper.bench "Group/var-few-groups" (fun () ->
-              streamed_moments (Lazy.from_val groups));
-          Thumper.bench "Group/var-many-groups" (fun () ->
-              streamed_moments many_groups);
-          Thumper.bench "Group/streamed-var-few-groups" (fun () ->
-              streamed_moments streamed_few);
-          Thumper.bench "Group/streamed-var-many-groups" (fun () ->
-              streamed_moments streamed_many);
+              streamed_moments groups);
+          Thumper.bench_with_setup "Group/var-many-groups" ~setup:many_groups
+            streamed_moments;
+          Thumper.bench_with_setup "Group/streamed-var-few-groups"
+            ~setup:streamed_few streamed_moments;
+          Thumper.bench_with_setup "Group/streamed-var-many-groups"
+            ~setup:streamed_many streamed_moments;
           Thumper.bench "Group/mean-std-int32-100-1M" (fun () ->
               let v = Col.int "v" in
               over_k Expr.[ "m" := mean v; "d" := std v ]);
@@ -860,26 +842,30 @@ let suite dir =
       Thumper.group "Talon_text"
         [
           Thumper.bench "parse-float64-17-digits" parse_floats;
-          Thumper.bench "regex-filter" regex_filter;
-          Thumper.bench "regex-extract" regex_extract;
+          Thumper.bench_with_setup "regex-filter" ~setup:read_text regex_filter;
+          Thumper.bench_with_setup "regex-extract" ~setup:read_text
+            regex_extract;
         ];
       Thumper.group "Talon_csv" [ Thumper.bench "read-mixed" read_csv ];
       Thumper.group "Talon_json" [ Thumper.bench "read-ndjson" read_json ];
       Thumper.group "Talon_arrow"
         [
-          Thumper.bench "read-nullable" read_arrow;
-          Thumper.bench "write-nullable" write_arrow;
+          Thumper.bench_with_setup "read-nullable" ~setup:arrow_bytes read_arrow;
+          Thumper.bench_with_setup "write-nullable" ~setup:read_parquet
+            write_arrow;
         ];
       Thumper.group "Talon_parquet"
         [
           Thumper.bench "read-nullable" read_parquet;
           Thumper.bench "read-text" read_text;
-          Thumper.bench "read-flags" read_flags;
-          Thumper.bench "head-16-of-512-images" head_images;
+          Thumper.bench_with_setup "read-flags" ~setup:flags_bytes read_flags;
+          Thumper.bench_with_setup "head-16-of-512-images" ~setup:images_bytes
+            head_images;
           Thumper.bench "filter-text" filter_text;
           Thumper.bench "read-keys" read_keys;
-          Thumper.bench "write-nullable" write_nulls;
-          Thumper.bench "write-text" write_text;
+          Thumper.bench_with_setup "write-nullable" ~setup:read_parquet
+            write_table;
+          Thumper.bench_with_setup "write-text" ~setup:read_text write_table;
           Thumper.bench_with_setup "many-files-1000-mixed-filter"
             ~setup:(many_files dir) many_files_mixed;
         ];
