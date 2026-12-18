@@ -163,24 +163,6 @@ let constructs =
 let construct_name c = c.label
 let x0 = v [| 1.5; -0.25 |]
 
-(* Whether [e] is [Invalid_argument] naming [name], and not an entry point whose
-   name extends it, as [Rune.jit'] extends [Rune.jit]. *)
-let names name = function
-  | Invalid_argument m ->
-      let n = String.length name and l = String.length m in
-      let ends i =
-        i + n = l
-        ||
-        match m.[i + n] with
-        | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> false
-        | _ -> true
-      in
-      let rec at i =
-        i + n <= l && ((String.sub m i n = name && ends i) || at (i + 1))
-      in
-      at 0
-  | _ -> false
-
 let read_prefix = "Nx.item: the value is traced by "
 
 (* A construct traces at each call, a jit once per key, and a traced function
@@ -223,7 +205,10 @@ let test_staged c =
 (* A draw without a key raises naming the entry point, on values too. *)
 let test_keyless c =
   let body y = Nx.add y (Nx.Rng.uniform f32 (Nx.shape y)) in
-  raises_match (names c.entry) (fun () -> c.make body x0)
+  let message =
+    "Nx.Rng.uniform: no key inside " ^ c.entry ^ ", which refuses keyless draws"
+  in
+  raises (Invalid_argument message) (fun () -> c.make body x0)
 
 (* An exception the function raises reaches the call; a jit whose trace raised
    traces again. *)

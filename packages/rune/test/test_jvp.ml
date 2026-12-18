@@ -742,6 +742,16 @@ let jac_examples =
       Expr.(Un (Max 0, X)) );
   ]
 
+(* A refusal of jvp' under jacfwd''s name. *)
+let jacfwd_error f =
+  match f () with
+  | _ -> "no raise"
+  | exception Invalid_argument m ->
+      let prefix = "Rune.jvp'" in
+      if String.starts_with ~prefix m then
+        "Rune.jacfwd'" ^ String.drop_first (String.length prefix) m
+      else m
+
 let law_jacobian (s, xo, k, e) =
   let x = Operand.make f64 s xo in
   let n = numel s in
@@ -753,18 +763,7 @@ let law_jacobian (s, xo, k, e) =
     (match jacobian with Raised _ -> true | _ -> false);
   match jacobian with
   | Raised m ->
-      let renamed m =
-        let jvp = "Rune.jvp'" and n = String.length m in
-        let k = String.length jvp in
-        if n >= k && String.sub m 0 k = jvp then
-          "Rune.jacfwd'" ^ String.sub m k (n - k)
-        else m
-      in
-      let along =
-        match Rune.jvp' f x (Nx.zeros_like x) with
-        | _ -> "no raise"
-        | exception Invalid_argument m -> renamed m
-      in
+      let along = jacfwd_error (fun () -> Rune.jvp' f x (Nx.zeros_like x)) in
       equal ~msg:"raises as jvp'" string along m
   | Value j ->
       let sy = Array.sub (Nx.shape j) 0 (Nx.ndim j - Array.length s) in
@@ -806,20 +805,6 @@ type real = Real : (float, 's, Nx.host) Nx.t -> real
 
 let real = T.v (fun c (Real x) -> Real (T.Walk.tensor c x))
 let tall = Nx.create f64 [| 3; 2 |] [| 1.; 0.; 0.; 1.; 1.; 1. |]
-
-(* [raised f] is the message [f] raises; [as_jacfwd m] is a message of jvp'
-   under jacfwd''s name. *)
-let raised f =
-  match f () with
-  | _ -> "no raise"
-  | exception Invalid_argument m -> m
-
-let as_jacfwd m =
-  let jvp = "Rune.jvp'" in
-  if not (String.starts_with ~prefix:jvp m) then m
-  else
-    let k = String.length jvp in
-    "Rune.jacfwd'" ^ String.sub m k (String.length m - k)
 
 let complete_qr a = fst (Nx.qr ~factors:Complete a)
 
@@ -879,7 +864,7 @@ let errors =
         ignore (Rune.jvp' (fun a -> fst (Nx.qr ~factors:Complete a)) tall tall)
     );
     ( "a complete QR of a tall matrix under jacfwd'",
-      Is (as_jacfwd (raised (fun () -> Rune.jvp' complete_qr tall tall))),
+      Is (jacfwd_error (fun () -> Rune.jvp' complete_qr tall tall)),
       fun () ->
         ignore (Rune.jacfwd' complete_qr tall)
     );

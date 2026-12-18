@@ -524,10 +524,7 @@ let errors =
       fun () -> ignore (root_t (vec [| 1.; 1. |])) );
   ]
 
-let test_error (_, message, f) =
-  match f () with
-  | () -> failf "returned"
-  | exception Invalid_argument m -> equal string message m
+let test_error (_, message, f) = raises (Invalid_argument message) f
 
 let () =
   exit

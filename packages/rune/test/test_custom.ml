@@ -2143,46 +2143,37 @@ let transpose_tests =
              (fun v -> Nx.solve a v)
              ~transpose:(fun w -> Nx.solve (Nx.matrix_transpose a) w)
              b);
-        match
+        let wrong msg result =
+          starts_with ~prefix:"Rune.check_transpose: pair 1:"
+            (require_error ~msg result)
+        in
+        wrong "a wrong transpose passed"
+          (Rune.check_transpose tensor tensor
+             (fun v -> Nx.solve a v)
+             ~transpose:(fun w -> Nx.solve a w)
+             b);
+        (* On complex arrays the pairing is unconjugated: multiplying by [c] is
+           its own transpose, and by [conj c] is not. *)
+        let z re im =
+          Nx.create Nx.complex128 [| 2 |]
+            (Array.map2 (fun re im -> { Complex.re; im }) re im)
+        in
+        let c = z [| 0.5; -1. |] [| 2.; 0.3 |]
+        and v0 = z [| 1.; 0. |] [| 0.; 1. |] in
+        let check t =
           Rune.check_transpose tensor tensor
-            (fun v -> Nx.solve a v)
-            ~transpose:(fun w -> Nx.solve a w)
-            b
-        with
-        | Ok () -> fail "a wrong transpose passed"
-        | Error msg -> (
-            let prefix = "Rune.check_transpose: pair 1:" in
-            equal ~msg string prefix (String.sub msg 0 (String.length prefix));
-            (* On complex arrays the pairing is unconjugated: multiplying by [c]
-               is its own transpose, and by [conj c] is not. *)
-            let z re im =
-              Nx.create Nx.complex128 [| 2 |]
-                (Array.map2 (fun re im -> { Complex.re; im }) re im)
-            in
-            let c = z [| 0.5; -1. |] [| 2.; 0.3 |]
-            and v0 = z [| 1.; 0. |] [| 0.; 1. |] in
-            let check t =
-              Rune.check_transpose tensor tensor
-                (fun v -> Nx.mul c v)
-                ~transpose:t v0
-            in
-            equal ~msg:"complex, unconjugated" (result unit string) (Ok ())
-              (check (fun w -> Nx.mul c w));
-            (match
-               Rune.check_transpose tensor tensor
-                 (fun v -> Nx.mul_s v 3000.)
-                 ~transpose:(fun w -> Nx.mul_s w 0.)
-                 (Nx.ones Nx.float16 [| 3 |])
-             with
-            | Ok () -> fail "a wrong float16 transpose passed"
-            | Error msg ->
-                equal ~msg string prefix
-                  (String.sub msg 0 (String.length prefix)));
-            match check (fun w -> Nx.mul (Nx.conjugate c) w) with
-            | Ok () -> fail "a conjugated transpose passed"
-            | Error msg ->
-                equal ~msg string prefix
-                  (String.sub msg 0 (String.length prefix))));
+            (fun v -> Nx.mul c v)
+            ~transpose:t v0
+        in
+        equal ~msg:"complex, unconjugated" (result unit string) (Ok ())
+          (check (fun w -> Nx.mul c w));
+        wrong "a wrong float16 transpose passed"
+          (Rune.check_transpose tensor tensor
+             (fun v -> Nx.mul_s v 3000.)
+             ~transpose:(fun w -> Nx.mul_s w 0.)
+             (Nx.ones Nx.float16 [| 3 |]));
+        wrong "a conjugated transpose passed"
+          (check (fun w -> Nx.mul (Nx.conjugate c) w)));
   ]
 
 (* Laws *)

@@ -998,11 +998,7 @@ let functions (type s) ?(nested = false) ~free (dt : (float, s) Nx.dtype) s n g
 (* Outcomes, where two failures of operands on two devices are alike whichever
    operation meets them first: a backward pass orders its operations otherwise
    than the fold's. *)
-let mixed m =
-  let key = "place one beside the other" in
-  let n = String.length key and l = String.length m in
-  let rec go i = i + n <= l && (String.sub m i n = key || go (i + 1)) in
-  go 0
+let mixed = String.includes ~affix:"place one beside the other"
 
 let outcome_t' t =
   Testable.make
@@ -2040,13 +2036,7 @@ module Count = (val Nx.devices ~kernels:(module C) [ Nx_support.memory 0 ])
 
 let count (type d) (x : (float, Nx.float32_elt, d) Nx.t) = Nx.place Count.on x
 
-(* The occurrences of [word] in [s]. *)
-let occurrences word s =
-  let n = String.length word and k = ref 0 in
-  for i = 0 to String.length s - n do
-    if String.sub s i n = word then incr k
-  done;
-  !k
+let occurrences sub s = String.find_all ~sub (fun _ n -> n + 1) s 0
 
 let test_staged () =
   Compiled.here ();

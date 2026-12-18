@@ -50,18 +50,6 @@ let gpu =
 
 (* A compile error that names a header the machine lacks is the machine's: the
    test skips. Half floats' kernels read headers no other kernel does. *)
-let missing m =
-  let has s =
-    let n = String.length s in
-    let rec at i =
-      i + n <= String.length m && (String.sub m i n = s || at (i + 1))
-    in
-    at 0
-  in
-  if has "cannot open source file" then
-    Some ("a header is missing, set CUDA_PATH: " ^ m)
-  else None
-
 let compiles (module S : Nx.Devices) =
   let neg (Nx.Dtype.Any dt) =
     let x = Nx.cast dt (Nx.create Nx.float32 [| 2 |] [| 1.; 2. |]) in
@@ -71,10 +59,9 @@ let compiles (module S : Nx.Devices) =
     (fun d ->
       match neg d with
       | () -> ()
-      | exception (Tolk.Renderer.Compiler.Compile_error m as e) -> (
-          match missing m with
-          | Some why -> skip ~reason:why ()
-          | None -> raise e))
+      | exception Tolk.Renderer.Compiler.Compile_error m
+        when String.includes ~affix:"cannot open source file" m ->
+          skip ~reason:("a header is missing, set CUDA_PATH: " ^ m) ())
     Nx.Dtype.[ Any Nx.float32; Any Nx.float16; Any Nx.bfloat16 ]
 
 (* Whether the first GPU's kernels compile, checked once a process: a skip it

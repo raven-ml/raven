@@ -2716,21 +2716,11 @@ let gathers f x =
   let lines =
     String.split_on_char '\n' (Format.asprintf "%a" Rune.pp_program program)
   in
-  (* The text of [l] after [sub], if [l] holds it. *)
-  let after sub l =
-    let k = String.length sub and n = String.length l in
-    let rec go i =
-      if i + k > n then None
-      else if String.sub l i k = sub then
-        Some (String.sub l (i + k) (n - i - k))
-      else go (i + 1)
-    in
-    go 0
-  in
+  let whole = " at " ^ on ^ ")" in
   let gather l =
-    match after "= Place (" l with
+    match String.split_first ~sep:"= Place (" l with
     | None -> false
-    | Some operand -> Option.is_none (after (" at " ^ on ^ ")") operand)
+    | Some (_, operand) -> not (String.includes ~affix:whole operand)
   in
   List.filter gather lines
 

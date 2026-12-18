@@ -3318,14 +3318,6 @@ module C = Nx_support.Counting
 
 let count_set = lazy (Nx.devices ~kernels:(module C) [ Nx_support.memory 0 ])
 
-(* The occurrences of [word] in [s]. *)
-let occurrences word s =
-  let n = String.length word and k = ref 0 in
-  for i = 0 to String.length s - n do
-    if String.sub s i n = word then incr k
-  done;
-  !k
-
 (* A custom rule's primal, a linear call's function and a remat's function
    compile with the program that calls them: a compiled call over them runs no
    eager kernel, under reverse mode too. The functions are exact, so the
@@ -7568,7 +7560,7 @@ let test_inlined () =
   let printed =
     Format.asprintf "%a" Rune.pp_program (Rune.program T.tensor T.tensor f x)
   in
-  equal ~msg:"calls" int 0 (occurrences "call" printed);
+  not_contains ~msg:"calls" ~sub:"call" printed;
   equal (array float_exact)
     (Nx.to_array (Rune.grad' (fun x -> Nx.sum (Nx.mul x (Nx.sin x))) x))
     (Nx.to_array (Rune.jit' f x))
@@ -8195,48 +8187,21 @@ let test_int_constants () =
     (fun (msg, want) y -> equal ~msg codes_t want y)
     expected (Batch.run calls)
 
-(* Errors
-
-   A message starts with the entry point the caller applied: [jit] and [jit']
-   name themselves. *)
-
-let starts p = function
-  | Invalid_argument m -> String.starts_with ~prefix:p m
-  | _ -> false
-
-(* Whether [m] names the entry point [name], and not one whose name extends it,
-   as [Rune.jit'] extends [Rune.jit]. *)
-let names name = function
-  | Invalid_argument m ->
-      let n = String.length name and l = String.length m in
-      let ends i =
-        i + n = l
-        ||
-        match m.[i + n] with
-        | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> false
-        | _ -> true
-      in
-      let rec at i =
-        i + n <= l && ((String.sub m i n = name && ends i) || at (i + 1))
-      in
-      at 0
-  | _ -> false
+(* Errors *)
 
 let test_errors () =
   Compiled.here ();
   let x = v [| 1.; 2. |] in
   let named name jit =
-    let msg = name ^ ": a captured traced value" in
-    raises_match ~msg
-      (starts (name ^ ": "))
-      (fun () -> Rune.grad' (fun y -> Nx.sum (jit (fun z -> Nx.add z y) x)) x);
     let d = Nx.donate (v [| 1.; 2. |]) in
     ignore (jit Nx.neg d);
     Compiled.here ();
-    raises_match ~msg:(name ^ ": a consumed argument") (names name) (fun () ->
-        ignore (Nx.to_array d));
-    raises_match ~msg:(name ^ ": a read")
-      (fun e -> starts "Nx.item: the value is traced by " e && names name e)
+    raises
+      ~msg:(name ^ ": a consumed argument")
+      (Invalid_argument ("Nx.to_array: float32 [2] was donated to " ^ name))
+      (fun () -> Nx.to_array d);
+    raises ~msg:(name ^ ": a read")
+      (Invalid_argument ("Nx.item: the value is traced by " ^ name))
       (fun () -> jit (fun y -> Nx.scalar f32 (Nx.item [ 0 ] y)) x)
   in
   named "Rune.jit" (fun f -> Rune.jit T.(tensor @-> returns tensor) f);

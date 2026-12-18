@@ -1444,10 +1444,7 @@ let iterated_tests =
           let check msg g =
             let expected = raised (fun () -> g a) in
             let got = raised (fun () -> compiled (fun () -> Rune.jit' g a)) in
-            match (expected, got) with
-            | Ok e, Ok g -> equal ~msg (close ()) e g
-            | Error e, Error g -> equal ~msg string e g
-            | _ -> fail (msg ^ ": one raised, the other did not")
+            equal ~msg (result (close ()) string) expected got
           in
           check "value" (newton_from ~max start);
           check "grad" (Rune.grad' f);
@@ -1509,12 +1506,11 @@ let compiled_tests =
     test "jit of grad of a linear solve whose iterate runs out of steps raises"
       (fun () ->
         let f = Rune.grad pair (solved_loss ~linear_solve:(cg ~max:1)) in
-        let message g =
-          match g (spd (), rhs ()) with
-          | _ -> "no failure"
-          | exception Invalid_argument m -> m
-        in
-        equal string (message f)
+        let message g = require_error (raised (fun () -> g (spd (), rhs ()))) in
+        let expected = message f in
+        starts_with ~prefix:"Rune.iterate: until is still false after max = 1 "
+          expected;
+        equal string expected
           (compiled (fun () -> message (Rune.jit pair_to_pair f))));
     test "jit of grad is eager grad" (fun () ->
         let root a =
