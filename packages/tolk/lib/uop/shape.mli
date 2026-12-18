@@ -756,9 +756,12 @@ val invalid_gate : Ops.Upat.t
 (** [invalid_gate] matches [where cond x i] with [i] the constant
     {!Ops.invalid}, naming its sources ["cond"], ["x"] and ["i"]. *)
 
-val pm_remove_invalid : (unit, Ops.t) Ops.Pattern_matcher.t
-(** [pm_remove_invalid] replaces each {!Ops.invalid} that a gate or a stack
-    holds by [0] of the holder's type, once the gates have been read. *)
+val pm_data_invalid : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_data_invalid] keeps each gate outermost: an operation on a gated value
+    moves inside its gate, an operation other than a comparison on
+    {!Ops.invalid} is invalid, a load through an invalid index reads its
+    alternative, or 0, and a store through one writes nothing.
+    {!symbolic_simple} runs it before its other rules. *)
 
 val fits : Ops.t -> Dtype.value -> bool
 (** [fits x v] is [true] unless [x] is of a signed integer type that does not

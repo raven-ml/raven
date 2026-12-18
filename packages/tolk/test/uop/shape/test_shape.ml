@@ -18,7 +18,6 @@ let () =
          Construction.programs;
          Rules.values;
          Rules.invalid_gate;
-         Rules.pm_remove_invalid;
          Rules.fits;
          Rules.symbolic_simple;
          Rules.commutative;

@@ -14,7 +14,7 @@ from tinygrad import Tensor, dtypes
 from tinygrad.codegen.opt import Opt, OptOps
 from tinygrad.codegen.late.gater import pm_move_gates_from_index
 from tinygrad.dtype import Invalid
-from tinygrad.helpers import Target
+from tinygrad.helpers import Context, Target
 from tinygrad.renderer.cstyle import ClangRenderer, CUDARenderer
 from tinygrad.uop.ops import AxisType, KernelInfo, Ops, UOp, graph_rewrite
 
@@ -40,11 +40,18 @@ KERNELS = {
         Tensor.empty(3, 2, 3, 3, device="CPU"), padding=1))[-1]), CPU),
     "pad_cuda": (lambda: kernels(Tensor.empty(30, device="CPU").pad((2, 1)) + 1)[-1], CUDA),
     "sum_group": (lambda: kernels(Tensor.empty(4096, device="CPU").sum())[-1], CUDA),
+    "pad_long_emulated": (lambda: kernels(Tensor.empty(8, dtype=dtypes.int64, device="CPU").reshape(2, 4).pad(((1, 0), (0, 0))).contiguous())[-1], CPU),
 }
+
+# The settings each kernel compiles under: an emulated long's word offset is
+# computed from its gated index.
+SETTINGS = {"pad_long_emulated": {"EMULATED_DTYPES": "long"}}
 
 
 def declare(name, kernel, renderer):
-    def given(): return stage("move gates from index", kernel(), renderer)
+    def given():
+        with Context(**SETTINGS.get(name, {})):
+            return stage("move gates from index", kernel(), renderer)
     def moved(): return move(given())
     given.__name__, moved.__name__ = name, f"{name}_moved"
     graph(given)
@@ -83,6 +90,12 @@ def cases():
         ("shrink_load", UOp(Ops.SHRINK, src=(buf, gated(g, i), UOp.const(4))).load()),
         ("shrink_store", UOp(Ops.SHRINK, src=(buf, gated(g, i), UOp.const(4))).store(x)),
         ("comparison_gate", at(buf, gated(i < 32, i)).load()),
+        # a gated index ordered after a store, and a gated index gated again
+        ("gated_after", at(buf, gated(g, i).after(at(buf, j).store(one))).load()),
+        ("nested_gate", at(buf, gated(h, gated(g, i))).load()),
+        ("nested_gate_after", at(buf, gated(h, gated(g, i).after(at(buf, j).store(one)))).load()),
+        # an index computed from a gated index, as an emulated long's word
+        ("offset_index", at(buf, gated(g, i) * 2 + 1).load()),
         ("half_load", at(half, gated(g, i)).load()),
         ("gated_load_kept", at(buf, gated(g, i)).load(UOp.const(0.0, dtypes.float), g)),
         ("valid_index_kept", at(buf, i).load()),

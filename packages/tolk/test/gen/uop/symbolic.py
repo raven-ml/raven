@@ -79,7 +79,7 @@ FILES = {
         "test_payne_hanek_reduction_bug", "test_commutative_work", "test_consts_go_last_right_away",
         "test_consts_go_last", "test_where_same_fold", "test_where_const_fold", "test_depth_2_const_fold"}),
     "null/test_uops.py": (test_uops, {
-        "test_remove_invalid_stack_lanes", "test_cast_folds", "test_remove_intermediate_cast",
+        "test_cast_folds", "test_remove_intermediate_cast",
         "test_safe_cast_using_bounds", "test_cmp_self_folding_multidim"}),
     "null/test_graph_rewrite.py": (test_graph_rewrite, {"test_const_folding"}),
     "null/test_dtype_weak.py": (test_dtype_weak, {

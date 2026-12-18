@@ -15,7 +15,6 @@ let matcher = function
   | "pm_simplify_valid" -> Symbolic.pm_simplify_valid
   | "pm_move_where_on_load" -> Symbolic.pm_move_where_on_load
   | "pm_drop_and_clauses" -> Symbolic.pm_drop_and_clauses
-  | "pm_remove_invalid" -> Shape.pm_remove_invalid
   | "pm_clean_up_group_sink" -> Symbolic.pm_clean_up_group_sink
   | "sym+pm_move_where_on_load" ->
       Ops.Pattern_matcher.append Symbolic.sym Symbolic.pm_move_where_on_load

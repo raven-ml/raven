@@ -11,17 +11,26 @@ let case file cell =
 
 (* Kernels recorded by gen/codegen/late/gater.py: padding reads through gated
    indices, on the CPU and on CUDA; a convolution with padding; a CUDA sum whose
-   partial sums go through workgroup memory under a gated store. *)
-let kernels = [ "pad"; "pad_value"; "conv"; "pad_cuda"; "sum_group" ]
+   partial sums go through workgroup memory under a gated store; a padding of
+   emulated longs, whose words' offsets are computed from a gated index. *)
+let kernels =
+  [ "pad"; "pad_value"; "conv"; "pad_cuda"; "sum_group"; "pad_long_emulated" ]
 
 let kernel name =
   Golden.graph (name ^ "_moved.golden") (fun () ->
       move (Golden.sink (name ^ ".golden")))
 
 (* Generated accesses: a load or a store through an index of one to three
-   indices, each a variable or a variable gated by one of two gates, the load
-   possibly selected under a gate. *)
-type index = Plain of int | Gated of int * int
+   indices, the load possibly selected under a gate. An index is a variable,
+   possibly gated by one of two gates or a negation, and a gated variable is
+   possibly gated again, offset as an emulated wide element's word, or ordered
+   after a store. *)
+type index =
+  | Plain of int
+  | Gated of int * index
+  | Offset of index
+  | After of index
+
 type access = { indices : index list; store : bool; select : int option }
 
 let g = Ops.variable ~dtype:Bool "g" (`Bool false) (`Bool true)
@@ -33,14 +42,18 @@ let idx n =
     (`Int (Bigint.of_int 63))
 
 let x = Ops.variable ~dtype:Float32 "x" (`Float (-1.)) (`Float 1.)
-let buf = Shape.param ~shape:[ Int 64 ] 0 Float32
+
+(* Twice the indices' range, for the offset words. *)
+let buf = Shape.param ~shape:[ Int 128 ] 0 Float32
+
+let rec index_of = function
+  | Plain n -> idx n
+  | Gated (gate, i) -> Ops.where gates.(gate) (index_of i) Ops.invalid
+  | Offset i -> Ops.O.((index_of i * int 2) + int 1)
+  | After i -> Ops.after (index_of i) [ Ops.store (Ops.index buf [ idx 1 ]) x ]
 
 let access { indices; store; select } =
-  let index = function
-    | Plain n -> idx n
-    | Gated (gate, n) -> Ops.where gates.(gate) (idx n) Ops.invalid
-  in
-  let at = Ops.index buf (List.map index indices) in
+  let at = Ops.index buf (List.map index_of indices) in
   if store then Ops.store at x
   else
     let l = Ops.load at [] in
@@ -48,12 +61,21 @@ let access { indices; store; select } =
 
 let index =
   let open Gen in
+  let gate = int_range 0 2 in
+  let plain = map (fun n -> Plain n) (int_range 0 1) in
+  let gated =
+    let+ gate = gate and+ i = plain in
+    Gated (gate, i)
+  in
   frequency
     [
-      (1, map (fun n -> Plain n) (int_range 0 1));
-      ( 3,
-        let+ gate = int_range 0 2 and+ n = int_range 0 1 in
-        Gated (gate, n) );
+      (1, plain);
+      (3, gated);
+      ( 1,
+        let+ outer = gate and+ i = gated in
+        Gated (outer, i) );
+      (1, map (fun i -> Offset i) gated);
+      (1, map (fun i -> After i) gated);
     ]
 
 let sink_of ~indices =
@@ -68,6 +90,7 @@ let sink_of ~indices =
 
 let graph_pp ppf u = Format.pp_print_string ppf (Graph.to_string u)
 let accesses = Gen.with_pp graph_pp (sink_of ~indices:(Gen.int_range 1 3))
+let one_index = Gen.with_pp graph_pp (sink_of ~indices:(Gen.constant 1))
 
 (* Accesses of one index, which the interpreter evaluates, with values of the
    gates, the indices and the stored value. *)
@@ -89,7 +112,7 @@ let evaluated =
     (pair (sink_of ~indices:(constant 1)) binding)
 
 let write = triple int int Dtypes.value
-let elements = Array.init 64 (fun i -> `Float (Float.of_int i +. 0.5))
+let elements = Array.init 128 (fun i -> `Float (Float.of_int i +. 0.5))
 
 let vars b =
   [
@@ -108,22 +131,25 @@ let computed b u =
   ( List.map (Interpreter.eval ~vars ~buffers) loads,
     Interpreter.writes ~vars ~buffers u )
 
+(* Whether [a] is a gated value, [where g i invalid]. *)
+let gated_value a = Ops.op a = Op.Where && Ops.is_invalid (Ops.nth a 2)
+
+(* Whether a node under [u] satisfies [f]. *)
+let reaches f u = List.exists f (Ops.toposort ~calls:Enter u)
+
 (* Whether an access of [u] reads through an index whose gate fails at [b]. *)
 let gate_fails b u =
-  List.exists
+  reaches
     (fun a ->
-      Ops.op a = Op.Where
-      && Ops.is_invalid (Ops.nth a 2)
+      gated_value a
       && Interpreter.eval ~vars:(vars b) (Ops.nth a 0) = `Bool false)
-    (Ops.toposort ~calls:Enter u)
+    u
 
 (* A load or a store through an index whose first index is gated by an invalid
    alternative, which no target renders. *)
 let gated_first_index u =
   let first_gated p =
-    match Ops.src p with
-    | _ :: i :: _ -> Ops.op i = Op.Where && Ops.is_invalid (Ops.nth i 2)
-    | _ -> false
+    match Ops.src p with _ :: i :: _ -> gated_value i | _ -> false
   in
   match (Ops.op u, Ops.src u) with
   | Op.Load, [ p ] | Op.Store, [ p; _ ] ->
@@ -195,6 +221,26 @@ let converted_selections =
 let gated_accesses u =
   List.filter gated_first_index (Ops.toposort ~calls:Enter u)
 
+(* Whether [u] gates a gated value again, computes an offset from one, or orders
+   one after a store. *)
+let gated_twice = reaches (fun a -> gated_value a && gated_value (Ops.nth a 1))
+
+let offset_gated =
+  reaches (fun a -> Ops.op a = Op.Mul && List.exists gated_value (Ops.src a))
+
+let after_gated =
+  reaches (fun a -> Ops.op a = Op.After && gated_value (Ops.nth a 0))
+
+(* The loads and stores of [u] whose address holds {!Ops.invalid}, which no
+   target renders. *)
+let invalid_addresses u =
+  let invalid_address a =
+    match (Ops.op a, Ops.src a) with
+    | (Op.Load | Op.Store), p :: _ -> reaches Ops.is_invalid p
+    | _ -> false
+  in
+  List.filter invalid_address (Ops.toposort ~calls:Enter u)
+
 (* A selection of a gated load converted to another type, [where g (cast l) a],
    read where the gate fails and holds: the moved load computes the selection,
    for an alternative [a] that the load's own type holds and for one it does
@@ -247,10 +293,23 @@ let pm_move_gates_from_index =
         (fun u ->
           cover "an access reads through a gated first index"
             (gated_accesses u <> []);
+          cover "an access reads through a gate gated again" (gated_twice u);
           equal (list Uops.uop) [] (gated_accesses (move u)));
+      prop "leaves no invalid value in the address of an access of one index"
+        one_index (fun u ->
+          cover "an address gates a gated index again" (gated_twice u);
+          cover "an address offsets a gated index" (offset_gated u);
+          cover "an address orders a gated index after a store" (after_gated u);
+          equal (list Uops.uop) [] (invalid_addresses (move u)));
+      cases "leaves no invalid value in an address of each kernel" ~id:Fun.id
+        kernels (fun name ->
+          equal (list Uops.uop) []
+            (invalid_addresses (move (Golden.sink (name ^ ".golden")))));
       prop "keeps each load's value and each store's writes" evaluated
         (fun (u, b) ->
           cover "an access reads where its gate fails" (gate_fails b u);
+          cover "an address offsets a gated index" (offset_gated u);
+          cover "an address orders a gated index after a store" (after_gated u);
           equal
             (pair (list Dtypes.const) (list write))
             (computed b u)

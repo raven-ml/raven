@@ -27,60 +27,78 @@
 26 Ops.CONST dtypes.weakint [] 4
 27 Ops.SHRINK dtypes.f32 [1, 8, 26]
 28 Ops.LOAD dtypes.f32 [27]
-29 Ops.STORE dtypes.void [27, 24]
-30 Ops.CONST dtypes.weakint [] 32
-31 Ops.CMPLT dtypes.bool [7, 30]
-32 Ops.WHERE dtypes.weakint [31, 7, 5]
-33 Ops.INDEX dtypes.f32 [1, 32]
-34 Ops.LOAD dtypes.f32 [33]
-35 Ops.PARAM dtypes.f16 [0] ParamArg(slot=1, dtype=dtypes.f16)
-36 Ops.INDEX dtypes.f16 [35, 8]
-37 Ops.LOAD dtypes.f16 [36]
-38 Ops.CONST dtypes.weakfloat [] 0.0
-39 Ops.CAST dtypes.f32 [38] dtypes.f32
-40 Ops.LOAD dtypes.f32 [22, 39, 3]
-41 Ops.INDEX dtypes.f32 [1, 7]
-42 Ops.LOAD dtypes.f32 [41]
-43 Ops.WHERE dtypes.f32 [3, 24, 5]
-44 Ops.STORE dtypes.void [41, 43]
-45 Ops.LOAD dtypes.f32 [41, 39, 3]
-46 Ops.WHERE dtypes.f32 [3, 45, 5]
-47 Ops.CONST dtypes.weakfloat [] 2.5
-48 Ops.CAST dtypes.f32 [47] dtypes.f32
-49 Ops.WHERE dtypes.f32 [3, 45, 48]
-50 Ops.WHERE dtypes.f32 [3, 45, 47]
-51 Ops.WHERE dtypes.f32 [3, 45, 24]
-52 Ops.CAST dtypes.f64 [45] dtypes.f64
-53 Ops.CAST dtypes.f64 [24] dtypes.f64
-54 Ops.WHERE dtypes.f64 [3, 52, 53]
-55 Ops.PARAM dtypes.f64 [2] ParamArg(slot=-1, dtype=dtypes.f64, vmin_vmax=(-1.0, 1.0), name="y", addrspace=AddrSpace.ALU)
-56 Ops.CAST dtypes.f32 [55] dtypes.f32
-57 Ops.WHERE dtypes.f32 [3, 45, 56]
-58 Ops.CAST dtypes.f64 [57] dtypes.f64
-59 Ops.WHERE dtypes.f64 [3, 52, 55]
-60 Ops.CONST dtypes.weakfloat [] -0.5
-61 Ops.CAST dtypes.f64 [60] dtypes.f64
-62 Ops.WHERE dtypes.f64 [3, 52, 61]
-63 Ops.WHERE dtypes.f64 [3, 52, 60]
-64 Ops.INDEX dtypes.f16 [35, 7]
-65 Ops.CAST dtypes.f16 [38] dtypes.f16
-66 Ops.LOAD dtypes.f16 [64, 65, 3]
-67 Ops.CAST dtypes.f32 [66] dtypes.f32
-68 Ops.WHERE dtypes.f32 [3, 67, 24]
-69 Ops.CONST dtypes.bool [] False
-70 Ops.CMPEQ dtypes.bool [3, 69]
-71 Ops.LOAD dtypes.f32 [41, 39, 70]
-72 Ops.WHERE dtypes.f32 [3, 24, 71]
-73 Ops.WHERE dtypes.f32 [3, 5, 71]
-74 Ops.WHERE dtypes.f32 [14, 45, 24]
-75 Ops.WHERE dtypes.f32 [3, 42, 24]
-76 Ops.CMPEQ dtypes.bool [14, 69]
-77 Ops.LOAD dtypes.f32 [41, 39, 76]
-78 Ops.WHERE dtypes.f32 [3, 24, 77]
-79 Ops.WHERE dtypes.f32 [3, 23, 24]
-80 Ops.WHERE dtypes.weakint [70, 7, 5]
-81 Ops.INDEX dtypes.f32 [1, 80]
-82 Ops.LOAD dtypes.f32 [81]
-83 Ops.WHERE dtypes.f32 [3, 24, 82]
-84 Ops.SINK dtypes.void [10, 13, 17, 19, 21, 23, 25, 28, 29, 34, 37, 40, 42, 44, 46, 49, 50, 51, 54, 57, 58, 59, 62, 63, 68, 72, 73, 74, 75, 78, 79, 83]
+29 Ops.EXPAND dtypes.f32 [24, 26]
+30 Ops.STORE dtypes.void [27, 29]
+31 Ops.CONST dtypes.weakint [] 32
+32 Ops.CMPLT dtypes.bool [7, 31]
+33 Ops.WHERE dtypes.weakint [32, 7, 5]
+34 Ops.INDEX dtypes.f32 [1, 33]
+35 Ops.LOAD dtypes.f32 [34]
+36 Ops.INDEX dtypes.f32 [1, 4]
+37 Ops.STORE dtypes.void [36, 12]
+38 Ops.AFTER dtypes.weakint [8, 37]
+39 Ops.INDEX dtypes.f32 [1, 38]
+40 Ops.LOAD dtypes.f32 [39]
+41 Ops.WHERE dtypes.weakint [14, 8, 5]
+42 Ops.INDEX dtypes.f32 [1, 41]
+43 Ops.LOAD dtypes.f32 [42]
+44 Ops.WHERE dtypes.weakint [14, 38, 5]
+45 Ops.INDEX dtypes.f32 [1, 44]
+46 Ops.LOAD dtypes.f32 [45]
+47 Ops.CONST dtypes.weakint [] 2
+48 Ops.MUL dtypes.weakint [8, 47]
+49 Ops.CONST dtypes.weakint [] 1
+50 Ops.ADD dtypes.weakint [48, 49]
+51 Ops.INDEX dtypes.f32 [1, 50]
+52 Ops.LOAD dtypes.f32 [51]
+53 Ops.PARAM dtypes.f16 [0] ParamArg(slot=1, dtype=dtypes.f16)
+54 Ops.INDEX dtypes.f16 [53, 8]
+55 Ops.LOAD dtypes.f16 [54]
+56 Ops.CONST dtypes.weakfloat [] 0.0
+57 Ops.CAST dtypes.f32 [56] dtypes.f32
+58 Ops.LOAD dtypes.f32 [22, 57, 3]
+59 Ops.INDEX dtypes.f32 [1, 7]
+60 Ops.LOAD dtypes.f32 [59]
+61 Ops.WHERE dtypes.f32 [3, 24, 5]
+62 Ops.STORE dtypes.void [59, 61]
+63 Ops.LOAD dtypes.f32 [59, 57, 3]
+64 Ops.WHERE dtypes.f32 [3, 63, 5]
+65 Ops.CONST dtypes.weakfloat [] 2.5
+66 Ops.CAST dtypes.f32 [65] dtypes.f32
+67 Ops.WHERE dtypes.f32 [3, 63, 66]
+68 Ops.WHERE dtypes.f32 [3, 63, 65]
+69 Ops.WHERE dtypes.f32 [3, 63, 24]
+70 Ops.CAST dtypes.f64 [63] dtypes.f64
+71 Ops.CAST dtypes.f64 [24] dtypes.f64
+72 Ops.WHERE dtypes.f64 [3, 70, 71]
+73 Ops.PARAM dtypes.f64 [2] ParamArg(slot=-1, dtype=dtypes.f64, vmin_vmax=(-1.0, 1.0), name="y", addrspace=AddrSpace.ALU)
+74 Ops.CAST dtypes.f32 [73] dtypes.f32
+75 Ops.WHERE dtypes.f32 [3, 63, 74]
+76 Ops.CAST dtypes.f64 [75] dtypes.f64
+77 Ops.WHERE dtypes.f64 [3, 70, 73]
+78 Ops.CONST dtypes.weakfloat [] -0.5
+79 Ops.CAST dtypes.f64 [78] dtypes.f64
+80 Ops.WHERE dtypes.f64 [3, 70, 79]
+81 Ops.WHERE dtypes.f64 [3, 70, 78]
+82 Ops.INDEX dtypes.f16 [53, 7]
+83 Ops.CAST dtypes.f16 [56] dtypes.f16
+84 Ops.LOAD dtypes.f16 [82, 83, 3]
+85 Ops.CAST dtypes.f32 [84] dtypes.f32
+86 Ops.WHERE dtypes.f32 [3, 85, 24]
+87 Ops.CONST dtypes.bool [] False
+88 Ops.CMPEQ dtypes.bool [3, 87]
+89 Ops.LOAD dtypes.f32 [59, 57, 88]
+90 Ops.WHERE dtypes.f32 [3, 24, 89]
+91 Ops.WHERE dtypes.f32 [3, 5, 89]
+92 Ops.WHERE dtypes.f32 [14, 63, 24]
+93 Ops.WHERE dtypes.f32 [3, 60, 24]
+94 Ops.CMPEQ dtypes.bool [14, 87]
+95 Ops.LOAD dtypes.f32 [59, 57, 94]
+96 Ops.WHERE dtypes.f32 [3, 24, 95]
+97 Ops.WHERE dtypes.f32 [3, 23, 24]
+98 Ops.WHERE dtypes.weakint [88, 7, 5]
+99 Ops.INDEX dtypes.f32 [1, 98]
+100 Ops.LOAD dtypes.f32 [99]
+101 Ops.WHERE dtypes.f32 [3, 24, 100]
+102 Ops.SINK dtypes.void [10, 13, 17, 19, 21, 23, 25, 28, 30, 35, 40, 43, 46, 52, 55, 58, 60, 62, 64, 67, 68, 69, 72, 75, 76, 77, 80, 81, 86, 90, 91, 92, 93, 96, 97, 101]
 

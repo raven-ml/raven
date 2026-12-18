@@ -162,27 +162,6 @@ let invalid_gate =
           equal naming [] (namings (Ops.where cond a b)));
     ]
 
-(* pm_remove_invalid *)
-
-let pm_remove_invalid =
-  let removes (_, input, expected) =
-    equal uop expected (rewrite Shape.pm_remove_invalid input)
-  in
-  group "pm_remove_invalid"
-    [
-      cases "replaces each invalid a gate or a stack holds by 0 of its type" ~id
-        [
-          ("an int32 gate", Shape.valid x cond, Ops.where cond x (int32 0));
-          ( "a float32 gate",
-            Shape.valid f cond,
-            Ops.where cond f (Ops.float ~dtype:Float32 0.) );
-          ( "a stack",
-            raw Stack [ a; Ops.invalid; b ],
-            raw Stack [ a; Ops.int 0; b ] );
-        ]
-        removes;
-    ]
-
 (* fits *)
 
 let fits =

@@ -2142,23 +2142,6 @@ let pm_data_invalid =
             Some (match src x with _ :: alt :: _ -> alt | _ -> const_v x zero));
       ])
 
-let pm_remove_invalid =
-  pm (fun () ->
-      [
-        rule (Upat.named "w" invalid_gate) (fun m ->
-            let w = m "w" in
-            Some (replace w ~src:[ m "cond"; m "x"; const_v w zero ]));
-        rule (Upat.op Op.Stack ~name:"s") (fun m ->
-            let s = m "s" in
-            if not (List.exists is_invalid (src s)) then None
-            else
-              let zero_invalid x =
-                if is_invalid x then const ~dtype:(dtype s) (`Int Bigint.zero)
-                else x
-              in
-              Some (replace s ~src:(List.map zero_invalid (src s))));
-      ])
-
 (* A selection by a constant is the branch it picks; a weak constant picked by a
    committed selection is committed to the selection's type. *)
 let fold_const_where gate c0 c1 w =

@@ -2367,7 +2367,6 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
         lift ren.extra_matcher;
         lift pm_vector_constants;
         lift Linearizer.pm_split_ends;
-        lift Shape.pm_remove_invalid;
       ]
   in
   let sink =
