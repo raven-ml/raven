@@ -12,6 +12,18 @@
 open Windtrap
 open Io_support
 
+let load path =
+  Nx_io_unix.load path Nx_io.Image.decode |> Result.error_to_failure
+
+let image bytes = Nx_io.Image.decode ~name:"image" (Rig.Buffer.of_string bytes)
+let decode bytes = image bytes |> Result.error_to_failure
+let refuses ?naming bytes = fails ~path:"image" ?naming (fun () -> image bytes)
+
+let encode_png ?dpi ?srgb x =
+  Nx_io.to_string (Nx_io.Image.encode_png ?dpi ?srgb x)
+
+let encode_jpeg x = Nx_io.to_string (Nx_io.Image.encode_jpeg x)
+
 (* The pixels of the fixture image [name], as gen/generate.py states them. *)
 let expected name =
   let npy = Filename.remove_extension name ^ ".npy" in
@@ -429,11 +441,7 @@ let png_law =
         && Option.exists
              (fun t -> Array.length t = Array.length p.palette / 3)
              p.trns);
-      let path = file ~suffix:".png" (png_file p) in
-      equal packed
-        (Nx.P (pixels p))
-        (Nx.P
-           (Nx_io_unix.load path Nx_io.Image.decode |> Result.error_to_failure)))
+      equal packed (Nx.P (pixels p)) (Nx.P (decode (png_file p))))
 
 (* JPEG *)
 
@@ -600,28 +608,13 @@ let images =
          whatever the extension"
         ~id:Fun.id [ ".png"; ".jpg"; ".JPEG"; ".bmp"; "" ] (fun ext ->
           let x = Nx.full Nx.uint8 [| 4; 4; 3 |] 7 in
-          let png = temp_file ~suffix:ext () in
-          let jpeg = temp_file ~suffix:ext () in
-          let reference = temp_file ~suffix:".jpg" () in
-          Nx_io_unix.save png (Nx_io.Image.encode_png x)
-          |> Result.error_to_failure;
-          Nx_io_unix.save jpeg (Nx_io.Image.encode_jpeg x)
-          |> Result.error_to_failure;
-          Nx_io_unix.save reference (Nx_io.Image.encode_jpeg x)
-          |> Result.error_to_failure;
+          let png = saved ext (fun x -> Nx_io.Image.encode_png x) x in
+          let jpeg = saved ext Nx_io.Image.encode_jpeg x in
+          let reference = encode_jpeg x in
           equal string (encode_png x) (read png);
-          equal string (read reference) (read jpeg);
-          equal packed (Nx.P x)
-            (Nx.P
-               (Nx_io_unix.load png Nx_io.Image.decode
-               |> Result.error_to_failure));
-          equal packed
-            (Nx.P
-               (Nx_io_unix.load reference Nx_io.Image.decode
-               |> Result.error_to_failure))
-            (Nx.P
-               (Nx_io_unix.load jpeg Nx_io.Image.decode
-               |> Result.error_to_failure)));
+          equal string reference (read jpeg);
+          equal packed (Nx.P x) (Nx.P (load png));
+          equal packed (Nx.P (decode reference)) (Nx.P (load jpeg)));
       cases "a shape the format does not hold is refused before the save writes"
         ~id:fst
         [
@@ -669,14 +662,8 @@ let images =
       cases "a JPEG of 65535 rows or columns, its largest, loads back" ~id:fst
         [ ("rows", [| 65535; 1; 1 |]); ("columns", [| 1; 65535; 1 |]) ]
         (fun (_, shape) ->
-          let path = temp_file ~suffix:".jpg" () in
-          Nx_io_unix.save path
-            (Nx_io.Image.encode_jpeg (Nx.full Nx.uint8 shape 7))
-          |> Result.error_to_failure;
-          equal (array int) shape
-            (Nx.shape
-               (Nx_io_unix.load path Nx_io.Image.decode
-               |> Result.error_to_failure)));
+          let jpeg = encode_jpeg (Nx.full Nx.uint8 shape 7) in
+          equal (array int) shape (Nx.shape (decode jpeg)));
     ]
 
 let decoding =
@@ -699,8 +686,7 @@ let decoding =
               filters = [| 0 |];
             }
           in
-          let path = file (png_file p) in
-          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Image.decode));
+          refuses (png_file p));
       cases
         "files other encoders wrote load with the file's channels, as Pillow \
          decodes them"
@@ -742,10 +728,7 @@ let decoding =
             ])
         (fun (name, tolerance) ->
           let expected = expected name in
-          let x =
-            Nx_io_unix.load (fixture name) Nx_io.Image.decode
-            |> Result.error_to_failure
-          in
+          let x = load (fixture name) in
           equal ~msg:"shape" (array int) (Nx.shape expected) (Nx.shape x);
           at_most ~msg:"largest error" int ~than:tolerance
             (Array.fold_left Int.max 0 (errors expected x)));
@@ -767,49 +750,26 @@ let decoding =
                 let dc = ((((b + 1) * 2047) + 32768) land 0xffff) - 32768 in
                 if dc > 0 then 255 else 0)
           in
-          equal packed (Nx.P expected)
-            (Nx.P
-               (Nx_io_unix.load (fixture name) Nx_io.Image.decode
-               |> Result.error_to_failure)));
+          equal packed (Nx.P expected) (Nx.P (load (fixture name))));
       test
         "a progressive JPEG whose refinement skips 16 zeros decodes as its \
          baseline twin" (fun () ->
           equal packed
-            (Nx.P
-               (Nx_io_unix.load
-                  (fixture "jpeg_zrl_baseline.jpg")
-                  Nx_io.Image.decode
-               |> Result.error_to_failure))
-            (Nx.P
-               (Nx_io_unix.load
-                  (fixture "jpeg_zrl_progressive.jpg")
-                  Nx_io.Image.decode
-               |> Result.error_to_failure)));
+            (Nx.P (load (fixture "jpeg_zrl_baseline.jpg")))
+            (Nx.P (load (fixture "jpeg_zrl_progressive.jpg"))));
       prop "bytes after a PNG's IEND or a JPEG's EOI are ignored"
         ~examples:(List.map (fun name -> (name, read (fixture name))) ended)
         (Gen.pair (Gen.of_list ~pp:Format.pp_print_string ended) Gen.string)
         (fun (name, tail) ->
-          let path = file (read (fixture name) ^ tail) in
-          equal packed
-            (Nx.P
-               (Nx_io_unix.load (fixture name) Nx_io.Image.decode
-               |> Result.error_to_failure))
-            (Nx.P
-               (Nx_io_unix.load path Nx_io.Image.decode
-               |> Result.error_to_failure)));
+          let bytes = read (fixture name) in
+          equal packed (Nx.P (decode bytes)) (Nx.P (decode (bytes ^ tail))));
       prop "bytes after the zlib stream of a PNG's image data are ignored"
         (Gen.pair (Gen.of_list ~pp:Format.pp_print_string pngs) Gen.string)
         (fun (name, tail) ->
           cover "bytes after the stream" (tail <> "");
           let png = read (fixture name) in
           let idat = Lz.Zlib.encode_string (scanlines png) ^ tail in
-          equal packed
-            (Nx.P
-               (Nx_io_unix.load (fixture name) Nx_io.Image.decode
-               |> Result.error_to_failure))
-            (Nx.P
-               (Nx_io_unix.load (file (with_idat png idat)) Nx_io.Image.decode
-               |> Result.error_to_failure)));
+          equal packed (Nx.P (decode png)) (Nx.P (decode (with_idat png idat))));
       test
         "a PNG whose scanlines take more than 1032 times its image data is \
          refused at its header, and one at that bound at its inflate" (fun () ->
@@ -869,10 +829,7 @@ at: invalid PNG zlib stream: 0 bytes of scanlines, the image has 8256|});
               ^ be32 0,
               "invalid PNG chunk length" ) );
         ]
-        (fun (_, (png, naming)) ->
-          let path = file png in
-          fails ~path ~naming (fun () ->
-              Nx_io_unix.load path Nx_io.Image.decode));
+        (fun (_, (png, naming)) -> refuses ~naming png);
       cases "a checksum that does not match fails" ~id:fst
         [
           ("a chunk's CRC-32", flip_byte (read (fixture "png_filters.png")) 30);
@@ -881,9 +838,7 @@ at: invalid PNG zlib stream: 0 bytes of scanlines, the image has 8256|});
             let z = Lz.Zlib.encode_string (scanlines png) in
             with_idat png (xor_byte z (String.length z - 1) 1) );
         ]
-        (fun (_, png) ->
-          let path = file png in
-          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Image.decode));
+        (fun (_, png) -> refuses png);
       cases
         "PNG image data that decompresses to other than the image's scanlines \
          fails"
@@ -896,9 +851,7 @@ at: invalid PNG zlib stream: 0 bytes of scanlines, the image has 8256|});
         (fun (_, change) ->
           let png = read (fixture "png_filters.png") in
           let idat = Lz.Zlib.encode_string (change (scanlines png)) in
-          let path = file (with_idat png idat) in
-          fails ~path ~naming:"invalid PNG zlib stream" (fun () ->
-              Nx_io_unix.load path Nx_io.Image.decode));
+          refuses ~naming:"invalid PNG zlib stream" (with_idat png idat));
       cases
         "a progressive JPEG that sends a coefficient's bit twice or out of \
          order fails"
@@ -918,9 +871,7 @@ at: invalid PNG zlib stream: 0 bytes of scanlines, the image has 8256|});
           let b = Rig.Buffer.of_string (read (fixture name)) in
           loads_or_fails (fun () -> Nx_io.Image.decode ~name:"image" b));
       cases "a file that is neither PNG nor JPEG fails" ~id:String.escaped
-        [ ""; "GIF89a"; "\137PN" ] (fun s ->
-          let path = file s in
-          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Image.decode));
+        [ ""; "GIF89a"; "\137PN" ] (fun s -> refuses s);
       test "a directory fails, naming it" (fun () ->
           let path = temp_dir () in
           fails ~path (fun () -> Nx_io_unix.load path Nx_io.Image.decode));
@@ -958,11 +909,7 @@ at: invalid PNG zlib stream: 0 bytes of scanlines, the image has 8256|});
                (Nx.create Nx.uint8 [| n; n; 3 |] (Array.make (n * n * 3) 7)))
           |> Result.error_to_failure;
           let y, grew =
-            grown Rig.host
-              (fun () ->
-                Nx_io_unix.load path Nx_io.Image.decode
-                |> Result.error_to_failure)
-              (fun x -> Nx.neg (Nx.donate x))
+            grown Rig.host (fun () -> load path) (fun x -> Nx.neg (Nx.donate x))
           in
           less ~msg:"no memory of the result's size" int ~than:(n * n * 3) grew;
           equal (array int) [| 249 |]
@@ -1035,25 +982,17 @@ let png_encoding =
           in
           Law.round_trip
             (Testable.contramap (fun x -> Nx.P x) packed)
-            string save
-            (fun p ->
-              Nx_io_unix.load p Nx_io.Image.decode |> Result.error_to_failure)
-            x);
+            string save load x);
       test "an image whose file takes several IDAT chunks returns" (fun () ->
           let random = Random.State.make [| 0x6e78 |] in
           let noise =
             Nx.init Nx.uint8 [| 600; 640; 3 |] (fun _ ->
                 Random.State.int random 256)
           in
-          let path = temp_file ~suffix:".png" () in
-          Nx_io_unix.save path (Nx_io.Image.encode_png noise)
-          |> Result.error_to_failure;
+          let path = saved ".png" (fun x -> Nx_io.Image.encode_png x) noise in
           greater ~msg:"IDAT chunks" int ~than:1
             (List.length (chunk_data "IDAT" (read path)));
-          equal packed (Nx.P noise)
-            (Nx.P
-               (Nx_io_unix.load path Nx_io.Image.decode
-               |> Result.error_to_failure)));
+          equal packed (Nx.P noise) (Nx.P (load path)));
       test
         "an image in host memory saves holding about 3 MiB beyond it, no copy \
          of it" (fun () ->
@@ -1070,10 +1009,7 @@ let png_encoding =
             (fun () ->
               Nx_io_unix.save path (Nx_io.Image.encode_png x)
               |> Result.error_to_failure);
-          equal (array int) [| 2048; 2048; 4 |]
-            (Nx.shape
-               (Nx_io_unix.load path Nx_io.Image.decode
-               |> Result.error_to_failure)));
+          equal (array int) [| 2048; 2048; 4 |] (Nx.shape (load path)));
       test "leaves its image's memory to the image's next donation" (fun () ->
           let n = 256 in
           (* An image made from OCaml data, in memory of its own. *)
@@ -1105,11 +1041,9 @@ let jpeg_encoding =
               [ 0x22; 0x11; 0x11 ] ) );
         ]
         (fun (_, (c, expected_tables, sampling)) ->
-          let path = temp_file ~suffix:".jpg" () in
-          Nx_io_unix.save path
-            (Nx_io.Image.encode_jpeg (Nx.zeros Nx.uint8 [| 16; 16; c |]))
-          |> Result.error_to_failure;
-          let segs = segments (read path) in
+          let segs =
+            segments (encode_jpeg (Nx.zeros Nx.uint8 [| 16; 16; c |]))
+          in
           let frame =
             match List.assoc_opt 0xc0 segs with
             | Some f -> f
@@ -1137,12 +1071,7 @@ let jpeg_encoding =
           cover "one row" (h = 1);
           cover "whole blocks" (h mod 8 = 0 && w mod 8 = 0);
           cover "a partial block" (h mod 8 <> 0 || w mod 8 <> 0);
-          let path = temp_file ~suffix:".jpg" () in
-          Nx_io_unix.save path (Nx_io.Image.encode_jpeg x)
-          |> Result.error_to_failure;
-          let back =
-            Nx_io_unix.load path Nx_io.Image.decode |> Result.error_to_failure
-          in
+          let back = decode (encode_jpeg x) in
           equal (array int) (Nx.shape x) (Nx.shape back);
           at_most float_exact ~than:(grey_bound h w) (rms x back));
       test "smooth colour images return with this baseline's mean errors"
@@ -1153,14 +1082,7 @@ let jpeg_encoding =
             List.map
               (fun (h, w, ramp) ->
                 let x = smooth h w ramp in
-                let path = temp_file ~suffix:".jpg" () in
-                Nx_io_unix.save path (Nx_io.Image.encode_jpeg x)
-                |> Result.error_to_failure;
-                let e =
-                  errors x
-                    (Nx_io_unix.load path Nx_io.Image.decode
-                    |> Result.error_to_failure)
-                in
+                let e = errors x (decode (encode_jpeg x)) in
                 Float.of_int (Array.fold_left ( + ) 0 e)
                 /. Float.of_int (Array.length e))
               [

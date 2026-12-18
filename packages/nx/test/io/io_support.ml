@@ -156,11 +156,6 @@ let resident_pages path =
    refused before it writes raises its own exception. *)
 let unwritten encode = encode (fun _ -> failwith "the encoder wrote")
 
-(* The PNG encoder's file as a string. *)
-let encode_png ?dpi ?srgb x =
-  Nx_io.to_string (Nx_io.Image.encode_png ?dpi ?srgb x)
-
-
 (* [saved suffix save x] is a new file of [suffix] that [save x] wrote. *)
 let saved suffix save x =
   let path = temp_file ~suffix () in
