@@ -1058,7 +1058,7 @@ let spans (module G : Gpu) () =
     in
     match spans with
     | [ (start, stop) ] ->
-        let error = G.clock_error ~since:(t1 - opened) in
+        let error = G.clock_error t ~since:(t1 - opened) in
         at_least int ~msg:(what ^ ": the span's start") ~than:(t0 - error)
           start;
         at_most int ~msg:(what ^ ": the span's stop") ~than:(t1 + error) stop;
@@ -1110,10 +1110,10 @@ let spans_after_measure (module G : Gpu) () =
   let opened = Rig_clock.now () in
   G.with_ @@ fun t ->
   let s, buffers, args = Rig_gpu_support.prepare t.d [ G.spin t ~ns:spin_ns ] in
-  let within = within t.d ~opened ~lasts:spin_ns G.clock_error in
+  let within = within t.d ~opened ~lasts:spin_ns (G.clock_error t) in
   let within what = within what (fun () -> Rig.submit s ~buffers ~args) in
   within "at open";
-  let drifts = G.clock_error ~since:drift_ns > G.clock_error ~since:0 in
+  let drifts = G.clock_error t ~since:drift_ns > G.clock_error t ~since:0 in
   if drifts then begin
     Unix.sleepf (Float.of_int drift_ns /. 1e9);
     within "as the clock drifts"
@@ -1140,7 +1140,7 @@ let spans_after_stop (module G : Gpu) () =
   let s, buffers, args =
     Rig_gpu_support.prepare ~fixed:uses t.d [ G.copy_words t ~dst ~src ]
   in
-  let within = within t.d ~opened ~lasts:0 G.clock_error in
+  let within = within t.d ~opened ~lasts:0 (G.clock_error t) in
   let within what = within what (fun () -> Rig.submit s ~buffers ~args) in
   let spun = ref None in
   raises Exit (fun () ->

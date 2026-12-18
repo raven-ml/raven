@@ -992,6 +992,9 @@ external made_c : int -> int = "caml_rig_cuda_made" [@@noalloc]
 external backdate_measure_c : int -> unit = "caml_rig_cuda_backdate_measure"
 [@@noalloc]
 
+external measure_round_trip_c : int -> int = "caml_rig_cuda_measure_round_trip"
+[@@noalloc]
+
 (* [room] never answers RIG_GROW, so rig asks no growth. *)
 let grow _ = Rig_edge.Grown
 
@@ -1012,6 +1015,7 @@ let set_ceiling g n =
   set_ceiling_c g.self n
 
 let backdate_measure g = backdate_measure_c g.self
+let measure_round_trip g = measure_round_trip_c g.self
 
 (* The load placed every function, and an entry makes nothing slow. *)
 let prepare _ _ ~still_ms:_ = true

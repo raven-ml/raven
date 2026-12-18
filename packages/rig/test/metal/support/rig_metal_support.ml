@@ -162,7 +162,7 @@ let copy_words t ~dst ~src =
 
 (* rig_metal.mli: a value's times are its command buffers' [GPUStartTime]
    and [GPUEndTime], on the host's clock. *)
-let clock_error ~since:_ = 0
+let clock_error _ ~since:_ = 0
 
 (* Times on the host's clock need no measure. *)
 let age _ = false

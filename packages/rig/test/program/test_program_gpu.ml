@@ -156,7 +156,7 @@ let timed (module Gpu : Gpu) () =
     let t0 = Rig_clock.now () in
     let times = G.time p { inputs; ints = [||] } in
     let t1 = Rig_clock.now () in
-    let error = Gpu.clock_error ~since:(t1 - opened) in
+    let error = Gpu.clock_error t ~since:(t1 - opened) in
     equal int ~msg:"one per step" 1 (Array.length times);
     at_least int ~msg:"the step's time" ~than:0 times.(0);
     at_most int ~msg:"the step's time" ~than:(t1 - t0 + (2 * error)) times.(0)

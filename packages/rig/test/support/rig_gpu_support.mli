@@ -436,11 +436,11 @@ module type Conformance = sig
   (** [spin t ~ns] is work on [t]'s first queue that runs at least [ns]
       nanoseconds. *)
 
-  val clock_error : since:int -> int
-  (** [clock_error ~since] is the most, in nanoseconds, by which a span of the
-      GPU's work lies outside the host's clock times around its submit and
-      its wait, [since] nanoseconds after the device opened, from its
-      driver's interface. *)
+  val clock_error : t -> since:int -> int
+  (** [clock_error t ~since] is the most, in nanoseconds, by which a span of
+      [t]'s work lies outside the host's clock times around its submit and its
+      wait, [since] nanoseconds after the device opened, from its driver's
+      interface. It is read once the span's times are converted. *)
 
   val age : t -> bool
   (** [age t] makes [t] measure its clock against the host's again at its next

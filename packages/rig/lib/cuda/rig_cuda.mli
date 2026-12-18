@@ -281,18 +281,19 @@ val capability : t -> Rig_cuda_abi.t
     clock, in value order, as {!Rig_edge.section-calls} requires of [settle]. A
     failed conversion loses the device.
 
-    The device measures its clock against the host's when it opens, and
-    again in a timed [rig_cuda_submit] that finds the last measure 8 s old.
-    A measure records a reference event on a stream of the device's own
-    between two readings of the host's clock, asking CUDA until the event
-    has completed, eight times, and keeps the closest; while that is over
-    10 µs it tries again, up to sixteen times. An event's time is its
-    elapsed time since the reference, a float of milliseconds, plus the
-    host's time at the reference. A time is thus within half the closest
-    round trip of the host's clock, 5 µs once a round trip within 10 µs is
-    seen, plus the GPU timer's rate error since the measure, plus half a
-    float step at its distance from the reference, half a microsecond
-    within 8 s.
+    The device measures its clock against the host's when it opens, and again in
+    a timed [rig_cuda_submit] that finds the last measure 8 s old. A measure
+    records a reference event on a stream of the device's own between two
+    readings of the host's clock, asking CUDA until the event has completed,
+    eight times, and keeps the closest; while that is over 10 µs it tries again,
+    up to sixteen times. An event's time is its elapsed time since the
+    reference, a float of milliseconds, plus the host's time at the reference. A
+    time is thus within half the closest round trip of the host's clock, 5 µs
+    once a round trip within 10 µs is seen, plus the GPU timer's rate error
+    since the measure, plus half a float step at its distance from the
+    reference, half a microsecond within 8 s. A round trip waits for the
+    device's turn while another program's work holds the GPU: over a millisecond
+    on an sm_89 that one keeps busy.
 
     {2:launches Launches}
 
@@ -629,3 +630,9 @@ val backdate_measure : t -> unit
     measure 8 s old and measures again. Until then a time converted against it
     lies 8 s early, held at the end of the value converted before it. The
     program runs no other call of [g] meanwhile. Nothing once [g] is stopped. *)
+
+val measure_round_trip : t -> int
+(** [measure_round_trip g] is the closest round trip, in nanoseconds, of [g]'s
+    last measure of its clock ({!section-work}): its times lie within half of it
+    of the host's clock, plus the errors that section states. It is [0] once [g]
+    is stopped. The program runs no other call of [g] meanwhile. *)

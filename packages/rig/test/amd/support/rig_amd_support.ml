@@ -181,17 +181,17 @@ let copy_words t ~dst ~src =
   w
 
 (* rig_amd.mli, through KFD: "5 us once a measure within the bound is taken,
-   plus the line's rate error over the time since the latest measure, at
-   most 62.5 ms. That rate error is at most 10 us over the measures'
-   distance, 10 ppm, and the clock's own until they are a second apart."
-   The clock's own is taken within the same 10 ppm. A time through KFD also
-   holds the constant's error: half the round trip through the compute queue
-   it came from, taken as within 20 us (15 us on an R9700), plus the 5 us of
-   the read within the bound it was taken against. With no
-   kernel driver the device measures at open only, by such a round trip,
-   taken as within 10 us as CUDA's is, plus the clock's rate error since
+   plus the line's rate error over the time since the latest measure, at most
+   62.5 ms. That rate error is at most 10 us over the measures' distance, 10
+   ppm, and the clock's own until they are a second apart." The clock's own is
+   taken within the same 10 ppm. A time through KFD also holds the constant's
+   error: half the round trip through the compute queue it came from, taken as
+   within 20 us (15 us on an R9700), plus the 5 us of the read within the bound
+   it was taken against. With no kernel driver the device measures at open only,
+   by such a round trip, taken as within 10 us since no other program's work
+   shares a GPU that no kernel driver holds, plus the clock's rate error since
    open. *)
-let clock_error ~since =
+let clock_error _ ~since =
   if driverless () then 5_000 + (since / 100_000)
   else 5_000 + 625 + 10_000 + 5_000
 

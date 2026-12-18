@@ -338,7 +338,7 @@ let copy_words t ~dst ~src =
    10 ppm, and the timer's own until they are a second apart." The timer's
    own is taken within the same 10 ppm. Over PCI the device reads the timer
    at open only ({!Rig_nv.Registers}), and drifts at that rate since. *)
-let clock_error ~since =
+let clock_error _ ~since =
   match path () with
   | Some Pci -> 5_000 + (since / 100_000)
   | Some Kernel | None -> 5_000 + 625

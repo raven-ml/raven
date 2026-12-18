@@ -1181,7 +1181,7 @@ let spans_after_measure () =
           Rig.Point.wait (S.submit_work t [ S.spin t ~ns:spin_ns ]))
     in
     let t1 = Rig_clock.now () in
-    let error = S.clock_error ~since:(t1 - opened) in
+    let error = S.clock_error t ~since:(t1 - opened) in
     match
       List.filter_map
         (function

@@ -234,13 +234,16 @@ let copy_words t ~dst ~src =
   in
   w
 
-(* rig_cuda.mli: "within half the closest round trip of the host's clock,
-   5 us once a round trip within 10 us is seen, plus the GPU timer's rate
-   error since the measure, plus half a float step at its distance from the
-   reference, half a microsecond within 8 s". The timer's rate error, which
-   the interface leaves to the GPU, is taken within 10 ppm, twice the 5.8 ppm
-   measured on kimchi's sm_89, over at most the time since open. *)
-let clock_error ~since = 5_500 + (since / 100_000)
+(* rig_cuda.mli: "within half the closest round trip of the host's clock [...],
+   plus the GPU timer's rate error since the measure, plus half a float step at
+   its distance from the reference, half a microsecond within 8 s". The closest
+   round trip is the last measure's: over 10 us where another program's work
+   holds the GPU through every try, as a reference event waits for the device's
+   turn. The timer's rate error, which the interface leaves to the GPU, is taken
+   within 10 ppm, twice the 5.8 ppm measured on kimchi's sm_89, over at most the
+   time since open. *)
+let clock_error t ~since =
+  ((Rig_cuda.measure_round_trip t.g + 1) / 2) + 500 + (since / 100_000)
 
 (* rig_cuda.mli: a timed submit that finds the device's last measure 8 s old
    measures again, and [backdate_measure] dates that measure 8 s back. *)

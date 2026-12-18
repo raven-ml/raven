@@ -523,14 +523,14 @@ struct device {
   CUevent done[2];     /* the latest part of a stream another one waits for */
   CUevent ended;       /* the end of the last value, for the other stream */
   CUevent waited;      /* the foreign waits of the value being submitted */
-  /* Times: a stream that runs nothing but references; the reference event
-     and the host's time at it; the event a measure records into; the
-     stamps; every timed value up to [converted] converted, and the timed
-     values whose times are still to write; and the end of the last value
-     converted. */
+  /* Times: a stream that runs nothing but references; the reference event,
+     the host's time at it and the round trip it lies within; the event a
+     measure records into; the stamps; every timed value up to [converted]
+     converted, and the timed values whose times are still to write; and the
+     end of the last value converted. */
   CUstream clock;
   CUevent reference, trial;
-  uint64_t reference_ns;
+  uint64_t reference_ns, reference_trip;
   struct stamp stamps[STAMPS];
   uint64_t converted, unconverted, last_end;
   unsigned int groups[3], threads[3]; /* a launch's most along x, y, z */
@@ -656,6 +656,7 @@ static CUresult refer(struct device *d) {
     d->reference = d->trial;
     d->trial = e;
     d->reference_ns = before + took / 2;
+    d->reference_trip = took;
   }
   return s;
 }
@@ -2178,6 +2179,13 @@ value caml_rig_cuda_backdate_measure(value v_self) {
   struct device *d = Device_val(v_self);
   if (d != NULL) d->reference_ns -= REFERENCE_NS;
   return Val_unit;
+}
+
+/* The round trip of [v_self]'s last measure of its clock, in nanoseconds;
+   0 once stopped. */
+value caml_rig_cuda_measure_round_trip(value v_self) {
+  struct device *d = Device_val(v_self);
+  return Val_long(d == NULL ? 0 : (intnat)d->reference_trip);
 }
 
 /* The runs [v_self]'s submits played through a graph and the launches
