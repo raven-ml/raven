@@ -64,13 +64,15 @@ let prefixes = Gen.of_list ~pp:quoted [ "#"; "%%"; "//" ]
 (* A comment's text, which may hold digits, separators and prefixes. *)
 let comment = Gen.string_of ~size:(Gen.int_range 0 40) (Gen.char_range ' ' '~')
 
-(* Floats read *)
+let encode ?sep x = Nx_io.to_string (Nx_io.Text.encode ?sep x)
+let name = "data.txt"
 
-(* [read_float s] is the float64 that [Text.decode] reads from the field [s]. *)
-let read_float s =
-  (Nx.to_array
-     (Nx_io_unix.load (file s) (Nx_io.Text.decode Nx.float64)
-     |> Result.error_to_failure)).(0)
+let decode ?sep ?comments ?skiprows dt s =
+  Nx_io.Text.decode ?sep ?comments ?skiprows dt ~name (Rig.Buffer.of_string s)
+
+let fields ?sep dt s = Nx.to_array (decode ?sep dt s |> Result.error_to_failure)
+
+(* Floats read *)
 
 (* [exact m ~base k] is the decimal digits of [m base^k], computed a digit at a
    time, so that a literal states a value with no rounding. *)
@@ -162,12 +164,7 @@ let floats_read =
          to the bit" (fun () ->
           let python_floats = Lazy.force python_floats in
           let literals = List.map fst python_floats in
-          let path = file (String.concat "\n" literals ^ "\n") in
-          let read =
-            Nx.to_array
-              (Nx_io_unix.load path (Nx_io.Text.decode Nx.float64)
-              |> Result.error_to_failure)
-          in
+          let read = fields Nx.float64 (String.concat "\n" literals ^ "\n") in
           let wrong =
             List.concat
               (List.mapi
@@ -193,17 +190,14 @@ let floats_read =
           cover "the largest, whose midpoint rounds to infinity"
             (x = Float.max_float);
           let d, e = midpoint x in
-          let path =
-            file
-              (Printf.sprintf "%se%d\n%s1e%d\n%s9e%d\n" d e d (e - 1) (below d)
-                 (e - 1))
+          let text =
+            Printf.sprintf "%se%d\n%s1e%d\n%s9e%d\n" d e d (e - 1) (below d)
+              (e - 1)
           in
           let even = Int64.(equal (logand (bits_of_float x) 1L) 0L) in
           equal (elements D.Float64)
             [| (if even then x else up); up; x |]
-            (Nx.to_array
-               (Nx_io_unix.load path (Nx_io.Text.decode Nx.float64)
-               |> Result.error_to_failure)));
+            (fields Nx.float64 text));
       cases
         "a float field reads as the float64 nearest its value, a tie as the \
          even one"
@@ -239,10 +233,10 @@ let floats_read =
           ("its negation", ("-" ^ threshold, Float.neg_infinity));
         ]
         (fun (_, (s, expected)) ->
-          equal (elements D.Float64) [| expected |] [| read_float s |]);
+          equal (elements D.Float64) [| expected |] (fields Nx.float64 s));
     ]
 
-let loads =
+let decoded =
   group "Text.decode"
     [
       prop
@@ -251,30 +245,24 @@ let loads =
         (Gen.quad text_cases separators prefixes (Gen.pair comment comment))
         (fun ((Case (dt, _, _, _) as c), sep, prefix, (header, footer)) ->
           let commented x =
-            prefix ^ header ^ "\n" ^ encode_txt ~sep x ^ prefix ^ footer ^ "\n"
+            prefix ^ header ^ "\n" ^ encode ~sep x ^ prefix ^ footer ^ "\n"
           in
           Law.round_trip (as_text dt) string commented
             (fun s ->
-              Nx_io.Text.decode ~name:"bytes" ~sep ~comments:prefix dt
-                (Rig.Buffer.of_string s)
-              |> Result.error_to_failure)
+              decode ~sep ~comments:prefix dt s |> Result.error_to_failure)
             (Nx.unpack dt (value c)));
       test
         "a file numpy's savetxt wrote, with comment lines and CRLF line ends, \
-         loads and saves back as its rows, its floats in %.18e notation from \
-         their exact value" (fun () ->
-          let numpy = fixture "savetxt.txt" and path = temp_file () in
-          Nx_io_unix.save path
-            (Nx_io.Text.encode ~sep:","
-               (Nx_io_unix.load numpy (Nx_io.Text.decode ~sep:"," Nx.float64)
-               |> Result.error_to_failure))
-          |> Result.error_to_failure;
+         decodes and encodes back as its rows, its floats in %.18e notation \
+         from their exact value" (fun () ->
+          let text = read (fixture "savetxt.txt") in
+          let x = decode ~sep:"," Nx.float64 text |> Result.error_to_failure in
           let rows =
-            String.split_on_char '\n' (read numpy)
+            String.split_on_char '\n' text
             |> List.filter (fun l -> l <> "" && l.[0] <> '#')
             |> List.map (fun l -> String.sub l 0 (String.length l - 1) ^ "\n")
           in
-          equal string (String.concat "" rows) (read path));
+          equal string (String.concat "" rows) (encode ~sep:"," x));
       cases
         "lines are skipped, blank or commented, by the comment prefix trimmed"
         ~id:fst
@@ -296,26 +284,19 @@ let loads =
         ]
         (fun (_, (text, skiprows, comments, shape, elements)) ->
           let x =
-            Nx_io_unix.load (file text)
-              (Nx_io.Text.decode ~skiprows ~comments Nx.int32)
-            |> Result.error_to_failure
+            decode ~skiprows ~comments Nx.int32 text |> Result.error_to_failure
           in
           equal (array int) shape (Nx.shape x);
           equal (array int32) elements (Nx.to_array x));
       cases "an empty or blank comment prefix marks no line as a comment"
         ~id:(Printf.sprintf "%S") [ ""; "  " ] (fun comments ->
-          let path = file "#1\n" in
-          fails ~path ~naming:"line 1" (fun () ->
-              Nx_io_unix.load path (Nx_io.Text.decode ~comments Nx.int32)));
+          fails ~path:name ~naming:"line 1" (fun () ->
+              decode ~comments Nx.int32 "#1\n"));
       test "with the separator \"\" each line is one field" (fun () ->
-          equal (array int32) [| 12l; 3l |]
-            (Nx.to_array
-               (Nx_io_unix.load (file "12\n3\n")
-                  (Nx_io.Text.decode ~sep:"" Nx.int32)
-               |> Result.error_to_failure)));
+          equal (array int32) [| 12l; 3l |] (fields ~sep:"" Nx.int32 "12\n3\n"));
       test "a float field takes a sign, a point, an exponent or a word"
         (fun () ->
-          let path = file "+1e+3 .5 5. -2E-1 NaN -Infinity inf\n" in
+          let text = "+1e+3 .5 5. -2E-1 NaN -Infinity inf\n" in
           equal (elements D.Float64)
             [|
               1000.;
@@ -326,19 +307,11 @@ let loads =
               Float.neg_infinity;
               Float.infinity;
             |]
-            (Nx.to_array
-               (Nx_io_unix.load path (Nx_io.Text.decode Nx.float64)
-               |> Result.error_to_failure));
-          equal (array int32) [| 7l; -7l |]
-            (Nx.to_array
-               (Nx_io_unix.load (file "+7 -7\n") (Nx_io.Text.decode Nx.int32)
-               |> Result.error_to_failure)));
+            (fields Nx.float64 text);
+          equal (array int32) [| 7l; -7l |] (fields Nx.int32 "+7 -7\n"));
       test "a separator of several characters splits fields" (fun () ->
-          let path = file "1::2::3\n" in
           equal (array int) [| 1; 2; 3 |]
-            (Nx.to_array
-               (Nx_io_unix.load path (Nx_io.Text.decode ~sep:"::" Nx.int16)
-               |> Result.error_to_failure)));
+            (fields ~sep:"::" Nx.int16 "1::2::3\n"));
       cases
         "an empty field between separators other than the default fails, \
          naming its line"
@@ -352,16 +325,10 @@ let loads =
           ("at a line's end, by a tab", ("1\t2\t\n3\t4\t\n", "\t", "line 1:"));
         ]
         (fun (_, (text, sep, line)) ->
-          let path = file text in
-          fails ~naming:line ~path (fun () ->
-              Nx_io_unix.load path (Nx_io.Text.decode ~sep Nx.float32)));
+          fails ~naming:line ~path:name (fun () -> decode ~sep Nx.float32 text));
       test "a field is trimmed of blanks, whatever the separator" (fun () ->
           equal (array int32) [| 1l; 2l; 3l; 4l |]
-            (Nx.to_array
-               (Nx_io_unix.load
-                  (file " 1, 2\n3 ,\t4 \r\n")
-                  (Nx_io.Text.decode ~sep:"," Nx.int32)
-               |> Result.error_to_failure)));
+            (fields ~sep:"," Nx.int32 " 1, 2\n3 ,\t4 \r\n"));
       cases
         "a row of another length or a field out of range names its line, \
          skipped and comment lines counted"
@@ -372,25 +339,17 @@ let loads =
             ("skipped\n# a comment\n1 2\n3 256\n", "line 4:") );
         ]
         (fun (_, (text, line)) ->
-          let path = file text in
-          fails ~naming:line ~path (fun () ->
-              Nx_io_unix.load path (Nx_io.Text.decode ~skiprows:1 Nx.uint8)));
+          fails ~naming:line ~path:name (fun () ->
+              decode ~skiprows:1 Nx.uint8 text));
       cases "-0 is 0 in every unsigned dtype"
         ~id:(fun (D.Any dt) -> D.name dt)
         D.[ Any Uint4; Any Uint8; Any Uint16; Any Uint32; Any Uint64 ]
         (fun (D.Any dt) ->
-          equal (elements dt)
-            [| D.zero dt; D.zero dt |]
-            (Nx.to_array
-               (Nx_io_unix.load (file "-0 -000\n") (Nx_io.Text.decode dt)
-               |> Result.error_to_failure)));
+          equal (elements dt) [| D.zero dt; D.zero dt |] (fields dt "-0 -000\n"));
       test "a bool field is true, false or a number" (fun () ->
-          let path = file "true FALSE 0 2.5 -0.0\n" in
           equal (array bool)
             [| true; false; false; true; false |]
-            (Nx.to_array
-               (Nx_io_unix.load path (Nx_io.Text.decode Nx.bool)
-               |> Result.error_to_failure)));
+            (fields Nx.bool "true FALSE 0 2.5 -0.0\n"));
       cases "a field outside its dtype or no literal of it fails" ~id:fst
         [
           ("256 in uint8", ("1 256\n", D.Any D.Uint8));
@@ -410,102 +369,11 @@ let loads =
           ("no row", ("# only\n\n", D.Any D.Float32));
         ]
         (fun (_, (text, D.Any dt)) ->
-          let path = file text in
-          fails ~path (fun () -> Nx_io_unix.load path (Nx_io.Text.decode dt)));
+          fails ~path:name (fun () -> decode dt text));
       test "a complex dtype or a negative skiprows is refused" (fun () ->
-          let path = file "1\n" in
+          invalid ~by:"Nx_io.Text.decode" (fun () -> decode Nx.complex64 "1\n");
           invalid ~by:"Nx_io.Text.decode" (fun () ->
-              Nx_io_unix.load path (Nx_io.Text.decode Nx.complex64)
-              |> Result.error_to_failure);
-          invalid ~by:"Nx_io.Text.decode" (fun () ->
-              Nx_io_unix.load path (Nx_io.Text.decode ~skiprows:(-1) Nx.int8)
-              |> Result.error_to_failure));
-    ]
-
-let saves =
-  group "Text.encode"
-    [
-      prop "a vector or a matrix saved as text loads as itself, NaN aside"
-        text_cases (fun (Case (dt, _, _, _) as c) ->
-          let x = Nx.unpack dt (value c) in
-          covers ~empty:false ~broadcast:false c;
-          cover "a sub-byte dtype" (D.bits dt < 8);
-          Law.round_trip (as_text dt) string
-            (saved "" Nx_io.Text.encode)
-            (fun p ->
-              Nx_io_unix.load p (Nx_io.Text.decode dt)
-              |> Result.error_to_failure)
-            x);
-      cases "a value with no element writes no row, and its file does not load"
-        ~id:(fun s -> Format.asprintf "%a" Nx.pp_shape s)
-        [ [| 0 |]; [| 0; 3 |]; [| 3; 0 |] ]
-        (fun shape ->
-          let path = temp_file () in
-          Nx_io_unix.save path (Nx_io.Text.encode (Nx.zeros Nx.float32 shape))
-          |> Result.error_to_failure;
-          equal string "" (read path);
-          fails ~path (fun () ->
-              Nx_io_unix.load path (Nx_io.Text.decode Nx.float32)));
-      cases
-        "integers are written in decimal, unsigned ones as unsigned, and a \
-         bool or bit as 1 or 0"
-        ~id:fst
-        [
-          ( "bool",
-            ( "1 0",
-              fun p ->
-                Nx_io_unix.save p
-                  (Nx_io.Text.encode
-                     (Nx.create Nx.bool [| 2 |] [| true; false |]))
-                |> Result.error_to_failure ) );
-          ( "bit",
-            ( "1 0",
-              fun p ->
-                Nx_io_unix.save p
-                  (Nx_io.Text.encode
-                     (Nx.create Nx.bit [| 2 |] [| true; false |]))
-                |> Result.error_to_failure ) );
-          ( "int64",
-            ( "-9223372036854775808 9223372036854775807",
-              fun p ->
-                Nx_io_unix.save p
-                  (Nx_io.Text.encode
-                     (Nx.create Nx.int64 [| 2 |]
-                        [| Int64.min_int; Int64.max_int |]))
-                |> Result.error_to_failure ) );
-          ( "uint64",
-            ( "18446744073709551615 0",
-              fun p ->
-                Nx_io_unix.save p
-                  (Nx_io.Text.encode
-                     (Nx.create Nx.uint64 [| 2 |] [| -1L; 0L |]))
-                |> Result.error_to_failure ) );
-          ( "uint32",
-            ( "4294967295",
-              fun p ->
-                Nx_io_unix.save p
-                  (Nx_io.Text.encode (Nx.create Nx.uint32 [| 1 |] [| -1l |]))
-                |> Result.error_to_failure ) );
-          ( "int4",
-            ( "-8 7",
-              fun p ->
-                Nx_io_unix.save p
-                  (Nx_io.Text.encode (Nx.create Nx.int4 [| 2 |] [| -8; 7 |]))
-                |> Result.error_to_failure ) );
-        ]
-        (fun (_, (expected, save)) ->
-          let path = temp_file () in
-          save path;
-          equal string (expected ^ "\n") (read path));
-      test "a complex value or one of three axes is refused" (fun () ->
-          invalid ~by:"Nx_io.Text.encode" (fun () ->
-              Nx_io_unix.save (temp_file ())
-                (Nx_io.Text.encode (Nx.zeros Nx.complex128 [| 2 |]))
-              |> Result.error_to_failure);
-          invalid ~by:"Nx_io.Text.encode" (fun () ->
-              Nx_io_unix.save (temp_file ())
-                (Nx_io.Text.encode (Nx.zeros Nx.int8 [| 1; 1; 1 |]))
-              |> Result.error_to_failure));
+              decode ~skiprows:(-1) Nx.int8 "1\n"));
     ]
 
 (* Encoded text *)
@@ -579,8 +447,24 @@ let has_bound (type v s) (dt : (v, s) D.t) (vs : v array) =
   | D.Float | D.Complex | D.Boolean -> false
 
 let encoded =
+  let row dt xs () = encode (Nx.create dt [| Array.length xs |] xs) in
   group "Text.encode"
     [
+      prop "a vector or matrix round trips through text, NaN aside" text_cases
+        (fun (Case (dt, _, _, _) as c) ->
+          let x = Nx.unpack dt (value c) in
+          covers ~empty:false ~broadcast:false c;
+          cover "a sub-byte dtype" (D.bits dt < 8);
+          Law.round_trip (as_text dt) string encode
+            (fun text -> decode dt text |> Result.error_to_failure)
+            x);
+      cases "a value with no element writes no row and cannot be decoded"
+        ~id:(Format.asprintf "%a" Nx.pp_shape)
+        [ [| 0 |]; [| 0; 3 |]; [| 3; 0 |] ]
+        (fun shape ->
+          let text = encode (Nx.zeros Nx.float32 shape) in
+          equal string "" text;
+          fails ~path:name (fun () -> decode Nx.float32 text));
       prop
         "Text.encode writes one text to a file or a string, from the host or \
          another set"
@@ -596,9 +480,9 @@ let encoded =
           if placed then
             let module Mem = (val Nx.devices [ Nx_support.memory 0 ]) in
             let y = Nx.place Mem.on x in
-            equal string (encode_txt ~sep x) (encode_txt ~sep y)
+            equal string (encode ~sep x) (encode ~sep y)
           else
-            equal string (encode_txt ~sep x)
+            equal string (encode ~sep x)
               (read (saved ".txt" (Nx_io.Text.encode ~sep) x)));
       prop
         "the rows of values encoded one after another load as their \
@@ -625,39 +509,39 @@ let encoded =
         [
           ( "a float64 0-d value",
             ( "1.500000000000000000e+00\n",
-              fun () -> encode_txt (Nx.scalar Nx.float64 1.5) ) );
-          ( "no element",
-            ("", fun () -> encode_txt (Nx.zeros Nx.float32 [| 0 |])) );
+              fun () -> encode (Nx.scalar Nx.float64 1.5) ) );
           ( "a float32 NaN",
-            ("nan\n", fun () -> encode_txt (Nx.scalar Nx.float32 Float.nan)) );
+            ("nan\n", fun () -> encode (Nx.scalar Nx.float32 Float.nan)) );
           ( "a NaN of sign bit set",
-            ("nan\n", fun () -> encode_txt (Nx.scalar Nx.float64 (-.Float.nan)))
-          );
+            ("nan\n", fun () -> encode (Nx.scalar Nx.float64 (-.Float.nan))) );
           ( "the infinities",
             ( "inf -inf\n",
-              fun () ->
-                encode_txt
-                  (Nx.create Nx.float64 [| 2 |]
-                     [| Float.infinity; Float.neg_infinity |]) ) );
-          ( "bools",
-            ( "1 0\n",
-              fun () -> encode_txt (Nx.create Nx.bool [| 2 |] [| true; false |])
-            ) );
+              row Nx.float64 [| Float.infinity; Float.neg_infinity |] ) );
+          ("bools", ("1 0\n", row Nx.bool [| true; false |]));
+          ("bits", ("1 0\n", row Nx.bit [| true; false |]));
+          ("int4", ("-8 7\n", row Nx.int4 [| -8; 7 |]));
+          ( "int64 bounds",
+            ( "-9223372036854775808 9223372036854775807\n",
+              row Nx.int64 [| Int64.min_int; Int64.max_int |] ) );
+          ("the largest uint32", ("4294967295\n", row Nx.uint32 [| -1l |]));
+          ( "uint64 bounds",
+            ("18446744073709551615 0\n", row Nx.uint64 [| -1L; 0L |]) );
           ( "the largest uint64",
-            ( "18446744073709551615\n",
-              fun () -> encode_txt (Nx.create Nx.uint64 [| 1 |] [| -1L |]) ) );
+            ("18446744073709551615\n", row Nx.uint64 [| -1L |]) );
           ( "an int32 matrix, by commas",
             ( "1,2\n3,4\n",
               fun () ->
-                encode_txt ~sep:","
+                encode ~sep:","
                   (Nx.create Nx.int32 [| 2; 2 |] [| 1l; 2l; 3l; 4l |]) ) );
         ]
         (fun (_, (expected, encode)) -> equal string expected (encode ()));
-      test "a complex dtype or three axes are refused" (fun () ->
+      test "a complex dtype or three axes are refused before writing" (fun () ->
           invalid ~by:"Nx_io.Text.encode" (fun () ->
-              encode_txt (Nx.zeros Nx.complex64 [| 2 |]));
+              unwritten (Nx_io.Text.encode (Nx.zeros Nx.complex64 [| 2 |])));
           invalid ~by:"Nx_io.Text.encode" (fun () ->
-              encode_txt (Nx.zeros Nx.int8 [| 1; 1; 1 |])));
+              unwritten (Nx_io.Text.encode (Nx.zeros Nx.complex128 [| 2 |])));
+          invalid ~by:"Nx_io.Text.encode" (fun () ->
+              unwritten (Nx_io.Text.encode (Nx.zeros Nx.int8 [| 1; 1; 1 |]))));
     ]
 
-let () = exit (run "nx.io text" [ floats_read; loads; saves; encoded ])
+let () = exit (run "nx.io text" [ floats_read; decoded; encoded ])
