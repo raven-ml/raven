@@ -7142,13 +7142,14 @@ against 2.77).
     refuses keeps the unstaged splits.
   - **Groups.** Where the operand the faster workgroup axis walks is larger
     than the renderer's `l2` and the kernel's workgroups are the core's
-    tiles of rows and columns alone, the slower axis is split into groups of
-    the most tiles up to 16 that divide it, a workgroup axis too (a split
-    to `Opt.Global`, which tinygrad's `split_targets` cannot make), so that
-    the launch walks a group's tiles across the faster axis before the next
-    group: the operand stays in the L2 between them. `l2` is the RTX 5000
-    Ada's 64 MiB for sm_89 and 0 elsewhere. Only the order the workgroups
-    start in moves, so no sum's order does.
+    tiles of rows and of columns alone, more than one of each, the slower
+    axis is split into groups of the most tiles up to 16 that divide it, a
+    workgroup axis too (a split to `Opt.Global`, which tinygrad's
+    `split_targets` cannot make), so that the launch walks a group's tiles
+    across the faster axis before the next group: the operand stays in the
+    L2 between them. `l2` is the RTX 5000 Ada's 64 MiB for sm_89 and 0
+    elsewhere. Only the order the workgroups start in moves, so no sum's
+    order does.
   - **Gathered rows.** One dimension of a tile may be rows gathered through
     a row map: a term whose only read of the box's ranges is one load of
     global memory, whose own index's terms form one dimension of the box,
@@ -9968,8 +9969,9 @@ D466.
   reduce one register accumulator over all of its ranges, however many
   terms they take.
 - **tolk:** `Codegen.nest_chains`, which `Codegen.full_rewrite_to_sink`
-  applies after the expander, before `pm_reduce_local`; `Codegen.chain`,
-  `Codegen.held`.
+  applies after the expander, before `pm_reduce_local`; `Chains.chain`,
+  `Chains.held`, `Chains.cut` and `Chains.divisor`, whose blocks staging
+  keeps (D262, D497).
 - **Differs:** a float `Add` reduce whose ranges, its unrolled lanes and a
   tensor core's products counted, take more than 256 terms a thread
   becomes an inner reduce over its innermost ranges, at most 256 terms from
@@ -10615,8 +10617,9 @@ D466.
   transposed on its store into local memory).
 - **tolk:** `Heuristic.staged_product`, `Heuristic.general`;
   `Stage.product_tile`, `Stage.stages_product`, `Stage.products`,
-  `Stage.staged_products`, `Stage.deepen`, `Stage.nest` and
-  `Stage.trip_steps`, beside D262's `Stage.operands`;
+  `Stage.staged_products`, `Stage.stages_every_product`, `Stage.staging`,
+  `Stage.before`, `Stage.deepen`, `Stage.nest` and `Stage.trip_steps`,
+  beside D262's `Stage.operands`;
   `Coalesce.memory_coalescing` (an index ordered after effects);
   `Cstyle.async_bytes` and `Cstyle.cp_async`.
 - **Differs:**
@@ -10646,6 +10649,14 @@ D466.
     `cp.async.ca`, the only form of that size (`.cg` takes 16). D212's
     layout, the C-order `[K; N]` operand and every kernel with other shared
     memory stay unstaged.
+  - **Shared tiles.** A load that an earlier core or staged product of the
+    kernel copies is copied once: the later one reads that tile, which takes
+    none of its own stages' room, as a SwiGLU's two projections of one
+    input read one tile of the input. A kernel of several products halves
+    N's outputs a thread until a thread holds at most 64 accumulators over
+    them all, one blocked product's, and takes that tile only where every
+    product stages with its trips of several steps
+    (`Stage.stages_every_product`); it takes one product's tile otherwise.
   - **Reads merge.** A staged tile's reads, ordered after the next trip's
     copies, merge into vector loads as unordered reads do: 16 bytes of
     float32 a step, and pairs of 16-bit values of a core's fragments (D262).
@@ -10663,14 +10674,19 @@ D466.
   283 us against 336-341 and `stream/q8_0-64` 2.56 ms against 3.00.
   Copies of 8 bytes and a nest's trips stage the medium student's output
   projection, a sum over 4 heads of 110: perf_500's model time falls from
-  29.6-30.1 to 28.4-28.5 s.
+  29.6-30.1 to 28.4-28.5 s. Shared tiles: AION-1's SwiGLU, `silu (x·W1ᵀ) *
+  (x·W3ᵀ)` in one kernel, of 16 × 383 rows from 768 to 2048, 2.28-2.32 to
+  1.32 ms, where one product into 4096 columns takes 1.29; aion's
+  `cuda/generate/base/16` 920-946 to 778-781 ms.
 - **Pinned by:** `Tolk.Heuristic`'s `a product laid out along its reduce`
   (`is staged where the renderer copies asynchronously`, `is not staged
   laid out along its columns, or on sm_75`) and `a contraction laid out
   along its reduce` on sm_75; the Stage suite's `stages_product ›
   products in registers in trips of several steps …` (over 110 in
   copies of 8 bytes too) and `a product summed over heads of 110 copies
-  runs of 8 bytes …`, and their race checks, and the Stage suite's `sources`
+  runs of 8 bytes …`, and their race checks, and `a load two products read
+  is copied once`; `Tolk.Heuristic`'s `on sm_89 two products of one input
+  take the staged tile, each at 8 by 4 a thread`; the Stage suite's `sources`
   (`bf16_2048.cu`, `f16_padded.cu`,
   merged reads); `Tolk.Coalesce › memory_coalescing › loads at indices ordered
   after a store merge as at their values, at` (every row); the tolk bench's
@@ -10678,7 +10694,8 @@ D466.
   `stream/q8_0-64` rows and rune's
   `Cuda/matmul-float32-transposed-16384x440x1320`,
   `Cuda/matmul-float32-input-gradient-16384x1320x440` and
-  `Cuda/matmul-float32-merged-heads-16384x4x110x440` on fudge.
+  `Cuda/matmul-float32-merged-heads-16384x4x110x440` on fudge; aion's
+  `cuda/generate/base/16`.
 
 ## D498. A GPU's contraction pads an axis 4 does not divide, to upcast it
 
