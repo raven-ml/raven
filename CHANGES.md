@@ -1016,6 +1016,7 @@ The changes most ported code meets:
   Labels and ids are `int64`, where alpha3 took `int32` or any integer dtype.
 - `Metric.tracker`, `eval`, `binary_accuracy` and `Weighted` are removed.
   `Metric.precision Macro` is ``Metric.precision ~average:`Macro``.
+  `precision`, `recall` and `f1` count class indices directly, without one-hot arrays.
 - `Data.batches` and `batches2` replace `Data.t` and cut arrays into a `Seq.t`
   of views. A shuffled epoch takes the dataset in an `Nx.Rng.permutation`'s
   order.

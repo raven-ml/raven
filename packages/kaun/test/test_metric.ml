@@ -316,6 +316,16 @@ let metrics =
     };
   ]
 
+let micro =
+  [
+    {
+      name = "precision";
+      f = (fun p l -> Metric.precision ~average:`Micro p l);
+    };
+    { name = "recall"; f = (fun p l -> Metric.recall ~average:`Micro p l) };
+    { name = "f1"; f = (fun p l -> Metric.f1 ~average:`Micro p l) };
+  ]
+
 let computes_on_host () =
   let device = software () in
   let module S = (val Nx.devices [ device ]) in
@@ -333,7 +343,7 @@ let computes_on_host () =
       let value, uploaded = received device (fun () -> m.f p l) in
       equal ~msg:m.name float_exact (m.f (predictions b) (labels b)) value;
       equal ~msg:(m.name ^ ": bytes placed on the device") int 0 uploaded)
-    metrics;
+    (metrics @ micro);
   let scores = Nx.create Nx.float64 [| 4 |] [| 0.1; 0.4; 0.35; 0.8 |] in
   let binary = Nx.create Nx.int64 [| 4 |] [| 0L; 0L; 1L; 1L |] in
   let s = Nx.place S.on scores and l = Nx.place S.on binary in
@@ -349,16 +359,6 @@ let raises_prefixed fn f =
     (function Invalid_argument m -> String.starts_with ~prefix m | _ -> false)
     f
 
-let classifiers =
-  [
-    ("accuracy", fun p l -> ignore (Metric.accuracy p l));
-    ("top_k_accuracy", fun p l -> ignore (Metric.top_k_accuracy ~k:1 p l));
-    ("confusion_matrix", fun p l -> ignore (Metric.confusion_matrix p l));
-    ("precision", fun p l -> ignore (Metric.precision p l));
-    ("recall", fun p l -> ignore (Metric.recall p l));
-    ("f1", fun p l -> ignore (Metric.f1 p l));
-  ]
-
 (* Predictions' shape and the labels. *)
 let bad_inputs =
   [
@@ -369,16 +369,16 @@ let bad_inputs =
   ]
 
 let refusal_rows =
-  List.concat_map
-    (fun (fn, f) ->
-      List.map
-        (fun (why, shape, ls) ->
-          let labels = Nx.create Nx.int64 [| Array.length ls |] in
-          ( fn ^ ", " ^ why,
-            fn,
-            fun () -> f (Nx.zeros Nx.float64 shape) (labels ls) ))
-        bad_inputs)
-    classifiers
+  let rows suffix m =
+    List.map
+      (fun (why, shape, ls) ->
+        let labels = Nx.create Nx.int64 [| Array.length ls |] in
+        ( m.name ^ suffix ^ ", " ^ why,
+          m.name,
+          fun () -> m.f (Nx.zeros Nx.float64 shape) (labels ls) ))
+      bad_inputs
+  in
+  List.concat_map (rows "") metrics @ List.concat_map (rows " micro") micro
 
 let auc_refusals =
   let s xs = Nx.create Nx.float64 [| Array.length xs |] xs in

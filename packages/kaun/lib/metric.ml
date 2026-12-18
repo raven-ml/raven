@@ -17,7 +17,7 @@ let shape_str s =
 
 (* Validates the [[...; classes]] predictions / class-index labels convention
    and returns the class count with the labels as a flat row-major array. *)
-let check_predictions ~fn predictions labels =
+let check_predictions ~fn predictions (labels : Nx.host Nx.int64_t) =
   let shape = Nx.shape predictions in
   let rank = Array.length shape in
   if rank < 1 then invalid_argf fn "predictions must have rank >= 1";
@@ -30,23 +30,38 @@ let check_predictions ~fn predictions labels =
   if labels_shape <> batch_shape then
     invalid_argf fn "labels shape %s does not match predictions batch shape %s"
       (shape_str labels_shape) (shape_str batch_shape);
-  let flat = Nx.to_array labels in
-  if Array.length flat = 0 then invalid_argf fn "there are no examples";
-  Array.iter
-    (fun l ->
-      if Int64.compare l 0L < 0 || Int64.compare l (Int64.of_int classes) >= 0
-      then invalid_argf fn "label %Ld is out of range [0;%d]" l (classes - 1))
-    flat;
+  Nx.Host.read labels @@ fun labels ->
+  let n = Bigarray.Array1.dim labels in
+  if n = 0 then invalid_argf fn "there are no examples";
+  let flat =
+    Array.init n (fun i ->
+        let l = labels.{i} in
+        if l < 0L || l >= Int64.of_int classes then
+          invalid_argf fn "label %Ld is out of range [0;%d]" l (classes - 1);
+        Int64.to_int l)
+  in
   (classes, flat)
 
 let fraction correct = Nx.item [] (Nx.mean (Nx.cast Nx.float64 correct))
 
 (* Accuracy *)
 
-let accuracy predictions labels =
+let classify ~fn predictions labels =
   let predictions = host predictions and labels = host labels in
-  let _ = check_predictions ~fn:"accuracy" predictions labels in
-  fraction (Nx.equal (Nx.argmax ~axis:(-1) predictions) labels)
+  let classes, labels = check_predictions ~fn predictions labels in
+  (classes, labels, Nx.argmax ~axis:(-1) predictions)
+
+let iter_classes labels (predicted : Nx.host Nx.int64_t) f =
+  Nx.Host.read predicted @@ fun guesses ->
+  Array.iteri (fun i label -> f label (Int64.to_int guesses.{i})) labels
+
+let accuracy_for ~fn predictions labels =
+  let _, labels, predicted = classify ~fn predictions labels in
+  let correct = ref 0 in
+  iter_classes labels predicted (fun l p -> if l = p then incr correct);
+  float_of_int !correct /. float_of_int (Array.length labels)
+
+let accuracy predictions labels = accuracy_for ~fn:"accuracy" predictions labels
 
 let top_k_accuracy ~k predictions labels =
   let fn = "top_k_accuracy" in
@@ -64,75 +79,54 @@ let top_k_accuracy ~k predictions labels =
   in
   fraction (Nx.less_s higher (Int32.of_int k))
 
-(* Confusion-matrix metrics *)
-
-(* Flat row-major [classes * classes] counts; row = label, column = predicted
-   class. *)
-let confusion_counts ~fn predictions labels =
-  let predictions = host predictions and labels = host labels in
-  let classes, labels = check_predictions ~fn predictions labels in
-  let predicted = Nx.to_array (Nx.argmax ~axis:(-1) predictions) in
-  let counts = Array.make (classes * classes) 0 in
-  Array.iteri
-    (fun i l ->
-      let cell = (Int64.to_int l * classes) + Int64.to_int predicted.(i) in
-      counts.(cell) <- counts.(cell) + 1)
-    labels;
-  (classes, counts)
+(* Classification scores *)
 
 let confusion_matrix predictions labels =
-  let classes, counts =
-    confusion_counts ~fn:"confusion_matrix" predictions labels
+  let classes, labels, predicted =
+    classify ~fn:"confusion_matrix" predictions labels
   in
+  let counts = Array.make (classes * classes) 0 in
+  iter_classes labels predicted (fun l p ->
+      let cell = (l * classes) + p in
+      counts.(cell) <- counts.(cell) + 1);
   Nx.create Nx.int32 [| classes; classes |] (Array.map Int32.of_int counts)
-
-(* Per-class true positives, true instances (row sums) and predicted instances
-   (column sums). *)
-let class_counts ~fn predictions labels =
-  let classes, counts = confusion_counts ~fn predictions labels in
-  let tp = Array.make classes 0 in
-  let actual = Array.make classes 0 in
-  let predicted = Array.make classes 0 in
-  for l = 0 to classes - 1 do
-    for p = 0 to classes - 1 do
-      let c = counts.((l * classes) + p) in
-      actual.(l) <- actual.(l) + c;
-      predicted.(p) <- predicted.(p) + c;
-      if l = p then tp.(l) <- tp.(l) + c
-    done
-  done;
-  (tp, actual, predicted)
 
 let ratio num den =
   if den = 0 then 0.0 else float_of_int num /. float_of_int den
 
-(* Combines per-class scores [nums.(c) / dens.(c)], zero on an empty
-   denominator. *)
-let averaged average nums dens =
+let score ~fn average per_class predictions labels =
   match average with
-  | `Micro ->
-      ratio (Array.fold_left ( + ) 0 nums) (Array.fold_left ( + ) 0 dens)
+  | `Micro -> accuracy_for ~fn predictions labels
   | `Macro ->
-      let classes = Array.length nums in
+      (* Only the diagonal and the row and column sums are needed. *)
+      let classes, labels, guesses = classify ~fn predictions labels in
+      let tp = Array.make classes 0 in
+      let actual = Array.make classes 0 in
+      let predicted = Array.make classes 0 in
+      iter_classes labels guesses (fun l p ->
+          actual.(l) <- actual.(l) + 1;
+          predicted.(p) <- predicted.(p) + 1;
+          if l = p then tp.(l) <- tp.(l) + 1);
       let sum = ref 0.0 in
       for c = 0 to classes - 1 do
-        sum := !sum +. ratio nums.(c) dens.(c)
+        sum := !sum +. per_class tp.(c) actual.(c) predicted.(c)
       done;
       !sum /. float_of_int classes
 
 let precision ?(average = `Macro) predictions labels =
-  let tp, _, predicted = class_counts ~fn:"precision" predictions labels in
-  averaged average tp predicted
+  score ~fn:"precision" average
+    (fun tp _ predicted -> ratio tp predicted)
+    predictions labels
 
 let recall ?(average = `Macro) predictions labels =
-  let tp, actual, _ = class_counts ~fn:"recall" predictions labels in
-  averaged average tp actual
+  score ~fn:"recall" average
+    (fun tp actual _ -> ratio tp actual)
+    predictions labels
 
 let f1 ?(average = `Macro) predictions labels =
-  let tp, actual, predicted = class_counts ~fn:"f1" predictions labels in
-  averaged average
-    (Array.map (fun n -> 2 * n) tp)
-    (Array.map2 ( + ) actual predicted)
+  score ~fn:"f1" average
+    (fun tp actual predicted -> ratio (2 * tp) (actual + predicted))
+    predictions labels
 
 (* Ranking *)
 

@@ -32,6 +32,10 @@ LayerNorm/layer-norm-8x512x512	alloc_words	exact	3205
 Linear/linear-fwd	alloc_words	exact	236
 Linear/linear-fwd-bwd	alloc_words	exact	2896
 Lora/llama-train-step-compiled	alloc_words	exact	32474
+Metric/macro-F1-8x512	alloc_words	batch=1024	n=20	1.909e+03	1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03 1.909e+03
+Metric/macro-F1-8x512	wall_time	batch=1024	n=20	5.568e-06	5.440e-06 5.441e-06 5.456e-06 5.486e-06 5.543e-06 5.555e-06 5.559e-06 5.560e-06 5.563e-06 5.566e-06 5.571e-06 5.577e-06 5.577e-06 5.597e-06 5.608e-06 5.616e-06 5.677e-06 5.682e-06 5.713e-06 5.804e-06
+Metric/micro-F1-8x512	alloc_words	exact	338
+Metric/micro-F1-8x512	wall_time	batch=2048	n=20	1.778e-06	1.756e-06 1.756e-06 1.758e-06 1.759e-06 1.760e-06 1.761e-06 1.771e-06 1.775e-06 1.775e-06 1.778e-06 1.779e-06 1.780e-06 1.781e-06 1.782e-06 1.783e-06 1.787e-06 1.788e-06 1.789e-06 1.798e-06 1.810e-06
 TrainStep/sgd-train-step	alloc_words	exact	15645
 TrainStep/train-step	alloc_words	exact	23085
 

@@ -344,6 +344,9 @@ let () =
     Rune.jit Nx.Ptree.(tensor @-> returns tensor) (fun q -> attend_grad q)
   in
 
+  let scores = Nx.Rng.normal ~key:(Nx.Rng.key 1) Nx.float32 [| 8; 512 |] in
+  let labels = Nx.create Nx.int64 [| 8 |] (Array.init 8 Int64.of_int) in
+
   let budgets =
     [
       Thumper.Budget.no_slower_than 0.05; Thumper.Budget.no_more_alloc_than 0.01;
@@ -386,6 +389,13 @@ let () =
           Thumper.bench "causal sinks 8x256x64" (fun () -> attend ~sinks aq);
           Thumper.bench "causal sinks 8x256x64 grad" (fun () ->
               attend_grad ~sinks aq);
+        ];
+      Thumper.group "Metric"
+        [
+          Thumper.bench "macro F1 8x512" (fun () ->
+              Kaun.Metric.f1 scores labels);
+          Thumper.bench "micro F1 8x512" (fun () ->
+              Kaun.Metric.f1 ~average:`Micro scores labels);
         ];
       Thumper.group "Lora"
         [
