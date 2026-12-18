@@ -8,7 +8,7 @@
 open Ops
 open Shape
 
-(* Parallel lowering and compilation *)
+(* Kernels to compile *)
 
 (* [computable d r ast] raises {!Device.Uncomputable} where a node of the kernel
    [ast], a launch's members and the functions it calls included, has a data
@@ -37,10 +37,9 @@ let get_call_to_compile targets c =
   | Op.Sink, Kernel _ ->
       (* A kernel's parameters name no device: it runs on its call's first
          storage argument's, as the engine launches it. *)
+      let first = List.nth_opt (Hcq2.get_call_arg_uops c) 0 in
       let d =
-        match
-          Option.bind (List.nth_opt (Hcq2.get_call_arg_uops c) 0) device
-        with
+        match Option.bind first device with
         | Some d -> d
         | None -> invalid_arg "a kernel's first storage needs a device"
       in
@@ -49,6 +48,8 @@ let get_call_to_compile targets c =
       computable d r ast;
       Some (ast, r)
   | _ -> None
+
+(* Collecting kernels *)
 
 type kernel = {
   name : string;
@@ -71,12 +72,12 @@ let kernels f =
   let v = Fun.protect ~finally:(fun () -> Domain.DLS.set found outer) f in
   (v, List.rev !inner)
 
-(* [prg]'s linearized sink names its kernel as optimisation named it. *)
+(* Records [prg]'s kernel where a [kernels] collects on this domain. *)
 let note prg key ast renderer =
   match (Domain.DLS.get found, arg (nth prg 0)) with
   | Some l, Kernel k ->
       l := { name = k.name; key; ast; renderer; opts = k.applied_opts } :: !l
-  | Some _, _ | None, _ -> ()
+  | _ -> ()
 
 (* What a target can run
 
@@ -183,26 +184,11 @@ let read_kernels (ren : Renderer.t) e =
   else []
 
 (* [e], a launch of the renderer [ren]'s target, as launches it can run, with
-   the threads and memory of the kernels [read] holds read already. *)
-let split_read ?lowered ~read (ren : Renderer.t) e =
+   [read] holding the threads and memory of [e]'s {!read_kernels}. *)
+let split_read ~read (ren : Renderer.t) e =
   let ms = Shape.launch_members e in
   let holding = List.filter (fun m -> holds_threads (body m)) ms in
-  let counted =
-    List.filter (fun m -> not (ren.has_local && searched (body m))) holding
-  in
-  let kernels = List.sort_uniq Ops.compare (List.map member_kernel counted) in
-  let reads = ren.has_local && List.compare_length_with kernels 1 > 0 in
-  let workgroups = ref read in
-  let workgroup b =
-    if not reads then (0, 0)
-    else
-      match List.assq_opt b !workgroups with
-      | Some w -> w
-      | None ->
-          let w = Codegen.workgroup ?lowered b ren in
-          workgroups := (b, w) :: !workgroups;
-          w
-  in
+  let workgroup b = Option.value (List.assq_opt b read) ~default:(0, 0) in
   let key m =
     let b = member_kernel m in
     if not (List.memq m holding) then Free
@@ -230,7 +216,12 @@ let split_read ?lowered ~read (ren : Renderer.t) e =
         List.map launched fitted)
       (List.rev !classes)
 
-let split_launch ?lowered ren e = split_read ?lowered ~read:[] ren e
+let split_launch ?lowered ren e =
+  let kernels = read_kernels ren e in
+  let read =
+    Codegen.workgroups ?lowered (List.map (fun b -> (b, ren)) kernels)
+  in
+  split_read ~read:(List.combine kernels read) ren e
 
 (* [linear] with each launch as launches its target can run, in loops too. The
    kernels whose threads the splits read are read first, on several domains
@@ -267,7 +258,7 @@ let split_launches ?lowered targets linear =
     match op e with
     | Op.Call when Shape.is_launch (body e) -> (
         match List.assq_opt e launches with
-        | Some ren -> split_read ?lowered ~read:(read_for ren) ren e
+        | Some ren -> split_read ~read:(read_for ren) ren e
         | None -> [ e ])
     | (Op.End | Op.Backedge) when op (nth e 0) = Op.Linear ->
         let body = nth e 0 in

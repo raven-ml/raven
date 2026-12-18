@@ -7,45 +7,38 @@
 
 (** The calls of a schedule.
 
-    A schedule is an {!Op.Linear} of calls ({!Schedule}). This module reads what
-    a call does: its buffers, the values it passes its program, what it writes,
-    its name and its cost. *)
+    This module reads what a call of a schedule ({!Schedule}) does: its buffers,
+    the values it passes its program, what it writes, its name and its cost. *)
 
 val get_call_arg_uops : Ops.t -> Ops.t list
 (** [get_call_arg_uops call] is the buffer arguments of [call]: its arguments
     without its scalar ones, the variables it binds and the values it passes. *)
 
-val get_call_kernel_args : Ops.t -> Ops.t -> Ops.t list
-(** [get_call_kernel_args call prg] is what [call] passes for each parameter of
-    the program [prg] ({!Shape.kernel_params}), in the order the program takes
-    them: for a buffer, [call]'s argument in its slot; for a scalar parameter
-    that a slot names, [call]'s argument in that slot, an expression of the
-    loops around [call]; for a named variable, the variable [call] binds to its
-    name, whose value holds where a run does not bind the name, or else the
-    variable, at slot [-1], that a run binds by name. The bounds of a split
-    program's block ({!Ops.kernel_info.split}) are those of its whole loop.
-
-    Raises [Invalid_argument] if [prg] is not a linearized program. *)
-
 val call_value : Ops.t -> Ops.t -> Ops.t
 (** [call_value call v] is what [call] passes its program's scalar parameter
     [v]: for a nameless parameter, [call]'s argument in its slot; for a
-    variable, the variable [call] binds to its name, whose value holds where a
-    run does not bind the name, or else the variable, at slot [-1], that a run
-    binds by name. Any other node is itself.
+    variable, the variable [call] binds to its name, whose value is a default
+    that a run's binding of the name overrides, or else the variable, at slot
+    [-1], that a run binds by name. Any other node is itself.
 
     Raises [Failure] if a nameless parameter's slot lies past [call]'s
     arguments, and [Invalid_argument] if it is negative. *)
 
 val call_values : Ops.t -> Ops.t -> Ops.t
 (** [call_values call u] is [u], a launch size, a split's iterations or an
-    estimate of [call]'s program, with each scalar parameter replaced by what
-    [call] gives it: a nameless parameter, [call]'s argument in its slot; a
-    variable, the variable [call] binds to its name, or else the variable, at
-    slot [-1], that a run binds by name.
+    estimate of [call]'s program, with each scalar parameter [v] replaced by
+    [call_value call v].
 
-    Raises [Failure] if a nameless parameter's slot lies past [call]'s
-    arguments, and [Invalid_argument] if it is negative. *)
+    Raises as {!call_value} does. *)
+
+val get_call_kernel_args : Ops.t -> Ops.t -> Ops.t list
+(** [get_call_kernel_args call prg] is what [call] passes for each parameter of
+    the program [prg] ({!Shape.kernel_params}), in the order the program takes
+    them: for a buffer, [call]'s argument in its slot; for a scalar, its
+    {!call_value}, except the bounds of a split program's block
+    ({!Ops.kernel_info.split}), which are [0] and the whole loop's iterations.
+
+    Raises [Invalid_argument] if [prg] is not a linearized program. *)
 
 val get_call_outs_ins : Ops.t -> int list * int list
 (** [get_call_outs_ins call] is the positions among [call]'s arguments of the

@@ -7,8 +7,8 @@
 
 (** The compilation of the kernels a schedule calls.
 
-    A schedule is an {!Op.Linear} of calls ({!Schedule}). This module compiles
-    every kernel a schedule calls, in parallel. Running them is the engine's. *)
+    This module compiles every kernel a schedule ({!Schedule}) calls, in
+    parallel. Running them is the engine's. *)
 
 val lower_and_compile :
   ?search:

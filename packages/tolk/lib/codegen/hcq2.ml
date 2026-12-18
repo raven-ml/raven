@@ -8,15 +8,9 @@
 open Ops
 open Shape
 
-(* Calls *)
-
 let get_call_arg_uops call =
   List.filter (fun s -> addrspace s <> Some Dtype.Alu) (src_without_body call)
 
-(* What [call] gives its program's scalar parameter [v]: a nameless parameter,
-   its argument in its slot; a variable, the variable [call] binds to its name,
-   whose value is a default the run's binding of its name overrides, or else the
-   variable a run binds. *)
 let call_value call v =
   let args = src_without_body call in
   match arg v with
@@ -70,14 +64,14 @@ let get_call_outs_ins call =
   | Op.Store, _ -> ([ 0 ], [ 1 ])
   | _ -> ([], [])
 
-let devices u = Option.to_list (device u)
 let bytes_of u = Sint.(numel u * Int (Dtype.itemsize (dtype u)))
 
 let get_call_name ?(var_vals = []) call =
   let size u = Helpers.size_to_str (sym_infer (bytes_of u) var_vals) in
   let dev_str u =
-    String.concat ", "
-      (List.map (fun d -> String.sub d 0 (min 7 (String.length d))) (devices u))
+    match device u with
+    | Some d -> String.sub d 0 (min 7 (String.length d))
+    | None -> ""
   in
   let args = get_call_arg_uops call in
   let ast = body call in
@@ -90,8 +84,6 @@ let get_call_name ?(var_vals = []) call =
            (dev_str (List.nth args 0))
            (dev_str (List.nth args 1)))
   | _ -> invalid_arg "get_call_name names programs and copies"
-
-(* Stat *)
 
 let estimate_uop call =
   let call = without_after call in
