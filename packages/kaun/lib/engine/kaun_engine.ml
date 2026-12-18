@@ -6,6 +6,7 @@
 [@@@ocamlformat "wrap-comments=false"]
 
 let invalid fmt = Printf.ksprintf invalid_arg fmt
+let ceil_div x m = if x <= 0 then 0 else (x + m - 1) / m
 
 type store =
   | Positions of { reach : int option; every : int; context : int; bytes : int }
@@ -62,7 +63,15 @@ type counts = {
                        └─ 4       a remembered slot of store 0 holds 3·4
    v}
 
-   A sequence holds its path of nodes, so a join reads the trie alone. *)
+   A sequence holds its path of nodes, so a join reads the trie alone.
+
+   A start refers to its node too. It needs, in a store without a reach, the
+   blocks of the nodes from it up to the root, counted by [below]; in a store
+   with a reach, those of the nodes its window covers, counted by [need]; in the
+   [Sequence] store, its own node's. A needed entry keeps one slot, [pin]: the
+   least a row named when the need began. Idle starts, those no live sequence
+   stands at, are keyed by the tick they became idle at, so the least is the
+   one unused longest. *)
 
 type node = {
   id : int;
@@ -72,6 +81,18 @@ type node = {
   scope : string;
   mutable refs : int;
   holders : int list array; (* Per store, the slots holding the node. *)
+  need : int array; (* Per store with a reach, the starts needing its block. *)
+  pin : int array; (* Per store, the slot kept for starts, or -1. *)
+  mutable kids : int;
+  mutable below : int; (* 1 for its start, and 1 per child with [below > 0]. *)
+  mutable start : start option;
+}
+
+and start = {
+  at : node;
+  mutable kept : bool; (* A parting, a mark or a spaced place, else an end. *)
+  mutable standing : int; (* Live sequences standing at it. *)
+  mutable since : int; (* The tick it became idle at, if idle. *)
 }
 
 let rec nil =
@@ -83,14 +104,22 @@ let rec nil =
     scope = "";
     refs = 0;
     holders = [||];
+    need = [||];
+    pin = [||];
+    kids = 0;
+    below = 0;
+    start = None;
   }
+
+module Idle = Map.Make (Int)
 
 (* Stores
 
    A pool's free slots are those no cell and no committed slot behind a spare
-   names: [refs] counts both. The free slots ever written form a queue in the
-   order they were freed, linked through [prev] and [next]; [off] marks a slot
-   off it. Slots from [fresh] up were never written. The [cells] mirror the
+   names: [refs] counts both. The free slots ever written that no start keeps
+   form a queue in the order they became so, linked through [prev] and [next];
+   [off] marks a slot off it, named or kept. Slots from [fresh] up were never
+   written. The [cells] mirror the
    tables as the next call's edits leave them, a row's columns past its array
    holding [-1]; [pend] lists the cells changed since the last call, newest
    first. *)
@@ -124,17 +153,20 @@ let off = -2
    [path.(d - 1)] is the node of the first [d] tokens, for [d] up to [fed]; past
    it the array is scratch for joins. A sequence whose [Sequence] cell names a
    spare holds its committed slot [behind], whose state read [behind_fed]
-   tokens. *)
+   tokens. [marks] are the places {!keep} asked for that no lane has reached,
+   in order. *)
 
 type seq = {
   sid : int;
   srow : int;
   scope : string;
+  admitted : int; (* Its length at admission. *)
   mutable toks : int array;
   mutable path : node array;
   mutable length : int;
   mutable committed : int;
   mutable live : bool;
+  mutable marks : int list;
   v : int array; (* The fields below, journaled as array cells. *)
   low : int array; (* Per store with a reach, its first column not dropped. *)
 }
@@ -147,6 +179,9 @@ let s_spare = 4
 let s_behind = 5
 let s_behind_fed = 6
 let s_behind_own = 7
+let s_on = 8 (* 1 if it stands at the start of its [fed] tokens. *)
+let s_part = 9 (* Where it parts from a remembered prefix, past its join. *)
+let s_fields = 10
 
 (* The engine
 
@@ -166,6 +201,9 @@ type t = {
   children : (int * int, node) Hashtbl.t;
   roots : (string, node) Hashtbl.t;
   mutable ids : int;
+  spacing : int; (* Positions between spaced starts, [0] for none. *)
+  mutable idle : start Idle.t;
+  mutable tick : int;
   n : int array; (* The next run's number, then the counts below. *)
   ok_full : bool array; (* Scratch for joins. *)
   miss : int array;
@@ -222,6 +260,11 @@ let set_refs e (n : node) x =
   note e (fun () -> n.refs <- old);
   n.refs <- x
 
+let set_kids e (n : node) x =
+  let old = n.kids in
+  note e (fun () -> n.kids <- old);
+  n.kids <- x
+
 let ref_node e (n : node) = set_refs e n (n.refs + 1)
 
 let rec unref_node e (n : node) =
@@ -235,6 +278,7 @@ let rec unref_node e (n : node) =
       let key = (n.parent.id, n.token) in
       Hashtbl.remove e.children key;
       note e (fun () -> Hashtbl.replace e.children key n);
+      set_kids e n.parent (n.parent.kids - 1);
       unref_node e n.parent
     end
 
@@ -248,9 +292,22 @@ let root e scope =
   match Hashtbl.find_opt e.roots scope with
   | Some r -> r
   | None ->
-      let id = fresh_id e and holders = [||] in
+      let id = fresh_id e in
       let rec r =
-        { id; parent = r; token = 0; depth = 0; scope; refs = 0; holders }
+        {
+          id;
+          parent = r;
+          token = 0;
+          depth = 0;
+          scope;
+          refs = 0;
+          holders = [||];
+          need = [||];
+          pin = [||];
+          kids = 0;
+          below = 0;
+          start = None;
+        }
       in
       Hashtbl.replace e.roots scope r;
       note e (fun () -> Hashtbl.remove e.roots scope);
@@ -271,10 +328,16 @@ let child e n token =
           scope = n.scope;
           refs = 0;
           holders = Array.make (Array.length e.pools) [];
+          need = Array.make (Array.length e.pools) 0;
+          pin = Array.make (Array.length e.pools) (-1);
+          kids = 0;
+          below = 0;
+          start = None;
         }
       in
       Hashtbl.replace e.children key c;
       note e (fun () -> Hashtbl.remove e.children key);
+      set_kids e n (n.kids + 1);
       ref_node e n;
       c
 
@@ -303,24 +366,162 @@ let name e p s =
     if p.held.(s) != nil then iset e p.q q_remembered (p.q.(q_remembered) - 1)
   end
 
-(* One cell or hold fewer names [s]; unnamed, it joins the free queue's tail. *)
+(* Whether [s] is the slot of [p] kept for a start. *)
+let pinned p s =
+  let n = p.held.(s) in
+  n != nil && n.pin.(p.index) = s
+
+(* One cell or hold fewer names [s]; unnamed, it joins the free queue's tail
+   unless it is kept for a start. *)
 let unname e p s =
   let r = p.refs.(s) - 1 in
   iset e p.refs s r;
   if r = 0 then begin
     iset e p.q q_named (p.q.(q_named) - 1);
-    enqueue e p s;
+    if not (pinned p s) then enqueue e p s;
     if p.held.(s) != nil then iset e p.q q_remembered (p.q.(q_remembered) + 1)
   end
 
-(* The next slot a write takes, [-1] if none is free. *)
-let take e p =
+(* Starts *)
+
+(* The least slot of [p] holding [n] that a row names, [-1] if none. *)
+let least_named p n =
+  let least m s = if p.refs.(s) > 0 && (m < 0 || s < m) then s else m in
+  List.fold_left least (-1) n.holders.(p.index)
+
+(* Of the slots of [p] holding [n], the least a row names, else the one kept
+   for a start, if any: naming either leaves another copy free, and the least
+   makes the choice, and so a later copy of a shared [Sequence] slot, the same
+   on every run. *)
+let pick p n =
+  match least_named p n with
+  | -1 ->
+      if n.pin.(p.index) >= 0 then n.pin.(p.index)
+      else List.hd n.holders.(p.index)
+  | s -> s
+
+(* [n]'s entry in [p] is needed from now on ([d = 1]) or no longer ([-1]): the
+   least slot a row names is kept, or joins the queue's tail if free. *)
+let turn e p n d =
+  let i = p.index in
+  if d < 0 then begin
+    let s = n.pin.(i) in
+    if s >= 0 then begin
+      iset e n.pin i (-1);
+      if p.refs.(s) = 0 then enqueue e p s
+    end
+  end
+  else if n.holders.(i) <> [] then begin
+    let s = least_named p n in
+    (* A start is made only while its row names each entry. *)
+    if s < 0 then invalid_arg "Kaun_engine: a start's entry is named by no row";
+    iset e n.pin i s
+  end
+
+let set_below e (n : node) x =
+  let old = n.below in
+  note e (fun () -> n.below <- old);
+  n.below <- x
+
+(* Counts [d] more starts at [n] in what each store needs, its deepest entries
+   first. *)
+let count_start e n d =
+  let rec up (n : node) =
+    if n.depth > 0 then begin
+      set_below e n (n.below + d);
+      if n.below = max d 0 then begin
+        Array.iter
+          (fun p -> if (not p.state) && p.reach = None then turn e p n d)
+          e.pools;
+        up n.parent
+      end
+    end
+  in
+  up n;
+  Array.iter
+    (fun p ->
+      match p.reach with
+      | Some r when not p.state ->
+          let m = p.every and l = n.depth in
+          let lo = (max 0 (ceil_div (l - r + 2) m - 1) + 1) * m in
+          let rec go (c : node) =
+            if c.depth >= lo then begin
+              if c.depth mod m = 0 then begin
+                let i = p.index in
+                iset e c.need i (c.need.(i) + d);
+                if c.need.(i) = max d 0 then turn e p c d
+              end;
+              go c.parent
+            end
+          in
+          go n
+      | _ -> ())
+    e.pools;
+  match e.state_pool with Some p -> turn e p n d | None -> ()
+
+let set_start e (n : node) x =
+  let old = n.start in
+  note e (fun () -> n.start <- old);
+  n.start <- x
+
+let set_field e (st : start) ~kept ~standing ~since =
+  let k = st.kept and s = st.standing and t = st.since in
+  note e (fun () ->
+      st.kept <- k;
+      st.standing <- s;
+      st.since <- t);
+  st.kept <- kept;
+  st.standing <- standing;
+  st.since <- since
+
+let set_idle e m =
+  let old = e.idle in
+  note e (fun () -> e.idle <- old);
+  e.idle <- m
+
+(* [st] is idle from now on, unused the shortest. *)
+let rest e st =
+  e.tick <- e.tick + 1;
+  set_field e st ~kept:st.kept ~standing:st.standing ~since:e.tick;
+  set_idle e (Idle.add e.tick st e.idle)
+
+let wake e st = set_idle e (Idle.remove st.since e.idle)
+
+(* The start at [n], made idle if absent, kept from now on if [kept]. *)
+let make_start e n ~kept =
+  match n.start with
+  | Some st ->
+      if kept && not st.kept then
+        set_field e st ~kept ~standing:st.standing ~since:st.since
+  | None ->
+      let st = { at = n; kept; standing = 0; since = 0 } in
+      set_start e n (Some st);
+      ref_node e n;
+      count_start e n 1;
+      rest e st
+
+(* [st], in use or woken, is no longer a start: what only it needed is free. *)
+let drop_start e st =
+  set_start e st.at None;
+  count_start e st.at (-1);
+  unref_node e st.at
+
+(* The next slot a write takes, [-1] if none is free: one never written, then
+   one no start needs, then one an idle start gives up, unused longest first. *)
+let rec take e p =
   let f = p.q.(q_fresh) in
   if f < p.slots then begin
     iset e p.q q_fresh (f + 1);
     f
   end
-  else p.q.(q_head)
+  else if p.q.(q_head) >= 0 then p.q.(q_head)
+  else
+    match Idle.min_binding_opt e.idle with
+    | None -> -1
+    | Some (_, st) ->
+        wake e st;
+        drop_start e st;
+        take e p
 
 (* [s] holds the prefix [n] from now on. *)
 let hold e p s n =
@@ -423,6 +624,62 @@ let reserve s n =
     s.path <- p
   end
 
+(* [s] stands at the start of its [fed] tokens, if there is one. A sequence
+   with a spare stands nowhere until it commits. *)
+let stand e s =
+  let f = fed s in
+  if f > 0 && (not (flag s s_on)) && not (flag s s_spare) then
+    match s.path.(f - 1).start with
+    | None -> ()
+    | Some st ->
+        if st.standing = 0 then wake e st;
+        set_field e st ~kept:st.kept ~standing:(st.standing + 1) ~since:st.since;
+        set e s s_on 1
+
+(* [s] leaves the start it stands at, having gone on from it if [on]. An end
+   one sequence alone went on from is no start; one another sequence stands at
+   is a parting. *)
+let leave e s ~on =
+  if flag s s_on then begin
+    let st = Option.get s.path.(fed s - 1).start in
+    let standing = st.standing - 1 in
+    set e s s_on 0;
+    let kept = st.kept || (on && standing > 0) in
+    set_field e st ~kept ~standing ~since:st.since;
+    if on && not kept then drop_start e st else if standing = 0 then rest e st
+  end
+
+let set_marks e s l =
+  let old = s.marks in
+  note e (fun () -> s.marks <- old);
+  s.marks <- l
+
+(* Whether [s] keeps a start at its first [q] tokens: where it parts, where
+   {!keep} asked, or a spaced place along the tokens it was admitted with. *)
+let keeps e s q =
+  q = s.v.(s_part)
+  || List.mem q s.marks
+  || (e.spacing > 0 && q mod e.spacing = 0 && q < s.admitted)
+
+(* The first place past [f] that [s] keeps, parting at [part], or its
+   length. *)
+let next_place e s ~part f =
+  let n = if part > f then part else s.length in
+  let n =
+    match List.find_opt (fun m -> m > f) s.marks with
+    | Some m -> min n m
+    | None -> n
+  in
+  if e.spacing = 0 then n
+  else
+    let q = ((f / e.spacing) + 1) * e.spacing in
+    if q < s.admitted then min n q else n
+
+(* The tokens a lane may feed [s] from [f], parting at [part]: with a
+   [Sequence] store it ends at a place kept, so its state is written there. *)
+let until e s ~part f =
+  (if e.state_pool = None then s.length else next_place e s ~part f) - f
+
 (* Drops the columns of each store with a reach that no later token of [s]
    reads, latest first, each slot unnamed at once or added to [defer]. A later
    call feeds from the least of [fed] and the committed tokens, or from what the
@@ -451,9 +708,19 @@ let drop ?defer e s =
       | _ -> ())
     e.pools
 
-(* Frees what [s] names, latest position first, and [s] has fed nothing. *)
+(* Frees what [s] names, latest position first, and [s] has fed nothing. A
+   start stays where it stopped: after its [fed] tokens, or behind a spare
+   after those its committed slot holds. *)
 let release e s =
   let row = s.srow in
+  leave e s ~on:false;
+  let stop =
+    if not (flag s s_spare) then fed s
+    else if s.v.(s_behind) >= 0 then s.v.(s_behind_fed)
+    else 0
+  in
+  if stop > 0 then make_start e s.path.(stop - 1) ~kept:false;
+  set e s s_part 0;
   Array.iter
     (fun p ->
       let a = p.cells.(row) in
@@ -476,8 +743,6 @@ let release e s =
   set e s s_fed 0
 
 (* Joins *)
-
-let ceil_div x m = if x <= 0 then 0 else (x + m - 1) / m
 
 (* The longest point [s] joins at, with [s.path] holding its nodes up to it. It
    reads the trie alone. *)
@@ -522,16 +787,26 @@ let join_point e s =
       done;
       !best
 
-(* Of the slots of [p] holding [n], the least a row names, if any: naming a
-   named slot leaves a remembered one free, and the least makes the choice, and
-   so a later copy of a shared [Sequence] slot, the same on every run. *)
-let pick p n =
-  let hs = n.holders.(p.index) in
-  let least m s = if p.refs.(s) > 0 && (m < 0 || s < m) then s else m in
-  match List.fold_left least (-1) hs with -1 -> List.hd hs | s -> s
+(* Where [s] parts from a remembered prefix: the longest prefix of its first
+   [min committed (length - 1)] tokens the trie holds, if a longer one goes on
+   from it, else [0]. *)
+let parting e s =
+  let limit = min s.committed (s.length - 1) in
+  let rec go n d =
+    if d >= limit then (n, d)
+    else
+      match Hashtbl.find_opt e.children (n.id, s.toks.(d)) with
+      | Some c -> go c (d + 1)
+      | None -> (n, d)
+  in
+  match Hashtbl.find_opt e.roots s.scope with
+  | None -> 0
+  | Some r ->
+      let n, d = go r 0 in
+      if d > 0 && n.kids > 0 then d else 0
 
 let join e s =
-  let l = join_point e s in
+  let l = join_point e s and p = parting e s in
   if l > 0 then begin
     let row = s.srow in
     Array.iter
@@ -556,16 +831,25 @@ let join e s =
     ref_node e s.path.(l - 1);
     set e s s_fed l;
     bump e n_joined l
-  end
+  end;
+  if p > l then set e s s_part p
+  else if p > 0 then make_start e s.path.(l - 1) ~kept:true;
+  (* A place the join lands on is kept; a mark below it, whose window and
+     state the join did not read, is dropped. *)
+  if l > 0 && keeps e s l then make_start e s.path.(l - 1) ~kept:true;
+  if List.exists (fun m -> m <= l) s.marks then
+    set_marks e s (List.filter (fun m -> m > l) s.marks);
+  stand e s
 
 (* Names in [s]'s row, as a join does, the slots holding blocks its next lane of
    [seq] tokens closes, so the lane writes none of them. It runs before any lane
    writes: a slot written in the call stays unnamed by other rows. *)
 let reuse e ~seq s =
   let f = fed s and row = s.srow in
+  let k = min seq (until e s ~part:s.v.(s_part) f) in
   let next n q = Hashtbl.find_opt e.children (n.id, s.toks.(q)) in
   let rec go n q =
-    if q < f + min seq (s.length - f) then
+    if q < f + k then
       match next n q with
       | None -> ()
       | Some c ->
@@ -595,10 +879,13 @@ exception Full of int
 
 (* Feeds lane [b] of a call numbered [number] with [s]'s next due tokens. A slot
    that stops being named is unnamed after every lane, through [deferred], so no
-   lane writes a slot another lane's row named before the call. *)
+   lane writes a slot another lane's row named before the call. Once written,
+   the places it passed that [s] keeps are starts, and it stands at the one it
+   ends at, if any. *)
 let feed e ~number ~seq ~ids ~pos ~rows ~writes ~deferred b s =
   let f = fed s and row = s.srow in
-  let k = min seq (s.length - f) in
+  let k = min seq (until e s ~part:s.v.(s_part) f) in
+  leave e s ~on:true;
   reserve s (f + k);
   let base = if f = 0 then root e s.scope else s.path.(f - 1) in
   let n = ref base in
@@ -621,8 +908,12 @@ let feed e ~number ~seq ~ids ~pos ~rows ~writes ~deferred b s =
       if p.state then begin
         let cur = cell p row 0 and guessing = f + k > s.committed in
         let slot =
-          if cur >= 0 && flag s s_own && p.refs.(cur) = 1 && not guessing then
-            cur
+          if
+            cur >= 0 && flag s s_own
+            && p.refs.(cur) = 1
+            && (not guessing)
+            && not (pinned p cur)
+          then cur
           else begin
             let slot = take e p in
             if slot < 0 then raise (Full s.sid);
@@ -659,12 +950,19 @@ let feed e ~number ~seq ~ids ~pos ~rows ~writes ~deferred b s =
           end
         done)
     e.pools;
+  for q = f + 1 to f + k do
+    if keeps e s q then make_start e s.path.(q - 1) ~kept:true
+  done;
+  if s.v.(s_part) <= f + k then set e s s_part 0;
+  if List.exists (fun m -> m <= f + k) s.marks then
+    set_marks e s (List.filter (fun m -> m > f + k) s.marks);
   let high = s.v.(s_high) in
   bump e n_refed (max 0 (min (f + k) high - f));
   set e s s_high (max high (f + k));
   set e s s_fed (f + k);
   set e s s_served number;
   bump e n_tokens k;
+  stand e s;
   { sequence = s.sid; first = f; count = k; choice = f + k = s.length }
 
 (* The pending cells of every store, in pieces of [cells]: the last piece is the
@@ -829,12 +1127,12 @@ let live_seqs e =
 let room_for e a = Array.for_all (fun p -> p.slots - p.q.(q_named) >= a) e.pools
 
 (* Of the shapes [fits], the one feeding the most of the due sequences [ks],
-   then the one of fewest [batch * seq], and its lanes: [ks] in order, as many
-   as it holds. *)
-let choose fits ks =
+   each at most [cap] tokens, then the one of fewest [batch * seq], and its
+   lanes: [ks] in order, as many as it holds. *)
+let choose ~cap fits ks =
   let lanes (sh : shape) = List.filteri (fun i _ -> i < sh.batch) ks in
   let feeds (sh : shape) =
-    List.fold_left (fun n (_, o) -> n + min sh.seq o) 0 (lanes sh)
+    List.fold_left (fun n (s, o) -> n + min sh.seq (cap s o)) 0 (lanes sh)
   in
   let better a b =
     let fa = feeds a and fb = feeds b in
@@ -848,6 +1146,22 @@ let choose fits ks =
   (best, List.map fst (lanes best))
 
 let plan_inner e shapes ss =
+  (* What a lane may feed a sequence owing [o] tokens, past the join it would
+     make. *)
+  let cap s o =
+    match e.state_pool with
+    | None -> o
+    | Some _ ->
+        let f = s.length - o in
+        let part =
+          if fed s > 0 then s.v.(s_part)
+          else
+            let p = parting e s in
+            if p > f then p else 0
+        in
+        until e s ~part f
+  in
+  let choose = choose ~cap in
   let excluded = ref [] in
   let rec attempt () =
     let cands = List.filter (fun s -> not (List.memq s !excluded)) ss in
@@ -1006,7 +1320,7 @@ let admit e ~scope ids =
         let cap = max 4 n in
         let toks = Array.make cap 0 in
         Array.blit ids 0 toks 0 n;
-        let v = Array.make 8 0 in
+        let v = Array.make s_fields 0 in
         v.(s_served) <- e.n.(n_run) - 1;
         v.(s_behind) <- -1;
         let s =
@@ -1014,11 +1328,13 @@ let admit e ~scope ids =
             sid = id;
             srow = row;
             scope;
+            admitted = n;
             toks;
             path = Array.make cap nil;
             length = n;
             committed = n;
             live = true;
+            marks = [];
             v;
             low = Array.make (Array.length e.pools) 0;
           }
@@ -1064,6 +1380,7 @@ let commit e s n =
       n s.sid s.committed s.length;
   forget e;
   let f = fed s and row = s.srow in
+  if n < f then leave e s ~on:false;
   let nf =
     match e.state_pool with
     | Some p when flag s s_spare ->
@@ -1104,7 +1421,23 @@ let commit e s n =
     unref_node e s.path.(f - 1)
   end;
   set e s s_fed nf;
-  drop e s
+  drop e s;
+  stand e s
+
+let keep e s n =
+  let s = live_seq e "keep" s in
+  if n < 1 || n < fed s || n > s.committed then
+    invalid
+      "Kaun_engine.keep: place %d of sequence %d, which has fed %d of %d \
+       committed tokens"
+      n s.sid (fed s) s.committed;
+  forget e;
+  if n = fed s then begin
+    make_start e s.path.(n - 1) ~kept:true;
+    stand e s
+  end
+  else if not (List.mem n s.marks) then
+    s.marks <- List.merge compare [ n ] s.marks
 
 let suspend e s =
   let s = live_seq e "suspend" s in
@@ -1144,13 +1477,14 @@ let reset e =
     e.pools;
   Hashtbl.reset e.children;
   Hashtbl.reset e.roots;
+  e.idle <- Idle.empty;
   Array.fill e.row_named 0 e.rows 0;
   for i = 0 to e.n_seqs - 1 do
     let s = e.seqs.(i) in
     if s.live then begin
       s.length <- s.committed;
       let high = s.v.(s_high) in
-      Array.fill s.v 0 8 0;
+      Array.fill s.v 0 s_fields 0;
       s.v.(s_high) <- high;
       s.v.(s_behind) <- -1;
       Array.fill s.low 0 (Array.length s.low) 0
@@ -1209,6 +1543,46 @@ let same a b =
   | _ -> false
 
 let rec gcd a b = if b = 0 then a else gcd b (a mod b)
+let lcm a b = a / gcd a b * b
+
+(* The most blocks of [m] that [k] consecutive positions touch. *)
+let touched k m = if k <= 0 then 0 else ((k + m - 2) / m) + 1
+
+(* A spaced start holds at most this part of the full entries below it. *)
+let spread = 4
+
+(* Positions between spaced starts: [spread] times what a start holds past its
+   full entries, the blocks its windows touch and its state, counted in
+   positions of the stores without a reach and rounded up to a block of every
+   [Positions] store. [0], none, if a start holds nothing past its full entries
+   or no store lacks a reach. *)
+let spacing stores =
+  let own =
+    List.fold_left
+      (fun n -> function
+        | Positions { reach = Some r; every; bytes; _ } ->
+            n + (touched (r - 1) every * bytes)
+        | Positions { reach = None; _ } -> n
+        | Sequence { bytes } -> n + bytes)
+      0 stores
+  in
+  let full =
+    List.filter_map
+      (function
+        | Positions { reach = None; every; bytes; _ } -> Some (every, bytes)
+        | _ -> None)
+      stores
+  in
+  if own = 0 || full = [] then 0
+  else
+    let l = List.fold_left (fun l (m, _) -> lcm l m) 1 full in
+    let per = List.fold_left (fun n (m, b) -> n + (b * (l / m))) 0 full in
+    let block =
+      List.fold_left
+        (fun l -> function Positions { every; _ } -> lcm l every | _ -> l)
+        1 stores
+    in
+    ceil_div (spread * ceil_div (own * l) per) block * block
 
 let sizes ~memory ~rows ~shapes stores =
   if shapes = [] then invalid_arg "Kaun_engine.sizes: shapes is empty";
@@ -1217,9 +1591,7 @@ let sizes ~memory ~rows ~shapes stores =
   List.iter (check_store "sizes") stores;
   let most f = List.fold_left (fun m sh -> max m (f sh)) 0 shapes in
   let batch = most (fun sh -> sh.batch) in
-  (* The most blocks of [m] that [k] consecutive positions touch, and that a
-     call of [shapes] closes. *)
-  let touched k m = if k <= 0 then 0 else ((k + m - 2) / m) + 1 in
+  (* The most blocks of [m] that a call of [shapes] closes. *)
   let closes m = most (fun sh -> sh.batch * ceil_div sh.seq m) in
   let floor = function
     | Sequence _ -> rows + batch
@@ -1237,7 +1609,7 @@ let sizes ~memory ~rows ~shapes stores =
       (function Positions { every; _ } -> Some every | Sequence _ -> None)
       stores
   in
-  let l = List.fold_left (fun l m -> l / gcd l m * m) 1 everys in
+  let l = List.fold_left lcm 1 everys in
   let denom =
     List.fold_left
       (fun n -> function
@@ -1328,6 +1700,9 @@ let make ~rows ~width stores =
     children = Hashtbl.create 1024;
     roots = Hashtbl.create 16;
     ids = 0;
+    spacing = spacing (List.map fst stores);
+    idle = Idle.empty;
+    tick = 0;
     n = [| 1; 0; 0; 0; 0; 0; 0 |];
     ok_full = Array.make n true;
     miss = Array.make n 0;

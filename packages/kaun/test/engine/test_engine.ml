@@ -158,6 +158,19 @@ module R = struct
     mutable bown : bool;
     mutable joined : int; (* Where its feeding joined, 0 for none. *)
     low : int array;
+    admitted : int;
+    mutable on : bool; (* It stands at the start of its [fed] tokens. *)
+    mutable part : int; (* Where it parts, past its join; 0 for none. *)
+    mutable marks : int list;
+  }
+
+  (* A start: its scope and tokens, and [since], the tick it became idle at. *)
+  type st = {
+    sscope : string;
+    stoks : int array;
+    kept : bool;
+    standing : int;
+    since : int;
   }
 
   type t = {
@@ -168,6 +181,14 @@ module R = struct
     store_of : int array; (* Each store's candidate. *)
     mutable pre : string array array; (* Each slot's prefix, "" for none. *)
     mutable plen : int array array; (* Its tokens. *)
+    mutable owner : (string * int array) array array; (* Its scope, tokens. *)
+    spacing : int;
+    mutable starts : st list;
+    mutable pins : ((int * string) * int) list;
+        (* Per store and entry a start reads, the one slot kept for it. *)
+    mutable tick : int;
+    deferred : (int * int) list ref;
+        (* Slots the call stops naming, named until it ends. *)
     mutable fresh : int array;
     mutable queue : int list array;
     mutable tables : int array array array;
@@ -191,6 +212,8 @@ module R = struct
       r with
       pre = Array.map Array.copy r.pre;
       plen = Array.map Array.copy r.plen;
+      owner = Array.map Array.copy r.owner;
+      deferred = ref !(r.deferred);
       fresh = Array.copy r.fresh;
       queue = Array.copy r.queue;
       tables = Array.map (Array.map Array.copy) r.tables;
@@ -202,6 +225,11 @@ module R = struct
   let restore r c =
     r.pre <- c.pre;
     r.plen <- c.plen;
+    r.owner <- c.owner;
+    r.starts <- c.starts;
+    r.pins <- c.pins;
+    r.tick <- c.tick;
+    r.deferred := !(c.deferred);
     r.fresh <- c.fresh;
     r.queue <- c.queue;
     r.tables <- c.tables;
@@ -220,6 +248,9 @@ module R = struct
         d.bfed <- s.bfed;
         d.bown <- s.bown;
         d.joined <- s.joined;
+        d.on <- s.on;
+        d.part <- s.part;
+        d.marks <- s.marks;
         Array.blit s.low 0 d.low 0 (Array.length s.low))
       c.seqs;
     r.run <- c.run;
@@ -244,6 +275,64 @@ module R = struct
           | Seq -> 1)
         kinds
     in
+    (* Four times the fewest positions whose full entries take what a start
+       holds past them, then the first multiple of every [Positions] store's
+       block, found by search. *)
+    let spacing =
+      let bytes k =
+        match candidates.(k) with
+        | E.Positions { bytes; _ } | E.Sequence { bytes } -> bytes
+      in
+      let declared =
+        Array.to_list (Array.map (fun (k, _) -> candidates.(k)) stores)
+      in
+      let own =
+        List.fold_left ( + ) 0
+          (Array.to_list
+             (Array.map
+                (fun (k, _) ->
+                  match candidates.(k) with
+                  | E.Positions { reach = Some rr; every; _ } ->
+                      (* The most columns [rr - 1] consecutive positions touch,
+                         over their offsets in a block. *)
+                      let worst = ref 0 in
+                      for o = 0 to every - 1 do
+                        let first = o / every and last = (o + rr - 2) / every in
+                        if rr > 1 then worst := max !worst (last - first + 1)
+                      done;
+                      !worst * bytes k
+                  | E.Positions { reach = None; _ } -> 0
+                  | E.Sequence _ -> bytes k)
+                stores))
+      in
+      let full =
+        List.filter_map
+          (function
+            | E.Positions { reach = None; every; bytes; _ } ->
+                Some (every, bytes)
+            | _ -> None)
+          declared
+      in
+      let everys =
+        List.filter_map
+          (function E.Positions { every; _ } -> Some every | _ -> None)
+          declared
+      in
+      if own = 0 || full = [] then 0
+      else begin
+        let l = List.fold_left (fun l (m, _) -> l * m) 1 full in
+        let per = List.fold_left (fun n (m, b) -> n + (b * l / m)) 0 full in
+        let s = ref 1 in
+        while !s * per < own * l do
+          incr s
+        done;
+        let n = ref (4 * !s) in
+        while List.exists (fun m -> !n mod m <> 0) everys do
+          incr n
+        done;
+        !n
+      end
+    in
     let ctx =
       Array.fold_left min cfg.width
         (Array.mapi
@@ -262,6 +351,12 @@ module R = struct
       store_of = Array.map fst stores;
       pre = Array.map (fun n -> Array.make n "") slots;
       plen = Array.map (fun n -> Array.make n 0) slots;
+      owner = Array.map (fun n -> Array.make n ("", [||])) slots;
+      spacing;
+      starts = [];
+      pins = [];
+      tick = 0;
+      deferred = ref [];
       fresh = Array.map (fun _ -> 0) slots;
       queue = Array.map (fun _ -> []) slots;
       tables =
@@ -305,6 +400,129 @@ module R = struct
   let dequeue r i x = r.queue.(i) <- List.filter (fun y -> y <> x) r.queue.(i)
   let enqueue r i x = r.queue.(i) <- r.queue.(i) @ [ x ]
 
+  (* Starts *)
+
+  let depth st = Array.length st.stoks
+  let st_key st n = key st.sscope st.stoks n
+
+  (* The entries [st] reads, as store, prefix key and length: in a store without
+     a reach the blocks it closes, with a reach those its next token reads, in
+     the [Sequence] store its own state. *)
+  let reads r st =
+    let d = depth st in
+    List.concat
+      (List.mapi
+         (fun i k ->
+           let at n = (i, st_key st n, n) in
+           match k with
+           | Seq -> [ at d ]
+           | Pos { reach; every = m } ->
+               let lo =
+                 match reach with
+                 | None -> m
+                 | Some rr -> (max 0 (ceil_div (d - rr + 2) m - 1) + 1) * m
+               in
+               List.filter_map
+                 (fun j ->
+                   let n = lo + (j * m) in
+                   if n <= d then Some (at n) else None)
+                 (List.init (d / m) Fun.id))
+         (Array.to_list r.kinds))
+
+  (* Whether [x] is the slot kept for an entry of store [i]. *)
+  let needed r i x = List.exists (fun ((j, _), y) -> j = i && y = x) r.pins
+
+  (* Slot [x] is named no more: it joins the queue unless it is kept. *)
+  let unnamed r i x = if not (needed r i x) then enqueue r i x
+
+  (* Sets the starts to [l]. An entry a start comes to read keeps one slot, the
+     least-numbered a row names, which leaves the queue; one no start reads any
+     more frees its slot, latest position first. *)
+  let set_starts r l =
+    let named i x = refs r i x > 0 || List.mem (i, x) !(r.deferred) in
+    r.starts <- l;
+    let want = List.sort_uniq compare (List.concat_map (reads r) l) in
+    let wanted (i, k) = List.exists (fun (j, k', _) -> j = i && k' = k) want in
+    let kept, gone = List.partition (fun (e, _) -> wanted e) r.pins in
+    let fresh =
+      List.filter_map
+        (fun (i, k, _) ->
+          if List.mem_assoc (i, k) kept then None
+          else
+            let holders =
+              List.filter
+                (fun x -> r.pre.(i).(x) = k)
+                (List.init r.slots.(i) Fun.id)
+            in
+            match (holders, List.filter (named i) holders) with
+            | [], _ -> None
+            | _, [] -> failwith "a start's entry is named by no row"
+            | _, x :: _ ->
+                dequeue r i x;
+                Some ((i, k), x))
+        want
+    in
+    r.pins <- kept @ fresh;
+    List.iter
+      (fun ((i, _), x) -> if not (named i x) then enqueue r i x)
+      (List.sort
+         (fun ((i, _), x) ((j, _), y) ->
+           compare (i, r.plen.(j).(y), x) (j, r.plen.(i).(x), y))
+         gone)
+
+  let find_start r scope toks n =
+    List.find_opt
+      (fun st ->
+        st.sscope = scope && depth st = n && st_key st n = key scope toks n)
+      r.starts
+
+  let replace r st st' =
+    r.starts <- List.map (fun x -> if x == st then st' else x) r.starts
+
+  let rest r st =
+    r.tick <- r.tick + 1;
+    { st with since = r.tick }
+
+  let make_start r scope toks n ~kept =
+    match find_start r scope toks n with
+    | Some st -> if kept && not st.kept then replace r st { st with kept }
+    | None ->
+        event r (if kept then "a kept start made" else "a stop start made");
+        let st =
+          rest r
+            {
+              sscope = scope;
+              stoks = Array.sub toks 0 n;
+              kept;
+              standing = 0;
+              since = 0;
+            }
+        in
+        set_starts r (r.starts @ [ st ])
+
+  let drop_start r st = set_starts r (List.filter (fun x -> x != st) r.starts)
+
+  let take r i =
+    let rec go () =
+      let f = r.fresh.(i) in
+      if f < r.slots.(i) then begin
+        r.fresh.(i) <- f + 1;
+        Some f
+      end
+      else
+        match r.queue.(i) with
+        | x :: _ -> Some x
+        | [] -> (
+            let idle = List.filter (fun st -> st.standing = 0) r.starts in
+            match List.sort (fun a b -> compare a.since b.since) idle with
+            | [] -> None
+            | st :: _ ->
+                event r "an idle start given up";
+                drop_start r st;
+                go ())
+    in
+    go ()
+
   let raw r i row col v =
     if v >= 0 then dequeue r i v;
     r.tables.(i).(row).(col) <- v
@@ -313,20 +531,13 @@ module R = struct
     let old = cell r i row col in
     if old <> v then begin
       raw r i row col v;
-      if old >= 0 && refs r i old = 0 then enqueue r i old
+      if old >= 0 && refs r i old = 0 then unnamed r i old
     end
 
-  let take r i =
-    let f = r.fresh.(i) in
-    if f < r.slots.(i) then begin
-      r.fresh.(i) <- f + 1;
-      Some f
-    end
-    else match r.queue.(i) with x :: _ -> Some x | [] -> None
-
-  let write r i x k n =
-    r.pre.(i).(x) <- k;
-    r.plen.(i).(x) <- n
+  let write r i x s n =
+    r.pre.(i).(x) <- key_of s n;
+    r.plen.(i).(x) <- n;
+    r.owner.(i).(x) <- (s.scope, Array.sub s.toks 0 n)
 
   let names_slots r s =
     (s.spare && s.behind >= 0)
@@ -340,6 +551,85 @@ module R = struct
     let s = get r id in
     if not s.live then invalid_arg "finished";
     s
+
+  (* [s] stands at the start of its [fed] tokens, if any. *)
+  let stand r s =
+    if s.fed > 0 && (not s.on) && not s.spare then
+      match find_start r s.scope s.toks s.fed with
+      | None -> ()
+      | Some st ->
+          replace r st { st with standing = st.standing + 1 };
+          s.on <- true
+
+  (* [s] leaves the start it stands at, having gone on from it if [on]. *)
+  let leave r s ~on =
+    if s.on then begin
+      let st = Option.get (find_start r s.scope s.toks s.fed) in
+      let standing = st.standing - 1 in
+      s.on <- false;
+      let kept = st.kept || (on && standing > 0) in
+      if on && not kept then begin
+        event r "an end gone on from";
+        drop_start r st
+      end
+      else begin
+        if on && not st.kept then event r "an end two sequences stood at";
+        let st' = { st with kept; standing } in
+        replace r st (if standing = 0 then rest r st' else st')
+      end
+    end
+
+  let keeps r s q =
+    q = s.part || List.mem q s.marks
+    || (r.spacing > 0 && q mod r.spacing = 0 && q < s.admitted)
+
+  (* The tokens a lane may feed [s] from [f], parting at [part]. *)
+  let until r s ~part f =
+    if Array.exists (( = ) Seq) r.kinds then begin
+      let q = ref (f + 1) in
+      while
+        !q < len s
+        && not
+             (!q = part || List.mem !q s.marks
+             || (r.spacing > 0 && !q mod r.spacing = 0 && !q < s.admitted))
+      do
+        incr q
+      done;
+      !q - f
+    end
+    else len s - f
+
+  (* Each prefix the engine remembers the end of: slots', live sequences' fed
+     tokens and starts', as a scope, tokens and their count. *)
+  let prefixes r =
+    let l = ref [] in
+    Array.iteri
+      (fun i a ->
+        Array.iteri
+          (fun x (sc, tk) ->
+            if r.pre.(i).(x) <> "" then l := (sc, tk, Array.length tk) :: !l)
+          a)
+      r.owner;
+    Array.iter
+      (fun q -> if q.live && q.fed > 0 then l := (q.scope, q.toks, q.fed) :: !l)
+      r.seqs;
+    List.iter (fun st -> l := (st.sscope, st.stoks, depth st) :: !l) r.starts;
+    !l
+
+  (* The longest remembered prefix of [s]'s first [min committed (len - 1)]
+     tokens, if a longer remembered one goes on from it, else 0. *)
+  let parting r s =
+    let held = prefixes r in
+    (* A remembered prefix of at least [m] tokens whose first [n] are [s]'s. *)
+    let has n m =
+      List.exists (fun (sc, tk, l) -> l >= m && key sc tk n = key_of s n) held
+    in
+    let limit = min s.committed (len s - 1) in
+    let d = ref 0 in
+    while !d < limit && has (!d + 1) (!d + 1) do
+      incr d
+    done;
+    if !d > 0 && has !d (!d + 1) then !d else 0
 
   let admit r scope ids =
     let n = Array.length ids in
@@ -371,6 +661,10 @@ module R = struct
               bown = false;
               joined = 0;
               low = Array.make (stores r) 0;
+              admitted = n;
+              on = false;
+              part = 0;
+              marks = [];
             }
           in
           r.seqs <- Array.append r.seqs [| s |];
@@ -414,6 +708,12 @@ module R = struct
       r.kinds
 
   let release r s =
+    leave r s ~on:false;
+    let stop =
+      if not s.spare then s.fed else if s.behind >= 0 then s.bfed else 0
+    in
+    if stop > 0 then make_start r s.scope s.toks stop ~kept:false;
+    s.part <- 0;
     Array.iteri
       (fun i _ ->
         for j = r.cols.(i) - 1 downto 0 do
@@ -424,7 +724,7 @@ module R = struct
       s.spare <- false;
       let b = s.behind in
       Array.iteri
-        (fun i k -> if k = Seq && b >= 0 && refs r i b = 0 then enqueue r i b)
+        (fun i k -> if k = Seq && b >= 0 && refs r i b = 0 then unnamed r i b)
         r.kinds
     end;
     s.behind <- -1;
@@ -441,6 +741,7 @@ module R = struct
       event r
         (if n = len s then "a commit keeping all guesses"
          else "a commit dropping guesses");
+    if n < f then leave r s ~on:false;
     let nf =
       if s.spare then begin
         let b = s.behind and i = ref 0 in
@@ -449,14 +750,14 @@ module R = struct
         s.spare <- false;
         s.behind <- -1;
         if n >= f then begin
-          if b >= 0 && refs r i b = 0 then enqueue r i b;
+          if b >= 0 && refs r i b = 0 then unnamed r i b;
           f
         end
         else begin
           event r "a short commit over a Sequence store";
           let old = cell r i s.row 0 in
           raw r i s.row 0 b;
-          if old >= 0 && refs r i old = 0 then enqueue r i old;
+          if old >= 0 && refs r i old = 0 then unnamed r i old;
           s.own <- s.bown;
           s.bfed
         end
@@ -475,7 +776,18 @@ module R = struct
         | Seq -> ())
       r.kinds;
     s.fed <- nf;
-    drop r s
+    drop r s;
+    stand r s
+
+  let keep r id n =
+    let s = live r id in
+    if n < 1 || n < s.fed || n > s.committed then invalid_arg "keep";
+    if n = s.fed then begin
+      make_start r s.scope s.toks n ~kept:true;
+      stand r s
+    end
+    else if not (List.mem n s.marks) then
+      s.marks <- List.merge compare [ n ] s.marks
 
   let suspend r id =
     let s = live r id in
@@ -495,6 +807,7 @@ module R = struct
       (fun i n ->
         r.pre.(i) <- Array.make n "";
         r.plen.(i) <- Array.make n 0;
+        r.owner.(i) <- Array.make n ("", [||]);
         r.fresh.(i) <- 0;
         r.queue.(i) <- [];
         Array.iter
@@ -511,9 +824,13 @@ module R = struct
           s.spare <- false;
           s.behind <- -1;
           s.joined <- 0;
+          s.on <- false;
+          s.part <- 0;
           Array.fill s.low 0 (Array.length s.low) 0
         end)
       r.seqs;
+    r.starts <- [];
+    r.pins <- [];
     r.run <- 1
 
   (* Joins *)
@@ -522,6 +839,13 @@ module R = struct
     let found = ref false in
     Array.iter (fun p -> if p = k then found := true) r.pre.(i);
     !found
+
+  (* The slots a join may name among [cands] holding its prefix, of which
+     [named] are named. *)
+  let choices r i named cands =
+    match (named, List.filter (needed r i) cands) with
+    | x :: _, _ | [], x :: _ -> [ x ]
+    | [], [] -> cands
 
   let join_point r s =
     let valid l =
@@ -547,7 +871,7 @@ module R = struct
 
   (* [adopt i row col allowed] is the slot a join names among [allowed]. *)
   let join r s ~adopt =
-    let l = join_point r s in
+    let l = join_point r s and p = parting r s in
     if l > 0 then begin
       event r "a join";
       Array.iteri
@@ -560,11 +884,9 @@ module R = struct
             event r
               (if named <> [] then "a join of named slots"
                else "a join of remembered slots");
-            (* The least named slot, else any holding the prefix. *)
-            let x =
-              adopt i s.row col
-                (match named with x :: _ -> [ x ] | [] -> cands)
-            in
+            (* The least named slot, else the one kept for a start, else any
+               holding the prefix. *)
+            let x = adopt i s.row col (choices r i named cands) in
             Array.iter
               (fun q ->
                 if
@@ -594,7 +916,21 @@ module R = struct
       s.fed <- l;
       s.joined <- l;
       r.n.(2) <- r.n.(2) + l
+    end;
+    if p > l then begin
+      event r "a parting past a join";
+      s.part <- p
     end
+    else if p > 0 then begin
+      event r "a parting at a join";
+      make_start r s.scope s.toks l ~kept:true
+    end;
+    if l > 0 && keeps r s l then begin
+      event r "a join on a kept place";
+      make_start r s.scope s.toks l ~kept:true
+    end;
+    s.marks <- List.filter (fun m -> m > l) s.marks;
+    stand r s
 
   (* Calls *)
 
@@ -619,7 +955,7 @@ module R = struct
       (fun i kind ->
         match kind with
         | Pos { every = m; _ } ->
-            for q = f to f + min seq (len s - f) - 1 do
+            for q = f to f + min seq (until r s ~part:s.part f) - 1 do
               let k = key_of s (q + 1) in
               let all = List.init r.slots.(i) Fun.id in
               let cands = List.filter (fun x -> r.pre.(i).(x) = k) all in
@@ -627,10 +963,7 @@ module R = struct
                 event r "a held block named";
                 let named = List.filter (fun x -> refs r i x > 0) cands in
                 let col = ((q + 1) / m) - 1 in
-                let x =
-                  adopt i s.row col
-                    (match named with x :: _ -> [ x ] | [] -> cands)
-                in
+                let x = adopt i s.row col (choices r i named cands) in
                 raw r i s.row col x
               end
             done
@@ -653,13 +986,16 @@ module R = struct
           | Pos _ -> Array.make (batch * seq) (-1))
         r.kinds
     in
-    let deferred = ref [] in
+    let deferred = r.deferred in
+    deferred := [];
     let lanes = ref [] in
     match
       List.iteri
         (fun b s ->
           let f = s.fed in
-          let k = min seq (len s - f) in
+          let k = min seq (until r s ~part:s.part f) in
+          if k < min seq (len s - f) then event r "a lane cut at a kept place";
+          leave r s ~on:true;
           let at = (b * seq) + seq - k in
           let slot i =
             match take r i with
@@ -683,7 +1019,7 @@ module R = struct
                       let old = cell r i s.row col in
                       if old >= 0 then deferred := (i, old) :: !deferred;
                       raw r i s.row col x;
-                      write r i x (key_of s (q + 1)) (q + 1);
+                      write r i x s (q + 1);
                       writes.(i).(at + q - f) <- x
                     end
                   done
@@ -699,13 +1035,16 @@ module R = struct
                     if
                       cur >= 0 && s.own
                       && refs r i cur + held = 1
-                      && not guessing
+                      && (not guessing)
+                      && not (needed r i cur)
                     then cur
                     else begin
                       if cur >= 0 && not guessing then
                         event r
                           (if not s.own then
                              "copy-on-write of a joined Sequence slot"
+                           else if refs r i cur + held = 1 then
+                             "copy-on-write of a Sequence slot a start needs"
                            else "copy-on-write of a shared Sequence slot");
                       let x = slot i in
                       if guessing && not s.spare then begin
@@ -720,7 +1059,7 @@ module R = struct
                       x
                     end
                   in
-                  write r i x (key_of s (f + k)) (f + k);
+                  write r i x s (f + k);
                   writes.(i).(b) <- x)
             r.kinds;
           for j = 0 to k - 1 do
@@ -728,15 +1067,29 @@ module R = struct
             pos.(at + j) <- f + j
           done;
           row.(b) <- s.row;
+          for q = f + 1 to f + k do
+            if keeps r s q then begin
+              if q < f + k then event r "a start made inside a lane";
+              if r.spacing > 0 && q mod r.spacing = 0 && q < s.admitted then
+                event r "a spaced start";
+              if List.mem q s.marks then event r "a start kept";
+              make_start r s.scope s.toks q ~kept:true
+            end
+          done;
+          if s.part <= f + k then s.part <- 0;
+          s.marks <- List.filter (fun m -> m > f + k) s.marks;
           r.n.(3) <- r.n.(3) + max 0 (min (f + k) s.high - f);
           s.high <- max s.high (f + k);
           s.fed <- f + k;
           s.served <- number;
           r.n.(1) <- r.n.(1) + k;
+          stand r s;
           lanes := (s.id, f, k, f + k = len s) :: !lanes)
         ss
     with
-    | exception Full (id, i) -> Error (id, i)
+    | exception Full (id, i) ->
+        deferred := [];
+        Error (id, i)
     | () ->
         let after = Array.map (Array.map Array.copy) r.tables in
         r.dropped <- [];
@@ -747,11 +1100,12 @@ module R = struct
             (fun (i, a) (j, b) -> compare r.plen.(j).(b) r.plen.(i).(a))
             (List.rev !deferred)
         in
+        deferred := [];
         let rec go = function
           | [] -> ()
           | (i, x) :: rest ->
               if (not (List.mem (i, x) rest)) && refs r i x = 0 then
-                enqueue r i x;
+                unnamed r i x;
               go rest
         in
         go order;
@@ -790,10 +1144,21 @@ module R = struct
           if List.memq s rest then invalid_arg "twice" else distinct rest
     in
     distinct ss;
+    (* What a lane may feed [s], owing [o] past the join it would make. *)
+    let cap s o =
+      let f = len s - o in
+      let part =
+        if s.fed > 0 then s.part
+        else
+          let p = parting r s in
+          if p > f then p else 0
+      in
+      until r s ~part f
+    in
     let choose fits ks =
       let lanes (sh : E.shape) = List.filteri (fun i _ -> i < sh.batch) ks in
       let feeds (sh : E.shape) =
-        List.fold_left (fun n (_, o) -> n + min sh.seq o) 0 (lanes sh)
+        List.fold_left (fun n (s, o) -> n + min sh.seq (cap s o)) 0 (lanes sh)
       in
       let better (a : E.shape) (b : E.shape) =
         feeds a > feeds b
@@ -1608,6 +1973,19 @@ let labels =
       "a remembered slot taken before a join";
       "copy-on-write of a shared Sequence slot";
       "copy-on-write of a joined Sequence slot";
+      "copy-on-write of a Sequence slot a start needs";
+      "a stop start made";
+      "a kept start made";
+      "a spaced start";
+      "a start kept";
+      "a join on a kept place";
+      "a start made inside a lane";
+      "a lane cut at a kept place";
+      "a parting at a join";
+      "a parting past a join";
+      "an end gone on from";
+      "an end two sequences stood at";
+      "an idle start given up";
       "a commit keeping all guesses";
       "a commit dropping guesses";
       "a round after a short commit over a Sequence store";
@@ -1734,6 +2112,12 @@ let commands =
             let q = s.seqs.(id) in
             E.commit s.e q ((E.numbers s.e q).committed + d))
           s);
+    command "keep"
+      (eng ^-> seq_of ^-> offset_gen @-> returns unit)
+      (fun r id d -> R.keep r id ((R.live r id).fed + d))
+      (fun s id d ->
+        let q = s.seqs.(id) in
+        E.keep s.e q ((E.numbers s.e q).fed + d));
     command "suspend"
       (eng ^-> seq_of ^-> returns unit)
       R.suspend
@@ -1860,19 +2244,260 @@ let law_held (toks, c, live) =
     books := E.apply !books (num c.number) c.edits;
     c
   in
+  (* Each position's write of the full store, over the calls that feed [q]. *)
+  let feed q =
+    let n = (E.numbers e q).length in
+    let at = Array.make n (-1) in
+    while (E.numbers e q).fed < n do
+      let c = run (feed_all e q) in
+      let l = List.hd c.lanes and w = ints (List.hd c.writes) in
+      for j = 0 to l.count - 1 do
+        at.(l.first + j) <- w.(n - l.count + j)
+      done
+    done;
+    at
+  in
   let first = Result.get_ok (E.admit e ~scope:"" toks) in
-  let held = ints (List.hd (run (feed_all e first)).writes) in
+  let held = feed first in
   if not live then E.finish e first;
   let toks' = Array.append (Array.sub toks 0 c) [| 10 |] in
   let other = Result.get_ok (E.admit e ~scope:"" toks') in
-  let call = run (feed_all e other) in
+  let writes = feed other in
   let row = (table (List.hd (fst !books))).((E.numbers e other).row) in
-  let writes = ints (List.hd call.writes) in
   equal (array int) ~msg:"the cells of the shared tokens" (Array.sub held 0 c)
     (Array.sub row 0 c);
   equal (array int) ~msg:"the writes of the shared tokens" (Array.make c (-1))
     (Array.sub writes 0 c);
   at_least int ~msg:"the write of the token past them" ~than:0 writes.(c)
+
+(* Feeds [q] until nothing is due; the first lane's first position. *)
+let join_of e q =
+  let first = (List.hd (feed_all e q).lanes).first in
+  while (E.numbers e q).fed < (E.numbers e q).length do
+    ignore (feed_all e q)
+  done;
+  first
+
+type kept = {
+  k_toks : int array;
+  full_bytes : int;
+  state_bytes : int;
+  window : (int * int) option; (* Its reach and bytes. *)
+  mark : int option;
+  k_live : bool;
+  part_at : int;
+}
+
+let pp_kept ppf k =
+  Format.fprintf ppf
+    "%a, full %d B, state %d B, window %a, mark %a, live %b, parting at %d"
+    pp_ints k.k_toks k.full_bytes k.state_bytes
+    (Format.pp_print_option (fun ppf (r, b) ->
+         Format.fprintf ppf "reach %d of %d B" r b))
+    k.window
+    (Format.pp_print_option Format.pp_print_int)
+    k.mark k.k_live k.part_at
+
+let kept_gen =
+  Gen.with_pp pp_kept
+    Gen.(
+      let* n = int_range 1 40 in
+      let+ k_toks = array ~size:(constant n) (int_range 0 9)
+      and+ full_bytes = int_range 1 3
+      and+ state_bytes = int_range 1 6
+      and+ window = option (pair (int_range 2 4) (int_range 1 2))
+      and+ mark = option (int_range 1 n)
+      and+ k_live = bool
+      and+ part_at = int_range 0 n in
+      { k_toks; full_bytes; state_bytes; window; mark; k_live; part_at })
+
+(* A sequence keeps starts where it stops, where {!keep} asks, and every [n]
+   positions below its admitted length, [n] 4 times its state's and window's
+   bytes over a position's full bytes. A later sequence parting from it joins at
+   the latest of them below the parting. *)
+let law_kept k =
+  let n = Array.length k.k_toks and width = Array.length k.k_toks + 2 in
+  let full =
+    E.Positions
+      { reach = None; every = 1; context = width; bytes = k.full_bytes }
+  in
+  let window, own =
+    match k.window with
+    | None -> ([], k.state_bytes)
+    | Some (r, b) ->
+        ( [
+            ( E.Positions
+                { reach = Some r; every = 1; context = width; bytes = b },
+              4 * width );
+          ],
+          k.state_bytes + ((r - 1) * b) )
+  in
+  let spacing = 4 * ((own + k.full_bytes - 1) / k.full_bytes) in
+  let e =
+    E.make ~rows:2 ~width
+      ([ (full, 4 * width); (E.Sequence { bytes = k.state_bytes }, 16) ]
+      @ window)
+  in
+  let first = Result.get_ok (E.admit e ~scope:"" k.k_toks) in
+  Option.iter (E.keep e first) k.mark;
+  ignore (join_of e first);
+  if not k.k_live then E.finish e first;
+  let j = k.part_at in
+  let kept q = (q mod spacing = 0 && q < n) || q = n || Some q = k.mark in
+  let rec latest q = if q = 0 || kept q then q else latest (q - 1) in
+  let other =
+    Result.get_ok
+      (E.admit e ~scope:"" (Array.append (Array.sub k.k_toks 0 j) [| 10 |]))
+  in
+  cover "a spaced start" (spacing <= j && j < n);
+  cover "a marked start" (Option.is_some k.mark);
+  cover "a stop" (j = n);
+  equal int ~msg:"the join" (latest j) (join_of e other)
+
+let parting_gen =
+  Gen.with_pp
+    (fun ppf (p, live) -> Format.fprintf ppf "(%a, %b)" pp_ints p live)
+    Gen.(
+      let* n = int_range 1 12 in
+      let+ p = array ~size:(constant n) (int_range 0 9) and+ live = bool in
+      (p, live))
+
+(* Three sequences share a prefix [p] and part after it. The second parts from
+   the first: its lane ends at [p]'s end, where it keeps a start, and the third
+   joins there. *)
+let law_parting (p, live) =
+  let n = Array.length p and width = Array.length p + 2 in
+  let full =
+    E.Positions { reach = None; every = 1; context = width; bytes = 1 }
+  in
+  (* State past [4 * width] bytes spaces starts beyond the context. *)
+  let e =
+    E.make ~rows:3 ~width
+      [ (full, 4 * width); (E.Sequence { bytes = 4 * width }, 16) ]
+  in
+  let admit last =
+    Result.get_ok (E.admit e ~scope:"" (Array.append p [| last |]))
+  in
+  let first = admit 10 in
+  ignore (join_of e first);
+  if not live then E.finish e first;
+  let second = admit 11 in
+  let lane = List.hd (feed_all e second).lanes in
+  equal (pair int int) ~msg:"the second's first lane" (0, n)
+    (lane.first, lane.count);
+  ignore (join_of e second);
+  if not live then E.finish e second;
+  equal int ~msg:"the third's join" n (join_of e (admit 12))
+
+let took_gen =
+  Gen.with_pp
+    (fun ppf (a, b, f, k, touch) ->
+      Format.fprintf ppf "(%d, %d, %d, %d, %b)" a b f k touch)
+    Gen.(
+      let* a = int_range 1 6 in
+      let* b = int_range 1 6 in
+      let+ f = int_range 0 4 and+ k = int_range 1 (min a b) and+ touch = bool in
+      (a, b, f, k, touch))
+
+(* Two finished sequences [a] and [b] keep starts, [a]'s idle longer unless a
+   later sequence goes on from it. A call in a third scope that needs [k] slots
+   past the free ones gives up the idle start unused longest: it takes the slots
+   never written, then that start's from its latest position down. *)
+let law_took (a, b, f, k, touch) =
+  let slots = a + b + 1 + f in
+  let e =
+    E.make ~rows:2 ~width:slots
+      [
+        ( E.Positions { reach = None; every = 1; context = slots; bytes = 1 },
+          slots );
+      ]
+  in
+  let feed scope toks =
+    let q = Result.get_ok (E.admit e ~scope toks) in
+    let w = ints (List.hd (feed_all e q).writes) in
+    E.finish e q;
+    w
+  in
+  let wa = feed "a" (Array.make a 1) in
+  let wb = feed "b" (Array.make b 2) in
+  if touch then ignore (feed "a" (Array.make (a + 1) 1));
+  let fresh = if touch then f else f + 1 in
+  let taken = feed "c" (Array.make (fresh + k) 3) in
+  let gone = if touch then wb else wa in
+  let lost = Array.length gone in
+  equal (array int) ~msg:"the slots taken"
+    (Array.append
+       (Array.init fresh (fun i -> slots - fresh + i))
+       (Array.init k (fun i -> gone.(lost - 1 - i))))
+    taken
+
+let copies_gen =
+  Gen.with_pp
+    (fun ppf (b, p, f) -> Format.fprintf ppf "(%d, %d, %d)" b p f)
+    Gen.(
+      let+ b = int_range 2 4 and+ p = int_range 2 8 and+ f = int_range 0 4 in
+      (b, p, f))
+
+(* [b] sequences share a prompt of [p] tokens and differ after it; one call
+   writes [b] copies of the prompt. Once they finish, a start keeps one slot per
+   entry, so a call in another scope that takes the [f] slots never written and
+   the [(b - 1) * p] other copies gives up no start: the [b] sequences, back,
+   join where they stopped. *)
+let law_copies (b, p, f) =
+  let other = f + ((b - 1) * p) in
+  let slots = (b * (p + 1)) + f and width = max (p + 2) other in
+  let e =
+    E.make ~rows:b ~width
+      [
+        ( E.Positions { reach = None; every = 1; context = width; bytes = 1 },
+          slots );
+      ]
+  in
+  let prompt = Array.init p (fun i -> i + 1) in
+  let admit scope toks = Result.get_ok (E.admit e ~scope toks) in
+  let burst rest =
+    let qs = List.init b (fun i -> admit "" (Array.append prompt (rest i))) in
+    let n = p + Array.length (rest 0) in
+    match E.call e { E.batch = b; seq = n; cells = slots } qs with
+    | Ok c -> (qs, c)
+    | Error _ -> fail "a call refused"
+  in
+  let qs, _ = burst (fun i -> [| 100 + i |]) in
+  List.iter (E.finish e) qs;
+  let q = admit "other" (Array.make other 7) in
+  ignore (feed_all e q);
+  E.finish e q;
+  let _, back = burst (fun i -> [| 100 + i; 7 |]) in
+  equal (list int) ~msg:"the joins"
+    (List.init b (fun _ -> p + 1))
+    (List.map (fun (l : E.lane) -> l.first) back.lanes)
+
+let kept_mark = Exn.invalid_arg ~sub:"Kaun_engine.keep"
+
+(* [keep] at a place below 1, below the fed tokens or past the committed
+   ones. *)
+let keep_rows =
+  let fed () =
+    let e = one_store 8 in
+    let q = Result.get_ok (E.admit e ~scope:"" [| 1; 2; 3 |]) in
+    ignore (feed_all e q);
+    (e, q)
+  in
+  [
+    ( "keep at 0",
+      fun () ->
+        let e = one_store 8 in
+        E.keep e (Result.get_ok (E.admit e ~scope:"" [| 1 |])) 0 );
+    ( "keep below fed",
+      fun () ->
+        let e, q = fed () in
+        E.keep e q 2 );
+    ( "keep past committed",
+      fun () ->
+        let e, q = fed () in
+        E.guess e q [| 4 |];
+        E.keep e q 4 );
+  ]
 
 let applied = Exn.invalid_arg ~sub:"Kaun_engine.apply"
 
@@ -2375,6 +3000,12 @@ let () =
          stateful ~steps:60 ~count:3000 "against a reference" commands;
          prop "law 12: a prefix loses its end first" law12_gen law12;
          prop "a held block is named, not written" held_gen law_held;
+         prop "a later sequence joins at the latest start" kept_gen law_kept;
+         prop "a parting keeps a start" parting_gen law_parting;
+         prop "the idle start unused longest goes first" took_gen law_took;
+         prop "a start keeps one copy of each entry" copies_gen law_copies;
+         cases ~id:fst "keep raises" keep_rows (fun (_, f) ->
+             raises_match kept_mark f);
          prop "apply sets cells and checks the number" apply_gen law_apply;
          prop "no refusal at sizes' floors" floors_gen law_floors;
          cases

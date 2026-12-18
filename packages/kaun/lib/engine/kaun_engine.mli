@@ -30,9 +30,20 @@
     [l] tokens: in a store without a reach the columns below [l], in a store
     with a reach the columns a token at [l] reads, in the [Sequence] store the
     state after exactly [l] tokens. Its cells then name those slots, the
-    least-numbered slot a row names where one holds the prefix, and it feeds
-    only the rest. A lane never writes a slot two rows name, nor a [Sequence]
-    slot a row has joined; it writes its state at a free slot instead.
+    least-numbered slot a row names where one holds the prefix, else the one a
+    start keeps, and it feeds only the rest. A lane never writes a slot two rows
+    name, nor a [Sequence] slot a row has joined; it writes its state at a free
+    slot instead.
+
+    The slots keep {e starts}: prefixes a later sequence may join at, with one
+    slot per entry a join there reads. A sequence keeps one where it stops,
+    where {!keep} asks, every [n] positions of its admitted tokens ({!make}),
+    and where it {e parts}: at its join, the longest prefix of its first
+    [min committed (length - 1)] tokens that a slot, start or live sequence
+    holds, if one holds a longer one. A join keeps the place it lands on and a
+    lane those it passes; with a [Sequence] store a lane ends at each. A start
+    is {e idle} while no live sequence has fed exactly its tokens; one only a
+    stop made ends when one sequence alone goes on from it.
 
     {e Runs}, each call's fixes then its step, are numbered [1], [2], … from
     {!make} or {!reset}. The {e books} are the tables and the last run's number,
@@ -74,9 +85,11 @@
     + {b [fed] is held.} Once every run made has run, the state holds a
       sequence's entries for its fed tokens. The engine drops entries, never
       tokens.
-    + {b Freed tail first.} A call takes slots never written first, then free
-      slots in the order they were freed. The slots one function frees go from
-      the latest position down, so a prefix loses its end first.
+    + {b Idle starts go whole, unused longest first.} A call takes slots never
+      written, then free slots no start keeps, in the order they became so, then
+      gives up the start idle longest, freeing what no other start keeps. The
+      slots one function frees go from the latest position down, so a prefix
+      loses its end first.
     + {b No hidden work.} Every function returns without waiting, feeds only
       sequences the caller names, and suspends only in {!suspend} and {!plan}. A
       slot that keeps a prefix is free. *)
@@ -125,6 +138,13 @@ val make : rows:int -> width:int -> (store * int) list -> t
     [1]. Counts below {!sizes}'s floors are allowed: then {!call} refuses more,
     and {!plan} raises on a sequence whose call alone needs more slots of a
     store than it has.
+
+    Spaced starts are [n] positions apart: 4 times the bytes a start holds
+    besides the blocks of stores without a reach (its window's blocks and its
+    [Sequence] state), over a position's bytes in those stores, rounded up to
+    every [Positions] store's [every]. A spaced start so costs at most a quarter
+    of the prefix it keeps. There are none if that is [0] or every store has a
+    reach. For two stores of equal bytes, one of reach 128, [n] is 508.
 
     Raises [Invalid_argument] if [rows] or [width] is below [1], a count is
     negative, a store appears twice, a [Sequence] store has fewer than
@@ -176,14 +196,25 @@ val commit : t -> sequence -> int -> unit
     Raises [Invalid_argument] if [n] is below [s]'s committed tokens or above
     its length. *)
 
+val keep : t -> sequence -> int -> unit
+(** [keep e s n] keeps a start at [s]'s first [n] tokens once a lane or a join
+    reaches them, at once if [s] has fed exactly [n]; a join past [n] drops it.
+    For a place a later sequence will part at, such as a prompt's end the next
+    prompt shares.
+
+    Raises [Invalid_argument] if [n] is below [1] or [s]'s fed tokens, or above
+    its committed tokens. *)
+
 val suspend : t -> sequence -> unit
-(** [suspend e s] frees the slots [s] names that no other row names, and [s] has
-    fed nothing. It keeps its row and tokens, and joins again at its next call,
-    its own prefix included where no call took its slots. *)
+(** [suspend e s] keeps a start where [s] stopped and frees the slots [s] names
+    that no other row names, and [s] has fed nothing. It keeps its row and
+    tokens, and joins again at its next call, its own prefix included where no
+    call took its slots. *)
 
 val finish : t -> sequence -> unit
-(** [finish e s] ends [s]: its row is free, and so are the slots it names that
-    no other row names. Finishing a finished sequence does nothing. *)
+(** [finish e s] ends [s]: it keeps a start where [s] stopped, its row is free,
+    and so are the slots it names that no other row names. Finishing a finished
+    sequence does nothing. *)
 
 val reset : t -> unit
 (** [reset e] forgets the state, as after a run raised and lost it. Every slot
@@ -242,13 +273,14 @@ val call : t -> shape -> sequence list -> (call, refusal) result
 (** [call e shape ss] is the next call, or [Error (No_room s)] for the first [s]
     of [ss] whose writes the free slots cannot hold. Each sequence of [ss] that
     has fed nothing joins; then each is fed, in order, in one lane:
-    [min shape.seq] of its due tokens. A token that closes a block of a
-    [Positions] store writes [-1] there if a slot held its prefix's entry before
-    the call, which its cell then names as a join would, and a free slot
-    otherwise; a lane writes its [Sequence] state in place, or at a free slot
-    when its slot is shared or joined or it feeds guesses. The edits name joined
-    and held slots, clear freed slots' cells, and name a committed slot again
-    after {!commit}. The call then frees each slot of a store with a reach whose
+    [min shape.seq] of its due tokens, up to the next kept place with a
+    [Sequence] store. A token that closes a block of a [Positions] store writes
+    [-1] there if a slot held its prefix's entry before the call, which its cell
+    then names as a join would, and a free slot otherwise; a lane writes its
+    [Sequence] state in place, or at a free slot when its slot is shared, joined
+    or kept for a start, or the lane feeds guesses. The edits name joined and
+    held slots, clear freed slots' cells, and name a committed slot again after
+    {!commit}. The call then frees each slot of a store with a reach whose
     positions lie below [f - reach + 1] of its row, unless another row names it,
     where [f] is the least of [fed] and committed, or with a [Sequence] state at
     a spare what its committed slot holds. With [ss] empty it feeds nothing.
@@ -275,8 +307,8 @@ val plan : t -> shape list -> sequence list -> call option
     it owes after the join its call would make. Those owing one token form one
     {e kind}, fed by the shapes of [seq = 1], the others another, fed by the
     rest. A kind's lanes are its sequences in order, skipping those declined or
-    left out, as many as its shape holds, its shape the one feeding the most due
-    tokens over them, then the one of fewest [batch * seq]. The kind whose
+    left out, as many as its shape holds, its shape the one whose lanes feed the
+    most tokens over them, then the one of fewest [batch * seq]. The kind whose
     lanes, before any is declined or left out, hold the least [served] goes
     first, the first kind on a tie. A sequence that has fed nothing is declined
     unless every store, once it is fed, keeps a free slot for each earlier
