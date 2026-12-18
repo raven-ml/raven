@@ -96,19 +96,9 @@ let refuses_a_file () =
 
 (* file *)
 
-(* curl's stand-in writes [payload] and succeeds. *)
-let downloads () =
-  if Sys.win32 then skip ~reason:"the curl stand-in is a shell script" ();
-  stand_in [ "printf payload" ];
-  let dir = Filename.concat (temp_dir ()) "cache" in
-  let path = Filename.concat dir "f.bin" in
-  Kaun_download.file ~url path;
-  equal ~msg:"contents" string "payload" (read path);
-  equal ~msg:"files" (list string) [ "f.bin" ] (listing dir)
-
 (* served.exe, built beside this test, as [curl], or [curl.exe] on Windows, in
-   the first directory of [PATH]: it serves "served". The rest of [PATH] stays,
-   with any curl the system has, and the DLLs the stand-in may load. *)
+   the first directory of [PATH]. The rest of [PATH] stays, with any curl the
+   system has, and the DLLs the stand-in may load. *)
 let program_stand_in () =
   let bin = temp_dir ~prefix:"bin" () in
   let curl = Filename.concat bin (if Sys.win32 then "curl.exe" else "curl") in
@@ -124,9 +114,11 @@ let absent_url () = "file://" ^ Filename.concat (temp_dir ()) "absent"
 (* Windows has a curl.exe of its own, in a system directory. *)
 let runs_path_curl () =
   program_stand_in ();
-  let path = Filename.concat (temp_dir ()) "f.bin" in
+  let dir = Filename.concat (temp_dir ()) "cache" in
+  let path = Filename.concat dir "f.bin" in
   Kaun_download.file ~url:(absent_url ()) path;
-  equal ~msg:"contents" string "served" (read path)
+  equal ~msg:"curl's first argument" string "-q" (read path);
+  equal ~msg:"files" (list string) [ "f.bin" ] (listing dir)
 
 (* Any curl would fetch [url], a file that exists, and execvp would find one
    in /bin or /usr/bin. *)
@@ -217,7 +209,6 @@ let () =
            ];
          group "file"
            [
-             test "renames curl's output into the path" downloads;
              test "runs the curl of PATH, before any of the system's"
                runs_path_curl;
              test "raises Failure naming the URL with PATH unset" unset_path;

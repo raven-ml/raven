@@ -75,6 +75,13 @@ let entry name weights =
   in
   Nx.to_array (Archive.tensor ~shape Nx.float32 name weights)
 
+(* Never fall through to the system curl if the stand-in cannot run. *)
+let curl_path () =
+  let bin = temp_dir ~prefix:"bin" () in
+  if String.contains bin ':' then fail "the curl directory contains ':'";
+  setenv "PATH" (Some bin);
+  Filename.concat bin "curl"
+
 (* A [curl] on [PATH] that writes its arguments to the file it returns, one per
    line, appends its URL to that file's [urls] beside it ({!fetched}), and,
    given [-H @-], writes what it reads on its standard input to that file's
@@ -87,14 +94,16 @@ let entry name weights =
    token reaches the log. *)
 let curl_stand_in ?(hook = []) () =
   if Sys.win32 then skip ~reason:"the curl stand-in is a shell script" ();
-  let bin = temp_dir ~prefix:"bin" () in
   let log = Filename.concat (temp_dir ~prefix:"curl" ()) "arguments" in
-  let curl = Filename.concat bin "curl" in
+  let curl = curl_path () in
   write curl
     (String.concat "\n"
        ([
           "#!/bin/sh";
+          "PATH=/usr/bin:/bin";
           Printf.sprintf "printf '%%s\\n' \"$@\" > %s" (Filename.quote log);
+          (* Only [-q] first keeps options from ~/.curlrc off each request. *)
+          {|[ "$1" = -q ] || { echo "expected -q first" >&2; exit 2; }|};
           Printf.sprintf "for a; do [ \"$a\" = @- ] && cat > %s; done"
             (Filename.quote (log ^ ".given"));
           "for url; do :; done";
@@ -117,14 +126,13 @@ let curl_stand_in ?(hook = []) () =
            "";
          ]));
   Unix.chmod curl 0o755;
-  setenv "PATH" (Some (bin ^ ":" ^ Sys.getenv "PATH"));
   setenv "HF_TOKEN" None;
   log
 
 (* The arguments curl ran with, if it ran. *)
 let ran log =
   if Sys.file_exists log then
-    Some (List.filter (( <> ) "") (String.split_on_char '\n' (read log)))
+    Some (In_channel.with_open_bin log In_channel.input_lines)
   else None
 
 (* What curl read on its standard input, if it read it. *)
@@ -136,7 +144,7 @@ let given log =
 let fetched log =
   let path = log ^ ".urls" in
   if Sys.file_exists path then
-    List.filter (( <> ) "") (String.split_on_char '\n' (read path))
+    In_channel.with_open_bin path In_channel.input_lines
   else []
 
 let curl_never_ran log =
@@ -275,11 +283,9 @@ let refuses_nul (_, url, request) =
 (* A [curl] on [PATH] that cannot be executed: the process is never made. *)
 let curl_not_executable () =
   if Sys.win32 then skip ~reason:"the execute bit is POSIX's" ();
-  let bin = temp_dir ~prefix:"bin" () in
-  let curl = Filename.concat bin "curl" in
+  let curl = curl_path () in
   write curl "#!/bin/sh\n";
   Unix.chmod curl 0o644;
-  setenv "PATH" (Some bin);
   let cache_dir = temp_dir () in
   let before = descriptors () in
   raises_match
@@ -632,17 +638,6 @@ let kept_under_name () =
     (fetched log);
   equal ~msg:"the name's directory" (list string) [ "f.json" ]
     (listing (Filename.dirname kept))
-
-(* curl reads ~/.curlrc before its arguments unless [-q] comes first (man curl,
-   [-q]); an option there, such as [--location-trusted], would act on the
-   download. *)
-let reads_no_curlrc () =
-  let log = curl_stand_in () in
-  ignore
-    (Hf.download_file ~token:"t0k" ~cache_dir:(temp_dir ()) ~file:"f.json"
-       "acme/tiny");
-  equal ~msg:"curl's first argument" (option string) (Some "-q")
-    (Option.bind (ran log) (function a :: _ -> Some a | [] -> None))
 
 (* FIPS 180-2, appendix B, and the digest of no bytes. The 56-byte message pads
    into a second block. *)
@@ -1535,7 +1530,6 @@ let () =
                 no ref"
                kept_under_name;
              test "raises Invalid_argument on an empty revision" empty_revision;
-             test "runs curl reading no configuration file" reads_no_curlrc;
              test
                "raises Failure naming the URL when curl cannot be executed, \
                 leaving no descriptor open"

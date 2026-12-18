@@ -117,28 +117,6 @@ let download_error () =
   ignore (fresh_root ());
   raises_match (fun e -> Exn.failure e) (fun () -> Kaun_datasets.mnist ())
 
-(* curl reads ~/.curlrc before its arguments unless [-q] comes first (man curl,
-   [-q]); an option there, such as [-o], would act on the download. A [curl] alone on [PATH] writes its arguments to a log, one per
-   line, and fails as curl does on a 404. *)
-let reads_no_curlrc () =
-  if Sys.win32 then skip ~reason:"the curl stand-in is a shell script" ();
-  ignore (fresh_root ());
-  let bin = temp_dir ~prefix:"bin" () in
-  let log = Filename.concat (temp_dir ~prefix:"curl" ()) "arguments" in
-  let curl = Filename.concat bin "curl" in
-  Out_channel.with_open_bin curl (fun oc ->
-      Printf.fprintf oc "#!/bin/sh\nprintf '%%s\\n' \"$@\" > %s\nexit 22\n"
-        (Filename.quote log));
-  Unix.chmod curl 0o755;
-  setenv "PATH" (Some bin);
-  raises_match (fun e -> Exn.failure e) (fun () -> Kaun_datasets.mnist ());
-  let first =
-    if Sys.file_exists log then
-      In_channel.with_open_bin log In_channel.input_line
-    else None
-  in
-  equal ~msg:"curl's first argument" (option string) (Some "-q") first
-
 (* A [curl] alone on [PATH] that appends its arguments to [log] and writes
    "part" where it is told to; then, while [kill] exists, kills the process
    that ran it, as a Ctrl-C or a crash mid-download would, and otherwise fails
@@ -162,13 +140,6 @@ let partial_curl ~log ~kill =
   Unix.chmod curl 0o755;
   setenv "PATH" (Some bin)
 
-let lines path =
-  if Sys.file_exists path then
-    List.filter (( <> ) "")
-      (String.split_on_char '\n'
-         (In_channel.with_open_bin path In_channel.input_all))
-  else []
-
 (* A download killed midway leaves nothing at its cache path, and the next
    load downloads the file again. *)
 let killed_download () =
@@ -191,26 +162,23 @@ let killed_download () =
       in
       equal ~msg:"the loader" string (ended (Unix.WSIGNALED Sys.sigkill))
         (ended (snd (Unix.waitpid [] pid))));
-  let gz =
-    Filename.concat
-      (Filename.concat (Filename.concat root "datasets") "mnist")
-      "train-images-idx3-ubyte.gz"
-  in
-  equal ~msg:"the cache path" bool false (Sys.file_exists gz);
   Sys.remove kill;
-  let runs = List.length (List.filter (( = ) "-q") (lines log)) in
-  raises_match (fun e -> Exn.failure e) (fun () -> Kaun_datasets.mnist ());
-  let urls =
-    List.filter
-      (fun a -> String.length a > 8 && String.sub a 0 8 = "https://")
-      (lines log)
+  let check_attempt () =
+    let file = "train-images-idx3-ubyte.gz" in
+    let gz = Filename.concat root ("datasets/mnist/" ^ file) in
+    equal ~msg:"the cache path" bool false (Sys.file_exists gz);
+    let args = In_channel.with_open_bin log In_channel.input_lines in
+    (* Only [-q] first keeps curl from reading the user's configuration. *)
+    equal ~msg:"curl's first argument" (option string) (Some "-q")
+      (List.nth_opt args 0);
+    equal ~msg:"the first download" (option string)
+      (Some ("https://ossci-datasets.s3.amazonaws.com/mnist/" ^ file))
+      (List.find_opt (String.starts_with ~prefix:"https://") args)
   in
-  equal ~msg:"the cache path after a failed download" bool false
-    (Sys.file_exists gz);
-  equal ~msg:"the next load's first download" (option string)
-    (Some
-       "https://ossci-datasets.s3.amazonaws.com/mnist/train-images-idx3-ubyte.gz")
-    (List.nth_opt urls runs)
+  check_attempt ();
+  Sys.remove log;
+  raises_match (fun e -> Exn.failure e) (fun () -> Kaun_datasets.mnist ());
+  check_attempt ()
 
 let selects_fashion () =
   let root = fresh_root () in
@@ -478,7 +446,6 @@ let () =
              test "decompresses each split's gzip files" reads_gzip;
              test "reads Fashion-MNIST when fashion is true" selects_fashion;
              test "raises Failure on a download error" download_error;
-             test "runs curl without the user's configuration" reads_no_curlrc;
              test
                "leaves nothing at the cache path of a download killed \
                 midway, and downloads it again"

@@ -3,8 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* A curl that writes "served" to its standard output, whatever it is asked,
-   and succeeds. It is a program on every system, Windows included, where a
-   script cannot stand in for curl.exe. *)
+(* A curl that serves its first argument. On Windows only an executable can
+   stand in for curl.exe. *)
 
-let () = print_string "served"
+let () = print_string Sys.argv.(1)
