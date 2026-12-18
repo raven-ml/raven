@@ -1981,29 +1981,7 @@ let memory =
         paced_beside_cache;
     ]
 
-(* Files
-
-   Files of the disk, written under this test's directory in _build and removed
-   as the tests end. *)
-
-let files = "files"
-
-let clear_files () =
-  if not (Sys.file_exists files) then Sys.mkdir files 0o755
-  else
-    Array.iter
-      (fun f -> Sys.remove (Filename.concat files f))
-      (Sys.readdir files)
-
-let file_names = Atomic.make 0
-
-(* [with_path f] is [f p], [p] a path under [files] that names nothing, removed
-   after [f]. *)
-let with_path f =
-  let n = Atomic.fetch_and_add file_names 1 in
-  let p = Filename.concat files (string_of_int n) in
-  let remove () = if Sys.file_exists p then Sys.remove p in
-  Fun.protect ~finally:remove (fun () -> f p)
+(* Files *)
 
 let write_file p s = Out_channel.with_open_bin p (fun oc -> output_string oc s)
 let read_file p = In_channel.with_open_bin p In_channel.input_all
@@ -2048,8 +2026,8 @@ let file_round_trip (n, at_file, at) =
   cover "one byte" (n = 1);
   cover "a page or more" (n >= page);
   cover "a file range off a page" (at_file mod page <> 0);
-  with_path @@ fun src ->
-  with_path @@ fun dst ->
+  let dir = temp_dir () in
+  let src = Filename.concat dir "src" and dst = Filename.concat dir "dst" in
   let into s =
     write_file src (String.make at_file 'x' ^ s);
     let file = B.view (of_file src) ~first:at_file ~length:n in
@@ -2062,6 +2040,10 @@ let file_round_trip (n, at_file, at) =
     read_file dst
   in
   Law.round_trip octets buffer into out (random_bytes ~seed:n n);
+  (* Release each draw's files before the next, even on a long run. *)
+  Sys.remove src;
+  Sys.remove dst;
+  Sys.rmdir dir;
   equal int ~msg:"values submitted" v (Rig.submitted t.d)
 
 (* A length is no bytes, one byte, a page's edges, or up to a MiB. Each of the
@@ -2084,7 +2066,7 @@ let gen_file_range =
    bytes. *)
 let opened_file_borrow () =
   let t = dev () in
-  with_path @@ fun path ->
+  let path = temp_file () in
   let n = (1 lsl 20) + 4099 and at = 4 in
   let s = random_bytes ~seed:13 n in
   write_file path s;
@@ -2101,7 +2083,7 @@ let opened_file_borrow () =
 (* The pages of a file [create_file] made are the file. *)
 let created_file_borrow () =
   let t = dev () in
-  with_path @@ fun path ->
+  let path = Filename.concat (temp_dir ()) "created" in
   let n = (1 lsl 20) + 4099 in
   let s = random_bytes ~seed:17 n in
   let file = create_file path n in
@@ -2975,7 +2957,6 @@ let opening =
     ]
 
 let () =
-  clear_files ();
   exit
     (run "rig_metal"
        [
