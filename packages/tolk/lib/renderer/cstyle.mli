@@ -14,17 +14,19 @@
     ({!Renderer.t.packed_args}): code generation gives it one parameter, [args],
     from which it loads each argument, and a buffer ({!Op.Refparam}) is the
     address loaded, cast to the buffer's pointer type where it is used. Each
-    loop is a [for] loop, and each value is a local variable, unless it is used
-    once and cheap to repeat, in which case it is written into its user. That
-    holds only while its expression nests at most 64 brackets, counting
-    parentheses, square brackets and braces, and is at most 4096 characters
-    long; a deeper or longer one is a local variable, so a chain of any length
-    stays below the 256 levels that Clang and Metal accept in a statement, and
-    renders in time proportional to its length. A call of code written into its
-    reader ({!Ops.call}) is written there at any length and depth, so a chain of
-    them is one statement, which renders in time growing with the square of its
-    length. A kernel's source declares the type of each of its parameters,
-    whether or not the kernel reads or writes it.
+    loop is a [for] loop. An address and a scalar constant are written into the
+    expression that reads them, as is a load from registers read once. Another
+    value read once is written there when it is a conversion of a scalar, a
+    bitcast, a vector built from its lanes or arithmetic other than a selection,
+    and its expression nests at most 64 brackets, counting parentheses, square
+    brackets and braces, and is at most 4096 characters long. Every other value
+    is a local variable, so a chain of any length stays below the 256 levels
+    that Clang and Metal accept in a statement, and renders in time proportional
+    to its length. A call of code written into its reader ({!Ops.call}) is
+    written there at any length and depth, so a chain of them is one statement,
+    which renders in time growing with the square of its length. A kernel's
+    source declares the type of each of its parameters, whether or not the
+    kernel reads or writes it.
 
     A renderer's {!Renderer.t.render} raises [Invalid_argument] on a kernel that
     holds a node its language cannot write, such as an operation the target

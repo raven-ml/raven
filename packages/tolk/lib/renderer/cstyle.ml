@@ -11,7 +11,7 @@ open Shape
 let strf = Printf.sprintf
 let is o u = Op.equal (op u) o
 
-(* the integer [s] holds from its [i]th character on *)
+(* The integer [s] holds from its [i]th character on. *)
 let number_from i s =
   if (String.length s < i) [@mutate off "an empty suffix is no integer either"]
   then None
@@ -28,6 +28,7 @@ let cval u =
   | `Invalid -> invalid_arg "the invalid constant has no value"
 
 let is_ptr = function Some (Dtype.Global | Dtype.Local) -> true | _ -> false
+let alu_but_where = Op.Set.diff Op.Set.alu (Op.Set.of_list [ Op.Where ])
 
 (* The unsigned integer as wide as [dt]. *)
 let uint_sized dt =
@@ -76,23 +77,24 @@ let format fmt args =
 (* Languages *)
 
 type lang = {
-  kernel_typedef : int -> string; (* of the launch bounds *)
-  buffer_prefix : string;
-  buffer_suffix : string;
-  smem_align : string;
-  smem_prefix : string;
-  smem_prefix_for_cast : bool;
-  var_prefix : string;
-  var_suffix : string;
-  barrier : string;
+  kernel_typedef : int -> string;
+      (* the kernel's qualifiers, of its launch bounds *)
+  buffer_prefix : string; (* the address space of a global pointer *)
+  buffer_suffix : string; (* after a global parameter's type *)
+  smem_prefix : string; (* the address space of shared memory *)
+  smem_prefix_for_cast : bool; (* whether a pointer to it states it too *)
+  var_prefix : string; (* before a scalar parameter's type *)
+  barrier : string; (* a workgroup's barrier statement *)
   code_for_workitem : (char * (char -> string)) list;
-  extra_args : string list;
+      (* a group's ['g'] or a thread's ['l'] index, by its axis character *)
+  extra_args : string list; (* parameters after the kernel's own *)
   float4 : string -> string; (* the constructor of a vector type *)
-  float4_style : string * string;
+  float4_style : string * string; (* the brackets around a vector's lanes *)
   gep_arr_threshold : int;
-  type_map : (Dtype.t * string) list;
-  infinity : string;
-  nan : string;
+      (* a vector of more lanes reads a lane as [v[i]], of fewer as [v.x] *)
+  type_map : (Dtype.t * string) list; (* each scalar type's name *)
+  infinity : string; (* the expression of a float's infinity *)
+  nan : string; (* the expression of a float's NaN *)
   inline_prefix : string; (* the qualifier of a call body's function *)
   noinline : string; (* the attribute of a body compiled out of line *)
   suffix64 : string; (* the suffix of a 64-bit integer literal, after [u] *)
@@ -101,24 +103,30 @@ type lang = {
   promoted : Dtype.t list; (* scalars whose operations compute wider *)
   vector_names : (Dtype.t * string) list;
       (* the element names of vector types, where they are not type_map's *)
-  byte_words : bool; (* Renderer.byte_words *)
+  byte_words : bool;
+      (* whether a vector of bytes is held in integer words
+         ({!Renderer.byte_words}) *)
   code_for_op : (Op.t * (string list -> Dtype.t -> string)) list;
+      (* the text of each operation from its operands' texts and its type *)
   string_rewrite : (ctx, string) Pattern_matcher.t;
+      (* the text of each node, or [None] where the language cannot write it *)
 }
 
 and ctx = {
   lang : lang;
-  r : string Tbl.t;
+  r : string Tbl.t; (* each rendered node's name or text *)
   narrowed : unit Tbl.t; (* the inlined operations cast to their type *)
   masks : int Tbl.t; (* the lane width of each mask, in bytes *)
   converted : Dtype.t list Tbl.t; (* the float types each float converts to *)
 }
 
-let ( .%{} ) ctx u =
+let rendered ctx u =
   match Tbl.find_opt ctx.r u with
   | Some s -> s
   | None ->
       invalid_arg (strf "%s is used before it is rendered" (Op.name (op u)))
+
+let ( .%{} ) = rendered
 
 (* Whether a vector of [sz] elements of [dt] is one integer word, or for 16
    bytes four of them ({!Renderer.byte_words}). *)
@@ -140,11 +148,11 @@ let render_dtype ?(sz = 1) ?(addrspace = Some Dtype.Alu) ?(override_ptr = false)
     | Some name -> name
     | None -> invalid_arg (strf "the language has no type %s" (Dtype.name dt))
   in
-  if word l dt sz && sz = 16 then
-    prefix ^ List.assq Dtype.Uint32 l.type_map ^ "4" ^ suffix
-  else if word l dt sz then
-    let w = if sz = 4 then Dtype.Uint32 else Dtype.Uint16 in
-    prefix ^ List.assq w l.type_map ^ suffix
+  if word l dt sz then
+    (* two bytes are a short, four an int, sixteen a vector of four ints *)
+    let w = if sz = 2 then Dtype.Uint16 else Dtype.Uint32 in
+    let lanes = if sz = 16 then "4" else "" in
+    prefix ^ List.assq w l.type_map ^ lanes ^ suffix
   else if sz > 1 then
     let element =
       match List.assq_opt dt l.vector_names with
@@ -161,8 +169,8 @@ let render_type l u =
   render_dtype l (dtype u) ~sz:(max_numel u) ~addrspace
     ~override_ptr:(is Op.Index u && addrspace = Some Dtype.Reg)
 
-(* the address of an access, vector-cast if it moves more lanes than the
-   pointer's scalar type *)
+(* The address of an access, cast to a pointer to the access's type where it
+   moves more lanes than the pointer's type, or a type other than it. *)
 let render_ptr ctx u =
   if max_numel u > 1 || not (Dtype.equal (dtype u) (dtype (nth u 0))) then
     let t =
@@ -174,16 +182,18 @@ let render_ptr ctx u =
 
 let render_access ctx u = "*" ^ render_ptr ctx u
 
+let volatile p =
+  match arg p with Param { volatile = true; _ } -> "volatile " | _ -> ""
+
 let param_type l p =
-  let volatile = match arg p with Param p -> p.volatile | _ -> false in
-  (if volatile then "volatile " else "")
+  volatile p
   ^ render_dtype l (dtype p) ~addrspace:(addrspace p)
       ~override_ptr:(addrspace p <> Some Dtype.Alu)
 
 let render_cast ctx u v = strf "(%s)(%s)" (render_type ctx.lang u) v
 
 (* Whether the value [u] is one integer word of bytes, or four. *)
-let is_word l u = l.byte_words && word l (dtype u) (max_numel u)
+let is_word l u = word l (dtype u) (max_numel u)
 
 let render_index ctx buf idx =
   if addrspace buf = Some Dtype.Alu then
@@ -192,7 +202,8 @@ let render_index ctx buf idx =
     | Op.Cast, [ c ] when is Op.Const c && is_word ctx.lang buf ->
         let i = Dtype.Value.to_int (cval c) in
         if max_numel buf > 4 then
-          strf "((unsigned char)(%s.%c>>%du))" ctx.%{buf} "xyzw".[i / 4]
+          strf "((unsigned char)(%s.%c>>%du))" ctx.%{buf}
+            "xyzw".[i / 4]
             (8 * (i mod 4))
         else strf "((unsigned char)(%s>>%du))" ctx.%{buf} (8 * i)
     | Op.Cast, [ c ] when is Op.Const c ->
@@ -205,9 +216,7 @@ let render_index ctx buf idx =
 
 let render_buffer ?(spare = 0) ctx x =
   let prefix =
-    if addrspace x = Some Dtype.Local then
-      ctx.lang.smem_align ^ ctx.lang.smem_prefix
-    else ""
+    if addrspace x = Some Dtype.Local then ctx.lang.smem_prefix else ""
   in
   strf "%s%s %s[%d];" prefix
     (render_dtype ctx.lang (dtype x))
@@ -226,6 +235,7 @@ let rule = Pattern_matcher.rule
 let cast_of ?dtype ?name p = Upat.op ?dtype ?name ~src:[ p ] Op.Cast
 let c = Upat.cvar "c"
 
+(* The language's NaN or infinity of the sign of [v]. *)
 let special l v =
   if Float.is_nan v then l.nan
   else if Float.sign_bit v then "-" ^ l.infinity
@@ -233,8 +243,8 @@ let special l v =
 
 (* A NaN constant is a bitcast of its bits, which a conversion of the language's
    NaN would lose: its sign and payload, a signalling NaN's quiet bit included.
-   A float64 NaN with bits 0x7ff0000020000000 is
-   [__builtin_bit_cast(double, (unsigned long)(0x7ff0000020000000ul))]. *)
+   A float64 NaN with bits 0x7ff0000020000000 is [__builtin_bit_cast(double,
+   (unsigned long)(0x7ff0000020000000ul))]. *)
 let nan_const ctx x v =
   let dt = dtype x in
   let u = uint_sized dt in
@@ -279,265 +289,266 @@ let associative = Op.Set.of_list Op.[ Add; Mul; Xor; Or; And ]
 let base_rewrite =
   let r = rule_ctx in
   let str p s = r p (fun _ _ -> Some s) in
-  Pattern_matcher.fold
-    (fun () -> [
-      (* local/reg buffers *)
-      r (Upat.op ~name:"x" Op.Buffer) (fun ctx m ->
-          Some (render_buffer ctx (m "x")));
-      r (Upat.op ~name:"x" Op.Binary) (fun ctx m ->
-          match arg (m "x") with
-          | Bytes b ->
-              let hex =
-                String.concat ""
-                  (List.map
-                     (fun c -> strf "\\x%02x" (Char.code c))
-                     (List.of_seq (String.to_seq b)))
+  Pattern_matcher.fold (fun () ->
+      [
+        (* local and register buffers, and constant bytes *)
+        r (Upat.op ~name:"x" Op.Buffer) (fun ctx m ->
+            Some (render_buffer ctx (m "x")));
+        r (Upat.op ~name:"x" Op.Binary) (fun ctx m ->
+            match arg (m "x") with
+            | Bytes b ->
+                let byte c = strf "\\x%02x" (Char.code c) in
+                let hex =
+                  String.concat ""
+                    (List.map byte (List.of_seq (String.to_seq b)))
+                in
+                Some
+                  (strf "const unsigned char %s[] = \"%s\";" ctx.%{m "x"} hex)
+            | _ -> None);
+        (* loops and branches *)
+        str (Upat.op ~dtype:[ Dtype.Void ] Op.Range) "for (;;) {";
+        r (Upat.op ~name:"x" Op.Range) (fun ctx m ->
+            let x = m "x" in
+            Some
+              (strf "for (%s %s = 0; %s < %s; %s++) {"
+                 (render_scalar ctx.lang (dtype x))
+                 ctx.%{x} ctx.%{x}
+                 ctx.%{nth x 0}
+                 ctx.%{x}));
+        r
+          (Upat.op
+             ~src:
+               [
+                 Upat.wild; Upat.op Op.Range; Upat.var ~dtype:[ Dtype.Bool ] "c";
+               ]
+             Op.Backedge)
+          (fun ctx m -> Some (strf "  if (!(%s)) { break; }\n}" ctx.%{m "c"}));
+        r (Upat.op ~name:"x" Op.If) (fun ctx m ->
+            Some (strf "if (%s) {" ctx.%{nth (m "x") 0}));
+        str (Upat.v ~op:(Op.Set.of_list [ Op.Endif; Op.End ]) ()) "}";
+        (* constants: a float's infinity or NaN, then each type's literal *)
+        r (cast_of ~dtype:Dtype.floats ~name:"x" c) (fun ctx m ->
+            match value (m "c") with
+            | `Float v when Float.is_nan v -> Some (nan_const ctx (m "x") v)
+            | `Float v when not (Float.is_finite v) ->
+                Some
+                  (strf "(%s)" (render_cast ctx (m "x") (special ctx.lang v)))
+            | _ -> None);
+        r (cast_of ~dtype:[ Dtype.Float32 ] c) (fun _ m ->
+            Some (const_str (m "c") ^ "f"));
+        r (cast_of ~dtype:Dtype.ints ~name:"x" c) (fun ctx m ->
+            Some (int_const ctx (m "x") (cval (m "c"))));
+        r (cast_of ~dtype:[ Dtype.Bool ] c) (fun _ m ->
+            Some (if Dtype.Value.to_bool (cval (m "c")) then "1" else "0"));
+        (* a narrow float's constant is a float literal converted *)
+        r
+          (cast_of
+             ~dtype:(Dtype.fp8s @ [ Dtype.Bfloat16; Dtype.Float16 ])
+             ~name:"x" c)
+          (fun ctx m ->
+            Some
+              (strf "(%s)" (render_cast ctx (m "x") (const_str (m "c") ^ "f"))));
+        (* any other constant is its literal *)
+        r (cast_of c) (fun _ m -> Some (const_str (m "c")));
+        (* conversions *)
+        r (Upat.op ~name:"x" Op.Cast) (fun ctx m ->
+            let x = m "x" in
+            Some (strf "(%s)" (render_cast ctx x ctx.%{nth x 0})));
+        r (Upat.op ~name:"x" Op.Bitcast) (fun ctx m ->
+            let x = m "x" in
+            if is_ptr (addrspace x) then
+              let t =
+                render_dtype ctx.lang (dtype x) ~addrspace:(addrspace x)
               in
-              Some (strf "const unsigned char %s[] = \"%s\";" ctx.%{m "x"} hex)
-          | _ -> None);
-      (* range/loop/if/endif *)
-      str (Upat.op ~dtype:[ Dtype.Void ] Op.Range) "for (;;) {";
-      r (Upat.op ~name:"x" Op.Range) (fun ctx m ->
-          let x = m "x" in
-          Some
-            (strf "for (%s %s = 0; %s < %s; %s++) {"
-               (render_scalar ctx.lang (dtype x))
-               ctx.%{x} ctx.%{x}
-               ctx.%{nth x 0}
-               ctx.%{x}));
-      r
-        (Upat.op
-           ~src:
-             [ Upat.wild; Upat.op Op.Range; Upat.var ~dtype:[ Dtype.Bool ] "c" ]
-           Op.Backedge)
-        (fun ctx m -> Some (strf "  if (!(%s)) { break; }\n}" ctx.%{m "c"}));
-      r (Upat.op ~name:"x" Op.If) (fun ctx m ->
-          Some (strf "if (%s) {" ctx.%{nth (m "x") 0}));
-      str (Upat.v ~op:(Op.Set.of_list [ Op.Endif; Op.End ]) ()) "}";
-      (* const *)
-      r (cast_of ~dtype:Dtype.floats ~name:"x" c) (fun ctx m ->
-          match value (m "c") with
-          | `Float v when Float.is_nan v -> Some (nan_const ctx (m "x") v)
-          | `Float v when not (Float.is_finite v) ->
-              Some (strf "(%s)" (render_cast ctx (m "x") (special ctx.lang v)))
-          | _ -> None);
-      r (cast_of ~dtype:[ Dtype.Float32 ] c) (fun _ m ->
-          Some (const_str (m "c") ^ "f"));
-      r (cast_of ~dtype:Dtype.ints ~name:"x" c) (fun ctx m ->
-          Some (int_const ctx (m "x") (cval (m "c"))));
-      r (cast_of ~dtype:[ Dtype.Bool ] c) (fun _ m ->
-          Some (if Dtype.Value.to_bool (cval (m "c")) then "1" else "0"));
-      (* consts are rendered to larger type and casted *)
-      r
-        (cast_of
-           ~dtype:(Dtype.fp8s @ [ Dtype.Bfloat16; Dtype.Float16 ])
-           ~name:"x" c)
-        (fun ctx m ->
-          Some (strf "(%s)" (render_cast ctx (m "x") (const_str (m "c") ^ "f"))));
-      (* default const render *)
-      r (cast_of c) (fun _ m -> Some (const_str (m "c")));
-      (* casting *)
-      r (Upat.op ~name:"x" Op.Cast) (fun ctx m ->
-          let x = m "x" in
-          Some (strf "(%s)" (render_cast ctx x ctx.%{nth x 0})));
-      r (Upat.op ~name:"x" Op.Bitcast) (fun ctx m ->
-          let x = m "x" in
-          if is_ptr (addrspace x) then
-            let t = render_dtype ctx.lang (dtype x) ~addrspace:(addrspace x) in
-            Some (strf "((%s)(%s))" t ctx.%{nth x 0})
-          else None);
-      r (Upat.op ~name:"x" Op.Bitcast) (fun ctx m ->
-          let x = m "x" in
-          let s = nth x 0 in
-          Some
-            (ctx.lang.bitcast (render_type ctx.lang x) (render_type ctx.lang s)
-               ctx.%{s}));
-      (* a buffer passed by its address *)
-      r (Upat.op ~name:"x" Op.Refparam) (fun ctx m ->
-          let x = m "x" in
-          Some (strf "((%s)(%s))" (param_type ctx.lang x) ctx.%{nth x 1}));
-      (* GPU stuff *)
-      r (Upat.op Op.Barrier) (fun ctx _ -> Some ctx.lang.barrier);
-      r (Upat.op ~name:"x" Op.Special) (fun ctx m ->
-          let x = m "x" in
-          match arg x with
-          | String s -> (
-              match List.assoc_opt s.[0] ctx.lang.code_for_workitem with
-              | Some f ->
-                  Some
-                    (strf "%s; /* %s */"
-                       (f s.[String.length s - 1])
-                       (Render.render (nth x 0)))
-              | None -> None)
-          | _ -> None);
-      (* SHRINK/INDEX *)
-      r
-        (Upat.op ~src:[ Upat.var "buf"; Upat.var "idx" ] Op.Index)
-        (fun ctx m -> Some (render_index ctx (m "buf") (m "idx")));
-      r
-        (Upat.op
-           ~src:[ Upat.var "buf"; Upat.var "idx"; cast_of (Upat.op Op.Const) ]
-           Op.Shrink)
-        (fun ctx m -> Some (render_index ctx (m "buf") (m "idx")));
-      r (Upat.op ~name:"x" Op.Stack) (fun ctx m ->
-          let x = m "x" and l = ctx.lang in
-          if is_word l x && max_numel x > 4 then
-            (* Four words, each built from its four bytes. *)
-            let t = List.assq Dtype.Uint32 l.type_map in
-            let lane i y =
-              strf "(((%s)(%s))<<%du)" t ctx.%{y} (8 * (i mod 4))
+              Some (strf "((%s)(%s))" t ctx.%{nth x 0})
+            else None);
+        r (Upat.op ~name:"x" Op.Bitcast) (fun ctx m ->
+            let x = m "x" in
+            let s = nth x 0 in
+            Some
+              (ctx.lang.bitcast (render_type ctx.lang x)
+                 (render_type ctx.lang s) ctx.%{s}));
+        (* a buffer passed by its address *)
+        r (Upat.op ~name:"x" Op.Refparam) (fun ctx m ->
+            let x = m "x" in
+            Some (strf "((%s)(%s))" (param_type ctx.lang x) ctx.%{nth x 1}));
+        (* barriers and work-item indices *)
+        r (Upat.op Op.Barrier) (fun ctx _ -> Some ctx.lang.barrier);
+        r (Upat.op ~name:"x" Op.Special) (fun ctx m ->
+            let x = m "x" in
+            let index s f =
+              strf "%s; /* %s */"
+                (f s.[String.length s - 1])
+                (Render.render (nth x 0))
             in
-            let word i =
-              String.concat "|"
-                (List.filteri (fun j _ -> j / 4 = i) (List.mapi lane (src x)))
+            match arg x with
+            | String s ->
+                Option.map (index s)
+                  (List.assoc_opt s.[0] ctx.lang.code_for_workitem)
+            | _ -> None);
+        (* addresses, lanes and vectors *)
+        r
+          (Upat.op ~src:[ Upat.var "buf"; Upat.var "idx" ] Op.Index)
+          (fun ctx m -> Some (render_index ctx (m "buf") (m "idx")));
+        r
+          (Upat.op
+             ~src:[ Upat.var "buf"; Upat.var "idx"; cast_of (Upat.op Op.Const) ]
+             Op.Shrink)
+          (fun ctx m -> Some (render_index ctx (m "buf") (m "idx")));
+        r (Upat.op ~name:"x" Op.Stack) (fun ctx m ->
+            let x = m "x" and l = ctx.lang in
+            if not (is_word l x) then
+              let first, last = l.float4_style in
+              let lanes = String.concat "," (List.map (rendered ctx) (src x)) in
+              Some (l.float4 (render_type l x) ^ first ^ lanes ^ last)
+            else
+              (* A word is an or of its bytes, each shifted to its place;
+                 sixteen bytes are four such words. *)
+              let four = max_numel x > 4 in
+              let t =
+                if four then List.assq Dtype.Uint32 l.type_map
+                else render_type l x
+              in
+              let byte i y =
+                strf "(((%s)(%s))<<%du)" t ctx.%{y} (8 * (i mod 4))
+              in
+              let bytes = List.mapi byte (src x) in
+              if not four then
+                Some (strf "((%s)(%s))" t (String.concat "|" bytes))
+              else
+                let word i =
+                  String.concat "|" (List.filteri (fun j _ -> j / 4 = i) bytes)
+                in
+                Some
+                  (strf "make_%s(%s)" (render_type l x)
+                     (String.concat "," (List.init 4 word))));
+        (* load/store *)
+        r
+          (Upat.op ~src:[ Upat.var "bidx" ] Op.Load)
+          (fun ctx m -> Some (strf "(%s)" (render_access ctx (m "bidx"))));
+        r
+          (Upat.op
+             ~src:[ Upat.var "bidx"; Upat.var "var"; Upat.var "gate" ]
+             Op.Load)
+          (fun ctx m ->
+            Some
+              (strf "(%s?%s:%s)"
+                 ctx.%{m "gate"}
+                 (render_access ctx (m "bidx"))
+                 ctx.%{m "var"}));
+        r
+          (Upat.op ~src:[ Upat.var "bidx"; Upat.var "var" ] Op.Store)
+          (fun ctx m ->
+            Some (strf "%s = %s;" (render_access ctx (m "bidx")) ctx.%{m "var"}));
+        (* tensor cores and arithmetic *)
+        r (Upat.op ~name:"x" Op.Wmma) (fun ctx m ->
+            let x = m "x" in
+            Some
+              (strf "__%s(%s, %s, %s)" (wmma_name x)
+                 ctx.%{nth x 0}
+                 ctx.%{nth x 1}
+                 ctx.%{nth x 2}));
+        r (Upat.v ~op:Op.Set.alu ~name:"x" ()) (fun ctx m ->
+            let x = m "x" in
+            (* C groups a chain from the left, so only the first operand drops
+               its parentheses: [(a*b)*c] is [a*b*c], and [a*(b*c)], which a
+               float rounds and overflows differently, keeps them. *)
+            let operand i v =
+              if
+                i = 0
+                && is (op x) v
+                && Op.Set.mem (op x) associative
+                && not (Tbl.mem ctx.narrowed v)
+              then Helpers.strip_parens ctx.%{v}
+              else ctx.%{v}
+            in
+            Option.map
+              (fun f -> f (List.mapi operand (src x)) (dtype x))
+              (List.assoc_opt (op x) ctx.lang.code_for_op));
+        (* a division is written whether or not the target lists it, which
+           decides only whether code generation makes reciprocals divisions *)
+        r
+          (Upat.op ~src:[ Upat.var "a"; Upat.var "b" ] Op.Fdiv)
+          (fun ctx m -> Some (strf "(%s/%s)" ctx.%{m "a"} ctx.%{m "b"}));
+        (* call native code or an external function by symbol: the NATIVE body
+           names the callee, the sources are the arguments and set the types;
+           code in the target's language is its format string of the
+           arguments *)
+        r
+          (Upat.op ~name:"x" ~allow_any_len:true
+             ~src:[ Upat.op ~name:"f" Op.Native ]
+             Op.Call)
+          (fun ctx m ->
+            let x = m "x" and l = ctx.lang in
+            let args = List.tl (src x) in
+            match arg (m "f") with
+            | Native (Format code) ->
+                Some (format code (List.map (rendered ctx) args))
+            | Native (Symbol code) ->
+                let types = List.map (render_type l) args in
+                let values =
+                  List.map2 (fun t y -> strf "(%s)(%s)" t ctx.%{y}) types args
+                in
+                Some
+                  (strf "((%s(*)(%s))(%s))(%s)%s"
+                     (render_scalar l (dtype x))
+                     (String.concat ", " types) code
+                     (String.concat ", " values)
+                     (if Dtype.equal (dtype x) Dtype.Void then ";" else ""))
+            | _ -> None);
+        (* call a body of the program with the argument of each of its
+           parameters' slots, in the order its function lists them *)
+        r
+          (Upat.op ~name:"x" ~allow_any_len:true
+             ~src:[ Upat.op ~name:"body" Op.Linear ]
+             Op.Call)
+          (fun ctx m ->
+            let x = m "x" and body = m "body" in
+            let argument u =
+              match arg u with
+              | Param p when is Op.Param u -> Some ctx.%{nth x (p.slot + 1)}
+              | _ -> None
             in
             Some
-              (strf "make_%s(%s)" (render_type l x)
-                 (String.concat "," (List.init 4 word)))
-          else if is_word l x then
-            let t = render_type l x in
-            let lane i y = strf "(((%s)(%s))<<%du)" t ctx.%{y} (8 * i) in
-            Some (strf "((%s)(%s))" t (String.concat "|" (List.mapi lane (src x))))
-          else
-          let first, last = l.float4_style in
-          let elems =
-            String.concat "," (List.map (fun y -> ctx.%{y}) (src x))
-          in
-          Some (l.float4 (render_type l x) ^ first ^ elems ^ last));
-      (* load/store *)
-      r
-        (Upat.op ~src:[ Upat.var "bidx" ] Op.Load)
-        (fun ctx m -> Some (strf "(%s)" (render_access ctx (m "bidx"))));
-      r
-        (Upat.op
-           ~src:[ Upat.var "bidx"; Upat.var "var"; Upat.var "gate" ]
-           Op.Load)
-        (fun ctx m ->
-          Some
-            (strf "(%s?%s:%s)"
-               ctx.%{m "gate"}
-               (render_access ctx (m "bidx"))
-               ctx.%{m "var"}));
-      r
-        (Upat.op ~src:[ Upat.var "bidx"; Upat.var "var" ] Op.Store)
-        (fun ctx m ->
-          Some (strf "%s = %s;" (render_access ctx (m "bidx")) ctx.%{m "var"}));
-      (* alu/gep *)
-      r (Upat.op ~name:"x" Op.Wmma) (fun ctx m ->
-          let x = m "x" in
-          Some
-            (strf "__%s(%s, %s, %s)" (wmma_name x)
-               ctx.%{nth x 0}
-               ctx.%{nth x 1}
-               ctx.%{nth x 2}));
-      r (Upat.v ~op:Op.Set.alu ~name:"x" ()) (fun ctx m ->
-          let x = m "x" in
-          (* C groups a chain from the left, so only the first operand drops
-             its parentheses: [(a*b)*c] is [a*b*c], and [a*(b*c)], which a
-             float rounds and overflows differently, keeps them. *)
-          let operand i v =
-            if
-              i = 0
-              && is (op x) v
-              && Op.Set.mem (op x) associative
-              && not (Tbl.mem ctx.narrowed v)
-            then Helpers.strip_parens ctx.%{v}
-            else ctx.%{v}
-          in
-          Option.map
-            (fun f -> f (List.mapi operand (src x)) (dtype x))
-            (List.assoc_opt (op x) ctx.lang.code_for_op));
-      (* a division is written whether or not the target lists it, which decides
-         only whether code generation makes reciprocals divisions *)
-      r
-        (Upat.op ~src:[ Upat.var "a"; Upat.var "b" ] Op.Fdiv)
-        (fun ctx m -> Some (strf "(%s/%s)" ctx.%{m "a"} ctx.%{m "b"}));
-      (* call native code or an external function by symbol: the NATIVE body
-         names the callee, the sources are the arguments and set the types;
-         code in the target's language is its format string of the
-         arguments *)
-      r
-        (Upat.op ~name:"x" ~allow_any_len:true
-           ~src:[ Upat.op ~name:"f" Op.Native ]
-           Op.Call)
-        (fun ctx m ->
-          let x = m "x" and l = ctx.lang in
-          let args = List.tl (src x) in
-          let types = List.map (render_type l) args in
-          let values =
-            List.map2 (fun t y -> strf "(%s)(%s)" t ctx.%{y}) types args
-          in
-          match arg (m "f") with
-          | Native (Format code) ->
-              Some (format code (List.map (fun y -> ctx.%{y}) args))
-          | Native (Symbol code) ->
-              Some
-                (strf "((%s(*)(%s))(%s))(%s)%s"
-                   (render_scalar l (dtype x))
-                   (String.concat ", " types)
-                   code
-                   (String.concat ", " values)
-                   (if Dtype.equal (dtype x) Dtype.Void then ";" else ""))
-          | _ -> None);
-      (* call a body of the program: its parameters, by slot, are the call's
-         arguments *)
-      r
-        (Upat.op ~name:"x" ~allow_any_len:true
-           ~src:[ Upat.op ~name:"body" Op.Linear ]
-           Op.Call)
-        (fun ctx m ->
-          let x = m "x" and body = m "body" in
-          let params =
-            List.filter_map
-              (fun u ->
-                match arg u with
-                | Param p when is Op.Param u -> Some (p.slot, u)
-                | _ -> None)
-              (src body)
-          in
-          let by_slot (s0, _) (s1, _) = Int.compare s0 s1 in
-          let arg (slot, _) = ctx.%{nth x (slot + 1)} in
-          Some
-            (strf "%s(%s);" (body_name body)
-               (String.concat ", "
-                  (List.map arg (List.sort by_slot params)))));
-    ])
+              (strf "%s(%s);" (body_name body)
+                 (String.concat ", " (List.filter_map argument (src body)))));
+      ])
 
-(* Non-native floats *)
+(* Integer arithmetic *)
 
-let alu_but_where = Op.Set.diff Op.Set.alu (Op.Set.of_list [ Op.Where ])
+(* The operations whose result wraps at its type's width. *)
+let wrapping = Op.Set.of_list Op.[ Add; Sub; Mul; Neg; Shl; Mulacc ]
+
+(* [x] computed in the integer type [u], its operands converted, and its result
+   converted back to its type. *)
+let computed_in u x =
+  cast (replace x ~src:(List.map (fun s -> cast s u) (src x))) (dtype x)
 
 (* C promotes an unsigned char or short to int, whose overflow is undefined:
    65535 * 65535 overflows it. The operations that wrap compute in an unsigned
    int and narrow after. *)
 let pm_narrow_uint =
-  Pattern_matcher.v
-    (fun () -> [
-      rule
-        (Upat.v
-           ~op:(Op.Set.of_list Op.[ Add; Sub; Mul; Neg; Shl; Mulacc ])
-           ~dtype:Dtype.[ Uint8; Uint16 ] ~name:"x" ())
-        (fun m ->
-          let x = m "x" in
-          let wide = List.map (fun s -> cast s Dtype.Uint32) (src x) in
-          Some (cast (replace x ~src:wide) (dtype x)));
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        rule
+          (Upat.v ~op:wrapping ~dtype:Dtype.[ Uint8; Uint16 ] ~name:"x" ())
+          (fun m -> Some (computed_in Dtype.Uint32 (m "x")));
+      ])
 
-(* C computes an operation on a signed integer in [int], or in [long long] for
-   a 64-bit one, and leaves its overflow undefined, as it does a left shift of
-   a negative value: a compiler takes either for impossible, and folds
-   [x + y < x] to [y < 0]. Such an operation computes in the unsigned type of
-   that width, which wraps, and converts back. One whose operands' bounds keep
-   its exact result in the type and a shifted value from being negative, as an
-   index's do, stays as it is. *)
+(* C computes an operation on a signed integer in [int], or in [long long] for a
+   64-bit one, and leaves its overflow undefined, as it does a left shift of a
+   negative value: a compiler takes either for impossible, and folds [x + y < x]
+   to [y < 0]. Such an operation computes in the unsigned type of that width,
+   which wraps, and converts back. One whose operands' bounds keep its exact
+   result in the type and a shifted value from being negative, as an index's do,
+   stays as it is. *)
 let pm_wrap_signed =
   let computed dt =
-    if Dtype.itemsize dt = 8 then (Dtype.Int64, Dtype.Uint64)
-    else (Dtype.Int32, Dtype.Uint32)
+    if Dtype.itemsize dt = 8 then Dtype.Int64 else Dtype.Int32
   in
   let defined x =
     let open Dtype.Value in
-    let c = fst (computed (dtype x)) in
+    let c = computed (dtype x) in
     let inside v = Dtype.min c <= v && v <= Dtype.max c in
     let corners f (lo0, hi0) (lo1, hi1) =
       [ f lo0 lo1; f lo0 hi1; f hi0 lo1; f hi0 hi1 ]
@@ -560,20 +571,13 @@ let pm_wrap_signed =
         && inside (hi * `Int (Bigint.shift_left Bigint.one (to_int k1)))
     | _ -> false
   in
-  Pattern_matcher.v
-    (fun () -> [
-      rule
-        (Upat.v
-           ~op:(Op.Set.of_list Op.[ Add; Sub; Mul; Neg; Shl; Mulacc ])
-           ~dtype:Dtype.sints ~name:"x" ())
-        (fun m ->
-          let x = m "x" in
-          if defined x then None
-          else
-            let u = snd (computed (dtype x)) in
-            let wide = List.map (fun s -> cast s u) (src x) in
-            Some (cast (replace x ~src:wide) (dtype x)));
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        rule (Upat.v ~op:wrapping ~dtype:Dtype.sints ~name:"x" ()) (fun m ->
+            let x = m "x" in
+            if defined x then None
+            else Some (computed_in (uint_sized (computed (dtype x))) x));
+      ])
 
 (* C leaves a division by zero undefined, and a signed division of the least
    value by -1; x86 traps on both, on a vector lane of any width too. A shift by
@@ -581,20 +585,20 @@ let pm_wrap_signed =
    well. tolk's quotient by zero is 0 and its remainder the dividend; the least
    value's quotient by -1 wraps to it and its remainder is 0; such a shift is
    the exact shift wrapped: 0, or -1 for a negative value shifted right. A
-   division whose divisor's bounds reach 0 divides by [where (d <> 0) d 1]
-   and selects its value at 0 after. One whose operands' bounds reach the
-   least value and -1 computes on magnitudes in the unsigned type and takes
-   its sign after: -2^31 / -1 is 2^31 / 1, negated to -2^31. A shift whose
-   count's bounds leave the width shifts by the count's low bits and selects
-   the result past it. *)
+   division whose divisor's bounds reach 0 divides by [where (d <> 0) d 1] and
+   selects its value at 0 after. One whose operands' bounds reach the least
+   value and -1 computes on magnitudes in the unsigned type and takes its sign
+   after: -2^31 / -1 is 2^31 / 1, negated to -2^31. A shift whose count's bounds
+   leave the width shifts by the count's low bits and selects the result past
+   it. *)
 let pm_defined_div_shift =
   let zero = Dtype.Value.of_int 0 in
   let reaches v (lo, hi) = Dtype.Value.(lo <= v && v <= hi) in
   (* The constants a guard selects are stacks of the operation's lanes: a
      quotient by a constant 0, or a shift by a constant count at or past the
      width, folds to its value there, which a store then reads whole, and a
-     store, unlike an elementwise operation or an index, does not read a
-     scalar expanded to its lanes as the scalar. *)
+     store, unlike an elementwise operation or an index, does not read a scalar
+     expanded to its lanes as the scalar. *)
   let not_zero d = alu d Op.Cmpne [ vconst_like d (`Int Bigint.zero) ] in
   let nonzero d = where (not_zero d) d (vconst_like d (`Int Bigint.one)) in
   (* [nonzero d], which bounds cannot tell from 0 *)
@@ -608,6 +612,25 @@ let pm_defined_div_shift =
         && not (reaches zero (vmin f, vmax f))
     | _ -> false
   in
+  (* [x] on its operands' magnitudes in the unsigned type, its sign taken after:
+     a quotient's is negative where exactly one operand is, a remainder's where
+     the dividend is. *)
+  let on_magnitudes x ~by_zero =
+    let a = nth x 0 and b = nth x 1 in
+    let negative v = O.(v < int 0) and minus v = alu v Op.Neg [] in
+    let magnitude v =
+      let w = cast v (uint_sized (dtype x)) in
+      where (negative v) (minus w) w
+    in
+    let d = magnitude b in
+    let r = alu (magnitude a) (op x) [ (if by_zero then nonzero d else d) ] in
+    let sign =
+      if Op.equal (op x) Op.Truncdiv then
+        alu (negative a) Op.Cmpne [ negative b ]
+      else negative a
+    in
+    cast (where sign (minus r) r) (dtype x)
+  in
   let division x =
     let a = nth x 0 and b = nth x 1 and dt = dtype x in
     let bounds = operand_bounds x b in
@@ -620,23 +643,8 @@ let pm_defined_div_shift =
     if not (by_zero || overflow) then None
     else
       let r =
-        if not overflow then alu a (op x) [ nonzero b ]
-        else
-          let negative v = O.(v < int 0) and minus v = alu v Op.Neg [] in
-          let magnitude v =
-            let w = cast v (uint_sized dt) in
-            where (negative v) (minus w) w
-          in
-          let d = magnitude b in
-          let r =
-            alu (magnitude a) (op x) [ (if by_zero then nonzero d else d) ]
-          in
-          let sign =
-            if Op.equal (op x) Op.Truncdiv then
-              alu (negative a) Op.Cmpne [ negative b ]
-            else negative a
-          in
-          cast (where sign (minus r) r) dt
+        if overflow then on_magnitudes x ~by_zero
+        else alu a (op x) [ nonzero b ]
       in
       if not by_zero then Some r
       else
@@ -661,18 +669,21 @@ let pm_defined_div_shift =
              (replace x ~src:[ a; low k ])
              (vconst_like x (`Int Bigint.zero)))
   in
-  Pattern_matcher.v
-    (fun () -> [
-      rule
-        (Upat.v
-           ~op:(Op.Set.of_list Op.[ Truncdiv; Truncmod ])
-           ~dtype:Dtype.ints ~name:"x" ())
-        (fun m -> division (m "x"));
-      rule
-        (Upat.v ~op:(Op.Set.of_list Op.[ Shl; Shr ]) ~dtype:Dtype.ints
-           ~name:"x" ())
-        (fun m -> shift (m "x"));
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        rule
+          (Upat.v
+             ~op:(Op.Set.of_list Op.[ Truncdiv; Truncmod ])
+             ~dtype:Dtype.ints ~name:"x" ())
+          (fun m -> division (m "x"));
+        rule
+          (Upat.v
+             ~op:(Op.Set.of_list Op.[ Shl; Shr ])
+             ~dtype:Dtype.ints ~name:"x" ())
+          (fun m -> shift (m "x"));
+      ])
+
+(* Non-native floats *)
 
 let create_non_native_float_pats ?(casting = true) dts =
   Pattern_matcher.v (fun () ->
@@ -727,32 +738,35 @@ let cast_float_to_bf16 x =
   in
   bitcast (cast O.(rounded lsr int 16) Dtype.Uint16) Dtype.Bfloat16
 
-(* manual bfloat16 casting patterns, which need no compiler intrinsics *)
+(* Conversions between float32 and bfloat16 on their bits, which need no
+   compiler intrinsic. *)
 let pm_manual_bf16_cast =
-  Pattern_matcher.v
-    (fun () -> [
-      rule
-        (Upat.op ~dtype:[ Dtype.Float32 ]
-           ~src:[ Upat.var ~dtype:[ Dtype.Bfloat16 ] "x" ]
-           Op.Cast)
-        (fun m ->
-          let bits = cast (bitcast (m "x") Dtype.Uint16) Dtype.Uint32 in
-          Some (bitcast O.(bits lsl int 16) Dtype.Float32));
-      rule
-        (Upat.op ~dtype:[ Dtype.Bfloat16 ]
-           ~src:[ Upat.var ~dtype:[ Dtype.Float32 ] "x" ]
-           Op.Cast)
-        (fun m -> Some (cast_float_to_bf16 (m "x")));
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        rule
+          (Upat.op ~dtype:[ Dtype.Float32 ]
+             ~src:[ Upat.var ~dtype:[ Dtype.Bfloat16 ] "x" ]
+             Op.Cast)
+          (fun m ->
+            let bits = cast (bitcast (m "x") Dtype.Uint16) Dtype.Uint32 in
+            Some (bitcast O.(bits lsl int 16) Dtype.Float32));
+        rule
+          (Upat.op ~dtype:[ Dtype.Bfloat16 ]
+             ~src:[ Upat.var ~dtype:[ Dtype.Float32 ] "x" ]
+             Op.Cast)
+          (fun m -> Some (cast_float_to_bf16 (m "x")));
+      ])
 
-(* a bfloat16 stored as ushort renders its const as the bit pattern *)
+(* A bfloat16 held as an unsigned short writes a constant as its bits. *)
 let pm_bf16_ushort_const =
-  Pattern_matcher.fold
-    (fun () -> [
-      rule (cast_of ~dtype:[ Dtype.Bfloat16 ] c) (fun m ->
-          let bits = Dtype.to_bits Dtype.Bfloat16 (cval (m "c")) in
-          Some (Format.asprintf "%au" Bigint.pp_print bits));
-    ])
+  Pattern_matcher.fold (fun () ->
+      [
+        rule (cast_of ~dtype:[ Dtype.Bfloat16 ] c) (fun m ->
+            let bits = Dtype.to_bits Dtype.Bfloat16 (cval (m "c")) in
+            Some (Format.asprintf "%au" Bigint.pp_print bits));
+      ])
+
+(* Declared types *)
 
 (* A node of a kernel's values. *)
 let shaped_value u =
@@ -765,9 +779,9 @@ let shaped_value u =
       true
   | _ -> false
 
-(* The types a kernel's source writes, each with its lanes: its values', and
-   the element of each parameter and buffer it declares, which it names
-   whether or not it reads or writes them. *)
+(* The types a kernel's source writes, each with its lanes: its values', and the
+   element of each parameter and buffer it declares, which it names whether or
+   not it reads or writes them. *)
 let uops_to_dtypes uops =
   dedup
     (List.filter_map
@@ -777,7 +791,8 @@ let uops_to_dtypes uops =
          else None)
        uops)
 
-(* (name, dims, dtype_in, dtype_out, upcast_sizes) *)
+(* Each tensor core operation's function once: its name, dimensions, input and
+   output types, and the lanes of each operand. *)
 let wmma_args uops =
   let args u =
     match arg u with
@@ -908,11 +923,9 @@ let cstyle =
     kernel_typedef = (fun _ -> "void");
     buffer_prefix = "";
     buffer_suffix = "";
-    smem_align = "";
     smem_prefix = "";
     smem_prefix_for_cast = true;
     var_prefix = "const ";
-    var_suffix = "";
     barrier = "";
     code_for_workitem = [];
     extra_args = [];
@@ -961,14 +974,17 @@ let param_name u =
       base ^ "_" ^ String.concat "_" (List.map string_of_int (max_shape u))
   | _ -> invalid_arg "a parameter's name needs its ParamArg"
 
+(* The kernel's function, its body the lines [kernel], after the lines [prefix]
+   and a line break, which an empty [prefix] keeps. Its launch bounds are the
+   threads of a workgroup. *)
 let render_kernel ?prefix l ~name kernel bufs uops =
-  let buftype u =
+  let param (n, u) =
     let alu = addrspace u = Some Dtype.Alu in
-    let volatile = match arg u with Param p -> p.volatile | _ -> false in
-    (if volatile then "volatile " else "")
-    ^ (if alu then l.var_prefix else "")
-    ^ render_dtype l (dtype u) ~addrspace:(addrspace u)
-    ^ if alu then l.var_suffix else l.buffer_suffix
+    strf "%s%s%s%s %s" (volatile u)
+      (if alu then l.var_prefix else "")
+      (render_dtype l (dtype u) ~addrspace:(addrspace u))
+      (if alu then "" else l.buffer_suffix)
+      n
   in
   let local_bound u =
     match arg u with
@@ -977,8 +993,7 @@ let render_kernel ?prefix l ~name kernel bufs uops =
     | _ -> []
   in
   let launch_bounds = Helpers.prod (List.concat_map local_bound uops) in
-  let buftypes = List.map (fun (n, u) -> (n, buftype u)) bufs in
-  let params = List.map (fun (n, t) -> t ^ " " ^ n) buftypes @ l.extra_args in
+  let params = List.map param bufs @ l.extra_args in
   let prg =
     strf "%s %s(%s) {\n%s\n}"
       (l.kernel_typedef launch_bounds)
@@ -994,14 +1009,14 @@ let held = Op.Set.of_list [ Op.Buffer; Op.Binary ]
 
 type shape = Plain | Opens | Closes | Held
 
-(* One line of a program's body: its text, how it nests, the node it renders
-   and the operations it computes, those written into it included. *)
+(* One line of a program's body: its text, how it nests, the node it renders and
+   the operations it computes, those written into it included. *)
 type line = { text : string; shape : shape; node : t; ops : int }
 
-(* A line as the cut of a long kernel reads it, with the value it declares
-   with its name and type, and the values of other statements it reads (among
-   the nodes it reads, through those written into it). Only a kernel that is
-   cut needs them, so they are found from its lines then. *)
+(* A line as the cut of a long kernel reads it, with the value it declares with
+   its name and type, and the values of other statements it reads (among the
+   nodes it reads, through those written into it). Only a kernel that is cut
+   needs them, so they are found from its lines then. *)
 type statement = {
   text : string;
   shape : shape;
@@ -1012,33 +1027,26 @@ type statement = {
 
 let texts = List.map (fun (s : line) -> s.text)
 let undeclared = Op.Set.of_list [ Op.Range; Op.Buffer; Op.Binary ]
-let always_inlined =
-  Op.Set.of_list [ Op.Index; Op.Shrink; Op.Refparam ]
-let casts = Op.Set.of_list [ Op.Cast; Op.Bitcast ]
 
-(* Code in the target's language, called as an expression: written into its
-   reader. *)
+(* A call of code in the target's language, which is an expression. *)
 let code_call u =
   is Op.Call u
   && match arg (nth u 0) with Native (Format _) -> true | _ -> false
 
-let inline_code u =
-  code_call u && match arg u with Call c -> c.inline | _ -> false
-
 (* Clang and Metal reject a statement nested more than 256 brackets deep. A
    value read once is written into its reader, so a chain of them nests without
-   bound: a value whose expression nests past [max_nesting] is declared
-   instead. The rest of the 256 holds its reader's brackets, a narrowing cast
-   and the braces of the loops around it. *)
+   bound: a value whose expression nests past [max_nesting] is declared instead.
+   The rest of the 256 holds its reader's brackets, a narrowing cast and the
+   braces of the loops around it. *)
 let max_nesting = 64
 
 (* A value read once is written into its reader, so a chain of them, such as a
-   sum of many loads, is one expression that each step copies and scans, and
-   the chain costs the square of its length: a value whose expression is longer
-   than [max_inlined] characters is declared instead, which bounds each step's
-   cost. 4096 leaves whole the expressions of the kernels the tests render;
-   1024 would declare values in matmuls and attentions on the host and in fp8
-   conversions on HIP. *)
+   sum of many loads, is one expression that each step copies and scans, and the
+   chain costs the square of its length: a value whose expression is longer than
+   [max_inlined] characters is declared instead, which bounds each step's cost.
+   4096 leaves whole the expressions of the kernels the tests render; 1024 would
+   declare values in matmuls and attentions on the host and in fp8 conversions
+   on HIP. *)
 let max_inlined = 4096
 
 (* The deepest nesting of brackets, ( [ and {, in [s]. *)
@@ -1054,10 +1062,21 @@ let nesting s =
   done;
   !deepest
 
-let special_name u =
-  match arg u with
-  | String s -> s
-  | _ -> invalid_arg "a SPECIAL without its name"
+(* A value's name: a special's own, a range's from its axis, or its kind's
+   prefix numbered among the declared values of that kind. *)
+type name = Own of string | Numbered of string
+
+let value_name u =
+  match (op u, arg u) with
+  | Op.Special, String s -> Own s
+  | Op.Special, _ -> invalid_arg "a SPECIAL without its name"
+  | Op.Range, _ -> Own (Axis_type.letter (axis_type u) ^ "idx" ^ range_str u)
+  | Op.Wmma, _ -> Numbered "wmma"
+  | Op.Buffer, _ -> Numbered "buf"
+  | Op.Index, _ -> Numbered "bidx"
+  | Op.Load, _ -> Numbered "val"
+  | (Op.Cast | Op.Bitcast | Op.Stack), _ -> Numbered "cast"
+  | _ -> Numbered "alu"
 
 (* [u] and the values LLVM may fold a conversion of [u] into one of: through a
    negation, a lane of a vector, or the lanes a vector is built from. *)
@@ -1142,6 +1161,7 @@ let render_uops l uops =
     List.iter walk (src u);
     !found
   in
+  (* A value's declared type; a mask's is integers of its lanes' width. *)
   let ty u =
     match Tbl.find_opt ctx.masks u with
     | Some w -> render_dtype l (mask_dtype w) ~sz:(max_numel u)
@@ -1177,30 +1197,31 @@ let render_uops l uops =
       (Format.asprintf "failed to render %a %a [%s] %a" Op.pp (op u) Dtype.pp
          (dtype u) (String.concat ", " srcs) pp_arg (arg u))
   in
-  (* Whether [u], whose text is [line], is written into its reader. An
-     operation read once is while its text is short and shallow
-     ([max_inlined], [max_nesting]). A call of code written into its reader is
-     at any length, as its call asks ({!Ops.call}). An address (an index, a
-     shrink, a buffer passed by address, a pointer cast) is written at any
-     length: each wraps what it reads in a bracket, but for a vector's lane,
-     which no lane reads, so a chain of them is bounded by the brackets a
-     statement holds. *)
+  (* Whether [u], whose text is [line], is written into its reader. An operation
+     read once is while its text is short and shallow ([max_inlined],
+     [max_nesting]). A call of code written into its reader is at any length, as
+     its call asks ({!Ops.call}). An address (an index, a shrink, a buffer
+     passed by address, a pointer cast) is written at any length: each wraps
+     what it reads in a bracket, but for a vector's lane, which no lane reads,
+     so a chain of them is bounded by the brackets a statement holds. A
+     conversion of a vector is declared. *)
   let inlined u line =
-    let o = op u in
-    let cast = Op.equal o Op.Cast and casts = Op.Set.mem o casts in
-    ((not cast) || max_numel u = 1)
-    && ((cast && is Op.Const (nth u 0))
-       || Op.Set.mem o always_inlined
-       || inline_code u
-       || Op.equal o Op.Load
-          && addrspace (nth u 0) = Some Dtype.Reg
-          && children u = 1
-       || (casts && is_ptr (addrspace u))
-       || (casts || Op.equal o Op.Stack || Op.Set.mem o alu_but_where)
-          && children u = 1
-          && not (Setting.value Setting.expand_ssa)
-          && String.length line <= max_inlined
-          && nesting line <= max_nesting)
+    let read_once () =
+      children u = 1
+      && (not (Setting.value Setting.expand_ssa))
+      && String.length line <= max_inlined
+      && nesting line <= max_nesting
+    in
+    match op u with
+    | Op.Index | Op.Shrink | Op.Refparam -> true
+    | Op.Call -> (
+        match arg u with Call { inline = true; _ } -> code_call u | _ -> false)
+    | Op.Load -> addrspace (nth u 0) = Some Dtype.Reg && children u = 1
+    | Op.Cast when max_numel u > 1 -> false
+    | Op.Cast when is Op.Const (nth u 0) -> true
+    | Op.Cast | Op.Bitcast -> is_ptr (addrspace u) || read_once ()
+    | Op.Stack -> read_once ()
+    | o -> Op.Set.mem o alu_but_where && read_once ()
   in
   let visit u =
     match op u with
@@ -1217,29 +1238,11 @@ let render_uops l uops =
         Tbl.replace r u n;
         bufs := (n, u) :: !bufs
     | o ->
-        (* naming *)
-        let prefix =
-          match o with
-          | Op.Special ->
-              Tbl.replace r u (special_name u);
-              None
-          | Op.Range ->
-              Tbl.replace r u
-                (Axis_type.letter (axis_type u) ^ "idx" ^ range_str u);
-              None
-          | _ ->
-              let p =
-                match o with
-                | Op.Wmma -> "wmma"
-                | Op.Buffer -> "buf"
-                | Op.Index -> "bidx"
-                | Op.Load -> "val"
-                | Op.Cast | Op.Bitcast | Op.Stack -> "cast"
-                | _ -> "alu"
-              in
-              Tbl.replace r u (p ^ string_of_int (count p));
-              Some p
-        in
+        let n = value_name u in
+        Tbl.replace r u
+          (match n with
+          | Own s -> s
+          | Numbered p -> p ^ string_of_int (count p));
         let line =
           match Pattern_matcher.rewrite l.string_rewrite ctx u with
           | Some line -> line
@@ -1277,8 +1280,11 @@ let render_uops l uops =
             { text; shape = shape_of o; node = u; ops = ops_of u }
           in
           kernel := s :: !kernel;
-          (* if it was used, increment *)
-          Option.iter (fun p -> Hashtbl.replace counts p (count p + 1)) prefix
+          (* an inlined value's name is never written: only a declared one takes
+             a number *)
+          match n with
+          | Numbered p -> Hashtbl.replace counts p (count p + 1)
+          | Own _ -> ()
         end;
         if Op.Set.mem o opens then incr depth
   in
@@ -1289,7 +1295,7 @@ let render_uops l uops =
    the order a toposort of the program meets their calls, bodies included. *)
 let callees uops =
   let callee u =
-    if not (is Op.Call u) || code_call u then None
+    if (not (is Op.Call u)) || code_call u then None
     else
       let c = nth u 0 in
       if is Op.Native c || is Op.Linear c then Some c else None
@@ -1299,30 +1305,37 @@ let callees uops =
   |> List.rev
 
 (* The bodies that a call compiled on its own calls ({!Ops.call_info}): a
-   compiler keeps them out of line, so that it compiles each once however
-   many calls it has. *)
+   compiler keeps them out of line, so that it compiles each once however many
+   calls it has. *)
 let outlined uops =
-  let found = ref [] in
-  let rec scan us =
-    List.iter
-      (fun u ->
-        if is Op.Call u && is Op.Linear (nth u 0) then begin
-          (match arg u with
-          | Call { precompile = true; _ } ->
-              if not (List.memq (nth u 0) !found) then
-                found := nth u 0 :: !found
-          | _ -> ());
-          scan (src (nth u 0))
-        end)
-      us
+  let rec scan found u =
+    if not (is Op.Call u && is Op.Linear (nth u 0)) then found
+    else
+      let body = nth u 0 in
+      let found =
+        match arg u with
+        | Call { precompile = true; _ } when not (List.memq body found) ->
+            body :: found
+        | _ -> found
+      in
+      List.fold_left scan found (src body)
   in
-  scan uops;
-  !found
+  List.fold_left scan [] uops
 
-(* The program's parts: a declaration of each external function it calls,
-   which it links against, and a definition of each call body, after the
-   bodies it calls; the kernel's name, lines, their statements' maker and
-   parameters; and the instructions its kernel and bodies hold. *)
+(* A program rendered: its parts, a declaration of each external function it
+   calls, which it links against, and a definition of each call body, after the
+   bodies it calls; its kernel's name, lines and parameters; the statement each
+   line is to the cut of a long kernel; and the instructions of its kernel and
+   bodies. *)
+type program = {
+  parts : string list;
+  name : string;
+  kernel : line list;
+  statement : line -> statement;
+  bufs : (string * t) list;
+  uops : t list;
+}
+
 let program l uops =
   let callees = callees uops in
   let outlined = outlined uops in
@@ -1345,17 +1358,19 @@ let program l uops =
   in
   let name, kernel, bufs, statement = render_uops l uops in
   let bodies = List.filter (is Op.Linear) callees in
-  ( List.map declare callees,
-    name,
-    kernel,
-    statement,
-    bufs,
-    List.concat_map src bodies @ uops )
+  {
+    parts = List.map declare callees;
+    name;
+    kernel;
+    statement;
+    bufs;
+    uops = List.concat_map src bodies @ uops;
+  }
 
 let prefix = function [] -> None | p -> Some p
 
 let render render_kernel l uops =
-  let parts, name, kernel, _, bufs, uops = program l uops in
+  let { parts; name; kernel; bufs; uops; _ } = program l uops in
   render_kernel ?prefix:(prefix parts) l ~name (texts kernel) bufs uops
 
 (* Long kernels
@@ -2335,7 +2350,7 @@ let clang_kernel ~cpu ?prefix l ~name kernel bufs uops =
 (* A program for the host, its kernel cut into functions of [piece] operations
    past [long]. *)
 let render_host ~piece ~long l uops =
-  let parts, name, kernel, statement, bufs, uops = program l uops in
+  let { parts; name; kernel; statement; bufs; uops } = program l uops in
   let params = List.map (fun (n, u) -> (n, (u, param_type l u))) bufs in
   let pieces, kernel =
     cut_kernel ~piece ~long ~attrs:(l.kernel_typedef 0) ~name ~statement params

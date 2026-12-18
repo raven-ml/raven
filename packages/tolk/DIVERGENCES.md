@@ -5097,7 +5097,7 @@ the walk of `Rangeify.fix_store_hazard`.
   (`renderer/cstyle.py` `HIPRenderer.inline_prefix`).
 - **tolk:** `Codegen.lower_call`, which lowers every body to the lines of a
   function of the calling kernel and refuses a call of a compiled program, and
-  `Cstyle.render`, which writes the function `static inline` with the
+  `Cstyle.program`, which writes the function `static inline` with the
   language's `inline_prefix` (`""` for Clang and Metal, `__device__` for
   CUDA, HIP's for HIP).
 - **Differs:** a body called inside a kernel is inlined into the kernel's
@@ -8596,7 +8596,7 @@ reason and its pins.
   `pm_copy_from_store`, over the finished schedule; `Shape.launch`,
   `Shape.launch_members` and `Shape.is_launch`; `Codegen.lower_member`,
   `Codegen.member_args`, `Codegen.launcher`; `Cstyle.outlined`,
-  `Cstyle.render`'s qualifiers and the CUDA renderer's choices read from a
+  `Cstyle.program`'s qualifiers and the CUDA renderer's choices read from a
   program's bodies; `Shape.call_accesses` in `Shape.program_info_of_sink`;
   `Realize.split_launch` and `Renderer.t.launch_members`,
   `Renderer.t.launch_args` and `Renderer.t.launch_locals`. The goldens record no
