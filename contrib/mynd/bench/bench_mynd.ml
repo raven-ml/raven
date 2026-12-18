@@ -12,11 +12,10 @@
 open Mynd
 
 module Fixtures = struct
-  (* [image ~width ~height ~seed palette] is the RGB frame bench_mynd.py draws,
-     a palette of the radius and angle over [[-1, 1]²] plus Gaussian noise of
-     deviation 0.05, clipped to [[0, 1]] and truncated to uint8. Its noise comes
-     from Nx's generator seeded with [seed], numpy's in the script: the same
-     distribution, other values. *)
+  (* [image ~width ~height ~seed palette] is an RGB frame: a palette of the
+     radius and angle over [[-1, 1]²] plus Gaussian noise of deviation 0.05,
+     clipped to [[0, 1]] and truncated to uint8. Its noise comes from Nx's
+     generator seeded with [seed]. *)
   let image ~width ~height ~seed palette =
     let open Nx in
     let x = linspace float32 (-1.) 1. width
@@ -166,14 +165,12 @@ let benches =
     case ~setup:(fun () -> (f32 1.4, gray_1080 ())) "Canny/1080p" canny;
     case ~setup:img_1080 "Resize/Box/1080p" (resize `Box);
     case ~setup:img_1080 "Resize/Triangle/1080p" (resize `Triangle);
-    case ~setup:img_1080 "Resize/Cubic/1080p" (resize (`Cubic (-0.5)));
     case ~setup:img_1080 "Resize/Lanczos3/1080p" (resize (`Lanczos 3));
     case ~setup:turned_720 "SampleAt/Triangle/720p" sample_at;
     case
       ~setup:(fun () -> Nx.greater_s (gray_720 ()) 0.5)
       "Components/720p" components;
     case ~setup:(detections ~objects:96 ~per:32) "NMS/3072" nms;
-    case ~setup:gray_720 "Median/3x3/720p" (median 3);
     case ~setup:gray_720 "Median/5x5/720p" (median 5);
     case ~setup:(fun () -> (rectangle 3, gray_720 ())) "Erode/3x3/720p" erode;
     case ~setup:(fun () -> (disk 2, gray_720 ())) "Erode/Disk2/720p" erode;
