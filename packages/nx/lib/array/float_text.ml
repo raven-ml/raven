@@ -189,25 +189,28 @@ let decode f x =
   if x <> 0. && q > e then invalid_arg "Float_text: not a value of the format";
   (Float.ldexp x (-q), q)
 
-(* [limbs c d] is [4c + d], [c] an integer below 2^53 and [d] from 0 to 3,
-   read from the float by exact remainders. [base] is a multiple of 4, so the
-   low limb of [4c] is at most [base - 4] and adding [d] carries nothing. *)
-let limbs c d =
-  let a = Array.make 6 0 and c = ref c and i = ref 0 in
+(* [c] is an integer below 2^53, at most 16 decimal digits. *)
+let limbs c =
+  let a = Array.make (if wide then 2 else 4) 0 and c = ref c and i = ref 0 in
   while !c > 0. do
     let r = Float.rem !c (Float.of_int base) in
     a.(!i) <- Float.to_int r;
     c := (!c -. r) /. Float.of_int base;
     incr i
   done;
-  let a = scale a 4 in
-  a.(0) <- a.(0) + d;
   a
 
-(* [quarter q] is [(u, e)] with [2^(q - 2) = u 10^e]. *)
-let quarter q = if q >= 2 then (pow 2 (q - 2), 0) else (pow 5 (2 - q), q - 2)
+(* [power q] is [(u, e)] with [2^q = u 10^e]. *)
+let power q = if q >= 0 then (pow 2 q, 0) else (pow 5 (-q), q)
 
 (* Shortest *)
+
+(* [quarters c d] is [4c + d] for [d] from 0 to 3. Since [base] is a multiple of
+   4, adding [d] never carries out of the low limb. *)
+let quarters c d =
+  let a = scale (limbs c) 4 in
+  a.(0) <- a.(0) + d;
+  a
 
 (* The reals that read back as v = c 2^q, to nearest, ties to even, lie
    between the midpoints to its neighbours, the ends included when c is even:
@@ -236,14 +239,14 @@ let shortest f x =
     invalid_arg "Float_text: not a value of the format";
   if c = 0. then ("0", 0)
   else
-    let u, e = quarter q in
+    let u, e = power (q - 2) in
     let closer =
       c = Float.ldexp 1. (f.precision - 1) && q + (f.precision - 1) > f.emin
     in
     let k = e + ndigits (scale u (if closer then 3 else 4)) - 1 in
     let u, i, e = align u e k in
-    let lo = mul u (limbs (c -. 1.) (if closer then 3 else 2)) in
-    let v = mul u (limbs c 0) and hi = mul u (limbs c 2) in
+    let lo = mul u (quarters (c -. 1.) (if closer then 3 else 2)) in
+    let v = mul u (quarters c 0) and hi = mul u (quarters c 2) in
     let even = Float.rem c 2. = 0. in
     let inside t =
       let l = compare lo t and h = compare t hi in
@@ -270,8 +273,8 @@ let shortest f x =
 (* [exact x] is [(v, e)] with [|x| = v 10^e]. *)
 let exact x =
   let c, q = decode binary64 x in
-  let u, e = quarter q in
-  (mul u (limbs c 0), e)
+  let u, e = power q in
+  (mul u (limbs c), e)
 
 (* [round v e p] is the nonzero [v 10^e] rounded to a multiple of [10^p], to
    nearest, ties to even, for [e < p <= e + ndigits v]. *)

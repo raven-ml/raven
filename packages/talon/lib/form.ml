@@ -3,7 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-open Talon_float_text
+module Float_text = Nx.Dtype.Float_text
 module A1 = Bigarray.Array1
 
 type int64s = (int64, Bigarray.int64_elt, Bigarray.c_layout) A1.t
