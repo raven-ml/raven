@@ -29,6 +29,16 @@ let cval u =
 
 let is_ptr = function Some (Dtype.Global | Dtype.Local) -> true | _ -> false
 
+(* The unsigned integer as wide as [dt]. *)
+let uint_sized dt =
+  match
+    List.find_opt (fun u -> Dtype.itemsize u = Dtype.itemsize dt) Dtype.uints
+  with
+  | Some u -> u
+  | None ->
+      invalid_arg
+        (Format.asprintf "no unsigned integer is as wide as %a" Dtype.pp dt)
+
 (* Python's str.format on positional arguments: {} and {i}, {{ and }}. *)
 let format fmt args =
   let b = Buffer.create 64 and next = ref 0 and n = String.length fmt in
@@ -227,9 +237,7 @@ let special l v =
    [__builtin_bit_cast(double, (unsigned long)(0x7ff0000020000000ul))]. *)
 let nan_const ctx x v =
   let dt = dtype x in
-  let u =
-    List.find (fun u -> Dtype.itemsize u = Dtype.itemsize dt) Dtype.uints
-  in
+  let u = uint_sized dt in
   let bits = Dtype.Value.to_z (Dtype.bitcast dt u (`Float v)) in
   let suffix =
     if Dtype.equal u Dtype.Uint64 then "u" ^ ctx.lang.suffix64 else "u"
@@ -259,7 +267,6 @@ let int_const ctx x (v : Dtype.value) =
       | Uint8 | Uint16 -> strf "(%s)" (render_cast ctx x (s ^ "u"))
       | Int8 | Int16 -> strf "(%s)" (render_cast ctx x s)
       | _ -> s)
-
 
 (* The function of a call body: the name its lowering gave it. *)
 let body_name body =
@@ -500,12 +507,6 @@ let base_rewrite =
 
 let alu_but_where = Op.Set.diff Op.Set.alu (Op.Set.of_list [ Op.Where ])
 
-(* [x] computed on its sources cast to float32 *)
-let on_floats x =
-  Ops.v
-    ~src:(List.map (fun v -> cast v Dtype.Float32) (src x))
-    ~arg:(arg x) (op x)
-
 (* C promotes an unsigned char or short to int, whose overflow is undefined:
    65535 * 65535 overflows it. The operations that wrap compute in an unsigned
    int and narrow after. *)
@@ -574,14 +575,6 @@ let pm_wrap_signed =
             Some (cast (replace x ~src:wide) (dtype x)));
     ])
 
-let unsigned_of (dt : Dtype.t) =
-  match dt with
-  | Int8 -> Dtype.Uint8
-  | Int16 -> Uint16
-  | Int32 -> Uint32
-  | Int64 -> Uint64
-  | dt -> dt
-
 (* C leaves a division by zero undefined, and a signed division of the least
    value by -1; x86 traps on both, on a vector lane of any width too. A shift by
    a count at or past the width of its operand, or of its lane, is undefined as
@@ -631,7 +624,7 @@ let pm_defined_div_shift =
         else
           let negative v = O.(v < int 0) and minus v = alu v Op.Neg [] in
           let magnitude v =
-            let w = cast v (unsigned_of dt) in
+            let w = cast v (uint_sized dt) in
             where (negative v) (minus w) w
           in
           let d = magnitude b in
@@ -682,40 +675,43 @@ let pm_defined_div_shift =
     ])
 
 let create_non_native_float_pats ?(casting = true) dts =
-  let y = Upat.var ~dtype:dts "y" in
-  Pattern_matcher.v
-    (fun () -> [
-       (* an emulated operation computes in float32 on its operands at their
-          meet, to which a weak constant is committed first *)
-       rule (Upat.v ~op:alu_but_where ~name:"x" ()) (fun m ->
-           let x = m "x" in
-           let dt = promo_dtype (src x) in
-           if not (Dtype.mem dt dts) then None
-           else
-             let on_float s = cast (ccast s dt) Dtype.Float32 in
-             let x' = replace x ~src:(List.map on_float (src x)) in
-             Some (cast x' (dtype x)));
-     ]
-    @
-    if not casting then []
-    else
-      (* add float intermediate casting *)
-      [
-        rule
-          (Upat.op ~dtype:dts ~src:[ Upat.var "x" ] ~name:"y" Op.Cast)
-          (fun m ->
+  Pattern_matcher.v (fun () ->
+      (* An operation whose operands meet at an emulated type computes in
+         float32: each operand is committed to that type, a weak constant
+         included, then widened, and the result is cast back to the operation's
+         type. *)
+      let computed =
+        rule (Upat.v ~op:alu_but_where ~name:"x" ()) (fun m ->
             let x = m "x" in
-            if Dtype.equal (dtype x) Dtype.Float32 || is Op.Const x then None
+            let dt = promo_dtype (src x) in
+            if not (Dtype.mem dt dts) then None
             else
-              (* One rounding: a source more precise than a float32 reaches
-                 it rounded to odd. *)
-              Some
-                (cast (Decomp_dtype.narrow x Dtype.Float32) (dtype (m "y"))));
-        rule (Upat.op ~src:[ y ] ~name:"x" Op.Cast) (fun m ->
-            let x = m "x" in
-            if Dtype.equal (dtype x) Dtype.Float32 then None
-            else Some (cast (cast (m "y") Dtype.Float32) (dtype x)));
-      ])
+              let widened s = cast (ccast s dt) Dtype.Float32 in
+              let wide = replace x ~src:(List.map widened (src x)) in
+              Some (cast wide (dtype x)))
+      in
+      (* A conversion to or from an emulated type passes through float32. A
+         source more precise than float32 reaches it rounded to odd, so the
+         conversion rounds once. *)
+      let converted =
+        [
+          rule
+            (Upat.op ~dtype:dts ~src:[ Upat.var "x" ] ~name:"y" Op.Cast)
+            (fun m ->
+              let x = m "x" in
+              if Dtype.equal (dtype x) Dtype.Float32 || is Op.Const x then None
+              else
+                let narrowed = Decomp_dtype.narrow x Dtype.Float32 in
+                Some (cast narrowed (dtype (m "y"))));
+          rule
+            (Upat.op ~src:[ Upat.var ~dtype:dts "y" ] ~name:"x" Op.Cast)
+            (fun m ->
+              let x = m "x" in
+              if Dtype.equal (dtype x) Dtype.Float32 then None
+              else Some (cast (cast (m "y") Dtype.Float32) (dtype x)));
+        ]
+      in
+      computed :: (if casting then converted else []))
 
 (* bfloat16 is float32's top 16 bits, so a narrowing rounds the low 16 away, to
    nearest with ties to even. A carry past the fraction moves the exponent, as
@@ -846,17 +842,16 @@ let unary f args dt =
 
 let call name = unary (fun x _ -> strf "%s(%s)" name x)
 
-(* [o ^ x], with a space where a minus sign would meet the minus that starts
-   [x], a negative constant: [--] is the decrement operator. *)
-let joined o x =
-  if String.ends_with ~suffix:"-" o && String.starts_with ~prefix:"-" x then
-    o ^ " " ^ x
-  else o ^ x
-
-let infix o args _ =
+let binary f args _ =
   match args with
-  | [ a; b ] -> strf "(%s%s)" a (joined o b)
+  | [ a; b ] -> f a b
   | _ -> invalid_arg "a binary operation takes two operands"
+
+let infix o = binary (fun a b -> strf "(%s%s%s)" a o b)
+
+(* A minus sign before [x], spaced from the sign of a negative constant: [--] is
+   the decrement operator. *)
+let minus x = if String.starts_with ~prefix:"-" x then "- " ^ x else "-" ^ x
 
 (* A multiply-add, rounded once: the function [name dt] of the three
    operands. *)
@@ -882,7 +877,7 @@ let code_for_op =
     [
       (Sqrt, call "sqrt");
       (Recip, unary (fun x _ -> strf "(1/%s)" x));
-      (Neg, unary (fun x _ -> strf "(%s)" (joined "-" x)));
+      (Neg, unary (fun x _ -> strf "(%s)" (minus x)));
       (Exp2, call "exp2");
       (Log2, call "log2");
       (Sin, call "sin");
@@ -891,7 +886,7 @@ let code_for_op =
       (Xor, infix "^");
       (Or, infix "|");
       (Add, infix "+");
-      (Sub, infix "-");
+      (Sub, binary (fun a b -> strf "(%s%s)" a (minus b)));
       (Mul, infix "*");
       (Truncmod, infix "%");
       (Truncdiv, infix "/");
@@ -2556,7 +2551,11 @@ let metal_extra_matcher =
             (Upat.v
                ~op:(Op.Set.of_list Op.[ Sqrt; Exp2; Log2; Sin; Trunc ])
                ~dtype:[ Dtype.Bfloat16 ] ~name:"x" ())
-            (fun m -> Some (cast (on_floats (m "x")) Dtype.Bfloat16));
+            (fun m ->
+              let x = m "x" in
+              let wide = List.map (fun v -> cast v Dtype.Float32) (src x) in
+              let computed = Ops.v ~src:wide ~arg:(arg x) (op x) in
+              Some (cast computed Dtype.Bfloat16));
         ]);
       pm_manual_bf16_cast;
     ]

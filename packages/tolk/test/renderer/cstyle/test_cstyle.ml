@@ -2934,6 +2934,30 @@ let hip_group =
       tag "comgr" @@ group "on AMD" (at_the_edges (fun () -> Gpus.gpu "AMD"));
     ]
 
+(* Emulated floats
+
+   bfloat16's 1 plus the weak constant 2^-8 + 2^-17. Converted to bfloat16
+   first, the constant is 2^-8, and the sum 1 + 2^-8 is a tie, which rounds to
+   the even 1. Widened to float32 unconverted, the sum is past the tie and rounds
+   up to 1 + 2^-7. *)
+let plus_weak x =
+  Ops.alu x Add [ Ops.float (Float.ldexp 1. (-8) +. Float.ldexp 1. (-17)) ]
+
+let converts_weak_first (_, r) =
+  let k = converting Bfloat16 Bfloat16 1 plus_weak in
+  equal (list Dtypes.value) [ `Float 1. ]
+    (written_by (through_matcher r k) [ `Float 1. ])
+
+let emulated_group =
+  group "emulated floats"
+    [
+      cases
+        "an operation on a bfloat16 converts a weak constant to bfloat16 first"
+        ~id:fst
+        [ ("clang", clang); ("hip", renderer_for (target "AMD" "HIP" "gfx1100")) ]
+        converts_weak_first;
+    ]
+
 let in_pieces_group =
   group "clang_in_pieces"
     [
@@ -3005,6 +3029,7 @@ let () =
          metal_group;
          cuda_group;
          hip_group;
+         emulated_group;
          in_pieces_group;
          registers_group;
          without_compiler;

@@ -895,8 +895,7 @@ multi-device is out of scope, see README.
 - **tinygrad:** `renderer/cstyle.py` `CStyleLanguage.code_for_op` (`Ops.NEG` is
   `(-{x})`, `Ops.SUB` is `({a}-{b})`) and `base_rewrite` (a negative constant
   is written with its sign, `-1.0f`).
-- **tolk:** `Cstyle.joined`, `Cstyle.infix`, and `Neg` in
-  `Cstyle.code_for_op`.
+- **tolk:** `Cstyle.minus`, and `Neg` and `Sub` in `Cstyle.code_for_op`.
 - **Differs:** a subtraction or a negation whose operand is a negative
   constant is written with a space between the two signs: `(a- -1.0f)`,
   `(- -1.0f)`. tinygrad writes `(a--1.0f)` and `(--1.0f)`, which C, Metal,

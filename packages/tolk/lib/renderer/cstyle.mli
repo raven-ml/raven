@@ -82,6 +82,12 @@
     its sign after; and a shift whose count's own bounds leave the width
     shifts by the count's low bits and selects the result past it.
 
+    An operation on a float the language has no arithmetic for,
+    {!Dtype.Bfloat16} in {!clang} and {!hip} and the 8-bit floats in {!cuda} and
+    {!hip}, computes in float32 on its operands, each first converted to the
+    float's type, a constant of a weak type ({!Dtype.Weak_float} or
+    {!Dtype.Weak_int}) included. An arithmetic result is rounded to its type.
+
     A floating-point division ({!Op.Fdiv}) is the language's [/] on every
     target, whether or not the target lists it among its native operations: that
     list only decides whether code generation turns a reciprocal into a
