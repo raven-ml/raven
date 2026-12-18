@@ -8,13 +8,8 @@
    A compiled row builds its function and calls it once in its setup, so the
    timed region replays the program. A grad row compiles the gradient of the
    workload's scalar. Each family has every row on one workload and the rows
-   that catch its regressions on the others, so the suite stays within its time.
-
-   [--cold ID] prints the milliseconds of one workload's first compiled call in
-   this fresh process: tracing, scheduling and kernel compilation, the cost a
-   program pays once. Run it with tolk's disk cache off ([CACHELEVEL=0]). It is
-   not a row: a cold compile takes seconds, and a row's protocol repeats it
-   twenty times. *)
+   that catch its regressions on the others, so the suite stays within its
+   time. *)
 
 open Jera
 
@@ -805,20 +800,11 @@ let qmc () =
   random_source "quad-qmc-8d" key mean_exp
     Nx.Ptree.(Nx.Rng.ptree @-> returns tensor)
 
-(* The wall time of a workload's first compiled call, in milliseconds. *)
-let cold id =
-  let w = List.find (fun w -> String.equal w.id id) workloads in
-  let x = w.x () in
-  let t0 = Unix.gettimeofday () in
-  ignore (compiled w.f x);
-  Printf.printf "%.3f\n" ((Unix.gettimeofday () -. t0) *. 1000.)
-
 let suite () = List.map rows workloads @ [ sde (); qmc () ]
 let config = Thumper.Config.(default |> deadline 60.)
 
 let () =
   match Array.to_list Sys.argv with
-  | [ _; "--cold"; id ] -> cold id
   | [ _; "--warm" ] -> warm (suite ())
   | _ ->
       Thumper.run "jera" ~config
