@@ -86,10 +86,9 @@ val late_patterns :
       or remainder by any other constant with {!fast_idiv} where it applies;
     - multiplications by [-1] to {!Op.Neg}, and additions of a negation to
       {!Op.Sub}, if [ops] has them;
-    - if [ops] has {!Op.Cmplt}, negated comparisons of signed integers with
-      constants to comparisons, [x * -1 < y * c] to [y * -c < x], [x * -1 < c]
-      to [-c < x], and [c1 < x && x < c2] to [x == c1 + 1] when it is the one
-      integer between;
+    - if [ops] has {!Op.Cmplt}, negated comparisons of integers with constants
+      to comparisons, unless the constant plus or minus one wraps, and
+      [c1 < x && x < c2] to [x == c1 + 1] when it is the one integer between;
     - negated {!Op.Cmpeq} to {!Op.Cmpne} if [ops] has it;
     - [a * b + c], and [(x << n) + c], to {!Op.Mulacc} if [ops] has it;
     - if [ops] has {!Op.Fdiv}, reciprocals to a division of [1.0].

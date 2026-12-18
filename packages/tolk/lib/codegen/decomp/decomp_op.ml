@@ -46,26 +46,26 @@ let rec fast_idiv' ~dont_cast r x d =
     if Bigint.lt vmax d then Some (const_like x (`Int Bigint.zero))
     else
       let m, s = magicgu vmax d in
-      if Bigint.leq Bigint.(m * vmax) (dmax (dtype x)) then
-        Some O.((x * z_const m) lsr int s)
+      let fits dt = Bigint.leq Bigint.(m * vmax) (dmax dt) in
+      if fits (dtype x) then Some O.((x * z_const m) lsr int s)
       else
+        (* Before computing in a wider type, which is slow, shift the powers of
+           two out of [d] to make [x] smaller. *)
         let k = Bigint.trailing_zeros d in
-        match
-          if k > 0 then
+        let shifted =
+          if k = 0 then None
+          else
             fast_idiv' ~dont_cast:true r
               O.(x lsr int k)
               (Bigint.shift_right d k)
-          else None
-        with
-        | Some q -> Some q
-        | None when dont_cast -> None
-        | None -> (
-            match widen (dtype x) with
-            | Some next
-              when Dtype.mem next (Renderer.supported_dtypes r)
-                   && Bigint.leq Bigint.(m * vmax) (dmax next) ->
-                Some (cast O.((cast x next * z_const m) lsr int s) (dtype x))
-            | _ -> None)
+        in
+        match (shifted, widen (dtype x)) with
+        | Some q, _ -> Some q
+        | None, _ when dont_cast -> None
+        | None, Some next
+          when Dtype.mem next (Renderer.supported_dtypes r) && fits next ->
+            Some (cast O.((cast x next * z_const m) lsr int s) (dtype x))
+        | None, _ -> None
 
 let fast_idiv r x d = fast_idiv' ~dont_cast:false r x d
 
@@ -77,19 +77,22 @@ let threefry2x32 x key =
   let key0 = u32 key and key1 = u32 O.(key lsr int 32) in
   let rotations = [| [ 13; 15; 26; 6 ]; [ 17; 29; 16; 24 ] |] in
   let ks = [| key1; O.(key0 lxor key1 lxor int 0x1BD11BDA); key0 |] in
-  let xr0 = ref O.(x0 + ks.(2)) and xr1 = ref O.(x1 + ks.(0)) in
-  for i = 0 to 4 do
-    List.iter
-      (fun r ->
-        let sum = O.(!xr0 + !xr1) and rr = 32 - r in
-        (xr1 := O.(sum lxor ((!xr1 lsl int r) + (!xr1 lsr int rr))));
-        xr0 := sum)
-      rotations.(i mod 2);
-    (xr0 := O.(!xr0 + ks.(i mod 3)));
-    let k = ks.((i + 1) mod 3) in
-    xr1 := O.(!xr1 + k + int i + int 1)
-  done;
-  O.((cast !xr1 Dtype.Uint64 lsl int 32) lor cast !xr0 Dtype.Uint64)
+  (* One mix: the sum of the words, and that sum xor the second word rotated
+     left by [r]. *)
+  let mix (a, b) r =
+    let sum = O.(a + b) and r' = 32 - r in
+    (sum, O.(sum lxor ((b lsl int r) + (b lsr int r'))))
+  in
+  (* Round [i]: four mixes, then the key schedule's injection. *)
+  let round words i =
+    let a, b = List.fold_left mix words rotations.(i mod 2) in
+    let ka = ks.(i mod 3) and kb = ks.((i + 1) mod 3) in
+    (O.(a + ka), O.(b + kb + int i + int 1))
+  in
+  let lo, hi =
+    List.fold_left round O.(x0 + ks.(2), x1 + ks.(0)) [ 0; 1; 2; 3; 4 ]
+  in
+  O.((cast hi Dtype.Uint64 lsl int 32) lor cast lo Dtype.Uint64)
 
 (* Patterns *)
 
@@ -150,34 +153,27 @@ let shift_of reading x c =
   match power_of_two reading x c with Some v when v > 0 -> Some v | _ -> None
 
 let rule = Pattern_matcher.rule
-let when_ ops op rules = if Op.Set.mem op ops then rules else []
 
-(* The matcher of [key] in [made], made on the key's first call, so that a
-   target's rules compile once in the process rather than for each kernel.
-   Domains share the matchers, whose lazy state is atomic
-   ({!Ops.Pattern_matcher.v}). The list is replaced whole: a domain that loses
-   the race to add a key looks again in the list that won. Making a matcher
-   builds none of its rules, so a lost race costs nothing. A rule that domains
-   first try at once compiles on each of them. *)
-let rec cached made equal key make =
-  let l = Atomic.get made in
-  match List.find_opt (fun (k, _) -> equal k key) l with
-  | Some (_, m) -> m
-  | None ->
-      let m = make () in
-      if Atomic.compare_and_set made l ((key, m) :: l) then m
-      else cached made equal key make
+(* [rules] where [cond] holds, and otherwise none. *)
+let only cond rules = if cond then rules else []
 
-let simplifying_made = Atomic.make []
+(* The matchers made, each under its arguments' key, so that a target's rules
+   compile once in the process rather than for each kernel. Domains share the
+   matchers, whose lazy state is atomic ({!Ops.Pattern_matcher.v}). Making a
+   matcher builds none of its rules, so a rule that domains first try at once
+   compiles on each of them. *)
+let simplifying_made = Helpers.Memo.create ()
 
 let simplifying_patterns ops =
-  cached simplifying_made Op.Set.equal ops @@ fun () ->
+  let key = Format.asprintf "%a" Op.Set.pp ops in
+  Helpers.Memo.get simplifying_made key @@ fun () ->
+  let has op = Op.Set.mem op ops in
   let x_int = Upat.var ~dtype:Dtype.ints "x" and c = Upat.cvar "c" in
   let a = Upat.var "a" and b = Upat.var "b" in
   Pattern_matcher.v (fun () ->
       List.concat
         [
-          when_ ops Shr
+          only (has Shr)
             [
               rule
                 Upat.O.(x_int // c)
@@ -191,7 +187,7 @@ let simplifying_patterns ops =
               Upat.O.(a // b)
               (fun m -> Some (floordiv_to_idiv (m "a") (m "b")));
           ];
-          when_ ops And
+          only (has And)
             [
               rule
                 Upat.O.(x_int % c)
@@ -206,13 +202,13 @@ let simplifying_patterns ops =
               Upat.O.(a % b)
               (fun m -> Some (floormod_to_mod (m "a") (m "b")));
           ];
-          (if Op.Set.mem Threefry ops then []
-           else
-             [
-               rule
-                 (Upat.op Threefry ~src:[ Upat.var "x"; Upat.var "key" ])
-                 (fun m -> Some (threefry2x32 (m "x") (m "key")));
-             ]);
+          only
+            (not (has Threefry))
+            [
+              rule
+                (Upat.op Threefry ~src:[ Upat.var "x"; Upat.var "key" ])
+                (fun m -> Some (threefry2x32 (m "x") (m "key")));
+            ];
         ])
 
 (* Nested extremes *)
@@ -336,11 +332,14 @@ let nested_extreme o =
         (src cond)
   | _ -> None
 
-let late_made = Atomic.make []
+(* Late patterns *)
+
+let late_made = Helpers.Memo.create ()
 
 let late_patterns ~disable_fast_idiv ops =
-  let equal (d, o) (d', o') = Bool.equal d d' && Op.Set.equal o o' in
-  cached late_made equal (disable_fast_idiv, ops) @@ fun () ->
+  let key = Format.asprintf "%b %a" disable_fast_idiv Op.Set.pp ops in
+  Helpers.Memo.get late_made key @@ fun () ->
+  let has op = Op.Set.mem op ops in
   let var = Upat.var and cvar = Upat.cvar in
   let x_int = var ~dtype:Dtype.ints "x" in
   let c = cvar "c" in
@@ -348,6 +347,7 @@ let late_patterns ~disable_fast_idiv ops =
   and cmod x d = Upat.op Truncmod ~src:[ x; d ] in
   let int_value u = match value u with `Int z -> Some z | _ -> None in
   let fast ctx m = Option.bind (int_value (m "d")) (fast_idiv ctx (m "x")) in
+  let boolean name = var ~dtype:[ Bool ] name in
   Pattern_matcher.v (fun () ->
       List.concat
         [
@@ -358,27 +358,27 @@ let late_patterns ~disable_fast_idiv ops =
               (fun m -> Some (cast (m "x") Bool));
             rule
               (Upat.op Bitcast ~dtype:[ Int8; Uint8 ]
-                 ~src:[ var ~dtype:[ Bool ] "x" ]
+                 ~src:[ boolean "x" ]
                  ~name:"b")
               (fun m -> Some (cast (m "x") (dtype (m "b"))));
           ];
           [ rule (Upat.op Where ~name:"o") (fun m -> nested_extreme (m "o")) ];
-          (if Op.Set.mem Max ops || not (Op.Set.mem Cmplt ops) then []
-           else
-             [
-               rule (Upat.op Max ~name:"m") (fun m ->
-                   let a = nth (m "m") 0 and b = nth (m "m") 1 in
-                   Some (where O.(a < b) b a));
-             ]);
-          when_ ops Or
+          only
+            (has Cmplt && not (has Max))
+            [
+              rule (Upat.op Max ~name:"m") (fun m ->
+                  let a = nth (m "m") 0 and b = nth (m "m") 1 in
+                  Some (where O.(a < b) b a));
+            ];
+          only (has Or)
             [
               rule
                 Upat.O.(
-                  Upat.logical_not (var ~dtype:[ Bool ] "x")
-                  land Upat.logical_not (var ~dtype:[ Bool ] "y"))
+                  Upat.logical_not (boolean "x")
+                  land Upat.logical_not (boolean "y"))
                 (fun m -> Some (logical_not O.(m "x" lor m "y")));
             ];
-          when_ ops Shl
+          only (has Shl)
             [
               rule
                 Upat.O.(x_int * c)
@@ -387,7 +387,7 @@ let late_patterns ~disable_fast_idiv ops =
                     (fun v -> O.(m "x" lsl int v))
                     (shift_of `Product (m "x") (m "c")));
             ];
-          when_ ops Shr
+          only (has Shr)
             (List.concat
                [
                  [
@@ -410,21 +410,20 @@ let late_patterns ~disable_fast_idiv ops =
                            O.((x + where l (m "c" - int 1) (int 0)) lsr int v))
                          (shift_of `Quotient (m "x") (m "c")));
                  ];
-                 (if disable_fast_idiv then []
-                  else
-                    [
-                      rule_ctx (cdiv x_int (cvar "d")) fast;
-                      rule_ctx
-                        (cmod x_int (cvar "d"))
-                        (fun ctx m ->
-                          Option.map
-                            (fun q -> O.(m "x" - (m "d" * q)))
-                            (fast ctx m));
-                    ]);
+                 only (not disable_fast_idiv)
+                   [
+                     rule_ctx (cdiv x_int (cvar "d")) fast;
+                     rule_ctx
+                       (cmod x_int (cvar "d"))
+                       (fun ctx m ->
+                         Option.map
+                           (fun q -> O.(m "x" - (m "d" * q)))
+                           (fast ctx m));
+                   ];
                ]);
-          when_ ops Neg
+          only (has Neg)
             (rule
-               Upat.O.(var "x" * Upat.cvar "c")
+               Upat.O.(var "x" * c)
                (fun m ->
                  match
                    ( value (m "c"),
@@ -434,16 +433,16 @@ let late_patterns ~disable_fast_idiv ops =
                    when Dtype.Value.(c = minus_one) ->
                      Some (alu (m "x") Neg [])
                  | _ -> None)
-            :: when_ ops Sub
+            :: only (has Sub)
                  [
                    rule
                      Upat.O.(var "x" + Upat.alu (var "y") Neg [])
                      (fun m -> Some (alu (m "x") Sub [ m "y" ]));
                  ]);
-          when_ ops Cmplt
+          only (has Cmplt)
             [
-              (* not x < c is c-1 < x, and not c < x is x < c+1, unless c-1 or
-                 c+1 wraps *)
+              (* Not [x < c] is [c - 1 < x], and not [c < x] is [x < c + 1],
+                 unless [c - 1] or [c + 1] wraps. *)
               rule
                 (Upat.logical_not Upat.O.(x_int < c))
                 (fun m ->
@@ -465,17 +464,17 @@ let late_patterns ~disable_fast_idiv ops =
                       Some (eq (m "x") O.(m "c1" + int 1))
                   | _ -> None);
             ];
-          when_ ops Cmpne
+          only (has Cmpne)
             [
               rule
                 (Upat.logical_not (Upat.eq (var "x") (var "y")))
                 (fun m -> Some (alu (m "x") Cmpne [ m "y" ]));
             ];
-          when_ ops Mulacc
+          only (has Mulacc)
             (rule
                Upat.O.((var "a" * var "b") + var "c")
                (fun m -> Some (alu (m "a") Mulacc [ m "b"; m "c" ]))
-            :: when_ ops Shl
+            :: only (has Shl)
                  [
                    rule
                      Upat.O.(Upat.alu (var "x") Shl [ cvar "n" ] + var "c")
@@ -494,7 +493,7 @@ let late_patterns ~disable_fast_idiv ops =
           (* A reciprocal is [1 / x], the same value rounded once. A product by
              one stays a product: [a / b] would round once where [a * (1 / b)]
              rounds twice, and change its value. *)
-          when_ ops Fdiv
+          only (has Fdiv)
             [
               rule
                 (Upat.reciprocal (var "x"))
