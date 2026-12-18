@@ -235,6 +235,7 @@ let prompts ?(skip = fun () -> ()) name =
     (fun (prompt, recorded) ->
       test prompt (fun () ->
           skip ();
+          Compiled.here ();
           Lazy.force run recorded ()))
     (members (mem "prompts" fx))
 

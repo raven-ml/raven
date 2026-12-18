@@ -113,6 +113,7 @@ let second = Array.append (Array.sub first 0 11) [| 600 |]
 let extra = 2
 
 let test_join () =
+  Compiled.here ();
   let cfg, _ = Lazy.force model in
   equal (list (option int)) ~msg:"the stores' reaches"
     [ Some cfg.window; None ]

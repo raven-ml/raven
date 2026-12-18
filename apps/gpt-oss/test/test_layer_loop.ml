@@ -135,6 +135,7 @@ let span a b =
    [In_place] that every pool is written in its own storage, [No_copy] that a
    call after the first copies nothing onto CPU:1. *)
 let test_blocks claim () =
+  Compiled.here ();
   let p = params () in
   let n0 = 5 and steps = 3 in
   let room = lane (n0 + steps + 1) in
@@ -203,6 +204,7 @@ let value t = Nx.to_array (Nx.place Nx.Host.on t)
 (* The compiled loop over Q8_0 projections gives the eager model's token for a
    prompt and a step after it, with every program compiled. *)
 let test_q8_0 () =
+  Compiled.here ();
   let p = params ~q8_0:true () in
   let n0 = 5 in
   let room = lane (n0 + 1) in
@@ -224,6 +226,7 @@ let test_q8_0 () =
 (* A cache's store is part of the block program's structure: a loop over both
    layer kinds lowers one block program more than a loop over either alone. *)
 let test_two_programs () =
+  Compiled.here ();
   let lowered layers =
     let cfg = { cfg with Gpt_oss.layers } in
     let p = params () in
@@ -295,6 +298,7 @@ let test_chunked () =
 (* The layer loop chooses the tokens the whole model compiled as one program
    does, for a prompt and the steps after it. *)
 let test_one_program_equals () =
+  Compiled.here ();
   let cfg = { placed_cfg with Gpt_oss.layers = [ Gpt_oss.Sliding; Full ] } in
   let p = params () in
   let p = { p with blocks = List.filteri (fun i _ -> i < 2) p.blocks } in

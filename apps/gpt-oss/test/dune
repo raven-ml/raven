@@ -26,6 +26,7 @@
   test_serving)
  (modules
   fixture
+  compiled
   test_structures
   test_loading
   test_moe
@@ -49,6 +50,8 @@
   nx
   nx.array
   rig
+  tolk
+  tolk.engine
   nx.io
   nx.io.unix
   nx.quant

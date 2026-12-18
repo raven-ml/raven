@@ -135,6 +135,7 @@ let places f x =
    the down projection's product is a sum, which the step closes once, after
    the combine. *)
 let test_split_compiled weight () =
+  Compiled.here ();
   let p = params weight in
   let host = Moe.apply ~limit p (ids_all, weights_all) x in
   let on v = Nx.place S.on v in
@@ -179,6 +180,7 @@ let test_ties () =
    lanes: finite, one NaN, one and two [+∞], all [-∞], some [-∞], and a
    greatest [+0], [-0] and both. *)
 let test_weights () =
+  Compiled.here ();
   let base = Nx.to_array (floats [| 9; width |] 11) in
   let set r cols v = List.iter (fun c -> base.((r * width) + c) <- v) cols in
   set 1 [ 5 ] Float.nan;

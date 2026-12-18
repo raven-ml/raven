@@ -90,6 +90,7 @@ let settings = [| (0, 0.); (42, 0.8) |]
 let count = 5
 
 let test_together () =
+  Compiled.here ();
   let alone =
     Array.mapi
       (fun i ids ->
@@ -124,6 +125,7 @@ let test_together () =
    its 20 cells in the full store past a call's 16, and gives what it gives
    alone up to reassociation: it feeds its prompt in other chunks. *)
 let test_join () =
+  Compiled.here ();
   let shared = Array.init 20 (fun i -> (37 * i) + 5) in
   let greedy ~scope = job ~scope ~seed:0 ~temperature:0. count in
   let first, _ = greedy ~scope:"join" in
@@ -144,6 +146,7 @@ let test_join () =
 (* Two rows: the first two jobs admitted take them, and the cancelled one frees
    its own only after the third is turned away. *)
 let test_endings () =
+  Compiled.here ();
   let greedy ?cancel n = job ?cancel ~scope:"" ~seed:0 ~temperature:0. n in
   let too_long, too_long_got = greedy 1 in
   let refused, refused_got = job ~scope:"" ~seed:0 ~temperature:(-1.) 1 in

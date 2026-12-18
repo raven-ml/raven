@@ -130,6 +130,7 @@ let each f =
     heads
 
 let test_unpacked () =
+  Compiled.here ();
   each @@ fun cfg archive msg ->
   let grouped = grouped cfg archive in
   let p = Gpt_oss.of_hf ~placement:host cfg Nx.float32 archive in
@@ -146,6 +147,7 @@ let test_unpacked () =
     p.blocks
 
 let test_q8_0 () =
+  Compiled.here ();
   each @@ fun cfg archive msg ->
   let grouped = grouped cfg archive in
   let p = Gpt_oss.of_hf ~pack:Q8_0 ~placement:host cfg Nx.float32 archive in
@@ -189,6 +191,7 @@ let logits (type d) ~(on : d Nx.Placement.t) cfg p =
 (* The output projection's sum is split over the two devices, so the logits
    agree within float32's reassociation of its terms. *)
 let test_tensor_parallel ~rows pack () =
+  Compiled.here ();
   each @@ fun cfg archive msg ->
   let one = Gpt_oss.of_hf ~pack ~placement:host cfg Nx.float32 archive in
   let placement = tensor_parallel ~rows in
@@ -207,6 +210,7 @@ let test_tied_head =
      transpose"
     Gpt_oss.[ Dtype Nx.float32; Dtype Nx.bfloat16 ]
     (fun (Gpt_oss.Dtype dt) ->
+      Compiled.here ();
       let cfg = { (config (4, 2)) with tied = true } in
       let p = Gpt_oss.of_hf ~placement:host cfg dt (archive cfg) in
       let h = Nx.cast dt (floats 99 [| 2; 3; cfg.dim |]) in

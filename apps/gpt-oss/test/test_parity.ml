@@ -161,6 +161,8 @@ let ragged ~tol fx cfg p dt () =
     (floats (mem "short_top_values" fx))
     (row 1 "short_top_ids")
 
+(* [Gpt_oss.of_hf] joins each block's query, key and value projections
+   compiled, so a test that loads a model needs the host's compiler. *)
 let load_model name dt =
   lazy
     (let cfg, weights = checkpoint name in
@@ -172,6 +174,7 @@ let blocks name =
   List.map
     (fun (case, recorded) ->
       test case (fun () ->
+          Compiled.here ();
           let cfg, p = Lazy.force loaded in
           let b = List.nth p.Gpt_oss.blocks (to_int (mem "layer" fx)) in
           block ~tol:1e-5 cfg b recorded ()))
@@ -183,6 +186,7 @@ let model (type b) name (dt : (float, b) Nx.dtype) =
   let tol = if exact then 1e-5 else 5e-2 in
   let loaded = load_model name dt in
   let run f () =
+    Compiled.here ();
     let cfg, p = Lazy.force loaded in
     f cfg p ()
   in
