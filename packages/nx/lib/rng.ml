@@ -677,7 +677,7 @@ let non_negative =
   { text = "[0, inf)"; inside = (fun c x -> E.(lit c 0. <= x && finite c x)) }
 
 (* Poisson rates: their counts fit int32. *)
-let counted =
+let int32_rate =
   {
     text = "[0, 2^31)";
     inside = (fun c x -> E.(lit c 0. <= x && x < lit c 2147483648.));
@@ -850,10 +850,12 @@ let randint ?key ?low high =
    below 2^62, so [K + n] fits. *)
 let permute_programs = Array.init 64 (fun _ -> Atomic.make [])
 
-(* [6 ⌈log2 n⌉], [⌈log2 n⌉] being the bit length of [n - 1]. *)
-let rounds n =
+(* [⌈log₂ n⌉] for [n >= 1], the bit length of [n - 1]. *)
+let log2_ceil n =
   let rec bits b v = if v = 0 then b else bits (b + 1) (v lsr 1) in
-  6 * bits 0 (n - 1)
+  bits 0 (n - 1)
+
+let rounds n = 6 * log2_ceil n
 
 (* The program over the key, the element and [n], all uint64 but the
    element, int64. *)
@@ -943,11 +945,11 @@ let first_accepted ~rounds ?otherwise round =
    The draw of Gamma(boosted) and what the shift needs: the concentration [a],
    whether it is below 1, and the shift's uniform floored at 2^-p, from the
    draws in [0, 1) [u]: rounds [r] and [r + 1], [r] even, take the normals of
-   one Box-Muller transform from [u.(r)] and [u.(r + 1)], so [rounds] is
-   even; round [r] takes its test from [u.(rounds + r)], and the shift
-   [u.(2 rounds)]. *)
-let rounds = 10
-let gamma_uniforms = (2 * rounds) + 1
+   one Box-Muller transform from [u.(r)] and [u.(r + 1)], so [gamma_rounds] is
+   even; round [r] takes its test from [u.(gamma_rounds + r)], and the shift
+   [u.(2 gamma_rounds)]. *)
+let gamma_rounds = 10
+let gamma_uniforms = (2 * gamma_rounds) + 1
 
 let marsaglia ~p c a (u : _ array) =
   let lit = lit c in
@@ -957,7 +959,8 @@ let marsaglia ~p c a (u : _ array) =
   let d = E.(boosted - lit (1. /. 3.)) in
   let squeeze = E.(recip (sqrt (lit 9. * d))) in
   let normals =
-    Array.init (rounds / 2) (fun i -> box_muller ~p c u.(2 * i) u.((2 * i) + 1))
+    Array.init (gamma_rounds / 2) (fun i ->
+        box_muller ~p c u.(2 * i) u.((2 * i) + 1))
   in
   let round r =
     let x = (if r mod 2 = 0 then fst else snd) normals.(r / 2) in
@@ -968,12 +971,12 @@ let marsaglia ~p c a (u : _ array) =
     let positive = E.(lit 0. < v) in
     let log_v = E.(log (maximum v tiny)) in
     let bound = E.((lit 0.5 * (x * x)) + (d + (-(d * v) + (d * log_v)))) in
-    let test = u.(rounds + r) in
+    let test = u.(gamma_rounds + r) in
     let log_u = E.(log (maximum test tiny)) in
     (E.(d * v), E.(positive && log_u < bound))
   in
-  let draw = first_accepted ~rounds ~otherwise:boosted round in
-  let boost = E.maximum u.(2 * rounds) tiny in
+  let draw = first_accepted ~rounds:gamma_rounds ~otherwise:boosted round in
+  let boost = E.maximum u.(2 * gamma_rounds) tiny in
   (draw, below, boost)
 
 (* The logarithm of the gamma draw [j] of concentration [a], as [la + q / a]:
@@ -1224,7 +1227,7 @@ let poisson_programs = programs ()
 let poisson ?key rate =
   let by = "Nx.Rng.poisson" in
   let rate = Donate.read ~by rate in
-  require ~by "rate" counted rate;
+  require ~by "rate" int32_rate rate;
   let dt = Prim.dtype rate in
   let prog =
     lowered poisson_programs dt [| D.Any dt |] (fun ~key ~j ->
@@ -1568,11 +1571,6 @@ let dirichlet_programs = programs ()
 (* The width rows of [2^53] elements take, the most an array holds, and so
    the least any row takes. *)
 let least_width = 9
-
-(* [⌈log₂ n⌉] for [n >= 1], the bit length of [n - 1]. *)
-let log2_ceil n =
-  let rec bits b v = if v = 0 then b else bits (b + 1) (v lsr 1) in
-  bits 0 (n - 1)
 
 type 'd u64 = (int64, D.uint64_elt, 'd) Value.t
 
