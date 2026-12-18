@@ -78,6 +78,19 @@ val eval :
     by one integer, or a load, or an operation {!Tolk.Ops.exec_alu} refuses, as
     a shift by a negative count. *)
 
+val eval_over :
+  buffers:(int * Dtype.value array) list ->
+  Ops.t list ->
+  Ops.t ->
+  Dtype.const list
+(** [eval_over ~buffers ranges u] gives the values of [u] as in {!eval} at every
+    binding of [ranges], including ranges [u] ignores. Ranges count as in a
+    reduction, the last varying fastest. An empty range gives no values and no
+    ranges give one value.
+
+    Raises [Invalid_argument] as {!eval} does, or if a node reached in [ranges]
+    is not a range with an integer end. *)
+
 val overflows :
   ?vars:(string * Dtype.value) list ->
   ?params:(int * Dtype.value) list ->

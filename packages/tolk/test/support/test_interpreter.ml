@@ -547,6 +547,27 @@ let invalid =
             (at 7 (Ops.where Ops.O.(i < int 9) (Ops.int 1) Ops.invalid)));
     ]
 
+let eval_over =
+  let r = Ops.range ~axis_type:Weak (Int 2) [ 0 ] in
+  let s = Ops.range ~axis_type:Weak (Sym Ops.O.(r + int 2)) [ 1 ] in
+  let inner = Ops.range ~axis_type:Weak (Sym Ops.O.(r + int 1)) [ 0 ] in
+  let count = Ops.reduce (Ops.int ~dtype:Int32 1) Add [ inner ] in
+  let empty = Ops.range ~axis_type:Weak (Int 0) [ 2 ] in
+  let least = Ops.range ~axis_type:Weak (Int min_int) [ 2 ] in
+  cases "eval_over"
+    ~id:(fun (name, _, _, _) -> name)
+    [
+      ("the last range varies fastest", [ r; s ], s, [ 0; 1; 0; 1; 2 ]);
+      ("an unused range repeats the value", [ r; s ], r, [ 0; 0; 1; 1; 1 ]);
+      ("an empty range", [ r; empty ], r, []);
+      ("a range ending at min_int skips its body", [ least ], var "unused", []);
+      ("a bound sees the name it shadows", [ r ], count, [ 1; 2 ]);
+      ("no ranges", [], Ops.int 7, [ 7 ]);
+    ]
+    (fun (_, ranges, u, expected) ->
+      equal (list const) (List.map int expected)
+        (Interpreter.eval_over ~buffers:[] ranges u))
+
 (* A float reduction of four terms of [dt] over one range. *)
 let float_reduction =
   let open Gen in
@@ -1225,6 +1246,7 @@ let () =
              reductions;
              storage;
            ];
+         eval_over;
          overflows;
          writes;
        ])

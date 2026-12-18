@@ -145,29 +145,15 @@ let elements in_shape = Array.init (size in_shape) (fun j -> z (j + 1))
 let view in_shape = Shape.reshape (source in_shape) (ints in_shape)
 let shape_of in_shape m = concrete (Shape.mop (view in_shape) m)
 
-let rec coords = function
-  | [] -> [ [] ]
-  | n :: rest ->
-      List.concat_map
-        (fun i -> List.map (fun c -> i :: c) (coords rest))
-        (List.init n Fun.id)
-
-(* [reads in_shape out_shape idxs] is what the source reads at [idxs], an index
-   into it from the ranges of [out_shape], at each element of [out_shape] in
-   row-major order. *)
-let reads in_shape out_shape idxs =
+(* The source read at [idxs] over the ranges [rs] of the result. *)
+let reads in_shape rs idxs =
   let offset =
     List.fold_left2
       (fun acc n i -> Ops.O.((acc * int n) + i))
       (Ops.int 0) in_shape idxs
   in
   let read = Ops.index (source in_shape) [ offset ] in
-  let names = List.map (fun r -> Option.get (Interpreter.name r)) in
-  List.map
-    (fun c ->
-      let vars = List.combine (names (ranges out_shape)) (List.map z c) in
-      Interpreter.eval ~vars ~buffers:[ (0, elements in_shape) ] read)
-    (coords out_shape)
+  Interpreter.eval_over ~buffers:[ (0, elements in_shape) ] rs read
 
 (* [moved in_shape m] is the elements of the movement [m] of the source. The
    source holds no zero, so a zero is an element a pad adds, which a read at an
@@ -182,8 +168,9 @@ let index_law (in_shape, m) =
   let out_shape = shape_of in_shape m in
   cover "an empty axis" (List.mem 0 in_shape || List.mem 0 out_shape);
   cover "an element is read" (not (List.mem 0 out_shape));
+  let rs = ranges out_shape in
   equal (list Dtypes.const) (moved in_shape m)
-    (reads in_shape out_shape (apply in_shape m (ranges out_shape)))
+    (reads in_shape rs (apply in_shape m rs))
 
 (* A pad's law says something only where the pad adds elements. *)
 let pad_law (in_shape, m) =
@@ -215,8 +202,8 @@ let composition_law (in_shape, m1, m2) =
   cover "an element is read" (not (List.mem 0 out_shape));
   let rs = ranges out_shape in
   equal (list Dtypes.const)
-    (reads in_shape out_shape (apply in_shape (composite m1 m2) rs))
-    (reads in_shape out_shape (apply in_shape m1 (apply mid m2 rs)))
+    (reads in_shape rs (apply in_shape (composite m1 m2) rs))
+    (reads in_shape rs (apply in_shape m1 (apply mid m2 rs)))
 
 (* Generators: shapes of up to three axes of up to four elements, an axis empty
    one time in seven, and a movement of each kind that fits a shape. *)

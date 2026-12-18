@@ -170,13 +170,6 @@ let concrete u =
     (function Ops.Int n -> n | Sym _ -> fail "a generated shape is concrete")
     (Shape.shape u)
 
-let rec coords = function
-  | [] -> [ [] ]
-  | n :: rest ->
-      List.concat_map
-        (fun i -> List.map (fun c -> i :: c) (coords rest))
-        (List.init n Fun.id)
-
 let pp_list pp ppf l =
   Format.fprintf ppf "[%a]"
     (Format.pp_print_list ~pp_sep:(fun ppf () -> Format.fprintf ppf "; ") pp)
@@ -265,17 +258,6 @@ let moved (shape, ms) = List.fold_left Shape.mop (stored shape) ms
 let iota n = Array.init n (fun j -> `Float (float_of_int (j + 1)))
 let tensor_values memory u = Array.to_list (Tensors.eval ~buffers:memory u)
 
-(* [reads memory rs u cs] is [u] at each binding [cs] of the ranges [rs]. *)
-let reads memory rs u cs =
-  let names = List.map (fun r -> Option.get (Interpreter.name r)) rs in
-  List.map
-    (fun c ->
-      let vars =
-        List.combine names (List.map (fun i -> `Int (Bigint.of_int i)) c)
-      in
-      Interpreter.eval ~vars ~buffers:memory u)
-    cs
-
 let is_reshape = function Ops.Reshape _ -> true | _ -> false
 let is_shrink = function Ops.Shrink _ -> true | _ -> false
 let is_permute = function Ops.Permute _ -> true | _ -> false
@@ -298,7 +280,7 @@ let reads_what_it_moves (shape, ms) =
   let read = mops (Ops.index u rs) in
   let memory = [ (1, iota (size shape)) ] in
   equal (list Dtypes.const) (tensor_values memory u)
-    (reads memory rs read (coords out_shape))
+    (Interpreter.eval_over ~buffers:memory rs read)
 
 (* A pad, then a movement whose simplification makes the index constant on an
    axis: the index drops the pad's gate, as tinygrad HEAD's does, and a caller
@@ -358,7 +340,7 @@ let pads =
         in
         let memory = [ (1, iota (size shape)) ] in
         equal (list Dtypes.const) (tensor_values memory u)
-          (reads memory rs masked (coords (concrete u))));
+          (Interpreter.eval_over ~buffers:memory rs masked));
   ]
 
 let pm_mops =

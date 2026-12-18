@@ -287,27 +287,20 @@ let commits u =
        src)
 
 (* The slots that the value of node [i], [u], reads: its own and its sources'.
-   A reduction over [r1; ...; rn] binds those ranges itself: its body reads
-   none of them from outside, and the range [rj], its end included, reads from
-   outside all but [r1] to [rj], which are bound when its end is evaluated. *)
+   Each range of a reduction binds its name in the body and in the ends of inner
+   ranges. Its own end still reads the outer binding of that name. *)
 let deps p u i srcs =
-  let except bound s = List.filter (fun x -> not (List.mem x bound)) s in
+  let sources srcs acc =
+    Array.fold_left (fun acc s -> Array.to_list p.deps.(s) @ acc) acc srcs
+  in
   let read =
     match (Ops.op u, Array.to_list srcs) with
     | Reduce, body :: ranges ->
-        let slots = List.map (fun r -> p.leaves.(r)) ranges in
-        let rec ends bound = function
-          | [] -> []
-          | r :: rs ->
-              let bound = p.leaves.(r) :: bound in
-              except bound (Array.to_list p.deps.(r)) @ ends bound rs
+        let bind r inner =
+          sources p.srcs.(r) (List.filter (( <> ) p.leaves.(r)) inner)
         in
-        except slots (Array.to_list p.deps.(body)) @ ends [] ranges
-    | _ ->
-        Array.fold_left
-          (fun acc s -> Array.to_list p.deps.(s) @ acc)
-          (if p.leaves.(i) >= 0 then [ p.leaves.(i) ] else [])
-          srcs
+        List.fold_right bind ranges (Array.to_list p.deps.(body))
+    | _ -> sources srcs (if p.leaves.(i) >= 0 then [ p.leaves.(i) ] else [])
   in
   Array.of_list (List.sort_uniq Int.compare read)
 
@@ -552,6 +545,7 @@ let rec over :
       if p.ops.(r) <> Op.Range then
         invalid_arg "cannot evaluate a loop over a node that is not a range";
       match value ~check p p.srcs.(r).(0) with
+      | `Int n when Bigint.sign n <= 0 -> acc
       | `Int n ->
           let slot = p.leaves.(r) in
           let saved = p.env.(slot) in
@@ -701,6 +695,15 @@ let fold ~check ~vars ~params ~buffers u =
 
 let eval ?(vars = []) ?(params = []) ?(buffers = []) u =
   fold ~check:(fun _ _ -> ()) ~vars ~params ~buffers u
+
+let eval_over ~buffers ranges u =
+  let check _ _ = () in
+  (* An index can ignore a range, as on a broadcast axis. *)
+  let p = program ~vars:[] ~params:[] ~buffers (Ops.sink (u :: ranges)) in
+  let id = Ops.Tbl.find p.ids in
+  let i = id u in
+  let read acc = value ~check p i :: acc in
+  List.rev (over ~check p (List.map id ranges) read [])
 
 exception Overflow
 

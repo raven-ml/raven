@@ -897,7 +897,7 @@ let reduce_simplifying =
           (* Two for each step of [r] below [o], at each value of [o]. *)
           equal (list Dtypes.const)
             (List.init 6 (fun k -> `Float (2. *. float_of_int k)))
-            (List.init 6 (fun k -> Interpreter.eval ~vars:[ ("r1", i k) ] u)));
+            (Interpreter.eval_over ~buffers:[] [ o ] u));
       test "a sum left with a range after collapsing is left" (fun () ->
           let u =
             sum
