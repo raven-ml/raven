@@ -1267,7 +1267,10 @@ let units =
           let x = Nx.place (Mem.split ~axis:0) (iota [| 1; 8 |]) in
           let y = Nx.reshape [| 1; 1; 8 |] x in
           equal (placement ()) (Mem.split ~axis:0) (Nx.placement y);
-          holds_own (iota [| 1; 1; 8 |]) y);
+          holds_own (iota [| 1; 1; 8 |]) y;
+          let z = Nx.flatten ~end_dim:1 y in
+          equal (placement ()) (Mem.split ~axis:0) (Nx.placement z);
+          holds_own (iota [| 1; 8 |]) z);
       cases "a reshape that regroups a cut axis in tiles that do not divide it \
              raises"
         ~id:(fun (s, s', _) -> Format.asprintf "%a to %a" pp_ints s pp_ints s')
@@ -1280,17 +1283,24 @@ let units =
           let devices =
             match set with `Four -> "m0; m1; m2; m3" | `Two -> "m0; m1"
           in
-          let raised =
+          let raised by =
             Printf.sprintf
-              "Nx.reshape: operand 0 lies at split ~axis:0 [%s] and is read at \
-               on [%s]; Nx.place (Placement.on s) x"
-              devices devices
+              "%s: operand 0 lies at split ~axis:0 [%s] and is read at on \
+               [%s]; Nx.place (Placement.on s) x"
+              by devices devices
           in
-          let reshaped p = ignore (Nx.reshape s' (Nx.place p (iota s))) in
-          raises (Invalid_argument raised) (fun () ->
-              match set with
-              | `Four -> reshaped (Mem.split ~axis:0)
-              | `Two -> reshaped (Mem2.split ~axis:0)));
+          let check p =
+            let x = Nx.place p (iota s) in
+            raises
+              (Invalid_argument (raised "Nx.reshape"))
+              (fun () -> Nx.reshape s' x);
+            raises
+              (Invalid_argument (raised "Nx.flatten"))
+              (fun () -> Nx.flatten x)
+          in
+          match set with
+          | `Four -> check (Mem.split ~axis:0)
+          | `Two -> check (Mem2.split ~axis:0));
     ]
 
 (* Operations over a cut axis of one element. Inside an operation that adds or

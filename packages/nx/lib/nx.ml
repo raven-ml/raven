@@ -778,12 +778,15 @@ let donate x = Donate.donate ~by:"Nx.donate" x
 (* Shapes, broadcasting and movements *)
 
 let ndim = Prim.rank
-let numel x =
+
+let extent x first last =
   let n = ref 1 in
-  for a = 0 to Prim.rank x - 1 do
+  for a = first to last do
     n := !n * Prim.dim x a
   done;
   !n
+
+let numel x = extent x 0 (ndim x - 1)
 
 (* Axes of one element added or dropped at stated positions, by an axis map, so
    that each kept axis keeps its cut on the axis it becomes. A reshape that adds
@@ -945,11 +948,12 @@ let pp_value = Prim.pp_value
 let pp_ints ppf l = pp_shape ppf (Array.of_list l)
 
 (* An axis in range builds no printer for the message it does not raise. *)
-let axis ~by x a =
-  let r = ndim x in
+let axis_of_rank ~by x r a =
   if a >= 0 && a < r then a
   else if a < 0 && a >= -r then a + r
   else Prim.axis ~by r a (fun ppf -> pp_value ppf x)
+
+let axis ~by x a = axis_of_rank ~by x (ndim x) a
 let dim a x = Prim.dim x (axis ~by:"Nx.dim" x a)
 
 (* Distinct axes of [x], or raises naming the repeated one. *)
@@ -1134,24 +1138,19 @@ let unsqueeze ~axes x = unsqueeze_by ~by:"Nx.unsqueeze" ~axes x
 let flatten ?(start_dim = 0) ?(end_dim = -1) x =
   let by = "Nx.flatten" in
   (* A 0-d value flattens as the [[1]] it holds, in one movement. *)
-  let s = if ndim x = 0 then [| 1 |] else shape x in
-  let axis d =
-    Prim.axis ~by (Array.length s) d (fun ppf -> pp_value ppf x)
-  in
-  let a = axis start_dim and b = axis end_dim in
+  let rank = ndim x in
+  let r = Int.max 1 rank in
+  let a = axis_of_rank ~by x r start_dim and b = axis_of_rank ~by x r end_dim in
   if a > b then
     invalid_argf "%s: start_dim %d comes after end_dim %d in %a" by start_dim
       end_dim pp_value x;
-  let merged = Array.fold_left (times ~by x) 1 (Array.sub s a (b - a + 1)) in
-  let s' =
-    Array.concat
-      [
-        Array.sub s 0 a;
-        [| merged |];
-        Array.sub s (b + 1) (Array.length s - b - 1);
-      ]
+  let merged = if rank = 0 then 1 else extent x a b in
+  let dim i =
+    if i < a then Prim.dim x i
+    else if i = a then merged
+    else Prim.dim x (i + b - a)
   in
-  Eval.move ~by (Reshape (Iarray.of_array s')) x
+  Eval.move ~by (Reshape (Iarray.init (r - (b - a)) dim)) x
 
 let permute ~by p x = Eval.move ~by (Permute (Iarray.of_array p)) x
 
