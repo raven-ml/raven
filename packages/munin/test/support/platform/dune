@@ -1,0 +1,9 @@
+(library
+ (name munin_test_platform))
+
+; Use the same OS as the crash tests in test/bin.
+
+(rule
+ (target munin_test_platform.ml)
+ (action
+  (write-file %{target} "let os = \"%{os}\"\n")))

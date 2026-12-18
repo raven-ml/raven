@@ -14,23 +14,12 @@ let keys pairs = List.sort String.compare (List.map fst pairs)
 let value key pairs = List.assoc key pairs
 let by_key pairs = List.sort (fun (a, _) (b, _) -> String.compare a b) pairs
 
-(* The kernel's name, as [uname -s] prints it. *)
-let kernel =
-  lazy
-    (if Sys.win32 then "Windows"
-     else
-       let ic = Unix.open_process_args_in "uname" [| "uname"; "-s" |] in
-       let name = input_line ic in
-       match Unix.close_process_in ic with
-       | WEXITED 0 -> name
-       | _ -> failwith "uname -s failed")
-
-let linux () = Lazy.force kernel = "Linux"
-let macos () = Lazy.force kernel = "Darwin"
+let linux = Munin_test_platform.os = "linux"
+let macos = Munin_test_platform.os = "macos"
 
 (* Linux, macOS and Windows: the systems munin.sys reads beyond the load
    average. *)
-let read_whole () = linux () || macos () || Sys.win32
+let read_whole = linux || macos || Sys.win32
 
 let in_range ~low ~high key pairs =
   let v = value key pairs in
@@ -117,7 +106,7 @@ let host_keys ~disks =
     if not disks then []
     else
       [ "sys/disk_read_bytes_per_s"; "sys/disk_write_bytes_per_s" ]
-      @ if linux () then [ "sys/disk_busy_pct" ] else []
+      @ if linux then [ "sys/disk_busy_pct" ] else []
   in
   List.sort String.compare
     ([
@@ -132,17 +121,17 @@ let host_keys ~disks =
 
 let test_host_keys () =
   let got, _ = window (Munin_sys.host ()) in
-  if not (read_whole ()) then
+  if not read_whole then
     equal (list string) [ "sys/interval_s"; "sys/load_per_core" ] (keys got)
   else
-    let disks = macos () || List.mem_assoc "sys/disk_read_bytes_per_s" got in
+    let disks = macos || List.mem_assoc "sys/disk_read_bytes_per_s" got in
     equal (list string) (host_keys ~disks) (keys got)
 
 let test_host_ranges () =
   let got, _ = window (Munin_sys.host ()) in
   let have k = List.mem_assoc k got in
   if have "sys/load_per_core" then non_negative "sys/load_per_core" got;
-  if read_whole () then begin
+  if read_whole then begin
     in_range ~low:0. ~high:100. "sys/cpu_busy_pct" got;
     greater ~msg:"sys/mem_total_bytes" float_exact ~than:0.
       (value "sys/mem_total_bytes" got);
@@ -378,7 +367,7 @@ let test_disk_cases =
 
 let test_process_keys () =
   let got, _ = window (Munin_sys.process ()) in
-  let rss = if read_whole () then [ "sys/proc_rss_bytes" ] else [] in
+  let rss = if read_whole then [ "sys/proc_rss_bytes" ] else [] in
   equal (list string)
     (List.sort String.compare
        ([ "sys/proc_cpu_cores"; "sys/proc_interval_s" ] @ rss))
@@ -414,8 +403,7 @@ let test_process_interval () =
 let block_bytes = 32 * 1024 * 1024
 
 let test_process_rss () =
-  if not (read_whole ()) then
-    skip ~reason:"this system gives no resident memory" ();
+  if not read_whole then skip ~reason:"this system gives no resident memory" ();
   let read = Munin_sys.process () in
   ignore (read ());
   (* Written, so resident. *)

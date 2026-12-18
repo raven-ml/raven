@@ -101,22 +101,13 @@ let child_exe = Filename.concat (Sys.getcwd ()) "support/child.exe"
 (* The name a deletion renames a run's log to (Store_format, resume). *)
 let deletion_mark = ".deleted"
 
-(* The kernel's name, as [uname -s] prints it. *)
-let kernel =
-  lazy
-    (if Sys.win32 then "Windows"
-     else
-       let ic = Unix.open_process_args_in "uname" [| "uname"; "-s" |] in
-       let name = input_line ic in
-       match Unix.close_process_in ic with
-       | WEXITED 0 -> name
-       | _ -> failwith "uname -s failed")
-
 (* How a run reads once its writer exited without an end: crashed where the
    writer records the boot it ran under, which only Linux and macOS name
    (Store_format, status). *)
-let dead_status () =
-  match Lazy.force kernel with "Linux" | "Darwin" -> `Crashed | _ -> `Silent
+let dead_status =
+  match Munin_test_platform.os with
+  | "linux" | "macos" -> `Crashed
+  | _ -> `Silent
 
 (* Witnesses *)
 
@@ -988,7 +979,7 @@ let status_tests =
         "a run whose writer exited without an end reads crashed under its boot"
         (fun () ->
           let store = new_store () in
-          equal status (dead_status ()) (Run.status (exited_run store)));
+          equal status dead_status (Run.status (exited_run store)));
       (* A run without an end whose lock no process holds, read under each
          [writer] it may have. *)
       cases "a free lock leaves the status to the writer and the log's time"
@@ -2960,7 +2951,7 @@ let deletion_tests =
    that uses it checks only the outcome, which a writer or a gc that ignored the
    lock passes when it is late. *)
 let await_waiter pid =
-  if Lazy.force kernel = "Linux" then
+  if Munin_test_platform.os = "linux" then
     eventually ~within:30. (fun () ->
         let waiters =
           List.filter_map

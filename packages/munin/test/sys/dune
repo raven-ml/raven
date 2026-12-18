@@ -1,4 +1,4 @@
 (test
  (name test_sys)
  (package munin)
- (libraries munin.sys unix windtrap))
+ (libraries munin.sys munin_test_platform unix windtrap))
