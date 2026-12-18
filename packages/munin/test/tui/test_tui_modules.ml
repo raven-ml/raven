@@ -2594,17 +2594,8 @@ let experiment_order =
    the facts of a run that logged a NaN, and of one that did not, in each
    state. *)
 let glyphs =
-  let facts values =
-    let store = laws () in
-    let id, _ =
-      Fixture.write_log store
-        (List.mapi (fun st v -> Fixture.sample (st, v)) values)
-    in
-    let r = Option.get (Store.run store id) in
-    Munin_tui.Facts.of_run ~now:0.
-      ~history:(Some (History.read r))
-      ~hint:None ~watch:None ~pauses:[] r
-  in
+  let finite = fixture (fun () -> logged [ 1.; 2. ]) in
+  let nonfinite = fixture (fun () -> logged [ 1.; Float.nan ]) in
   let row (state, glyph) =
     let marked =
       match state with Watch.Failed | Crashed | Killed -> glyph | _ -> "×"
@@ -2631,7 +2622,7 @@ let glyphs =
          (Killed, "■");
        ])
     (fun (_, state, nan, expected) ->
-      let f = facts (if nan then [ 1.; Float.nan ] else [ 1.; 2. ]) in
+      let f = if nan then nonfinite () else finite () in
       equal string expected (Munin_tui.Facts.glyph { f with state }))
 
 (* The state words, against a model of the arrivals a dashboard times. *)

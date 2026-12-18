@@ -90,7 +90,7 @@ let lines text = List.filter (( <> ) "") (String.split_on_char '\n' text)
 let replace_first text ~sub ~by =
   let n = String.length sub in
   let rec find i =
-    if i + n > String.length text then text
+    if i + n > String.length text then failf "cannot replace %S in %S" sub text
     else if String.sub text i n = sub then
       String.sub text 0 i ^ by
       ^ String.sub text (i + n) (String.length text - i - n)
@@ -179,15 +179,14 @@ let same_stats (a : Metric.stats) (b : Metric.stats) =
   | Some (n, s), Some (m, t) -> n = m && same_sample s t
   | _ -> false
 
+let goal_name = function `Minimize -> "minimize" | `Maximize -> "maximize"
+
 let key_stats : History.key_stats testable =
   Testable.make
     ~pp:(fun ppf (k : History.key_stats) ->
       Format.fprintf ppf "{kind=%s; goal=%s; stats=%a}"
         (match k.kind with `Metric -> "metric" | `Reading -> "reading")
-        (match k.goal with
-        | None -> "None"
-        | Some `Minimize -> "minimize"
-        | Some `Maximize -> "maximize")
+        (Option.fold ~none:"None" ~some:goal_name k.goal)
         pp_stats k.stats)
     ~equal:(fun (a : History.key_stats) b ->
       a.kind = b.kind && a.goal = b.goal && same_stats a.stats b.stats)
@@ -253,7 +252,7 @@ let start_line = start_line_at 1.
 
 let metric_line (k, goal) =
   Printf.sprintf {|{"type":"metric","time":1.5,"key":"%s","goal":"%s"}|} k
-    (match goal with `Minimize -> "minimize" | `Maximize -> "maximize")
+    (goal_name goal)
 
 let record_line (time, r) =
   match r with
@@ -280,17 +279,19 @@ let log_text ?(metrics = [ ("a", `Minimize); ("b", `Minimize) ]) records =
 (* [timed records] dates the [i]th record [i + 2]. *)
 let timed records = List.mapi (fun i r -> (Float.of_int (i + 2), r)) records
 
-(* A log as a writer that exited left it, without its [writer] file. *)
-let write_log store id text =
+let run_dir store id =
   let runs = Filename.concat (Store.root store) "runs" in
-  mkdir_p (Store.root store);
   mkdir_p runs;
   let dir = Filename.concat runs id in
-  rm_rf dir;
   mkdir_p dir;
-  write_file (Filename.concat dir "events.jsonl") text
+  dir
 
-let written_run ?(id = "spec") store text =
+(* A log as a writer that exited left it, without its [writer] file. *)
+let write_log store id text =
+  write_file (Filename.concat (run_dir store id) "events.jsonl") text
+
+let written_run store text =
+  let id = "spec" in
   write_log store id text;
   require_some (Store.run store id)
 
@@ -836,11 +837,7 @@ let reading_tests =
           ]
         (Gen.pair
            (Gen.of_list
-              ~pp:(fun ppf g ->
-                Format.pp_print_string ppf
-                  (match g with
-                  | `Minimize -> "minimize"
-                  | `Maximize -> "maximize"))
+              ~pp:(fun ppf g -> Format.pp_print_string ppf (goal_name g))
               [ `Minimize; `Maximize ])
            (Gen.with_pp (fun ppf rs -> pp_records ppf (timed rs)) gen_orphaning))
         (fun (goal, rs) ->
@@ -1178,23 +1175,42 @@ let durability_tests =
                   "big")));
       test "every byte prefix of a log reads as whole records" (fun () ->
           let store = new_store () in
-          let s = start store in
-          let m = Session.metric s "m" in
-          for step = 0 to 9 do
-            Session.log m ~step (Float.of_int step)
-          done;
-          Session.finish s;
-          let text = read_file (log_path (reread store s)) in
-          let first = String.index text '\n' + 1 in
-          for n = first to String.length text do
-            let h = History.read (written_run store (String.sub text 0 n)) in
-            let got = values_of (History.series h "m") in
-            equal
-              ~msg:(Printf.sprintf "prefix of %d bytes" n)
-              (list float_exact)
-              (List.init (List.length got) Float.of_int)
-              got;
-            equal ~msg:"no damage" int 0 (History.damaged h)
+          let samples =
+            List.init 10 (fun i -> Metrics ("m", i, Float.of_int i))
+          in
+          let text =
+            log_text ~metrics:[ ("m", `Minimize) ] (timed samples)
+            ^ text_of_lines
+                [ {|{"type":"end","time":12.0,"status":"finished"}|} ]
+          in
+          (* Between the start and the end, one declaration then one sample per
+             complete line. *)
+          let whole = ref 0 in
+          let path = Filename.concat (run_dir store "spec") "events.jsonl" in
+          for n = 0 to String.length text do
+            let msg = Printf.sprintf "prefix of %d bytes" n in
+            if n > 0 && text.[n - 1] = '\n' then incr whole;
+            write_file path (String.sub text 0 n);
+            let run = Store.run store "spec" in
+            if !whole = 0 then
+              equal ~msg (option string) None (Option.map Run.id run)
+            else begin
+              let run = require_some ~msg run in
+              let h = History.read run in
+              let count =
+                Int.min (List.length samples) (Int.max 0 (!whole - 2))
+              in
+              equal ~msg (option string)
+                (if !whole < 2 then None else Some "minimize")
+                (Option.map goal_name (History.goal h "m"));
+              equal ~msg (list float_exact)
+                (List.init count Float.of_int)
+                (values_of (History.series h "m"));
+              equal ~msg int 0 (History.damaged h);
+              equal ~msg status
+                (if n = String.length text then `Finished else `Silent)
+                (Run.status run)
+            end
           done);
     ]
 
@@ -1210,11 +1226,7 @@ let crash_tests =
         ]
         (fun (_, log) ->
           let store = new_store () in
-          let runs = Filename.concat (Store.root store) "runs" in
-          mkdir_p (Store.root store);
-          mkdir_p runs;
-          let dir = Filename.concat runs "claimed" in
-          mkdir_p dir;
+          let dir = run_dir store "claimed" in
           Option.iter (write_file (Filename.concat dir "events.jsonl")) log;
           equal (option string) None
             (Option.map Run.id (Store.run store "claimed"));
@@ -1223,9 +1235,7 @@ let crash_tests =
         (fun () ->
           let store = new_store () in
           let machine, boot = identities store in
-          let runs = Filename.concat (Store.root store) "runs" in
-          let dir = Filename.concat runs "claimed" in
-          mkdir_p dir;
+          let dir = run_dir store "claimed" in
           let quote k = Option.map (Printf.sprintf {|"%s":"%s"|} k) in
           write_file
             (Filename.concat dir "writer")
@@ -1264,21 +1274,14 @@ let crash_tests =
 
 let hint_path run = Filename.concat (Run.dir run) "stats.json"
 
-(* [number_after text key] is the integer member [key] of the JSON [text]. *)
-let number_after text key =
-  let sub = Printf.sprintf {|"%s":|} key in
-  let rec find i =
-    if String.sub text i (String.length sub) = sub then i + String.length sub
-    else find (i + 1)
-  in
-  let start = find 0 in
-  let stop = ref start in
-  while
-    !stop < String.length text && text.[!stop] >= '0' && text.[!stop] <= '9'
-  do
-    incr stop
-  done;
-  int_of_string (String.sub text start (!stop - start))
+let change_int key before after text =
+  let field = Printf.sprintf {|"%s":%d|} key in
+  replace_first text ~sub:(field before) ~by:(field after)
+
+let other_rules = change_int "rules" Store_format.rules (Store_format.rules + 1)
+
+(* A reader that trusts this hint sees two samples where the log has one. *)
+let wrong_count run = change_int "count" 1 2 (read_file (hint_path run))
 
 (* [ended_with_hint store] is an ended run that logged one sample of "a". *)
 let ended_with_hint store =
@@ -1341,32 +1344,22 @@ let hint_tests =
           equal (list (pair string key_stats)) good (History.stats_of run));
       cases "an invalid or stale hint is ignored" ~id:fst
         [
-          ( "negative step",
-            fun text -> replace_first text ~sub:{|"step":0|} ~by:{|"step":-1|}
-          );
+          ("negative step", fun _ -> change_int "step" 0 (-1));
           ( "format",
-            fun text ->
-              replace_first text ~sub:{|"format":1|} ~by:{|"format":2|} );
-          ( "rules",
-            fun text ->
-              replace_first text
-                ~sub:(Printf.sprintf {|"rules":%d|} Store_format.rules)
-                ~by:(Printf.sprintf {|"rules":%d|} (Store_format.rules + 1)) );
+            fun _ ->
+              change_int "format" Store_format.version (Store_format.version + 1)
+          );
+          ("rules", fun _ -> other_rules);
           ( "length",
-            fun text ->
-              let n = number_after text "length" in
-              replace_first text
-                ~sub:(Printf.sprintf {|"length":%d|} n)
-                ~by:(Printf.sprintf {|"length":%d|} (n + 1)) );
+            fun run ->
+              let n = (Unix.stat (log_path run)).Unix.st_size in
+              change_int "length" n (n + 1) );
         ]
         (fun (_, change) ->
           let store = new_store () in
           let run = ended_with_hint store in
           let good = History.stats_of run in
-          write_file (hint_path run)
-            (replace_first
-               (change (read_file (hint_path run)))
-               ~sub:{|"count":1|} ~by:{|"count":2|});
+          write_file (hint_path run) (change run (wrong_count run));
           equal (list (pair string key_stats)) good (History.stats_of run));
       test "a crashed run has no hint" (fun () ->
           let store = new_store () in
@@ -1985,9 +1978,7 @@ let history_tests =
                  (timed [ Metrics ("a", 0, 1.) ]))
           in
           equal (option string) (Some "maximize")
-            (Option.map
-               (function `Minimize -> "minimize" | `Maximize -> "maximize")
-               (History.goal (History.read run) "a")));
+            (Option.map goal_name (History.goal (History.read run) "a")));
       test "uses are the versions a run used, in log order" (fun () ->
           let store = new_store () in
           let s = start store in
@@ -2589,10 +2580,7 @@ let unreadable_logs =
         (Session.id s, dir) );
     ( "a directory",
       fun store ->
-        let dir = under (Store.root store) [ "runs"; "dir" ] in
-        mkdir_p (Store.root store);
-        mkdir_p (Filename.dirname dir);
-        mkdir_p dir;
+        let dir = run_dir store "dir" in
         mkdir_p (Filename.concat dir "events.jsonl");
         ("dir", dir) );
   ]
@@ -2635,25 +2623,12 @@ let runs_tests =
         (fun id ->
           let store = new_store () in
           (* A run's log in a [.]-named directory, which readers ignore. *)
-          let dir = Filename.concat (Store.root store) "runs/.hidden" in
-          mkdir_p (Filename.dirname dir);
-          mkdir_p dir;
-          write_file
-            (Filename.concat dir "events.jsonl")
-            (text_of_lines [ start_line ]);
+          write_log store ".hidden" (text_of_lines [ start_line ]);
           equal (option string) None (Option.map Run.id (Store.run store id)));
       test "runs are listed newest first by start time, then by id" (fun () ->
           let store = new_store () in
           let write id time =
-            let dir =
-              Filename.concat (Filename.concat (Store.root store) "runs") id
-            in
-            mkdir_p (Store.root store);
-            mkdir_p (Filename.dirname dir);
-            mkdir_p dir;
-            write_file
-              (Filename.concat dir "events.jsonl")
-              (text_of_lines [ start_line_at time ])
+            write_log store id (text_of_lines [ start_line_at time ])
           in
           write "b" 1.;
           write "a" 2.;
@@ -3268,10 +3243,7 @@ let maintenance_tests =
           equal ~msg:"left" (list string) [] (List.filter Sys.file_exists left));
       test "gc leaves a run directory a start has claimed" (fun () ->
           let store = new_store () in
-          let dir = under (Store.root store) [ "runs"; "claimed" ] in
-          mkdir_p (Store.root store);
-          mkdir_p (Filename.dirname dir);
-          mkdir_p dir;
+          let dir = run_dir store "claimed" in
           equal ~msg:"removed" int 0 (Store.gc store);
           equal ~msg:"checked" (list string) [ dir ]
             (List.map fst (Store.check store));
@@ -3386,23 +3358,14 @@ let maintenance_tests =
       test "check names a hint that disagrees with its log" (fun () ->
           let store = new_store () in
           let run = ended_with_hint store in
-          write_file (hint_path run)
-            (replace_first
-               (read_file (hint_path run))
-               ~sub:{|"count":1|} ~by:{|"count":2|});
+          write_file (hint_path run) (wrong_count run);
           equal (list string)
             [ hint_path run ]
             (List.map fst (Store.check store)));
       test "check passes a hint of other rules" (fun () ->
           let store = new_store () in
           let run = ended_with_hint store in
-          write_file (hint_path run)
-            (replace_first
-               (replace_first
-                  (read_file (hint_path run))
-                  ~sub:(Printf.sprintf {|"rules":%d|} Store_format.rules)
-                  ~by:(Printf.sprintf {|"rules":%d|} (Store_format.rules + 1)))
-               ~sub:{|"count":1|} ~by:{|"count":2|});
+          write_file (hint_path run) (other_rules (wrong_count run));
           equal (list string) [] (List.map fst (Store.check store)));
       test "check reads a hint's floats bit for bit" (fun () ->
           let store = new_store () in
