@@ -768,55 +768,37 @@ let unnest_keep () =
     Query.(
       of_table lists |> unnest Expr.[ keep (Sel.names [ "xs" ]) ])
 
-(* Many files: a query over 1,000 Parquet files of two rows, each with a
-   partition column derived as a literal. A filter on a partition column and
-   one mixing it with a file column empty or narrow each branch before any file
-   is read. The files are written once, the sources built once: the row plans
-   and runs the query. *)
-let many_files =
-  lazy
-    (let dir = Filename.temp_dir "talon-bench-many" "" in
-     let rec remove path =
-       if Sys.is_directory path then begin
-         Array.iter
-           (fun name -> remove (Filename.concat path name))
-           (Sys.readdir path);
-         Sys.rmdir path
-       end
-       else Sys.remove path
-     in
-     at_exit (fun () ->
-         Sys.chdir start_dir;
-         remove dir);
-     Sys.chdir dir;
-     let branch i =
-       let path = Printf.sprintf "part=%04d/f.parquet" i in
-       Sys.mkdir (Filename.dirname path) 0o755;
-       Out_channel.with_open_bin path (fun oc ->
-           let t =
-             Talon.v
-               [ ("x", Column.v Type.int64 [| i * 10; (i * 10) + 1 |]) ]
-           in
-           Error.get_ok
-             (Talon_parquet.encode
-                (Talon_parquet.format (Talon.schema t))
-                (Query.of_table t)
-                (Bytesrw.Bytes.Writer.of_out_channel oc)));
-       Query.(
-         of_source (Error.get_ok (Talon_parquet.file path))
-         |> derive Expr.[ "part" := store Type.int64 (int i) ])
-     in
-     let branches = List.init 1000 branch in
-     Sys.chdir start_dir;
-     branches)
+(* Each of 1,000 Parquet files holds two rows. A partition column is a literal
+   on each branch. The row times planning and running the filter. *)
+let many_files dir () =
+  (* The plan hashes each source's name, which includes its path. Keep the
+     trial's temporary directory out of it. *)
+  Sys.chdir (Filename.temp_dir ~temp_dir:dir "trial-" "");
+  let branch i =
+    let path = Printf.sprintf "part=%04d/f.parquet" i in
+    Sys.mkdir (Filename.dirname path) 0o700;
+    Out_channel.with_open_bin path (fun oc ->
+        let t =
+          Talon.v [ ("x", Column.v Type.int64 [| i * 10; (i * 10) + 1 |]) ]
+        in
+        Error.get_ok
+          (Talon_parquet.encode
+             (Talon_parquet.format (Talon.schema t))
+             (Query.of_table t)
+             (Bytesrw.Bytes.Writer.of_out_channel oc)));
+    Query.(
+      of_source (Error.get_ok (Talon_parquet.file path))
+      |> derive Expr.[ "part" := store Type.int64 (int i) ])
+  in
+  List.init 1000 branch
 
-let many_files_mixed () =
+let many_files_mixed branches =
   run
     Query.(
-      Kit.union_all (Lazy.force many_files)
+      Kit.union_all branches
       |> filter Expr.(Col.int "part" = int 7 || Col.int "x" > int 9990))
 
-let () =
+let suite dir =
   Thumper.run "talon"
     [
       Thumper.group "Talon"
@@ -939,7 +921,22 @@ let () =
           Thumper.bench "read-keys" read_keys;
           Thumper.bench "write-nullable" write_nulls;
           Thumper.bench "write-text" write_text;
-          Thumper.bench "many-files-1000-mixed-filter" many_files_mixed;
+          Thumper.bench_with_setup "many-files-1000-mixed-filter"
+            ~setup:(many_files dir) many_files_mixed;
         ];
     ]
-  |> exit
+
+(* Trials run in forked workers. The parent owns the directory so even a worker
+   that dies during setup leaves no files behind. *)
+let () =
+  let dir = Filename.temp_dir "talon-bench-many" "" in
+  let rec remove path =
+    if Sys.is_directory path then begin
+      Array.iter
+        (fun file -> remove (Filename.concat path file))
+        (Sys.readdir path);
+      Sys.rmdir path
+    end
+    else Sys.remove path
+  in
+  exit (Fun.protect ~finally:(fun () -> remove dir) (fun () -> suite dir))
