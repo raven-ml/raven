@@ -107,5 +107,11 @@ val take :
     steps after the row at start [i]. Its check and its gathers cost
     O([window · n]), whatever the capacity.
 
-    Fails an {!Nx.check} naming the first start out of range or not valid
-    for [window]. *)
+    To split the windows across devices, keep the rows whole on each device and
+    split [starts]. Each device reads every step of its windows. The placement
+    of the stored rows must allow {!Nx.flatten} to merge the slot and lane axes
+    ({!Nx.section-routing}).
+
+    Raises [Invalid_argument] if [starts] does not have one axis or the rows
+    cannot be flattened where they lie. Fails an {!Nx.check} naming the first
+    start out of range or not valid for [window]. *)

@@ -325,9 +325,9 @@ let part = Packed.ptree "part"
 
 let refuses =
   cases
-    "empty and add refuse arrays that are absent, without an axis, of \
-     unequal leading extents or unlike the slots; valid, a window below 1; \
-     take, a start not valid, which it names"
+    "empty and add refuse arrays that are absent, without an axis, of unequal \
+     leading extents or unlike the slots; valid, a window below 1; take, \
+     starts of the wrong rank or a start not valid, which it names"
     ~id:(fun (row, _, _) -> row)
     [
       ( "empty: a like with no array",
@@ -381,8 +381,14 @@ let refuses =
       ( "valid: window 0",
         [ "Fehu.Replay.valid" ],
         fun () -> ignore (Replay.valid ~window:0 (a_ring_of_3_rows ()).ring) );
-      ( "take: starts 0, 5 and 7 for window 2, 5 in the newest row's slot \
-         and 7 in an empty one, naming 5",
+      ( "take: starts with two axes",
+        [ "Fehu.Replay.take"; "starts" ],
+        fun () ->
+          let starts = Nx.zeros Nx.int64 [| 2; 1 |] in
+          ignore (Replay.take desc ~window:2 starts (a_ring_of_3_rows ()).ring)
+      );
+      ( "take: starts 0, 5 and 7 for window 2, 5 in the newest row's slot and \
+         7 in an empty one, naming 5",
         [ "Fehu.Replay.take"; "start 5" ],
         fun () ->
           ignore (take_windows (a_ring_of_3_rows ()) (2, [ 0; 5; 7 ])) );
@@ -391,6 +397,23 @@ let refuses =
       raises_match
         (fun e -> List.for_all (fun sub -> Exn.invalid_arg ~sub e) subs)
         f)
+
+(* Four writes to three slots leave [6; 7] in slot zero, after [4; 5]. *)
+let split_starts () =
+  let other = Result.get_ok (Rig.software "replay") in
+  let module S = (val Nx.devices [ Rig.host; other ]) in
+  let t = Nx.Ptree.tensor in
+  let like = Nx.zeros_at S.on Nx.int64 [| 2 |] in
+  let ring = Replay.empty t ~capacity:3 ~like in
+  let rows = Nx.arange_at S.on Nx.int64 0 8 1 |> Nx.reshape [| 4; 2 |] in
+  let ring, _ = Replay.add t rows ring in
+  let starts = Nx.place (S.split ~axis:0) (int64s [ 5; 4 ]) in
+  let windows = Replay.take t ~window:2 starts ring in
+  let placement = Testable.make ~pp:Nx.Placement.pp ~equal:Nx.Placement.equal in
+  equal ~msg:"split by window" placement (S.split ~axis:1)
+    (Nx.placement windows);
+  equal (array int) [| 2; 2 |] (Nx.shape windows);
+  equal (array int64) [| 5L; 4L; 7L; 6L |] (Nx.to_array windows)
 
 let a_ring =
   group "a ring"
@@ -404,6 +427,7 @@ let a_ring =
         Gen.(pair (int_range 1 8) (int_range 1 3))
         empty_holds_zeros;
       test "uniform draws each valid start alike" draws_alike;
+      test "takes whole windows at starts split over devices" split_starts;
       prop ~count:20 "compiled, its draws and windows are its eager ones" adds
         compiled_is_eager;
       test "its walk reports its capacity and lanes" reports_capacity_and_lanes;

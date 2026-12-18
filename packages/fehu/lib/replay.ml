@@ -165,9 +165,13 @@ let uniform key ~window ~n ring =
 let take desc ~window starts ring =
   let fn = "Fehu.Replay.take" in
   check_window fn window;
+  if Nx.ndim starts <> 1 then
+    invalid_arg
+      (Printf.sprintf "%s: starts have shape %s, expected [n]" fn
+         (dims (Nx.shape starts)));
   let total = Int64.of_int (ring.capacity * ring.lanes) in
-  let lanes = Int64.of_int ring.lanes and cap = Int64.of_int ring.capacity in
-  let slot = Nx.div_s starts lanes and lane = Nx.mod_s starts lanes in
+  let lanes = Int64.of_int ring.lanes in
+  let slot = Nx.div_s starts lanes in
   let ok =
     Nx.logical_and
       (Nx.logical_and (Nx.greater_equal_s starts 0L) (Nx.less_s starts total))
@@ -175,23 +179,14 @@ let take desc ~window starts ring =
   in
   Nx.check Nx.Ptree.tensor ok starts (fun _ s ->
       Invalid_argument
-        (Printf.sprintf "%s: start %Ld is out of range or not valid for window %d"
-           fn (Nx.item [] s) window));
-  let n = Nx.dim 0 starts in
-  let p = Nx.placement starts in
-  let step = Nx.reshape [| window; 1 |] (Nx.arange_at p Nx.int64 0 window 1) in
-  let at =
-    Nx.add
-      (Nx.mul_s (Nx.mod_s (Nx.add (Nx.reshape [| 1; n |] slot) step) cap) lanes)
-      (Nx.reshape [| 1; n |] lane)
-  in
+        (Printf.sprintf
+           "%s: start %Ld is out of range or not valid for window %d" fn
+           (Nx.item [] s) window));
+  (* One step advances [lanes] starts. Each device needs every step for its own
+     starts, even when the starts are split across devices. *)
+  let steps = Nx.arange_at (Nx.beside starts) Nx.int64 0 window 1 in
+  let offsets = Nx.reshape [| window; 1 |] (Nx.mul_s steps lanes) in
+  let at = Nx.mod_s (Nx.add starts offsets) total in
   Nx.Ptree.map desc
-    (fun _ a ->
-      let s = Nx.shape a in
-      let flat =
-        Nx.reshape
-          (Array.append [| ring.capacity * ring.lanes |] (Array.sub s 2 (Array.length s - 2)))
-          a
-      in
-      Nx.take ~axis:0 at flat)
+    (fun _ a -> Nx.take ~axis:0 at (Nx.flatten ~end_dim:1 a))
     ring.rows

@@ -7,4 +7,4 @@
   test_replay
   test_envs)
  (package fehu)
- (libraries fehu fehu_envs fehu_test nx rune windtrap))
+ (libraries fehu fehu_envs fehu_test nx rig rune windtrap))
