@@ -400,11 +400,12 @@ let naming = list (pair string (option uop))
 
 (* Cases the generators reach rarely: a name a repeat binds on each source that
    a nested repeat over no sources leaves to a later path, a repeat over no
-   sources, a name used inside and outside a repeat, and more orderings than a
-   rule enumerates as alternatives. *)
+   sources, a name used inside and outside a repeat, more orderings than a rule
+   enumerates as alternatives, a repeat whose first source does not match, and
+   patterns of no type and of no alternatives. *)
 let reference_examples =
-  let n ?ops ?name ?(srcs = Leaf) () =
-    Node { ops; dtypes = None; arg = None; name; srcs; any_len = false }
+  let n ?ops ?dtypes ?name ?(srcs = Leaf) () =
+    Node { ops; dtypes; arg = None; name; srcs; any_len = false }
   in
   let x = n ~name:"x" () and y = n ~name:"y" () and z = n ~name:"z" () in
   let a = List.nth leaves 0
@@ -436,6 +437,12 @@ let reference_examples =
       ~srcs:(Perm [ Any (None, [ x; y ]); Any (None, [ y; z ]); z ])
       ()
   in
+  let sums =
+    n ~ops:[ Op.Stack ]
+      ~srcs:(Each (n ~ops:[ Op.Add ] ~srcs:(Fixed [ x; n () ]) ()))
+      ()
+  in
+  let nothing = Any (None, []) in
   [
     (first_later, stack [ add a c0; add b c1 ]);
     (first_later, stack [ add a c0; add b c0 ]);
@@ -444,6 +451,11 @@ let reference_examples =
     (inside_outside, add (stack [ a; a ]) b);
     (orderings, stack [ a; b; c0 ]);
     (orderings, stack [ a; a; a ]);
+    (sums, stack [ c0; add a c0 ]);
+    (sums, stack [ add a c0; add a c1 ]);
+    (n ~ops:[ Op.Stack ] ~dtypes:[] (), empty);
+    (n ~ops:[ Op.Stack ] ~srcs:(Fixed [ nothing ]) (), stack [ a ]);
+    (n ~ops:[ Op.Stack ] ~srcs:(Each nothing) (), empty);
   ]
 
 (* Elementwise patterns: each builds the pattern of the node its operation

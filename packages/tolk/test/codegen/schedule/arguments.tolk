@@ -1,4 +1,4 @@
-# tolk D160 D202 golden=8c18724fd674cbd2b03994a548bbb3cd
+# tolk D160 D202 golden=0dfe982fb32a5b0a7769569959fc6935
 graph	arguments
 add_kernels	-
 sum_kernels	-
@@ -44,6 +44,12 @@ after_older_and_new_write_kernels	-
 swap_through_values_kernels	-
 read_beside_overwrite_kernels	-
 copy_of_overwritten_kernels	-
+assign_shifted_contiguous_kernels	-
+setitem_overlapping_slice_kernels	-
+setitem_after_assign_kernels	-
+assign_padded_self_kernels	-
+pad_inlined_stage_kernels	-
+wide_weak_broadcast_kernels	-
 setitem_kernels	-
 assign_bitcast_kernels	-
 clone_kernels	-
@@ -61,6 +67,8 @@ reduce_singleton_axis_and_range_kernels	-
 stage_padded_slice_kernels	-
 stage_free_range_reg_kernels	-
 stage_no_range_reg_kernels	-
+custom_kernel_both_outputs_kernels	-
+custom_kernel_captured_scalar_kernels	1=3
 after_sum_kernels	-
 inline_function_kernels	-
 precompiled_function_kernels	-
@@ -69,6 +77,8 @@ chained_functions_kernels	-
 chained_functions_kernels_1	-
 precompiled_scalar_kernels	1=3
 precompiled_scalar_kernels_1	2=3
+precompiled_symbolic_kernels	1=3
+precompiled_symbolic_kernels_1	1=3
 copy_kernels	-
 copy_computed_kernels	-
 copy_view_kernels	-

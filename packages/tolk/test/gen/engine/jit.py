@@ -184,6 +184,21 @@ def accumulator():
     return f, (realized(1, dtype=dtypes.int32),)
 
 
+def planned_view_read():
+    def f(x):
+        a, c = (x + 1).contiguous().realize(), (x * 100).contiguous().realize()
+        return (a[1:].bitcast(dtypes.uint32).contiguous() + c[1:].cast(dtypes.uint32)).realize()
+    return f, (realized(64, dtype=dtypes.int32),)
+
+
+def setitem_after_assign():
+    def f(t):
+        t += 1
+        t[0] = 5
+        return t
+    return f, (realized(3),)
+
+
 def compute(device, t): return (t + 1.0).contiguous().realize()
 def copy(device, t): return t.to(device).realize()
 
@@ -312,6 +327,9 @@ CASES = {
     "weights_kernel": weights_kernel,
     "held_constant": held_constant,
     "accumulator": accumulator,
+    "planned_view_read": planned_view_read,
+    # test_setitem.py
+    "setitem_after_assign": setitem_after_assign,
     "split_simple": split_simple,
     "split_cpu": split_cpu,
     "split_cpu_several": split_cpu_several,

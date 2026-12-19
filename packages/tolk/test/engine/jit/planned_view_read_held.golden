@@ -1,0 +1,4 @@
+0 Ops.CONST dtypes.weakint [] 63
+1 Ops.BUFFER dtypes.u32 [0] ParamArg(slot=7, dtype=dtypes.u32, device="CPU")
+2 Ops.SINK dtypes.void [1]
+

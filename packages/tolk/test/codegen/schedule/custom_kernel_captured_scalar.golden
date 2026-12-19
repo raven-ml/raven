@@ -1,0 +1,22 @@
+0 Ops.CONST dtypes.weakint [] 2
+1 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=2, dtype=dtypes.i32, device="CPU")
+2 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32, name="out")
+3 Ops.RANGE dtypes.weakint [0] (AxisType.LOOP, 0)
+4 Ops.INDEX dtypes.i32 [2, 3]
+5 Ops.PARAM dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32, name="x")
+6 Ops.INDEX dtypes.i32 [5, 3]
+7 Ops.STACK dtypes.void []
+8 Ops.PARAM dtypes.i32 [7] ParamArg(slot=-1, dtype=dtypes.i32, vmin_vmax=(1, 4), name="v", addrspace=AddrSpace.ALU, val=3)
+9 Ops.ADD dtypes.i32 [6, 8]
+10 Ops.STORE dtypes.void [4, 9]
+11 Ops.END dtypes.void [10, 3]
+12 Ops.SINK dtypes.void [11] KernelInfo(name="add_v")
+13 Ops.PARAM dtypes.i32 [0] ParamArg(slot=0, dtype=dtypes.i32)
+14 Ops.PARAM dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32)
+15 Ops.CALL dtypes.void [12, 13, 14] CallInfo()
+16 Ops.SINK dtypes.void [15] KernelInfo(name="add_v_kernel")
+17 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=3, dtype=dtypes.i32, device="CPU")
+18 Ops.CALL dtypes.void [16, 1, 17] CallInfo()
+19 Ops.AFTER dtypes.i32 [1, 18]
+20 Ops.SINK dtypes.void [19]
+

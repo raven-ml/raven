@@ -38,6 +38,12 @@ write_over_written_kernels	-
 after_part_of_older_write_kernels	-
 after_older_and_new_write_kernels	-
 copy_of_overwritten_kernels	-
+assign_shifted_contiguous_kernels	-
+setitem_overlapping_slice_kernels	-
+setitem_after_assign_kernels	-
+assign_padded_self_kernels	-
+pad_inlined_stage_kernels	-
+wide_weak_broadcast_kernels	-
 setitem_kernels	-
 assign_bitcast_kernels	-
 clone_kernels	-
@@ -55,6 +61,8 @@ reduce_singleton_axis_and_range_kernels	-
 stage_padded_slice_kernels	-
 stage_free_range_reg_kernels	-
 stage_no_range_reg_kernels	-
+custom_kernel_both_outputs_kernels	-
+custom_kernel_captured_scalar_kernels	1=3
 after_sum_kernels	-
 inline_function_kernels	-
 precompiled_function_kernels	-
@@ -63,6 +71,8 @@ chained_functions_kernels	-
 chained_functions_kernels_1	-
 precompiled_scalar_kernels	1=3
 precompiled_scalar_kernels_1	2=3
+precompiled_symbolic_kernels	1=3
+precompiled_symbolic_kernels_1	1=3
 copy_kernels	-
 copy_computed_kernels	-
 copy_view_kernels	-

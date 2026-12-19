@@ -8380,6 +8380,30 @@ let signed_zeros =
           padding_computed ~flip fill before after xs);
     ]
 
+(* Aranges of a variable size *)
+
+(* The operations of the kernel that adds a scalar of storage to an arange cut
+   to [n <= 1024] elements, [n] a variable, at its greatest [n]. *)
+let cut_arange_operations () =
+  let n = Ops.variable "n" (`Int Bigint.one) (`Int (Bigint.of_int 1024)) in
+  let n = Shape.bind n (`Int (Bigint.of_int 512)) in
+  let cut u = Shape.shrink u [ Some (Int 0, Sym n) ] in
+  let x = Shape.reshape (Ops.new_buffer ~slot:1 "CPU" 1 Int32) [] in
+  let out = Ops.new_buffer ~slot:0 "CPU" 1024 Int32 in
+  let value = Ops.add (cut (Shape.arange ~dtype:Int32 1024)) x in
+  let sink = Ops.sink [ Ops.after out [ Ops.store (cut out) value ] ] in
+  let p = Codegen.to_program (fst (scheduled sink)) clang in
+  match (kernel_info (Ops.nth p 0)).estimates with
+  | Some { ops = Int n; _ } -> n
+  | Some { ops = Sym n; _ } -> Dtype.Value.to_int (Ops.vmax n)
+  | None -> invalid_arg "a program's estimates count its operations"
+
+let cut_arange =
+  test
+    "an arange cut to a variable size and added to a scalar costs at most 20 \
+     operations an element" (fun () ->
+      at_most (1024 * 20) "operations" (cut_arange_operations ()))
+
 (* NaN constants
 
    A NaN constant is stored with its bits: its sign and its payload, a
@@ -13396,20 +13420,27 @@ let read_coordinate () =
   and c = int_param ~name:"C" 2 3 in
   effect_kernel [ Ops.store (first_cell b) (element c (first_cell a)) ]
 
-(* [R[0] = A[0]], then [S[0] = A[1]], then [B[0] = R[0] + S[0]]: [R] is
-   allocated and [S] a buffer, registers of one slot. *)
-let allocation_beside_buffer () =
-  let b = int_param ~name:"B" 0 1 and a = int_param ~name:"A" 1 2 in
-  let r = Shape.alloc ~slot:(-1) ~addrspace:Reg [ Int 1 ] Int32
-  and s = Shape.placeholder ~slot:(-1) ~addrspace:Reg [ 1 ] Int32 in
-  let r = Ops.after r [ Ops.store (first_cell r) (first_cell a) ] in
+(* [R[i] = A[i]], then [S[i] = A[i + n]], then [B[i] = R[i] + S[i]], over [i <
+   n]: [R] is allocated and [S] a buffer, registers of one slot. *)
+let allocation_beside_buffer n () =
+  let b = int_param ~name:"B" 0 n and a = int_param ~name:"A" 1 (2 * n) in
+  let i = effect_loop n 0 in
+  let r = Shape.alloc ~slot:(-1) ~addrspace:Reg [ Int n ] Int32
+  and s = Shape.placeholder ~slot:(-1) ~addrspace:Reg [ n ] Int32 in
+  let r = Ops.after r [ Ops.store (element r i) (element a i) ] in
   let set =
-    Ops.store (first_cell (Ops.after s [ r ])) (element a (Ops.int 1))
+    Ops.store (element (Ops.after s [ r ]) i) (element a Ops.O.(i + Ops.int n))
   in
   let sum =
-    Ops.O.(first_cell (Ops.after r [ set ]) + first_cell (Ops.after s [ set ]))
+    Ops.O.(element (Ops.after r [ set ]) i + element (Ops.after s [ set ]) i)
   in
-  effect_kernel [ Ops.store (first_cell b) sum ]
+  effect_kernel [ Ops.end_ (Ops.store (element b i) sum) [ i ] ]
+
+(* [B[i] = i] over an [int64] [i < 4]. *)
+let counts_in_int64 () =
+  let i = Ops.range ~axis_type:Loop ~dtype:Int64 (Int 4) [ 0 ] in
+  let b = int_param ~name:"B" 0 4 in
+  effect_kernel [ Ops.end_ (Ops.store (element b i) (Ops.cast i Int32)) [ i ] ]
 
 (* Booleans in storage
 
@@ -13598,8 +13629,15 @@ let hand_written =
             (writes read_coordinate
                [ (0, int_values [ 2 ]); (2, int_values [ 10; 11; 12 ]) ]
                [ [ 2 ]; [ 12 ] ]));
-      test "an allocation and a buffer of one slot are two registers"
-        (writes allocation_beside_buffer [ (1, int_values [ 2; 3 ]) ] [ [ 5 ] ]);
+      cases "an allocation and a buffer of one slot are two registers"
+        ~id:(Printf.sprintf "%d elements") [ 1; 4 ] (fun n ->
+          writes
+            (allocation_beside_buffer n)
+            [ (1, iota_values (2 * n)) ]
+            [ List.init n (fun i -> (2 * i) + n) ]
+            ());
+      test "a loop counted in int64 runs each of its steps"
+        (writes counts_in_int64 [] [ [ 0; 1; 2; 3 ] ]);
       cases "an emulated 64-bit division by 0 is 0, its remainder the dividend"
         ~id:Dtype.name [ Dtype.Int64; Uint64 ] emulated_by_zero;
       test "a table read at two ranges reads each element"
@@ -13747,6 +13785,7 @@ let () =
            Gated_loads.law;
            Gated_loads.on_amd;
            signed_zeros;
+           cut_arange;
            nan_constants;
            bfloat16_casts;
            half_casts;

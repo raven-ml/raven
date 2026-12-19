@@ -430,6 +430,8 @@ PROGRAMS = {
     "tiled_chain": tiled_chain,
     "padded_pair": padded_pair,
     # values whose staging a later pass removes or keeps
+    # null/test_schedule.py, test_staged_reduce_drops_expanded_axis
+    "expanded_sum_softmax": lambda: empty(32, 16).expand(8, 32, 16).sum(-1).softmax(-1),
     "expand_staged": lambda: (lambda e: e + e.permute(1, 0))(empty(4, 1).exp2().expand(4, 4)),
     "expand_kept": lambda: (lambda e: e + e.permute(1, 0))(
         (empty(4, 1) + empty(4, 1) + empty(4, 1) + empty(4, 1)).exp2().expand(4, 4)),
@@ -458,6 +460,7 @@ PROGRAMS = {
     "partially_invalid": partially_invalid,
     # limits on the buffers of a kernel
     "many_inputs": lambda: many_inputs(8),
+    "many_cats_limited": limited(lambda: Tensor.cat(*[empty(4) for _ in range(8)]), 4),
     "many_inputs_limited": limited(lambda: many_inputs(8), 4),
     "many_matrices_limited": limited(lambda: many_inputs(8, 4, 4), 4),
     "many_cubes_limited": limited(lambda: many_inputs(8, 2, 3, 4), 4),

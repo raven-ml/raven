@@ -1,4 +1,4 @@
-# tolk D160 D202 golden=8180171eba339d2f5b9748ed494d52e8
+# tolk D160 D202 golden=743348eee8faeed3e5cbf5620920ecb5
 program	var_vals
 add	-
 sum	-
@@ -43,6 +43,12 @@ after_older_and_new_write	-
 swap_through_values	-
 read_beside_overwrite	-
 copy_of_overwritten	-
+assign_shifted_contiguous	-
+setitem_overlapping_slice	-
+setitem_after_assign	-
+assign_padded_self	-
+pad_inlined_stage	-
+wide_weak_broadcast	-
 setitem	-
 assign_bitcast	-
 clone	-
@@ -60,11 +66,14 @@ reduce_singleton_axis_and_range	-
 stage_padded_slice	-
 stage_free_range_reg	-
 stage_no_range_reg	-
+custom_kernel_both_outputs	-
+custom_kernel_captured_scalar	v=3
 after_sum	-
 inline_function	-
 precompiled_function	-
 chained_functions	-
 precompiled_scalar	v=3
+precompiled_symbolic	sz=3
 copy	-
 copy_computed	-
 copy_view	-

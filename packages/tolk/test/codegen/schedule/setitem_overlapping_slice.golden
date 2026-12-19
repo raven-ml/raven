@@ -1,0 +1,11 @@
+0 Ops.CONST dtypes.weakint [] 128
+1 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+2 Ops.CONST dtypes.weakint [] 10
+3 Ops.CONST dtypes.weakint [] 4
+4 Ops.SHRINK dtypes.f32 [1, 2, 3]
+5 Ops.CONST dtypes.weakint [] 11
+6 Ops.SHRINK dtypes.f32 [1, 5, 3]
+7 Ops.STORE dtypes.void [4, 6]
+8 Ops.AFTER dtypes.f32 [1, 7]
+9 Ops.SINK dtypes.void [8]
+

@@ -1,0 +1,18 @@
+0 Ops.CONST dtypes.weakint [] 2
+1 Ops.BUFFER dtypes.i64 [0] ParamArg(slot=2, dtype=dtypes.i64, device="CPU")
+2 Ops.BUFFER dtypes.i32 [0] ParamArg(slot=3, dtype=dtypes.i32, device="CPU")
+3 Ops.REDUCE dtypes.i32 [2] (Ops.ADD, 1)
+4 Ops.CONST dtypes.weakint [] 1
+5 Ops.RESHAPE dtypes.i32 [3, 4]
+6 Ops.CAST dtypes.bool [5] dtypes.bool
+7 Ops.CONST dtypes.weakint [] 8589934592
+8 Ops.CONST dtypes.weakint [] 0
+9 Ops.WHERE dtypes.weakint [6, 7, 8]
+10 Ops.STACK dtypes.void []
+11 Ops.RESHAPE dtypes.weakint [9, 10]
+12 Ops.EXPAND dtypes.weakint [11, 0]
+13 Ops.CAST dtypes.i64 [12] dtypes.i64
+14 Ops.STORE dtypes.void [1, 13]
+15 Ops.AFTER dtypes.i64 [1, 14]
+16 Ops.SINK dtypes.void [15]
+

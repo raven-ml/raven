@@ -1,0 +1,33 @@
+0 Ops.CONST dtypes.weakint [] 2
+1 Ops.EXTERN dtypes.i64 [0] ParamArg(slot=0, dtype=dtypes.i64, device="CPU")
+2 Ops.PARAM dtypes.i64 [0] ParamArg(slot=0, dtype=dtypes.i64)
+3 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
+4 Ops.INDEX dtypes.i64 [2, 3]
+5 Ops.CONST dtypes.weakint [] 1
+6 Ops.PARAM dtypes.bool [5] ParamArg(slot=1, dtype=dtypes.bool)
+7 Ops.CONST dtypes.weakint [] 0
+8 Ops.INDEX dtypes.bool [6, 7]
+9 Ops.CONST dtypes.weakint [] 8589934592
+10 Ops.WHERE dtypes.weakint [8, 9, 7]
+11 Ops.CAST dtypes.i64 [10] dtypes.i64
+12 Ops.STORE dtypes.void [4, 11]
+13 Ops.END dtypes.void [12, 3]
+14 Ops.SINK dtypes.void [13] KernelInfo()
+15 Ops.ALLOC dtypes.bool [5] ParamArg(slot=5, dtype=dtypes.bool, device="CPU")
+16 Ops.PARAM dtypes.bool [5] ParamArg(slot=0, dtype=dtypes.bool)
+17 Ops.INDEX dtypes.bool [16, 7]
+18 Ops.PARAM dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32)
+19 Ops.INDEX dtypes.i32 [18, 3]
+20 Ops.REDUCE dtypes.i32 [19, 3] (Ops.ADD, 0)
+21 Ops.CMPEQ dtypes.bool [20, 7]
+22 Ops.CONST dtypes.bool [] False
+23 Ops.CMPEQ dtypes.bool [21, 22]
+24 Ops.STORE dtypes.void [17, 23]
+25 Ops.SINK dtypes.void [24] KernelInfo()
+26 Ops.EXTERN dtypes.i32 [0] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
+27 Ops.CALL dtypes.void [25, 15, 26] CallInfo()
+28 Ops.AFTER dtypes.bool [15, 27]
+29 Ops.CALL dtypes.void [14, 1, 28] CallInfo()
+30 Ops.AFTER dtypes.i64 [1, 29]
+31 Ops.SINK dtypes.void [30]
+

@@ -329,8 +329,82 @@ let gated_stores =
         Dtype.[ Float32; Int32; Bool ])
     rows
 
+(* Reads through movements at gated indices: the memory of the storage in slot
+   1, the ranges, the read, and its value at each step, the last range fastest.
+   A read is of the element its indices name where they are valid, and 0
+   elsewhere. *)
+let gated_reads =
+  let table = stored [ 4; 4 ] and memory = [ (1, iota 16) ] in
+  let eq0 i = Ops.eq i (Ops.int 0) in
+  let i3 = range 3 0 and i4 = range 4 0 and j2 = range 2 1 and j4 = range 4 1 in
+  let after_gate = Ops.O.(Shape.valid i3 (eq0 j4) + int 1) in
+  let firsts = [ 5; 0; 0; 0; 9; 0; 0; 0; 13; 0; 0; 0 ] in
+  [
+    ( "arithmetic on a gated index into a reshape",
+      memory,
+      [ i3; j4 ],
+      Ops.index table [ after_gate; Ops.int 0 ],
+      firsts );
+    ( "a gate on arithmetic on a gated index",
+      memory,
+      [ i3; j4 ],
+      Ops.index table [ Shape.valid after_gate Ops.O.(j4 < int 2); Ops.int 0 ],
+      firsts );
+    ( "a gate whose condition reads another index",
+      memory,
+      [ i4; j2 ],
+      Ops.index (stored [ 4; 2; 2 ]) [ Shape.valid i4 (eq0 j2); j2; Ops.int 0 ],
+      [ 1; 0; 5; 0; 9; 0; 13; 0 ] );
+    (let row = Shape.expand (stored [ 1; 2 ]) (ints [ 2; 2 ]) in
+     let pad = Ops.Pad [ (Int 1, Int 3); (Int 0, Int 2) ] in
+     let pad' = Ops.Pad [ (Int 1, Int 4); (Int 0, Int 2) ] in
+     ( "a broadcast under two pads",
+       [ (1, iota 2) ],
+       [ i4; j2 ],
+       Ops.index (Shape.mop (Shape.mop row pad) pad') [ i4; j2 ],
+       [ 0; 0; 0; 0; 1; 2; 1; 2 ] ));
+    (let on = Shape.param ~device:cpu ~shape:[ Int 1 ] 1 Bool in
+     let every = Shape.expand (Shape.reshape on []) (ints [ 3 ]) in
+     ( "a broadcast of a boolean",
+       [ (1, [| `Bool true |]) ],
+       [ i3 ],
+       Ops.where
+         (Ops.index every [ Shape.valid i3 (eq0 i3) ])
+         (Ops.float 7.) (Ops.float 2.),
+       [ 7; 2; 2 ] ));
+    (let every = Shape.expand (Shape.reshape (flat 1) []) (ints [ 3 ]) in
+     let k = Shape.param ~device:cpu ~shape:[ Int 2 ] 2 Int32 in
+     let at = Ops.cast (Ops.index k [ j2 ]) Weak_int in
+     ( "a broadcast at an index of storage",
+       [
+         (1, [| `Float 7. |]);
+         (2, [| `Int (Bigint.of_int 2); `Int Bigint.zero |]);
+       ],
+       [ j2 ],
+       Ops.index every [ Shape.valid at (eq0 at) ],
+       [ 0; 7 ] ));
+  ]
+
 let pads =
   [
+    cases
+      ~id:(fun (name, _, _, _, _) -> name)
+      "a read at a gated index is 0 where its gate is closed" gated_reads
+      (fun (_, buffers, rs, read, expected) ->
+        equal (list Dtypes.const)
+          (List.map (fun n -> `Float (float_of_int n)) expected)
+          (Interpreter.eval_over ~buffers rs (mops read)));
+    test "a stack of indices masks each of its reads by its own gate" (fun () ->
+        let j = range 3 0 in
+        let first = Ops.eq j (Ops.int 0) and early = Ops.O.(j < int 2) in
+        let row = Shape.valid (Shape.valid (Ops.int 0) first) early in
+        let rows = Shape.stack [ row; Ops.int 1 ] in
+        equal uop
+          (Ops.where
+             (Shape.stack [ Ops.bitwise_and early first; Ops.bool true ])
+             (Ops.index (flat 16) [ Shape.stack (List.map Ops.int [ 0; 4 ]) ])
+             (Ops.float 0.))
+          (mops (Ops.index (stored [ 4; 4 ]) [ rows; Ops.int 0 ])));
     cases
       ~id:(fun (name, _, _, _) -> name)
       "an index through a pad and a movement that makes it constant is masked \
@@ -624,6 +698,7 @@ let programs =
     "sort";
     "split_at_threshold";
     "split_expanded";
+    "split_inverse_reshapes";
     "split_max";
     "split_prime";
     "split_rows";
@@ -1139,6 +1214,13 @@ let broadcast_stores =
         into ~gate:(Ops.bool true) (wide row) y,
         "of shape (4, 4)" );
       ("a broadcast of a state", into (wide state) y, "of shape (4, 4)");
+      ( "a store of Invalid",
+        into (wide row) (Shape.const_like (wide row) `Invalid),
+        "of shape (4, 4)" );
+      ( "overlapping windows",
+        into (Shape.pool row [ 2 ])
+          (Shape.const_like (Shape.pool row [ 2 ]) (`Float 1.)),
+        "of shape (3, 2)" );
       ( "a state of a broadcast",
         into (Ops.after (wide row) [ Ops.store row other ]) y,
         "of shape (4, 4)" );
@@ -1571,6 +1653,11 @@ let contiguous_views =
        (Shape.shrink
           (Shape.pad rows [ Some (Int 0, Int 1); None ])
           [ Some (Int 2, Int 3); None ]));
+    (let twice = Shape.expand (stored [ 1 ]) (ints [ 2 ]) in
+     case "an element of padding holds no element" None
+       (Shape.shrink
+          (Shape.pad twice [ Some (Int 0, Int 1) ])
+          [ Some (Int 2, Int 3) ]));
     case "a bitcast to bytes is a view of the storage" (Some (b, Int 0)) bytes;
     case "an element is a view at its offset"
       (Some (b, Int 11))

@@ -779,7 +779,14 @@ let bounds_group =
           equal bounds_of (i 3, i 5) (bounds (at t));
           equal bounds_of
             (i 0, i 5)
-            (bounds (at (Ops.where cond t Ops.invalid))));
+            (bounds (at (Ops.where cond t Ops.invalid)));
+          let bounded =
+            Shape.param ~shape:[ Int 4 ] ~vmin_vmax:(i 3, i 7) 1 Int32
+          in
+          equal bounds_of (i 3, i 7) (bounds (Ops.index bounded [ t ]));
+          equal bounds_of
+            (i 0, i 7)
+            (bounds (Ops.index bounded [ Ops.where cond t Ops.invalid ])));
     ]
 
 (* operand_bounds *)

@@ -12,8 +12,8 @@ let recorded name = Golden.sink (name ^ ".golden")
 
 (* The settings a program was recorded under. *)
 let settings = function
-  | "many_inputs_limited" | "many_matrices_limited" | "many_cubes_limited"
-  | "many_sums_limited" ->
+  | "many_cats_limited" | "many_inputs_limited" | "many_matrices_limited"
+  | "many_cubes_limited" | "many_sums_limited" ->
       [ Setting.B (Setting.max_kernel_buffers, 4) ]
   | _ -> []
 
@@ -94,6 +94,7 @@ let programs =
     "expand_before_cast";
     "expand_kept";
     "expand_staged";
+    "expanded_sum_softmax";
     "finite_checks";
     "full_invalid";
     "inline_function";
@@ -102,6 +103,7 @@ let programs =
     "long_cumsum";
     "many_cubes_limited";
     "many_inputs";
+    "many_cats_limited";
     "many_inputs_limited";
     "many_matrices_limited";
     "many_sums_limited";
@@ -2979,6 +2981,7 @@ let buffer_limit =
       (* Each of these programs is recorded under a limit of 4. *)
       cases "of 4 keeps each kernel to 4 storages" ~id:Fun.id
         [
+          "many_cats_limited";
           "many_inputs_limited";
           "many_matrices_limited";
           "many_cubes_limited";

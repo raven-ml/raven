@@ -20,7 +20,7 @@ from golden import attempt, forked, graph, table
 from tinygrad import Tensor, Variable, dtypes, function
 from tinygrad.dtype import AddrSpace, Invalid
 from tinygrad.helpers import DEV, SCACHE
-from tinygrad.uop.ops import AxisType, KernelInfo, Ops, StageOpts, UOp
+from tinygrad.uop.ops import AxisType, KernelInfo, Ops, StageOpts, UOp, uopfunc
 from tinygrad.codegen import create_linear
 import tinygrad.codegen
 import tinygrad.tensor
@@ -212,6 +212,67 @@ def custom_kernel_unused_then_variable():
     return Tensor.custom_kernel(*srcs, fxn=add_ignoring_first)[0] + 1
 
 
+def assign_shifted_contiguous():
+    """A run of a buffer plus the run one element before it, stored first
+    (runtime/test_assign.py, test_overlapping_shrink_assignment_contiguous)."""
+    a = empty(6, dtype=dtypes.int32).contiguous()
+    a[1:] += a[:-1].contiguous()
+    return a
+
+
+def setitem_overlapping_slice():
+    """A run of a buffer stored over the run one element before it, through
+    storage of the run's size (runtime/test_schedule.py,
+    test_setitem_overlapping_slice_temp_size)."""
+    a = empty(128).contiguous()
+    a[10:14] = a[11:15]
+    return a
+
+
+def setitem_after_assign():
+    """A store into a view of a buffer an assign has written
+    (runtime/test_setitem.py, test_setitem_view_after_assign)."""
+    t = empty(4).contiguous()
+    t += 1
+    t[1:3][0] = 5
+    return t
+
+
+def pad_inlined_stage():
+    """A pad of a selection by a sum of an arange, over whose padding the
+    storage is not read (runtime/test_rangeify.py, test_pad_inlined_stage)."""
+    x = ((empty(2, dtype=dtypes.int32) + Tensor.arange(2)) == 7).where(0, 1).pad((1, 0)).expand(2, 3)
+    return empty(2, 3, dtype=dtypes.int32).contiguous().assign(x)
+
+
+def precompiled_symbolic():
+    """A function of a symbolic shape, compiled on its own, that returns two
+    values (runtime/test_call.py, test_precompile_symbolic_shape_multi_output)."""
+    @function(precompile=True)
+    def f(x): return x, x
+    x, y = f(empty(1, 4)[:, :Variable("sz", 1, 4).bind(3)])
+    return x + y
+
+
+def custom_kernel_both_outputs():
+    """A kernel that stores one of its tensors into the other, both realized
+    (runtime/test_custom_kernel.py, test_read_only_output_after_store)."""
+    return tuple(empty(2, dtype=dtypes.int32).custom_kernel(empty(2, dtype=dtypes.int32), fxn=lambda d, s: d.store(s).sink()))
+
+
+def custom_kernel_captured_scalar():
+    """A kernel whose call captures a bound variable (runtime/test_call.py,
+    test_nested_call_captured_scalar): the input plus 3."""
+    v = Variable("v", 1, 4, dtypes.int).bind(3)
+
+    @uopfunc
+    def add_v(out, x):
+        i = UOp.range(x.numel(), 0)
+        return out[i].store(x[i] + v).end(i).sink()
+    def kernel(out, x): return add_v(out, x).sink(arg=KernelInfo(name="add_v_kernel"))
+    return Tensor.custom_kernel(empty(2, dtype=dtypes.int32), empty(2, dtype=dtypes.int32), fxn=kernel)[0]
+
+
 def read_then_overwrite():
     # a value reads a buffer that an assign then overwrites
     a = empty(8).contiguous()
@@ -390,6 +451,16 @@ PROGRAMS = {
     "after_part_of_older_write": after_part_of_older_write,
     "after_older_and_new_write": after_older_and_new_write,
     "copy_of_overwritten": copy_of_overwritten,
+    "assign_shifted_contiguous": assign_shifted_contiguous,
+    "setitem_overlapping_slice": setitem_overlapping_slice,
+    "setitem_after_assign": setitem_after_assign,
+    # a value that reads its destination through a pad (runtime/test_schedule.py, test_setitem_padded_sched)
+    "assign_padded_self": lambda: (lambda a: a.assign(a + a.shrink_to(4, 1).pad_to(4, 4)))(
+        empty(4, 4, dtype=dtypes.int32).contiguous()),
+    "pad_inlined_stage": pad_inlined_stage,
+    # a weak integer stored at a type that holds its bounds (runtime/test_dtype_weak.py,
+    # test_broadcast_weakint_keeps_width)
+    "wide_weak_broadcast": lambda: empty(2, dtype=dtypes.int32).sum(keepdim=True).bool().where(2**33, 0).expand(2).clone("CPU"),
     "setitem": setitem,
     "assign_bitcast": lambda: empty(4, dtype=dtypes.uint32).contiguous().bitcast(dtypes.float).assign(empty(4) + 1),
     "clone": lambda: empty(4).clone(),
@@ -408,11 +479,14 @@ PROGRAMS = {
     "stage_padded_slice": stage_padded_slice,
     "stage_free_range_reg": stage_in_registers(True),
     "stage_no_range_reg": stage_in_registers(False),
+    "custom_kernel_both_outputs": custom_kernel_both_outputs,
+    "custom_kernel_captured_scalar": custom_kernel_captured_scalar,
     "after_sum": after_sum,
     "inline_function": inline_function,
     "precompiled_function": precompiled_function,
     "chained_functions": chained_functions,
     "precompiled_scalar": precompiled_scalar,
+    "precompiled_symbolic": precompiled_symbolic,
     # copies
     "copy": lambda: empty(4, 4).to("CPU:1") * 2,
     "copy_computed": lambda: (empty(4, 4) + 1).to("CPU:1"),

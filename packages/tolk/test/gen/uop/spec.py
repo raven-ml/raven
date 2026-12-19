@@ -434,6 +434,13 @@ def bounds_cases():
     case("a load over a range shifted past the buffer", load(UOp.range(128, 0, AxisType.GLOBAL) >> 2))
     case("a load over a clamped variable", load(UOp.variable("w", -10, 15).maximum(0)))
     case("a load over a variable clamped too little", load(UOp.variable("w", -10, 20).maximum(0)))
+    # 256 and 257 wrap to 0 and 1, and u + 255 is 0 at u = 1
+    wraps = UOp.variable("x", 256, 257, dtypes.int32).cast(dtypes.uint8).cast(dtypes.int32)
+    case("a load at a cast that wraps into the buffer", load(wraps))
+    case("a load at a cast that wraps before the first element", load(wraps - 256))
+    wrapped = UOp.variable("u", 0, 1, dtypes.uint8) + UOp.const(255, dtypes.uint8)
+    case("a load past the last element where an unsigned sum wraps",
+         load((wrapped < UOp.const(128, dtypes.uint8)).where(16, 0).cast(dtypes.int32)))
     case("a load at the invalid index", load(UOp.invalid()))
     case("a gated load past the last element", x.index(UOp.variable("i", 0, 20)).load(i32(0), flag("g")))
     case("a gated load within the buffer", x.index(UOp.variable("i", 0, 15)).load(i32(0), flag("g")))

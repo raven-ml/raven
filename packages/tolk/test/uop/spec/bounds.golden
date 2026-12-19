@@ -22,6 +22,9 @@ a load over a range shifted into the buffer	True	True
 a load over a range shifted past the buffer	True	False
 a load over a clamped variable	True	True
 a load over a variable clamped too little	True	False
+a load at a cast that wraps into the buffer	True	False
+a load at a cast that wraps before the first element	True	False
+a load past the last element where an unsigned sum wraps	True	False
 a load at the invalid index	True	True
 a gated load past the last element	True	False
 a gated load within the buffer	True	True

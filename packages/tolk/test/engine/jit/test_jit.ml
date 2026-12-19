@@ -252,6 +252,8 @@ let test_jit =
     "weights_kernel";
     "held_constant";
     "accumulator";
+    "planned_view_read";
+    "setitem_after_assign";
     "split_simple";
     "split_cpu";
     "split_cpu_several";

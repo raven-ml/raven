@@ -48,8 +48,10 @@ let programs =
     "assign_bitcast";
     "assign_double_diamond";
     "assign_flipped_from_self";
+    "assign_padded_self";
     "assign_permuted_self";
     "assign_reads_behind_other_after";
+    "assign_shifted_contiguous";
     "attention";
     "call_given_one_state_twice";
     "cat";
@@ -63,6 +65,8 @@ let programs =
     "copy_one";
     "copy_view";
     "custom_kernel";
+    "custom_kernel_both_outputs";
+    "custom_kernel_captured_scalar";
     "custom_kernel_stage";
     "custom_kernel_stage_table";
     "custom_kernel_variable_arg";
@@ -75,8 +79,10 @@ let programs =
     "inline_function";
     "layernorm";
     "matmul";
+    "pad_inlined_stage";
     "precompiled_function";
     "precompiled_scalar";
+    "precompiled_symbolic";
     "read_beside_overwrite";
     "read_join_of_assigned";
     "read_join_of_overwritten";
@@ -91,6 +97,8 @@ let programs =
     "select_no_lane_rows";
     "select_one_lane";
     "setitem";
+    "setitem_after_assign";
+    "setitem_overlapping_slice";
     "softmax";
     "sort";
     "split_sum";
@@ -107,6 +115,7 @@ let programs =
     "variable_shrink";
     "variable_two";
     "variable_unused";
+    "wide_weak_broadcast";
     "write_over_written";
   ]
 
@@ -122,8 +131,10 @@ let kernel_graphs =
     "assign_double_diamond_kernels";
     "assign_flipped_from_self_kernels";
     "assign_kernels";
+    "assign_padded_self_kernels";
     "assign_permuted_self_kernels";
     "assign_reads_behind_other_after_kernels";
+    "assign_shifted_contiguous_kernels";
     "attention_kernels";
     "call_given_one_state_twice_kernels";
     "call_given_one_state_twice_kernels_1";
@@ -138,6 +149,8 @@ let kernel_graphs =
     "copy_of_overwritten_kernels";
     "copy_one_kernels";
     "copy_view_kernels";
+    "custom_kernel_both_outputs_kernels";
+    "custom_kernel_captured_scalar_kernels";
     "custom_kernel_kernels";
     "custom_kernel_stage_kernels";
     "custom_kernel_stage_table_kernels";
@@ -152,10 +165,13 @@ let kernel_graphs =
     "inline_function_kernels";
     "layernorm_kernels";
     "matmul_kernels";
+    "pad_inlined_stage_kernels";
     "precompiled_function_kernels";
     "precompiled_function_kernels_1";
     "precompiled_scalar_kernels";
     "precompiled_scalar_kernels_1";
+    "precompiled_symbolic_kernels";
+    "precompiled_symbolic_kernels_1";
     "read_beside_overwrite_kernels";
     "read_join_of_assigned_kernels";
     "read_join_of_overwritten_kernels";
@@ -169,7 +185,9 @@ let kernel_graphs =
     "select_no_lane_kernels";
     "select_no_lane_rows_kernels";
     "select_one_lane_kernels";
+    "setitem_after_assign_kernels";
     "setitem_kernels";
+    "setitem_overlapping_slice_kernels";
     "softmax_kernels";
     "sort_kernels";
     "split_sum_kernels";
@@ -186,6 +204,7 @@ let kernel_graphs =
     "variable_shrink_kernels";
     "variable_two_kernels";
     "variable_unused_kernels";
+    "wide_weak_broadcast_kernels";
   ]
 
 (* The kernel graph [<p>_kernels<n>] of the program [<p>] is recorded with the
@@ -338,6 +357,7 @@ let calling =
     "chained_functions_kernels_1";
     "precompiled_function_kernels_1";
     "precompiled_scalar_kernels_1";
+    "precompiled_symbolic_kernels_1";
     "copy";
     "copy_computed";
     "copy_of_overwritten";
@@ -430,6 +450,7 @@ let has_variables u =
 let with_variables =
   [
     "precompiled_scalar";
+    "precompiled_symbolic";
     "variable_offset";
     "variable_reduce";
     "variable_same";
@@ -2054,6 +2075,20 @@ let rebinding () =
   let again = made five in
   equal (list int) [ 1; 0 ] [ first; again ]
 
+(* out := contiguous (x[start:start+4]) + x[start:start+4], over 23 floats no
+   other program here makes. A view's parameter keeps its start's phase modulo
+   16 bytes, the same for starts 4 floats apart. *)
+let reads_view_twice start =
+  let x = Ops.new_buffer cpu 23 Float32
+  and out = Ops.new_buffer cpu 4 Float32 in
+  let v = Shape.shrink x [ Some (Ops.Int start, Ops.Int (start + 4)) ] in
+  let twice = Ops.add (Ops.contiguous v) v in
+  Ops.sink [ Ops.after out [ Ops.store out twice ] ]
+
+let moved_view () =
+  equal (list int) [ 1; 0; 0 ]
+    (List.map (fun start -> made (reads_view_twice start)) [ 1; 5; 9 ])
+
 let rebound_to_five () =
   let three, five = at_three_and_five () in
   ignore (made three);
@@ -2186,6 +2221,7 @@ let cache =
         counted_alike;
       test "a hit holds the storage of the graph it schedules" counted_own;
       test "a function called three times is scheduled once" chained;
+      test "a view read 16 bytes further is the same body" moved_view;
       test "a variable bound to another value is the same body" rebinding;
       test "a hit binds the variables' values of the graph it schedules"
         (fun () ->
@@ -3183,16 +3219,16 @@ let calls_of big = Ops.src (unplanned big)
 
 let runs =
   (* The schedule of a kernel that stores [int32]s of CPU:1 into ones of the
-     host, each over 16 bytes: element [i + 2] into [i + 1] for the [n] values
-     of [i]. *)
-  let copied_run n =
+     host, each over 16 bytes: element [i + 2] into [at i], [i + 1] by default,
+     for the [n] values of [i]. *)
+  let copied_run ?(at = fun i -> Ops.O.(i + int 1)) n =
     let bytes device = Ops.new_buffer device 16 Uint8 in
     let dst = bytes cpu and from = bytes "CPU:1" in
     let p slot = Shape.param ~shape:[ Int 4 ] slot Int32 in
     let i = Ops.range ~axis_type:Weak n [ 0 ] in
     let store =
       Ops.store
-        (Ops.index (p 0) [ Ops.O.(i + int 1) ])
+        (Ops.index (p 0) [ at i ])
         (Ops.index (p 1) [ Ops.O.(i + int 2) ])
     in
     let kernel =
@@ -3219,6 +3255,13 @@ let runs =
           let n = Ops.variable "n" (`Int Bigint.one) (`Int (Bigint.of_int 2)) in
           raises_match (Exn.invalid_arg ~sub:"same device") (fun () ->
               copied_run (Sym n)));
+      test "a kernel that skips elements of a run is no copy" (fun () ->
+          let at i = Shape.valid i (Ops.ne i (Ops.int 1)) in
+          raises_match (Exn.invalid_arg ~sub:"same device") (fun () ->
+              copied_run ~at (Int 2)));
+      test "a kernel over a run past its parameter's end is refused" (fun () ->
+          raises_match (Exn.invalid_arg ~sub:"SHRINK bounds") (fun () ->
+              copied_run (Int 3)));
       test "a copy stored into rows of storage on its device copies into them"
         (fun () ->
           equal destinations
@@ -5591,6 +5634,35 @@ let boundary =
             Ops.sink [ Ops.after o [ Ops.store o (Shape.reshape v [ Int 1 ]) ] ]
           in
           computes big);
+      cases
+        "a call whose scalar is ordered after another call runs after it, \
+         whichever the sink lists first"
+        ~id:fst
+        [ ("the call first", List.rev); ("the other first", Fun.id) ]
+        (fun (_, listed) ->
+          let z = Ops.new_buffer ~slot:1 cpu 1 Int32 in
+          let writes value args =
+            let out = Shape.param ~shape:[ Int 1 ] 0 Int32 in
+            Ops.call
+              (Ops.sink ~kernel:(Ops.kernel_info ())
+                 [ Ops.store (Ops.index out [ Ops.int 0 ]) value ])
+              (z :: args)
+          in
+          let first = writes (Ops.int ~dtype:Int32 1) [] in
+          let v =
+            Ops.variable ~dtype:Int32 "v" (`Int Bigint.one)
+              (`Int (Bigint.of_int 10))
+          in
+          let v = Ops.after (Shape.bind v (`Int Bigint.one)) [ first ] in
+          let second = writes Ops.O.(Shape.param_like v 1 + int 10) [ v ] in
+          let big =
+            Ops.sink (listed [ Ops.after z [ first ]; Ops.after z [ second ] ])
+          in
+          equal (list write)
+            [ (1, 0, `Int (Bigint.of_int 11)) ]
+            (Kernel_graphs.linear_writes
+               ~buffers:[ (1, [| `Int Bigint.zero |]) ]
+               (unplanned big)));
     ]
 
 (* Outputs that hold a stored value

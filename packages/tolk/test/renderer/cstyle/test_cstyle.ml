@@ -2318,6 +2318,31 @@ let select_square d =
   let selected x = if x *. x < 1. then x *. x else 1. in
   equal values (floats (Array.map selected xs)) (List.assoc 0 out)
 
+(* Floats past the greatest value of the signed type as wide as an unsigned one,
+   up to the last float the unsigned one holds. *)
+let upper_halves =
+  [
+    (Dtype.Uint8, [ 128.; 255. ]);
+    (Uint16, [ 32768.; 65535. ]);
+    (Uint32, [ 0x1p31; 3e9; 0x1.fffffep31 ]);
+    (Uint64, [ 0x1p63; 0x1.fffffep63 ]);
+  ]
+
+let converts_upper_half d (dt, xs) =
+  let n = List.length xs in
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let at slot dt = Ops.index (Shape.placeholder ~slot [ n ] dt) [ i ] in
+  let k =
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~name:"upper_half" ())
+      [ Ops.end_ (Ops.store (at 0 dt) (Ops.cast (at 1 Float32) dt)) [ i ] ]
+  in
+  let prg = Codegen.to_program k (Run.renderer d) in
+  let out = Run.on d prg [ (1, floats (Array.of_list xs)) ] in
+  equal values
+    (Array.of_list (List.map (fun x -> `Int (Bigint.of_float x)) xs))
+    (List.assoc 0 out)
+
 (* The laws above on the device [d]. *)
 let at_the_edges d =
   [
@@ -2327,6 +2352,10 @@ let at_the_edges d =
       "a signed integer's sum, difference, product, negation and left shift \
        wrap at its width, as Ops.exec_alu computes them"
       (fun () -> wraps_signed (d ()) ());
+    cases "a float in an unsigned type's upper half converts to its integer"
+      ~id:(fun (dt, _) -> Format.asprintf "%a" Dtype.pp dt)
+      upper_halves
+      (fun c -> converts_upper_half (d ()) c);
     extremes_prop
       "a division by 0, the least value's by -1 and a shift past the width are \
        what Ops.exec_alu computes"

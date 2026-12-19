@@ -168,6 +168,8 @@ PROGRAMS = {
     "split_sum": lambda: empty(65536).sum(),
     "split_rows": lambda: empty(4, 65536).sum(1),
     "split_expanded": lambda: empty(1, 256).expand(256, 256).sum(),
+    # null/test_schedule.py, test_split_reduceop_inverse_reshapes
+    "split_inverse_reshapes": lambda: empty(3, *[2] * 18).reshape(*[2] * 18, 3).reshape(3, *[2] * 18).sum(),
     "split_max": lambda: empty(256, 256).max(),
     "no_split": no_split,
     "split_unit_axis": lambda: empty(1, 65536).sum(1),

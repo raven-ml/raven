@@ -1069,6 +1069,17 @@ let custom_kernel_closes ?(devices = devices) closure () =
   equal values ~msg:"the schedule's" (plus 2) (contents (of_node o0));
   equal values ~msg:"the custom kernel's" (plus 7) (contents (of_node o1))
 
+(* precompiled_symbolic: a function of the first [sz] of slot 4's four floats,
+   [sz] bound to 3, returns them twice, and slot 5 takes their sum. *)
+let returns_each_value () =
+  let s, vars, storage = linked (program "precompiled_symbolic") in
+  Engine.run ~vars s [||];
+  let x = (slot storage 4).before and out = (slot storage 5).before in
+  let sum i x =
+    if i < 3 then `Float (2. *. Dtype.Value.to_float x) else out.(i)
+  in
+  equal values (Array.mapi sum x) (contents (slot storage 5))
+
 (* The custom kernels whose variable sits among their buffers. *)
 (* [name] leaves in slot [out] the integers [f] computes from what each slot
    held before. *)
@@ -1113,6 +1124,9 @@ let custom_kernel_scalars ?(devices = devices) () =
     cases "a custom kernel that closes over a bound variable reads its value"
       ~id:Fun.id [ "m"; "k" ]
       (fun closure -> custom_kernel_closes ~devices closure ());
+    test "a call in a custom kernel that closes over a bound variable reads it"
+      (runs_to ~devices "custom_kernel_captured_scalar" 2 (fun before ->
+           Array.map (( + ) 3) (before 3)));
     test
       "custom kernels run as one that read one name at two values read each \
        its own" (custom_kernels_of_one_name ~devices ~n:1 (3, 5));
@@ -3334,6 +3348,10 @@ let schedules =
       test "custom_kernel runs its custom kernel" runs_a_custom_kernel;
       group "custom kernels with variables" (custom_kernel_scalars ());
       test "assign_bitcast stores through a bitcast" stores_through_a_bitcast;
+      test
+        "a function of a symbolic shape compiled on its own returns each of \
+         its values"
+        returns_each_value;
       test "a schedule runs with each binding of its variables"
         runs_each_binding;
       test "a kernel reads its variable from the run, or else from its call"
