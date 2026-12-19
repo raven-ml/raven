@@ -281,11 +281,13 @@ let copies s u =
    lane by lane are stored as tinygrad stores them, one by one: merged, Clang
    packs the computations behind them into vectors, and rune's float64 normal
    sampler, whose lanes hash and convert 32- and 64-bit integers, ran twice as
-   slow. Bytes computed lane by lane are stored so too. A load is
-   already a value in memory, and the values [held] holds of are computed already. *)
+   slow. Bytes computed lane by lane are stored so too. A load is already a value
+   in memory, and the values [held] holds of are computed already. A renderer of
+   an instruction set has no compiler behind it to pack what is stored apart, so
+   it stores whole registers of every type. *)
 let register_bytes (r : Renderer.t) g =
   let stored_apart () =
-    g.key.op = Op.Store
+    Option.is_none r.isa && g.key.op = Op.Store
     && Dtype.mem (dtype g.key.buf) Dtype.[ Float64; Int8; Uint8 ]
     && not (held g || all_accesses (fun u -> op (nth u 1) = Op.Load) g)
   in
@@ -298,7 +300,8 @@ let register_bytes (r : Renderer.t) g =
    Bytes loaded one at a time, as a quantised matrix's codes, are inserted into
    a register one at a time, so a register of them loads as one access. 64-bit
    integers merge where they are [held]: Clang writes a run of such stores one
-   by one, constants at a third of the speed of a register at a time. *)
+   by one, constants at a third of the speed of a register at a time. For an
+   instruction set every type merges. *)
 let lengths (r : Renderer.t) s g register =
   let dt = dtype g.key.buf in
   let read_alone () =
@@ -307,8 +310,9 @@ let lengths (r : Renderer.t) s g register =
   let longs_held () = Dtype.mem dt Dtype.[ Int64; Uint64 ] && held g in
   match register with
   | Some bytes
-    when Dtype.mem dt Dtype.(Float64 :: Int8 :: Uint8 :: merged)
-         && not (read_alone ())
+    when Option.is_some r.isa
+         || Dtype.mem dt Dtype.(Float64 :: Int8 :: Uint8 :: merged)
+            && not (read_alone ())
          || longs_held () ->
       let rec halves l = if l < 2 then [ 1 ] else l :: halves (l / 2) in
       halves (bytes / Dtype.itemsize dt)

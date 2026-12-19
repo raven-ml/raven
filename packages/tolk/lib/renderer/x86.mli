@@ -5,10 +5,35 @@
   SPDX-License-Identifier: MIT AND ISC
   ---------------------------------------------------------------------------*)
 
-(** x86-64 machine code: the instructions host kernels use, their encoding and
-    their text.
+(** Host kernels as x86-64 machine code.
 
-    The instructions are those of x86-64-v3 and of AVX-VNNI. *)
+    {!val-renderer} writes a kernel in the instructions of x86-64-v3, without a
+    compiler. *)
+
+val renderer : Helpers.Target.t -> Renderer.t
+(** [renderer target] selects a kernel's instructions, encodes them as an ELF
+    object of one function, {!Codegen.symbol}, and lists them, in Intel syntax,
+    as its source.
+
+    The function is the entry of rig's host kernels, by the calling convention
+    of System V on every system: the address of the arguments' bytes, then the
+    first iteration to run and the one after the last, which a kernel that does
+    not {{!Ops.type-split}run in blocks} ignores. It calls nothing, leaves the
+    control and the status of floating point but for its exception flags, writes
+    no memory below the stack pointer, and clears the upper halves of the vector
+    registers it used.
+
+    An operation gives the bits {!Ops.exec_alu} does, but for the payload and
+    the sign of a NaN that arithmetic or a conversion makes. A selection, a
+    negation and a move keep a NaN's bits. A vector holds at most 32 bytes, and
+    an operation that has no instruction on vectors runs lane by lane.
+
+    The renderer raises [Invalid_argument] on a kernel with an operation it has
+    no instruction for, naming the operation and its type: custom code, a table
+    of constants, or a gate around several effects.
+
+    Raises [Invalid_argument] if [target]'s architecture ({!Cpu_arch}) is not
+    [x86_64]'s of level [x86-64-v3] or more, or disables a feature. *)
 
 (**/**)
 

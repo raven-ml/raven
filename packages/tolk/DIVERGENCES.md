@@ -9299,7 +9299,8 @@ one reads what the other left, and then they form a chain (D474).
   the sources), as tinygrad compared them before 57f9e9e. The kernel's nodes
   are numbered in that order once, by inserting them, sources first, into a
   treap over an order-maintenance list, where a node's sources compare by their
-  numbers; ties then compare numbers. `TUPLE_ORDER=0` keeps tinygrad's order.
+  numbers; ties then compare numbers. `TUPLE_ORDER=0` keeps tinygrad's order,
+  and so does a kernel in instructions.
 - **Reason:** (d): the order of the statements reaches NVRTC's scheduler and
   Clang's, which keep much of it. On mochi's RTX 5000 Ada (to re-measure on
   fudge), in toposort order against this one: `stream/q8_0-512` 173 µs and 147,
@@ -9311,12 +9312,17 @@ one reads what the other left, and then they form a chain (D474).
   `Cuda/logits-and-loss-2048x1024x8192` (0.95) lose by this one. Orders by
   height, by height then fewer sources, by level, and depth first each lose a
   row by 7% or more. Numbering is 40% to 48% of the linearize stage's
-  instructions.
+  instructions. No compiler schedules a kernel in instructions: by structure,
+  a 6 x 16 tile of a product spills in its innermost loop, the 3,705 host
+  kernels of the benches have 30% more accesses of the stack (499 thousand
+  lines and 385), and one of 2.4 ms takes 1.9 times as long, though the mean
+  of their times is the same.
 - **Pinned by:** tolk's bench `stream/q8_0-512` and `chains/linearize`, rune's
   bench rows above; `Tolk.Linearizer › linearize › lists nodes that tie in the
   order of their structure`; `Tolk.Ops › structure_ranks › numbers a graph's
   nodes in compare_structure's order` and `› numbers NaNs of different bits
-  alike`. The tests that compare with tinygrad's goldens take
+  alike`; the X86 selection suite, `a tile of a product stays in registers in
+  its innermost loop`. The tests that compare with tinygrad's goldens take
   `TUPLE_ORDER=0`.
 
 ## D469. Withdrawn
@@ -11567,9 +11573,10 @@ follows it, a shrink of several axes included, which neither proves per axis.
   tinygrad keeps every register buffer of several elements in memory.
 - **Reason:** (a): an instruction set is a value (D528), so what two of them
   share is a value beside its type. (d) for the windows: in memory, each
-  accumulator of an unrolled sum is loaded and stored at each step. No renderer
-  has an instruction set yet; the first brings the bench rows that hold it.
-- **Pinned by:** the Isa suite (`test/renderer/isa`), `readies a kernel`.
+  accumulator of an unrolled sum is loaded and stored at each step.
+- **Pinned by:** the Isa suite (`test/renderer/isa`), `readies a kernel`; the
+  X86 selection suite, `a tile of a product stays in registers in its innermost
+  loop`; `x86/*` in `bench/bench_tolk.ml`.
 
 ## D542. An allocated list computes what it did on virtual registers
 
@@ -11603,9 +11610,86 @@ follows it, a shrink of several axes included, which neither proves per axis.
   instruction that writes over it, where either is written more than once.
 - **Reason:** (d): without the merge each step of a sum computes in a second
   register and moves it back, and a sum that ends a trip in another register
-  than it began is stored and loaded. No renderer has an instruction set yet;
-  the first brings the bench rows that hold it.
-- **Pinned by:** the Regalloc suite, `registers`.
+  than it began is stored and loaded.
+- **Pinned by:** the Regalloc suite, `registers`; the X86 selection suite, `a
+  tile of a product stays in registers in its innermost loop`; `x86/*` in
+  `bench/bench_tolk.ml`.
+
+## D544. x86-64 instructions compute vectors, selected by one function
+
+- **tinygrad:** `renderer/x86.py` `extra_matcher`, `isel_matcher` and the
+  functions they call.
+- **tolk:** `X86.renderer`: `extra_matcher`, `select`, `gather`.
+- **Differs:** tinygrad's arithmetic computes one lane, and a rule selects each
+  operation and type. tolk's computes vectors of up to 32 bytes. `select` takes
+  a node by what it is, an operation on a general register, on lanes, on masks or
+  on memory, and looks its row up by the width of its elements and of the whole;
+  an operation with no row for it is computed lane by lane, and one that has none
+  either is refused by name. A vector made of lanes is one instruction where one
+  gives it, and otherwise its first half and the rest, joined; tinygrad inserts
+  one lane after another. Booleans in lanes are masks as wide as what they were
+  computed from, and a reader of another width converts them. A float loaded alone
+  fills every lane of its register, so lanes that each read it take no other
+  instruction.
+- **Reason:** (d): a vector of eight float32s in place of one. (e): every
+  operation and type that a kernel may hold has a value.
+- **Pinned by:** the X86 selection suite (`test/renderer/x86/test_selection.ml`).
+
+## D545. x86-64 kernels give the values `Ops.exec_alu` does
+
+- **tinygrad:** `renderer/x86.py` `extra_matcher`, `isel_matcher`.
+- **tolk:** `X86.renderer`.
+- **Differs:** a negation flips the sign bit, where tinygrad subtracts from
+  -0.0, which quiets a signalling NaN. A bfloat16, which tinygrad leaves out, and
+  a float16 compute in float32 and round once, and are selected, negated and
+  moved as their bits, where tinygrad selects a float16 through float32. A
+  float64 becomes a float16 in one rounding, where tinygrad rounds to float32
+  first. A division by a possible -1, and a shift by a count past the width, are
+  first made to stay clear of both, as for C (`Cstyle.pm_defined_div_shift`).
+- **Reason:** (e).
+- **Pinned by:** the X86 selection suite, `an operation is what the interpreter
+  computes`; the C suite, `x86-64 instructions`.
+
+## D546. An x86-64 kernel is entered with the trips to run
+
+- **tinygrad:** `renderer/x86.py`, whose kernel takes one argument, the address
+  of the packed ones; `X86LinearContext`.
+- **tolk:** `Codegen.pack_args ~split`, `X86.renderer`.
+- **Differs:** the entry is rig's, with the first trip and the one after the last
+  as arguments of their own, compared at 64 bits with the loop's end. The frame
+  starts on a multiple of 32 bytes and holds the stack pointer it was entered
+  with, so that a whole vector register is stored and read inside one line of the
+  cache. A kernel that wrote a vector register clears the upper halves before it
+  returns. It is an ELF object of one function, which rig links; tinygrad's is
+  the code's bytes.
+- **Reason:** (c): rig launches a kernel in blocks (D80). (d) for the frame's
+  start and the upper halves: an access across two lines, and an instruction of
+  SSE after a kernel, each cost.
+- **Pinned by:** the X86 selection suite, `a launch runs the iterations its
+  blocks number, of 10` and `a kernel leaves the machine's state as it found it`.
+
+## D547. Accesses of every type merge for an instruction set
+
+- **tinygrad:** `codegen/late/coalesce.py`, which merges for an instruction set
+  what it does for C.
+- **tolk:** `Coalesce.memory_coalescing`.
+- **Differs:** where the renderer writes instructions, consecutive loads and
+  stores of any type merge up to a vector register.
+- **Reason:** (d): Clang packs the accesses that tolk leaves apart for it, and
+  nothing packs them after an instruction set.
+- **Pinned by:** the X86 selection suite, whose rows for lanes of 8, 16 and 64
+  bits `every row is selected` reaches; `x86/*` in `bench/bench_tolk.ml`.
+
+## D548. A loop that tests as it ends keeps its `Backedge` until it is a list
+
+- **tinygrad:** `renderer/x86.py` `isel_matcher`, whose rule of a `BACKEDGE`
+  replaces it by its jump.
+- **tolk:** `X86.renderer`.
+- **Differs:** selection replaces the condition of a `Backedge` by the jump, and
+  the jump takes the node's place once the instructions are a list.
+- **Reason:** (e): the linearizer keeps a loop's body together by the node that
+  ends it. Without it, a node of the loop may be placed outside.
+- **Pinned by:** the X86 selection suite, `a loop runs again while`.
 
 ## D560. An x86 instruction is a row, encoded and written from the same arguments
 

@@ -596,8 +596,8 @@ once; the default process runs with `ASSERT_COMPILE=0`.
 | tinygrad: `null/test_uops_stats.py::TestMemoryCount::test_add_slice` | none | dropped: skipped in tinygrad ("depends on subbuffer working", "no longer supported") |
 | tinygrad: `null/test_uops_stats.py::TestMemoryCount::test_copyout` | a copy's estimate | dropped: `estimate_uop` of a copy is `codegen/hcq2.py`'s (L7), not `from_uops` |
 | tinygrad: `null/test_uops_stats.py::TestUOpsStatsMatmulHalf` (3 tests) | `GlobalCounters.global_ops` of emulated tensor-core matmuls | dropped: counters of a run on the PYTHON device, the executor's (L7); the count of a tensor core product is `R › Estimates.of_uops › counts a tensor core product as 2NMK shared among its threads` and `estimates.golden › case=gemm_tc_half` |
-| tinygrad: `null/test_uops_stats.py::TestUOpsStats::test_triangular_loop_estimate` | a range whose end reads an outer range counts its greatest trips: 3 * 3 stores of 4 bytes | `R › Estimates.of_uops › counts a range bounded by another range at its greatest trips` (the X86 renderer is excluded; the estimate is the renderer-independent `from_uops`) |
-| tinygrad: `null/test_uops_stats.py::TestUOpsStats::test_isa_store_estimate` | a store of one int32 counts 4 bytes in `lds` and `mem` | `R › Estimates.of_uops › counts the bytes a store writes` (the X86 renderer is excluded; its estimate is `from_uops` before instruction selection) |
+| tinygrad: `null/test_uops_stats.py::TestUOpsStats::test_triangular_loop_estimate` | a range whose end reads an outer range counts its greatest trips: 3 * 3 stores of 4 bytes | `R › Estimates.of_uops › counts a range bounded by another range at its greatest trips` (the estimate is the renderer-independent `from_uops`) |
+| tinygrad: `null/test_uops_stats.py::TestUOpsStats::test_isa_store_estimate` | a store of one int32 counts 4 bytes in `lds` and `mem` | `R › Estimates.of_uops › counts the bytes a store writes` (its estimate is `from_uops` before instruction selection) |
 | tinygrad: `null/test_uops_stats.py::TestUOpsStats::test_simple_add`, `test_simple_add_sq`, `test_cat_equal_pieces`, `test_simple_matmul`, `test_simple_matmul_8192` | `ops` and `mem` of elementwise, concatenation and matmul kernels | `R › Estimates.of_uops › estimates each recorded kernel as its golden states › estimates.golden › case=simple_add`, `simple_add_sq`, `cat_equal_pieces`, `cat_unequal_pieces`, `simple_matmul`, `simple_matmul_8192` |
 | tinygrad: `null/test_uops_stats.py::TestUOpsStats::test_mulacc` | a `MULACC` has the stats of a `MUL` and an `ADD` | `R › Estimates.of_uops › counts a multiply-add as a multiply and an add` |
 | tinygrad: `null/test_uops_stats.py::TestStatsOptimized::test_gemm`, `test_gemm_one_upcasted`, `test_gemm_upcasted`, `test_gemm_upcasted_locals`, `test_gemm_group`, `test_reduce` | `ops`, `mem` and `lds` of a 64x64 gemm under optimisations, and of a sum | `R › Estimates.of_uops › estimates each recorded kernel as its golden states › estimates.golden › case=gemm`, `gemm_one_upcasted`, `gemm_upcasted`, `gemm_upcasted_locals`, `gemm_group`, `reduce` (the kernels with locals on CUDA) |
@@ -1279,13 +1279,14 @@ The suite is `Tolk.Isa` (`renderer/isa/`), on the toy instruction set of
 | tinygrad: `renderer/x86.py` `alloc_vregs` (no test) | the registers a selected instruction is given, and the compare before its reader | `Tolk.Isa › with_registers` (every test) |
 | tinygrad: `renderer/x86.py` `pre_isel_matcher`, `gated_load`, `gated_store` (no test) | gated accesses and register buffers before selection | changed (D541): `Tolk.Isa › readies a kernel` (every test) |
 | tinygrad: `null/test_isel.py::TestIselX86::test_register_store_is_effect` | a sum, which stores into a register, compiles | `Tolk.Isa › readies a kernel`, its sums of products |
-| tinygrad: `null/test_isel.py::TestIselX86`, its other 5 tests | the x86 instructions selected | dropped: tolk has no x86 instruction set (README exclusions) |
+| tinygrad: `null/test_isel.py::TestIselX86`, its other 5 tests | the x86 instructions selected | §X86 |
 
 ## X86
 
-The suite is `X86` (`renderer/x86/test_x86.ml`). `encodings` below is its
-`assemble › gives the bytes of encodings.txt`, whose lines hold each case's
-instruction or one of its shape.
+The suites are `X86` (`renderer/x86/test_x86.ml`) and `x86 selection`
+(`renderer/x86/test_selection.ml`), written `selection` below. `encodings` below
+is the first's `assemble › gives the bytes of encodings.txt`, whose lines hold
+each case's instruction or one of its shape.
 
 | Source | Behaviour | Outcome |
 |---|---|---|
@@ -1295,7 +1296,13 @@ instruction or one of its shape.
 | tinygrad: null/test_encodings.py::TestEncodingsX86::test_rsp_index_address | an index rsp stands for none | dropped: an address states that it has no index, and X86 › assemble refuses › an index rsp |
 | tinygrad: null/test_encodings.py::TestEncodingsX86::test_16bit_legacy_encoding | `movsx ax, dl` | dropped: no row extends to 16 bits, since the upper bits of a register that holds 16 are unspecified; the prefix of 16 bits is in encodings |
 | tinygrad: null/test_encodings.py::TestEncodingsX86::test_write_mem, test_two_address_load, test_disp_imm_same_value | `vpextrd` to memory, `cmovne` and `imul` from it, and an immediate stored | encodings holds the immediate stored; dropped: the others, since no row folds a load or a store into another instruction |
-| tinygrad: null/test_encodings.py::TestEncodingsX86::test_cmove_ignore_cmp, test_large_offset | the compare a `cmov` reads, and an offset beyond a displacement, in the graph | dropped here: selection makes both, and tolk has none yet; X86 › assemble refuses › a displacement too large |
+| tinygrad: null/test_encodings.py::TestEncodingsX86::test_cmove_ignore_cmp | the compare a `cmov` reads is no operand of its bytes | selection › a listing › of scalars |
+| tinygrad: null/test_encodings.py::TestEncodingsX86::test_large_offset | an offset beyond a displacement is in a register | selection › a listing › of a loop and an address past 32 bits |
+| tinygrad: null/test_isel.py::TestIselX86::test_cmove | selections of integers by compares | changed: selection › an operation is what the interpreter computes › WHERE by CMPLT and WHERE by CMPNE, and a listing › of scalars; each selection has a compare of its own |
+| tinygrad: null/test_isel.py::TestIselX86::test_vinsertps | lanes of two vectors in one | changed: selection › a vector holds the lanes it is made of; no `vinsertps` is selected |
+| tinygrad: null/test_isel.py::TestIselX86::test_complex_address | a base, a scaled index and a displacement | selection › a listing › of a product by tiles of 6 x 16 |
+| tinygrad: null/test_isel.py::TestIselX86::test_register_casts | a value read at another type keeps its width | selection › an operation is what the interpreter computes › CAST and BITCAST, of every pair of types |
+| tinygrad: null/test_isel.py::TestIselX86::test_int64_range_bound_not_imm32 | a loop's bound past 32 bits is in a register | selection › a listing › of a loop and an address past 32 bits |
 
 ## C
 

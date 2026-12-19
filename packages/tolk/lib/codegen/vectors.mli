@@ -36,6 +36,12 @@ val operation : t -> Ops.t -> Ops.t option
     constants, loads, lanes of vectors and operations on vectors. An operation
     of more lanes than a vector's is computed in several vectors. *)
 
+val split_lanes : int -> Ops.t -> Ops.t list -> int -> Ops.t
+(** [split_lanes lanes b operands n] is the operation [b], of [n] lanes, on
+    [operands], each a scalar or [n] lanes, computed in vectors of [lanes] and a
+    last of the rest: the stack of their lanes. A rest of one lane is split with
+    the [lanes] before it into two vectors. *)
+
 val index : t -> Ops.t -> Ops.t -> Ops.t option
 (** [index vs b i] is the index of the storage [b] at [i] with its address
     computed lane by lane: at the stack of its lanes' addresses if [i] is an

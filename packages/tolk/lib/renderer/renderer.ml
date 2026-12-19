@@ -404,6 +404,7 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
   }
 
 let with_compiler compiler r = { r with compiler }
+let with_isa isa r = { r with isa = Some isa }
 
 let emulated () =
   let dtype n =

@@ -210,6 +210,28 @@ val hip : Helpers.Target.t -> Renderer.t
 
     Raises [Failure] if no comgr is found ({!Compiler_amd.hip}). *)
 
+(** {1:values Rules of values}
+
+    Rewrites that fix a value whatever the target, for a renderer to put in its
+    {!Renderer.t.extra_matcher}. *)
+
+val pm_defined_div_shift : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_defined_div_shift] rewrites a signed division of the least value by -1
+    and a shift by a count at or past the width, where the operands' bounds
+    reach one, into operations that stay clear of both and compute what
+    {!Ops.exec_alu} does. *)
+
+val create_non_native_float_pats :
+  ?casting:bool -> Dtype.t list -> (unit, Ops.t) Ops.Pattern_matcher.t
+(** [create_non_native_float_pats ~casting dts] computes each operation but
+    {!Op.Where} on a float of [dts] in float32, rounding its result back, and,
+    if [casting] (the default), each conversion between one and another type but
+    float32 through a float32, rounding once. *)
+
+val pm_manual_bf16_cast : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_manual_bf16_cast] converts between float32 and {!Dtype.Bfloat16} by
+    integer operations on their bits, to the nearest, ties to even. *)
+
 (**/**)
 
 val clang_in_pieces : piece:int -> Helpers.Target.t -> Renderer.t

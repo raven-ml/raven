@@ -1,12 +1,6 @@
 open Tolk
 
-let program r uops =
-  let sink = List.find (fun u -> Ops.op u = Op.Sink) (List.rev uops) in
-  let sink =
-    match Ops.arg sink with
-    | Ops.Kernel _ -> sink
-    | _ -> Ops.replace sink ~arg:(Ops.Kernel (Ops.kernel_info ()))
-  in
+let program_of_lines r sink uops =
   let info = Shape.program_info_of_sink ~target:r.Renderer.target sink in
   (* A host kernel is launched with its arguments as bytes, as code generation
      packs them for such a renderer: each parameter of the linear order is
@@ -50,6 +44,18 @@ let program r uops =
        ~src:[ sink; Ops.v Op.Linear ~src:uops ]
        ~arg:(Program info))
     r
+
+let program r uops =
+  let sink = List.find (fun u -> Ops.op u = Op.Sink) (List.rev uops) in
+  let sink =
+    match Ops.arg sink with
+    | Ops.Kernel _ -> sink
+    | _ -> Ops.replace sink ~arg:(Ops.Kernel (Ops.kernel_info ()))
+  in
+  (* An instruction set selects from a graph, which it puts in order itself. *)
+  if Option.is_some r.Renderer.isa then
+    Codegen.compile (Codegen.linearize ~optimize:false sink r) r
+  else program_of_lines r sink uops
 
 let stored = function
   | `Bool b -> `Int (if b then Bigint.one else Bigint.zero)
@@ -183,6 +189,12 @@ let renderer d =
   ignore (target d);
   Tolk_engine.renderer d
 
+let x86 () =
+  let t = { (Tolk_engine.target Rig.host) with renderer = "X86" } in
+  match X86.renderer t with
+  | exception Invalid_argument reason -> Windtrap.skip ~reason ()
+  | r -> Renderer.with_isa (Allocation.checked (Option.get r.isa)) r
+
 let on ?vars d prg buffers =
   let info =
     match Ops.arg prg with
@@ -222,7 +234,7 @@ let on ?vars d prg buffers =
   in
   let width slots = List.fold_left (fun n s -> max n (s + 1)) 0 slots in
   let buffer_slots = List.map (fun ((p : Ops.param_arg), _) -> p.slot) params in
-  let device = (target d).device in
+  let device = (Tolk_engine.target d).device in
   let arg slot =
     match
       List.find_opt (fun ((p : Ops.param_arg), _) -> p.slot = slot) params

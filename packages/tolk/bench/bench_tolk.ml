@@ -37,7 +37,8 @@
    its square.
 
    [host] runs, on the host, kernels whose lanes the host's register budget and
-   vector width decide, each with the hand-coded optimisations.
+   vector width decide, each with the hand-coded optimisations. [x86] runs some
+   of them as {!X86.renderer} writes them, on a host it writes for.
 
    [gpt_oss] runs, on the first CUDA GPU, kernels of gpt-oss-20b's step at
    bfloat16 as rune compiles them, with the hand-coded optimisations: a decode
@@ -225,9 +226,12 @@ let values element d dt n = Run.buffer d dt (Array.init n (element dt n))
 (* [sink] compiled for [d], and a run of it on buffers [scratch d dt n] makes
    for each parameter of [n] values of [dt], which returns once the run's
    writes are done. *)
-let compiled ~scratch d sink =
+let compiled ?renderer ~scratch d sink =
   let device = (Tolk_engine.target d).device in
-  let prg = Codegen.to_program sink (Tolk_engine.renderer d) in
+  let renderer =
+    match renderer with Some r -> r | None -> Tolk_engine.renderer d
+  in
+  let prg = Codegen.to_program sink renderer in
   let params =
     List.filter
       (fun u -> Ops.addrspace u <> Some Dtype.Alu)
@@ -281,20 +285,40 @@ let lorenz =
 
 (* Host kernels *)
 
+let host_kernel ?renderer (kernel, text) =
+  Thumper.group kernel
+    [
+      Thumper.bench_with_setup
+        ~setup:(fun () ->
+          compiled ?renderer ~scratch:(values element) Rig.host
+            (lorenz_kernel ~heuristic:true text))
+        "heuristic"
+        (fun run -> run ());
+    ]
+
 let host =
   Thumper.group "host"
-    (List.map
-       (fun (kernel, text) ->
-         Thumper.group kernel
-           [
-             Thumper.bench_with_setup
-               ~setup:(fun () ->
-                 compiled ~scratch:(values element) Rig.host
-                   (lorenz_kernel ~heuristic:true text))
-               "heuristic"
-               (fun run -> run ());
-           ])
-       Host_kernels.all)
+    (List.map (fun kernel -> host_kernel kernel) Host_kernels.all)
+
+(* Products of float32 and of float64, a sum of narrow rows and one of products
+   in pairs: kernels of accumulators in vector registers. Then a product by a
+   matrix of bfloat16, whose loads are merged. *)
+let instruction_kernels =
+  [ "matmul"; "matmul_f64"; "conv"; "paired_products"; "gpt_oss_kv" ]
+
+let x86 =
+  let rows =
+    match
+      X86.renderer { (Tolk_engine.target Rig.host) with renderer = "X86" }
+    with
+    | exception Invalid_argument _ -> []
+    | renderer ->
+        List.map
+          (fun kernel ->
+            host_kernel ~renderer (kernel, List.assoc kernel Host_kernels.all))
+          instruction_kernels
+  in
+  Thumper.group "x86" rows
 
 (* gpt-oss kernels *)
 
@@ -833,6 +857,7 @@ let kernel_groups () =
   [
     lorenz;
     host;
+    x86;
     gpu_group cuda "gpt_oss" gpt_oss;
     gpu_group cuda "stream" (gpu_rows Stream_kernels.all);
     gpu_group (gpu "NV") "stream-nv" (gpu_rows stream_nv);

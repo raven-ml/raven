@@ -1024,8 +1024,10 @@ let with_estimates sink =
    [args], where each lies at its offset ({!Renderer.Tiny_elf.iter_sig}): a
    scalar is the value loaded there, and a buffer the address loaded there, read
    as the buffer ({!Op.Refparam}). Its estimates are taken before, while its
-   loads read its buffers. *)
-let pack_args sink params =
+   loads read its buffers. Machine code is entered with the trips of a split
+   loop to run as arguments of its own, the first and the end, which may lie
+   past the loop's: they take the place of the two packed. *)
+let pack_args ?split sink params =
   let args =
     Shape.param ~shape:[ Int (8 * List.length params) ] ~name:"args" 0 Uint8
   in
@@ -1034,8 +1036,18 @@ let pack_args sink params =
     let offset = cconst Int32 (`Int (Bigint.of_int at)) in
     Ops.load (index (bitcast args dt) [ offset ]) []
   in
+  let entered slot name = Shape.param ~addrspace:Alu ~name slot Int64 in
+  let trips p v =
+    let slot = (param_arg_of p).slot in
+    match split with
+    | Some { lo; _ } when slot = lo -> cast (entered 1 "first") (dtype p)
+    | Some { hi; _ } when slot = hi ->
+        let end_ = entered 2 "end" and trips = cast v Dtype.Int64 in
+        cast (where O.(end_ < trips) end_ trips) (dtype p)
+    | _ -> v
+  in
   let read p v =
-    if addrspace p = Some Dtype.Alu then (p, v)
+    if addrspace p = Some Dtype.Alu then (p, trips p v)
     else (p, Ops.v Op.Refparam ~src:[ nth p 0; v ] ~arg:(arg p))
   in
   let loads = List.map load (Renderer.Tiny_elf.layout params) in
@@ -1076,7 +1088,12 @@ let do_linearize (ren : Renderer.t) info sink =
   let k = kernel_info sink in
   if setting Setting.debug >= 3 && k.applied_opts <> [] then
     Format.printf "%-25s opts: %a@." (function_name k) pp_opts k.applied_opts;
-  let lines = linearize_cleanups (Linearizer.linearize sink) in
+  (* No compiler schedules instructions again, and registers are allocated in
+     their order: copies of one computation listed one after the other hold few
+     registers at once, where listed operation by operation they hold each
+     copy's. *)
+  let by_structure = if Option.is_some ren.isa then Some false else None in
+  let lines = linearize_cleanups (Linearizer.linearize ?by_structure sink) in
   let sink = last lines in
   let allocate isa = allocate_registers isa lines in
   let lines = Option.fold ren.isa ~none:lines ~some:allocate in
@@ -1182,8 +1199,10 @@ let linearized ?beam ?samples ?optimize ?lowered ast (ren : Renderer.t) =
   let info = program_info_of_sink ~target:ren.target low in
   let low = with_estimates low in
   let low =
-    if ren.packed_args && (kernel_info low).kernel then
-      pack_args low info.params
+    let k = kernel_info low in
+    if ren.packed_args && k.kernel then
+      let split = if Option.is_some ren.isa then k.split else None in
+      pack_args ?split low info.params
     else low
   in
   do_linearize ren info

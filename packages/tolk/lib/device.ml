@@ -16,12 +16,12 @@ let () =
 
 (* Renderers *)
 
-(* Each device has one renderer. *)
-let renderer_of = function
-  | "CPU" -> ("CLANG", Cstyle.clang)
-  | "METAL" -> ("METAL", Cstyle.metal)
-  | "CUDA" | "NV" -> ("CUDA", Cstyle.cuda)
-  | "AMD" -> ("HIP", Cstyle.hip)
+(* A device's renderers, the one of a target that names none first. *)
+let renderers_of = function
+  | "CPU" -> [ ("CLANG", Cstyle.clang); ("X86", X86.renderer) ]
+  | "METAL" -> [ ("METAL", Cstyle.metal) ]
+  | "CUDA" | "NV" -> [ ("CUDA", Cstyle.cuda) ]
+  | "AMD" -> [ ("HIP", Cstyle.hip) ]
   | device -> invalid_arg (strf "no device named '%s'" device)
 
 (* A renderer is a function of its name and target, which also key the programs
@@ -41,7 +41,8 @@ let cached name make target =
       | exception Invalid_argument e -> Error e)
 
 let renderer (t : Helpers.Target.t) =
-  let name, make = renderer_of t.device in
-  if t.renderer <> "" && t.renderer <> name then
-    Error (strf "%s has no renderer '%s'" t.device t.renderer)
-  else cached name make t
+  let renderers = renderers_of t.device in
+  let name = if t.renderer = "" then fst (List.hd renderers) else t.renderer in
+  match List.assoc_opt name renderers with
+  | Some make -> cached name make t
+  | None -> Error (strf "%s has no renderer '%s'" t.device t.renderer)

@@ -252,6 +252,10 @@ without Metal, CUDA or ROCm. A compile that needs a missing one raises
 `NVRTC_PATH`, `COMGR_PATH`). `Tolk_engine.compiles` tells beforehand whether
 a device's compiler runs on this machine.
 
+`tolk` can also write a host kernel's x86-64 machine code itself, without
+Clang, for a CPU of level x86-64-v3: `Device.renderer` gives this renderer for
+a target that names it, `CPU:X86`. `Rune.jit` compiles with Clang.
+
 `tolk` keeps compiled programs and search results on disk, in `tolk/cache`
 under `$XDG_CACHE_HOME`, or else under `~/Library/Caches` on macOS and
 `~/.cache` elsewhere. A later process that compiles the same program reads it

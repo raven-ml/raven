@@ -2386,6 +2386,60 @@ let at_the_edges d =
       d;
   ]
 
+(* The kernels recorded for C, linearized again and run as x86-64
+   instructions. *)
+
+let x86_rows = lazy (Run.x86 ())
+
+(* Linearizing again takes no kernel lowered past the merging of accesses, which
+   gates a load, makes a store's gate a branch, and reads memory through a cast
+   of its address. *)
+let recorded_gated row = row "case" = "clang_selected_half"
+
+let claims_of_instructions =
+  List.map
+    (fun name -> (name, List.assoc name runs))
+    [
+      "sums a buffer";
+      "takes the maximum of a load and a literal";
+      "loops until its bottom test fails";
+      "passes variables of 32 and 64 bits";
+      "reads two uints as a ulong through a bitcast of a shrunk buffer";
+      "picks a lane of a vector by a variable";
+      "wraps each operation on unsigned chars";
+    ]
+
+let writes_as_instructions draw row =
+  let uops = kernel row in
+  let prg = lazy (program x86_rows uops) in
+  let stored = List.map (fun (s, a) -> (s, Array.map Run.stored a)) in
+  prop ~count:10 (row "case") (draw uops) (fun ((buffers, vars) as inputs) ->
+      equal
+        (list (pair int values))
+        (stored (interpreted_writes uops inputs))
+        (stored (Run.on_host ~vars (Lazy.force prg) buffers)))
+
+let x86_group =
+  let again = List.filter (fun row -> not (recorded_gated row)) in
+  let narrow uops = draw_narrow_inputs (Option.get (narrow_of uops)) uops in
+  group "x86-64 instructions"
+    [
+      group "on known values"
+        (List.map
+           (fun (name, f) -> test name (f x86_rows))
+           claims_of_instructions);
+      cases "refuses what has no instruction" ~id:Fun.id
+        [ "clang_custom"; "clang_table" ] (fun name ->
+          raises_match (Exn.invalid_arg ~sub:"X86 has no instruction for")
+            (fun () -> loaded x86_rows name));
+      group "every kernel the interpreter runs writes what it computes"
+        (List.map
+           (writes_as_instructions draw_inputs)
+           (again (List.filter interpreted clang_rows)));
+      group "a kernel over a narrow type wraps and rounds as the interpreter"
+        (List.map (writes_as_instructions narrow) (again narrow_rows));
+    ]
+
 let clang_group =
   group "clang"
     [
@@ -3155,6 +3209,7 @@ let () =
          code_for_op;
          param_name;
          clang_group;
+         x86_group;
          metal_group;
          cuda_group;
          hip_group;

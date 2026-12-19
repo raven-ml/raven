@@ -234,9 +234,7 @@ let reads_destination (row : X86.row) =
   | "neg", 1 -> true
   | ("shl" | "shr" | "sar" | "div" | "idiv"), 2 -> true
   | ("cmovb" | "cmove" | "cmovne" | "cmovl"), 2 -> true
-  | ("vfmadd213ss" | "vfmadd213sd" | "vfmadd213ps" | "vfmadd213pd"), 3 -> true
   | ("vfmadd231ss" | "vfmadd231sd" | "vfmadd231ps" | "vfmadd231pd"), 3 -> true
-  | ("{vex} vpdpbusd" | "{vex} vpdpwssd"), 3 -> true
   | _ -> false
 
 let tied () =

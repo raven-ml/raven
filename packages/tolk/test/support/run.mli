@@ -16,9 +16,16 @@ val target : Rig.t -> Helpers.Target.t
 val renderer : Rig.t -> Renderer.t
 (** [renderer d] is {!Tolk_engine.renderer}[ d], skipping as {!target} does. *)
 
+val x86 : unit -> Renderer.t
+(** [x86 ()] is {!X86.renderer} for the host, each list it allocates checked
+    ({!Allocation.checked}). Skips the running test ({!Windtrap.skip}) where the
+    host is no [x86_64] of level [x86-64-v3]. *)
+
 val program : Renderer.t -> Ops.t list -> Ops.t
 (** [program r uops] is the linearized kernel [uops] rendered with [r] and
-    compiled with [r]'s compiler ({!Codegen.compile}).
+    compiled with [r]'s compiler ({!Codegen.compile}). For an instruction set
+    ({!Renderer.t.isa}), it is the program of its sink, linearized again without
+    optimisations ({!Codegen.linearize}).
 
     Raises {!Renderer.Compiler.Compile_error} if the compiler rejects the
     source. *)

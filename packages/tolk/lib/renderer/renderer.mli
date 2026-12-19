@@ -503,3 +503,9 @@ val supported_dtypes : t -> Dtype.t list
 
     Raises [Invalid_argument] if {!Setting.emulated_dtypes} names no data type
     ({!Dtype.of_string}). *)
+
+(**/**)
+
+val with_isa : Isa.t -> t -> t
+(** [with_isa isa r] is [r] with its kernels written in [isa], whose
+    instructions [r] must list ({!t.render}). *)

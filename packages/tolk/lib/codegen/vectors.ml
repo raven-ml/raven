@@ -389,7 +389,7 @@ let transposed ~lane p pieces =
 (* Lane [i] of [x], indexed as the column [c] indexes its rows: an index by a
    bare constant into a stack is that stack's source. *)
 let lane_like c x i =
-  let at = cast (int ~dtype:(dtype (nth c.at 0)) i) (dtype c.at) in
+  let at = const_like c.at (`Int (Bigint.of_int i)) in
   Ops.v Op.Index ~src:[ x; at ]
 
 (* Every column of the rows of [c]. *)

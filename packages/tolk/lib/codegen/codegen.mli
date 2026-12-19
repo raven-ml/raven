@@ -390,16 +390,19 @@ val workgroups :
     disk keeps is read on the calling domain, and the rest is lowered on several
     domains ({!Worker.map}). *)
 
-val pack_args : Ops.t -> Ops.t list -> Ops.t
-(** [pack_args sink params] is the lowered kernel [sink] reading its parameters
-    [params] as bytes: one parameter, [args], of eight bytes per parameter,
-    holds each at its offset ({!Renderer.Tiny_elf.iter_sig}). A scalar is the
-    value loaded there, and a buffer the address loaded there, read as the
-    buffer ({!Op.Refparam}). [params] must be in slot order, the order a launch
-    lays the arguments out in; another order reads the wrong bytes. {!linearize}
-    packs so, after taking its estimates, the parameters of a kernel the runtime
-    launches ({!Ops.kernel_info.kernel}) for a renderer with
-    {!Renderer.t.packed_args}. *)
+val pack_args : ?split:Ops.split -> Ops.t -> Ops.t list -> Ops.t
+(** [pack_args ~split sink params] is the lowered kernel [sink] reading its
+    parameters [params] as bytes: one parameter, [args], of eight bytes per
+    parameter, holds each at its offset ({!Renderer.Tiny_elf.iter_sig}). A
+    scalar is the value loaded there, and a buffer the address loaded there,
+    read as the buffer ({!Op.Refparam}). [params] must be in slot order, the
+    order a launch lays the arguments out in; another order reads the wrong
+    bytes. With [split], the two variables of that split are read from two more
+    parameters, of slots [1] and [2]: the first iteration to run and the one
+    after the last, which may lie past the loop's. {!linearize} packs so, after
+    taking its estimates, the parameters of a kernel the runtime launches
+    ({!Ops.kernel_info.kernel}) for a renderer with {!Renderer.t.packed_args},
+    and passes its split if it writes instructions ({!Renderer.t.isa}). *)
 
 val linearize : ?optimize:bool -> Ops.t -> Renderer.t -> Ops.t
 (** [linearize ~optimize ast ren] is the program of the kernel's sink [ast] for

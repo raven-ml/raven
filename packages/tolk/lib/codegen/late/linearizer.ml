@@ -69,7 +69,7 @@ let rec sift_down (a : int array) n i =
     end
   end
 
-let linearize sink =
+let linearize ?(by_structure = Setting.value Setting.tuple_order) sink =
   let lst = Array.of_list (toposort ~calls:Skip sink) in
   let n = Array.length lst in
   let index = Tbl.create n in
@@ -86,8 +86,7 @@ let linearize sink =
   let priorities = Array.map priority lst in
   (* Number the nodes in the ideal order. *)
   let structure =
-    if Setting.value Setting.tuple_order then structure_ranks sink lst
-    else Array.make n 0
+    if by_structure then structure_ranks sink lst else Array.make n 0
   in
   let ideal i0 i1 =
     match compare_priority priorities.(i0) priorities.(i1) with

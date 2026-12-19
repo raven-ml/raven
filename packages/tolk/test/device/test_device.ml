@@ -15,7 +15,7 @@ let on device = { Helpers.Target.empty with device }
 
 let every_device = [ "CPU"; "METAL"; "CUDA"; "NV"; "AMD" ]
 
-(* Each device's renderer, as device.mli lists them. *)
+(* Each device's first renderer, as device.mli lists them. *)
 let own_renderer = function
   | "CPU" -> "CLANG"
   | "METAL" -> "METAL"
@@ -24,6 +24,7 @@ let own_renderer = function
 
 let renderer_named = function
   | "CLANG" -> Cstyle.clang
+  | "X86" -> X86.renderer
   | "METAL" -> Cstyle.metal
   | "CUDA" -> Cstyle.cuda
   | "HIP" -> Cstyle.hip
@@ -50,7 +51,7 @@ let message_of_renderer name target =
   | _ -> failf "%s makes a renderer for %a" name pp_target target
 
 (* tinygrad's error ends with a renderer the name may misspell, which tolk
-   leaves out: each device has one renderer. *)
+   leaves out. *)
 let without_hint error =
   let hint = ", did you mean: " in
   let n = String.length hint in
@@ -75,7 +76,8 @@ let selected_as_golden cell =
 
 (* Architectures each device's renderer takes, then one it refuses. *)
 let arches = function
-  | "CPU" -> [ "arm64,apple-m1"; "x86_64,x86-64"; "sparc,v9" ]
+  | "CPU" ->
+      [ "arm64,apple-m1"; "x86_64,x86-64"; "x86_64,x86-64-v3"; "sparc,v9" ]
   | "METAL" -> [ "Apple9"; "Apple6"; "AppleX" ]
   | "CUDA" | "NV" -> [ "sm_89"; "sm_75"; "sm_x" ]
   | _ -> [ "gfx1100"; "gfx942"; "gfx1201" ]
@@ -90,8 +92,8 @@ let gen_target =
         (3, constant "");
         (3, constant (own_renderer device));
         ( 1,
-          of_list ~pp:Format.pp_print_string [ "CLANG"; "METAL"; "CUDA"; "HIP" ]
-        );
+          of_list ~pp:Format.pp_print_string
+            [ "CLANG"; "X86"; "METAL"; "CUDA"; "HIP" ] );
       ]
   and+ arch = of_list ~pp:Format.pp_print_string (arches device) in
   { (on device) with renderer; arch }
@@ -109,7 +111,10 @@ let made_for (t : Helpers.Target.t) =
   | Error _ -> ()
   | Ok r ->
       cover "a target with an interface has a renderer" (t.interface <> "");
-      equal renderer_w (renderer_named (own_renderer t.device) t) r
+      let name =
+        if t.renderer = "" then own_renderer t.device else t.renderer
+      in
+      equal renderer_w (renderer_named name t) r
 
 let refused =
   [
@@ -232,7 +237,9 @@ let renderer =
             "renderers.golden" selected_as_golden;
         ];
       prop "is made for the target it is given"
-        ~examples:[ target_of_string "PCI:1+AMD:HIP:gfx942" ]
+        ~examples:
+          (List.map target_of_string
+             [ "PCI:1+AMD:HIP:gfx942"; "CPU:X86:x86_64,x86-64-v3" ])
         gen_placed_target made_for;
       cases "raises on a name that is no device, naming it"
         ~id:(Printf.sprintf "%S") refused (fun device ->

@@ -18,9 +18,10 @@
 
 (** {1:order Linearizing} *)
 
-val linearize : Ops.t -> Ops.t list
-(** [linearize sink] is the nodes [sink] reaches outside the bodies of its calls
-    ({!Ops.toposort}[ ~calls:Skip]), each after its sources, [sink] last.
+val linearize : ?by_structure:bool -> Ops.t -> Ops.t list
+(** [linearize ~by_structure sink] is the nodes [sink] reaches outside the
+    bodies of its calls ({!Ops.toposort}[ ~calls:Skip]), each after its sources,
+    [sink] last.
 
     Among the topological orders, it takes the one closest to the ideal order,
     which sorts nodes by, in turn:
@@ -32,9 +33,9 @@ val linearize : Ops.t -> Ops.t list
     - their kind: parameters first, by slot; then buffers outside shared memory,
       buffers in shared memory, loop ends ({!Op.End} and {!Op.Backedge}), loads,
       the other nodes, stores, and ranges last;
-    - their structure ({!Ops.compare_structure}), if {!Setting.tuple_order}
-      holds: copies of one computation, as the lanes of an unrolled loop, are
-      then listed operation by operation;
+    - their structure ({!Ops.compare_structure}), if [by_structure] (default
+      {!Setting.tuple_order}): copies of one computation, as the lanes of an
+      unrolled loop, are then listed operation by operation;
     - their position in {!Ops.toposort}.
 
     The list is built from its end: starting with [sink], each step places the

@@ -27,9 +27,9 @@ val renderer : Helpers.Target.t -> (Renderer.t, string) result
 (** [renderer t] is the renderer of programs for [t]: the renderer of [t]'s
     device, made for [t].
 
-    Each device has one renderer, named as a target's [RENDERER] field names
-    it:
-    - ["CPU"]: ["CLANG"], {!Cstyle.clang};
+    A target's [RENDERER] field names one of its device's renderers, and a
+    target that names none has the first:
+    - ["CPU"]: ["CLANG"], {!Cstyle.clang}, and ["X86"], {!X86.renderer};
     - ["METAL"]: ["METAL"], {!Cstyle.metal};
     - ["CUDA"] and ["NV"]: ["CUDA"], {!Cstyle.cuda};
     - ["AMD"]: ["HIP"], {!Cstyle.hip}.
@@ -39,8 +39,8 @@ val renderer : Helpers.Target.t -> (Renderer.t, string) result
     return one renderer.
 
     The error is ["D has no renderer 'R'"] if the target names a renderer [R]
-    other than its device [D]'s, and the renderer's own message if it raises
-    [Invalid_argument] for the target.
+    that is none of its device [D]'s, and the renderer's own message if it
+    raises [Invalid_argument] for the target.
 
     Raises [Invalid_argument] naming [t]'s device if it is not one of these
     devices, and [Failure] as the renderer does if its compiler's library is

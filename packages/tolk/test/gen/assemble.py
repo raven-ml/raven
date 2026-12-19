@@ -29,8 +29,7 @@ TEST = Path(__file__).resolve().parent.parent
 # Each corpus, with the arguments that name its instructions to Clang.
 CORPORA = {
     "renderer/x86/encodings.txt": ["--target=x86_64-linux-gnu",
-                                   "-march=x86-64-v3", "-mavxvnni",
-                                   "-masm=intel"],
+                                   "-march=x86-64-v3", "-masm=intel"],
 }
 
 SYMTAB = 2
