@@ -5683,6 +5683,58 @@ let chains_loops ?(devices = devices) d n =
     (floats (per (fun i -> i +. ((5. -. i) *. doubled i))))
     (List.nth got 1)
 
+(* Two loops over one range of lanes whose steps read one row [z]: each adds
+   [sqrt (z * z + 1)] to a row of its own. Each loop is a kernel, which computes
+   it for its own trips, so the two run as one launch. *)
+let loops_apart ?(devices = devices) d () =
+  let n = 4 and width = 64 in
+  let p slot k dt = Shape.param ~shape:[ Int k ] ~device:d slot dt in
+  let step =
+    let x = p 0 width Float32 and z = p 4 width Float32 in
+    Ops.sink
+      (Ops.store x Ops.O.(x + Ops.sqrt ((z * z) + float 1.))
+      :: lane_counter d [ width ])
+  in
+  let buf k dt vs = (Ops.new_buffer d (n * k) dt, dt, vs) in
+  let per k f = floats (Array.init (n * k) f) in
+  let z = buf width Float32 (per width (fun i -> Float.of_int (i mod 7))) in
+  let rows lim =
+    [
+      buf width Dtype.Float32 (per width (fun _ -> 0.));
+      buf 1 Float32 (per 1 (fun _ -> 0.));
+      buf 1 Bool (Array.make n (`Bool true));
+      buf 1 Float32 (per 1 (fun _ -> lim));
+    ]
+  in
+  let first = rows 1. and second = rows 3. in
+  let run rows =
+    let view l k (b, _, _) = lane_row n l b k in
+    let e =
+      lanes_loop ~n ~max:8 ~flag:2 step (fun l _ ->
+          List.map2 (view l) [ width; 1; 1; 1; width ] (rows @ [ z ]))
+    in
+    List.map (fun (b, _, _) -> Ops.after b [ e ]) rows
+  in
+  let linear, _, got =
+    run_lanes ~devices d
+      (Ops.sink (run first @ run second))
+      ((List.hd first :: List.hd second :: List.tl first)
+      @ List.tl second @ [ z ])
+      2
+  in
+  equal int ~msg:"entries" 1 (List.length (Ops.src linear));
+  let sum trips i =
+    let z = Float.of_int (i mod 7) in
+    let h = Int32.float_of_bits (Int32.bits_of_float (sqrt ((z *. z) +. 1.))) in
+    let rec go k s =
+      if k = 0 then s
+      else go (k - 1) (Int32.float_of_bits (Int32.bits_of_float (s +. h)))
+    in
+    go trips 0.
+  in
+  equal values ~msg:"one trip" (per width (sum 1)) (List.nth got 0);
+  equal values ~msg:"three trips" (per width (sum 3)) (List.nth got 1)
+
 (* The bytes of a host kernel's frame. *)
 let host_frame =
   Option.get (List.assoc "CPU" Cores.host).Heuristic.private_bytes
@@ -6379,6 +6431,8 @@ let lanes_on ?devices d =
     test "sums that read each other run in turn" (sums_in_turn ?devices d);
     cases "a loop of lanes reads the rows another leaves" ~id:string_of_int
       [ 1; 4 ] (chains_loops ?devices d);
+    test "loops over one range of lanes compute what they share apart"
+      (loops_apart ?devices d);
     test "photons fly through a slab each to its own fate"
       (runs_photons ?devices d);
     test "lanes of tsit5 each take their own steps to the end of their span"

@@ -11036,12 +11036,13 @@ follows it, a shrink of several axes included, which neither proves per axis.
   row reversed in place, a write at the trip's index, a step's own storage,
   each lane's and each trip's, steps drawn at random whose effects read states
   written over, a last state listed through a view, a nested call of tensors,
-  a loop that reads what another leaves, photons, tsit5), past 2^31 trips,
-  carries past or filling the frame but for the count, a stage of a slice of
-  rows, a state read from before the loop, and its refusals (a nested loop,
-  code, a store into storage not passed, a flag of two booleans, two ranges of
-  lanes, a shared write, a row written twice, a whole read and a neighbour's
-  row of written storage, a row over bytes, rows that overlap,
+  a loop that reads what another leaves, two loops over one range of lanes,
+  photons, tsit5), past 2^31 trips, carries past or filling the frame but for
+  the count, a stage of a slice of rows, a state read from before the loop, and
+  its refusals (a nested loop, code, a store into storage not passed, a flag of
+  two booleans, two ranges of lanes, a shared write, a row written twice, a
+  whole read and a neighbour's row of written storage, a row over bytes, rows
+  that overlap,
   `MAX_KERNEL_BUFFERS`, a back edge whose flag moves), a value several
   carries read in one loop, sums that read each other, `› a loop of lanes
   past 2^31 elements indexes them in 64 bits`, `› the photon step's loop of lanes renders for` HIP and Metal, and the

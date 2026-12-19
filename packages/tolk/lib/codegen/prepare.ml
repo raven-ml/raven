@@ -2049,12 +2049,11 @@ let lane_kernel ~cores e =
   let be = nth e 0 and l = nth e 1 in
   let c = nth be 0 and trips = nth be 1 and flag = nth be 2 in
   let first x = index x [ int 0 ] in
-  (* The guard and the loop take identities of the lanes' range, which no range
-     a kernel's indexing numbers from [0] has, and ranges nest by type and
-     identity: the guard, then the loop. *)
-  let id n =
-    if op l = Op.Range then axis_id l @ [ n ] else [ unique_num (); n ]
-  in
+  (* The guard and the loop are this loop's own: another over the same lanes
+     runs trips of its own. Ranges nest by type and identity: the guard, then
+     the loop. *)
+  let number = unique_num () in
+  let id n = [ number; n ] in
   let loop =
     replace (Ops.loop 0) ~arg:(Range { axis_type = Loop; axis_id = id 2 })
   in
