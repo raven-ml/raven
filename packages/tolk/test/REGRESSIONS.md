@@ -850,6 +850,17 @@ lists them) and recorded at the pass each test applies: `<kernel>.golden` at
 | tinygrad: `runtime/test_wait_loop.py::TestWaitLoop::test_loop_carried_registers`, `test_loop_carried_weighted_registers`, `test_register_pressure_loop`, `runtime/test_wait_loop.py::TestVolatileLoops::test_async_wait_ext` | register pressure and a volatile host signal | dropped here: register allocation (ISA, excluded) and execution |
 | law | `linearize` is a topological order of the sink's nodes, the sink last, with and without `tuple_order`; after `pm_split_ends` and `add_control_flow`, loops nest and a range's body runs inside its loop; `pm_split_ends` leaves one range per end, closes the same ranges, and is idempotent | `Tolk.Linearizer › a linearized kernel` (3 properties), `› linearize` (3) and `› pm_split_ends` (3), over generated loop trees, the kernel goldens as examples |
 
+## Regalloc
+
+The suite is `Tolk.Regalloc` (`codegen/late/regalloc/`), on the toy instruction
+set of `support/toy.ml`. `support/allocation.ml` holds an allocated list
+against the list it comes from.
+
+| Source | Behaviour | Outcome |
+|---|---|---|
+| tinygrad: `codegen/late/regalloc.py` (no test) | a list computes the same on physical registers as on virtual ones | changed (D542): `Tolk.Regalloc › values` (every test) |
+| tinygrad: `codegen/late/regalloc.py` (no test) | what fits the registers stays in them | changed (D543): `Tolk.Regalloc › registers` (every test) |
+
 ## Simplify
 
 The suite is `Tolk.Simplify` (`codegen/simplify/`), written `SI` below.
@@ -1256,6 +1267,19 @@ engine (`support/run.ml`), which compiles each kernel with rig's host entry
 | D413: `mixin/elementwise.py` `_broadcasted`, `uop/weak.py` `commit_srcs_at` a literal under a committed operation | the literal holds the value its operation's type gives it from construction, where tinygrad reads it as written | `Ops › integer literals`; `Codegen › constants past the width` (every operation and type, the product and conjunction by 0 at the width, D342's weak count) |
 | tinygrad: `runtime/test_dtype.py::TestBFloat16DType::test_bf16_floor` | a bfloat16 floor, which lowers to a trunc, on a device | `CS › metal › truncates a bfloat16 in float32`, `› compiles a kernel that truncates a bfloat16` (skipped without MTLCompiler); `CS › cuda › leaves a bfloat16 truncation to htrunc`; `CS › render › writes each recorded kernel as its golden states › metal_transcendental_bf16.golden` |
 | tinygrad: `renderer/cstyle.py` `base_rewrite` a float8 conversion on CUDA saturates | a value or constant converts as the folder does: e4m3 with the saturating constructor, e5m2 without saturation, an overflow to its infinity (D508) | `CS › render › writes each recorded kernel as its golden states › cuda_dtype_fp8*`, `cuda_inf_nan_fp8*`, `cuda_constants`; NVRTC: `CS › cuda › every recorded kernel compiles with the target's toolchain`; `Tolk.Codegen › casts to an 8-bit float › on the host › give the value Dtype.truncate gives, at the formats' bounds`, `› on each GPU ›` the same, run on fudge's CUDA and NV |
+
+## Isa
+
+The suite is `Tolk.Isa` (`renderer/isa/`), on the toy instruction set of
+`support/toy.ml`.
+
+| Source | Behaviour | Outcome |
+|---|---|---|
+| tinygrad: `renderer/x86.py` `vdef`, `rdef`, `regs`, `register_choices`, `LinearContext` (no test) | the registers a line defines, and those that hold a value | `Tolk.Isa › registers`, `Tolk.Isa › instructions` (every test) |
+| tinygrad: `renderer/x86.py` `alloc_vregs` (no test) | the registers a selected instruction is given, and the compare before its reader | `Tolk.Isa › with_registers` (every test) |
+| tinygrad: `renderer/x86.py` `pre_isel_matcher`, `gated_load`, `gated_store` (no test) | gated accesses and register buffers before selection | changed (D541): `Tolk.Isa › readies a kernel` (every test) |
+| tinygrad: `null/test_isel.py::TestIselX86::test_register_store_is_effect` | a sum, which stores into a register, compiles | `Tolk.Isa › readies a kernel`, its sums of products |
+| tinygrad: `null/test_isel.py::TestIselX86`, its other 5 tests | the x86 instructions selected | dropped: tolk has no x86 instruction set (README exclusions) |
 
 ## C
 

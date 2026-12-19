@@ -17,8 +17,9 @@
       into ones it has;
     - {!Linearizer.linearize} orders those nodes into a list of instructions;
     - the renderer writes the list as source, and its compiler turns the source
-      into a binary ({!Renderer.Compiler}), or, for a renderer of instructions
-      ({!Isa}), the list itself is encoded.
+      into a binary ({!Renderer.Compiler}). For a renderer of instructions
+      ({!Isa}), each value of the list is given a register ({!Regalloc}), and
+      the list itself is encoded.
 
     {!to_program} runs the three and returns an {!Op.Program} that holds each
     step's result, which it keeps for later calls and processes. {!linearize}
@@ -193,7 +194,12 @@ val to_program :
 
     Where [ren] has an instruction set ({!Renderer.t.isa}), the lowered sink is
     rewritten into its instructions once its estimates are taken and its
-    arguments packed, and the binary is the machine code {!Isa.t.asm} gives.
+    arguments packed. The {!Op.Linear} is then the machine's: the list readied
+    by {!Isa.t.pre_regalloc_matcher}, its registers allocated
+    ({!Regalloc.allocate}), its frame entered and left
+    ({!Isa.t.insert_linearized}), and finished by
+    {!Isa.t.post_regalloc_matcher}. The binary is the machine code {!Isa.t.asm}
+    gives.
 
     {b Warning.} An argument the program writes must not overlap another in
     memory. Lowering takes two parameters to be of two storages, and neither it
@@ -437,6 +443,10 @@ val blocked_sums :
     {!full_rewrite_to_sink} lowers it, up to its reductions: each float sum of
     more than 256 terms a thread nested into blocks of at most 256 terms, whose
     sums an outer reduce adds in order. *)
+
+val allocate_registers : Isa.t -> Ops.t list -> Ops.t list
+(** [allocate_registers isa lines] is the machine's list {!to_program} makes of
+    [lines], the selected instructions of a kernel in order. *)
 
 val linearize_taking : lowered -> Ops.t -> Renderer.t -> Ops.t
 (** [linearize_taking lowered ast ren] is {!linearize}[ ast ren], its lowered

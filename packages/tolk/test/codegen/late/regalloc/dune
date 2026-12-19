@@ -1,0 +1,4 @@
+(test
+ (name test_regalloc)
+ (package tolk)
+ (libraries windtrap tolk tolk_test))

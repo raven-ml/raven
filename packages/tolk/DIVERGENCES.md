@@ -11500,12 +11500,11 @@ follows it, a shrink of several axes included, which neither proves per axis.
   where a line is no call of native code.
 - **tolk:** `Isa.t` and `Renderer.t.isa`; `Codegen.do_render`,
   `Codegen.do_compile`, `Codegen.select_instructions`.
-- **Differs:** an instruction set is an optional field of the renderer, with the
-  fields that have a caller: tolk allocates no register yet. `do_render` writes
-  the listing as any source, by `Renderer.t.render`, and `do_compile` encodes a
-  program that has one. A renderer with an instruction set compiles no program,
-  whatever its lines. A kernel that calls a body is refused before selection,
-  which sees no node of the body.
+- **Differs:** an instruction set is an optional field of the renderer.
+  `do_render` writes the listing as any source, by `Renderer.t.render`, and
+  `do_compile` encodes a program that has one. A renderer with an instruction
+  set compiles no program, whatever its lines. A kernel that calls a body is
+  refused before selection, which sees no node of the body.
 - **Reason:** (a): `Renderer.t` is a record, and each instruction set makes one.
   (c): programs are kept on disk up to their source, so one function encodes a
   program made and one read back.
@@ -11551,3 +11550,59 @@ follows it, a shrink of several axes included, which neither proves per axis.
   selection`, `launches › a member whose load and store are in no order is
   refused` and `calls in a kernel › a body whose load and store are in no order
   is refused`.
+
+## D541. Every instruction set readies register buffers and gates alike
+
+- **tinygrad:** `renderer/x86.py` `pre_isel_matcher`, `gated_load` and
+  `gated_store`, with the rules of its `extra_matcher` that gate a register's
+  access and make a register buffer of several elements scratch storage; its
+  `isel_matcher`, which stores to a register with its own moves; `alloc_vregs`.
+- **tolk:** `Isa.place_register_buffers`, `Isa.pre_isel_matcher`,
+  `Isa.with_registers`, `Isa.copy` and `Isa.label`.
+- **Differs:** the rules are in `Isa` and name no x86 instruction, and a store
+  into a register and a loop's label are instructions of every machine. An
+  instruction set says which registers a value may take. A register buffer whose
+  accesses start at constants and reach disjoint runs of its elements becomes
+  one register for each run, of several lanes where the run has several.
+  tinygrad keeps every register buffer of several elements in memory.
+- **Reason:** (a): an instruction set is a value (D528), so what two of them
+  share is a value beside its type. (d) for the windows: in memory, each
+  accumulator of an unrolled sum is loaded and stored at each step. No renderer
+  has an instruction set yet; the first brings the bench rows that hold it.
+- **Pinned by:** the Isa suite (`test/renderer/isa`), `readies a kernel`.
+
+## D542. An allocated list computes what it did on virtual registers
+
+- **tinygrad:** `codegen/late/regalloc.py` `LinearScanRegallocContext`.
+- **tolk:** `Regalloc.allocate`.
+- **Differs:** a value's slot comes from its eviction, and its register is
+  stored there at every write of it, the first write included. tinygrad gives a
+  slot at the first fill. A register is live where a path reads it before
+  writing it, a path running no trip of a loop that an `End` closes, or several;
+  tinygrad's ranges run from the first write or read to the last. A register
+  that a path reads before any write is refused. Registers holding no value
+  still to be read are taken first. What an instruction defines is in distinct
+  registers, those of the fewest choices first, and each is stored where it has
+  a slot, where tinygrad stores the first alone.
+- **Reason:** (e): a register written before a loop, evicted, written again in
+  the loop and read after it must be found in its slot when the loop runs no
+  trip, and when it runs one.
+- **Pinned by:** the Regalloc suite (`test/codegen/late/regalloc`), `values`,
+  whose lists compute the same before and after allocation and pass
+  `Allocation.check`.
+
+## D543. Copies are merged before the scan
+
+- **tinygrad:** `codegen/late/regalloc.py` `LinearScanRegallocContext`, which
+  merges no registers: an instruction may take its first operand's physical
+  register.
+- **tolk:** `Regalloc.allocate` (`merge_copies`).
+- **Differs:** the two registers of a copy become one where neither is written
+  while the other holds another value still to be read, and the copy leaves the
+  list. So do, after the copies, those of the first operand and the result of an
+  instruction that writes over it, where either is written more than once.
+- **Reason:** (d): without the merge each step of a sum computes in a second
+  register and moves it back, and a sum that ends a trip in another register
+  than it began is stored and loaded. No renderer has an instruction set yet;
+  the first brings the bench rows that hold it.
+- **Pinned by:** the Regalloc suite, `registers`.

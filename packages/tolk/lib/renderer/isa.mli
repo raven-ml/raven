@@ -9,22 +9,218 @@
     without a compiler.
 
     Where a renderer has one ({!Renderer.t.isa}), {!Codegen.linearize} replaces
-    the nodes of a lowered kernel by the instructions that compute them, and
-    {!Codegen.compile} encodes the list of these. The source that
-    {!Renderer.t.render} writes is then their listing, to be read. An
-    instruction is a call of the native code that names it ({!Op.Native}). *)
+    the nodes of a lowered kernel by the instructions that compute them, lists
+    these and gives each value a register, and {!Codegen.compile} encodes the
+    list. The source that {!Renderer.t.render} writes is then their listing, to
+    be read.
+
+    An {e instruction} is a call of the native code that names it on its
+    operands ({!Ops.ins}): nodes that instructions compute, and constants. One
+    that returns a value defines a register, which its readers take it for; it
+    may define others. A {e physical register} is one of the machine's, and a
+    {e virtual register} stands for one that allocation ({!Regalloc}) chooses
+    among those it may take. An instruction of type [Void] defines none: a
+    store, a jump, or a {e compare}, which sets the machine's flags. A compare
+    is the last operand of each instruction that reads its flags, and stands
+    just before it in the list, once for each.
+
+    The instructions {!copy} and {!label} are every machine's. The others are
+    the instruction set's own. *)
+
+(** {1:registers Registers}
+
+    A register is a node. A physical one is storage in registers of slot [0] or
+    more, and a virtual one a parameter in registers of a slot below [0]. Slots
+    below [0] are also those of a kernel's register buffers, once
+    {!place_register_buffers} has: such a buffer is the virtual register
+    of its slot, which the instructions that store into it define ({!copy}). *)
+
+val reg : int -> Ops.t
+(** [reg slot] is the physical register [slot], which must be [0] or more. A
+    machine numbers the registers of all its files together. *)
+
+val vreg : int -> Dtype.t -> Ops.t list -> Ops.t
+(** [vreg slot dt choices] is the definition of the virtual register [slot],
+    below [0], of a value of type [dt], which may take the physical registers
+    [choices]. It is for {!Ops.ins}'s [regs]. Two registers of one slot and type
+    are one, and must have the same [choices].
+
+    Of choices equally free, allocation takes the first, so those that some
+    instruction is fixed to go last. *)
+
+val one_of : Ops.t list -> Ops.t
+(** [one_of choices] stands, in a selected instruction, for a virtual register
+    still to be made that may take the physical registers [choices]. It is for
+    {!Ops.ins}'s [regs] and for {!copy}'s [reg]. {!with_registers} makes the
+    register. *)
+
+val regs : Ops.t -> Ops.t list
+(** [regs u] is the registers the line [u] defines, as {!Ops.ins} was given
+    them: those of an instruction, its value's first, and a physical register
+    where it is a line of its own, as an argument's is. A register buffer's line
+    defines none. A selected instruction may have {!one_of} in place of a
+    register, or none yet for the value it returns. *)
+
+val register_choices : Ops.t -> (Ops.t * Ops.t list) list
+(** [register_choices u] is the registers the line [u] defines, each with the
+    physical registers it may take: itself alone for a physical one. *)
+
+val vdef : Ops.t -> Ops.t option
+(** [vdef u] is the register that holds [u]'s value, physical or virtual: the
+    first an instruction defines, a register buffer's own, and its source's for
+    an {!Op.After}, and for an {!Op.Cast} or {!Op.Bitcast} that no instruction
+    replaced. It is [None] for any other node. *)
+
+val rdef : Ops.t -> Ops.t
+(** [rdef u] is [vdef u], for a node of an allocated list.
+
+    Raises [Invalid_argument] if that is no physical register. *)
+
+(** {1:instructions Instructions} *)
+
+val code : Ops.t -> string option
+(** [code u] is the name of the instruction [u], and [None] if [u] is no
+    instruction. *)
+
+val copy : ?reg:Ops.t -> Ops.t -> Ops.t
+(** [copy ~reg u] is the instruction that moves the register of [u], whole and
+    whatever its type, into [reg]. Without [reg], as any instruction, it is
+    given its register by {!with_registers}. Allocation makes the two registers
+    one where it can ({!Regalloc}); an instruction set writes the copies that
+    are left as its own move. A copy sets no flag. *)
+
+val is_copy : Ops.t -> bool
+(** [is_copy u] is [true] iff [u] is a {!copy}. *)
+
+val label : Ops.t -> Ops.t
+(** [label u] is the instruction that marks a place in the list, where [u] says
+    which: a loop's {!Op.Range} for its start, and the label of its start for
+    its exit. A jump's first operand is what the label it jumps to marks. *)
+
+val is_label : Ops.t -> bool
+(** [is_label u] is [true] iff [u] is a {!label}. *)
+
+(** {1:lists Lists}
+
+    Selected instructions are listed ({!Linearizer.linearize}), and the list is
+    readied for allocation ({!t.pre_regalloc_matcher}). In a ready list:
+    - each node comes after its sources. The lines that run are calls, register
+      buffers, ranges and ends; the others state orders and constants;
+    - an instruction that returns a value has a register for it, and one that
+      reads flags stands just after the compare that sets them;
+    - a loop is the lines after an {!Op.Range} up to the last line that runs and
+      has it as a source, which reads and writes no register. Ended by an
+      {!Op.End}, it may run no trip, and is left from its first lines, before
+      one writes a register, as well as at its end. Ended by a jump back, it
+      runs once at least, and is left at its end alone;
+    - a virtual register is written before it is read, on every path;
+    - a physical register on a line of its own, such as an argument's, holds its
+      value from the start, so no line before may write it. One that no line
+      writes, such as a stack pointer, is no virtual register's choice;
+    - each instruction finds registers enough. Of two of its operands, or of two
+      of its results, the choices are apart, or one's are all among the other's.
+      Where it {{!t.is_two_address}writes over its first operand}, its first
+      result has more choices than there are other operands and results that may
+      take one of them. *)
+
+type linear_ctx = {
+  vregs : unit -> int;
+      (** The slot of a new virtual register, below every slot the list names.
+      *)
+  mutable stack_size : int;
+      (** The bytes of the frame: stack buffers, spilled registers and the
+          caller's registers. *)
+}
+(** The type for what the steps from a list of selected instructions to an
+    allocated one share. *)
+
+val linear_ctx : Ops.t list -> linear_ctx
+(** [linear_ctx lines] is the context of the list [lines], its frame empty. *)
+
+val with_registers :
+  linear_ctx -> (Ops.t -> Ops.t list) -> Ops.t -> Ops.t * Ops.t list
+(** [with_registers ctx choices u] is the instruction [u] with a virtual
+    register for each {!one_of} it defines, and with one that may take
+    [choices u] for a value it returns and has no register for. The lines in its
+    place are the compare whose flags it reads, if it does, then the
+    instruction. It is the rewrite of {!t.pre_regalloc_matcher} for every
+    instruction but a compare, which leaves its own place in the list. *)
+
+type lines := (linear_ctx, Ops.t * Ops.t list) Ops.Pattern_matcher.t
+(** Rewrites of a list's lines: the node its readers take for the line, and the
+    lines in its place ({!Codegen.line_rewrite}). *)
+
+(** {1:sets Instruction sets} *)
 
 type t = {
   pre_isel_matcher : (unit -> int, Ops.t) Ops.Pattern_matcher.t;
       (** The rewrites that ready a kernel for selection. Each call of their
           context is the slot of a new register or stack buffer, below every
-          {!Op.Buffer}'s slot and every slot given before. *)
+          {!Op.Buffer}'s slot and every slot given before. It is given kernels
+          whose register buffers are placed ({!place_register_buffers}). *)
   isel_matcher : (unit, Ops.t) Ops.Pattern_matcher.t;
       (** The rewrites that select instructions, after [pre_isel_matcher]. Both
           see a node before its sources, so that one instruction can take the
           place of several nodes. *)
+  pre_regalloc_matcher : lines;
+      (** The rewrites that make the list of selected instructions
+          {{!lists}ready}: each instruction that returns a value is given a
+          register ({!with_registers}), each loop its counter and jumps, and
+          each stack buffer its place in the frame. *)
+  is_two_address : Ops.t -> bool;
+      (** Whether the machine writes the first register an instruction defines
+          over its first operand. Where the two are given different registers,
+          [post_regalloc_matcher] copies the operand into the result's, which
+          none of the other operands is in. *)
+  assign_spill_slot : linear_ctx -> Ops.t -> int;
+      (** [assign_spill_slot ctx r] makes room in the frame for the physical
+          register [r], whole, and is its offset. *)
+  spill : int -> Ops.t -> Ops.t;
+      (** [spill slot r] is the instruction that stores the physical register
+          [r], whole, at [slot]. It sets no flag. *)
+  fill : int -> Ops.t -> Ops.t;
+      (** [fill slot r] is the instruction that reads [slot] into the physical
+          register [r], whole, whatever the type of the value there. It sets no
+          flag. *)
+  insert_linearized : linear_ctx -> Ops.t list -> Ops.t list;
+      (** [insert_linearized ctx lines] is the allocated list [lines] with the
+          instructions that enter and leave its frame, whose size is then known.
+      *)
+  post_regalloc_matcher : lines;
+      (** The rewrites from allocated lines to the machine's instructions: each
+          {!copy} becomes a move, or nothing where its two registers are one,
+          each instruction that writes its first operand is preceded by a move
+          where it needs one, and each loop's end becomes its jump back and the
+          label of its exit. *)
   asm : Ops.t -> Ops.t -> string;
       (** [asm prg lin] is the machine code of the {!Op.Program} [prg], whose
           instructions are the {!Op.Linear} [lin]. *)
 }
 (** The type for instruction sets. *)
+
+val register_of : Ops.t -> Ops.t option
+(** [register_of at] is the register buffer that the address [at] reaches, after
+    what [at] is ordered after, and [None] if [at] reaches memory or is no
+    address. Once {!place_register_buffers} has placed a kernel's buffers, it is
+    one register. *)
+
+val place_register_buffers : (unit -> int) -> Ops.t -> Ops.t
+(** [place_register_buffers slots sink] is the kernel [sink] with each of its
+    buffers in registers replaced, whatever its slot. One whose loads and stores
+    reach disjoint runs of its elements, each from a constant, becomes a buffer
+    for each run, which is one register; its accesses reach it from its first
+    element. Any other becomes a buffer in the kernel's frame, in
+    {!Dtype.Local} memory.
+
+    What a buffer in registers holds before its first store is unspecified,
+    wherever it is placed. [slots] is as {!t.pre_isel_matcher}'s context. *)
+
+val pre_isel_matcher : (unit -> int, Ops.t) Ops.Pattern_matcher.t
+(** [pre_isel_matcher] is the rewrites every instruction set readies a kernel
+    with. They name no instruction:
+    - a gated load or store of memory becomes one that is not, at the address
+      [where gate address slot], with [slot] a buffer of its own in the frame,
+      which a load finds its alternative in;
+    - a gated load of a register is the selection of its value or the
+      alternative, and a gated store stores the selection of the value or what
+      the register holds. *)

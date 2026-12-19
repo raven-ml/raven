@@ -1,0 +1,44 @@
+(** What register allocation must keep.
+
+    The checks know no instruction set, and hold a list against the list it was
+    allocated from:
+    - {b Values.} Each read finds the value its register held, by every path
+      through the loops, each run any number of times.
+    - {b Registers.} A register is one of its choices. What an instruction
+      writes is apart, over no operand it has yet to read, and in no physical
+      register whose own line comes later.
+    - {b Flags.} Only copies and fills stand between a compare and the line that
+      reads its flags.
+    - {b Evictions.} A value still to be read leaves its register, for a
+      definition or a fill, only where each register that could be taken holds
+      one too. Fills that end a loop put back what it started with, and are left
+      out. *)
+
+open Tolk
+
+exception Broken of string
+(** Raised on a list that breaks one of these, naming the line, counted from [0]
+    in the list before allocation. *)
+
+val checked : Isa.t -> Isa.t
+(** [checked isa] is [isa], whose lists are each checked once allocated. Give it
+    to a renderer to check each kernel a suite compiles. A kernel's list is
+    checked on the domain that compiles it, which raises {!Broken}. *)
+
+val allocate : Isa.t -> Ops.t list -> Ops.t list * Ops.t list
+(** [allocate isa lines] takes [lines], selected instructions, through the steps
+    of {!Tolk.Codegen.linearize}, checked. It is the list ready for allocation,
+    and the finished one. *)
+
+(** {1:check Checking a list} *)
+
+type move =
+  | Fill of int * Ops.t  (** A slot read into a physical register. *)
+  | Spill of int * Ops.t  (** A physical register stored in a slot. *)
+
+val check :
+  Isa.t -> move:(Ops.t -> move option) -> Ops.t list -> Ops.t list -> unit
+(** [check isa ~move before after] checks the allocated list [after] of
+    [before], whose fills and spills [move] names.
+
+    Raises {!Broken} if a check fails. *)

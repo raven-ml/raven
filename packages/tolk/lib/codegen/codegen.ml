@@ -931,19 +931,8 @@ let pm_linearize_cleanups =
             Some (st, [ mif; st; v Op.Endif ~src:[ mif ] ]));
       ])
 
-(* requires lst be toposorted. like graph rewrite, but for lines *)
 let line_rewrite lst m ctx =
-  let replaced = Tbl.create 64 in
-  let find x = Option.value (Tbl.find_opt replaced x) ~default:x in
-  List.concat_map
-    (fun u ->
-      let nu = replace u ~src:(List.map find (src u)) in
-      let ret, lines =
-        Option.value (Pattern_matcher.rewrite m ctx nu) ~default:(nu, [ nu ])
-      in
-      Tbl.replace replaced u ret;
-      lines)
-    lst
+  Linearizer.rewrite_lines (fun _ -> Pattern_matcher.rewrite m ctx) lst
 
 let linearize_cleanups lst = line_rewrite lst pm_linearize_cleanups ()
 
@@ -1072,16 +1061,26 @@ let select_instructions (isa : Isa.t) sink =
     decr slot;
     !slot
   in
-  sink
+  Isa.place_register_buffers slots sink
   |> rewrite_down slots isa.pre_isel_matcher
   |> rewrite_down () isa.isel_matcher
 
-let do_linearize info sink =
+let allocate_registers (isa : Isa.t) lines =
+  let ctx = Isa.linear_ctx lines in
+  let lines = line_rewrite lines isa.pre_regalloc_matcher ctx in
+  let lines = Regalloc.allocate isa ctx lines in
+  let lines = isa.insert_linearized ctx lines in
+  line_rewrite lines isa.post_regalloc_matcher ctx
+
+let do_linearize (ren : Renderer.t) info sink =
   let k = kernel_info sink in
   if setting Setting.debug >= 3 && k.applied_opts <> [] then
     Format.printf "%-25s opts: %a@." (function_name k) pp_opts k.applied_opts;
   let lines = linearize_cleanups (Linearizer.linearize sink) in
-  v Op.Program ~src:[ last lines; v Op.Linear ~src:lines ] ~arg:(Program info)
+  let sink = last lines in
+  let allocate isa = allocate_registers isa lines in
+  let lines = Option.fold ren.isa ~none:lines ~some:allocate in
+  v Op.Program ~src:[ sink; v Op.Linear ~src:lines ] ~arg:(Program info)
 
 let with_stage prg stage = replace prg ~src:(src prg @ [ stage ])
 
@@ -1187,7 +1186,7 @@ let linearized ?beam ?samples ?optimize ?lowered ast (ren : Renderer.t) =
       pack_args low info.params
     else low
   in
-  do_linearize info
+  do_linearize ren info
     (Option.fold ren.isa ~none:low ~some:(fun isa ->
          select_instructions isa low))
 

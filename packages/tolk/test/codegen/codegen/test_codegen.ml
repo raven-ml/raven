@@ -1869,7 +1869,19 @@ let stores_only see =
     same_graph ~msg:"the instructions" (Ops.nth prg 1) lin;
     String.concat "\n" (codes (Ops.src lin))
   in
-  { Isa.pre_isel_matcher = rules ready; isel_matcher = rules select; asm }
+  let nothing = Ops.Pattern_matcher.fold (fun () -> []) in
+  {
+    Isa.pre_isel_matcher = rules ready;
+    isel_matcher = rules select;
+    pre_regalloc_matcher = nothing;
+    is_two_address = (fun _ -> false);
+    assign_spill_slot = (fun _ _ -> 0);
+    spill = (fun _ r -> r);
+    fill = (fun _ r -> r);
+    insert_linearized = (fun _ lines -> lines);
+    post_regalloc_matcher = nothing;
+    asm;
+  }
 
 (* A renderer of the toy's target, which takes a kernel's arguments packed, and
    whose compiler keeps its programs in [table] and refuses to compile. *)
@@ -1905,10 +1917,10 @@ let selects_then_assembles () =
   let readied, rest = List.partition is_ready seen in
   equal (list step) ~msg:"readied first" seen (readied @ rest);
   equal step ~msg:"the sink readied first, below the registers' slots"
-    (Readied (Sink, -4))
+    (Readied (Sink, -5))
     (List.hd readied);
   equal (list int) ~msg:"each slot below the last"
-    (List.mapi (fun i _ -> -4 - i) readied)
+    (List.mapi (fun i _ -> -5 - i) readied)
     (List.map (function Readied (_, s) -> s | _ -> 0) readied);
   equal step ~msg:"the sink selected first" (Selected Sink) (List.hd rest);
   equal (list step) ~msg:"assembled once, last" [ Assembled ]
@@ -1926,6 +1938,55 @@ let in_four_sources () =
     (codes (Ops.src lin));
   equal string ~msg:"its listing" "st, st" (source prg);
   equal string ~msg:"its machine code" "st\nst" (Uops.binary_of prg)
+
+(* A list of instructions is readied line by line, given registers, given its
+   frame, then rewritten line by line, each step seeing the last one's lines:
+   each adds an instruction to the stores. *)
+let allocates_in_order () =
+  let first = ref true and steps = ref [] in
+  let mark name = Ops.ins ~dtype:Void (Ops.int 0) name [] in
+  let step name lines = steps := (name, codes lines) :: !steps in
+  let isa = stores_only ignore in
+  let readied (ctx : Isa.linear_ctx) m =
+    if not !first then None
+    else begin
+      first := false;
+      ctx.stack_size <- 8;
+      Some (m "u", [ mark "ready"; m "u" ])
+    end
+  in
+  let framed (ctx : Isa.linear_ctx) lines =
+    equal int ~msg:"one context" 8 ctx.stack_size;
+    step "frame" lines;
+    mark "enter" :: lines
+  in
+  let finished _ m =
+    if codes [ m "u" ] <> [ "enter" ] then None
+    else Some (m "u", [ m "u"; mark "finished" ])
+  in
+  let lines f =
+    let any = Ops.Upat.v ~op:Op.Set.all ~name:"u" () in
+    Ops.Pattern_matcher.(fold (fun () -> [ rule_ctx any f ]))
+  in
+  let isa =
+    {
+      isa with
+      pre_regalloc_matcher = lines readied;
+      insert_linearized = framed;
+      post_regalloc_matcher = lines finished;
+    }
+  in
+  let prg =
+    Codegen.linearize (through_register ()) (toy_renderer ~isa (fresh_table ()))
+  in
+  equal
+    (list (pair string (list string)))
+    ~msg:"the lines given a frame"
+    [ ("frame", [ "ready"; "st"; "st" ]) ]
+    !steps;
+  equal (list string) ~msg:"the program's instructions"
+    [ "enter"; "finished"; "ready"; "st"; "st" ]
+    (codes (Ops.src (Ops.nth prg 1)))
 
 (* Selection sees the one parameter that holds the kernel's packed arguments,
    and the program's estimates are its kernel's before selection. *)
@@ -2010,6 +2071,8 @@ let in_instructions =
         in_four_sources;
       test "selection follows the estimates and the packing of arguments"
         selects_packed;
+      test "a list is readied, given registers and a frame, then finished"
+        allocates_in_order;
       test "a load and a store in no order are refused before selection"
         unordered_is_refused;
       test "a load and a store in two loops in no order are refused"

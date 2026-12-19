@@ -7,8 +7,238 @@
 
 open Ops
 
+(* Registers *)
+
+let slot u = (param_arg_of u).slot
+let in_registers u = is Op.Buffer u && addrspace u = Some Dtype.Reg
+let reg slot = Shape.placeholder ~slot ~addrspace:Reg [ 1 ] Dtype.Uint64
+
+(* The name a virtual register goes by, whatever registers it may take. *)
+let virtual_ slot dtype = Shape.param ~addrspace:Reg slot dtype
+let one_of choices = v Op.Stack ~src:choices
+let vreg slot dtype choices = after (one_of choices) [ virtual_ slot dtype ]
+
+(* A virtual register where an instruction defines it: its choices after its
+   name. *)
+let is_vreg r = is Op.After r && is Op.Param (nth r 1)
+
+(* The registers an instruction defines are in its native code: the first, of
+   the type it returns, or that after the others. One given none has its type
+   there. *)
+let regs u =
+  match op u with
+  | Op.Buffer when in_registers u && slot u >= 0 -> [ u ]
+  | Op.Call when is Op.Native (body u) ->
+      let r = nth (body u) 0 in
+      let defined = if is Op.After r && not (is_vreg r) then src r else [ r ] in
+      let is_register r = is_vreg r || in_registers r || is Op.Stack r in
+      List.map (fun r -> if is Op.Cast r then nth r 0 else r) defined
+      |> List.filter is_register
+  | _ -> []
+
+let register_choices u =
+  List.filter_map
+    (fun r ->
+      if is_vreg r then Some (nth r 1, src (nth r 0))
+      else if in_registers r then Some (r, [ r ])
+      else None)
+    (regs u)
+
+let rec vdef u =
+  match op u with
+  | Op.After | Op.Cast | Op.Bitcast -> vdef (nth u 0)
+  | Op.Buffer when in_registers u && slot u < 0 ->
+      Some (virtual_ (slot u) (dtype u))
+  | _ -> ( match register_choices u with (r, _) :: _ -> Some r | [] -> None)
+
+let rdef u =
+  match vdef u with
+  | Some r when is Op.Buffer r -> r
+  | _ -> invalid_argf "a %s defines no physical register" (Op.name (op u))
+
+(* Instructions *)
+
+let code u =
+  match op u with
+  | Op.Call -> (
+      match arg (body u) with
+      | Native { code = Symbol code; _ } -> Some code
+      | _ -> None)
+  | _ -> None
+
+let copy_code = "copy"
+let label_code = "label"
+let copy ?reg u = ins ~regs:(Option.to_list reg) u copy_code []
+let label u = ins ~dtype:Void u label_code []
+let is_copy u = code u = Some copy_code
+let is_label u = code u = Some label_code
+
+(* Lists *)
+
+type linear_ctx = { vregs : unit -> int; mutable stack_size : int }
+
+let below us =
+  let lowest = ref (List.fold_left (fun lo u -> Int.min lo (slot u)) 0 us) in
+  fun () ->
+    decr lowest;
+    !lowest
+
+let linear_ctx lines =
+  let named u = Option.to_list (vdef u) @ List.map fst (register_choices u) in
+  { vregs = below (List.concat_map named lines); stack_size = 0 }
+
+(* The compare whose flags the instruction with these operands reads. *)
+let compare_of operands =
+  match List.rev operands with
+  | c :: _ when is Op.Call c && dtype c = Void && not (is_label c) -> Some c
+  | _ -> None
+
+let with_registers ctx choices u =
+  let new_ choices = vreg (ctx.vregs ()) (dtype u) choices in
+  let regs =
+    match regs u with
+    | [] when dtype u = Void -> []
+    | [] -> [ new_ (choices u) ]
+    | rs -> List.map (fun r -> if is Op.Stack r then new_ (src r) else r) rs
+  in
+  let operands = src_without_body u in
+  let u =
+    ins ~dtype:(dtype u) ~regs (List.hd operands)
+      (Option.get (code u))
+      (List.tl operands)
+  in
+  (u, Option.to_list (compare_of operands) @ [ u ])
+
+(* Register buffers *)
+
+let storage slots addrspace n dt =
+  Shape.placeholder ~slot:(slots ()) ~addrspace [ n ] dt
+
+(* The first [n] elements of [buf]. *)
+let first buf n =
+  let i32 n = cconst Int32 (`Int (Bigint.of_int n)) in
+  if n = 1 then index buf [ i32 0 ] else v Op.Shrink ~src:[ buf; i32 0; i32 n ]
+
+(* The register buffer an address reaches. *)
+let rec register_of at =
+  match op at with
+  | Op.Index | Op.Shrink | Op.Bitcast -> register_of (nth at 0)
+  | Op.After ->
+      let ordered buf = after buf (List.tl (src at)) in
+      Option.map ordered (register_of (nth at 0))
+  | _ -> if in_registers at then Some at else None
+
+(* An address as storage, below the effects it is ordered after, and where in it
+   the address starts, if that is a constant. *)
+let based at =
+  match op at with
+  | Op.Index | Op.Shrink ->
+      let i = nth at 1 in
+      (nth at 0, if is_literal i then Some (value i) else None)
+  | _ -> (at, Some (`Int Bigint.zero))
+
+(* The elements of [buf] that the address [at] reaches, as their first and their
+   number, if it states them. *)
+let window buf at =
+  match based at with
+  | base, Some (`Int start) when without_after base == buf ->
+      Some (Bigint.to_int start, Shape.max_numel at)
+  | _ -> None
+
+let rec disjoint = function
+  | (s0, n) :: ((s1, _) :: _ as rest) -> s0 + n <= s1 && disjoint rest
+  | _ -> true
+
+(* The windows of [buf] that [ats] reach, in order, if each states one and they
+   are disjoint. *)
+let windows buf ats =
+  let stated = List.filter_map (window buf) ats in
+  let ws = List.sort_uniq Stdlib.compare stated in
+  if List.compare_lengths stated ats = 0 && disjoint ws then ws else []
+
+(* What takes the place of the register buffer [buf] and of the addresses [ats]
+   that reach it: a register for each of their windows, or storage on the stack
+   where they have none. *)
+let place slots buf ats =
+  match windows buf ats with
+  | [] -> [ (buf, storage slots Local (Shape.max_numel buf) (dtype buf)) ]
+  | ws ->
+      let register (_, n) = storage slots Dtype.Reg n (dtype buf) in
+      let registers = List.map (fun w -> (w, register w)) ws in
+      let rec onto r u =
+        if u == buf then r else with_first u (onto r (nth u 0))
+      in
+      let place_at at =
+        let w = Option.get (window buf at) in
+        let r = List.assoc w registers in
+        (at, first (onto r (fst (based at))) (snd w))
+      in
+      (buf, snd (List.hd registers)) :: List.map place_at ats
+
+let place_register_buffers slots sink =
+  let nodes = toposort ~calls:Skip sink in
+  let reaching = Tbl.create 8 in
+  let reach at =
+    Option.iter
+      (fun buf -> Tbl.push reaching buf at)
+      (Option.map without_after (register_of at))
+  in
+  List.iter
+    (fun u -> if is Op.Load u || is Op.Store u then reach (nth u 0))
+    nodes;
+  let place buf = place slots buf (dedup_nodes (Tbl.listed reaching buf)) in
+  List.filter in_registers nodes
+  |> List.concat_map place
+  |> substitute ~calls:Skip ~pass:Fixed_point sink
+
+(* Gated accesses
+
+   A register has no address to select, so the value loaded or stored is
+   selected; memory is accessed at its address where the gate holds, and at a
+   slot of the stack elsewhere. *)
+
+let gated_load slots x =
+  let at = nth x 0 and alt = nth x 1 and gate = nth x 2 in
+  if Option.is_some (register_of at) then where gate (load at []) alt
+  else
+    let n = Shape.max_numel x in
+    let slot = first (storage slots Local n (dtype x)) n in
+    load (after (where gate at slot) [ store slot alt ]) []
+
+let gated_store slots x =
+  let at = nth x 0 and value = nth x 1 and gate = nth x 2 in
+  if Option.is_some (register_of at) then
+    store at (where gate value (load at []))
+  else
+    let n = Shape.max_numel value in
+    store (where gate at (first (storage slots Local n (dtype value)) n)) value
+
+let pre_isel_matcher =
+  let gated o rewrite =
+    let src = Upat.[ wild; wild; wild ] in
+    Pattern_matcher.rule_ctx (Upat.op o ~name:"x" ~src) (fun slots m ->
+        Some (rewrite slots (m "x")))
+  in
+  Pattern_matcher.(
+    v (fun () ->
+        [
+          gated Op.Load gated_load;
+          gated Op.Store gated_store;
+        ]))
+
+(* Instruction sets *)
+
+type lines = (linear_ctx, Ops.t * Ops.t list) Pattern_matcher.t
+
 type t = {
   pre_isel_matcher : (unit -> int, Ops.t) Pattern_matcher.t;
   isel_matcher : (unit, Ops.t) Pattern_matcher.t;
+  pre_regalloc_matcher : lines;
+  is_two_address : Ops.t -> bool;
+  assign_spill_slot : linear_ctx -> Ops.t -> int;
+  spill : int -> Ops.t -> Ops.t;
+  fill : int -> Ops.t -> Ops.t;
+  insert_linearized : linear_ctx -> Ops.t list -> Ops.t list;
+  post_regalloc_matcher : lines;
   asm : Ops.t -> Ops.t -> string;
 }

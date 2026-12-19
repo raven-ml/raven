@@ -1,0 +1,4 @@
+(test
+ (name test_isa)
+ (package tolk)
+ (libraries windtrap tolk tolk_test))

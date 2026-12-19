@@ -1,0 +1,468 @@
+open Tolk
+module Tbl = Ops.Tbl
+
+type machine = { general : int; vector : int }
+
+(* Registers *)
+
+let first_vector = 32
+
+(* Where the frame starts. No value may take it. *)
+let stack_pointer = Isa.reg 31
+let general m = List.init m.general Isa.reg
+let vector m = List.init m.vector (fun i -> Isa.reg (first_vector + i))
+
+let file m ~lanes dt =
+  if lanes > 1 || Dtype.is_float dt then vector m else general m
+
+(* The registers an instruction finds an operand in, or leaves its result in. *)
+let dividend = 0
+let count = 1
+let remainder = 2
+
+let general_but m taken =
+  List.filteri (fun i _ -> not (List.mem i taken)) (general m)
+
+(* Instructions *)
+
+let is = Ops.is
+let i32 n = Ops.int ~dtype:Int32 n
+let first u = List.hd (Ops.src_without_body u)
+let operands u = List.tl (Ops.src_without_body u)
+
+let name_and_lanes u =
+  match Option.map (String.split_on_char '.') (Isa.code u) with
+  | Some [ name; lanes ] -> (name, int_of_string lanes)
+  | Some [ name ] -> (name, 1)
+  | _ -> ("", 1)
+
+let name u = fst (name_and_lanes u)
+
+let imm u =
+  if Ops.is_literal (Ops.without_after u) then Ops.ins u "imm" [] else u
+
+let ins ?dtype ?regs ?(lanes = 1) u name srcs =
+  let code = if lanes > 1 then Printf.sprintf "%s.%d" name lanes else name in
+  Ops.ins ?dtype ?regs (imm u) code (List.map imm srcs)
+
+let cmp a b =
+  let b = if Ops.is_literal (Ops.without_after b) then b else imm b in
+  Ops.ins ~dtype:Void (imm a) "cmp" [ b ]
+
+let is_compare u = name u = "cmp"
+let select a b flags = Ops.ins (imm b) "sel" [ imm a; flags ]
+let reads_flags u = List.mem (name u) [ "sel"; "jge"; "jne" ]
+
+let is_two_address u =
+  List.mem (name u)
+    [ "SUB"; "XOR"; "AND"; "SHL"; "SHR"; "fma"; "sel"; "div"; "inc" ]
+
+let shift m op a b =
+  let others = Isa.one_of (general_but m [ count ]) in
+  let a = Isa.copy ~reg:others (imm a)
+  and b = Isa.copy ~reg:(Isa.one_of [ Isa.reg count ]) (imm b) in
+  Ops.ins ~regs:[ others ] a (Op.name op) [ b ]
+
+let div m a b =
+  let quotient = Isa.one_of [ Isa.reg dividend ]
+  and rest = Isa.one_of [ Isa.reg remainder ] in
+  let a = Isa.copy ~reg:quotient (imm a)
+  and divisor = Isa.one_of (general_but m [ dividend; remainder ]) in
+  let b = Isa.copy ~reg:divisor (imm b) in
+  Ops.ins ~regs:[ quotient; rest ] a "div" [ b ]
+
+let set m buf x =
+  let buf = Ops.without_after buf in
+  let dt = Ops.dtype buf and lanes = Shape.max_numel buf in
+  let slot = (Ops.param_arg_of buf).slot in
+  Isa.copy ~reg:(Isa.vreg slot dt (file m ~lanes dt)) (imm x)
+
+(* Selection *)
+
+let rec in_registers u =
+  match Ops.op u with
+  | Op.After | Op.Index | Op.Shrink -> in_registers (Ops.nth u 0)
+  | Op.Buffer -> Ops.addrspace u = Some Dtype.Reg
+  | _ -> false
+
+let is_storage u =
+  match Ops.addrspace u with Some (Global | Local) -> true | _ -> false
+
+let is_address u = (is Op.Index u || is Op.Shrink u) && is_storage (Ops.nth u 0)
+
+let address at =
+  if not (is_address at) then at
+  else
+    let buf = Ops.nth at 0 in
+    let size = Dtype.itemsize (Ops.dtype buf) in
+    Ops.ins ~dtype:Uint64 buf "lea" [ imm (Ops.nth at 1); i32 size ]
+
+let register_of at =
+  if is Op.Index at || is Op.Shrink at then Ops.nth at 0 else at
+
+let isel m u =
+  let dtype = Ops.dtype u and lanes = Shape.max_numel in
+  let same x name srcs = ins ~dtype ~lanes:(lanes u) x name srcs in
+  match (Ops.op u, Ops.src u) with
+  | Op.Param, _ when is_storage u ->
+      Some (Ops.ins ~dtype:Uint64 (i32 (Ops.param_arg_of u).slot) "arg" [])
+  | Op.Load, [ at ] when in_registers at -> Some (Isa.copy (register_of at))
+  | Op.Load, [ at ] -> Some (same (address at) "ld" [])
+  | Op.Store, [ at; x ] when in_registers at ->
+      let buf = register_of at in
+      let x = Ops.after (imm x) [ buf ] in
+      Some (Ops.after (Ops.v Op.Noop) [ set m buf x ])
+  | Op.Store, [ at; x ] ->
+      Some (ins ~dtype:Void ~lanes:(lanes x) (address at) "st" [ x ])
+  | Op.Index, [ x; i ] when not (in_registers x || is_storage x) ->
+      Some (Ops.ins ~dtype x "lane" [ i ])
+  | Op.Stack, x :: rest -> Some (same x "STACK" rest)
+  | Op.Where, [ c; a; b ] when is_address a || is_address b ->
+      Some (Ops.where c (address a) (address b))
+  | Op.Where, [ c; a; b ] when is Op.Cmplt c && lanes u = 1 ->
+      Some (select a b (cmp (Ops.nth c 0) (Ops.nth c 1)))
+  | Op.Mulacc, [ a; b; acc ] -> Some (same acc "fma" [ a; b ])
+  | ((Op.Shl | Op.Shr) as o), [ a; b ] when lanes u = 1 -> Some (shift m o a b)
+  | Op.Truncdiv, [ a; b ] when lanes u = 1 -> Some (Isa.copy (div m a b))
+  | Op.Cast, [ x ] when not (Ops.is_literal u) -> Some (same x "CAST" [])
+  | Op.Backedge, [ body; loop; again ] ->
+      let held = cmp again (Ops.bool ~dtype:Bool false) in
+      Some (Ops.ins ~dtype:Void loop "jne" [ body; held ])
+  | o, x :: rest when Op.Set.mem o Op.Set.alu -> Some (same x (Op.name o) rest)
+  | _ -> None
+
+(* Lists *)
+
+(* The registers the value of an instruction may take. *)
+let choices m u =
+  let lanes =
+    if Isa.is_copy u then Shape.max_numel (Ops.without_after (first u))
+    else snd (name_and_lanes u)
+  in
+  file m ~lanes (Ops.dtype u)
+
+(* A loop that counts starts from zero before its label, and leaves where its
+   count has reached its end. *)
+let start_loop m (ctx : Isa.linear_ctx) u =
+  let start = Isa.label u and dtype = Ops.dtype u in
+  if dtype = Void then (u, [ u; start ])
+  else
+    let reg = Isa.vreg (ctx.vregs ()) dtype (general m) in
+    let count = Ops.ins ~regs:[ reg ] (Ops.int ~dtype 0) "imm" [] in
+    let flags = cmp count (Ops.nth u 0) in
+    let leave = Ops.ins ~dtype:Void start "jge" [ flags ] in
+    (Ops.after count [ u ], [ count; u; start; flags; leave ])
+
+let end_loop u =
+  let count = Ops.nth u 1 in
+  let next = Ops.ins ~regs:(Isa.regs (Ops.nth count 0)) count "inc" [] in
+  let u = Ops.replace u ~src:[ Ops.nth u 0; Ops.nth count 1 ] in
+  (u, [ next; u ])
+
+let stack_buffer m (ctx : Isa.linear_ctx) u =
+  let reg = Isa.vreg (ctx.vregs ()) Uint64 (general m) in
+  let offset = [ i32 ctx.stack_size; i32 1 ] in
+  let bytes = Shape.max_numel u * Dtype.itemsize (Ops.dtype u) in
+  ctx.stack_size <- ctx.stack_size + bytes;
+  let at = Ops.ins ~dtype:Uint64 ~regs:[ reg ] stack_pointer "lea" offset in
+  (at, [ at ])
+
+let any = Ops.Upat.v ~op:Op.Set.all ~name:"u" ()
+
+let each f =
+  Ops.Pattern_matcher.(
+    fold (fun () -> [ rule_ctx any (fun ctx m -> f ctx (m "u")) ]))
+
+let before_allocation m ctx u =
+  match Ops.op u with
+  | Op.Buffer when not (in_registers u) -> Some (stack_buffer m ctx u)
+  | Op.Call when is_compare u -> Some (u, [])
+  | Op.Call -> Some (Isa.with_registers ctx (choices m) u)
+  | Op.Range -> Some (start_loop m ctx u)
+  | Op.End when is Op.After (Ops.nth u 1) -> Some (end_loop u)
+  | _ -> None
+
+let move u r = Ops.ins ~regs:[ r ] u "mov" []
+
+let after_allocation _ u =
+  match Ops.op u with
+  | Op.End ->
+      let start = Ops.nth u 1 in
+      let back = Ops.ins ~dtype:Void start "jmp" [] in
+      Some (u, [ back; Isa.label (Isa.label start) ])
+  | Op.Call when Isa.is_copy u ->
+      let r = Isa.rdef u in
+      let moved = move (first u) r in
+      Some (moved, if Isa.rdef (first u) == r then [] else [ moved ])
+  | Op.Call when is_two_address u && Isa.rdef (first u) != Isa.rdef u ->
+      let r = Isa.rdef u in
+      let over = Ops.cast r (Ops.dtype (first u)) in
+      let u' = Ops.replace u ~src:(Ops.body u :: over :: operands u) in
+      Some (u', [ move (first u) r; u' ])
+  | _ -> None
+
+(* The frame *)
+
+let offset n = Ops.int ~dtype:Int64 n
+let spill slot r = Ops.ins ~dtype:Void r "spill" [ offset slot ]
+let fill slot r = Ops.ins ~regs:[ r ] (offset slot) "fill" []
+
+let assign_spill_slot (ctx : Isa.linear_ctx) r =
+  let is_vector = (Ops.param_arg_of r).slot >= first_vector in
+  let slot = ctx.stack_size in
+  ctx.stack_size <- (slot + if is_vector then 32 else 8);
+  slot
+
+let in_frame (ctx : Isa.linear_ctx) lines =
+  Ops.ins ~dtype:Void (offset ctx.stack_size) "enter" [] :: lines
+
+let isa m : Isa.t =
+  {
+    pre_isel_matcher = Isa.pre_isel_matcher;
+    isel_matcher =
+      Ops.Pattern_matcher.(v (fun () -> [ rule any (fun b -> isel m (b "u")) ]));
+    pre_regalloc_matcher = each (before_allocation m);
+    is_two_address;
+    assign_spill_slot;
+    spill;
+    fill;
+    insert_linearized = in_frame;
+    post_regalloc_matcher = each after_allocation;
+    asm = (fun _ _ -> "");
+  }
+
+let renderer ?(wrap = Fun.id) m =
+  let code_for_op =
+    List.map
+      (fun o -> (o, fun _ _ -> ""))
+      Op.
+        [
+          Sqrt;
+          And;
+          Or;
+          Xor;
+          Shl;
+          Shr;
+          Neg;
+          Sub;
+          Fdiv;
+          Cmplt;
+          Cmpne;
+          Cmpeq;
+          Mulacc;
+          Max;
+        ]
+  in
+  Renderer.v ~name:"TOY" ~code_for_op ~vector_lanes:max_int
+    ~registers:{ count = m.vector; bytes = 32 }
+    ~render:(fun _ -> "")
+    ~isa:(wrap (isa m))
+    ~has_local:false ~global_max:[]
+    (Result.get_ok (Helpers.Target.of_string "TOY:TOY:toy"))
+
+(* Running lists *)
+
+exception Wrong of string
+
+let wrong fmt = Printf.ksprintf (fun s -> raise (Wrong s)) fmt
+
+type store = { slot : int; element : int; value : Dtype.value }
+
+(* The frame and each argument's storage are apart by more than any index. *)
+let apart = 1 lsl 40
+let frame = apart
+let argument slot = (slot + 2) * apart
+
+type state = {
+  inputs : (int * Dtype.value array) list;
+  registers : Dtype.value array Tbl.t;
+  memory : (int, Dtype.value) Hashtbl.t;
+  spilled : (int, Dtype.value array) Hashtbl.t;
+  mutable flags : Ops.t option; (* the compare that set them *)
+  mutable holds : bool;
+  mutable trace : store list;
+}
+
+let number n : Dtype.value = `Int (Bigint.of_int n)
+
+let defined : Dtype.const -> Dtype.value = function
+  | #Dtype.value as v -> v
+  | `Invalid -> wrong "an instruction computes no value"
+
+let int_of = function
+  | [| `Int z |] -> Bigint.to_int z
+  | _ -> wrong "an index or an address is no integer"
+
+let alu op dtype args =
+  defined (Ops.exec_alu op dtype (args : Dtype.value list :> Dtype.const list))
+
+let convert ~into from (x : Dtype.value) =
+  defined
+    (Interpreter.eval
+       (Ops.cast (Ops.const ~dtype:from (x :> Dtype.const)) into))
+
+let read st s =
+  let x = Ops.without_after s in
+  if Ops.is_literal x then [| defined (Ops.value x) |]
+  else
+    match Isa.vdef s with
+    | None -> wrong "an operand is in no register"
+    | Some r when r == stack_pointer -> [| number frame |]
+    | Some r -> (
+        match Tbl.find_opt st.registers r with
+        | Some x -> x
+        | None -> wrong "an instruction reads a register nothing wrote")
+
+let load st dtype at =
+  match Hashtbl.find_opt st.memory at with
+  | Some x -> x
+  | None -> (
+      let slot = (at / apart) - 2 in
+      let element = at mod apart / Dtype.itemsize dtype in
+      match List.assoc_opt slot st.inputs with
+      | Some xs when element < Array.length xs -> xs.(element)
+      | _ -> wrong "a load reads storage nothing wrote")
+
+let store st ~size at x =
+  Hashtbl.replace st.memory at x;
+  if at >= argument 0 then
+    let slot = (at / apart) - 2 and element = at mod apart / size in
+    st.trace <- { slot; element; value = x } :: st.trace
+
+(* What [u] returns. *)
+let compute st u srcs =
+  let dtype = Ops.dtype u and name, lanes = name_and_lanes u in
+  let each f =
+    let lane k x = if Array.length x = 1 then x.(0) else x.(k) in
+    [ Array.init lanes (fun k -> f (List.map (lane k) srcs)) ]
+  in
+  match (name, srcs) with
+  | ("mov" | "copy" | "imm"), [ x ] -> [ x ]
+  | "arg", [ slot ] -> [ [| number (argument (int_of slot)) |] ]
+  | "lea", [ base; i; size ] ->
+      [ [| number (int_of base + (int_of i * int_of size)) |] ]
+  | "ld", [ at ] ->
+      let at k = int_of at + (k * Dtype.itemsize dtype) in
+      [ Array.init lanes (fun k -> load st dtype (at k)) ]
+  | "fill", [ slot ] -> (
+      match Hashtbl.find_opt st.spilled (int_of slot) with
+      | Some x -> [ x ]
+      | None -> wrong "a fill reads a slot nothing wrote")
+  | "lane", [ x; i ] -> [ [| x.(int_of i) |] ]
+  | "STACK", xs -> [ Array.concat xs ]
+  | "inc", [ x ] -> [ [| alu Op.Add dtype [ x.(0); number 1 ] |] ]
+  | "sel", [ b; a; _ ] -> [ (if st.holds then a else b) ]
+  | "fma", [ _; _; _ ] ->
+      each (function
+        | [ acc; a; b ] -> alu Op.Mulacc dtype [ a; b; acc ]
+        | _ -> assert false)
+  | "div", [ a; b ] ->
+      let part op = [| alu op dtype [ a.(0); b.(0) ] |] in
+      [ part Op.Truncdiv; part Op.Truncmod ]
+  | "CAST", [ _ ] ->
+      let from = Ops.dtype (first u) in
+      each (fun xs -> convert ~into:dtype from (List.hd xs))
+  | _ -> (
+      match Op.of_string name with
+      | Ok op -> each (alu op dtype)
+      | Error _ -> wrong "no instruction is named %s" name)
+
+let keeps_flags u =
+  Isa.is_copy u || Isa.is_label u
+  || List.mem (name u) [ "mov"; "fill"; "spill"; "jge"; "jne"; "jmp" ]
+
+(* Runs the instruction [u], and is the label it jumps to, if it does. *)
+let step st ~allocated u =
+  let flags_of u = List.hd (List.rev (operands u)) in
+  if reads_flags u then
+    begin match st.flags with
+    | Some c when c == flags_of u -> ()
+    | _ -> wrong "%s reads the flags of another instruction" (name u)
+    end;
+  if not (keeps_flags u) then st.flags <- None;
+  let value s = if Ops.dtype s = Void then [||] else read st s in
+  let values u = List.map value (Ops.src_without_body u) in
+  match name u with
+  | "label" | "enter" -> None
+  | "jmp" -> Some (first u)
+  | "jge" -> if st.holds then None else Some (first u)
+  | "jne" -> if st.holds then Some (first u) else None
+  | "cmp" ->
+      let a, b =
+        match values u with
+        | [ a; b ] -> (a.(0), b.(0))
+        | _ -> wrong "a compare reads two values"
+      in
+      (* below for a count or a selection, and unlike for a condition *)
+      let op =
+        if a = `Bool true || a = `Bool false then Op.Cmpne else Op.Cmplt
+      in
+      st.flags <- Some u;
+      st.holds <- alu op Bool [ a; b ] = `Bool true;
+      None
+  | "st" ->
+      let at, x =
+        match values u with
+        | [ at; x ] -> (int_of at, x)
+        | _ -> wrong "a store reads an address and a value"
+      in
+      let size = Dtype.itemsize (Ops.dtype (Ops.nth u 2)) in
+      Array.iteri (fun k x -> store st ~size (at + (k * size)) x) x;
+      None
+  | "spill" ->
+      let slot =
+        match values u with [ _; s ] -> int_of s | _ -> assert false
+      in
+      Hashtbl.replace st.spilled slot (read st (first u));
+      None
+  | _ ->
+      let results = compute st u (values u) in
+      let written = List.map fst (Isa.register_choices u) in
+      if allocated then
+        begin if is_two_address u && Isa.rdef (first u) != Isa.rdef u then
+          wrong "%s does not write over its first operand" (name u)
+        end;
+      List.iter2 (Tbl.replace st.registers) written results;
+      None
+
+let run ?(inputs = []) lines =
+  let lines = Array.of_list lines in
+  let allocated = Array.exists (fun u -> name u = "enter") lines in
+  let st =
+    {
+      inputs;
+      registers = Tbl.create 64;
+      memory = Hashtbl.create 64;
+      spilled = Hashtbl.create 16;
+      flags = None;
+      holds = false;
+      trace = [];
+    }
+  in
+  (* Where each label is, by what it marks. A loop not yet lowered ends with its
+     jump back, and its exit after that. *)
+  let places = Tbl.create 16 in
+  Array.iteri
+    (fun i u ->
+      if Isa.is_label u then Tbl.replace places (first u) i
+      else if is Op.End u then
+        Tbl.replace places (Isa.label (Ops.nth u 1)) (i + 1))
+    lines;
+  let place mark =
+    match Tbl.find_opt places mark with
+    | Some i -> i
+    | None -> wrong "a jump has no label"
+  in
+  let rec go i =
+    if i < Array.length lines then
+      let u = lines.(i) in
+      let jump =
+        match Ops.op u with
+        | Op.Call -> step st ~allocated u
+        | Op.End -> Some (Ops.nth u 1)
+        | _ -> None
+      in
+      go (Option.fold jump ~none:(i + 1) ~some:place)
+  in
+  go 0;
+  List.rev st.trace

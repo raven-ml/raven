@@ -135,6 +135,18 @@ let linearize sink =
       order;
   order
 
+(* Like [graph_rewrite], for the lines of a list. *)
+let rewrite_lines f lines =
+  let replaced = Tbl.create 64 in
+  let find x = Option.value (Tbl.find_opt replaced x) ~default:x in
+  let rewrite i u =
+    let nu = replace u ~src:(List.map find (src u)) in
+    let ret, lines = Option.value (f i nu) ~default:(nu, [ nu ]) in
+    Tbl.replace replaced u ret;
+    lines
+  in
+  List.concat (List.mapi rewrite lines)
+
 (* Chaining loops *)
 
 (* There are three relationships between the loops x and y: nested, when ending

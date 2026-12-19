@@ -14,6 +14,8 @@
   cores
   clang
   kernel_calls
+  toy
+  allocation
   workers)
  (wrapped false)
  (libraries
@@ -81,12 +83,14 @@
 
 (tests
  (names
+  test_allocation
   test_golden
   test_interpreter
   test_kernel_graphs
   test_tensors
   test_uops)
  (modules
+  test_allocation
   test_golden
   test_interpreter
   test_kernel_graphs

@@ -43,6 +43,15 @@ val linearize : Ops.t -> Ops.t list
     Under {!Setting.debug_linearize}, each node is printed on standard output
     with its position, operation, ranges and priority. *)
 
+val rewrite_lines :
+  (int -> Ops.t -> (Ops.t * Ops.t list) option) -> Ops.t list -> Ops.t list
+(** [rewrite_lines f lines] is the list [lines], where each node comes after its
+    sources, with each line [u] replaced by [f]'s. With [i] the position of [u]
+    in [lines] and [u'] the node [u] on its rewritten sources, [f i u'] is the
+    node that later lines read in place of [u] and the lines that take its
+    place, or [None] to keep [u']. A node may be a line more than once: later
+    lines read what its last one became. *)
+
 (** {1:cfg Chaining loops} *)
 
 val add_control_flow : Ops.t -> Ops.t
