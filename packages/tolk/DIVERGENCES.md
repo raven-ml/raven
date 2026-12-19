@@ -8333,10 +8333,10 @@ A division by zero was defined. tinygrad's codegen guards the divisor
 - **tinygrad:** `runtime/support/compiler_cpu.py`
   (`ClangCompiler.compile`, which compiles the source alone).
 - **tolk:** `Compiler_cpu.clang` (`half_conversions`, `converts_halves`).
-- **Differs:** for an x86_64 processor without F16C, each object whose
-  source names `__fp16` or `_Float16` defines `__extendhfsf2` and
-  `__truncsfhf2`, the conversions between halves and floats Clang calls
-  there, rounding to nearest with ties to even. The rendered source is
+- **Differs:** for an x86_64 processor without F16C and a riscv64 one without
+  Zfhmin, each object whose source names `__fp16` or `_Float16` defines
+  `__extendhfsf2` and `__truncsfhf2`, the conversions between halves and floats
+  Clang calls there, rounding to nearest with ties to even. The rendered source is
   unchanged; the conversions follow it at compile, and a source's length
   class counts without them. A widened NaN is made quiet, as F16C's and
   arm64's conversions make it. Every half kernel the Clang renderer writes
@@ -11908,3 +11908,30 @@ follows it, a shrink of several axes included, which neither proves per axis.
   processors trap on.
 - **Reason:** (b): `Rune.jit` on a riscv64 host without Clang.
 - **Pinned by:** the Riscv64 suite, every test.
+
+## D641. A riscv64 kernel is compiled without relaxation or jump tables
+
+- **tinygrad:** `runtime/support/compiler_cpu.py`: `-march=rv64g` alone, whose
+  objects hold a relocation that lets a linker shorten each address and call,
+  and two for each entry of a jump table, whose difference it is.
+- **tolk:** `Compiler_cpu`: `-mno-relax` and `-fno-jump-tables` too.
+- **Differs:** the object holds the relocations that fill in an address, which
+  are those `Rig.Image.load` links, and no other.
+- **Reason:** (b): `Rune.jit` on a riscv64 host.
+- **Pinned by:** `Tolk.Compiler_cpu › flags › another machine under LLVM 18
+  takes its own arguments alone:` (its riscv64 row) and `objects › a switch on
+  riscv64 takes no relocation rig does not link`.
+
+## D642. A riscv64 kernel names no extension its Clang refuses
+
+- **tinygrad:** `runtime/support/compiler_cpu.py`: the arch's features as they
+  are, in `-march`.
+- **tolk:** `Compiler_cpu.flags` (`fixed`, `unnamed_extensions`).
+- **Differs:** `-march` leaves out `zvfhmin` under LLVM 17, and `zvfh` too under
+  LLVM 16, Apple's Clang and one of unknown release, which end a compile that
+  names them. Vectors of halves are computed lane by lane there, by Zfh or
+  Zfhmin, with the same values.
+- **Reason:** (b): `Rune.jit` under Clang 16 and 17 on a riscv64 host whose
+  processor has Zvfh, which its arch states.
+- **Pinned by:** `Tolk.Compiler_cpu › flags › a riscv64 arch's half vectors are
+  named to a Clang that has them:`.

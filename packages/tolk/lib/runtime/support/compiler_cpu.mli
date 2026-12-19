@@ -33,7 +33,8 @@ val clang : string -> Renderer.Compiler.t
     - each [FEATURE] is an instruction set extension to enable, or to disable if
       it starts with [-]. On [riscv64] features cannot be disabled: each is an
       extension that the processor model gains, and Clang rejects an [arch] with
-      a [-FEATURE];
+      a [-FEATURE]. [zvfh] and [zvfhmin] are left out for a Clang that does not
+      know them ({!flags});
     - a [FEATURE] [tune=MODEL] instead tunes the code for the processor model
       [MODEL], [native] for the host's, as in ["x86_64,x86-64-v3,tune=native"]:
       it chooses among the instructions [CPU] and the features allow, and never
@@ -42,34 +43,37 @@ val clang : string -> Renderer.Compiler.t
     Objects are ELF, optimized at [-O2] and position independent. Math functions
     do not set [errno], so that a square root is one instruction. Clang fuses
     only the multiply-adds the source writes ([-ffp-contract=off]), and rounds
-    each other product and sum to its type. For an x86_64 processor without
-    F16C, which converts no half in hardware, each object whose source names a
-    16-bit float type, [__fp16] or [_Float16], defines the conversions between
-    halves and floats that Clang calls ([__extendhfsf2] and [__truncsfhf2]):
-    IEEE's, rounding to nearest with ties to even, with subnormals and
-    infinities, and a NaN made quiet with the high bits of its payload, as the
-    processors' conversions make it. A source that holds a half without naming
-    either type, as through a [_Float16] literal or built-in alone, names one,
-    as in a declaration, to have them; otherwise its object refers to them
-    undefined. On [arm64] the register [x18] is left alone, since macOS and
-    Windows clobber it, and LLVM's interleaved load combine, which combines
-    loads that shuffles put together into wide loads, is off, since its time
-    grows much faster than the lanes of a vector gathered from loads; the
-    compiler proper receives [-mllvm -disable-interleaved-load-combine]. Loop
-    idiom recognition, which replaces a loop by the library call or table it
-    computes, is off, since the source makes no such call and under LLVM 22 and
-    23 its time grows exponentially with a chain of selections that each read
-    the last twice; the compiler proper receives
-    [-mllvm -disable-loop-idiom-all]. Under a Clang of LLVM 18, 19 or 20, and
-    under Apple's Clang 17 for [x86_64], the straight-line vectorizer, which
-    packs independent scalar operations into vectors, is off, since it writes
-    invalid code or wrong values for some packed integer lanes. Under a Clang
-    before LLVM 23, under Apple's and under one of unknown release, AVX-512 is
-    off for [x86_64] ({!flags}). Where Clang keeps it on all the same for
-    [native], as LLVM 21 does on a processor that states AVX10.1, [native] is
-    the processor Clang resolves it to, by name, without AVX-512 and without the
-    features the host has beyond that processor's; where it keeps it on for an
-    AVX10.1 that [arch] names, a compile raises
+    each other product and sum to its type. For an x86_64 processor without F16C
+    or a riscv64 one without Zfhmin, which convert no half in hardware, each
+    object whose source names a 16-bit float type, [__fp16] or [_Float16],
+    defines the conversions between halves and floats that Clang calls
+    ([__extendhfsf2] and [__truncsfhf2]): IEEE's, rounding to nearest with ties
+    to even, with subnormals and infinities, and a NaN made quiet with the high
+    bits of its payload, as the processors' conversions make it. A source that
+    holds a half without naming either type, as through a [_Float16] literal or
+    built-in alone, names one, as in a declaration, to have them; otherwise its
+    object refers to them undefined. On [arm64] the register [x18] is left
+    alone, since macOS and Windows clobber it, and LLVM's interleaved load
+    combine, which combines loads that shuffles put together into wide loads, is
+    off, since its time grows much faster than the lanes of a vector gathered
+    from loads; the compiler proper receives
+    [-mllvm -disable-interleaved-load-combine]. On [riscv64] an object holds no
+    relocation that lets a linker shorten its code ([-mno-relax]) and no jump
+    table, whose entries are relocations of their own ([-fno-jump-tables]), so
+    that a link only fills in addresses. Loop idiom recognition, which replaces
+    a loop by the library call or table it computes, is off, since the source
+    makes no such call and under LLVM 22 and 23 its time grows exponentially
+    with a chain of selections that each read the last twice; the compiler
+    proper receives [-mllvm -disable-loop-idiom-all]. Under a Clang of LLVM 18,
+    19 or 20, and under Apple's Clang 17 for [x86_64], the straight-line
+    vectorizer, which packs independent scalar operations into vectors, is off,
+    since it writes invalid code or wrong values for some packed integer lanes.
+    Under a Clang before LLVM 23, under Apple's and under one of unknown
+    release, AVX-512 is off for [x86_64] ({!flags}). Where Clang keeps it on all
+    the same for [native], as LLVM 21 does on a processor that states AVX10.1,
+    [native] is the processor Clang resolves it to, by name, without AVX-512 and
+    without the features the host has beyond that processor's; where it keeps it
+    on for an AVX10.1 that [arch] names, a compile raises
     {!Renderer.Compiler.Compile_error} saying so. On x86_64 Windows the stack is
     not probed, since rig commits a thread's stack before it runs linked code,
     and nothing is kept below the stack pointer, which Windows may write. A
@@ -146,8 +150,14 @@ val flags : version:string -> string -> string list
     {!clang} then compiles [native] for the processor it resolves to, by name,
     and nothing for an [arch] that names AVX10.1, whose
     {!Renderer.Compiler.Compile_error} says to name a processor or level without
-    the [avx10.1] feature, or to use LLVM 22 or later. LLVM 23 and later and any
-    other machine take [arch]'s arguments alone.
+    the [avx10.1] feature, or to use LLVM 22 or later. LLVM 23 and later take an
+    x86_64 [arch]'s arguments alone.
+
+    A riscv64 [arch]'s arguments leave out [zvfhmin] under LLVM 17, and [zvfh]
+    too under LLVM 16, which refuse an [arch] that names them, under Apple's
+    Clang and under one whose [version] names no release. The code then computes
+    vectors of halves lane by lane, with the same values. Any other machine takes
+    [arch]'s arguments alone.
 
     Raises [Invalid_argument] as {!clang} does. *)
 

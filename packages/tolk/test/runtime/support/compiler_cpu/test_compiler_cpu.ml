@@ -765,6 +765,35 @@ let arch =
 
 (* Objects *)
 
+(* A function that Clang compiles into a jump through a table where it may. *)
+let cases_of_six =
+  {|void h(int);
+void f(int c, int x) {
+  switch (c) {
+    case 0: h(x + 1); break;
+    case 1: h(x * 3); break;
+    case 2: h(x ^ 7); break;
+    case 3: h(x - 9); break;
+    case 4: h(x << 2); break;
+    case 5: h(x / 5); break;
+  }
+}
+|}
+
+(* The types of relocation that rig links for riscv64 (Rig, "Linking"):
+   R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_PCREL_HI20 and
+   R_RISCV_PCREL_LO12_I. *)
+let linked_on_riscv64 = [ 18; 19; 23; 24 ]
+
+let riscv64_relocations () =
+  let obj = compile "riscv64,rv64gc" cases_of_six in
+  let o = require_ok (Rig_elf.of_string obj) in
+  let kinds = List.map (fun (r : Rig_elf.relocation) -> r.kind) o.relocations in
+  equal (list int) []
+    (List.filter
+       (fun k -> not (List.mem k linked_on_riscv64))
+       (List.sort_uniq compare kinds))
+
 let objects =
   group "objects"
     [
@@ -850,37 +879,40 @@ let objects =
           let here = ccache_off (fun () -> compile arch add) in
           chdir (temp_dir ());
           equal string here (ccache_off (fun () -> compile arch add)));
+      test "a switch on riscv64 takes no relocation rig does not link"
+        riscv64_relocations;
     ]
 
 (* Half conversions, run from a program for x86-64's baseline, which has no
-   F16C. *)
+   F16C. RV64GC has no Zfhmin. *)
 
-let rounded_half =
-  "_Float16 narrowed(float x) { return (_Float16)x; }\n"
+let rounded_half = "_Float16 narrowed(float x) { return (_Float16)x; }\n"
 
-(* A bfloat16 copied as it is stored, which every Clang compiles: [__bf16]
-   names neither half type. *)
+(* A bfloat16 copied as it is stored, which every Clang compiles: [__bf16] names
+   neither half type. *)
 let bfloat16_copy =
   "void copy(__bf16 *restrict a, const __bf16 *restrict b) { *a = *b; }\n"
 
 let half_conversions =
   group "half conversions"
     [
-      (* objdump -d labels the functions an object defines, and names no
-         symbol a call refers to without -r: a mention of the conversion is
-         its definition. *)
+      (* objdump -d labels the functions an object defines, and names no symbol
+         a call refers to without -r: a mention of the conversion is its
+         definition. *)
       cases
-        "an object for a processor without F16C defines the conversions iff \
-         its source names __fp16 or _Float16"
+        "an object for a processor without F16C or Zfhmin defines the \
+         conversions iff its source names __fp16 or _Float16"
         ~id:fst
         [
-          ("add", (add, false));
-          ("half_casts", (half_casts, true));
-          ("rounded_half", (rounded_half, true));
-          ("bfloat16_copy", (bfloat16_copy, false));
+          ("add", (x86, add, false));
+          ("half_casts", (x86, half_casts, true));
+          ("rounded_half", (x86, rounded_half, true));
+          ("bfloat16_copy", (x86, bfloat16_copy, false));
+          ("add on riscv64", ("riscv64,rv64gc", add, false));
+          ("rounded_half on riscv64", ("riscv64,rv64gc", rounded_half, true));
         ]
-        (fun (_, (src, defined)) ->
-          let text = disassembly x86 src in
+        (fun (_, (arch, src, defined)) ->
+          let text = disassembly arch src in
           equal ~msg:text (list string)
             (if defined then [ "extendhfsf2"; "truncsfhf2" ] else [])
             (named [ "extendhfsf2"; "truncsfhf2" ] text));
@@ -1731,10 +1763,31 @@ let flags =
               "-mcpu=generic+fp16";
             ] );
           ( "riscv64,rv64g,c",
-            [ "--target=riscv64-none-unknown-elf"; "-march=rv64g_c" ] );
+            [
+              "--target=riscv64-none-unknown-elf";
+              "-march=rv64g_c";
+              "-mno-relax";
+              "-fno-jump-tables";
+            ] );
         ]
         (fun (arch, expected) ->
           equal (list string) expected (Compiler_cpu.flags ~version:llvm18 arch));
+      (* LLVM's RISCVISAInfo.cpp: 16.0.0 has zvfh as experimental and no
+         zvfhmin, 17.0.1 zvfh alone, and 18.1.0 both. *)
+      cases "a riscv64 arch's half vectors are named to a Clang that has them:"
+        ~id:fst
+        [
+          ("clang version 16.0.6", "rv64gc_v_zfhmin_zvl256b");
+          ("clang version 17.0.6", "rv64gc_v_zfhmin_zvfh_zvl256b");
+          ("clang version 18.1.8", "rv64gc_v_zfhmin_zvfh_zvfhmin_zvl256b");
+          ("Debian clang version 19.1.7", "rv64gc_v_zfhmin_zvfh_zvfhmin_zvl256b");
+          ("Apple clang version 17.0.0", "rv64gc_v_zfhmin_zvl256b");
+          ("", "rv64gc_v_zfhmin_zvl256b");
+        ]
+        (fun (version, march) ->
+          mem string ("-march=" ^ march)
+            (Compiler_cpu.flags ~version
+               "riscv64,rv64gc,v,zfhmin,zvfh,zvfhmin,zvl256b"));
       cases "a tune field tunes, after the processor and its features:" ~id:fst
         [
           ( "x86_64,x86-64-v3,tune=native",

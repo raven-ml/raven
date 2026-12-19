@@ -20,6 +20,7 @@ let compiles_for_its_arch () =
   let processor =
     match String.split_on_char '+' (Rig.arch h) with
     | "arm64" :: features -> "generic" :: features
+    | "riscv64" :: features -> "rv64gc" :: features
     | level :: features when Rig.instruction_set h = "x86_64" ->
         level :: features
     | _ -> fail ("an arch this test has no target for: " ^ Rig.arch h)

@@ -278,6 +278,16 @@ let avx512_off = function
   | Some (Llvm r) when r >= 23 -> []
   | Some (Llvm _ | Apple _) | None -> [ "-mno-avx512f" ]
 
+(* The extensions of riscv64 that a Clang refuses by name: LLVM 17 has no
+   [zvfhmin], and LLVM 16 has [zvfh] as an experiment alone (RISCVISAInfo.cpp).
+   Vectors of halves are then computed lane by lane, by what [zfh] or [zfhmin]
+   gives. A Clang of unknown release, and Apple's, which numbers its own, are
+   taken as LLVM 16. *)
+let unnamed_extensions = function
+  | Some (Llvm r) when r >= 18 -> []
+  | Some (Llvm 17) -> [ "zvfhmin" ]
+  | Some (Llvm _ | Apple _) | None -> [ "zvfh"; "zvfhmin" ]
+
 (* The machine of [arch] and the flags that make Clang compile for it: its
    triple, processor and features, and the processor it tunes for. *)
 let selection arch =
@@ -302,7 +312,14 @@ let selection arch =
         ]
     | "riscv64" ->
         let cpu = if cpu = "native" then "rv64g" else cpu in
-        [ "-march=" ^ String.concat "_" (cpu :: feats) ]
+        (* Relaxation leaves the linker to shorten the code, and a jump table to
+           subtract two addresses, each by relocations of its own. rig's link
+           only fills in addresses. *)
+        [
+          "-march=" ^ String.concat "_" (cpu :: feats);
+          "-mno-relax";
+          "-fno-jump-tables";
+        ]
     | _ -> invalid_arg (Printf.sprintf "unsupported arch: '%s'" machine)
   in
   (* An object for x86_64 Windows calls by Windows' convention, the convention
@@ -326,7 +343,16 @@ let selection arch =
 
 (* The flags of a [selection] for a Clang of release [release]. *)
 let fixed ~release (machine, flags) =
-  if machine = "x86_64" then flags @ avx512_off release else flags
+  match machine with
+  | "x86_64" -> flags @ avx512_off release
+  | "riscv64" ->
+      let is_named e = not (List.mem e (unnamed_extensions release)) in
+      let name flag =
+        String.split_on_char '_' flag
+        |> List.filter is_named |> String.concat "_"
+      in
+      List.map name flags
+  | _ -> flags
 
 let flags ~version arch =
   fixed ~release:(stated_release version) (selection arch)
@@ -572,11 +598,11 @@ let per_clang f =
         r
 
 (* The conversions between halves and floats that Clang calls where an x86_64
-   processor has no F16C, which compiler-rt defines and no library of the
-   process holds: rounded to nearest, ties to even, a subnormal half's value
-   exact in a float, and a NaN made quiet with its payload's high bits, as F16C
-   and arm64's conversions make it. Clang passes a half in a vector register, as
-   a [_Float16]. *)
+   processor has no F16C, or a riscv64 one no Zfhmin, which compiler-rt defines
+   and no library of the process holds: rounded to nearest, ties to even, a
+   subnormal half's value exact in a float, and a NaN made quiet with its
+   payload's high bits, as F16C and arm64's conversions make it. Clang passes a
+   half in a vector register, as a [_Float16]. *)
 let half_conversions =
   {|
 __attribute__((visibility("hidden"))) float __extendhfsf2(_Float16 x) {
@@ -625,11 +651,15 @@ let names_half src =
   List.exists (fun t -> String.includes ~affix:t src) half_types
 
 (* Whether an object for [arch] defines {!half_conversions} where its source
-   names a half type: an x86_64 processor without F16C, or a Clang that does not
-   run. *)
+   names a half type: an x86_64 processor without F16C, a riscv64 one without
+   Zfhmin, or a Clang that does not run. *)
 let converts_halves =
   per_clang @@ fun cc selected ->
-  fst selected = "x86_64" && not (defines (macros cc selected) "__F16C__")
+  let lacks macro = not (defines (macros cc selected) macro) in
+  match fst selected with
+  | "x86_64" -> lacks "__F16C__"
+  | "riscv64" -> lacks "__riscv_zfhmin"
+  | _ -> false
 
 (* Whether [macros], of what Clang compiles an x86_64 [selected] for, have no
    [_Float16] since they lack SSE2: a kernel converts its halves with it, and an

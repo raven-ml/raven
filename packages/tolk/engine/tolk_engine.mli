@@ -32,9 +32,10 @@ val target : Rig.t -> Helpers.Target.t
     ({!Rig.runs_on_host}), such as a {!Rig.software} device, run host programs:
     device ["CPU"], a renderer, and architecture its host's
     {!Rig.instruction_set} with the processor and the features its host's
-    {!Rig.arch} names: an x86-64 level, as in ["x86_64,x86-64-v3,avxvnni"], and
-    on arm64 [generic], the base architecture, as in ["arm64,generic,fp16"], so
-    that a program runs on every host that runs code of its arch.
+    {!Rig.arch} names: an x86-64 level, as in ["x86_64,x86-64-v3,avxvnni"]; on
+    arm64 [generic], the base architecture, as in ["arm64,generic,fp16"]; on
+    riscv64 [rv64gc], as in ["riscv64,rv64gc,v,zba"]. So a program runs on every
+    host that runs code of its arch.
 
     Where {!Tolk.Setting.machine_code} is set, an x86-64 host's renderer is
     ["X86"], {!Tolk.X86.renderer}, and an arm64 one's ["ARM64"],

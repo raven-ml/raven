@@ -24,7 +24,8 @@ let vendor d =
 (* A host compiles for its arch: on x86-64 its level, which Clang takes as its
    processor, and on arm64 its base architecture, Clang's [generic], with the
    features its arch names, which Clang names alike: "arm64+fp16" compiles as
-   "arm64,generic,fp16". This machine's host tunes for its own processor,
+   "arm64,generic,fp16", and on riscv64 rv64gc with its extensions, as
+   "riscv64,rv64gc,v,zba". This machine's host tunes for its own processor,
    which allows no instruction its arch lacks. *)
 let target d =
   let host_code = Rig.equal (Rig.host_of d) d || Rig.runs_on_host d in
@@ -48,7 +49,10 @@ let target d =
       let named = String.split_on_char '+' (Rig.arch host) in
       let cpu =
         String.concat ","
-          (if machine = "x86_64" then named else "generic" :: List.tl named)
+          (match machine with
+          | "x86_64" -> named
+          | "riscv64" -> "rv64gc" :: List.tl named
+          | _ -> "generic" :: List.tl named)
       in
       let in_instructions =
         match machine with
