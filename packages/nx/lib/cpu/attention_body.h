@@ -148,7 +148,8 @@ static T F(lanes_sum)(const T *s, int n) {
    maximum across its lanes, an exp and a sum, overlaps the other rows'
    where a row's steps in turn ran them one after another. A row's
    weights take exp's near function where no difference to its maximum
-   lies past exp's near test, which gives the kind's bits (nx_kinds.h),
+   but a hidden pair's -inf, whose weight is +0, lies past exp's near
+   test, which gives the kind's bits (nx_kinds.h),
    as the rows' runs of exp take it (rows.c). On two performance cores of
    fudge Whisper tiny's encoder shape, 6 heads of 1500 queries and keys of
    64 dimensions, took 17.9 ms with each row's steps in turn, 16.3 in
@@ -171,12 +172,13 @@ static void F(updates)(F(scratch) *x, int rows, int nk) {
     int big = 0;
     for (int j = 0; j < nk; j++) {
       s[j] = s[j] - m;
-      big |= EXP_BIG(s[j]);
+      big |= EXP_BIG(s[j]) & (s[j] != -INFINITY);
     }
     if (big)
       for (int j = 0; j < nk; j++) s[j] = EXP(s[j]);
     else
-      for (int j = 0; j < nk; j++) s[j] = EXP_NEAR(s[j]);
+      for (int j = 0; j < nk; j++)
+        s[j] = s[j] == -INFINITY ? 0 : EXP_NEAR(s[j]);
   }
   for (int i = 0; i < rows; i++) {
     if (mx[i] == -INFINITY) continue;
@@ -262,10 +264,19 @@ static void F(unit)(att *c, F(scratch) *x, int64_t u) {
     /* Visibility: the mask program's output 0, head by head, of keys the
        kernel reads. */
     if (mask) {
+      const uint8_t *visible =
+          c->visible != NULL
+              ? c->visible + (tile * c->blocks + k) * c->tr * KEYS
+              : NULL;
       for (int hh = 0; hh < nh; hh++) {
         int64_t p = (((b * c->hq + h0 + hh) * c->tq + i0) * c->tk) + j0;
-        nx_cpu_prog_terms(c->prog, &c->pl, 0, p, 1, nk, c->tk, nt,
-                          x->vis + hh * nt * nk);
+        if (visible == NULL)
+          nx_cpu_prog_terms(c->prog, &c->pl, 0, p, 1, nk, c->tk, nt,
+                            x->vis + hh * nt * nk);
+        else
+          for (int i = 0; i < nt; i++)
+            memcpy(x->vis + (hh * nt + i) * nk, visible + i * KEYS,
+                   (size_t)nk);
       }
       if (!all)
         for (int i = 0; i < rows; i++)

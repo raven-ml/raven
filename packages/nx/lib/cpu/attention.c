@@ -112,6 +112,8 @@
    association: a row's blocks start at multiples of it. */
 #define ROWS 64
 #define KEYS 64
+/* The most bytes a shared mask's output is kept in for the units. */
+#define VISIBLE_BYTES (1 << 20)
 
 /* The door's operands, in order: o, lse, q, k, v, then the page table where
    paged, its rows, the lengths and the starts where given, then the
@@ -165,6 +167,9 @@ typedef struct {
   /* Classes of a tile's blocks where every lead index and head's are one
      (shared), else NULL. */
   uint8_t *cls;
+  /* The mask's output 0 at each mixed block of each tile, its rows KEYS
+     apart, where [cls] is and it fits VISIBLE_BYTES, else NULL. */
+  uint8_t *visible;
   int64_t kd, vd; /* the keys' and values' steps along their dimension */
   nx_cpu_gemv gemv;
   nx_cpu_kernel pv;
@@ -427,6 +432,9 @@ static void shared(int64_t lo, int64_t hi, int worker, void *ctx) {
         int n = 0;
         for (int j = 0; j < nt * nk; j++) n += vis[j] != 0;
         cls = n == 0 ? HIDDEN : n == nt * nk ? SHOWN : MIXED;
+        for (int i = 0; cls == MIXED && c->visible != NULL && i < nt; i++)
+          memcpy(c->visible + ((t * c->blocks + k) * c->tr + i) * KEYS,
+                 vis + i * nk, (size_t)nk);
       }
       c->cls[t * c->blocks + k] = (uint8_t)cls;
     }
@@ -1071,17 +1079,20 @@ value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
   double bytes = 0;
   for (int i = 0; i < n; i++) bytes += nx_cpu_bytes(&a[i]);
   cost += NX_CPU_STRIDED_COST * bytes;
+  /* A mask every lead index and head share is classed once per tile and
+     block, at most its pairs at one lead index and head run. */
+  int share = g != NULL && c.mask && units > c.tiles && c.blocks > 0 &&
+              shared_mask(&c, g, loads, nl);
+  /* Ranges class blocks without running the mask, which a shared mask's
+     one tile and block runs once anyway. */
   int classed = rg != NULL && c.blocks > 0 &&
+                !(share && c.tiles * c.blocks == 1) &&
                 nx_cpu_prog_ins(rg) == 2 * (nl + 1) + 2 * r &&
                 nx_cpu_prog_outs(rg) == 2 &&
                 nx_cpu_prog_out(rg, 0) == NX_BOOL &&
                 nx_cpu_prog_out(rg, 1) == NX_BOOL;
   if (classed)
     cost += (double)units * (double)c.blocks * nx_cpu_prog_cost(rg);
-  /* A mask every lead index and head share is classed once per tile and
-     block, at most its pairs at one lead index and head run. */
-  int share = g != NULL && c.mask && units > c.tiles && c.blocks > 0 &&
-              shared_mask(&c, g, loads, nl);
   double pairs1 = (double)c.tq * (double)c.tk;
   if (share) cost += pairs1 * nx_cpu_prog_cost(g);
   int released = nx_cpu_release(cost, n, a);
@@ -1090,6 +1101,10 @@ value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
   void *classes = classed ? bind_ranges(&c, rg, loads, nl) : NULL;
   c.ranges = classes != NULL ? rg : NULL;
   c.cls = share ? malloc((size_t)(c.tiles * c.blocks)) : NULL;
+  int64_t visible = c.tiles * c.blocks * c.tr * KEYS;
+  c.visible = c.cls != NULL && visible <= VISIBLE_BYTES
+                  ? malloc((size_t)visible)
+                  : NULL;
   if (c.cls != NULL)
     nx_cpu_job(c.tiles, (int64_t)pairs1, pairs1 * nx_cpu_prog_cost(g), shared,
                &c);
@@ -1098,6 +1113,7 @@ value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
   nx_cpu_reacquire(released);
   free(classes);
   free(c.cls);
+  free(c.visible);
   int failed = atomic_load(&c.failed) || (g != NULL && nx_cpu_prog_failed(g));
   CAMLreturn(finish(&owner, many, n, a, NX_OK, failed));
 }
