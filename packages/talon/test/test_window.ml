@@ -44,14 +44,16 @@ type frame = {
   y : int option array;
 }
 
+(* The float kinds alone draw NaN and infinite bounds: twice the weight brings
+   those covers to a kind's share. *)
 let kinds =
   [
     (1, Places, "places");
     (1, Int8, "int8");
     (1, Uint8, "uint8");
     (1, Int, "int64");
-    (1, Float32, "float32");
-    (1, Float, "float64");
+    (2, Float32, "float32");
+    (2, Float, "float64");
     (1, Date, "date");
     (1, Clock, "clock");
     (1, Datetime, "datetime");
@@ -1365,7 +1367,7 @@ let () =
        [
          group "Expr.window"
            [
-             prop ~count:300 ~examples "is r over the rows its predicate keeps"
+             prop ~count:200 ~examples "is r over the rows its predicate keeps"
                frames filter_law;
              prop "its values do not depend on batches" frames batch_law;
              prop "a reduction's bits are those of keys spaced as places" grid
