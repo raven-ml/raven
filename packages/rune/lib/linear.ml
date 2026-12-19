@@ -230,6 +230,10 @@ type env = {
       (** Pieces of a contribution in pairwise disjoint regions, at the
           operand's cotangent's placement, each region whole along each axis it
           cuts. *)
+  broadcast : 'v 's 'd. ('v, 's, 'd) Nx.t -> (int iarray * value) option;
+      (** The shape and the linear operand of the broadcast that makes a
+          variable, where it repeats its operand and the variable is read
+          once: that read's contribution is then its cotangent. *)
   fn : bool;
 }
 
@@ -251,6 +255,82 @@ let load_lin env : 'd Prim.load -> bool = function
 let load_value env : 'd Prim.load -> value = function
   | Plain x -> V (env.const x)
   | Padded { x; _ } -> V (env.const x)
+
+(* [env.broadcast] of a load, none for a padded one. *)
+let load_broadcast env : 'd Prim.load -> _ = function
+  | Plain x -> env.broadcast x
+  | Padded _ -> None
+
+(* The axes of a broadcast to [b] that repeat its operand, of shape [s]. *)
+let repeated b s =
+  let lead = Iarray.length b - Array.length s in
+  List.filter
+    (fun a -> Iarray.get b a <> 1 && (a < lead || s.(a - lead) = 1))
+    (List.init (Iarray.length b) Fun.id)
+
+(* The sums along [axes], distinct and in order, of [prog]'s first output over
+   [loads] in [layout], at [dt]. *)
+let reduced ~by layout prog loads axes dt =
+  fst
+    (Prim.eval ~by
+       (Reduce
+          {
+            layout;
+            axes = Iarray.of_list axes;
+            prog;
+            reductions = [ Monoid (Sum, 0, dt) ];
+            loads;
+            at = None;
+          }))
+
+(* [w] summed along [axes], which are distinct and in order. *)
+let summed ~by axes w =
+  let layout = L.contiguous (Iarray.of_array (Nx.shape w)) in
+  let dt = Nx.dtype w in
+  reduced ~by layout (P.identity dt) [| Plain w |] axes dt
+
+(* [y] at shape [s], itself where it has that shape. *)
+let reshaped s y = if Nx.shape y = s then y else Nx.reshape s y
+
+(* The contribution to [x] of its broadcast to [b], whose cotangent [sum axes]
+   gives summed over the [axes] that repeat [x], at [b]'s shape without them,
+   and whether that is memory of its own. The sum lies where its axes lie in
+   the broadcast, each summed one kept of one element, which keeps its cut, the
+   operand's axes last; a cut one of them leaves through a transpose that puts
+   the leading axes last, since a reshape pairs axes of one element from the
+   front: [1; n] cut along axis 1 is [n] cut along axis 0. *)
+let give_summed env x b sum =
+  let s = Nx.shape x and r = Iarray.length b in
+  let axes = repeated b s and lead = r - Array.length s in
+  let V y, own = sum axes in
+  let kept a =
+    if List.mem a axes then -1
+    else a - List.length (List.filter (( > ) a) axes)
+  in
+  let y =
+    if axes = [] then y
+    else Prim.eval ~by:env.name (Move (Permute (Iarray.init r kept), y))
+  in
+  let rec lifted p k =
+    if k = 0 then p else lifted (Nx.Placement.with_leading_axis p) (k - 1)
+  in
+  let p = lifted (ct_placement x) lead in
+  let here = Nx.Placement.equal (Nx.placement y) p in
+  let y = if here then rebrand x y else Prim.eval ~by:env.name (Place (p, y)) in
+  let y =
+    if lead = 0 || not (is_cut p) then y
+    else
+      let last a = if a < r - lead then a + lead else a - (r - lead) in
+      Nx.transpose ~axes:(List.init r last) y
+  in
+  env.give x { v = V (reshaped s y); fresh = own && here }
+
+(* [tp] with its outputs [ks] alone, of its [n]. *)
+let outputs (tp : P.t) ks n =
+  if List.length ks = n then tp
+  else
+    P.v ~ins:tp.ins tp.nodes
+      ~outs:(Iarray.of_list (List.map (Iarray.get tp.outs) ks))
 
 (* A constant load at [r]'s brand. *)
 let load_at env r : 'd Prim.load -> 'e Prim.load = function
@@ -354,21 +434,43 @@ let sweep (type d) env layout prog (loads : d Prim.load iarray) cts =
                   let _, _, V c = cts.(i - nc) in
                   Prim.Plain (rebrand r c))
           in
-          let map outs =
-            Prim.Map { layout; prog = tp; outs; loads = loads'; at = None }
+          (* A contribution to a load that a broadcast makes is summed in the
+             loop over the axes that repeat the broadcast's operand and given
+             to that operand: the terms the broadcast's transpose would sum, in
+             its order, and no loop of the broadcast's shape stored. *)
+          let rest = ref [] and n = Array.length received in
+          for k = n - 1 downto 0 do
+            match load_broadcast env (Iarray.get loads received.(k)) with
+            | Some (b, V w) ->
+                let prog = outputs tp [ k ] n and dt = Nx.dtype w in
+                give_summed env w b (fun axes ->
+                    (V (reduced ~by:env.name layout prog loads' axes dt), true))
+            | None -> rest := k :: !rest
+          done;
+          let map ks outs =
+            let prog = outputs tp ks n in
+            Prim.Map { layout; prog; outs; loads = loads'; at = None }
           in
-          match received with
-          | [| j |] -> (
+          match !rest with
+          | [] -> ()
+          | [ k ] -> (
               (* One contribution, the common case, without a list. *)
-              match Iarray.get loads j with
+              match Iarray.get loads received.(k) with
               | Prim.Plain x as l ->
-                  let y, () = Prim.eval ~by:env.name (map [ Nx.dtype x ]) in
+                  let y, () =
+                    Prim.eval ~by:env.name (map [ k ] [ Nx.dtype x ])
+                  in
                   give fresh l (Prim.Any y)
               | Padded { x; _ } as l ->
-                  let y, () = Prim.eval ~by:env.name (map [ Nx.dtype x ]) in
+                  let y, () =
+                    Prim.eval ~by:env.name (map [ k ] [ Nx.dtype x ])
+                  in
                   give fresh l (Prim.Any y))
-          | outs ->
-              let outs = Array.map (Iarray.get loads) outs in
+          | ks ->
+              let outs =
+                Array.of_list
+                  (List.map (fun k -> Iarray.get loads received.(k)) ks)
+              in
               let dts =
                 Array.to_list
                   (Array.map
@@ -378,7 +480,7 @@ let sweep (type d) env layout prog (loads : d Prim.load iarray) cts =
                      outs)
               in
               let (Prim.Outputs (o, read)) = Prim.outputs dts in
-              let ys = read (Prim.eval ~by:env.name (map o)) in
+              let ys = read (Prim.eval ~by:env.name (map ks o)) in
               List.iteri (fun k y -> give fresh outs.(k) y) ys))
 
 (* A reduction's cotangent over the loop, along the reduced axes broadcast. *)
@@ -652,54 +754,6 @@ let window_pieces x (windows : Move.window iarray) w =
     in
     Some (List.map piece (choices taps))
 
-(* A broadcast's cotangent [w] summed over its repeated [axes] by partials where
-   those are cut, as a contribution to its operand [x], [lead] axes fewer. The
-   sum lies where its axes lie in the broadcast, the operand's axes last; a cut
-   one of them leaves through a transpose that puts the leading axes last, since
-   a reshape pairs axes of one element from the front: [1; n] cut along axis 1
-   is [n] cut along axis 0. *)
-let unbroadcast env x ~lead ~axes w =
-  let s = Nx.shape x and r = Nx.ndim w in
-  let summed = if axes = [] then w else Nx.sum ~axes ~keepdims:true w in
-  let rec lifted p k =
-    if k = 0 then p else lifted (Nx.Placement.with_leading_axis p) (k - 1)
-  in
-  let p = lifted (ct_placement x) lead in
-  let cut = is_cut p in
-  let here = Nx.Placement.equal (Nx.placement summed) p in
-  let y =
-    if here then rebrand x summed
-    else Prim.eval ~by:env.name (Place (p, summed))
-  in
-  let y =
-    if lead = 0 || not cut then y
-    else
-      let last a = if a < r - lead then a + lead else a - (r - lead) in
-      Nx.transpose ~axes:(List.init r last) y
-  in
-  if axes = [] || not here then held (V (Nx.reshape s y))
-  else fresh (V (Nx.reshape s y))
-
-(* [w] summed along [axes], which are distinct and in order. *)
-let summed (type v s d) ~by axes (w : (v, s, d) Nx.t) : (v, s, d) Nx.t =
-  let dt = Nx.dtype w in
-  let y, () =
-    Prim.eval ~by
-      (Reduce
-         {
-           layout = L.contiguous (Iarray.of_array (Nx.shape w));
-           axes = Iarray.of_list axes;
-           prog = P.identity dt;
-           reductions = [ Monoid (Sum, 0, dt) ];
-           loads = [| Plain w |];
-           at = None;
-         })
-  in
-  y
-
-(* [y] at shape [s], itself where it has that shape. *)
-let reshaped s y = if Nx.shape y = s then y else Nx.reshape s y
-
 (* A movement's cotangent [w] as a contribution to its operand [x]. A slice's is
    one piece of [x], and a read of windows that share no element one piece per
    tap, so that each element it reads receives its cotangent alone and every
@@ -723,20 +777,11 @@ let move_rule env (mv : Move.t) x (V w) =
       done;
       let inv = Iarray.of_array inv in
       env.give x (held (V (Prim.eval ~by:env.name (Move (Permute inv, w)))))
-  | Broadcast b ->
+  | Broadcast b -> (
       (* Summed over each axis that repeats the operand. *)
-      let b = Iarray.to_array b in
-      let lead = Array.length b - Array.length s in
-      let repeats a = b.(a) <> 1 && (a < lead || s.(a - lead) = 1) in
-      let axes = List.filter repeats (List.init (Array.length b) Fun.id) in
-      let p = ct_placement x in
-      env.give x
-        (if (not (is_cut p)) && Nx.Placement.equal (Nx.placement w) p then
-           (* Whole where the operand is whole, as on one device: so is the
-              sum. *)
-           if axes = [] then held (V (reshaped s w))
-           else fresh (V (reshaped s (summed ~by:env.name axes w)))
-         else unbroadcast env x ~lead ~axes w)
+      give_summed env x b (function
+        | [] -> (V w, false)
+        | axes -> (V (summed ~by:env.name axes w), true)))
   | Slice ranges -> env.give_pieces x [ (ranges, V w) ]
   | Window windows -> (
       match window_pieces x windows w with
@@ -1414,6 +1459,8 @@ let rec walk ~name ~fn (p : Program.t) consts cts =
   let bound = Array.make p.slots None in
   Array.iteri (fun k c -> bound.(p.params.(k)) <- c) consts;
   let acc = Array.make p.slots None in
+  (* The linear broadcasts that repeat their operands, by the variables made. *)
+  let made = Array.make p.slots None in
   let var x = match Prim.payload owner x with Some (Var n) -> n | _ -> -1 in
   let lin x =
     let n = var x in
@@ -1427,17 +1474,25 @@ let rec walk ~name ~fn (p : Program.t) consts cts =
       | Some v -> like x v
       | None -> invalid_arg (name ^ ": a tangent is read as a constant")
   in
+  (* The reads of each variable, by equations and as an output. *)
+  let reads = Array.make p.slots 0 in
+  let read : 'v 's 'd. ('v, 's, 'd) Nx.t -> unit =
+   fun x ->
+    let n = var x in
+    if n >= 0 then reads.(n) <- reads.(n) + 1
+  in
   (* An operation over constants alone computes forward and its results are
      constants: a construct's linear part reads a value its known part keeps
      through the movements that make it ({!Trace}). *)
   let constant op =
-    let read = ref false and linear = ref false in
+    let any = ref false and linear = ref false in
     Prim.iteri
       (fun _ x ->
-        read := true;
+        any := true;
+        read x;
         if lin x then linear := true)
       op;
-    !read && not !linear
+    !any && not !linear
   in
   Array.iter
     (function
@@ -1450,8 +1505,13 @@ let rec walk ~name ~fn (p : Program.t) consts cts =
               bound.(!at) <- Some (V y);
               incr at)
             op r
-      | Op _ | Do _ -> ())
+      | Op { op = Move (Broadcast b, x); base; _ }
+        when lin x && repeated b (Nx.shape x) <> [] ->
+          made.(base) <- Some (b, V x)
+      | Op _ -> ()
+      | Do { c; _ } -> List.iter (fun (V x) -> read x) (operands c))
     p.eqns;
+  Array.iter (fun (V x) -> read x) p.outputs;
   (* Every cotangent lies at its primal's placement: a variable's is placed
      there before its equation transposes it. Two contributions cut apart, or on
      two sets, are placed there before they are added; a whole one is added
@@ -1544,7 +1604,11 @@ let rec walk ~name ~fn (p : Program.t) consts cts =
         acc.(n) <- Some (Whole c);
         Some c
   in
-  let env = { name; lin; const; give; give_pieces; fn } in
+  let broadcast x =
+    let n = var x in
+    if n < 0 || reads.(n) <> 1 then None else made.(n)
+  in
+  let env = { name; lin; const; give; give_pieces; broadcast; fn } in
   Array.iteri
     (fun k c ->
       match (c, p.outputs.(k)) with
