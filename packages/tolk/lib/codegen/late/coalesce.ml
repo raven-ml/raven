@@ -161,14 +161,13 @@ let base_and_offset idx =
 
 (* What [memory_coalescing] learns of a sink in one pass over its nodes: the
    groups of its accesses; in [read], the loads of 16-bit floats and of bytes
-   read other than as the value a store puts in local memory, since those copied
-   read other than as the value a store puts in local memory, since those copied
-   there may merge further; in [apart], the loads of bytes and the register
+   read other than as the value a store puts in shared memory, since those
+   copied there may merge further; in [apart], the loads of bytes and the register
    memory a computation reads one lane at a time. *)
 type survey = { groups : group list; read : unit Tbl.t; apart : unit Tbl.t }
 
 (* Records in [read] each load of 16-bit floats or bytes that [u] reads other
-   than as the value it stores in local memory. *)
+   than as the value it stores in shared memory. *)
 let note_reads read u =
   let copy i =
     op u = Op.Store && i = 1 && addrspace (nth u 0) = Some Dtype.Local
@@ -206,7 +205,7 @@ let read_apart apart u =
       (src u)
 
 (* The depth of a node is the greatest pair, in lexicographic order, of counts
-   of global and of local stores on a chain it waits on, itself included.
+   of global and of shared stores on a chain it waits on, itself included.
    Accesses merge only at one depth, a global access counting global stores
    alone, so that no merge closes a cycle: a merged store would otherwise wait
    on a store that waits on one of its parts. Most nodes wait on no store:
@@ -260,8 +259,8 @@ let fills g =
   g.key.op = Op.Store
   && all_accesses (fun u -> is_literal (nth u 1)) g
 
-(* A load of global memory read only by a store into local memory, and that
-   store, copy an element into shared memory. *)
+(* A load of global memory read only by a store into shared memory, and that
+   store, copy an element there. *)
 let copies s u =
   let copied u =
     op u = Op.Load

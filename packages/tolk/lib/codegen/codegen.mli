@@ -179,13 +179,14 @@ val to_program :
       reader: its comments, such as a GPU kernel's launch sizes, its name, the
       kernel being {!symbol} in the binary, and its parameters' names, which
       show their buffers' sizes, each parameter being [tolk_argN] for its slot
-      [N] unless the kernel's name is one of these names. Kernels whose sources
-      differ in those alone, as kernels of one operation over two extents or
-      over buffers of two sizes may, take one binary, which each launch runs
-      over its own sizes. On the host, {!symbol} is the entry the host's
-      launches call, [f (p, first, end)], [p] pointing to the kernel's arguments
-      laid out as {!Renderer.Tiny_elf.layout} lays them: a split program's call
-      runs its loop's trips from [first] to [end - 1], up to its last.
+      [N] unless the kernel's name is one of these names or a parameter's own.
+      Kernels whose sources differ in those alone, as kernels of one operation
+      over two extents or over buffers of two sizes may, take one binary, which
+      each launch runs over its own sizes. On the host, {!symbol} is the entry
+      the host's launches call, [f (p, first, end)], [p] pointing to the
+      kernel's arguments laid out as {!Renderer.Tiny_elf.layout} lays them: a
+      split program's call runs its loop's trips from [first] to [end - 1], up
+      to its last.
 
     Where [ren] has an instruction set ({!Renderer.t.isa}), the lowered sink is
     rewritten into its instructions once its estimates are taken and its
@@ -205,14 +206,15 @@ val to_program :
     packed for a launch. A call of a compiled program is refused. Each body is
     named after its call ({!Helpers.to_function_name}), a second body of one
     name in [ast] followed by [_1], and so on. The renderer writes such a body
-    as a function ({!Cstyle}). A body that stores to LOCAL memory writes each of
-    its call's LOCAL arguments, and one that loads from LOCAL memory reads them:
-    workgroup barriers order these accesses against the program's, as they order
-    the program's own, a read of a written buffer waiting at one and a loop that
-    writes and reads a buffer ending each trip with one. A body is a scope of
-    its own: the program's loops, the slots of its variables (after those of its
-    parameters) and of the storage it makes (after its own) do not depend on a
-    body's, even where a node of the body is one of the program's.
+    as a function ({!Cstyle}). A body that stores to shared memory
+    ({!Dtype.Local}) writes each of its call's arguments there, and one that
+    loads from it reads them: workgroup barriers order these accesses against
+    the program's, as they order the program's own, a read of a written buffer
+    waiting at one and a loop that writes and reads a buffer ending each trip
+    with one. A body is a scope of its own: the program's loops, the slots of
+    its variables (after those of its parameters) and of the storage it makes
+    (after its own) do not depend on a body's, even where a node of the body is
+    one of the program's.
 
     A launch ({!Shape.is_launch}) runs its members at once. Each member is
     lowered as a kernel of its own, with its optimisations (a member that asks
@@ -353,12 +355,12 @@ val program_kernel : Ops.t -> Ops.t
 val workgroup : ?lowered:lowered -> Ops.t -> Renderer.t -> int * int
 (** [workgroup ~lowered ast ren] is [(threads, bytes)]: the threads of a
     workgroup of the kernel [ast] lowered for [ren] ({!full_rewrite_to_sink}),
-    and the bytes of workgroup memory it declares, each array rounded up to the
-    16 bytes the renderers align it to. Both are kept on disk under [ast]'s
-    program key. Where the disk holds no entry, [program_kernel ast] is lowered,
-    and where it calls nothing and asks for no beam search its lowering is kept
-    in [lowered]: {!to_programs} given [lowered] takes it for the program of
-    [ast], or of a launch that holds [ast] as a member, for [ren] under the same
+    and the bytes of shared memory it declares, each array rounded up to the 16
+    bytes the renderers align it to. Both are kept on disk under [ast]'s program
+    key. Where the disk holds no entry, [program_kernel ast] is lowered, and
+    where it calls nothing and asks for no beam search its lowering is kept in
+    [lowered]: {!to_programs} given [lowered] takes it for the program of [ast],
+    or of a launch that holds [ast] as a member, for [ren] under the same
     settings ({!Setting.shaping}), so that the kernel is optimised and lowered
     once.
 

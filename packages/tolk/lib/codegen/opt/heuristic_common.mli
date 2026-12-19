@@ -13,12 +13,12 @@ val debug : unit -> int
 (** [debug ()] is the level of {!Setting.debug}. *)
 
 val split : ?top:bool -> K.t -> int -> int -> Opt.target -> Ops.t list
-(** [split k axis amount target] applies a split the heuristic has checked and
-    returns the axes it made, with [top] choosing the outer end. Raises
+(** [split ~top k axis amount target] applies a split the heuristic has checked
+    and returns the axes it made, [top] choosing the outer end. Raises
     [Invalid_argument] if {!Postrange.Scheduler.apply_opt} refuses it. *)
 
 val try_split : ?top:bool -> K.t -> int -> int -> Opt.target -> bool
-(** [try_split k axis amount target] is whether the split applied. *)
+(** [try_split ~top k axis amount target] is whether the split applied. *)
 
 val divisible : Ops.sint -> int -> bool
 (** [divisible s n] is [true] iff [s] is a known size that [n] divides. *)
@@ -66,7 +66,7 @@ val stride : Ops.t -> Ops.t -> Bigint.t option
     [i] is [r] or [r * c]: [1] or [c]. *)
 
 val ranges_of : ?reduce:bool -> K.t -> Ops.Axis_type.t list -> Ops.t list
-(** [ranges_of ?reduce k types] is the ranges of the axes of [k] of a role in
+(** [ranges_of ~reduce k types] is the ranges of the axes of [k] of a role in
     [types], reduced if [reduce] ({!Postrange.Scheduler.axes_of}). *)
 
 (** {1:contractions Contractions} *)

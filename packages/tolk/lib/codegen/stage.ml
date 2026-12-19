@@ -922,8 +922,9 @@ let around all w l =
       in
       List.filter is_serial (Nodes.to_list (ranges y) @ outer)
 
-(* The kernel's LOCAL memory other than staging's: a grouped reduction's buffer,
-   or a stage into LOCAL memory. Staging leaves such kernels as they are. *)
+(* The kernel's shared memory other than staging's: a grouped reduction's
+   buffer, or a stage into shared memory. Staging leaves such kernels as they
+   are. *)
 let has_locals all =
   List.exists
     (fun u ->

@@ -1219,13 +1219,13 @@ let bound_by_memory ast =
     (fun u -> op u = Op.Range && bound_loads u)
     (toposort ~calls:Enter ast)
 
-(* Whether [u] was made for its builder's threads: workgroup memory sized for
-   one workgroup, a barrier every thread must reach, a matrix
-   multiply-accumulate on a warp's lanes, or code in the target's language. A
-   split of an axis into threads or lanes would leave each of them as the
-   builder made it, for threads it did not make. Registers are each thread's own
-   at any split: the ranges their cells, values and readers depend on take no
-   lanes or threads ({!split_size}). *)
+(* Whether [u] was made for its builder's threads: shared memory sized for one
+   workgroup, a barrier every thread must reach, a matrix multiply-accumulate on
+   a warp's lanes, or code in the target's language. A split of an axis into
+   threads or lanes would leave each of them as the builder made it, for threads
+   it did not make. Registers are each thread's own at any split: the ranges
+   their cells, values and readers depend on take no lanes or threads
+   ({!split_size}). *)
 let fixes_threads u =
   match (op u, arg u) with
   | (Op.Param | Op.Buffer | Op.Alloc), Param p -> p.addrspace = Dtype.Local
@@ -1240,8 +1240,8 @@ let threads_fixed ast = List.exists fixes_threads (toposort ~calls:Enter ast)
 (* Weak ranges
 
    A weak range is its builder's promise that two points of the kernel whose
-   values of it differ never meet at a cell of global or workgroup memory that
-   one of them writes ({!Ops.Axis_type.Weak}). A store breaks it where it can be
+   values of it differ never meet at a cell of global or shared memory that one
+   of them writes ({!Ops.Axis_type.Weak}). A store breaks it where it can be
    counted: it names fewer cells than it has points along a set of its weak
    ranges, the other ranges fixed, and neither its validity nor its gate reads
    the set, so two of those points write one cell. The sets are each weak range
@@ -1376,7 +1376,7 @@ let apply_opts ?beam ~hand_coded ast ren =
       | _ when (not (Setting.value Setting.noopt)) && info.applied_opts = [] ->
           (* NOTE: hand_coded_optimizations doesn't support multiblock opts
              yet *)
-          (* A kernel staging to workgroup memory keeps its layout; a stage
+          (* A kernel staging to shared memory keeps its layout; a stage
              in registers is each thread's own at any split, its ranges kept
              serial (D340). *)
           let workgroup_stage u =

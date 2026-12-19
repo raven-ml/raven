@@ -55,9 +55,9 @@ let writers nodes =
     nodes;
   tbl
 
-(* Every thread reads the same workgroup memory at [load] when each of [writes]
-   is ordered before it by a barrier: one of the barriers [load] is ordered
-   after reaches the write. *)
+(* Every thread reads the same shared memory at [load] when each of [writes] is
+   ordered before it by a barrier: one of the barriers [load] is ordered after
+   reaches the write. *)
 let ordered_by_barriers writes load =
   let before =
     List.filter_map

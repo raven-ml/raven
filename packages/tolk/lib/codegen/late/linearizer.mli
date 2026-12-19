@@ -29,8 +29,8 @@ val linearize : Ops.t -> Ops.t list
       loop's body comes after the nodes around the loop, so that work leaves the
       loops it does not need, and a node before a loop stays before it when the
       loop runs no time;
-    - their kind: parameters first, by slot; then buffers outside local memory,
-      buffers in local memory, loop ends ({!Op.End} and {!Op.Backedge}), loads,
+    - their kind: parameters first, by slot; then buffers outside shared memory,
+      buffers in shared memory, loop ends ({!Op.End} and {!Op.Backedge}), loads,
       the other nodes, stores, and ranges last;
     - their structure ({!Ops.compare_structure}), if {!Setting.tuple_order}
       holds: copies of one computation, as the lanes of an unrolled loop, are

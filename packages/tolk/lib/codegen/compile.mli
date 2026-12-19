@@ -32,20 +32,20 @@
 (** {1:launches Launches a target can run}
 
     A member that fixes its threads or reduces may share values between a
-    workgroup's threads through workgroup memory and barriers. The launch
-    selects it by the workgroup index alone, so that every thread of a workgroup
-    reaches each barrier of the member it runs, and such a member joins only
-    members whose workgroups have as many threads. One that asks for a beam
-    search on a target with workgroups joins only members of its kernel, its
-    threads known once searched. Where the target cannot declare workgroup
-    memory in a launch ({!Renderer.t.launch_locals}), such a member runs alone.
+    workgroup's threads through shared memory and barriers. The launch selects
+    it by the workgroup index alone, so that every thread of a workgroup reaches
+    each barrier of the member it runs, and such a member joins only members
+    whose workgroups have as many threads. One that asks for a beam search on a
+    target with workgroups joins only members of its kernel, its threads known
+    once searched. Where the target cannot declare shared memory in a launch
+    ({!Renderer.t.launch_locals}), such a member runs alone.
 
     A launch holds at most:
     - {!Renderer.t.launch_members} members;
     - {!Renderer.t.launch_args} arguments, and [n] buffers where
       {!Setting.max_kernel_buffers} is [n] above [0];
-    - {!Renderer.t.shared_max} bytes of workgroup memory, which its bodies
-      declare together, members of one kernel being one body.
+    - {!Renderer.t.shared_max} bytes of shared memory, which its bodies declare
+      together, members of one kernel being one body.
 
     A member's threads and memory are read from its lowered kernel
     ({!Codegen.workgroup}), which its program then takes, only where a launch

@@ -586,11 +586,12 @@ let pm_prepare_alu =
 
 let is_local access x = is access x && addrspace (nth x 0) = Some Dtype.Local
 
-(* The LOCAL buffers [x] accesses through [access], a load or a store: its own,
-   or a call's LOCAL arguments where its body, or a body that body calls, makes
+(* The shared buffers [x] accesses through [access], a load or a store: its own,
+   or a call's shared arguments where its body, or a body that body calls, makes
    such an access. A call's body is lowered alone, so its barriers order only
-   its own accesses: to order those it makes through its LOCAL arguments against
-   its caller's, the caller counts the call as an access of each of them. *)
+   its own accesses: to order those it makes through its shared arguments
+   against its caller's, the caller counts the call as an access of each of
+   them. *)
 let local_buffers access x =
   if is_local access x then [ buf_uop x ]
   else if
@@ -602,7 +603,7 @@ let local_buffers access x =
     |> List.map buf_uop
   else []
 
-(* Loads from a LOCAL buffer that depend, through an AFTER, on stores to LOCAL
+(* Loads from a shared buffer that depend, through an AFTER, on stores to shared
    memory need a workgroup barrier. *)
 let add_raw_barrier after =
   if addrspace after <> Some Dtype.Local then None
@@ -616,7 +617,7 @@ let add_raw_barrier after =
     if List.for_all (fun x -> local_buffers Op.Store x = []) deps then None
     else Some (Ops.after (nth after 0) [ v Op.Barrier ~src:(srcs after) ])
 
-(* A LOCAL buffer stored and loaded in the same loop needs a barrier at the end
+(* A shared buffer stored and loaded in the same loop needs a barrier at the end
    of the loop's body. *)
 let add_war_barrier end_ =
   let repeats r =
@@ -891,7 +892,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   let sink =
     if optimize && ren.target.device = "CPU" then Blocks.split sink else sink
   in
-  (* add implicit barriers (stores/loads through LOCAL memory ordered by AFTER
+  (* add implicit barriers (stores/loads through shared memory ordered by AFTER
      or across loop iterations need workgroup barriers) *)
   let sink = rewrite () pm_implicit_barriers sink in
   (* every barrier exists and every range keeps its role: a barrier or a matrix

@@ -62,7 +62,7 @@ val within_thread :
   (int * int) list ->
   Postrange.Scheduler.t ->
   bool
-(** [within_thread ?count t splits k] is whether [k]'s {!live_registers},
+(** [within_thread ~count t splits k] is whether [k]'s {!live_registers},
     counted by [t] and weighed as [count] says ([All] by default), stay within
     its renderer's thread registers once each [(axis, n)] of [splits] splits [n]
     lanes off [axis] ([0] for the axis whole), a value weighed in its lanes that
@@ -76,7 +76,7 @@ val fits :
   ?unroll:int * int ->
   Postrange.Scheduler.t ->
   bool
-(** [fits t ?count ?upcast ?unroll k] is whether [k] stays within the host's
+(** [fits t ~count ~upcast ~unroll k] is whether [k] stays within the host's
     budget and within its thread's registers ({!within_thread}, weighed as
     [count] says) once [upcast] splits [n] lanes off an axis, given as
     [(axis, n)], and [unroll] unrolls an axis by [n] lanes, [0] for whole. The
@@ -125,19 +125,13 @@ val share_decodes : Postrange.Scheduler.t -> Ops.t -> unit
     of it. *)
 
 val tile_rows : Renderer.t -> int option
-(** [tile_rows ren] is the most rows {!share_decodes} upcasts along an axis
-    whose stores lie apart, where [ren] renders for the [CPU] device, and [None]
-    elsewhere. *)
+(** [tile_rows ren] is {!Heuristic.tile_rows}. *)
 
 val tile_outputs : Renderer.t -> Dtype.t -> int option
-(** [tile_outputs ren dt] is the most outputs of a reduce of [dt] that the
-    accumulators' share of [ren]'s registers holds, where [ren] renders for the
-    [CPU] device and knows its registers, and [None] elsewhere. *)
+(** [tile_outputs ren dt] is {!Heuristic.tile_outputs}. *)
 
 val copy_entries : Dtype.t -> int
-(** [copy_entries dt] is the most entries of a value into a host tile's lanes
-    that a copy of the value stored at [dt] costs. *)
+(** [copy_entries dt] is {!Heuristic.copy_entries}. *)
 
 val held_registers : Postrange.Scheduler.t -> Renderer.registers -> int
-(** [held_registers k file] is the registers of [file] that the accumulators [k]
-    holds at once take ({!Heuristic.held_registers}). *)
+(** [held_registers k file] is {!Heuristic.held_registers}. *)

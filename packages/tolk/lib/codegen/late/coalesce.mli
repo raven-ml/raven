@@ -21,37 +21,33 @@ val indexing_simplify : (unit, Ops.t) Ops.Pattern_matcher.t
 
 val merges_four : Renderer.t -> Dtype.t -> bool
 (** [merges_four r dt] is whether {!memory_coalescing} merges accesses of 4
-    consecutive elements of [dt] into one where [r]'s vector registers are
-    not known, as on a GPU: [r] supports vectors ([supports_float4]) and
-    [dt] is {!Dtype.Float32}, {!Dtype.Float16}, {!Dtype.Int32},
-    {!Dtype.Uint32}, an 8-bit float, {!Dtype.Bfloat16} on a renderer other
-    than the [CPU] device's, or {!Dtype.Uint8} where [r] writes bytes as
-    words ({!Renderer.t.byte_words}). *)
+    consecutive elements of [dt] into one where [r]'s vector registers are not
+    known, as on a GPU: [r] supports vectors ([supports_float4]) and [dt] is
+    {!Dtype.Float32}, {!Dtype.Float16}, {!Dtype.Int32}, {!Dtype.Uint32}, an
+    8-bit float, {!Dtype.Bfloat16} on a renderer other than the [CPU] device's,
+    or {!Dtype.Uint8} where [r] writes bytes as words
+    ({!Renderer.t.byte_words}). *)
 
 val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
 (** [memory_coalescing sink r] merges the loads, and the stores, of [sink] that
-    access consecutive elements of one buffer, under one gate, with one
-    argument and at one depth, into vector loads and stores, if [r] supports
-    them ([supports_float4]):
-    - where [r] knows its vector registers ({!Renderer.t.registers}), of a
-      power of two elements that fills at most one register, if the buffer's
-      elements are {!Dtype.Float64}, {!Dtype.Float32}, {!Dtype.Float16},
-      {!Dtype.Int32}, {!Dtype.Uint32}, {!Dtype.Int8}, {!Dtype.Uint8} or 8-bit
-      floats, but for a store of doubles or bytes whose values are neither all
-      loads nor all constants, or a group of byte loads any of which a
-      computation reads alone, which merge as below; stores of constants merge
-      so for {!Dtype.Int64} and {!Dtype.Uint64} too;
-    - otherwise of [4] or [2] elements, if they are {!Dtype.Float32},
-      {!Dtype.Float16}, {!Dtype.Int32}, {!Dtype.Uint32} or 8-bit floats, or
-      {!Dtype.Bfloat16} for a renderer other than the [CPU] device's; [8],
-      [4] or [2] for those 16-bit floats where [r] writes vectors of eight
-      ({!Renderer.t.half8}) and every access of the group (one operation,
-      buffer, base index, gate, argument and depth) copies into local
-      memory: a load of global memory whose only use is as the value of a
-      store into local memory, or that store. Where [r] writes bytes as
-      words ({!Renderer.t.byte_words}), {!Dtype.Uint8} loads merge into [4]
-      or [2], and a group every access of which copies into local memory
-      into [16], [4] or [2].
+    access consecutive elements of one buffer, under one gate, with one argument
+    and at one depth, into vector loads and stores, if [r] supports them
+    ([supports_float4]):
+    - where [r] knows its vector registers ({!Renderer.t.registers}), of a power
+      of two elements that fills at most one register, if the buffer's elements
+      are {!Dtype.Float64}, {!Dtype.Float32}, {!Dtype.Float16}, {!Dtype.Int32},
+      {!Dtype.Uint32}, {!Dtype.Int8}, {!Dtype.Uint8} or 8-bit floats, but for a
+      store of doubles or bytes whose values are neither all loads nor all
+      constants, or a group of byte loads any of which a computation reads
+      alone, which merge as below; stores of constants merge so for
+      {!Dtype.Int64} and {!Dtype.Uint64} too;
+    - otherwise of [4] or [2] elements, if {!merges_four} holds of their type.
+      Where every access of a group (one operation, buffer, base index, gate,
+      argument and depth) copies into shared memory, as a load of global memory
+      whose only use is as the value of a store into shared memory, or as that
+      store, 16-bit floats merge into [8] too where [r] writes vectors of eight
+      ({!Renderer.t.half8}), and bytes into [16] where it writes them as words
+      ({!Renderer.t.byte_words}).
 
     An index ordered after effects ({!Op.After}), as a staged tile's read is
     ordered after the next trip's copies, merges as its value would, with the
@@ -67,24 +63,24 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
     not merge.
 
     In any other memory the longest length that fits is taken first. A group
-    starts at an element whose count from the boundary behind the buffer's
-    first element, a multiple of its alignment (its phase and alignment,
-    {!Ops.type-param_arg}), the group's length divides, and is no wider than
-    that alignment, so that every vector access is aligned to its width. On the
-    ["CPU"] device, whose vectors are aligned to their element, every buffer is
-    taken to start on a boundary of one vector register, or of 16 bytes where
-    [r] does not know its registers. A merged load is a {!Op.Shrink} of the
-    buffer from its first access's index, gate included, whose elements each
-    former load reads by index; a merged store stores the stack of the former
-    values. An access merged with no other is left as it is, and so are
-    register memory where [r] computes no vectors ({!Renderer.t.vector_lanes}
-    is [1]), volatile parameters, the bodies of calls, and everything under
-    {!Setting.dmc}.
+    starts at an element whose count from the boundary behind the buffer's first element, a multiple
+    of its alignment (its phase and alignment, {!Ops.type-param_arg}), the
+    group's length divides, and is no wider than that alignment, so that every
+    vector access is aligned to its width. On the ["CPU"] device, whose vectors
+    are aligned to their element, every buffer is taken to start on a boundary
+    of one vector register, or of 16 bytes where [r] does not know its
+    registers. A merged load is a {!Op.Shrink} of the buffer from its first
+    access's index, gate included, whose elements each former load reads by
+    index; a merged store stores the stack of the former values. An access
+    merged with no other is left as it is, and so are register memory where [r]
+    computes no vectors ({!Renderer.t.vector_lanes} is [1]), volatile
+    parameters, the bodies of calls, and everything under {!Setting.dmc}.
 
-    The depth of an access is the greatest pair, in lexicographic order, of
-    the counts of global and of local stores on a chain of sources it waits
-    on; for an access of global memory, the count of global stores alone. Two
-    accesses at different depths would make a merged store wait on itself.
+    The depth of an access is the greatest pair, in lexicographic order, of the
+    counts of stores to global and to shared memory on a chain of sources it
+    waits on; for an access of global memory, the count of stores to global
+    memory alone. Two accesses at different depths would make a merged store
+    wait on itself.
 
     Raises [Invalid_argument] if a load or store is gated, is not through an
     {!Op.Index} of one index, or two stores write one element, unless

@@ -118,7 +118,7 @@ let bodies ms =
     [] ms
 
 (* The members [ms], in order, as launches that one program of [ren] holds, the
-   body of a kernel [b] declaring [memory b] bytes of workgroup memory. *)
+   body of a kernel [b] declaring [memory b] bytes of shared memory. *)
 let fitted ~memory (ren : Renderer.t) ms =
   let limit = Setting.value Setting.max_kernel_buffers in
   let fits ms =
@@ -174,9 +174,9 @@ let read_kernels (ren : Renderer.t) e =
 
 (* [e], a launch of the renderer [ren]'s target, as launches it can run, with
    [read] holding the threads and memory of [e]'s {!read_kernels}. Where the
-   target can't declare workgroup memory in a launch, the members that hold
-   threads run alone, first. On a target without workgroups no kernel is read,
-   and the members that hold threads join one class. *)
+   target can't declare shared memory in a launch, the members that hold threads
+   run alone, first. On a target without workgroups no kernel is read, and the
+   members that hold threads join one class. *)
 let split_read ~read (ren : Renderer.t) e =
   let workgroup b = Option.value (List.assq_opt b read) ~default:(0, 0) in
   let threads b = fst (workgroup b) and memory b = snd (workgroup b) in

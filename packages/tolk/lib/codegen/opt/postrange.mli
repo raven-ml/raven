@@ -153,9 +153,9 @@ module Scheduler : sig
       their axis, and an effect that does not depend on a thread axis runs in
       one of its threads ({!Ops.Axis_type}). So a weak axis takes no threads,
       global or local, when an effect that depends on it and one that does not
-      access one storage of global or workgroup memory and one of them writes
-      it, or when one that does not depend on it reads a register one depending
-      on it writes, which holds the last step's value. The effects are stores,
+      access one storage of global or shared memory and one of them writes it,
+      or when one that does not depend on it reads a register one depending on
+      it writes, which holds the last step's value. The effects are stores,
       calls and code in the target's language: each reads what its data loads
       and the pointers it passes, and writes what it stores into, a call the
       arguments its body writes ({!Shape.written_params}) and code every pointer
@@ -275,15 +275,14 @@ val split_targets : Opt.target -> Ops.Axis_type.t list
 
 val fixes_threads : Ops.t -> bool
 (** [fixes_threads u] is [true] iff the node [u] is made for the threads and
-    lanes its builder chose: workgroup storage ({!Dtype.Local}), a barrier, a
-    matrix multiply-accumulate, or a call of code in the target's language.
-    Register storage ({!Dtype.Reg}) is each thread's own at any split. *)
+    lanes its builder chose: shared memory ({!Dtype.Local}), a barrier, a matrix
+    multiply-accumulate, or a call of code in the target's language. Register
+    storage ({!Dtype.Reg}) is each thread's own at any split. *)
 
 val threads_fixed : Ops.t -> bool
 (** [threads_fixed ast] is [true] iff the builder of the kernel [ast], or of a
-    body it calls, fixed its threads: it holds workgroup storage
-    ({!Dtype.Local}), a barrier, a matrix multiply-accumulate or a call of code
-    in the target's language. *)
+    body it calls, fixed its threads: one of its nodes does ({!fixes_threads}).
+*)
 
 val in_backedges : Ops.t list -> Ops.t list
 (** [in_backedges slice] is the ranges inside a loop a back edge repeats
@@ -309,20 +308,18 @@ val apply_opts :
     ({!Scheduler.convert_weak_to_global}), it applies the optimisations that
     [ast]'s argument asks for, or else searches with [beam] if given, or else,
     unless the setting {!Setting.noopt} is set, [ast] already had optimisations
-    applied, or it stages values in workgroup memory ({!Op.Stage}), applies
+    applied, or it stages values in shared memory ({!Op.Stage}), applies
     [hand_coded]. A kernel one of whose loops, or of the loops of a body it
     calls, has a bound that reads memory ({!Ops.bound_loads}) is not searched:
     its time depends on what memory holds, which a search's samples do not, so
     it takes [hand_coded] as without [beam]. A kernel whose builder fixed its
-    threads is neither searched nor given [hand_coded]: it, or a body it calls,
-    holds workgroup storage ({!Dtype.Local}), a barrier, a matrix
-    multiply-accumulate or custom code, made for the threads and lanes its
-    builder chose, which splitting its axes would change; the optimisations it
-    asks for still apply. A kernel marked a row kernel ({!Ops.kernel_info}'s
-    [row]) that asks for none takes [hand_coded] in every case, [beam] given or
-    not: its rows are computed where they are read for that layout, which a
-    search would not keep. A kernel [ast] already optimised ([optimized]) is
-    returned as it is.
+    threads ({!threads_fixed}) is neither searched nor given [hand_coded], since
+    splitting its axes would change the threads and lanes its nodes are made
+    for; the optimisations it asks for still apply. A kernel marked a row kernel
+    ({!Ops.kernel_info}'s [row]) that asks for none takes [hand_coded] in every
+    case, [beam] given or not: its rows are computed where they are read for
+    that layout, which a search would not keep. A kernel [ast] already optimised
+    ([optimized]) is returned as it is.
 
     Each role an axis takes keeps every effect, a store, a call or code in the
     target's language, running once for each step of the ranges it depends on
@@ -339,17 +336,16 @@ val apply_opts :
     memory, call or code misses it.
 
     Before any optimisation, it refuses a kernel whose store breaks a weak
-    range's promise visibly ({!Ops.Axis_type.Weak}): a store to global or
-    workgroup memory that names fewer cells than it has points along one of its
-    weak ranges, or along all of them together, where neither its validity nor
-    its gate reads them, as [C[r // 8] += 1] over a weak [r < 16] or
-    [C[r + s] += 1] over weak [r] and [s]. An offset's cells are counted as the
-    multiples of the greatest common divisor of the constant factors of its
-    terms that read the ranges, between those terms' least and greatest sums,
-    over every value of the kernel's variables. Only a range whose bound is a
-    constant or a variable is counted, its points at the bound's greatest value;
-    a store inside a range of no trip is not counted, and a kernel already
-    optimised is not checked.
+    range's promise visibly ({!Ops.Axis_type.Weak}): a store to global or shared
+    memory that names fewer cells than it has points along one of its weak
+    ranges, or along all of them together, where neither its validity nor its
+    gate reads them, as [C[r // 8] += 1] over a weak [r < 16] or [C[r + s] += 1]
+    over weak [r] and [s]. An offset's cells are counted as the multiples of the
+    greatest common divisor of the constant factors of its terms that read the
+    ranges, between those terms' least and greatest sums, over every value of
+    the kernel's variables. Only a range whose bound is a constant or a variable
+    is counted, its points at the bound's greatest value; a store inside a range
+    of no trip is not counted, and a kernel already optimised is not checked.
 
     Raises [Invalid_argument] if a store breaks a weak range's promise visibly,
     naming the store and the ranges, or if an optimisation asked for does not

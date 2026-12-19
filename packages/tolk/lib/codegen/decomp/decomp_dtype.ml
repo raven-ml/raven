@@ -597,7 +597,7 @@ and moved ctx x =
   | _ -> None
 
 (* A node's rewrite within a rule, kept for the pass: an address reaches through
-   workgroup memory's stores to loads whose addresses are rewritten within it
+   shared memory's stores to loads whose addresses are rewritten within it
    again, and a CUDA kernel of bfloat16 attention for sm_75, its loads 7 to 9
    such rewrites deep, did not render in 8 minutes. The table is here, not in
    [graph_rewrite]: no other rule of tolk's rewrites a node by its own rules
