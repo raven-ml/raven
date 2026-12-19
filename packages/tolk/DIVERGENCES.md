@@ -2962,60 +2962,65 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
 - **tinygrad:** `codegen/rangeify.py` `count_buffers`, which inlines a stage
   that reads at most three buffers and reduces none, whoever reads it.
 - **tolk:** `Fusion.stays_stored`'s `read_by_outputs` and `reread`, with
-  `Fusion.reduced`, `Fusion.read_by_every_output`, `Fusion.mark_across`
-  (through `Fusion.reread_across` and `Fusion.data_reads`) and
+  `Fusion.reduced`, `Fusion.read_by_every_output`, `Fusion.mark_across` (through
+  `Fusion.reread_across`, `Fusion.repeats` and `Fusion.data_reads`) and
   `Fusion.read_bytes`; `Rangeify.count_uses`, which marks such a value
   `Broadcast` where a broadcast reads it.
-- **Differs:** a stored value that is broadcast and reads more than one
-  buffer stays stored when a reduction reads it on its data path (not as
-  a load's position or a selection's condition) along a range it sums,
-  not one whose sum selects one trip, and the reduction's outputs run
-  along a range the read does not: each output along it, as a product's
-  output columns, would compute the value again. A read inside a sum that
-  selects one trip counts where an enclosing sum reads it so. It must do
-  work and hold no more bytes than it reads. A read in the value of such a
-  stage, one neither kept whole, nor running a reduction of storage, nor
-  read only by every output of reductions while it reads more than one
-  buffer (stored at each read by the rule below), counts too where its index
-  runs over at least as many points as the stage it reads holds: inlined,
-  that stage is read again with it. A value whose
-  elements times the work of each are within 360 operations, the budget
-  that bounds an inlining's copies in nodes, is inlined, since storing costs a launch the schedule does not
-  price and computing it again adds no more to each output than an
-  inlining may. A value read only through the reduce ranges of its consumer
-  stays stored without these gates, as a matrix-vector product reads its
-  vector. On a device whose points run at once, an expansion (D77) is
-  inlined despite both rules while its reads compute each element at most 64
-  times and 64 times 46 operations in all, the outputs at which a reduction
-  reads it again counted: the mark
-  holds the most such outputs, and passes them to the stages it spreads to.
-  A value stored for consumers that read it at different indices,
-  as the query, key and value projections read one normalised activation,
-  is marked broadcast when they broadcast it, as D77 marks a value that a
-  broadcast ends. So is a gather's source that its gathers read at more
-  positions than it holds (D77): a sum of such reads through its reduced
-  ranges alone keeps a source of several buffers stored.
+- **Differs:** a stored value that is broadcast and reads more than one buffer
+  stays stored when a reduction reads it on its data path (not as a load's
+  position or a selection's condition) along a range it sums, not one whose sum
+  selects one trip, and the reduction's outputs run along a range the read does
+  not: each output along it, as a product's output columns, would compute the
+  value again. Outputs that differ in the digits a read drops (D163), as a
+  batch's where its rows are joined to it, count so too where the value has
+  other reads; a read alone shares them in its tiles. A read inside a sum that
+  selects one trip counts where an enclosing sum reads it so. It must do work
+  and hold no more bytes than it reads. A read in the value of such a stage, one
+  neither kept whole, nor running a reduction of storage, nor read only by every
+  output of reductions while it reads more than one buffer (stored at each read
+  by the rule below), counts too where its index runs over at least as many
+  points as the stage it reads holds: inlined, that stage is read again with it.
+  A value whose elements times the work of each are within 360 operations, the
+  budget that bounds an inlining's copies in nodes, is inlined, since storing
+  costs a launch the schedule does not price and computing it again adds no more
+  to each output than an inlining may. A value read only through the reduce
+  ranges of its consumer stays stored without these gates, as a matrix-vector
+  product reads its vector. On a device whose points run at once, an expansion
+  (D77) is inlined despite both rules while its reads compute each element at
+  most 64 times and 64 times 46 operations in all, the outputs at which a
+  reduction reads it again counted: the mark holds the most such outputs, and
+  passes them to the stages it spreads to. A value stored for consumers that
+  read it at different indices, as the query, key and value projections read one
+  normalised activation, is marked broadcast when they broadcast it, as D77
+  marks a value that a broadcast ends. So is a gather's source that its gathers
+  read at more positions than it holds (D77): a sum of such reads through its
+  reduced ranges alone keeps a source of several buffers stored.
 - **Reason:** (d): gpt-oss-20b on CUDA, whose projections computed the
-  normalised activation again at each output, and whose experts' gathered
-  rows, given the activation's buffers, were stored in its place. On
-  fudge, the former `GptOss/decode-step-cache-1024` (random weights) took 10.2
-  ms against 11.2-11.3 ms without the rule for a value every output reads. A
-  stage every output reads is not read again through: the attention sinks'
-  weights, which the map that weighs attention's output reads, are computed in
-  that map (D77). An expansion on a GPU: D77's reason.
-- **Pinned by:** the Rangeify suite's `normed_vecmat` (a normalised vector
-  read by a product), `normed_vecmats` (by two products, stored once),
-  `normed_matmul` (a normalised matrix, stored), `rope_decode`,
-  `gather_rotary` and `prefix_sum_broadcast` (values within the budget,
-  inlined) kernel goldens, `selected_scaled_kernels.tolk` (stored),
-  `variable_read_twice`
-  (a value two full reductions read, inlined), its `get_kernel_graph ›
-  gathers that read more than their table holds`, `get_kernel_graph ›
-  values a reduction reads again` and `get_kernel_graph › broadcast
-  exponentials › a value of two storages a stored matrix reads where it
-  broadcasts it is computed there`, its `get_kernel_graph › expansions where
-  points run at once` (D77), and the rows `rms-norm-matmul-64x256x128` and
-  `rms-norm-bfloat16-512x2880` of rune's bench.
+  normalised activation again at each output, and whose experts' gathered rows,
+  given the activation's buffers, were stored in its place. On fudge, the former
+  `GptOss/decode-step-cache-1024` (random weights) took 10.2 ms against
+  11.2-11.3 ms without the rule for a value every output reads. A stage every
+  output reads is not read again through: the attention sinks' weights, which
+  the map that weighs attention's output reads, are computed in that map (D77).
+  An expansion on a GPU: D77's reason. Dropped digits: jera's
+  `system-lanes-inverse-10k/compiled`, whose 10,000 systems of 2 by 2 join each
+  right-hand side's rows to the batch, takes 6.12 ms on one core with the
+  right-hand sides stored once for their readers, against 7.60; counted for a
+  read alone too, they stored the routed weights of rune's
+  `Cuda/experts-bfloat16-12x4of32-2880x5760`, 6.35 ms against 2.01 (mochi, to
+  re-measure on fudge).
+- **Pinned by:** the Rangeify suite's `normed_vecmat` (a normalised vector read
+  by a product), `normed_vecmats` (by two products, stored once),
+  `normed_matmul` (a normalised matrix, stored), `rope_decode`, `gather_rotary`
+  and `prefix_sum_broadcast` (values within the budget, inlined) kernel goldens,
+  `selected_scaled_kernels.tolk` (stored), `variable_read_twice` (a value two
+  full reductions read, inlined), its `get_kernel_graph › gathers that read more
+  than their table holds`, `get_kernel_graph › values a reduction reads again`
+  (its `a scaled matrix read at joined outputs` for the dropped digits) and
+  `get_kernel_graph › broadcast exponentials › a value of two storages a stored
+  matrix reads where it broadcasts it is computed there`, its `get_kernel_graph
+  › expansions where points run at once` (D77), and the rows
+  `rms-norm-matmul-64x256x128` and `rms-norm-bfloat16-512x2880` of rune's bench.
 
 ## D107. Withdrawn
 
@@ -4419,17 +4424,18 @@ A divisor past its operand's width was read in its operand's type
     (`Simplify.pm_split_ranges`) and shares a quotient's repeats on a tensor
     core's `M` or a streamed operand's reuse, so a tile of those outputs shares
     the value as it shares a broadcast through a range the index does not name,
-    which D77 and D106 weigh. A range that another component also reads, or that
-    a sum selecting one trip runs in, stays counted; so do a window (`r // 16 +
-    k`), a gather (a component reading a buffer), a framed read `(r // L) * h +
-    r % L` and a digit sum `(r % m) + (r // m)`, which read a range twice in one
-    component, a constant that does not divide its operand (`r // 16` of 50
-    rows), and a range of symbolic size, which is never split. Reduction ranges
-    keep their count: the MXFP4 scales' `k // 32` counts 32. Rangeify counts
-    without the target, and a target that shares fewer lanes computes the value
-    again more often than counted. On a GPU the codegen owes that sharing, and
-    states it: D230's bound of `ceil(R / 16)` decodes a value. On the host it
-    shares a decode over as many rows as its registers hold (D92).
+    which D77 and D106 weigh, D106 this reuse too where the value has other
+    reads. A range that another component also reads, or that a sum selecting
+    one trip runs in, stays counted; so do a window (`r // 16 + k`), a gather (a
+    component reading a buffer), a framed read `(r // L) * h + r % L` and a
+    digit sum `(r % m) + (r // m)`, which read a range twice in one component, a
+    constant that does not divide its operand (`r // 16` of 50 rows), and a
+    range of symbolic size, which is never split. Reduction ranges keep their
+    count: the MXFP4 scales' `k // 32` counts 32. Rangeify counts without the
+    target, and a target that shares fewer lanes computes the value again more
+    often than counted. On a GPU the codegen owes that sharing, and states it:
+    D230's bound of `ceil(R / 16)` decodes a value. On the host it shares a
+    decode over as many rows as its registers hold (D92).
   - **Selections.** A sum over one range that selects one trip, where an index
     equals the range, counts that range as the ranges its selecting conditions
     read besides it: the kernel computes the value at that index alone

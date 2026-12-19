@@ -422,20 +422,34 @@ let data_reads root =
   visit root;
   !found
 
+(* The points of the range [r] at which the read [u] of a stage reads one
+   element: all of them where [u]'s index does not run along [r], and where it
+   does through digits of [r] alone ({!Indexing.digit}), as [r / 2] reads a
+   batch's vector at rows joined to their batch, those that differ in the digits
+   dropped. A stage with one read counts none of these: the tiles of its reader
+   share them, as [share] says. *)
+let repeats ~several u r =
+  let of_digit (_, x) = match digit x with Some d -> d == r | None -> false in
+  let digits, others = List.partition of_digit (axes_read u) in
+  let dropped = extent [ r ] /. extent (List.map fst digits) in
+  if not (List.memq r (read_ranges (List.tl (src u)))) then extent [ r ]
+  else if several && not (List.memq r (read_ranges (List.map snd others))) then
+    Float.max 1. dropped
+  else 1.
+
 (* The outputs of the reduction [red] at which it reads again the read [u] of a
    stage, in its value and on its data path, if it does: [u] runs along a range
-   [red] closes, whose sum does not select one trip, and [red]'s outputs run
-   along ranges [u] does not, the extent of those. *)
-let reread_across sums red u =
-  let read = read_ranges (List.tl (src u)) in
+   [red] closes, whose sum does not select one trip, and reads one element at
+   several of [red]'s outputs, that many. [several] is whether the stage has
+   other reads. *)
+let reread_across sums ~several red u =
   let closed = List.tl (src red) in
-  let outputs =
-    List.filter
-      (fun o -> op o = Op.Range && not (List.memq o read))
-      (Nodes.to_list (ranges red))
-  in
   let summed r = List.memq r closed && not (collapsed sums r) in
-  if outputs <> [] && List.exists summed read then Some (extent outputs)
+  let outputs =
+    List.filter (fun r -> op r = Op.Range) (Nodes.to_list (ranges red))
+  in
+  let n = List.fold_left (fun n r -> n *. repeats ~several u r) 1. outputs in
+  if n > 1. && List.exists summed (read_ranges (List.tl (src u))) then Some n
   else None
 
 (* The most outputs at which a reduction of [nodes] reads each stage again, of
@@ -455,12 +469,13 @@ let mark_across sums readers nodes =
         Tbl.replace across st outputs;
         true
   in
+  let several st = List.compare_length_with (reads_of readers st) 1 > 0 in
   let mark_reads red =
     List.iter
       (fun u ->
         Option.iter
           (fun outputs -> ignore (mark (nth u 0) outputs))
-          (reread_across sums red u))
+          (reread_across sums ~several:(several (nth u 0)) red u))
       (data_reads (nth red 0))
   in
   List.iter (fun u -> if op u = Op.Reduce then mark_reads u) nodes;

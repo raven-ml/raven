@@ -1767,15 +1767,20 @@ let times_matrix rows k n v =
   let vs =
     Shape.expand (Shape.reshape v (ints [ rows; k; 1 ])) (ints [ rows; k; n ])
   in
-  output 0 (Shape.rop Ops.O.(vs * w) Add [ 1 ])
+  Shape.rop Ops.O.(vs * w) Add [ 1 ]
 
-let product rows k n v = Ops.sink [ times_matrix rows k n v ]
+let product rows k n v = Ops.sink [ output 0 (times_matrix rows k n v) ]
+let columns_max v = output 5 (Shape.rop (Shape.permute v [ 1; 0 ]) Max [ 1 ])
 
 (* [product] and the greatest of each of [v]'s columns: a second reader at other
    indices, which makes [v] a stage of its own. *)
 let product_and_max rows k n v =
-  let m = Shape.rop (Shape.permute v [ 1; 0 ]) Max [ 1 ] in
-  Ops.sink [ times_matrix rows k n v; output 5 m ]
+  Ops.sink [ output 0 (times_matrix rows k n v); columns_max v ]
+
+(* [times_matrix], its rows and columns joined in one axis, whose output [o]
+   reads row [o / n] of [v]. *)
+let joined_product rows k n v =
+  output 0 (Shape.reshape (times_matrix rows k n v) (ints [ rows * n ]))
 
 (* The rows of the [rows] by [k] matrix [v] at [g] positions loaded from storage
    and clamped into range, as a mixture of experts gathers the rows each expert
@@ -1806,6 +1811,18 @@ let reread =
           equal (list int) [ 2 ] (made (product 2 180 16 (scaled 2 180))));
       test "a scaled matrix of work past the budget stays stored" (fun () ->
           equal (list int) [ 2; 362 ] (made (product 2 181 16 (scaled 2 181))));
+      (* Output [o] of the joined product reads row [o / 16]: its tiles share
+         the row, unless another reader computes the matrix too. *)
+      cases "a scaled matrix read at joined outputs" ~id:fst
+        [
+          ("alone is inlined", (Fun.const [], [ 2 ]));
+          ( "and elsewhere stays stored",
+            ((fun v -> [ columns_max v ]), [ 2; 362 ]) );
+        ]
+        (fun (_, (others, stored)) ->
+          let v = scaled 2 181 in
+          let sink = Ops.sink (joined_product 2 181 16 v :: others v) in
+          equal (list int) stored (made sink));
       (* The outer product of 2 and 181 elements does 362 multiplications, past
          the budget, as the scaled matrix's work does. It holds 362 elements and
          reads 183. *)
