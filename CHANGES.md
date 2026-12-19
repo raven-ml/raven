@@ -537,6 +537,11 @@ behave differently:
 - A scale fits its data's range rounded outward to a round step, so values from
   0.13 to 0.97 give 0.1 to 1, where alpha3 padded 5% a side to 0.088 to 1.012.
   `Scale.linear ~nice:false ()` keeps the data's range.
+- `Scale.fit` of a log scale leaves a domain whose outward rounding is not
+  itself a nice domain, when that domain's nice span would cover less than
+  three quarters of the data. A domain from `5e35` to `4.5e36` in base `e`
+  stays, where it widened to `5e35` and `5e36` and a second fit then took
+  powers of `e` the data do not cover.
 - `Theme.default` draws no grid lines, on white paper, in Inter at 10 points,
   with Tableau 10 darkened for white as its palette. alpha3's drew grid lines
   on off-white paper, in the system's sans-serif, with Okabe and Ito's colours.
