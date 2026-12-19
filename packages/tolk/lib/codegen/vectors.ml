@@ -262,9 +262,21 @@ let pm_constants =
             | _ -> None);
         rule (Upat.v ~op:Op.Set.elementwise ~name:"x" ()) (fun m ->
             on_scalars (m "x"));
+        (* An operation that reads a constant as a scalar may fold to it, which
+           is then the value of every lane. *)
         rule
           (Upat.op Op.Index ~src:[ Upat.var "x"; Upat.wild ])
-          (fun m -> splat (m "x"));
+          (fun m ->
+            let x = m "x" in
+            if is_scalar x && is_literal x then Some x else splat x);
+        rule (Upat.op Op.Store ~name:"s") (fun m ->
+            let s = m "s" in
+            match src s with
+            | at :: x :: gate ->
+                let lanes c = stack (List.init (max_numel x) (fun _ -> c)) in
+                let written c = replace s ~src:(at :: lanes c :: gate) in
+                Option.map written (splat x)
+            | _ -> None);
       ])
 
 (* Transposes

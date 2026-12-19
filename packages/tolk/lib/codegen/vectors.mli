@@ -46,8 +46,9 @@ val index : t -> Ops.t -> Ops.t -> Ops.t option
 val pm_constants : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_constants] reads constants out of the vectors that hold them: a scalar
     expanded to a vector, which {!Shape.const_like} makes of a vector, is read
-    as the scalar by an elementwise operation and at any lane, and a selection
-    by a vector of constant conditions picks each lane. *)
+    as the scalar by an elementwise operation and at any lane, and stored as a
+    stack of its lanes; and a selection by a vector of constant conditions picks
+    each lane. *)
 
 val transposes : Ops.t -> Ops.t
 (** [transposes sink] is the kernel [sink] with the columns of the matrices its

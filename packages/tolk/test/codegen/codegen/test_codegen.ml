@@ -8092,6 +8092,51 @@ let transposes n () =
     (List.assoc 0
        (Run.on_host prg [ (1, float_values x); (2, float_values w) ]))
 
+(* Kernels of 8 int32s whose vectors fold to a constant, 0 or 1, once they are
+   decomposed. *)
+let folded_vectors =
+  let param slot dt = Shape.param ~shape:[ Int 8 ] slot dt in
+  let stored opts_to_apply place x =
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~opts_to_apply ())
+      [ place (Ops.store (Ops.index (param 0 Int32) [ fst x ]) (snd x)) ]
+  in
+  [
+    (* The greater of two is not below the greater of it and one of them. *)
+    ( "stored whole",
+      (fun () ->
+        let i = Ops.range ~axis_type:Weak (Int 8) [ 0 ] in
+        let at slot = Ops.index (param slot Int32) [ i ] in
+        let greater a b = Ops.alu a Max [ b ] in
+        let m = greater (at 1) (at 2) in
+        let below = Ops.lt m (greater m (at 2)) in
+        let lanes =
+          Opt.Split { axis = 0; amount = 4; target = Upcast; top = false }
+        in
+        stored [ lanes ]
+          (fun store -> Ops.end_ store [ i ])
+          (i, Ops.cast below Int32)),
+      fun _ -> 0 );
+    ( "read at a lane",
+      (fun () ->
+        let i32 n = Ops.int ~dtype:Int32 n in
+        let run = Ops.v Shrink ~src:[ param 1 Int32; i32 0; i32 8 ] in
+        let x = Ops.load run [] in
+        let negative = Ops.lt x (Shape.stack (List.init 8 (fun _ -> i32 0))) in
+        let holds = Ops.alu (Ops.eq negative negative) Or [ negative ] in
+        let lane = Ops.index holds [ i32 6 ] in
+        stored [] Fun.id (i32 0, Ops.cast lane Int32)),
+      fun k -> if k = 0 then 1 else 7 );
+  ]
+
+let folds_vectors (_, kernel, want) =
+  let prg = Codegen.to_program (kernel ()) (Lazy.force host) in
+  let ints f = Array.init 8 (fun k -> `Int (Bigint.of_int (f k))) in
+  equal (array Dtypes.value) (ints want)
+    (List.assoc 0
+       (Run.on_host prg
+          [ (0, ints (fun _ -> 7)); (1, ints Fun.id); (2, ints (Int.sub 4)) ]))
+
 (* The kernel that stores into slot 0, of [dt], element [i] of slot 3 where
    element [i] of slot 1 is below that of slot 2, both of [cmp], and of slot 4
    elsewhere, over [n] elements upcast whole, by their largest power of two
@@ -8514,6 +8559,9 @@ let vectors =
         "a host vector of several columns is gathered by a transpose of \
          two-vector shuffles"
         ~id:(Printf.sprintf "%d rows") [ 4; 8; 16 ] (fun n -> flips n ());
+      cases "a host vector that folds to a constant is"
+        ~id:(fun (name, _, _) -> name)
+        folded_vectors folds_vectors;
       group "a host selection by a comparison of integers takes each lane's arm"
         (List.map
            (fun (name, cmps, dts, lanes) ->
