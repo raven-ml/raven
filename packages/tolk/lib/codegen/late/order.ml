@@ -105,10 +105,20 @@ let side_by_side a b =
   let d = Bigint.(signed_extract (b.offset - a.offset) 0 bits) in
   beside (between (d, d)) a.length b.length
 
-(* [y - x], each term of [x] taken away apart, so that those of [y] cancel. *)
+(* [y - x]. A term of both is taken from each, since a sum simplifies two terms
+   of one value only where they are side by side, and what is left of [x] is
+   taken away a term at a time. *)
 let difference y x =
-  let terms u = split_uop u Op.Add in
-  List.fold_left O.( - ) y (terms x) |> simplify
+  let rec without l u =
+    match l with
+    | [] -> []
+    | t :: ts -> if t == u then ts else t :: without ts u
+  in
+  let ys = split_uop y Op.Add and xs = split_uop x Op.Add in
+  let left = List.fold_left without ys xs
+  and taken = List.fold_left without xs ys in
+  let zero = int ~dtype:(dtype y) 0 in
+  List.fold_left O.( - ) (List.fold_left O.( + ) zero left) taken |> simplify
 
 (* Whether the bounds of two starts, or the steps between them, show the
    accesses apart in one trip of the loops both run in. A range that only one

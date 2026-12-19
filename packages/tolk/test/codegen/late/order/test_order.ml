@@ -49,6 +49,7 @@ let refuses ?(sub = "") k =
 
 let i = range 4 0
 let j = range 4 1
+let l = range 4 2
 let unsigned u = Ops.cast u Uint32
 
 (* [x - 1], as an unsigned sum that wraps. *)
@@ -114,6 +115,9 @@ let disjoint =
     ( "a run between those a loop steps over, by a shift",
       (i32 6, 2),
       (O.((j lsl i32 3) + i32 2), 4) );
+    ( "a run between those a loop steps over, in loops of other steps",
+      (O.((i * i32 18) + (l * i32 6) + (j * i32 4)), 2),
+      (O.((i * i32 18) + (l * i32 6) + i32 2), 2) );
     ( "an offset that wraps and the element after",
       (pred (unsigned O.(i + i32 1)), 1),
       (unsigned O.(i + i32 1), 1) );
