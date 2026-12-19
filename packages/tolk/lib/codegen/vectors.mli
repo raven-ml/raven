@@ -53,7 +53,8 @@ val transposes : Ops.t -> Ops.t
 (** [transposes sink] is the kernel [sink] with the columns of the matrices its
     vectors hold as rows computed by in-register transposes. A stack of lane [k]
     of each of [c] distinct vectors of [u] lanes, the rows, is column [k] of
-    their [c] by [u] matrix. Two or more columns of the same rows are computed
-    together, as stacks of lanes of two vectors at a time, where [c] and [u] are
-    powers of two, [c] above 2, and [c] is at least [p], which is at least two:
-    the lanes of a row that 16 bytes hold, or all [u] of a shorter row. *)
+    their [c] by [u] matrix, and a stack may hold several columns, one after
+    another. Two or more columns of the same rows are computed together, as
+    stacks of lanes of two vectors at a time, where [c] and [u] are powers of
+    two, [c] above 2, and [c] is at least [p], which is at least two: the lanes
+    of a row that 16 bytes hold, or all [u] of a shorter row. *)

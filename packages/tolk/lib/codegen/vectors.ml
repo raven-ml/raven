@@ -280,7 +280,8 @@ let pm_constants =
    block [b] of [y_j] is piece [bp + j]; then [log2 p] stages zip [z_j] with
    [z_(j + p/2)] within blocks of [p] lanes, their low halves' lanes then their
    high halves' making [z_2j] and [z_(2j+1)]; column [t] of the piece is [z_t].
-   [c] and [u] are powers of two and [c > 2]. Gathered lane by lane, each column
+   [c] and [u] are powers of two and [c > 2]. A vector of several columns
+   concatenates them two vectors at a time. Gathered lane by lane, each column
    took a target an insertion or a broadcast and a blend per lane. The lanes
    move and are never computed. *)
 
@@ -290,9 +291,9 @@ type column = { rows : Ops.t list; width : int; k : int; at : Ops.t }
 
 let piece_lanes row = min (max_numel row) (16 / Dtype.itemsize (dtype row))
 
-(* The column of rows the network transposes that the stack [s] is, if it is
+(* The column of rows the network transposes that [lanes] are, if they are
    one. *)
-let column s =
+let column lanes =
   let lane x =
     match src x with
     | [ row; at ] when is Op.Index x && is_literal at -> (
@@ -302,36 +303,63 @@ let column s =
         | _ -> None)
     | _ -> None
   in
-  match if is Op.Stack s then all lane (src s) else None with
+  match all lane lanes with
   | None | Some [] -> None
-  | Some ((row, width, k, dt) :: _ as lanes) ->
+  | Some ((row, width, k, dt) :: _ as read) ->
       let alike (_, width', k', dt') =
         width' = width && k' = k && Dtype.equal dt' dt
       in
-      let rows = List.map (fun (row, _, _, _) -> row) lanes in
+      let rows = List.map (fun (row, _, _, _) -> row) read in
       let distinct = List.compare_lengths (dedup_nodes rows) rows = 0 in
       let pow2 n = n > 0 && n land (n - 1) = 0 in
       let c = List.length rows and p = piece_lanes row in
       if
-        List.for_all alike lanes && distinct && pow2 c && pow2 width && c > 2
+        List.for_all alike read && distinct && pow2 c && pow2 width && c > 2
         && p >= 2 && c >= p
-      then Some { rows; width; k; at = nth (List.hd (src s)) 1 }
+      then Some { rows; width; k; at = nth (List.hd lanes) 1 }
       else None
 
-(* The [p] columns of [pieces], vectors of [p] lanes, [lane x i] being lane [i]
-   of [x]. *)
+(* [l] in lists of [n], the last of those left. *)
+let rec split n = function
+  | [] -> []
+  | l -> List.take n l :: split n (List.drop n l)
+
+(* The columns of the same rows that the stack [s] is, one after another: a
+   vector of two axes, as the lanes of a step of a sum beside an output's, holds
+   several. The first ends where the lanes' index changes or its first row
+   returns, and the others are as high. *)
+let stacked s =
+  let lanes = if is Op.Stack s then src s else [] in
+  let reads x = is Op.Index x && List.compare_length_with (src x) 2 = 0 in
+  let height =
+    match lanes with
+    | x :: rest when reads x ->
+        let same y = reads y && nth y 1 == nth x 1 && nth y 0 != nth x 0 in
+        1 + List.length (List.take_while same rest)
+    | _ -> 1
+  in
+  match all column (split height lanes) with
+  | Some (c :: cs)
+    when List.for_all (fun d -> List.equal ( == ) c.rows d.rows) cs ->
+      Some (c, List.map (fun d -> d.k) (c :: cs))
+  | _ -> None
+
+(* The lanes of the vectors [xs] in order, two vectors' at a time, [lane x i]
+   being lane [i] of [x]. *)
+let rec concat ~lane = function
+  | [ x ] -> x
+  | xs ->
+      let n = List.length xs / 2 in
+      let lanes xs =
+        let x = concat ~lane xs in
+        List.init (max_numel x) (lane x)
+      in
+      stack (lanes (List.take n xs) @ lanes (List.drop n xs))
+
+(* The [p] columns of [pieces], vectors of [p] lanes. *)
 let transposed ~lane p pieces =
   let blocks = Array.length pieces / p in
-  let lanes x = List.init (max_numel x) (lane x) in
-  let rec concat = function
-    | [ x ] -> x
-    | xs ->
-        let n = List.length xs / 2 in
-        let low = concat (List.filteri (fun i _ -> i < n) xs)
-        and high = concat (List.filteri (fun i _ -> i >= n) xs) in
-        stack (lanes low @ lanes high)
-  in
-  let y j = concat (List.init blocks (fun b -> pieces.((b * p) + j))) in
+  let y j = concat ~lane (List.init blocks (fun b -> pieces.((b * p) + j))) in
   let zip x y half =
     let pair b t =
       let i = (b * p) + (half * p / 2) + t in
@@ -346,14 +374,15 @@ let transposed ~lane p pieces =
   let rec stages n z = if n >= p then z else stages (2 * n) (stage z) in
   stages 1 (Array.init p y)
 
+(* Lane [i] of [x], indexed as the column [c] indexes its rows: an index by a
+   bare constant into a stack is that stack's source. *)
+let lane_like c x i =
+  let at = cast (int ~dtype:(dtype (nth c.at 0)) i) (dtype c.at) in
+  Ops.v Op.Index ~src:[ x; at ]
+
 (* Every column of the rows of [c]. *)
 let columns c =
-  (* Lane [i] of [x], indexed as the columns index their rows: an index by a
-     bare constant into a stack is that stack's source. *)
-  let lane x i =
-    let at = cast (int ~dtype:(dtype (nth c.at 0)) i) (dtype c.at) in
-    Ops.v Op.Index ~src:[ x; at ]
-  in
+  let lane = lane_like c in
   let p = piece_lanes (List.hd c.rows) and rows = Array.of_list c.rows in
   let piece q x =
     if p = c.width then x
@@ -365,17 +394,20 @@ let columns c =
 let transposes sink =
   let stacks =
     List.filter_map
-      (fun s -> Option.map (fun c -> (s, c)) (column s))
+      (fun s -> Option.map (fun c -> (s, c)) (stacked s))
       (toposort ~calls:Skip sink)
   in
   let together (_, stacks) =
     match stacks with
-    | [] | [ _ ] -> []
-    | (_, c) :: _ ->
+    | [] | [ (_, (_, [ _ ])) ] -> []
+    | (_, (c, _)) :: _ ->
         let columns = columns c in
-        List.map (fun (s, c) -> (s, columns.(c.k))) stacks
+        let built ks =
+          concat ~lane:(lane_like c) (List.map (Array.get columns) ks)
+        in
+        List.map (fun (s, (_, ks)) -> (s, built ks)) stacks
   in
-  let rows (_, c) = c.rows in
+  let rows (_, (c, _)) = c.rows in
   match
     List.concat_map together (Helpers.group_by rows (List.equal ( == )) stacks)
   with

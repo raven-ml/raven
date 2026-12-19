@@ -55,3 +55,30 @@ let binary_of prg =
   | _ -> invalid_arg "a program of no binary"
   | exception (Failure _ | Invalid_argument _) ->
       invalid_arg "a program of no binary"
+
+let gathered u =
+  let lane l =
+    if Ops.op l <> Op.Index then None
+    else Some (Ops.nth l 0, Dtype.Value.to_int (Ops.vmax (Ops.nth l 1)))
+  in
+  (* Whether [lanes] are each of their vectors' lanes in turn. *)
+  let rec in_order = function
+    | [] -> true
+    | Some (v, 0) :: _ as lanes ->
+        let rec run t = function
+          | Some (v', t') :: rest when v' == v && t' = t -> run (t + 1) rest
+          | rest -> t = Shape.max_numel v && in_order rest
+        in
+        run 0 lanes
+    | _ -> false
+  in
+  let lanes = if Ops.op u = Stack then List.map lane (Ops.src u) else [] in
+  let vectors =
+    List.fold_left
+      (fun vs l ->
+        match l with
+        | Some (v, _) when not (List.memq v vs) -> v :: vs
+        | _ -> vs)
+      [] lanes
+  in
+  List.compare_length_with vectors 2 > 0 && not (in_order lanes)

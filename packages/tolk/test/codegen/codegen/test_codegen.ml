@@ -7877,6 +7877,35 @@ let arange_runs () =
   equal (array Dtypes.value) (Array.init 16 exact)
     (List.assoc 0 (Run.on_host prg [ (1, floats) ]))
 
+(* [out[k, i] = w[i, k]] for the [n] rows of [w] and the first 4 of their 16
+   columns, both upcast whole. *)
+let flipped_kernel n =
+  let w = Shape.param ~shape:[ Int (16 * n) ] 1 Float32 in
+  let out = Shape.param ~shape:[ Int (4 * n) ] 0 Float32 in
+  let open Ops.O in
+  let k = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+  let i = Ops.range ~axis_type:Weak (Int n) [ 1 ] in
+  let value = Ops.index w [ (i * int 16) + k ] in
+  let whole =
+    Opt.Split { axis = 0; amount = 0; target = Upcast; top = false }
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:[ whole; whole ] ())
+    [ Ops.end_ (Ops.store (Ops.index out [ (k * int n) + i ]) value) [ k; i ] ]
+
+(* One vector holds the 4 columns: each shuffle still takes lanes of at most two
+   vectors. *)
+let flips n () =
+  let prg = Codegen.to_program (flipped_kernel n) (Lazy.force host) in
+  let uops = Ops.src (Ops.nth prg 1) in
+  equal int ~msg:"stacks of lanes of more than two vectors, out of their order"
+    0
+    (List.length (List.filter Uops.gathered uops));
+  let value e = `Float (Float.of_int e) in
+  equal (array Dtypes.value)
+    (Array.init (4 * n) (fun e -> value ((e mod n * 16) + (e / n))))
+    (List.assoc 0 (Run.on_host prg [ (1, Array.init (16 * n) value) ]))
+
 (* Each step's vectors of [w] along [j] are the columns of the 8 rows of 4 lanes
    it loads along the sum: they are computed by a transpose, in pieces of 2
    doubles, whose every vector takes lanes of at most two others, one shuffle
@@ -7886,37 +7915,9 @@ let arange_runs () =
 let transposes n () =
   let prg = Codegen.to_program (transposed_kernel n) (Lazy.force host) in
   let uops = Ops.src (Ops.nth prg 1) in
-  let lane l =
-    if Ops.op l <> Op.Index then None
-    else Some (Ops.nth l 0, Dtype.Value.to_int (Ops.vmax (Ops.nth l 1)))
-  in
-  (* Whether [lanes] are each of their vectors' lanes in turn. *)
-  let rec in_order = function
-    | [] -> true
-    | Some (v, 0) :: _ as lanes ->
-        let rec run t = function
-          | Some (v', t') :: rest when v' == v && t' = t -> run (t + 1) rest
-          | rest -> t = lanes_of v && in_order rest
-        in
-        run 0 lanes
-    | _ -> false
-  in
-  let gathered u =
-    let vectors =
-      List.fold_left
-        (fun vs l ->
-          match lane l with
-          | Some (v, _) when not (List.memq v vs) -> v :: vs
-          | _ -> vs)
-        [] (Ops.src u)
-    in
-    Ops.op u = Op.Stack
-    && List.compare_length_with vectors 2 > 0
-    && not (in_order (List.map lane (Ops.src u)))
-  in
   equal int ~msg:"stacks of lanes of more than two vectors, out of their order"
     0
-    (List.length (List.filter gathered uops));
+    (List.length (List.filter Uops.gathered uops));
   let x = Array.init (8 * n) (fun k -> fst (separating_factors 4 k))
   and w = Array.init (8 * n) (fun k -> snd (separating_factors 4 k)) in
   (* each step of 4 is a product and 3 multiply-adds, added to the sum *)
@@ -8366,6 +8367,10 @@ let vectors =
         "a host product of operands stored along its sum gathers its vectors \
          by a transpose of two-vector shuffles" ~id:(Printf.sprintf "sum of %d")
         [ 16; 40 ] (fun n -> transposes n ());
+      cases
+        "a host vector of several columns is gathered by a transpose of \
+         two-vector shuffles"
+        ~id:(Printf.sprintf "%d rows") [ 4; 8; 16 ] (fun n -> flips n ());
       group "a host selection by a comparison of integers takes each lane's arm"
         (List.map
            (fun (name, cmps, dts, lanes) ->

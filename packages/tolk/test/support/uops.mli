@@ -31,3 +31,9 @@ val binary_of : Ops.t -> string
     source.
 
     Raises [Invalid_argument] if [prg] holds no binary. *)
+
+(** {1:vectors Vectors} *)
+
+val gathered : Ops.t -> bool
+(** [gathered u] is [true] iff [u] is a stack of the lanes of more than two
+    vectors that is not those vectors one after another. *)

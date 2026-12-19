@@ -3803,7 +3803,9 @@ driver signals its own (D146).
   hold and are computed together by an in-register transpose
   (`Vectors.transposes`): in pieces of 16 bytes (p lanes, c >= p), each
   piece's rows concatenated by blocks, then log2 p stages of zips within
-  blocks of p lanes, every step a stack of lanes of two vectors.
+  blocks of p lanes, every step a stack of lanes of two vectors. A stack may
+  hold several columns, one after another, as the 64 lanes of 4 unrolled terms
+  by 16 outputs: the columns are then concatenated two vectors at a time.
 
   Clang writes the vectors as `ext_vector_type` values: a conversion is
   `__builtin_convertvector`, square roots, truncations and multiply-adds are
@@ -3900,6 +3902,8 @@ driver signals its own (D146).
   register`, `› a host sum of products reads a run of its range's values
   through views of their lanes`, `› a host product of operands stored along its
   sum gathers its vectors by a transpose of two-vector shuffles` (every case),
+  `› a host vector of several columns is gathered by a transpose of two-vector
+  shuffles` (every case),
   `› a host selection by a comparison of integers takes each lane's arm` (every
   table and case), `› a weak constant stored into four lanes of half on the
   host converts them` and `multiply-adds` (every test);
