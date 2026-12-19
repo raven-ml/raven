@@ -5570,12 +5570,13 @@ into D183, which holds its rule, its reason and its pins.
   merge into accesses of a power of two of elements up to one register: 8
   floats, 4 doubles or 32 bytes in AVX2's 32-byte registers, 4 floats, 2 doubles
   or 16 bytes on SSE and NEON. Register memory follows D515 instead. A store of
-  doubles or bytes merges so only when each value is a load, or each a constant;
-  doubles and bytes computed lane by lane are stored one by one, as tinygrad
-  stores them. Stores of int64 and uint64 merge so when each value is a
-  constant. A group of byte loads any of which a computation reads alone is not
-  merged, as tinygrad merges no bytes: LLVM's load combine folds an or of bytes
-  in descending addresses, from vector loads, into a byte-swapped load at the
+  doubles or bytes merges so only when each value is a load, each a constant, or
+  each a lane of an elementwise operation on vectors (D141); doubles and bytes
+  computed lane by lane are stored one by one, as tinygrad stores them. Stores
+  of int64 and uint64 merge so when each value is a constant or such a lane. A
+  group of byte loads any of which a computation reads alone is not merged, as
+  tinygrad merges no bytes: LLVM's load combine folds an or of bytes in
+  descending addresses, from vector loads, into a byte-swapped load at the
   address of the first byte's vector, the wrong one where that byte is not its
   vector's first, so a compiled running sum of a widening bitcast of flipped
   bytes read a byte off; Clang merges bytes that feed one lane each itself. On
@@ -5605,21 +5606,28 @@ into D183, which holds its rule, its reason and its pins.
   (LLVM 18 to 20) Clang writes the 8 stores of an unrolled fill one by one: the
   two tapes of 16000 int64 that a step of jera's
   `ode-path-tsit5-100-pendulums/grad` fills take 9.4 µs so and 3.3 a register at
-  a time, the row 690 µs and 594 (fudge).
+  a time, the row 690 µs and 594 (fudge). Lanes of a vector
+  are packed already, and stored one by one each is taken out of its register: stored a register at a time, jera's
+  `linear-cg-poisson-256/compiled` takes 231 µs against 248 and
+  `ode-solve-tsit5-1k-lanes-budget-10k/compiled` 906 against 1022, and of int64,
+  rune's `Jit/sort-with-positions-4096` 60 against 79 and
+  `Jit/top-k-4-of-512x32` 15.8 against 28.7; a uint8 sum of two matrices of 1024
+  by 1024 takes 38 µs on one core against 146, and a fill 18 against 42 (mochi,
+  to re-measure on fudge).
 - **Pinned by:** `rune jit › Numerics › a running sum of a widening bitcast
   gives eager's bits`; the Coalesce suite's `lengths › thirty-two byte loads
   each read by a computation stay apart, on` and `› eight consecutive stores
   fill registers of` (every case), `› eight consecutive stores of lanes computed
   apart, on 32 bytes, are` (every case, bytes included), `› thirty-two
   consecutive loads of bytes fill registers of` (every case), `› eight
-  consecutive stores of constants fill registers of 32 bytes of` (every case),
-  `› without
-  known registers, byte loads stay apart, on` (every case) and `› without
-  vectors of eight halves or known registers, eight halves are two loads of
-  four`, and its kernels' goldens for SSE's 16 bytes; the Stage suite's `decodes
-  › on the host a decoded product loads its codes a register at a time` and `›
-  on the host a decoded product computes the product of the decoded codes`; the
-  tolk bench's `host/*/heuristic` rows and kaun's
+  consecutive stores of constants fill registers of 32 bytes of`, `› eight
+  consecutive stores of a vector's lanes fill registers of 32 bytes of` (every
+  case), `› without known registers, byte loads stay apart, on` (every case) and `›
+  without vectors of eight halves or known registers, eight halves are two loads
+  of four`, and its kernels' goldens for SSE's 16 bytes; the Stage suite's
+  `decodes › on the host a decoded product loads its codes a register at a time`
+  and `› on the host a decoded product computes the product of the decoded
+  codes`; the tolk bench's `host/*/heuristic` rows and kaun's
   `Quant/host/mxfp4-product-1-token` and `Quant/host/routed-product-1-tokens` on
   fudge.
 

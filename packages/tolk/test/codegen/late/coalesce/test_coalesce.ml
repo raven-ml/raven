@@ -294,6 +294,28 @@ let lengths =
           equal runs expected
             (accesses Op.Store
                (coalesce ~renderer:(host 16 32) (Ops.sink (List.init 8 fill)))));
+      cases
+        "eight consecutive stores of a vector's lanes fill registers of 32 \
+         bytes of"
+        ~id:(fun (dtype, _) -> Format.asprintf "%a" Dtype.pp dtype)
+        [
+          (Dtype.Float64, [ (0, 4); (4, 4) ]);
+          (Dtype.Int64, [ (0, 4); (4, 4) ]);
+          (Dtype.Uint64, [ (0, 4); (4, 4) ]);
+          (Dtype.Float32, [ (0, 8) ]);
+          (Dtype.Uint8, [ (0, 8) ]);
+        ]
+        (fun (dtype, expected) ->
+          let b = Shape.param ~shape:[ Int 64 ] 0 dtype
+          and src = Shape.param ~shape:[ Int 64 ] 1 dtype in
+          let x = Shape.stack (List.init 8 (load_at src)) in
+          let twice = Ops.O.(x + x) in
+          let lane i =
+            Ops.store (at b (Ops.int i)) (Ops.index twice [ Ops.int i ])
+          in
+          equal runs expected
+            (accesses Op.Store
+               (coalesce ~renderer:(host 16 32) (Ops.sink (List.init 8 lane)))));
     ]
 
 (* A buffer whose first element lies [phase] bytes past a multiple of [align]

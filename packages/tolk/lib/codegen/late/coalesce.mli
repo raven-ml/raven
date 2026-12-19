@@ -37,10 +37,11 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
       of two elements that fills at most one register, if the buffer's elements
       are {!Dtype.Float64}, {!Dtype.Float32}, {!Dtype.Float16}, {!Dtype.Int32},
       {!Dtype.Uint32}, {!Dtype.Int8}, {!Dtype.Uint8} or 8-bit floats, but for a
-      store of doubles or bytes whose values are neither all loads nor all
-      constants, or a group of byte loads any of which a computation reads
-      alone, which merge as below; stores of constants merge so for
-      {!Dtype.Int64} and {!Dtype.Uint64} too;
+      store of doubles or bytes whose values are neither all loads, nor all
+      constants, nor all lanes of elementwise operations on vectors, of one
+      vector or several, or a group of byte loads any of which a computation
+      reads alone, which merge as below; stores of constants and of such lanes
+      merge so for {!Dtype.Int64} and {!Dtype.Uint64} too;
     - otherwise of [4] or [2] elements, if {!merges_four} holds of their type.
       Where every access of a group (one operation, buffer, base index, gate,
       argument and depth) copies into shared memory, as a load of global memory
