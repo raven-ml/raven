@@ -1412,6 +1412,29 @@ static T F(dot)(const T *x, const T *y, int64_t n) {
   return (p[0] + p[1]) + (p[2] + p[3]);
 }
 
+/* x ← x H for H = I − τ v vᴴ and the [m] × [n] [x], columns [ld]
+   apart, v's [n] elements in [v]. [u] holds m elements. */
+static inline void F(right)(T *x, int64_t ld, int64_t m, int64_t n,
+                            const T *v, T tau, T *u) {
+  for (int64_t r = 0; r < m; r++) u[r] = 0;
+  for (int64_t c = 0; c < n; c++)
+    for (int64_t r = 0; r < m; r++) u[r] += MUL(x[c * ld + r], v[c]);
+  for (int64_t c = 0; c < n; c++) {
+    T *xc = x + c * ld, f = MUL(tau, CONJ(v[c]));
+    for (int64_t r = 0; r < m; r++) xc[r] -= MUL(u[r], f);
+  }
+}
+
+/* y ← Hᴴ y for H = I − τ v vᴴ and the [m] × [n] [y], columns [ld] apart,
+   v's [m] elements in [v]. */
+static inline void F(left)(T *y, int64_t ld, int64_t m, int64_t n,
+                           const T *v, T tau) {
+  for (int64_t c = 0; c < n; c++) {
+    T *yc = y + c * ld, f = MUL(CONJ(tau), F(dot)(v, yc, m));
+    for (int64_t r = 0; r < m; r++) yc[r] -= MUL(v[r], f);
+  }
+}
+
 /* Columns [j0, j1) of y = A v for A of order [h], Hermitian, its lower
    triangle and its diagonal's real parts read, columns [ld] apart
    (xHEMV), into rows [j0, h) of [y]: the columns' products below their
@@ -1746,11 +1769,10 @@ static void F(both_sides)(T *b, int64_t kd, int64_t st, int64_t len,
 /* A bulge chase on the band [b] of order [n]: column j's elements
    (j + d, j), d < 2kd, at b[j·2kd + d], B's kd subdiagonals and the
    bulges below them; the reflectors' slots [v], or NULL, which the
-   vectors take at kd = KD; the next sweep to claim, and the tasks each
-   sweep has finished. */
+   vectors take at kd = KD; the tasks each sweep has finished. */
 typedef struct {
   T *b, *v;
-  int64_t n, kd, next;
+  int64_t n, kd;
   int64_t *done;
 } F(chase);
 
@@ -1764,7 +1786,8 @@ typedef struct {
    Task j touches rows and columns s + 1 + (j − 1)·kd to s + (j + 1)·kd,
    which sweep s − 1's tasks past j + 2 do not: it waits until that sweep
    has finished them. */
-static void F(sweep)(F(chase) *ch, int64_t s) {
+static void F(sweep)(void *ctx, int64_t s) {
+  F(chase) *ch = ctx;
   int64_t n = ch->n, kd = ch->kd, tasks = (n - 2 - s) / kd + 1;
   int64_t before = (n - 1 - s) / kd + 1;
   T *b = ch->b, *slot = ch->v ? ch->v + chased(n, s) * KD : NULL;
@@ -1774,29 +1797,16 @@ static void F(sweep)(F(chase) *ch, int64_t s) {
     if (s > 0) rig_pool_wait(&ch->done[(s - 1) * LINE], wait);
     int64_t st = s + 1 + j * kd, len = n - st < kd ? n - st : kd;
     int64_t col = j == 0 ? s : st - kd;
-    if (j > 0 && tau != 0) {
-      for (int64_t r = 0; r < len; r++) u[r] = 0;
-      for (int64_t c = 0; c < kd; c++) {
-        const T *x = b + (col + c) * 2 * kd + st - col - c;
-        for (int64_t r = 0; r < len; r++) u[r] += MUL(x[r], v[c]);
-      }
-      for (int64_t c = 0; c < kd; c++) {
-        T *x = b + (col + c) * 2 * kd + st - col - c, f = MUL(tau, CONJ(v[c]));
-        for (int64_t r = 0; r < len; r++) x[r] -= MUL(u[r], f);
-      }
-    }
     T *x = b + col * 2 * kd + st - col;
+    if (j > 0 && tau != 0) F(right)(x, 2 * kd - 1, len, kd, v, tau, u);
     tau = F(reflector)(x, x + 1, len - 1, 1);
     v[0] = 1;
     for (int64_t r = 1; r < len; r++) {
       v[r] = x[r];
       x[r] = 0;
     }
-    for (int64_t c = 1; j > 0 && tau != 0 && c < kd; c++) {
-      T *y = b + (col + c) * 2 * kd + st - col - c;
-      T f = MUL(CONJ(tau), F(dot)(v, y, len));
-      for (int64_t r = 0; r < len; r++) y[r] -= MUL(v[r], f);
-    }
+    if (j > 0 && tau != 0)
+      F(left)(x + 2 * kd - 1, 2 * kd - 1, len, kd - 1, v, tau);
     F(both_sides)(b, kd, st, len, v, tau);
     if (slot) {
       slot[j * KD] = tau;
@@ -1806,24 +1816,11 @@ static void F(sweep)(F(chase) *ch, int64_t s) {
   }
 }
 
-/* A unit claims sweeps until none is left. */
-static void F(chase_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)lo;
-  (void)hi;
-  (void)worker;
-  F(chase) *ch = ctx;
-  for (int64_t s; (s = __atomic_fetch_add(&ch->next, 1, __ATOMIC_RELAXED)) <
-                  ch->n - 1;)
-    F(sweep)(ch, s);
-}
-
 /* T's diagonal into [d] and subdiagonal into [e] from the band of kd
    subdiagonals in the lower triangle of the [n] × [n] [a], rows [ld]
    apart, by bulge chasing (xHETRD_HB2ST) on its copy in [b], which holds
-   2kd·n elements, sweep s's reflectors into [slots] unless NULL. Sweeps
-   run on the call's threads, each claiming the next, so that a thread
-   waits only on a sweep claimed before its own, and one thread alone runs
-   them all in order; each element takes the sweeps' tasks in their
+   2kd·n elements, sweep s's reflectors into [slots] unless NULL, the
+   sweeps by chase_sweeps: each element takes the sweeps' tasks in their
    order, whatever the threads. [done] holds n·LINE indices. */
 static void F(hb2st)(const T *a, int64_t n, int64_t ld, T *b, T *slots,
                      int64_t *done, R *d, R *e, int64_t kd, arena *s) {
@@ -1833,16 +1830,9 @@ static void F(hb2st)(const T *a, int64_t n, int64_t ld, T *b, T *slots,
       b[j * 2 * kd + k] = a[(j + k) * ld + j];
     b[j * 2 * kd] = REAL(b[j * 2 * kd]);
   }
-  memset(done, 0, sizeof(int64_t) * n * LINE);
-  F(chase) ch = {.b = b, .v = slots, .n = n, .kd = kd, .next = 0,
-                 .done = done};
-  int64_t bytes = 2 * kd * n * (int64_t)sizeof(T);
-  double cost = threaded(s, n - 1, bytes, 6.0 * kd * n * n, CPLX);
-  if (cost == 0) F(chase_unit)(0, 1, 0, &ch);
-  else {
-    count_split(SPLIT_CHASE);
-    nx_cpu_job(n - 1, bytes, cost, F(chase_unit), &ch);
-  }
+  F(chase) ch = {.b = b, .v = slots, .n = n, .kd = kd, .done = done};
+  chase_sweeps(F(sweep), &ch, n, done, 2 * kd * n * (int64_t)sizeof(T),
+               6.0 * kd * n * n, CPLX, s);
   for (int64_t j = 0; j < n; j++) {
     d[j] = REAL(b[j * 2 * kd]);
     if (j < n - 1) e[j] = REAL(b[j * 2 * kd + 1]);
@@ -4378,10 +4368,10 @@ static int F(ge2gb)(T *a, int64_t m, int64_t k, int64_t ld, T *tauq,
    b[j·3kd + i − j + 2kd − 1], j − i from 1 − kd to 2kd − 1, Bb's kd
    superdiagonals and the bulges about them; the left and right
    reflectors' slots [q] and [p], or NULL, which the vectors take at kd =
-   KD; the next sweep to claim, and the tasks each sweep has finished. */
+   KD; the tasks each sweep has finished. */
 typedef struct {
   T *b, *q, *p;
-  int64_t n, kd, next;
+  int64_t n, kd;
   int64_t *done;
 } F(bchase);
 
@@ -4395,7 +4385,8 @@ typedef struct {
    those of the sweeps before it. Task j touches rows c0 − kd to c0 + kd
    − 1 of columns c0 to c0 + kd − 1, which sweep s − 1's tasks past j + 1
    do not: it waits until that sweep has finished them. */
-static void F(bsweep)(F(bchase) *ch, int64_t s) {
+static void F(bsweep)(void *ctx, int64_t s) {
+  F(bchase) *ch = ctx;
   int64_t n = ch->n, kd = ch->kd, cs = 3 * kd - 1;
   int64_t tasks = (n - 2 - s) / kd + 1, before = (n - 1 - s) / kd + 1;
   T *b = ch->b + 2 * kd - 1;
@@ -4407,10 +4398,7 @@ static void F(bsweep)(F(bchase) *ch, int64_t s) {
     if (s > 0) rig_pool_wait(&ch->done[(s - 1) * LINE], wait);
     int64_t c0 = s + 1 + j * kd, len = n - c0 < kd ? n - c0 : kd;
     int64_t r0 = j == 0 ? s : c0 - kd, h = c0 + len - r0 - 1;
-    for (int64_t c = c0; j > 0 && th != 0 && c < c0 + len; c++) {
-      T *x = b + c * cs + r0, f = MUL(CONJ(th), F(dot)(vh, x, kd));
-      for (int64_t r = 0; r < kd; r++) x[r] -= MUL(vh[r], f);
-    }
+    if (j > 0 && th != 0) F(left)(b + c0 * cs + r0, cs, kd, len, vh, th);
     /* G_j's α is row r0's element at column c0, which every task has:
        c0 < n since j < tasks. */
     vg[0] = CONJ(b[c0 * cs + r0]);
@@ -4419,17 +4407,7 @@ static void F(bsweep)(F(bchase) *ch, int64_t s) {
     b[c0 * cs + r0] = vg[0];
     vg[0] = 1;
     for (int64_t c = 1; c < len; c++) b[(c0 + c) * cs + r0] = 0;
-    if (tg != 0) {
-      for (int64_t r = 0; r < h; r++) u[r] = 0;
-      for (int64_t c = 0; c < len; c++) {
-        const T *x = b + (c0 + c) * cs + r0 + 1;
-        for (int64_t r = 0; r < h; r++) u[r] += MUL(x[r], vg[c]);
-      }
-      for (int64_t c = 0; c < len; c++) {
-        T *x = b + (c0 + c) * cs + r0 + 1, f = MUL(tg, CONJ(vg[c]));
-        for (int64_t r = 0; r < h; r++) x[r] -= MUL(u[r], f);
-      }
-    }
+    if (tg != 0) F(right)(b + c0 * cs + r0 + 1, cs, h, len, vg, tg, u);
     T *x = b + c0 * cs + c0;
     th = F(reflector)(x, x + 1, len - 1, 1);
     vh[0] = 1;
@@ -4437,10 +4415,7 @@ static void F(bsweep)(F(bchase) *ch, int64_t s) {
       vh[r] = x[r];
       x[r] = 0;
     }
-    for (int64_t c = c0 + 1; th != 0 && c < c0 + len; c++) {
-      T *y = b + c * cs + c0, f = MUL(CONJ(th), F(dot)(vh, y, len));
-      for (int64_t r = 0; r < len; r++) y[r] -= MUL(vh[r], f);
-    }
+    if (th != 0) F(left)(b + (c0 + 1) * cs + c0, cs, len, len - 1, vh, th);
     if (q) {
       q[j * KD] = th;
       memcpy(q + j * KD + 1, vh + 1, sizeof(T) * (len - 1));
@@ -4451,22 +4426,11 @@ static void F(bsweep)(F(bchase) *ch, int64_t s) {
   }
 }
 
-/* A unit claims sweeps until none is left. */
-static void F(bchase_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)lo;
-  (void)hi;
-  (void)worker;
-  F(bchase) *ch = ctx;
-  for (int64_t s; (s = __atomic_fetch_add(&ch->next, 1, __ATOMIC_RELAXED)) <
-                  ch->n - 1;)
-    F(bsweep)(ch, s);
-}
-
 /* Bd's diagonal into [d] and superdiagonal into [e] from the band of kd
    superdiagonals of the [n] × [n] [a], rows [ld] apart, by bulge chasing
    on its copy in [b], which holds 3kd·n elements, sweep s's left
-   and right reflectors into [q] and [p] unless NULL. Sweeps run on the
-   call's threads as hb2st's do. [done] holds n·LINE indices. */
+   and right reflectors into [q] and [p] unless NULL, the sweeps as hb2st's.
+   [done] holds n·LINE indices. */
 static void F(gb2bd)(const T *a, int64_t n, int64_t ld, T *b, T *q, T *p,
                      int64_t *done, R *d, R *e, int64_t kd, arena *s) {
   int64_t cs = 3 * kd - 1;
@@ -4475,16 +4439,9 @@ static void F(gb2bd)(const T *a, int64_t n, int64_t ld, T *b, T *q, T *p,
   for (int64_t i = 0; i < n; i++)
     for (int64_t j = i; j <= i + kd && j < n; j++)
       b0[j * cs + i] = a[i * ld + j];
-  memset(done, 0, sizeof(int64_t) * n * LINE);
-  F(bchase) ch = {.b = b, .q = q, .p = p, .n = n, .kd = kd, .next = 0,
-                  .done = done};
-  int64_t bytes = 3 * kd * n * (int64_t)sizeof(T);
-  double cost = threaded(s, n - 1, bytes, 8.0 * kd * n * n, CPLX);
-  if (cost == 0) F(bchase_unit)(0, 1, 0, &ch);
-  else {
-    count_split(SPLIT_CHASE);
-    nx_cpu_job(n - 1, bytes, cost, F(bchase_unit), &ch);
-  }
+  F(bchase) ch = {.b = b, .q = q, .p = p, .n = n, .kd = kd, .done = done};
+  chase_sweeps(F(bsweep), &ch, n, done, 3 * kd * n * (int64_t)sizeof(T),
+               8.0 * kd * n * n, CPLX, s);
   for (int64_t j = 0; j < n; j++) {
     d[j] = REAL(b0[j * cs + j]);
     if (j < n - 1) e[j] = REAL(b0[(j + 1) * cs + j]);

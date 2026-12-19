@@ -572,6 +572,40 @@ static int run_units(units_fn run, void *ctx, int64_t units, int64_t bytes,
   return !r.failed;
 }
 
+/* A bulge chase's sweeps (hb2st, gb2bd): [sweep] runs sweep [s] of [ctx].
+   A unit, whatever its range, claims the next sweep until none is left, so
+   that a thread waits only on a sweep claimed before its own, and one
+   thread alone runs them all in order. */
+typedef struct {
+  void (*sweep)(void *ctx, int64_t s);
+  void *ctx;
+  int64_t sweeps, next;
+} chase;
+
+static int chase_units(void *ctx, int64_t lo, int64_t hi, arena *s) {
+  (void)lo;
+  (void)hi;
+  (void)s;
+  chase *c = ctx;
+  for (int64_t k; (k = __atomic_fetch_add(&c->next, 1, __ATOMIC_RELAXED)) <
+                  c->sweeps;)
+    c->sweep(c->ctx, k);
+  return 1;
+}
+
+/* The n − 1 sweeps of a band of order [n] by [sweep], on the call's threads
+   where work of [bytes] and [flops] pays for them, [done] holding each
+   sweep's finished tasks, LINE indices apart, from 0. */
+static void chase_sweeps(void (*sweep)(void *, int64_t), void *ctx, int64_t n,
+                         int64_t *done, int64_t bytes, double flops, int cplx,
+                         arena *s) {
+  memset(done, 0, sizeof(int64_t) * n * LINE);
+  chase c = {.sweep = sweep, .ctx = ctx, .sweeps = n - 1};
+  double cost = threaded(s, n - 1, bytes, flops, cplx);
+  if (cost > 0) count_split(SPLIT_CHASE);
+  run_units(chase_units, &c, n - 1, bytes, cost, 0, s);
+}
+
 /* The width of the blocks of an m × n LU of [w]-byte elements. */
 static int64_t lu_width(int64_t m, int64_t n, int64_t w) {
   if ((m < n ? m : n) < LU_BLOCKS * LU_NB) return LU_NB / 2;
