@@ -37,18 +37,18 @@
     from there.
 
     A float sum adds its terms, in each thread, into running sums of at most 256
-    terms, which it adds in order. The last running sum of a range whose trips
-    the blocks do not divide is padded with trips that add [+0]. A range whose
-    trips no literal, nor a selection between literals, states keeps one running
-    sum, and so does a GPU thread whose accumulators take more than 320 bytes,
-    which a second running sum would spill. The terms come in the order the
-    kernel's optimisations give them: an unrolled reduce adds its lanes in place
-    and adds that partial into the thread's running sum; a tensor core's step
-    adds its products at once, aligning and truncating them; a workgroup adds
-    its threads' partials in order; and a sum the schedule splits into two
-    kernels adds the second's partials in order. Where the renderer writes a
-    multiply-add of float32 or float64 values, a product is added into its
-    running sum, or into its unrolled lanes' partial, as one multiply-add,
+    terms, which it adds in order. Where they do not divide a range's trips, the
+    last takes the trips left, padded on a GPU with trips that add [+0]. A range
+    whose trips no literal, nor a gate between a literal and none, states keeps
+    one running sum, and so does a GPU thread whose accumulators take more than
+    320 bytes, which a second running sum would spill. The terms come in the
+    order the kernel's optimisations give them: an unrolled reduce adds its
+    lanes in place and adds that partial into the thread's running sum; a tensor
+    core's step adds its products at once, aligning and truncating them; a
+    workgroup adds its threads' partials in order; and a sum the schedule splits
+    into two kernels adds the second's partials in order. Where the renderer
+    writes a multiply-add of float32 or float64 values, a product is added into
+    its running sum, or into its unrolled lanes' partial, as one multiply-add,
     rounded once, the first lane's product of a partial rounded alone. A term of
     a sum of [n] terms so passes at most [⌈5 min(n, 256) / 4⌉ + ⌈n / 128⌉]
     roundings, a core's step counting [5/4] a product, and [s - 1] more where
@@ -193,7 +193,7 @@ val to_program :
     arguments packed, and the binary is the machine code {!Isa.t.asm} gives.
 
     Lowering adds no access past a buffer: the trips that padding adds, as a
-    padded running sum's, are gated.
+    GPU's padded running sum's, are gated.
 
     A call of a sink inside [ast] runs its body as part of the program: before
     [ast] is lowered, each such body, its own calls first, is lowered alone
@@ -447,9 +447,9 @@ val prepared : Ops.t -> Ops.t
 val unblocked : Renderer.t -> Ops.t -> Ops.t list
 (** [unblocked ren sink] is each float [Add] reduce of [sink], a {!blocked_sums}
     result, whose running sum takes more than 256 terms a thread and is neither
-    an outer sum of blocks nor a stated exception: a range whose bound is
-    neither a literal nor a selection between literals, or accumulators past 320
-    bytes a thread on a renderer with local threads. A range a gate bounds,
+    an outer sum of blocks nor a stated exception: a range whose trips no
+    literal, nor a gate between a literal and none, states, or accumulators past
+    320 bytes a thread on a renderer with local threads. A range a gate bounds,
     [where g n 0], counts its [n] trips. For the tests. *)
 
 val index_lanes : Ops.t -> Ops.t list

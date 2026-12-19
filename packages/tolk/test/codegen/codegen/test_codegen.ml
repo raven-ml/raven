@@ -109,7 +109,7 @@ let blocked row =
 
 (* A float32 sum of 480 terms a row, unrolled by 32 then 3: 96 lanes a trip over
    5 trips. The lanes leave room for 2 trips a block, and no divisor of 5 above
-   1 fits it, so the range pads to blocks of 2. A block of 1 trip would be the
+   1 fits it, so the blocks take 2, 2 and 1. A block of 1 trip would be the
    range itself, whose split would contain itself. *)
 let odd_trips_sum =
   let rows = 4 and terms = 480 in
@@ -126,100 +126,13 @@ let odd_trips_sum =
     ~kernel:(Ops.kernel_info ~opts_to_apply:[ unroll 32; unroll 3 ] ())
     [ Ops.end_ (Ops.store (Ops.index c [ i ]) sum) [ i ] ]
 
-let pads_odd_trips () =
+let odd_trips () =
   let sink = Codegen.blocked_sums odd_trips_sum clang in
   let left =
     List.map (Format.asprintf "%a" Ops.pp) (Codegen.unblocked clang sink)
   in
   equal ~msg:"sums left in one chain" (list string) [] left;
   ignore (Codegen.full_rewrite_to_sink odd_trips_sum clang)
-
-(* The padded trips of [odd_trips_sum]'s last block read nothing: each index of
-   [A] that its blocks could take past its 1920 elements is gated, so the kernel
-   reads no memory past the buffer. *)
-let gates_padded_trips () =
-  let sink = Codegen.blocked_sums odd_trips_sum clang in
-  let reads_a u =
-    is Op.Index u
-    && match Ops.arg (Ops.nth u 0) with Param p -> p.slot = 1 | _ -> false
-  in
-  let past u =
-    let i = Ops.nth u 1 in
-    (not (is Op.Where i))
-    &&
-    match Ops.vmax i with
-    | `Int z -> Bigint.(geq z (of_int 1920))
-    | _ -> true
-  in
-  let reads = List.filter reads_a (Ops.toposort ~calls:Skip sink) in
-  not_equal (list Uops.uop) ~msg:"reads of A" [] reads;
-  equal (list Uops.uop) [] (List.filter past reads)
-
-(* Each index of [sink]'s blocked sums into any buffer that its index's bounds
-   could take past the buffer's elements: a padded trip's index into a held tile
-   or a decoded panel too, which holds the range's real trips alone. An index
-   over a split range, whose trip is [o * d + b] for the blocks [o] and the
-   block [b] of [d] trips, must be gated by the condition [o * d + b < n] that
-   drops the padded trips' terms; any other gated index reads nothing past its
-   buffer. A block's identity is its range's with [256], the most terms of a
-   running sum, after it. *)
-let past_reads ast ren =
-  let sink = Codegen.blocked_sums ast ren in
-  let nodes = Ops.toposort ~calls:Skip sink in
-  (* Each block of a split range, with the condition that drops its sums' padded
-     terms. *)
-  let blocks =
-    let ranges = List.filter (is Op.Range) nodes in
-    let inside o b =
-      let at = Ops.O.((o * Ops.nth b 0) + b) in
-      let cut w =
-        is Op.Where w
-        && Dtype.is_float (Ops.dtype w)
-        && is Op.Cmplt (Ops.nth w 0)
-        && Ops.equal (Ops.nth (Ops.nth w 0) 0) at
-      in
-      Option.map (fun w -> Ops.nth w 0) (List.find_opt cut nodes)
-    in
-    List.filter_map
-      (fun b ->
-        match List.rev (Ops.axis_id b) with
-        | 256 :: id ->
-            let id = List.rev id in
-            List.find_opt (fun o -> Ops.axis_id o = id) ranges
-            |> Option.map (fun o -> (b, inside o b))
-        | _ -> None)
-      ranges
-  in
-  let rec conjuncts c =
-    if is Op.And c then List.concat_map conjuncts (Ops.src c) else [ c ]
-  in
-  let past u =
-    let i = Ops.nth u 1 in
-    let over =
-      List.filter (fun (b, _) -> Ops.Nodes.mem b (Ops.ranges i)) blocks
-    in
-    if is Op.Where i then
-      not
-        (List.for_all
-           (function
-             | _, Some c -> List.memq c (conjuncts (Ops.nth i 0))
-             | _, None -> false)
-           over)
-    else
-      over <> []
-      ||
-      match Ops.vmax i with
-      | `Int z -> Bigint.(geq z (of_int (Shape.max_numel (Ops.nth u 0))))
-      | _ -> true
-  in
-  let indexes =
-    List.filter (fun u -> is Op.Index u && List.length (Ops.src u) = 2) nodes
-  in
-  not_equal (list Uops.uop) ~msg:"indexes" [] indexes;
-  not_equal (list Uops.uop) ~msg:"split ranges" [] (List.map fst blocks);
-  equal (list Uops.uop) ~msg:"split ranges whose padded terms nothing drops" []
-    (List.filter_map (fun (b, c) -> if c = None then Some b else None) blocks);
-  equal (list Uops.uop) [] (List.filter past indexes)
 
 (* A dense MXFP4 product, Stage's [dense_kernel]: [t] rows of bfloat16 by [n]
    rows of [k] codes, two a byte, with an e8m0 scale per 32. *)
@@ -259,20 +172,7 @@ let mxfp4_product ~t ~k ~n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index c [ (i * int n) + j ]) sum) [ i; j ] ]
 
-(* On sm_89 the product at K = 704 holds its scales whole in shared memory, 176
-   bytes, and pads its 22 trips of 32 to blocks: a padded trip's scale would be
-   bytes 176-177. *)
-let gates_held_tile () =
-  past_reads
-    (mxfp4_product ~t:64 ~k:704 ~n:128)
-    (renderer_for (target "CUDA" "CUDA" "sm_89"))
-
-(* On the host the product at K = 3104 decodes a panel of 4 rows of codes into a
-   register buffer of 12416 floats, which a padded trip would read to 13311:
-   past a C array. *)
-let gates_host_panel () = past_reads (mxfp4_product ~t:64 ~k:3104 ~n:128) clang
-
-(* Accesses of global memory
+(* Accesses of memory
 
    [c = dt (Σ_r float32 (dt a.(i, r)) * float32 (dt b.(r, j)))] of [a] of [m] by
    [k] and [b] of [k] by [n], of [src]: as rune lowers [Nx.matmul (Nx.cast dt a)
@@ -300,11 +200,11 @@ let cast_product ~src ~dt ~m ~k ~n =
     ]
 
 (* The value of the integer or boolean node [u] where each hardware index and
-   range is bound by [env]. *)
+   range, and each variable, is bound by [env]. *)
 let rec value_at env u =
   match Ops.op u with
   | Op.Const -> Ops.value u
-  | Op.Special | Op.Range -> `Int (Bigint.of_int (List.assq u env))
+  | Op.Special | Op.Range | Op.Param -> `Int (Bigint.of_int (List.assq u env))
   | Op.Cast | Op.After -> value_at env (Ops.nth u 0)
   | o when Op.Set.mem o Op.Set.alu ->
       Ops.exec_alu o (Ops.dtype u) (List.map (value_at env) (Ops.src u))
@@ -315,31 +215,66 @@ let int_at env u =
   | `Int z -> Bigint.to_int z
   | _ -> failwith "an address is an integer"
 
-let holds_at env u =
-  match value_at env u with `Bool b -> b | _ -> failwith "a gate is a boolean"
+(* The most trips of the range [u], or the threads of the hardware index [u]. *)
+let extent u = Dtype.Value.to_int (Ops.vmax u) + 1
 
-(* The accesses of global memory of the program [prg] past their buffer where
+(* Whether [u], at given trips of its loops, computes from memory. *)
+let rec loads u =
+  match Ops.op u with
+  | Op.Load -> true
+  | Op.Range -> false
+  | _ -> List.exists loads (Ops.src u)
+
+(* Whether the gate [u] holds, one that reads memory always. *)
+let holds_at env u =
+  loads u
+  ||
+  match value_at env u with
+  | `Bool b -> b
+  | _ -> failwith "a gate is a boolean"
+
+(* The variable of [slot] among [uops]. *)
+let variable_of uops slot =
+  List.find
+    (fun u ->
+      Shape.is_variable u
+      && match Ops.arg u with Param p -> p.slot = slot | _ -> false)
+    uops
+
+(* The accesses of memory of the lowered kernel [sink] past their buffer where
    their gates hold, at each trip of its loops, for each thread of the first
    workgroup and of the last, as a GPU runs them: each instruction's first, as
-   its operation, the buffer's slot and the element. A copy into shared memory
-   accesses global memory through its load. *)
-let strays prg =
-  let instrs = Array.of_list (Ops.src (Ops.nth prg 1)) in
-  let size u = Dtype.Value.to_int (Ops.vmax u) + 1 in
+   its operation, the buffer and the element. A copy into shared memory accesses
+   global memory through its load. A split kernel runs the block of its whole
+   loop, and a loop that a value read from memory bounds its most trips. *)
+let strays sink =
+  let lines = Linearizer.linearize sink in
+  let instrs = Array.of_list lines in
+  let whole =
+    match (kernel_info sink).split with
+    | None -> []
+    | Some s ->
+        let n = Shape.sym_infer s.iterations [] in
+        [ (variable_of lines s.lo, 0); (variable_of lines s.hi, n) ]
+  in
+  let run trips r =
+    let bound = Ops.nth r 0 in
+    if loads bound then extent r else int_at trips bound
+  in
   let threads =
     Array.fold_left
       (fun envs u ->
         match (Ops.op u, Ops.arg u) with
         | Op.Special, String name ->
             let values =
-              if name.[0] = 'l' then List.init (size u) Fun.id
-              else List.sort_uniq Int.compare [ 0; size u - 1 ]
+              if name.[0] = 'l' then List.init (extent u) Fun.id
+              else List.sort_uniq Int.compare [ 0; extent u - 1 ]
             in
             List.concat_map
               (fun env -> List.map (fun v -> (u, v) :: env) values)
               envs
         | _ -> envs)
-      [ [] ] instrs
+      [ whole ] instrs
   in
   let load u =
     match (Ops.op u, Ops.src u) with
@@ -354,10 +289,7 @@ let strays prg =
   in
   let past env (at, gate) =
     let buf = Ops.nth at 0 in
-    if
-      Ops.addrspace buf <> Some Dtype.Global
-      || not (Option.fold ~none:true ~some:(holds_at env) gate)
-    then None
+    if not (Option.fold ~none:true ~some:(holds_at env) gate) then None
     else
       let first, count =
         match (Ops.op at, Ops.src at) with
@@ -366,8 +298,13 @@ let strays prg =
       in
       if first >= 0 && first + count <= Shape.max_numel buf then None
       else
-        let slot = match Ops.arg buf with Param p -> p.slot | _ -> -1 in
-        Some (Printf.sprintf "slot %d at element %d" slot first)
+        let name =
+          match (Ops.arg buf, Ops.addrspace buf) with
+          | Param p, _ -> Printf.sprintf "slot %d" p.slot
+          | _, Some Dtype.Local -> "a shared buffer"
+          | _ -> "a register buffer"
+        in
+        Some (Printf.sprintf "%s at element %d" name first)
   in
   let found = ref [] in
   let check u trips conds =
@@ -393,7 +330,7 @@ let strays prg =
           while not (closes u instrs.(!close)) do
             incr close
           done;
-          for t = 0 to size u - 1 do
+          for t = 0 to run trips u - 1 do
             from ((u, t) :: trips) conds (i + 1) !close
           done;
           from trips conds (!close + 1) stop
@@ -403,7 +340,7 @@ let strays prg =
           check u trips conds;
           from trips conds (i + 1) stop
   in
-  from [] [] 0 (Array.length instrs);
+  from whole [] 0 (Array.length instrs);
   List.rev !found
 
 (* On sm_89 a product over [K = 440] pads its core's [K] to 448, 14 trips of 32
@@ -416,13 +353,45 @@ let strays prg =
    float32 twin does not. *)
 let staged_cast_product ~src ~n () =
   let k = cast_product ~src ~dt:Bfloat16 ~m:16384 ~k:440 ~n in
-  let prg =
+  let sink =
     Setting.context
       [ Setting.B (Setting.stage, true) ]
       (fun () ->
-        Codegen.linearize k (renderer_for (target "CUDA" "CUDA" "sm_89")))
+        Codegen.full_rewrite_to_sink k
+          (renderer_for (target "CUDA" "CUDA" "sm_89")))
   in
-  equal (list string) [] (strays prg)
+  equal (list string) [] (strays sink)
+
+(* The ranges of [sink]'s sums in blocks, each as the range over its blocks and
+   the range of a block, whose identity is the first's with [256], the most
+   terms of a running sum, after it. *)
+let blocks_of sink =
+  let ranges = List.filter (is Op.Range) (Ops.toposort ~calls:Skip sink) in
+  let over b =
+    List.find_opt (fun o -> Ops.axis_id o @ [ 256 ] = Ops.axis_id b) ranges
+  in
+  List.filter_map (fun b -> Option.map (fun o -> (o, b)) (over b)) ranges
+
+(* Sums whose trips their blocks do not divide: the last one runs the trips left
+   on the host and is padded on a GPU, whose padded trips read nothing. Each
+   reads a buffer that holds its range's trips alone. *)
+let short_block (k, ren) =
+  let sink = Codegen.full_rewrite_to_sink k ren in
+  not_equal (list (pair Uops.uop Uops.uop)) ~msg:"blocks" [] (blocks_of sink);
+  equal (list string) [] (strays sink)
+
+(* The host decodes a panel of 12416 codes' values, 4 rows of [K = 3104], where
+   several row tiles read it, as 16 rows make. *)
+let short_blocks =
+  [
+    ("a host's parameter", fun () -> (odd_trips_sum, clang));
+    ( "a tile of scales held in shared memory, on sm_89",
+      fun () ->
+        ( mxfp4_product ~t:64 ~k:704 ~n:128,
+          renderer_for (target "CUDA" "CUDA" "sm_89") ) );
+    ( "a host's panel of decoded codes",
+      fun () -> (mxfp4_product ~t:16 ~k:3104 ~n:8, clang) );
+  ]
 
 (* The golden of a case is a sink of the lowered kernel and the program, less
    its binary. *)
@@ -544,16 +513,12 @@ let stages =
         "to_program writes each recorded kernel's source as its golden states"
         sources;
       group "every long float sum is in blocks of 256 terms"
-        (test "96 lanes over 5 trips pad to blocks of 2 trips" pads_odd_trips
-        :: test "a padded block's trips read nothing past the buffer"
-             gates_padded_trips
-        :: test "a padded trip reads nothing past a held tile of scales"
-             gates_held_tile
-        :: test "a padded trip reads nothing past a host's decoded panel"
-             gates_host_panel
+        (test "96 lanes over 5 trips run in blocks of 2 trips" odd_trips
         :: per_row ~only:compiles blocked);
-      group "every access of global memory is gated or within its buffer"
+      group "every access of memory is gated or within its buffer"
         [
+          cases "a sum whose last block is short, reading" ~id:fst short_blocks
+            (fun (_, k) -> short_block (k ()));
           test "a staged product of float32 cast to bfloat16 over K = 440"
             (staged_cast_product ~src:Float32 ~n:1320);
           test "a staged product of float16 cast to bfloat16 over K = 440"
@@ -573,14 +538,6 @@ let bound k =
   List.map
     (fun (name, v) -> (name, `Int (Bigint.of_int v)))
     (Kernel_opts.variables k)
-
-(* The variable of [slot] among [uops]. *)
-let variable_of uops slot =
-  List.find
-    (fun u ->
-      Shape.is_variable u
-      && match Ops.arg u with Param p -> p.slot = slot | _ -> false)
-    uops
 
 (* The interpreter's writes of the lowered sink, from the storage and variables
    that [Kernel_opts.writes] gives the kernel; a split kernel runs the block of
@@ -5395,24 +5352,42 @@ let host_renderer () = Lazy.force host_uncompiled
 
 (* A gated sum of 2880 terms a row, on the host: the gate bounds its loop [where
    (fl <> 0, n, 0)], whose trips no literal states, and the sum still runs in
-   blocks of at most 256 terms, the gate bounding the blocks' loop. Each block
-   is [k]'s range with [256] after its identity. *)
+   blocks of at most 256 terms, the gate bounding the blocks' loop. *)
 let gated_blocks () =
   let r = host_renderer () in
   let k = Gated.product Stored ~dt:Float32 (4 * gate_block, 2880, gated_n) in
   let sink = Codegen.blocked_sums k r in
   let ranges = List.filter (is Range) (Ops.toposort ~calls:Skip sink) in
-  let block u = List.rev (Ops.axis_id u) |> List.hd = 256 in
   let bounded u = is Where (Ops.nth u 0) in
+  let blocks = blocks_of sink in
   equal ~msg:"sums left in one chain" (list Uops.uop) []
     (Codegen.unblocked r sink);
-  equal ~msg:"blocks of the sum" int 1 (List.length (List.filter block ranges));
-  let blocks = List.find block ranges in
-  let id = List.rev (List.tl (List.rev (Ops.axis_id blocks))) in
-  equal ~msg:"the blocks' loop is the gated one"
-    (list (list int))
-    [ id ]
-    (List.map Ops.axis_id (List.filter bounded ranges))
+  equal ~msg:"blocks of the sum" int 1 (List.length blocks);
+  equal ~msg:"the blocks' loop is the gated one" (list Uops.uop)
+    (List.map fst blocks)
+    (List.filter bounded ranges)
+
+(* A sum over 900 terms or 300, as a flag it reads selects: its trips are
+   neither a literal nor a gate's, so it keeps one running sum, which
+   [unblocked] leaves out as stated. *)
+let selected_trips () =
+  let open Ops.O in
+  let out = Shape.param ~shape:[ Int 1 ] 0 Float32
+  and a = Shape.param ~shape:[ Int 900 ] 1 Float32
+  and flag = Shape.param ~shape:[ Int 1 ] 2 Int32 in
+  let on = Ops.index flag [ int 0 ] <> Ops.int ~dtype:Int32 0 in
+  let r =
+    Ops.range ~axis_type:Weak (Sym (Ops.where on (int 900) (int 300))) [ 0 ]
+  in
+  let sum = Ops.reduce (Ops.index a [ r ]) Add [ r ] in
+  let k =
+    Ops.sink ~kernel:(Ops.kernel_info ())
+      [ Ops.store (Ops.index out [ int 0 ]) sum ]
+  in
+  let ren = host_renderer () in
+  let sink = Codegen.blocked_sums k ren in
+  equal ~msg:"blocks" (list (pair Uops.uop Uops.uop)) [] (blocks_of sink);
+  equal ~msg:"unblocked" (list Uops.uop) [] (Codegen.unblocked ren sink)
 
 let reduces_under_gates =
   group "reduces under a uniform gate"
@@ -5504,11 +5479,12 @@ let reduces_under_gates =
       test
         "a sum of 2880 terms a row runs in blocks, the gate bounding their loop"
         gated_blocks;
-      test "a padded trip of a sum of 2900 terms reads nothing past the buffer"
+      test "a sum over trips selected between two counts keeps one running sum"
+        selected_trips;
+      test "a sum of 2900 terms, its last block short, reads within its buffers"
         (fun () ->
-          past_reads
-            (Gated.product Stored ~dt:Float32 (4 * gate_block, 2900, gated_n))
-            (host_renderer ()));
+          let k = Gated.product Stored ~dt:Float32 (gate_block, 2900, 4) in
+          short_block (k, host_renderer ()));
       cases "keeps its serial loop whole, for"
         ~id:(fun (n, _, _) -> n)
         [
@@ -5887,13 +5863,18 @@ let producer_matvec ?(plain = false) ~opts ~rows n =
     ~kernel:(Ops.kernel_info ~opts_to_apply:opts ())
     [ Ops.end_ (Ops.store (Ops.index out [ i ]) sum) [ i ] ]
 
-(* Floats of magnitudes from [2^-4] to [2^4], none zero: products of them round,
-   so that a multiply-add and a product rounded alone differ. *)
-let nonzero_fractions st size =
+(* Floats of [dt], float32 or float64, of magnitudes up to [2^4], none zero, of
+   as many significant bits as [dt] holds: products of them round, so that a
+   multiply-add and a product rounded alone differ. *)
+let nonzero_fractions ?(dt = Dtype.Float32) st size =
+  let stored f =
+    if Dtype.equal dt Float64 then f
+    else Int32.float_of_bits (Int32.bits_of_float f)
+  in
   Array.init size (fun _ ->
-      let f = Float.of_int (Random.State.int st 1023 + 1) /. 1024. in
+      let f = 1. -. Random.State.float st 1. in
       let f = if Random.State.bool st then f else -.f in
-      Float.ldexp f (Random.State.int st 9 - 4))
+      stored (Float.ldexp f (Random.State.int st 9 - 4)))
 
 (* A sum of products padded from [n] terms to [padded] computes the bits of the
    same sum over its factors with zeros appended, its producer applied before:
@@ -5926,6 +5907,98 @@ let padded_appended seed =
        (producer_matvec ~plain:true ~opts:[] ~rows padded)
        [ (1, appended_a); (2, appended_b) ])
     got
+
+(* A sum of products of any length, over a tile of its outputs
+
+   [c = a b] of [shape], rows by columns, [trips * unroll] terms each, its sum
+   unrolled by [unroll] and its outputs taken [tile] at a time, padded to whole
+   tiles. Every axis has two elements at least: one of one element is none of
+   the kernel's. *)
+type tiled = {
+  dt : Dtype.t;
+  trips : int;
+  unroll : int;
+  shape : int * int;
+  tile : int * int;
+}
+
+let tiled_product { dt; trips; unroll; shape = m, n; tile = tm, tn } =
+  let k = trips * unroll in
+  let c = Shape.param ~shape:[ Int (m * n) ] 0 dt
+  and a = Shape.param ~shape:[ Int (m * k) ] 1 dt
+  and b = Shape.param ~shape:[ Int (k * n) ] 2 dt in
+  let i = Ops.range ~axis_type:Weak (Int m) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int n) [ 1 ]
+  and r = Ops.range ~axis_type:Weak (Int k) [ 2 ] in
+  let upcast axis size amount =
+    if amount = 1 then []
+    else
+      let pad =
+        if size mod amount = 0 then [] else [ Opt.Padto { axis; amount } ]
+      in
+      pad @ [ Opt.Split { axis; amount; target = Upcast; top = false } ]
+  in
+  let opts_to_apply = upcast 2 k unroll @ upcast 1 n tn @ upcast 0 m tm in
+  let open Ops.O in
+  let a = Ops.index a [ (i * int k) + r ]
+  and b = Ops.index b [ (r * int n) + j ] in
+  let sum = Ops.reduce (a * b) Add [ r ] in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply ())
+    [ Ops.end_ (Ops.store (Ops.index c [ (i * int n) + j ]) sum) [ i; j ] ]
+
+let tiled_gen =
+  let pp ppf { dt; trips; unroll; shape = m, n; tile = tm, tn } =
+    Format.fprintf ppf "%a, %d trips of %d, %dx%d in tiles of %dx%d" Dtype.pp dt
+      trips unroll m n tm tn
+  in
+  Gen.with_pp pp
+    Gen.(
+      let* unroll = of_list [ 1; 2; 4; 8 ] in
+      let* tm = int_range 1 4 in
+      let* tn = of_list [ 1; 4; 8; 16 ] in
+      let+ dt = of_list [ Dtype.Float32; Dtype.Float64 ]
+      and+ trips = int_range 2 (1200 / unroll)
+      and+ m = int_range (tm + 1) ((3 * tm) + 1)
+      and+ n = int_range (tn + 1) ((3 * tn) + 1) in
+      { dt; trips; unroll; shape = (m, n); tile = (tm, tn) })
+
+(* Sums of 300 and 892 terms in steps of 4, whose last blocks take 11 trips and
+   31, one of 301 in steps of 1, whose last takes 45, and one block. *)
+let tiled_examples =
+  let t =
+    { dt = Float32; trips = 75; unroll = 4; shape = (8, 32); tile = (4, 16) }
+  in
+  [
+    t;
+    { t with dt = Float64; trips = 223; tile = (4, 8) };
+    { t with trips = 301; unroll = 1; shape = (6, 19); tile = (3, 4) };
+    { t with trips = 64 };
+  ]
+
+(* Whether a GPU's thread takes the sums of [t]'s tile in blocks: past 320 bytes
+   of them it keeps one running sum an output. *)
+let blocked_on_gpus { dt; tile = tm, tn; _ } =
+  tm * tn * Dtype.itemsize dt <= 320
+
+(* Each output has the bits it has in a kernel that takes its outputs one by
+   one, whose launch hands them to the host's cores in other blocks. *)
+let same_in_any_tile compiled run t =
+  let prg = compiled (tiled_product t) in
+  let blocks = blocks_of (Ops.nth prg 0) in
+  let m, n = t.shape and tm, tn = t.tile in
+  cover "a short last block"
+    (List.exists (fun (o, b) -> extent o * extent b > t.trips) blocks);
+  cover "one block" (List.is_empty blocks);
+  cover "a padded tile" (m mod tm <> 0 || n mod tn <> 0);
+  let st = Random.State.make [| m; n; t.trips |] in
+  let operand size =
+    float_values (nonzero_fractions ~dt:t.dt st (size * t.trips * t.unroll))
+  in
+  let inputs = [ (1, operand m); (2, operand n) ] in
+  let outputs prg = List.assoc 0 (run prg inputs) in
+  let alone = compiled (tiled_product { t with tile = (1, 1) }) in
+  equal (array Dtypes.value) (outputs alone) (outputs prg)
 
 let muladd n =
   let out = Shape.param ~shape:[ Int n ] 0 Float32 in
@@ -6035,6 +6108,17 @@ let multiply_adds =
          appended"
         (Gen.int_range 0 0x3fffffff)
         padded_appended;
+      prop ~count:24 ~examples:tiled_examples
+        "an output of a product has the same bits in any tile of outputs"
+        tiled_gen
+        (same_in_any_tile
+           (fun k -> Codegen.to_program k (Lazy.force host))
+           (fun prg -> Run.on_host prg));
+      prop ~count:24 ~examples:tiled_examples
+        "an output of a product has the same bits in any tile of outputs, on \
+         CUDA" (Gen.such_that blocked_on_gpus tiled_gen) (fun t ->
+          let d, r = on_cuda () in
+          same_in_any_tile (compiled_for r) (fun prg -> Run.on d prg) t);
       test "a product and a sum outside a reduction are not fused" (fun () ->
           let prg = Codegen.to_program (muladd 4) (Lazy.force host) in
           not_contains ~sub:"fma" (source prg));

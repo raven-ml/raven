@@ -3643,7 +3643,7 @@ driver signals its own (D146).
   28 rows past its second operand on CUDA and faulted on NV.
 - **Pinned by:** the Coalesce suite (`test/codegen/late/coalesce`):
   `indexing_simplify › a gather through a pad reads its indices only inside
-  the pad`; the `codegen` suite's `recorded kernels › every access of global memory is
+  the pad`; the `codegen` suite's `recorded kernels › every access of memory is
   gated or within its buffer`.
 
 ## D139. Construction checks no specification
@@ -9708,11 +9708,14 @@ D466.
   becomes an inner reduce over its innermost ranges, at most 256 terms from
   `+0`, inside an outer one over the rest, which adds the inner sums in
   order. A range that does not fit splits at its greatest divisor that
-  fills at least half the room left, else at the room, its last block's
-  trips past the range gated off, every index over the range, read or
-  written, in any memory, as well as their terms, so that none reaches
-  past its buffer (`4096` trips of 4 lanes are 64 blocks of 64; `16381`
-  trips are 64 blocks of 256, the last of 253). Every reduce
+  fills at least half the room left, else at the room, the last block
+  taking the trips left (`4096` trips of 4 lanes are 64 blocks of 64;
+  `16381` trips are 64 blocks of 256, the last of 253). On the host the
+  block's loop is bounded by its own trips, `where (o < ⌊n / d⌋, d, n mod
+  d)`, so that every block runs the body of a full one. On a GPU it runs
+  `d` trips, those past the range gated off, every index over the range,
+  read or written, in any memory, as well as their terms, so that none
+  reaches past its buffer. Every reduce
   over one range splits it alike, at the least room any of them leaves, so
   siblings keep one loop. A reduce whose lanes leave no room, past 128,
   nests with no range inside: each trip's lanes sum from `+0`, in blocks of
@@ -9737,22 +9740,30 @@ D466.
   weight gradients over 16384 rows sat at 0.975 of the old one. A bfloat16
   product of 1760 × 440 × 16384 on CUDA
   goes from a relative error of 2.37e-5 against float64 to 2.86e-7.
+  The host's short last block is (d), to re-measure on fudge: gated, each
+  lane is loaded alone under a selection, and a float32 product of
+  256 x 300 x 512 took 18.9 ms on mochi against 0.70. A GPU keeps the gate,
+  since a bound of its own took up to 1.4 times as long for float32 sums of
+  one output a thread.
 - **Pinned by:** rune's `rune jit › Numerics › a long sum holds the blocked
   bound` and `› a weight gradient holds the blocked bound`, which fail with
   one running sum (terms that lose half an ulp each in it), and `Rune.jit on
   a GPU › a long sum and a weight gradient hold the blocked bound`; the
   `codegen` suite's `recorded kernels › every long float sum is in blocks of 256
-  terms`, over every kernel it lowers, and its `› a padded block's trips
-  read nothing past the buffer`, `› a padded trip reads nothing past a held
-  tile of scales` (shared memory, on sm_89) and `› a padded trip reads
-  nothing past a host's decoded panel` (registers); its `reduces under a
+  terms`, over every kernel it lowers; its `› every access of memory is gated
+  or within its buffer › a sum whose last block is short, reading`, over a
+  parameter, a tile held in shared memory on sm_89 and a panel in registers;
+  its `multiply-adds › an output of a product has the same bits in any tile of
+  outputs` and `› on CUDA`, over any length; its `reduces under a
   uniform gate › a sum of 2880 terms a row runs in blocks, the gate bounding
-  their loop`, `› a padded trip of a sum of 2900 terms reads nothing past
-  the buffer` and `› on the host` and `› on CUDA, equal the reference for any
-  counts` (blocks padded under the gate); the Stage suite's `operands ›
-  gathered rows › a staged core's padded trips read no global memory`, over a staged core's
-  copies; the `codegen` goldens `readout_*`, `sum_all_clang`, `matvec_clang`
-  and `linearizer_fail_1_clang`, whose `.tolk` hold the blocked loops.
+  their loop`, `› a sum of 2900 terms, its last block short, reads within its
+  buffers` and `› on the host` and `› on CUDA, equal the reference for any
+  counts` (blocks that do not divide the trips, under the gate); the Stage
+  suite's `operands › gathered rows › a staged core's padded trips read no
+  global memory`, over a staged core's copies; the `codegen` goldens
+  `readout_*`, `sum_all_clang`, `matvec_clang` and
+  `linearizer_fail_1_clang`, whose `.tolk` hold the blocked loops;
+  rune's bench row `Jit/matmul-f32-256x300x512`.
 
 ## D481. A stage the buffer limit kept is inlined into readers stored as they are
 

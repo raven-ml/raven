@@ -884,6 +884,8 @@ let jit_rows () =
   let prompt_x = between f32 53 (-1.) 1. [| 512; 1; 256 |] in
   let large_a = between f32 77 (-1.) 1. [| 1024; 1024 |]
   and large_b = between f32 78 (-1.) 1. [| 1024; 1024 |] in
+  let wide_a = between f32 79 (-1.) 1. [| 256; 300 |]
+  and wide_b = between f32 80 (-1.) 1. [| 300; 512 |] in
   let linear_x = between f32 63 (-1.) 1. [| 3328; 440 |]
   and linear_w = between f32 64 (-1.) 1. [| 1792; 440 |] in
   let exp_x = between f32 65 (-1.) 1. [| 8; 4096 |]
@@ -1074,6 +1076,11 @@ let jit_rows () =
     warm "matmul-f32-1024"
       (fun () -> Rune.jit (pair_fn ()) Nx.matmul)
       (fun f -> synced (f large_a large_b));
+    (* A product of 300 terms, unrolled by 4: no divisor of its 75 trips fills
+       half a block of 64, so its last block is short. *)
+    warm "matmul-f32-256x300x512"
+      (fun () -> Rune.jit (pair_fn ()) Nx.matmul)
+      (fun f -> synced (f wide_a wide_b));
     (* A linear layer's product as Kaun.Linear computes it, its weight stored
        [out; in]: 3328 rows of 440 inputs to 1792 outputs, TESSERA's medium
        student's feed-forward layer. *)

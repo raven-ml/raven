@@ -47,6 +47,7 @@
 # pending: wall_time of Jit/grad-broadcast-radius-float64-104x104, to record on a quiet machine
 # pending: wall_time of Jit/kv-concat-decode, to record on a quiet machine
 # pending: wall_time of Jit/log-then-matmul-float64-1x4096-by-512, to record on a quiet machine
+# pending: alloc_words and wall_time of Jit/matmul-f32-256x300x512, to record on a quiet machine
 # pending: wall_time of Jit/normal-float32-1M, to record on a quiet machine
 # pending: wall_time of Jit/normed-projection-bfloat16-1x2880-to-5120, to record on a quiet machine
 # pending: wall_time of Jit/normed-q8_0-projection-1x2880-to-4096, to record on a quiet machine
@@ -392,6 +393,7 @@ Amd/sin-read-by-two-float64-1000	wall_time	batch=8	n=20	7.555e-04	6.984e-04 7.04
 # host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
 # forced: blessed Jit/eigh-float32-64x8x8 Jit/eigh-float64-128 Jit/eigh-float64-64 Jit/gaussian-process-grad-float64-8x11 Jit/solve-float64-32 Jit/svd-float64-128 Jit/svd-float64-64 beside another bench_rune, under load below 7.0 on 14 cores
+# pending: alloc_words and wall_time of Jit/matmul-f32-256x300x512, to record on a quiet machine
 
 Attention/jit-f32-8x512x64-causal	alloc_words	exact	810
 Attention/jit-f32-8x512x64-causal	wall_time	batch=1	n=20	1.731e-03	1.618e-03 1.630e-03 1.671e-03 1.673e-03 1.675e-03 1.706e-03 1.719e-03 1.725e-03 1.728e-03 1.729e-03 1.733e-03 1.734e-03 1.736e-03 1.737e-03 1.738e-03 1.753e-03 1.767e-03 1.769e-03 2.080e-03 2.192e-03

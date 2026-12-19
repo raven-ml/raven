@@ -32,18 +32,19 @@ val block : lanes:int -> int -> int
     trips, each adding [lanes] terms: [n] where they all fit in {!chain} terms,
     and [1] where a trip's lanes leave room for fewer than two. Otherwise it is
     [n]'s greatest divisor that fits, where that is not [1] and fills at least
-    half the room, or else the room, the last block padded with trips that add
-    [+0]. *)
+    half the room, or else the room, the last block short. *)
 
 val nest : Renderer.t -> Ops.t -> Ops.t
 (** [nest ren sink] is the kernel [sink], its axes expanded into lanes, with
     each float [Add] reduce that adds more than {!chain} terms a thread nested:
     an inner reduce of at most {!chain} terms from [+0], inside an outer one
-    that adds the inner sums in order. A range that a block cuts is split, and
-    the trips that pad its last block read and write nothing and add [+0].
+    that adds the inner sums in order. A range that a block cuts is split. Where
+    its blocks do not divide its trips, the last one runs the trips left, or, on
+    a renderer with local threads, is padded with trips that read and write
+    nothing and add [+0].
 
-    A reduce over a range whose trips no literal, nor a selection between
-    literals, states is not cut along it, and on a renderer with local threads
+    A reduce over a range whose trips no literal, nor a gate between a literal
+    and none, states is not cut along it, and on a renderer with local threads
     one whose accumulators take more than {!held} bytes is not nested. *)
 
 val unblocked : Renderer.t -> Ops.t -> Ops.t list

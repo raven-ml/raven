@@ -23,7 +23,7 @@ let srcs u = List.tl (src u)
    the rest, which adds the inner sums in order. Where the innermost ranges that
    fit leave room, the next range splits at its greatest divisor that fits:
    [4096] trips of [4] lanes are [64] blocks of [64] trips; where none fills
-   half the room, at the room, its last block padded.
+   half the room, at the room, its last block short ({!split}).
 
    A term so passes at most [chain] additions in its block, a tensor core's
    step, which adds its products at once by aligning and truncating them,
@@ -79,7 +79,7 @@ let greatest_divisor n most =
 
 (* The trips of a block of a range of [n] trips whose blocks take at most
    [room]: [n]'s greatest divisor that fits where it is not 1 and fills at least
-   half the room, else the room, the last block padded. *)
+   half the room, else the room, the last block short. *)
 let divisor n room =
   let d = greatest_divisor n room in
   if d > 1 && 2 * d >= room then d else room
@@ -91,24 +91,30 @@ let block ~lanes n =
 
 (* Nesting *)
 
-(* The bounds a loop's bound [b] selects between: a literal, or each arm of a
-   selection between literals, as a uniform gate lifted onto a loop bounds it:
-   [where g n 0] runs [n] trips or none ({!Codegen}). Any other bound selects
-   none that a literal states. *)
-let selected b =
-  if is_literal b then [ b ]
-  else if is Op.Where b && is_literal (nth b 1) && is_literal (nth b 2) then
-    [ nth b 1; nth b 2 ]
-  else []
-
-(* The most trips of [r], if its bound is a literal or selects between
-   literals. *)
-let trips r =
-  match selected (nth r 0) with
-  | [] -> None
-  | _ ->
-      let n = Bigint.succ (Dtype.Value.to_z (vmax r)) in
+(* The trips [r]'s bound states: a literal's, or those of each arm of a
+   selection between literals, as a uniform gate lifted onto a loop bounds it
+   ([where g n 0] runs [n] trips or none, {!Codegen}), or a split range's blocks
+   bound theirs ({!split}). Empty where it states none, or more than an
+   [int]. *)
+let counts r =
+  let bound = nth r 0 in
+  let arms = if is Op.Where bound then List.tl (src bound) else [ bound ] in
+  let count c =
+    if not (is_literal c) then None
+    else
+      let n = Dtype.Value.to_z (vmax c) in
       if Bigint.fits_int n then Some (Bigint.to_int n) else None
+  in
+  let ns = List.filter_map count arms in
+  if List.compare_lengths ns arms = 0 then ns else []
+
+(* The most trips [r]'s bound states. *)
+let trips r =
+  match counts r with [] -> None | n :: ns -> Some (List.fold_left max n ns)
+
+(* The trips of [r] where it runs them all or, under a gate, none. *)
+let gated_trips r =
+  match List.filter (( <> ) 0) (counts r) with [ n ] -> Some n | _ -> None
 
 (* The products a core adds into its accumulator at once. *)
 let rec core_terms x =
@@ -152,17 +158,16 @@ let inner r =
    reduce over a range splits it alike, so that siblings still share a loop, at
    the least room any of them leaves: a core's sum beside a plain one over the
    same range takes the core's. A range splits at its greatest divisor that fits
-   where that is not 1 and fills at least half the room, else at the room,
-   padded: its last block's trips past the range read nothing and add [+0]. A
+   where that is not 1 and fills at least half the room, else at the room. A
    range of trips no literal states, as one a loaded count bounds, stays whole;
-   one a gate selects splits at its most trips. *)
+   one a gate selects splits at its trips. *)
 let splits ren sink =
   let wanted = ref [] in
   List.iter
     (fun r ->
       if is Op.Reduce r && caps ren r then
         match inner r with
-        | Some (_, x, room) when room >= 2 && Option.is_some (trips x) -> (
+        | Some (_, x, room) when room >= 2 && gated_trips x <> None -> (
             match List.assq_opt x !wanted with
             | Some least when least <= room -> ()
             | _ -> wanted := (x, room) :: List.remove_assq x !wanted)
@@ -170,82 +175,87 @@ let splits ren sink =
     (toposort ~calls:Skip sink);
   List.rev_map
     (fun (x, room) ->
-      let n = Option.get (trips x) in
+      let n = Option.get (gated_trips x) in
       (x, n, divisor n room))
     !wanted
 
+(* [sink] with the trips of [x] gated to those [inside] holds at: the others
+   index no memory and add [+0] to each sum over [x]. *)
+let gate ren sink x inside =
+  let zero u = const ~dtype:(dtype u) (identity_element Op.Add (dtype u)) in
+  let gate_index u =
+    if List.length (src u) = 2 && Nodes.mem x (ranges (nth u 1)) then
+      let i = nth u 1 in
+      let i = valid (get_idx i) O.(inside land get_valid i) in
+      Some (replace u ~src:[ nth u 0; i ])
+    else None
+  in
+  let gate_reduce u =
+    if caps ren u && List.memq x (srcs u) then
+      (* A product's operands are gated, so that it stays a product its sum
+         fuses. *)
+      let t = nth u 0 in
+      let t =
+        let gated a = where inside a (zero a) in
+        if is Op.Mul t then replace t ~src:(List.map gated (src t)) else gated t
+      in
+      Some (with_first u t)
+    else None
+  in
+  (* Every index over the range is gated, in any memory, and each sum over it
+     after its sources: rewritten bottom-up, a sum is built from its gated
+     loads, and a buffer that a trip writes and reads takes one gated index for
+     both. *)
+  graph_rewrite ~calls:Skip ~pass:Once ~ctx:() sink
+    (After_sources
+       (pm (fun () ->
+            [
+              rule (Upat.op Op.Index ~name:"u") (fun m -> gate_index (m "u"));
+              rule (Upat.op Op.Reduce ~name:"u") (fun m -> gate_reduce (m "u"));
+            ])))
+
+(* The range of a block's [trips] of [x]: [x]'s identity with [chain] after it.
+   It nests just inside the blocks, outside the ranges after them, so that the
+   terms keep the order of their memory. *)
+let block_range x trips =
+  range ~axis_type:(axis_type x) ~dtype:(dtype x) trips (axis_id x @ [ chain ])
+
+let is_block x = List.hd (List.rev (axis_id x)) = chain
+
 (* [sink] with the range [x] of [n] trips read in blocks of [d], at [o d + b]
    for a range [o] of [⌈n / d⌉] trips and [b] of [d]. Where [d] does not divide
-   [n], the trips past [x]'s bound index no memory and add [+0] to each sum over
-   [x]. Where a gate selects [x]'s trips, [o]'s bound selects the blocks of
-   each, put in once the sums list [o] and [b]: flattened from [o d + b], the
-   ranges of [o]'s bound, which a gate reads, would be summed over too
+   [n] the last block is short, [75] trips in blocks of [64] being [64] and
+   [11]. On the host [b]'s bound is the trips of its block, so that every block
+   runs the body of a full one. On a GPU such a bound took up to 1.4 times the
+   time (float32 sums of one output a thread, sm_89): [b] runs [d] trips there,
+   those past [x]'s bound gated ({!gate}).
+
+   Where a gate selects [x]'s trips, [o]'s bound selects the blocks, put in once
+   the sums list [o] and [b]: flattened from [o d + b], the ranges of [o]'s
+   bound, which a gate reads, would be summed over too
    ({!Simplify.pm_flatten_range}). *)
-let split ren sink (x, n, d) =
-  let blocks t =
-    const_like (nth x 0) (`Int (Bigint.of_int ((t + d - 1) / d)))
-  in
+let split (ren : Renderer.t) sink (x, n, d) =
+  let bound = nth x 0 in
+  let blocks t = const_like bound (`Int (Bigint.of_int ((t + d - 1) / d))) in
   let o = replace x ~src:[ blocks n ] in
-  (* The block nests just inside the blocks, outside the ranges after them, so
-     that the terms keep the order of their memory. *)
-  let b =
-    range ~axis_type:(axis_type x) ~dtype:(dtype x) (Int d)
-      (axis_id x @ [ chain ])
+  let full = n / d and left = n mod d in
+  let padded = left > 0 && ren.has_local in
+  let trips =
+    if left = 0 || padded then Int d
+    else Sym O.(where (o < int full) (int d) (int left))
   in
-  let at = O.((o * int d) + b) in
-  let ts =
-    List.map (fun c -> Dtype.Value.to_int (vmax c)) (selected (nth x 0))
-  in
-  let sink =
-    if List.for_all (fun t -> t mod d = 0) ts then sink
-    else
-      let inside = O.(at < nth x 0) in
-      let zero u = const ~dtype:(dtype u) (identity_element Op.Add (dtype u)) in
-      let gate_index u =
-        if List.length (src u) = 2 && Nodes.mem x (ranges (nth u 1)) then
-          let i = nth u 1 in
-          let i = valid (get_idx i) O.(inside land get_valid i) in
-          Some (replace u ~src:[ nth u 0; i ])
-        else None
-      in
-      let gate_reduce u =
-        if caps ren u && List.memq x (srcs u) then
-          (* A product's operands are gated, so that it stays a product its sum
-             fuses. *)
-          let t = nth u 0 in
-          let t =
-            let gated a = where inside a (zero a) in
-            if is Op.Mul t then replace t ~src:(List.map gated (src t))
-            else gated t
-          in
-          Some (with_first u t)
-        else None
-      in
-      (* Every index over the range is gated, in any memory, and each sum over
-         it after its sources: rewritten bottom-up, a sum is built from its
-         gated loads, and a buffer that a trip writes and reads takes one gated
-         index for both. *)
-      graph_rewrite ~calls:Skip ~pass:Once ~ctx:() sink
-        (After_sources
-           (pm (fun () ->
-                [
-                  rule (Upat.op Op.Index ~name:"u") (fun m ->
-                      gate_index (m "u"));
-                  rule (Upat.op Op.Reduce ~name:"u") (fun m ->
-                      gate_reduce (m "u"));
-                ])))
-  in
+  let at = O.((o * int d) + block_range x trips) in
+  let sink = if padded then gate ren sink x O.(at < bound) else sink in
   let sink =
     substitute
       ~extra_pm:(Pattern_matcher.with_ctx Simplify.pm_flatten_range)
       ~calls:Skip ~pass:Fixed_point sink
       [ (x, at) ]
   in
-  match ts with
+  match counts x with
   | [ _ ] -> sink
-  | ts ->
-      let bound = nth x 0 in
-      let gated = replace bound ~src:(nth bound 0 :: List.map blocks ts) in
+  | ns ->
+      let gated = replace bound ~src:(nth bound 0 :: List.map blocks ns) in
       substitute ~calls:Skip ~pass:Fixed_point sink
         [ (o, replace o ~src:[ gated ]) ]
 
@@ -283,7 +293,10 @@ let unblocked ren sink =
       match under (nth r 0) with Some x -> caps ren x | None -> false
     in
     let rngs = List.filter serial (srcs r) in
-    let ts = List.map trips rngs in
+    let stated x =
+      if is_block x || gated_trips x <> None then trips x else None
+    in
+    let ts = List.map stated rngs in
     let lanes = lane_terms r and plain = core_terms (nth r 0) = 1 in
     caps ren r && (not outer)
     && List.for_all Option.is_some ts
