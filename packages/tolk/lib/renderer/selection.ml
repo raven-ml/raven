@@ -1,0 +1,195 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. ISC License.
+
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+open Ops
+
+(* Values *)
+
+let lanes = Shape.max_numel
+let bits dt = 8 * Dtype.itemsize dt
+let signed dt = Dtype.mem dt Dtype.sints
+let uint_of w = List.find (fun dt -> bits dt = w) Dtype.uints
+let sint_of w = List.find (fun dt -> bits dt = w) Dtype.sints
+let is_bool u = Dtype.is_bool (dtype u)
+let is_register at = Option.is_some (Isa.register_of at)
+
+let rec literal u =
+  match (op u, src u) with
+  | Op.Stack, [ x ] -> literal x
+  | _ when not (is_literal u) -> None
+  | _ -> (
+      match value u with
+      | `Invalid -> None
+      | #Dtype.value as v ->
+          let w = bits (dtype u) in
+          let z = Dtype.to_bits (dtype u) v in
+          let least = Bigint.shift_left Bigint.one (w - 1) in
+          let z =
+            if Bigint.lt z least then z
+            else Bigint.sub z (Bigint.shift_left least 1)
+          in
+          Some (Bigint.to_int64 z))
+
+let integer u =
+  match literal u with
+  | Some v -> v
+  | None -> invalid_arg "an instruction's immediate is no constant"
+
+let imm64 v = cconst Int64 (`Int (Bigint.of_int64 v))
+let imm n = imm64 (Int64.of_int n)
+
+let fits w x =
+  let z v = Dtype.Value.to_z v in
+  Bigint.leq Bigint.zero (z (vmin x))
+  && Bigint.lt (z (vmax x)) (Bigint.shift_left Bigint.one w)
+
+let fills_register x =
+  match op x with
+  | Op.Range -> true
+  | Op.Load -> not (is_register (nth x 0))
+  | o -> Op.Set.mem o Op.Set.alu
+
+(* Addresses *)
+
+let in_memory u =
+  match addrspace u with Some (Global | Local) -> true | _ -> false
+
+let rec terms i =
+  match (op i, src i) with
+  | Op.After, x :: deps ->
+      let i, c, deps' = terms x in
+      (i, c, deps @ deps')
+  | _ when is_literal i -> (None, integer i, [])
+  | Op.Add, [ x; c ] when is_literal c && signed (dtype i) ->
+      (Some x, integer c, [])
+  | _ -> (Some i, 0L, [])
+
+let ordered x = function [] -> x | deps -> after x deps
+
+(* Comparisons *)
+
+let compares u = Op.Set.mem (op u) Op.Set.comparison
+
+let compared u =
+  let x = nth u 0 in
+  dtype (if is_literal x then nth u 1 else x)
+
+(* Lanes *)
+
+let below n =
+  let rec go p = if 2 * p < n then go (2 * p) else p in
+  go 1
+
+let uniform x =
+  match src x with
+  | s :: rest when is Op.Stack x && List.for_all (( == ) s) rest -> s
+  | _ -> x
+
+let lane_of u =
+  match (op u, src u) with
+  | Op.Index, [ v; k ] when lanes v > 1 && is_literal k ->
+      Some (v, Dtype.Value.to_int (vmax k))
+  | _ -> None
+
+let lane k x =
+  if lanes x = 1 then x else if is Op.Stack x then nth x k else Lanes.at x [ k ]
+
+let indexed lane n k =
+  let at i = Shape.const_like k (`Int (Bigint.of_int i)) in
+  let pick rest i = where (eq k (at i)) (lane i) rest in
+  List.fold_left pick (lane 0) (List.init (n - 1) succ)
+
+type lane = Lane of t * int | Scalar of t | Bits of int64
+
+let same l l' =
+  match (l, l') with
+  | Lane (v, k), Lane (v', k') -> v == v' && k = k'
+  | Scalar x, Scalar x' -> x == x'
+  | Bits a, Bits b -> Int64.equal a b
+  | _ -> false
+
+let rec paired w = function
+  | [] -> Some []
+  | a :: b :: rest ->
+      let pair =
+        match (a, b) with
+        | Lane (v, k), Lane (v', k') when v == v' && k mod 2 = 0 && k' = k + 1
+          ->
+            Some (Lane (v, k / 2))
+        | Bits a, Bits b ->
+            let low = Int64.(logand a (sub (shift_left 1L w) 1L)) in
+            Some (Bits Int64.(logor (shift_left b w) low))
+        | _ -> None
+      in
+      Option.bind pair (fun p ->
+          Option.map (fun rest -> p :: rest) (paired w rest))
+  | [ _ ] -> None
+
+(* Masks *)
+
+(* The operations through which what booleans are compared from is looked for.
+   Each node of a kernel is asked, so without a bound a chain would take the
+   square of its length. *)
+let followed = 16
+
+(* The bits of what the booleans [u] are compared from, or of memory's, if their
+   masks have a width of their own: those of the first vector they are computed
+   from, looked for through [left] operations. *)
+let rec compared_width ?(left = followed) ~in_vector u =
+  let from = function
+    | Some x when left > 0 -> compared_width ~left:(left - 1) ~in_vector x
+    | _ -> None
+  in
+  match op u with
+  | Op.Load -> if is_register (nth u 0) then None else Some 8
+  | _ when compares u && not (is_bool (nth u 0)) -> Some (bits (compared u))
+  | Op.Cast -> Some (bits (dtype (nth u 0)))
+  | Op.Stack -> from (Option.map fst (List.find_map lane_of (src u)))
+  | _ ->
+      let is_whole x = lanes x = lanes u && in_vector x in
+      from (List.find_opt is_whole (src u))
+
+let mask_width ~in_vector register u =
+  let fitting n = register / below ((2 * n) - 1) in
+  let vectors = if is Op.Stack u then List.filter_map lane_of (src u) else [] in
+  let width = Option.value (compared_width ~in_vector u) ~default:32 in
+  let narrowest w (v, _) = min w (fitting (lanes v)) in
+  List.fold_left narrowest (min width (fitting (lanes u))) vectors
+
+(* Legalization *)
+
+let negate_bits u =
+  let dt = dtype u in
+  let w = bits dt in
+  let sign = cconst (uint_of w) (`Int (Bigint.shift_left Bigint.one (w - 1))) in
+  bitcast O.(bitcast (nth u 0) (uint_of w) lxor sign) dt
+
+let in_registers ~in_vector ~joins_masks register u =
+  let width x =
+    if Shape.weak x || (joins_masks && is Op.Cast u && is_bool x) then 0
+    else if is_bool x then Option.value (compared_width ~in_vector x) ~default:8
+    else bits (dtype x)
+  in
+  let widest = List.fold_left (fun w x -> max w (width x)) (width u) (src u) in
+  let n = lanes u in
+  if
+    n = 1 || Shape.weak u
+    || n * widest <= register
+    || Lanes.is_shape_changing_bitcast u
+  then None
+  else Some (Vectors.split_lanes (register / widest) u (src u) n)
+
+let pm_stacked_lanes =
+  Pattern_matcher.v (fun () ->
+      [
+        Pattern_matcher.rule
+          (Upat.op Op.Index
+             ~src:[ Upat.op ~name:"lanes" Op.Stack; Upat.var "k" ])
+          (fun m ->
+            let k = m "k" in
+            if not (is_literal k) then None
+            else Some (nth (m "lanes") (Dtype.Value.to_int (vmax k))));
+      ])

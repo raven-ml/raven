@@ -49,7 +49,7 @@ The modules not named after their file:
 | `codegen/opt/__init__.py` | `lib/codegen/opt/opt.ml` | `Opt` |
 | `renderer/__init__.py` | `lib/renderer/renderer.ml` | `Renderer` |
 | `renderer/__init__.py`'s `Renderer.asm`, and what `renderer/x86.py` has for every machine: `ISARenderer`, `LinearContext`, the functions on registers, `alloc_vregs` and the rules of `pre_isel_matcher` | `lib/renderer/isa.ml` | `Isa`, a field of a renderer (`Renderer.t.isa`) |
-| `renderer/x86.py`, the rest | `lib/renderer/x86.ml` | `X86` |
+| `renderer/x86.py`, the rest | `lib/renderer/x86.ml` | `X86`; what of it holds for other instruction sets is in `Selection` and `Lines` |
 | `codegen/__init__.py`'s schedule linearizer, `create_schedule` to `create_linear` | `lib/codegen/schedule.ml` | `Schedule`: it orders a graph's kernels into calls, where `Codegen` compiles one kernel to a program, and neither uses the other |
 | `tensor.py`'s `pm_export` with `to_extern`, `canonicalize_alloc` and `export_call`, and the binding of its externs, `link_linear`'s in `engine/realize.py` | `lib/codegen/schedule.ml` | `Schedule`'s `export`, `bind_externs` and `bindings`: the caller gives tolk a graph over its buffers, as `Tensor.realize` gives it to `Tensor.export` |
 | `runtime/ops_metal.py`, its `MetalCompiler` | `lib/runtime/support/compiler_metal.ml` | `Compiler_metal` (DIVERGENCES D4) |
@@ -90,6 +90,8 @@ And under `lib/renderer/`:
 | module | what it holds |
 |---|---|
 | `Listing` | machine instructions as data, and the lists of them that make a kernel |
+| `Selection` | what selecting a kernel's instructions asks of its nodes, whatever the instruction set |
+| `Lines` | the lists of instructions of a set of rows, around allocation and to a listing |
 | `Arm64` | arm64's instructions and their encoding |
 
 ## Exclusions

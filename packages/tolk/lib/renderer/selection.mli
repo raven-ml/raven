@@ -1,0 +1,148 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. ISC License.
+
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(** What selecting a kernel's instructions asks of its nodes, whatever the
+    instruction set ({!Isa.t.isel_matcher}).
+
+    A {e vector} is a value of several lanes. It is in a vector register from
+    its first lane on, and the rest of the register is unspecified. Lanes of
+    booleans are {e masks} there: all ones or all zeros. *)
+
+(**/**)
+
+(** {1:values Values} *)
+
+val lanes : Ops.t -> int
+(** [lanes u] is the number of [u]'s elements. *)
+
+val bits : Dtype.t -> int
+(** [bits dt] is the width of [dt] in memory. A boolean's is 8. *)
+
+val signed : Dtype.t -> bool
+(** [signed dt] is [true] iff [dt] is a signed integer's. *)
+
+val uint_of : int -> Dtype.t
+(** [uint_of w] is the unsigned integer of [w] bits. *)
+
+val sint_of : int -> Dtype.t
+(** [sint_of w] is the signed integer of [w] bits. *)
+
+val is_bool : Ops.t -> bool
+(** [is_bool u] is [true] iff [u] is a boolean or lanes of them. *)
+
+val is_register : Ops.t -> bool
+(** [is_register at] is [true] iff the address [at] reaches a register
+    ({!Isa.register_of}). *)
+
+val literal : Ops.t -> int64 option
+(** [literal u] is the bits of the constant [u], or of the one [u] is a stack
+    of, extended by their highest, and [None] if [u] is no constant
+    ({!Ops.is_literal}) or [`Invalid]. *)
+
+val integer : Ops.t -> int64
+(** [integer u] is the operand [u] of an instruction that takes it as an
+    integer.
+
+    Raises [Invalid_argument] if [u] is no constant. *)
+
+val imm64 : int64 -> Ops.t
+(** [imm64 v] is [v] as an instruction's operand. *)
+
+val imm : int -> Ops.t
+(** [imm n] is [imm64 (Int64.of_int n)]. *)
+
+val fits : int -> Ops.t -> bool
+(** [fits w x] is [true] iff the integer [x] has no bits but its low [w]. *)
+
+val fills_register : Ops.t -> bool
+(** [fills_register x] is [true] only if the instruction that computes the
+    integer [x], of 32 bits, clears those above in its register. It holds on a
+    machine whose instructions on 32 bits do. *)
+
+(** {1:addresses Addresses} *)
+
+val in_memory : Ops.t -> bool
+(** [in_memory u] is [true] iff [u] is memory or an address there. *)
+
+val terms : Ops.t -> Ops.t option * int64 * Ops.t list
+(** [terms i] is [(x, c, deps)] where the index [i] is [x + c], an [x] of [None]
+    being zero, read after [deps]. *)
+
+val ordered : Ops.t -> Ops.t list -> Ops.t
+(** [ordered x deps] is [x] read after [deps]. *)
+
+(** {1:comparisons Comparisons} *)
+
+val compares : Ops.t -> bool
+(** [compares u] is [true] iff [u] is a comparison. *)
+
+val compared : Ops.t -> Dtype.t
+(** [compared u] is the type the comparison [u] reads its operands at. *)
+
+(** {1:lanes Lanes} *)
+
+val below : int -> int
+(** [below n] is the greatest power of two less than [n], and [1] if there is
+    none. *)
+
+val uniform : Ops.t -> Ops.t
+(** [uniform x] is the scalar that each lane of [x] is, if [x] is a stack of
+    one, and [x] otherwise. *)
+
+val lane_of : Ops.t -> (Ops.t * int) option
+(** [lane_of u] is the vector and the place that the scalar [u] is a lane of, if
+    it is one at a constant place. *)
+
+val lane : int -> Ops.t -> Ops.t
+(** [lane k x] is the lane [k] of [x], and [x] if it is a scalar. *)
+
+val indexed : (int -> Ops.t) -> int -> Ops.t -> Ops.t
+(** [indexed lane n k] is the one of the [n] scalars [lane 0] to [lane (n - 1)]
+    that [k] numbers, a place known as the kernel runs. *)
+
+(** The type for where a lane of a vector to make comes from. *)
+type lane =
+  | Lane of Ops.t * int  (** The lane of that place of a vector. *)
+  | Scalar of Ops.t  (** A value alone. *)
+  | Bits of int64  (** A constant, by its bits. *)
+
+val same : lane -> lane -> bool
+(** [same l l'] is [true] iff [l] and [l'] are one lane, one value or the same
+    bits. *)
+
+val paired : int -> lane list -> lane list option
+(** [paired w lanes] is [lanes], of [w] bits each and the first lowest, as half
+    as many of twice the width, where they go by pairs: two neighbours of one
+    vector, the first at an even place, or two constants. *)
+
+(** {1:masks Masks} *)
+
+val mask_width : in_vector:(Ops.t -> bool) -> int -> Ops.t -> int
+(** [mask_width ~in_vector register u] is the bits of each lane of the masks
+    that the booleans [u] are computed as: those of the values they are compared
+    from, or 8 if they are from memory, but no more than lets [u], and each
+    vector that a stack takes lanes of, fit a register of [register] bits.
+    [in_vector x] is whether [x] is computed in a vector register. *)
+
+(** {1:legalization Legalization} *)
+
+val negate_bits : Ops.t -> Ops.t
+(** [negate_bits u] is the negation [u] of a float as the change of its sign bit
+    alone, so that a NaN keeps the others. *)
+
+val in_registers :
+  in_vector:(Ops.t -> bool) -> joins_masks:bool -> int -> Ops.t -> Ops.t option
+(** [in_registers ~in_vector ~joins_masks register u] is the operation [u] in as
+    many lanes as a register of [register] bits holds of the widest type it
+    reads or returns, booleans being as wide as what they compare. Where
+    [joins_masks], an instruction narrows two vectors of masks into one, and the
+    width of booleans that are cast is left out. It is [None] if [u] fits one,
+    or has a weak type: that of its reader, at which its constants are read, is
+    still to come. *)
+
+val pm_stacked_lanes : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_stacked_lanes] makes a lane of a stack, at a constant place, the scalar
+    it is. *)

@@ -856,31 +856,19 @@ let vector_file = List.init file (fun n -> Isa.reg (file + n))
 let number r = (Ops.param_arg_of r).slot
 let stack_pointer = Isa.reg rsp
 let vector_bytes = 32
+
+open Selection
+
 let is = Ops.is
 let nth = Ops.nth
 let dtype = Ops.dtype
-let lanes = Shape.max_numel
-let bits dt = 8 * Dtype.itemsize dt
 let word dt = max 32 (bits dt)
 let vector_bits b = if b <= 128 then 128 else 8 * vector_bytes
-let signed dt = Dtype.mem dt Dtype.sints
-let uint_of w = List.find (fun dt -> bits dt = w) Dtype.uints
-let sint_of w = List.find (fun dt -> bits dt = w) Dtype.sints
 
 (* The files values are computed in *)
 
-let is_bool u = Dtype.is_bool (dtype u)
-
-(* The type a comparison reads its operands at. *)
-let compared u =
-  let x = nth u 0 in
-  dtype (if Ops.is_literal x then nth u 1 else x)
-
-let compares u = Op.Set.mem (Ops.op u) Op.Set.comparison
-
 (* A comparison of floats gives a mask, and one of integers sets flags. *)
 let gives_mask u = compares u && Dtype.is_float (compared u)
-let is_register at = Option.is_some (Isa.register_of at)
 
 (* The operations through which what a value is made of is looked for. Each node
    of a kernel is asked, so without a bound a chain would take the square of its
@@ -922,64 +910,11 @@ let rec from_floats ?(left = followed) u =
 
 (* Whether [u] is computed in a vector register. *)
 let in_vector u = lanes u > 1 || Dtype.is_float (dtype u) || from_floats u
-
-(* The constant each lane of [x] is, if it is one. *)
-let uniform x =
-  match Ops.src x with
-  | s :: rest when is Op.Stack x && List.for_all (( == ) s) rest -> s
-  | _ -> x
-
-(* [lane_of u] is the vector and the place the scalar [u] is a lane of, if it is
-   a lane at a constant place. *)
-let lane_of u =
-  match (Ops.op u, Ops.src u) with
-  | Op.Index, [ v; k ] when lanes v > 1 && Ops.is_literal k ->
-      Some (v, Dtype.Value.to_int (Ops.vmax k))
-  | _ -> None
-
-(* The greatest power of two below [n]. *)
-let below n =
-  let rec go p = if 2 * p < n then go (2 * p) else p in
-  go 1
-
-(* The bits of what the booleans [u] are compared from, or of memory's, if their
-   masks have a width of their own: those of the first vector they are computed
-   from, looked for through [left] operations. *)
-let rec compared_width ?(left = followed) u =
-  let from = function
-    | Some x when left > 0 -> compared_width ~left:(left - 1) x
-    | _ -> None
-  in
-  match Ops.op u with
-  | Op.Load -> if is_register (nth u 0) then None else Some 8
-  | _ when compares u && not (is_bool (nth u 0)) -> Some (bits (compared u))
-  | Op.Cast -> Some (bits (dtype (nth u 0)))
-  | Op.Stack -> from (Option.map fst (List.find_map lane_of (Ops.src u)))
-  | _ ->
-      let is_whole x = lanes x = lanes u && in_vector x in
-      from (List.find_opt is_whole (Ops.src u))
-
-(* The bits of each lane of the masks that the booleans [u] are computed as:
-   those they are compared from, or the most at which [u], and each vector that
-   a stack takes lanes of, fits a register. *)
-let mask_width u =
-  let fitting n = 8 * vector_bytes / below ((2 * n) - 1) in
-  let vectors =
-    if is Op.Stack u then List.filter_map lane_of (Ops.src u) else []
-  in
-  let width = Option.value (compared_width u) ~default:32 in
-  let narrowest w (v, _) = min w (fitting (lanes v)) in
-  List.fold_left narrowest (min width (fitting (lanes u))) vectors
+let mask_width = Selection.mask_width ~in_vector (8 * vector_bytes)
 
 (* Legalization *)
 
 let rule = Ops.Pattern_matcher.rule
-
-(* Whether the integer [x] has no bits but its low [w]. *)
-let fits w x =
-  let z v = Dtype.Value.to_z v in
-  Bigint.leq Bigint.zero (z (Ops.vmin x))
-  && Bigint.lt (z (Ops.vmax x)) (Bigint.shift_left Bigint.one w)
 
 (* Conversions x86-64 has no instruction for, in steps it has one for, each of
    them exact but the last. *)
@@ -1036,15 +971,6 @@ let steps =
     cast [ Dtype.Uint64 ] floats to_uint64;
   ]
 
-(* The sign of a float alone, so that a NaN keeps its bits. *)
-let negate_bits u =
-  let dt = dtype u in
-  let w = bits dt in
-  let sign =
-    Ops.cconst (uint_of w) (`Int (Bigint.shift_left Bigint.one (w - 1)))
-  in
-  Ops.bitcast Ops.O.(Ops.bitcast (nth u 0) (uint_of w) lxor sign) dt
-
 (* The operation [u] on integers in the type's own width or the least from which
    on x86-64 computes it: no instruction multiplies or shifts lanes of 8 bits,
    or shifts lanes of 16 by a count each, and a division and a right shift read
@@ -1072,31 +998,11 @@ let widened u =
     Some (Ops.cast (Ops.replace u ~src) dt)
 
 (* Operations on integers that take several instructions. *)
-let in_steps u =
+let composed u =
   match (Ops.op u, Ops.src u) with
   | Op.Truncmod, [ x; y ] -> Some Ops.O.(x - (Ops.alu x Op.Truncdiv [ y ] * y))
   | Op.Mulacc, [ x; y; z ] -> Some Ops.O.((x * y) + z)
   | _ -> None
-
-(* An operation in as many lanes as one register holds of the widest type it
-   reads or returns, booleans being masks as wide as what they compare. One of a
-   weak type waits for its reader's, at which its constants are read. *)
-let in_registers u =
-  let bytes x =
-    if Shape.weak x then 0
-    else if is_bool x then Option.value (compared_width x) ~default:8 / 8
-    else Dtype.itemsize (dtype x)
-  in
-  let widest =
-    List.fold_left (fun w x -> max w (bytes x)) (bytes u) (Ops.src u)
-  in
-  let n = lanes u in
-  if
-    n = 1 || Shape.weak u
-    || n * widest <= vector_bytes
-    || Lanes.is_shape_changing_bitcast u
-  then None
-  else Some (Vectors.split_lanes (vector_bytes / widest) u (Ops.src u) n)
 
 let extra_matcher =
   let narrow_floats = Dtype.[ Float16; Bfloat16 ] in
@@ -1108,7 +1014,7 @@ let extra_matcher =
       Ops.Pattern_matcher.v (fun () ->
           on ~dtype:narrow_floats (Op.Set.of_list [ Op.Neg ]) (fun u ->
               Some (negate_bits u))
-          :: on ~dtype:Dtype.ints Op.Set.alu in_steps
+          :: on ~dtype:Dtype.ints Op.Set.alu composed
           :: on ~dtype:Dtype.ints Op.Set.alu widened
           :: steps);
       Cstyle.pm_defined_div_shift;
@@ -1116,42 +1022,16 @@ let extra_matcher =
       Cstyle.pm_manual_bf16_cast;
       Ops.Pattern_matcher.v (fun () ->
           [
-            on Op.Set.elementwise in_registers;
-            rule
-              (Ops.Upat.op Op.Index
-                 ~src:[ Ops.Upat.op ~name:"lanes" Op.Stack; Ops.Upat.var "k" ])
-              (fun m ->
-                let k = m "k" in
-                if not (Ops.is_literal k) then None
-                else Some (nth (m "lanes") (Dtype.Value.to_int (Ops.vmax k))));
+            on Op.Set.elementwise
+              (in_registers ~in_vector ~joins_masks:false (8 * vector_bytes));
           ]);
+      pm_stacked_lanes;
     ]
 
 (* Selected instructions *)
 
-let ins ?regs dt row srcs =
-  Ops.ins ~dtype:dt ?regs (List.hd srcs) row.name (List.tl srcs)
-
-let of_width key family = List.assoc key family
-let imm64 v = Ops.cconst Int64 (`Int (Bigint.of_int64 v))
-let imm n = imm64 (Int64.of_int n)
-
-(* The bits of the constant [u], extended by their sign. *)
-let literal u =
-  if not (Ops.is_literal u) then None
-  else
-    match Ops.value u with
-    | `Invalid -> None
-    | #Dtype.value as v ->
-        let w = bits (dtype u) in
-        let z = Dtype.to_bits (dtype u) v in
-        let least = Bigint.shift_left Bigint.one (w - 1) in
-        let z =
-          if Bigint.lt z least then z
-          else Bigint.sub z (Bigint.shift_left least 1)
-        in
-        Some (Bigint.to_int64 z)
-
+let ins = Lines.ins
+let of_width = Lines.of_width
 let fits_int32 v = Int64.equal v (Int64.of_int32 (Int64.to_int32 v))
 
 (* The constant [u] where an instruction takes it as an immediate. *)
@@ -1192,30 +1072,17 @@ let operands m =
   let index = Option.value m.index ~default:none in
   [ m.base; index; imm m.scale; imm64 m.disp ]
 
-(* The terms of an index, a constant apart, and what it is ordered after. *)
-let rec terms i =
-  match (Ops.op i, Ops.src i) with
-  | Op.After, x :: deps ->
-      let i, c, deps' = terms x in
-      (i, c, deps @ deps')
-  | _ when Ops.is_literal i -> (None, literal i, [])
-  | Op.Add, [ x; c ] when Ops.is_literal c && signed (dtype i) ->
-      (Some x, literal c, [])
-  | _ -> (Some i, None, [])
-
-let after x = function [] -> x | deps -> Ops.after x deps
-
 let rec address at =
   match Ops.op at with
   | Op.Bitcast -> address (nth at 0)
   | Op.After ->
       let m = address (nth at 0) in
-      { m with base = after m.base (List.tl (Ops.src at)) }
+      { m with base = ordered m.base (List.tl (Ops.src at)) }
   | Op.Index | Op.Shrink ->
       let scale = Dtype.itemsize (dtype at) in
       let i, c, deps = terms (nth at 1) in
-      let disp = Int64.(mul (Option.value c ~default:0L) (of_int scale)) in
-      let base = after (pointer (nth at 0)) deps in
+      let disp = Int64.(mul c (of_int scale)) in
+      let base = ordered (pointer (nth at 0)) deps in
       let index i = general (Ops.cast i Dtype.Int64) in
       if fits_int32 disp then { base; index = Option.map index i; scale; disp }
       else
@@ -1231,9 +1098,6 @@ and pointer at =
 
 (* [m] past [bytes]. *)
 let advance m bytes = { m with disp = Int64.(add m.disp (of_int bytes)) }
-
-let in_memory u =
-  match Ops.addrspace u with Some (Global | Local) -> true | _ -> false
 
 (* Lanes *)
 
@@ -1298,36 +1162,6 @@ let rec vector n x =
     | None when in_vector x -> repeat dt w n x
     | None -> repeat dt w n (moved dt w x)
 
-(* Where a lane of a vector to make comes from: the lane [k] of a vector in a
-   register, an element loaded alone, or a constant's bits. *)
-type lane = Lane of Ops.t * int | Loaded of Ops.t | Bits of int64
-
-let same l l' =
-  match (l, l') with
-  | Lane (v, k), Lane (v', k') -> v == v' && k = k'
-  | Loaded x, Loaded x' -> x == x'
-  | Bits a, Bits b -> Int64.equal a b
-  | _ -> false
-
-(* The lanes of [w] bits as half as many of twice the width, where they go by
-   pairs. *)
-let rec paired w = function
-  | [] -> Some []
-  | a :: b :: rest ->
-      let pair =
-        match (a, b) with
-        | Lane (v, k), Lane (v', k') when v == v' && k mod 2 = 0 && k' = k + 1
-          ->
-            Some (Lane (v, k / 2))
-        | Bits a, Bits b ->
-            let low = Int64.(logand a (sub (shift_left 1L w) 1L)) in
-            Some (Bits Int64.(logor (shift_left b w) low))
-        | _ -> None
-      in
-      Option.bind pair (fun p ->
-          Option.map (fun rest -> p :: rest) (paired w rest))
-  | [ _ ] -> None
-
 (* The first lane's vector and place, if the others follow it in the same 16
    bytes or from its start. *)
 let run w lanes =
@@ -1353,7 +1187,7 @@ let is_loaded x =
    is, they differ, and each may be loaded [anew]. *)
 let loaded_apart ~anew w parts =
   let address = function
-    | (Loaded x | Lane (x, 0)) when is_loaded x && lanes x * bits (dtype x) = w
+    | (Scalar x | Lane (x, 0)) when is_loaded x && lanes x * bits (dtype x) = w
       ->
         Some (nth x 0)
     | _ -> None
@@ -1379,7 +1213,7 @@ let rec gather ?(anew = Fun.const false) dt w lanes =
   in
   match lanes with
   | Bits v :: _ when alike -> constant dt w n v
-  | Loaded x :: _ when alike -> vector n x
+  | Scalar x :: _ when alike -> vector n x
   | Lane (x, _) :: _ when alike && fills_lanes x -> x
   | Lane (v, k) :: _ when alike && w = 32 && n = 8 && k mod 4 > 0 ->
       (* Its 16 bytes in both halves, which the vector's other lanes share. *)
@@ -1416,7 +1250,7 @@ and shuffled dt w lanes =
   let half = 128 / w in
   let low = List.take half lanes and high = List.drop half lanes in
   let lane = function
-    | Bits _ | Loaded _ -> None
+    | Bits _ | Scalar _ -> None
     | Lane (v, k) when high = [] && k >= half -> Some (past dt 128 v, k - half)
     | Lane (v, k) -> Some (v, k)
   in
@@ -1825,7 +1659,7 @@ let on_vector ~is_settled u =
         match (literal x, lane_of x) with
         | Some v, _ -> Bits (if is_bool x then Int64.neg v else v)
         | None, Some (v, k) -> Lane (held (lanes v) w v, k)
-        | None, None when is_loaded x && List.mem_assoc w vpinsr -> Loaded x
+        | None, None when is_loaded x && List.mem_assoc w vpinsr -> Scalar x
         | None, None -> Lane (held 1 w x, 0)
       in
       let x = uniform u in
@@ -1834,14 +1668,6 @@ let on_vector ~is_settled u =
   | _ -> None
 
 (* Conversions *)
-
-(* Whether the instruction that computes the integer [x] of 32 bits clears the
-   bits above it, as each that writes 32 bits of a register does. *)
-let fills_register x =
-  match Ops.op x with
-  | Op.Range -> true
-  | Op.Load -> not (is_register (nth x 0))
-  | o -> Op.Set.mem o Op.Set.alu
 
 let converted u =
   let x = nth u 0 and n = lanes u in
@@ -1908,9 +1734,6 @@ let reinterpreted u =
 
 (* Nodes *)
 
-let lane k x =
-  if lanes x = 1 then x else if is Op.Stack x then nth x k else Lanes.at x [ k ]
-
 (* The lane [k] of the vector [v], alone. *)
 let extracted dt k v =
   let w = if Dtype.is_bool dt then mask_width v else bits dt in
@@ -1929,11 +1752,7 @@ let indexed u =
   if lanes v = 1 then v
   else if Ops.is_literal k then
     extracted (dtype u) (Dtype.Value.to_int (Ops.vmax k)) v
-  else
-    (* a place known as the kernel runs *)
-    let at i = Shape.const_like k (`Int (Bigint.of_int i)) in
-    let pick rest i = Ops.where (Ops.eq k (at i)) (lane i v) rest in
-    List.fold_left pick (lane 0 v) (List.init (lanes v - 1) succ)
+  else Selection.indexed (fun i -> lane i v) (lanes v) k
 
 let loaded u =
   let at = nth u 0 and dt = dtype u and n = lanes u in
@@ -2002,17 +1821,7 @@ let computed ~is_settled u =
       Some (Shape.stack (List.init n at))
   | None -> refuse_node u
 
-let by_name =
-  let table = Hashtbl.create 512 in
-  let add row = Hashtbl.replace table row.name row in
-  List.iter add rows;
-  List.iter add (List.filter_map on_memory rows);
-  table
-
-let is_instruction u =
-  match Isa.code u with
-  | Some name -> Hashtbl.mem by_name name || Isa.is_copy u || Isa.is_label u
-  | None -> false
+let by_name = Lines.by_name (rows @ List.filter_map on_memory rows)
 
 (* The registers of a function's arguments (System V). A kernel is entered with
    three: its arguments' address, and the first trip and the end of those it
@@ -2070,7 +1879,7 @@ let select ~is_settled u =
   (* A workgroup of the host is one thread, which waits for no other. *)
   | Op.Barrier, effects -> Some (Ops.group effects)
   | (Op.If | Op.Endif | Op.Special), _ -> refuse_node u
-  | Op.Call, _ when not (is_instruction u) -> Some (called u)
+  | Op.Call, _ when not (Lines.is_instruction by_name u) -> Some (called u)
   | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast ->
       computed ~is_settled u
   | _ -> None
@@ -2095,62 +1904,8 @@ let isel_matcher sink =
 
 (* Lists *)
 
-let row_of u =
-  match Isa.code u with
-  | None -> None
-  | Some name -> (
-      match Hashtbl.find_opt by_name name with
-      | Some row -> Some row
-      | None when Isa.is_copy u || Isa.is_label u -> None
-      | None -> invalid_argf "no row is named %s" name)
-
-(* The registers the value of [u] may take. *)
-let rec file_of u =
-  match (Ops.op u, row_of u) with
-  | Op.After, _ -> file_of (nth u 0)
-  | _, Some { operands = V _ :: _; _ } -> vector_file
-  | _, Some _ -> general_file
-  | Op.Buffer, None when number u >= file || in_vector u -> vector_file
-  | Op.Call, None -> file_of (List.hd (Ops.src_without_body u))
-  | _ -> general_file
-
-(* A loop counts from zero, which is set before its label, and is tested at its
-   end: it jumps back while its count is below its bound. Where it may run no
-   trip it is tested before its label too. [trips] is the node the label is of,
-   as the range's own is that of the exit. The compare is signed: the part of a
-   kernel with no trip to run counts to zero or below. *)
-let below_bound count n =
-  let w = bits (dtype count) in
-  match literal (Ops.without_after n) with
-  | Some n -> ins Dtype.Void (of_width w cmp_imm) [ count; imm64 n ]
-  | None -> ins Dtype.Void (of_width w cmp) [ count; n ]
-
-let trips u = Ops.v Op.Noop ~src:[ u ]
-
-let start_loop (ctx : Isa.linear_ctx) u =
-  let dt = dtype u in
-  if dt = Dtype.Void then (u, [ u; Isa.label u ])
-  else
-    let reg = Isa.vreg (ctx.vregs ()) dt general_file in
-    let count = ins ~regs:[ reg ] dt mov_imm32 [ zero ] in
-    let test =
-      match literal (Ops.without_after (nth u 0)) with
-      | Some n when Int64.compare n 0L > 0 -> []
-      | _ ->
-          let flags = below_bound count (nth u 0) in
-          [ flags; ins Dtype.Void (of_width Ge jump) [ u; flags ] ]
-    in
-    let trips = trips u in
-    (Ops.after count [ u ], (count :: u :: test) @ [ trips; Isa.label trips ])
-
-let end_loop u =
-  let count = nth u 1 in
-  let regs = Isa.regs (nth count 0) and range = nth count 1 in
-  let dt = dtype count in
-  let next = ins ~regs dt (of_width (word dt) add_imm) [ count; imm 1 ] in
-  let flags = below_bound next (nth range 0) in
-  let u = Ops.replace u ~src:[ nth u 0; range; trips range; flags ] in
-  (u, [ next; flags; u ])
+let row_of = Lines.row_of by_name
+let is_vector r = number r >= file
 
 (* The place of [bytes] more in the frame, on a multiple of a vector register's
    where they fill one. *)
@@ -2172,55 +1927,39 @@ let pointer_to (ctx : Isa.linear_ctx) at =
 
 let stack_buffer ctx u =
   let at = reserve ctx (lanes u * Dtype.itemsize (dtype u)) in
-  let pointer = pointer_to ctx (in_frame at) in
-  (pointer, [ pointer ])
+  pointer_to ctx (in_frame at)
 
-let before_allocation ctx u =
-  match row_of u with
-  (* The node that reads a compare or a jump back puts it in the list. *)
-  | Some { mnemonic = "cmp"; _ } | Some { operands = [ Target ]; _ } ->
-      Some (u, [])
-  | Some _ -> Some (Isa.with_registers ctx file_of u)
-  | None when Isa.is_copy u -> Some (Isa.with_registers ctx file_of u)
-  | None -> (
-      match Ops.op u with
-      | Op.Buffer when not (is_register u) -> Some (stack_buffer ctx u)
-      | Op.Binary ->
-          let pointer = pointer_to ctx [ u ] in
-          Some (pointer, [ u; pointer ])
-      | Op.Range -> Some (start_loop ctx u)
-      | Op.End when is Op.After (nth u 1) -> Some (end_loop u)
-      | Op.Backedge -> Some (Isa.with_registers ctx file_of (nth u 2))
-      | _ -> None)
+let below count n =
+  let w = bits (dtype count) in
+  match literal (Ops.without_after n) with
+  | Some n -> ins Dtype.Void (of_width w cmp_imm) [ count; imm64 n ]
+  | None -> ins Dtype.Void (of_width w cmp) [ count; n ]
 
-let is_two_address u =
-  match row_of u with Some row -> row.tied | None -> false
-
-let is_vector r = number r >= file
-
-let move u r =
+let move x r =
   let row = if is_vector r then vmov else of_width 64 mov in
-  ins ~regs:[ r ] (dtype u) row [ u ]
+  ins ~regs:[ r ] (dtype x) row [ x ]
 
-let after_allocation _ u =
-  let operands () = Ops.src_without_body u in
-  match Ops.op u with
-  | Op.End ->
-      let back = ins Dtype.Void (of_width L jump) [ nth u 2; nth u 3 ] in
-      Some (u, [ back; Isa.label (nth u 1) ])
-  | Op.Call when Isa.is_copy u ->
-      let x = List.hd (operands ()) and r = Isa.rdef u in
-      let moved = move x r in
-      Some (moved, if Isa.rdef x == r then [] else [ moved ])
-  | Op.Call when is_two_address u -> (
-      let r = Isa.rdef u in
-      match operands () with
-      | x :: rest when Isa.rdef x != r ->
-          let over = Ops.cast r (dtype x) in
-          let u' = Ops.replace u ~src:(Ops.body u :: over :: rest) in
-          Some (u', [ move x r; u' ])
-      | _ -> None)
-  | _ -> None
+let set : _ Lines.set =
+  {
+    row_of;
+    general = general_file;
+    vector = vector_file;
+    is_vector = (function V _ -> true | _ -> false);
+    holds_vector = (fun u -> is_vector u || in_vector u);
+    is_read_in_place =
+      (fun row -> row.mnemonic = "cmp" || row.operands = [ Target ]);
+    stack_buffer;
+    table = (fun ctx table -> pointer_to ctx [ table ]);
+    zero = (fun ~regs dt -> ins ~regs dt mov_imm32 [ zero ]);
+    next =
+      (fun ~regs count ->
+        let dt = dtype count in
+        ins ~regs dt (of_width (word dt) add_imm) [ count; imm 1 ]);
+    below;
+    unless = of_width Ge jump;
+    back = of_width L jump;
+    move;
+  }
 
 (* The frame
 
@@ -2298,71 +2037,32 @@ let framed (ctx : Isa.linear_ctx) lines =
         leave;
       ]
 
-let each f =
-  Ops.Pattern_matcher.fold (fun () ->
-      [
-        Ops.Pattern_matcher.rule_ctx (Ops.Upat.v ~op:Op.Set.all ~name:"u" ())
-          (fun ctx m -> f ctx (m "u"));
-      ])
-
 (* The listing *)
 
-let listing lines =
-  let labels = Ops.Tbl.create 16 in
-  let label u =
-    match Ops.Tbl.find_opt labels u with
-    | Some l -> l
-    | None ->
-        let l = Ops.Tbl.length labels in
-        Ops.Tbl.replace labels u l;
-        l
-  in
-  let register u = Register (number (Isa.rdef u)) in
-  let integer u = Option.get (literal u) in
-  (* A row leaves out what its instruction only waits for: the flags, and
-     rdx. *)
-  let rec arguments operands srcs =
-    match (operands, srcs) with
-    | [], _ -> []
-    | [ M 0 ], [ table ] -> [ Label (label table) ]
-    | M _ :: operands, base :: index :: scale :: disp :: srcs ->
-        let index =
-          if index == none then None
-          else Some (number (Isa.rdef index), Int64.to_int (integer scale))
-        in
-        let base = number (Isa.rdef base) in
-        Memory { base; index; disp = Int64.to_int (integer disp) }
-        :: arguments operands srcs
-    | Imm _ :: operands, u :: srcs ->
-        Immediate (integer u) :: arguments operands srcs
-    | Target :: operands, u :: srcs ->
-        Label (label u) :: arguments operands srcs
-    | (R _ | V _) :: operands, u :: srcs ->
-        register u :: arguments operands srcs
-    | _, [] -> invalid_arg "an instruction lacks an operand"
-    | M _ :: _, _ -> invalid_arg "an address is four operands"
-  in
-  let line u =
-    match row_of u with
-    | None when Isa.is_label u ->
-        Some (Mark (label (List.hd (Ops.src_without_body u))))
-    | None -> None
-    | Some row ->
-        let srcs = Ops.src_without_body u in
-        let srcs =
-          if Isa.regs u = [] then srcs
-          else if row.tied then u :: List.tl srcs
-          else u :: srcs
-        in
-        Some (Ins (row, arguments row.operands srcs))
-  in
-  (* A table stands after the code. *)
-  let table u =
-    match Ops.arg u with
-    | Bytes bytes when is Op.Binary u -> [ Mark (label u); Data bytes ]
-    | _ -> []
-  in
-  List.filter_map line lines @ List.concat_map table lines
+(* The arguments of a row, which leaves out what its instruction only waits for:
+   the flags, and rdx. *)
+let rec arguments ~label operands srcs =
+  let register u = number (Isa.rdef u) in
+  let small u = Int64.to_int (integer u) in
+  match (operands, srcs) with
+  | [], _ -> []
+  | [ M 0 ], [ table ] -> [ Label (label table) ]
+  | M _ :: operands, base :: index :: scale :: disp :: srcs ->
+      let index =
+        if index == none then None else Some (register index, small scale)
+      in
+      Memory { base = register base; index; disp = small disp }
+      :: arguments ~label operands srcs
+  | Imm _ :: operands, u :: srcs ->
+      Immediate (integer u) :: arguments ~label operands srcs
+  | Target :: operands, u :: srcs ->
+      Label (label u) :: arguments ~label operands srcs
+  | (R _ | V _) :: operands, u :: srcs ->
+      Register (register u) :: arguments ~label operands srcs
+  | _, [] -> invalid_arg "an instruction lacks an operand"
+  | M _ :: _, _ -> invalid_arg "an address is four operands"
+
+let listing = Lines.listing ~row_of ~arguments
 
 (* The renderer *)
 
@@ -2372,26 +2072,19 @@ let isa =
   {
     Isa.pre_isel_matcher = Isa.pre_isel_matcher;
     isel_matcher;
-    pre_regalloc_matcher = each before_allocation;
-    is_two_address;
+    pre_regalloc_matcher = Lines.(each (before_allocation set));
+    is_two_address = Lines.is_two_address set;
     assign_spill_slot;
     spill;
     fill;
     from_slot;
     insert_linearized = framed;
-    post_regalloc_matcher = each after_allocation;
+    post_regalloc_matcher = Lines.(each (fun _ -> after_allocation set));
     asm =
       (fun _ lines ->
         assemble (listing (Ops.src lines))
         |> Rig_elf.of_code ~machine:em_x86_64 ~symbol:Compiled_text.symbol);
   }
-
-(* What a kernel's instructions follow, in place of a compiler's name. Its
-   encoder is in the digest of this library. *)
-let compiler =
-  Renderer.Compiler.v
-    ~cachekey:(fun () -> "x86-64 instructions")
-    (fun _ -> invalid_arg "X86 compiles no source")
 
 (* The features that the rows need are x86-64-v3's. *)
 let check_target arch =
@@ -2408,39 +2101,10 @@ let check_target arch =
       arch;
   cpu
 
-let operations =
-  Op.
-    [
-      Add;
-      Sub;
-      Mul;
-      Neg;
-      Truncdiv;
-      Truncmod;
-      Fdiv;
-      Sqrt;
-      Trunc;
-      And;
-      Or;
-      Xor;
-      Shl;
-      Shr;
-      Cmplt;
-      Cmpeq;
-      Cmpne;
-      Where;
-      Mulacc;
-    ]
-
 let renderer (target : Helpers.Target.t) =
   let cpu = check_target target.arch in
-  let native dt = not (Dtype.mem dt Dtype.fp8s) in
-  let fma dt = Dtype.mem dt Dtype.[ Float32; Float64 ] in
-  Renderer.v ~name:"X86" ?registers:(Cpu_arch.registers cpu)
-    ~private_max:(Renderer.host_stack * 3 / 4)
-    ~vector_lanes:max_int ~has_local:false ~local_threads_max:1 ~simd_threads:1
-    ~global_max:[ 1; 0; 0 ] ~launch_members:1 ~packed_args:true ~extra_matcher
-    ~code_for_op:(List.map (fun o -> (o, fun _ _ -> "")) operations)
-    ~native ~fma ~compiler ~isa
-    ~render:(fun lines -> print (listing lines))
+  Lines.renderer ~name:"X86" ~registers:(Cpu_arch.registers cpu) ~extra_matcher
+    ~fma:(fun dt -> Dtype.mem dt Dtype.[ Float32; Float64 ])
+    ~isa
+    ~print:(fun lines -> print (listing lines))
     target
