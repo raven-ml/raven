@@ -1302,7 +1302,9 @@ let frontend_rows =
    counterpart at the same size: 1M float32 elements, rows of 1024; softmax
    also over a vocabulary's logits and a few short rows; softmax over a
    batch of 128256-word logits and RMS norm over a norm's batch, against
-   PyTorch and llama.cpp, measured outside the repo. *)
+   PyTorch and llama.cpp, measured outside the repo; and a sum of 4096
+   elements, which one thread computes faster than several, so its time
+   follows the threads its price takes. *)
 let statistics_rows =
   Thumper.group "statistics"
     [
@@ -1319,6 +1321,7 @@ let statistics_rows =
       Thumper.bench_with_setup "var-bf16-8192x4096-rows" ~setup:h8192x4096
         (Nx.var ~axes:[ 1 ]);
       Thumper.bench_with_setup "logsumexp-f32-1M" ~setup:f1m Nx.logsumexp;
+      Thumper.bench_with_setup "sum-f32-4K" ~setup:(fun () -> host 4096) Nx.sum;
       (* Down columns, a reduced axis whose terms are far apart. *)
       Thumper.bench_with_setup "argmax-f32-1024x1024-cols" ~setup:m1024
         (Nx.argmax ~axis:0);

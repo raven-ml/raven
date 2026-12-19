@@ -103,15 +103,14 @@
    every block stops. */
 #define LOOK_ROWS 4096
 
-/* What a row takes, in bytes one core copies in its time (cpu.h, Calls and
-   jobs): its key's hash, a probe and its id, ROW_COST, and WORD_COST a word
-   of key. On one thread, rows of one word took 59 bytes at 1000 rows of 100
-   keys and 136 at 1000 keys (fudge under load 18, 2026-11-03). Past
-   CACHED_ROWS rows, a row of its own key probes a table the caches do not
-   hold, 1079 bytes at a million: each takes NX_CPU_LINE more, the bound of
-   a call whose keys are as many as its rows. */
-#define ROW_COST 256
-#define WORD_COST 32
+/* What a row takes (cpu.h, Calls and jobs): its key's hash, a probe and
+   its id, ROW_COST, and WORD_COST a word of key, the least squares' line
+   through rows of 1, 2, 4 and 8 words of 1000 keys, 8192 to 65536 rows
+   (mochi, 2026-12-19): 110, 519, 863 and 980. Rows each of its own key
+   took 1110 at one word. Past CACHED_ROWS rows, a row of its own key
+   probes a table the caches do not hold: each takes NX_CPU_LINE more. */
+#define ROW_COST 205
+#define WORD_COST 110
 #define CACHED_ROWS 65536
 
 typedef struct {

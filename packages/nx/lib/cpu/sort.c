@@ -61,11 +61,12 @@
 #define SCRATCH 4
 
 /* What a sort takes, in copies of its elements' and positions' bytes
-   (cpu.h, Calls and jobs, streaming; M1 Max and fudge, 2026-10-14): 75 for
-   a float64 slice of 4096 (fudge), 100 for complex128 slices of 64 (M1),
-   whose two keys sort apart. */
-#define CALL_COST 128
-#define COMPLEX_CALL_COST 256
+   (cpu.h, Calls and jobs, streaming; mochi, 2026-12-19): slices of 4096
+   float64, float32, int32 and int64 and of 64 float32, 11 to 40; complex
+   slices, whose two keys sort apart, of 64 complex128 and 4096 complex64,
+   38 and 40. */
+#define CALL_COST 23
+#define COMPLEX_CALL_COST 39
 
 typedef struct {
   const nx_array *a; /* the values, the positions, the operand */

@@ -429,20 +429,27 @@ static int same_shape(const int64_t *x, int r, const int64_t *y, int ry) {
   return 1;
 }
 
-/* What a call takes (cpu.h, Calls and jobs, scalar; M1 Max and fudge,
-   2026-10-14): a gathered element, 51 read at random over 2^24 elements
-   (M1); a scatter's update, 325 (a float16 Max, fudge). */
-#define GATHER_COST 128
-#define UPDATE_COST 512
+/* What a call takes (cpu.h, Calls and jobs, scalar; mochi, 2026-12-19):
+   a gathered float32 element read at random over 2^16, 2^20 and 2^24, 25
+   to 34; a scatter's update of float16, float32, float64, int32 and uint8
+   by each combine at random over 2^16, 25 to 202, but a narrow float's
+   sum, maximum or minimum, 480 to 870. */
+#define GATHER_COST 30
+#define UPDATE_COST 63
+#define NARROW_UPDATE_COST 590
 
 /* What a scatter's copy of a target from into takes an element of [dt]
-   (cpu.h, Calls and jobs, streaming): twice its bytes, read and written,
-   the walk of the copy's strided bound NX_CPU_STRIDED_COST times that. A
-   formula, not measured (2026-10-27). */
-static double target_cost(int dt) { return 2.0 * nx_cpu_width(dt); }
+   (cpu.h, Calls and jobs, streaming): a copy of its bytes, the unit, the
+   walk of the copy's strided NX_CPU_STRIDED_COST times that. */
+static double target_cost(int dt) { return nx_cpu_width(dt); }
 
-/* What a scatter's [n] updates take, its call's and each job's share. */
-static double updates_cost(int64_t n) { return (double)n * UPDATE_COST; }
+/* What a scatter's [n] updates of [dt] by [combine] take, its call's and
+   each job's share. */
+static double updates_cost(int64_t n, int dt, int combine) {
+  int narrow = nx_cpu_carrier(dt) == NX_FLOAT32 && dt != NX_FLOAT32 &&
+               combine != NX_COMBINE_SET;
+  return (double)n * (narrow ? NARROW_UPDATE_COST : UPDATE_COST);
+}
 
 /* A sub-byte gather whose loop's innermost axis is a row the destination
    and the source hold whole, positions fixed along it, as a take's rows of
@@ -538,9 +545,9 @@ value nx_cpu_gather(value vaxis, value vd, value vi, value vx) {
 #define RANGE_UNITS 512
 
 /* What a run costs on top of its bytes (Calls and jobs, scalar): finding
-   it, its position's clip and its copy. A run of one byte took 2.0 ns,
-   one core's copy of about 140 bytes (fudge alone, quiet, 2026-11-04). */
-#define RUN_COST 256
+   it, its position's clip and its copy. A run of one byte took 76, runs at
+   random over 1 MiB (mochi, 2026-12-19). */
+#define RUN_COST 76
 
 /* A unit's first row: its lead index, its run, its position. */
 typedef struct {
@@ -1379,7 +1386,7 @@ static void narrow_rows(scatter *c, int64_t v, int64_t bytes) {
   runs[n] = k;
   c->runs = runs;
   nx_cpu_job(n * ((c->len + RUN_PIECE - 1) / RUN_PIECE), bytes,
-             updates_cost(c->m * c->len), run_pieces, c);
+             updates_cost(c->m * c->len, c->dt, c->combine), run_pieces, c);
 }
 
 /* Sums unit [u]'s run of [n] slices, its positions in [lo, lo + span):
@@ -1764,7 +1771,8 @@ static void sorted(scatter *c, int64_t v, int threads) {
     int64_t e = entry_bytes(c);
     int64_t sorting = c->steps * 2 * (8 + e);
     int64_t applying = c->steps * (8 + e + 3 * c->n * c->w);
-    double per = updates_cost(c->steps * c->n) / (double)(sorting + applying);
+    double per = updates_cost(c->steps * c->n, c->dt, c->combine) /
+                 (double)(sorting + applying);
     nx_cpu_job(c->chunks, sorting, per * (double)sorting, sort_chunks, c);
     nx_cpu_job(c->bins, applying, per * (double)applying, apply_bins, c);
   }
@@ -2042,8 +2050,8 @@ value nx_cpu_scatter(value vcombine, value vaxis, value vd, value vinto,
     updates *= us[i];
   }
   double target = NX_CPU_STRIDED_COST * target_cost(dt);
-  int released =
-      nx_cpu_release((double)total * target + updates_cost(updates), 4, a);
+  double price = (double)total * target + updates_cost(updates, dt, combine);
+  int released = nx_cpu_release(price, 4, a);
   if (total == 0 || updates == 0) {
     copy_into(a, total);
     nx_cpu_reacquire(released);
@@ -2055,7 +2063,7 @@ value nx_cpu_scatter(value vcombine, value vaxis, value vd, value vinto,
   memcpy(f, a, sizeof f);
   int narrow = combine == NX_COMBINE_ADD && is_narrow(dt);
   int64_t bytes = updates * (8 + a[3].bits / 8 + a[0].bits / 8);
-  double cost = updates_cost(updates);
+  double cost = updates_cost(updates, dt, combine);
   int threads = nx_cpu_threads(bytes, cost);
   int64_t *flat = NULL,
           inner = flat_inner(a, r, axis, us, updates, narrow, threads);

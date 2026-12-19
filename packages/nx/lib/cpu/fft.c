@@ -260,16 +260,28 @@ static int64_t chunk(int64_t u, int64_t per, int64_t n, int64_t *a,
   return u / per;
 }
 
-/* The transforms' costs (cpu.h, Calls and jobs; M1 alone, one thread,
-   2026-10-14).
+/* The transforms' costs (cpu.h, Calls and jobs; mochi, one thread,
+   2026-12-19).
 
-   The steps between real lines and complex ones of half as many points,
-   in copies of their bytes: r2c and c2r took 3 to 10 times such a copy's
-   time more than c2c of half as many points, from 2^12 to 2^20 points. */
-#define HALF_COST 6
+   A pass, in copies of its line's bytes (line_cost): c2c lines of 64,
+   256, 1024, 4096, 241, 343 and 1009 points, complex64 and complex128,
+   took 0.23 to 0.71 into a kept destination, their geometric mean 0.37,
+   and 1.26 times that as nx runs (2026-12-20). */
+#define PASS_COST 0.47
 
-/* A plan's cost, in lines of its points (plan_cost). */
-#define PLAN_LINES 4
+/* A line's set-up: lines of 4 and 16 points took 330 to 510 past their
+   passes. */
+#define LINE_COST 430
+
+/* The steps between real lines and complex ones of half as many points,
+   in copies of their bytes: r2c took 0.54 to 3.0 times such a copy's
+   time more than c2c of half as many points, at 256, 4096 and 65536
+   points. */
+#define HALF_COST 1.3
+
+/* A plan's cost, in copies of a line's bytes times its line_cost
+   (plan_cost): plans of 65535 to 2^20 points took 0.24 to 2.7. */
+#define PLAN_LINES 1.1
 
 /* The fewest points of an even real line that goes through complex lines
    of half as many, within nx_cpu.mli's [e(n/2) + 8]. Measured against a
@@ -445,21 +457,20 @@ static double point_bytes(int w) { return 4.0 * w; }
    bytes (line_cost): a four-step line's column and row steps', each
    lines of one of its factors. */
 static double passes_cost(int64_t n, double count, int w) {
-  return count * point_bytes(w) * (double)n * line_cost(n);
+  return PASS_COST * count * point_bytes(w) * (double)n * line_cost(n);
 }
 
 /* The cost of [count] lines of [n] points, [w] a real's bytes, the call's
-   and each transform job's: their points' passes and each line's set-up,
-   371 measured for each of 16384 lines of 2 complex64 points (lines,
-   NX_CPU_LINE). */
+   and each transform job's: their points' passes and each line's
+   set-up. */
 static double lines_cost(int64_t n, double count, int w) {
-  return passes_cost(n, count, w) + count * NX_CPU_LINE;
+  return passes_cost(n, count, w) + count * LINE_COST;
 }
 
 /* The cost of a pointwise step over [points] complex points, [w] a real's
    bytes, one pass: a Bluestein line's chirp, convolution and unchirp. */
 static double pointwise_cost(double points, int w) {
-  return point_bytes(w) * points;
+  return PASS_COST * point_bytes(w) * points;
 }
 
 /* The cost of the steps between [points] real points, [w] a real's bytes,
@@ -683,10 +694,8 @@ static void plan_put(void *p, int rdt) {
 
 enum { C2C, R2C, C2R };
 
-/* What making a plan of n points takes (cpu.h, Calls), in lines of its
-   points: making one took 1 to 2.3 times a line's transform from 2^16 to
-   2^20 points, Bluestein's included (M1 alone). [w] is a real's
-   bytes. */
+/* What making a plan of n points takes (cpu.h, Calls), PLAN_LINES
+   copies of a line's bytes times its line_cost. [w] is a real's bytes. */
 static double plan_cost(int64_t n, int w) {
   return PLAN_LINES * point_bytes(w) * (double)n * line_cost(n);
 }
@@ -696,7 +705,7 @@ static double plan_cost(int64_t n, int w) {
    takes them, and the plans it makes on a cache's miss where they could
    take it to NX_CPU_HOLD_BYTES; a real transform's steps between real and
    complex lines (half_cost); and a real transform of no point's zeros,
-   element by element (zero), 3 ns a complex64 bin (M1 alone). A line of n
+   their bins' stores (zero). A line of n
    points costs at most n: a call held at that bound skips the factoring,
    which took 8 ns of a 16-point line's 240 (M1). */
 static double call_cost(int t, const nx_array *x, const nx_array *y,
@@ -706,11 +715,11 @@ static double call_cost(int t, const nx_array *x, const nx_array *y,
   double points = (double)numel(r), bytes = point_bytes(w) * points;
   double price = t == C2C ? 0 : half_cost(points, w);
   if (t == R2C && x->dim[axes[na - 1]] == 0)
-    return price + NX_CPU_LINE * (double)numel(y);
+    return price + 2.0 * w * (double)numel(y);
   double most = price;
   for (int i = 0; i < na; i++) {
     double n = (double)r->dim[axes[i]];
-    if (n > 0) most += NX_CPU_LINE * points / n;
+    if (n > 0) most += LINE_COST * points / n;
     most += (bytes + PLAN_LINES * point_bytes(w) * n) * n;
   }
   if (most < NX_CPU_RELEASE_BYTES) return most;

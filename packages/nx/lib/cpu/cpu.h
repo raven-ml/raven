@@ -264,9 +264,10 @@ typedef void (*nx_cpu_pack)(int64_t n0, int64_t n1, const void *s,
                             int64_t s0, int64_t s1, void *d, int64_t pitch);
 
 /* A microkernel, its tile of MR × NR outputs, how it reads a and b, its
-   speed: the flops it runs on one thread in the time memcpy moves a byte,
-   which prices its jobs; and the cores that share the hardware it runs on:
-   1 for a core's vector unit, a cluster's for the M1's matrix unit. */
+   speed: the flops it runs on one thread in the time the unit (Calls and
+   jobs) moves a byte, which prices its jobs; and the cores that share the
+   hardware it runs on: 1 for a core's vector unit, a cluster's for the
+   M1's matrix unit. */
 typedef struct {
   nx_cpu_kernel f;
   int mr, nr;
@@ -446,9 +447,10 @@ static inline double nx_cpu_bytes(const nx_array *a) {
    job while it holds the domain lock.
 
    One number decides both whether a call holds the domain lock and how
-   many threads its jobs take: a work's cost, in bytes one core's memcpy
-   moves in the work's time, the reference nx.cpu's one-thread copy of a
-   filled 128 KiB array. Each family computes it by one function, at its
+   many threads its jobs take: a work's cost, its estimated time on one
+   performance core, in the bytes nx.cpu's one-thread copy of 128 KiB
+   into a filled array moves in that time, 65 a ns on mochi's (a Core
+   Ultra 5 235). Each family computes it by one function, at its
    external's entry for the whole call, every pass, fill and copy it runs
    inline included, and for each job on the job's part of the work. The
    order is always cost, release, threads: between nx_read and nx_done an
@@ -467,17 +469,22 @@ static inline double nx_cpu_bytes(const nx_array *a) {
    a table sized by such a count is allocated and freed with the lock
    released (nx_alloc_released, nx_free_released).
 
-   NX_CPU_HOLD_BYTES is 1 MiB: one core copies it in 12 to 15 us (M1 Max,
-   fudge's Core Ultra 5 235), and a release and reacquisition cost 9 to
-   150 ns, at most 1% of that, with or without systhreads and another
-   domain collecting. NX_CPU_RELEASE_BYTES, a quarter of it, is the least
-   cost at which a job takes a second thread, so a call whose jobs could
-   use the pool releases first. That quarter is the one margin: a held
-   call's work stays within NX_CPU_HOLD_BYTES while no cost underestimates
-   its work by more than four times, but for the plans a transform makes
-   on a cache's miss, which fft.c holds within NX_CPU_HOLD_BYTES.
+   NX_CPU_HOLD_BYTES is 1 MiB: one core copies it in 12 to 16 us (M1 Max,
+   mochi), and a release and reacquisition cost 9 to 150 ns, at most 1%
+   of that, with or without systhreads and another domain collecting.
+   NX_CPU_RELEASE_BYTES, a tenth of it, is the least cost at which a job's
+   threads take less time than one, so a call whose jobs could use the pool
+   releases first. That tenth is the one margin: a held call's work stays
+   within NX_CPU_HOLD_BYTES while its cost underestimates it by at most ten
+   times, and the plans a transform makes on a cache's miss, which fft.c
+   holds within NX_CPU_HOLD_BYTES, while their cost does not
+   underestimate them. A cost is an estimate, which a class's dearest
+   member exceeds: on mochi's performance core a held call took up to 5.5
+   times its cost, an LU of 36 rows, 22 us; a float32 minimum 4.6 times;
+   a transform's plans of 65535 points 2.5 times theirs, up to 40 us; on
+   its efficiency core, rounding float32 took 9.6 times, up to 39 us.
 
-   A cost is the work's time on one core in three classes:
+   A cost is the work's time on one performance core in three classes:
    - streaming: work that moves its elements in order, a cost an element
      (nx_cpu_loop_cost);
    - lines: an element or term that touches a cache line of its own,
@@ -485,18 +492,35 @@ static inline double nx_cpu_bytes(const nx_array *a) {
    - scalar: work bound by arithmetic, its operations times their cost:
      an elementwise kind's per element (nx_cpu_kind_cost), a family's own
      for its routines.
-   Each family keeps its values in one table, which names the machines
-   and the date they were measured. The values bound their class: each is
-   1.5 times the most one core took of its class's members, on the M1 Max
-   and fudge under the timing lock, rounded up to a power of two, and
-   names its worst member; a value measured on one of them alone names
-   it. */
+   Each family keeps its values in one table, which names the machine and
+   the date they were measured. A value is its class's members' time on
+   one thread of mochi's core 4, a performance core, under the timing
+   lock, their geometric mean where they are several, and its table names
+   its dearest member. A value is measured as nx runs, each call writing
+   its result into the next of arrays that span 12 MiB: rig frees a dead
+   result only after half the last-level cache of others (rig_heap.c), so
+   a result's lines have left the core's caches, and a 128 KiB copy takes
+   1.75 times as long as into an array it just filled. Another machine
+   takes the same values, but for the speeds of kernels on hardware mochi
+   lacks, NEON's and the M1's matrix unit's, which are the M1's against its
+   own memcpy. */
 
 /* The most a held call may cost. */
 #define NX_CPU_HOLD_BYTES (1024 * 1024)
 
-/* The cost a job takes for each of its threads (nx_cpu_threads). */
-#define NX_CPU_THREAD_BYTES (128 * 1024)
+/* What each thread adds to a job's time (nx_cpu_threads), the workers
+   awake: 0.125 us of mochi's performance core. Over 26 calls of 0.6 to 50
+   us, back to back at 1 to 6 threads, a call took a time of its own, its
+   work's share of each thread, 0.68 to 0.85 us more on two threads or
+   more, a release and a job's start, and 0.11 to 0.16 more for each
+   thread past the first, fitted over the calls in each of three runs
+   (job.c). */
+#define NX_CPU_THREAD_BYTES (8 * 1024)
+
+/* What a job on two threads or more adds to its time once, the workers
+   awake: its start and join, 0.72 us of mochi's performance core, the
+   fit's time of its own (NX_CPU_THREAD_BYTES). */
+#define NX_CPU_START_BYTES (46 * 1024)
 
 /* The bytes past which work no longer stays in the caches, mochi's 24 MiB
    L3 and 26 of L2: a job past them runs on every core (job.c), chain
@@ -504,25 +528,36 @@ static inline double nx_cpu_bytes(const nx_array *a) {
    sweeps a b of several rows (gemm.c). */
 #define NX_CPU_CACHE_BYTES (32 * 1024 * 1024)
 
-/* The least price at which a call releases the domain lock: the least
-   cost at which a job takes a second thread. */
-#define NX_CPU_RELEASE_BYTES (2 * NX_CPU_THREAD_BYTES)
+/* The least price at which a call releases the domain lock: about the
+   least cost at which a job on the threads it takes (nx_cpu_threads), 3
+   or 4, saves more than its start adds (NX_CPU_START_BYTES). */
+#define NX_CPU_RELEASE_BYTES (96 * 1024)
 
 /* An item of a call's own reading and analysis, before its work: a
    program's node or a reduction, each copied, checked and priced. A node
-   took about 20 ns (M1 alone, a 20000-node map under load), 1.6 KiB of
-   memcpy. A call whose items cost NX_CPU_RELEASE_BYTES releases the domain
+   of a map of one element took 25 ns, over programs of 200 to 2000 nodes.
+   A call whose items cost NX_CPU_RELEASE_BYTES releases the domain
    lock before it analyses them, and a held loop that reads them from
    OCaml lets other domains collect (nx_let_collect) every NX_CPU_ITEMS
    items, a release's worth. */
-#define NX_CPU_ITEM 4096
+#define NX_CPU_ITEM 1600
 #define NX_CPU_ITEMS (NX_CPU_RELEASE_BYTES / NX_CPU_ITEM)
 
 /* A cache line's fetch for an element or term that touches its own, on
-   top of the term's own price: Logsumexp along strided float32 terms, its
-   worst member, took 900 a term (M1 alone), which this and the term's 512
-   (reduce.c) cover. */
-#define NX_CPU_LINE 1024
+   top of the term's own price: a sum of terms 256 bytes apart or more, 4
+   to 32 MiB of them, over an adjacent one's, 91 for int8 to 298 for
+   complex128 a term. */
+#define NX_CPU_LINE 200
+
+/* Costs by a dtype's class (rows.c): a real dtype of up to 4 bytes, one
+   of 8, and a complex one. */
+typedef struct {
+  uint16_t narrow, wide, cplx;
+} nx_cpu_costs;
+
+/* [c] at the class of [dt]'s carrier, and [dt]'s staging where it is not
+   its carrier. */
+double nx_cpu_class_cost(const nx_cpu_costs *c, int dt);
 
 /* The words a thread's row of counts takes at least, a page, where the
    threads count into one allocation: a core's prefetchers pull lines from
@@ -605,15 +640,14 @@ static inline void nx_cpu_reacquire(int released) {
 void nx_cpu_job(int64_t total, int64_t bytes, double cost, rig_pool_body body,
                 void *ctx);
 
-/* The threads nx_cpu_job gives such work, if it has as many units: at
-   least 1, one per NX_CPU_THREAD_BYTES of cost, the bytes a core moves in
-   the time a job takes to start, and 1 in a held call or under
-   nx_cpu_one (job.c). */
+/* The threads nx_cpu_job gives such work, if it has as many units: as
+   many as save more time than each adds, NX_CPU_THREAD_BYTES, and 1 in a
+   held call or under nx_cpu_one (job.c). */
 int nx_cpu_threads(int64_t bytes, double cost);
 
-/* nx_cpu_job and nx_cpu_threads with one thread per [thread_bytes] of
-   cost: the bytes a core moves in the time a job of that work takes to
-   start, where it starts slower than a job's NX_CPU_THREAD_BYTES. A long
+/* nx_cpu_job and nx_cpu_threads with each thread adding [thread_bytes],
+   where a thread of that work adds more than a job's NX_CPU_THREAD_BYTES.
+   A long
    job takes more chunks than nx_cpu_job's (job.c): it is for work that runs
    at its core's speed, as a product does. */
 void nx_cpu_job_at(int64_t total, int64_t bytes, double cost,
@@ -873,18 +907,20 @@ void nx_cpu_fill_block(const nx_array *d, const nx_cpu_block *b,
                        const uint8_t *bits);
 
 /* A walk that moves elements one by one, through tiles or along strides,
-   costs as much time as this many times its bytes moved by memcpy: a
-   transposed 512x512 float32 copy, tile by tile, takes 4.6 times memcpy's
-   time on one kimchi core. */
-#define NX_CPU_STRIDED_COST 4
+   costs as much time as this many times its bytes moved in order: a
+   transposed 512 x 64 float32 copy, tile by tile, took 1.26 times a
+   contiguous one's time, a copy of every other element 1.04. */
+#define NX_CPU_STRIDED_COST 1.15
 
 /* The cost (Calls and jobs) of a walk of the loop [l] over the [n]
-   operands [a], [per] an element: NX_CPU_STRIDED_COST times that where
+   operands [a], [per] an element, but at least half its operands' bytes,
+   the unit's time to copy them: a kind's own cost (rows.c) is its
+   compute's where that outlasts the moves, a copy of float32 taking 6.6
+   an element and one of int8 1.7. NX_CPU_STRIDED_COST times that where
    the walk's blocks are tiles, an operand steps more than one element
    along its rows, or the walk runs several rows shorter than its SHORT,
-   as it orders the loop's axes (walk.c). An
-   elementwise call's cost at its entry, [per] its kind's
-   (nx_cpu_kind_cost). */
+   as it orders the loop's axes (walk.c). An elementwise call's cost at
+   its entry, [per] its kind's (nx_cpu_kind_cost). */
 double nx_cpu_loop_cost(int n, const nx_array *a, const nx_loop *l,
                         double per);
 

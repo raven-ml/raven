@@ -7,19 +7,23 @@
    threads keep.
 
    A job's threads follow from its cost (cpu.h, Calls and jobs), its share
-   of its call's: one thread per NX_CPU_THREAD_BYTES, the bytes a
-   core moves in the time a job of several threads takes to start. On fudge,
-   a Core Ultra 5 235, today's pool starts a job in 0.5 to 1.2 us: 128 KiB,
-   at which a 1.5 MiB int8 to int4 pack takes 3.6 us against 5.8 at 384 KiB,
-   a 64 Ki-element float32 copy 1.8 us against 3.7, a 64^3 float32 product
-   1.8 us against 3.8. Work whose threads take longer to start, as the M1's
-   matrix unit's do, states its own bytes a thread (nx_cpu_job_at). The
-   threads are the performance cores while the bytes the job touches fit
-   in the caches, and every core past NX_CPU_CACHE_BYTES: a job the
-   caches hold ran up to 1.6 times as long on all ten of the M1 Max's cores
-   as on its eight performance cores, and past the caches the efficiency
-   cores add their share of the memory's bandwidth (a 64 MiB copy: 665 us on
-   ten, 789 on eight).
+   of its call's: as many as save more time than they add, a thread more
+   while cost/t - cost/(t + 1) is at least NX_CPU_THREAD_BYTES, what each
+   thread adds with the workers awake, and one where those threads and the
+   job's start, NX_CPU_START_BYTES, take longer than one thread: a call
+   pays the start for each of its jobs. On the 26 calls it was measured
+   over, products, maps, reductions and casts of 0.6 to 50 us on one core
+   of mochi run back to back at 1 to 6 threads (cpu.h), the threads this
+   gives took on average 1.02 times the best count's time, at most 1.24 (a
+   cast to float16 that costs 4 times its time), where one thread per 2 us
+   of cost took 1.18, at most 2.08 (a 50^3 float32 product). Work whose
+   threads take longer to start, as the M1's matrix unit's do, states what
+   its threads add (nx_cpu_job_at). The threads are the performance cores
+   while the bytes the job touches fit in the caches, and every core past
+   NX_CPU_CACHE_BYTES: a job the caches hold ran up to 1.6 times as long on
+   all ten of the M1 Max's cores as on its eight performance cores, and
+   past the caches the efficiency cores add their share of the memory's
+   bandwidth (a 64 MiB copy: 665 us on ten, 789 on eight).
 
    A job never releases the domain lock: the call it runs in releases it
    for its whole work at its entry, or holds it through work that costs
@@ -68,11 +72,14 @@ int nx_cpu_threads(int64_t bytes, double cost) {
 
 int nx_cpu_threads_at(int64_t bytes, double cost, double thread_bytes) {
   if (nx_cpu_held || nx_cpu_one) return 1;
-  double threads = cost / thread_bytes;
   int cores = bytes > NX_CPU_CACHE_BYTES ? rig_pool_cores()
                                          : rig_pool_performance_cores();
-  if (threads > cores) return cores;
-  return threads < 1 ? 1 : (int)threads;
+  int threads = 1;
+  while (threads < cores && cost >= thread_bytes * threads * (threads + 1))
+    threads++;
+  double spread = cost / threads + NX_CPU_START_BYTES +
+                  thread_bytes * (threads - 1);
+  return spread < cost ? threads : 1;
 }
 
 /* Runs [body] over [0, total) in [chunks] chunks on at most [threads]. */
@@ -107,19 +114,23 @@ int64_t nx_cpu_blocks(int64_t n, int64_t least) {
   return b < 1 ? 1 : b > most ? most : b;
 }
 
-/* A long job takes a chunk per CHUNK_STARTS threads' bytes of cost, so that
-   its end waits for a short one. On mochi, a Core Ultra 5 235, whose
-   efficiency cores run a product at 0.6 of its performance cores' speed,
-   the threads of a 1024^3 float32 product idled 12% of the time on 4
-   chunks a thread and 3% on many. With chunks twice as long a 512^3 one
-   took 205 us against 193, though a 500 x 500 x 33 float64 one, short for
-   so many chunks, 24 against 26. */
+/* A long job takes a chunk per CHUNK_BYTES of cost, 8 us on mochi, or per
+   CHUNK_STARTS times what a thread adds to it where that is more (the M1's
+   matrix unit), so that its end waits for a short one. On mochi, a Core
+   Ultra 5 235, whose efficiency cores run a product at 0.6 of its
+   performance cores' speed, the threads of a 1024^3 float32 product idled
+   12% of the time on 4 chunks a thread and 3% on many. With chunks twice
+   as long a 512^3 one took 205 us against 193, though a 500 x 500 x 33
+   float64 one, short for so many chunks, 24 against 26. */
+#define CHUNK_BYTES (512 * 1024)
 #define CHUNK_STARTS 4
 
 int64_t nx_cpu_chunks_at(int64_t bytes, double cost, double thread_bytes,
                          int least) {
   int threads = nx_cpu_threads_at(bytes, cost, thread_bytes);
-  int64_t chunks = (int64_t)(cost / thread_bytes / CHUNK_STARTS);
+  double chunk = CHUNK_STARTS * thread_bytes;
+  int64_t chunks =
+      (int64_t)(cost / (chunk > CHUNK_BYTES ? chunk : CHUNK_BYTES));
   int64_t floor = (int64_t)threads * least;
   return threads <= 1 ? 1 : chunks < floor ? floor : chunks;
 }

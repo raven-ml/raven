@@ -492,20 +492,20 @@ static void stage_rows(int64_t lo, int64_t hi, int worker, void *ctx) {
                 matrix_at(g->c, g->k, g->b) + lo * sr * w, &box, x->bits);
 }
 
-/* What a matrix routine's work takes (cpu.h, Calls and jobs, scalar; M1
-   Max and fudge, 2026-10-14), by whether its routine iterates (eigh, svd,
-   eig) or solves and factors. Its flops at a core's float64 speed, times a
-   factor for its scalar loops, which run no faster in float32:
-   Hessenberg's and QR's sweeps, the tridiagonal's and bidiagonal's
-   iterations, the triangular solves of eig's vectors. The M1 Max took up
-   to 3.8 times them for float64 solves and factorisations of 36 to 128
-   rows, 13 for svd's values alone of 36 rows. And a matrix's set-up and
-   its scratch's, 3.5 KiB an LU of 2 × 2 float32, 2.8 a Cholesky factor
-   and 34 an eigh (fudge). */
-#define SOLVES_FACTOR 4
-#define ITERATES_FACTOR 16
-#define SOLVES_MATRIX (8 * 1024)
-#define ITERATES_MATRIX (64 * 1024)
+/* What a matrix routine's work takes (cpu.h, Calls and jobs, scalar;
+   mochi, 2026-12-19), by whether its routine iterates (eigh, svd, eig) or
+   solves and factors. Its flops at a core's float64 speed, times a factor
+   for its scalar loops, which run no faster in float32: Hessenberg's and
+   QR's sweeps, the tridiagonal's and bidiagonal's iterations, the
+   triangular solves of eig's vectors. Cholesky, LU and QR of float64
+   matrices of 36, 64 and 128 rows took 2.2 to 33 times their flops, the
+   most at 36 rows; eigh, svd and eig 2.4 to 18. And a matrix's set-up and
+   its scratch's, by 2 × 2 matrices: an LU's and a Cholesky factor's 2.3 to
+   6.3 KiB, an eigh's and an svd's 36 and 55. */
+#define SOLVES_FACTOR 6
+#define ITERATES_FACTOR 5
+#define SOLVES_MATRIX 4300
+#define ITERATES_MATRIX 45000
 
 /* Whether [routine] iterates. */
 static int iterates(int routine) {

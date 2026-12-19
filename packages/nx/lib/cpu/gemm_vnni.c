@@ -172,10 +172,17 @@ QDOT(quads_dot_u8, VLOAD, 8, DOT_U)
 VAXPY(quads_axpy_s8, DOT_S, DOTX_S, int8_t)
 VAXPY(quads_axpy_u8, DOT_U, DOTX_U, uint8_t)
 
-/* The tile's speed (cpu.h): 302 G products of bytes a second, 151 G of
-   words counted as flops, on a performance core of fudge, against the
-   151 GB/s its memcpy moves. */
-#define SPEED 1.0
+/* The tile's speed (cpu.h, Calls and jobs), in products of words counted
+   as two flops, in the time the unit moves a byte: one thread of mochi's
+   core 4 multiplying 256 × 256 int8 matrices into int32, 144 G flops of
+   words a second (2026-12-21). */
+#define SPEED 2.2
+
+/* What each thread of a job on the tile adds past NX_CPU_THREAD_BYTES
+   (cpu.h): on mochi's cores 0-5, a 64³ int8 product into int32 took 1.67
+   us on one thread and 2.5, 2.9, 3.2, 3.3 and 3.5 on two to six, 0.38 us
+   more a thread where float32's took 0.14, 0.25 more (2026-12-21). */
+#define START (16 * 1024)
 
 /* The rows of a block of a (cpu.h's mc): on fudge's six performance
    cores, contract-i8-i32-1024 took 0.76 ms at 96 rows, 0.69 at 192 and
@@ -194,7 +201,8 @@ static nx_cpu_gemm quads(nx_cpu_kernel f) {
                        .mc = MC,
                        .kc = 384,
                        .nc = 3072,
-                       .few = FEW};
+                       .few = FEW,
+                       .start = START};
 }
 
 void nx_cpu_set_vnni(nx_cpu_target *t) {

@@ -260,7 +260,7 @@ let estimates =
                 (Nx_cpu.map prog ~dsts:[| A.Any dst |]
                    [| Nx_kernel.Padded { x; fill = 1.5; pad } |])));
       test "a copy of short rows of sub-byte elements" (fun () ->
-          let n = 21000 in
+          let n = 60_000 in
           let base = A.create Rig.host D.Int4 [| n; 4 |] in
           let layout = Nx_array.Layout.v ~strides:[| 4; 1 |] [| n; 3 |] in
           let x = A.v D.Int4 layout (A.buffer base) in
@@ -456,7 +456,7 @@ let domains =
       test "a released call waits for another domain's job" (fun () ->
           (* Another domain occupies the pool with a job that lasts until
              this thread releases the lock. The call adds 16384 float64
-             elements, whose job takes two threads and so waits for the
+             elements, whose job takes several threads and so waits for the
              other's to end: a call that waited holding the lock would
              never release it, and the other job would end at its
              deadline instead. *)

@@ -367,11 +367,11 @@ static void iota_odometer(const nx_array *a, int axis) {
 /* Elements of an iota's unit of work. */
 #define IOTA_UNIT (16 * 1024)
 
-/* What an iota element takes (cpu.h, Calls and jobs; M1, 2026-10-14): a
-   contiguous one, its int64's store (streaming); an odometer's at most
-   (scalar), the same loop at float32 having taken up to 124. */
-#define IOTA_COST 8
-#define ODOMETER_COST 2048
+/* What an iota element takes (cpu.h, Calls and jobs; mochi, 2026-12-20):
+   a contiguous one, its int64's store (streaming); an odometer's, into
+   every other element of an int64 array (scalar). */
+#define IOTA_COST 12
+#define ODOMETER_COST 25
 
 /* Units [lo, hi) of the job: the last one ends at the last element. */
 static void iota_body(int64_t lo, int64_t hi, int worker, void *ctx) {

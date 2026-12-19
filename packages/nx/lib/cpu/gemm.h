@@ -27,14 +27,14 @@
    slower take fewer. */
 #define UNITS 4
 
-/* The cost a thread of a job on [g]'s kernels brings to pay for the job's
-   start (nx_cpu_job_at). */
+/* What each thread of a job on [g]'s kernels adds to it
+   (nx_cpu_job_at). */
 static inline double thread_bytes(const nx_cpu_gemm *g) {
   return NX_CPU_THREAD_BYTES + g->start;
 }
 
-/* The units a compute job of [bytes] and [cost], one thread per [per] of
-   it, splits into: UNITS a thread, or one where it runs on one thread and
+/* The units a compute job of [bytes] and [cost], each thread adding [per],
+   splits into: UNITS a thread, or one where it runs on one thread and
    a split buys nothing. */
 static inline int64_t units(int64_t bytes, double cost, double per) {
   int64_t threads = nx_cpu_threads_at(bytes, cost, per);
@@ -212,9 +212,9 @@ static inline int64_t piece(const operand *q, int x, int64_t i, int64_t n,
   return min64(n, last - (q->skip[x] + i) % last);
 }
 
-/* A contraction's costs (cpu.h, Calls and jobs; M1 Max, 2026-10-14):
-   each product's set-up, 7.7 KiB in a batch of 8192 1 × 1 products. */
-#define PRODUCT_COST (16 * 1024)
+/* A contraction's costs (cpu.h, Calls and jobs; mochi, 2026-12-19): each
+   product's set-up, in a batch of 1024 to 8192 1 × 1 float32 products. */
+#define PRODUCT_COST 2600
 
 /* The cost of the work of [e] products of [m] × [k] by [k] × [n]
    elements of [w] bytes, their flops at [speed] flops a byte

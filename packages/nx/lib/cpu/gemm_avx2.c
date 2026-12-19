@@ -37,19 +37,21 @@
 
 #include "gemm_avx2.h"
 
-/* The kernels' speed (cpu.h): 151 GFLOP/s of float32 and 75.7 of float64
-   on a performance core of fudge, against the 151 GB/s its memcpy moves. */
-#define SPEED32 1.0
-#define SPEED64 0.5
+/* The kernels' speed (cpu.h, Calls and jobs), flops in the time the unit
+   moves a byte, a product counted as two flops: one thread of mochi's
+   core 4 multiplying 256 × 256 matrices (2026-12-19), of float32 and
+   float64, and of 32-, 16- and 8-bit integers. */
+#define SPEED32 1.8
+#define SPEED64 0.9
+#define SPEED32I 1.06
+#define SPEED16 3.4
+#define SPEED8 3.3
 
-/* The integers' kernels' speed, a product counted as float's two flops: on
-   one i9-9900K core, 1024³ products of 32-bit integers ran 30.7 G
-   products/s, of 16-bit ones 81.9, of 8-bit ones 83.7, and int8 quads
-   75.8, 19 G products of their words, against 138 GFLOP/s of float32. */
-#define SPEED32I 0.4
-#define SPEED16 1.2
-#define SPEED8 1.2
-#define SPEEDQ 0.25
+/* int8 quads', in products of their words, where no VNNI's run: on one
+   i9-9900K core 19 G products of words a second against 138 GFLOP/s of
+   float32, that ratio of SPEED32 counting a product of words as two
+   flops. */
+#define SPEEDQ 0.5
 
 /* The masks of a vector's first q lanes, q from 0 to its lanes: a run of
    ones then zeros, read from q lanes before the zeros. */

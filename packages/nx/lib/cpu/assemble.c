@@ -106,21 +106,22 @@ static void fill_box(const nx_array *dst, const uint8_t *fill, int r,
 }
 
 /* What a call takes past its elements' moves (cpu.h, Calls and jobs,
-   scalar): a piece's copy in a slab, 5.6 KiB for one int4 element of rank 7
-   along reversed axes (Core Ultra 5 235, 2026-12-13); a span's step over a
-   position of a tap (span_of), 313 for a fold of one axis, its sums
-   included (fudge, 2026-10-14). */
-#define PIECE_COST 16384
-#define SPAN_COST 512
+   scalar; mochi, 2026-12-19): a piece's copy in a slab, one float32
+   element of rank 1, 3 and 7, 3.8 to 6.3 KiB; a span's step over a
+   position of a tap (span_of), a fold of one axis by windows of 3, its
+   sums included. */
+#define PIECE_COST 4700
+#define SPAN_COST 300
 
 /* A slab's look at a piece, in the same bytes: slabs priced at 64 a look
    ran the bench's grid of 4096 pieces in 1.1 to 1.5 times the time (Core
-   Ultra 5 235). */
+   Ultra 5 235). Chosen so, not measured as a time: it sets the least work
+   of a slab against its looks. */
 #define LOOK_COST 256
 
-/* The bytes a core copies in a ns, at which a fill's price is the time
-   nx_covers may take (Core Ultra 5 235). */
-#define COPY_BYTES_PER_NS 75.
+/* The bytes the prices' copy moves in a ns (cpu.h, Calls and jobs), at
+   which a fill's price is the time nx_covers may take (mochi). */
+#define COPY_BYTES_PER_NS 65.
 
 /* The mean bytes of a piece from which pieces that leave nothing to fill
    run one after another, each a copy's own job. A transposed piece's tiles
@@ -256,8 +257,9 @@ static void slab_units(int64_t from, int64_t to, int worker, void *ctx) {
 }
 
 /* Chooses the slabs of the assembly [s], of [total] elements, and runs it at
-   [cost]. A slab costs at least what a job asks for a thread, and eight
-   times its looks at the pieces, and a single piece's holds at most PAD_SLAB
+   [cost]. Each of the threads takes a slab, since a slab's looks at the
+   pieces run beside the others'; a slab past them costs a thread at least
+   eight times its looks. A single piece's slab holds at most PAD_SLAB
    bytes. Large pieces run in one slab, where each copy begins a job of its
    own. */
 static void assemble_job(assembly *s, int64_t total, double cost) {
@@ -265,8 +267,8 @@ static void assemble_job(assembly *s, int64_t total, double cost) {
   int threads = nx_cpu_threads(2 * bytes, cost);
   int64_t slabs = threads == 1 ? 1 : (int64_t)threads * NX_CPU_CHUNKS;
   if (s->np == 1 && slabs < bytes / PAD_SLAB) slabs = bytes / PAD_SLAB;
-  double most = cost / (NX_CPU_THREAD_BYTES + 8.0 * LOOK_COST * s->np);
-  if (slabs > most) slabs = (int64_t)most;
+  double most = cost / (8.0 * LOOK_COST * s->np);
+  if (slabs > most) slabs = most > threads ? (int64_t)most : threads;
   if (slabs < 1 || (s->fill == NULL && bytes / s->np >= LARGE_PIECE))
     slabs = 1;
   int64_t before = 1;

@@ -918,18 +918,6 @@ static double element_cost(const step *s, int nn) {
   return c;
 }
 
-/* What an element of the map of the nodes [s] over the [n] operands [a]
-   costs, for its call and its walk's jobs: its kinds, and its operands'
-   loads and stores once each: a
-   kind's cost counts its own, but a program of no kind, a load copied to
-   its output, has none. */
-static double element_price(const step *s, int nn, const nx_array *a,
-                            int n) {
-  double per = element_cost(s, nn);
-  for (int k = 0; k < n; k++) per += 2 * width(a[k].dtype);
-  return per;
-}
-
 /* The temporaries the nodes [s] need: TEMPS where one casts, or is of a
    dtype other than its carrier, which it decodes or brings back to its
    dtype through them, else none. */
@@ -1044,7 +1032,7 @@ static int walk_wide(const prog *j, nx_array *a, int64_t (*rows)[NX_MAX_RANK],
     l.first[k] = first[r];
     memcpy(l.step[k], rows[r], sizeof(int64_t) * (size_t)rank);
   }
-  double per = element_price(j->s, j->nnodes, a, n);
+  double per = element_cost(j->s, j->nnodes);
   if (!early)
     *released =
         nx_cpu_release(nx_cpu_loop_cost(v + 1, walked, &l, per), n, a);
@@ -1071,7 +1059,7 @@ static int run_map(step *s, int nn, int nouts, const int32_t *outs,
   if (!e && rows != NULL)
     e = walk_wide(&j, a, rows, first, most, early, &released);
   else if (!e && !(e = nx_coalesce(j.n, a, &l))) {
-    double per = element_price(s, nn, a, j.n);
+    double per = element_cost(s, nn);
     if (!early)
       released = nx_cpu_release(nx_cpu_loop_cost(j.n, a, &l, per), n, a);
     nx_cpu_walk(j.n, a, &l, most, per, block, &j);

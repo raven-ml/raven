@@ -130,24 +130,30 @@ static int order(int n, const nx_array *a, nx_loop *wl) {
   return 1;
 }
 
-/* The cost of the loop [wl] over [n] operands as the walk orders it,
-   [tiled] or not, [per] an element: strided where its blocks are tiles,
-   an operand steps more than one element along its rows, or it runs
-   several rows of fewer than SHORT elements, as a sub-byte operand's
-   that the walk cannot reorder. */
-static double ordered_cost(int n, const nx_loop *wl, int tiled, double per) {
+/* The cost of the loop [wl] over the [n] operands [a] as the walk orders
+   it, [tiled] or not, [per] an element, but at least its operands' bytes
+   in the unit's time, which moves each byte it copies twice, read and
+   written: strided where its blocks are tiles, an operand steps more than
+   one element along its rows, or it runs several rows of fewer than SHORT
+   elements, as a sub-byte operand's that the walk cannot reorder. */
+static double ordered_cost(int n, const nx_array *a, const nx_loop *wl,
+                           int tiled, double per) {
   int r = wl->rank, strided = tiled || (r > 1 && wl->extent[r - 1] < SHORT);
-  double elements = 1;
+  double elements = 1, bits = 0;
   for (int i = 0; i < r; i++) elements *= (double)wl->extent[i];
-  for (int k = 0; k < n; k++) strided |= magnitude(wl->step[k][r - 1]) > 1;
+  for (int k = 0; k < n; k++) {
+    strided |= magnitude(wl->step[k][r - 1]) > 1;
+    bits += a[k].bits;
+  }
+  if (per < bits / 16) per = bits / 16;
   return elements * per * (strided ? NX_CPU_STRIDED_COST : 1);
 }
 
 double nx_cpu_loop_cost(int n, const nx_array *a, const nx_loop *l,
                         double per) {
-  if (l->rank < 2) return ordered_cost(n, l, 0, per);
+  if (l->rank < 2) return ordered_cost(n, a, l, 0, per);
   nx_loop wl = *l;
-  return ordered_cost(n, &wl, order(n, a, &wl), per);
+  return ordered_cost(n, a, &wl, order(n, a, &wl), per);
 }
 
 /* The bytes of the loop [l]'s elements over the [n] operands [a]. */
@@ -222,7 +228,7 @@ void nx_cpu_cut(int n, const nx_array *a, const nx_loop *l, int64_t most,
   int64_t elements = 1;
   for (int i = 0; i < r; i++) elements *= wl->extent[i];
   int64_t bytes = loop_bytes(n, a, wl);
-  double cost = ordered_cost(n, wl, tiled, per);
+  double cost = ordered_cost(n, a, wl, tiled, per);
   /* A job's threads share its blocks, but a tile keeps its width: a
      512x512 transposed copy took 16.3 us on six of fudge's cores in 52
      tiles 42 elements wide, 13.7 in four tiles of 128x512. */

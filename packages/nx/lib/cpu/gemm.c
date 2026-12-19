@@ -120,17 +120,16 @@
    jobs. */
 #define PANELS (8 * 1024 * 1024)
 
-/* Lane order's kernels' speed (nx_cpu_micro): a flop in the time memcpy
-   moves a byte, the speed of the cores' float32 vector kernels on a
-   performance core of fudge (gemm_avx2.c, 2026-10-13), taken for lane
-   order's own kernels in every dtype since 2026-10-14 and not measured
-   for them. */
-#define LANE_SPEED 1.0
+/* Lane order's kernels' speed (nx_cpu_micro), flops in the time the unit
+   moves a byte: the float32 vector kernels' on mochi's core 4
+   (gemm_avx2.c), taken for lane order's own kernels in every dtype. A
+   float32 product of 8 × 8 outputs over 16384 products took 0.56 of the
+   cost it gives. */
+#define LANE_SPEED 1.8
 
 /* The slowest kernels' speed: gemm_generic.c's, each fused multiply-add a
-   call of the C library's fma, on a performance core of fudge
-   (2026-10-13). */
-#define SLOWEST_SPEED 0.01
+   call of the C library's fma, on a performance core of mochi. */
+#define SLOWEST_SPEED 0.02
 
 /* The copies of [k]'s hardware the performance cores hold. */
 static int64_t engines(nx_cpu_micro k) {

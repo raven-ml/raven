@@ -2678,21 +2678,24 @@ typedef struct {
   int axes[NX_MAX_RANK];
 } call;
 
-/* What a term of a call takes (cpu.h, Calls and jobs, scalar; M1 Max and
-   fudge, 2026-10-14): a reduction's or a
-   scan's by sums and products, extremes, Logsumexp, Arg and Moments,
+/* What a term of a call takes (cpu.h, Calls and jobs, scalar; mochi,
+   2026-12-20), by its dtype's class (nx_cpu_class_cost): a reduction's
+   or a scan's by sums and products, extremes, Logsumexp, Arg and Moments,
    along adjacent terms or strided ones whose neighbours along a kept axis
-   share their lines. Worst float16, float32 or float64 terms: reduced,
-   29 (M1), 57 (fudge), 236 (M1), 27 and 70 (M1); scanned, 101, 194, 350,
-   504 and 189 (M1). A reduction of few terms to an output (a lane or
-   fewer) takes up to 57 a term of a monoid (FEW_TERM_COST, M1 alone). A
-   term no neighbour shares its line with adds a line (NX_CPU_LINE); so
-   does a stateful reduction's strided or few one. */
+   share their lines, the geometric mean over the class's dtypes of a whole
+   reduction or scan of 4096 to 32768 terms; the dearest member, a float32
+   minimum's, took 4.6 times its value. A monoid's reduction of few terms
+   to an output, a lane or fewer, takes FEW_TERM_COST a term, measured at
+   4. A term no neighbour shares its line with adds a line (NX_CPU_LINE);
+   so does a stateful reduction's strided or few one: a Logsumexp of 4
+   float32 terms an output took 460 a term. */
 enum { BY_SUMS, BY_EXTREMES, BY_LOGSUMEXP, BY_ARG, BY_MOMENTS };
-static const double TERM_COST[2][5] = {{64, 128, 512, 64, 128},
-                                       {256, 512, 1024, 1024, 512}};
-#define FEW_TERM_COST 128
-#define DEAREST_TERM 1024 /* TERM_COST's largest */
+static const nx_cpu_costs TERM_COST[2][5] = {
+    {{2, 6, 15}, {2, 9, 92}, {31, 61, 0}, {7, 13, 75}, {6, 11, 0}},
+    {{19, 31, 59}, {21, 37, 117}, {205, 352, 0}, {72, 93, 196}, {133, 160, 0}}};
+static const nx_cpu_costs FEW_TERM_COST = {8, 22, 51};
+/* TERM_COST's largest, more than any other's with its stage (rows.c). */
+#define DEAREST_TERM 352
 
 /* The row of TERM_COST a term of [c] takes. */
 static int term_of(const call *c) {
@@ -2723,11 +2726,11 @@ static double fill_cost(const nx_array *d) {
   return nx_cpu_loop_cost(1, d, &l, nx_cpu_width(d->dtype));
 }
 
-/* What a term of the call [c] over the operand [x] of the shape [s] and
-   rank [r], [copied] or not (unit_step), costs, [extra] more: its jobs'
-   cost a term, and its call's. */
-static double term_cost(const call *c, const nx_array *x, const int64_t *s,
-                        int r, int copied, double extra) {
+/* What a term of [dt] of the call [c] over the operand [x] of the shape
+   [s] and rank [r], [copied] or not (unit_step), costs, [extra] more: its
+   jobs' cost a term, and its call's. */
+static double term_cost(const call *c, int dt, const nx_array *x,
+                        const int64_t *s, int r, int copied, double extra) {
   double terms = 1;
   int reduced[NX_MAX_RANK] = {0}, shared = 0;
   for (int i = 0; i < c->naxes; i++)
@@ -2741,16 +2744,16 @@ static double term_cost(const call *c, const nx_array *x, const int64_t *s,
   int adjacent = last >= r || unit_step(x, s, r, copied, last);
   int few = c->op == REDUCE && terms <= LANES;
   int t = term_of(c), stateful = t != BY_SUMS && t != BY_EXTREMES;
-  double term = TERM_COST[c->op != REDUCE][t];
-  if (few && !stateful) term = FEW_TERM_COST;
+  double term = nx_cpu_class_cost(
+      few && !stateful ? &FEW_TERM_COST : &TERM_COST[c->op != REDUCE][t], dt);
   if ((!adjacent && !shared) || (stateful && (!adjacent || few)))
     term += NX_CPU_LINE;
   return term + extra;
 }
 
 /* The cost (cpu.h, Calls and jobs) of the call [c] over [x] as term_cost
-   takes it, into the [nd] destinations [d]: its terms, or, without a
-   term, the destinations' fills. A call too small to cost
+   takes it, into the [nd] destinations [d]: its terms, of [d]'s dtype, or,
+   without a term, the destinations' fills. A call too small to cost
    NX_CPU_RELEASE_BYTES at the dearest term is bounded so, held without
    term_cost's analysis. */
 static double call_cost(const call *c, const nx_array *x, const int64_t *s,
@@ -2765,7 +2768,7 @@ static double call_cost(const call *c, const nx_array *x, const int64_t *s,
   /* The most a term takes: a line and a scanned term's dearest. */
   double most = NX_CPU_LINE + DEAREST_TERM + extra;
   if (numel * most < NX_CPU_RELEASE_BYTES) return numel * most;
-  return numel * term_cost(c, x, s, r, copied, extra);
+  return numel * term_cost(c, d->dtype, x, s, r, copied, extra);
 }
 
 /* Whether the carries [cy], where not NULL, fit [c], a monoid's scan into
@@ -2931,8 +2934,8 @@ static double reduction_of(const reading *r, int i, const nx_array **y,
   }
   call ci = *r->c;
   ci.r = k;
-  return term_cost(&ci, &r->a[r->nd], r->shape, r->rank, r->contiguous,
-                   r->per);
+  return term_cost(&ci, (*terms)->dtype, &r->a[r->nd], r->shape, r->rank,
+                   r->contiguous, r->per);
 }
 
 /* The [nr] reductions or scan [r] reads: each prepared, then all run

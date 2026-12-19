@@ -82,7 +82,7 @@
      float64 96³     0.69 MB   1.11
      float64 128³    1.55 MB   0.97
      float64 160³    2.93 MB   0.85 */
-#define START ((704 - 128) * 1024)
+#define START ((704 - 8) * 1024)
 
 /* What a product on the unit adds to its flops' time on one thread
    (cpu.h): its state made and drained, a packed, its edges, set between
