@@ -26,14 +26,6 @@ import tempfile
 
 TEST = Path(__file__).resolve().parent.parent
 
-# Each corpus, with the arguments that name its instructions to Clang.
-CORPORA = {
-    "renderer/x86/encodings.txt": ["--target=x86_64-linux-gnu",
-                                   "-march=x86-64-v3", "-masm=intel"],
-    "renderer/arm64/encodings.txt": ["--target=aarch64-linux-gnu",
-                                     "-march=armv8-a+fp16+dotprod+i8mm"],
-}
-
 SYMTAB = 2
 
 
@@ -74,7 +66,7 @@ def extends_rm(code):
     return code[0] == 0xC4 and not code[1] & 0x20
 
 
-def encodings(clang, flags, lines):
+def x86_encodings(clang, flags, lines):
     """The bytes of each line, its registers where its row has them.
 
     Where that register extends a VEX prefix to three bytes, Clang may shorten
@@ -89,13 +81,29 @@ def encodings(clang, flags, lines):
                      for l, b in zip(lines, written)])
 
 
+# Each corpus, with what assembles its lines and the arguments that name its
+# instructions to Clang.
+CORPORA = {
+    "renderer/x86/encodings.txt": (x86_encodings,
+                                   ["--target=x86_64-linux-gnu",
+                                    "-march=x86-64-v3", "-masm=intel"]),
+    "renderer/arm64/encodings.txt": (assemble,
+                                     ["--target=aarch64-linux-gnu",
+                                      "-march=armv8-a+fp16+dotprod+i8mm"]),
+    "renderer/riscv64/encodings.txt": (assemble,
+                                       ["--target=riscv64-linux-gnu",
+                                        "-mno-relax",
+                                        "-march=rv64imafdv_zba_zbb_zfh_zvfh"]),
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--clang", default="clang")
     args = parser.parse_args()
     stale = False
-    for name, flags in CORPORA.items():
+    for name, (encodings, flags) in CORPORA.items():
         path = TEST / name
         old = path.read_text()
         lines = [l.split("\t")[1] for l in old.splitlines()]

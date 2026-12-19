@@ -131,9 +131,12 @@ let refusal_tests t ~jump cases =
   let refuses_label title lines =
     test title (fun () -> refuses t "label 3 " lines)
   in
+  let jump = row t jump in
+  let to_label arg = if arg = t.label 0 then t.label 3 else arg in
+  let args = List.map to_label (List.mapi t.held jump.operands) in
   List.map of_case cases
   @ [
       refuses_label "a jump to a label placed nowhere"
-        [ Listing.Ins (row t jump, [ t.label 3 ]) ];
+        [ Listing.Ins (jump, args) ];
       refuses_label "a label placed twice" [ Mark 3; Mark 3 ];
     ]

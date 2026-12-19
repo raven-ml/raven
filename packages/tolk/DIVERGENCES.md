@@ -11891,3 +11891,20 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Reason:** (b), as for D600.
 - **Pinned by:** the Selection suite on an arm64 host; the Arm64 selection suite
   (`test/renderer/arm64/test_selection.ml`), whose listings every host checks.
+
+## D640. riscv64's instructions are tolk's own
+
+- **tinygrad:** none: its one host instruction set is `renderer/x86.py`'s, and
+  a riscv64 host compiles C or LLVM's IR.
+- **tolk:** `Riscv64`, over the rows of `Listing` that `X86` and `Arm64` have
+  too.
+- **Differs:** an instruction is a row, as in D600. A listing's bytes are those
+  LLVM's assembler gives its text with neither relaxation nor compression. A
+  conditional jump, which reaches 4 KiB, is its inverse over a jump to its
+  label's address where the label may be farther. A vector instruction whose
+  result may be in no register it reads says so, and the encoder refuses the
+  overlap that a processor may refuse. It refuses `v0` as a vector of an
+  instruction that reads it as a mask, which LLVM's assembler encodes and
+  processors trap on.
+- **Reason:** (b): `Rune.jit` on a riscv64 host without Clang.
+- **Pinned by:** the Riscv64 suite, every test.

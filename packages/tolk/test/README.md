@@ -363,10 +363,11 @@ leaves one commit on the manifest's first line.
 
 ### Instruction encodings
 
-`renderer/x86/encodings.txt` and `renderer/arm64/encodings.txt` hold an
-instruction a line: its bytes, a tab and its text. No tinygrad output is in them:
-each suite writes the texts from its module's rows (`Encodings`), and
-`gen/assemble.py` the bytes, which are Clang's. After a change to the rows:
+`renderer/x86/encodings.txt`, `renderer/arm64/encodings.txt` and
+`renderer/riscv64/encodings.txt` hold an instruction a line: its bytes, a tab and
+its text. No tinygrad output is in them: each suite writes the texts from its
+module's rows (`Encodings`), and `gen/assemble.py` the bytes, which are Clang's.
+After a change to the rows:
 
 1. Run the suite's executable with `-u`, which writes the new lines without
    bytes.

@@ -93,6 +93,7 @@ And under `lib/renderer/`:
 | `Selection` | what selecting a kernel's instructions asks of its nodes, whatever the instruction set |
 | `Lines` | the lists of instructions of a set of rows, around allocation and to a listing |
 | `Arm64` | arm64's instructions, their encoding and the renderer that selects them |
+| `Riscv64` | riscv64's instructions and their encoding |
 
 ## Exclusions
 
