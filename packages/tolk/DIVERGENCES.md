@@ -10980,8 +10980,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   `count_buffers` stages past the buffer limit; `codegen/opt/postrange.py`
   `apply_opts` hand-optimises no kernel holding a `STAGE`.
 - **tolk:** `Prepare.loop_of_lanes`, `lane_steps`, `check_lane_writes`,
-  `check_lanes`, `final_state`, `lane_kernel`, `inline_lanes` and
-  `prepare_rangeify`
+  `check_lanes`, `overwritten`, `read_apart`, `run_step`, `lane_storage`,
+  `lane_kernel`, `inline_lanes` and `prepare_rangeify`
   (`~cores`, `Heuristic.cores.private_bytes`), `Prepare.argument` (a weak
   scalar argument cast to its parameter's type); `Schedule.schedule_key`
   (a thread's private bytes), `pm_export` (the buffers a step names are
@@ -11007,6 +11007,10 @@ follows it, a shrink of several axes included, which neither proves per axis.
     in rows of new storage past it. A kernel whose carries fit, but whose
     register stages then pass the frame, is refused, and its carries are
     not moved.
+  - A trip writes a copy of each carry. A write over a state of a carry, or of
+    the step's own storage, that another effect of the trip reads is over a
+    copy of that state too, so each read sees the state it names, whatever
+    runs first.
   - A weak scalar argument takes its parameter's type when a call is
     inlined, as a weak value takes its use's: a lane step's trip index, the
     trip counter cast to the loop range's weak type, binds to a strong
@@ -11030,7 +11034,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   each lane's row by a matrix in at least 3 host blocks, one lane of 0, 3
   and 1 trips, a trip's carries read in either order, a row passed twice, a
   row reversed in place, a write at the trip's index, a step's own storage,
-  each lane's and each trip's, a last state listed through a view, a nested
+  each lane's and each trip's, steps drawn at random whose effects read states
+  written over, a last state listed through a view, a nested
   call of tensors, photons, tsit5), past 2^31 trips, carries past or
   filling the frame but for the count, a stage of a slice of rows, a state
   read from before the loop, and its refusals (a nested loop, code, a store

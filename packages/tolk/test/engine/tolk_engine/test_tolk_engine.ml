@@ -5490,6 +5490,129 @@ let inlines_a_nested_call ?devices d () =
          :: counter_rows lims)
        step)
 
+(* Steps that name states
+
+   A step is drawn as its writes, in order, each over the last state of the row
+   [x], the row [y] or the step's own storage [t], and reading two states made
+   before it, by number: [x] and [y] as the trip starts, then what each write
+   leaves. The write [k] stores [flip a - b + k], over int32, where [a] and [b]
+   are the states it reads. The step lists the last states of [x] and [y] that
+   it does not read. *)
+
+type place = X | Y | T
+
+let state_width = 3
+
+(* [run ~x ~y ~t write into a b k] over [writes]: the last states of [x] and
+   [y], by what [write over a b k], the write [k] over the state [over],
+   leaves. *)
+let run_writes ~x ~y ~t write writes =
+  let last = [| x; y; t |] and states = ref [ x; y ] in
+  let slot = function X -> 0 | Y -> 1 | T -> 2 in
+  List.iteri
+    (fun k (into, a, b) ->
+      let state = List.nth !states in
+      let s = write last.(slot into) (state a) (state b) k in
+      last.(slot into) <- s;
+      states := !states @ [ s ])
+    writes;
+  (last.(0), last.(1))
+
+let write_states d writes =
+  let row slot =
+    Shape.param ~shape:[ Int state_width ] ~device:d slot Dtype.Int32
+  in
+  let x = row 0 and y = row 1 in
+  let t = Shape.alloc ~device:d [ Int state_width ] Int32 in
+  let write over a b k =
+    Ops.after over [ Ops.store over Ops.O.(Shape.flip a [ 0 ] - b + int k) ]
+  in
+  let x', y' = run_writes ~x ~y ~t write writes in
+  let read_by s s' = s != s' && Ops.reaches ~calls:Skip s' s in
+  let listed s = Ops.op s = Op.After && not (read_by s x' || read_by s y') in
+  Ops.sink
+    (List.filter listed [ x'; y' ] @ lane_counter d [ state_width; state_width ])
+
+(* The states that [writes] read once a write is over them, each by its number
+   and its place. *)
+let reads_of_the_past writes =
+  let made = X :: Y :: List.map (fun (into, _, _) -> into) writes in
+  let past k s =
+    let place = List.nth made s in
+    let over = List.filteri (fun j _ -> s < j && j < k + 2) made in
+    if List.mem place over then Some (s, place) else None
+  in
+  let reads k (_, a, b) = List.filter_map (past k) [ a; b ] in
+  List.concat (List.mapi reads writes)
+
+let names_states ?devices d writes =
+  let past = reads_of_the_past writes in
+  cover "a carry's middle state"
+    (List.exists (fun (s, p) -> s > 1 && p <> T) past);
+  cover "a state of the step's own storage"
+    (List.exists (fun (_, p) -> p = T) past);
+  let x0 i = Array.init state_width (fun j -> (5 * i) + (j * j)) in
+  let y0 i = Array.init state_width (fun j -> (3 * j) - i) in
+  let int32s v = Array.map (fun i -> `Int (Bigint.of_int i)) v in
+  let row v =
+    (state_width, Dtype.Int32, int32s (Array.concat (List.init 40 v)))
+  in
+  let _, got, lims, max =
+    lane_rows ?devices d (write_states d writes) [ row x0; row y0 ]
+  in
+  let write _ a b k =
+    Array.init state_width (fun j -> a.(state_width - 1 - j) - b.(j) + k)
+  in
+  let rec stepped n (x, y) =
+    if n = 0 then (x, y)
+    else stepped (n - 1) (run_writes ~x ~y ~t:[||] write writes)
+  in
+  let want =
+    List.init 40 (fun i -> stepped (trips_of lims max i) (x0 i, y0 i))
+  in
+  let all f = int32s (Array.concat (List.map f want)) in
+  equal values ~msg:"x" (all fst) (List.nth got 0);
+  equal values ~msg:"y" (all snd) (List.nth got 1)
+
+(* Three reads in four are of a state written over, where there is one. *)
+let writes =
+  let open Gen in
+  let read made =
+    let numbered = List.mapi (fun s p -> (s, p)) made in
+    let is_past (s, p) = List.exists (fun (j, q) -> s < j && p = q) numbered in
+    let past, last = List.partition is_past numbered in
+    let some states = of_list (List.map fst states) in
+    if past = [] then some last
+    else frequency [ (3, some past); (1, some last) ]
+  in
+  let rec draw n made =
+    if n = 0 then constant []
+    else
+      let* into = of_list [ X; X; T; T; Y ] in
+      let* a = read made in
+      let* b = read made in
+      let+ rest = draw (n - 1) (made @ [ into ]) in
+      (into, a, b) :: rest
+  in
+  let pp ppf writes =
+    let name = function X -> "x" | Y -> "y" | T -> "t" in
+    let pp_sep ppf () = Format.fprintf ppf "; " in
+    Format.(pp_print_list ~pp_sep)
+      (fun ppf (into, a, b) ->
+        Format.fprintf ppf "%s <- %d, %d" (name into) a b)
+      ppf writes
+  in
+  with_pp pp (bind (int_range 3 6) (fun n -> draw n [ X; Y ]))
+
+(* A carry's middle state read after the write over it, the step's own storage
+   read so, and a write that reads a state and the one written over it. *)
+let past_reads =
+  [
+    [ (X, 0, 1); (X, 2, 0); (Y, 2, 2) ];
+    [ (T, 0, 0); (T, 2, 2); (Y, 2, 0); (X, 3, 3) ];
+    [ (X, 0, 1); (X, 2, 2); (Y, 2, 3) ];
+  ]
+
 (* A step that stores [sum (y * sum x)] and [sum (x * sum y)]: one loop could
    hold both sums over [x]'s 100 elements, or both over [y]'s 300, and each
    pair's loop would then run before and after the other's. *)
@@ -6207,6 +6330,9 @@ let lanes_on ?devices d =
       (lists_its_end_through_a_view ?devices d);
     test "a step's call of a step of tensors inlines with it"
       (inlines_a_nested_call ?devices d);
+    prop ~count:10 ~examples:past_reads
+      "a state is read as its write left it, whatever writes over it" writes
+      (names_states ?devices d);
     test "sums that read each other run in turn" (sums_in_turn ?devices d);
     test "photons fly through a slab each to its own fate"
       (runs_photons ?devices d);

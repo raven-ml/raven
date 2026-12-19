@@ -1908,20 +1908,6 @@ let trip_reads sink =
 
 (* Preparation *)
 
-(* The last state of the storage [s] in [sink], which {!sequence} made: the
-   state of [s] the sink lists, through any view, over every other state of [s]
-   it lists. *)
-let final_state sink s =
-  let states =
-    List.filter_map
-      (fun u ->
-        match state_node u with
-        | Some st when op st = Op.After && storage_base st == s -> Some st
-        | _ -> None)
-      (List.concat_map listed_effects (src sink))
-  in
-  List.find_opt (fun st -> List.for_all (reaches st) states) states
-
 (* [sink] with its calls inlined, its loops' calls compiled on their own, its
    views and disk copies normalised, and its effects sequenced. *)
 let sequenced sink =
@@ -1937,23 +1923,138 @@ let sequenced sink =
 
 (* Loops of lanes, inlined
 
-   A trip writes a copy of each carry, begun from it, which the carry takes once
-   every write of the trip is done. A guard of at most one trip tests [0 <
+   A lane runs its trips under a guard of at most one trip, which tests [0 <
    bound] and the flag's first value; the back edge repeats while the count of
    trips is below [bound] and the flag holds. The carries go back under the
-   guard, so a range of one lane folds to one kernel still. *)
+   guard, so a range of one lane folds to one kernel still.
+
+   A trip reads each carry as it starts, and writes copies. Where a state it
+   writes over is read by another effect, nothing orders the read before the
+   write, and the read may need what the write leaves: the write is over a copy
+   of the state ([run_step]). The carries take their last states once every
+   write of the trip is done. *)
+
+(* The states of the step [b] that a write is over, each with its writes. *)
+let overwritten b =
+  let over = Tbl.create 8 in
+  List.iter
+    (fun u ->
+      if op u = Op.After then Tbl.replace over (nth u 0) (List.tl (src u)))
+    (toposort ~calls:Skip b);
+  over
+
+(* The states of the step [b] that a store reads and another, by [over], writes
+   over. *)
+let read_apart ~over b =
+  let value u = op u <> Op.After in
+  let reads store =
+    toposort ~calls:Skip ~gate:value store
+    |> List.concat_map src
+    |> List.filter (fun s ->
+        op s = Op.After
+        &&
+        match Tbl.find_opt over s with
+        | Some writes -> not (List.memq store writes)
+        | None -> false)
+  in
+  toposort ~calls:Skip b
+  |> List.filter (fun u -> op u = Op.Store)
+  |> List.concat_map reads |> dedup_nodes
+
+(* The step [b] as a trip runs it: [start p] is what [p], a parameter or storage
+   of the step's own, is as the trip starts, and a write over a state that
+   [copied] holds of is over a copy of it, in the storage [room p]. Maps a state
+   of [b] to the trip's. *)
+let run_step ~start ~room ~copied =
+  let memo = Tbl.create 64 and copies = Tbl.create 8 in
+  let rec read u =
+    match Tbl.find_opt memo u with
+    | Some x -> x
+    | None ->
+        let x =
+          match op u with
+          | Op.Store | Op.After ->
+              replace u ~src:(write (nth u 0) :: List.map read (List.tl (src u)))
+          | _ -> (
+              match start u with
+              | Some x -> x
+              | None when src u = [] -> u
+              | None -> replace u ~src:(List.map read (src u)))
+        in
+        Tbl.replace memo u x;
+        x
+  (* [u], a view of a state that a write is over, as the write's destination. *)
+  and write u =
+    if copied u then copy u
+    else if op u = Op.After || is_storage u then read u
+    else replace u ~src:(write (nth u 0) :: List.map read (List.tl (src u)))
+  and copy s =
+    match Tbl.find_opt copies s with
+    | Some t -> t
+    | None ->
+        let t = room (storage_base s) in
+        let t = after t [ store t (read s) ] in
+        Tbl.replace copies s t;
+        t
+  in
+  read
+
+(* [lane_storage ?bytes l rooms] makes new flat storage, a lane's own, of the
+   loop of lanes over [l]: [lane_storage ?bytes l rooms x] is a room that holds
+   the value [x]. [rooms] is the value of each room the lane takes in all. One
+   value's rooms lie together: in the lane's registers while they fit the
+   [bytes] a thread has left, if it has a limit, the smallest first, and past
+   them in the lane's row of storage over the lanes. *)
+let lane_storage ?bytes l rooms =
+  let size x =
+    let count = List.length (List.filter (( == ) x) rooms) in
+    count * max_numel x * Dtype.itemsize (dtype x)
+  in
+  let in_registers =
+    match bytes with
+    | None -> rooms
+    | Some bytes ->
+        let fit (left, held) (x, n) =
+          if n <= left then (left - n, x :: held) else (left, held)
+        in
+        dedup_nodes rooms
+        |> List.map (fun x -> (x, size x))
+        |> List.stable_sort (fun (_, m) (_, n) -> Int.compare m n)
+        |> List.fold_left fit (bytes, [])
+        |> snd
+  in
+  fun x ->
+    let n = max_numel x and device = device x in
+    if List.memq x in_registers then
+      alloc ~addrspace:Dtype.Reg ?device [ Int n ] (dtype x)
+    else
+      let rows =
+        if op l = Op.Range then Dtype.Value.to_int (vmax l) + 1 else 1
+      in
+      let g =
+        alloc ~addrspace:Dtype.Global ?device [ Int (rows * n) ] (dtype x)
+      in
+      let row = Some (Sym l, Sym (add l (int 1))) in
+      reshape (shrink (reshape g [ Int rows; Int n ]) [ row; None ]) [ Int n ]
+
+(* A carry of a loop of lanes, as a lane holds it. *)
+type carry = {
+  row : t; (* The lane's row, an argument of the step. *)
+  held : t; (* The lane's storage, once the row is copied in. *)
+  start : t; (* The state of [held] as a trip starts. *)
+}
 
 let lane_kernel ~cores e =
   let k_flag, others = check_lanes e in
-  let be = nth e 0 in
+  let be = nth e 0 and l = nth e 1 in
   let c = nth be 0 and trips = nth be 1 and flag = nth be 2 in
   let first x = index x [ int 0 ] in
-  let l = nth e 1 in
-  let ranged = op l = Op.Range in
   (* The guard and the loop take identities of the lanes' range, which no range
      a kernel's indexing numbers from [0] has, and ranges nest by type and
      identity: the guard, then the loop. *)
-  let id n = if ranged then axis_id l @ [ n ] else [ unique_num (); n ] in
+  let id n =
+    if op l = Op.Range then axis_id l @ [ n ] else [ unique_num (); n ]
+  in
   let loop =
     replace (Ops.loop 0) ~arg:(Range { axis_type = Loop; axis_id = id 2 })
   in
@@ -1961,57 +2062,45 @@ let lane_kernel ~cores e =
   let counted = commit_dtype bound in
   let args = Array.of_list (src_without_body c) in
   let b = sequenced (body c) in
-  let scratch =
-    List.filter (fun u -> op u = Op.Alloc) (toposort ~calls:Skip b)
+  let over = overwritten b in
+  let apart = read_apart ~over b in
+  (* The value a room of the state [s] of the step holds: the argument, or the
+     step's own storage, that [s] is a state of. *)
+  let value_of s =
+    let p = storage_base s in
+    if op p = Op.Param then args.((param_arg_of p).slot) else p
   in
-  (* A carry, with its copy, and the step's scratch lie in a lane's registers
-     while they fit the bytes a thread of the device holds beside the count of
-     trips, the smallest first, and past them in the lane's rows of storage over
-     the lanes. *)
-  let size x = max_numel x * Dtype.itemsize (dtype x) in
-  let held =
-    List.map (fun k -> (args.(k), 2 * size args.(k))) (k_flag :: others)
-    @ List.map (fun a -> (a, size a)) scratch
+  let room =
+    let rows = List.map (Array.get args) (k_flag :: others)
+    and own = List.filter (fun u -> op u = Op.Alloc) (toposort ~calls:Skip b) in
+    let cores = Heuristic.find_cores cores flag in
+    let bytes = Option.bind cores (fun c -> c.private_bytes) in
+    lane_storage l
+      ?bytes:(Option.map (fun n -> n - Dtype.itemsize counted) bytes)
+      (* Each carry, the copy a trip writes of it, the step's own storage, and a
+         copy of each state read apart. *)
+      (rows @ rows @ own @ List.map value_of apart)
   in
-  let in_regs =
-    match
-      Option.bind (Heuristic.find_cores cores flag) (fun c -> c.private_bytes)
-    with
-    | None -> List.map fst held
-    | Some room ->
-        let by_size =
-          List.stable_sort (fun (_, m) (_, n) -> Int.compare m n) held
-        in
-        let fits (taken, xs) (x, n) =
-          if taken + n <= room then (taken + n, x :: xs) else (taken, xs)
-        in
-        snd (List.fold_left fits (Dtype.itemsize counted, []) by_size)
-  in
-  let room x =
-    let n = max_numel x in
-    if List.memq x in_regs then
-      alloc ~addrspace:Dtype.Reg ?device:(device x) [ Int n ] (dtype x)
-    else
-      let rows = if ranged then Dtype.Value.to_int (vmax l) + 1 else 1 in
-      let g =
-        alloc ~addrspace:Dtype.Global ?device:(device x)
-          [ Int (rows * n) ]
-          (dtype x)
-      in
-      let row = Some (Sym l, Sym (add l (int 1))) in
-      reshape (shrink (reshape g [ Int rows; Int n ]) [ row; None ]) [ Int n ]
-  in
-  (* Each carry: its argument's slot, its room once the argument is copied in,
-     and its state at a trip's start. *)
   let carry k =
-    let r = room args.(k) in
-    let r = after r [ store r (snd (flat_storage args.(k))) ] in
-    (k, r, after r [ loop ])
+    let row = args.(k) in
+    let r = room row in
+    let held = after r [ store r (snd (flat_storage row)) ] in
+    { row; held; start = after held [ loop ] }
   in
-  let ((_, r_flag, cur_flag) as cf) = carry k_flag in
-  let carries = cf :: List.map carry others in
+  let flag_carry = carry k_flag in
+  let carries = flag_carry :: List.map carry others in
+  (* The carry that each argument views. *)
+  let viewed =
+    Array.map (fun a -> List.find_opt (fun c -> same_view c.row a) carries) args
+  in
+  let carry_of s =
+    let p = storage_base s in
+    if op p = Op.Param then viewed.((param_arg_of p).slot) else None
+  in
   let runs =
-    where (bitwise_and (lt (int 0) bound) (first r_flag)) (int 1) (int 0)
+    where
+      (bitwise_and (lt (int 0) bound) (first flag_carry.held))
+      (int 1) (int 0)
   in
   let guard = range ~axis_type:Loop (Sym runs) (id 1) in
   (* The count of trips run, from [0] in the guard, at the start of each. *)
@@ -2028,89 +2117,34 @@ let lane_kernel ~cores e =
       let trip = [ (trips, cast (first count) (dtype trips)) ] in
       Array.map (fun a -> substitute ~calls:Skip ~pass:Once a trip) args
   in
-  (* The carry each argument views, and the carry each slot writes. *)
-  let carry_at =
-    Array.map
-      (fun a -> List.find_opt (fun (k, _, _) -> same_view args.(k) a) carries)
-      args
-  in
-  let writer = Hashtbl.create 4 in
-  List.iter (fun ((k, _, _) as cy) -> Hashtbl.replace writer k cy) carries;
-  let slot p = (param_arg_of p).slot in
-  let written p =
-    if op p = Op.Param && slot p >= 0 then Hashtbl.find_opt writer (slot p)
-    else None
-  in
-  let copies = Hashtbl.create 4 in
-  let copy (k, _, cur) =
-    match Hashtbl.find_opt copies k with
-    | Some t -> t
-    | None ->
-        let t = room args.(k) in
-        let t = after t [ store t cur ] in
-        Hashtbl.replace copies k t;
-        t
-  in
-  let bound_params = Tbl.create 8 in
+  let room_of s = reshape (room (value_of s)) (shape s) in
+  (* What the step reads as a trip starts: an argument that views a carry reads
+     the carry's state, and a lane's own storage is the trip's. *)
+  let started = Tbl.create 8 in
   List.iter
     (fun (p, x) ->
-      Tbl.replace bound_params p
-        (match op p with
-        | Op.Param -> (
-            match carry_at.(slot p) with Some (_, _, cur) -> cur | None -> x)
-        | _ ->
-            (* A lane's scratch is the trip's own, as a carry's state is. *)
-            let r = room p in
-            let r =
-              if equal_shape (shape r) (shape p) then r else reshape r (shape p)
-            in
-            after r [ loop ]))
+      let start =
+        match carry_of p with
+        | Some c -> c.start
+        | None when op p = Op.Param -> x
+        | None -> after (room_of p) [ loop ]
+      in
+      Tbl.replace started p start)
     (bindings b (Array.to_list at_trip));
-  let memo = Tbl.create 64 in
-  let rec read u =
-    match Tbl.find_opt memo u with
-    | Some x -> x
-    | None ->
-        let x =
-          match op u with
-          | (Op.Store | Op.After)
-            when Option.is_some (written (storage_base (nth u 0))) ->
-              replace u ~src:(write (nth u 0) :: List.map read (List.tl (src u)))
-          | _ -> (
-              match Tbl.find_opt bound_params u with
-              | Some x -> x
-              | None when src u = [] -> u
-              | None -> replace u ~src:(List.map read (src u)))
-        in
-        Tbl.replace memo u x;
-        x
-  (* [u], a view of a state the trip writes, as the view of the copy. *)
-  and write u =
-    match written u with
-    | Some cy -> copy cy
-    | None when op u = Op.After -> read u
-    | None -> replace u ~src:(write (nth u 0) :: List.map read (List.tl (src u)))
+  let step =
+    run_step ~start:(Tbl.find_opt started) ~room:room_of ~copied:(fun s ->
+        op s = Op.Param || List.memq s apart)
   in
-  let body = read b in
-  (* A carry takes its copy's last state once every copy is in its last. *)
+  (* Each carry the step writes, with its last state, which no write is over. *)
   let finals =
-    List.filter_map
-      (fun (k, _, cur) ->
-        Option.map
-          (fun t ->
-            match final_state body (storage_base t) with
-            | Some st -> (cur, st)
-            | None ->
-                invalid_arg
-                  (Printf.sprintf
-                     "a loop of lanes runs a step whose body lists no last \
-                      state of its argument %d, which it writes"
-                     k))
-          (Hashtbl.find_opt copies k))
-      carries
+    let last u =
+      if op u <> Op.After || Tbl.mem over u then None
+      else Option.map (fun c -> (c, step u)) (carry_of u)
+    in
+    List.filter_map last (toposort ~calls:Skip b)
   in
   let lasts = List.map snd finals in
-  let commit (cur, st) = store (after cur lasts) st in
+  let commit (c, last) = store (after c.start lasts) last in
   let trip =
     group
       (store (after count lasts)
@@ -2120,10 +2154,10 @@ let lane_kernel ~cores e =
   let more =
     bitwise_and
       (lt (first (after count [ trip ])) bound)
-      (first (after cur_flag [ trip ]))
+      (first (after flag_carry.start [ trip ]))
   in
   let ran = backedge trip ~loop ~cond:more in
-  let back (k, r, _) = store (snd (flat_storage args.(k))) (after r [ ran ]) in
+  let back c = store (snd (flat_storage c.row)) (after c.held [ ran ]) in
   end_ (end_ (group (List.map back carries)) [ guard ]) [ l ]
 
 let inline_lanes ~cores sink =
