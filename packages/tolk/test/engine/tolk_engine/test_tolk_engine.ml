@@ -5493,11 +5493,11 @@ let inlines_a_nested_call ?devices d () =
 (* Steps that name states
 
    A step is drawn as its writes, in order, each over the last state of the row
-   [x], the row [y] or the step's own storage [t], and reading two states made
-   before it, by number: [x] and [y] as the trip starts, then what each write
-   leaves. The write [k] stores [flip a - b + k], over int32, where [a] and [b]
-   are the states it reads. The step lists the last states of [x] and [y] that
-   it does not read. *)
+   [x], the row [y] or the step's own storage [t], and reading one state made
+   before it or two, by number: [x] and [y] as the trip starts, then what each
+   write leaves. The write [k] stores [flip a - b + k], over int32, where [a]
+   and [b] are the states it reads, or [a] itself where it reads no other. The
+   step lists the last states of [x] and [y] that it does not read. *)
 
 type place = X | Y | T
 
@@ -5512,7 +5512,7 @@ let run_writes ~x ~y ~t write writes =
   List.iteri
     (fun k (into, a, b) ->
       let state = List.nth !states in
-      let s = write last.(slot into) (state a) (state b) k in
+      let s = write last.(slot into) (state a) (Option.map state b) k in
       last.(slot into) <- s;
       states := !states @ [ s ])
     writes;
@@ -5525,7 +5525,12 @@ let write_states d writes =
   let x = row 0 and y = row 1 in
   let t = Shape.alloc ~device:d [ Int state_width ] Int32 in
   let write over a b k =
-    Ops.after over [ Ops.store over Ops.O.(Shape.flip a [ 0 ] - b + int k) ]
+    let value =
+      match b with
+      | None -> a
+      | Some b -> Ops.O.(Shape.flip a [ 0 ] - b + int k)
+    in
+    Ops.after over [ Ops.store over value ]
   in
   let x', y' = run_writes ~x ~y ~t write writes in
   let read_by s s' = s != s' && Ops.reaches ~calls:Skip s' s in
@@ -5542,7 +5547,7 @@ let reads_of_the_past writes =
     let over = List.filteri (fun j _ -> s < j && j < k + 2) made in
     if List.mem place over then Some (s, place) else None
   in
-  let reads k (_, a, b) = List.filter_map (past k) [ a; b ] in
+  let reads k (_, a, b) = List.filter_map (past k) (a :: Option.to_list b) in
   List.concat (List.mapi reads writes)
 
 let names_states ?devices d writes =
@@ -5561,7 +5566,10 @@ let names_states ?devices d writes =
     lane_rows ?devices d (write_states d writes) [ row x0; row y0 ]
   in
   let write _ a b k =
-    Array.init state_width (fun j -> a.(state_width - 1 - j) - b.(j) + k)
+    match b with
+    | None -> Array.copy a
+    | Some b ->
+        Array.init state_width (fun j -> a.(state_width - 1 - j) - b.(j) + k)
   in
   let rec stepped n (x, y) =
     if n = 0 then (x, y)
@@ -5590,7 +5598,7 @@ let writes =
     else
       let* into = of_list [ X; X; T; T; Y ] in
       let* a = read made in
-      let* b = read made in
+      let* b = option (read made) in
       let+ rest = draw (n - 1) (made @ [ into ]) in
       (into, a, b) :: rest
   in
@@ -5599,18 +5607,21 @@ let writes =
     let pp_sep ppf () = Format.fprintf ppf "; " in
     Format.(pp_print_list ~pp_sep)
       (fun ppf (into, a, b) ->
-        Format.fprintf ppf "%s <- %d, %d" (name into) a b)
+        Format.fprintf ppf "%s <- %d" (name into) a;
+        Option.iter (Format.fprintf ppf ", %d") b)
       ppf writes
   in
   with_pp pp (bind (int_range 3 6) (fun n -> draw n [ X; Y ]))
 
 (* A carry's middle state read after the write over it, the step's own storage
-   read so, and a write that reads a state and the one written over it. *)
+   read so, a write that reads a state and the one written over it, and [x] and
+   [y] swapped through [t]. *)
 let past_reads =
   [
-    [ (X, 0, 1); (X, 2, 0); (Y, 2, 2) ];
-    [ (T, 0, 0); (T, 2, 2); (Y, 2, 0); (X, 3, 3) ];
-    [ (X, 0, 1); (X, 2, 2); (Y, 2, 3) ];
+    [ (X, 0, Some 1); (X, 2, Some 0); (Y, 2, Some 2) ];
+    [ (T, 0, Some 0); (T, 2, Some 2); (Y, 2, Some 0); (X, 3, Some 3) ];
+    [ (X, 0, Some 1); (X, 2, Some 2); (Y, 2, Some 3) ];
+    [ (T, 1, None); (X, 2, None); (T, 0, None); (Y, 4, None) ];
   ]
 
 (* A step that stores [sum (y * sum x)] and [sum (x * sum y)]: one loop could

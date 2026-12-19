@@ -55,9 +55,21 @@ let forward_call_outputs sink =
     let writes u = op u = Op.After && u != item && storage_base u == out in
     List.exists writes (Lazy.force nodes)
   in
+  (* Storage written again past the state that [value] names would leave the
+     output what the later write does. *)
+  let is_written_past value b =
+    let before = backward_slice ~calls:Skip value in
+    let past u =
+      op u = Op.After
+      && storage_base u == b
+      && u != value
+      && not (Nodes.mem u before)
+    in
+    List.exists past (Lazy.force nodes)
+  in
   (* The output's storage, or state, that takes the place of [src], a stage or
-     storage made for the value that [item] stores into [target]. *)
-  let placement item target src =
+     storage made for the [value] that [item] stores into [target]. *)
+  let placement item target value src =
     let base = storage_base src and out = storage_base target in
     if op src = Op.Stage then Some (after target [ store target (nth src 0) ])
     else if
@@ -66,7 +78,8 @@ let forward_call_outputs sink =
       && has_buffer_identity ~after_ok:true src
       && Sint.equal (numel base) (numel out)
       && (not (is_viewed base))
-      && not (is_rewritten item out)
+      && (not (is_rewritten item out))
+      && not (is_written_past value base)
     then Some (reshape out (shape base))
     else None
   in
@@ -86,7 +99,7 @@ let forward_call_outputs sink =
             (not (Tbl.mem placed key))
             && not (reaches value (storage_base target))
           in
-          match if free then placement item target src else None with
+          match if free then placement item target value src else None with
           | None -> after target [ st ]
           | Some p ->
               Tbl.replace placed key p;

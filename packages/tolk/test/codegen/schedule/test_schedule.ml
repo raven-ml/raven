@@ -5721,6 +5721,33 @@ let outputs =
           in
           let r = Ops.range ~axis_type:Loop (Int 3) [ 100 ] in
           computes (Ops.sink [ Ops.after o [ Ops.end_ trip [ r ] ] ]));
+      cases ~id:fst
+        "storage the program makes, stored in an output and then written \
+         again, leaves the output its value"
+        [ ("in the sink", false); ("in a precompiled call's body", true) ]
+        (fun (_, body) ->
+          (* [x] and [y] take each other's elements reversed, through [t]. *)
+          let swap x y =
+            let t = Shape.alloc ~device:cpu [ Int 4 ] Float32 in
+            let put over v =
+              Ops.after over [ Ops.store over (Shape.flip v [ 0 ]) ]
+            in
+            let t = put t y in
+            let x = Ops.after x [ Ops.store x t ] in
+            Ops.sink [ x; Ops.after y [ Ops.store y (put t x) ] ]
+          in
+          let x = Ops.new_buffer ~slot:1 cpu 4 Float32
+          and y = Ops.new_buffer ~slot:2 cpu 4 Float32 in
+          computes
+            (if not body then swap x y
+             else
+               let p slot =
+                 Shape.param ~shape:[ Int 4 ] ~device:cpu slot Float32
+               in
+               let call =
+                 Ops.call ~precompile:true (swap (p 0) (p 1)) [ x; y ]
+               in
+               Ops.sink [ Ops.after x [ call ]; Ops.after y [ call ] ]));
       test
         "storage the program makes, placed in an output, is read there by what \
          reads the output" (fun () ->

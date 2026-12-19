@@ -11283,7 +11283,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
   `windowed_scaled` and `conv_bn_relu` kernel graphs; rune's
   `Jit/experts-mxfp4-16x4of32-256` bench row.
 
-## D526. Storage placed in an output is placed wherever it is named, unless the output is written again
+## D526. Storage placed in an output is placed wherever it is named, unless either is written again
 
 - **tinygrad:** `codegen/prepare.py` `forward_call_outputs`, whose one walk
   substitutes no node of what it puts in a node's place.
@@ -11293,21 +11293,26 @@ follows it, a shrink of several axes included, which neither proves per axis.
   value of an output that a later output reads. tinygrad leaves the first
   storage there, so the kernel that makes it runs twice, once for each storage.
   The storage stays its own where another effect writes the output too, as a
-  loop writes the storage its first state is stored into, and where a parameter
-  views it. tinygrad places it in both cases.
+  loop writes the storage its first state is stored into, where an effect writes
+  the storage past the state the output takes, and where a parameter views it.
+  tinygrad places it in each case.
 - **Reason:** (e): a kernel that writes such storage and another was two writes
   over one state of the other, which tolk refuses (D474), so a compiled gradient
   through a `Rune.cond` raised. A value placed where a loop's carry starts, and
   read in its trips, was read as the trips left it: a chain of scans that each
-  read the one before computed a wrong value.
+  read the one before computed a wrong value. Two values swapped through one
+  storage left the first its own old value, which the storage holds last.
 - **Pinned by:** the recorded `placed_after_read_prepared`; `Tolk.Schedule ›
   create_linear_with_vars › outputs that hold a stored value › storage the
   program makes, placed in an output, is read there by what reads the output`
   and `› storage the program makes, stored where a loop starts, holds its value
-  in every trip`; `› contiguous_mops_to_view › stores of one shape into two runs
-  of storage the program makes share a kernel`; rune's `rune grad › conventions
-  › a construct gives +0. where its function reads none` and `rune scan ›
-  compiled › scans in a chain each run once`.
+  in every trip` and `› storage the program makes, stored in an output and then
+  written again, leaves the output its value`; `› contiguous_mops_to_view ›
+  stores of one shape into two runs of storage the program makes share a
+  kernel`; the Tolk_engine suite's `loops of lanes › a state is read as its
+  write left it, whatever writes over it`; rune's `rune grad › conventions › a
+  construct gives +0. where its function reads none` and `rune scan › compiled ›
+  scans in a chain each run once`.
 
 ## D527. The clauses of a load's gate stand in one order
 
