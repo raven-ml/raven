@@ -1362,10 +1362,35 @@ let test_got () =
     ~prefix:(refused (strf "relocation of type %d at 0x" kind))
     (load_error (obj "got"))
 
+(* A function that stores [end - first] where its one parameter points: the
+   host's ELF machine, and the bytes an assembler writes for it. *)
+let counting () =
+  match S.machine with
+  | "x86_64" ->
+      (* mov rax, [rdi]; sub rdx, rsi; mov [rax], rdx; ret *)
+      (62, "\x48\x8b\x07\x48\x29\xf2\x48\x89\x10\xc3")
+  | "aarch64" ->
+      (* ldr x3, [x0]; sub x2, x2, x1; str x2, [x3]; ret *)
+      (183, "\x03\x00\x40\xf9\x42\x00\x01\xcb\x62\x00\x00\xf9\xc0\x03\x5f\xd6")
+  | _ -> skip ~reason:"rig links no host code on this machine" ()
+
+let test_code () =
+  let machine, code = counting () in
+  let image = load_on Rig.host (Rig_elf.of_code ~machine ~symbol:"k" code) in
+  let out = S.words 1 in
+  ignore
+    (launch image "k"
+       ~refs:Sub.[| write 0 ~at:0 |]
+       ~params:8
+       ~grid:{ one with threads = (3, 1, 1) }
+       (words [| out |]));
+  equal ~msg:"the threads of its call" int64 3L out.{0}
+
 let linking_tests =
   group "linking"
     [
       test "an image's functions are the symbols of its code" test_functions;
+      test "machine code in an object Rig_elf writes loads and runs" test_code;
       test "a load of what is not ELF is Error naming the host" test_not_elf;
       cases "a load is refused for"
         ~id:(fun (n, _, _) -> n)

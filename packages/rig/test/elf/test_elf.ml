@@ -1733,6 +1733,61 @@ let test_unwind () =
   equal ~msg:"its relocations, one per function" int 8
     (List.length (List.filter into_eh o.relocations))
 
+(* Writing *)
+
+let em_aarch64 = 183
+
+let gen_code =
+  let open Gen in
+  let name_char = char_range '\001' '\255' in
+  triple
+    (of_list [ em_x86_64; em_aarch64; 0; 0xffff ])
+    (string_of
+       ~size:(frequency [ (3, int_range 1 12); (1, constant 5000) ])
+       name_char)
+    (string_of ~size:(one_of [ of_list [ 0; 64; 128 ]; int_range 1 4099 ]) char)
+
+(* What [of_code]'s documentation states, read back. *)
+let law_code (machine, name, code) =
+  let length = String.length code in
+  cover "no code" (length = 0);
+  cover "an odd length" (length land 1 = 1);
+  cover "whole lines" (length > 0 && length mod 64 = 0);
+  cover "a long name" (String.length name = 5000);
+  let obj = Elf.of_code ~machine ~symbol:name code in
+  let o = read obj in
+  invariants o;
+  equal ~msg:"its class" int 64 o.bits;
+  equal ~msg:"relocatable" int 1 o.kind;
+  equal ~msg:"its machine" int machine o.machine;
+  equal ~msg:"its image" string code (image o);
+  equal ~msg:"its alignment" int 64 o.align;
+  equal ~msg:"the allocated sections"
+    (list (pair string (pair int int)))
+    [ (".text", (sht_progbits, shf_alloc lor shf_execinstr)) ]
+    (List.filter_map
+       (fun (s : Elf.section) ->
+         if s.flags land shf_alloc = 0 then None
+         else Some (s.name, (s.kind, s.flags)))
+       (Iarray.to_list o.sections));
+  equal ~msg:"its symbols" (list symbol)
+    [ null_symbol; sym_entry name (Image { section = 1; offset = 0 }) ]
+    (syms o);
+  equal ~msg:"the symbol" (option int) (Some 0) (Elf.symbol o name);
+  equal ~msg:"its relocations" (list relocation) [] o.relocations;
+  equal ~msg:"its bytes, written again" string obj
+    (Elf.of_code ~machine ~symbol:name code)
+
+let test_bad_code () =
+  let refuses ?(machine = em_x86_64) symbol =
+    raises_match (Exn.invalid_arg ~sub:"Rig_elf.of_code") (fun () ->
+        Elf.of_code ~machine ~symbol "\xc3")
+  in
+  refuses "";
+  refuses "a\000b";
+  refuses ~machine:(-1) "f";
+  refuses ~machine:0x10000 "f"
+
 let () =
   exit
   @@ run "rig_elf"
@@ -1823,5 +1878,11 @@ let () =
                [ ("x86_64", 4, -4, 0x80); ("aarch64", 283, 0, 0) ]
                test_host;
              test "an x86_64 object's unwind tables" test_unwind;
+           ];
+         group "written objects"
+           [
+             prop "code reads back as it was given" gen_code law_code;
+             test "a name or a machine no object can hold is refused"
+               test_bad_code;
            ];
        ]

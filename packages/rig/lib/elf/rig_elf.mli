@@ -54,6 +54,9 @@
       b
     ]}
 
+    {!of_code} writes the one object an assembler of position-independent
+    code needs: a function, in a section of its own.
+
     {b References.}
     {ul
     {- The
@@ -279,3 +282,24 @@ val symbol : t -> string -> int option
     formula that adds the load address to an address of the object, as
     [R_X86_64_RELATIVE]'s [B + A] does, takes [B = base - o.address], how
     far the image moved from its link address. *)
+
+(** {1:writing Writing} *)
+
+val of_code : machine:int -> symbol:string -> string -> string
+(** [of_code ~machine ~symbol code] is an object whose image is the machine
+    code [code], which [symbol] names. It is a 64-bit little-endian
+    relocatable object ([ET_REL]) for [machine] ([e_machine]), with:
+    {ul
+    {- one section the image holds, [.text], executable and not writable,
+       which is [code] and asks for an alignment of 64 bytes;}
+    {- one symbol after the null one, the global function [symbol], at offset
+       [0] and as long as [code];}
+    {- no relocation.}}
+    {!of_string} reads it, and {!val-symbol} then finds [symbol] at [0]. Equal
+    arguments give equal bytes.
+
+    [code] must refer to nothing outside itself and run wherever it is loaded:
+    the object has no way to name what would have to be patched.
+
+    Raises [Invalid_argument] if [machine] is not between [0] and [65535], or
+    if [symbol] is empty or holds a null byte. *)

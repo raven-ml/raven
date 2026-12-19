@@ -48,20 +48,26 @@ let ei_nident = 16
 let elfclass32 = 1
 let elfclass64 = 2
 let elfdata2lsb = 1
+let ev_current = 1
+let et_rel = 1
 let sht_null = 0
 let sht_progbits = 1
 let sht_symtab = 2
+let sht_strtab = 3
 let sht_rela = 4
 let sht_nobits = 8
 let sht_rel = 9
 let sht_dynsym = 11
 let sht_symtab_shndx = 18
 let shf_alloc = 0x2
+let shf_execinstr = 0x4
 let shf_tls = 0x400
 let shn_undef = 0
 let shn_loreserve = 0xff00
 let shn_abs = 0xfff1
 let shn_xindex = 0xffff
+let stb_global = 1
+let stt_func = 2
 
 (* x86-64's, from its psABI. *)
 
@@ -574,3 +580,78 @@ let symbol o name =
       | _ -> find (i + 1)
   in
   if name = "" then None else find 0
+
+(* Writing *)
+
+(* A line of the processor's cache, so that code laid out in lines keeps them in
+   memory. *)
+let code_align = 64
+
+(* The sizes of an ELF64 header and section header. *)
+let ehdr = 64
+let shdr = 64
+
+(* The ELF header, [code], the symbol table, the names and the section headers,
+   in that order. One string table names the sections, then the symbol. *)
+let of_code ~machine ~symbol code =
+  if machine < 0 || machine > 0xffff then
+    invalid_argf "Rig_elf.of_code: machine %d is not in 0 to 65535" machine;
+  if symbol = "" || String.contains symbol '\000' then
+    invalid_argf "Rig_elf.of_code: symbol %S is empty or holds a null byte"
+      symbol;
+  let names = "\000.text\000.symtab\000.strtab\000" ^ symbol ^ "\000" in
+  let text_name = 1 and symtab_name = 7 and strtab_name = 15 in
+  let symbol_name = 23 in
+  let { word = w; sym; _ } = elf64 in
+  let text = round_up ehdr code_align in
+  let symtab = round_up (text + String.length code) w in
+  let strtab = symtab + (2 * sym) in
+  let headers = round_up (strtab + String.length names) w in
+
+  let b = Buffer.create (headers + (4 * shdr)) in
+  let u8 = Buffer.add_uint8 b and u16 = Buffer.add_uint16_le b in
+  let u32 n = Buffer.add_int32_le b (Int32.of_int n) in
+  let u64 n = Buffer.add_int64_le b (Int64.of_int n) in
+  let pad_to at =
+    Buffer.add_string b (String.make (at - Buffer.length b) '\000')
+  in
+  let header ?(name = 0) ?(flags = 0) ?(link = 0) ?(info = 0) ?(align = 0)
+      ?(entsize = 0) kind ~at ~size =
+    List.iter u32 [ name; kind ];
+    List.iter u64 [ flags; 0; at; size ];
+    List.iter u32 [ link; info ];
+    List.iter u64 [ align; entsize ]
+  in
+
+  Buffer.add_string b "\x7fELF";
+  List.iter u8 [ elfclass64; elfdata2lsb; ev_current ];
+  pad_to ei_nident;
+  List.iter u16 [ et_rel; machine ];
+  u32 ev_current;
+  (* No entry point and no program headers. *)
+  List.iter u64 [ 0; 0; headers ];
+  u32 0;
+  List.iter u16 [ ehdr; 0; 0; shdr; 4; 3 ];
+
+  pad_to text;
+  Buffer.add_string b code;
+
+  (* The null symbol, then a symbol of section 1. *)
+  pad_to (symtab + sym);
+  u32 symbol_name;
+  List.iter u8 [ (stb_global lsl 4) lor stt_func; 0 ];
+  u16 1;
+  List.iter u64 [ 0; String.length code ];
+  Buffer.add_string b names;
+
+  (* The symbol table's names are section 3, its first global symbol is 1. *)
+  pad_to headers;
+  header sht_null ~at:0 ~size:0;
+  header ~name:text_name
+    ~flags:(shf_alloc lor shf_execinstr)
+    ~align:code_align sht_progbits ~at:text ~size:(String.length code);
+  header ~name:symtab_name ~link:3 ~info:1 ~align:w ~entsize:sym sht_symtab
+    ~at:symtab ~size:(2 * sym);
+  header ~name:strtab_name ~align:1 sht_strtab ~at:strtab
+    ~size:(String.length names);
+  Buffer.contents b
