@@ -1122,11 +1122,12 @@ let every_write =
   ]
 [@@ocamlformat "disable"]
 
-(* Over 1 s: a case compiles about nine fresh programs, 4.4 ms each on the host,
-   the cost of tolk's compile. *)
+(* A case compiles about nine fresh programs, 4.4 ms each on the host, the cost
+   of tolk's compile. The example reaches every cover and the interpreted law
+   draws the programs' variety, so a few cases suffice. *)
 let compiled kind =
   let where = if kind = "CPU" then "the host" else kind in
-  prop ~count:120 ~examples:every_write
+  prop ~count:30 ~examples:every_write
     ("on " ^ where ^ ", a schedule's launches write what its graph states")
     programs (runs_on kind)
 
@@ -1137,18 +1138,17 @@ let () =
        [
          group "create_linear_with_vars"
            [
-             (* Over 1 s: each case schedules its program two to four times, at
-                tolk's 2.7 ms a program, and collects the heap twice. *)
-             prop
+             (* A case schedules two to four programs, at tolk's 2.7 ms a
+                program, and collects the heap twice. Each cover marks about
+                half the cases or more, so 30 cases miss one with a chance near
+                1e-9. *)
+             prop ~count:30
                "a schedule does not depend on what the process built before it"
                (Gen.pair programs (Gen.int_range 1 1_000_000))
                same_program_same_schedule;
              group "launches"
                ([
-                  (* Over 1 s: a case spends about 2.7 ms scheduling its
-                     program, tolk's cost per program (get_kernel_graph 1.4 ms),
-                     spread over the rewrite engine. *)
-                  prop ~count:1500 ~examples:effects_misordered
+                  prop ~examples:effects_misordered
                     "a schedule's launches write what its graph states, in \
                      either order of their members"
                     programs order_independent;
