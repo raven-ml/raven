@@ -84,6 +84,14 @@ type prefix =
   | Vex of { pp : int; map : int; w : bool; l : bool }
       (** VEX, with its fields of these names; [map] is its [mmmmm]. *)
 
+type source = {
+  bits : int;
+  commutes : bool;
+      (** Whether the operand before it may change places with it. *)
+}
+(** The type for a register operand in ModRM's [rm] that [bits] of memory may
+    stand in place of. *)
+
 type row = private {
   name : string;
       (** The mnemonic and the kinds of the operands: ["vaddps ymm, ymm, ymm"].
@@ -95,11 +103,18 @@ type row = private {
   prefix : prefix;
   opcode : int;  (** Its bytes, the first one highest. *)
   digit : int;  (** ModRM's [reg] where no operand stands there. *)
+  reads : source option;
+      (** The register that memory may replace ({!on_memory}), if it has one. *)
 }
 (** The type for rows, one for each instruction and kinds of operands. *)
 
 val rows : row list
-(** [rows] is every row. *)
+(** [rows] is every row on registers, and those that only read or write memory.
+*)
+
+val on_memory : row -> row option
+(** [on_memory row] is [row] with memory in place of the register that {!row}'s
+    [reads] names, if it names one. *)
 
 (** {1:listings Listings}
 

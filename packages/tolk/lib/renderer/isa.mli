@@ -93,9 +93,10 @@ val is_copy : Ops.t -> bool
 (** [is_copy u] is [true] iff [u] is a {!copy}. *)
 
 val label : Ops.t -> Ops.t
-(** [label u] is the instruction that marks a place in the list, where [u] says
-    which: a loop's {!Op.Range} for its start, and the label of its start for
-    its exit. A jump's first operand is what the label it jumps to marks. *)
+(** [label u] is the instruction that marks a place in the list, named by the
+    node [u]: a jump's first operand is the name of the place it jumps to. An
+    instruction set names a loop's start and its exit by two nodes, such as the
+    loop's {!Op.Range} and another made of it. *)
 
 val is_label : Ops.t -> bool
 (** [is_label u] is [true] iff [u] is a {!label}. *)
@@ -158,10 +159,11 @@ type t = {
           context is the slot of a new register or stack buffer, below every
           {!Op.Buffer}'s slot and every slot given before. It is given kernels
           whose register buffers are placed ({!place_register_buffers}). *)
-  isel_matcher : (unit, Ops.t) Ops.Pattern_matcher.t;
-      (** The rewrites that select instructions, after [pre_isel_matcher]. Both
-          see a node before its sources, so that one instruction can take the
-          place of several nodes. *)
+  isel_matcher : Ops.t -> (unit, Ops.t) Ops.Pattern_matcher.t;
+      (** [isel_matcher sink] is the rewrites that select the instructions of
+          the kernel [sink], which [pre_isel_matcher] has readied. Both see a
+          node before its sources, so that one instruction can take the place of
+          several nodes. *)
   pre_regalloc_matcher : lines;
       (** The rewrites that make the list of selected instructions
           {{!lists}ready}: each instruction that returns a value is given a
@@ -182,6 +184,10 @@ type t = {
       (** [fill slot r] is the instruction that reads [slot] into the physical
           register [r], whole, whatever the type of the value there. It sets no
           flag. *)
+  from_slot : Ops.t -> int -> (int -> Ops.t) option;
+      (** [from_slot u k] is the instruction [u] with its operand [k] read from
+          the slot it is given in place of a register, if the machine has one.
+      *)
   insert_linearized : linear_ctx -> Ops.t list -> Ops.t list;
       (** [insert_linearized ctx lines] is the allocated list [lines] with the
           instructions that enter and leave its frame, whose size is then known.

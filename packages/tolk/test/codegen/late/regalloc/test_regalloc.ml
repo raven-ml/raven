@@ -319,6 +319,10 @@ let store =
 let count name lines =
   List.length (List.filter (fun u -> Isa.code u = Some name) lines)
 
+(* Whether an instruction reads an operand from a slot (Toy). *)
+let reads_slot u =
+  Option.fold (Isa.code u) ~none:false ~some:(Fun.flip String.contains '@')
+
 (* Allocates the list, checked, and runs it before and after. *)
 let allocated machine lines =
   let before, after = Allocation.allocate (Toy.isa machine) lines in
@@ -354,6 +358,8 @@ let runs_the_same name machine =
       let has p = List.exists (exists p) nest in
       let is_filled = count "fill" after > 0 in
       cover ~share:0.1 "fills" (is_filled || machine == many);
+      cover ~share:0.05 "an operand in a slot"
+        (List.exists reads_slot after || machine == many);
       cover "a loop of no trip"
         (has (function Loop (Constant 0, _ :: _) -> true | _ -> false));
       cover "a loop in a loop"
@@ -597,7 +603,7 @@ let refusals =
       (let x n = made ~choices:[ Isa.reg 1 ] n n in
        refused "two operands that take one register alone" ~sub:"line 2"
          [
-           x (-1); x (-2); Ops.ins ~regs:[ vreg (-3) ] (x (-1)) "ADD" [ x (-2) ];
+           x (-1); x (-2); Ops.ins ~regs:[ vreg (-3) ] (x (-1)) "MAX" [ x (-2) ];
          ]);
       refused "a range no line ends" ~sub:"line 0" [ Ops.range (Int 2) [ 0 ] ];
       (let r = Ops.range (Int 2) [ 0 ] and x = made (-1) 1 in

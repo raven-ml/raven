@@ -2,11 +2,11 @@
 
     It has what allocation must serve: two register files of any size, whole
     registers of several lanes, instructions of three addresses and instructions
-    that write over their first operand, operands and results fixed to one
-    register, an instruction of two results, and flags that all but moves,
-    jumps, spills and fills clear. An instruction is named by what it computes,
-    an operation's by its {!Tolk.Op.name}, followed by its lanes where it has
-    several, as [ADD.4].
+    that write over their first operand, some that read one from the frame,
+    operands and results fixed to one register, an instruction of two results,
+    and flags that all but moves, jumps, spills and fills clear. An instruction
+    is named by what it computes, an operation's by its {!Tolk.Op.name},
+    followed by its lanes where it has several, as [ADD.4].
 
     Its lists run before allocation, on virtual registers, and after it. *)
 

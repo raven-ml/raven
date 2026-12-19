@@ -79,6 +79,24 @@ let by_constant op n dt =
       Ops.alu (List.hd xs) op
         [ Shape.const_like (List.hd xs) (of_int dt n :> Dtype.const) ])
 
+(* Powers of two, their neighbours and their negatives, near the top of [dt] and
+   of its half. *)
+let divisors dt =
+  let w = Dtype.bitsize dt in
+  let power = Bigint.shift_left Bigint.one in
+  let beside n =
+    Bigint.[ n; sub n one; add n one ]
+    @ if Dtype.is_unsigned dt then [] else [ Bigint.neg n ]
+  in
+  List.concat_map (fun k -> beside (power k)) [ w / 2; w - 2 ]
+
+let by_divisor op dt n =
+  computation
+    ~named:(" by " ^ Bigint.to_string n)
+    op [ dt ]
+    (fun xs ->
+      Ops.alu (List.hd xs) op [ Shape.const_like (List.hd xs) (`Int n) ])
+
 let bits_of dt =
   let w = Dtype.bitsize dt in
   List.find (fun u -> Dtype.bitsize u = w) Dtype.uints
@@ -133,11 +151,94 @@ let select_by op by dt =
     (function
       | [ a; b; x; y ] -> Ops.where (Ops.alu a op [ b ]) x y | _ -> assert false)
 
+(* The lesser or the greater of two numbers, as a selection by [x < y]: [y] of a
+   NaN and of two zeros, or [x]. *)
+let least_or_most ~least dt =
+  let build = function
+    | [ x; y ] ->
+        let below = Ops.lt x y in
+        if least then Ops.where below x y else Ops.where below y x
+    | _ -> assert false
+  in
+  computation
+    ~named:(if least then " least of" else " most of")
+    Where [ dt; dt ] build
+
+let like x n = Shape.const_like x (of_int (Ops.dtype x) n :> Dtype.const)
+
+(* [x], and zero where it is at most [y], or where it is not if [denied]. *)
+let zero_at_most ~denied dt =
+  let build = function
+    | [ x; y ] ->
+        let at_most = Ops.bitwise_or (Ops.lt x y) (Ops.eq x y) in
+        let ordered = Ops.eq x x in
+        let gate =
+          if denied then
+            Ops.bitwise_and ordered (Ops.eq at_most (like at_most 0))
+          else at_most
+        in
+        Ops.where gate (like x 0) x
+    | _ -> assert false
+  in
+  computation
+    ~named:(if denied then " zero unless at most" else " zero where at most")
+    Where [ dt; dt ] build
+
+(* A selection of which one or both values are the constants [a] and [b]. *)
+let select_constants (a, b) dt =
+  let named =
+    let pp = Option.fold ~none:"x" ~some:string_of_int in
+    Printf.sprintf " %s or %s by %s of" (pp a) (pp b) (Op.name Cmplt)
+  in
+  let build = function
+    | [ x; y; by ] ->
+        let of_ x = Option.fold ~none:x ~some:(like x) in
+        Ops.where (Ops.lt by (like by 1)) (of_ x a) (of_ y b)
+    | _ -> assert false
+  in
+  computation ~named Where [ dt; dt; Dtype.Float32 ] build
+
+(* The bits of [x] moved left by [n], those that leave coming in on the
+   right. *)
+let rotation op n dt =
+  computation ~named:(Printf.sprintf " rotating by %d" n) op [ dt ] (fun xs ->
+      let x = List.hd xs in
+      let right = Dtype.bitsize dt - n in
+      Ops.alu (Ops.alu x Shl [ like x n ]) op [ Ops.alu x Shr [ like x right ] ])
+
+(* A product plus a constant, of two values or of one and a constant. *)
+let plus_constant dt =
+  computation ~named:" plus 3" Mulacc [ dt; dt ] (fun xs ->
+      Ops.alu (List.hd xs) Mulacc (List.tl xs @ [ like (List.hd xs) 3 ]))
+
+let line dt =
+  computation ~named:" by 5 plus 3" Mulacc [ dt ] (fun xs ->
+      let x = List.hd xs in
+      Ops.alu x Mulacc [ like x 5; like x 3 ])
+
+(* [x] without its bits from [n] on. *)
+let low n x =
+  let mask = `Int Bigint.(sub (shift_left one n) one) in
+  Ops.alu x And [ Shape.const_like x mask ]
+
+(* An integer that has [n] bits alone, as a float. *)
+let cast_of_low n into dt =
+  computation ~named:(Format.asprintf " to %a of %d bits of" Dtype.pp into n)
+    Cast [ dt ] (fun xs -> Ops.cast (low n (List.hd xs)) into)
+
+(* A product of which one or both factors have 32 bits. *)
+let product_of_low ~both dt =
+  let named = if both then " of 32 bits of both" else " of 32 bits of" in
+  computation ~named Mul [ dt; dt ] (function
+    | [ x; y ] -> Ops.mul (low 32 x) (if both then low 32 y else y)
+    | _ -> assert false)
+
 let computations =
   let on dts f = List.map f dts in
   let binary op dts = on dts (fun dt -> alu op [ dt; dt ]) in
   let ints = Dtype.ints and fast = Dtype.[ Float32; Float64 ] in
   let whole = Dtype.Bool :: ints in
+  let whole_or_fast = whole @ fast and wide = Dtype.[ Int64; Uint64 ] in
   List.concat
     [
       List.concat_map (fun op -> binary op numbers) [ Add; Sub; Mul ];
@@ -162,6 +263,10 @@ let computations =
           Cmplt;
           Cmpeq;
         ];
+      List.concat_map
+        (fun op ->
+          List.concat_map (fun dt -> on (divisors dt) (by_divisor op dt)) ints)
+        [ Truncdiv; Truncmod ];
       on numbers (fun dt -> alu Neg [ dt ]);
       on floats (fun dt -> alu Trunc [ dt ]);
       on floats (fun dt -> alu Sqrt [ dt ]);
@@ -175,6 +280,32 @@ let computations =
       on floats (select_by Cmpeq Int32);
       on floats (select_by Cmpne Uint16);
       List.concat_map (fun into -> on every (cast into)) every;
+      List.concat_map
+        (fun least ->
+          on fast (fun dt -> moved_bits (least_or_most ~least dt) dt))
+        [ true; false ];
+      List.concat_map
+        (fun denied ->
+          on fast (fun dt -> moved_bits (zero_at_most ~denied dt) dt))
+        [ true; false ];
+      List.concat_map
+        (fun constants -> on whole_or_fast (select_constants constants))
+        [ (Some 0, None); (None, Some 0); (Some 3, Some 5) ];
+      List.concat_map
+        (fun n ->
+          List.concat_map
+            (fun op -> on Dtype.uints (rotation op n))
+            Op.[ Add; Or ])
+        [ 1; 7 ];
+      on fast plus_constant;
+      on fast line;
+      List.concat_map
+        (fun n ->
+          List.concat_map (fun into -> on wide (cast_of_low n into)) floats)
+        [ 20; 31; 32; 52; 53 ];
+      List.concat_map
+        (fun both -> on wide (product_of_low ~both))
+        [ true; false ];
       on floats (fun dt -> bitcast (bits_of dt) dt);
       on floats (fun dt -> bitcast dt (bits_of dt));
     ]
@@ -603,6 +734,98 @@ let by_comparisons dt dt' lanes =
     sizes = [ (1, dt, held dt); (2, dt', held dt'); (3, Int32, n) ];
   }
 
+(* The elements of [dt] below 1 where one float64 is, 0 elsewhere. *)
+let by_a_lone_comparison dt =
+  let n = 16 in
+  let i = range n in
+  let x = at (buffer 1 n dt) i and y = at (buffer 2 1 Float64) (Ops.int 0) in
+  let held = Ops.alu (Ops.lt x (like x 1)) And [ Ops.lt y (like y 1) ] in
+  {
+    name = Format.asprintf "%a by a comparison of one float64" Dtype.pp dt;
+    sink =
+      sink
+        ~opts:[ upcast 0 8 ]
+        "by_a_lone_comparison"
+        [
+          Ops.end_
+            (Ops.store (at (buffer 0 n dt) i) (Ops.where held x (like x 0)))
+            [ i ];
+        ];
+    sizes = [ (1, dt, n); (2, Dtype.Float64, 1) ];
+  }
+
+(* Vectors of 8, each lane of which is an element loaded alone, [stride] apart,
+   and written over with 7 once they all are if [stored]. *)
+let gathered ?(stored = false) dt ~stride =
+  let n = 8 in
+  let i = range 3 and x = buffer 1 (3 * n * stride) dt in
+  let place k =
+    let first = Ops.mul i (Ops.int (n * stride)) in
+    Ops.add first (Ops.int (k * stride))
+  in
+  let lanes = List.init n (fun k -> Ops.load (at x (place k)) []) in
+  let out =
+    Ops.v Shrink ~src:[ buffer 0 (3 * n) dt; Ops.mul i (Ops.int n); i32 n ]
+  in
+  let over k =
+    let seven = Ops.const ~dtype:dt (of_int dt 7 :> Dtype.const) in
+    Ops.store (at (Ops.after x lanes) (place k)) seven
+  in
+  let stores = if stored then List.init n over else [] in
+  {
+    name =
+      Format.asprintf "every %d of %a gathered%s" stride Dtype.pp dt
+        (if stored then ", then written over" else "");
+    sink =
+      sink "gathered"
+        [
+          Ops.end_
+            (Ops.group (stores @ [ Ops.store out (Shape.stack lanes) ]))
+            [ i ];
+        ];
+    sizes = [ (1, dt, 3 * n * stride) ];
+  }
+
+(* Each lane of a vector of 8, repeated and added to it, where the vector's
+   buffer is written over in the kernel if [stored]. *)
+let repeated dt ~stored =
+  let n = 8 in
+  let x = Ops.load (elements 1 dt n) [] in
+  let row k = Shape.stack (List.init n (fun _ -> Ops.index x [ i32 k ])) in
+  let sum = List.fold_left Ops.add x (List.init n row) in
+  let copy = Ops.store (elements 0 dt n) sum in
+  let over =
+    let at =
+      Ops.v Shrink ~src:[ Ops.after (buffer 1 n dt) [ copy ]; i32 0; i32 n ]
+    in
+    Ops.store at (Ops.add x x)
+  in
+  {
+    name =
+      Format.asprintf "lanes of %a repeated%s" Dtype.pp dt
+        (if stored then ", and written over" else "");
+    sink = sink "repeated" (if stored then [ over ] else [ copy ]);
+    sizes = [ (1, dt, n) ];
+  }
+
+(* A loop whose trips are 3 where a float is below 1, and 5 elsewhere, each
+   adding one. *)
+let trips_by_a_float =
+  let x = at (buffer 1 1 Float32) (Ops.int 0) in
+  let trips = Ops.where (Ops.lt x (like x 1)) (i32 3) (i32 5) in
+  let i = Ops.range ~axis_type:Loop ~dtype:Int32 (Sym trips) [ 0 ] in
+  {
+    name = "a loop whose trips a comparison of floats gives";
+    sink =
+      sink "trips"
+        [
+          Ops.end_
+            (Ops.store (at (buffer 0 5 Int32) i) (Ops.add i (i32 1)))
+            [ i ];
+        ];
+    sizes = [ (1, Dtype.Float32, 1) ];
+  }
+
 (* A constant stored in every third element. *)
 let constant dt =
   let i = range 5 and x = of_int dt (-3) in
@@ -639,6 +862,19 @@ let kernels =
         column_sums Float32 ~rows:8 ~columns:6 ~terms:4;
         product_of_rows;
       ];
+      List.concat_map
+        (fun dt ->
+          [
+            gathered dt ~stride:1;
+            gathered dt ~stride:3;
+            gathered dt ~stride:3 ~stored:true;
+          ])
+        Dtype.[ Int8; Uint8; Int16; Int32; Float16; Float32 ];
+      List.map by_a_lone_comparison Dtype.[ Float32; Float64; Int16; Uint8 ];
+      List.concat_map
+        (fun dt -> [ repeated dt ~stored:false; repeated dt ~stored:true ])
+        Dtype.[ Float32; Float64; Float16; Int32 ];
+      [ trips_by_a_float ];
       [
         by_comparisons Float64 Float32 [ First 0; First 3; Second 6; Second 7 ];
         by_comparisons Float32 Float64 [ First 6; First 7; Second 0; Second 3 ];
@@ -860,18 +1096,19 @@ let lines s = List.map String.trim (String.split_on_char '\n' s)
 let innermost s =
   let jumped_to l =
     match String.split_on_char ' ' l with
-    | "jmp" :: rest -> Some (List.nth rest (List.length rest - 1) ^ ":")
+    | j :: rest when String.starts_with ~prefix:"j" j ->
+        Some (List.nth rest (List.length rest - 1) ^ ":")
     | _ -> None
   in
+  (* [last]: the lines since the last jump back, reversed. *)
   let rec loops last = function
     | [] -> []
     | l :: rest -> (
         match jumped_to l with
-        | None -> loops (l :: last) rest
-        | Some label ->
-            let body = List.take_while (( <> ) label) last in
-            let whole = List.length body < List.length last in
-            (if whole then [ List.rev body ] else []) @ loops [] rest)
+        | Some label when List.mem label last ->
+            List.rev (List.take_while (( <> ) label) last) :: loops [] rest
+        | Some label when not (List.mem label rest) -> loops [] rest
+        | _ -> loops (l :: last) rest)
   in
   loops [] (lines s)
 
@@ -1083,17 +1320,15 @@ let () =
                            mov     rsi, qword ptr [r8 + 8]
                            mov     r8, qword ptr [r8 + 16]
                            mov     edi, 0
-                   .L0:
                            cmp     edi, r11d
-                           jge     .L1
+                           jge     .L0
+                   .L1:
                            mov     rcx, r10
                            add     ecx, edi
                            imul    ebx, ecx, 192
                            imul    ecx, ecx, 54
                            mov     ebp, 0
                    .L2:
-                           cmp     ebp, 2
-                           jge     .L3
                            mov     r12, rbp
                            shl     r12d, 4
                            vmovups ymm1, ymm0
@@ -1109,9 +1344,7 @@ let () =
                            vmovups ymm11, ymm0
                            vmovups ymm12, ymm0
                            mov     r13d, 0
-                   .L4:
-                           cmp     r13d, 9
-                           jge     .L5
+                   .L3:
                            mov     r14, rcx
                            add     r14d, r13d
                            movsxd  r14, r14d
@@ -1140,8 +1373,9 @@ let () =
                            vfmadd231ps ymm11, ymm13, ymm14
                            vfmadd231ps ymm12, ymm13, ymm15
                            add     r13d, 1
-                           jmp     .L4
-                   .L5:
+                           cmp     r13d, 9
+                           jl      .L3
+                   .L4:
                            mov     r13, rbx
                            add     r13d, r12d
                            movsxd  r12, r13d
@@ -1158,11 +1392,13 @@ let () =
                            vmovups ymmword ptr [r9 + 4*r12 + 640], ymm11
                            vmovups ymmword ptr [r9 + 4*r12 + 672], ymm12
                            add     ebp, 1
-                           jmp     .L2
-                   .L3:
+                           cmp     ebp, 2
+                           jl      .L2
+                   .L5:
                            add     edi, 1
-                           jmp     .L0
-                   .L1:
+                           cmp     edi, r11d
+                           jl      .L1
+                   .L0:
                            mov     rbx, qword ptr [rsp]
                            mov     rbp, qword ptr [rsp + 8]
                            mov     r12, qword ptr [rsp + 16]
@@ -1177,54 +1413,55 @@ let () =
                  recorded scalars
                  @@ __POS_OF__
                       {|
-                       mov     rax, rsp
-                       sub     rsp, 32
-                       and     rsp, -32
-                       mov     qword ptr [rsp + 24], rax
-                       mov     qword ptr [rsp], rbx
-                       mov     qword ptr [rsp + 8], rbp
-                       mov     qword ptr [rsp + 16], r12
-                       mov     r8, rdi
-                       mov     r9, qword ptr [r8]
-                       mov     r10, rsi
-                       mov     r11d, dword ptr [r8 + 28]
-                       movsxd  r11, r11d
-                       mov     rsi, rdx
-                       cmp     rsi, r11
-                       cmovl   r11, rsi
-                       sub     r11d, r10d
-                       mov     rsi, qword ptr [r8 + 16]
-                       mov     r8, qword ptr [r8 + 8]
-                       mov     edi, 3
-                       mov     ecx, 0
-               .L0:
-                       cmp     ecx, r11d
-                       jge     .L1
-                       mov     rbx, r10
-                       add     ebx, ecx
-                       movsxd  rbx, ebx
-                       mov     ebp, dword ptr [rsi + 4*rbx]
-                       mov     r12d, dword ptr [r8 + 4*rbx]
-                       cmp     r12d, ebp
-                       cmovl   ebp, r12d
-                       mov     rax, rbp
-                       mov     rdx, rax
-                       sar     edx, 31
-                       idiv    eax, edi
-                       mov     rbp, rax
-                       vmovd   xmm0, ebp
-                       vcvtdq2pd xmm0, xmm0
-                       vmovsd  qword ptr [r9 + 8*rbx], xmm0
-                       add     ecx, 1
-                       jmp     .L0
-               .L1:
-                       mov     rbx, qword ptr [rsp]
-                       mov     rbp, qword ptr [rsp + 8]
-                       mov     r12, qword ptr [rsp + 16]
-                       mov     rsp, qword ptr [rsp + 24]
-                       vzeroupper
-                       ret
-               |});
+                           mov     rax, rsp
+                           sub     rsp, 32
+                           and     rsp, -32
+                           mov     qword ptr [rsp + 24], rax
+                           mov     qword ptr [rsp], rbx
+                           mov     qword ptr [rsp + 8], rbp
+                           mov     qword ptr [rsp + 16], r12
+                           mov     r8, rdi
+                           mov     r9, qword ptr [r8]
+                           mov     r10, rsi
+                           mov     r11d, dword ptr [r8 + 28]
+                           movsxd  r11, r11d
+                           mov     rsi, rdx
+                           cmp     rsi, r11
+                           cmovl   r11, rsi
+                           sub     r11d, r10d
+                           mov     rsi, qword ptr [r8 + 16]
+                           mov     r8, qword ptr [r8 + 8]
+                           mov     edi, 3
+                           mov     ecx, 0
+                           cmp     ecx, r11d
+                           jge     .L0
+                   .L1:
+                           mov     rbx, r10
+                           add     ebx, ecx
+                           movsxd  rbx, ebx
+                           mov     ebp, dword ptr [rsi + 4*rbx]
+                           mov     r12d, dword ptr [r8 + 4*rbx]
+                           cmp     r12d, ebp
+                           cmovl   ebp, r12d
+                           mov     rax, rbp
+                           mov     rdx, rax
+                           sar     edx, 31
+                           idiv    eax, edi
+                           mov     rbp, rax
+                           vmovd   xmm0, ebp
+                           vcvtdq2pd xmm0, xmm0
+                           vmovsd  qword ptr [r9 + 8*rbx], xmm0
+                           add     ecx, 1
+                           cmp     ecx, r11d
+                           jl      .L1
+                   .L0:
+                           mov     rbx, qword ptr [rsp]
+                           mov     rbp, qword ptr [rsp + 8]
+                           mov     r12, qword ptr [rsp + 16]
+                           mov     rsp, qword ptr [rsp + 24]
+                           vzeroupper
+                           ret
+                   |});
              test "of a loop and an address past 32 bits" (fun () ->
                  recorded far
                  @@ __POS_OF__
@@ -1234,15 +1471,16 @@ let () =
                            movabs  r9, 4294967296
                            mov     r10d, 2147483648
                            mov     r11d, 0
-                   .L0:
                            cmp     r11, r9
-                           jge     .L1
+                           jge     .L0
+                   .L1:
                            mov     rsi, r11
                            add     rsi, r10
                            mov     byte ptr [r8 + rsi], 1
                            add     r11, 1
-                           jmp     .L0
-                   .L1:
+                           cmp     r11, r9
+                           jl      .L1
+                   .L0:
                            ret
                    |});
            ];

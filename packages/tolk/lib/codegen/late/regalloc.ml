@@ -341,33 +341,18 @@ let merge_copies (isa : Isa.t) lines =
 (* The scan *)
 
 (* Counts as a register's mentions the lines that read or write it, by which the
-   scan orders evictions. The end of the outermost loop that starts after a
-   write and mentions it is one too: what the next trip reads is wanted sooner
-   than what no trip does. *)
+   scan orders evictions. The end of each loop that reads it before writing it
+   is one too: what the next trip reads is wanted sooner than what no trip
+   does. *)
 let count_mentions lines =
-  let module Starts = Map.Make (Int) in
-  (* The ends of the loops after the line reached, outermost ones, by their
-     starts. *)
-  let after = ref Starts.empty in
-  for i = Array.length lines - 1 downto 0 do
-    let l = lines.(i) in
-    let defs = defs l in
+  let read_first = read_first lines in
+  let count i l =
     let mention r = r.mentions <- Lines.add i r.mentions in
-    List.iter mention defs;
+    List.iter mention (defs l);
     List.iter mention (uses l);
-    let reach_end r =
-      let last = Lines.max_elt r.mentions in
-      match Starts.find_last_opt (fun first -> first <= last) !after with
-      | Some (_, e) when last < e -> r.mentions <- Lines.add e r.mentions
-      | _ -> ()
-    in
-    List.iter reach_end defs;
-    let start loop =
-      let _, _, later = Starts.split loop.last !after in
-      after := Starts.add i loop.last later
-    in
-    Option.iter start l.opens
-  done
+    List.iter mention read_first.(i)
+  in
+  Array.iteri count lines
 
 (* The physical register of each register a line reads and of each it writes,
    and the registers filled before the line, in order. *)
@@ -375,12 +360,15 @@ type allocated = {
   mutable read : (register * t) list;
   mutable written : (register * t) list;
   mutable filled : (register * t) list;
+  mutable in_slot : (register * int) option;
+      (* the one read from its slot, and which operand it is *)
 }
 
 let scan (isa : Isa.t) ctx lines =
   let n = Array.length lines in
   let result =
-    Array.init n (fun _ -> { read = []; written = []; filled = [] })
+    Array.init n (fun _ ->
+        { read = []; written = []; filled = []; in_slot = None })
   in
   (* The register in each physical one, and those with a slot. *)
   let held = Tbl.create 64 and spilled = ref [] in
@@ -398,6 +386,14 @@ let scan (isa : Isa.t) ctx lines =
     end
   in
 
+  (* Until which line the register [r] is wanted from line [i] on, and until
+     which what [p] holds is: one that is not live is wanted less than any that
+     is, and one that no line mentions less still. *)
+  let wanted r i = if is_in i r.live then next r i else n + next r i in
+  let until i p =
+    Option.fold (Tbl.find_opt held p) ~none:(2 * n) ~some:(fun r -> wanted r i)
+  in
+
   (* The one of [choices] that holds no register mentioned from line [i] on,
      [preferred] if it is one, or else one whose register is not live, or else
      any: each time the one mentioned furthest, and of equals the first. What it
@@ -405,11 +401,7 @@ let scan (isa : Isa.t) ctx lines =
      what is read next may have been written before the eviction, or after it in
      a loop that runs no trip. *)
   let take i ?preferred choices =
-    let until p =
-      match Tbl.find_opt held p with
-      | None -> 2 * n
-      | Some r -> if is_in i r.live then next r i else n + next r i
-    in
+    let until = until i in
     let further (p0, u0) p =
       let u = until p in
       if u > u0 then (p, u) else (p0, u0)
@@ -441,10 +433,29 @@ let scan (isa : Isa.t) ctx lines =
     let now = result.(i) in
     let order r = (List.length r.choices, r.id) in
     let in_order r0 r1 = Stdlib.compare (order r0) (order r1) in
+    let roots = List.map (Option.map root) l.operands in
+    (* An operand that no register holds is read from its slot, if the
+       instruction can, where each register it could take holds one wanted
+       before it is again. *)
+    let in_slot r choices =
+      let is_it k s = if Option.exists (( == ) r) s then Some k else None in
+      let again = wanted r (i + 1) in
+      match List.filter_map Fun.id (List.mapi is_it roots) with
+      | [ k ]
+        when Option.is_none now.in_slot
+             && Option.is_some (isa.from_slot l.node k)
+             && List.for_all (fun p -> until i p <= again) choices ->
+          Some (r, k)
+      | _ -> None
+    in
     let operand r =
-      let taken = List.map snd now.read in
-      if Option.is_none r.real then fill i r (without taken r.choices);
-      now.read <- (r, Option.get r.real) :: now.read
+      let choices = without (List.map snd now.read) r.choices in
+      let slot = if Option.is_none r.real then in_slot r choices else None in
+      if Option.is_some slot then now.in_slot <- slot
+      else begin
+        if Option.is_none r.real then fill i r choices;
+        now.read <- (r, Option.get r.real) :: now.read
+      end
     in
     List.iter operand (List.sort_uniq in_order (uses l))
   in
@@ -543,12 +554,13 @@ let allocate (isa : Isa.t) ctx nodes =
   count_mentions lines;
   let allocated = scan isa ctx lines in
   let rewrite i u =
-    let l = lines.(i) and { read; written; filled } = allocated.(i) in
+    let l = lines.(i) and { read; written; filled; in_slot } = allocated.(i) in
     let real r = List.assq (root r) written in
     let operand held s =
       match held with
-      | Some r -> cast (List.assq (root r) read) (dtype s)
-      | None -> s
+      | Some r when List.mem_assq (root r) read ->
+          cast (List.assq (root r) read) (dtype s)
+      | _ -> s
     in
     let on_registers u =
       let operands = List.map2 operand l.operands (src_without_body u) in
@@ -559,6 +571,7 @@ let allocate (isa : Isa.t) ctx nodes =
       | _ -> replace u ~src:(body u :: operands)
     in
     let slot r = Option.get r.slot in
+    let from_slot u (r, k) = Option.get (isa.from_slot u k) (slot r) in
     let fills = List.map (fun (r, p) -> isa.fill (slot r) p) filled in
     let spill r = Option.map (fun slot -> isa.spill slot (real r)) r.slot in
     let is_call = is Op.Call u in
@@ -566,6 +579,7 @@ let allocate (isa : Isa.t) ctx nodes =
       Some (List.hd (src_without_body u), [ l.node ])
     else
       let u = if is_call then on_registers u else u in
+      let u = Option.fold in_slot ~none:u ~some:(from_slot u) in
       Some (u, fills @ (u :: List.filter_map spill (defs l)))
   in
   Linearizer.rewrite_lines rewrite nodes

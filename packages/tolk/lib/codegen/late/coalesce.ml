@@ -179,7 +179,8 @@ let base_and_offset idx =
    groups of its accesses; in [read], the loads of 16-bit floats and of bytes
    read other than as the value a store puts in shared memory, since those
    copied there may merge further; in [apart], the loads of bytes and the register
-   memory a computation reads one lane at a time. *)
+   memory a computation reads one lane at a time. The groups leave out the loads
+   that fill whole registers ({!note_fills}). *)
 type survey = { groups : group list; read : unit Tbl.t; apart : unit Tbl.t }
 
 (* Records in [read] each load of 16-bit floats or bytes that [u] reads other
@@ -220,6 +221,33 @@ let read_apart apart u =
             Tbl.replace apart s ())
       (src u)
 
+(* Records in [filling] each float that [u] reads into every lane of a register
+   of [bytes], and in [others] each that it reads otherwise. A machine loads one
+   element into every lane as it loads a vector, where a lane of a loaded vector
+   takes a shuffle for each register it fills. An operation on vectors reads an
+   element for all its lanes as a scalar, and for some as a stack that repeats
+   it. *)
+let note_fills ~bytes filling others u =
+  let note tbl s =
+    if op s = Op.Load && Dtype.is_float (dtype s) then Tbl.replace tbl s ()
+  in
+  let rec by_register = function
+    | [] -> ()
+    | s :: _ as lanes ->
+        let n = bytes / Dtype.itemsize (dtype s) in
+        let held = List.take n lanes in
+        let fills =
+          List.compare_length_with held 1 > 0 && List.for_all (( == ) s) held
+        in
+        List.iter (note (if fills then filling else others)) held;
+        by_register (List.drop n lanes)
+  in
+  match op u with
+  | Op.After -> ()
+  | Op.Stack -> by_register (src u)
+  | _ when is_elementwise u && shape u <> [] -> List.iter (note filling) (src u)
+  | _ -> List.iter (note others) (src u)
+
 (* The depth of a node is the greatest pair, in lexicographic order, of counts
    of global and of shared stores on a chain it waits on, itself included.
    Accesses merge only at one depth, a global access counting global stores
@@ -230,10 +258,14 @@ let survey (r : Renderer.t) sink =
   let groups = ref [] in
   let depths = Tbl.create 16 in
   let read = Tbl.create 16 and apart = Tbl.create 16 in
+  let filling = Tbl.create 16 and others = Tbl.create 16 in
   let depth_of u = Option.value (Tbl.find_opt depths u) ~default:(0, 0) in
   let visit u =
     if r.half8 || r.byte_words then note_reads read u;
     read_apart apart u;
+    (match (r.isa, r.registers) with
+    | Some _, Some { bytes; _ } -> note_fills ~bytes filling others u
+    | _ -> ());
     let waits =
       List.fold_left (fun d s -> max d (depth_of s)) (0, 0) (src_without_body u)
     in
@@ -264,7 +296,17 @@ let survey (r : Renderer.t) sink =
     end
   in
   List.iter visit (toposort ~calls:Skip sink);
-  { groups = groups_of groups; read; apart }
+  (* A gated load selects its address, which one access does once. *)
+  let merging g =
+    let merges u = Tbl.mem others u || not (Tbl.mem filling u) in
+    let merging (o, us) =
+      match List.filter merges us with [] -> None | us -> Some (o, us)
+    in
+    if is_literal g.key.valid then
+      { g with offsets = List.filter_map merging g.offsets }
+    else g
+  in
+  { groups = List.map merging (groups_of groups); read; apart }
 
 (* Lengths *)
 

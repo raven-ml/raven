@@ -1,8 +1,14 @@
 open Windtrap
 open Tolk
 
-(* The lines of encodings.txt. Every row has one, and the first row of each
-   shape has one for each edge of each operand, the others held. *)
+(* The lines of encodings.txt. Every row has one, as has its form on memory, and
+   the first row of each shape has one for each edge of each operand, the others
+   held. *)
+
+let rows =
+  List.concat_map
+    (fun row -> row :: Option.to_list (X86.on_memory row))
+    X86.rows
 
 (* A register for each place of an operand, so that two exchanged show. *)
 let number i = List.nth [ 1; 2; 3; 6 ] i
@@ -113,7 +119,7 @@ let lines =
     @ if takes_label row then [ of_label 0; of_label 1 ] else []
   in
   let seen = Hashtbl.create 4096 in
-  List.concat_map of_row X86.rows
+  List.concat_map of_row rows
   |> List.filter (fun line ->
       let text = line_text line in
       let fresh = not (Hashtbl.mem seen text) in
@@ -175,7 +181,7 @@ let test_bytes () = equal text (write (attested ())) (write (encodings ()))
 (* Refusals *)
 
 let row name =
-  match List.find_opt (fun (r : X86.row) -> r.name = name) X86.rows with
+  match List.find_opt (fun (r : X86.row) -> r.name = name) rows with
   | Some r -> r
   | None -> failwith ("no row " ^ name)
 
@@ -206,7 +212,7 @@ let refusals =
     ("a register for memory", refuses load [ rax; rax ]);
     ("memory for a register", refuses "add r32, r32" [ rax; at 0 ]);
     ("an integer for a register", refuses "add r32, r32" [ rax; Immediate 0L ]);
-    ("a register for a label", refuses "jmp rel32" [ rax ]);
+    ("a register for a label", refuses "jl rel32" [ rax ]);
     ("an immediate past 8 bits", refuses "shl r32, imm8" [ rax; Immediate 256L ]);
     ("one past 32", refuses "add r32, imm32" [ rax; Immediate 0x1_0000_0000L ]);
     ( "one past 32 signed, extended to 64",
@@ -223,7 +229,7 @@ let refuses_label lines () =
       | _ -> false)
     (fun () -> X86.assemble lines)
 
-let jmp = X86.Ins (row "jmp rel32", [ Label 3 ])
+let jump = X86.Ins (row "jl rel32", [ Label 3 ])
 
 let names () =
   let names = List.map (fun (r : X86.row) -> r.name) X86.rows in
@@ -236,7 +242,8 @@ let reads_destination (row : X86.row) =
   | ("add" | "or" | "and" | "sub" | "xor" | "imul"), 2 -> true
   | "neg", 1 -> true
   | ("shl" | "shr" | "sar" | "div" | "idiv"), 2 -> true
-  | ("cmovb" | "cmove" | "cmovne" | "cmovl"), 2 -> true
+  | ("cmovb" | "cmovae" | "cmove" | "cmovne" | "cmovl" | "cmovge"), 2 -> true
+  | ("vfmadd213ss" | "vfmadd213sd" | "vfmadd213ps" | "vfmadd213pd"), 3 -> true
   | ("vfmadd231ss" | "vfmadd231sd" | "vfmadd231ps" | "vfmadd231pd"), 3 -> true
   | _ -> false
 
@@ -266,7 +273,7 @@ let test_print () =
          Ins (row "vaddps ymm, ymm, ymm", [ x; x; vector 9 ]);
          Ins (row "vmovups m256, ymm", [ a; x ]);
          Ins (row "lea r64, m", [ Register 8; at 4 ~disp:(-8) ]);
-         Ins (row "jmp rel32", [ Label 0 ]);
+         Ins (row "jl rel32", [ Label 0 ]);
          Mark 1;
          Ins (row "lea r64, m", [ Register 8; Label 2 ]);
          Ins (row "ret", []);
@@ -283,7 +290,7 @@ let test_print () =
             vaddps  ymm0, ymm0, ymm9
             vmovups ymmword ptr [rcx + 4*r8 + 32], ymm0
             lea     r8, [rsp - 8]
-            jmp     .L0
+            jl      .L0
     .L1:
             lea     r8, [rip + .L2]
             ret
@@ -311,7 +318,7 @@ let () =
          group "assemble refuses"
            (List.map (fun (name, f) -> test name f) refusals
            @ [
-               test "a jump to a label placed nowhere" (refuses_label [ jmp ]);
+               test "a jump to a label placed nowhere" (refuses_label [ jump ]);
                test "a label placed twice"
                  (refuses_label [ X86.Mark 3; X86.Mark 3 ]);
              ]);

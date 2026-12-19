@@ -26,6 +26,8 @@ type prefix =
   | Legacy of int
   | Vex of { pp : int; map : int; w : bool; l : bool }
 
+type source = { bits : int; commutes : bool }
+
 type row = {
   name : string;
   mnemonic : string;
@@ -34,6 +36,7 @@ type row = {
   prefix : prefix;
   opcode : int;
   digit : int;
+  reads : source option;
 }
 
 let kind_name = function
@@ -51,7 +54,7 @@ let row ~tied ~digit prefix mnemonic opcode operands =
     | [] -> mnemonic
     | _ -> mnemonic ^ " " ^ String.concat ", " (List.map kind_name operands)
   in
-  { name; mnemonic; operands; tied; prefix; opcode; digit }
+  { name; mnemonic; operands; tied; prefix; opcode; digit; reads = None }
 
 (* An instruction without VEX, on operands of its first operand's width. *)
 let legacy ?(tied = false) ?(digit = 0) mnemonic opcode operands =
@@ -76,6 +79,10 @@ let vex ?(tied = false) ?(digit = 0) ?(pp = p66) ?(map = m0f) ?(w = false)
   in
   let l = List.exists (function V (256, _) -> true | _ -> false) operands in
   row ~tied ~digit (Vex { pp; map; w; l }) mnemonic opcode operands
+
+(* [row], whose register in ModRM's [rm] may be [bits] of memory instead. *)
+let reading ?(commutes = false) bits row =
+  { row with reads = Some { bits; commutes } }
 
 (* A family is the rows of one instruction, each under what tells it apart: a
    width in bits, a condition. A key it lacks has no instruction here. *)
@@ -179,12 +186,27 @@ let shlx = shift "shlx" p66
 let sarx = shift "sarx" pf3
 let shrx = shift "shrx" pf2
 
+(* A rotation right. *)
+let rorx =
+  family words (fun w ->
+      vex ~pp:pf2 ~map:m0f3a "rorx" 0xf0
+        [ R (w, Reg); R (w, Rm); Imm (8, Whole) ])
+
 (* A condition on the flags of a compare: less unsigned, equal, different, less
-   signed, and not less signed. *)
-type condition = B | E | Ne | L | Ge
+   signed, and the two not less. *)
+type condition = B | E | Ne | L | Ae | Ge
+
+let opposite = function
+  | B -> Ae
+  | Ae -> B
+  | E -> Ne
+  | Ne -> E
+  | L -> Ge
+  | Ge -> L
 
 let condition = function
   | B -> ("b", 0x2)
+  | Ae -> ("ae", 0x3)
   | E -> ("e", 0x4)
   | Ne -> ("ne", 0x5)
   | L -> ("l", 0xc)
@@ -197,7 +219,7 @@ let set =
 
 let cmov =
   family
-    (pairs [ B; E; Ne; L ] words)
+    (pairs [ B; Ae; E; Ne; L; Ge ] words)
     (fun (c, w) ->
       let name, code = condition c in
       legacy ~tied:true ("cmov" ^ name) (0x0f40 + code)
@@ -208,7 +230,6 @@ let jump =
       let name, code = condition c in
       legacy ("j" ^ name) (0x0f80 + code) [ Target ])
 
-let jmp = legacy "jmp" 0xe9 [ Target ]
 let ret = legacy "ret" 0xc3 []
 let vzeroupper = vex ~pp:np "vzeroupper" 0x77 []
 
@@ -260,38 +281,50 @@ let typed mnemonic ((elt, _) as t) =
 
 let float_pp = function 32, 32 -> pf3 | 64, 64 -> pf2 | 32, _ -> np | _ -> p66
 
-let floats mnemonic opcode =
+let floats ?commutes mnemonic opcode =
   family float_types (fun t ->
-      vex ~pp:(float_pp t) (typed mnemonic t) opcode (rvm (width t)))
+      vex ~pp:(float_pp t) (typed mnemonic t) opcode (rvm (width t))
+      |> reading ?commutes (snd t))
 
-let vadd = floats "vadd" 0x58
-let vmul = floats "vmul" 0x59
+let vadd = floats ~commutes:true "vadd" 0x58
+let vmul = floats ~commutes:true "vmul" 0x59
 let vsub = floats "vsub" 0x5c
 let vdiv = floats "vdiv" 0x5e
+
+(* [d, a, b] is [a] where it is below [b], or above it, and [b] elsewhere, on a
+   NaN and on two zeros too. *)
+let vmin = floats "vmin" 0x5d
+let vmax = floats "vmax" 0x5f
 
 (* On one element these take the rest of the register from a second operand. *)
 let unary t = if scalar t then rvm 128 else rm (width t)
 
 let vsqrt =
   family float_types (fun t ->
-      vex ~pp:(float_pp t) (typed "vsqrt" t) 0x51 (unary t))
+      vex ~pp:(float_pp t) (typed "vsqrt" t) 0x51 (unary t) |> reading (snd t))
 
 let vround =
   family float_types (fun ((elt, _) as t) ->
       let opcode = if elt = 32 then 0x08 else 0x09 in
       let opcode = if scalar t then opcode + 2 else opcode in
-      vex ~map:m0f3a (typed "vround" t) opcode (unary t @ [ imm8 ]))
+      vex ~map:m0f3a (typed "vround" t) opcode (unary t @ [ imm8 ])
+      |> reading (snd t))
 
 let vcmp =
   family float_types (fun t ->
-      vex ~pp:(float_pp t) (typed "vcmp" t) 0xc2 (rvm (width t) @ [ imm8 ]))
+      vex ~pp:(float_pp t) (typed "vcmp" t) 0xc2 (rvm (width t) @ [ imm8 ])
+      |> reading (snd t))
 
-(* [d, a, b]: [d = a * b + d]. *)
-let vfmadd231 =
+let fused ?commutes mnemonic opcode =
   family float_types (fun ((elt, _) as t) ->
-      let opcode = if scalar t then 0xb9 else 0xb8 in
-      vex ~tied:true ~map:m0f38 ~w:(elt = 64) (typed "vfmadd231" t) opcode
-        (rvm (width t)))
+      let opcode = if scalar t then opcode + 1 else opcode in
+      vex ~tied:true ~map:m0f38 ~w:(elt = 64) (typed mnemonic t) opcode
+        (rvm (width t))
+      |> reading ?commutes (snd t))
+
+(* [d, a, b]: [d = a * b + d], and [d = a * d + b]. *)
+let vfmadd231 = fused ~commutes:true "vfmadd231" 0xb8
+let vfmadd213 = fused "vfmadd213" 0xa8
 
 (* Conversions. Those between a general register and a float take the float's
    width, then the register's. *)
@@ -332,7 +365,9 @@ let vcvtt2si =
 (* Integers, by the bits of an element and those of the vector. *)
 
 let letter = function 8 -> "b" | 16 -> "w" | 32 -> "d" | _ -> "q"
-let on_vectors row = family vectors (fun v -> row (rvm v))
+
+let on_vectors ?commutes row =
+  family vectors (fun v -> reading ?commutes v (row (rvm v)))
 
 (* A family with an opcode for each width of elements. *)
 let by_element opcodes row =
@@ -341,27 +376,35 @@ let by_element opcodes row =
   in
   List.concat_map of_element opcodes
 
-let ints ?map mnemonic opcodes =
+let ints ?commutes ?map mnemonic opcodes =
   by_element opcodes (fun elt opcode v ->
-      vex ?map (mnemonic ^ letter elt) opcode (rvm v))
+      reading ?commutes v (vex ?map (mnemonic ^ letter elt) opcode (rvm v)))
 
-let vpadd = ints "vpadd" [ (8, 0xfc); (16, 0xfd); (32, 0xfe); (64, 0xd4) ]
+let vpadd =
+  ints ~commutes:true "vpadd" [ (8, 0xfc); (16, 0xfd); (32, 0xfe); (64, 0xd4) ]
+
 let vpsub = ints "vpsub" [ (8, 0xf8); (16, 0xf9); (32, 0xfa); (64, 0xfb) ]
-let vpmullw = on_vectors (vex "vpmullw" 0xd5)
-let vpmulld = on_vectors (vex ~map:m0f38 "vpmulld" 0x40)
+let vpmullw = on_vectors ~commutes:true (vex "vpmullw" 0xd5)
+let vpmulld = on_vectors ~commutes:true (vex ~map:m0f38 "vpmulld" 0x40)
+
+(* [d, a, b]: in each 64 bits, the product of the low 32 of [a] and [b]. *)
+let vpmuludq = on_vectors ~commutes:true (vex "vpmuludq" 0xf4)
 
 (* The compares of 64-bit integers came later, in another map. *)
 let vpcmpeq =
-  ints "vpcmpeq" [ (8, 0x74); (16, 0x75); (32, 0x76) ]
-  @ ints ~map:m0f38 "vpcmpeq" [ (64, 0x29) ]
+  ints ~commutes:true "vpcmpeq" [ (8, 0x74); (16, 0x75); (32, 0x76) ]
+  @ ints ~commutes:true ~map:m0f38 "vpcmpeq" [ (64, 0x29) ]
 
 let vpcmpgt =
   ints "vpcmpgt" [ (8, 0x64); (16, 0x65); (32, 0x66) ]
   @ ints ~map:m0f38 "vpcmpgt" [ (64, 0x37) ]
 
-let vpand = on_vectors (vex "vpand" 0xdb)
-let vpor = on_vectors (vex "vpor" 0xeb)
-let vpxor = on_vectors (vex "vpxor" 0xef)
+let vpand = on_vectors ~commutes:true (vex "vpand" 0xdb)
+
+(* [d, a, b]: the bits of [b] that [a] lacks. *)
+let vpandn = on_vectors (vex "vpandn" 0xdf)
+let vpor = on_vectors ~commutes:true (vex "vpor" 0xeb)
+let vpxor = on_vectors ~commutes:true (vex "vpxor" 0xef)
 
 let vshift_imm mnemonic digit opcodes =
   by_element opcodes (fun elt opcode v ->
@@ -375,7 +418,8 @@ let vpsll_imm = vshift_imm "vpsll" 6 [ (16, 0x71); (32, 0x72); (64, 0x73) ]
 (* By a count for each element. *)
 let vshift mnemonic opcode elts =
   family (pairs elts vectors) (fun (elt, v) ->
-      vex ~map:m0f38 ~w:(elt = 64) (mnemonic ^ letter elt) opcode (rvm v))
+      vex ~map:m0f38 ~w:(elt = 64) (mnemonic ^ letter elt) opcode (rvm v)
+      |> reading v)
 
 let vpsrlv = vshift "vpsrlv" 0x45 [ 32; 64 ]
 let vpsrav = vshift "vpsrav" 0x46 [ 32 ]
@@ -385,7 +429,7 @@ let vpsllv = vshift "vpsllv" 0x47 [ 32; 64 ]
    by bytes. *)
 let blend mnemonic opcode =
   family vectors (fun v ->
-      vex ~map:m0f3a mnemonic opcode (rvm v @ [ V (v, Is4) ]))
+      reading v (vex ~map:m0f3a mnemonic opcode (rvm v @ [ V (v, Is4) ])))
 
 let vblendvps = blend "vblendvps" 0x4a
 let vpblendvb = blend "vpblendvb" 0x4c
@@ -429,6 +473,13 @@ let vpextr =
         let opcode = if elt = 8 then 0x14 else 0x16 in
         vex ~map:m0f3a mnemonic opcode [ R (w, Rm); V (128, Reg); imm8 ])
 
+(* An element from memory, beside those of a register. *)
+let vpinsr =
+  let row elt = [ V (128, Reg); V (128, Vvvv); M elt; imm8 ] in
+  [
+    (8, vex ~map:m0f3a "vpinsrb" 0x20 (row 8)); (16, vex "vpinsrw" 0xc4 (row 16));
+  ]
+
 let vpsrldq = vex ~digit:3 "vpsrldq" 0x73 [ V (128, Vvvv); V (128, Rm); imm8 ]
 
 let vextracti128 =
@@ -442,7 +493,7 @@ let vinserti128 =
 let unpack mnemonic opcodes =
   let pair = function 8 -> "bw" | 16 -> "wd" | 32 -> "dq" | _ -> "qdq" in
   by_element opcodes (fun elt opcode v ->
-      vex (mnemonic ^ pair elt) opcode (rvm v))
+      reading v (vex (mnemonic ^ pair elt) opcode (rvm v)))
 
 let vpunpckl =
   unpack "vpunpckl" [ (8, 0x60); (16, 0x61); (32, 0x62); (64, 0x6c) ]
@@ -450,10 +501,12 @@ let vpunpckl =
 let vpunpckh =
   unpack "vpunpckh" [ (8, 0x68); (16, 0x69); (32, 0x6a); (64, 0x6d) ]
 
-let vpshufd = family vectors (fun v -> vex "vpshufd" 0x70 (rm v @ [ imm8 ]))
+let vpshufd =
+  family vectors (fun v -> reading v (vex "vpshufd" 0x70 (rm v @ [ imm8 ])))
 
 let vshufps =
-  family vectors (fun v -> vex ~pp:np "vshufps" 0xc6 (rvm v @ [ imm8 ]))
+  family vectors (fun v ->
+      reading v (vex ~pp:np "vshufps" 0xc6 (rvm v @ [ imm8 ])))
 
 let rows =
   let all families = List.concat_map (List.map snd) families in
@@ -465,28 +518,40 @@ let rows =
       all [ add; or_; and_; sub; xor; cmp ];
       all [ add_imm; or_imm; and_imm; sub_imm; xor_imm; cmp_imm ];
       all [ imul; imul_imm; neg; div; idiv ];
-      all [ shl_imm; shr_imm; sar_imm; shlx; sarx; shrx ];
+      all [ shl_imm; shr_imm; sar_imm; shlx; sarx; shrx; rorx ];
       all [ set; jump ];
       all [ cmov ];
-      [ jmp; ret; vzeroupper ];
+      [ ret; vzeroupper ];
       all [ vload; vstore; vmov_of_gpr; gpr_of_vmov ];
       [ vmov ];
-      all [ vadd; vsub; vmul; vdiv; vsqrt; vround; vcmp; vfmadd231 ];
+      all [ vadd; vsub; vmul; vdiv; vmin; vmax ];
+      all [ vsqrt; vround; vcmp; vfmadd231; vfmadd213 ];
       all [ vcvtsi2 ];
       all [ vcvtt2si ];
       [ vcvtss2sd; vcvtsd2ss ];
       all [ vcvtps2pd; vcvtpd2ps; vcvtph2ps; vcvtps2ph ];
       all [ vcvtdq2ps; vcvtdq2pd; vcvttps2dq; vcvttpd2dq ];
       all [ vpadd; vpsub; vpcmpeq; vpcmpgt ];
-      all [ vpmullw; vpmulld; vpand; vpor; vpxor ];
+      all [ vpmullw; vpmulld; vpmuludq; vpand; vpandn; vpor; vpxor ];
       all [ vpsll_imm; vpsrl_imm; vpsra_imm; vpsllv; vpsrlv; vpsrav ];
       all [ vblendvps; vpblendvb ];
       all [ vpmovsx; vpmovzx ];
       all [ vpbroadcast; vpunpckl; vpunpckh ];
       List.map snd load_broadcast;
       all [ vpextr; vpshufb; vpshufd; vshufps ];
+      all [ vpinsr ];
       [ vpsrldq; vextracti128; vinserti128 ];
     ]
+
+let is_replaced = function R (_, Rm) | V (_, Rm) -> true | _ -> false
+
+let on_memory row =
+  let on_bits { bits; _ } =
+    let operand o = if is_replaced o then M bits else o in
+    let operands = List.map operand row.operands in
+    { row with name = row.name ^ " m"; operands; reads = None }
+  in
+  Option.map on_bits row.reads
 
 (* Listings *)
 
@@ -854,13 +919,122 @@ let bits dt = 8 * Dtype.itemsize dt
 let word dt = max 32 (bits dt)
 let vector_bits b = if b <= 128 then 128 else 8 * vector_bytes
 let signed dt = Dtype.mem dt Dtype.sints
-let in_vector u = lanes u > 1 || Dtype.is_float (dtype u)
 let uint_of w = List.find (fun dt -> bits dt = w) Dtype.uints
 let sint_of w = List.find (fun dt -> bits dt = w) Dtype.sints
+
+(* The files values are computed in *)
+
+let is_bool u = Dtype.is_bool (dtype u)
+
+(* The type a comparison reads its operands at. *)
+let compared u =
+  let x = nth u 0 in
+  dtype (if Ops.is_literal x then nth u 1 else x)
+
+let compares u = Op.Set.mem (Ops.op u) Op.Set.comparison
+
+(* A comparison of floats gives a mask, and one of integers sets flags. *)
+let gives_mask u = compares u && Dtype.is_float (compared u)
+let is_register at = Option.is_some (Isa.register_of at)
+
+(* The operations through which what a value is made of is looked for. Each node
+   of a kernel is asked, so without a bound a chain would take the square of its
+   length. *)
+let followed = 16
+
+(* Whether the integer or boolean [u], alone, is computed in a vector register:
+   a comparison of floats, a float's bits, and what is made of them, so that a
+   value does not cross to a general register and back. An operand read from a
+   general register keeps it there. Only the first operand that is no constant
+   is followed, through [left] operations at most: past them the value crosses,
+   which costs little beside what they compute. *)
+let rec from_floats ?(left = followed) u =
+  let first srcs =
+    let is_held x =
+      is Op.Load x && is_register (nth x 0) && not (Dtype.is_float (dtype x))
+    in
+    match List.filter (Fun.negate Ops.is_literal) srcs with
+    | x :: rest ->
+        (not (List.exists is_held rest)) && from_floats ~left:(left - 1) x
+    | [] -> false
+  in
+  left > 0
+  && lanes u = 1
+  && (is_bool u || bits (dtype u) >= 32)
+  &&
+  match Ops.op u with
+  | Op.Bitcast -> Dtype.is_float (dtype (nth u 0))
+  | Op.After -> first [ nth u 0 ]
+  | Op.And | Op.Or | Op.Xor -> first (Ops.src u)
+  | (Op.Add | Op.Sub | Op.Shl) when not (is_bool u) -> first (Ops.src u)
+  (* AVX2 has no arithmetic shift of 64 bits. *)
+  | Op.Shr when not (dtype u = Int64) -> first [ nth u 0 ]
+  | Op.Where when List.for_all Ops.is_literal (List.tl (Ops.src u)) ->
+      first [ nth u 0 ]
+  | Op.Where -> first (List.tl (Ops.src u))
+  | _ when compares u -> gives_mask u || first (Ops.src u)
+  | _ -> false
+
+(* Whether [u] is computed in a vector register. *)
+let in_vector u = lanes u > 1 || Dtype.is_float (dtype u) || from_floats u
+
+(* The constant each lane of [x] is, if it is one. *)
+let uniform x =
+  match Ops.src x with
+  | s :: rest when is Op.Stack x && List.for_all (( == ) s) rest -> s
+  | _ -> x
+
+(* [lane_of u] is the vector and the place the scalar [u] is a lane of, if it is
+   a lane at a constant place. *)
+let lane_of u =
+  match (Ops.op u, Ops.src u) with
+  | Op.Index, [ v; k ] when lanes v > 1 && Ops.is_literal k ->
+      Some (v, Dtype.Value.to_int (Ops.vmax k))
+  | _ -> None
+
+(* The greatest power of two below [n]. *)
+let below n =
+  let rec go p = if 2 * p < n then go (2 * p) else p in
+  go 1
+
+(* The bits of what the booleans [u] are compared from, or of memory's, if their
+   masks have a width of their own: those of the first vector they are computed
+   from, looked for through [left] operations. *)
+let rec compared_width ?(left = followed) u =
+  let from = function
+    | Some x when left > 0 -> compared_width ~left:(left - 1) x
+    | _ -> None
+  in
+  match Ops.op u with
+  | Op.Load -> if is_register (nth u 0) then None else Some 8
+  | _ when compares u && not (is_bool (nth u 0)) -> Some (bits (compared u))
+  | Op.Cast -> Some (bits (dtype (nth u 0)))
+  | Op.Stack -> from (Option.map fst (List.find_map lane_of (Ops.src u)))
+  | _ ->
+      let is_whole x = lanes x = lanes u && in_vector x in
+      from (List.find_opt is_whole (Ops.src u))
+
+(* The bits of each lane of the masks that the booleans [u] are computed as:
+   those they are compared from, or the most at which [u], and each vector that
+   a stack takes lanes of, fits a register. *)
+let mask_width u =
+  let fitting n = 8 * vector_bytes / below ((2 * n) - 1) in
+  let vectors =
+    if is Op.Stack u then List.filter_map lane_of (Ops.src u) else []
+  in
+  let width = Option.value (compared_width u) ~default:32 in
+  let narrowest w (v, _) = min w (fitting (lanes v)) in
+  List.fold_left narrowest (min width (fitting (lanes u))) vectors
 
 (* Legalization *)
 
 let rule = Ops.Pattern_matcher.rule
+
+(* Whether the integer [x] has no bits but its low [w]. *)
+let fits w x =
+  let z v = Dtype.Value.to_z v in
+  Bigint.leq Bigint.zero (z (Ops.vmin x))
+  && Bigint.lt (z (Ops.vmax x)) (Bigint.shift_left Bigint.one w)
 
 (* Conversions x86-64 has no instruction for, in steps it has one for, each of
    them exact but the last. *)
@@ -891,7 +1065,24 @@ let steps =
     let open Ops.O in
     Some (Ops.where (x < edge) (signed x) (signed (x - edge) lxor top))
   in
+  (* An integer of 32 bits has an instruction, and one of 52 is the low bits of
+     a float64 of [0x1p52] and more. *)
+  let by_range u x =
+    let bounds = [ Ops.vmin x; Ops.vmax x ] in
+    let in_int32 v =
+      Dtype.Value.(Dtype.min Int32 <= v && v <= Dtype.max Int32)
+    in
+    if List.for_all in_int32 bounds then through Dtype.Int32 u x
+    else if lanes x > 1 && fits 52 x then
+      let implied = `Int (Bigint.shift_left (Bigint.of_int 0x433) 52) in
+      let x = Ops.cast x Uint64 in
+      let x = Ops.alu x Op.Or [ Shape.const_like x implied ] in
+      let x = Ops.bitcast x Float64 in
+      Some (Ops.cast Ops.O.(x - Shape.const_like x (`Float 0x1p52)) (dtype u))
+    else None
+  in
   [
+    cast floats Dtype.[ Uint32; Int64; Uint64 ] by_range;
     cast floats narrow (through Dtype.Int32);
     cast floats [ Dtype.Uint32 ] (through Dtype.Int64);
     cast floats [ Dtype.Uint64 ] from_uint64;
@@ -908,12 +1099,6 @@ let negate_bits u =
     Ops.cconst (uint_of w) (`Int (Bigint.shift_left Bigint.one (w - 1)))
   in
   Ops.bitcast Ops.O.(Ops.bitcast (nth u 0) (uint_of w) lxor sign) dt
-
-(* The constant each lane of [x] is, if it is one. *)
-let uniform x =
-  match Ops.src x with
-  | s :: rest when is Op.Stack x && List.for_all (( == ) s) rest -> s
-  | _ -> x
 
 (* The operation [u] on integers in the type's own width or the least from which
    on x86-64 computes it: no instruction multiplies or shifts lanes of 8 bits,
@@ -949,14 +1134,22 @@ let in_steps u =
   | _ -> None
 
 (* An operation in as many lanes as one register holds of the widest type it
-   reads or returns. *)
+   reads or returns, booleans being masks as wide as what they compare. One of a
+   weak type waits for its reader's, at which its constants are read. *)
 let in_registers u =
-  let bytes x = if Shape.weak x then 0 else Dtype.itemsize (dtype x) in
+  let bytes x =
+    if Shape.weak x then 0
+    else if is_bool x then Option.value (compared_width x) ~default:8 / 8
+    else Dtype.itemsize (dtype x)
+  in
   let widest =
     List.fold_left (fun w x -> max w (bytes x)) (bytes u) (Ops.src u)
   in
   let n = lanes u in
-  if n = 1 || n * widest <= vector_bytes || Lanes.is_shape_changing_bitcast u
+  if
+    n = 1 || Shape.weak u
+    || n * widest <= vector_bytes
+    || Lanes.is_shape_changing_bitcast u
   then None
   else Some (Vectors.split_lanes (vector_bytes / widest) u (Ops.src u) n)
 
@@ -1020,7 +1213,8 @@ let fits_int32 v = Int64.equal v (Int64.of_int32 (Int64.to_int32 v))
 let immediate_of u =
   match literal u with Some v when fits_int32 v -> Some (imm64 v) | _ -> None
 
-(* [x], which is in a general register, or put there if it is a constant. *)
+(* [x] in a general register: put there if it is a constant or computed in a
+   vector one. *)
 let rec general x =
   match literal x with
   | Some v when bits (dtype x) <= 32 || Int64.(equal v (logand v 0xffffffffL))
@@ -1031,6 +1225,11 @@ let rec general x =
       ins (dtype x) row [ imm64 v ]
   | None when is Op.After x && Ops.is_literal (Ops.without_after x) ->
       Ops.after (general (nth x 0)) (List.tl (Ops.src x))
+  | None when from_floats x && is_bool x ->
+      let mask = ins Dtype.Bool (of_width 32 gpr_of_vmov) [ x ] in
+      ins Dtype.Bool (of_width 32 and_imm) [ mask; imm 1 ]
+  | None when from_floats x ->
+      ins (dtype x) (of_width (bits (dtype x)) gpr_of_vmov) [ x ]
   | None -> x
 
 (* Memory *)
@@ -1058,11 +1257,6 @@ let rec terms i =
   | Op.Add, [ x; c ] when Ops.is_literal c && signed (dtype i) ->
       (Some x, literal c, [])
   | _ -> (Some i, None, [])
-
-(* The greatest power of two below [n]. *)
-let below n =
-  let rec go p = if 2 * p < n then go (2 * p) else p in
-  go 1
 
 let after x = function [] -> x | deps -> Ops.after x deps
 
@@ -1095,8 +1289,6 @@ let advance m bytes = { m with disp = Int64.(add m.disp (of_int bytes)) }
 
 let in_memory u =
   match Ops.addrspace u with Some (Global | Local) -> true | _ -> false
-
-let is_register at = Option.is_some (Isa.register_of at)
 
 (* Lanes *)
 
@@ -1158,16 +1350,17 @@ let rec vector n x =
     | None when is Op.After x && Ops.is_literal (Ops.without_after x) ->
         Ops.after (vector n (nth x 0)) (List.tl (Ops.src x))
     | None when fills_lanes x -> x
-    | None when Dtype.is_float dt -> repeat dt w n x
+    | None when in_vector x -> repeat dt w n x
     | None -> repeat dt w n (moved dt w x)
 
 (* Where a lane of a vector to make comes from: the lane [k] of a vector in a
-   register, or a constant's bits. *)
-type lane = Lane of Ops.t * int | Bits of int64
+   register, an element loaded alone, or a constant's bits. *)
+type lane = Lane of Ops.t * int | Loaded of Ops.t | Bits of int64
 
 let same l l' =
   match (l, l') with
   | Lane (v, k), Lane (v', k') -> v == v' && k = k'
+  | Loaded x, Loaded x' -> x == x'
   | Bits a, Bits b -> Int64.equal a b
   | _ -> false
 
@@ -1206,19 +1399,59 @@ let run w lanes =
 let picks lanes =
   imm (List.fold_right (fun k places -> (places lsl 2) lor k) lanes 0)
 
+(* Whether [x] is loaded from memory as the lanes that a vector holds. Memory
+   holds booleans otherwise. *)
+let is_loaded x =
+  is Op.Load x && (not (is_bool x)) && not (is_register (nth x 0))
+
+(* The addresses that [parts] of [w] bits are each the whole of, if every one
+   is, they differ, and each may be loaded [anew]. *)
+let loaded_apart ~anew w parts =
+  let address = function
+    | (Loaded x | Lane (x, 0)) when is_loaded x && lanes x * bits (dtype x) = w
+      ->
+        Some (nth x 0)
+    | _ -> None
+  in
+  let found = Ops.dedup_nodes (List.filter_map address parts) in
+  let is_whole = List.compare_lengths found parts = 0 in
+  if is_whole && List.for_all anew found then found else []
+
 (* [gather dt w lanes] is the vector of [lanes], of [w] bits each: what one
    instruction gives, or else the first half and the rest, each gathered,
-   joined. *)
-let rec gather dt w lanes =
+   joined. [anew] is whether an address may be loaded from again: elements of 8
+   or 16 bits are then each loaded into their place. *)
+let rec gather ?(anew = Fun.const false) dt w lanes =
   let n = List.length lanes in
   if n * w > 8 * vector_bytes then
     invalid_argf "X86 holds no vector of %d bits" (n * w);
   let alike = List.for_all (same (List.hd lanes)) lanes in
+  let gather = gather ~anew in
+  let apart =
+    if 1 < n && n <= 8 && List.mem_assoc w vpinsr then
+      loaded_apart ~anew w lanes
+    else []
+  in
   match lanes with
   | Bits v :: _ when alike -> constant dt w n v
+  | Loaded x :: _ when alike -> vector n x
+  | Lane (x, _) :: _ when alike && fills_lanes x -> x
+  | Lane (v, k) :: _ when alike && w = 32 && n = 8 && k mod 4 > 0 ->
+      (* Its 16 bytes in both halves, which the vector's other lanes share. *)
+      let half = past dt (k / 4 * 128) v in
+      let place = k mod 4 in
+      let places = picks [ place; place; place; place ] in
+      ins dt (of_width 256 vpshufd) [ join dt 128 half half; places ]
   | (Lane (_, k) as first) :: _ :: _
     when alike && (k = 0 || w < 32 || n * w > 128) ->
       repeat dt w n (gather dt w [ first ])
+  | first :: _ when apart <> [] ->
+      let insert (i, v) at =
+        let at = operands (address at) in
+        (i + 1, ins dt (of_width w vpinsr) ((v :: at) @ [ imm i ]))
+      in
+      let first = gather dt w [ first ] in
+      snd (List.fold_left insert (1, first) (List.tl apart))
   | _ -> (
       match (run w lanes, if w < 64 then paired w lanes else None) with
       | Some (v, k), _ -> past dt (k * w) v
@@ -1238,7 +1471,7 @@ and shuffled dt w lanes =
   let half = 128 / w in
   let low = List.take half lanes and high = List.drop half lanes in
   let lane = function
-    | Bits _ -> None
+    | Bits _ | Loaded _ -> None
     | Lane (v, k) when high = [] && k >= half -> Some (past dt 128 v, k - half)
     | Lane (v, k) -> Some (v, k)
   in
@@ -1277,10 +1510,9 @@ and shuffle dt w bits lanes =
       let places = if bits = 128 then places else join dt 128 places places in
       apply bits vpshufb [ a; places ]
   | [ a; b ] ->
+      let from i (v, _) = v == if i mod 2 = 0 then a else b in
       let interleaved first =
-        let at i (v, k) =
-          (v == if i mod 2 = 0 then a else b) && k = first + (i / 2)
-        in
+        let at i (v, k) = from i (v, k) && k = first + (i / 2) in
         List.for_all Fun.id (List.mapi at lanes)
       in
       let by_halves =
@@ -1289,9 +1521,16 @@ and shuffle dt w bits lanes =
         && List.length lanes = half
         && List.for_all Fun.id (List.mapi at lanes)
       in
+      let alternate = List.for_all Fun.id (List.mapi from lanes) in
       if interleaved 0 then apply (w, bits) vpunpckl [ a; b ]
       else if interleaved (half / 2) then apply (w, bits) vpunpckh [ a; b ]
       else if by_halves then apply bits vshufps [ a; b; picks words ]
+      else if alternate && bits = 128 then
+        let of_ x =
+          let here = List.filter (fun (v, _) -> v == x) lanes in
+          gather dt w (List.map (fun (v, k) -> Lane (v, k)) here)
+        in
+        apply (w, bits) vpunpckl [ of_ a; of_ b ]
       else None
   | _ -> None
 
@@ -1311,46 +1550,6 @@ let rec store_vector b at x =
 
 (* Booleans as masks *)
 
-let is_bool u = Dtype.is_bool (dtype u)
-
-(* The type a comparison reads its operands at. *)
-let compared u =
-  let x = nth u 0 in
-  dtype (if Ops.is_literal x then nth u 1 else x)
-
-let compares u = Op.Set.mem (Ops.op u) Op.Set.comparison
-
-(* A comparison of floats gives a mask, and one of integers sets flags. *)
-let gives_mask u = compares u && Dtype.is_float (compared u)
-
-(* [lane_of u] is the vector and the place the scalar [u] is a lane of, if it is
-   a lane at a constant place. *)
-let lane_of u =
-  match (Ops.op u, Ops.src u) with
-  | Op.Index, [ v; k ] when lanes v > 1 && Ops.is_literal k ->
-      Some (v, Dtype.Value.to_int (Ops.vmax k))
-  | _ -> None
-
-(* The bits of each lane of the masks that the lanes of booleans [u] are
-   computed as: those of the first vector they are computed from or, for lanes
-   of several vectors, the fewest, at which each of these fits a register. *)
-let rec mask_width u =
-  let widest = 8 * vector_bytes / below ((2 * lanes u) - 1) in
-  let narrowest w (v, _) = min w (mask_width v) in
-  match Ops.op u with
-  | Op.Load when not (is_register (nth u 0)) -> 8
-  | Op.Load -> min 32 widest
-  | _ when compares u -> bits (compared u)
-  | Op.Cast -> bits (dtype (nth u 0))
-  | Op.Stack -> (
-      match List.filter_map lane_of (Ops.src u) with
-      | [] -> min 32 widest
-      | lanes -> List.fold_left narrowest widest lanes)
-  | _ -> (
-      match List.find_opt (fun x -> lanes x > 1) (Ops.src u) with
-      | Some x -> mask_width x
-      | None -> min 32 widest)
-
 (* Masks of [n] lanes of [w] bits as masks of [w'], which are repeats or parts
    of them. *)
 let resized n w w' x =
@@ -1360,30 +1559,36 @@ let resized n w w' x =
   else gather Dtype.Bool w' (List.init n (fun i -> Lane (x, i * (w / w'))))
 
 (* The comparisons of floats, by the names the manual gives their immediates:
-   [=] and [<] are false on a NaN and [<>] is true. *)
+   [=], [<] and [<=] are false on a NaN and [<>] is true. *)
 let eq_oq = 0
 let lt_os = 1
+let le_os = 2
 let neq_uq = 4
 
-(* The comparison [u] of floats, in [n] lanes. *)
-let float_mask n u =
+(* The comparison [u] of floats, or [predicate] of what it compares, in [n]
+   lanes. *)
+let float_mask ?predicate n u =
   let w = bits (compared u) in
   let row = of_width (w, if n = 1 then w else vector_bits (n * w)) vcmp in
-  let predicate =
+  let own =
     match Ops.op u with Op.Cmpeq -> eq_oq | Op.Cmplt -> lt_os | _ -> neq_uq
   in
+  let predicate = Option.value predicate ~default:own in
   let operand k = vector n (nth u k) in
   ins Dtype.Bool row [ operand 0; operand 1; imm predicate ]
 
 (* The booleans [u] as masks of [w] bits in [n] lanes. *)
-let mask n w u =
+let rec mask n w u =
   if lanes u > 1 then resized n (mask_width u) w u
   else
     match literal u with
     | Some v -> constant Dtype.Bool w n (Int64.neg v)
     | None ->
         let one =
-          if gives_mask u then resized 1 (bits (compared u)) w (float_mask 1 u)
+          if from_floats u then resized 1 (mask_width u) w u
+          else if
+            compares u && (not (is_bool (nth u 0))) && bits (compared u) >= 32
+          then resized 1 (mask_width u) w (compared_lanes u)
           else
             let x = ins Dtype.Bool (of_width 8 movzx) [ u ] in
             let w = max 32 w in
@@ -1392,12 +1597,55 @@ let mask n w u =
         repeat Dtype.Bool w n one
 
 (* [x] in [n] lanes of [w] bits, masks if it is boolean. *)
-let held n w x = if is_bool x then mask n w x else vector n x
+and held n w x = if is_bool x then mask n w x else vector n x
 
-(* Where [c] holds, [a], and [b] elsewhere, lanes of [w] bits. *)
-let blend dt w n c a b =
-  let family = if w < 32 then vpblendvb else vblendvps in
-  ins dt (of_width (vector_bits (n * w)) family) [ b; a; mask n w c ]
+(* The comparison [u], as masks as wide as what it compares. *)
+and compared_lanes u =
+  let n = lanes u and w = mask_width u in
+  let b = vector_bits (n * w) in
+  let logic family x y = ins Dtype.Bool (of_width b family) [ x; y ] in
+  let integers family x y = ins Dtype.Bool (of_width (w, b) family) [ x; y ] in
+  let constant = constant Dtype.Bool w n in
+  let value k = held n w (nth u k) in
+  match Ops.op u with
+  | _ when gives_mask u -> float_mask n u
+  | Op.Cmpeq -> integers vpcmpeq (value 0) (value 1)
+  | Op.Cmpne when Dtype.is_bool (compared u) -> logic vpxor (value 0) (value 1)
+  | Op.Cmpne ->
+      let equal = integers vpcmpeq (value 0) (value 1) in
+      logic vpxor equal (constant Int64.minus_one)
+  | _ when signed (compared u) -> integers vpcmpgt (value 1) (value 0)
+  | _ ->
+      (* Unsigned integers compare as the signed ones of the other top bit. *)
+      let top = constant (Int64.shift_left 1L (w - 1)) in
+      let value k = logic vpxor (value k) top in
+      integers vpcmpgt (value 1) (value 0)
+
+(* The bits that the constant [x] has in each of its lanes. *)
+let lane_bits x =
+  let extended v = if is_bool x then Int64.neg v else v in
+  Option.map extended (literal (uniform x))
+
+(* Where [c] holds, [a], and [b] elsewhere, in [n] lanes of [w] bits. *)
+let choice dt w n c a b =
+  let b' = vector_bits (n * w) in
+  let key = (w, if n = 1 then w else b') in
+  let held = held n w and on family srcs = ins dt (of_width b' family) srcs in
+  let is x y = uniform x == uniform y in
+  let compares_them =
+    Ops.op c = Op.Cmplt && Dtype.is_float dt && List.mem_assoc key vmin
+  in
+  if compares_them && is (nth c 0) a && is (nth c 1) b then
+    ins dt (of_width key vmin) [ held a; held b ]
+  else if compares_them && is (nth c 1) a && is (nth c 0) b then
+    ins dt (of_width key vmax) [ held a; held b ]
+  else
+    let mask = mask n w c in
+    match (lane_bits a, lane_bits b) with
+    | _, Some 0L -> on vpand [ mask; held a ]
+    | Some 0L, _ -> on vpandn [ mask; held b ]
+    | Some -1L, _ -> on vpor [ mask; held b ]
+    | _ -> on (if w < 32 then vpblendvb else vblendvps) [ held b; held a; mask ]
 
 (* Arithmetic *)
 
@@ -1426,7 +1674,11 @@ let flags c =
     in
     ins Dtype.Void row [ general a; b ]
   in
-  if compares c && not (gives_mask c) then
+  if from_floats c then
+    let w = mask_width c in
+    let mask = ins (uint_of w) (of_width w gpr_of_vmov) [ c ] in
+    (compare w mask zero, Ne)
+  else if compares c then
     let dt = compared c in
     let condition =
       match Ops.op c with
@@ -1437,10 +1689,16 @@ let flags c =
     (compare (bits dt) (nth c 0) (nth c 1), condition)
   else (compare 8 c zero, Ne)
 
-(* Where [c] holds, [a], and [b] elsewhere, in general registers of [w] bits. *)
+(* Where [c] holds, [a], and [b] elsewhere, in general registers of [w] bits. It
+   is written over [b], or over [a] if only [b] is the same on every trip of a
+   loop: the next trip reads it again. *)
 let select_general dt w c a b =
   let compare, condition = flags c in
-  ins dt (of_width (condition, w) cmov) [ general b; general a; compare ]
+  let is_fixed x = Ops.Nodes.cardinal (Ops.ranges x) = 0 in
+  if is_fixed b && not (is_fixed a) then
+    let condition = opposite condition in
+    ins dt (of_width (condition, w) cmov) [ general a; general b; compare ]
+  else ins dt (of_width (condition, w) cmov) [ general b; general a; compare ]
 
 (* Division takes its dividend in rdx and rax, and leaves the quotient in rax
    and the remainder in rdx. *)
@@ -1460,6 +1718,28 @@ let quotient u =
   in
   Isa.copy (ins ~regs:[ fixed rax; fixed rdx ] dt row [ low; by; high ])
 
+(* The value and the count of the rotation right that the sum [u] is, if it is
+   one: the bits shifted out at one end come in at the other. *)
+let rotation u =
+  let w = bits (dtype u) in
+  let shifted o x =
+    match Ops.src x with
+    | [ v; k ] when is o x -> Option.map (fun k -> (v, k)) (literal k)
+    | _ -> None
+  in
+  let rotated left right =
+    match (shifted Op.Shl left, shifted Op.Shr right) with
+    | Some (v, k), Some (v', k')
+      when v == v'
+           && w = word (dtype u)
+           && (not (signed (dtype u)))
+           && Int64.(add k k' = of_int w) ->
+        Some (v, k')
+    | _ -> None
+  in
+  let a = nth u 0 and b = nth u 1 in
+  match rotated a b with None -> rotated b a | found -> found
+
 let on_general u =
   let dt = dtype u in
   let w = word dt in
@@ -1476,12 +1756,17 @@ let on_general u =
     | None ->
         Some (ins dt (of_width w family) [ general (a ()); general (b ()) ])
   in
+  let rotated_or family family_imm =
+    match rotation u with
+    | Some (x, k) -> Some (ins dt (of_width w rorx) [ general x; imm64 k ])
+    | None -> arithmetic family family_imm
+  in
   match Ops.op u with
-  | Op.Add -> arithmetic add add_imm
+  | Op.Add -> rotated_or add add_imm
   | Op.Sub -> arithmetic sub sub_imm
   | Op.Mul -> arithmetic imul imul_imm
   | Op.And -> arithmetic and_ and_imm
-  | Op.Or -> arithmetic or_ or_imm
+  | Op.Or -> rotated_or or_ or_imm
   | Op.Xor -> arithmetic xor xor_imm
   | Op.Neg -> Some (ins dt (of_width w neg) [ general (a ()) ])
   | Op.Shl -> shift shl_imm shlx
@@ -1489,42 +1774,52 @@ let on_general u =
       if signed dt then shift sar_imm sarx else shift shr_imm shrx
   | Op.Truncdiv when bits dt = w -> Some (quotient u)
   | Op.Where -> Some (select_general dt w (a ()) (b ()) (nth u 2))
-  | o when Op.Set.mem o Op.Set.comparison && gives_mask u ->
-      let mask = ins dt (of_width 32 gpr_of_vmov) [ float_mask 1 u ] in
-      Some (ins dt (of_width 32 and_imm) [ mask; imm 1 ])
   | o when Op.Set.mem o Op.Set.comparison ->
       let compare, condition = flags u in
       Some (ins dt (of_width condition set) [ compare ])
   | _ -> None
 
-(* The comparison [u] of lanes, as masks as wide as what it compares. *)
-let compared_lanes u =
-  let n = lanes u and w = bits (compared u) in
-  let b = vector_bits (n * w) in
-  let logic family x y = ins Dtype.Bool (of_width b family) [ x; y ] in
-  let integers family x y = ins Dtype.Bool (of_width (w, b) family) [ x; y ] in
-  let constant = constant Dtype.Bool w n in
-  let value k = held n w (nth u k) in
-  match Ops.op u with
-  | _ when gives_mask u -> float_mask n u
-  | Op.Cmpeq -> integers vpcmpeq (value 0) (value 1)
-  | Op.Cmpne when Dtype.is_bool (compared u) -> logic vpxor (value 0) (value 1)
-  | Op.Cmpne ->
-      let equal = integers vpcmpeq (value 0) (value 1) in
-      logic vpxor equal (constant Int64.minus_one)
-  | _ when signed (compared u) -> integers vpcmpgt (value 1) (value 0)
-  | _ ->
-      (* Unsigned integers compare as the signed ones of the other top bit. *)
-      let top = constant (Int64.shift_left 1L (w - 1)) in
-      let value k = logic vpxor (value k) top in
-      integers vpcmpgt (value 1) (value 0)
+(* The products of [n] lanes of 64 bits, from those of their halves: the product
+   of the high ones is beyond the result. *)
+let products dt n x y =
+  let on family srcs = ins dt (of_width (vector_bits (n * 64)) family) srcs in
+  let wide family srcs =
+    ins dt (of_width (64, vector_bits (n * 64)) family) srcs
+  in
+  let a = vector n x and b = vector n y in
+  let high v = wide vpsrl_imm [ v; imm 32 ] in
+  let crossed x a b = if fits 32 x then [] else [ on vpmuludq [ high a; b ] ] in
+  let low = on vpmuludq [ a; b ] in
+  match crossed x a b @ crossed y b a with
+  | [] -> low
+  | c :: rest ->
+      let sum = List.fold_left (fun s c -> wide vpadd [ s; c ]) c rest in
+      wide vpadd [ low; wide vpsll_imm [ sum; imm 32 ] ]
 
-(* [u], a float or lanes, where an instruction computes all of it. *)
-let on_vector u =
+(* The booleans that [u] is the opposite of, if it is one's: equal to
+   [false]. *)
+let denied u =
+  let is_false x = Option.equal Int64.equal (literal (uniform x)) (Some 0L) in
+  match Ops.src u with
+  | [ x; y ] when is Op.Cmpeq u && is_bool x && is_false y -> Some x
+  | _ -> None
+
+(* Whether the booleans [a] and [b] are that one float is below another and that
+   the two are equal: a kernel has no comparison for either. *)
+let or_equal a b =
+  let holds x o y = is o x && Ops.op y = Op.Cmpeq in
+  (holds a Op.Cmplt b || holds b Op.Cmplt a)
+  && gives_mask a
+  && List.for_all2 ( == ) (Ops.src a) (Ops.src b)
+
+(* [u], a float or lanes, where an instruction computes all of it. A load may be
+   made anew from an address that [is_settled], which the kernel stores at no
+   more. *)
+let on_vector ~is_settled u =
   let dt = dtype u and n = lanes u in
   let w = if is_bool u then mask_width u else bits dt in
   let b = vector_bits (n * w) in
-  let key = (w, if n = 1 then w else b) in
+  let key = (w, if n = 1 && Dtype.is_float dt then w else b) in
   let value k = held n w (nth u k) in
   let row key family srcs =
     Option.map (fun row -> ins dt row srcs) (List.assoc_opt key family)
@@ -1549,10 +1844,18 @@ let on_vector u =
   match Ops.op u with
   | Op.Add -> floats vadd vpadd
   | Op.Sub -> floats vsub vpsub
+  | Op.Mul when w = 64 && not (Dtype.is_float dt) ->
+      Some (products dt n (nth u 0) (nth u 1))
   | Op.Mul when w = 16 -> row b vpmullw [ value 0; value 1 ]
   | Op.Mul -> floats vmul (if w = 32 then [ (key, of_width b vpmulld) ] else [])
   | Op.Fdiv -> floats vdiv []
-  | Op.And -> row b vpand [ value 0; value 1 ]
+  | Op.And -> (
+      match (denied (nth u 0), denied (nth u 1)) with
+      | Some a, _ -> row b vpandn [ held n w a; value 1 ]
+      | None, Some a -> row b vpandn [ held n w a; value 0 ]
+      | None, None -> row b vpand [ value 0; value 1 ])
+  | Op.Or when or_equal (nth u 0) (nth u 1) ->
+      Some (float_mask ~predicate:le_os n (nth u 0))
   | Op.Or -> row b vpor [ value 0; value 1 ]
   | Op.Xor -> row b vpxor [ value 0; value 1 ]
   | Op.Neg when Dtype.is_float dt ->
@@ -1564,20 +1867,25 @@ let on_vector u =
   | Op.Shr -> shift vpsrl_imm vpsrlv
   | Op.Sqrt -> unary vsqrt []
   | Op.Trunc -> unary vround [ imm truncate ]
+  (* A constant is read by others, and is not written over. *)
+  | Op.Mulacc when Ops.is_literal (uniform (nth u 2)) ->
+      let first = if Ops.is_literal (uniform (nth u 0)) then 1 else 0 in
+      row key vfmadd213 [ value first; value (1 - first); value 2 ]
   | Op.Mulacc -> row key vfmadd231 [ value 2; value 0; value 1 ]
   | Op.Where ->
       let w = if n = 1 then max 32 w else w in
-      Some (blend dt w n (nth u 0) (value 1) (value 2))
+      Some (choice dt w n (nth u 0) (nth u 1) (nth u 2))
   | Op.Stack ->
       let lane x =
         match (literal x, lane_of x) with
         | Some v, _ -> Bits (if is_bool x then Int64.neg v else v)
         | None, Some (v, k) -> Lane (held (lanes v) w v, k)
+        | None, None when is_loaded x && List.mem_assoc w vpinsr -> Loaded x
         | None, None -> Lane (held 1 w x, 0)
       in
       let x = uniform u in
       if x != u && Option.is_none (lane_of x) then Some (held n w x)
-      else Some (gather dt w (List.map lane (Ops.src u)))
+      else Some (gather ~anew:is_settled dt w (List.map lane (Ops.src u)))
   | _ -> None
 
 (* Conversions *)
@@ -1604,6 +1912,7 @@ let converted u =
   | Bool, _ when in_vector u ->
       let one = Option.get (literal (Ops.cconst dt (`Int Bigint.one))) in
       row b vpand [ mask n w x; constant dt w n one ]
+  | Bool, _ when from_floats x -> Some (general x)
   | Bool, _ -> row 8 movzx [ general x ]
   | _ when is_float dx && is_float dt -> (
       let x = vector n x in
@@ -1634,7 +1943,7 @@ let converted u =
   | _
     when wx = 32 && fills_register x
          && (Dtype.is_unsigned dx || Dtype.Value.(of_int 0 <= Ops.vmin x)) ->
-      Some x
+      Some (general x)
   | _ when wx = 32 ->
       Some
         (ins dt (if signed dx then movsxd else of_width 32 mov) [ general x ])
@@ -1732,13 +2041,13 @@ let refuse_node u =
 
 (* [u] by the rows, or else lane by lane: a conversion, a comparison of lanes, a
    float or other lanes, or an integer or a boolean alone. *)
-let computed u =
+let computed ~is_settled u =
   let n = lanes u in
   let selected =
     match Ops.op u with
     | Op.Cast -> converted u
-    | _ when n > 1 && compares u -> Some (compared_lanes u)
-    | _ when in_vector u -> on_vector u
+    | _ when in_vector u && compares u -> Some (compared_lanes u)
+    | _ when in_vector u -> on_vector ~is_settled u
     | _ -> on_general u
   in
   match selected with
@@ -1752,7 +2061,7 @@ let computed u =
    trip and the end of those it runs (System V). *)
 let arguments = [ rdi; rsi; rdx ]
 
-let select u =
+let select ~is_settled u =
   match (Ops.op u, Ops.src u) with
   | _ when Ops.is_literal u -> None
   | Op.Param, _ -> Some (Isa.copy (Isa.reg (List.nth arguments (number u))))
@@ -1764,7 +2073,7 @@ let select u =
   | Op.Index, [ v; _ ] when not (in_memory v || is_register v) ->
       Some (indexed u)
   | Op.Stack, [ x ] -> Some x
-  | Op.Stack, _ :: _ -> computed u
+  | Op.Stack, _ :: _ -> computed ~is_settled u
   | Op.Bitcast, [ x ] when not (in_memory x || is_register x) ->
       Some (reinterpreted u)
   | Op.Backedge, [ body; loop; again ] when is_bool again ->
@@ -1772,29 +2081,56 @@ let select u =
       let compare, condition = flags again in
       let back = ins Dtype.Void (of_width condition jump) in
       Some (Ops.replace u ~src:[ body; loop; back [ loop; compare ] ])
-  | Op.Range, [ n ] -> (
-      match literal n with
-      | Some v when not (fits_int32 v) ->
-          Some (Ops.replace u ~src:[ general n ])
-      | _ -> None)
+  | Op.Range, [ n ] when dtype u <> Dtype.Void ->
+      let is_moved =
+        match literal n with
+        | Some v -> not (fits_int32 v)
+        | None -> from_floats n
+      in
+      if is_moved then Some (Ops.replace u ~src:[ general n ]) else None
   (* A workgroup of the host is one thread, which waits for no other. *)
   | Op.Barrier, effects -> Some (Ops.group effects)
   | (Op.If | Op.Endif | Op.Special), _ -> refuse_node u
   | Op.Call, _ when Option.is_none (Isa.code u) -> refuse_node u
-  | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast -> computed u
+  | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast ->
+      computed ~is_settled u
   | _ -> None
 
-let isel_matcher =
+(* The buffers an address reaches: a gated one is of memory or of the stack. *)
+let rec storages at =
+  match Ops.op at with
+  | Op.Where -> storages (nth at 1) @ storages (nth at 2)
+  | Op.Index | Op.Shrink | Op.Bitcast | Op.After -> storages (nth at 0)
+  | _ -> [ at ]
+
+(* Each store of [sink] into a buffer comes before the address [at] of a settled
+   one, so what is there changes no more. *)
+let isel_matcher sink =
+  let stores =
+    lazy (List.filter (is Op.Store) (Ops.toposort ~calls:Skip sink))
+  in
+  let is_settled at =
+    let reached = storages at in
+    let comes_before store =
+      let shared = List.exists (fun b -> List.memq b reached) in
+      (not (shared (storages (nth store 0))))
+      || Ops.Nodes.mem store (Ops.backward_slice ~calls:Skip at)
+    in
+    List.for_all comes_before (Lazy.force stores)
+  in
   Ops.Pattern_matcher.v (fun () ->
       [
-        rule (Ops.Upat.v ~op:Op.Set.all ~name:"u" ()) (fun m -> select (m "u"));
+        rule (Ops.Upat.v ~op:Op.Set.all ~name:"u" ()) (fun m ->
+            select ~is_settled (m "u"));
       ])
 
 (* Lists *)
 
 let by_name =
   let table = Hashtbl.create 512 in
-  List.iter (fun row -> Hashtbl.replace table row.name row) rows;
+  let add row = Hashtbl.replace table row.name row in
+  List.iter add rows;
+  List.iter add (List.filter_map on_memory rows);
   table
 
 let row_of u =
@@ -1816,30 +2152,43 @@ let rec file_of u =
   | Op.Call, None -> file_of (List.hd (Ops.src_without_body u))
   | _ -> general_file
 
-(* A loop counts from zero, which is set before its label, and leaves where its
-   count has reached its end. The compare is signed: the part of a kernel with
-   no trip to run counts to zero or below. *)
+(* A loop counts from zero, which is set before its label, and is tested at its
+   end: it jumps back while its count is below its bound. Where it may run no
+   trip it is tested before its label too. [trips] is the node the label is of,
+   as the range's own is that of the exit. The compare is signed: the part of a
+   kernel with no trip to run counts to zero or below. *)
+let below_bound count n =
+  let w = bits (dtype count) in
+  match literal (Ops.without_after n) with
+  | Some n -> ins Dtype.Void (of_width w cmp_imm) [ count; imm64 n ]
+  | None -> ins Dtype.Void (of_width w cmp) [ count; n ]
+
+let trips u = Ops.v Op.Noop ~src:[ u ]
+
 let start_loop (ctx : Isa.linear_ctx) u =
-  let start = Isa.label u and dt = dtype u in
-  if dt = Dtype.Void then (u, [ u; start ])
+  let dt = dtype u in
+  if dt = Dtype.Void then (u, [ u; Isa.label u ])
   else
     let reg = Isa.vreg (ctx.vregs ()) dt general_file in
     let count = ins ~regs:[ reg ] dt mov_imm32 [ zero ] in
-    let flags =
+    let test =
       match literal (Ops.without_after (nth u 0)) with
-      | Some n -> ins Dtype.Void (of_width (bits dt) cmp_imm) [ count; imm64 n ]
-      | None -> ins Dtype.Void (of_width (bits dt) cmp) [ count; nth u 0 ]
+      | Some n when Int64.compare n 0L > 0 -> []
+      | _ ->
+          let flags = below_bound count (nth u 0) in
+          [ flags; ins Dtype.Void (of_width Ge jump) [ u; flags ] ]
     in
-    let leave = ins Dtype.Void (of_width Ge jump) [ start; flags ] in
-    (Ops.after count [ u ], [ count; u; start; flags; leave ])
+    let trips = trips u in
+    (Ops.after count [ u ], (count :: u :: test) @ [ trips; Isa.label trips ])
 
 let end_loop u =
   let count = nth u 1 in
-  let regs = Isa.regs (nth count 0) in
+  let regs = Isa.regs (nth count 0) and range = nth count 1 in
   let dt = dtype count in
   let next = ins ~regs dt (of_width (word dt) add_imm) [ count; imm 1 ] in
-  let u = Ops.replace u ~src:[ nth u 0; nth count 1 ] in
-  (u, [ next; u ])
+  let flags = below_bound next (nth range 0) in
+  let u = Ops.replace u ~src:[ nth u 0; range; trips range; flags ] in
+  (u, [ next; flags; u ])
 
 (* The place of [bytes] more in the frame, on a multiple of a vector register's
    where they fill one. *)
@@ -1895,9 +2244,8 @@ let after_allocation _ u =
   let operands () = Ops.src_without_body u in
   match Ops.op u with
   | Op.End ->
-      let start = nth u 1 in
-      let back = ins Dtype.Void jmp [ start ] in
-      Some (u, [ back; Isa.label (Isa.label start) ])
+      let back = ins Dtype.Void (of_width L jump) [ nth u 2; nth u 3 ] in
+      Some (u, [ back; Isa.label (nth u 1) ])
   | Op.Call when Isa.is_copy u ->
       let x = List.hd (operands ()) and r = Isa.rdef u in
       let moved = move x r in
@@ -1926,6 +2274,23 @@ let spill at r =
     else of_width 64 store
   in
   ins Dtype.Void row (in_frame at @ [ r ])
+
+(* A row's operands start with the register it defines, which its sources leave
+   out unless it is tied. *)
+let from_slot u k =
+  match row_of u with
+  | Some ({ reads = Some { commutes; _ }; _ } as row) ->
+      let defined = if Isa.regs u = [] || row.tied then 0 else 1 in
+      let m = Option.get (List.find_index is_replaced row.operands) - defined in
+      if k = m || (commutes && k = m - 1) then
+        let others =
+          List.filteri (fun i _ -> i <> k) (Ops.src_without_body u)
+        in
+        let srcs at = List.take m others @ in_frame at @ List.drop m others in
+        let form = Option.get (on_memory row) in
+        Some (fun at -> ins ~regs:(Isa.regs u) (dtype u) form (srcs at))
+      else None
+  | _ -> None
 
 let fill at r =
   let row =
@@ -2047,6 +2412,7 @@ let isa =
     assign_spill_slot;
     spill;
     fill;
+    from_slot;
     insert_linearized = framed;
     post_regalloc_matcher = each after_allocation;
     asm =

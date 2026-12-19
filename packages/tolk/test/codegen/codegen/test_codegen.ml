@@ -1882,12 +1882,13 @@ let stores_only see =
   let nothing = Ops.Pattern_matcher.fold (fun () -> []) in
   {
     Isa.pre_isel_matcher = rules ready;
-    isel_matcher = rules select;
+    isel_matcher = (fun _ -> rules select);
     pre_regalloc_matcher = nothing;
     is_two_address = (fun _ -> false);
     assign_spill_slot = (fun _ _ -> 0);
     spill = (fun _ r -> r);
     fill = (fun _ r -> r);
+    from_slot = (fun _ _ -> None);
     insert_linearized = (fun _ lines -> lines);
     post_regalloc_matcher = nothing;
     asm;

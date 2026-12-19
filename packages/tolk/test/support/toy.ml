@@ -207,6 +207,20 @@ let offset n = Ops.int ~dtype:Int64 n
 let spill slot r = Ops.ins ~dtype:Void r "spill" [ offset slot ]
 let fill slot r = Ops.ins ~regs:[ r ] (offset slot) "fill" []
 
+(* A sum or a product reads its last operand from a slot, whose offset it then
+   has in place of the register. *)
+let in_slot = "@"
+
+let from_slot u k =
+  let name, lanes = name_and_lanes u and regs = Isa.regs u in
+  let before = List.take (k - 1) (operands u) in
+  if not (List.mem name [ "ADD"; "MUL" ] && k = List.length (operands u)) then
+    None
+  else
+    let code = Printf.sprintf "%s%s.%d" name in_slot lanes in
+    let srcs slot = before @ [ offset slot ] in
+    Some (fun s -> Ops.ins ~dtype:(Ops.dtype u) ~regs (first u) code (srcs s))
+
 let assign_spill_slot (ctx : Isa.linear_ctx) r =
   let is_vector = (Ops.param_arg_of r).slot >= first_vector in
   let slot = ctx.stack_size in
@@ -220,12 +234,15 @@ let isa m : Isa.t =
   {
     pre_isel_matcher = Isa.pre_isel_matcher;
     isel_matcher =
-      Ops.Pattern_matcher.(v (fun () -> [ rule any (fun b -> isel m (b "u")) ]));
+      (fun _ ->
+        Ops.Pattern_matcher.(
+          v (fun () -> [ rule any (fun b -> isel m (b "u")) ])));
     pre_regalloc_matcher = each (before_allocation m);
     is_two_address;
     assign_spill_slot;
     spill;
     fill;
+    from_slot;
     insert_linearized = in_frame;
     post_regalloc_matcher = each after_allocation;
     asm = (fun _ _ -> "");
@@ -329,9 +346,14 @@ let store st ~size at x =
     let slot = (at / apart) - 2 and element = at mod apart / size in
     st.trace <- { slot; element; value = x } :: st.trace
 
+let filled st slot =
+  match Hashtbl.find_opt st.spilled (int_of slot) with
+  | Some x -> x
+  | None -> wrong "an instruction reads a slot nothing wrote"
+
 (* What [u] returns. *)
-let compute st u srcs =
-  let dtype = Ops.dtype u and name, lanes = name_and_lanes u in
+let rec compute st u name srcs =
+  let dtype = Ops.dtype u and lanes = snd (name_and_lanes u) in
   let each f =
     let lane k x = if Array.length x = 1 then x.(0) else x.(k) in
     [ Array.init lanes (fun k -> f (List.map (lane k) srcs)) ]
@@ -344,10 +366,10 @@ let compute st u srcs =
   | "ld", [ at ] ->
       let at k = int_of at + (k * Dtype.itemsize dtype) in
       [ Array.init lanes (fun k -> load st dtype (at k)) ]
-  | "fill", [ slot ] -> (
-      match Hashtbl.find_opt st.spilled (int_of slot) with
-      | Some x -> [ x ]
-      | None -> wrong "a fill reads a slot nothing wrote")
+  | "fill", [ slot ] -> [ filled st slot ]
+  | _, [ x; slot ] when String.ends_with ~suffix:in_slot name ->
+      let name = String.sub name 0 (String.length name - 1) in
+      compute st u name [ x; filled st slot ]
   | "lane", [ x; i ] -> [ [| x.(int_of i) |] ]
   | "STACK", xs -> [ Array.concat xs ]
   | "inc", [ x ] -> [ [| alu Op.Add dtype [ x.(0); number 1 ] |] ]
@@ -416,7 +438,7 @@ let step st ~allocated u =
       Hashtbl.replace st.spilled slot (read st (first u));
       None
   | _ ->
-      let results = compute st u (values u) in
+      let results = compute st u (name u) (values u) in
       let written = List.map fst (Isa.register_choices u) in
       if allocated then
         begin if is_two_address u && Isa.rdef (first u) != Isa.rdef u then

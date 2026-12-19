@@ -11640,7 +11640,10 @@ follows it, a shrink of several axes included, which neither proves per axis.
   one lane after another. Booleans in lanes are masks as wide as what they were
   computed from, and a reader of another width converts them. A float loaded alone
   fills every lane of its register, so lanes that each read it take no other
-  instruction.
+  instruction. An operation is one instruction, or a few, where x86-64 has them:
+  a selection of the least or the greatest of two floats, of zero or of all ones,
+  a rotation, a product of 64-bit lanes by those of their halves, a comparison
+  `<=`. An integer made of a float's bits stays in a vector register.
 - **Reason:** (d): a vector of eight float32s in place of one. (e): every
   operation and type that a kernel may hold has a value.
 - **Pinned by:** the X86 selection suite (`test/renderer/x86/test_selection.ml`).
@@ -11681,14 +11684,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
 ## D547. Accesses of every type merge for an instruction set
 
 - **tinygrad:** `codegen/late/coalesce.py`, which merges for an instruction set
-  what it does for C.
+  what it does for C; `renderer/x86.py` `isel_matcher`, which reads a lane that a
+  vector repeats from the loaded vector.
 - **tolk:** `Coalesce.memory_coalescing`.
-- **Differs:** where the renderer writes instructions, consecutive loads and
-  stores of any type merge up to a vector register.
+- **Differs:** where the renderer writes instructions:
+  - consecutive loads and stores of any type merge up to a vector register;
+  - a load of a float that only fills whole registers merges with nothing.
 - **Reason:** (d): Clang packs the accesses that tolk leaves apart for it, and
-  nothing packs them after an instruction set.
-- **Pinned by:** the X86 selection suite, whose rows for lanes of 8, 16 and 64
-  bits `every row is selected` reaches; `x86/*` in `bench/bench_tolk.ml`.
+  nothing packs them after an instruction set. A machine loads an element into
+  every lane without a shuffle. `x86/matmul` in
+  `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the Coalesce suite, `eight consecutive loads of floats, each repeated in a vector of 32 bytes,
+  are`; the X86 selection suite, whose rows for lanes of 8, 16 and 64 bits `every
+  row is selected` reaches.
 
 ## D548. A loop that tests as it ends keeps its `Backedge` until it is a list
 
@@ -11727,6 +11735,32 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Coalesce suite, `pm_drop_outside makes a gated index outside
   the buffer invalid, at`; the Codegen suite, `an access outside its buffer,
   whose gate never holds, does nothing`.
+
+## D554. An instruction's operand may be read from its slot
+
+- **tinygrad:** `codegen/late/regalloc.py`, which fills a register for every
+  operand.
+- **tolk:** `Regalloc.allocate`, `Isa.t`'s `from_slot`; `X86.on_memory`.
+- **Differs:** an operand in no register is read from its slot by the
+  instruction itself, if the machine has a form for it, where each register it
+  could take holds a value wanted sooner. The scan orders evictions by each
+  loop's end too, where the next trip reads a register before writing it.
+- **Reason:** (d): a fill evicts a value of the loop that is then filled again.
+  `x86/sin_nested_8` in `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the Regalloc suite, `values`, whose cover `an operand in a slot`
+  counts them; the X86 suite, whose rows have their memory forms.
+
+## D556. An x86-64 loop is tested at its end
+
+- **tinygrad:** `renderer/x86.py` `lower_range`, `lower_end`, whose loop tests
+  its count first and ends in a jump to the test.
+- **tolk:** `X86.renderer`.
+- **Differs:** the count is compared after its step, and the loop jumps back
+  while it is below the bound. A loop that may run no trip is tested before its
+  first too.
+- **Reason:** (d): one jump a trip in place of two. `x86/select_mask` in
+  `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the X86 selection suite, `a loop counts in a register`.
 
 ## D560. An x86 instruction is a row, encoded and written from the same arguments
 

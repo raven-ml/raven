@@ -302,9 +302,22 @@ let host =
 
 (* Products of float32 and of float64, a sum of narrow rows and one of products
    in pairs: kernels of accumulators in vector registers. Then a product by a
-   matrix of bfloat16, whose loads are merged. *)
+   matrix of bfloat16, whose loads are merged. The rest reduce nothing: a
+   selection by a mask, an axis cut into vectors and a rest, sines that hold
+   more constants than there are registers, and random bits, which rotate and
+   multiply integers. *)
 let instruction_kernels =
-  [ "matmul"; "matmul_f64"; "conv"; "paired_products"; "gpt_oss_kv" ]
+  [
+    "matmul";
+    "matmul_f64";
+    "conv";
+    "paired_products";
+    "gpt_oss_kv";
+    "select_mask";
+    "multiply_add_1027";
+    "sin_nested_8";
+    "normal_f64";
+  ]
 
 let x86 =
   let rows =

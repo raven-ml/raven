@@ -61,6 +61,11 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
       ({!Renderer.t.half8}), and bytes into [16] where it writes them as words
       ({!Renderer.t.byte_words}).
 
+    Where [r] selects instructions ({!Renderer.t.isa}), accesses of every type
+    merge up to a register. A load of a float alone fills every lane of a
+    register, so an ungated one that is only read so, by an operation on vectors
+    or in a stack that repeats it, merges with nothing.
+
     An index ordered after effects ({!Op.After}), as a staged tile's read is
     ordered after the next trip's copies, merges as its value would, with the
     accesses ordered after the same effects: rewriting lifts each element's

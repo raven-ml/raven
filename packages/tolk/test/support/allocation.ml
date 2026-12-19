@@ -12,7 +12,10 @@ let broken fmt = Printf.ksprintf (fun s -> raise (Broken s)) fmt
    Allocation keeps the lines of a list, writes fills before them and spills
    after them, and leaves a [Noop] for a copy whose registers became one. *)
 
-type move = Fill of int * Ops.t | Spill of int * Ops.t
+type move =
+  | Fill of int * Ops.t
+  | Spill of int * Ops.t
+  | In_slot of int * Ops.t * int
 
 type line = {
   before : Ops.t;
@@ -251,9 +254,22 @@ let check (isa : Isa.t) ~move before after =
     let { before = u; after = u'; fills; spills } = lines.(i) in
     let pair s s' = Option.map (fun r -> (r, Isa.rdef s')) (Isa.vdef s) in
     let is_allocated (r, _) = List.memq r (read u) in
+    (* The instruction as it reads registers, and the operand it reads from a
+       slot instead. *)
+    let on_registers, stored =
+      match move u' with
+      | Some (In_slot (s, u', k)) -> (u', Some (s, k))
+      | _ -> (u', None)
+    in
+    let in_registers srcs =
+      let is_stored k = Option.map snd stored = Some k in
+      List.filteri (fun k _ -> not (is_stored k)) srcs
+    in
     let reads =
-      List.filter is_allocated
-        (List.filter_map Fun.id (List.map2 pair (operands u) (operands u')))
+      List.map2 pair
+        (in_registers (operands u))
+        (in_registers (operands on_registers))
+      |> List.filter_map Fun.id |> List.filter is_allocated
     in
     let defs =
       List.map2 (fun (r, cs) (p, _) -> (r, cs, p)) (written u) (written u')
@@ -280,6 +296,12 @@ let check (isa : Isa.t) ~move before after =
           (slot p) (slot r)
     in
     List.iter is_held reads;
+    let is_in_slot (s, k) =
+      let r = Option.get (Isa.vdef (List.nth (operands u) k)) in
+      if not (Ints.mem (number r) (at held (in_slot s))) then
+        broken "line %d reads slot %d for r%d, which is not there" i s (slot r)
+    in
+    Option.iter is_in_slot stored;
     Option.iter (fun range -> Tbl.push exits range held) (left_by u);
 
     (* Definitions *)
@@ -420,6 +442,10 @@ let checked (isa : Isa.t) =
       Ops.Pattern_matcher.(fold (fun () -> [ rule_ctx any ready ]));
     spill = (fun s r -> note (Spill (s, r)) (isa.spill s r));
     fill = (fun s r -> note (Fill (s, r)) (isa.fill s r));
+    from_slot =
+      (fun u k ->
+        let noted form s = note (In_slot (s, u, k)) (form s) in
+        Option.map noted (isa.from_slot u k));
     insert_linearized = check_then_insert;
   }
 

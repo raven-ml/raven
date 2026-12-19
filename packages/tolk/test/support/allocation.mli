@@ -35,10 +35,13 @@ val allocate : Isa.t -> Ops.t list -> Ops.t list * Ops.t list
 type move =
   | Fill of int * Ops.t  (** A slot read into a physical register. *)
   | Spill of int * Ops.t  (** A physical register stored in a slot. *)
+  | In_slot of int * Ops.t * int
+      (** An instruction that reads a slot for an operand, as it is on
+          registers, and which operand. *)
 
 val check :
   Isa.t -> move:(Ops.t -> move option) -> Ops.t list -> Ops.t list -> unit
 (** [check isa ~move before after] checks the allocated list [after] of
-    [before], whose fills and spills [move] names.
+    [before], whose fills, spills and operands read from slots [move] names.
 
     Raises {!Broken} if a check fails. *)

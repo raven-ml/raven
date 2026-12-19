@@ -26,13 +26,15 @@ val allocate : Isa.t -> Isa.linear_ctx -> Ops.t list -> Ops.t list
 (** [allocate isa ctx lines] is the {{!Isa.lists}ready list} [lines], each
     register an instruction writes or reads replaced by a physical one of its
     {{!Isa.register_choices}choices}, with the instructions that store registers
-    in the frame ({!Isa.t.spill}, {!Isa.t.fill}) among them. A {!Op.Noop} stands
-    for each copy whose registers became one. The frame's size in [ctx] grows by
-    the slots ({!Isa.t.assign_spill_slot}).
+    in the frame ({!Isa.t.spill}, {!Isa.t.fill}) among them. An instruction may
+    read one operand from its slot in place of a register, where the machine has
+    a form for it ({!Isa.t.from_slot}). A {!Op.Noop} stands for each copy whose
+    registers became one. The frame's size in [ctx] grows by the slots
+    ({!Isa.t.assign_spill_slot}).
 
     Allocation keeps what the list computes:
-    - every instruction reads in its registers what it would have read in those
-      of [lines], whatever the trips each loop runs;
+    - every instruction reads, in its registers and its slot, what it would have
+      read in the registers of [lines], whatever the trips each loop runs;
     - what an instruction writes is in registers apart, and where it writes over
       its first operand, in none that another of its operands is read from;
     - an instruction stays after the compare whose flags it reads, with only

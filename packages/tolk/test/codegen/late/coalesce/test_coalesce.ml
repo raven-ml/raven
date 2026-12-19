@@ -27,6 +27,9 @@ let gpu8 =
   Renderer.v ~half8:true
     (Result.get_ok (Helpers.Target.of_string "CUDA:CUDA:sm_89"))
 
+(* A renderer that selects instructions, on vector registers of 32 bytes. *)
+let selecting = Toy.renderer { general = 18; vector = 16 }
+
 let coalesce ?(renderer = vector) sink =
   Coalesce.memory_coalescing sink renderer
 
@@ -252,6 +255,29 @@ let lengths =
           equal runs
             (List.init 32 (fun o -> (o, 1)))
             (accesses Op.Load (coalesce ~renderer sink)));
+      cases
+        "eight consecutive loads of floats, each repeated in a vector of 32 \
+         bytes, are"
+        ~id:(fun (name, _, _, _) -> name)
+        [
+          ("one load where a compiler reads it", host 16 32, false, [ (0, 8) ]);
+          ( "apart where the renderer selects instructions",
+            selecting,
+            false,
+            List.init 8 (fun i -> (i, 1)) );
+          ( "merged where each is read alone too",
+            selecting,
+            true,
+            [ (0, 4); (4, 4) ] );
+        ]
+        (fun (_, renderer, alone, expected) ->
+          let repeat x = Shape.stack (List.init 8 (fun _ -> x)) in
+          let read i =
+            let x = load_at buf i in
+            repeat x :: (if alone then [ x ] else [])
+          in
+          let sink = Ops.sink (List.concat_map read (List.init 8 Fun.id)) in
+          equal runs expected (accesses Op.Load (coalesce ~renderer sink)));
       cases "without known registers, byte loads stay apart, on"
         ~id:(fun (name, _) -> name)
         [ ("the CPU device", cpu_unknown); ("a GPU", gpu) ]

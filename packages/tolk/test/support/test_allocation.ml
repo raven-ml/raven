@@ -20,7 +20,7 @@ let lines machine =
   let range = Ops.range ~dtype:Int32 (Int 2) [ 0 ] in
   let set = Toy.set machine buf range in
   let add (last, sums) x =
-    let sum = Toy.ins last "ADD" [ x ] in
+    let sum = Toy.ins last "MAX" [ x ] in
     (sum, sum :: sums)
   in
   let total, sums = List.fold_left add (buf, []) values in
