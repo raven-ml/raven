@@ -321,48 +321,57 @@ static int F(upper)(const T *u, int64_t n, int64_t ld, T *x, int64_t r,
          F(upper)(u, n1, ld, x, r, ldx, unit, s);
 }
 
+/* Coefficient [c], −conj l for l = re + i·im, for F(take): on complex
+   numbers re y takes re x (−re l) then im x (−im l), and im y takes re x
+   im l then im x (−re l), x a complex column split in two of reals. */
+static void F(minus)(R *ur, R *ui, int64_t c, R re, R im) {
+#if CPLX
+  ur[2 * c] = ui[2 * c + 1] = -re;
+  ur[2 * c + 1] = -im;
+  ui[2 * c] = im;
+#else
+  (void)ui;
+  (void)im;
+  ur[c] = -re;
+#endif
+}
+
+/* y += the [k] columns of [q], [m] rows each, lp apart, by the
+   coefficients [ur], and on complex numbers im y by [ui] (F(minus)): by
+   the target's gemv, each product fused. */
+static void F(take)(int64_t m, int64_t k, const R *q, int64_t lp,
+                    const R *ur, const R *ui, R *y) {
+  if (k == 0) return;
+  nx_cpu_gemv gemv = nx_cpu_table->gemv[RDT];
+#if CPLX
+  gemv(m, 2 * k, q, lp, ur, y);
+  gemv(m, 2 * k, q, lp, ui, y + lp);
+#else
+  (void)ui;
+  gemv(m, k, q, lp, ur, y);
+#endif
+}
+
 /* x ← x L⁻ᴴ for the r × n [x], rows [ldx] apart, and the lower L of
    order n at [l], rows [ld] apart, its diagonal real, as Cholesky's: as
    ReLAPACK's recursive xTRSM, x1 of L11, then x2 − x1 L21ᴴ by a product,
    then x2 of L22. A leaf of at most LEAF columns is copied out column by
-   column (leaf_in), each column then taking those to its left by the
-   target's gemv, each product fused, and divided by the diagonal's real
-   part. On complex numbers, re y takes re x (−re l), then im x (−im l),
-   and im y takes re x im l, then im x (−re l). */
+   column (leaf_in), each column then taking those to its left (F(take))
+   and divided by the diagonal's real part. */
 static int F(rleaf)(const T *l, int64_t n, int64_t ld, T *x, int64_t r,
                     int64_t ldx, arena *s) {
   int64_t hw = F(leaf_pitch)(r), lp = hw / (CPLX + 1);
   R *q = room(s, n * hw * (int64_t)sizeof(R));
   if (q == NULL) return 0;
-  nx_cpu_gemv gemv = nx_cpu_table->gemv[RDT];
   F(leaf_in)(q, x, r, n, ldx);
-#if CPLX
   R ur[2 * LEAF], ui[2 * LEAF];
-#else
-  R nu[LEAF];
-#endif
   for (int64_t p = 0; p < n; p++) {
     R *y = q + p * hw, d = REAL(l[p * ld + p]);
-    for (int64_t c = 0; c < p; c++) {
-#if CPLX
-      R re = REAL(l[p * ld + c]), im = IMAG(l[p * ld + c]);
-      ur[2 * c] = ui[2 * c + 1] = -re;
-      ur[2 * c + 1] = -im;
-      ui[2 * c] = im;
-#else
-      nu[c] = -l[p * ld + c];
-#endif
-    }
-#if CPLX
-    if (p > 0) {
-      gemv(r, 2 * p, q, lp, ur, y);
-      gemv(r, 2 * p, q, lp, ui, y + lp);
-    }
-    for (int64_t i = 0; i < r; i++) y[lp + i] /= d;
-#else
-    if (p > 0) gemv(r, p, q, lp, nu, y);
-#endif
-    for (int64_t i = 0; i < r; i++) y[i] /= d;
+    for (int64_t c = 0; c < p; c++)
+      F(minus)(ur, ui, c, REAL(l[p * ld + c]), IMAG(l[p * ld + c]));
+    F(take)(r, p, q, lp, ur, ui, y);
+    for (int64_t h = 0; h <= CPLX; h++)
+      for (int64_t i = 0; i < r; i++) y[h * lp + i] /= d;
   }
   F(leaf_out)(x, q, r, n, ldx);
   return 1;
@@ -450,10 +459,8 @@ static int F(solve)(solve kind, const T *l, int64_t n, int64_t ld, T *x,
      L[i][c] = (a[i][c] − Σ_{p < c} L[i][p] conj L[c][p]) / L[c][c]
      L[c][c] = sqrt (a[c][c] − Σ_{p < c} |L[c][p]|²),
 
-   on its columns copied out (leaf_in), by the target's gemv, each
-   product fused: on complex numbers re y takes re L (−re l) then
-   im L (−im l), and im y takes re L im l then im L (−re l), l = L[c][p].
-   A column's rows run on to a multiple of PAD, into its padding, zeroed,
+   on its columns copied out (leaf_in), by F(take) of −conj L[c][p]. A
+   column's rows run on to a multiple of PAD, into its padding, zeroed,
    so that the gemv's last vector is whole: there, one element at a time
    waits on each of its k fused multiply-adds.
 
@@ -465,46 +472,23 @@ static int F(potf2)(T *a, int64_t n, int64_t ld, arena *s) {
   int64_t hw = F(leaf_pitch)(n), lp = hw / (CPLX + 1);
   R *q = room(s, n * hw * (int64_t)sizeof(R));
   if (q == NULL) return -1;
-  nx_cpu_gemv gemv = nx_cpu_table->gemv[RDT];
   F(leaf_in)(q, a, n, n, ld);
   for (int64_t c = 0; c < n; c++)
     for (int64_t h = 0; h <= CPLX; h++)
       memset(q + c * hw + h * lp + n, 0, PAD * sizeof(R));
-#if CPLX
   R ur[2 * CHOL_NB], ui[2 * CHOL_NB];
-#else
-  R nu[CHOL_NB];
-#endif
   for (int64_t c = 0; c < n; c++) {
     R *y = q + c * hw;
     int64_t m = (n - c + PAD - 1) / PAD * PAD;
-    for (int64_t p = 0; p < c; p++) {
-      R re = q[p * hw + c];
-#if CPLX
-      R im = q[p * hw + lp + c];
-      ur[2 * p] = ui[2 * p + 1] = -re;
-      ur[2 * p + 1] = -im;
-      ui[2 * p] = im;
-#else
-      nu[p] = -re;
-#endif
-    }
-#if CPLX
-    if (c > 0) {
-      gemv(m, 2 * c, q + c, lp, ur, y + c);
-      gemv(m, 2 * c, q + c, lp, ui, y + lp + c);
-    }
-    y[lp + c] = 0;
-#else
-    if (c > 0) gemv(m, c, q + c, lp, nu, y + c);
-#endif
+    for (int64_t p = 0; p < c; p++)
+      F(minus)(ur, ui, p, q[p * hw + c], CPLX ? q[p * hw + lp + c] : 0);
+    F(take)(m, c, q + c, lp, ur, ui, y + c);
+    if (CPLX) y[lp + c] = 0;
     if (!(y[c] > 0)) return 0;
     R d = SQRT(y[c]);
     y[c] = d;
-    for (int64_t i = c + 1; i < n; i++) y[i] /= d;
-#if CPLX
-    for (int64_t i = c + 1; i < n; i++) y[lp + i] /= d;
-#endif
+    for (int64_t h = 0; h <= CPLX; h++)
+      for (int64_t i = c + 1; i < n; i++) y[h * lp + i] /= d;
   }
   F(leaf_out)(a, q, n, n, ld);
   return 1;
@@ -655,50 +639,28 @@ static void F(greater)(F(lanes) v, F(lanes) *top) {
    Each column takes the updates of the columns to its left when its turn
    comes, as Crout's order does, in their order: its rows above the
    diagonal one at a time, row r from those above it, then its rows from
-   the diagonal down at once, by the target's gemv (cpu.h), each product
-   fused, which holds them in registers while the columns stream. Above
-   the diagonal, a gemv call a row took longer than its few products. On
-   complex numbers each column to the left is two of reals: re y takes
-   re l (−re u) then im l im u, and im y takes re l (−im u) then im l
-   (−re u). */
+   the diagonal down at once, by F(take), the target's gemv holding them in
+   registers while the columns stream. Above the diagonal, a gemv call a
+   row took longer than its few products. */
 static int F(crout)(T *a, int64_t m, int64_t b, int64_t ld, int64_t j0,
                     int64_t n, int64_t *pivots, arena *s) {
   int64_t h = m - j0, hw = F(leaf_pitch)(h), lp = hw / (CPLX + 1);
   R *q = room(s, n * hw * (int64_t)sizeof(R));
   if (q == NULL) return 0;
-  nx_cpu_gemv gemv = nx_cpu_table->gemv[RDT];
   T *a0 = a + j0 * ld + j0;
   F(leaf_in)(q, a0, h, n, ld);
-  /* −u, column j's rows above the diagonal negated: on complex numbers
-     re y's coefficients and im y's, two a column to the left. */
-#if CPLX
+  /* −u, column j's rows above the diagonal negated: F(minus) of conj u. */
   R ur[2 * LEAF], ui[2 * LEAF];
-#else
-  R nu[LEAF];
-#endif
   for (int64_t j = 0; j < n; j++) {
     R *x = q + j * hw;
-#if CPLX
     for (int64_t r = 0; r < j; r++) {
-      for (int64_t u = 0; u < 2 * r; u++) {
+      for (int64_t u = 0; u < (CPLX + 1) * r; u++) {
         x[r] += q[u * lp + r] * ur[u];
-        x[lp + r] += q[u * lp + r] * ui[u];
+        if (CPLX) x[lp + r] += q[u * lp + r] * ui[u];
       }
-      ur[2 * r] = ui[2 * r + 1] = -x[r];
-      ur[2 * r + 1] = x[lp + r];
-      ui[2 * r] = -x[lp + r];
+      F(minus)(ur, ui, r, x[r], CPLX ? -x[lp + r] : 0);
     }
-    if (j > 0) {
-      gemv(h - j, 2 * j, q + j, lp, ur, x + j);
-      gemv(h - j, 2 * j, q + j, lp, ui, x + lp + j);
-    }
-#else
-    for (int64_t r = 0; r < j; r++) {
-      for (int64_t p = 0; p < r; p++) x[r] += q[p * lp + r] * nu[p];
-      nu[r] = -x[r];
-    }
-    if (j > 0) gemv(h - j, j, q + j, lp, nu, x + j);
-#endif
+    F(take)(h - j, j, q + j, lp, ur, ui, x + j);
     R best = MAGNITUDE(x, lp, j);
     int64_t p = j;
     if (best == best) {
