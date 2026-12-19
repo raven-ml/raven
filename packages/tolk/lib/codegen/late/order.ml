@@ -35,11 +35,44 @@ let access node =
         (Op.name (op node))
         (Op.name (op p))
 
-(* Whether a run from [x] ends before one from [y] starts, or the other way,
-   where [y - x] is within [lo] and [hi], [x]'s run being [n] elements and [y]'s
-   [m]. *)
-let beside (lo, hi) n m = Bigint.(of_int n <= lo || hi <= of_int (-m))
 let bounds u = Dtype.Value.(to_z (vmin u), to_z (vmax u))
+
+(* The values from [lo] to [hi] that are [at] and any number of [step]s. *)
+type differences = {
+  lo : Bigint.t;
+  hi : Bigint.t;
+  at : Bigint.t;
+  step : Bigint.t;
+}
+
+let between (lo, hi) = { lo; hi; at = lo; step = Bigint.one }
+
+(* A known integer that divides every value [u] takes, through the shifts that
+   the multiplications by powers of two are by now: 8 for [(x << 3) * -1]. *)
+let rec factor u =
+  let literal c = snd (bounds c) in
+  match (op u, src u) with
+  | Op.Add, [ x; y ] -> Bigint.gcd (factor x) (factor y)
+  | Op.Mul, [ x; c ] when is_literal c -> Bigint.(abs (literal c) * factor x)
+  | Op.Shl, [ x; c ] when is_literal c ->
+      Bigint.shift_left (factor x) (Bigint.to_int (literal c))
+  | _ -> Bigint.abs (const_factor u)
+
+(* Those that [u] takes. The sum of a loop's trips by 32 and 4 is 4, 36, 68. *)
+let differences u =
+  let lo, hi = bounds u and base, at = Coalesce.split u in
+  match base with
+  | None -> between (lo, hi)
+  | Some terms -> { lo; hi; at; step = factor terms }
+
+(* Whether a run from [x] ends before one from [y] starts, or the other way, at
+   each [y - x] of [d], [x]'s run being [n] elements and [y]'s [m]: the runs
+   overlap at the differences from [1 - m] to [n - 1]. *)
+let beside d n m =
+  let open Bigint in
+  let lo = max d.lo (of_int (Int.sub 1 m))
+  and hi = min d.hi (of_int (Int.pred n)) in
+  d.at + (ceildiv (lo - d.at) d.step * d.step) > hi
 
 (* Whether the constants of two starts of one base show the accesses apart. The
    starts lie in their storage, so their difference is a value of a signed type
@@ -50,25 +83,28 @@ let side_by_side a b =
   &&
   let bits = Dtype.bitsize (dtype a.start) in
   let d = Bigint.(signed_extract (b.offset - a.offset) 0 bits) in
-  beside (d, d) a.length b.length
+  beside (between (d, d)) a.length b.length
 
-(* Whether the bounds of two starts show the accesses apart in one trip of the
-   loops both run in. A range that only one runs in is in its start alone, so it
-   stays in the difference, at its bounds. The difference is a value of a signed
-   type, so an unsigned start is first widened. *)
+(* [y - x], each term of [x] taken away apart, so that those of [y] cancel. *)
+let difference y x =
+  let terms u = split_uop u Op.Add in
+  List.fold_left O.( - ) y (terms x) |> simplify
+
+(* Whether the bounds of two starts, or the steps between them, show the
+   accesses apart in one trip of the loops both run in. A range that only one
+   runs in is in its start alone, so it stays in the difference, at its bounds.
+   The difference is a value of a signed type, so an unsigned start is first
+   widened. *)
 let apart a b =
   let beside d = beside d a.length b.length in
   let within_bounds () =
     let lo_a, hi_a = bounds a.start and lo_b, hi_b = bounds b.start in
-    beside Bigint.(lo_b - hi_a, hi_b - lo_a)
+    beside (between Bigint.(lo_b - hi_a, hi_b - lo_a))
   and simplified () =
     let signed u =
       if Dtype.is_unsigned (dtype u) then cast u Dtype.Int64 else u
     in
-    let x = signed a.start and y = signed b.start in
-    let lo, hi = bounds (simplify O.(x - y)) in
-    (* A difference simplifies better one way than the other. *)
-    beside (bounds (simplify O.(y - x))) || beside Bigint.(neg hi, neg lo)
+    beside (differences (difference (signed b.start) (signed a.start)))
   in
   a.itemsize = b.itemsize && (within_bounds () || simplified ())
 

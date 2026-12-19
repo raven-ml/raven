@@ -24,8 +24,9 @@ val check : Ops.t -> unit
     the one depend on the other: which of two it runs first is its choice.
 
     Two accesses may reach one element unless the bounds of the difference of
-    their starts show their runs apart in each trip of the loops both run in.
-    Two trips of such a loop run in turn, whatever they reach. The gates of the
+    their starts, or the steps it takes in a loop, show their runs apart in each
+    trip of the loops both run in: element 4 is apart from each [8 * i]. Two
+    trips of such a loop run in turn, whatever they reach. The gates of the
     accesses play no part, and accesses of elements of two sizes always may. So
     [check] refuses every kernel with such a pair, and may refuse one whose
     accesses are apart for a reason it does not see.

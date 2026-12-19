@@ -70,6 +70,12 @@ let overlapping =
     ("an element a loop reaches", (i32 3, 1), (i, 1));
     ("elements of two loops", (i, 1), (j, 1));
     ("elements of two loops that meet once", (i, 1), (O.(j + i32 3), 1));
+    ( "a run that a loop's steps reach by an element",
+      (i32 6, 2),
+      (O.((j * i32 8) + i32 3), 4) );
+    ( "a run that a loop's steps reach by an element, by a shift",
+      (i32 6, 2),
+      (O.((j lsl i32 3) + i32 3), 4) );
     ("a row and an element of any", (O.(i * i32 4), 4), (O.((i * i32 4) + j), 1));
     ( "a run from an offset that wraps",
       (pred (unsigned O.(i + i32 1)), 2),
@@ -90,6 +96,15 @@ let disjoint =
     ( "a row and an element of the next",
       (O.(i * i32 8), 4),
       (O.((i * i32 8) + (j + i32 4)), 1) );
+    ( "a run between those a loop steps over",
+      (i32 6, 2),
+      (O.((j * i32 8) + i32 2), 4) );
+    ( "runs between those a loop steps over, in a loop",
+      (O.((i * i32 32) + i32 7), 1),
+      (O.((i * i32 32) + (j * i32 8) + i32 3), 4) );
+    ( "a run between those a loop steps over, by a shift",
+      (i32 6, 2),
+      (O.((j lsl i32 3) + i32 2), 4) );
     ( "an offset that wraps and the element after",
       (pred (unsigned O.(i + i32 1)), 1),
       (unsigned O.(i + i32 1), 1) );
