@@ -703,7 +703,11 @@ b9ffffffff	mov     ecx, 4294967295
 48b90000000000000080	movabs  rcx, -9223372036854775808
 48b9ffffffffffffff7f	movabs  rcx, 9223372036854775807
 4a8d4c8a40	lea     rcx, [rdx + 4*r9 + 64]
-488d0d40f0ffff	lea     rcx, [rip + .L0]
+4a8d448a40	lea     rax, [rdx + 4*r9 + 64]
+4a8d7c8a40	lea     rdi, [rdx + 4*r9 + 64]
+4e8d448a40	lea     r8, [rdx + 4*r9 + 64]
+4e8d7c8a40	lea     r15, [rdx + 4*r9 + 64]
+488d0d2cf0ffff	lea     rcx, [rip + .L0]
 488d0da2230000	lea     rcx, [rip + .L1]
 4863ca	movsxd  rcx, edx
 4863c2	movsxd  rax, edx
@@ -1013,15 +1017,15 @@ c4e3fbf0ca05	rorx    rcx, rdx, 5
 0f94c1	sete    cl
 0f95c1	setne   cl
 0f9cc1	setl    cl
-0f8298ebffff	jb      .L0
+0f8284ebffff	jb      .L0
 0f82fb1e0000	jb      .L1
-0f848cebffff	je      .L0
+0f8478ebffff	je      .L0
 0f84ef1e0000	je      .L1
-0f8580ebffff	jne     .L0
+0f856cebffff	jne     .L0
 0f85e31e0000	jne     .L1
-0f8c74ebffff	jl      .L0
+0f8c60ebffff	jl      .L0
 0f8cd71e0000	jl      .L1
-0f8d68ebffff	jge     .L0
+0f8d54ebffff	jge     .L0
 0f8dcb1e0000	jge     .L1
 0f42ca	cmovb   ecx, edx
 480f42ca	cmovb   rcx, rdx

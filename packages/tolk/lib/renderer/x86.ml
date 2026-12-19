@@ -5,6 +5,8 @@
   SPDX-License-Identifier: MIT AND ISC
   ---------------------------------------------------------------------------*)
 
+open Listing
+
 let strf = Printf.sprintf
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 
@@ -28,16 +30,14 @@ type prefix =
 
 type source = { bits : int; commutes : bool }
 
-type row = {
-  name : string;
-  mnemonic : string;
-  operands : operand list;
-  tied : bool;
+type code = {
   prefix : prefix;
   opcode : int;
   digit : int;
   reads : source option;
 }
+
+type row = (operand, code) Listing.row
 
 let kind_name = function
   | R (w, _) -> strf "r%d" w
@@ -49,12 +49,8 @@ let kind_name = function
   | Target -> "rel32"
 
 let row ~tied ~digit prefix mnemonic opcode operands =
-  let name =
-    match operands with
-    | [] -> mnemonic
-    | _ -> mnemonic ^ " " ^ String.concat ", " (List.map kind_name operands)
-  in
-  { name; mnemonic; operands; tied; prefix; opcode; digit; reads = None }
+  Listing.row ~tied ~kind:kind_name mnemonic operands
+    { prefix; opcode; digit; reads = None }
 
 (* An instruction without VEX, on operands of its first operand's width. *)
 let legacy ?(tied = false) ?(digit = 0) mnemonic opcode operands =
@@ -82,12 +78,8 @@ let vex ?(tied = false) ?(digit = 0) ?(pp = p66) ?(map = m0f) ?(w = false)
 
 (* [row], whose register in ModRM's [rm] may be [bits] of memory instead. *)
 let reading ?(commutes = false) bits row =
-  { row with reads = Some { bits; commutes } }
+  { row with code = { row.code with reads = Some { bits; commutes } } }
 
-(* A family is the rows of one instruction, each under what tells it apart: a
-   width in bits, a condition. A key it lacks has no instruction here. *)
-let family keys row = List.map (fun k -> (k, row k)) keys
-let pairs xs ys = List.concat_map (fun x -> List.map (fun y -> (x, y)) ys) xs
 let words = [ 32; 64 ]
 let widths = [ 8; 16; 32; 64 ]
 let vectors = [ 128; 256 ]
@@ -552,11 +544,12 @@ let on_memory row =
   let on_bits { bits; _ } =
     let operand o = if is_replaced o then M bits else o in
     let operands = List.map operand row.operands in
-    { row with name = row.name ^ " m"; operands; reads = None }
+    let code = { row.code with reads = None } in
+    { row with name = row.name ^ " m"; operands; code }
   in
-  Option.map on_bits row.reads
+  Option.map on_bits row.code.reads
 
-(* Listings *)
+(* Arguments *)
 
 type address = { base : int; index : (int * int) option; disp : int }
 
@@ -566,14 +559,7 @@ type arg =
   | Immediate of int64
   | Label of int
 
-type line = Ins of row * arg list | Mark of int | Data of string
-
-let refuse row why = invalid_argf "%s: %s" row.name why
-let refuse_kind row = refuse row "an argument is not of its operand's kind"
-
-let check_arity row args =
-  if List.compare_lengths row.operands args <> 0 then
-    refuse row (strf "%d arguments" (List.length args))
+type line = (operand, code, arg) Listing.line
 
 (* Registers: the sixteen general ones, then the sixteen vector ones. *)
 
@@ -599,7 +585,7 @@ let immediate row bits v =
   if bits = 64 then v
   else
     (* An immediate of 32 bits is extended to the 64 of its instruction. *)
-    let extended = bits = 32 && row.prefix = Legacy 64 in
+    let extended = bits = 32 && row.code.prefix = Legacy 64 in
     let least = Int64.(neg (shift_left 1L (bits - 1))) in
     let beyond = Int64.shift_left 1L (if extended then bits - 1 else bits) in
     if Int64.compare v least < 0 || Int64.compare v beyond >= 0 then
@@ -676,7 +662,7 @@ type fields = {
   target : int option; (* The label whose distance [last] is. *)
 }
 
-let place row f operand arg =
+let place_arg row f operand arg =
   match (operand, arg) with
   | M _, Memory a ->
       ignore (general row a.base);
@@ -706,7 +692,7 @@ let shorten row f =
   | (Short | Arith), _ when one_byte ->
       { f with opcode = f.opcode lor 2; bits = 8 }
   | Arith, Direct 0 ->
-      let opcode = (row.digit lsl 3) lor 4 lor (f.opcode land 1) in
+      let opcode = (row.code.digit lsl 3) lor 4 lor (f.opcode land 1) in
       { f with opcode; rm = Nothing }
   | Count, _ when Int64.equal f.last 1L ->
       { f with opcode = f.opcode lor 0x10; bits = 0 }
@@ -743,12 +729,11 @@ let add_prefix b prefix f =
       end
 
 (* Adds an instruction, and gives the label whose distance it ends with. *)
-let encode b row args =
-  check_arity row args;
+let encode b (row : row) args =
   let unplaced =
     {
-      opcode = row.opcode;
-      reg = row.digit;
+      opcode = row.code.opcode;
+      reg = row.code.digit;
       rm = Nothing;
       vvvv = 0;
       low = 0;
@@ -759,10 +744,8 @@ let encode b row args =
       target = None;
     }
   in
-  let f =
-    shorten row (List.fold_left2 (place row) unplaced row.operands args)
-  in
-  add_prefix b row.prefix f;
+  let f = shorten row (fold_args (place_arg row) unplaced row args) in
+  add_prefix b row.code.prefix f;
   if f.opcode > 0xff then Buffer.add_uint8 b (f.opcode lsr 8);
   Buffer.add_uint8 b (f.opcode land 0xff lor (f.low land 7));
   add_modrm b row f.reg f.rm;
@@ -771,12 +754,10 @@ let encode b row args =
 
 let assemble lines =
   let b = Buffer.create 4096 in
-  let labels = Hashtbl.create 16 in
+  let labels = labels () in
   let distances = ref [] in
   let line = function
-    | Mark l ->
-        if Hashtbl.mem labels l then invalid_argf "label %d is placed twice" l;
-        Hashtbl.add labels l (Buffer.length b)
+    | Mark l -> place labels l (Buffer.length b)
     | Ins (row, args) ->
         let distance l = distances := (Buffer.length b, l) :: !distances in
         Option.iter distance (encode b row args)
@@ -786,10 +767,7 @@ let assemble lines =
   (* A distance, from the instruction's end, is its last four bytes. *)
   let code = Buffer.to_bytes b in
   let patch (after, l) =
-    match Hashtbl.find_opt labels l with
-    | None -> invalid_argf "label %d is not placed" l
-    | Some target ->
-        Bytes.set_int32_le code (after - 4) (Int32.of_int (target - after))
+    Bytes.set_int32_le code (after - 4) (Int32.of_int (find labels l - after))
   in
   List.iter patch !distances;
   Bytes.unsafe_to_string code
@@ -837,8 +815,6 @@ let add_address b row { base; index; disp } =
   end;
   add "]"
 
-let label_name l = ".L" ^ string_of_int l
-
 let add_arg b row operand arg =
   let add = Buffer.add_string b in
   match (operand, arg) with
@@ -854,42 +830,7 @@ let add_arg b row operand arg =
   | M 0, Label l -> add (strf "[rip + %s]" (label_name l))
   | (M _ | Imm _ | Target), _ -> refuse_kind row
 
-let margin = String.make 8 ' '
-
-(* [bytes], 16 a line. *)
-let rec add_data b bytes =
-  let n = String.length bytes in
-  let first = min 16 n in
-  let byte c = string_of_int (Char.code c) in
-  let line = String.to_seq (String.sub bytes 0 first) |> List.of_seq in
-  Buffer.add_string b margin;
-  Buffer.add_string b (".byte   " ^ String.concat ", " (List.map byte line));
-  Buffer.add_char b '\n';
-  if n > first then add_data b (String.sub bytes first (n - first))
-
-let add_line b = function
-  | Mark l ->
-      Buffer.add_string b (label_name l);
-      Buffer.add_string b ":\n"
-  | Data bytes -> add_data b bytes
-  | Ins (row, args) ->
-      check_arity row args;
-      Buffer.add_string b margin;
-      Buffer.add_string b row.mnemonic;
-      let column = String.length row.mnemonic in
-      List.iteri
-        (fun i (operand, arg) ->
-          (* Operands start at a column of their own after short mnemonics. *)
-          if i > 0 then Buffer.add_string b ", "
-          else Buffer.add_string b (String.make (max 1 (8 - column)) ' ');
-          add_arg b row operand arg)
-        (List.combine row.operands args);
-      Buffer.add_char b '\n'
-
-let print lines =
-  let b = Buffer.create 4096 in
-  List.iter (add_line b) lines;
-  Buffer.contents b
+let print = Listing.print add_arg
 
 (* Registers
 
@@ -2300,7 +2241,7 @@ let spill at r =
    out unless it is tied. *)
 let from_slot u k =
   match row_of u with
-  | Some ({ reads = Some { commutes; _ }; _ } as row) ->
+  | Some ({ code = { reads = Some { commutes; _ }; _ }; _ } as row) ->
       let defined = if Isa.regs u = [] || row.tied then 0 else 1 in
       let m = Option.get (List.find_index is_replaced row.operands) - defined in
       if k = m || (commutes && k = m - 1) then

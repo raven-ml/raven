@@ -2,7 +2,7 @@
  (name test_x86)
  (modules test_x86)
  (package tolk)
- (libraries windtrap tolk)
+ (libraries windtrap tolk tolk_test)
  (deps encodings.txt))
 
 (test

@@ -42,8 +42,7 @@ val renderer : Helpers.Target.t -> Renderer.t
 
 (** {1:rows Rows}
 
-    A {e row} is an instruction for one choice of its operands' kinds: what it
-    takes, and where each operand stands in its bytes. *)
+    Operands say where they stand in an instruction's bytes. *)
 
 (** The type for the places of registers in an instruction's bytes. *)
 type place =
@@ -93,35 +92,27 @@ type source = {
 (** The type for a register operand in ModRM's [rm] that [bits] of memory may
     stand in place of. *)
 
-type row = private {
-  name : string;
-      (** The mnemonic and the kinds of the operands: ["vaddps ymm, ymm, ymm"].
-      *)
-  mnemonic : string;
-  operands : operand list;  (** In the order of the text. *)
-  tied : bool;
-      (** Whether the instruction reads its first operand, which it writes. *)
+type code = {
   prefix : prefix;
   opcode : int;  (** Its bytes, the first one highest. *)
   digit : int;  (** ModRM's [reg] where no operand stands there. *)
   reads : source option;
       (** The register that memory may replace ({!on_memory}), if it has one. *)
 }
-(** The type for rows, one for each instruction and kinds of operands. *)
+(** The type for what a row has beside its operands. *)
+
+type row = (operand, code) Listing.row
+(** The type for rows. *)
 
 val rows : row list
 (** [rows] is every row on registers, and those that only read or write memory.
 *)
 
 val on_memory : row -> row option
-(** [on_memory row] is [row] with memory in place of the register that {!row}'s
-    [reads] names, if it names one. *)
+(** [on_memory row] is [row] with memory in place of the register that
+    {!code.reads} names, if it names one. *)
 
-(** {1:listings Listings}
-
-    A {e listing} is a kernel's instructions, each a row applied to an argument
-    for each operand, and the labels its jumps go to. {!assemble} gives its
-    bytes and {!print} its text, from the same rows. *)
+(** {1:listings Listings} *)
 
 type address = {
   base : int;
@@ -139,11 +130,8 @@ type arg =
   | Immediate of int64
   | Label of int
 
+type line = (operand, code, arg) Listing.line
 (** The type for the lines of a listing. *)
-type line =
-  | Ins of row * arg list
-  | Mark of int  (** The place of a label. *)
-  | Data of string  (** Bytes, which no path runs into. *)
 
 val assemble : line list -> string
 (** [assemble lines] is the machine code of [lines]. An instruction that has

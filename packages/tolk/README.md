@@ -85,6 +85,12 @@ the file's own module reads as the file does. Those of code generation, under
 | `Program_key` | a program's key, in memory and on disk |
 | `Shared_compiles` | a text several workers render, compiled once |
 
+And under `lib/renderer/`:
+
+| module | what it holds |
+|---|---|
+| `Listing` | machine instructions as data, and the lists of them that make a kernel |
+
 ## Exclusions
 
 What tolk does not port from tinygrad, and why. Keeping part of a file

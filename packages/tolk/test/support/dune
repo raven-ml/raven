@@ -16,6 +16,7 @@
   kernel_calls
   toy
   allocation
+  encodings
   workers)
  (wrapped false)
  (libraries
