@@ -248,3 +248,118 @@ let pm_constants =
           (Upat.op Op.Index ~src:[ Upat.var "x"; Upat.wild ])
           (fun m -> splat (m "x"));
       ])
+
+(* Transposes
+
+   Columns of the same rows are computed together by the interleave network of
+   an in-register transpose, each step a stack of lanes of two vectors, which a
+   target computes as one shuffle. The [c] rows of [u] lanes are cut into pieces
+   of [p] lanes, 16 bytes, the width within which every vector instruction set
+   interleaves (SSE's and AVX's [unpck], NEON's [zip]): wider, a zip crosses
+   AVX's halves and costs more than the gather. For each piece, with [c >= p],
+   the [c] pieces' [p] columns are computed by the network: piece [j] of each
+   block of [p] rows is concatenated with pieces [p + j], [2p + j], ..., so that
+   block [b] of [y_j] is piece [bp + j]; then [log2 p] stages zip [z_j] with
+   [z_(j + p/2)] within blocks of [p] lanes, their low halves' lanes then their
+   high halves' making [z_2j] and [z_(2j+1)]; column [t] of the piece is [z_t].
+   [c] and [u] are powers of two and [c > 2]. Gathered lane by lane, each column
+   took a target an insertion or a broadcast and a blend per lane. The lanes
+   move and are never computed. *)
+
+(* Lane [k] of each of the vectors [rows], of [width] lanes, read at the literal
+   [at]. *)
+type column = { rows : Ops.t list; width : int; k : int; at : Ops.t }
+
+let piece_lanes row = min (max_numel row) (16 / Dtype.itemsize (dtype row))
+
+(* The column of rows the network transposes that the stack [s] is, if it is
+   one. *)
+let column s =
+  let lane x =
+    match src x with
+    | [ row; at ] when is Op.Index x && is_literal at -> (
+        match shape row with
+        | [ Int width ] ->
+            Some (row, width, Dtype.Value.to_int (vmax at), dtype row)
+        | _ -> None)
+    | _ -> None
+  in
+  match if is Op.Stack s then all lane (src s) else None with
+  | None | Some [] -> None
+  | Some ((row, width, k, dt) :: _ as lanes) ->
+      let alike (_, width', k', dt') =
+        width' = width && k' = k && Dtype.equal dt' dt
+      in
+      let rows = List.map (fun (row, _, _, _) -> row) lanes in
+      let distinct = List.compare_lengths (dedup_nodes rows) rows = 0 in
+      let pow2 n = n > 0 && n land (n - 1) = 0 in
+      let c = List.length rows and p = piece_lanes row in
+      if
+        List.for_all alike lanes && distinct && pow2 c && pow2 width && c > 2
+        && p >= 2 && c >= p
+      then Some { rows; width; k; at = nth (List.hd (src s)) 1 }
+      else None
+
+(* The [p] columns of [pieces], vectors of [p] lanes, [lane x i] being lane [i]
+   of [x]. *)
+let transposed ~lane p pieces =
+  let blocks = Array.length pieces / p in
+  let lanes x = List.init (max_numel x) (lane x) in
+  let rec concat = function
+    | [ x ] -> x
+    | xs ->
+        let n = List.length xs / 2 in
+        let low = concat (List.filteri (fun i _ -> i < n) xs)
+        and high = concat (List.filteri (fun i _ -> i >= n) xs) in
+        stack (lanes low @ lanes high)
+  in
+  let y j = concat (List.init blocks (fun b -> pieces.((b * p) + j))) in
+  let zip x y half =
+    let pair b t =
+      let i = (b * p) + (half * p / 2) + t in
+      [ lane x i; lane y i ]
+    in
+    let block b = List.concat (List.init (p / 2) (pair b)) in
+    stack (List.concat (List.init blocks block))
+  in
+  let stage z =
+    Array.init p (fun j -> zip z.(j / 2) z.((j + p) / 2) (j mod 2))
+  in
+  let rec stages n z = if n >= p then z else stages (2 * n) (stage z) in
+  stages 1 (Array.init p y)
+
+(* Every column of the rows of [c]. *)
+let columns c =
+  (* Lane [i] of [x], indexed as the columns index their rows: an index by a
+     bare constant into a stack is that stack's source. *)
+  let lane x i =
+    let at = cast (int ~dtype:(dtype (nth c.at 0)) i) (dtype c.at) in
+    Ops.v Op.Index ~src:[ x; at ]
+  in
+  let p = piece_lanes (List.hd c.rows) and rows = Array.of_list c.rows in
+  let piece q x =
+    if p = c.width then x
+    else stack (List.init p (fun t -> lane x ((q * p) + t)))
+  in
+  let transposed_piece q = transposed ~lane p (Array.map (piece q) rows) in
+  Array.concat (List.init (c.width / p) transposed_piece)
+
+let transposes sink =
+  let stacks =
+    List.filter_map
+      (fun s -> Option.map (fun c -> (s, c)) (column s))
+      (toposort ~calls:Skip sink)
+  in
+  let together (_, stacks) =
+    match stacks with
+    | [] | [ _ ] -> []
+    | (_, c) :: _ ->
+        let columns = columns c in
+        List.map (fun (s, c) -> (s, columns.(c.k))) stacks
+  in
+  let rows (_, c) = c.rows in
+  match
+    List.concat_map together (Helpers.group_by rows (List.equal ( == )) stacks)
+  with
+  | [] -> sink
+  | subs -> substitute ~calls:Skip ~pass:Fixed_point sink subs

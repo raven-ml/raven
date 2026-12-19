@@ -1,0 +1,34 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. ISC License.
+
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(** A host program's loop in blocks.
+
+    A launch of a host program runs one of its loops in blocks, in parallel on
+    the host's cores ({!Ops.type-split}): each block runs the iterations from
+    one parameter, its first, up to another. *)
+
+val split : Ops.t -> Ops.t
+(** [split sink] is the lowered kernel [sink] whose largest loop that can run in
+    blocks runs the iterations of one block, recorded in
+    {!Ops.kernel_info.split}. It is [sink] if no loop can. A loop can run in
+    blocks if:
+    - it is an output loop no optimisation claimed ({!Ops.Axis_type.Weak}), of
+      at least two iterations, whose bound the launch computes
+      ({!Ops.known_at_launch});
+    - every store to memory, call and code runs in it ({!Postrange.misses}),
+      since each block runs every effect of the kernel;
+    - no back edge repeats it ({!Postrange.in_backedges}). *)
+
+val bounds : names:string list -> int -> Dtype.t -> Dtype.value -> Ops.t * Ops.t
+(** [bounds ~names slot dt n] is the parameters of a block's first iteration, in
+    [slot], and of the one after its last, in [slot + 1], of type [dt] and from
+    [0] to [n]. A launch knows them by their slots: their names, none of
+    [names], only name them in the source. *)
+
+val estimates : Ops.kernel_info -> Ops.t list -> Ops.estimates
+(** [estimates k lines] is the cost of the instructions [lines] of the kernel
+    [k] ({!Renderer.Estimates.of_uops}), without its index arithmetic, all its
+    blocks counted: its loop's parameters span the whole loop. *)

@@ -2913,6 +2913,12 @@ let param_arg_of u =
   | Param p -> p
   | _ -> invalid_argf "%s has no ParamArg" (Op.name u.op)
 
+let free_slot ops nodes =
+  let past slot u =
+    if List.mem u.op ops then max slot ((param_arg_of u).slot + 1) else slot
+  in
+  List.fold_left past 0 nodes
+
 let sink ?kernel us =
   v Op.Sink ~src:us
     ~arg:(match kernel with Some k -> Kernel k | None -> No_arg)

@@ -1103,7 +1103,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   the source compiled), `runtime/ops_cpu.py` (`CPUProgram.__call__`,
   which packs the arguments at those offsets and calls the kernel once with
   their address).
-- **tolk:** `Codegen.host_entry`, `Codegen.do_compile`.
+- **tolk:** `Compiled_text.with_entry`, `Codegen.do_compile`.
 - **Differs:** a program for a CPU target is compiled from its source with
   the kernel renamed `NAME_` and an entry `NAME` appended:
   `void NAME(const void *p, long long first, long long end)`. `p` points to
@@ -1626,7 +1626,7 @@ rule, its reason and its pins.
   `SCACHE=2`); `helpers.py` `SCACHE` (`2` by default);
   `codegen/opt/postrange.py` `Scheduler.get_optimized_ast` (a kernel's name,
   coloured).
-- **tolk:** `Codegen.program_key`, `Codegen.kept` and
+- **tolk:** `Codegen.program_key`, `Codegen.kept_on_disk` and
   `Codegen.made_program`; `Schedule.in_order`, `Schedule.schedule_key` and
   `Schedule.lower_sink_to_linear`; `Graph.cached`;
   `Postrange.Scheduler.get_optimized_ast`'s name; `Setting.scache` (`2` by
@@ -2055,10 +2055,10 @@ cubin again, measured with the driver's cache missing.
   `do_number_param` (and its pass) and `do_to_program`'s estimates;
   `uop/ops.py` `KernelInfo` and `ProgramInfo.from_sink`; `codegen/hcq2.py`
   `get_call_kernel_args`; `engine/realize.py` `exec_kernel`.
-- **tolk:** `Codegen.split_blocks`, its place in
+- **tolk:** `Blocks.split`, its place in
   `Codegen.full_rewrite_to_sink`, which a search's candidates take (D489),
   `Postrange.misses`, `Postrange.in_backedges`,
-  `Codegen.pm_number_params` and `Codegen.whole_loop`; `Ops.kernel_info`'s
+  `Codegen.pm_number_params` and `Blocks.estimates`; `Ops.kernel_info`'s
   `split`; `Shape.program_info_of_sink`; `Hcq2.get_call_kernel_args`;
   `Tolk_engine.compute_work`, `Tolk_engine.memory_work`,
   `Tolk_engine.blocks` and `Tolk_engine.split_grid`.
@@ -3092,7 +3092,7 @@ encodes its barriers (D146).
   `Renderer.Compiler.compile_cached`; `Compiler_cpu.statement`, and the
   tables: `Compiler_cpu.clang`'s, `Compiler_metal.table`,
   `Compiler_cuda.nvrtc`'s and `Compiler_amd.hip`'s; `C.identity`;
-  `Codegen.program_key` and `Codegen.kept`; the search's settings
+  `Codegen.program_key` and `Codegen.kept_on_disk`; the search's settings
   (`Setting.beam_padto` to `Setting.beam_estimate`), `Search.beam_search`'s
   key and `Tolk_engine.part`.
 - **Differs:** a table also names everything besides the source that
@@ -3761,7 +3761,7 @@ driver signals its own (D146).
   STACK's is), `Codegen.pm_byte_access` (tinygrad's rules of boolean storage,
   applied before lanes split, a load of a view as the view of a load),
   `Mulacc.product_operands`, `Mulacc.first_lane`, `Unrolled.slicer`,
-  `Unrolled.widest`, `Unrolled.reduce` and `Codegen.transposes`;
+  `Unrolled.widest`, `Unrolled.reduce` and `Vectors.transposes`;
   `Coalesce.memory_coalescing`; `Cstyle.mask_widths`, `Cstyle.clang_lanes`,
   `Cstyle.clang_vectors` and `Cstyle.clang_kernel`; `Decomp_dtype.emulates`;
   `Uop_weak.pm_commit_weak`'s cast over a stack.
@@ -3815,7 +3815,7 @@ driver signals its own (D146).
   lane k of the same rows, c distinct vectors of u lanes (c and u powers of
   two, c > 2), two or more of them, are the columns of the matrix the rows
   hold and are computed together by an in-register transpose
-  (`Codegen.transposes`): in pieces of 16 bytes (p lanes, c >= p), each
+  (`Vectors.transposes`): in pieces of 16 bytes (p lanes, c >= p), each
   piece's rows concatenated by blocks, then log2 p stages of zips within
   blocks of p lanes, every step a stack of lanes of two vectors.
 
@@ -4888,7 +4888,7 @@ and 0.4% of compile instructions, which did not pay for the scan.
   (`codegen/opt/search.py` `_try_compile`).
 - **tolk:** `Rangeify.storage_param`; `Schedule.is_copy`,
   `copy_kernel_to_store`, `assert_all_same_devices` and `copy_call`; `Codegen.program_key`
-  (`Codegen.params`); `Compile.get_call_to_compile`; `Search.timed_call`;
+  (`Program_key.v`); `Compile.get_call_to_compile`; `Search.timed_call`;
   `Spec.program`.
 - **Differs:** a kernel's parameters name no device: the device is its call's
   arguments', where a kernel launches (`engine/realize.py` `exec_kernel`
@@ -5162,7 +5162,7 @@ its rule, its reason and its pins.
   `arm64-windows,generic,tune=native`); `Compiler_cpu.clang` and
   `Cpu_arch.win64`; `Cstyle.clang`, whose language under `x86_64-windows`
   names a 64-bit integer `long long`, writes its literals with `ll`, and
-  declares the kernel `sysv_abi`; `Codegen.host_entry`, which declares the
+  declares the kernel `sysv_abi`; `Compiled_text.with_entry`, which declares the
   entry `sysv_abi` there.
 - **Differs:** a host target names Windows after its machine. Under
   `x86_64-windows` the object is compiled for `x86_64-w64-windows-gnu-elf`
@@ -6035,7 +6035,7 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
   `runtime/support/compiler_cpu.py` `ClangCompiler.compile` (a `clang`
   process per source, from standard input).
 - **tolk:** `Codegen.to_programs`, which `Compile.lower_and_compile` calls
-  for every kernel; `Renderer.Compiler.batch` and
+  for every kernel; `Shared_compiles.compile`; `Renderer.Compiler.batch` and
   `Renderer.Compiler.compile_all`; `Compiler_cpu.clang`'s `compile`, with
   `Compiler_cpu.cc1` and `Compiler_cpu.compile_files`.
 - **Differs:** up to `PARALLEL` workers on `Worker.map` each take the
@@ -6085,7 +6085,7 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
   `codegen/rangeify.py` `split_kernel` (numbers a kernel's ranges from 0 after
   the symbolic rules ran over the whole graph); `codegen/__init__.py`
   `to_program_key` (keys a program by its kernel's `ast.key`).
-- **tolk:** `Codegen.params`, which `Codegen.program_key`,
+- **tolk:** `Program_key`, which `Codegen.program_key`,
   `Codegen.to_program` and `Codegen.read` read.
 - **Differs:** codegen orders the operands of each commutative index
   operation of a kernel by the kernel's own range numbers, as the symbolic
@@ -6195,7 +6195,7 @@ union, as fast on CUDA, on the host and in compile time.
   `apply_opt`.
 - **tolk:** `Spec.program`; `Postrange.Scheduler.read_by_bounds`,
   `upcastable_dims`, `apply_opt` and `convert_weak_to_global`;
-  `Ops.known_at_launch`, which `Codegen.split_blocks` (D80) and
+  `Ops.known_at_launch`, which `Blocks.split` (D80) and
   `Renderer.Estimates.of_uops` (D191) read; `Heuristic.streams`.
 - **Differs:**
   - a loop bounded by a load, as `j < x[i]`, compiles: a program's Spec
@@ -7399,10 +7399,10 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   post-optimisation symbolic pass and then the expander: a reduce whose
   result a gate selects, or whose store a gate guards, runs every trip of
   its loops in every workgroup, where the gate fails too.
-- **tolk:** `Codegen.lift_uniform_gates`, after the post-optimisation
+- **tolk:** `Uniform_gates.lift`, after the post-optimisation
   symbolic pass, through `Uniform.varying`; `Shape.fold_where_closure`,
   whose assumption leaves each range whole (`Ops.assuming`);
-  `Codegen.gated_by_memory` and its use in `Codegen.apply_opts`.
+  `Uniform_gates.by_memory` and its use in `Codegen.apply_opts`.
 - **Differs:** a value computed by casts and arithmetic from one reduce,
   which `where (g, v, e)` selects where `g` holds (or where it fails) or a
   store through `where (g, i, Invalid)` writes, gets the reduce's outermost
@@ -7638,7 +7638,7 @@ assembly's maker states.
 - **tolk:** `Postrange.Scheduler.threadless`, which
   `convert_weak_to_global`, `shift_to` (and the splits of `apply_opt`) and
   `Heuristic`'s local splits read; `Postrange.in_backedges`, which
-  `threadless`, `try_core` and `Codegen.split_blocks` read; `shift_to` and
+  `threadless`, `try_core` and `Blocks.split` read; `shift_to` and
   `upcastable_dims` for lanes; `Shape.written_params`.
 - **Differs:**
   - Lanes: the lanes of a range share one thread's registers, so a range
@@ -8341,8 +8341,8 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   `1fce864a6`.
 - **tolk:** `Launches.group`, after the schedule cache and
   `pm_copy_from_store`, over the finished schedule; `Shape.launch`,
-  `Shape.launch_members` and `Shape.is_launch`; `Codegen.lower_member`,
-  `Codegen.member_args`, `Codegen.launcher`; `Cstyle.outlined`,
+  `Shape.launch_members` and `Shape.is_launch`; `Codegen.launch_kernel`,
+  `Launcher.member`, `Launcher.program`; `Cstyle.outlined`,
   `Cstyle.program`'s qualifiers and the CUDA renderer's choices read from a
   program's bodies; `Shape.call_accesses` in `Shape.program_info_of_sink`;
   `Compile.split_launch` and `Renderer.t.launch_members`,
@@ -8435,7 +8435,7 @@ A division by zero was defined. tinygrad's codegen guards the divisor
     keeps each kernel's own compute shared by D137 before kernels exist.
   - Under a beam width (`Compile.compile_linear`), each member asks for the
     search, as `pm_beam` asks of each called kernel, and is searched as a
-    kernel of its own, timed outside its launch (`Codegen.launcher`). The
+    kernel of its own, timed outside its launch (`Codegen.launch_kernel`). The
     launch's own sink asks for none; its program is not kept on disk while a
     member asks for one (`Codegen.to_program`).
   - A schedule, ordered by its storage (D183), and a program made per run are
@@ -9907,8 +9907,8 @@ D466.
   writes a hardware index's size in a comment, `/* 64 */`); `renderer/__init__.py` (`Compiler.compile_cached`, a binary kept
   under its source); `runtime/ops_cuda.py` and `engine/realize.py`
   (`get_runtime`), which find the kernel in its binary by `function_name`.
-- **tolk:** `Codegen.compiled_text`, `Codegen.trades` and
-  `Codegen.without_display`, `Codegen.symbol`, `Codegen.host_entry`,
+- **tolk:** `Compiled_text.v`, `Compiled_text.trades` and
+  `Compiled_text.without_display`, `Codegen.symbol`,
   `Cstyle.param_name`; `Tolk_engine.launch`, which runs
   `Codegen.symbol` and labels the launch with the kernel's name
   (`Rig_program.Launch`'s `label`, `Rig.Submission.launch ~label`).
@@ -11372,10 +11372,10 @@ follows it, a shrink of several axes included, which neither proves per axis.
   graph's text, and its binary at once, and `pm_to_program`, which renders
   where a line is no call of native code.
 - **tolk:** `Isa.t` and `Renderer.t.isa`; `Codegen.do_render`,
-  `Codegen.do_assemble`, `Codegen.select_instructions`.
+  `Codegen.do_compile`, `Codegen.select_instructions`.
 - **Differs:** an instruction set is an optional field of the renderer, with the
   fields that have a caller: tolk allocates no register yet. `do_render` writes
-  the listing as any source, by `Renderer.t.render`, and `do_assemble` encodes a
+  the listing as any source, by `Renderer.t.render`, and `do_compile` encodes a
   program that has one. A renderer with an instruction set compiles no program,
   whatever its lines. A kernel that calls a body is refused before selection,
   which sees no node of the body.

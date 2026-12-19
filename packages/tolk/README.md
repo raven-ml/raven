@@ -49,7 +49,7 @@ The modules not named after their file:
 | `codegen/opt/__init__.py` | `lib/codegen/opt/opt.ml` | `Opt` |
 | `renderer/__init__.py` | `lib/renderer/renderer.ml` | `Renderer` |
 | `renderer/__init__.py`'s `Renderer.asm`, and `renderer/x86.py`'s `ISARenderer` up to its selection matchers | `lib/renderer/isa.ml` | `Isa`, a field of a renderer (`Renderer.t.isa`) |
-| `codegen/__init__.py`'s schedule linearizer, `create_schedule` to `create_linear` | `lib/codegen/schedule.ml` | `Schedule` |
+| `codegen/__init__.py`'s schedule linearizer, `create_schedule` to `create_linear` | `lib/codegen/schedule.ml` | `Schedule`: it orders a graph's kernels into calls, where `Codegen` compiles one kernel to a program, and neither uses the other |
 | `tensor.py`'s `pm_export` with `to_extern`, `canonicalize_alloc` and `export_call`, and the binding of its externs, `link_linear`'s in `engine/realize.py` | `lib/codegen/schedule.ml` | `Schedule`'s `export`, `bind_externs` and `bindings`: the caller gives tolk a graph over its buffers, as `Tensor.realize` gives it to `Tensor.export` |
 | `runtime/ops_metal.py`, its `MetalCompiler` | `lib/runtime/support/compiler_metal.ml` | `Compiler_metal` (DIVERGENCES D4) |
 
@@ -70,12 +70,19 @@ the file's own module reads as the file does. Those of code generation, under
 | `Launches` | the calls of a schedule that run as one |
 | `Heuristic_common`, `Heuristic_host` | `Heuristic`'s rules for every target and for the host |
 | `Stage` | tensor cores' operands staged through shared memory, and a host's decoded panels |
+| `Uniform_gates` | reduces that run only where a uniform gate holds |
+| `Uniform` | values the same for every thread of a workgroup |
 | `Chains` | a float sum's terms in blocks |
 | `Mulacc` | multiply-adds: those of sums of products, and narrow ones rounded once |
 | `Unrolled` | a reduce's unrolled lanes, combined into its running value |
 | `Lanes` | the lanes of a value, by position |
-| `Vectors` | elementwise operations computed on vectors of their lanes |
-| `Uniform` | values the same for every thread of a workgroup |
+| `Vectors` | operations and transposes computed on vectors of lanes |
+| `Blocks` | a host program's loop in blocks |
+| `Launcher` | a launch as the program of its members' bodies |
+| `Lowered` | lowered kernels, kept for their next lowering |
+| `Compiled_text` | the text compiled for a program, without what shows its kernel |
+| `Program_key` | a program's key, in memory and on disk |
+| `Shared_compiles` | a text several workers render, compiled once |
 
 ## Exclusions
 

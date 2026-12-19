@@ -1736,6 +1736,14 @@ val equal_shape : sint list -> sint list -> bool
 val align_left : sint list list -> sint list list
 val first : Op.t -> t list -> t
 val param_arg_of : t -> param_arg
+
+val free_slot : Op.t list -> t list -> int
+(** [free_slot ops nodes] is one more than the greatest slot of the nodes of
+    [nodes] whose operation is in [ops], and [0] if there are none.
+
+    Raises [Invalid_argument] if such a node's argument is not a
+    {!type-param_arg}. *)
+
 val weak_storage : Dtype.t -> unit
 val dedup_nodes : t list -> t list
 val as_value : Dtype.const -> Dtype.value

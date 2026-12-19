@@ -68,6 +68,13 @@ val dedup : (module Hashtbl.HashedType with type t = 'a) -> 'a list -> 'a list
 (** [dedup (module H) l] is [l] with each element kept only at its first
     occurrence, elements being compared with [H.equal]. *)
 
+val group_by :
+  ('a -> 'key) -> ('key -> 'key -> bool) -> 'a list -> ('key * 'a list) list
+(** [group_by key equal l] is the elements of [l] by their [key], keys compared
+    with [equal]: each key once, in the order of its first element, with its
+    elements in order. It compares each element's key with the keys
+    before it. *)
+
 val argsort : int list -> int list
 (** [argsort l] is the positions of the elements of [l], ordered by increasing
     element; equal elements keep their order. On a permutation it is the inverse

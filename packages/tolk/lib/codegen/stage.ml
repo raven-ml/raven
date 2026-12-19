@@ -63,15 +63,6 @@ let last_axis all =
     (fun n u -> if is Op.Range u then List.fold_left max n (axis_id u) else n)
     0 all
 
-(* The first slot past those of the buffers of [all]. *)
-let free_slot all =
-  List.fold_left
-    (fun n u ->
-      match (op u, arg u) with
-      | (Op.Buffer | Op.Alloc), Param p -> max n (p.slot + 1)
-      | _ -> n)
-    0 all
-
 (* Depth *)
 
 let depth ?(used = 0) (ren : Renderer.t) tiles =
@@ -1241,7 +1232,8 @@ let operands (ren : Renderer.t) sink =
   | None -> sink
   | Some _ when has_locals all || depth ren [ copy ] = 0 -> sink
   | Some wg -> (
-      let next_id = ref (last_axis all) and next_slot = ref (free_slot all) in
+      let next_id = ref (last_axis all)
+      and next_slot = ref (free_slot [ Op.Buffer; Op.Alloc ] all) in
       let fresh n =
         incr next_id;
         range ~axis_type:Axis_type.Upcast (Int n) [ !next_id ]
@@ -1753,8 +1745,9 @@ let panel all sink ~loops ~lanes o inner =
   let copies = List.map fresh inner in
   let size = points inner in
   let buf =
-    Shape.alloc ~slot:(free_slot all) ~addrspace:Dtype.Reg [ Int size ]
-      (dtype o)
+    Shape.alloc
+      ~slot:(free_slot [ Op.Buffer; Op.Alloc ] all)
+      ~addrspace:Dtype.Reg [ Int size ] (dtype o)
   in
   let value = substitute ~calls:Skip ~pass:Once o (List.combine inner copies) in
   let stored = end_ (store (index buf [ address copies ]) value) copies in

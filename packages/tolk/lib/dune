@@ -4,13 +4,20 @@
  (name tolk)
  (public_name tolk)
  (private_modules
+  blocks
   chains
+  compiled_text
   heuristic_common
   heuristic_host
   host_config
   lanes
+  launcher
+  lowered
   mulacc
+  program_key
+  shared_compiles
   source_digest
+  uniform_gates
   unrolled
   vectors
   compiler_worker

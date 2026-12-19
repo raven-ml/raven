@@ -345,19 +345,6 @@ let fix_group_for_reduce x =
       (* NOTE: we remove all horizontal reduces here, they remain in the first reduce *)
       Some (reduce buf (fst (reduce_arg x)) reduce_loop)
 
-(* The elements of [l] by their [key], keys and elements in the order they come,
-   as the Python dictionaries this stands for keep them. *)
-let group_by key equal l =
-  let add groups x =
-    let k = key x in
-    if List.exists (fun (k', _) -> equal k' k) groups then
-      List.map
-        (fun (k', xs) -> (k', if equal k' k then xs @ [ x ] else xs))
-        groups
-    else groups @ [ (k, [ x ]) ]
-  in
-  List.fold_left add [] l
-
 let same_nodes s0 s1 =
   Nodes.cardinal s0 = Nodes.cardinal s1
   && Nodes.fold (fun u ok -> ok && Nodes.mem u s1) s0 true
@@ -439,11 +426,13 @@ let merge_reduce_ends sink =
         List.map (fun e -> (e, merged)) merging
   in
   let merge_all (r, ends) =
-    group_by ranges same_nodes ends
+    Helpers.group_by ranges same_nodes ends
     |> List.concat_map (fun (_, ends) -> layers ends)
     |> List.concat_map (merge r)
   in
-  match List.concat_map merge_all (group_by srcs (List.equal ( == )) ends) with
+  match
+    List.concat_map merge_all (Helpers.group_by srcs (List.equal ( == )) ends)
+  with
   | [] -> None
   | subs -> Some (substitute ~calls:Skip ~pass:Fixed_point sink subs)
 
@@ -664,412 +653,22 @@ let pm_implicit_barriers =
 
 (* Lowering *)
 
-let rewrite ?(ctx = ()) m sink =
+(* Passes over a kernel, outside the bodies it calls. *)
+let rewrite ctx m sink =
   graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx sink (After_sources m)
+
+let rewrite_once ctx m sink =
+  graph_rewrite ~calls:Skip ~pass:Once ~ctx sink (After_sources m)
+
+let rewrite_down ctx m sink =
+  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx sink (Before_sources m)
+
+let concat = Pattern_matcher.concat
 
 let kernel_info u =
   match arg u with
   | Kernel k -> k
   | _ -> invalid_arg "a kernel's sink needs kernel information"
-
-let check_spec spec sink =
-  if setting Setting.spec <> 0 then Spec.type_verify ~calls:Skip spec sink
-
-(* Host programs in blocks *)
-
-(* The memory a store writes, as opposed to a register or local memory: a
-   parameter of the global address space. *)
-let writes_memory st =
-  let at = nth st 0 in
-  let at = if is Op.Cast at then nth at 0 else at in
-  (is Op.Index at || is Op.Shrink at)
-  && addrspace (buf_uop (nth at 0)) = Some Dtype.Global
-
-let int_vmax u = match vmax u with `Int z -> Bigint.to_int z | _ -> 0
-
-(* A host program's launch runs blocks of one loop on the host's cores at once
-   (rig's host code). A loop qualifies when it is an output loop no optimisation
-   claimed (Weak), whose bound the launch computes, as those a GPU makes global
-   are, and no store to memory, call or code misses it ({!Postrange.misses}):
-   each block runs every effect of the kernel, so one that missed the loop
-   would run once per block. A weak loop's steps are independent, so a block
-   computes exactly what the whole loop would for its indices. A serial loop
-   (Loop), whose iterations may read each other's writes, never qualifies, nor
-   does a loop inside a loop a back edge repeats ({!Postrange.in_backedges}):
-   each block would repeat it apart, around a condition another block writes.
-   The largest qualifying loop splits. It runs [block_lo + r] for [r] below
-   [block_hi - block_lo], two parameters the host entry sets for each block
-   ([host_entry]); the passes before kept the loop's own bounds, so this is
-   done once the kernel is final. The entry knows the two by their slots, the
-   first past those already taken, which the numbering of the kernel's other
-   variables keeps; their names, fresh among the kernel's variables, only name
-   them in its source. *)
-(* Transposes on a renderer that computes on vectors
-
-   A stack whose lanes are lane [k] of each of [c] distinct vectors of [u]
-   lanes, the rows, is column [k] of the [c] by [u] matrix the rows hold. Two
-   or more columns of the same rows are computed together by the interleave
-   network of an in-register transpose, each step a stack of lanes of two
-   vectors, which a target computes as one shuffle. The rows are cut into
-   pieces of [p] lanes, 16 bytes, the width within which every vector
-   instruction set interleaves (SSE's and AVX's [unpck], NEON's [zip]): wider,
-   a zip crosses AVX's halves and costs more than the gather. For each piece,
-   with [c >= p], the [c] pieces' [p] columns are computed by the network:
-   piece [j] of each block of [p] rows is concatenated with pieces [p + j],
-   [2p + j], ..., so that block [b] of [y_j] is piece [bp + j]; then
-   [log2 p] stages zip [z_j] with [z_(j + p/2)] within blocks of [p] lanes,
-   their low halves' lanes then their high halves' making [z_2j] and
-   [z_(2j+1)]; column [t] of the piece is [z_t]. [c] and [u] are powers of
-   two and [c > 2]. Gathered lane by lane, each column took a target an
-   insertion or a broadcast and a blend per lane. The lanes move and are
-   never computed. *)
-let transposes sink =
-  let pow2 n = n > 0 && n land (n - 1) = 0 in
-  let piece_lanes v = min (max_numel v) (16 / Dtype.itemsize (dtype v)) in
-  let column s =
-    let lane x =
-      match src x with
-      | [ v; i ] when is Op.Index x && is_literal i -> (
-          match shape v with
-          | [ Int u ] -> Some (v, u, Dtype.Value.to_int (vmax i))
-          | _ -> None)
-      | _ -> None
-    in
-    if not (is Op.Stack s) then None
-    else
-      match List.map lane (src s) with
-      | Some (v, u, k) :: _ as l when List.for_all Option.is_some l ->
-          let l = List.map Option.get l in
-          let rows = List.map (fun (v, _, _) -> v) l in
-          let c = List.length rows in
-          let alike (v', u', k') =
-            u' = u && k' = k && Dtype.equal (dtype v') (dtype v)
-          in
-          let rec distinct = function
-            | [] -> true
-            | x :: rest -> (not (List.memq x rest)) && distinct rest
-          in
-          let p = piece_lanes v in
-          if
-            List.for_all alike l && distinct rows && pow2 c && pow2 u && c > 2
-            && p >= 2 && c >= p
-          then Some (rows, u, k, nth (List.hd (src s)) 1)
-          else None
-      | _ -> None
-  in
-  let groups =
-    List.fold_left
-      (fun groups s ->
-        match column s with
-        | None -> groups
-        | Some (rows, u, k, at) -> (
-            match
-              List.find_opt
-                (fun (r, _, _, _) -> List.equal ( == ) r rows)
-                groups
-            with
-            | Some (_, _, _, cols) ->
-                cols := (k, s) :: !cols;
-                groups
-            | None -> (rows, u, at, ref [ (k, s) ]) :: groups))
-      []
-      (toposort ~calls:Skip sink)
-  in
-  let network (rows, u, at, cols) =
-    (* Lane [i] of [x], indexed as the columns index their rows: an index by a
-       bare constant into a stack is that stack's source. *)
-    let lane x i =
-      v Op.Index ~src:[ x; cast (int ~dtype:(dtype (nth at 0)) i) (dtype at) ]
-    in
-    let lanes x = List.init (max_numel x) (lane x) in
-    let rec concat = function
-      | [ v ] -> v
-      | vs ->
-          let n = List.length vs / 2 in
-          let a = concat (List.filteri (fun i _ -> i < n) vs)
-          and b = concat (List.filteri (fun i _ -> i >= n) vs) in
-          stack (lanes a @ lanes b)
-    in
-    let rows = Array.of_list rows in
-    let c = Array.length rows and p = piece_lanes rows.(0) in
-    (* The [p] columns of [pieces], [c] vectors of [p] lanes. *)
-    let transpose pieces =
-      let y j = concat (List.init (c / p) (fun b -> pieces.((b * p) + j))) in
-      let zip a b half =
-        let block i =
-          List.init (p / 2) (fun t -> (p * i) + t + (half * p / 2))
-        in
-        stack
-          (List.concat_map
-             (fun i ->
-               List.concat_map (fun t -> [ lane a t; lane b t ]) (block i))
-             (List.init (c / p) Fun.id))
-      in
-      let rec stages z n =
-        if n >= p then z
-        else
-          stages
-            (Array.init p (fun j ->
-                 zip z.(j / 2) z.((j / 2) + (p / 2)) (j mod 2)))
-            (n * 2)
-      in
-      stages (Array.init p y) 1
-    in
-    let piece q x =
-      if p = u then x else stack (List.init p (fun t -> lane x ((q * p) + t)))
-    in
-    let columns =
-      Array.concat
-        (List.init (u / p) (fun q -> transpose (Array.map (piece q) rows)))
-    in
-    List.map (fun (k, s) -> (s, columns.(k))) !cols
-  in
-  match
-    List.concat_map network
-      (List.filter
-         (fun (_, _, _, cols) -> List.compare_length_with !cols 1 > 0)
-         groups)
-  with
-  | [] -> sink
-  | subs -> substitute ~calls:Skip ~pass:Fixed_point sink subs
-
-let split_blocks sink =
-  let all = Nodes.to_list (backward_slice_with_self ~calls:Skip sink) in
-  let slots, names =
-    List.fold_left
-      (fun (slots, names) u ->
-        match arg u with
-        | Param p when op u = Op.Param ->
-            let slots = if p.slot >= 0 then max slots (p.slot + 1) else slots in
-            (slots, Option.fold ~none:names ~some:(fun n -> n :: names) p.name)
-        | _ -> (slots, names))
-      (0, []) all
-  in
-  let rec fresh ?(i = 0) base =
-    let name = if i = 0 then base else base ^ "_" ^ string_of_int i in
-    if List.mem name names then fresh ~i:(i + 1) base else name
-  in
-  let effects =
-    List.filter
-      (fun u -> (is Op.Store u && writes_memory u) || is Op.Call u)
-      all
-  in
-  let looped = Postrange.in_backedges all in
-  let qualifies r =
-    is Op.Range r
-    && axis_type r = Axis_type.Weak
-    && known_at_launch r
-    && int_vmax (nth r 0) >= 2
-    && (not (List.exists (Postrange.misses r) effects))
-    && not (List.memq r looped)
-  in
-  let larger a b = if int_vmax (nth b 0) > int_vmax (nth a 0) then b else a in
-  match (effects, List.filter qualifies all) with
-  | [], _ | _, [] -> sink
-  | _, r :: rs ->
-      let r = List.fold_left larger r rs in
-      let n = nth r 0 and dt = dtype r in
-      let bound slot name =
-        param
-          ~vmin_vmax:(`Int Bigint.zero, vmax n)
-          ~name:(fresh name) ~addrspace:Dtype.Alu slot dt
-      in
-      let lo = bound slots "block_lo" and hi = bound (slots + 1) "block_hi" in
-      let r' = replace r ~src:[ alu hi Op.Sub [ lo ] ] in
-      (* The loop's uses read [block_lo + r'], and its ends end [r']. *)
-      let ends =
-        pm (fun () ->
-            [
-              rule (Upat.op ~name:"e" Op.End) (fun m ->
-                  let e = m "e" in
-                  if List.memq r (src e) then
-                    let ended x = if x == r then r' else x in
-                    Some (replace e ~src:(List.map ended (src e)))
-                  else None);
-            ])
-      in
-      let sink =
-        substitute ~extra_pm:ends ~calls:Skip ~pass:Fixed_point sink
-          [ (r, alu lo Op.Add [ r' ]) ]
-      in
-      let k = match arg sink with Kernel k -> k | _ -> assert false in
-      let split = { iterations = ssimplify n; lo = slots; hi = slots + 1 } in
-      replace sink ~arg:(Kernel { k with split = Some split })
-
-(* Uniform gates
-
-   A reduce whose result is read only where a gate holds need not run where it
-   fails: [where (g, Σ, e)] reads [Σ] only where [g] holds, and a store through
-   [where (g, i, Invalid)] writes it only there. When some clauses of [g] are
-   the same for every thread of a workgroup ({!Uniform.varying}) and known
-   outside the reduce, the reduce's outermost serial loop runs only where they
-   hold: a workgroup with nothing to compute skips the loop and its loads, and
-   the value it then holds, the reduce's identity, is never read. This runs
-   after the optimisations, which decide what a workgroup holds: a gate of
-   blocks of 64 rows is uniform over a workgroup of 64 rows, not of 128.
-
-   out[i] = where (fl[i / 64] <> 0 && i % 64 < m, Σ_ρ<n a·b, Invalid)
-
-   becomes, [fl[i / 64] <> 0] uniform over a workgroup of 64 rows,
-
-   out[i] = where (..., Σ_ρ<where (fl[i / 64] <> 0, n, 0) a·b, Invalid) *)
-
-(* Where a reduce's result is read: where [Holds] clauses all hold, or where the
-   uniform [Fails] gate does not. *)
-type read_where = Holds of t list | Fails of t
-
-let rec clauses g =
-  if is Op.And g && Dtype.equal (dtype g) Dtype.Bool then
-    clauses (nth g 0) @ clauses (nth g 1)
-  else [ g ]
-
-(* The consumers of each node of [sink], each once. *)
-let consumers sink =
-  let tbl = Tbl.create 256 in
-  List.iter
-    (fun u ->
-      List.iter
-        (fun s -> if not (List.memq u (Tbl.listed tbl s)) then Tbl.push tbl s u)
-        (src u))
-    (toposort ~calls:Skip sink);
-  tbl
-
-(* The nodes from [u] down to the reduce it computes from, through casts and
-   arithmetic whose other sources read no reduce. *)
-let rec reduce_chain u =
-  if is Op.Reduce u then Some [ u ]
-  else if not (is Op.Cast u || Op.Set.mem (op u) Op.Set.alu) then None
-  else
-    let reads x = op_in_backward_slice_with_self ~calls:Skip x [ Op.Reduce ] in
-    match List.filter reads (src u) with
-    | [ x ] -> Option.map (List.cons u) (reduce_chain x)
-    | _ -> None
-
-let serial_range q =
-  is Op.Range q
-  && List.mem (axis_type q) Axis_type.[ Weak; Loop ]
-  && not (Dtype.equal (dtype q) Dtype.Void)
-
-(* Whether the loop [rho] of the reduce [r] is [r]'s alone: each node of [r]
-   that computes from it is read inside [r] only, so that a new bound inside [r]
-   leaves no node of the old loop elsewhere. *)
-let own_loop read_by r rho =
-  let inside = backward_slice_with_self ~calls:Skip r in
-  let from_rho = Tbl.create 16 in
-  List.for_all
-    (fun u ->
-      let reads = u == rho || List.exists (Tbl.mem from_rho) (src u) in
-      if reads then Tbl.replace from_rho u ();
-      (not reads) || u == r
-      || List.for_all (fun c -> Nodes.mem c inside) (read_by u))
-    (toposort ~calls:Skip r)
-
-(* [bounded (varying, users) read v] is [v], read once, computed by casts and
-   arithmetic from one reduce that only it reads, with the reduce's outermost
-   serial loop bounded to run only where [read] says, through those of its
-   conditions that are uniform and that read only ranges the reduce runs inside.
-   It is [None] when [v] is not such a value, when no condition is, or when the
-   loop has no bound or is not the reduce's alone, as when another reduce runs
-   over it. *)
-let bounded (varying, users) read v =
-  let ( let* ) = Option.bind in
-  let* path = reduce_chain v in
-  let r = List.nth path (List.length path - 1) in
-  let* rho =
-    List.nth_opt
-      (List.sort compare_range_arg (List.filter serial_range (srcs r)))
-      0
-  in
-  let users = Lazy.force users in
-  let read_by x = Tbl.listed users x in
-  (* each node of the path read by the one above it alone, [v] once *)
-  let rec once = function
-    | u :: (x :: _ as rest) -> (
-        match read_by x with [ c ] -> c == u && once rest | _ -> false)
-    | _ -> true
-  in
-  let* () =
-    if
-      List.compare_length_with (read_by v) 1 = 0
-      && once path && own_loop read_by r rho
-    then Some ()
-    else None
-  in
-  let varying = Lazy.force varying in
-  let outside = ranges r in
-  let known q =
-    (not (varying q))
-    && Nodes.fold (fun x ok -> ok && Nodes.mem x outside) (ranges q) true
-  in
-  let n = nth rho 0 in
-  let zero = const_like n (`Int Bigint.zero) in
-  let* trips =
-    match read with
-    | Holds cs -> (
-        match List.filter known cs with
-        | [] -> None
-        | c :: cs ->
-            Some (where (List.fold_left (fun a q -> O.(a land q)) c cs) n zero))
-    | Fails g -> if known g then Some (where g zero n) else None
-  in
-  let rho' = replace rho ~src:[ trips ] in
-  Some (substitute ~calls:Skip ~pass:Fixed_point v [ (rho, rho') ])
-
-(* Each arm of a selection is read only where the selection takes it, so each is
-   bounded alone; a store through an invalid index writes only where its gate
-   holds. *)
-let pm_lift_uniform_gates =
-  pm (fun () ->
-      [
-        rule_ctx (Upat.op Op.Where ~name:"w") (fun ctx m ->
-            let w = m "w" in
-            let g = nth w 0 and x = nth w 1 and e = nth w 2 in
-            if x == e then None
-            else
-              match
-                (bounded ctx (Holds (clauses g)) x, bounded ctx (Fails g) e)
-              with
-              | None, None -> None
-              | x', e' ->
-                  let x = Option.value ~default:x x'
-                  and e = Option.value ~default:e e' in
-                  Some (replace w ~src:[ g; x; e ]));
-        rule_ctx
-          (Upat.op Op.Store ~name:"st" ~allow_any_len:true
-             ~src:Upat.[ op Op.Index ~src:[ wild; var "w" ]; var "v" ])
-          (fun ctx m ->
-            let w = m "w" and st = m "st" in
-            if not (is Op.Where w && is_invalid (nth w 2)) then None
-            else
-              Option.map
-                (fun v ->
-                  replace st
-                    ~src:
-                      (List.mapi (fun i s -> if i = 1 then v else s) (src st)))
-                (bounded ctx (Holds (clauses (nth w 0))) (m "v")));
-      ])
-
-let lift_uniform_gates sink =
-  graph_rewrite ~calls:Skip ~pass:Once
-    ~ctx:(lazy (Uniform.varying sink), lazy (consumers sink))
-    sink (After_sources pm_lift_uniform_gates)
-
-(* Whether memory may bound a loop of [sink]: with every value taken as the same
-   for a workgroup's threads, as some optimisations may make a gate, the lift
-   bounds a loop by a value that reads memory ([Ops.bound_loads]). Such a loop's
-   trips are what memory holds. *)
-let gated_by_memory sink =
-  let lifted =
-    graph_rewrite ~calls:Skip ~pass:Once
-      ~ctx:(lazy (fun _ -> false), lazy (consumers sink))
-      sink (After_sources pm_lift_uniform_gates)
-  in
-  lifted != sink
-  &&
-  let before = backward_slice_with_self ~calls:Skip sink in
-  List.exists
-    (fun r -> is Op.Range r && (not (Nodes.mem r before)) && bound_loads r)
-    (toposort ~calls:Skip lifted)
 
 type samples = { args : (int * int) list; vars : (string * int) list }
 
@@ -1079,15 +678,14 @@ type search =
 let apply_opts ?beam ?samples sink ren =
   let k = kernel_info sink in
   let missing what _ =
-    invalid_arg
-      (Printf.sprintf
-         "kernel %s asks for a beam search of width %d, and no %s is given"
-         k.name k.beam what)
+    invalid_argf
+      "kernel %s asks for a beam search of width %d, and no %s is given" k.name
+      k.beam what
   in
   (* A search times its candidates on storage of unspecified contents: a loop
      whose trips memory holds would be timed on other trips than it runs. *)
   let beam =
-    if k.beam < 1 || gated_by_memory sink then None
+    if k.beam < 1 || Uniform_gates.by_memory sink then None
     else
       match (beam, samples) with
       | None, _ -> Some (missing "search")
@@ -1099,39 +697,29 @@ let apply_opts ?beam ?samples sink ren =
 
 (* [sink]'s loops simplified for the optimisations. *)
 let simplified sink =
-  (* collapse loads reduce (indexing by a tensor) *)
-  let sink = rewrite Simplify.pm_load_collapse sink in
   let rows =
     match arg sink with
     | Kernel { row = true; _ } -> Simplify.pm_split_row_ranges
-    | _ -> Pattern_matcher.v (fun () -> [])
-  in
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Tbl.create 8) sink
-      (After_sources
-         (rows ++ Simplify.pm_split_ranges ++ lift Simplify.pm_flatten_range))
-  in
-  (* symbolic (NOTE: this is a requirement for pm_simplify_ranges to be
-     correct) *)
-  let sink = rewrite (Symbolic.sym ++ Simplify.pm_flatten_range) sink in
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Tbl.create 8) sink
-      (After_sources
-         (lift Simplify.pm_flatten_range ++ Simplify.pm_simplify_ranges))
+    | _ -> pm (fun () -> [])
   in
   sink
+  (* collapse loads reduce (indexing by a tensor) *)
+  |> rewrite () Simplify.pm_load_collapse
+  |> rewrite (Tbl.create 8)
+       (rows ++ Simplify.pm_split_ranges ++ lift Simplify.pm_flatten_range)
+  (* symbolic (NOTE: this is a requirement for pm_simplify_ranges to be
+     correct) *)
+  |> rewrite () (Symbolic.sym ++ Simplify.pm_flatten_range)
+  |> rewrite (Tbl.create 8)
+       (lift Simplify.pm_flatten_range ++ Simplify.pm_simplify_ranges)
 
-(* [ast] with its movements and value bitcasts lowered, its effects pinned. *)
+(* [ast] with its movements and value bitcasts lowered, its effects pinned: they
+   keep their ranges until the expander. *)
 let preprocessed ast =
   if setting Setting.debug >= 5 then print_endline (Uir.render ast);
-  check_spec Spec.tensor ast;
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() ast
-      (Before_sources
-         (Pattern_matcher.append Prepare.pm_mops pm_expand_value_bitcast))
-  in
-  (* effects keep their ranges until the expander *)
-  Simplify.pin_effects sink
+  if setting Setting.spec <> 0 then Spec.type_verify ~calls:Skip Spec.tensor ast;
+  rewrite_down () (Prepare.pm_mops ++ pm_expand_value_bitcast) ast
+  |> Simplify.pin_effects
 
 let prepared ast = simplified (preprocessed ast)
 
@@ -1157,8 +745,8 @@ let blocked_sums ?(optimize = true) ?beam ?samples ast ren =
   (* reduce_unparented: a REDUCE whose src folded to a CONST (e.g. x*0) has no
      parented ranges, collapse it before the expander *)
   let sink =
-    rewrite
-      (Pattern_matcher.concat
+    rewrite ()
+      (concat
          [
            Symbolic.sym;
            Symbolic.pm_move_where_on_load;
@@ -1168,217 +756,162 @@ let blocked_sums ?(optimize = true) ?beam ?samples ast ren =
          ])
       sink
   in
-  (* a reduce whose result a workgroup-uniform gate selects or stores runs its
-     outer serial loop only where the gate holds *)
-  let sink = lift_uniform_gates sink in
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(build_range_map sink) sink
-      (After_sources expander)
-  in
+  let sink = Uniform_gates.lift sink in
+  let sink = rewrite (build_range_map sink) expander sink in
   Chains.nest ren sink
 
 let unblocked = Chains.unblocked
+
+(* [sink]'s operations and types decomposed into those [ren] has, its last
+   rewrites the renderer's own. *)
+let decomposed (ren : Renderer.t) sink =
+  (* a multiply-add is a sum's alone, which pm_reduce_local makes: a product and
+     a sum elsewhere round apart *)
+  let supported_ops =
+    List.map fst ren.code_for_op
+    |> List.filter (fun o -> not (Op.equal o Op.Mulacc))
+    |> ops
+  in
+  (* floordiv+mod / dtype decomp (early) *)
+  let early =
+    Shape.symbolic_simple ++ Decomp_op.simplifying_patterns supported_ops
+  in
+  (* late decomps + move gates from unrenderable INVALID where *)
+  let disable_fast_idiv = setting Setting.disable_fast_idiv in
+  let force = setting Setting.transcendental >= 2 in
+  let late =
+    concat
+      [
+        lift early;
+        Decomp_op.late_patterns ~disable_fast_idiv supported_ops;
+        lift (Transcendental.patterns ~force supported_ops);
+      ]
+  in
+  sink |> rewrite () early |> rewrite ren late
+  (* the transcendental decompositions can make types the target lacks, as the
+     uint64 of Payne-Hanek's reduction *)
+  |> rewrite ren (Decomp_dtype.pm_dtype_decomps ++ lift Uop_weak.pm_commit_weak)
+  |> rewrite () Gater.pm_move_gates_from_index
+  (* final rules for the renderer (without sym) *)
+  |> rewrite ren
+       (concat
+          [
+            lift Uop_weak.pm_commit_weak;
+            late;
+            lift ren.extra_matcher;
+            lift Vectors.pm_constants;
+            lift Linearizer.pm_split_ends;
+          ])
+
+let check_program sink =
+  if setting Setting.spec <> 0 then (
+    try Spec.type_verify ~calls:Skip Spec.program sink
+    with Invalid_argument _ as e when setting Setting.dbgtv <> "" ->
+      print_endline (Uir.render sink);
+      raise e)
+
 let lowerings_made = Atomic.make 0
 let lowerings () = Atomic.get lowerings_made
 
 let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   Atomic.incr lowerings_made;
   let sink = blocked_sums ~optimize ?beam ?samples ast ren in
-  let slots =
-    let next =
-      List.fold_left
-        (fun n u ->
-          match (op u, arg u) with
-          | (Op.Buffer | Op.Alloc), Param p -> max n (p.slot + 1)
-          | _ -> n)
-        0
-        (toposort ~calls:Skip sink)
-      |> ref
-    in
-    fun () ->
-      let slot = !next in
-      incr next;
-      slot
+  let next = ref (free_slot Op.[ Buffer; Alloc ] (toposort ~calls:Skip sink)) in
+  let slots () =
+    let slot = !next in
+    incr next;
+    slot
   in
   let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(slots, ren) sink
-      (After_sources (lift Shape.mop_cleanup ++ pm_reduce_local))
-  in
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:slots sink
-      (After_sources pm_add_local_buffers)
-  in
-  (* group GPU dimensions early so their index arithmetic goes through normal
-     lowering *)
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Once ~ctx:ren sink
-      (After_sources Gpudims.pm_group_gpudims)
+    sink
+    |> rewrite (slots, ren) (lift Shape.mop_cleanup ++ pm_reduce_local)
+    |> rewrite slots pm_add_local_buffers
+    (* group GPU dimensions early so their index arithmetic goes through normal
+       lowering *)
+    |> rewrite_once ren Gpudims.pm_group_gpudims
   in
   (* optimizations are done, now we lower to actual code *)
   let sink =
-    rewrite
-      (Pattern_matcher.concat
-         [
-           Shape.symbolic_simple;
-           pm_expand_broadcast;
-           pm_add_loads;
-           pm_byte_access;
-         ])
-      sink
-  in
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point
-      ~ctx:(Vectors.v ren, Indexing.memo ())
-      sink
-      (After_sources
-         (Pattern_matcher.concat
+    sink
+    |> rewrite ()
+         (concat
+            [
+              Shape.symbolic_simple;
+              pm_expand_broadcast;
+              pm_add_loads;
+              pm_byte_access;
+            ])
+    |> rewrite
+         (Vectors.v ren, Indexing.memo ())
+         (concat
             [
               lift Shape.symbolic_simple;
               devectorizer2;
               lift Coalesce.indexing_simplify;
-            ]))
+            ])
+    (* some coalescing misses without this *)
+    |> rewrite () (Symbolic.sym ++ pm_bool_storage)
   in
-  (* some coalescing misses without this *)
-  let sink = rewrite (Symbolic.sym ++ pm_bool_storage) sink in
   (* do memory coalescing (late) *)
-  let sink = Coalesce.memory_coalescing sink ren in
   let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink
-      (Before_sources Shape.symbolic_simple)
+    Coalesce.memory_coalescing sink ren
+    |> rewrite_down () Shape.symbolic_simple
+    (* extra symbolic before decomp. crashes without this? *)
+    (* NOTE: also run indexing_simplify here, while the index is still weakint
+       and (x+y)*c -> x*c+y*c applies *)
+    (* commit widths minted in this fixpoint before lowering inspects INDEX
+       shapes *)
+    |> rewrite ()
+         (concat
+            [
+              Symbolic.sym; Coalesce.indexing_simplify; Uop_weak.pm_commit_weak;
+            ])
+    (* the boundary: required compute dtypes settle here; derivable const edges
+       may stay bare *)
+    (* NOTE: we need indexing_simplify to remove the cast to long using the
+       Invalid *)
+    (* NOTE: symbolic must NOT be composed here -- pm_data_invalid pushes the
+       weak result CAST into a gated WHERE, remaking the weak node, and it
+       cycles *)
+    |> rewrite () (Uop_weak.pm_lower_weak ++ Coalesce.indexing_simplify)
+    (* final symbolic before decomp *)
+    |> rewrite () Shape.symbolic
+    (* after the last full symbolic, whose fold of nested selections would strip
+       a divisor's guard, and before the decompositions, whose correction of a
+       quotient must see the guarded divisor. Once: a guarded divisor's bounds
+       still span 0 *)
+    |> rewrite_once () pm_prepare_alu
+    |> rewrite () Mulacc.pm_fuse
+    |> rewrite ren Mulacc.pm_round_once
+    |> decomposed ren
   in
-  (* extra symbolic before decomp. crashes without this? *)
-  (* NOTE: also run indexing_simplify here, while the index is still weakint
-     and (x+y)*c -> x*c+y*c applies *)
-  (* commit widths minted in this fixpoint before lowering inspects INDEX
-     shapes *)
-  let sink =
-    rewrite
-      (Pattern_matcher.concat
-         [ Symbolic.sym; Coalesce.indexing_simplify; Uop_weak.pm_commit_weak ])
-      sink
-  in
-  (* the boundary: required compute dtypes settle here; derivable const edges
-     may stay bare *)
-  (* NOTE: we need indexing_simplify to remove the cast to long using the
-     Invalid *)
-  (* NOTE: symbolic must NOT be composed here -- pm_data_invalid pushes the
-     weak result CAST into a gated WHERE, remaking the weak node, and it
-     cycles *)
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink
-      (After_sources (Uop_weak.pm_lower_weak ++ Coalesce.indexing_simplify))
-  in
-  (* final symbolic before decomp *)
-  let sink = rewrite Shape.symbolic sink in
-  (* after the last full symbolic, whose fold of nested selections would strip a
-     divisor's guard, and before the decompositions, whose correction of a
-     quotient must see the guarded divisor. Once: a guarded divisor's bounds
-     still span 0 *)
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Once ~ctx:() sink
-      (After_sources pm_prepare_alu)
-  in
-  let sink = rewrite Mulacc.pm_fuse sink in
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:ren sink
-      (After_sources Mulacc.pm_round_once)
-  in
-  (* floordiv+mod / dtype decomp (early) *)
-  (* a multiply-add is a sum's alone, which pm_reduce_local makes: a product
-     and a sum elsewhere round apart *)
-  let supported_ops =
-    ops
-      (List.filter
-         (fun o -> not (Op.equal o Op.Mulacc))
-         (List.map fst ren.Renderer.code_for_op))
-  in
-  let pm_decomp =
-    Shape.symbolic_simple ++ Decomp_op.simplifying_patterns supported_ops
-  in
-  let sink = rewrite pm_decomp sink in
-  (* late decomps + move gates from unrenderable INVALID where *)
-  let pm_decomp =
-    Pattern_matcher.concat
-      [
-        lift pm_decomp;
-        Decomp_op.late_patterns
-          ~disable_fast_idiv:(setting Setting.disable_fast_idiv)
-          supported_ops;
-        lift
-          (Transcendental.patterns
-             ~force:(setting Setting.transcendental >= 2)
-             supported_ops);
-      ]
-  in
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:ren sink
-      (After_sources pm_decomp)
-  in
-  (* the transcendental decompositions can make types the target lacks, as the
-     uint64 of Payne-Hanek's reduction *)
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:ren sink
-      (After_sources
-         (Decomp_dtype.pm_dtype_decomps ++ lift Uop_weak.pm_commit_weak))
-  in
-  let sink = rewrite Gater.pm_move_gates_from_index sink in
-  (* final rules for the renderer (without sym) *)
-  let pm_final_rewrite =
-    Pattern_matcher.concat
-      [
-        lift Uop_weak.pm_commit_weak;
-        pm_decomp;
-        lift ren.extra_matcher;
-        lift Vectors.pm_constants;
-        lift Linearizer.pm_split_ends;
-      ]
-  in
-  let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:ren sink
-      (After_sources pm_final_rewrite)
-  in
-  let sink = if ren.vector_lanes > 1 then transposes sink else sink in
+  let sink = if ren.vector_lanes > 1 then Vectors.transposes sink else sink in
   (* commit every const still bare so no renderer reads one *)
+  let sink = rewrite_once () Uop_weak.pm_cast_const sink in
   let sink =
-    graph_rewrite ~calls:Skip ~pass:Once ~ctx:() sink
-      (After_sources Uop_weak.pm_cast_const)
-  in
-  let sink =
-    if optimize && ren.target.device = "CPU" then split_blocks sink else sink
+    if optimize && ren.target.device = "CPU" then Blocks.split sink else sink
   in
   (* add implicit barriers (stores/loads through LOCAL memory ordered by AFTER
      or across loop iterations need workgroup barriers) *)
-  let sink = rewrite pm_implicit_barriers sink in
+  let sink = rewrite () pm_implicit_barriers sink in
   (* every barrier exists and every range keeps its role: a barrier or a matrix
      multiply-accumulate in a loop whose trips differ between threads hangs the
      workgroup or reads memory not yet written *)
   Uniform.check sink;
-  (* hardware ranges are no longer loops; preserve their already lowered
-     bounds *)
-  let sink = rewrite Gpudims.pm_range_to_special sink in
-  (* this was the linearizer *)
-  let sink = Linearizer.add_control_flow sink in
+  let sink =
+    (* hardware ranges are no longer loops; preserve their already lowered
+       bounds *)
+    rewrite () Gpudims.pm_range_to_special sink
+    (* this was the linearizer *)
+    |> Linearizer.add_control_flow
+  in
   (* put the variables in slots, past every slot a PARAM takes: the slots can
      skip some, and a split's bounds take the first two past the others *)
-  let num_params =
-    List.fold_left
-      (fun n x ->
-        match (op x, arg x) with
-        | Op.Param, Param p when p.slot <> -1 -> max n (p.slot + 1)
-        | _ -> n)
-      0
-      (toposort ~calls:Skip sink)
-  in
+  let num_params = free_slot [ Op.Param ] (toposort ~calls:Skip sink) in
   let sink =
-    graph_rewrite ~calls:Skip ~pass:Once
-      ~ctx:(num_params, Hashtbl.create 8)
-      sink (After_sources pm_number_params)
+    rewrite_once (num_params, Hashtbl.create 8) pm_number_params sink
   in
-  if setting Setting.spec <> 0 then (
-    try Spec.type_verify ~calls:Skip Spec.program sink
-    with Invalid_argument _ as e when Setting.value Setting.dbgtv <> "" ->
-      print_endline (Uir.render sink);
-      raise e);
+  check_program sink;
   sink
 
 (* Linearizing *)
@@ -1424,72 +957,72 @@ let line_rewrite lst m ctx =
 
 let linearize_cleanups lst = line_rewrite lst pm_linearize_cleanups ()
 
-(* A call of a sink or of a program inside a kernel runs its body as code of the
+(* Calls inside a kernel
+
+   A call of a sink or of a program inside a kernel runs its body as code of the
    kernel's program: the body, its own calls lowered first, becomes the list of
    its lines, a sink's lowered alone and unoptimised, which the renderer writes
    as a function of the kernel's program. The function is named as its body,
    numbered where other bodies of the kernel take that name: [names] holds each
    name's bodies in the order the kernel meets them. A program already compiled
    to a binary has no instructions to inline, and is refused. *)
-type lower_ctx = { ren : Renderer.t; names : (string, t list) Hashtbl.t }
 
-let lower_calls = ref (Pattern_matcher.v (fun () -> []))
-
-let rec index_of b i = function
-  | [] -> None
-  | x :: _ when x == b -> Some i
-  | _ :: rest -> index_of b (i + 1) rest
+type lower_ctx = {
+  ren : Renderer.t;
+  names : (string, t list) Hashtbl.t;
+  rules : (lower_ctx, t) Pattern_matcher.t; (* [pm_lower_calls] *)
+}
 
 let numbered ctx name b =
   let bodies = Option.value (Hashtbl.find_opt ctx.names name) ~default:[] in
-  match index_of b 0 bodies with
-  | Some 0 -> name
-  | Some i -> Printf.sprintf "%s_%d" name i
-  | None ->
-      Hashtbl.replace ctx.names name (bodies @ [ b ]);
-      if bodies = [] then name
-      else Printf.sprintf "%s_%d" name (List.length bodies)
+  let i =
+    match List.find_index (( == ) b) bodies with
+    | Some i -> i
+    | None ->
+        Hashtbl.replace ctx.names name (bodies @ [ b ]);
+        List.length bodies
+  in
+  if i = 0 then name else Printf.sprintf "%s_%d" name i
+
+let body_of_lines name lines =
+  v Op.Linear ~src:(linearize_cleanups lines) ~arg:(String name)
+
+(* [b] with the bodies it calls lowered. *)
+let lower_calls ctx b = rewrite_once ctx ctx.rules b
 
 let lower_call ctx call b =
-  if op b = Op.Program && List.exists (is Op.Binary) (src b) then
-    invalid_arg "a call inside a kernel of a compiled program"
-  else if
-    op b = Op.Program && ctx.ren.packed_args && (kernel_info (nth b 0)).kernel
-  then
+  let linearized = is Op.Program b in
+  if linearized && List.exists (is Op.Binary) (src b) then
+    invalid_arg "a call inside a kernel of a compiled program";
+  let k =
+    match arg (if linearized then nth b 0 else b) with
+    | Kernel k -> k
+    | _ -> invalid_arg "a call inside a kernel needs a body with a name"
+  in
+  if linearized && ctx.ren.packed_args && k.kernel then
     invalid_arg
       "a call inside a kernel of a program linearized for a launch, whose \
-       arguments are packed (kernel_info.kernel)"
-  else
-    (* The function takes its name from its body's kernel information. *)
-    let name =
-      match arg (if op b = Op.Program then nth b 0 else b) with
-      | Kernel k -> numbered ctx (Helpers.to_function_name k.name) b
-      | _ -> invalid_arg "a call inside a kernel needs a body with a name"
-    in
-    let b =
-      graph_rewrite ~calls:Skip ~pass:Once ~ctx b (After_sources !lower_calls)
-    in
-    let lines =
-      if op b = Op.Program then src (nth b 1)
-      else Linearizer.linearize (full_rewrite_to_sink ~optimize:false b ctx.ren)
-    in
-    let body = v Op.Linear ~src:(linearize_cleanups lines) ~arg:(String name) in
-    Some (replace call ~src:(body :: src_without_body call))
+       arguments are packed (kernel_info.kernel)";
+  let name = numbered ctx (function_name k) b in
+  let b = lower_calls ctx b in
+  let lines =
+    if linearized then src (nth b 1)
+    else Linearizer.linearize (full_rewrite_to_sink ~optimize:false b ctx.ren)
+  in
+  replace call ~src:(body_of_lines name lines :: src_without_body call)
 
 let pm_lower_calls =
+  let body = Upat.v ~op:(ops [ Op.Sink; Op.Program ]) ~name:"b" () in
   pm (fun () ->
       [
         rule_ctx
-          (Upat.op Op.Call ~name:"call" ~allow_any_len:true
-             ~src:[ Upat.v ~op:(ops [ Op.Sink; Op.Program ]) ~name:"b" () ])
-          (fun ctx m -> lower_call ctx (m "call") (m "b"));
+          (Upat.op Op.Call ~name:"call" ~allow_any_len:true ~src:[ body ])
+          (fun ctx m -> Some (lower_call ctx (m "call") (m "b")));
       ])
 
-(* A body's calls are lowered by the same rule; set once, when the module is
-   initialised, and only read after. *)
-let () = lower_calls := pm_lower_calls
+let lower_ctx ren = { ren; names = Hashtbl.create 8; rules = pm_lower_calls }
 
-(* Programs *)
+(* Steps of a program *)
 
 let pp_opts ppf = function
   | [ o ] -> Format.fprintf ppf "(%a,)" Opt.pp o
@@ -1500,61 +1033,13 @@ let pp_opts ppf = function
            Opt.pp)
         opts
 
-let do_linearize prg sink =
+(* [sink] with the estimates of its linear order, unless it has some. *)
+let with_estimates sink =
   let k = kernel_info sink in
-  if setting Setting.debug >= 3 && k.applied_opts <> [] then
-    Format.printf "%-25s opts: %a@." (function_name k) pp_opts k.applied_opts;
-  let lst = linearize_cleanups (Linearizer.linearize sink) in
-  replace prg ~src:[ last lst; v Op.Linear ~src:lst ]
-
-(* A split kernel's estimates count all its blocks: its loop's variables span
-   the whole loop. The counts are in the index's type, which a whole loop's
-   count outgrows past 2^31 operations, so a count that reads no other variable
-   is evaluated exactly, a constant node past an [int]. *)
-let whole_loop (k : kernel_info) lin (e : estimates) =
-  match k.split with
-  | None -> e
-  | Some s ->
-      let var slot =
-        List.find
-          (fun u ->
-            is_variable u
-            && match arg u with Param p -> p.slot = slot | _ -> false)
-          (src lin)
-      in
-      let lo = var s.lo and hi = var s.hi in
-      let n = sint_to_uop ~dtype:(dtype hi) s.iterations in
-      let bounds_only u =
-        List.for_all
-          (fun v -> (not (is_variable v)) || v == lo || v == hi)
-          (toposort ~calls:Skip u)
-      in
-      let fill = function
-        | Int _ as i -> i
-        | Sym u as count -> (
-            match s.iterations with
-            | Int whole when bounds_only u ->
-                let bound v () = if expr v = expr hi then whole else 0 in
-                let z = sym_compile_z count bound () in
-                if Bigint.fits_int z then Int (Bigint.to_int z)
-                else Sym (const (`Int z))
-            | _ ->
-                ssimplify
-                  (substitute ~calls:Skip ~pass:Fixed_point u
-                     [ (lo, int ~dtype:(dtype lo) 0); (hi, n) ]))
-      in
-      { ops = fill e.ops; lds = fill e.lds; mem = fill e.mem }
-
-(* [sink] with the estimates of its linear order [lin], unless it has some. *)
-let with_estimates sink lin =
-  let k = kernel_info sink in
-  if Option.is_some k.estimates then None
+  if Option.is_some k.estimates then sink
   else
-    let estimates =
-      whole_loop k lin
-        (Renderer.Estimates.of_uops ~ignore_indexing:true (src lin))
-    in
-    Some (replace sink ~arg:(Kernel { k with estimates = Some estimates }))
+    let estimates = Blocks.estimates k (Linearizer.linearize sink) in
+    replace sink ~arg:(Kernel { k with estimates = Some estimates })
 
 (* A kernel that takes its arguments as bytes reads them from one parameter,
    [args], where each lies at its offset ({!Renderer.Tiny_elf.iter_sig}): a
@@ -1597,565 +1082,74 @@ let select_instructions (isa : Isa.t) sink =
     decr slot;
     !slot
   in
-  let rewrite ctx m sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx sink (Before_sources m)
-  in
-  sink |> rewrite slots isa.pre_isel_matcher |> rewrite () isa.isel_matcher
+  sink
+  |> rewrite_down slots isa.pre_isel_matcher
+  |> rewrite_down () isa.isel_matcher
 
-let do_render (ren : Renderer.t) prg lin =
-  let source = ren.render (src lin) in
-  Some (replace prg ~src:(src prg @ [ v Op.Source ~arg:(String source) ]))
+let do_linearize info sink =
+  let k = kernel_info sink in
+  if setting Setting.debug >= 3 && k.applied_opts <> [] then
+    Format.printf "%-25s opts: %a@." (function_name k) pp_opts k.applied_opts;
+  let lines = linearize_cleanups (Linearizer.linearize sink) in
+  v Op.Program ~src:[ last lines; v Op.Linear ~src:lines ] ~arg:(Program info)
 
-(* Compiled text
+let with_stage prg stage = replace prg ~src:(src prg @ [ stage ])
 
-   A kernel's source shows its name, which reads its shape, on a GPU its launch
-   sizes, in comments, and its parameters' names, which read their buffers'
-   sizes ([data0_4096]): kernels that compute alike over two extents, or over
-   buffers of two sizes, differ there alone. The text compiled leaves these out,
-   so that such kernels compile to one binary, each launch passing its own
-   sizes: its comments are dropped, its kernel is named [symbol] in every
-   program, and each parameter is named after its slot ([tolk_arg0]).
+let do_render (ren : Renderer.t) prg =
+  let source = ren.render (src (nth prg 1)) in
+  with_stage prg (v Op.Source ~arg:(String source))
 
-   The source is read as the tokens of C and C++, every renderer writing a
-   dialect of one, and code in the target's language passing through as it is
-   written. A comment, [/* */] or [//] to its line's end, becomes a space, as C
-   reads it. A literal is kept as it is: a string or character literal, a raw
-   string [R"d( )d"], and a number, whose digit separators ([1'000]) open no
-   character literal. Every other word is an identifier or a keyword. Each of
-   the [trades] is a pair of identifiers that trade places wherever either is
-   one, which renames without changing what the source means, the pairs being
-   apart.
-
-   The reading is conservative, not C's: C joins lines at a backslash before a
-   newline, which Clang allows blanks between, and reads [??/] as a backslash
-   where trigraphs are on, before any of this. A source holding either, which no
-   renderer writes but code passed through may, keeps its comments, so that a
-   comment misread can drop no code: only the renaming applies, whose misreading
-   leaves the name unrenamed, a missing symbol, or renames text that is the
-   name. Such kernels share no binary. *)
-let symbol = "tolk_kernel"
-
-(* The trades of [name], a kernel's name, and of the parameters of [lin], its
-   instructions: [name] and [symbol], and each parameter's name and [tolk_argN],
-   [N] its slot. A parameter's name ends in [_] and any digits, so it is never
-   [tolk_argN]. A trade must be apart from the others, or its two words would
-   rename others' text: should the kernel's name be one of the parameters'
-   words, the parameters keep their names. *)
-let trades name lin =
-  let kernel = (name, symbol) in
-  let params =
-    List.filter_map
-      (fun u ->
-        if op u <> Op.Param then None
-        else
-          let slot = (param_arg_of u).slot in
-          Some (Cstyle.param_name u, Printf.sprintf "tolk_arg%d" slot))
-      (src lin)
-    |> List.sort_uniq Stdlib.compare
-  in
-  let words (a, b) = if String.equal a b then [ a ] else [ a; b ] in
-  let all = List.concat_map words (kernel :: params) in
-  if List.length (List.sort_uniq String.compare all) = List.length all then
-    kernel :: params
-  else [ kernel ]
-
-let without_display trades src =
-  let n = String.length src and b = Buffer.create (String.length src) in
-  let word = function
-    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
-    | _ -> false
-  in
-  let digit c = c >= '0' && c <= '9' in
-  (* whether [src] holds [s] at [i]: [same] takes [s] and [i] as arguments, so
-     the test, made at each character scanned, allocates no closure *)
-  let rec same s i j =
-    j = String.length s || (src.[i + j] = s.[j] && same s i (j + 1))
-  in
-  let at i s = i + String.length s <= n && same s i 0 in
-  (* the first [i'] from [i] where [src] holds [s], or [n] *)
-  let rec find s i = if i >= n || at i s then min i n else find s (i + 1) in
-  (* past a word from [i]; a number's digit separators are within it *)
-  let rec past_word number i =
-    if i < n && word src.[i] then past_word number (i + 1)
-    else if number && i + 1 < n && src.[i] = '\'' && word src.[i + 1] then
-      past_word number (i + 1)
-    else i
-  in
-  (* past the literal opened at [i - 1] by [q]: its closing quote, unescaped, or
-     the end of its line, which a literal does not cross *)
-  let rec past_literal q i =
-    if i >= n || src.[i] = '\n' then i
-    else if src.[i] = '\\' then past_literal q (i + 2)
-    else if src.[i] = q then i + 1
-    else past_literal q (i + 1)
-  in
-  (* past a line comment from [i]: before its newline *)
-  let past_line i = find "\n" i in
-  (* whether a backslash, blanks and a newline, or [??], stand from [i] *)
-  let rec spliced i =
-    i < n
-    && (at i "??"
-       || (src.[i] = '\\'
-          &&
-          let rec blanks j =
-            j < n
-            && (src.[j] = '\n'
-               || (src.[j] = ' ' || src.[j] = '\t' || src.[j] = '\r')
-                  && blanks (j + 1))
-          in
-          blanks (i + 1))
-       || spliced (i + 1))
-  in
-  let comments = not (spliced 0) in
-  (* past the raw string whose quote is at [i]: [R"d( )d"] *)
-  let past_raw i =
-    let d = String.sub src (i + 1) (find "(" (i + 1) - i - 1) in
-    let body = i + String.length d + 2 in
-    min n (find (")" ^ d ^ "\"") body + String.length d + 2)
-  in
-  let raw i j =
-    j < n
-    && src.[j] = '"'
-    && List.exists
-         (fun p -> j - i = String.length p && at i p)
-         [ "R"; "LR"; "uR"; "UR"; "u8R" ]
-  in
-  (* whether [src] from [i] to [j] is [w] *)
-  let is w i j = j - i = String.length w && at i w in
-  let copy i j =
-    Buffer.add_substring b src i (j - i);
-    j
-  in
-  (* writes the word from [i] to [j], or the word it trades places with *)
-  let rec traded i j = function
-    | [] -> ignore (copy i j)
-    | (x, y) :: _ when is x i j -> Buffer.add_string b y
-    | (x, y) :: _ when is y i j -> Buffer.add_string b x
-    | _ :: rest -> traded i j rest
-  in
-  let rec from i =
-    if i < n then
-      match src.[i] with
-      | '/' when comments && at i "/*" ->
-          let j = find "*/" (i + 2) in
-          if j >= n then ignore (copy i n)
-          else begin
-            Buffer.add_char b ' ';
-            from (j + 2)
-          end
-      | '/' when comments && at i "//" ->
-          Buffer.add_char b ' ';
-          from (past_line (i + 2))
-      | ('"' | '\'') as q -> from (copy i (min n (past_literal q (i + 1))))
-      | c when word c ->
-          let j = past_word (digit c) i in
-          if raw i j then from (copy i (past_raw j))
-          else begin
-            traded i j trades;
-            from j
-          end
-      | c ->
-          Buffer.add_char b c;
-          from (i + 1)
-  in
-  from 0;
-  Buffer.contents b
-
-(* The host calls a program as [void f(const void *p, long long first, long long
-   end)] (rig's host code), where [p] points to the bytes of the kernel's
-   arguments, each at its offset ({!Renderer.Tiny_elf.iter_sig}), which the
-   kernel itself takes. The call runs the iterations [first] to [end - 1], at
-   most the loop's last: the launch's threads number the iterations. The kernel
-   is renamed [NAME_], [NAME] being [symbol], and [NAME] becomes the entry that
-   passes [p] on, or for a split program a copy of the bytes whose bounds are
-   [first] and [end], [end] at most the iterations of the whole loop, which the
-   launch passes as its bound [hi]. The copies are inline, where Clang compiles
-   a copy of many bytes as a call of [memcpy], which a remote Windows host's
-   object, compiled for no system, would call by the wrong convention. On x86_64
-   Windows, whose object calls by Windows' convention, the entry is declared
-   System V's, by which rig calls it (rig's host code). *)
-let host_entry ~arch prg source =
-  let k = kernel_info (nth prg 0) in
-  let name = symbol in
-  let body =
-    match k.split with
-    | None -> Printf.sprintf "%s_((unsigned char *)p);" name
-    | Some s ->
-        let params = kernel_params prg in
-        let offsets = Renderer.Tiny_elf.layout params in
-        let size =
-          List.fold_left
-            (fun m (o, dt) -> max m (o + Dtype.itemsize dt))
-            0 offsets
-        in
-        let field slot =
-          let i =
-            Option.get
-              (List.find_index (fun p -> (param_arg_of p).slot = slot) params)
-          in
-          let offset, dt = List.nth offsets i in
-          let ty =
-            match Dtype.itemsize dt with
-            | 4 -> "int"
-            | 8 -> "long long"
-            | n -> invalid_arg (Printf.sprintf "a split bound of %d bytes" n)
-          in
-          (offset, ty)
-        in
-        let (lo, lo_ty), (hi, hi_ty) = (field s.lo, field s.hi) in
-        Printf.sprintf
-          "unsigned char a[%d] __attribute__((aligned(8))); \
-           __builtin_memcpy_inline(a, p, sizeof a); %s hi; \
-           __builtin_memcpy_inline(&hi, a + %d, sizeof hi); if (end > hi) end \
-           = hi; if (first < end) { %s lo = first; hi = end; \
-           __builtin_memcpy_inline(a + %d, &lo, sizeof lo); \
-           __builtin_memcpy_inline(a + %d, &hi, sizeof hi); %s_(a); }"
-          size hi_ty hi lo_ty lo hi name
-  in
-  String.concat "\n"
-    [
-      Printf.sprintf "#define %s %s_" name name;
-      source;
-      Printf.sprintf "#undef %s" name;
-      Printf.sprintf
-        "%svoid %s(const void *p, long long first, long long end) { %s }"
-        (if Cpu_arch.win64 (Cpu_arch.of_string arch) then
-           "__attribute__((sysv_abi)) "
-         else "")
-        name body;
-    ]
-
-let text source = match arg source with String s -> s | _ -> assert false
-
-(* The text [ren]'s compiler compiles for [prg]'s rendered [source]: the source
-   without its kernel's and parameters' names and its comments
-   ([without_display]), on the host with the entry rig calls. The source the
-   program keeps is the renderer's. *)
-let compiled_text (ren : Renderer.t) prg source =
-  let name = function_name (kernel_info (nth prg 0)) in
-  let source = without_display (trades name (nth prg 1)) (text source) in
-  if ren.target.device = "CPU" then host_entry ~arch:ren.target.arch prg source
-  else source
-
-let show_source source =
-  if setting Setting.debug >= 4 then print_endline (text source)
-
-(* [compiled_text], printing the program's source from DEBUG 4. *)
-let compiled_source ren prg source =
-  show_source source;
-  compiled_text ren prg source
+let show_source prg =
+  match arg (nth prg 2) with
+  | String source when setting Setting.debug >= 4 -> print_endline source
+  | _ -> ()
 
 let with_binary (ren : Renderer.t) prg lib =
   if setting Setting.debug >= 7 then
     Renderer.Compiler.disassemble ren.compiler lib;
-  replace prg ~src:(src prg @ [ v Op.Binary ~arg:(Bytes lib) ])
+  with_stage prg (v Op.Binary ~arg:(Bytes lib))
 
-(* Instructions are encoded, where any other source is compiled. *)
-let do_assemble (ren : Renderer.t) prg source =
-  let assembled (isa : Isa.t) =
-    show_source source;
-    with_binary ren prg (isa.asm prg (nth prg 1))
-  in
-  Option.map assembled ren.isa
+(* The rendered program [prg] with its binary: its instructions encoded, or its
+   text compiled by [compile]. *)
+let do_compile (ren : Renderer.t) compile prg =
+  show_source prg;
+  with_binary ren prg
+    (match ren.isa with
+    | Some isa -> isa.asm prg (nth prg 1)
+    | None -> compile ren.compiler (Compiled_text.v ren prg))
 
-let do_compile ((ren : Renderer.t), compile) prg source =
-  let lib = compile ren.compiler (compiled_source ren prg source) in
-  Some (with_binary ren prg lib)
+(* Linearized programs *)
 
-let program_with srcs = Upat.op Op.Program ~src:srcs ~name:"prg"
+type lowered = Lowered.t
 
-let pm_linearize =
-  let sink = Upat.op Op.Sink ~name:"sink" in
-  pm (fun () ->
-      [
-        rule (program_with [ sink ]) (fun m ->
-            Some (do_linearize (m "prg") (m "sink")));
-      ])
-
-(* Its context is the renderer and how a source is compiled. *)
-let pm_compile =
-  let lin = Upat.op Op.Linear ~name:"lin" in
-  let source = Upat.op Op.Source ~name:"source" in
-  let with_source = program_with [ Upat.wild; Upat.op Op.Linear; source ] in
-  pm (fun () ->
-      [
-        rule_ctx
-          (program_with [ Upat.wild; lin ])
-          (fun (ren, _) m -> do_render ren (m "prg") (m "lin"));
-        rule_ctx with_source (fun (ren, _) m ->
-            do_assemble ren (m "prg") (m "source"));
-        rule_ctx with_source (fun ctx m ->
-            do_compile ctx (m "prg") (m "source"));
-      ])
+let lowered = Lowered.create
 
 let kernel_of ast =
   match (op ast, arg ast) with
   | Op.Sink, Kernel k -> k
   | _ -> invalid_arg "a program is made of a sink with kernel information"
 
-(*= Launches
-
-   A launch's members run as one program. Each member is lowered as a kernel of
-   its own: its optimisations, its uniform gates and its launch dimensions,
-   checked ({!Uniform.check}) while its hardware indices are still indices. Its
-   hardware indices then become parameters, and on the host its split loop's
-   bounds stay parameters, its named variables too, and its instructions become
-   a body the launch calls, alike members one body.
-
-   On a GPU, the launch's workgroups are its members' laid end to end, and its
-   threads the most any member has. Member [i] runs inside a loop of one trip
-   where the workgroup index [g] falls in its workgroups, and its threads, none
-   past its own:
-
-     g:  0 .. nb_0 - 1 | nb_0 .. nb_0 + nb_1 - 1 | ...
-         member 0       member 1
-     for r < (o_i <= g < o_i + nb_i && l < nt_i) { member_i (g - o_i + r, l) }
-
-   and is passed its workgroup and thread indices decomposed by its own sizes,
-   the first axis fastest, as a GPU numbers threads, so that its warps hold the
-   threads they hold in its own launch. The loop's bound reads only the
-   workgroup index where a member holds a barrier: such a member shares its
-   launch only with members of as many threads ({!Compile}), as many as the
-   launch's. The trip [r], passed as an argument, keeps each call in its loop.
-   On the host, the launch's split iterations are its members' laid end to end,
-   and a block [[lo, hi)] runs, of each member it meets, the iterations it
-   overlaps. A body is out of line: inlined, a compiler compiles it again at
-   each call. Each member is a call of its own, since a call's storage argument
-   is a parameter, which no selection picks: a launch's source grows with its
-   members. *)
-
-type member = {
-  m_body : t; (* the member's instructions, as a body *)
-  m_slots : int; (* the slots its body takes *)
-  m_vars : (int * t) list; (* each named variable's slot, and the variable *)
-  m_specials : (char * int * int * int * Dtype.t) list;
-      (* each hardware index: its kind, axis, size, slot and type *)
-  m_split : (split * Dtype.t) option;
-  m_estimates : estimates;
-}
-
-(* [b] with its calls lowered under [ctx]. *)
-let calls_lowered ctx b =
-  graph_rewrite ~calls:Skip ~pass:Once ~ctx b (After_sources pm_lower_calls)
-
-(* The kernel [b], with its calls lowered [b'], optimised and lowered. *)
-let lowered_sink ?beam ?samples ren b b' =
-  full_rewrite_to_sink
-    ~optimize:(not (kernel_of b).optimized)
-    ?beam ?samples b' ren
-
-(* A kernel's key, read from [kernel], the kernel the program is made from: a
-   kernel's parameters name no device, so kernels on every device of a target
-   are one kernel and one program, which a link binds to its call's buffers.
-   They are kept with the kernel while it lives, since a kernel asks for its
-   program several times; [key] holds its last key and the [suffix] that key
-   ends with. *)
-type params = {
-  free : string;
-  key : (string * string) option Atomic.t;
-  kernel : Ops.t;
-}
-
-module Kernels = Ephemeron.K1.Make (struct
-  type t = Ops.t
-
-  let equal = Ops.equal
-  let hash = Ops.hash
-end)
-
-let kernels = Kernels.create 64
-let kernels_lock = Mutex.create ()
-
-let params_of ast =
-  (* The schedule's symbolic rules order the operands of a commutative index
-     operation by its ranges' numbers in the whole graph, before each kernel
-     renumbers its own. Ordered again by the kernel's numbers, kernels that
-     differ in that order alone are one kernel, keyed and made alike: the key
-     reads the kernel the program is made from, so one key is one source. *)
-  let ast =
-    graph_rewrite ~calls:Skip ~pass:Once ~ctx:() ast
-      (After_sources Shape.commutative)
+(* The kernel [ast] lowered, the bodies it calls first, or the lowering
+   [lowered] keeps of it, which is the one made where [optimize] is absent. *)
+let lower_kernel ?beam ?samples ?optimize ?lowered ctx ast =
+  let kept =
+    match (optimize, lowered) with
+    | None, Some l -> Lowered.take l ctx.ren ast
+    | _ -> None
   in
-  { free = key ast; key = Atomic.make None; kernel = ast }
-
-let params ast =
-  match Mutex.protect kernels_lock (fun () -> Kernels.find_opt kernels ast) with
-  | Some p -> p
+  match kept with
+  | Some low -> low
   | None ->
-      let p = params_of ast in
-      Mutex.protect kernels_lock (fun () -> Kernels.replace kernels ast p);
-      p
-
-let program_kernel ast = (params ast).kernel
-
-(* Kernels lowered once
-
-   A launch's split reads the threads of its members from their lowered kernels
-   ({!workgroup}), and each member is lowered again after, as its launch's or
-   alone. Given a store of lowered kernels, the lowering [workgroup] makes is
-   kept there for the first lowering of that kernel given the store to take, so
-   a kernel is optimised and lowered once. Only a kernel that calls nothing and
-   asks for no search is kept: its lowering reads nothing but itself, the
-   renderer and the settings, which a take checks. A compile makes its own
-   store, so what nothing took goes with it. *)
-module Lowered = Hashtbl.Make (struct
-  type t = Ops.t
-
-  let equal = ( == )
-  let hash = Ops.hash
-end)
-
-type lowered = {
-  table : (Renderer.t * (string * string) list * t) Lowered.t;
-  lock : Mutex.t;
-}
-
-let lowered () = { table = Lowered.create 16; lock = Mutex.create () }
-
-let keep_lowered lowered ren b low =
-  match lowered with
-  | None -> ()
-  | Some k ->
-      let shaping = Setting.shaping () in
-      Mutex.protect k.lock (fun () ->
-          Lowered.replace k.table b (ren, shaping, low))
-
-let take_lowered lowered ren b =
-  match lowered with
-  | None -> None
-  | Some k ->
-      let shaping = Setting.shaping () in
-      Mutex.protect k.lock (fun () ->
-          match Lowered.find_opt k.table b with
-          | Some (r, s, low) when r == ren && s == shaping ->
-              Lowered.remove k.table b;
-              Some low
-          | Some _ | None -> None)
-
-(* The member of the kernel [b], lowered once for every call of it. *)
-let lower_member ?beam ?samples ?lowered ctx b ~nargs =
-  let b' = calls_lowered ctx b in
-  let kept = if b' == b then take_lowered lowered ctx.ren b else None in
-  let b = b' in
-  let low =
-    match kept with
-    | Some low -> low
-    | None -> lowered_sink ?beam ?samples ctx.ren b b
-  in
-  let nodes = toposort ~calls:Skip low in
-  let params =
-    List.filter_map
-      (fun u ->
-        match (op u, arg u) with Op.Param, Param p -> Some (u, p) | _ -> None)
-      nodes
-  in
-  let split = (kernel_info low).split in
-  let m_split =
-    Option.map
-      (fun (s : split) ->
-        let dt =
-          List.find_map
-            (fun (u, (p : param_arg)) ->
-              if p.slot = s.lo then Some (dtype u) else None)
-            params
-        in
-        (s, Option.value dt ~default:Dtype.Int32))
-      split
-  in
-  let slots =
-    List.fold_left
-      (fun n (_, (p : param_arg)) -> max n (p.slot + 1))
-      nargs params
-  in
-  let is_bound (p : param_arg) =
-    match split with Some s -> p.slot = s.lo || p.slot = s.hi | None -> false
-  in
-  (* A named variable is passed as the launch's, which a run binds. *)
-  let vars =
-    List.filter_map
-      (fun (u, (p : param_arg)) ->
-        if p.name <> None && addrspace u = Some Dtype.Alu && not (is_bound p)
-        then Some (p.slot, replace u ~arg:(Param { p with slot = -1 }))
-        else None)
-      params
-  in
-  let next = ref slots in
-  let specials =
-    List.filter_map
-      (fun u ->
-        if not (is Op.Special u) then None
-        else
-          let name = match arg u with String s -> s | _ -> assert false in
-          if not (is_literal (nth u 0)) then
-            invalid_arg "a launch's member has a symbolic launch dimension";
-          let slot = !next in
-          incr next;
-          let p =
-            param
-              ~vmin_vmax:(vmin u, vmax u)
-              ~addrspace:Dtype.Alu slot (dtype u)
-          in
-          Some
-            ( (u, p),
-              ( name.[0],
-                Char.code name.[String.length name - 1] - Char.code '0',
-                int_vmax u + 1,
-                slot,
-                dtype u ) ))
-      nodes
-  in
-  let subs, m_specials = List.split specials in
-  let low =
-    if subs = [] then low else substitute ~calls:Skip ~pass:Once low subs
-  in
-  let lines = linearize_cleanups (Linearizer.linearize low) in
-  let name = numbered ctx "member" low in
-  let m_body = v Op.Linear ~src:lines ~arg:(String name) in
-  (* The member's hardware indices are now parameters, which count no
-     iterations: its lines count under the indices they replace, as its own
-     program's do, so that the launch states its members' work. *)
-  let m_estimates =
-    whole_loop (kernel_info low) m_body
-      (Renderer.Estimates.of_uops ~ignore_indexing:true
-         (List.map (fun ((u, _), _) -> u) specials @ lines))
-  in
-  { m_body; m_slots = !next; m_vars = vars; m_specials; m_split; m_estimates }
-
-(* What a call [c] of the member [m] passes, by the member's slots: its
-   arguments, then the variables the launch binds. *)
-let member_args m c =
-  let a = Array.make m.m_slots (int 0) in
-  List.iteri (fun i x -> a.(i) <- x) (src_without_body c);
-  List.iter (fun (slot, x) -> a.(slot) <- x) m.m_vars;
-  a
-
-let sizes kind m =
-  let a = Array.make 3 1 in
-  List.iter (fun (k, ax, n, _, _) -> if k = kind then a.(ax) <- n) m.m_specials;
-  Array.to_list a
-
-let prod = List.fold_left ( * ) 1
-
-(* The index on axis [ax] of sizes [ns] of the linear index [i], the first axis
-   fastest. *)
-let decomposed i ns ax =
-  let open O in
-  let below = prod (List.filteri (fun j _ -> Stdlib.(j < ax)) ns) in
-  let i = if below = 1 then i else i // int below in
-  let rest = prod (List.filteri (fun j _ -> Stdlib.(j >= ax)) ns) in
-  if Stdlib.(List.nth ns ax = rest) then i else i % int (List.nth ns ax)
-
-(* A sum of counts; a symbolic count is left out. *)
-let add_count a b =
-  match (a, b) with
-  | Int x, Int y -> Int (x + y)
-  | Int x, Sym _ | Sym _, Int x -> Int x
-  | Sym _, Sym _ -> Int 0
+      let optimize =
+        Option.value optimize ~default:(not (kernel_of ast).optimized)
+      in
+      full_rewrite_to_sink ~optimize ?beam ?samples (lower_calls ctx ast)
+        ctx.ren
 
 (* The samples of the launch's [samples] that its member's call [c] passes, by
    the member's slots: each of its scalar arguments is a parameter of the
    launch, and its variables are the launch's. *)
-let member_samples samples c =
+let member_samples c samples =
   let passed i a =
     match arg a with
     | Param { addrspace = Dtype.Alu; slot; _ } ->
@@ -2165,559 +1159,266 @@ let member_samples samples c =
   let args = List.filter_mapi passed (src_without_body c) in
   { samples with args }
 
-let launcher ?beam ?samples ?lowered ren ast =
-  let ctx = { ren; names = Hashtbl.create 8 } in
-  (* Members of one kernel are lowered once, each from the kernel its own
-     program is made from ({!program_kernel}), searched on the samples of its
-     first call. *)
-  let members = Tbl.create 8 in
-  let ms =
-    List.map
-      (fun c ->
-        let b = program_kernel (body c)
-        and nargs = List.length (src_without_body c) in
-        let m =
-          match Tbl.find_opt members b with
-          | Some (n, m) when n = nargs -> m
-          | _ ->
-              let samples = Option.map (fun s -> member_samples s c) samples in
-              let m = lower_member ?beam ?samples ?lowered ctx b ~nargs in
-              Tbl.replace members b (nargs, m);
-              m
-        in
-        (m, member_args m c))
-      (src ast)
+(* The kernel that runs the launch [ast]. Members of one kernel are lowered
+   once, each from the kernel its own program is made from, searched on the
+   samples of its first call. *)
+let launch_kernel ?beam ?samples ?lowered ren ast =
+  let ctx = lower_ctx ren and members = Tbl.create 8 in
+  let member c =
+    let ast = Program_key.kernel (Ops.body c)
+    and nargs = List.length (src_without_body c) in
+    match Tbl.find_opt members ast with
+    | Some (n, m) when n = nargs -> m
+    | _ ->
+        let samples = Option.map (member_samples c) samples in
+        let low = lower_kernel ?beam ?samples ?lowered ctx ast in
+        let indexed = Launcher.indexed ~nargs low in
+        let sink = Launcher.sink indexed in
+        let name = numbered ctx "member" sink in
+        let body = body_of_lines name (Linearizer.linearize sink) in
+        let m = Launcher.member indexed body in
+        Tbl.replace members ast (nargs, m);
+        m
   in
-  (* The host splits a launch into blocks by its cost: its members'. *)
-  let estimates =
-    List.fold_left
-      (fun (e : estimates) (m, _) ->
-        {
-          ops = add_count e.ops m.m_estimates.ops;
-          lds = add_count e.lds m.m_estimates.lds;
-          mem = add_count e.mem m.m_estimates.mem;
-        })
-      { ops = Int 0; lds = Int 0; mem = Int 0 }
-      ms
-  in
-  let nlaunch =
-    List.fold_left
-      (fun n c ->
-        List.fold_left
-          (fun n a ->
-            match (op a, arg a) with
-            | Op.Param, Param p -> max n (p.slot + 1)
-            | _ -> n)
-          n (src_without_body c))
-      0 (src ast)
-  in
-  let call_of (m, args) r filled =
-    let a = Array.copy args in
-    List.iter (fun (slot, x) -> a.(slot) <- x) filled;
-    call ~precompile:true m.m_body (Array.to_list a @ [ cast r Dtype.Int32 ])
-  in
-  let info = kernel_info ast in
-  let open O in
-  if ren.has_local then begin
-    let nb m = prod (sizes 'g' m) and nt m = prod (sizes 'l' m) in
-    let lt = List.fold_left (fun a (m, _) -> max a (nt m)) 1 ms in
-    let total = List.fold_left (fun a (m, _) -> Stdlib.(a + nb m)) 0 ms in
-    let g = range ~axis_type:Global (Int total) [ 0 ] in
-    let l = range ~axis_type:Local (Int lt) [ 1 ] in
-    let _, ends =
-      List.fold_left
-        (fun (o, ends) ((m, _) as ma) ->
-          let i = List.length ends in
-          let n = nb m and t = nt m in
-          let inside = (g >= int o) land (g < int Stdlib.(o + n)) in
-          let inside =
-            if Stdlib.(t < lt) then inside land (l < int t) else inside
-          in
-          let r =
-            range ~axis_type:Loop
-              (Sym (where inside (int 1) (int 0)))
-              [ Stdlib.(i + 2) ]
-          in
-          let blk = g - int o + r in
-          let gs = sizes 'g' m and ls = sizes 'l' m in
-          let filled =
-            List.map
-              (fun (k, ax, _, slot, dt) ->
-                let x =
-                  if k = 'g' then decomposed blk gs ax else decomposed l ls ax
-                in
-                (slot, cast x dt))
-              m.m_specials
-          in
-          (Stdlib.(o + n), end_ (call_of ma r filled) [ r ] :: ends))
-        (0, []) ms
-    in
-    sink
-      ~kernel:{ info with optimized = true; estimates = Some estimates }
-      [ end_ (group (List.rev ends)) [ g; l ] ]
-  end
-  else begin
-    let iters m =
-      match m.m_split with
-      | Some ({ iterations = Int n; _ }, _) -> n
-      | Some _ -> invalid_arg "a launch's member has a symbolic split"
-      | None -> 1
-    in
-    let total = List.fold_left (fun a (m, _) -> Stdlib.(a + iters m)) 0 ms in
-    let bound slot name =
-      param
-        ~vmin_vmax:(`Int Bigint.zero, `Int (Bigint.of_int total))
-        ~name ~addrspace:Dtype.Alu slot Dtype.Int32
-    in
-    (* The bounds' names are fresh among the variables the members read. *)
-    let names =
-      List.concat_map
-        (fun (m, _) ->
-          List.filter_map (fun (_, v) -> (param_arg_of v).name) m.m_vars)
-        ms
-    in
-    let rec fresh ?(i = 0) base =
-      let name =
-        if Stdlib.(i = 0) then base else base ^ "_" ^ string_of_int i
-      in
-      if List.mem name names then fresh ~i:Stdlib.(i + 1) base else name
-    in
-    let lo = bound nlaunch (fresh "block_lo")
-    and hi = bound Stdlib.(nlaunch + 1) (fresh "block_hi") in
-    let _, ends =
-      List.fold_left
-        (fun (o, ends) ((m, _) as ma) ->
-          let i = List.length ends in
-          let e = int Stdlib.(o + iters m) in
-          let a = where (lo < int o) (int o) lo in
-          let z = where (hi < e) hi e in
-          let r =
-            range ~axis_type:Loop
-              (Sym (where (a < z) (int 1) (int 0)))
-              [ Stdlib.(i + 1) ]
-          in
-          let c =
-            match m.m_split with
-            | Some (s, dt) ->
-                call_of ma r
-                  [
-                    (s.lo, cast (a - int o + r) dt);
-                    (s.hi, cast (z - int o + r) dt);
-                  ]
-            | None -> call_of ma r []
-          in
-          (Stdlib.(o + iters m), end_ c [ r ] :: ends))
-        (0, []) ms
-    in
-    sink
-      ~kernel:
-        {
-          info with
-          optimized = true;
-          estimates = Some estimates;
-          split =
-            Some
-              {
-                iterations = Int total;
-                lo = nlaunch;
-                hi = Stdlib.(nlaunch + 1);
-              };
-        }
-      [ group (List.rev ends) ]
-  end
+  Launcher.program ren ast (List.map member (src ast))
 
 let linearized ?beam ?samples ?optimize ?lowered ast (ren : Renderer.t) =
   let ast =
-    if Shape.is_launch ast then launcher ?beam ?samples ?lowered ren ast
+    if Shape.is_launch ast then launch_kernel ?beam ?samples ?lowered ren ast
     else ast
   in
-  let given = optimize in
-  let optimize =
-    match optimize with Some o -> o | None -> not (kernel_of ast).optimized
+  let low =
+    lower_kernel ?beam ?samples ?optimize ?lowered (lower_ctx ren) ast
   in
-  let called = calls_lowered { ren; names = Hashtbl.create 8 } ast in
-  (* A kernel {!workgroup} lowered as this would lower it is taken. *)
-  let kept =
-    if Option.is_none given && called == ast then take_lowered lowered ren ast
-    else None
+  let info = program_info_of_sink ~target:ren.target low in
+  let low = with_estimates low in
+  let low =
+    if ren.packed_args && (kernel_info low).kernel then
+      pack_args low info.params
+    else low
   in
-  let full_sink =
-    match kept with
-    | Some low -> low
-    | None -> full_rewrite_to_sink ~optimize ?beam ?samples called ren
-  in
-  let info = program_info_of_sink ~target:ren.target full_sink in
-  let full_sink =
-    let lin = v Op.Linear ~src:(Linearizer.linearize full_sink) in
-    Option.value (with_estimates full_sink lin) ~default:full_sink
-  in
-  let full_sink =
-    if ren.packed_args && (kernel_info full_sink).kernel then
-      pack_args full_sink info.params
-    else full_sink
-  in
-  let full_sink =
-    match ren.isa with
-    | None -> full_sink
-    | Some isa -> select_instructions isa full_sink
-  in
-  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
-    (v Op.Program ~src:[ full_sink ] ~arg:(Program info))
-    (After_sources pm_linearize)
+  do_linearize info
+    (Option.fold ren.isa ~none:low ~some:(fun isa ->
+         select_instructions isa low))
 
 let linearize ?optimize ast ren = linearized ?optimize ast ren
 let linearize_taking lowered ast ren = linearized ~lowered ast ren
 
-let compiled compile_source prg (ren : Renderer.t) =
-  match src prg with
-  | [ sink; lin ]
-    when op prg = Op.Program && op sink = Op.Sink && op lin = Op.Linear ->
-      graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(ren, compile_source) prg
-        (After_sources pm_compile)
+let compile prg ren =
+  match List.map op (src prg) with
+  | [ Op.Sink; Op.Linear ] when is Op.Program prg ->
+      do_compile ren Renderer.Compiler.compile (do_render ren prg)
   | _ -> invalid_arg "compile needs a program linearize made"
 
-let compile prg ren = compiled Renderer.Compiler.compile prg ren
+(* Kept programs *)
 
-(* The key of a program, in memory and on disk: the kernel, the renderer and its
-   target, the table of its compiler's binaries, which names the compiler and
-   its options, every setting and variable that shapes what compilation makes
-   ([Setting.shaping]), and the digest of this library's sources, of which a
-   program is a function. The part past the kernel is kept while the renderer
-   and the settings' list stay the same, as the list does while no setting
-   changes. *)
-let suffixes = Atomic.make None
+let symbol = Compiled_text.symbol
+let program_key = Program_key.v
+let program_kernel = Program_key.kernel
 
-let suffix (ren : Renderer.t) =
-  let shaping = Setting.shaping () in
-  match Atomic.get suffixes with
-  | Some (r, s, text) when r == ren && s == shaping -> text
-  | Some _ | None ->
-      let text =
-        String.concat "\n"
-          ([
-             ren.name;
-             Helpers.Target.key ren.target;
-             Option.value (Renderer.Compiler.cachekey ren.compiler) ~default:"";
-           ]
-          @ List.map (fun (k, v) -> k ^ "=" ^ v) shaping)
-      in
-      Atomic.set suffixes (Some (ren, shaping, text));
-      text
-
-let keyed p ren =
-  let text = suffix ren in
-  match Atomic.get p.key with
-  | Some (t, key) when t == text -> key
-  | Some _ | None ->
-      let key = String.concat "\n" [ Source_digest.digest; p.free; text ] in
-      Atomic.set p.key (Some (text, key));
-      key
-
-let program_key ast ren = keyed (params ast) ren
-
-(* A program is kept on disk up to its source, only while its compiler's
-   binaries are, under a table that names the compiler: its binary is the
-   compiler's entry for that source, so each binary is stored once. A kernel
-   that asks for a beam search is not kept, since its program is what the search
-   found. *)
-let kept width (ren : Renderer.t) =
-  Setting.value Setting.ccache
-  && Option.is_some (Renderer.Compiler.cachekey ren.compiler)
-  && width = 0
-
-(* The widest beam search the kernel [ast] asks for: its own, or for a launch
-   its members', each searched as a kernel of its own. *)
 let searched_width ast =
   let k = kernel_of ast in
   if not (Shape.is_launch ast) then k.beam
   else
     List.fold_left (fun w m -> max w (kernel_of (body m)).beam) k.beam (src ast)
 
-let rendered prg = op prg = Op.Program && List.length (src prg) = 3
-let programs_made = Atomic.make 0
-let programs () = Atomic.get programs_made
+(* A program is kept on disk up to its source, only while its compiler's
+   binaries are, under a table that names the compiler: its binary is the
+   compiler's entry for that source, so each binary is stored once. A kernel
+   that asks for a beam search is not kept, since its program is what the search
+   found. *)
+let kept_on_disk ast (ren : Renderer.t) =
+  searched_width ast = 0
+  && Setting.value Setting.ccache
+  && Option.is_some (Renderer.Compiler.cachekey ren.compiler)
+
+let is_rendered prg = is Op.Program prg && List.length (src prg) = 3
 
 (* Raised by a making that only reads ([only_read]) and finds no program or no
    binary kept on disk. *)
 exception Unkept
 
-(* A program up to its source, made or read back from disk. [only_read] raises
-   [Unkept] where it would render. *)
-let rendered_program ?beam ?samples ?lowered ~only_read ~key ~width ast
-    (ren : Renderer.t) =
+(* The program of [ast] up to its source, made or read back from disk.
+   [only_read] raises [Unkept] where it would render. *)
+let rendered_program ?beam ?samples ?lowered ~only_read ast ren =
   let render () =
     if only_read then raise_notrace Unkept;
-    let prg = linearized ?beam ?samples ?lowered ast ren in
-    Option.get (do_render ren prg (nth prg 1))
+    do_render ren
+      (linearized ?beam ?samples ?lowered (Program_key.kernel ast) ren)
   in
-  if not (kept width ren) then render ()
-  else fst (Graph.cached ~table:"to_program" ~key ~valid:rendered render)
+  if not (kept_on_disk ast ren) then render ()
+  else
+    let key = Program_key.v ast ren in
+    fst (Graph.cached ~table:"to_program" ~key ~valid:is_rendered render)
+
+let programs_made = Atomic.make 0
+let programs () = Atomic.get programs_made
 
 (* A program read back is compiled, or assembled, as a made one is, so it shows
    its source from DEBUG 4 and its instructions from 7. [only_read] makes the
    program from what the disk keeps alone, and raises [Unkept] for want of it,
    before it shows anything. *)
-let made_program ?beam ?samples ?lowered ~only_read ~key ~width ast
-    (ren : Renderer.t) =
-  let prg =
-    rendered_program ?beam ?samples ?lowered ~only_read ~key ~width ast ren
+let made_program ?beam ?samples ?lowered ~only_read ast (ren : Renderer.t) =
+  let prg = rendered_program ?beam ?samples ?lowered ~only_read ast ren in
+  let compile =
+    if Option.is_some ren.isa || not only_read then
+      Renderer.Compiler.compile_cached
+    else
+      match Renderer.Compiler.kept ren.compiler (Compiled_text.v ren prg) with
+      | Some lib -> fun _ _ -> lib
+      | None -> raise_notrace Unkept
   in
-  let source = nth prg 2 in
-  let compiled () =
-    let compile =
-      if not only_read then Renderer.Compiler.compile_cached
-      else
-        match
-          Renderer.Compiler.kept ren.compiler (compiled_text ren prg source)
-        with
-        | Some lib -> fun _ _ -> lib
-        | None -> raise_notrace Unkept
-    in
-    Option.get (do_compile (ren, compile) prg source)
-  in
-  let prg =
-    match do_assemble ren prg source with
-    | Some prg -> prg
-    | None -> compiled ()
-  in
+  let prg = do_compile ren compile prg in
   Atomic.incr programs_made;
   prg
 
 (* Each kernel's program is made once: a domain that asks for one being made
    waits for it rather than making it again. *)
-let to_program_cache = (Helpers.Memo.create () : Ops.t Helpers.Memo.t)
+let to_program_cache : Ops.t Helpers.Memo.t = Helpers.Memo.create ()
 
 let program_of ?beam ?samples ?lowered ast ren =
-  let width = searched_width ast in
-  let p = params ast in
-  let key = keyed p ren in
-  Helpers.Memo.get to_program_cache key (fun () ->
-      made_program ?beam ?samples ?lowered ~only_read:false ~key ~width p.kernel
-        ren)
+  Helpers.Memo.get to_program_cache (Program_key.v ast ren) (fun () ->
+      made_program ?beam ?samples ?lowered ~only_read:false ast ren)
 
 let to_program ?beam ?samples ast ren = program_of ?beam ?samples ast ren
 
 let read ast ren =
-  let width = searched_width ast in
-  let p = params ast in
-  let key = keyed p ren in
-  match
-    Helpers.Memo.try_get to_program_cache key (fun () ->
-        made_program ~only_read:true ~key ~width p.kernel ren)
-  with
-  | m -> m
-  | exception Unkept -> None
+  try
+    Helpers.Memo.try_get to_program_cache (Program_key.v ast ren) (fun () ->
+        made_program ~only_read:true ast ren)
+  with Unkept -> None
 
-(* The renderers align each array of workgroup memory to 16 bytes. *)
+(* Workgroups *)
+
+(* The renderers align each array of shared memory to 16 bytes. *)
 let workgroup_align = 16
 
-(* The threads and workgroup bytes of the lowered kernel [low]. *)
-let threads_and_memory ren low =
-  let info = program_info_of_sink ~target:ren.Renderer.target low in
-  let threads =
-    List.fold_left
-      (fun n -> function
-        | Int k -> n * k
-        | Sym _ -> invalid_arg "a workgroup of symbolic threads")
-      1 info.local_size
+(* The threads and shared bytes of the lowered kernel [low]. *)
+let threads_and_bytes (ren : Renderer.t) low =
+  let threads = function
+    | Int n -> n
+    | Sym _ -> invalid_arg "a workgroup of symbolic threads"
   in
   let bytes u =
-    if op u = Op.Buffer && addrspace u = Some Dtype.Local then
+    if is Op.Buffer u && addrspace u = Some Dtype.Local then
       Helpers.round_up (max_numel u * Dtype.itemsize (dtype u)) workgroup_align
     else 0
   in
-  let memory =
-    List.fold_left (fun n u -> n + bytes u) 0 (toposort ~calls:Enter low)
-  in
-  (threads, memory)
+  let info = program_info_of_sink ~target:ren.target low in
+  ( Helpers.prod (List.map threads info.local_size),
+    List.fold_left (fun n u -> n + bytes u) 0 (toposort ~calls:Enter low) )
 
-(* A workgroup's threads and bytes kept on disk, as a sink of the two. *)
-let int_of u =
-  match arg u with Const (`Int n) -> Bigint.to_int n | _ -> assert false
+(* The two as the disk keeps them, a sink of two constants. *)
+let pair_of u =
+  match List.map arg (src u) with
+  | [ Const (`Int threads); Const (`Int bytes) ] when is Op.Sink u ->
+      Some (Bigint.to_int threads, Bigint.to_int bytes)
+  | _ -> None
 
-let is_workgroup u =
-  op u = Op.Sink
-  && List.length (src u) = 2
-  && List.for_all
-       (fun x ->
-         op x = Op.Const
-         && match arg x with Const (`Int _) -> true | _ -> false)
-       (src u)
-
-(* [workgroup ast ren], or with [only_read] [Unkept] where the disk keeps
-   none. *)
+(* [only_read] raises [Unkept] where the disk keeps none. [lowered] keeps a
+   lowering that reads nothing but its kernel: that of one that calls nothing
+   and asks for no search. *)
 let workgroup_of ?lowered ~only_read ast ren =
-  let key = program_key ast ren in
   let make () =
     if only_read then raise_notrace Unkept;
-    let b = program_kernel ast in
-    let b' = calls_lowered { ren; names = Hashtbl.create 8 } b in
-    let low = lowered_sink ren b b' in
-    if b' == b && (kernel_of b).beam = 0 then keep_lowered lowered ren b low;
-    let threads, memory = threads_and_memory ren low in
-    sink [ int threads; int memory ]
+    let ast = Program_key.kernel ast in
+    let k = kernel_of ast and called = lower_calls (lower_ctx ren) ast in
+    let low = full_rewrite_to_sink ~optimize:(not k.optimized) called ren in
+    if called == ast && k.beam = 0 then
+      Option.iter (fun l -> Lowered.keep l ren ast low) lowered;
+    let threads, bytes = threads_and_bytes ren low in
+    sink [ int threads; int bytes ]
   in
-  let w, _ = Graph.cached ~table:"workgroup" ~key ~valid:is_workgroup make in
-  (int_of (nth w 0), int_of (nth w 1))
+  let key = Program_key.v ast ren in
+  let valid u = Option.is_some (pair_of u) in
+  Option.get (pair_of (fst (Graph.cached ~table:"workgroup" ~key ~valid make)))
 
 let workgroup ?lowered ast ren = workgroup_of ?lowered ~only_read:false ast ren
 
 (* As {!to_programs}, what the disk keeps is read on the calling domain, which
    spawns none for a schedule whose kernels are all kept. *)
 let workgroups ?lowered kernels =
-  let kept (ast, ren) =
-    match workgroup_of ~only_read:true ast ren with
-    | w -> Either.Left w
-    | exception Unkept -> Either.Right (ast, ren)
+  let read (ast, ren) =
+    try Either.Left (workgroup_of ~only_read:true ast ren)
+    with Unkept -> Either.Right (ast, ren)
   in
-  let read = List.map kept kernels in
+  let read = List.map read kernels in
   let made =
     Worker.map
       (fun (ast, ren) -> workgroup ?lowered ast ren)
       (List.filter_map Either.find_right read)
   in
-  let rec fill read made =
-    match (read, made) with
-    | [], _ -> []
-    | Either.Left w :: read, made -> w :: fill read made
-    | Either.Right _ :: read, w :: made -> w :: fill read made
-    | Either.Right _ :: _, [] -> assert false
+  let next made = function
+    | Either.Left w -> (made, w)
+    | Either.Right _ -> (List.tl made, List.hd made)
   in
-  fill read made
+  snd (List.fold_left_map next made read)
 
-(* A kernel's program up to its source, to be compiled. *)
-type pending = { ren : Renderer.t; key : string; prg : Ops.t; source : string }
+(* Several programs at once *)
 
-(* A text a worker of [to_programs] took to compile: its lock is held while it
-   is compiled, and [lib] is its binary once made. *)
-type text = { lock : Mutex.t; mutable lib : string option }
+(* A program up to its source, and the text to compile for it. *)
+type pending = { ren : Renderer.t; key : string; prg : Ops.t; text : string }
+
+(* A kernel in instructions leaves nothing to compile: it is made whole. *)
+let render_pending ?lowered (ast, (ren : Renderer.t)) =
+  if Option.is_some ren.isa then begin
+    ignore (program_of ?lowered ast ren);
+    None
+  end
+  else
+    let prg = rendered_program ?lowered ~only_read:false ast ren in
+    show_source prg;
+    let key = Program_key.v ast ren and text = Compiled_text.v ren prg in
+    Some { ren; key; prg; text }
+
+let keep_program (p, lib) =
+  let made () =
+    let prg = with_binary p.ren p.prg lib in
+    Atomic.incr programs_made;
+    prg
+  in
+  ignore (Helpers.Memo.get to_program_cache p.key made)
+
+(* Each of up to [PARALLEL] workers takes kernels to render until none is left,
+   then compiles its sources, each compiler's in one call, which starts its
+   toolchain once for them. A worker that starts once the kernels are taken does
+   nothing. *)
+let make_together ?lowered kernels =
+  let kernels = Array.of_list kernels and next = Atomic.make 0 in
+  let rec take rendered =
+    let i = Atomic.fetch_and_add next 1 in
+    if i >= Array.length kernels then List.rev rendered
+    else take (Option.to_list (render_pending ?lowered kernels.(i)) @ rendered)
+  in
+  let shared = Shared_compiles.create () in
+  let work _ =
+    let pending = take [] in
+    let texts = List.map (fun p -> (p.ren.compiler, p.text)) pending in
+    List.combine pending (Shared_compiles.compile shared texts)
+  in
+  let workers =
+    min (max 1 (Setting.value Setting.parallel)) (Array.length kernels)
+  in
+  List.init workers Fun.id |> Worker.map work |> List.concat
+  |> List.iter keep_program
 
 let to_programs ?beam ?(samples = []) ?lowered kernels =
   let seen = Hashtbl.create 64 in
-  let fresh (ast, ren) =
-    let key = program_key ast ren in
-    let fresh = (not (Hashtbl.mem seen key)) && Option.is_none (read ast ren) in
+  let is_missing (ast, ren) =
+    let key = Program_key.v ast ren in
+    let missing =
+      (not (Hashtbl.mem seen key)) && Option.is_none (read ast ren)
+    in
     Hashtbl.replace seen key ();
-    fresh
+    missing
   in
-  (* As {!to_program}, the program is made from the kernel its key reads. One in
-     instructions leaves nothing to compile: it is made whole. *)
-  let render (ast, (ren : Renderer.t)) =
-    if Option.is_some ren.isa then begin
-      ignore (program_of ?beam ?lowered ast ren);
-      None
-    end
-    else
-      let width = searched_width ast in
-      let p = params ast in
-      let key = keyed p ren in
-      let prg =
-        rendered_program ?beam ?lowered ~only_read:false ~key ~width p.kernel
-          ren
-      in
-      let source = compiled_source ren prg (nth prg 2) in
-      Some { ren; key; prg; source }
+  let kernels = List.filter is_missing kernels in
+  let make (ast, ren) =
+    let samples = List.assoc_opt (Program_key.v ast ren) samples in
+    ignore (program_of ?beam ?samples ?lowered ast ren)
   in
-  let kernels = List.filter fresh kernels in
   (* A beam search times its candidates, which concurrent compiles would
      disturb: kernels then make their programs one at a time, in order. *)
   if List.exists (fun (ast, _) -> searched_width ast > 0) kernels then
-    List.iter
-      (fun (ast, ren) ->
-        let samples = List.assoc_opt (program_key ast ren) samples in
-        ignore (program_of ?beam ?samples ?lowered ast ren))
-      kernels
-  else
-    (* Each of up to [PARALLEL] workers takes kernels to render until none is
-       left, then compiles its sources, each compiler's in one call, which
-       starts its toolchain once for them. A worker that starts once the kernels
-       are taken does nothing. *)
-    let kernels = Array.of_list kernels and next = Atomic.make 0 in
-    (* Kernels of two keys can render one text, as two that differ in their
-       names alone. Each text is compiled by the first worker to reach its
-       compile, which takes it and holds its lock until the compile ends;
-       another that renders it waits on that lock for its binary. A worker
-       compiles every text it took before it waits, so a text waited for is
-       being compiled, whatever the order the workers run in. A waiter that
-       finds no binary, the taker's compile having raised, compiles the text
-       itself. *)
-    let lock = Mutex.create () and taken = ref [] in
-    let texts c =
-      match List.assq_opt c !taken with
-      | Some t -> t
-      | None ->
-          let t = Hashtbl.create 16 in
-          taken := (c, t) :: !taken;
-          t
-    in
-    (* A text is locked and kept in [mine] before the table shows it, so that
-       its taker unlocks every text another worker can wait on, whatever raises,
-       Ctrl-C's [Sys.Break] included. *)
-    let claim c ks mine =
-      let t = texts c in
-      List.iter
-        (fun k ->
-          if not (Hashtbl.mem t k.source) then begin
-            let text = { lock = Mutex.create (); lib = None } in
-            Mutex.lock text.lock;
-            mine := (k.source, text) :: !mine;
-            Hashtbl.replace t k.source text
-          end)
-        ks
-    in
-    let compile_taken c ks =
-      let mine = ref [] in
-      Fun.protect
-        ~finally:(fun () -> List.iter (fun (_, t) -> Mutex.unlock t.lock) !mine)
-        (fun () ->
-          Mutex.protect lock (fun () -> claim c ks mine);
-          let mine = !mine in
-          let libs = Renderer.Compiler.compile_all c (List.map fst mine) in
-          List.iter2 (fun (_, t) lib -> t.lib <- Some lib) mine libs)
-    in
-    let binary c k =
-      let text =
-        Mutex.protect lock (fun () -> Hashtbl.find (texts c) k.source)
-      in
-      Mutex.protect text.lock (fun () ->
-          match text.lib with
-          | Some lib -> lib
-          | None ->
-              let lib = Renderer.Compiler.compile_cached c k.source in
-              text.lib <- Some lib;
-              lib)
-    in
-    let compile mine =
-      let compilers =
-        List.rev
-          (List.fold_left
-             (fun cs k ->
-               if List.memq k.ren.compiler cs then cs else k.ren.compiler :: cs)
-             [] mine)
-      in
-      let by c = List.filter (fun k -> k.ren.compiler == c) mine in
-      List.iter (fun c -> compile_taken c (by c)) compilers;
-      List.concat_map
-        (fun c -> List.map (fun k -> (k, binary c k)) (by c))
-        compilers
-    in
-    let work _ =
-      let rec take mine =
-        let i = Atomic.fetch_and_add next 1 in
-        if i >= Array.length kernels then List.rev mine
-        else take (Option.to_list (render kernels.(i)) @ mine)
-      in
-      compile (take [])
-    in
-    let keep (k, lib) =
-      let made () =
-        let prg = with_binary k.ren k.prg lib in
-        Atomic.incr programs_made;
-        prg
-      in
-      ignore (Helpers.Memo.get to_program_cache k.key made)
-    in
-    let workers =
-      min (max 1 (Setting.value Setting.parallel)) (Array.length kernels)
-    in
-    List.init workers Fun.id |> Worker.map work |> List.concat |> List.iter keep
+    List.iter make kernels
+  else make_together ?lowered kernels

@@ -11,7 +11,10 @@
     them, where {!Codegen} computes each lane apart on any other. Loads, stores
     and addresses are computed lane by lane on every renderer: an access reads
     or writes each lane at its own address, and merging them
-    ({!Coalesce.memory_coalescing}) needs each address as a sum. *)
+    ({!Coalesce.memory_coalescing}) needs each address as a sum.
+
+    Lanes gathered across vectors, as a matrix read by columns, are then
+    computed by transposes ({!transposes}). *)
 
 type t
 (** The type for what a renderer computes on vectors. *)
@@ -45,3 +48,12 @@ val pm_constants : (unit, Ops.t) Ops.Pattern_matcher.t
     expanded to a vector, which {!Shape.const_like} makes of a vector, is read
     as the scalar by an elementwise operation and at any lane, and a selection
     by a vector of constant conditions picks each lane. *)
+
+val transposes : Ops.t -> Ops.t
+(** [transposes sink] is the kernel [sink] with the columns of the matrices its
+    vectors hold as rows computed by in-register transposes. A stack of lane [k]
+    of each of [c] distinct vectors of [u] lanes, the rows, is column [k] of
+    their [c] by [u] matrix. Two or more columns of the same rows are computed
+    together, as stacks of lanes of two vectors at a time, where [c] and [u] are
+    powers of two, [c] above 2, and [c] is at least [p], which is at least two:
+    the lanes of a row that 16 bytes hold, or all [u] of a shorter row. *)

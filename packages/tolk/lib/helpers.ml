@@ -137,6 +137,17 @@ let dedup (type a) (module H : Hashtbl.HashedType with type t = a) l =
     in
     List.filter first l
 
+let group_by key equal l =
+  let add groups x =
+    let k = key x in
+    match List.find_opt (fun (k', _) -> equal k' k) groups with
+    | Some (_, xs) ->
+        xs := x :: !xs;
+        groups
+    | None -> (k, ref [ x ]) :: groups
+  in
+  List.fold_left add [] l |> List.rev_map (fun (k, xs) -> (k, List.rev !xs))
+
 let argsort l =
   List.mapi (fun i x -> (x, i)) l
   |> List.stable_sort (fun (x, _) (y, _) -> Int.compare x y)
