@@ -73,9 +73,9 @@ let gather d ~axis idx x =
    would make [n·k]: 2.6e7 per feature for an embedding's gradient of 512
    updates over 50000 rows, against eager's 5e4. On the host, the axes after
    the axis are a serial loop inside the walk, so that an update writes a
-   contiguous row, and positions an expansion repeats along them are read
-   once a row. On a GPU they are threads too, adjacent ones at adjacent
-   addresses. The kernel fuses with neither the one that computes [into] nor
+   contiguous row. Positions an expansion repeats along them are read once a
+   row, whose updates then land apart and are computed as lanes. On a GPU they
+   are threads too, adjacent ones at adjacent addresses. The kernel fuses with neither the one that computes [into] nor
    its readers: on an RTX 5000 Ada a scatter of a few updates costs one or
    two launches of about 1.8 µs more than a comparison fused with both.
 
@@ -298,7 +298,6 @@ let walk ren ~host ~rows ~dt ~w ~p ~n ~q ~k ~runs ~chunks ~ux f args =
   let idx, threads, live = lanes ren ~id:4 outer in
   let a, h, g = (List.nth idx 0, List.nth idx 1, List.nth idx 2) in
   let s = range Loop span 2 in
-  let b = if host then range Loop q 3 else List.nth idx 3 in
   let y, i, u, hit =
     match args with
     | [ y; i; u ] -> (y, i, u, None)
@@ -308,36 +307,43 @@ let walk ren ~host ~rows ~dt ~w ~p ~n ~q ~k ~runs ~chunks ~ux f args =
   let open Ops.O in
   let j = (h * int span) + s in
   let row = (a * int k) + j in
-  let update = (row * int q) + b in
   (* The last chunk may hold fewer updates than [span]. *)
   let ok = both live (if whole then None else Some (j < int k)) in
-  let pos = ld i (gated ok (if rows then row else update)) in
   let u64 v = Ops.const ~dtype:Uint64 (`Int (Bigint.of_int v)) in
-  let first = Ops.cast (g * int len) Int64 in
-  (* Unsigned, a negative position lies past every bound, and [pos - first]
-     wraps where it would overflow. *)
-  let upos = Ops.bitcast pos Uint64 in
-  let ufirst = Ops.cast (g * int len) Uint64 in
-  let run = Ops.bitwise_and (upos < u64 n) (upos - ufirst < u64 len) in
-  let run = match ok with None -> run | Some r -> Ops.bitwise_and r run in
-  (* In the run, [pos] is [first + pos mod len], an address that names the
-     run's range. An update outside the run reads and stores nothing: its index
-     is invalid. *)
-  let at =
-    if regs then g
-    else
-      let within = Ops.bitcast (upos % u64 len) Int64 in
-      Ops.cast (first + within) Weak_int
-  in
-  let e = (((((a * int chunks) + h) * int n) + at) * int q) + b in
   let part o c = (o * int w) + int c in
-  let chunked = Stdlib.(chunks > 1) in
-  let us =
-    List.init w (fun c ->
-        ld u (Ops.where run (ux (part update c)) Ops.invalid))
+  (* Whether the update [b] of the row lands in the run, the element it lands on
+     and its parts. *)
+  let landing b =
+    let update = (row * int q) + b in
+    let pos = ld i (gated ok (if rows then row else update)) in
+    let first = Ops.cast (g * int len) Int64 in
+    (* Unsigned, a negative position lies past every bound, and [pos - first]
+       wraps where it would overflow. *)
+    let upos = Ops.bitcast pos Uint64 in
+    let ufirst = Ops.cast (g * int len) Uint64 in
+    let run = Ops.bitwise_and (upos < u64 n) (upos - ufirst < u64 len) in
+    let run = match ok with None -> run | Some r -> Ops.bitwise_and r run in
+    (* In the run, [pos] is [first + pos mod len], an address that names the
+       run's range. A host would divide for it, and takes [pos] itself. An
+       update outside the run reads and stores nothing: its index is invalid. *)
+    let at =
+      if regs then g
+      else if host then Ops.cast pos Weak_int
+      else
+        let within = Ops.bitcast (upos % u64 len) Int64 in
+        Ops.cast (first + within) Weak_int
+    in
+    let e = (((((a * int chunks) + h) * int n) + at) * int q) + b in
+    let us =
+      List.init w (fun c ->
+          ld u (Ops.where run (ux (part update c)) Ops.invalid))
+    in
+    (run, e, us)
   in
+  let chunked = Stdlib.(chunks > 1) in
   let kernel = Ops.kernel_info ~name:"scatter" ~opts_to_apply:[] () in
   if regs then begin
+    let run, e, us = landing (List.nth idx 3) in
     (* The thread's element: [y]'s where it holds [into], else the partial
        its first update starts. *)
     let init =
@@ -386,31 +392,56 @@ let walk ren ~host ~rows ~dt ~w ~p ~n ~q ~k ~runs ~chunks ~ux f args =
     Ops.sink ~kernel [ Ops.end_ (Ops.group (stores @ marks)) threads ]
   end
   else begin
-    let at_part m o c = Ops.index m [ Ops.where run (part o c) Ops.invalid ] in
-    let at_mark m o = Ops.index m [ Ops.where run o Ops.invalid ] in
-    let order m = Ops.after m (if host then [ s; b ] else [ s ]) in
-    let state = order y in
-    let olds = List.init w (fun c -> Ops.load (at_part state e c) []) in
-    let values =
-      match hit with
-      | Some m when chunked ->
-          let seen = marked (Ops.load (at_mark (order m) e) []) in
-          List.map2 (Ops.where seen) (f olds us) us
-      | _ -> f olds us
+    (* Combines the update [b] after what the trips of [steps] before stored. *)
+    let combine ~steps b =
+      let run, e, us = landing b in
+      let at_part m c = Ops.index m [ Ops.where run (part e c) Ops.invalid ] in
+      let at_mark m = Ops.index m [ Ops.where run e Ops.invalid ] in
+      let state = Ops.after y steps in
+      let olds = List.init w (fun c -> Ops.load (at_part state c) []) in
+      let values =
+        match hit with
+        | Some m when chunked ->
+            let seen = marked (Ops.load (at_mark (Ops.after m steps)) []) in
+            List.map2 (Ops.where seen) (f olds us) us
+        | _ -> f olds us
+      in
+      let stores = List.mapi (fun c v -> Ops.store (at_part y c) v) values in
+      (* The mark is set after the stores whose values read it. *)
+      let marks =
+        match hit with
+        | None -> []
+        | Some m -> [ Ops.store (at_mark (Ops.after m stores)) one8 ]
+      in
+      Ops.group (stores @ marks)
     in
-    let stores = List.mapi (fun c v -> Ops.store (at_part y e c) v) values in
-    (* The mark is set after the stores whose values read it. *)
-    let marks =
-      match hit with
-      | None -> []
-      | Some m -> [ Ops.store (at_mark (Ops.after m stores) e) one8 ]
+    let updates =
+      if not host then combine ~steps:[ s ] (List.nth idx 3)
+      else if not rows then
+        let b = range Loop q 3 in
+        Ops.end_ (combine ~steps:[ s; b ] b) [ b ]
+      else
+        (* The updates of a row land apart: they are computed as lanes. *)
+        let lanes = 16 in
+        let whole = Stdlib.(q / lanes) in
+        let vectors =
+          if Stdlib.(whole = 0) then []
+          else
+            let r = range Loop whole 3 and lane = range Upcast lanes 1 in
+            let b = (r * int lanes) + lane in
+            [ Ops.end_ (combine ~steps:[ s ] b) [ r; lane ] ]
+        in
+        let left = q mod lanes in
+        let rest =
+          if Stdlib.(left = 0) then []
+          else
+            let lane = range Upcast left 0 in
+            let b = int Stdlib.(whole * lanes) + lane in
+            [ Ops.end_ (combine ~steps:(s :: vectors) b) [ lane ] ]
+        in
+        Ops.group (vectors @ rest)
     in
-    let body = Ops.group (stores @ marks) in
-    let ends =
-      if host then Ops.end_ (Ops.end_ (Ops.end_ body [ b ]) [ s ]) threads
-      else Ops.end_ (Ops.end_ body [ s ]) threads
-    in
-    Ops.sink ~kernel [ ends ]
+    Ops.sink ~kernel [ Ops.end_ (Ops.end_ updates [ s ]) threads ]
   end
 
 (* [merge ren ~host ~dt ~w ~p ~m ~chunks f args] is the kernel over [args] =

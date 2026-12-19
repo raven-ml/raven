@@ -970,6 +970,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
     combining each that lands in their run, for `runs k + n` work; a
     position no update reaches keeps `x`'s bits, which the reference's sum
     of zeros turns from `-0.` into `+0.`.
+  - Where the updates of a row land apart, a host combines 16 of them at a
+    time as lanes, and then the rest of the row.
   - Where the targets are few, threads take chunks of the updates in C
     order, each combined apart, and the chunks combine in chunk order.
   - `Set`: the last update in C order that reaches a position. `Max`,

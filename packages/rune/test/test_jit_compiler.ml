@@ -100,6 +100,71 @@ let scan_carried_back () =
     ~eager:(fun () -> all (derivative c xs tc txs))
     (fun () -> all (f c xs tc txs))
 
+(* Programs whose kernels have an axis of [n] elements, on which each computes
+   exactly: by [jit] if [compiled]. *)
+
+let ramp n =
+  Nx.init Nx.float32 [| n |] (fun i -> float_of_int ((i.(0) mod 13) - 6))
+
+let donated ~compiled n =
+  let f x = Nx.add_s (Nx.mul x x) 1. in
+  if compiled then Rune.jit' f (Nx.donate (ramp n)) else f (ramp n)
+
+let halved c = Nx.add_s (Nx.mul_s c 0.5) 1.
+
+let scanned ~compiled n =
+  let trips = Nx.zeros Nx.float32 [| 3 |] in
+  let f x = fst (Rune.scan' (fun c _ -> (halved c, c)) ~init:x trips) in
+  (if compiled then Rune.jit' f else f) (ramp n)
+
+let iterated ~compiled n =
+  let until c = Nx.all (Nx.greater_equal_s c 1.) in
+  let f = Rune.iterate' ~max:4 ~until halved in
+  (if compiled then Rune.jit' f else f) (ramp n)
+
+let remainders ~compiled n =
+  let x =
+    Nx.init Nx.int64 [| n |] (fun i ->
+        Int64.mul 1234567890123L (Int64.of_int (i.(0) - 7)))
+  in
+  let f x = Nx.mod_s x 4294967296L in
+  Nx.cast Nx.float32 (Nx.div_s ((if compiled then Rune.jit' f else f) x) 256L)
+
+(* Rows of [n], two of which land on one, combined in a donated target. *)
+let rows combine ~compiled n =
+  let updates = Nx.reshape [| 3; n |] (ramp (3 * n)) in
+  let target () = Nx.reshape [| 4; n |] (ramp (4 * n)) in
+  let f x i =
+    let p = Nx.broadcast_to [| 3; n |] (Nx.reshape [| 3; 1 |] i) in
+    Nx.scatter ~combine ~axis:0 p updates x
+  in
+  let i = Nx.create Nx.int64 [| 3 |] [| 2L; 0L; 2L |] in
+  if compiled then
+    let g = Rune.jit Nx.Ptree.(tensor @-> tensor @-> returns tensor) f in
+    g (Nx.donate (target ())) i
+  else f (target ()) i
+
+let programs =
+  List.concat_map
+    (fun (name, f) ->
+      List.map
+        (fun n -> (Printf.sprintf "%s of %d" name n, f, n))
+        [ 1; 5; 16; 19; 67; 137; 1027; 2001 ])
+    [
+      ("a donated step", donated);
+      ("a scan's carry", scanned);
+      ("an iterated value", iterated);
+      ("remainders by 2^32", remainders);
+      ("rows set in place", rows Nx.Set);
+      ("rows added in place", rows Nx.Add);
+    ]
+
+let computes_as_eager (_, f, n) =
+  Compiled.here ();
+  compiles
+    ~eager:(fun () -> [ codes (f ~compiled:false n) ])
+    (fun () -> [ codes (f ~compiled:true n) ])
+
 (* Missing compilers *)
 
 let double x = Nx.add x x
@@ -182,12 +247,21 @@ let () =
            "a jit of jvp of a scan giving back its carry compiles to eager's \
             bits"
            scan_carried_back;
+         cases "a kernel of any length compiles to eager's bits"
+           ~id:(fun (name, _, _) -> name)
+           programs computes_as_eager;
          tag "no-clang"
          @@ test "a call on the host raises Compile_error naming CC's program"
               without_clang;
          tag "machine-code"
          @@ test "under MACHINE_CODE a call on an x86-64 host needs no compiler"
               without_a_compiler;
+         tag "machine-code"
+         @@ cases
+              "under MACHINE_CODE a kernel of any length compiles to eager's \
+               bits"
+              ~id:(fun (name, _, _) -> name)
+              programs computes_as_eager;
          tag "no-nvrtc"
          @@ test "a call on a GPU raises the Failure naming nvrtc" without_nvrtc;
          tag "broken-nvrtc"
