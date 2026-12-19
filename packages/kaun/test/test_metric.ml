@@ -391,6 +391,7 @@ let auc_refusals =
     ( "only positives",
       fun () -> Metric.auc_roc (s [| 0.1; 0.9 |]) (l [| 1L; 1L |]) );
     ("no examples", fun () -> Metric.auc_roc (s [||]) (l [||]));
+    ("a NaN score", fun () -> Metric.auc_roc (s [| nan; 0.9 |]) (l [| 0L; 1L |]));
   ]
 
 let () =
@@ -454,6 +455,16 @@ let () =
                  raises_prefixed "top_k_accuracy" (fun () ->
                      Metric.top_k_accuracy ~k (predictions one_hot)
                        (labels one_hot)));
+             cases "raises on a NaN prediction" ~id:fst
+               [
+                 ("the label's", [| 2.; 1.; nan |]);
+                 ("another class's", [| nan; 1.; 2. |]);
+               ]
+               (fun (_, scores) ->
+                 raises_prefixed "top_k_accuracy" (fun () ->
+                     Metric.top_k_accuracy ~k:1
+                       (predictions { one_hot with scores })
+                       (labels one_hot)));
            ];
          group "confusion_matrix"
            [
@@ -490,8 +501,8 @@ let () =
                 ties half"
                ~examples:auc_examples auc_gen auc_law;
              cases
-               "raises on mismatched shapes, a label other than 0 and 1, or \
-                one class"
+               "raises on mismatched shapes, a label other than 0 and 1, one \
+                class, or a NaN score"
                ~id:fst auc_refusals (fun (_, f) -> raises_prefixed "auc_roc" f);
            ];
        ])

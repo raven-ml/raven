@@ -69,6 +69,9 @@ let top_k_accuracy ~k predictions labels =
   let classes, _ = check_predictions ~fn predictions labels in
   if k < 1 || k > classes then
     invalid_argf fn "k must be in [1;%d] (got %d)" classes k;
+  (* No class scores above a NaN, so a NaN label would count as correct. *)
+  if Nx.item [] (Nx.any (Nx.isnan predictions)) then
+    invalid_argf fn "predictions contain a NaN";
   (* The label is in the top k iff fewer than [k] classes score strictly higher,
      which needs no sort and resolves ties in the label's favor. *)
   let label_score =
@@ -138,6 +141,7 @@ let auc_roc scores labels =
     invalid_argf fn "labels shape %s does not match scores shape %s"
       (shape_str labels_shape) (shape_str scores_shape);
   let s = Nx.to_array scores in
+  if Array.exists Float.is_nan s then invalid_argf fn "scores contain a NaN";
   let positive =
     Array.map
       (fun l ->
