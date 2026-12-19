@@ -82,6 +82,15 @@ let is_merged l =
 let real_of r = (root r).real
 let uses l = List.filter_map (Option.map root) l.operands
 let defs l = List.map root l.defs
+
+(* The operand that an instruction writes its first result over, if it does, and
+   those it may read once it has written it. *)
+let written_over (isa : Isa.t) l =
+  match (isa.writes l.node, l.operands) with
+  | Over_first, first :: others -> (first, others)
+  | Apart, operands -> (None, operands)
+  | _ -> (None, [])
+
 let ends_loop i l = match l.loop with Some l -> l.last = i | None -> false
 
 (* The innermost loop around each line, and the loop it opens. *)
@@ -277,13 +286,11 @@ let merge_copies (isa : Isa.t) lines =
   (* An instruction that writes over its first operand may have it copied there
      before it reads the others. *)
   let is_before_others a b l =
-    isa.is_two_address l.node
-    &&
-    match (l.operands, defs l) with
-    | s :: rest, d :: _ ->
-        let holds = function Some r -> root r == b | None -> false in
-        d == a && (not (holds s)) && List.exists holds rest
-    | _ -> false
+    let holds = function Some r -> root r == b | None -> false in
+    let first, others = written_over isa l in
+    match defs l with
+    | d :: _ -> d == a && (not (holds first)) && List.exists holds others
+    | [] -> false
   in
   (* Whether a line writes [a] while [b] holds a value still to be read. It goes
      over the lines of the smaller. *)
@@ -328,7 +335,7 @@ let merge_copies (isa : Isa.t) lines =
   in
   let is_rewritten r = Lines.min_elt r.writes < Lines.max_elt r.writes in
   let is_step l s d =
-    isa.is_two_address l.node && (is_rewritten s || is_rewritten d)
+    isa.writes l.node = Over_first && (is_rewritten s || is_rewritten d)
   in
   Array.iter (merge (fun l _ _ -> Isa.is_copy l.node)) lines;
   Array.iter (merge is_step) lines;
@@ -464,15 +471,14 @@ let scan (isa : Isa.t) ctx lines =
      held is gone once it is written, so it is given one anew, its own if it
      can: those of the fewest choices first, as for operands, and of equals
      those that have one to keep. An instruction that writes over its first
-     operand takes that operand's if it can, and no other's. *)
+     operand takes that operand's if it can, and no other's, and one that writes
+     apart none's. *)
   let write i l =
     let now = result.(i) in
-    let first, others =
-      match List.map (fun r -> Option.bind r real_of) l.operands with
-      | p :: rest when isa.is_two_address l.node ->
-          (p, without (Option.to_list p) (List.filter_map Fun.id rest))
-      | _ -> (None, [])
-    in
+    let first, others = written_over isa l in
+    let first = Option.bind first real_of in
+    let others = List.filter_map (Fun.flip Option.bind real_of) others in
+    let others = without (Option.to_list first) others in
     let release k r =
       let own = r.real in
       hold r None;

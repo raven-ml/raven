@@ -22,6 +22,7 @@ type instr =
   | Shift of Op.t * int * int
   | Divide of int * int
   | Divide_free of int * int (* its two results in any registers *)
+  | Away of int * int (* its result in no operand's register *)
   | Select of int * int * int * int
   | Lanes of int * int
   | Lanes_alu of Op.t * int * int
@@ -46,6 +47,7 @@ let rec pp ppf = function
   | Shift (o, a, b) -> Format.fprintf ppf "Shift (%s, %d, %d)" (Op.name o) a b
   | Divide (a, b) -> Format.fprintf ppf "Divide (%d, %d)" a b
   | Divide_free (a, b) -> Format.fprintf ppf "Divide_free (%d, %d)" a b
+  | Away (a, b) -> Format.fprintf ppf "Away (%d, %d)" a b
   | Select (a, b, c, d) -> Format.fprintf ppf "Select (%d, %d, %d, %d)" a b c d
   | Lanes (a, b) -> Format.fprintf ppf "Lanes (%d, %d)" a b
   | Lanes_alu (o, a, b) ->
@@ -153,6 +155,8 @@ let rec instr b s = function
       let any = Isa.one_of (Toy.general b.machine) in
       let x = ins b ~regs:[ any; any ] (nth s.ints i) "div" [ by ] in
       { s with ints = x :: s.ints }
+  | Away (i, j) ->
+      { s with ints = ins b (nth s.ints i) "away" [ nth s.ints j ] :: s.ints }
   | Select (i, j, k, l) ->
       let flags = line b (Toy.cmp (anew b (nth s.ints k)) (nth s.ints l)) in
       let x = Toy.select (nth s.ints i) (anew b (nth s.ints j)) flags in
@@ -260,6 +264,7 @@ let straight =
         (fun (a, b, c, d) -> Select (a, b, c, d))
         (quad index index index index) );
     (2, two (fun a b -> Divide_free (a, b)));
+    (3, two (fun a b -> Away (a, b)));
     (3, two (fun a b -> Lanes (a, b)));
     ( 3,
       map

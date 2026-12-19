@@ -63,17 +63,17 @@ let call row ~address ~arguments ~written ~held u =
 type ('operand, 'code) set = {
   row_of : Ops.t -> ('operand, 'code) Listing.row option;
   general : Ops.t list;
-  vector : Ops.t list;
-  is_vector : 'operand -> bool;
-  holds_vector : Ops.t -> bool;
-  is_read_in_place : ('operand, 'code) Listing.row -> bool;
+  choices : 'operand -> Ops.t list;
+  buffer_choices : Ops.t -> Ops.t list;
+  is_apart : 'operand -> bool;
+  is_read_in_place : Ops.t -> bool;
   stack_buffer : Isa.linear_ctx -> Ops.t -> Ops.t;
   table : Isa.linear_ctx -> Ops.t -> Ops.t;
   zero : regs:Ops.t list -> Dtype.t -> Ops.t;
   next : regs:Ops.t list -> Ops.t -> Ops.t;
   below : Ops.t -> Ops.t -> Ops.t;
-  unless : ('operand, 'code) Listing.row;
-  back : ('operand, 'code) Listing.row;
+  unless : Ops.t -> Ops.t -> Ops.t;
+  back : Ops.t -> Ops.t -> Ops.t;
   move : Ops.t -> Ops.t -> Ops.t;
 }
 
@@ -81,8 +81,8 @@ type ('operand, 'code) set = {
 let rec file_of set u =
   match (op u, set.row_of u) with
   | Op.After, _ -> file_of set (nth u 0)
-  | _, Some { operands = o :: _; _ } when set.is_vector o -> set.vector
-  | Op.Buffer, None when set.holds_vector u -> set.vector
+  | _, Some { operands = o :: _; _ } -> set.choices o
+  | Op.Buffer, None -> set.buffer_choices u
   | Op.Call, None -> file_of set (List.hd (src_without_body u))
   | _ -> set.general
 
@@ -101,7 +101,7 @@ let start_loop set (ctx : Isa.linear_ctx) u =
       | Some n when Int64.compare n 0L > 0 -> []
       | _ ->
           let flags = set.below count bound in
-          [ flags; ins Dtype.Void set.unless [ u; flags ] ]
+          [ flags; set.unless u flags ]
     in
     let trips = trips u in
     (after count [ u ], (count :: u :: test) @ [ trips; Isa.label trips ])
@@ -118,7 +118,7 @@ let before_allocation set ctx u =
   let alone u = Some (u, [ u ]) in
   let with_registers u = Some (Isa.with_registers ctx (file_of set) u) in
   match set.row_of u with
-  | Some row when set.is_read_in_place row -> Some (u, [])
+  | Some _ when set.is_read_in_place u -> Some (u, [])
   | Some _ -> with_registers u
   | None when Isa.is_copy u -> with_registers u
   | None -> (
@@ -133,19 +133,21 @@ let before_allocation set ctx u =
       | Op.Backedge -> with_registers (nth u 2)
       | _ -> None)
 
-let is_two_address set u =
-  Option.fold (set.row_of u) ~none:false ~some:(fun row -> row.Listing.tied)
+let writes set u : Isa.writes =
+  match set.row_of u with
+  | Some { tied = true; _ } -> Over_first
+  | Some { operands = o :: _; _ } when set.is_apart o -> Apart
+  | _ -> Over_any
 
 let after_allocation set u =
   match (op u, src_without_body u) with
-  | Op.End, _ ->
-      let back = ins Dtype.Void set.back [ nth u 2; nth u 3 ] in
-      Some (u, [ back; Isa.label (nth u 1) ])
+  | Op.End, _ -> Some (u, [ set.back (nth u 2) (nth u 3); Isa.label (nth u 1) ])
   | Op.Call, x :: _ when Isa.is_copy u ->
       let r = Isa.rdef u in
       let moved = set.move x r in
       Some (moved, if Isa.rdef x == r then [] else [ moved ])
-  | Op.Call, x :: rest when is_two_address set u && Isa.rdef x != Isa.rdef u ->
+  | Op.Call, x :: rest
+    when writes set u = Over_first && Isa.rdef x != Isa.rdef u ->
       let r = Isa.rdef u in
       let over = cast r (dtype x) in
       let u = replace u ~src:(body u :: over :: rest) in
@@ -228,9 +230,12 @@ let renderer ~name ~registers ~extra_matcher ~fma ~isa ~print target =
       ~cachekey:(fun () -> name ^ " instructions")
       (fun _ -> Printf.ksprintf invalid_arg "%s compiles no source" name)
   in
+  let computes_vectors = Option.is_some registers in
   Renderer.v ~name ?registers
     ~private_max:(Renderer.host_stack * 3 / 4)
-    ~vector_lanes:max_int ~has_local:false ~local_threads_max:1 ~simd_threads:1
+    ~supports_float4:computes_vectors
+    ~vector_lanes:(if computes_vectors then max_int else 1)
+    ~has_local:false ~local_threads_max:1 ~simd_threads:1
     ~global_max:[ 1; 0; 0 ] ~launch_members:1 ~packed_args:true ~extra_matcher
     ~code_for_op:(List.map (fun o -> (o, fun _ _ -> "")) operations)
     ~native:(fun dt -> not (Dtype.mem dt Dtype.fp8s))

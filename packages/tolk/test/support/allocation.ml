@@ -306,15 +306,16 @@ let check (isa : Isa.t) ~move before after =
 
     (* Definitions *)
     let real = List.map (fun (_, _, p) -> p) defs in
-    let over_first =
-      match List.map Isa.vdef (operands u') with
-      | first :: rest when isa.is_two_address u ->
+    let avoided =
+      match (isa.writes u, List.map Isa.vdef (operands u')) with
+      | Over_first, first :: rest ->
           without (Option.to_list first) (List.filter_map Fun.id rest)
+      | Apart, read -> List.filter_map Fun.id read
       | _ -> []
     in
     let define k (r, cs, p) =
       let taken = List.filteri (fun k' _ -> k' <> k) real in
-      let others = if k = 0 then over_first else [] in
+      let others = if k = 0 then avoided else [] in
       if not (List.memq p cs) then
         broken "line %d gives r%d register %d, not of its choices" i (slot r)
           (slot p);

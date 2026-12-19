@@ -11693,7 +11693,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   vector repeats from the loaded vector.
 - **tolk:** `Coalesce.memory_coalescing`.
 - **Differs:** where the renderer writes instructions:
-  - consecutive loads and stores of any type merge up to a vector register;
+  - consecutive loads and stores of any type merge up to a vector register, and
+    not at all for a processor that has none;
   - they merge whatever their base index is a multiple of, but for loads of
     bytes;
   - a load of a float that only fills whole registers merges with nothing,
@@ -11935,3 +11936,16 @@ follows it, a shrink of several axes included, which neither proves per axis.
   processor has Zvfh, which its arch states.
 - **Pinned by:** `Tolk.Compiler_cpu › flags › a riscv64 arch's half vectors are
   named to a Clang that has them:`.
+
+## D643. An instruction may write apart from what it reads
+
+- **tinygrad:** `codegen/late/regalloc.py` `LinearScanRegallocContext`, where an
+  instruction's result may take the register of any operand that it reads last.
+- **tolk:** `Regalloc.allocate`, `Isa.t`'s `writes`.
+- **Differs:** an instruction may say that its result is in no register it
+  reads. Its operands then stay live until it has written.
+- **Reason:** (e): riscv64 refuses a vector that is widened or gathered into a
+  register it is read from.
+- **Pinned by:** the Regalloc suite, `values`, whose lists have such an
+  instruction; the Riscv64 suite, `refuses a result over an operand where the
+  manual does`, which each kernel of the selection suites passes.

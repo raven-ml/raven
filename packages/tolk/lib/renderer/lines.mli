@@ -73,13 +73,16 @@ val call :
 
 type ('operand, 'code) set = {
   row_of : Ops.t -> ('operand, 'code) Listing.row option;
-  general : Ops.t list;  (** The registers an integer alone may take. *)
-  vector : Ops.t list;  (** The registers any other value may take. *)
-  is_vector : 'operand -> bool;
-      (** Whether an operand is a register of [vector]. *)
-  holds_vector : Ops.t -> bool;
-      (** Whether a register buffer is of [vector]. *)
-  is_read_in_place : ('operand, 'code) Listing.row -> bool;
+  general : Ops.t list;  (** The registers a count or an address may take. *)
+  choices : 'operand -> Ops.t list;
+      (** The registers a value may take that an operand of this kind reads or
+          writes. *)
+  buffer_choices : Ops.t -> Ops.t list;
+      (** The registers a register buffer may take. *)
+  is_apart : 'operand -> bool;
+      (** Whether an instruction that writes an operand of this kind first must
+          write it in no register that it reads ({!Isa.Apart}). *)
+  is_read_in_place : Ops.t -> bool;
       (** Whether the node that reads the instruction puts it in the list: a
           compare, whose flags the next one may change, or a jump. *)
   stack_buffer : Isa.linear_ctx -> Ops.t -> Ops.t;
@@ -92,9 +95,12 @@ type ('operand, 'code) set = {
   next : regs:Ops.t list -> Ops.t -> Ops.t;  (** One more than a count. *)
   below : Ops.t -> Ops.t -> Ops.t;
       (** The compare of a count with a bound, both signed. *)
-  unless : ('operand, 'code) Listing.row;
-      (** The jump where the compared count is not below its bound. *)
-  back : ('operand, 'code) Listing.row;  (** The jump where it is. *)
+  unless : Ops.t -> Ops.t -> Ops.t;
+      (** [unless place flags] is the jump to the label of [place] where the
+          count that [flags] compares is not below its bound. *)
+  back : Ops.t -> Ops.t -> Ops.t;
+      (** [back place flags] is the jump to the label of [place] where the count
+          that [flags] compares is below its bound. *)
   move : Ops.t -> Ops.t -> Ops.t;
       (** [move x r] is the instruction that moves [x] whole into the register
           [r]. *)
@@ -118,8 +124,9 @@ val after_allocation :
 (** [after_allocation set] is the rule of {!Isa.t.post_regalloc_matcher} for a
     loop's end, a copy, and an instruction that writes over an operand. *)
 
-val is_two_address : ('operand, 'code) set -> Ops.t -> bool
-(** [is_two_address set] is {!Isa.t.is_two_address}. *)
+val writes : ('operand, 'code) set -> Ops.t -> Isa.writes
+(** [writes set] is {!Isa.t.writes}: a row that is tied writes over its first
+    operand. *)
 
 val each :
   (Isa.linear_ctx -> Ops.t -> (Ops.t * Ops.t list) option) ->
@@ -152,5 +159,5 @@ val renderer :
   Renderer.t
 (** [renderer ~name ~registers ~extra_matcher ~fma ~isa ~print target] is the
     renderer of the host's kernels that selects [isa]'s instructions, with
-    [print] their text. They compute every type but the floats of 8 bits, and no
-    source is compiled. *)
+    [print] their text. They compute every type but the floats of 8 bits, each
+    lane alone if [registers] is [None], and no source is compiled. *)

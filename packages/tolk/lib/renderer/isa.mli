@@ -32,8 +32,8 @@
     A register is a node. A physical one is storage in registers of slot [0] or
     more, and a virtual one a parameter in registers of a slot below [0]. Slots
     below [0] are also those of a kernel's register buffers, once
-    {!place_register_buffers} has: such a buffer is the virtual register
-    of its slot, which the instructions that store into it define ({!copy}). *)
+    {!place_register_buffers} has: such a buffer is the virtual register of its
+    slot, which the instructions that store into it define ({!copy}). *)
 
 val reg : int -> Ops.t
 (** [reg slot] is the physical register [slot], which must be [0] or more. A
@@ -120,9 +120,9 @@ val is_label : Ops.t -> bool
       writes, such as a stack pointer, is no virtual register's choice;
     - each instruction finds registers enough. Of two of its operands, or of two
       of its results, the choices are apart, or one's are all among the other's.
-      Where it {{!t.is_two_address}writes over its first operand}, its first
-      result has more choices than there are other operands and results that may
-      take one of them. *)
+      Where it {{!type-writes}writes over its first operand or apart from all},
+      its first result has more choices than there are other operands and
+      results that may take one of them. *)
 
 type linear_ctx = {
   vregs : unit -> int;
@@ -153,6 +153,16 @@ type lines := (linear_ctx, Ops.t * Ops.t list) Ops.Pattern_matcher.t
 
 (** {1:sets Instruction sets} *)
 
+(** The type for where a machine may write the first register an instruction
+    defines. *)
+type writes =
+  | Over_any  (** In any register, that of an operand read last there too. *)
+  | Over_first
+      (** Over its first operand, and in the register of no other. Where the two
+          are given different registers, {!t.post_regalloc_matcher} copies the
+          operand into the result's. *)
+  | Apart  (** In the register of no operand. *)
+
 type t = {
   pre_isel_matcher : (unit -> int, Ops.t) Ops.Pattern_matcher.t;
       (** The rewrites that ready a kernel for selection. Each call of their
@@ -173,11 +183,7 @@ type t = {
           {{!lists}ready}: each instruction that returns a value is given a
           register ({!with_registers}), each loop its counter and jumps, and
           each stack buffer its place in the frame. *)
-  is_two_address : Ops.t -> bool;
-      (** Whether the machine writes the first register an instruction defines
-          over its first operand. Where the two are given different registers,
-          [post_regalloc_matcher] copies the operand into the result's, which
-          none of the other operands is in. *)
+  writes : Ops.t -> writes;  (** Where an instruction may write. *)
   assign_spill_slot : linear_ctx -> Ops.t -> int;
       (** [assign_spill_slot ctx r] makes room in the frame for the physical
           register [r], whole, and is its offset. *)

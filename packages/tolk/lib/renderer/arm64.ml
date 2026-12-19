@@ -1801,18 +1801,24 @@ module Make () : S = struct
     in
     ins ~regs:[ r ] (dtype x) row srcs
 
+  let jump_if condition place flags =
+    ins Dtype.Void (of_width condition jump) [ place; flags ]
+
   let set : _ Lines.set =
     {
       row_of;
       general = general_file;
-      vector = vector_file;
-      is_vector = (function V _ | Lane _ -> true | _ -> false);
-      holds_vector = (fun u -> is_vector u || in_vector u);
+      choices = (function V _ | Lane _ -> vector_file | _ -> general_file);
+      buffer_choices =
+        (fun u ->
+          if is_vector u || in_vector u then vector_file else general_file);
+      is_apart = Fun.const false;
       is_read_in_place =
-        (fun row ->
-          match row.operands with
-          | [ Target _ ] -> true
-          | _ -> List.mem row.mnemonic [ "cmp"; "fcmp" ]);
+        (fun u ->
+          match row_of u with
+          | Some { operands = [ Target _ ]; _ } -> true
+          | Some row -> List.mem row.mnemonic [ "cmp"; "fcmp" ]
+          | None -> false);
       stack_buffer;
       table = (fun ctx table -> pointer_to ctx adr [ table ]);
       zero = (fun ~regs dt -> ins ~regs dt (of_width 32 movz) [ imm 0; imm 0 ]);
@@ -1821,8 +1827,8 @@ module Make () : S = struct
           let dt = dtype count in
           ins ~regs dt (of_width (word dt) add_imm) [ count; imm 1 ]);
       below;
-      unless = of_width ge jump;
-      back = of_width lt jump;
+      unless = jump_if ge;
+      back = jump_if lt;
       move;
     }
 
@@ -1899,7 +1905,7 @@ module Make () : S = struct
       isel_matcher = Fun.const isel_matcher;
       reads_lanes = true;
       pre_regalloc_matcher = Lines.(each (before_allocation set));
-      is_two_address = Lines.is_two_address set;
+      writes = Lines.writes set;
       assign_spill_slot;
       spill;
       fill;

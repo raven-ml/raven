@@ -18,7 +18,7 @@
     become one where they have the same choices and neither is written while the
     other holds another value that is still to be read. The copy leaves the
     list. The register of an instruction's result and that of the operand it
-    {{!Isa.t.is_two_address}writes over} then become one by the same rule, where
+    {{!Isa.Over_first}writes over} then become one by the same rule, where
     either is written more than once. Such a sum is added to in place, whether
     its instructions write over an operand or not. *)
 
@@ -36,7 +36,8 @@ val allocate : Isa.t -> Isa.linear_ctx -> Ops.t list -> Ops.t list
     - every instruction reads, in its registers and its slot, what it would have
       read in the registers of [lines], whatever the trips each loop runs;
     - what an instruction writes is in registers apart, and where it writes over
-      its first operand, in none that another of its operands is read from;
+      its first operand, in none that another of its operands is read from, nor
+      in any operand's where it {{!Isa.Apart}writes apart};
     - an instruction stays after the compare whose flags it reads, with only
       copies and fills between them.
 

@@ -254,22 +254,19 @@ let pre_isel_matcher =
         Some (rewrite slots (m "x")))
   in
   Pattern_matcher.(
-    v (fun () ->
-        [
-          gated Op.Load gated_load;
-          gated Op.Store gated_store;
-        ]))
+    v (fun () -> [ gated Op.Load gated_load; gated Op.Store gated_store ]))
 
 (* Instruction sets *)
 
 type lines = (linear_ctx, Ops.t * Ops.t list) Pattern_matcher.t
+type writes = Over_any | Over_first | Apart
 
 type t = {
   pre_isel_matcher : (unit -> int, Ops.t) Pattern_matcher.t;
   isel_matcher : Ops.t -> (unit, Ops.t) Pattern_matcher.t;
   reads_lanes : bool;
   pre_regalloc_matcher : lines;
-  is_two_address : Ops.t -> bool;
+  writes : Ops.t -> writes;
   assign_spill_slot : linear_ctx -> Ops.t -> int;
   spill : int -> Ops.t -> Ops.t;
   fill : int -> Ops.t -> Ops.t;

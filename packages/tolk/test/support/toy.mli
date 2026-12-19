@@ -2,11 +2,12 @@
 
     It has what allocation must serve: two register files of any size, whole
     registers of several lanes, instructions of three addresses and instructions
-    that write over their first operand, some that read one from the frame,
-    operands and results fixed to one register, an instruction of two results,
-    and flags that all but moves, jumps, spills and fills clear. An instruction
-    is named by what it computes, an operation's by its {!Tolk.Op.name},
-    followed by its lanes where it has several, as [ADD.4].
+    that write over their first operand, one that writes over none of its own
+    ([away], a difference), some that read one from the frame, operands and
+    results fixed to one register, an instruction of two results, and flags that
+    all but moves, jumps, spills and fills clear. An instruction is named by
+    what it computes, an operation's by its {!Tolk.Op.name}, followed by its
+    lanes where it has several, as [ADD.4].
 
     Its lists run before allocation, on virtual registers, and after it. *)
 
@@ -87,4 +88,5 @@ val run : ?inputs:(int * Dtype.value array) list -> Ops.t list -> store list
 
     Raises {!Wrong} if an instruction reads a register, a slot of the frame or
     storage that nothing wrote, or the flags of another compare than its own, or
-    if an allocated one does not write over the operand it should. *)
+    if an allocated one does not write over the operand it should, or writes
+    over one it should not. *)
