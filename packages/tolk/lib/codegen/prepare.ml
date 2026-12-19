@@ -2160,15 +2160,17 @@ let lane_kernel ~cores e =
   let back c = store (snd (flat_storage c.row)) (after c.held [ ran ]) in
   end_ (end_ (group (List.map back carries)) [ guard ]) [ l ]
 
+(* Each loop of lanes of [sink] as its kernel, after the loops whose effects its
+   arguments wait for. *)
 let inline_lanes ~cores sink =
-  match
-    List.filter_map
-      (fun u ->
-        if loop_of_lanes u then Some (u, lane_kernel ~cores u) else None)
-      (toposort ~calls:Skip sink)
-  with
-  | [] -> sink
-  | subs -> substitute ~calls:Skip ~pass:Once sink subs
+  let kernel m =
+    let e = m "e" in
+    if loop_of_lanes e then Some (lane_kernel ~cores e) else None
+  in
+  graph_rewrite ~calls:Skip ~pass:Once ~ctx:() sink
+    (After_sources
+       (Pattern_matcher.v (fun () ->
+            [ rule (Upat.op Op.End ~name:"e" ~allow_any_len:true) kernel ])))
 
 let prepare_rangeify ~cores sink =
   let tsink = inline_lanes ~cores (sequenced sink) in

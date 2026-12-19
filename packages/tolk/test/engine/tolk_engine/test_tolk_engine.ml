@@ -5640,6 +5640,49 @@ let sums_in_turn ?devices d () =
        ~rows:([ row 100; row 300; row 1; row 1 ] @ counter_rows lims)
        step)
 
+(* A loop of [n] lanes that doubles each lane's [x], then one that adds [x], as
+   the first leaves it, to each lane's [y] each trip: two kernels, the second
+   after the first. *)
+let chains_loops ?(devices = devices) d n =
+  let p slot dt = Shape.param ~shape:[ Int 1 ] ~device:d slot dt in
+  let x = p 0 Float32 and x' = p 4 Float32 in
+  let doubles =
+    Ops.sink (Ops.store x Ops.O.(x * float 2.) :: lane_counter d [ 1 ])
+  and adds = Ops.sink (Ops.store x Ops.O.(x + x') :: lane_counter d [ 1 ]) in
+  let buf dt vs = (Ops.new_buffer d n dt, dt, vs) in
+  let per f = Array.init n (fun i -> f (Float.of_int i)) in
+  let counter lim =
+    [
+      buf Dtype.Float32 (floats (per (fun _ -> 0.)));
+      buf Bool (per (fun i -> `Bool (0. < lim i)));
+      buf Float32 (floats (per lim));
+    ]
+  in
+  let xs = buf Float32 (floats (per (fun i -> i +. 1.)))
+  and ys = buf Float32 (floats (per (fun i -> i))) in
+  let first = xs :: counter (fun i -> i +. 1.)
+  and second = ys :: counter (fun i -> 5. -. i) in
+  let bufs = List.map (fun (b, _, _) -> b) in
+  let loop step rows =
+    lanes_loop ~n ~max:8 ~flag:2 step (fun l _ ->
+        List.map (fun b -> lane_row n l b 1) rows)
+  in
+  let after e b = Ops.after b [ e ] in
+  let made = List.map (after (loop doubles (bufs first))) (bufs first) in
+  let e = loop adds (bufs second @ [ List.hd made ]) in
+  let linear, _, got =
+    run_lanes ~devices d
+      (Ops.sink (List.map (after e) (bufs second) @ made))
+      (xs :: ys :: (List.tl first @ List.tl second))
+      2
+  in
+  equal int ~msg:"entries" 2 (List.length (Ops.src linear));
+  let doubled i = (i +. 1.) *. Float.pow 2. (i +. 1.) in
+  equal values ~msg:"x" (floats (per doubled)) (List.nth got 0);
+  equal values ~msg:"y"
+    (floats (per (fun i -> i +. ((5. -. i) *. doubled i))))
+    (List.nth got 1)
+
 (* The bytes of a host kernel's frame. *)
 let host_frame =
   Option.get (List.assoc "CPU" Cores.host).Heuristic.private_bytes
@@ -6334,6 +6377,8 @@ let lanes_on ?devices d =
       "a state is read as its write left it, whatever writes over it" writes
       (names_states ?devices d);
     test "sums that read each other run in turn" (sums_in_turn ?devices d);
+    cases "a loop of lanes reads the rows another leaves" ~id:string_of_int
+      [ 1; 4 ] (chains_loops ?devices d);
     test "photons fly through a slab each to its own fate"
       (runs_photons ?devices d);
     test "lanes of tsit5 each take their own steps to the end of their span"
