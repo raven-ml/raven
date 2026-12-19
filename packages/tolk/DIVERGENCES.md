@@ -4358,7 +4358,7 @@ A divisor past its operand's width was read in its operand's type
   through `Simplify.load_collapse`, which `Simplify.pm_load_collapse` applies;
   `on_copies`, `inline_budget`, `weight`, `spelled`, `threefry_work`,
   `transcendental_work` and `does_work`; for values of one element,
-  `store_broadcast` and `store_shared`, through `computed_again`.
+  `store_broadcast` and `store_shared`, through `stored_once`.
   `Fusion.is_free` and
   `Rangeify.simplify_read`.
 - **Differs:**
@@ -4447,24 +4447,31 @@ A divisor past its operand's width was read in its operand's type
     read by each where it holds a reduction, whatever its size, and several
     kernels read it (D512), and otherwise where the nodes computed again pass
     360: `(k - 1) n` for the `n` nodes of its value and the `k` kernels that
-    read it, and what those kernels compute again for the values between. One
-    walk, kernels first, decides each value after those that read it: a stored
-    one is a kernel of its own, and one that is not is computed in its readers'
-    kernels, which count for the values it reads. A reduction of storage that a
-    broadcast reads is always stored, so a value that reads it counts one load
-    for it, and a matrix less its mean is inlined. A broadcast that reads a
-    value of one element that reduces nothing reads that value's sources as
-    often (`Fusion.store_broadcast`). The nodes add up along a
-    chain of readers, so a long chain of scalars, each read by a kernel of its
-    own, is stored once in a while and its kernels stop growing. A weak value is
-    never staged, since it takes its readers' widths and has no storage of its
-    own. The walk is linear in the nodes: a node's kernels are counted exactly
-    to 361. A value with ranges is computed in several kernels only through a
-    range they share; it is left as it is, since storing it would hold its
-    extent alive between its kernels (RFC 0005's bound).
+    read it. One walk, kernels first, decides each value after those that read
+    it: a stored one is a kernel of its own, and one that is not is computed in
+    its readers' kernels, which count for the values it reads. Among the
+    storages a stage's value reads, of which more than three keep it stored, all
+    its values of one element count as one, however many they read: the kernel
+    loads them once, before its loops. Where a broadcast repeats the value, each
+    counts, as work to repeat: GMRES's and BFGS's outer products of a row of two
+    terms each (jera's `linear-gmres-convection-256/compiled` 2.27 ms against
+    2.52 with the row inlined, mochi, to re-measure on fudge). A reduction of storage that a broadcast reads
+    is always stored, so a value that reads it counts one load for it, and a
+    matrix less its mean is inlined. A broadcast that reads a value of one
+    element that reduces nothing reads that value's sources as often
+    (`Fusion.store_broadcast`). Along a long chain of scalars, each read by a
+    kernel of its own, the kernels of a value add up, so one is stored once in a
+    while and the kernels stop growing. The 360 nodes bound each value alone:
+    kernels that read the end of one chain of cheap values each compute the
+    whole chain. A weak value is never staged, since it takes its readers'
+    widths and has no storage of its own. The walk is linear in the nodes: a
+    node's kernels are counted exactly to 361. A value with ranges is computed
+    in several kernels only through a range they share; it is left as it is,
+    since storing it would hold its extent alive between its kernels (RFC 0005's
+    bound).
   - **The bound.** A program of `N` nodes makes kernels of at most `N` nodes
-    plus 360 for each stage inlined, and for each chain of values of no range
-    left in several kernels; nodes with ranges that several kernels share, which
+    plus 360 for each stage inlined, those of no range left in several kernels
+    included; nodes with ranges that several kernels share, which
     no rule bounds, aside. D77 and D106 weigh the other recomputation inlining
     makes, across ranges a read's index does not run in, so they stay separate
     rules.
@@ -4504,61 +4511,67 @@ A divisor past its operand's width was read in its operand's type
   in 18 kernels; stored where its copies pass the budget, its cold first call
   takes 22.7-25.9 CPU-s against 31.8-36.9 s, with the same bits; a chain of
   scalars each read by a kernel of its own, as rune's chain of outputs reads it,
-  was quadratic in its length and is linear. The row's wall-clock baseline is
-  pending the scheduled re-record. An expansion's reads counted once: D77's
-  reason.
+  was quadratic in its length and is linear. A value of one element counted with
+  all it reads kept the rows jera's delayed equations gather from their history
+  stored, 500 doubles a stage to copy, where each reads one index:
+  `ode-delay-tsit5-100-logistic/compiled` takes 39 µs against 46.5 (mochi, to
+  re-measure on fudge). The row's wall-clock baseline is pending the scheduled
+  re-record. An expansion's
+  reads counted once: D77's reason.
 - **Pinned by:** the Rangeify suite's `threefry_work`, and `copies of a stage a
-  reduction reads › a draw read at the indices its weight allows is inlined`
-  and `› a draw read at one index more is stored`; its `a matrix less its mean
-  is computed where each element is read`, `so is one less a value of one
-  element that reads its sum`, `a search's steps run as one kernel` and
-  `get_kernel_graph › max_kernel_buffers`; rune's `rows › a row gathered along
-  the first axis keeps its kernels`; the Rangeify suite's kernel goldens and
-  their `.tolk`s: across kernels, `scalar_read_by_two` (computed in each),
-  `long_scalar_read_by_two` (stored) and `scalar_chain` (two stored);
-  `read_at_offsets` (stored), `windowed_chain` (stored), `windowed_pair`
-  (stored), `windowed_scaled` (inlined), `windowed_scaled_long` (inlined into
-  its windows of 16), `read_by_two` (inlined), `long_read_by_two` (stored),
-  `routed_product_2` (inlined), `routed_product_64` (stored) and
-  `routed_product_wide` (the gather's positions inlined),
-  `selected_scaled_kernels.tolk` (stored by D106, which an enclosing sum's
-  outputs decide), `blocked_product_16` (read at `r // 16`, inlined) and
-  `dense_decoded_64` (read at `r % 4`, inlined), `tiled_chain` (inlined) and
-  `padded_pair` (inlined); the `copies of a stage a store reads` group: `a value
-  of 1200 nodes read at one index is inlined`, `› a value of 600 nodes outside
-  its ranges read twice is inlined`, `› reads of a stage sharing a range are not
-  the other's` and `› levels each read twice make kernels that stop growing with
-  depth`; the `copies of a stage a reduction reads` group: `a value of 1200
-  nodes reduced once an element is inlined`, `› a cheap value reduced in windows
-  is inlined`, `› a value of no storage reduced in windows past the budget is
-  stored`, `› two windowed reads of a stage add up`, `› a value of symbolic size
-  counts at its largest`, `› a value reduced in windows counts no axis it does
-  not vary along`, `› a read counts at most the trips of its reductions`, `› a
-  value reduced through padding counts the padding's trips`, `› a value inlined
-  into a windowed stage counts in its copies`, `› a value broadcast through a
-  reshape is inlined`, `› a value read through padding is inlined`, `› a view of
-  storage read past the budget is inlined`, `› a gather at loaded positions read
-  past the budget is stored` and `› a mask of positions is computed at each of
-  200 reads`; the Launch suite's `create_linear_with_vars › launches › on the
-  host, the stores of one state write each piece's values` and `GPUs › CUDA ›
-  the stores of one state write each piece's values`, up to 101 stores on the
-  host and 512 on each GPU; `an inlinable stage › is stored when its copies
-  beyond the first pass 360 nodes`, over values read once, twice, in windows and
-  by routed rows, its examples read twice and in windows of 16 either side of
-  the budget; the `dropped digits` group: `a dropped digit's reuse is no copy`
-  (every case), `› outputs of a symbolic size stay counted at their largest`, `›
-  a read of merged outputs decides as one of them split` and `› a digit a
-  selection runs in stays counted`; `selections › a read a sum selects decides
-  as one at the selected index`;  `expansions where points run at once › an
-  expansion read at indices past the budget stays stored`, `› … within the
-  budget is inlined`, `› an expansion reduced in windows past the budget is
-  inlined` and `› on the host, an expansion reduced in windows past the budget
-  stays stored`; rune's `Lower_reduce › work › a Rows contraction's work is one
-  slice's over 256 contracted` and `› a scaled float4 Rows contraction's work
-  is one slice's over 256`; rune's `rune jit › Numerics › an associative scan
-  over a tuple gives eager's bits` and `› a value stored or computed again in
-  its readers gives eager's bits`; on fudge, the `scan/tridiagonal-100` row of
-  rune's compile bench, the `Jit/cumsum-neg-log-uniform-8x1024`,
+  reduction reads › a draw read at the indices its weight allows is inlined` and
+  `› a draw read at one index more is stored`; its `a matrix less its mean is
+  computed where each element is read`, `so is one less a value of one element
+  that reads its sum`, `a search's steps run as one kernel` and
+  `get_kernel_graph › max_kernel_buffers`, `a value of one element counts as one
+  of the storages a stage reads` and `a row that an outer product repeats
+  counts each of its values of one element`; rune's `rows › a row gathered along the first
+  axis keeps its kernels`; the Rangeify suite's kernel goldens and their
+  `.tolk`s: across kernels, `scalar_read_by_two` and `scalar_chain` (computed in
+  each) and `long_scalar_read_by_two` (stored); `read_at_offsets` (stored),
+  `windowed_chain` (stored), `windowed_pair` (stored), `windowed_scaled`
+  (inlined), `windowed_scaled_long` (inlined into its windows of 16),
+  `read_by_two` (inlined), `long_read_by_two` (stored), `routed_product_2`
+  (inlined), `routed_product_64` (stored) and `routed_product_wide` (the
+  gather's positions inlined), `selected_scaled_kernels.tolk` (stored by D106,
+  which an enclosing sum's outputs decide), `blocked_product_16` (read at `r //
+  16`, inlined) and `dense_decoded_64` (read at `r % 4`, inlined), `tiled_chain`
+  (inlined) and `padded_pair` (inlined); the `copies of a stage a store reads`
+  group: `a value of 1200 nodes read at one index is inlined`, `› a value of 600
+  nodes outside its ranges read twice is inlined`, `› reads of a stage sharing a
+  range are not the other's` and `› levels each read twice make kernels that
+  stop growing with depth`; the `copies of a stage a reduction reads` group: `a
+  value of 1200 nodes reduced once an element is inlined`, `› a cheap value
+  reduced in windows is inlined`, `› a value of no storage reduced in windows
+  past the budget is stored`, `› two windowed reads of a stage add up`, `› a
+  value of symbolic size counts at its largest`, `› a value reduced in windows
+  counts no axis it does not vary along`, `› a read counts at most the trips of
+  its reductions`, `› a value reduced through padding counts the padding's
+  trips`, `› a value inlined into a windowed stage counts in its copies`, `› a
+  value broadcast through a reshape is inlined`, `› a value read through padding
+  is inlined`, `› a view of storage read past the budget is inlined`, `› a
+  gather at loaded positions read past the budget is stored` and `› a mask of
+  positions is computed at each of 200 reads`; the Launch suite's
+  `create_linear_with_vars › launches › on the host, the stores of one state
+  write each piece's values` and `GPUs › CUDA › the stores of one state write
+  each piece's values`, up to 101 stores on the host and 512 on each GPU; `an
+  inlinable stage › is stored when its copies beyond the first pass 360 nodes`,
+  over values read once, twice, in windows and by routed rows, its examples read
+  twice and in windows of 16 either side of the budget; the `dropped digits`
+  group: `a dropped digit's reuse is no copy` (every case), `› outputs of a
+  symbolic size stay counted at their largest`, `› a read of merged outputs
+  decides as one of them split` and `› a digit a selection runs in stays
+  counted`; `selections › a read a sum selects decides as one at the selected
+  index`;  `expansions where points run at once › an expansion read at indices
+  past the budget stays stored`, `› … within the budget is inlined`, `› an
+  expansion reduced in windows past the budget is inlined` and `› on the host,
+  an expansion reduced in windows past the budget stays stored`; rune's
+  `Lower_reduce › work › a Rows contraction's work is one slice's over 256
+  contracted` and `› a scaled float4 Rows contraction's work is one slice's over
+  256`; rune's `rune jit › Numerics › an associative scan over a tuple gives
+  eager's bits` and `› a value stored or computed again in its readers gives
+  eager's bits`; on fudge, the `scan/tridiagonal-100` row of rune's compile
+  bench, the `Jit/cumsum-neg-log-uniform-8x1024`,
   `Jit/experts-mxfp4-16x4of32-256` and `Cuda/sin-read-by-two-float64-1000` rows
   of its bench, jera's `root-newton-kepler-1k/compiled` and
   `root-bracket-kepler-1k/compiled`, gpt-oss's `prefill/512`, and kaun's

@@ -343,19 +343,32 @@ let share sums read =
       let copies, cover, reduced = count collapsing in
       { read; copies = Known copies; cover; reduced }
 
+(* What the kernel that computes a value reads: storages and variables, registers
+   apart, and values of one element that read storage, each one however many it
+   reads: stored or not, the kernel reads them once, before its loops, and no
+   element of the value loads them again. *)
+type inputs = { storages : int; elements : int }
+
 (* The nodes the value [v] computes in its kernel, each after its sources, and
-   the number of storages and variables they read, registers apart: the walk
-   stops at what the kernel loads. *)
-let computed_and_buffers v =
-  let read = Tbl.create 8 in
+   what they read: the walk stops at what the kernel loads. *)
+let computed_and_inputs v =
+  let inside x = not (is_loaded x) in
+  let computed = toposort ~calls:Skip ~gate:inside v in
+  let read = Tbl.create 8 and elements = ref 0 in
   let gate x =
+    let one = is_scalar_stage x && storage (nth x 0) in
     let loaded = is_loaded x in
-    if (loaded && not (is_register x)) || is_variable x then
+    if one then incr elements
+    else if (loaded && not (is_register x)) || is_variable x then
       Tbl.replace read x ();
-    not loaded
+    not (one || loaded)
   in
-  let computed = toposort ~calls:Skip ~gate v in
-  (computed, Tbl.length read)
+  ignore (toposort ~calls:Skip ~gate v);
+  (computed, { storages = Tbl.length read; elements = !elements })
+
+(* Whether a value that reads [i] reads several storages, its values of one
+   element counting as one. *)
+let several_storages i = i.storages + Int.min 1 i.elements > 1
 
 (* Whether every output of a reduction reads a stage at [idx], as a
    matrix-vector product reads its vector: the index runs only along ranges that
@@ -457,9 +470,9 @@ let mark_across sums readers nodes =
      makes, and it reads several storages: inlining a stage it reads brings that
      stage's, at least one where a mark matters. *)
   let surely_stored st =
-    let computed, buffers = computed_and_buffers (nth st 0) in
+    let computed, inputs = computed_and_inputs (nth st 0) in
     reduces_storage computed
-    || is_broadcast st && buffers > 1
+    || is_broadcast st && several_storages inputs
        && List.for_all (read_by_every_output sums) (reads_of readers st)
   in
   let stages =
@@ -650,11 +663,11 @@ type candidate = {
       (* The outputs at which a reduction reads it again, 0 if none does. *)
   value : t;
   computed : t list; (* The nodes its value computes. *)
-  buffers : int; (* The storages they read. *)
+  inputs : inputs; (* What they read. *)
 }
 
 let candidate (reads : reads) st x shares =
-  let computed, buffers = computed_and_buffers (nth x 0) in
+  let computed, inputs = computed_and_inputs (nth x 0) in
   {
     st;
     shares;
@@ -662,17 +675,22 @@ let candidate (reads : reads) st x shares =
     outputs = outputs reads.across st;
     value = nth x 0;
     computed;
-    buffers;
+    inputs;
   }
 
-(* A value of more than three storages is inlined only where every reader is
+(* A value of more than three storages, its values of one element counted each
+   where its reads compute its elements again, since each is work to repeat, and
+   together where they do not, is inlined only where every reader is
    stored as it is and its reads compute each of its elements at most once in
    all, none in a reduction: inlined, it then loads no storage more often than
    storing it does, and the storages it brings change no decision taken for a
    reader, which could be pushed past the limit and stored in its place, once
    for each reader. *)
 let reads_many (reads : reads) c =
-  c.buffers > 3
+  let elements =
+    if is_broadcast c.st then c.inputs.elements else Int.min 1 c.inputs.elements
+  in
+  c.inputs.storages + elements > 3
   && not
        ((not (is_broadcast c.st))
        && c.cover <= 1.
@@ -754,7 +772,7 @@ let stays_stored ~cores (reads : reads) st x =
   if at_once && (not view) && expands reads.sums c ~work ~held ~read then
     exceeds (float_of_int (List.length c.shares))
   else
-    let reloads = is_broadcast st && c.buffers > 1 in
+    let reloads = is_broadcast st && several_storages c.inputs in
     (* Read by every output of a reduction, as a matrix-vector product reads its
        vector, the value would be computed again for each output and each of its
        storages loaded again. *)
@@ -895,71 +913,60 @@ let rec union_kernels ?(n = 0) a b =
         else if y < x then y :: union_kernels ~n:(n + 1) a b'
         else x :: union_kernels ~n:(n + 1) a' b'
 
-(* Where a value is computed: the kernels, and the nodes they compute again for
-   the values that read it. *)
-type computed_in = { kernels : int list; again : float }
-
-let join_computed a b =
-  {
-    kernels = union_kernels a.kernels b.kernels;
-    again = Float.max a.again b.again;
-  }
-
-(* Where the scalar stage [st], read in [at], is computed, or [None] if it is
-   stored. The work of a reduction grows with what it reads, and each kernel may
-   combine a float sum's terms in its own order, which would give its readers
-   different bits. For any other, [k] kernels compute [(k - 1) n] nodes again,
-   of the [n] of its value. *)
-let computed_again at st =
+(* Whether the scalar stage [st], which [kernels] read, is stored. The work of a
+   reduction grows with what it reads, and each kernel may combine a float sum's
+   terms in its own order, which would give its readers different bits. For any
+   other, [k] kernels compute [(k - 1) n] nodes again, of the [n] of its
+   value. *)
+let stored_once kernels st =
   let computed = region (nth st 0) in
   let computes u =
     (is_elementwise u || op u = Op.Reduce) && Option.is_some (device u)
   in
-  let reduces = List.exists (fun u -> op u = Op.Reduce) computed in
-  let copies = List.length at.kernels - 1 in
-  let n = weight (List.filter computes computed) in
-  let again = at.again +. float_of_int (copies * n) in
-  if copies > 0 && (reduces || again > inline_budget) then None
-  else Some { at with again }
+  let copies = List.length kernels - 1 in
+  copies > 0
+  && (List.exists (fun u -> op u = Op.Reduce) computed
+     || float_of_int (copies * weight (List.filter computes computed))
+        > inline_budget)
 
 (* [tsink] with each stage of one element stored or computed in its readers'
    kernels. Decided from the kernels down: one that is not stored is computed in
    its readers' kernels, and so are those it reads, so that a chain of values
    that [m] kernels read at [m] steps is stored once in a while. *)
 let store_shared tsink =
-  let computed_in = Tbl.create 256 and stored = Tbl.create 8 in
-  let at u =
-    let nowhere = { kernels = []; again = 0. } in
-    Option.value (Tbl.find_opt computed_in u) ~default:nowhere
-  in
+  let nodes = toposort ~calls:Skip tsink in
+  let computed_in = Tbl.create 64 and stored = Tbl.create 8 in
+  let at u = Option.value (Tbl.find_opt computed_in u) ~default:[] in
   let visit k u =
-    let own = { kernels = [ k ]; again = 0. } in
     let at_sources =
       match op u with
       | Op.After when runs_inside u -> at u
-      | Op.Sink | Op.Call | Op.After -> { own with kernels = [] }
-      | (Op.End | Op.Store) when (at u).kernels = [] -> own
-      | Op.Stage when is_scalar_stage u -> (
-          match computed_again (at u) u with
-          | Some at -> at
-          | None ->
-              Tbl.replace stored u ();
-              own)
-      | Op.Stage -> own
+      | Op.Sink | Op.Call | Op.After -> []
+      | (Op.End | Op.Store) when at u = [] -> [ k ]
+      | Op.Stage when is_scalar_stage u ->
+          if stored_once (at u) u then begin
+            Tbl.replace stored u ();
+            [ k ]
+          end
+          else at u
+      | Op.Stage -> [ k ]
       | _ -> at u
     in
-    if at_sources.kernels <> [] then
+    if at_sources <> [] then
       List.iter
-        (fun s -> Tbl.replace computed_in s (join_computed at_sources (at s)))
+        (fun s -> Tbl.replace computed_in s (union_kernels at_sources (at s)))
         (dedup_nodes (src u))
   in
-  List.iteri visit (List.rev (toposort ~calls:Skip tsink));
-  rebuild
-    (fun u x ->
-      if Tbl.mem stored u then stored_scalar x
-      else if is_scalar_stage u then nth x 0
-      else x)
-    tsink
+  let decided u x =
+    if Tbl.mem stored u then stored_scalar x
+    else if is_scalar_stage u then nth x 0
+    else x
+  in
+  if not (List.exists is_scalar_stage nodes) then tsink
+  else begin
+    List.iteri visit (List.rev nodes);
+    rebuild decided tsink
+  end
 
 let fuse ~cores fresh tsink =
   store_broadcast tsink |> fuse_elements ~cores fresh |> store_shared

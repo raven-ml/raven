@@ -2808,6 +2808,36 @@ let shared_scalars =
           in
           equal (list int) [ 1 ] (made sink);
           writes sink);
+      test "a value of one element counts as one of the storages a stage reads"
+        (fun () ->
+          let sink =
+            shifted_and_transposed (fun sum ->
+                sum_of (sum :: List.init 4 (fun i -> scalar (20 + i))))
+          in
+          equal (list int) [ 1 ] (made sink);
+          writes sink);
+      (* [a_i (c v_j + s w_j)]: each [i] would compute the row again, and the
+         work of its two values of one element with it. *)
+      test
+        "a row that an outer product repeats counts each of its values of one \
+         element" (fun () ->
+          let vector slot = Shape.param ~device:cpu ~shape:[ Int 16 ] slot Float32 in
+          let along slot =
+            let c = Ops.O.(scalar slot * scalar slot) in
+            Shape.expand (Shape.reshape c [ Int 1 ]) [ Int 16 ]
+          in
+          let row = Ops.O.((along 20 * vector 11) + (along 21 * vector 12)) in
+          let square = [ Ops.Int 16; Int 16 ] in
+          let across = Shape.expand (Shape.reshape row [ Int 1; Int 16 ]) square
+          and down =
+            Shape.expand (Shape.reshape (vector 10) [ Int 16; Int 1 ]) square
+          in
+          let out = Shape.param ~device:cpu ~shape:square 0 Float32 in
+          let sink =
+            Ops.sink [ Ops.after out [ Ops.store out Ops.O.(down * across) ] ]
+          in
+          equal (list int) [ 16 ] (made sink);
+          writes sink);
       (* Three kernels make two copies past the first: [2 (2k)] nodes. *)
       test "a value three kernels read within the budget is computed in each"
         (fun () ->
