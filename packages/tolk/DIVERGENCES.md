@@ -3579,8 +3579,12 @@ driver signals its own (D146).
   place of one, with a first call of 29.7 s against 6.1 s on fudge. Through
   views, (b): rune's fully sharded training (RFC 0005's memory bound), where
   grouped slices were all live at once. The check costs kernel graphs up to 2%
-  more words (tolk's `*/kernel_graph` rows). For reductions, (d): rune's reverse
-  mode sums one reduction per broadcasting operation; on fudge, rune's
+  more words (tolk's `*/kernel_graph` rows). Outputs that share only loads stay
+  apart though a core can overlap their chains in one loop, since nothing here
+  weighs the registers the joined loop needs: the sine and the cosine of rune's
+  `JitLoops/scan-two-carries-1024x1024-8-trips` take 5.6 ms on one core apart
+  and 5.1 in one loop (mochi, to re-measure on fudge). For reductions, (d):
+  reverse mode sums one reduction per broadcasting operation; on fudge, rune's
   `Jit/grad-broadcast-radius-float64-104x104` takes 215 us as one loop against
   383 us as 28, and on mochi the gradient of kaun's
   `Attention/causal-8x256x64-grad-compiled` sums its value products and its rows

@@ -28,6 +28,8 @@
 
    [outputs] builds and schedules a program of 2000 outputs of one element,
    each reading an earlier one: its cost is linear in the outputs.
+   [outputs/shared-300] makes the kernel graph of 300 outputs that read one sum,
+   whose stores join one loop, each weighed with each it joins.
 
    [chains] orders a kernel of one chain of 10,000 operations, whose steps tie
    in the linear order all down the chain, and renders a flat sum of 8,000
@@ -766,12 +768,26 @@ let chained n =
   let x = element () in
   go 0 x x []
 
+(* [n] outputs of 4 elements, each the sum of [x], its reverse and a storage of
+   its own, prepared. *)
+let sharing n () =
+  let buffer () = Ops.new_buffer "CPU" 4 Float32 in
+  let x = buffer () in
+  let shared = Ops.O.(x + Shape.flip x [ 0 ]) in
+  let output _ =
+    let o = buffer () in
+    Ops.after o [ Ops.store o Ops.O.(shared + buffer ()) ]
+  in
+  Prepare.prepare_rangeify ~cores:[] (Ops.sink (List.init n output))
+
 let outputs =
   Thumper.group "outputs"
     [
       Thumper.bench "chain-2000" (fun () ->
           Schedule.create_linear_with_vars
             ~cores:Cores.host ~plan:false (chained 2000));
+      Thumper.bench_with_setup ~setup:(sharing 300) "shared-300"
+        (Rangeify.get_kernel_graph ~cores:Cores.host);
     ]
 
 (* [chains] orders and renders kernels of one chain, each step read once by

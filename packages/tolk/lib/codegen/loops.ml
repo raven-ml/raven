@@ -173,18 +173,22 @@ let store_reductions ~cores fresh tsink =
   in
   if Tbl.length apart = 0 then tsink else rebuild store tsink
 
-(* Whether [goal] holds of the group [g], or of one it reads, by [reads],
-   through others of [groups]. *)
-let reaches ~reads groups g goal =
-  let rec go unseen = function
+(* Whether [goal] holds of the group [g], or of one it reads, through others
+   too: [reads] lists the groups one reads, and [first] is a group's first
+   member, which names it. *)
+let reaches ~first ~reads g goal =
+  let seen = Tbl.create 8 in
+  let rec go = function
     | [] -> false
+    | g :: rest when Tbl.mem seen (first g) -> go rest
     | g :: rest ->
         goal g
-        ||
-        let read, unseen = List.partition (reads g) unseen in
-        go unseen (read @ rest)
+        || begin
+          Tbl.replace seen (first g) ();
+          go (List.rev_append (reads g) rest)
+        end
   in
-  go groups [ g ]
+  go [ g ]
 
 (* Stores that share their loops *)
 
@@ -300,9 +304,24 @@ let join_stores tsink =
   let groups = Tbl.create 16 in
   List.iter (fun s -> Tbl.replace groups s.e [ s ]) stores;
   let group s = Tbl.find groups s.e in
-  let reads g h =
-    let read s = List.exists (fun t -> Nodes.mem t.e (Lazy.force s.slice)) h in
-    List.exists read g
+  (* The other stores each store waits for, listed once: most wait for none. *)
+  let waits = Tbl.create 16 in
+  let waits_for s =
+    match Tbl.find_opt waits s.e with
+    | Some ends -> ends
+    | None ->
+        let add u ends =
+          if u != s.e && Tbl.mem groups u then u :: ends else ends
+        in
+        let ends = Nodes.fold add (Lazy.force s.slice) [] in
+        Tbl.replace waits s.e ends;
+        ends
+  in
+  let reads g =
+    List.concat_map (fun s -> List.map (Tbl.find groups) (waits_for s)) g
+  in
+  let reaches g h =
+    reaches ~first:(fun g -> (List.hd g).e) ~reads g (( == ) h)
   in
   (* Pairs of groups that cannot join, by their first stores. A group only grows
      and keeps its first store, or stops being a group, so a pair that failed
@@ -315,12 +334,7 @@ let join_stores tsink =
     if i <> j && not (Hashtbl.mem apart pair) then
       if
         List.for_all (fun s -> List.for_all (joinable s) gb) ga
-        &&
-        let heads = List.filter (fun s -> List.hd (group s) == s) stores in
-        let reaches g g' =
-          reaches ~reads (List.map group heads) g (( == ) g')
-        in
-        not (reaches ga gb || reaches gb ga)
+        && not (reaches ga gb || reaches gb ga)
       then
         let g = List.merge (fun s t -> Int.compare s.at t.at) ga gb in
         List.iter (fun s -> Tbl.replace groups s.e g) g
@@ -382,9 +396,11 @@ let share_reductions tsink =
       let waits_for m =
         List.exists (fun (_, s) -> Nodes.mem m (Lazy.force s))
       in
-      let reads g h = List.exists (fun (m, _) -> waits_for m g) h in
+      let reads g =
+        List.filter (List.exists (fun (m, _) -> waits_for m g)) groups
+      in
+      let first g = fst (List.hd g) in
       let fits group =
-        let first = fst (List.hd group) in
         let apart (m, _) =
           let over' = outputs m in
           let runs_in rs y =
@@ -393,15 +409,15 @@ let share_reductions tsink =
           (within over over' || within over' over)
           && not (runs_in over m || runs_in over' x)
         in
-        List.equal ( == ) (sizes (closed first)) (sizes (closed x))
+        List.equal ( == ) (sizes (closed (first group))) (sizes (closed x))
         && List.for_all apart group
-        && not (reaches ~reads groups group (waits_for x))
+        && not (reaches ~first ~reads group (waits_for x))
       in
       let own = (x, lazy (backward_slice ~calls:Skip x)) in
       let rec go = function
         | [] -> [ [ own ] ]
         | group :: groups when fits group ->
-            let rs = closed (fst (List.hd group)) in
+            let rs = closed (first group) in
             Tbl.replace taken x rs;
             List.iter2 (Tbl.replace merged) (closed x) rs;
             (group @ [ own ]) :: groups
