@@ -364,8 +364,11 @@ and eigh_large c f ~a ~w ~v ~nb ~n =
           gemm c f ~cb:g ~ab:vc ~bb:vc ~m:nbk ~n:nbk ~k:m ~lda:nbk ~ldb:nbk
             ~ldc:nbk ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false
             ~nz:nb;
-          launch c f "td_larft" ~gx:(grid_of nb) ~threads:32
-            [ ws; N nb; N n; N !j0; N nbk ];
+          launch c f "larft" ~gx:(grid_of nb) ~threads:32
+            [
+              plus ws (tto * t); plus ws (go * t);
+              plus ws ((go + (tnb * tnb) + !j0) * t); N nb; N nbk; N tp;
+            ];
           let wv = wsb + (nn * t) and zs = zb + ((!j0 + 1) * t) in
           gemm c f ~cb:wv ~ab:vc ~bb:zs ~m:nbk ~n ~k:m ~lda:nbk ~ldb:n ~ldc:n
             ~opa:2 ~opb:1 ~sa:st ~sb:nn ~sc:st ~acc:false ~neg:false ~nz:nb;
@@ -498,7 +501,12 @@ and svd_large c f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
           gemm c f ~cb:gg ~ab:vc ~bb:vc ~m:nbk ~n:nbk ~k:mr ~lda:nbk ~ldb:nbk
             ~ldc:nbk ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false
             ~nz:nb;
-          launch c f "bd_larft" ~gx:(grid_of nb) ~threads:32 args;
+          let tau = if side = 1 then l B.taup else l B.tauq in
+          launch c f "larft" ~gx:(grid_of nb) ~threads:32
+            [
+              plus ws (l B.tm); plus ws (l B.gg); plus ws (tau + (!j0 * t));
+              N nb; N nbk; N (l B.per);
+            ];
           let xs = xm + (r0 * t) in
           gemm c f ~cb:w1 ~ab:vc ~bb:xs ~m:nbk ~n:cols ~k:mr ~lda:nbk ~ldb:ld
             ~ldc:wc ~opa:2 ~opb:1 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false

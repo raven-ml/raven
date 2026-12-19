@@ -10,14 +10,14 @@
    The reduction takes panels of NB columns. For each column c of a
    panel, td_step (one block per matrix) brings the column up to date
    with the panel's earlier reflectors through W (xLATRD), makes its
-   reflector, and finishes W's previous column; td_hemv (a wave per row,
+   reflector, and finishes W's previous column; td_hemv (a warp per row,
    every matrix) is W's product with the trailing matrix, the step that
    reads the matrix once per column. The panel's trailing update is two
    products, A22 −= V Wᴴ + W Vᴴ, both triangles, so that the trailing
    matrix stays whole and td_hemv reads columns, contiguous.
 
    Matrices are column-major here, element (i, j) at x[i + j·n]. Every
-   sum runs in a fixed order: a thread's in index order, a wave's by one
+   sum runs in a fixed order: a thread's in index order, a warp's by one
    shuffle tree. */
 
 #include "sp_block.h"
@@ -35,7 +35,7 @@ template <class T> struct td_ws {
      workspace as T = R. */
   D td_ws(void *base, int64_t b, int n, int tb = sizeof(T)) {
     size_t nn = (size_t)n * n;
-    size_t per = (size_t)staged()[NX_SP_PER];
+    size_t per = sp_td_per(n, tb, sizeof(R));
     char *p = (char *)base + (size_t)b * per;
     a = (T *)p;
     w = (T *)(p += nn * tb);
@@ -55,7 +55,7 @@ template <class T> struct td_ws {
    that is not finite where read is staged as 0 and flagged. One block
    per matrix. */
 template <class R>
-D void td_stage(const R *src, void *wsp, int64_t nb, int n, int P) {
+NOINLINE void td_stage(const R *src, void *wsp, int64_t nb, int n, int P) {
   static SHARED R sh[256];
   const size_t nn = (size_t)n * n;
   const R eps = lim<R>::eps(), tiny = lim<R>::tiny();
@@ -91,33 +91,7 @@ D void td_stage(const R *src, void *wsp, int64_t nb, int n, int P) {
   }
 }
 
-/* Lane [l + o]'s [x] at lane l of a wave, l + o < 32, else its own: the
-   wave's lanes exchange through ds_bpermute, 32 bits at a time. */
-D float lane_down(float x, int o) {
-  const int l = tid() & 31, s = l + o < 32 ? l + o : l;
-  return __builtin_bit_cast(
-      float, __builtin_amdgcn_ds_bpermute(s << 2, __builtin_bit_cast(int, x)));
-}
-D double lane_down(double x, int o) {
-  const int l = tid() & 31, s = l + o < 32 ? l + o : l;
-  const uint64_t b = __builtin_bit_cast(uint64_t, x);
-  const uint32_t lo = __builtin_amdgcn_ds_bpermute(s << 2, (int)(uint32_t)b);
-  const uint32_t hi = __builtin_amdgcn_ds_bpermute(s << 2, (int)(b >> 32));
-  return __builtin_bit_cast(double, ((uint64_t)hi << 32) | lo);
-}
-/* Lane 0's [x], at every lane of the wave. */
-D float lane_first(float x) {
-  return __builtin_bit_cast(
-      float, __builtin_amdgcn_readlane(__builtin_bit_cast(int, x), 0));
-}
-D double lane_first(double x) {
-  const uint64_t b = __builtin_bit_cast(uint64_t, x);
-  const uint32_t lo = __builtin_amdgcn_readlane((int)(uint32_t)b, 0);
-  const uint32_t hi = __builtin_amdgcn_readlane((int)(b >> 32), 0);
-  return __builtin_bit_cast(double, ((uint64_t)hi << 32) | lo);
-}
-
-/* A wave's sum of [x], by one tree: lane l adds lane l + o's, o from 16
+/* A warp's sum of [x], by one tree: lane l adds lane l + o's, o from 16
    down to 1, and every lane takes lane 0's. */
 template <class R> D R warp_sum(R x) {
   #pragma unroll
@@ -207,7 +181,7 @@ D void td_step(void *wsp, int64_t nb, int n, int j0, int nbk, int i) {
   }
 }
 
-/* W(c+1:n, i) = A(c+1:n, c+1:n) v, v = A(c+1:n, c): a wave per row r,
+/* W(c+1:n, i) = A(c+1:n, c+1:n) v, v = A(c+1:n, c): a warp per row r,
    reading column r, conj(A(q, r)) = A(r, q). */
 template <class T>
 D void td_hemv(void *wsp, int64_t nb, int n, int c, int i) {
@@ -231,7 +205,7 @@ D void td_hemv(void *wsp, int64_t nb, int n, int c, int i) {
 }
 
 /* d from A's diagonal, once every update is in. */
-template <class R> D void td_diag(void *wsp, int64_t nb, int n, int P) {
+template <class R> NOINLINE void td_diag(void *wsp, int64_t nb, int n, int P) {
   const bool small = is_small(nb * n);
   #pragma unroll 1
   for (int64_t g = (int64_t)bid_x() * nthr() + tid();
@@ -244,9 +218,9 @@ template <class R> D void td_diag(void *wsp, int64_t nb, int n, int P) {
 }
 
 /* Vc (row-major (n − j0 − 1) × nbk) the panel's reflectors, zeros above
-   their units; then G = Vcᴴ Vc runs as a product, then larft (spectral.hip). */
+   their units; then G = Vcᴴ Vc runs as a product, then larft (sp_block.h). */
 template <class R>
-D void td_vcopy(void *wsp, int64_t nb, int n, int j0, int nbk, int P) {
+NOINLINE void td_vcopy(void *wsp, int64_t nb, int n, int j0, int nbk, int P) {
   const int m = n - j0 - 1;
   const int64_t per = (int64_t)m * nbk;
   const bool small = is_small(nb * per);
@@ -267,7 +241,7 @@ D void td_vcopy(void *wsp, int64_t nb, int n, int j0, int nbk, int P) {
 /* Z (column-major, T) from the eigenvectors of T (real); then, after the
    back-transformation, eigh's results. */
 template <class R>
-D void td_zinit(const R *q, size_t qs, R *z, int64_t nb, int n, int P) {
+NOINLINE void td_zinit(const R *q, size_t qs, R *z, int64_t nb, int n, int P) {
   const size_t nn = (size_t)n * n;
   const bool small = is_small(nb * (int64_t)nn);
   #pragma unroll 1
@@ -282,7 +256,7 @@ D void td_zinit(const R *q, size_t qs, R *z, int64_t nb, int n, int P) {
 
 /* w = d scaled back, v = Z row-major; NaN for a flagged matrix. */
 template <class R>
-D void td_out(void *wsp, const R *d, size_t ds, const int *dcx, size_t es,
+NOINLINE void td_out(void *wsp, const R *d, size_t ds, const int *dcx, size_t es,
                                     const R *z, R *w, R *v, int64_t nb, int n, int P) {
   const size_t nn = (size_t)n * n;
   const bool small = is_small(nb * (int64_t)nn);

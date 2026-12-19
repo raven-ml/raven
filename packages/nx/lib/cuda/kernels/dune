@@ -33,9 +33,9 @@
      %{dep:../../gpu/sp_common.h}
      %{dep:../../gpu/sp_block.h}
      %{dep:../../gpu/sp_jacobi.h}
-     %{dep:src/sp_tridiag.cuh}
+     %{dep:../../gpu/sp_tridiag.h}
      %{dep:../../gpu/sp_stedc.h}
-     %{dep:src/sp_bd.cuh}
+     %{dep:../../gpu/sp_bd.h}
      %{dep:../../gpu/sp_eig.h}
      %{dep:src/moves.cu}
      %{dep:src/sort.cu}

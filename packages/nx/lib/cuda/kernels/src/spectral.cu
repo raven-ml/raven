@@ -8,16 +8,20 @@
    spectral.ml plans them, with the contraction's FMA kernels for their
    products.
 
-   sp_jacobi.h (lib/gpu): both extents at most 32, a matrix in shared
-     memory: two-sided cyclic Jacobi (eigh), one-sided (svd).
-   sp_tridiag.cuh, sp_stedc.cuh: eigh past it, xHETRD's blocked
+   The steps are nx.cuda's and nx.amd's alike, in lib/gpu, each library
+   giving them its names (kernels/src/names.h):
+
+   sp_jacobi.h: both extents at most 32, a matrix in shared memory:
+     two-sided cyclic Jacobi (eigh), one-sided (svd).
+   sp_tridiag.h, sp_stedc.h: eigh past it, xHETRD's blocked
      tridiagonalisation, then divide and conquer (xSTEDC, leaves of 32 by
      the Jacobi kernel) or, for values alone, bisection.
-   sp_bd.cuh: svd past it, xGEBD2's bidiagonalisation, then bisection on
+   sp_bd.h: svd past it, xGEBD2's bidiagonalisation, then bisection on
      the Golub-Kahan matrix for values alone, or QR sweeps (xBDSQR)
      recorded by one thread a matrix and applied 8 a pass.
-   sp_eig.h (lib/gpu): eig, one block a matrix: balancing, Hessenberg
-     reduction, Francis QR (xLAHQR) and back substitution (xTREVC3).
+   sp_block.h: the block reflectors both reductions apply (larft).
+   sp_eig.h: eig, one block a matrix: balancing, Hessenberg reduction,
+     Francis QR (xLAHQR) and back substitution (xTREVC3).
 
    Each entry reads its function's parameters from the words of an
    sp_args, in order: an address, an integer, or a size; an iteration's
@@ -33,7 +37,7 @@ namespace nx_spectral {
 #include "sp_jacobi.h"
 #undef NT
 
-#include "sp_tridiag.cuh"
+#include "sp_tridiag.h"
 #undef NB
 
 #include "sp_stedc.h"
@@ -41,7 +45,7 @@ namespace nx_spectral {
 #undef Q
 #undef DL
 
-#include "sp_bd.cuh"
+#include "sp_bd.h"
 #undef S
 #undef G
 #undef ARGS
@@ -105,8 +109,8 @@ template <class T> D void sp_td_vcopy(const sp_args &p) {
   td_vcopy<PARTS>(W(0), W(1), W(2), W(3), W(4), NPARTS);
 }
 
-template <class T> D void sp_td_larft(const sp_args &p) {
-  td_larft<T>(W(0), W(1), W(2), W(3), W(4));
+template <class T> D void sp_larft(const sp_args &p) {
+  larft<T>(W(0), W(1), W(2), W(3), W(4), W(5));
 }
 
 template <class T> D void sp_td_zinit(const sp_args &p) {
@@ -199,10 +203,6 @@ template <class T> D void sp_bd_xinit(const sp_args &p) {
 
 template <class T> D void sp_bd_vcopy(const sp_args &p) {
   bd_vcopy<PARTS>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7), NPARTS);
-}
-
-template <class T> D void sp_bd_larft(const sp_args &p) {
-  bd_larft<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7));
 }
 
 template <class T> D void sp_bd_rank(const sp_args &p) {

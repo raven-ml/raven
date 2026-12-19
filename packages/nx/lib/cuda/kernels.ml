@@ -141,7 +141,7 @@ let kernels =
     ("sp_td_hemv", Spectral_any "td_hemv");
     ("sp_td_diag", Spectral_any "td_diag");
     ("sp_td_vcopy", Spectral_any "td_vcopy");
-    ("sp_td_larft", Spectral_any "td_larft");
+    ("sp_larft", Spectral_any "larft");
     ("sp_td_zinit", Spectral_any "td_zinit");
     ("sp_td_out", Spectral_any "td_out");
     ("sp_dc_leaves", Spectral_real "dc_leaves");
@@ -176,7 +176,6 @@ let kernels =
     ("sp_bd_apply", Spectral_any "bd_apply");
     ("sp_bd_xinit", Spectral_any "bd_xinit");
     ("sp_bd_vcopy", Spectral_any "bd_vcopy");
-    ("sp_bd_larft", Spectral_any "bd_larft");
     ("sp_bd_rank", Spectral_any "bd_rank");
     ("sp_bd_out", Spectral_any "bd_out");
     ("sp_eig_schur_f32", Spectral ("eig_schur", "f32"));

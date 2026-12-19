@@ -178,5 +178,38 @@ NOINLINE void larf_right(const T *v, T tau, int m, int k, T *c, int n) {
   barrier();
 }
 
+/* T of the block reflector I − V T Vᴴ = H(0) ⋯ H(nbk − 1) (xLARFT,
+   forward, columnwise) of [nb] matrices, from G = Vᴴ V, nbk × nbk:
+   T(i, i) = τ_i, T(0:i, i) = −τ_i T(0:i, 0:i) G(0:i, i), T's rows
+   NX_SP_TNB apart. [tm], [g] and [tau] are the first matrix's, each next
+   one's [bytes] on. One block of at least [nbk] threads a matrix:
+   eigh's and svd's panels alike. */
+template <class T>
+D void larft(T *tm, const T *g, const T *tau, int64_t nb, int nbk,
+           size_t bytes) {
+  typedef typename real_of<T>::R R;
+  const size_t per = sp_per(bytes);
+  #pragma unroll 1
+  for (int64_t b = bid_x(); b < nb; b += ngx()) {
+    T *t = (T *)((char *)tm + (size_t)b * per);
+    const T *gb = (const T *)((const char *)g + (size_t)b * per);
+    const T *taub = (const T *)((const char *)tau + (size_t)b * per);
+    #pragma unroll 1
+    for (int i = 0; i < nbk; i++) {
+      int j = tid();
+      T y = elt<T>((R)0);
+      if (j < i) {
+        #pragma unroll 1
+        for (int p = j; p < i; p++) y += t[j * NX_SP_TNB + p] * gb[p * nbk + i];
+        y = -(taub[i] * y);
+      }
+      barrier();
+      if (j < i) t[j * NX_SP_TNB + i] = y;
+      if (j == i) t[i * NX_SP_TNB + i] = taub[i];
+      if (j > i && j < nbk) t[j * NX_SP_TNB + i] = elt<T>((R)0);
+      barrier();
+    }
+  }
+}
 
 #endif

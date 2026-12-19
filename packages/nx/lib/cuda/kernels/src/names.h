@@ -57,6 +57,23 @@ template <class T> using four = T[4];
 #define sp_dc_per nx_sp_dc_per
 #define sp_steps(s) (s)
 
+/* A block reflector's T, its matrices [b] bytes apart. */
+#define sp_per(b) (b)
+
+/* The tridiagonal reduction's: its matrices' workspace bytes. */
+#define sp_td_per nx_sp_td_per
+
+/* The bidiagonal reduction's: its matrices' layout [l] and field [f] of
+   it, and the rotations a matrix may take, [l] K². */
+#define SP_BD_LAYOUT(l, M, K, gc, t, r) nx_sp_bd l = nx_sp_bd_layout(M, K, gc, t, r)
+#define SP_BD(l, f, F) ((l).f)
+#define sp_rotations(l) (l)
+
+/* Lane [l + o]'s [x] at lane l of a warp, l + o < 32, else its own; and
+   lane 0's at every lane. */
+#define lane_down(x, o) __shfl_down_sync(0xffffffffu, x, o)
+#define lane_first(x) __shfl_sync(0xffffffffu, x, 0)
+
 /* A float's and a double's bits and back. */
 #define f32_bits(x) __float_as_uint(x)
 #define f64_bits(x) __double_as_longlong(x)

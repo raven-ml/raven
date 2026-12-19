@@ -124,6 +124,46 @@ D int sp_sweeps(int) { return (int)uniform(staged()[NX_SP_SWEEPS]); }
 #define sp_dc_per(n, r) ((size_t)staged()[NX_SP_PER])
 #define sp_steps(s) ((int)uniform(staged()[NX_SP_STEPS]))
 
+/* A block reflector's T, its matrices NX_SP_PER bytes apart. */
+#define sp_per(b) ((size_t)uniform(staged()[NX_SP_PER]))
+
+/* The tridiagonal reduction's: its matrices' workspace bytes. */
+#define sp_td_per(n, t, r) ((size_t)staged()[NX_SP_PER])
+
+/* The bidiagonal reduction's: its matrices' layout, at the offsets the
+   words give (NX_SP_BD_*), which the host lays out for the call's
+   format, and field [F] of it; the rotations a matrix may take, [l] K²,
+   l 6 but in tests. */
+#define SP_BD_LAYOUT(l, M, K, gc, t, r) const int64_t *l = staged()
+#define SP_BD(l, f, F) ((l)[NX_SP_BD_##F])
+#define sp_rotations(l) ((int)uniform(staged()[NX_SP_ROTATIONS]))
+
+/* Lane [l + o]'s [x] at lane l of a wave, l + o < 32, else its own: the
+   wave's lanes exchange through ds_bpermute, 32 bits at a time. */
+D float lane_down(float x, int o) {
+  const int l = tid() & 31, s = l + o < 32 ? l + o : l;
+  return __builtin_bit_cast(
+      float, __builtin_amdgcn_ds_bpermute(s << 2, __builtin_bit_cast(int, x)));
+}
+D double lane_down(double x, int o) {
+  const int l = tid() & 31, s = l + o < 32 ? l + o : l;
+  const uint64_t b = __builtin_bit_cast(uint64_t, x);
+  const uint32_t lo = __builtin_amdgcn_ds_bpermute(s << 2, (int)(uint32_t)b);
+  const uint32_t hi = __builtin_amdgcn_ds_bpermute(s << 2, (int)(b >> 32));
+  return __builtin_bit_cast(double, ((uint64_t)hi << 32) | lo);
+}
+/* Lane 0's [x], at every lane of the wave. */
+D float lane_first(float x) {
+  return __builtin_bit_cast(
+      float, __builtin_amdgcn_readlane(__builtin_bit_cast(int, x), 0));
+}
+D double lane_first(double x) {
+  const uint64_t b = __builtin_bit_cast(uint64_t, x);
+  const uint32_t lo = __builtin_amdgcn_readlane((int)(uint32_t)b, 0);
+  const uint32_t hi = __builtin_amdgcn_readlane((int)(b >> 32), 0);
+  return __builtin_bit_cast(double, ((uint64_t)hi << 32) | lo);
+}
+
 /* A float's and a double's bits and back. */
 #define f32_bits(x) __builtin_bit_cast(uint32_t, (float)(x))
 #define f64_bits(x) __builtin_bit_cast(uint64_t, (double)(x))

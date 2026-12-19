@@ -7,7 +7,7 @@
    M ≥ K, is reduced to g = Q B Pᴴ, B real upper bidiagonal, by
    Householder reflectors from both sides (xGEBD2), each a few launches
    over every matrix: the reflector (one block per matrix), its product
-   with the trailing matrix (a wave per column, or a work-item per row),
+   with the trailing matrix (a warp per column, or a thread per row),
    the rank-one update (a thread per element).
 
    B's singular values alone come by bisection on the Golub-Kahan matrix
@@ -32,29 +32,30 @@ template <class T> struct bd_ws {
   T *g, *x, *y, *vc, *tm, *gg, *wv, *tauq, *taup;
   R *d, *e, *ub, *vb, *rec, *sc;
   int *sw, *st, cap;
-  /* The views of matrix [b]'s workspace, at the offsets the words give
-     (NX_SP_BD_*), which the host lays out for the call's format. */
-  D bd_ws(void *base, int64_t b, int64_t, int, int, int = 0) {
-    const int64_t *l = staged();
-    char *p = (char *)base + (size_t)b * (size_t)l[NX_SP_BD_PER];
-    g = (T *)(p + l[NX_SP_BD_G]);
-    x = (T *)(p + l[NX_SP_BD_X]);
-    y = (T *)(p + l[NX_SP_BD_Y]);
-    vc = (T *)(p + l[NX_SP_BD_VC]);
-    tm = (T *)(p + l[NX_SP_BD_TM]);
-    gg = (T *)(p + l[NX_SP_BD_GG]);
-    wv = (T *)(p + l[NX_SP_BD_WV]);
-    tauq = (T *)(p + l[NX_SP_BD_TAUQ]);
-    taup = (T *)(p + l[NX_SP_BD_TAUP]);
-    d = (R *)(p + l[NX_SP_BD_D]);
-    e = (R *)(p + l[NX_SP_BD_E]);
-    ub = (R *)(p + l[NX_SP_BD_UB]);
-    vb = (R *)(p + l[NX_SP_BD_VB]);
-    rec = (R *)(p + l[NX_SP_BD_REC]);
-    sc = (R *)(p + l[NX_SP_BD_SC]);
-    sw = (int *)(p + l[NX_SP_BD_SW]);
-    st = (int *)(p + l[NX_SP_BD_ST]);
-    cap = (int)l[NX_SP_BD_CAP];
+  /* The views of matrix [b]'s workspace, laid out for the call's format,
+     [t] an element's bytes: a step of reals alone takes its format's
+     workspace as T = R. */
+  D bd_ws(void *base, int64_t b, int64_t M, int K, int gc, int t = sizeof(T)) {
+    SP_BD_LAYOUT(l, M, K, gc, t, sizeof(R));
+    char *p = (char *)base + (size_t)b * (size_t)SP_BD(l, per, PER);
+    g = (T *)(p + SP_BD(l, g, G));
+    x = (T *)(p + SP_BD(l, x, X));
+    y = (T *)(p + SP_BD(l, y, Y));
+    vc = (T *)(p + SP_BD(l, vc, VC));
+    tm = (T *)(p + SP_BD(l, tm, TM));
+    gg = (T *)(p + SP_BD(l, gg, GG));
+    wv = (T *)(p + SP_BD(l, wv, WV));
+    tauq = (T *)(p + SP_BD(l, tauq, TAUQ));
+    taup = (T *)(p + SP_BD(l, taup, TAUP));
+    d = (R *)(p + SP_BD(l, d, D));
+    e = (R *)(p + SP_BD(l, e, E));
+    ub = (R *)(p + SP_BD(l, ub, UB));
+    vb = (R *)(p + SP_BD(l, vb, VB));
+    rec = (R *)(p + SP_BD(l, rec, REC));
+    sc = (R *)(p + SP_BD(l, sc, SC));
+    sw = (int *)(p + SP_BD(l, sw, SW));
+    st = (int *)(p + SP_BD(l, st, ST));
+    cap = (int)SP_BD(l, cap, CAP);
   }
 };
 
@@ -64,7 +65,7 @@ template <class T> struct bd_ws {
 /* Stage: g from a (m × n, row-major), aᴴ where a is wide, scaled by a
    power of 2 into nx.cpu's range; 0 and flagged where a is not finite. */
 template <class R>
-D void bd_stage(const R *a, ARGS, int64_t m, int64_t n, int P) {
+NOINLINE void bd_stage(const R *a, ARGS, int64_t m, int64_t n, int P) {
   static SHARED R sh[256];
   const R small = sqrt(lim<R>::tiny()) / (2 * lim<R>::eps());
   const size_t mn = (size_t)m * n;
@@ -214,7 +215,7 @@ template <class T> D void bd_updr(ARGS, int c) {
 /* The Golub-Kahan tridiagonal of B for bisection: zero diagonal and
    d0, e0, d1, … below it, 2K of each per matrix. */
 template <class T>
-D void bd_tgk(ARGS, typename real_of<T>::R *dt, typename real_of<T>::R *et,
+NOINLINE void bd_tgk(ARGS, typename real_of<T>::R *dt, typename real_of<T>::R *et,
                                     int t) {
   const int n2 = 2 * K;
   const bool small = is_small(nb * n2);
@@ -232,7 +233,7 @@ D void bd_tgk(ARGS, typename real_of<T>::R *dt, typename real_of<T>::R *et,
 /* The values alone: σ_j the eigenvalue K − 1 − j above K of the
    Golub-Kahan matrix, from [lam] (ascending, K per matrix). */
 template <class T>
-D void bd_values(ARGS, const typename real_of<T>::R *lam,
+NOINLINE void bd_values(ARGS, const typename real_of<T>::R *lam,
                  typename real_of<T>::R *s, int t) {
   typedef typename real_of<T>::R R;
   #pragma unroll 1
@@ -363,7 +364,7 @@ template <class R> D void lartg(R f, R g, R *c, R *s, R *r) {
 
 /* The QR iteration's start: U_B = V_B = I, the threshold below which an
    e is negligible (xBDSQR). One block per matrix. */
-template <class T> D void bd_ginit(ARGS, int t) {
+template <class T> NOINLINE void bd_ginit(ARGS, int t) {
   typedef typename real_of<T>::R R;
   const R eps = lim<R>::eps(), tiny = lim<R>::tiny();
   #pragma unroll 1
@@ -399,12 +400,13 @@ template <class T> D void bd_ginit(ARGS, int t) {
 /* Generate: xBDSQR's sweeps on B, each chasing its bulge down, recorded
    (rotations at k in [ll, m) of the right, then left, factor), until the
    records are full or B is diagonal; a sweep records a rotation at least,
-   so the sweeps fit as the records do. One block per matrix, its thread 0
-   working; the state carries over to the next launch. */
-template <class T> D void bd_gen(ARGS) {
+   so the sweeps fit as the records do. A matrix fails past [l] K²
+   rotations, l 6 but in tests (NX_SP_ROTATIONS). One block per matrix,
+   its thread 0 working; the state carries over to the next launch. */
+template <class T> D void bd_gen(ARGS, int l) {
   typedef typename real_of<T>::R R;
   const R eps = lim<R>::eps();
-  /* d and e in LDS where they fit: the iteration is one
+  /* d and e in shared memory where they fit: the iteration is one
      dependent chain, and each step reads them. */
   extern SHARED __attribute__((aligned(16))) unsigned char smem[];
   const bool fits = 2 * (size_t)K * sizeof(R) <= 48 * 1024;
@@ -425,7 +427,7 @@ template <class T> D void bd_gen(ARGS) {
     int m = st[NX_SP_ST_M], iter = st[NX_SP_ST_ITER], sweeps = st[NX_SP_ST_SWEEPS],
         oldll = st[NX_SP_ST_OLDLL], oldm = st[NX_SP_ST_OLDM];
     int nsw = 0, nrec = 0;
-    const int maxit = (int)uniform(staged()[NX_SP_ROTATIONS]) * K;
+    const int maxit = sp_rotations(l) * K;
     bool full = false, fail = false;
     while (m > 0) {
       if (iter >= K) {
@@ -551,7 +553,7 @@ template <class T> D void bd_gen(ARGS) {
    at stage t sweep s rotates columns t − s and t − s + 1, so that a row's
    S + 1 columns in flight stay in registers and each column is read and
    written once a pass. */
-template <class T> D void bd_apply(ARGS, int t) {
+template <class T> NOINLINE void bd_apply(ARGS, int t) {
   typedef typename real_of<T>::R R;
   const int64_t rows = 2 * (int64_t)K;
   const bool small = is_small(nb * rows);
@@ -603,7 +605,7 @@ template <class T> D void bd_apply(ARGS, int t) {
 }
 
 /* X = [U_B 0; 0 I] (M × gc) and Y = V_B, in T, for the reflectors. */
-template <class R> D void bd_xinit(ARGS, int P) {
+template <class R> NOINLINE void bd_xinit(ARGS, int P) {
   const int64_t per = (int64_t)M * gc + (int64_t)K * K;
   const bool small = is_small(nb * per);
   #pragma unroll 1
@@ -631,7 +633,7 @@ template <class R> D void bd_xinit(ARGS, int P) {
 /* The panel's reflectors, zeros above their units, row-major into Vc:
    side 0 the left ones (rows j0…M), side 1 the right ones (rows
    j0+1…K). */
-template <class R> D void bd_vcopy(ARGS, int j0, int nbk, int side, int P) {
+template <class R> NOINLINE void bd_vcopy(ARGS, int j0, int nbk, int side, int P) {
   const int64_t rows = side ? K - j0 - 1 : M - j0;
   const int64_t per = rows * nbk;
   const bool small = is_small(nb * per);
@@ -660,7 +662,7 @@ template <class R> D void bd_vcopy(ARGS, int j0, int nbk, int side, int P) {
 
 /* The order: singular values |d| descending, ties by index, rank and its
    inverse into the records (spent by now), as ints. */
-template <class T> D void bd_rank(ARGS, int t) {
+template <class T> NOINLINE void bd_rank(ARGS, int t) {
   const bool small = is_small(nb * K);
   #pragma unroll 1
   for (int64_t q = (int64_t)bid_x() * nthr() + tid(); q < nb * K;
@@ -669,8 +671,8 @@ template <class T> D void bd_rank(ARGS, int t) {
     int j = (int)split(b, K, small);
     typedef typename bd_ws<T>::R R;
     bd_ws<T> ws(wsp, b, M, K, gc, t);
-    /* NaN ranks last: the ranks stay a permutation, so bd_out writes
-       every s of a failed matrix. */
+    /* NaN ranks last, by index: the ranks stay a permutation, so bd_out
+       writes every s of a failed matrix. */
     int rank = 0;
     const R dj = fabs(ws.d[j]);
     const bool nan_j = dj != dj;
@@ -686,10 +688,10 @@ template <class T> D void bd_rank(ARGS, int t) {
 }
 
 /* s, u and vh: tall, u = X and vh = Yᴴ; wide, u = Y and vh = Xᴴ, columns
-   of X and Y in the order, Y's signed by d's; NaN for a flagged or
-   failed matrix. */
+   of X and Y in the order, Y's signed by d's; NaN for a flagged, failed
+   or unfinished matrix. */
 template <class R>
-D void bd_out(ARGS, R *s, R *u, R *vh, int64_t m, int64_t n, int uc, int vr,
+NOINLINE void bd_out(ARGS, R *s, R *u, R *vh, int64_t m, int64_t n, int uc, int vr,
                                     int P) {
   const bool wide = m < n;
   const int64_t nu = (int64_t)m * uc, nv = (int64_t)vr * n, per = K + nu + nv;

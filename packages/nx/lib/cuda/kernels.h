@@ -158,7 +158,7 @@
   X(sp_td_hemv, SPECTRAL_ANY, td_hemv)                                     \
   X(sp_td_diag, SPECTRAL_ANY, td_diag)                                     \
   X(sp_td_vcopy, SPECTRAL_ANY, td_vcopy)                                   \
-  X(sp_td_larft, SPECTRAL_ANY, td_larft)                                   \
+  X(sp_larft, SPECTRAL_ANY, larft)                                         \
   X(sp_td_zinit, SPECTRAL_ANY, td_zinit)                                   \
   X(sp_td_out, SPECTRAL_ANY, td_out)                                       \
   X(sp_dc_leaves, SPECTRAL_REAL, dc_leaves)                                \
@@ -193,7 +193,6 @@
   X(sp_bd_apply, SPECTRAL_ANY, bd_apply)                                   \
   X(sp_bd_xinit, SPECTRAL_ANY, bd_xinit)                                   \
   X(sp_bd_vcopy, SPECTRAL_ANY, bd_vcopy)                                   \
-  X(sp_bd_larft, SPECTRAL_ANY, bd_larft)                                   \
   X(sp_bd_rank, SPECTRAL_ANY, bd_rank)                                     \
   X(sp_bd_out, SPECTRAL_ANY, bd_out)                                       \
   X(sp_eig_schur_f32, SPECTRAL, eig_schur, f32)                            \

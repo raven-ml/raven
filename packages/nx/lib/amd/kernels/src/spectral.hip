@@ -8,16 +8,20 @@
    spectral.ml plans them, with the contraction's products (contract.hip)
    between them.
 
-   sp_jacobi.h (lib/gpu): both extents at most 32, a matrix in LDS:
+   The steps are nx.cuda's and nx.amd's alike, in lib/gpu, each library
+   giving them its names (kernels/src/names.h):
+
+   sp_jacobi.h: both extents at most 32, a matrix in shared memory:
      two-sided cyclic Jacobi (eigh), one-sided (svd).
    sp_tridiag.h, sp_stedc.h: eigh past it, xHETRD's blocked
      tridiagonalisation, then divide and conquer (xSTEDC, leaves of 32 by
      the Jacobi kernel) or, for values alone, bisection.
    sp_bd.h: svd past it, xGEBD2's bidiagonalisation, then bisection on
      the Golub-Kahan matrix for values alone, or QR sweeps (xBDSQR)
-     recorded by one work-item a matrix and applied 8 a pass.
-   sp_eig.h (lib/gpu): eig, one group a matrix: balancing, Hessenberg
-     reduction, Francis QR (xLAHQR) and back substitution (xTREVC3).
+     recorded by one thread a matrix and applied 8 a pass.
+   sp_block.h: the block reflectors both reductions apply (larft).
+   sp_eig.h: eig, one block a matrix: balancing, Hessenberg reduction,
+     Francis QR (xLAHQR) and back substitution (xTREVC3).
 
    Each entry reads its step's parameters from words [0, NX_SP_FMT) in
    order: an address, an integer, or a size. */
@@ -46,39 +50,6 @@ namespace nx_spectral {
 
 #include "sp_eig.h"
 #undef KEXSH
-
-/* T of the block reflector I − V T Vᴴ = H(0) ⋯ H(nbk − 1) (xLARFT,
-   forward, columnwise) of [nb] matrices, from G = Vᴴ V, nbk × nbk:
-   T(i, i) = τ_i, T(0:i, i) = −τ_i T(0:i, 0:i) G(0:i, i), T's rows
-   NX_SP_TNB apart. [tm], [g] and [tau] are the first matrix's, each next
-   one's NX_SP_PER bytes on. One group of at least [nbk] work-items a
-   matrix: eigh's and svd's panels alike. */
-template <class T>
-D void larft(T *tm, const T *g, const T *tau, int64_t nb, int nbk) {
-  typedef typename real_of<T>::R R;
-  const size_t per = (size_t)uniform(staged()[NX_SP_PER]);
-  #pragma unroll 1
-  for (int64_t b = bid_x(); b < nb; b += ngx()) {
-    T *t = (T *)((char *)tm + (size_t)b * per);
-    const T *gb = (const T *)((const char *)g + (size_t)b * per);
-    const T *taub = (const T *)((const char *)tau + (size_t)b * per);
-    #pragma unroll 1
-    for (int i = 0; i < nbk; i++) {
-      int j = tid();
-      T y = elt<T>((R)0);
-      if (j < i) {
-        #pragma unroll 1
-        for (int p = j; p < i; p++) y += t[j * NX_SP_TNB + p] * gb[p * nbk + i];
-        y = -(taub[i] * y);
-      }
-      barrier();
-      if (j < i) t[j * NX_SP_TNB + i] = y;
-      if (j == i) t[i * NX_SP_TNB + i] = taub[i];
-      if (j > i && j < nbk) t[j * NX_SP_TNB + i] = elt<T>((R)0);
-      barrier();
-    }
-  }
-}
 
 /* x[z] = the r x c identity's first rows and columns: an svd's unitary
    factors where k = 0. */
@@ -138,7 +109,7 @@ template <class T> D void sp_td_vcopy(const int64_t *p) {
 }
 
 template <class T> D void sp_larft(const int64_t *p) {
-  larft<T>(W(0), W(1), W(2), W(3), W(4));
+  larft<T>(W(0), W(1), W(2), W(3), W(4), 0);
 }
 
 template <class T> D void sp_td_zinit(const int64_t *p) {
@@ -220,7 +191,7 @@ template <class T> D void sp_bd_ginit(const int64_t *p) {
 }
 
 template <class T> D void sp_bd_gen(const int64_t *p) {
-  bd_gen<T>(W(0), W(1), W(2), W(3), W(4));
+  bd_gen<T>(W(0), W(1), W(2), W(3), W(4), 0);
 }
 
 template <class T> D void sp_bd_apply(const int64_t *p) {
