@@ -185,7 +185,7 @@ let on_host_exchange = Host_code.on_exchange
 let on_drain = Memory.on_drain
 let set_cache_epoch = Memory.set_epoch
 let open_timeouts = Dev.open_timeouts
-let x86_levels = Cpu.x86_levels
+let runs_arch = Cpu.runs
 
-let x86_level ~ecx1 ~ebx7 ~ecx81 ~xcr0 =
-  Cpu.x86_level { ecx1; ebx7; ecx81; xcr0 }
+let x86_arch ~ecx1 ~ebx7 ~ecx7 ~eax7_1 ~ecx81 ~xcr0 =
+  Cpu.x86_arch { ecx1; ebx7; ecx7; eax7_1; ecx81; xcr0 }

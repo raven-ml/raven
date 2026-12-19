@@ -87,25 +87,45 @@ __attribute__((noinline)) static void v4(void) {
   __asm__ volatile("vzeroupper" ::: "xmm0", "xmm1", "xmm2");
 }
 
-/* The instructions of the levels above the baseline up to [n], an index of
-   the psABI's levels. */
-static int levels(int n) {
+/* AVX-VNNI's and AVX512_VNNI's forms of one instruction. */
+__attribute__((noinline)) static void avxvnni(void) {
+  __asm__ volatile("%{vex%} vpdpbusd %%ymm1, %%ymm2, %%ymm0"
+                   :::"xmm0", "xmm1", "xmm2");
+  __asm__ volatile("vzeroupper" ::: "xmm0", "xmm1", "xmm2");
+}
+
+__attribute__((noinline)) static void avx512vnni(void) {
+  __asm__ volatile("vpdpbusd %%zmm1, %%zmm2, %%zmm0"
+                   :::"xmm0", "xmm1", "xmm2");
+  __asm__ volatile("vzeroupper" ::: "xmm0", "xmm1", "xmm2");
+}
+
+/* The instructions of the levels above the baseline up to [code mod 4], an
+   index of the psABI's levels, with AVX-VNNI's where [code] holds 4 and
+   AVX512_VNNI's where it holds 8. */
+static int x86(int code) {
+  int n = code & 3;
   if (n >= 1) v2();
   if (n >= 2 && !v3()) return BSR;
   if (n >= 3) v4();
+  if (code & 4) avxvnni();
+  if (code & 8) avx512vnni();
   return 0;
 }
 
 /* The status of a child that runs the instructions of the levels up to
-   [level] ([child]). */
-value rig_test_runs_level(value level) {
-  return Val_int(child(levels, Int_val(level)));
+   [level] and of the features ([child]). */
+value rig_test_runs_x86(value level, value vnni, value vnni512) {
+  return Val_int(child(x86, Int_val(level) | (Bool_val(vnni) << 2) |
+                                (Bool_val(vnni512) << 3)));
 }
 
 #else
 
-value rig_test_runs_level(value level) {
+value rig_test_runs_x86(value level, value vnni, value vnni512) {
   (void)level;
+  (void)vnni;
+  (void)vnni512;
   return Val_int(-1);
 }
 

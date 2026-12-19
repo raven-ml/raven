@@ -2371,35 +2371,42 @@ let extreme_law e =
   in
   raises_match ~msg:"load raises" broken (fun () -> G.load t [| d |])
 
-(* A device runs code of its own arch, and a device of an x86-64 level the code
-   of each level below it: "the levels are cumulative" (x86-64 psABI, §3.1.1).
-   An arm64 arch, "arm64" with features after a "+", as in "arm64+fp16", runs
-   arm64 code whose features are all among its own: "dependent features are all
-   available" (ACLE, "Function Multi Versioning", "Selection"). Code of another
-   arch, of a level above, of a feature the device lacks, or of another family
-   is refused. Another arch that holds a "+", as AMD's target IDs do
-   ("gfx90a:xnack+"), runs only its own code. *)
-let x86_levels = [ "x86-64"; "x86-64-v2"; "x86-64-v3"; "x86-64-v4" ]
-
-let arm64s =
+(* A device runs code of its own arch, and a host that of each arch of its
+   instruction set whose level is at most its own, "the levels are cumulative"
+   (x86-64 psABI, §3.1.1), and whose features, each after a "+", are all among
+   its own, "dependent features are all available" (ACLE, "Function Multi
+   Versioning", "Selection"). Code of another arch, of a level above, of a
+   feature the device lacks, or of another family is refused. Another arch that
+   holds a "+", as AMD's target IDs do ("gfx90a:xnack+"), runs only its own
+   code. *)
+let hosts =
   [
-    ("arm64", []);
-    ("arm64+fp16", [ "fp16" ]);
-    ("arm64+bf16+fp16", [ "bf16"; "fp16" ]);
+    ("x86-64", (`X86 1, []));
+    ("x86-64-v2", (`X86 2, []));
+    ("x86-64-v3", (`X86 3, []));
+    ("x86-64-v3+avxvnni", (`X86 3, [ "avxvnni" ]));
+    ("x86-64-v4", (`X86 4, []));
+    ("x86-64-v4+avx512vnni", (`X86 4, [ "avx512vnni" ]));
+    ("x86-64-v4+avx512vnni+avxvnni", (`X86 4, [ "avx512vnni"; "avxvnni" ]));
+    ("arm64", (`Arm64, []));
+    ("arm64+fp16", (`Arm64, [ "fp16" ]));
+    ("arm64+bf16+fp16", (`Arm64, [ "bf16"; "fp16" ]));
   ]
 
 let archs =
-  x86_levels @ List.map fst arm64s
-  @ [ "gfx1201"; "gfx90a:xnack"; "gfx90a:xnack+"; "polled" ]
+  List.map fst hosts @ [ "gfx1201"; "gfx90a:xnack"; "gfx90a:xnack+"; "polled" ]
 
 let runs ~device code =
-  let level a = List.find_index (String.equal a) x86_levels in
-  match (level device, level code) with
-  | Some d, Some c -> c <= d
-  | _ -> (
-      match (List.assoc_opt device arm64s, List.assoc_opt code arm64s) with
-      | Some has, Some needs -> List.for_all (fun f -> List.mem f has) needs
-      | _ -> String.equal device code)
+  match (List.assoc_opt device hosts, List.assoc_opt code hosts) with
+  | Some (level, has), Some (level', needs) ->
+      let at_most =
+        match (level', level) with
+        | `X86 n, `X86 m -> n <= m
+        | `Arm64, `Arm64 -> true
+        | _ -> false
+      in
+      at_most && List.for_all (fun f -> List.mem f has) needs
+  | _ -> String.equal device code
 
 let of_arch =
   let opened = Hashtbl.create 8 in

@@ -303,27 +303,33 @@ value caml_rig_arm64_fp16(value unit) {
 #endif
 }
 
-/* The words that the x86-64 psABI's levels read ([cpu.ml]): CPUID.01H:ECX,
-   CPUID.07H.00H:EBX, CPUID.80000001H:ECX and the low half of XCR0, each 0
-   where the processor has no such leaf. XGETBV runs only where
+/* The words that state an x86-64 processor's level and features ([cpu.ml]):
+   CPUID.01H:ECX, CPUID.07H.00H:EBX and ECX, CPUID.07H.01H:EAX,
+   CPUID.80000001H:ECX and the low half of XCR0, each 0 where the processor
+   has no such leaf. XGETBV runs only where
    CPUID.01H:ECX.OSXSAVE[27] is 1, which enables it (Intel SDM vol. 1, §14.3),
-   and XCR0 is 0 otherwise. All four are 0 off x86-64. */
+   and XCR0 is 0 otherwise. All are 0 off x86-64. */
 value caml_rig_x86_words(value unit) {
   (void)unit;
-  uint32_t w[4] = {0, 0, 0, 0};
+  uint32_t w[6] = {0};
 #if defined(__x86_64__)
   unsigned a, b, c, d;
   if (__get_cpuid(1, &a, &b, &c, &d)) w[0] = c;
-  if (__get_cpuid_count(7, 0, &a, &b, &c, &d)) w[1] = b;
-  if (__get_cpuid(0x80000001, &a, &b, &c, &d)) w[2] = c;
+  if (__get_cpuid_count(7, 0, &a, &b, &c, &d)) {
+    w[1] = b;
+    w[2] = c;
+    /* EAX is the greatest subleaf. */
+    if (a >= 1 && __get_cpuid_count(7, 1, &a, &b, &c, &d)) w[3] = a;
+  }
+  if (__get_cpuid(0x80000001, &a, &b, &c, &d)) w[4] = c;
   if ((w[0] >> 27) & 1) {
     unsigned lo, hi;
     __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
     (void)hi;
-    w[3] = lo;
+    w[5] = lo;
   }
 #endif
-  value words = caml_alloc_tuple(4);
-  for (int i = 0; i < 4; i++) Store_field(words, i, Val_long((intnat)w[i]));
+  value words = caml_alloc_tuple(6);
+  for (int i = 0; i < 6; i++) Store_field(words, i, Val_long((intnat)w[i]));
   return words;
 }

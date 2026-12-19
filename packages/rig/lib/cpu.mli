@@ -4,25 +4,31 @@
   ---------------------------------------------------------------------------*)
 
 (** The host's processor: the arch {!Rig.host} states ({!Rig.arch}), from the
-    instruction set this code is compiled for and, on x86-64, the CPUID and
-    XCR0 words the x86-64 psABI's levels read, and on arm64 the features the
-    system states. *)
+    instruction set this code is compiled for, the CPUID and XCR0 words of an
+    x86-64 processor, and the features an arm64 host's system states. *)
 
 val host_arch : string
 (** [host_arch] is this machine's host's {!Rig.arch}, read when rig starts. *)
 
 val instruction_set : string -> string
-(** [instruction_set arch] is ["x86_64"] for a level of {!x86_levels},
-    ["arm64"] for an arm64 arch, as ["arm64+fp16"], and [arch] for any
-    other. *)
+(** [instruction_set arch] is ["x86_64"] for an x86-64 arch, as
+    ["x86-64-v3+avxvnni"], ["arm64"] for an arm64 arch, as ["arm64+fp16"], and
+    [arch] for any other. *)
 
-val x86_levels : string list
-(** [x86_levels] is the x86-64 psABI's levels, in order. *)
+val runs : arch:string -> string -> bool
+(** [runs ~arch code] is [true] iff a processor of arch [arch] runs code
+    compiled for the arch [code]: its own, and of its own instruction set that
+    of a level at most its own whose features are all among its own. *)
 
-type words = { ecx1 : int; ebx7 : int; ecx81 : int; xcr0 : int }
-(** The type for the words the levels read: CPUID.01H:ECX, CPUID.07H.00H:EBX,
-    CPUID.80000001H:ECX and XCR0. *)
+type words = {
+  ecx1 : int;  (** CPUID.01H:ECX. *)
+  ebx7 : int;  (** CPUID.07H.00H:EBX. *)
+  ecx7 : int;  (** CPUID.07H.00H:ECX. *)
+  eax7_1 : int;  (** CPUID.07H.01H:EAX. *)
+  ecx81 : int;  (** CPUID.80000001H:ECX. *)
+  xcr0 : int;  (** XCR0. *)
+}
+(** The type for the words that state an x86-64 processor's features. *)
 
-val x86_level : words -> string
-(** [x86_level w] is the highest level of {!x86_levels} whose features, and
-    those of the levels below it, [w] states. *)
+val x86_arch : words -> string
+(** [x86_arch w] is the {!Rig.arch} of an x86-64 host whose words are [w]. *)

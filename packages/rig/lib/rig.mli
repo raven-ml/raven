@@ -237,35 +237,42 @@ val pp : Format.formatter -> t -> unit
 val arch : t -> string
 (** [arch d] names the code [d]'s processor runs. For a driver's device it is
     the processor as its driver names it, such as ["gfx1100"], ["sm_89"] or
-    ["Apple7"]. For a host it is a level of its instruction set: on x86-64 the
-    highest level of the x86-64 psABI whose features the processor has and whose
-    registers the system enables (XCR0), ["x86-64"], ["x86-64-v2"],
-    ["x86-64-v3"] or ["x86-64-v4"], each level running the code of those below
-    it; on arm64 ["arm64"], the base architecture with floating point and
-    Advanced SIMD, followed by each feature rig reads that the system states the
-    processor has, after a [+] and in lexicographic order. rig reads one,
-    [fp16], half-precision arithmetic in floating point and Advanced SIMD
-    (FEAT_FP16), from macOS's [hw.optional.arm.FEAT_FP16] alone: ["arm64+fp16"]
-    on an M1, and an arm64 host on another system is ["arm64"], with no
-    features. An arm64 arch runs the code of each arm64 arch whose features are
-    among its own. On another instruction set rig knows it is the set's name as
-    Linux's [uname] gives it, with no level or features: ["ppc64le"], ["ppc64"],
-    ["s390x"], ["riscv64"] or ["loongarch64"], and [""] on one it does not know.
-    It is the host's for a {!software} device, whose code is the host's, [""]
-    for an io device, and for a device of another machine that machine's.
+    ["Apple7"]. For a host it is a level of its instruction set, followed by each
+    feature past it that rig reads and the processor has, after a [+] and in
+    lexicographic order. A host runs the code of each arch of its instruction
+    set whose level is at most its own and whose features are among its own.
+
+    On x86-64 the level is the highest of the x86-64 psABI whose features the
+    processor has and whose registers the system enables (XCR0), ["x86-64"],
+    ["x86-64-v2"], ["x86-64-v3"] or ["x86-64-v4"], and the features are the dot
+    products of bytes and 16-bit integers, [avx512vnni] (AVX512_VNNI, past
+    [x86-64-v4] alone) and [avxvnni] (AVX-VNNI): ["x86-64-v3+avxvnni"] on an
+    Arrow Lake.
+
+    On arm64 the level is ["arm64"], the base architecture with floating point
+    and Advanced SIMD, and the one feature [fp16], half-precision arithmetic in
+    both (FEAT_FP16), read from macOS's [hw.optional.arm.FEAT_FP16] alone:
+    ["arm64+fp16"] on an M1, and ["arm64"] on another system.
+
+    On another instruction set rig knows it is the set's name as Linux's [uname]
+    gives it, with no level or features: ["ppc64le"], ["ppc64"], ["s390x"],
+    ["riscv64"] or ["loongarch64"], and [""] on one it does not know. It is the
+    host's for a {!software} device, whose code is the host's, [""] for an io
+    device, and for a device of another machine that machine's.
 
     The x86-64 psABI,
     {{:https://gitlab.com/x86-psABIs/x86-64-ABI}System V Application Binary
     Interface, AMD64 Architecture Processor Supplement}, §3.1.1, table
-    "Micro-Architecture Levels". The
+    "Micro-Architecture Levels". Intel's SDM, vol. 1, §14.3.2 and §15.4, for the
+    features past them. The
     {{:https://github.com/ARM-software/acle}Arm C Language Extensions},
     "Function Multi Versioning", which names FEAT_FP16 [fp16] and writes
     features in lexicographic order. *)
 
 val instruction_set : t -> string
 (** [instruction_set d] is the instruction set of [d]'s {!arch}: ["x86_64"]
-    for a level of x86-64, ["arm64"] for an arm64 arch, and the arch itself
-    for any other. *)
+    for an x86-64 arch, ["arm64"] for an arm64 arch, and the arch itself for any
+    other. *)
 
 val bus : t -> string option
 (** [bus d] is the bus address of [d]'s PCI function on its machine, such as
@@ -3053,11 +3060,19 @@ val open_timeouts : unit -> int
     machine ({!close}). For rig's tests, which tell a wait an open's end woke
     from one the period ended. *)
 
-val x86_levels : string list
-(** [x86_levels] is the x86-64 psABI's levels, in order, as {!arch} names
-    them. *)
+val runs_arch : arch:string -> string -> bool
+(** [runs_arch ~arch code] is [true] iff a device of arch [arch] runs code
+    compiled for the arch [code], as {!arch} says. *)
 
-val x86_level : ecx1:int -> ebx7:int -> ecx81:int -> xcr0:int -> string
-(** [x86_level ~ecx1 ~ebx7 ~ecx81 ~xcr0] is the {!arch} of an x86-64 host
-    whose CPUID.01H:ECX, CPUID.07H.00H:EBX and CPUID.80000001H:ECX are
-    [ecx1], [ebx7] and [ecx81], and whose XCR0 is [xcr0]. *)
+val x86_arch :
+  ecx1:int ->
+  ebx7:int ->
+  ecx7:int ->
+  eax7_1:int ->
+  ecx81:int ->
+  xcr0:int ->
+  string
+(** [x86_arch ~ecx1 ~ebx7 ~ecx7 ~eax7_1 ~ecx81 ~xcr0] is the {!arch} of an
+    x86-64 host whose CPUID.01H:ECX, CPUID.07H.00H:EBX and ECX, CPUID.07H.01H:EAX
+    and CPUID.80000001H:ECX are [ecx1], [ebx7], [ecx7], [eax7_1] and [ecx81],
+    and whose XCR0 is [xcr0]. *)

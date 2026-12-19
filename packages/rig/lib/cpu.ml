@@ -17,6 +17,10 @@
    has. CPUID's bits are those the SDM's detection procedures name (vol. 1,
    chapters 5 and 12 to 15; vol. 2A, CMPXCHG8B/CMPXCHG16B).
 
+   The level is followed by each feature of [extensions] the processor has past
+   it, as an arm64 arch is by its own: "x86-64-v3+avxvnni". A feature takes the
+   registers of a level, and is stated from that level up.
+
    An arm64 host's arch is "arm64" followed by each optional feature the
    system states, after a "+" and in lexicographic order, with the names of
    ACLE's "Function Multi Versioning" ("Mapping"), whose mangling says
@@ -29,16 +33,31 @@
 external instruction_set_here : unit -> string = "caml_rig_instruction_set"
 external arm64_fp16 : unit -> bool = "caml_rig_arm64_fp16"
 
-type words = { ecx1 : int; ebx7 : int; ecx81 : int; xcr0 : int }
+type words = {
+  ecx1 : int;
+  ebx7 : int;
+  ecx7 : int;
+  eax7_1 : int;
+  ecx81 : int;
+  xcr0 : int;
+}
 
 external x86_words : unit -> words = "caml_rig_x86_words"
 
 (* A feature, by the word and bit that state it. *)
-type feature = Ecx1 of int | Ebx7 of int | Ecx81 of int | Xcr0 of int
+type feature =
+  | Ecx1 of int
+  | Ebx7 of int
+  | Ecx7 of int
+  | Eax7_1 of int
+  | Ecx81 of int
+  | Xcr0 of int
 
 let has w = function
   | Ecx1 b -> (w.ecx1 lsr b) land 1 = 1
   | Ebx7 b -> (w.ebx7 lsr b) land 1 = 1
+  | Ecx7 b -> (w.ecx7 lsr b) land 1 = 1
+  | Eax7_1 b -> (w.eax7_1 lsr b) land 1 = 1
   | Ecx81 b -> (w.ecx81 lsr b) land 1 = 1
   | Xcr0 b -> (w.xcr0 lsr b) land 1 = 1
 
@@ -86,21 +105,47 @@ let table =
 
 let x86_levels = baseline :: List.map fst table
 
-let x86_level w =
-  let rec highest level = function
+(* The features past the levels, in lexicographic order, each with the level
+   whose registers it takes (Intel SDM vol. 1, §14.3.2 and §15.4) and its
+   bit. *)
+let extensions =
+  [ ("avx512vnni", "x86-64-v4", Ecx7 11); ("avxvnni", "x86-64-v3", Eax7_1 4) ]
+
+let x86_arch w =
+  let rec highest levels = function
     | (next, features) :: above when List.for_all (has w) features ->
-        highest next above
-    | _ -> level
+        highest (next :: levels) above
+    | _ -> levels
   in
-  highest baseline table
+  let levels = highest [ baseline ] table in
+  let stated (name, level, feature) =
+    if List.mem level levels && has w feature then Some name else None
+  in
+  String.concat "+" (List.hd levels :: List.filter_map stated extensions)
+
+let parts arch =
+  let named = String.split_on_char '+' arch in
+  let name = List.hd named and features = List.tl named in
+  match List.find_index (String.equal name) x86_levels with
+  | Some level -> Some ("x86_64", level, features)
+  | None when name = "arm64" -> Some (name, 0, features)
+  | None -> None
 
 let instruction_set arch =
-  if List.mem arch x86_levels then "x86_64"
-  else if String.starts_with ~prefix:"arm64+" arch then "arm64"
-  else arch
+  match parts arch with Some (isa, _, _) -> isa | None -> arch
+
+(* "The levels are cumulative" (x86-64 psABI, §3.1.1), and code runs where its
+   "dependent features are all available" (ACLE, "Function Multi Versioning",
+   "Selection"). *)
+let runs ~arch code =
+  match (parts arch, parts code) with
+  | Some (isa, level, has), Some (isa', level', needs) ->
+      isa = isa' && level' <= level
+      && List.for_all (fun f -> List.mem f has) needs
+  | _ -> arch = code
 
 let host_arch =
   match instruction_set_here () with
-  | "x86_64" -> x86_level (x86_words ())
+  | "x86_64" -> x86_arch (x86_words ())
   | "arm64" when arm64_fp16 () -> "arm64+fp16"
   | isa -> isa
