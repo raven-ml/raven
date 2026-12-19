@@ -900,7 +900,9 @@ let hosted ~device (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) ~results l =
     List.fold_left ( * ) 1 (List.map extent (Lower_arith.dims dt s))
   in
   let storage (dt, s) =
-    Ops.new_buffer device (Int.max 1 (numel dt s)) (Lower_arith.dtype dt)
+    Shape.alloc ~device
+      [ Ops.Int (Int.max 1 (numel dt s)) ]
+      (Lower_arith.dtype dt)
   in
   let operand (P.Any x) =
     let dt = D.Any (Nx.dtype x) and s = Nx.shape x in
@@ -911,7 +913,7 @@ let hosted ~device (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) ~results l =
   in
   let arrays = List.map operand xs @ List.map storage results in
   let given = List.length xs and last = List.length arrays in
-  let ran = Ops.new_buffer device 1 Int64 in
+  let ran = Shape.alloc ~device [ Ops.Int 1 ] Int64 in
   let entry =
     let bound = Dtype.Value.of_int in
     Shape.bind
@@ -929,7 +931,7 @@ let hosted ~device (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) ~results l =
       digest
   in
   let writes = List.init (last + 1 - given) (( + ) given) in
-  let call = Ops.custom_function ~fmt:true ~writes code [] in
+  let call = Ops.native ~writes (Ops.Format code) in
   let kernel ps =
     let argument p =
       if Shape.is_variable p then p else Ops.index p [ Ops.int 0 ]

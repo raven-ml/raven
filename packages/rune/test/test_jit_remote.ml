@@ -190,10 +190,10 @@ let factors () =
   let module R = (val set ()) in
   let a = Nx.create Nx.float64 [| 2; 2 |] [| 4.; 2.; 2.; 5. |] in
   let far, kernels =
-    Tolk.Realize.kernels (fun () ->
+    Tolk.Compile.kernels (fun () ->
         Rune.jit' (fun a -> Nx.cholesky a) (Nx.place R.on a))
   in
-  let name (k : Tolk.Realize.kernel) =
+  let name (k : Tolk.Compile.kernel) =
     match Tolk.Ops.arg k.ast with Kernel i -> i.name | _ -> ""
   in
   let names = List.map name kernels in

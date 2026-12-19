@@ -205,7 +205,8 @@ let call_fields (c : call_info) =
       items "write" (fun (n, i) -> List [ int n; int i ]) write;
     ]
 
-let native_fields = function
+let native_fields n =
+  match n.code with
   | Symbol c -> [ ("code", Str c) ]
   | Format c -> [ ("code", Str c); ("fmt", bool true) ]
 

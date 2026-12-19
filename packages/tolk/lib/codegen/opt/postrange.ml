@@ -1257,7 +1257,9 @@ let fixes_threads u =
   | (Op.Param | Op.Buffer | Op.Alloc), Param p -> p.addrspace = Dtype.Local
   | (Op.Barrier | Op.Wmma), _ -> true
   | Op.Call, _ -> (
-      match arg (body u) with Native (Format _) -> true | _ -> false)
+      match arg (body u) with
+      | Native { code = Format _; _ } -> true
+      | _ -> false)
   | _ -> false
 
 (* Whether the builder of [ast], or of a body it calls, fixed its threads. *)

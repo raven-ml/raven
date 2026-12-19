@@ -665,8 +665,8 @@ val written_params : Ops.t -> int list option
     every parameter it is passed. A body of an {!Op.Linear}, a schedule's calls
     or the lines a body inside a kernel is lowered to, writes what its calls and
     stores write, in loops too. [None] when [body] does not show what it writes:
-    a {!Op.Program} or a {!Op.Native}, the body of a call of code in the
-    target's language among them. *)
+    a {!Op.Program}, or a {!Op.Native} that does not state it, the body of a
+    call of code in the target's language among them. *)
 
 val reads_storage_written : Ops.t -> int -> bool
 (** [reads_storage_written c i] is [true] iff the call [c], whose body shows its

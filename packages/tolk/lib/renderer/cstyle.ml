@@ -489,9 +489,9 @@ let base_rewrite =
             let x = m "x" and l = ctx.lang in
             let args = List.tl (src x) in
             match arg (m "f") with
-            | Native (Format code) ->
+            | Native { code = Format code; _ } ->
                 Some (format code (List.map (rendered ctx) args))
-            | Native (Symbol code) ->
+            | Native { code = Symbol code; _ } ->
                 let types = List.map (render_type l) args in
                 let values =
                   List.map2 (fun t y -> strf "(%s)(%s)" t ctx.%{y}) types args
@@ -1000,7 +1000,7 @@ let undeclared = Op.Set.of_list [ Op.Range; Op.Buffer; Op.Binary ]
 (* A call of code in the target's language, which is an expression. *)
 let code_call u =
   is Op.Call u
-  && match arg (nth u 0) with Native (Format _) -> true | _ -> false
+  && match arg (nth u 0) with Native { code = Format _; _ } -> true | _ -> false
 
 (* Clang and Metal reject a statement nested more than 256 brackets deep. A
    value read once is written into its reader, so a chain of them nests without
@@ -1311,7 +1311,7 @@ let program l uops =
   let outlined = outlined uops in
   let declare callee =
     match arg callee with
-    | Native (Symbol code) -> strf "extern void %s();" code
+    | Native { code = Symbol code; _ } -> strf "extern void %s();" code
     | _ ->
         let _, lines, bufs, _ = render_uops l (src callee) in
         let params =

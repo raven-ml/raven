@@ -2814,7 +2814,7 @@ let flat u = Shape.reshape u [ Ops.Int (Shape.max_numel u) ]
 let present device (dt, s, u) =
   if Array.exists (( = ) 0) s then
     Shape.alloc ~device [ Ops.Int 1 ] (Arith.dtype dt)
-  else flat (arg device u)
+  else flat (Arith.argument device u)
 
 (* [capture device dt u] is the argument of the capture [u], of the pair
    loop's shape, cut to one element along each axis it does not vary on,

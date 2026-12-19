@@ -49,7 +49,7 @@ let record u =
     | k :: srcs when Ops.op k = Op.Native -> (
         let kind =
           match Ops.arg k with
-          | Native (Symbol code | Format code) -> code
+          | Native { code = Symbol code | Format code; _ } -> code
           | _ -> failf "a record's kind without its name"
         in
         match List.map Ops.src (Ops.src k) with

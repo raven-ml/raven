@@ -999,7 +999,9 @@ let native_group =
       test "is the code with its source" (fun () ->
           let fn = Ops.native ~returns:(Ops.Like call_arg) (Ops.Symbol "f") in
           equal (triple op arg uops)
-            (Op.Native, Native (Symbol "f"), [ call_arg ])
+            ( Op.Native,
+              Native { code = Symbol "f"; writes = None },
+              [ call_arg ] )
             (Ops.op fn, Ops.arg fn, Ops.src fn));
       cases "has the type and shape of its source, or is a void scalar"
         ~id:(fun (what, _, _) -> what)

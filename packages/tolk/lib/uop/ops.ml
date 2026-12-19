@@ -162,7 +162,8 @@ type wmma = {
   upcast_axes : (wmma_axis list * wmma_axis list * wmma_axis list) option;
 }
 
-type native = Symbol of string | Format of string
+type code = Symbol of string | Format of string
+type native = { code : code; writes : int list option }
 
 type call_info = {
   precompile : bool;
@@ -335,7 +336,9 @@ let equal_stage_opts (s0 : stage_opts) (s1 : stage_opts) =
   && s0.keep = s1.keep
 
 let equal_native (n0 : native) (n1 : native) =
-  match (n0, n1) with
+  Option.equal (List.equal Int.equal) n0.writes n1.writes
+  &&
+  match (n0.code, n1.code) with
   | Symbol c0, Symbol c1 | Format c0, Format c1 -> String.equal c0 c1
   | (Symbol _ | Format _), _ -> false
 
@@ -890,7 +893,8 @@ let repr_stage_opts (s : stage_opts) =
     (repr_bool (s.keep = Broadcast))
 
 (* NativeInfo's code and fmt. *)
-let native_fields = function Symbol c -> (c, false) | Format c -> (c, true)
+let native_fields n =
+  match n.code with Symbol c -> (c, false) | Format c -> (c, true)
 
 let repr_native n =
   let code, fmt = native_fields n in
@@ -1904,7 +1908,8 @@ let add_arg node_key b = function
       let code, fmt = native_fields n in
       Buffer.add_char b 'F';
       add_str b code;
-      add_bool b fmt
+      add_bool b fmt;
+      add_option (add_list add_int) b n.writes
   | Call { precompile; inline; loop; write = _ } ->
       Buffer.add_char b 'L';
       add_bool b precompile;
@@ -3809,7 +3814,7 @@ let opaque_call_bodies =
 
 type returns = Like of t | Scalar of Dtype.t
 
-let native ?returns code =
+let native ?returns ?writes code =
   let src =
     match returns with
     | None -> []
@@ -3822,7 +3827,7 @@ let native ?returns code =
             ~arg:(Param (param_arg ~slot:(-1) dt));
         ]
   in
-  v Op.Native ~src ~arg:(Native code)
+  v Op.Native ~src ~arg:(Native { code; writes })
 
 let call ?(precompile = false) ?(inline = false) body args =
   if not (Op.Set.mem body.op opaque_call_bodies) then

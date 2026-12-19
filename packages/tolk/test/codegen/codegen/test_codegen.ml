@@ -1863,7 +1863,7 @@ let codes uops =
       match (Ops.op u, Ops.src u) with
       | Op.Call, code :: _ -> (
           match Ops.arg code with
-          | Ops.Native (Symbol name) -> Some name
+          | Ops.Native { code = Symbol name; _ } -> Some name
           | _ -> None)
       | _ -> None)
     uops
@@ -9476,7 +9476,7 @@ let odd_accumulators =
       List.iteri
         (fun slot n ->
           equal (array Dtypes.value)
-            (Array.init n (fun row -> value row ((row * 9) + 1)))
+            (Array.init n (fun row -> Run.stored (value row ((row * 9) + 1))))
             (List.assoc slot outputs))
         odd_lanes)
 

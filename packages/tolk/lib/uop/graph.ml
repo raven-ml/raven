@@ -696,14 +696,18 @@ let call_info : Ops.call_info codec =
   |> finish
 
 let native : Ops.native codec =
-  let make code fmt : Ops.native = if fmt then Format code else Symbol code in
-  let code : Ops.native -> string = function Symbol c | Format c -> c in
-  let fmt : Ops.native -> bool = function
-    | Symbol _ -> false
-    | Format _ -> true
+  let make code fmt writes : Ops.native =
+    { code = (if fmt then Format code else Symbol code); writes }
+  in
+  let code (n : Ops.native) = match n.code with Symbol c | Format c -> c in
+  let fmt (n : Ops.native) =
+    match n.code with Symbol _ -> false | Format _ -> true
   in
   record "NativeInfo" make |> field "code" str code
   |> field "fmt" ~default:false bool fmt
+  |> field "writes" ~default:None
+       (option (list int))
+       (fun (n : Ops.native) -> n.writes)
   |> finish
 
 let wmma : Ops.wmma codec =

@@ -421,8 +421,20 @@ let kinds =
     stage;
     kernel;
     program;
-    two "native" ("code", a_string) ("fmt", Gen.bool) (fun (code, fmt) ->
-        Ops.native (if fmt then Format code else Symbol code));
+    Kind
+      {
+        draw = Gen.triple a_string Gen.bool (Gen.option slots);
+        fields =
+          [
+            field "native.code" a_string (fun (_, f, w) c -> (c, f, w));
+            field "native.fmt" Gen.bool (fun (c, _, w) f -> (c, f, w));
+            field "native.writes" (Gen.option slots) (fun (c, f, _) w ->
+                (c, f, w));
+          ];
+        node =
+          (fun (code, fmt, writes) ->
+            Ops.native ?writes (if fmt then Format code else Symbol code));
+      };
     call;
     wmma;
     Kind

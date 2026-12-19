@@ -217,9 +217,9 @@ let on_software () =
 let failing = Rune_support.Entry.out_of_memory
 
 let sources f =
-  let (), ks = Tolk.Realize.kernels (fun () -> ignore (f ())) in
+  let (), ks = Tolk.Compile.kernels (fun () -> ignore (f ())) in
   List.map
-    (fun (k : Tolk.Realize.kernel) ->
+    (fun (k : Tolk.Compile.kernel) ->
       let p = Tolk.Codegen.linearize k.ast k.renderer in
       k.renderer.render (Tolk.Ops.src (Tolk.Ops.nth p 1)))
     ks

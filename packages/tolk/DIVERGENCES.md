@@ -11143,10 +11143,10 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D516. A call of outside code may state the arguments it writes
 
-- **tinygrad:** `uop/ops.py` `CustomFunction`, the argument of a
-  `CUSTOM_FUNCTION`, which holds a name, a type and `fmt`, and
-  `UOp.custom_kernel`, which orders every argument after its kernel.
-- **tolk:** `Ops.custom_function`'s `writes`; `Shape.written_params`.
+- **tinygrad:** `uop/ops.py` `NativeInfo`, the argument of a `NATIVE`, which
+  holds its code and `fmt`, and `UOp.custom_kernel`, which orders every argument
+  after its kernel.
+- **tolk:** `Ops.native`'s `writes`; `Shape.written_params`.
 - **Differs:** `writes` gives the positions of the arguments the code writes,
   and a call of it only reads the others: its kernel reads them where they lie,
   in views of storage other kernels read too, and only the written ones are

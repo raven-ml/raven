@@ -1237,7 +1237,7 @@ let calls =
              Ops.sink
                [
                  Ops.call
-                   (Ops.custom_function ~writes:[ 1 ] "f" [])
+                   (Ops.native ~writes:[ 1 ] (Ops.Symbol "f"))
                    [ param [ 4 ] 3 Float32; param [ 4 ] 1 Float32 ];
                ],
              Some [ 1 ] );
@@ -1264,9 +1264,9 @@ let calls =
              Ops.call (Ops.native (Ops.Symbol "f")) [ half 0; half 4 ],
              1,
              false );
-           ( "a custom function that states it writes the other",
+           ( "code that states it writes the other",
              Ops.call
-               (Ops.custom_function ~writes:[ 0 ] "f" [])
+               (Ops.native ~writes:[ 0 ] (Ops.Symbol "f"))
                [ half 0; half 4 ],
              1,
              true );

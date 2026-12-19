@@ -277,14 +277,22 @@ type stage_opts = {
 }
 (** The type for the arguments of an {!Op.Stage} that makes a buffer. *)
 
-(** The type for the arguments of {!Op.Native}. *)
-type native =
+(** The type for code that runs outside the graph. *)
+type code =
   | Symbol of string  (** The symbol of an external function. *)
   | Format of string
       (** Code in the target's language that the call writes: a format string of
           the call's arguments, where [{}] is the next argument, [{i}] the [i]th
           from 0, and [{{] and [}}] are braces, as Python's [str.format] reads
           positional fields; any other field is refused. *)
+
+type native = {
+  code : code;
+  writes : int list option;
+      (** The positions, among its call's arguments, of the storage it writes,
+          or [None] where they are not known. *)
+}
+(** The type for the arguments of {!Op.Native}. *)
 
 type call_info = {
   precompile : bool;  (** Compile the body on its own. *)
@@ -375,7 +383,8 @@ val pp_arg : Format.formatter -> arg -> unit
       [StageOpts(device='CPU', addrspace=AddrSpace.GLOBAL, removable=True,
        broadcast=False)], [removable] [False] for {!Whole} only and [broadcast]
       [True] for {!Broadcast} only;
-    - {!Native}: [NativeInfo(code='f', fmt=False)], [fmt] [True] for {!Format};
+    - {!Native}: [NativeInfo(code='f', fmt=False)], [fmt] [True] for {!Format},
+      whatever it writes;
     - {!Call}: [CallInfo(None, True, False, False, None)], [precompile] and
       [inline] second and fourth.
 
@@ -1226,11 +1235,12 @@ type returns =
           shape and type ({!Shape.param}). *)
   | Scalar of Dtype.t  (** A scalar of a type; {!Dtype.Void} is nothing. *)
 
-val native : ?returns:returns -> native -> t
-(** [native ~returns code] is [code], which a {!call} runs outside the graph. It
-    returns [returns], or nothing without it. Its one source, if any, states
-    what it returns: the node of {!Like}, or a {!Op.Param} of slot [-1] and the
-    type of {!Scalar}.
+val native : ?returns:returns -> ?writes:int list -> code -> t
+(** [native ~returns ~writes code] is [code], which a {!call} runs outside the
+    graph. It returns [returns], or nothing without it. Its one source, if any,
+    states what it returns: the node of {!Like}, or a {!Op.Param} of slot [-1]
+    and the type of {!Scalar}. A call of it is taken to write the arguments at
+    the positions [writes], or every argument if none are given.
 
     Raises [Invalid_argument] if [returns] is [Scalar] of a weak type. *)
 

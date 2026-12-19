@@ -3525,6 +3525,7 @@ let rec written_params body =
   | Op.Sink -> shown write (toposort ~calls:Skip body)
   | Op.Linear -> shown line (src body)
   | Op.Store -> shown write [ body ]
+  | Op.Native -> ( match arg body with Native n -> n.writes | _ -> None)
   | _ -> None
 
 (* Launches *)

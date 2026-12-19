@@ -2108,7 +2108,9 @@ let conversion u =
   match Ops.src u with
   | [ f; v ] when Ops.op f = Native -> (
       let code =
-        match Ops.arg f with Native (Symbol c | Format c) -> c | _ -> ""
+        match Ops.arg f with
+        | Native { code = Symbol c | Format c; _ } -> c
+        | _ -> ""
       in
       match String.split_on_char ' ' code with
       | [ "f2f"; fr; to_; sat ] ->
