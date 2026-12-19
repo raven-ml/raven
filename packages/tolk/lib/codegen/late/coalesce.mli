@@ -19,6 +19,12 @@ val indexing_simplify : (unit, Ops.t) Ops.Pattern_matcher.t
     [cond], so [cond] simplifies the arithmetic around it, which sees only its
     bounds, and the load keeps its own index and gate. *)
 
+val pm_drop_outside : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_drop_outside] rewrites an index [where cond x invalid] into a buffer to
+    [invalid] where the bounds of [x] lie outside the buffer: [cond] never
+    holds. {!Symbolic.sym} then drops the access, which {!memory_coalescing}
+    could not view beside its neighbours. *)
+
 val split : Ops.t -> Ops.t option * Bigint.t
 (** [split idx] is the base and the constant offset that the index [idx] is the
     sum of: [(Some b, c)] for [b + c] or [c + b], [c] a constant, [(None, c)]

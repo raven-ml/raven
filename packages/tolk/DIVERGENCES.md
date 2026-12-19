@@ -11691,6 +11691,21 @@ follows it, a shrink of several axes included, which neither proves per axis.
   ends it. Without it, a node of the loop may be placed outside.
 - **Pinned by:** the X86 selection suite, `a loop runs again while`.
 
+## D550. An access that surely lies outside its buffer is none
+
+- **tinygrad:** `codegen/late/coalesce.py`, which keeps such an access under its
+  gate.
+- **tolk:** `Coalesce.pm_drop_outside`, in the symbolic rewrite before
+  `Coalesce.memory_coalescing`.
+- **Differs:** a gated index whose bounds lie outside its buffer is invalid, so
+  the load is its alternative and the store is nothing.
+- **Reason:** (e): the gate of such an access never holds, or the kernel has no
+  value. Merged with its neighbours, its view of the buffer was refused: a
+  gather of the rows of a table of one row raised `invalid SHRINK bounds`.
+- **Pinned by:** the Coalesce suite, `pm_drop_outside makes a gated index outside
+  the buffer invalid, at`; the Codegen suite, `an access outside its buffer,
+  whose gate never holds, does nothing`.
+
 ## D560. An x86 instruction is a row, encoded and written from the same arguments
 
 - **tinygrad:** `renderer/x86.py` `X86Ops`, the sets of `X86GroupOp`, `encode`

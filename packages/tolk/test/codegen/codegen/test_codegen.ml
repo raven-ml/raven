@@ -5744,8 +5744,10 @@ let few_trips device f =
     ]
   in
   let run = gated_runner device (few_kernel f) in
+  let out = run ((0, floats (Array.make (m * n) sentinel)) :: buffers) in
+  (* A program leaves out a buffer that holds no element. *)
   equal (array Dtypes.value) (few_expected f buffers)
-    (List.assoc 0 (run ((0, floats (Array.make (m * n) sentinel)) :: buffers)))
+    (Option.value (List.assoc_opt 0 out) ~default:[||])
 
 (* The examples reach every cover; the draws add new kernels each run. Drawn
    alone, 32 cases miss a reduce of no trip or of one trip with odds 8e-4, a
@@ -13884,6 +13886,27 @@ let emulated_by_zero dt =
         (List.assoc slot out))
     ops
 
+(* [O[i] = A[i + 2] + 1; B[i + 2] = 9] over [i < 4] upcast whole, where [F[0]]
+   is set: it never is, since [A] and [B] hold 4 elements. *)
+let past_their_buffers () =
+  let o = int_param ~name:"O" 0 4 and b = int_param ~name:"B" 1 4 in
+  let a = int_param ~name:"A" 2 4 and f = int_param ~name:"F" 3 1 in
+  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+  let set = Ops.O.(i32 0 < Ops.load (first_cell f) []) in
+  let place = Shape.valid Ops.O.(i + int 2) set in
+  let read = Ops.load (element a place) [] in
+  weak_kernel
+    ~opts:[ upcast 0 4 ]
+    [
+      Ops.end_
+        (Ops.group
+           [
+             Ops.store (element o i) Ops.O.(read + i32 1);
+             Ops.store (element b place) (i32 9);
+           ])
+        [ i ];
+    ]
+
 let hand_written =
   group "hand-written kernels on the host"
     [
@@ -13995,6 +14018,10 @@ let hand_written =
          the case by name *)
       cases "a padded range's padding stores nothing" ~id:fst padded_stores
         (fun (_, store) -> writes (padded_steps store) [] [ [ 3 ] ] ());
+      test "an access outside its buffer, whose gate never holds, does nothing"
+        (writes past_their_buffers
+           [ (2, int_values [ 5; 6; 7; 8 ]) ]
+           [ [ 1; 1; 1; 1 ]; [ 0; 0; 0; 0 ] ]);
       test "a sum is the index of a load"
         (writes sum_as_index
            [ (1, int_values [ 1; 2 ]); (2, int_values [ 10; 20; 30; 40 ]) ]

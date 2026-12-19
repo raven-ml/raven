@@ -30,9 +30,10 @@ let gpu8 =
 let coalesce ?(renderer = vector) sink =
   Coalesce.memory_coalescing sink renderer
 
-let simplify u =
-  Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u
-    (After_sources Coalesce.indexing_simplify)
+let rewrite pm u =
+  Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u (After_sources pm)
+
+let simplify = rewrite Coalesce.indexing_simplify
 
 (* The cases of an input golden are its sink's sources, in order. *)
 let case file cell =
@@ -1002,6 +1003,23 @@ let indexing_simplify =
             (gathered_writes (simplify padded_gather)));
     ]
 
+let pm_drop_outside =
+  cases "pm_drop_outside makes a gated index outside the buffer invalid, at"
+    ~id:(fun (name, _, _) -> name)
+    [
+      ("its last element", 60, false);
+      ("its end", 61, false);
+      ("past its end", 64, true);
+      ("its first element", -3, false);
+      ("before its first element", -4, true);
+    ]
+    (fun (_, offset, outside) ->
+      let r = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+      let gate = Ops.variable ~dtype:Bool "gate" (`Bool false) (`Bool true) in
+      let idx = at buf (Shape.valid Ops.O.(r + Ops.int offset) gate) in
+      let idx = rewrite Coalesce.pm_drop_outside idx in
+      equal bool outside (Ops.is_invalid (Ops.nth idx 1)))
+
 (* Elements of [dt] accessed in each way a kernel accesses memory: each case's
    name, element type, sink, and runs of loads and of stores on a GPU that
    writes vectors of eight 16-bit floats. *)
@@ -1107,4 +1125,10 @@ let memory_coalescing =
 let () =
   exit
     (run "Tolk.Coalesce"
-       [ indexing_simplify; split; merges_four; memory_coalescing ])
+       [
+         indexing_simplify;
+         pm_drop_outside;
+         split;
+         merges_four;
+         memory_coalescing;
+       ])

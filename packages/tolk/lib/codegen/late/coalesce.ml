@@ -41,6 +41,22 @@ let indexing_simplify =
           (fun m -> simplify_valid_load (m "buf") (m "x") (m "cond"));
       ])
 
+(* Whether the index [idx] lies outside [buf] whatever its value. *)
+let outside buf idx =
+  let size = `Int (Bigint.of_int (List.hd (max_shape buf))) in
+  Dtype.Value.(vmax idx < `Int Bigint.zero || size <= vmin idx)
+
+let pm_drop_outside =
+  Pattern_matcher.v (fun () ->
+      [
+        Pattern_matcher.rule
+          (Upat.op Op.Index ~src:[ Upat.var "buf"; Shape.invalid_gate ])
+          (fun m ->
+            let buf = m "buf" and x = m "x" in
+            if outside buf x then Some (index buf [ expand invalid (shape x) ])
+            else None);
+      ])
+
 (* Element types *)
 
 (* The types whose consecutive elements merge on any renderer that supports

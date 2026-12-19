@@ -837,7 +837,8 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
               lift Coalesce.indexing_simplify;
             ])
     (* some coalescing misses without this *)
-    |> rewrite () (Symbolic.sym ++ pm_bool_storage)
+    |> rewrite ()
+         (concat [ Symbolic.sym; Coalesce.pm_drop_outside; pm_bool_storage ])
   in
   (* do memory coalescing (late) *)
   let sink =
