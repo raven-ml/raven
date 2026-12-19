@@ -46,6 +46,8 @@ value rig_host_test_machine(value unit) {
   return caml_copy_string("x86_64");
 #elif defined(__aarch64__) || defined(_M_ARM64)
   return caml_copy_string("aarch64");
+#elif defined(__riscv) && __riscv_xlen == 64
+  return caml_copy_string("riscv64");
 #else
   return caml_copy_string("unknown");
 #endif

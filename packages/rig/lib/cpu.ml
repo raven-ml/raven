@@ -27,6 +27,14 @@
    "feature names are appended in lexicographic order": "arm64+fp16" on an
    M1.
 
+   A riscv64 host's arch is "riscv64", the base RV64GC that Linux's programs
+   take, followed likewise by each extension the system states and kernels use,
+   under the name the ISA manual gives it. An extension that another includes is
+   stated with it, so that a processor's features contain those of any code it
+   runs: zfh includes zfhmin, zvfh includes zvfhmin and zfhmin, and v, whose
+   registers hold 128 bits or more, has zvl256b, zvl512b and so on up to what
+   they hold.
+
    Another host's arch is its instruction set's name (rig_processor.c), as
    "ppc64le". *)
 
@@ -43,6 +51,7 @@ type words = {
 }
 
 external x86_words : unit -> words = "caml_rig_x86_words"
+external riscv64_words : unit -> int * int = "caml_rig_riscv64_words"
 
 (* A feature, by the word and bit that state it. *)
 type feature =
@@ -123,12 +132,39 @@ let x86_arch w =
   in
   String.concat "+" (List.hd levels :: List.filter_map stated extensions)
 
+(* Each extension past RV64GC and V, the bit of RISCV_HWPROBE_KEY_IMA_EXT_0 that
+   states it (Linux, Documentation/arch/riscv/hwprobe.rst) and those it
+   includes. *)
+let riscv64_extensions =
+  [
+    ("zba", 3, []);
+    ("zbb", 4, []);
+    ("zfh", 27, [ "zfhmin" ]);
+    ("zfhmin", 28, []);
+    ("zvfh", 30, [ "zfhmin"; "zvfhmin" ]);
+    ("zvfhmin", 31, []);
+  ]
+
+let riscv64_arch ~extensions ~vector_bytes =
+  let v = if vector_bytes > 0 then [ "v" ] else [] in
+  let stated (name, bit, included) =
+    let of_v = String.starts_with ~prefix:"zv" name in
+    let has = (extensions lsr bit) land 1 = 1 in
+    if has && ((not of_v) || v <> []) then name :: included else []
+  in
+  let rec lengths bits =
+    if bits > 8 * vector_bytes then []
+    else Printf.sprintf "zvl%db" bits :: lengths (2 * bits)
+  in
+  let features = v @ List.concat_map stated riscv64_extensions @ lengths 256 in
+  String.concat "+" ("riscv64" :: List.sort_uniq String.compare features)
+
 let parts arch =
   let named = String.split_on_char '+' arch in
   let name = List.hd named and features = List.tl named in
   match List.find_index (String.equal name) x86_levels with
   | Some level -> Some ("x86_64", level, features)
-  | None when name = "arm64" -> Some (name, 0, features)
+  | None when name = "arm64" || name = "riscv64" -> Some (name, 0, features)
   | None -> None
 
 let instruction_set arch =
@@ -148,4 +184,7 @@ let host_arch =
   match instruction_set_here () with
   | "x86_64" -> x86_arch (x86_words ())
   | "arm64" when arm64_fp16 () -> "arm64+fp16"
+  | "riscv64" ->
+      let extensions, vector_bytes = riscv64_words () in
+      riscv64_arch ~extensions ~vector_bytes
   | isa -> isa

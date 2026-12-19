@@ -1155,7 +1155,7 @@ let test_not_elf () =
   starts_with ~prefix:(refused "") (load_error "not an object")
 
 let other = if S.machine = "x86_64" then "aarch64" else "x86_64"
-let host_name = if S.machine = "x86_64" then "x86_64" else "arm64"
+let host_name = if S.machine = "aarch64" then "arm64" else S.machine
 
 let other_machine =
   if other = "x86_64" then "machine 62 (x86_64)" else "machine 183 (arm64)"
@@ -1177,17 +1177,21 @@ let other_refusals =
       (fun () -> obj "undefined"),
       "symbol \"rig_host_test_nowhere\" is defined by no library of the process"
     );
-    (* far's jump is R_X86_64_PLT32 at 0x9 or R_AARCH64_JUMP26 at 0x4, to S + A:
-       2^61 - 4 on x86_64, whose addend counts from the field's end, and 2^61 on
-       arm64. *)
+    (* far's jump is R_X86_64_PLT32 at 0x9, R_AARCH64_JUMP26 at 0x4 or
+       R_RISCV_CALL_PLT at 0x2, to S + A: 2^61 - 4 on x86_64, whose addend
+       counts from the field's end, and 2^61 on arm64 and riscv64. *)
     ( "a jump out of its field's reach",
       (fun () -> obj "far"),
-      if S.machine = "x86_64" then
-        "relocation at 0x9 reaches 0x1ffffffffffffffc, which does not fit its \
-         32-bit field"
-      else
-        "relocation at 0x4 reaches 0x2000000000000000, which does not fit its \
-         28-bit field" );
+      match S.machine with
+      | "x86_64" ->
+          "relocation at 0x9 reaches 0x1ffffffffffffffc, which does not fit \
+           its 32-bit field"
+      | "riscv64" ->
+          "relocation at 0x2 reaches 0x2000000000000000, which does not fit \
+           its 32-bit field"
+      | _ ->
+          "relocation at 0x4 reaches 0x2000000000000000, which does not fit \
+           its 28-bit field" );
   ]
 
 (* ELF64's header (the System V gABI, chapter 4): the class at byte 4 (1 for
@@ -1266,8 +1270,8 @@ let patched name set () =
   Bytes.to_string b
 
 (* Objects that break a rule of Linking, each a fixture with one field patched,
-   with the reason the load gives. linked's last section is its .rodata.cst32 at
-   0x60, of 32 bytes, on x86_64 and arm64. *)
+   with the reason the load gives. linked's last section is its .rodata.cst32,
+   of 32 bytes, at 0x50 on riscv64 and at 0x60 on x86_64 and arm64. *)
 let broken_objects =
   [
     ( "a 32-bit object",
@@ -1298,7 +1302,8 @@ let broken_objects =
             Bytes.set_int32_le b (h + 44) (Int32.of_int i);
             set64 b (h + 32) 24;
             set64 b (get64 b (h + 24)) (get64 b (last + 32) - 2))),
-      "relocation at 0x7e patches past the image's end" );
+      strf "relocation at 0x%x patches past the image's end"
+        (if S.machine = "riscv64" then 0x6e else 0x7e) );
   ]
 
 let refusals = other_refusals @ broken_objects
@@ -1355,9 +1360,12 @@ let test_rel () =
     (load_error o)
 
 (* got's first relocation reads cbrt's address from a word of a global offset
-   table: R_X86_64_REX_GOTPCRELX (42) or R_AARCH64_ADR_GOT_PAGE (311). *)
+   table: R_X86_64_REX_GOTPCRELX (42), R_AARCH64_ADR_GOT_PAGE (311) or
+   R_RISCV_GOT_HI20 (20). *)
 let test_got () =
-  let kind = if S.machine = "x86_64" then 42 else 311 in
+  let kind =
+    match S.machine with "x86_64" -> 42 | "riscv64" -> 20 | _ -> 311
+  in
   starts_with
     ~prefix:(refused (strf "relocation of type %d at 0x" kind))
     (load_error (obj "got"))
@@ -1372,6 +1380,9 @@ let counting () =
   | "aarch64" ->
       (* ldr x3, [x0]; sub x2, x2, x1; str x2, [x3]; ret *)
       (183, "\x03\x00\x40\xf9\x42\x00\x01\xcb\x62\x00\x00\xf9\xc0\x03\x5f\xd6")
+  | "riscv64" ->
+      (* ld a3, 0(a0); sub a2, a2, a1; sd a2, 0(a3); ret *)
+      (243, "\x83\x36\x05\x00\x33\x06\xb6\x40\x23\xb0\xc6\x00\x67\x80\x00\x00")
   | _ -> skip ~reason:"rig links no host code on this machine" ()
 
 let test_code () =
@@ -1462,11 +1473,21 @@ let convention_tests =
 
 (* Platform support *)
 
+(* Whether the host is Linux, as its kernel names itself. *)
+let linux () =
+  match
+    In_channel.with_open_text "/proc/sys/kernel/ostype" In_channel.input_all
+  with
+  | ostype -> String.trim ostype = "Linux"
+  | exception Sys_error _ -> false
+
 (* The host and a software device link where rig's linker, built for the
-   process's machine, does: on x86_64 and arm64. *)
+   process's machine, does. *)
 let test_links () =
   let isa = Rig.instruction_set Rig.host in
-  let expected = isa = "x86_64" || isa = "arm64" in
+  let expected =
+    List.mem isa [ "x86_64"; "arm64" ] || (isa = "riscv64" && linux ())
+  in
   equal
     (list (pair string bool))
     [
@@ -1480,8 +1501,8 @@ let test_links () =
       ("the fixtures' machine is known", S.machine <> "unknown");
     ]
 
-(* On an instruction set rig links no code for, a load on the host is refused,
-   naming the set where rig knows it. *)
+(* On a host rig links no code for, a load is refused, naming the instruction
+   set where rig knows it. *)
 let test_unlinked () =
   if S.links then skip ~reason:"rig links host code on this machine" ();
   let set =
@@ -1490,7 +1511,9 @@ let test_unlinked () =
     | isa -> isa
   in
   equal string
-    (refused ("rig links host code on x86_64 and arm64, not on " ^ set))
+    (refused
+       ("rig links host code on x86_64, arm64 and, under Linux, riscv64, not \
+         on " ^ set))
     (load_error (read (Filename.concat shared_dir "affine_x86_64.o")))
 
 (* The permissions of the mapping of /proc/self/maps that holds [a]. *)
@@ -1520,10 +1543,11 @@ let test_never_writable () =
 let platform_tests =
   group "platform support"
     [
-      test "the host and a software device link host code on x86_64 and arm64"
+      test
+        "the host and a software device link host code on x86_64, arm64 and, \
+         under Linux, riscv64"
         test_links;
-      test "a load on an instruction set rig links no code for is refused"
-        test_unlinked;
+      test "a load on a host rig links no code for is refused" test_unlinked;
       test "linked code is executable and read-only once written"
         test_never_writable;
     ]

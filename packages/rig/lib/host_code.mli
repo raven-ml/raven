@@ -11,7 +11,9 @@
 
 val links_for : string -> bool
 (** [links_for isa] is [true] iff rig links code for hosts of the instruction
-    set [isa] ({!Rig.instruction_set}): ["x86_64"] and ["arm64"]. *)
+    set [isa] ({!Rig.instruction_set}): ["x86_64"], ["arm64"] and, but on a
+    riscv64 host that does not run Linux, ["riscv64"].
+*)
 
 val link : string -> (Def.linked, string) result
 (** [link obj] is the link of [obj]: the one an earlier call made, while it

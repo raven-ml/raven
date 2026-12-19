@@ -2,7 +2,7 @@
  (name main)
  (libraries rig))
 
-; rig links host code on x86_64 and arm64, for which the objects are.
+; The objects are for x86_64 and arm64.
 
 (rule
  (package rig)

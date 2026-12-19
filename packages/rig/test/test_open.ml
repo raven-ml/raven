@@ -1124,8 +1124,8 @@ let test_driver_arch () =
 
 (* [instruction_set] *)
 
-(* rig.mli: "["x86_64"] for an x86-64 arch, ["arm64"] for an arm64 arch, and the
-   arch itself for any other". *)
+(* rig.mli: "["x86_64"] for an x86-64 arch, ["arm64"] for an arm64 arch,
+   ["riscv64"] for a riscv64 arch, and the arch itself for any other". *)
 let instruction_sets =
   cases ~id:fst "a driver's device's instruction set is its arch's"
     [
@@ -1136,6 +1136,8 @@ let instruction_sets =
       ("x86-64-v5", "x86-64-v5");
       ("arm64", "arm64");
       ("arm64+bf16+fp16", "arm64");
+      ("riscv64", "riscv64");
+      ("riscv64+v+zvl256b", "riscv64");
       ("gfx1201", "gfx1201");
       ("gfx90a:xnack+", "gfx90a:xnack+");
       ("", "");

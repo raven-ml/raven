@@ -254,11 +254,23 @@ val arch : t -> string
     both (FEAT_FP16), read from macOS's [hw.optional.arm.FEAT_FP16] alone:
     ["arm64+fp16"] on an M1, and ["arm64"] on another system.
 
+    On riscv64 the level is ["riscv64"], RV64GC, and the features are the
+    extensions that every processor of the host has, as Linux states them by
+    [riscv_hwprobe] (from Linux 6.4, and [v] from 6.5), under their names in the
+    ISA manual: the vectors [v] (V 1.0), where the process may use them, the
+    address and bit operations [zba] and [zbb], and half precision, converted
+    ([zfhmin], [zvfhmin]) or computed ([zfh], [zvfh]), where [zvf] extensions
+    are [v]'s.
+    Past the 128 bits that [v] gives a vector register at least, the host has
+    each [zvl256b], [zvl512b] and so on, by doubling, up to the bits its
+    registers hold: ["riscv64+v+zba+zbb+zfh+zfhmin+zvfh+zvfhmin+zvl256b"]. It
+    is ["riscv64"] on another system.
+
     On another instruction set rig knows it is the set's name as Linux's [uname]
-    gives it, with no level or features: ["ppc64le"], ["ppc64"], ["s390x"],
-    ["riscv64"] or ["loongarch64"], and [""] on one it does not know. It is the
-    host's for a {!software} device, whose code is the host's, [""] for an io
-    device, and for a device of another machine that machine's.
+    gives it, with no level or features: ["ppc64le"], ["ppc64"], ["s390x"] or
+    ["loongarch64"], and [""] on one it does not know. It is the host's for a
+    {!software} device, whose code is the host's, [""] for an io device, and for
+    a device of another machine that machine's.
 
     The x86-64 psABI,
     {{:https://gitlab.com/x86-psABIs/x86-64-ABI}System V Application Binary
@@ -267,12 +279,14 @@ val arch : t -> string
     features past them. The
     {{:https://github.com/ARM-software/acle}Arm C Language Extensions},
     "Function Multi Versioning", which names FEAT_FP16 [fp16] and writes
-    features in lexicographic order. *)
+    features in lexicographic order. The
+    {{:https://github.com/riscv/riscv-isa-manual}RISC-V Instruction Set Manual},
+    vol. 1, for its extensions. *)
 
 val instruction_set : t -> string
 (** [instruction_set d] is the instruction set of [d]'s {!arch}: ["x86_64"]
-    for an x86-64 arch, ["arm64"] for an arm64 arch, and the arch itself for any
-    other. *)
+    for an x86-64 arch, ["arm64"] for an arm64 arch, ["riscv64"] for a riscv64
+    arch, and the arch itself for any other. *)
 
 val bus : t -> string option
 (** [bus d] is the bus address of [d]'s PCI function on its machine, such as
@@ -2112,9 +2126,10 @@ module Image : sig
   val links : device -> bool
   (** [links d] is [true] iff code compiled for [d]'s host processor runs on
       [d]: [d] is a host or a {!software} device, and rig links host code for
-      its host's {!instruction_set}, ["x86_64"] or ["arm64"]
-      ({!section-host_platforms}). Where it is [false] on a host or a software
-      device, a {!load} of host code is [Error] naming the instruction set. *)
+      its host's {!instruction_set}, ["x86_64"], ["arm64"] or, under Linux,
+      ["riscv64"] ({!section-host_platforms}). Where it is [false] on a host or a
+      software device, a {!load} of host code is [Error] naming the instruction
+      set. *)
 
   val device : t -> device
   (** [device i] is the device [i] is loaded on. *)
@@ -2229,7 +2244,11 @@ end
     {v clang -c -O2 -fPIC --target=x86_64-none-unknown-elf f.c v}
     for an x86_64 host. For an arm64 host the flags are
     [--target=aarch64-none-unknown-elf -ffixed-x18], since macOS and Windows
-    reserve the register [x18].
+    reserve the register [x18]. For a riscv64 host they are
+    [--target=riscv64-none-unknown-elf -march=rv64gc -mno-relax
+    -fno-jump-tables], since the link only fills in addresses: it shortens no
+    code, as relaxation asks of one, and subtracts no address from another, as a
+    jump table does.
 
     For instance, this function adds the floats of two arrays into a third:
     {v
@@ -2261,9 +2280,9 @@ end
     {!Image.load} on {!host} or a {!software} device links an object that
     meets these rules, and is [Error] for any other:
     {ul
-    {- The host is x86_64 or arm64, and the object is a well-formed 64-bit,
-       little-endian, relocatable ELF object ([ET_REL]) for the host's
-       machine ([EM_X86_64] or [EM_AARCH64]).}
+    {- The host is x86_64, arm64 or, under Linux, riscv64, and the object is a
+       well-formed 64-bit, little-endian, relocatable ELF object ([ET_REL]) for
+       the host's machine ([EM_X86_64], [EM_AARCH64] or [EM_RISCV]).}
     {- No allocated section is writable and not empty, as a [.data] or
        [.bss] in use would be. Code that needs a variable gets it through
        its parameters.}
@@ -2297,12 +2316,19 @@ end
        [R_AARCH64_LDST128_ABS_LO12_NC] for loads and stores of 8 to 128
        bits: the low 12 bits of [S + A].}
     {- [R_AARCH64_CALL26] and [R_AARCH64_JUMP26]: [S + A - P], through a
-       stub when [S] is out of reach.}}
+       stub when [S] is out of reach.}
+    {- [R_RISCV_CALL] and [R_RISCV_CALL_PLT]: [S + A - P] in the two
+       instructions at [P], through a stub when [S] is out of reach.}
+    {- [R_RISCV_PCREL_HI20]: the upper 20 bits of [S + A - P + 0x800], since
+       the lower 12 are signed.}
+    {- [R_RISCV_PCREL_LO12_I]: the low 12 bits of the distance that the
+       [R_RISCV_PCREL_HI20] at its symbol states.}}
 
     A stub lies after the image for each symbol the object refers to and does
     not define, with a word that holds the symbol's address. An x86_64 stub
     jumps through the word and uses no register. An arm64 stub loads the word
-    into [x17], which a veneer may use.
+    into [x17], which a veneer may use, and a riscv64 stub into [t3], as the
+    entries of a procedure linkage table do.
 
     {b References.}
     {ul
@@ -2311,7 +2337,10 @@ end
     {- The
        {{:https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst}
         ELF for the Arm 64-bit Architecture}, section 5.7: relocation types,
-       their formulas and fields, and the registers a veneer may use.}} *)
+       their formulas and fields, and the registers a veneer may use.}
+    {- The
+       {{:https://github.com/riscv-non-isa/riscv-elf-psabi-doc}RISC-V ELF
+        psABI}, "Relocations" and "Procedure Linkage Table".}} *)
 
 (** {3:host_symbols Symbols}
 
@@ -2332,26 +2361,26 @@ end
 (** {3:host_abi Calling conventions}
 
     Linked code follows its object's convention. A compiler that targets ELF
-    without an operating system uses System V AMD64 on x86_64 and AAPCS64 on
-    arm64. x86_64 Windows has its own convention, but the host still calls a
-    function by System V. A function of the process's libraries follows the
-    platform's convention, so on x86_64 Windows linked code declares those it
-    calls [__attribute__((ms_abi))], or is compiled for Windows' convention,
-    as with [--target=x86_64-w64-windows-gnu-elf -mno-stack-arg-probe
-    -mno-red-zone], and declares the functions the host calls
-    [__attribute__((sysv_abi))]. Such code's [long] has 32 bits. Code for an
-    ELF target probes no stack, and Windows commits a thread's stack one
+    without an operating system uses System V AMD64 on x86_64, AAPCS64 on arm64
+    and, for rv64gc, LP64D on riscv64. x86_64 Windows has its own convention,
+    but the host still calls a function by System V. A function of the process's
+    libraries follows the platform's convention, so on x86_64 Windows linked
+    code declares those it calls [__attribute__((ms_abi))], or is compiled for
+    Windows' convention, as with [--target=x86_64-w64-windows-gnu-elf
+    -mno-stack-arg-probe -mno-red-zone], and declares the functions the host
+    calls [__attribute__((sysv_abi))]. Such code's [long] has 32 bits. Code for
+    an ELF target probes no stack, and Windows commits a thread's stack one
     guard page at a time, so on Windows a thread's stack is committed, but for
-    its last 64 KiB, before the thread first runs linked code. A stack frame
-    of any size within it then runs, as elsewhere. *)
+    its last 64 KiB, before the thread first runs linked code. A stack frame of
+    any size within it then runs, as elsewhere. *)
 
 (** {3:host_platforms Platform support}
 
     The host links code on x86_64 and arm64 hosts running Linux, macOS, FreeBSD
-    or Windows ({!Image.links}). On arm64 macOS the code's memory is mapped with
-    [MAP_JIT], whose write protection only the linking thread lifts while it
-    writes. Elsewhere the memory is mapped writable, then made executable and
-    read-only once written. *)
+    or Windows, and on riscv64 hosts running Linux ({!Image.links}). On arm64
+    macOS the code's memory is mapped with [MAP_JIT], whose write protection
+    only the linking thread lifts while it writes. Elsewhere the memory is
+    mapped writable, then made executable and read-only once written. *)
 
 (** {3:host_macos Executable memory on macOS}
 
@@ -3076,3 +3105,9 @@ val x86_arch :
     x86-64 host whose CPUID.01H:ECX, CPUID.07H.00H:EBX and ECX, CPUID.07H.01H:EAX
     and CPUID.80000001H:ECX are [ecx1], [ebx7], [ecx7], [eax7_1] and [ecx81],
     and whose XCR0 is [xcr0]. *)
+
+val riscv64_arch : extensions:int -> vector_bytes:int -> string
+(** [riscv64_arch ~extensions ~vector_bytes] is the {!arch} of a riscv64 host
+    whose system states the bits [extensions] for
+    [RISCV_HWPROBE_KEY_IMA_EXT_0], and whose vector registers hold
+    [vector_bytes] bytes, [0] where it runs no V 1.0. *)

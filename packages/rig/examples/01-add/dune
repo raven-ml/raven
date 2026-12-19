@@ -3,8 +3,8 @@
  (libraries rig rig.gpus))
 
 ; The program uses the first GPU here, so it takes the GPU suites' lock. Its
-; check runs where the host, its last resort, has a binary of add: rig links
-; host code on x86_64 and arm64.
+; check runs where the host, its last resort, has a binary of add, on x86_64 and
+; arm64.
 
 (rule
  (package rig)

@@ -189,3 +189,5 @@ let runs_arch = Cpu.runs
 
 let x86_arch ~ecx1 ~ebx7 ~ecx7 ~eax7_1 ~ecx81 ~xcr0 =
   Cpu.x86_arch { ecx1; ebx7; ecx7; eax7_1; ecx81; xcr0 }
+
+let riscv64_arch = Cpu.riscv64_arch

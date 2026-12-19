@@ -27,6 +27,9 @@
 #elif defined(__APPLE__)
 #include <sys/sysctl.h>
 #elif defined(__linux__)
+#if defined(__riscv)
+#include <sys/auxv.h>
+#endif
 #include <unistd.h>
 #endif
 
@@ -331,5 +334,57 @@ value caml_rig_x86_words(value unit) {
 #endif
   value words = caml_alloc_tuple(6);
   for (int i = 0; i < 6; i++) Store_field(words, i, Val_long((intnat)w[i]));
+  return words;
+}
+
+#if defined(__linux__) && defined(__riscv) && __riscv_xlen == 64
+
+/* The bits of riscv_hwprobe's key RISCV_HWPROBE_KEY_IMA_EXT_0, the
+   extensions that every processor has, or 0 on a kernel without the call or
+   the key (Linux 6.4; Documentation/arch/riscv/hwprobe.rst). The number and
+   the pair are the kernel's, which older headers lack. */
+#define SYS_HWPROBE 258
+#define KEY_IMA_EXT_0 4
+
+static uint64_t extensions(void) {
+  struct {
+    int64_t key;
+    uint64_t value;
+  } pair = {KEY_IMA_EXT_0, 0};
+  if (syscall(SYS_HWPROBE, &pair, (size_t)1, (size_t)0, NULL, 0U) != 0)
+    return 0;
+  return pair.key == KEY_IMA_EXT_0 ? pair.value : 0;
+}
+
+/* The bytes of a vector register, from the register vlenb, or 0 where the
+   process may not run V 1.0: riscv_hwprobe states that version, and the
+   auxiliary vector has V only where the process may use it. The auxiliary
+   vector alone does not serve, since the kernels of processors with the draft
+   0.7.1 state that one as V there. */
+#define IMA_V (1 << 2)
+
+static uint64_t vector_bytes(void) {
+  uint64_t vlenb;
+  if (!(extensions() & IMA_V)) return 0;
+  if (!((getauxval(AT_HWCAP) >> ('V' - 'A')) & 1)) return 0;
+  __asm__ volatile("csrr %0, 0xc22" : "=r"(vlenb));
+  return vlenb;
+}
+
+#else
+
+static uint64_t extensions(void) { return 0; }
+static uint64_t vector_bytes(void) { return 0; }
+
+#endif
+
+/* What states a riscv64 host's features (cpu.ml): the bits of
+   RISCV_HWPROBE_KEY_IMA_EXT_0 an OCaml int holds, and the bytes of a vector
+   register. Both are 0 off Linux's riscv64. */
+value caml_rig_riscv64_words(value unit) {
+  (void)unit;
+  value words = caml_alloc_tuple(2);
+  Store_field(words, 0, Val_long((intnat)extensions()));
+  Store_field(words, 1, Val_long((intnat)vector_bytes()));
   return words;
 }

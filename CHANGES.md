@@ -243,7 +243,8 @@ against vLLM's 122.
 
 Each kind of device needs its compiler on the machine. Host kernels are C,
 compiled by the `clang` on `PATH` or the program `CC` names, which must be
-Clang 16 or later (Apple's Clang 15 or later); they run on x86_64 and arm64.
+Clang 16 or later (Apple's Clang 15 or later); they run on x86_64, arm64 and,
+under Linux, riscv64.
 Apple GPUs take Metal, compiled by MTLCompiler, which only macOS has. NVIDIA
 GPUs take CUDA C++, compiled by NVRTC, and AMD GPUs take HIP, compiled by
 ROCm's comgr. `tolk` loads these three at run time, so raven builds and runs
@@ -314,6 +315,9 @@ speed. We have not tested:
 - Two GPUs of one machine reaching each other's memory.
 - Windows, which none of our test machines runs. The `rig` command runs on
   Linux and macOS only.
+- A riscv64 processor: we have run host kernels on riscv64 Linux under QEMU
+  alone. `Rig.arch` names such a host's extensions and vector length, as
+  `riscv64+v+zba+zvl256b`.
 
 A GPU on another machine opens through `rig agent`, running on that machine,
 and takes the same calls as a local one. The command

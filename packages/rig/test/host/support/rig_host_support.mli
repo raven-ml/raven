@@ -15,8 +15,9 @@ val address : ('a, 'b, Bigarray.c_layout) Bigarray.Array1.t -> int
 (** [address b] is the address of [b]'s first element. *)
 
 val machine : string
-(** [machine] is the host's machine as the fixtures name it: ["x86_64"] or
-    ["aarch64"], or ["unknown"] on a host rig links no code for. *)
+(** [machine] is the host's machine as the fixtures name it: ["x86_64"],
+    ["aarch64"] or ["riscv64"], or ["unknown"] on a host rig links no code
+    for. *)
 
 val links : bool
 (** [links] is {!Rig.Image.links}[ Rig.host]: [true] iff rig links host code on

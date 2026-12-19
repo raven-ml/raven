@@ -7,14 +7,16 @@
    psABI's table "Micro-Architecture Levels", with each feature's CPUID bit
    and the XCR0 state its detection reads from the Intel SDM (vol. 1,
    §5.1.16.1, §12, §14.3, §15.2; vol. 2A, CMPXCHG16B), followed by the features
-   past it; arm64's is "arm64" followed by the features the system states. Each
-   feature stands after a "+", in lexicographic order, as ACLE's "Function Multi
-   Versioning" writes them. *)
+   past it; arm64's is "arm64" followed by the features the system states, and
+   riscv64's "riscv64" by its extensions, with their bits from Linux's
+   Documentation/arch/riscv/hwprobe.rst. Each feature stands after a "+", in
+   lexicographic order, as ACLE's "Function Multi Versioning" writes them. *)
 
 open Windtrap
 
 external runs_x86 : int -> bool -> bool -> int = "rig_test_runs_x86"
 external runs_fp16 : unit -> int = "rig_test_runs_fp16"
+external runs_riscv64 : int -> int = "rig_test_runs_riscv64"
 
 let levels = [ "x86-64"; "x86-64-v2"; "x86-64-v3"; "x86-64-v4" ]
 
@@ -227,6 +229,75 @@ let law =
   List.iter (fun (x, _, _) -> cover x (List.mem x features)) extensions;
   equal named (String.concat "+" (level :: features)) (arch w)
 
+(* riscv64 *)
+
+(* The extensions rig names, in lexicographic order but for a register's
+   lengths. *)
+let riscv_names = [ "v"; "zba"; "zbb"; "zfh"; "zfhmin"; "zvfh"; "zvfhmin" ]
+
+(* A host of the extensions [names], whose registers hold [vector_bytes]. *)
+let riscv64 ~vector_bytes names =
+  let bit = function
+    | "zba" -> 3
+    | "zbb" -> 4
+    | "zfh" -> 27
+    | "zfhmin" -> 28
+    | "zvfh" -> 30
+    | "zvfhmin" -> 31
+    | name -> invalid_arg name
+  in
+  let extensions =
+    List.fold_left (fun w name -> w lor (1 lsl bit name)) 0 names
+  in
+  Rig.riscv64_arch ~extensions ~vector_bytes
+
+let riscv_stated =
+  cases
+    ~id:(fun (names, bytes, _) ->
+      String.concat " " (names @ [ Printf.sprintf "%d bytes" bytes ]))
+    "a processor states its extensions, those they include and the lengths its \
+     registers reach"
+    [
+      ([], 0, "riscv64");
+      ([ "zba"; "zbb" ], 0, "riscv64+zba+zbb");
+      ([ "zfhmin" ], 0, "riscv64+zfhmin");
+      ([ "zfh" ], 0, "riscv64+zfh+zfhmin");
+      ([ "zvfh"; "zvfhmin" ], 0, "riscv64");
+      ([], 16, "riscv64+v");
+      ([ "zvfhmin" ], 16, "riscv64+v+zvfhmin");
+      ([ "zvfh" ], 32, "riscv64+v+zfhmin+zvfh+zvfhmin+zvl256b");
+      ([ "zba" ], 64, "riscv64+v+zba+zvl256b+zvl512b");
+      ([], 128, "riscv64+v+zvl1024b+zvl256b+zvl512b");
+    ]
+  @@ fun (names, vector_bytes, expected) ->
+  equal named expected (riscv64 ~vector_bytes names)
+
+(* Code for one processor runs on another that has its extensions and registers
+   at least as long, so shorter registers never bar longer ones. *)
+let riscv_runs =
+  let processor =
+    Gen.(
+      pair
+        (map
+           (fun kept ->
+             List.filteri (fun i _ -> List.nth kept i) (List.tl riscv_names))
+           (list ~size:(constant (List.length riscv_names - 1)) bool))
+        (of_list [ 0; 16; 32; 64; 128; 8192 ]))
+  in
+  prop "a processor runs the code of one it has the extensions and lengths of"
+    (Gen.pair processor processor)
+  @@ fun ((names, bytes), (more, longer)) ->
+  let all = List.sort_uniq String.compare (names @ more) in
+  let host = riscv64 ~vector_bytes:(max bytes longer) all in
+  let code = riscv64 ~vector_bytes:bytes names in
+  cover "registers longer than the code's" (longer > bytes && bytes > 0);
+  cover "a processor without V" (max bytes longer = 0);
+  equal ~msg:(code ^ " on " ^ host) bool true (Rig.runs_arch ~arch:host code);
+  equal
+    ~msg:(host ^ " on " ^ code)
+    bool (host = code)
+    (Rig.runs_arch ~arch:code host)
+
 (* This machine *)
 
 (* What [uname flag] prints, without its newline: [None] where the system has
@@ -246,9 +317,9 @@ let x86_host () =
 
 let host_names () =
   match Rig.instruction_set Rig.host with
-  | ("x86_64" | "arm64") as isa ->
+  | ("x86_64" | "arm64" | "riscv64") as isa ->
       let level, features = parts (Rig.arch Rig.host) in
-      mem string level (if isa = "arm64" then [ isa ] else levels);
+      mem string level (if isa = "x86_64" then levels else [ isa ]);
       equal ~msg:"features in lexicographic order, once each" (list string)
         (List.sort_uniq String.compare features)
         features
@@ -296,6 +367,24 @@ let runs_features () =
   if not (List.mem "fp16" (features ())) then
     skip ~reason:"the host states no feature this test runs" ();
   match runs_fp16 () with
+  | -1 -> skip ~reason:"no child forks here" ()
+  | -2 -> fail "the child could not be waited for"
+  | status -> equal ~msg:"the child's status" int 0 status
+
+(* Each extension the host's arch names runs, and its registers hold what the
+   longest length it names says, or the 16 bytes of V. *)
+let runs_extensions () =
+  if Rig.instruction_set Rig.host <> "riscv64" then
+    skip ~reason:"not a riscv64 host" ();
+  let has f = List.mem f (features ()) in
+  let rec bytes n =
+    if has (Printf.sprintf "zvl%db" (16 * n)) then bytes (2 * n) else n
+  in
+  let code =
+    List.mapi (fun i f -> if has f then 1 lsl i else 0) riscv_names
+    |> List.fold_left ( lor ) (bytes 16 lsl 8)
+  in
+  match runs_riscv64 code with
   | -1 -> skip ~reason:"no child forks here" ()
   | -2 -> fail "the child could not be waited for"
   | status -> equal ~msg:"the child's status" int 0 status
@@ -367,6 +456,8 @@ let () =
                half_arithmetic;
              test "the host runs the half arithmetic its arch states"
                runs_features;
+             test "the host runs each extension its riscv64 arch names"
+               runs_extensions;
              test "a software device's is the host's" software;
              test "an io device's is empty" io;
            ];
@@ -378,4 +469,5 @@ let () =
              test "features are stated in lexicographic order" both;
              law;
            ];
+         group "riscv64_arch" [ riscv_stated; riscv_runs ];
        ])

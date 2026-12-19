@@ -105,7 +105,7 @@ val version : int
     reaches it. Adding or removing a level of an x86-64
     host's [Rig.arch], which an account carries and [Rig_program.load]
     orders, changes the version, so that no end reads a level its rig does
-    not know. An arm64 feature does not: [Rig_program.load] compares
+    not know. A feature of another host does not: [Rig_program.load] compares
     features by name. So does a change to the words of a program's run
     ([Rig_program]'s machines section), which an agent decodes. *)
 

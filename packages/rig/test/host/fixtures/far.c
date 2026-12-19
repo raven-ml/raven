@@ -5,8 +5,8 @@
 
 /* A jump to the address 2^61, which the object defines as an absolute
    symbol: no address a process maps code at is within reach of a branch's
-   field, a 28-bit one on arm64 and a 32-bit one on x86_64, and a symbol the
-   object defines gets no stub. */
+   field, a 28-bit one on arm64 and a 32-bit one on x86_64 and riscv64, and a
+   symbol the object defines gets no stub. */
 
 #include <stdint.h>
 

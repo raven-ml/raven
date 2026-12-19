@@ -11,16 +11,23 @@ external error_message : int -> string = "caml_rig_host_error_message"
 
 let em_x86_64 = 62
 let em_aarch64 = 183
-let links_for isa = isa = "x86_64" || isa = "arm64"
+let em_riscv = 243
 
-(* The host's ELF machine, 0 for an instruction set rig links no code for. *)
+(* Whether rig can make code it wrote run on a riscv64 host: there, only under
+   Linux ([rig_code_memory.c]). *)
+external syncs_riscv64 : unit -> bool = "caml_rig_host_syncs_riscv64"
+
+(* The ELF machine of each instruction set rig links code for. *)
+let machines =
+  let riscv64 = if syncs_riscv64 () then [ ("riscv64", em_riscv) ] else [] in
+  ("x86_64", em_x86_64) :: ("arm64", em_aarch64) :: riscv64
+
+let links_for isa = List.mem_assoc isa machines
+
+(* The host's, 0 for another instruction set. *)
 let host =
-  match Cpu.instruction_set Cpu.host_arch with
-  | "x86_64" -> em_x86_64
-  | "arm64" -> em_aarch64
-  | _ -> 0
-
-let machine_name m = if m = em_x86_64 then "x86_64" else "arm64"
+  let isa = Cpu.instruction_set Cpu.host_arch in
+  Option.value ~default:0 (List.assoc_opt isa machines)
 
 (* Refusals: a link raises [Refused] where it finds the object unfit, and
    returns it as its [Error]. *)
@@ -30,9 +37,6 @@ exception Refused of string
 let refusef fmt = Printf.ksprintf (fun m -> raise (Refused m)) fmt
 
 (* Errors *)
-
-let err_unsupported k at =
-  refusef "relocation of type %d at 0x%x is unsupported" k at
 
 (* The errors by which the system refuses the process executable memory, and
    their remedies. On macOS, mapping MAP_JIT memory fails with EPERM without the
@@ -82,7 +86,7 @@ let shf_write = 0x1
 let shf_alloc = 0x2
 let shf_execinstr = 0x4
 
-(* Relocations, from the x86-64 psABI and aaelf64. *)
+(* Relocations, from the x86-64 psABI, aaelf64 and the RISC-V psABI. *)
 
 let r_x86_64_pc32 = 2
 let r_x86_64_plt32 = 4
@@ -95,10 +99,60 @@ let r_aarch64_ldst16_abs_lo12_nc = 284
 let r_aarch64_ldst32_abs_lo12_nc = 285
 let r_aarch64_ldst64_abs_lo12_nc = 286
 let r_aarch64_ldst128_abs_lo12_nc = 299
+let r_riscv_call = 18
+let r_riscv_call_plt = 19
+let r_riscv_pcrel_hi20 = 23
+let r_riscv_pcrel_lo12_i = 24
 
-(* Every relocation patches 4 bytes: an x86_64 displacement or an arm64
-   instruction. *)
-let field_bytes = 4
+(* What a relocation makes of its symbol's address, and the field it patches.
+
+   On x86_64 a displacement, where [Jump32] is a jump's or a call's. On arm64
+   the page distance of an ADRP, the low 12 bits of an address, counted in
+   accesses of [2^n] bytes, or a branch's distance. On riscv64 the upper bits of
+   a distance, the lower ones of the distance that the patch at its symbol has,
+   or both in the two instructions of a call. *)
+type patch =
+  | Distance32
+  | Jump32
+  | Page21
+  | Low12 of int
+  | Jump26
+  | Upper20
+  | Lower12
+  | Call
+
+(* Those rig links for the host, by type. *)
+let patches =
+  if host = em_x86_64 then
+    [ (r_x86_64_pc32, Distance32); (r_x86_64_plt32, Jump32) ]
+  else if host = em_riscv then
+    [
+      (r_riscv_call, Call);
+      (r_riscv_call_plt, Call);
+      (r_riscv_pcrel_hi20, Upper20);
+      (r_riscv_pcrel_lo12_i, Lower12);
+    ]
+  else
+    [
+      (r_aarch64_adr_prel_pg_hi21, Page21);
+      (r_aarch64_add_abs_lo12_nc, Low12 0);
+      (r_aarch64_ldst8_abs_lo12_nc, Low12 0);
+      (r_aarch64_ldst16_abs_lo12_nc, Low12 1);
+      (r_aarch64_ldst32_abs_lo12_nc, Low12 2);
+      (r_aarch64_ldst64_abs_lo12_nc, Low12 3);
+      (r_aarch64_ldst128_abs_lo12_nc, Low12 4);
+      (r_aarch64_jump26, Jump26);
+      (r_aarch64_call26, Jump26);
+    ]
+
+let patch_of (r : Rig_elf.relocation) =
+  match List.assoc_opt r.kind patches with
+  | Some patch -> patch
+  | None ->
+      refusef "relocation of type %d at 0x%x is unsupported" r.kind r.offset
+
+(* The bytes a patch has: a displacement, an instruction, or two. *)
+let patch_bytes = function Call -> 8 | _ -> 4
 
 (* Fields *)
 
@@ -118,10 +172,12 @@ let set_bits b at ~lo ~width x =
    A slot follows the image for each symbol the object refers to and does not
    define: a stub at its start that jumps to the word at its end, which holds
    the symbol's address. On x86_64 the stub is [jmp [rip + 2]], whose 6 bytes
-   end 2 before the word; on arm64 [ldr x17, #8; br x17]. A branch goes through
-   the stub when the symbol is out of its reach. *)
+   end 2 before the word; on arm64 [ldr x17, #8; br x17]; on riscv64 [auipc t3,
+   0; ld t3, 16(t3); jr t3], whose 12 bytes end 4 before it. A branch goes
+   through the stub when the symbol is out of its reach. *)
 
-let slot_bytes = 16
+let word_at = if host = em_riscv then 16 else 8
+let slot_bytes = word_at + 8
 
 (* The symbols [o] refers to and does not define, by name: each one's address
    in the process and its slot's index. *)
@@ -146,30 +202,41 @@ let write_slot b ~at a =
     Bytes.set_uint16_le b at 0x25ff;
     set32 b (at + 2) 2
   end
+  else if host = em_riscv then begin
+    set32 b at 0x00000e17;
+    set32 b (at + 4) 0x010e3e03;
+    set32 b (at + 8) 0x000e0067
+  end
   else begin
     set32 b at 0x58000051;
     set32 b (at + 4) 0xd61f0220
   end;
-  Bytes.set_int64_le b (at + 8) (Int64.of_int a)
+  Bytes.set_int64_le b (at + word_at) (Int64.of_int a)
 
 (* Relocating *)
 
+(* On riscv64 a distance is the upper 20 bits that one instruction holds and the
+   lower 12 of another, which are signed, so the upper ones are those of the
+   distance and half of 4096. *)
+let half_page = 0x800
+let reaches bits x = fits bits (if host = em_riscv then x + half_page else x)
+
 let checked ~at bits x ~target =
-  if fits bits x then x
+  if reaches bits x then x
   else
     refusef
       "relocation at 0x%x reaches 0x%x, which does not fit its %d-bit field" at
       target bits
 
-(* A branch lands at [S + A] on arm64 and at [S + A + 4] on x86_64, whose
-   displacement counts from the field's end. Out of reach, it goes to [stub], if
-   there is one and its addend lands it on the stub's start. *)
+(* A branch lands at [S + A] on arm64 and riscv64 and at [S + A + 4] on x86_64,
+   whose displacement counts from the field's end. Out of reach, it goes to
+   [stub], if there is one and its addend lands it on the stub's start. *)
 let branch_addend = if host = em_x86_64 then -4 else 0
 
 let branch ~at ~p ~stub bits s a =
   let x = s + a - p in
   match stub with
-  | Some l when (not (fits bits x)) && a = branch_addend ->
+  | Some l when (not (reaches bits x)) && a = branch_addend ->
       checked ~at bits (l + a - p) ~target:(s + a)
   | _ -> checked ~at bits x ~target:(s + a)
 
@@ -179,52 +246,50 @@ let adrp b ~at x ~target =
   set_bits b at ~lo:29 ~width:2 x;
   set_bits b at ~lo:5 ~width:19 (x asr 2)
 
-let lo12 b ~at x shift =
-  set_bits b at ~lo:10 ~width:12 ((x land 0xfff) lsr shift)
+(* The two parts of the distance [x] on riscv64, in an [auipc] and in a load, an
+   [addi] or a [jalr]. *)
+let upper b ~at x = set_bits b at ~lo:12 ~width:20 ((x + half_page) asr 12)
+let lower b ~at x = set_bits b at ~lo:20 ~width:12 x
 
-(* Patches the field at [at] of the relocation of type [k] and addend [a] in
-   [b], the image at [base], for the symbol at [s]. *)
-let relocate b ~base ~stub ~at ~k ~a s =
-  let p = base + at in
-  if host = em_x86_64 then
-    if k = r_x86_64_pc32 then
-      set32 b at (checked ~at 32 (s + a - p) ~target:(s + a))
-    else if k = r_x86_64_plt32 then set32 b at (branch ~at ~p ~stub 32 s a)
-    else err_unsupported k at
-  else if k = r_aarch64_call26 || k = r_aarch64_jump26 then
-    set_bits b at ~lo:0 ~width:26 (branch ~at ~p ~stub 28 s a asr 2)
-  else if k = r_aarch64_adr_prel_pg_hi21 then
-    adrp b ~at (page_of (s + a) - page_of p) ~target:(s + a)
-  else if k = r_aarch64_add_abs_lo12_nc || k = r_aarch64_ldst8_abs_lo12_nc then
-    lo12 b ~at (s + a) 0
-  else if k = r_aarch64_ldst16_abs_lo12_nc then lo12 b ~at (s + a) 1
-  else if k = r_aarch64_ldst32_abs_lo12_nc then lo12 b ~at (s + a) 2
-  else if k = r_aarch64_ldst64_abs_lo12_nc then lo12 b ~at (s + a) 3
-  else if k = r_aarch64_ldst128_abs_lo12_nc then lo12 b ~at (s + a) 4
-  else err_unsupported k at
+(* Makes [patch] at [at] in the image [b], for a relocation of addend [a] and
+   the symbol at [s], whose distance is from [p]. *)
+let relocate b ~p ~stub ~at ~a patch s =
+  let distance () = checked ~at 32 (s + a - p) ~target:(s + a) in
+  match patch with
+  | Distance32 -> set32 b at (distance ())
+  | Jump32 -> set32 b at (branch ~at ~p ~stub 32 s a)
+  | Page21 -> adrp b ~at (page_of (s + a) - page_of p) ~target:(s + a)
+  | Low12 log2 -> set_bits b at ~lo:10 ~width:12 (((s + a) land 0xfff) lsr log2)
+  | Jump26 -> set_bits b at ~lo:0 ~width:26 (branch ~at ~p ~stub 28 s a asr 2)
+  | Upper20 -> upper b ~at (distance ())
+  | Lower12 -> lower b ~at (s + a - p)
+  | Call ->
+      let x = branch ~at ~p ~stub 32 s a in
+      upper b ~at x;
+      lower b ~at:(at + 4) x
 
 (* Linking *)
 
 let check (o : Rig_elf.t) =
   let machine m =
-    if m = em_x86_64 || m = em_aarch64 then
-      strf "machine %d (%s)" m (machine_name m)
-    else strf "machine %d" m
+    match List.find_opt (fun (_, m') -> m' = m) machines with
+    | Some (isa, _) -> strf "machine %d (%s)" m isa
+    | None -> strf "machine %d" m
   in
   let writable (s : Rig_elf.section) =
     s.size > 0 && s.flags land shf_write <> 0 && s.flags land shf_alloc <> 0
   in
-  if host <> em_x86_64 && host <> em_aarch64 then
-    refusef "rig links host code on x86_64 and arm64, not on %s"
-      (match Cpu.instruction_set Cpu.host_arch with
-      | "" -> "an instruction set it does not know"
-      | isa -> isa);
+  let isa = Cpu.instruction_set Cpu.host_arch in
+  if not (links_for isa) then
+    refusef
+      "rig links host code on x86_64, arm64 and, under Linux, riscv64, not on \
+       %s"
+      (if isa = "" then "an instruction set it does not know" else isa);
   if o.bits <> 64 then refusef "the object is 32-bit, expected 64-bit";
   if o.kind <> et_rel then
     refusef "the object is of type %d, expected ET_REL (1)" o.kind;
   if o.machine <> host then
-    refusef "the object is for %s, expected %s" (machine o.machine)
-      (machine_name host);
+    refusef "the object is for %s, expected %s" (machine o.machine) isa;
   match Iarray.find_opt writable o.sections with
   | Some s ->
       refusef
@@ -262,10 +327,27 @@ let write (o : Rig_elf.t) externals ~slots_at ~size ~base =
   let b = image o size in
   let slot i = slots_at + (slot_bytes * i) in
   Hashtbl.iter (fun _ (a, i) -> write_slot b ~at:(slot i) a) externals;
-  let patch (r : Rig_elf.relocation) =
+  let patched = List.map (fun r -> (patch_of r, r)) o.relocations in
+  (* The relocation whose distance one takes: a lower part's symbol is the
+     instruction of the upper part, whose relocation has the distance. *)
+  let uppers = Hashtbl.create 8 in
+  let add_upper (patch, (r : Rig_elf.relocation)) =
+    if patch = Upper20 then Hashtbl.replace uppers r.offset r
+  in
+  List.iter add_upper patched;
+  let stating patch (r : Rig_elf.relocation) =
+    match (patch, r.symbol.place) with
+    | Lower12, Image { offset; _ } when Hashtbl.mem uppers offset ->
+        Hashtbl.find uppers offset
+    | Lower12, _ ->
+        refusef "relocation at 0x%x names no R_RISCV_PCREL_HI20" r.offset
+    | _ -> r
+  in
+  let apply (patch, (r : Rig_elf.relocation)) =
     let at = r.offset in
-    if at + field_bytes > o.size then
+    if at + patch_bytes patch > o.size then
       refusef "relocation at 0x%x patches past the image's end" at;
+    let r = stating patch r in
     let a =
       match r.addend with
       | Explicit a -> a
@@ -281,9 +363,9 @@ let write (o : Rig_elf.t) externals ~slots_at ~size ~base =
           (a, Some (base + slot i))
       | Outside _ -> refusef "symbol %S lies outside the image" r.symbol.name
     in
-    relocate b ~base ~stub ~at ~k:r.kind ~a s
+    relocate b ~p:(base + r.offset) ~stub ~at ~a patch s
   in
-  List.iter patch o.relocations;
+  List.iter apply patched;
   b
 
 let link_exn obj =

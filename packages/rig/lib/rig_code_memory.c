@@ -177,6 +177,8 @@ static intnat protect(mapping *m, const char *bytes, size_t n) {
   memcpy(m->base, bytes, n);
   if (mprotect(m->base, m->size, PROT_READ | PROT_EXEC) != 0) return -errno;
 #endif
+  /* On riscv64 Linux this is __riscv_flush_icache for every thread of the
+     process: a fence.i alone would reach the processor this thread is on. */
   __builtin___clear_cache(m->base, m->base + n);
   return 0;
 }
@@ -219,6 +221,20 @@ value caml_rig_host_watch_forks(value v_unit) {
   if (e != 0) caml_fatal_error("rig: pthread_atfork failed with error %d", e);
 #endif
   return Val_unit;
+}
+
+/* Whether a riscv64 host's threads see the code that [protect] writes: on
+   riscv64, under Linux alone, whose system call reaches every thread. The
+   builtin is another function elsewhere, which on FreeBSD ends the process. A
+   host of another instruction set only reaches riscv64 hosts of rig's agent,
+   which run Linux. */
+value caml_rig_host_syncs_riscv64(value v_unit) {
+  (void)v_unit;
+#if defined(__riscv) && !defined(__linux__)
+  return Val_false;
+#else
+  return Val_true;
+#endif
 }
 
 value caml_rig_host_error_message(value v_error) {

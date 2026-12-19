@@ -6,7 +6,7 @@
 
 # Makes each FILE of this directory from its source, or every file without
 # one. Dune never runs it. After a change to a source, run it and commit the
-# bytes. The host objects need clang 22.1.7 on PATH, and
+# bytes. The host objects need clang 22.1.7 on PATH, and 19.1.7 for riscv64's.
 # PATH=/opt/homebrew/opt/llvm/bin:$PATH puts Homebrew's first on macOS. The
 # cubin needs ../gen/nvrtc.sh, which runs on Linux.
 #
@@ -24,6 +24,7 @@ need() {
 H="-c -x c -O2 -fPIC -ffreestanding -fno-math-errno -nostdlib -fno-ident"
 X="--target=x86_64-none-unknown-elf"
 A="-ffixed-x18 --target=aarch64-none-unknown-elf"
+R="--target=riscv64-none-unknown-elf -march=rv64gc -mno-relax -fno-jump-tables"
 
 fixture() {
   case $1 in
@@ -33,6 +34,8 @@ fixture() {
     clang $H $X -DRIG_WINDOWS "${1%_x86_64_windows.o}.c" -o "$1" ;;
   *_aarch64.o) need clang 22.1.7
     clang $H $A "${1%_aarch64.o}.c" -o "$1" ;;
+  *_riscv64.o) need clang 19.1.7
+    clang $H $R "${1%_riscv64.o}.c" -o "$1" ;;
   *_sm89.cubin) ../gen/nvrtc.sh "${1%_sm89.cubin}.cu" sm_89 "$1" ;;
   *) echo "gen.sh: no recipe for $1" >&2; exit 2 ;;
   esac
@@ -44,5 +47,7 @@ fixture() {
   waiting_x86_64.o waiting_aarch64.o ready_x86_64.o ready_aarch64.o \
   ready_x86_64_windows.o \
   arrival_x86_64.o arrival_aarch64.o \
+  affine_riscv64.o calling_riscv64.o waiting_riscv64.o ready_riscv64.o \
+  arrival_riscv64.o \
   simple_add_sm89.cubin
 for f in "$@"; do fixture "$f"; done

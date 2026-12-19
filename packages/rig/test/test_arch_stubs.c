@@ -10,14 +10,20 @@
    (table "Micro-Architecture Levels"). AVX512VL has no example: a 256-bit
    EVEX instruction stands for it. LZCNT runs as BSR on a processor without
    it, so its result is checked. On arm64, FEAT_FP16's half arithmetic,
-   scalar and Advanced SIMD. */
+   scalar and Advanced SIMD. On riscv64, an instruction of each extension, and
+   the bytes of a vector register. */
 
 #include <stdint.h>
 
 #define CAML_NAME_SPACE
 #include <caml/mlvalues.h>
 
-#if !defined(_WIN32) && (defined(__x86_64__) || defined(__aarch64__))
+#if defined(__riscv) && __riscv_xlen == 64
+#define RISCV64
+#endif
+
+#if !defined(_WIN32) &&                                                        \
+    (defined(__x86_64__) || defined(__aarch64__) || defined(RISCV64))
 #include <errno.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -151,6 +157,48 @@ value rig_test_runs_fp16(value unit) {
 
 value rig_test_runs_fp16(value unit) {
   (void)unit;
+  return Val_int(-1);
+}
+
+#endif
+
+#if defined(RISCV64) && !defined(_WIN32)
+
+/* The exit status of a child whose vector registers hold other bytes. */
+#define BYTES 3
+
+/* An instruction of each extension that [code]'s low bits hold, in the order of
+   test_arch.ml's [riscv_names], after which V's registers hold the bytes above
+   them. Words, since an assembler may lack the extensions. */
+static int riscv64(int code) {
+  if (code & 1) {
+    long bytes;
+    /* vsetvli t0, zero, e8, m1, ta, ma, then vadd.vv v0, v1, v2. */
+    __asm__ volatile(".word 0x0c0072d7\n\t.word 0x02110057\n\tmv %0, t0"
+                     : "=r"(bytes)::"t0");
+    if (bytes != code >> 8) return BYTES;
+  }
+  if (code & 2) __asm__ volatile(".word 0x207322b3" ::: "t0"); /* sh1add */
+  if (code & 4) __asm__ volatile(".word 0x407372b3" ::: "t0"); /* andn */
+  if (code & 8) __asm__ volatile(".word 0x0420f053" ::: "ft0"); /* fadd.h */
+  if (code & 16) __asm__ volatile(".word 0x40208053" ::: "ft0"); /* fcvt.s.h */
+  /* vsetvli t0, zero, e16, mf2, ta, ma, then vfadd.vv or vfwcvt.f.f.v. */
+  if (code & 32)
+    __asm__ volatile(".word 0x0cf072d7\n\t.word 0x02111057" ::: "t0");
+  if (code & 64)
+    __asm__ volatile(".word 0x0cf072d7\n\t.word 0x4a161057" ::: "t0");
+  return 0;
+}
+
+/* The status of a child that runs the instructions ([child]). */
+value rig_test_runs_riscv64(value code) {
+  return Val_int(child(riscv64, Int_val(code)));
+}
+
+#else
+
+value rig_test_runs_riscv64(value code) {
+  (void)code;
   return Val_int(-1);
 }
 

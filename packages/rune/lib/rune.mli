@@ -2309,8 +2309,8 @@ val jit :
       of values in a data type the device's kernels lack
       ({!Tolk.Decomp_dtype.computes}), as float64 and complex128 on Metal, or
       one on a host or software device where rig links no host code
-      ({!Rig.Image.links}), as on ppc64le and riscv64, such as an operation
-      computed there or a copy into a result's memory;
+      ({!Rig.Image.links}), as on ppc64le, such as an operation computed there
+      or a copy into a result's memory;
     - a check whose flags lie on another set than the program's first argument,
       or else its first result, which raises at a wait on that set;
     - no value, or an argument or a result with an element on a device other

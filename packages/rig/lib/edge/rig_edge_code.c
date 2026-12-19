@@ -24,7 +24,9 @@
    before each call of linked code a thread synchronizes if code was
    installed since it last did, which costs a load when none was. The
    writer's cache maintenance completes before its count is published. x86
-   keeps its instruction stream coherent with stores. */
+   keeps its instruction stream coherent with stores, and on riscv64 the
+   system call that makes a writer's code visible does so to every thread of
+   the process, whichever processor runs it next. */
 
 #if defined(__aarch64__)
 static _Atomic uint64_t installed;

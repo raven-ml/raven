@@ -1736,12 +1736,13 @@ let test_unwind () =
 (* Writing *)
 
 let em_aarch64 = 183
+let em_riscv = 243
 
 let gen_code =
   let open Gen in
   let name_char = char_range '\001' '\255' in
   triple
-    (of_list [ em_x86_64; em_aarch64; 0; 0xffff ])
+    (of_list [ em_x86_64; em_aarch64; em_riscv; 0; 0xffff ])
     (string_of
        ~size:(frequency [ (3, int_range 1 12); (1, constant 5000) ])
        name_char)

@@ -5,15 +5,17 @@
 
 (** The host's processor: the arch {!Rig.host} states ({!Rig.arch}), from the
     instruction set this code is compiled for, the CPUID and XCR0 words of an
-    x86-64 processor, and the features an arm64 host's system states. *)
+    x86-64 processor, and the features an arm64 or riscv64 host's system states.
+*)
 
 val host_arch : string
 (** [host_arch] is this machine's host's {!Rig.arch}, read when rig starts. *)
 
 val instruction_set : string -> string
 (** [instruction_set arch] is ["x86_64"] for an x86-64 arch, as
-    ["x86-64-v3+avxvnni"], ["arm64"] for an arm64 arch, as ["arm64+fp16"], and
-    [arch] for any other. *)
+    ["x86-64-v3+avxvnni"], ["arm64"] for an arm64 arch, as ["arm64+fp16"],
+    ["riscv64"] for a riscv64 arch, as ["riscv64+v"], and [arch] for any other.
+*)
 
 val runs : arch:string -> string -> bool
 (** [runs ~arch code] is [true] iff a processor of arch [arch] runs code
@@ -32,3 +34,9 @@ type words = {
 
 val x86_arch : words -> string
 (** [x86_arch w] is the {!Rig.arch} of an x86-64 host whose words are [w]. *)
+
+val riscv64_arch : extensions:int -> vector_bytes:int -> string
+(** [riscv64_arch ~extensions ~vector_bytes] is the {!Rig.arch} of a riscv64
+    host whose system states the bits [extensions] for the key
+    [RISCV_HWPROBE_KEY_IMA_EXT_0] of Linux's [riscv_hwprobe], and whose vector
+    registers hold [vector_bytes] bytes, [0] where it runs no V 1.0. *)
