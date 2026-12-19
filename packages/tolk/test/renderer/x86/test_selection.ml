@@ -725,8 +725,9 @@ let counts_in_a_register () =
   let out = Run.on_host (compile (sink "register_count" [ store ])) [] in
   equal_stored [| of_int Int32 10 |] (List.assoc 0 out)
 
-(* [out[i] = i + 1] through a register, both stores gated by [i < 3] or by [2 <
-   i], which fails on the first step, before anything wrote the register. *)
+(* [i + 1] through a register, stored there where [i < 3] and read on each step
+   of [i], or stored and read where [2 < i], which fails on the first step,
+   before anything wrote the register. *)
 let stores_a_register_where first =
   let i = range 6 and zero = Ops.int 0 in
   let gate = if first then Ops.lt i (Ops.int 3) else Ops.lt (Ops.int 2) i in
@@ -738,14 +739,81 @@ let stores_a_register_where first =
       (Ops.cast (Ops.add i (Ops.int 1)) Int32)
   in
   let got = at (Ops.after cell [ set ]) zero in
-  let store = Ops.store (at (buffer 0 6 Int32) (Shape.valid i gate)) got in
+  let place = if first then i else Shape.valid i gate in
+  let store = Ops.store (at (buffer 0 6 Int32) place) got in
   let out =
     Run.on_host (compile (sink "gated_cell" [ Ops.end_ store [ i ] ])) []
   in
-  let expected j = if if first then j < 3 else j > 2 then j + 1 else 0 in
+  let expected = if first then [ 1; 2; 3; 3; 3; 3 ] else [ 0; 0; 0; 4; 5; 6 ] in
   equal_stored
-    (Array.init 6 (fun j -> of_int Int32 (expected j)))
+    (Array.of_list (List.map (of_int Int32) expected))
     (List.assoc 0 out)
+
+(* What a register holds before each trip of [i] stores [i + 1] there, from 5,
+   read where [i] is not 3. *)
+let reads_a_register_where () =
+  let i = range 6 and zero = Ops.int 0 in
+  let gate = Ops.ne i (Ops.int 3) in
+  let cell = Shape.placeholder ~slot:1 ~addrspace:Reg [ 1 ] Int32 in
+  let cell = Ops.after cell [ Ops.store (at cell zero) (i32 5) ] in
+  let held = at (Ops.after cell [ i ]) (Shape.valid zero gate) in
+  let held = Ops.load held [] in
+  let read = Ops.store (at (buffer 0 6 Int32) i) held in
+  let next = Ops.cast (Ops.add i (Ops.int 1)) Int32 in
+  let step = Ops.store (at (Ops.after cell [ held ]) zero) next in
+  let out =
+    Run.on_host
+      (compile
+         (sink "gated_read" [ Ops.end_ (Ops.group [ read; step ]) [ i ] ]))
+      []
+  in
+  equal_stored
+    (Array.of_list (List.map (of_int Int32) [ 5; 1; 2; 0; 4; 5 ]))
+    (List.assoc 0 out)
+
+(* The sum, from 5 in registers of [lanes] elements, of the rows of [x] whose
+   first element is positive. The loop has a trip for each row, or runs again
+   while the trips it counted are fewer. *)
+let sums_where (dt, lanes, counted) =
+  let rows = [ 1; 2; 3; -1; 4; -1 ] in
+  let n = List.length rows and zero = Ops.int 0 in
+  let register slot n dt = Shape.placeholder ~slot ~addrspace:Reg [ n ] dt in
+  let each f = Ops.group (List.init lanes (fun k -> f (Ops.int k))) in
+  let sum = register 1 lanes dt in
+  let five = Ops.const ~dtype:dt (of_int dt 5 :> Dtype.const) in
+  let sum = Ops.after sum [ each (fun k -> Ops.store (at sum k) five) ] in
+  let add_row loop row =
+    let sum = Ops.after sum [ loop ] in
+    let x k = at (buffer 1 (n * lanes) dt) Ops.O.((row * Ops.int lanes) + k) in
+    let first = x zero in
+    let gate = Ops.lt (Shape.const_like first (`Int Bigint.zero)) first in
+    each (fun k ->
+        Ops.store (at sum (Shape.valid k gate)) (Ops.add (at sum k) (x k)))
+  in
+  let summed =
+    if counted then
+      let i = range n in
+      Ops.end_ (add_row i i) [ i ]
+    else
+      let trips = register 2 1 Int32 in
+      let trips = Ops.after trips [ Ops.store (at trips zero) (i32 0) ] in
+      let loop = Ops.loop 0 in
+      let trip = at (Ops.after trips [ loop ]) zero in
+      let next = Ops.add trip (i32 1) in
+      Ops.backedge
+        (Ops.group [ add_row loop trip; Ops.store (at trips zero) next ])
+        ~loop
+        ~cond:(Ops.lt next (i32 n))
+  in
+  let sum = Ops.after sum [ summed ] in
+  let out k = Ops.store (at (buffer 0 lanes dt) k) (at sum k) in
+  let x = List.concat_map (fun v -> List.init lanes (fun _ -> v)) rows in
+  let out =
+    Run.on_host
+      (compile (sink "gated_sum" [ each out ]))
+      [ (1, Array.of_list (List.map (of_int dt) x)) ]
+  in
+  equal_stored (Array.make lanes (of_int dt 15)) (List.assoc 0 out)
 
 (* Blocks *)
 
@@ -962,6 +1030,19 @@ let () =
          test "a loop counts in a register" counts_in_a_register;
          cases "a register is stored where a gate holds, the first step"
            ~id:string_of_bool [ true; false ] stores_a_register_where;
+         test "a register is read on each trip whose gate holds"
+           reads_a_register_where;
+         cases "a register keeps its sum on the trips whose gate fails"
+           ~id:(fun (dt, lanes, counted) ->
+             Format.asprintf "%d of %a, %s" lanes Dtype.pp dt
+               (if counted then "counted" else "while"))
+           [
+             (Int32, 1, true);
+             (Int32, 1, false);
+             (Float32, 8, true);
+             (Float32, 8, false);
+           ]
+           sums_where;
          cases "a launch runs the iterations its blocks number, of 10" ~id:tile
            [ (1, 10); (3, 4); (10, 1); (4, 4); (7, 2); (2, 3) ]
            runs_its_blocks;

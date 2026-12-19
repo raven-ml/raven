@@ -11572,17 +11572,21 @@ follows it, a shrink of several axes included, which neither proves per axis.
   instruction set says which registers a value may take. A register buffer whose
   accesses start at constants and reach disjoint runs of its elements becomes
   one register for each run, of several lanes where the run has several.
-  tinygrad keeps every register buffer of several elements in memory. A register
-  that has a gated store is given zeros at the kernel's start, where tinygrad's
-  holds what the machine left there until its gate holds once.
+  tinygrad keeps every register buffer of several elements in memory. A gated
+  load or store of a register reads it on each trip of the loops around it,
+  where tinygrad's may read it once, before them. A register that has a gated
+  store is given zeros at the kernel's start, where tinygrad's holds what the
+  machine left there until its gate holds once.
 - **Reason:** (a): an instruction set is a value (D528), so what two of them
   share is a value beside its type. (d) for the windows: in memory, each
   accumulator of an unrolled sum is loaded and stored at each step. (e) for the
-  zeros: D542 refuses a register read before any write.
+  trips: a step whose gate fails gave the register back what it held before the
+  loop. (e) for the zeros: D542 refuses a register read before any write.
 - **Pinned by:** the Isa suite (`test/renderer/isa`), `readies a kernel`; the
   X86 selection suite, `a tile of a product stays in registers in its innermost
-  loop` and `a register is stored where a gate holds, the first step`; `x86/*`
-  in `bench/bench_tolk.ml`.
+  loop`, `a register is stored where a gate holds, the first step`, `a register
+  is read on each trip whose gate holds` and `a register keeps its sum on the
+  trips whose gate fails`; `x86/*` in `bench/bench_tolk.ml`.
 
 ## D542. An allocated list computes what it did on virtual registers
 

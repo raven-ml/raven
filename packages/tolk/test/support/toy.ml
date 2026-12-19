@@ -97,21 +97,21 @@ let address at =
     let size = Dtype.itemsize (Ops.dtype buf) in
     Ops.ins ~dtype:Uint64 buf "lea" [ imm (Ops.nth at 1); i32 size ]
 
-let register_of at =
-  if is Op.Index at || is Op.Shrink at then Ops.nth at 0 else at
-
 let isel m u =
   let dtype = Ops.dtype u and lanes = Shape.max_numel in
   let same x name srcs = ins ~dtype ~lanes:(lanes u) x name srcs in
   match (Ops.op u, Ops.src u) with
   | Op.Param, _ when is_storage u ->
       Some (Ops.ins ~dtype:Uint64 (i32 (Ops.param_arg_of u).slot) "arg" [])
-  | Op.Load, [ at ] when in_registers at -> Some (Isa.copy (register_of at))
+  | Op.Load, [ at ] when in_registers at ->
+      Option.map Isa.copy (Isa.register_of at)
   | Op.Load, [ at ] -> Some (same (address at) "ld" [])
   | Op.Store, [ at; x ] when in_registers at ->
-      let buf = register_of at in
-      let x = Ops.after (imm x) [ buf ] in
-      Some (Ops.after (Ops.v Op.Noop) [ set m buf x ])
+      let stored buf =
+        let x = Ops.after (imm x) [ buf ] in
+        Ops.after (Ops.v Op.Noop) [ set m buf x ]
+      in
+      Option.map stored (Isa.register_of at)
   | Op.Store, [ at; x ] ->
       Some (ins ~dtype:Void ~lanes:(lanes x) (address at) "st" [ x ])
   | Op.Index, [ x; i ] when not (in_registers x || is_storage x) ->

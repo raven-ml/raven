@@ -224,4 +224,4 @@ val pre_isel_matcher : (unit -> int, Ops.t) Ops.Pattern_matcher.t
       which a load finds its alternative in;
     - a gated load of a register is the selection of its value or the
       alternative, and a gated store stores the selection of the value or what
-      the register holds. *)
+      the register holds on that trip of the loops around the store. *)

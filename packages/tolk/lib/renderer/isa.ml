@@ -216,9 +216,14 @@ let place_register_buffers slots sink =
    selected; memory is accessed at its address where the gate holds, and at a
    slot of the stack elsewhere. *)
 
+(* What the register at [at] holds on each trip of the loops that the access [x]
+   runs in. The gate or the value of [x] may be all that places it there, and a
+   read of [at] alone would run once, before the first trip. *)
+let held x at = load (after at (Nodes.to_list (ranges x))) []
+
 let gated_load slots x =
   let at = nth x 0 and alt = nth x 1 and gate = nth x 2 in
-  if Option.is_some (register_of at) then where gate (load at []) alt
+  if Option.is_some (register_of at) then where gate (held x at) alt
   else
     let n = Shape.max_numel x in
     let slot = first (storage slots Local n (dtype x)) n in
@@ -227,7 +232,7 @@ let gated_load slots x =
 let gated_store slots x =
   let at = nth x 0 and value = nth x 1 and gate = nth x 2 in
   if Option.is_some (register_of at) then
-    store at (where gate value (load at []))
+    store at (where gate value (held x at))
   else
     let n = Shape.max_numel value in
     store (where gate at (first (storage slots Local n (dtype value)) n)) value
