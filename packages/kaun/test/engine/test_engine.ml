@@ -383,19 +383,24 @@ module R = struct
         r.seqs;
     !n
 
+  (* [refs r i x] for every slot [x] of store [i], in one pass. *)
+  let all_refs r i =
+    let n = Array.make r.slots.(i) 0 in
+    let add x = if x >= 0 && x < Array.length n then n.(x) <- n.(x) + 1 in
+    Array.iter (Array.iter add) r.tables.(i);
+    if r.kinds.(i) = Seq then
+      Array.iter (fun s -> if s.live && s.spare then add s.behind) r.seqs;
+    n
+
   let free r i =
-    let n = ref 0 in
-    for x = 0 to r.slots.(i) - 1 do
-      if refs r i x = 0 then incr n
-    done;
-    !n
+    Array.fold_left (fun k n -> if n = 0 then k + 1 else k) 0 (all_refs r i)
 
   let remembered r i =
-    let n = ref 0 in
-    for x = 0 to r.slots.(i) - 1 do
-      if refs r i x = 0 && r.pre.(i).(x) <> "" then incr n
-    done;
-    !n
+    let k = ref 0 in
+    Array.iteri
+      (fun x n -> if n = 0 && r.pre.(i).(x) <> "" then incr k)
+      (all_refs r i);
+    !k
 
   let dequeue r i x = r.queue.(i) <- List.filter (fun y -> y <> x) r.queue.(i)
   let enqueue r i x = r.queue.(i) <- r.queue.(i) @ [ x ]

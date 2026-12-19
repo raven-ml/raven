@@ -224,7 +224,21 @@ let any_dims =
   and+ dv = int_range 1 3 in
   (lanes, heads, shared, dk, dv)
 
-let calls ?(start = 2) ?(pad = 10) ?(idle = 1) ?(dims = any_dims) seqs =
+(* A state of [n] entries in [-1, 1], each drawn. *)
+let drawn n = Gen.(array ~size:(constant n) (float_range (-1.) 1.))
+
+(* The same from one drawn seed. Drawn entry by entry, the 131,072 entries of
+   two heads of 256 by 256 features allocate twenty times what the rest of a
+   case does. *)
+let seeded n =
+  Gen.map
+    (fun seed ->
+      let r = Random.State.make [| seed |] in
+      Array.init n (fun _ -> Random.State.float r 2. -. 1.))
+    Gen.int
+
+let calls ?(start = 2) ?(pad = 10) ?(idle = 1) ?(dims = any_dims)
+    ?(state = drawn) seqs =
   let open Gen in
   with_pp pp_case
   @@ let* seq = of_list seqs in
@@ -242,9 +256,7 @@ let calls ?(start = 2) ?(pad = 10) ?(idle = 1) ?(dims = any_dims) seqs =
        array ~size:(constant (lanes * heads * seq * dv)) (float_range (-2.) 2.)
      in
      let* scale = of_list [ 0.; 1e-3; 1.; 1e3 ] in
-     let+ s =
-       array ~size:(constant (lanes * heads * dk * dv)) (float_range (-1.) 1.)
-     in
+     let+ s = state (lanes * heads * dk * dv) in
      let tokens = flat (Array.map snd keys) in
      let queries = Array.map (fun (kind, _, _) -> kind) tokens in
      (* An erasing token writes the whole of a zero value at its unit key, in
@@ -793,7 +805,7 @@ let wide_token =
   prop
     "a token of 128 or 256 key and value features is within the bound of the \
      recurrence"
-    Gen.(with_pp pp_case (map continues (calls ~dims [ 1 ])))
+    Gen.(with_pp pp_case (map continues (calls ~dims ~state:seeded [ 1 ])))
     (fun c ->
       List.iter
         (fun w ->
