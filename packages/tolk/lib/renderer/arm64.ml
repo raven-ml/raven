@@ -767,31 +767,13 @@ module Make () : S = struct
       in
       List.concat (List.mapi reach lines)
 
+  let add_word code ~distance (row : row) args =
+    let place word operand arg = word lor field row ~distance operand arg in
+    let word = fold_args place row.code row args in
+    Buffer.add_int32_le code (Int32.of_int word)
+
   let assemble lines =
-    let lines = reach_labels lines in
-    let labels = labels () in
-    let place_labels at = function
-      | Mark l ->
-          place labels l at;
-          at
-      | Ins _ -> at + 4
-      | Data bytes -> at + String.length bytes
-    in
-    let size = List.fold_left place_labels 0 lines in
-    let code = Buffer.create size in
-    let add (row : row) args =
-      let distance l = find labels l - Buffer.length code in
-      let place word operand arg = word lor field row ~distance operand arg in
-      let word = fold_args place row.code row args in
-      Buffer.add_int32_le code (Int32.of_int word)
-    in
-    let line = function
-      | Mark _ -> ()
-      | Ins (row, args) -> add row args
-      | Data bytes -> Buffer.add_string code bytes
-    in
-    List.iter line lines;
-    Buffer.contents code
+    Listing.assemble ~size:(fun _ -> 4) add_word (reach_labels lines)
 
   (* Printing *)
 

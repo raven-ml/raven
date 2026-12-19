@@ -55,6 +55,28 @@ let find labels l =
   | Some at -> at
   | None -> invalid_argf "label %d is not placed" l
 
+(* Assembling *)
+
+let assemble ~size add lines =
+  let labels = labels () in
+  let place_labels at = function
+    | Mark l ->
+        place labels l at;
+        at
+    | Ins (row, _) -> at + size row
+    | Data bytes -> at + String.length bytes
+  in
+  let code = Buffer.create (List.fold_left place_labels 0 lines) in
+  let add_line = function
+    | Mark _ -> ()
+    | Ins (row, args) ->
+        let at = Buffer.length code in
+        add code ~distance:(fun l -> find labels l - at) row args
+    | Data bytes -> Buffer.add_string code bytes
+  in
+  List.iter add_line lines;
+  Buffer.contents code
+
 (* Text *)
 
 let label_name l = ".L" ^ string_of_int l

@@ -91,6 +91,24 @@ val find : labels -> int -> int
 
     Raises [Invalid_argument] if it has none. *)
 
+(** {1:assembling Assembling} *)
+
+val assemble :
+  size:(('operand, 'code) row -> int) ->
+  (Buffer.t ->
+  distance:(int -> int) ->
+  ('operand, 'code) row ->
+  'arg list ->
+  unit) ->
+  ('operand, 'code, 'arg) line list ->
+  string
+(** [assemble ~size add lines] is the machine code of [lines], for instructions
+    whose bytes are known before any label has a place: [size row], which
+    [add code ~distance row args] adds to [code]. [distance l] is the bytes from
+    the start of the instruction to the label [l].
+
+    Raises [Invalid_argument] as {!place}, {!find} and [add]. *)
+
 (** {1:text Text} *)
 
 val label_name : int -> string
