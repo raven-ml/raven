@@ -11606,3 +11606,25 @@ follows it, a shrink of several axes included, which neither proves per axis.
   than it began is stored and loaded. No renderer has an instruction set yet;
   the first brings the bench rows that hold it.
 - **Pinned by:** the Regalloc suite, `registers`.
+
+## D560. An x86 instruction is a row, encoded and written from the same arguments
+
+- **tinygrad:** `renderer/x86.py` `X86Ops`, the sets of `X86GroupOp`, `encode`
+  and `encodings`.
+- **tolk:** `X86.rows`, `X86.assemble`, `X86.print`.
+- **Differs:** an instruction is one value for each choice of its operands'
+  kinds, which states them, their places in its bytes and whether the first is
+  read. tinygrad names an instruction, lists in seven sets how its operands are
+  read, and takes their widths from the nodes' types as it encodes. The encoder
+  takes registers, addresses, integers and labels, where tinygrad's takes nodes,
+  and refuses each it cannot encode: tinygrad reads an index rsp as none. The
+  same rows print the listing, where tinygrad's source is the bytes in hex.
+  Moves and arithmetic between general registers, small immediates, arithmetic
+  on rax and shifts by one take the encoding LLVM's assembler chooses, so that
+  bytes compare equal. An instruction with a VEX prefix keeps its row's opcode
+  and the order of its operands, where the assembler may change either to
+  shorten the prefix.
+- **Reason:** (b): the suite enumerates the rows and reads their text, to hold
+  each encoding to an assembler's. (e): an instruction encoded from the types of
+  its nodes computes something else where one is wrong, with no error.
+- **Pinned by:** the X86 suite, every test.

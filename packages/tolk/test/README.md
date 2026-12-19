@@ -354,6 +354,18 @@ of some modules records the new commit for them alone, so the goldens can move
 module by module, each checkable with `--check MODULE`; a run of all of them
 leaves one commit on the manifest's first line.
 
+### Instruction encodings
+
+`renderer/x86/encodings.txt` holds an instruction a line: its bytes, a tab and
+its text. No tinygrad output is in it: the suite writes the texts from `X86`'s
+rows, and `gen/assemble.py` the bytes, which are Clang's. After a change to the
+rows:
+
+1. Run the suite's executable with `-u`, which writes the new lines without
+   bytes.
+2. `uv run packages/tolk/test/gen/assemble.py` fills them, and with `--check`
+   fails if a line's bytes are not Clang's.
+
 ### Tolk's own output
 
 Where tolk differs from tinygrad on purpose, `x.tolk` sits beside `x.golden`:

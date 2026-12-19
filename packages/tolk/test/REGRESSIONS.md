@@ -1281,6 +1281,22 @@ The suite is `Tolk.Isa` (`renderer/isa/`), on the toy instruction set of
 | tinygrad: `null/test_isel.py::TestIselX86::test_register_store_is_effect` | a sum, which stores into a register, compiles | `Tolk.Isa › readies a kernel`, its sums of products |
 | tinygrad: `null/test_isel.py::TestIselX86`, its other 5 tests | the x86 instructions selected | dropped: tolk has no x86 instruction set (README exclusions) |
 
+## X86
+
+The suite is `X86` (`renderer/x86/test_x86.ml`). `encodings` below is its
+`assemble › gives the bytes of encodings.txt`, whose lines hold each case's
+instruction or one of its shape.
+
+| Source | Behaviour | Outcome |
+|---|---|---|
+| tinygrad: null/test_encodings.py::TestEncodingsX86::test_base_address, test_rsp_base_address, test_rbp_base_address, test_base_index_address, test_r12_index_address, test_complex_address_8bit_disp, test_complex_address_32bit_disp | the bytes of an address: the SIB byte of rsp and r12, the displacement of rbp and r13, an index, a displacement in one byte and in four | encodings |
+| tinygrad: null/test_encodings.py::TestEncodingsX86::test_8bit_legacy_encoding, test_lower_8bits_reg, test_64bit_legacy_encoding, test_width_from_dtype | the opcode and prefixes of each width, and REX for the low byte of rsp, rbp, rsi and rdi | encodings |
+| tinygrad: null/test_encodings.py::TestEncodingsX86::test_compact_vex_encoding, test_long_vex_encoding, test_reg_in_imm_field | a VEX prefix of two bytes and of three, and a register in a last byte | encodings |
+| tinygrad: null/test_encodings.py::TestEncodingsX86::test_rsp_index_address | an index rsp stands for none | dropped: an address states that it has no index, and X86 › assemble refuses › an index rsp |
+| tinygrad: null/test_encodings.py::TestEncodingsX86::test_16bit_legacy_encoding | `movsx ax, dl` | dropped: no row extends to 16 bits, since the upper bits of a register that holds 16 are unspecified; the prefix of 16 bits is in encodings |
+| tinygrad: null/test_encodings.py::TestEncodingsX86::test_write_mem, test_two_address_load, test_disp_imm_same_value | `vpextrd` to memory, `cmovne` and `imul` from it, and an immediate stored | encodings holds the immediate stored; dropped: the others, since no row folds a load or a store into another instruction |
+| tinygrad: null/test_encodings.py::TestEncodingsX86::test_cmove_ignore_cmp, test_large_offset | the compare a `cmov` reads, and an offset beyond a displacement, in the graph | dropped here: selection makes both, and tolk has none yet; X86 › assemble refuses › a displacement too large |
+
 ## C
 
 The suite is `Tolk.C` (`runtime/support/c/`), written `C` below.
