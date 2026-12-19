@@ -187,6 +187,10 @@ let writes_of nodes =
 type read = { reader : t; state : t }
 
 let same_read a b = a.reader == b.reader && a.state == b.state
+
+let add_read r reads =
+  if List.exists (same_read r) reads then reads else r :: reads
+
 let made = Atomic.make 0
 let copies () = Atomic.get made
 
@@ -339,10 +343,7 @@ let off_start_reads writes nodes =
           | Some reader ->
               List.map (fun a -> { reader; state = state_of a }) args)
   in
-  let add r reads =
-    if List.exists (same_read r) reads then reads else r :: reads
-  in
-  List.fold_right add (List.concat_map reads_of nodes) []
+  List.fold_right add_read (List.concat_map reads_of nodes) []
   |> List.map (fun r -> (r, true))
 
 (* Relation
@@ -468,27 +469,30 @@ let relation writes =
   List.iter write_after_read (List.rev !reads);
   { writes; order = List.rev !order; edges = List.rev !edges; over }
 
-(* What a copy of the state [s] costs: storage that cannot be copied last, then
-   the bytes, none for a state copied already. *)
-let copy_cost copied s =
-  let b = buf_uop s in
-  let copyable =
-    match device b with Some _ -> not (on_disk b) | None -> false
-  in
-  ( (if copyable then 0 else 1),
-    if List.memq s copied then 0 else max_numel b * element_size b )
-
 let refuse_cycle () = invalid_arg "cycle detected in assign graph"
 
-(* The cheapest to copy of [reads], the states of [cut] being copied already. *)
-let cheapest cut reads =
-  let cost = copy_cost (List.map (fun r -> r.state) cut) in
-  let cheaper a b =
-    if Stdlib.compare (cost b.state) (cost a.state) < 0 then b else a
+(* What copies of the states of [reads] cost beside the states [copied] already:
+   the storage that cannot be copied, then the bytes. *)
+let copy_cost copied reads =
+  let add (fixed, bytes) s =
+    let b = buf_uop s in
+    match device b with
+    | Some _ when not (on_disk b) ->
+        (fixed, bytes + (max_numel b * element_size b))
+    | _ -> (fixed + 1, bytes)
   in
-  match reads with
+  dedup_nodes (List.map (fun r -> r.state) reads)
+  |> List.filter (fun s -> not (List.memq s copied))
+  |> List.fold_left add (0, 0)
+
+(* The cheapest to copy of [steps], each the reads that hold one kernel before
+   another, the states of [cut] being copied already. *)
+let cheapest cut steps =
+  let cost = copy_cost (List.map (fun r -> r.state) cut) in
+  let cheaper a b = if Stdlib.compare (cost b) (cost a) < 0 then b else a in
+  match steps with
   | [] -> refuse_cycle ()
-  | read :: reads -> List.fold_left cheaper read reads
+  | step :: steps -> List.fold_left cheaper step steps
 
 (* The edges of the cycle that a walk back from the kernel [k] meets, by the
    first of the edges [into] holds into each kernel: those between, on a walk
@@ -505,8 +509,18 @@ let cycle into k =
   in
   back [] k
 
+(* The reads that alone hold the kernel [e.next] after [e.first], of the edges
+   [into] holds. The two run in either order only once each is cut, and in none
+   where an edge between them is no read. *)
+let step into e =
+  let between =
+    List.filter (fun e' -> e'.first == e.first) (Tbl.listed into e.next)
+  in
+  let reads = List.filter_map (fun e -> e.read) between in
+  if List.compare_lengths reads between = 0 then Some reads else None
+
 (* The reads to copy so that the kernels of the relation run in some order: of
-   each cycle, the cheapest. *)
+   each cycle, those of its cheapest step. *)
 let cuts { order; edges; _ } =
   (* The edges that stand into each kernel, last first, and those out of it. An
      edge stands until the kernel before it runs or its read is cut, and a
@@ -530,11 +544,11 @@ let cuts { order; edges; _ } =
     match List.find_opt waits order with
     | None -> List.rev cut
     | Some k ->
-        let reads = List.filter_map (fun e -> e.read) (cycle into k) in
-        let read = cheapest cut reads in
-        let is_cut e = Option.fold ~none:false ~some:(same_read read) e.read in
-        List.iter release (List.filter is_cut edges);
-        cut_cycles (read :: cut)
+        let reads = cheapest cut (List.filter_map (step into) (cycle into k)) in
+        let is_cut r = List.exists (same_read r) reads in
+        let frees e = Option.fold ~none:false ~some:is_cut e.read in
+        List.iter release (List.filter frees edges);
+        cut_cycles (List.fold_right add_read reads cut)
   in
   List.iter run (List.filter (Fun.negate waits) order);
   cut_cycles []

@@ -1169,6 +1169,21 @@ let copy_iff_cycle ws =
   else equal (list uop) ~msg:"copies" [] allocs;
   keeps kg
 
+(* Two kernels, one overwriting [m] states and the other [n], each reading every
+   state the other overwrites as it was. The first runs before the second once
+   its [n] reads read copies, or after it once the second's [m] do. *)
+let crossed (m, n) =
+  let xs = List.init m param and ys = List.init n (fun i -> param (m + i)) in
+  let overwrite into from =
+    let body = copies_into (List.length into) ~lo:0 ~count:4 in
+    let k = Ops.replace ~src:((body :: into) @ from) (copy_call ()) in
+    List.map (fun s -> Ops.after s [ k ]) into
+  in
+  let kg = Ops.sink (overwrite xs ys @ overwrite ys xs) in
+  keeps kg;
+  equal int (min m n)
+    (List.length (allocs_of (Schedule.create_schedule Own kg)))
+
 (* A back edge over [r] around a call copying [x] into itself, element by
    element, given [x] at both arguments, while [flag] holds: each trip reads [x]
    as the trip starts. Its schedule, and the copies it made. *)
@@ -1250,6 +1265,12 @@ let create_schedule =
         read_by_two;
       test "of the reads on a cycle, the one of fewest bytes reads a copy"
         fewest_bytes;
+      cases
+        ~id:(fun (m, n) -> Printf.sprintf "%d and %d" m n)
+        "of two kernels that overwrite states the other reads, the one that \
+         reads fewer reads copies"
+        [ (1, 1); (1, 2); (2, 1); (2, 3); (3, 2) ]
+        crossed;
       test "a kernel that waits for the overwrites of two states reads both"
         reads_two;
       test "a kernel that waits through a copying kernel reads its state"

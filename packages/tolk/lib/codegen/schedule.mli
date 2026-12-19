@@ -76,10 +76,11 @@ val bindings : Ops.t array -> (string * int) list
 
     Those orders may form a cycle, as [b + a * 3] does where [b] read [a] before
     [a] was assigned, or as two buffers swapped through values computed from
-    each do. One read on the cycle then reads a copy of its whole state, or of
-    its own run for a view of the state, in call-local storage ({!Op.Alloc}):
-    the read whose state is copied already, or else the one of fewest bytes. A
-    kernel of its own makes the copy once, before the overwrite and any loop. A
+    each do. The reads by which one kernel on the cycle must run before the next
+    then read copies of their whole states, or of its own run for a view of a
+    state, in call-local storage ({!Op.Alloc}): the reads between the two
+    kernels whose states, but for those copied already, have the fewest bytes. A
+    kernel of its own makes each copy once, before the overwrite and any loop. A
     loop whose call writes a state through one argument and reads it through
     another copies it in the loop, as each trip starts.
 

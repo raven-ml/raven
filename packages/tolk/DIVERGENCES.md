@@ -4286,12 +4286,15 @@ does.
     the state under it (413ecebe6). It runs before every
     other kernel of each write over a state it reads (D330), whichever
     elements each touches.
-  - Where these orders form a cycle, one read on it reads a copy of its whole
+  - Where these orders form a cycle, reads on it read a copy of their whole
     state, which a kernel of its own makes into call-local storage before the
     overwrite, and the schedule is made again with the copy. Kahn's order
     finds the cycle where no kernel is ready, walking back through the kernels
-    not run; the read cut is one whose state is copied already, else the one
-    of fewest bytes, of storage that can be copied first. The walk is greedy,
+    not run. One step of it is cut, every read that holds its one kernel before
+    the next: the step whose states not copied already have the fewest bytes,
+    of storage that can be copied first. Where one kernel writes both moments
+    of an Adam step and reads the parameters that another overwrites from the
+    old moments, the parameters are copied. The walk is greedy,
     since fewest copies is NP-hard. A cycle in the graph made again raises as
     an internal error. A kernel graph whose kernels form no cycle gets no copy;
     grouping stores into one kernel can make one, so the promise is of the
@@ -4326,7 +4329,8 @@ does.
   writes what a program reading a state across its overwrite computes, with
   the copies it makes`, `› writes over states` and `› calls given one state
   twice`; `create_schedule › kernels that overwrite each other's inputs read
-  one copy`, `› a kernel that waits for the
+  one copy`, `› of two kernels that overwrite states the other reads, the one
+  that reads fewer reads copies`, `› a kernel that waits for the
   overwrite of a state it reads reads it` and the rules beside it, for a copy
   two kernels share, a kernel with two copies, a copy of a state a rebuilt
   kernel writes and the copy's phase; the programs `assign_double_diamond`,
