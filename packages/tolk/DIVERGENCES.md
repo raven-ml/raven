@@ -3766,7 +3766,11 @@ driver signals its own (D146).
   calls, and operations on a weak type (an address) or an emulated one still
   compute each lane apart; an address is computed lane by lane through the
   vector operations it reads, so accesses still merge, register memory's too
-  (D515; tinygrad merges memory's alone). A sum of products sums each run of
+  (D515; tinygrad merges memory's alone), but for a vector it reads at several
+  lanes, as the maximum an index is computed from does: it merges with no other,
+  and lane by lane it computed the vector again beside its readers (rune's
+  `top-k-4-of-4096x32` 259 µs against 501 on one core, mochi, to re-measure on
+  fudge). A sum of products sums each run of
   its widest lane axis, the last of them on a tie (`Unrolled.widest`:
   the sum is rebuilt over its source with that axis last, its running sums
   held in that order and permuted back once summed), with the axes of one
@@ -3877,7 +3881,8 @@ driver signals its own (D146).
 - **Pinned by:** the Cstyle suite's `render › writes each recorded kernel as its golden states ›
   clang_vector_*`, and `clang › on the host › every kernel the interpreter
   runs writes what it computes, whole, cut into pieces and for Windows`; the Codegen suite's `vectors in programs › a host program
-  computes on vectors of its lanes` (every host case), `› a host selection by
+  computes on vectors of its lanes` (every host case), `› an address that folds
+  a host vector's lanes computes none apart`, `› a host selection by
   stored masks computes no lane apart`, `› a host program of 6
   lanes computes one vector`, `› a host program of 48 lanes computes one
   vector`, `› a host program of 24 lanes computes one vector`, `› a host

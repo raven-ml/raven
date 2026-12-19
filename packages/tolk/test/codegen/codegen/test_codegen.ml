@@ -7463,6 +7463,40 @@ let selects_by_masks (rows, cols) =
     (Array.init n (fun k -> byte (mask k)))
     (List.assoc 1 written)
 
+(* [out[l] = table[max_k (x[l, k] ^ 5) & 15]] over 2 rows of 8 int64 values, [k]
+   unrolled: an address that folds the lanes of a vector. *)
+let folded_index_kernel () =
+  let out = Shape.param ~shape:[ Int 2 ] 0 Float32 in
+  let x = Shape.param ~shape:[ Int 16 ] 1 Int64 in
+  let table = Shape.param ~shape:[ Int 16 ] 2 Float32 in
+  let i64 n = Ops.const ~dtype:Int64 (`Int (Bigint.of_int n)) in
+  let l = Ops.range ~axis_type:Weak (Int 2) [ 0 ] in
+  let k = Ops.range ~axis_type:Weak (Int 8) [ 1 ] in
+  let v = Ops.alu (Ops.index x [ Ops.O.((l * int 8) + k) ]) Op.Xor [ i64 5 ] in
+  let greatest = Ops.alu (Ops.reduce v Op.Max [ k ]) Op.And [ i64 15 ] in
+  let whole = Opt.Split { axis = 1; amount = 0; target = Upcast; top = false } in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:[ whole ] ())
+    [
+      Ops.end_
+        (Ops.store (Ops.index out [ l ])
+           (Ops.index table [ Ops.cast greatest Weak_int ]))
+        [ l ];
+    ]
+
+let folds_into_an_address () =
+  let prg = Codegen.to_program (folded_index_kernel ()) (Lazy.force host) in
+  let apart u = Ops.op u = Op.Xor && Shape.shape_opt u = Some [] in
+  equal (list op_w) []
+    (List.map Ops.op (List.filter apart (Ops.src (Ops.nth prg 1))));
+  (* [x ^ 5]'s greatest are 7, of [2], and 13, of [8]. *)
+  let x = [ 0; 1; 2; 5; 4; 7; 1; 0; 5; 4; 8; 1; 0; 1; 5; 4 ] in
+  equal (array Dtypes.value)
+    (float_values [| 7.; 13. |])
+    (List.assoc 0
+       (Run.on_host prg
+          [ (1, int_values x); (2, float_values (Array.init 16 Float.of_int)) ]))
+
 (* A dot product of 2 rows of [n] float64 pairs, the rows' axis upcast whole and
    the reduce unrolled: a sum of each row's [n] lanes of products. *)
 let dot_kernel n =
@@ -8198,6 +8232,8 @@ let vectors =
         ~id:(fun (rows, cols) -> Printf.sprintf "%d by %d lanes" rows cols)
         [ (12, 3); (4, 3) ]
         (fun (rows, cols) -> holds_lanes rows cols ());
+      test "an address that folds a host vector's lanes computes none apart"
+        folds_into_an_address;
       cases "a host selection by stored masks computes no lane apart"
         ~id:(fun (rows, cols) -> Printf.sprintf "%d by %d lanes" rows cols)
         [ (2, 3); (2, 8); (4, 16) ]

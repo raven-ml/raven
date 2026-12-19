@@ -165,10 +165,28 @@ let operation vs b =
 
 (* Addresses *)
 
+(* The vectors the address [e] reads at several lanes. *)
+let folded e =
+  let gate u = is_elementwise u || is Op.Index u in
+  let first = Tbl.create 16 and several = Tbl.create 16 in
+  let note u =
+    match src u with
+    | [ v; k ] when is Op.Index u && is Op.Const k && not (is_scalar v) -> (
+        match Tbl.find_opt first v with
+        | None -> Tbl.replace first v k
+        | Some k' -> if k' != k then Tbl.replace several v ())
+    | _ -> ()
+  in
+  List.iter note (toposort ~calls:Skip ~gate e);
+  several
+
 (* The address [e] with each lane it reads of an elementwise operation on
-   vectors computed as the operation on its sources' lanes. *)
+   vectors computed as the operation on its sources' lanes, so that the accesses
+   at a vector's lanes merge. An address that folds a vector's lanes, as one
+   computed from their maximum, merges with no other: it reads the vector, whose
+   lanes would be computed again one by one. *)
 let address e =
-  let memo = Tbl.create 16 in
+  let folded = folded e and memo = Tbl.create 16 in
   let rec go u =
     match Tbl.find_opt memo u with
     | Some r -> r
@@ -180,7 +198,7 @@ let address e =
     match src u with
     | [ v; k ]
       when is Op.Index u && is Op.Const k && is_elementwise v
-           && not (is_scalar v) ->
+           && not (is_scalar v || Tbl.mem folded v) ->
         let lane x =
           if is_invalid (base x) then base x
           else if is_scalar x then x
