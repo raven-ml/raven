@@ -307,6 +307,15 @@ let window_registers reads =
   in
   kernel (List.mapi store reads)
 
+(* [r]'s element 0 is stored, a call takes its address, then it is read. *)
+let passed_registers =
+  let r = buffer ~slot:0 ~n:2 Int32 in
+  let first r = at r (i32 0) in
+  let set = Ops.after r [ Ops.store (first r) (i32 1) ] in
+  let call = Ops.call (Ops.native (Ops.Symbol "f")) [ first set ] in
+  let r = Ops.after r [ call ] in
+  kernel [ Ops.store (at (o 1) (i32 0)) (Ops.load (first r) []) ]
+
 (* The storage a kernel is left with: each buffer's address space and size. *)
 let placed k =
   let slots =
@@ -357,6 +366,8 @@ let readied =
             let k = window_registers [ (2, 1); (0, 2) ] in
             buffers "storage" [ (Local, 3) ] k;
             values "values" [ 2; 1; 1 ] k);
+        test "registers a call takes the address of are on the stack" (fun () ->
+            buffers "storage" [ (Local, 2) ] passed_registers);
       ])
 
 let () = exit (run "Tolk.Isa" [ registers; instructions; given; readied ])

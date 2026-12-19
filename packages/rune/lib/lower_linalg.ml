@@ -920,25 +920,30 @@ let hosted ~device (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) ~results l =
       (Ops.variable ~dtype:Int64 "nx_cpu_linalg" (bound 0) (bound max_int))
       (bound address)
   in
-  let pointers = List.init last (Printf.sprintf "(void *){%d}") in
-  let code =
-    Printf.sprintf
-      "*{%d} = ((int (*)(int, int, long long, long long, long long, long \
-       long, void *const *)){%d})(%d, %d, %d, %d, %d, %d, (void *[]){{%s}}); \
-       /* %s */"
-      last (last + 1) routine attributes matrices m n r
-      (String.concat ", " pointers)
-      digest
+  (* The digest follows the call, which is all the entry reads. *)
+  let table =
+    let b = Buffer.create 80 in
+    let add n = Buffer.add_int64_ne b (Int64.of_int n) in
+    List.iter add [ routine; attributes; matrices; m; n; r ];
+    Buffer.add_string b digest;
+    Ops.v Op.Binary ~arg:(Ops.Bytes (Buffer.contents b))
   in
-  let writes = List.init (last + 1 - given) (( + ) given) in
-  let call = Ops.native ~writes (Ops.Format code) in
+  (* [arrays], [ran] and [entry] are the entry's arguments as it takes them: its
+     address, the call, [ran], then four arrays, the last one again past the
+     routine's own. *)
+  let writes = 2 :: List.init (4 - given) (fun k -> 3 + given + k) in
+  let call = Ops.native ~writes Ops.Address in
   let kernel ps =
-    let argument p =
-      if Shape.is_variable p then p else Ops.index p [ Ops.int 0 ]
+    let at k = Ops.index (List.nth ps k) [ Ops.int 0 ] in
+    let arrays = List.init 4 (fun k -> at (Int.min k (last - 1))) in
+    let args =
+      List.nth ps (last + 1)
+      :: Ops.index table [ Ops.int 0 ]
+      :: at last :: arrays
     in
     Ops.sink
       ~kernel:(Ops.kernel_info ~name:"nx_cpu_linalg" ~opts_to_apply:[] ())
-      [ Ops.call call (List.map argument ps) ]
+      [ Ops.call call args ]
   in
   let outs = Shape.custom_kernel (arrays @ [ ran; entry ]) kernel in
   let result k (dt, s) =

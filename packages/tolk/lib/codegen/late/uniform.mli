@@ -64,3 +64,16 @@ val check : Ops.t -> unit
     multiply-accumulate, or a call whose body holds one, runs in a serial loop
     whose trips may differ between the threads of a workgroup: a loop whose
     index {!varying} calls varying. *)
+
+(** {1:writers Writers} *)
+
+val storages : Ops.t -> Ops.t list
+(** [storages at] is the storage that an access through the address [at] may
+    reach: a parameter, a buffer or a constant table ({!Op.Set.defines}). It is
+    that of both where [at] selects one of two addresses, and [[]] where [at]
+    names none. *)
+
+val writers : Ops.t list -> Ops.t list Ops.Tbl.t
+(** [writers nodes] binds each storage to those of [nodes] that may write it:
+    the stores into it, and the calls that take an address of it, whatever the
+    body says it writes. *)

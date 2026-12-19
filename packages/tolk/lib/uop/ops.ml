@@ -162,7 +162,7 @@ type wmma = {
   upcast_axes : (wmma_axis list * wmma_axis list * wmma_axis list) option;
 }
 
-type code = Symbol of string | Format of string
+type code = Symbol of string | Format of string | Address
 type native = { code : code; writes : int list option }
 
 type call_info = {
@@ -340,7 +340,8 @@ let equal_native (n0 : native) (n1 : native) =
   &&
   match (n0.code, n1.code) with
   | Symbol c0, Symbol c1 | Format c0, Format c1 -> String.equal c0 c1
-  | (Symbol _ | Format _), _ -> false
+  | Address, Address -> true
+  | (Symbol _ | Format _ | Address), _ -> false
 
 let equal_call_info (c0 : call_info) (c1 : call_info) =
   Bool.equal c0.precompile c1.precompile
@@ -892,13 +893,18 @@ let repr_stage_opts (s : stage_opts) =
     (repr_bool (s.keep = Removable || s.keep = Broadcast))
     (repr_bool (s.keep = Broadcast))
 
-(* NativeInfo's code and fmt. *)
+(* NativeInfo's code and fmt. A function at an address states no code. *)
 let native_fields n =
-  match n.code with Symbol c -> (c, false) | Format c -> (c, true)
+  match n.code with
+  | Symbol c -> (Some c, false)
+  | Format c -> (Some c, true)
+  | Address -> (None, false)
 
 let repr_native n =
   let code, fmt = native_fields n in
-  strf "NativeInfo(code=%s, fmt=%s)" (repr_string code) (repr_bool fmt)
+  strf "NativeInfo(code=%s, fmt=%s)"
+    (repr_option repr_string code)
+    (repr_bool fmt)
 
 let repr_call_info (c : call_info) =
   strf "CallInfo(None, %s, False, %s, None)" (repr_bool c.precompile)
@@ -1907,7 +1913,7 @@ let add_arg node_key b = function
   | Native n ->
       let code, fmt = native_fields n in
       Buffer.add_char b 'F';
-      add_str b code;
+      add_option add_str b code;
       add_bool b fmt;
       add_option (add_list add_int) b n.writes
   | Call { precompile; inline; loop; write = _ } ->

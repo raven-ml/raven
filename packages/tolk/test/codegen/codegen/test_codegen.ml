@@ -13809,6 +13809,87 @@ let allocation_beside_buffer n () =
   in
   effect_kernel [ Ops.end_ (Ops.store (element b i) sum) [ i ] ]
 
+external called : unit -> int = "tolk_test_called"
+external added : unit -> int = "tolk_test_added"
+
+(* The address of a function, a variable of the run. *)
+let entry =
+  Ops.variable ~dtype:Int64 "entry" (`Int Bigint.zero)
+    (`Int (Bigint.of_int max_int))
+
+(* [x = A[0]] and [y = F[0]], a call that reads [x] and writes [A[0]] and [O],
+   then [A[1] = x + A[0]] and [F[1] = y]: [x] and [y] outlive the call. *)
+let calls_an_address () =
+  let o = Shape.param ~shape:[ Int 5 ] ~name:"O" 0 Int64
+  and a = int_param ~name:"A" 1 2
+  and f = Shape.param ~shape:[ Int 2 ] ~name:"F" 2 Float32 in
+  let table = Ops.v Op.Binary ~arg:(Ops.Bytes "\003\200") in
+  let second u = element u (Ops.int 1) in
+  let x = Ops.load (first_cell a) [] and y = Ops.load (first_cell f) [] in
+  let wide = Ops.int ~dtype:Int64 (1 lsl 40) in
+  let call =
+    Ops.call
+      (Ops.native ~writes:[ 1; 2 ] Ops.Address)
+      [
+        entry;
+        first_cell o;
+        first_cell (Ops.after a [ x; y ]);
+        first_cell table;
+        i32 (-3);
+        wide;
+        x;
+      ]
+  in
+  let a = Ops.after a [ call ] in
+  effect_kernel
+    [
+      Ops.store (second a) Ops.O.(x + Ops.load (first_cell a) []);
+      Ops.store (second (Ops.after f [ call ])) y;
+    ]
+
+let writes_by_address () =
+  let held = [ (1, int_values [ 5; 0 ]); (2, floats [| 1.5; 0. |]) ] in
+  let vars = [ ("entry", called ()) ] in
+  match effects_of ~vars calls_an_address held [ 0; 1; 2 ] with
+  | [ o; a; f ] ->
+      equal (array Dtypes.value) ~msg:"its arguments, and an aligned frame"
+        (int_values [ 200; -3; 1 lsl 40; 5; 0 ])
+        o;
+      equal (array Dtypes.value) ~msg:"integers" (int_values [ 7; 12 ]) a;
+      equal (array Dtypes.value) ~msg:"floats" (floats [| 1.5; 1.5 |]) f
+  | _ -> assert false
+
+(* [added] called to add one to each of the [bytes] from [p]. *)
+let add_one p bytes =
+  Ops.call
+    (Ops.native ~writes:[ 1 ] Ops.Address)
+    [ entry; p; Ops.int ~dtype:Int64 bytes; Ops.const ~dtype:Bool (`Bool true) ]
+
+let added_to k inputs expected () =
+  writes ~vars:[ ("entry", added ()) ] k inputs expected ()
+
+(* [x_k = A[3k]] over [k < 16], a call that writes each of [A], then
+   [O[k] = x_k]. *)
+let loads_before_a_call dt () =
+  let o = Shape.param ~shape:[ Int 16 ] ~name:"O" 0 dt
+  and a = Shape.param ~shape:[ Int 64 ] ~name:"A" 1 dt in
+  let xs = List.init 16 (fun k -> Ops.load (element a (Ops.int (3 * k))) []) in
+  let call = add_one (first_cell (Ops.after a xs)) (64 * Dtype.itemsize dt) in
+  let o = Ops.after o [ call ] in
+  effect_kernel
+    (List.mapi (fun k x -> Ops.store (element o (Ops.int k)) x) xs)
+
+(* [R[k] = k] over a buffer in registers of 4, a call that writes each of [R],
+   then [O[k] = R[k]]. *)
+let registers_passed_to_a_call () =
+  let o = int_param ~name:"O" 0 4 in
+  let r = Shape.placeholder ~slot:0 ~addrspace:Reg [ 4 ] Int32 in
+  let at u k = element u (Ops.int k) in
+  let four f = List.init 4 f in
+  let set = Ops.after r (four (fun k -> Ops.store (at r k) (i32 k))) in
+  let r = Ops.after r [ add_one (first_cell set) 16 ] in
+  effect_kernel (four (fun k -> Ops.store (at o k) (Ops.load (at r k) [])))
+
 (* [B[i] = i] over an [int64] [i < 4]. *)
 let counts_in_int64 () =
   let i = Ops.range ~axis_type:Loop ~dtype:Int64 (Int 4) [ 0 ] in
@@ -14032,6 +14113,30 @@ let hand_written =
             [ (1, iota_values (2 * n)) ]
             [ List.init n (fun i -> (2 * i) + n) ]
             ());
+      test "a call of a function at an address keeps what the kernel holds"
+        writes_by_address;
+      cases "what is loaded before a call of an address that writes it is kept"
+        ~id:(Format.asprintf "%a" Dtype.pp)
+        Dtype.[ Uint8; Uint16; Float32 ]
+        (fun dt ->
+          let value n : Dtype.value =
+            if Dtype.is_float dt then `Float (Float.of_int n)
+            else `Int (Bigint.of_int n)
+          in
+          let values n f = Array.init n (fun k -> value (f k)) in
+          match
+            effects_of
+              ~vars:[ ("entry", added ()) ]
+              (loads_before_a_call dt)
+              [ (1, values 64 succ) ]
+              [ 0 ]
+          with
+          | [ o ] ->
+              equal (array Dtypes.value) (values 16 (fun k -> (3 * k) + 1)) o
+          | _ -> assert false);
+      test "a call of an address writes the registers it is passed"
+        (added_to registers_passed_to_a_call []
+           [ List.init 4 (fun k -> 0x01010101 + k) ]);
       test "a loop counted in int64 runs each of its steps"
         (writes counts_in_int64 [] [ [ 0; 1; 2; 3 ] ]);
       cases "an emulated 64-bit division by 0 is 0, its remainder the dividend"

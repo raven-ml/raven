@@ -28,29 +28,27 @@ let unbounded r = Dtype.equal (dtype r) Dtype.Void
    its index varying. *)
 let trips_vary cause r = serial r && not (is_uniform (cause r))
 
-(* The storage an access through [p] reaches, if [p] names one. *)
-let storage p =
-  let b = buf_uop p in
-  if Op.Set.mem (op b) Op.Set.defines then Some b else None
+let rec storages at =
+  match op at with
+  | Op.Where -> storages (nth at 1) @ storages (nth at 2)
+  | Op.Index | Op.Shrink | Op.Bitcast | Op.After -> storages (nth at 0)
+  | _ ->
+      let b = buf_uop at in
+      if Op.Set.mem (op b) Op.Set.defines then [ b ] else []
 
 let space b = match arg b with Param p -> Some p.addrspace | _ -> None
 
-(* The writes to each storage of a kernel: the stores that target it, and the
-   calls it is a memory argument of. *)
 let writers nodes =
   let tbl = Tbl.create 16 in
-  let add w b = Tbl.push tbl b w in
+  let add w at = List.iter (fun b -> Tbl.push tbl b w) (storages at) in
   let memory a =
     List.mem (addrspace a) Dtype.[ Some Global; Some Local; Some Reg ]
   in
   List.iter
     (fun u ->
       match op u with
-      | Op.Store -> Option.iter (add u) (storage (nth u 0))
-      | Op.Call ->
-          List.iter
-            (fun a -> if memory a then Option.iter (add u) (storage a))
-            (src_without_body u)
+      | Op.Store -> add u (nth u 0)
+      | Op.Call -> List.iter (add u) (List.filter memory (src_without_body u))
       | _ -> ())
     nodes;
   tbl
@@ -113,9 +111,9 @@ let causes ~launched ~writes ~marked =
       | Any -> Any
       | Lanes rs -> Lanes (List.filter (fun r -> not (List.memq r closed)) rs)
   and memory load =
-    match storage (nth load 0) with
-    | None -> Any
-    | Some b -> (
+    match storages (nth load 0) with
+    | [] | _ :: _ :: _ -> Any
+    | [ b ] -> (
         let ws = Tbl.listed writes b in
         match (op b, space b, arg b) with
         | Op.Binary, _, _ -> uniform

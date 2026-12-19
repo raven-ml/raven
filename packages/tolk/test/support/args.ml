@@ -435,6 +435,8 @@ let kinds =
           (fun (code, fmt, writes) ->
             Ops.native ?writes (if fmt then Format code else Symbol code));
       };
+    one "native.address" (Gen.option slots) (fun writes ->
+        Ops.native ?writes Address);
     call;
     wmma;
     Kind

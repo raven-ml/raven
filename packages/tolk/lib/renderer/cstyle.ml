@@ -78,6 +78,9 @@ let format fmt args =
 type lang = {
   kernel_typedef : int -> string;
       (* the kernel's qualifiers, of its launch bounds *)
+  convention : string;
+      (* the attribute of a function called as kernels are, if another is the
+         compiler's convention *)
   buffer_prefix : string; (* the address space of a global pointer *)
   buffer_suffix : string; (* after a global parameter's type *)
   smem_prefix : string; (* the address space of shared memory *)
@@ -291,6 +294,20 @@ let body_name body =
   | String s -> s
   | _ -> invalid_arg "a call body without its name"
 
+(* The call [x] of the function [f], of calls by [convention], on [args], whose
+   types are its parameters'. *)
+let function_call ctx x convention f args =
+  let l = ctx.lang in
+  let types = List.map (render_type l) args in
+  let values = List.map2 (fun t y -> strf "(%s)(%s)" t ctx.%{y}) types args in
+  strf "((%s(%s*)(%s))(%s))(%s)%s"
+    (render_scalar l (dtype x))
+    convention
+    (String.concat ", " types)
+    f
+    (String.concat ", " values)
+    (if Dtype.equal (dtype x) Dtype.Void then ";" else "")
+
 let associative = Op.Set.of_list Op.[ Add; Mul; Xor; Or; And ]
 
 let base_rewrite =
@@ -487,21 +504,15 @@ let base_rewrite =
              Op.Call)
           (fun ctx m ->
             let x = m "x" and l = ctx.lang in
-            let args = List.tl (src x) in
-            match arg (m "f") with
-            | Native { code = Format code; _ } ->
+            match (arg (m "f"), List.tl (src x)) with
+            | Native { code = Format code; _ }, args ->
                 Some (format code (List.map (rendered ctx) args))
-            | Native { code = Symbol code; _ } ->
-                let types = List.map (render_type l) args in
-                let values =
-                  List.map2 (fun t y -> strf "(%s)(%s)" t ctx.%{y}) types args
-                in
-                Some
-                  (strf "((%s(*)(%s))(%s))(%s)%s"
-                     (render_scalar l (dtype x))
-                     (String.concat ", " types) code
-                     (String.concat ", " values)
-                     (if Dtype.equal (dtype x) Dtype.Void then ";" else ""))
+            | Native { code = Symbol code; _ }, args ->
+                Some (function_call ctx x "" code args)
+            | Native { code = Address; _ }, f :: args ->
+                Some (function_call ctx x l.convention ctx.%{f} args)
+            | Native { code = Address; _ }, [] ->
+                invalid_arg "a call of an address without the address"
             | _ -> None);
         (* call a body of the program with the argument of each of its
            parameters' slots, in the order its function lists them *)
@@ -890,6 +901,7 @@ let code_for_op =
 let cstyle =
   {
     kernel_typedef = (fun _ -> "void");
+    convention = "";
     buffer_prefix = "";
     buffer_suffix = "";
     smem_prefix = "";
@@ -1271,10 +1283,12 @@ let render_uops l uops =
    the order a toposort of the program meets their calls, bodies included. *)
 let callees uops =
   let callee u =
-    if (not (is Op.Call u)) || code_call u then None
+    if not (is Op.Call u) then None
     else
       let c = nth u 0 in
-      if is Op.Native c || is Op.Linear c then Some c else None
+      match arg c with
+      | Native { code = Symbol _; _ } -> Some c
+      | _ -> if is Op.Linear c then Some c else None
   in
   List.filter_map callee (toposort ~calls:Enter (sink uops))
   |> List.fold_left (fun a c -> if List.memq c a then a else c :: a) []
@@ -2424,10 +2438,11 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
   let lang =
     if not (Cpu_arch.win64 cpu) then lang
     else
+      let convention = "__attribute__((sysv_abi)) " in
       {
         lang with
-        kernel_typedef =
-          (fun n -> "__attribute__((sysv_abi)) " ^ lang.kernel_typedef n);
+        convention;
+        kernel_typedef = (fun n -> convention ^ lang.kernel_typedef n);
         type_map =
           Dtype.(Int64, "long long")
           :: (Dtype.Uint64, "unsigned long long")

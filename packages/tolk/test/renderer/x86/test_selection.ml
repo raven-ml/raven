@@ -1321,9 +1321,40 @@ let refuses arch =
       X86.renderer
         { Helpers.Target.empty with device = "CPU"; renderer = "X86"; arch })
 
+(* A variable that holds a function's address. *)
+let entry =
+  Ops.variable ~dtype:Int64 "entry" (`Int Bigint.zero)
+    (`Int (Bigint.of_int max_int))
+
+(* The first element of [O], of [dt]. *)
+let first_of dt = Ops.index (Shape.param ~shape:[ Int 1 ] 0 dt) [ Ops.int 0 ]
+
+let effects es = Ops.sink ~kernel:(Ops.kernel_info ~opts_to_apply:[] ()) es
+let calling f args = effects [ Ops.call (Ops.native f) args ]
+let calls_an_address = calling Address [ entry; first_of Int32 ]
+
+let uncallable =
+  let returned =
+    Ops.call (Ops.native ~returns:(Ops.Scalar Int32) Address) [ entry ]
+  in
+  [
+    ("a symbol", calling (Symbol "f") [ first_of Int32 ]);
+    ("a returned value", effects [ Ops.store (first_of Int32) returned ]);
+    ("a float", calling Address [ entry; Ops.load (first_of Float32) [] ]);
+    ( "a seventh argument",
+      calling Address (entry :: List.init 7 (fun k -> Ops.int k)) );
+    ("no address", calling Address []);
+  ]
+
+let refuses_to_call (_, k) =
+  raises_match
+    (Exn.invalid_arg ~sub:"X86 has no instruction for")
+    (fun () -> compile k)
+
 let programs =
   lazy
-    (List.concat_map (fun c -> List.map (program c) widths) computations
+    (compile calls_an_address
+    :: List.concat_map (fun c -> List.map (program c) widths) computations
     @ List.map (fun k -> compile k.sink) kernels
     @ List.map (fun c -> compile (counting c)) countings
     @ List.concat_map
@@ -1614,6 +1645,8 @@ let () =
          test "DEBUG=4 prints the listing" prints_its_listing;
          test "domains that compile at once write what one writes"
            compiles_on_domains;
+         cases "raises Invalid_argument on a call with" ~id:fst uncallable
+           refuses_to_call;
          cases "no kernel is written for" ~id:Fun.id
            [ "x86_64,x86-64-v2"; "x86_64,x86-64-v3,-avx2"; "arm64,apple-m1" ]
            refuses;

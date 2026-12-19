@@ -28,14 +28,27 @@ enum {
   ENTRY_VECTORS = 64
 };
 
-/* Computes [routine] on each of [matrices] matrices of [m] rows and [n]
-   columns, as Nx_kernel.S's function of its name does. [arrays] holds the
-   address of each operand, then of each result, in that function's order
-   (linalg.c, The entries), each C-contiguous; a solve's right-hand sides
-   have [r] columns. Answers 1, or 0 where memory ran out, the results then
-   unspecified. It reads no OCaml value. */
-int nx_cpu_linalg(int routine, int attributes, long long matrices,
-                  long long m, long long n, long long r,
-                  void *const *arrays);
+/* What a call computes: [routine] on each of [matrices] matrices of [m] rows
+   and [n] columns; a solve's right-hand sides have [r] columns. */
+typedef struct {
+  int64_t routine, attributes, matrices, m, n, r;
+} nx_linalg_call;
+
+/* Compiled code calls the entry as rig calls that code: by System V on x86-64,
+   on Windows too. */
+#if defined(_WIN32) && defined(__x86_64__)
+#define NX_LINALG_ENTRY __attribute__((sysv_abi))
+#else
+#define NX_LINALG_ENTRY
+#endif
+
+/* Computes the nx_linalg_call that starts at [call], of any alignment, as
+   Nx_kernel.S's function of its name does. [a] to [d] are each operand, then
+   each result, in that function's order (linalg.c, The entries), each
+   C-contiguous; those past the routine's own are not read. [done] becomes 1,
+   or 0 where memory ran out, the results then unspecified. It reads no OCaml
+   value. */
+NX_LINALG_ENTRY void nx_cpu_linalg(const void *call, int64_t *done, void *a,
+                                   void *b, void *c, void *d);
 
 #endif

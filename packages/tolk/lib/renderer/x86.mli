@@ -18,10 +18,10 @@ val renderer : Helpers.Target.t -> Renderer.t
     The function is the entry of rig's host kernels, by the calling convention
     of System V on every system: the address of the arguments' bytes, then the
     first iteration to run and the one after the last, which a kernel that does
-    not {{!Ops.type-split}run in blocks} ignores. It calls nothing, leaves the
-    control and the status of floating point but for its exception flags, writes
-    no memory below the stack pointer, and clears the upper halves of the vector
-    registers it used.
+    not {{!Ops.type-split}run in blocks} ignores. It calls nothing but
+    functions at an address ({!Ops.Address}), leaves the control and the status
+    of floating point but for its exception flags, writes no memory below the
+    stack pointer, and clears the upper halves of the vector registers it used.
 
     An operation gives the bits {!Ops.exec_alu} does, but for the payload and
     the sign of a NaN that arithmetic or a conversion makes. A selection, a
@@ -31,8 +31,9 @@ val renderer : Helpers.Target.t -> Renderer.t
 
     The renderer raises [Invalid_argument] on a kernel with an operation it has
     no instruction for, naming the operation and its type: custom code, a call
-    of a function, or a gate around several effects. A kernel that calls a body
-    is refused before it ({!Codegen.linearize}).
+    of a symbol, a call of an address that returns a value, takes a float or
+    takes more than six arguments, or a gate around several effects. A kernel
+    that calls a body is refused before it ({!Codegen.linearize}).
 
     Raises [Invalid_argument] if [target]'s architecture ({!Cpu_arch}) is not
     [x86_64]'s of level [x86-64-v3] or more, or disables a feature. *)

@@ -209,6 +209,7 @@ let native_fields n =
   match n.code with
   | Symbol c -> [ ("code", Str c) ]
   | Format c -> [ ("code", Str c); ("fmt", bool true) ]
+  | Address -> []
 
 let stage_fields (s : stage_opts) =
   let { device; addrspace = space; keep } = s in

@@ -230,6 +230,9 @@ let jump =
       let name, code = condition c in
       legacy ("j" ^ name) (0x0f80 + code) [ Target ])
 
+(* The function called may write rax, where its address is. *)
+let call = row ~tied:true ~digit:2 (Legacy 32) "call" 0xff [ R (64, Rm) ]
+
 let ret = legacy "ret" 0xc3 []
 let vzeroupper = vex ~pp:np "vzeroupper" 0x77 []
 
@@ -521,7 +524,7 @@ let rows =
       all [ shl_imm; shr_imm; sar_imm; shlx; sarx; shrx; rorx ];
       all [ set; jump ];
       all [ cmov ];
-      [ ret; vzeroupper ];
+      [ call; ret; vzeroupper ];
       all [ vload; vstore; vmov_of_gpr; gpr_of_vmov ];
       [ vmov ];
       all [ vadd; vsub; vmul; vdiv; vmin; vmax ];
@@ -898,6 +901,7 @@ let print lines =
    width converts them ([mask]). *)
 
 let rax = 0
+let rcx = 1
 let rdx = 2
 let rdi = 7
 let rsi = 6
@@ -905,7 +909,7 @@ let rsi = 6
 (* [caller] may be written by a kernel, and [callee] only if it restores them.
    The registers division is fixed to go last. *)
 let callee = [ 3; 5; 12; 13; 14; 15 ]
-let caller = [ 8; 9; 10; 11; rsi; rdi; 1 ]
+let caller = [ 8; 9; 10; 11; rsi; rdi; rcx ]
 let general_file = List.map Isa.reg (caller @ callee @ [ rdx; rax ])
 let vector_file = List.init file (fun n -> Isa.reg (file + n))
 let number r = (Ops.param_arg_of r).slot
@@ -2057,9 +2061,43 @@ let computed ~is_settled u =
       Some (Shape.stack (List.init n at))
   | None -> refuse_node u
 
-(* The registers a kernel is entered with: its arguments' address, and the first
-   trip and the end of those it runs (System V). *)
-let arguments = [ rdi; rsi; rdx ]
+let by_name =
+  let table = Hashtbl.create 512 in
+  let add row = Hashtbl.replace table row.name row in
+  List.iter add rows;
+  List.iter add (List.filter_map on_memory rows);
+  table
+
+let is_instruction u =
+  match Isa.code u with
+  | Some name -> Hashtbl.mem by_name name || Isa.is_copy u || Isa.is_label u
+  | None -> false
+
+(* The registers of a function's arguments (System V). A kernel is entered with
+   three: its arguments' address, and the first trip and the end of those it
+   runs. *)
+let arguments = [ rdi; rsi; rdx; rcx; 8; 9 ]
+
+(* The call [u] of a function at an address, which returns nothing: it may write
+   each register that a kernel may. *)
+let called u =
+  let fixed n = Isa.one_of [ Isa.reg n ] in
+  let held n x =
+    let x = if in_memory x then pointer x else Ops.cast x Dtype.Int64 in
+    Isa.copy ~reg:(fixed n) (general x)
+  in
+  let is_held x = in_memory x || is_bool x || Dtype.is_int (dtype x) in
+  match (Ops.arg (Ops.body u), Ops.src_without_body u) with
+  | Native { code = Address; _ }, f :: args
+    when dtype u = Dtype.Void
+         && List.for_all is_held args
+         && List.compare_lengths args arguments <= 0 ->
+      let places = List.take (List.length args) arguments in
+      let written = (rax :: rdx :: caller) @ List.map number vector_file in
+      let regs = List.map fixed written in
+      let srcs = held rax f :: List.map2 held places args in
+      Ops.group [ ins ~regs Dtype.Int64 call srcs ]
+  | _ -> refuse_node u
 
 let select ~is_settled u =
   match (Ops.op u, Ops.src u) with
@@ -2091,32 +2129,22 @@ let select ~is_settled u =
   (* A workgroup of the host is one thread, which waits for no other. *)
   | Op.Barrier, effects -> Some (Ops.group effects)
   | (Op.If | Op.Endif | Op.Special), _ -> refuse_node u
-  | Op.Call, _ when Option.is_none (Isa.code u) -> refuse_node u
+  | Op.Call, _ when not (is_instruction u) -> Some (called u)
   | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast ->
       computed ~is_settled u
   | _ -> None
 
-(* The buffers an address reaches: a gated one is of memory or of the stack. *)
-let rec storages at =
-  match Ops.op at with
-  | Op.Where -> storages (nth at 1) @ storages (nth at 2)
-  | Op.Index | Op.Shrink | Op.Bitcast | Op.After -> storages (nth at 0)
-  | _ -> [ at ]
-
-(* Each store of [sink] into a buffer comes before the address [at] of a settled
-   one, so what is there changes no more. *)
+(* Each store and call of [sink] that may write what a settled address [at]
+   reaches comes before it, so what is there changes no more. *)
 let isel_matcher sink =
-  let stores =
-    lazy (List.filter (is Op.Store) (Ops.toposort ~calls:Skip sink))
-  in
+  let writers = lazy (Uniform.writers (Ops.toposort ~calls:Skip sink)) in
   let is_settled at =
-    let reached = storages at in
-    let comes_before store =
-      let shared = List.exists (fun b -> List.memq b reached) in
-      (not (shared (storages (nth store 0))))
-      || Ops.Nodes.mem store (Ops.backward_slice ~calls:Skip at)
+    let reached = Uniform.storages at in
+    let comes_before w = Ops.Nodes.mem w (Ops.backward_slice ~calls:Skip at) in
+    let is_written_before b =
+      List.for_all comes_before (Ops.Tbl.listed (Lazy.force writers) b)
     in
-    List.for_all comes_before (Lazy.force stores)
+    reached <> [] && List.for_all is_written_before reached
   in
   Ops.Pattern_matcher.v (fun () ->
       [
@@ -2125,13 +2153,6 @@ let isel_matcher sink =
       ])
 
 (* Lists *)
-
-let by_name =
-  let table = Hashtbl.create 512 in
-  let add row = Hashtbl.replace table row.name row in
-  List.iter add rows;
-  List.iter add (List.filter_map on_memory rows);
-  table
 
 let row_of u =
   match Isa.code u with
@@ -2263,7 +2284,7 @@ let after_allocation _ u =
 (* The frame
 
    The stack pointer moves down once, to a multiple of a vector register's
-   bytes, and the frame holds what it was. *)
+   bytes, as a call needs, and the frame holds what it was. *)
 
 let assign_spill_slot ctx r =
   reserve ctx (if is_vector r then vector_bytes else 8)
@@ -2311,7 +2332,10 @@ let framed (ctx : Isa.linear_ctx) lines =
       [ ins Dtype.Void vzeroupper [ stack_pointer ]; ret ]
     else [ ret ]
   in
-  if ctx.stack_size = 0 then lines @ leave
+  let calls u =
+    match row_of u with Some { mnemonic = "call"; _ } -> true | _ -> false
+  in
+  if ctx.stack_size = 0 && not (List.exists calls lines) then lines @ leave
   else
     let entered = Isa.reg rax in
     let at = assign_spill_slot ctx entered in

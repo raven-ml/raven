@@ -11829,3 +11829,21 @@ follows it, a shrink of several axes included, which neither proves per axis.
   each encoding to an assembler's. (e): an instruction encoded from the types of
   its nodes computes something else where one is wrong, with no error.
 - **Pinned by:** the X86 suite, every test.
+
+## D561. A kernel calls a function at an address
+
+- **tinygrad:** `uop/ops.py` `NativeInfo`, whose code is a symbol or a format
+  string.
+- **tolk:** `Ops.Address`; `Cstyle.base_rewrite`, `X86.renderer`.
+- **Differs:** the function's address is the call's first argument, so that it
+  may be a variable of the run. C writes the call through a pointer, and x86-64
+  an instruction that writes every register a function may, by System V on every
+  system, as rig calls a kernel. The frame's stack pointer is where a call needs
+  it.
+- **Reason:** (b): rune's `Lower_linalg.hosted` calls nx.cpu's matrix routines,
+  which no object links by a symbol, from kernels in C and in instructions.
+- **Pinned by:** the Codegen suite, `a call of a function at an address keeps
+  what the kernel holds`, `what is loaded before a call of an address that
+  writes it is kept` and `a call of an address writes the registers it is
+  passed`, with either renderer; rune's Linalg suite, which also runs with
+  instructions and no compiler.

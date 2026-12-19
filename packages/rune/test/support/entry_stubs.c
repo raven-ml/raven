@@ -8,12 +8,10 @@
 #include "linalg_entry.h"
 
 /* nx.cpu's entry where memory runs out. */
-static int out_of_memory(int routine, int attributes, long long matrices,
-                         long long m, long long n, long long r,
-                         void *const *arrays) {
-  (void)routine, (void)attributes, (void)matrices, (void)m, (void)n;
-  (void)r, (void)arrays;
-  return 0;
+static NX_LINALG_ENTRY void out_of_memory(const void *call, int64_t *done,
+                                          void *a, void *b, void *c, void *d) {
+  (void)call, (void)a, (void)b, (void)c, (void)d;
+  *done = 0;
 }
 
 value rune_test_out_of_memory(value unit) {

@@ -169,9 +169,9 @@ let zeroed r =
 
 (* What takes the place of the register buffer [buf] and of the addresses [ats]
    that reach it: a register for each of their windows, or storage on the stack
-   where they have none. *)
-let place slots ~gated buf ats =
-  match windows buf ats with
+   where they have none, as where a [called] function takes an address. *)
+let place slots ~gated ~called buf ats =
+  match if called then [] else windows buf ats with
   | [] -> [ (buf, storage slots Local (Shape.max_numel buf) (dtype buf)) ]
   | ws ->
       let register (_, n) =
@@ -191,20 +191,30 @@ let place slots ~gated buf ats =
 
 let place_register_buffers slots sink =
   let nodes = toposort ~calls:Skip sink in
-  let reaching = Tbl.create 8 and gated = Tbl.create 8 in
-  let reach u =
+  let reaching = Tbl.create 8 in
+  let gated = Tbl.create 8 and called = Tbl.create 8 in
+  let buffer at = Option.map without_after (register_of at) in
+  let access u =
     let at = nth u 0 in
-    match Option.map without_after (register_of at) with
-    | Some buf ->
-        Tbl.push reaching buf at;
-        if is Op.Store u && List.compare_length_with (src u) 2 > 0 then
-          Tbl.replace gated buf ()
-    | None -> ()
+    let reach buf =
+      Tbl.push reaching buf at;
+      if is Op.Store u && List.compare_length_with (src u) 2 > 0 then
+        Tbl.replace gated buf ()
+    in
+    Option.iter reach (buffer at)
   in
-  List.iter (fun u -> if is Op.Load u || is Op.Store u then reach u) nodes;
+  let visit u =
+    match op u with
+    | Op.Load | Op.Store -> access u
+    | Op.Call ->
+        List.filter_map buffer (src_without_body u)
+        |> List.iter (fun buf -> Tbl.replace called buf ())
+    | _ -> ()
+  in
+  List.iter visit nodes;
   let place buf =
-    let ats = dedup_nodes (Tbl.listed reaching buf) in
-    place slots ~gated:(Tbl.mem gated buf) buf ats
+    let gated = Tbl.mem gated buf and called = Tbl.mem called buf in
+    place slots ~gated ~called buf (dedup_nodes (Tbl.listed reaching buf))
   in
   List.filter in_registers nodes
   |> List.concat_map place

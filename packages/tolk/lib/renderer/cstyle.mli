@@ -38,23 +38,25 @@
 
     A call ({!Op.Call}) of an external function ({!Op.Native}) casts the
     function's symbol, which the program declares and is linked against, to the
-    type its arguments and result give it. A call of code in the language, a
-    {!Ops.Format} native, is its format string with each field replaced by the
-    argument it names; {!Renderer.t.render} raises [Invalid_argument], naming
-    the string, on a field the format refuses or an argument the call lacks. A
-    call of a body of the program (an {!Op.Linear}, as code generation lowers a
-    call of a sink or of a program) is a call of a function the program defines
-    before the kernel, after the language's own definitions, under the name the
-    body holds, which code generation gives it. The function is qualified as the
-    language's device functions are ([__device__] in {!cuda}, a device attribute
-    in {!hip}), and inline unless a call of it is compiled on its own
-    ({!Ops.type-call_info}, as a launch's calls are): such a function is kept
-    out of line ([__noinline__] in {!cuda}, the [noinline] attribute elsewhere),
-    so that the compiler compiles it once however many calls it has. Its
-    parameters are the body's, by slot, and each argument is passed as written,
-    converted to its parameter's type as the language converts an argument. The
-    choices {!cuda} makes for a program, its asynchronous copies and matrix
-    loads, read the bodies it calls too.
+    type its arguments and result give it. A call of an address ({!Ops.Address})
+    casts its first argument so, and raises [Invalid_argument] if it has none. A
+    call of code in the language, a {!Ops.Format} native, is its format string
+    with each field replaced by the argument it names; {!Renderer.t.render}
+    raises [Invalid_argument], naming the string, on a field the format refuses
+    or an argument the call lacks. A call of a body of the program (an
+    {!Op.Linear}, as code generation lowers a call of a sink or of a program) is
+    a call of a function the program defines before the kernel, after the
+    language's own definitions, under the name the body holds, which code
+    generation gives it. The function is qualified as the language's device
+    functions are ([__device__] in {!cuda}, a device attribute in {!hip}), and
+    inline unless a call of it is compiled on its own ({!Ops.type-call_info}, as
+    a launch's calls are): such a function is kept out of line ([__noinline__]
+    in {!cuda}, the [noinline] attribute elsewhere), so that the compiler
+    compiles it once however many calls it has. Its parameters are the body's,
+    by slot, and each argument is passed as written, converted to its
+    parameter's type as the language converts an argument. The choices {!cuda}
+    makes for a program, its asynchronous copies and matrix loads, read the
+    bodies it calls too.
 
     A sum, difference, product, negation, left shift or multiply-add of a signed
     integer wraps at its width, as {!Ops.exec_alu} computes it. These languages

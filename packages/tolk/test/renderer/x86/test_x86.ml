@@ -236,11 +236,12 @@ let names () =
   equal (list string) (List.sort_uniq compare names) (List.sort compare names)
 
 (* The instructions that read the register they write, by their mnemonic and
-   number of operands: [imul] of three writes a product of the other two. *)
+   number of operands: [imul] of three writes a product of the other two, and a
+   function called may write the register its address is in. *)
 let reads_destination (row : X86.row) =
   match (row.mnemonic, List.length row.operands) with
   | ("add" | "or" | "and" | "sub" | "xor" | "imul"), 2 -> true
-  | "neg", 1 -> true
+  | ("neg" | "call"), 1 -> true
   | ("shl" | "shr" | "sar" | "div" | "idiv"), 2 -> true
   | ("cmovb" | "cmovae" | "cmove" | "cmovne" | "cmovl" | "cmovge"), 2 -> true
   | ("vfmadd213ss" | "vfmadd213sd" | "vfmadd213ps" | "vfmadd213pd"), 3 -> true

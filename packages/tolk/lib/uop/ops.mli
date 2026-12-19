@@ -285,6 +285,10 @@ type code =
           the call's arguments, where [{}] is the next argument, [{i}] the [i]th
           from 0, and [{{] and [}}] are braces, as Python's [str.format] reads
           positional fields; any other field is refused. *)
+  | Address
+      (** The function of the host at the address that the call's first argument
+          holds, called on the others by the host's C convention, which on
+          x86-64 is System V's whatever the system, as for kernels. *)
 
 type native = {
   code : code;
@@ -383,8 +387,8 @@ val pp_arg : Format.formatter -> arg -> unit
       [StageOpts(device='CPU', addrspace=AddrSpace.GLOBAL, removable=True,
        broadcast=False)], [removable] [False] for {!Whole} only and [broadcast]
       [True] for {!Broadcast} only;
-    - {!Native}: [NativeInfo(code='f', fmt=False)], [fmt] [True] for {!Format},
-      whatever it writes;
+    - {!Native}: [NativeInfo(code='f', fmt=False)], [fmt] [True] for {!Format}
+      and [code] [None] for {!Address}, whatever it writes;
     - {!Call}: [CallInfo(None, True, False, False, None)], [precompile] and
       [inline] second and fourth.
 

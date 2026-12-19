@@ -1063,21 +1063,24 @@ static value run(call c, const value *arrays) {
   return Val_int(NX_OK);
 }
 
-int nx_cpu_linalg(int routine, int attributes, long long matrices,
-                  long long m, long long n, long long r,
-                  void *const *arrays) {
+NX_LINALG_ENTRY void nx_cpu_linalg(const void *of, int64_t *done, void *a0,
+                                   void *a1, void *a2, void *a3) {
   static const int dts[] = {NX_FLOAT64, NX_FLOAT32, NX_COMPLEX128,
                             NX_COMPLEX64};
-  call c = {.routine = routine,
-            .dt = dts[attributes & (ENTRY_SINGLE | ENTRY_COMPLEX)],
-            .upper = (attributes & ENTRY_UPPER) != 0,
-            .adjoint = (attributes & ENTRY_ADJOINT) != 0,
-            .unit = (attributes & ENTRY_UNIT) != 0,
-            .complete = (attributes & ENTRY_COMPLETE) != 0,
-            .vectors = (attributes & ENTRY_VECTORS) != 0,
-            .batch = 1, .m = m, .n = n, .r = r, .matrices = matrices};
+  void *const arrays[] = {a0, a1, a2, a3};
+  nx_linalg_call k;
+  memcpy(&k, of, sizeof k);
+  call c = {.routine = (int)k.routine,
+            .dt = dts[k.attributes & (ENTRY_SINGLE | ENTRY_COMPLEX)],
+            .upper = (k.attributes & ENTRY_UPPER) != 0,
+            .adjoint = (k.attributes & ENTRY_ADJOINT) != 0,
+            .unit = (k.attributes & ENTRY_UNIT) != 0,
+            .complete = (k.attributes & ENTRY_COMPLETE) != 0,
+            .vectors = (k.attributes & ENTRY_VECTORS) != 0,
+            .batch = 1, .m = k.m, .n = k.n, .r = k.r, .matrices = k.matrices};
   arity(&c);
-  int64_t x[] = {matrices, m, n}, z[] = {matrices, n, r}, y[3][NX_MAX_RANK];
+  int64_t x[] = {k.matrices, k.m, k.n}, z[] = {k.matrices, k.n, k.r};
+  int64_t y[3][NX_MAX_RANK];
   int ranks[3];
   results(&c, x, 3, z, 3, y, ranks);
   nx_array a[ARRAYS];
@@ -1096,7 +1099,7 @@ int nx_cpu_linalg(int routine, int attributes, long long matrices,
   c.a = a;
   int64_t bytes;
   double cost = priced(&c, &bytes);
-  return compute(&c, bytes, cost);
+  *done = compute(&c, bytes, cost);
 }
 
 value nx_cpu_linalg_address(value unit) {

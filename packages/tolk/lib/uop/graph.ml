@@ -697,13 +697,21 @@ let call_info : Ops.call_info codec =
 
 let native : Ops.native codec =
   let make code fmt writes : Ops.native =
-    { code = (if fmt then Format code else Symbol code); writes }
+    let code : Ops.code =
+      match code with
+      | None -> Address
+      | Some code -> if fmt then Format code else Symbol code
+    in
+    { code; writes }
   in
-  let code (n : Ops.native) = match n.code with Symbol c | Format c -> c in
+  let code (n : Ops.native) =
+    match n.code with Symbol c | Format c -> Some c | Address -> None
+  in
   let fmt (n : Ops.native) =
-    match n.code with Symbol _ -> false | Format _ -> true
+    match n.code with Symbol _ | Address -> false | Format _ -> true
   in
-  record "NativeInfo" make |> field "code" str code
+  record "NativeInfo" make
+  |> field "code" (option str) code
   |> field "fmt" ~default:false bool fmt
   |> field "writes" ~default:None
        (option (list int))

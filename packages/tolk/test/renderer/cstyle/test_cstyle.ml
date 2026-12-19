@@ -642,6 +642,10 @@ let render_group =
       cases "raises Invalid_argument naming custom code str.format refuses"
         ~id:Fun.id [ "f({0"; "{0}}"; "{0} } {1}"; "{2}"; "{x}" ] (fun code ->
           raises_match (Exn.invalid_arg ~sub:code) (fun () -> custom code));
+      test "raises Invalid_argument on a call of an address without one"
+        (fun () ->
+          let call = Ops.call (Ops.native Address) [] in
+          rejects (fun () -> render clang (Ops.toposort ~calls:Enter call)));
       cases "declares the type of a parameter the kernel never reads or writes"
         ~id:fst declared_types (fun (_, (t, dt, param, line)) ->
           let src = unwritten_source (renderer_for t) dt in

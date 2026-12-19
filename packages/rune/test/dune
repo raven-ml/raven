@@ -72,6 +72,23 @@
   tolk
   windtrap))
 
+; Matrix routines again, where the host writes its programs itself: PATH names
+; no directory, so that none of them may need a compiler.
+
+(rule
+ (alias runtest)
+ (package rune)
+ (enabled_if
+  (= %{architecture} amd64))
+ (action
+  (setenv
+   MACHINE_CODE
+   1
+   (setenv
+    PATH
+    ""
+    (run %{exe:test_linalg.exe})))))
+
 ; The sole test compiles a fresh variant in its own worker, alongside
 ; four processes that first compile other programs.
 
