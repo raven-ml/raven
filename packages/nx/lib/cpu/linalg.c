@@ -536,6 +536,42 @@ static double threaded(const arena *s, int64_t units, int64_t bytes,
   return nx_cpu_threads(bytes, cost) > 1 ? cost : 0;
 }
 
+/* Work by units: [run] runs units [lo, hi) of [ctx] on the arena [s],
+   answering 0 if one failed. */
+typedef int (*units_fn)(void *ctx, int64_t lo, int64_t hi, arena *s);
+
+typedef struct {
+  units_fn run;
+  void *ctx;
+  arena *workers;
+  int failed;
+} runner;
+
+/* A job's units run on their worker's arena alone, their own work starting
+   no job: a nested job's units would share worker 0's arena with the
+   thread that holds it. */
+static void runner_units(int64_t lo, int64_t hi, int worker, void *ctx) {
+  runner *r = ctx;
+  arena *s = &r->workers[worker], *all = s->workers;
+  s->workers = NULL;
+  if (!r->run(r->ctx, lo, hi, s))
+    __atomic_store_n(&r->failed, 1, __ATOMIC_RELAXED);
+  s->workers = all;
+}
+
+/* [run]'s [units] of [ctx], which touch [bytes] and cost [cost]: on the
+   call's threads, by nx_cpu_job or, where [thread_bytes] is not 0,
+   nx_cpu_job_at, or on [s] where the cost is 0. Answers 0 if a unit
+   failed. */
+static int run_units(units_fn run, void *ctx, int64_t units, int64_t bytes,
+                     double cost, double thread_bytes, arena *s) {
+  if (cost == 0) return run(ctx, 0, units, s);
+  runner r = {.run = run, .ctx = ctx, .workers = s->workers};
+  if (thread_bytes == 0) nx_cpu_job(units, bytes, cost, runner_units, &r);
+  else nx_cpu_job_at(units, bytes, cost, thread_bytes, runner_units, &r);
+  return !r.failed;
+}
+
 /* The width of the blocks of an m × n LU of [w]-byte elements. */
 static int64_t lu_width(int64_t m, int64_t n, int64_t w) {
   if ((m < n ? m : n) < LU_BLOCKS * LU_NB) return LU_NB / 2;

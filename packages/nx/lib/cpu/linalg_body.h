@@ -388,8 +388,6 @@ typedef struct {
   T *x, *neg;
   int64_t n, ld, r, ldx, units;
   solve kind;
-  int failed;
-  arena *workers;
 } F(solve_job);
 
 /* Columns [c0, c0 + c) of x, or its rows under ADJOINT_LOWER. */
@@ -409,19 +407,14 @@ static int F(part)(const F(solve_job) *j, int64_t c0, int64_t c, arena *s) {
   return 1;
 }
 
-/* A unit runs on its worker's arena alone, its own work starting no job:
-   a nested job's units would share worker 0's arena with the thread that
-   holds it. LU's steps' units do the same. */
-static void F(solve_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  F(solve_job) *j = ctx;
-  arena *s = &j->workers[worker], *all = s->workers;
-  s->workers = NULL;
+/* Units [lo, hi) of [ctx], a solve's job. */
+static int F(solve_units)(void *ctx, int64_t lo, int64_t hi, arena *s) {
+  const F(solve_job) *j = ctx;
   for (int64_t u = lo; u < hi; u++) {
     int64_t c0 = cut(j->r, j->units, u), c1 = cut(j->r, j->units, u + 1);
-    if (!F(part)(j, c0, c1 - c0, s))
-      __atomic_store_n(&j->failed, 1, __ATOMIC_RELAXED);
+    if (!F(part)(j, c0, c1 - c0, s)) return 0;
   }
-  s->workers = all;
+  return 1;
 }
 
 /* The solve [kind] by the n × n triangle [l] of the n × r [x], or of the
@@ -433,12 +426,11 @@ static int F(solve)(solve kind, const T *l, int64_t n, int64_t ld, T *x,
   int64_t bytes = n * (n + r) * (int64_t)sizeof(T), units = r / SOLVE_COLUMNS;
   double cost = threaded(s, units, bytes, (double)n * n * r, CPLX);
   F(solve_job) j = {.l = l, .x = x, .neg = neg, .n = n, .ld = ld, .r = r,
-                    .ldx = ldx, .kind = kind, .workers = s->workers};
+                    .ldx = ldx, .kind = kind};
   if (cost == 0) return F(part)(&j, 0, r, s);
   int threads = nx_cpu_threads(bytes, cost);
   j.units = units < threads ? units : threads;
-  nx_cpu_job(j.units, bytes, cost, F(solve_unit), &j);
-  return !j.failed;
+  return run_units(F(solve_units), &j, j.units, bytes, cost, 0, s);
 }
 
 /* Cholesky
@@ -525,8 +517,7 @@ typedef struct {
   const T *n, *l;
   T *c;
   int64_t ld, h, kb;
-  int next, failed;
-  arena *workers;
+  int next;
 } F(trailing);
 
 /* Tile [u] of a lower triangle of tiles, row by row: (i, j), j <= i. */
@@ -537,8 +528,10 @@ static void F(tile_of)(int64_t u, int64_t *i, int64_t *j) {
   *j = u - r * (r + 1) / 2;
 }
 
-/* Tiles [lo, hi) on the arena [s], tile 0's block factored after it. */
-static void F(tiles)(F(trailing) *t, int64_t lo, int64_t hi, arena *s) {
+/* Tiles [lo, hi) of [ctx], a trailing matrix, tile 0's block factored
+   after it. */
+static int F(tiles)(void *ctx, int64_t lo, int64_t hi, arena *s) {
+  F(trailing) *t = ctx;
   for (int64_t u = lo; u < hi; u++) {
     int64_t i, j;
     F(tile_of)(u, &i, &j);
@@ -548,19 +541,10 @@ static void F(tiles)(F(trailing) *t, int64_t lo, int64_t hi, arena *s) {
     T *c = t->c + r0 * t->ld + c0;
     if (!F(gemm)(m, n, t->kb, 1, F(op)(t->n + r0 * t->kb, t->kb, 1),
                  F(op_h)(t->l + c0 * t->ld, t->ld), c, t->ld, s))
-      __atomic_store_n(&t->failed, 1, __ATOMIC_RELAXED);
-    else if (u == 0)
-      t->next = F(potf2)(c, m, t->ld, s);
+      return 0;
+    if (u == 0) t->next = F(potf2)(c, m, t->ld, s);
   }
-}
-
-/* A unit runs on its worker's arena alone, as a solve's do. */
-static void F(trailing_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  F(trailing) *t = ctx;
-  arena *s = &t->workers[worker], *all = s->workers;
-  s->workers = NULL;
-  F(tiles)(t, lo, hi, s);
-  s->workers = all;
+  return 1;
 }
 
 static int F(cholesky)(T *a, int64_t n, int64_t ld, arena *s) {
@@ -575,11 +559,9 @@ static int F(cholesky)(T *a, int64_t n, int64_t ld, arena *s) {
         !F(solve)(ADJOINT_LOWER, akk, CHOL_NB, ld, l, h, ld, neg, s))
       return -1;
     F(trailing) t = {.n = neg, .l = l, .c = l + CHOL_NB, .ld = ld, .h = h,
-                     .kb = CHOL_NB, .workers = s->workers};
+                     .kb = CHOL_NB};
     double cost = threaded(s, units, bytes, (double)h * h * CHOL_NB, CPLX);
-    if (cost == 0) F(tiles)(&t, 0, units, s);
-    else nx_cpu_job(units, bytes, cost, F(trailing_unit), &t);
-    if (t.failed) return -1;
+    if (!run_units(F(tiles), &t, units, bytes, cost, 0, s)) return -1;
     ok = t.next;
   }
   return ok;
@@ -856,13 +838,11 @@ struct F(step) {
   int64_t m, n, ld, k, kb, next, nb, left;
   int64_t *pivots; /* LU's */
   T *tau, *ts, *c; /* QR's */
-  int failed;
-  arena *workers;
 };
 
-/* Units [lo, hi). */
-static int F(step_units)(const F(step) *t, int64_t lo, int64_t hi,
-                         arena *s) {
+/* Units [lo, hi) of [ctx], a step. */
+static int F(step_units)(void *ctx, int64_t lo, int64_t hi, arena *s) {
+  const F(step) *t = ctx;
   int64_t n = t->n, rest = t->next + t->nb;
   if (lo == 0) {
     if (t->nb > 0 && !t->panel(t, s)) return 0;
@@ -874,21 +854,10 @@ static int F(step_units)(const F(step) *t, int64_t lo, int64_t hi,
          t->update(t, c0 > n ? c0 - n : 0, c1 - n, s);
 }
 
-/* A chunk runs on its worker's arena alone, as a solve's units do. */
-static void F(step_chunk)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  F(step) *t = ctx;
-  arena *s = &t->workers[worker], *all = s->workers;
-  s->workers = NULL;
-  if (!F(step_units)(t, lo, hi, s))
-    __atomic_store_n(&t->failed, 1, __ATOMIC_RELAXED);
-  s->workers = all;
-}
-
 /* [t]'s steps by blocks of [bw] columns, [l] and [p] its two buffers, an
    update of a column [rate]·m·kb real flops. */
 static int F(steps)(F(step) *t, int64_t bw, double rate, arena *s) {
   int64_t m = t->m, n = t->n, kk = m < n ? m : n;
-  t->workers = s->workers;
   t->next = 0, t->nb = kk < bw ? kk : bw;
   if (kk == 0 || !t->panel(t, s)) return kk == 0;
   for (int64_t k = 0; k < kk; k += bw) {
@@ -902,14 +871,10 @@ static int F(steps)(F(step) *t, int64_t bw, double rate, arena *s) {
     int64_t bytes = ((m - k) * (n - k) + 2 * t->kb * t->left) * sizeof(T);
     double flops = rate * (m - t->next) * (n - t->next) * t->kb;
     double cost = threaded(s, units, bytes, flops, CPLX);
-    if (!t->update(t, t->next, t->next + t->nb, s)) return 0;
-    if (cost == 0) {
-      if (!F(step_units)(t, 0, units, s)) return 0;
-    } else {
-      nx_cpu_job_at(units, bytes, cost, NX_CPU_THREAD_BYTES, F(step_chunk),
-                    t);
-      if (t->failed) return 0;
-    }
+    if (!t->update(t, t->next, t->next + t->nb, s) ||
+        !run_units(F(step_units), t, units, bytes, cost, NX_CPU_THREAD_BYTES,
+                   s))
+      return 0;
   }
   return 1;
 }
@@ -1273,8 +1238,6 @@ typedef struct {
   T *c;
   F(block) *b; /* back's own from here */
   int64_t blocks, units;
-  int failed;
-  arena *workers;
 } F(vectors);
 
 /* Lists [p]'s blocks in the order they apply, their V and N one after
@@ -1379,26 +1342,16 @@ static int F(through)(const F(vectors) *p, int64_t j0, int64_t j1,
   return ok;
 }
 
-/* A job's units, blocks formed where [units] is 0, else units of vectors,
-   each on its worker's arena alone, as a solve's are. */
-static void F(back_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  F(vectors) *p = ctx;
-  arena *s = &p->workers[worker], *all = s->workers;
-  s->workers = NULL;
+/* Units [lo, hi) of [ctx], vectors: blocks formed where its [units] is 0,
+   else units of vectors. */
+static int F(back_units)(void *ctx, int64_t lo, int64_t hi, arena *s) {
+  const F(vectors) *p = ctx;
   for (int64_t u = lo; u < hi; u++)
     if (!(p->units == 0 ? F(form)(&p->b[u], s)
                         : F(through)(p, cut(p->n, p->units, u),
                                      cut(p->n, p->units, u + 1), s)))
-      __atomic_store_n(&p->failed, 1, __ATOMIC_RELAXED);
-  s->workers = all;
-}
-
-/* [p]'s [units] on the call's threads, or on this one where [cost] is 0. */
-static void F(back_units)(F(vectors) *p, int64_t units, int64_t bytes,
-                          double cost, arena *s) {
-  p->workers = cost == 0 ? s : s->workers;
-  if (cost == 0) F(back_unit)(0, units, 0, p);
-  else nx_cpu_job(units, bytes, cost, F(back_unit), p);
+      return 0;
+  return 1;
 }
 
 /* [p]'s vectors through its factors. Answers 0 if an allocation
@@ -1410,8 +1363,9 @@ static int F(back)(F(vectors) p, arena *s) {
   /* V and N are an even count of elements, 8 bytes at least. */
   p.b = (F(block) *)(v + used);
   F(list)(&p, v);
-  F(back_units)(&p, p.blocks, bytes,
-                threaded(s, p.blocks, bytes, 2.0 * NB * used, CPLX), s);
+  int ok = run_units(F(back_units), &p, p.blocks, bytes,
+                     threaded(s, p.blocks, bytes, 2.0 * NB * used, CPLX), 0,
+                     s);
   int64_t most = p.n / 16, least = p.n / BACK_VECTORS;
   bytes = p.n * p.h * w;
   double cost = threaded(s, most, bytes, 2.0 * p.n * used, CPLX);
@@ -1419,9 +1373,9 @@ static int F(back)(F(vectors) p, arena *s) {
   p.units = least > threads ? least : threads < most ? threads : most;
   if (p.units == 0) p.units = 1;
   if (cost > 0) count_split(SPLIT_BACK);
-  F(back_units)(&p, p.units, bytes, cost, s);
+  ok = ok && run_units(F(back_units), &p, p.units, bytes, cost, 0, s);
   nx_cpu_give(v);
-  return !p.failed;
+  return ok;
 }
 
 /* Eigh
@@ -1674,12 +1628,12 @@ static int F(band_panel)(T *p, int64_t m, int64_t ld, T *tau, T *v, T *t,
 typedef struct {
   T *u, *c, *tau, *v, *t, *l, *q;
   int64_t m, kb, ld, kd;
-  int y, failed;
-  arena *workers;
+  int y;
 } F(band_step);
 
-static void F(band_units)(F(band_step) *j, int64_t lo, int64_t hi,
-                          arena *s) {
+/* Units [lo, hi) of [ctx], a step. */
+static int F(band_units)(void *ctx, int64_t lo, int64_t hi, arena *s) {
+  const F(band_step) *j = ctx;
   int64_t m = j->m, kb = j->kb, lu = 3 * kb, kd = j->kd, ld = j->ld;
   T *c = j->c, *v = j->v;
   for (int64_t k = lo; k < hi; k++) {
@@ -1702,17 +1656,9 @@ static void F(band_units)(F(band_step) *j, int64_t lo, int64_t hi,
       ok = F(gemm)(m - r0, cb, 2 * kb, -1, F(op)(j->u + r0 * lu, lu, 1),
                    F(op_h)(j->u + kb + c0 * lu, lu), c + r0 * ld + c0, ld, s);
     }
-    if (!ok) __atomic_store_n(&j->failed, 1, __ATOMIC_RELAXED);
+    if (!ok) return 0;
   }
-}
-
-/* A unit runs on its worker's arena alone, as a solve's do. */
-static void F(band_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  F(band_step) *j = ctx;
-  arena *s = &j->workers[worker], *all = s->workers;
-  s->workers = NULL;
-  F(band_units)(j, lo, hi, s);
-  s->workers = all;
+  return 1;
 }
 
 /* Runs [j]'s [units] on the call's threads where they pay. Answers 0 if
@@ -1720,12 +1666,8 @@ static void F(band_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
 static int F(band_job)(F(band_step) *j, int64_t units, arena *s) {
   int64_t m = j->m, bytes = m * m / 2 * (int64_t)sizeof(T);
   double cost = threaded(s, units, bytes, 2.0 * m * m * j->kb, CPLX);
-  if (cost == 0) F(band_units)(j, 0, units, s);
-  else {
-    count_split(SPLIT_BAND);
-    nx_cpu_job(units, bytes, cost, F(band_unit), j);
-  }
-  return !j->failed;
+  if (cost > 0) count_split(SPLIT_BAND);
+  return run_units(F(band_units), j, units, bytes, cost, 0, s);
 }
 
 /* a = Q1 B Q1ᴴ in place in the [n] × [n] [a], rows [ld] apart: B's band
@@ -1754,7 +1696,7 @@ static int F(he2hb)(T *a, int64_t n, int64_t ld, T *tau, T *w, int64_t kd,
     T *c = a + (i0 + kd) * (ld + 1), *x = u + 2 * kb;
     F(band_step) j = {.u = u, .c = c, .tau = tau + i0 + kd, .v = v, .t = t,
                       .l = l, .q = q, .m = m, .kb = kb, .ld = ld, .kd = kd,
-                      .y = 1, .workers = s->workers};
+                      .y = 1};
     /* U = [Y V X], Y = c V and X = Y T, then [W V W]. */
     for (int64_t r = 0; r < m; r++)
       memcpy(u + r * lu + kb, v + r * kd, sizeof(T) * kb);
@@ -2586,20 +2528,21 @@ typedef struct {
   int64_t k, ldq;
   R *q, *dlambda, *w, *s, *d, rho;
   const int64_t *indxc;
-  int failed;
 } F(secular_job);
 
-static void F(secular_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)worker;
-  F(secular_job) *j = ctx;
+/* Units [lo, hi) of [ctx], a merge's phase. Answers 0 if a root did not
+   converge. */
+static int F(secular_units)(void *ctx, int64_t lo, int64_t hi, arena *s) {
+  (void)s;
+  const F(secular_job) *j = ctx;
+  int ok = 1;
   int64_t k = j->k, ldq = j->ldq, i0 = lo * MERGE_ROOTS;
   int64_t i1 = hi * MERGE_ROOTS < k ? hi * MERGE_ROOTS : k;
   R *q = j->q, *dl = j->dlambda, *w = j->w;
   switch (j->phase) {
     case ROOTS:
       for (int64_t i = i0; i < i1; i++)
-        if (!F(laed4)(k, i, dl, w, q + i * ldq, j->rho, j->d + i))
-          __atomic_store_n(&j->failed, 1, __ATOMIC_RELAXED);
+        ok &= F(laed4)(k, i, dl, w, q + i * ldq, j->rho, j->d + i);
       break;
     case WEIGHTS:
       /* Down the columns, so that the rows' products are independent and
@@ -2617,27 +2560,26 @@ static void F(secular_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
       }
       break;
   }
+  return ok;
 }
 
-/* [unit] over a merge's [k] roots, by units of MERGE_ROOTS on the call's
+/* [run] over a merge's [k] roots, by units of MERGE_ROOTS on the call's
    threads where [s] holds them: a phase that reads [matrices] k × k
-   matrices of reals and does [flops] times k² work. */
-static void F(on_roots)(int64_t k, int64_t matrices, double flops,
-                        rig_pool_body unit, void *j, arena *s) {
+   matrices of reals and does [flops] times k² work. Answers 0 if a root
+   did not converge. */
+static int F(on_roots)(int64_t k, int64_t matrices, double flops,
+                       units_fn run, void *j, arena *s) {
   int64_t units = (k + MERGE_ROOTS - 1) / MERGE_ROOTS;
   int64_t bytes = matrices * k * k * (int64_t)sizeof(R);
   double cost = threaded(s, units, bytes, flops * k * k, 0);
-  if (cost > 0)
-    nx_cpu_job(units, bytes, cost, unit, j);
-  else
-    unit(0, units, 0, j);
+  return run_units(run, j, units, bytes, cost, 0, s);
 }
 
 /* [j]'s phase over its k roots. Answers 0 if a root did not converge. */
 static int F(secular)(F(secular_job) *j, secular phase, arena *s) {
   j->phase = phase;
-  F(on_roots)(j->k, 1, phase == ROOTS ? 8 : 1, F(secular_unit), j, s);
-  return !j->failed;
+  return F(on_roots)(j->k, 1, phase == ROOTS ? 8 : 1, F(secular_units), j,
+                     s);
 }
 
 /* Merges the spectra of the halves of [n] values, the first [n1], each
@@ -3557,21 +3499,22 @@ typedef struct {
   int64_t k, ldu, ldv;
   R *u, *v, *q, *z, *dsigma, *d, rho;
   const int64_t *idxc;
-  int failed;
 } F(sd_job);
 
-static void F(sd_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)worker;
-  F(sd_job) *j = ctx;
+/* Units [lo, hi) of [ctx], a merge's phase. Answers 0 if a root did not
+   converge. */
+static int F(sd_units)(void *ctx, int64_t lo, int64_t hi, arena *s) {
+  (void)s;
+  const F(sd_job) *j = ctx;
+  int ok = 1;
   int64_t k = j->k, ldu = j->ldu, ldv = j->ldv, i0 = lo * MERGE_ROOTS;
   int64_t i1 = hi * MERGE_ROOTS < k ? hi * MERGE_ROOTS : k;
   R *u = j->u, *v = j->v, *q = j->q, *z = j->z, *ds = j->dsigma;
   switch (j->phase) {
     case SVD_ROOTS:
       for (int64_t i = i0; i < i1; i++)
-        if (!F(lasd4)(k, i, ds, z, u + i * ldu, j->rho, j->d + i,
-                      v + i * ldv))
-          __atomic_store_n(&j->failed, 1, __ATOMIC_RELAXED);
+        ok &= F(lasd4)(k, i, ds, z, u + i * ldu, j->rho, j->d + i,
+                       v + i * ldv);
       break;
     case SVD_WEIGHTS:
       /* Down the columns, as secular's; z_i multiplies in the columns'
@@ -3605,13 +3548,13 @@ static void F(sd_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
         F(unit)(k, u + i * ldu, j->idxc, q + i * k);
       break;
   }
+  return ok;
 }
 
 /* [j]'s phase over its k roots. Answers 0 if a root did not converge. */
 static int F(sd)(F(sd_job) *j, singular phase, arena *s) {
   j->phase = phase;
-  F(on_roots)(j->k, 2, phase == SVD_ROOTS ? 8 : 1, F(sd_unit), j, s);
-  return !j->failed;
+  return F(on_roots)(j->k, 2, phase == SVD_ROOTS ? 8 : 1, F(sd_units), j, s);
 }
 
 /* Merges the SVDs of the halves of the upper bidiagonal B of [n] = nl + 1
@@ -3831,7 +3774,6 @@ typedef struct {
   R *d, *e, *u, *v, *ends, *work;
   int64_t n, ldu, ldv, *idxq, *iwork, *at, *ok;
   int sqre, t, leaves;
-  arena *workers;
 } F(lasd_level);
 
 static int F(lasd_node_run)(F(lasd_level) *l, int64_t j, arena *s) {
@@ -3852,13 +3794,11 @@ static int F(lasd_node_run)(F(lasd_level) *l, int64_t j, arena *s) {
                   l->idxq + c, w, l->iwork + 4 * c, s);
 }
 
-/* A unit runs on its worker's arena alone, as a solve's do. */
-static void F(lasd_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
+/* Nodes [lo, hi) of [ctx], a level, their answers into its [ok]. */
+static int F(lasd_nodes)(void *ctx, int64_t lo, int64_t hi, arena *s) {
   F(lasd_level) *l = ctx;
-  arena *s = &l->workers[worker], *all = s->workers;
-  s->workers = NULL;
   for (int64_t j = lo; j < hi; j++) l->ok[j] = F(lasd_node_run)(l, j, s);
-  s->workers = all;
+  return 1;
 }
 
 /* The SVD of the upper bidiagonal B, [n] × (n + [sqre]), of the diagonal
@@ -3903,15 +3843,14 @@ static int F(lasd0)(int64_t n, int sqre, int levels, R *d, R *e, R *u,
     F(lasd_level) l = {.d = d, .e = e, .u = u, .v = v, .ends = ends,
                        .work = work, .n = n, .ldu = ldu, .ldv = ldv,
                        .idxq = idxq, .iwork = iwork, .at = at, .ok = ok,
-                       .sqre = sqre, .t = t, .leaves = t == levels,
-                       .workers = s->workers};
+                       .sqre = sqre, .t = t, .leaves = t == levels};
     int64_t bytes = nodes * big * big * 2 * (int64_t)sizeof(R);
     double cost =
         total <= avail
             ? threaded(s, nodes, bytes, 4.0 * nodes * big * big * big, 0)
             : 0;
     if (cost > 0 && 2 * nodes >= nx_cpu_threads(bytes, cost))
-      nx_cpu_job(nodes, bytes, cost, F(lasd_unit), &l);
+      run_units(F(lasd_nodes), &l, nodes, bytes, cost, 0, s);
     else
       /* In turn, every node on the whole of [work]: the slices fit only
          where total <= avail. */
@@ -4348,11 +4287,11 @@ typedef struct {
   const T *u, *b;
   T *c, *tau, *v, *t, *l, *q;
   int64_t m, wn, kb, ld, kd;
-  int failed;
-  arena *workers;
 } F(gb_step);
 
-static void F(gb_units)(F(gb_step) *j, int64_t lo, int64_t hi, arena *s) {
+/* Units [lo, hi) of [ctx], a step. */
+static int F(gb_units)(void *ctx, int64_t lo, int64_t hi, arena *s) {
+  const F(gb_step) *j = ctx;
   int64_t kd = j->kd;
   for (int64_t k = lo; k < hi; k++) {
     int64_t c0 = k * kd, cb = j->wn - c0 < kd ? j->wn - c0 : kd;
@@ -4360,17 +4299,9 @@ static void F(gb_units)(F(gb_step) *j, int64_t lo, int64_t hi, arena *s) {
                               j->l, j->q, s)
                : !F(gemm)(j->m, cb, j->kb, -1, F(op)(j->u, 2 * kd, 1),
                           F(op)(j->b + c0, j->wn, 1), j->c + c0, j->ld, s))
-      __atomic_store_n(&j->failed, 1, __ATOMIC_RELAXED);
+      return 0;
   }
-}
-
-/* A unit runs on its worker's arena alone, as a solve's do. */
-static void F(gb_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  F(gb_step) *j = ctx;
-  arena *s = &j->workers[worker], *all = s->workers;
-  s->workers = NULL;
-  F(gb_units)(j, lo, hi, s);
-  s->workers = all;
+  return 1;
 }
 
 /* a = Q1 Bb P1ᴴ in place in the [m] × [k] [a], m >= k, rows [ld] apart:
@@ -4434,15 +4365,11 @@ static int F(ge2gb)(T *a, int64_t m, int64_t k, int64_t ld, T *tauq,
       return 0;
     F(gb_step) j = {.u = u, .b = b, .c = c2, .tau = tauq + i0 + kd, .v = v,
                     .t = t, .l = l, .q = q, .m = m2, .wn = wn, .kb = kb,
-                    .ld = ld, .kd = kd, .workers = s->workers};
+                    .ld = ld, .kd = kd};
     int64_t units = (wn + kd - 1) / kd, bytes = m2 * wn * (int64_t)sizeof(T);
     double cost = threaded(s, units, bytes, 2.0 * m2 * wn * kb, CPLX);
-    if (cost == 0) F(gb_units)(&j, 0, units, s);
-    else {
-      count_split(SPLIT_BAND);
-      nx_cpu_job(units, bytes, cost, F(gb_unit), &j);
-    }
-    if (j.failed) return 0;
+    if (cost > 0) count_split(SPLIT_BAND);
+    if (!run_units(F(gb_units), &j, units, bytes, cost, 0, s)) return 0;
   }
   return 1;
 }
