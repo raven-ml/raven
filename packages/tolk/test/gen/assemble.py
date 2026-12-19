@@ -30,6 +30,8 @@ TEST = Path(__file__).resolve().parent.parent
 CORPORA = {
     "renderer/x86/encodings.txt": ["--target=x86_64-linux-gnu",
                                    "-march=x86-64-v3", "-masm=intel"],
+    "renderer/arm64/encodings.txt": ["--target=aarch64-linux-gnu",
+                                     "-march=armv8-a+fp16+dotprod+i8mm"],
 }
 
 SYMTAB = 2

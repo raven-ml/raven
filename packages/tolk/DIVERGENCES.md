@@ -11847,3 +11847,17 @@ follows it, a shrink of several axes included, which neither proves per axis.
   writes it is kept` and `a call of an address writes the registers it is
   passed`, with either renderer; rune's Linalg suite, which also runs with
   instructions and no compiler.
+
+## D600. arm64's instructions are tolk's own
+
+- **tinygrad:** none: its one host instruction set is `renderer/x86.py`'s, and
+  an arm64 host compiles C or LLVM's IR.
+- **tolk:** `Arm64`, over the rows of `Listing` that `X86` has too.
+- **Differs:** an instruction is a row, as in D560: its word, and the place in it
+  of each operand. A listing's bytes are those LLVM's assembler gives its text,
+  but for the operations of Apple's matrix unit, which it does not name. In a
+  listing of 2^18 lines or more each conditional jump, which reaches 1 MiB, is
+  its inverse over a jump that reaches 128.
+- **Reason:** (b): `Rune.jit` on an arm64 host, which needs Clang as long as tolk
+  cannot write its instructions.
+- **Pinned by:** the Arm64 suite, every test.

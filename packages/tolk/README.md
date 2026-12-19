@@ -90,6 +90,7 @@ And under `lib/renderer/`:
 | module | what it holds |
 |---|---|
 | `Listing` | machine instructions as data, and the lists of them that make a kernel |
+| `Arm64` | arm64's instructions and their encoding |
 
 ## Exclusions
 

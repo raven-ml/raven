@@ -1,0 +1,5 @@
+(test
+ (name test_arm64)
+ (package tolk)
+ (libraries windtrap tolk tolk_test)
+ (deps encodings.txt))
