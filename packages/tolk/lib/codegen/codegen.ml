@@ -740,7 +740,7 @@ let blocked_sums ?(optimize = true) ?beam ?samples ast ren =
             (* do postrange optimization, BEAM or hand_coded_optimizations *)
             apply_opts ?beam ?samples (simplified sink) ren
       in
-      Stage.decodes ren (Stage.operands ren sink)
+      Stage.panels ren (Stage.operands ren sink)
   in
   Stage.check_frame ren sink;
   (* reduce_unparented: a REDUCE whose src folded to a CONST (e.g. x*0) has no

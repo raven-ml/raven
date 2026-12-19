@@ -120,12 +120,12 @@ let rebuilt ~name ?(has_shared = true) ?registers ?units ?in_flight
   and in_flight = Option.value in_flight ~default:r.in_flight in
   Renderer.v ~name ~suffix:r.suffix ~supports_float4:r.supports_float4
     ~half8:r.half8 ?registers ?private_max:r.private_max
-    ~vector_lanes:r.vector_lanes
-    ~has_local:r.has_local ~has_shared ~global_max:r.global_max
-    ~local_max:r.local_max ?global_prod_max:r.global_prod_max
-    ~shared_max:r.shared_max ~async_copy:r.async_copy
-    ~tensor_cores:r.tensor_cores ~per_byte_first:r.per_byte_first ~units
-    ~in_flight ~extra_matcher:r.extra_matcher ~packed_args:r.packed_args
+    ~vector_lanes:r.vector_lanes ~has_local:r.has_local ~has_shared
+    ~global_max:r.global_max ~local_max:r.local_max
+    ?global_prod_max:r.global_prod_max ~shared_max:r.shared_max
+    ~async_copy:r.async_copy ~tensor_cores:r.tensor_cores
+    ~per_byte_first:r.per_byte_first ~units ~in_flight
+    ~extra_matcher:r.extra_matcher ~packed_args:r.packed_args
     ~code_for_op:r.code_for_op ~native:r.native ~render:r.render
     ~compiler:r.compiler r.target
 
@@ -3031,7 +3031,7 @@ let decoded_kinds =
           o);
   ]
 
-(* Decoded panels on the host
+(* Panels on the host
 
    [c = Σ_r a.(i, r) * (float32 codes.(j, r) * scales.(j, r / 32))] in float32,
    for [a] of [m] by [k], and [n] rows of [k] byte codes, each block of 32
@@ -3094,20 +3094,34 @@ let code_load u =
   && Dtype.mem (Ops.dtype u) Dtype.[ Uint8; Int8 ]
   && Ops.addrspace (Ops.nth u 0) = Some Dtype.Global
 
+(* The iterations of the loop a launch of [prg] splits. *)
+let launched prg =
+  match Ops.arg (Ops.nth prg 0) with
+  | Kernel { split = Some { iterations = Int n; _ }; _ } -> Some n
+  | _ -> None
+
+(* The value of the address [u] where each range [r] is at its trip [trip r]: a
+   split launch's loop counts from its block's bound, a load, taken as [0]. *)
+let rec address_at trip u =
+  match Ops.op u with
+  | Op.Const -> Ops.value u
+  | Op.Range -> `Int (Bigint.of_int (trip u))
+  | Op.Load -> `Int Bigint.zero
+  | Op.Cast | Op.After -> address_at trip (Ops.nth u 0)
+  | o when Op.Set.mem o Op.Set.alu ->
+      Ops.exec_alu o (Ops.dtype u) (List.map (address_at trip) (Ops.src u))
+  | o -> failf "an address computes %s" (Op.name o)
+
 (* The times the instructions of [prg] decode each code, of the buffer in slot
-   [slot] where given: at each load of a code, the product of the trips of the
-   loops around it whose ranges its address does not read. *)
+   [slot] where given: at each load of a code, the product over the loops around
+   it of the trips that leave its address as it is. *)
 let decodes ?slot:s prg =
   let instrs = instrs prg in
   let code_load u =
     code_load u && (s = None || slot (Ops.buf_uop (Ops.nth u 0)) = s)
   in
   (* A loop the launch splits into blocks runs all its iterations. *)
-  let split =
-    match Ops.arg (Ops.nth prg 0) with
-    | Kernel { split = Some { iterations = Int n; _ }; _ } -> Some n
-    | _ -> None
-  in
+  let split = launched prg in
   let constant u =
     List.for_all (fun u -> is Const u || is Cast u) (Ops.toposort ~calls:Skip u)
   in
@@ -3129,6 +3143,13 @@ let decodes ?slot:s prg =
     walk x;
     !acc
   in
+  let repeats x r =
+    let n = trips r in
+    if not (List.memq r (reads x)) then n
+    else
+      let at t = address_at (fun u -> if u == r then t else 0) x in
+      n / List.length (List.sort_uniq compare (List.init n at))
+  in
   let rec go open_ most = function
     | [] -> most
     | u :: rest when is Range u -> go (u :: open_) most rest
@@ -3137,12 +3158,8 @@ let decodes ?slot:s prg =
           (List.filter (fun r -> not (List.memq r (List.tl (Ops.src u)))) open_)
           most rest
     | u :: rest when code_load u ->
-        let n =
-          List.fold_left
-            (fun n r ->
-              if List.memq r (reads (Ops.nth u 0)) then n else n * trips r)
-            1 open_
-        in
+        let address = Ops.nth (Ops.nth u 0) 1 in
+        let n = List.fold_left (fun n r -> n * repeats address r) 1 open_ in
         go open_ (max most n) rest
     | _ :: rest -> go open_ most rest
   in
@@ -3178,7 +3195,8 @@ let tile_lanes p r =
    tile upcasts by [k] values, of 4 bytes. *)
 let panel_fits p columns = columns * p.dk * 4 <= 64 * 1024
 
-let expected_decodes p ((count, _) as file) =
+(* The row tiles of [p] on [file], and whether they share a panel. *)
+let row_tiles p ((count, _) as file) =
   let rows, trips =
     match rows_pad p (host_file file) with
     | Some m -> (m, (p.dm + m - 1) / m)
@@ -3187,9 +3205,13 @@ let expected_decodes p ((count, _) as file) =
         (rows, p.dm / rows)
   in
   let columns = tile_lanes p (host_file file) / rows in
-  if trips >= 2 && panel_fits p columns then 1 else trips
+  (trips, trips >= 2 && panel_fits p columns)
 
-let decoded_once =
+(* The most times [trips] row tiles that share a panel decode it: their groups
+   hold at least 4. *)
+let shared_decodes trips = max 1 (trips / 4)
+
+let decoded_shared =
   let shapes =
     List.concat_map
       (fun dm ->
@@ -3202,13 +3224,57 @@ let decoded_once =
       [ (16, 32); (32, 16) ]
   in
   cases
-    "on the host a decoded operand read by several row tiles is decoded once"
+    "on the host a decoded operand read by several row tiles is decoded at \
+     most once for each 4"
     ~id:(fun (p, (c, b)) ->
       Printf.sprintf "%d rows by %d of %d on %dx%d" p.dm p.dk p.dn c b)
     rows
     (fun (p, file) ->
       let prg = staged_program ~staged:true p (host_file file) in
-      equal int (expected_decodes p file) (decodes prg))
+      let trips, shared = row_tiles p file in
+      if shared then less int ~than:(shared_decodes trips + 1) (decodes prg)
+      else equal int trips (decodes prg))
+
+(* The trips of the loop of [prg] whose bound follows the trip of the one a
+   launch splits, for each trip of that one; none if no bound does. *)
+let groups prg =
+  let trips n r =
+    List.init n (fun c -> to_int (address_at (Fun.const c) (Ops.nth r 0)))
+  in
+  let varies l = List.exists (( <> ) (List.hd l)) l in
+  match launched prg with
+  | None -> []
+  | Some n ->
+      List.filter (is Range) (instrs prg)
+      |> List.map (trips n)
+      |> List.find_opt varies |> Option.value ~default:[]
+
+(* Tiles of 8 rows by 8 columns: a panel for each 8 columns, its row tiles in
+   groups that a launch shares. *)
+let grouped =
+  let rows =
+    [
+      ("64 panels of 64 row tiles, a group each", (512, 512, 64));
+      ("2 panels of 128 row tiles, 32 groups each", (1024, 16, 64));
+      ("64 panels of 300 row tiles, 3 groups each", (2400, 512, 192));
+      ("2 panels of 8 row tiles, 2 groups each", (64, 16, 4));
+      ("2 panels of 2 row tiles, a group each", (16, 16, 2));
+    ]
+  in
+  cases "on the host a launch shares the groups of row tiles of every panel"
+    ~id:fst rows (fun (_, (dm, dn, groups)) ->
+      let p = { dm; dk = 64; dn } in
+      equal (option int) (Some groups)
+        (launched (staged_program ~staged:true p (host_file (16, 32)))))
+
+(* 21 row tiles for each of 2 panels: 5 groups of at least 4. *)
+let grouped_alike =
+  test "on the host the groups of a panel differ by at most one row tile"
+    (fun () ->
+      let p = { dm = 168; dk = 64; dn = 16 } in
+      let each = [ 5; 4; 4; 4; 4 ] in
+      equal (list int) (each @ each)
+        (groups (staged_program ~staged:true p (host_file (16, 32)))))
 
 let decoded_stage_off =
   test "with staging off, each row tile decodes the codes again" (fun () ->
@@ -3407,10 +3473,10 @@ let remainder_law =
        gen)
     remainder_bits
 
-(* Each decoded operand whose panel fits is decoded once for all the row tiles,
-   where the rows take several: 64 and 128 rows by codes whose panels hold at
-   most 64 KiB, beside a remainder over their blocks of 32. *)
-let decoded_each_once =
+(* Each decoded operand whose panel fits is decoded at most once for each 4 row
+   tiles, where the rows take several: 64 and 128 rows by codes whose panels
+   hold at most 64 KiB, beside a remainder over their blocks of 32. *)
+let decoded_each_shared =
   let shapes =
     [
       { dm = 64; dk = 1024; dn = 8 };
@@ -3423,7 +3489,9 @@ let decoded_each_once =
       (fun file -> List.map (fun p -> (p, file)) shapes)
       [ (16, 32); (32, 16) ]
   in
-  cases "on the host each decoded operand of several row tiles is decoded once"
+  cases
+    "on the host each decoded operand of several row tiles is decoded at most \
+     once for each 4"
     ~id:(fun (p, (c, b)) ->
       Printf.sprintf "%d rows by %d of %d and its remainder on %dx%d" p.dm p.dk
         p.dn c b)
@@ -3432,8 +3500,9 @@ let decoded_each_once =
       let prg =
         sums_program ~staged:true p [ p.dk; p.dk / 32 ] (host_file file)
       in
-      equal ~msg:"codes" int 1 (decodes ~slot:2 prg);
-      equal ~msg:"remainder" int 1 (decodes ~slot:4 prg))
+      let than = shared_decodes (fst (row_tiles p file)) + 1 in
+      less ~msg:"codes" int ~than (decodes ~slot:2 prg);
+      less ~msg:"remainder" int ~than (decodes ~slot:4 prg))
 
 (* A kernel's panels lie on the stack together, at most 96 KiB, the largest
    first and, of panels alike, the first decoded operand's: products of 64 rows
@@ -3450,29 +3519,19 @@ let panels_bounded =
       ("64 KiB beside 32 KiB stage both", ([ 2048; 4096 ], [ 2; 4 ], []));
     ]
     (fun (_, (depths, staged, apart)) ->
-      let prg = sums_program ~staged:true p depths (host_file (16, 32)) in
+      let file = (16, 32) in
+      let prg = sums_program ~staged:true p depths (host_file file) in
+      let trips, _ = row_tiles p file in
+      let msg slot = Printf.sprintf "slot %d" slot in
       List.iter
         (fun slot ->
-          equal ~msg:(Printf.sprintf "slot %d" slot) int 1 (decodes ~slot prg))
+          less ~msg:(msg slot) int
+            ~than:(shared_decodes trips + 1)
+            (decodes ~slot prg))
         staged;
       List.iter
-        (fun slot ->
-          greater
-            ~msg:(Printf.sprintf "slot %d" slot)
-            int ~than:1 (decodes ~slot prg))
+        (fun slot -> equal ~msg:(msg slot) int trips (decodes ~slot prg))
         apart)
-
-(* The value of the address [u] at the first trip of every loop, a block's loop
-   of a split launch included: a range, or a load of a block's bounds, is
-   [0]. *)
-let rec at_first u =
-  match Ops.op u with
-  | Op.Const -> Ops.value u
-  | Op.Range | Op.Load -> `Int Bigint.zero
-  | Op.Cast | Op.After -> at_first (Ops.nth u 0)
-  | o when Op.Set.mem o Op.Set.alu ->
-      Ops.exec_alu o (Ops.dtype u) (List.map at_first (Ops.src u))
-  | o -> failf "an address computes %s" (Op.name o)
 
 (* The code loads of [prg], each as the first byte it reads at the first trip of
    every loop and the bytes it reads. *)
@@ -3481,7 +3540,8 @@ let code_reads prg =
     (fun u ->
       if code_load u then
         let at = Ops.nth u 0 in
-        Some (to_int (at_first (Ops.nth at 1)), Shape.max_numel at)
+        Some
+          (to_int (address_at (Fun.const 0) (Ops.nth at 1)), Shape.max_numel at)
       else None)
     (instrs prg)
 
@@ -3740,10 +3800,12 @@ let () =
          group "decodes"
            [
              decoded_law;
-             decoded_once;
+             decoded_shared;
+             grouped;
+             grouped_alike;
              decoded_stage_off;
              remainder_law;
-             decoded_each_once;
+             decoded_each_shared;
              panels_bounded;
              decoded_loads;
              decoded_values;

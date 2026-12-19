@@ -856,10 +856,10 @@ let unroll_room k =
    loaded into registers as the register set holds). On AVX2, 64 rows by an
    MXFP4 matrix of 1024 by 1024 take 8 rows, their stores apart, and 4 columns
    beside them, where 4 rows decoded each value 16 times; the tiles' 8 trips
-   then share a panel of its decoded values ({!Stage.decodes}). A prompt's
-   routed product in blocks of 16 rows decodes its block's matrix twice. A host
-   that does not know its registers takes at most [unbudgeted_rows],
-   upcast_more's largest amount. *)
+   then share a panel of its decoded values ({!Stage.panels}). A prompt's routed
+   product in blocks of 16 rows decodes its block's matrix twice. A host that
+   does not know its registers takes at most [unbudgeted_rows], upcast_more's
+   largest amount. *)
 let unbudgeted_rows = 4
 
 let share_decodes k m =

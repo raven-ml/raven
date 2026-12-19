@@ -1698,7 +1698,7 @@ let product_tile (ren : Renderer.t) ~itemsize ~k ~short =
       Some { threads = (16, 8); outputs = (if short then 4 else 8); run }
   | _ -> None
 
-(* Decoded panels on the host *)
+(* Panels on the host *)
 
 (* The panels lie on the stack of the thread that runs the kernel, in its frame
    ({!Renderer.t.private_max}), beside the kernel's other registers. A panel
@@ -1712,106 +1712,161 @@ let panel_bytes = Renderer.host_stack / 2
 let by_axis rs =
   List.sort (fun a b -> List.compare Int.compare (axis_id a) (axis_id b)) rs
 
-(* The decoded operands of [all]'s sums of products, each with the ranges its
-   sum closes. *)
-let decoded_operands all =
-  List.concat_map
-    (fun (m, summed) ->
-      List.filter_map
-        (fun o -> if decoded o then Some (o, summed) else None)
-        (src m))
-    (products all)
+let is_lane r = axis_type r = Axis_type.Upcast
+let reads r o = Nodes.mem r (ranges o)
+let constant_bound r = Option.is_some (constant (nth r 0))
 
-(* [sink] with [o]'s values within one trip of the output [loops] it reads
-   ([inner], its sum's ranges and its lanes) stored into a register buffer
-   before those trips' other loops, and read back from it; the loops [o] reads
-   renumbered to run outside the others. *)
-let panel all sink ~loops ~lanes o inner =
-  (* The panel's loops, then its lanes, each a stride of the extents after it: a
-     trip's lanes lie together. *)
-  let inner =
-    List.stable_sort
-      (fun a b -> Bool.compare (lanes a) (lanes b))
-      (by_axis inner)
-  in
-  let address rs =
-    List.fold_left (fun acc r -> O.((acc * int (extent r)) + r)) (int 0) rs
-  in
-  let next_id = ref (last_axis all) in
-  let fresh r =
-    incr next_id;
-    let axis_type = if lanes r then Axis_type.Upcast else Axis_type.Loop in
-    range ~axis_type (Int (extent r)) [ !next_id ]
-  in
-  let copies = List.map fresh inner in
-  let size = points inner in
-  let buf =
-    Shape.alloc
-      ~slot:(free_slot [ Op.Buffer; Op.Alloc ] all)
-      ~addrspace:Dtype.Reg [ Int size ] (dtype o)
-  in
-  let value = substitute ~calls:Skip ~pass:Once o (List.combine inner copies) in
-  let stored = end_ (store (index buf [ address copies ]) value) copies in
-  let read = index (after buf [ stored ]) [ address inner ] in
-  (* Loops nest in the order of their axes: renumbered, the loops [o] reads take
-     the first of the output loops' axes. *)
-  let reads r = Nodes.mem r (ranges o) in
-  let order =
-    List.filter reads loops @ List.filter (fun r -> not (reads r)) loops
-  in
-  let renamed =
-    List.map2
-      (fun r at ->
-        ( r,
-          replace r
-            ~arg:(Range { axis_type = axis_type r; axis_id = axis_id at }) ))
-      order loops
-  in
-  let sink = substitute ~calls:Skip ~pass:Once sink [ (o, read) ] in
-  substitute ~calls:Skip ~pass:Once sink renamed
+(* An operand [value] that a kernel stages: the output loops it reads and the
+   others, the row tiles, and the ranges its panel spans, the fastest last, over
+   which its values take [bytes]. *)
+type operand = {
+  value : t;
+  outer : t list;
+  rows : t list;
+  inner : t list;
+  bytes : int;
+}
 
-(* [sink] with the largest panel of a decoded operand that fits the [frame]
-   beside the [taken] bytes of registers, those staged before it included,
-   staged, and so on until none fits. *)
-let rec stage_panels ~frame taken sink =
-  let all = toposort ~calls:Skip sink in
-  let summed =
+(* The ranges of [all] that no reduce closes, in [all]'s order. *)
+let outputs all =
+  let closed =
     List.concat_map
       (fun u -> if is Op.Reduce u then List.tl (src u) else [])
       all
   in
-  (* The output loops: the weak ranges no sum closes. *)
-  let loops =
-    by_axis
-      (List.filter
-         (fun u ->
-           is Op.Range u
-           && axis_type u = Axis_type.Weak
-           && not (List.memq u summed))
-         all)
+  List.filter (fun u -> is Op.Range u && not (List.memq u closed)) all
+
+(* Whether one node of [all] closes the output loops [loops], each of a constant
+   bound: they are a nest. *)
+let nested all loops =
+  let together u =
+    let closed = if is Op.End u then ended_ranges u else [] in
+    let closes r = List.memq r closed in
+    List.for_all closes loops || not (List.exists closes loops)
   in
-  let known r = Option.is_some (constant (nth r 0)) in
-  let lanes r = axis_type r = Axis_type.Upcast in
-  let inner o =
-    List.filter (fun r -> not (List.memq r loops)) (Nodes.to_list (ranges o))
+  List.for_all constant_bound loops && List.for_all together all
+
+(* The widest of the output's [lanes], the last of them on a tie: what the sums
+   of products compute as a vector ({!Unrolled.widest}). Their order is that of
+   the kernel's nodes, in which the expander gives lanes their axes
+   ({!Codegen}). *)
+let widest lanes =
+  let wider a b =
+    match a with Some a when extent a > extent b -> Some a | _ -> Some b
   in
-  let bytes o = points (inner o) * Dtype.itemsize (dtype o) in
-  let stages (o, closed) =
-    let inner = inner o in
-    List.exists (fun r -> (not (Nodes.mem r (ranges o))) && extent r > 1) loops
-    && inner <> []
-    && List.for_all (fun r -> known r && (lanes r || List.memq r closed)) inner
-    && bytes o <= panel_bytes
-    && taken + bytes o <= frame
+  List.fold_left wider None lanes
+
+(* The operand [value] of a sum over [summed], in a kernel of output loops
+   [loops] whose sums compute [vector], if it is {!decoded} and several row
+   tiles read a panel of it. The [vector] is the panel's fastest range, so that
+   a step of the sum reads whole vectors. *)
+let operand ~loops ~vector ~summed value =
+  let outer, rows = List.partition (fun r -> reads r value) loops in
+  let place r =
+    if not (is_lane r) then 0
+    else if Option.fold ~none:false ~some:(( == ) r) vector then 2
+    else 1
   in
-  let larger a (b, _) = if bytes b > bytes a then b else a in
-  match List.filter stages (decoded_operands all) with
-  | (o, _) :: ds when List.for_all known loops ->
-      let o = List.fold_left larger o ds in
-      stage_panels ~frame
-        (taken + bytes o)
-        (panel all sink ~loops ~lanes o (inner o))
-  | _ -> sink
+  let inner =
+    Nodes.to_list (ranges value)
+    |> List.filter (fun r -> not (List.memq r loops))
+    |> by_axis
+    |> List.stable_sort (fun a b -> Int.compare (place a) (place b))
+  in
+  let spanned r = constant_bound r && (is_lane r || List.memq r summed) in
+  if
+    decoded value
+    && points rows > 1
+    && inner <> [] && List.for_all spanned inner
+  then
+    let bytes = points inner * Dtype.itemsize (dtype value) in
+    Some { value; outer; rows; inner; bytes }
+  else None
+
+(* The operands of [operands] staged, beside [held] bytes of registers in a
+   frame of [frame]: as they fit, a larger panel before a smaller. The first
+   sets the order of the output loops, so the others read no loop it does
+   not. *)
+let choose ~frame ~held operands =
+  let before a b = Int.compare b.bytes a.bytes in
+  let joins o = function
+    | [] -> true
+    | first :: _ as staged ->
+        List.for_all (fun r -> List.memq r first.outer) o.outer
+        && not (List.exists (fun s -> s.value == o.value) staged)
+  in
+  let stage (held, staged) o =
+    if o.bytes <= panel_bytes && held + o.bytes <= frame && joins o staged then
+      (held + o.bytes, staged @ [ o ])
+    else (held, staged)
+  in
+  snd (List.fold_left stage (held, []) (List.stable_sort before operands))
+
+(* [sink] with the values of an operand stored into a panel, a register buffer,
+   and read back from it. *)
+let panel sink { value; inner; _ } =
+  let all = toposort ~calls:Skip sink in
+  let id = last_axis all in
+  let copies =
+    List.mapi
+      (fun i r ->
+        let axis_type = if is_lane r then Axis_type.Upcast else Loop in
+        range ~axis_type (Int (extent r)) [ id + 1 + i ])
+      inner
+  in
+  let buf =
+    Shape.alloc
+      ~slot:(free_slot [ Op.Buffer; Op.Alloc ] all)
+      ~addrspace:Dtype.Reg
+      [ Int (points inner) ]
+      (dtype value)
+  in
+  let at rs = [ fst (trip rs) ] in
+  let filled =
+    substitute ~calls:Skip ~pass:Once value (List.combine inner copies)
+  in
+  let stored = end_ (store (index buf (at copies)) filled) copies in
+  substitute ~calls:Skip ~pass:Once sink
+    [ (value, index (after buf [ stored ]) (at inner)) ]
+
+(* A launch's loop holds at least [launch_groups] groups of row tiles where it
+   can, so that the last of them keeps the launch waiting for at most that share
+   of it. A group of [group_rows] row tiles has repaid its panels' copies, and a
+   larger one only shares the rows among fewer cores; one of fewer than
+   [decoded_rows] does not repay them. *)
+let launch_groups = 64
+let group_rows = 128
+let decoded_rows = 4
+
+(* [sink] with the output loops of its panels, [outer] and then [rows], run as
+   one loop [c] over each trip of [outer] and each group of trips of [rows],
+   which a launch splits, and a serial one [i] over the trips of a group: the
+   trip [c / groups] of [outer], and the trip [i] of the group [c mod groups].
+   The groups differ by at most one trip, the longer ones first. *)
+let grouped sink ~outer ~rows =
+  let columns = points outer and tiles = points rows in
+  let groups =
+    max
+      (Helpers.ceildiv launch_groups columns)
+      (Helpers.ceildiv tiles group_rows)
+    |> min (tiles / decoded_rows)
+    |> max 1
+  in
+  let size = tiles / groups and longer = tiles mod groups in
+  let id = last_axis (toposort ~calls:Skip sink) in
+  let c = range ~axis_type:Weak (Int (columns * groups)) [ id + 1 ] in
+  let g = O.(c % int groups) in
+  let trips, first =
+    if longer = 0 then (Int size, O.(g * int size))
+    else
+      ( Sym O.(where (g < int longer) (int Stdlib.(size + 1)) (int size)),
+        O.((g * int size) + minimum g (int longer)) )
+  in
+  let i = range ~axis_type:Loop trips [ id + 2 ] in
+  substitute
+    ~extra_pm:(Pattern_matcher.with_ctx Simplify.pm_flatten_range)
+    ~calls:Skip ~pass:Fixed_point sink
+    (digits outer O.(c // int groups) @ digits rows O.(first + i))
 
 (* The register storage a kernel holds, of a register stage counted apart. *)
 let reg_bytes sink =
@@ -1826,11 +1881,29 @@ let reg_bytes sink =
     (0, 0)
     (toposort ~calls:Skip sink)
 
-let decodes (ren : Renderer.t) sink =
+(* The operands [sink] stages on [ren], none but on the host. *)
+let host_panels (ren : Renderer.t) sink =
   match ren.private_max with
   | Some frame when Setting.value Setting.stage && ren.target.device = "CPU" ->
-      stage_panels ~frame (fst (reg_bytes sink)) sink
-  | _ -> sink
+      let all = toposort ~calls:Skip sink in
+      let outputs = outputs all in
+      let loops =
+        by_axis (List.filter (fun r -> axis_type r = Axis_type.Weak) outputs)
+      and vector = widest (List.filter is_lane outputs) in
+      let of_product (m, summed) =
+        List.filter_map (operand ~loops ~vector ~summed) (src m)
+      in
+      if nested all loops then
+        List.concat_map of_product (products all)
+        |> choose ~frame ~held:(fst (reg_bytes sink))
+      else []
+  | _ -> []
+
+let panels ren sink =
+  match host_panels ren sink with
+  | [] -> sink
+  | { outer; rows; _ } :: _ as staged ->
+      grouped (List.fold_left panel sink staged) ~outer ~rows
 
 let check_frame (ren : Renderer.t) sink =
   match ren.private_max with

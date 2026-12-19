@@ -109,7 +109,7 @@ val full_rewrite_to_sink :
 
     If [optimize], the kernel's tensor cores then read their operands staged
     through shared memory ({!Stage.operands}), and on the host its decoded
-    operand is staged through a panel ({!Stage.decodes}) and its largest output
+    operands are staged through panels ({!Stage.panels}) and its largest output
     loop outside any loop a back edge repeats runs in blocks
     ({!Ops.kernel_info.split}).
 

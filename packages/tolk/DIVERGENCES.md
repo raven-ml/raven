@@ -7856,33 +7856,42 @@ folded to another value.
   Symbolic suite's `identities › x // x is 1 where x's bounds hold no 0` and
   `› a committed x // x stays where x's bounds hold 0`.
 
-## D348. On the host, a decoded operand is decoded once for every row tile
+## D348. On the host, a decoded operand is decoded once for a group of row tiles
 
 - **tinygrad:** none: no pass stages an operand on the host, and
   `codegen/opt/heuristic.py` `hand_coded_optimizations` shares a decoded value
   only between the rows a tile upcasts; `codegen/late/linearizer.py` nests a
   kernel's output loops in the order of their axes.
-- **tolk:** `Stage.decodes` (`stage_panels`), `Stage.panel`,
-  `Stage.panel_bytes` and `Stage.decoded` (moved from `Heuristic`);
+- **tolk:** `Stage.panels` (`Stage.operand`, `Stage.choose`, `Stage.panel`,
+  `Stage.grouped`), `Stage.panel_bytes` and `Stage.decoded` (moved from
+  `Heuristic`);
   `Stage.check_frame`, `Renderer.host_stack` and `Renderer.t.private_max`;
   `Codegen.full_rewrite_to_sink`, which runs them after `Stage.operands`, on
   a search's candidates too (D489); `Setting.stage`.
 - **Differs:** on the host (`target.device = "CPU"`), after the opts, a
-  kernel whose output loops all have constant bounds stages each decoded
-  operand of its sums of products (D92's `decoded`) of which one output loop
-  of at least two trips does not read, and whose other ranges are its sum's
-  ranges and upcast lanes of constant extents taking at most 64 KiB of
-  values: its values over those ranges, its panel, go into a buffer of the
-  register address space: a loop over fresh copies of the sum's ranges, the
-  lanes upcast, stores them, and the product reads them back after it. The
-  output loops the operand reads take the first of the output loops' axes,
-  in order, so that they nest outside the others and the panel is decoded
-  once for all those loops' trips. The largest panel stages first, then the
-  largest of the rest, while the kernel's panels, with its other register
+  kernel whose output loops all have constant bounds, closed by one node,
+  stages decoded operands of its sums of products (D92's `decoded`) of which
+  one output loop of at least two trips does not read, and whose other ranges
+  are its sum's ranges and upcast lanes of constant extents taking at most 64
+  KiB of values: its values over those ranges, its panel, go into a buffer of
+  the register address space: a loop over fresh copies of the sum's ranges,
+  the lanes upcast, stores them, and the product reads them back after it. The
+  largest panel stages first, then the largest of the rest that read no output
+  loop it does not, while the kernel's panels, with its other register
   storage, fit a thread's frame, 96 KiB on the host; of panels alike, the
   first decoded operand's in the kernel's order; an operand past that is
-  decoded in each row tile. The goldens run with `STAGE=0`, as for D262, and
-  do not move.
+  decoded in each row tile.
+  - **Order.** The lanes the sums compute as vectors (D141's run, the widest
+    output lanes) are the panel's fastest, so a step of the sum loads whole
+    vectors of it.
+  - **Loops.** The output loops are written as one weak range over the trips of
+    those the first panel reads and the groups of the trips of the others, the
+    row tiles, and a serial range over a group's row tiles. D80's launch splits
+    the first. With s trips that the panel reads and t row tiles, a trip has max
+    ⌈64 / s⌉ ⌈t / 128⌉ groups, as many as leave each at least 4 row tiles.
+    Groups differ by at most one row tile.
+
+  The goldens run with `STAGE=0`, as for D262, and do not move.
 - **Reason:** (d): D92's tile shares a decode between the rows it upcasts, 8 on
   AVX2, so 64 rows decoded each value 8 times, and the decode was the whole gap
   to a stored decode: kaun's float32 rows by an MXFP4 matrix of 1024 by 1024
@@ -7911,6 +7920,16 @@ folded to another value.
   panels staged (512 rows: 177 to 107-108, against 101): a panel of 32 KiB
   and its remainder's of 1 KiB. A kernel's frame stays
   below rig's 256 KiB stack tail on Windows (`rig_edge_code.c`).
+  - The order and the loops: on mochi (Core Ultra 5 235, Clang 19.1.7), times
+    over those of a panel whose unrolled terms were its fastest lanes and whose
+    launch split the largest output loop, geometric means at one thread and at
+    14 of 9 products of 16 to 128 rows: MXFP4 0.85 and 0.79, Q8_0 1.00 and
+    0.97, plain bytes stored [in; out] 0.55 and 0.54, and [out; in] 0.69 and
+    0.65. Blocks of rows shared out apart from the columns left each thread
+    the decode of every column; a group is one thread's panel. 64 groups keep
+    the last of them to 1/64 of the launch, 128 row tiles repay a copy to
+    within 3%, and a floor of 8 row tiles in place of 4 left products of one
+    panel on one thread (64 by 1024 by 8 MXFP4 at 14 threads: 1.24 times).
   - The same three quarters of musl's stack is the host's
     `Renderer.t.private_max`, a thread's frame, which a kernel's panels
     share with its other register storage: a loop of lanes (D513) keeps its
@@ -7925,11 +7944,14 @@ folded to another value.
   lie in rows of storage`; the Stage suite's `decodes`: `on the host a staged
   decoded product computes the bits of the same optimisations unstaged`
   (panels staged, refused at one row tile and past 64 KiB), `on the host a
-  decoded operand read by several row tiles is decoded once` (on files of 16
-  and 32 registers), `with staging off, each row tile decodes the codes
-  again`, `on the host a product of codes and a remainder, each staged where
+  decoded operand read by several row tiles is decoded at most once for each 4`
+  (on files of 16 and 32 registers), `on the host a launch shares the groups of
+  row tiles of every panel` (every case), `on the host the groups of a panel
+  differ by at most one row tile`, `with staging off, each row tile
+  decodes the codes again`, `on the host a product of codes and a remainder, each staged where
   its panel fits, computes the bits unstaged`, `on the host each decoded
-  operand of several row tiles is decoded once` and `on the host a kernel's
+  operand of several row tiles is decoded at most once for each 4` and `on the
+  host a kernel's
   panels take at most 96 KiB together` (every case); on fudge, kaun's
   `Quant/host/mxfp4-product-of-1024-*-bfloat16-tokens`.
 

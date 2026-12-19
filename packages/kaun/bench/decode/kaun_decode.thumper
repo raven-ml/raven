@@ -4,6 +4,7 @@
 # machine: 83e4f30ba5340e6b
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
+# pending: wall_time of Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens and -64-bfloat16-tokens, to record on a quiet machine
 # pending: wall_time of the Gpt2 and Attention/cuda/prefill-attention rows, blessed on a busy machine, to record on a quiet one
 # forced: blessed under load 39.9 on 14 cores
 # forced: blessed Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens Quant/host/mxfp4-product-of-1024-64-bfloat16-tokens Quant/cuda/mxfp4-product-of-16384-12-bfloat16-tokens Quant/cuda/mxfp4-product-of-16384-64-bfloat16-tokens Quant/cuda/mxfp4-product-of-16384-128-bfloat16-tokens Quant/cuda/mxfp4-product-of-16384-64-float32-tokens under load 67.0 on 14 cores
@@ -82,6 +83,7 @@ Quant/host/routed-product-of-8-experts-of-512-64-bfloat16-tokens	alloc_words	exa
 # machine: 943935ae6b4f79ac
 # host: Thibauts-MacBook-2.local · Apple M1 Max · arm64 · macos
 # ocaml: 5.5.1 · 64-bit · release
+# pending: wall_time of Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens and -64-bfloat16-tokens, to record on a quiet machine
 # forced: blessed Quant/host/routed-product-1-tokens Quant/host/routed-product-64-tokens Quant/host/routed-product-1-tokens-eager Quant/metal/routed-product-1-tokens Quant/metal/routed-product-512-tokens under load 13.6 on 10 cores
 # forced: blessed Quant/host/routed-product-1-tokens Quant/host/routed-product-64-tokens Quant/host/mxfp4-product-1-token Quant/host/mxfp4-blocks-product-1-token Quant/host/routed-product-1-tokens-eager Quant/metal/routed-product-1-tokens Quant/metal/routed-product-512-tokens Quant/metal/mxfp4-product-1-token Quant/metal/mxfp4-blocks-product-1-token under load 7.8 on 10 cores
 # forced: blessed Quant/host/routed-product-1-tokens Quant/host/routed-product-64-tokens Quant/host/mxfp4-product-1-token Quant/host/mxfp4-blocks-product-1-token Quant/host/routed-product-1-tokens-eager Quant/metal/routed-product-1-tokens Quant/metal/routed-product-512-tokens Quant/metal/mxfp4-product-1-token Quant/metal/mxfp4-blocks-product-1-token under load 11.8 on 10 cores
@@ -115,6 +117,7 @@ Quant/metal/routed-product-512-tokens	wall_time	batch=1	n=20	2.974e-02	2.874e-02
 # machine: d5a7e0f0caad05ce
 # host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
+# pending: wall_time of Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens and -64-bfloat16-tokens, to record on a quiet machine
 
 Attention/cuda/prefill-attention-64/8-heads-512-tokens	wall_time	batch=128	n=20	4.574e-05	4.423e-05 4.430e-05 4.441e-05 4.524e-05 4.529e-05 4.545e-05 4.555e-05 4.562e-05 4.566e-05 4.572e-05 4.576e-05 4.589e-05 4.591e-05 4.593e-05 4.602e-05 4.602e-05 4.603e-05 4.616e-05 4.633e-05 4.638e-05
 Attention/cuda/prefill-attention-8/8-heads-2048-tokens	wall_time	batch=64	n=20	8.277e-05	8.069e-05 8.091e-05 8.122e-05 8.256e-05 8.257e-05 8.258e-05 8.259e-05 8.263e-05 8.263e-05 8.273e-05 8.282e-05 8.291e-05 8.316e-05 8.325e-05 8.337e-05 8.360e-05 8.361e-05 8.370e-05 8.391e-05 8.402e-05

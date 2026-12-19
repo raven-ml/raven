@@ -1124,7 +1124,7 @@ let stored x =
    fewer elements; the other's, as a projection's weights, is the one a
    product's tiles of rows read again from memory, at twice a bfloat16's
    bytes each time, and is not stored. A scaled operand is decoded in the
-   tile, which tolk stages once a tile of rows ({!Tolk.Stage.decodes}).
+   tile, which tolk stages for several tiles of rows ({!Tolk.Stage.panels}).
 
    A computed operand, as a norm's output, is copied by the kernel that
    computes it, which stores it at the accumulator's type in place of its own

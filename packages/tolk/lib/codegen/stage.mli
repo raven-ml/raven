@@ -4,7 +4,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Staging a tensor core's operands through shared memory, and a decoded
+(** Staging a tensor core's operands through shared memory, and a product's
     operand through a panel on the host ({!section-panels}).
 
     A tensor core ({!Op.Wmma}) reads each operand as fragments of a tile: the
@@ -238,25 +238,32 @@ val layout : itemsize:int -> cols:int -> Ops.t -> Ops.t -> Ops.t
 
 (**/**)
 
-(** {1:panels Decoded panels on the host}
+(** {1:panels Panels on the host}
 
     A product with an operand decoded from integer codes, as a quantised
-    matrix's is, decodes each value in every tile of outputs that reads it. The
-    rows a tile holds share a decode, but each trip of an output loop the
-    operand does not read decodes the value again: 64 rows in tiles of 8 decode
-    each value 8 times. Staged, the values the operand takes within one trip of
-    the output loops it reads, its panel, are decoded once into a buffer on the
-    stack, and every trip of the other output loops reads them back, as a packed
+    matrix's is, decodes each value in every tile of outputs that reads it: 64
+    rows in tiles of 8 decode it 8 times. Staged, the values the operand takes
+    within one trip of the output loops it reads, its {e panel}, are decoded
+    into a buffer on the stack of the thread that computes them, and the trips
+    of the other output loops, the {e row tiles}, read them back, as a packed
     panel of a matrix is reused across the rows of the other (Low et al.,
     "Analytical Modeling is Enough for High Performance BLIS", ACM TOMS,
-    §4.3.2):
+    §4.3.2).
+
+    Row tiles run in groups, each with its own copy of the panel. One loop runs
+    over the groups of every panel, which a launch shares among the host's
+    cores:
 
     {v
-      for each trip of the loops the operand reads:      (its columns)
-        for its sum's ranges and lanes:  panel <- decode
-        for each trip of the other loops:                (the row tiles)
+      for each panel's columns, and each group of row tiles:    (the launch)
+        for the sum's ranges and lanes:  panel <- decode
+        for each row tile of the group:
           sum the product, reading the panel
-    v} *)
+    v}
+
+    A panel lies in rows of its sum's ranges. Its fastest lanes are the widest
+    of the output's, which the sums compute as a vector, so each step of a sum
+    reads whole vectors of it. *)
 
 val decoded : Ops.t -> bool
 (** [decoded o] is [true] iff [o] converts integer codes into floats, by a cast
@@ -264,30 +271,22 @@ val decoded : Ops.t -> bool
     storage gives, through integer arithmetic alone. A float's bits read as an
     integer, as a bfloat16's sign is selected, are no codes. *)
 
-val decodes : Renderer.t -> Ops.t -> Ops.t
-(** [decodes ren sink] is the kernel [sink], whose optimisations are applied,
-    with its decoded operands' panels staged where [ren] targets the host
-    (["CPU"]) and states a thread's frame ({!Renderer.t.private_max}). It stages
-    an operand [o] of [sink]'s sums of products that is {!decoded} where every
-    output loop (a weak range no sum closes) has a constant bound, one of them
-    of at least two trips does not read [o], and [o]'s other ranges are its
-    sum's ranges or upcast lanes of constant extents, of which [o]'s values take
-    at most half of musl's stack ({!Renderer.host_stack}), 64 KiB, and the
-    panels staged, with the kernel's other register storage ({!check_frame}),
-    fit the frame: the panels lie on the stack of the thread that runs the
-    kernel. The largest panel that fits stages first, then the largest of the
-    rest that fits beside it, until none does; of panels of one size, the first
-    in [sink]'s order of sums, each sum's operands in its product's order.
+val panels : Renderer.t -> Ops.t -> Ops.t
+(** [panels ren sink] is the kernel [sink], whose optimisations are applied,
+    with decoded operands of its sums of products staged, to the same bits. It
+    is [sink] where {!Setting.stage} is off, [ren] does not target the host
+    (["CPU"]) or states no thread's frame ({!Renderer.t.private_max}), or the
+    output loops have no constant bounds or are no nest.
 
-    Staged, [o]'s values over those ranges are stored, before the output loops
-    that do not read [o] run, into a buffer of registers' address space
-    ({!Dtype.Reg}), in rows of its sum's ranges, its lanes together, and [o]
-    reads them back; the output loops that read [o] take the first of the output
-    loops' axes, in their order, so that they run outside the others. Staging
-    moves values and never rounds them, and the output loops' trips are
-    independent: a staged kernel computes the bits of the kernel of the same
-    optimisations unstaged. [sink] is returned as it is where {!Setting.stage}
-    is off. *)
+    An operand is staged if it is {!decoded}, at least 2 row tiles read its
+    panel, and the panel takes at most half of musl's stack
+    ({!Renderer.host_stack}), 64 KiB, and fits the frame beside the kernel's
+    other registers ({!check_frame}).
+
+    Larger panels are staged first, while they fit and read no output loop the
+    first does not. A launch then runs at least 64 groups where the row tiles
+    allow, of at least 4 and at most 128 row tiles, or all there are. Groups
+    differ by at most one row tile. *)
 
 val check_frame : Renderer.t -> Ops.t -> unit
 (** [check_frame ren sink] checks that the kernel [sink]'s register storage, its
