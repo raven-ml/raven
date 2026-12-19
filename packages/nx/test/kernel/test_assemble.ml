@@ -335,10 +335,15 @@ let law_assemble (b : Support.backend) c =
   equal (array string) want (elements (assemble_on b c))
 
 (* The same call with its first piece over the whole result as dst itself, and
-   as a fresh array of the same elements. *)
+   as a fresh array of the same elements: the fill touches neither, even where
+   the later pieces leave a gap and take more than one call. *)
 let law_in_place (b : Support.backend) c =
   let module K = (val b.kernels) in
   let (D.Any dt) = c.dtype in
+  cover "leave a gap"
+    (Array.exists (( = ) 0) (Nx_array_gen.coverage c.shape c.regions));
+  cover "more pieces than operands a call reads at once"
+    (Array.length c.pieces + 1 > A.max_operands);
   let first = of_elements c.dtype c.shape c.init in
   let fresh =
     {
