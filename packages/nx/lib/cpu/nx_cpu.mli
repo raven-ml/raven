@@ -448,7 +448,8 @@
     Each thread holds at most [w (128 dk + 192 dv + 8192) + 12288] bytes of
     host memory for the call, [w] the accumulator's bytes, and
     [2 ⌈tk / 64⌉] more where output 0 is not constant; the call at most
-    [tq ⌈tk / 64⌉] bytes where output 0 is shared so. The call then holds
+    [tq ⌈tk / 64⌉] bytes where output 0 is shared so, and at most 1 MiB more
+    for output 0 at the blocks its classes leave mixed. The call then holds
     the ranges' bounds: for each load they read, two elements per lead
     index, unit and block along the axes the load steps on, and 16 bytes
     per index of each lead axis, per unit's heads, per unit's rows and per
