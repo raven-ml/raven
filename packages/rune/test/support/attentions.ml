@@ -1361,10 +1361,16 @@ let subsets_law (module S : Nx.Devices) c =
         picked (compiled picked))
     [ [ 0 ]; [ 1 ]; [ 2 ]; [ 0; 1 ]; [ 0; 2 ]; [ 1; 2 ] ]
 
+(* Widths of keys and values over which a kernel that computes one operand's
+   cotangent alone holds other lanes than one that computes several: the order
+   of a sum's terms must not follow them. *)
 let subset_examples =
   let b = base (Nx.Dtype.Any Nx.float32) in
   [
+    { b with mask = Unmasked };
     { b with mask = Unmasked; tq = 40; tk = 48; dk = 32; dv = 16 };
+    { b with mask = Unmasked; tq = 40; tk = 48; dk = 16; dv = 64 };
+    { b with mask = Unmasked; tq = 40; tk = 48; dk = 24; dv = 40 };
     { b with page = Some 16; holes = true; tq = 40; tk = 64 };
   ]
 
