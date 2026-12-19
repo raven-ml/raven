@@ -11352,3 +11352,21 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Codegen suite's `instructions` (every test), `programs are
   kept on disk › a program in instructions is read back by the next process` and
   `a kernel in instructions that calls a body is refused`.
+
+## D529. An index past a shaped index's axes selects its element first
+
+- **tinygrad:** `uop/movement.py` `mop_cleanup`, whose rule on an index of an
+  index by a shaped index asks for as many indices as that index has axes.
+- **tolk:** `Shape.mop_cleanup`.
+- **Differs:** the indices past those axes index the storage's further axes.
+  tinygrad leaves both indices.
+- **Reason:** (e): a value staged in registers whose reduction is unrolled keeps
+  an axis of one element for each unrolled one, and the reader unrolled over the
+  stage indexes it so. The two indices reached `Coalesce.memory_coalescing`,
+  which takes one: a step of a loop of lanes that stores a product of 2 or 3
+  rows and the product's sum raised "an index of memory needs a buffer and one
+  index".
+- **Pinned by:** the Shape suite's `mop_cleanup › indexes storage indexed by a
+  shaped index by the element it selects, then by the other indices`; the
+  Tolk_engine suite's `loops of lanes › a small product and its sum run in one
+  trip`.

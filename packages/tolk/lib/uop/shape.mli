@@ -1049,8 +1049,9 @@ val mop_cleanup : (unit, Ops.t) Ops.Pattern_matcher.t
       indexed by those indices;
     - indexing an index, when every index of both is a scalar, is one index by
       the inner indices followed by the outer ones;
-    - indexing the storage [b] indexed by [i] with as many indices as [i] has
-      axes is indexing [b] by the element of [i] they select. *)
+    - indexing the storage [b] indexed by [i], with an index for each axis of
+      [i] and any more, is indexing [b] by the element of [i] the first select,
+      then by the others. *)
 
 (** {2:weak Weak constants} *)
 

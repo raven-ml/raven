@@ -117,6 +117,17 @@ let shaped_indexing =
         (index (index (storage [ 20 ]) [ table ]) [ i ]);
     ]
 
+let past_a_shaped_index =
+  test
+    "indexes storage indexed by a shaped index by the element it selects, then \
+     by the other indices" (fun () ->
+      let i = var "i" 0 3 and j = var "j" 0 4 and k = var "k" 0 2 in
+      let table = Shape.param ~shape:(ints [ 4; 5 ]) 1 Int32 in
+      let x = storage [ 20; 3 ] in
+      equal Simplification.uop
+        (index x [ index table [ i; j ]; k ])
+        (cleanup (index (index x [ table ]) [ i; j; k ])))
+
 (* The elements a chain denotes *)
 
 (* The elements a chain of movements over storage denotes: its shape, and the
@@ -286,6 +297,7 @@ let mop_cleanup =
       stack_indexing;
       index_indexing;
       shaped_indexing;
+      past_a_shaped_index;
       prop "keeps the elements a chain of movements denotes"
         ~examples:named_chains gen_chain keeps_the_elements;
     ]

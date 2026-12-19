@@ -5746,6 +5746,37 @@ let loops_apart ?(devices = devices) d () =
   equal values ~msg:"one trip" (per width (sum 1)) (List.nth got 0);
   equal values ~msg:"three trips" (per width (sum 3)) (List.nth got 1)
 
+(* A step that takes its row [x] through a [width] by [width] matrix and stores
+   the sum of the product beside it: both read one product, staged in
+   registers. *)
+let sums_a_product ?devices d width =
+  let p slot n = Shape.param ~shape:[ Int n ] ~device:d slot Dtype.Float32 in
+  let x = p 0 width and y = p 1 1 in
+  let square : Ops.sint list = [ Int width; Int width ] in
+  let w = Shape.reshape (p 5 (width * width)) square in
+  let xs = Shape.expand (Shape.reshape x [ Int 1; Int width ]) square in
+  let m = Shape.reshape (Shape.rop Ops.O.(w * xs) Op.Add [ 1 ]) [ Int width ] in
+  let step =
+    Ops.sink
+      (Ops.store x m
+      :: Ops.store y (Shape.reshape (Shape.rop m Op.Add [ 0 ]) [ Int 1 ])
+      :: lane_counter d [ width; 1 ])
+  in
+  let small n = Array.init n (fun i -> Float.of_int ((i mod 3) - 1)) in
+  ignore
+    (lanes_agree ?devices d ~n:6 ~max:4 ~flag:3
+       ~rows:
+         ([
+            ( width,
+              Dtype.Float32,
+              fun i -> floats (Array.init width (fun j -> Float.of_int (i + j)))
+            );
+            (1, Float32, fun _ -> floats [| 0. |]);
+          ]
+         @ counter_rows (Array.init 6 Float.of_int))
+       ~shared:[ (width * width, Float32, floats (small (width * width))) ]
+       step)
+
 (* The bytes of a host kernel's frame. *)
 let host_frame =
   Option.get (List.assoc "CPU" Cores.host).Heuristic.private_bytes
@@ -6444,6 +6475,9 @@ let lanes_on ?devices d =
       [ 1; 4 ] (chains_loops ?devices d);
     test "loops over one range of lanes compute what they share apart"
       (loops_apart ?devices d);
+    cases "a small product and its sum run in one trip" ~id:string_of_int
+      [ 1; 2; 3; 4; 5 ]
+      (sums_a_product ?devices d);
     test "photons fly through a slab each to its own fate"
       (runs_photons ?devices d);
     test "lanes of tsit5 each take their own steps to the end of their span"

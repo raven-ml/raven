@@ -1790,8 +1790,8 @@ let mop_cleanup =
             if List.for_all (fun x -> List.is_empty (shape x)) idxs then
               Some (index (nth idx1 0) idxs)
             else None);
-        (* Indexing [index b [i]] with as many indices as [i] has axes is
-           indexing [b] by the element of [i] they select. *)
+        (* Indexing [index b [i]], with an index for each axis of [i] first, is
+           indexing [b] by the element of [i] those select, then by the rest. *)
         rule
           (Upat.op Op.Index ~name:"idx2" ~allow_any_len:true
              ~src:
@@ -1799,9 +1799,11 @@ let mop_cleanup =
           (fun m ->
             let idx1_arg = m "idx1_arg"
             and idxs = List.drop 1 (src (m "idx2")) in
-            if List.compare_length_with idxs (ndim idx1_arg) = 0 then
-              Some (index (m "buf") [ index idx1_arg idxs ])
-            else None);
+            let n = ndim idx1_arg in
+            if n = 0 || List.compare_length_with idxs n < 0 then None
+            else
+              let at = index idx1_arg (List.take n idxs) in
+              Some (index (m "buf") (at :: List.drop n idxs)));
       ])
 
 (* Phase 1: the most generic folding rules *)
