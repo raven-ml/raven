@@ -778,23 +778,20 @@ let warmup =
                 e)
             (floats s.step_size));
       (* A product of Student t's of 5 degrees of freedom in 30 dimensions, at
-         float32: the window's covariances in its draws' span are near
-         singular, and the geometric mean formed as [C_g^-½ (C_g^½ C_x
-         C_g^½)^½ C_g^-½] rounded to negative eigenvalues and raised on keys 1
-         to 4. Through the Cholesky factors and SVDs the fit is finite, and
-         it is the factorisation's, not the guard's diagonal, whose variances
-         are all 1. *)
-      test "a float32 warmup in 30 dimensions fits a finite geometry"
-        (fun () ->
+         float32. Warmup's 32 steps hold one window of 25 draws, fewer than the
+         elements, so its covariances in its draws' span are near singular, and
+         the geometric mean formed as [C_g^-½ (C_g^½ C_x C_g^½)^½ C_g^-½]
+         rounded to negative eigenvalues and raised on keys 1 to 4. Through the
+         Cholesky factors and SVDs the fit is finite, and the geometry warmup
+         ends with is the factorisation's, not the guard's diagonal, whose
+         variances are all 1. *)
+      test "a float32 warmup in 30 dimensions fits a finite geometry" (fun () ->
           let student x =
-            Nx.mul_s
-              (Nx.sum (Nx.log1p (Nx.div_s (Nx.square x) 5.)))
-              (-3.)
+            Nx.mul_s (Nx.sum (Nx.log1p (Nx.div_s (Nx.square x) 5.))) (-3.)
           in
           let x = Nx.Rng.normal ~key:(Nx.Rng.key 1) Nx.float32 [| 4; 30 |] in
           let s =
-            N.warmup t student (Nx.Rng.key 101) ~steps:200
-              (N.init t student x)
+            N.warmup t student (Nx.Rng.key 101) ~steps:32 (N.init t student x)
           in
           Array.iter
             (fun e ->
