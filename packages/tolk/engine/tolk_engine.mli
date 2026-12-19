@@ -37,10 +37,11 @@ val target : Rig.t -> Helpers.Target.t
     that a program runs on every host that runs code of its arch.
 
     Where {!Tolk.Setting.machine_code} is set, an x86-64 host's renderer is
-    ["X86"], {!Tolk.X86.renderer}, which writes instructions and needs no
-    compiler. Otherwise a host's is ["CLANG"]. On this machine Clang also tunes
-    the code for its processor, which chooses among the arch's instructions and
-    adds none, as in ["x86_64,x86-64-v3,avxvnni,tune=native"]
+    ["X86"], {!Tolk.X86.renderer}, and an arm64 one's ["ARM64"],
+    {!Tolk.Arm64.renderer}, which write instructions and need no compiler.
+    Otherwise a host's is ["CLANG"]. On this machine Clang also tunes the code
+    for its processor, which chooses among the arch's instructions and adds
+    none, as in ["x86_64,x86-64-v3,avxvnni,tune=native"]
     ({!Tolk.Compiler_cpu.clang}). On this machine under Windows the architecture
     names the system, as in ["x86_64-windows,x86-64-v3,tune=native"], under
     which Clang compiles an x86_64 program for Windows' calling convention.

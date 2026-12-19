@@ -1,5 +1,12 @@
 (test
  (name test_arm64)
+ (modules test_arm64)
  (package tolk)
  (libraries windtrap tolk tolk_test)
  (deps encodings.txt))
+
+(test
+ (name test_selection)
+ (modules test_selection)
+ (package tolk)
+ (libraries windtrap tolk tolk_test))

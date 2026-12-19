@@ -171,10 +171,12 @@ let refusals =
   ]
 
 (* By the manual, those that insert, those that add to a register, and [bsl],
-   whose destination chooses. *)
+   whose destination chooses. A function called may write the register its
+   address is in. *)
 let reads_destination (row : Arm64.row) =
-  List.mem row.mnemonic
-    [ "movk"; "ins"; "mla"; "fmla"; "bsl"; "sdot"; "udot"; "usdot"; "smmla" ]
+  row.mnemonic = "blr"
+  || List.mem row.mnemonic
+       [ "movk"; "ins"; "mla"; "fmla"; "bsl"; "sdot"; "udot"; "usdot"; "smmla" ]
 
 (* Words *)
 

@@ -1,0 +1,200 @@
+(** Kernels for the suites of the instruction sets of hosts
+    ({!Tolk.Renderer.t.isa}). Together they reach every choice a selection
+    makes: each operation on each type in scalars and in vectors of every
+    length, lanes in every arrangement, and the shapes of loops, accesses and
+    registers that kernels have. *)
+
+open Tolk
+
+(** {1:values Values} *)
+
+val of_int : Dtype.t -> int -> Dtype.value
+(** [of_int dt n] is [n] as [dt] ({!Dtype.truncate}). *)
+
+val every : Dtype.t list
+(** [every] is the types of a host's elements. *)
+
+val edges : Dtype.t -> Dtype.value list
+(** [edges dt] is values of [dt] at which an operation may go wrong: its bounds
+    and their neighbours, zeros, subnormals, infinities and NaNs, and the bounds
+    of the integers a float converts to. *)
+
+(** {1:builders Building kernels} *)
+
+val range : ?axis:int -> int -> Ops.t
+(** [range n] is the loop of [n] steps, of number [axis], which is [0] by
+    default. *)
+
+val buffer : int -> int -> Dtype.t -> Ops.t
+(** [buffer slot n dt] is the parameter [slot], [n] elements of [dt]. *)
+
+val at : Ops.t -> Ops.t -> Ops.t
+(** [at buf i] is the element [i] of [buf]. *)
+
+val i32 : int -> Ops.t
+(** [i32 n] is [n] as {!Dtype.Int32}. *)
+
+val sink : ?opts:Opt.t list -> string -> Ops.t list -> Ops.t
+(** [sink ~opts name effects] is the kernel [name] of [effects], with [opts] its
+    optimisations, none by default. *)
+
+(** {1:operations One operation} *)
+
+type source = {
+  dt : Dtype.t;
+  values : Dtype.value list;
+  any : bool;  (** Whether any other value of [dt] is one too. *)
+}
+(** The type for an operand: the values its result is stated for. *)
+
+type computation = {
+  name : string;
+  sources : source list;
+  build : Ops.t list -> Ops.t;  (** The result, given an element of each. *)
+}
+(** The type for what a kernel computes of one element of each source. *)
+
+val computations : computation list
+(** [computations] is every operation on every type, and the pairs of them that
+    an instruction may compute at once. *)
+
+val steps : int
+(** [steps] is the elements of each source of {!one}. *)
+
+val widths : int list
+(** [widths] is the lanes that {!one} is asked for. *)
+
+val stored : int -> int
+(** [stored width] is the elements that {!one} stores: the greatest multiple of
+    [width] up to {!steps}. *)
+
+val one : computation -> int -> Ops.t
+(** [one c width] is the kernel that stores [c] of each of the first
+    [stored width] elements of the buffers 1 and on in the buffer 0, [width] at
+    a time. *)
+
+(** {1:lanes Lanes} *)
+
+(** The type for a lane of a vector to make: one of the first or the second of
+    two vectors of 32 bytes, or a constant. *)
+type lane = First of int | Second of int | Constant of int
+
+type arrangement = {
+  dt : Dtype.t;
+  lanes : lane list;
+  whole : bool;  (** Whether the kernel reads the two vectors whole too. *)
+}
+(** The type for vectors to make. *)
+
+val held : Dtype.t -> int
+(** [held dt] is the lanes of a vector of 32 bytes. *)
+
+val patterns : Dtype.t -> arrangement list
+(** [patterns dt] is the arrangements that kernels have: a run, one lane in
+    each, every other one, two vectors' lanes in turn, and the halves or pairs
+    of two. *)
+
+val gathers : arrangement -> Ops.t
+(** [gathers a] is the kernel that stores the opposite of each lane of [a] in
+    the buffer 0. The vectors are the buffers 1 and 2. *)
+
+(** {1:kernels Kernels of more} *)
+
+type kernel = {
+  name : string;
+  sink : Ops.t;
+  sizes : (int * Dtype.t * int) list;
+      (** The slot, the type and the length of each buffer that the kernel
+          reads. *)
+}
+(** The type for kernels. *)
+
+val kernels : kernel list
+(** [kernels] is kernels whose lanes are stated: products by tiles, values held
+    at once, gated and interleaved accesses, sums of rows, and selections by
+    comparisons of other widths. *)
+
+val product : height:int -> width:int -> kernel
+(** [product ~height ~width] is the product of two matrices of floats, [height]
+    rows and [width] columns at a time. *)
+
+val polynomials : Dtype.t -> int -> kernel
+(** [polynomials dt n] is the sums of 16 products for each of [n] elements,
+    whose lanes are left to the optimiser, as those of the next two. *)
+
+val places : Dtype.t -> int -> kernel
+(** [places dt n] is the numbers from 7 on, as [dt]. *)
+
+val rows_plus_column : Dtype.t -> int -> int -> kernel
+(** [rows_plus_column dt rows n] is each row of [n] elements plus one of a
+    column. *)
+
+val chosen : kernel list
+(** [chosen] is such kernels of lengths beside the multiples of a vector's. *)
+
+val countings : (string * Dtype.t * (Ops.t -> Ops.t) * (int * int) list) list
+(** [countings] is loops that add one to the buffer 0 while a comparison holds
+    of it: their names, types, comparisons, and what they leave of a value. *)
+
+val counting : string * Dtype.t * (Ops.t -> Ops.t) * (int * int) list -> Ops.t
+(** [counting c] is the kernel of the loop [c]. *)
+
+val scalars : Ops.t
+(** [scalars] selects, divides and converts scalars. *)
+
+val far : Ops.t
+(** [far] is a loop of more trips, and an element farther away, than 32 bits
+    count. *)
+
+val runs : (Dtype.t * int) list
+(** [runs] is types, each with the numbers of lanes between powers of two. *)
+
+val runs_of_frame : Dtype.t * int -> Ops.t
+(** [runs_of_frame (dt, n)] doubles the first [n] elements of a copy of the
+    buffer 1 in its frame, and stores their sums with the [n] after them in the
+    buffer 0. Each access of the copy is of [n] lanes. *)
+
+val overlaps : Dtype.t list
+(** [overlaps] is types of which every machine's vector holds 3 lanes. *)
+
+val run_over_itself : Dtype.t -> Ops.t
+(** [run_over_itself dt] copies the 7 elements of the buffer 1 into its frame,
+    writes the 3 from each of 0 to 3 in turn over the last 3 of the copy, and
+    stores these in the buffer 0. The last two writes read elements that they
+    write. *)
+
+val table : string -> Ops.t
+(** [table bytes] is the kernel that copies a constant table of [bytes] to the
+    buffer 0. *)
+
+val calls_an_address : Ops.t
+(** [calls_an_address] calls the function at the address that its variable
+    [entry] holds ({!Ops.Address}) on the buffer 0. *)
+
+val uncallable : (string * Ops.t) list
+(** [uncallable] is kernels with a call that no instruction set makes, by what
+    is wrong with it. *)
+
+val all : int list -> Ops.t list
+(** [all widths] is {!one} of every computation at each of [widths], {!gathers}
+    of every pattern, {!kernels}, {!runs_of_frame}, {!run_over_itself}, a
+    {!table}, {!calls_an_address} and the loops of {!countings}. *)
+
+(** {1:programs Programs} *)
+
+val compile : Renderer.t -> Ops.t -> Ops.t
+(** [compile r k] is the program of the kernel [k] by [r]. *)
+
+val listing : Ops.t -> string
+(** [listing prg] is the text of the program [prg]. *)
+
+val contains : string -> string -> bool
+(** [contains sub s] is [true] iff [sub] is in [s]. *)
+
+val lines : string -> string list
+(** [lines s] is the lines of the listing [s], without their margins. *)
+
+val innermost : is_jump:(string -> bool) -> string -> string list list
+(** [innermost ~is_jump s] is the lines of each loop of the listing [s] that
+    holds no other, from after its label to its jump back. [is_jump] tells a
+    mnemonic that jumps to the label it ends with. *)

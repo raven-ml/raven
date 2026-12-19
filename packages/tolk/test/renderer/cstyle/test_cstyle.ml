@@ -2390,10 +2390,10 @@ let at_the_edges d =
       d;
   ]
 
-(* The kernels recorded for C, linearized again and run as x86-64
+(* The kernels recorded for C, linearized again and run as the host's
    instructions. *)
 
-let x86_rows = lazy (Run.x86 ())
+let in_instructions = lazy (Run.instructions ())
 
 (* Linearizing again takes no kernel lowered past the merging of accesses, which
    gates a load, makes a store's gate a branch, and reads memory through a cast
@@ -2416,7 +2416,7 @@ let claims_of_instructions =
 
 let writes_as_instructions draw row =
   let uops = kernel row in
-  let prg = lazy (program x86_rows uops) in
+  let prg = lazy (program in_instructions uops) in
   let stored = List.map (fun (s, a) -> (s, Array.map Run.stored a)) in
   prop ~count:10 (row "case") (draw uops) (fun ((buffers, vars) as inputs) ->
       equal
@@ -2424,18 +2424,18 @@ let writes_as_instructions draw row =
         (stored (interpreted_writes uops inputs))
         (stored (Run.on_host ~vars (Lazy.force prg) buffers)))
 
-let x86_group =
+let instructions_group =
   let again = List.filter (fun row -> not (recorded_gated row)) in
   let narrow uops = draw_narrow_inputs (Option.get (narrow_of uops)) uops in
-  group "x86-64 instructions"
+  group "the host's instructions"
     [
       group "on known values"
         (List.map
-           (fun (name, f) -> test name (f x86_rows))
+           (fun (name, f) -> test name (f in_instructions))
            claims_of_instructions);
       test "refuses custom code" (fun () ->
-          raises_match (Exn.invalid_arg ~sub:"X86 has no instruction for")
-            (fun () -> loaded x86_rows "clang_custom"));
+          raises_match (Exn.invalid_arg ~sub:" has no instruction for")
+            (fun () -> loaded in_instructions "clang_custom"));
       group "every kernel the interpreter runs writes what it computes"
         (List.map
            (writes_as_instructions draw_inputs)
@@ -3213,7 +3213,7 @@ let () =
          code_for_op;
          param_name;
          clang_group;
-         x86_group;
+         instructions_group;
          metal_group;
          cuda_group;
          hip_group;

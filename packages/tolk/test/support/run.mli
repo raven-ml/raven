@@ -23,10 +23,12 @@ val clang : unit -> Renderer.t
     names, and the bodies and code it calls. Skips the running test
     ({!Windtrap.skip}) where Clang does not compile for the host. *)
 
-val x86 : unit -> Renderer.t
-(** [x86 ()] is {!X86.renderer} for the host, each list it allocates checked
-    ({!Allocation.checked}). Skips the running test ({!Windtrap.skip}) where the
-    host is no [x86_64] of level [x86-64-v3]. *)
+val instructions : unit -> Renderer.t
+(** [instructions ()] is the renderer that writes the host's instructions,
+    {!X86.renderer} or {!Arm64.renderer}, each list it allocates checked
+    ({!Allocation.checked}). Skips the running test ({!Windtrap.skip}) where
+    none writes them, or where the host's processor is below the level they
+    need. *)
 
 val program : Renderer.t -> Ops.t list -> Ops.t
 (** [program r uops] is the linearized kernel [uops] rendered with [r] and

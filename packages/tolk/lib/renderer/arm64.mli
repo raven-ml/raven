@@ -47,10 +47,13 @@ type immediate =
           [pl] 5, [ge] 10 and [lt] 11. *)
   | Cond_not  (** The same, in whose place the inverse stands. *)
 
-(** The type for the distance to a label, in instructions. *)
+(** The type for the distance to a label. *)
 type distance =
-  | Imm26  (** 26 bits from bit 0, which reach 128 MiB. *)
-  | Imm19  (** 19 bits from bit 5, which reach 1 MiB. *)
+  | Imm26  (** Instructions, in 26 bits from bit 0, which reach 128 MiB. *)
+  | Imm19  (** Instructions, in 19 bits from bit 5, which reach 1 MiB. *)
+  | Imm21
+      (** Bytes, in 21 bits, the two low ones from bit 29 and the others from
+          bit 5, which reach 1 MiB. *)
 
 (** The type for operands. *)
 type operand =
@@ -67,7 +70,7 @@ type operand =
   | M of int
       (** Memory of that many bits, at a base and a displacement or an index. *)
   | Imm of immediate
-  | Target of distance  (** The label a jump goes to. *)
+  | Target of distance  (** A label, to jump to or whose address to take. *)
 
 type row = (operand, int) Listing.row
 (** The type for rows. A row's code is its word without its operands. *)
@@ -107,9 +110,10 @@ val assemble : line list -> string
 
     Raises [Invalid_argument], naming the instruction, if its arguments are not
     of its row's kinds or have no encoding: the register x18, which the system
-    may change, a lane, an immediate, a scale or a displacement out of range, or
-    a jump past 128 MiB. Raises [Invalid_argument], naming the label, if a label
-    a jump goes to is not placed, or is placed twice. *)
+    may change, a lane, an immediate, a scale or a displacement out of range, a
+    jump past 128 MiB, or the address of a label past 1 MiB. Raises
+    [Invalid_argument], naming the label, if a label an instruction names is not
+    placed, or is placed twice. *)
 
 val print : line list -> string
 (** [print lines] is the text of [lines], in the syntax LLVM's assembler reads,
@@ -118,3 +122,35 @@ val print : line list -> string
 
     Raises [Invalid_argument], naming the instruction, if its arguments are not
     of its row's kinds. *)
+
+(** {1:renderer The renderer} *)
+
+val renderer : Helpers.Target.t -> Renderer.t
+(** [renderer target] selects a kernel's instructions, encodes them as an ELF
+    object of one function, {!Codegen.symbol}, and lists them as its source.
+
+    The function is the entry of rig's host kernels, by AAPCS64: the address of
+    the arguments' bytes, then the first iteration to run and the one after the
+    last, which a kernel that does not {{!Ops.type-split}run in blocks} ignores.
+    It calls nothing but functions at an address ({!Ops.Address}), leaves the
+    control of floating point, writes no memory below the stack pointer, and
+    writes neither x18, which is the system's, nor x29.
+
+    An operation gives the bits {!Ops.exec_alu} does, but for the payload and
+    the sign of a NaN that arithmetic or a conversion makes. A selection, a
+    negation and a move keep a NaN's bits. A vector holds at most 16 bytes, and
+    an operation that has no instruction on vectors runs lane by lane. Float16s
+    compute in float16 where [target]'s architecture has [fp16]. Elsewhere they
+    compute in float32 and each operation rounds back, as bfloat16s always do. A
+    table of constants stands after the code.
+
+    The renderer raises [Invalid_argument] on a kernel with an operation it has
+    no instruction for, naming the operation and its type: custom code, a call
+    of a symbol, a call of an address that returns a value, takes a float or
+    takes more than eight arguments, or a gate around several effects. So it
+    does on a kernel with a table of constants farther than 1 MiB from the code
+    that reads it. A kernel that calls a body is refused before it
+    ({!Codegen.linearize}).
+
+    Raises [Invalid_argument] if [target]'s architecture ({!Cpu_arch}) is not
+    [arm64]'s. *)

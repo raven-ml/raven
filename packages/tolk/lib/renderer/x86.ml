@@ -1812,26 +1812,16 @@ let by_name = Lines.by_name (rows @ List.filter_map on_memory rows)
    runs. *)
 let arguments = [ rdi; rsi; rdx; rcx; 8; 9 ]
 
-(* The call [u] of a function at an address, which returns nothing: it may write
-   each register that a kernel may. *)
+(* The call [u] of a function at an address. It may write each register that a
+   kernel may. *)
 let called u =
-  let fixed n = Isa.one_of [ Isa.reg n ] in
-  let held n x =
-    let x = if in_memory x then pointer x else Ops.cast x Dtype.Int64 in
-    Isa.copy ~reg:(fixed n) (general x)
+  let held x =
+    general (if in_memory x then pointer x else Ops.cast x Dtype.Int64)
   in
-  let is_held x = in_memory x || is_bool x || Dtype.is_int (dtype x) in
-  match (Ops.arg (Ops.body u), Ops.src_without_body u) with
-  | Native { code = Address; _ }, f :: args
-    when dtype u = Dtype.Void
-         && List.for_all is_held args
-         && List.compare_lengths args arguments <= 0 ->
-      let places = List.take (List.length args) arguments in
-      let written = (rax :: rdx :: caller) @ List.map number vector_file in
-      let regs = List.map fixed written in
-      let srcs = held rax f :: List.map2 held places args in
-      Ops.group [ ins ~regs Dtype.Int64 call srcs ]
-  | _ -> refuse_node u
+  let written = (rdx :: caller) @ List.map number vector_file in
+  match Lines.call call ~address:rax ~arguments ~written ~held u with
+  | None -> refuse_node u
+  | call -> call
 
 let select ~is_settled u =
   match (Ops.op u, Ops.src u) with
@@ -1863,7 +1853,7 @@ let select ~is_settled u =
   (* A workgroup of the host is one thread, which waits for no other. *)
   | Op.Barrier, effects -> Some (Ops.group effects)
   | (Op.If | Op.Endif | Op.Special), _ -> refuse_node u
-  | Op.Call, _ when not (Lines.is_instruction by_name u) -> Some (called u)
+  | Op.Call, _ when not (Lines.is_instruction by_name u) -> called u
   | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast ->
       computed ~is_settled u
   | _ -> None
@@ -2056,6 +2046,7 @@ let isa =
   {
     Isa.pre_isel_matcher = Isa.pre_isel_matcher;
     isel_matcher;
+    reads_lanes = false;
     pre_regalloc_matcher = Lines.(each (before_allocation set));
     is_two_address = Lines.is_two_address set;
     assign_spill_slot;

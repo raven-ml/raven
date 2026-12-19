@@ -50,16 +50,23 @@ let target d =
         String.concat ","
           (if machine = "x86_64" then named else "generic" :: List.tl named)
       in
+      let in_instructions =
+        match machine with
+        | _ when not (Setting.value Setting.machine_code) -> None
+        | "x86_64" -> Some "X86"
+        | "arm64" -> Some "ARM64"
+        | _ -> None
+      in
       let renderer, arch =
-        if machine = "x86_64" && Setting.value Setting.machine_code then
-          ("X86", machine ^ "," ^ cpu)
-        else
-          let tune = if here then ",tune=native" else "" in
-          (* The functions of a Windows process's libraries follow a convention
-             of their own, which the object is compiled for (rig's host
-             code). *)
-          let system = if here && Sys.win32 then "-windows" else "" in
-          ("CLANG", machine ^ system ^ "," ^ cpu ^ tune)
+        match in_instructions with
+        | Some renderer -> (renderer, machine ^ "," ^ cpu)
+        | None ->
+            let tune = if here then ",tune=native" else "" in
+            (* The functions of a Windows process's libraries follow a
+               convention of their own, which the object is compiled for (rig's
+               host code). *)
+            let system = if here && Sys.win32 then "-windows" else "" in
+            ("CLANG", machine ^ system ^ "," ^ cpu ^ tune)
       in
       { Helpers.Target.empty with device = "CPU"; renderer; arch }
   | None ->

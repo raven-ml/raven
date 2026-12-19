@@ -17,6 +17,7 @@
   toy
   allocation
   encodings
+  selection_kernels
   workers)
  (wrapped false)
  (libraries

@@ -164,6 +164,10 @@ type t = {
           the kernel [sink], which [pre_isel_matcher] has readied. Both see a
           node before its sources, so that one instruction can take the place of
           several nodes. *)
+  reads_lanes : bool;
+      (** Whether an operation on vectors can read one lane of a register for
+          all of its own. Where none can, a load of a float that fills a
+          register is made alone ({!Coalesce.memory_coalescing}). *)
   pre_regalloc_matcher : lines;
       (** The rewrites that make the list of selected instructions
           {{!lists}ready}: each instruction that returns a value is given a

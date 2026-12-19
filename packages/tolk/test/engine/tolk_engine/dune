@@ -27,7 +27,9 @@
  (alias runtest)
  (package tolk)
  (enabled_if
-  (= %{architecture} amd64))
+  (or
+   (= %{architecture} amd64)
+   (= %{architecture} arm64)))
  (deps
   (glob_files ../../codegen/schedule/*.golden)
   (glob_files ../../codegen/schedule/*.tolk)
@@ -43,7 +45,9 @@
  (alias runtest)
  (package tolk)
  (enabled_if
-  (= %{architecture} amd64))
+  (or
+   (= %{architecture} amd64)
+   (= %{architecture} arm64)))
  (action
   (setenv
    MACHINE_CODE

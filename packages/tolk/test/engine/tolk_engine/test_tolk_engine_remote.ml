@@ -26,10 +26,14 @@ let compiles_for_its_arch () =
   in
   equal string (String.concat "," (Rig.instruction_set h :: processor)) t.arch;
   equal string "CPU" t.device;
-  let in_instructions =
-    Setting.value Setting.machine_code && Rig.instruction_set h = "x86_64"
+  let renderer =
+    match Rig.instruction_set h with
+    | _ when not (Setting.value Setting.machine_code) -> "CLANG"
+    | "x86_64" -> "X86"
+    | "arm64" -> "ARM64"
+    | _ -> "CLANG"
   in
-  equal string (if in_instructions then "X86" else "CLANG") t.renderer
+  equal string renderer t.renderer
 
 (* out[i] = a[i] * n + b[i] for [size] elements, where out, a and b are the
    parameters 0, 1 and 2 and n a variable. *)

@@ -41,14 +41,33 @@ val by_name : ('operand, 'code) Listing.row list -> ('operand, 'code) table
 
 val is_instruction : ('operand, 'code) table -> Ops.t -> bool
 (** [is_instruction table u] is whether [u] is an instruction of a row of
-    [table], a {{!Isa.copy}copy} or a {{!Isa.label}label}, where another call
-    is of a function. *)
+    [table], a {{!Isa.copy}copy} or a {{!Isa.label}label}, where another call is
+    of a function. *)
 
 val row_of :
   ('operand, 'code) table -> Ops.t -> ('operand, 'code) Listing.row option
 (** [row_of table u] is the row that the node [u] is an instruction of, and
     [None] for copies, labels and nodes that are no instruction. Raises
     [Invalid_argument] on an instruction that [table] lacks. *)
+
+(** {1:calls Calls} *)
+
+val call :
+  ('operand, 'code) Listing.row ->
+  address:int ->
+  arguments:int list ->
+  written:int list ->
+  held:(Ops.t -> Ops.t) ->
+  Ops.t ->
+  Ops.t option
+(** [call row ~address ~arguments ~written ~held u] is the call [u] of a
+    function at an address ({!Ops.Address}) by the instruction [row], which
+    takes the function's address in the general register [address] and may write
+    it. The function takes its arguments in the first of [arguments] and may
+    write the registers [written] too. [held x] is the integer or the address
+    [x] in a whole general register. It is [None] if [u] calls something else,
+    returns a value, or has an argument of another type or more than
+    [arguments]. *)
 
 (** {1:allocation Around allocation} *)
 

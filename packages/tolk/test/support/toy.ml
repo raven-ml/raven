@@ -237,6 +237,7 @@ let isa m : Isa.t =
       (fun _ ->
         Ops.Pattern_matcher.(
           v (fun () -> [ rule any (fun b -> isel m (b "u")) ])));
+    reads_lanes = false;
     pre_regalloc_matcher = each (before_allocation m);
     is_two_address;
     assign_spill_slot;

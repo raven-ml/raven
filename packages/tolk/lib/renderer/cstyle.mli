@@ -217,11 +217,15 @@ val hip : Helpers.Target.t -> Renderer.t
     Rewrites that fix a value whatever the target, for a renderer to put in its
     {!Renderer.t.extra_matcher}. *)
 
-val pm_defined_div_shift : (unit, Ops.t) Ops.Pattern_matcher.t
-(** [pm_defined_div_shift] rewrites a signed division of the least value by -1
-    and a shift by a count at or past the width, where the operands' bounds
-    reach one, into operations that stay clear of both and compute what
+val pm_defined_shift : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_defined_shift] rewrites a shift by a count whose bounds reach the width,
+    or leave it, into operations that stay within it and compute what
     {!Ops.exec_alu} does. *)
+
+val pm_defined_div_shift : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_defined_div_shift] is {!pm_defined_shift}, and rewrites a signed
+    division of the least value by -1, where the operands' bounds reach one,
+    into one that stays clear of it and computes what {!Ops.exec_alu} does. *)
 
 val create_non_native_float_pats :
   ?casting:bool -> Dtype.t list -> (unit, Ops.t) Ops.Pattern_matcher.t

@@ -2770,7 +2770,8 @@ gate read a set; merged into D93.
   `x86_64,x86-64-v3,avxvnni`, and on arm64 `generic` with the features its arch
   names, as in `arm64,generic,fp16`; for Clang, this machine's host also tunes
   for its processor, as in `x86_64,x86-64-v3,avxvnni,tune=native`. The setting
-  `MACHINE_CODE` names an x86-64 host's renderer `X86`, as `DEV=CPU:X86` does.
+  `MACHINE_CODE` names an x86-64 host's renderer `X86`, as `DEV=CPU:X86` does,
+  and an arm64 host's `ARM64`.
 - **Reason:** (c). rig places values on devices, and a target read from the
   environment applies to every device of the process; a malformed `DEV`
   meant for another program failed every program linking tolk. A program
@@ -2782,7 +2783,7 @@ gate read a set; merged into D93.
   `Tolk_engine on another machine's host › another machine's host compiles for
   its arch` and `› gives eager's bits`; `Tolk_engine › target › the host
   compiles C for Clang at its arch, tuned for its own processor, …` and `› under
-  MACHINE_CODE an x86-64 host's kernels are instructions, …`;
+  MACHINE_CODE a host's kernels are instructions, …`;
   `Tolk.Compiler_cpu › half conversions`; `Tolk.Device › renderer › is each
   target's renderer or error as its golden states › renderers.golden` (each row
   renders for the target tinygrad's `DEV` gives the device) and `is made for the
@@ -11583,10 +11584,11 @@ follows it, a shrink of several axes included, which neither proves per axis.
   trips: a step whose gate fails gave the register back what it held before the
   loop. (e) for the zeros: D542 refuses a register read before any write.
 - **Pinned by:** the Isa suite (`test/renderer/isa`), `readies a kernel`; the
-  X86 selection suite, `a tile of a product stays in registers in its innermost
-  loop`, `a register is stored where a gate holds, the first step`, `a register
-  is read on each trip whose gate holds` and `a register keeps its sum on the
-  trips whose gate fails`; `x86/*` in `bench/bench_tolk.ml`.
+  Selection suite, `a kernel reads and writes in its frame`, `a register is
+  stored where a gate holds, the first step`, `a register is read on each trip
+  whose gate holds` and `a register keeps its sum on the trips whose gate
+  fails`; the X86 and Arm64 selection suites, `a tile of a product stays in
+  registers in its innermost loop`; `x86/*` in `bench/bench_tolk.ml`.
 
 ## D542. An allocated list computes what it did on virtual registers
 
@@ -11621,9 +11623,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Reason:** (d): without the merge each step of a sum computes in a second
   register and moves it back, and a sum that ends a trip in another register
   than it began is stored and loaded.
-- **Pinned by:** the Regalloc suite, `registers`; the X86 selection suite, `a
-  tile of a product stays in registers in its innermost loop`; `x86/*` in
-  `bench/bench_tolk.ml`.
+- **Pinned by:** the Regalloc suite, `registers`; the X86 and Arm64 selection
+  suites, `a tile of a product stays in registers in its innermost loop`; `x86/*`
+  in `bench/bench_tolk.ml`.
 
 ## D544. x86-64 instructions compute vectors, selected by one function
 
@@ -11646,7 +11648,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
   `<=`. An integer made of a float's bits stays in a vector register.
 - **Reason:** (d): a vector of eight float32s in place of one. (e): every
   operation and type that a kernel may hold has a value.
-- **Pinned by:** the X86 selection suite (`test/renderer/x86/test_selection.ml`).
+- **Pinned by:** the Selection suite (`test/renderer/selection`), which runs the
+  host's instructions, and the X86 selection suite
+  (`test/renderer/x86/test_selection.ml`), which lists them.
 
 ## D545. x86-64 kernels give the values `Ops.exec_alu` does
 
@@ -11660,8 +11664,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   first. A division by a possible -1, and a shift by a count past the width, are
   first made to stay clear of both, as for C (`Cstyle.pm_defined_div_shift`).
 - **Reason:** (e).
-- **Pinned by:** the X86 selection suite, `an operation is what the interpreter
-  computes`; the C suite, `x86-64 instructions`.
+- **Pinned by:** the Selection suite, `an operation is what the interpreter
+  computes`; the C suite, `the host's instructions`.
 
 ## D546. An x86-64 kernel is entered with the trips to run
 
@@ -11678,8 +11682,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Reason:** (c): rig launches a kernel in blocks (D80). (d) for the frame's
   start and the upper halves: an access across two lines, and an instruction of
   SSE after a kernel, each cost.
-- **Pinned by:** the X86 selection suite, `a launch runs the iterations its
-  blocks number, of 10` and `a kernel leaves the machine's state as it found it`.
+- **Pinned by:** the Selection suite, `a launch runs the iterations its blocks
+  number, of 10`; the X86 selection suite, `a kernel leaves the machine's state
+  as it found it`.
 
 ## D547. Accesses of every type merge for an instruction set
 
@@ -11691,7 +11696,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
   - consecutive loads and stores of any type merge up to a vector register;
   - they merge whatever their base index is a multiple of, but for loads of
     bytes;
-  - a load of a float that only fills whole registers merges with nothing.
+  - a load of a float that only fills whole registers merges with nothing,
+    unless the machine's operations read one lane of a register for all of their
+    own (`Isa.t`'s `reads_lanes`).
 - **Reason:** (d): Clang packs the accesses that tolk leaves apart for it, and
   nothing packs them after an instruction set. A machine loads an element into
   every lane without a shuffle. `x86/matmul` and `x86/gpt_oss_kv` in
@@ -11706,24 +11713,24 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `renderer/x86.py` `isel_matcher`, whose rule of a `BACKEDGE`
   replaces it by its jump.
-- **tolk:** `X86.renderer`.
+- **tolk:** `X86.renderer` and `Arm64.renderer`; `Lines.before_allocation`.
 - **Differs:** selection replaces the condition of a `Backedge` by the jump, and
   the jump takes the node's place once the instructions are a list.
 - **Reason:** (e): the linearizer keeps a loop's body together by the node that
   ends it. Without it, a node of the loop may be placed outside.
-- **Pinned by:** the X86 selection suite, `a loop runs again while` and `a loop
+- **Pinned by:** the Selection suite, `a loop runs again while` and `a loop
   counts in a register`.
 
-## D549. A table of constants follows an x86-64 kernel's code
+## D549. A table of constants follows a kernel's code
 
 - **tinygrad:** `renderer/x86.py`, which has no rule for a `BINARY`.
-- **tolk:** `X86.renderer`.
+- **tolk:** `Lines.listing`.
 - **Differs:** the bytes of a table stand after the function's return, under a
   label of their own, and the kernel takes their address from its own.
 - **Reason:** (e): a kernel of a constant table has a value. In the code's
   section, the object needs no relocation.
-- **Pinned by:** the C suite, `x86-64 instructions › on known values › reads a
-  constant table`; the X86 suite, `gives data as it is`.
+- **Pinned by:** the Selection suite, `a kernel reads its table`; the X86 and
+  Arm64 suites, `gives data as it is`.
 
 ## D550. An access that surely lies outside its buffer is none
 
@@ -11754,7 +11761,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Reason:** (d): nothing makes vectors after selection. `x86/multiply_add_1027`
   in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Postrange suite, `cut keeps the kernel's writes`; the X86
-  selection suite, `a kernel of any length computes vectors`.
+  and Arm64 selection suites, `a kernel of any length computes vectors`.
 
 ## D552. Where instructions are selected, places and booleans are vectors
 
@@ -11767,8 +11774,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   compiler both stay lane by lane.
 - **Reason:** (d): as for D551. `x86/normal_f64` in `bench/bench_tolk.ml`
   measures it.
-- **Pinned by:** the X86 selection suite, `a kernel of any length computes
-  vectors`, its rows of places.
+- **Pinned by:** the X86 and Arm64 selection suites, `a kernel of any length
+  computes vectors`, their rows of places.
 
 ## D553. Instructions divide by a constant with a multiplication
 
@@ -11779,7 +11786,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
   instructions always rewrites the division.
 - **Reason:** (d): the default leaves the rewrite to the compiler, and x86-64's
   division takes tens of cycles and has no vectors.
-- **Pinned by:** the X86 selection suite, `an operation is what the interpreter
+- **Pinned by:** the Selection suite, `an operation is what the interpreter
   computes`.
 
 ## D554. An instruction's operand may be read from its slot
@@ -11796,17 +11803,17 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Regalloc suite, `values`, whose cover `an operand in a slot`
   counts them; the X86 suite, whose rows have their memory forms.
 
-## D556. An x86-64 loop is tested at its end
+## D556. A loop of instructions is tested at its end
 
 - **tinygrad:** `renderer/x86.py` `lower_range`, `lower_end`, whose loop tests
   its count first and ends in a jump to the test.
-- **tolk:** `X86.renderer`.
+- **tolk:** `Lines.before_allocation`.
 - **Differs:** the count is compared after its step, and the loop jumps back
   while it is below the bound. A loop that may run no trip is tested before its
   first too.
 - **Reason:** (d): one jump a trip in place of two. `x86/select_mask` in
   `bench/bench_tolk.ml` measures it.
-- **Pinned by:** the X86 selection suite, `a loop counts in a register`.
+- **Pinned by:** the Selection suite, `a loop counts in a register`.
 
 ## D560. An x86 instruction is a row, encoded and written from the same arguments
 
@@ -11834,12 +11841,12 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `uop/ops.py` `NativeInfo`, whose code is a symbol or a format
   string.
-- **tolk:** `Ops.Address`; `Cstyle.base_rewrite`, `X86.renderer`.
+- **tolk:** `Ops.Address`; `Cstyle.base_rewrite`, `Lines.call`.
 - **Differs:** the function's address is the call's first argument, so that it
   may be a variable of the run. C writes the call through a pointer, and x86-64
-  an instruction that writes every register a function may, by System V on every
-  system, as rig calls a kernel. The frame's stack pointer is where a call needs
-  it.
+  and arm64 an instruction that writes every register a function may, on x86-64
+  by System V on every system, as rig calls a kernel. The frame's stack pointer
+  is where a call needs it.
 - **Reason:** (b): rune's `Lower_linalg.hosted` calls nx.cpu's matrix routines,
   which no object links by a symbol, from kernels in C and in instructions.
 - **Pinned by:** the Codegen suite, `a call of a function at an address keeps
@@ -11858,6 +11865,29 @@ follows it, a shrink of several axes included, which neither proves per axis.
   but for the operations of Apple's matrix unit, which it does not name. In a
   listing of 2^18 lines or more each conditional jump, which reaches 1 MiB, is
   its inverse over a jump that reaches 128.
-- **Reason:** (b): `Rune.jit` on an arm64 host, which needs Clang as long as tolk
-  cannot write its instructions.
+- **Reason:** (b): `Rune.jit` on an arm64 host without Clang.
 - **Pinned by:** the Arm64 suite, every test.
+
+## D601. arm64's instructions are selected as x86-64's are
+
+- **tinygrad:** none, as for D600; `renderer/x86.py` for what `X86` ports of it.
+- **tolk:** `Arm64.renderer`; `Selection` and `Lines`, which `X86` shares.
+- **Differs:** D544 to D546, D549 and D556 hold for arm64 too, but for what its
+  registers and instructions are:
+  - a vector has 16 bytes, and an integer alone is always in a general register;
+  - floats multiply by one lane of a register, so what a product repeats is
+    loaded as a vector where its neighbours are read too;
+  - a float16 computes in its own type where the target has `fp16`, its
+    multiply-adds too; elsewhere it computes in float32, as on x86-64, and so
+    does a bfloat16 everywhere;
+  - a division by -1 wraps, as `Ops.exec_alu`'s does, so only shifts are kept
+    from counts past the width (`Cstyle.pm_defined_shift`);
+  - the frame is laid from its top down, so the registers that a kernel saves
+    are in reach of one instruction under stack buffers of any size;
+  - x18, which is the system's, and x29 are never written.
+
+  No instruction for sums of products of bytes, or of Apple's matrix unit, is
+  selected.
+- **Reason:** (b), as for D600.
+- **Pinned by:** the Selection suite on an arm64 host; the Arm64 selection suite
+  (`test/renderer/arm64/test_selection.ml`), whose listings every host checks.

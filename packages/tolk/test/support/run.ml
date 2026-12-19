@@ -193,9 +193,14 @@ let clang () =
   Clang.here "x86_64,x86-64";
   Cstyle.clang { (Tolk_engine.target Rig.host) with renderer = "CLANG" }
 
-let x86 () =
-  let t = { (Tolk_engine.target Rig.host) with renderer = "X86" } in
-  match X86.renderer t with
+let instructions () =
+  let t = Tolk_engine.target Rig.host in
+  let renderer, make =
+    match Rig.instruction_set Rig.host with
+    | "arm64" -> ("ARM64", Arm64.renderer)
+    | _ -> ("X86", X86.renderer)
+  in
+  match make { t with renderer } with
   | exception Invalid_argument reason -> Windtrap.skip ~reason ()
   | r -> Renderer.with_isa (Allocation.checked (Option.get r.isa)) r
 

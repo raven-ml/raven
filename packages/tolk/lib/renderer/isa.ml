@@ -267,6 +267,7 @@ type lines = (linear_ctx, Ops.t * Ops.t list) Pattern_matcher.t
 type t = {
   pre_isel_matcher : (unit -> int, Ops.t) Pattern_matcher.t;
   isel_matcher : Ops.t -> (unit, Ops.t) Pattern_matcher.t;
+  reads_lanes : bool;
   pre_regalloc_matcher : lines;
   is_two_address : Ops.t -> bool;
   assign_spill_slot : linear_ctx -> Ops.t -> int;

@@ -39,6 +39,25 @@ let row_of table u =
       | None when Isa.is_copy u || Isa.is_label u -> None
       | None -> Printf.ksprintf invalid_arg "no row is named %s" name)
 
+(* Calls *)
+
+let call row ~address ~arguments ~written ~held u =
+  let fixed n = Isa.one_of [ Isa.reg n ] in
+  let in_place n x = Isa.copy ~reg:(fixed n) (held x) in
+  let is_held x =
+    Selection.(in_memory x || is_bool x) || Dtype.is_int (dtype x)
+  in
+  match (arg (body u), src_without_body u) with
+  | Native { code = Address; _ }, f :: args
+    when dtype u = Dtype.Void
+         && List.for_all is_held args
+         && List.compare_lengths args arguments <= 0 ->
+      let places = List.take (List.length args) arguments in
+      let regs = List.map fixed (address :: written) in
+      let srcs = in_place address f :: List.map2 in_place places args in
+      Some (group [ ins ~regs Dtype.Int64 row srcs ])
+  | _ -> None
+
 (* Around allocation *)
 
 type ('operand, 'code) set = {

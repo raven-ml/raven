@@ -79,7 +79,9 @@
  (alias runtest)
  (package rune)
  (enabled_if
-  (= %{architecture} amd64))
+  (or
+   (= %{architecture} amd64)
+   (= %{architecture} arm64)))
  (action
   (setenv
    MACHINE_CODE

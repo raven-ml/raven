@@ -183,10 +183,10 @@ let without_clang () =
       | _ -> false)
     (fun () -> Rune.jit' double (host_x ()))
 
-(* An x86-64 host writes its programs itself. *)
+(* An x86-64 or arm64 host writes its programs itself. *)
 let without_a_compiler () =
-  if Rig.instruction_set Rig.host <> "x86_64" then
-    skip ~reason:"not an x86-64 host" ();
+  if not (List.mem (Rig.instruction_set Rig.host) [ "x86_64"; "arm64" ]) then
+    skip ~reason:"no renderer writes this host's instructions" ();
   let x = host_x () in
   let f x = Nx.add x (Nx.sum (Nx.mul x x)) in
   let before = Rune.evaluations () in
@@ -254,7 +254,7 @@ let () =
          @@ test "a call on the host raises Compile_error naming CC's program"
               without_clang;
          tag "machine-code"
-         @@ test "under MACHINE_CODE a call on an x86-64 host needs no compiler"
+         @@ test "under MACHINE_CODE a call on the host needs no compiler"
               without_a_compiler;
          tag "machine-code"
          @@ cases

@@ -290,6 +290,12 @@ let lengths =
             selecting,
             false,
             List.init 8 (fun i -> (i, 1)) );
+          ( "merged where its operations read one lane for all",
+            Toy.renderer
+              ~wrap:(fun isa -> { isa with reads_lanes = true })
+              { general = 18; vector = 16 },
+            false,
+            [ (0, 4); (4, 4) ] );
           ( "merged where each is read alone too",
             selecting,
             true,

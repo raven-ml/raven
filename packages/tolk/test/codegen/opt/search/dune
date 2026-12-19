@@ -33,7 +33,9 @@
  (alias runtest)
  (package tolk)
  (enabled_if
-  (= %{architecture} amd64))
+  (or
+   (= %{architecture} amd64)
+   (= %{architecture} arm64)))
  (deps
   (sandbox always)
   (glob_files *.golden)

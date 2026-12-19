@@ -18,7 +18,10 @@ let () =
 
 (* A device's renderers, the one of a target that names none first. *)
 let renderers_of = function
-  | "CPU" -> [ ("CLANG", Cstyle.clang); ("X86", X86.renderer) ]
+  | "CPU" ->
+      [
+        ("CLANG", Cstyle.clang); ("X86", X86.renderer); ("ARM64", Arm64.renderer);
+      ]
   | "METAL" -> [ ("METAL", Cstyle.metal) ]
   | "CUDA" | "NV" -> [ ("CUDA", Cstyle.cuda) ]
   | "AMD" -> [ ("HIP", Cstyle.hip) ]

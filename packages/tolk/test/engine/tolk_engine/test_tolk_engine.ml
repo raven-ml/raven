@@ -86,14 +86,18 @@ let targets =
                (host_processor () @ [ "tune=native" ]))
             (target_under false));
       test
-        "under MACHINE_CODE an x86-64 host's kernels are instructions, for its \
-         level and features" (fun () ->
+        "under MACHINE_CODE a host's kernels are instructions, for its \
+         processor and features" (fun () ->
           if not (Rig.Image.links host) then
             skip ~reason:"rig links no host code here" ();
-          if Rig.instruction_set host <> "x86_64" then
-            skip ~reason:"not an x86-64 host" ();
+          let renderer =
+            match Rig.instruction_set host with
+            | "x86_64" -> "X86"
+            | "arm64" -> "ARM64"
+            | isa -> skip ~reason:("no renderer writes " ^ isa) ()
+          in
           equal target
-            (host_target "X86" "x86_64" (host_processor ()))
+            (host_target renderer (Rig.instruction_set host) (host_processor ()))
             (target_under true));
       test "where rig links no host code, the host runs no program" (fun () ->
           if Rig.Image.links host then
@@ -204,8 +208,8 @@ let compiles =
           let cc = Filename.concat (temp_dir ()) "clang" in
           contains ~sub:cc
             (asked [ ("CC", cc); ("MACHINE_CODE", "0") ] "compiles"));
-      test "under MACHINE_CODE an x86-64 host needs no compiler" (fun () ->
-          ignore (Run.x86 ());
+      test "under MACHINE_CODE a host needs no compiler" (fun () ->
+          ignore (Run.instructions ());
           let env = [ ("MACHINE_CODE", "1"); ("PATH", ""); ("CC", "clang") ] in
           equal string "ok" (asked env "compiles");
           equal string "13 26 " (asked env "axpy"));

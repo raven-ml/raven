@@ -224,9 +224,9 @@ let read_apart apart u =
 (* Records in [filling] each float that [u] reads into every lane of a register
    of [bytes], and in [others] each that it reads otherwise. A machine loads one
    element into every lane as it loads a vector, where a lane of a loaded vector
-   takes a shuffle for each register it fills. An operation on vectors reads an
-   element for all its lanes as a scalar, and for some as a stack that repeats
-   it. *)
+   takes a shuffle for each register it fills, if operations read no lane. An
+   operation on vectors reads an element for all its lanes as a scalar, and for
+   some as a stack that repeats it. *)
 let note_fills ~bytes filling others u =
   let note tbl s =
     if op s = Op.Load && Dtype.is_float (dtype s) then Tbl.replace tbl s ()
@@ -264,7 +264,8 @@ let survey (r : Renderer.t) sink =
     if r.half8 || r.byte_words then note_reads read u;
     read_apart apart u;
     (match (r.isa, r.registers) with
-    | Some _, Some { bytes; _ } -> note_fills ~bytes filling others u
+    | Some { reads_lanes = false; _ }, Some { bytes; _ } ->
+        note_fills ~bytes filling others u
     | _ -> ());
     let waits =
       List.fold_left (fun d s -> max d (depth_of s)) (0, 0) (src_without_body u)

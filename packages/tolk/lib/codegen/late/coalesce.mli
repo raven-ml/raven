@@ -64,7 +64,8 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
     Where [r] selects instructions ({!Renderer.t.isa}), accesses of every type
     merge up to a register. A load of a float alone fills every lane of a
     register, so an ungated one that is only read so, by an operation on vectors
-    or in a stack that repeats it, merges with nothing.
+    or in a stack that repeats it, merges with nothing, unless such an operation
+    can read one lane of a register for all of its own ({!Isa.t.reads_lanes}).
 
     An index ordered after effects ({!Op.After}), as a staged tile's read is
     ordered after the next trip's copies, merges as its value would, with the

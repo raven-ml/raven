@@ -14,8 +14,8 @@
 
 /* Writes 7 over [a]'s element, and into [out] its other arguments, then how far
    its frame is past a multiple of 16 bytes: 0 where the stack pointer was one
-   at the call, as both conventions ask. On x86-64 no register that it may write
-   keeps what it held. */
+   at the call, as both conventions ask. No register that it may write keeps
+   what it held. */
 static CALLED void called(int64_t *out, int32_t *a, const uint8_t *table,
                           int32_t small, int64_t wide, int32_t x) {
   out[0] = table[1];
@@ -42,6 +42,27 @@ static CALLED void called(int64_t *out, int32_t *a, const uint8_t *table,
       : "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "xmm0",
         "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8",
         "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc");
+#elif defined(__aarch64__)
+  __asm__ volatile(
+      "mov x0, #-1\n mov x1, #-1\n mov x2, #-1\n mov x3, #-1\n"
+      "mov x4, #-1\n mov x5, #-1\n mov x6, #-1\n mov x7, #-1\n"
+      "mov x8, #-1\n mov x9, #-1\n mov x10, #-1\n mov x11, #-1\n"
+      "mov x12, #-1\n mov x13, #-1\n mov x14, #-1\n mov x15, #-1\n"
+      "mov x16, #-1\n mov x17, #-1\n"
+      "movi v0.16b, #255\n movi v1.16b, #255\n movi v2.16b, #255\n"
+      "movi v3.16b, #255\n movi v4.16b, #255\n movi v5.16b, #255\n"
+      "movi v6.16b, #255\n movi v7.16b, #255\n movi v16.16b, #255\n"
+      "movi v17.16b, #255\n movi v18.16b, #255\n movi v19.16b, #255\n"
+      "movi v20.16b, #255\n movi v21.16b, #255\n movi v22.16b, #255\n"
+      "movi v23.16b, #255\n movi v24.16b, #255\n movi v25.16b, #255\n"
+      "movi v26.16b, #255\n movi v27.16b, #255\n movi v28.16b, #255\n"
+      "movi v29.16b, #255\n movi v30.16b, #255\n movi v31.16b, #255\n"
+      :
+      :
+      : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "v0", "v1", "v2", "v3",
+        "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22",
+        "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc");
 #endif
 }
 

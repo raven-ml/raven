@@ -1883,6 +1883,7 @@ let stores_only see =
   {
     Isa.pre_isel_matcher = rules ready;
     isel_matcher = (fun _ -> rules select);
+    reads_lanes = false;
     pre_regalloc_matcher = nothing;
     is_two_address = (fun _ -> false);
     assign_spill_slot = (fun _ _ -> 0);
