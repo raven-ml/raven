@@ -7,30 +7,44 @@
    LAPACK's blocked xHETRD computes it (lower), then T's eigensystem
    (sp_stedc.h), then v = Q Z by the reflectors' blocks (xUNMTR's xLARFB).
 
-   The reduction takes panels of NB columns. For each column c of a
-   panel, td_step (one block per matrix) brings the column up to date
-   with the panel's earlier reflectors through W (xLATRD), makes its
-   reflector, and finishes W's previous column; td_hemv (a warp per row,
-   every matrix) is W's product with the trailing matrix, the step that
-   reads the matrix once per column. The panel's trailing update is two
-   products, A22 −= V Wᴴ + W Vᴴ, both triangles, so that the trailing
-   matrix stays whole and td_hemv reads columns, contiguous.
+   The reduction takes panels of NB columns (xLATRD), two launches a
+   column c over every matrix: td_col, a group a block of TR rows,
+   finishes W's previous column, brings c up to date with the panel's
+   earlier reflectors and sums its parts, and its last block to finish
+   makes c's reflector; td_hemv, a warp a row, makes W's column from the
+   reflector's product with the trailing matrix, the step that reads the
+   matrix once a column. The panel's trailing update is two products,
+   A22 −= V Wᴴ + W Vᴴ, both triangles, so that the trailing matrix stays
+   whole and td_hemv reads columns, contiguous.
 
    Matrices are column-major here, element (i, j) at x[i + j·n]. Every
-   sum runs in a fixed order: a thread's in index order, a warp's by one
-   shuffle tree. */
+   sum runs in a fixed order: a lane's in index order, a warp's by one
+   shuffle tree, a block's over its warps in order, the blocks' in
+   increasing order. */
 
 #include "sp_block.h"
 
 #define NB NX_SP_TNB
+#define TR NX_SP_THREADS
+
+/* A block's sums for column c: the squares of x's elements; its
+   exponent; x's products with W's and V's columns. */
+#define TP (2 * NB + 2)
+
+template <class T> struct td_refl;
+D int td_blocks(int n) { return (n + TR - 1) / TR; }
 
 /* Workspace per matrix: A (n²), W (n × NB), Vc (n × NB, row-major), T
-   and G (NB²), τ (n); d, e (R); flags ok and the scale's exponent. */
+   and G (NB²), τ (n); d, e (R); flags ok and the scale's exponent; the
+   column's α, then each block's sums (TP); wᴴv's terms (n); t₁ and t₂
+   (2 NB); its reflector (64 bytes) and a ticket. */
 template <class T> struct td_ws {
   typedef typename real_of<T>::R R;
-  T *a, *w, *vc, *t, *g, *tau;
+  T *a, *w, *vc, *t, *g, *tau, *parts, *wv, *tt;
   R *d, *e;
   int *ok, *ex;
+  td_refl<T> *h;
+  uint32_t *ticket;
   /* [tb] an element's bytes: a step of parts alone takes its format's
      workspace as T = R. */
   D td_ws(void *base, int64_t b, int n, int tb = sizeof(T)) {
@@ -47,7 +61,14 @@ template <class T> struct td_ws {
     e = d + n;
     ok = (int *)(e + n);
     ex = ok + 1;
+    parts = (T *)((char *)ok + 16);
+    wv = parts + 1 + (size_t)td_blocks(n) * TP;
+    tt = wv + n;
+    h = (td_refl<T> *)(tt + 2 * NB);
+    ticket = (uint32_t *)((char *)h + 64);
   }
+  /* Block k's sums. */
+  D T *part(int k) const { return parts + 1 + (size_t)k * TP; }
 };
 
 /* Stage: the Hermitian matrix eigh reads (lower triangle, real diagonal)
@@ -87,120 +108,194 @@ NOINLINE void td_stage(const R *src, void *wsp, int64_t nb, int n, int P) {
     if (tid() == 0) {
       ws.ok[0] = ok;
       ws.ex[0] = ex;
+      *ws.ticket = 0;
     }
   }
 }
 
-/* A warp's sum of [x], by one tree: lane l adds lane l + o's, o from 16
-   down to 1, and every lane takes lane 0's. */
-template <class R> D R warp_sum(R x) {
-  #pragma unroll
-  for (int o = 16; o > 0; o >>= 1) x += lane_down(x, o);
-  return lane_first(x);
-}
-template <class R> D cx<R> warp_sum(cx<R> x) {
-  return {warp_sum(x.re), warp_sum(x.im)};
-}
-
-/* Step: for panel [j0] of [nbk] columns, finish W's column i − 1 (its
-   product with the trailing matrix is in place), then bring column
-   c = j0 + i up to date and make its reflector, where i < nbk. One block
-   of 256 threads per matrix. */
-template <class T>
-D void td_step(void *wsp, int64_t nb, int n, int j0, int nbk, int i) {
+/* Column c's reflector H = I − τ v vᴴ (xLARFG) from td_col's sums: α
+   staged in parts[0], x = A(c+2:n, c), v = [1; (x p) s]. ‖x‖ =
+   2^e √(Σ_k 2^2(e_k − e) q_k) (td_sum). β below safmin takes one scaling
+   of x and α by p = 1 / safmin, which leaves it normal: β is at least
+   the least subnormal number. */
+template <class T> struct td_refl {
   typedef typename real_of<T>::R R;
-  static SHARED R sh[256];
-  static SHARED T t1[NB], t2[NB];
-  const int t = tid(), nt = nthr(), lane = t % 32, warp = t / 32,
-            nw = nt / 32;
+  T tau, s;
+  R p;
+  int e;
+  /* v's element past its first, from x's. */
+  D T v(T x) const { return (x * p) * s; }
+  /* Σ y v over v's elements past its first, from z = Σ y x 2^−e. */
+  D T of(T z) const { return scaled(z * s, e); }
+};
+
+/* The blocks' sums for column c at [slot], each over 2^(m e_k), over
+   2^(m e), e the largest e_k but at least the least normal number's: in
+   one pass, the sum taken down as e grows. */
+template <class T>
+D T td_sum(const td_ws<T> &ws, int n, int c, int slot, int m, int &e) {
+  typedef typename real_of<T>::R R;
+  T z = elt<T>((R)0);
+  e = ilogb(lim<R>::tiny());
   #pragma unroll 1
-  for (int64_t b = bid_x(); b < nb; b += ngx()) {
-    td_ws<T> ws(wsp, b, n);
-    T *a = ws.a, *w = ws.w;
-    if (i > 0) {
-      /* W's column p = i − 1 of reflector cp = j0 + p, v = A(cp+1:n, cp):
-         y −= A V₁ (W₁ᴴ v) and W₁ (V₁ᴴ v) over the panel's earlier
-         columns, then y τ and the rank-one correction. */
-      const int p = i - 1, cp = j0 + p, r0 = cp + 1;
-      const T tau = ws.tau[cp];
-      #pragma unroll 1
-      for (int q = warp; q < p; q += nw) {
-        T s1 = elt<T>((R)0), s2 = elt<T>((R)0);
-        #pragma unroll 1
-        for (int r = r0 + lane; r < n; r += 32) {
-          T v = M(a, r, cp);
-          s1 += conj(M(w, r, q)) * v;
-          s2 += conj(M(a, r, j0 + q)) * v;
-        }
-        s1 = warp_sum(s1);
-        s2 = warp_sum(s2);
-        if (lane == 0) t1[q] = s1, t2[q] = s2;
-      }
-      barrier();
-      #pragma unroll 1
-      for (int r = r0 + t; r < n; r += nt) {
-        T y = M(w, r, p);
-        #pragma unroll 1
-        for (int q = 0; q < p; q++)
-          y -= M(a, r, j0 + q) * t1[q] + M(w, r, q) * t2[q];
-        M(w, r, p) = tau * y;
-      }
-      barrier();
-      T s = elt<T>((R)0);
-      #pragma unroll 1
-      for (int r = r0 + t; r < n; r += nt) s += conj(M(w, r, p)) * M(a, r, cp);
-      T al = elt<T>(bsum(re(s), sh), real_of<T>::cplx ? bsum(im(s), sh) : (R)0);
-      al = elt<T>((R)-0.5) * tau * al;
-      #pragma unroll 1
-      for (int r = r0 + t; r < n; r += nt) M(w, r, p) += al * M(a, r, cp);
-      barrier();
-    }
-    if (i == nbk) continue;
-    const int c = j0 + i;
-    /* A(c:n, c) −= A(c:n, j0:c) conj(W(c, 0:i))ᵀ + W(c:n, 0:i) conj(A(c, j0:c))ᵀ */
-    #pragma unroll 1
-    for (int r = c + t; r < n && i > 0; r += nt) {
-      T y = M(a, r, c);
-      #pragma unroll 1
-      for (int q = 0; q < i; q++)
-        y -= M(a, r, j0 + q) * conj(M(w, c, q)) + M(w, r, q) * conj(M(a, c, j0 + q));
-      M(a, r, c) = r == c ? elt<T>(re(y)) : y;
-    }
-    barrier();
-    if (c < n - 1) {
-      T *alpha = &M(a, c + 1, c);
-      T tau = reflector(alpha, alpha + 1, n - c - 2, 1, sh);
-      if (t == 0) {
-        ws.e[c] = re(*alpha);
-        ws.tau[c] = tau;
-        *alpha = elt<T>((R)1);
-      }
-    } else if (t == 0)
-      ws.tau[c] = elt<T>((R)0);
-    barrier();
+  for (int k = c / TR; k < td_blocks(n); k++) {
+    const R ek = re(ws.part(k)[1]);
+    const T y = ws.part(k)[slot];
+    if (ek > e) z = scaled(z, m * (e - (int)ek)), e = (int)ek;
+    if (ek > -(R)INFINITY) z += scaled(y, m * ((int)ek - e));
   }
+  return z;
 }
 
-/* W(c+1:n, i) = A(c+1:n, c+1:n) v, v = A(c+1:n, c): a warp per row r,
-   reading column r, conj(A(q, r)) = A(r, q). */
+/* Column c's reflector, its β and τ stored. */
 template <class T>
-D void td_hemv(void *wsp, int64_t nb, int n, int c, int i) {
+D td_refl<T> td_reflector(const td_ws<T> &ws, int n, int c) {
   typedef typename real_of<T>::R R;
-  const int lane = tid() % 32, wpb = nthr() / 32;
-  const int rows = n - c - 1, per = (rows + wpb - 1) / wpb;
+  static_assert(sizeof(td_refl<T>) <= 64, "the workspace's reflector");
+  const R sm = safmin<R>();
+  td_refl<T> h = {elt<T>((R)0), elt<T>((R)1), (R)1, 0};
+  R xnorm = sqrt(re(td_sum(ws, n, c, 0, 2, h.e)));
+  xnorm = ldexp(xnorm, h.e);
+  R ar = re(ws.parts[0]), ai = im(ws.parts[0]), beta = ar;
+  if (xnorm != 0 || ai != 0) {
+    beta = ar >= 0 ? -lapy3(ar, ai, xnorm) : lapy3(ar, ai, xnorm);
+    if (fabs(beta) < sm) {
+      h.p = 1 / sm, h.e += ilogb(h.p), ar *= h.p, ai *= h.p, xnorm *= h.p;
+      beta = ar >= 0 ? -lapy3(ar, ai, xnorm) : lapy3(ar, ai, xnorm);
+    }
+    h.tau = elt<T>((beta - ar) / beta, -(ai / beta));
+    h.s = cdiv(elt<T>((R)1), elt<T>(ar - beta, ai));
+    beta /= h.p;
+  }
+  ws.e[c] = beta, ws.tau[c] = h.tau;
+  return h;
+}
+
+/* For panel [j0] of [nbk] columns: finish W's column i − 1, then bring
+   column c = j0 + i up to date and sum its parts, where i < nbk. A group
+   a block of TR rows, a thread a row. */
+template <class T>
+D void td_col(void *wsp, int64_t nb, int n, int j0, int nbk, int i) {
+  typedef typename real_of<T>::R R;
+  static SHARED R sh[TR];
+  static SHARED T wc[NB], vc[NB], xs[TR], sw[TR / 32];
+  const int c = j0 + i, k0 = c / TR, per = td_blocks(n) - k0;
+  const int t = tid(), lane = t % 32, warp = t / 32, nw = nthr() / 32;
   const bool small = is_small(nb * per);
   #pragma unroll 1
   for (int64_t g = bid_x(); g < nb * per; g += ngx()) {
     int64_t b = g;
-    int r = c + 1 + (int)split(b, per, small) * wpb + tid() / 32;
+    const int k = k0 + (int)split(b, per, small), r = k * TR + t;
+    td_ws<T> ws(wsp, b, n);
+    T *a = ws.a, *w = ws.w;
+    if (i > 0) {
+      /* W's column p = i − 1 of reflector cp: w += −½ τ (wᴴv) v, wᴴv
+         summed from the w td_hemv rounded, by every group alike. α from
+         y₀ᴴv − 2Re(t₁ᴴt₂) needs no sum of w, but loses up to four times
+         eigh's accuracy on a rank-one matrix plus a small diagonal, and
+         exact sums don't mend that: α has to agree with the rounded w.
+         W(c, p) is every group's, taken here and stored by the panel's
+         last launch, as nothing else reads it before then. */
+      const int p = i - 1, cp = c - 1;
+      T s = elt<T>((R)0);
+      #pragma unroll 1
+      for (int q = c + t; q < n; q += nthr()) s += ws.wv[q];
+      const T al = elt<T>((R)-0.5) * ws.tau[cp] * bsum(s, sw);
+      if (r >= c + (i < nbk) && r < n) M(w, r, p) += al * M(a, r, cp);
+      if (t < i && i < nbk) {
+        wc[t] = t == p ? M(w, c, p) + al * M(a, c, cp) : M(w, c, t);
+        vc[t] = M(a, c, j0 + t);
+      }
+    }
+    if (i == nbk) continue;
+    barrier();
+    /* A(c:n, c) −= A(c:n, j0:c) conj(W(c, 0:i))ᵀ
+                    + W(c:n, 0:i) conj(A(c, j0:c))ᵀ */
+    T x = elt<T>((R)0);
+    if (r >= c && r < n) {
+      T y = M(a, r, c);
+      #pragma unroll 4
+      for (int q = 0; q < i; q++) {
+        const T wq = r == c ? wc[q] : M(w, r, q);
+        y -= M(a, r, j0 + q) * conj(wc[q]) + wq * conj(vc[q]);
+      }
+      if (r == c) y = elt<T>(re(y));
+      if (r == c + 1) ws.parts[0] = y, y = elt<T>((R)1);
+      M(a, r, c) = y;
+      if (r > c + 1) x = y;
+    }
+    if (c == n - 1) {
+      if (t == 0) ws.tau[c] = elt<T>((R)0);
+      continue;
+    }
+    /* The block's sums of x over 2^e_k, e_k the exponent of its largest
+       part, −∞ for none: squares and products then have the columns'
+       own magnitude. */
+    R big = bmax(fmax(fabs(re(x)), fabs(im(x))), sh);
+    const R ek = big == 0 ? -(R)INFINITY : big - big == 0 ? (R)ilogb(big) : 0;
+    xs[t] = ek > -(R)INFINITY ? scaled(x, -(int)ek) : x;
+    barrier();
+    T *pk = ws.part(k);
+    #pragma unroll 1
+    for (int v = warp; v <= 2 * i; v += nw) {
+      const T *y = v == 0  ? nullptr
+                   : v <= i ? &M(w, 0, v - 1)
+                            : &M(a, 0, j0 + v - 1 - i);
+      T acc = elt<T>((R)0);
+      #pragma unroll
+      for (int j = lane; j < TR; j += 32) {
+        const int q = k * TR + j;
+        if (q < c + 2 || q >= n) continue;
+        acc += y ? conj(y[q]) * xs[j] : elt<T>(abs2(xs[j]));
+      }
+      acc = warp_sum(acc);
+      if (lane == 0) pk[v == 0 ? 0 : v <= i ? v + 1 : v + 1 + NB - i] = acc;
+    }
+    if (t == 0) pk[1] = elt<T>(ek);
+    /* The last of the column's blocks makes its reflector, v, and
+       t₁ = Wᴴv, t₂ = Vᴴv over the panel's earlier columns (v's first
+       element 1), a lone block without the ticket. */
+    if (per > 1 && !last_of(ws.ticket, per)) continue;
+    barrier();
+    if (t == 0) *ws.h = td_reflector(ws, n, c);
+    barrier();
+    const td_refl<T> h = *ws.h;
+    int e;
+    if (t < i)
+      ws.tt[t] = conj(M(w, c + 1, t)) + h.of(td_sum(ws, n, c, 2 + t, 1, e));
+    else if (t < 2 * i)
+      ws.tt[NB + t - i] = conj(M(a, c + 1, j0 + t - i)) +
+                          h.of(td_sum(ws, n, c, 2 + NB + t - i, 1, e));
+    #pragma unroll 1
+    for (int q = c + 2 + t; q < n; q += nthr()) M(a, q, c) = h.v(M(a, q, c));
+  }
+}
+
+/* W's column i of panel [j0], c = j0 + i, but for −½ τ (wᴴv) v (td_col):
+   w = τ (A v − V t₁ − W t₂), v = A(c+1:n, c), and wᴴv's terms. A warp a
+   row r, reading column r of the trailing matrix, whole: conj(A(q, r))
+   = A(r, q). */
+template <class T>
+D void td_hemv(void *wsp, int64_t nb, int n, int j0, int i) {
+  typedef typename real_of<T>::R R;
+  const int c = j0 + i, lane = tid() % 32, wpb = nthr() / 32;
+  const int per = (n - c - 1 + wpb - 1) / wpb;
+  const bool small = is_small(nb * per);
+  #pragma unroll 1
+  for (int64_t g = bid_x(); g < nb * per; g += ngx()) {
+    int64_t b = g;
+    const int r = c + 1 + (int)split(b, per, small) * wpb + tid() / 32;
     if (r >= n) continue;
     td_ws<T> ws(wsp, b, n);
-    const T *col = &M(ws.a, 0, r), *v = &M(ws.a, 0, c);
-    T s = elt<T>((R)0);
+    const T *a = ws.a, *col = &M(a, 0, r), *v = &M(a, 0, c);
+    T y = elt<T>((R)0);
+    #pragma unroll 4
+    for (int q = c + 1 + lane; q < n; q += 32) y += conj(col[q]) * v[q];
     #pragma unroll 1
-    for (int q = c + 1 + lane; q < n; q += 32) s += conj(col[q]) * v[q];
-    s = warp_sum(s);
-    if (lane == 0) M(ws.w, r, i) = s;
+    for (int q = lane; q < i; q += 32)
+      y -= M(a, r, j0 + q) * ws.tt[q] + M(ws.w, r, q) * ws.tt[NB + q];
+    y = ws.tau[c] * warp_sum(y);
+    if (lane == 0) M(ws.w, r, i) = y, ws.wv[r] = conj(y) * v[r];
   }
 }
 

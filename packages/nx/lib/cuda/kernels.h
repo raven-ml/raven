@@ -151,11 +151,14 @@
   X(sp_svd_jacobi_c64, SPECTRAL, svd_jacobi, c64)                          \
   X(sp_svd_jacobi_c128, SPECTRAL, svd_jacobi, c128)                        \
   X(sp_td_stage, SPECTRAL_ANY, td_stage)                                   \
-  X(sp_td_step_f32, SPECTRAL, td_step, f32)                                \
-  X(sp_td_step_f64, SPECTRAL, td_step, f64)                                \
-  X(sp_td_step_c64, SPECTRAL, td_step, c64)                                \
-  X(sp_td_step_c128, SPECTRAL, td_step, c128)                              \
-  X(sp_td_hemv, SPECTRAL_ANY, td_hemv)                                     \
+  X(sp_td_col_f32, SPECTRAL, td_col, f32)                                  \
+  X(sp_td_col_f64, SPECTRAL, td_col, f64)                                  \
+  X(sp_td_col_c64, SPECTRAL, td_col, c64)                                  \
+  X(sp_td_col_c128, SPECTRAL, td_col, c128)                                \
+  X(sp_td_hemv_f32, SPECTRAL, td_hemv, f32)                                \
+  X(sp_td_hemv_f64, SPECTRAL, td_hemv, f64)                                \
+  X(sp_td_hemv_c64, SPECTRAL, td_hemv, c64)                                \
+  X(sp_td_hemv_c128, SPECTRAL, td_hemv, c128)                              \
   X(sp_td_diag, SPECTRAL_ANY, td_diag)                                     \
   X(sp_td_vcopy, SPECTRAL_ANY, td_vcopy)                                   \
   X(sp_larft, SPECTRAL_ANY, larft)                                         \
@@ -642,14 +645,16 @@ NX_FN size_t nx_sp_svd_smem(int m, int n, int t, int r) {
 }
 
 /* A matrix's workspace, on 256 bytes: the tridiagonal reduction's (A, W,
-   Vc, T, G, tau; d, e; two words), divide and conquer's (Q, Qt, S; ten
-   vectors; six of ints and four words) and eig's (H, Z, X; X's complex
-   copy; tau; four vectors of R; a word). */
+   Vc, T, G, tau; d, e; two words; α, each block of 256 rows' 2 TNB + 2
+   sums, wᴴv's n terms, t1 and t2; the reflector and a ticket), divide and
+   conquer's (Q, Qt, S; ten vectors; six of ints and four words) and
+   eig's (H, Z, X; X's complex copy; tau; four vectors of R; a word). */
 NX_FN size_t nx_sp_round(size_t x) { return (x + 255) & ~(size_t)255; }
 NX_FN size_t nx_sp_td_per(int n, int t, int r) {
   size_t nn = (size_t)n * n;
+  size_t blocks = ((size_t)n + NX_SP_THREADS - 1) / NX_SP_THREADS;
   return nx_sp_round((nn + 2 * (size_t)n * NX_SP_TNB + 2 * NX_SP_TNB * NX_SP_TNB + n) * t +
-                     2 * (size_t)n * r + 16);
+                     2 * (size_t)n * r + 16 + (1 + blocks * (2 * NX_SP_TNB + 2) + n + 2 * NX_SP_TNB) * t + 80);
 }
 NX_FN size_t nx_sp_dc_per(int n, int r) {
   size_t nn = (size_t)n * n;

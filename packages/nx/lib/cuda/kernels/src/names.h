@@ -29,6 +29,23 @@
 #define barrier() __syncthreads()
 #define barrier_or(x) __syncthreads_or(x)
 
+/* Whether the calling block is the last of [n] to take [ticket], zero
+   before the first: then it stores it back to zero and sees what the
+   others stored before they took it. */
+D bool last_of(uint32_t *ticket, uint32_t n) {
+  __shared__ bool last;
+  __threadfence();
+  __syncthreads();
+  if (threadIdx.x == 0) {
+    last = atomicAdd(ticket, 1u) == n - 1;
+    if (last) *ticket = 0;
+  }
+  __syncthreads();
+  if (!last) return false;
+  __threadfence();
+  return true;
+}
+
 /* The coordinate of index [i] along an axis of [n], [i] becoming the index
    over the axes before it. */
 D bool is_small(int64_t) { return false; }

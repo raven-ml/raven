@@ -94,15 +94,19 @@ let svd_lds m n ~t ~r =
   (per * svd_span ~mm ~k * t) + (per * 2 * k * 4) + (per * (k + mm) * r)
 
 (* A matrix's workspace, on 256 bytes: the tridiagonal reduction's (A, W,
-   Vc, T, G, tau; d, e; two words), divide and conquer's (Q, Qt, S; ten
-   vectors; six of ints and four words) and eig's (H, Z, X; X's complex
-   copy; tau; four vectors of R; a word). *)
+   Vc, T, G, tau; d, e; two words; α, each block of 256 rows' 2 TNB + 2
+   sums, wᴴv's n terms, t1 and t2; the reflector and a ticket), divide and
+   conquer's (Q, Qt, S; ten vectors; six of ints and four words) and
+   eig's (H, Z, X; X's complex copy; tau; four vectors of R; a word). *)
 let tnb = K.sp_tnb
 let leaf = K.sp_leaf
 
 let td_per n ~t ~r =
   round
-    ((((n * n) + (2 * n * tnb) + (2 * tnb * tnb) + n) * t) + (2 * n * r) + 16)
+    ((((n * n) + (2 * n * tnb) + (2 * tnb * tnb) + n) * t)
+    + (2 * n * r) + 16
+    + ((1 + (cdiv n K.sp_threads * ((2 * tnb) + 2)) + n + (2 * tnb)) * t)
+    + 80)
 
 let dc_per n ~r = round ((((3 * n * n) + (10 * n)) * r) + (((6 * n) + 4) * 4))
 
@@ -343,16 +347,21 @@ and eigh_large b f ~a ~w ~v ~nb ~n =
   while !j0 < n do
     let nbk = Int.min tnb (n - !j0) in
     for i = 0 to nbk do
-      td
-        (by f K.Sp_td_step_f32 K.Sp_td_step_f64 K.Sp_td_step_c64
-           K.Sp_td_step_c128)
-        ~groups:(Over (nb, 1))
-        [ ws; N nb; N n; N !j0; N nbk; N i ];
       let col = !j0 + i in
+      (* Each matrix's blocks of K.sp_threads rows from column [col]'s;
+         past the last column W is read no more. *)
+      if col < n then
+        td
+          (by f K.Sp_td_col_f32 K.Sp_td_col_f64 K.Sp_td_col_c64
+             K.Sp_td_col_c128)
+          ~groups:(Over (nb * (cdiv n K.sp_threads - (col / K.sp_threads)), 1))
+          [ ws; N nb; N n; N !j0; N nbk; N i ];
       if i < nbk && col < n - 1 then
-        td K.Sp_td_hemv
+        td
+          (by f K.Sp_td_hemv_f32 K.Sp_td_hemv_f64 K.Sp_td_hemv_c64
+             K.Sp_td_hemv_c128)
           ~groups:(Over (nb * cdiv (n - col - 1) 8, 1))
-          [ ws; N nb; N n; N col; N i ]
+          [ ws; N nb; N n; N !j0; N i ]
     done;
     let r0 = !j0 + nbk in
     let mt = n - r0 in

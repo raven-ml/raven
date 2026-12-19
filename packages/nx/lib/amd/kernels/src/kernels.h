@@ -1643,11 +1643,14 @@ enum {
   X(sp_svd_jacobi_c64, NX_SP_THREADS, NX_SP_PLAIN)                            \
   X(sp_svd_jacobi_c128, NX_SP_THREADS, NX_SP_PLAIN)                           \
   X(sp_td_stage, NX_SP_THREADS, NX_SP_PLAIN)                                  \
-  X(sp_td_step_f32, NX_SP_THREADS, NX_SP_PLAIN)                               \
-  X(sp_td_step_f64, NX_SP_THREADS, NX_SP_PLAIN)                               \
-  X(sp_td_step_c64, NX_SP_THREADS, NX_SP_PLAIN)                               \
-  X(sp_td_step_c128, NX_SP_THREADS, NX_SP_PLAIN)                              \
-  X(sp_td_hemv, NX_SP_THREADS, NX_SP_PLAIN)                                   \
+  X(sp_td_col_f32, NX_SP_THREADS, NX_SP_PLAIN)                                \
+  X(sp_td_col_f64, NX_SP_THREADS, NX_SP_PLAIN)                                \
+  X(sp_td_col_c64, NX_SP_THREADS, NX_SP_PLAIN)                                \
+  X(sp_td_col_c128, NX_SP_THREADS, NX_SP_PLAIN)                               \
+  X(sp_td_hemv_f32, NX_SP_THREADS, NX_SP_PLAIN)                               \
+  X(sp_td_hemv_f64, NX_SP_THREADS, NX_SP_PLAIN)                               \
+  X(sp_td_hemv_c64, NX_SP_THREADS, NX_SP_PLAIN)                               \
+  X(sp_td_hemv_c128, NX_SP_THREADS, NX_SP_PLAIN)                              \
   X(sp_td_diag, NX_SP_THREADS, NX_SP_PLAIN)                                   \
   X(sp_td_vcopy, NX_SP_THREADS, NX_SP_PLAIN)                                  \
   X(sp_larft, NX_SP_WAVE, NX_SP_PLAIN)                                        \

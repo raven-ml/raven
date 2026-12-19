@@ -92,8 +92,8 @@ template <class T> D void sp_td_stage(const int64_t *p) {
   td_stage<PARTS>(W(0), W(1), W(2), W(3), NPARTS);
 }
 
-template <class T> D void sp_td_step(const int64_t *p) {
-  td_step<T>(W(0), W(1), W(2), W(3), W(4), W(5));
+template <class T> D void sp_td_col(const int64_t *p) {
+  td_col<T>(W(0), W(1), W(2), W(3), W(4), W(5));
 }
 
 template <class T> D void sp_td_hemv(const int64_t *p) {
@@ -291,8 +291,8 @@ template <class T> D void sp_eye(const int64_t *p) {
 EACH(eigh_jacobi, NX_SP_THREADS, NX_SP_PLAIN)
 EACH(svd_jacobi, NX_SP_THREADS, NX_SP_PLAIN)
 SPECTRAL_ANY(sp_td_stage, NX_SP_THREADS, NX_SP_PLAIN, td_stage)
-EACH(td_step, NX_SP_THREADS, NX_SP_PLAIN)
-SPECTRAL_ANY(sp_td_hemv, NX_SP_THREADS, NX_SP_PLAIN, td_hemv)
+EACH(td_col, NX_SP_THREADS, NX_SP_PLAIN)
+EACH(td_hemv, NX_SP_THREADS, NX_SP_PLAIN)
 SPECTRAL_ANY(sp_td_diag, NX_SP_THREADS, NX_SP_PLAIN, td_diag)
 SPECTRAL_ANY(sp_td_vcopy, NX_SP_THREADS, NX_SP_PLAIN, td_vcopy)
 SPECTRAL_ANY(sp_larft, NX_SP_WAVE, NX_SP_PLAIN, larft)

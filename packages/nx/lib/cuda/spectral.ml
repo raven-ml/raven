@@ -259,14 +259,19 @@ and eigh_large c f ~a ~w ~v ~nb ~n =
   while !j0 < n do
     let nbk = Int.min tnb (n - !j0) in
     for i = 0 to nbk do
-      launch c f "td_step" ~gx:(grid_of nb) ~threads:256
-        [ ws; N nb; N n; N !j0; N nbk; N i ];
       let col = !j0 + i in
+      (* Each matrix's blocks of K.sp_threads rows from column [col]'s;
+         past the last column W is read no more. *)
+      if col < n then
+        launch c f "td_col"
+          ~gx:(grid_of (nb * (cdiv n K.sp_threads - (col / K.sp_threads))))
+          ~threads:256
+          [ ws; N nb; N n; N !j0; N nbk; N i ];
       if i < nbk && col < n - 1 then
         launch c f "td_hemv"
           ~gx:(blocks (nb * cdiv (n - col - 1) 8) 1)
           ~threads:256
-          [ ws; N nb; N n; N col; N i ]
+          [ ws; N nb; N n; N !j0; N i ]
     done;
     let r0 = !j0 + nbk in
     let mt = n - r0 in

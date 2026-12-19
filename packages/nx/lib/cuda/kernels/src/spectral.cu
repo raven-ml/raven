@@ -93,8 +93,8 @@ template <class T> D void sp_td_stage(const sp_args &p) {
   td_stage<PARTS>(W(0), W(1), W(2), W(3), NPARTS);
 }
 
-template <class T> D void sp_td_step(const sp_args &p) {
-  td_step<T>(W(0), W(1), W(2), W(3), W(4), W(5));
+template <class T> D void sp_td_col(const sp_args &p) {
+  td_col<T>(W(0), W(1), W(2), W(3), W(4), W(5));
 }
 
 template <class T> D void sp_td_hemv(const sp_args &p) {

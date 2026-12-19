@@ -18,31 +18,38 @@
 #define M(x, i, j) (x)[(size_t)(i) + (size_t)(j) * n]
 #endif
 
-/* Block reductions in one fixed tree, every thread getting the result.
-   nthr() is a power of two. [sh] holds nthr() values. */
-template <class R> D R bsum(R x, R *sh) {
-  const int t = tid();
-  barrier();
-  sh[t] = x;
-  barrier();
-  #pragma unroll 1
-  for (int s = nthr() / 2; s > 0; s >>= 1) {
-    if (t < s) sh[t] += sh[t + s];
-    barrier();
-  }
-  return sh[0];
+/* A warp's sum of [x], by one tree: lane l adds lane l + o's, o from 16
+   down to 1, and every lane takes lane 0's. */
+template <class R> D R warp_sum(R x) {
+  #pragma unroll
+  for (int o = 16; o > 0; o >>= 1) x += lane_down(x, o);
+  return lane_first(x);
 }
+template <class R> D cx<R> warp_sum(cx<R> x) {
+  return {warp_sum(x.re), warp_sum(x.im)};
+}
+
+/* Block reductions, every thread getting the result; nthr() is a power
+   of two from 32 to 1024, and [sh] holds nthr() / 32 values. A sum is
+   each warp's tree, then one tree of the warps' sums. */
+template <class T> D T bsum(T x, T *sh) {
+  x = warp_sum(x);
+  barrier();
+  if (tid() % 32 == 0) sh[tid() / 32] = x;
+  barrier();
+  return warp_sum(tid() % 32 < nthr() / 32 ? sh[tid() % 32] : T{});
+}
+/* A maximum takes any order: a warp's by shuffles, then the warps'. */
 template <class R> D R bmax(R x, R *sh) {
-  const int t = tid();
+  #pragma unroll
+  for (int o = 16; o > 0; o >>= 1) x = fmax(x, lane_down(x, o));
   barrier();
-  sh[t] = x;
+  if (tid() % 32 == 0) sh[tid() / 32] = x;
   barrier();
+  x = sh[0];
   #pragma unroll 1
-  for (int s = nthr() / 2; s > 0; s >>= 1) {
-    if (t < s) sh[t] = fmax(sh[t], sh[t + s]);
-    barrier();
-  }
-  return sh[0];
+  for (int k = 1; k < nthr() / 32; k++) x = fmax(x, sh[k]);
+  return x;
 }
 /* The first index of the largest value; [x] is -1 where a thread has
    none. */
