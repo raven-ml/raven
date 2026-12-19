@@ -372,6 +372,26 @@ let blocks_of sink =
   in
   List.filter_map (fun b -> Option.map (fun o -> (o, b)) (over b)) ranges
 
+(* A sum of 600 terms whose terms each hold the sum of a row of 700. *)
+let sum_in_a_sum () =
+  let open Ops.O in
+  let out = Shape.param ~shape:[ Int 4 ] 0 Float32
+  and a = Shape.param ~shape:[ Int 600 ] 1 Float32
+  and b = Shape.param ~shape:[ Int 2800 ] 2 Float32 in
+  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ]
+  and r = Ops.range ~axis_type:Weak (Int 600) [ 1 ]
+  and s = Ops.range ~axis_type:Weak (Int 700) [ 2 ] in
+  let scale = Ops.reduce (Ops.index b [ (i * int 700) + s ]) Add [ s ] in
+  let sum = Ops.reduce (Ops.index a [ r ] * scale) Add [ r ] in
+  let k =
+    Ops.sink ~kernel:(Ops.kernel_info ())
+      [ Ops.end_ (Ops.store (Ops.index out [ i ]) sum) [ i ] ]
+  in
+  let sink = Codegen.blocked_sums k clang in
+  equal ~msg:"blocks" Windtrap.int 2 (List.length (blocks_of sink));
+  equal ~msg:"sums left in one chain" (list Uops.uop) []
+    (Codegen.unblocked clang sink)
+
 (* Sums whose trips their blocks do not divide: the last one runs the trips left
    on the host and is padded on a GPU, whose padded trips read nothing. Each
    reads a buffer that holds its range's trips alone. *)
@@ -514,6 +534,7 @@ let stages =
         sources;
       group "every long float sum is in blocks of 256 terms"
         (test "96 lanes over 5 trips run in blocks of 2 trips" odd_trips
+        :: test "two sums, one in the terms of the other" sum_in_a_sum
         :: per_row ~only:compiles blocked);
       group "every access of memory is gated or within its buffer"
         [

@@ -9797,8 +9797,8 @@ D466.
   over one range splits it alike, at the least room any of them leaves, so
   siblings keep one loop. A reduce whose lanes leave no room, past 128,
   nests with no range inside: each trip's lanes sum from `+0`, in blocks of
-  256, and the outer reduce adds them. A range a uniform gate bounds,
-  `where (c, n, 0)` (D305), splits at its `n` trips, its blocks' loop
+  256, and the outer reduce adds them. A long sum in the terms of another nests
+  as well. A range a uniform gate bounds, `where (c, n, 0)` (D305), splits at its `n` trips, its blocks' loop
   bounded by `where (c, ⌈n / d⌉, 0)`, and a sum over it ends that loop and
   its block's, not the ranges the gate reads. Two kinds of sum keep one
   running sum, and their bounds are a single chain's: a sum over a range
@@ -9828,7 +9828,8 @@ D466.
   one running sum (terms that lose half an ulp each in it), and `Rune.jit on
   a GPU › a long sum and a weight gradient hold the blocked bound`; the
   `codegen` suite's `recorded kernels › every long float sum is in blocks of 256
-  terms`, over every kernel it lowers; its `› every access of memory is gated
+  terms`, over every kernel it lowers, and its `› two sums, one in the terms of
+  the other`; its `› every access of memory is gated
   or within its buffer › a sum whose last block is short, reading`, over a
   parameter, a tile held in shared memory on sm_89 and a panel in registers;
   its `multiply-adds › an output of a product has the same bits in any tile of

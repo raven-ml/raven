@@ -277,7 +277,9 @@ let nest ren sink =
   in
   match List.filter_map nested (toposort ~calls:Skip sink) with
   | [] -> sink
-  | subs -> substitute ~calls:Skip ~pass:Once sink subs
+  | subs ->
+      (* A sum's terms may hold another, which nests too. *)
+      substitute ~calls:Skip ~pass:Fixed_point sink subs
 
 (* The reduce under [x]'s reshapes and permutes, which the expander leaves
    between an outer sum and its blocks. *)
