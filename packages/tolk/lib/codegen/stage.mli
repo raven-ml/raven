@@ -250,13 +250,18 @@ val layout : itemsize:int -> cols:int -> Ops.t -> Ops.t -> Ops.t
     "Analytical Modeling is Enough for High Performance BLIS", ACM TOMS,
     §4.3.2).
 
+    A plain operand is staged too where vectors read it apart, as a matrix
+    stored [[out; in]], whose columns they gather, or a wide one stored
+    [[in; out]], whose terms lie far apart: the copy gathers each value once,
+    and the row tiles read vectors that lie one after another.
+
     Row tiles run in groups, each with its own copy of the panel. One loop runs
     over the groups of every panel, which a launch shares among the host's
     cores:
 
     {v
       for each panel's columns, and each group of row tiles:    (the launch)
-        for the sum's ranges and lanes:  panel <- decode
+        for the sum's ranges and lanes:  panel <- operand
         for each row tile of the group:
           sum the product, reading the panel
     v}
@@ -273,20 +278,35 @@ val decoded : Ops.t -> bool
 
 val panels : Renderer.t -> Ops.t -> Ops.t
 (** [panels ren sink] is the kernel [sink], whose optimisations are applied,
-    with decoded operands of its sums of products staged, to the same bits. It
-    is [sink] where {!Setting.stage} is off, [ren] does not target the host
-    (["CPU"]) or states no thread's frame ({!Renderer.t.private_max}), or the
-    output loops have no constant bounds or are no nest.
+    with operands of its sums of products staged, to the same bits. It is [sink]
+    where {!Setting.stage} is off, [ren] does not target the host (["CPU"]) or
+    states no thread's frame ({!Renderer.t.private_max}), or the output loops
+    have no constant bounds or are no nest.
 
-    An operand is staged if it is {!decoded}, at least 2 row tiles read its
-    panel, and the panel takes at most half of musl's stack
+    An operand is staged if its panel takes at most half of musl's stack
     ({!Renderer.host_stack}), 64 KiB, and fits the frame beside the kernel's
-    other registers ({!check_frame}).
+    other registers ({!check_frame}), and
+    - it is {!decoded}, and at least 2 row tiles read the panel; or
+    - the sums' vectors fill a register and read it apart, and at least 8 row
+      tiles read each of at least 8 panels.
 
-    Larger panels are staged first, while they fit and read no output loop the
-    first does not. A launch then runs at least 64 groups where the row tiles
-    allow, of at least 4 and at most 128 row tiles, or all there are. Groups
-    differ by at most one row tile. *)
+    Vectors read an operand apart, in a sum of several trips, where it lies
+    - at unit stride along them, its terms at least 1 KiB apart;
+    - at unit stride along the sum, of more than 64 trips; or
+    - at unit stride along neither, as along a padded axis, each of whose lanes
+      is clamped to the last real one.
+
+    Decoded operands are staged first, then larger panels, while they fit and
+    read no output loop the first does not. A launch then runs at least 64
+    groups where the row tiles allow, of at most 128 row tiles and at least 4, 8
+    with a plain operand, or all there are. Groups differ by at most one row
+    tile. *)
+
+val packs : Renderer.t -> Ops.t -> bool
+(** [packs ren sink] is [true] iff a tile laid out for panels serves [sink]:
+    {!panels}[ ren sink] stages an operand that is not {!decoded}, and leaves
+    none in place whose panel alone takes more than 64 KiB, which one of fewer
+    columns may not. *)
 
 val check_frame : Renderer.t -> Ops.t -> unit
 (** [check_frame ren sink] checks that the kernel [sink]'s register storage, its

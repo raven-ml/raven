@@ -1716,11 +1716,12 @@ let is_lane r = axis_type r = Axis_type.Upcast
 let reads r o = Nodes.mem r (ranges o)
 let constant_bound r = Option.is_some (constant (nth r 0))
 
-(* An operand [value] that a kernel stages: the output loops it reads and the
-   others, the row tiles, and the ranges its panel spans, the fastest last, over
-   which its values take [bytes]. *)
+(* An operand [value] that a kernel stages: whether it is {!decoded}, the output
+   loops it reads and the others, the row tiles, and the ranges its panel spans,
+   the fastest last, over which its values take [bytes]. *)
 type operand = {
   value : t;
+  decoded : bool;
   outer : t list;
   rows : t list;
   inner : t list;
@@ -1756,12 +1757,77 @@ let widest lanes =
   in
   List.fold_left wider None lanes
 
+(* A plain operand is staged where the sums' vectors fill a register, at least
+   [least_rows] row tiles read its panel and the loops it reads hold at least
+   [least_panels] of them: fewer rows do not repay the copy, and fewer panels
+   are too few for the threads. *)
+let least_rows = 8
+let least_panels = 8
+
+(* The step between the terms of a sum, in bytes, from which reading them in
+   place costs more than the copy. On a performance core of mochi (Core Ultra 5
+   235), products of 64 to 1024 terms took 1.01 to 1.05 times as long staged
+   where their terms lie 512 bytes apart, 0.89 to 1.05 at 1 KiB and 0.7 to 1 at
+   2, whatever their number. *)
+let least_step = 1024
+
+(* The most trips of a sum that reads an operand whose lanes lie apart in place:
+   the gathered tile is as fast there as one of whole vectors, whose
+   accumulators Clang spills in a sum this short. *)
+let gathered_trips = 64
+
+(* Whether a tile reads the operand [o] of a sum over [summed] apart along the
+   lanes [vector]. An access reads them at unit stride while the terms of the
+   sum lie at least [least_step] bytes apart, or at no unit stride: then it
+   gathers them by transposes if it reads the sum at unit stride, which repays
+   the copy past [gathered_trips], and lane by lane if not, which always does.
+   The lanes of a padded axis lie apart however it is stored: each is clamped to
+   the last real one. *)
+let reads_apart ~vector ~summed o =
+  let trips = points (List.filter (fun r -> not (is_lane r)) summed) in
+  let apart x =
+    let ts = terms (get_idx (nth x 1)) in
+    let adjacent r =
+      List.exists (function 1, Some t -> t == r | _ -> false) ts
+    in
+    let step (c, t) =
+      match t with
+      | Some t when List.exists (fun r -> reads r t) summed ->
+          Some (Int.abs c * Dtype.itemsize (dtype x))
+      | _ -> None
+    in
+    if adjacent vector then
+      let steps = List.filter_map step ts in
+      steps <> [] && List.for_all (fun s -> s >= least_step) steps
+    else trips > gathered_trips || not (List.exists adjacent summed)
+  in
+  trips > 1
+  && List.exists
+       (fun x -> is Op.Index x && reads vector x && apart x)
+       (toposort ~calls:Skip o)
+
 (* The operand [value] of a sum over [summed], in a kernel of output loops
-   [loops] whose sums compute [vector], if it is {!decoded} and several row
-   tiles read a panel of it. The [vector] is the panel's fastest range, so that
-   a step of the sum reads whole vectors. *)
-let operand ~loops ~vector ~summed value =
+   [loops] whose sums compute [vector], if a panel of it repays its copy. The
+   [vector] is the panel's fastest range, so that a step of the sum reads whole
+   vectors. *)
+let operand (ren : Renderer.t) ~loops ~vector ~summed value =
   let outer, rows = List.partition (fun r -> reads r value) loops in
+  let decoded = decoded value and itemsize = Dtype.itemsize (dtype value) in
+  let fills_register v =
+    match ren.registers with
+    | Some file -> extent v * itemsize >= file.bytes
+    | None -> false
+  in
+  let repays =
+    match vector with
+    | _ when decoded -> points rows > 1
+    | Some vector ->
+        fills_register vector
+        && points rows >= least_rows
+        && points outer >= least_panels
+        && reads_apart ~vector ~summed value
+    | None -> false
+  in
   let place r =
     if not (is_lane r) then 0
     else if Option.fold ~none:false ~some:(( == ) r) vector then 2
@@ -1774,21 +1840,20 @@ let operand ~loops ~vector ~summed value =
     |> List.stable_sort (fun a b -> Int.compare (place a) (place b))
   in
   let spanned r = constant_bound r && (is_lane r || List.memq r summed) in
-  if
-    decoded value
-    && points rows > 1
-    && inner <> [] && List.for_all spanned inner
-  then
-    let bytes = points inner * Dtype.itemsize (dtype value) in
-    Some { value; outer; rows; inner; bytes }
+  if repays && inner <> [] && List.for_all spanned inner then
+    Some { value; decoded; outer; rows; inner; bytes = points inner * itemsize }
   else None
 
 (* The operands of [operands] staged, beside [held] bytes of registers in a
-   frame of [frame]: as they fit, a larger panel before a smaller. The first
-   sets the order of the output loops, so the others read no loop it does
-   not. *)
+   frame of [frame]: as they fit, a decoded one before any other, since a decode
+   costs more than a load, and a larger panel before a smaller. The first sets
+   the order of the output loops, so the others read no loop it does not. *)
 let choose ~frame ~held operands =
-  let before a b = Int.compare b.bytes a.bytes in
+  let before a b =
+    match Bool.compare b.decoded a.decoded with
+    | 0 -> Int.compare b.bytes a.bytes
+    | order -> order
+  in
   let joins o = function
     | [] -> true
     | first :: _ as staged ->
@@ -1832,24 +1897,29 @@ let panel sink { value; inner; _ } =
 (* A launch's loop holds at least [launch_groups] groups of row tiles where it
    can, so that the last of them keeps the launch waiting for at most that share
    of it. A group of [group_rows] row tiles has repaid its panels' copies, and a
-   larger one only shares the rows among fewer cores; one of fewer than
-   [decoded_rows] does not repay them. *)
+   larger one only shares the rows among fewer cores. A group of decoded panels
+   alone holds at least [decoded_rows], and one with a plain panel
+   {!least_rows}. *)
 let launch_groups = 64
 let group_rows = 128
 let decoded_rows = 4
 
-(* [sink] with the output loops of its panels, [outer] and then [rows], run as
-   one loop [c] over each trip of [outer] and each group of trips of [rows],
-   which a launch splits, and a serial one [i] over the trips of a group: the
-   trip [c / groups] of [outer], and the trip [i] of the group [c mod groups].
-   The groups differ by at most one trip, the longer ones first. *)
-let grouped sink ~outer ~rows =
+(* [sink] with the output loops of its panels [staged], [outer] and then [rows],
+   run as one loop [c] over each trip of [outer] and each group of trips of
+   [rows], which a launch splits, and a serial one [i] over the trips of a
+   group: the trip [c / groups] of [outer], and the trip [i] of the group [c mod
+   groups]. The groups differ by at most one trip, the longer ones first. *)
+let grouped sink ~outer ~rows ~staged =
   let columns = points outer and tiles = points rows in
+  let least =
+    if List.for_all (fun o -> o.decoded) staged then decoded_rows
+    else least_rows
+  in
   let groups =
     max
       (Helpers.ceildiv launch_groups columns)
       (Helpers.ceildiv tiles group_rows)
-    |> min (tiles / decoded_rows)
+    |> min (tiles / least)
     |> max 1
   in
   let size = tiles / groups and longer = tiles mod groups in
@@ -1881,7 +1951,8 @@ let reg_bytes sink =
     (0, 0)
     (toposort ~calls:Skip sink)
 
-(* The operands [sink] stages on [ren], none but on the host. *)
+(* The operands of [sink] that repay a panel on [ren], none but on the host, and
+   those staged. *)
 let host_panels (ren : Renderer.t) sink =
   match ren.private_max with
   | Some frame when Setting.value Setting.stage && ren.target.device = "CPU" ->
@@ -1891,19 +1962,26 @@ let host_panels (ren : Renderer.t) sink =
         by_axis (List.filter (fun r -> axis_type r = Axis_type.Weak) outputs)
       and vector = widest (List.filter is_lane outputs) in
       let of_product (m, summed) =
-        List.filter_map (operand ~loops ~vector ~summed) (src m)
+        List.filter_map (operand ren ~loops ~vector ~summed) (src m)
       in
-      if nested all loops then
-        List.concat_map of_product (products all)
-        |> choose ~frame ~held:(fst (reg_bytes sink))
-      else []
-  | _ -> []
+      let operands =
+        if nested all loops then List.concat_map of_product (products all)
+        else []
+      in
+      (operands, choose ~frame ~held:(fst (reg_bytes sink)) operands)
+  | _ -> ([], [])
 
 let panels ren sink =
-  match host_panels ren sink with
+  match snd (host_panels ren sink) with
   | [] -> sink
   | { outer; rows; _ } :: _ as staged ->
-      grouped (List.fold_left panel sink staged) ~outer ~rows
+      grouped (List.fold_left panel sink staged) ~outer ~rows ~staged
+
+let packs ren sink =
+  let operands, staged = host_panels ren sink in
+  let plain = List.filter (fun o -> not o.decoded) in
+  plain staged <> []
+  && List.for_all (fun o -> o.bytes <= panel_bytes) (plain operands)
 
 let check_frame (ren : Renderer.t) sink =
   match ren.private_max with

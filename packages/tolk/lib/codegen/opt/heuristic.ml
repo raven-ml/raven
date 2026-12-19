@@ -1212,8 +1212,8 @@ let padded_to_four ~waste k axis = pads_to ~waste k axis 4
    The upcasts of its loop, latest first, each as the range it split, the upcast
    range it made and its amount: what a split leaves of a range keeps its axis
    id, and one that takes the whole range leaves none. *)
-let upcast_more ~waste ~four_first k =
-  if budgeted k then upcast_contiguous k;
+let upcast_more ~packed ~waste ~four_first k =
+  if budgeted k then upcast_contiguous ~packed k;
   let rec loop upcasted =
     let upcasted_axis = List.map (fun (axis, _, _) -> axis) upcasted in
     if budgeted k || (enough_work k && holds Sint.(K.upcast_size k < Int 32))
@@ -2391,8 +2391,9 @@ let kernel_row c ast =
       row c (List.tl (src (nth st 0))) (nth st 1)
   | _ -> None
 
-(* The rules for a kernel that is not streamed and takes no tensor core. *)
-let general ~core_threads k =
+(* The rules for a kernel that is not streamed and takes no tensor core, the
+   host's tile laid out for operands read from panels if [packed]. *)
+let laid_out ~packed ~core_threads k =
   (* make a copy so it does not mutate the input *)
   let k = K.copy k in
   if on_host k then
@@ -2415,7 +2416,7 @@ let general ~core_threads k =
          each on a copy of [k]. *)
       let layout ~waste k =
         let four_first = four_first ~waste ~core_threads k in
-        (k, block ~waste k (upcast_more ~waste ~four_first k))
+        (k, block ~waste k (upcast_more ~packed ~waste ~four_first k))
       in
       let k, blocking =
         if not ((K.ren k).has_local && narrow k) then layout ~waste:no_waste k
@@ -2456,6 +2457,16 @@ let general ~core_threads k =
           if (K.ren k).has_local then locals ?blocked k;
           k
   end
+
+(* On the host a contraction takes the tile of whole vectors where panels then
+   serve it ({!Stage.packs}): their lanes lie together, however their operands'
+   do. *)
+let general ~core_threads k =
+  let tile ~packed = laid_out ~packed ~core_threads k in
+  if not (budgeted k && Option.is_some (contraction k)) then tile ~packed:false
+  else
+    let k = tile ~packed:true in
+    if Stage.packs (K.ren k) (K.ast k) then k else tile ~packed:false
 
 let hand_coded_with ~core_threads k =
   (* A range of no trip leaves no work to share among lanes or threads, and the

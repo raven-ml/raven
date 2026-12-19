@@ -3654,6 +3654,283 @@ let decoded_values =
        gen)
     decoded_value
 
+(* Sums of products over matrices
+
+   [c.(b, i, j) = Σ_m Σ_r x_m.(b, i, r) * w_m.(b, r, j)] over [batches] batches
+   of [rows] rows, each [w_m] a matrix a batch of [terms] by [columns], in the
+   type [stored], in the [order] [[in; out]] or [[out; in]]. The rest is
+   float32, or float64 beside a matrix of it. *)
+
+type matrix = { stored : Dtype.t; order : [ `In_out | `Out_in ]; terms : int }
+type sums = { batches : int; rows : int; columns : int; matrices : matrix list }
+
+let summed_type p =
+  if List.exists (fun m -> m.stored = Dtype.Float64) p.matrices then
+    Dtype.Float64
+  else Float32
+
+let plain_kernel ?opts_to_apply p =
+  let open Ops.O in
+  let dt = summed_type p in
+  let param dt slot n = Shape.param ~shape:[ Ops.Int n ] slot dt in
+  let b = Ops.range ~axis_type:Weak (Int p.batches) [ 0 ]
+  and i = Ops.range ~axis_type:Weak (Int p.rows) [ 1 ]
+  and j = Ops.range ~axis_type:Weak (Int p.columns) [ 2 ] in
+  let row = (b * int p.rows) + i in
+  let rows = Stdlib.(p.batches * p.rows) in
+  let product m { stored; order; terms } =
+    let r = Ops.range ~axis_type:Weak (Int terms) [ Stdlib.(m + 3) ] in
+    let x = param dt Stdlib.((2 * m) + 1) Stdlib.(rows * terms)
+    and w =
+      param stored Stdlib.((2 * m) + 2) Stdlib.(p.batches * terms * p.columns)
+    in
+    let at =
+      match order with
+      | `In_out -> (r * int p.columns) + j
+      | `Out_in -> (j * int terms) + r
+    in
+    let batch = b * int Stdlib.(terms * p.columns) in
+    let weight = Ops.index w [ batch + at ] in
+    let weight = if stored = dt then weight else Ops.cast weight dt in
+    Ops.reduce (Ops.index x [ (row * int terms) + r ] * weight) Add [ r ]
+  in
+  let products = List.mapi product p.matrices in
+  let sum = List.fold_left ( + ) (List.hd products) (List.tl products) in
+  let c = param dt 0 Stdlib.(rows * p.columns) in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ?opts_to_apply ())
+    [
+      Ops.end_
+        (Ops.store (Ops.index c [ (row * int p.columns) + j ]) sum)
+        [ b; i; j ];
+    ]
+
+(* The panels [prg] stores: its buffers of registers stored where a loop says,
+   as a tile's totals are not. *)
+let panels prg =
+  let panel u =
+    let at = Ops.nth u 0 in
+    Ops.addrspace at = Some Dtype.Reg
+    && List.exists (is Range) (Ops.toposort ~calls:Skip (Ops.nth at 1))
+  in
+  List.filter (fun u -> is Store u && panel u) (instrs prg)
+  |> List.map (fun u -> slot (Ops.buf_uop (Ops.nth u 0)))
+  |> List.sort_uniq compare
+
+(* Floats of any mantissa, but a bfloat16's: the products and the sums round. *)
+let plain_inputs seed p =
+  let st = Random.State.make [| seed |] in
+  let value dt =
+    let x = Random.State.float st 2. -. 1. in
+    match dt with
+    | Dtype.Float64 -> `Float x
+    | Dtype.Bfloat16 -> `Float (Float.ldexp (Float.round (x *. 128.)) (-7))
+    | _ -> `Float (Int32.float_of_bits (Int32.bits_of_float x))
+  in
+  let inputs m { stored; terms; _ } =
+    [
+      ( (2 * m) + 1,
+        Array.init (p.batches * p.rows * terms) (fun _ -> value (summed_type p))
+      );
+      ( (2 * m) + 2,
+        Array.init (p.batches * terms * p.columns) (fun _ -> value stored) );
+    ]
+  in
+  List.concat (List.mapi inputs p.matrices)
+
+let with_stage staged f = Setting.context Setting.[ B (stage, staged) ] f
+
+(* The host's renderer for a register file of [count] registers of [bytes]
+   bytes: what it compiles the host runs, whatever its own registers. *)
+let host_for (count, bytes) =
+  rebuilt ~name:"host" ~has_shared:false ~registers:{ Renderer.count; bytes }
+    (Lazy.force host)
+
+(* Tiles of 4 rows by [lanes] columns, each padded to them. A single batch is no
+   axis. *)
+let tiles_of lanes p =
+  let first = if p.batches = 1 then 0 else 1 in
+  let split axis n amount =
+    (if n mod amount = 0 then [] else [ Opt.Padto { axis; amount } ])
+    @ [ Opt.Split { axis; amount; target = Upcast; top = false } ]
+  in
+  split (first + 1) p.columns lanes @ split first p.rows 4
+
+(* Where its operands are staged, a kernel of [p] has the bits of the same
+   optimisations unstaged: those the hand-coded rules choose, or tiles of
+   [lanes] columns. The rules' kernel has the bits of the one they choose
+   without staging, too. *)
+let plain_bits (p, file, lanes, seed) =
+  let r = host_for file in
+  let lowered staged k = with_stage staged (fun () -> Codegen.linearize k r) in
+  let given = Option.map (fun lanes -> tiles_of lanes p) lanes in
+  let plan = lowered true (plain_kernel ?opts_to_apply:given p) in
+  let opts_to_apply =
+    match Ops.arg (Ops.nth plan 0) with
+    | Kernel k -> k.applied_opts
+    | _ -> fail "a program holds no kernel"
+  in
+  let held = panels plan <> [] in
+  let a_matrix f = List.exists f p.matrices in
+  cover "staged, stored [in; out]"
+    (held && a_matrix (fun m -> m.order = `In_out));
+  cover "staged, stored [out; in]"
+    (held && a_matrix (fun m -> m.order = `Out_in));
+  cover "staged, 4 does not divide the terms"
+    (held && a_matrix (fun m -> m.terms mod 4 <> 0));
+  cover "staged, 4 does not divide the rows" (held && p.rows mod 4 <> 0);
+  cover "staged in batches" (held && p.batches > 1);
+  cover "staged, two sums" (held && List.length p.matrices > 1);
+  cover "staged in float64" (held && summed_type p = Float64);
+  cover "staged in a given tile" (held && lanes <> None);
+  cover "staged for 32 registers" (held && fst file = 32);
+  cover "in place" (not held);
+  let inputs = plain_inputs seed p in
+  let run prg = List.assoc 0 (Run.on_host (Codegen.compile prg r) inputs) in
+  let bits = run plan in
+  equal (array Dtypes.value) ~msg:"the same optimisations, unstaged"
+    (run (lowered false (plain_kernel ~opts_to_apply p)))
+    bits;
+  if lanes = None then
+    equal (array Dtypes.value) ~msg:"the rules' choice without staging"
+      (run (lowered false (plain_kernel p)))
+      bits
+
+let pp_sums ppf p =
+  Format.fprintf ppf "%d of %d rows by %d columns:" p.batches p.rows p.columns;
+  List.iter
+    (fun m ->
+      Format.fprintf ppf " %d terms of %a stored %s" m.terms Dtype.pp m.stored
+        (match m.order with `In_out -> "[in; out]" | `Out_in -> "[out; in]"))
+    p.matrices
+
+let sums ?(batches = 1) rows columns matrices =
+  let matrix (stored, order, terms) = { stored; order; terms } in
+  { batches; rows; columns; matrices = List.map matrix matrices }
+
+let plain_law =
+  let gen =
+    let open Gen in
+    let order = of_list [ `In_out; `Out_in ] in
+    let+ stored = of_list Dtype.[ Float32; Float32; Float64; Bfloat16 ]
+    and+ first = order
+    and+ second = option order
+    and+ batches = of_list [ 1; 1; 2 ]
+    and+ rows = int_range 1 70
+    and+ terms = int_range 2 700
+    and+ short = int_range 2 100
+    and+ columns = int_range 8 300
+    and+ file = of_list [ (16, 32); (16, 32); (32, 16); (32, 64) ]
+    and+ lanes = of_list [ None; None; Some 8; Some 16 ]
+    and+ seed = int_range 0 1_000_000 in
+    let second =
+      List.map (fun o -> (stored, o, short)) (Option.to_list second)
+    in
+    ( sums ~batches rows columns ((stored, first, terms) :: second),
+      file,
+      (* A single row is no axis to tile. *)
+      (if rows = 1 then None else lanes),
+      seed )
+  in
+  let avx = (16, 32) and f32 order terms = (Dtype.Float32, order, terms) in
+  prop ~count:12
+    ~examples:
+      [
+        (sums 64 256 [ f32 `In_out 512 ], avx, None, 1);
+        (sums 35 256 [ f32 `In_out 301 ], (32, 64), None, 2);
+        ( sums ~batches:2 33 130 [ f32 `In_out 512; f32 `In_out 12 ],
+          avx,
+          None,
+          3 );
+        (sums 64 128 [ f32 `Out_in 512 ], avx, None, 4);
+        ( sums ~batches:2 37 144 [ f32 `Out_in 303; f32 `Out_in 12 ],
+          avx,
+          None,
+          5 );
+        (sums 64 64 [ f32 `Out_in 128 ], avx, None, 6);
+        (sums 5 64 [ f32 `In_out 64; f32 `In_out 12 ], avx, None, 7);
+        (sums 33 256 [ (Float64, `In_out, 130) ], avx, None, 8);
+        (sums 41 136 [ (Bfloat16, `Out_in, 300) ], (32, 16), Some 8, 9);
+        (sums 64 512 [ f32 `In_out 300; f32 `Out_in 290 ], avx, Some 16, 10);
+      ]
+    "on the host a product whose plain operand is staged computes the bits \
+     unstaged"
+    (Gen.with_pp
+       (fun ppf (p, (count, bytes), lanes, seed) ->
+         Format.fprintf ppf "%a, for %d registers of %d bytes%s, seed %d"
+           pp_sums p count bytes
+           (match lanes with
+           | None -> ""
+           | Some n -> Printf.sprintf " in tiles of 4 by %d" n)
+           seed)
+       gen)
+    plain_bits
+
+(* What repays a copy of a plain operand: 8 row tiles, 8 panels and a matrix
+   read apart. *)
+let plain_staged =
+  let f32 order terms = (Dtype.Float32, order, terms) in
+  cases "on the host a plain operand is staged where vectors read it apart"
+    ~id:fst
+    [
+      ("terms 1 KiB apart", (sums 64 256 [ f32 `In_out 512 ], 1));
+      ("terms 960 bytes apart", (sums 64 240 [ f32 `In_out 1024 ], 0));
+      ("few terms 1 KiB apart", (sums 64 256 [ f32 `In_out 64 ], 1));
+      ("columns that 16 does not divide", (sums 64 130 [ f32 `In_out 64 ], 1));
+      ( "more than 256 terms stored [out; in]",
+        (sums 64 128 [ f32 `Out_in 260 ], 1) );
+      ("256 terms", (sums 64 128 [ f32 `Out_in 256 ], 0));
+      ("7 row tiles", (sums 28 256 [ f32 `In_out 512 ], 0));
+      ("8 panels of 8 columns", (sums 64 64 [ f32 `Out_in 512 ], 1));
+      ("7 panels", (sums 64 56 [ f32 `Out_in 512 ], 0));
+      ("a panel past 64 KiB", (sums 64 256 [ f32 `In_out 1028 ], 0));
+      ( "two, one of a panel that 8 columns fit, not 16",
+        (sums 64 512 [ f32 `In_out 300; f32 `Out_in 2048 ], 2) );
+      ( "a panel that 8 columns fit, not 16",
+        (sums 64 128 [ f32 `Out_in 2048 ], 1) );
+      ( "two that fit together",
+        (sums 64 512 [ f32 `In_out 512; f32 `In_out 480 ], 2) );
+      ( "two that fit apart",
+        (sums 64 512 [ f32 `In_out 1024; f32 `In_out 1024 ], 1) );
+      ( "beside one whose panel passes 64 KiB",
+        (sums 64 256 [ f32 `In_out 512; f32 `In_out 1028 ], 1) );
+      ( "rows read by lanes as many as the columns'",
+        (sums 303 160 [ f32 `In_out 494; f32 `Out_in 57 ], 0) );
+    ]
+    (fun (_, (p, staged)) ->
+      let prg =
+        with_stage true @@ fun () ->
+        Codegen.linearize (plain_kernel p) (host_file (16, 32))
+      in
+      equal int staged (List.length (panels prg)))
+
+(* A step of a sum that took its vector's lanes from several vectors of a panel
+   would stack them out of their order; a fill transposes its columns two
+   vectors at a time. *)
+let whole_vectors =
+  let f32 order terms = (Dtype.Float32, order, terms) in
+  cases "on the host each step of a sum reads whole vectors of its panel"
+    ~id:fst
+    [
+      ("stored [in; out]", (sums 64 512 [ f32 `In_out 512 ], 1));
+      ("stored [out; in]", (sums 64 128 [ f32 `Out_in 512 ], 1));
+      ("two of one size", (sums 64 512 [ f32 `In_out 512; f32 `In_out 512 ], 2));
+      ( "the shorter first",
+        (sums 64 512 [ f32 `In_out 480; f32 `In_out 512 ], 2) );
+      ("the shorter last", (sums 64 512 [ f32 `In_out 512; f32 `In_out 480 ], 2));
+      ("of two orders", (sums 64 512 [ f32 `In_out 512; f32 `Out_in 512 ], 2));
+      ( "beside decoded codes",
+        (sums 64 512 [ (Int8, `In_out, 256); f32 `In_out 512 ], 2) );
+    ]
+    (fun (_, (p, staged)) ->
+      let prg =
+        with_stage true @@ fun () ->
+        Codegen.linearize (plain_kernel p) (host_file (16, 32))
+      in
+      equal ~msg:"panels" int staged (List.length (panels prg));
+      equal ~msg:"stacks of lanes of more than two vectors" int 0
+        (List.length (List.filter Uops.gathered (instrs prg))))
+
 (* Sources *)
 
 let rendered p file =
@@ -3797,7 +4074,7 @@ let () =
            ];
          group "layout" layout_laws;
          group "decoded" decoded_kinds;
-         group "decodes"
+         group "panels"
            [
              decoded_law;
              decoded_shared;
@@ -3809,6 +4086,9 @@ let () =
              panels_bounded;
              decoded_loads;
              decoded_values;
+             plain_law;
+             plain_staged;
+             whole_vectors;
            ];
          sources;
        ])

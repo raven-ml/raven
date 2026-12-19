@@ -888,6 +888,14 @@ let jit_rows () =
   and wide_b = between f32 80 (-1.) 1. [| 300; 512 |] in
   let linear_x = between f32 63 (-1.) 1. [| 3328; 440 |]
   and linear_w = between f32 64 (-1.) 1. [| 1792; 440 |] in
+  let narrow_x = between f32 81 (-1.) 1. [| 1024; 440 |]
+  and narrow_w = between f32 82 (-1.) 1. [| 128; 440 |] in
+  let few_a = between f32 83 (-1.) 1. [| 64; 1024 |]
+  and few_b = between f32 84 (-1.) 1. [| 1024; 128 |] in
+  let linear () =
+    let pattern = Nx.Pattern.v "x i, o i -> x o | i" in
+    Rune.jit (pair_fn ()) (fun x w -> Nx.contract Nx.float32 pattern x w)
+  in
   let exp_x = between f32 65 (-1.) 1. [| 8; 4096 |]
   and exp_m = between f32 66 (-1.) 1. [| 4096; 512 |] in
   let narrow dt x = host (Nx.cast dt x) in
@@ -1081,14 +1089,20 @@ let jit_rows () =
     warm "matmul-f32-256x300x512"
       (fun () -> Rune.jit (pair_fn ()) Nx.matmul)
       (fun f -> synced (f wide_a wide_b));
+    (* 64 rows by a matrix whose terms lie 512 bytes apart: the host reads it in
+       place, since a panel of it would not repay its copy. *)
+    warm "matmul-f32-64x1024x128"
+      (fun () -> Rune.jit (pair_fn ()) Nx.matmul)
+      (fun f -> synced (f few_a few_b));
     (* A linear layer's product as Kaun.Linear computes it, its weight stored
        [out; in]: 3328 rows of 440 inputs to 1792 outputs, TESSERA's medium
        student's feed-forward layer. *)
-    warm "linear-float32-3328x440-to-1792"
-      (fun () ->
-        let pattern = Nx.Pattern.v "x i, o i -> x o | i" in
-        Rune.jit (pair_fn ()) (fun x w -> Nx.contract Nx.float32 pattern x w))
-      (fun f -> synced (f linear_x linear_w));
+    warm "linear-float32-3328x440-to-1792" linear (fun f ->
+        synced (f linear_x linear_w));
+    (* Few outputs, whose weight the host packs in 8 panels: the cores share
+       groups of rows of each. *)
+    warm "linear-float32-1024x440-to-128" linear (fun f ->
+        synced (f narrow_x narrow_w));
     (* A mixture of experts' product, 16 tokens of 4 ids each through 32
        MXFP4 experts of 256 by 256, compiled: each row contracts with its own
        expert's matrix alone. *)

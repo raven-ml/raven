@@ -346,10 +346,18 @@
     accesses do not read the largest that fits beside it. The upcasts by 3 or 4
     follow while they fit, whatever the lanes; when none is left, one more, by
     2, of an output axis that an access reading a reduce axis does not index,
-    while it fits. The unroll takes what fits while the lanes upcast fill fewer
-    registers than the target has, and next to a wholly unrolled axis of at most
-    3, unrolls the next reduce axis by the largest power of two that keeps the
-    unrolled lanes within a vector of the reduce's type.
+    while it fits.
+
+    A contraction is first laid out for a panel: its stored axis is padded to
+    and takes a vector, read apart or not, and the output axis its accesses do
+    not read the largest power of two that fits beside it, 4 rows by 16 float32
+    columns on AVX2. It keeps that layout where panels then serve it
+    ({!Stage.packs}).
+
+    The unroll takes what fits while the lanes upcast fill fewer registers than
+    the target has, and next to a wholly unrolled axis of at most 3, unrolls the
+    next reduce axis by the largest power of two that keeps the unrolled lanes
+    within a vector of the reduce's type.
 
     On a host that knows its registers, where the last unrollable axis is a
     sum's that does not run at once with the kernel's contraction

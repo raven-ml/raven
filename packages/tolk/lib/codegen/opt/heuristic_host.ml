@@ -723,7 +723,7 @@ let padded ~within k axis m =
         ignore (K.apply_opt k (Opt.Padto { axis; amount = m }))
   | _ -> ()
 
-let upcast_contiguous k =
+let upcast_contiguous ~packed k =
   match (stored_contiguous k, registers k) with
   | None, _ | _, None -> ()
   | Some (axis, gathering), Some file -> (
@@ -741,9 +741,20 @@ let upcast_contiguous k =
          accesses do not read, or read only as a quotient by [d], as a block of
          [d] routed rows reads its expert's matrix, by the largest power of two
          that fits and divides each [d], as BLIS's micro-tile holds [mr] rows of
-         [nr] lanes. *)
-      let lanes =
-        if gathering = [] then host_vector_bytes / bytes else file.bytes / bytes
+         [nr] lanes.
+
+         Read from a panel, whose lanes lie together however its operand's do,
+         the axis takes a vector, and the rows the output axis that no operand
+         along it reads. *)
+      let vector = host_vector_bytes / bytes in
+      let sharing, lanes, multiple =
+        if packed then
+          let stored = stored_addresses k and r = List.nth (K.rngs k) axis in
+          let operand b = reads r b && not (List.memq b stored) in
+          (List.filter operand (K.bufs k), vector, vector)
+        else
+          let lanes = if gathering = [] then vector else file.bytes / bytes in
+          (gathering, lanes, 16 / bytes)
       in
       let rows =
         List.filter_map
@@ -752,10 +763,10 @@ let upcast_contiguous k =
             let runs =
               List.filter_map
                 (fun b -> if reads r b then Some (run (idx b) r) else None)
-                gathering
+                sharing
             in
             if
-              gathering = [] || a = axis
+              sharing = [] || a = axis
               || List.exists (Bigint.equal Bigint.one) runs
             then None
             else Some (r, runs))
@@ -771,11 +782,15 @@ let upcast_contiguous k =
          AVX2's): on fudge, x [3328; 440] by 110, 50, 22 and 6 outputs ran 1.6
          to 2.7 times as fast padded to 4 floats, by 9 and 25, odd, 1.2 to 1.5
          times, while padding 36, 44 or 100, runs of 4 already, to 8 ran no
-         faster. The padded lanes are computed and never stored. *)
+         faster. The padded lanes are computed and never stored. Read from a
+         panel, the axis is padded to whole vectors: one thread of mochi ran 12
+         products of 40 to 512 rows by 132 to 1000 columns that 16 does not
+         divide in 0.94 of the time of the shorter runs. *)
       (if sums_products k then
-         let quad = max 1 (16 / bytes) and num, den = pad_waste in
-         padded k axis quad ~within:(fun n up ->
-             n > quad && (up - n) * den <= n * num));
+         (* A sum of weak integers counts more bytes a value than a vector. *)
+         let multiple = max 1 multiple and num, den = pad_waste in
+         padded k axis multiple ~within:(fun n up ->
+             n > multiple && (up - n) * den <= n * num));
       tile_split k axis
         (pow2s_within (min lanes split_lanes))
         ~keep:(fun n -> within_file ~upcast:(axis, n) k);

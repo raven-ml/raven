@@ -5661,7 +5661,7 @@ into D183, which holds its rule, its reason and its pins.
   case), `› without known registers, byte loads stay apart, on` (every case) and `›
   without vectors of eight halves or known registers, eight halves are two loads
   of four`, and its kernels' goldens for SSE's 16 bytes; the Stage suite's
-  `decodes › on the host a decoded product loads its codes a register at a time`
+  `panels › on the host a decoded product loads its codes a register at a time`
   and `› on the host a decoded product computes the product of the decoded
   codes`; the tolk bench's `host/*/heuristic` rows and kaun's
   `Quant/host/mxfp4-product-1-token` and `Quant/host/routed-product-1-tokens` on
@@ -5714,8 +5714,9 @@ into D183, which holds its rule, its reason and its pins.
   multiple of it: padded to a multiple of it, they take tiles of 8 rows on
   AVX2 where they took 3, 2 or 1 rows that 4 does not divide (57 rows to 64,
   7 to 8, 17 to 24) and 4 rows by 16 columns that it does (12 to 16); 3 rows,
-  half a tile, take one pass already and are left. A padded row's loads
-  read the last real row (D502). When
+  half a tile, take one pass already and are left. A tile laid out for a panel
+  (D348) fills a vector whether its columns are gathered or not. A padded
+  row's loads read the last real row (D502). When
   the last reduce axis is at most 3 and wholly unrolled and the next one is
   larger than 3, the next is unrolled by the largest power of two that
   divides it and keeps the unrolled lanes within 64 bytes of the reduce's
@@ -7856,15 +7857,16 @@ folded to another value.
   Symbolic suite's `identities › x // x is 1 where x's bounds hold no 0` and
   `› a committed x // x stays where x's bounds hold 0`.
 
-## D348. On the host, a decoded operand is decoded once for a group of row tiles
+## D348. On the host, a product reads its operand from a panel that row tiles share
 
 - **tinygrad:** none: no pass stages an operand on the host, and
   `codegen/opt/heuristic.py` `hand_coded_optimizations` shares a decoded value
   only between the rows a tile upcasts; `codegen/late/linearizer.py` nests a
   kernel's output loops in the order of their axes.
 - **tolk:** `Stage.panels` (`Stage.operand`, `Stage.choose`, `Stage.panel`,
-  `Stage.grouped`), `Stage.panel_bytes` and `Stage.decoded` (moved from
-  `Heuristic`);
+  `Stage.grouped`), `Stage.panel_bytes`, `Stage.reads_apart` and
+  `Stage.decoded` (moved from `Heuristic`); `Stage.packs` and
+  `Heuristic.general`, which asks it, with `Heuristic_host.upcast_contiguous`;
   `Stage.check_frame`, `Renderer.host_stack` and `Renderer.t.private_max`;
   `Codegen.full_rewrite_to_sink`, which runs them after `Stage.operands`, on
   a search's candidates too (D489); `Setting.stage`.
@@ -7876,11 +7878,11 @@ folded to another value.
   KiB of values: its values over those ranges, its panel, go into a buffer of
   the register address space: a loop over fresh copies of the sum's ranges,
   the lanes upcast, stores them, and the product reads them back after it. The
-  largest panel stages first, then the largest of the rest that read no output
-  loop it does not, while the kernel's panels, with its other register
-  storage, fit a thread's frame, 96 KiB on the host; of panels alike, the
-  first decoded operand's in the kernel's order; an operand past that is
-  decoded in each row tile.
+  largest panel stages first, a decoded operand's before any other, then the
+  largest of the rest that read no output loop it does not, while the kernel's
+  panels, with its other register storage, fit a thread's frame, 96 KiB on the
+  host; of panels alike, the first operand's in the kernel's order; an operand
+  past that is read in each row tile.
   - **Order.** The lanes the sums compute as vectors (D141's run, the widest
     output lanes) are the panel's fastest, so a step of the sum loads whole
     vectors of it.
@@ -7888,8 +7890,21 @@ folded to another value.
     those the first panel reads and the groups of the trips of the others, the
     row tiles, and a serial range over a group's row tiles. D80's launch splits
     the first. With s trips that the panel reads and t row tiles, a trip has max
-    ⌈64 / s⌉ ⌈t / 128⌉ groups, as many as leave each at least 4 row tiles.
-    Groups differ by at most one row tile.
+    ⌈64 / s⌉ ⌈t / 128⌉ groups, as many as leave each at least 4 row tiles, or 8
+    where a plain operand is staged. Groups differ by at most one row tile.
+  - **Plain operands.** One that is not decoded is staged as well where at least
+    8 row tiles read its panel, the output loops it reads hold at least 8
+    panels, and the sums' vectors fill a register and read it apart, in a sum of
+    several trips: at unit stride along their lanes, its terms at least 1 KiB
+    apart, as a wide matrix stored [in; out]; at unit stride along the sum, of
+    more than 64 trips, as one stored [out; in]; or along neither, as where the
+    lanes' axis is padded, whose lanes are clamped one by one.
+  - **Tile.** The heuristic first lays a host contraction out for a panel: the
+    stored axis padded to and upcast by a vector of 64 bytes, gathered or not,
+    and the rows padded to and upcast by what fits beside it, 4 by 16 float32 on
+    AVX2. It keeps that tile where a plain operand is then staged and none is
+    left in place whose panel alone passes 64 KiB, else D188's, where a panel of
+    fewer columns may fit.
 
   The goldens run with `STAGE=0`, as for D262, and do not move.
 - **Reason:** (d): D92's tile shares a decode between the rows it upcasts, 8 on
@@ -7929,7 +7944,37 @@ folded to another value.
     the decode of every column; a group is one thread's panel. 64 groups keep
     the last of them to 1/64 of the launch, 128 row tiles repay a copy to
     within 3%, and a floor of 8 row tiles in place of 4 left products of one
-    panel on one thread (64 by 1024 by 8 MXFP4 at 14 threads: 1.24 times).
+    decoded panel on one thread (64 by 1024 by 8 MXFP4 at 14 threads: 1.24
+    times). A plain panel repays its copy from 8: 64 x 1024 x 128 took 1.18
+    times as long as in place in groups of 4, and 1.05 in groups of 8.
+  - A plain matrix read in place costs a gather of every column a tile, or a
+    step across memory for each term. On mochi at one thread, best of
+    interleaved calls, a 1024 x 1024 x 1024 float32 product takes 16.9 ms
+    against 37.8, 3328 x 440 x 1792 by a matrix stored [out; in] 39.1 against
+    43.8, and 1025 x 440 x 512, whose rows took 3, 2 and 1 a tile, 3.3 against
+    9.4. Over 90 random products of 29 to 1200 rows, 33 to 1024 terms and 128 to
+    1500 columns, a quarter beside a second, the geometric mean is 0.73 at one
+    thread, the slowest 1.054, and 0.73 at 14.
+  - The bounds. With 2 row tiles a copy costs up to 1.5 times, from 8 seldom
+    more than 1.1; under 8 panels a launch has too few groups. What a matrix
+    stored [in; out] gains follows the step between its terms, whatever their
+    number: staged, products of 64 to 1024 terms take 1.01 to 1.05 of the time
+    at 512 bytes, 0.89 to 1.05 at 1 KiB and 0.7 to 1 at 2. An efficiency core
+    gains less, 1.03 to 1.07 at 1 KiB, 0.93 to 1.03 at 2 and 0.59 to 0.97 at 4.
+    At 256 terms or fewer of a matrix stored [out; in], Clang spills an
+    accumulator twice a step of the 4 by 16 tile, 1.17 to 1.26 times the
+    gathered 8 by 8. Columns that 16 does not divide are padded to whole
+    vectors, which the panel holds already clamped: products of 64 and 256 rows
+    by 64 to 512 terms by 130 to 1030 columns take 0.46 to 0.69 of the time of
+    runs of 2 to 8.
+  - Beside a second sum, Clang spills one more of the 4 by 16 tile's
+    accumulators at each step: 64 rows by 512 columns over 128 terms and 768
+    took 1.13 times as long staged, and over 768 and 128 0.84.
+  - An operand is staged beside one whose panel does not fit: 64 rows by 512
+    columns over 2048 and 1024 terms stored [in; out] take 0.69 of the time. 512
+    x 512 over 300 terms stored [in; out] and 2048 stored [out; in] take 9.7 ms
+    in D188's tile, whose 8 columns leave both panels room, 16.0 in the wide one
+    and 13.2 in place.
   - The same three quarters of musl's stack is the host's
     `Renderer.t.private_max`, a thread's frame, which a kernel's panels
     share with its other register storage: a loop of lanes (D513) keeps its
@@ -7941,18 +7986,25 @@ folded to another value.
     refuses it.
 - **Pinned by:** the Tolk_engine suite's `loops of lanes › a stage past a
   host kernel's frame is refused` and `› carries past a host kernel's frame
-  lie in rows of storage`; the Stage suite's `decodes`: `on the host a staged
+  lie in rows of storage`; the Stage suite's `panels`: `on the host a staged
   decoded product computes the bits of the same optimisations unstaged`
   (panels staged, refused at one row tile and past 64 KiB), `on the host a
   decoded operand read by several row tiles is decoded at most once for each 4`
   (on files of 16 and 32 registers), `on the host a launch shares the groups of
   row tiles of every panel` (every case), `on the host the groups of a panel
   differ by at most one row tile`, `with staging off, each row tile
-  decodes the codes again`, `on the host a product of codes and a remainder, each staged where
-  its panel fits, computes the bits unstaged`, `on the host each decoded
-  operand of several row tiles is decoded at most once for each 4` and `on the
-  host a kernel's
-  panels take at most 96 KiB together` (every case); on fudge, kaun's
+  decodes the codes again`, `on the host a product of codes and a remainder,
+  each staged where its panel fits, computes the bits unstaged`, `on the host each decoded
+  operand of several row tiles is decoded at most once for each 4`, `on the
+  host a kernel's panels take at most 96 KiB together` (every case), `on the
+  host a product
+  whose plain operand is staged computes the bits unstaged` (against the same
+  optimisations unstaged, and the tile chosen without staging), `on the host a
+  plain operand is staged where vectors read it apart` and `on the host each step
+  of a sum reads whole vectors of its panel` (every case); rune's
+  `Jit/matmul-f32-1024`, `Jit/matmul-f32-64x1024x128`,
+  `Jit/linear-float32-3328x440-to-1792` and
+  `Jit/linear-float32-1024x440-to-128`; on fudge, kaun's
   `Quant/host/mxfp4-product-of-1024-*-bfloat16-tokens`.
 
 ## D345. A store through a broadcast is refused
