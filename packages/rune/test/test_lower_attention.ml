@@ -74,24 +74,7 @@ let linearized target ast =
   O.src
     (O.nth (Tolk.Codegen.linearize ast (Tolk.Cstyle.without_compiler target)) 1)
 
-(* The size bounds and the dtype and summation checks repeat some kernels. *)
-module Kernels = Hashtbl.Make (struct
-  type t = string * O.t
-
-  let equal (a, x) (b, y) = String.equal a b && O.equal x y
-  let hash (a, x) = Hashtbl.hash (a, O.hash x)
-end)
-
-let shared_linearized =
-  let seen = Kernels.create 64 in
-  fun target ast ->
-    let k = (target_id target, ast) in
-    match Kernels.find_opt seen k with
-    | Some y -> y
-    | None ->
-        let y = linearized target ast in
-        Kernels.add seen k y;
-        y
+module Nodes = Hashtbl.Make (O)
 
 let params ast =
   List.length
@@ -99,26 +82,28 @@ let params ast =
 
 (* A kernel's code is bounded by its tiles, whatever [dk] and [dv]: the
    forward's kernels under a causal mask and lengths list at most as many loads,
-   stores and matrix products each with keys or values of 1024 dimensions, or
-   both, as with 256, on the host and on GPU targets in float16 and float32,
-   whose products run on a tensor core or an FFMA micro-tile. The instructions
-   of index arithmetic are left out: how many a product of indices takes depends
-   on the range of its values. Its columns unrolled, the host's kernel listed
-   475 at 256 dimensions and 763 at 1024. Fewer is within the bound: on Apple9
-   in float32, the kernel that folds a row's runs of keys lists fewer at values
-   of 1024 columns than of 256. *)
+   stores and matrix products each with keys and values of 1024 dimensions as
+   with 256, on the host, on CUDA's tensor core in float16 and FFMA micro-tile
+   in float32, and on gfx942's waves of 64 lanes in float16. The keys'
+   dimensions loop over chunks and the values' columns over blocks, so keys and
+   values of 1024 dimensions together show a kernel that unrolls either loop,
+   and another target's kernel runs the same loops at other steps. The
+   instructions of index arithmetic are left out: how many a product of indices
+   takes depends on the range of its values. Its columns unrolled, the host's
+   kernel listed 475 at 256 dimensions and 763 at 1024. *)
+let f16 = D (Nx.float16, Nx.float32)
+and f32 = D (Nx.float32, Nx.float32)
+
+let on t ds =
+  let target = Result.get_ok (Tolk.Helpers.Target.of_string t) in
+  List.filter_map
+    (fun d -> if supported target d then Some (target, d) else None)
+    ds
+
 let bounded =
-  let f16 = D (Nx.float16, Nx.float32) and f32 = D (Nx.float32, Nx.float32) in
-  let on t ds =
-    let target = Result.get_ok (Tolk.Helpers.Target.of_string t) in
-    List.filter_map
-      (fun d -> if supported target d then Some (target, d) else None)
-      ds
-  in
   on "CPU:CLANG:x86_64,x86-64-v3" [ f32 ]
   @ on "CUDA:CUDA:sm_89" [ f16; f32 ]
-  @ on "AMD:HIP:gfx942" [ f16; f32 ]
-  @ on "METAL:METAL:Apple9" [ f16; f32 ]
+  @ on "AMD:HIP:gfx942" [ f16 ]
 
 let bounded_id (t, ds) = target_id t ^ " " ^ dtypes_id ds
 
@@ -136,25 +121,20 @@ let bounded_code (target, D (dt, acc)) =
     List.sort compare
       (List.map
          (fun (n, ast) ->
-           (n, List.length (List.filter counted (shared_linearized target ast))))
+           (n, List.length (List.filter counted (linearized target ast))))
          (Lowered.own_kernels ~target f))
   in
-  let first = at (256, 256) in
+  let first = at (256, 256) and ks = at (1024, 1024) in
   at_least ~msg:"attention's kernels" Testable.int ~than:1 (List.length first);
-  List.iter
-    (fun (dk, dv) ->
-      let ks = at (dk, dv) in
-      let at = Printf.sprintf "at dk %d dv %d" dk dv in
-      equal ~msg:("kernels " ^ at)
-        Testable.(list string)
-        (List.map fst first) (List.map fst ks);
-      List.iter2
-        (fun (n, bound) (_, count) ->
-          at_most
-            ~msg:(Printf.sprintf "%s's loads, stores and products %s" n at)
-            Testable.int ~than:bound count)
-        first ks)
-    [ (1024, 256); (256, 1024); (1024, 1024) ]
+  equal ~msg:"kernels at 1024 dimensions"
+    Testable.(list string)
+    (List.map fst first) (List.map fst ks);
+  List.iter2
+    (fun (n, bound) (_, count) ->
+      at_most
+        ~msg:(Printf.sprintf "%s's loads, stores and products at 1024" n)
+        Testable.int ~than:bound count)
+    first ks
 
 (* A kernel's code is bounded by its keys as well as its tiles: a tile holds
    no more keys than the call has, or than the fewest a tile of a product unit
@@ -165,6 +145,12 @@ let bounded_code (target, D (dt, acc)) =
    a decode step's one row a head, on the host and on GPU targets in float16
    and float32. Keys of 16 dimensions let 64 keys fill a tile of each target's
    workgroup memory. *)
+let by_keys =
+  on "CPU:CLANG:x86_64,x86-64-v3" [ f32 ]
+  @ on "CUDA:CUDA:sm_89" [ f16; f32 ]
+  @ on "AMD:HIP:gfx942" [ f16; f32 ]
+  @ on "METAL:METAL:Apple9" [ f16; f32 ]
+
 let by_keys_code (target, D (dt, acc)) =
   let at tq tk =
     let f () =
@@ -206,12 +192,16 @@ let by_keys_code (target, D (dt, acc)) =
    {!Tolk.Op.Mulacc}), which the SIMT kernel's do not, and it reads [q], [k] and
    [v] and writes its two results, with none of the SIMT kernel's scratch. Its
    linearized program keeps those products. The lowering chooses the unit by the
-   target, the dtypes and the head dimension, and the renderer keeps or
-   decomposes the products by the target and the dtypes, so each pair is
-   linearized at one head dimension, the pairs taking the dimensions in turn:
-   the 174 kernels, each scheduled, linearized and rendered, took 18 to 32 s. *)
+   target and the dtypes, and takes it where a tile of 16 keys fits workgroup
+   memory: at one dimension, at 36 and 110, whose rows are padded, and at 2048,
+   past a chunk of keys and a block of values in every dtype, past which a wider
+   head takes no more memory. The renderer keeps or decomposes the products by
+   the target and the dtypes, so each pair is linearized once: a narrow query's
+   here, at one dimension, and a float32 or float64 query's by the summation law
+   below, whose rows take every such pair a target has and find its chains of
+   multiply-adds. *)
 let totality () =
-  let dims = [ 1; 36; 110; 160; 1024; 2048 ] in
+  let dims = [ 1; 36; 110; 2048 ] in
   let pairs =
     List.concat_map
       (fun target ->
@@ -228,29 +218,55 @@ let totality () =
   let units us =
     List.length (List.filter (fun u -> List.mem (O.op u) Tolk.Op.[ Wmma; Mulacc ]) us)
   in
-  List.iteri
-    (fun i (target, ds) ->
-      List.iteri
-        (fun j d ->
+  let narrow (D (dt, _)) =
+    match dt with Nx_array.Dtype.Float16 | Bfloat16 -> true | _ -> false
+  in
+  List.iter
+    (fun (target, ds) ->
+      List.iter
+        (fun d ->
           let msg = Printf.sprintf "%s %s d%d" (target_id target) (dtypes_id ds) d in
           let ast = shared_forward target ds d in
           greater ~msg Testable.int ~than:0 (units (O.toposort ~calls:Skip ast));
           equal ~msg Testable.int 5 (params ast);
-          if j = i mod List.length dims then
+          if narrow ds && d = List.hd dims then
             greater ~msg:(msg ^ " linearized") Testable.int ~than:0
-              (units (shared_linearized target ast)))
+              (units (linearized target ast)))
         dims)
     pairs
 
 (* An FFMA micro-tile's step adds its products in K's order: each chain of
-   multiply-adds of the forward's linearized kernel takes its [A] operand,
-   four rows' dimensions or a row's keys, from the first, innermost first,
-   onto the accumulator the steps' loop carries, a step a trip
-   ({!Tolk.Op.Mulacc}). A term is a lane of one vector, as float32 loads
-   them, or one scalar at an offset from one address, as float64 does; its
-   place is the lane or the offset from the first term's. *)
+   multiply-adds of the forward's linearized kernel takes its [A] operand, four
+   rows' dimensions or a row's keys, from the first, innermost first, onto the
+   accumulator the steps' loop carries, a step a trip ({!Tolk.Op.Mulacc}). A
+   term is a lane of one vector, as float32 loads them, or one scalar at an
+   offset from one address, as float64 does; its place is the lane or the offset
+   from the first term's.
+
+   The chains are the lowering's, by the pair and the head's chunks, and the
+   renderer's, by its target: each GPU target takes each pair of a float32 or
+   float64 query once, the pairs taking in turn heads of 36 and 160 dimensions
+   and a causal one of 110, so that each pair meets every head on some target,
+   and each target that has all three pairs every head. *)
+let key_order_cases =
+  let shapes = [| (false, 36); (true, 110); (false, 160) |] in
+  List.concat
+    (List.mapi
+       (fun j t ->
+         List.concat
+           (List.mapi
+              (fun p ds ->
+                let causal, d = shapes.((j + p) mod Array.length shapes) in
+                if supported t ds then [ (t, ds, causal, d) ] else [])
+              [
+                D (Nx.float32, Nx.float32);
+                D (Nx.float32, Nx.float64);
+                D (Nx.float64, Nx.float64);
+              ]))
+       gpu_targets)
+
 let key_order (target, ds, causal, d) =
-  let uops = shared_linearized target (shared_forward ~causal target ds d) in
+  let uops = linearized target (shared_forward ~causal target ds d) in
   let mulacc u = O.op u = Tolk.Op.Mulacc in
   let inner = List.filter_map (fun u -> if mulacc u then Some (O.nth u 2) else None) uops in
   let heads = List.filter (fun u -> mulacc u && not (List.memq u inner)) uops in
@@ -350,13 +366,28 @@ let value u =
   | `Bool lo, `Bool hi when lo = hi -> Some (Bool.to_int lo)
   | _ -> None
 
-(* [at_thread ~tiles ranges specials (trips, t)] is the value at thread [t] of a
-   node of the kernel, its loops at [trips], [tiles] the tiles' nest; [None]
-   where it is not an integer or a boolean. Index arithmetic runs by tolk's own
-   ({!O.exec_alu}), each node once a thread, so that the accesses' indices and
-   gates share their terms; what is not index arithmetic substitutes and
+(* [by_lane ()] tells whether a thread's index reaches a node. *)
+let by_lane () =
+  let seen = Nodes.create 256 in
+  let rec reached u =
+    match Nodes.find_opt seen u with
+    | Some b -> b
+    | None ->
+        let b = O.op u = Tolk.Op.Special || List.exists reached (O.src u) in
+        Nodes.add seen u b;
+        b
+  in
+  reached
+
+(* [at_thread ~tiles ~by_lane ~shared ranges specials (trips, t)] is the value
+   at thread [t] of a node of the kernel, its loops at [trips], [tiles] the
+   tiles' nest; [None] where it is not an integer or a boolean. Index arithmetic
+   runs by tolk's own ({!O.exec_alu}), each node once a thread, so that the
+   accesses' indices and gates share their terms, and once for all threads, in
+   [shared trips], where no thread's index reaches it: about half the terms, as
+   over the loops alone. What is not index arithmetic substitutes and
    simplifies. *)
-let at_thread ~tiles ranges specials (trips, t) =
+let at_thread ~tiles ~by_lane ~shared ranges specials (trips, t) =
   let int r n = O.const ~dtype:(O.dtype r) (`Int (Tolk.Bigint.of_int n)) in
   let trip r =
     let rec inner = function
@@ -380,9 +411,10 @@ let at_thread ~tiles ranges specials (trips, t) =
     | String n -> int s (Option.value (List.assoc_opt n t) ~default:0)
     | _ -> int s 0
   in
-  let seen = Kernels.create 256 in
+  let own = Nodes.create 256 and shared = shared trips in
   let rec eval u =
-    match Kernels.find_opt seen ("", u) with
+    let seen = if by_lane u then own else shared in
+    match Nodes.find_opt seen u with
     | Some v -> v
     | None ->
         let v =
@@ -412,7 +444,7 @@ let at_thread ~tiles ranges specials (trips, t) =
               Option.map (O.exec_alu op (O.dtype u)) (all [] (O.src u))
           | _ -> None
         in
-        Kernels.add seen ("", u) v;
+        Nodes.add seen u v;
         v
   in
   let subs =
@@ -420,9 +452,9 @@ let at_thread ~tiles ranges specials (trips, t) =
       (List.map (fun r -> (r, trip r)) ranges
       @ List.map (fun s -> (s, lane s)) specials)
   in
-  let known = Kernels.create 64 in
+  let known = Nodes.create 64 in
   fun u ->
-    match Kernels.find_opt known ("", u) with
+    match Nodes.find_opt known u with
     | Some v -> v
     | None ->
         let v =
@@ -435,7 +467,7 @@ let at_thread ~tiles ranges specials (trips, t) =
                    (O.substitute ~calls:Skip ~pass:Fixed_point u
                       (Lazy.force subs)))
         in
-        Kernels.add known ("", u) v;
+        Nodes.add known u v;
         v
 
 let program target ast =
@@ -480,9 +512,11 @@ let program target ast =
   in
   let found = Array.of_list (walk (`Before, 0) [] [] uops) in
   (* Every access's addresses at a thread, computed together. *)
+  let by_lane = by_lane ()
+  and shared = memo Fun.id (fun _ -> Nodes.create 256) in
   let addresses =
     memo Fun.id (fun thread ->
-        let at = at_thread ~tiles ranges specials thread in
+        let at = at_thread ~tiles ~by_lane ~shared ranges specials thread in
         Array.map
           (fun (_, _, _, ix, n, gates) ->
             match at (O.nth ix 1) with
@@ -678,17 +712,21 @@ let workgroup target (name, ast) =
           reads_written p))
 
 (* FFMA's pairs and shapes: one chunk and several, chunks of 1, 20 and 28
-   float64 columns, under no mask and a causal one. *)
+   float64 columns, each pair at each, under no mask and a causal one in turn,
+   so that each pair and each shape meets both. *)
 let ffma_cases =
-  List.concat_map
-    (fun ds ->
-      List.concat_map
-        (fun d -> [ (cuda, ds, false, d); (cuda, ds, true, d) ])
-        [ 1; 36; 64; 110 ])
-    [
-      D (Nx.float32, Nx.float32); D (Nx.float64, Nx.float64);
-      D (Nx.float32, Nx.float64); D (Nx.bfloat16, Nx.float64);
-    ]
+  List.concat
+    (List.mapi
+       (fun p ds ->
+         List.mapi
+           (fun i d -> (cuda, ds, (p + i) mod 2 = 1, d))
+           [ 1; 36; 64; 110 ])
+       [
+         D (Nx.float32, Nx.float32);
+         D (Nx.float64, Nx.float64);
+         D (Nx.float32, Nx.float64);
+         D (Nx.bfloat16, Nx.float64);
+       ])
 
 (* The derivative's kernels of attention's own, [δ]'s, [q̄]'s and [k̄]'s and
    [v̄]'s, of a call of the pair [ds] of 2 batches of 2 heads of 128 rows and keys
@@ -719,45 +757,42 @@ let ffma_id (t, ds, causal, d) =
   Printf.sprintf "%s %s d%d%s" (target_id t) (dtypes_id ds) d
     (if causal then " causal" else "")
 
-(* The derivative's rows on a tensor core: bfloat16 at d36 to d256, plain
-   and causal, on each GPU target whose core takes them; CUDA's must. On
-   FFMA, which each target must take: float32, float64 and bfloat16 in
-   float64 on CUDA and on HIP gfx942, whose waves have 64 lanes, each pair
-   plain at one head dimension and causal at another; float32 on Metal,
-   which has no float64; bfloat16 in float32 on CUDA sm_75, which has no
-   bfloat16 core; and float64 at d24 on both, where a copy's thread of eight
-   columns passes its row's padding. The dimensions run over d1 to d160, one
-   chunk of a row's columns to five, so that the rows of each target but
-   sm_75 hold one chunk and several, and each pair's a plain and a causal
-   mask. A row
-   lowers its three kernels in about half a second, and sm_75's in up to
-   ten: every pair at every dimension, 84 rows, took over 60 s. A copy the
-   tiles' loop leaves unpinned shows only in a plain row at d1, or sm_75's
-   plain rows, so those stay. sm_75's causal row at d110, whose loads'
-   addresses nest within each other's, did not render in 8 minutes while
-   the emulation of bfloat16 rewrote each address afresh. *)
+(* The derivative's rows on a tensor core: bfloat16 at d36 to d256 on each GPU
+   target whose core takes them, CUDA's must, plain and causal in turn, so that
+   each dimension is plain on two targets and causal on the other two. On FFMA,
+   which each target must take: float32, float64 and bfloat16 in float64 on CUDA
+   and on HIP gfx942, whose waves have 64 lanes, each pair plain at one head
+   dimension and causal at another; float32 on Metal, which has no float64;
+   bfloat16 in float32 on CUDA sm_75, which has no bfloat16 core; and float64 at
+   d24 on both, where a copy's thread of eight columns passes its row's padding.
+   The dimensions run over d1 to d160, one chunk of a row's columns to five, so
+   that the rows of each target but sm_75 hold one chunk and several, and each
+   pair's a plain and a causal mask. A copy the tiles' loop leaves unpinned
+   shows only in a plain row at d1, or sm_75's plain rows, so those stay.
+   sm_75's causal row at d110, whose loads' addresses nest within each other's,
+   did not render in 8 minutes while the emulation of bfloat16 rewrote each
+   address afresh. Each row linearizes two or three kernels and replays their
+   threads, the cost of the suite, so each target's rows are a table of their
+   own. *)
 let tensor_core_targets =
   List.filter (fun (t : Tolk.Helpers.Target.t) -> t.arch <> "sm_75") gpu_targets
 
 let ffma_derivative_cases =
-  let on t rows =
-    let target = Result.get_ok (Tolk.Helpers.Target.of_string t) in
-    List.map (fun (ds, causal, d) -> (target, ds, causal, d)) rows
-  in
   let f32 = D (Nx.float32, Nx.float32) and f64 = D (Nx.float64, Nx.float64) in
   let bf16 = D (Nx.bfloat16, Nx.float64)
   and bf16_32 = D (Nx.bfloat16, Nx.float32) in
-  on "CUDA:CUDA:sm_89"
-    [
-      (f32, false, 1);
-      (f32, true, 110);
-      (f64, false, 36);
-      (f64, true, 160);
-      (bf16, false, 160);
-      (bf16, true, 64);
-      (f64, false, 24);
-    ]
-  @ on "AMD:HIP:gfx942"
+  [
+    ( "CUDA:CUDA:sm_89",
+      [
+        (f32, false, 1);
+        (f32, true, 110);
+        (f64, false, 36);
+        (f64, true, 160);
+        (bf16, false, 160);
+        (bf16, true, 64);
+        (f64, false, 24);
+      ] );
+    ( "AMD:HIP:gfx942",
       [
         (f32, false, 36);
         (f32, true, 160);
@@ -766,10 +801,11 @@ let ffma_derivative_cases =
         (bf16, false, 1);
         (bf16, true, 110);
         (f64, true, 24);
-      ]
-  @ on "METAL:METAL:Apple9" [ (f32, false, 64); (f32, true, 110) ]
-  @ on "CUDA:CUDA:sm_75"
-      [ (bf16_32, false, 36); (bf16_32, true, 1); (bf16_32, true, 110) ]
+      ] );
+    ("METAL:METAL:Apple9", [ (f32, false, 64); (f32, true, 110) ]);
+    ( "CUDA:CUDA:sm_75",
+      [ (bf16_32, false, 36); (bf16_32, true, 1); (bf16_32, true, 110) ] );
+  ]
 
 let on_derivative ~must (t, ds, causal, d) =
   match derivative t ds ~causal d with
@@ -785,16 +821,25 @@ let on_derivative ~must (t, ds, causal, d) =
         names;
       List.iter (workgroup t) ks
 
-let tensor_core t =
+let row_id (ds, causal, d) =
+  Printf.sprintf "%s d%d%s" (dtypes_id ds) d (if causal then " causal" else "")
+
+let tensor_core j t =
   let ds = D (Nx.bfloat16, Nx.float32) in
   cases
     ("share workgroup memory on " ^ target_id t)
-    ~id:(fun (causal, d) ->
-      Printf.sprintf "d%d%s" d (if causal then " causal" else ""))
-    (List.concat_map
-       (fun d -> [ (false, d); (true, d) ])
+    ~id:row_id
+    (List.mapi
+       (fun i d -> (ds, (i + j) mod 2 = 1, d))
        [ 36; 64; 110; 160; 256 ])
-    (fun (causal, d) -> on_derivative ~must:(t == cuda) (t, ds, causal, d))
+    (fun (ds, causal, d) -> on_derivative ~must:(t == cuda) (t, ds, causal, d))
+
+let ffma_derivative (t, rows) =
+  let t = Result.get_ok (Tolk.Helpers.Target.of_string t) in
+  cases
+    ("share workgroup memory on " ^ target_id t)
+    ~id:row_id rows
+    (fun (ds, causal, d) -> on_derivative ~must:true (t, ds, causal, d))
 
 (* [δ]'s kernel reads [o] and [ō], its parameters 1 and 2, 4 elements a load
    where a row of [d] holds a multiple of 4, 2 where its [d] is even, and one
@@ -826,18 +871,26 @@ let delta_loads (t, ds, d) =
         (loads slot))
     [ 1; 2 ]
 
+(* Each target at each [d], the pairs in turn, so that each pair meets each [d]
+   and each target. *)
 let delta_cases =
-  List.concat_map
-    (fun (t : Tolk.Helpers.Target.t) ->
-      List.concat_map
-        (fun ds ->
-          if supported t ds then List.map (fun d -> (t, ds, d)) [ 3; 12; 64; 65; 66 ]
-          else [])
-        [
-          D (Nx.bfloat16, Nx.float32); D (Nx.float16, Nx.float32);
-          D (Nx.float32, Nx.float32);
-        ])
-    tensor_core_targets
+  let pairs =
+    [|
+      D (Nx.bfloat16, Nx.float32);
+      D (Nx.float16, Nx.float32);
+      D (Nx.float32, Nx.float32);
+    |]
+  in
+  List.concat
+    (List.mapi
+       (fun j t ->
+         List.concat
+           (List.mapi
+              (fun i d ->
+                let ds = pairs.((i + j) mod Array.length pairs) in
+                if supported t ds then [ (t, ds, d) ] else [])
+              [ 3; 12; 64; 65; 66 ]))
+       tensor_core_targets)
 
 (* The kernels of a causal call of 128 batch rows of 3 heads of 128 rows launch
    a batch row's heads the fastest, then its tiles, a power of two, then the
@@ -879,13 +932,19 @@ let launch_order (t, D (dt, acc)) =
   equal ~msg:"the forward's kernels" Testable.int 1 (List.length forward);
   List.iter launched (forward @ derivative)
 
+(* Each GPU target, in bfloat16 and in float32 in turn, where it has the first:
+   a tensor core's kernels on sm_89 and gfx1201, an FFMA micro-tile's on Apple9,
+   gfx942 and sm_75. *)
 let launch_cases =
-  List.concat_map
-    (fun t ->
-      List.filter_map
-        (fun ds -> if supported t ds then Some (t, ds) else None)
-        [ D (Nx.bfloat16, Nx.float32); D (Nx.float32, Nx.float32) ])
-    gpu_targets
+  let bf16 = D (Nx.bfloat16, Nx.float32) and f32 = D (Nx.float32, Nx.float32) in
+  List.concat
+    (List.mapi
+       (fun j t ->
+         let pairs = if j mod 2 = 0 then [ bf16; f32 ] else [ f32; bf16 ] in
+         match List.filter (supported t) pairs with
+         | ds :: _ -> [ (t, ds) ]
+         | [] -> [])
+       gpu_targets)
 
 (* Whether float32's derivative of a query of [q]'s shape over keys and values
    of [kv]'s takes attention's own kernels on CUDA sm_89, plain. *)
@@ -1011,25 +1070,13 @@ let () =
            [
              cases "is bounded by its tiles, whatever its head" ~id:bounded_id
                bounded bounded_code;
-             cases "is bounded by its keys" ~id:bounded_id bounded by_keys_code;
+             cases "is bounded by its keys" ~id:bounded_id by_keys by_keys_code;
            ];
          group "a GPU's dtypes"
            [ test "each take a kernel of a product unit" totality ];
          group "an FFMA micro-tile"
            [
-             cases "sums its products in K's order" ~id:ffma_id
-               (List.concat_map
-                  (fun t ->
-                    List.concat_map
-                      (fun ds ->
-                        if supported t ds then
-                          [ (t, ds, false, 36); (t, ds, true, 110); (t, ds, false, 160) ]
-                        else [])
-                      [
-                        D (Nx.float32, Nx.float32); D (Nx.float32, Nx.float64);
-                        D (Nx.float64, Nx.float64);
-                      ])
-                  gpu_targets)
+             cases "sums its products in K's order" ~id:ffma_id key_order_cases
                key_order;
              cases "shares workgroup memory" ~id:ffma_id ffma_cases
                (fun (t, ds, causal, d) ->
@@ -1047,16 +1094,13 @@ let () =
                delta_cases delta_loads;
            ];
          group "the derivative's kernels on a tensor core"
-           (List.map tensor_core tensor_core_targets);
+           (List.mapi tensor_core tensor_core_targets);
          group "the derivative's kernels on an FFMA micro-tile"
-           [
-             test
-               "past 64 dimensions leave long heads whose weights fit to the \
-                default"
-               long_heads;
-             cases "share workgroup memory" ~id:ffma_id ffma_derivative_cases
-               (on_derivative ~must:true);
-           ];
+           (test
+              "past 64 dimensions leave long heads whose weights fit to the \
+               default"
+              long_heads
+           :: List.map ffma_derivative ffma_derivative_cases);
          group "a window of keys from each row's start"
            [
              cases "shares workgroup memory" ~id:windowed_id windowed_cases

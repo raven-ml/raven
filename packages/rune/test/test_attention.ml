@@ -1902,10 +1902,18 @@ let jit_laws =
       (d, examples, law))
     pairs
 
+(* [compiled law] is [law], skipped as {!apart}'s cases are where the host
+   compiles nothing, before its batch's program is traced and lowered. {!Batch}
+   skips only once the compile fails: the float64 law's program of 40 calls took
+   past 60 s to get there on a slow host without Clang. *)
+let compiled law c =
+  Rune_support.Compiled.here ();
+  law c
+
 let cut_examples = typed pairs cut_forms
 let law_cut = apart ~per:9 law_cut_call law_cut_grad_call cut_examples law_cut
 let grad_examples = typed wide forms
-let law_grad = Batch.law ~per:8 law_grad_call grad_examples law_grad
+let law_grad = compiled (Batch.law ~per:8 law_grad_call grad_examples law_grad)
 
 (* Every target's examples: those of a GPU kernel's shapes are
    test_jit_gpu's. *)
@@ -1916,25 +1924,28 @@ let float64_examples =
   Attentions.examples dts @ Attentions.edge_examples dts
 
 let float64_law =
-  Batch.law
-    ~per:(List.length float64_examples)
-    (Attentions.law_call (module Nx.Host))
-    float64_examples
-    (Attentions.law_check ?composed:None ?wide:None)
+  compiled
+    (Batch.law
+       ~per:(List.length float64_examples)
+       (Attentions.law_call (module Nx.Host))
+       float64_examples
+       (Attentions.law_check ?composed:None ?wide:None))
 
 let composed_law =
-  Batch.law ~per:16
-    (Attentions.law_call (module Nx.Host))
-    heads
-    (Attentions.law_check ~composed:true ?wide:None)
+  compiled
+    (Batch.law ~per:16
+       (Attentions.law_call (module Nx.Host))
+       heads
+       (Attentions.law_check ~composed:true ?wide:None))
 
 let zero_dtypes = Nx.Dtype.[ Any Nx.float32; Any Nx.bfloat16; Any Nx.float16 ]
 
 let zero_sums =
-  Batch.law ~per:3
-    (Attentions.zero_sums_call (module Nx.Host))
-    zero_dtypes
-    (fun _ bits -> Attentions.zero_sums_check (bits ()))
+  compiled
+    (Batch.law ~per:3
+       (Attentions.zero_sums_call (module Nx.Host))
+       zero_dtypes
+       (fun _ bits -> Attentions.zero_sums_check (bits ())))
 
 (* float32 alone: the host's kernel computes every dtype in its accumulator
    alike. *)
