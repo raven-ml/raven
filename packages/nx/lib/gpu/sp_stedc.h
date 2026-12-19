@@ -44,7 +44,7 @@ template <class R> struct dc_ws {
   int *ex;
   D dc_ws(void *base, int64_t b, int n) {
     size_t nn = (size_t)n * n;
-    size_t per = (size_t)staged()[NX_SP_PER];
+    size_t per = sp_dc_per(n, sizeof(R));
     char *p = (char *)base + (size_t)b * per;
     q = (R *)p;
     qt = q + nn;
@@ -295,8 +295,9 @@ template <class R> D void dc_deflate(void *wsp, int64_t nb, int n, int lev) {
     barrier();
     /* The set-aside values ascending, ties by order set aside: their
        ranks, then their columns into Qt[:, k + rank]. cols[N − 1 − i]
-       holds the column of dd[i]. NaN, from a failed leaf, ranks last:
-       the ranks stay a permutation, so every column read is the merge's. */
+       holds the column of dd[i]. NaN, from a failed leaf, ranks last, by
+       order set aside: the ranks stay a permutation, so every column read
+       is the merge's. */
     #pragma unroll 1
     for (int i = tid(); i < nd; i += nthr()) {
       int rank = 0;
@@ -677,9 +678,9 @@ D bool laed4(int n, int i, const R *d, const R *z, R *delta, size_t ds, R rho,
 
 /* Roots, weights and vectors: one thread per index x of a matrix, root
    x − a of its merge where it is below k. [phase] 0 roots, 1 weights, 2
-   vectors. */
+   vectors; a root to [steps] steps (laed4). */
 template <class R> D void dc_secular(void *wsp, int64_t nb, int n, int lev,
-                                     int phase) {
+                                     int phase, int steps) {
   const bool small = is_small(nb * n);
   #pragma unroll 1
   for (int64_t g = (int64_t)bid_x() * nthr() + tid();
@@ -693,7 +694,7 @@ template <class R> D void dc_secular(void *wsp, int64_t nb, int n, int lev,
     R *s = &Q(ws.s, a, a), *dl = ws.dl + a, *w = ws.w + a;
     if (phase == 0) {
       if (!laed4(k, i, dl, w, s + (size_t)i * n, 1, ws.e[m - 1], &ws.lam[a + i],
-                 (int)uniform(staged()[NX_SP_STEPS])))
+                 sp_steps(steps)))
         ws.fail[0] = 1;
       continue;
     }

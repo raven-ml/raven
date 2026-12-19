@@ -22,6 +22,10 @@
 #define nthr() blockDim.x
 #define bid_x() blockIdx.x
 #define ngx() gridDim.x
+#define bid_y() blockIdx.y
+#define bid_z() blockIdx.z
+#define ngy() gridDim.y
+#define ngz() gridDim.z
 #define barrier() __syncthreads()
 #define barrier_or(x) __syncthreads_or(x)
 
@@ -47,6 +51,11 @@ template <class T> using four = T[4];
 #define sp_eigh_per nx_sp_eigh_per
 #define sp_svd_per nx_sp_svd_per
 #define sp_svd_span nx_sp_svd_span
+
+/* Divide and conquer's: its matrices' workspace bytes and a secular
+   equation's steps [s]. */
+#define sp_dc_per nx_sp_dc_per
+#define sp_steps(s) (s)
 
 /* A float's and a double's bits and back. */
 #define f32_bits(x) __float_as_uint(x)

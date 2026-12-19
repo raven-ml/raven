@@ -119,6 +119,11 @@ D int sp_sweeps(int) { return (int)uniform(staged()[NX_SP_SWEEPS]); }
 #define sp_svd_per(m, n, t, r) ((int)staged()[NX_SP_PER])
 #define sp_svd_span(m, k) ((size_t)staged()[NX_SP_SPAN])
 
+/* Divide and conquer's: its matrices' workspace bytes and a secular
+   equation's steps, 30 but in tests, from the words. */
+#define sp_dc_per(n, r) ((size_t)staged()[NX_SP_PER])
+#define sp_steps(s) ((int)uniform(staged()[NX_SP_STEPS]))
+
 /* A float's and a double's bits and back. */
 #define f32_bits(x) __builtin_bit_cast(uint32_t, (float)(x))
 #define f64_bits(x) __builtin_bit_cast(uint64_t, (double)(x))

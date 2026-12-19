@@ -163,7 +163,7 @@ template <class R> D void sp_dc_deflate(const int64_t *p) {
 }
 
 template <class R> D void sp_dc_secular(const int64_t *p) {
-  dc_secular<R>(W(0), W(1), W(2), W(3), W(4));
+  dc_secular<R>(W(0), W(1), W(2), W(3), W(4), 0);
 }
 
 template <class R> D void sp_dc_product(const int64_t *p) {

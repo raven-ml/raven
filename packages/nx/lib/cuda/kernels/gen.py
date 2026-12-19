@@ -79,7 +79,7 @@ CUBINS = [
         "lib/gpu/sp_block.h",
         "lib/gpu/sp_jacobi.h",
         "lib/cuda/kernels/src/sp_tridiag.cuh",
-        "lib/cuda/kernels/src/sp_stedc.cuh",
+        "lib/gpu/sp_stedc.h",
         "lib/cuda/kernels/src/sp_bd.cuh",
         "lib/gpu/sp_eig.h",
         "lib/cuda/kernels/src/moves.cu",

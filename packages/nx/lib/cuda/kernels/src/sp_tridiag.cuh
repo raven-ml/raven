@@ -5,7 +5,7 @@
 
 /* eigh past the small path: a = Q T Qᴴ with T real tridiagonal, as
    LAPACK's blocked xHETRD computes it (lower), then T's eigensystem
-   (sp_stedc.cuh), then v = Q Z by the reflectors' blocks (xUNMTR's xLARFB).
+   (sp_stedc.h), then v = Q Z by the reflectors' blocks (xUNMTR's xLARFB).
 
    The reduction takes panels of NB columns. For each column c of a
    panel, td_step (one block per matrix) brings the column up to date

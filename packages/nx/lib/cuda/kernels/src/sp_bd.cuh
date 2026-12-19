@@ -11,7 +11,7 @@
    the rank-one update (a thread per element).
 
    B's singular values alone come by bisection on the Golub-Kahan matrix
-   (sp_stedc.cuh's tri_bisect), the symmetric tridiagonal of zero diagonal
+   (sp_stedc.h's tri_bisect), the symmetric tridiagonal of zero diagonal
    whose eigenvalues are ±σ. With vectors, B = U_B Σ V_Bᵀ by implicit QR
    sweeps (xBDSQR, every bulge chased down), the sweeps' rotations made
    by one thread per matrix (bd_gen) and recorded, then applied to U_B's

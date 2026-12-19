@@ -37,7 +37,7 @@
      %{dep:../../gpu/sp_block.h}
      %{dep:../../gpu/sp_jacobi.h}
      %{dep:src/sp_tridiag.h}
-     %{dep:src/sp_stedc.h}
+     %{dep:../../gpu/sp_stedc.h}
      %{dep:src/sp_bd.h}
      %{dep:../../gpu/sp_eig.h}
      %{dep:src/spectral.hip}))

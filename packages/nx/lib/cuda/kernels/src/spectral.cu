@@ -36,7 +36,7 @@ namespace nx_spectral {
 #include "sp_tridiag.cuh"
 #undef NB
 
-#include "sp_stedc.cuh"
+#include "sp_stedc.h"
 #undef LEAF
 #undef Q
 #undef DL
