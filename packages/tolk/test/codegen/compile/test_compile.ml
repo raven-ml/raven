@@ -23,6 +23,10 @@ let calls_of l = List.map Ops.without_after (Ops.src l)
    source's bytes, as the goldens record them. *)
 let as_recorded linear = Uops.binaries_as_sources linear
 
+(* [f ()], instructions of equal priority in topological order, as tinygrad
+   lists them (D468). *)
+let in_recorded_order f = Setting.context [ B (Setting.tuple_order, false) ] f
+
 (* Recorded schedules *)
 
 let programs =
@@ -53,8 +57,9 @@ let recorded_compilation =
        (fun name ->
          Golden.graph (name ^ "_compiled.golden") (fun () ->
              plain (fun () ->
-                 as_recorded
-                   (Compile.lower_and_compile ~targets (schedule name)))))
+                 in_recorded_order (fun () ->
+                     as_recorded
+                       (Compile.lower_and_compile ~targets (schedule name))))))
        programs)
 
 let compiled_bodies l = List.map (fun c -> Ops.op (Ops.body c)) (calls_of l)

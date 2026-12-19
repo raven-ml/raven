@@ -332,9 +332,12 @@ let captures =
             (List.map fst (variables (captured (cell "case")))));
     ]
 
+(* Instructions of equal priority stand in topological order, as tinygrad lists
+   them (D468). *)
 let lowers_as_recorded case =
   let file = case ^ "_lowered.golden" in
   Golden.graph file (fun () ->
+      Setting.context [ B (Setting.tuple_order, false) ] @@ fun () ->
       of_case
         (fun ~targets linear ->
           Jit.jit_lower ~targets
