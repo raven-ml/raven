@@ -35,15 +35,15 @@
    it holds the box in cache.
 
    An operand whose taps lie innermost, as a convolution's [n; c; h; w; kh;
-   kw] does, gives each tap's rows a step of the taps' count: adding them
-   ran at about three cycles an element on one fudge core. On a target
-   that copies strided rows (cpu.h's NX_CPU_COPY_STRIDED), where the
-   operand's slab of one index of each leading axis no window takes fits
-   half the L2, a unit holds the result's slab there: it first copies the
-   operand's into scratch with the taps outermost, through the copy's
-   transposed tiles, and adds each tap's rows from there in unit steps. A
-   narrow float's or sub-byte dtype's rows, which the stage gathers into
-   slots anyway, do not. */
+   kw] does, gives each tap's rows a step of the taps' count: an addition
+   loads such a row an element at a time, and every tap reads again the
+   lines that hold all the taps. On a target that copies strided rows
+   (cpu.h's NX_CPU_COPY_STRIDED), where the operand's slab of one index of
+   each leading axis no window takes fits half the L2, a unit holds the
+   result's slab there: it first copies the operand's into scratch with the
+   taps outermost, through the copy's transposed tiles, and adds each tap's
+   rows from there in unit steps. A narrow float's or sub-byte dtype's rows,
+   which the stage gathers into slots anyway, do not. */
 
 #include <stdlib.h>
 #include <string.h>
@@ -622,13 +622,6 @@ static void add_box(const nx_cpu_row2 add, const nx_array *a, int w, int r,
   }
 }
 
-/* The most bytes of the result a unit of a fold holds, or one index of its
-   cut axis: they stay in the L1 across the taps, beside the operand's lines
-   they take. On one thread a 7x7 window's fold took 1.9 times the time at
-   32 KiB, and 1.2 times over the whole result (Core Ultra 5 235,
-   2026-12-16). */
-#define FOLD_BYTES 8192
-
 typedef struct {
   const nx_array *a; /* the result, the operand */
   nx_cpu_row2 add;
@@ -919,17 +912,19 @@ value nx_cpu_fold_pad(value vpad, value vd, value vx) {
     while (f.leading < r - 1 && !windowed[f.leading]) f.leading++;
     f.tap_major = NX_CPU_COPY_STRIDED && nx_cpu_carrier(dt) == dt && r > 0 &&
                   f.sx[r - 1] != 1 && slab_copy(&f, a, xs, win, nw);
-    /* A unit that copies a slab holds its whole result; another, FOLD_BYTES:
-       an index of each axis of which one index exceeds them, and a range of
-       the next. */
+    /* A unit that copies a slab holds its whole result. Another holds half
+       the L1 of it, or one index of its cut axis: an index of each axis of
+       which one index exceeds that, and a range of the next. Its box stays in
+       the L1 across the taps, beside the operand's lines they take. */
+    int64_t most = nx_cpu_l1 / 2;
     f.plane = total;
     for (int i = 0; i < r; i++) {
       f.cut = i;
       f.plane /= shape[i];
-      if (f.tap_major ? i == f.leading : f.plane * w <= FOLD_BYTES) break;
+      if (f.tap_major ? i == f.leading : f.plane * w <= most) break;
     }
     int64_t extent = r > 0 ? shape[f.cut] : 1;
-    f.range = f.tap_major ? extent : FOLD_BYTES / (f.plane * w);
+    f.range = f.tap_major ? extent : most / (f.plane * w);
     if (f.range > extent) f.range = extent;
     f.ranges = (extent + f.range - 1) / f.range;
     int64_t units = total / (f.plane * extent) * f.ranges;
