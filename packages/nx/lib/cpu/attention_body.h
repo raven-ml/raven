@@ -215,8 +215,48 @@ static void F(picked)(const att *c, F(scratch) *x, const uint8_t *use, int r,
   }
 }
 
-/* The unit [u]. */
-static void F(unit)(att *c, F(scratch) *x, int64_t u) {
+/* The [nh] heads from h0 of [nt] rows from i0 of lead index [b], row
+   hh · nt + i's maximum, sum and products at m, l and acc: o = acc / l + 0,
+   rounded once to o's dtype, and lse. The +0 makes +0 a -0 that α acc +
+   part leaves of zero products, as α = 0 does of a negative acc: a sum of
+   zeros is +0 (nx.mli), all of whose bytes are 0. acc is read only at
+   rows of l > 0. */
+static void F(store)(const att *c, int64_t b, int64_t h0, int64_t i0, int nh,
+                     int nt, const T *m, const T *l, T *acc) {
+  int64_t dv = c->dv;
+  nx_cpu_run store = nx_cpu_convert(DT, c->odt);
+  const nx_array *o = &c->a[O], *lse = &c->a[LSE];
+  for (int hh = 0; hh < nh; hh++)
+    for (int i = 0; i < nt; i++) {
+      int row = hh * nt + i;
+      int64_t at = ((b * c->hq + h0 + hh) * c->tq + i0 + i);
+      uint8_t *to = o->base + (o->offset + at * dv) * c->w;
+      T z;
+      if (l[row] == 0) {
+        memset(to, 0, (size_t)(dv * c->w));
+        z = -INFINITY;
+      } else {
+        T *y = acc + row * dv;
+        for (int64_t e = 0; e < dv; e++) y[e] = y[e] / l[row] + 0;
+        store(y, to, dv);
+        z = m[row] == INFINITY ? m[row] : m[row] + LOG(l[row]);
+      }
+      ((T *)lse->base)[lse->offset + at] = z;
+    }
+}
+
+/* The maxima, sums and products of the live span [i], c->pr rows of
+   each. */
+static T *F(part)(const att *c, int64_t i) {
+  return (T *)c->parts + i * c->pr * (c->dv + 2);
+}
+
+/* The unit [i]: where keys split, the live span i, span w mod c->spans
+   of the keys of the rows of unit w / c->spans of the tiles' loop, w =
+   c->live[i]; otherwise that unit. */
+static void F(unit)(att *c, F(scratch) *x, int64_t i) {
+  int64_t w = c->live != NULL ? c->live[i] : i;
+  int64_t u = w / c->spans, sp = w % c->spans;
   int64_t tile = u % c->tiles, chunk = u / c->tiles % c->chunks;
   int64_t kh = u / c->tiles / c->chunks % c->hk;
   int64_t b = u / c->tiles / c->chunks / c->hk;
@@ -227,6 +267,13 @@ static void F(unit)(att *c, F(scratch) *x, int64_t u) {
   int64_t dk = c->dk, dv = c->dv;
   const T scale = (T)c->scale;
   const nx_array *q = &c->a[Q];
+  /* The lead index's keys [start, len), within the unit's span. */
+  int64_t len = length_of(c, b), start = start_of(c, b);
+  if (c->spans > 1) {
+    int64_t s0 = sp * c->span, s1 = s0 + c->span;
+    start = start > s0 ? start : s0;
+    len = len < s1 ? len : s1;
+  }
   /* The rows, head by head, staged into the accumulator. */
   int64_t qa = lead_at(q, c->lead, c->ext, b) + i0 * step(q, r - 2);
   for (int hh = 0; hh < nh; hh++)
@@ -239,7 +286,6 @@ static void F(unit)(att *c, F(scratch) *x, int64_t u) {
   }
   memset(x->acc, 0, sizeof(T) * (size_t)(rows * dv));
   uint8_t present[KEYS];
-  int64_t len = length_of(c, b), start = start_of(c, b);
   /* Classes (attention.c): the shared table's, else the unit's ranges',
      else mixed. */
   int ranged = c->cls == NULL && c->ranges != NULL && len > start;
@@ -444,28 +490,68 @@ static void F(unit)(att *c, F(scratch) *x, int64_t u) {
     for (int i = 0; i < rows; i++)
       if (x->sees[i]) F(rescale)(c, x, i);
   }
-  /* o = acc / l + 0, rounded once to o's dtype, and lse. The +0 makes +0
-     a -0 that α acc + part leaves of zero products, as α = 0 does of a
-     negative acc: a sum of zeros is +0 (nx.mli). */
-  nx_cpu_run store = nx_cpu_convert(DT, c->odt);
-  const nx_array *o = &c->a[O], *lse = &c->a[LSE];
-  for (int hh = 0; hh < nh; hh++)
-    for (int i = 0; i < nt; i++) {
-      int row = hh * nt + i;
-      int64_t at = ((b * c->hq + h0 + hh) * c->tq + i0 + i);
-      T *acc = x->acc + row * dv;
-      T l = x->l[row], m = x->m[row];
-      T y;
-      if (l == 0) {
-        memset(acc, 0, sizeof(T) * (size_t)dv);
-        y = -INFINITY;
-      } else {
-        for (int64_t e = 0; e < dv; e++) acc[e] = acc[e] / l + 0;
-        y = m == INFINITY ? m : m + LOG(l);
+  if (c->spans == 1 || c->begin[u + 1] - c->begin[u] == 1) {
+    F(store)(c, b, h0, i0, nh, nt, x->m, x->l, x->acc);
+    return;
+  }
+  T *p = F(part)(c, i);
+  memcpy(p, x->m, sizeof(T) * (size_t)rows);
+  memcpy(p + c->pr, x->l, sizeof(T) * (size_t)rows);
+  memcpy(p + 2 * c->pr, x->acc, sizeof(T) * (size_t)(rows * dv));
+}
+
+/* The live spans of units [lo, hi) of the tiles' loop, one tile each,
+   joined in increasing order into the first's part, then stored, but for
+   a unit of one, which stored its own. A row's next
+   span, of maximum ms, sum ls and products ps, joins its m, l and acc as a
+   block does where its maximum rises (updates, rescale), the state of the
+   lesser maximum scaled, so that a term passes one fused multiply-add a
+   join: where ms > m, α = exp (m - ms), l = α l + ls, acc = α acc + ps and
+   m = ms; otherwise β = exp (ms - m), 1 where both are -inf, l = β ls + l,
+   acc = β ps + acc, and m a NaN where ms is. */
+static void F(join)(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)worker;
+  const att *c = ctx;
+  int64_t dv = c->dv, pr = c->pr;
+  for (int64_t u = lo; u < hi; u++) {
+    int64_t chunk = u % c->chunks, kh = u / c->chunks % c->hk;
+    int64_t b = u / c->chunks / c->hk;
+    int64_t h0 = kh * c->g + chunk * c->hg;
+    int nh = (int)(c->g - chunk * c->hg < c->hg ? c->g - chunk * c->hg : c->hg);
+    int nt = (int)c->tq, rows = nh * nt;
+    int64_t first = c->begin[u], past = c->begin[u + 1];
+    if (past - first == 1) continue;
+    if (first == past) {
+      T m[ROWS], l[ROWS];
+      for (int i = 0; i < rows; i++) {
+        m[i] = -INFINITY;
+        l[i] = 0;
       }
-      store(acc, o->base + (o->offset + at * dv) * c->w, dv);
-      ((T *)lse->base)[lse->offset + at] = y;
+      F(store)(c, b, h0, 0, nh, nt, m, l, NULL);
+      continue;
     }
+    T *p = F(part)(c, first), *m = p, *l = p + pr, *acc = p + 2 * pr;
+    for (int64_t s = first + 1; s < past; s++) {
+      const T *q = F(part)(c, s), *ms = q, *ls = q + pr;
+      for (int i = 0; i < rows; i++) {
+        T *a = acc + i * dv;
+        const T *ps = q + 2 * pr + i * dv;
+        if (ms[i] > m[i]) {
+          T alpha = EXP(m[i] - ms[i]);
+          l[i] = FMA(alpha, l[i], ls[i]);
+          for (int64_t e = 0; e < dv; e++) a[e] = FMA(alpha, a[e], ps[e]);
+          m[i] = ms[i];
+        } else {
+          T beta =
+              m[i] == -INFINITY && ms[i] == -INFINITY ? 1 : EXP(ms[i] - m[i]);
+          l[i] = FMA(beta, ls[i], l[i]);
+          for (int64_t e = 0; e < dv; e++) a[e] = FMA(beta, ps[e], a[e]);
+          m[i] = ms[i] != ms[i] ? ms[i] : m[i];
+        }
+      }
+    }
+    F(store)(c, b, h0, 0, nh, nt, m, l, acc);
+  }
 }
 
 static void F(body)(int64_t lo, int64_t hi, int worker, void *ctx) {

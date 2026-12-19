@@ -405,9 +405,10 @@ let case =
     ~dk:(int_range 1 4) ~dv:(int_range 1 3)
 
 (* Cases of several blocks of keys and several units of rows (nx_cpu.mli): keys
-   past a block of 64 with a partial last block, a group's rows past a unit's (a
-   unit holds [⌊64 / g⌋] rows of each of a group's [g] heads), and a group of
-   more heads than a unit holds. Each accumulator is drawn half the time. *)
+   past a block of 64 with a partial last block, keys of several spans, a
+   group's rows past a unit's (a unit holds [⌊64 / g⌋] rows of each of a group's
+   [g] heads), and a group of more heads than a unit holds. Each accumulator is
+   drawn half the time. *)
 let long =
   let open Gen in
   sized
@@ -420,7 +421,8 @@ let long =
     ~tq:(fun g ->
       if g > 3 then int_range 1 2
       else frequency [ (3, int_range 1 8); (1, int_range 22 40) ])
-    ~tk:(int_range 65 140) ~dk:(int_range 1 4) ~dv:(int_range 1 3)
+    ~tk:(frequency [ (3, int_range 65 140); (1, int_range 513 1100) ])
+    ~dk:(int_range 1 4) ~dv:(int_range 1 3)
 
 (* Keys of more dimensions than a block of lane order's terms. *)
 let wide_keys dt =
@@ -853,6 +855,8 @@ let law_long c =
   let acc = if in_float64 c.dt then ", float64" else ", float32" in
   let per_acc label b = cover (label ^ acc) b in
   per_acc "a partial last block" (c.tk mod 64 <> 0);
+  per_acc "keys of several spans"
+    (c.tk > 512 && c.tq <= 64 / min c.groups 64);
   per_acc "several units of a group" (c.groups * c.tq > 64);
   per_acc "a group past a unit" (c.groups > 64);
   per_acc "whole blocks and rows hidden" (c.mask = Striped);
@@ -1931,8 +1935,11 @@ let test_blocked_sum () =
    ({!Nx_kernel.Prog.Exp}'s bits), [α], [l] becoming [α l + s] and [a] becoming
    [α a + p], each one fused multiply-add, [s] summed in 8 lanes and [p] from +0
    in increasing key, each product fused, over the block's keys or, where a
-   value hidden from the row is not finite, over its visible ones; [o = a / l +
-   0] and [lse = m + log l]. *)
+   value hidden from the row is not finite, over its visible ones; for a row
+   whose head's rows fit one unit, its keys in spans of [8] blocks or [⌈n /
+   64⌉] if more, the spans' states joined in order, the lesser maximum's scaled
+   by the exp of its difference in one fused multiply-add; [o = a / l + 0] and
+   [lse = m + log l]. *)
 let exps xs =
   if Array.length xs = 0 then [||]
   else Nx.to_array (Nx.exp (Nx.create Nx.float64 [| Array.length xs |] xs))
@@ -1948,9 +1955,30 @@ let lanes_sum s =
     [ 4; 2; 1 ];
   lane.(0)
 
-let stated_row ~scale ~dv ~tk q k v visible =
+(* The keys of a span of a call of [tq] rows of one query head a key head:
+   [tk] where it does not split. *)
+let span ~tq ~tk =
+  let blocks = (tk + 63) / 64 in
+  let sb = max 8 ((blocks + 63) / 64) in
+  if tq <= 64 && blocks > sb then sb * 64 else tk
+
+(* The state [m], [l], [a] of a span joined into the state before it. *)
+let join (m, l, a) (ms, ls, ps) =
+  let exp1 x = (exps [| x |]).(0) in
+  if ms > m then
+    let alpha = exp1 (m -. ms) in
+    (ms, Float.fma alpha l ls, Array.map2 (fun x y -> Float.fma alpha x y) a ps)
+  else
+    let beta =
+      if m = neg_infinity && ms = neg_infinity then 1. else exp1 (ms -. m)
+    in
+    ( (if Float.is_nan ms then ms else m),
+      Float.fma beta ls l,
+      Array.map2 (fun x y -> Float.fma beta y x) a ps )
+
+let stated_span ~scale ~dv ~tk ~from ~upto q k v visible =
   let m = ref neg_infinity and l = ref 0. and a = Array.make dv 0. in
-  for b = 0 to ((tk + 63) / 64) - 1 do
+  for b = from / 64 to ((min upto tk + 63) / 64) - 1 do
     let j0 = b * 64 in
     let nk = min 64 (tk - j0) in
     let seen = List.filter (fun j -> visible (j0 + j)) (List.init nk Fun.id) in
@@ -2000,6 +2028,16 @@ let stated_row ~scale ~dv ~tk q k v visible =
       Array.iteri (fun e x -> a.(e) <- Float.fma alpha x part.(e)) a
     end
   done;
+  (!m, !l, a)
+
+let stated_row ~scale ~dv ~tq ~tk q k v visible =
+  let w = span ~tq ~tk in
+  let state from =
+    stated_span ~scale ~dv ~tk ~from ~upto:(from + w) q k v visible
+  in
+  let spans = List.init (max 1 ((tk + w - 1) / w)) (fun s -> state (s * w)) in
+  let m, l, a = List.fold_left join (List.hd spans) (List.tl spans) in
+  let m = ref m and l = ref l in
   if !l = 0. then (Array.make dv 0., neg_infinity)
   else
     let log1 =
@@ -2027,6 +2065,9 @@ let order_kinds =
       { tq = 5; tk = 230; nan_at = Some 100; masked = true };
       { tq = 40; tk = 230; nan_at = Some 100; masked = true };
       { tq = 40; tk = 50; nan_at = None; masked = false };
+      { tq = 1; tk = 1100; nan_at = None; masked = false };
+      { tq = 40; tk = 1100; nan_at = None; masked = false };
+      { tq = 5; tk = 1100; nan_at = Some 600; masked = true };
     ]
 
 (* [o] and [lse] in float64 bit for bit against the stated order. Keys grow with
@@ -2038,6 +2079,7 @@ let law_order (c, seed) =
   cover "the chain kernel's tiles" (c.tq = 40 && not c.masked);
   cover "a hidden NaN" c.masked;
   cover "one block" (c.tk <= 64);
+  cover "several spans" (c.tk > 512);
   let dk = 16 and dv = 24 in
   let wave s i = Float.sin ((Float.of_int i *. 0.37) +. s +. seed) in
   let q =
@@ -2073,7 +2115,7 @@ let law_order (c, seed) =
   in
   let rows =
     Array.init c.tq (fun i ->
-        stated_row ~scale ~dv ~tk:c.tk q.(i) k v (fun j ->
+        stated_row ~scale ~dv ~tq:c.tq ~tk:c.tk q.(i) k v (fun j ->
             (not c.masked) || j <= i + 70))
   in
   equal ~msg:"o" same_bits
@@ -2223,6 +2265,37 @@ let law_starts c =
         (Array.sub lse (b * 20) 20)
     end
   done
+
+(* Starts over keys of several spans: a decode row's keys split (nx_cpu.mli),
+   the spans from its start's on joined, have the bits of the call whose mask
+   hides the keys below the start, whose spans before the start's join no
+   visible pair. *)
+let span_starts =
+  [
+    ("in the first and the second span", [| 0L; 600L |], None);
+    ("at a span's edges", [| 511L; 512L |], Some [| 1100L; 700L |]);
+    ("in the last span", [| 1000L; 1099L |], Some [| 1100L; 1050L |]);
+    ("past the length", [| 700L; 3L |], Some [| 600L; 1100L |]);
+  ]
+
+let span_start (_, starts, lengths) =
+  let dt = Nx.float32 and tk = 1100 in
+  let q = sines dt 1. [| 2; 4; 1; 8 |] in
+  let kv =
+    Nx.Dense
+      { k = sines dt 2. [| 2; 2; tk; 8 |]; v = sines dt 3. [| 2; 2; tk; 4 |] }
+  in
+  let lengths = Option.map (Nx.create Nx.int64 [| 2 |]) lengths in
+  let given =
+    Nx.attention ?lengths ~starts:(Nx.create Nx.int64 [| 2 |] starts) ~acc:dt
+      ~kv q
+  in
+  let first = Nx.create Nx.int64 [| 2; 1; 1; 1 |] starts in
+  let mask p = Nx.greater_equal p.Nx.k first in
+  let hand = Nx.attention ?lengths ~mask ~acc:dt ~kv q in
+  let (o, lse), (o', lse') = (bits_of given, bits_of hand) in
+  equal ~msg:"o" same_bits o' o;
+  equal ~msg:"lse" same_bits lse' lse
 
 (* Rows: a call through [rows] has the bits of the call through the table they
    select, row [b] [table]'s row [rows.(b)] or [-1] throughout where it is
@@ -2456,6 +2529,11 @@ let () =
                 nx.cpu"
                (Gen.with_pp pp_starts starts_case)
                law_starts;
+             cases
+               ~id:(fun (n, _, _) -> n)
+               "starts over keys of several spans have the bits of the mask \
+                hiding the keys below them"
+               span_starts span_start;
              cases
                ~id:(fun (n, _, _) -> n)
                "rows have the bits of the table they select" rows_cases

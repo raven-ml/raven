@@ -11,8 +11,12 @@
 
    A unit is a lead index's key head, some of its group's query heads and
    some of their rows, at most ROWS rows in all, which share each block of
-   keys and values: the units split the work, and the keys are never
-   split, so the threads change no bit. A row's keys go in blocks of KEYS
+   keys and values. Where a group's rows fit one unit, as in decoding, its
+   keys split into spans of SPAN blocks or, past SPANS spans, of 1 / SPANS
+   of the blocks, each holding a key of its lead index a unit, whose
+   states join in order (join): the split is set by the shape alone, so
+   the threads change no bit. A row's
+   keys go in blocks of KEYS
    from key 0, from the block holding its lead index's start up to its
    length; per block and row:
 
@@ -37,9 +41,9 @@
    is skipped before its keys are read. A row whose hidden or dropped
    pairs in a block hold a value that is not finite adds its kept pairs'
    products alone, in the same order: such a value never reaches o. Each
-   row's arithmetic is a function of its own pairs and the blocks from key
-   0, so the units, the threads and the extents other than the keys' and
-   their dimensions change no bit.
+   row's arithmetic is a function of its own pairs, the blocks from key 0
+   and its spans, so the threads and the extents other than the keys',
+   their dimensions, the rows and the group's change no bit.
 
    Each unit classes its blocks first by the ranges of the mask's output
    0 over its box of pairs (Classes): a block the mask hides from every
@@ -60,8 +64,9 @@
    (1 + u) (1 + 2u)^k - 1 <= e^(λu) - 1 relative, λ = 2k + 1.
    1. Exponents. p_j = exp (s_j - m_k) and α_i = exp (m_(i-1) - m_i) each
       round their difference once, by at most u times its size. A key's
-      weight in l and acc is p_j times the α of each later block, whose
-      differences telescope to m - s_j, as m only rises: at most
+      weight in l and acc is p_j times the α of each later block of its
+      span and the exp scaling it at each later join, whose differences
+      telescope to m - s_j, as m only rises: at most
       u (m - s_j) <= 2bu in all. Averaged over l's terms, x_j = m - s_j
       >= 0, one of them 0: ln Σ π_j e^(u x_j), π_j = e^(-x_j) / Σ e^(-x),
       is the integral over β in [1 - u, 1] of the mean of x under
@@ -70,21 +75,25 @@
    2. l. A key's term passes p_j's exp (5u'), its block's sum (at most 7
       additions in its lane and 3 in the lanes' tree, 10u') and the fused
       α l + Σ p (u'); each later block's α (exp 5u') and fused α l + Σ p
-      (u'): 6u'. With 1's u' ln t, the computed l' is within
-      (6n + 10 + ln t) u' of l = Σ e^(s_j - m) in log space.
+      (u'): 6u'. A join scales one state by one exp and adds it in one
+      fused multiply-add, as a block's α does: a key of a span of n_s
+      blocks of s spans passes at most n_s - 1 later blocks and s - 1
+      joins, each 6u', and n_s + s - 1 <= n. With 1's u' ln t, the
+      computed l' is within (6n + 10 + ln t) u' of l = Σ e^(s_j - m) in
+      log space.
    3. lse = m + log l', l in [1, t]: log errs by
       (e^(λu) - 1) |ln l'| <= (e^(λu) - 1) (ln t + (6n + 10 + ln t) u'),
       the addition by u' |lse|: e^(λu) (6n + 10 + ln t) u'
       + (e^(λu) - 1) ln t + u' |lse|.
    4. A weight at an element of o, p_j Π α / l with that element's
       rounding of the division: the exponents' 2bu, p_j's exp (5u'), each
-      later block's α (exp 5u'), l's (6n + 10 + ln t) u' and the
+      later block's or join's (exp 5u'), l's (6n + 10 + ln t) u' and the
       division's u': within 2bu + (11n + 11 + ln t) u' of s_j - L. The
       sums of products round a term once at each fused product of its
       block from its own on, at most min (t, 64), and once at each fused
-      α acc + Σ p v from its block's on, at most n: γ(min (t, 64) + n),
-      within nx.cpu's error factor γ(t + 1), where one chain over the t
-      keys would pass t.
+      α acc + Σ p v from its block's on and each join, at most n:
+      γ(min (t, 64) + n), within nx.cpu's error factor γ(t + 1), where
+      one chain over the t keys would pass t.
    The ε nx_cpu.mli states covers 3 and 4's (11n + 11 + ln t) u':
    e^(λu) (11n + 11 + ln t) u' + (e^(λu) - 1) ln t + u' |lse|.
 
@@ -114,6 +123,9 @@
 #define KEYS 64
 /* The most bytes a shared mask's output is kept in for the units. */
 #define VISIBLE_BYTES (1 << 20)
+/* A span's least blocks, and a row's most spans. */
+#define SPAN 8
+#define SPANS 64
 
 /* The door's operands, in order: o, lse, q, k, v, then the page table where
    paged, its rows, the lengths and the starts where given, then the
@@ -148,6 +160,15 @@ typedef struct {
   double scale;
   /* Units: heads of a group and rows of a head each holds. */
   int64_t hg, tr, chunks, tiles;
+  /* Each unit's keys in spans of [span] keys, [spans] of them. Where
+     spans > 1, the spans that hold a key of their lead index's [start,
+     len), unit u's at [live] from begin[u] up to begin[u + 1], each
+     u · spans + s in increasing key, are units of their own, whose maxima,
+     sums and products, [pr] rows of each, [parts] holds in that order where
+     a unit's live spans are other than one, else NULL. */
+  int64_t spans, span, pr;
+  int64_t *begin, *live;
+  void *parts;
   /* The program, where an output is not the default: [mask] where output 0
      is not [true], [score] where output 1 is not the score itself, [keep]
      where output 2 is not [true]. */
@@ -946,6 +967,33 @@ static value finish(const value *owner, int many, int n, nx_array *a, int e,
   return Val_int(e);
 }
 
+/* The live spans of the [units] units of one tile (att), at c->begin and
+   c->live in one block: their number, or -1 where memory fails. [*joins]
+   is the number of units whose live spans are not one. */
+static int64_t live_spans(att *c, int64_t units, int64_t *joins) {
+  int64_t n = 0;
+  *joins = 0;
+  for (int64_t u = 0; u < units; u++) {
+    int64_t b = u / c->chunks / c->hk;
+    int64_t len = length_of(c, b), start = start_of(c, b);
+    int64_t m = start < len ? (len - 1) / c->span - start / c->span + 1 : 0;
+    n += m;
+    *joins += m != 1;
+  }
+  c->begin = malloc(sizeof(int64_t) * (size_t)(units + 1 + n));
+  if (c->begin == NULL) return -1;
+  c->live = c->begin + units + 1;
+  for (int64_t u = 0, i = 0; u < units; u++) {
+    int64_t b = u / c->chunks / c->hk;
+    int64_t len = length_of(c, b), start = start_of(c, b);
+    c->begin[u] = i;
+    for (int64_t s = start / c->span; start < len && s * c->span < len; s++)
+      c->live[i++] = u * c->spans + s;
+  }
+  c->begin[units] = n;
+  return n;
+}
+
 value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
                        value vlse, value vlengths, value vstarts, value vq,
                        value vkv, value vloads) {
@@ -1069,6 +1117,16 @@ value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
   /* Its cost: each pair's products at the core's speed, the operands'
      bytes moved once, and each unit's classes of its blocks. */
   c.blocks = (c.tk + KEYS - 1) / KEYS;
+  /* Units of one tile split their keys into spans set by tk alone, at
+     least SPAN blocks and at most SPANS of them, so that a few rows of
+     many keys run on many cores with the bits of any thread count. */
+  int64_t sb = (c.blocks + SPANS - 1) / SPANS;
+  sb = sb > SPAN ? sb : SPAN;
+  c.span = sb * KEYS;
+  c.spans = c.tiles == 1 && c.blocks > sb ? (c.blocks + sb - 1) / sb : 1;
+  c.pr = c.hg * c.tq;
+  c.begin = c.live = NULL;
+  c.parts = NULL;
   c.first = c.blocks;
   for (int64_t b = 0; b < leads && c.first > 0; b++) {
     int64_t k = start_of(&c, b) / KEYS;
@@ -1108,12 +1166,27 @@ value nx_cpu_attention(value vp, value vranges, value vscale, value vo,
   if (c.cls != NULL)
     nx_cpu_job(c.tiles, (int64_t)pairs1, pairs1 * nx_cpu_prog_cost(g), shared,
                &c);
-  nx_cpu_job(units, (int64_t)bytes, cost,
-             acc == NX_FLOAT64 ? body_f64 : body_f32, &c);
+  int64_t joins = 0;
+  int64_t work = c.spans > 1 ? live_spans(&c, units, &joins) : units;
+  if (joins > 0)
+    c.parts = malloc((size_t)((work + 1) * c.pr * (c.dv + 2)) *
+                     (acc == NX_FLOAT64 ? sizeof(double) : sizeof(float)));
+  if (work < 0 || (joins > 0 && c.parts == NULL))
+    atomic_store(&c.failed, 1);
+  else
+    nx_cpu_job(work, (int64_t)bytes, cost,
+               acc == NX_FLOAT64 ? body_f64 : body_f32, &c);
+  if (c.parts != NULL) {
+    double joined = (double)work * (double)c.pr * (double)(c.dv + 2);
+    nx_cpu_job(units, (int64_t)joined, 2 * joined / nx_cpu_core_speed(acc),
+               acc == NX_FLOAT64 ? join_f64 : join_f32, &c);
+  }
   nx_cpu_reacquire(released);
   free(classes);
   free(c.cls);
   free(c.visible);
+  free(c.parts);
+  free(c.begin);
   int failed = atomic_load(&c.failed) || (g != NULL && nx_cpu_prog_failed(g));
   CAMLreturn(finish(&owner, many, n, a, NX_OK, failed));
 }

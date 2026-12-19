@@ -413,14 +413,22 @@
       kept pairs alone. So a value at a kept pair counts wherever its block
       lies, its score [-∞] included: a NaN there, or an infinity of weight [0],
       makes [a] a NaN. A block in which the row has no visible pair leaves its
-      state as it was. At the end, [o = a / l + 0] in the accumulator, rounded
-      once to [o]'s dtype: the [+0] makes [+0] a [-0] that [α a + p] leaves of
-      zero products, as [α = 0] does of a negative [a]. [lse = m + log l], [+∞]
-      where [m] is; a row of [l = 0] has [o = +0] and [lse = -∞]. [exp] and
-      [log] are {!Nx_kernel.Prog.Exp}'s and {!Nx_kernel.Prog.Log}'s. So a value
-      at a pair hidden from a row or dropped, finite or not, never reaches its
-      [o], and a row's bits depend on its own pairs, [dk], [dv] and the dtypes
-      alone. An output 2 of the constant [true] drops no weight.
+      state as it was. Where the row's keys split into spans (below), each
+      span's blocks run so from [-∞], [+0] and [+0], and the spans holding a key
+      from the start up to the length join the first in increasing key: for a
+      span's [m_s], [l_s] and [a_s], where [m_s > m], [α = exp (m - m_s)], [l]
+      becomes [α l + l_s], [a] becomes [α a + a_s] and [m] becomes [m_s];
+      otherwise [β = exp (m_s - m)], [1] where both are [-∞], [l] becomes
+      [β l_s + l], [a] becomes [β a_s + a] and [m] a NaN where [m_s] is, each
+      one fused multiply-add. At the end, [o = a / l + 0] in the accumulator,
+      rounded once to [o]'s dtype: the [+0] makes [+0] a [-0] that [α a + p]
+      leaves of zero products, as [α = 0] does of a negative [a].
+      [lse = m + log l], [+∞] where [m] is; a row of [l = 0] has [o = +0] and
+      [lse = -∞]. [exp] and [log] are {!Nx_kernel.Prog.Exp}'s and
+      {!Nx_kernel.Prog.Log}'s. So a value at a pair hidden from a row or
+      dropped, finite or not, never reaches its [o], and a row's bits depend on
+      its own pairs, [dk], [dv], the dtypes and its spans alone. An output 2 of
+      the constant [true] drops no weight.
 
     The program runs, as [map] computes it, for the pairs of the blocks the
     kernel reads: its output 0 for a block before its keys are read, its output
@@ -428,9 +436,12 @@
     output 0 or 2 is the constant [true], or whose output 1 is its operand 0,
     runs no node for it. The rows of a lead index's key head go in {e units}:
     [h] consecutive query heads of its group, [h] the lesser of the group's size
-    and 64, and [⌊64 / h⌋] consecutive rows of each. Before a unit reads its
-    blocks, it runs the ranges of output 0 ({!Nx_kernel.Prog.val-ranges}) over
-    each block's box: the unit's lead index, heads and rows, the block's 64
+    and 64, and [⌊64 / h⌋] consecutive rows of each. Where one unit holds a key
+    head's rows, [tq <= ⌊64 / h⌋], and its [n = ⌈tk / 64⌉] blocks are more than
+    a span's, its keys split into spans of [max 8 ⌈n / 64⌉] blocks from key 0, a
+    unit each: the shape alone sets them, never the threads. Before a unit reads
+    its blocks, it runs the ranges of output 0 ({!Nx_kernel.Prog.val-ranges})
+    over each block's box: the unit's lead index, heads and rows, the block's 64
     keys, and each load's least and greatest element over them, a load of fewer
     than 8 bits taking its dtype's ends. A block whose ranges hide every pair is
     skipped, and one whose ranges show every pair is read without running output
@@ -449,7 +460,8 @@
     host memory for the call, [w] the accumulator's bytes, and
     [2 ⌈tk / 64⌉] more where output 0 is not constant; the call at most
     [tq ⌈tk / 64⌉] bytes where output 0 is shared so, and at most 1 MiB more
-    for output 0 at the blocks its classes leave mixed. The call then holds
+    for output 0 at the blocks its classes leave mixed, and [w (dv + 2)] per
+    row and span where keys split. The call then holds
     the ranges' bounds: for each load they read, two elements per lead
     index, unit and block along the axes the load steps on, and 16 bytes
     per index of each lead axis, per unit's heads, per unit's rows and per

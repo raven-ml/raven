@@ -908,13 +908,14 @@ fft/rfft-1M-f32	wall_time	batch=1	n=20	5.033e-03	4.933e-03 4.950e-03 4.962e-03 4
 # machine: d5a7e0f0caad05ce
 # host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
+# forced: blessed attention/decode-f32-64x8x4096x64 attention/paged-bf16-rows-64x131072 under load 18.3 on 14 cores
 
 attention/decode-f32-64x8x4096x64	alloc_words	exact	843
-attention/decode-f32-64x8x4096x64	wall_time	batch=16	n=20	3.414e-04	3.286e-04 3.288e-04 3.297e-04 3.304e-04 3.312e-04 3.352e-04 3.353e-04 3.354e-04 3.354e-04 3.362e-04 3.465e-04 3.465e-04 3.534e-04 3.550e-04 3.667e-04 3.955e-04 3.961e-04 4.446e-04 4.700e-04 4.906e-04
+attention/decode-f32-64x8x4096x64	wall_time	batch=32	n=20	2.042e-04	1.445e-04 1.537e-04 1.539e-04 1.721e-04 1.768e-04 1.817e-04 1.952e-04 1.959e-04 2.020e-04 2.026e-04 2.057e-04 2.125e-04 2.139e-04 2.141e-04 2.196e-04 2.215e-04 2.283e-04 2.310e-04 2.418e-04 2.740e-04
 attention/paged-bf16-decode-window128-at-1048576	alloc_words	exact	2525
 attention/paged-bf16-decode-window128-at-1048576	wall_time	batch=256	n=20	2.424e-05	2.417e-05 2.417e-05 2.420e-05 2.421e-05 2.421e-05 2.422e-05 2.422e-05 2.422e-05 2.422e-05 2.424e-05 2.425e-05 2.426e-05 2.427e-05 2.428e-05 2.429e-05 2.430e-05 2.431e-05 2.436e-05 2.437e-05 2.448e-05
 attention/paged-bf16-rows-64x131072	alloc_words	exact	939
-attention/paged-bf16-rows-64x131072	wall_time	batch=64	n=20	1.019e-04	7.106e-05 7.587e-05 7.961e-05 8.190e-05 8.294e-05 9.386e-05 9.530e-05 9.632e-05 9.802e-05 1.002e-04 1.036e-04 1.094e-04 1.107e-04 1.136e-04 1.157e-04 1.233e-04 1.322e-04 1.323e-04 1.341e-04 1.378e-04
+attention/paged-bf16-rows-64x131072	wall_time	batch=64	n=20	7.434e-05	6.851e-05 6.878e-05 6.895e-05 6.955e-05 7.087e-05 7.138e-05 7.139e-05 7.205e-05 7.293e-05 7.391e-05 7.478e-05 7.585e-05 8.054e-05 8.767e-05 9.554e-05 9.723e-05 1.092e-04 1.733e-04 1.871e-04 1.979e-04
 attention/prefill-bf16-8x1024x64-causal	alloc_words	exact	1690
 attention/prefill-bf16-8x1024x64-causal	wall_time	batch=1	n=20	1.697e-03	1.558e-03 1.604e-03 1.606e-03 1.615e-03 1.627e-03 1.644e-03 1.682e-03 1.692e-03 1.694e-03 1.696e-03 1.698e-03 1.704e-03 1.717e-03 1.737e-03 1.744e-03 1.807e-03 1.862e-03 1.907e-03 1.930e-03 1.973e-03
 attention/prefill-f32-8x1024x64-causal	alloc_words	exact	1690
