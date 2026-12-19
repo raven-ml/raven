@@ -5775,6 +5775,24 @@ let outputs =
           let big = row_sums (fun _ x -> x) () in
           equal int ~msg:"kernels" 2 (kernels_of big);
           computes big);
+      test "two outputs each hold a stored value, one computed from the other"
+        (fun () ->
+          let x = Shape.reshape (f32 ~n:16 1) [ Int 4; Int 4 ] in
+          let sums x = Shape.rop x Add [ 1 ] in
+          let rows s = Shape.expand s [ Int 4; Int 4 ] in
+          let a = sums x in
+          let b = Ops.exp2 a in
+          let flat n s = Shape.reshape s [ Int n ] in
+          let big =
+            Ops.sink
+              [
+                assign (f32 ~n:4 2) (flat 4 a);
+                assign (f32 ~n:4 3) (flat 4 b);
+                assign (f32 ~n:16 4) (flat 16 Ops.O.(x * rows a - rows b));
+              ]
+          in
+          equal int ~msg:"kernels" 3 (kernels_of big);
+          computes big);
       test "an output whose old elements the value reads keeps its copy"
         (fun () ->
           let read o x =

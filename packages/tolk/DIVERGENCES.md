@@ -9593,20 +9593,21 @@ D466.
   into `b` where `b` is storage that nothing else in the graph reads or writes,
   its state after the store included, that the stage's value does not read, and
   where another item reads the stage; the store, then a copy of `b` into itself,
-  is dropped, and the item names the state the stage's store leaves in `b`. A
-  stage the store alone reads, as a maximum of a broadcast sum is once the
-  maximum folds to the sum, keeps its own storage: dropped with its only reader,
-  its store would be lost. A stage stored narrower than its readers read it
-  (`Ops.widens`) keeps its storage. Where tinygrad stores the stage apart and
-  copies it into `b`, tolk writes `b` once. Where `b` is a part of an output of
-  several disjoint writes (`Ops.after_disjoint`), which takes a state once,
-  after them all, or where something else reads the output once stored, the
-  stage keeps its storage and the kernel that computes it writes `b` beside it.
-  tinygrad's own fix, every reader of a returned value reading its output,
-  belongs to rune's lowering, where it would make a reader of a cheap value read
-  the whole output and wait for the output's kernel; the rule acts only where
-  rangeify stores the value anyway. A stage the graph holds before rangeify,
-  `Ops.contiguous`'s, is one such stage.
+  is dropped, and the item names the state the stage's store leaves in `b`. The
+  other stores of the copy's loops (D163) stay. A stage the store alone reads,
+  as a maximum of a broadcast sum is once the maximum folds to the sum, keeps
+  its own storage: dropped with its only reader, its store would be lost. A
+  stage stored narrower than its readers read it (`Ops.widens`) keeps its
+  storage. Where tinygrad stores the stage apart and copies it into `b`, tolk
+  writes `b` once. Where `b` is a part of an output of several disjoint writes
+  (`Ops.after_disjoint`), which takes a state once, after them all, or where
+  something else reads the output once stored, the stage keeps its storage and
+  the kernel that computes it writes `b` beside it. tinygrad's own fix, every
+  reader of a returned value reading its output, belongs to rune's lowering,
+  where it would make a reader of a cheap value read the whole output and wait
+  for the output's kernel; the rule acts only where rangeify stores the value
+  anyway. A stage the graph holds before rangeify, `Ops.contiguous`'s, is one
+  such stage.
 - **Reason:** (d): rune hands tolk each output as such a store into fresh
   storage, and its readers read the value, so a returned value that another
   reader needs stored was copied whole into its output. On fudge's RTX 5000

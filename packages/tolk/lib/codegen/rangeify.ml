@@ -518,30 +518,44 @@ type copy =
   | Held of t (* In the output's storage, this one, alone. *)
   | Beside of t (* In storage of its own, and in the output's. *)
 
-(* The stage, if any, that the end [e] of the output [u] stores whole, and that
-   another node reads: dropped, the copy would take with it the store of a stage
-   nothing else reads. A stage stored narrow ({!stored_value}) keeps its own
-   storage, which its readers read at half the bytes. *)
-let copied_stage readers u e =
+(* The stores that share the loops the end [e] closes. *)
+let ended_stores e =
+  let is_store x = op x = Op.Store in
+  if op e <> Op.End then []
+  else
+    let body = nth e 0 in
+    List.filter is_store
+      (if is_group body then List.tl (src body) else [ body ])
+
+(* Whether the store [s] writes the storage of the output [u], or a part of
+   it. *)
+let writes_into u s =
+  let rec within b =
+    b == nth u 0 || (op b = Op.Param && List.exists within (src b))
+  in
+  within (nth (nth s 0) 0)
+
+(* The stage, if any, that the store [s] of the output [u] stores whole, and
+   that another node reads: dropped, the copy would take with it the store of a
+   stage nothing else reads. A stage stored narrow ({!stored_value}) keeps its
+   own storage, which its readers read at half the bytes. *)
+let copied_stage readers u s =
   let only p x = List.for_all (( == ) p) (readers x) in
-  match if op e = Op.End then src (nth e 0) else [] with
+  match src s with
   | [ dst; i ]
-    when op (nth e 0) = Op.Store
-         && op dst = Op.Index
-         && op i = Op.Index
-         && op (nth i 0) = Op.Stage ->
-      let out = nth u 0 and b = nth dst 0 and st = nth i 0 in
+    when op dst = Op.Index && op i = Op.Index && op (nth i 0) = Op.Stage ->
+      let b = nth dst 0 and st = nth i 0 in
       let same_order () =
         List.equal ( == )
           (List.tl (src dst))
           (apply_movement_op (shape b) (Reshape (shape st)) (List.tl (src i)))
       in
       if
-        (b == out || (op b = Op.Param && List.memq out (src b)))
+        writes_into u s
         && Option.equal String.equal (device st) (device b)
         && max_numel st = max_numel b
         && Dtype.equal (dtype (stored_value st)) (dtype b)
-        && (not (only i st && only (nth e 0) i))
+        && (not (only i st && only s i))
         && same_order ()
       then
         let unread = List.for_all (fun p -> op p = Op.Sink) (readers u) in
@@ -550,14 +564,14 @@ let copied_stage readers u e =
   | _ -> None
 
 (* The stages of [tsink] that [which] holds of and an output copies, each with
-   the end that copies it and where its kernel writes it. *)
+   the store that copies it and where its kernel writes it. *)
 let copied_stages ~which nodes tsink =
   let readers = readers nodes in
   let copies = Tbl.create 4 in
-  let visit u e =
-    match copied_stage readers u e with
+  let visit u s =
+    match copied_stage readers u s with
     | Some (st, c) when which st && not (Tbl.mem copies st) ->
-        Tbl.replace copies st (e, c)
+        Tbl.replace copies st (s, c)
     | _ -> ()
   in
   let is_output u =
@@ -569,20 +583,22 @@ let copied_stages ~which nodes tsink =
     && only_output readers u (nth u 0)
   in
   List.iter
-    (fun u -> if is_output u then List.iter (visit u) (List.tl (src u)))
+    (fun u ->
+      if is_output u then
+        List.iter (visit u) (List.concat_map ended_stores (List.tl (src u))))
     (src tsink);
   copies
 
-(* [tsink] with the stages of [copied_stages] stored, the end of each copy
-   replaced by the end that stores its stage. *)
-let store_copied ~which tsink =
-  let nodes = toposort ~calls:Skip tsink in
+(* [tsink], the sink of [nodes], with the stages of [copied_stages] stored, each
+   output that copies one ordered after the end that stores its stage. The other
+   stores of the loops a copy was in keep them. *)
+let store_copied ~which nodes tsink =
   let copies =
     if List.exists which nodes then copied_stages ~which nodes tsink
     else Tbl.create 1
   in
-  (* What replaces the end of each copy. A copy comes after its stage, so it is
-     known by then. *)
+  (* The end that stores the stage of each copy. A copy comes after its stage,
+     so it is known by then. *)
   let ends = Tbl.create 4 in
   let stored st x copy c =
     let over = List.tl (src x) and s = shape st in
@@ -598,10 +614,40 @@ let store_copied ~which tsink =
     Tbl.replace ends copy e;
     reshape (after buf [ e ]) s
   in
+  (* What the output [u] comes after for the end [e], [x] once rebuilt: the ends
+     of the stages it copies there, and [x] if it stores more. *)
+  let after_copies u e x =
+    let own = List.filter (writes_into u) (ended_stores e) in
+    let copied, kept = List.partition (Tbl.mem ends) own in
+    if copied = [] then [ x ]
+    else List.map (Tbl.find ends) copied @ if kept = [] then [] else [ x ]
+  in
+  (* The end [e] without its copies, in [x], unless it holds nothing else: no
+     node then comes after it. *)
+  let without_copies e x =
+    let copied = List.filter (Tbl.mem ends) (ended_stores e) in
+    let body = nth e 0 in
+    if copied = [] || not (is_group body) then x
+    else
+      let kept =
+        List.filter_map
+          (fun (s, s') -> if Tbl.mem ends s then None else Some s')
+          (List.combine (List.tl (src body)) (List.tl (src (nth x 0))))
+      in
+      if kept = [] then x else replace x ~src:(Ops.group kept :: List.tl (src x))
+  in
   let place u x =
-    match Tbl.find_opt copies u with
-    | Some (copy, c) -> stored u x copy c
-    | None -> Option.value (Tbl.find_opt ends u) ~default:x
+    match (op u, Tbl.find_opt copies u) with
+    | _, Some (copy, c) -> stored u x copy c
+    | Op.End, None -> without_copies u x
+    | Op.After, None when not (is_group u) ->
+        let deps =
+          List.map2 (after_copies u) (List.tl (src u)) (List.tl (src x))
+        in
+        let deps = List.concat deps in
+        if List.equal ( == ) deps (List.tl (src x)) then x
+        else replace x ~src:(nth x 0 :: deps)
+    | _ -> x
   in
   if Tbl.length copies = 0 then tsink else rebuild place tsink
 
@@ -636,8 +682,9 @@ let store_kept tsink =
       Option.value (stage_to_store x) ~default:x
     else x
   in
-  if List.exists is_kept (toposort ~calls:Skip tsink) then
-    rebuild stored (store_copied ~which:is_kept tsink)
+  let nodes = toposort ~calls:Skip tsink in
+  if List.exists is_kept nodes then
+    rebuild stored (store_copied ~which:is_kept nodes tsink)
   else tsink
 
 (* [st] storing its value from a stage over the ranges [closed], those the ends
@@ -893,7 +940,7 @@ let get_kernel_graph ~cores tsink =
   in
   let tsink = if rows = [] then tsink else fuse inlined in
   let tsink =
-    store_copied ~which:is_removable tsink
+    store_copied ~which:is_removable (toposort ~calls:Skip tsink) tsink
     |> before_sources ctx pm_stage_to_store
     |> before_sources (cores, rows) pm_split_kernels
   in
