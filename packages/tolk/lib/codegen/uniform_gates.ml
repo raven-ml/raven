@@ -76,7 +76,7 @@ type read_where = Holds of t list | Fails of t
 (* [v] with the loop of the reduce it computes from bounded to run only where
    [read] says, through those of its conditions that are uniform and that read
    only ranges the reduce runs inside. [None] where there is no such loop or no
-   such condition. *)
+   such condition that the loop's bound does not hold yet. *)
 let bounded kernel read v =
   let ( let* ) = Option.bind in
   let* r, rho = reduce_loop kernel v in
@@ -87,11 +87,14 @@ let bounded kernel read v =
   in
   let n = nth rho 0 in
   let zero = const_like n (`Int Bigint.zero) in
+  (* A gate the bound already holds would hide the trips it states. *)
+  let held = if is Op.Where n then split_uop (nth n 0) Op.And else [] in
+  let news q = known q && not (List.memq q held) in
   let* trips =
     match read with
-    | Fails g -> if known g then Some (where g zero n) else None
+    | Fails g -> if news g then Some (where g zero n) else None
     | Holds clauses -> (
-        match List.filter known clauses with
+        match List.filter news clauses with
         | [] -> None
         | c :: cs -> Some (where (List.fold_left O.( land ) c cs) n zero))
   in

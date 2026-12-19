@@ -699,3 +699,20 @@ let pm_load_collapse =
             if no_load y && no_load c && not (no_load x) then Some O.(x < c - y)
             else None);
       ])
+
+(* Optimised kernels *)
+
+let optimized sink =
+  let pm =
+    Pattern_matcher.concat
+      [
+        Symbolic.sym;
+        Symbolic.pm_move_where_on_load;
+        pm_flatten_range;
+        (* A reduce whose source folded to a constant, as [x * 0], has no
+           parented ranges: it collapses before the expander. *)
+        pm_reduce_unparented;
+        pm_unpin_effects;
+      ]
+  in
+  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink (After_sources pm)

@@ -5485,6 +5485,17 @@ let reduces_under_gates =
             (fun () ->
               Gated.product Maximum ~dt:Float32 (4 * gate_block, 256, 64)),
             false );
+          ( "the host, a long product gated by blocks of rows",
+            host_renderer,
+            (fun () ->
+              Gated.product Stored ~dt:Float32 (4 * gate_block, 2048, 256)),
+            false );
+          ( "the host, a long product gated whole",
+            host_renderer,
+            (fun () ->
+              let rows = 4 * gate_block in
+              Gated.product Selected ~block:rows ~dt:Float32 (rows, 2048, 256)),
+            false );
           ( "CUDA, a bfloat16 product on a tensor core",
             cuda_renderer,
             (fun () ->

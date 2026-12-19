@@ -7407,8 +7407,9 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   result a gate selects, or whose store a gate guards, runs every trip of
   its loops in every workgroup, where the gate fails too.
 - **tolk:** `Uniform_gates.lift`, after the post-optimisation
-  symbolic pass, through `Uniform.varying`; `Shape.fold_where_closure`,
-  whose assumption leaves each range whole (`Ops.assuming`);
+  symbolic pass (`Simplify.optimized`), through `Uniform.varying`;
+  `Shape.fold_where_closure`, whose assumption leaves each range whole
+  (`Ops.assuming`);
   `Uniform_gates.by_memory` and its use in `Codegen.apply_opts`.
 - **Differs:** a value computed by casts and arithmetic from one reduce,
   which `where (g, v, e)` selects where `g` holds (or where it fails) or a
@@ -7864,7 +7865,7 @@ folded to another value.
   only between the rows a tile upcasts; `codegen/late/linearizer.py` nests a
   kernel's output loops in the order of their axes.
 - **tolk:** `Stage.panels` (`Stage.operand`, `Stage.choose`, `Stage.panel`,
-  `Stage.grouped`), `Stage.panel_bytes`, `Stage.reads_apart` and
+  `Stage.grouped`, `Stage.joined`), `Stage.host_plan`, `Stage.reads_apart` and
   `Stage.decoded` (moved from `Heuristic`); `Stage.packs` and
   `Heuristic.general`, which asks it, with `Heuristic_host.upcast_contiguous`;
   `Stage.check_frame`, `Renderer.host_stack` and `Renderer.t.private_max`;
@@ -7874,15 +7875,26 @@ folded to another value.
   kernel whose output loops all have constant bounds, closed by one node,
   stages decoded operands of its sums of products (D92's `decoded`) of which
   one output loop of at least two trips does not read, and whose other ranges
-  are its sum's ranges and upcast lanes of constant extents taking at most 64
-  KiB of values: its values over those ranges, its panel, go into a buffer of
+  are its sum's ranges and upcast lanes of constant extents: its values over
+  those ranges, its panel, go into a buffer of
   the register address space: a loop over fresh copies of the sum's ranges,
   the lanes upcast, stores them, and the product reads them back after it. The
-  largest panel stages first, a decoded operand's before any other, then the
-  largest of the rest that read no output loop it does not, while the kernel's
+  operand whose panel of the whole sum is largest stages first, a decoded one
+  before any other, then the largest of the rest that read no output loop it
+  does not, while the kernel's
   panels, with its other register storage, fit a thread's frame, 96 KiB on the
   host; of panels alike, the first operand's in the kernel's order; an operand
   past that is read in each row tile.
+  - **Long sums.** Where the panels of whole sums do not fit the frame together,
+    each sum of several blocks (`Chains`, D480) runs block by block: a group of
+    row tiles copies the panel of one block, of at most 256 terms, adds that
+    block to the totals of each of its row tiles, which wait in a register
+    buffer, and goes on to the next. `Stage.host_plan` first gives the kernel the
+    form `Codegen` gives it before its sums nest (`Simplify.optimized`,
+    `Uniform_gates.lift`, `Chains.split`), so the blocks and their order are those
+    of the sum unstaged, and a gate of a sum's result (D305) bounds the loop over
+    its blocks. A sum that another sum holds, or whose loops a row tile bounds, as
+    a gate that reads the rows does, stays in each row tile.
   - **Order.** The lanes the sums compute as vectors (D141's run, the widest
     output lanes) are the panel's fastest, so a step of the sum loads whole
     vectors of it.
@@ -7902,9 +7914,8 @@ folded to another value.
   - **Tile.** The heuristic first lays a host contraction out for a panel: the
     stored axis padded to and upcast by a vector of 64 bytes, gathered or not,
     and the rows padded to and upcast by what fits beside it, 4 by 16 float32 on
-    AVX2. It keeps that tile where a plain operand is then staged and none is
-    left in place whose panel alone passes 64 KiB, else D188's, where a panel of
-    fewer columns may fit.
+    AVX2. It keeps that tile where the plain operands that repay a panel are
+    then all staged, else D188's.
 
   The goldens run with `STAGE=0`, as for D262, and do not move.
 - **Reason:** (d): D92's tile shares a decode between the rows it upcasts, 8 on
@@ -7921,9 +7932,8 @@ folded to another value.
   against 532 ms staged), so the bound is the stack the panel lies on: rig's
   pool workers have 8 MiB, the calling thread its own, at its C library's
   default, the least of which, among the systems raven supports, is musl's
-  128 KiB. A panel takes at most half of it, 64 KiB, and a kernel's panels
-  three quarters, 96 KiB, leaving 32 KiB to the frames that call the
-  kernel. The scheduler stays target-free (D92): the panel is the
+  128 KiB. A kernel's panels take at most three quarters of it, 96 KiB, leaving
+  32 KiB to the frames that call the kernel. The scheduler stays target-free (D92): the panel is the
   host's codegen. One row and rune's `Jit/experts-mxfp4-512x4of32-256`, whose
   operand reads the rows' blocks, keep their kernels. Files of 32 registers
   (NEON, AVX-512) take 16 rows a tile (D92), so 64 rows take 4 tiles and share
@@ -7970,11 +7980,27 @@ folded to another value.
   - Beside a second sum, Clang spills one more of the 4 by 16 tile's
     accumulators at each step: 64 rows by 512 columns over 128 terms and 768
     took 1.13 times as long staged, and over 768 and 128 0.84.
-  - An operand is staged beside one whose panel does not fit: 64 rows by 512
-    columns over 2048 and 1024 terms stored [in; out] take 0.69 of the time. 512
-    x 512 over 300 terms stored [in; out] and 2048 stored [out; in] take 9.7 ms
-    in D188's tile, whose 8 columns leave both panels room, 16.0 in the wide one
-    and 13.2 in place.
+  - Read in place, a sum too long for its panel is the dearest: each tile walks
+    the matrix's whole height. On mochi at 1 and 14 threads, best of interleaved
+    calls, 512 x 8192 x 512 stored [in; out] takes 37.1 ms block by block against
+    107, and 4.3 against 8.6; stored [out; in], 30.7 against 51.3, and 4.2
+    against 6.6. A sum that fits stays whole, since the totals are loaded
+    and stored once a block: 512 x 512 x 512 takes 1.03 times as long in blocks,
+    and 512 x 1536 x 512, whose panel is the whole frame, 1.06. A stored [out;
+    in] matrix of fewer than 128 columns keeps D188's tile, whose 8 rows share a
+    gather: in blocks it takes 0.72 to 1.08 of the time in place, least where its
+    rows lie a power of two apart. An int8 matrix stored [in; out] that 2 row
+    tiles read takes up to 1.3, as it does whole.
+  - Where two sums do not fit together, both run in blocks: 512 x 512 over 2048
+    and 1024 terms takes 0.42 and 0.61 of the time, at 1 and 14 threads, of
+    staging one, and over 300 terms stored [in; out] and 2048 stored [out; in]
+    0.83 and 0.79 of D188's tile, whose 8 columns left both panels room. Two sums
+    of 2048 terms over one range, stored [in; out] and [out; in], take 0.27 of the
+    time in place at one thread.
+  - A long product under a gate that fails costs the group's totals alone: 512 x
+    2048 x 512 takes 0.09 ms, against 8.0 where the gate holds. With one block of
+    64 rows in 8 selected it stays in place, at 2.6 ms: staged, each group would
+    compute every block.
   - The same three quarters of musl's stack is the host's
     `Renderer.t.private_max`, a thread's frame, which a kernel's panels
     share with its other register storage: a loop of lanes (D513) keeps its
@@ -7988,13 +8014,14 @@ folded to another value.
   host kernel's frame is refused` and `› carries past a host kernel's frame
   lie in rows of storage`; the Stage suite's `panels`: `on the host a staged
   decoded product computes the bits of the same optimisations unstaged`
-  (panels staged, refused at one row tile and past 64 KiB), `on the host a
+  (whole, block by block and refused at one row tile), `on the host a
   decoded operand read by several row tiles is decoded at most once for each 4`
-  (on files of 16 and 32 registers), `on the host a launch shares the groups of
-  row tiles of every panel` (every case), `on the host the groups of a panel
+  (on files of 16 and 32 registers), `on the host a long sum computes the bits
+  unstaged, from panels, where` (every case), `on the host a launch shares the
+  groups of row tiles of every panel` (every case), `on the host the groups of a panel
   differ by at most one row tile`, `with staging off, each row tile
   decodes the codes again`, `on the host a product of codes and a remainder,
-  each staged where its panel fits, computes the bits unstaged`, `on the host each decoded
+  each staged, computes the bits unstaged`, `on the host each decoded
   operand of several row tiles is decoded at most once for each 4`, `on the
   host a kernel's panels take at most 96 KiB together` (every case), `on the
   host a product
@@ -8003,6 +8030,7 @@ folded to another value.
   plain operand is staged where vectors read it apart` and `on the host each step
   of a sum reads whole vectors of its panel` (every case); rune's
   `Jit/matmul-f32-1024`, `Jit/matmul-f32-64x1024x128`,
+  `Jit/matmul-f32-512x8192x512`,
   `Jit/linear-float32-3328x440-to-1792` and
   `Jit/linear-float32-1024x440-to-128`; on fudge, kaun's
   `Quant/host/mxfp4-product-of-1024-*-bfloat16-tokens`.
@@ -9778,7 +9806,8 @@ D466.
   reduce one register accumulator over all of its ranges, however many
   terms they take.
 - **tolk:** `Chains.nest`, which `Codegen.full_rewrite_to_sink`
-  applies after the expander, before `pm_reduce_local`; `Chains.chain`,
+  applies after the expander, before `pm_reduce_local`; `Chains.split` and
+  `Chains.nested`, which give a host's panels its blocks (D348); `Chains.chain`,
   `Chains.held`, `Chains.cut` and `Chains.divisor`, whose blocks staging
   keeps (D262, D497).
 - **Differs:** a float `Add` reduce whose ranges, its unrolled lanes and a

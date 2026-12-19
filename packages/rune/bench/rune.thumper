@@ -49,6 +49,7 @@
 # pending: wall_time of Jit/log-then-matmul-float64-1x4096-by-512, to record on a quiet machine
 # pending: alloc_words and wall_time of Jit/matmul-f32-256x300x512, to record on a quiet machine
 # pending: alloc_words and wall_time of Jit/matmul-f32-64x1024x128, to record on a quiet machine
+# pending: alloc_words and wall_time of Jit/matmul-f32-512x8192x512, to record on a quiet machine
 # pending: alloc_words and wall_time of Jit/linear-float32-1024x440-to-128, to record on a quiet machine
 # pending: wall_time of Jit/matmul-f32-1024 and Jit/linear-float32-3328x440-to-1792, to record on a quiet machine
 # pending: wall_time of Jit/normal-float32-1M, to record on a quiet machine
@@ -398,6 +399,7 @@ Amd/sin-read-by-two-float64-1000	wall_time	batch=8	n=20	7.555e-04	6.984e-04 7.04
 # forced: blessed Jit/eigh-float32-64x8x8 Jit/eigh-float64-128 Jit/eigh-float64-64 Jit/gaussian-process-grad-float64-8x11 Jit/solve-float64-32 Jit/svd-float64-128 Jit/svd-float64-64 beside another bench_rune, under load below 7.0 on 14 cores
 # pending: alloc_words and wall_time of Jit/matmul-f32-256x300x512, to record on a quiet machine
 # pending: alloc_words and wall_time of Jit/matmul-f32-64x1024x128, to record on a quiet machine
+# pending: alloc_words and wall_time of Jit/matmul-f32-512x8192x512, to record on a quiet machine
 # pending: alloc_words and wall_time of Jit/linear-float32-1024x440-to-128, to record on a quiet machine
 # pending: wall_time of Jit/matmul-f32-1024 and Jit/linear-float32-3328x440-to-1792, to record on a quiet machine
 

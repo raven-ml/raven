@@ -3122,8 +3122,8 @@ let decodes ?slot:s prg =
   in
   (* A loop the launch splits into blocks runs all its iterations. *)
   let split = launched prg in
-  let constant u =
-    List.for_all (fun u -> is Const u || is Cast u) (Ops.toposort ~calls:Skip u)
+  let rec constant u =
+    is Const u || ((is Cast u || is After u) && constant (Ops.nth u 0))
   in
   let trips r =
     match split with
@@ -3178,34 +3178,11 @@ let rows_pad p r =
     (function Opt.Padto { axis = 0; amount } -> Some amount | _ -> None)
     (optimised (decoded_kernel p) r)
 
-(* The output lanes of the tile the hand-coded rules choose for [p] on [r]: its
-   rows by its columns. *)
-let tile_lanes p r =
-  let module S = Postrange.Scheduler in
-  let s = S.v (decoded_kernel p) r in
-  S.convert_weak_to_global s;
-  let s = Heuristic.hand_coded_optimizations s in
-  List.fold_left
-    (fun n a ->
-      match List.nth (S.full_shape s) a with Ops.Int k -> n * k | Sym _ -> n)
-    1
-    (S.axes_of ~reduce:false s [ Upcast ])
-
-(* A panel holds the values one trip of the columns' loop reads: the columns the
-   tile upcasts by [k] values, of 4 bytes. *)
-let panel_fits p columns = columns * p.dk * 4 <= 64 * 1024
-
-(* The row tiles of [p] on [file], and whether they share a panel. *)
+(* The row tiles of [p] on [file]. *)
 let row_tiles p ((count, _) as file) =
-  let rows, trips =
-    match rows_pad p (host_file file) with
-    | Some m -> (m, (p.dm + m - 1) / m)
-    | None ->
-        let rows = tile_rows p.dm (min 16 (count / 2)) in
-        (rows, p.dm / rows)
-  in
-  let columns = tile_lanes p (host_file file) / rows in
-  (trips, trips >= 2 && panel_fits p columns)
+  match rows_pad p (host_file file) with
+  | Some m -> (p.dm + m - 1) / m
+  | None -> p.dm / tile_rows p.dm (min 16 (count / 2))
 
 (* The most times [trips] row tiles that share a panel decode it: their groups
    hold at least 4. *)
@@ -3231,9 +3208,8 @@ let decoded_shared =
     rows
     (fun (p, file) ->
       let prg = staged_program ~staged:true p (host_file file) in
-      let trips, shared = row_tiles p file in
-      if shared then less int ~than:(shared_decodes trips + 1) (decodes prg)
-      else equal int trips (decodes prg))
+      let trips = row_tiles p file in
+      less int ~than:(shared_decodes trips + 1) (decodes prg))
 
 (* The trips of the loop of [prg] whose bound follows the trip of the one a
    launch splits, for each trip of that one; none if no bound does. *)
@@ -3303,6 +3279,29 @@ let decoded_inputs seed p =
         (fun _ -> `Float (Float.ldexp 1. (Random.State.int st 9 - 4))) );
   ]
 
+(* The register buffers [prg] stores where a loop says, by whether a store adds
+   to what it holds: the totals of sums run block by block, and the panels. *)
+let totals, panels =
+  let held prg =
+    let buffer u = slot (Ops.buf_uop (Ops.nth u 0)) in
+    let nodes = Ops.toposort ~calls:Skip in
+    let in_loop u =
+      is Store u
+      && Ops.addrspace (Ops.nth u 0) = Some Dtype.Reg
+      && List.exists (is Range) (nodes (Ops.nth (Ops.nth u 0) 1))
+    in
+    let stores = List.filter in_loop (instrs prg) in
+    let adds u =
+      List.exists
+        (fun x -> is Load x && buffer x = buffer u)
+        (nodes (Ops.nth u 1))
+    in
+    let added = List.map buffer (List.filter adds stores) in
+    List.sort_uniq compare (List.map buffer stores)
+    |> List.partition (fun b -> List.mem b added)
+  in
+  ((fun prg -> fst (held prg)), fun prg -> snd (held prg))
+
 (* The decoded product [p] lowered on the host with its staged optimisations,
    staged or not, each lowered once. *)
 let decoded_bits (p, seed) =
@@ -3319,7 +3318,7 @@ let decoded_bits (p, seed) =
   let staged = decodes on and unstaged = decodes off in
   cover "staged" (staged < unstaged);
   cover "one row tile" (unstaged = 1);
-  cover "past the panel" (unstaged > 1 && staged = unstaged);
+  cover "block by block" (totals on <> []);
   let run prg =
     List.assoc 0 (Run.on_host (Codegen.compile prg r) (decoded_inputs seed p))
   in
@@ -3341,7 +3340,7 @@ let decoded_law =
         ({ dm = 64; dk = 256; dn = 8 }, 1);
         ({ dm = 10; dk = 1024; dn = 4 }, 2);
         ({ dm = 1; dk = 64; dn = 4 }, 3);
-        (* Past the panel: 8 columns of 8192 values. *)
+        (* 8 columns of 8192 values, 256 KiB. *)
         ({ dm = 64; dk = 8192; dn = 8 }, 4);
       ]
     "on the host a staged decoded product computes the bits of the same \
@@ -3427,9 +3426,8 @@ let sums_inputs seed p depths =
          ])
        depths)
 
-(* The codes and the remainder of [p]: depths [p.dk] and [p.dk / 32], each
-   operand decoded as many times staged and unstaged, staged on the host
-   computing the bits unstaged. *)
+(* The codes and the remainder of [p], of depths [p.dk] and [p.dk / 32], staged
+   on the host compute the bits unstaged. *)
 let remainder_bits (p, seed) =
   let r = Lazy.force host and depths = [ p.dk; p.dk / 32 ] in
   let on = sums_program ~staged:true p depths r
@@ -3438,8 +3436,8 @@ let remainder_bits (p, seed) =
   let codes = times 2 and rest = times 4 in
   let staged (on, off) = on < off in
   cover "both staged" (staged codes && staged rest);
-  cover "the codes past the panel, the remainder staged"
-    ((not (staged codes)) && snd codes > 1 && staged rest);
+  cover "the codes block by block, the remainder whole"
+    (staged codes && staged rest && List.length (totals on) = 1);
   cover "one row tile" (snd codes = 1);
   let run prg =
     List.assoc 0
@@ -3460,12 +3458,12 @@ let remainder_law =
     ~examples:
       [
         ({ dm = 64; dk = 256; dn = 8 }, 1);
-        (* Past the panel: 8 columns of 8192 codes, a remainder of 256. *)
+        (* 8 columns of 8192 codes, a remainder of 256. *)
         ({ dm = 64; dk = 8192; dn = 8 }, 2);
         ({ dm = 1; dk = 64; dn = 4 }, 3);
       ]
-    "on the host a product of codes and a remainder, each staged where its \
-     panel fits, computes the bits unstaged"
+    "on the host a product of codes and a remainder, each staged, computes the \
+     bits unstaged"
     (Gen.with_pp
        (fun ppf (p, seed) ->
          Format.fprintf ppf "%d rows by [%d; %d] and its remainder, seed %d"
@@ -3473,15 +3471,16 @@ let remainder_law =
        gen)
     remainder_bits
 
-(* Each decoded operand whose panel fits is decoded at most once for each 4 row
-   tiles, where the rows take several: 64 and 128 rows by codes whose panels
-   hold at most 64 KiB, beside a remainder over their blocks of 32. *)
+(* Each decoded operand is decoded at most once for each 4 row tiles, where the
+   rows take several: 64 and 128 rows by codes, beside a remainder over their
+   blocks of 32. *)
 let decoded_each_shared =
   let shapes =
     [
       { dm = 64; dk = 1024; dn = 8 };
       { dm = 64; dk = 256; dn = 64 };
       { dm = 128; dk = 4096; dn = 4 };
+      { dm = 64; dk = 8192; dn = 8 };
     ]
   in
   let rows =
@@ -3500,28 +3499,29 @@ let decoded_each_shared =
       let prg =
         sums_program ~staged:true p [ p.dk; p.dk / 32 ] (host_file file)
       in
-      let than = shared_decodes (fst (row_tiles p file)) + 1 in
+      let than = shared_decodes (row_tiles p file) + 1 in
       less ~msg:"codes" int ~than (decodes ~slot:2 prg);
       less ~msg:"remainder" int ~than (decodes ~slot:4 prg))
 
-(* A kernel's panels lie on the stack together, at most 96 KiB, the largest
-   first and, of panels alike, the first decoded operand's: products of 64 rows
-   by 8 columns of codes, whose panels take 4 bytes for each code of the 4
-   columns a trip reads. Of three products of 4096 codes, 64 KiB each, the first
-   stages and the others are decoded in each row tile; a product of 2048 codes,
-   32 KiB, stages beside one of 4096. *)
+(* A kernel's panels and totals lie on the stack together, at most 96 KiB, the
+   largest sum's first and, of sums alike, the first: products of 1024 rows by
+   256 columns of codes, in tiles of 8 rows by 4 columns. Over 4096 codes each
+   takes the panel of a block, 4 KiB, and the totals of a group of 128 row
+   tiles, 16 KiB: four fit, and a fifth is decoded in each row tile. *)
 let panels_bounded =
-  let p = { dm = 64; dk = 4096; dn = 8 } in
+  let p = { dm = 1024; dk = 4096; dn = 256 } in
+  let long = List.init 5 (Fun.const 4096) in
   cases "on the host a kernel's panels take at most 96 KiB together" ~id:fst
     [
-      ( "three of 64 KiB stage the first",
-        ([ 4096; 4096; 4096 ], [ 2 ], [ 4; 6 ]) );
-      ("64 KiB beside 32 KiB stage both", ([ 2048; 4096 ], [ 2; 4 ], []));
+      ("64 KiB beside 32 KiB", ([ 2048; 4096 ], [ 2; 4 ], []));
+      ("four of five sums", (long, [ 2; 4; 6; 8 ], [ 10 ]));
+      ("the largest first", (1024 :: long, [ 4; 6; 8; 10 ], [ 2; 12 ]));
     ]
     (fun (_, (depths, staged, apart)) ->
       let file = (16, 32) in
-      let prg = sums_program ~staged:true p depths (host_file file) in
-      let trips, _ = row_tiles p file in
+      let lowered staged = sums_program ~staged p depths (host_file file) in
+      let prg = lowered true and off = lowered false in
+      let trips = row_tiles p file in
       let msg slot = Printf.sprintf "slot %d" slot in
       List.iter
         (fun slot ->
@@ -3530,7 +3530,8 @@ let panels_bounded =
             (decodes ~slot prg))
         staged;
       List.iter
-        (fun slot -> equal ~msg:(msg slot) int trips (decodes ~slot prg))
+        (fun slot ->
+          equal ~msg:(msg slot) int (decodes ~slot off) (decodes ~slot prg))
         apart)
 
 (* The code loads of [prg], each as the first byte it reads at the first trip of
@@ -3659,10 +3660,18 @@ let decoded_values =
    [c.(b, i, j) = Σ_m Σ_r x_m.(b, i, r) * w_m.(b, r, j)] over [batches] batches
    of [rows] rows, each [w_m] a matrix a batch of [terms] by [columns], in the
    type [stored], in the [order] [[in; out]] or [[out; in]]. The rest is
-   float32, or float64 beside a matrix of it. *)
+   float32, or float64 beside a matrix of it. Where [one_range], every sum runs
+   over the range of the first. *)
 
 type matrix = { stored : Dtype.t; order : [ `In_out | `Out_in ]; terms : int }
-type sums = { batches : int; rows : int; columns : int; matrices : matrix list }
+
+type sums = {
+  batches : int;
+  rows : int;
+  columns : int;
+  one_range : bool;
+  matrices : matrix list;
+}
 
 let summed_type p =
   if List.exists (fun m -> m.stored = Dtype.Float64) p.matrices then
@@ -3679,7 +3688,8 @@ let plain_kernel ?opts_to_apply p =
   let row = (b * int p.rows) + i in
   let rows = Stdlib.(p.batches * p.rows) in
   let product m { stored; order; terms } =
-    let r = Ops.range ~axis_type:Weak (Int terms) [ Stdlib.(m + 3) ] in
+    let axis = if p.one_range then 3 else Stdlib.(m + 3) in
+    let r = Ops.range ~axis_type:Weak (Int terms) [ axis ] in
     let x = param dt Stdlib.((2 * m) + 1) Stdlib.(rows * terms)
     and w =
       param stored Stdlib.((2 * m) + 2) Stdlib.(p.batches * terms * p.columns)
@@ -3704,18 +3714,6 @@ let plain_kernel ?opts_to_apply p =
         (Ops.store (Ops.index c [ (row * int p.columns) + j ]) sum)
         [ b; i; j ];
     ]
-
-(* The panels [prg] stores: its buffers of registers stored where a loop says,
-   as a tile's totals are not. *)
-let panels prg =
-  let panel u =
-    let at = Ops.nth u 0 in
-    Ops.addrspace at = Some Dtype.Reg
-    && List.exists (is Range) (Ops.toposort ~calls:Skip (Ops.nth at 1))
-  in
-  List.filter (fun u -> is Store u && panel u) (instrs prg)
-  |> List.map (fun u -> slot (Ops.buf_uop (Ops.nth u 0)))
-  |> List.sort_uniq compare
 
 (* Floats of any mantissa, but a bfloat16's: the products and the sums round. *)
 let plain_inputs seed p =
@@ -3784,6 +3782,13 @@ let plain_bits (p, file, lanes, seed) =
   cover "staged in float64" (held && summed_type p = Float64);
   cover "staged in a given tile" (held && lanes <> None);
   cover "staged for 32 registers" (held && fst file = 32);
+  let blocks = List.length (totals plan) in
+  cover "block by block" (blocks > 0);
+  cover "block by block, 4 does not divide the terms"
+    (blocks > 0 && a_matrix (fun m -> m.terms mod 4 <> 0));
+  cover "block by block, two sums" (blocks > 1);
+  cover "block by block, in float64" (blocks > 0 && summed_type p = Float64);
+  cover "block by block, two sums of one range" (blocks > 1 && p.one_range);
   cover "in place" (not held);
   let inputs = plain_inputs seed p in
   let run prg = List.assoc 0 (Run.on_host (Codegen.compile prg r) inputs) in
@@ -3797,16 +3802,18 @@ let plain_bits (p, file, lanes, seed) =
       bits
 
 let pp_sums ppf p =
-  Format.fprintf ppf "%d of %d rows by %d columns:" p.batches p.rows p.columns;
+  Format.fprintf ppf "%d of %d rows by %d columns%s:" p.batches p.rows p.columns
+    (if p.one_range then " over one range" else "");
   List.iter
     (fun m ->
       Format.fprintf ppf " %d terms of %a stored %s" m.terms Dtype.pp m.stored
         (match m.order with `In_out -> "[in; out]" | `Out_in -> "[out; in]"))
     p.matrices
 
-let sums ?(batches = 1) rows columns matrices =
+let sums ?(batches = 1) ?(one_range = false) rows columns matrices =
   let matrix (stored, order, terms) = { stored; order; terms } in
-  { batches; rows; columns; matrices = List.map matrix matrices }
+  let matrices = List.map matrix matrices in
+  { batches; rows; columns; one_range; matrices }
 
 let plain_law =
   let gen =
@@ -3817,7 +3824,7 @@ let plain_law =
     and+ second = option order
     and+ batches = of_list [ 1; 1; 2 ]
     and+ rows = int_range 1 70
-    and+ terms = int_range 2 700
+    and+ terms = one_of [ int_range 2 700; int_range 1300 2500 ]
     and+ short = int_range 2 100
     and+ columns = int_range 8 300
     and+ file = of_list [ (16, 32); (16, 32); (32, 16); (32, 64) ]
@@ -3852,6 +3859,13 @@ let plain_law =
         (sums 33 256 [ (Float64, `In_out, 130) ], avx, None, 8);
         (sums 41 136 [ (Bfloat16, `Out_in, 300) ], (32, 16), Some 8, 9);
         (sums 64 512 [ f32 `In_out 300; f32 `Out_in 290 ], avx, Some 16, 10);
+        (sums 64 256 [ f32 `In_out 1700 ], avx, None, 11);
+        (sums 45 256 [ f32 `In_out 1801; f32 `Out_in 1300 ], avx, None, 12);
+        (sums 64 130 [ (Float64, `In_out, 1600) ], avx, None, 13);
+        ( sums ~one_range:true 64 256 [ f32 `In_out 1700; f32 `In_out 1700 ],
+          avx,
+          None,
+          14 );
       ]
     "on the host a product whose plain operand is staged computes the bits \
      unstaged"
@@ -3883,17 +3897,19 @@ let plain_staged =
       ("7 row tiles", (sums 28 256 [ f32 `In_out 512 ], 0));
       ("8 panels of 8 columns", (sums 64 64 [ f32 `Out_in 512 ], 1));
       ("7 panels", (sums 64 56 [ f32 `Out_in 512 ], 0));
-      ("a panel past 64 KiB", (sums 64 256 [ f32 `In_out 1028 ], 0));
-      ( "two, one of a panel that 8 columns fit, not 16",
-        (sums 64 512 [ f32 `In_out 300; f32 `Out_in 2048 ], 2) );
-      ( "a panel that 8 columns fit, not 16",
-        (sums 64 128 [ f32 `Out_in 2048 ], 1) );
+      ("a panel past a frame", (sums 64 256 [ f32 `In_out 1600 ], 1));
       ( "two that fit together",
         (sums 64 512 [ f32 `In_out 512; f32 `In_out 480 ], 2) );
       ( "two that fit apart",
-        (sums 64 512 [ f32 `In_out 1024; f32 `In_out 1024 ], 1) );
-      ( "beside one whose panel passes 64 KiB",
-        (sums 64 256 [ f32 `In_out 512; f32 `In_out 1028 ], 1) );
+        (sums 64 512 [ f32 `In_out 1024; f32 `In_out 1024 ], 2) );
+      ( "two orders, one of a panel past a frame",
+        (sums 64 512 [ f32 `In_out 300; f32 `Out_in 2048 ], 2) );
+      ( "two long sums of one range",
+        (sums ~one_range:true 64 256 [ f32 `In_out 1600; f32 `In_out 1600 ], 2)
+      );
+      ( "three long sums, in groups of 64 row tiles",
+        ( sums 512 512 [ f32 `In_out 2048; f32 `In_out 2048; f32 `In_out 2048 ],
+          3 ) );
       ( "rows read by lanes as many as the columns'",
         (sums 303 160 [ f32 `In_out 494; f32 `Out_in 57 ], 0) );
     ]
@@ -3903,6 +3919,117 @@ let plain_staged =
         Codegen.linearize (plain_kernel p) (host_file (16, 32))
       in
       equal int staged (List.length (panels prg)))
+
+(* Sums of more terms than a frame holds in a panel, of 64 rows by 256 columns,
+   beside other ranges and sums. *)
+
+module Long = struct
+  open Ops.O
+
+  let rows = 64
+  let columns = 256
+  let weak n axis = Ops.range ~axis_type:Weak (Int n) [ axis ]
+
+  (* [slot]'s float32 at a place in the axes [(at, size)], the slowest first. *)
+  let at slot axes =
+    let size = List.fold_left (fun n (_, s) -> Stdlib.( * ) n s) 1 axes in
+    let place = List.fold_left (fun p (a, s) -> (p * int s) + a) (int 0) axes in
+    Ops.index (Shape.param ~shape:[ Int size ] slot Float32) [ place ]
+
+  let kernel value ?opts_to_apply () =
+    let i = weak rows 0 and j = weak columns 1 in
+    let out = at 0 [ (i, rows); (j, columns) ] in
+    Ops.sink
+      ~kernel:(Ops.kernel_info ?opts_to_apply ())
+      [ Ops.end_ (Ops.store out (value i j)) [ i; j ] ]
+
+  (* [Σ_r x.(i, r) * w.(r, j)], [x] and [w] in [slot] and the next. *)
+  let product ?(slot = 1) ?(axis = 2) ?(over = []) n i j =
+    let r = weak n axis in
+    let w = at (Stdlib.( + ) slot 1) [ (r, n); (j, columns) ] in
+    Ops.reduce (at slot [ (i, rows); (r, n) ] * w) Add (r :: over)
+
+  let matrix_of_sums =
+    kernel (fun i j ->
+        let r = weak 2000 2 and s = weak 4 3 in
+        let remainder = Ops.reduce (at 3 [ (r, 2000); (s, 4) ]) Add [ s ] in
+        let w = at 2 [ (r, 2000); (j, columns) ] + remainder in
+        Ops.reduce (at 1 [ (i, rows); (r, 2000) ] * w) Add [ r ])
+
+  let scaled_by_sum =
+    kernel (fun i j ->
+        let scale = product ~slot:3 ~axis:3 1700 i j and r = weak 1600 2 in
+        let w = at 2 [ (r, 1600); (j, columns) ] * scale in
+        Ops.reduce (at 1 [ (i, rows); (r, 1600) ] * w) Add [ r ])
+
+  let squared =
+    kernel (fun i j ->
+        let h = weak 4 2 and r = weak 1700 3 in
+        let x = at 1 [ (i, rows); (h, 4); (r, 1700) ]
+        and w = at 2 [ (r, 1700); (j, columns) ] in
+        let sum = Ops.reduce (x * w) Add [ r ] in
+        Ops.reduce (sum * sum) Add [ h ])
+
+  let triangular =
+    kernel (fun i j ->
+        let p = Ops.range ~axis_type:Weak (Sym (i + int 1)) [ 2 ]
+        and r = weak 1700 3 in
+        let x = at 1 [ (i, rows); (p, rows); (r, 1700) ]
+        and w = at 2 [ (r, 1700); (j, columns) ] in
+        Ops.reduce (x * w) Add [ p; r ])
+
+  let repeated = kernel (product 2000 ~over:[ weak 3 3 ])
+
+  (* Under a gate read from memory, whose value every input satisfies. *)
+  let gated =
+    kernel (fun i j ->
+        let sum = product 1600 i j in
+        let on = Ops.float ~dtype:Float32 (-2.) < at 3 [ (int 0, 1) ] in
+        Ops.where on sum (Shape.const_like sum (`Float 0.)))
+end
+
+(* The buffers of [prg] but the one it writes: random float32 values. *)
+let inputs_of prg =
+  let st = Random.State.make [| 11 |] in
+  let value _ =
+    `Float
+      (Int32.float_of_bits
+         (Int32.bits_of_float (Random.State.float st 2. -. 1.)))
+  in
+  List.filter_map
+    (fun u ->
+      match Ops.arg u with
+      | Ops.Param { slot; addrspace; _ } when addrspace <> Dtype.Alu && slot > 0
+        ->
+          Some (slot, Array.init (Shape.max_numel u) value)
+      | _ -> None)
+    (Shape.kernel_params prg)
+
+let long_sums =
+  cases "on the host a long sum computes the bits unstaged, from panels, where"
+    ~id:fst
+    [
+      ("its matrix adds sums", (Long.matrix_of_sums, 1));
+      ("another long sum scales its matrix", (Long.scaled_by_sum, 1));
+      ("another sum holds it", (Long.squared, 0));
+      ("a row bounds one of its ranges", (Long.triangular, 0));
+      ("it does not read one of its ranges", (Long.repeated, 1));
+      ("a gate read from memory selects it", (Long.gated, 1));
+    ]
+    (fun (_, (kernel, staged)) ->
+      let r = Lazy.force host in
+      let lowered on k = with_stage on (fun () -> Codegen.linearize k r) in
+      let plan = lowered true (kernel ?opts_to_apply:None ()) in
+      let opts_to_apply =
+        match Ops.arg (Ops.nth plan 0) with
+        | Kernel k -> k.applied_opts
+        | _ -> fail "a program holds no kernel"
+      in
+      let off = lowered false (kernel ~opts_to_apply ()) in
+      let inputs = inputs_of plan in
+      let run prg = List.assoc 0 (Run.on_host (Codegen.compile prg r) inputs) in
+      equal ~msg:"panels" int staged (List.length (panels plan));
+      equal (array Dtypes.value) (run off) (run plan))
 
 (* A step of a sum that took its vector's lanes from several vectors of a panel
    would stack them out of their order; a fill transposes its columns two
@@ -3918,6 +4045,7 @@ let whole_vectors =
       ( "the shorter first",
         (sums 64 512 [ f32 `In_out 480; f32 `In_out 512 ], 2) );
       ("the shorter last", (sums 64 512 [ f32 `In_out 512; f32 `In_out 480 ], 2));
+      ("block by block", (sums 64 512 [ f32 `In_out 2048 ], 1));
       ("of two orders", (sums 64 512 [ f32 `In_out 512; f32 `Out_in 512 ], 2));
       ( "beside decoded codes",
         (sums 64 512 [ (Int8, `In_out, 256); f32 `In_out 512 ], 2) );
@@ -4088,6 +4216,7 @@ let () =
              decoded_values;
              plain_law;
              plain_staged;
+             long_sums;
              whole_vectors;
            ];
          sources;

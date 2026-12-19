@@ -30,7 +30,8 @@ val lift : Ops.t -> Ops.t
 
     The result is one that only a selection or a store reads, and that casts and
     arithmetic compute from one reduce that nothing else reads. The loop is the
-    reduce's alone: one another reduce runs over too keeps its bound. *)
+    reduce's alone: one another reduce runs over too keeps its bound, as does a
+    loop that those clauses already bound. *)
 
 val by_memory : Ops.t -> bool
 (** [by_memory sink] is whether some optimisations of the kernel [sink] may have

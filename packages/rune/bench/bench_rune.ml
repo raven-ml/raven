@@ -892,6 +892,8 @@ let jit_rows () =
   and narrow_w = between f32 82 (-1.) 1. [| 128; 440 |] in
   let few_a = between f32 83 (-1.) 1. [| 64; 1024 |]
   and few_b = between f32 84 (-1.) 1. [| 1024; 128 |] in
+  let long_a = between f32 85 (-1.) 1. [| 512; 8192 |]
+  and long_b = between f32 86 (-1.) 1. [| 8192; 512 |] in
   let linear () =
     let pattern = Nx.Pattern.v "x i, o i -> x o | i" in
     Rune.jit (pair_fn ()) (fun x w -> Nx.contract Nx.float32 pattern x w)
@@ -1094,6 +1096,11 @@ let jit_rows () =
     warm "matmul-f32-64x1024x128"
       (fun () -> Rune.jit (pair_fn ()) Nx.matmul)
       (fun f -> synced (f few_a few_b));
+    (* 8192 terms, whose panel would take 512 KiB of a thread's stack: the host
+       packs and sums 256 of them at a time. *)
+    warm "matmul-f32-512x8192x512"
+      (fun () -> Rune.jit (pair_fn ()) Nx.matmul)
+      (fun f -> synced (f long_a long_b));
     (* A linear layer's product as Kaun.Linear computes it, its weight stored
        [out; in]: 3328 rows of 440 inputs to 1792 outputs, TESSERA's medium
        student's feed-forward layer. *)

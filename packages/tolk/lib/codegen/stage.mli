@@ -268,7 +268,12 @@ val layout : itemsize:int -> cols:int -> Ops.t -> Ops.t -> Ops.t
 
     A panel lies in rows of its sum's ranges. Its fastest lanes are the widest
     of the output's, which the sums compute as a vector, so each step of a sum
-    reads whole vectors of it. *)
+    reads whole vectors of it.
+
+    The panels of long sums do not fit a thread's stack. Such a sum runs block
+    by block ({!Chains}): a group copies the panel of one block, adds that block
+    to the totals of each of its row tiles, which wait in a buffer beside the
+    panel, and goes on to the next. The order of the sum stays the same. *)
 
 val decoded : Ops.t -> bool
 (** [decoded o] is [true] iff [o] converts integer codes into floats, by a cast
@@ -283,12 +288,16 @@ val panels : Renderer.t -> Ops.t -> Ops.t
     states no thread's frame ({!Renderer.t.private_max}), or the output loops
     have no constant bounds or are no nest.
 
-    An operand is staged if its panel takes at most half of musl's stack
-    ({!Renderer.host_stack}), 64 KiB, and fits the frame beside the kernel's
+    An operand is staged where its panel fits the frame beside the kernel's
     other registers ({!check_frame}), and
     - it is {!decoded}, and at least 2 row tiles read the panel; or
     - the sums' vectors fill a register and read it apart, and at least 8 row
       tiles read each of at least 8 panels.
+
+    Where the panels of all such operands do not fit together, sums run block by
+    block: an operand takes the panel of a block, and its sum the totals of a
+    group. A sum that another sum holds, or whose loops a row tile bounds, does
+    not.
 
     Vectors read an operand apart, in a sum of several trips, where it lies
     - at unit stride along them, its terms at least 1 KiB apart;
@@ -296,17 +305,16 @@ val panels : Renderer.t -> Ops.t -> Ops.t
     - at unit stride along neither, as along a padded axis, each of whose lanes
       is clamped to the last real one.
 
-    Decoded operands are staged first, then larger panels, while they fit and
-    read no output loop the first does not. A launch then runs at least 64
-    groups where the row tiles allow, of at most 128 row tiles and at least 4, 8
-    with a plain operand, or all there are. Groups differ by at most one row
-    tile. *)
+    Decoded operands are staged first, then those whose panel of the whole sum
+    is larger, while they fit and read no output loop the first does not. A
+    launch then runs at least 64 groups where the row tiles allow, of at most
+    128 row tiles and at least 4, 8 with a plain operand, or all there are.
+    Groups differ by at most one row tile. *)
 
 val packs : Renderer.t -> Ops.t -> bool
 (** [packs ren sink] is [true] iff a tile laid out for panels serves [sink]:
-    {!panels}[ ren sink] stages an operand that is not {!decoded}, and leaves
-    none in place whose panel alone takes more than 64 KiB, which one of fewer
-    columns may not. *)
+    some operand that is not {!decoded} repays a panel, and {!panels}[ ren sink]
+    stages every such one. *)
 
 val check_frame : Renderer.t -> Ops.t -> unit
 (** [check_frame ren sink] checks that the kernel [sink]'s register storage, its

@@ -743,21 +743,7 @@ let blocked_sums ?(optimize = true) ?beam ?samples ast ren =
       Stage.panels ren (Stage.operands ren sink)
   in
   Stage.check_frame ren sink;
-  (* reduce_unparented: a REDUCE whose src folded to a CONST (e.g. x*0) has no
-     parented ranges, collapse it before the expander *)
-  let sink =
-    rewrite ()
-      (concat
-         [
-           Symbolic.sym;
-           Symbolic.pm_move_where_on_load;
-           Simplify.pm_flatten_range;
-           Simplify.pm_reduce_unparented;
-           Simplify.pm_unpin_effects;
-         ])
-      sink
-  in
-  let sink = Uniform_gates.lift sink in
+  let sink = Uniform_gates.lift (Simplify.optimized sink) in
   let sink = rewrite (build_range_map sink) expander sink in
   Chains.nest ren sink
 

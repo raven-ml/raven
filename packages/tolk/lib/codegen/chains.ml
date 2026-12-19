@@ -154,14 +154,26 @@ let inner r =
   | None -> None
   | Some (k, room) -> Some (List.take k rs, List.nth rs k, room)
 
+(* The range of a block's [trips] of [x]: [x]'s identity with [chain] after it.
+   It nests just inside the blocks, outside the ranges after them, so that the
+   terms keep the order of their memory. *)
+let block_range x trips =
+  range ~axis_type:(axis_type x) ~dtype:(dtype x) trips (axis_id x @ [ chain ])
+
+let is_block x =
+  match List.rev (axis_id x) with c :: _ :: _ -> c = chain | _ -> false
+
 (* Each range a capped reduce must split, as [(range, trips, amount)]. Every
    reduce over a range splits it alike, so that siblings still share a loop, at
    the least room any of them leaves: a core's sum beside a plain one over the
    same range takes the core's. A range splits at its greatest divisor that fits
    where that is not 1 and fills at least half the room, else at the room. A
    range of trips no literal states, as one a loaded count bounds, stays whole;
-   one a gate selects splits at its trips. *)
+   one a gate selects splits at its trips. A kernel that holds a block was split
+   whole, and no range of it splits again. *)
 let splits ren sink =
+  let all = toposort ~calls:Skip sink in
+  let split_before = List.exists (fun u -> is Op.Range u && is_block u) all in
   let wanted = ref [] in
   List.iter
     (fun r ->
@@ -172,7 +184,7 @@ let splits ren sink =
             | Some least when least <= room -> ()
             | _ -> wanted := (x, room) :: List.remove_assq x !wanted)
         | _ -> ())
-    (toposort ~calls:Skip sink);
+    (if split_before then [] else all);
   List.rev_map
     (fun (x, room) ->
       let n = Option.get (gated_trips x) in
@@ -214,14 +226,6 @@ let gate ren sink x inside =
               rule (Upat.op Op.Reduce ~name:"u") (fun m -> gate_reduce (m "u"));
             ])))
 
-(* The range of a block's [trips] of [x]: [x]'s identity with [chain] after it.
-   It nests just inside the blocks, outside the ranges after them, so that the
-   terms keep the order of their memory. *)
-let block_range x trips =
-  range ~axis_type:(axis_type x) ~dtype:(dtype x) trips (axis_id x @ [ chain ])
-
-let is_block x = List.hd (List.rev (axis_id x)) = chain
-
 (* [sink] with the range [x] of [n] trips read in blocks of [d], at [o d + b]
    for a range [o] of [⌈n / d⌉] trips and [b] of [d]. Where [d] does not divide
    [n] the last block is short, [75] trips in blocks of [64] being [64] and
@@ -234,7 +238,7 @@ let is_block x = List.hd (List.rev (axis_id x)) = chain
    the sums list [o] and [b]: flattened from [o d + b], the ranges of [o]'s
    bound, which a gate reads, would be summed over too
    ({!Simplify.pm_flatten_range}). *)
-let split (ren : Renderer.t) sink (x, n, d) =
+let split_range (ren : Renderer.t) sink (x, n, d) =
   let bound = nth x 0 in
   let blocks t = const_like bound (`Int (Bigint.of_int ((t + d - 1) / d))) in
   let o = replace x ~src:[ blocks n ] in
@@ -259,23 +263,28 @@ let split (ren : Renderer.t) sink (x, n, d) =
       substitute ~calls:Skip ~pass:Fixed_point sink
         [ (o, replace o ~src:[ gated ]) ]
 
-(* [sink] with each capped reduce of more than [chain] terms a thread nested.
-   Where a trip's lanes leave no room for a range, past [chain / 2], the inner
-   reduce takes no range: each trip's lanes sum from [+0], in blocks of [chain]
+let split ren sink = List.fold_left (split_range ren) sink (splits ren sink)
+
+(* Where a trip's lanes leave no room for a range, past [chain / 2], the sum of
+   a block takes no range: each trip's lanes sum from [+0], in blocks of [chain]
    ({!Unrolled}), and the outer reduce adds them. *)
+let nested ren r =
+  if not (caps ren r) then None
+  else
+    match inner r with
+    | Some (taken, _, room) when taken <> [] || room < 2 ->
+        let outer = List.filter (fun x -> not (List.memq x taken)) (srcs r) in
+        Some (replace r ~src:(nth r 0 :: taken), outer)
+    | _ -> None
+
 let nest ren sink =
-  let sink = List.fold_left (split ren) sink (splits ren sink) in
-  let nested r =
-    if not (is Op.Reduce r && caps ren r) then None
-    else
-      match inner r with
-      | Some (taken, _, room) when taken <> [] || room < 2 ->
-          let outer = List.filter (fun x -> not (List.memq x taken)) (srcs r) in
-          let op, _ = reduce_arg r in
-          Some (r, reduce (replace r ~src:(nth r 0 :: taken)) op outer)
-      | _ -> None
+  let sink = split ren sink in
+  let sums = List.filter (is Op.Reduce) (toposort ~calls:Skip sink) in
+  let nest r =
+    let over (block, outer) = (r, reduce block (fst (reduce_arg r)) outer) in
+    Option.map over (nested ren r)
   in
-  match List.filter_map nested (toposort ~calls:Skip sink) with
+  match List.filter_map nest sums with
   | [] -> sink
   | subs ->
       (* A sum's terms may hold another, which nests too. *)

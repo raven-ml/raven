@@ -141,3 +141,13 @@ val pm_load_collapse : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_load_collapse] replaces a sum by {!load_collapse}'s, where it is one;
     and solves [x + y < c] for [x] when [x] is a {!Dtype.Weak_int} that reads
     memory and [y] and [c] do not. *)
+
+(** {1:optimised Optimised kernels} *)
+
+val optimized : Ops.t -> Ops.t
+(** [optimized sink] is the kernel [sink], whose optimisations are applied,
+    simplified before its axes expand: {!Symbolic.sym}, gates moved onto the
+    loads they select ({!Symbolic.pm_move_where_on_load}), {!pm_flatten_range},
+    {!pm_reduce_unparented} and {!pm_unpin_effects}.
+
+    Raises [Invalid_argument] as {!pm_reduce_unparented} does. *)

@@ -47,5 +47,25 @@ val nest : Renderer.t -> Ops.t -> Ops.t
     and none, states is not cut along it, and on a renderer with local threads
     one whose accumulators take more than {!held} bytes is not nested. *)
 
+(** {1:splitting Before the lanes expand}
+
+    Staging nests some of a kernel's sums itself ({!Stage.panels}), before the
+    kernel's axes expand, in the blocks that {!nest} gives them after. *)
+
+val trips : Ops.t -> int option
+(** [trips r] is the most trips the range [r] runs: its bound's, or the greater
+    of the arms' where a gate selects between two bounds, and [None] where a
+    bound is no literal. *)
+
+val split : Renderer.t -> Ops.t -> Ops.t
+(** [split ren sink] is the kernel [sink] with the ranges that {!nest} cuts
+    split into blocks, and no sum nested. A kernel split once splits no further,
+    so {!nest} gives [split ren sink] the sums it gives [sink]. *)
+
+val nested : Renderer.t -> Ops.t -> (Ops.t * Ops.t list) option
+(** [nested ren r] is [Some (block, over)] if [r] is a sum, in a kernel that
+    {!split} gave, that {!nest} nests: [block] is the sum of one block, and
+    [over] the ranges that its outer sum runs over. *)
+
 val unblocked : Renderer.t -> Ops.t -> Ops.t list
 (** [unblocked] is {!Codegen.unblocked}, on a result of {!nest}. *)
