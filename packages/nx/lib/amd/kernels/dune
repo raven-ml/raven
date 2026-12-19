@@ -35,7 +35,7 @@
      %{dep:src/names.h}
      %{dep:../../gpu/sp_common.h}
      %{dep:../../gpu/sp_block.h}
-     %{dep:src/sp_jacobi.h}
+     %{dep:../../gpu/sp_jacobi.h}
      %{dep:src/sp_tridiag.h}
      %{dep:src/sp_stedc.h}
      %{dep:src/sp_bd.h}

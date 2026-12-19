@@ -77,7 +77,7 @@ CUBINS = [
         "lib/cuda/kernels/src/names.h",
         "lib/gpu/sp_common.h",
         "lib/gpu/sp_block.h",
-        "lib/cuda/kernels/src/sp_jacobi.cuh",
+        "lib/gpu/sp_jacobi.h",
         "lib/cuda/kernels/src/sp_tridiag.cuh",
         "lib/cuda/kernels/src/sp_stedc.cuh",
         "lib/cuda/kernels/src/sp_bd.cuh",

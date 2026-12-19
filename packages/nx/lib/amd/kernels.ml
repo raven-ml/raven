@@ -926,14 +926,14 @@ let lds = function
   | La_qr_out -> 344
   | La_dense_v -> 344
   | La_iota -> 344
-  | Sp_eigh_jacobi_f32 -> 7536
-  | Sp_eigh_jacobi_f64 -> 7536
-  | Sp_eigh_jacobi_c64 -> 7536
-  | Sp_eigh_jacobi_c128 -> 7536
-  | Sp_svd_jacobi_f32 -> 7536
-  | Sp_svd_jacobi_f64 -> 7536
-  | Sp_svd_jacobi_c64 -> 7536
-  | Sp_svd_jacobi_c128 -> 7536
+  | Sp_eigh_jacobi_f32 -> 6512
+  | Sp_eigh_jacobi_f64 -> 6512
+  | Sp_eigh_jacobi_c64 -> 6512
+  | Sp_eigh_jacobi_c128 -> 6512
+  | Sp_svd_jacobi_f32 -> 6512
+  | Sp_svd_jacobi_f64 -> 6512
+  | Sp_svd_jacobi_c64 -> 6512
+  | Sp_svd_jacobi_c128 -> 6512
   | Sp_td_stage -> 3424
   | Sp_td_step_f32 -> 1632
   | Sp_td_step_f64 -> 2912

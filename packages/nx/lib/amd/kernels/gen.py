@@ -214,7 +214,7 @@ OBJECTS = [
         "lib/amd/kernels/src/names.h",
         "lib/gpu/sp_common.h",
         "lib/gpu/sp_block.h",
-        "lib/amd/kernels/src/sp_jacobi.h",
+        "lib/gpu/sp_jacobi.h",
         "lib/amd/kernels/src/sp_tridiag.h",
         "lib/amd/kernels/src/sp_stedc.h",
         "lib/amd/kernels/src/sp_bd.h",

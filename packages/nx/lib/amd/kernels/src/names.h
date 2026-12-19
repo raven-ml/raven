@@ -112,4 +112,29 @@ template <class T> struct four {
 D int sp_qr(int) { return (int)uniform(staged()[NX_SP_QR]); }
 D size_t sp_eig_per(int, int, int) { return (size_t)staged()[NX_SP_PER]; }
 
+/* Jacobi's: its sweeps, 60 but in tests, the matrices a group holds and
+   the bytes of one svd's arrays, from the words. */
+D int sp_sweeps(int) { return (int)uniform(staged()[NX_SP_SWEEPS]); }
+#define sp_eigh_per(n) ((int)staged()[NX_SP_PER])
+#define sp_svd_per(m, n, t, r) ((int)staged()[NX_SP_PER])
+#define sp_svd_span(m, k) ((size_t)staged()[NX_SP_SPAN])
+
+/* A float's and a double's bits and back. */
+#define f32_bits(x) __builtin_bit_cast(uint32_t, (float)(x))
+#define f64_bits(x) __builtin_bit_cast(uint64_t, (double)(x))
+#define bits_f32(b) __builtin_bit_cast(float, (uint32_t)(b))
+#define bits_f64(b) __builtin_bit_cast(double, (uint64_t)(b))
+
+/* Atomic and and max on LDS. */
+#define shared_and(p, v)                                                      \
+  __hip_atomic_fetch_and(p, v, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_WORKGROUP)
+#define shared_max(p, v)                                                      \
+  __hip_atomic_fetch_max(p, v, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_WORKGROUP)
+
+/* The elements [k] from [lt] by [g] below [n], [c] counting them, at
+   most ROW: a loop unrolled, which stops at the first [k] past [n]. */
+#define SP_ROWS(k, c, lt, n, g)                                               \
+  _Pragma("unroll") for (int c = 0; c < ROW; c++)                             \
+    if (const int k = (lt) + c * (g); k >= (n)) break; else
+
 #endif

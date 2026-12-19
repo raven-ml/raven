@@ -8,8 +8,8 @@
    spectral.ml plans them, with the contraction's products (contract.hip)
    between them.
 
-   sp_jacobi.h: both extents at most 32, a matrix in LDS: two-sided
-     cyclic Jacobi (eigh), one-sided (svd).
+   sp_jacobi.h (lib/gpu): both extents at most 32, a matrix in LDS:
+     two-sided cyclic Jacobi (eigh), one-sided (svd).
    sp_tridiag.h, sp_stedc.h: eigh past it, xHETRD's blocked
      tridiagonalisation, then divide and conquer (xSTEDC, leaves of 32 by
      the Jacobi kernel) or, for values alone, bisection.
@@ -110,11 +110,11 @@ struct word {
 #define W(k) word{p[k]}
 
 template <class T> D void sp_eigh_jacobi(const int64_t *p) {
-  eigh_jacobi<T>(W(0), W(1), W(2), W(3), W(4));
+  eigh_jacobi<T>(W(0), W(1), W(2), W(3), W(4), 0);
 }
 
 template <class T> D void sp_svd_jacobi(const int64_t *p) {
-  svd_jacobi<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7), W(8));
+  svd_jacobi<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7), W(8), 0);
 }
 
 template <class T> D void sp_td_stage(const int64_t *p) {

@@ -33,6 +33,9 @@
 #include "sp_common.h"
 
 #define NT NX_SP_THREADS
+/* The elements of a round a thread holds: NT / per threads cover a
+   matrix's at most 1024 elements, or per's at most NT. */
+#define ROW 4
 
 /* The pair [i] of round [r] among [np] indices, np even: index np − 1
    meets r, and the others meet by reflection about r. */
@@ -76,12 +79,12 @@ struct slots {
 };
 
 template <class R> D unsigned long long bits_of(R x) {
-  return sizeof(R) == 4 ? (unsigned long long)__float_as_uint((float)x)
-                        : (unsigned long long)__double_as_longlong(x);
+  return sizeof(R) == 4 ? (unsigned long long)f32_bits((float)x)
+                        : (unsigned long long)f64_bits(x);
 }
 template <class R> D R of_bits(unsigned long long b) {
-  return sizeof(R) == 4 ? (R)__uint_as_float((unsigned)b)
-                        : (R)__longlong_as_double((long long)b);
+  return sizeof(R) == 4 ? (R)bits_f32((unsigned)b)
+                        : (R)bits_f64((long long)b);
 }
 
 /* Element [x]'s part of a matrix's scan: its slot made not finite where
@@ -90,9 +93,9 @@ template <class R> D R of_bits(unsigned long long b) {
 template <class T> D void scan_one(slots *sl, int slot, T x) {
   typedef typename real_of<T>::R R;
   R nan = (re(x) - re(x)) + (im(x) - im(x));
-  if (nan != 0) atomicAnd(&sl->finite[slot], 0);
+  if (nan != 0) shared_and(&sl->finite[slot], 0);
   R m = fmax(fabs(re(x)), fabs(im(x)));
-  if (m == m) atomicMax(&sl->big[slot], bits_of(m));
+  if (m == m) shared_max(&sl->big[slot], bits_of(m));
 }
 
 template <class T> D T nan_of() {
@@ -106,7 +109,6 @@ template <class T> D T nan_of() {
 
 /* Shared memory per matrix: a, v, the round's α and β per index (T),
    partner and rank per index (int), new diagonal (R). */
-__host__ __device__ inline int eigh_per(int n) { return nx_sp_eigh_per(n); }
 
 /* w and, where [v] is not NULL, v of the [nb] Hermitian n × n matrices
    at [a], 1 ≤ n ≤ 32, a matrix that still rotates after [sweeps] sweeps
@@ -115,13 +117,13 @@ __host__ __device__ inline int eigh_per(int n) { return nx_sp_eigh_per(n); }
    NT threads a block, any grid, eigh_smem bytes of dynamic shared
    memory. */
 template <class T>
-__device__ void eigh_jacobi(const T *a, typename real_of<T>::R *w, T *v,
-                            int64_t nb, int n, int sweeps) {
+D void eigh_jacobi(const T *a, typename real_of<T>::R *w, T *v,
+                   int64_t nb, int n, int sweeps) {
   typedef typename real_of<T>::R R;
-  extern __shared__ __align__(16) unsigned char smem[];
-  __shared__ slots sl;
-  const int nn = n * n, per = eigh_per(n), g = NT / per;
-  const int slot = threadIdx.x / g, lt = threadIdx.x % g;
+  extern SHARED __attribute__((aligned(16))) unsigned char smem[];
+  static SHARED slots sl;
+  const int nn = n * n, per = sp_eigh_per(n), g = NT / per;
+  const int slot = tid() / g, lt = tid() % g;
   const int np = n + (n & 1);
   T *A = (T *)smem + (size_t)slot * (2 * nn + 2 * n), *V = A + nn,
     *al = V + nn, *be = al + n;
@@ -130,18 +132,18 @@ __device__ void eigh_jacobi(const T *a, typename real_of<T>::R *w, T *v,
   R *dn = (R *)(ints + per * n + (per * n & 1)) + slot * n;
   const R eps = lim<R>::eps(), tiny = lim<R>::tiny();
   const R rmin = sqrt(tiny / (2 * eps)), rmax = 1 / rmin;
-  for (int64_t base = (int64_t)blockIdx.x * per; base < nb;
-       base += (int64_t)gridDim.x * per) {
+  for (int64_t base = (int64_t)bid_x() * per; base < nb;
+       base += (int64_t)ngx() * per) {
     const int64_t b = base + slot;
     const bool live = slot < per && b < nb;
-    __syncthreads();
-    if (threadIdx.x < per) {
-      sl.finite[threadIdx.x] = 1;
-      sl.rotated[threadIdx.x] = 0;
-      sl.failed[threadIdx.x] = 0;
-      sl.big[threadIdx.x] = 0;
+    barrier();
+    if (tid() < per) {
+      sl.finite[tid()] = 1;
+      sl.rotated[tid()] = 0;
+      sl.failed[tid()] = 0;
+      sl.big[tid()] = 0;
     }
-    __syncthreads();
+    barrier();
     /* The lower triangle and the diagonal's real parts, which alone are
        read, and the upper triangle their conjugates. */
     if (live)
@@ -159,7 +161,7 @@ __device__ void eigh_jacobi(const T *a, typename real_of<T>::R *w, T *v,
           if (i != j) V[j * n + i] = elt<T>((R)0);
         }
       }
-    __syncthreads();
+    barrier();
     const int e = scale_exp(of_bits<R>(sl.big[slot]), rmin, rmax);
     const bool run = live && sl.finite[slot];
     if (run && e != 0)
@@ -170,7 +172,7 @@ __device__ void eigh_jacobi(const T *a, typename real_of<T>::R *w, T *v,
     for (int sweep = 0; go; sweep++) {
       #pragma unroll 1
       for (int r = 0; r < np - 1; r++) {
-        __syncthreads();
+        barrier();
         if (run && lt < np / 2) {
           int p, q;
           pair_of(r, lt, np, &p, &q);
@@ -192,15 +194,15 @@ __device__ void eigh_jacobi(const T *a, typename real_of<T>::R *w, T *v,
           } else if (p < n)
             pa[p] = -1;
         }
-        __syncthreads();
+        barrier();
         /* a ← Jᴴ a J and v ← v J, each element from the old ones; a
            rotated pair's coupling is 0 and its diagonal the rotation's. */
-        T na[4], nv[4];
-        if (run)
-          #pragma unroll 1
-          for (int k = lt, c = 0; k < nn; k += g, c++) {
+        T na[ROW], nv[ROW];
+        if (run) {
+          SP_ROWS(k, c, lt, nn, g) {
             int i = k / n, j = k % n, pi = pa[i], pj = pa[j];
-            T hi = A[k], hp = pi >= 0 ? A[pi * n + j] : hi;
+            T hi = A[k], hp = hi;
+            if (pi >= 0) hp = A[pi * n + j];
             if (pj >= 0) {
               hi = al[j] * hi + be[j] * A[i * n + pj];
               if (pi >= 0) hp = al[j] * hp + be[j] * A[pi * n + pj];
@@ -212,24 +214,25 @@ __device__ void eigh_jacobi(const T *a, typename real_of<T>::R *w, T *v,
             if (v)
               nv[c] = pj >= 0 ? al[j] * V[k] + be[j] * V[i * n + pj] : V[k];
           }
-        __syncthreads();
-        if (run)
-          #pragma unroll 1
-          for (int k = lt, c = 0; k < nn; k += g, c++) {
+        }
+        barrier();
+        if (run) {
+          SP_ROWS(k, c, lt, nn, g) {
             A[k] = na[c];
             if (v) V[k] = nv[c];
           }
+        }
       }
-      __syncthreads();
+      barrier();
       const int mine = run && sl.rotated[slot];
-      go = __syncthreads_or(mine);
-      if (go && sweep + 1 >= sweeps) {
+      go = barrier_or(mine);
+      if (go && sweep + 1 >= sp_sweeps(sweeps)) {
         if (mine && lt == 0) sl.failed[slot] = 1;
         go = false;
       }
-      if (threadIdx.x < per) sl.rotated[threadIdx.x] = 0;
+      if (tid() < per) sl.rotated[tid()] = 0;
     }
-    __syncthreads();
+    barrier();
     const bool ok = run && !sl.failed[slot];
     /* Ascending, ties in index order, and v's columns with them, each
        normalised: a rotation of angle t below √u has c = 1 in floating
@@ -254,7 +257,7 @@ __device__ void eigh_jacobi(const T *a, typename real_of<T>::R *w, T *v,
         #pragma unroll 1
         for (int j = 0; j < n; j++) V[j * n + i] = V[j * n + i] / norm;
       }
-    __syncthreads();
+    barrier();
     if (live && !ok) {
       #pragma unroll 1
       for (int k = lt; k < n; k += g) w[(size_t)b * n + k] = (R)NAN;
@@ -278,12 +281,6 @@ __device__ void eigh_jacobi(const T *a, typename real_of<T>::R *w, T *v,
 /* Shared memory per matrix: g (M × K), v (K × K), u (M × M), α and β per
    column, a projection per row (T); rank and its inverse per column
    (int); norms per column and weights per row (R). */
-__host__ __device__ inline size_t svd_span(int M, int K) { return nx_sp_svd_span(M, K); }
-/* Matrices per block: as many as the threads take, as long as their
-   arrays fit NX_SP_JACOBI_SMEM (kernels.h). */
-__host__ __device__ inline int svd_per(int m, int n, int tb, int rb) {
-  return nx_sp_svd_per(m, n, tb, rb);
-}
 
 /* s and, where [u] is not NULL, u and vh of the [nb] m × n matrices at
    [a], 1 ≤ m, n ≤ 32, [uc] the columns of u and [vr] the rows of vh
@@ -291,20 +288,19 @@ __host__ __device__ inline int svd_per(int m, int n, int tb, int rb) {
    eigh_jacobi. g is a, or aᴴ where a is wide, M × K. Launch NT threads a
    block, any grid, svd_smem bytes of dynamic shared memory. */
 template <class T>
-__device__ void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u,
-                           T *vh, int64_t nb, int m, int n, int uc, int vr,
-                           int sweeps) {
+D void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u, T *vh,
+                  int64_t nb, int m, int n, int uc, int vr, int sweeps) {
   typedef typename real_of<T>::R R;
-  extern __shared__ __align__(16) unsigned char smem[];
-  __shared__ slots sl;
+  extern SHARED __attribute__((aligned(16))) unsigned char smem[];
+  static SHARED slots sl;
   const bool wide = m < n, vec = u != NULL;
   const int M = wide ? n : m, K = wide ? m : n, mk = M * K;
   /* The columns of g's left factor the call stores: u's, or vh's rows. */
   const int gc = wide ? vr : uc;
-  const int per = svd_per(m, n, sizeof(T), sizeof(R)), g = NT / per;
-  const int slot = threadIdx.x / g, lt = threadIdx.x % g;
+  const int per = sp_svd_per(m, n, sizeof(T), sizeof(R)), g = NT / per;
+  const int slot = tid() / g, lt = tid() % g;
   const int np = K + (K & 1);
-  const size_t span = svd_span(M, K);
+  const size_t span = sp_svd_span(M, K);
   T *G = (T *)smem + slot * span, *V = G + mk, *U = V + K * K,
     *al = U + M * M, *be = al + K, *pr = be + K;
   int *ints = (int *)((T *)smem + per * span);
@@ -320,19 +316,19 @@ __device__ void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u,
      tangents at most [slight] meets the test, and asks for no other. */
   const R tol = sqrt((R)M) * eps, near = sqrt((R)K) * tol;
   const R slight = 1 / (K * sqrt((R)K));
-  for (int64_t base = (int64_t)blockIdx.x * per; base < nb;
-       base += (int64_t)gridDim.x * per) {
+  for (int64_t base = (int64_t)bid_x() * per; base < nb;
+       base += (int64_t)ngx() * per) {
     const int64_t b = base + slot;
     const bool live = slot < per && b < nb;
-    __syncthreads();
-    if (threadIdx.x < per) {
-      sl.finite[threadIdx.x] = 1;
-      sl.rotated[threadIdx.x] = 0;
-      sl.failed[threadIdx.x] = 0;
-      sl.done[threadIdx.x] = 0;
-      sl.big[threadIdx.x] = 0;
+    barrier();
+    if (tid() < per) {
+      sl.finite[tid()] = 1;
+      sl.rotated[tid()] = 0;
+      sl.failed[tid()] = 0;
+      sl.done[tid()] = 0;
+      sl.big[tid()] = 0;
     }
-    __syncthreads();
+    barrier();
     if (live) {
       #pragma unroll 1
       for (int k = lt; k < mk; k += g) {
@@ -348,7 +344,7 @@ __device__ void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u,
       for (int k = lt; vec && k < K * K; k += g)
         V[k] = elt<T>((R)(k / K == k % K));
     }
-    __syncthreads();
+    barrier();
     const int e = scale_exp(of_bits<R>(sl.big[slot]), small, 1 / small);
     /* A column of norm at most [keep], u times the scaled matrix's
        largest part, is completed, not rotated. On a matrix of lower rank,
@@ -371,7 +367,7 @@ __device__ void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u,
       const bool act = run && !sl.done[slot];
       #pragma unroll 1
       for (int r = 0; r < np - 1; r++) {
-        __syncthreads();
+        barrier();
         if (act && lt < np / 2) {
           int p, q;
           pair_of(r, lt, np, &p, &q);
@@ -416,36 +412,36 @@ __device__ void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u,
           } else if (p < K)
             pa[p] = -1;
         }
-        __syncthreads();
+        barrier();
         /* g ← g J and v ← v J. */
-        T ng[4], nv[4];
-        if (act)
-          #pragma unroll 1
-          for (int k = lt, c = 0; k < mk; k += g, c++) {
+        T ng[ROW], nv[ROW];
+        if (act) {
+          SP_ROWS(k, c, lt, mk, g) {
             int i = k / K, j = k % K, pj = pa[j];
             ng[c] = pj >= 0 ? al[j] * G[k] + be[j] * G[i * K + pj] : G[k];
             if (vec && k < K * K)
               nv[c] = pj >= 0 ? al[j] * V[k] + be[j] * V[k - j + pj] : V[k];
           }
-        __syncthreads();
-        if (act)
-          #pragma unroll 1
-          for (int k = lt, c = 0; k < mk; k += g, c++) {
+        }
+        barrier();
+        if (act) {
+          SP_ROWS(k, c, lt, mk, g) {
             G[k] = ng[c];
             if (vec && k < K * K) V[k] = nv[c];
           }
+        }
       }
-      __syncthreads();
+      barrier();
       const int mine = act && sl.rotated[slot];
       if (act && !mine && lt == 0) sl.done[slot] = 1;
-      go = __syncthreads_or(mine);
-      if (go && sweep + 1 >= sweeps) {
+      go = barrier_or(mine);
+      if (go && sweep + 1 >= sp_sweeps(sweeps)) {
         if (mine && lt == 0) sl.failed[slot] = 1;
         go = false;
       }
-      if (threadIdx.x < per) sl.rotated[threadIdx.x] = 0;
+      if (tid() < per) sl.rotated[tid()] = 0;
     }
-    __syncthreads();
+    barrier();
     const bool ok = run && !sl.failed[slot];
     /* The singular values, each column's norm, and v's columns
        normalised, as eigh's are; both norms by compensated sums. */
@@ -467,7 +463,7 @@ __device__ void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u,
         #pragma unroll 1
         for (int i = 0; i < K; i++) V[i * K + j] = V[i * K + j] / norm;
       }
-    __syncthreads();
+    barrier();
     /* Descending, ties in index order. */
     if (ok)
       #pragma unroll 1
@@ -479,7 +475,7 @@ __device__ void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u,
         pa[j] = rank;
         iv[rank] = j;
       }
-    __syncthreads();
+    barrier();
     /* u's columns, those whose norm exceeds [keep]. */
     int kept = 0;
     #pragma unroll 1
@@ -497,14 +493,14 @@ __device__ void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u,
     #pragma unroll 1
     for (int c = 0; vec && c < gc; c++) {
       const bool mine = ok && c >= kept && lt < M;
-      __syncthreads();
+      barrier();
       if (mine) {
         R x = 0;
         #pragma unroll 1
         for (int j = 0; j < c; j++) x += abs2(U[lt * M + j]);
         sc[lt] = x;
       }
-      __syncthreads();
+      barrier();
       T x = elt<T>((R)0);
       if (mine) {
         int best = 0;
@@ -515,31 +511,31 @@ __device__ void svd_jacobi(const T *a, typename real_of<T>::R *s, T *u,
         #pragma unroll 1
         for (int j = 0; j < c; j++) x -= U[lt * M + j] * conj(U[best * M + j]);
       }
-      __syncthreads();
+      barrier();
       if (mine) U[lt * M + c] = x;
-      __syncthreads();
+      barrier();
       if (mine && lt < c) {
         T d = elt<T>((R)0);
         #pragma unroll 1
         for (int i = 0; i < M; i++) d += conj(U[i * M + lt]) * U[i * M + c];
         pr[lt] = d;
       }
-      __syncthreads();
+      barrier();
       if (mine) {
         x = U[lt * M + c];
         #pragma unroll 1
         for (int j = 0; j < c; j++) x -= U[lt * M + j] * pr[j];
       }
-      __syncthreads();
+      barrier();
       if (mine) U[lt * M + c] = x;
-      __syncthreads();
+      barrier();
       R nrm = 0;
       #pragma unroll 1
       for (int i = 0; mine && i < M; i++) nrm += abs2(U[i * M + c]);
-      __syncthreads();
+      barrier();
       if (mine) U[lt * M + c] = x / sqrt(nrm);
     }
-    __syncthreads();
+    barrier();
     const int64_t K64 = K;
     if (live && !ok) {
       #pragma unroll 1

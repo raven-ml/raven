@@ -16,13 +16,14 @@
 #define NOINLINE __device__ __noinline__
 #define SHARED __shared__
 
-/* A thread's place and the block's barrier, as CUDA's own tokens: an
+/* A thread's place and the block's barriers, as CUDA's own tokens: an
    inlined function in their place moves registers in eig_schur. */
 #define tid() threadIdx.x
 #define nthr() blockDim.x
 #define bid_x() blockIdx.x
 #define ngx() gridDim.x
 #define barrier() __syncthreads()
+#define barrier_or(x) __syncthreads_or(x)
 
 /* The coordinate of index [i] along an axis of [n], [i] becoming the index
    over the axes before it. */
@@ -39,5 +40,27 @@ template <class T> using four = T[4];
    and its matrices' workspace bytes. */
 #define sp_qr(q) (q)
 #define sp_eig_per nx_sp_eig_per
+
+/* Jacobi's: its sweeps [s], the matrices a block holds and the bytes of
+   one svd's arrays. */
+#define sp_sweeps(s) (s)
+#define sp_eigh_per nx_sp_eigh_per
+#define sp_svd_per nx_sp_svd_per
+#define sp_svd_span nx_sp_svd_span
+
+/* A float's and a double's bits and back. */
+#define f32_bits(x) __float_as_uint(x)
+#define f64_bits(x) __double_as_longlong(x)
+#define bits_f32(b) __uint_as_float(b)
+#define bits_f64(b) __longlong_as_double(b)
+
+/* Atomic and and max on shared memory. */
+#define shared_and(p, v) atomicAnd(p, v)
+#define shared_max(p, v) atomicMax(p, v)
+
+/* The elements [k] from [lt] by [g] below [n], [c] counting them, at
+   most ROW: a loop kept rolled. */
+#define SP_ROWS(k, c, lt, n, g)                                               \
+  _Pragma("unroll 1") for (int k = (lt), c = 0; k < (n); k += (g), c++)
 
 #endif

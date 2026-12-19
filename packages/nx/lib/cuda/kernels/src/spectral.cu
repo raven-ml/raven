@@ -8,8 +8,8 @@
    spectral.ml plans them, with the contraction's FMA kernels for their
    products.
 
-   sp_jacobi.cuh: both extents at most 32, a matrix in shared memory:
-     two-sided cyclic Jacobi (eigh), one-sided (svd).
+   sp_jacobi.h (lib/gpu): both extents at most 32, a matrix in shared
+     memory: two-sided cyclic Jacobi (eigh), one-sided (svd).
    sp_tridiag.cuh, sp_stedc.cuh: eigh past it, xHETRD's blocked
      tridiagonalisation, then divide and conquer (xSTEDC, leaves of 32 by
      the Jacobi kernel) or, for values alone, bisection.
@@ -30,7 +30,7 @@
 
 namespace nx_spectral {
 
-#include "sp_jacobi.cuh"
+#include "sp_jacobi.h"
 #undef NT
 
 #include "sp_tridiag.cuh"

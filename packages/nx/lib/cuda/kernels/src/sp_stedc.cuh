@@ -9,7 +9,7 @@
    bisection on Sturm counts where only the values are asked.
 
    Divide and conquer: T is torn at every multiple of L = 32 into leaves,
-   T = diag(T1, …) + Σ ρ u uᵀ, each leaf solved by Jacobi (sp_jacobi.cuh),
+   T = diag(T1, …) + Σ ρ u uᵀ, each leaf solved by Jacobi (sp_jacobi.h),
    then neighbouring blocks merged level by level, all the merges of a
    level, of every matrix of the batch, in one launch per phase:
 
