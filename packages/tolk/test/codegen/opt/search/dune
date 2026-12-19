@@ -12,7 +12,7 @@
   (glob_files *.tolk)))
 
 ; The searches of kernels on the host compile each candidate and time it
-; through the engine: with its C compiler, then in x86-64 instructions.
+; through the engine: with its C compiler, then in the instructions tolk writes.
 
 (executable
  (name test_search_exec)
@@ -35,7 +35,8 @@
  (enabled_if
   (or
    (= %{architecture} amd64)
-   (= %{architecture} arm64)))
+   (= %{architecture} arm64)
+   (= %{architecture} riscv)))
  (deps
   (sandbox always)
   (glob_files *.golden)

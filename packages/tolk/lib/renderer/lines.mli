@@ -112,7 +112,8 @@ type ('operand, 'code) set = {
       (** The registers a register buffer may take. *)
   is_apart : 'operand -> bool;
       (** Whether an instruction that writes an operand of this kind first must
-          write it in no register that it reads ({!Isa.Apart}). *)
+          write it in no register that it reads, but the one it writes over
+          ({!Isa.Apart}, {!Isa.Over_first_alone}). *)
   is_read_in_place : Ops.t -> bool;
       (** Whether the node that reads the instruction puts it in the list: a
           compare, whose flags the next one may change, or a jump. *)

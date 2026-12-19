@@ -32,6 +32,7 @@ let compiles_for_its_arch () =
     | _ when not (Setting.value Setting.machine_code) -> "CLANG"
     | "x86_64" -> "X86"
     | "arm64" -> "ARM64"
+    | "riscv64" -> "RISCV64"
     | _ -> "CLANG"
   in
   equal string renderer t.renderer

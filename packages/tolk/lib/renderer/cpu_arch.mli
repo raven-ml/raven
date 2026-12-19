@@ -51,4 +51,6 @@ val registers : t -> Renderer.registers option
     processor model or [native] names nothing: every x86_64 processor has SSE's
     registers. AVX-512's 32 registers of 64 bytes are not counted: Clang before
     LLVM 23 compiles with AVX-512 off, and the plan must not spill there. On
-    arm64, its 32 SIMD registers of 16 bytes. On riscv64, none known. *)
+    arm64, its 32 SIMD registers of 16 bytes. On riscv64, none without the
+    feature [v], and with it 32 registers: of 64 bytes where [zvl512b] says they
+    have as many at least, of 32 where [zvl256b] does, and else of 16. *)

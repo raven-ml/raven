@@ -310,7 +310,7 @@ let check (isa : Isa.t) ~move before after =
       match (isa.writes u, List.map Isa.vdef (operands u')) with
       | Over_first, first :: rest ->
           without (Option.to_list first) (List.filter_map Fun.id rest)
-      | Apart, read -> List.filter_map Fun.id read
+      | Over_first_alone, _ :: read | Apart, read -> List.filter_map Fun.id read
       | _ -> []
     in
     let define k (r, cs, p) =

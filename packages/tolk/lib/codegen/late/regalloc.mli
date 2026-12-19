@@ -37,7 +37,9 @@ val allocate : Isa.t -> Isa.linear_ctx -> Ops.t list -> Ops.t list
       read in the registers of [lines], whatever the trips each loop runs;
     - what an instruction writes is in registers apart, and where it writes over
       its first operand, in none that another of its operands is read from, nor
-      in any operand's where it {{!Isa.Apart}writes apart};
+      in any operand's where it {{!Isa.Apart}writes apart}. Where an operand is
+      the first too, the two may share a register but for
+      {!Isa.Over_first_alone};
     - an instruction stays after the compare whose flags it reads, with only
       copies and fills between them.
 

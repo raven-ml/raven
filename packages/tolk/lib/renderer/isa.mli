@@ -161,7 +161,15 @@ type writes =
       (** Over its first operand, and in the register of no other. Where the two
           are given different registers, {!t.post_regalloc_matcher} copies the
           operand into the result's. *)
+  | Over_first_alone
+      (** As {!Over_first}, where the machine also refuses the first operand's
+          register for another: an operand that is the first too has its own,
+          and the first is copied. *)
   | Apart  (** In the register of no operand. *)
+
+val is_over_first : writes -> bool
+(** [is_over_first w] is [true] iff [w] is {!Over_first} or {!Over_first_alone}.
+*)
 
 type t = {
   pre_isel_matcher : (unit -> int, Ops.t) Ops.Pattern_matcher.t;

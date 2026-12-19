@@ -21,7 +21,7 @@
   (glob_files ../../codegen/late/linearizer/*.golden)
   (glob_files ../../codegen/late/linearizer/*.tolk)))
 
-; The host's kernels again, in x86-64 instructions.
+; The host's kernels again, in the instructions tolk writes.
 
 (rule
  (alias runtest)
@@ -29,7 +29,8 @@
  (enabled_if
   (or
    (= %{architecture} amd64)
-   (= %{architecture} arm64)))
+   (= %{architecture} arm64)
+   (= %{architecture} riscv)))
  (deps
   (glob_files ../../codegen/schedule/*.golden)
   (glob_files ../../codegen/schedule/*.tolk)
@@ -47,7 +48,8 @@
  (enabled_if
   (or
    (= %{architecture} amd64)
-   (= %{architecture} arm64)))
+   (= %{architecture} arm64)
+   (= %{architecture} riscv)))
  (action
   (setenv
    MACHINE_CODE

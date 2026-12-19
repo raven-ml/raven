@@ -59,6 +59,7 @@ let target d =
         | _ when not (Setting.value Setting.machine_code) -> None
         | "x86_64" -> Some "X86"
         | "arm64" -> Some "ARM64"
+        | "riscv64" -> Some "RISCV64"
         | _ -> None
       in
       let renderer, arch =

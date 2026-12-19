@@ -84,10 +84,16 @@ let uses l = List.filter_map (Option.map root) l.operands
 let defs l = List.map root l.defs
 
 (* The operand that an instruction writes its first result over, if it does, and
-   those it may read once it has written it. *)
+   those whose registers the result may not take. The first may be one of
+   them. *)
 let written_over (isa : Isa.t) l =
   match (isa.writes l.node, l.operands) with
-  | Over_first, first :: others -> (first, others)
+  | Over_first, first :: others ->
+      let is_first r =
+        Option.equal ( == ) (Option.map root r) (Option.map root first)
+      in
+      (first, List.filter (Fun.negate is_first) others)
+  | Over_first_alone, first :: others -> (first, others)
   | Apart, operands -> (None, operands)
   | _ -> (None, [])
 
@@ -287,9 +293,8 @@ let merge_copies (isa : Isa.t) lines =
      before it reads the others. *)
   let is_before_others a b l =
     let holds = function Some r -> root r == b | None -> false in
-    let first, others = written_over isa l in
     match defs l with
-    | d :: _ -> d == a && (not (holds first)) && List.exists holds others
+    | d :: _ -> d == a && List.exists holds (snd (written_over isa l))
     | [] -> false
   in
   (* Whether a line writes [a] while [b] holds a value still to be read. It goes
@@ -335,7 +340,7 @@ let merge_copies (isa : Isa.t) lines =
   in
   let is_rewritten r = Lines.min_elt r.writes < Lines.max_elt r.writes in
   let is_step l s d =
-    isa.writes l.node = Over_first && (is_rewritten s || is_rewritten d)
+    Isa.is_over_first (isa.writes l.node) && (is_rewritten s || is_rewritten d)
   in
   Array.iter (merge (fun l _ _ -> Isa.is_copy l.node)) lines;
   Array.iter (merge is_step) lines;
@@ -478,7 +483,6 @@ let scan (isa : Isa.t) ctx lines =
     let first, others = written_over isa l in
     let first = Option.bind first real_of in
     let others = List.filter_map (Fun.flip Option.bind real_of) others in
-    let others = without (Option.to_list first) others in
     let release k r =
       let own = r.real in
       hold r None;

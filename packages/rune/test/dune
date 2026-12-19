@@ -81,7 +81,8 @@
  (enabled_if
   (or
    (= %{architecture} amd64)
-   (= %{architecture} arm64)))
+   (= %{architecture} arm64)
+   (= %{architecture} riscv)))
  (action
   (setenv
    MACHINE_CODE

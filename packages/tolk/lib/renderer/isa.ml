@@ -259,7 +259,11 @@ let pre_isel_matcher =
 (* Instruction sets *)
 
 type lines = (linear_ctx, Ops.t * Ops.t list) Pattern_matcher.t
-type writes = Over_any | Over_first | Apart
+type writes = Over_any | Over_first | Over_first_alone | Apart
+
+let is_over_first = function
+  | Over_first | Over_first_alone -> true
+  | Over_any | Apart -> false
 
 type t = {
   pre_isel_matcher : (unit -> int, Ops.t) Pattern_matcher.t;

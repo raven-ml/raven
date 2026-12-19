@@ -20,7 +20,10 @@ let () =
 let renderers_of = function
   | "CPU" ->
       [
-        ("CLANG", Cstyle.clang); ("X86", X86.renderer); ("ARM64", Arm64.renderer);
+        ("CLANG", Cstyle.clang);
+        ("X86", X86.renderer);
+        ("ARM64", Arm64.renderer);
+        ("RISCV64", Riscv64.renderer);
       ]
   | "METAL" -> [ ("METAL", Cstyle.metal) ]
   | "CUDA" | "NV" -> [ ("CUDA", Cstyle.cuda) ]

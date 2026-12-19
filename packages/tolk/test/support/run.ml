@@ -198,6 +198,7 @@ let instructions () =
   let renderer, make =
     match Rig.instruction_set Rig.host with
     | "arm64" -> ("ARM64", Arm64.renderer)
+    | "riscv64" -> ("RISCV64", Riscv64.renderer)
     | _ -> ("X86", X86.renderer)
   in
   match make { t with renderer } with

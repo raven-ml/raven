@@ -51,7 +51,7 @@
     ./clang_no_elementwise
     (run %{exe:test_codegen.exe} --tag no-elementwise)))))
 
-; The host's kernels again, in x86-64 instructions.
+; The host's kernels again, in the instructions tolk writes.
 
 (rule
  (alias runtest)
@@ -59,7 +59,8 @@
  (enabled_if
   (or
    (= %{architecture} amd64)
-   (= %{architecture} arm64)))
+   (= %{architecture} arm64)
+   (= %{architecture} riscv)))
  (deps
   (sandbox always)
   (glob_files *.golden)

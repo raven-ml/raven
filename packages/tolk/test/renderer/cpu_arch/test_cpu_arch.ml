@@ -103,7 +103,13 @@ let registers_group =
           ("arm64,apple-m1", Some (32, 16));
           ("arm64,generic,fp16", Some (32, 16));
           ("arm64,native", Some (32, 16));
-          ("riscv64,rv64g", None);
+          ("riscv64,rv64gc", None);
+          ("riscv64,rv64gc,zvl256b", None);
+          ("riscv64,rv64gc,v", Some (32, 16));
+          ("riscv64,rv64gc,v,zvl128b", Some (32, 16));
+          ("riscv64,rv64gc,v,zvl128b,zvl256b", Some (32, 32));
+          ("riscv64,rv64gc,v,zvl256b,zvl512b", Some (32, 64));
+          ("riscv64,rv64gc,v,zvl512b,zvl1024b", Some (32, 64));
         ]
         (fun (arch, expected) ->
           equal (option (pair int int)) expected (register_file arch));

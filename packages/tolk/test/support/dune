@@ -17,6 +17,7 @@
   toy
   allocation
   encodings
+  lane_state
   selection_kernels
   workers)
  (wrapped false)

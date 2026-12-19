@@ -170,6 +170,9 @@ let moves_runs_of_its_frame ((dt, n) as run) =
     (List.assoc 0 (Run.on_host (compile (runs_of_frame run)) buffers))
 
 let writes_a_run_over_itself dt =
+  (* Lanes stored one by one are in no order with the loads of the others. *)
+  if Option.is_none (Run.instructions ()).registers then
+    skip ~reason:"this processor has no vectors" ();
   let x = Array.init 7 (fun i -> of_int dt (i + 1)) in
   let cells = Array.copy x in
   for i = 0 to 3 do
@@ -238,27 +241,37 @@ let stores_a_register_where first =
     (Array.of_list (List.map (of_int Int32) expected))
     (List.assoc 0 out)
 
-(* What a register holds before each trip of [i] stores [i + 1] there, from 5,
-   read where [i] is not 3. *)
-let reads_a_register_where () =
-  let i = range 6 and zero = Ops.int 0 in
-  let gate = Ops.ne i (Ops.int 3) in
-  let cell = Shape.placeholder ~slot:1 ~addrspace:Reg [ 1 ] Int32 in
-  let cell = Ops.after cell [ Ops.store (at cell zero) (i32 5) ] in
-  let held = at (Ops.after cell [ i ]) (Shape.valid zero gate) in
-  let held = Ops.load held [] in
-  let read = Ops.store (at (buffer 0 6 Int32) i) held in
-  let next = Ops.cast (Ops.add i (Ops.int 1)) Int32 in
-  let step = Ops.store (at (Ops.after cell [ held ]) zero) next in
+let reads_back_its_frame () =
+  let n = 375 in
+  let numbers f = Array.init n (fun i -> of_int Dtype.Float64 (f i)) in
   let out =
     Run.on_host
-      (compile
-         (sink "gated_read" [ Ops.end_ (Ops.group [ read; step ]) [ i ] ]))
-      []
+      (compile (reversed_in_frame n))
+      [ (1, numbers (fun i -> i * i)) ]
   in
+  let last = (n - 1) * (n - 1) in
   equal_stored
-    (Array.of_list (List.map (of_int Int32) [ 5; 1; 2; 0; 4; 5 ]))
+    (numbers (fun i -> ((n - 1 - i) * (n - 1 - i)) - last))
     (List.assoc 0 out)
+
+let reads_a_register_where dt =
+  let out = Run.on_host (compile (gated_read dt)) [] in
+  equal_stored
+    (Array.of_list (List.map (of_int dt) [ 5; 1; 2; 0; 4; 5 ]))
+    (List.assoc 0 out)
+
+let joins_halves_of_one dt =
+  let numbers = List.map (fun n -> of_int dt n) in
+  let out =
+    Run.on_host
+      (compile (halves_of_one dt))
+      [ (1, Array.of_list (numbers [ 1; 2; 3; 4 ])) ]
+  in
+  let stored slot want =
+    equal_stored (Array.of_list (numbers want)) (List.assoc slot out)
+  in
+  stored 2 [ 2; 4; 6; 8 ];
+  stored 0 [ 2; 4; 2; 4 ]
 
 (* The sum, from 5 in registers of [lanes] elements, of the rows of [x] whose
    first element is positive. The loop has a trip for each row, or runs again
@@ -401,6 +414,7 @@ let () =
          cases "a kernel reads and writes in its frame"
            ~id:(fun (dt, n) -> Format.asprintf "%d %a" n Dtype.pp dt)
            runs moves_runs_of_its_frame;
+         test "a kernel reads the far end of its frame" reads_back_its_frame;
          cases "a kernel writes 3 lanes over some it read" ~id:Dtype.name
            overlaps writes_a_run_over_itself;
          test "a kernel reads its table" reads_its_table;
@@ -410,8 +424,12 @@ let () =
          test "a loop counts in a register" counts_in_a_register;
          cases "a register is stored where a gate holds, the first step"
            ~id:string_of_bool [ true; false ] stores_a_register_where;
-         test "a register is read on each trip whose gate holds"
+         cases "a register is read on each trip whose gate holds" ~id:Dtype.name
+           Dtype.[ Int32; Float32 ]
            reads_a_register_where;
+         cases "two halves of one vector stand beside each other" ~id:Dtype.name
+           Dtype.[ Int32; Float32 ]
+           joins_halves_of_one;
          cases "a register keeps its sum on the trips whose gate fails"
            ~id:(fun (dt, lanes, counted) ->
              Format.asprintf "%d of %a, %s" lanes Dtype.pp dt

@@ -223,8 +223,9 @@ let before_allocation set ctx u =
 
 let writes set u : Isa.writes =
   match set.row_of u with
+  | Some { tied; operands = o :: _; _ } when set.is_apart o ->
+      if tied then Over_first_alone else Apart
   | Some { tied = true; _ } -> Over_first
-  | Some { operands = o :: _; _ } when set.is_apart o -> Apart
   | _ -> Over_any
 
 let after_allocation set u =
@@ -235,7 +236,7 @@ let after_allocation set u =
       let moved = set.move x r in
       Some (moved, if Isa.rdef x == r then [] else [ moved ])
   | Op.Call, x :: rest
-    when writes set u = Over_first && Isa.rdef x != Isa.rdef u ->
+    when Isa.is_over_first (writes set u) && Isa.rdef x != Isa.rdef u ->
       let r = Isa.rdef u in
       let over = cast r (dtype x) in
       let u = replace u ~src:(body u :: over :: rest) in

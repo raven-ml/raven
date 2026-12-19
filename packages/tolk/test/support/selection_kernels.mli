@@ -94,9 +94,10 @@ val patterns : Dtype.t -> arrangement list
     each, every other one, two vectors' lanes in turn, and the halves or pairs
     of two. *)
 
-val gathers : arrangement -> Ops.t
-(** [gathers a] is the kernel that stores the opposite of each lane of [a] in
-    the buffer 0. The vectors are the buffers 1 and 2. *)
+val gathers : ?n:int -> arrangement -> Ops.t
+(** [gathers ~n a] is the kernel that stores the opposite of each lane of [a] in
+    the buffer 0. The vectors are the buffers 1 and 2, of [n] lanes, which is
+    [held a.dt] by default. *)
 
 (** {1:kernels Kernels of more} *)
 
@@ -163,13 +164,29 @@ val run_over_itself : Dtype.t -> Ops.t
     stores these in the buffer 0. The last two writes read elements that they
     write. *)
 
+val reversed_in_frame : int -> Ops.t
+(** [reversed_in_frame n] copies the buffer 1, of [n] float64, into its frame,
+    and stores the copy from its last element to its first in the buffer 0, each
+    less the last. *)
+
+val gated_read : Dtype.t -> Ops.t
+(** [gated_read dt] holds 5 in a register, which each trip of [i] below 6 stores
+    in the element [i] of the buffer 0, then replaces by [i + 1]. The register
+    is read where [i] is not 3. *)
+
+val halves_of_one : Dtype.t -> Ops.t
+(** [halves_of_one dt] stores twice the 4 elements of the buffer 1 in a
+    register, the register in the buffer 2, and its first two lanes, once from
+    what was stored and once from what was read back, in the buffer 0. *)
+
 val table : string -> Ops.t
 (** [table bytes] is the kernel that copies a constant table of [bytes] to the
     buffer 0. *)
 
 val calls_an_address : Ops.t
 (** [calls_an_address] calls the function at the address that its variable
-    [entry] holds ({!Ops.Address}) on the buffer 0. *)
+    [entry] holds ({!Ops.Address}) on the buffer 0, between two stores of one
+    vector, which it holds over the call. *)
 
 val uncallable : (string * Ops.t) list
 (** [uncallable] is kernels with a call that no instruction set makes, by what
@@ -177,8 +194,10 @@ val uncallable : (string * Ops.t) list
 
 val all : int list -> Ops.t list
 (** [all widths] is {!one} of every computation at each of [widths], {!gathers}
-    of every pattern, {!kernels}, {!runs_of_frame}, {!run_over_itself}, a
-    {!table}, {!calls_an_address} and the loops of {!countings}. *)
+    of every pattern, {!kernels}, {!runs_of_frame}, {!run_over_itself},
+    {!reversed_in_frame} past the 2047 bytes of riscv64's displacements,
+    {!gated_read}, {!halves_of_one}, a {!table}, {!calls_an_address} and the
+    loops of {!countings}. *)
 
 (** {1:programs Programs} *)
 

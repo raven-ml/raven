@@ -9,7 +9,8 @@
 
     A {e vector} is a value of several lanes. It is in a vector register from
     its first lane on, and the rest of the register is unspecified. Lanes of
-    booleans are {e masks} there: all ones or all zeros. *)
+    booleans are {e masks} there: all ones or all zeros, but on riscv64, where
+    each is one bit. *)
 
 (**/**)
 

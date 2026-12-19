@@ -95,6 +95,7 @@ let targets =
             match Rig.instruction_set host with
             | "x86_64" -> "X86"
             | "arm64" -> "ARM64"
+            | "riscv64" -> "RISCV64"
             | isa -> skip ~reason:("no renderer writes " ^ isa) ()
           in
           equal target

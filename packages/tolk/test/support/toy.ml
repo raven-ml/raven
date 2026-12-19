@@ -59,6 +59,7 @@ let writes u : Isa.writes =
       Over_first
   (* As an instruction that writes its result before it has read all. *)
   | "away" -> Apart
+  | "onto" -> Over_first_alone
   | _ -> Over_any
 
 let shift m op a b =
@@ -198,7 +199,8 @@ let after_allocation _ u =
       let r = Isa.rdef u in
       let moved = move (first u) r in
       Some (moved, if Isa.rdef (first u) == r then [] else [ moved ])
-  | Op.Call when writes u = Over_first && Isa.rdef (first u) != Isa.rdef u ->
+  | Op.Call
+    when Isa.is_over_first (writes u) && Isa.rdef (first u) != Isa.rdef u ->
       let r = Isa.rdef u in
       let over = Ops.cast r (Ops.dtype (first u)) in
       let u' = Ops.replace u ~src:(Ops.body u :: over :: operands u) in
@@ -379,7 +381,7 @@ let rec compute st u name srcs =
   | "STACK", xs -> [ Array.concat xs ]
   | "inc", [ x ] -> [ [| alu Op.Add dtype [ x.(0); number 1 ] |] ]
   | "sel", [ b; a; _ ] -> [ (if st.holds then a else b) ]
-  | "away", [ _; _ ] -> each (alu Op.Sub dtype)
+  | ("away" | "onto"), [ _; _ ] -> each (alu Op.Sub dtype)
   | "fma", [ _; _; _ ] ->
       each (function
         | [ acc; a; b ] -> alu Op.Mulacc dtype [ a; b; acc ]
@@ -447,13 +449,18 @@ let step st ~allocated u =
       let results = compute st u (name u) (values u) in
       let written = List.map fst (Isa.register_choices u) in
       if allocated then begin
-        if writes u = Over_first && Isa.rdef (first u) != Isa.rdef u then
+        if Isa.is_over_first (writes u) && Isa.rdef (first u) != Isa.rdef u then
           wrong "%s does not write over its first operand" (name u);
         let is_result s =
           Option.equal ( == ) (Isa.vdef s) (Some (Isa.rdef u))
         in
-        if writes u = Apart && List.exists is_result (Ops.src_without_body u)
-        then wrong "%s writes over an operand" (name u)
+        let is_shared =
+          match writes u with
+          | Apart -> List.exists is_result (Ops.src_without_body u)
+          | Over_first_alone -> List.exists is_result (operands u)
+          | Over_any | Over_first -> false
+        in
+        if is_shared then wrong "%s writes over an operand" (name u)
       end;
       List.iter2 (Tbl.replace st.registers) written results;
       None

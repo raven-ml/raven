@@ -284,7 +284,8 @@ let computations =
       List.concat_map (fun into -> on every (cast into)) every;
       List.concat_map
         (fun least ->
-          on fast (fun dt -> moved_bits (least_or_most ~least dt) dt))
+          on ints (least_or_most ~least)
+          @ on fast (fun dt -> moved_bits (least_or_most ~least dt) dt))
         [ true; false ];
       List.concat_map
         (fun denied ->
@@ -403,8 +404,8 @@ let negated a x =
   if Dtype.is_bool a.dt then Ops.alu x Cmpne [ Shape.const_like x (`Bool true) ]
   else Ops.alu x Neg []
 
-let gathers a =
-  let n = held a.dt in
+let gathers ?n a =
+  let n = Option.value n ~default:(held a.dt) in
   let elements slot n = elements slot a.dt n in
   let first = Ops.load (elements 1 n) []
   and second = Ops.load (elements 2 n) [] in
@@ -704,6 +705,42 @@ let trips_by_a_float =
     sizes = [ (1, Dtype.Float32, 1) ];
   }
 
+(* Vectors of one shape before a loop that may run no trip, of two others in it
+   and of the last of these after it: 4 float64 doubled, then 8 int8 widened on
+   each trip, then 8 int32 doubled. *)
+let around_a_loop =
+  let x = at (buffer 1 1 Float32) (Ops.int 0) in
+  let trips = Ops.where (Ops.lt x (like x 1)) (i32 0) (i32 3) in
+  let i = Ops.range ~axis_type:Loop ~dtype:Int32 (Sym trips) [ 0 ] in
+  let doubled slot dt n =
+    let x = Ops.load (elements slot dt n) [] in
+    Ops.add x x
+  in
+  let before = Ops.store (elements 2 Float64 4) (doubled 2 Float64 4) in
+  let row slot dt deps =
+    let buf = buffer slot 24 dt in
+    let buf = if deps = [] then buf else Ops.after buf deps in
+    Ops.v Shrink ~src:[ buf; Ops.mul i (i32 8); i32 8 ]
+  in
+  let widened = Ops.cast (Ops.load (row 3 Int8 []) []) Dtype.Int32 in
+  let loop = Ops.end_ (Ops.store (row 4 Int32 [ before ]) widened) [ i ] in
+  let out =
+    Ops.v Shrink ~src:[ Ops.after (buffer 0 8 Int32) [ loop ]; i32 0; i32 8 ]
+  in
+  {
+    name = "vectors around a loop that may run no trip";
+    sink = sink "around_a_loop" [ Ops.store out (doubled 5 Int32 8) ];
+    sizes =
+      Dtype.
+        [
+          (1, Float32, 1);
+          (2, Float64, 4);
+          (3, Int8, 24);
+          (4, Int32, 24);
+          (5, Int32, 8);
+        ];
+  }
+
 (* A constant stored in every third element. *)
 let constant dt =
   let i = range 5 and x = of_int dt (-3) in
@@ -717,29 +754,57 @@ let constant dt =
     sizes = [ (0, dt, 15) ];
   }
 
-(* Each row of a matrix times one element of a column, and that plus the row in
-   one step. *)
-let scaled dt =
+(* Each row of a matrix with one element of a column, by each operation whose
+   instruction may take one number beside a vector, on either side of it. *)
+let beside_one dt =
   let rows = 3 and n = 16 in
   let i = range rows and j = range ~axis:1 n in
   let place = Ops.O.((i * Ops.int n) + j) in
-  let x = at (buffer 2 (rows * n) dt) place and by = at (buffer 3 rows dt) i in
-  let store slot value =
-    Ops.store (at (buffer slot (rows * n) dt) place) value
+  let x = at (buffer 0 (rows * n) dt) place and by = at (buffer 1 rows dt) i in
+  let quotients =
+    if is_float dt then [ Ops.alu x Fdiv [ by ]; Ops.alu by Fdiv [ x ] ] else []
+  in
+  let results =
+    [
+      Ops.mul x by;
+      Ops.alu x Mulacc [ by; x ];
+      Ops.alu x Sub [ by ];
+      Ops.alu by Sub [ x ];
+      Ops.where (Ops.alu x Cmpne [ by ]) by x;
+      Ops.where (Ops.lt x by) x by;
+      Ops.where (Ops.lt x by) by x;
+    ]
+    @ quotients
+  in
+  let store k value =
+    Ops.store (at (buffer (2 + k) (rows * n) dt) place) value
   in
   {
-    name = Format.asprintf "rows of %a scaled" Dtype.pp dt;
+    name = Format.asprintf "rows of %a with one number" Dtype.pp dt;
     sink =
       sink
         ~opts:[ upcast 1 8 ]
-        "scaled"
-        [
-          Ops.end_
-            (Ops.group
-               [ store 0 (Ops.mul x by); store 1 (Ops.alu x Mulacc [ by; x ]) ])
-            [ i; j ];
-        ];
-    sizes = [ (2, dt, rows * n); (3, dt, rows) ];
+        "beside_one"
+        [ Ops.end_ (Ops.group (List.mapi store results)) [ i; j ] ];
+    sizes = [ (0, dt, rows * n); (1, dt, rows) ];
+  }
+
+(* Five values, each with a constant of its own in place of one below zero. A
+   vector of them leaves one lane over. *)
+let floored dt =
+  let n = 5 in
+  let i = range n in
+  let x = at (buffer 1 n dt) i in
+  let floor = Ops.where (Ops.lt i (Ops.int 1)) (like x 3) (like x 0) in
+  let value = Ops.where (Ops.lt x (like x 0)) floor x in
+  {
+    name = Format.asprintf "five of %a or a constant each" Dtype.pp dt;
+    sink =
+      sink
+        ~opts:[ upcast 0 n ]
+        "floored"
+        [ Ops.end_ (Ops.store (at (buffer 0 n dt) i) value) [ i ] ];
+    sizes = [ (1, dt, n) ];
   }
 
 let kernels =
@@ -777,7 +842,9 @@ let kernels =
       List.concat_map
         (fun dt -> [ repeated dt ~stored:false; repeated dt ~stored:true ])
         Dtype.[ Float32; Float64; Float16; Int32 ];
-      [ trips_by_a_float; scaled Float16; scaled Float32 ];
+      [ trips_by_a_float; around_a_loop ];
+      List.map beside_one Dtype.[ Float16; Float32; Int32 ];
+      List.map floored Dtype.[ Float16; Float32; Float64; Int32 ];
       [
         by_comparisons Float64 Float32 [ First 0; First 3; Second 6; Second 7 ];
         by_comparisons Float32 Float64 [ First 6; First 7; Second 0; Second 3 ];
@@ -1006,6 +1073,45 @@ let runs =
 
 let overlaps = Dtype.[ Int8; Int16; Float16; Int32; Float32 ]
 
+(* Two halves of one vector, beside each other: a cell that holds it is read
+   back, so that the halves come from one register under two names. *)
+let halves_of_one dt =
+  let whole = Ops.load (elements 1 dt 4) [] in
+  let x = Ops.add whole whole in
+  let cell = Shape.placeholder ~slot:7 ~addrspace:Reg [ 4 ] dt in
+  let all buf = Ops.v Shrink ~src:[ buf; i32 0; i32 4 ] in
+  let cell = Ops.after cell [ Ops.store (all cell) x ] in
+  let y = Ops.load (all cell) [] in
+  let kept = Ops.store (elements 2 dt 4) y in
+  let lane u k = Ops.index u [ i32 k ] in
+  let out = Ops.after (buffer 0 4 dt) [ kept ] in
+  let halves = Shape.stack [ lane x 0; lane x 1; lane y 0; lane y 1 ] in
+  sink "halves_of_one" [ Ops.store (all out) halves ]
+
+let reversed_in_frame n =
+  let i = range n and j = range ~axis:1 n in
+  let cells = Shape.placeholder ~slot:7 ~addrspace:Reg [ n ] Float64 in
+  let fill = Ops.store (at cells i) (at (buffer 1 n Float64) i) in
+  let cells = Ops.after cells [ Ops.end_ fill [ i ] ] in
+  let last = Ops.load (at cells (i32 (n - 1))) [] in
+  let back = Ops.load (at cells (Ops.sub (i32 (n - 1)) j)) [] in
+  let store = Ops.store (at (buffer 0 n Float64) j) (Ops.sub back last) in
+  sink "reversed_in_frame" [ Ops.end_ store [ j ] ]
+
+let gated_read dt =
+  let i = range 6 and zero = Ops.int 0 in
+  let gate = Ops.ne i (Ops.int 3) in
+  let cell = Shape.placeholder ~slot:1 ~addrspace:Reg [ 1 ] dt in
+  let cell =
+    Ops.after cell [ Ops.store (at cell zero) (Ops.cast (i32 5) dt) ]
+  in
+  let held = at (Ops.after cell [ i ]) (Shape.valid zero gate) in
+  let held = Ops.load held [] in
+  let read = Ops.store (at (buffer 0 6 dt) i) held in
+  let next = Ops.cast (Ops.add i (Ops.int 1)) dt in
+  let step = Ops.store (at (Ops.after cell [ held ]) zero) next in
+  sink "gated_read" [ Ops.end_ (Ops.group [ read; step ]) [ i ] ]
+
 let table bytes =
   let i = range (String.length bytes) in
   let table = Ops.v ~arg:(Bytes bytes) Op.Binary in
@@ -1019,7 +1125,17 @@ let entry =
 
 let first_of dt = Ops.index (Shape.param ~shape:[ Int 1 ] 0 dt) [ Ops.int 0 ]
 let calling f args = sink "call" [ Ops.call (Ops.native f) args ]
-let calls_an_address = calling Address [ entry; first_of Dtype.Int32 ]
+
+let calls_an_address =
+  let x = Ops.load (elements 1 Dtype.Int64 4) [] in
+  let twice = Ops.add x x in
+  let out slot deps =
+    Ops.v Shrink ~src:[ Ops.after (buffer slot 4 Int64) deps; i32 0; i32 4 ]
+  in
+  let first = Ops.store (elements 0 Dtype.Int64 4) twice in
+  let written = Ops.index (Ops.after (buffer 0 4 Int64) [ first ]) [ i32 0 ] in
+  let call = Ops.call (Ops.native Address) [ entry; written ] in
+  sink "call" [ Ops.store (out 2 [ call ]) twice ]
 
 let uncallable =
   let returned =
@@ -1039,6 +1155,9 @@ let all widths =
       [ calls_an_address ];
       List.concat_map (fun c -> List.map (one c) widths) computations;
       List.map (fun k -> k.sink) kernels;
+      [ reversed_in_frame 375 ];
+      List.map gated_read Dtype.[ Int32; Float32 ];
+      List.map halves_of_one Dtype.[ Int32; Float32 ];
       [ table "abc" ];
       List.map runs_of_frame runs;
       List.map run_over_itself overlaps;

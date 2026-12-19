@@ -62,4 +62,12 @@ let registers a : Renderer.registers option =
       let on = List.fold_left step on a.features in
       Some { count = 16; bytes = (if on then 32 else 16) }
   | "arm64" -> Some { count = 32; bytes = 16 }
+  | "riscv64" when has_feature a "v" ->
+      let widest bits =
+        if has_feature a (strf "zvl%db" bits) then Some (bits / 8) else None
+      in
+      let bytes =
+        Option.value (List.find_map widest [ 512; 256 ]) ~default:16
+      in
+      Some { count = 32; bytes }
   | _ -> None

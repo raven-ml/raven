@@ -26,6 +26,7 @@ let renderer_named = function
   | "CLANG" -> Cstyle.clang
   | "X86" -> X86.renderer
   | "ARM64" -> Arm64.renderer
+  | "RISCV64" -> Riscv64.renderer
   | "METAL" -> Cstyle.metal
   | "CUDA" -> Cstyle.cuda
   | "HIP" -> Cstyle.hip
@@ -94,7 +95,7 @@ let gen_target =
         (3, constant (own_renderer device));
         ( 1,
           of_list ~pp:Format.pp_print_string
-            [ "CLANG"; "X86"; "ARM64"; "METAL"; "CUDA"; "HIP" ] );
+            [ "CLANG"; "X86"; "ARM64"; "RISCV64"; "METAL"; "CUDA"; "HIP" ] );
       ]
   and+ arch = of_list ~pp:Format.pp_print_string (arches device) in
   { (on device) with renderer; arch }

@@ -1,0 +1,357 @@
+open Windtrap
+open Tolk
+open Selection_kernels
+
+(* What riscv64's instructions are for the kernels that the suite of the host's
+   runs. Nothing here runs, and no host changes it. *)
+
+let target arch =
+  { Helpers.Target.empty with device = "CPU"; renderer = "RISCV64"; arch }
+
+(* Each kernel has its registers and the lanes it sets checked. *)
+let compile arch =
+  let r = Riscv64.renderer (target arch) in
+  let vector_bits =
+    Option.fold r.registers ~none:0 ~some:(fun (f : Renderer.registers) ->
+        8 * f.bytes)
+  in
+  let r = Renderer.with_isa (Allocation.checked (Option.get r.isa)) r in
+  fun k ->
+    let prg = Selection_kernels.compile r k in
+    Lane_state.check ~vector_bits prg;
+    prg
+
+(* A processor with no extension, one with vectors alone, and one with each that
+   kernels use. *)
+let base = "riscv64,rv64gc"
+let vectors = "riscv64,rv64gc,v,zvl256b"
+let each = "riscv64,rv64gc,v,zba,zbb,zfh,zfhmin,zvfh,zvfhmin,zvl256b"
+let longest = "riscv64,rv64gc,v,zba,zbb,zfh,zfhmin,zvfh,zvfhmin,zvl512b"
+
+(* An element alone and vectors that fill a register select every row. *)
+let programs = lazy (List.map (compile each) (all [ 1; 16 ]))
+
+(* Each operation on 8 lanes, and the larger kernels, for processors that lack
+   extensions. *)
+let programs_lacking arch =
+  lazy
+    (List.map (fun c -> compile arch (one c 8)) computations
+    @ List.map (fun (k : kernel) -> compile arch k.sink) (kernels @ chosen))
+
+(* Lanes past the 31st, whose number is in a register: one of a vector before a
+   run of another, and a run after 40 lanes of another. *)
+let programs_of_longest =
+  let gathered lanes =
+    compile longest (gathers ~n:64 { dt = Uint8; lanes; whole = true })
+  in
+  lazy
+    [
+      gathered
+        (List.init 8 (fun i -> if i = 0 then First 40 else Second (40 + i)));
+      gathered (List.init 64 (fun i -> if i < 40 then First i else Second i));
+    ]
+
+let programs_of_base = programs_lacking base
+let programs_of_vectors = programs_lacking vectors
+let compile = compile each
+
+(* The bits in all of the lanes that the line [l] sets, or 0. *)
+let bits_set l =
+  Scanf.sscanf_opt l " vsetivli zero, %d, e%d, m1," ( * )
+  |> Option.value ~default:0
+
+let computes_vectors k =
+  let s = listing (compile k.sink) in
+  satisfies ~claim:"sets lanes of 256 bits, and adds and stores some" string
+    (fun s ->
+      List.exists (fun l -> bits_set l = 256) (lines s)
+      && (contains "vfadd.v" s || contains "vadd.v" s)
+      && contains "vse" s)
+    s
+
+let is_jump = String.starts_with ~prefix:"b"
+
+let holds_its_tile (height, width) =
+  let s = listing (compile (product ~height ~width).sink) in
+  match innermost ~is_jump s with
+  | [ body ] ->
+      let is_outside l = contains "(sp)" l || contains "vset" l in
+      equal ~msg:"its accesses of the stack, and the lanes it sets"
+        (list string) []
+        (List.filter is_outside body)
+  | loops -> failf "%d innermost loops in\n%s" (List.length loops) s
+
+(* By the manual, what is an extension's starts so. *)
+let of_integers =
+  [ "sh1add"; "sh2add"; "sh3add"; "add.uw"; "min"; "max"; "sext."; "zext." ]
+
+let of_halves =
+  [ "flh"; "fsh"; "fmv.x.h"; "fmv.h.x"; "fcvt.h."; "fcvt.s.h"; "fcvt.d.h" ]
+
+let has_none_of prefixes programs () =
+  let is_named l =
+    List.exists (fun prefix -> String.starts_with ~prefix l) prefixes
+  in
+  let check program =
+    let s = listing program in
+    equal ~msg:s (list string) [] (List.filter is_named (lines s))
+  in
+  List.iter check (Lazy.force programs)
+
+(* What the stack pointer moves by in each move: by a constant, or by that and
+   the one that the two lines before add to it in [t6]. *)
+let stack_moves s =
+  let move (far, moves) l =
+    let scan format = Scanf.sscanf_opt l format Fun.id in
+    match scan " lui t6, %d" with
+    | Some n -> (Int32.(to_int (shift_left (of_int n) 12)), moves)
+    | None -> (
+        match (scan " addi sp, sp, %d", scan " addi sp, t6, %d") with
+        | Some n, _ -> (far, n :: moves)
+        | _, Some n -> (far, (far + n) :: moves)
+        | None, None -> (far, moves))
+  in
+  List.rev (snd (List.fold_left move (0, []) (lines s)))
+
+(* No instruction names the registers of the system, [gp] and [tp], and no
+   access is below the stack pointer, which moves down once by a multiple of 16
+   and back by as much. *)
+let leaves_the_state_it_found () =
+  let is_below l = Scanf.sscanf_opt l " %s@, -%d(sp)" (fun _ _ -> ()) <> None in
+  let names l =
+    String.map (function ',' | '(' | ')' -> ' ' | c -> c) l
+    |> String.split_on_char ' '
+  in
+  let is_wrong l =
+    is_below l
+    || List.exists (fun name -> List.mem name (names l)) [ "gp"; "tp" ]
+  in
+  let check program =
+    let s = listing program in
+    equal ~msg:s (list string) [] (List.filter is_wrong (lines s));
+    let is_move l = Scanf.sscanf_opt l " %s sp, " ignore <> None in
+    equal ~msg:s int
+      (List.length (List.filter is_move (lines s)))
+      (List.length (stack_moves s));
+    match stack_moves s with
+    | [] -> ()
+    | [ down; up ] when down < 0 && down mod 16 = 0 ->
+        equal ~msg:s int (-down) up
+    | moves ->
+        failf "%d moves of the stack pointer in\n%s" (List.length moves) s
+  in
+  List.iter check (Lazy.force programs)
+
+(* The jumps that a listing makes of others. *)
+let unselected = [ "jr"; "blt"; "bge"; "bltu"; "bgeu" ]
+
+let selects_every_row () =
+  let selected = Hashtbl.create 512 in
+  let note u =
+    Option.iter (fun c -> Hashtbl.replace selected c ()) (Isa.code u)
+  in
+  let note_all program = List.iter note (Ops.src (Ops.nth program 1)) in
+  List.iter
+    (fun programs -> List.iter note_all (Lazy.force programs))
+    [ programs_of_base; programs_of_vectors; programs; programs_of_longest ];
+  let missing (row : Riscv64.row) =
+    not (Hashtbl.mem selected row.name || List.mem row.mnemonic unselected)
+  in
+  equal (list string) []
+    (List.map
+       (fun (row : Riscv64.row) -> row.name)
+       (List.filter missing (Riscv64.rows ())))
+
+let recorded k =
+  print_string (listing (compile k));
+  expect (output ())
+
+let () =
+  let tile (h, w) = Printf.sprintf "%d x %d" h w in
+  exit
+  @@ run "riscv64 selection"
+       [
+         cases "a kernel of any length computes vectors"
+           ~id:(fun (k : kernel) -> k.name)
+           [
+             polynomials Float32 64;
+             polynomials Float32 67;
+             polynomials Float32 1030;
+             places Uint64 67;
+             rows_plus_column Float32 64 1027;
+           ]
+           computes_vectors;
+         cases "a tile of a product stays in registers in its innermost loop"
+           ~id:tile
+           [ (4, 16); (6, 16); (8, 8) ]
+           holds_its_tile;
+         test "a kernel leaves the machine's state as it found it"
+           leaves_the_state_it_found;
+         group "a processor without them has no instruction of"
+           [
+             test "vectors" (has_none_of [ "v" ] programs_of_base);
+             test "integers" (has_none_of of_integers programs_of_vectors);
+             test "halves" (has_none_of of_halves programs_of_vectors);
+           ];
+         test "every row is selected" selects_every_row;
+         group "a listing"
+           [
+             test "of a product by tiles of 8 x 8" (fun () ->
+                 recorded (product ~height:8 ~width:8).sink
+                 @@ __POS_OF__
+                      {|
+                           addi    sp, sp, -32
+                           sd      s0, 24(sp)
+                           sd      s1, 16(sp)
+                           sd      s2, 8(sp)
+                           vsetivli zero, 8, e32, m1, ta, ma
+                           vmv.v.i v1, 0
+                           addi    t0, a1, 0
+                           addiw   t0, t0, 0
+                           addi    t1, a2, 0
+                           addi    t2, a0, 0
+                           lw      t3, 28(t2)
+                           min     t1, t1, t3
+                           addiw   t1, t1, 0
+                           subw    t1, t1, t0
+                           addi    t3, zero, 2
+                           addi    t4, zero, 9
+                           addi    a3, zero, 72
+                           ld      a4, 8(t2)
+                           ld      a5, 16(t2)
+                           ld      t2, 0(t2)
+                           addi    a6, zero, 0
+                           bge     a6, t1, .L0
+                   .L1:
+                           addw    a7, t0, a6
+                           mulw    a0, a7, a3
+                           slliw   a7, a7, 7
+                           addi    a1, zero, 0
+                           bge     a1, t3, .L2
+                   .L3:
+                           vmv1r.v v2, v1
+                           vmv1r.v v3, v1
+                           vmv1r.v v4, v1
+                           vmv1r.v v5, v1
+                           vmv1r.v v6, v1
+                           vmv1r.v v7, v1
+                           vmv1r.v v8, v1
+                           vmv1r.v v9, v1
+                           slliw   a2, a1, 3
+                           addi    s0, zero, 0
+                           bge     s0, t4, .L4
+                   .L5:
+                           addw    s1, a0, s0
+                           sh2add  s1, s1, a4
+                           flw     ft0, 0(s1)
+                           slliw   s2, s0, 4
+                           addw    s2, a2, s2
+                           sh2add  s2, s2, a5
+                           vle32.v v10, 0(s2)
+                           vfmacc.vf v2, ft0, v10
+                           flw     ft0, 36(s1)
+                           vfmacc.vf v3, ft0, v10
+                           flw     ft0, 72(s1)
+                           vfmacc.vf v4, ft0, v10
+                           flw     ft0, 108(s1)
+                           vfmacc.vf v5, ft0, v10
+                           flw     ft0, 144(s1)
+                           vfmacc.vf v6, ft0, v10
+                           flw     ft0, 180(s1)
+                           vfmacc.vf v7, ft0, v10
+                           flw     ft0, 216(s1)
+                           vfmacc.vf v8, ft0, v10
+                           flw     ft0, 252(s1)
+                           vfmacc.vf v9, ft0, v10
+                           addi    s0, s0, 1
+                           blt     s0, t4, .L5
+                   .L4:
+                           addw    a2, a7, a2
+                           sh2add  a2, a2, t2
+                           vse32.v v2, 0(a2)
+                           addi    s0, a2, 64
+                           vse32.v v3, 0(s0)
+                           addi    s0, a2, 128
+                           vse32.v v4, 0(s0)
+                           addi    s0, a2, 192
+                           vse32.v v5, 0(s0)
+                           addi    s0, a2, 256
+                           vse32.v v6, 0(s0)
+                           addi    s0, a2, 320
+                           vse32.v v7, 0(s0)
+                           addi    s0, a2, 384
+                           vse32.v v8, 0(s0)
+                           addi    a2, a2, 448
+                           vse32.v v9, 0(a2)
+                           addi    a1, a1, 1
+                           blt     a1, t3, .L3
+                   .L2:
+                           addiw   a6, a6, 1
+                           blt     a6, t1, .L1
+                   .L0:
+                           ld      s0, 24(sp)
+                           ld      s1, 16(sp)
+                           ld      s2, 8(sp)
+                           addi    sp, sp, 32
+                           ret
+                   |});
+             test "of scalars" (fun () ->
+                 recorded scalars
+                 @@ __POS_OF__
+                      {|
+                       addi    t0, a1, 0
+                       addiw   t0, t0, 0
+                       addi    t1, a2, 0
+                       addi    t2, a0, 0
+                       lw      t3, 28(t2)
+                       min     t1, t1, t3
+                       addiw   t1, t1, 0
+                       subw    t1, t1, t0
+                       ld      t3, 8(t2)
+                       ld      t4, 16(t2)
+                       addi    a3, zero, 3
+                       ld      t2, 0(t2)
+                       addi    a4, zero, 0
+                       bge     a4, t1, .L0
+               .L1:
+                       addw    a5, t0, a4
+                       sh2add  a6, a5, t3
+                       lw      a6, 0(a6)
+                       sh2add  a7, a5, t4
+                       lw      a7, 0(a7)
+                       min     a6, a6, a7
+                       divw    a6, a6, a3
+                       fcvt.d.w ft0, a6
+                       sh3add  a5, a5, t2
+                       fsd     ft0, 0(a5)
+                       addiw   a4, a4, 1
+                       blt     a4, t1, .L1
+               .L0:
+                       ret
+               |});
+             test "of a loop and an address past 32 bits" (fun () ->
+                 recorded far
+                 @@ __POS_OF__
+                      {|
+                           addi    t0, zero, 1
+                           addi    t1, a0, 0
+                           ld      t1, 0(t1)
+                           slli    t2, t0, 32
+                           slli    t3, t0, 31
+                           addi    t4, zero, 0
+                           bge     t4, t2, .L0
+                   .L1:
+                           add     a3, t1, t4
+                           add     a3, a3, t3
+                           sb      t0, 0(a3)
+                           addi    t4, t4, 1
+                           blt     t4, t2, .L1
+                   .L0:
+                           ret
+                   |});
+           ];
+         test "no kernel is written for an x86-64 processor" (fun () ->
+             let arch = "x86_64,x86-64-v3" in
+             raises_match (Exn.invalid_arg ~sub:arch) (fun () ->
+                 Riscv64.renderer (target arch)));
+       ]

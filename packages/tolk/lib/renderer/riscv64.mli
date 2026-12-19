@@ -106,3 +106,24 @@ val print : line list -> string
 
     Raises [Invalid_argument], naming the instruction, if its arguments are not
     of its row's kinds. *)
+
+(** {1:lanes Lanes} *)
+
+val lanes_read : Ops.t -> (int * int) option
+(** [lanes_read u] is how many lanes the instruction [u] of a kernel computes or
+    reads, and what they are to be taken for ({!Vtype}), or 0 if it does the
+    same for every type. It is [None] if [u] is on no lanes, as a move of a
+    whole register, which needs some type to be set all the same.
+
+    Raises [Invalid_argument], naming the instruction, if it is on lanes and
+    does not say how many. *)
+
+(** {1:renderer Renderer} *)
+
+val renderer : Helpers.Target.t -> Renderer.t
+(** [renderer target] is the renderer of kernels for a riscv64 host in these
+    instructions ({!Lines.renderer}). Those of an extension are selected where
+    the target's features name it, and a kernel without [V] computes every lane
+    alone.
+
+    Raises [Invalid_argument] if [target] is another machine's. *)

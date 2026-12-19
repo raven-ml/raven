@@ -25,10 +25,10 @@ val clang : unit -> Renderer.t
 
 val instructions : unit -> Renderer.t
 (** [instructions ()] is the renderer that writes the host's instructions,
-    {!X86.renderer} or {!Arm64.renderer}, each list it allocates checked
-    ({!Allocation.checked}). Skips the running test ({!Windtrap.skip}) where
-    none writes them, or where the host's processor is below the level they
-    need. *)
+    {!X86.renderer}, {!Arm64.renderer} or {!Riscv64.renderer}, each list it
+    allocates checked ({!Allocation.checked}). Skips the running test
+    ({!Windtrap.skip}) where none writes them, or where the host's processor is
+    below the level they need. *)
 
 val program : Renderer.t -> Ops.t list -> Ops.t
 (** [program r uops] is the linearized kernel [uops] rendered with [r] and

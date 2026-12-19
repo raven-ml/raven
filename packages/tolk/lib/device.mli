@@ -29,8 +29,9 @@ val renderer : Helpers.Target.t -> (Renderer.t, string) result
 
     A target's [RENDERER] field names one of its device's renderers, and a
     target that names none has the first:
-    - ["CPU"]: ["CLANG"], {!Cstyle.clang}, and ["X86"], {!X86.renderer}, or
-      ["ARM64"], {!Arm64.renderer}, for its processor;
+    - ["CPU"]: ["CLANG"], {!Cstyle.clang}, and ["X86"], {!X86.renderer},
+      ["ARM64"], {!Arm64.renderer}, or ["RISCV64"], {!Riscv64.renderer}, for its
+      processor;
     - ["METAL"]: ["METAL"], {!Cstyle.metal};
     - ["CUDA"] and ["NV"]: ["CUDA"], {!Cstyle.cuda};
     - ["AMD"]: ["HIP"], {!Cstyle.hip}.

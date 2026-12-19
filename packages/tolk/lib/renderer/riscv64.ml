@@ -7,6 +7,7 @@
 open Listing
 
 let strf = Printf.sprintf
+let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 
 (* Instructions
 
@@ -54,6 +55,8 @@ module type S = sig
   val rows : row list
   val assemble : line list -> string
   val print : line list -> string
+  val lanes_read : Ops.t -> (int * int) option
+  val renderer : Helpers.Target.t -> Renderer.t
 end
 
 (* The rows and the rules that select them, with the encoder and the printer
@@ -869,6 +872,1371 @@ module Make () : S = struct
         refuse_kind row
 
   let print lines = Listing.print add_arg (laid_out lines)
+
+  (* Registers
+
+     An integer or a boolean alone is in a general register, and so is a float
+     that instructions do not compute ([is_emulated]), as its bits. An integer
+     of 32 bits is extended to 64 by its sign, an unsigned one too, as
+     instructions on words leave it. The bits above a narrower one are
+     unspecified, but for a boolean, which is 0 or 1 in the whole register. Any
+     other float alone is in a register of floats, and lanes are in a vector
+     one, from its first element on, the rest unspecified. Lanes of booleans are
+     a mask there. *)
+
+  open Selection
+
+  let is = Ops.is
+  let nth = Ops.nth
+  let dtype = Ops.dtype
+  let word dt = max 32 (bits dt)
+  let zero = Isa.reg 0
+  let link = Isa.reg 1
+  let stack_pointer = Isa.reg 2
+
+  (* Two registers are written by one line and read by the next ones alone, so
+     none takes them from allocation. [condition] holds the comparison that a
+     jump follows: a jump compares registers by itself, but at the end of a loop
+     allocation may fill some between the comparison and the jump. [fused] makes
+     one of the two where nothing stands between. [gate] is [v0], the one
+     register that a merge reads its mask in. *)
+  let condition = Isa.reg 30
+  let gate = Isa.reg mask
+  let scratch = Isa.reg scratch
+  let range first last = List.init (last - first + 1) (( + ) first)
+
+  (* A kernel may write the others without restoring them. *)
+  let saved = [ 8; 9 ] @ range 18 27
+  let callee = saved @ List.map (( + ) file) saved
+
+  (* The registers of the arguments and those to restore go last. *)
+  let general_file =
+    List.map Isa.reg ([ 5; 6; 7; 28; 29 ] @ range 13 17 @ range 10 12 @ saved)
+
+  let float_file =
+    List.map
+      (fun n -> Isa.reg (file + n))
+      (range 0 7 @ range 28 31 @ range 10 17 @ saved)
+
+  let vector_file = List.map Isa.reg (range (mask + 1) (mask + 31))
+  let number r = (Ops.param_arg_of r).slot
+
+  (* What of a processor selection asks. *)
+  type cpu = {
+    vector_bits : int; (* a vector register's, or 0 *)
+    halves : bool; (* whether it computes floats of 16 bits *)
+    zba : bool;
+    zbb : bool;
+    zfhmin : bool;
+    zvfhmin : bool;
+  }
+
+  let is_emulated cpu dt =
+    dt = Dtype.Bfloat16 || (dt = Float16 && not cpu.halves)
+
+  let in_vector u = lanes u > 1
+  let is_float_alone cpu dt = Dtype.is_float dt && not (is_emulated cpu dt)
+
+  (* The registers [u] may be in. *)
+  let file_of cpu u =
+    if in_vector u then vector_file
+    else if is_float_alone cpu (dtype u) then float_file
+    else general_file
+
+  (* Legalization *)
+
+  let rule = Ops.Pattern_matcher.rule
+
+  let float_of w =
+    List.find (fun dt -> bits dt = w) Dtype.[ Float16; Float32; Float64 ]
+
+  (* Conversions of lanes that have no instruction, in steps that have one: each
+     changes the width, or the kind and the width by a factor of two at most.
+     All are exact but the last: an integer that float32 rounds is past the
+     halves. One to a bfloat16 is left to the conversion that rounds once. *)
+  let steps u x =
+    let dt = dtype u and dx = dtype x in
+    let w = bits dt and wx = bits dx in
+    let int_of w = if signed dx then sint_of w else uint_of w in
+    let through dt' = Some (Ops.cast (Ops.cast x dt') dt) in
+    match (Dtype.is_float dx, Dtype.is_float dt) with
+    | _ when lanes u = 1 || is_bool x || is_bool u || Ops.is_literal x -> None
+    | true, true when w > 2 * wx -> through Float32
+    | true, false when w > 2 * wx -> through (float_of (w / 2))
+    | true, false when wx > 2 * w -> through (sint_of (wx / 2))
+    | false, true when w > 2 * wx -> through (int_of (w / 2))
+    | false, true when wx > 2 * w && dt <> Bfloat16 -> through Float32
+    | _ -> None
+
+  (* [x] without its fraction. Below the power of two from which a float has
+     none, it is what an integer holds of it, with the sign of [x]. *)
+  let truncated x =
+    let dt = dtype x in
+    let w = bits dt in
+    let whole_from = match w with 16 -> 0x1p10 | 32 -> 0x1p23 | _ -> 0x1p52 in
+    let of_bits v = Ops.cconst (uint_of w) (`Int v) in
+    let sign = Bigint.shift_left Bigint.one (w - 1) in
+    let b = Ops.bitcast x (uint_of w) in
+    let size = Ops.O.(b land of_bits (Bigint.sub sign Bigint.one)) in
+    let whole = Ops.cast (Ops.cast x (sint_of w)) dt in
+    let whole =
+      Ops.O.(Ops.bitcast whole (uint_of w) lor (b land of_bits sign))
+    in
+    let has_fraction =
+      Ops.lt size (of_bits (Dtype.to_bits dt (`Float whole_from)))
+    in
+    Ops.bitcast (Ops.where has_fraction whole b) dt
+
+  (* The conversion [u] between halves and float32, on their bits. *)
+  let converted_bits u =
+    let x = nth u 0 in
+    let convert from into =
+      Decomp_dtype.f2f (Ops.bitcast x (uint_of (bits from))) from into
+    in
+    match (dtype x, dtype u) with
+    | Float16, Float32 -> Some (convert Float16 Float32)
+    | Float32, Float16 -> Some (Ops.bitcast (convert Float32 Float16) Float16)
+    | _ -> None
+
+  (* [x] as [dt]. *)
+  let cast x dt =
+    if Ops.is_literal x then Ops.cconst dt (Ops.value x) else Ops.cast x dt
+
+  (* The selection [u] of one of two floats, as one of their bits: instructions
+     select in general registers alone, where one after another then stays. *)
+  let selected_bits cpu u =
+    let dt = dtype u and a = nth u 1 and b = nth u 2 in
+    if in_vector u || in_memory a || in_memory b || not (is_float_alone cpu dt)
+    then None
+    else
+      let as_bits x =
+        let x = cast x dt and uint = uint_of (bits dt) in
+        match if Ops.is_literal x then Ops.value x else `Invalid with
+        | #Dtype.value as v -> Ops.cconst uint (`Int (Dtype.to_bits dt v))
+        | `Invalid -> Ops.bitcast x uint
+      in
+      Some (Ops.bitcast (Ops.where (nth u 0) (as_bits a) (as_bits b)) dt)
+
+  let extra_matcher cpu =
+    let emulated = List.filter (is_emulated cpu) Dtype.[ Float16; Bfloat16 ] in
+    let on ?dtype ops f =
+      rule
+        (Ops.Upat.v ?dtype ~op:(Op.Set.of_list ops) ~name:"u" ())
+        (fun m -> f (m "u"))
+    in
+    let added u =
+      if in_vector u then None else Some Ops.O.((nth u 0 * nth u 1) + nth u 2)
+    in
+    let truncated u =
+      if is_emulated cpu (dtype u) then None else Some (truncated (nth u 0))
+    in
+    let split u =
+      if cpu.vector_bits = 0 then None
+      else in_registers ~in_vector ~joins_masks:false cpu.vector_bits u
+    in
+    Ops.Pattern_matcher.concat
+      [
+        Ops.Pattern_matcher.v (fun () ->
+            [
+              on ~dtype:emulated [ Op.Neg ] (fun u -> Some (negate_bits u));
+              on ~dtype:Dtype.ints [ Op.Mulacc ] added;
+              on [ Op.Trunc ] truncated;
+              on [ Op.Where ] (selected_bits cpu);
+              on [ Op.Cast ] (fun u -> steps u (nth u 0));
+            ]);
+        Cstyle.pm_defined_shift;
+        Cstyle.create_non_native_float_pats emulated;
+        Cstyle.pm_manual_bf16_cast;
+        Ops.Pattern_matcher.v (fun () ->
+            [
+              on [ Op.Cast ] (fun u ->
+                  if cpu.zfhmin then None else converted_bits u);
+              rule (Ops.Upat.v ~op:Op.Set.elementwise ~name:"u" ()) (fun m ->
+                  split (m "u"));
+            ]);
+        pm_stacked_lanes;
+      ]
+
+  (* Selected instructions *)
+
+  let by_name = Lines.by_name rows
+  let row_of = Lines.row_of by_name
+  let ins = Lines.ins
+  let of_width = Lines.of_width
+
+  (* Whether an instruction takes the constant [v] beside a register. *)
+  let is_near v = Option.is_some (immediate_field (Sint (12, 20)) v)
+
+  (* The constant [v] in a general register: 12 bits, or 32, or the bits above
+     the last 12 moved up and those added. All have one type, so that equal ones
+     are one value. *)
+  let rec constant v =
+    let dt = Dtype.Int64 in
+    let add w x low =
+      if low = 0 then x else ins dt (of_width w add_imm) [ x; imm low ]
+    in
+    if Int64.equal v 0L then zero
+    else if is_near v then ins dt (of_width 64 add_imm) [ zero; imm64 v ]
+    else if Int64.(equal (of_int32 (to_int32 v)) v) then
+      let high, low = split (Int64.to_int v) in
+      add 32 (ins dt lui [ imm (high land 0xfffff) ]) low
+    else
+      let low = Int64.(to_int (shift_right (shift_left v 52) 52)) in
+      let rest = Int64.(sub v (of_int low)) in
+      let rec zeros n =
+        if Int64.(logand (shift_right_logical rest n) 1L) = 1L then n
+        else zeros (n + 1)
+      in
+      let n = zeros 12 in
+      let x = constant (Int64.shift_right rest n) in
+      add 64 (ins dt (of_width 64 sll_imm) [ x; imm n ]) low
+
+  (* Whether [x] is a constant, perhaps after some effects. *)
+  let is_fixed x = Option.is_some (literal (Ops.without_after x))
+
+  (* [f x], and where [x] is a constant after some effects, that after them. *)
+  let after_effects f x =
+    if is Op.After x && is_fixed x then
+      Ops.after (f (nth x 0)) (List.tl (Ops.src x))
+    else x
+
+  (* [x] in a general register: put there if it is a constant. *)
+  let rec general x =
+    match literal x with
+    | Some v -> constant v
+    | None -> after_effects general x
+
+  (* [x] in a register of floats. *)
+  let rec floating x =
+    match literal x with
+    | Some v ->
+        ins (dtype x) (of_width (bits (dtype x)) fmv_of_x) [ constant v ]
+    | None -> after_effects floating x
+
+  (* The bits of [x] in a general register. *)
+  let in_general cpu x =
+    let dt = dtype x in
+    if is_fixed x || not (is_float_alone cpu dt) then general x
+    else ins (uint_of (bits dt)) (of_width (bits dt) x_of_fmv) [ x ]
+
+  (* The integer [x] with the bits above its own as its value has them, where an
+     instruction reads them. *)
+  let wide x =
+    let dt = dtype x in
+    if in_vector x || is_bool x || bits dt >= 32 || Dtype.is_float dt then x
+    else
+      let dt' = if signed dt then Dtype.Int32 else Uint32 in
+      cast x dt'
+
+  (* [a + v]. *)
+  let plus dt a v =
+    let w = word dt in
+    if Int64.equal v 0L then a
+    else if is_near v then ins dt (of_width w add_imm) [ a; imm64 v ]
+    else ins dt (of_width w add) [ a; constant v ]
+
+  (* Memory *)
+
+  (* [base + scale * index], in one register. *)
+  let scaled cpu base scale index =
+    let dt = Dtype.Uint64 and index = general (Ops.cast index Dtype.Int64) in
+    if scale > 1 && cpu.zba then ins dt (of_width scale shadd) [ index; base ]
+    else
+      let by = imm (log2_bytes (8 * scale)) in
+      let index =
+        if scale = 1 then index else ins dt (of_width 64 sll_imm) [ index; by ]
+      in
+      ins dt (of_width 64 add) [ base; index ]
+
+  (* The address [at] as a base and a displacement. *)
+  let rec based cpu at =
+    match Ops.op at with
+    | Op.Bitcast -> based cpu (nth at 0)
+    | Op.After ->
+        let base, disp = based cpu (nth at 0) in
+        (ordered base (List.tl (Ops.src at)), disp)
+    | Op.Index | Op.Shrink ->
+        let scale = Dtype.itemsize (dtype at) in
+        let index, c, deps = terms (nth at 1) in
+        let base = ordered (pointer cpu (nth at 0)) deps in
+        ( Option.fold index ~none:base ~some:(scaled cpu base scale),
+          Int64.(mul c (of_int scale)) )
+    | _ -> (at, 0L)
+
+  (* The address [at] in one register. *)
+  and pointer cpu at =
+    let base, disp = based cpu at in
+    plus Dtype.Uint64 base disp
+
+  (* The operands an access takes the address [at] as. Accesses beyond a
+     displacement's reach share the register of the multiple of 4096 near
+     them. *)
+  let operands cpu at =
+    let base, disp = based cpu at in
+    if is_near disp then [ base; imm64 disp ]
+    else
+      let low = Int64.(shift_right (shift_left disp 52) 52) in
+      [ plus Dtype.Uint64 base (Int64.sub disp low); imm64 low ]
+
+  (* Lanes
+
+     An instruction on lanes has after its operands how many there are and their
+     type ([Vtype]), in one constant, from which [configured] sets them. One on
+     masks names no type, as it has the same result for all. *)
+
+  let lane_bits = 8 (* of the type, below the number of lanes *)
+
+  (* [n] lanes of [w] bits, in a whole register or at most half of one. *)
+  let shape ?half n w = imm ((n lsl lane_bits) lor vtype ?half w)
+  let on_lanes ?half dt n w row srcs = ins dt row (srcs @ [ shape ?half n w ])
+  let on_mask n row srcs = ins Dtype.Bool row (srcs @ [ imm (n lsl lane_bits) ])
+
+  (* Whether the last operand of [row] that is a constant can be [v]. *)
+  let takes v (row : row) =
+    List.exists
+      (function
+        | Imm kind -> Option.is_some (immediate_field kind v) | _ -> false)
+      row.operands
+
+  (* The row of [family] that takes for every lane the number [x] is, and what
+     it takes it as. *)
+  let beside cpu family x =
+    let s = uniform x in
+    let family_of kind = List.assoc_opt kind family in
+    let in_register kind f =
+      Option.map (fun row -> (row, f s)) (family_of kind)
+    in
+    if in_vector s then None
+    else
+      match (literal s, family_of Vi) with
+      | Some v, Some row when takes v row -> Some (row, imm64 v)
+      | Some _, _ when List.mem_assoc Vx family -> in_register Vx general
+      | _ when is_float_alone cpu (dtype s) -> in_register Vf floating
+      | _ -> in_register Vx general
+
+  (* [x] in each of [n] lanes, or its lanes. *)
+  let vector cpu n x =
+    match beside cpu splat x with
+    | Some (row, s) -> on_lanes (dtype x) n (bits (dtype x)) row [ s ]
+    | None -> x
+
+  (* [a op b] of [n] lanes, [family] being the instructions of [op] and
+     [reversed] those of [b op a], which take [a] beside [b]. *)
+  let binary ?reversed cpu dt n family a b =
+    let row, first, second =
+      match beside cpu family b with
+      | Some (row, s) -> (row, vector cpu n a, s)
+      | None -> (
+          match Option.bind reversed (fun family -> beside cpu family a) with
+          | Some (row, s) -> (row, vector cpu n b, s)
+          | None -> (of_width Vv family, vector cpu n a, vector cpu n b))
+    in
+    on_lanes dt n (bits (dtype a)) row [ first; second ]
+
+  (* Masks *)
+
+  (* The booleans [x], or the one in each of [n] lanes. A register's bits are
+     written 64 at a time. *)
+  let mask_of n x =
+    let s = uniform x in
+    let write kind s =
+      on_lanes Dtype.Bool ((n + 63) / 64) 64 (of_width kind splat) [ s ]
+    in
+    match literal s with
+    | _ when in_vector s -> x
+    | Some v -> write Vi (imm64 (Int64.neg v))
+    | None -> write Vx (ins Dtype.Bool (of_width 64 sub) [ zero; general s ])
+
+  (* The mask whose lanes have [bits], 0 or 1. *)
+  let constant_mask bits =
+    let add bit word = Int64.(logor (shift_left word 1) bit) in
+    let word = constant (List.fold_right add bits 0L) in
+    on_lanes Dtype.Bool 1 64 (of_width Vx splat) [ word ]
+
+  (* The operation [u] on masks. *)
+  let on_masks u =
+    let n = lanes u in
+    let value k = mask_of n (nth u k) in
+    let on row a b = on_mask n row [ a; b ] in
+    let a = value 0 and b = value 1 in
+    match Ops.op u with
+    | Op.And -> Some (on vmand a b)
+    | Op.Or -> Some (on vmor a b)
+    | Op.Xor | Op.Cmpne -> Some (on vmxor a b)
+    | Op.Cmpeq -> Some (on vmxnor a b)
+    | Op.Cmplt -> Some (on vmand (on vmxor a b) b)
+    | Op.Where ->
+        let rest = value 2 in
+        Some (on vmxor (on vmand (on vmxor b rest) a) rest)
+    | _ -> None
+
+  (* The comparison [u] of lanes, as a mask. *)
+  let compared_lanes cpu u =
+    let dt = compared u in
+    let compare family reversed =
+      binary ~reversed cpu Dtype.Bool (lanes u) family (nth u 0) (nth u 1)
+    in
+    let either family = compare family family in
+    match Ops.op u with
+    | Op.Cmpeq -> either (if Dtype.is_float dt then vmfeq else vmseq)
+    | Op.Cmpne -> either (if Dtype.is_float dt then vmfne else vmsne)
+    | _ when Dtype.is_float dt -> compare vmflt vmfgt
+    | _ when signed dt -> compare vmslt vmsgt
+    | _ -> compare vmsltu vmsgtu
+
+  (* The instruction that writes the mask [m], into [gate]. Like a compare of
+     flags it has type [Void], so that each merge has its own right before
+     it. *)
+  let into_gate m =
+    Ops.ins ~dtype:Dtype.Void gate
+      (Option.get (Isa.code m))
+      (Ops.src_without_body m)
+
+  (* The merge [row] of [n] lanes of [b] and [a], by the mask [mask]. *)
+  let merge dt n row b a mask =
+    ins dt row [ b; a; gate; shape n (bits dt); mask ]
+
+  (* Lanes of [a] where the mask that [mask] writes into [gate] holds, and of
+     [b] elsewhere. *)
+  let merged cpu dt n mask a b =
+    let row, a =
+      match beside cpu vmerge a with
+      | Some beside -> beside
+      | None -> (of_width Vv vmerge, a)
+    in
+    merge dt n row (vector cpu n b) a mask
+
+  (* The booleans [c] as the mask of a merge of [n] lanes. *)
+  let gate_of cpu n c =
+    if in_vector c && compares c && not (is_bool (nth c 0)) then
+      into_gate (compared_lanes cpu c)
+    else ins Dtype.Void vmv_whole [ gate; mask_of n c ]
+
+  (* The booleans [x] as ones and zeros of [dt]. *)
+  let ones cpu dt n x =
+    let number v = Ops.cconst dt (`Int (Bigint.of_int v)) in
+    merged cpu dt n (gate_of cpu n x) (number 1) (number 0)
+
+  (* Vectors from lanes *)
+
+  (* A lane may hold anything where it is [None]. *)
+  let is_constant = function Some (Bits _) | None -> true | _ -> false
+
+  let both p l l' =
+    match (l, l') with Some l, Some l' -> p l l' | None, _ | _, None -> true
+
+  let same = both same
+
+  (* Whether two are of one vector, or of none. *)
+  let are_beside =
+    both (fun l l' ->
+        match (l, l') with
+        | Lane (v, _), Lane (v', _) -> v == v'
+        | Lane _, _ | _, Lane _ -> false
+        | _ -> true)
+
+  (* The vector that has [lanes] in turn, and the place there of the first. *)
+  let run lanes =
+    let start i = function
+      | Some (Lane (v, k)) -> Some (v, k - i)
+      | _ -> None
+    in
+    match List.find_map Fun.id (List.mapi start lanes) with
+    | Some (v, at) when at >= 0 ->
+        let is_there i l = same l (Some (Lane (v, at + i))) in
+        if List.for_all Fun.id (List.mapi is_there lanes) then Some (v, at)
+        else None
+    | _ -> None
+
+  (* The constants [lanes], of [w] bits each, as lanes of 64 bits. *)
+  let rec packed w = function
+    | [] -> []
+    | lanes ->
+        let n = 64 / w in
+        let add (word, at) lane =
+          let v = match lane with Some (Bits v) -> v | _ -> 0L in
+          let low =
+            Int64.(shift_right_logical (shift_left v (64 - w)) (64 - w))
+          in
+          (Int64.(logor word (shift_left low at)), at + w)
+        in
+        let word, _ = List.fold_left add (0L, 0) (List.take n lanes) in
+        Some (Bits word) :: packed w (List.drop n lanes)
+
+  (* [gather cpu dt w lanes] is the vector of [lanes], of [w] bits each. Those
+     of one vector are moved at once. Those of several are moved so from each,
+     and then one is written above the other, or both are merged. *)
+  let rec gather cpu dt w lanes =
+    let n = List.length lanes in
+    let on family srcs x =
+      let row, x = Option.get (beside cpu family x) in
+      on_lanes dt n w row (srcs @ [ x ])
+    in
+    let number = function
+      | Some (Scalar x) -> x
+      | Some (Bits v) -> imm64 v
+      | _ -> imm 0
+    in
+    let first = List.find_map Fun.id lanes in
+    let are_alike = List.for_all (same first) lanes in
+    match (first, run lanes) with
+    | _, Some (v, 0) -> v
+    | Some (Lane (v, k)), _ when are_alike -> on vrgather [ v ] (imm k)
+    | _, Some (v, k) -> on vslidedown [ v ] (imm k)
+    | _ when are_alike -> on splat [] (number first)
+    | _ when List.for_all is_constant lanes && w < 64 ->
+        constants cpu dt w lanes
+    | _ when not (List.for_all (are_beside first) lanes) ->
+        joined cpu dt w first lanes
+    | Some (Lane (v, _)), _ ->
+        let place = function Lane (_, k) -> Bits (Int64.of_int k) | l -> l in
+        let places = List.map (Option.map place) lanes in
+        let places = gather cpu (uint_of w) w places in
+        on_lanes dt n w (of_width Vv vrgather) [ v; places ]
+    | _ ->
+        let add v l = on slide1down [ v ] (number l) in
+        List.fold_left add
+          (on splat [] (number (List.hd lanes)))
+          (List.tl lanes)
+
+  (* By bytes where they are large enough, and else 64 bits at a time. *)
+  and constants cpu dt w lanes =
+    let is_byte = function
+      | Some (Bits v) -> Int64.equal v (Int64.logand v 0xffL)
+      | _ -> true
+    in
+    if w > 8 && List.for_all is_byte lanes then
+      let bytes = gather cpu Dtype.Uint8 8 lanes in
+      on_lanes dt (List.length lanes) w (of_width (w / 8) vzext) [ bytes ]
+    else gather cpu dt 64 (packed w lanes)
+
+  and joined cpu dt w first lanes =
+    let n = List.length lanes and is_mine = are_beside first in
+    let rec leading = function
+      | l :: rest when is_mine l -> 1 + leading rest
+      | _ -> 0
+    in
+    let k = leading lanes in
+    let rest = List.drop k lanes in
+    let only p = List.map (fun l -> if p l then l else None) in
+    if List.for_all Option.is_none (only is_mine rest) then
+      let low = gather cpu dt w (List.take k lanes) in
+      let row, k = Option.get (beside cpu vslideup (imm k)) in
+      on_lanes dt n w row [ low; gather cpu dt w rest; k ]
+    else
+      let mine = gather cpu dt w (only is_mine lanes) in
+      let others = gather cpu dt w (only (Fun.negate is_mine) lanes) in
+      let bit l = if is_mine l then 1L else 0L in
+      let mask = into_gate (constant_mask (List.map bit lanes)) in
+      merge dt n (of_width Vv vmerge) others mine mask
+
+  (* The mask of [lanes], gathered as ones and zeros but where it is one that is
+     there, or constant. *)
+  let gather_masks cpu lanes =
+    let n = List.length lanes in
+    match run lanes with
+    | Some (v, 0) -> v
+    | _ when List.for_all is_constant lanes ->
+        constant_mask (List.map (function Some (Bits v) -> v | _ -> 0L) lanes)
+    | _ ->
+        let dt = Dtype.Uint8 in
+        let as_ones = function
+          | Lane (v, k) -> Lane (ones cpu dt (Selection.lanes v) v, k)
+          | l -> l
+        in
+        let bytes = gather cpu dt 8 (List.map (Option.map as_ones) lanes) in
+        on_lanes Dtype.Bool n 8 (of_width Vi vmsne) [ bytes; imm 0 ]
+
+  let gathered cpu u =
+    let lane x =
+      match (literal x, lane_of x) with
+      | Some v, _ -> Some (Bits v)
+      | None, Some (v, k) -> Some (Lane (v, k))
+      | None, None -> Some (Scalar x)
+    in
+    let lanes = List.map lane (Ops.src u) and dt = dtype u in
+    if is_bool u then gather_masks cpu lanes else gather cpu dt (bits dt) lanes
+
+  (* Arithmetic *)
+
+  (* The comparison [c] of numbers alone: an instruction, whether it gives 0 or
+     1 or any number but 0 for 1, and whether [c] holds where it does not give
+     0. *)
+  let comparison c =
+    let dt = compared c in
+    let a = wide (nth c 0) and b = wide (nth c 1) in
+    let is_equality = Ops.op c <> Op.Cmplt in
+    let holds = Ops.op c <> Op.Cmpeq in
+    if Dtype.is_float dt then
+      let row = of_width (bits dt) (if is_equality then feq else flt) in
+      (row, [ floating a; floating b ], true, holds <> is_equality)
+    else
+      let row, row_imm =
+        if is_equality then (xor, xor_imm)
+        else if signed dt then (slt, slt_imm)
+        else (sltu, sltu_imm)
+      in
+      let row, b =
+        match literal b with
+        | Some v when is_near v -> (row_imm, imm64 v)
+        | _ -> (row, general b)
+      in
+      (row, [ general a; b ], (not is_equality) || Dtype.is_bool dt, holds)
+
+  (* Whether the comparison [c] holds, as 0 or 1. *)
+  let compared_alone c =
+    let row, srcs, is_bit, holds = comparison c in
+    let on row srcs = ins Dtype.Bool row srcs in
+    let x =
+      match srcs with
+      | [ x; y ] when row == xor_imm && literal y = Some 0L -> x
+      | _ -> on row srcs
+    in
+    match (is_bit, holds) with
+    | true, true -> x
+    | true, false -> on xor_imm [ x; imm 1 ]
+    | false, true -> on sltu [ zero; x ]
+    | false, false -> on sltu_imm [ x; imm 1 ]
+
+  (* The comparison that a jump follows for the boolean [c], and the jump's
+     condition. *)
+  let flags c =
+    let row, srcs, holds =
+      if compares c then
+        let row, srcs, _, holds = comparison c in
+        (row, srcs, holds)
+      else (xor_imm, [ general c; imm 0 ], true)
+    in
+    (ins Dtype.Void row (condition :: srcs), if holds then ne else eq)
+
+  (* [a], in a register, with [b] by a row for a register or a constant. *)
+  let logical dt (row, row_imm) a b =
+    match literal b with
+    | Some v when is_near v -> ins dt row_imm [ a; imm64 v ]
+    | _ -> ins dt row [ a; general b ]
+
+  (* Where [c] holds, [a], and [b] elsewhere: bits in general registers, or
+     constants. [c] is 0 or 1, so that what is taken from zero for it is zeros
+     or ones. *)
+  let select_general dt c a b =
+    let masked mask x = logical dt (and_, and_imm) mask x in
+    let where_holds = ins dt (of_width 64 sub) [ zero; general c ] in
+    let elsewhere = plus Dtype.Int64 (general c) (-1L) in
+    let xored a b =
+      match (literal a, literal b) with
+      | Some v, Some v' -> imm64 (Int64.logxor v v')
+      | Some _, None -> logical dt (xor, xor_imm) b a
+      | None, _ -> logical dt (xor, xor_imm) a b
+    in
+    match (literal a, literal b) with
+    | _, Some 0L -> masked where_holds a
+    | Some 0L, _ -> masked elsewhere b
+    | _ -> xored (masked where_holds (xored a b)) b
+
+  (* The least or the greatest of two integers, where [u] selects it: [x] and
+     [y] by the row for their type, of the least's signed and unsigned ones,
+     then the greatest's. *)
+  let extremum u (least, least_unsigned, most, most_unsigned) =
+    let c = nth u 0 and a = nth u 1 and b = nth u 2 in
+    let dt = dtype u in
+    if not (is Op.Cmplt c && Dtype.mem dt Dtype.ints) then None
+    else
+      let x = nth c 0 and y = nth c 1 in
+      let one signed_ unsigned = if signed dt then signed_ else unsigned in
+      if a == x && b == y then Some (one least least_unsigned, x, y)
+      else if a == y && b == x then Some (one most most_unsigned, x, y)
+      else None
+
+  (* The operation [u] on integers or booleans alone, or on bits. *)
+  let on_general cpu u =
+    let dt = dtype u in
+    let w = word dt in
+    let a = nth u 0 in
+    let b () = nth u 1 in
+    let on a b row = Some (ins dt row [ general a; general b ]) in
+    let shift x family_imm family =
+      match literal (b ()) with
+      | Some v -> Some (ins dt (of_width w family_imm) [ general x; imm64 v ])
+      | None -> on x (b ()) (of_width w family)
+    in
+    let divide signed_ unsigned =
+      let family = if signed dt then signed_ else unsigned in
+      on (wide a) (wide (b ())) (of_width w family)
+    in
+    (* An index is scaled as it is added. *)
+    let shifted x =
+      match Ops.src x with
+      | [ i; by ] when is Op.Shl x && cpu.zba && w = 64 ->
+          Option.bind (literal by) (fun v ->
+              List.assoc_opt (1 lsl Int64.to_int v) shadd)
+          |> Option.map (fun row -> (row, i))
+      | _ -> None
+    in
+    match Ops.op u with
+    | Op.Add -> (
+        match (shifted a, shifted (b ()), literal (b ())) with
+        | Some (row, i), _, _ -> on i (b ()) row
+        | None, Some (row, i), _ -> on i a row
+        | None, None, Some v -> Some (plus dt (general a) v)
+        | None, None, None -> on a (b ()) (of_width w add))
+    | Op.Sub -> (
+        match literal (b ()) with
+        | Some v -> Some (plus dt (general a) (Int64.neg v))
+        | None -> on a (b ()) (of_width w sub))
+    | Op.Mul -> on a (b ()) (of_width w mul)
+    | Op.And -> Some (logical dt (and_, and_imm) (general a) (b ()))
+    | Op.Or -> Some (logical dt (or_, or_imm) (general a) (b ()))
+    | Op.Xor -> Some (logical dt (xor, xor_imm) (general a) (b ()))
+    | Op.Neg -> Some (ins dt (of_width w sub) [ zero; general a ])
+    | Op.Shl -> shift a sll_imm sll
+    | Op.Shr when signed dt -> shift (wide a) sra_imm sra
+    | Op.Shr -> shift (wide a) srl_imm srl
+    | Op.Truncdiv -> divide div divu
+    | Op.Truncmod -> divide rem remu
+    | Op.Where -> (
+        match if cpu.zbb then extremum u (min_, minu, max_, maxu) else None with
+        | Some (row, x, y) -> on (wide x) (wide y) row
+        | None -> Some (select_general dt a (b ()) (nth u 2)))
+    | _ when compares u -> Some (compared_alone u)
+    | _ -> None
+
+  (* The operation [u] on floats alone. *)
+  let on_floating cpu u =
+    let dt = dtype u in
+    let w = bits dt in
+    let value k = floating (nth u k) in
+    let on family srcs = Some (ins dt (of_width w family) srcs) in
+    let binary family = on family [ value 0; value 1 ] in
+    match Ops.op u with
+    | Op.Add -> binary fadd
+    | Op.Sub -> binary fsub
+    | Op.Mul -> binary fmul
+    | Op.Fdiv -> binary fdiv
+    | Op.Neg -> on fsgnjn [ value 0; value 0 ]
+    | Op.Sqrt -> on fsqrt [ value 0 ]
+    | Op.Mulacc -> on fmadd [ value 0; value 1; value 2 ]
+    | Op.Where -> selected_bits cpu u
+    | _ -> None
+
+  (* The operation [u] on lanes of numbers. *)
+  let on_vector cpu u =
+    let dt = dtype u and n = lanes u in
+    let w = bits dt in
+    let is_float = Dtype.is_float dt in
+    let value k = vector cpu n (nth u k) in
+    let on ?reversed ?(b = nth u 1) family =
+      Some (binary ?reversed cpu dt n family (nth u 0) b)
+    in
+    let either floats ints =
+      let family = if is_float then floats else ints in
+      on ~reversed:family family
+    in
+    let shift family =
+      let by = nth u 1 in
+      let is_one = not (in_vector (uniform by)) in
+      on ~b:(if is_one then by else Ops.cast by (uint_of w)) family
+    in
+    let alone row = Some (on_lanes dt n w row [ value 0 ]) in
+    match Ops.op u with
+    | Op.Add -> either vfadd vadd
+    | Op.Sub ->
+        if is_float then on ~reversed:vfrsub vfsub else on ~reversed:vrsub vsub
+    | Op.Mul -> either vfmul vmul
+    | Op.Fdiv -> on ~reversed:vfrdiv vfdiv
+    | Op.Truncdiv -> on (if signed dt then vdiv else vdivu)
+    | Op.Truncmod -> on (if signed dt then vrem else vremu)
+    | Op.And -> either vand vand
+    | Op.Or -> either vor vor
+    | Op.Xor -> either vxor vxor
+    | Op.Shl -> shift vsll
+    | Op.Shr -> shift (if signed dt then vsra else vsrl)
+    | Op.Neg when is_float ->
+        Some (on_lanes dt n w (of_width Vv vfsgnjn) [ value 0; value 0 ])
+    | Op.Neg -> Some (on_lanes dt n w (of_width Vi vrsub) [ value 0; imm 0 ])
+    | Op.Sqrt -> alone vfsqrt
+    | Op.Mulacc ->
+        let family = if is_float then vfmacc else vmacc in
+        let row, a, b =
+          match (beside cpu family (nth u 0), beside cpu family (nth u 1)) with
+          | Some (row, s), _ -> (row, s, value 1)
+          | None, Some (row, s) -> (row, s, value 0)
+          | None, None -> (of_width Vv family, value 0, value 1)
+        in
+        Some (on_lanes dt n w row [ value 2; a; b ])
+    | Op.Where -> (
+        match extremum u (vmin, vminu, vmax, vmaxu) with
+        | Some (family, x, y) ->
+            Some (binary ~reversed:family cpu dt n family x y)
+        | None ->
+            let mask = gate_of cpu n (nth u 0) in
+            Some (merged cpu dt n mask (nth u 1) (nth u 2)))
+    | _ -> None
+
+  (* Conversions *)
+
+  (* The integer [x] of fewer than 64 bits with those above as its value has
+     them, in the whole register. *)
+  let extended cpu dt x =
+    let dx = dtype x in
+    let wx = bits dx in
+    let by family x = ins dt (of_width 64 family) [ x; imm (64 - wx) ] in
+    let is_loaded = is Op.Load x && not (is_register (nth x 0)) in
+    let x = general x in
+    if signed dx then
+      match if cpu.zbb then List.assoc_opt wx sext else None with
+      | _ when is_loaded || wx = 32 -> x
+      | Some row -> ins dt row [ x ]
+      | None -> by sra_imm (by sll_imm x)
+    else if is_loaded && wx < 32 then x
+    else if wx = 8 then ins dt and_imm [ x; imm 255 ]
+    else if wx = 16 && cpu.zbb then ins dt zext_h [ x ]
+    else if wx = 32 && cpu.zba then ins dt add_uw [ x; zero ]
+    else by srl_imm (by sll_imm x)
+
+  let converted_alone cpu u =
+    let x = nth u 0 in
+    let dt = dtype u and dx = dtype x in
+    let w = bits dt and wx = bits dx in
+    let through dt' = Some (Ops.cast (Ops.cast x dt') dt) in
+    let is_half dt = is_emulated cpu dt in
+    match (Dtype.is_float dx, Dtype.is_float dt) with
+    | true, true ->
+        let x =
+          if is_half dx then ins dx (of_width 16 fmv_of_x) [ general x ]
+          else floating x
+        in
+        let y = ins dt (of_width (wx, w) fcvt) [ x ] in
+        Some (if is_half dt then ins dt (of_width 16 x_of_fmv) [ y ] else y)
+    | true, false when w < 32 -> through Dtype.Int32
+    | true, false ->
+        let family = if signed dt then to_sint else to_uint in
+        Some (ins dt (of_width (wx, w) family) [ floating x; imm rtz ])
+    | false, true when wx < 32 && not (is_bool x) -> Some (Ops.cast (wide x) dt)
+    | false, true ->
+        let family = if signed dx || is_bool x then of_sint else of_uint in
+        Some (ins dt (of_width (w, max 32 wx) family) [ general x ])
+    | false, false when is_bool x || w = wx || (w < wx && w < 32) ->
+        Some (general x)
+    | false, false when w < wx ->
+        Some (ins dt (of_width 32 add_imm) [ general x; imm 0 ])
+    | false, false when wx = 32 && fits 31 x -> Some (general x)
+    | false, false -> Some (extended cpu dt x)
+
+  let converted_lanes cpu u =
+    let x = nth u 0 and n = lanes u in
+    let dt = dtype u and dx = dtype x in
+    let w = bits dt and wx = bits dx in
+    (* By the narrower of two widths, whose lanes fill half a register at
+       most. *)
+    let convert family =
+      let change, half =
+        if w = wx then (Same, false)
+        else ((if w > wx then Wider else Narrower), true)
+      in
+      on_lanes ~half dt n (min w wx) (of_width change family) [ vector cpu n x ]
+    in
+    let rec narrowed wx x =
+      if wx = w then x
+      else
+        let wx = wx / 2 in
+        narrowed wx (on_lanes ~half:true dt n wx vnsrl [ x; imm 0 ])
+    in
+    match (Dtype.is_float dx, Dtype.is_float dt) with
+    | _ when is_bool x -> Some (ones cpu dt n x)
+    | true, true when max w wx = 2 * min w wx && (min w wx > 16 || cpu.zvfhmin)
+      ->
+        Some (convert vfcvt)
+    | true, true -> None
+    | true, false -> Some (convert (if signed dt then vto_sint else vto_uint))
+    | false, true -> Some (convert (if signed dx then vof_sint else vof_uint))
+    | false, false when w > wx ->
+        let family = if signed dx then vsext else vzext in
+        Some (on_lanes dt n w (of_width (w / wx) family) [ vector cpu n x ])
+    | false, false -> Some (narrowed wx (vector cpu n x))
+
+  let converted cpu u =
+    let x = nth u 0 in
+    if is_bool u then
+      let zero = Ops.cconst (dtype x) (`Int Bigint.zero) in
+      Some (Ops.alu x Op.Cmpne [ zero ])
+    else if in_vector u then converted_lanes cpu u
+    else converted_alone cpu u
+
+  (* The first lane of the register [v], of type [dt]. *)
+  let first_lane cpu dt n v =
+    let row = if is_float_alone cpu dt then f_of_lane else x_of_lane in
+    on_lanes dt n (bits dt) row [ v ]
+
+  (* A value of the same bits, which stays where it is unless registers of
+     another kind hold one type. Booleans are not in registers as in memory. *)
+  let reinterpreted cpu u =
+    let x = nth u 0 and dt = dtype u in
+    let is_float = is_float_alone cpu in
+    match (in_vector x, in_vector u) with
+    | _ when is_bool x <> is_bool u -> Ops.cast x dt
+    | true, true -> vector cpu (lanes x) x
+    | true, false -> first_lane cpu dt 1 (vector cpu (lanes x) x)
+    | false, true ->
+        let w = bits (dtype x) in
+        on_lanes dt 1 w (of_width Vx splat) [ in_general cpu x ]
+    | false, false when is_float dt && not (is_float (dtype x)) ->
+        ins dt (of_width (bits dt) fmv_of_x) [ general x ]
+    | false, false -> if is_float dt then floating x else in_general cpu x
+
+  (* Nodes *)
+
+  (* The lane [k] of the vector [v], alone. A mask is the low bits of its
+     register, of which there are no more than 64. *)
+  let indexed cpu u =
+    let v = nth u 0 and k = nth u 1 and dt = dtype u in
+    let n = lanes v in
+    let k = cast k Dtype.Int64 in
+    if n = 1 then v
+    else if is_bool v then
+      let word = on_lanes Dtype.Uint64 1 64 x_of_lane [ v ] in
+      let bit =
+        match literal k with
+        | Some k -> ins Dtype.Uint64 (of_width 64 srl_imm) [ word; imm64 k ]
+        | None -> ins Dtype.Uint64 (of_width 64 srl) [ word; k ]
+      in
+      ins dt and_imm [ bit; imm 1 ]
+    else if literal k = Some 0L then first_lane cpu dt n v
+    else
+      let row, k = Option.get (beside cpu vslidedown k) in
+      first_lane cpu dt n (on_lanes dt n (bits dt) row [ v; k ])
+
+  let loaded cpu u =
+    let at = nth u 0 and dt = dtype u and n = lanes u in
+    let w = bits dt in
+    let load_lanes dt =
+      on_lanes dt n w (of_width w vle) [ pointer cpu at; imm 0 ]
+    in
+    match Isa.register_of at with
+    | Some buf -> Isa.copy buf
+    | None when n > 1 && is_bool u ->
+        (* Memory holds bytes of 0 and 1. *)
+        let bytes = load_lanes Dtype.Uint8 in
+        on_lanes dt n w (of_width Vi vmsne) [ bytes; imm 0 ]
+    | None when n > 1 -> load_lanes dt
+    | None ->
+        let is_extended = signed dt || w >= 32 in
+        let family =
+          if is_float_alone cpu dt then fload
+          else if is_extended then load
+          else loadu
+        in
+        ins dt (of_width w family) (operands cpu at)
+
+  let stored cpu u =
+    let at = nth u 0 and x = nth u 1 in
+    let dt = dtype x and n = lanes at in
+    let w = bits dt in
+    let alone x = if is_float_alone cpu dt then floating x else general x in
+    match Isa.register_of at with
+    | Some buf ->
+        let x =
+          if n = 1 then alone x
+          else if Dtype.is_bool dt then mask_of n x
+          else vector cpu n x
+        in
+        let file = file_of cpu (Ops.load at []) in
+        let reg = Isa.vreg (number (Ops.without_after buf)) (dtype buf) file in
+        Ops.group [ Isa.copy ~reg (Ops.after x [ buf ]) ]
+    | None when n = 1 ->
+        let family = if is_float_alone cpu dt then fstore else store in
+        ins Dtype.Void (of_width w family) (alone x :: operands cpu at)
+    | None ->
+        let x =
+          if Dtype.is_bool dt then ones cpu Dtype.Uint8 n x else vector cpu n x
+        in
+        let at = [ pointer cpu at; imm 0 ] in
+        on_lanes Dtype.Void n w (of_width w vse) (x :: at)
+
+  let computed cpu u =
+    let n = lanes u in
+    match Ops.op u with
+    | Op.Cast -> converted cpu u
+    | Op.Stack -> Some (gathered cpu u)
+    | _ when n > 1 && compares u && not (is_bool (nth u 0)) ->
+        Some (compared_lanes cpu u)
+    | _ when n > 1 && is_bool u -> on_masks u
+    | _ when n > 1 -> on_vector cpu u
+    | _ when is_float_alone cpu (dtype u) -> on_floating cpu u
+    | _ -> on_general cpu u
+
+  let jump_if c place flags =
+    ins Dtype.Void (of_width c branch) [ place; flags ]
+
+  let selection cpu =
+    let address = 6 in
+    let is_written n = n <> address && not (List.mem n callee) in
+    {
+      Lines.name = "RISCV64";
+      rows = by_name;
+      general;
+      pointer = pointer cpu;
+      loaded = loaded cpu;
+      stored = stored cpu;
+      indexed = indexed cpu;
+      reinterpreted = reinterpreted cpu;
+      computed = computed cpu;
+      select_pointer = select_general Dtype.Uint64;
+      (* A jump compares registers alone. *)
+      bound = (fun n -> general (wide n));
+      back_if =
+        (fun c loop ->
+          let compare, condition = flags c in
+          jump_if condition loop compare);
+      (* By the RISC-V ABIs. A function may write each register that it need not
+         restore. Its address is in none that a processor takes for one to
+         return to. *)
+      arguments = range 10 17;
+      call = jalr;
+      address;
+      written =
+        List.map number (general_file @ float_file @ vector_file)
+        |> List.filter is_written;
+    }
+
+  (* Lists *)
+
+  let file_of_operand : operand -> Ops.t list = function
+    | V _ | Apart _ | V0 -> vector_file
+    | F _ -> float_file
+    | _ -> general_file
+
+  let is_vector r = number r >= mask
+  let is_floating r = number r / file = 1
+
+  let is_jump u =
+    match row_of u with
+    | Some { operands = [ _; _; Target _ ]; _ } -> true
+    | _ -> false
+
+  let calls u = match row_of u with Some row -> row == jalr | None -> false
+
+  (* How many lanes the instruction [u] is on, and their type or 0, if it is on
+     lanes: the source after those that its row's operands are. *)
+  let lanes_read u =
+    let is_lanes = function V _ | Apart _ | V0 -> true | _ -> false in
+    match row_of u with
+    | Some row when row != vmv_whole && List.exists is_lanes row.operands -> (
+        let add n = function M _ -> n + 2 | _ -> n + 1 in
+        let read = List.fold_left add 0 row.operands in
+        let read = if Isa.regs u = [] || row.tied then read else read - 1 in
+        match
+          Option.bind (List.nth_opt (Ops.src_without_body u) read) literal
+        with
+        | Some v ->
+            let v = Int64.to_int v in
+            Some (v lsr lane_bits, v land ((1 lsl lane_bits) - 1))
+        | None -> refuse row "it names no lanes")
+    | _ -> None
+
+  (* The lines that set [n] lanes of the type [vtype]. More than the constant
+     has the bits for are in [scratch], which no line holds then: a place in the
+     frame that takes it is of 8 lanes at most. *)
+  let set_lanes (n, vtype) =
+    if Option.is_some (immediate_field (Uint (5, 0)) (Int64.of_int n)) then
+      [ ins Dtype.Void vsetivli [ zero; imm n; imm vtype ] ]
+    else
+      let add = of_width 64 add_imm in
+      let n = ins ~regs:[ scratch ] Dtype.Int64 add [ zero; imm n ] in
+      [ n; ins Dtype.Void vsetvli [ zero; n; imm vtype ] ]
+
+  (* A list by its loops: the lines of one up to its label, then those up to its
+     end. *)
+  type block = Line of Ops.t | Loop of Ops.t list * block list
+
+  (* The blocks of [lines] up to the end of the loop they are in, and the lines
+     after it. [before] is the blocks before them, reversed. *)
+  let rec blocks before = function
+    | [] -> (List.rev before, [])
+    | u :: rest when is Op.Range u ->
+        let label = Option.get (List.find_index Isa.is_label rest) in
+        let body, after = blocks [] (List.drop (label + 1) rest) in
+        blocks (Loop (u :: List.take (label + 1) rest, body) :: before) after
+    | u :: rest when ends_loop u -> (List.rev (Line u :: before), rest)
+    | u :: rest -> blocks (Line u :: before) rest
+
+  (* A loop of no count ends by a jump back. *)
+  and ends_loop u =
+    is Op.End u
+    || (is_jump u && dtype (List.hd (Ops.src_without_body u)) = Dtype.Void)
+
+  let rec first_lanes blocks =
+    List.find_map
+      (function Line u -> lanes_read u | Loop (_, body) -> first_lanes body)
+      blocks
+
+  (* [n] lanes of [type_], or of any if it is 0, where those known to be set are
+     [set]: what is then set, and the lines that set it. *)
+  let with_lanes set (n, type_) =
+    match set with
+    | Some (n', type') when n = n' && (type_ = type' || type_ = 0) -> (set, [])
+    | _ ->
+        let lanes = (n, if type_ = 0 then vtype 8 else type_) in
+        (Some lanes, set_lanes lanes)
+
+  (* The lines of [blocks] with their lanes set where they change, after the
+     lanes known to be set at their end. [set] are those known at their
+     start. *)
+  let rec configured set blocks =
+    let set, lines = List.fold_left_map configure set blocks in
+    (set, List.concat lines)
+
+  and configure set = function
+    | Line u ->
+        let set, sets =
+          Option.fold (lanes_read u) ~none:(set, []) ~some:(with_lanes set)
+        in
+        ((if calls u then None else set), sets @ [ u ])
+    | Loop (head, body) ->
+        (* The lanes a loop needs first are set before it, if it ends with
+           them. *)
+        let first, sets =
+          Option.fold (first_lanes body) ~none:(set, []) ~some:(with_lanes set)
+        in
+        let last, lines = configured first body in
+        if last = first then (first, sets @ head @ lines)
+        else
+          let last, lines = configured None body in
+          let is_skipped = List.exists is_jump head in
+          ((if is_skipped && last <> set then None else last), head @ lines)
+
+  (* The frame
+
+     It is laid from its top, so that the registers stored, which come last, are
+     within the reach of a displacement under stack buffers of any size. A
+     kernel that calls stores its return address too. *)
+
+  let in_frame = Lines.in_frame ~stack_pointer
+
+  (* The lines that leave [stack_pointer + n] in [r], if they are not none,
+     which hold the part past a displacement's reach in [scratch], and what is
+     left to add to the register they give. *)
+  let near_frame n =
+    let write row srcs = ins ~regs:[ scratch ] Dtype.Uint64 row srcs in
+    if is_near (Int64.of_int n) then ([], stack_pointer, n)
+    else
+      let high, low = split n in
+      let far = write lui [ imm (high land 0xfffff) ] in
+      let up = write (of_width 64 add) [ far; stack_pointer ] in
+      ([ far; up ], up, low)
+
+  (* [stack_pointer + n] into [r]. *)
+  let frame_address n r =
+    let lines, base, low = near_frame n in
+    lines
+    @ [ ins ~regs:[ r ] Dtype.Uint64 (of_width 64 add_imm) [ base; imm low ] ]
+
+  (* The lines for [u] in a frame of [size] bytes: if it has a place there, its
+     own with the displacement of that place. Lanes have no displacement. *)
+  let placed size u =
+    match Lines.placed ~stack_pointer ~size u with
+    | None -> [ u ]
+    | Some (before, at, rest) ->
+        let from base low =
+          Ops.replace u ~src:((Ops.body u :: before) @ (base :: imm low :: rest))
+        in
+        let is_access access =
+          List.mem (M access) (Option.get (row_of u)).operands
+        in
+        if is_access Unit_stride then
+          frame_address at scratch @ [ from scratch 0 ]
+        else if is_access Load || is_access Store then
+          let lines, base, low = near_frame at in
+          lines @ [ from base low ]
+        else frame_address at (Isa.rdef u)
+
+  let move x r =
+    let row, srcs =
+      if is_vector r then (vmv_whole, [ x ])
+      else if is_floating r then (fsgnj, [ x; x ])
+      else (of_width 64 add_imm, [ x; imm 0 ])
+    in
+    ins ~regs:[ r ] (dtype x) row srcs
+
+  let is_read_in_place u =
+    is_jump u
+    || dtype u = Dtype.Void
+       && List.memq (List.hd (Ops.src_without_body u)) [ condition; gate ]
+
+  let set cpu : _ Lines.set =
+    {
+      row_of;
+      general = general_file;
+      choices = file_of_operand;
+      buffer_choices =
+        (fun u ->
+          if number u < 0 then file_of cpu u
+          else if is_vector u then vector_file
+          else if is_floating u then float_file
+          else general_file);
+      is_apart = (function Apart _ -> true | _ -> false);
+      is_read_in_place;
+      reserve = Lines.reserve;
+      in_frame;
+      frame_address = of_width 64 add_imm;
+      table_address = lla;
+      zero =
+        (fun ~regs dt -> ins ~regs dt (of_width 64 add_imm) [ zero; imm 0 ]);
+      add_imm;
+      below = (fun count n -> ins Dtype.Void slt [ condition; count; n ]);
+      unless = jump_if eq;
+      back = jump_if ne;
+      move;
+    }
+
+  (* A vector is stored as lanes of 64 bits. *)
+  let stored_lanes cpu = shape (cpu.vector_bits / 64) 64
+
+  let assign_spill_slot cpu ctx r =
+    Lines.reserve ctx (if is_vector r then cpu.vector_bits / 8 else 8)
+
+  let spill cpu at r =
+    let row, lanes =
+      if is_vector r then (of_width 64 vse, [ stored_lanes cpu ])
+      else (of_width 64 (if is_floating r then fstore else store), [])
+    in
+    ins Dtype.Void row ((r :: in_frame at) @ lanes)
+
+  let fill cpu at r =
+    let row, lanes =
+      if is_vector r then (of_width 64 vle, [ stored_lanes cpu ])
+      else (of_width 64 (if is_floating r then fload else load), [])
+    in
+    ins ~regs:[ r ] (dtype r) row (in_frame at @ lanes)
+
+  let framed cpu (ctx : Isa.linear_ctx) lines =
+    let written = Ops.dedup_nodes (List.concat_map Isa.regs lines) in
+    let is_saved r = is Op.Buffer r && List.mem (number r) callee in
+    let saved =
+      List.filter is_saved written
+      @ if List.exists calls lines then [ link ] else []
+    in
+    let saves = List.map (fun r -> (assign_spill_slot cpu ctx r, r)) saved in
+    let each f = List.map (fun (at, r) -> f cpu at r) saves in
+    let size = Lines.frame_size ctx in
+    let move_stack n = if n = 0 then [] else frame_address n stack_pointer in
+    let body = List.concat_map (placed size) (each spill @ lines @ each fill) in
+    List.concat
+      [
+        move_stack (-size);
+        snd (configured None (fst (blocks [] body)));
+        move_stack size;
+        [ ins Dtype.Void ret [ stack_pointer ] ];
+      ]
+
+  (* The listing *)
+
+  (* The arguments of a row, which leaves out what its instruction only waits
+     for and its lanes. A jump follows whether [condition] is zero. *)
+  let rec arguments ~label operands srcs =
+    match (operands, srcs) with
+    | [], _ -> []
+    | [ X _; X _; Target _ ], place :: _ ->
+        [ Register (number condition); Register 0; Label (label place) ]
+    | M _ :: operands, base :: disp :: srcs ->
+        let disp = Int64.to_int (integer disp) in
+        Memory { base = number (Isa.rdef base); disp }
+        :: arguments ~label operands srcs
+    | Imm _ :: operands, u :: srcs ->
+        Immediate (integer u) :: arguments ~label operands srcs
+    | Target _ :: operands, u :: srcs ->
+        Label (label u) :: arguments ~label operands srcs
+    | (X _ | F _ | V _ | Apart _ | V0) :: operands, u :: srcs ->
+        Register (number (Isa.rdef u)) :: arguments ~label operands srcs
+    | _ -> invalid_arg "an instruction lacks an operand"
+
+  (* The condition that the comparison an instruction makes is for a jump. *)
+  let conditions_of =
+    [
+      (slt, lt);
+      (slt_imm, lt);
+      (sltu, ltu);
+      (sltu_imm, ltu);
+      (xor, ne);
+      (xor_imm, ne);
+    ]
+
+  (* A jump right after the comparison it follows compares by itself: [slt t5,
+     a0, a1] and [bne t5, zero, .L0] are [blt a0, a1, .L0]. *)
+  let rec fused = function
+    | (Ins (row, [ Register t; a; b ]) as compare)
+      :: Ins (({ operands = [ X _; X _; Target _ ]; _ } as jump), args)
+      :: rest
+      when t = number condition && List.mem_assq row conditions_of ->
+        let c = List.assq row conditions_of in
+        let c = if jump == of_width ne branch then c else inverse c in
+        let place = List.nth args 2 in
+        let lines =
+          match b with
+          | Register _ -> [ Ins (of_width c branch, [ a; b; place ]) ]
+          | Immediate 0L ->
+              [ Ins (of_width c branch, [ a; Register 0; place ]) ]
+          | _ -> [ compare; Ins (jump, args) ]
+        in
+        lines @ fused rest
+    | line :: rest -> line :: fused rest
+    | [] -> []
+
+  let listing lines = fused (Lines.listing ~row_of ~arguments lines)
+
+  (* The renderer *)
+
+  let em_riscv = 243 (* ELF's number of the machine *)
+
+  let isa cpu =
+    let set = set cpu in
+    {
+      Isa.pre_isel_matcher = Isa.pre_isel_matcher;
+      isel_matcher = Fun.const (Lines.isel_matcher (selection cpu));
+      reads_lanes = false;
+      pre_regalloc_matcher = Lines.(each (before_allocation set));
+      writes = Lines.writes set;
+      assign_spill_slot = assign_spill_slot cpu;
+      spill = spill cpu;
+      fill = fill cpu;
+      from_slot = (fun _ _ -> None);
+      insert_linearized = framed cpu;
+      post_regalloc_matcher = Lines.(each (fun _ -> after_allocation set));
+      asm =
+        (fun _ lines ->
+          assemble (listing (Ops.src lines))
+          |> Rig_elf.of_code ~machine:em_riscv ~symbol:Compiled_text.symbol);
+    }
+
+  let renderer (target : Helpers.Target.t) =
+    let arch = Cpu_arch.of_string target.arch in
+    if arch.machine <> "riscv64" then
+      invalid_argf
+        "kernels in riscv64 instructions need a riscv64 processor, and this \
+         one is %s"
+        target.arch;
+    let has = Cpu_arch.has_feature arch in
+    let registers = Cpu_arch.registers arch in
+    let vector_bits =
+      Option.fold registers ~none:0 ~some:(fun (r : Renderer.registers) ->
+          8 * r.bytes)
+    in
+    let cpu =
+      {
+        vector_bits;
+        halves = has "zfh" && (vector_bits = 0 || has "zvfh");
+        zba = has "zba";
+        zbb = has "zbb";
+        zfhmin = has "zfhmin" || has "zfh";
+        zvfhmin = has "zvfhmin" || has "zvfh";
+      }
+    in
+    let fma dt =
+      Dtype.(mem dt [ Float16; Float32; Float64 ]) && not (is_emulated cpu dt)
+    in
+    Lines.renderer ~name:"RISCV64" ~registers ~extra_matcher:(extra_matcher cpu)
+      ~fma ~isa:(isa cpu)
+      ~print:(fun lines -> print (listing lines))
+      target
 end
 
 let made = Helpers.Memo.create ()
@@ -885,3 +2253,11 @@ let assemble lines =
 let print lines =
   let (module Set) = set () in
   Set.print lines
+
+let lanes_read u =
+  let (module Set) = set () in
+  Set.lanes_read u
+
+let renderer target =
+  let (module Set) = set () in
+  Set.renderer target
