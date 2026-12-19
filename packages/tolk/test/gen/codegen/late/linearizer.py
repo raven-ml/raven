@@ -67,7 +67,7 @@ def sibling_loops_shared_value():
 
 
 def loop_in_loop_kernel(C):
-    # test/runtime/test_wait_loop.py at c22edff: a do-while loop in another, the
+    # test/runtime/test_wait_loop.py: a do-while loop in another, the
     # outer closing the inner, counting to 12
     l1, l2 = UOp.loop(0), UOp.loop(1)
     i = UOp.placeholder((1,), dtypes.int, 0, addrspace=AddrSpace.REG)

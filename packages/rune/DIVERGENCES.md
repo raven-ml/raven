@@ -49,7 +49,7 @@ The reference is JAX's `jax.lax` and `jax.vmap` at `jax-v0.12.0.1`
   bound.
 - **Pinned by:** `Iterate › derivatives › iterate's derivatives are its
   loop's`, `› the steps taken`, `› linear_transpose over an iterate`,
-  `Iterate › memory › reverse mode keeps the steps taken`.
+  `Iterate › derivatives › reverse mode keeps the steps taken`.
 
 ### T3. Lanes that part are held
 
@@ -91,9 +91,9 @@ The reference is JAX's `jax.lax` and `jax.vmap` at `jax-v0.12.0.1`
 - **Reason:** a function under a named map it never reads compiles once, and
   code that acts only inside a map, such as a custom rule's tangent map that
   gathers the lanes, asks without raising.
-- **Pinned by:** `Jit › maps around › a call retraces iff its shape and its
+- **Pinned by:** `Jit › Keys › a call retraces iff its shape and its
   trace's answers are new`, `› a caught raise outside the map is keyed`,
-  `Vmap › names › lane counts`.
+  `Vmap › lane_count › is Some n inside the map of n lanes, None outside`.
 
 ### T5. A switch outside every construct differentiates its taken branch
 
@@ -140,7 +140,7 @@ An entry is admitted for one of five reasons only:
 A part of an entry whose reason is missing says "Reason: none" until it is
 measured, withdrawn or redesigned.
 
-Each entry also gives the reference (tinygrad `c22edff14c79`, the commit
+Each entry also gives the reference (tinygrad `57f9e9e89cd0`, the commit
 tolk follows, its files under `tinygrad/`; or none), nx's meaning, the
 agreement class (exact, bit for bit as `rune.mli` defines it; an ulp bound; a
 rounded sum; a stated bound) and its reason. A rounded sum's bound is
@@ -168,7 +168,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Class:** as the operation's: exact for every real kind.
 - **Reason:** (b).
 - **Pinned by:** `Lower_arith › exact unary kinds give eager's bits`, `› exact
-  binary kinds, comparisons, where and fma give eager's bits`, `› 16-bit
+  kinds of two and three operands give eager's bits`, `› 16-bit
   casts › *` and `Lower_real › kinds › * of every narrow float gives eager's
   bits` on the host and `Jit_gpu › 16-bit casts › *` and `Jit_gpu › kinds ›
   * of every narrow float gives eager's bits` on a GPU (every code and every
@@ -176,7 +176,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A2. Integer arithmetic wraps
 
-- **Reference:** `mixin/elementwise.py:75,85,104,126,549` (`neg`, `add`,
+- **Reference:** `mixin/elementwise.py:78,88,107,129,552` (`neg`, `add`,
   `sub`, `mul`, `pow`).
 - **Raven:** `lower_arith.ml` (`lift`, `store`, `int_unary`, `int_pow`,
   `int_binary`).
@@ -187,24 +187,24 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   it multiplies out a constant exponent (`uop/symbolic.py:16`,
   `simplify_pow`). An integer `Pow` is tolk's `Pow` of the unsigned patterns,
   which squares over the exponent's bits
-  (`codegen/decomp/transcendental.py:267`, `xpow_int`), and a negative
+  (`codegen/decomp/transcendental.py:266`, `xpow_int`), and a negative
   exponent's 0, 1 or -1 is selected on the signed values; tinygrad's `pow`
   refuses a negative constant exponent of an integer
-  (`mixin/elementwise.py:565`).
+  (`mixin/elementwise.py:568`).
 - **nx:** `prog.mli`, `binary`: integers wrap; `Pow` of a negative exponent is
   0, but 1 for a base of 1 and `±1` for a base of -1.
 - **Class:** exact.
 - **Reason:** (b).
 - **Pinned by:** `Lower_arith › exact unary kinds give eager's bits`, `› exact
-  binary kinds, comparisons, where and fma give eager's bits`, `› powers by
+  kinds of two and three operands give eager's bits`, `› powers by
   constants give eager's bits`.
 
 ### A3. Integer reciprocal
 
-- **Reference:** `mixin/elementwise.py:461` (`reciprocal`).
+- **Reference:** `mixin/elementwise.py:464` (`reciprocal`).
 - **Raven:** `lower_arith.ml` (`int_unary`, its `Recip` case).
 - **Differs:** on integers, `x` at 1 and -1, 0 elsewhere and at 0. tinygrad's
-  reciprocal is a float operation (`uop/ops.py:143`).
+  reciprocal is a float operation (`uop/ops.py:155`).
 - **nx:** `prog.mli`, `Recip`.
 - **Class:** exact.
 - **Reason:** (b).
@@ -212,7 +212,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A4. Absolute value
 
-- **Reference:** `mixin/elementwise.py:911` (`x * sign x`).
+- **Reference:** `mixin/elementwise.py:914` (`x * sign x`).
 - **Raven:** `lower_bits.ml` (`magnitude`), through `lower_real.ml`
   (`unary`); `lower_arith.ml` (`int_unary`).
 - **Differs:** a float's sign bit is cleared, so `abs (-0.)` is `0.` and a
@@ -227,7 +227,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A5. Sign of NaN
 
-- **Reference:** `mixin/elementwise.py:901` (`sign`).
+- **Reference:** `mixin/elementwise.py:904` (`sign`).
 - **Raven:** `lower_real.ml` (`sign`).
 - **Differs:** `sign nan` is NaN; tinygrad gives 1.
 - **nx:** `prog.mli`, `Sign`: NaN for a NaN.
@@ -237,7 +237,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A6. Rounding half away from zero
 
-- **Reference:** `mixin/elementwise.py:890` (`round`, half to even).
+- **Reference:** `mixin/elementwise.py:893` (`round`, half to even).
 - **Raven:** `lower_real.ml` (`round`).
 - **Differs:** a half rounds away from zero, decided on the exact rest
   `x - trunc x`.
@@ -248,7 +248,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A7. Exponentials by nx's sequence
 
-- **Reference:** `mixin/elementwise.py:512` (`exp2 (x * 1/ln 2)`), over
+- **Reference:** `mixin/elementwise.py:515` (`exp2 (x * 1/ln 2)`), over
   `Ops.EXP2`, the target's or `codegen/decomp/transcendental.py`'s; none for
   `expm1`.
 - **Raven:** `lower_real.ml` (`nearest`, `exp_reduce`, `exp`, `exp_near`,
@@ -272,7 +272,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A8. Sine, cosine and tangent by nx's sequence
 
-- **Reference:** `mixin/elementwise.py:501,921` (`cos` as `sin (pi/2 - x)`,
+- **Reference:** `mixin/elementwise.py:504,924` (`cos` as `sin (pi/2 - x)`,
   `tan` as `sin / cos`), over `Ops.SIN`, the target's sine or
   `codegen/decomp/transcendental.py`'s where it has none.
 - **Raven:** `lower_real.ml` (`rem_cw`, `rem_big32`, `rem_big64`, `rem`,
@@ -298,7 +298,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A10. Arcsine and arccosine by nx's sequence
 
-- **Reference:** `mixin/elementwise.py:931,944` (Abramowitz-Stegun 4.4.46,
+- **Reference:** `mixin/elementwise.py:934,947` (Abramowitz-Stegun 4.4.46,
   `acos = pi/2 - asin`).
 - **Raven:** `lower_real.ml` (`asin_reduce`, `asin`, `acos`).
 - **Differs:** tinygrad's polynomial is float32-grade, has no relative accuracy
@@ -317,7 +317,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A11. Arctangent by nx's sequence
 
-- **Reference:** `mixin/elementwise.py:954` (`asin (x / sqrt (1 + x^2))`).
+- **Reference:** `mixin/elementwise.py:957` (`asin (x / sqrt (1 + x^2))`).
 - **Raven:** `lower_real.ml` (`atan_k32`, `atan_k64`, `atan_pos`, `atan`).
 - **Differs:** `x^2` overflows past `1.8e19` in `float32`, where tinygrad's
   arctangent is 0. The lowering builds `nx_kinds.h`'s `nx_atan_f32` and
@@ -351,7 +351,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A13. Hyperbolic functions
 
-- **Reference:** `mixin/elementwise.py:1034,1046` (`(e^x -+ e^-x) / 2`), `:757`
+- **Reference:** `mixin/elementwise.py:1037,1049` (`(e^x -+ e^-x) / 2`), `:760`
   (`2 sigmoid (2x) - 1`).
 - **Raven:** `lower_real.ml` (`hyp_reduce`, `sinh`, `cosh`, `tanh`).
 - **Differs:** `sinh` and `tanh` cancel near 0 (`tanh` is 0 below about
@@ -373,7 +373,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A14. Error function
 
-- **Reference:** `mixin/elementwise.py:1058` (Abramowitz-Stegun 7.1.26).
+- **Reference:** `mixin/elementwise.py:1061` (Abramowitz-Stegun 7.1.26).
 - **Raven:** `lower_real.ml` (`erf32`, `erf_near64`, `erf_far64`, `erf`).
 - **Differs:** tinygrad's approximation has an absolute error of `1.5e-7` and
   no relative accuracy near 0. The lowering builds `nx_kinds.h`'s
@@ -391,7 +391,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A15. True division
 
-- **Reference:** `mixin/elementwise.py:230` (`a * (1/b)`).
+- **Reference:** `mixin/elementwise.py:233` (`a * (1/b)`).
 - **Raven:** `lower_real.ml` (`( /: )`, through `binary`).
 - **Differs:** one rounding: `Ops.FDIV`, which tolk renders as `a / b`.
   tinygrad multiplies by the reciprocal, two roundings.
@@ -402,7 +402,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A17. Exact float remainder
 
-- **Reference:** `mixin/elementwise.py:217` (`x - trunc (x * (1/y)) * y`).
+- **Reference:** `mixin/elementwise.py:220` (`x - trunc (x * (1/y)) * y`).
 - **Raven:** `lower_real.ml` (`fmod`).
 - **Differs:** tinygrad's composition rounds three times and fails for
   `|x/y| >= 2^24`. The lowering computes C's exact `fmod` on the significands
@@ -420,7 +420,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A18. Power by nx's sequence
 
-- **Reference:** `mixin/elementwise.py:549` (`Ops.POW`, `xpow` =
+- **Reference:** `mixin/elementwise.py:552` (`Ops.POW`, `xpow` =
   `exp2 (y log2 |x|)`).
 - **Raven:** `lower_real.ml` (`pow_log2`, `pow`).
 - **Differs:** rounding `y log2 |x|` costs up to about its magnitude in ulps.
@@ -431,7 +431,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   base takes the sign of an odd integral exponent, read from the bits, and
   is NaN for a fractional one, and the special values are C99 F.9.4.4's:
   `pow 1 nan` is 1, where tinygrad's `xpow`
-  (`codegen/decomp/transcendental.py:257`) gives NaN.
+  (`codegen/decomp/transcendental.py:256`) gives NaN.
 - **nx:** `nx_kinds_real.h` (`nx_pow`).
 - **Class:** exact.
 - **Reason:** (b).
@@ -441,7 +441,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A19. Maximum and minimum
 
-- **Reference:** `mixin/elementwise.py:379,394` (`Ops.MAX`; `minimum` as
+- **Reference:** `mixin/elementwise.py:382,397` (`Ops.MAX`; `minimum` as
   `-max(-x, -y)`).
 - **Raven:** `lower_real.ml` (`maximum`, `minimum`).
 - **Differs:** NaN where an operand is NaN; otherwise the greater (lesser)
@@ -456,7 +456,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### A20. Less than or equal
 
-- **Reference:** `mixin/elementwise.py:331` (`not (x > y)`).
+- **Reference:** `mixin/elementwise.py:334` (`not (x > y)`).
 - **Raven:** `lower_real.ml` (`le`, through `compare`).
 - **Differs:** `x < y or x = y`, false on NaN; tinygrad's is true on NaN.
 - **nx:** `prog.mli`, Domains: every comparison with a NaN is false but
@@ -497,15 +497,15 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Class:** exact.
 - **Reason:** (b).
 - **Pinned by:** `Lower_arith › casts give eager's values`, whose `float64`
-  operands lie one ulp around each narrow format's ties; `Jit › jit › an
+  operands lie one ulp around each narrow format's ties; `Jit › Numerics › an
   integer cast to a float gives eager's bits` on the host and `Jit_gpu ›
   integers › an integer cast to a float gives eager's bits` on a GPU, whose
   integers lie one around each format's ties at every exponent.
 
 ### A24. Logarithms by nx's sequence
 
-- **Reference:** `mixin/elementwise.py:830` (`log2 (x) * ln 2`), whose `log2`
-  is `codegen/decomp/transcendental.py:219` (`xlog2`) on a target without it;
+- **Reference:** `mixin/elementwise.py:833` (`log2 (x) * ln 2`), whose `log2`
+  is `codegen/decomp/transcendental.py:218` (`xlog2`) on a target without it;
   none for `log1p`.
 - **Raven:** `lower_real.ml` (`log_reduce`, `log_core`, `log_special`, `log`,
   `log2`, `log1p`).
@@ -589,9 +589,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   kind with an algorithm, and `Lower_complex › a NaN part and no infinite
   one give a NaN part, but pow's exceptions › *`, on the host; `Jit_gpu ›
   complex kinds › *` on a GPU; `Lower_arith › exact unary kinds give
-  eager's bits`, `› exact binary kinds, comparisons, where and fma give
-  eager's bits`, `› casts into complex128 give eager's values in both
-  parts`.
+  eager's bits`, `› exact kinds of two and three operands give eager's bits`,
+  `› casts into complex128 give eager's values in both parts`.
 
 ### A27. A narrow float's fma rounds its exact value once
 
@@ -611,15 +610,15 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   exact value.
 - **Class:** exact, subnormals aside on a target that flushes them.
 - **Reason:** (b).
-- **Pinned by:** `Jit › classes › fma rounds once at floats narrower than
+- **Pinned by:** `Jit › Numerics › fma rounds once at floats narrower than
   float32, eager and compiled` on the host and `Jit_gpu › multiply-adds ›
   fma rounds once at floats narrower than float32` on a GPU, each against
-  the exact value; `Lower_arith › exact binary kinds, comparisons, where and
-  fma give eager's bits`.
+  the exact value; `Lower_arith › exact kinds of two and three operands give
+  eager's bits`.
 
 ### R1. A float sum adds +0.
 
-- **Reference:** `mixin/reduce.py:20` (`sum`), `mixin/op.py:781`
+- **Reference:** `mixin/reduce.py:19` (`sum`), `mixin/op.py:780`
   (`_split_cumalu`).
 - **Raven:** `lower_reduce.ml` (`from_zero`, `arith`, `close`,
   `negative_zeros`).
@@ -642,8 +641,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### R2. Sums and products accumulate in the carrier, integers unsigned
 
-- **Reference:** `mixin/reduce.py:20` (`sum`: the `sum_acc_dtype`
-  accumulator, converted back for the narrow floats only), `:47` (`prod`: at
+- **Reference:** `mixin/reduce.py:19` (`sum`: the `sum_acc_dtype`
+  accumulator, converted back for the narrow floats only), `:46` (`prod`: at
   the operand's dtype).
 - **Raven:** `lower_reduce.ml` (`folded`, `lift`, `store`, `arith`, `reduce`,
   `scan`).
@@ -664,8 +663,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### R3. Extremes of reductions and scans order keys
 
-- **Reference:** `mixin/reduce.py:73` (`max`, `Ops.MAX`), `mixin/op.py:496`
-  (`min`, `-max(-x)`), `:821`, `:839` (`cummax`, `cummin`).
+- **Reference:** `mixin/reduce.py:72` (`max`, `Ops.MAX`), `mixin/op.py:495`
+  (`min`, `-max(-x)`), `:820`, `:838` (`cummax`, `cummin`).
 - **Raven:** `lower_reduce.ml` (`order`, `extreme`).
 - **Differs:** a float extreme is the `Max` of order keys: the signed integer
   of the bits with a negative float's magnitude flipped, complemented for a
@@ -681,8 +680,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### R4. Arg-reductions match bits
 
-- **Reference:** `mixin/op.py:886` (`argmax`), `:913` (`argmin`), `:821`
-  (`cummax`), `:839` (`cummin`).
+- **Reference:** `mixin/op.py:885` (`argmax`), `:912` (`argmin`), `:820`
+  (`cummax`), `:838` (`cummin`).
 - **Raven:** `lower_reduce.ml` (`same`, `position`, `changes`).
 - **Differs:** the extreme is R3's; its position is that of the first term
   with its bits, or with a NaN where it is a NaN. tinygrad's equality with the
@@ -699,8 +698,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### R5. Stable sorts of packed keys
 
-- **Reference:** `mixin/op.py:936` (`sort`: a bitonic network of the values,
-  each position recovered by matching equal values and their counts), `:988`
+- **Reference:** `mixin/op.py:935` (`sort`: a bitonic network of the values,
+  each position recovered by matching equal values and their counts), `:987`
   (`argsort`).
 - **Raven:** `lower_index.ml` (`bitonic`, `ranked`, `chosen`, `rounds`,
   `cheapest`, `key`, `keys`, `sort`), `lower_reduce.ml` (`launch`).
@@ -718,7 +717,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   kernels of `n (n + k)` comparisons a slice; `k` reductions, each the least
   packed key above the last, `k` kernels of `n`; or the network, a kernel of
   `n` at each of its `s(s+1)/2` compare steps for `n <= 2^s` (tinygrad's
-  `topk`, `mixin/op.py:999`, sorts then keeps `k`).
+  `topk`, `mixin/op.py:998`, sorts then keeps `k`).
 - **nx:** `nx_kernel.mli`, `sort`: stable, `-0` below `+0` and every NaN above
   `+inf`, reversed when descending, bits unchanged.
 - **Class:** exact.
@@ -776,8 +775,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### R7. Logsumexp in the carrier, its scan by the network
 
-- **Reference:** `mixin/op.py:653` (`logsumexp`: `c` the maximum where finite
-  and 0 elsewhere, `log Σ exp (x - c) + c`), `:853` (`logcumsumexp`).
+- **Reference:** `mixin/op.py:652` (`logsumexp`: `c` the maximum where finite
+  and 0 elsewhere, `log Σ exp (x - c) + c`), `:852` (`logcumsumexp`).
 - **Raven:** `lower_reduce.ml` (`logsumexp`, `shift`, `lse_terms`,
   `lse_combine`, `network`, `reduce`, `scan`).
 - **Differs:**
@@ -805,7 +804,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### R8. Moments by corrected two passes, their scan by the network
 
-- **Reference:** `mixin/op.py:519` (`mean`), `:546` (`var` with
+- **Reference:** `mixin/op.py:518` (`mean`), `:545` (`var` with
   `correction=0`, the population variance: `Σ (x - mean)² / n`).
 - **Raven:** `lower_reduce.ml` (`moments`, `moments_combine`, `network`,
   `reduce`, `scan`).
@@ -834,7 +833,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### I2. An assembly is views apart selected, or storage
 
-- **Reference:** `mixin/op.py:754` (`cat`: each piece zero-padded to the whole,
+- **Reference:** `mixin/op.py:753` (`cat`: each piece zero-padded to the whole,
   the pieces summed) and `mixin/op.py:305` (`_pad_constant`: the padded piece
   selected with `where` on its valid range).
 - **Raven:** `compile.ml` (`issue`, `visible`, `selects`, `viewed`,
@@ -930,21 +929,21 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   and 2,346,880 with one selecting kernel per device and bounds of
   2,293,760, 1,802,240 and 1,556,480.
 - **Pinned by:** `Lower_index › folds and assemblies › an assembly gives
-  eager's bits`; `Jit › jit › an assembly on the host compiles to eager's
-  bits`, `› a stack compiles to eager's bits at any number of rows`, `› a
-  stack of computing rows holds its result alone`, `› views apart over
+  eager's bits`; `Jit › Compiled programs › an assembly on the host compiles to
+  eager's bits`, `› a stack compiles to eager's bits at any number of rows`, `›
+  a stack of computing rows holds its result alone`, `› views apart over
   their background hold no storage`, `› a concatenation of doubled rows compiles
   at any count`, `› two assemblies of alike pieces compile`; `remat › in a
   loop's step › stacks read by rows hold what separate arrays hold`;
   `attention › results › stacked are written by their kernels`; `Jit_gpu ›
-  assemblies › *`; `Jit_devices › assemblies give eager's bits › *`; `Jit ›
-  fully sharded › *`; the rows above and
-  `Jit/pad-columns-of-computed-4096x64` in `rune.thumper`, their baselines
+  assemblies › *`; `Jit_devices › compiled programs › crossed assemblies of
+  computed pieces give eager's bits`; `Jit › fully sharded › *`; the rows above
+  and `Jit/pad-columns-of-computed-4096x64` in `rune.thumper`, their baselines
   pending the scheduled re-record.
 
 ### I3. Gather by an index
 
-- **Reference:** `mixin/op.py:1064` (`gather`: a one-hot selection summed).
+- **Reference:** `mixin/op.py:1063` (`gather`: a one-hot selection summed).
 - **Raven:** `lower_index.ml` (`gather`), `lower_bits.ml` (`take`).
 - **Differs:** a gather is one tolk INDEX of the operand, flattened, at each
   element's offset. A position outside the axis, found by an unsigned
@@ -960,8 +959,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### I4. Scatter keeps unreached positions and sets bits
 
-- **Reference:** `mixin/op.py:1100` (`_pre_scatter`), `:1150`
-  (`scatter_reduce` sum: the masked updates summed, then `x` added), `:1191`
+- **Reference:** `mixin/op.py:1099` (`_pre_scatter`), `:1149`
+  (`scatter_reduce` sum: the masked updates summed, then `x` added), `:1190`
   (`scatter` through `_masked_merge`, one `where` per update along the axis).
 - **Raven:** `lower_index.ml` (`scatter`, `looped`, `walk`, `merge`).
 - **Differs:** every scatter combines in a kernel of its own, into storage
@@ -1001,11 +1000,10 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Pinned by:** `Lower_index › gathers and scatters › a scatter by Set, Max
   or Min gives eager's bits`, `› a scatter by Add wraps integers and holds its
   float bound`, `› a scatter keeps the bits of each element no update lands
-  on`; `Jit › jit › a scatter compiles to eager's values`, `› a scatter reads
-  its updates where they lie`; `Rune.jit on a GPU
-  › scatters › a scatter compiles to eager's values`; `Rune.jit`'s `a scatter
-  keeps the bits of each element no update lands on`, on the host and on a
-  GPU.
+  on`; `Jit › Numerics › a scatter compiles to eager's values`; `Rune.jit on a
+  GPU › scatters › a scatter compiles to eager's values`; `Rune.jit`'s `a
+  scatter keeps the bits of each element no update lands on`, on the host and
+  on a GPU.
 
 ### I6. Fold
 
@@ -1027,7 +1025,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### I7. A window longer than its axis gives none
 
-- **Reference:** `mixin/movement.py:613,618` (`_pool`).
+- **Reference:** `mixin/movement.py:605,610` (`_pool`).
 - **Raven:** `lower.ml` (`window`).
 - **Differs:** a window whose span exceeds its axis gives an axis of no
   windows; tinygrad's pool refuses it.
@@ -1041,7 +1039,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### L1. Products widen before they multiply
 
-- **Reference:** `mixin/op.py:390` (`dot`: `(x * w).sum(-1)`, the products at
+- **Reference:** `mixin/op.py:389` (`dot`: `(x * w).sum(-1)`, the products at
   the operands' dtype, summed in `sum_acc_dtype`'s).
 - **Raven:** `lower_reduce.ml` (`entered`, `sum`, `contract`).
 - **Differs:** each operand is stored into the accumulator's dtype, times its
@@ -1167,7 +1165,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 ### L7. Segmented contractions read each group's indices by position
 
 - **Reference:** none: tinygrad has no segmented contraction. Its gather,
-  `mixin/op.py:1064`, is a one-hot `where` summed over the axis, which
+  `mixin/op.py:1063`, is a one-hot `where` summed over the axis, which
   `codegen/simplify.py:122` (`pm_reduce_load_collapse`, under
   `pm_load_collapse`, `:157`) rewrites into a load at the index.
 - **Raven:** `lower_reduce.ml` (`route`, `budget`, `within`, `rows`,
@@ -1224,16 +1222,16 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   slots' at 8 groups`, `› routed rows compare within the budget, past it
   they search`, `› a Contracting contraction of 8 groups works in blocks`,
   `Lower_reduce › cases › rows over 257 groups give eager's values`, `Jit ›
-  classes › a segmented contraction gives eager's values`, `› a segmented contraction's gradients give eager's
-  values`, `› a group's weight gradient keeps its bits whatever the other
-  groups' counts`, `› experts applied give eager's values`, `Rune.jit on
-  a GPU › products › a routed product of exact sums gives eager's bits`,
-  `› a routed product takes a tensor core and its blocks at their edges`,
-  `› a routed pair of exact sums gives eager's bits, biased or not`, `› a
-  routed product of computed rows holds its bound`, `Rune.jit on a GPU ›
-  quantised products › a routed product of float32 rows over a Q4_K or MXFP4
-  stack gives the gathered products' bits on both sides of each size of
-  block's edge`; kaun's `Quant/cuda/q4_k-routed-product-*` rows.
+  Numerics › a segmented contraction gives eager's values`, `› a segmented
+  contraction's gradients give eager's values`, `› a group's weight gradient
+  keeps its bits whatever the other groups' counts`, `› experts applied give
+  eager's values`, `Rune.jit on a GPU › products › a routed product of exact
+  sums gives eager's bits`, `› a routed pair of exact sums gives eager's bits,
+  its biases added, joined as init or absent`, `› a routed product of computed
+  rows holds its bound`, `Rune.jit on a GPU › quantised products › a routed
+  product of float32 rows over a Q4_K or MXFP4 stack gives the gathered
+  products' bits on both sides of each size of block's edge`; kaun's
+  `Quant/cuda/q4_k-routed-product-*` rows.
 
 ### L8. Eigenvalues by two-sided Jacobi rotations
 
@@ -1267,7 +1265,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 - **Reference:** none in `Tensor`. `llm/gguf.py:30` (`ggml_data_to_tensor`)
   decodes a block-scaled weight into a `float32` tensor, each element times
-  its block's scale (MXFP4 `:172`, Q8_0 `:64`), which `mixin/op.py:390`
+  its block's scale (MXFP4 `:172`, Q8_0 `:64`), which `mixin/op.py:389`
   (`dot`) then multiplies.
 - **Raven:** `lower_reduce.ml` (`entered`, `blocks`, `power`,
   `bfloat16_values`, `contract`).
@@ -1325,10 +1323,10 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Pinned by:** `Lower_reduce › contractions › scaled float contractions
   hold their bound`, which covers a NaN code; `Lower_reduce › work › a scaled
   float4 Rows contraction's work is one slice's`; `Lower_reduce › cases › a
-  contraction scaled in int32 is not lowered`; `Jit › classes › an MXFP4
+  contraction scaled in int32 is not lowered`; `Jit › Numerics › an MXFP4
   product is within its bound of the exact one` on the host and `Jit_gpu ›
   products › an MXFP4 product is within its bound of the exact one` on a GPU,
-  each over `bfloat16` operands and scale bytes up to 255; `Jit › classes ›
+  each over `bfloat16` operands and scale bytes up to 255; `Jit › Numerics ›
   an MXFP4 product of bfloat16 rows decodes each code at each scale exactly`
   and its `Jit_gpu › products ›` twin, every code at scale bytes 0, 1,
   126-128, 254 and 255, bit for bit; in the partial
@@ -1366,7 +1364,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 
 ### L11. Attention folds its keys in kernels of its own
 
-- **Reference:** `mixin/rand.py:298-330` (`scaled_dot_product_attention`:
+- **Reference:** `mixin/rand.py:300-329` (`scaled_dot_product_attention`:
   the scores' product in float32, cast to the query's dtype, `softmax`,
   then the product with the values, each a kernel and the scores stored).
 - **Raven:** `lower_attention.ml` (`lower`, `host`, `host_width`, `core`,
@@ -1448,16 +1446,16 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   2.06-2.31 ms, 699 words a call in both.
 - **Pinned by:** `rune attention › jit within nx's bound of a float64
   reference › every dtype`, `› heads of 36 to 1024 dimensions, against the
-  composition` and `› a kernel's instructions do not grow with its head`;
-  `Rune.jit on a GPU › attention › jit holds nx's bound against a float64
-  reference`, `› its compiled gradient holds rune's bound against a
-  float64 reference`, `› its gradient mapped by vmap holds rune's bound
-  against a float64 reference`, `› heads of 36 to 1024 dimensions hold
+  composition` ; `Lower_attention › a kernel's code › is bounded by its tiles,
+  whatever its head`; `Rune.jit on a GPU › attention › jit holds nx's bound
+  against a float64 reference`, `› its compiled gradient holds rune's bound
+  against a float64 reference`, `› its gradient mapped by vmap holds rune's
+  bound against a float64 reference`, `› heads of 36 to 1024 dimensions hold
   nx's bound against the composition`, `› their gradient holds rune's
   bound against the composition's`, `› the gradient of heads summed in
-  blocks of columns holds rune's bound against the composition's` and `› a
-  kernel's instructions do not
-  grow with its head`; the rows above.
+  blocks of columns holds rune's bound against the composition's` ;
+  `Lower_attention › a kernel's code › is bounded by its tiles, whatever its
+  head`; the rows above.
 
 ### L12. On the process's own host a matrix routine is nx's
 

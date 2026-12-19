@@ -224,10 +224,9 @@ differs.
 ### Arg kinds
 
 These are the args tinygrad's operations take. The list is the union of a
-reading of `uop/ops.py`, `schedule/*`, `codegen/*` and
-`runtime/support/hcq2.py` with a count of every arg built while tinygrad's
-tests run: all of `test/null` but `test_disk_cache`, and `test_ops`,
-`test_tensor`, `test_getitem_ops` and `test_symbolic_ops` of `test/runtime` on
+reading of `uop/ops.py` and `codegen/*` with a count of every arg built while
+tinygrad's tests run: all of `test/null` but `test_disk_cache`, and `test_ops`,
+`test_tensor` and `test_symbolic_ops` of `test/runtime` on
 the CPU. The writer wrote every sink, linear and program those runs built,
 about 330,000 graphs, and refused none.
 
@@ -333,7 +332,8 @@ It runs against the tinygrad checkout `_tinygrad_next` of the main
 working tree, which must be clean and at the commit the script pins: a golden
 is the output of unmodified tinygrad. No golden needs a GPU or its toolchain:
 the compilers of Metal and CUDA renderers are stand-ins with the real ones'
-cache keys that compile nothing. tinygrad folds a sine, a logarithm and the
+cache keys that compile nothing. `codegen/prepare` runs a host kernel, so it
+needs a `clang` on `PATH`. tinygrad folds a sine, a logarithm and the
 powers with the host's C library, so goldens are recorded on Linux with glibc:
 another C library moves the few that fold one in its last bits. No Python runs
 at test time. To regenerate:

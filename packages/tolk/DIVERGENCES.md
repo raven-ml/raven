@@ -79,11 +79,10 @@ a source (`uop/upat.py` `_get_clause`).
   (queues, `pm_encode`, program data), allocators, programs, drivers and
   profile events are rig's (D146). A node of the compiler holds no runtime
   state: `ParamArg` has no `buffer`, a `BUFFER` is named by its slot for the
-  engine to bind, and `UOp.buffer`, `realized`, `is_realized`, `_buffer_view`,
-  `_base_buffer_is_realized`, `from_buffer` and `_frompy` (`uop/ops.py`) are
-  the engine's. Bound storage is its own operation, `BUFFER` or `ALLOC`, so
-  the checks of `ParamArg.buffer` in `uop/spec.py` `spec_tensor` and
-  `spec_kernel_graph` hold by construction.
+  engine to bind, and `UOp.buffer`, `realized`, `is_realized`, `buffer_view`,
+  `from_buffer` and `_frompy` (`uop/ops.py`) are the engine's. Bound storage is
+  its own operation, `BUFFER` or `ALLOC`, so the checks of `ParamArg.buffer` in
+  `uop/spec.py` `spec_tensor` and `spec_kernel_graph` hold by construction.
 - **Reason:** (c).
 - **Pinned by:** for `Ops`: `Tolk.Ops › new_buffer › without a slot, is
   in a slot of its own` and `Tolk.Ops › pp_arg › writes each argument as
@@ -134,9 +133,6 @@ a source (`uop/upat.py` `_get_clause`).
   - the small type that `ops` names from a later file (`Estimates`) is
     defined in the earliest module that needs it; `Opt`, whose file depends
     on nothing, stays in its own module;
-  - `spec.py`'s imports of `codegen.opt`, `schedule.rangeify` and
-    `renderer` serve only `pyrender_globals`, which is not ported (see the
-    README), so they need no break;
   - `apply_opts` takes the optimiser as an argument. `Search` follows
     `Postrange` and takes how to link and time a program as its `link` and
     `time` arguments, where `beam_search` makes its storage arguments with
@@ -166,8 +162,8 @@ a source (`uop/upat.py` `_get_clause`).
   resolve` tests that simplify with `Symbolic`'s rules; `Tolk.Ops › pp › writes each
   node as pretty.golden states › pretty.golden`; `Tolk.Ops › Upat › the
   pattern operators are the named pattern operations`, and `Tolk.Ops › native
-  › has the type and shape of its source, or is a void scalar`; for `Renderer`: `Tolk.Renderer ›
-  Compiler › compile raises what the toolchain rejects`, its
+  › has the type and shape of its source, or is a void scalar`; for `Renderer`:
+  `Tolk.Renderer › Compiler.compile › raises what the toolchain rejects`, its
   `Compile_error`; for `Prepare`: `Tolk.Prepare › contiguous_view › a
   reshape keeps the order`; for the engine's order: `Tolk.Compile › lower_and_compile with a beam search ›
   raises Invalid_argument for a kernel that asks for one when none is
@@ -289,7 +285,7 @@ a source (`uop/upat.py` `_get_clause`).
 
 ## D6. Devices are named, never parsed
 
-- **tinygrad:** `device.py` `_Device._canonicalize`, `_Device.get_class`,
+- **tinygrad:** `device.py` `_Device.canonicalize`, `_Device.get_class`,
   `Compiled.__init__`, `Compiled._select_iface` (device strings split at
   `:`); `helpers.py` `canonicalize_device_name` and `canonicalize_device`
   (the kind upper-cased and a `:0` dropped, read by `uop/ops.py`
@@ -439,11 +435,11 @@ stamps nothing (D146).
   pm_dtype_decomps › narrow floats › an emulated cast of a quiet float32 or
   double NaN is a quiet NaN`; `Tolk.Decomp_dtype › pm_dtype_decomps › rewrites
   each kernel as its golden states, f2f's conversions in place`; in rune, `rune
-  jit › jit › an integer cast to a float gives eager's bits` and `Rune.jit on a
-  GPU › integers › an integer cast to a float gives eager's bits`, whose ties
-  with a bit below float32's precision a cast that rounds twice gets wrong. The
-  8-bit facets: the e4m3, e5m2 and fnuz cases of `Tolk.Decomp_dtype ›
-  pm_dtype_decomps › narrow floats › an emulated narrow float keeps its
+  jit › Numerics › an integer cast to a float gives eager's bits` and `Rune.jit
+  on a GPU › integers › an integer cast to a float gives eager's bits`, whose
+  ties with a bit below float32's precision a cast that rounds twice gets
+  wrong. The 8-bit facets: the e4m3, e5m2 and fnuz cases of `Tolk.Decomp_dtype
+  › pm_dtype_decomps › narrow floats › an emulated narrow float keeps its
   subnormals, both ways`, and `Tolk.Decomp_dtype › pm_dtype_decomps › narrow
   floats › an emulated cast of a double rounds it once`, at every 8-bit
   format's ties. Clang's double to half cast: `Tolk.Codegen › a double rounds
@@ -515,8 +511,8 @@ now follows.
   answer where the offset wraps; D24 keeps that rule to offsets that do not
   wrap.
 - **Reason:** (b): every integer expression's compiled value is eager nx's
-  modular one, signed included (RFC 0012's Law 1). rune's `rune jit ›
-  classes › integer constants keep their bits and wrap` and `› a square of a
+  modular one, signed included (RFC 0012's Law 1). rune's `rune jit › Numerics
+  › integer constants keep their bits and wrap` and `› a square of a
   product whose constant squares to 0`, at every signed and unsigned width,
   compile constants whose arithmetic wraps against eager nx.
 - **Pinned by:** `Tolk.Shape › symbolic_simple › constants › an operation
@@ -741,12 +737,11 @@ multi-device is out of scope, see README.
     P`.
 - **Reason:** (b). Every constructor's compiled result, alone or fused,
   meets its class against eager nx, whose integer arithmetic is modular and
-  whose floats follow IEEE (RFC 0012's Law 1). rune's `rune jit › classes ›
+  whose floats follow IEEE (RFC 0012's Law 1). rune's `rune jit › Numerics ›
   jit gives eager's bits for exact functions` and `› … at every dtype`,
-  `Lower_real › exact`, `Lower_real › transcendental › pow within 2 ulps at
-  float32, 2 at float64` and `rune jit › jit › an integer maximum of a
-  running sum wraps` compile drawn compositions, special values and a
-  wrapping maximum against eager nx.
+  `Lower_real › exact`, `Lower_real › kinds › pow gives eager's bits` and `rune
+  jit › Numerics › an integer maximum of a running sum wraps` compile drawn
+  compositions, special values and a wrapping maximum against eager nx.
 - **Pinned by:** each facet by value tests, which evaluate a graph with the
   reference interpreter before and after the rewrite:
   - integer bounds: `Tolk.Ops › vmin and vmax › of a committed integer
@@ -864,7 +859,7 @@ multi-device is out of scope, see README.
   apart each round to their type`; `Tolk.Compiler_metal › compiler › a product
   and a sum compile under the no-contraction pragma`. NVRTC and HIP are README's
   hardware checks. `Tolk.Codegen › multiply-adds › a sum of products adds each
-  into its running sum rounded once, of 2` and `› of 64` and `› a sum of
+  into its running sum rounded once, of` 2 and `› of 64` and `› a sum of
   products unrolled beside upcast lanes adds each into its running sum rounded
   once` and `› a product and a sum outside a reduction are not fused`; the
   Codegen and C-style goldens, with tolk's output naming D25 in `.tolk` files
@@ -872,16 +867,17 @@ multi-device is out of scope, see README.
   (its float32 case past a double's rounding ties to the wrong float32 when the
   sum is not rounded to odd); `Tolk.Shape › symbolic_simple › invalid values ›
   an operation on a gated value moves inside the gate` (its multiply-add rows)
-  and `› an operation on invalid is invalid` (row `a multiply-add`). In rune, `Lower_arith › exact binary kinds, comparisons, where and
-  fma give eager's bits` and `Lower_real › exact › fma`, and `rune jit › classes
-  › jit gives eager's bits for exact functions`. On rune: missing for a sum's
-  products and for `Nx.ewma`. A narrow float's `Mulacc`: `Tolk.Codegen › a
-  multiply-add of narrow floats rounds once › of halves`, `› of bfloat16s` and
-  `› of float8 <format>s` for e5m2, e5m2fnuz, e4m3 and e4m3fnuz, each on the
-  host and each GPU, in 1, 4 and 8 lanes, against the exact sum rounded once; on
-  the host also at `arm64,generic` and `arm64,generic,fp16`, the second written
-  by `fmla` and `fmadd`, which `Tolk.Compiler_cpu › a half multiply-add on
-  arm64` checks in the object.
+  and `› an operation on invalid is invalid` (row `a multiply-add`). In rune,
+  `Lower_arith › exact kinds of two and three operands give eager's bits` and
+  `Lower_real › exact › fma`, and `rune jit › Numerics › jit gives eager's bits
+  for exact functions`. On rune: missing for a sum's products and for
+  `Nx.ewma`. A narrow float's `Mulacc`: `Tolk.Codegen › a multiply-add of
+  narrow floats rounds once › of halves`, `› of bfloat16s`
+  and `› of float8 <format>s` for e5m2, e5m2fnuz, e4m3 and e4m3fnuz, each on
+  the host and each GPU, in 1, 4 and 8 lanes, against the exact sum rounded
+  once; on the host also at `arm64,generic` and `arm64,generic,fp16`, the
+  second written by `fmla` and `fmadd`, which `Tolk.Compiler_cpu › a half
+  multiply-add on arm64` checks in the object.
 
 ## D26. A minus never meets a minus in C-style source
 
@@ -963,8 +959,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   bitcast › reads each value's bits as its golden states › bitcasts.golden`
   (the rows from an `fp8e5m2` `nan`) and `› gives back every word through an
   8- or 16-bit float`;
-  `Tolk.Cstyle › sources › by default › cuda_inf_nan_fp8e5m2.golden`,
-  `› hip_rdna4_inf_nan_fp8e5m2.golden` and
+  `Tolk.Cstyle › render › writes each recorded kernel as its golden states ›
+  cuda_inf_nan_fp8e5m2.golden`, `› hip_rdna4_inf_nan_fp8e5m2.golden` and
   `› hip_cdna4_inf_nan_fp8e5m2.golden`.
 
 ### A move of an emulated float keeps its bits (D62)
@@ -1062,8 +1058,8 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   negation flips only its sign, a signalling NaN's included`; and
   `Tolk.Shape › symbolic_simple › constants › a folded selection keeps a
   signalling NaN's bits, and a negation flips only its sign`. On rune:
-  `Lower_arith › a folded selection keeps a NaN's bits, and a negation or an
-  absolute value sets only its sign`.
+  `Lower_arith › a folded selection of a NaN keeps its bits, a negation flips
+  only its sign and an absolute value clears it`.
 
 ### Clang selects a 16-bit float by its bits (D325)
 
@@ -1159,19 +1155,20 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   at `float32`; without this rule it takes no tensor core on CUDA or HIP,
   where the `float32` core is TF32 or absent, and gpt-oss's `float16` and
   `bfloat16` products on CUDA lose theirs.
-- **Pinned by:** the Postrange suite, `apply_opts optimises a kernel as tinygrad
-  does › tc_{cuda,amd}_widened_{half,bfloat}.golden` (CUDA sm_89 and HIP
-  gfx1100) and `› tc_{cuda,amd}_widened_{half,bfloat}_shaped.golden`, with
-  `optimising keeps a kernel's writes › small kernels › tc_*_widened_*_shaped`.
-  On rune, which widens by tolk's cast (`Lower_arith.decode`): `test_jit_gpu`'s
-  `products › a float16 or bfloat16 matmul is within its bound of the exact
-  product`, on the machine's first GPU, at extents the core takes and refuses,
-  with `› sixteen terms under float32's unit hold the bound` and `a contraction
-  on matrix units holds its bound › *`; these pin `Nx.contract`'s bound,
-  `γ(K + 1, 2u) Σ|a||b|`, only, since whether a core was taken is not
-  observable through rune. The Codegen suite's `tensor cores on CUDA › a
-  float32 operand by a widened bfloat16 takes no core, and is the exact
-  product` pins the refusal.
+- **Pinned by:** the Postrange suite, `apply_opts › optimises each recorded
+  kernel as its golden states › tc_{cuda,amd}_widened_{half,bfloat}.golden`
+  (CUDA sm_89 and HIP gfx1100) and `›
+  tc_{cuda,amd}_widened_{half,bfloat}_shaped.golden`, with
+  `apply_opt › optimising keeps a kernel's writes › tc_widened_*_16 ›
+  tc_*_widened_*_shaped`. On rune, which widens by tolk's cast
+  (`Lower_arith.decode`): `test_jit_gpu`'s `products › a float16 or bfloat16
+  matmul is within its bound of the exact product`, on the machine's first GPU,
+  at extents the core takes and refuses, with `› sixteen terms under float32's
+  unit hold the bound` and `a contraction on matrix units holds its bound › *`;
+  these pin `Nx.contract`'s bound, `γ(K + 1, 2u) Σ|a||b|`, only, since whether
+  a core was taken is not observable through rune. The Codegen suite's `tensor
+  cores on CUDA › a float32 operand by a widened bfloat16 takes no core, and is
+  the exact product` pins the refusal.
 
 ## D30. Withdrawn
 
@@ -1354,7 +1351,7 @@ its dispatch packets (D146).
   float type they have; `render › the operands tell a quotient from a
   product by the reciprocal` and `› Metal divides as IEEE does, rounding
   once`. The `decomp_op` golden `late_division_fdiv`; rune's
-  `Lower_real › exact › fdiv` and `› recip`, and `rune jit › classes › jit
+  `Lower_real › exact › fdiv` and `› recip`, and `rune jit › Numerics › jit
   gives eager's bits for exact functions`. On rune: missing for a product by a
   reciprocal at the value above. CUDA's and HIP's `/` are correctly rounded by
   their compilers' defaults, which is on the hardware checks of
@@ -1464,9 +1461,9 @@ of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
   start moves by`; the graph format's round trip of `a buffer past a 16-byte
   boundary`; the `Schedule` suite's `disk_view_to_linear.golden`, a view 8
   bytes into a disk file whose parameter has no phase. In rune, `rune jit ›
-  jit › an argument off 16 bytes`, 0, 4, 8 and 12 bytes into a window,
-  `several devices › programs › devices reading pieces of a host value at
-  two phases run one program` and `Compiled programs › a view off 16 bytes
+  Compiled programs › an argument off 16 bytes`, 0, 4, 8 and 12 bytes into a
+  window, `several devices › programs › devices reading pieces of a host value
+  at two phases run one program` and `Compiled programs › a view off 16 bytes
   is read in place`; the `Shape` suite's `storage › custom_kernel's
   placeholders start where their arguments do`; the `Memory` suite's
   `memory_plan_rewrite › an arena is as large as its buffers reach, each its
@@ -1650,14 +1647,13 @@ rule, its reason and its pins.
     those tinygrad reads with `getenv` where it compiles (`BEAM_ESTIMATE`,
     `BEAM_LOCAL_MAX`, `BEAM_MIN_PROGRESS`, `BEAM_PADTO`, `BEAM_UOPS_MAX`,
     `BEAM_UPCAST_MAX`, `DMC`, `EXPAND_SSA`, `HCQ_NUM_SDMA`, `JITBEAM`, and the
-    `MV` and `REDUCEOP_SPLIT` variables), and the keys take every one that
-    reaches output (`Setting.shaping`), one declared later by tolk or its
-    caller included; a setting of the process alone, such as `DEBUG`,
-    `PARALLEL` or `CC`, is not. One key serves memory and disk, so a setting
-    changed by `context` makes the result again. tinygrad's keys take the
-    settings `to_program_config` and `schedule_config` list. The compile
-    cache's table names the compiler `CC` runs, where tinygrad's names Clang
-    alone.
+    `MV` variables), and the keys take every one that reaches output
+    (`Setting.shaping`), one declared later by tolk or its caller included; a
+    setting of the process alone, such as `DEBUG`, `PARALLEL` or `CC`, is not.
+    One key serves memory and disk, so a setting changed by `context` makes the
+    result again. tinygrad's keys take the settings `to_program_config` and
+    `schedule_config` list. The compile cache's table names the compiler `CC`
+    runs, where tinygrad's names Clang alone.
   - An entry that does not read as a program or a schedule is a miss, and is
     replaced. The program of a kernel that asks for a beam search is not kept.
     A kernel's name holds no colour, where tinygrad colours it unless
@@ -1835,7 +1831,7 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
     and a cast into a float keeps its source's rounded bounds only where they
     are values of its type, so a value cast from an unbounded float stays
     unbounded. A cast into a weak float rounds its bounds to doubles, as
-    tinygrad does since d94ec221b, whose cast of an infinite bound into an
+    tinygrad does, whose cast of an infinite bound into an
     8-bit format without infinities is NaN and falls back to the type's finite
     bounds, where tolk's stays unbounded. Neither bounds a float comparison to
     `true`.
@@ -1878,10 +1874,9 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
   loop in graph_rewrite" on it, and tolk's without the rule "graph_rewrite does
   not terminate". The fold of a selection whose condition is a constant through
   movements, this entry's other part, is withdrawn.
-- **Pinned by:** the Symbolic suite: `symbolic › selections › a broadcast
-  constant condition is not folded in the branches`, which raises without
-  the rule, and `› a padded constant condition is not folded in the
-  branches`.
+- **Pinned by:** the Shape suite: `symbolic › selections › the condition is not
+  assumed in the branches`, whose cases of a broadcast and of a padded constant
+  raise without the rule.
 
 ## D76. Withdrawn
 
@@ -2000,12 +1995,9 @@ the width, and devectorizes no expanded scalar into a stack; with it
   this rule leaves to D163; D106 stores it), and its `get_kernel_graph › gathers
   read where broadcast`, `› gathers that read more than their table holds`,
   `› broadcast exponentials` and `› a spelled exponential selected and
-  broadcast`; rune's `jit › an exponential every output of a product reads is
-  stored` and `› a routed product's sigmoid is stored` (`Nx.exp`, `Nx.sigmoid`,
-  `Nx.sin` and `Nx.log` as rune compiles them, at every float dtype); gpt-oss's
-  `prefill/512`, `prefill-q8_0/512`, `decode-q8_0/512` and `decode/512`; on
-  devices whose points run at once, the Rangeify suite's `get_kernel_graph ›
-  broadcast exponentials › where points run
+  broadcast`; gpt-oss's `prefill/512`, `prefill-q8_0/512`, `decode-q8_0/512`
+  and `decode/512`; on devices whose points run at once, the Rangeify suite's
+  `get_kernel_graph › broadcast exponentials › where points run
   at once, …` cases (an exponential or a draw broadcast, inlined; one a stored
   matrix reads where it broadcasts it, computed there; a value of an
   exponential's work every output reads, stored), `› gathers read where
@@ -2583,8 +2575,8 @@ Withdrawn: multi-device is out of scope, see README.
 
 ## D90. A linked schedule resolves its launches at link
 
-- **tinygrad:** `engine/realize.py` (`resolve_params`) and `exec_kernel`, which
-  find a call's buffers, launch dimensions and variable values on every run, and
+- **tinygrad:** `engine/realize.py` (`exec_kernel`, `_resolve`), which finds a
+  call's buffers, launch dimensions and variable values on every run;
   `uop/ops.py` (`UOp._sym_fxn`, cached on the node, which `UOp.sym_infer`
   calls on each evaluation).
 - **tolk:** `Tolk_engine.affine`, `Tolk_engine.computation`,
@@ -2741,13 +2733,11 @@ host's accumulators in its vector registers.
   before a long chain of selections still makes each search walk the chain
   below it, which the gate spares when the branches read memory.
 - **Pinned by:** rune's compile bench row `special/betainc-chain-f32`; the
-  Symbolic suite (`test/uop/symbolic`): `symbolic › selections › a condition
-  over a load of several elements is not folded in the branches`, `› a
-  condition is not folded in branches over a load of several elements`,
-  `cost › sym's work on a chain under one condition over a load of several
-  elements is linear in its length`, `› sym's work on a chain of selections
-  is linear in its length`, `› sym's work on a chain under one far
-  condition is linear in its length` and tinygrad's
+  Shape suite: `symbolic › selections › the condition is not assumed in the
+  branches`, its cases over a load of several elements; the Symbolic suite:
+  `sym › work › is linear in a chain of selections`, `› is linear in a chain of
+  selections under one condition` and `› is linear in a chain of selections
+  under one condition read from memory without an index` and tinygrad's
   `test_where_closure_folding*` goldens; the Ops suite (`test/uop/ops`):
   `reaches › is whether a node is the root or a source of a node the walk
   enters, through nodes other than it that the gate accepts` and
@@ -2762,7 +2752,7 @@ gate read a set; merged into D93.
 ## D95. A device's target follows from the device alone
 
 - **tinygrad:** `helpers.py` (`_DEV`, the `DEV` setting, and
-  `DEV.target`); `device.py` (`_select_renderer`); `runtime/ops_cpu.py`
+  `DEV.target`); `device.py` (`select_renderer`); `runtime/ops_cpu.py`
   (`CPUDevice`, whose arch, remote or not, is this machine's
   `platform.machine()` and `native`).
 - **tolk:** `Tolk_engine.target`; `Device.renderer`; `Helpers.Target`.
@@ -2788,7 +2778,7 @@ gate read a set; merged into D93.
   it records; tuning adds none.
 - **Pinned by:** `Tolk.Setting › environment › DEV is read by no setting: a
   program starts whatever it holds`;
-  `Rune.jit on another machine's host › another machine's host compiles for
+  `Tolk_engine on another machine's host › another machine's host compiles for
   its arch` and `› gives eager's bits`; `Tolk_engine › target › the host
   compiles C for Clang at its arch, tuned for its own processor, …`;
   `Tolk.Compiler_cpu › half conversions`;
@@ -2816,8 +2806,7 @@ A matrix-vector workgroup's rows were the matrix's own; merged into D89.
 - **Pinned by:** the Rangeify suite's `sum_all_broadcast` and `finite_checks`
   kernel goldens, and its `reduce_expand_child` and
   `preserve_multistage_reduce` kernel goldens; the Jit suite's
-  `nonzero` and `masked_select` goldens. On rune: missing (the old rune's
-  `lower_linalg` goldens `qr_q` and `qr_r` went with its rewrite).
+  `nonzero` and `masked_select` goldens. On rune: missing .
 
 ## D101. A group shares its threads with the kernel's other reductions
 
@@ -2888,9 +2877,8 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
 - **Pinned by:** the Cstyle suite: `clang › on the host › stores each
   integer constant as its type holds it` and `› converts an infinity or a NaN
   to an integer type`; `clang_transcendental_f16.golden`; rune's `rune jit` suite:
-  `classes › integer constants keep their bits and wrap`. On rune, a float
-  converted to an integer past 64 bits: missing (the old rune's
-  `test_jit_programs` went with its rewrite).
+  `Numerics › integer constants keep their bits and wrap`. On rune, a float
+  converted to an integer past 64 bits: missing.
 
 ## D104. A value read widened from a narrower type is stored narrow
 
@@ -2967,9 +2955,7 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
   `tc_operands_swapped` (the second choice of a matmul makes its `in1` the
   core's A); the Codegen suite's `lanes and threads › a reduction inside a back
   edge takes no tensor core`, whose first choice takes the product's axes, not
-  the loop. On rune, the values on a GPU: missing (the old rune's `Rune.quant ›
-  gpus › CUDA › on CUDA, a prompt's routes in blocks are eager's` went with its
-  rewrite).
+  the loop. On rune, the values on a GPU: missing.
 
 ## D106. A value a reduction reads again at its outputs stays stored
 
@@ -3028,8 +3014,8 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
   values a reduction reads again` and `get_kernel_graph › broadcast
   exponentials › a value of two storages a stored matrix reads where it
   broadcasts it is computed there`, its `get_kernel_graph › expansions where
-  points run at once` (D77), and rune's `rune norms › compiled, one pass over
-  x before its map`.
+  points run at once` (D77), and the rows `rms-norm-matmul-64x256x128` and
+  `rms-norm-bfloat16-512x2880` of rune's bench.
 
 ## D107. Withdrawn
 
@@ -3139,12 +3125,11 @@ encodes its barriers (D146).
 - **Pinned by:** `Tolk.Compiler_cpu › cache`, `Tolk.Compiler_metal › compiler
   › the table`, `Tolk.Compiler_cuda › nvrtc › the table`, `Tolk.Compiler_amd ›
   hip › the table`,
-  `Tolk.Renderer › Compiler › the table is asked for once, when first
-  needed`, `› ccache is read when compiling` and `› compile_cached compiles
-  every time with ccache off`, `Tolk.C › identity`, `Tolk.Codegen › programs
-  are kept › a program is not returned for a compiler of other options, with
-  CCACHE=0`, `Tolk.Codegen › programs are kept on disk › a program is not
-  read back for a compiler of another table`,
+  `Tolk.Renderer › Compiler.v › asks for its table once, when first needed` and
+  `› Compiler.compile_cached › compiles every time with ccache off`, `Tolk.C ›
+  identity`, `Tolk.Codegen › programs are kept › a program is not returned for
+  a compiler of other options, with CCACHE=0`, `Tolk.Codegen › programs are
+  kept on disk › a program is not read back for a compiler of another table`,
   `Tolk.Search › beam_search keeps its choice › a search kept under one
   value is measured again under another, of ›` every row, and
   `Tolk_engine › target › a software device is the host's part`.
@@ -3156,7 +3141,7 @@ encodes its barriers (D146).
   and `TC_OPT`, default `0`); `codegen/opt/search.py` `actions` (the actions,
   reading `getenv("TC", 1)` and `getenv("TC_OPT", 2)`);
   `codegen/opt/heuristic.py` `hand_coded_optimizations` (`TC_OPT`'s default, `2`
-  during a search and `0` otherwise); `engine/jit.py` `jit_lower`
+  during a search and `0` otherwise); `engine/jit.py` `_TinyJit.__call__`
   (`getenv("JITBEAM", BEAM.value)`); `codegen/compile.py` (`compile_linear`'s
   `profile`, `PROFILE or DEBUG >= 2` unless given, for `hcq_compile`);
   `codegen/__init__.py` `full_rewrite_to_sink` (`os.environ.get("DBGTV")`, read
@@ -3223,17 +3208,13 @@ encodes its barriers (D146).
   of shaping` and `› those that reach Output change their entry of shaping as
   they change`; `Tolk.Search ›
   actions › asks for the tensor cores' levels whatever TC_OPT` and `›
-  beam_search keeps its choice › a search kept under one value is measured
-  again under another, of › a setting its caller declares`; `Tolk.Codegen ›
-  programs are kept › a program is made again under another value of ›` each
-  setting, a setting its caller declares among them; `Tolk.Schedule ›
-  create_linear_with_vars › schedules a body once › a body scheduled under one
-  setting is scheduled again under another › a setting its caller declares`;
-  rune's `search.t`, a function given a width that compiles once under another
-  `BEAM` or `JITBEAM`. On rune: missing (the old rune's `Rune.jit › keys › a
-  setting that shapes compilation ›` each setting, `› a call under DEBUG=2,
-  which reports kernel times, retraces once` and `› a call under DEBUG=1
-  replays the program` went with its rewrite).
+  beam_search keeps its choice ›`; `Tolk.Codegen › programs are kept › a
+  program is made again under another value of ›` each setting, a setting its
+  caller declares among them; `Tolk.Schedule › create_linear_with_vars ›
+  schedules a body once › a body scheduled under one setting is scheduled again
+  under another ›` the same; rune's `search.t`, a function
+  given a width that compiles once under another `BEAM` or `JITBEAM`. On rune:
+  missing.
 
 ## D115. A search linearizes a candidate before it compiles it
 
@@ -3352,8 +3333,8 @@ held only on another machine is no reason.
   `› a back edge whose flag is bound storage reads that storage` and `GPUs ›
   Metal › a loop runs its call while its flag holds, at most its trips`;
   `Tolk.Shape › symbolic › ordering › an end drops the ranges that became
-  constants`; rune's `rune jit › constructs › an iterate stops at the program's
-  first failure` and the `rune iterate` suite.
+  constants`; rune's `rune jit › Loops and rules › an iterate stops at the
+  program's first failure` and the `rune iterate` suite.
 
 ## D124. A search times no compilation
 
@@ -3468,8 +3449,8 @@ domain, in their order.
   returns is the node of the view's graph. The effects decide nothing of where
   the view's elements lie. The graphs they compute hold rune's gathers (D73),
   which `pm_mops` moves through a reshape into an index whose shape repeats
-  the gather's, and weak-integer arithmetic, on which `Divandmod`'s
-  `divide_by_gcd` raises. tinygrad's tensor graphs hold neither.
+  the gather's, and weak-integer arithmetic, on which `divide_by_gcd` raises.
+  tinygrad's tensor graphs hold neither.
 - **Reason:** (b): the kernel split calls `Prepare.contiguous_view` through
   `Schedule.view_of` (from `Schedule.pm_contiguous_views` and
   `Schedule.contiguous_mops_to_view`); rune calls neither. norn's NUTS warmup and sampling over
@@ -3491,8 +3472,8 @@ domain, in their order.
 - **Reason:** (b): the norn compile D132 names reached `divide_by_gcd`, before
   D132, on a weak-integer tensor of rune's gather positions, and raised there. The rule applies to any
   vector of index arithmetic.
-- **Pinned by:** the `Divandmod` suite: `values › each rewrite of a random
-  division of vectors keeps each lane's value`.
+- **Pinned by:** the Shape suite: `div_and_mod_symbolic › keeps each lane's
+  value of a random division of vectors`.
 
 ## D134. Withdrawn
 
@@ -3512,13 +3493,9 @@ driver signals its own (D146).
   uses read), `pm_add_ranges` (gives each store and each reduction ranges of its
   own), `count_buffers` (inlines such a stage into each consumer) and
   `split_kernel` (one kernel per store); `codegen/__init__.py`
-  `merge_reduce_ends`. Upstream calls several outputs per kernel pending:
-  `test/runtime/test_assign.py` `TestAssign.test_simple_assignment_multioutput`,
-  `TestAssign.test_permuted_reduceop_multioutput_dual_use` and
-  `TestAssign.test_permuted_reduceop_multioutput_dual_use_possible`, and
-  `test/runtime/test_jit.py` `TestMultioutputJit`, skip; codegen already
-  compiles a kernel of one end over a group of stores
-  (`test/runtime/test_custom_kernel.py` `flip_contract_kernel`).
+  `merge_reduce_ends`. Its codegen compiles a kernel of one end over a group of
+  stores (`test/runtime/test_custom_kernel.py`
+  `TestCustomKernel.test_multioutput`).
 - **tolk:** for stores, `Loops.join_stores`, through `Loops.joinable`,
   `Loops.read_alike` and `Loops.ordered`; for reductions,
   `Loops.share_reductions`; for products a core takes, `Loops.store_reductions`,
@@ -3617,22 +3594,18 @@ driver signals its own (D146).
   `crossed_pairs_kernels`, and the Postrange suite's `where_max_multioutput`,
   `padto_where_multioutput` and `axes` cases. On rune: the
   `compile/special/betainccinv-grad-f32` bench row, and `rune jit › fully
-  sharded` for the views (the old rune's `Rune nx.wide › kernels` went with its
-  rewrite). For reductions, the Rangeify suite: `get_kernel_graph › reductions
-  that share a domain` (every test), and its law over generated programs, whose
-  `sum k + max k` and `x - sum k` steps cover reductions that share a loop; its
-  recorded `multireduce_*` and `ugly_reduceop_pairing` kernel graphs; its
-  recorded `two_consumers`; the Postrange suite's `sum_and_max_grouped`,
-  `ten_shared_sums_group` and `ten_shared_sums_group_unfit` cases, and the
-  Codegen suite's `two_grouped_stores_local`. The Codegen suite's `reductions
+  sharded` for the views . For reductions, the Rangeify suite:
+  `get_kernel_graph › reductions that share a domain` (every test), and its law
+  over generated programs, whose `sum k + max k` and `x - sum k` steps cover
+  reductions that share a loop; its recorded `multireduce_*` and
+  `ugly_reduceop_pairing` kernel graphs; its recorded `two_consumers`; the
+  Postrange suite's `sum_and_max_grouped`, `ten_shared_sums_group` and
+  `ten_shared_sums_group_unfit` cases, and the Codegen suite's
+  `two_grouped_stores_local`. The Codegen suite's `reductions
   that share a range › a range two reductions close at two depths runs as two
-  loops`. On rune: missing (went with the old rune's rewrite): its Packed
-  suite's bit example of `a compiled call computes eager's values`; its Jit
-  suite's `transformations › a compiled gradient of a parameter broadcast over a
-  grid is its gradient`; and its bench row
-  `reverse/jit-of-grad-clipped-disc-float64-104x104-host`. For products a core
-  takes, rune's Lower_reduce suite: `sums of products` (every test), and the
-  Rangeify suite's `get_kernel_graph › products a core takes` (every test,
+  loops`. On rune: missing. For products a core takes, rune's Lower_reduce
+  suite: `sums of products` (every test), and the Rangeify suite's
+  `get_kernel_graph › products a core takes` (every test,
   `products of 24 rows by codes of 64 run a kernel each` and `products of codes
   of 24 by codes of 64 run a kernel each` among them).
 
@@ -3882,11 +3855,8 @@ driver signals its own (D146).
   row shares, sliced by runs since its 12 lanes leave a register part empty,
   judged again over the rows' 48 broadcast lanes, which fill registers, was
   computed whole and lane by lane, 12 scalar bitcasts and 32 scalar
-  multiply-adds where the run's vectors take 8. tinygrad until 3fd6f3d28 had the
-  same rule as "push all GEPs through ALUs" (`codegen/symbolic.py`), a lane
-  selection of an operation computed as the operation on its sources'
-  lanes; at the pin it computes every lane apart, where lane order never
-  arises.
+  multiply-adds where the run's vectors take 8. tinygrad computes every lane
+  apart, where lane order never arises.
 - **Rejected:** a power of two of lanes per vector, made for Clang 18.1.3's
   crash on rune's uint4 sort (D167), which was not from its vector and gains
   no speed; an odd number as vectors of powers of two and its last lane apart,
@@ -3905,37 +3875,31 @@ driver signals its own (D146).
   program of n lanes computes one vector`, `› a host program of 128 lanes
   computes vectors of 64`, `› a host program of 80 lanes computes vectors of
   64 and 16`, `› a host program of 65 lanes computes vectors of 33 and 32`, `›
-  a host operation of any lanes computes vectors of at most 64 and writes what
-  its kernel writes` (each of its four laws, every case), `› a host selection by a broadcast of
-  computed lanes computes no lane apart` and `› a host sum of a product's
-  unrolled lanes multiplies vectors of its output lanes` (every case), `› a
-  host sum whose last lane axis holds one lane multiplies vectors of the axis
-  before it`, `› a host sum whose widest lane axis is not its last
+  host operations of any lanes` (each of its four laws), `› a host selection by
+  a broadcast of computed lanes computes no lane apart` and `› a host sum of a
+  product's unrolled lanes multiplies vectors of its output lanes` (every
+  case), `› a host sum whose last lane axis holds one lane multiplies vectors
+  of the axis before it`, `› a host sum whose widest lane axis is not its last
   multiplies vectors of the widest`, `› a host sum of products converts a
   conversion its rows share one run at a time`, `› a host sum of products
   keeps a bitcast its rows share on vectors in runs narrower than a
   register`, `› a host sum of products reads a run of its range's values
-  through views of their lanes`, rune's `Lower_reduce`'s `GGUF's MXFP4
-  blocks › by one row, in runs of 4 rows on an AVX2 host, decode their
-  codes whole`, `› a host product of operands stored along its sum gathers its
-  vectors by a transpose of two-vector shuffles` (every case), `› a host selection
-  by a comparison of integers takes each lane's arm` (every table and case), `› a weak constant stored into four
-  lanes of half on the host converts them` and `multiply-adds` (every test);
+  through views of their lanes`, `› a host product of operands stored along its
+  sum gathers its vectors by a transpose of two-vector shuffles` (every case),
+  `› a host selection by a comparison of integers takes each lane's arm` (every
+  table and case), `› a weak constant stored into four lanes of half on the
+  host converts them` and `multiply-adds` (every test);
   `Tolk.Uop_weak › pm_commit_weak › a cast of a stack of weak constants
   commits each at the cast's type`; rune's `Lower › padded
-  loads give eager's bits` (a complex128 signalling NaN fill); rune's `rune
-  jit › classes › a uint4 sort along the last axis of every other row and
+  loads give eager's bits` (a complex128 signalling NaN fill); rune's `rune jit
+  › Numerics › a uint4 sort along the last axis of every other row and
   column, flipped, gives eager's codes` and `› nx.quant's decodes compile`;
   rune's compile bench: `shaped-4k-3-lanes` and `lanes/held-fp8-36`; the bench
-  row `host/select_mask/heuristic`. On rune,
-  missing (went with the old rune's rewrite): its Rune.jit suite's `lanes`,
-  `stated values › a window set into bits at an odd offset keeps the bits
-  around it`, and lower_index's `quantised products › a product decodes a
-  checkpoint's codes 16 at once on the host` (with D188) and `› a product over
-  GGUF's Q6_K blocks converts each scale once`. The Codegen suite's
-  `invalid_lanes_clang` and `invalid_lanes_int8_clang`, whose lanes of one
-  constant compute once. The Codegen suite's `under a Clang without elementwise builtins`
-  (every case), whose kernels compile through the overloads.
+  row `host/select_mask/heuristic`. On rune, for views: missing. The Codegen
+  suite's `invalid_lanes_clang` and `invalid_lanes_int8_clang`, whose lanes of
+  one constant compute once. The Codegen suite's `under a Clang without
+  elementwise builtins` (every case), whose kernels compile through the
+  overloads.
 
 ## D142. Withdrawn
 
@@ -4026,7 +3990,7 @@ values.
   X86ISD::BLENDV") and truncates a gated load's merge, or a bitcast of stacked
   lanes, with compiler-rt's `__truncsfbf2`, which rig's host linker finds in no
   library of the process. rune compiles bfloat16 selections and loads on the
-  host in `rune jit › classes ›` `a selection of a minimum against its
+  host in `rune jit › Numerics ›` `a selection of a minimum against its
   constant is exact`, `a selection of a value and a zero is exact`, `a
   segmented contraction gives eager's values` and `experts applied give
   eager's values` (`Nx_quant.apply_experts`), each with bfloat16 among its
@@ -4069,10 +4033,8 @@ values.
   any value. rune guards the quadrant of a sine's reduction this way; without
   the guard the compiled sine of `[0; inf]` on x86 read `0x1.c9e8dep+97` for
   `sin 0`.
-- **Pinned by:** the `Symbolic` suite's `selections › a guard of a conversion
-  to an integer is kept in the branches`. On rune: missing (the old rune's `a
-  compiled program › computes eager's values within the stated rounding`,
-  whose third example was that sine, went with its rewrite).
+- **Pinned by:** the Shape suite's `symbolic › selections › the condition is
+  not assumed in the branches`. On rune: missing.
 
 ## D149. Withdrawn
 
@@ -4101,7 +4063,7 @@ supports Windows: `Cstyle.clang_lang` keeps the empty `abi` and plain
   power of two `2^(e y)` and a power that a double or a midpoint between two
   can equal are computed exactly. A NaN operand of the sine gives `Dtype.nan`.
 - **Reason:** for the sine, (b). rune's `sin` and `cos` are `SIN` nodes
-  (rune's `Lower_real.sin_`), which fold through `exec_alu`, and a fold must
+  (rune's `Lower_real.sin`), which fold through `exec_alu`, and a fold must
   not depend on the host: on Windows `sin 1e300` folded to `0.979`, of the
   wrong sign. For the logarithm and the powers, (e): a C library's value one
   unit off is the wrong value, and differs between hosts (glibc 2.41's `log2
@@ -4151,9 +4113,7 @@ supports Windows: `Cstyle.clang_lang` keeps the empty `abi` and plain
   flipped and cleared as rune writes them, both for `skylake-avx512`,
   `icelake-server` and `sapphirerapids`, and failing under `CC` naming Clang
   18 without the mark; the x86 Clang goldens, whose kernels carry it. On rune:
-  missing (the old rune's `Rune.jit programs › computes eager's values within
-  the stated rounding`, whose examples held the program found, went with its
-  rewrite).
+  missing.
 
 ## D152. The disk cache holds at most CACHESIZE bytes
 
@@ -4244,8 +4204,8 @@ rule, its reason and its pins.
 - **Reason:** nesting, (b). Clang and Metal reject a statement past 256
   bracket levels (Clang's `BracketDepth`; HIP's comgr limit is unverified on
   hardware), and rune's float64 `fmod` (rune's `Lower_real.fmod`) nests about
-  374: rune's `Lower_arith › exact binary kinds, comparisons, where and fma
-  give eager's bits` (float64) and `Lower_real › exact › mod` failed on the
+  374: rune's `Lower_arith › exact kinds of two and three operands give eager's
+  bits` (float64) and `Lower_real › exact › mod` failed on the
   host. Length, (d): compile time,
   since each reader copies and scans its operand's text; on fudge a host sum
   of 25,000 loads rendered in 15.5 s unbounded against 0.34 s bounded. The
@@ -4270,8 +4230,8 @@ does.
 
 ## D159. A captured schedule tells the settings it compiles under
 
-- **tinygrad:** `engine/jit.py` `jit_lower` (reads `JITBEAM`, or else `BEAM`,
-  and passes the width to `compile_linear`, binding no setting);
+- **tinygrad:** `engine/jit.py` `_TinyJit.__call__` (reads `JITBEAM`, or else
+  `BEAM`, and passes the width to `compile_linear`, binding no setting);
   `codegen/opt/search.py` `beam_search`, whose cache keys on no setting.
 - **tolk:** `Jit.width`, `Jit.bindings`, `Jit.shaping`, and `Jit.jit_lower`,
   which compiles under `bindings`; `Setting.shaping_under`.
@@ -4347,11 +4307,10 @@ does.
   call given one buffer twice, the join cases of D202); rune's jit promises
   eager's values, and a program refused on a set without kernels raises. No
   raven suite schedules a cycle; jera's compiled gradient
-  of an adaptive solve makes the one copy they reach (`Ode › solve
-  derivatives › compiled grad equals eager grad`). The relation
-  costs allocation in every schedule: on fudge `matmul/schedule` allocates
-  738 words against 613 without it, and `gpt_oss_decode/schedule` about 13.1
-  thousand against 11.6.
+  of an adaptive solve makes the one copy they reach (`Jera.Ode › march ›
+  compiled grad equals eager grad`). The relation costs allocation in every
+  schedule: on fudge `matmul/schedule` allocates 738 words against 613 without
+  it, and `gpt_oss_decode/schedule` about 13.1 thousand against 11.6.
 - **Pinned by:** the `Tolk.Schedule` suite: `create_schedule › a schedule
   copies a state iff its kernels form a cycle` and `create_linear_with_vars ›
   a schedule writes what its tensors compute`; `create_linear_with_vars ›
@@ -4593,16 +4552,16 @@ A divisor past its operand's width was read in its operand's type
   as one at the selected index`;  `expansions where points run at once › an
   expansion read at indices past the budget stays stored`, `› … within the
   budget is inlined`, `› an expansion reduced in windows past the budget is
-  inlined` and `› on the host, … stays stored`; rune's `Lower_reduce › work › a
-  Rows contraction's work is one slice's over 256 contracted` and `› a scaled
-  float4 Rows contraction's work is one slice's over 256`; rune's `rune jit ›
-  classes › an associative scan over a tuple gives eager's bits` and `› a value
-  stored or computed again in its readers gives eager's bits`; on fudge, the
-  `scan/tridiagonal-100` row of rune's compile bench, the
-  `Jit/cumsum-neg-log-uniform-8x1024`, `Jit/experts-mxfp4-16x4of32-256` and
-  `Cuda/sin-read-by-two-float64-1000` rows of its bench, jera's
-  `root-newton-kepler-1k/compiled` and `root-bracket-kepler-1k/compiled`,
-  gpt-oss's `prefill/512`, and kaun's
+  inlined` and `› on the host, an expansion reduced in windows past the budget
+  stays stored`; rune's `Lower_reduce › work › a Rows contraction's work is one
+  slice's over 256 contracted` and `› a scaled float4 Rows contraction's work
+  is one slice's over 256`; rune's `rune jit › Numerics › an associative scan
+  over a tuple gives eager's bits` and `› a value stored or computed again in
+  its readers gives eager's bits`; on fudge, the `scan/tridiagonal-100` row of
+  rune's compile bench, the `Jit/cumsum-neg-log-uniform-8x1024`,
+  `Jit/experts-mxfp4-16x4of32-256` and `Cuda/sin-read-by-two-float64-1000` rows
+  of its bench, jera's `root-newton-kepler-1k/compiled` and
+  `root-bracket-kepler-1k/compiled`, gpt-oss's `prefill/512`, and kaun's
   `Quant/cuda/mxfp4-product-of-16384-*-tokens` and
   `Quant/host/mxfp4-product-of-1024-*-tokens`. Across kernels, the Rangeify
   suite's `get_kernel_graph › values that several kernels compute` (every test),
@@ -4686,7 +4645,7 @@ its float bound`, hold.
   late_nests_cmplt.golden`, `late_patterns › a nest of extremes against one
   value keeps its values › *` and `› a nest of 16-bit extremes through float32
   keeps its values › *`, which also holds the rule back where a narrowing
-  rounds; rune's `rune jit › classes › a selection of a minimum against its
+  rounds; rune's `rune jit › Numerics › a selection of a minimum against its
   constant is exact`, at `float16` and `bfloat16` too.
 
 ## D167. Clang's arguments: LLVM 18, 19 or 20 and Apple's Clang 17 for x86_64 without its straight-line vectorizer, a long source without its loop vectorizer, arm64 without the interleaved load combine, every kernel without loop idiom recognition
@@ -4715,30 +4674,31 @@ its float bound`, hold.
   included, compiles with the arguments tinygrad passes. The table of objects
   names the command for either length, and the length (D113).
 - **Reason:**
-  - (b), the straight-line vectorizer: rune's `rune jit › classes › a uint4 sort
-    along the last axis of every other row and column, flipped, gives eager's
-    codes` failed on CI runners with AVX-512 under Clang 18.1.3 ("SmallVector
-    unable to grow"): for `x86-64-v4`, `skylake-avx512` or `znver4` the
-    vectorizer packs the clamped indices of kernel `r_3_2` and writes `sext <4 x
-    i32> ... to <4 x i16>`, invalid IR, on which X86 instruction selection
-    crashes. Clang 19 has the same defect without the crash: for `x86-64-v3`,
-    `x86-64-v4`, `arrowlake` or `znver4` (not `x86-64-v2` or `apple-m1`) it
-    writes `trunc <4 x i8> ... to <4 x i32>` in the binary search `E_16_2_4` and
-    compiles garbage rows, so rune's `Lower_reduce` test `rows in blocks give
-    eager's integers and hold their bound` failed on fudge. Apple's Clangs state
-    their own release, not LLVM's: Apple clang 17 writes the same for `E_16_2_4`
-    for x86_64, on an Intel Mac or for another machine's x86-64 host, and
-    compiles both kernels for arm64, where the vectorizer stays on: without it
-    Apple Clang 17 adds 9.5% instructions over 466 kernels. LLVM 20, (e): its
-    straight-line vectorizer narrows a signed lane that it converts to float as
-    unsigned to too few bits, which computes wrong values, so tinygrad's
-    arguments miscompile such a source: llvm/llvm-project#129244, a regression
-    of LLVM 19, fixed on main by e1e20c07e4 (2025-02-28), which 21.1.0 holds
-    and release/20.x never took, so every LLVM 20 through 20.1.8 has it. On
-    fudge the issue's reproducer returns 3 under Clang 19.1.7 at `-O2` and 0
-    with `-fno-slp-vectorize`, and under Clang 18.1.3 and LLVM 23.1.5. Its case
-    here was an attention kernel under ALiBi that converted each int64's 32-bit
-    halves, which for `x86-64-v3` LLVM 19 and 20 narrowed to `uitofp <2 x
+  - (b), the straight-line vectorizer: rune's `rune jit › Numerics › a uint4
+    sort along the last axis of every other row and column, flipped, gives
+    eager's codes` failed on CI runners with AVX-512 under Clang 18.1.3
+    ("SmallVector unable to grow"): for `x86-64-v4`, `skylake-avx512` or
+    `znver4` the vectorizer packs the clamped indices of kernel `r_3_2` and
+    writes `sext <4 x i32> ... to <4 x i16>`, invalid IR, on which X86
+    instruction selection crashes. Clang 19 has the same defect without the
+    crash: for `x86-64-v3`, `x86-64-v4`, `arrowlake` or `znver4` (not
+    `x86-64-v2` or `apple-m1`) it writes `trunc <4 x i8> ... to <4 x i32>` in
+    the binary search `E_16_2_4` and compiles garbage rows, so rune's
+    `Lower_reduce` test `rows in blocks give eager's integers and hold their
+    bound` failed on fudge. Apple's Clangs state their own release, not LLVM's:
+    Apple clang 17 writes the same for `E_16_2_4` for x86_64, on an Intel Mac
+    or for another machine's x86-64 host, and compiles both kernels for arm64,
+    where the vectorizer stays on: without it Apple Clang 17 adds 9.5%
+    instructions over 466 kernels. LLVM 20, (e): its straight-line vectorizer
+    narrows a signed lane that it converts to float as unsigned to too few
+    bits, which computes wrong values, so tinygrad's arguments miscompile such
+    a source: llvm/llvm-project#129244, a regression of LLVM 19, fixed on main
+    by e1e20c07e4 (2025-02-28), which 21.1.0 holds and release/20.x never took,
+    so every LLVM 20 through 20.1.8 has it. On fudge the issue's reproducer
+    returns 3 under Clang 19.1.7 at `-O2` and 0 with `-fno-slp-vectorize`, and
+    under Clang 18.1.3 and LLVM 23.1.5. Its case here was an attention kernel
+    under ALiBi that converted each int64's 32-bit halves, which for
+    `x86-64-v3` LLVM 19 and 20 narrowed to `uitofp <2 x
     i8>`. rune now casts a 64-bit integer to float32 with one `Ops.cast`
     (rune's `Lower_arith.to_float32`), and rune's attention suite passes under
     Clang 19.1.7 with the vectorizer on, so no raven kernel is known to meet
@@ -4796,19 +4756,19 @@ its float bound`, hold.
     no Clang of LLVM 22 or 23 and Apple's bases are past 23.
   - comgr runs the pass too, under the same reasoning. ROCm 7.0.0's comgr (AMD's
     LLVM 20.0.0git) has no CRC recogniser; its pass turns a loop counting a
-    word's bits into `s_bcnt1`, which no kernel producer writes. Under the
-    two-action compile before tinygrad 57f9e9e (bitcode without LLVM's passes,
-    then optimization and code generation), the 1384 code objects rune's GPU
-    suite and `Rune.jit` of `Nx.eigh` compiled for gfx1201 were the same byte
-    for byte without it. A ROCm built on LLVM 22 or 23 would carry the walk,
-    so comgr compiles without the pass, from every release.
+    word's bits into `s_bcnt1`, which no kernel producer writes. Compiled in
+    two actions (bitcode without LLVM's passes, then optimization and code
+    generation), the 1384 code objects rune's GPU suite and `Rune.jit` of
+    `Nx.eigh` compiled for gfx1201 were the same byte for byte without it. A
+    ROCm built on LLVM 22 or 23 would carry the walk, so comgr compiles without
+    the pass, from every release.
 - **Pinned by:** `Tolk.Compiler_cpu › the straight-line vectorizer › four
   clamped gathers compile for AVX-512 on` (`x86_64,x86-64-v4`,
   `x86_64,skylake-avx512`, `x86_64,znver4`), over `r_3_2`'s indices, which
   fails under Clang 18 without the flag; `› a binary search of four lanes
   compiles for AVX2 and AVX-512 on` (`x86_64,x86-64-v3`, `x86_64,x86-64-v4`,
   `x86_64,znver4`), over `E_16_2_4` reduced, which fails under Clang 19 and
-  Apple's Clang 17 without the flag; rune's `rune jit › classes › a uint4 sort
+  Apple's Clang 17 without the flag; rune's `rune jit › Numerics › a uint4 sort
   along the last axis of every other row and column, flipped, gives eager's
   codes`, under Clang 18 on an x86 host with AVX-512; rune's `Lower_reduce ›
   cases › rows of one group in a block at each batch index give eager's values`,
@@ -4868,12 +4828,13 @@ and 0.4% of compile instructions, which did not pay for the scan.
   rewrote its kernel; with both changes the tolk bench's `search/actions/*` rows
   run 25 to 27% faster than before the role, and `matmul/codegen` within 1%,
   where it had taken 12% longer.
-- **Pinned by:** `Tolk.Postrange › a scheduler's axes answer as a fresh copy's,
-  whatever came before`; `› the scheduler's axes after optimising are as
-  recorded`; `› Scheduler ›` `v's kernel has the ranges its reductions and ends
-  close flattened`, `v's kernel of a recorded kernel is it flattened` and `a
-  copy's kernel after optimising is the kernel flattened`; the tolk bench's
-  `search/actions/*` rows on fudge, and its `*/codegen` rows.
+- **Pinned by:** `Tolk.Postrange › axes › a scheduler's axes answer as a fresh
+  copy's, whatever came before`; `› axes › the axis queries after each recorded
+  case's optimisations answer as its golden states`; `› Scheduler ›` `v's
+  kernel has the ranges its reductions and ends close flattened`, `v's kernel
+  of a recorded kernel is it flattened` and `a copy's kernel after optimising
+  is the kernel flattened`; the tolk bench's `search/actions/*` rows on fudge,
+  and its `*/codegen` rows.
 
 ## D170. A kernel's parameters name no device
 
@@ -4954,8 +4915,8 @@ kernel by `Rangeify.fix_store_hazard`, as tinygrad's is. rune's
 
 - **tinygrad:** `engine/jit.py` `CapturedJit`: the linked linear of a captured
   schedule holds its intermediates' buffers from its first call until
-  `free_intermediates` drops it, so they outlive every run, and `engine/jit.py`
-  `jit_lower` places them in arenas (`memory_plan_rewrite`).
+  `free_intermediates` drops it, so they outlive every run, and
+  `_TinyJit.__call__` places them in arenas (`memory_plan_rewrite`).
 - **tolk:** `Tolk_engine.link`'s `storage`, `Tolk_engine.per_run_storage`,
   `Tolk_engine.run_with`.
 - **Differs:** a schedule linked `Per_run` is planned into arenas (D41), in the
@@ -5030,8 +4991,7 @@ kernel by `Rangeify.fix_store_hazard`, as tinygrad's is. rune's
 
 - **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations`, without
   `TC_MIN_GLOBALS`: after the core, M and N are upcast and N split into local
-  threads, by the first size that divides them, whatever the workgroups left;
-  the same at `6b7b018da`.
+  threads, by the first size that divides them, whatever the workgroups left.
 - **tolk:** `Renderer.t.core_threads`, `Renderer.t.local_workgroups` and
   `Heuristic.tensor_cores`.
 - **Differs:** each upcast applies only while the kernel keeps at least
@@ -5143,11 +5103,11 @@ its rule, its reason and its pins.
   value`, and the same on each GPU; `Tolk_engine › link and run › one program
   launched on several devices computes each device's window at its start`
   and `› kernels whose sizes are one name of two values run each its own`,
-  and the same on each GPU; rune's `rune jit › jit › two assemblies of alike
-  pieces compile`, `Rune.jit over several devices › maps over a cut axis ›
-  per-device code's programs do not grow over 2 to 16`, `› programs › a
-  data-parallel step's programs do not grow over 2 to 16`, `› loops › a step
-  that reads its coordinates gives eager's bits`.
+  and the same on each GPU; rune's `rune jit › Compiled programs › two
+  assemblies of alike pieces compile`, `Rune.jit over several devices › maps
+  over a cut axis › per-device code's programs do not grow over 2 to 16`, `›
+  programs › a data-parallel step's programs do not grow over 2 to 16`, `›
+  coordinates › a step that reads its coordinates gives eager's bits`.
 
 ## D178. A Windows host's code is compiled for Windows' calling convention
 
@@ -5294,14 +5254,15 @@ and an initial value is added after it (D260).
   store repeated over a later state stores again`, `› a read of the run a store
   stores into reads the state`, `› a store into rows of a buffer of a value that
   reads it has no view`, `› a store into rows of a buffer of a value that reads
-  it through other storage stores into a view` and `› a store into columns of
-  storage has no view`; `Tolk_engine › link and run › a store into rows of a
-  buffer of a value read through other storage writes what it computes`;
+  it through other storage stores into a view` and `› elements that are not
+  contiguous have no view`; `Tolk_engine › link and run › a store into rows of
+  a buffer of a value read through other storage writes what it computes`;
   `Tolk.Schedule › create_linear_with_vars › launches › twice the outputs of
   two chains allocate at most 2.2 times the words to schedule`, and the program
   `setitem`; rune's `Rune.jit over
-  several devices › programs` and `› maps over a cut axis › partials give
-  eager's bits, their programs do not grow`, and `rune jit › fully sharded`.
+  several devices › programs` and `› partials › a fold, scan, gather or scatter
+  over a cut axis gives eager's bits in programs that do not grow`, and `rune
+  jit › fully sharded`.
 
 ## D183. Ready kernels run by their number, those that make no storage or free it first
 
@@ -5430,7 +5391,7 @@ and an initial value is added after it (D260).
   scheduled apart` and `› a carry's read keeps its region's store after it,
   read directly or through storage`;
   rune's `fully sharded` tests,
-  `rune remat › memory › independent chains are computed one at a time`
+  `rune remat › inside a jit › independent chains are computed one at a time`
   and, for a loop body's parameters, `› stacks read by rows hold what
   separate arrays hold`. The recorded schedules whose order differs carry
   this entry in their `.tolk`.
@@ -5573,8 +5534,8 @@ into D183, which holds its rule, its reason and its pins.
   one run of each suite, 2 of 6,706 in rune's `test_jit` change, 0 of 1,451
   in `test_lower_reduce`, 0 of 112 in kaun's decode bench and 1 of 28 in
   tolk's bench, `r_128_16_3_4_4_3_3_400_400`; none on a GPU.
-- **Pinned by:** the Heuristic suite: `the host's budget › on AVX2 a
-  kernel's accumulators hold` (every case), `the host's budget › the register
+- **Pinned by:** the Heuristic suite: `held_registers › on AVX2 a kernel's
+  accumulators hold` (every case), `the host's budget › the register
   budget › a kernel's accumulators take at most half the registers` and
   `› the kernels the budget is checked on have each of its shapes`, `the
   host's budget › on the host a larger register file never holds fewer output
@@ -5645,7 +5606,7 @@ into D183, which holds its rule, its reason and its pins.
   two tapes of 16000 int64 that a step of jera's
   `ode-path-tsit5-100-pendulums/grad` fills take 9.4 µs so and 3.3 a register at
   a time, the row 690 µs and 594 (fudge).
-- **Pinned by:** `rune jit › classes › a running sum of a widening bitcast
+- **Pinned by:** `rune jit › Numerics › a running sum of a widening bitcast
   gives eager's bits`; the Coalesce suite's `lengths › thirty-two byte loads
   each read by a computation stay apart, on` and `› eight consecutive stores
   fill registers of` (every case), `› eight consecutive stores of lanes computed
@@ -5792,7 +5753,7 @@ into D183, which holds its rule, its reason and its pins.
   `routed_by_argmax`, `q8_0_blocks` and `gguf_mxfp4`, the padded axes of
   `heads_projection` and `heads_projection_biased`, on `cpu` and `avx2`,
   with `the host's budget › the register budget › r_128 on AVX2 reads 8
-  registers once its stored axis is padded`, `the host's decodes › on AVX2
+  registers once its stored term is nested`, `the host's decodes › on AVX2
   decoded rows that no tile of rows divides pad to tiles of 8` and `› on
   the host a larger register file decodes a value no more times` (whose one
   exception, 17 rows of a narrow float on 32 registers of 64 bytes, says
@@ -5848,10 +5809,10 @@ into D183, which holds its rule, its reason and its pins.
   still state AVX-512F, as LLVM 21's do for an arch or `native` that names
   AVX10.1, a compile raises `Compile_error`. LLVM 23 and later take
   tinygrad's arguments, as does every other machine.
-- **Reason:** (b): rune's `Lower_real › kinds › sinh, atan and erf of every
-  narrow float give eager's bits` failed at bfloat16 on GitHub's x86 runners
-  whose processor has AVX-512 (`x86-64-v4`), under Ubuntu 24.04's Clang
-  18.1.3 and on Windows: 65280 of 65536 elements differ, `sinh(0x1p-133)`
+- **Reason:** (b): rune's `Lower_real › kinds › sinh of every narrow float
+  gives eager's bits`, and `atan`'s and `erf`'s, failed at bfloat16 on GitHub's
+  x86 runners whose processor has AVX-512 (`x86-64-v4`), under Ubuntu 24.04's
+  Clang 18.1.3 and on Windows: 65280 of 65536 elements differ, `sinh(0x1p-133)`
   compiled to `0x0p+0`. Before LLVM 23, x86's instruction selection writes
   the wrong truth table for a ternary logic instruction under a write mask
   when it moves its memory operand last (LLVM issue 157929, PR 209782:
@@ -5911,8 +5872,8 @@ into D183, which holds its rule, its reason and its pins.
   `Shape.sym_compile`.
 - **Reason:** (c): a host launch takes its blocks from the count (D80),
   when it is linked, before the kernel reads memory.
-- **Pinned by:** the Renderer suite: `estimates of hand-written kernels ›
-  counts a range bounded by a value loaded outside any range at its greatest
+- **Pinned by:** the Renderer suite: `Estimates.of_uops › counts a range
+  bounded by a value loaded outside any range at its greatest
   trips`; the Tolk_engine suite: `a kernel whose estimates fit no int ›
   splits and runs, its loop bounded by a value loaded outside it`; the Search
   suite: `beam_search times › times candidates whose estimated operations fit
@@ -5994,9 +5955,9 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
   16, 32, 64 and 256, as fast as 8 and a stage fewer.
 - **Pinned by:** rune's `Lower_reduce › work › a running sum's work per term at
   most doubles from 32 to 65536 terms` and `› scans › running scans along long
-  axes give eager's values`; `rune jit › classes › a running operation's prefix
-  is the prefix of its result`, on the host and, in `Rune.jit on a GPU`, on the
-  GPU; the Rangeify suite's `long_cumsum`, `windowed_chain` and
+  axes give eager's values`; `rune jit › Numerics › a running operation's
+  prefix is the prefix of its result`, on the host and, in `Rune.jit on a GPU`,
+  on the GPU; the Rangeify suite's `long_cumsum`, `windowed_chain` and
   `windowed_scaled_long` kernel goldens, and
   the Codegen and Heuristic suites' `cumsum` kernels; on fudge, rune's bench
   rows `Jit/cumsum-float64-100x50500`, `Jit/cumsum-scaled-float32-100x400`,
@@ -6067,14 +6028,14 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
   made.
 - **Pinned by:** the Compiler_cpu suite's `several sources › each object is
   the one its source compiles to alone` and `› a rejected source among
-  others raises its own diagnostics`; the Renderer suite's `Compiler ›
-  compile_all compiles the sources the table lacks in one call, each once`,
-  `› compile_all calls nothing when the table holds every source`, `›
-  compile_all raises for the first source the toolchain rejects` and `›
-  compile_cached behaves as a table of binaries`; the Codegen suite's
-  `programs are kept › to_programs makes each kernel's program, compiled in
-  at most a list per domain`, `› to_programs on one domain compiles every
-  source in one call`, `› to_programs compiles once a text two domains
+  others raises its own diagnostics`; the Renderer suite's
+  `Compiler.compile_all › compiles the sources the table lacks in one call,
+  each once`, `› calls nothing when the table holds every source`,
+  `› raises for the first source the toolchain rejects, keeping those before
+  it` and `Compiler.compile_cached › behaves as a table of binaries`; the
+  Codegen suite's `programs are kept › to_programs makes each kernel's program,
+  compiled in at most a list per domain`, `› to_programs on one domain compiles
+  every source in one call`, `› to_programs compiles once a text two domains
   render` and `› to_programs raises for a text two domains render that is
   rejected`; rune's compile bench rows above.
 
@@ -6103,8 +6064,9 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
   the devices (D170).
 - **Pinned by:** the Codegen suite: `programs are kept › kernels share a
   key where they render one source, as a sum of ranges in either order
-  does`; rune's `Rune.jit over several devices › maps over a cut axis ›
-  partials give eager's bits, their programs do not grow`.
+  does`; rune's `Rune.jit over several devices › several devices › partials › a
+  fold, scan, gather or scatter over a cut axis gives eager's bits in programs
+  that do not grow`.
 
 ## D198. Withdrawn
 
@@ -6498,10 +6460,10 @@ union, as fast on CUDA, on the host and in compile time.
 
 - **tinygrad:** `codegen/late/coalesce.py` `memory_coalescing` (a GPU merges
   adjacent accesses of `float`, `half`, `int`, `uint` and the 8-bit floats
-  into vectors of 4 and 2, and leaves `bfloat16` scalar; the same at
-  `6b7b018da`); `renderer/cstyle.py` `CUDARenderer.render_kernel` (its
-  2-lane `bfloat16` vector, never merged there, has no constructor: it
-  renders `make_nv_bfloat162`, which `cuda_bf16.h` names `make_bfloat162`).
+  into vectors of 4 and 2, and leaves `bfloat16` scalar); `renderer/cstyle.py`
+  `CUDARenderer.render_kernel` (its 2-lane `bfloat16` vector, never merged
+  there, has no constructor: it renders `make_nv_bfloat162`, which
+  `cuda_bf16.h` names `make_bfloat162`).
 - **tolk:** `Coalesce.memory_coalescing`; `Cstyle.cuda_kernel`.
 - **Differs:** on a renderer other than the CPU device's, adjacent `bfloat16`
   accesses merge into vectors of 4 and 2 as `float16`'s do, and the CUDA
@@ -6516,7 +6478,7 @@ union, as fast on CUDA, on the host and in compile time.
   `ext_vector_type` of `__bf16`) render the same merges, unmeasured, as fudge
   has neither.
 - **Pinned by:** the Coalesce suite's `lengths › on a GPU, eight consecutive
-  loads are two loads of four, of bfloat16` and `› on the host, bfloat16 loads
+  loads are two loads of four, of` bfloat16 and `› on the host, bfloat16 loads
   stay apart`; the Codegen suite's `bfloat16 vectors on CUDA › a bfloat16 sum
   of lanes loaded and stored together is exact` (2 and 4 lanes, on the
   machine's first CUDA GPU); the goldens generated from tinygrad with this
@@ -6536,7 +6498,7 @@ against 2.77).
 - **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations` (the
   upcast loop takes each axis once, by 3 or 4, 3 first where both divide it,
   while fewer than 32 lanes are upcast; the unroll needs fewer than 64; the
-  locals stop at 128 threads; the same at `6b7b018da`).
+  locals stop at 128 threads).
 - **tolk:** `Heuristic.product_four_first`, `Heuristic.block`,
   `Heuristic.upcast_more`, `Heuristic.along_reduce`, `Heuristic.split_reduce`,
   `Heuristic.sector_bytes`, `Heuristic.split_trips`,
@@ -6793,8 +6755,7 @@ against 2.77).
   their baselines pending the scheduled re-record. The vectors: the Heuristic
   suite's `the host's lanes › on AVX2 rune's contraction of 8 groups
   declares vectors of at most 64 lanes`, and the Codegen suite's `vectors in
-  programs › a host operation of any lanes computes vectors of at most 64 and
-  writes what its kernel writes` (each of its four laws).
+  programs › host operations of any lanes` (each of its four laws).
 
 ## D260. A tensor core accumulates its running sum at the reduce
 
@@ -6835,7 +6796,7 @@ against 2.77).
   setting off by default, and of 4 and 2 otherwise; it merges no GPU bytes).
 - **tolk:** `Coalesce.memory_coalescing`; `Renderer.t.half8`, set by
   `Cstyle.cuda` and `Cstyle.hip`; `Renderer.t.byte_words` and `Cstyle`'s
-  `word`, CUDA's. `Setting.allow_half8` is withdrawn.
+  `word`, CUDA's.
 - **Differs:** on a renderer that writes vectors of eight 16-bit floats (CUDA
   and HIP; Metal's vectors hold at most four), adjacent `float16` or
   `bfloat16` accesses of a group every access of which copies from global
@@ -7057,13 +7018,14 @@ against 2.77).
   also exact in its own group), `depth`
   (`Stage.depth`), `a staged core's workgroups, threads and trips`, `a
   staged warp holds a block's rows of one matrix`, `the layout` and
-  `sources`; the Heuristic suite's `hand_coded_optimizations › tensor
-  cores › a staged core's workgroups start in groups along its slower axis`; the tolk bench's `contract/bf16-*` rows, `bf16-512x4096x2880`
-  and `bf16-512x512x2880` among them, `stream/output-projection-64` and
-  `stream/key-projection-64`, `stream/mxfp4-64` and `stream/mxfp4-512`,
-  rune's `Cuda/experts-bfloat16-64x4of32-2880x5760` and
-  `-512x4of32-2880x5760` and `Cuda/experts-mxfp4-prompt-64x4of32-2880x5760`,
-  their baselines pending the scheduled re-record.
+  `sources`; the Heuristic suite's `tensor cores › a staged core's workgroups
+  start in groups along its slower axis`; the tolk bench's `contract/bf16-*`
+  rows, `bf16-512x4096x2880` and `bf16-512x512x2880` among them,
+  `stream/output-projection-64` and `stream/key-projection-64`,
+  `stream/mxfp4-64` and `stream/mxfp4-512`, rune's
+  `Cuda/experts-bfloat16-64x4of32-2880x5760` and `-512x4of32-2880x5760` and
+  `Cuda/experts-mxfp4-prompt-64x4of32-2880x5760`, their baselines pending the
+  scheduled re-record.
 
 ## D263. CUDA copies 16 bytes from global to shared memory asynchronously
 
@@ -7098,7 +7060,7 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   `apply_opt`, which upcast an axis that a call's argument reads, of a body
   or of code in the target's language (a `NATIVE` with `fmt`);
   `codegen/opt/heuristic.py` `hand_coded_optimizations`, whose
-  matrix-vector layout upcasts output axes; `test/runtime/test_custom_kernel.py`
+  matrix-vector layout upcasts output axes; `test/runtime/test_call.py`
   (`test_call_loop_mini_opts`, `test_call_loop_split`, expected failures).
 - **tolk:** `Postrange.Scheduler.read_by_opaque`, `upcastable_dims` and
   `apply_opt`; `Heuristic.streams`.
@@ -7292,7 +7254,7 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   `STAGE`.
 - **tolk:** `Uniform.varying`, `Uniform.check` and its call in
   `Codegen.full_rewrite_to_sink` after `pm_implicit_barriers`;
-  `Postrange.apply_opts` (`threads_fixed`), `Realize.holds_threads` and
+  `Postrange.apply_opts` (`threads_fixed`), `Compile.holds_threads` and
   `Heuristic.row`, through `Postrange.fixes_threads`.
 - **Differs:** a kernel whose barrier, matrix multiply-accumulate, or call
   of a body holding one, runs in a serial loop whose trips may differ
@@ -7304,7 +7266,7 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   Register storage is each thread's own at any split, and D340's rules keep
   the lanes and threads off the ranges its cells and readers depend on; it
   shares nothing between a workgroup's threads either, so a launch member
-  holding it joins members of any threads (`Realize.holds_threads`). The row
+  holding it joins members of any threads (`Compile.holds_threads`). The row
   layout alone still takes no kernel holding it (`Heuristic.row`): its
   splits meet D340's rules only as they are applied, where a marked row
   kernel has no other layout.
@@ -7503,8 +7465,9 @@ rule, its reason and its pins.
   raises.
 - **Pinned by:** the `Tolk.Schedule` suite: `create_schedule › a schedule copies
   a state iff its kernels form a cycle`, and `create_linear_with_vars › writes
-  over states › stores crossed into two buffers write both`; rune's `Jit_devices
-  › assemblies give eager's bits › crossed assemblies of computed pieces`.
+  over states › stores crossed into two buffers write both`; rune's
+  `Jit_devices › compiled programs › crossed assemblies of computed pieces give
+  eager's bits`.
 
 ## D331. A reduce of no trip, and a range of no trip, compile
 
@@ -7617,7 +7580,7 @@ nor does `Rangeify.add_ranges`.
   ~step:2 129` wraps its last element, 128, to -128 in tinygrad.
 - **Pinned by:** the Ops suite's `aranges › an arange's element i is start +
   i * step at any length`, over integer and float types; `movement ›
-  arange rejects more than max_int - 2^30 elements`, `› arange counts its
+  arange raises for more than max_int - 2^30 elements`, `› arange counts its
   elements past an int's range` and `› arange's type holds its last
   element, past [stop - step]`; the Tolk_engine suite's `aranges › an
   arange past 2^31 elements holds start + i * step`, on the host and on
@@ -7750,8 +7713,8 @@ folded to another value.
   product, negation and left shift wrap at its width, as Ops.exec_alu
   computes them`, on the host (`clang › on the host`) and on each GPU
   (`metal › on Metal`, `cuda › on CUDA` and `› on NV`, `hip › on AMD`, run
-  on fudge's CUDA and NV); rune's `jit › integer arithmetic
-  at its type's edges gives eager's values`, shifts included, and its GPU
+  on fudge's CUDA and NV); rune's `Numerics › integer arithmetic at its type's
+  edges gives eager's values`, shifts included, and its GPU
   suite's `integers ›` the same law.
 
 ### A division that may overflow and a shift past the width are defined (D346)
@@ -8065,8 +8028,8 @@ into D342, which holds its rule, its reason and its pins.
   `UOp.scalar_arg`); `engine/realize.py`
   `exec_kernel` (whose
   arguments and launch sizes read a call's bound values over the run's
-  `var_vals`); `engine/jit.py` `jit_lower`, where a capture unbinds its input
-  variables so that each run binds them.
+  `var_vals`); `engine/jit.py` `_TinyJit.__call__`, where a capture unbinds its
+  input variables so that each run binds them.
 - **tolk:** `Hcq2.get_call_kernel_args` and `Hcq2.call_value`;
   `Tolk_engine.launch`, whose launch sizes and estimates read the variable
   as its arguments do (`Hcq2.call_values`);
@@ -8211,12 +8174,10 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   literal that is 0 at its type is 0`, `a square of a product whose constant
   squares to 0 is 0`, `a weak divisor past the width divides as its value
   there`, `a shift by a weak expression count keeps the count whole`); the
-  Symbolic suite's `committed constants hold their type's value` and `integers
-  wrap › a square of a product keeps its value, its constants folded at an
-  unsigned width`; the Decomp_op suite's `late_patterns › a product by a power
-  of two shifts by less than its width`, `a quotient by a power of two reads it
-  in its operand's type` and `a quotient by a weak divisor past its width reads
-  it in its type`.
+  Symbolic suite's `committed constants hold their type's value`; the Decomp_op
+  suite's `late_patterns › a product by a power of two shifts by less than its
+  width`, `a quotient by a power of two reads it in its operand's type` and `a
+  quotient by a weak divisor past its width reads it in its type`.
 
 ## D358. An object defines the half conversions Clang calls
 
@@ -8272,8 +8233,8 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   driver rejects the option, compile without it.
 - **Reason:** (e), as D275: an optimization that writes invalid IR goes
   unseen by a release comgr, and compiles into wrong values or crashes
-  instruction selection. Under the two-action compile before tinygrad
-  57f9e9e, the verifier cost 1.9% and 2.5% of the compile time in two runs of
+  instruction selection. In a compile of two actions, bitcode then code, the
+  verifier cost 1.9% and 2.5% of the compile time in two runs of
   gpt-oss-20b's first call and a beam search (comgr 3.0, nonnormal), and
   changed no code object.
 - **Pinned by:** `Tolk.Compiler_amd › hip › invalid IR raises
@@ -8337,8 +8298,7 @@ A division by zero was defined. tinygrad's codegen guards the divisor
 - **tinygrad:** `codegen/rangeify.py` (`split_kernel`, one kernel per
   store or end), `codegen/__init__.py` (`create_schedule`, one call per kernel
   of the kernel graph); `sched_batches` (`codegen/hcq2.py`) only batches
-  consecutive calls of a device into a queue program, D146's form. Kernels of several outputs were deleted upstream in
-  `1fce864a6`.
+  consecutive calls of a device into a queue program, D146's form.
 - **tolk:** `Launches.group`, after the schedule cache and
   `pm_copy_from_store`, over the finished schedule; `Shape.launch`,
   `Shape.launch_members` and `Shape.is_launch`; `Codegen.launch_kernel`,
@@ -8490,8 +8450,8 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   weights' gradients of four remat'd residual layers, 256 to 1024 to 256,
   holds at 2 and 4 trips what it holds at one and its trip's index,
   39,845,908 bytes on a Linux host, against 58,721,300 without remats
-  (`rune remat › memory › a scan of a remat'd chain holds a trip's storage
-  at any number of trips`). The first use as the bound in
+  (`rune remat › in a loop's step › a scan of a remat'd chain holds a trip's
+  storage at any number of trips`). The first use as the bound in
   loops too ran NUTS's loop bodies as 105 dispatches a transition against
   31, counted out of the schedule's launches before the order of D183's
   loop clause, 1.6 ms a step against 1.03 on fudge's RTX 5000 Ada.
@@ -8506,9 +8466,9 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   every byte of the remat probes and of rune's per-trip bounds are
   unchanged. Joining the device's latest group alone, past the conflict,
   dispatches more on test_ode (951), test_sde (354) and NUTS (40), one
-  fewer on test_root (52), and holds more: test_remat's `memory › stacks
-  read by rows hold what separate arrays hold`, two chunks without remats,
-  1,998,996 bytes stacked against 1,853,204 apart. Small storage of
+  fewer on test_root (52), and holds more: test_remat's `in a loop's step ›
+  stacks read by rows hold what separate arrays hold`, two chunks without
+  remats, 1,998,996 bytes stacked against 1,853,204 apart. Small storage of
   several elements still runs apart; on the host a launch costs nothing at
   run time, so the rest matters for jera on a GPU only, which no row
   measures. Serial loops of symbolic counts: the derivative of rune's
@@ -8589,9 +8549,11 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   first failing with no bound and with the first use as the bound, the second
   with the first use, `› a loop's calls of one element run as one launch a
   step` and `› a loop's calls of one element run after the calls whose
-  element they read or overwrite`; rune's `rune remat › memory › a step that
-  sums a gradient in its carry plans each trip` and `› a scan of a remat'd
-  chain holds a trip's storage at any number of trips`.
+  element they read or overwrite`; rune's `rune remat › in a loop's step ›
+  stacks read by rows hold what separate arrays hold › a step that sums a
+  gradient in its carry holds a trip's storage` and `rune remat › in a loop's
+  step › a scan of a remat'd chain holds a trip's storage at any number of
+  trips`.
 
 ## D405. A write marked disjoint is exempt on its state
 
@@ -8620,9 +8582,7 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   along axis 1 costs 29-33 µs on CUDA against a median 7.2. A box test of
   store destinations in the tensor graph, the other way, is three times the
   lines and reads fewer regions.
-- **Pinned by:** rune's `Jit › assemblies give eager's bits`'s test of the
-  launch count (`a concatenation along a later axis runs as one launch`, the
-  mark kept through rangeify and the disk cache), `Tolk.Launch_law ›
+- **Pinned by:** rune's `Rune.jit on a GPU › assemblies`, `Tolk.Launch_law ›
   create_linear_with_vars › launches › an assembly's columns run as one launch
   only where their write is marked disjoint`, `› a schedule read back keeps a
   marked write's launch`, `› marked writes of two calls run in turn` and `› a
@@ -8669,7 +8629,7 @@ A division by zero was defined. tinygrad's codegen guards the divisor
   `XPC_ERROR_CONNECTION_INTERRUPTED`, building a kernel whose bfloat16
   product has an operand it knows, such as literal zeros, into float32 or
   into bfloat16, and Metal makes no pipeline. rune's attention derivative
-  on Metal (`Lower_attention.core_dq` and `core_dkdv`) gives its products
+  on Metal (`Lower_attention.derivative`) gives its products
   zeros where a tile holds fewer rows or keys than its steps, or where a
   score program does not read the score. The cost: the float32 product
   gives up the bfloat16 matrix type, and the bfloat16 product a call per
@@ -9114,8 +9074,8 @@ one reads what the other left, and then they form a chain (D474).
   `conv_metal`; gpt-oss's `prefill/512`; the Stage suite's `operands ›
   computed › a computed operand whose loads step through another loop …`
   (D262); the
-  Codegen suite's `tensor cores on CUDA › a convolution of three reduce axes
-  takes a core and is the exact result`.
+  Codegen suite's `tensor cores on each GPU › CUDA › a convolution of three
+  reduce axes takes a core and is the exact result`.
 
 ## D451. A float32 cast of an integer enters a narrow core
 
@@ -9552,9 +9512,9 @@ D466.
   Engine suite's (`test/engine/tolk_engine`) `link and run › a planned buffer a
   range writes is not placed over one it leaves` and `runs › a run holds its
   storage whole, no less than its buffers live at once`; rune's `rune remat ›
-  memory › a step that takes a gradient plans each trip`, and, for the
-  precondition, rune's scan law `compiled › carries through nested loops,
-  branches and scatters`, which compiles drawn loops against eager.
+  in a loop's step › a step that takes a gradient holds a trip's storage`, and,
+  for the precondition, rune's scan law `compiled › carries through nested
+  loops, branches and scatters`, which compiles drawn loops against eager.
 
 ## D477. Buffers are placed largest first, each in the smallest gap that holds it
 
@@ -9576,18 +9536,17 @@ D466.
   order of D183. On the host, the gradient of a chain of 8 remat'd blocks
   takes 557,056 bytes live at once; the TLSF placed them in an arena of
   786,432, and this placement in 557,056 (589,936 bytes allocated against
-  819,312, over the 655,360 that `rune remat › memory › a chain's backward
-  pass computes one block at a time` allows).
-  Over the 31 recorded tinygrad schedules no arena is larger than
-  tinygrad's. On random schedules it is no promise: of 1,000, greedy was
-  larger than TLSF on 15, by up to 20.6%.
+  819,312, over the 655,360 that `rune remat › inside a jit › a chain's
+  backward pass computes one block at a time` allows). Over the 31 recorded
+  tinygrad schedules no arena is larger than tinygrad's. On random schedules it
+  is no promise: of 1,000, greedy was larger than TLSF on 15, by up to 20.6%.
 - **Pinned by:** the Memory suite (`test/codegen/memory`):
   `memory_plan_rewrite › buffers are placed largest first`, `› places
   buffers largest first, each at the start of the smallest gap that holds
   it` (exact offsets against a reading of the rule), `› buffers whose lives
   meet share no byte` and `› a recorded plan's arenas take no more bytes
-  than tinygrad's` (a row per recorded schedule); rune's `rune remat ›
-  memory › a chain's backward pass computes one block at a time`; the
+  than tinygrad's` (a row per recorded schedule); rune's `rune remat › inside a
+  jit › a chain's backward pass computes one block at a time`; the
   recorded plans whose places differ carry this entry in their `.tolk`.
 
 ## D478. An output that stores a stage whole holds it
@@ -9596,7 +9555,7 @@ D466.
   storage of its own (`UOp.alloc`); `codegen/prepare.py`
   (`forward_call_outputs`, which makes an output the storage of a `STAGE` stored
   into it, and of no other value). tinygrad's own outputs never meet this, since
-  `Tensor.linear_with_vars` makes every reader of a realized tensor read its
+  `Tensor.export` makes every reader of a realized tensor read its
   storage; an assign of a value another reader stores apart copies it:
   `out.assign(c)` of a contraction `c` realized with `c.sum()` is 4 kernels, `c`
   realized with its sum 3.
@@ -9636,10 +9595,10 @@ D466.
   hand-built programs that return a stage (`a product of a two-sum's stages …,
   one returned`, `a returned stage of one column read by another`, `row sums
   returned as a column and read twice`); rune's
-  `Rune.jit on a GPU › a reduction another reads › returned too is stored
-  once` and `Rune.jit over several devices › several devices › partials › a
-  fold, scan, gather or scatter over a cut axis gives eager's bits in programs
-  that do not grow`; the row above.
+  `Rune.jit on a GPU › a reduction another reads › returned too gives each
+  value as compiled apart` and `Rune.jit over several devices › several devices
+  › partials › a fold, scan, gather or scatter over a cut axis gives eager's
+  bits in programs that do not grow`; the row above.
 
 ## D479. A reduce starved of threads groups past 2048 outputs
 
@@ -9737,7 +9696,7 @@ D466.
   weight gradients over 16384 rows sat at 0.975 of the old one. A bfloat16
   product of 1760 × 440 × 16384 on CUDA
   goes from a relative error of 2.37e-5 against float64 to 2.86e-7.
-- **Pinned by:** rune's `rune jit › classes › a long sum holds the blocked
+- **Pinned by:** rune's `rune jit › Numerics › a long sum holds the blocked
   bound` and `› a weight gradient holds the blocked bound`, which fail with
   one running sum (terms that lose half an ulp each in it), and `Rune.jit on
   a GPU › a long sum and a weight gradient hold the blocked bound`; the
@@ -9748,8 +9707,8 @@ D466.
   nothing past a host's decoded panel` (registers); its `reduces under a
   uniform gate › a sum of 2880 terms a row runs in blocks, the gate bounding
   their loop`, `› a padded trip of a sum of 2900 terms reads nothing past
-  the buffer` and `› on the host` and `› on CUDA, equal the reference ...
-  k = 2900` (blocks padded under the gate); the Stage suite's `operands ›
+  the buffer` and `› on the host` and `› on CUDA, equal the reference for any
+  counts` (blocks padded under the gate); the Stage suite's `operands ›
   gathered rows › a staged core's padded trips read no global memory`, over a staged core's
   copies; the `codegen` goldens `readout_*`, `sum_all_clang`, `matvec_clang`
   and `linearizer_fail_1_clang`, whose `.tolk` hold the blocked loops.
@@ -10038,7 +9997,7 @@ D466.
 ## D489. A search lowers each candidate as the compile lowers its chosen kernel
 
 - **tinygrad:** `codegen/opt/search.py` `_try_compile` (compiles
-  `get_optimized_ast`'s kernel through `get_program`, whose
+  `get_optimized_ast`'s kernel through `to_program`, whose
   `full_rewrite_to_sink` runs with `optimize=False`, which skips only the
   passes before `apply_opts` and `apply_opts` itself) and `_time_program`
   (`get_test_global_size` on every program's global size).
@@ -10093,9 +10052,9 @@ D466.
   padded computes the bits of its factors with zeros appended` (a
   reciprocal's product padded from 37 terms to 48 on the host, against the
   same sum over 48 with zeros appended), the Postrange suite's
-  `apply_opts optimises a kernel as recorded › padto_matmul_2`,
-  `padto_matmul_4`, `padto_upcasted_5`, `padto_group_full_unroll_sum` and
-  `tc_{metal,cuda,amd}_shape_padded`.
+  `apply_opts › optimises each recorded kernel as its golden states ›
+  padto_matmul_2`, `padto_matmul_4`, `padto_upcasted_5`,
+  `padto_group_full_unroll_sum` and `tc_{metal,cuda,amd}_shape_padded`.
 
 ## D491. A tensor core pads its extents by default, within a bound on the work
 
@@ -10227,7 +10186,7 @@ D466.
   a last reduce of at most 32 values unrolled whole and the loop around it
   kept).
 - **tolk:** `Heuristic.tensor_cores` (`partial_trip`, `unroll_whole`).
-- **Rule:** an unstaged core whose operand is decoded and whose sum runs
+- **Differs:** an unstaged core whose operand is decoded and whose sum runs
   another reduce axis beside its `K`, as a Q8_0 matrix's blocks, unrolls
   `K` whole where it holds at most 32 values, as a last unrollable axis.
 - **Reason:** (d). Each trip of the blocks waits on its own loads: on
@@ -10263,17 +10222,17 @@ D466.
   `2^53`, as every 32-bit integer is, the double is exact and even the
   miscompiled lowering rounds once, so those casts stay C's. Cost: about
   twenty operations a lane in place of one, unmeasured; rune's bench row
-  `Jit › cast-int64-float32-1M` times it.
+  `cast-int64-float32-1M` times it.
 - **Pinned by:** `Tolk.Codegen › a 64-bit integer rounds once to float32 on
   the host`, in 1, 2, 4 and 8 lanes; rune's `Lower_arith › casts of bounded
-  64-bit integers give eager's values` and `rune jit › jit › an integer
+  64-bit integers give eager's values` and `rune jit › Numerics › an integer
   cast to a float gives eager's bits`, under Apple clang 17.
 
 ## D495. A GPU's upcasts count the loads a reduce repeats
 
 - **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations` (the
   upcast loop takes an axis where some buffer of the kernel, `k.bufs`,
-  every load and store, has stride 0 on it; the same at `6b7b018da`).
+  every load and store, has stride 0 on it).
 - **tolk:** `Heuristic.upcast_more`.
 - **Differs:** on a renderer with local indices, in a kernel that reduces,
   only a store or a load that reads a reduce range offers an axis it does
@@ -10426,7 +10385,7 @@ D466.
 
 - **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations` (the
   upcast loop takes an axis only where 3 or 4 divides it, and stops when
-  none is left; the same at `6b7b018da`).
+  none is left).
 - **tolk:** `Heuristic.padded_to_four`, `Heuristic.upcast_more`.
 - **Differs:** on a renderer with local indices, a contraction summed in 4
   bytes or fewer whose upcast loop finds no axis that 3 or 4 divides takes
@@ -10481,7 +10440,7 @@ D466.
 
 - **tinygrad:** `codegen/prepare.py` (`split_reduceop`: a reduced axis's
   divisors from `min(256, 2**22 // prod(reduce.shape))` down to 8; none, no
-  split; the same at `6b7b018da`).
+  split).
 - **tolk:** `Prepare.split_reduceop`.
 - **Differs:** where none divides, the longest reduced axis of at least 8
   times the largest split is padded with the reduction's identity to a
@@ -10502,7 +10461,7 @@ D466.
   ranked axis takes the first of `[32] * (axis == 0) + [16,8,4,3,2]` that
   divides it within 128 threads; the upcast loop's choices,
   `itertools.product(k.upcastable_dims, [3,4])`, sorted, so 3 before 4 of
-  one axis; the same at `6b7b018da`).
+  one axis).
 - **tolk:** `Heuristic.locals`, `Heuristic.four_first` and
   `Heuristic.vector_axis`.
 - **Differs:** an axis takes the first candidate that divides it or that it
@@ -10604,8 +10563,7 @@ D466.
   k.upcast_size() < 32`, the unroll of a reduce of at most 32 whole or by
   4, and the upcast by 4 of the last upcastable axis where none is upcast,
   whatever the kernel's size; `codegen/opt/search.py`'s `BEAM_UOPS_MAX`,
-  3000, bounds only BEAM's candidates; tinygrad has no register limit; the
-  same at `79af1ca`).
+  3000, bounds only BEAM's candidates; tinygrad has no register limit).
 - **tolk:** `Renderer.t.thread_registers` and `Heuristic.live_registers`,
   which `Heuristic_host.fits` and `Heuristic_host.within_thread` ask of the
   count `Heuristic_host.thread` makes once a decision, weighed as
@@ -10676,9 +10634,9 @@ D466.
 
 ## D504. A kernel in a data type its target lacks is refused before compiling
 
-- **tinygrad:** `engine/realize.py` `get_runner` (a kernel compiles for its
-  device's renderer whatever its data types; `METAL` writes a float64 as
-  `double`, which Metal's compiler rejects).
+- **tinygrad:** `codegen/compile.py` `_get_call_to_compile` (a kernel compiles
+  for its device's renderer whatever its data types; `METAL` writes a float64
+  as `double`, which Metal's compiler rejects).
 - **tolk:** `Compile.get_call_to_compile`'s `computable`.
 - **Differs:** a kernel with a node of a data type outside its renderer's
   `Decomp_dtype.computes`, in a launch's members too, raises
@@ -10892,11 +10850,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
   (`hand_coded_optimizations`, no row rule), `codegen/opt/postrange.py`
   (`apply_opts`, no kernel the search skips) and `codegen/simplify.py`
   (`pm_split_ranges`, which splits a range only on a remainder).
-  `test/runtime/test_softmax_fusion.py` skips `test_fuse_norm`,
-  `test_fuse_argmax`, `test_fuse_softmax`, `test_fuse_softmax_dtype` and
-  `test_auto_softmax`, "needs RANGEIFY>1", at the pin and at `79af1ca`; its
-  single-kernel softmax target computes the row again at each output, under
-  NOOPT.
+  `test/runtime/test_softmax_fusion.py` skips `test_fuse_softmax_dtype`, "needs
+  RANGEIFY>1"; its single-kernel softmax target computes the row again at each
+  output, under NOOPT.
 - **tolk:** `Heuristic.row`, the one layout function; `Rows.inline`, called in
   `Rangeify.get_kernel_graph` once the stages are decided, which then are again;
   the mark `Ops.kernel_info.row`, `Heuristic.lay_row`, first among
@@ -11165,8 +11121,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
 ## D517. A fold of a value ordered after effects keeps them
 
 - **tinygrad:** `uop/symbolic.py` `symbolic_simple`, which has no rule
-  lifting an `AFTER` out of an operation's sources since `lift_value_after`
-  was deleted; `test/runtime/test_effect.py::TestEffectRetention`
+  lifting an `AFTER` out of an operation's sources;
+  `test/runtime/test_effect.py::TestEffectRetention`
   `test_fold_keeps_each_operand_effect_once` and
   `test_fold_keeps_effect_on_unloaded_value`, both marked `expectedFailure`
   ("a fold of a value drops the effects it reached").
