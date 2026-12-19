@@ -577,6 +577,15 @@ val with_cache : int -> (unit -> 'a) -> 'a
     [f] runs as if the host's largest cache held [n] bytes. The bits are
     the same. For tests, while no other domain calls nx.cpu. *)
 
+val linalg_entry : unit -> int * string
+(** [linalg_entry ()] is the address of the matrix routines' entry for code
+    compiled while the process runs, and the digest of [linalg_entry.h], which
+    states its call. *)
+
+val with_linalg_entry : int * string -> (unit -> 'a) -> 'a
+(** [with_linalg_entry e f] is [f ()], {!linalg_entry} answering [e] while [f]
+    runs. For tests, while no other domain compiles. *)
+
 val with_two_stage : int -> (unit -> 'a) -> 'a
 (** [with_two_stage n f] is [f ()], every [eigh] and [svd] of the calling thread
     while [f] runs taking the two-stage reduction from order [n], an [svd] by

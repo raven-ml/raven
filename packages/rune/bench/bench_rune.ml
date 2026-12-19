@@ -1227,24 +1227,22 @@ let jit_rows () =
             Nx.matmul (Nx.maximum x (Nx.zeros_like x)) w))
       (fun f -> synced (f pm m));
     (* An LU factorization with partial pivoting and two triangular solves,
-       each a loop of one step per row. *)
+       each a call of nx's routine. *)
     warm "solve-float64-32"
       (fun () -> Rune.jit (pair_fn ()) Nx.solve)
       (fun f -> synced (f sa sb));
-    (* 56 rounds of Jacobi rotations, held in a loop. *)
+    (* One call of nx's routine, over a batch. *)
     warm "eigh-float32-64x8x8"
       (fun () -> Rune.jit (split_fn ()) (fun a -> Nx.eigh f32 a))
       (fun f -> synced2 (f sym));
-    (* Sweeps of Jacobi rotations of a uniform symmetric matrix until the next
-       would rotate nothing, of at most 32 and 38. *)
+    (* One call over one uniform symmetric matrix. *)
     warm "eigh-float64-64"
       (fun () -> Rune.jit (split_fn ()) (fun a -> Nx.eigh f64 a))
       (fun f -> synced2 (f sym64));
     warm "eigh-float64-128"
       (fun () -> Rune.jit (split_fn ()) (fun a -> Nx.eigh f64 a))
       (fun f -> synced2 (f sym128));
-    (* One-sided sweeps of the same matrices until one changes nothing, of
-       at most 38 and 43. *)
+    (* One call over the same matrices. *)
     warm "svd-float64-64"
       (fun () -> Rune.jit (svd_fn ()) (fun a -> Nx.svd f64 a))
       (fun f -> synced3 (f sym64));

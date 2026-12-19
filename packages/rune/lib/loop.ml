@@ -364,29 +364,3 @@ let repeat device n init step =
       let results = carried device b finals in
       let e = Ops.end_ (call b) [ range ] in
       List.map (fun result -> result e) results
-
-let until device n init ~stop step =
-  if n <= 0 || List.for_all empty init then init
-  else
-    let init = List.map (placed device) init in
-    let b = body device init in
-    (* Each trip takes one step into storage of its own, from which it stores
-       the carries and the flag: whether the stop does not hold yet, which the
-       engine reads before the next trip. *)
-    let range = Ops.range ~axis_type:Loop (Ops.Int n) [ Ops.unique_num () ] in
-    let i = index b range in
-    let finals = List.map Ops.contiguous (step i b.params) in
-    let results = carried device b finals in
-    let running vs = Ops.logical_not (Shape.reshape (stop vs) [ Ops.Int 1 ]) in
-    let first = placed device (running init) in
-    let slot = b.next () in
-    let flag =
-      Shape.param ~shape:[ Ops.Int 1 ] ~device slot (Ops.dtype first)
-    in
-    Ops.Tbl.replace b.own flag ();
-    let s = Ops.new_buffer device 1 (Ops.dtype first) in
-    let first = Ops.after s [ Ops.store s first ] in
-    b.args := (slot, first) :: !(b.args);
-    b.stores := Ops.store flag (running finals) :: !(b.stores);
-    let e = Ops.backedge (call b) ~loop:range ~cond:first in
-    List.map (fun result -> result e) results

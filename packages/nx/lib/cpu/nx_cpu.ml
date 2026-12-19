@@ -625,6 +625,17 @@ let eig ~w ?v a =
   Option.iter (Nx_kernel.check_dst "nx.cpu eig" "v") v;
   eig_c ~w ?v a
 
+external linalg_address : unit -> nativeint = "nx_cpu_linalg_address"
+
+let linalg =
+  Atomic.make (Nativeint.to_int (linalg_address ()), Linalg_digest.digest)
+
+let linalg_entry () = Atomic.get linalg
+
+let with_linalg_entry e f =
+  let was = Atomic.exchange linalg e in
+  Fun.protect ~finally:(fun () -> Atomic.set linalg was) f
+
 (* One thread *)
 
 external swap_one : bool -> bool = "nx_cpu_one_thread" [@@noalloc]

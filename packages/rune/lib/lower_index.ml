@@ -639,16 +639,13 @@ let looped ~dst ~changes ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
   let w = if D.is D.Complex dt then 2 else 1 in
   let narrow = c = Add && D.is D.Float dt && D.bits dt < 32 in
   let ca = if narrow then D.Any D.Float32 else d in
-  let on_device v =
-    if Option.is_none (Ops.device v) then Ops.copy_to_device v device else v
-  in
   (* [v], a node of [d], as the flat parts of [ca]. *)
   let flat v =
     let v = if narrow then Arith.cast ~src:d ca v else v in
     Shape.reshape v [ Ops.Int (Shape.max_numel v) ]
   in
   let fresh = fresh device in
-  let arg v = Ops.contiguous (on_device v) in
+  let arg = Arith.argument device in
   let lying v =
     match lying ~changes v with Some l -> l | None -> (arg v, Fun.id)
   in

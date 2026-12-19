@@ -2806,14 +2806,6 @@ let dplan (r : Renderer.t) a ~marked =
 
 (* Operands *)
 
-(* A kernel's argument, on its device, read where it lies: the kernel's
-   parameter starts where its storage does. *)
-let arg device v =
-  let v =
-    if Option.is_none (Ops.device v) then Ops.copy_to_device v device else v
-  in
-  Ops.contiguous v
-
 let flat u = Shape.reshape u [ Ops.Int (Shape.max_numel u) ]
 
 (* [present device (dt, s, u)] is the argument of the operand [u] of [dt] and
@@ -2821,7 +2813,7 @@ let flat u = Shape.reshape u [ Ops.Int (Shape.max_numel u) ]
    column, is a buffer of one the kernels never read. *)
 let present device (dt, s, u) =
   if Array.exists (( = ) 0) s then Ops.new_buffer device 1 (Arith.dtype dt)
-  else flat (arg device u)
+  else flat (Arith.argument device u)
 
 (* [capture device dt u] is the argument of the capture [u], of the pair
    loop's shape, cut to one element along each axis it does not vary on,
@@ -2837,7 +2829,7 @@ let capture device dt u =
     strides.(i) <- (if ext.(i) = 1 then 0 else !acc);
     acc := !acc * ext.(i)
   done;
-  (flat (arg device cut), { dt; strides })
+  (flat (Arith.argument device cut), { dt; strides })
 
 (* Lowering *)
 
@@ -3043,7 +3035,7 @@ let linear ~device ~(renderer : Renderer.t) (spec : Attention.spec) ~transposed
           @ Option.to_list (Option.map operand lens)
           @ Option.to_list (Option.map operand starts)
           @ Array.to_list (Array.map fst caps)
-          @ [ flat (arg device lse_node); bo; delta ]
+          @ [ flat (Arith.argument device lse_node); bo; delta ]
         in
         let tr = Attention.score_transpose spec in
         let outs =

@@ -29,13 +29,11 @@ type unlowered =
 (* Operations the compiler does not lower, each a function and its argument on
    the host. *)
 let unlowered =
-  let a () = Nx.create f64 [| 2; 2 |] [| 2.; 1.; -1.; 3. |] in
   let z () =
     Nx.create Nx.complex64 [| 3 |]
       Complex.[| { re = 1.; im = 2. }; { re = -0.5; im = 0. }; one |]
   in
   [
-    Unlowered ("Eig_values", Nx.eigvals Nx.complex128, a);
     Unlowered ("a complex Prod", (fun z -> Nx.prod z), z);
   ]
 

@@ -3,4 +3,4 @@
  (public_name rune)
  (private_modules program trace scalar memo factor custom jvp linear vmap cache
   pieces compile jit loop attention ranges region folded narrow repeat)
- (libraries nx nx_array nx_kernel tolk rig tolk.engine))
+ (libraries nx nx_array nx_kernel nx.cpu tolk rig tolk.engine))

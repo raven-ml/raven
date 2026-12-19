@@ -980,7 +980,8 @@ let custom_function_group =
           let fn = Ops.custom_function "f" [ call_arg ] in
           equal (triple op arg uops)
             ( Op.Custom_function,
-              Custom_function { name = "f"; dtype = Void; fmt = false },
+              Custom_function
+                { name = "f"; dtype = Void; fmt = false; writes = None },
               [ call_arg ] )
             (Ops.op fn, Ops.arg fn, Ops.src fn));
       cases "has no shape when Void, and its shape otherwise"

@@ -10,7 +10,6 @@
     links no host code. *)
 
 val run :
-  ?local:bool ->
   ?cores:(string * Tolk.Heuristic.cores) list ->
   (unit -> ('v, 's, 'd) Nx.t) ->
   'v array
@@ -19,11 +18,9 @@ val run :
     run on the host. A value [f] did not compute is bound as storage that holds
     its elements, read through its layout where it is a view of an array's
     storage, and once however many operations read it, as a compiled call
-    binds each argument and capture once. [local] (default [true]) is the
-    lowering's [local]: with [~local:false] it lowers as for a device whose
-    work is not this process's code, though the graph still runs on the
-    host. [cores] are what the schedule takes each device's kernels to be
-    ({!Tolk.Schedule.create_linear_with_vars}), by default the host's own
+    binds each argument and capture once. [cores] are what the schedule takes
+    each device's kernels to be ({!Tolk.Schedule.create_linear_with_vars}), by
+    default the host's own
     ({!Tolk.Heuristic.val-cores} of its renderer): given others for ["CPU"], the
     host's schedule keeps apart the products their tensor cores take, and
     computes where they are read the values it would where points run at once,
@@ -37,17 +34,17 @@ val run :
 (** A graph {!run} computes. *)
 type graph = One : (unit -> ('v, 's, 'd) Nx.t) -> graph
 
-val prime : ?local:bool -> graph list -> unit
-(** [prime gs] makes the kernels of each graph of [gs], scheduled as {!run} with
-    [local] schedules it alone, in one compile of them all
+val prime : graph list -> unit
+(** [prime gs] makes the kernels of each graph of [gs], scheduled as {!run}
+    schedules it alone, in one compile of them all
     ({!Tolk.Codegen.to_programs}), which renders them on the host's workers and
     gives the host's compiler their sources in few runs: a later run of a graph
     of [gs] finds its kernels made. It computes no result. *)
 
 val primed :
-  ?local:bool -> ('c -> graph list) -> 'c list -> ('c -> 'a) -> 'c -> 'a
+  ('c -> graph list) -> 'c list -> ('c -> 'a) -> 'c -> 'a
 (** [primed graphs examples f] is [f], whose first call primes the graphs of
-    each of [examples] with [local] ({!prime}): a law whose cases take its
+    each of [examples] ({!prime}): a law whose cases take its
     examples' forms finds their kernels made. *)
 
 val nodes : (unit -> ('v, 's, 'd) Nx.t) -> int

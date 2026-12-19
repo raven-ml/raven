@@ -31,6 +31,7 @@ let on_host =
        Tolk_engine.renderer Rig.host)
   in
   { device = cpu; renderer; host = true }
+
 let numel s = Array.fold_left ( * ) 1 s
 
 (* The elements' bytes as a node holds them: one element of [L.dtype] per
@@ -158,7 +159,7 @@ let same (type v s d) (x : (v, s, d) Nx.t) (V y) =
   | Some y -> y == x
   | None -> false
 
-let rule ~direct ~local ~place ?transposed bound seen i ~by (type r)
+let rule ~direct ~place ?transposed bound seen i ~by (type r)
     (op : r Nx.Prim.t) : r =
   let node : type v s d. (v, s, d) Nx.t -> Ops.t =
    fun x ->
@@ -184,7 +185,7 @@ let rule ~direct ~local ~place ?transposed bound seen i ~by (type r)
   | _ -> ());
   let ys =
     Rune.Lower.op ~renderer:place.renderer ~device:place.device
-      ~host:place.host ~local node op
+      ~host:place.host node op
   in
   Nx.Prim.results ~by (fun k f -> Nx.Prim.traced i f (Node ys.(k))) op
 
@@ -206,12 +207,12 @@ let out (type v s d) i (y : (v, s, d) Nx.t) : (v, s) out =
 
 (* [f i]'s graph, whose results [f] reads with [out i], and the storage it
    binds. *)
-let lowered ?(direct = false) ?(local = true) ?(place = on_host) ?transposed f =
+let lowered ?(direct = false) ?(place = on_host) ?transposed f =
   let bound = ref [] and seen = ref [] in
   let r =
     Nx.Prim.interpret ~name:"Lowered" Nx.Prim.Extent
       (fun i ~by op ->
-        rule ~direct ~local ~place ?transposed bound seen i ~by op)
+        rule ~direct ~place ?transposed bound seen i ~by op)
       f
   in
   (!bound, r)
@@ -378,8 +379,8 @@ let result (type v s) (o : (v, s) out) = (o.node, L.dtype (D.Any o.dt), o.n)
 let elements (type v s) (o : (v, s) out) bytes : v array =
   if o.n = 0 then [||] else decode o.dt o.shape bytes
 
-let run (type v s d) ?local ?cores (f : unit -> (v, s, d) Nx.t) : v array =
-  let bound, o = lowered ?local (one f) in
+let run (type v s d) ?cores (f : unit -> (v, s, d) Nx.t) : v array =
+  let bound, o = lowered (one f) in
   match execute ?cores bound [ result o ] with
   | [ b ] -> elements o b
   | _ -> invalid_arg "Lowered.run: one result"
@@ -389,7 +390,7 @@ type graph = One : (unit -> ('v, 's, 'd) Nx.t) -> graph
 (* The schedule of each graph is {!execute}'s, made alone; their calls are then
    compiled as one schedule's, whose kernels {!Tolk.Codegen.to_programs} makes
    together. *)
-let prime ?local graphs =
+let prime graphs =
   let scheduled outs =
     let stores =
       List.filter_map
@@ -400,7 +401,7 @@ let prime ?local graphs =
     if stores = [] then None else Some (fst (schedule (sink stores)))
   in
   let linear (One f) =
-    let _, o = lowered ?local (one f) in
+    let _, o = lowered (one f) in
     scheduled [ result o ]
   in
   match List.filter_map linear graphs with
@@ -410,8 +411,8 @@ let prime ?local graphs =
       let targets _ = host_target () in
       ignore (Realize.compile_linear ~targets (Ops.replace first ~src:calls))
 
-let primed ?local graphs examples f =
-  let made = lazy (prime ?local (List.concat_map graphs examples)) in
+let primed graphs examples f =
+  let made = lazy (prime (List.concat_map graphs examples)) in
   fun c ->
     Lazy.force made;
     f c
@@ -518,25 +519,26 @@ let own_kernels_of u =
    graph lowered for its device. *)
 let off_host (target : Helpers.Target.t) =
   let renderer = Cstyle.without_compiler target in
-  (renderer, { device = target.device; renderer = Lazy.from_val renderer; host = false })
+  let device = target.device in
+  (renderer, { device; renderer = Lazy.from_val renderer; host = false })
 
 let sources (type v s d) ~(target : Helpers.Target.t)
     (f : unit -> (v, s, d) Nx.t) =
   let renderer, place = off_host target in
-  let _, o = lowered ~direct:true ~local:false ~place (one f) in
+  let _, o = lowered ~direct:true ~place (one f) in
   rendered ~device:place.device renderer (stored ~device:place.device o)
 
 let own_kernels (type v s d) ~(target : Helpers.Target.t)
     (f : unit -> (v, s, d) Nx.t) =
   let _, place = off_host target in
-  let _, o = lowered ~direct:true ~local:false ~place (one f) in
+  let _, o = lowered ~direct:true ~place (one f) in
   own_kernels_of o.node
 
 let derivative_kernels (type v s d) ~(target : Helpers.Target.t)
     (f : unit -> (v, s, d) Nx.t) =
   let _, place = off_host target in
   let found = ref [] in
-  let _ = lowered ~direct:true ~local:false ~place ~transposed:found (one f) in
+  let _ = lowered ~direct:true ~place ~transposed:found (one f) in
   List.map
     (Option.map (fun us -> own_kernels_of (Ops.sink (Array.to_list us))))
     !found

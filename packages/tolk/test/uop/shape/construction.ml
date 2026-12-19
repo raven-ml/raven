@@ -1173,6 +1173,14 @@ let calls =
                  Ops.call (Ops.custom_function "f" []) [ param [ 4 ] 1 Float32 ];
                ],
              Some [ 1 ] );
+           ( "a call of code that states its writes",
+             Ops.sink
+               [
+                 Ops.call
+                   (Ops.custom_function ~writes:[ 1 ] "f" [])
+                   [ param [ 4 ] 3 Float32; param [ 4 ] 1 Float32 ];
+               ],
+             Some [ 1 ] );
            ("a program", program ~params:[] [], None);
            ("a custom function", Ops.custom_function "f" [], None);
          ]
@@ -1196,6 +1204,12 @@ let calls =
              Ops.call (Ops.custom_function "f" []) [ half 0; half 4 ],
              1,
              false );
+           ( "a custom function that states it writes the other",
+             Ops.call
+               (Ops.custom_function ~writes:[ 0 ] "f" [])
+               [ half 0; half 4 ],
+             1,
+             true );
          ]
        in
        test

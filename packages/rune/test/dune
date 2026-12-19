@@ -25,7 +25,8 @@
   test_ranges
   test_range_folds
   test_spread
-  test_norm)
+  test_norm
+  test_linalg)
  (modules
   compose
   test_jit
@@ -50,9 +51,11 @@
   test_ranges
   test_range_folds
   test_spread
-  test_norm)
+  test_norm
+  test_linalg)
  (libraries
   nx
+  nx.cpu
   nx_array
   nx_array_support
   nx_kernel
@@ -86,7 +89,7 @@
  (name test_jit_remote)
  (modules test_jit_remote)
  (deps support/agent.exe)
- (libraries nx nx_array rig rig_remote_job rune rune_support windtrap))
+ (libraries nx nx_array rig rig_remote_job rune rune_support tolk windtrap))
 
 ; Opens this machine's first GPU, so it holds the lock GPU tests share.
 

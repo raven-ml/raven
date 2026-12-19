@@ -251,10 +251,8 @@ let norm_roundoff l =
 (* Loops
 
    A routine repeats its step in a loop on the graph's device
-   ({!Loop.repeat}), and on this process's host [eigh] and [svd] their sweeps
-   until they settle ({!Loop.until}).
-   A loop of no trip, or of values with no element, runs nothing and needs
-   none. *)
+   ({!Loop.repeat}). A loop of no trip, or of values with no element, runs
+   nothing and needs none. *)
 
 let repeat device n init step =
   let empty u = Shape.max_numel u = 0 in
@@ -494,17 +492,6 @@ let rounds ?(extra = 0) n dt =
   let _, mantissa = Dtype.finfo dt in
   sweeps n (mantissa + 1) extra * sweep n
 
-(* Whether the matrices a loop of sweeps carries have all settled: its first
-   carry, a flag of each matrix. *)
-let all = function
-  | settled :: _ ->
-      let running = Ops.cast (Ops.logical_not settled) Int32 in
-      let count =
-        Shape.rop running Op.Add (List.init (Shape.ndim settled) Fun.id)
-      in
-      Ops.eq count (Ops.int 0)
-  | [] -> invalid_arg "Lower_linalg.all"
-
 (* Singular values by one-sided Jacobi rotations
 
    The columns of [u], [r]'s leading square, are made orthogonal by rotating
@@ -521,17 +508,6 @@ let all = function
    rotations zeroed with those they had not. A [float64] 16 x 16 matrix of
    singular values [1] and [0.9], each repeated, took 13 sweeps to bring its
    values within [16 n u] of an eager [svd]'s without it, and 11 with it.
-
-   On a local device, as for [eigh], a loop runs one sweep a trip, at most
-   [sweeps] of them, until each matrix is settled: it holds NaN or an
-   infinity, or its last sweep left every element's value as it was, so that
-   the next would too. A pair's floor is relative to its columns, which other
-   pairs' rotations move, so no test before a sweep tells that it would rotate
-   nothing, and a flag of whether each round rotated would cost each round a
-   kernel of its own: a settled matrix takes one sweep more than it needed,
-   and is then kept as it is. Another device runs every sweep. The
-   convergence test that fails a matrix reads the cap's rounds, whatever the
-   sweeps taken.
 
    The interface's [g] sums three terms. The QRs of [a] and of the rotated
    columns give [q]s orthogonal to [k (2p + 10) u] an element. The rounds move
@@ -574,7 +550,7 @@ let converged ~tol ~noise u =
   let fails = Ops.cast (Ops.bitwise_not within) Int32 in
   Ops.eq (over_matrix Op.Add fails) (Ops.int 0)
 
-let svd device ~local ~complete a =
+let svd device ~complete a =
   let batch, m, n = matrix a in
   let num = Int.min m n and q_num = Int.max m n in
   let dt = dtype a in
@@ -615,26 +591,7 @@ let svd device ~local ~complete a =
   let r = Lower_real.scale r (Shape.expand (negate e) (Shape.shape r)) in
   let rounds = rounds ~extra:1 num dt in
   let y = Shape.cat ~axis:(rank - 2) r [ square num ] in
-  let trip _ = function
-    | [ settled; y ] ->
-        let y' = List.hd (repeat device (sweep num) [ y ] round) in
-        let moved = over_matrix Op.Max (Ops.cast (Ops.ne y y') Int32) in
-        let held = Shape.expand settled (Shape.shape y) in
-        [
-          Ops.bitwise_or settled (Ops.eq moved (Ops.int 0));
-          Ops.where held y y';
-        ]
-    | _ -> invalid_arg "Lower_linalg.svd"
-  in
-  let y =
-    if not local then List.hd (repeat device rounds [ y ] round)
-    else
-      let cap = sweeps num (snd (Dtype.finfo dt) + 1) 1 in
-      let settled = Ops.logical_not (finite a) in
-      match Loop.until device cap [ settled; y ] ~stop:all trip with
-      | [ _; y ] -> y
-      | _ -> invalid_arg "Lower_linalg.svd"
-  in
+  let y = List.hd (repeat device rounds [ y ] round) in
   let u = part y (rank - 2) 0 num in
   (* A matrix fails if it holds NaN or an infinity, or if its rotated columns
      are not orthogonal: once they are, each inner product is within the
@@ -693,43 +650,9 @@ let svd device ~local ~complete a =
    rotations zeroed with those they had not. Convergence then falls to a bit a
    sweep: a [float32] 5 x 5 matrix of eigenvalues -1, 1 and 2 took 13 sweeps
    to reach [4 n u], against its 8. The element left is within the roundoff
-   the sweeps reach.
+   the sweeps reach. *)
 
-   On a local device, whose work is this process's code, a loop runs one sweep
-   a trip, at most [sweeps] of them, until each matrix is settled: it holds
-   NaN or an infinity, or each element a sweep reads is within the floor. [x]
-   is symmetric only to its roundoff, so the test reads each pair's element
-   where the sweep reads it ([read]). A settled matrix's next sweep takes no
-   rotation, and it is kept as it is, since a sweep that rotates nothing still
-   changes the signs of zeros: its results are those of the sweeps it needed,
-   whatever its batch needs. Another device, a GPU or another machine's, runs
-   every sweep instead: the stop is read by this process, so each sweep would
-   wait for the device, and the sweeps past the settled ones change no value.
-   On a GPU another process computed on, that read took 0.9 ms a sweep. *)
-
-(* Whether a sweep of [n] positions reads the element at row [i] and column
-   [j] of each pair it meets, as against at row [j] and column [i]: the
-   positions hold their own index at a sweep's start, and round [r] meets
-   positions [k] and [n - 1 - k], reading the row of [k]. For an even [n],
-   position [0] holds index [0], and position [s > 0] index [(s - 1 - r) mod
-   (n - 1) + 1]: the pair of position [0] is read in its row, and the others
-   at [i] and [j] with [(j - i) mod (n - 1) = n - 1 - 2k], odd. For an odd [n],
-   position [s] holds index [(s - r) mod n], and [(j - i) mod n = n - 1 - 2k],
-   even. For four positions, the rounds read [(0, 3)], [(1, 2)], then [(0,
-   2)], [(3, 1)], then [(0, 1)], [(2, 3)]. *)
-let read n =
-  let i = row_index n and j = column_index n in
-  let modulo m = Ops.O.((j - i + int m) % int m) in
-  let off = Ops.ne i j and parity m = Ops.O.(modulo m % int 2) in
-  if n mod 2 = 1 then Ops.bitwise_and off (Ops.eq (parity n) (Ops.int 0))
-  else
-    let zero = Ops.int 0 in
-    Ops.bitwise_and off
-      (Ops.bitwise_or (Ops.eq i zero)
-         (Ops.bitwise_and (Ops.ne j zero)
-            (Ops.eq (parity (n - 1)) (Ops.int 1))))
-
-let eigh device ~local ~vectors a =
+let eigh device ~vectors a =
   let dt = dtype a in
   let batch, n, _ = matrix a in
   let r = Shape.ndim a in
@@ -768,29 +691,8 @@ let eigh device ~local ~vectors a =
     if vectors then [ Shape.expand (eye dt n n) (ints (batch @ [ n; n ])) ]
     else []
   in
-  let read = read n and finite = finite x in
-  let settled x =
-    let largest = over_matrix Op.Max (Ops.where read (abs x) (zero x)) in
-    Ops.bitwise_or (Ops.logical_not finite) (Ops.le largest floor)
-  in
-  let trip _ = function
-    | settled_before :: xv ->
-        let rotated = repeat device (sweep n) xv round in
-        let held u u' =
-          Ops.where (Shape.expand settled_before (Shape.shape u)) u u'
-        in
-        let xv = List.map2 held xv rotated in
-        Ops.bitwise_or settled_before (settled (List.hd xv)) :: xv
-    | [] -> invalid_arg "Lower_linalg.eigh"
-  in
-  let cap = sweeps n (snd (Dtype.finfo dt) + 1) 0 in
-  let rotated =
-    if not local then repeat device (rounds n dt) (x :: v) round
-    else
-      match Loop.until device cap (settled x :: x :: v) ~stop:all trip with
-      | _ :: rotated -> rotated
-      | [] -> invalid_arg "Lower_linalg.eigh"
-  in
+  let finite = finite x in
+  let rotated = repeat device (rounds n dt) (x :: v) round in
   (* A matrix fails if its read triangle holds NaN or an infinity, or if the
      sweeps leave it off the diagonal beyond the [n] units of roundoff of its
      norm they reach. *)
@@ -952,12 +854,104 @@ let solve_triangular device ~upper ~adjoint ~unit_diagonal a b =
     let none = Ops.eq (Shape.rop zeros Op.Add [ rank - 2 ]) (Ops.int 0) in
     defined (Shape.reshape none (ints (batch @ [ 1; 1 ]))) x
 
+(* nx.cpu's routines
+
+   A routine's code and its attributes, by [linalg_entry.h]. *)
+
+let upper t = if t = Nx_kernel.Upper then 4 else 0
+let complete f = if f = Nx_kernel.Complete then 32 else 0
+
+let coded : type d r. (d, r) P.linalg -> int * int = function
+  | Lu _ -> (0, 0)
+  | Cholesky { triangle; _ } -> (1, upper triangle)
+  | Qr { factors; _ } -> (2, complete factors)
+  | Solve_triangular { triangle; adjoint; unit_diagonal; _ } ->
+      let adjoint = if adjoint then 8 else 0 in
+      (3, upper triangle + adjoint + if unit_diagonal then 16 else 0)
+  | Eigh_values _ -> (4, 0)
+  | Eigh _ -> (4, 64)
+  | Svd_values _ -> (5, 0)
+  | Svd { factors; _ } -> (5, 64 + complete factors)
+  | Eig_values _ -> (6, 0)
+  | Eig _ -> (6, 64)
+
+(* The entry's address differs from one process to the next: a variable of the
+   program, so that a kernel kept on disk holds no address. *)
+let hosted ~device (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) ~results l =
+  let (P.Operands xs) = P.operands (P.Linalg l) in
+  let (P.Any a) = List.hd xs in
+  let shape = Nx.shape a and dt = Nx.dtype a in
+  let axis (P.Any x) = Nx.dim (-1) x in
+  let m = Nx.dim (-2) a and n = Nx.dim (-1) a in
+  let batch = Array.sub shape 0 (Array.length shape - 2) in
+  let matrices = Array.fold_left ( * ) 1 batch in
+  let r = match xs with [ _; b ] -> axis b | _ -> 0 in
+  let routine, attributes = coded l in
+  let address, digest = Nx_cpu.linalg_entry () in
+  let complex = D.is D.Complex dt in
+  let attributes =
+    attributes
+    + (if D.bits dt = if complex then 64 else 32 then 1 else 0)
+    + if complex then 2 else 0
+  in
+  (* An array of no element takes one: no kernel takes storage of none. *)
+  let numel dt s =
+    let extent = function Ops.Int n -> n | Sym _ -> assert false in
+    List.fold_left ( * ) 1 (List.map extent (Lower_arith.dims dt s))
+  in
+  let storage (dt, s) =
+    Ops.new_buffer device (Int.max 1 (numel dt s)) (Lower_arith.dtype dt)
+  in
+  let operand (P.Any x) =
+    let dt = D.Any (Nx.dtype x) and s = Nx.shape x in
+    if Array.mem 0 s then storage (dt, s)
+    else
+      Lower_arith.argument device
+        (Shape.reshape (node x) (ints [ numel dt s ]))
+  in
+  let arrays = List.map operand xs @ List.map storage results in
+  let given = List.length xs and last = List.length arrays in
+  let ran = Ops.new_buffer device 1 Int64 in
+  let entry =
+    let bound = Dtype.Value.of_int in
+    Shape.bind
+      (Ops.variable ~dtype:Int64 "nx_cpu_linalg" (bound 0) (bound max_int))
+      (bound address)
+  in
+  let pointers = List.init last (Printf.sprintf "(void *){%d}") in
+  let code =
+    Printf.sprintf
+      "*{%d} = ((int (*)(int, int, long long, long long, long long, long \
+       long, void *const *)){%d})(%d, %d, %d, %d, %d, %d, (void *[]){{%s}}); \
+       /* %s */"
+      last (last + 1) routine attributes matrices m n r
+      (String.concat ", " pointers)
+      digest
+  in
+  let writes = List.init (last + 1 - given) (( + ) given) in
+  let call = Ops.custom_function ~fmt:true ~writes code [] in
+  let kernel ps =
+    let argument p =
+      if Shape.is_variable p then p else Ops.index p [ Ops.int 0 ]
+    in
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~name:"nx_cpu_linalg" ~opts_to_apply:[] ())
+      [ Ops.call call (List.map argument ps) ]
+  in
+  let outs = Shape.custom_kernel (arrays @ [ ran; entry ]) kernel in
+  let result k (dt, s) =
+    let y = List.nth outs (given + k) in
+    let y = if Array.mem 0 s then part y 0 0 0 else y in
+    Shape.reshape y (Lower_arith.dims dt s)
+  in
+  (Array.of_list (List.mapi result results), List.nth outs last)
+
 (* Operations *)
 
 let real (type v s) name (dt : (v, s) D.t) =
   if D.is D.Complex dt then unlowered ("a complex " ^ name)
 
-let op ~device:d ~local (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) (type d r)
+let op ~device:d (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) (type d r)
     (l : (d, r) P.linalg) : Ops.t array =
   let operand name a =
     real name (Nx.dtype a);
@@ -971,12 +965,12 @@ let op ~device:d ~local (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) (type d r)
       let q, r = qr d ~complete:(factors = Complete) (operand "Qr" a) in
       [| q; r |]
   | Svd_values { a; _ } ->
-      [| (svd d ~local ~complete:false (operand "Svd_values" a)).(0) |]
+      [| (svd d ~complete:false (operand "Svd_values" a)).(0) |]
   | Svd { factors; a; _ } ->
-      svd d ~local ~complete:(factors = Complete) (operand "Svd" a)
+      svd d ~complete:(factors = Complete) (operand "Svd" a)
   | Eigh_values { a; _ } ->
-      eigh d ~local ~vectors:false (operand "Eigh_values" a)
-  | Eigh { a; _ } -> eigh d ~local ~vectors:true (operand "Eigh" a)
+      eigh d ~vectors:false (operand "Eigh_values" a)
+  | Eigh { a; _ } -> eigh d ~vectors:true (operand "Eigh" a)
   | Solve_triangular { triangle; adjoint; unit_diagonal; a; b } ->
       let a = operand "Solve_triangular" a in
       let b = operand "Solve_triangular" b in

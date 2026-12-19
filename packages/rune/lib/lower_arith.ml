@@ -598,6 +598,10 @@ let values (D.Any dt as d) b =
 let const d b s =
   List.map (fun c -> broadcast (Ops.const ~dtype:(dtype d) c) s) (values d b)
 
+let argument device u =
+  Ops.contiguous
+    (if Option.is_none (Ops.device u) then Ops.copy_to_device u device else u)
+
 let fill dt x = values (D.Any dt) (P.bits dt x)
 
 let coord s a =

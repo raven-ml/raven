@@ -1085,18 +1085,13 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Reference:** `mixin/op.py:1856` (`svd`: `4 num` rounds of one-sided Jacobi
   rotations over a round-robin pairing, the singular values sorted by
   `sort`, `U`'s columns divided by them).
-- **Raven:** `lower_linalg.ml` (`sweeps`, `rounds`, `converged`, `svd`),
-  `loop.ml` (`until`).
+- **Raven:** `lower_linalg.ml` (`sweeps`, `rounds`, `converged`, `svd`).
 - **Differs:**
   - the rotations act on the `r` of the operand's QR (L2), scaled by the
     power of two of its largest magnitude, which the values take back;
   - they run `⌈p (⌈log2 num⌉ + 1) / 10⌉` sweeps of `num - 1` rounds (`num` for
     an odd `num`), `p` the dtype's precision; tinygrad's `4 num` rounds are
-    about four sweeps, and the sweeps needed grow with `num`. On a device
-    whose work is this process's code (`Rig.runs_on_host`) they stop, one
-    sweep a trip of a tolk loop that stops on a flag, once a sweep of each
-    matrix has changed none of its elements' values, the matrix then kept
-    as it is, or before the first where it holds NaN or an infinity;
+    about four sweeps, and the sweeps needed grow with `num`;
   - a pair whose inner product is within the roundoff of the product of its
     norms takes no rotation;
   - `u`'s columns are the reflections that triangularize the sorted rotated
@@ -1115,8 +1110,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Pinned by:** `Lower_linalg › svd › u diag s vh reconstructs a`, `› a
   matrix with an infinity is NaN`, `› graded and repeated spectra converge`,
   `› squares past the dtype's range`, `› a zero singular value is +0`,
-  `› each matrix's results are its own, bit for bit`; `Lower_linalg ›
-  stopping early gives the full count's values`.
+  `› each matrix's results are its own, bit for bit`.
 
 ### L4. Cholesky
 
@@ -1244,25 +1238,17 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 ### L8. Eigenvalues by two-sided Jacobi rotations
 
 - **Reference:** none.
-- **Raven:** `lower_linalg.ml` (`eigh`, `read`, `tangents`, `rotations`,
-  `rotate`, `sweeps`, `norm_roundoff`, `diagonal_within`, `order`),
-  `loop.ml` (`until`).
+- **Raven:** `lower_linalg.ml` (`eigh`, `tangents`, `rotations`, `rotate`,
+  `sweeps`, `norm_roundoff`, `diagonal_within`, `order`).
 - **No source:** the symmetric matrix the lower triangle names, the upper one
   never read, divided by the power of two of its largest magnitude, which
   the eigenvalues take back. A round rotates the pairs of a round-robin
   pairing, rows and columns, each by the angle that zeroes its off-diagonal
   element; an element within `u ‖a‖_F` takes none. It runs
   `⌈p ⌈log₂ n⌉ / 10⌉` sweeps of `n - 1` rounds (`n` for an odd `n`), `p`
-  the dtype's precision, and `v` accumulates the rotations. On a device
-  whose work is this process's code (`Rig.runs_on_host`) the sweeps run one
-  a trip of a tolk loop that stops on a flag: a matrix stops before a sweep
-  where it holds NaN or an infinity, or where each element the sweep's
-  pairs read, in the orientation they read it, is within `u ‖a‖_F`, so that
-  the sweep would rotate nothing; it is then kept as it is, and the loop
-  stops once every matrix has. Elsewhere every sweep runs, as the flag
-  would make each wait for the device. The eigenvalues are the
-  diagonal in a stable ascending order, `v`'s columns in the same order. A
-  matrix whose read triangle holds NaN or an infinity, or whose off-diagonal
+  the dtype's precision, and `v` accumulates the rotations. The
+  eigenvalues are the diagonal in a stable ascending order, `v`'s columns in
+  the same order. A matrix whose read triangle holds NaN or an infinity, or whose off-diagonal
   norm after the sweeps exceeds `16 n u ‖a‖_F`, is NaN in every result. A
   complex matrix is refused, and the program runs uncompiled.
 - **nx:** `nx_kernel.mli`, `eigh`: ascending eigenvalues, orthonormal `v`,
@@ -1274,10 +1260,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   upper triangle is garbage, `› NaN in the lower triangle is NaN`, `› norms
   past the dtype's range, and subnormals`, `› graded, clustered, dominant
   and Gram spectra converge`, `› each matrix's results are its own, bit for
-  bit`, `› compiled in a scan's step`; `Lower_linalg › stopping early gives
-  the full count's values`, `› Nx's values alone compiled are eager's`;
-  `Rune.jit over several devices › loops › eigenvalues and singular values
-  of matrices that stop apart`.
+  bit`, `› compiled in a scan's step`; `Lower_linalg › Nx's values alone
+  compiled are eager's`.
 
 ### L9. Block scales multiply each element in the accumulator
 
@@ -1474,3 +1458,23 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   blocks of columns holds rune's bound against the composition's` and `› a
   kernel's instructions do not
   grow with its head`; the rows above.
+
+### L12. On the process's own host a matrix routine is nx's
+
+- **Reference:** `mixin/op.py:1838`, `:1856` (`qr` and `svd`, composed on every
+  device).
+- **Raven:** `lower_linalg.ml` (`hosted`); `compile.ml` (its `Linalg` case).
+- **Differs:** on a device whose work is this process's code
+  (`Rig.runs_on_host`), every routine is one kernel that calls nx.cpu's at its
+  address, over the whole batch, at every dtype nx.cpu takes. L2 to L6 and L8
+  hold on the other devices: a GPU, or another machine's host, which holds no
+  such address. The address is a variable of the program, and the kernel's
+  source holds the digest of the entry's header, so that a kernel kept on disk
+  serves another process and is compiled again where the entry changes. The
+  entry answers whether memory ran out, a check of the program.
+- **nx:** `nx_kernel.mli`, the matrix routines.
+- **Class:** exact.
+- **Reason:** (b).
+- **Pinned by:** `Linalg › *`; `Rune.jit on another machine's host › a matrix
+  routine is the lowering's, not this process's`; `Rune.jit over several devices
+  › loops › eigenvalues and singular values of matrices that stop apart`.

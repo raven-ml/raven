@@ -708,12 +708,15 @@ let call_info : Ops.call_info codec =
   |> finish
 
 let custom_function : Ops.custom_function codec =
-  let make name dtype fmt : Ops.custom_function = { name; dtype; fmt } in
+  let make name dtype fmt writes : Ops.custom_function =
+    { name; dtype; fmt; writes }
+  in
   let get (f : Ops.custom_function -> _) = f in
   record "CustomFunction" make
   |> field "name" str (get (fun f -> f.name))
   |> field "dtype" ~default:Dtype.Void dtype (get (fun f -> f.dtype))
   |> field "fmt" ~default:false bool (get (fun f -> f.fmt))
+  |> field "writes" ~default:None (option (list int)) (get (fun f -> f.writes))
   |> finish
 
 let wmma : Ops.wmma codec =

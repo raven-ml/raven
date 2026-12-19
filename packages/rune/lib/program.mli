@@ -530,6 +530,10 @@ val make :
 (** [make ~owner ~params eqns ~outputs ~adds ~slots] is the program of the
     equations [eqns], in order. *)
 
+val result_forms : t -> by:string -> 'r Nx.Prim.t -> form list
+(** [result_forms p ~by op] is the form of each result of [op], an operation
+    of [p], in position order, as eager computation gives them. *)
+
 val sums : t list -> addition array * form array * int array list
 (** [sums ps] is [(adds, forms, feeds)], the sums of a loop of the programs
     [ps]. [adds] holds each sum's first addition, in the order [ps] first thread

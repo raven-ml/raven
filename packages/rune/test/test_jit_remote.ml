@@ -6,8 +6,9 @@
 (* Rune.jit on another machine's host: its programs run there and give eager
    computation's bits on this process's host; a program runs on one machine, and
    one over several raises at the call; a search times its candidates there;
-   half casts give eager's bits. The other machine is rig's test agent, a real
-   process on the loopback (Remote_job). *)
+   half casts give eager's bits; a matrix routine is compiled code, not a call
+   of this process's. The other machine is rig's test agent, a real process on
+   the loopback (Remote_job). *)
 
 open Windtrap
 
@@ -179,6 +180,30 @@ let narrows_any =
     (half_bits (Nx.cast Nx.float16 x))
     (half_bits (Nx.place Nx.Host.on far))
 
+(* Matrix routines
+
+   nx's own routine is code of this process, at an address another machine's
+   host does not hold: the kernels there are the lowering's. *)
+
+let factors () =
+  Rune_support.Compiled.here ();
+  let module R = (val set ()) in
+  let a = Nx.create Nx.float64 [| 2; 2 |] [| 4.; 2.; 2.; 5. |] in
+  let far, kernels =
+    Tolk.Realize.kernels (fun () ->
+        Rune.jit' (fun a -> Nx.cholesky a) (Nx.place R.on a))
+  in
+  let name (k : Tolk.Realize.kernel) =
+    match Tolk.Ops.arg k.ast with Kernel i -> i.name | _ -> ""
+  in
+  let names = List.map name kernels in
+  is_true ~msg:"compiled there" (names <> []);
+  is_false ~msg:"nx's entry" (List.mem "nx_cpu_linalg" names);
+  equal
+    (array (float 1e-12))
+    [| 2.; 0.; 1.; 2. |]
+    (Nx.to_array (Nx.place Nx.Host.on far))
+
 (* Machines
 
    A compiled program runs on one machine: a set of this machine's host and
@@ -235,6 +260,7 @@ let () =
                on_one_machine;
            ];
          test "a search on another machine's host gives eager's bits" searches;
+         test "a matrix routine is the lowering's, not this process's" factors;
          group "half casts give eager's bits"
            [
              test "every half widens to float32" widens_to_float32;

@@ -1097,7 +1097,7 @@ let baselines () =
     4,096 aligned tokens of 256 features, eager: at most 2^1
     4,096 aligned tokens of 256 features, compiled: at most 2^3
     4,096 overwrites across their key, eager: at most 2^13
-    4,096 overwrites across their key, compiled: at most 2^5
+    4,096 overwrites across their key, compiled: at most 2^4
     64 tokens decaying past 1e4, eager: at most 2^0
     64 tokens decaying past 1e4, compiled: at most 2^-1
     |}

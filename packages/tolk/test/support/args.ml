@@ -427,16 +427,18 @@ let kinds =
     program;
     Kind
       {
-        draw = Gen.triple a_string a_dtype Gen.bool;
+        draw = Gen.quad a_string a_dtype Gen.bool (Gen.option slots);
         fields =
           [
-            field "custom.name" a_string (fun (_, d, f) s -> (s, d, f));
-            field "custom.dtype" a_dtype (fun (s, _, f) d -> (s, d, f));
-            field "custom.fmt" Gen.bool (fun (s, d, _) f -> (s, d, f));
+            field "custom.name" a_string (fun (_, d, f, w) s -> (s, d, f, w));
+            field "custom.dtype" a_dtype (fun (s, _, f, w) d -> (s, d, f, w));
+            field "custom.fmt" Gen.bool (fun (s, d, _, w) f -> (s, d, f, w));
+            field "custom.writes" (Gen.option slots) (fun (s, d, f, _) w ->
+                (s, d, f, w));
           ];
         node =
-          (fun (name, dtype, fmt) ->
-            Ops.call (Ops.custom_function ~dtype ~fmt name []) [ x ]);
+          (fun (name, dtype, fmt, writes) ->
+            Ops.call (Ops.custom_function ~dtype ~fmt ?writes name []) [ x ]);
       };
     call;
     wmma;

@@ -3507,6 +3507,8 @@ let rec written_params body =
          kernel holds its stores and calls. *)
       List.iter entry (src body);
       shown ()
+  | Op.Custom_function -> (
+      match arg body with Custom_function f -> f.writes | _ -> None)
   | Op.Store ->
       add (nth body 0);
       shown ()

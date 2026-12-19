@@ -1134,74 +1134,6 @@ let svd_alone (R (name, dt, _), ((ka, kb), (n, seed))) =
   equal ~msg:"vh" (array int64) (bits vh) (bits vh');
   equal ~msg:"values alone" (array int64) (bits values) (bits values')
 
-(* Stopping changes no value: on the host each matrix stops once its sweeps
-   settle, and its values, [-0] equal to [+0], are those of the full count of
-   sweeps a device whose work is not this process's code runs. Of a batch of
-   two matrices of {!symmetric}'s kinds, each read whole for the SVD. *)
-(* The results in two graphs, flattened in turn: those of the factors, and the
-   values alone. Each graph's results read [a] and [b], which share no
-   intermediate value, and none reads another's result. *)
-let stop_ops dt a b =
-  let factors () =
-    let w, v = linalg (Eigh { dtype = dt; a }) in
-    let s, u, vh = linalg (Svd { dtype = dt; factors = Reduced; a = b }) in
-    Nx.concatenate ~axis:0 (List.map Nx.flatten [ w; v; s; u; vh ])
-  in
-  let values () =
-    Nx.concatenate ~axis:0
-      (List.map Nx.flatten
-         [
-           linalg (Eigh_values { dtype = dt; a });
-           linalg (Svd_values { dtype = dt; a = b });
-         ])
-  in
-  (factors, values)
-
-let stop_graphs (R (_, dt, _), (_, (n, _))) =
-  let factors, values = stop_ops dt (zeros ~b:2 dt n) (zeros ~b:2 dt n) in
-  [ Lowered.One factors; Lowered.One values ]
-
-let stop_law (R (name, dt, _), ((ka, kb), (n, seed))) =
-  cover name true;
-  cover "a settled matrix beside one that rotates"
-    (ka = Diagonal && kb <> Diagonal);
-  cover "a matrix that fails" (ka = Nan || ka = Infinite);
-  cover "an odd size" (n mod 2 = 1);
-  let st = Random.State.make [| seed |] in
-  let x = symmetric st ka n and y = symmetric st kb n in
-  let full l =
-    Array.init (n * n) (fun e ->
-        let i = e / n and j = e mod n in
-        l.((max i j * n) + min i j))
-  in
-  let a = Nx.create dt [| 2; n; n |] (Array.append x y) in
-  let b = Nx.create dt [| 2; n; n |] (Array.append (full x) (full y)) in
-  let value v =
-    Int64.bits_of_float (if Float.is_nan v then Float.nan else v +. 0.)
-  in
-  let factors, values = stop_ops dt a b in
-  let parts lens x =
-    let at = ref 0 in
-    List.map
-      (fun len ->
-        let p = Array.sub x !at len in
-        at := !at + len;
-        Array.map value p)
-      lens
-  in
-  let same msgs lens f =
-    let fixed = Lowered.run ~local:false f and stopped = Lowered.run f in
-    List.iter2
-      (fun msg (f, s) -> equal ~msg (array int64) f s)
-      msgs
-      (List.combine (parts lens fixed) (parts lens stopped))
-  in
-  same
-    [ "w"; "v"; "s"; "u"; "vh" ]
-    [ 2 * n; 2 * n * n; 2 * n; 2 * n * n; 2 * n * n ]
-    factors;
-  same [ "eigenvalues alone"; "singular values alone" ] [ 2 * n; 2 * n ] values
-
 (* A compiled [Nx.eigvalsh] in a scan's step, its loop of sweeps inside the
    scan's loop of steps: each step's values are eager's within the bound, for
    matrices that need different numbers of sweeps. *)
@@ -1355,10 +1287,6 @@ let () =
              test "compiled for 32 rows of float64 gives eager's eigenvalues"
                eigh_32;
            ];
-         prop "stopping early gives the full count's values" ~count:6
-           ~examples:eigh_pair_examples eigh_pairs
-           (Lowered.primed ~local:false stop_graphs eigh_pair_examples
-              (Lowered.primed stop_graphs eigh_pair_examples stop_law));
          law "Nx's values alone compiled are eager's" ~count:6
            ~graphs:(fun _ -> [])
            (square @ general) values_law;

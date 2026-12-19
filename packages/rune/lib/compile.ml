@@ -1898,13 +1898,23 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
                 Ops.Tbl.replace st.dsts (unshaped y)
                   { buf; filled; into = filled };
               [| y |]
+        | Linalg l when Rig.runs_on_host rig ->
+            let results =
+              List.map
+                (fun (F f) ->
+                  (D.Any f.dtype, Iarray.to_array (L.shape f.layout)))
+                (result_forms env.p ~by:"Rune" op)
+            in
+            let ys, first = Lower_linalg.hosted ~device read ~results l in
+            let fail _ _ = Out_of_memory in
+            let rig = if st.split then Some rig else None in
+            note ~home:st.device cs
+              { shape = [| 1 |]; first; data = []; fail; rig };
+            ys
         | _ -> (
             let ys =
               let renderer = lazy (Engine.renderer rig) in
-              let local = Rig.runs_on_host rig in
-              match
-                Lower.op ?dst ~changes ~renderer ~device ~host ~local read op
-              with
+              match Lower.op ?dst ~changes ~renderer ~device ~host read op with
               | ys -> ys
               | exception Arith.Unlowered why -> decline "%s" why
             in

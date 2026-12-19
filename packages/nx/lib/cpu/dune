@@ -53,6 +53,11 @@
 ; which depends on the installed file, in this workspace and from an
 ; installed nx alike.
 
+(rule
+ (with-stdout-to
+  linalg_digest.ml
+  (run %{ocaml} %{dep:probe/digest.ml} %{dep:linalg_entry.h})))
+
 (install
  (section lib)
  (package nx)

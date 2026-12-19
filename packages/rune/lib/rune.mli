@@ -2139,7 +2139,11 @@ val jit :
     a row within its length may make that row's [o] a NaN, where nx.cpu's eager
     result is finite; the derivatives make it one.
 
-    {b Matrices.} A routine computes each matrix of a [float32] or [float64]
+    {b Matrices.} On this process's host and its software devices a routine is
+    nx's own, at every dtype it takes: its results have eager computation's bits
+    and {!Nx_cpu}'s bounds, and a call for which memory runs out raises
+    [Out_of_memory] as its checks raise. On any other device, a GPU or another
+    machine's, a routine computes each matrix of a [float32] or [float64]
     operand, of [m] rows, [n] columns and [k = min m n], to first order in [u]
     barring overflow and underflow. [|·|] is elementwise and [‖·‖_F] the
     Frobenius norm. [a] is the matrix read, symmetric from its triangle for
@@ -2148,8 +2152,8 @@ val jit :
     its diagonal under [unit_diagonal]. [P] is {!Nx.lu}'s permutation, its
     rule applied to the computed columns. For [b]
     the dtype's bits of precision, [R] is the rounds of rotations: [S] sweeps of
-    [k - 1] rounds for an even [k] or [k] for an odd one, at most [S] on this
-    process's host and its software devices, and [0] for [k < 2], where
+    [k - 1] rounds for an even [k] or [k] for an odd one, and [0] for [k < 2],
+    where
     [S = ⌈b ⌈log₂ k⌉ / 10⌉] for {!Nx.eigh} and
     [S = ⌈b (⌈log₂ k⌉ + 1) / 10⌉] for {!Nx.svd}:
 
@@ -2177,13 +2181,7 @@ val jit :
     [p > k]. {!Nx.cholesky}'s [Upper]
     factor is the transpose of [Lower]'s, bit for bit, and {!Nx.qr}'s [r] has a
     diagonal of either sign. A matrix that holds NaN or an infinity, or whose
-    iteration does not converge, makes only its own results NaN. On this
-    process's host and its software devices, {!Nx.eigh} and {!Nx.eigvalsh} stop
-    a matrix's sweeps once the next would rotate nothing, and {!Nx.svd} and
-    {!Nx.svdvals} once a sweep has changed nothing; over several software
-    devices one device's sweeps then run after another's. On any other
-    device, a GPU or another machine's, every sweep runs, giving the same
-    values, and the call does not wait for them.
+    iteration does not converge, makes only its own results NaN.
 
     {b Fourier transforms.} A transform [ŷ] of [N] points in all, before
     [norm]'s scaling, which rounds once more, has [‖ŷ - y‖₂ <= ε u √N ‖x‖₂] for

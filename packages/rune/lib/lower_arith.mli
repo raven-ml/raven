@@ -70,6 +70,11 @@ val of_parts : Nx_array.Dtype.any -> Ops.t list -> Ops.t
     Raises [Invalid_argument] unless [us] is one node, or two for a complex
     [dt]. *)
 
+val argument : Ops.device -> Ops.t -> Ops.t
+(** [argument device u] is [u] as a kernel of its own on [device] reads it
+    ({!Tolk.Shape.custom_kernel}): where it lies, or stored first where it lies
+    nowhere, as a constant does. *)
+
 val fill : ('v, 's) Nx_array.Dtype.t -> 'v -> Dtype.const list
 (** [fill dt x] is the element [x] of [dt] as the constant of each of its
     {!parts}. Each holds the bits {!Nx_kernel.Prog.bits} gives [x], as for a

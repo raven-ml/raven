@@ -11423,3 +11423,22 @@ D466.
   `accumulators of 3, 5, 6 and 7 lanes side by side hold each lane's greatest
   value, of` (every case); rune's bench rows `Jit/max-float32-of-8x3x224x224`,
   `Jit/top-k-4-of-512x32` and `Attention/jit-f32-decode-8x4096x64`.
+
+## D516. A call of outside code may state the arguments it writes
+
+- **tinygrad:** `uop/ops.py` `CustomFunction`, the argument of a
+  `CUSTOM_FUNCTION`, which holds a name, a type and `fmt`, and
+  `UOp.custom_kernel`, which orders every argument after its kernel.
+- **tolk:** `Ops.custom_function`'s `writes`; `Shape.written_params`.
+- **Differs:** `writes` gives the positions of the arguments the code writes,
+  and a call of it only reads the others: its kernel reads them where they lie,
+  in views of storage other kernels read too, and only the written ones are
+  ordered after it. The positions are part of the node's key. Without `writes`
+  every argument is taken as written, as tinygrad orders them.
+- **Reason:** (b): rune's `Lower_linalg.hosted` calls nx.cpu's matrix routines
+  on operands it must not write. Taken as written, each operand needs a copy of
+  its own first.
+- **Pinned by:** the `Shape` suite's `written_params is the slots a body writes,
+  or None where it does not show them › a call of code that states its writes`
+  and `reads_storage_written holds of an argument only read, whose storage
+  another writes`; rune's `Linalg › inside › a routine over its own operand`.

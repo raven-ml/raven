@@ -188,7 +188,13 @@ type wmma = {
   upcast_axes : (wmma_axis list * wmma_axis list * wmma_axis list) option;
 }
 
-type custom_function = { name : string; dtype : Dtype.t; fmt : bool }
+type custom_function = {
+  name : string;
+  dtype : Dtype.t;
+  fmt : bool;
+  writes : int list option;
+}
+
 type call_info = {
   name : string option;
   precompile : bool;
@@ -348,6 +354,7 @@ let equal_bufferize_opts (b0 : bufferize_opts) (b1 : bufferize_opts) =
 let equal_custom_function (f0 : custom_function) (f1 : custom_function) =
   String.equal f0.name f1.name && Dtype.equal f0.dtype f1.dtype
   && Bool.equal f0.fmt f1.fmt
+  && Option.equal (List.equal Int.equal) f0.writes f1.writes
 
 let equal_call_info (c0 : call_info) (c1 : call_info) =
   Option.equal String.equal c0.name c1.name
@@ -1872,11 +1879,12 @@ let add_arg node_key b = function
       add_list (fun b u -> Buffer.add_string b (node_key u)) b params;
       List.iter (add_list add_int b) [ globals; outs; ins ];
       add_str b (Helpers.Target.key target)
-  | Custom_function { name; dtype; fmt } ->
+  | Custom_function { name; dtype; fmt; writes } ->
       Buffer.add_char b 'F';
       add_str b name;
       add_dtype b dtype;
-      add_bool b fmt
+      add_bool b fmt;
+      add_option (add_list add_int) b writes
   | Call { name; precompile; inline; loop; write = _ } ->
       Buffer.add_char b 'L';
       add_option add_str b name;
@@ -4954,8 +4962,8 @@ let gate_kernel_sink u =
 let opaque_call_bodies =
   Op.Set.of_list Op.[ Sink; Program; Linear; Store; Custom_function ]
 
-let custom_function ?(dtype = Dtype.Void) ?(shape = []) ?(fmt = false) name
-    args =
+let custom_function ?(dtype = Dtype.Void) ?(shape = []) ?(fmt = false)
+    ?writes name args =
   let shape_src =
     if Dtype.equal dtype Dtype.Void then []
     else
@@ -4964,7 +4972,7 @@ let custom_function ?(dtype = Dtype.Void) ?(shape = []) ?(fmt = false) name
       | ns -> [ v Op.Stack ~src:ns ]
   in
   v Op.Custom_function ~src:(shape_src @ args)
-    ~arg:(Custom_function { name; dtype; fmt })
+    ~arg:(Custom_function { name; dtype; fmt; writes })
 
 let call ?name ?(precompile = false) ?(inline = false) body args =
   if not (Op.Set.mem body.op opaque_call_bodies) then

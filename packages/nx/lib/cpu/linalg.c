@@ -40,11 +40,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <caml/alloc.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
 #include <caml/mlvalues.h>
 
 #include "cpu.h"
+#include "linalg_entry.h"
 #include "nx_kinds.h"
 
 /* The most columns of a recursive routine's leaf; the columns of the
@@ -411,9 +413,6 @@ static void *room(arena *s, int64_t bytes) {
   s->n = s->p ? bytes : 0;
   return s->p;
 }
-
-/* The routines. */
-enum { LU, CHOLESKY, QR, SOLVE_TRIANGULAR, EIGH, SVD, EIG };
 
 /* A triangular solve: x ← t⁻¹ x for the triangle t, its diagonal read
    or taken as ones; or x ← x l⁻ᴴ for the lower l. */
@@ -901,19 +900,63 @@ static int expected(const call *c, int k) {
   return c->dt;
 }
 
+/* Sets [c]'s counts of operands and results, its routine, [vectors] and
+   dtype set, and its elements' width. */
+static void arity(call *c) {
+  int more = c->vectors || c->routine == QR;
+  c->nops = 1 + (c->routine == SOLVE_TRIANGULAR);
+  c->nres = c->routine == LU || (c->routine == SVD && more) ? 3 : 1 + more;
+  c->w = nx_cpu_width(c->dt);
+}
+
+/* The bytes [c]'s work touches into [bytes], and its cost. */
+static double priced(const call *c, int64_t *bytes) {
+  int cplx = c->dt == NX_COMPLEX64 || c->dt == NX_COMPLEX128;
+  double matrix = iterates(c->routine) ? ITERATES_MATRIX : SOLVES_MATRIX;
+  *bytes = c->matrices * c->m * (c->n + c->r) * c->w;
+  return work_cost(factor_of(c->routine), (double)*bytes,
+                   (cplx ? 4 : 1) * (double)c->matrices * flops(c)) +
+         (double)c->matrices * matrix;
+}
+
+/* Computes [c], all but its work's sharing set, its work priced as priced
+   does. Answers 0 if an allocation failed. */
+static int compute(call *c, int64_t bytes, double cost) {
+  c->two_from = two_stage_from;
+  c->scratch = scratch(c);
+  int64_t busy = 1 + (c->r ? c->r : c->n) / BATCH_COLUMNS;
+  int whole = c->matrices <= busy && c->matrices < nx_cpu_threads(bytes, cost);
+  c->per = whole ? c->matrices : 1;
+  int cores = rig_pool_cores();
+  c->packs = calloc((size_t)cores, sizeof(arena));
+  c->copies = calloc((size_t)cores, sizeof(arena));
+  c->failed = c->packs == NULL || c->copies == NULL;
+  if (!c->failed) {
+    for (int i = 0; i < cores; i++) {
+      c->packs[i].copy = &c->copies[i];
+      c->packs[i].factor = c->copies[i].factor = factor_of(c->routine);
+      if (whole) c->packs[i].workers = c->packs;
+    }
+    if (c->matrices > 0)
+      nx_cpu_job(c->matrices / c->per, bytes, cost, matrices, c);
+    for (int i = 0; i < cores; i++) {
+      free(c->packs[i].p);
+      free(c->copies[i].p);
+    }
+  }
+  free(c->packs);
+  free(c->copies);
+  return !c->failed;
+}
+
 /* Runs [c], its routine and attributes set, on [arrays], its operands then
    its results. The caller roots the arrays: they are read before nx_read,
    which may run OCaml code. */
 static value run(call c, const value *arrays) {
   int solve = c.routine == SOLVE_TRIANGULAR;
-  c.nops = 1 + solve;
-  c.nres = c.routine == LU || (c.routine == SVD && c.vectors) ? 3
-           : c.routine == QR || ((c.routine == EIGH || c.routine == EIG) &&
-                                 c.vectors)
-               ? 2
-               : 1;
   c.dt = nx_array_dtype(arrays[0]);
   if (!takes(c.dt)) return Val_int(NX_DTYPE);
+  arity(&c);
   int64_t x[2 * NX_MAX_RANK], z[2 * NX_MAX_RANK], y[3][NX_MAX_RANK], off;
   int ranks[3];
   int xr = nx_array_layout(arrays[0], x, &off);
@@ -940,49 +983,55 @@ static value run(call c, const value *arrays) {
   int e = nx_read(n, in, a);
   if (e) return Val_int(e);
   c.a = a;
-  c.w = nx_cpu_width(c.dt);
-  c.two_from = two_stage_from;
-  c.scratch = scratch(&c);
-  int cplx = c.dt == NX_COMPLEX64 || c.dt == NX_COMPLEX128;
-  int64_t bytes = c.matrices * c.m * (c.n + c.r) * c.w;
-  double factor = factor_of(c.routine);
-  double matrix = iterates(c.routine) ? ITERATES_MATRIX : SOLVES_MATRIX;
-  double cost = work_cost(factor, (double)bytes,
-                          (cplx ? 4 : 1) * (double)c.matrices * flops(&c)) +
-                (double)c.matrices * matrix;
+  int64_t bytes;
+  double cost = priced(&c, &bytes);
   int released = nx_cpu_release(cost, n, a);
-  int64_t busy = 1 + (solve ? c.r : c.n) / BATCH_COLUMNS;
-  int whole = c.matrices <= busy && c.matrices < nx_cpu_threads(bytes, cost);
-  c.per = whole ? c.matrices : 1;
-  int cores = rig_pool_cores();
-  c.packs = calloc((size_t)cores, sizeof(arena));
-  c.copies = calloc((size_t)cores, sizeof(arena));
-  if (c.packs == NULL || c.copies == NULL) {
-    free(c.packs);
-    free(c.copies);
-    nx_cpu_reacquire(released);
-    nx_done(n, a);
-    caml_raise_out_of_memory();
-  }
-  for (int i = 0; i < cores; i++) {
-    c.packs[i].copy = &c.copies[i];
-    c.packs[i].factor = c.copies[i].factor = factor;
-    if (whole) c.packs[i].workers = c.packs;
-  }
-  if (c.matrices > 0) {
-    int64_t units = c.matrices / c.per;
-    nx_cpu_job(units, bytes, cost, matrices, &c);
-  }
-  for (int i = 0; i < cores; i++) {
-    free(c.packs[i].p);
-    free(c.copies[i].p);
-  }
-  free(c.packs);
-  free(c.copies);
+  int ok = compute(&c, bytes, cost);
   nx_cpu_reacquire(released);
   nx_done(n, a);
-  if (c.failed) caml_raise_out_of_memory();
+  if (!ok) caml_raise_out_of_memory();
   return Val_int(NX_OK);
+}
+
+int nx_cpu_linalg(int routine, int attributes, long long matrices,
+                  long long m, long long n, long long r,
+                  void *const *arrays) {
+  static const int dts[] = {NX_FLOAT64, NX_FLOAT32, NX_COMPLEX128,
+                            NX_COMPLEX64};
+  call c = {.routine = routine,
+            .dt = dts[attributes & (ENTRY_SINGLE | ENTRY_COMPLEX)],
+            .upper = (attributes & ENTRY_UPPER) != 0,
+            .adjoint = (attributes & ENTRY_ADJOINT) != 0,
+            .unit = (attributes & ENTRY_UNIT) != 0,
+            .complete = (attributes & ENTRY_COMPLETE) != 0,
+            .vectors = (attributes & ENTRY_VECTORS) != 0,
+            .batch = 1, .m = m, .n = n, .r = r, .matrices = matrices};
+  arity(&c);
+  int64_t x[] = {matrices, m, n}, z[] = {matrices, n, r}, y[3][NX_MAX_RANK];
+  int ranks[3];
+  results(&c, x, 3, z, 3, y, ranks);
+  nx_array a[ARRAYS];
+  for (int k = 0; k < c.nops + c.nres; k++) {
+    int j = k - c.nops, dt = expected(&c, k), rank = j < 0 ? 3 : ranks[j];
+    const int64_t *s = j >= 0 ? y[j] : k == 0 ? x : z;
+    a[k] = (nx_array){.base = arrays[k], .dtype = dt, .rank = rank,
+                      .bits = 8 * nx_cpu_width(dt)};
+    int64_t step = 1;
+    for (int i = rank - 1; i >= 0; i--) {
+      a[k].dim[i] = s[i];
+      a[k].dim[rank + i] = step;
+      step *= s[i];
+    }
+  }
+  c.a = a;
+  int64_t bytes;
+  double cost = priced(&c, &bytes);
+  return compute(&c, bytes, cost);
+}
+
+value nx_cpu_linalg_address(value unit) {
+  (void)unit;
+  return caml_copy_nativeint((intnat)nx_cpu_linalg);
 }
 
 value nx_cpu_cholesky(value triangle, value dst, value a) {

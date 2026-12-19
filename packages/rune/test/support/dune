@@ -40,7 +40,12 @@
   movements
   epilogues
   rows
-  searched_scans)
+  searched_scans
+  entry)
+ (foreign_stubs
+  (language c)
+  (include_dirs ../../../nx/lib/cpu)
+  (names entry_stubs))
  (libraries
   nx
   nx_array

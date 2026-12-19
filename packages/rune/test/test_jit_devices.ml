@@ -859,12 +859,11 @@ let grads set rows =
 (* Eigenvalues
 
    [Nx.eigvalsh] and [Nx.svdvals] of a batch of symmetric 6 x 6 matrices cut
-   along the batch: a diagonal matrix, which takes no sweep, one with NaN, and
-   uniform and graded ones, which take several, so that each device's sweeps
-   stop apart. The values lie where eager's do, each within the bound rune.mli
-   states, the eigenvalues [γ(16 (R + n)) ‖a‖_F] with [R] at most 8 sweeps of
-   5 rounds, and eager's own [γ(16 n) ‖a‖_F]; the failing matrix's alone are
-   NaN. *)
+   along the batch: a diagonal matrix, one with NaN, and uniform and graded
+   ones, whose iterations stop apart. The values lie where eager's do, each
+   within the bound rune.mli states, the eigenvalues [γ(16 (R + n)) ‖a‖_F]
+   with [R] at most 8 sweeps of 5 rounds, and eager's own [γ(16 n) ‖a‖_F];
+   the failing matrix's alone are NaN. *)
 let eigh_batch set =
   let n = 6 in
   let entry k i j =

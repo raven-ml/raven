@@ -289,6 +289,9 @@ type custom_function = {
           call's arguments, where [{}] is the next argument, [{i}] the [i]th
           from 0, and [{{] and [}}] are braces, as Python's [str.format]
           reads positional fields; any other field is refused. *)
+  writes : int list option;
+      (** The positions, among its call's arguments, of the storage it writes,
+          or [None] where they are not known. *)
 }
 (** The type for the arguments of {!Op.Custom_function}. *)
 
@@ -1190,12 +1193,20 @@ val unbound_outputs : t -> t list
 (** [unbound_outputs c] is those outputs, each ordered after [c]. *)
 
 val custom_function :
-  ?dtype:Dtype.t -> ?shape:sint list -> ?fmt:bool -> string -> t list -> t
-(** [custom_function ~dtype ~shape ~fmt name src] is the external function
-    [name], or with [fmt] (default [false]) the code [name] in the target's
-    language ({!type-custom_function}), which returns [dtype] (default
+  ?dtype:Dtype.t ->
+  ?shape:sint list ->
+  ?fmt:bool ->
+  ?writes:int list ->
+  string ->
+  t list ->
+  t
+(** [custom_function ~dtype ~shape ~fmt ~writes name src] is the external
+    function [name], or with [fmt] (default [false]) the code [name] in the
+    target's language ({!type-custom_function}), which returns [dtype] (default
     {!Dtype.Void}). Its value has no shape when [dtype] is {!Dtype.Void}, and
-    is of [shape] (default [[]]) otherwise, which its first source states. *)
+    is of [shape] (default [[]]) otherwise, which its first source states. A
+    call of it is taken to write the arguments at the positions [writes], or
+    every argument if none are given. *)
 
 val call :
   ?name:string -> ?precompile:bool -> ?inline:bool -> t -> t list -> t
