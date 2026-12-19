@@ -667,31 +667,58 @@ let value_dtypes k operations =
     (fun dt -> not (Dtype.mem dt Dtype.weaks))
     (List.map (fun b -> dtype (nth b 0)) (K.bufs k) @ List.map dtype operations)
 
-(* The last output axis that a power of two of lanes divides is upcast by the
-   largest that fits the vector beside the lanes already upcast, and again while
-   the vector has room: a split upcasts at most [split_lanes]. *)
 let split_lanes = 16
 
+(* The vectors of a block of a cut axis: the loops of each block cost its
+   setup. *)
+let cut_vectors = 8
+
+(* Whether an axis of [k] may be cut ({!K.cut}): each is an output's, and none
+   has taken lanes. *)
+let cuts k =
+  List.compare_lengths (K.upcastable_dims k) (K.rngs k) = 0
+  && List.is_empty (K.reduceops k)
+
+(* The last output axis that a power of two of lanes divides is upcast by the
+   largest that fits the vector beside the lanes already upcast, and again while
+   the vector has room: a split upcasts at most [split_lanes].
+
+   Clang makes vectors of the loops left without lanes, and instructions are
+   selected for what they are given. So where a renderer selects them, a kernel
+   of many independent operations takes the lanes of one register, and the last
+   axis longer than a split is cut where its lanes do not divide it: 1026 would
+   else take 2, and 64 rows of 1027 the rows of a column. *)
 let upcast_vectors k =
   let values = stored_operations k in
   let dtypes = value_dtypes k (List.concat values) in
   let emulated = Decomp_dtype.emulates (K.ren k) in
+  let selects = Option.is_some (K.ren k).isa in
   let widest =
     List.fold_left (fun w dt -> max w (Dtype.itemsize dt)) 1 dtypes
   in
   let rec upcast room =
-    let fits axis =
-      Option.map
-        (fun n -> (axis, n))
-        (List.find_opt
-           (divisible (shape_at k axis))
-           (pow2s_within (min room split_lanes)))
+    let sizes = pow2s_within (min room split_lanes) in
+    let take axis =
+      let size = shape_at k axis in
+      let is_longer n =
+        match known_size size with
+        | Some size -> Bigint.(gt size (of_int n))
+        | None -> false
+      in
+      match (sizes, List.find_opt (divisible size) sizes) with
+      | lanes :: _, n
+        when selects && n <> Some lanes && is_longer lanes && cuts k ->
+          let r = List.nth (K.rngs k) axis in
+          Some (fun () -> K.cut k r ~lanes ~vectors:cut_vectors)
+      | _, Some n ->
+          Some
+            (fun () ->
+              ignore (split k axis n Opt.Upcast);
+              upcast (room / n))
+      | _, None -> None
     in
-    match List.find_map fits (List.rev (K.upcastable_dims k)) with
-    | Some (axis, n) ->
-        ignore (split k axis n Opt.Upcast);
-        upcast (room / n)
-    | None -> ()
+    List.find_map take (List.rev (K.upcastable_dims k))
+    |> Option.iter (fun take -> take ())
   in
   let ilp =
     match List.filter (( < ) 0) (List.map parallel_operations values) with
@@ -701,10 +728,16 @@ let upcast_vectors k =
   if debug () >= 4 then
     Format.eprintf "host vectors: %d values, %d operations per step, %d bytes@."
       (List.length values) ilp widest;
+  let bytes =
+    match registers k with
+    | _ when List.exists emulated dtypes -> 0
+    | _ when ilp < host_ilp -> host_vector_bytes
+    | Some file when selects -> file.bytes
+    | _ -> 0
+  in
   match known_size (K.upcast_size k) with
-  | Some upcast_size when ilp < host_ilp && not (List.exists emulated dtypes) ->
-      upcast (host_vector_bytes / widest / Bigint.to_int upcast_size)
-  | _ -> ()
+  | Some upcast_size -> upcast (bytes / widest / Bigint.to_int upcast_size)
+  | None -> ()
 
 (* The most a pad of a stored axis to 16 bytes of lanes may add, a third of its
    extent ({!upcast_contiguous}): the largest waste measured, every measured one

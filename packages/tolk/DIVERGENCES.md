@@ -11689,12 +11689,16 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **tolk:** `Coalesce.memory_coalescing`.
 - **Differs:** where the renderer writes instructions:
   - consecutive loads and stores of any type merge up to a vector register;
+  - they merge whatever their base index is a multiple of, but for loads of
+    bytes;
   - a load of a float that only fills whole registers merges with nothing.
 - **Reason:** (d): Clang packs the accesses that tolk leaves apart for it, and
   nothing packs them after an instruction set. A machine loads an element into
-  every lane without a shuffle. `x86/matmul` in
-  `bench/bench_tolk.ml` measures it.
-- **Pinned by:** the Coalesce suite, `eight consecutive loads of floats, each repeated in a vector of 32 bytes,
+  every lane without a shuffle. `x86/matmul` and `x86/gpt_oss_kv` in
+  `bench/bench_tolk.ml` measure it: byte loads merged at any base made a decoder's
+  loop longer.
+- **Pinned by:** the Coalesce suite, `the rows of a matrix of odd rows are` and
+  `eight consecutive loads of floats, each repeated in a vector of 32 bytes,
   are`; the X86 selection suite, whose rows for lanes of 8, 16 and 64 bits `every
   row is selected` reaches.
 
@@ -11735,6 +11739,48 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Coalesce suite, `pm_drop_outside makes a gated index outside
   the buffer invalid, at`; the Codegen suite, `an access outside its buffer,
   whose gate never holds, does nothing`.
+
+## D551. Where instructions are selected, a kernel without a reduce has its lanes
+
+- **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations`, which
+  upcasts an output axis for the host as for any renderer without threads.
+- **tolk:** `Heuristic_host.upcast_vectors`, `Scheduler.cut`.
+- **Differs:** a compiler makes vectors of the loops that a kernel of many
+  independent operations, or of axes of odd lengths, keeps. Where the renderer
+  selects instructions, the first takes the lanes of one register, and the last
+  axis that is longer than a split and that its lanes do not divide is cut:
+  blocks of 8 vectors, the last followed by one vector of the lanes left over. A
+  `cut` is no `Opt.t`.
+- **Reason:** (d): nothing makes vectors after selection. `x86/multiply_add_1027`
+  in `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the Postrange suite, `cut keeps the kernel's writes`; the X86
+  selection suite, `a kernel of any length computes vectors`.
+
+## D552. Where instructions are selected, places and booleans are vectors
+
+- **tinygrad:** `codegen/__init__.py` `do_devectorize`, which computes each lane
+  apart.
+- **tolk:** `Vectors.operation`.
+- **Differs:** a conversion of places that are the same terms and a constant
+  each, as a counter's, is computed as the terms in every lane plus a vector of
+  the constants. Booleans computed lane by lane are gathered into a mask. For a
+  compiler both stay lane by lane.
+- **Reason:** (d): as for D551. `x86/normal_f64` in `bench/bench_tolk.ml`
+  measures it.
+- **Pinned by:** the X86 selection suite, `a kernel of any length computes
+  vectors`, its rows of places.
+
+## D553. Instructions divide by a constant with a multiplication
+
+- **tinygrad:** `codegen/__init__.py`, whose `DISABLE_FAST_IDIV`, 1 by default,
+  holds for every renderer.
+- **tolk:** `Codegen.full_rewrite_to_sink`.
+- **Differs:** the setting holds for a compiler alone. A renderer that selects
+  instructions always rewrites the division.
+- **Reason:** (d): the default leaves the rewrite to the compiler, and x86-64's
+  division takes tens of cycles and has no vectors.
+- **Pinned by:** the X86 selection suite, `an operation is what the interpreter
+  computes`.
 
 ## D554. An instruction's operand may be read from its slot
 

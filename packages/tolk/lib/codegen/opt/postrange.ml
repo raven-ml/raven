@@ -735,6 +735,57 @@ module Scheduler = struct
     try split ?top ?new_rng k rng (Bigint.of_int amount) target
     with Refused why -> invalid_arg (Lazy.force why)
 
+  (* A launch splits one loop among its threads, so the axis stays one: it runs
+     in blocks of [vectors] vectors, the last shorter. Each is a loop of its
+     vectors, and one of the lanes left over, whose one trip only the last
+     has. *)
+  let cut k rng ~lanes ~vectors =
+    let n = Bigint.to_int (size rng) and per_block = lanes * vectors in
+    let blocks = n / per_block in
+    let vectors_left = n mod per_block / lanes in
+    let block = replace rng ~src:[ O.int (blocks + 1) ] in
+    let loop ~each ~last =
+      let trips = where O.(block < int blocks) (O.int each) (O.int last) in
+      let id = k.next_range in
+      k.next_range <- id + 1;
+      range ~axis_type:Axis_type.Loop ~dtype:(dtype rng) (Sym trips) [ id ]
+    in
+    let upcast n = new_range k (Bigint.of_int n) (dtype rng) Upcast in
+    let vector = loop ~each:vectors ~last:vectors_left in
+    let lane = upcast lanes in
+    let rest = loop ~each:0 ~last:1 in
+    let lane_left = upcast (n mod lanes) in
+    let run body ranges at =
+      let at = O.((block * int per_block) + at) in
+      let here = substitute ~calls:Skip ~pass:Fixed_point body [ (rng, at) ] in
+      end_ here ranges
+    in
+    let closes e = List.memq rng (List.tl (src e)) in
+    let ends = List.filter closes (of_op k Op.End) in
+    let in_vectors e =
+      run (nth e 0) [ vector; lane ] O.((vector * int lanes) + lane)
+    in
+    let vectors = List.map in_vectors ends in
+    (* The lanes left over are loaded and stored in their loop, which no index
+       names, and after the vectors, which may store what they load. What every
+       lane reads is loaded before both. *)
+    let in_rest =
+      let at_lane u = is Op.Index u && mem_ranges rng u in
+      let after_vectors u =
+        replace u ~src:(after (nth u 0) (rest :: vectors) :: List.tl (src u))
+      in
+      List.map (fun u -> (u, after_vectors u)) (List.filter at_lane (slice k))
+    in
+    let in_blocks e in_vectors =
+      let body = substitute ~calls:Skip ~pass:Fixed_point (nth e 0) in_rest in
+      let at = O.(int Stdlib.(vectors_left * lanes) + lane_left) in
+      let left = run body [ rest; lane_left ] at in
+      let outer r = if r == rng then block else r in
+      (e, end_ (group [ in_vectors; left ]) (List.map outer (List.tl (src e))))
+    in
+    let cut = List.map2 in_blocks ends vectors in
+    k.ast <- substitute ~calls:Skip ~pass:Fixed_point k.ast cut
+
   (* Whether [u] reads the range [r] only in whole tiles of [dim]: as [r / d]
      for a multiple [d] of [dim]. A tile of [r]'s values then reads one value of
      [u], as an operand reads the axis the core's other operand runs along: the

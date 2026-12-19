@@ -374,7 +374,13 @@
     the widest type it reads, writes or computes, and again while they have
     room. It takes none when each stored value that computes holds 5 operations
     or more for each operation of its longest chain, or when the kernel computes
-    a type the target emulates. *)
+    a type the target emulates.
+
+    A compiler then makes vectors of the loops left. Where the renderer selects
+    instructions itself ({!Renderer.t.isa}), such a kernel of many operations
+    takes the lanes of one register. Before any upcast, an axis longer than the
+    lanes that have room, which they do not divide, is cut into vectors of them
+    and a rest ({!Postrange.Scheduler.cut}). *)
 
 val hand_coded_optimizations : Postrange.Scheduler.t -> Postrange.Scheduler.t
 (** [hand_coded_optimizations k] is a copy of [k] with the optimisations these

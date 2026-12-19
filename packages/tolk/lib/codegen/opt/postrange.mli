@@ -198,6 +198,14 @@ module Scheduler : sig
       {!section-rewriting}), or {!Opt.Local} and [r] takes no threads
       ({!threadless}), or if [amount] does not divide [r]'s size. *)
 
+  val cut : t -> Ops.t -> lanes:int -> vectors:int -> unit
+  (** [cut k r ~lanes ~vectors] runs the output axis [r] of [k], of a constant
+      size, in blocks of [vectors] vectors of [lanes] lanes: a block is a loop
+      of its vectors, the last block's followed by a vector of the lanes left
+      over, which loads and stores after them. [k] must reduce nothing, [lanes]
+      must not divide [r]'s size, and [vectors] must be [2] or more. No {!Opt.t}
+      states it, so {!applied_opts} leaves it out. *)
+
   val upcast_max : int
   (** [upcast_max] is the most values an upcast of an axis that no reduction
       closes takes: {!apply_opt} refuses more. *)

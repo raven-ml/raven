@@ -21,7 +21,9 @@ type t
 
 val v : Renderer.t -> t
 (** [v ren] is the types [ren] computes natively, if it computes on vectors at
-    all, in vectors of at most {!Renderer.t.vector_lanes} lanes. *)
+    all, in vectors of at most {!Renderer.t.vector_lanes} lanes. A compiler
+    makes vectors of some lanes computed apart, which {!operation} leaves it; a
+    renderer that selects instructions ({!Renderer.t.isa}) has them here. *)
 
 val operation : t -> Ops.t -> Ops.t option
 (** [operation vs b] is the elementwise operation [b], whose sources have its
@@ -34,7 +36,12 @@ val operation : t -> Ops.t -> Ops.t option
     holds its lanes in order if it is, through reshapes, an operation on a
     vector of them, or a view (reshapes, expansions, permutations, stacks) of
     constants, loads, lanes of vectors and operations on vectors. An operation
-    of more lanes than a vector's is computed in several vectors. *)
+    of more lanes than a vector's is computed in several vectors.
+
+    Where instructions are selected, a vector of booleans computed apart holds
+    its lanes in order too, and a conversion of places that a constant each is
+    added to one term, as random bits are of a counter, is computed as the term
+    in every lane plus a vector of the constants. *)
 
 val split_lanes : int -> Ops.t -> Ops.t list -> int -> Ops.t
 (** [split_lanes lanes b operands n] is the operation [b], of [n] lanes, on

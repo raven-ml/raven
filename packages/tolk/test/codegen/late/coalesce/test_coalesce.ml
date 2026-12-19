@@ -255,6 +255,31 @@ let lengths =
           equal runs
             (List.init 32 (fun o -> (o, 1)))
             (accesses Op.Load (coalesce ~renderer sink)));
+      cases "the rows of a matrix of odd rows are, with a compiler or without,"
+        ~id:(fun (name, _, _, _, _) -> name)
+        [
+          ("floats stored, apart", host 16 16, Dtype.Float32, Op.Store, false);
+          ("floats stored, merged", selecting, Float32, Store, true);
+          ("floats loaded, merged", selecting, Float32, Load, true);
+          ("bytes stored, merged", selecting, Uint8, Store, true);
+          ("bytes loaded, apart", selecting, Uint8, Load, false);
+        ]
+        (fun (_, renderer, dtype, access, merged) ->
+          let b = Shape.param ~shape:[ Int (4 * 67) ] 0 dtype in
+          let row = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+          let place k = Ops.O.((row * int 67) + int k) in
+          let reach k =
+            if access = Op.Store then
+              Ops.store (at b (place k)) (value ~dtype k)
+            else Ops.load (at b (place k)) []
+          in
+          let sink = Ops.sink (List.init 4 reach) in
+          let lanes =
+            Ops.toposort ~calls:Enter (coalesce ~renderer sink)
+            |> List.filter (Ops.is access)
+            |> List.map (fun u -> Shape.max_numel (Ops.nth u 0))
+          in
+          equal (list int) (if merged then [ 4 ] else [ 1; 1; 1; 1 ]) lanes);
       cases
         "eight consecutive loads of floats, each repeated in a vector of 32 \
          bytes, are"

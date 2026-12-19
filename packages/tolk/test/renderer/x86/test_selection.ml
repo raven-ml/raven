@@ -883,6 +883,125 @@ let kernels =
       ];
     ]
 
+(* Kernels whose lanes {!Heuristic} chooses. *)
+
+let unoptimized name effects =
+  Ops.sink ~kernel:(Ops.kernel_info ~name ()) effects
+
+(* A sum of products of each element by itself and constants, which has many
+   operations for each step of its longest chain. *)
+let polynomials dt n =
+  let i = range n in
+  let x = at (buffer 1 n dt) i in
+  let power k = Ops.mul (Ops.add x (like x k)) (Ops.add x (like x (k + 1))) in
+  let rec sum = function
+    | [ x ] -> x
+    | xs ->
+        let half = List.length xs / 2 in
+        Ops.add (sum (List.take half xs)) (sum (List.drop half xs))
+  in
+  let value = sum (List.init 16 power) in
+  {
+    name = Format.asprintf "sums of 16 products of %d %a" n Dtype.pp dt;
+    sink =
+      unoptimized "polynomials"
+        [ Ops.end_ (Ops.store (at (buffer 0 n dt) i) value) [ i ] ];
+    sizes = [ (1, dt, n) ];
+  }
+
+(* Each place of [n], plus 7, as [dt]. *)
+let places dt n =
+  let i = range n in
+  let place = Ops.cast (Ops.add i (Ops.int 7)) dt in
+  {
+    name = Format.asprintf "%d places as %a" n Dtype.pp dt;
+    sink =
+      unoptimized "places"
+        [ Ops.end_ (Ops.store (at (buffer 0 n dt) i) place) [ i ] ];
+    sizes = [];
+  }
+
+(* Each element, replaced by the sum of its square and 1. *)
+let squared_in_place dt n =
+  let i = range n in
+  let x = buffer 0 n dt in
+  let value = Ops.add (Ops.mul (at x i) (at x i)) (like (at x i) 1) in
+  {
+    name = Format.asprintf "%d %a squared in place" n Dtype.pp dt;
+    sink = unoptimized "squared" [ Ops.end_ (Ops.store (at x i) value) [ i ] ];
+    sizes = [ (0, dt, n) ];
+  }
+
+(* Two buffers that take each other's elements, plus 1, in one loop or, if
+   [apart], in two of one range. *)
+let swapped ~apart dt n =
+  let i = range n in
+  let x = buffer 0 n dt and y = buffer 1 n dt in
+  let a = Ops.load (at x i) [] and b = Ops.load (at y i) [] in
+  let store buf v =
+    let buf = Ops.after buf [ a; b ] in
+    Ops.store (at buf i) (Ops.add v (like v 1))
+  in
+  let stores = [ store x b; store y a ] in
+  {
+    name =
+      Format.asprintf "%d %a swapped%s" n Dtype.pp dt
+        (if apart then ", stored apart" else "");
+    sink =
+      unoptimized "swapped"
+        (if apart then List.map (fun s -> Ops.end_ s [ i ]) stores
+         else [ Ops.end_ (Ops.group stores) [ i ] ]);
+    sizes = [ (0, dt, n); (1, dt, n) ];
+  }
+
+(* Each row of a matrix, plus one element of a column. *)
+let rows_plus_column dt rows n =
+  let i = range rows and j = range ~axis:1 n in
+  let place = Ops.O.((i * Ops.int n) + j) in
+  let sum =
+    Ops.add (at (buffer 1 (rows * n) dt) place) (at (buffer 2 rows dt) i)
+  in
+  {
+    name = Format.asprintf "%d rows of %d %a plus a column" rows n Dtype.pp dt;
+    sink =
+      unoptimized "rows_plus_column"
+        [
+          Ops.end_ (Ops.store (at (buffer 0 (rows * n) dt) place) sum) [ i; j ];
+        ];
+    sizes = [ (1, dt, rows * n); (2, dt, rows) ];
+  }
+
+let chosen =
+  List.concat_map
+    (fun n ->
+      [
+        polynomials Float32 n;
+        polynomials Int16 n;
+        places Float32 n;
+        places Uint64 n;
+        places Uint8 n;
+        squared_in_place Float32 n;
+        swapped ~apart:false Float64 n;
+        swapped ~apart:true Int16 n;
+      ])
+    [ 1; 7; 8; 9; 35; 64; 67; 129; 137; 1027 ]
+  @ [ rows_plus_column Float32 5 67; rows_plus_column Uint8 3 137 ]
+
+let contains sub s =
+  let n = String.length sub in
+  let rec from i =
+    i + n <= String.length s && (String.sub s i n = sub || from (i + 1))
+  in
+  from 0
+
+let computes_vectors k =
+  let s = listing (compile k.sink) in
+  satisfies ~claim:"adds and stores on 32 bytes" string
+    (fun s ->
+      (contains "vaddps  ymm" s || contains "vpaddq  ymm" s)
+      && contains "vmovups ymmword ptr" s)
+    s
+
 let writes k =
   let small dt =
     Gen.map
@@ -1112,13 +1231,6 @@ let innermost s =
   in
   loops [] (lines s)
 
-let contains sub s =
-  let n = String.length sub in
-  let rec from i =
-    i + n <= String.length s && (String.sub s i n = sub || from (i + 1))
-  in
-  from 0
-
 let holds_its_tile (height, width) =
   let s = listing (compile (product ~height ~width).sink) in
   match innermost s with
@@ -1260,7 +1372,21 @@ let () =
            (Gen.with_pp pp_arrangement arrangement)
            gathers_its_lanes;
          group "a kernel writes what the interpreter computes"
-           (List.map writes kernels);
+           (List.map writes (kernels @ chosen));
+         cases "a kernel of any length computes vectors"
+           ~id:(fun k -> k.name)
+           [
+             polynomials Float32 64;
+             polynomials Float32 66;
+             polynomials Float32 67;
+             polynomials Float32 1026;
+             polynomials Float32 1030;
+             places Uint64 64;
+             places Uint64 67;
+             places Uint64 1026;
+             rows_plus_column Float32 64 1027;
+           ]
+           computes_vectors;
          cases "a loop runs again while"
            ~id:(fun (name, _, _, _) -> name)
            countings counts_while;

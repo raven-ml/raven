@@ -91,7 +91,9 @@ val host_elementwise : Postrange.Scheduler.t -> bool
 
 val upcast_vectors : Postrange.Scheduler.t -> unit
 (** [upcast_vectors k] upcasts the last output axes of [k], a kernel without a
-    reduce, while its lanes have room in a vector. *)
+    reduce, while its lanes have room in a vector. Where [k]'s renderer selects
+    instructions, it cuts the first axis it meets that is longer than those
+    lanes and that they do not divide. *)
 
 val upcast_contiguous : packed:bool -> Postrange.Scheduler.t -> unit
 (** [upcast_contiguous ~packed k] upcasts the axis [k]'s stores write at unit

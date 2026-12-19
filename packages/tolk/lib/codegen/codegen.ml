@@ -763,8 +763,12 @@ let decomposed (ren : Renderer.t) sink =
   let early =
     Shape.symbolic_simple ++ Decomp_op.simplifying_patterns supported_ops
   in
-  (* late decomps + move gates from unrenderable INVALID where *)
-  let disable_fast_idiv = setting Setting.disable_fast_idiv in
+  (* late decomps + move gates from unrenderable INVALID where. A compiler
+     divides by a constant its own way, and a renderer without one would issue a
+     division. *)
+  let disable_fast_idiv =
+    setting Setting.disable_fast_idiv && Option.is_none ren.isa
+  in
   let force = setting Setting.transcendental >= 2 in
   let late =
     concat

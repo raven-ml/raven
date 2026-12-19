@@ -225,8 +225,10 @@ val ignore_beam_cache : bool t
 
 val disable_fast_idiv : bool t
 (** [disable_fast_idiv] keeps code generation from replacing integer division by
-    a constant with a multiplication and a shift, from [DISABLE_FAST_IDIV].
-    Defaults to [true]. Reaches {!Output}. *)
+    a constant with a multiplication and a shift, from [DISABLE_FAST_IDIV]. For
+    a renderer that selects instructions ({!Renderer.t.isa}), which has no
+    compiler to do so, it is replaced whatever the setting. Defaults to [true].
+    Reaches {!Output}. *)
 
 val max_kernel_buffers : int t
 (** [max_kernel_buffers] is the number of buffers one kernel may access, from

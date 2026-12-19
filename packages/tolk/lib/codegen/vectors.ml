@@ -15,9 +15,10 @@ let rec all f = function
   | x :: rest ->
       Option.bind (f x) (fun y -> Option.map (List.cons y) (all f rest))
 
-(* The types whose elementwise operations are computed on vectors, and the most
-   lanes of one. *)
-type t = { dtypes : Dtype.t list; lanes : int }
+(* The types whose elementwise operations are computed on vectors, the most
+   lanes of one, and whether the renderer selects instructions: no compiler then
+   makes vectors of what is computed lane by lane. *)
+type t = { dtypes : Dtype.t list; lanes : int; selects : bool }
 
 (* Weak types are those of addresses, which are computed lane by lane. *)
 let v (ren : Renderer.t) =
@@ -27,7 +28,7 @@ let v (ren : Renderer.t) =
       let emulated = Decomp_dtype.emulates ren in
       List.filter (fun dt -> not (emulated dt)) (Renderer.supported_dtypes ren)
   in
-  { dtypes; lanes = ren.vector_lanes }
+  { dtypes; lanes = ren.vector_lanes; selects = Option.is_some ren.isa }
 
 (* Operands *)
 
@@ -39,28 +40,29 @@ let splat x =
    that move into a vector as a literal, memory or registers do: constants,
    loads, an accumulator's in register memory among them, lanes of vectors and
    elementwise operations, whose lanes are their own, through reshapes,
-   expansions, which repeat their source's lanes, permutations and stacks.
-   [Codegen.index_lanes] walks the same views but stacks, and indexes whatever
-   they show, where these lanes are [None] for a value that does not move into a
-   vector. *)
-let rec lanes_of x =
+   expansions, which repeat their source's lanes, permutations and stacks. So do
+   places, whatever computes them. [Codegen.index_lanes] walks the same views
+   but stacks, and indexes whatever they show, where these lanes are [None] for
+   a value that does not move into a vector. *)
+let rec lanes_of ~any x =
   match (op x, shape x) with
-  | _, [] when is_literal x || is Op.Load x || is Op.Index x -> Some [ x ]
+  | _, [] when any x || is_literal x || is Op.Load x || is Op.Index x ->
+      Some [ x ]
   | _, [] -> None
-  | Op.Reshape, _ -> lanes_of (nth x 0)
-  | Op.Stack, _ -> Option.map List.concat (all lanes_of (src x))
+  | Op.Reshape, _ -> lanes_of ~any (nth x 0)
+  | Op.Stack, _ -> Option.map List.concat (all (lanes_of ~any) (src x))
   | Op.Expand, _ -> (
       match marg x with
       | Expand front when all_known front ->
           let copies = Helpers.prod (Lanes.sizes front) in
           let repeated l = List.concat (List.init copies (fun _ -> l)) in
-          Option.map repeated (lanes_of (nth x 0))
+          Option.map repeated (lanes_of ~any (nth x 0))
       | _ -> None)
   | Op.Permute, _ ->
       let permuted l =
         Lanes.permuted l (Lanes.sizes (shape (nth x 0))) (permute_arg x)
       in
-      Option.map permuted (lanes_of (nth x 0))
+      Option.map permuted (lanes_of ~any (nth x 0))
   | _, [ Int n ] when is_elementwise x ->
       Some (List.init n (fun k -> Lanes.at x [ k ]))
   | _ -> None
@@ -72,11 +74,12 @@ let rec lanes_of x =
    that read it, through a broadcast or a permutation: the vector is put
    together by a shuffle. A stack of lanes computed apart would be put together
    lane by lane. *)
-let rec in_order n x =
-  if is Op.Reshape x then in_order n (nth x 0)
+let rec in_order vs n x =
+  if is Op.Reshape x then in_order vs n (nth x 0)
   else if is_elementwise x && equal_shape (shape x) [ Int n ] then Some x
   else
-    match lanes_of x with
+    let any x = vs.selects && Dtype.is_bool (dtype x) in
+    match lanes_of ~any x with
     | Some l when List.compare_length_with l n = 0 ->
         if is Op.Stack x && List.equal ( == ) l (src x) then Some x
         else Some (stack l)
@@ -90,7 +93,7 @@ let operand vs n x =
   else
     match splat x with
     | Some c -> Some c
-    | None when Dtype.mem (dtype x) vs.dtypes -> in_order n x
+    | None when Dtype.mem (dtype x) vs.dtypes -> in_order vs n x
     | None -> None
 
 let is_scalar x = shape x = []
@@ -146,11 +149,42 @@ let split_lanes lanes b operands n =
   let _, chunks = List.fold_left_map chunk 0 (split_widths lanes n) in
   stack (List.concat chunks)
 
+(* The value [b] of places, each the same terms and a constant, as random bits
+   are computed from a counter: the terms in every lane plus the constants. A
+   compiler makes these vectors of the lanes computed apart, and instructions
+   are selected for what they are given. The sum wraps as the cast does. *)
+let counted vs b =
+  let dt = dtype b and places = nth b 0 in
+  let sums =
+    let within v = Dtype.Value.(Dtype.min Int32 <= v && v <= Dtype.max Int32) in
+    if Dtype.is_int dt then dt
+    else if within (vmin places) && within (vmax places) then Int32
+    else Int64
+  in
+  let plus sum c = Dtype.Value.(sum + vmin c) in
+  let constant constants =
+    let sum = List.fold_left plus (`Int Bigint.zero) constants in
+    cast (const ~dtype:Weak_int (sum :> Dtype.const)) sums
+  in
+  let sum lanes =
+    let parts place = List.partition is_literal (split_uop place Op.Add) in
+    let constants, terms = List.split (List.map parts lanes) in
+    match List.hd terms with
+    | x :: xs as first when List.for_all (List.equal ( == ) first) terms ->
+        let term = cast (List.fold_left O.( + ) x xs) sums in
+        let sum = O.(stack (List.map constant constants) + term) in
+        Some (reshape (cast sum dt) (shape b))
+    | _ -> None
+  in
+  if vs.selects && is Op.Cast b && weak places && Dtype.mem dt vs.dtypes then
+    Option.bind (lanes_of ~any:weak places) sum
+  else None
+
 (* A source of lanes computed apart would be put together lane by lane, and
    lanes that repeat are computed once each apart. An operation of more than
    [vs.lanes] lanes is computed in vectors of them: Clang's time grows faster
    than the lanes of the vectors it puts together. *)
-let operation vs b =
+let on_vectors vs b =
   if not (is_elementwise b && Dtype.mem (dtype b) vs.dtypes) then None
   else
     let n = Helpers.prod (Lanes.sizes (shape b)) in
@@ -162,6 +196,9 @@ let operation vs b =
         in
         Some (reshape flat (shape b))
     | _ -> None
+
+let operation vs b =
+  match counted vs b with Some _ as sum -> sum | None -> on_vectors vs b
 
 (* Addresses *)
 

@@ -813,6 +813,18 @@ let loaded_bound () =
     Ops.sink ~kernel:(Ops.kernel_info ())
       [ Ops.end_ (Ops.store at (Ops.int ~dtype:Int32 1)) [ i; j ] ] )
 
+(* The doubles of 2 rows of [n]. *)
+let doubled_rows n =
+  let i = Ops.range ~axis_type:Weak (Int 2) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int n) [ 1 ] in
+  let at slot =
+    let buf = Shape.param ~shape:[ Int (2 * n) ] slot Dtype.Int32 in
+    Ops.index buf [ Ops.O.((i * Ops.int n) + j) ]
+  in
+  let x = Ops.load (at 1) [] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (at 0) (Ops.add x x)) [ i; j ] ]
+
 let shifts =
   let axis n = List.nth (K.rngs (sum_rows_64 ())) n in
   let shifted ?top ?new_rng n amount target =
@@ -892,6 +904,15 @@ let shifts =
           let _, n, ast = called_rows Body in
           let k = K.v ast (renderer "cuda") in
           raises_invalid_arg (fun () -> K.shift_to k n 2 Local));
+      cases "cut keeps the kernel's writes"
+        ~id:(fun (n, lanes, vectors) ->
+          Printf.sprintf "%d by %d vectors of %d" n vectors lanes)
+        [ (3, 2, 2); (9, 8, 2); (9, 4, 2); (10, 4, 3); (31, 2, 4); (33, 4, 8) ]
+        (fun (n, lanes, vectors) ->
+          let ast = doubled_rows n in
+          let k = K.v ast (renderer "cpu") in
+          K.cut k (List.nth (K.rngs k) 1) ~lanes ~vectors;
+          keeps_writes ast (K.get_optimized_ast k));
       cases "keeps the kernel's writes, once flattened" ~id:name splits
         (fun (n, target, amount, top) ->
           let k, _ = shifted ~top n amount target in

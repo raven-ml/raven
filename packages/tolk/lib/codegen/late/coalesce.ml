@@ -479,12 +479,16 @@ let merge_group r s g =
       List.filter (fun l -> l = 1 || l * size <= align) (lengths r s g register)
   in
   let lead = Bigint.of_int (phase / size) in
+  (* An instruction's access starts at any element, so rows of an odd length,
+     whose start nothing is known of, merge as from a boundary. Loads of bytes
+     do not: a decoder's, a pair in each row, would be taken apart again. *)
+  let anywhere = Option.is_some r.isa && (g.key.op = Op.Store || size > 1) in
   let at first =
     match g.key.base with
-    | Some b ->
+    | Some b when not anywhere ->
         let b = if op b = Op.After then nth b 0 else b in
         O.(b + const (`Int first))
-    | None -> const (`Int first)
+    | _ -> const (`Int first)
   in
   let fits run l =
     l <= List.length run
