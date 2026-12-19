@@ -1374,6 +1374,53 @@ static T F(dot)(const T *x, const T *y, int64_t n) {
   return (p[0] + p[1]) + (p[2] + p[3]);
 }
 
+/* y[j] += s Σ_i conj(a[i + j·lda]) x[i] for j < [n], i < [m]: y += s aᴴ
+   x for the column-major a (xGEMV's 'C'). By four columns at a time,
+   which share x's loads, each product in four parts by the index mod 4
+   as dot's, so that a column's bits do not depend on its neighbours. */
+static void F(mvh)(int64_t m, int64_t n, const T *a, int64_t lda,
+                   const T *x, T *y, R s) {
+  int64_t j = 0;
+  for (; j + 4 <= n; j += 4) {
+    const T *c[4] = {a + j * lda, a + (j + 1) * lda, a + (j + 2) * lda,
+                     a + (j + 3) * lda};
+    PARTS(4, p[4]) = {0};
+    int64_t r = 0;
+    for (; r + 4 <= m; r += 4)
+      for (int q = 0; q < 4; q++) ADD_PARTS(p[q], c[q] + r, x + r, 4);
+    for (; r < m; r++)
+      for (int q = 0; q < 4; q++) p[q][r & 3] += MUL(CONJ(c[q][r]), x[r]);
+    for (int q = 0; q < 4; q++)
+      y[j + q] += s * ((p[q][0] + p[q][1]) + (p[q][2] + p[q][3]));
+  }
+  for (; j < n; j++) y[j] += s * F(dot)(a + j * lda, x, m);
+}
+
+/* y[i] += s Σ_j a[i + j·lda] x[j] for i < [m], j < [n]: y += s a x for
+   the column-major a (xGEMV's 'N'), by four columns at a time, which
+   share y's loads and stores. */
+static void F(mvn)(int64_t m, int64_t n, const T *a, int64_t lda,
+                   const T *x, T *y, R s) {
+  int64_t j = 0;
+  for (; j + 4 <= n; j += 4) {
+    const T *c0 = a + j * lda, *c1 = c0 + lda, *c2 = c1 + lda, *c3 = c2 + lda;
+    T t0 = s * x[j], t1 = s * x[j + 1], t2 = s * x[j + 2], t3 = s * x[j + 3];
+    for (int64_t i = 0; i < m; i++) {
+      T u = y[i];
+      u += MUL(c0[i], t0);
+      u += MUL(c1[i], t1);
+      u += MUL(c2[i], t2);
+      u += MUL(c3[i], t3);
+      y[i] = u;
+    }
+  }
+  for (; j < n; j++) {
+    const T *aj = a + j * lda;
+    T t = s * x[j];
+    for (int64_t i = 0; i < m; i++) y[i] += MUL(aj[i], t);
+  }
+}
+
 /* x ← x H for H = I − τ v vᴴ and the [m] × [n] [x], columns [ld]
    apart, v's [n] elements in [v]. [u] holds m elements. */
 static inline void F(right)(T *x, int64_t ld, int64_t m, int64_t n,
@@ -1509,12 +1556,12 @@ static void F(hemv)(const T *restrict a, int64_t h, int64_t ld,
 static void F(latrd)(T *a, int64_t n, int64_t nb, int64_t ld, R *e, T *tau,
                      T *w, int64_t ldw, T *yp, arena *s) {
   for (int64_t i = 0; i < nb; i++) {
-    T *ai = a + i * ld, *wi = w + i * ldw;
-    for (int64_t p = 0; p < i; p++) {
-      const T *ap = a + p * ld, *wp = w + p * ldw;
-      T x = CONJ(wp[i]), y = CONJ(ap[i]);
-      for (int64_t r = i; r < n; r++) ai[r] -= MUL(ap[r], x) + MUL(wp[r], y);
-    }
+    T *ai = a + i * ld, *wi = w + i * ldw, *x = wi;
+    /* a's column i from row i on −= V (W's row i)ᴴ + W (V's row i)ᴴ. */
+    for (int64_t p = 0; p < i; p++) x[p] = CONJ(w[p * ldw + i]);
+    F(mvn)(n - i, i, a + i, ld, x, ai + i, -1);
+    for (int64_t p = 0; p < i; p++) x[p] = CONJ(a[p * ld + i]);
+    F(mvn)(n - i, i, w + i, ldw, x, ai + i, -1);
     ai[i] = REAL(ai[i]);
     /* H_i from a's column i below its diagonal. */
     T alpha = ai[i + 1];
@@ -1525,17 +1572,15 @@ static void F(latrd)(T *a, int64_t n, int64_t nb, int64_t ld, R *e, T *tau,
     /* W's column i, from rows i + 1 on: τ (A v − V (Wᴴ v) − W (Vᴴ v)) −
        ½ τ (that ᴴ v) v, A the not yet updated trailing matrix (xHEMV). */
     const T *v = ai + i + 1;
-    T *y = wi + i + 1, *x = wi;
+    T *y = wi + i + 1;
     F(hemv)(a + (i + 1) * ld + i + 1, h, ld, v, y, yp, s);
     for (int k = 0; k < 2; k++) {
       /* x = Uᴴ v, then y −= U' x, for (U, U') = (W, V) then (V, W). */
       const T *u = k == 0 ? w : a, *u2 = k == 0 ? a : w;
       int64_t lu = k == 0 ? ldw : ld, lu2 = k == 0 ? ld : ldw;
-      for (int64_t p = 0; p < i; p++) x[p] = F(dot)(u + p * lu + i + 1, v, h);
-      for (int64_t p = 0; p < i; p++) {
-        const T *up = u2 + p * lu2 + i + 1;
-        for (int64_t r = 0; r < h; r++) y[r] -= MUL(up[r], x[p]);
-      }
+      for (int64_t p = 0; p < i; p++) x[p] = 0;
+      F(mvh)(h, i, u + i + 1, lu, v, x, 1);
+      F(mvn)(h, i, u2 + i + 1, lu2, x, y, -1);
     }
     T s = 0;
     for (int64_t r = 0; r < h; r++) {
@@ -3871,53 +3916,6 @@ static int F(bdsdc)(int64_t n, R *d, R *e, R *u, R *v, R *ends, R *work,
   return 1;
 }
 
-/* y[j] += s Σ_i conj(a[i + j·lda]) x[i] for j < [n], i < [m]: y += s aᴴ
-   x for the column-major a (xGEMV's 'C'). By four columns at a time,
-   which share x's loads, each product in four parts by the index mod 4
-   as dot's, so that a column's bits do not depend on its neighbours. */
-static void F(mvh)(int64_t m, int64_t n, const T *a, int64_t lda,
-                   const T *x, T *y, R s) {
-  int64_t j = 0;
-  for (; j + 4 <= n; j += 4) {
-    const T *c[4] = {a + j * lda, a + (j + 1) * lda, a + (j + 2) * lda,
-                     a + (j + 3) * lda};
-    PARTS(4, p[4]) = {0};
-    int64_t r = 0;
-    for (; r + 4 <= m; r += 4)
-      for (int q = 0; q < 4; q++) ADD_PARTS(p[q], c[q] + r, x + r, 4);
-    for (; r < m; r++)
-      for (int q = 0; q < 4; q++) p[q][r & 3] += MUL(CONJ(c[q][r]), x[r]);
-    for (int q = 0; q < 4; q++)
-      y[j + q] += s * ((p[q][0] + p[q][1]) + (p[q][2] + p[q][3]));
-  }
-  for (; j < n; j++) y[j] += s * F(dot)(a + j * lda, x, m);
-}
-
-/* y[i] += s Σ_j a[i + j·lda] x[j] for i < [m], j < [n]: y += s a x for
-   the column-major a (xGEMV's 'N'), by four columns at a time, which
-   share y's loads and stores. */
-static void F(mvn)(int64_t m, int64_t n, const T *a, int64_t lda,
-                   const T *x, T *y, R s) {
-  int64_t j = 0;
-  for (; j + 4 <= n; j += 4) {
-    const T *c0 = a + j * lda, *c1 = c0 + lda, *c2 = c1 + lda, *c3 = c2 + lda;
-    T t0 = s * x[j], t1 = s * x[j + 1], t2 = s * x[j + 2], t3 = s * x[j + 3];
-    for (int64_t i = 0; i < m; i++) {
-      T u = y[i];
-      u += MUL(c0[i], t0);
-      u += MUL(c1[i], t1);
-      u += MUL(c2[i], t2);
-      u += MUL(c3[i], t3);
-      y[i] = u;
-    }
-  }
-  for (; j < n; j++) {
-    const T *aj = a + j * lda;
-    T t = s * x[j];
-    for (int64_t i = 0; i < m; i++) y[i] += MUL(aj[i], t);
-  }
-}
-
 /* The panel of the first [nb] columns and rows of the [m] × [n] [a], m >=
    n, by reflectors, as LAPACK's xLABRD: column i, the products of the
    panel's earlier reflectors deferred until now applied to it, is reduced
@@ -4661,29 +4659,24 @@ static int F(gehrd)(T *a, int64_t n, int64_t ld, int64_t lo, int64_t hi,
     for (int64_t i = 0; i < ib; i++) {
       int64_t c = k + i;
       T *ac = &M(a, 0, c), *vi = v + i * ib + i, *yi = y + i * m;
-      for (int64_t p = 0; p < i; p++) {
-        T e = CONJ(v[(i - 1) * ib + p]);
-        for (int64_t q = 0; q < m; q++) ac[q] -= MUL(y[q + p * m], e);
-      }
+      for (int64_t p = 0; p < i; p++) x[p] = CONJ(v[(i - 1) * ib + p]);
+      F(mvn)(m, i, y, m, x, ac, -1);
       for (int64_t p = 0; p < i; p++)
         F(reflect)(v + p * ib + p, ib, CONJ(tau[k + p]), r - p, 1,
                    ac + k + 1 + p, 1, w);
       tau[c] = F(reflector)(ac + c + 1, ac + c + 2, hi - c - 1, 1);
-      vi[0] = 1;
-      for (int64_t q = 1; q < r - i; q++) vi[q * ib] = ac[c + 1 + q];
-      for (int64_t q = 0; q < m; q++) yi[q] = 0;
-      for (int64_t p = 0; p < r - i; p++) {
-        T e = vi[p * ib];
-        const T *ap = &M(a, 0, c + 1 + p);
-        for (int64_t q = 0; q < m; q++) yi[q] += MUL(ap[q], e);
-      }
+      T beta = ac[c + 1];
+      ac[c + 1] = 1;
+      for (int64_t q = 0; q < r - i; q++) vi[q * ib] = ac[c + 1 + q];
+      memset(yi, 0, m * sizeof(T));
+      F(mvn)(m, r - i, &M(a, 0, c + 1), ld, ac + c + 1, yi, 1);
+      ac[c + 1] = beta;
       for (int64_t p = 0; p < i; p++) {
         x[p] = 0;
         for (int64_t q = i; q < r; q++)
           x[p] += MUL(CONJ(v[q * ib + p]), v[q * ib + i]);
       }
-      for (int64_t p = 0; p < i; p++)
-        for (int64_t q = 0; q < m; q++) yi[q] -= MUL(y[q + p * m], x[p]);
+      F(mvn)(m, i, y, m, x, yi, -1);
       for (int64_t q = 0; q < m; q++) yi[q] = MUL(yi[q], tau[c]);
     }
     if (!F(block_t)(v, r, ib, tau + k, t, NB, g, s) ||
