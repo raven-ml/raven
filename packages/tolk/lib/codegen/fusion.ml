@@ -21,7 +21,7 @@ let does_work x =
     Option.is_none (device x)
     && List.exists (Dtype.equal (dtype x)) Dtype.[ Weak_int; Bool ]
   in
-  (is_elementwise x || List.mem (op x) Op.[ Reduce; Call ]) && not positional
+  (is_elementwise x || op x = Op.Reduce || op x = Op.Call) && not positional
 
 (* The operation counts of the spelled forms below, computed once; domains that
    race compute the same counts. *)
@@ -818,18 +818,24 @@ let pm_not_simple =
 (* [x] simplified down to the nodes of [simple], which are simple already.
    Inlining a value gives its arithmetic the indices it is read at, and its
    reader the value: read at [i = 256 * o + k], [i % 2] is [k % 2]. *)
+let pm_to_simple =
+  let after = Pattern_matcher.with_ctx Shape.symbolic in
+  Around_sources { before = pm_not_simple; after }
+
 let simplify simple x =
-  let before = pm_not_simple
-  and after = Pattern_matcher.with_ctx Shape.symbolic in
-  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:simple x
-    (Around_sources { before; after })
+  let stands () =
+    List.for_all (Tbl.mem simple) (src x)
+    && Option.is_none (Pattern_matcher.rewrite Shape.symbolic () x)
+  in
+  if stands () then x
+  else graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:simple x pm_to_simple
 
 (* [tsink] with the stages of several elements that cost less computed where
    they are read computed there. *)
 let fuse_elements ~cores fresh tsink =
   let reads = reads tsink in
   let inlined = Tbl.create 16 and storages = Tbl.create 16 in
-  let simple = Tbl.create 256 in
+  let simple = Tbl.create 64 in
   let rebuilt u x =
     match op u with
     | Op.Range -> Option.value (Tbl.find_opt reads.loops u) ~default:x

@@ -47,7 +47,7 @@ let kernels_reading readers =
   go
 
 (* Whether the kernel of the value [v] computes [x], a node of [v]'s. *)
-let inside v x = x == v || not (List.mem (op x) Op.[ Stage; After ])
+let inside v x = x == v || not (op x = Op.Stage || op x = Op.After)
 
 (* The value [v] as its kernel computes it: a value computed where it is read
    takes the read's index, and the two simplify together. *)
@@ -123,4 +123,6 @@ let inline ~cores tsink =
     | taken ->
         go (List.concat_map closed_in taken @ rows) (in_place taken tsink)
   in
-  go [] tsink
+  if List.exists (fun (_, (c : Heuristic.cores)) -> c.at_once) cores then
+    go [] tsink
+  else (tsink, [])

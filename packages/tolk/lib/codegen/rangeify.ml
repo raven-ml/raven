@@ -29,6 +29,13 @@ let after_sources ?(pass = Fixed_point) ctx pm u =
    the reads this makes are pushed to the sources until each is of storage or of
    a stage ([push_index]). *)
 
+(* What the rewrites of a graph share. *)
+type ctx = {
+  fresh : fresh; (* The numbers of the ranges made here. *)
+  first : int; (* The first slot of the storage made here. *)
+  memo : memo; (* The indices moved. *)
+}
+
 let read x idx =
   let r = index x idx in
   if is_invalid (base x) then expand invalid (shape r) else r
@@ -43,16 +50,16 @@ let broadcast_index x s idx =
 
 (* The index [idx] into the movement [m], moved to its source, the reads in it,
    as a gather's, held. *)
-let moved m idx =
+let moved memo m idx =
   let idx, restored = hold_reads idx in
-  restored (apply_movement_op (shape (nth m 0)) (marg m) idx)
+  restored (apply_movement_op ~memo (shape (nth m 0)) (marg m) idx)
 
 (* The read at [idx] of the pad [m]: its source's, 0 where [idx] is padding. *)
-let read_padded m idx =
-  let idx = moved m idx in
+let read_padded memo m idx =
+  let idx = moved memo m idx in
   gated idx (read (nth m 0) idx)
 
-let add_ranges fresh x =
+let add_ranges { fresh; memo; _ } x =
   match (op x, src x, arg x) with
   | Op.Store, [ dst; _ ], _ ->
       let value = nth (Shape.store dst (nth x 1)) 1 in
@@ -66,7 +73,7 @@ let add_ranges fresh x =
       Some (view_as (replace x ~src:((read v r :: over) @ r)) (shape x))
   | Op.Index, _, _ when not (is_gather x) -> (
       let m = nth x 0 and idx = List.tl (src x) in
-      if op m = Op.Pad then Some (read_padded m idx)
+      if op m = Op.Pad then Some (read_padded memo m idx)
       else match gated idx x with y when y == x -> None | y -> Some y)
   | _ -> None
 
@@ -105,21 +112,21 @@ let wholly_invalid x =
 
 (* The read [i] of an element of a computed value, as reads of the elements of
    the value's sources it is computed from. *)
-let push_index i =
+let push_index { memo; _ } i =
   let x = nth i 0 and idx = List.tl (src i) in
   match (op x, arg x) with
   | Op.Index, _ -> Some (index_of_index x idx)
   | Op.Stack, _ ->
       let lanes = List.map (fun s -> read s (List.tl idx)) (src x) in
       Some (stack_select (List.hd idx) lanes)
-  | Op.Pad, _ -> Some (read_padded x idx)
+  | Op.Pad, _ -> Some (read_padded memo x idx)
   | Op.Reduce, Reduce { op; num_axes } ->
       let closed = List.tl (src x) in
       let value = read (nth x 0) (List.take num_axes closed @ idx) in
       Some
         (v Op.Reduce ~src:(value :: closed) ~arg:(Reduce { op; num_axes = 0 }))
   | Op.After, _ when wholly_invalid x -> Some invalid
-  | _ when is_movement x -> Some (read (nth x 0) (moved x idx))
+  | _ when is_movement x -> Some (read (nth x 0) (moved memo x idx))
   | _ when is_elementwise x ->
       let source s =
         if op s = Op.Const then s else read s (broadcast_index x s idx)
@@ -127,7 +134,8 @@ let push_index i =
       Some (replace x ~src:(List.map source (src x)))
   | _ -> None
 
-let pm_push_ranges = on [ Op.Index ] (fun () i -> push_index i)
+let pm_add_ranges = on Op.[ Store; Reduce; Stage; Index ] add_ranges
+let pm_push_ranges = on [ Op.Index ] push_index
 
 let is_scalar_param x =
   match op x with
@@ -279,7 +287,7 @@ let join u u' =
   | _ -> Several
 
 let computes x =
-  (is_elementwise x || List.mem (op x) Op.[ Reduce; Shrink ]) && not (weak x)
+  (is_elementwise x || op x = Op.Reduce || op x = Op.Shrink) && not (weak x)
 
 (* How the stage of [x] is kept, if [x] takes one: [use] is what indexes it, and
    [gathered] how many elements its gathers read in all, if it has any. *)
@@ -294,7 +302,7 @@ let kept x use ~gathered =
 
 (* The values of [tsink] that take a stage, each with how the stage is kept. *)
 let count_uses tsink =
-  let uses = Tbl.create 256 and stages = Tbl.create 64 in
+  let uses = Tbl.create 64 and stages = Tbl.create 64 in
   (* How many elements the gathers of a value read, in all. *)
   let gathered = Tbl.create 4 in
   let add s use =
@@ -350,7 +358,7 @@ let count_uses tsink =
    node that reads it, once for each such device; one that only a store to a
    disk reads, on [tsink]'s. *)
 let insert_stages tsink =
-  let stages = count_uses tsink and images = Tbl.create 256 in
+  let stages = count_uses tsink and images = Tbl.create 64 in
   let home_of home u =
     match device u with Some d when not (on_disk u) -> Some d | _ -> home
   in
@@ -471,6 +479,12 @@ let pm_simplify_graph =
             | left -> Some (replace (m "x") ~src:(state :: left)));
       ])
 
+let pm_simplified =
+  Pattern_matcher.concat
+    [
+      pm_simplify_graph; Prepare.pm_views; symbolic; Simplify.pm_reduce_simplify;
+    ]
+
 (* Storage
 
    A stage is stored in storage of its own. An output of the graph that stores
@@ -537,8 +551,8 @@ let copied_stage readers u e =
 
 (* The stages of [tsink] that [which] holds of and an output copies, each with
    the end that copies it and where its kernel writes it. *)
-let copied_stages ~which tsink =
-  let readers = readers (toposort ~calls:Skip tsink) in
+let copied_stages ~which nodes tsink =
+  let readers = readers nodes in
   let copies = Tbl.create 4 in
   let visit u e =
     match copied_stage readers u e with
@@ -548,7 +562,9 @@ let copied_stages ~which tsink =
   in
   let is_output u =
     op u = Op.After
-    && List.mem (op (nth u 0)) Op.[ Param; Extern; Buffer ]
+    && (match op (nth u 0) with
+      | Op.Param | Op.Extern | Op.Buffer -> true
+      | _ -> false)
     && (List.compare_length_with (src u) 2 = 0 || is_disjoint u)
     && only_output readers u (nth u 0)
   in
@@ -560,7 +576,11 @@ let copied_stages ~which tsink =
 (* [tsink] with the stages of [copied_stages] stored, the end of each copy
    replaced by the end that stores its stage. *)
 let store_copied ~which tsink =
-  let copies = copied_stages ~which tsink in
+  let nodes = toposort ~calls:Skip tsink in
+  let copies =
+    if List.exists which nodes then copied_stages ~which nodes tsink
+    else Tbl.create 1
+  in
   (* What replaces the end of each copy. A copy comes after its stage, so it is
      known by then. *)
   let ends = Tbl.create 4 in
@@ -616,7 +636,9 @@ let store_kept tsink =
       Option.value (stage_to_store x) ~default:x
     else x
   in
-  rebuild stored (store_copied ~which:is_kept tsink)
+  if List.exists is_kept (toposort ~calls:Skip tsink) then
+    rebuild stored (store_copied ~which:is_kept tsink)
+  else tsink
 
 (* [st] storing its value from a stage over the ranges [closed], those the ends
    of [st] close, if the value reads the destination at another index than the
@@ -667,11 +689,12 @@ let fix_hazards ~first fresh x =
   in
   match fix [] x with x' when x' == x -> None | x' -> Some x'
 
-let pm_stage_to_store ~first fresh =
+let pm_stage_to_store =
   Pattern_matcher.concat
     [
-      on [ Op.Stage ] (fun () st -> stage_to_store st);
-      on [ Op.Store; Op.End ] (fun () x -> fix_hazards ~first fresh x);
+      on [ Op.Stage ] (fun _ st -> stage_to_store st);
+      on [ Op.Store; Op.End ] (fun { first; fresh; _ } x ->
+          fix_hazards ~first fresh x);
       pm_push_ranges;
     ]
 
@@ -761,25 +784,28 @@ let numbers nodes =
     (List.sort_uniq order (List.filter (fun u -> op u = Op.Range) nodes));
   numbers
 
-(* [x] as a kernel computes it: over parameters, gathered in [args], and over
-   loops of the numbers [numbers]. *)
-let rec in_kernel args numbers x =
-  let visit m =
-    let x = m "x" in
-    if op x = Op.Range then Some (renumbered args numbers x)
-    else add_argument args x
-  in
-  let any = Upat.v ~op:Op.Set.all ~name:"x" () in
-  before_sources ~pass:Once ()
-    (Pattern_matcher.v (fun () -> [ rule any visit ]))
-    x
+(* What a kernel's body is rewritten with: its arguments, gathered as they are
+   met, the numbers of its loops and the rules, [pm_in_kernel], which a range's
+   size is rewritten by in turn. *)
+type kernel = {
+  args : arguments;
+  numbers : (Axis_type.t * int list, int) Hashtbl.t;
+  rules : (kernel, t) Pattern_matcher.t;
+}
 
-and renumbered args numbers r =
+(* [x] as the kernel [k] computes it: over parameters and numbered loops. *)
+let in_kernel k x = before_sources ~pass:Once k k.rules x
+
+let renumbered k r =
   let axis_type = axis_type r in
-  let number = Hashtbl.find numbers (axis_type, axis_id r) in
+  let number = Hashtbl.find k.numbers (axis_type, axis_id r) in
   replace r
-    ~src:[ in_kernel args numbers (nth r 0) ]
+    ~src:[ in_kernel k (nth r 0) ]
     ~arg:(Range { axis_type; axis_id = [ number ] })
+
+let pm_in_kernel =
+  on (Op.Set.to_list Op.Set.all) (fun k x ->
+      if op x = Op.Range then Some (renumbered k x) else add_argument k.args x)
 
 (* Whether [kernel], the store [x] as a kernel, is laid out along a row it
    reduces: it computes a reduction, among its [nodes], that closes a range of
@@ -819,7 +845,8 @@ let split_kernel ~cores ~rows x =
   in
   let args = no_arguments () in
   let kernel =
-    let body = in_kernel args (numbers nodes) body in
+    let rules = pm_in_kernel and numbers = numbers nodes in
+    let body = in_kernel { args; numbers; rules } body in
     end_ body (List.sort compare_range_arg (Nodes.to_list (ranges body)))
   in
   check_buffers nodes args;
@@ -834,33 +861,25 @@ let is_kernel x =
 (* The kernel graph reads storage without views. Two kinds stay, since a call
    takes them as they are: a view that moves with a loop around the call, and a
    run of storage ({!Shape.run_of_storage}). *)
-let pm_split_kernels ~cores ~rows =
+let pm_split_kernels =
   let keeps_view v = moves_with_loop v || run_of_storage v in
   Pattern_matcher.concat
     [
-      on [ Op.Store; Op.End ] (fun () x ->
+      on [ Op.Store; Op.End ] (fun (cores, rows) x ->
           if is_kernel x then Some (split_kernel ~cores ~rows x) else None);
-      on (Op.Set.to_list Op.Set.movement) (fun () v ->
+      on (Op.Set.to_list Op.Set.movement) (fun _ v ->
           if keeps_view v then None else Some (nth v 0));
     ]
 
 let get_kernel_graph ~cores tsink =
   let fresh = fresh () in
-  let first = unique_num () in
+  let ctx = { fresh; first = unique_num (); memo = memo () } in
   let fuse = Fusion.fuse ~cores fresh in
   let tsink =
     insert_stages (Mapped.store tsink)
-    |> after_sources ~pass:Once fresh
-         (on Op.[ Store; Reduce; Stage; Index ] add_ranges)
-    |> before_sources () pm_push_ranges
-    |> after_sources ()
-         (Pattern_matcher.concat
-            [
-              pm_simplify_graph;
-              Prepare.pm_views;
-              symbolic;
-              Simplify.pm_reduce_simplify;
-            ])
+    |> after_sources ~pass:Once ctx pm_add_ranges
+    |> before_sources ctx pm_push_ranges
+    |> after_sources () pm_simplified
     |> Loops.store_reductions ~cores fresh
     |> store_kept |> Loops.join_stores |> Loops.share_reductions |> fuse
   in
@@ -875,8 +894,8 @@ let get_kernel_graph ~cores tsink =
   let tsink = if rows = [] then tsink else fuse inlined in
   let tsink =
     store_copied ~which:is_removable tsink
-    |> before_sources () (pm_stage_to_store ~first fresh)
-    |> before_sources () (pm_split_kernels ~cores ~rows)
+    |> before_sources ctx pm_stage_to_store
+    |> before_sources (cores, rows) pm_split_kernels
   in
   if Setting.value Setting.spec <> 0 then
     Spec.type_verify ~calls:Skip Spec.kernel_graph tsink;

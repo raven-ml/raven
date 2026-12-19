@@ -10,15 +10,15 @@ open Indexing
 let closed u = List.tl (src u)
 let sizes rs = List.map (fun r -> nth r 0) rs
 
-(* The values [tsink] stores or may store. *)
-let stored_values tsink =
+(* The values the graph of [nodes] stores or may store. *)
+let stored_values nodes =
   List.filter_map
     (fun u ->
       match op u with
       | Op.Store -> Some (nth u 1)
       | Op.Stage -> Some (nth u 0)
       | _ -> None)
-    (toposort ~calls:Skip tsink)
+    nodes
 
 (* Reductions stored apart *)
 
@@ -99,16 +99,16 @@ let stored_as readers p =
   in
   Option.value (up p) ~default:p
 
-(* The matrix products of [tsink] stored apart from the others their kernels
+(* The matrix products of [nodes] stored apart from the others their kernels
    compute, of which neither reads the other: a core computes one product a
    kernel, and none inside a loop a back edge repeats. The first of a kernel
    stays. Each is kept whole: its one reader would take it back into its
    kernel. *)
-let products ~cores tsink =
+let products ~cores nodes =
   let cores_of u =
     match Heuristic.find_cores cores u with Some c -> c.tensor | None -> []
   in
-  let readers = readers (toposort ~calls:Skip tsink) in
+  let readers = readers nodes in
   let apart = Tbl.create 4 in
   let rec split value =
     let product u =
@@ -130,8 +130,7 @@ let products ~cores tsink =
     in
     ignore (List.fold_left keep [] (List.filter product (region value)))
   in
-  if List.exists (fun (_, (c : Heuristic.cores)) -> c.tensor <> []) cores then
-    List.iter split (stored_values tsink);
+  List.iter split (stored_values nodes);
   apart
 
 (* A reduction of [nested_terms] terms or more that another reduction reads
@@ -150,10 +149,8 @@ let products ~cores tsink =
 let nested_terms = 2097152. (* 2^21 *)
 let inline_terms = 32.
 
-let nested tsink =
-  let reductions =
-    List.filter (fun u -> op u = Op.Reduce) (toposort ~calls:Skip tsink)
-  in
+let nested nodes =
+  let reductions = List.filter (fun u -> op u = Op.Reduce) nodes in
   let reduced = dedup_nodes (List.concat_map closed reductions) in
   List.filter
     (fun u ->
@@ -165,15 +162,16 @@ let nested tsink =
     reductions
 
 let store_reductions ~cores fresh tsink =
-  let apart = products ~cores tsink in
-  List.iter (fun u -> Tbl.replace apart u ()) (nested tsink);
-  if Tbl.length apart = 0 then tsink
-  else
-    rebuild
-      (fun u x ->
-        if Tbl.mem apart u then stage_apart ?device:(device tsink) fresh x
-        else x)
-      tsink
+  let nodes = toposort ~calls:Skip tsink in
+  let has_tensor (_, (c : Heuristic.cores)) = c.tensor <> [] in
+  let apart =
+    if List.exists has_tensor cores then products ~cores nodes else Tbl.create 4
+  in
+  List.iter (fun u -> Tbl.replace apart u ()) (nested nodes);
+  let store u x =
+    if Tbl.mem apart u then stage_apart ?device:(device tsink) fresh x else x
+  in
+  if Tbl.length apart = 0 then tsink else rebuild store tsink
 
 (* Whether [goal] holds of the group [g], or of one it reads, by [reads],
    through others of [groups]. *)
@@ -372,6 +370,7 @@ let join_stores tsink =
    is one kernel, so its reductions are weighed together, whichever of its
    stores computes them. *)
 let share_reductions tsink =
+  let nodes = toposort ~calls:Skip tsink in
   let taken = Tbl.create 8 and merged = Tbl.create 8 in
   let at r = Option.value (Tbl.find_opt merged r) ~default:r in
   let outputs x = List.map at (Nodes.to_list (ranges x)) in
@@ -416,8 +415,7 @@ let share_reductions tsink =
   let computed value =
     List.filter (fun u -> reduction u && not (in_backedge u)) (region value)
   in
-  List.iter (fun v -> share (computed v)) (stored_values tsink);
-  let nodes = toposort ~calls:Skip tsink in
+  List.iter (fun v -> share (computed v)) (stored_values nodes);
   let run_in loop u = reduction u && Nodes.mem loop (ranges u) in
   List.iter
     (fun u ->

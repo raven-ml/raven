@@ -1275,7 +1275,7 @@ let made_program ?beam ?samples ?lowered ~only_read ast (ren : Renderer.t) =
 
 (* Each kernel's program is made once: a domain that asks for one being made
    waits for it rather than making it again. *)
-let to_program_cache : Ops.t Helpers.Memo.t = Helpers.Memo.create ()
+let to_program_cache : (string, Ops.t) Helpers.Memo.t = Helpers.Memo.create ()
 
 let program_of ?beam ?samples ?lowered ast ren =
   Helpers.Memo.get to_program_cache (Program_key.v ast ren) (fun () ->

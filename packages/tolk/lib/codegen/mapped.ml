@@ -26,7 +26,11 @@ type graph_facts = { constant : Ops.t -> bool; reduces : Ops.t -> bool }
 let graph_facts nodes =
   let constant = Tbl.create 256 and reduces = Tbl.create 256 in
   let holds t x = Option.value ~default:false (Tbl.find_opt t x) in
-  let boundary x = List.mem (op x) Op.[ Stage; After; Store; Call; Copy ] in
+  let boundary x =
+    match op x with
+    | Op.Stage | Op.After | Op.Store | Op.Call | Op.Copy -> true
+    | _ -> false
+  in
   List.iter
     (fun u ->
       let leaf = op u = Op.Const in
@@ -162,8 +166,14 @@ let mapped_value d parts =
   in
   List.fold_left over d parts
 
-let store sink =
-  let nodes = toposort ~calls:Skip sink in
+(* Whether two shrinks of [nodes] read one value, as a value stored mapped has a
+   reader for each of its boxes. *)
+let cut nodes =
+  let cut u = if op u = Op.Shrink then Some (nth u 0) else None in
+  let values = List.filter_map cut nodes in
+  List.compare_lengths (dedup_nodes values) values < 0
+
+let store_parts nodes sink =
   let g = graph_facts nodes and readers = Indexing.readers nodes in
   (* The parts of each value stored mapped, and each part's read node, with its
      value and its box. *)
@@ -190,3 +200,7 @@ let store sink =
             (List.map (fun (lo, hi) -> Some (Int lo, Int hi)) box)
     in
     Indexing.rebuild store sink
+
+let store sink =
+  let nodes = toposort ~calls:Skip sink in
+  if cut nodes then store_parts nodes sink else sink

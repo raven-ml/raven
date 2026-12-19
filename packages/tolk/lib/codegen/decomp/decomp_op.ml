@@ -158,8 +158,7 @@ let only cond rules = if cond then rules else []
 let simplifying_made = Helpers.Memo.create ()
 
 let simplifying_patterns ops =
-  let key = Format.asprintf "%a" Op.Set.pp ops in
-  Helpers.Memo.get simplifying_made key @@ fun () ->
+  Helpers.Memo.get simplifying_made ops @@ fun () ->
   let has op = Op.Set.mem op ops in
   let x_int = Upat.var ~dtype:Dtype.ints "x" and c = Upat.cvar "c" in
   let a = Upat.var "a" and b = Upat.var "b" in
@@ -330,8 +329,7 @@ let nested_extreme o =
 let late_made = Helpers.Memo.create ()
 
 let late_patterns ~disable_fast_idiv ops =
-  let key = Format.asprintf "%b %a" disable_fast_idiv Op.Set.pp ops in
-  Helpers.Memo.get late_made key @@ fun () ->
+  Helpers.Memo.get late_made (disable_fast_idiv, ops) @@ fun () ->
   let has op = Op.Set.mem op ops in
   let var = Upat.var and cvar = Upat.cvar in
   let x_int = var ~dtype:Dtype.ints "x" in

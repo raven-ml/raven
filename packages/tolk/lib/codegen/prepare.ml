@@ -1921,18 +1921,16 @@ let trip_reads sink =
 
 (* Preparation *)
 
+let pm_normalised =
+  Pattern_matcher.concat [ pm_views; pm_inline_calls; pm_disk_copy ]
+
 (* [sink] with its calls inlined, its loops' calls compiled on their own, its
    views and disk copies normalised, and its effects sequenced. *)
 let sequenced sink =
   sequence
     (graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
        (forward_call_outputs sink)
-       (Around_sources
-          {
-            before = pm_loop_calls;
-            after =
-              Pattern_matcher.concat [ pm_views; pm_inline_calls; pm_disk_copy ];
-          }))
+       (Around_sources { before = pm_loop_calls; after = pm_normalised }))
 
 (* Loops of lanes, inlined
 
@@ -2172,19 +2170,27 @@ let lane_kernel ~cores e =
   let back c = store (snd (flat_storage c.row)) (after c.held [ ran ]) in
   end_ (end_ (group (List.map back carries)) [ guard ]) [ l ]
 
-(* Each loop of lanes of [sink] as its kernel, after the loops whose effects its
-   arguments wait for. *)
+(* Each loop of lanes as its kernel, after the loops whose effects its arguments
+   wait for. The context is the device's cores. *)
+let pm_inline_lanes =
+  Pattern_matcher.v (fun () ->
+      [
+        Pattern_matcher.rule_ctx (Upat.op Op.End ~name:"e" ~allow_any_len:true)
+          (fun cores m ->
+            let e = m "e" in
+            if loop_of_lanes e then Some (lane_kernel ~cores e) else None);
+      ])
+
+(* Most graphs hold no back edge, and so no loop of lanes. *)
 let inline_lanes ~cores sink =
-  let kernel m =
-    let e = m "e" in
-    if loop_of_lanes e then Some (lane_kernel ~cores e) else None
-  in
-  graph_rewrite ~calls:Skip ~pass:Once ~ctx:() sink
-    (After_sources
-       (Pattern_matcher.v (fun () ->
-            [ rule (Upat.op Op.End ~name:"e" ~allow_any_len:true) kernel ])))
+  if op_in_backward_slice_with_self ~calls:Skip sink [ Op.Backedge ] then
+    graph_rewrite ~calls:Skip ~pass:Once ~ctx:cores sink
+      (After_sources pm_inline_lanes)
+  else sink
+
+let pm_prepared = Pattern_matcher.append pm_views earliest_rewrites
 
 let prepare_rangeify ~cores sink =
   let tsink = inline_lanes ~cores (sequenced sink) in
   graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() tsink
-    (Before_sources (Pattern_matcher.append pm_views earliest_rewrites))
+    (Before_sources pm_prepared)

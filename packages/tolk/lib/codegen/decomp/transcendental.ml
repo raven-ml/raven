@@ -678,8 +678,7 @@ let xpow_int base exponent dt =
 let made = Helpers.Memo.create ()
 
 let patterns ~force ops =
-  let key = Format.asprintf "%b %a" force Op.Set.pp ops in
-  Helpers.Memo.get made key @@ fun () ->
+  Helpers.Memo.get made (force, ops) @@ fun () ->
   let other_floats =
     List.filter
       (fun dt -> not (Dtype.mem dt transcendental_dtypes))

@@ -871,11 +871,11 @@ module Memo = struct
      asks for it meanwhile waits; [value] is read without the lock by
      [try_get]. *)
   type 'a entry = { lock : Mutex.t; value : 'a option Atomic.t }
-  type 'a t = { lock : Mutex.t; entries : (string, 'a entry) Hashtbl.t }
+  type ('k, 'a) t = { lock : Mutex.t; entries : ('k, 'a entry) Hashtbl.t }
 
   let create () = { lock = Mutex.create (); entries = Hashtbl.create 64 }
 
-  let entry (t : 'a t) key =
+  let entry (t : _ t) key =
     Mutex.protect t.lock (fun () ->
         match Hashtbl.find_opt t.entries key with
         | Some e -> e

@@ -46,38 +46,98 @@ let pm_reshape =
 let simplified pm u =
   graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u (After_sources pm)
 
-(* The sink of the index into [in_shape] of the element that [idxs] names in
-   [out_shape], flattened in row-major order and split again. Simplifying it
-   merges what reshapes of reshapes would stack. *)
+(* Memos of moved indices: a devectorized kernel moves the same lane index
+   through the same movement of many sources, and a reshape or a pad simplifies
+   each. A key is the source's shape, the movement's sizes in a row, two an axis
+   for a pad, and the index. *)
+module Moved = Hashtbl.Make (struct
+  type t = sint list * sint list * Ops.t list
+
+  let equal (s, m, i) (s', m', i') =
+    equal_shape s s' && equal_shape m m' && List.equal ( == ) i i'
+
+  let hash (s, m, i) =
+    let add h n = (h * 31) + n in
+    let size h = function Int n -> add h n | Sym u -> add h (Ops.hash u) in
+    let sizes = List.fold_left size in
+    Hashtbl.hash
+      (List.fold_left (fun h u -> add h (Ops.hash u)) (sizes (sizes 0 m) s) i)
+end)
+
+type memo = Ops.t list Moved.t
+
+let memo () = Moved.create 16
+
+(* [move idxs], the index [idxs] moved into [in_shape] by a movement of the
+   sizes [sizes], once for each [memo]. *)
+let once ?memo move in_shape sizes idxs =
+  match memo with
+  | None -> move idxs
+  | Some memo -> (
+      let key = (in_shape, sizes, idxs) in
+      match Moved.find_opt memo key with
+      | Some moved -> moved
+      | None ->
+          let moved = move idxs in
+          Moved.replace memo key moved;
+          moved)
+
+(* The runs of axes that a reshape takes to each other, last first: the sizes of
+   a run of the source's axes, and as many elements of the result's axes, each
+   its size and its index. Symbolic sizes make one run of all. *)
+let runs in_shape out =
+  let rec cut p q ins outs ins' outs' =
+    match (ins', outs') with
+    | [], [] -> [ (ins, outs) ]
+    | _ when p = q && not (ins = [] && outs = []) ->
+        (ins, outs) :: cut 1 1 [] [] ins' outs'
+    | Int n :: rest, _ when p <= q || outs' = [] ->
+        cut (p * n) q (Int n :: ins) outs rest outs'
+    | _, ((Int n, _) as o) :: rest -> cut p (q * n) ins (o :: outs) ins' rest
+    | _ -> raise_notrace Exit
+  in
+  try cut 1 1 [] [] (List.rev in_shape) (List.rev out)
+  with Exit -> [ (in_shape, out) ]
+
+(* The index into [in_shape] of the element that [idxs] names in [out_shape]: in
+   each run of axes, flattened in row-major order and split again. Simplifying
+   it merges what reshapes of reshapes would stack. *)
 let split_index in_shape out_shape idxs =
-  let _, terms =
-    List.fold_right2
-      (fun n i (stride, terms) ->
-        (Sint.(stride * n), mul (sint stride) i :: terms))
-      out_shape idxs (Int 1, [])
+  let split moved (ins, outs) =
+    let _, terms =
+      List.fold_right
+        (fun (n, i) (stride, terms) ->
+          (Sint.(stride * n), mul (sint stride) i :: terms))
+        outs (Int 1, [])
+    in
+    let flat = usum (int 0) (List.rev terms) in
+    let _, split =
+      List.fold_right
+        (fun n (rest, split) ->
+          (O.(rest // sint n), O.(rest % sint n) :: split))
+        ins (flat, [])
+    in
+    split @ moved
   in
-  let flat = usum (int 0) (List.rev terms) in
-  let _, split =
-    List.fold_right
-      (fun n (rest, split) -> (O.(rest // sint n), O.(rest % sint n) :: split))
-      in_shape (flat, [])
-  in
-  simplified pm_reshape (Ops.sink split)
+  let runs = runs in_shape (List.combine out_shape idxs) in
+  src (simplified pm_reshape (Ops.sink (List.fold_left split [] runs)))
 
 (* Simplification orders operands by the numbers of their ranges. So that the
    result depends on the places of the ranges alone, placeholders numbered by
    place stand for them, once a first simplification has put the operands in
-   order. *)
-let reshape_index in_shape out_shape idxs =
+   order. Indices that differ by their ranges alone are then split once. *)
+let reshape_index ?memo in_shape out_shape idxs =
   let idxs = simplify (Ops.sink idxs) in
   let placeholder i r =
     (r, replace r ~arg:(Range { axis_type = Placeholder; axis_id = [ i ] }))
   in
   let placeholders = List.mapi placeholder (Nodes.to_list (ranges idxs)) in
   let held = substitute ~calls:Skip ~pass:Fixed_point idxs placeholders in
-  let moved = split_index in_shape out_shape (src held) in
+  let moved =
+    once ?memo (split_index in_shape out_shape) in_shape out_shape (src held)
+  in
   src
-    (substitute ~calls:Skip ~pass:Fixed_point moved
+    (substitute ~calls:Skip ~pass:Fixed_point (Ops.sink moved)
        (List.map (fun (r, p) -> (p, r)) placeholders))
 
 let pad_index in_shape b idxs =
@@ -99,72 +159,28 @@ let shrink_index b idxs =
   in
   List.map2 shifted idxs b
 
-let move in_shape m idxs =
+let apply_movement_op ?memo in_shape m idxs =
   match m with
-  | Reshape out_shape -> reshape_index in_shape out_shape idxs
+  | Reshape out_shape ->
+      once ?memo
+        (reshape_index ?memo in_shape out_shape)
+        in_shape out_shape idxs
+  | Pad b ->
+      let sizes = List.concat_map (fun (start, n) -> [ start; n ]) b in
+      once ?memo (pad_index in_shape b) in_shape sizes idxs
   | Expand added -> List.drop (List.length added) idxs
-  | Pad b -> pad_index in_shape b idxs
   | Shrink b -> shrink_index b idxs
   | Permute p -> List.map (List.nth idxs) (Helpers.argsort p)
 
-(* Memos of moved indices: a devectorized kernel moves the same lane index
-   through the same movement of many sources, and a reshape simplifies each. A
-   key is the source's shape, the movement, as its operation and its sizes in a
-   row, and the index. *)
-module Moved = Hashtbl.Make (struct
-  type t = sint list * (Op.t * sint list) * Ops.t list
-
-  let equal (s, (k, m), i) (s', (k', m'), i') =
-    k = k' && equal_shape s s' && equal_shape m m' && List.equal ( == ) i i'
-
-  let hash (s, (k, m), i) =
-    let add h n = (h * 31) + n in
-    let size h = function
-      | Int n -> add h (Hashtbl.hash n)
-      | Sym u -> add h (Ops.hash u)
-    in
-    let sizes = List.fold_left size in
-    Hashtbl.hash
-      (List.fold_left
-         (fun h u -> add h (Ops.hash u))
-         (sizes (sizes (Hashtbl.hash k) m) s)
-         i)
-end)
-
-type memo = Ops.t list Moved.t
-
-let memo () = Moved.create 16
-
-let in_a_row m =
-  let pairs = List.concat_map (fun (a, b) -> [ a; b ]) in
-  match m with
-  | Reshape s -> (Op.Reshape, s)
-  | Expand s -> (Op.Expand, s)
-  | Pad b -> (Op.Pad, pairs b)
-  | Shrink b -> (Op.Shrink, pairs b)
-  | Permute p -> (Op.Permute, List.map (fun axis -> Int axis) p)
-
-let apply_movement_op ?memo in_shape m idxs =
-  match memo with
-  | None -> move in_shape m idxs
-  | Some memo -> (
-      let key = (in_shape, in_a_row m, idxs) in
-      match Moved.find_opt memo key with
-      | Some moved -> moved
-      | None ->
-          let moved = move in_shape m idxs in
-          Moved.replace memo key moved;
-          moved)
-
 let hold_reads idxs =
   let is_read u = op u = Op.Index && shape_opt u = Some [] in
-  let arithmetic =
-    toposort ~calls:Skip ~gate:(fun u -> not (is_read u)) (Ops.sink idxs)
+  let reads_of i =
+    if not (op_in_backward_slice_with_self ~calls:Skip i [ Op.Index ]) then []
+    else
+      toposort ~calls:Skip ~gate:(fun u -> not (is_read u)) (Ops.sink [ i ])
+      |> List.concat_map (fun u -> List.filter is_read (src u))
   in
-  let reads =
-    List.concat_map (fun u -> List.filter is_read (src u)) arithmetic
-  in
-  match dedup_nodes reads with
+  match dedup_nodes (List.concat_map reads_of idxs) with
   | [] -> (idxs, Fun.id)
   | reads ->
       (* A parameter in the ALU address space keeps a weak type, as storage
@@ -247,7 +263,7 @@ let is_removable u =
 let rec kernel_boundary u =
   is_kept u
   || has_buffer_identity ~after_ok:true u
-  || (List.mem (op u) Op.[ Reshape; After ] && kernel_boundary (nth u 0))
+  || ((op u = Op.Reshape || op u = Op.After) && kernel_boundary (nth u 0))
 
 let is_register u = addrspace u = Some Dtype.Reg
 
@@ -295,7 +311,7 @@ let compiled_on_its_own c =
   op c = Op.Call && List.mem (op (nth c 0)) Op.[ Sink; Program; Linear ]
 
 let readers nodes =
-  let readers = Tbl.create 256 in
+  let readers = Tbl.create 64 in
   let reads u s = Tbl.push readers s u in
   List.iter
     (fun u -> List.iter (reads u) (dedup_nodes (src_without_body u)))
@@ -303,7 +319,7 @@ let readers nodes =
   Tbl.listed readers
 
 let rebuild ?gate f root =
-  let image = Tbl.create 256 in
+  let image = Tbl.create 64 in
   let at s = Option.value (Tbl.find_opt image s) ~default:s in
   List.iter
     (fun u -> Tbl.replace image u (f u (replace u ~src:(List.map at (src u)))))

@@ -777,7 +777,7 @@ let pm_resolve_linear_call =
 
 (* Scheduling calls *)
 
-let schedule_cache : t Helpers.Memo.t = Helpers.Memo.create ()
+let schedule_cache : (string, t) Helpers.Memo.t = Helpers.Memo.create ()
 
 (* Each range and each storage of [fn], with a placeholder numbered by its order
    in [fn]. A placeholder is no node that a schedule makes: ranges are numbered
