@@ -369,7 +369,9 @@ let reapplied s opts =
   let k = K.copy s in
   let applied = List.length (K.applied_opts s) in
   let apply o =
-    match K.apply_opt k o with Ok _ -> () | Error msg -> failwith msg
+    match K.apply_opt k o with
+    | Ok _ -> ()
+    | Error why -> failwith (Lazy.force why)
   in
   List.iter apply (List.drop applied (decode_opts opts));
   k

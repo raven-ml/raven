@@ -407,7 +407,7 @@ let candidate_laws =
           let copy = K.copy k in
           (match K.apply_opt copy a with
           | Ok _ -> ()
-          | Error e -> failf "%s does not apply: %s" msg e);
+          | Error (lazy e) -> failf "%s does not apply: %s" msg e);
           equal ~msg opts [ a ] (K.applied_opts k');
           equal ~msg Uops.uop (K.ast copy) (K.ast k')
         in
@@ -475,7 +475,7 @@ let opted ren ast opts =
       let o = opt k in
       match K.apply_opt k o with
       | Ok _ -> ()
-      | Error e -> failf "%a does not apply: %s" Opt.pp o e)
+      | Error (lazy e) -> failf "%a does not apply: %s" Opt.pp o e)
     opts;
   k
 

@@ -11,12 +11,13 @@ module V = Dtype.Value
 
 let strf = Printf.sprintf
 
-(* An optimisation that does not apply to a kernel refuses with a reason;
-   [Scheduler.apply_opt] returns it. *)
-exception Refused of string
+(* An optimisation that does not apply to a kernel refuses with a reason, which
+   [Scheduler.apply_opt] returns. A search refuses most of what it tries and
+   reads no reason, so one is written once it is read. *)
+exception Refused of string Lazy.t
 
-let check cond msg = if not cond then raise_notrace (Refused msg)
-let refuse fmt = Format.kasprintf (fun msg -> raise_notrace (Refused msg)) fmt
+let refuse why = raise_notrace (Refused why)
+let check cond msg = if not cond then refuse (Lazy.from_val msg)
 
 let role : Opt.target -> Axis_type.t = function
   | Global -> Global
@@ -58,14 +59,19 @@ let misses r e =
    which weak ranges take no threads, because threads run unordered with the
    code outside them (the Rewriting section of postrange.mli). *)
 
-(* The address space of [u], if it is storage or a scalar parameter. *)
-let space u =
-  match (op u, arg u) with
-  | (Op.Param | Op.Buffer | Op.Alloc), Param p -> Some p.addrspace
-  | _ -> None
+let names_storage u =
+  match op u with Op.Param | Op.Buffer | Op.Alloc -> true | _ -> false
 
-let is_storage u = match space u with Some s -> s <> Dtype.Alu | None -> false
-let is_reg u = space u = Some Dtype.Reg
+let is_storage u =
+  match arg u with
+  | Param { addrspace = Alu; _ } -> false
+  | Param _ -> names_storage u
+  | _ -> false
+
+let is_reg u =
+  match arg u with
+  | Param { addrspace = Reg; _ } -> names_storage u
+  | _ -> false
 
 (* The ranges [roots] depend on in data. A register cell holds what the same
    step stored, so a load of one depends on its offsets and gate alone. *)
@@ -287,7 +293,11 @@ module Scheduler = struct
     let last = match ids with [] -> 0 | i :: is -> List.fold_left max i is in
     { ast; ren; next_range = last + 1; view = None }
 
-  let copy k = v k.ast k.ren
+  (* A copy of the same kernel answers the axis queries as [k] does. *)
+  let copy k =
+    let c = v k.ast k.ren in
+    if c.ast == k.ast then { c with view = k.view } else c
+
   let ast k = k.ast
   let ren k = k.ren
   let applied_opts k = (info k.ast).applied_opts
@@ -502,10 +512,11 @@ module Scheduler = struct
   (* prevents METAL compiler hangs *)
   let check_smem ?grown ?split ?unrolled k amt grouped =
     let bytes = smem ?grown ?split ?unrolled k amt grouped in
-    check
-      (to_bool O.(bytes <= int k.ren.shared_max))
-      (strf "exceeds maximum shared memory size: needs %s, max %d"
-         (Render.render bytes) k.ren.shared_max)
+    if not (to_bool O.(bytes <= int k.ren.shared_max)) then
+      refuse
+        (lazy
+          (strf "exceeds maximum shared memory size: needs %s, max %d"
+             (Render.render bytes) k.ren.shared_max))
 
   (* A workgroup runs the threads of its warp and local axes together, and a
      target launches at most [local_threads_max] of them. A group adds its
@@ -530,10 +541,11 @@ module Scheduler = struct
         amt rs
     in
     let total = threads (rngs k) in
-    check
-      Bigint.(leq total (of_int k.ren.local_threads_max))
-      (strf "a workgroup holds at most %d threads, not %s"
-         k.ren.local_threads_max (Bigint.to_string total));
+    if not Bigint.(leq total (of_int k.ren.local_threads_max)) then
+      refuse
+        (lazy
+          (strf "a workgroup holds at most %d threads, not %s"
+             k.ren.local_threads_max (Bigint.to_string total)));
     let float_sum r =
       Dtype.is_float (dtype r)
       && match arg r with Reduce { op = Op.Add; _ } -> true | _ -> false
@@ -542,8 +554,9 @@ module Scheduler = struct
       (not (float_sum r))
       || Bigint.(leq (threads (List.tl (src r))) (of_int Chains.chain))
     in
-    check (List.for_all fits sums)
-      (strf "a group adds at most %d partials into a sum" Chains.chain)
+    if not (List.for_all fits sums) then
+      refuse
+        (lazy (strf "a group adds at most %d partials into a sum" Chains.chain))
 
   (* The reductions no reduce axis of the kernel encloses. *)
   let outermost k =
@@ -605,14 +618,16 @@ module Scheduler = struct
 
   (* Printing *)
 
-  let colored_shape k =
+  let colored rngs =
     List.map
       (fun r ->
         Helpers.colored
           (Axis_type.color (axis_type r))
           (strf "%4s" (Render.render (nth r 0))))
-      (rngs k)
+      rngs
     |> String.concat " "
+
+  let colored_shape k = colored (rngs k)
 
   (* Rewriting *)
 
@@ -660,28 +675,37 @@ module Scheduler = struct
      for [target]. *)
   let split_size k rng amount target =
     if not (List.mem (axis_type rng) (split_targets target)) then
-      refuse "a %a axis comes from a %a axis, not a %a one" Axis_type.pp
-        (role target) pp_types (split_targets target) Axis_type.pp
-        (axis_type rng);
+      refuse
+        (lazy
+          (Format.asprintf "a %a axis comes from a %a axis, not a %a one"
+             Axis_type.pp (role target) pp_types (split_targets target)
+             Axis_type.pp (axis_type rng)));
     (* Lanes and threads share one count of trips, known when the kernel
        launches: a bound that reads memory or another range, as [j < 4 (i + 1)],
        is not. *)
     if not (is_literal (nth rng 0) || known_at_launch rng) then
-      refuse "the trips of %s are not known at launch: it stays serial"
-        (Render.render rng);
+      refuse
+        (lazy
+          (strf "the trips of %s are not known at launch: it stays serial"
+             (Render.render rng)));
     let why =
       match target with
       | Upcast -> Option.map (strf "takes no lanes: %s") (laneless k rng)
       | Local -> Option.map (strf "takes no threads: %s") (no_threads k rng)
       | Global -> None
     in
-    Option.iter (fun why -> refuse "%s %s" (Render.render rng) why) why;
+    Option.iter
+      (fun why -> refuse (lazy (strf "%s %s" (Render.render rng) why)))
+      why;
     match divides (nth rng 0) amount with
     | Some s -> s
     | None ->
-        refuse "%s does not divide %s in %s" (Bigint.to_string amount)
-          (Render.render (nth rng 0))
-          (colored_shape k)
+        let shape = rngs k in
+        refuse
+          (lazy
+            (strf "%s does not divide %s in %s" (Bigint.to_string amount)
+               (Render.render (nth rng 0))
+               (colored shape)))
 
   let flatten = Pattern_matcher.with_ctx Simplify.pm_flatten_range
 
@@ -709,7 +733,7 @@ module Scheduler = struct
       [@mutate off "a split by 1 also fails, when its rewrite cycles"]
     then invalid_arg (strf "a split takes more than 1, not %d" amount);
     try split ?top ?new_rng k rng (Bigint.of_int amount) target
-    with Refused msg -> invalid_arg msg
+    with Refused why -> invalid_arg (Lazy.force why)
 
   (* Whether [u] reads the range [r] only in whole tiles of [dim]: as [r / d]
      for a multiple [d] of [dim]. A tile of [r]'s values then reads one value of
@@ -734,17 +758,16 @@ module Scheduler = struct
     readers <> [] && List.for_all tile readers
 
   let axis_rng k axis =
-    check
-      (0 <= axis && axis < shape_len k)
-      (strf "axis %d is not one of the kernel's %d axes" axis (shape_len k));
+    let n = shape_len k in
+    if not (0 <= axis && axis < n) then
+      refuse (lazy (strf "axis %d is not one of the kernel's %d axes" axis n));
     List.nth (rngs k) axis
 
   (* A split of the axis [axis] of [k], and of a group's siblings. *)
   let split_axis k ~axis ~amount ~(target : Opt.target) ~top =
     let rng = axis_rng k axis in
-    check
-      (amount = 0 || amount > 1)
-      (strf "a split takes 0 or more than 1, not %d" amount);
+    if not (amount = 0 || amount > 1) then
+      refuse (lazy (strf "a split takes 0 or more than 1, not %d" amount));
     if target = Local then check k.ren.has_local "locals needed for opt";
     let amt = if amount = 0 then size rng else Bigint.of_int amount in
     let is_reduce = List.memq rng (reduce_ranges k) in
@@ -788,7 +811,8 @@ module Scheduler = struct
   (* [padto k rng amount] pads the axis [rng] of [k] to a multiple of [amount],
      and is the grown axis. *)
   let padto k rng amount =
-    check (amount > 1) (strf "padto arg is a multiple > 1, not %d" amount);
+    if amount <= 1 then
+      refuse (lazy (strf "padto arg is a multiple > 1, not %d" amount));
     check (is_literal (nth rng 0)) "only pad const axes";
     check
       (not (List.mem (axis_type rng) [ Axis_type.Upcast; Warp ]))
@@ -874,9 +898,9 @@ module Scheduler = struct
         | Op.Barrier, _ -> []
         | o, _ ->
             if Op.Set.mem o Op.Set.effectful then
-              raise_notrace
-                (Refused
-                   (Format.asprintf "cannot gate %a in a padded range" Op.pp o))
+              refuse
+                (lazy
+                  (Format.asprintf "cannot gate %a in a padded range" Op.pp o))
             else []
     in
     (* A padded step adds the reduction's identity. A sum of products multiplies
@@ -937,10 +961,10 @@ module Scheduler = struct
       with
       | [ r ] -> r
       | rs ->
-          raise_notrace
-            (Refused
-               (strf "%d reductions run over the tensor core's K axis, not one"
-                  (List.length rs)))
+          refuse
+            (lazy
+              (strf "%d reductions run over the tensor core's K axis, not one"
+                 (List.length rs)))
     in
     let r0 = nth reduceop 0 in
     let mul = if op r0 = Op.Cast then nth r0 0 else r0 in
@@ -1073,10 +1097,12 @@ module Scheduler = struct
           "tensor core N and M can't be contracted";
         (* A core's instruction runs across its warp's threads together, and
            they may leave a loop a back edge repeats at different trips. *)
-        check
-          (not (List.memq axes.(2) (view k).in_backedges))
-          (strf "%s runs inside a back edge's loop, so no tensor core"
-             (Render.render axes.(2)));
+        let k_axis = axes.(2) in
+        if List.memq k_axis (view k).in_backedges then
+          refuse
+            (lazy
+              (strf "%s runs inside a back edge's loop, so no tensor core"
+                 (Render.render k_axis)));
         (* The core's threads join the workgroup the kernel already has. *)
         check_workgroup k (Bigint.of_int (Tc.threads tc)) [];
         (* do optimizations and save the ranges *)
@@ -1130,7 +1156,7 @@ module Scheduler = struct
     let reduceop =
       match reduceops k with
       | r :: _ -> r
-      | [] -> raise_notrace (Refused "no reduce ops for TensorCore")
+      | [] -> refuse (lazy "no reduce ops for TensorCore")
     in
     let mul =
       let s = nth reduceop 0 in
@@ -1161,7 +1187,7 @@ module Scheduler = struct
     check (0 < use_tc && use_tc <= 2) "use_tensor_cores value is not valid";
     match apply_tc_opt k use_tc axis tc_select tc_opt with
     | Some axes -> axes
-    | None -> raise_notrace (Refused "no tensor core available")
+    | None -> refuse (lazy "no tensor core available")
 
   let apply_opt k (opt : Opt.t) =
     let saved = k.ast in
@@ -1176,9 +1202,9 @@ module Scheduler = struct
           []
     in
     match run opt with
-    | exception Refused msg ->
+    | exception Refused why ->
         k.ast <- saved;
-        Error msg
+        Error why
     | axes ->
         let i = info k.ast in
         k.ast <-
@@ -1364,7 +1390,7 @@ let apply_opts ?beam ~hand_coded ast ren =
           let apply o =
             match Scheduler.apply_opt k o with
             | Ok _ -> ()
-            | Error msg -> invalid_arg msg
+            | Error why -> invalid_arg (Lazy.force why)
           in
           List.iter apply opts;
           k

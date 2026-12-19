@@ -91,9 +91,12 @@ let axis_type = Testable.make ~pp:Ops.Axis_type.pp ~equal:Ops.Axis_type.equal
 let axis_id = Testable.with_compare (List.compare Int.compare) (list int)
 let raises_invalid_arg f = raises_match (fun e -> Exn.invalid_arg e) f
 
+(* [K.apply_opt], a refusal's reason read. *)
+let apply_opt k o = Result.map_error Lazy.force (K.apply_opt k o)
+
 (* [apply k o] applies [o], which must apply. *)
 let apply k o =
-  match K.apply_opt k o with
+  match apply_opt k o with
   | Ok axes -> axes
   | Error msg -> failf "%a does not apply: %s" Opt.pp o msg
 
@@ -362,7 +365,7 @@ let queries =
   in
   let make i = K.v (kernel kernels.(i)) (renderer "metal") in
   let fresh f k = f (K.copy k) in
-  let ok k o = Result.is_ok (K.apply_opt k o) in
+  let ok k o = Result.is_ok (apply_opt k o) in
   let applies o k =
     let r = ok k o in
     cover "an optimisation applies" r;
@@ -469,25 +472,25 @@ let bounded_loops =
           equal
             (result (list Uops.uop) string)
             (Error (Render.render i ^ " takes no lanes: a loop's bound reads it"))
-            (K.apply_opt k (split (position i k) 4 Upcast));
+            (apply_opt k (split (position i k) 4 Upcast));
           equal Uops.uop before (K.ast k);
           equal (list Kernel_opts.opt) [] (K.applied_opts k));
       test "apply_opt upcasts an axis no loop's bound reads" (fun () ->
           let _, n, ast = bounded_rows () in
           let k = K.v ast (renderer "cpu") in
           is_ok ~pp:Format.pp_print_string
-            (K.apply_opt k (split (position n k) 4 Upcast)));
+            (apply_opt k (split (position n k) 4 Upcast)));
       test "apply_opt splits an axis a loop's bound reads into threads"
         (fun () ->
           let i, _, ast = bounded_rows () in
           let k = K.v ast (renderer "cuda") in
           is_ok ~pp:Format.pp_print_string
-            (K.apply_opt k (split (position i k) 2 Local)));
+            (apply_opt k (split (position i k) 2 Local)));
       test "a group is refused where a loop's bound reads an axis" (fun () ->
           let k = K.v (kernel "sum_rows_64") (renderer "cuda") in
           let group k =
             let axis = List.hd (K.axes_of ~reduce:true k []) in
-            K.apply_opt k (split axis 4 Local)
+            apply_opt k (split axis 4 Local)
           in
           is_ok ~pp:Format.pp_print_string (group (K.copy k));
           equal
@@ -497,12 +500,12 @@ let bounded_loops =
       test "a tensor core is refused where a loop's bound reads an axis"
         (fun () ->
           let k = K.v (kernel "tc_metal_0") (renderer "metal") in
-          is_ok ~pp:Format.pp_print_string (K.apply_opt (K.copy k) tc);
+          is_ok ~pp:Format.pp_print_string (apply_opt (K.copy k) tc);
           let bounded = K.v (with_bounded_loop k) (renderer "metal") in
           equal
             (result (list Uops.uop) string)
             (Error "tensor cores need loops whose bounds read no axis")
-            (K.apply_opt bounded tc));
+            (apply_opt bounded tc));
     ]
 
 (* Axes a call or custom code reads
@@ -613,7 +616,7 @@ let called_axes =
           equal
             (result (list Uops.uop) string)
             (Error (no_lanes i))
-            (K.apply_opt k (split (position i k) 4 Upcast));
+            (apply_opt k (split (position i k) 4 Upcast));
           equal Uops.uop before (K.ast k);
           equal (list Kernel_opts.opt) [] (K.applied_opts k));
       opaque_cases "shift_to refuses an upcast of an axis its sources read"
@@ -630,14 +633,13 @@ let called_axes =
           equal
             (result (list Uops.uop) string)
             ungated
-            (K.apply_opt k (Opt.Padto { axis = position i k; amount = 8 })));
+            (apply_opt k (Opt.Padto { axis = position i k; amount = 8 })));
       opaque_cases "apply_opt upcasts and pads an axis its sources do not read"
         (fun o ->
           let _, n, ast = called_rows o in
           let ok opt =
             let k = K.v ast (renderer "cpu") in
-            is_ok ~pp:Format.pp_print_string
-              (K.apply_opt k (opt (position n k)))
+            is_ok ~pp:Format.pp_print_string (apply_opt k (opt (position n k)))
           in
           ok (fun axis -> split axis 4 Upcast);
           ok (fun axis -> Opt.Padto { axis; amount = 3 }));
@@ -646,7 +648,7 @@ let called_axes =
           let i, _, ast = called_rows o in
           let k = K.v ast (renderer "cuda") in
           is_ok ~pp:Format.pp_print_string
-            (K.apply_opt k (split (position i k) 2 Local)));
+            (apply_opt k (split (position i k) 2 Local)));
       opaque_cases "unread_by_opaque is the axes its sources do not read"
         (fun o ->
           let _, n, ast = called_rows o in
@@ -667,14 +669,14 @@ let called_axes =
           equal
             (result (list Uops.uop) string)
             (Error (no_threads n))
-            (K.apply_opt k (split (position n k) 2 Local)));
+            (apply_opt k (split (position n k) 2 Local)));
       opaque_cases
         "a group is refused over a reduce axis its sources do not read"
         (fun o ->
           let k = K.v (kernel "sum_rows_64") (renderer "cuda") in
           let group k =
             let axis = List.hd (K.axes_of ~reduce:true k []) in
-            K.apply_opt k (split axis 4 Local)
+            apply_opt k (split axis 4 Local)
           in
           is_ok ~pp:Format.pp_print_string (group (K.copy k));
           let called = K.v (with_opaque o k) (renderer "cuda") in
@@ -688,12 +690,12 @@ let called_axes =
             (group called));
       opaque_cases "a tensor core is refused in a kernel with one" (fun o ->
           let k = K.v (kernel "tc_metal_0") (renderer "metal") in
-          is_ok ~pp:Format.pp_print_string (K.apply_opt (K.copy k) tc);
+          is_ok ~pp:Format.pp_print_string (apply_opt (K.copy k) tc);
           let refused o' =
             equal
               (result (list Uops.uop) string)
               (Error "tensor cores need a kernel without calls or custom code")
-              (K.apply_opt (K.v o' (renderer "metal")) tc)
+              (apply_opt (K.v o' (renderer "metal")) tc)
           in
           refused (with_opaque o k);
           (* one that reads no axis *)
@@ -903,7 +905,7 @@ let leaves_as_it_was c (error, refused) =
       let k = scheduler c in
       List.iteri (fun i o -> if i < refused then ignore (apply k o)) c.opts;
       let ast = K.ast k and applied = K.applied_opts k in
-      refuses_as error (fun () -> K.apply_opt k (List.nth c.opts refused));
+      refuses_as error (fun () -> apply_opt k (List.nth c.opts refused));
       equal Uops.uop ast (K.ast k);
       equal (list Kernel_opts.opt) applied (K.applied_opts k))
 
@@ -942,7 +944,7 @@ let range_types =
     (fun dt ->
       let k = K.v (typed_rows dt) (renderer "cpu") in
       is_ok ~pp:Format.pp_print_string
-        (K.apply_opt k (Opt.Padto { axis = 0; amount = 4 }));
+        (apply_opt k (Opt.Padto { axis = 0; amount = 4 }));
       equal
         (list (option int))
         [ Some 4 ]
@@ -999,7 +1001,7 @@ let padding =
         "on the host a padded range no reduce sums is loaded at its last \
          index, ungated, and stored under its gate" (fun () ->
           let k = K.v (copied_rows ()) (renderer "cpu") in
-          is_ok ~pp:Format.pp_print_string (K.apply_opt k pad_4);
+          is_ok ~pp:Format.pp_print_string (apply_opt k pad_4);
           equal int 1 (gated (K.ast k)));
       test "on the host a padded range keeps the kernel's writes" (fun () ->
           let k = K.v (copied_rows ()) (renderer "cpu") in
@@ -1010,7 +1012,7 @@ let padding =
          gated, and one loop" (fun () ->
           let k = K.v (bounded_sums ()) (renderer "cpu") in
           is_ok ~pp:Format.pp_print_string
-            (K.apply_opt k (Opt.Padto { axis = 0; amount = 8 }));
+            (apply_opt k (Opt.Padto { axis = 0; amount = 8 }));
           let loops =
             List.filter
               (fun u -> Ops.op u = Op.Range && Ops.axis_id u = [ 1 ])
@@ -1020,14 +1022,14 @@ let padding =
           equal int 2 (gated (K.ast k)));
       test "on a GPU a padded range's loads and stores are gated" (fun () ->
           let k = K.v (copied_rows ()) (renderer "cuda") in
-          is_ok ~pp:Format.pp_print_string (K.apply_opt k pad_4);
+          is_ok ~pp:Format.pp_print_string (apply_opt k pad_4);
           equal int 2 (gated (K.ast k)));
       test "a pad of an axis a whole store runs along is refused" (fun () ->
           let k = K.v (whole_store ()) (renderer "cpu") in
           equal
             (result (list Uops.uop) string)
             (Error "cannot gate Ops.STORE in a padded range")
-            (K.apply_opt k pad_4));
+            (apply_opt k pad_4));
     ]
 
 (* Workgroups
@@ -1236,7 +1238,7 @@ let stepped k steps =
     | step :: rest -> (
         let opt = step k in
         let ast = K.ast k and applied = K.applied_opts k in
-        match K.apply_opt k opt with
+        match apply_opt k opt with
         | Ok _ -> go (i + 1) rest
         | Error msg ->
             equal ~msg:"the kernel after a refusal" Uops.uop ast (K.ast k);
@@ -1536,7 +1538,7 @@ let fuzz (name, ren, opts) =
   List.iter
     (fun o ->
       let ast = K.ast k and applied = K.applied_opts k in
-      match K.apply_opt k o with
+      match apply_opt k o with
       | Ok _ -> ()
       | Error _ ->
           equal Uops.uop ast (K.ast k);
@@ -1573,7 +1575,7 @@ let shared_k =
       equal
         (result (list Uops.uop) string)
         (Error "2 reductions run over the tensor core's K axis, not one")
-        (K.apply_opt k tc);
+        (apply_opt k tc);
       equal Uops.uop before (K.ast k))
 
 let applying =
@@ -1629,9 +1631,7 @@ let split_targets =
           K.convert_weak_to_global k;
           let g = List.hd (K.axes_of ~reduce:false k [ Global ]) in
           let others = List.map Ops.axis_id (K.rngs k) in
-          let made =
-            List.nth (require_ok (K.apply_opt k (split g 2 Global))) 1
-          in
+          let made = List.nth (require_ok (apply_opt k (split g 2 Global))) 1 in
           equal axis_type Global (Ops.axis_type made);
           List.iter
             (fun id -> greater axis_id ~than:id (Ops.axis_id made))
@@ -1641,8 +1641,7 @@ let split_targets =
 let threads_fixed =
   test
     "threads_fixed holds a kernel with workgroup storage, a barrier, a matrix \
-     multiply-accumulate or custom code, and no other"
-    (fun () ->
+     multiply-accumulate or custom code, and no other" (fun () ->
       equal (list string) fixing
         (List.filter
            (fun reason -> Postrange.threads_fixed (fixed_by reason))
@@ -1824,10 +1823,11 @@ let dispatch =
             equal (list Kernel_opts.opt) [] (optimise ());
             equal (list Kernel_opts.opt) [] (optimise ~beam:never_searched ()));
         test
-          "hand-optimises a kernel through a register, each thread's own, \
-           into threads but no lanes" (fun () ->
+          "hand-optimises a kernel through a register, each thread's own, into \
+           threads but no lanes" (fun () ->
             let k = fixed_by "a register" and cuda = renderer "cuda" in
-            equal (list Kernel_opts.opt) [ split 0 32 Local ]
+            equal (list Kernel_opts.opt)
+              [ split 0 32 Local ]
               (applied
                  (Postrange.apply_opts
                     ~hand_coded:Heuristic.hand_coded_optimizations k cuda)));

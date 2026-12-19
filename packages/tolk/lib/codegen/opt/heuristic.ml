@@ -2365,7 +2365,7 @@ let lay_row k (r : row) =
         (Opt.Split { axis = axis_of k x; amount; target; top = false })
     with
     | Ok _ -> ()
-    | Error why -> refused why
+    | Error why -> refused (Lazy.force why)
   in
   let output = Option.to_list r.output in
   if r.lanes > 1 then

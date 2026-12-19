@@ -12905,7 +12905,7 @@ let lanes_and_threads =
           in
           match Postrange.Scheduler.apply_opt s first with
           | Ok _ -> fail "a tensor core took a reduction inside a back edge"
-          | Error why -> contains ~sub:"so no tensor core" why);
+          | Error (lazy why) -> contains ~sub:"so no tensor core" why);
       (* Each block would repeat the row apart, reading [X[w l]] that another
          block writes: [l] splits. *)
       test "a range inside a back edge runs in no host block" (fun () ->

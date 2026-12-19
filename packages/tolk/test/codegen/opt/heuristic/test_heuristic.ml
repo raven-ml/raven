@@ -2064,7 +2064,7 @@ let warps_within_runs =
         match K.apply_opt tk t with
         | Ok (_ :: m :: _) -> m
         | Ok _ -> failf "the core has no M range"
-        | Error e -> failf "the core does not apply again: %s" e
+        | Error (lazy e) -> failf "the core does not apply again: %s" e
       in
       let m =
         List.find_opt (fun r -> Ops.axis_id r = Ops.axis_id rest) (K.rngs k)
@@ -2464,7 +2464,7 @@ let held_cases =
         (fun o ->
           match K.apply_opt s o with
           | Ok _ -> ()
-          | Error e -> failf "%a: %s" Opt.pp o e)
+          | Error (lazy e) -> failf "%a: %s" Opt.pp o e)
         opts;
       equal int expected (Heuristic.held_registers s (registers avx2)))
 
@@ -2554,7 +2554,7 @@ let held_apart =
         (fun o ->
           match K.apply_opt s o with
           | Ok _ -> ()
-          | Error e -> failf "%a: %s" Opt.pp o e)
+          | Error (lazy e) -> failf "%a: %s" Opt.pp o e)
         [ up 1 8; up 0 4 ];
       equal int expected (Heuristic.held_registers s (registers avx2)))
 
@@ -3707,7 +3707,7 @@ let core_threads_of s tc =
   let s = K.copy s in
   match K.apply_opt s tc with
   | Ok _ -> threads_of s
-  | Error e -> failf "the core does not apply: %s" e
+  | Error (lazy e) -> failf "the core does not apply: %s" e
 
 (* The reduce axes of [k] of [n] values beside the range of id [own] a core
    takes, that an operand reads at unit stride and [own] at stride [n], [n]
@@ -3765,7 +3765,7 @@ let stated ~core_threads k tc opts =
   let rngs =
     match K.apply_opt s tc with
     | Ok r -> Array.of_list r
-    | Error e -> failf "the core does not apply: %s" e
+    | Error (lazy e) -> failf "the core does not apply: %s" e
   in
   let floor = core_threads / threads_of s in
   let leaves floor n =
@@ -3812,7 +3812,7 @@ let stated ~core_threads k tc opts =
           in
           match K.apply_opt s split with
           | Ok _ -> ()
-          | Error e -> failf "%a does not apply: %s" Opt.pp split e)
+          | Error (lazy e) -> failf "%a does not apply: %s" Opt.pp split e)
       | None -> ())
     (beside_core k (Ops.axis_id rngs.(2)));
   (* A partial form, a decoded operand's sum beside another reduce axis,
@@ -3847,7 +3847,7 @@ let stated ~core_threads k tc opts =
       in
       match K.apply_opt s split with
       | Ok _ -> ()
-      | Error e -> failf "%a does not apply: %s" Opt.pp split e)
+      | Error (lazy e) -> failf "%a does not apply: %s" Opt.pp split e)
   | _ -> ());
   K.applied_opts s
 
@@ -3921,7 +3921,7 @@ let unrolled s opts =
       in
       (match K.apply_opt s o with
       | Ok _ -> ()
-      | Error e -> failf "%a does not apply: %s" Opt.pp o e);
+      | Error (lazy e) -> failf "%a does not apply: %s" Opt.pp o e);
       id)
     opts
 

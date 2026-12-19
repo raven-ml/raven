@@ -206,7 +206,7 @@ module Scheduler : sig
   (** [unroll_max] is the most values an upcast of a reduce axis, an unroll,
       takes: {!apply_opt} refuses more. *)
 
-  val apply_opt : t -> Opt.t -> (Ops.t list, string) result
+  val apply_opt : t -> Opt.t -> (Ops.t list, string Lazy.t) result
   (** [apply_opt k opt] applies [opt] to [k], records it among [k]'s applied
       optimisations, and is [Ok] the axes it made: a split's [[r'; s]]
       ({!shift_to}), a pad's grown axis, a tensor core's three axes [N], [M] and

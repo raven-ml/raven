@@ -15,7 +15,7 @@ let debug () = Setting.value Setting.debug
 let split ?(top = false) k axis amount target =
   match K.apply_opt k (Opt.Split { axis; amount; target; top }) with
   | Ok axes -> axes
-  | Error msg -> invalid_arg msg
+  | Error why -> invalid_arg (Lazy.force why)
 
 (* A split that may not apply: whether it did. *)
 let try_split ?(top = false) k axis amount target =
