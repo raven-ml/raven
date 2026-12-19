@@ -51,7 +51,8 @@ FLAGS = ["-cubin", "-arch=sm_89", "-std=c++17", "-O3", "--fmad=false",
          "-prec-div=true", "-prec-sqrt=true", "-ftz=false",
          "-Werror", "all-warnings"]
 
-INCLUDES = ["lib/array", "lib/kernel", "lib/cuda"]
+INCLUDES = ["lib/array", "lib/kernel", "lib/cuda", "lib/cuda/kernels/src",
+            "lib/gpu"]
 
 # Each cubin: its path, the file nvcc compiles, and the sources its stamp
 # covers, in the order of the dune rule that checks it.
@@ -73,13 +74,14 @@ CUBINS = [
         "lib/cuda/kernels/src/loop.cu",
         "lib/cuda/kernels/src/factor.cu",
         "lib/cuda/kernels/src/spectral.cu",
-        "lib/cuda/kernels/src/sp_common.cuh",
-        "lib/cuda/kernels/src/sp_block.cuh",
+        "lib/cuda/kernels/src/names.h",
+        "lib/gpu/sp_common.h",
+        "lib/gpu/sp_block.h",
         "lib/cuda/kernels/src/sp_jacobi.cuh",
         "lib/cuda/kernels/src/sp_tridiag.cuh",
         "lib/cuda/kernels/src/sp_stedc.cuh",
         "lib/cuda/kernels/src/sp_bd.cuh",
-        "lib/cuda/kernels/src/sp_eig.cuh",
+        "lib/gpu/sp_eig.h",
         "lib/cuda/kernels/src/moves.cu",
         "lib/cuda/kernels/src/sort.cu",
         "lib/cuda/kernels/src/fft.cu",

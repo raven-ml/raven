@@ -177,7 +177,7 @@ LINK = ["-shared", f"-plugin-opt=mcpu={TARGET}", "-plugin-opt=O3", "-mllvm",
         "-disable-loop-idiom-all", "-mllvm", "-disable-machine-licm"]
 
 INCLUDES = ["lib/amd/kernels/libc", "lib/amd/kernels/src", "lib/array",
-            "lib/kernel"]
+            "lib/kernel", "lib/gpu"]
 
 # Each code object: its path, its units and the sources its stamp covers,
 # in the order of the dune rule that checks it. A unit compiles alone.
@@ -211,13 +211,14 @@ OBJECTS = [
         "lib/amd/kernels/src/contract.hip",
         "lib/amd/kernels/src/wmma.h",
         "lib/amd/kernels/src/factor.hip",
-        "lib/amd/kernels/src/sp_common.h",
-        "lib/amd/kernels/src/sp_block.h",
+        "lib/amd/kernels/src/names.h",
+        "lib/gpu/sp_common.h",
+        "lib/gpu/sp_block.h",
         "lib/amd/kernels/src/sp_jacobi.h",
         "lib/amd/kernels/src/sp_tridiag.h",
         "lib/amd/kernels/src/sp_stedc.h",
         "lib/amd/kernels/src/sp_bd.h",
-        "lib/amd/kernels/src/sp_eig.h",
+        "lib/gpu/sp_eig.h",
         "lib/amd/kernels/src/spectral.hip",
     ]),
     ("test/amd/support/gfx12-generic.co", [

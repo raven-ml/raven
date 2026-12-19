@@ -9,8 +9,8 @@
    block calls each helper with the same arguments; matrices are
    column-major, element (i, j) at x[i + j·n]. */
 
-#ifndef NX_AMD_SP_BLOCK_H
-#define NX_AMD_SP_BLOCK_H
+#ifndef NX_GPU_SP_BLOCK_H
+#define NX_GPU_SP_BLOCK_H
 
 #include "sp_common.h"
 
@@ -78,7 +78,7 @@ template <class R> D R lapy3(R a, R b, R c) {
    squares, or scaled by the largest part where that sum leaves the safe
    range. */
 template <class T>
-D typename real_of<T>::R bnorm(const T *x, int64_t len, size_t s,
+NOINLINE typename real_of<T>::R bnorm(const T *x, int64_t len, size_t s,
                                typename real_of<T>::R *sh) {
   typedef typename real_of<T>::R R;
   R q = 0;
@@ -104,7 +104,7 @@ D typename real_of<T>::R bnorm(const T *x, int64_t len, size_t s,
    v = [1; x'], x' over the [len] elements at [x], [s] apart, β over
    [*alpha] (written by thread 0, after a barrier). Returns τ. */
 template <class T>
-D T reflector(T *alpha, T *x, int64_t len, size_t s, typename real_of<T>::R *sh) {
+NOINLINE T reflector(T *alpha, T *x, int64_t len, size_t s, typename real_of<T>::R *sh) {
   typedef typename real_of<T>::R R;
   const R sm = safmin<R>();
   R xnorm = bnorm(x, len, s, sh);
@@ -145,7 +145,7 @@ D T reflector(T *alpha, T *x, int64_t len, size_t s, typename real_of<T>::R *sh)
 /* c ← (I − τ v vᴴ) c, c the [m] × [k] block at [c], columns [n] apart:
    each thread a column (xLARF from the left). */
 template <class T>
-D void larf_left(const T *v, T tau, int m, int k, T *c, int n) {
+NOINLINE void larf_left(const T *v, T tau, int m, int k, T *c, int n) {
   typedef typename real_of<T>::R R;
   if (tau == elt<T>((R)0)) return;
   barrier();
@@ -163,7 +163,7 @@ D void larf_left(const T *v, T tau, int m, int k, T *c, int n) {
 
 /* c ← c (I − τ v vᴴ), each thread a row (xLARF from the right). */
 template <class T>
-D void larf_right(const T *v, T tau, int m, int k, T *c, int n) {
+NOINLINE void larf_right(const T *v, T tau, int m, int k, T *c, int n) {
   typedef typename real_of<T>::R R;
   if (tau == elt<T>((R)0)) return;
   barrier();
@@ -178,37 +178,5 @@ D void larf_right(const T *v, T tau, int m, int k, T *c, int n) {
   barrier();
 }
 
-/* T of the block reflector I − V T Vᴴ = H(0) ⋯ H(nbk − 1) (xLARFT,
-   forward, columnwise) of [nb] matrices, from G = Vᴴ V, nbk × nbk:
-   T(i, i) = τ_i, T(0:i, i) = −τ_i T(0:i, 0:i) G(0:i, i), T's rows
-   NX_SP_TNB apart. [tm], [g] and [tau] are the first matrix's, each next
-   one's NX_SP_PER bytes on. One group of at least [nbk] work-items a
-   matrix: eigh's and svd's panels alike. */
-template <class T>
-D void larft(T *tm, const T *g, const T *tau, int64_t nb, int nbk) {
-  typedef typename real_of<T>::R R;
-  const size_t per = (size_t)uniform(staged()[NX_SP_PER]);
-  #pragma unroll 1
-  for (int64_t b = bid_x(); b < nb; b += ngx()) {
-    T *t = (T *)((char *)tm + (size_t)b * per);
-    const T *gb = (const T *)((const char *)g + (size_t)b * per);
-    const T *taub = (const T *)((const char *)tau + (size_t)b * per);
-    #pragma unroll 1
-    for (int i = 0; i < nbk; i++) {
-      int j = tid();
-      T y = elt<T>((R)0);
-      if (j < i) {
-        #pragma unroll 1
-        for (int p = j; p < i; p++) y += t[j * NX_SP_TNB + p] * gb[p * nbk + i];
-        y = -(taub[i] * y);
-      }
-      barrier();
-      if (j < i) t[j * NX_SP_TNB + i] = y;
-      if (j == i) t[i * NX_SP_TNB + i] = taub[i];
-      if (j > i && j < nbk) t[j * NX_SP_TNB + i] = elt<T>((R)0);
-      barrier();
-    }
-  }
-}
 
 #endif

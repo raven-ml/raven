@@ -16,8 +16,8 @@
    sp_bd.cuh: svd past it, xGEBD2's bidiagonalisation, then bisection on
      the Golub-Kahan matrix for values alone, or QR sweeps (xBDSQR)
      recorded by one thread a matrix and applied 8 a pass.
-   sp_eig.cuh: eig, one block a matrix: balancing, Hessenberg reduction,
-     Francis QR (xLAHQR) and back substitution (xTREVC3).
+   sp_eig.h (lib/gpu): eig, one block a matrix: balancing, Hessenberg
+     reduction, Francis QR (xLAHQR) and back substitution (xTREVC3).
 
    Each entry reads its function's parameters from the words of an
    sp_args, in order: an address, an integer, or a size; an iteration's
@@ -46,7 +46,7 @@ namespace nx_spectral {
 #undef G
 #undef ARGS
 
-#include "sp_eig.cuh"
+#include "sp_eig.h"
 #undef KEXSH
 
 /* x[z] = the r x c identity's first rows and columns: an svd's unitary

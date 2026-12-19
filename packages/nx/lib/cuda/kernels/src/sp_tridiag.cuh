@@ -20,7 +20,7 @@
    sum runs in a fixed order: a thread's in index order, a warp's by one
    shuffle tree. */
 
-#include "sp_block.cuh"
+#include "sp_block.h"
 
 #define NB NX_SP_TNB
 

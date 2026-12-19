@@ -13,7 +13,7 @@
    reals, where each complex conjugate pair of eigenvalues stays a 2 × 2
    block in standard form (xLANV2), so that the pair is exactly conjugate.
    The eigenvectors X of S come by back substitution (xTREVC3), one thread
-   per eigenvalue (eig_vectors), v = Z X by the contraction's product,
+   per eigenvalue (eig_vectors), v = Z X by the library's product,
    then eig_finish undoes the balancing and gives each column unit norm,
    its element of largest magnitude real.
 
@@ -28,7 +28,7 @@
    back substitution, and per index τ, scale, wr, wi, column norms; a
    flag per matrix. */
 
-#include "sp_block.cuh"
+#include "sp_block.h"
 
 #define M(x, i, j) (x)[(size_t)(i) + (size_t)(j) * n]
 #define KEXSH 10
@@ -42,9 +42,9 @@ template <class T> struct eig_ws {
   int *ok;
   /* [tb] an element's bytes: a step of parts alone takes its format's
      workspace as T = R. */
-  __device__ eig_ws(void *base, int64_t b, int n, int tb = sizeof(T)) {
+  D eig_ws(void *base, int64_t b, int n, int tb = sizeof(T)) {
     size_t nn = (size_t)n * n;
-    size_t per = nx_sp_eig_per(n, tb, sizeof(R));
+    size_t per = sp_eig_per(n, tb, sizeof(R));
     char *p = (char *)base + (size_t)b * per;
     h = (T *)p;
     z = (T *)(p += nn * tb);
@@ -65,10 +65,10 @@ template <class T> struct eig_ws {
    scale takes, outside [lo, hi], the index each was swapped with, inside,
    its scale. */
 template <class T>
-__device__ __noinline__ void gebal(T *a, int n, int *plo, int *phi, typename real_of<T>::R *scale,
+NOINLINE void gebal(T *a, int n, int *plo, int *phi, typename real_of<T>::R *scale,
              typename real_of<T>::R *sh, int *si) {
   typedef typename real_of<T>::R R;
-  const int t = threadIdx.x, nt = blockDim.x;
+  const int t = tid(), nt = nthr();
   int k = 0, l = n - 1;
   auto swap_cols = [&](int i, int j, int rows) {
     #pragma unroll 1
@@ -104,12 +104,12 @@ __device__ __noinline__ void gebal(T *a, int n, int *plo, int *phi, typename rea
     if (found < 0) break;
     if (t == 0) scale[l] = (R)found;
     if (found != l) {
-      __syncthreads();
+      barrier();
       swap_cols(found, l, l + 1);
-      __syncthreads();
+      barrier();
       swap_rows(found, l, k);
     }
-    __syncthreads();
+    barrier();
     if (l == 0) {
       *plo = 0;
       *phi = 0;
@@ -135,12 +135,12 @@ __device__ __noinline__ void gebal(T *a, int n, int *plo, int *phi, typename rea
     if (found > l) break;
     if (t == 0) scale[k] = (R)found;
     if (found != k) {
-      __syncthreads();
+      barrier();
       swap_cols(found, k, l + 1);
-      __syncthreads();
+      barrier();
       swap_rows(found, k, k);
     }
-    __syncthreads();
+    barrier();
     k++;
     again = true;
   }
@@ -148,7 +148,7 @@ __device__ __noinline__ void gebal(T *a, int n, int *plo, int *phi, typename rea
   *phi = l;
   #pragma unroll 1
   for (int i = k + t; i <= l; i += nt) scale[i] = 1;
-  __syncthreads();
+  barrier();
   const R ulp = 2 * lim<R>::eps();
   const R sfmin1 = lim<R>::tiny() / ulp, sfmax1 = 1 / sfmin1,
           sfmin2 = sfmin1 * 2, sfmax2 = 1 / sfmin2;
@@ -188,14 +188,14 @@ __device__ __noinline__ void gebal(T *a, int n, int *plo, int *phi, typename rea
       if (f < 1 && si_ < 1 && f * si_ <= sfmin1) continue;
       if (f > 1 && si_ > 1 && si_ >= sfmax1 / f) continue;
       noconv = true;
-      __syncthreads();
+      barrier();
       if (t == 0) scale[i] = si_ * f;
       #pragma unroll 1
       for (int j = k + t; j < n; j += nt) M(a, i, j) = M(a, i, j) * elt<T>(1 / f);
-      __syncthreads();
+      barrier();
       #pragma unroll 1
       for (int j = t; j <= l; j += nt) M(a, j, i) = M(a, j, i) * elt<T>(f);
-      __syncthreads();
+      barrier();
     }
   }
 }
@@ -203,7 +203,7 @@ __device__ __noinline__ void gebal(T *a, int n, int *plo, int *phi, typename rea
 /* Whether H's subdiagonal element (k, k − 1) is negligible in the active
    block [lo, hi] (Ahues and Tisseur's test, as xLAHQR). */
 template <class T>
-__device__ __noinline__ bool negligible(const T *h, int n, int k, int lo, int hi,
+NOINLINE bool negligible(const T *h, int n, int k, int lo, int hi,
                   typename real_of<T>::R smlnum) {
   typedef typename real_of<T>::R R;
   const R ulp = 2 * lim<R>::eps();
@@ -232,7 +232,7 @@ __device__ __noinline__ bool negligible(const T *h, int n, int k, int lo, int hi
    element of order u² that each sweep keeps at that order, it compares
    the coupling with the diagonals alone. */
 template <class T>
-__device__ __noinline__ int split_block(const T *h, int n, int l, int i,
+NOINLINE int split_block(const T *h, int n, int l, int i,
                   typename real_of<T>::R *sh) {
   typedef typename real_of<T>::R R;
   R norm = 0;
@@ -262,10 +262,10 @@ template <class R> D cx<R> csqrt(cx<R> a) {
    where it finds nowhere. The limit is xLAHQR's, without its last step,
    whose result xLAHQR does not test. */
 template <class R>
-__device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, R *wr, R *wi,
+NOINLINE bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, R *wr, R *wi,
              cx<R> *z, R *sh, int q) {
   typedef cx<R> T;
-  const int t = threadIdx.x, nt = blockDim.x;
+  const int t = tid(), nt = nthr();
   const R ulp = 2 * lim<R>::eps();
   if (lo == hi) {
     wr[lo] = re(M(h, lo, lo));
@@ -281,38 +281,38 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, 
   /* The subdiagonal made real by a diagonal similarity. */
   #pragma unroll 1
   for (int i = lo + 1; i <= hi; i++) {
-    __syncthreads();
+    barrier();
     T x = M(h, i, i - 1);
     if (x.im == 0) continue;
     T sc = x / mag1(x);
     sc = conj(sc) / lapy3(sc.re, sc.im, (R)0);
     R ax = lapy3(x.re, x.im, (R)0);
-    __syncthreads();
+    barrier();
     #pragma unroll 1
     for (int j = i + t; j <= jhi; j += nt) M(h, i, j) = M(h, i, j) * sc;
-    __syncthreads();
+    barrier();
     #pragma unroll 1
     for (int j = jlo + t; j <= min(jhi, i + 1); j += nt)
       M(h, j, i) = M(h, j, i) * conj(sc);
     #pragma unroll 1
     for (int j = t; z && j < n; j += nt) M(z, j, i) = M(z, j, i) * conj(sc);
-    __syncthreads();
+    barrier();
     if (t == 0) M(h, i, i - 1) = T{ax, 0};
   }
-  __syncthreads();
+  barrier();
   const R smlnum = lim<R>::tiny() * ((R)(hi - lo + 1) / ulp);
-  const int itmax = q * max(10, hi - lo + 1);
+  const int itmax = sp_qr(q) * max(10, hi - lo + 1);
   int i1 = 0, i2 = n - 1, kdefl = 0;
   #pragma unroll 1
   for (int i = hi; i >= lo;) {
     int l = lo, its = 0;
     #pragma unroll 1
     for (;; its++) {
-      __syncthreads();
+      barrier();
       int k = i;
       while (k > l && !negligible(h, n, k, lo, hi, smlnum)) k--;
       l = k;
-      __syncthreads();
+      barrier();
       if (l > lo && t == 0) M(h, l, l - 1) = T{0, 0};
       if (l >= i) break;
       if (its == itmax) break;
@@ -356,7 +356,7 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, 
       }
       #pragma unroll 1
       for (int k2 = m; k2 < i; k2++) {
-        __syncthreads();
+        barrier();
         if (k2 > m) v0 = M(h, k2, k2 - 1), v1 = M(h, k2 + 1, k2 - 1);
         /* The 2-vector's reflector, every thread alike. */
         T t1;
@@ -385,7 +385,7 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, 
             v0 = T{beta, 0};
           }
         }
-        __syncthreads();
+        barrier();
         if (k2 > m && t == 0)
           M(h, k2, k2 - 1) = v0, M(h, k2 + 1, k2 - 1) = T{0, 0};
         T v2 = v1;
@@ -396,7 +396,7 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, 
           M(h, k2, j) -= sum;
           M(h, k2 + 1, j) -= sum * v2;
         }
-        __syncthreads();
+        barrier();
         #pragma unroll 1
         for (int j = i1 + t; j <= min(k2 + 2, i); j += nt) {
           T sum = t1 * M(h, j, k2) + t2 * M(h, j, k2 + 1);
@@ -413,7 +413,7 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, 
           /* H(m + 1, m) made real again, as the sweep started below l. */
           T x = T{1, 0} - t1;
           x = x / lapy3(x.re, x.im, (R)0);
-          __syncthreads();
+          barrier();
           if (t == 0) {
             M(h, m + 1, m) = M(h, m + 1, m) * conj(x);
             if (m + 2 <= i) M(h, m + 2, m + 1) = M(h, m + 2, m + 1) * x;
@@ -421,10 +421,10 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, 
           #pragma unroll 1
           for (int j = m; j <= i; j++) {
             if (j == m + 1) continue;
-            __syncthreads();
+            barrier();
             #pragma unroll 1
             for (int p = j + 1 + t; p <= i2; p += nt) M(h, j, p) = M(h, j, p) * x;
-            __syncthreads();
+            barrier();
             #pragma unroll 1
             for (int p = i1 + t; p < j; p += nt) M(h, p, j) = M(h, p, j) * conj(x);
             #pragma unroll 1
@@ -432,16 +432,16 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, 
           }
         }
       }
-      __syncthreads();
+      barrier();
       T x = M(h, i, i - 1);
       if (x.im != 0) {
         R r = lapy3(x.re, x.im, (R)0);
         x = x / r;
-        __syncthreads();
+        barrier();
         if (t == 0) M(h, i, i - 1) = T{r, 0};
         #pragma unroll 1
         for (int p = i + 1 + t; p <= i2; p += nt) M(h, i, p) = M(h, i, p) * conj(x);
-        __syncthreads();
+        barrier();
         #pragma unroll 1
         for (int p = i1 + t; p < i; p += nt) M(h, p, i) = M(h, p, i) * x;
         #pragma unroll 1
@@ -452,12 +452,12 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, 
       /* Split by the normwise test, then iterate again on what remains. */
       int k = split_block(h, n, l, i, sh);
       if (k == l) return false;
-      __syncthreads();
+      barrier();
       if (t == 0) M(h, k, k - 1) = T{0, 0};
       kdefl = 0;
       continue;
     }
-    __syncthreads();
+    barrier();
     if (t == 0) {
       wr[i] = M(h, i, i).re;
       wi[i] = M(h, i, i).im;
@@ -465,13 +465,13 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, cx<R> *h, 
     kdefl = 0;
     i = l - 1;
   }
-  __syncthreads();
+  barrier();
   return true;
 }
 
 /* The Schur factorisation of the real 2 × 2 [a b; c d] (xLANV2). */
 template <class R>
-__device__ __noinline__ void lanv2(R *a, R *b, R *c, R *d, R *rt1r, R *rt1i, R *rt2r, R *rt2i,
+NOINLINE void lanv2(R *a, R *b, R *c, R *d, R *rt1r, R *rt1i, R *rt2r, R *rt2i,
              R *cs, R *sn) {
   const R ulp = 2 * lim<R>::eps();
   const R safmn2 = sizeof(R) == 4 ? (R)0x1p-51 : (R)0x1p-485,
@@ -565,13 +565,13 @@ __device__ __noinline__ void lanv2(R *a, R *b, R *c, R *d, R *rt1r, R *rt1i, R *
    2 block in xLANV2's form under [wantt]. Splits a block and returns
    false as the complex one does. */
 template <class R>
-__device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, R *h, R *wr, R *wi, R *z,
+NOINLINE bool lahqr(bool wantt, int n, int lo, int hi, R *h, R *wr, R *wi, R *z,
              R *sh, int q) {
-  const int t = threadIdx.x, nt = blockDim.x;
+  const int t = tid(), nt = nthr();
   const R ulp = 2 * lim<R>::eps();
   if (lo == hi) {
     if (t == 0) wr[lo] = M(h, lo, lo), wi[lo] = 0;
-    __syncthreads();
+    barrier();
     return true;
   }
   if (t == 0) {
@@ -580,18 +580,18 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, R *h, R *w
     if (lo <= hi - 2) M(h, hi, hi - 2) = 0;
   }
   const R smlnum = lim<R>::tiny() * ((R)(hi - lo + 1) / ulp);
-  const int itmax = q * max(10, hi - lo + 1);
+  const int itmax = sp_qr(q) * max(10, hi - lo + 1);
   int i1 = 0, i2 = n - 1, kdefl = 0;
   #pragma unroll 1
   for (int i = hi; i >= lo;) {
     int l = lo, its = 0;
     #pragma unroll 1
     for (;; its++) {
-      __syncthreads();
+      barrier();
       int k = i;
       while (k > l && !negligible(h, n, k, lo, hi, smlnum)) k--;
       l = k;
-      __syncthreads();
+      barrier();
       if (l > lo && t == 0) M(h, l, l - 1) = 0;
       if (l >= i - 1) break;
       if (its == itmax) break;
@@ -651,7 +651,7 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, R *h, R *w
       }
       #pragma unroll 1
       for (int k2 = m; k2 < i; k2++) {
-        __syncthreads();
+        barrier();
         int nr = min(3, i - k2 + 1);
         if (k2 > m)
           #pragma unroll 1
@@ -682,7 +682,7 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, R *h, R *w
             v[0] = beta;
           }
         }
-        __syncthreads();
+        barrier();
         if (t == 0) {
           if (k2 > m) {
             M(h, k2, k2 - 1) = v[0];
@@ -700,7 +700,7 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, R *h, R *w
           M(h, k2 + 1, j) -= sum * t2;
           if (nr == 3) M(h, k2 + 2, j) -= sum * t3;
         }
-        __syncthreads();
+        barrier();
         int e = nr == 3 ? min(k2 + 3, i) : i;
         #pragma unroll 1
         for (int j = i1 + t; j <= e; j += nt) {
@@ -724,19 +724,19 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, R *h, R *w
       /* Split by the normwise test, then iterate again on what remains. */
       int k = split_block(h, n, l, i, sh);
       if (k == l) return false;
-      __syncthreads();
+      barrier();
       if (t == 0) M(h, k, k - 1) = 0;
       kdefl = 0;
       continue;
     }
-    __syncthreads();
+    barrier();
     if (l == i) {
       if (t == 0) wr[i] = M(h, i, i), wi[i] = 0;
     } else {
       R a = M(h, i - 1, i - 1), b = M(h, i - 1, i), c = M(h, i, i - 1),
         d = M(h, i, i), r1r, r1i, r2r, r2i, cs, sn;
       lanv2(&a, &b, &c, &d, &r1r, &r1i, &r2r, &r2i, &cs, &sn);
-      __syncthreads();
+      barrier();
       if (t == 0) {
         M(h, i - 1, i - 1) = a, M(h, i - 1, i) = b, M(h, i, i - 1) = c,
                      M(h, i, i) = d;
@@ -766,25 +766,26 @@ __device__ __noinline__ bool lahqr(bool wantt, int n, int lo, int hi, R *h, R *w
     kdefl = 0;
     i = l - 1;
   }
-  __syncthreads();
+  barrier();
   return true;
 }
 
-/* Schur: w, and S and Z for the vectors, of matrix b, QR to [q] (lahqr).
+/* Schur: w, and S and Z for the vectors, of matrix b, QR to sp_qr(q)
+   sweeps an eigenvalue (lahqr).
    Launch a power of two threads, one block per matrix (looping), shared
-   memory 2 × blockDim.x words of R and int. */
+   memory 2 × nthr() words of R and int. */
 template <class T>
 D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
                  int64_t nb, int n, int q) {
   typedef typename real_of<T>::R R;
-  extern __shared__ __align__(16) unsigned char smem[];
+  extern SHARED __attribute__((aligned(16))) unsigned char smem[];
   R *sh = (R *)smem;
-  int *si = (int *)(sh + blockDim.x);
-  const int t = threadIdx.x, nt = blockDim.x;
+  int *si = (int *)(sh + nthr());
+  const int t = tid(), nt = nthr();
   const size_t nn = (size_t)n * n;
   const R ulp = 2 * lim<R>::eps();
   #pragma unroll 1
-  for (int64_t b = blockIdx.x; b < nb; b += gridDim.x) {
+  for (int64_t b = bid_x(); b < nb; b += ngx()) {
     eig_ws<T> ws(wsp, b, n);
     T *h = ws.h, *z = ws.z;
     /* a, row-major, into H, column-major; its scan. */
@@ -816,7 +817,7 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
          subdiagonal. */
       #pragma unroll 1
       for (int i = t; i < n; i += nt) ws.tau[i] = elt<T>((R)0);
-      __syncthreads();
+      barrier();
       T *vcol = ws.x;
       #pragma unroll 1
       for (int i = lo; i < hi; i++) {
@@ -825,40 +826,40 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
         if (t == 0) ws.tau[i] = tau;
         /* v = [1; column i below], staged so the updates read it. */
         T al = *alpha;
-        __syncthreads();
+        barrier();
         #pragma unroll 1
         for (int p = t; p < hi - i; p += nt)
           vcol[p] = p == 0 ? elt<T>((R)1) : M(h, i + 1 + p, i);
-        __syncthreads();
+        barrier();
         larf_right(vcol, tau, hi + 1, hi - i, &M(h, 0, i + 1), n);
         larf_left(vcol, conj(tau), hi - i, n - i - 1, &M(h, i + 1, i + 1), n);
         (void)al;
       }
-      __syncthreads();
+      barrier();
       /* Z = Q (xORGHR): the reflectors applied to I, last first, before
          H's subdiagonal is cleared. */
       if (vectors) {
         #pragma unroll 1
         for (size_t k = t; k < nn; k += nt) z[k] = elt<T>((R)(k % (n + 1) == 0));
-        __syncthreads();
+        barrier();
         T *v = ws.x + nn - n;
         #pragma unroll 1
         for (int i = hi - 1; i >= lo; i--) {
           #pragma unroll 1
           for (int p = t; p < hi - i; p += nt)
             v[p] = p == 0 ? elt<T>((R)1) : M(h, i + 1 + p, i);
-          __syncthreads();
+          barrier();
           larf_left(v, ws.tau[i], hi - i, hi - i, &M(z, i + 1, i + 1), n);
         }
       }
       #pragma unroll 1
       for (size_t k = t; k < nn; k += nt)
         if ((int)(k % n) > (int)(k / n) + 1) h[k] = elt<T>((R)0);
-      __syncthreads();
+      barrier();
       ok = lahqr(vectors != 0, n, lo, hi, h, ws.wr, ws.wi, vectors ? z : NULL,
                  sh, q);
     }
-    __syncthreads();
+    barrier();
     if (t == 0) {
       ws.ok[0] = ok;
       ws.ok[1] = e;
@@ -870,7 +871,7 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
     #pragma unroll 1
     for (int j = t; ok && j < n; j += nt)
       if (j < lo || j > hi) ws.wr[j] = re(M(h, j, j)), ws.wi[j] = im(M(h, j, j));
-    __syncthreads();
+    barrier();
     #pragma unroll 1
     for (int j = t; j < n; j += nt) {
       R x = ok ? scaled(ws.wr[j], -e) + (R)0 : (R)NAN;
@@ -882,7 +883,7 @@ D void eig_schur(const T *a, typename real_of<T>::R *w, void *wsp, int vectors,
       w[2 * (b * n + j)] = x;
       w[2 * (b * n + j) + 1] = y;
     }
-    __syncthreads();
+    barrier();
   }
 }
 
@@ -903,11 +904,12 @@ D void eig_vectors(void *wsp, int64_t nb, int n) {
   const R ulp = 2 * lim<R>::eps();
   const R smlnum = lim<R>::tiny() * ((R)n / ulp), bignum = (1 - ulp) / smlnum;
   const int64_t total = nb * n;
+  const bool small = is_small(total);
   #pragma unroll 1
-  for (int64_t g = (int64_t)blockIdx.x * blockDim.x + threadIdx.x; g < total;
-       g += (int64_t)gridDim.x * blockDim.x) {
-    int64_t b = g / n;
-    int ki = (int)(g % n);
+  for (int64_t g = (int64_t)bid_x() * nthr() + tid(); g < total;
+       g += (int64_t)ngx() * nthr()) {
+    int64_t b = g;
+    int ki = (int)split(b, n, small);
     eig_ws<T> ws(wsp, b, n);
     if (!ws.ok[0]) continue;
     const T *s = ws.h;
@@ -952,7 +954,7 @@ D void eig_vectors(void *wsp, int64_t nb, int n) {
       } else {
         /* The 2 × 2 block by elimination with complete pivoting
            (xLALN2). */
-        C e4[4] = {C{re(M(s, j0, j0)), 0} - lambda, C{re(M(s, j0, j)), 0},
+        four<C> e4 = {C{re(M(s, j0, j0)), 0} - lambda, C{re(M(s, j0, j)), 0},
                    C{re(M(s, j, j0)), 0}, C{re(M(s, j, j)), 0} - lambda};
         int p = 0;
         #pragma unroll 1
@@ -1020,11 +1022,13 @@ D void eig_vectors(void *wsp, int64_t nb, int n) {
 template <class T> D void eig_norms(void *wsp, int64_t nb, int n) {
   typedef typename real_of<T>::R R;
   const int64_t total = nb * n;
+  const bool small = is_small(total);
   #pragma unroll 1
-  for (int64_t g = (int64_t)blockIdx.x * blockDim.x + threadIdx.x; g < total;
-       g += (int64_t)gridDim.x * blockDim.x) {
-    eig_ws<T> ws(wsp, g / n, n);
-    int j = (int)(g % n);
+  for (int64_t g = (int64_t)bid_x() * nthr() + tid(); g < total;
+       g += (int64_t)ngx() * nthr()) {
+    int64_t b = g;
+    int j = (int)split(b, n, small);
+    eig_ws<T> ws(wsp, b, n);
     const T *s = ws.h;
     R c = 0;
     #pragma unroll 1
@@ -1038,12 +1042,12 @@ template <class T> D void eig_norms(void *wsp, int64_t nb, int n) {
    the matrix failed. One block per matrix. v holds complex numbers of
    R's precision; on reals Z X is first read from [zx], real. */
 template <class R>
-__device__ __noinline__ void eig_finish(const R *zx, R *vo, void *wsp, int64_t nb, int n,
+NOINLINE void eig_finish(const R *zx, R *vo, void *wsp, int64_t nb, int n,
                                         bool cplx) {
-  const int t = threadIdx.x, nt = blockDim.x;
+  const int t = tid(), nt = nthr();
   const size_t nn = (size_t)n * n;
   #pragma unroll 1
-  for (int64_t b = blockIdx.x; b < nb; b += gridDim.x) {
+  for (int64_t b = bid_x(); b < nb; b += ngx()) {
     eig_ws<R> ws(wsp, b, n, (cplx ? 2 : 1) * sizeof(R));
     R *v = vo + 2 * b * nn;
     if (!ws.ok[0]) {

@@ -34,7 +34,7 @@
    each; per index d, e, z, λ, w, set-aside values; cols, k and rotation
    lists. */
 
-#include "sp_common.cuh"
+#include "sp_common.h"
 
 #define LEAF NX_SP_LEAF
 

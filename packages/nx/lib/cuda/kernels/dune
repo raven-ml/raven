@@ -29,13 +29,14 @@
      %{dep:src/loop.cu}
      %{dep:src/factor.cu}
      %{dep:src/spectral.cu}
-     %{dep:src/sp_common.cuh}
-     %{dep:src/sp_block.cuh}
+     %{dep:src/names.h}
+     %{dep:../../gpu/sp_common.h}
+     %{dep:../../gpu/sp_block.h}
      %{dep:src/sp_jacobi.cuh}
      %{dep:src/sp_tridiag.cuh}
      %{dep:src/sp_stedc.cuh}
      %{dep:src/sp_bd.cuh}
-     %{dep:src/sp_eig.cuh}
+     %{dep:../../gpu/sp_eig.h}
      %{dep:src/moves.cu}
      %{dep:src/sort.cu}
      %{dep:src/fft.cu}

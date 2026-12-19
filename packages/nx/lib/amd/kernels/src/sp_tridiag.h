@@ -244,7 +244,7 @@ template <class R> D void td_diag(void *wsp, int64_t nb, int n, int P) {
 }
 
 /* Vc (row-major (n − j0 − 1) × nbk) the panel's reflectors, zeros above
-   their units; then G = Vcᴴ Vc runs as a product, then larft (sp_block.h). */
+   their units; then G = Vcᴴ Vc runs as a product, then larft (spectral.hip). */
 template <class R>
 D void td_vcopy(void *wsp, int64_t nb, int n, int j0, int nbk, int P) {
   const int m = n - j0 - 1;

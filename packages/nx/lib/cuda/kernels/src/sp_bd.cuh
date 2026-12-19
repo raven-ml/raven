@@ -23,7 +23,7 @@
 
    Matrices are column-major here, element (i, j) of g at g[i + j·M]. */
 
-#include "sp_block.cuh"
+#include "sp_block.h"
 
 #define S 8
 

@@ -30,7 +30,7 @@
    whatever [per] and its neighbours. Shared reductions combine in a
    fixed order or by integer maxima and ands, which no order changes. */
 
-#include "sp_common.cuh"
+#include "sp_common.h"
 
 #define NT NX_SP_THREADS
 

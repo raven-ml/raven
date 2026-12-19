@@ -3092,3 +3092,92 @@ let law_batch (b : Support.backend) c =
       check "eig" (Eig true) [| eig_operand c |];
       check "eig's values" (Eig false) [| eig_operand c |];
     ]
+
+(* Iteration limits
+
+   [bound] is a GPU library's bound_iterations (nx_cuda.mli, nx_amd.mli): a
+   matrix past a limit is NaN in every result, and its neighbours in the
+   batch are not. *)
+
+type bound = sweeps:int -> steps:int -> qr:int -> rotations:int -> unit
+
+(* [f ()] under the limits given, the defaults restored after it. *)
+let limited (bound : bound) ?(sweeps = 60) ?(steps = 30) ?(qr = 30)
+    ?(rotations = 6) f =
+  bound ~sweeps ~steps ~qr ~rotations;
+  Fun.protect f ~finally:(fun () ->
+      bound ~sweeps:60 ~steps:30 ~qr:30 ~rotations:6)
+
+(* The parts of [x] that are not NaN, the imaginary ones of a complex
+   dtype, and the count of its parts. *)
+let parts (A.Any x) =
+  let dt = D.Any (A.dtype x) and v = values (A.Any x) in
+  (numbers dt v, Array.length v * if is_complex dt then 2 else 1)
+
+let fails (b : Support.backend) r dt ~rows ~cols x =
+  let diagonal =
+    Array.init (rows * cols) (fun k ->
+        if k / cols = k mod cols then
+          { Complex.re = float_of_int ((k / cols) + 1); im = 0. }
+        else Complex.zero)
+  in
+  let pair = of_values dt [| 2; rows; cols |] (Array.append x diagonal) in
+  let lone = of_values dt [| rows; cols |] diagonal in
+  match (run b r [| pair |], run b r [| lone |]) with
+  | Some y, Some one ->
+      Array.iteri
+        (fun i y ->
+          let msg what =
+            Format.asprintf "%a %d x %d, result %d: %s" pp_dtype dt rows cols
+              i what
+          in
+          equal ~msg:(msg "numbers in the drawn one") int 0
+            (fst (parts (alone 0 y)));
+          equal ~msg:(msg "the diagonal one is alone") same_bits
+            (bits one.(i)) (bits (alone 1 y));
+          let numbers, all = parts one.(i) in
+          equal ~msg:(msg "numbers in the diagonal one") int all numbers)
+        y
+  | _ -> ()
+
+(* [each_dtype check b ()] is [check b dt drawn st] at each dtype, [st]
+   a fixed seed's state and [drawn rows cols] a plain draw of it. *)
+let each_dtype check (b : Support.backend) () =
+  List.iter
+    (fun dt ->
+      let st = Random.State.make [| 5 |] in
+      let drawn rows cols = Array.init (rows * cols) (fun _ -> draw st dt) in
+      check b dt drawn st)
+    dtypes
+
+let test_sweeps bound =
+  each_dtype (fun b dt drawn st ->
+      limited bound ~sweeps:1 (fun () ->
+          let x = hermitian st dt 8 in
+          fails b (Eigh true) dt ~rows:8 ~cols:8 x;
+          fails b (Eigh false) dt ~rows:8 ~cols:8 x;
+          let x = drawn 8 6 in
+          fails b (Svd (Some Reduced)) dt ~rows:8 ~cols:6 x;
+          fails b (Svd None) dt ~rows:8 ~cols:6 x))
+
+let test_leaf_sweeps bound =
+  each_dtype (fun b dt _ st ->
+      limited bound ~sweeps:1 (fun () ->
+          fails b (Eigh true) dt ~rows:40 ~cols:40 (hermitian st dt 40)))
+
+let test_steps bound =
+  each_dtype (fun b dt _ st ->
+      limited bound ~steps:1 (fun () ->
+          fails b (Eigh true) dt ~rows:40 ~cols:40 (hermitian st dt 40)))
+
+let test_qr bound =
+  each_dtype (fun b dt drawn _ ->
+      limited bound ~qr:0 (fun () ->
+          let x = drawn 6 6 in
+          fails b (Eig true) dt ~rows:6 ~cols:6 x;
+          fails b (Eig false) dt ~rows:6 ~cols:6 x))
+
+let test_rotations bound =
+  each_dtype (fun b dt drawn _ ->
+      limited bound ~rotations:0 (fun () ->
+          fails b (Svd (Some Reduced)) dt ~rows:40 ~cols:36 (drawn 40 36)))

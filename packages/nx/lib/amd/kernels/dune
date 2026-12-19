@@ -32,12 +32,13 @@
      %{dep:src/contract.hip}
      %{dep:src/wmma.h}
      %{dep:src/factor.hip}
-     %{dep:src/sp_common.h}
-     %{dep:src/sp_block.h}
+     %{dep:src/names.h}
+     %{dep:../../gpu/sp_common.h}
+     %{dep:../../gpu/sp_block.h}
      %{dep:src/sp_jacobi.h}
      %{dep:src/sp_tridiag.h}
      %{dep:src/sp_stedc.h}
      %{dep:src/sp_bd.h}
-     %{dep:src/sp_eig.h}
+     %{dep:../../gpu/sp_eig.h}
      %{dep:src/spectral.hip}))
    (copy gfx12-generic.co embedded.co))))
