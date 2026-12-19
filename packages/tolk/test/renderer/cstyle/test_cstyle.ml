@@ -423,6 +423,23 @@ let custom code =
   in
   render clang (Ops.toposort ~calls:Enter (Ops.sink [ Ops.store (at 0) value ]))
 
+(* A float compared after [n] reversals of its vector's 4 lanes, each a stack of
+   lanes of the one before: 4 to the [n] paths lead from it to what it reads. *)
+let reversed n =
+  let at slot =
+    Ops.index
+      (Shape.param ~shape:[ Int 1 ] slot Float32)
+      [ Ops.int ~dtype:Int32 0 ]
+  in
+  let lane v k = Ops.index v [ Ops.int ~dtype:Int32 k ] in
+  let reversal v = Shape.stack (List.init 4 (fun k -> lane v (3 - k))) in
+  let rec go n v = if n = 0 then v else go (n - 1) (reversal v) in
+  let x = Ops.load (at 1) [] in
+  let v = go n (Shape.stack [ x; x; x; x ]) in
+  let one = Ops.float ~dtype:Float32 1. in
+  let value = Ops.where Ops.O.(lane v 0 < one) x one in
+  render clang (Ops.toposort ~calls:Enter (Ops.sink [ Ops.store (at 0) value ]))
+
 let named_cases = Gen.of_list (List.map (fun row -> row "case") case_rows)
 
 let keeps_no_state (a, b) =
@@ -557,6 +574,9 @@ let render_group =
       prop "a sum of any length writes statements of bounded length"
         ~examples:(List.map (fun r -> (r, 700)) available)
         renderers_and_sums writes_bounded_statements;
+      test "a comparison past 40 shuffles is written as one past 1" (fun () ->
+          let compares n = occurrences (reversed n) "<1.0f" in
+          equal int (compares 1) (compares 40));
       test "the host computes a chain too deep for one expression"
         (computes_a_long_chain written_kernels);
       test "the host adds a sum too long for one expression in order"

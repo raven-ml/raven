@@ -1049,14 +1049,25 @@ let value_name u =
 
 (* [u] and the values LLVM may fold a conversion of [u] into one of: through a
    negation, a lane of a vector, or the lanes a vector is built from. *)
-let rec seen_through u =
-  u
-  ::
-  (match (op u, src u) with
-  | Op.Neg, [ x ] -> seen_through x
-  | Op.Index, x :: _ when addrspace x = Some Dtype.Alu -> seen_through x
-  | Op.Stack, lanes -> List.concat_map seen_through lanes
-  | _ -> [])
+let seen_through u =
+  (* Each value once: the stacks of a transpose share their vectors, and a walk
+     of their lanes' paths would grow with the power of its depth. *)
+  let seen = Tbl.create 16 in
+  let rec go acc u =
+    if Tbl.mem seen u then acc
+    else begin
+      Tbl.replace seen u ();
+      let through =
+        match (op u, src u) with
+        | Op.Neg, [ x ] -> [ x ]
+        | Op.Index, x :: _ when addrspace x = Some Dtype.Alu -> [ x ]
+        | Op.Stack, lanes -> lanes
+        | _ -> []
+      in
+      List.fold_left go (u :: acc) through
+    end
+  in
+  go [] u
 
 (* The float types each float that a conversion to a float reads converts to,
    [seen_through] it. *)
