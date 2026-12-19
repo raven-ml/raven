@@ -11,7 +11,8 @@ let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 (* Accesses *)
 
 (* The load or store [node] reaches [length] elements of [itemsize] bytes from
-   [start], which is [base + offset], or [offset] alone. *)
+   [start], which is [base + offset], or [offset] alone, modulo the values of
+   its type ({!split}). *)
 type access = {
   node : t;
   start : t;
@@ -21,13 +22,30 @@ type access = {
   itemsize : int;
 }
 
+(* The terms and the constant whose sum [u] is, modulo the values of [bits]
+   bits: those of a sum of as many bits or more read as another type are its
+   own. *)
+let rec split bits u =
+  match src u with
+  | [ x ]
+    when is Op.Cast u
+         && Dtype.is_int (dtype x)
+         && Dtype.bitsize (dtype x) >= bits ->
+      split bits x
+  | _ -> (
+      match Coalesce.split u with
+      | Some terms, at when terms != u ->
+          let terms, more = split bits terms in
+          (terms, Bigint.(at + more))
+      | sum -> sum)
+
 let access node =
   let p = nth node 0 in
   match (op p, src p) with
   | (Op.Index | Op.Shrink), buf :: start :: _ ->
       (* An index ordered after effects is the index. *)
       let start = if is Op.After start then nth start 0 else start in
-      let base, offset = Coalesce.split start in
+      let base, offset = split (Dtype.bitsize (dtype start)) start in
       let length = max_numel p and itemsize = Dtype.itemsize (dtype buf) in
       { node; start; base; offset; length; itemsize }
   | _ ->
@@ -81,7 +99,9 @@ let side_by_side a b =
   a.itemsize = b.itemsize
   && Option.equal ( == ) a.base b.base
   &&
-  let bits = Dtype.bitsize (dtype a.start) in
+  let bits =
+    min (Dtype.bitsize (dtype a.start)) (Dtype.bitsize (dtype b.start))
+  in
   let d = Bigint.(signed_extract (b.offset - a.offset) 0 bits) in
   beside (between (d, d)) a.length b.length
 

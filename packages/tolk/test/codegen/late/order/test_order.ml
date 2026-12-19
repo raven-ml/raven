@@ -57,6 +57,14 @@ let pred x = O.(x + Ops.int ~dtype:Uint32 0xFFFFFFFF)
 (* [x + n], [n] a constant under a cast. *)
 let plus_cast x n = O.(x + Ops.v Cast ~src:[ Ops.int n ] ~arg:(Dtype Int32))
 
+(* [4 * p + n] as an index of 32 bits, [p] a position read at 64 bits, whose
+   sums are unsigned. *)
+let row_at n =
+  let p = Ops.load (Ops.index (buffer ~dt:Int64 3) [ i ]) [] in
+  let wide n = Ops.int ~dtype:Uint64 n in
+  let row = Ops.cast O.(Ops.cast p Uint64 * wide 4) Int64 in
+  Ops.cast (Ops.cast O.(Ops.cast row Uint64 + wide n) Int64) Int32
+
 (* [(start, length)] of a load and of a store of [a], in no order. *)
 let overlapping =
   [
@@ -82,6 +90,7 @@ let overlapping =
       (unsigned O.(i + i32 1), 1) );
     ("one element, its starts of two types", (i, 1), (Ops.cast i Int64, 1));
     ("one element, one start unsigned", (unsigned i, 1), (i, 1));
+    ("a lane of a row at a position and the row", (row_at 3, 1), (row_at 0, 4));
   ]
 
 let disjoint =
@@ -111,6 +120,7 @@ let disjoint =
     ( "two elements, their offsets under casts",
       (plus_cast i 1, 1),
       (plus_cast i 2, 1) );
+    ("lanes of a row at a position", (row_at 1, 1), (row_at 2, 2));
   ]
 
 let pair (l, n) (s, m) = kernel [ load ~n a l ] [ store ~n:m a s ]
