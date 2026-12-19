@@ -1380,16 +1380,6 @@ let rec push_srcs work seen = function
       push_srcs work seen rest;
       Work.push work (Local.add seen s) 0 0 0
 
-(* [f ()], after which [release ()] runs, also when [f] raises. *)
-let releasing release f =
-  match f () with
-  | x ->
-      release ();
-      x
-  | exception e ->
-      release ();
-      reraise e
-
 (* Each node is pushed with a flag: unset, its sources are pushed after it; set,
    its sources are done and it is. A node pushed twice before it is done is
    finished at its first pop with the flag set. A row's int is set once its node
@@ -1423,12 +1413,21 @@ let toposort ?gate ~calls root =
     done;
     !nodes
   in
-  releasing
-    (fun () ->
-      Local.release seen;
-      Work.release work;
-      Work.release order)
-    walk
+  (* Each walk writes out how it gives its tables back: through a shared
+     wrapper its body would be a closure, 2% of the words of code
+     generation. *)
+  let release () =
+    Local.release seen;
+    Work.release work;
+    Work.release order
+  in
+  match walk () with
+  | nodes ->
+      release ();
+      nodes
+  | exception e ->
+      release ();
+      reraise e
 
 let topovisit root f cache =
   let lease = Pool.lease () in
@@ -1448,12 +1447,17 @@ let topovisit root f cache =
       end
     done
   in
-  releasing
-    (fun () ->
-      Local.release seen;
-      Work.release work)
-    walk;
-  Tbl.find cache root
+  let release () =
+    Local.release seen;
+    Work.release work
+  in
+  match walk () with
+  | () ->
+      release ();
+      Tbl.find cache root
+  | exception e ->
+      release ();
+      reraise e
 
 let rec all_known unset get = function
   | [] -> true
@@ -4947,17 +4951,27 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
             Local.set rows d 1 placeholder
           end
     in
-    (* [srcs] with each source replaced by its rewrite, [srcs] itself when each
-       is its own. Raises [Blocked], with the first source not yet rewritten in
-       [blocker]. *)
+    (* The last source not yet rewritten. The sources are rewritten in order, so
+       a node that waits for it finds the others rewritten too, where one that
+       waits for the first reads them all again for each. *)
     let blocker = ref Ids.free in
+    let rec last_blocked = function
+      | [] -> ()
+      | x :: rest ->
+          let d = Local.add rows x in
+          if not (is_replaced d) then blocker := d;
+          last_blocked rest
+    in
+    (* [srcs] with each source replaced by its rewrite, [srcs] itself when each
+       is its own. Raises [Blocked], with a source not yet rewritten in
+       [blocker]. *)
     let rec sources srcs =
       match srcs with
       | [] -> srcs
       | x :: rest ->
           let d = Local.add rows x in
           if not (is_replaced d) then begin
-            blocker := d;
+            last_blocked srcs;
             raise_notrace Blocked
           end;
           let r = replaced d and rest' = sources rest in
@@ -5009,8 +5023,13 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
       invalid_arg
         "graph_rewrite does not terminate: a node's rewrite depends on itself"
   in
-  releasing release
-    (match pass with Once -> once | Fixed_point -> fixed_point)
+  match match pass with Once -> once () | Fixed_point -> fixed_point () with
+  | r ->
+      release ();
+      r
+  | exception e ->
+      release ();
+      reraise e
 
 let pm_substitute : (t Tbl.t, t) Pattern_matcher.t =
   Pattern_matcher.(
