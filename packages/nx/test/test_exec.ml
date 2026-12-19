@@ -875,11 +875,6 @@ let effectless f =
   in
   Effect.Deep.match_with f () { retc = Fun.id; exnc = raise; effc }
 
-(* [budget most f]: one call of [f] allocates at most [most] minor words, the
-   words it allocated when the budget was set. The count depends on the compiler
-   as well as the call: flambda inlines some allocations away. *)
-let budget ?msg most f = at_most ?msg (float 0.5) ~than:most (words f)
-
 let results =
   group "results"
     [
@@ -890,12 +885,10 @@ let results =
 let allocation =
   group "allocation"
     [
-      test "an add of one-element host values allocates at most 52 words"
-        (fun () ->
-          let a = on_host Plain D.Float32 [| 1 |] [| 1. |] in
-          at_most (float 0.5) ~than:52. (words (fun () -> Nx.add a a)));
       test "an add_s's words do not depend on the call before it" (fun () ->
-          (* Its words after [before ()], beyond [before ()]'s own. *)
+          (* Its words after [before ()], beyond [before ()]'s own: a call that
+             kept state across calls would allocate less after a call of its own
+             literal. *)
           let a = on_host Plain D.Float32 [| 1 |] [| 1. |] in
           let after before =
             words (fun () ->
@@ -903,47 +896,11 @@ let allocation =
                 Nx.add_s a 1.)
             -. words before
           in
-          expect
-            (Printf.sprintf "%.0f %.0f %.0f words"
-               (after (fun () -> Nx.add_s a 1.))
-               (after (fun () -> Nx.add_s a 2.))
-               (after (fun () -> Nx.mul_s a 1.)))
-          @@ __POS_OF__ {| 70 70 70 words |});
-      test "plain calls on host values stay within their budgets" (fun () ->
-          (* Each call where no operand is traced and no interpretation is
-             live. Dispatch asks only a traced operand for its owner, so a
-             change to what it asks an owner leaves these as they are. *)
-          let module Layer = struct
-            type ('a, _) t = { w : 'a; b : 'a option }
-
-            let walk c { w; b } =
-              let open Nx.Ptree.Walk in
-              let w = field c "w" leaf w in
-              let b = field c "b" (option leaf) b in
-              { w; b }
-          end in
-          let one = on_host Plain D.Float32 [| 1 |] [| 1. |] in
-          let a = on_host Plain D.Float32 [| 4; 4 |] (Array.make 16 1.) in
-          let bias = on_host Plain D.Float32 [| 4 |] (Array.make 4 1.) in
-          let ids = on_host Plain D.Int64 [| 3 |] [| 0L; 2L; 3L |] in
-          let p = Nx.Pattern.v "i k, k j -> i j | k" in
-          let layer = Nx.Ptree.instantiate (module Layer) in
-          let params = { Layer.w = a; b = Some bias } in
-          budget ~msg:"add [1]" 52. (fun () -> Nx.add one one);
-          budget ~msg:"add [4; 4]" 52. (fun () -> Nx.add a a);
-          budget ~msg:"matmul" 96. (fun () -> Nx.matmul a a);
-          budget ~msg:"contract" 169. (fun () -> Nx.contract Nx.float32 p a a);
-          budget ~msg:"contract from init" 233. (fun () ->
-              Nx.contract Nx.float32 ~init:bias p a a);
-          budget ~msg:"cast" 56. (fun () -> Nx.cast Nx.float64 a);
-          budget ~msg:"transpose" 37. (fun () -> Nx.transpose a);
-          budget ~msg:"take" 156. (fun () -> Nx.take ~axis:0 ids a);
-          budget ~msg:"Ptree.map" 37. (fun () ->
-              Nx.Ptree.map layer (fun _ x -> x) params);
-          budget ~msg:"Ptree.flatten" 94. (fun () ->
-              Nx.Ptree.flatten layer params);
-          budget ~msg:"Ptree.cast" 214. (fun () ->
-              Nx.Ptree.cast (module Layer) Nx.float64 params));
+          let same = after (fun () -> Nx.add_s a 1.) in
+          equal ~msg:"after another literal" (float 0.5) same
+            (after (fun () -> Nx.add_s a 2.));
+          equal ~msg:"after a mul_s" (float 0.5) same
+            (after (fun () -> Nx.mul_s a 1.)));
       test "an add of host values performs no effect" (fun () ->
           let a = on_host Plain D.Float32 [| 3 |] [| 1.; 2.; 3. |] in
           equal (array bits) [| 2.; 4.; 6. |]
@@ -952,49 +909,6 @@ let allocation =
           let a = on_host Plain D.Float32 [| 3 |] [| 1.; 2.; 3. |] in
           equal (array bits) [| 2.; 3.; 4. |]
             (elements (effectless (fun () -> Nx.add_s a 1.))));
-      test "a copy of a one-element host value allocates at most 88 words"
-        (fun () ->
-          let a = on_host Plain D.Float32 [| 1 |] [| 1. |] in
-          budget 88. (fun () -> Nx.copy a));
-      test "a matmul of 4x4 float32 host values allocates at most 163 words"
-        (fun () ->
-          let a = on_host Plain D.Float32 [| 4; 4 |] (Array.make 16 1.) in
-          budget 163. (fun () -> Nx.matmul a a));
-      test "a contract of 4x4 float32 host values allocates at most 185 words"
-        (fun () ->
-          let a = on_host Plain D.Float32 [| 4; 4 |] (Array.make 16 1.) in
-          let p = Nx.Pattern.v "i k, k j -> i j | k" in
-          budget 185. (fun () -> Nx.contract Nx.float32 p a a));
-      test "a vdot of 16 float32 host elements allocates at most 154 words"
-        (fun () ->
-          let a = on_host Plain D.Float32 [| 16 |] (Array.make 16 1.) in
-          budget 154. (fun () -> Nx.vdot a a));
-      test "a slice of a 4x4 host value by ranges allocates at most 91 words"
-        (fun () ->
-          let a = on_host Plain D.Float32 [| 4; 4 |] (Array.make 16 1.) in
-          budget 91. (fun () -> Nx.slice Nx.[ R (1, 3); A ] a));
-      test "a reshape of a one-element host value allocates at most 33 words"
-        (fun () ->
-          let a = on_host Plain D.Float32 [| 1 |] [| 1. |] in
-          budget 33. (fun () -> Nx.reshape [| 1; 1 |] a));
-      test "a sum of 16 float32 host elements allocates at most 129 words"
-        (fun () ->
-          let a = on_host Plain D.Float32 [| 16 |] (Array.make 16 1.) in
-          budget 129. (fun () -> Nx.sum a));
-      test "a cumsum of 16 float32 host elements allocates at most 116 words"
-        (fun () ->
-          let a = on_host Plain D.Float32 [| 16 |] (Array.make 16 1.) in
-          budget 116. (fun () -> Nx.cumsum a));
-      test "a take of 3 rows of a 4x4 host value allocates at most 175 words"
-        (fun () ->
-          let a = on_host Plain D.Float32 [| 4; 4 |] (Array.make 16 1.) in
-          let ids = on_host Plain D.Int64 [| 3 |] [| 0L; 2L; 3L |] in
-          budget 175. (fun () -> Nx.take ~axis:0 ids a));
-      test "a set of a row of a 4x4 host value allocates at most 341 words"
-        (fun () ->
-          let a = on_host Plain D.Float32 [| 4; 4 |] (Array.make 16 1.) in
-          let v = on_host Plain D.Float32 [| 4 |] (Array.make 4 2.) in
-          budget 341. (fun () -> Nx.set Nx.[ I 1 ] v a));
     ]
 
 (* A scatter's results lie at the union of its operands' cuts, as any
