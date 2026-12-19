@@ -693,10 +693,20 @@ let interpreted row =
   && compiles row
   && not (List.mem_assoc (row "case") not_interpreted)
 
-(* The host's renderer, and the same renderer compiling nothing, for programs
-   read and not run. *)
-let host = lazy (Cstyle.clang (host_target ()))
-let host_uncompiled = lazy (renderer_for (host_target ()))
+let host = lazy (Run.renderer Rig.host)
+
+(* The host's renderer to C, and the same renderer compiling nothing, for
+   programs read and not run. *)
+let host_clang = lazy (Run.clang ())
+
+let host_uncompiled =
+  lazy (renderer_for { (host_target ()) with renderer = "CLANG" })
+
+(* [k] compiled for the host, whichever renderer it has, and [k] in C, compiled
+   by nothing. A test of what a C program says and of what its kernel computes
+   reads the second and runs the first. *)
+let for_host k = Codegen.to_program k (Lazy.force host)
+let in_c k = Codegen.to_program k (Lazy.force host_uncompiled)
 
 (* The elements of each buffer that the run wrote: those it changed, and those
    the kernel writes ([expected]), whose values may equal what they held. *)
@@ -6174,8 +6184,9 @@ let multiply_adds =
     [
       cases "a sum of products adds each into its running sum rounded once, of"
         ~id:string_of_int [ 2; 64 ] (fun n ->
-          let prg = Codegen.to_program (dot n) (Lazy.force host) in
-          contains ~sub:"__builtin_fmaf(" (source prg);
+          let k = dot n in
+          let c = in_c k and prg = for_host k in
+          contains ~sub:"__builtin_fmaf(" (source c);
           let x = 1. +. 0x1p-12 in
           let terms first second =
             Array.init n (fun i ->
@@ -6190,11 +6201,12 @@ let multiply_adds =
         "a sum of products unrolled beside upcast lanes adds each into its \
          running sum rounded once" (fun () ->
           let rows = 8 and n = 16 in
-          let prg = Codegen.to_program (matvec ~rows n) (Lazy.force host) in
+          let k = matvec ~rows n in
+          let c = in_c k and prg = for_host k in
           (* the 4 running sums are one vector, which adds a product and 3
              multiply-adds *)
           equal int ~msg:"multiply-adds in the source" 3
-            (occurrences "__builtin_elementwise_fma(" (source prg));
+            (occurrences "__builtin_elementwise_fma(" (source c));
           let x = 1. +. 0x1p-12 in
           let row first second =
             List.init n (fun k ->
@@ -6212,10 +6224,11 @@ let multiply_adds =
         "a sum of products over a loop beside two upcast axes adds each into \
          its running sum rounded once" (fun () ->
           let n = 2 in
-          let prg = Codegen.to_program (tile n) (Lazy.force host) in
+          let k = tile n in
+          let c = in_c k and prg = for_host k in
           (* each run of 4 lanes adds its product as one multiply-add *)
           equal int ~msg:"multiply-adds in the source" 2
-            (occurrences "__builtin_elementwise_fma(" (source prg));
+            (occurrences "__builtin_elementwise_fma(" (source c));
           let x = 1. +. 0x1p-12 in
           let a = [| -.(1. +. 0x1p-11); x; -.(1. +. 0x1p-11); x |] in
           let b = Array.concat [ Array.make 4 1.; Array.make 4 x ] in
@@ -6229,15 +6242,14 @@ let multiply_adds =
         "a sum of products whose operand decodes through a bitcast \
          multiply-adds vectors" (fun () ->
           let rows = 8 and n = 16 in
-          let prg =
-            Codegen.to_program (decoded_matvec ~rows n) (Lazy.force host)
-          in
+          let k = decoded_matvec ~rows n in
+          let c = in_c k and prg = for_host k in
           (* each step's 4 running sums are one vector, which adds a product and
              3 multiply-adds of the decoded powers' vectors *)
           equal int ~msg:"multiply-adds of vectors" 3
-            (occurrences "__builtin_elementwise_fma(" (source prg));
+            (occurrences "__builtin_elementwise_fma(" (source c));
           equal int ~msg:"multiply-adds of one lane" 0
-            (occurrences "__builtin_fmaf(" (kernel_source prg));
+            (occurrences "__builtin_fmaf(" (kernel_source c));
           (* row [i] holds the powers [2^(i mod 3)], [b] the integers [k]: every
              sum is exact, [2^(i mod 3)] times 120 *)
           let e =
@@ -6265,8 +6277,7 @@ let multiply_adds =
           let d, r = on_cuda () in
           same_in_any_tile (compiled_for r) (fun prg -> Run.on d prg) t);
       test "a product and a sum outside a reduction are not fused" (fun () ->
-          let prg = Codegen.to_program (muladd 4) (Lazy.force host) in
-          not_contains ~sub:"fma" (source prg));
+          not_contains ~sub:"fma" (source (in_c (muladd 4))));
     ]
 
 (* Multiply-adds of narrow floats
@@ -6766,7 +6777,7 @@ let without_elementwise =
                let prg =
                  Codegen.to_program
                    (matvec ~dt:Float64 ~finish:Ops.sqrt ~rows n)
-                   (Lazy.force host)
+                   (Lazy.force host_clang)
                in
                contains ~sub:"__builtin_elementwise_fma(" (source prg);
                contains ~sub:"__builtin_elementwise_sqrt(" (source prg);
@@ -6785,7 +6796,7 @@ let without_elementwise =
                let prg =
                  Codegen.to_program
                    (narrow_muladd Float64 ~lanes:4 lanes)
-                   (Lazy.force host)
+                   (Lazy.force host_clang)
                in
                contains ~sub:"__builtin_elementwise_fma(" (source prg);
                let out =
@@ -7507,8 +7518,9 @@ let rows_kernel rows cols =
     ]
 
 let selects_rows rows cols () =
-  let prg = Codegen.to_program (rows_kernel rows cols) (Lazy.force host) in
-  in_vectors (rows * cols) prg;
+  let k = rows_kernel rows cols in
+  let c = in_c k and prg = for_host k in
+  in_vectors (rows * cols) c;
   let x = Array.init (rows * cols) (fun k -> Float.of_int ((k * 7 mod 11) - 5))
   and y = Array.init cols (fun k -> Float.of_int ((k * 5 mod 9) - 4)) in
   let expected =
@@ -7542,9 +7554,10 @@ let lanes_kernel n =
 (* Each operation of the selection computes the vectors of at most 64 lanes of
    [n] ([host_vectors]), and no lane of the selection apart. *)
 let selects_lanes n () =
-  let prg = Codegen.to_program (lanes_kernel n) (Lazy.force host) in
-  let uops = Ops.src (Ops.nth prg 1) in
-  in_vectors n prg;
+  let k = lanes_kernel n in
+  let c = in_c k and prg = for_host k in
+  let uops = Ops.src (Ops.nth c 1) in
+  in_vectors n c;
   equal (list op_w)
     Op.[ Cmplt; Sub; Where ]
     (List.sort_uniq compare
@@ -7594,8 +7607,9 @@ let held_kernel rows cols =
    after it on vectors. *)
 let holds_lanes rows cols () =
   let n = rows * cols in
-  let prg = Codegen.to_program (held_kernel rows cols) (Lazy.force host) in
-  let uops = Ops.src (Ops.nth prg 1) in
+  let k = held_kernel rows cols in
+  let c = in_c k and prg = for_host k in
+  let uops = Ops.src (Ops.nth c 1) in
   let apart u =
     Ops.is_elementwise u
     && Shape.shape_opt u = Some []
@@ -7661,14 +7675,15 @@ let masked_kernel rows cols =
    selects, and what is computed from that, stay on vectors. *)
 let selects_by_masks (rows, cols) =
   let n = rows * cols in
-  let prg = Codegen.to_program (masked_kernel rows cols) (Lazy.force host) in
+  let k = masked_kernel rows cols in
+  let c = in_c k and prg = for_host k in
   let apart u =
     Ops.is_elementwise u
     && Shape.shape_opt u = Some []
     && List.mem (Ops.dtype u) Dtype.[ Float32; Bool ]
   in
   equal (list op_w) []
-    (List.map Ops.op (List.filter apart (Ops.src (Ops.nth prg 1))));
+    (List.map Ops.op (List.filter apart (Ops.src (Ops.nth c 1))));
   let m j = j mod 3 <> 0 and l k = k mod 5 = 1 in
   let x k = Float.of_int ((k * 7 mod 11) - 5)
   and y k = Float.of_int ((k * 5 mod 9) - 4) in
@@ -7765,8 +7780,9 @@ let rounded_product a b = Sys.opaque_identity (a *. b)
    first lane's a product, each other's a multiply-add into the running sums, so
    each row adds its products in order, each rounded once with its sum. *)
 let sums_products n () =
-  let prg = Codegen.to_program (dot_kernel n) (Lazy.force host) in
-  let uops = Ops.src (Ops.nth prg 1) in
+  let k = dot_kernel n in
+  let c = in_c k and prg = for_host k in
+  let uops = Ops.src (Ops.nth c 1) in
   equal
     (list (triple op_w int int))
     [ (Op.Mul, 2, 1); (Op.Mulacc, 2, n - 1) ]
@@ -7848,8 +7864,9 @@ let widest_kernel n =
    in order, exact on small integers. *)
 let runs_widest () =
   let n = 16 in
-  let prg = Codegen.to_program (widest_kernel n) (Lazy.force host) in
-  let uops = Ops.src (Ops.nth prg 1) in
+  let k = widest_kernel n in
+  let c = in_c k and prg = for_host k in
+  let uops = Ops.src (Ops.nth c 1) in
   equal (list int) ~msg:"lanes of the multiply-adds" [ 8 ]
     (List.sort_uniq compare
        (List.filter_map
@@ -7905,8 +7922,9 @@ let converted_kernel n =
    run apart. *)
 let converts_runs () =
   let n = 16 in
-  let prg = Codegen.to_program (converted_kernel n) (Lazy.force host) in
-  let uops = Ops.src (Ops.nth prg 1) in
+  let k = converted_kernel n in
+  let c = in_c k and prg = for_host k in
+  let uops = Ops.src (Ops.nth c 1) in
   equal (list int) ~msg:"lanes of the operations on vectors" [ 16 ]
     (List.sort_uniq compare
        (List.map (fun (_, lanes, _) -> lanes) (vector_operations uops)));
@@ -8405,9 +8423,9 @@ let computes_wide w =
   cover "a gathered operand" w.gathered;
   cover "operands read in place" (not w.gathered);
   let k = wide_kernel w in
-  let prg = Codegen.to_program k (Lazy.force host) in
+  let c = in_c k and prg = for_host k in
   let widths = List.map fst (host_vectors n) in
-  let ops = vector_operations (Ops.src (Ops.nth prg 1)) in
+  let ops = vector_operations (Ops.src (Ops.nth c 1)) in
   equal
     (list (triple op_w int int))
     []
@@ -8428,7 +8446,7 @@ let computes_wide w =
        (fun (_, l) -> l = 0 || l mod n <> 0)
        (List.map (fun o -> (o, lanes o)) Op.[ Cmplt; Sub; Where ]));
   equal (list int) []
-    (List.filter (fun l -> l > host_lanes) (vector_types (source prg)));
+    (List.filter (fun l -> l > host_lanes) (vector_types (source c)));
   let gathered =
     if not w.gathered then []
     else
@@ -8483,10 +8501,9 @@ let vectors =
            ~only:(fun row -> compiles row && computes_on_vectors row)
            applies_operations_to_vectors_of_lanes);
       test "a host program of 6 lanes computes one vector" (fun () ->
-          let prg =
-            Codegen.to_program (six_lanes_kernel ()) (Lazy.force host)
-          in
-          in_vectors 6 prg;
+          let k = six_lanes_kernel () in
+          let c = in_c k and prg = for_host k in
+          in_vectors 6 c;
           let bytes = Array.map (fun b -> `Int (Bigint.of_int b)) in
           equal (array Dtypes.value)
             (bytes [| 0x1 + 0x2; 0xf + 0x0; 0x7 + 0x8 |])
@@ -10969,7 +10986,7 @@ let names_after prefix source =
     (String.split_on_char '\n' source)
 
 let runs_on_host k inputs expected () =
-  let prg = Codegen.to_program (k ()) (Lazy.force host) in
+  let prg = Codegen.to_program (k ()) (Lazy.force host_clang) in
   equal (array Dtypes.value) (int_values expected)
     (List.assoc 0 (Run.on_host prg inputs))
 
@@ -11017,7 +11034,9 @@ let calls =
         (runs_on_host call_ret [] [ 8 ]);
       test "a body calls an external function the kernel declares once"
         (fun () ->
-          let prg = Codegen.to_program (extern_in_body ()) (Lazy.force host) in
+          let prg =
+            Codegen.to_program (extern_in_body ()) (Lazy.force host_clang)
+          in
           equal int 1 (occurrences "extern void sqrt();" (source prg));
           equal (array Dtypes.value) (int_values [ 7 ])
             (List.assoc 0 (Run.on_host prg [])));
@@ -11052,23 +11071,27 @@ let calls =
                   ~arg:(Kernel { info with kernel = false; optimized = true })
             | _ -> assert false
           in
-          let body = Codegen.linearize callee (Lazy.force host) in
+          let body = Codegen.linearize callee (Lazy.force host_clang) in
           runs_on_host
             (fun () -> program_call body)
             [ (1, int_values [ 1; 2; 3; 4 ]) ]
             [ 3; 6; 9; 12 ] ());
       test "a call of a program linearized for a launch is refused" (fun () ->
-          let body = Codegen.linearize (mul_kernel ()) (Lazy.force host) in
-          let host = Lazy.force host in
+          let body =
+            Codegen.linearize (mul_kernel ()) (Lazy.force host_clang)
+          in
+          let host = Lazy.force host_clang in
           raises_match (Exn.invalid_arg ~sub:"packed") (fun () ->
               ignore (Codegen.to_program (program_call body) host)));
       test "a call of a compiled program is refused" (fun () ->
-          let body = Codegen.to_program (mul_kernel ()) (Lazy.force host) in
-          let host = Lazy.force host in
+          let body =
+            Codegen.to_program (mul_kernel ()) (Lazy.force host_clang)
+          in
+          let host = Lazy.force host_clang in
           raises_match (Exn.invalid_arg ~sub:"compiled program") (fun () ->
               ignore (Codegen.to_program (program_call body) host)));
       test "a body whose load and store are in no order is refused" (fun () ->
-          let host = Lazy.force host in
+          let host = Lazy.force host_clang in
           is_refused (fun () -> Codegen.to_program (call_racing ()) host));
       test "a kernel in instructions that calls a body is refused" (fun () ->
           let toy = instructing (fresh_table ()) in
@@ -11084,7 +11107,7 @@ let calls =
         "a kernel's variables take the slots after its own parameters, not its \
          calls' bodies'" (fun () ->
           let prg =
-            Codegen.to_program (call_then_variable ()) (Lazy.force host)
+            Codegen.to_program (call_then_variable ()) (Lazy.force host_clang)
           in
           let slot v = match Ops.arg v with Param p -> p.slot | _ -> -1 in
           (match Ops.arg prg with
@@ -11097,7 +11120,9 @@ let calls =
       test
         "a kernel numbers the storage it makes after its own, not its calls' \
          bodies'" (fun () ->
-          let prg = Codegen.to_program (call_then_sum ()) (Lazy.force host) in
+          let prg =
+            Codegen.to_program (call_then_sum ()) (Lazy.force host_clang)
+          in
           let registers =
             List.filter_map
               (fun u ->
@@ -11123,7 +11148,9 @@ let calls =
             [ (1, int_values [ 1; 2; 3; 4 ]) ]
             [ 2; 3; 4; 5 ] ());
       test "bodies of one name traced apart are two functions" (fun () ->
-          let prg = Codegen.to_program (two_bodies ()) (Lazy.force host) in
+          let prg =
+            Codegen.to_program (two_bodies ()) (Lazy.force host_clang)
+          in
           let src = source prg in
           equal int 1 (occurrences "static inline  void axpy(" src);
           equal int 1 (occurrences "static inline  void axpy_1(" src);
@@ -11147,7 +11174,9 @@ let calls =
           let fn = "static inline  void " in
           equal (list string) [ "axpy"; "axpy_1" ] (names_after fn src));
       test "one body called twice is one function" (fun () ->
-          let prg = Codegen.to_program (nested_calls ()) (Lazy.force host) in
+          let prg =
+            Codegen.to_program (nested_calls ()) (Lazy.force host_clang)
+          in
           equal int 1 (occurrences "static inline  void incr(" (source prg));
           equal int 2 (occurrences "  incr(" (source prg)));
       test "a call of a sink without a name is refused" (fun () ->
@@ -11156,7 +11185,7 @@ let calls =
           let c = int_param ~name:"C" 0 1 in
           let k = named_kernel "unnamed" [ Ops.call body [ first_cell c ] ] in
           raises_match (Exn.invalid_arg ~sub:"needs a body with a name")
-            (fun () -> Codegen.to_program k (Lazy.force host)));
+            (fun () -> Codegen.to_program k (Lazy.force host_clang)));
       test "a kernel reads what a call writes to local memory after a barrier"
         (fun () ->
           let hip = renderer_for (target "AMD" "HIP" "gfx1100") in
@@ -11176,7 +11205,9 @@ let calls =
         (fun () -> reversed_on_cuda local_get);
       test "a volatile parameter of a body is volatile in its function"
         (fun () ->
-          let prg = Codegen.to_program (volatile_call ()) (Lazy.force host) in
+          let prg =
+            Codegen.to_program (volatile_call ()) (Lazy.force host_clang)
+          in
           let src = source prg in
           equal int 1 (occurrences "fence(volatile int* " src));
     ]
@@ -11437,18 +11468,19 @@ let effect_loop n axis = Ops.range ~axis_type:Loop (Int n) [ axis ]
 let effect_kernel l = Ops.sink ~kernel:(Ops.kernel_info ~opts_to_apply:[] ()) l
 
 (* The contents of the buffers of slots [slots] after one run of [k ()] on the
-   host, each slot starting as [inputs] gives it, or as zeros. *)
-let effects_of ?vars k inputs slots =
+   host, compiled by [on], each slot starting as [inputs] gives it, or as
+   zeros. *)
+let effects_of ?vars ?(on = host) k inputs slots =
   let out =
-    Run.on_host ?vars (Codegen.to_program (k ()) (Lazy.force host)) inputs
+    Run.on_host ?vars (Codegen.to_program (k ()) (Lazy.force on)) inputs
   in
   List.map (fun s -> List.assoc s out) slots
 
-let writes ?vars k inputs expected () =
+let writes ?vars ?on k inputs expected () =
   equal
     (list (array Dtypes.value))
     (List.map int_values expected)
-    (effects_of ?vars k inputs (List.init (List.length expected) Fun.id))
+    (effects_of ?vars ?on k inputs (List.init (List.length expected) Fun.id))
 
 (* [C[q] = 1] over [q], and [D[4q + r] = 1] where [q < 2] and [r < 2]: [q] is
    unguarded in [C], so it keeps its four steps after [r] shrinks to its
@@ -12030,7 +12062,8 @@ let folded_effects =
         "code in the target's language at an index that folds runs at each step"
         ~id:(fun n -> Printf.sprintf "a loop of %d" n)
         [ 0; 4 ]
-        (fun n -> writes ~vars:[ ("n", n) ] folded_code [] [ [ n ] ] ());
+        (fun n ->
+          writes ~on:host_clang ~vars:[ ("n", n) ] folded_code [] [ [ n ] ] ());
       prop ~count:40
         ~examples:
           [ ([ `Var 0 ], [ Sum_quotient ]); ([ `Const 2 ], [ Mod_one ]) ]
@@ -12067,7 +12100,7 @@ let effects =
       test "a reduction over a call loops in its ranges' order" (fun () ->
           equal (array Dtypes.value) (int_values [ 12123434 ])
             (List.hd
-               (effects_of (reduce_order ~call:true)
+               (effects_of ~on:host_clang (reduce_order ~call:true)
                   [ (2, int_values [ 1; 2; 3; 4 ]) ]
                   [ 1 ])));
       test "an end's loops nest by axis, whatever order it lists them in"
@@ -12090,20 +12123,21 @@ let effects =
            symbolic_end []
            [ [ 1; 1; 0; 0; 0; 0; 0; 0 ] ]);
       test "code in the target's language beside a store runs at each step"
-        (writes group_custom [] [ [ 1; 1; 1; 1 ]; [ 1; 1; 1; 1 ] ]);
+        (writes ~on:host_clang group_custom []
+           [ [ 1; 1; 1; 1 ]; [ 1; 1; 1; 1 ] ]);
       test
         "code in the target's language in an optimised kernel runs at each step"
-        (writes optimised_custom []
+        (writes ~on:host_clang optimised_custom []
            [ List.init 16 (fun _ -> 1); List.init 16 (fun _ -> 1) ]);
       test "code in the target's language in a collapsed sum runs at each step"
-        (writes collapse_custom [] [ [ 1; 1; 1; 1 ]; [ 1 ] ]);
+        (writes ~on:host_clang collapse_custom [] [ [ 1; 1; 1; 1 ]; [ 1 ] ]);
       test "code in the target's language keeps its range's steps"
-        (writes shrink_custom [] [ [ 3 ]; [ 0; 1; 0; 0 ] ]);
+        (writes ~on:host_clang shrink_custom [] [ [ 3 ]; [ 0; 1; 0; 0 ] ]);
       test "a call keeps its range's steps" (fun () ->
           equal (array Dtypes.value) (int_values [ 2 ])
-            (List.hd (effects_of shrink_call [] [ 0 ])));
+            (List.hd (effects_of ~on:host_clang shrink_call [] [ 0 ])));
       test "a call in a collapsed sum runs at each step"
-        (writes collapse_call [] [ [ 1; 2; 2; 3 ]; [ 1 ] ]);
+        (writes ~on:host_clang collapse_call [] [ [ 1; 2; 2; 3 ]; [ 1 ] ]);
       cases "a copy reads the copy ended before it"
         ~id:(fun (axis_type, shared) ->
           Printf.sprintf "%s range%s"
@@ -12380,7 +12414,8 @@ let counted_alone o () =
 let host_split k =
   Option.map
     (fun (s : Ops.split) -> s.iterations)
-    (kernel_info (Ops.nth (Codegen.to_program (k ()) (Lazy.force host)) 0))
+    (kernel_info
+       (Ops.nth (Codegen.to_program (k ()) (Lazy.force host_clang)) 0))
       .split
 
 let counted_beside_host_blocks =
@@ -12393,7 +12428,9 @@ let counted_beside_host_blocks =
       cases "one beside a loop runs once" ~id:opaque_id [ Op.Call; Op.Native ]
         (fun o ->
           let k = counted_beside_blocks o in
-          match effects_of k [ (1, iota_values block_rows) ] [ 0; 2 ] with
+          match
+            effects_of ~on:host_clang k [ (1, iota_values block_rows) ] [ 0; 2 ]
+          with
           | [ out; n ] ->
               equal (array Dtypes.value) ~msg:"n" (int_values [ 1 ]) n;
               equal no_cells ~msg:"out" [] (cells_unlike succ out)
@@ -12403,12 +12440,14 @@ let counted_beside_host_blocks =
           let k = counted_alone o in
           equal (option sint) (Some (Int block_rows)) (host_split k);
           equal no_cells []
-            (cells_unlike (fun _ -> 1) (List.hd (effects_of k [] [ 0 ]))));
+            (cells_unlike
+               (fun _ -> 1)
+               (List.hd (effects_of ~on:host_clang k [] [ 0 ]))));
       test "a loop that code depends on splits" (fun () ->
           equal (option sint) (Some (Int block_rows))
             (host_split counted_in_blocks);
           match
-            effects_of counted_in_blocks
+            effects_of ~on:host_clang counted_in_blocks
               [ (1, iota_values block_rows) ]
               [ 0; 2 ]
           with
@@ -13853,7 +13892,9 @@ let stored_booleans =
            [ (1, int_values [ 0x0200ff00; 0; 1; 0x80808080 ]) ]
            [ [ 7 ] ]);
       test "where a call is passed the storage"
-        (writes passes_booleans [ (2, int_values [ 4; 2 ]) ] [ [ 1 ]; [ 0 ] ]);
+        (writes ~on:host_clang passes_booleans
+           [ (2, int_values [ 4; 2 ]) ]
+           [ [ 1 ]; [ 0 ] ]);
       test "through a register"
         (writes keeps_a_boolean [ (1, int_values [ 255 ]) ] [ [ 1 ] ]);
     ]
@@ -14009,7 +14050,7 @@ let hand_written =
       test "lanes read at a range are read after their stores"
         (writes lanes_of_stored [] [ [ 7; 9; 11; 13; 7; 9 ] ]);
       test "code whose value is a vector stores each of its lanes"
-        (writes reversed_by_code
+        (writes ~on:host_clang reversed_by_code
            [ (0, int_values [ 0; 1; 2; 3 ]) ]
            [ [ 3; 2; 1; 0 ] ]);
       test "a shrink whose start waits on a store reads after it"

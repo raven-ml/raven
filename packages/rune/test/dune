@@ -115,9 +115,10 @@
 
 ; Settings are read when the program starts, so CACHEDB is set here, to a
 ; directory of the sandbox. The tests tagged no-clang run in a second process,
-; where CC names a program that does not exist; no-nvrtc in a third, where
+; where CC names a program that does not exist; machine-code in a third, where
+; MACHINE_CODE is set and PATH names no directory; no-nvrtc in a fourth, where
 ; NVRTC_PATH names no file and LD_LIBRARY_PATH no directory; broken-nvrtc in a
-; fourth, where NVRTC_PATH names a file that is no library. It opens this
+; fifth, where NVRTC_PATH names a file that is no library. It opens this
 ; machine's first GPU, so it holds the lock GPU tests share.
 
 (test
@@ -139,6 +140,8 @@
      --exclude-tag
      no-clang
      --exclude-tag
+     machine-code
+     --exclude-tag
      no-nvrtc
      --exclude-tag
      broken-nvrtc)
@@ -146,6 +149,13 @@
      CC
      /nonexistent/clang
      (run %{test} --tag no-clang))
+    (setenv
+     MACHINE_CODE
+     1
+     (setenv
+      PATH
+      ""
+      (run %{test} --tag machine-code)))
     (setenv
      NVRTC_PATH
      ./no_nvrtc

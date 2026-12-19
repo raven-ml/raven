@@ -166,19 +166,19 @@ let buffer_params prg =
       | _ -> None)
     (Shape.kernel_params prg)
 
-(* Whether Clang compiles [d]'s programs: a host's, a software device's or
-   another machine's host's. *)
-let with_clang d =
+(* Whether [d] runs a host's programs, which this machine may be unable to
+   compile: a host, of this machine or another, or a software device. *)
+let runs_host_code d =
   Rig.runs_on_host d
   ||
   match Tolk_engine.target d with
-  | t -> t.renderer = "CLANG"
+  | t -> t.device = "CPU"
   | exception (Device.Uncomputable _ | Invalid_argument _) -> false
 
 let target d =
   (* A GPU's compiler that does not compile fails its tests. *)
   match Tolk_engine.compiles d with
-  | Error reason when with_clang d -> Windtrap.skip ~reason ()
+  | Error reason when runs_host_code d -> Windtrap.skip ~reason ()
   | Ok () | Error _ -> (
       match Tolk_engine.target d with
       | t -> t
@@ -188,6 +188,10 @@ let target d =
 let renderer d =
   ignore (target d);
   Tolk_engine.renderer d
+
+let clang () =
+  Clang.here "x86_64,x86-64";
+  Cstyle.clang { (Tolk_engine.target Rig.host) with renderer = "CLANG" }
 
 let x86 () =
   let t = { (Tolk_engine.target Rig.host) with renderer = "X86" } in

@@ -80,6 +80,7 @@ let edge_lines (row : X86.row) =
   List.map (fun args -> X86.Ins (row, args)) (vary held @ on_rax)
 
 let is_jump (row : X86.row) = List.mem X86.Target row.operands
+let takes_label (row : X86.row) = List.mem (X86.M 0) row.operands
 let line_text line = String.trim (X86.print [ line ])
 
 (* What an encoding depends on but its opcode: the form of its prefix, and the
@@ -107,7 +108,9 @@ let lines =
     let fresh = not (Hashtbl.mem shapes shape) in
     Hashtbl.replace shapes shape ();
     let line = X86.Ins (row, List.mapi held row.operands) in
-    line :: (if fresh || is_jump row then edge_lines row else [])
+    let of_label l = X86.Ins (row, [ Register (number 0); Label l ]) in
+    (line :: (if fresh || is_jump row then edge_lines row else []))
+    @ if takes_label row then [ of_label 0; of_label 1 ] else []
   in
   let seen = Hashtbl.create 4096 in
   List.concat_map of_row X86.rows
@@ -243,6 +246,12 @@ let tied () =
   in
   equal (list string) (names reads_destination) (names (fun r -> r.tied))
 
+let places_data () =
+  let of_table l = X86.Ins (row "lea r64, m", [ rax; Label l ]) in
+  let code = X86.assemble [ Mark 0; of_table 1; Mark 1; Data "ab" ] in
+  equal string "488d0500000000" (hex (String.sub code 0 7));
+  equal string "ab" (String.sub code 7 2)
+
 (* A loop, as a kernel has it. *)
 let test_print () =
   let i = X86.Register 2 and x = vector 0 in
@@ -259,7 +268,10 @@ let test_print () =
          Ins (row "lea r64, m", [ Register 8; at 4 ~disp:(-8) ]);
          Ins (row "jmp rel32", [ Label 0 ]);
          Mark 1;
+         Ins (row "lea r64, m", [ Register 8; Label 2 ]);
          Ins (row "ret", []);
+         Mark 2;
+         Data (String.init 18 Char.chr);
        ]);
   expect (output ())
   @@ __POS_OF__
@@ -273,7 +285,11 @@ let test_print () =
             lea     r8, [rsp - 8]
             jmp     .L0
     .L1:
+            lea     r8, [rip + .L2]
             ret
+    .L2:
+            .byte   0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+            .byte   16, 17
     |}
 
 let () =
@@ -287,7 +303,11 @@ let () =
              test "each have a line in encodings.txt, and each shape its edges"
                test_lines;
            ];
-         group "assemble" [ test "gives the bytes of encodings.txt" test_bytes ];
+         group "assemble"
+           [
+             test "gives the bytes of encodings.txt" test_bytes;
+             test "gives data as it is" places_data;
+           ];
          group "assemble refuses"
            (List.map (fun (name, f) -> test name f) refusals
            @ [
@@ -297,7 +317,9 @@ let () =
              ]);
          group "print"
            [
-             test "writes a line for each instruction and label" test_print;
+             test
+               "writes a line for each instruction and label, and data by bytes"
+               test_print;
              test "refuses an argument of another kind" (fun () ->
                  raises_match (Exn.invalid_arg ?sub:None) (fun () ->
                      X86.print [ Ins (row "add r32, r32", [ rax; vector 0 ]) ]));

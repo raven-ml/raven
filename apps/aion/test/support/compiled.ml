@@ -6,18 +6,18 @@
 open Windtrap
 open Aion
 
-(* Whether Clang compiles [d]'s programs: a host's, a software device's or
-   another machine's host's. *)
-let with_clang d =
+(* Whether [d] runs a host's programs, which this machine may be unable to
+   compile: a host, of this machine or another, or a software device. *)
+let runs_host_code d =
   Rig.runs_on_host d
   ||
   match Tolk_engine.target d with
-  | t -> t.Tolk.Helpers.Target.renderer = "CLANG"
+  | t -> t.Tolk.Helpers.Target.device = "CPU"
   | exception (Tolk.Device.Uncomputable _ | Invalid_argument _) -> false
 
 let here ?(on = Rig.host) () =
   match Tolk_engine.compiles on with
-  | Error reason when with_clang on -> skip ~reason ()
+  | Error reason when runs_host_code on -> skip ~reason ()
   | Ok () | Error _ -> ()
 
 type 'd transformer = {

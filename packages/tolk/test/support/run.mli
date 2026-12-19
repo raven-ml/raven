@@ -8,13 +8,20 @@ open Tolk
 
 val target : Rig.t -> Helpers.Target.t
 (** [target d] is {!Tolk_engine.target}[ d]. Skips the running test
-    ({!Windtrap.skip}) where [d]'s programs compile with Clang, as a host's, a
-    software device's or another machine's host's do, and cannot compile on this
-    machine ({!Tolk_engine.compiles}), as where Clang is missing or rig links no
-    host code for [d], with the reason, as a GPU test skips without its GPU. *)
+    ({!Windtrap.skip}) where [d] runs a host's programs, as a host of this
+    machine or another and a software device do, and this machine cannot compile
+    them ({!Tolk_engine.compiles}), as where Clang is missing, the host's
+    processor is below the level the instructions need or rig links no host code
+    for [d], with the reason, as a GPU test skips without its GPU. *)
 
 val renderer : Rig.t -> Renderer.t
 (** [renderer d] is {!Tolk_engine.renderer}[ d], skipping as {!target} does. *)
+
+val clang : unit -> Renderer.t
+(** [clang ()] is {!Cstyle.clang} for the host, whichever renderer {!target}
+    names, for tests of what a C program alone does: its source, the vectors it
+    names, and the bodies and code it calls. Skips the running test
+    ({!Windtrap.skip}) where Clang does not compile for the host. *)
 
 val x86 : unit -> Renderer.t
 (** [x86 ()] is {!X86.renderer} for the host, each list it allocates checked

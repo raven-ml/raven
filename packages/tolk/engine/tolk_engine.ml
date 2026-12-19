@@ -45,18 +45,23 @@ let target d =
       let host = Rig.host_of d in
       let here = Rig.equal host Rig.host in
       let machine = Rig.instruction_set host in
+      let named = String.split_on_char '+' (Rig.arch host) in
       let cpu =
-        if machine = "x86_64" then Rig.arch host
-        else
-          let features = List.tl (String.split_on_char '+' (Rig.arch host)) in
-          String.concat "," ("generic" :: features)
+        String.concat ","
+          (if machine = "x86_64" then named else "generic" :: List.tl named)
       in
-      let tune = if here then ",tune=native" else "" in
-      (* The functions of a Windows process's libraries follow a convention of
-         their own, which the object is compiled for (rig's host code). *)
-      let system = if here && Sys.win32 then "-windows" else "" in
-      let arch = machine ^ system ^ "," ^ cpu ^ tune in
-      { Helpers.Target.empty with device = "CPU"; renderer = "CLANG"; arch }
+      let renderer, arch =
+        if machine = "x86_64" && Setting.value Setting.machine_code then
+          ("X86", machine ^ "," ^ cpu)
+        else
+          let tune = if here then ",tune=native" else "" in
+          (* The functions of a Windows process's libraries follow a convention
+             of their own, which the object is compiled for (rig's host
+             code). *)
+          let system = if here && Sys.win32 then "-windows" else "" in
+          ("CLANG", machine ^ system ^ "," ^ cpu ^ tune)
+      in
+      { Helpers.Target.empty with device = "CPU"; renderer; arch }
   | None ->
       invalid_arg (strf "Tolk_engine.target: %s runs no program" (Rig.name d))
 
@@ -73,6 +78,7 @@ let compiles d =
   match renderer d with
   | exception Device.Uncomputable { reason; _ } -> Error reason
   | exception Failure why -> Error why
+  | { isa = Some _; _ } -> Ok ()
   | r -> (
       let kept () = Hashtbl.find_opt compiled r.target in
       match Mutex.protect compiled_lock kept with

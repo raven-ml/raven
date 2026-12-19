@@ -36,7 +36,7 @@ let device name =
 
 let devices = device
 
-let clang = lazy (Cstyle.clang (Run.target host))
+let renderer = lazy (Run.renderer host)
 
 (* [linear] compiled for the targets of [devices]. *)
 let compile ?(devices = devices) linear =
@@ -46,8 +46,29 @@ let compile ?(devices = devices) linear =
 
 let target = Testable.make ~pp:Helpers.Target.pp ~equal:( = )
 
-let host_target arch cpu =
-  Result.get_ok (Helpers.Target.of_string ("CPU:CLANG:" ^ arch ^ "," ^ cpu))
+let host_target renderer arch fields =
+  let arch = String.concat "," (arch :: fields) in
+  Result.get_ok (Helpers.Target.of_string ("CPU:" ^ renderer ^ ":" ^ arch))
+
+(* The processor and the features that the host's arch names. *)
+let host_processor () =
+  match String.split_on_char '+' (Rig.arch host) with
+  | "arm64" :: features -> "generic" :: features
+  | level :: features when Rig.instruction_set host = "x86_64" ->
+      level :: features
+  | _ -> fail ("an arch this test has no target for: " ^ Rig.arch host)
+
+(* What the part [part] ({!parts}) says in a process of the environment
+   [env]. *)
+let asked env part =
+  match Disk_cache.child ~env ~cachedb:(Disk_cache.fresh ()) part with
+  | Ok said -> said
+  | Error err -> failf "the child failed: %s" err
+
+let target_under machine_code =
+  Setting.context
+    [ B (Setting.machine_code, machine_code) ]
+    (fun () -> Engine.target host)
 
 let targets =
   group "target"
@@ -59,17 +80,21 @@ let targets =
           if not (Rig.Image.links host) then
             skip ~reason:"rig links no host code here" ();
           let system = if Sys.win32 then "-windows" else "" in
-          let isa = Rig.instruction_set host in
-          let cpu =
-            match Rig.arch host with
-            | "arm64" -> "generic"
-            | "arm64+fp16" -> "generic,fp16"
-            | level when isa = "x86_64" -> level
-            | arch -> fail ("an arch this test has no target for: " ^ arch)
-          in
           equal target
-            (host_target (isa ^ system) (cpu ^ ",tune=native"))
-            (Engine.target host));
+            (host_target "CLANG"
+               (Rig.instruction_set host ^ system)
+               (host_processor () @ [ "tune=native" ]))
+            (target_under false));
+      test
+        "under MACHINE_CODE an x86-64 host's kernels are instructions, for its \
+         level and features" (fun () ->
+          if not (Rig.Image.links host) then
+            skip ~reason:"rig links no host code here" ();
+          if Rig.instruction_set host <> "x86_64" then
+            skip ~reason:"not an x86-64 host" ();
+          equal target
+            (host_target "X86" "x86_64" (host_processor ()))
+            (target_under true));
       test "where rig links no host code, the host runs no program" (fun () ->
           if Rig.Image.links host then
             skip ~reason:"rig links host code here" ();
@@ -125,7 +150,7 @@ let kernel ?(name = "axpy") ?(size = 4) ?bound () =
     [ Ops.end_ (Ops.store (at 0) ((at 1 * Ops.cast n Float32) + at 2)) [ i ] ]
 
 let compiled ?name ?size ?bound () =
-  Codegen.to_program (kernel ?name ?size ?bound ()) (Lazy.force clang)
+  Codegen.to_program (kernel ?name ?size ?bound ()) (Lazy.force renderer)
 
 let axpy = lazy (compiled ())
 
@@ -147,7 +172,8 @@ let kernel_compiles d =
 
 let agrees d = equal bool (kernel_compiles d) (Result.is_ok (Engine.compiles d))
 
-(* A child's answer for the host: its reason, or [ok]. *)
+(* What a child says of the host: [ok] or the reason it compiles nothing, and
+   what [axpy] computes there. *)
 let parts =
   [
     ( "compiles",
@@ -155,6 +181,14 @@ let parts =
         match Engine.compiles host with
         | Ok () -> print_string "ok"
         | Error why -> print_string why );
+    ( "axpy",
+      fun () ->
+        Run.on_host
+          ~vars:[ ("n", 3) ]
+          (compiled ~size:2 ())
+          [ (1, floats [| 1.; 2. |]); (2, floats [| 10.; 20. |]) ]
+        |> List.assoc 0
+        |> Array.iter (function `Float x -> Printf.printf "%g " x | _ -> ()) );
   ]
 
 let compiles =
@@ -168,13 +202,13 @@ let compiles =
           if not (Rig.Image.links host) then
             skip ~reason:"rig links no host code here" ();
           let cc = Filename.concat (temp_dir ()) "clang" in
-          match
-            Disk_cache.child
-              ~env:[ ("CC", cc) ]
-              ~cachedb:(Disk_cache.fresh ()) "compiles"
-          with
-          | Ok why -> contains ~sub:cc why
-          | Error err -> failf "the child failed: %s" err);
+          contains ~sub:cc
+            (asked [ ("CC", cc); ("MACHINE_CODE", "0") ] "compiles"));
+      test "under MACHINE_CODE an x86-64 host needs no compiler" (fun () ->
+          ignore (Run.x86 ());
+          let env = [ ("MACHINE_CODE", "1"); ("PATH", ""); ("CC", "clang") ] in
+          equal string "ok" (asked env "compiles");
+          equal string "13 26 " (asked env "axpy"));
     ]
 
 (* A kernel long enough for the host clock to see it run. *)
@@ -233,7 +267,7 @@ let phased_kernel () =
       ~kernel:(Ops.kernel_info ~name:"phased_axpy" ())
       [ Ops.end_ (Ops.store (at 0) ((at 1 * Ops.cast n Float32) + at 2)) [ i ] ]
   in
-  Codegen.to_program sink (Lazy.force clang)
+  Codegen.to_program sink (Lazy.force renderer)
 
 let phased_prg = lazy (phased_kernel ())
 
@@ -275,7 +309,7 @@ let shifted_axpy =
              [ i ];
          ]
      in
-     Codegen.to_program sink (Lazy.force clang))
+     Codegen.to_program sink (Lazy.force renderer))
 
 (* A buffer the schedule makes 4 bytes past a 16-byte boundary: a copy of slot 1
    into it, then shifted_axpy over it into slot 0. Storage made off its phase
@@ -332,7 +366,7 @@ let counts_in_a_loop (name, count) =
       let sink =
         Golden.sink ("../../codegen/late/linearizer/" ^ name ^ ".golden")
       in
-      let prg = Codegen.to_program sink (Lazy.force clang) in
+      let prg = Codegen.to_program sink (Lazy.force renderer) in
       equal values
         [| `Int (Bigint.of_int count) |]
         (List.assoc 0 (Run.on_host prg [])))
@@ -450,7 +484,9 @@ let sums_fn =
     match Hashtbl.find_opt loaded (m, k) with
     | Some fn -> fn
     | None ->
-        let prg = Codegen.to_program (sums ~opts:[] m k) (Lazy.force clang) in
+        let prg =
+          Codegen.to_program (sums ~opts:[] m k) (Lazy.force renderer)
+        in
         let image = Result.get_ok (Rig.Image.load host (Uops.binary_of prg)) in
         let fn = require_some (Rig.Image.resolve image Codegen.symbol) in
         Hashtbl.replace loaded (m, k) fn;
@@ -539,7 +575,7 @@ let doubled_program =
     match Hashtbl.find_opt compiled m with
     | Some prg -> prg
     | None ->
-        let prg = Codegen.to_program (doubled m) (Lazy.force clang) in
+        let prg = Codegen.to_program (doubled m) (Lazy.force renderer) in
         Hashtbl.replace compiled m prg;
         prg
 
@@ -612,7 +648,7 @@ let in_blocks =
       test "a run of a large kernel computes its sums" (fun () ->
           let m = 4096 and k = 256 in
           let prg =
-            Codegen.to_program (sums ~name:"sums_run" m k) (Lazy.force clang)
+            Codegen.to_program (sums ~name:"sums_run" m k) (Lazy.force renderer)
           in
           let a = Array.init (m * k) (fun x -> Float.of_int (x mod 7))
           and b = Array.init k (fun x -> Float.of_int (x mod 5)) in
@@ -1124,9 +1160,13 @@ let custom_kernel_scalars ?(devices = devices) () =
     cases "a custom kernel that closes over a bound variable reads its value"
       ~id:Fun.id [ "m"; "k" ]
       (fun closure -> custom_kernel_closes ~devices closure ());
+    (* Only a C kernel calls a body. *)
     test "a call in a custom kernel that closes over a bound variable reads it"
-      (runs_to ~devices "custom_kernel_captured_scalar" 2 (fun before ->
-           Array.map (( + ) 3) (before 3)));
+      (fun () ->
+        Setting.context
+          [ B (Setting.machine_code, false) ]
+          (runs_to ~devices "custom_kernel_captured_scalar" 2 (fun before ->
+               Array.map (( + ) 3) (before 3))));
     test
       "custom kernels run as one that read one name at two values read each \
        its own" (custom_kernels_of_one_name ~devices ~n:1 (3, 5));
@@ -2505,7 +2545,7 @@ let widening_of dt =
     (Ops.sink
        ~kernel:(Ops.kernel_info ~name:"widening" ())
        [ Ops.store (Ops.index y [ Ops.int 0 ]) (Ops.cast s Int64) ])
-    (Lazy.force clang)
+    (Lazy.force renderer)
 
 let widening = lazy (widening_of Int32)
 let widening_u = lazy (widening_of Uint32)
@@ -2608,7 +2648,7 @@ let prefix_of dt =
   in
   Setting.context
     [ B (Setting.noopt, true) ]
-    (fun () -> Codegen.to_program kernel (Lazy.force clang))
+    (fun () -> Codegen.to_program kernel (Lazy.force renderer))
 
 let prefix_on_the_host = lazy (prefix_of Int32)
 let prefix_u64 = lazy (prefix_of Uint64)
@@ -3710,7 +3750,7 @@ let holds_its_storage () =
              Ops.call
                (Codegen.to_program
                   (kernel ~name:"axpy_held" ~size:n ())
-                  (Lazy.force clang))
+                  (Lazy.force renderer))
                [ buffer (); buffer (); buffer () ];
            ])
   in
@@ -3735,7 +3775,7 @@ let storage_per_run () =
              Ops.call
                (Codegen.to_program
                   (kernel ~name:"axpy_per_run" ~size:n ())
-                  (Lazy.force clang))
+                  (Lazy.force renderer))
                [ buffer (); buffer (); buffer () ];
            ])
   in
@@ -3773,7 +3813,7 @@ let per_run_add =
      Codegen.to_program
        (Ops.sink ~kernel:(Ops.kernel_info ~name:"per_run_add" ())
           [ Ops.end_ (Ops.store (at 0) (at 1 + at 2)) [ i ] ])
-       (Lazy.force clang))
+       (Lazy.force renderer))
 
 (* The model: each entry's calls, newest entry first, each call's value and
    the two it reads. *)
@@ -4304,7 +4344,7 @@ let timing_on name =
   | Some kind ->
       let m = Gpus.gpu kind in
       ((fun _ -> m), Run.renderer m)
-  | None -> (devices, Lazy.force clang)
+  | None -> (devices, Lazy.force renderer)
 
 (* The program of [long_axpy ()] linked on [name], and its slots. *)
 let timed name =
@@ -4579,7 +4619,7 @@ let timing =
       test "a program whose buffers skip a slot links and runs on its slots"
         (fun () ->
           let prg =
-            Codegen.to_program (skipping_a_slot ()) (Lazy.force clang)
+            Codegen.to_program (skipping_a_slot ()) (Lazy.force renderer)
           in
           let s =
             Engine.link_call ~devices (call_on "CPU" ~size:4 ~slots:4 prg)
@@ -4653,7 +4693,7 @@ let named_as_bounds =
         let _, call = fill_with name "CPU" in
         let prg =
           unoptimized (fun () ->
-              Codegen.to_program (Ops.body call) (Lazy.force clang))
+              Codegen.to_program (Ops.body call) (Lazy.force renderer))
         in
         match Ops.arg (Ops.nth prg 0) with
         | Ops.Kernel { split = Some _; _ } -> ()

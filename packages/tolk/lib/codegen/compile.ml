@@ -235,8 +235,14 @@ let split_launches ?lowered targets linear =
     replace linear ~src:(List.concat_map entry (src linear))
   and entry e =
     match op e with
-    | (Op.End | Op.Backedge) when op (nth e 0) = Op.Linear ->
-        [ with_first e (entries (nth e 0)) ]
+    | Op.Linear -> [ entries e ]
+    | Op.End | Op.Backedge ->
+        let repeated =
+          match entry (nth e 0) with
+          | [ x ] -> x
+          | split -> v Op.Linear ~src:split
+        in
+        [ with_first e repeated ]
     | _ -> Option.fold ~none:[ e ] ~some:(split e) (List.assq_opt e launches)
   in
   entries linear

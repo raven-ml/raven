@@ -6,7 +6,7 @@ open Tolk
 module Engine = Tolk_engine
 
 (* Another machine's host compiles for its arch: on x86-64 its level, which
-   Clang takes as its processor, on arm64 the base architecture with the
+   Clang takes as its processor, on arm64 the base architecture, each with the
    features its arch names, untuned. *)
 let compiles_for_its_arch () =
   let h = Remote_job.shared_host () in
@@ -17,16 +17,19 @@ let compiles_for_its_arch () =
     | exception (Device.Uncomputable _ as e) ->
         skip ~reason:(Printexc.to_string e) ()
   in
-  let cpu =
-    match Rig.arch h with
-    | "arm64" -> "generic"
-    | "arm64+fp16" -> "generic,fp16"
-    | level when Rig.instruction_set h = "x86_64" -> level
-    | arch -> fail ("an arch this test has no target for: " ^ arch)
+  let processor =
+    match String.split_on_char '+' (Rig.arch h) with
+    | "arm64" :: features -> "generic" :: features
+    | level :: features when Rig.instruction_set h = "x86_64" ->
+        level :: features
+    | _ -> fail ("an arch this test has no target for: " ^ Rig.arch h)
   in
-  equal string (Rig.instruction_set h ^ "," ^ cpu) t.arch;
+  equal string (String.concat "," (Rig.instruction_set h :: processor)) t.arch;
   equal string "CPU" t.device;
-  equal string "CLANG" t.renderer
+  let in_instructions =
+    Setting.value Setting.machine_code && Rig.instruction_set h = "x86_64"
+  in
+  equal string (if in_instructions then "X86" else "CLANG") t.renderer
 
 (* out[i] = a[i] * n + b[i] for [size] elements, where out, a and b are the
    parameters 0, 1 and 2 and n a variable. *)

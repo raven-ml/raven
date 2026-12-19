@@ -370,6 +370,13 @@ val beam_debug : int t
     failed and the result; from [2], every candidate timed. Defaults to [0].
     Reaches {!Process}. *)
 
+val machine_code : bool t
+(** [machine_code] makes tolk write the instructions of host kernels itself
+    where it has a renderer for the host's processor, {!X86} on x86-64, rather
+    than compile them with Clang, from [MACHINE_CODE]. Defaults to [false].
+    Reaches {!Process}: the target of a host's kernels names their renderer
+    ([Tolk_engine.target]). *)
+
 val cc : string t
 (** [cc] is the program {!Compiler_cpu.clang} runs, from [CC], read when the
     compiler is made. Defaults to ["clang"]. Reaches {!Process}. *)

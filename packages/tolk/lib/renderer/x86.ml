@@ -498,7 +498,7 @@ type arg =
   | Immediate of int64
   | Label of int
 
-type line = Ins of row * arg list | Mark of int
+type line = Ins of row * arg list | Mark of int | Data of string
 
 let refuse row why = invalid_argf "%s: %s" row.name why
 let refuse_kind row = refuse row "an argument is not of its operand's kind"
@@ -543,7 +543,7 @@ let is_int32 v = -0x8000_0000 <= v && v <= 0x7fff_ffff
 let bit b = if b then 1 else 0
 
 (* What ModRM's [rm] names. *)
-type rm = Nothing | Direct of int | Address of address
+type rm = Nothing | Direct of int | Address of address | Relative
 
 let add_last b bits v =
   match bits with
@@ -561,6 +561,7 @@ let add_modrm b row reg rm =
   match rm with
   | Nothing -> ()
   | Direct n -> modrm 0b11 n
+  | Relative -> modrm 0b00 rbp
   | Address { base; index; disp } -> (
       if not (is_int32 disp) then
         refuse row (strf "a displacement of %d does not fit 32 bits" disp);
@@ -604,7 +605,7 @@ type fields = {
   size : size;
   bits : int; (* The width of [last]. *)
   last : int64; (* What follows the address. *)
-  target : int option; (* The label whose distance [last] stands for. *)
+  target : int option; (* The label whose distance [last] is. *)
 }
 
 let place row f operand arg =
@@ -613,6 +614,7 @@ let place row f operand arg =
       ignore (general row a.base);
       Option.iter (fun (i, _) -> ignore (general row i)) a.index;
       { f with rm = Address a }
+  | M 0, Label l -> { f with rm = Relative; bits = 32; target = Some l }
   | Imm (bits, size), Immediate v ->
       { f with size; bits; last = immediate row bits v }
   | Target, Label l -> { f with bits = 32; target = Some l }
@@ -647,7 +649,7 @@ let add_prefix b prefix f =
   let r = f.reg lsr 3 in
   let x, b' =
     match f.rm with
-    | Nothing -> (0, f.low lsr 3)
+    | Nothing | Relative -> (0, f.low lsr 3)
     | Direct n -> (0, n lsr 3)
     | Address { base; index = None; _ } -> (0, base lsr 3)
     | Address { base; index = Some (i, _); _ } -> (i lsr 3, base lsr 3)
@@ -672,7 +674,7 @@ let add_prefix b prefix f =
         Buffer.add_uint8 b ((bit w lsl 7) lor last)
       end
 
-(* Adds an instruction, and gives the label it jumps to. *)
+(* Adds an instruction, and gives the label whose distance it ends with. *)
 let encode b row args =
   check_arity row args;
   let unplaced =
@@ -702,17 +704,18 @@ let encode b row args =
 let assemble lines =
   let b = Buffer.create 4096 in
   let labels = Hashtbl.create 16 in
-  let jumps = ref [] in
+  let distances = ref [] in
   let line = function
     | Mark l ->
         if Hashtbl.mem labels l then invalid_argf "label %d is placed twice" l;
         Hashtbl.add labels l (Buffer.length b)
     | Ins (row, args) ->
-        let jump l = jumps := (Buffer.length b, l) :: !jumps in
-        Option.iter jump (encode b row args)
+        let distance l = distances := (Buffer.length b, l) :: !distances in
+        Option.iter distance (encode b row args)
+    | Data bytes -> Buffer.add_string b bytes
   in
   List.iter line lines;
-  (* A jump's distance, from its end, is its last four bytes. *)
+  (* A distance, from the instruction's end, is its last four bytes. *)
   let code = Buffer.to_bytes b in
   let patch (after, l) =
     match Hashtbl.find_opt labels l with
@@ -720,7 +723,7 @@ let assemble lines =
     | Some target ->
         Bytes.set_int32_le code (after - 4) (Int32.of_int (target - after))
   in
-  List.iter patch !jumps;
+  List.iter patch !distances;
   Bytes.unsafe_to_string code
 
 (* Printing *)
@@ -780,14 +783,27 @@ let add_arg b row operand arg =
       add_address b row a
   | Imm _, Immediate v -> add (Int64.to_string v)
   | Target, Label l -> add (label_name l)
+  | M 0, Label l -> add (strf "[rip + %s]" (label_name l))
   | (M _ | Imm _ | Target), _ -> refuse_kind row
 
 let margin = String.make 8 ' '
+
+(* [bytes], 16 a line. *)
+let rec add_data b bytes =
+  let n = String.length bytes in
+  let first = min 16 n in
+  let byte c = string_of_int (Char.code c) in
+  let line = String.to_seq (String.sub bytes 0 first) |> List.of_seq in
+  Buffer.add_string b margin;
+  Buffer.add_string b (".byte   " ^ String.concat ", " (List.map byte line));
+  Buffer.add_char b '\n';
+  if n > first then add_data b (String.sub bytes first (n - first))
 
 let add_line b = function
   | Mark l ->
       Buffer.add_string b (label_name l);
       Buffer.add_string b ":\n"
+  | Data bytes -> add_data b bytes
   | Ins (row, args) ->
       check_arity row args;
       Buffer.add_string b margin;
@@ -1755,13 +1771,15 @@ let select u =
       (* The node stays, by which a list keeps its loops apart. *)
       let compare, condition = flags again in
       let back = ins Dtype.Void (of_width condition jump) in
-      Some (Ops.replace u ~src:[ body; loop; back [ loop; body; compare ] ])
+      Some (Ops.replace u ~src:[ body; loop; back [ loop; compare ] ])
   | Op.Range, [ n ] -> (
       match literal n with
       | Some v when not (fits_int32 v) ->
           Some (Ops.replace u ~src:[ general n ])
       | _ -> None)
-  | (Op.If | Op.Endif | Op.Barrier | Op.Special | Op.Binary), _ -> refuse_node u
+  (* A workgroup of the host is one thread, which waits for no other. *)
+  | Op.Barrier, effects -> Some (Ops.group effects)
+  | (Op.If | Op.Endif | Op.Special), _ -> refuse_node u
   | Op.Call, _ when Option.is_none (Isa.code u) -> refuse_node u
   | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast -> computed u
   | _ -> None
@@ -1837,23 +1855,31 @@ let in_frame at =
   operands
     { base = stack_pointer; index = None; scale = 1; disp = Int64.of_int at }
 
+let pointer_to (ctx : Isa.linear_ctx) at =
+  let reg = Isa.vreg (ctx.vregs ()) Dtype.Uint64 general_file in
+  ins ~regs:[ reg ] Dtype.Uint64 lea at
+
 let stack_buffer ctx u =
   let at = reserve ctx (lanes u * Dtype.itemsize (dtype u)) in
-  let reg = Isa.vreg (ctx.vregs ()) Dtype.Uint64 general_file in
-  let pointer = ins ~regs:[ reg ] Dtype.Uint64 lea (in_frame at) in
+  let pointer = pointer_to ctx (in_frame at) in
   (pointer, [ pointer ])
 
 let before_allocation ctx u =
   match row_of u with
-  | Some { mnemonic = "cmp"; _ } -> Some (u, [])
+  (* The node that reads a compare or a jump back puts it in the list. *)
+  | Some { mnemonic = "cmp"; _ } | Some { operands = [ Target ]; _ } ->
+      Some (u, [])
   | Some _ -> Some (Isa.with_registers ctx file_of u)
   | None when Isa.is_copy u -> Some (Isa.with_registers ctx file_of u)
   | None -> (
       match Ops.op u with
       | Op.Buffer when not (is_register u) -> Some (stack_buffer ctx u)
+      | Op.Binary ->
+          let pointer = pointer_to ctx [ u ] in
+          Some (pointer, [ u; pointer ])
       | Op.Range -> Some (start_loop ctx u)
       | Op.End when is Op.After (nth u 1) -> Some (end_loop u)
-      | Op.Backedge -> Some (nth u 2, [])
+      | Op.Backedge -> Some (Isa.with_registers ctx file_of (nth u 2))
       | _ -> None)
 
 let is_two_address u =
@@ -1968,6 +1994,7 @@ let listing lines =
   let rec arguments operands srcs =
     match (operands, srcs) with
     | [], _ -> []
+    | [ M 0 ], [ table ] -> [ Label (label table) ]
     | M _ :: operands, base :: index :: scale :: disp :: srcs ->
         let index =
           if index == none then None
@@ -1999,7 +2026,13 @@ let listing lines =
         in
         Some (Ins (row, arguments row.operands srcs))
   in
-  List.filter_map line lines
+  (* A table stands after the code. *)
+  let table u =
+    match Ops.arg u with
+    | Bytes bytes when is Op.Binary u -> [ Mark (label u); Data bytes ]
+    | _ -> []
+  in
+  List.filter_map line lines @ List.concat_map table lines
 
 (* The renderer *)
 
@@ -2037,7 +2070,11 @@ let check_target arch =
     cpu.machine <> "x86_64"
     || (not (List.mem cpu.cpu [ "x86-64-v3"; "x86-64-v4" ]))
     || List.exists lacks cpu.features
-  then invalid_argf "X86 needs an x86_64 of level x86-64-v3, not %s" arch;
+  then
+    invalid_argf
+      "kernels in x86-64 instructions need a processor of level x86-64-v3 or \
+       above, with AVX2, FMA and BMI2, and this one is %s"
+      arch;
   cpu
 
 let operations =

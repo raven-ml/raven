@@ -316,12 +316,18 @@ let reducing_write =
     bound = false;
   }
 
+(* Skips the test where a launch of [name] holds one kernel. *)
+let needs_members name =
+  if (Run.renderer (device name)).launch_members = 1 then
+    skip ~reason:"a launch holds one kernel" ()
+
 (* A member that reduces shares a launch of [name]'s target only with members
    whose workgroups have as many threads, so that each launch lowers without
    refusal ({!Uniform.check}); where a launch's members declare no workgroup
    memory ({!Renderer.t.launch_locals}), as on Metal, with none; on a target
    without workgroups, with every member. *)
 let reducing_members name p =
+  needs_members name;
   reject_unsupported name p.dtype;
   cover "reducing pieces of two kernels"
     (List.length (List.sort_uniq compare (List.filter reduces p.pieces)) > 1);
@@ -1204,6 +1210,7 @@ let occurrences sub s =
 
 (* The source of the one launch of sixteen alike elementwise members. *)
 let alike_source name =
+  needs_members name;
   match launch_sources name (sixteen Elementwise Float32) with
   | [ src ] -> src
   | srcs -> failf "%d launches" (List.length srcs)
@@ -1238,6 +1245,7 @@ let limit_listed kind () =
 (* Sixteen products of [16; 16] half matrices, on tensor cores on CUDA: one
    kernel's members, which reduce, and so join only each other. *)
 let products name () =
+  needs_members name;
   if not (launch_locals name) then skip ~reason:"no workgroup memory" ();
   let linear = same_as_apart name (sixteen Matmul Float16) in
   equal int ~msg:"launches" 1 (compiled_launches name linear)
@@ -1252,6 +1260,7 @@ let products_apart name () =
 (* On the host, a launch whose cost the engine splits into blocks of [2^18]
    operations, whose bounds fall inside members of unequal iterations. *)
 let blocks () =
+  needs_members "CPU";
   let p = pieces Float32 [ 100; 300; 37 ] in
   let linear = same_as_apart "CPU" p in
   let ops =

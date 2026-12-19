@@ -11,8 +11,8 @@
   (glob_files *.golden)
   (glob_files *.tolk)))
 
-; The searches of kernels on the host compile each candidate with its C
-; compiler and time it through the engine.
+; The searches of kernels on the host compile each candidate and time it
+; through the engine: with its C compiler, then in x86-64 instructions.
 
 (executable
  (name test_search_exec)
@@ -28,3 +28,18 @@
   (glob_files *.tolk))
  (action
   (run %{exe:test_search_exec.exe})))
+
+(rule
+ (alias runtest)
+ (package tolk)
+ (enabled_if
+  (= %{architecture} amd64))
+ (deps
+  (sandbox always)
+  (glob_files *.golden)
+  (glob_files *.tolk))
+ (action
+  (setenv
+   MACHINE_CODE
+   1
+   (run %{exe:test_search_exec.exe}))))

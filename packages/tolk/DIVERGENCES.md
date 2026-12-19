@@ -2766,10 +2766,11 @@ gate read a set; merged into D93.
   and only parts tolk does not port read them: the runtime, the command
   queues (`codegen/hcq2.py` and the `hcq` renderer of
   `Device.renderer_for`) and viz. A host compiles for its `Rig.arch`: on
-  x86-64 its psABI level, such as `x86_64,x86-64-v3`, and on arm64
-  `generic` with the features its arch names, as in `arm64,generic,fp16`;
-  this machine's host also tunes for its processor, as in
-  `x86_64,x86-64-v3,tune=native`.
+  x86-64 its psABI level and the features past it, such as
+  `x86_64,x86-64-v3,avxvnni`, and on arm64 `generic` with the features its arch
+  names, as in `arm64,generic,fp16`; for Clang, this machine's host also tunes
+  for its processor, as in `x86_64,x86-64-v3,avxvnni,tune=native`. The setting
+  `MACHINE_CODE` names an x86-64 host's renderer `X86`, as `DEV=CPU:X86` does.
 - **Reason:** (c). rig places values on devices, and a target read from the
   environment applies to every device of the process; a malformed `DEV`
   meant for another program failed every program linking tolk. A program
@@ -2780,11 +2781,12 @@ gate read a set; merged into D93.
   program starts whatever it holds`;
   `Tolk_engine on another machine's host › another machine's host compiles for
   its arch` and `› gives eager's bits`; `Tolk_engine › target › the host
-  compiles C for Clang at its arch, tuned for its own processor, …`;
-  `Tolk.Compiler_cpu › half conversions`;
-  `Tolk.Device › renderer › is each target's renderer or error as its golden
-  states › renderers.golden` (each row renders for the target tinygrad's
-  `DEV` gives the device) and `is made for the target it is given`.
+  compiles C for Clang at its arch, tuned for its own processor, …` and `› under
+  MACHINE_CODE an x86-64 host's kernels are instructions, …`;
+  `Tolk.Compiler_cpu › half conversions`; `Tolk.Device › renderer › is each
+  target's renderer or error as its golden states › renderers.golden` (each row
+  renders for the target tinygrad's `DEV` gives the device) and `is made for the
+  target it is given`.
 
 ## D96. Withdrawn
 
@@ -11570,13 +11572,17 @@ follows it, a shrink of several axes included, which neither proves per axis.
   instruction set says which registers a value may take. A register buffer whose
   accesses start at constants and reach disjoint runs of its elements becomes
   one register for each run, of several lanes where the run has several.
-  tinygrad keeps every register buffer of several elements in memory.
+  tinygrad keeps every register buffer of several elements in memory. A register
+  that has a gated store is given zeros at the kernel's start, where tinygrad's
+  holds what the machine left there until its gate holds once.
 - **Reason:** (a): an instruction set is a value (D528), so what two of them
   share is a value beside its type. (d) for the windows: in memory, each
-  accumulator of an unrolled sum is loaded and stored at each step.
+  accumulator of an unrolled sum is loaded and stored at each step. (e) for the
+  zeros: D542 refuses a register read before any write.
 - **Pinned by:** the Isa suite (`test/renderer/isa`), `readies a kernel`; the
   X86 selection suite, `a tile of a product stays in registers in its innermost
-  loop`; `x86/*` in `bench/bench_tolk.ml`.
+  loop` and `a register is stored where a gate holds, the first step`; `x86/*`
+  in `bench/bench_tolk.ml`.
 
 ## D542. An allocated list computes what it did on virtual registers
 
@@ -11689,7 +11695,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
   the jump takes the node's place once the instructions are a list.
 - **Reason:** (e): the linearizer keeps a loop's body together by the node that
   ends it. Without it, a node of the loop may be placed outside.
-- **Pinned by:** the X86 selection suite, `a loop runs again while`.
+- **Pinned by:** the X86 selection suite, `a loop runs again while` and `a loop
+  counts in a register`.
+
+## D549. A table of constants follows an x86-64 kernel's code
+
+- **tinygrad:** `renderer/x86.py`, which has no rule for a `BINARY`.
+- **tolk:** `X86.renderer`.
+- **Differs:** the bytes of a table stand after the function's return, under a
+  label of their own, and the kernel takes their address from its own.
+- **Reason:** (e): a kernel of a constant table has a value. In the code's
+  section, the object needs no relocation.
+- **Pinned by:** the C suite, `x86-64 instructions › on known values › reads a
+  constant table`; the X86 suite, `gives data as it is`.
 
 ## D550. An access that surely lies outside its buffer is none
 

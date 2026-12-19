@@ -535,7 +535,7 @@ let drawn =
 
 (* The kernels, compiled for the host, of each size. *)
 
-let clang = lazy (Cstyle.clang (Run.target Rig.host))
+let host = lazy (Run.renderer Rig.host)
 
 let compiled name f =
   let kernel n =
@@ -545,7 +545,7 @@ let compiled name f =
       (Ops.sink
          ~kernel:(Ops.kernel_info ~name:(Printf.sprintf "%s_%d" name n) ())
          [ Ops.end_ (Ops.store (at 0) (f at)) [ i ] ])
-      (Lazy.force clang)
+      (Lazy.force host)
   in
   lazy (List.map (fun n -> (n, kernel n)) [ 4; 70 ])
 
@@ -596,7 +596,7 @@ let inc_phased =
                  (Ops.add (at src) (Ops.float ~dtype:Float32 1.)))
               [ i ];
           ])
-       (Lazy.force clang))
+       (Lazy.force host))
 
 (* [values] in a buffer of the host whose first byte lies 4 bytes past a 16-byte
    boundary. *)

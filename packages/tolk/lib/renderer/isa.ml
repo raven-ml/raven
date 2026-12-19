@@ -156,14 +156,28 @@ let windows buf ats =
   let ws = List.sort_uniq Stdlib.compare stated in
   if List.compare_lengths stated ats = 0 && disjoint ws then ws else []
 
+(* The register [r] holding zeros from the kernel's start: a store whose gate
+   fails reads the register, which must be written before. Where another store
+   comes first, nothing reads them. *)
+let zeroed r =
+  let n = Shape.max_numel r in
+  let zero = cconst (dtype r) (`Int Bigint.zero) in
+  let zeros =
+    if n = 1 then zero else v Op.Stack ~src:(List.init n (fun _ -> zero))
+  in
+  after r [ store (first r n) zeros ]
+
 (* What takes the place of the register buffer [buf] and of the addresses [ats]
    that reach it: a register for each of their windows, or storage on the stack
    where they have none. *)
-let place slots buf ats =
+let place slots ~gated buf ats =
   match windows buf ats with
   | [] -> [ (buf, storage slots Local (Shape.max_numel buf) (dtype buf)) ]
   | ws ->
-      let register (_, n) = storage slots Dtype.Reg n (dtype buf) in
+      let register (_, n) =
+        let r = storage slots Dtype.Reg n (dtype buf) in
+        if gated then zeroed r else r
+      in
       let registers = List.map (fun w -> (w, register w)) ws in
       let rec onto r u =
         if u == buf then r else with_first u (onto r (nth u 0))
@@ -177,16 +191,21 @@ let place slots buf ats =
 
 let place_register_buffers slots sink =
   let nodes = toposort ~calls:Skip sink in
-  let reaching = Tbl.create 8 in
-  let reach at =
-    Option.iter
-      (fun buf -> Tbl.push reaching buf at)
-      (Option.map without_after (register_of at))
+  let reaching = Tbl.create 8 and gated = Tbl.create 8 in
+  let reach u =
+    let at = nth u 0 in
+    match Option.map without_after (register_of at) with
+    | Some buf ->
+        Tbl.push reaching buf at;
+        if is Op.Store u && List.compare_length_with (src u) 2 > 0 then
+          Tbl.replace gated buf ()
+    | None -> ()
   in
-  List.iter
-    (fun u -> if is Op.Load u || is Op.Store u then reach (nth u 0))
-    nodes;
-  let place buf = place slots buf (dedup_nodes (Tbl.listed reaching buf)) in
+  List.iter (fun u -> if is Op.Load u || is Op.Store u then reach u) nodes;
+  let place buf =
+    let ats = dedup_nodes (Tbl.listed reaching buf) in
+    place slots ~gated:(Tbl.mem gated buf) buf ats
+  in
   List.filter in_registers nodes
   |> List.concat_map place
   |> substitute ~calls:Skip ~pass:Fixed_point sink

@@ -21,6 +21,35 @@
   (glob_files ../../codegen/late/linearizer/*.golden)
   (glob_files ../../codegen/late/linearizer/*.tolk)))
 
+; The host's kernels again, in x86-64 instructions.
+
+(rule
+ (alias runtest)
+ (package tolk)
+ (enabled_if
+  (= %{architecture} amd64))
+ (deps
+  (glob_files ../../codegen/schedule/*.golden)
+  (glob_files ../../codegen/schedule/*.tolk)
+  (glob_files ../../codegen/late/linearizer/*.golden)
+  (glob_files ../../codegen/late/linearizer/*.tolk))
+ (action
+  (setenv
+   MACHINE_CODE
+   1
+   (run %{exe:test_tolk_engine.exe}))))
+
+(rule
+ (alias runtest)
+ (package tolk)
+ (enabled_if
+  (= %{architecture} amd64))
+ (action
+  (setenv
+   MACHINE_CODE
+   1
+   (run %{exe:test_tolk_engine_disk.exe}))))
+
 ; The Metal tests run again under Metal's API validation, which aborts a
 ; launch whose bound arguments break the rules of the function it calls.
 ; GitHub's macOS machines have a device without residency sets, and there

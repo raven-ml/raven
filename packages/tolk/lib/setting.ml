@@ -321,6 +321,7 @@ let beam_estimate = bool ~reach:Output "BEAM_ESTIMATE" true
 let beam_strict_mode = bool ~reach:Process "BEAM_STRICT_MODE" false
 let beam_log_surpass_max = bool ~reach:Process "BEAM_LOG_SURPASS_MAX" false
 let beam_debug = int ~reach:Process "BEAM_DEBUG" 0
+let machine_code = bool ~reach:Process "MACHINE_CODE" false
 let cc = string ~reach:Process "CC" "clang"
 let cuda_path = string ~reach:Process "CUDA_PATH" ""
 let rocm_path = string ~reach:Process "ROCM_PATH" "/opt/rocm"

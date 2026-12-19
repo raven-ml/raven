@@ -703,6 +703,8 @@ b9ffffffff	mov     ecx, 4294967295
 48b90000000000000080	movabs  rcx, -9223372036854775808
 48b9ffffffffffffff7f	movabs  rcx, 9223372036854775807
 4a8d4c8a40	lea     rcx, [rdx + 4*r9 + 64]
+488d0d40f0ffff	lea     rcx, [rip + .L0]
+488d0dd5110000	lea     rcx, [rip + .L1]
 4863ca	movsxd  rcx, edx
 4863c2	movsxd  rax, edx
 4863fa	movsxd  rdi, edx
@@ -995,15 +997,15 @@ c4e2e3f7ca	shrx    rcx, rdx, rbx
 0f94c1	sete    cl
 0f95c1	setne   cl
 0f9cc1	setl    cl
-0f8206ecffff	jb      .L0
+0f82f8ebffff	jb      .L0
 0f828e0d0000	jb      .L1
-0f84faebffff	je      .L0
+0f84ecebffff	je      .L0
 0f84820d0000	je      .L1
-0f85eeebffff	jne     .L0
+0f85e0ebffff	jne     .L0
 0f85760d0000	jne     .L1
-0f8ce2ebffff	jl      .L0
+0f8cd4ebffff	jl      .L0
 0f8c6a0d0000	jl      .L1
-0f8dd6ebffff	jge     .L0
+0f8dc8ebffff	jge     .L0
 0f8d5e0d0000	jge     .L1
 0f42ca	cmovb   ecx, edx
 480f42ca	cmovb   rcx, rdx
@@ -1013,7 +1015,7 @@ c4e2e3f7ca	shrx    rcx, rdx, rbx
 480f45ca	cmovne  rcx, rdx
 0f4cca	cmovl   ecx, edx
 480f4cca	cmovl   rcx, rdx
-e9afebffff	jmp     .L0
+e9a1ebffff	jmp     .L0
 e9380d0000	jmp     .L1
 c3	ret
 c5f877	vzeroupper

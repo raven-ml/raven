@@ -4,7 +4,7 @@
 open Windtrap
 open Tolk
 
-let host = lazy (Cstyle.clang (Run.target Rig.host))
+let host = lazy (Run.renderer Rig.host)
 let devices _ = Rig.host
 let part = lazy (Tolk_engine.part Rig.host)
 

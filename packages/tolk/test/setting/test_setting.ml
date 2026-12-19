@@ -78,6 +78,7 @@ let defaults =
     D (Setting.beam_strict_mode, bool, false);
     D (Setting.beam_log_surpass_max, bool, false);
     D (Setting.beam_debug, int, 0);
+    D (Setting.machine_code, bool, false);
     D (Setting.cc, string, "clang");
     D (Setting.cuda_path, string, "");
     D (Setting.rocm_path, string, "/opt/rocm");
@@ -822,6 +823,7 @@ let variables =
       ("BEAM_STRICT_MODE", key beam_strict_mode);
       ("BEAM_LOG_SURPASS_MAX", key beam_log_surpass_max);
       ("BEAM_DEBUG", key beam_debug);
+      ("MACHINE_CODE", key machine_code);
       ("CC", key cc);
       ("CUDA_PATH", key cuda_path);
       ("ROCM_PATH", key rocm_path);

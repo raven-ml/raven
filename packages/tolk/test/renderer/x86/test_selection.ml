@@ -704,6 +704,49 @@ let counts_while ((_, dt, _, runs) as c) =
       equal_stored [| of_int dt until |] (List.assoc 0 out))
     runs
 
+(* Counts from 3 to 10 in a register, and stores the count. *)
+let counts_in_a_register () =
+  let zero = Ops.int 0 in
+  let count = Shape.placeholder ~slot:1 ~addrspace:Reg [ 1 ] Int32 in
+  let count = Ops.after count [ Ops.store (at count zero) (i32 3) ] in
+  let loop = Ops.loop 0 in
+  let next = Ops.add (at (Ops.after count [ loop ]) zero) (i32 1) in
+  let counted =
+    Ops.backedge
+      (Ops.store (at count zero) next)
+      ~loop
+      ~cond:(Ops.alu next Cmplt [ i32 10 ])
+  in
+  let store =
+    Ops.store
+      (at (buffer 0 1 Int32) zero)
+      (at (Ops.after count [ counted ]) zero)
+  in
+  let out = Run.on_host (compile (sink "register_count" [ store ])) [] in
+  equal_stored [| of_int Int32 10 |] (List.assoc 0 out)
+
+(* [out[i] = i + 1] through a register, both stores gated by [i < 3] or by [2 <
+   i], which fails on the first step, before anything wrote the register. *)
+let stores_a_register_where first =
+  let i = range 6 and zero = Ops.int 0 in
+  let gate = if first then Ops.lt i (Ops.int 3) else Ops.lt (Ops.int 2) i in
+  let cell = Shape.placeholder ~slot:1 ~addrspace:Reg [ 1 ] Int32 in
+  let cell = Ops.after cell [ i ] in
+  let set =
+    Ops.store
+      (at cell (Shape.valid zero gate))
+      (Ops.cast (Ops.add i (Ops.int 1)) Int32)
+  in
+  let got = at (Ops.after cell [ set ]) zero in
+  let store = Ops.store (at (buffer 0 6 Int32) (Shape.valid i gate)) got in
+  let out =
+    Run.on_host (compile (sink "gated_cell" [ Ops.end_ store [ i ] ])) []
+  in
+  let expected j = if if first then j < 3 else j > 2 then j + 1 else 0 in
+  equal_stored
+    (Array.init 6 (fun j -> of_int Int32 (expected j)))
+    (List.assoc 0 out)
+
 (* Blocks *)
 
 (* A launch of [groups] blocks of [threads] iterations each runs those of the
@@ -811,8 +854,53 @@ let far =
   sink "far"
     [ Ops.end_ (Ops.store (at out place) (Ops.int ~dtype:Uint8 1)) [ i ] ]
 
+let prints_its_listing () =
+  let k =
+    sink "printed" [ Ops.store (at (buffer 0 1 Int32) (Ops.int 0)) (i32 7) ]
+  in
+  let prg =
+    Setting.context
+      [ B (Setting.debug, 4) ]
+      (fun () -> Codegen.to_program k (Run.x86 ()))
+  in
+  Windtrap.contains ~sub:(listing prg) (output ())
+
+(* Domains that compile the same kernels at once write the code that one
+   writes. *)
+let compiles_on_domains () =
+  ignore (Run.x86 ());
+  let binaries () =
+    List.filteri (fun i _ -> i < 8) kernels
+    |> List.map (fun k -> Uops.binary_of (compile k.sink))
+  in
+  let alone = binaries () in
+  let domains = List.init 4 (fun _ -> Domain.spawn binaries) in
+  List.iter (fun d -> equal (list string) alone (Domain.join d)) domains
+
+(* The doubles of a row of 8, staged in shared memory, wait at a barrier for a
+   workgroup's other threads, and the host's has none. *)
+let sums_staged_rows () =
+  let i = range 4 and j axis = Ops.range ~axis_type:Loop (Int 8) [ axis ] in
+  let x = at (buffer 1 32 Float32) Ops.O.((i * int 8) + j 1) in
+  let opts = { Ops.device = None; addrspace = Dtype.Local; keep = Whole } in
+  let doubles = Ops.stage ~opts (Ops.add x x) [ j 1 ] in
+  let sum = Ops.reduce (at doubles (j 2)) Op.Add [ j 2 ] in
+  let out = at (buffer 0 4 Float32) i in
+  let k = sink "staged" [ Ops.end_ (Ops.store out sum) [ i ] ] in
+  let floats n f = Array.init n (fun i -> `Float (Float.of_int (f i))) in
+  let buffers = [ (0, floats 4 (Fun.const 0)); (1, floats 32 Fun.id) ] in
+  equal (array Dtypes.value)
+    (floats 4 (fun i -> (128 * i) + 56))
+    (List.assoc 0 (Run.on_host (compile k) buffers))
+
 let refuses arch =
-  raises_match (Exn.invalid_arg ~sub:arch) (fun () ->
+  raises_match
+    (function
+      | Invalid_argument why ->
+          String.includes ~affix:"x86-64-v3" why
+          && String.includes ~affix:arch why
+      | _ -> false)
+    (fun () ->
       X86.renderer
         { Helpers.Target.empty with device = "CPU"; renderer = "X86"; arch })
 
@@ -871,6 +959,9 @@ let () =
          cases "a loop runs again while"
            ~id:(fun (name, _, _, _) -> name)
            countings counts_while;
+         test "a loop counts in a register" counts_in_a_register;
+         cases "a register is stored where a gate holds, the first step"
+           ~id:string_of_bool [ true; false ] stores_a_register_where;
          cases "a launch runs the iterations its blocks number, of 10" ~id:tile
            [ (1, 10); (3, 4); (10, 1); (4, 4); (7, 2); (2, 3) ]
            runs_its_blocks;
@@ -1074,6 +1165,10 @@ let () =
                            ret
                    |});
            ];
+         test "a value staged in shared memory is read back" sums_staged_rows;
+         test "DEBUG=4 prints the listing" prints_its_listing;
+         test "domains that compile at once write what one writes"
+           compiles_on_domains;
          cases "no kernel is written for" ~id:Fun.id
            [ "x86_64,x86-64-v2"; "x86_64,x86-64-v3,-avx2"; "arm64,apple-m1" ]
            refuses;

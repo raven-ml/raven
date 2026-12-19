@@ -9,7 +9,8 @@
    eager's bits. A compiler that is missing or broken raises its own failure at
    the call, on the host and on a GPU: the tests tagged no-clang run where CC
    names no program, no-nvrtc where no NVRTC is found, and broken-nvrtc where
-   NVRTC_PATH names a file that is no library. *)
+   NVRTC_PATH names a file that is no library. The tests tagged machine-code run
+   where MACHINE_CODE is set and PATH names no directory. *)
 
 open Windtrap
 open Rune_support
@@ -117,6 +118,17 @@ let without_clang () =
       | _ -> false)
     (fun () -> Rune.jit' double (host_x ()))
 
+(* An x86-64 host writes its programs itself. *)
+let without_a_compiler () =
+  if Rig.instruction_set Rig.host <> "x86_64" then
+    skip ~reason:"not an x86-64 host" ();
+  let x = host_x () in
+  let f x = Nx.add x (Nx.sum (Nx.mul x x)) in
+  let before = Rune.evaluations () in
+  let got = codes (Rune.jit' f x) in
+  equal ~msg:"evaluated" int 0 (Rune.evaluations () - before);
+  equal codes_t (codes (f x)) got
+
 (* This machine's first GPU and a set of it, where its kernels compile with
    NVRTC. *)
 let nvidia =
@@ -173,6 +185,9 @@ let () =
          tag "no-clang"
          @@ test "a call on the host raises Compile_error naming CC's program"
               without_clang;
+         tag "machine-code"
+         @@ test "under MACHINE_CODE a call on an x86-64 host needs no compiler"
+              without_a_compiler;
          tag "no-nvrtc"
          @@ test "a call on a GPU raises the Failure naming nvrtc" without_nvrtc;
          tag "broken-nvrtc"

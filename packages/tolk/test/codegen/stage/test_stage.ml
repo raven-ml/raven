@@ -3061,8 +3061,10 @@ let decoded_kernel ?(codes = Dtype.Uint8) ?opts_to_apply p =
     ~kernel:(Ops.kernel_info ?opts_to_apply ())
     [ Ops.end_ store [ i; j ] ]
 
-let host_target () = Run.target Rig.host
-let host = lazy (Cstyle.clang (host_target ()))
+let host = lazy (Run.renderer Rig.host)
+
+(* The host's renderer to C, whose programs' operations these tests read. *)
+let host_clang = lazy (Run.clang ())
 
 (* The host's renderer with a register file of [count] registers of [bytes]
    bytes, which compiles nothing. *)
@@ -3309,13 +3311,14 @@ let decoded_bits (p, seed) =
   let opts =
     Setting.context Setting.[ B (stage, true) ] (fun () -> decoded_opts p r)
   in
-  let lowered staged =
+  let lowered r staged =
     Setting.context
       Setting.[ B (stage, staged) ]
       (fun () -> Codegen.linearize (decoded_kernel ~opts_to_apply:opts p) r)
   in
-  let on = lowered true and off = lowered false in
-  let staged = decodes on and unstaged = decodes off in
+  let on = lowered r true and off = lowered r false in
+  let decodes staged = decodes (lowered (Lazy.force host_clang) staged) in
+  let staged = decodes true and unstaged = decodes false in
   cover "staged" (staged < unstaged);
   cover "one row tile" (unstaged = 1);
   cover "block by block" (totals on <> []);
@@ -3432,7 +3435,9 @@ let remainder_bits (p, seed) =
   let r = Lazy.force host and depths = [ p.dk; p.dk / 32 ] in
   let on = sums_program ~staged:true p depths r
   and off = sums_program ~staged:false p depths r in
-  let times slot = (decodes ~slot on, decodes ~slot off) in
+  let read staged = sums_program ~staged p depths (Lazy.force host_clang) in
+  let read_on = read true and read_off = read false in
+  let times slot = (decodes ~slot read_on, decodes ~slot read_off) in
   let codes = times 2 and rest = times 4 in
   let staged (on, off) = on < off in
   cover "both staged" (staged codes && staged rest);

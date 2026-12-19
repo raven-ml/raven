@@ -2407,6 +2407,7 @@ let claims_of_instructions =
       "reads two uints as a ulong through a bitcast of a shrunk buffer";
       "picks a lane of a vector by a variable";
       "wraps each operation on unsigned chars";
+      "reads a constant table";
     ]
 
 let writes_as_instructions draw row =
@@ -2428,10 +2429,9 @@ let x86_group =
         (List.map
            (fun (name, f) -> test name (f x86_rows))
            claims_of_instructions);
-      cases "refuses what has no instruction" ~id:Fun.id
-        [ "clang_custom"; "clang_table" ] (fun name ->
+      test "refuses custom code" (fun () ->
           raises_match (Exn.invalid_arg ~sub:"X86 has no instruction for")
-            (fun () -> loaded x86_rows name));
+            (fun () -> loaded x86_rows "clang_custom"));
       group "every kernel the interpreter runs writes what it computes"
         (List.map
            (writes_as_instructions draw_inputs)

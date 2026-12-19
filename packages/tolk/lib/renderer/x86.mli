@@ -26,11 +26,13 @@ val renderer : Helpers.Target.t -> Renderer.t
     An operation gives the bits {!Ops.exec_alu} does, but for the payload and
     the sign of a NaN that arithmetic or a conversion makes. A selection, a
     negation and a move keep a NaN's bits. A vector holds at most 32 bytes, and
-    an operation that has no instruction on vectors runs lane by lane.
+    an operation that has no instruction on vectors runs lane by lane. A table
+    of constants stands after the code.
 
     The renderer raises [Invalid_argument] on a kernel with an operation it has
-    no instruction for, naming the operation and its type: custom code, a table
-    of constants, or a gate around several effects.
+    no instruction for, naming the operation and its type: custom code, a call
+    of a function, or a gate around several effects. A kernel that calls a body
+    is refused before it ({!Codegen.linearize}).
 
     Raises [Invalid_argument] if [target]'s architecture ({!Cpu_arch}) is not
     [x86_64]'s of level [x86-64-v3] or more, or disables a feature. *)
@@ -69,8 +71,8 @@ type operand =
   | V of int * place
       (** A vector register, of 128 or 256 bits. Writing 128 zeroes the rest. *)
   | M of int
-      (** Memory, or of 0 bits its address alone: ModRM's [rm], with a SIB byte
-          and a displacement. *)
+      (** Memory: ModRM's [rm], with a SIB byte and a displacement. Of 0 bits,
+          its address alone, or a label's, by its distance in four bytes. *)
   | Imm of int * size  (** An integer, after the address. *)
   | Target  (** The label a jump goes to: its distance, in four bytes. *)
 
@@ -122,7 +124,10 @@ type arg =
   | Label of int
 
 (** The type for the lines of a listing. *)
-type line = Ins of row * arg list | Mark of int  (** The place of a label. *)
+type line =
+  | Ins of row * arg list
+  | Mark of int  (** The place of a label. *)
+  | Data of string  (** Bytes, which no path runs into. *)
 
 val assemble : line list -> string
 (** [assemble lines] is the machine code of [lines]. An instruction that has

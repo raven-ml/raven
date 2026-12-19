@@ -210,7 +210,8 @@ val place_register_buffers : (unit -> int) -> Ops.t -> Ops.t
     reach disjoint runs of its elements, each from a constant, becomes a buffer
     for each run, which is one register; its accesses reach it from its first
     element. Any other becomes a buffer in the kernel's frame, in
-    {!Dtype.Local} memory.
+    {!Dtype.Local} memory. A register that has a gated store is given zeros at
+    the kernel's start, so that none of its reads comes before every write.
 
     What a buffer in registers holds before its first store is unspecified,
     wherever it is placed. [slots] is as {!t.pre_isel_matcher}'s context. *)

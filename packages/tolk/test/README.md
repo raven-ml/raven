@@ -57,6 +57,13 @@ leaves no test out, and a tagged run that selects nothing fails, so no
 stanza names a tag its suite dropped. The suites that need a GPU skip
 without one; Metal's run on macOS alone.
 
+On x86-64, `MACHINE_CODE=1` runs a suite's host kernels in the instructions
+tolk writes (`Setting.machine_code`) instead of through Clang, for the suites
+of every package that compiles: run its executable with the variable set, from
+its directory under `_build/default`. `runtest` runs the suites that compile and
+run the most host kernels both ways. A test of what a C program alone does takes
+its renderer from `Run.clang`.
+
 ## Hardware checks
 
 What no machine of the default run could check, to verify on the hardware
