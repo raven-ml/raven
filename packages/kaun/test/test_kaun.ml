@@ -371,15 +371,15 @@ let footprints =
     [
       footprint "float32" F32 (__POS_OF__ {|0.016 + 0.095 per block|});
       footprint "float32, remat" F32_remat
-        (__POS_OF__ {|1.019 + 0.010 per block|});
+        (__POS_OF__ {|1.022 + 0.009 per block|});
       footprint "float32 masters, remat, cast inside" Masters_remat
         (__POS_OF__ {|0.528 + 0.003 per block|});
       footprint "float32 masters, remat, cast inside, global norm" Masters_norm
-        (__POS_OF__ {|0.008 + 0.502 per block|});
+        (__POS_OF__ {|0.009 + 0.502 per block|});
       footprint "bfloat16 stored, remat" Bf16_remat
-        (__POS_OF__ {|0.006 + 0.502 per block|});
+        (__POS_OF__ {|0.008 + 0.502 per block|});
       footprint "scan of a remat'd block, cast inside" Scan_remat
-        (__POS_OF__ {|0.357 + 0.503 per block|});
+        (__POS_OF__ {|0.067 + 0.503 per block|});
     ]
 
 let () =
