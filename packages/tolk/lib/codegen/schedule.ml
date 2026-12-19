@@ -1080,7 +1080,7 @@ type exporting = {
   bodies : (int * (t list * t)) list Tbl.t;
       (* Of each body, by the number of arguments its calls pass: what it reads
          from around it, and the body that takes that as arguments. *)
-  rules : (exporting, t) Pattern_matcher.t; (* [pm_export]. *)
+  rules : exporting rules; (* [pm_export]. *)
 }
 
 let to_extern ctx x = Ordered.find_or_add ctx.externs x (as_extern x)
@@ -1091,8 +1091,7 @@ let canonicalize_alloc ctx b =
   let numbered i = replace b ~arg:(Param { p with slot = -1 - i }) in
   if p.slot < 0 then None else Some (Ordered.find_or_add ctx.allocs b numbered)
 
-let export_graph ctx g =
-  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx g (Before_sources ctx.rules)
+let export_graph ctx g = graph_rewrite ~calls:Skip ~pass:Once ~ctx g ctx.rules
 
 (* A body is a scope of its own for the storage it makes, and reads nothing from
    around it: the externs and free variables it names are arguments, each in a
@@ -1107,48 +1106,63 @@ let export_body ctx fn count =
   let params = List.mapi (fun i u -> (u, param_like u (count + i))) free in
   (free, substitute ~calls:Skip ~pass:Once fn params)
 
-(* A body that is code already takes its arguments as it is. *)
-let export_call ctx c =
-  let fn = body c and args = src_without_body c in
-  if op fn = Op.Program || op fn = Op.Native then c
+(* The body of the call [c], exported, with what it reads from around it, or
+   [None] for a body that is code already, which takes its arguments as it
+   is. *)
+let exported_body ctx c =
+  let fn = body c and count = List.length (src_without_body c) in
+  if op fn = Op.Program || op fn = Op.Native then None
   else
-    let count = List.length args in
-    let known = Tbl.listed ctx.bodies fn in
-    let free, fn =
-      match List.assoc_opt count known with
-      | Some exported -> exported
-      | None ->
-          let exported = export_body ctx fn count in
-          Tbl.push ctx.bodies fn (count, exported);
-          exported
-    in
-    replace c ~src:((fn :: args) @ free)
+    match List.assoc_opt count (Tbl.listed ctx.bodies fn) with
+    | Some _ as exported -> exported
+    | None ->
+        let exported = export_body ctx fn count in
+        Tbl.push ctx.bodies fn (count, exported);
+        Some exported
 
+(* One pass: externs are numbered in the order the pass meets them, a call's
+   body before its arguments, and no node is made again for what replaces it. *)
 let pm_export =
   let gradient = ops Op.[ Detach; Contiguous_backward ] in
-  Pattern_matcher.v (fun () ->
-      [
-        rule_ctx
-          (Upat.v ~op:(ops Op.[ Buffer; Param ]) ~name:"x" ())
-          (fun ctx m ->
-            let x = m "x" in
-            let runtime_state =
-              is_bound_var x
-              || (op x = Op.Buffer && addrspace x = Some Dtype.Global)
-            in
-            if runtime_state then Some (to_extern ctx x) else None);
-        rule_ctx (Upat.op Op.Alloc ~name:"b") (fun ctx m ->
-            canonicalize_alloc ctx (m "b"));
-        rule_ctx (Upat.op Op.Call ~name:"c") (fun ctx m ->
-            Some (export_call ctx (m "c")));
-        (* Checked while the storage a step names is no argument yet. *)
-        rule (Upat.op Op.End ~name:"e" ~allow_any_len:true) (fun m ->
-            if Prepare.loop_of_lanes (m "e") then
-              Prepare.check_lane_writes (m "e");
-            None);
-        (* What marks a value for its gradient alone. *)
-        rule (Upat.v ~op:gradient ~name:"x" ()) (fun m -> Some (nth (m "x") 0));
-      ])
+  let before =
+    Pattern_matcher.v (fun () ->
+        [
+          rule_ctx
+            (Upat.v ~op:(ops Op.[ Buffer; Param ]) ~name:"x" ())
+            (fun ctx m ->
+              let x = m "x" in
+              let runtime_state =
+                is_bound_var x
+                || (op x = Op.Buffer && addrspace x = Some Dtype.Global)
+              in
+              if runtime_state then Some (to_extern ctx x) else None);
+          rule_ctx (Upat.op Op.Call ~name:"c") (fun ctx m ->
+              ignore (exported_body ctx (m "c"));
+              None);
+          (* Checked while the storage a step names is no argument yet. *)
+          rule (Upat.op Op.End ~name:"e" ~allow_any_len:true) (fun m ->
+              if Prepare.loop_of_lanes (m "e") then
+                Prepare.check_lane_writes (m "e");
+              None);
+        ])
+  in
+  let after =
+    Pattern_matcher.v (fun () ->
+        [
+          rule_ctx (Upat.op Op.Alloc ~name:"b") (fun ctx m ->
+              canonicalize_alloc ctx (m "b"));
+          rule_ctx (Upat.op Op.Call ~name:"c") (fun ctx m ->
+              let c = m "c" in
+              let pass (free, fn) =
+                replace c ~src:((fn :: src_without_body c) @ free)
+              in
+              Option.map pass (exported_body ctx c));
+          (* What marks a value for its gradient alone. *)
+          rule (Upat.v ~op:gradient ~name:"x" ()) (fun m ->
+              Some (nth (m "x") 0));
+        ])
+  in
+  Around_sources { before; after }
 
 let export big_sink =
   let ctx =
