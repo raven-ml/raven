@@ -23,9 +23,8 @@
     those of a warp, but which threads form a warp is decided later, so it is
     held to the workgroup's rule.
 
-    {b Precondition.} No two parameters of a kernel overlap in memory where one
-    of them is written: a load of a parameter the kernel never stores into reads
-    memory no thread of the launch changes. *)
+    A load of a parameter the kernel never stores into is taken to read memory
+    no thread of the launch changes. *)
 
 val varying : Ops.t -> Ops.t -> bool
 (** [varying sink] is [v] such that [v u] is [false] only when [u], a value of

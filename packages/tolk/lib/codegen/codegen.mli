@@ -126,7 +126,10 @@ val full_rewrite_to_sink :
     Once its workgroup barriers are placed, the kernel is checked
     ({!Uniform.check}) whatever the setting {!Setting.spec}: a barrier or a
     matrix multiply-accumulate in a loop whose trips may differ between a
-    workgroup's threads is refused.
+    workgroup's threads is refused. Once lowered, its accesses are checked
+    ({!Order.check}): a load and a store that may reach one element, neither of
+    which depends on the other, are refused, since nothing says which the
+    program runs first.
 
     Raises [Invalid_argument] if [optimize] holds and [ast]'s argument is not a
     {!Ops.type-kernel_info}, if its beam search is asked for without [beam] or
@@ -192,6 +195,11 @@ val to_program :
     rewritten into its instructions once its estimates are taken and its
     arguments packed, and the binary is the machine code {!Isa.t.asm} gives.
 
+    {b Warning.} An argument the program writes must not overlap another in
+    memory. Lowering takes two parameters to be of two storages, and neither it
+    nor the program checks that they are: with arguments that overlap, what the
+    program computes is unspecified.
+
     Lowering adds no access past a buffer: the trips that padding adds, as a
     GPU's padded running sum's, are gated.
 
@@ -220,19 +228,19 @@ val to_program :
     lowered as a kernel of its own, with its optimisations (a member that asks
     for a beam search is searched with [beam] as a kernel is, its candidates
     timed alone, outside the launch, on the values of [samples], the launch's,
-    that its first call in the launch passes), its check ({!Uniform.check}) and
-    its launch dimensions, and its instructions become a body the launch calls,
-    members of one kernel one body, each passed its hardware indices, its named
-    variables and, on the host, its split loop's bounds. On a target with
-    workgroups, the launch's workgroups are its members' laid end to end, and
-    its threads the most any member has: a member runs inside a loop of one trip
-    or none whose bound reads the workgroup index, and the thread index where
-    the member has fewer threads, and is passed its workgroup and thread indices
-    decomposed by its own sizes, the first axis fastest, as the target numbers
-    threads. On the host, the launch's split loop runs its members' split
-    iterations laid end to end ({!Ops.kernel_info.split}), a block running, of
-    each member, the iterations it overlaps. Each member is a call of its own,
-    its body out of line on every target, the call being compiled on its own
+    that its first call in the launch passes), its checks and its launch
+    dimensions, and its instructions become a body the launch calls, members of
+    one kernel one body, each passed its hardware indices, its named variables
+    and, on the host, its split loop's bounds. On a target with workgroups, the
+    launch's workgroups are its members' laid end to end, and its threads the
+    most any member has: a member runs inside a loop of one trip or none whose
+    bound reads the workgroup index, and the thread index where the member has
+    fewer threads, and is passed its workgroup and thread indices decomposed by
+    its own sizes, the first axis fastest, as the target numbers threads. On the
+    host, the launch's split loop runs its members' split iterations laid end to
+    end ({!Ops.kernel_info.split}), a block running, of each member, the
+    iterations it overlaps. Each member is a call of its own, its body out of
+    line on every target, the call being compiled on its own
     ({!Ops.type-call_info}), so that a compiler compiles the body once. The
     launch's estimates are the sum of its members'.
 

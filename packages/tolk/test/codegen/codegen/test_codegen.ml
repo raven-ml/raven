@@ -1940,6 +1940,50 @@ let selects_packed () =
     (estimates_of (linearized (toy_renderer table)))
     (estimates_of selected)
 
+(* [O[0] = A[0]] and [A[0] = 1], in no order. *)
+let racing =
+  let o = Shape.param ~shape:[ Int 1 ] 0 Int32
+  and a = Shape.param ~shape:[ Int 1 ] 1 Int32 in
+  let first u = Ops.index u [ Ops.int 0 ] in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~name:"racing" ~opts_to_apply:[] ())
+    [
+      Ops.store (first o) (first a);
+      Ops.store (first a) (Ops.int ~dtype:Int32 1);
+    ]
+
+let is_refused ?msg f =
+  raises_match ?msg (Exn.invalid_arg ~sub:"kernel racing: the load") (fun () ->
+      ignore (f ()))
+
+let unordered_is_refused () =
+  let selected = ref 0 in
+  let see _ = incr selected in
+  let refused msg ren =
+    is_refused ~msg (fun () -> Codegen.linearize racing ren)
+  in
+  refused "for a compiler" clang;
+  refused "in instructions" (instructing ~see (fresh_table ()));
+  equal int ~msg:"nodes selected" 0 !selected
+
+(* [B[i] = A[i]] and [A[j] = 1], a loop each, in no order: the sink's sources
+   decide which loop is chained first. *)
+let racing_loops_are_refused () =
+  let param = Shape.param ~shape:[ Int 4 ] in
+  let b = param 0 Int32 and a = param 1 Int32 in
+  let loop id store =
+    let i = Ops.range (Int 4) [ id ] in
+    Ops.end_ (store (fun u -> Ops.index u [ i ])) [ i ]
+  in
+  let copy = loop 0 (fun at -> Ops.store (at b) (at a))
+  and fill = loop 1 (fun at -> Ops.store (at a) (Ops.int ~dtype:Int32 1)) in
+  let refused msg loops =
+    let k = Ops.replace racing ~src:loops in
+    is_refused ~msg (fun () -> Codegen.to_program k clang)
+  in
+  refused "the load first" [ copy; fill ];
+  refused "the store first" [ fill; copy ]
+
 (* Kernels in instructions among kernels that are compiled. *)
 let assembles_among_compiled () =
   let assembled = Atomic.make 0 in
@@ -1966,6 +2010,10 @@ let in_instructions =
         in_four_sources;
       test "selection follows the estimates and the packing of arguments"
         selects_packed;
+      test "a load and a store in no order are refused before selection"
+        unordered_is_refused;
+      test "a load and a store in two loops in no order are refused"
+        racing_loops_are_refused;
       test "to_programs assembles kernels among others it compiles"
         assembles_among_compiled;
     ]
@@ -10398,6 +10446,12 @@ let launches =
           let launch = Ops.body (Shape.launch (symbolic_members device)) in
           raises_match (Exn.invalid_arg ~sub:"a launch's member has a symbolic")
             (fun () -> Codegen.to_program launch (Lazy.force ren)));
+      cases "a member whose load and store are in no order is refused" ~id:fst
+        targets (fun (device, ren) ->
+          let buf () = Ops.new_buffer device 1 Int32 in
+          let member () = Ops.call racing [ buf (); buf () ] in
+          let launch = Ops.body (Shape.launch [ member (); member () ]) in
+          is_refused (fun () -> Codegen.to_program launch (Lazy.force ren)));
     ]
 
 (* Calls in a kernel
@@ -10505,6 +10559,12 @@ let call_scalar () =
     Ops.call (named "add" add) [ element c i; element a i; Ops.cast i Int32 ]
   in
   named_kernel "call_scalar_arg" [ Ops.end_ call [ i ] ]
+
+let call_racing () =
+  let c = int_param ~name:"C" 0 4 and a = int_param ~name:"A" 1 4 in
+  let i = loop 4 0 in
+  let call = Ops.call (named "racing" racing) [ element c i; element a i ] in
+  named_kernel "call_racing" [ Ops.end_ call [ i ] ]
 
 (* [call_loop] with the body a program, linearized for the host. *)
 let program_call body =
@@ -10894,6 +10954,9 @@ let calls =
           let host = Lazy.force host in
           raises_match (Exn.invalid_arg ~sub:"compiled program") (fun () ->
               ignore (Codegen.to_program (program_call body) host)));
+      test "a body whose load and store are in no order is refused" (fun () ->
+          let host = Lazy.force host in
+          is_refused (fun () -> Codegen.to_program (call_racing ()) host));
       test "a kernel in instructions that calls a body is refused" (fun () ->
           let toy = instructing (fresh_table ()) in
           raises_match (Exn.invalid_arg ~sub:"the body add") (fun () ->

@@ -899,6 +899,9 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
     rewrite_once (num_params, Hashtbl.create 8) pm_number_params sink
   in
   check_program sink;
+  (* from here on only dependences order the accesses: a linear order is any
+     that keeps them *)
+  Order.check sink;
   sink
 
 (* Linearizing *)

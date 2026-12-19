@@ -19,6 +19,11 @@ val indexing_simplify : (unit, Ops.t) Ops.Pattern_matcher.t
     [cond], so [cond] simplifies the arithmetic around it, which sees only its
     bounds, and the load keeps its own index and gate. *)
 
+val split : Ops.t -> Ops.t option * Bigint.t
+(** [split idx] is the base and the constant offset that the index [idx] is the
+    sum of: [(Some b, c)] for [b + c] or [c + b], [c] a constant, [(None, c)]
+    for a constant [c], and [(Some idx, 0)] for any other. *)
+
 val merges_four : Renderer.t -> Dtype.t -> bool
 (** [merges_four r dt] is whether {!memory_coalescing} merges accesses of 4
     consecutive elements of [dt] into one where [r]'s vector registers are not

@@ -1075,6 +1075,23 @@ let half8 =
                (coalesce ~renderer:gpu8 (loads buf (List.init 8 Fun.id)))));
     ]
 
+let split =
+  let r = Ops.range ~dtype:Int32 (Int 8) [ 0 ] and c = Ops.int ~dtype:Int32 3 in
+  let parts =
+    Testable.pair (Testable.option Uops.uop)
+      (Testable.make ~pp:Bigint.pp_print ~equal:Bigint.equal)
+  in
+  cases "split gives an index's base and constant offset"
+    ~id:(fun (n, _, _) -> n)
+    [
+      ("a base and a constant", Ops.O.(r + c), (Some r, 3));
+      ("a constant and a base", Ops.O.(c + r), (Some r, 3));
+      ("a constant", c, (None, 3));
+      ("a base", r, (Some r, 0));
+    ]
+    (fun (_, idx, (base, offset)) ->
+      equal parts (base, Bigint.of_int offset) (Coalesce.split idx))
+
 let memory_coalescing =
   group "memory_coalescing"
     ([
@@ -1089,4 +1106,5 @@ let memory_coalescing =
 
 let () =
   exit
-    (run "Tolk.Coalesce" [ indexing_simplify; merges_four; memory_coalescing ])
+    (run "Tolk.Coalesce"
+       [ indexing_simplify; split; merges_four; memory_coalescing ])
