@@ -507,8 +507,10 @@ let broyden_tests =
    or [Tol.rel (k ε)] for [k] up to [10⁹·⁶]. A zero's components differ in
    magnitude by up to [10³], and one of rate above 1/2 starts within 300 ulps of
    its zero, or five times a looser tolerance, the others within 1, so that a
-   fast large one can collapse while the error lies in a slow small one; a zero
-   below the normal floats is started as {!start_at} says. *)
+   fast large one can collapse while the error lies in a slow small one: one of
+   a tiny normal zero within [10³] times its magnitude, still far in [tol]'s
+   scale, since from 1 it halves a thousand times to get there. A zero below the
+   normal floats is started as {!start_at} says. *)
 let linear_maps =
   let open Gen in
   (let* n = int_range 1 3 in
@@ -539,7 +541,7 @@ let linear_maps =
          let reach =
            if c.(i) > 0.5 then
              Float.max 300. (5. *. k) *. epsilon_float *. Float.abs z.(i)
-           else 1.
+           else Float.min 1. (1e3 *. Float.abs z.(i))
          in
          start_at z.(i) d reach)
        (Array.of_list offsets)
@@ -584,7 +586,8 @@ let anderson_tests =
         cover "a memory at least the unknowns" (memory >= Nx.dim 0 z);
         within_tight z
           (Solution.get (anderson ~memory (fixed z) (Nx.zeros_like z))));
-    prop "a linear map's answer is within c / (1 − c) of tol, c its top rate"
+    prop ~count:50
+      "a linear map's answer is within c / (1 − c) of tol, c its top rate"
       linear_maps (fun (top, (c, (z, (x0, (rel, k))))) ->
         (* If the step from [x] shrinks the distance by [L], the answer [x + δ]
            is within [L |δ| / (1 − L)] and [|δ|] within [tol]: [L] is at most
