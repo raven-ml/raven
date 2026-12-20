@@ -71,25 +71,14 @@ let tuple = function
   | [ p ] -> "(" ^ p ^ ",)"
   | ps -> "(" ^ String.concat "," ps ^ ")"
 
-(* The context holds the text of each node rendered so far, and [render] for the
-   sizes of a movement that the graph never contained: a movement's argument is
-   simplified. *)
-type ctx = { strs : string Tbl.t; render : t -> string }
-
-let marg_str ctx = function
-  | Int n -> string_of_int n
-  | Sym a -> (
-      match Tbl.find_opt ctx.strs a with Some s -> s | None -> ctx.render a)
-
-let render_marg ctx x =
+(* The rules take the text of a node as a function, [text]. *)
+let render_marg text x =
+  let size = function Int n -> string_of_int n | Sym a -> text a in
   match marg x with
   | Permute axes -> repr_ints axes
-  | Reshape s | Expand s -> tuple (List.map (marg_str ctx) s)
+  | Reshape s | Expand s -> tuple (List.map size s)
   | Pad b | Shrink b ->
-      tuple
-        (List.map
-           (fun (a0, a1) -> strf "(%s, %s)" (marg_str ctx a0) (marg_str ctx a1))
-           b)
+      tuple (List.map (fun (a0, a1) -> strf "(%s, %s)" (size a0) (size a1)) b)
 
 (* Rules *)
 
@@ -100,8 +89,7 @@ let render_index srcs =
 let renderer =
   let open Pattern_matcher in
   let x o = Upat.op o ~name:"x" and xs os = Upat.v ~op:os ~name:"x" () in
-  let r ctx u = Tbl.find ctx.strs u in
-  let src ctx m i = r ctx (nth (m "x") i) in
+  let src text m i = text (nth (m "x") i) in
   (* Storage without a name is its letter and its slot: [b3], [a2]. *)
   let storage m =
     let x = m "x" in
@@ -117,7 +105,7 @@ let renderer =
           (xs (Op.Set.of_list [ Op.Param; Op.Extern ]))
           (fun m -> Some (expr (m "x")));
         rule (xs (Op.Set.of_list [ Op.Buffer; Op.Alloc ])) storage;
-        rule_ctx (x Op.After) (fun ctx m -> Some (src ctx m 0));
+        rule_ctx (x Op.After) (fun text m -> Some (src text m 0));
         rule (x Op.Special) (fun m ->
             match arg (m "x") with String s -> Some s | _ -> None);
         rule (Upat.op Op.Range ~dtype:[ Dtype.Void ] ~name:"x") (fun m ->
@@ -128,60 +116,65 @@ let renderer =
         rule
           (Upat.f (Upat.cvar "c") Op.Cast)
           (fun m -> Some (str_const (value (m "c"))));
-        rule_ctx (x Op.Cast) (fun ctx m ->
-            Some (strf "(%s)(%s)" (Dtype.name (dtype (m "x"))) (src ctx m 0)));
-        rule_ctx (x Op.Neg) (fun ctx m -> Some (strf "(-%s)" (src ctx m 0)));
-        rule_ctx (x Op.Recip) (fun ctx m -> Some (strf "(1/%s)" (src ctx m 0)));
+        rule_ctx (x Op.Cast) (fun text m ->
+            Some (strf "(%s)(%s)" (Dtype.name (dtype (m "x"))) (src text m 0)));
+        rule_ctx (x Op.Neg) (fun text m -> Some (strf "(-%s)" (src text m 0)));
+        rule_ctx (x Op.Recip) (fun text m ->
+            Some (strf "(1/%s)" (src text m 0)));
         rule_ctx
           (xs (Op.Set.of_list [ Op.Max; Op.Truncdiv; Op.Truncmod ]))
-          (fun ctx m ->
+          (fun text m ->
             let name = String.lowercase_ascii (Op.name (op (m "x"))) in
-            Some (strf "%s(%s, %s)" name (src ctx m 0) (src ctx m 1)));
-        rule_ctx (x Op.Mulacc) (fun ctx m ->
-            Some (strf "(%s*%s+%s)" (src ctx m 0) (src ctx m 1) (src ctx m 2)));
-        rule_ctx (x Op.Where) (fun ctx m ->
+            Some (strf "%s(%s, %s)" name (src text m 0) (src text m 1)));
+        rule_ctx (x Op.Mulacc) (fun text m ->
             Some
-              (strf "(%s if %s else %s)" (src ctx m 1) (src ctx m 0)
-                 (src ctx m 2)));
-        rule_ctx (xs Op.Set.movement) (fun ctx m ->
+              (strf "(%s*%s+%s)" (src text m 0) (src text m 1) (src text m 2)));
+        rule_ctx (x Op.Where) (fun text m ->
+            Some
+              (strf "(%s if %s else %s)" (src text m 1) (src text m 0)
+                 (src text m 2)));
+        rule_ctx (xs Op.Set.movement) (fun text m ->
             let name = String.lowercase_ascii (Op.name (op (m "x"))) in
-            Some (strf "%s.%s(%s)" (src ctx m 0) name (render_marg ctx (m "x"))));
+            Some
+              (strf "%s.%s(%s)" (src text m 0) name (render_marg text (m "x"))));
         rule_ctx
           (xs (Op.Set.of_list (List.map fst syms)))
-          (fun ctx m ->
-            Some (strip_binary_parens (m "x") (src ctx m 0) (src ctx m 1)));
+          (fun text m ->
+            Some (strip_binary_parens (m "x") (src text m 0) (src text m 1)));
         rule_ctx
           (xs (Op.Set.of_list [ Op.Index; Op.Stage ]))
-          (fun ctx m ->
-            Some (render_index (List.map (r ctx) (List.tl (Ops.src (m "x"))))));
+          (fun text m ->
+            Some (render_index (List.map text (List.tl (Ops.src (m "x"))))));
         rule_ctx
           (Upat.load (Upat.op Op.Index ~name:"idx") [])
-          (fun ctx m -> Some (r ctx (nth (m "idx") 0) ^ r ctx (m "idx")));
+          (fun text m -> Some (text (nth (m "idx") 0) ^ text (m "idx")));
         rule_ctx
           (Upat.load
              (Upat.op Op.Index ~name:"idx")
              [ Upat.var "alt"; Upat.var "gate" ])
-          (fun ctx m ->
+          (fun text m ->
             Some
               (strf "(%s%s if %s else %s)"
-                 (r ctx (nth (m "idx") 0))
-                 (r ctx (m "idx"))
-                 (r ctx (m "gate"))
-                 (r ctx (m "alt"))));
-        rule_ctx (x Op.Stack) (fun ctx m ->
+                 (text (nth (m "idx") 0))
+                 (text (m "idx"))
+                 (text (m "gate"))
+                 (text (m "alt"))));
+        rule_ctx (x Op.Stack) (fun text m ->
             Some
-              ("{"
-              ^ String.concat "," (List.map (r ctx) (Ops.src (m "x")))
-              ^ "}"));
+              ("{" ^ String.concat "," (List.map text (Ops.src (m "x"))) ^ "}"));
         rule (xs Op.Set.all) (fun m -> Some (to_string pp (m "x")));
       ])
 
-let rec render ?(simplify = true) u =
-  let s = if simplify then Shape.simplify u else u in
-  let ctx = { strs = Tbl.create 64; render = (fun a -> render a) } in
-  List.iter
-    (fun u ->
-      Tbl.replace ctx.strs u
-        (Option.get (Pattern_matcher.rewrite renderer ctx u)))
-    (toposort ~calls:Skip s);
-  Tbl.find ctx.strs s
+(* A node's text is made when the text of another asks for it: the bound of a
+   range, which is printed nowhere, may be large. *)
+let render ?(simplify = true) u =
+  let texts = Tbl.create 64 in
+  let rec text u =
+    match Tbl.find_opt texts u with
+    | Some s -> s
+    | None ->
+        let s = Option.get (Pattern_matcher.rewrite renderer text u) in
+        Tbl.replace texts u s;
+        s
+  in
+  text (if simplify then Shape.simplify u else u)

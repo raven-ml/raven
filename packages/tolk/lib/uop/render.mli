@@ -14,7 +14,8 @@
 val render : ?simplify:bool -> Ops.t -> string
 (** [render ~simplify u] is [u] written as an expression, after
     {!Shape.simplify} if [simplify] (default [true]). Each node is written from
-    its sources:
+    its sources, and a source that its text leaves out, such as the bound of a
+    range, is not written at all:
     - a {!Op.Param}, {!Op.Buffer} or {!Op.Alloc} is its name, or [p], [b] or [a]
       followed by its slot if it has none, and an {!Op.Extern} is [e] followed
       by its slot;

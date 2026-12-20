@@ -318,6 +318,12 @@ let render =
          with no parentheses but those precedence needs, a comparison's, its \
          operands' and the whole's"
         expression needs_its_parentheses;
+      test "writes a range without its bound, of any size" (fun () ->
+          let choice x _ = Ops.where (Ops.lt x a) (Ops.add x b) (Ops.mul x b) in
+          let bound = List.fold_left choice b (List.init 64 Fun.id) in
+          let trip = Ops.range (Sym bound) [ 1 ] in
+          equal string "(r1+1)"
+            (Render.render ~simplify:false (Ops.add trip (Ops.int 1))));
       test "writes a movement's sizes simplified, whatever simplify" (fun () ->
           equal string "a.reshape((b,))"
             (Render.render ~simplify:false
