@@ -497,6 +497,13 @@ val supported_dtypes : t -> Dtype.t list
     Raises [Invalid_argument] if {!Setting.emulated_dtypes} names no data type
     ({!Dtype.of_string}). *)
 
+val selects : t -> bool
+(** [selects r] is whether tolk selects the instructions of [r]'s kernels itself
+    ([r.isa]). No compiler follows, so that code generation does first what one
+    does to the C of other renderers: it folds what cancels, moves work out of
+    loops and branches, makes vectors of lanes computed apart, and orders what
+    needs registers. *)
+
 (**/**)
 
 val with_isa : Isa.t -> t -> t

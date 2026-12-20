@@ -346,7 +346,8 @@ let copies s u =
    it stores whole registers of every type. *)
 let register_bytes (r : Renderer.t) g =
   let stored_apart () =
-    Option.is_none r.isa && g.key.op = Op.Store
+    (not (Renderer.selects r))
+    && g.key.op = Op.Store
     && Dtype.mem (dtype g.key.buf) Dtype.[ Float64; Int8; Uint8 ]
     && not (held g || all_accesses (fun u -> op (nth u 1) = Op.Load) g)
   in
@@ -369,7 +370,7 @@ let lengths (r : Renderer.t) s g register =
   let longs_held () = Dtype.mem dt Dtype.[ Int64; Uint64 ] && held g in
   match register with
   | Some bytes
-    when Option.is_some r.isa
+    when Renderer.selects r
          || Dtype.mem dt Dtype.(Float64 :: Int8 :: Uint8 :: merged)
             && not (read_alone ())
          || longs_held () ->
@@ -483,7 +484,7 @@ let merge_group r s g =
   (* An instruction's access starts at any element, so rows of an odd length,
      whose start nothing is known of, merge as from a boundary. Loads of bytes
      do not: a decoder's, a pair in each row, would be taken apart again. *)
-  let anywhere = Option.is_some r.isa && (g.key.op = Op.Store || size > 1) in
+  let anywhere = Renderer.selects r && (g.key.op = Op.Store || size > 1) in
   let at first =
     match g.key.base with
     | Some b when not anywhere ->

@@ -692,7 +692,7 @@ let upcast_vectors k =
   let values = stored_operations k in
   let dtypes = value_dtypes k (List.concat values) in
   let emulated = Decomp_dtype.emulates (K.ren k) in
-  let selects = Option.is_some (K.ren k).isa in
+  let selects = Renderer.selects (K.ren k) in
   let widest =
     List.fold_left (fun w dt -> max w (Dtype.itemsize dt)) 1 dtypes
   in

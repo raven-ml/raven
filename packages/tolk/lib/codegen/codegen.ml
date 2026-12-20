@@ -767,7 +767,7 @@ let decomposed (ren : Renderer.t) sink =
      divides by a constant its own way, and a renderer without one would issue a
      division. *)
   let disable_fast_idiv =
-    setting Setting.disable_fast_idiv && Option.is_none ren.isa
+    setting Setting.disable_fast_idiv && not (Renderer.selects ren)
   in
   let force = setting Setting.transcendental >= 2 in
   let late =
@@ -1098,7 +1098,7 @@ let do_linearize (ren : Renderer.t) info sink =
      their order: copies of one computation listed one after the other hold few
      registers at once, where listed operation by operation they hold each
      copy's. *)
-  let by_structure = if Option.is_some ren.isa then Some false else None in
+  let by_structure = if Renderer.selects ren then Some false else None in
   let lines = linearize_cleanups (Linearizer.linearize ?by_structure sink) in
   let sink = last lines in
   let allocate isa = allocate_registers isa lines in
@@ -1207,7 +1207,7 @@ let linearized ?beam ?samples ?optimize ?lowered ast (ren : Renderer.t) =
   let low =
     let k = kernel_info low in
     if ren.packed_args && k.kernel then
-      let split = if Option.is_some ren.isa then k.split else None in
+      let split = if Renderer.selects ren then k.split else None in
       pack_args ?split low info.params
     else low
   in
@@ -1274,7 +1274,7 @@ let programs () = Atomic.get programs_made
 let made_program ?beam ?samples ?lowered ~only_read ast (ren : Renderer.t) =
   let prg = rendered_program ?beam ?samples ?lowered ~only_read ast ren in
   let compile =
-    if Option.is_some ren.isa || not only_read then
+    if Renderer.selects ren || not only_read then
       Renderer.Compiler.compile_cached
     else
       match Renderer.Compiler.kept ren.compiler (Compiled_text.v ren prg) with
@@ -1374,7 +1374,7 @@ type pending = { ren : Renderer.t; key : string; prg : Ops.t; text : string }
 
 (* A kernel in instructions leaves nothing to compile: it is made whole. *)
 let render_pending ?lowered (ast, (ren : Renderer.t)) =
-  if Option.is_some ren.isa then begin
+  if Renderer.selects ren then begin
     ignore (program_of ?lowered ast ren);
     None
   end

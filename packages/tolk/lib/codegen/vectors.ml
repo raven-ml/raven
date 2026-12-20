@@ -28,7 +28,7 @@ let v (ren : Renderer.t) =
       let emulated = Decomp_dtype.emulates ren in
       List.filter (fun dt -> not (emulated dt)) (Renderer.supported_dtypes ren)
   in
-  { dtypes; lanes = ren.vector_lanes; selects = Option.is_some ren.isa }
+  { dtypes; lanes = ren.vector_lanes; selects = Renderer.selects ren }
 
 (* Operands *)
 
