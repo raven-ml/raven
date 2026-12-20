@@ -92,8 +92,11 @@ let below n =
 
 let uniform x = Option.value (Lanes.uniform x) ~default:x
 
-let lane_of u =
+let rec lane_of u =
   match (op u, src u) with
+  | Op.Bitcast, [ x ]
+    when bits (dtype x) = bits (dtype u) && is_bool x = is_bool u ->
+      lane_of x
   | Op.Index, [ v; k ] when lanes v > 1 && is_literal k ->
       Some (v, Dtype.Value.to_int (vmax k))
   | _ -> None

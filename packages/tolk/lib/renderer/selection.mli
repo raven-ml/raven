@@ -94,8 +94,8 @@ val uniform : Ops.t -> Ops.t
     one, and [x] otherwise. *)
 
 val lane_of : Ops.t -> (Ops.t * int) option
-(** [lane_of u] is the vector and the place that the scalar [u] is a lane of, if
-    it is one at a constant place. *)
+(** [lane_of u] is the vector and the place that the scalar [u] holds the bits
+    of a lane of, if it is one at a constant place. *)
 
 val lane : int -> Ops.t -> Ops.t
 (** [lane k x] is the lane [k] of [x], and [x] if it is a scalar. *)

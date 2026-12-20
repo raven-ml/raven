@@ -465,6 +465,24 @@ module Make () : S = struct
     ints "vpcmpgt" [ (8, 0x64); (16, 0x65); (32, 0x66) ]
     @ ints ~map:m0f38 "vpcmpgt" [ (64, 0x37) ]
 
+  (* The least or the greatest of each pair of signed, or of unsigned,
+     integers. *)
+  let vpmins =
+    ints ~commutes:true ~map:m0f38 "vpmins" [ (8, 0x38); (32, 0x39) ]
+    @ ints ~commutes:true "vpmins" [ (16, 0xea) ]
+
+  let vpmaxs =
+    ints ~commutes:true ~map:m0f38 "vpmaxs" [ (8, 0x3c); (32, 0x3d) ]
+    @ ints ~commutes:true "vpmaxs" [ (16, 0xee) ]
+
+  let vpminu =
+    ints ~commutes:true ~map:m0f38 "vpminu" [ (16, 0x3a); (32, 0x3b) ]
+    @ ints ~commutes:true "vpminu" [ (8, 0xda) ]
+
+  let vpmaxu =
+    ints ~commutes:true ~map:m0f38 "vpmaxu" [ (16, 0x3e); (32, 0x3f) ]
+    @ ints ~commutes:true "vpmaxu" [ (8, 0xde) ]
+
   let vpand = on_vectors ~commutes:true (vex "vpand" 0xdb)
 
   (* [d, a, b]: the bits of [b] that [a] lacks. *)
@@ -548,8 +566,11 @@ module Make () : S = struct
     [
       (8, vex ~map:m0f3a "vpinsrb" 0x20 (row 8));
       (16, vex "vpinsrw" 0xc4 (row 16));
+      (32, vex ~map:m0f3a "vpinsrd" 0x22 (row 32));
     ]
 
+  (* The second half of 16 bytes from memory, beside the first of a register. *)
+  let vmovhps = vex ~pp:np "vmovhps" 0x16 [ V (128, Reg); V (128, Vvvv); M 64 ]
   let vpsrldq = vex ~digit:3 "vpsrldq" 0x73 [ V (128, Vvvv); V (128, Rm); imm8 ]
 
   let vextracti128 =
@@ -603,6 +624,7 @@ module Make () : S = struct
         all [ vcvtps2pd; vcvtpd2ps; vcvtph2ps; vcvtps2ph ];
         all [ vcvtdq2ps; vcvtdq2pd; vcvttps2dq; vcvttpd2dq ];
         all [ vpadd; vpsub; vpcmpeq; vpcmpgt ];
+        all [ vpmins; vpmaxs; vpminu; vpmaxu ];
         all [ vpmullw; vpmulld; vpmuludq; vpand; vpandn; vpor; vpxor ];
         all [ vpsll_imm; vpsrl_imm; vpsra_imm; vpsllv; vpsrlv; vpsrav ];
         all [ vblendvps; vpblendvb ];
@@ -611,6 +633,7 @@ module Make () : S = struct
         List.map snd load_broadcast;
         all [ vpextr; vpshufb; vpshufd; vshufps ];
         all [ vpinsr ];
+        [ vmovhps ];
         [ vpsrldq; vextracti128; vinserti128 ];
       ]
 
@@ -962,6 +985,9 @@ module Make () : S = struct
     &&
     match Ops.op u with
     | Op.Bitcast -> Dtype.is_float (dtype (nth u 0))
+    | Op.Index when Option.is_some (lane_of u) ->
+        let v = nth u 0 in
+        is Op.Bitcast v && Dtype.is_float (dtype (nth v 0))
     | Op.After -> first [ nth u 0 ]
     | Op.And | Op.Or | Op.Xor -> first (Ops.src u)
     | (Op.Add | Op.Sub | Op.Shl) when not (is_bool u) -> first (Ops.src u)
@@ -1240,7 +1266,29 @@ module Make () : S = struct
           Ops.after (vector n (nth x 0)) (List.tl (Ops.src x))
       | None when fills_lanes x -> x
       | None when in_vector x -> repeat dt w n x
-      | None -> repeat dt w n (moved dt w x)
+      | None -> repeat dt w n (crossed dt x)
+
+  (* The integer or boolean [x] in a vector register: a lane of a vector never
+     leaves them. *)
+  and crossed dt x =
+    let w = bits (dtype x) in
+    match lane_of x with
+    | Some (v, k) when not (is_bool x) -> past dt (k * w) (vector 1 v)
+    | _ -> moved dt w (general x)
+
+  (* The lanes of [w] bits as half as many of twice the width, where each pair
+     is one place of the first 16 bytes of two vectors: their lanes interleaved
+     hold it. *)
+  let rec zipped dt w = function
+    | [] -> Some []
+    | Lane (a, k) :: Lane (b, k') :: rest
+      when a != b && k = k' && w < 64 && k * w < 128 ->
+        let quarter = 64 / w in
+        let family = if k < quarter then vpunpckl else vpunpckh in
+        let both = ins dt (of_width (w, 128) family) [ a; b ] in
+        let pair = Lane (both, k mod quarter) in
+        Option.map (List.cons pair) (zipped dt w rest)
+    | _ -> None
 
   (* The first lane's vector and place, if the others follow it in the same 16
      bytes or from its start. *)
@@ -1265,7 +1313,8 @@ module Make () : S = struct
     is Op.Load x && (not (is_bool x)) && not (is_register (nth x 0))
 
   (* The addresses that [parts] of [w] bits are each the whole of, if every one
-     is, they differ, and each may be loaded [anew]. *)
+     is, they differ, and each may be loaded [anew], in the first 16 bytes of a
+     register. *)
   let loaded_apart ~anew w parts =
     let address = function
       | (Scalar x | Lane (x, 0))
@@ -1274,28 +1323,33 @@ module Make () : S = struct
       | _ -> None
     in
     let found = Ops.dedup_nodes (List.filter_map address parts) in
-    let is_whole = List.compare_lengths found parts = 0 in
+    let is_whole =
+      List.compare_lengths found parts = 0 && w * List.length parts <= 128
+    in
     if is_whole && List.for_all anew found then found else []
+
+  (* The element of [w] bits that [x] loads, in every lane of a register. *)
+  let fill dt w x =
+    ins dt (of_width w load_broadcast) (operands (address (nth x 0)))
 
   (* [gather dt w lanes] is the vector of [lanes], of [w] bits each: what one
      instruction gives, or else the first half and the rest, each gathered,
-     joined. [anew] is whether an address may be loaded from again: elements of
-     8 or 16 bits are then each loaded into their place. *)
+     joined. [anew] is whether an address may be loaded from again: the elements
+     of 16 bytes are then each loaded into their place. *)
   let rec gather ?(anew = Fun.const false) dt w lanes =
     let n = List.length lanes in
     if n * w > 8 * vector_bytes then
       invalid_argf "X86 holds no vector of %d bits" (n * w);
     let alike = List.for_all (same (List.hd lanes)) lanes in
     let gather = gather ~anew in
-    let apart =
-      if 1 < n && n <= 8 && w < 32 then loaded_apart ~anew w lanes else []
-    in
+    let apart = if 1 < n && n <= 8 then loaded_apart ~anew w lanes else [] in
     let bits =
       List.filter_map (function Bits v -> Some v | _ -> None) lanes
     in
     match lanes with
     | Bits v :: _ when alike -> constant dt w v
     | Bits _ :: _ when List.compare_lengths bits lanes = 0 -> table dt w bits
+    | Scalar x :: _ when alike && w >= 32 -> fill dt w x
     | Scalar x :: _ when alike -> vector n x
     | Lane (x, _) :: _ when alike && fills_lanes x -> x
     | Lane (v, k) :: _ when alike && w = 32 && n = 8 && k mod 4 > 0 ->
@@ -1309,8 +1363,12 @@ module Make () : S = struct
         repeat dt w n (gather dt w [ first ])
     | first :: _ when apart <> [] ->
         let insert (i, v) at =
-          let at = operands (address at) in
-          (i + 1, ins dt (of_width w vpinsr) ((v :: at) @ [ imm i ]))
+          let srcs = v :: operands (address at) in
+          let next =
+            if w = 64 then ins dt vmovhps srcs
+            else ins dt (of_width w vpinsr) (srcs @ [ imm i ])
+          in
+          (i + 1, next)
         in
         let first = gather dt w [ first ] in
         snd (List.fold_left insert (1, first) (List.tl apart))
@@ -1319,9 +1377,10 @@ module Make () : S = struct
         | Some (v, k), _ -> past dt (k * w) v
         | None, Some pairs -> gather dt (2 * w) pairs
         | None, None -> (
-            match shuffled dt w lanes with
-            | Some u -> u
-            | None ->
+            match (zipped dt w lanes, shuffled dt w lanes) with
+            | Some pairs, _ -> gather dt (2 * w) pairs
+            | None, Some u -> u
+            | None, None ->
                 let first = below n in
                 join dt (first * w)
                   (gather dt w (List.take first lanes))
@@ -1333,6 +1392,7 @@ module Make () : S = struct
     let half = 128 / w in
     let low = List.take half lanes and high = List.drop half lanes in
     let lane = function
+      | Scalar x when w >= 32 -> Some (fill dt w x, 0)
       | Bits _ | Scalar _ -> None
       | Lane (v, k) when high = [] && k >= half -> Some (past dt 128 v, k - half)
       | Lane (v, k) -> Some (v, k)
@@ -1514,14 +1574,18 @@ module Make () : S = struct
     let b' = vector_bits (n * w) in
     let key = (w, if n = 1 then w else b') in
     let held = held n w and on family srcs = ins dt (of_width b' family) srcs in
-    let is x y = uniform x == uniform y in
-    let compares_them =
-      Ops.op c = Op.Cmplt && Dtype.is_float dt && List.mem_assoc key vmin
+    (* where a < b, one of the two *)
+    let least, greatest =
+      if Dtype.is_float dt then (vmin, vmax)
+      else if signed dt then (vpmins, vpmaxs)
+      else (vpminu, vpmaxu)
     in
-    if compares_them && is (nth c 0) a && is (nth c 1) b then
-      ins dt (of_width key vmin) [ held a; held b ]
-    else if compares_them && is (nth c 1) a && is (nth c 0) b then
-      ins dt (of_width key vmax) [ held a; held b ]
+    let same x y = uniform x == uniform y in
+    let compares_them = is Op.Cmplt c && List.mem_assoc key least in
+    if compares_them && same (nth c 0) a && same (nth c 1) b then
+      ins dt (of_width key least) [ held a; held b ]
+    else if compares_them && same (nth c 1) a && same (nth c 0) b then
+      ins dt (of_width key greatest) [ held a; held b ]
     else
       let mask = mask n w c in
       match (lane_bits a, lane_bits b) with
@@ -1777,7 +1841,8 @@ module Make () : S = struct
           match (literal x, lane_of x) with
           | Some v, _ -> Bits (if is_bool x then Int64.neg v else v)
           | None, Some (v, k) -> Lane (held (lanes v) w v, k)
-          | None, None when is_loaded x && w < 32 -> Scalar x
+          | None, None when is_loaded x && (w < 32 || is_settled (nth x 0)) ->
+              Scalar x
           | None, None -> Lane (held 1 w x, 0)
         in
         let x = uniform u in
@@ -1848,7 +1913,7 @@ module Make () : S = struct
     | true, true -> vector 1 x
     | false, false when is_bool u -> ins dt (of_width 8 movzx) [ general x ]
     | false, false -> general x
-    | false, true -> moved dt w (general x)
+    | false, true -> crossed dt x
     | true, false -> ins dt (of_width w gpr_of_vmov) [ vector 1 x ]
 
   (* Nodes *)
@@ -1869,6 +1934,7 @@ module Make () : S = struct
   let indexed u =
     let v = nth u 0 and k = nth u 1 in
     if lanes v = 1 then v
+    else if from_floats u then crossed (dtype u) u
     else if Ops.is_literal k then
       extracted (dtype u) (Dtype.Value.to_int (Ops.vmax k)) v
     else Selection.indexed (fun i -> lane i v) (lanes v) k
