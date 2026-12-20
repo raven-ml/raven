@@ -1063,9 +1063,9 @@ module Make () : S = struct
     ]
 
   (* The operation [u] on integers in the type's own width or the least from
-     which on x86-64 computes it: no instruction multiplies or shifts lanes of 8
-     bits, or shifts lanes of 16 by a count each, and a division and a right
-     shift read the upper bits of a general register. *)
+     which on x86-64 computes it: no instruction multiplies lanes of 8 bits, or
+     shifts lanes of 16 by a count each or lanes of 8 with their signs, and a
+     division and a right shift read the upper bits of a general register. *)
   let widened u =
     let dt = dtype u and one = lanes u = 1 in
     let least =
@@ -1073,7 +1073,9 @@ module Make () : S = struct
       | Op.Truncdiv -> 32
       | Op.Shr when one -> 32
       | (Op.Shl | Op.Shr) when not one ->
-          if Ops.is_literal (uniform (nth u 1)) then 16 else 32
+          if not (Ops.is_literal (uniform (nth u 1))) then 32
+          else if Ops.op u = Op.Shr && signed dt then 16
+          else 8
       | Op.Mul when not one -> 16
       | _ -> 8
     in
@@ -1805,6 +1807,16 @@ module Make () : S = struct
     in
     let shift family_imm family =
       match literal (uniform (nth u 1)) with
+      | Some c when w = 8 ->
+          (* Lanes of 16 bits shift by pairs, and a mask leaves out the bits
+             that came from a lane's neighbour. *)
+          let moved =
+            if is Op.Shl u then Int64.shift_left else Int64.shift_right
+          in
+          let pairs =
+            ins dt (of_width (16, b) family_imm) [ value 0; imm64 c ]
+          in
+          row b vpand [ pairs; constant dt w (moved 255L (Int64.to_int c)) ]
       | Some c -> row key family_imm [ value 0; imm64 c ]
       | None ->
           let count = nth u 1 in

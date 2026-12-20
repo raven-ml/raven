@@ -1366,7 +1366,7 @@ let late =
    constant: the result has the four lanes. *)
 let beside_lanes =
   let lanes u = Shape.expand u [ Int 4 ] in
-  let x = v "x" (-50) 50 in
+  let x = v "x" (-50) 50 and b = v ~dtype:Int8 "b" (-100) 100 in
   let int dtype n = Ops.int ~dtype n in
   [
     ( "the complement of a selection of constants",
@@ -1377,6 +1377,8 @@ let beside_lanes =
     ( "a float divided by a power of two",
       Ops.alu (Ops.cast x Float32) Fdiv [ lanes (Ops.float ~dtype:Float32 4.) ]
     );
+    ( "a narrowed shift of wider lanes",
+      Ops.cast (Ops.alu (Ops.cast b Int16) Shl [ lanes (int Int16 3) ]) Int8 );
   ]
 
 let keeps_its_lanes (_, u) =

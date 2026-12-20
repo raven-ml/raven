@@ -11991,6 +11991,18 @@ follows it, a shrink of several axes included, which neither proves per axis.
   measures it: 1.4 times as long divided.
 - **Pinned by:** the Selection suite, the operations named `FDIV by 2^…`.
 
+## D570. Where instructions are selected, a shift whose low bits are kept is as narrow
+
+- **tinygrad:** `uop/symbolic.py`, which shifts in the type a shift is written in.
+- **tolk:** `Decomp_op.uncompiled_patterns`.
+- **Differs:** lanes of a narrow integer that are widened, shifted by a constant
+  and cast back to a narrow type are shifted in that type.
+- **Reason:** (d): lanes of 8 bits decoded in 32 took four registers and as many
+  shuffles to come back, and Clang did this for the C renderer.
+  `x86/decode_2_bits` in `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the Selection suite, the operations named `SHL by … in 32
+  bits to …` and `SHR by … in 32 bits to …`.
+
 ## D579. A bound in a loop of no trips is within any axis
 
 - **tinygrad:** `uop/ops.py` `UOp._shape`, which raises for a `SHRINK` whose

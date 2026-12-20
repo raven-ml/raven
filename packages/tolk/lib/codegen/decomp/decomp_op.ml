@@ -565,6 +565,28 @@ let exact_reciprocal a b =
   in
   Option.bind (constant b) product
 
+(* The low bits of the shift [x] of wider lanes are the shift in lanes of their
+   own width, which a register holds more of. [u] converts [x] to them. *)
+let narrow_shift u x =
+  let dt = dtype u and wide = nth x 0 in
+  let w = Dtype.bitsize dt in
+  let in_width c = Dtype.Value.(of_int 0 <= vmin c && vmin c < of_int w) in
+  let is_held v =
+    is_int v
+    && Dtype.bitsize (dtype v) <= w
+    && (is Op.Shl x || (Dtype.is_unsigned (dtype v) && Dtype.is_unsigned dt))
+  in
+  match constant (nth x 1) with
+  | Some c
+    when max_numel u > 1
+         && w < Dtype.bitsize (dtype x)
+         && is Op.Cast wide
+         && is_held (nth wide 0)
+         && in_width c ->
+      let v = cast (nth wide 0) dt in
+      Some (alu v (op x) [ const_like v (vmin c :> Dtype.const) ])
+  | _ -> None
+
 (* The elementwise operation [x] on constants alone, one a lane of a vector at
    least, as the stack of its lanes' operations, each of which folds. *)
 let on_lanes x =
@@ -635,6 +657,7 @@ let on_choice x =
   | _ -> None
 
 let uncompiled_patterns =
+  let shift = Upat.v ~op:(Op.Set.of_list [ Op.Shl; Op.Shr ]) ~name:"x" () in
   let var = Upat.var in
   (* Each result takes the shape of the node [u] it rewrites. A rule reads a
      constant of lanes as the constant, and builds on the other operand, which
@@ -647,6 +670,8 @@ let uncompiled_patterns =
         rule
           (Upat.op Op.Fdiv ~name:"u" ~src:[ var "a"; var "b" ])
           (fun m -> exact_reciprocal (m "a") (m "b"));
+        rule (Upat.op Op.Cast ~name:"u" ~dtype:Dtype.ints ~src:[ shift ])
+          (fun m -> narrow_shift (m "u") (m "x"));
         rule (Upat.v ~op:Op.Set.elementwise ~name:"u" ()) (fun m ->
             on_lanes (m "u"));
         rule (Upat.v ~op:Op.Set.comparison ~name:"u" ()) (fun m ->

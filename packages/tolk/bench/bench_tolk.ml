@@ -312,8 +312,8 @@ let host =
    mask holds, which skips less than a wrong prediction costs, a binary search,
    which selects by one comparison after another, sines that hold more constants
    than there are registers, random bits, which rotate and multiply integers,
-   whether any integer is -1, whose lanes are combined last, and values gathered
-   or NaN, by a flag that no loop changes. *)
+   whether any integer is -1, whose lanes are combined last, values gathered or
+   NaN, by a flag that no loop changes, and weights decoded from bytes. *)
 let instruction_kernels =
   [
     "matmul";
@@ -331,6 +331,7 @@ let instruction_kernels =
     "normal_f64";
     "any_10000";
     "gather_or_nan";
+    "decode_2_bits";
   ]
 
 let x86 =
