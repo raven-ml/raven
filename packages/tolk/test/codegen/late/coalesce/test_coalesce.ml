@@ -478,6 +478,12 @@ let left_alone =
             [ (0, 1) ]
             (accesses Op.Store (coalesce (Ops.sink [ s; s ]))));
       same "the body of a call" called_loads;
+      test "a stack of numbers of no width, where instructions are selected"
+        (fun () ->
+          let float i = Ops.const (`Float (float_of_int i)) in
+          let stacks = List.map (fun f -> Shape.stack (List.init 4 f)) in
+          let numbers = Ops.sink (stacks [ Ops.int; float ]) in
+          equal Uops.uop numbers (coalesce ~renderer:selecting numbers));
     ]
 
 let errors =

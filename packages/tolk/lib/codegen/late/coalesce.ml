@@ -244,7 +244,7 @@ let note_fills ~bytes filling others u =
   in
   match op u with
   | Op.After -> ()
-  | Op.Stack -> by_register (src u)
+  | Op.Stack when Dtype.(mem (dtype u) floats) -> by_register (src u)
   | _ when is_elementwise u && shape u <> [] -> List.iter (note filling) (src u)
   | _ -> List.iter (note others) (src u)
 
