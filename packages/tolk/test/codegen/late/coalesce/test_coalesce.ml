@@ -1026,7 +1026,7 @@ let merges_four =
 
 (* A gather through a pad: element [r] of slot 2 is [xs.(ids.(r - 4))] from [r =
    4] and [0] before it. Slot 0's index is loaded under the pad's gate. *)
-let padded_gather =
+let padded_gather place =
   let r = Ops.range ~axis_type:Weak (Int 8) [ 0 ] in
   let ids = Shape.param ~shape:[ Int 4 ] 0 Int32 in
   let xs = Shape.param ~shape:[ Int 4 ] 1 Float32 in
@@ -1035,7 +1035,7 @@ let padded_gather =
   let id =
     Ops.load (Ops.index ids [ Shape.valid Ops.O.(r - int 4) inside ]) []
   in
-  let at_id = Shape.valid (Ops.cast id Weak_int) inside in
+  let at_id = Shape.valid (place id) inside in
   let x = Ops.load (Ops.index xs [ at_id ]) [] in
   Ops.sink [ Ops.end_ (Ops.store (Ops.index out [ r ]) x) [ r ] ]
 
@@ -1056,11 +1056,15 @@ let indexing_simplify =
         ];
       (* A load in an index runs whatever the index's gate, so its own index
          keeps its gate. *)
-      test "a gather through a pad reads its indices only inside the pad"
-        (fun () ->
-          equal (list write)
-            (gathered_writes padded_gather)
-            (gathered_writes (simplify padded_gather)));
+      cases "a gather through a pad reads its indices only inside the pad, at"
+        ~id:fst
+        [
+          ("an index", Fun.id); ("an index cast", fun id -> Ops.cast id Weak_int);
+        ]
+        (fun (_, place) ->
+          let gather = padded_gather place in
+          equal (list write) (gathered_writes gather)
+            (gathered_writes (simplify gather)));
     ]
 
 let pm_drop_outside =

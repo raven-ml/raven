@@ -18,7 +18,7 @@ let simplify_valid_load buf start_idx valid =
   let loads =
     List.filter
       (fun u -> op u = Op.Load)
-      (Nodes.to_list (backward_slice ~calls:Skip start_idx))
+      (Nodes.to_list (backward_slice_with_self ~calls:Skip start_idx))
   in
   let held =
     List.mapi

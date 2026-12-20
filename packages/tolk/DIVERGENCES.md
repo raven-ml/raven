@@ -3614,13 +3614,13 @@ driver signals its own (D146).
   the loads the index reads; `uop/symbolic.py` `gated_given_valid`, which
   refuses an index that reaches an `INDEX`.
 - **tolk:** `Coalesce.simplify_valid_load`, `Symbolic.gated_given_valid`.
-- **Differs:** each load in the index stands as a variable of its bounds while
-  the gate simplifies the arithmetic around it, and is put back after, so a
-  load keeps its own index and gate. Substituting into it would drop a gate
-  the outer gate implies, such as a pad's, and the load, which runs whatever
-  the outer gate, would read outside its buffer. `gated_given_valid` refuses
-  an index that reaches a `LOAD`, where tinygrad's refuses only one that
-  reaches an `INDEX`: memory coalescing addresses a load of several elements
+- **Differs:** each load in the index, or the load that is the index, stands as
+  a variable of its bounds while the gate simplifies the arithmetic around it,
+  and is put back after, so a load keeps its own index and gate. Substituting
+  into it would drop a gate the outer gate implies, such as a pad's, and the
+  load, which runs whatever the outer gate, would read outside its buffer.
+  `gated_given_valid` refuses an index that reaches a `LOAD`, where tinygrad's
+  refuses only one that reaches an `INDEX`: memory coalescing addresses a load of several elements
   by a `SHRINK` of its buffer, with no `INDEX`. A staged core orders the slot
   its reads take after its copies of the next trip's tiles, so the reads'
   gate, assumed in the slot, reached the copies' loads and dropped the gate
