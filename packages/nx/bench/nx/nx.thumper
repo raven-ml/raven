@@ -1259,8 +1259,8 @@ index/take-1M-beside-128M-heap	major_collections	exact	0
 index/take-1M-beside-128M-heap	wall_time	batch=4	n=20	7.688e-04	2.718e-04 2.728e-04 2.737e-04 2.807e-04 3.731e-04 4.758e-04 6.450e-04 7.199e-04 7.319e-04 7.421e-04 7.956e-04 8.122e-04 8.325e-04 8.733e-04 8.745e-04 9.819e-04 1.032e-03 1.050e-03 1.106e-03 1.137e-03
 index/take-along-grad-bf16-1M-by-3	alloc_words	exact	311
 index/take-along-grad-bf16-1M-by-3	wall_time	batch=1	n=20	1.354e-02	1.342e-02 1.349e-02 1.349e-02 1.349e-02 1.351e-02 1.351e-02 1.351e-02 1.353e-02 1.353e-02 1.354e-02 1.354e-02 1.355e-02 1.356e-02 1.361e-02 1.363e-02 1.365e-02 1.365e-02 1.366e-02 1.372e-02 1.375e-02
-index/take-along-grad-bf16-256K-by-64	alloc_words	exact	311
-index/take-along-grad-bf16-256K-by-64	wall_time	batch=1	n=20	1.063e-01	1.049e-01 1.053e-01 1.053e-01 1.056e-01 1.058e-01 1.059e-01 1.062e-01 1.062e-01 1.062e-01 1.063e-01 1.063e-01 1.066e-01 1.066e-01 1.067e-01 1.067e-01 1.069e-01 1.076e-01 1.077e-01 1.093e-01 1.095e-01
+index/take-along-grad-bf16-256K-by-64	alloc_words	exact	314
+index/take-along-grad-bf16-256K-by-64	wall_time	batch=1	n=20	5.006e-02	4.450e-02 4.471e-02 4.570e-02 4.731e-02 4.867e-02 4.874e-02 4.913e-02 4.919e-02 4.933e-02 4.976e-02 5.035e-02 5.087e-02 5.155e-02 5.159e-02 5.175e-02 5.190e-02 5.263e-02 5.287e-02 5.740e-02 5.822e-02
 index/take-bit-1M-of-4	alloc_words	exact	102
 index/take-bit-1M-of-4	wall_time	batch=256	n=20	3.052e-05	3.019e-05 3.026e-05 3.027e-05 3.027e-05 3.028e-05 3.028e-05 3.030e-05 3.034e-05 3.042e-05 3.051e-05 3.052e-05 3.053e-05 3.068e-05 3.072e-05 3.074e-05 3.081e-05 3.148e-05 3.441e-05 3.601e-05 3.639e-05
 index/take-bit-rows-512Kx2-of-1K	alloc_words	exact	163

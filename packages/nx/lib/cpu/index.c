@@ -1910,6 +1910,66 @@ static int64_t slices(scatter *c, const int64_t *us, int r, intnat axis,
   return rows * c->pieces;
 }
 
+/* Flat targets
+
+   Where every update has its own position, and the destination, into, the
+   positions and the updates lie in C order, the scatter is the 1-d one of
+   the updates in C order into the destination's elements, each update at
+   its target's flat position, (o·dim + p)·inner + i for its position p,
+   its index o before the axis and i after it. A target's updates are
+   those of one slice, whose C order the flat one keeps. So the slices'
+   updates sort together by target (Sorted scatters), where they would
+   otherwise each sort their own or walk every update for a part of the
+   targets: the gradient of a take along axis 0 of [256K, 64] bfloat16
+   took 128 ms so and 50 flat (mochi, 2026-12-20). The flat positions take
+   a word an update. */
+
+typedef struct {
+  const int64_t *x; /* the positions */
+  int64_t *flat;
+  int64_t m, inner;
+  uint64_t dim;
+} flattening;
+
+/* The flat positions of rows [lo, hi) of [inner] updates, a row being the
+   updates of one index before and along the axis; -1 for a position
+   outside the axis. */
+static void flat_units(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)worker;
+  const flattening *f = ctx;
+  int64_t inner = f->inner;
+  for (int64_t row = lo; row < hi; row++) {
+    int64_t o = row / f->m;
+    const int64_t *x = f->x + row * inner;
+    int64_t *y = f->flat + row * inner;
+    for (int64_t i = 0; i < inner; i++) {
+      uint64_t p = (uint64_t)x[i];
+      y[i] = p < f->dim ? (o * (int64_t)f->dim + (int64_t)p) * inner + i : -1;
+    }
+  }
+}
+
+/* The updates [us] of rank [r] after [axis] where the scatter of [a]
+   scatters flat, 0 otherwise: several, of many updates of a byte or more,
+   all four operands in C order, and a narrow float's slices at least the
+   [threads]. Fewer slices of a narrow float part their targets and sort
+   each part (Narrow sums), where flat they would widen every target: a
+   take along axis 0's gradient of [1M, 3] bfloat16 took 8.2-8.9 ms so and
+   9.2-10.4 flat (mochi, 2026-12-20). */
+static int64_t flat_inner(const nx_array *a, int r, intnat axis,
+                          const int64_t *us, int64_t updates, int narrow,
+                          int threads) {
+  int64_t inner = 1;
+  for (int i = (int)axis + 1; i < r; i++) inner *= us[i];
+  int ordered = 1;
+  for (int k = 0; k < 4; k++) ordered &= (a[k].flags & NX_CONTIGUOUS) != 0;
+  int64_t slices = updates / us[axis];
+  return inner > 1 && updates >= PART_UPDATES && a[0].bits >= 8 &&
+                 ordered && (!narrow || slices >= threads)
+             ? inner
+             : 0;
+}
+
 /* Copies into to the destination, unless the two are one array. */
 static void copy_into(const nx_array *a, int64_t total) {
   if (total == 0 || a[1].alias) return;
@@ -1954,22 +2014,54 @@ value nx_cpu_scatter(value vcombine, value vaxis, value vd, value vinto,
     nx_done(4, a);
     CAMLreturn(Val_int(NX_OK));
   }
-  scatter c = {.a = a,
+  /* Flat targets: [f] views the operands as 1-d, the positions flat. */
+  nx_array f[4];
+  memcpy(f, a, sizeof f);
+  int narrow = combine == NX_COMBINE_ADD && is_narrow(dt);
+  int64_t bytes = updates * (8 + a[3].bits / 8 + a[0].bits / 8);
+  double cost = updates_cost(updates);
+  int threads = nx_cpu_threads(bytes, cost);
+  int64_t *flat = NULL,
+          inner = flat_inner(a, r, axis, us, updates, narrow, threads);
+  if (inner > 0) {
+    flat = malloc((size_t)updates * sizeof *flat);
+    if (flat == NULL) {
+      nx_cpu_reacquire(released);
+      nx_done(4, a);
+      caml_raise_out_of_memory();
+    }
+    flattening fl = {.x = (const int64_t *)a[2].base + a[2].offset,
+                     .flat = flat,
+                     .m = us[axis],
+                     .inner = inner,
+                     .dim = (uint64_t)ys[axis]};
+    nx_cpu_job(updates / inner, updates * 16, (double)updates * 16,
+               flat_units, &fl);
+    for (int k = 0; k < 4; k++) {
+      f[k].rank = 1;
+      f[k].dim[0] = k < 2 ? total : updates;
+      f[k].dim[1] = 1;
+    }
+    f[2].base = (uint8_t *)flat;
+    f[2].offset = 0;
+    ys[0] = total;
+    us[0] = updates;
+    r = 1;
+    axis = 0;
+  }
+  scatter c = {.a = f,
                .run = run_of(combine, dt),
                .dt = dt,
                .combine = combine,
                .m = us[axis],
-               .ia = a[2].dim[r + axis],
-               .ua = a[3].dim[r + axis],
-               .da = a[0].dim[r + axis],
-               .ta = a[1].dim[r + axis],
+               .ia = f[2].dim[r + axis],
+               .ua = f[3].dim[r + axis],
+               .da = f[0].dim[r + axis],
+               .ta = f[1].dim[r + axis],
                .dim = (uint64_t)ys[axis],
-               .narrow = combine == NX_COMBINE_ADD && is_narrow(dt)};
+               .narrow = narrow};
   static const int64_t unread[NX_MAX_RANK];
   int64_t units = slices(&c, us, r, axis, unread);
-  int64_t bytes = updates * (8 + a[3].bits / 8 + a[0].bits / 8);
-  double cost = updates_cost(updates);
-  int threads = nx_cpu_threads(bytes, cost);
   /* Fewer units than threads, over many updates, or any for a narrow
      float's sums. Where the result is the same in any order of the updates
      and the targets are few, each thread folds its shares into targets of
@@ -1986,9 +2078,9 @@ value nx_cpu_scatter(value vcombine, value vaxis, value vd, value vinto,
   int rows = long_runs && c.narrow && c.len > 1 && c.si == 0;
   int own = long_runs && !rows && owns(&c, total, updates, threads);
   int64_t width = c.len < UNIT_ROW ? c.len : UNIT_ROW;
-  int64_t tw = c.narrow ? 4 : width * a[0].bits / 8;
+  int64_t tw = c.narrow ? 4 : width * f[0].bits / 8;
   int sort = long_runs && !rows && !own && (one_slice(&c) || c.si == 0) &&
-             a[0].bits >= 8 &&
+             f[0].bits >= 8 &&
              (!c.narrow || (int64_t)c.dim <= WIDE_TARGETS * c.m);
   int64_t least = tw < BIN_LINE ? tw : BIN_LINE;
   c.few = sort && (int64_t)c.dim * least < FEWEST_BINS * BIN_LINE;
@@ -1997,9 +2089,9 @@ value nx_cpu_scatter(value vcombine, value vaxis, value vd, value vinto,
     c.parts = (threads + units - 1) / units;
   /* Into's steps may part the loop's axes further; a row of one slice, or
      of positions stepping 0, stays one. */
-  if (sort) units = slices(&c, us, r, axis, a[1].dim + r);
+  if (sort) units = slices(&c, us, r, axis, f[1].dim + r);
   if ((uint64_t)c.parts > c.dim) c.parts = (int64_t)c.dim;
-  if (!sort) copy_into(a, total);
+  if (!sort) copy_into(f, total);
   /* A worker's scratch for a narrow float's sums: three rows of floats,
      then two words for each of its unit's positions and two for their
      sort; a row's sort keeps those words once, and a word more for each
@@ -2019,7 +2111,7 @@ value nx_cpu_scatter(value vcombine, value vaxis, value vd, value vinto,
     ok = c.order != NULL;
   }
   if (sort) {
-    c.w = a[0].bits / 8;
+    c.w = f[0].bits / 8;
     int64_t e = entry_bytes(&c);
     c.shift = bin_shift(c.dim, tw, threads);
     c.bins = (int64_t)((c.dim - 1) >> c.shift) + 1;
@@ -2045,6 +2137,7 @@ value nx_cpu_scatter(value vcombine, value vaxis, value vd, value vinto,
   else
     nx_cpu_job(jobs, bytes, per * (double)bytes, scatter_units, &c);
 done:
+  free(flat);
   free(c.sums);
   free(c.order);
   free(c.at);
