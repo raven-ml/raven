@@ -218,17 +218,18 @@ typedef void (*nx_cpu_lane_tile)(const void *a, int64_t lda, int64_t a_k,
 typedef void (*nx_cpu_gemv)(int64_t m, int64_t k, const void *a, int64_t lda,
                             const void *x, void *y);
 
-/* The float4 codes along k that MXFP4 scales as one block: a run. */
-#define NX_CPU_F4_RUN 32
+/* The codes along k that one scale takes as a block, as MXFP4's and
+   Q8_0's: a run. */
+#define NX_CPU_RUN 32
 
-/* A float4 stage sets, for each of [lines] lines of NX_CPU_F4_RUN·[runs]
-   float4 codes, two a byte from its low bits, line l's first at
-   codes + l·sl, element u of line l at y + (u·du + l·dl)·w to the code's
-   value times its run's scale, rounded once in acc: run r of line l's at
-   s + (r·lines + l)·w. */
-typedef void (*nx_cpu_f4)(const uint8_t *codes, int64_t sl, int64_t lines,
-                          int64_t runs, const void *s, void *y, int64_t du,
-                          int64_t dl);
+/* A stage of scaled runs sets, for each of [lines] lines of
+   NX_CPU_RUN·[runs] codes of [code], float4 two a byte from its low bits
+   or int8, line l's run r at codes + l·sl + r·sr bytes, element u of line
+   l at y + (u·du + l·dl)·w to the code's value times its run's scale,
+   rounded once in acc: run r of line l's at s + (r·lines + l)·w. */
+typedef void (*nx_cpu_runs)(int code, const uint8_t *codes, int64_t sl,
+                            int64_t sr, int64_t lines, int64_t runs,
+                            const void *s, void *y, int64_t du, int64_t dl);
 
 /* A quads dot sets y[i·ldy + c], for each of 2 rows i of a, at a + i·lda,
    and 4 columns c of b, at b + c·ldb, to the sum of the products of the
@@ -367,9 +368,9 @@ typedef struct {
   nx_cpu_axpy axpy[NX_DTYPE_COUNT];
   nx_cpu_lane_tile tile[NX_DTYPE_COUNT];
   nx_cpu_gemv gemv[NX_DTYPE_COUNT];
-  /* f4[acc] stages a scaled operand's float4 codes adjacent along k
-     (gemm.c, stage_f4), in acc float32 or float64. */
-  nx_cpu_f4 f4[NX_DTYPE_COUNT];
+  /* runs[acc] stages a scaled operand's runs of codes along k (gemm.c,
+     stage_runs), in acc float32 or float64. */
+  nx_cpu_runs runs[NX_DTYPE_COUNT];
 } nx_cpu_target;
 
 /* The tables, each set when nx.cpu initialises on a host that runs it, by

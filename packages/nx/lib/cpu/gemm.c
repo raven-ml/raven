@@ -140,10 +140,10 @@ static int64_t engines(nx_cpu_micro k) {
 
 /* Staging */
 
-/* The lines and the scales a call of the target's float4 stage takes at
-   most. */
-#define F4_LINES 16
-#define F4_SCALES 256
+/* The lines and the scales a call of the target's stage of scaled runs
+   takes at most. */
+#define RUN_LINES 16
+#define RUN_SCALES 256
 
 /* The position among [s]'s scales of line [l]'s block, the lines along
    [across] from the element [c]. */
@@ -155,10 +155,10 @@ static int64_t line_at(const scale *s, const int64_t *c, int across,
   return at;
 }
 
-/* stage_f4's lines in acc's type [T], each code from [from] along k:
-   each of [lines] lines of [len] codes, [sl] apart from [first] and [sk]
-   apart along k, into dst [du] apart along k and [dl] apart across
-   lines, each run of NX_CPU_F4_RUN codes through its 16 values times
+/* stage_runs's float4 lines in acc's type [T], each code from [from]
+   along k: each of [lines] lines of [len] codes, [sl] apart from [first]
+   and [sk] apart along k, into dst [du] apart along k and [dl] apart
+   across lines, each run of NX_CPU_RUN codes through its 16 values times
    the run's scale. */
 #define F4_EACH(T)                                                         \
   do {                                                                     \
@@ -168,11 +168,10 @@ static int64_t line_at(const scale *s, const int64_t *c, int across,
       base[u] = (T)nx_e2m1fn_to_float((uint8_t)u);                         \
     for (int64_t l = 0; l < lines; l++) {                                  \
       int64_t at = line_at(s, c, across, l), line = first + l * sl;        \
-      for (int64_t u0 = from; u0 < len; u0 += NX_CPU_F4_RUN) {             \
+      for (int64_t u0 = from; u0 < len; u0 += NX_CPU_RUN) {                \
         T sv = v[at + tk[u0]];                                             \
         for (int u = 0; u < 16; u++) tab[u] = base[u] * sv;                \
-        for (int64_t u = u0; u < u0 + min64(NX_CPU_F4_RUN, len - u0);      \
-             u++) {                                                        \
+        for (int64_t u = u0; u < u0 + min64(NX_CPU_RUN, len - u0); u++) {  \
           int64_t xi = line + u * sk;                                      \
           d[u * du + l * dl] = tab[(codes[xi >> 1] >> ((xi & 1) * 4)) & 15]; \
         }                                                                  \
@@ -181,56 +180,71 @@ static int64_t line_at(const scale *s, const int64_t *c, int across,
   } while (0)
 
 /* The scales of runs [r0, r0 + nr) of lines [l0, l0 + nl) into [sv], run
-   r of line l at sv[r·nl + l], as the target's float4 stage reads them. */
-#define F4_GATHER(T)                                                       \
+   r of line l at sv[r·nl + l], as the target's stage of scaled runs reads
+   them. */
+#define RUN_GATHER(T)                                                      \
   do {                                                                     \
     const T *v = (const T *)s->v;                                          \
     T *g = (T *)sv;                                                        \
     for (int64_t l = 0; l < nl; l++) {                                     \
       int64_t at = line_at(s, c, across, l0 + l);                          \
       for (int64_t r = 0; r < nr; r++)                                     \
-        g[r * nl + l] = v[at + tk[(r0 + r) * NX_CPU_F4_RUN]];              \
+        g[r * nl + l] = v[at + tk[(r0 + r) * NX_CPU_RUN]];                 \
     }                                                                      \
   } while (0)
 
-/* Stages operand [o]'s block as stage_at does where it is float4 and its
-   block along k starts a run of its scale's, [run] a multiple of
-   NX_CPU_F4_RUN, so each run of NX_CPU_F4_RUN codes takes one scale: 1
-   if it did. The bits are stage_at's: each code's value times its scale,
-   rounded once. Codes adjacent along k, each line from a byte's first, go
-   a whole run at a time through the target's float4 stage; others, and a
-   last run of fewer codes, one at a time. */
-static int stage_f4(const problem *p, int o, const int64_t *c, int x0,
-                    int x1, int64_t n0, int64_t n1, uint8_t *dst,
-                    int64_t pitch) {
+/* Stages operand [o]'s block as stage_at does where its codes are float4
+   or int8 and its block along k starts a run of its scale's, [run] a
+   multiple of NX_CPU_RUN, so each run of NX_CPU_RUN codes takes one scale:
+   1 if it did. The bits are stage_at's: each code's value times its scale,
+   rounded once. Codes adjacent along k, or in runs of NX_CPU_RUN a step
+   apart as a Q8_0 weight's quants lie between their scales, each line from
+   a byte's first, go a whole run at a time through the target's stage of
+   scaled runs; others, and a last run of fewer codes, go one at a time
+   where they are float4 and through stage_at's own path where int8. */
+static int stage_runs(const problem *p, int o, const int64_t *c, int x0,
+                      int x1, int64_t n0, int64_t n1, uint8_t *dst,
+                      int64_t pitch) {
   const operand *q = &p->op[o];
   const scale *s = q->s;
-  if (q->x->dtype != NX_FLOAT4_E2M1FN || (x0 != CON && x1 != CON) ||
-      s->run % NX_CPU_F4_RUN || c[CON] % NX_CPU_F4_RUN)
+  const spans *sp = q->sp[CON];
+  int code = q->x->dtype, f4 = code == NX_FLOAT4_E2M1FN, bits = f4 ? 4 : 8;
+  if ((!f4 && code != NX_INT8) || (x0 != CON && x1 != CON) || q->ex ||
+      s->run % NX_CPU_RUN || c[CON] % NX_CPU_RUN)
     return 0;
   int along = x0 == CON, across = along ? x1 : x0;
   int64_t len = along ? n0 : n1, lines = along ? n1 : n0;
   int64_t du = along ? 1 : pitch, dl = along ? pitch : 1;
   int64_t first = pos(p, o, c[BATCH], c[ROW], c[COL], c[CON]);
-  int64_t sk = q->st[CON], sl = q->st[across], w = p->w, from = 0;
+  int64_t sk = step_of(q, CON), sl = q->st[across], sr = NX_CPU_RUN;
+  if (sp)
+    sr = sp->n == 2 && sp->extent[1] == NX_CPU_RUN &&
+                 (q->skip[CON] + c[CON]) % NX_CPU_RUN == 0
+             ? sp->stride[0]
+             : 0;
+  int whole = sk == 1 && sr && first * bits % 8 == 0 && sl * bits % 8 == 0 &&
+              sr * bits % 8 == 0;
+  if (q->sp[across] || ((sp || !f4) && !(whole && len % NX_CPU_RUN == 0)))
+    return 0;
+  int64_t w = p->w, from = 0;
   const uint8_t *codes = q->x->base;
   const int64_t *tk = s->t[CON] + c[CON];
-  if (sk == 1 && first % 2 == 0 && sl % 2 == 0) {
-    nx_cpu_f4 f4 = nx_cpu_table->f4[p->acc];
-    int64_t runs = len / NX_CPU_F4_RUN;
-    _Alignas(32) uint8_t sv[F4_SCALES * sizeof(double)];
+  if (whole) {
+    nx_cpu_runs stage = nx_cpu_table->runs[p->acc];
+    int64_t runs = len / NX_CPU_RUN;
+    _Alignas(32) uint8_t sv[RUN_SCALES * sizeof(double)];
     for (int64_t l0 = 0, nl; l0 < lines; l0 += nl) {
-      nl = min64(F4_LINES, lines - l0);
+      nl = min64(RUN_LINES, lines - l0);
       for (int64_t r0 = 0, nr; r0 < runs; r0 += nr) {
-        nr = min64(F4_SCALES / nl, runs - r0);
-        if (p->acc == NX_FLOAT32) F4_GATHER(float);
-        else F4_GATHER(double);
-        f4(codes + (first + l0 * sl) / 2 + r0 * NX_CPU_F4_RUN / 2, sl / 2,
-           nl, nr, sv, dst + (r0 * NX_CPU_F4_RUN * du + l0 * dl) * w, du,
-           dl);
+        nr = min64(RUN_SCALES / nl, runs - r0);
+        if (p->acc == NX_FLOAT32) RUN_GATHER(float);
+        else RUN_GATHER(double);
+        stage(code, codes + (first + l0 * sl + r0 * sr) * bits / 8,
+              sl * bits / 8, sr * bits / 8, nl, nr, sv,
+              dst + (r0 * NX_CPU_RUN * du + l0 * dl) * w, du, dl);
       }
     }
-    from = runs * NX_CPU_F4_RUN;
+    from = runs * NX_CPU_RUN;
   }
   if (from == len) return 1;
   if (p->acc == NX_FLOAT32) F4_EACH(float);
@@ -269,10 +283,9 @@ static void stage_at(const problem *p, int o, int64_t e, int64_t i,
                      int64_t n1, uint8_t *dst, int64_t pitch) {
   const operand *q = &p->op[o];
   const int64_t c[4] = {e, i, j, k};
+  if (q->s && stage_runs(p, o, c, x0, x1, n0, n1, dst, pitch)) return;
   if (q->sp[x0] || q->sp[x1] || q->ex)
     nx_gemm_pack_at(p, NULL, o, c, x0, x1, n0, n1, dst, pitch);
-  else if (q->s && stage_f4(p, o, c, x0, x1, n0, n1, dst, pitch))
-    return;
   else
     stage_acc(p, o, pos(p, o, e, i, j, k), q->st[x0], q->st[x1], n0, n1,
               dst, pitch);

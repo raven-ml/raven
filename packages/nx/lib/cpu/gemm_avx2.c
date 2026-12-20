@@ -567,15 +567,16 @@ TILE(tile_f32, float, 8, tile8_r1_f32, tile8_r2_f32, tile8_r3_f32,
 TILE(tile_f64, double, 4, tile4_r1_f64, tile4_r2_f64, tile4_r3_f64,
      tile4_r4_f64, narrow_f64)
 
-/* cpu.h's float4 stage, 8 codes a vector: each code's magnitude, its low
-   three bits, by VPERMPS from the 8 magnitudes, its sign bit moved to
-   the float's, then times its scale, rounded once as the element's rule
-   rounds it. A line's 4 bytes, broadcast and shifted 4 bits more a
-   vector lane, give its 8 codes; where the lines lie adjacent in y, 8
-   lines' 4 bytes, one a lane, give the 8 lines' codes of a step of k,
-   then of the next as they shift 4 bits. On fudge a token through a
-   4096 × 4096 MXFP4 weight took 0.55 ms staged through the portable
-   stage, 0.32 so. */
+/* cpu.h's stage of scaled runs, 8 codes a vector, each then times its
+   scale, rounded once as the element's rule rounds it. A float4 code's
+   magnitude, its low three bits, comes by VPERMPS from the 8 magnitudes,
+   its sign bit moved to the float's; an int8 code is sign-extended and
+   converted. A line's 8 codes are its 4 bytes broadcast and shifted 4 bits
+   more a vector lane, or its 8 bytes widened; where the lines lie adjacent
+   in y, 8 lines' 4 bytes, one a lane, give the 8 lines' codes of a step of
+   k, then of the next as they shift a code's bits. On fudge a token
+   through a 4096 × 4096 MXFP4 weight took 0.55 ms staged through the
+   portable stage, 0.32 so. */
 static inline __m256 e2m1x8(__m256i x) {
   const __m256 mag = _mm256_setr_ps(
       nx_e2m1fn_to_float(0), nx_e2m1fn_to_float(1), nx_e2m1fn_to_float(2),
@@ -591,6 +592,23 @@ static inline uint32_t word_at(const uint8_t *b) {
   uint32_t x;
   memcpy(&x, b, sizeof x);
   return x;
+}
+
+/* Each lane's low int8 code, as a float. */
+static inline __m256 low_i8(__m256i x) {
+  return _mm256_cvtepi32_ps(_mm256_srai_epi32(_mm256_slli_epi32(x, 24), 24));
+}
+
+/* A line's [q]th 8 codes from its run's first byte [b]. */
+static inline __m256 eight_f4(const uint8_t *b, int q) {
+  const __m256i shifts = _mm256_setr_epi32(0, 4, 8, 12, 16, 20, 24, 28);
+  return e2m1x8(
+      _mm256_srlv_epi32(_mm256_set1_epi32((int)word_at(b + 4 * q)), shifts));
+}
+
+static inline __m256 eight_i8(const uint8_t *b, int q) {
+  __m128i x = _mm_loadl_epi64((const __m128i *)(const void *)(b + 8 * q));
+  return _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(x));
 }
 
 /* A vector of 8 scales in acc, and [y]'s 8 elements set to the values
@@ -618,18 +636,16 @@ static inline void put64(double *y, __m256 v, scales64 s) {
   _mm256_storeu_pd(y + 4, _mm256_mul_pd(hi, s.hi));
 }
 
-#define F4(name, T, S, BCAST, LOADS, PUT)                                     \
-  static void name(const uint8_t *codes, int64_t sl, int64_t lines,          \
-                   int64_t runs, const void *vs, void *vy, int64_t du,       \
-                   int64_t dl) {                                             \
-    const T *s = vs;                                                         \
-    T *y = vy;                                                               \
+/* The stage's lines of codes of [BITS], each lane's low code by LOW and
+   a line's 8 by EIGHT. */
+#define RUNS_OF(T, S, BCAST, LOADS, PUT, BITS, LOW, EIGHT)                   \
+  do {                                                                       \
     int64_t l = 0;                                                           \
     for (; dl == 1 && l + 8 <= lines; l += 8)                                \
       for (int64_t r = 0; r < runs; r++) {                                   \
         S sc = LOADS(s + r * lines + l);                                     \
-        const uint8_t *b = codes + l * sl + r * (NX_CPU_F4_RUN / 2);         \
-        for (int q = 0; q < NX_CPU_F4_RUN / 8; q++) {                        \
+        const uint8_t *b = codes + l * sl + r * sr;                          \
+        for (int q = 0; q < NX_CPU_RUN * (BITS) / 32; q++) {                 \
           __m256i x = _mm256_setr_epi32(                                     \
               (int)word_at(b + 4 * q), (int)word_at(b + sl + 4 * q),         \
               (int)word_at(b + 2 * sl + 4 * q),                              \
@@ -638,34 +654,43 @@ static inline void put64(double *y, __m256 v, scales64 s) {
               (int)word_at(b + 5 * sl + 4 * q),                              \
               (int)word_at(b + 6 * sl + 4 * q),                              \
               (int)word_at(b + 7 * sl + 4 * q));                             \
-          for (int t = 0; t < 8; t++) {                                      \
-            PUT(y + (r * NX_CPU_F4_RUN + q * 8 + t) * du + l, e2m1x8(x),     \
-                sc);                                                         \
-            x = _mm256_srli_epi32(x, 4);                                     \
+          for (int t = 0; t < 32 / (BITS); t++) {                            \
+            PUT(y + (r * NX_CPU_RUN + q * (32 / (BITS)) + t) * du + l,       \
+                LOW(x), sc);                                                 \
+            x = _mm256_srli_epi32(x, BITS);                                  \
           }                                                                  \
         }                                                                    \
       }                                                                      \
-    const __m256i shifts = _mm256_setr_epi32(0, 4, 8, 12, 16, 20, 24, 28);  \
     _Alignas(32) T tmp[8];                                                   \
     for (; l < lines; l++)                                                   \
       for (int64_t r = 0; r < runs; r++) {                                   \
         S sc = BCAST(s + r * lines + l);                                     \
-        const uint8_t *b = codes + l * sl + r * (NX_CPU_F4_RUN / 2);         \
-        for (int q = 0; q < NX_CPU_F4_RUN / 8; q++) {                        \
-          __m256i x = _mm256_srlv_epi32(                                     \
-              _mm256_set1_epi32((int)word_at(b + 4 * q)), shifts);           \
-          T *d = y + (r * NX_CPU_F4_RUN + q * 8) * du + l * dl;              \
+        const uint8_t *b = codes + l * sl + r * sr;                          \
+        for (int q = 0; q < NX_CPU_RUN / 8; q++) {                           \
+          T *d = y + (r * NX_CPU_RUN + q * 8) * du + l * dl;                 \
           if (du == 1) {                                                     \
-            PUT(d, e2m1x8(x), sc);                                           \
+            PUT(d, EIGHT(b, q), sc);                                         \
             continue;                                                        \
           }                                                                  \
-          PUT(tmp, e2m1x8(x), sc);                                           \
+          PUT(tmp, EIGHT(b, q), sc);                                         \
           for (int i = 0; i < 8; i++) d[i * du] = tmp[i];                    \
         }                                                                    \
       }                                                                      \
+  } while (0)
+
+#define RUNS(name, T, S, BCAST, LOADS, PUT)                                   \
+  static void name(int code, const uint8_t *codes, int64_t sl, int64_t sr,   \
+                   int64_t lines, int64_t runs, const void *vs, void *vy,    \
+                   int64_t du, int64_t dl) {                                 \
+    const T *s = vs;                                                         \
+    T *y = vy;                                                               \
+    if (code == NX_INT8)                                                     \
+      RUNS_OF(T, S, BCAST, LOADS, PUT, 8, low_i8, eight_i8);                 \
+    else                                                                     \
+      RUNS_OF(T, S, BCAST, LOADS, PUT, 4, e2m1x8, eight_f4);                 \
   }
-F4(f4_f32, float, scales32, bcast32, load32, put32)
-F4(f4_f64, double, scales64, bcast64, load64, put64)
+RUNS(runs_f32, float, scales32, bcast32, load32, put32)
+RUNS(runs_f64, double, scales64, bcast64, load64, put64)
 
 /* The rows of a block of a (cpu.h's mc). */
 #define MC 96
@@ -723,8 +748,8 @@ void nx_cpu_set_avx2(nx_cpu_target *t) {
   t->tile[NX_FLOAT64] = tile_f64;
   t->gemv[NX_FLOAT32] = gemv_f32;
   t->gemv[NX_FLOAT64] = gemv_f64;
-  t->f4[NX_FLOAT32] = f4_f32;
-  t->f4[NX_FLOAT64] = f4_f64;
+  t->runs[NX_FLOAT32] = runs_f32;
+  t->runs[NX_FLOAT64] = runs_f64;
   t->gemm[NX_INT8] = t->gemm[NX_UINT8] = integers(kernel_u8, 32, SPEED8);
   t->gemm[NX_INT16] = t->gemm[NX_UINT16] = integers(kernel_u16, 32, SPEED16);
   t->gemm[NX_INT32] = t->gemm[NX_UINT32] = integers(kernel_u32, 16, SPEED32I);

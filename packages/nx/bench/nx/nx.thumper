@@ -911,6 +911,7 @@ fft/rfft-1M-f32	wall_time	batch=1	n=20	5.033e-03	4.933e-03 4.950e-03 4.962e-03 4
 # forced: blessed attention/decode-f32-64x8x4096x64 attention/paged-bf16-rows-64x131072 under load 18.3 on 14 cores
 # forced: blessed conv/conv-f32-8x56x56x64-3x3-to-3 quant/q8_0-gemv-4096 quant/q8_0-gemv-4096-f64 under load 12.2 on 14 cores
 # forced: blessed quant/q6_k-gemv-4096 under load 8.1 on 14 cores
+# forced: blessed quant/q8_0-gemv-4096 quant/q8_0-gemv-4096-f64 under load 7.0 on 14 cores
 
 attention/decode-f32-64x8x4096x64	alloc_words	exact	843
 attention/decode-f32-64x8x4096x64	wall_time	batch=32	n=20	2.042e-04	1.445e-04 1.537e-04 1.539e-04 1.721e-04 1.768e-04 1.817e-04 1.952e-04 1.959e-04 2.020e-04 2.026e-04 2.057e-04 2.125e-04 2.139e-04 2.141e-04 2.196e-04 2.215e-04 2.283e-04 2.310e-04 2.418e-04 2.740e-04
@@ -1392,9 +1393,9 @@ quant/q4_k-gemv-4096	wall_time	batch=1	n=20	9.786e-03	9.049e-03 9.229e-03 9.278e
 quant/q6_k-gemv-4096	alloc_words	exact	3606
 quant/q6_k-gemv-4096	wall_time	batch=1	n=20	4.143e-03	4.024e-03 4.029e-03 4.038e-03 4.049e-03 4.055e-03 4.067e-03 4.075e-03 4.113e-03 4.123e-03 4.128e-03 4.159e-03 4.162e-03 4.227e-03 4.245e-03 4.367e-03 4.367e-03 4.381e-03 4.787e-03 5.067e-03 1.037e-02
 quant/q8_0-gemv-4096	alloc_words	exact	1491
-quant/q8_0-gemv-4096	wall_time	batch=1	n=20	6.540e-04	5.929e-04 5.932e-04 5.971e-04 5.980e-04 6.025e-04 6.300e-04 6.316e-04 6.363e-04 6.437e-04 6.494e-04 6.586e-04 7.728e-04 7.743e-04 7.838e-04 7.948e-04 7.953e-04 8.241e-04 9.342e-04 9.572e-04 1.152e-03
+quant/q8_0-gemv-4096	wall_time	batch=16	n=20	4.335e-04	4.288e-04 4.296e-04 4.301e-04 4.303e-04 4.308e-04 4.322e-04 4.323e-04 4.324e-04 4.331e-04 4.335e-04 4.336e-04 4.343e-04 4.377e-04 4.381e-04 4.385e-04 4.387e-04 4.424e-04 4.457e-04 4.551e-04 4.993e-04
 quant/q8_0-gemv-4096-f64	alloc_words	exact	1491
-quant/q8_0-gemv-4096-f64	wall_time	batch=1	n=20	8.259e-04	8.083e-04 8.121e-04 8.129e-04 8.130e-04 8.138e-04 8.153e-04 8.215e-04 8.240e-04 8.247e-04 8.253e-04 8.266e-04 8.281e-04 8.377e-04 8.410e-04 8.518e-04 8.781e-04 9.207e-04 9.734e-04 1.109e-03 1.202e-03
+quant/q8_0-gemv-4096-f64	wall_time	batch=16	n=20	5.918e-04	5.742e-04 5.769e-04 5.770e-04 5.783e-04 5.798e-04 5.801e-04 5.801e-04 5.811e-04 5.900e-04 5.916e-04 5.920e-04 5.920e-04 5.943e-04 5.968e-04 6.046e-04 6.483e-04 6.573e-04 6.671e-04 6.812e-04 6.872e-04
 ragged/groups-text-1M-of-5B-100-values	alloc_words	exact	3303
 ragged/groups-text-1M-of-5B-100-values	wall_time	batch=1	n=20	2.528e-03	1.985e-03 2.050e-03 2.129e-03 2.190e-03 2.343e-03 2.345e-03 2.372e-03 2.499e-03 2.499e-03 2.517e-03 2.539e-03 2.543e-03 2.573e-03 2.617e-03 2.671e-03 2.726e-03 2.745e-03 2.777e-03 2.984e-03 3.890e-03
 ragged/groups-text-64-of-64KiB-one-prefix	alloc_words	exact	49039

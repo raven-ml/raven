@@ -109,21 +109,27 @@
     }                                                                       \
   }
 
-/* cpu.h's float4 stage: each run through a table of its 16 values times
-   its scale, a byte's two codes at once. */
-#define F4(name, T)                                                          \
-  static void name(const uint8_t *codes, int64_t sl, int64_t lines,         \
-                   int64_t runs, const void *vs, void *vy, int64_t du,      \
-                   int64_t dl) {                                            \
+/* cpu.h's stage of scaled runs: an int8 run each code times its scale, a
+   float4 one through a table of its 16 values times its scale, a byte's
+   two codes at once. */
+#define RUNS(name, T)                                                        \
+  static void name(int code, const uint8_t *codes, int64_t sl, int64_t sr,   \
+                   int64_t lines, int64_t runs, const void *vs, void *vy,    \
+                   int64_t du, int64_t dl) {                                 \
     const T *s = vs;                                                        \
     T base[16], tab[16];                                                    \
     for (int u = 0; u < 16; u++) base[u] = (T)nx_e2m1fn_to_float((uint8_t)u); \
     for (int64_t l = 0; l < lines; l++)                                     \
       for (int64_t r = 0; r < runs; r++) {                                  \
-        const uint8_t *b = codes + l * sl + r * (NX_CPU_F4_RUN / 2);        \
-        T *y = (T *)vy + r * NX_CPU_F4_RUN * du + l * dl;                   \
-        for (int u = 0; u < 16; u++) tab[u] = base[u] * s[r * lines + l];  \
-        for (int h = 0; h < NX_CPU_F4_RUN / 2; h++) {                       \
+        const uint8_t *b = codes + l * sl + r * sr;                         \
+        T *y = (T *)vy + r * NX_CPU_RUN * du + l * dl, sc = s[r * lines + l]; \
+        if (code == NX_INT8) {                                              \
+          for (int u = 0; u < NX_CPU_RUN; u++)                              \
+            y[u * du] = (T)(int8_t)b[u] * sc;                               \
+          continue;                                                         \
+        }                                                                   \
+        for (int u = 0; u < 16; u++) tab[u] = base[u] * sc;                 \
+        for (int h = 0; h < NX_CPU_RUN / 2; h++) {                          \
           y[2 * h * du] = tab[b[h] & 15];                                   \
           y[(2 * h + 1) * du] = tab[b[h] >> 4];                             \
         }                                                                   \
@@ -140,8 +146,8 @@ DOT(dot_f64, double, fma)
 AXPY(axpy_f64, double, fma)
 TILE(tile_f64, double, fma)
 GEMV(gemv_f64, double, fma)
-F4(f4_f32, float)
-F4(f4_f64, double)
+RUNS(runs_f32, float)
+RUNS(runs_f64, double)
 
 /* z + x·y modulo the width of the [T] it is stored in: computed in an
    unsigned type no narrower than int, which C does not promote to int. */
@@ -185,6 +191,6 @@ void nx_cpu_set_gemm(nx_cpu_target *t) {
   t->tile[NX_FLOAT64] = tile_f64;
   t->gemv[NX_FLOAT32] = gemv_f32;
   t->gemv[NX_FLOAT64] = gemv_f64;
-  t->f4[NX_FLOAT32] = f4_f32;
-  t->f4[NX_FLOAT64] = f4_f64;
+  t->runs[NX_FLOAT32] = runs_f32;
+  t->runs[NX_FLOAT64] = runs_f64;
 }
