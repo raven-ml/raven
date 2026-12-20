@@ -626,8 +626,11 @@ int64_t nx_cpu_chunks_at(int64_t bytes, double cost, double thread_bytes,
                          int least);
 
 /* The blocks of [n] items, [least] a block at the fewest, that a job whose
-   unit is a block cuts them into: NX_CPU_BLOCKS a core at most, whatever
-   threads it runs on, so that a faster core claims more of them (job.c). */
+   unit is a block cuts them into: BLOCKS a core of the pool at most
+   (job.c), whatever threads it runs on, so that a faster core claims more
+   of them. Their bounds follow the machine's cores, so a kernel cuts by
+   them only where its result is exact whatever the partition, as unique's
+   numbers in order of first appearance and a stable sort's order are. */
 int64_t nx_cpu_blocks(int64_t n, int64_t least);
 
 /* Boxes (copy.c) */

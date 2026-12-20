@@ -96,7 +96,9 @@ void nx_cpu_job(int64_t total, int64_t bytes, double cost, rig_pool_body body,
    under load, a million rows' float32 sort took 1.37 ms in 14 blocks and
    1.12 in 28, unique of 10K keys 2.29 and 2.01. At 4 a core a block's own
    work, a table over its keys, outgrew the gain: unique of 1000 float16
-   keys took 0.35, 0.36 and 0.41 ms (load 5.5, 2026-12-20). */
+   keys took 0.35, 0.36 and 0.41 ms (load 5.5, 2026-12-20). Below load 4
+   the sort took 0.96-0.99 ms in 28 blocks against 0.94-0.95 in 14; from 4
+   to 5.4, 1.12-1.17 against 1.36-1.43. */
 #define BLOCKS 2
 
 int64_t nx_cpu_blocks(int64_t n, int64_t least) {
