@@ -741,6 +741,34 @@ let around_a_loop =
         ];
   }
 
+(* The sum over [j] of [x] at [3 - i], which no lane of [j] changes, where a
+   load whose gate never holds is not 1, and elsewhere of other elements, or if
+   [same] of that one again, once what selects it has folded. *)
+let selects_by_no_load ~same opts =
+  let i = range 4 and j = range ~axis:1 4 in
+  let x = buffer 1 16 Int32 and gates = buffer 2 4 Int32 in
+  let got = at gates (Shape.valid j (Ops.lt i (Ops.int 0))) in
+  let here = at x (Ops.sub (Ops.int 3) i) in
+  let other = at x (Ops.add (Ops.mul i (Ops.int 4)) j) in
+  let sum =
+    if same then
+      let never = at gates (Shape.valid i (Ops.lt i (Ops.int 0))) in
+      let again = Ops.where (Ops.ne never (i32 1)) here (at x i) in
+      Ops.where (Ops.ne (at gates j) (i32 1)) again here
+    else Ops.where (Ops.ne got (i32 1)) here other
+  in
+  let sum = Ops.reduce sum Op.Add [ j ] in
+  {
+    name =
+      Printf.sprintf "a sum selected by a load of no element%s, %d axes by 2"
+        (if same then ", between equals" else "")
+        (List.length opts);
+    sink =
+      sink ~opts "selects_by_no_load"
+        [ Ops.end_ (Ops.store (at (buffer 0 4 Int32) i) sum) [ i ] ];
+    sizes = Dtype.[ (1, Int32, 16); (2, Int32, 4) ];
+  }
+
 (* A constant stored in every third element. *)
 let constant dt =
   let i = range 5 and x = of_int dt (-3) in
@@ -843,6 +871,11 @@ let kernels =
         (fun dt -> [ repeated dt ~stored:false; repeated dt ~stored:true ])
         Dtype.[ Float32; Float64; Float16; Int32 ];
       [ trips_by_a_float; around_a_loop ];
+      List.concat_map
+        (fun same ->
+          List.map (selects_by_no_load ~same)
+            [ []; [ upcast 1 2 ]; [ upcast 1 2; upcast 0 2 ] ])
+        [ false; true ];
       List.map beside_one Dtype.[ Float16; Float32; Int32 ];
       List.map floored Dtype.[ Float16; Float32; Float64; Int32 ];
       [

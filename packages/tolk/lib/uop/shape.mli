@@ -862,8 +862,8 @@ val symbolic_simple : (unit, Ops.t) Ops.Pattern_matcher.t
       and a float [x], [log2 c] correctly rounded ({!Ops.exec_alu}); a 64-bit
       integer packed from two 32-bit halves and unpacked again is the half read;
     - {b selections}: a selection between equal values is that value, and a
-      selection by a constant is the branch it picks, keeping the selection's
-      type;
+      selection by a constant is the branch it picks, each keeping the
+      selection's type and shape;
     - {b bounds}: a less-than or equality comparison, division, remainder,
       variable or {!Op.Special} whose bounds are equal is that constant, and so
       is a range with a constant end and one value; an {!Op.End} or {!Op.Reduce}

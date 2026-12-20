@@ -1023,6 +1023,14 @@ let selections =
           ("int32", Ops.where (Ops.bool true) (Ops.int 0) x, int32 0);
         ]
         folds;
+      (let lanes slot = Shape.param ~shape:[ Int 4 ] slot Dtype.Bool in
+       let wide = Shape.expand a [ Int 4 ] in
+       cases "a selection that folds keeps its shape" ~id
+         [
+           ("between equals", raw Where [ lanes 0; a; a ], wide);
+           ("by a constant", raw Where [ Ops.bool true; a; lanes 1 ], wide);
+         ]
+         folds);
       test "a selection by a padded constant, which is not one value, stays"
         (fun () ->
           let p = Shape.param ~shape:[ Int 6 ] 0 Dtype.Float32

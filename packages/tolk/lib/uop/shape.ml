@@ -2148,11 +2148,19 @@ let pm_data_invalid =
             Some (match src x with _ :: alt :: _ -> alt | _ -> const_v x zero));
       ])
 
+(* [u] in the shape of the selection [w] that it is the value of. Before the
+   operands of an operation are broadcast, the condition or the other branch may
+   have lanes that [u] lacks. *)
+let as_selected w u =
+  if equal_shape (shape u) (shape w) then u else expand u (shape w)
+
 (* A selection by a constant is the branch it picks; a weak constant picked by a
    committed selection is committed to the selection's type. *)
 let fold_const_where gate c0 c1 w =
   let ret = if Value.to_bool (num gate) then c0 else c1 in
-  if is_const ret && weak ret && not (weak w) then ccast ret (dtype w) else ret
+  as_selected w
+    (if is_const ret && weak ret && not (weak w) then ccast ret (dtype w)
+     else ret)
 
 (* A scalar computed from values ordered after effects is computed from the
    values, after the effects: a fold of the computation, such as [x * 0] to [0],
@@ -2497,8 +2505,8 @@ let symbolic_simple =
               (* A selection between equal values is that value, and one by a
                  constant the branch it picks. *)
               rule
-                Upat.(where wild (var "val") (var "val"))
-                (fun m -> Some (m "val"));
+                Upat.(named "w" (where wild (var "val") (var "val")))
+                (fun m -> Some (as_selected (m "w") (m "val")));
               rule
                 Upat.(named "w" (where (cvar "gate") (var "c0") (var "c1")))
                 (fun m ->
