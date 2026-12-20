@@ -153,14 +153,29 @@ let writes k =
   let prg = lazy (compile k.sink) in
   prop k.name ~count:5 (all k.sizes) (fun buffers ->
       let out = Run.on_host (Lazy.force prg) buffers in
-      let after = List.map (fun (slot, a) -> (slot, Array.copy a)) out in
+      let zero : Dtype.value -> Dtype.value = function
+        | `Int _ -> `Int Bigint.zero
+        | `Float _ -> `Float 0.
+        | `Bool _ -> `Bool false
+      in
+      (* Each buffer before and after the run. A program is passed none that its
+         kernel neither reads nor writes. *)
+      let filled (slot, a) =
+        (slot, Array.copy a, Option.value (List.assoc_opt slot out) ~default:a)
+      and empty (slot, a) = (slot, Array.map zero a, a) in
+      let is_empty (slot, _) = not (List.mem_assoc slot buffers) in
+      let runs =
+        List.map filled buffers @ List.map empty (List.filter is_empty out)
+      in
+      let write (slot, i, v) =
+        let _, want, _ = List.find (fun (s, _, _) -> s = slot) runs in
+        want.(i) <- Run.stored v
+      in
+      List.iter write (Interpreter.writes ~buffers k.sink);
       List.iter
-        (fun (slot, i, v) -> (List.assoc slot after).(i) <- Run.stored v)
-        (Interpreter.writes ~buffers k.sink);
-      List.iter2
-        (fun (slot, want) (_, got) ->
+        (fun (slot, want, got) ->
           equal_stored ~msg:(Printf.sprintf "slot %d" slot) want got)
-        after out)
+        runs)
 
 let moves_runs_of_its_frame ((dt, n) as run) =
   let x = Array.init (2 * n) (fun i -> i + 1) in
@@ -410,7 +425,7 @@ let () =
            (Gen.with_pp pp_arrangement arrangement)
            gathers_its_lanes;
          group "a kernel writes what the interpreter computes"
-           (List.map writes (kernels @ chosen));
+           (List.map writes (kernels @ chosen @ folded));
          cases "a kernel reads and writes in its frame"
            ~id:(fun (dt, n) -> Format.asprintf "%d %a" n Dtype.pp dt)
            runs moves_runs_of_its_frame;

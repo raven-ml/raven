@@ -1341,6 +1341,276 @@ let statuses dt n =
     sizes = [ (1, Uint8, n); (2, Uint8, n); (3, dt, n) ];
   }
 
+(* Kernels whose stores read what they write, or of which lanes fold away. *)
+
+let grid ?(rows = 1) width =
+  let i = range rows and j = range ~axis:1 width in
+  (i, j, Ops.O.((i * Ops.int width) + j))
+
+let stored_rows name sizes out value (i, j, place) =
+  let sink =
+    unoptimized name [ Ops.end_ (Ops.store (at out place) value) [ i; j ] ]
+  in
+  { name; sink; sizes }
+
+let nonzero x = Ops.alu x Cmpne [ like x 0 ]
+
+(* A row keeps itself where its flag is 0, and else takes the most of another's
+   elements plus a column's. *)
+let masked_in_place dt width =
+  let ((i, j, place) as rows) = grid width and k = range ~axis:2 64 in
+  let x = buffer 0 width dt in
+  let most = Ops.reduce (at (buffer 1 64 dt) k) Max [ k ] in
+  let updated = Ops.add most (at (buffer 2 width dt) j) in
+  let value = Ops.where (nonzero (at (buffer 3 1 dt) i)) updated (at x place) in
+  stored_rows
+    (Format.asprintf "%d %a masked in place" width Dtype.pp dt)
+    [ (0, dt, width); (1, dt, 64); (2, dt, width); (3, dt, 1) ]
+    x value rows
+
+(* A polynomial of [v] of degree 7. *)
+let polynomial v =
+  let step u k = Ops.add (Ops.mul u v) (like v k) in
+  List.fold_left step v [ 1; 2; 3; 4; 5; 6 ]
+
+(* Each element, read in the loop of a sum, where its row's flag is set. *)
+let summed_in_place dt width =
+  let ((i, j, place) as rows) = grid width and k = range ~axis:2 40 in
+  let x = buffer 0 width dt in
+  let term = Ops.alu (at (buffer 1 40 dt) k) Max [ at x place ] in
+  let sum = Ops.reduce term Add [ k ] in
+  let value = Ops.add sum (polynomial (at (buffer 2 width dt) j)) in
+  let flag = nonzero (at (buffer 3 1 dt) i) in
+  stored_rows
+    (Format.asprintf "%d %a summed in place" width Dtype.pp dt)
+    [ (0, dt, width); (1, dt, 40); (2, dt, width); (3, dt, 1) ]
+    x
+    (Ops.where flag value (like value 7))
+    rows
+
+(* One of three elements reads itself, and the others' lanes fold to 1. *)
+let one_in_place dt =
+  let ((_, j, place) as rows) = grid 3 in
+  let x = buffer 0 3 dt in
+  let sum = Ops.add (at (buffer 1 3 dt) place) (at x place) in
+  let is_one = Ops.alu j Cmpeq [ like j 1 ] in
+  stored_rows
+    (Format.asprintf "one of 3 %a in place" Dtype.pp dt)
+    [ (0, dt, 3); (1, dt, 3) ]
+    x
+    (Ops.where is_one sum (like sum 1))
+    rows
+
+(* Two buffers that take each other's rows where a row's flag is set. *)
+let exchanged dt width =
+  let i, j, place = grid ~rows:2 width in
+  let x = buffer 0 (2 * width) dt and y = buffer 1 (2 * width) dt in
+  let a = Ops.load (at x place) [] and b = Ops.load (at y place) [] in
+  let flag = nonzero (at (buffer 2 2 dt) i) in
+  let store buf v own =
+    Ops.store (at buf place) (Ops.where flag (polynomial v) own)
+  in
+  {
+    name = Format.asprintf "2 rows of %d %a exchanged" width Dtype.pp dt;
+    sink =
+      unoptimized "exchanged"
+        [ Ops.end_ (Ops.group [ store x b a; store y a b ]) [ i; j ] ];
+    sizes = [ (0, dt, 2 * width); (1, dt, 2 * width); (2, dt, 2) ];
+  }
+
+(* Each element at a loaded position, and 0 where that is outside. *)
+let gathered_inside dt n =
+  let ((_, _, place) as rows) = grid n in
+  let k = at (buffer 2 n dt) place in
+  let unsigned = if Dtype.equal dt Int64 then Dtype.Uint64 else Uint32 in
+  let bits = Ops.bitcast k unsigned in
+  let inside = Shape.valid k (Ops.lt bits (like bits 8)) in
+  stored_rows
+    (Format.asprintf "%d elements at %a positions" n Dtype.pp dt)
+    [ (1, Float32, 8); (2, dt, n) ]
+    (buffer 0 n Float32)
+    (at (buffer 1 8 Float32) inside)
+    rows
+
+(* Elements stored in one loop, after which those of another buffer are each
+   stored into themselves or, where [gated], a constant is stored to no place.
+   Nothing is left of the second loop, which alone waits for the first. *)
+let stored_before ?(gated = false) dt n =
+  let i = range n and j = range ~axis:1 n in
+  let x = buffer 0 n dt in
+  let first = Ops.end_ (Ops.store (at x i) (at (buffer 1 n dt) i)) [ i ] in
+  let y = Ops.after (buffer 2 n dt) [ first ] in
+  let never = Ops.lt (Ops.cast j Dtype.Int32) (i32 0) in
+  let place = if gated then Shape.valid j never else j in
+  let value = if gated then like (at y j) 7 else at y j in
+  let again = Ops.store (at y place) value in
+  {
+    name =
+      Format.asprintf "%d %a before others are %s" n Dtype.pp dt
+        (if gated then "stored nowhere" else "kept");
+    sink = unoptimized "stored_before" [ Ops.end_ again [ j ] ];
+    sizes = [ (0, dt, n); (1, dt, n); (2, dt, n) ];
+  }
+
+(* Each of [n] elements stored where its row's flag is small, which its value
+   tests too, to choose a sum of [terms] where the flag is large. *)
+let gated_by_its_choice ?(terms = 0) dt n =
+  let i, j, place = grid n in
+  let flag = at (buffer 2 1 dt) i and x = at (buffer 1 n dt) place in
+  let is_small = Ops.lt flag (like flag 3) in
+  let count = Ops.alu (Ops.cast place dt) And [ like x 7 ] in
+  let first = Ops.where (Ops.lt flag (like flag 1)) count (like x 0) in
+  let other =
+    if terms = 0 then x
+    else
+      let k = range ~axis:2 terms in
+      Ops.add (Ops.reduce (at (buffer 3 terms dt) k) Add [ k ]) x
+  in
+  stored_rows
+    (Format.asprintf "%d %a gated by their choice of %d terms" n Dtype.pp dt
+       terms)
+    [ (0, dt, n); (1, dt, n); (2, dt, 1); (3, dt, Int.max 1 terms) ]
+    (buffer 0 n dt)
+    (Ops.where is_small (Ops.add first x) other)
+    (i, j, Shape.valid place is_small)
+
+(* The sum of the doubles of a loop's counts, in each of 2 elements. *)
+let counts_summed dt n =
+  let rows = grid 2 and k = range ~axis:2 n in
+  let count = Ops.cast k dt in
+  let sum = Ops.reduce (Ops.add count count) Add [ k ] in
+  stored_rows
+    (Format.asprintf "the sum of %d counts as %a" n Dtype.pp dt)
+    [ (1, dt, 1) ]
+    (buffer 0 2 dt)
+    (Ops.add sum (at (buffer 1 1 dt) (Ops.int 0)))
+    rows
+
+(* Two loops of one range that copy two types. *)
+let copied_apart n =
+  let j = Ops.range ~axis_type:Loop (Int n) [ 0 ] in
+  let copy dt out from =
+    Ops.end_
+      (Ops.store (at (buffer out n dt) j) (at (buffer from n dt) j))
+      [ j ]
+  in
+  {
+    name = Format.asprintf "%d elements of two types copied by one range" n;
+    sink = sink "copied_apart" [ copy Float32 0 1; copy Uint64 2 3 ];
+    sizes = [ (1, Float32, n); (3, Uint64, n) ];
+  }
+
+(* A kernel that writes nothing: each element is stored into itself, or past its
+   buffer. *)
+let kept dt rows width =
+  let ((_, _, place) as grid) = grid ~rows width in
+  let x = buffer 0 (rows * width) dt in
+  stored_rows
+    (Format.asprintf "%d rows of %d %a kept" rows width Dtype.pp dt)
+    [ (0, dt, rows * width) ]
+    x (at x place) grid
+
+let outside dt rows width =
+  let i, j, place = grid ~rows width in
+  let n = rows * width in
+  stored_rows
+    (Format.asprintf "%d rows of %d %a stored outside" rows width Dtype.pp dt)
+    [ (0, dt, n); (1, dt, n) ]
+    (buffer 0 n dt)
+    (at (buffer 1 n dt) place)
+    (i, j, Shape.valid place (Ops.lt (like place n) place))
+
+(* Rows stored where the most of their number and of a loaded value is negative,
+   which is nowhere, as folds once the greatest is a selection. The value is a
+   sum where [summed], whose loop must go too. *)
+let stored_nowhere ~summed dt n =
+  let i, j, place = grid n and k = range ~axis:2 2 in
+  let x = at (buffer 2 1 dt) i in
+  let sum = Ops.reduce (Ops.add (Ops.cast k dt) x) Add [ k ] in
+  let most = Ops.alu (Ops.cast i Float32) Max [ at (buffer 1 1 Float32) i ] in
+  stored_rows
+    (Format.asprintf "%d %s of %a stored nowhere" n
+       (if summed then "sums" else "constants")
+       Dtype.pp dt)
+    [ (0, dt, n); (1, Float32, 1); (2, dt, 1) ]
+    (buffer 0 n dt)
+    (if summed then sum else like x 0)
+    (i, j, Shape.valid place (Ops.lt most (like most 0)))
+
+(* A row stored by columns where no trip of a cut loop's rest selects. *)
+let seldom_chosen dt n =
+  let i, j, place = grid n in
+  let trip = Ops.cast place Float32 in
+  let half = Ops.alu trip Fdiv [ like trip 2 ] in
+  let x = at (buffer 1 n dt) j in
+  let always = Ops.const ~dtype:Bool (`Bool true) in
+  stored_rows
+    (Format.asprintf "one of %d %a chosen" n Dtype.pp dt)
+    [ (1, dt, n) ]
+    (buffer 0 n dt)
+    (Ops.where (Ops.alu half Cmpeq [ like half 1 ]) x (like x (-1)))
+    (i, j, Shape.valid Ops.O.((j * Ops.int 1) + i) always)
+
+(* Two stores, one where the element at a loaded place is large and the place is
+   inside, the other in the first 4 trips. *)
+let gated_by_a_load n =
+  let i = range n in
+  let k = at (buffer 2 n Int64) i in
+  let bits = Ops.bitcast k Uint64 in
+  let y = at (buffer 3 8 Float16) (Shape.valid k (Ops.lt bits (like bits 8))) in
+  let store slot dt place from =
+    Ops.store (at (buffer slot n dt) place) (at (buffer from n dt) i)
+  in
+  let large = Shape.valid i (Ops.lt (like y 4) y) in
+  let early = Shape.valid i (Ops.lt (Ops.cast i Int32) (i32 4)) in
+  {
+    name = Format.asprintf "%d stores gated by a load" n;
+    sink =
+      unoptimized "gated_by_a_load"
+        [
+          Ops.end_
+            (Ops.group [ store 0 Int32 large 1; store 4 Float32 early 5 ])
+            [ i ];
+        ];
+    sizes =
+      [
+        (0, Int32, n);
+        (1, Int32, n);
+        (2, Int64, n);
+        (3, Float16, 8);
+        (4, Float32, n);
+        (5, Float32, n);
+      ];
+  }
+
+let folded =
+  List.map (fun dt -> masked_in_place dt 9) Dtype.[ Int8; Float32 ]
+  @ [
+      masked_in_place Int32 33;
+      summed_in_place Int16 9;
+      summed_in_place Int32 37;
+    ]
+  @ List.map one_in_place Dtype.[ Int32; Float32 ]
+  @ [ exchanged Int8 9; exchanged Float32 67 ]
+  @ List.concat_map
+      (fun dt -> List.map (gathered_inside dt) [ 11; 12; 35 ])
+      Dtype.[ Int32; Int64 ]
+  @ [ copied_apart 33 ]
+  @ [ kept Uint32 1 7; kept Float16 1 63; kept Float16 3 70 ]
+  @ [ outside Float16 1 63; outside Float16 3 70 ]
+  @ [ seldom_chosen Int64 37; gated_by_a_load 65; counts_summed Float32 40 ]
+  @ List.concat_map
+      (fun n ->
+        [
+          stored_before Float32 n;
+          stored_before ~gated:true Float32 n;
+          gated_by_its_choice Uint8 n;
+          gated_by_its_choice ~terms:40 Uint8 n;
+          stored_nowhere ~summed:false Uint8 n;
+          stored_nowhere ~summed:true Uint8 n;
+        ])
+      [ 2; 5; 9; 17; 33 ]
+
 let chosen =
   statuses Int32 33 :: statuses Int64 33 :: total ~n:300 Add Float32
   :: total ~n:1300 Add Float64 :: spaced_rows Float32 32 :: spaced_rows Int32 6

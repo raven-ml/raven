@@ -3821,6 +3821,131 @@ let law_donation cs =
   Compiled.here ();
   Batch.checks (List.map donation cs)
 
+(* An update of a donated matrix [x] in some of its places, [x] kept or another
+   value put in the others. It reads a row [c], and [b], which a reduction of
+   each row of [x] reads along a third axis. *)
+type places = Flagged | In_row of int | In_column of int | Below_diagonal
+type written = Largest | Total | Polynomial | Scaled | One
+
+type update_case =
+  | Update_case : {
+      dt : ('v, 's) Nx.dtype;
+      of_int : int -> 'v;
+      rows : int;
+      columns : int;
+      terms : int;
+      places : places;
+      written : written;
+      others : written option;
+      flags : bool array;
+      seed : int;
+    }
+      -> update_case
+
+let pp_update_case ppf (Update_case c) =
+  let written = function
+    | Largest -> "largest"
+    | Total -> "total"
+    | Polynomial -> "polynomial"
+    | Scaled -> "scaled"
+    | One -> "1"
+  in
+  let places ppf = function
+    | Flagged ->
+        Array.iteri (fun i f -> if f then Format.fprintf ppf " %d" i) c.flags
+    | In_row k -> Format.fprintf ppf " %d alone" k
+    | In_column k -> Format.fprintf ppf "s, column %d" k
+    | Below_diagonal -> Format.fprintf ppf "s, below the diagonal"
+  in
+  Format.fprintf ppf "%a %d x %d by %d, seed %d: %s at row%a, %s elsewhere"
+    Nx.pp_dtype c.dt c.rows c.columns c.terms c.seed (written c.written) places
+    c.places
+    (Option.fold c.others ~none:"x" ~some:written)
+
+let update_cases =
+  let open Gen in
+  let values = [ Largest; Total; Polynomial; Scaled; One ] in
+  let case dt of_int =
+    let* rows = int_range 1 5 in
+    let+ columns = of_list [ 1; 2; 3; 7; 8; 9; 16; 17; 33 ]
+    and+ terms = of_list [ 4; 40; 64 ]
+    and+ places =
+      frequency
+        [
+          (3, constant Flagged);
+          (1, map (fun k -> In_row k) (int_range 0 (rows - 1)));
+          (1, map (fun k -> In_column k) (int_range 0 2));
+          (1, constant Below_diagonal);
+        ]
+    and+ written = of_list values
+    and+ others = option (of_list values)
+    and+ flags = array ~size:(constant rows) bool
+    and+ seed = int_range 0 100 in
+    Update_case
+      { dt; of_int; rows; columns; terms; places; written; others; flags; seed }
+  in
+  one_of
+    [
+      case Nx.int8 Fun.id;
+      case Nx.int32 Int32.of_int;
+      case Nx.int64 Int64.of_int;
+      case Nx.float32 Float.of_int;
+    ]
+  |> with_pp pp_update_case
+
+(* Small integers, which no order of a float's sum rounds. *)
+let updated
+    (Update_case { dt; of_int; rows; columns; terms; flags; seed; _ } as case) =
+  let (Update_case { places; written; others; _ }) = case in
+  let drawn k shape =
+    Nx.init dt shape (fun i ->
+        let h = Array.fold_left (fun h i -> (31 * h) + i + 7) (seed + k) i in
+        of_int (h * 7919 mod 5))
+  in
+  let x = drawn 1 [| rows; columns |]
+  and b = drawn 2 [| rows; columns; terms |]
+  and c = drawn 3 [| 1; columns |]
+  and flag = Nx.create Nx.bool [| rows; 1 |] flags in
+  let i () = Nx.reshape [| rows; 1 |] (Nx.arange Nx.int32 0 rows 1)
+  and j () = Nx.reshape [| 1; columns |] (Nx.arange Nx.int32 0 columns 1) in
+  let f ((x, b), (c, flag)) =
+    let value = function
+      | Largest -> Nx.max ~axes:[ 2 ] b
+      | Total ->
+          Nx.sum ~axes:[ 2 ] (Nx.mul (Nx.reshape [| rows; columns; 1 |] x) b)
+      | Polynomial ->
+          let step v k = Nx.add_s (Nx.mul v c) (of_int k) in
+          List.fold_left step x [ 1; 0; 2; 0; 1; 0; 3 ]
+      | Scaled -> Nx.add_s (Nx.mul x c) (of_int 1)
+      | One -> Nx.ones_like x
+    in
+    let here =
+      match places with
+      | Flagged -> flag
+      | In_row k -> Nx.equal_s (i ()) (Int32.of_int k)
+      | In_column k -> Nx.equal_s (j ()) (Int32.of_int k)
+      | Below_diagonal -> Nx.less (j ()) (i ())
+    in
+    let here = Nx.broadcast_to [| rows; columns |] here in
+    Nx.where here (value written) (Option.fold others ~none:x ~some:value)
+  in
+  let eager = codes (f ((x, b), (c, flag))) in
+  cover "rows that keep x" (Option.is_none others);
+  cover "one value for both" (others = Some written);
+  Batch.check
+    (Batch.call
+       T.(pair (pair tensor tensor) (pair tensor tensor))
+       ((Nx.donate (Nx.copy x), b), (c, flag))
+       T.tensor f Fun.id)
+    (fun r -> equal codes_t eager (codes (r ())))
+
+(* In tolk's own instructions where it has the host's: Clang 19 leaves out, at
+   -O1, a store of 2 of 10 lanes of bytes that are constants in some rows. *)
+let law_updates cs =
+  Tolk.Setting.(context [ B (machine_code, true) ]) @@ fun () ->
+  Compiled.here ();
+  Batch.checks (List.map updated cs)
+
 (* Two donated leaves [(w, v)] and two results: [v' = e1 (w, v)], and [w' = e2
    (w, v')] where [through], reading the leaf [v] through [v']'s memory, or [e2
    (w, v)] apart, in the order [(w', v')], or [(v', w')] where [swap]; and a
@@ -9747,6 +9872,9 @@ let () =
                "donation keeps the values"
                (Batch.drawn 8 donation_cases)
                law_donation;
+             prop ~count:30 "a donated matrix updated in places is eager's"
+               (Batch.drawn 8 update_cases)
+               law_updates;
              prop ~count:25
                ~examples:(Batch.chunks 4 state_examples)
                "a step over donated leaves keeps the values"

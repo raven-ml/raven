@@ -1,4 +1,11 @@
 (test
  (name test_selection)
+ (modules test_selection)
  (package tolk)
  (libraries windtrap tolk tolk_test tolk_run tolk.engine rig))
+
+(test
+ (name test_drawn)
+ (modules test_drawn)
+ (package tolk)
+ (libraries windtrap tolk tolk_test tolk_run))
