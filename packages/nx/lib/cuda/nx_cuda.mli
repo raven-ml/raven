@@ -171,12 +171,7 @@
 (** {1:moves Gathers, scatters, assemblies and folds}
 
     [gather], [gather_ranges], [scatter], [assemble] and [fold] compute
-    every case {!Nx_kernel.S} offers but some tiled adds. A {e tiled add}
-    is a float [Add] without [~unique] whose axis has more than 1024
-    updates, or 256 where the dtype is complex or [idx] steps 0 along the
-    last axis. It declines where [⌈log₂ t⌉ + ⌈log₂ b⌉ > 64], [t] the
-    elements of [into], a complex one counted twice, and [b] the tiles of
-    1024 or 256 positions along the axis.
+    every case {!Nx_kernel.S} offers.
 
     A fold adds an index's elements from left to right, in C order of
     their taps, with no [+0] before the first, and stores [+0] at an index
@@ -201,12 +196,11 @@
     While it runs, a range gather takes 24 bytes on [d] a run and 8 for
     each 4096 runs of a row; a [Set] without [~unique] 4 bytes a
     target, 8 where the axis has [2{^32}] updates or more; a [Max] or [Min]
-    of complex numbers 4 bytes a target; and a tiled add 4 bytes a target
-    of [into], at most [83 + 4 w] bytes an update, [w] the bytes of an
-    element, 4 for a narrow float, and 5 KiB.
+    of complex numbers 4 bytes a target; and a float [Add] without
+    [~unique] of fewer than [2{^32}] updates at most [75 + 2 w] bytes an
+    update, [w] the bytes of an element, 4 for a narrow float, and 21 KiB.
 
-    A range gather allocates more words past 4096 runs a row, and a tiled
-    add's words grow with [⌈log₂ t⌉ + ⌈log₂ b⌉]. *)
+    A range gather allocates more words past 4096 runs a row. *)
 
 (** {1:contractions Contraction}
 

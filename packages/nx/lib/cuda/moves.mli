@@ -60,5 +60,6 @@ val scatter :
   Launch.plan
 (** [scatter c ~unique ~axis ~dst ~into idx u] plans
     {!Nx_kernel.S.scatter}: a copy of [into] unless it is [dst], then one
-    pass, two for [Set], or a float [Add]'s position tree in the workspace.
-    It is [Error Declined] where that tree's keys pass 64 bits. *)
+    pass, two for [Set], or a float [Add]'s position tree in the workspace:
+    its units' keys, or tiles of few targets, their sort by
+    {!Sort.word_sort}, then the tree's levels. *)

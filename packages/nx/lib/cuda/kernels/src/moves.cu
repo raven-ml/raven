@@ -835,26 +835,6 @@ __device__ void sort_keys(u64 *key, int n) {
     }
 }
 
-/* The block's exclusive sum of [mine], in thread order, and its total. */
-__device__ int block_excl(int mine, int &total) {
-  __shared__ int ws[MT / 32];
-  int lane = threadIdx.x & 31, w = threadIdx.x >> 5, x = mine;
-  for (int o = 1; o < 32; o <<= 1) {
-    int y = __shfl_up_sync(0xffffffffu, x, o);
-    if (lane >= o) x += y;
-  }
-  if (lane == 31) ws[w] = x;
-  __syncthreads();
-  int before = x - mine;
-  total = 0;
-  for (int u = 0; u < MT / 32; u++) {
-    if (u < w) before += ws[u];
-    total += ws[u];
-  }
-  __syncthreads();
-  return before;
-}
-
 /* The next sorted key of the same target, or -1. */
 __device__ __forceinline__ int16_t link(const u64 *key, int i, int n,
                                         int bits) {
@@ -876,18 +856,9 @@ __device__ __forceinline__ bool merges(const u64 *key, const int16_t *nx,
   return (qi >> (l + 1)) == (qn >> (l + 1));
 }
 
-/* The flag slot of the row whose first target is [g]: a row block's in row
-   tiles, the target's otherwise. */
-__device__ __forceinline__ u64 flag_slot(const scatter_params &p, u64 g) {
-  if (p.last == 1) return g;
-  return g / (u64)p.last * (u64)p.nc + ((g % (u64)p.last) >> p.lcols);
-}
-
-/* Marks a slot's tiles: 1 for one, 2 for several. */
-__device__ __forceinline__ void mark(uint32_t *flag) {
-  if (atomicCAS(flag, 0u, 1u) != 0u) atomicExch(flag, 2u);
-}
-
+/* A tile of few targets: each target's updates among the tile's positions
+   summed by the position tree, then x + S where the axis is one band, else
+   an entry appended at [live]. */
 template <class T> __device__ void scatter_tile(const scatter_params &p) {
   __shared__ u64 key[NX_SCATTER_TILE];
   __shared__ T va[NX_SCATTER_TILE];
@@ -936,323 +907,157 @@ template <class T> __device__ void scatter_tile(const scatter_params &p) {
       }
       __syncthreads();
     }
-    if (p.nb == 1) {
-      for (int r = 0; r < per; r++) {
-        int i = tid + r * MT;
-        if (alive[i])
-          add_final<T>(p, (int64_t)(key[i] >> NX_SCATTER_TILE_BITS) + p.dst_off,
-                       va[key[i] & slots]);
+    for (int r = 0; r < per; r++) {
+      int i = tid + r * MT;
+      if (!alive[i]) continue;
+      u64 g = key[i] >> NX_SCATTER_TILE_BITS;
+      T v = va[key[i] & slots];
+      if (p.nb == 1) {
+        add_final<T>(p, (int64_t)g + p.dst_off, v);
+        continue;
       }
-    } else {
-      int mine = 0, total;
-      for (int r = 0; r < per; r++) mine += alive[tid * per + r];
-      int at = block_excl(mine, total);
-      for (int r = 0; r < per; r++) {
-        int i = tid * per + r;
-        if (!alive[i]) continue;
-        u64 g = key[i] >> NX_SCATTER_TILE_BITS;
-        p.ent_g[t * p.est + at] = g;
-        ((T *)p.ent_v)[t * p.est + at] = va[key[i] & slots];
-        mark(p.tiles_of + g);
-        at++;
-      }
-      if (tid == 0) p.ent_n[t] = total;
+      u64 at = atomicAdd((unsigned long long *)p.live, 1ull);
+      u64 k = g << p.kb | (u64)jb;
+      if (p.k32)
+        ((uint32_t *)p.keys)[at] = (uint32_t)k;
+      else
+        ((u64 *)p.keys)[at] = k;
+      ((T *)p.ents)[at] = v;
     }
     __syncthreads();
   }
 }
 
-/* Row tiles: NX_SCATTER_ROWS positions by 2^lcols columns, column c0 + c
-   of the last axis at value (slot << lcols) + c. */
-template <class T> __device__ void scatter_rows(const scatter_params &p) {
-  __shared__ u64 key[NX_SCATTER_ROWS];
-  __shared__ int64_t ub[NX_SCATTER_ROWS];
-  __shared__ int16_t nx[NX_SCATTER_ROWS], slot[NX_SCATTER_ROWS];
-  __shared__ uint8_t alive[NX_SCATTER_ROWS];
-  __shared__ __align__(16) unsigned char raw[NX_SCATTER_ROW_BYTES];
-  T *va = (T *)raw;
-  const int lc = p.lcols, C = 1 << lc, tid = threadIdx.x;
-  const int rb = msb64((u64)p.run), cells = NX_SCATTER_ROWS << lc;
-  const unsigned slots = NX_SCATTER_ROWS - 1;
-  const scatter_axis &ax = p.ax[p.axis], &last = p.ax[p.rank - 1];
-  for (int64_t t = blockIdx.x; t < p.tiles; t += gridDim.x) {
-    int64_t cb = t % p.nc, rest = t / p.nc, jb = rest / p.nsg,
-            sg = rest % p.nsg, c0 = cb << lc;
-    int ncol = (int)min((int64_t)C, p.last - c0);
-    for (int q = tid; q < NX_SCATTER_ROWS; q += MT) {
-      int64_t s = sg * p.group + (q >> rb), j = jb * p.run + (q & (p.run - 1));
-      u64 k = NO_KEY;
-      if (s < p.slices && j < p.m) {
+/* Key [i] of [keys], 32-bit words where [k32]. */
+__device__ __forceinline__ u64 key_at(const scatter_params &p,
+                                      const void *keys, int64_t i) {
+  return p.k32 ? ((const uint32_t *)keys)[i] : ((const u64 *)keys)[i];
+}
+
+/* Sorted unit [i]'s target. */
+__device__ __forceinline__ u64 target(const scatter_params &p, int64_t i) {
+  return key_at(p, p.skeys, i) >> p.kb;
+}
+
+/* A float Add's units and their targets: unit u is position u % m of
+   slice u / m, its target dst's element at the slice's row and index
+   (its first column's), or [numel_d] where the index lies outside dst. */
+__device__ void scatter_keys(const scatter_params &p) {
+  const scatter_axis &ax = p.ax[p.axis];
+  MOVES_LOOP(u, p.units) {
+    int64_t s = u, j = divmod(s, p.m, p.small);
+    scatter_pos o = slice_at(p, s * p.last);
+    int64_t at = p.idx[o.pi + j * ax.si];
+    u64 k = (uint64_t)at < (uint64_t)p.d
+                ? (u64)(o.pd + at * p.sda - p.dst_off)
+                : (u64)p.numel_d;
+    if (p.k32)
+      ((uint32_t *)p.keys)[u] = (uint32_t)k;
+    else
+      ((u64 *)p.keys)[u] = k;
+  }
+}
+
+/* Sorted unit [h]'s position along the axis, and its index into [s]: an
+   entry's its tile's first, an update's its slice. */
+__device__ __forceinline__ int64_t unit_pos(const scatter_params &p,
+                                            int64_t h, int64_t &s) {
+  s = (int64_t)p.order[h];
+  if (p.kb)
+    return (int64_t)(key_at(p, p.skeys, h) & ((1ull << p.kb) - 1)) * p.run;
+  return divmod(s, p.m, p.small);
+}
+
+/* Whether the run of target [k] about sorted unit [i], of [units], holds
+   more than NX_SCATTER_RUN units: the unit that many places away is of
+   it, or else the run's ends lie within that many places. */
+__device__ __forceinline__ bool long_run(const scatter_params &p, int64_t i,
+                                         u64 k, int64_t units) {
+  const int64_t r = NX_SCATTER_RUN;
+  bool before = i > 0 && target(p, i - 1) == k;
+  bool after = i + 1 < units && target(p, i + 1) == k;
+  if (!before && !after) return false;
+  if ((i >= r && target(p, i - r) == k) ||
+      (i + r < units && target(p, i + r) == k))
+    return true;
+  int64_t a = i, b = i + 1;
+  while (a > 0 && target(p, a - 1) == k) a--;
+  while (b < units && target(p, b) == k) b++;
+  return b - a > r;
+}
+
+/* Level [level] of the position tree, a thread a column of a sorted unit,
+   an update or a tile's entry. A target of a short run (long_run) is
+   folded whole by its first unit at level 0. A long run's group is its
+   units in one aligned block of 2^(NX_SCATTER_LEVEL_BITS (level + 1))
+   positions, the target's all at the last level: a complete subtree. Its
+   first unit folds it, at level 0 from the units' values, which also finds
+   the levels below which each unit starts a group ([lvl]); above, from the
+   sums of the groups of the level before, which [next] links. A group
+   that is its target's all adds its sum to the target and ends its levels
+   after this one, which this one's other columns still see. */
+template <class T> __device__ void scatter_level(const scatter_params &p) {
+  const scatter_axis &ax = p.ax[p.axis], &col = p.ax[p.rank - 1];
+  const uint64_t *in = p.next[(p.level + 1) & 1];
+  uint64_t *out = p.next[p.level & 1];
+  const int64_t units = p.kb ? (int64_t)*p.live : p.units;
+  T *vals = (T *)p.vals;
+  MOVES_LOOP(e, units * p.last) {
+    int64_t i = e, c = divmod(i, p.last, p.small), s;
+    if (p.level > 0 && p.lvl[i] <= p.level) continue;
+    u64 k = target(p, i), j;
+    if (k == (u64)p.numel_d) continue;
+    bool first = i == 0 || target(p, i - 1) != k, whole = false;
+    int starts;
+    if (p.level == 0) {
+      j = (u64)unit_pos(p, i, s);
+      whole = !long_run(p, i, k, units);
+      starts = first ? p.levels : 0;
+      if (!first && !whole) {
+        u64 b = (u64)unit_pos(p, i - 1, s) ^ j;
+        while (starts < p.levels - 1 &&
+               b >> (NX_SCATTER_LEVEL_BITS * (starts + 1)) != 0)
+          starts++;
+      }
+      if (c == 0) {
+        if (!whole) p.pos[i] = j;
+        p.lvl[i] = whole ? 0 : (uint8_t)starts;
+      }
+      if (whole ? !first : starts == 0) continue;
+    } else
+      j = p.pos[i];
+    const int sh = NX_SCATTER_LEVEL_BITS * (p.level + 1);
+    whole = whole || p.level == p.levels - 1;
+    tree_stack<T> st;
+    st.init();
+    u64 prev = j;
+    int64_t h = i;
+    while (h < units && target(p, h) == k) {
+      u64 jh = p.level == 0 ? (u64)unit_pos(p, h, s) : p.pos[h];
+      if (!whole && jh >> sh != j >> sh) break;
+      T x;
+      int64_t after = h + 1;
+      if (p.level > 0) {
+        x = vals[h * p.last + c];
+        after = (int64_t)in[h];
+      } else if (p.kb)
+        x = ((const T *)p.ents)[s];
+      else {
         scatter_pos o = slice_at(p, s * p.last);
-        int64_t at = p.idx[o.pi + j * ax.si];
-        if ((uint64_t)at < (uint64_t)p.d) {
-          int64_t g = o.pd + at * p.sda + c0 * last.sd - p.dst_off;
-          k = ((u64)g << NX_SCATTER_ROWS_BITS) | q;
-          ub[q] = o.pu + j * ax.su + c0 * last.su;
-        }
+        x = load_val<T>(p.upd, o.pu + (int64_t)jh * ax.su + c * col.su,
+                        p.dtype, p.unit);
       }
-      key[q] = k;
+      st.push(x, h == i ? 0 : msb64(prev ^ jh));
+      prev = jh;
+      h = after;
     }
-    __syncthreads();
-    for (int e = tid; e < cells; e += MT) {
-      int q = e >> lc, c = e & (C - 1);
-      if (key[q] != NO_KEY && c < ncol)
-        va[e] = load_val<T>(p.upd, ub[q] + c * last.su, p.dtype, p.unit);
-    }
-    __syncthreads();
-    sort_keys(key, NX_SCATTER_ROWS);
-    for (int i = tid; i < NX_SCATTER_ROWS; i += MT) {
-      nx[i] = link(key, i, NX_SCATTER_ROWS, NX_SCATTER_ROWS_BITS);
-      alive[i] = key[i] != NO_KEY;
-    }
-    __syncthreads();
-#pragma unroll 1
-    for (int l = 0; l < NX_SCATTER_ROWS_BITS; l++) {
-      for (int e = tid; e < cells; e += MT) {
-        int i = e >> lc, c = e & (C - 1);
-        if (!merges(key, nx, alive, i, l, slots)) continue;
-        unsigned qi = key[i] & slots, qn = key[nx[i]] & slots;
-        va[(qi << lc) + c] = va[(qi << lc) + c] + va[(qn << lc) + c];
-      }
-      __syncthreads();
-      for (int i = tid; i < NX_SCATTER_ROWS; i += MT) {
-        if (!merges(key, nx, alive, i, l, slots)) continue;
-        int n = nx[i];
-        nx[i] = nx[n];
-        alive[n] = 0;
-      }
-      __syncthreads();
-    }
-    if (p.nb == 1) {
-      for (int e = tid; e < cells; e += MT) {
-        int i = e >> lc, c = e & (C - 1);
-        if (!alive[i] || c >= ncol) continue;
-        int64_t g = (int64_t)(key[i] >> NX_SCATTER_ROWS_BITS) + c * last.sd;
-        add_final<T>(p, g + p.dst_off, va[((key[i] & slots) << lc) + c]);
-      }
+    if (first && (h == units || target(p, h) != k)) {
+      add_final<T>(p, (int64_t)k + c * col.sd + p.dst_off, st.total());
+      if (c == 0) p.lvl[i] = (uint8_t)(p.level + 1);
     } else {
-      bool live = tid < NX_SCATTER_ROWS && alive[tid];
-      int total, at = block_excl(live, total);
-      if (live) {
-        u64 g = key[tid] >> NX_SCATTER_ROWS_BITS;
-        slot[tid] = (int16_t)at;
-        p.ent_g[t * p.est + at] = g;
-        mark(p.tiles_of + flag_slot(p, g));
-      }
-      __syncthreads();
-      for (int e = tid; e < cells; e += MT) {
-        int i = e >> lc, c = e & (C - 1);
-        if (!alive[i]) continue;
-        ((T *)p.ent_v)[((t * p.est + slot[i]) << lc) + c] =
-            va[((key[i] & slots) << lc) + c];
-      }
-      if (tid == 0) p.ent_n[t] = total;
+      vals[i * p.last + c] = st.total();
+      if (c == 0) out[i] = (u64)h;
     }
-    __syncthreads();
-  }
-}
-
-/* The columns of the row whose first target is [g]. */
-__device__ __forceinline__ int row_cols(const scatter_params &p, u64 g) {
-  return (int)min((int64_t)(1 << p.lcols),
-                  p.last - (int64_t)(g % (u64)p.last));
-}
-
-/* A target in one tile stores x + S; the others' entries spill, keyed
-   (target, tile), with their rows' indices: a thread a column of an
-   entry. The spill order is the atomics', and the keys, which are
-   distinct, carry what orders them. */
-template <class T> __device__ void scatter_spill(const scatter_params &p) {
-  const int lc = p.lcols, C = 1 << lc;
-  for (int64_t t = blockIdx.x; t < p.tiles; t += gridDim.x) {
-    int64_t n = (int64_t)p.ent_n[t] << lc;
-    u64 jb = (u64)(t / p.nc / p.nsg);
-    for (int64_t e = threadIdx.x; e < n; e += MT) {
-      int64_t i = e >> lc, row = t * p.est + i;
-      int c = (int)(e & (C - 1));
-      u64 g = p.ent_g[row];
-      if (p.tiles_of[flag_slot(p, g)] == 1) {
-        if (c < row_cols(p, g))
-          add_final<T>(p, (int64_t)g + c + p.dst_off,
-                       ((const T *)p.ent_v)[(row << lc) + c]);
-      } else if (c == 0) {
-        u64 at = atomicAdd((u64 *)p.ctl, 1ull);
-        p.keys[0][at] = (g << p.kb_bits) | jb;
-        p.index[0][at] = (u64)row;
-      }
-    }
-  }
-}
-
-/* The spilled keys' radix sort: a pass sorts by the 8 bits from [shift],
-   stably, from keys[c] to keys[c ^ 1], c the pass's parity. hist counts
-   each chunk's digits, scan turns each digit's counts into the chunks'
-   offsets and its total, place moves each key and its index. */
-
-__device__ __forceinline__ int pass_of(const scatter_params &p) {
-  return (p.shift / 8) & 1;
-}
-
-__device__ void scatter_hist(const scatter_params &p) {
-  __shared__ uint32_t count[256];
-  const u64 S = p.ctl[0], nch = (S + NX_SCATTER_CHUNK - 1) / NX_SCATTER_CHUNK;
-  const u64 *ks = (const u64 *)p.keys[pass_of(p)];
-  const int tid = threadIdx.x;
-  for (u64 c = blockIdx.x; c < nch; c += gridDim.x) {
-    count[tid] = 0;
-    __syncthreads();
-    for (int r = 0; r < NX_SCATTER_CHUNK / MT; r++) {
-      u64 i = c * NX_SCATTER_CHUNK + r * MT + tid;
-      if (i < S) atomicAdd(&count[(ks[i] >> p.shift) & 255], 1u);
-    }
-    __syncthreads();
-    p.hist[(u64)tid * nch + c] = count[tid];
-    __syncthreads();
-  }
-}
-
-__device__ void scatter_scan(const scatter_params &p) {
-  __shared__ u64 warp_sum[MT / 32];
-  const u64 S = p.ctl[0], nch = (S + NX_SCATTER_CHUNK - 1) / NX_SCATTER_CHUNK;
-  const int tid = threadIdx.x, lane = tid & 31, w = tid >> 5;
-  for (u64 d = blockIdx.x; d < 256; d += gridDim.x) {
-    u64 *h = (u64 *)p.hist + d * nch, in = 0;
-    for (u64 c0 = 0; c0 < nch; c0 += MT) {
-      u64 c = c0 + tid, v = c < nch ? h[c] : 0, x = v;
-      for (int o = 1; o < 32; o <<= 1) {
-        u64 y = __shfl_up_sync(0xffffffffu, x, o);
-        if (lane >= o) x += y;
-      }
-      if (lane == 31) warp_sum[w] = x;
-      __syncthreads();
-      u64 before = in + x - v, all = 0;
-      for (int u = 0; u < MT / 32; u++) {
-        if (u < w) before += warp_sum[u];
-        all += warp_sum[u];
-      }
-      if (c < nch) h[c] = before;
-      in += all;
-      __syncthreads();
-    }
-    if (tid == 0) p.ctl[1 + d] = in;
-  }
-}
-
-/* A warp walks its NX_SCATTER_CHUNK / 8 keys of a chunk in order, 32 a
-   round, so equal digits keep their order. */
-__device__ void scatter_place(const scatter_params &p) {
-  __shared__ uint32_t wcnt[MT / 32][256];
-  __shared__ u64 base[256];
-  const u64 S = p.ctl[0], nch = (S + NX_SCATTER_CHUNK - 1) / NX_SCATTER_CHUNK;
-  const int c0 = pass_of(p), tid = threadIdx.x, lane = tid & 31, w = tid >> 5;
-  const u64 *ks = (const u64 *)p.keys[c0], *ps = (const u64 *)p.index[c0];
-  u64 *kd = (u64 *)p.keys[c0 ^ 1], *pd = (u64 *)p.index[c0 ^ 1];
-  const int rounds = NX_SCATTER_CHUNK / MT;
-  if (tid == 0) {
-    u64 s = 0;
-    for (int d = 0; d < 256; d++) {
-      base[d] = s;
-      s += p.ctl[1 + d];
-    }
-  }
-  __syncthreads();
-  for (u64 c = blockIdx.x; c < nch; c += gridDim.x) {
-    for (int d = lane; d < 256; d += 32) wcnt[w][d] = 0;
-    __syncwarp();
-#pragma unroll 1
-    for (int r = 0; r < rounds; r++) {
-      u64 i = c * NX_SCATTER_CHUNK + w * (NX_SCATTER_CHUNK / 8) + r * 32 + lane;
-      unsigned d = i < S ? (unsigned)((ks[i] >> p.shift) & 255) : 256u;
-      unsigned peers = __match_any_sync(0xffffffffu, d);
-      if (d < 256 && lane == __ffs(peers) - 1) wcnt[w][d] += __popc(peers);
-      __syncwarp();
-    }
-    __syncthreads();
-    {
-      uint32_t run = 0;
-      for (int u = 0; u < MT / 32; u++) {
-        uint32_t t2 = wcnt[u][tid];
-        wcnt[u][tid] = run;
-        run += t2;
-      }
-    }
-    __syncthreads();
-#pragma unroll 1
-    for (int r = 0; r < rounds; r++) {
-      u64 i = c * NX_SCATTER_CHUNK + w * (NX_SCATTER_CHUNK / 8) + r * 32 + lane;
-      unsigned d = i < S ? (unsigned)((ks[i] >> p.shift) & 255) : 256u;
-      unsigned peers = __match_any_sync(0xffffffffu, d);
-      uint32_t rank = 0;
-      if (d < 256) rank = wcnt[w][d] + __popc(peers & ((1u << lane) - 1));
-      __syncwarp();
-      if (d < 256 && lane == __ffs(peers) - 1) wcnt[w][d] += __popc(peers);
-      __syncwarp();
-      if (d < 256) {
-        u64 at = base[d] + p.hist[(u64)d * nch + c] + rank;
-        kd[at] = ks[i];
-        pd[at] = ps[i];
-      }
-    }
-    __syncthreads();
-  }
-}
-
-/* The sorted keys' parity: the passes' count's. */
-__device__ __forceinline__ int sorted_of(const scatter_params &p) {
-  return ((p.key_bits + 7) / 8) & 1;
-}
-
-/* The tree across tiles, first level: each piece of 2^qb tiles of a
-   target, a thread a column; the piece's end where it starts. */
-template <class T> __device__ void scatter_tree1(const scatter_params &p) {
-  const int64_t S = (int64_t)p.ctl[0];
-  const int lc = p.lcols, C = 1 << lc, cur = sorted_of(p);
-  const int qb = (p.kb_bits + 1) / 2;
-  const u64 *ks = (const u64 *)p.keys[cur], kmask = (1ull << p.kb_bits) - 1;
-  const u64 *ix = (const u64 *)p.index[cur];
-  MOVES_LOOP(e, S << lc) {
-    int64_t i = e >> lc;
-    int c = (int)(e & (C - 1));
-    u64 piece = ks[i] >> qb;
-    if (i > 0 && (ks[i - 1] >> qb) == piece) continue;
-    tree_stack<T> s;
-    s.init();
-    int64_t j = i;
-    u64 prev = 0;
-    for (; j < S && (ks[j] >> qb) == piece; j++) {
-      u64 kj = ks[j] & kmask;
-      s.push(((const T *)p.ent_v)[((int64_t)ix[j] << lc) + c],
-             j == i ? 0 : msb64(prev ^ kj));
-      prev = kj;
-    }
-    ((T *)p.piece)[(i << lc) + c] = s.total();
-    if (c == 0) p.ent_g[i] = (u64)j;
-  }
-}
-
-/* Second level: a target's pieces, then x + S. */
-template <class T> __device__ void scatter_tree2(const scatter_params &p) {
-  const int64_t S = (int64_t)p.ctl[0];
-  const int lc = p.lcols, C = 1 << lc, cur = sorted_of(p);
-  const int qb = (p.kb_bits + 1) / 2;
-  const u64 *ks = (const u64 *)p.keys[cur], kmask = (1ull << p.kb_bits) - 1;
-  MOVES_LOOP(e, S << lc) {
-    int64_t i = e >> lc;
-    int c = (int)(e & (C - 1));
-    u64 g = ks[i] >> p.kb_bits;
-    if (i > 0 && (ks[i - 1] >> p.kb_bits) == g) continue;
-    if (c >= row_cols(p, g)) continue;
-    tree_stack<T> s;
-    s.init();
-    u64 prev = 0;
-    for (int64_t h = i; h < S && (ks[h] >> p.kb_bits) == g;
-         h = (int64_t)p.ent_g[h]) {
-      u64 pc = (ks[h] & kmask) >> qb;
-      s.push(((const T *)p.piece)[(h << lc) + c],
-             h == i ? 0 : msb64(prev ^ pc) + qb);
-      prev = pc;
-    }
-    add_final<T>(p, (int64_t)g + c + p.dst_off, s.total());
   }
 }
 
@@ -1287,15 +1092,20 @@ template <class T> __device__ void scatter_tree2(const scatter_params &p) {
   }
 #define MOVES_f32 float
 #define MOVES_f64 double
-#define SCATTER_ADD(name, step, T)                                            \
+#define SCATTER_TILE(name, T)                                                 \
   extern "C" __global__ void __launch_bounds__(MT)                            \
       name(const __grid_constant__ scatter_params p) {                        \
-    nx_moves::scatter_##step<MOVES_##T>(p);                                   \
+    nx_moves::scatter_tile<MOVES_##T>(p);                                     \
   }
-#define SCATTER_SORT(name, step)                                              \
+#define SCATTER_KEYS(name, ...)                                               \
   extern "C" __global__ void __launch_bounds__(MT)                            \
       name(const __grid_constant__ scatter_params p) {                        \
-    nx_moves::scatter_##step(p);                                              \
+    nx_moves::scatter_keys(p);                                                \
+  }
+#define SCATTER_LEVEL(name, T)                                                \
+  extern "C" __global__ void __launch_bounds__(MT)                            \
+      name(const __grid_constant__ scatter_params p) {                        \
+    nx_moves::scatter_level<MOVES_##T>(p);                                    \
   }
 
 #endif

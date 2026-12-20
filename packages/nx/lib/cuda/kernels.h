@@ -58,9 +58,8 @@
      and its arithmetic format; SPECTRAL_ANY and SPECTRAL_REAL the step,
      of any format or of a real one, the sp_args' word NX_SP_FMT its
      NX_FMT_.
-   - MOVE, ASSEMBLE, FOLD, SCATTER (moves.cu): none; RUNS and
-     SCATTER_SORT the step; SCATTER_ADD the step and its format, f32 or
-     f64.
+   - MOVE, ASSEMBLE, FOLD, SCATTER, SCATTER_KEYS (moves.cu): none; RUNS
+     the step; SCATTER_TILE and SCATTER_LEVEL the format, f32 or f64.
    - CLEAR, SORT, UNIQUE (sort.cu): none.
    - FFT, FFT_REAL (fft.cu): the precision, f32 or f64.
    - ATTENTION (attention.cu): the product; ATTENTION_BITS: none;
@@ -221,21 +220,13 @@
   X(fold, FOLD)                                                             \
   /* scatters of one pass: stores, owners, atomics, extremes */             \
   X(scatter, SCATTER)                                                       \
-  /* a float Add's position tree, in float32 or float64 */                  \
-  X(scatter_tile_f32, SCATTER_ADD, tile, f32)                               \
-  X(scatter_tile_f64, SCATTER_ADD, tile, f64)                               \
-  X(scatter_rows_f32, SCATTER_ADD, rows, f32)                               \
-  X(scatter_rows_f64, SCATTER_ADD, rows, f64)                               \
-  X(scatter_spill_f32, SCATTER_ADD, spill, f32)                             \
-  X(scatter_spill_f64, SCATTER_ADD, spill, f64)                             \
-  X(scatter_tree1_f32, SCATTER_ADD, tree1, f32)                             \
-  X(scatter_tree1_f64, SCATTER_ADD, tree1, f64)                             \
-  X(scatter_tree2_f32, SCATTER_ADD, tree2, f32)                             \
-  X(scatter_tree2_f64, SCATTER_ADD, tree2, f64)                             \
-  /* the spilled entries' radix sort, a pass in three launches */           \
-  X(scatter_hist, SCATTER_SORT, hist)                                       \
-  X(scatter_scan, SCATTER_SORT, scan)                                       \
-  X(scatter_place, SCATTER_SORT, place)                                     \
+  /* a float Add's position tree: tiles of few targets, or the units'     \
+     targets; then a level of it, in float32 or float64 */                 \
+  X(scatter_tile_f32, SCATTER_TILE, f32)                                    \
+  X(scatter_tile_f64, SCATTER_TILE, f64)                                    \
+  X(scatter_keys, SCATTER_KEYS)                                             \
+  X(scatter_level_f32, SCATTER_LEVEL, f32)                                  \
+  X(scatter_level_f64, SCATTER_LEVEL, f64)                                  \
   /* sorts and numberings: the workspace's zero words, a block's slices,   \
      one-sweep passes of 8-, 12- and 24-byte items, top-k by select */     \
   X(sort_clear, CLEAR)                                                      \
@@ -1018,16 +1009,13 @@ enum {
   NX_SCATTER_ADD_UNIQUE
 };
 
-/* A float Add's tiles: NX_SCATTER_TILE positions of one slice, or of
-   several short ones; a row tile's NX_SCATTER_ROWS positions by up to
-   [cols] columns, NX_SCATTER_ROW_BYTES bytes of values; the sort's chunks
-   of NX_SCATTER_CHUNK entries. */
+/* The bits of position a level of a float Add's position tree spans, the
+   most units of a target its first unit folds alone, and a tile's
+   positions. */
+#define NX_SCATTER_LEVEL_BITS 8
+#define NX_SCATTER_RUN 32
 #define NX_SCATTER_TILE 1024
 #define NX_SCATTER_TILE_BITS 10
-#define NX_SCATTER_ROWS 256
-#define NX_SCATTER_ROWS_BITS 8
-#define NX_SCATTER_ROW_BYTES 32768
-#define NX_SCATTER_CHUNK 2048
 
 /* An axis of the updates: its extent and the strides of dst (C order of
    into's shape), idx and the updates. */
@@ -1035,31 +1023,35 @@ typedef struct {
   int64_t n, sd, si, su;
 } scatter_axis;
 
-/* A float Add past one tile keeps in the workspace: [tiles] (2 where a
-   target's entries lie in several tiles, else 1, a row block a slot in row
-   tiles), each tile's [est] entries of a target and a row of [cols] values
-   ([ent_g], [ent_v]) and their count ([ent_n]), the spilled entries' keys
-   and indices into [ent_v] ([keys], [index], ping-pong), the pieces' sums
-   ([piece]), the sort's histograms ([hist]) and [ctl]: the spilled count,
-   then each digit's total. [ent_g] holds the pieces' ends once spilled. */
+/* A float Add's units are its update rows of [last] columns, the
+   positions of each slice: [units] of them, the slice's columns along the
+   last axis where idx steps 0 along it, else one. Where [kb] is not 0
+   they are instead the entries of [tiles] tiles, [live] of at most [units]:
+   a tile, along the axis [run] positions of each of [group] slices (of
+   [slices]), [nsg] tiles a band of [nb] along it, sums each target's
+   updates into an entry, its key the target above [kb] bits of the tile's
+   band, its sum in [ents]. A float Add keeps in the workspace each unit's
+   key ([keys], 32-bit words where [k32]), the units sorted by key
+   ([skeys], their indices [order]), each sorted unit's position along the
+   axis ([pos]), the levels below which it starts a group ([lvl]), each
+   group's end at a level ([next], ping-pong) and its sums, a row of
+   [last] ([vals]). */
 typedef struct {
   void *dst;
   const int64_t *idx;
   const void *upd;
   void *owner;
-  uint32_t *locks, *tiles_of;
-  uint64_t *ent_g;
-  void *ent_v;
-  uint32_t *ent_n;
-  uint64_t *keys[2], *index[2];
-  void *piece;
-  uint64_t *hist, *ctl;
+  uint32_t *locks;
+  void *keys, *skeys;
+  uint64_t *order, *pos, *next[2];
+  uint8_t *lvl;
+  void *vals, *ents;
+  uint64_t *live;
   int64_t numel_u, numel_d, dst_off, idx_off, upd_off;
   int64_t d, m, sda;
-  int64_t slices, run, group, nb, nsg, tiles, est;
-  int64_t last, nc;
-  int32_t rank, axis, op, dtype, small, wide, kb_bits, key_bits;
-  int32_t shift, lcols, unit, count;
+  int64_t units, last, slices, run, group, nb, nsg, tiles;
+  int32_t rank, axis, op, dtype, small, wide, level, levels;
+  int32_t unit, count, kb, k32;
   scatter_axis ax[NX_MOVE_RANK];
 } scatter_params;
 
@@ -1091,7 +1083,8 @@ enum {
   NX_SORT_VALUES = 1,     /* store the values */
   NX_SORT_ORDER = 2,      /* the first pass reads x through [order] */
   NX_SORT_CANDIDATES = 4, /* sort_block sorts each slice's candidates */
-  NX_SORT_REUSE = 8       /* buf[0] is the positions' destination */
+  NX_SORT_REUSE = 8,      /* buf[0] is the positions' destination */
+  NX_SORT_LIVE = 16       /* a slice's first [*live] of its [n] are sorted */
 };
 
 /* clear: [words] zero words from [p]. */
@@ -1141,6 +1134,7 @@ typedef struct {
   sort_select *sel;
   uint64_t *cand;
   void *buf[2];
+  const uint64_t *live;
   int64_t n, keep, slices;
   int64_t sx, sv, sp;
   int64_t off[3];

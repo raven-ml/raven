@@ -55,8 +55,9 @@ type instance =
   | Assemble
   | Fold
   | Scatter
-  | Scatter_add of string * string
-  | Scatter_sort of string
+  | Scatter_tile of string
+  | Scatter_keys
+  | Scatter_level of string
   | Clear
   | Sort
   | Unique
@@ -199,19 +200,11 @@ let kernels =
     ("assemble", Assemble);
     ("fold", Fold);
     ("scatter", Scatter);
-    ("scatter_tile_f32", Scatter_add ("tile", "f32"));
-    ("scatter_tile_f64", Scatter_add ("tile", "f64"));
-    ("scatter_rows_f32", Scatter_add ("rows", "f32"));
-    ("scatter_rows_f64", Scatter_add ("rows", "f64"));
-    ("scatter_spill_f32", Scatter_add ("spill", "f32"));
-    ("scatter_spill_f64", Scatter_add ("spill", "f64"));
-    ("scatter_tree1_f32", Scatter_add ("tree1", "f32"));
-    ("scatter_tree1_f64", Scatter_add ("tree1", "f64"));
-    ("scatter_tree2_f32", Scatter_add ("tree2", "f32"));
-    ("scatter_tree2_f64", Scatter_add ("tree2", "f64"));
-    ("scatter_hist", Scatter_sort "hist");
-    ("scatter_scan", Scatter_sort "scan");
-    ("scatter_place", Scatter_sort "place");
+    ("scatter_tile_f32", Scatter_tile "f32");
+    ("scatter_tile_f64", Scatter_tile "f64");
+    ("scatter_keys", Scatter_keys);
+    ("scatter_level_f32", Scatter_level "f32");
+    ("scatter_level_f64", Scatter_level "f64");
     ("sort_clear", Clear);
     ("sort_block", Sort);
     ("sort_hist", Sort);
@@ -854,12 +847,10 @@ let scatter_add_int = 3
 let scatter_max = 4
 let scatter_min = 5
 let scatter_add_unique = 6
+let scatter_level_bits = 8
+let scatter_run = 32
 let scatter_tile = 1024
 let scatter_tile_bits = 10
-let scatter_rows = 256
-let scatter_rows_bits = 8
-let scatter_row_bytes = 32768
-let scatter_chunk = 2048
 
 module Scatter_axis = struct
   let size = 32
@@ -871,51 +862,50 @@ end
 
 
 module Scatter_params = struct
-  let size = 1336
+  let size = 1320
   let dst = 0
   let idx = 8
   let upd = 16
   let owner = 24
   let locks = 32
-  let tiles_of = 40
-  let ent_g = 48
-  let ent_v = 56
-  let ent_n = 64
-  let keys = 72
-  let index = 88
-  let piece = 104
-  let hist = 112
-  let ctl = 120
-  let numel_u = 128
-  let numel_d = 136
-  let dst_off = 144
-  let idx_off = 152
-  let upd_off = 160
-  let d = 168
-  let m = 176
-  let sda = 184
-  let slices = 192
-  let run = 200
-  let group = 208
-  let nb = 216
-  let nsg = 224
-  let tiles = 232
-  let est = 240
-  let last = 248
-  let nc = 256
-  let rank = 264
-  let axis = 268
-  let op = 272
-  let dtype = 276
-  let small = 280
-  let wide = 284
-  let kb_bits = 288
-  let key_bits = 292
-  let shift = 296
-  let lcols = 300
-  let unit = 304
-  let count = 308
-  let ax = 312
+  let keys = 40
+  let skeys = 48
+  let order = 56
+  let pos = 64
+  let next = 72
+  let lvl = 88
+  let vals = 96
+  let ents = 104
+  let live = 112
+  let numel_u = 120
+  let numel_d = 128
+  let dst_off = 136
+  let idx_off = 144
+  let upd_off = 152
+  let d = 160
+  let m = 168
+  let sda = 176
+  let units = 184
+  let last = 192
+  let slices = 200
+  let run = 208
+  let group = 216
+  let nb = 224
+  let nsg = 232
+  let tiles = 240
+  let rank = 248
+  let axis = 252
+  let op = 256
+  let dtype = 260
+  let small = 264
+  let wide = 268
+  let level = 272
+  let levels = 276
+  let unit = 280
+  let count = 284
+  let kb = 288
+  let k32 = 292
+  let ax = 296
 end
 
 let sort_threads = 256
@@ -936,6 +926,7 @@ let sort_values = 1
 let sort_order = 2
 let sort_candidates = 4
 let sort_reuse = 8
+let sort_live = 16
 
 module Clear_params = struct
   let size = 16
@@ -956,7 +947,7 @@ end
 
 
 module Sort_params = struct
-  let size = 1280
+  let size = 1288
   let x = 0
   let values = 8
   let positions = 16
@@ -969,30 +960,31 @@ module Sort_params = struct
   let sel = 80
   let cand = 88
   let buf = 96
-  let n = 112
-  let keep = 120
-  let slices = 128
-  let sx = 136
-  let sv = 144
-  let sp = 152
-  let off = 160
-  let tiles = 184
-  let hblocks = 192
-  let nan_abs = 200
-  let kmask = 208
-  let flip = 216
-  let dmask = 232
-  let nkept = 248
-  let kind = 252
-  let ebits = 256
-  let kbytes = 260
-  let cap = 264
-  let per_block = 268
-  let pbytes = 272
-  let pass = 276
-  let flags = 280
-  let unused = 284
-  let kept = 288
+  let live = 112
+  let n = 120
+  let keep = 128
+  let slices = 136
+  let sx = 144
+  let sv = 152
+  let sp = 160
+  let off = 168
+  let tiles = 192
+  let hblocks = 200
+  let nan_abs = 208
+  let kmask = 216
+  let flip = 224
+  let dmask = 240
+  let nkept = 256
+  let kind = 260
+  let ebits = 264
+  let kbytes = 268
+  let cap = 272
+  let per_block = 276
+  let pbytes = 280
+  let pass = 284
+  let flags = 288
+  let unused = 292
+  let kept = 296
 end
 
 let unique_order = 1

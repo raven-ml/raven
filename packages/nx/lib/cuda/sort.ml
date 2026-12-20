@@ -102,7 +102,8 @@ let refs mode kernel =
     | _, Sorting ->
         read 0 SP.x @ write 1 SP.values @ write 2 SP.positions @ work sort_work
     | _, Numbering ->
-        read 0 SP.x @ work (SP.values :: SP.positions :: SP.order :: sort_work))
+        read 0 SP.x
+        @ work (SP.values :: SP.positions :: SP.order :: SP.live :: sort_work))
 
 let kernels =
   [|
@@ -378,6 +379,40 @@ let sweep_launches mode f s p ~base ~slices ~n =
   :: List.init f.kbytes (fun q ->
       launch mode ~pass:q s.pass (slices * s.tiles) p)
 
+(* Words *)
+
+let word bytes = if bytes = 4 then format D.Uint32 else format D.Uint64
+
+let word_sweep ?(bytes = 8) ~n ~base () =
+  sweep (word bytes) ~base ~slices:1 ~n ~reuse:false
+
+let word_end ?bytes ~n ~base () = (word_sweep ?bytes ~n ~base ()).fin
+
+let word_sort ?(bytes = 8) ~n ~base ~off ~sx ?through ?values ?live ~positions
+    () =
+  let f = word bytes in
+  let s = word_sweep ~bytes ~n ~base () in
+  let p = Bytes.make SP.size '\000' in
+  set64 p SP.n n;
+  set64 p SP.keep n;
+  set64 p SP.slices 1;
+  set64 p SP.sx sx;
+  set64 p SP.sv 1;
+  set64 p SP.sp 1;
+  set64 p SP.off off;
+  Option.iter (set64 p SP.values) values;
+  set64 p SP.positions positions;
+  Option.iter (set64 p SP.order) through;
+  Option.iter (set64 p SP.live) live;
+  set_format p f ~descending:false;
+  set32 p SP.cap K.sort_cap;
+  set_sweep p s ~n;
+  set32 p SP.flags
+    ((if values <> None then K.sort_values else 0)
+    lor (if through <> None then K.sort_order else 0)
+    lor if live <> None then K.sort_live else 0);
+  sweep_launches Numbering f s p ~base ~slices:1 ~n
+
 let sort (type v s) ~axis ~descending ~(values : (v, s) A.t)
     ~(positions : (int64, D.int64_elt) A.t) (x : (v, s) A.t) =
   let lx = A.layout x and lv = A.layout values and lp = A.layout positions in
@@ -518,8 +553,7 @@ let unique ~ids ~first ~counts ~count keys =
   let gstart = below + up (words * 8) in
   let k = gstart + up ((n + 1) * 8) in
   let sorted = k + up 64 in
-  let f = format D.Uint64 in
-  let s = sweep f ~base:sorted ~slices:1 ~n ~reuse:false in
+  let s = word_sweep ~n ~base:sorted () in
   let sorts = n > 0 && w > 0 in
   if ht > max_groups || (sorts && s.tiles > max_groups) then Error A.Declined
   else
@@ -534,26 +568,13 @@ let unique ~ids ~first ~counts ~count keys =
     in
     (* Word [j]'s sort, read through the order of word [j + 1]'s. *)
     let word j =
-      let p = Bytes.make SP.size '\000' in
-      set64 p SP.n n;
-      set64 p SP.keep n;
-      set64 p SP.slices 1;
-      set64 p SP.sx s0;
-      set64 p SP.sv 1;
-      set64 p SP.sp 1;
-      set64 p SP.off (L.offset lk + (j * s1));
-      set64 p SP.values skeys;
-      set64 p SP.positions (if j land 1 = 0 then order0 else order1);
-      set64 p SP.order (if j land 1 = 0 then order1 else order0);
-      set_format p f ~descending:false;
-      set32 p SP.cap K.sort_cap;
-      set_sweep p s ~n;
-      let flags =
-        (if w = 1 then K.sort_values else 0)
-        lor if j < w - 1 then K.sort_order else 0
-      in
-      set32 p SP.flags flags;
-      sweep_launches Numbering f s p ~base:sorted ~slices:1 ~n
+      let even = j land 1 = 0 in
+      word_sort ~n ~base:sorted ~off:(L.offset lk + (j * s1)) ~sx:s0
+        ?through:(if j < w - 1 then Some (if even then order1 else order0)
+                  else None)
+        ?values:(if w = 1 then Some skeys else None)
+        ~positions:(if even then order0 else order1)
+        ()
     in
     let u = Bytes.make UP.size '\000' in
     let byte a = 8 * L.offset (A.layout a) in

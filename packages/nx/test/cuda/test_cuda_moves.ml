@@ -334,20 +334,24 @@ let test_loop_max (b : Support.backend) () =
       done_ (K.scatter Max ~unique:false ~axis:0 ~dst ~into idx u);
       Rig.Buffer.wait (A.buffer dst) Read_write)
 
-(* nx_cuda.mli: a tiled add takes 4 bytes a target of [into], at most [83 + 4 w]
-   bytes an update, [w] 4 at float32, and 5 KiB: 2^16 updates, so that their 6.5
-   MiB pass the driver's 2 MiB granules (the 5 KiB stay within one). *)
-let test_loop_tiled (b : Support.backend) () =
+(* nx_cuda.mli: a float Add takes at most [75 + 2 w] bytes an update, [w] 4 at
+   float32, and 21 KiB: 2^16 updates into 2^25 targets, and 2^20 into 1024,
+   which tiles sum first, so that their 5.2 and 83 MiB pass the driver's 2 MiB
+   granules. *)
+let test_loop_add (b : Support.backend) () =
   let module K = (val b.kernels) in
-  let t = 1 lsl 25 and m = 1 lsl 16 and d = b.device in
-  let into = A.create d D.Float32 [| t |]
-  and dst = A.create d D.Float32 [| t |] in
-  let idx = ints b [| m |] (Array.init m (fun j -> j * 7 mod t)) in
-  let u = A.create d D.Float32 [| m |] in
-  let bound = (4 * t) + ((83 + 16) * m) + 5120 in
-  Kernels_cases.loop_held b ~bound:(Rig.allocation d bound) (fun () ->
-      done_ (K.scatter Add ~unique:false ~axis:0 ~dst ~into idx u);
-      Rig.Buffer.wait (A.buffer dst) Read_write)
+  let d = b.device in
+  List.iter
+    (fun (t, m) ->
+      let into = A.create d D.Float32 [| t |]
+      and dst = A.create d D.Float32 [| t |] in
+      let idx = ints b [| m |] (Array.init m (fun j -> j * 7 mod t)) in
+      let u = A.create d D.Float32 [| m |] in
+      let bound = (83 * m) + 21504 in
+      Kernels_cases.loop_held b ~bound:(Rig.allocation d bound) (fun () ->
+          done_ (K.scatter Add ~unique:false ~axis:0 ~dst ~into idx u);
+          Rig.Buffer.wait (A.buffer dst) Read_write))
+    [ (1 lsl 25, 1 lsl 16); (1024, 1 lsl 20) ]
 
 (* nx_cuda.mli: a range gather takes 24 bytes a run and 8 for each 4096 runs of
    a row: here one row of 2^22 runs of one element, whose 8 KiB for each 4096
@@ -398,9 +402,7 @@ let () =
                   (on test_loop_set);
                 test "complex Max scatters in a loop hold 4 bytes a target"
                   (on test_loop_max);
-                test
-                  "tiled adds in a loop hold their targets', updates' and 5 \
-                   KiB's workspace"
-                  (on test_loop_tiled);
+                test "float adds in a loop hold 83 bytes an update and 21 KiB"
+                  (on test_loop_add);
               ])
           [ ("cuda", cuda); ("cuda/nv", nv) ]))

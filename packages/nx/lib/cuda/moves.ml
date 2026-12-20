@@ -20,21 +20,19 @@
    So the kernel sequences a device keeps submissions of are few: a move; a
    range gather's 1, 2 or 4 launches; 1 to [assembled] of an assembly's
    kernel; a fold; and a scatter's copy of [into] or none, then one pass, a
-   zeroing and one or two passes, a tile pass, or a zeroing, a tile pass of
-   4 kinds, the spill, 1 to 8 sort passes of 3 launches and the two tree
-   launches: under 120 in all.
+   zeroing and one or two passes, a tile pass, or a float Add's keys or
+   zeroing and tiles, its sort (Sort.word_sort's) and 1 to 8 levels: under
+   120 in all.
 
-   A range gather takes two more launches past 4096 runs a row, and a
-   tiled float Add a sort pass for each byte of its keys, of
-   ⌈log₂ targets⌉ + ⌈log₂ tiles⌉ bits, so their words grow with those.
+   A range gather takes two more launches past 4096 runs a row.
 
    A launch's grid follows its work alone: every kernel strides over its
    work, so its bits do not depend on the grid.
 
    A float Add sums in float32 or float64. A complex one runs as the float
    Add of its parts: the arrays read as floats with a last axis of the two
-   parts, along which idx steps 0, so that the row tiles sum both parts of
-   a target together, each part by its own position tree. *)
+   parts, along which idx steps 0, so that a unit holds both parts of an
+   update, each part summed by its own position tree. *)
 
 module A = Nx_array
 module D = Nx_array.Dtype
@@ -90,24 +88,14 @@ let layout = function
   | Fold ->
       let module F = K.Fold_params in
       (F.size, [| true; false |], [| (F.dst, 0); (F.x, 1) |])
-  | Scatter | Scatter_add _ | Scatter_sort _ ->
+  | Scatter | Scatter_tile _ | Scatter_keys | Scatter_level _ ->
       let module S = K.Scatter_params in
       let ws =
-        [
-          S.owner;
-          S.locks;
-          S.tiles_of;
-          S.ent_g;
-          S.ent_v;
-          S.ent_n;
-          S.keys;
-          S.keys + 8;
-          S.index;
-          S.index + 8;
-          S.piece;
-          S.hist;
-          S.ctl;
-        ]
+        S.
+          [
+            owner; locks; keys; skeys; order; pos; next; next + 8; lvl; vals;
+            live; ents;
+          ]
       in
       ( S.size,
         [| true; false; false; true |],
@@ -226,31 +214,39 @@ let close pl =
   pl.count <- 0;
   pl.slots <- 0
 
+(* Adds [ls], whose slots from their first are [buffers], to [pl]. *)
+let attach pl (ls : Launch.t list) buffers =
+  let n = List.length ls in
+  if pl.count + n > pl.most then close pl;
+  let base = pl.slots in
+  pl.slots <- base + Array.length buffers;
+  pl.count <- pl.count + n;
+  pl.buffers <- buffers :: pl.buffers;
+  pl.launches <-
+    List.rev_append (List.map (fun l -> { l with Launch.base }) ls) pl.launches
+
 let launch pl (p : params) ~work =
-  if pl.count = pl.most then close pl;
   let buffers = Array.make (Array.length p.slots) (Option.get p.slots.(0)) in
   for i = 1 to Array.length buffers - 1 do
     match p.slots.(i) with Some b -> buffers.(i) <- b | None -> ()
   done;
-  let base = pl.slots in
-  pl.slots <- base + Array.length buffers;
-  pl.count <- pl.count + 1;
-  pl.buffers <- buffers :: pl.buffers;
-  pl.launches <-
-    {
-      kernel = p.k;
-      size = Bytes.length p.b;
-      base;
-      refs = refs.(p.k);
-      args =
-        {
-          Rig.Submission.groups = (groups work, 1, 1);
-          threads = (K.move_threads, 1, 1);
-          shared = 0;
-          params = p.b;
-        };
-    }
-    :: pl.launches
+  attach pl
+    [
+      {
+        kernel = p.k;
+        size = Bytes.length p.b;
+        base = 0;
+        refs = refs.(p.k);
+        args =
+          {
+            Rig.Submission.groups = (groups work, 1, 1);
+            threads = (K.move_threads, 1, 1);
+            shared = 0;
+            params = p.b;
+          };
+      };
+    ]
+    buffers
 
 let finish pl : Launch.plan =
   if pl.count > 0 then close pl;
@@ -681,120 +677,102 @@ let scatter_params name ~axis ~dst idx u g =
     g.us;
   p
 
-(* A float Add by the position tree (moves.cu): row tiles where idx steps 0
-   along the last axis off the scattered one. It is [false] where it
-   declines: its spilled keys would pass 64 bits. *)
+(* A float Add by the position tree (moves.cu). A unit is an update row of
+   the last axis where idx steps 0 along it off the scattered one, else an
+   update; but where each of few targets takes 64 updates or more, tiles
+   sum each target's updates first, and past one band along the axis the
+   tiles' entries are the units. The units' stable sort by key
+   (Sort.word_sort) puts a target's positions in ascending order, then the
+   tree's levels fold them. *)
 let tree_add pl ~axis ~dst idx u g =
   let module S = K.Scatter_params in
-  let us = g.us and r = Array.length g.us in
-  (* A value of the sum's format: float64, or float32 for the narrow floats
-     too. *)
+  let r = Array.length g.us and m = g.us.(axis) and nd = numel g.ys in
   let vb = if g.unit = 64 then 8 else 4 in
   let real = if vb = 8 then "f64" else "f32" in
-  let m = us.(axis) and nd = numel g.ys and d = g.ys.(axis) in
-  let rows = axis < r - 1 && g.ist.(r - 1) = 0 && us.(r - 1) > 1 in
-  let tile = if rows then K.scatter_rows else K.scatter_tile in
-  let last = if rows then us.(r - 1) else 1 in
-  let lcols =
-    if rows then
-      ceil_log2
-        (Int.min last
-           (Int.min 32 (K.scatter_row_bytes / (K.scatter_rows * vb))))
-    else 0
-  in
-  let nc = (last + (1 lsl lcols) - 1) lsr lcols in
+  let last = if axis < r - 1 && g.ist.(r - 1) = 0 then g.us.(r - 1) else 1 in
+  let updates = numel g.us / last in
+  let tile = K.scatter_tile in
   let run = Int.min tile (1 lsl ceil_log2 m) in
-  let group = tile / run in
-  let nb = (m + run - 1) / run in
-  let slices = numel us / m / last in
+  let group = tile / run and nb = (m + run - 1) / run in
+  let slices = updates / m in
   let nsg = (slices + group - 1) / group in
-  let tiles = nsg * nb * nc in
-  (* A spilled entry's key is its target's index in dst, below [nd], then
-     its tile's along the axis, below [nb]: [key_bits] bits. Past 64 the
-     call declines. There [nd nb > 2^63]; [into] and dst hold [nd]
-     elements each and the updates [nb - 1] tiles of 256 positions or
-     more, all of 4 bits or more: at least [nd + 128 nb] bytes, which is
-     [2 sqrt(128 2^63) = 2^36] at the least, 64 GiB, past every sm_89
-     device's memory, 48 GB at most. *)
-  let kb_bits = ceil_log2 nb in
-  let key_bits = ceil_log2 nd + kb_bits in
-  if nb > 1 && key_bits > 64 then false
+  let tiles = nsg * nb and kb = if nb > 1 then ceil_log2 nb else 0 in
+  let tiled = last = 1 && 64 * nd < updates && ceil_log2 nd + kb <= 64 in
+  let p = scatter_params "scatter_keys" ~axis ~dst idx u g in
+  List.iter2 (i64 p)
+    S.[ slices; run; group; nb; nsg; tiles ]
+    [ slices; run; group; nb; nsg; tiles ];
+  if tiled && nb = 1 then
+    launch pl
+      (as_kernel ("scatter_tile_" ^ real) p)
+      ~work:(tiles * K.move_threads)
   else begin
-    let tiler =
-      Printf.sprintf "scatter_%s_%s" (if rows then "rows" else "tile") real
+    (* A tile's entries are at most its targets, and an update each. *)
+    let units =
+      if tiled then Int.min updates (tiles * Int.min tile (group * g.ys.(axis)))
+      else updates
     in
-    let p = scatter_params tiler ~axis ~dst idx u g in
-    i64 p S.slices slices;
-    i64 p S.run run;
-    i64 p S.group group;
-    i64 p S.nb nb;
-    i64 p S.nsg nsg;
-    i64 p S.tiles tiles;
+    let bits = K.scatter_level_bits in
+    let levels = Int.max 1 ((ceil_log2 m + bits - 1) / bits) in
+    (* The workspace's regions, each of whole 256-byte lines: the units'
+       keys, the sorted ones and their indices, their positions, the
+       levels' ends, starts and sums, the count of entries and their sums,
+       then the sort's own. nx_cuda.mli's bound: a unit takes 49 bytes, [w]
+       a column's sum and [w] an entry's, the sort's two buffers 24 bytes
+       and its look-back 2 at most; the lines' rounding and the sort's
+       counts stay within 21 KiB. *)
+    let line b = (b + 255) land lnot 255 in
+    let region = line (8 * units) in
+    let keys = 0 and skeys = region and order = 2 * region in
+    let pos = 3 * region and next = 4 * region and lvl = 6 * region in
+    let vals = lvl + line units in
+    let live = vals + line (vb * last * units) in
+    let ents = live + 256 in
+    let base = ents + if tiled then line (vb * units) else 0 in
+    (* Keys below 2^32 sort as 32-bit words. *)
+    let k32 =
+      if tiled then ceil_log2 nd + kb <= 32
+      else small (Int.max (numel g.us) nd) = 1
+    in
+    let bytes = if k32 then 4 else 8 in
+    let ws = workspace pl (Sort.word_end ~bytes ~n:units ~base ()) in
+    List.iter
+      (fun (at, byte) -> ptr p at ~byte ws)
+      [
+        (S.keys, keys);
+        (S.skeys, skeys);
+        (S.order, order);
+        (S.pos, pos);
+        (S.next, next);
+        (S.next + 8, next + region);
+        (S.lvl, lvl);
+        (S.vals, vals);
+        (S.live, live);
+        (S.ents, ents);
+      ];
+    i64 p S.units units;
     i64 p S.last last;
-    i64 p S.nc nc;
-    i32 p S.lcols lcols;
-    if nb = 1 then launch pl p ~work:(tiles * K.move_threads)
-    else begin
-      (* The workspace's regions, each at a multiple of 8 bytes: the flags
-         and the counts, which start zero, then the tiles' entries, [est]
-         a tile, the sort's keys and indices, the pieces' sums and the
-         histograms. nx_cuda.mli's bound: an entry takes 41 bytes and two
-         rows of [2^lcols] values; past one tile the tiles hold fewer than
-         twice a slice's positions, so fewer than [2 slices nc m] entries,
-         at most [82 + 4 w] bytes an update whether a row holds one value,
-         [last] (complex parts included) or [2^lcols] of more; [ent_n]
-         adds under a byte an update, the counts, the histograms' rounding
-         and the alignment 5 KiB at most. *)
-      let est = Int.min tile (group * d) in
-      let ents = tiles * est in
-      let rowb = vb lsl lcols in
-      let flags = if rows then nd / last * nc else nd in
-      let up8 x = (x + 7) land lnot 7 in
-      let regions =
-        [
-          (S.tiles_of, up8 (4 * flags));
-          (S.ctl, 8 * 257);
-          (S.ent_g, 8 * ents);
-          (S.ent_v, up8 (rowb * ents));
-          (S.ent_n, up8 (4 * tiles));
-          (S.keys, 8 * ents);
-          (S.keys + 8, 8 * ents);
-          (S.index, 8 * ents);
-          (S.index + 8, 8 * ents);
-          (S.piece, up8 (rowb * ents));
-          (S.hist, 8 * 256 * ((ents + K.scatter_chunk - 1) / K.scatter_chunk));
-        ]
-      in
-      let size = List.fold_left (fun o (_, bytes) -> o + bytes) 0 regions in
-      let ws = workspace pl size in
-      ignore
-        (List.fold_left
-           (fun o (field, bytes) ->
-             ptr p field ~byte:o ws;
-             o + bytes)
-           0 regions);
-      i64 p S.est est;
-      i32 p S.kb_bits kb_bits;
-      i32 p S.key_bits key_bits;
-      zero pl ws ~byte:0 ~words:((up8 (4 * flags) + (8 * 257)) / 4);
-      launch pl p ~work:(tiles * K.move_threads);
+    i32 p S.levels levels;
+    i32 p S.k32 (Bool.to_int k32);
+    if tiled then begin
+      i32 p S.kb kb;
+      zero pl ws ~byte:live ~words:2;
       launch pl
-        (as_kernel ("scatter_spill_" ^ real) p)
-        ~work:(tiles * K.move_threads);
-      let chunks = (ents + K.scatter_chunk - 1) / K.scatter_chunk in
-      let shift = ref 0 in
-      while !shift < key_bits do
-        let q = again p in
-        i32 q S.shift !shift;
-        launch pl (as_kernel "scatter_hist" q) ~work:(chunks * K.move_threads);
-        launch pl (as_kernel "scatter_scan" q) ~work:(256 * K.move_threads);
-        launch pl (as_kernel "scatter_place" q) ~work:(chunks * K.move_threads);
-        shift := !shift + 8
-      done;
-      launch pl (as_kernel ("scatter_tree1_" ^ real) p) ~work:(ents lsl lcols);
-      launch pl (as_kernel ("scatter_tree2_" ^ real) p) ~work:(ents lsl lcols)
-    end;
-    true
+        (as_kernel ("scatter_tile_" ^ real) p)
+        ~work:(tiles * K.move_threads)
+    end
+    else launch pl p ~work:units;
+    attach pl
+      (Sort.word_sort ~bytes ~n:units ~base ~off:(keys / bytes) ~sx:1
+         ~values:skeys
+         ?live:(if tiled then Some live else None)
+         ~positions:order ())
+      [| ws; ws |];
+    for level = 0 to levels - 1 do
+      let q = as_kernel ("scatter_level_" ^ real) p in
+      i32 q S.level level;
+      launch pl q ~work:(units * last)
+    done
   end
 
 let scatter (c : Nx_kernel.combine) ~unique ~axis ~dst ~into idx u =
@@ -854,6 +832,7 @@ let scatter (c : Nx_kernel.combine) ~unique ~axis ~dst ~into idx u =
         pass K.scatter_add_unique;
         true
     | Add ->
-        tree_add pl ~axis ~dst idx u (if g.count = 2 then as_parts g else g)
+        tree_add pl ~axis ~dst idx u (if g.count = 2 then as_parts g else g);
+        true
   in
   if computed then finish pl else Error A.Declined

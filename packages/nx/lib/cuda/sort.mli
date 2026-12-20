@@ -35,6 +35,32 @@ val unique :
     submissions a device keeps stay few. It is [Error Declined] as {!sort}
     is. *)
 
+val word_end : ?bytes:int -> n:int -> base:int -> unit -> int
+(** [word_end ?bytes ~n ~base ()] is the byte of the workspace where
+    {!word_sort}'s regions from [base] end. *)
+
+val word_sort :
+  ?bytes:int ->
+  n:int ->
+  base:int ->
+  off:int ->
+  sx:int ->
+  ?through:int ->
+  ?values:int ->
+  ?live:int ->
+  positions:int ->
+  unit ->
+  Launch.t list
+(** [word_sort ?bytes ~n ~base ~off ~sx ?through ?values ?live ~positions
+    ()] is the launches of a stable ascending sort of [n] unsigned words of
+    [bytes], 4 or 8 (the default), row [i]'s at element [off + i sx] of slot
+    0's buffer, or, given [through], at that of the index at byte
+    [through + 8 i] of the workspace, slot 1; given [live], of the first of
+    them as many as the 64-bit count at that byte of the workspace, at most
+    [n]. It writes each sorted row's index at byte [positions] of the
+    workspace, its word at byte [values] if given, and keeps its state from
+    byte [base]. *)
+
 val set_run_words : int -> unit
 (** [set_run_words n] makes a numbering's submission sort at most [n]
     words, at least one and at most 8, for tests. *)

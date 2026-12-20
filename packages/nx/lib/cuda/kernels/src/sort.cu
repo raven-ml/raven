@@ -416,6 +416,12 @@ __device__ void sort_block_run(const SP &P) {
 
 /* One-sweep passes */
 
+/* The elements of each slice a sort takes: its first [*live] under
+   NX_SORT_LIVE, else all [n]. */
+__device__ __forceinline__ int64_t live_of(const SP &P) {
+  return P.flags & NX_SORT_LIVE ? min((int64_t)*P.live, P.n) : P.n;
+}
+
 /* Counts every digit of every key of a group's range of its slice into
    the slice's counts; the last group of the slice makes them each bin's
    first place and finds the passes the slice takes: those whose digit
@@ -429,7 +435,8 @@ __device__ void sort_hist_run(const SP &P) {
   for (int i = threadIdx.x; i < kb * 256; i += SORT_THREADS) h[i] = 0;
   if (threadIdx.x == 0) slice_offsets(P, s, o);
   __syncthreads();
-  const int64_t lo = c * NX_SORT_CHUNK, hi = min(P.n, lo + NX_SORT_CHUNK);
+  const int64_t n = live_of(P), lo = c * NX_SORT_CHUNK,
+                hi = min(n, lo + NX_SORT_CHUNK);
   for (int64_t i = lo + threadIdx.x; i < hi; i += SORT_THREADS) {
     Key k = key_of(P, load_el(P, P.x, o[0] + i * P.sx));
     for (int p = 0; p < kb; p++) atomicAdd(&h[p * 256 + kbyte(k, p)], 1u);
@@ -450,7 +457,7 @@ __device__ void sort_hist_run(const SP &P) {
     uint64_t x = __ldcg(&hs[p * 256 + threadIdx.x]), all;
     uint64_t e = block_scan<uint64_t>(x, all);
     hs[p * 256 + threadIdx.x] = e;
-    if (__syncthreads_or(x == (uint64_t)P.n) == 0) mask |= 1u << p;
+    if (__syncthreads_or(x == (uint64_t)n) == 0) mask |= 1u << p;
   }
   if (threadIdx.x == 0) {
     P.meta[s] = mask ? mask : 1u << (kb - 1);
@@ -538,7 +545,10 @@ __device__ void pass(const SP &P) {
   if (threadIdx.x == 0) slice_offsets(P, s, o);
   __syncthreads();
   const int64_t n = P.n, t0 = t * TILE, base = s * n, total = P.slices * n;
-  const int valid = (int)min((int64_t)TILE, n - t0);
+  /* A tile past the live elements has none, and no later tile looks back
+     to it. */
+  if (t0 >= live_of(P)) return;
+  const int valid = (int)min((int64_t)TILE, live_of(P) - t0);
   /* The first pass stages x's elements in shared memory, in a loop that
      inlines load_el once. */
   if (first) {
