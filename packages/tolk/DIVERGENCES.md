@@ -11631,7 +11631,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `renderer/x86.py` `extra_matcher`, `isel_matcher` and the
   functions they call.
-- **tolk:** `X86.renderer`: `extra_matcher`, `select`, `gather`.
+- **tolk:** `X86.renderer`: `extra_matcher`, `gather`; `Lines.isel_matcher`.
 - **Differs:** tinygrad's arithmetic computes one lane, and a rule selects each
   operation and type. tolk's computes vectors of up to 32 bytes. `select` takes
   a node by what it is, an operation on a general register, on lanes, on masks or

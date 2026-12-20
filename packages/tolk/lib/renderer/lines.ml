@@ -6,6 +6,8 @@
 
 open Ops
 
+let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
+
 let ins ?regs dt (row : _ Listing.row) srcs =
   Ops.ins ~dtype:dt ?regs (List.hd srcs) row.name (List.tl srcs)
 
@@ -14,8 +16,7 @@ let of_width width family =
   | Some row -> row
   | None ->
       let (row : _ Listing.row) = snd (List.hd family) in
-      Printf.ksprintf invalid_arg "no row %s is of the width asked for"
-        row.mnemonic
+      invalid_argf "no row %s is of the width asked for" row.mnemonic
 
 type ('operand, 'code) table = (string, ('operand, 'code) Listing.row) Hashtbl.t
 
@@ -37,13 +38,51 @@ let row_of table u =
       match Hashtbl.find_opt table name with
       | Some _ as row -> row
       | None when Isa.is_copy u || Isa.is_label u -> None
-      | None -> Printf.ksprintf invalid_arg "no row is named %s" name)
+      | None -> invalid_argf "no row is named %s" name)
 
-(* Calls *)
+(* Selection *)
 
-let call row ~address ~arguments ~written ~held u =
+type ('operand, 'code) selection = {
+  name : string;
+  rows : ('operand, 'code) table;
+  general : Ops.t -> Ops.t;
+  pointer : Ops.t -> Ops.t;
+  loaded : Ops.t -> Ops.t;
+  stored : Ops.t -> Ops.t;
+  indexed : Ops.t -> Ops.t;
+  reinterpreted : Ops.t -> Ops.t;
+  computed : Ops.t -> Ops.t option;
+  select_pointer : Ops.t -> Ops.t -> Ops.t -> Ops.t;
+  bound : Ops.t -> Ops.t;
+  back_if : Ops.t -> Ops.t -> Ops.t;
+  arguments : int list;
+  call : ('operand, 'code) Listing.row;
+  address : int;
+  written : int list;
+}
+
+let refuse s u =
+  invalid_argf "%s has no instruction for %s of %s" s.name
+    (Op.name (op u))
+    (Format.asprintf "%a" Dtype.pp (dtype u))
+
+(* [u] by the rows, or else lane by lane. *)
+let computed s u =
+  let n = Selection.lanes u in
+  match s.computed u with
+  | Some selected -> selected
+  | None when n > 1 ->
+      let at k = replace u ~src:(List.map (Selection.lane k) (src u)) in
+      Shape.stack (List.init n at)
+  | None -> refuse s u
+
+(* The call [u] of a function at an address. *)
+let called s u =
   let fixed n = Isa.one_of [ Isa.reg n ] in
-  let in_place n x = Isa.copy ~reg:(fixed n) (held x) in
+  let in_place n x =
+    let x = if Selection.in_memory x then s.pointer x else cast x Dtype.Int64 in
+    Isa.copy ~reg:(fixed n) (s.general x)
+  in
   let is_held x =
     Selection.(in_memory x || is_bool x) || Dtype.is_int (dtype x)
   in
@@ -51,12 +90,49 @@ let call row ~address ~arguments ~written ~held u =
   | Native { code = Address; _ }, f :: args
     when dtype u = Dtype.Void
          && List.for_all is_held args
-         && List.compare_lengths args arguments <= 0 ->
-      let places = List.take (List.length args) arguments in
-      let regs = List.map fixed (address :: written) in
-      let srcs = in_place address f :: List.map2 in_place places args in
-      Some (group [ ins ~regs Dtype.Int64 row srcs ])
+         && List.compare_lengths args s.arguments <= 0 ->
+      let places = List.take (List.length args) s.arguments in
+      let regs = List.map fixed (s.address :: s.written) in
+      let srcs = in_place s.address f :: List.map2 in_place places args in
+      group [ ins ~regs Dtype.Int64 s.call srcs ]
+  | _ -> refuse s u
+
+let select s u =
+  let is_value x = not Selection.(in_memory x || is_register x) in
+  match (op u, src u) with
+  | _ when is_literal u -> None
+  | Op.Param, _ ->
+      let n = List.nth s.arguments (param_arg_of u).slot in
+      Some (Isa.copy (Isa.reg n))
+  | Op.Refparam, [ _; p ] -> Some p
+  | Op.Load, _ -> Some (s.loaded u)
+  | Op.Store, _ -> Some (s.stored u)
+  | Op.Where, [ c; a; b ] when Selection.(in_memory a || in_memory b) ->
+      Some (s.select_pointer c (s.pointer a) (s.pointer b))
+  | Op.Index, [ v; _ ] when is_value v -> Some (s.indexed u)
+  | Op.Stack, [ x ] -> Some x
+  | Op.Stack, _ :: _ -> Some (computed s u)
+  | Op.Bitcast, [ x ] when is_value x -> Some (s.reinterpreted u)
+  | Op.Backedge, [ body; loop; again ] when Selection.is_bool again ->
+      (* The node stays, by which a list keeps its loops apart. *)
+      Some (replace u ~src:[ body; loop; s.back_if again loop ])
+  | Op.Range, [ n ] when dtype u <> Dtype.Void ->
+      let bound = s.bound n in
+      if bound == n then None else Some (replace u ~src:[ bound ])
+  (* A workgroup of the host is one thread, which waits for no other. *)
+  | Op.Barrier, effects -> Some (group effects)
+  | (Op.If | Op.Endif | Op.Special), _ -> refuse s u
+  | Op.Call, _ when not (is_instruction s.rows u) -> Some (called s u)
+  | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast ->
+      Some (computed s u)
   | _ -> None
+
+let isel_matcher s =
+  Pattern_matcher.v (fun () ->
+      [
+        Pattern_matcher.rule (Upat.v ~op:Op.Set.all ~name:"u" ()) (fun m ->
+            select s (m "u"));
+      ])
 
 (* Around allocation *)
 
@@ -67,10 +143,12 @@ type ('operand, 'code) set = {
   buffer_choices : Ops.t -> Ops.t list;
   is_apart : 'operand -> bool;
   is_read_in_place : Ops.t -> bool;
-  stack_buffer : Isa.linear_ctx -> Ops.t -> Ops.t;
-  table : Isa.linear_ctx -> Ops.t -> Ops.t;
+  reserve : Isa.linear_ctx -> int -> int;
+  in_frame : int -> Ops.t list;
+  frame_address : ('operand, 'code) Listing.row;
+  table_address : ('operand, 'code) Listing.row;
   zero : regs:Ops.t list -> Dtype.t -> Ops.t;
-  next : regs:Ops.t list -> Ops.t -> Ops.t;
+  add_imm : (int * ('operand, 'code) Listing.row) list;
   below : Ops.t -> Ops.t -> Ops.t;
   unless : Ops.t -> Ops.t -> Ops.t;
   back : Ops.t -> Ops.t -> Ops.t;
@@ -85,6 +163,10 @@ let rec file_of set u =
   | Op.Buffer, None -> set.buffer_choices u
   | Op.Call, None -> file_of set (List.hd (src_without_body u))
   | _ -> set.general
+
+let address set (ctx : Isa.linear_ctx) row srcs =
+  let reg = Isa.vreg (ctx.vregs ()) Dtype.Uint64 set.general in
+  ins ~regs:[ reg ] Dtype.Uint64 row srcs
 
 (* The node that the label of a loop's start is of, as the range's own is that
    of the exit. *)
@@ -109,7 +191,11 @@ let start_loop set (ctx : Isa.linear_ctx) u =
 let end_loop set u =
   let count = nth u 1 in
   let range = nth count 1 in
-  let next = set.next ~regs:(Isa.regs (nth count 0)) count in
+  let dt = dtype count in
+  let add_imm = of_width (max 32 (Selection.bits dt)) set.add_imm in
+  let next =
+    ins ~regs:(Isa.regs (nth count 0)) dt add_imm [ count; Selection.imm 1 ]
+  in
   let flags = set.below next (nth range 0) in
   let u = replace u ~src:[ nth u 0; range; trips range; flags ] in
   (u, [ next; flags; u ])
@@ -124,9 +210,11 @@ let before_allocation set ctx u =
   | None -> (
       match op u with
       | Op.Buffer when not (Selection.is_register u) ->
-          alone (set.stack_buffer ctx u)
+          let bytes = Selection.lanes u * Dtype.itemsize (dtype u) in
+          let at = set.in_frame (set.reserve ctx bytes) in
+          alone (address set ctx set.frame_address at)
       | Op.Binary ->
-          let pointer = set.table ctx u in
+          let pointer = address set ctx set.table_address [ u ] in
           Some (pointer, [ u; pointer ])
       | Op.Range -> Some (start_loop set ctx u)
       | Op.End when is Op.After (nth u 1) -> Some (end_loop set u)
@@ -160,6 +248,28 @@ let each f =
         Pattern_matcher.rule_ctx (Upat.v ~op:Op.Set.all ~name:"u" ())
           (fun ctx m -> f ctx (m "u"));
       ])
+
+(* Frames laid from their top *)
+
+let reserve (ctx : Isa.linear_ctx) bytes =
+  let align = if bytes < 16 then 8 else 16 in
+  ctx.stack_size <- Helpers.round_up (ctx.stack_size + bytes) align;
+  ctx.stack_size
+
+let frame_size (ctx : Isa.linear_ctx) = Helpers.round_up ctx.stack_size 16
+let in_frame ~stack_pointer at = [ stack_pointer; Selection.imm (-at) ]
+
+let placed ~stack_pointer ~size u =
+  let rec find before = function
+    | base :: at :: rest
+      when base == stack_pointer && is_literal at
+           && Int64.compare (Selection.integer at) 0L < 0 ->
+        let at = size + Int64.to_int (Selection.integer at) in
+        Some (List.rev before, at, rest)
+    | x :: rest -> find (x :: before) rest
+    | [] -> None
+  in
+  find [] (src_without_body u)
 
 (* Listings *)
 
@@ -228,7 +338,7 @@ let renderer ~name ~registers ~extra_matcher ~fma ~isa ~print target =
   let compiler =
     Renderer.Compiler.v
       ~cachekey:(fun () -> name ^ " instructions")
-      (fun _ -> Printf.ksprintf invalid_arg "%s compiles no source" name)
+      (fun _ -> invalid_argf "%s compiles no source" name)
   in
   let computes_vectors = Option.is_some registers in
   Renderer.v ~name ?registers

@@ -943,6 +943,8 @@ module Make () : S = struct
 
   (* Selected instructions *)
 
+  let by_name = Lines.by_name rows
+  let row_of = Lines.row_of by_name
   let ins = Lines.ins
   let of_width = Lines.of_width
   let holds kind v = Option.is_some (immediate_field kind v)
@@ -1636,125 +1638,67 @@ module Make () : S = struct
         in
         store_vector (n * w) (address at) x
 
-  let refuse_node u =
-    invalid_argf "ARM64 has no instruction for %s of %s"
-      (Op.name (Ops.op u))
-      (Format.asprintf "%a" Dtype.pp (dtype u))
-
-  (* [u] by the rows, or else lane by lane. *)
   let computed u =
     let n = lanes u in
-    let selected =
-      match Ops.op u with
-      | Op.Cast -> converted u
-      | _ when n > 1 && compares u -> Some (compared_lanes u)
-      | _ when in_vector u -> on_vector u
-      | _ -> on_general u
-    in
-    match selected with
-    | Some _ -> selected
-    | None when n > 1 ->
-        let at k = Ops.replace u ~src:(List.map (lane k) (Ops.src u)) in
-        Some (Shape.stack (List.init n at))
-    | None -> refuse_node u
+    match Ops.op u with
+    | Op.Cast -> converted u
+    | _ when n > 1 && compares u -> Some (compared_lanes u)
+    | _ when in_vector u -> on_vector u
+    | _ -> on_general u
 
-  let by_name = Lines.by_name rows
+  let jump_if condition place flags =
+    ins Dtype.Void (of_width condition jump) [ place; flags ]
 
-  (* The registers of a function's arguments (AAPCS64). A kernel is entered with
-     three: its arguments' address, and the first trip and the end of those it
-     runs. *)
-  let arguments = List.init 8 Fun.id
+  (* The bound of a loop, which its compare takes as a constant or in a
+     register. *)
+  let bound n =
+    let n = wide n in
+    match literal (Ops.without_after n) with
+    | Some v when holds Arith v -> n
+    | _ -> general n
 
-  (* The call [u] of a function at an address. It may write each general
-     register that it need not restore, and of a vector register at least the
-     upper half. *)
-  let called u =
-    let held x =
-      general (if in_memory x then pointer x else Ops.cast x Dtype.Int64)
-    in
-    let address = 16 in
+  let address = 16 (* of a function called *)
+
+  let selection =
     let is_written n = n <> address && (n >= file || not (List.mem n callee)) in
-    let written =
-      List.filter is_written (List.map number (general_file @ vector_file))
-    in
-    match Lines.call blr ~address ~arguments ~written ~held u with
-    | None -> refuse_node u
-    | call -> call
-
-  let select u =
-    match (Ops.op u, Ops.src u) with
-    | _ when Ops.is_literal u -> None
-    | Op.Param, _ -> Some (Isa.copy (Isa.reg (List.nth arguments (number u))))
-    | Op.Refparam, [ _; p ] -> Some p
-    | Op.Load, _ -> Some (loaded u)
-    | Op.Store, _ -> Some (stored u)
-    | Op.Where, [ c; a; b ] when in_memory a || in_memory b ->
-        Some (select_general Dtype.Uint64 64 c (pointer a) (pointer b))
-    | Op.Index, [ v; _ ] when not (in_memory v || is_register v) ->
-        Some (indexed u)
-    | Op.Stack, [ x ] -> Some x
-    | Op.Stack, _ :: _ -> computed u
-    | Op.Bitcast, [ x ] when not (in_memory x || is_register x) ->
-        Some (reinterpreted u)
-    | Op.Backedge, [ body; loop; again ] when is_bool again ->
-        (* The node stays, by which a list keeps its loops apart. *)
-        let compare, condition = flags again in
-        let back = ins Dtype.Void (of_width condition jump) in
-        Some (Ops.replace u ~src:[ body; loop; back [ loop; compare ] ])
-    | Op.Range, [ n ] when dtype u <> Dtype.Void ->
-        let bound = wide n in
-        let is_imm =
-          literal (Ops.without_after bound)
-          |> Option.fold ~none:false ~some:(holds Arith)
-        in
-        let bound = if is_imm then bound else general bound in
-        if bound == n then None else Some (Ops.replace u ~src:[ bound ])
-    (* A workgroup of the host is one thread, which waits for no other. *)
-    | Op.Barrier, effects -> Some (Ops.group effects)
-    | (Op.If | Op.Endif | Op.Special), _ -> refuse_node u
-    | Op.Call, _ when not (Lines.is_instruction by_name u) -> called u
-    | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast -> computed u
-    | _ -> None
-
-  let isel_matcher =
-    Ops.Pattern_matcher.v (fun () ->
-        [
-          rule (Ops.Upat.v ~op:Op.Set.all ~name:"u" ()) (fun m ->
-              select (m "u"));
-        ])
+    {
+      Lines.name = "ARM64";
+      rows = by_name;
+      general;
+      pointer;
+      loaded;
+      stored;
+      indexed;
+      reinterpreted;
+      computed;
+      select_pointer = select_general Dtype.Uint64 64;
+      bound;
+      back_if =
+        (fun c loop ->
+          let compare, condition = flags c in
+          jump_if condition loop compare);
+      (* By AAPCS64. A function may write each general register that it need not
+         restore, and of a vector register at least the upper half. *)
+      arguments = List.init 8 Fun.id;
+      call = blr;
+      address;
+      written =
+        List.filter is_written (List.map number (general_file @ vector_file));
+    }
 
   (* Lists *)
 
-  let row_of = Lines.row_of by_name
   let is_vector r = number r >= file
 
   (* The frame
 
-     The stack pointer moves down once, by a multiple of 16 bytes as it must be.
-     What is reserved first is highest, and a place in the frame is its distance
-     below the top, negative, until the frame's size is known ([placed]): so the
-     registers stored, which come last, are within the reach of a displacement
-     under stack buffers of any size. Where they are too many, the return
-     address is stored too, and its register reaches the others. A kernel that
-     calls stores it as well. *)
+     It is laid from its top, so that the registers stored, which come last, are
+     within the reach of a displacement under stack buffers of any size. Where
+     they are too many, the return address is stored too, and its register
+     reaches the others. A kernel that calls stores it as well. *)
 
   let link = Isa.reg 30
-
-  let reserve (ctx : Isa.linear_ctx) bytes =
-    let align = if bytes < vector_bits / 8 then 8 else vector_bits / 8 in
-    ctx.stack_size <- Helpers.round_up (ctx.stack_size + bytes) align;
-    ctx.stack_size
-
-  let in_frame at = [ stack_pointer; imm (-at) ]
-  let frame_size (ctx : Isa.linear_ctx) = Helpers.round_up ctx.stack_size 16
-
-  let pointer_to (ctx : Isa.linear_ctx) row at =
-    let reg = Isa.vreg (ctx.vregs ()) Dtype.Uint64 general_file in
-    ins ~regs:[ reg ] Dtype.Uint64 row at
-
-  let stack_buffer ctx u =
-    let at = reserve ctx (lanes u * Dtype.itemsize (dtype u)) in
-    pointer_to ctx (of_width 64 add_imm) (in_frame at)
+  let in_frame = Lines.in_frame ~stack_pointer
 
   (* [r + n] into [r'], or [r - n], for an [n] of 24 bits: twelve at a time. *)
   let moved_by family n r r' =
@@ -1768,17 +1712,15 @@ module Make () : S = struct
     let parts = if parts = [] && r != r' then [ 0 ] else parts in
     List.rev (snd (List.fold_left step (r, []) parts))
 
-  (* The lines for [u] in a frame of [size] bytes: if its last two operands are
-     a place there, its own with the displacement of that place. One out of a
-     displacement's reach is reached from [link]. *)
+  (* The lines for [u] in a frame of [size] bytes: if it has a place there, its
+     own with the displacement of that place. One out of a displacement's reach
+     is reached from [link]. *)
   let placed size u =
-    match List.rev (Ops.src_without_body u) with
-    | at :: base :: stored
-      when base == stack_pointer && Ops.is_literal at
-           && Int64.compare (integer at) 0L < 0 -> (
-        let at = size + Int64.to_int (integer at) in
+    match Lines.placed ~stack_pointer ~size u with
+    | None -> [ u ]
+    | Some (before, at, _) -> (
         let from base at =
-          Ops.replace u ~src:((Ops.body u :: stored) @ [ base; imm at ])
+          Ops.replace u ~src:((Ops.body u :: before) @ [ base; imm at ])
         in
         let is_memory = function M _ -> true | _ -> false in
         match List.find_opt is_memory (Option.get (row_of u)).operands with
@@ -1787,7 +1729,6 @@ module Make () : S = struct
             @ [ from link (at land 4095) ]
         | Some _ -> [ from stack_pointer at ]
         | None -> moved_by add_imm at stack_pointer (Isa.rdef u))
-    | _ -> [ u ]
 
   let below count n =
     let w = word (dtype count) in
@@ -1800,9 +1741,6 @@ module Make () : S = struct
       if is_vector r then (vorr, [ x; x ]) else (of_width 64 mov, [ x ])
     in
     ins ~regs:[ r ] (dtype x) row srcs
-
-  let jump_if condition place flags =
-    ins Dtype.Void (of_width condition jump) [ place; flags ]
 
   let set : _ Lines.set =
     {
@@ -1819,20 +1757,20 @@ module Make () : S = struct
           | Some { operands = [ Target _ ]; _ } -> true
           | Some row -> List.mem row.mnemonic [ "cmp"; "fcmp" ]
           | None -> false);
-      stack_buffer;
-      table = (fun ctx table -> pointer_to ctx adr [ table ]);
+      reserve = Lines.reserve;
+      in_frame;
+      frame_address = of_width 64 add_imm;
+      table_address = adr;
       zero = (fun ~regs dt -> ins ~regs dt (of_width 32 movz) [ imm 0; imm 0 ]);
-      next =
-        (fun ~regs count ->
-          let dt = dtype count in
-          ins ~regs dt (of_width (word dt) add_imm) [ count; imm 1 ]);
+      add_imm;
       below;
       unless = jump_if ge;
       back = jump_if lt;
       move;
     }
 
-  let assign_spill_slot ctx r = reserve ctx (if is_vector r then 16 else 8)
+  let assign_spill_slot ctx r =
+    Lines.reserve ctx (if is_vector r then 16 else 8)
 
   let spill at r =
     let row = if is_vector r then of_width 128 vstr else of_width 64 str in
@@ -1848,7 +1786,9 @@ module Make () : S = struct
     let saved = List.filter is_saved written in
     let save r = (assign_spill_slot ctx r, r) in
     let saves = List.map save saved in
-    let is_far = Option.is_none (displacement_field 64 (frame_size ctx)) in
+    let is_far =
+      Option.is_none (displacement_field 64 (Lines.frame_size ctx))
+    in
     let calls u =
       match row_of u with Some row -> row == blr | None -> false
     in
@@ -1856,7 +1796,7 @@ module Make () : S = struct
       if is_far || List.exists calls lines then saves @ [ save link ] else saves
     in
     let each f = List.map (fun (at, r) -> f at r) saves in
-    let size = frame_size ctx in
+    let size = Lines.frame_size ctx in
     let move_stack family = moved_by family size stack_pointer stack_pointer in
     List.concat
       [
@@ -1902,7 +1842,7 @@ module Make () : S = struct
   let isa =
     {
       Isa.pre_isel_matcher = Isa.pre_isel_matcher;
-      isel_matcher = Fun.const isel_matcher;
+      isel_matcher = Fun.const (Lines.isel_matcher selection);
       reads_lanes = true;
       pre_regalloc_matcher = Lines.(each (before_allocation set));
       writes = Lines.writes set;

@@ -1062,6 +1062,8 @@ module Make () : S = struct
 
   (* Selected instructions *)
 
+  let by_name = Lines.by_name (rows @ List.filter_map on_memory rows)
+  let row_of = Lines.row_of by_name
   let ins = Lines.ins
   let of_width = Lines.of_width
   let fits_int32 v = Int64.equal v (Int64.of_int32 (Int64.to_int32 v))
@@ -1828,81 +1830,49 @@ module Make () : S = struct
         in
         store_vector (n * w) (address at) x
 
-  let refuse_node u =
-    invalid_argf "X86 has no instruction for %s of %s"
-      (Op.name (Ops.op u))
-      (Format.asprintf "%a" Dtype.pp (dtype u))
-
-  (* [u] by the rows, or else lane by lane: a conversion, a comparison of lanes,
-     a float or other lanes, or an integer or a boolean alone. *)
   let computed ~is_settled u =
-    let n = lanes u in
-    let selected =
-      match Ops.op u with
-      | Op.Cast -> converted u
-      | _ when in_vector u && compares u -> Some (compared_lanes u)
-      | _ when in_vector u -> on_vector ~is_settled u
-      | _ -> on_general u
+    match Ops.op u with
+    | Op.Cast -> converted u
+    | _ when in_vector u && compares u -> Some (compared_lanes u)
+    | _ when in_vector u -> on_vector ~is_settled u
+    | _ -> on_general u
+
+  let jump_if condition place flags =
+    ins Dtype.Void (of_width condition jump) [ place; flags ]
+
+  (* The bound of a loop, which its compare takes as a constant or in a
+     register. *)
+  let bound n =
+    let is_moved =
+      match literal n with
+      | Some v -> not (fits_int32 v)
+      | None -> from_floats n
     in
-    match selected with
-    | Some _ -> selected
-    | None when n > 1 ->
-        let at k = Ops.replace u ~src:(List.map (lane k) (Ops.src u)) in
-        Some (Shape.stack (List.init n at))
-    | None -> refuse_node u
+    if is_moved then general n else n
 
-  let by_name = Lines.by_name (rows @ List.filter_map on_memory rows)
-
-  (* The registers of a function's arguments (System V). A kernel is entered
-     with three: its arguments' address, and the first trip and the end of those
-     it runs. *)
-  let arguments = [ rdi; rsi; rdx; rcx; 8; 9 ]
-
-  (* The call [u] of a function at an address. It may write each register that a
-     kernel may. *)
-  let called u =
-    let held x =
-      general (if in_memory x then pointer x else Ops.cast x Dtype.Int64)
-    in
-    let written = (rdx :: caller) @ List.map number vector_file in
-    match Lines.call call ~address:rax ~arguments ~written ~held u with
-    | None -> refuse_node u
-    | call -> call
-
-  let select ~is_settled u =
-    match (Ops.op u, Ops.src u) with
-    | _ when Ops.is_literal u -> None
-    | Op.Param, _ -> Some (Isa.copy (Isa.reg (List.nth arguments (number u))))
-    | Op.Refparam, [ _; p ] -> Some p
-    | Op.Load, _ -> Some (loaded u)
-    | Op.Store, _ -> Some (stored u)
-    | Op.Where, [ c; a; b ] when in_memory a || in_memory b ->
-        Some (select_general Dtype.Uint64 64 c (pointer a) (pointer b))
-    | Op.Index, [ v; _ ] when not (in_memory v || is_register v) ->
-        Some (indexed u)
-    | Op.Stack, [ x ] -> Some x
-    | Op.Stack, _ :: _ -> computed ~is_settled u
-    | Op.Bitcast, [ x ] when not (in_memory x || is_register x) ->
-        Some (reinterpreted u)
-    | Op.Backedge, [ body; loop; again ] when is_bool again ->
-        (* The node stays, by which a list keeps its loops apart. *)
-        let compare, condition = flags again in
-        let back = ins Dtype.Void (of_width condition jump) in
-        Some (Ops.replace u ~src:[ body; loop; back [ loop; compare ] ])
-    | Op.Range, [ n ] when dtype u <> Dtype.Void ->
-        let is_moved =
-          match literal n with
-          | Some v -> not (fits_int32 v)
-          | None -> from_floats n
-        in
-        if is_moved then Some (Ops.replace u ~src:[ general n ]) else None
-    (* A workgroup of the host is one thread, which waits for no other. *)
-    | Op.Barrier, effects -> Some (Ops.group effects)
-    | (Op.If | Op.Endif | Op.Special), _ -> refuse_node u
-    | Op.Call, _ when not (Lines.is_instruction by_name u) -> called u
-    | o, _ when Op.Set.mem o Op.Set.elementwise && o <> Op.Bitcast ->
-        computed ~is_settled u
-    | _ -> None
+  let selection ~is_settled =
+    {
+      Lines.name = "X86";
+      rows = by_name;
+      general;
+      pointer;
+      loaded;
+      stored;
+      indexed;
+      reinterpreted;
+      computed = computed ~is_settled;
+      select_pointer = select_general Dtype.Uint64 64;
+      bound;
+      back_if =
+        (fun c loop ->
+          let compare, condition = flags c in
+          jump_if condition loop compare);
+      (* By System V. A function may write each register that a kernel may. *)
+      arguments = [ rdi; rsi; rdx; rcx; 8; 9 ];
+      call;
+      address = rax;
+      written = (rdx :: caller) @ List.map number vector_file;
+    }
 
   (* Each store and call of [sink] that may write what a settled address [at]
      reaches comes before it, so what is there changes no more. *)
@@ -1918,15 +1888,10 @@ module Make () : S = struct
       in
       reached <> [] && List.for_all is_written_before reached
     in
-    Ops.Pattern_matcher.v (fun () ->
-        [
-          rule (Ops.Upat.v ~op:Op.Set.all ~name:"u" ()) (fun m ->
-              select ~is_settled (m "u"));
-        ])
+    Lines.isel_matcher (selection ~is_settled)
 
   (* Lists *)
 
-  let row_of = Lines.row_of by_name
   let is_vector r = number r >= file
 
   (* The place of [bytes] more in the frame, on a multiple of a vector
@@ -1943,14 +1908,6 @@ module Make () : S = struct
     operands
       { base = stack_pointer; index = None; scale = 1; disp = Int64.of_int at }
 
-  let pointer_to (ctx : Isa.linear_ctx) at =
-    let reg = Isa.vreg (ctx.vregs ()) Dtype.Uint64 general_file in
-    ins ~regs:[ reg ] Dtype.Uint64 lea at
-
-  let stack_buffer ctx u =
-    let at = reserve ctx (lanes u * Dtype.itemsize (dtype u)) in
-    pointer_to ctx (in_frame at)
-
   let below count n =
     let w = bits (dtype count) in
     match literal (Ops.without_after n) with
@@ -1960,9 +1917,6 @@ module Make () : S = struct
   let move x r =
     let row = if is_vector r then vmov else of_width 64 mov in
     ins ~regs:[ r ] (dtype x) row [ x ]
-
-  let jump_if condition place flags =
-    ins Dtype.Void (of_width condition jump) [ place; flags ]
 
   let set : _ Lines.set =
     {
@@ -1978,13 +1932,12 @@ module Make () : S = struct
           match row_of u with
           | Some row -> row.mnemonic = "cmp" || row.operands = [ Target ]
           | None -> false);
-      stack_buffer;
-      table = (fun ctx table -> pointer_to ctx [ table ]);
+      reserve;
+      in_frame;
+      frame_address = lea;
+      table_address = lea;
       zero = (fun ~regs dt -> ins ~regs dt mov_imm32 [ zero ]);
-      next =
-        (fun ~regs count ->
-          let dt = dtype count in
-          ins ~regs dt (of_width (word dt) add_imm) [ count; imm 1 ]);
+      add_imm;
       below;
       unless = jump_if Ge;
       back = jump_if L;
