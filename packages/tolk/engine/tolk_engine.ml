@@ -1105,7 +1105,7 @@ and loop b r flag f =
 
 and call b e =
   let c = Ops.without_after e in
-  let prg = Ops.body c in
+  let prg = Ops.body c and args = Hcq2.get_call_arg_uops c in
   (* Each parameter a call takes is a slot of the runs, whether its program
      reads it or not. *)
   List.iter
@@ -1115,17 +1115,20 @@ and call b e =
       | Ops.Param p when is_slot base ->
           note_param b p.slot (b.named (name base)) (bytes base)
       | _ -> ())
-    (Hcq2.get_call_arg_uops c);
-  let device () = b.named (name (List.hd (Hcq2.get_call_arg_uops c))) in
-  match Ops.op prg with
-  | Op.Store -> copy b c
-  | Op.Program ->
-      let d = device () in
+    args;
+  match (Ops.op prg, args) with
+  | Op.Store, _ -> copy b c
+  (* A program, or a launch of programs, that is passed no buffer writes
+     nothing. *)
+  | Op.Program, [] -> ()
+  | Op.Sink, [] when Shape.is_launch prg -> ()
+  | Op.Program, first :: _ ->
+      let d = b.named (name first) in
       let p = pending b (device_index b d) in
       add_part b p (Launch (launch b p c prg d))
-  | Op.Sink when Shape.is_launch prg ->
-      members b (Shape.launch_members c) (device ())
-  | o -> fail b.fn "%s is no call to run" (Format.asprintf "%a" Op.pp o)
+  | Op.Sink, first :: _ when Shape.is_launch prg ->
+      members b (Shape.launch_members c) (b.named (name first))
+  | o, _ -> fail b.fn "%s is no call to run" (Format.asprintf "%a" Op.pp o)
 
 (* Linked schedules *)
 

@@ -356,6 +356,19 @@ let runs_a_kernel () =
     (floats [| 13.; 26.; 39.; 52. |])
     (Run.values Float32 (Option.get bufs.(0)))
 
+(* A kernel that stores each element of a buffer into itself. *)
+let runs_for_nothing () =
+  let x = Shape.placeholder ~slot:0 [ 4 ] Float32 in
+  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+  let store = Ops.store (Ops.index x [ i ]) (Ops.index x [ i ]) in
+  let sink =
+    Ops.sink ~kernel:(Ops.kernel_info ~name:"still" ()) [ Ops.end_ store [ i ] ]
+  in
+  let prg = Codegen.to_program sink (Lazy.force renderer) in
+  Engine.run
+    (Engine.link_call ~devices (call_on "CPU" ~size:4 ~slots:0 prg))
+    [||]
+
 let takes_the_bound_value () =
   let s = axpy_on_host (compiled ~name:"axpy_bound" ~bound:2 ()) in
   let bufs = buffers () in
@@ -389,6 +402,19 @@ let on_the_host =
     [
       test "a kernel runs on its buffers, in the order of its globals"
         runs_a_kernel;
+      test "a kernel that writes nothing takes no buffer" runs_for_nothing;
+      test "a call of a sink that is no launch fails, passed no buffer"
+        (fun () ->
+          let x = Shape.placeholder ~slot:0 [ 4 ] Float32 in
+          let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+          let store = Ops.store (Ops.index x [ i ]) (Ops.index x [ i ]) in
+          let sink =
+            Ops.sink
+              ~kernel:(Ops.kernel_info ~name:"still" ())
+              [ Ops.end_ store [ i ] ]
+          in
+          raises_match Exn.invalid_arg (fun () ->
+              Engine.link ~devices (Ops.v Op.Linear ~src:[ Ops.call sink [] ])));
       test "a variable left out of vars takes its bound value"
         takes_the_bound_value;
       group "loops"
