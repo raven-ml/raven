@@ -1305,9 +1305,22 @@ let copied dt n =
     sizes = [ (1, dt, n) ];
   }
 
+(* Each of 3 rows of [n] elements copied, plus one, by a loop of the kernel's
+   own. *)
+let loops_of_rows dt n =
+  let i = range 3 and j = Ops.range ~axis_type:Loop (Int n) [ 1 ] in
+  let row slot = at (buffer slot (3 * n) dt) Ops.O.((i * Ops.int n) + j) in
+  let copy = Ops.store (row 0) (Ops.add (row 1) (like (row 1) 1)) in
+  {
+    name = Format.asprintf "loops of rows of %d %a" n Dtype.pp dt;
+    sink = sink "loops" [ Ops.end_ (Ops.end_ copy [ j ]) [ i ] ];
+    sizes = [ (1, dt, 3 * n) ];
+  }
+
 let chosen =
   total ~n:300 Add Float32 :: total ~n:1300 Add Float64
-  :: spaced_rows Float32 32 :: spaced_rows Int32 6
+  :: spaced_rows Float32 32 :: spaced_rows Int32 6 :: loops_of_rows Float32 64
+  :: loops_of_rows Int32 67 :: loops_of_rows Uint8 5
   :: List.concat_map
        (fun n ->
          [
@@ -1372,12 +1385,14 @@ let scalars =
         [ i ];
     ]
 
-(* A loop of more trips and an element farther away than 32 bits count. *)
+(* A loop of more trips and an element farther away than 32 bits count, every
+   second one so that it takes no vectors. *)
 let far =
   let trips = 1 lsl 32 in
   let i = Ops.range ~axis_type:Loop ~dtype:Int64 (Int trips) [ 0 ] in
-  let place = Ops.add i (Ops.int ~dtype:Int64 (1 lsl 31)) in
-  let out = buffer 0 (2 * trips) Uint8 in
+  let wide n = Ops.int ~dtype:Int64 n in
+  let place = Ops.add (Ops.mul i (wide 2)) (wide (1 lsl 31)) in
+  let out = buffer 0 (3 * trips) Uint8 in
   sink "far"
     [ Ops.end_ (Ops.store (at out place) (Ops.int ~dtype:Uint8 1)) [ i ] ]
 

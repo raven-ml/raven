@@ -182,6 +182,10 @@ let () =
            ~id:(fun k -> k.name)
            [ copied Uint8 10000; copied Float32 4096; copied Float64 1001 ]
            copies_four_registers;
+         cases "a loop that only stores takes vectors"
+           ~id:(fun k -> k.name)
+           [ loops_of_rows Float32 64; loops_of_rows Int32 67 ]
+           computes_vectors;
          cases "a reduction of any length combines vectors"
            ~id:(fun k -> k.name)
            [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]
@@ -367,7 +371,8 @@ let () =
                            cmp     x4, x5
                            b.ge    .L0
                    .L1:
-                           add     x8, x3, x4, lsl #0
+                           lsl     x8, x4, #1
+                           add     x8, x3, x8, lsl #0
                            add     x8, x8, x6
                            strb    w7, [x8]
                            add     x4, x4, #1

@@ -211,6 +211,10 @@ let () =
            ~id:(fun k -> k.name)
            [ copied Uint8 10000; copied Float32 4096; copied Float64 1001 ]
            copies_four_registers;
+         cases "a loop that only stores takes vectors"
+           ~id:(fun k -> k.name)
+           [ loops_of_rows Float32 64; loops_of_rows Int32 67 ]
+           computes_vectors;
          cases "a reduction of any length combines vectors"
            ~id:(fun k -> k.name)
            [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]
@@ -379,7 +383,8 @@ let () =
                            addi    t4, zero, 0
                            bge     t4, t2, .L0
                    .L1:
-                           add     a3, t3, t4
+                           slli    a3, t4, 1
+                           add     a3, t3, a3
                            add     a3, a3, t1
                            sb      t0, 0(a3)
                            addi    t4, t4, 1

@@ -773,6 +773,7 @@ let blocked_sums ?(optimize = true) ?beam ?samples ast ren =
   in
   Stage.check_frame ren sink;
   let sink = Uniform_gates.lift (Simplify.optimized sink) in
+  let sink = Store_lanes.take ren sink in
   let sink = rewrite (build_range_map ren sink) expander sink in
   Chains.nest ren sink
 

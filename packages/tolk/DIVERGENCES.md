@@ -12083,6 +12083,23 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a copy takes four
   registers a trip`.
 
+## D576. Where instructions are selected, loops inside a kernel that only store take vectors
+
+- **tinygrad:** no counterpart: a range that is none of a kernel's axes stays a
+  serial loop, which the compiler makes vectors of.
+- **tolk:** `Store_lanes`.
+- **Differs:** a loop of a constant number of trips that stores consecutive elements
+  it computes from elements loaded the same way, from other buffers or the place
+  it writes, takes a register's lanes a trip, and the trips left over a loop of
+  their own.
+- **Reason:** (d): nothing makes vectors after selection. An attention that fills and
+  copies its 64 outputs so took 8.5 times Clang's time, and a loop of lanes copies
+  its carries so each trip. `x86/loop_of_rows` in `bench/bench_tolk.ml` measures
+  it.
+- **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a loop that only
+  stores takes vectors`; the Selection suite, the kernels named `loops of rows
+  of …`.
+
 ## D579. A bound in a loop of no trips is within any axis
 
 - **tinygrad:** `uop/ops.py` `UOp._shape`, which raises for a `SHRINK` whose

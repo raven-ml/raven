@@ -64,7 +64,9 @@
 ; 3 values 255 remainders by 3 are, most_201 the greatest of 201 int32 values,
 ; rolled_rows a complex product of rows read from their second value on,
 ; complex_rows one of rows apart, masked_take 4096 positions masked to a size
-; and checked against it, zeros_10000 a fill of as many bytes, and the Heuristic suite's gpt_oss_kv and
+; and checked against it, zeros_10000 a fill of as many bytes,
+; loop_of_rows 3 rows of 1027 float32 values plus one, by a loop of the
+; kernel's own, and the Heuristic suite's gpt_oss_kv and
 ; vecmat_1000, products of 512 and 1000 outputs, which take lanes, and
 ; matvec_tall, 8 products of 2^20 values, whose lanes leave its launch 2 blocks.
 
@@ -103,6 +105,7 @@
    complex_rows.graph
    masked_take.graph
    zeros_10000.graph
+   loop_of_rows.graph
    ../test/codegen/opt/heuristic/gpt_oss_kv.golden
    (glob_files ../test/codegen/opt/heuristic/gpt_oss_kv.tolk)
    ../test/codegen/opt/heuristic/vecmat_1000.golden

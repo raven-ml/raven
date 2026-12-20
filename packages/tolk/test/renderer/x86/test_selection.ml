@@ -22,7 +22,9 @@ let computes_vectors k =
   let s = listing (compile k.sink) in
   satisfies ~claim:"adds and stores on 32 bytes" string
     (fun s ->
-      (contains "vaddps  ymm" s || contains "vpaddq  ymm" s)
+      List.exists
+        (fun add -> contains add s)
+        [ "vaddps  ymm"; "vpaddd  ymm"; "vpaddq  ymm" ]
       && contains "vmovups ymmword ptr" s)
     s
 
@@ -133,6 +135,10 @@ let () =
            ~id:(fun k -> k.name)
            [ copied Uint8 10000; copied Float32 4096; copied Float64 1001 ]
            copies_four_registers;
+         cases "a loop that only stores takes vectors"
+           ~id:(fun k -> k.name)
+           [ loops_of_rows Float32 64; loops_of_rows Int32 67 ]
+           computes_vectors;
          cases "a reduction of any length combines vectors"
            ~id:(fun k -> k.name)
            [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]
@@ -321,6 +327,7 @@ let () =
                            jge     .L0
                    .L1:
                            mov     rsi, r9
+                           shl     rsi, 1
                            add     rsi, r11
                            mov     byte ptr [r8 + rsi], 1
                            add     r9, 1

@@ -143,6 +143,10 @@ val spaced_rows : Dtype.t -> int -> kernel
 val copied : Dtype.t -> int -> kernel
 (** [copied dt n] is the copy of the [n] elements of a buffer. *)
 
+val loops_of_rows : Dtype.t -> int -> kernel
+(** [loops_of_rows dt n] copies each of 3 rows of [n] elements, plus one, by a
+    loop of the kernel's own. *)
+
 val gated_rows : above:bool -> Dtype.t -> kernel
 (** [gated_rows ~above dt] is rows of 7 added to others where an element of a
     column of 6 is below 3, or above it if [above], and 1 stored where another
@@ -163,7 +167,7 @@ val scalars : Ops.t
 
 val far : Ops.t
 (** [far] is a loop of more trips, and an element farther away, than 32 bits
-    count. *)
+    count. It stores every second element, so that it takes no vectors. *)
 
 val runs : (Dtype.t * int) list
 (** [runs] is types, each with the numbers of lanes between powers of two. *)
