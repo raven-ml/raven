@@ -1276,19 +1276,31 @@ module Make () : S = struct
     | Some (v, k) when not (is_bool x) -> past dt (k * w) (vector 1 v)
     | _ -> moved dt w (general x)
 
+  (* [Lane (v, k)], of [w] bits, as one of the 16 bytes that hold it. *)
+  let in_16_bytes dt w v k =
+    let half = 128 / w in
+    if k < half then (v, k) else (past dt 128 v, k - half)
+
   (* The lanes of [w] bits as half as many of twice the width, where each pair
-     is one place of the first 16 bytes of two vectors: their lanes interleaved
-     hold it. *)
-  let rec zipped dt w = function
-    | [] -> Some []
-    | Lane (a, k) :: Lane (b, k') :: rest
-      when a != b && k = k' && w < 64 && k * w < 128 ->
-        let quarter = 64 / w in
-        let family = if k < quarter then vpunpckl else vpunpckh in
-        let both = ins dt (of_width (w, 128) family) [ a; b ] in
-        let pair = Lane (both, k mod quarter) in
-        Option.map (List.cons pair) (zipped dt w rest)
-    | _ -> None
+     is one place of two runs of 16 bytes, or of two vectors' first if the lanes
+     fill more: the runs' lanes interleaved hold it. *)
+  let zipped dt w lanes =
+    let half = 128 / w in
+    let is_near k = k < half || List.length lanes <= half in
+    let rec go = function
+      | [] -> Some []
+      | Lane (a, k) :: Lane (b, k') :: rest
+        when k mod half = k' mod half
+             && (a != b || k <> k')
+             && is_near k && is_near k' ->
+          let a, k = in_16_bytes dt w a k and b, _ = in_16_bytes dt w b k' in
+          let quarter = half / 2 in
+          let family = if k < quarter then vpunpckl else vpunpckh in
+          let both = ins dt (of_width (w, 128) family) [ a; b ] in
+          Option.map (List.cons (Lane (both, k mod quarter))) (go rest)
+      | _ -> None
+    in
+    if w < 64 then go lanes else None
 
   (* The first lane's vector and place, if the others follow it in the same 16
      bytes or from its start. *)
@@ -1394,7 +1406,7 @@ module Make () : S = struct
     let lane = function
       | Scalar x when w >= 32 -> Some (fill dt w x, 0)
       | Bits _ | Scalar _ -> None
-      | Lane (v, k) when high = [] && k >= half -> Some (past dt 128 v, k - half)
+      | Lane (v, k) when high = [] -> Some (in_16_bytes dt w v k)
       | Lane (v, k) -> Some (v, k)
     in
     let all ls =
