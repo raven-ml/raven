@@ -68,6 +68,7 @@ let shn_abs = 0xfff1
 let shn_xindex = 0xffff
 let stb_global = 1
 let stt_func = 2
+let stt_section = 3
 
 (* x86-64's, from its psABI. *)
 
@@ -583,75 +584,156 @@ let symbol o name =
 
 (* Writing *)
 
-(* A line of the processor's cache, so that code laid out in lines keeps them in
-   memory. *)
-let code_align = 64
+module Writer = struct
+  type contents = Bytes of { kind : int; bytes : string } | Zeros of int
+
+  type section = {
+    name : string;
+    flags : int;
+    align : int;
+    link : int;
+    info : int;
+    contents : contents;
+  }
+
+  type symbol = { name : string; info : int; other : int; section : int }
+end
 
 (* The sizes of an ELF64 header and section header. *)
 let ehdr = 64
 let shdr = 64
 
-(* The ELF header, [code], the symbol table, the names and the section headers,
-   in that order. One string table names the sections, then the symbol. *)
+(* The ELF header, [sections], the symbol table, the names and the section
+   headers, in that order. One string table names the sections, then the
+   symbols. *)
+let to_string ?(kind = et_rel) ?(version = ev_current) ?(os_abi = 0)
+    ?(abi_version = 0) ?(flags = 0) ~machine sections symbols =
+  let open Writer in
+  let refuse fmt = invalid_argf ("Rig_elf.to_string: " ^^ fmt) in
+  let names = Buffer.create 256 in
+  let name n =
+    if String.contains n '\000' then refuse "the name %S holds a null byte" n;
+    let at = Buffer.length names in
+    Buffer.add_string names n;
+    Buffer.add_char names '\000';
+    at
+  in
+  let no_name = name "" in
+  let section_names = List.map (fun (s : section) -> name s.name) sections in
+  let symtab_name = name ".symtab" in
+  let strtab_name = name ".strtab" in
+  let symbol_names = List.map (fun (s : symbol) -> name s.name) symbols in
+
+  (* Each section's type, place and size. *)
+  let { word = w; sym; _ } = elf64 in
+  let place stop (s : section) =
+    if not (is_pow2 s.align) then
+      refuse "the alignment %d of %S is not a positive power of two" s.align
+        s.name;
+    let at = round_up stop s.align in
+    match s.contents with
+    | Zeros size -> (at, (sht_nobits, at, size))
+    | Bytes { kind; bytes } ->
+        let size = String.length bytes in
+        (at + size, (kind, at, size))
+  in
+  let stop, places = List.fold_left_map place ehdr sections in
+  let symtab = round_up stop w in
+  let strtab = symtab + ((List.length symbols + 1) * sym) in
+  let headers = round_up (strtab + Buffer.length names) w in
+  let count = List.length sections + 3 in
+
+  let b = Buffer.create (headers + (count * shdr)) in
+  let uint bits n =
+    if n < 0 || n lsr bits <> 0 then refuse "%d does not fit in %d bits" n bits;
+    for byte = 0 to (bits / 8) - 1 do
+      Buffer.add_uint8 b ((n lsr (8 * byte)) land 0xff)
+    done
+  in
+  let u8 = uint 8 and u16 = uint 16 and u32 = uint 32 in
+  let u64 n = Buffer.add_int64_le b (Int64.of_int n) in
+  let pad_to at =
+    Buffer.add_string b (String.make (at - Buffer.length b) '\000')
+  in
+
+  Buffer.add_string b "\x7fELF";
+  List.iter u8 [ elfclass64; elfdata2lsb; ev_current; os_abi; abi_version ];
+  pad_to ei_nident;
+  List.iter u16 [ kind; machine ];
+  u32 version;
+  (* No entry point and no program headers. *)
+  List.iter u64 [ 0; 0; headers ];
+  u32 flags;
+  List.iter u16 [ ehdr; 0; 0; shdr; count; count - 1 ];
+
+  let add_contents (s : section) (_, at, _) =
+    match s.contents with
+    | Zeros _ -> ()
+    | Bytes { bytes; _ } ->
+        pad_to at;
+        Buffer.add_string b bytes
+  in
+  List.iter2 add_contents sections places;
+
+  let add_symbol name (s : symbol) =
+    if s.section < 1 || s.section > List.length sections then
+      refuse "the symbol %S is of section %d, which is none of the list's"
+        s.name s.section;
+    let _, _, size = List.nth places (s.section - 1) in
+    u32 name;
+    List.iter u8 [ s.info; s.other ];
+    u16 s.section;
+    List.iter u64 [ 0; (if s.info land 0xf = stt_section then 0 else size) ]
+  in
+  pad_to (symtab + sym);
+  List.iter2 add_symbol symbol_names symbols;
+  Buffer.add_buffer b names;
+
+  let is_local (s : symbol) = s.info lsr 4 = 0 in
+  let locals = List.take_while is_local symbols in
+  if List.exists is_local (List.drop (List.length locals) symbols) then
+    refuse "a local symbol follows one that is not";
+  let header ?(flags = 0) ?(link = 0) ?(info = 0) ?(align = 0) ?(entsize = 0)
+      name (kind, at, size) =
+    List.iter u32 [ name; kind ];
+    List.iter u64 [ flags; 0; at; size ];
+    List.iter u32 [ link; info ];
+    List.iter u64 [ align; entsize ]
+  in
+  let add_header name ((s : section), place) =
+    header name place ~flags:s.flags ~link:s.link ~info:s.info ~align:s.align
+  in
+  pad_to headers;
+  header no_name (sht_null, 0, 0);
+  List.iter2 add_header section_names (List.combine sections places);
+  header symtab_name
+    (sht_symtab, symtab, strtab - symtab)
+    ~link:(count - 1)
+    ~info:(List.length locals + 1)
+    ~align:w ~entsize:sym;
+  header strtab_name (sht_strtab, strtab, Buffer.length names) ~align:1;
+  Buffer.contents b
+
+(* A line of the processor's cache, so that code laid out in lines keeps them in
+   memory. *)
+let code_align = 64
+
 let of_code ~machine ~symbol code =
   if machine < 0 || machine > 0xffff then
     invalid_argf "Rig_elf.of_code: machine %d is not in 0 to 65535" machine;
   if symbol = "" || String.contains symbol '\000' then
     invalid_argf "Rig_elf.of_code: symbol %S is empty or holds a null byte"
       symbol;
-  let names = "\000.text\000.symtab\000.strtab\000" ^ symbol ^ "\000" in
-  let text_name = 1 and symtab_name = 7 and strtab_name = 15 in
-  let symbol_name = 23 in
-  let { word = w; sym; _ } = elf64 in
-  let text = round_up ehdr code_align in
-  let symtab = round_up (text + String.length code) w in
-  let strtab = symtab + (2 * sym) in
-  let headers = round_up (strtab + String.length names) w in
-
-  let b = Buffer.create (headers + (4 * shdr)) in
-  let u8 = Buffer.add_uint8 b and u16 = Buffer.add_uint16_le b in
-  let u32 n = Buffer.add_int32_le b (Int32.of_int n) in
-  let u64 n = Buffer.add_int64_le b (Int64.of_int n) in
-  let pad_to at =
-    Buffer.add_string b (String.make (at - Buffer.length b) '\000')
+  let text =
+    {
+      Writer.name = ".text";
+      flags = shf_alloc lor shf_execinstr;
+      align = code_align;
+      link = 0;
+      info = 0;
+      contents = Bytes { kind = sht_progbits; bytes = code };
+    }
   in
-  let header ?(name = 0) ?(flags = 0) ?(link = 0) ?(info = 0) ?(align = 0)
-      ?(entsize = 0) kind ~at ~size =
-    List.iter u32 [ name; kind ];
-    List.iter u64 [ flags; 0; at; size ];
-    List.iter u32 [ link; info ];
-    List.iter u64 [ align; entsize ]
-  in
-
-  Buffer.add_string b "\x7fELF";
-  List.iter u8 [ elfclass64; elfdata2lsb; ev_current ];
-  pad_to ei_nident;
-  List.iter u16 [ et_rel; machine ];
-  u32 ev_current;
-  (* No entry point and no program headers. *)
-  List.iter u64 [ 0; 0; headers ];
-  u32 0;
-  List.iter u16 [ ehdr; 0; 0; shdr; 4; 3 ];
-
-  pad_to text;
-  Buffer.add_string b code;
-
-  (* The null symbol, then a symbol of section 1. *)
-  pad_to (symtab + sym);
-  u32 symbol_name;
-  List.iter u8 [ (stb_global lsl 4) lor stt_func; 0 ];
-  u16 1;
-  List.iter u64 [ 0; String.length code ];
-  Buffer.add_string b names;
-
-  (* The symbol table's names are section 3, its first global symbol is 1. *)
-  pad_to headers;
-  header sht_null ~at:0 ~size:0;
-  header ~name:text_name
-    ~flags:(shf_alloc lor shf_execinstr)
-    ~align:code_align sht_progbits ~at:text ~size:(String.length code);
-  header ~name:symtab_name ~link:3 ~info:1 ~align:w ~entsize:sym sht_symtab
-    ~at:symtab ~size:(2 * sym);
-  header ~name:strtab_name ~align:1 sht_strtab ~at:strtab
-    ~size:(String.length names);
-  Buffer.contents b
+  let info = (stb_global lsl 4) lor stt_func in
+  to_string ~machine [ text ]
+    [ { name = symbol; info; other = 0; section = 1 } ]

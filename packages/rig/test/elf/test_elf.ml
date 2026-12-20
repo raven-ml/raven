@@ -1789,6 +1789,117 @@ let test_bad_code () =
   refuses ~machine:(-1) "f";
   refuses ~machine:0x10000 "f"
 
+(* Objects of several sections *)
+
+let gen_object =
+  let open Gen in
+  let name = string_of ~size:(int_range 0 12) (char_range 'a' 'z') in
+  let contents =
+    one_of
+      [
+        map
+          (fun (kind, bytes) -> Elf.Writer.Bytes { kind; bytes })
+          (pair
+             (of_list [ sht_progbits; 0x70000000 ])
+             (string_of ~size:(int_range 0 300) char));
+        map (fun n -> Elf.Writer.Zeros n) (int_range 0 5000);
+      ]
+  in
+  let section =
+    map
+      (fun ((name, contents), (flags, align), (link, info)) ->
+        { Elf.Writer.name; flags; align; link; info; contents })
+      (triple (pair name contents)
+         (pair
+            (of_list [ 0; shf_alloc; shf_alloc lor shf_execinstr ])
+            (of_list [ 1; 4; 128 ]))
+         (pair (int_range 0 3) (int_range 0 0xffff_ffff)))
+  in
+  (* The type of a section's symbol, then a function's and no type. *)
+  let symbol = triple name (of_list [ 0x3; 0x12; 0x10 ]) (int_range 0 100) in
+  pair (list ~size:(int_range 1 5) section) (list ~size:(int_range 0 4) symbol)
+
+let u32_at s at = Int32.to_int (String.get_int32_le s at) land 0xffff_ffff
+
+let law_object (sections, symbols) =
+  let count = List.length sections in
+  let symbols =
+    List.map
+      (fun (name, info, at) ->
+        { Elf.Writer.name; info; other = 0; section = 1 + (at mod count) })
+      symbols
+    |> List.stable_sort (fun (a : Elf.Writer.symbol) b ->
+        compare (a.info > 15) (b.info > 15))
+  in
+  let write () =
+    Elf.to_string ~kind:2 ~version:0x82 ~os_abi:0x33 ~abi_version:7
+      ~flags:0x590559 ~machine:em_cuda sections symbols
+  in
+  let obj = write () in
+  let o = read obj in
+  invariants o;
+  equal ~msg:"its header" (list int)
+    [ 64; 2; em_cuda; 0x33; 7; 0x590559; 0x82 ]
+    [
+      o.bits; o.kind; o.machine; o.os_abi; o.abi_version; o.flags; u32_at obj 20;
+    ];
+  let headers = Int64.to_int (String.get_int64_le obj 40) in
+  let field i at = u32_at obj (headers + (shdr_size * i) + at) in
+  List.iteri
+    (fun i (s : Elf.Writer.section) ->
+      let i = i + 1 in
+      let r = Iarray.get o.sections i in
+      let kind, size, bytes =
+        match s.contents with
+        | Bytes { kind; bytes } -> (kind, String.length bytes, bytes)
+        | Zeros n -> (sht_nobits, n, "")
+      in
+      cover "zeros" (kind = sht_nobits && size > 0);
+      equal ~msg:"a section's name" string s.name r.name;
+      equal ~msg:"its type, flags, size, link, information and alignment"
+        (list int)
+        [ kind; s.flags; size; s.link; s.info; s.align ]
+        [ r.kind; r.flags; r.size; field i 40; field i 44; field i 48 ];
+      equal ~msg:"its bytes" string bytes (String.sub obj r.at r.length);
+      equal ~msg:"its place in the object" int 0 (field i 24 mod s.align))
+    sections;
+  let place (s : Elf.Writer.symbol) =
+    match (Iarray.get o.sections s.section).offset with
+    | Some offset -> Elf.Image { section = s.section; offset }
+    | None -> Outside s.section
+  in
+  equal ~msg:"its symbols" (list symbol)
+    (null_symbol
+    :: List.map
+         (fun (s : Elf.Writer.symbol) -> sym_entry s.name (place s))
+         symbols)
+    (syms o);
+  equal ~msg:"its bytes, written again" string obj (write ())
+
+let test_bad_object () =
+  let section =
+    {
+      Elf.Writer.name = "s";
+      flags = 0;
+      align = 1;
+      link = 0;
+      info = 0;
+      contents = Zeros 0;
+    }
+  in
+  let symbol = { Elf.Writer.name = "f"; info = 0x12; other = 0; section = 1 } in
+  let refuses ?(machine = em_cuda) ?(symbols = []) section sub =
+    raises_match (Exn.invalid_arg ~sub) (fun () ->
+        Elf.to_string ~machine [ section ] symbols)
+  in
+  refuses ~machine:0x10000 section "does not fit in 16 bits";
+  refuses { section with info = -1 } "does not fit in 32 bits";
+  refuses { section with align = 3 } "power of two";
+  refuses { section with name = "a\000" } "null byte";
+  refuses ~symbols:[ { symbol with section = 2 } ] section "section 2";
+  refuses ~symbols:[ { symbol with section = 0 } ] section "section 0";
+  refuses ~symbols:[ symbol; { symbol with info = 3 } ] section "local symbol"
+
 let () =
   exit
   @@ run "rig_elf"
@@ -1882,6 +1993,9 @@ let () =
            ];
          group "written objects"
            [
+             prop "an object's sections and symbols read back" gen_object
+               law_object;
+             test "an object that cannot be written is refused" test_bad_object;
              prop "code reads back as it was given" gen_code law_code;
              test "a name or a machine no object can hold is refused"
                test_bad_code;

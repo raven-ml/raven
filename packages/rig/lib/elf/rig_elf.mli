@@ -54,8 +54,9 @@
       b
     ]}
 
-    {!of_code} writes the one object an assembler of position-independent
-    code needs: a function, in a section of its own.
+    {!to_string} writes an object of sections and symbols. {!of_code} writes the
+    one an assembler of position-independent code needs: a function, in a
+    section of its own.
 
     {b References.}
     {ul
@@ -284,6 +285,64 @@ val symbol : t -> string -> int option
     far the image moved from its link address. *)
 
 (** {1:writing Writing} *)
+
+(** What a written object holds. *)
+module Writer : sig
+  (** The type for what a section holds. *)
+  type contents =
+    | Bytes of { kind : int; bytes : string }
+        (** Bytes of the object, in a section of type [kind] ([sh_type]). *)
+    | Zeros of int
+        (** That many zeros of memory, which take no bytes of the object
+            ([SHT_NOBITS]). *)
+
+  type section = {
+    name : string;  (** Its name. *)
+    flags : int;  (** Its flags, [sh_flags]. *)
+    align : int;  (** Its alignment, [sh_addralign], a power of two. *)
+    link : int;
+        (** The section it links to, [sh_link], by {{!to_string}index}, or [0].
+        *)
+    info : int;  (** What its type has [sh_info] say, or [0]. *)
+    contents : contents;
+  }
+  (** The type for sections. *)
+
+  type symbol = {
+    name : string;  (** Its name, [""] for a nameless one. *)
+    info : int;  (** Its binding times 16, plus its type ([st_info]). *)
+    other : int;  (** [st_other]. *)
+    section : int;  (** The {{!to_string}index} of the section it names. *)
+  }
+  (** The type for symbols. Each stands at its section's start and is as long as
+      it, but for one that stands for the section ([STT_SECTION]), which has no
+      length. *)
+end
+
+val to_string :
+  ?kind:int ->
+  ?version:int ->
+  ?os_abi:int ->
+  ?abi_version:int ->
+  ?flags:int ->
+  machine:int ->
+  Writer.section list ->
+  Writer.symbol list ->
+  string
+(** [to_string ~machine sections symbols] is a 64-bit little-endian object for
+    [machine] ([e_machine]), without program headers, addresses or relocations.
+    [kind] ([e_type]) defaults to a relocatable object's, [ET_REL], [version]
+    ([e_version]) to [1], and the others to [0]: [os_abi] and [abi_version]
+    ([EI_OSABI] and [EI_ABIVERSION]) and the machine's [flags] ([e_flags]).
+
+    After the null section, at index [0], come [sections] from index [1], then
+    the symbol table and the names of both. The symbols have their indices from
+    [1] likewise. Equal arguments give equal bytes.
+
+    Raises [Invalid_argument], saying which, if a number does not fit its field,
+    an alignment is not a power of two, a name holds a null byte, a symbol is of
+    none of [sections], or a local symbol, whose binding is [0], follows
+    another. *)
 
 val of_code : machine:int -> symbol:string -> string -> string
 (** [of_code ~machine ~symbol code] is an object whose image is the machine
