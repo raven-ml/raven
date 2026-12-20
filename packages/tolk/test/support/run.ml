@@ -189,9 +189,13 @@ let renderer d =
   ignore (target d);
   Tolk_engine.renderer d
 
+(* The target the engine compiles C for, under MACHINE_CODE too: a target of
+   instructions names no system, and C compiled for none calls a Windows
+   library's functions, such as [frexp], by the wrong convention. *)
 let clang () =
   Clang.here "x86_64,x86-64";
-  Cstyle.clang { (Tolk_engine.target Rig.host) with renderer = "CLANG" }
+  let off = [ Setting.B (Setting.machine_code, false) ] in
+  Cstyle.clang (Setting.context off (fun () -> Tolk_engine.target Rig.host))
 
 let instructions () =
   let t = Tolk_engine.target Rig.host in
