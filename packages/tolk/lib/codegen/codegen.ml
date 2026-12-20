@@ -229,10 +229,18 @@ let in_memory u =
 
 (* The lane of the vector [a] at the index [i], and 0 where [i] is masked. A
    STACK's is selected from its lanes, since renderers extract a vector's lane
-   at any index and a STACK's at a constant alone. Storage keeps its index. *)
+   at any index and a STACK's at a constant alone. Places are valid lane by
+   lane. Storage keeps its index. *)
 let selected_lane a i =
   let at = get_idx i in
+  let lane x =
+    if is_invalid (base x) then base x
+    else if shape x = [] then x
+    else index x [ i ]
+  in
   if shape i <> [] || ndim a <> 1 then None
+  else if is Op.Where a && is_invalid (base (nth a 2)) then
+    Some (replace a ~src:(List.map lane (src a)))
   else if is Op.Stack a then
     Some (Indexing.gated [ i ] (Indexing.stack_select at (src a)))
   else if in_memory a || at == i then None
@@ -780,6 +788,9 @@ let decomposed (ren : Renderer.t) sink =
         lift (Transcendental.patterns ~force supported_ops);
       ]
   in
+  let folds =
+    if Renderer.selects ren then [ lift Decomp_op.uncompiled_patterns ] else []
+  in
   sink |> rewrite () early |> rewrite ren late
   (* the transcendental decompositions can make types the target lacks, as the
      uint64 of Payne-Hanek's reduction *)
@@ -788,13 +799,13 @@ let decomposed (ren : Renderer.t) sink =
   (* final rules for the renderer (without sym) *)
   |> rewrite ren
        (concat
-          [
-            lift Uop_weak.pm_commit_weak;
-            late;
-            lift ren.extra_matcher;
-            lift Vectors.pm_constants;
-            lift Linearizer.pm_split_ends;
-          ])
+          ([ lift Uop_weak.pm_commit_weak; late ]
+          @ folds
+          @ [
+              lift ren.extra_matcher;
+              lift Vectors.pm_constants;
+              lift Linearizer.pm_split_ends;
+            ]))
 
 let check_program sink =
   if setting Setting.spec <> 0 then (

@@ -1360,4 +1360,35 @@ let late =
           not_equal Uops.uop fast kept);
     ]
 
-let () = exit (run "Tolk.Decomp_op" [ fast_idiv; threefry; simplifying; late ])
+(* uncompiled_patterns *)
+
+(* A scalar beside four lanes of one constant, which each rule reads as the
+   constant: the result has the four lanes. *)
+let beside_lanes =
+  let lanes u = Shape.expand u [ Int 4 ] in
+  let x = v "x" (-50) 50 in
+  let int dtype n = Ops.int ~dtype n in
+  [
+    ( "the complement of a selection of constants",
+      Ops.alu
+        (Ops.where (Ops.lt x (int Int32 5)) (int Int32 3) (int Int32 6))
+        Xor
+        [ lanes (int Int32 (-1)) ] );
+  ]
+
+let keeps_its_lanes (_, u) =
+  match Ops.Pattern_matcher.rewrite Decomp_op.uncompiled_patterns () u with
+  | None -> fail "no rule rewrites it"
+  | Some r -> equal int (Shape.max_numel u) (Shape.max_numel r)
+
+let uncompiled =
+  group "uncompiled_patterns"
+    [
+      cases "a result keeps the lanes of what it rewrites" ~id:fst beside_lanes
+        keeps_its_lanes;
+    ]
+
+let () =
+  exit
+    (run "Tolk.Decomp_op"
+       [ fast_idiv; threefry; simplifying; late; uncompiled ])

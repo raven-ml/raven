@@ -491,3 +491,152 @@ let late_patterns ~disable_fast_idiv ops =
                 (fun m -> Some (alu (float 1.0) Fdiv [ m "x" ]));
             ];
         ])
+
+(* What a compiler folds
+
+   No compiler reads a kernel whose instructions are selected here, so what one
+   folds in C is folded before. *)
+
+(* The constant every lane of [u] is, if it is one. *)
+let constant u =
+  let x = Option.value (Lanes.uniform u) ~default:u in
+  if is_literal x then Some x else None
+
+let is_int u = Dtype.mem (dtype u) Dtype.ints
+
+(* The bitwise complement of the integer [u] where no instruction computes it:
+   of a constant, of a complement, and of a selection or a conversion of them,
+   [left] deep at most. *)
+let rec complement ?(left = 3) u =
+  let complement x = if left = 0 then None else complement ~left:(left - 1) x in
+  let dt = dtype u in
+  let ones =
+    if Dtype.is_unsigned dt then Dtype.max dt else `Int Bigint.minus_one
+  in
+  let is_ones c = Dtype.Value.(vmin c = ones) in
+  match (constant u, op u, src u) with
+  | Some c, _, _ ->
+      Some (const_like u (Dtype.Value.(ones - vmin c) :> Dtype.const))
+  | _, Op.Xor, [ x; y ] when Option.fold (constant y) ~none:false ~some:is_ones
+    ->
+      Some x
+  | _, Op.Where, [ c; a; b ] -> (
+      match (complement a, complement b) with
+      | Some a, Some b -> Some (where c a b)
+      | _ -> None)
+  | _, Op.Cast, [ x ]
+    when Dtype.is_int (dtype x)
+         && ((not (Dtype.is_unsigned (dtype x)))
+            || Dtype.itemsize dt <= Dtype.itemsize (dtype x)) ->
+      Option.map (fun x -> cast x dt) (complement x)
+  | _ -> None
+
+(* The complement [x] as what it complements twice, where that is a selection or
+   a conversion. *)
+let of_complements x =
+  let a = nth x 0 in
+  let folds = is_int x && (is Op.Where a || is Op.Cast a) in
+  match complement x with
+  | Some y when y == a && folds -> complement a
+  | _ -> None
+
+(* The least of two integers is the complement of the greatest of their
+   complements. Where one is a constant, the other can be compared as it is. *)
+let compare_complements x =
+  let a = nth x 0 and b = nth x 1 in
+  if not (is_int a && (is Op.Xor a || is Op.Xor b)) then None
+  else
+    match (complement a, complement b) with
+    | Some a, Some b -> Some (lt b a)
+    | _ -> None
+
+(* The elementwise operation [x] on constants alone, one a lane of a vector at
+   least, as the stack of its lanes' operations, each of which folds. *)
+let on_lanes x =
+  let is_lanes s = is Op.Stack s && List.for_all is_literal (src s) in
+  let is_constant s = is_literal s || is_lanes s in
+  let lane i s = if is_lanes s then nth s i else s in
+  if
+    List.exists is_lanes (src x)
+    && List.for_all is_constant (src x)
+    && not (Lanes.is_shape_changing_bitcast x)
+  then
+    let at i = replace x ~src:(List.map (lane i) (src x)) in
+    Some (stack (List.init (max_numel x) at))
+  else None
+
+(* The lane [k] of the operation [x] on vectors of one lane, as that of its
+   operands' lanes: no instruction of scalars reads a vector. *)
+let lone_lane x k =
+  let lane s =
+    if shape s = [] then s else if is Op.Stack s then nth s 0 else index s [ k ]
+  in
+  if
+    Op.Set.mem (op x) Op.Set.elementwise
+    && shape x = [ Int 1 ]
+    && not (Lanes.is_shape_changing_bitcast x)
+  then Some (replace x ~src:(List.map lane (src x)))
+  else None
+
+(* The lane [k] of the bits [x] of a stack of scalars, as the scalar's. *)
+let lane_bits x k =
+  match src x with
+  | [ s ] when is Op.Bitcast x && is Op.Stack s && is_literal k ->
+      let lane = nth s (Dtype.Value.to_int (vmax k)) in
+      if shape lane = [] && not (Lanes.is_shape_changing_bitcast x) then
+        Some (bitcast lane (dtype x))
+      else None
+  | _ -> None
+
+(* The comparison [x] of a constant with a selection, or with a boolean's
+   integer, as the selection of what each arm compares to. The arms are
+   constants or such selections, whose comparisons fold. *)
+let on_choice x =
+  let is_constant s = constant s <> None in
+  let is_bit s = is Op.Cast s && Dtype.is_bool (dtype (nth s 0)) && is_int s in
+  let rec is_known s =
+    is_constant s || is_bit s
+    || (is Op.Where s && is_known (nth s 1) && is_known (nth s 2))
+  in
+  let choice s =
+    match src s with
+    | [ c; a; b ] when is Op.Where s && is_known s -> Some (c, a, b)
+    | [ c ] when is_bit s ->
+        let bit n = cconst (dtype s) (`Int (Bigint.of_int n)) in
+        Some (c, bit 1, bit 0)
+    | _ -> None
+  in
+  let select (c, a, b) compare =
+    let arm s = compare (Option.value (constant s) ~default:s) in
+    Some (where c (arm a) (arm b))
+  in
+  let compare a b = alu a (op x) [ b ] in
+  match src x with
+  | [ a; b ] -> (
+      match (choice a, constant b, constant a, choice b) with
+      | Some chosen, Some k, _, _ -> select chosen (fun a -> compare a k)
+      | _, _, Some k, Some chosen -> select chosen (fun b -> compare k b)
+      | _ -> None)
+  | _ -> None
+
+let uncompiled_patterns =
+  let var = Upat.var in
+  (* Each result takes the shape of the node [u] it rewrites. A rule reads a
+     constant of lanes as the constant, and builds on the other operand, which
+     may be a scalar. *)
+  let rule p f = rule p (fun m -> Option.map (in_shape_of (m "u")) (f m)) in
+  Pattern_matcher.v (fun () ->
+      [
+        rule (Upat.op Op.Cmplt ~name:"u") (fun m -> compare_complements (m "u"));
+        rule (Upat.op Op.Xor ~name:"u") (fun m -> of_complements (m "u"));
+        rule (Upat.v ~op:Op.Set.elementwise ~name:"u" ()) (fun m ->
+            on_lanes (m "u"));
+        rule (Upat.v ~op:Op.Set.comparison ~name:"u" ()) (fun m ->
+            on_choice (m "u"));
+        rule
+          (Upat.op Op.Index ~name:"u" ~src:[ var "x"; var "k" ])
+          (fun m ->
+            match lane_bits (m "x") (m "k") with
+            | None -> lone_lane (m "x") (m "k")
+            | bits -> bits);
+      ])

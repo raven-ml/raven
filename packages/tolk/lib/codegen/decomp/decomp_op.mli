@@ -97,3 +97,22 @@ val late_patterns :
     - if [ops] has {!Op.Fdiv}, reciprocals to a division of [1.0].
 
     Arguments equal to those of an earlier call give that call's matcher. *)
+
+val uncompiled_patterns : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [uncompiled_patterns] is what a C compiler folds and nothing does after tolk
+    selects a kernel's instructions ({!Renderer.selects}). It rewrites:
+    - the comparison of two complements of integers to that of what they
+      complement, swapped, and the complement of a selection or a conversion of
+      complements to the selection or the conversion of what they complement. A
+      constant is the complement of its complement: the least of two integers is
+      computed as the complement of the greatest of their complements;
+    - the comparison of a constant with a selection of constants, or with the
+      integer of a boolean, to the selection of the comparisons, which fold;
+    - an operation on vectors of constants to the stack of its lanes, which
+      fold, a lane of the bits of a stack of scalars to the scalar's bits, and
+      the lane of an operation on vectors of one lane to the operation of their
+      lanes.
+
+    Each result has the shape of the node it rewrites ({!Shape.in_shape_of}): a
+    rule that reads a constant of lanes builds on the other operand, which may
+    be a scalar. *)

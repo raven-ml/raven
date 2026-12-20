@@ -1027,7 +1027,7 @@ let kernels =
           List.map (selects_by_no_load ~same)
             [ []; [ upcast 1 2 ]; [ upcast 1 2; upcast 0 2 ] ])
         [ false; true ];
-      List.map beside_one Dtype.[ Float16; Float32; Int32 ];
+      List.map beside_one Dtype.[ Float16; Float32; Int32; Uint32 ];
       List.map floored Dtype.[ Float16; Float32; Float64; Int32 ];
       [
         by_comparisons Float64 Float32 [ First 0; First 3; Second 6; Second 7 ];

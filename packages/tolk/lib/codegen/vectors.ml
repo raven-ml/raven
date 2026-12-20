@@ -32,7 +32,9 @@ let v (ren : Renderer.t) =
 
 (* Operands *)
 
-(* The scalar every lane of [x] holds, if [x] expands one. *)
+(* The scalar every lane of [x] holds, if [x] expands one. A stack that repeats
+   one ({!Lanes.uniform}) is left a vector: read as a scalar it would leave an
+   operation lanes that repeat, each to be computed apart ([distinct_lanes]). *)
 let splat x =
   if is Op.Expand x && shape (nth x 0) = [] then Some (nth x 0) else None
 

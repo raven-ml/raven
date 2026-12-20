@@ -269,6 +269,13 @@ val reshape : Ops.t -> Ops.sint list -> Ops.t
 val expand : Ops.t -> Ops.sint list -> Ops.t
 (** [expand u shape] broadcasts [u] to [shape]; a size of [-1] keeps [u]'s. *)
 
+val in_shape_of : Ops.t -> Ops.t -> Ops.t
+(** [in_shape_of w u] is [u], the value a rewrite gives [w], in the shape of
+    [w]: [u] itself where their shapes are equal, and [u] expanded to [w]'s
+    elsewhere. Before the operands of an operation are broadcast, one may have
+    lanes that the value it gives lacks, as [x land false] of a vector [x] is a
+    scalar [false]. *)
+
 val permute : Ops.t -> int list -> Ops.t
 (** [permute u order] is [u] with its axes in [order]; negative axes count from
     the end.

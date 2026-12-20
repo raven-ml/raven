@@ -2172,17 +2172,14 @@ let pm_data_invalid =
             Some (match src x with _ :: alt :: _ -> alt | _ -> const_v x zero));
       ])
 
-(* [u] in the shape of [w], a selection or a boolean operation that [u] is the
-   value of. Before the operands of an operation are broadcast, the others may
-   have lanes that [u] lacks. *)
-let as_selected w u =
+let in_shape_of w u =
   if equal_shape (shape u) (shape w) then u else expand u (shape w)
 
 (* A selection by a constant is the branch it picks; a weak constant picked by a
    committed selection is committed to the selection's type. *)
 let fold_const_where gate c0 c1 w =
   let ret = if Value.to_bool (num gate) then c0 else c1 in
-  as_selected w
+  in_shape_of w
     (if is_const ret && weak ret && not (weak w) then ccast ret (dtype w)
      else ret)
 
@@ -2271,13 +2268,13 @@ let symbolic_simple =
               (fun m ->
                 Some
                   (if Value.to_bool (num (m "c")) then m "x"
-                   else as_selected (m "b") (m "c")));
+                   else in_shape_of (m "b") (m "c")));
             rule
               Upat.(named "b" (var ~dtype:boolean "x" lor cvar "c"))
               (fun m ->
                 Some
                   (if Value.to_bool (num (m "c")) then
-                     as_selected (m "b") (m "c")
+                     in_shape_of (m "b") (m "c")
                    else m "x"));
             rule
               Upat.(
@@ -2536,7 +2533,7 @@ let symbolic_simple =
                  constant the branch it picks. *)
               rule
                 Upat.(named "w" (where wild (var "val") (var "val")))
-                (fun m -> Some (as_selected (m "w") (m "val")));
+                (fun m -> Some (in_shape_of (m "w") (m "val")));
               rule
                 Upat.(named "w" (where (cvar "gate") (var "c0") (var "c1")))
                 (fun m ->

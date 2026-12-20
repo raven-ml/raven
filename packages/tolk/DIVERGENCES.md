@@ -11930,6 +11930,20 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Branches suite, `a store of` and `a branch`; the Selection
   suite, the kernels named `rows of … chosen by a column`.
 
+## D566. Where instructions are selected, comparisons lose what cancels in them
+
+- **tinygrad:** nothing. Its compilers fold them.
+- **tolk:** `Decomp_op.uncompiled_patterns`.
+- **Differs:** the comparison of two complements is that of what they complement,
+  swapped, and the complement of a selection or a conversion of complements is
+  the selection of what they complement. The comparison of a constant with a
+  selection of constants is the selection of the comparisons, which fold.
+- **Reason:** (d): the least of two integers is the complement of the greatest of
+  their complements, and a sort key or a three-way comparison selects constants
+  to compare them again.
+- **Pinned by:** the Selection suite, the kernels named `64 of … of
+  complements` and the operations named `… is less than …`.
+
 ## D579. A bound in a loop of no trips is within any axis
 
 - **tinygrad:** `uop/ops.py` `UOp._shape`, which raises for a `SHRINK` whose
@@ -12087,7 +12101,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **tinygrad:** `uop/symbolic.py` `symbolic_simple`, where a selection between
   equal values is that value, one by a constant the branch it picks, and
   `x & c` or `x | c` the constant `c` where it decides.
-- **tolk:** `Shape.symbolic_simple` (`as_selected`).
+- **tolk:** `Shape.symbolic_simple` (`Shape.in_shape_of`).
 - **Differs:** a value that lacks lanes the selection or the boolean operation
   has is expanded to its shape, so that a sum over those lanes still adds each
   of them, and a reshape of them still has them.
