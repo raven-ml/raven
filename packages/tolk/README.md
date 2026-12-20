@@ -99,6 +99,7 @@ And under `lib/renderer/`:
 | `Riscv64` | riscv64's instructions, their encoding and the renderer that selects them |
 | `Word` | instructions that are fields of one word, written and read back |
 | `Nvidia` | NVIDIA's instructions, their encoding and the waits between them |
+| `Amd` | AMD's instructions, their encoding and the waits between them |
 
 ## Exclusions
 

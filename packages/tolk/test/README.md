@@ -365,11 +365,11 @@ leaves one commit on the manifest's first line.
 
 ### Instruction encodings
 
-`renderer/x86/encodings.txt`, `renderer/arm64/encodings.txt` and
-`renderer/riscv64/encodings.txt` hold an instruction a line: its bytes, a tab and
-its text. No tinygrad output is in them: each suite writes the texts from its
-module's rows (`Encodings`), and `gen/assemble.py` the bytes, which are Clang's.
-After a change to the rows:
+`renderer/x86/encodings.txt`, `renderer/arm64/encodings.txt`,
+`renderer/riscv64/encodings.txt` and `renderer/amd/encodings.txt` hold an
+instruction a line: its bytes, a tab and its text. No tinygrad output is in them:
+each suite writes the texts from its module's rows (`Encodings`), and
+`gen/assemble.py` the bytes, which are Clang's. After a change to the rows:
 
 1. Run the suite's executable with `-u`, which writes the new lines without
    bytes.
@@ -386,6 +386,13 @@ instruction, then:
    fails if ptxas no longer gives one of them.
 2. Run the suite's executable with `-u`, which writes their texts and drops the
    words that are of no row.
+
+`renderer/amd/kernels.txt` holds whole kernels as LLVM compiles them for
+gfx1201, with the instructions that wait. The suite of AMD's waits holds its
+checker and tolk's own waits to them. `gen/amdgpu.py` writes the file from the
+HIP goldens of `renderer/cstyle` and a few kernels of its own, and with `--check`
+fails if Clang gives another. It needs Clang 22, which `--clang` names: earlier
+ones do not know every rule.
 
 ### Tolk's own output
 

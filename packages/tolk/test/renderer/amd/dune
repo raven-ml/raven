@@ -1,0 +1,8 @@
+; No suite here runs an instruction: LLVM judges the words, and LLVM's kernels
+; and a checker the waits.
+
+(tests
+ (names test_amd test_waits)
+ (package tolk)
+ (libraries windtrap tolk tolk_test tolk_amd_test)
+ (deps encodings.txt kernels.txt))

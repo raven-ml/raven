@@ -185,7 +185,7 @@ def generators(modules):
              for path in sorted(HERE.rglob("*.py"))
              if path.parent != HERE
              or path.name not in ("generate.py", "golden.py", "graph.py", "gen_test.py", "assemble.py",
-                                  "ptxas.py")}
+                                  "ptxas.py", "amdgpu.py")}
     unknown = [module for module in modules if module not in found]
     if unknown:
         sys.exit(f"no generator for {', '.join(unknown)}; generators: {', '.join(found)}")

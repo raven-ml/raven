@@ -435,12 +435,7 @@ let count waits =
 (* The bits of an argument, and the argument of bits. [distance l] is that of
    the label [l] from the next instruction, in bytes. *)
 let to_bits row ~distance ({ Word.kind; _ } as operand) arg =
-  let signed v =
-    let bits = Word.width operand in
-    let half = 1 lsl (bits - 1) in
-    if v < -half || v >= half then refuse row (strf "%d has no place" v);
-    v land ((1 lsl bits) - 1)
-  in
+  let signed = Word.signed row operand in
   match (kind, arg) with
   | (R (units, _) | Rd units), Register n ->
       let is_run = 0 <= n && n + units <= zero && n mod units = 0 in
@@ -465,10 +460,7 @@ let to_bits row ~distance ({ Word.kind; _ } as operand) arg =
   | _ -> refuse_kind row
 
 let of_bits ~next ({ Word.kind; _ } as operand) bits =
-  let signed =
-    let n = Word.width operand in
-    if bits lsr (n - 1) = 0 then bits else bits - (1 lsl n)
-  in
+  let signed = Word.of_signed operand bits in
   match kind with
   | R _ | Rd _ -> Register bits
   | P | Pd -> Register (predicate bits)
@@ -539,10 +531,7 @@ let assemble items =
     | Word { row; args; control } ->
         let next = Buffer.length code + bytes in
         let distance l = find labels l - next in
-        let operand bits operand arg =
-          to_bits row ~distance operand arg :: bits
-        in
-        let word = Word.write row (List.rev (fold_args operand [] row args)) in
+        let word = Word.write row (to_bits row ~distance) args in
         reschedule word 0 control;
         Buffer.add_bytes code word
   in

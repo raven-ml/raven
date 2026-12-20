@@ -42,8 +42,19 @@ val put : bytes -> int * int -> int -> unit
 val width : 'kind operand -> int
 (** [width operand] is how many bits its argument has. *)
 
-val write : ('kind, 'time) row -> int list -> bytes
-(** [write row bits] is the word of [row] whose operands have the bits [bits].
+val signed : ('kind, 'time) row -> 'kind operand -> int -> int
+(** [signed row operand v] is the bits of the integer [v] in two's complement,
+    as many as [operand] has.
+
+    Raises [Invalid_argument], naming [row], if [v] needs more. *)
+
+val of_signed : 'kind operand -> int -> int
+(** [of_signed operand bits] is the integer whose {!signed} is [bits]. *)
+
+val write :
+  ('kind, 'time) row -> ('kind operand -> 'arg -> int) -> 'arg list -> bytes
+(** [write row to_bits args] is the word of [row] on [args], each with the bits
+    [to_bits operand arg] in the places of its operand.
 
     Raises [Invalid_argument], naming [row], if it has not as many operands or
     an operand has no place for its bits. *)

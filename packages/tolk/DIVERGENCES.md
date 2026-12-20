@@ -12379,3 +12379,33 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Exact suite (`test/codegen/decomp/exact`), against the
   host's operations: with seeds as wrong as `Renderer.seeds` allows on the host,
   and with NVIDIA's on CUDA.
+
+## D720. AMD's instructions are tolk's own
+
+- **tinygrad:** `renderer/amd/dsl.py` writes AMD's words for kernels written by
+  hand, from AMD's published tables. No renderer selects them:
+  `renderer/cstyle.py` `HIPRenderer` writes C for comgr, and
+  `renderer/llvmir.py` `AMDLLVMRenderer` text for LLVM.
+- **tolk:** `Amd.rows`, `Amd.assemble`, `Amd.reader`, `Amd.print`, over the rows
+  of `Listing` and the encoder of `Word`.
+- **Differs:** as D680, for gfx1200 and gfx1201 in waves of 32 threads. LLVM's
+  assembler reads the text. A comparison names the mask it writes, in the longer
+  encoding alone. No renderer selects the instructions yet.
+- **Reason:** (b): `Rune.jit` on an AMD GPU without comgr.
+- **Pinned by:** the Amd suite, every test, over the words that LLVM's assembler
+  gives.
+
+## D721. An AMD kernel waits by instructions of its own
+
+- **tinygrad:** none: the compilers it calls write the waits.
+- **tolk:** `Amd.settle`.
+- **Differs:** as D681, by a pass of its own: what an AMD line waits for is the
+  place of another in a queue and takes no count of cycles, and it waits by a
+  line between the others. The counters of loads, the scalars that a vector line has read, and the
+  sums of products of matrices are waited for; delays that only save time are
+  not written. A scalar counts as read by vector lines if any line of the kernel
+  reads it so, where LLVM looks at the paths before.
+- **Reason:** (b), as for D720.
+- **Pinned by:** the suite of AMD's waits: a checker that follows every path and
+  shares no code with the pass, held to LLVM's own kernels, whose waits are
+  dropped and settled again, and drawn listings. No test runs them on a GPU.

@@ -94,6 +94,9 @@ CORPORA = {
                                        ["--target=riscv64-linux-gnu",
                                         "-mno-relax",
                                         "-march=rv64imafdv_zba_zbb_zfh_zvfh"]),
+    "renderer/amd/encodings.txt": (assemble,
+                                   ["--target=amdgcn-amd-amdhsa",
+                                    "-mcpu=gfx1201"]),
 }
 
 

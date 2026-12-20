@@ -42,6 +42,16 @@ let get_places word places =
     (fun ((_, n) as place) high -> (high lsl n) lor get word place)
     places 0
 
+let signed row operand v =
+  let half = 1 lsl (width operand - 1) in
+  if v < -half || v >= half then
+    Listing.refuse row (Printf.sprintf "%d has no place" v);
+  v land ((2 * half) - 1)
+
+let of_signed operand bits =
+  let half = 1 lsl (width operand - 1) in
+  if bits < half then bits else bits - (2 * half)
+
 (* Words *)
 
 let blank (row : _ row) =
@@ -49,14 +59,15 @@ let blank (row : _ row) =
   List.iter (fun (at, n, v) -> put word (at, n) v) row.code.fixed;
   word
 
-let write (row : _ row) bits =
+let write (row : _ row) to_bits args =
   let word = blank row in
-  let add () operand v =
+  let add () operand arg =
+    let v = to_bits operand arg in
     if v < 0 || v lsr width operand <> 0 then
       Listing.refuse row (Printf.sprintf "%#x has no place" v);
     put_places word operand.places v
   in
-  Listing.fold_args add () row bits;
+  Listing.fold_args add () row args;
   word
 
 (* A word is a row's if it has the row's fixed bits where no operand stands.

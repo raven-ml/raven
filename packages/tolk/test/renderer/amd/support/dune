@@ -1,0 +1,6 @@
+; What AMD's instructions wait for, by their text alone.
+
+(library
+ (name tolk_amd_test)
+ (wrapped false)
+ (libraries tolk))
