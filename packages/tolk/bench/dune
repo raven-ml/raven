@@ -57,9 +57,10 @@
 ; values stored where a mask holds, binary_search rune's search of
 ; 60 segments of sorted int64 values for 8 positions each,
 ; normal_f64 rune's float64 normal sampler of 1024 values (its compile bench's
-; rng/normal-f64), and the Heuristic suite's gpt_oss_kv and vecmat_1000,
-; products of 512 and 1000 outputs, which take lanes, and matvec_tall, 8
-; products of 2^20 values, whose lanes leave its launch 2 blocks.
+; rng/normal-f64), any_10000 whether one of 10000 int32 values is -1,
+; and the Heuristic suite's gpt_oss_kv and
+; vecmat_1000, products of 512 and 1000 outputs, which take lanes, and
+; matvec_tall, 8 products of 2^20 values, whose lanes leave its launch 2 blocks.
 
 (rule
  (target host_kernels.ml)
@@ -87,6 +88,7 @@
    scatter_rows.graph
    store_mask.graph
    normal_f64.graph
+   any_10000.graph
    ../test/codegen/opt/heuristic/gpt_oss_kv.golden
    (glob_files ../test/codegen/opt/heuristic/gpt_oss_kv.tolk)
    ../test/codegen/opt/heuristic/vecmat_1000.golden

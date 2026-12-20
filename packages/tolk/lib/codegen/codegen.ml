@@ -463,6 +463,8 @@ let pm_reduce_local =
         (* remove reduces *)
         rule_ctx (Upat.op Op.Reduce ~name:"r") (fun (_, ren) m ->
             Unrolled.widest ren (m "r"));
+        rule_ctx (Upat.op Op.Reduce ~name:"r") (fun (_, ren) m ->
+            Unrolled.by_lanes ren (m "r"));
         rule_ctx (Upat.op Op.Reduce ~name:"r") (fun ctx m ->
             lower_reduce ctx (m "r"));
         rule (Upat.op Op.Sink ~name:"sink") (fun m ->

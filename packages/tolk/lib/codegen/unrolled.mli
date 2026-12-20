@@ -20,6 +20,8 @@ val reduce : ?into:Ops.t -> Renderer.t -> Ops.t -> Ops.t
 
     - A sum of cores' values is the last core's, each core's accumulator the sum
       up to it, where every lane is a core's, its accumulator zero.
+    - A scalar of integers or booleans, where [ren] writes instructions on
+      vectors, combines its lanes by halves.
     - A sum that fuses ({!Mulacc.fuses}) on a renderer that computes on vectors
       adds each run of its output's last wide axis as one vector, which the
       running value holds so too. *)
@@ -30,3 +32,10 @@ val widest : Renderer.t -> Ops.t -> Ops.t option
     several lanes: [r'] sums with that axis last and permutes the result back,
     so that a conversion that differs along it is computed on whole vectors
     ({!Heuristic_host.conversion_lanes}). It is [None] elsewhere. *)
+
+val by_lanes : Renderer.t -> Ops.t -> Ops.t option
+(** [by_lanes ren r] is [Some r'] where [ren] writes instructions on vectors and
+    [r] combines integers or booleans, over ranges and lanes, to a scalar: [r']
+    combines over its lanes alone what each has over the ranges, so that the
+    loop's running value is a vector, and {!reduce} then combines its lanes by
+    halves. It is [None] elsewhere. *)

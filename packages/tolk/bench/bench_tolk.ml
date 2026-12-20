@@ -311,8 +311,8 @@ let host =
    elements and of rows, which skip a position out of bounds, a store where a
    mask holds, which skips less than a wrong prediction costs, a binary search,
    which selects by one comparison after another, sines that hold more constants
-   than there are registers, and random bits, which rotate and multiply
-   integers. *)
+   than there are registers, random bits, which rotate and multiply integers,
+   and whether any integer is -1, whose lanes are combined last. *)
 let instruction_kernels =
   [
     "matmul";
@@ -328,6 +328,7 @@ let instruction_kernels =
     "binary_search";
     "sin_nested_8";
     "normal_f64";
+    "any_10000";
   ]
 
 let x86 =

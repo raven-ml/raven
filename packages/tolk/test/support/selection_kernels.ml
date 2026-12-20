@@ -791,6 +791,25 @@ let repeated dt ~stored =
     sizes = [ (1, dt, n) ];
   }
 
+(* All the elements of a buffer as one, 8 at once, or the least of them, which
+   is the complement of the greatest complement. *)
+let total ?(least = false) op dt =
+  let i = range 64 in
+  let complement x = if least then Ops.O.(x lxor like x (-1)) else x in
+  let term = complement (at (buffer 1 64 dt) i) in
+  let all = complement (Ops.reduce term op [ i ]) in
+  {
+    name =
+      Format.asprintf "64 of %a by %a%s" Dtype.pp dt Op.pp op
+        (if least then " of complements" else "");
+    sink =
+      sink
+        ~opts:[ upcast 0 8 ]
+        "total"
+        [ Ops.store (at (buffer 0 1 dt) (Ops.int 0)) all ];
+    sizes = [ (1, dt, 64) ];
+  }
+
 (* A loop whose trips are 3 where a float is below 1, and 5 elsewhere, each
    adding one. *)
 let trips_by_a_float =
@@ -956,6 +975,11 @@ let kernels =
       List.map between Dtype.[ Uint32; Int64; Float32; Uint8 ];
       List.map constant every;
       [ decided; two_gates ];
+      List.concat_map
+        (fun dt ->
+          List.map (fun op -> total op dt) Op.[ Add; Mul; Max ]
+          @ [ total ~least:true Max dt ])
+        Dtype.ints;
       List.concat_map
         (fun dt -> [ spread dt ~stated:false; spread dt ~stated:true ])
         Dtype.[ Float32; Float16; Float64; Int32; Uint8 ];

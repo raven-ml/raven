@@ -283,6 +283,33 @@ let widest (ren : Renderer.t) r =
 
 (* Reducing *)
 
+(* Whether the lanes of the reduce [r] are combined by halves: on vectors, where
+   no compiler does it, to a scalar, and in any order with the same result. *)
+let halves (ren : Renderer.t) r =
+  let op, _ = reduce_arg r and dt = dtype r in
+  Renderer.selects ren && ren.vector_lanes > 1
+  && shape r = []
+  && (not (Dtype.is_float dt))
+  && Op.Set.mem op (ops Op.[ Add; Mul; Max; And; Or; Xor ])
+
+let by_lanes ren r =
+  let op, num_axes = reduce_arg r and ranges = List.tl (src r) in
+  if num_axes = 0 || ranges = [] || not (halves ren r) then None
+  else
+    let each = reduce (nth r 0) op ranges in
+    Some (replace r ~src:[ each ])
+
+(* The lanes [terms] combined by [alu], the halves of them as two vectors. *)
+let rec halved alu terms =
+  let n = List.length terms in
+  if n < 4 || n mod 2 <> 0 then
+    List.fold_left alu (List.hd terms) (List.tl terms)
+  else
+    let low = stack (List.take (n / 2) terms)
+    and high = stack (List.drop (n / 2) terms) in
+    let both = alu low high in
+    halved alu (List.init (n / 2) (fun i -> Lanes.at both [ i ]))
+
 let rec blocks = function
   | [] -> []
   | l -> List.take Chains.chain l :: blocks (List.drop Chains.chain l)
@@ -344,4 +371,6 @@ let reduce ?into (ren : Renderer.t) r =
   | Some x -> x
   | None when fused && ren.vector_lanes > 1 -> by_runs ()
   | None when num_axes = 0 -> onto into inp
+  | None when halves ren r ->
+      onto into (halved alu (List.map (Lanes.at inp) lanes))
   | None -> onto into (combined (List.map (Lanes.at inp) lanes))

@@ -11900,6 +11900,20 @@ follows it, a shrink of several axes included, which neither proves per axis.
   Linearizer suite, `what only a branch reads is in it`; the Selection
   suite, the kernels named `rows of … gated`.
 
+## D564. Where instructions are selected, integers are reduced by halves
+
+- **tinygrad:** `codegen/__init__.py` `reduce_to_acc`, which adds the lanes to
+  the accumulator one by one.
+- **tolk:** `Unrolled.by_lanes`, `Unrolled.reduce`.
+- **Differs:** the accumulator of a reduction of integers or booleans to a scalar
+  has the lanes the reduction is unrolled by, and they are combined once the loop
+  has ended, the vector's halves as two vectors each time. Floats keep their
+  order.
+- **Reason:** (d): nothing makes vectors after selection, and a loop waits for a
+  chain of as many operations as it has lanes. `x86/any_10000` in
+  `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the Selection suite, the kernels named `64 of …`.
+
 ## D580. An x86-64 boolean is 0 or 1 in its whole register
 
 - **tinygrad:** `renderer/x86.py` `isel_matcher`, whose `SETcc` writes the low
