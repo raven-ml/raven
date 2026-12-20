@@ -361,7 +361,9 @@ type 'region facts = {
     A driver must keep three properties:
     {ul
     {- {e Prefix order}: the work handed to each queue runs in the order it
-       was handed.}
+       was handed, but for the launches of one [Rig.Submission.at_once]
+       ([more] in [rig_edge.h]), which may run in any order or at the same
+       time.}
     {- {e Device order}: a value's work starts after the previous value's
        work has completed, on every queue. The driver's [submit] meets it by
        making its work wait for the queue that completed the previous

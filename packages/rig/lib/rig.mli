@@ -551,8 +551,9 @@ val signaled : t -> int
       share memory with it, where one of the two writes. {!Submission.make} says
       which parts may share memory and which queue each runs on. A
       {!Submission.words} part, whose effect rig cannot see, also follows every
-      earlier part, and a later part on its queue follows it. Parts that need no
-      order may run concurrently.
+      earlier part, and a later part on its queue follows it. Launches that
+      {!Submission.at_once} states independent do not follow one another. Parts
+      that need no order may run concurrently.
     + {e Memory.} Work that reads an allocation follows every device's last
       write of it. Work that writes it follows every use of it, by any device.
     + {e Host access.} Host code after {!Point.wait}[ p], or after
@@ -2234,9 +2235,10 @@ end
     which are whole groups, and the calls together run each thread once. The
     calls run in any order and in parallel, on at most as many threads as the
     host has performance cores ({!Rig_pool.performance_cores}), so a call must
-    not write what another reads. A launch with shared memory, with an axis
-    of zero groups or threads, or with more than 2{^62} threads never runs,
-    and {!submit} raises. *)
+    not write what another reads. Parts run in turn, but for the launches of one
+    {!Submission.at_once}, whose calls run in parallel too. A launch with shared
+    memory, with an axis of zero groups or threads, or with more than 2{^62}
+    threads never runs, and {!submit} raises. *)
 
 (** {3:host_objects Objects}
 
@@ -2533,6 +2535,30 @@ module Submission : sig
       fewer than the bytes [fn] reads where its driver knows them
       ({!Image.params}); or if two refs share an [at], or a ref's 8 bytes
       lie past [params] or past the bytes [fn] reads. *)
+
+  val at_once : workers:int -> part array -> part
+  (** [at_once ~workers launches] is the launches of [launches], each a
+      {!launch}, which need no order among themselves. Rule 2 of
+      {!Rig.section-order} orders each against every other part of the
+      submission, and none against another of them, whatever memory they use: a
+      device may run them at the same time or in turn. A submit's [args] and the
+      refusals of {!make} count each launch, in order, as a part of its own.
+
+      On the host and on a {!software} device they run as one launch of all
+      their groups does ({!section-host_launches}), on at most [workers]
+      threads, the submitting one among them. Waking a thread takes longer than
+      a short launch: give as many as the work of all of [launches] repays, and
+      [1] where it repays none. A thread may take several groups in one go,
+      fewer toward the end, so put the launches whose groups take longest last.
+      Other devices do not read [workers].
+
+      {b Warning.} rig cannot check that they are independent. In every submit,
+      with the buffers it passes, no byte that one of them writes may be read or
+      written by another: the values of such a byte, and what reads it computes,
+      are otherwise unspecified. One buffer passed in two slots counts as one.
+
+      Raises [Invalid_argument] if an element is no {!launch}, or if [workers]
+      is below [1]. *)
 
   val fill : ?refs:ref array -> nativeint -> params:int -> part
   (** [fill ~refs f ~params] calls the C function at [f] from the driver's

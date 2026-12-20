@@ -119,6 +119,10 @@ val launch : ?refs:ref array -> ?label:string -> func -> params:int -> part
 (** [launch ~refs ~label f ~params] is
     {!Rig.Submission.launch}[ ~refs ~label f ~params]. *)
 
+val at_once : workers:int -> part array -> part
+(** [at_once ~workers launches] is
+    {!Rig.Submission.at_once}[ ~workers launches]. *)
+
 val fill : ?refs:ref array -> nativeint -> params:int -> part
 (** [fill ~refs f ~params] is {!Rig.Submission.fill}[ ~refs f ~params]. *)
 

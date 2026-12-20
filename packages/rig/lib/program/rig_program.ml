@@ -26,6 +26,18 @@ type image = { device : int; binary : string }
 type view = { memory : int; offset : int; length : int }
 type slot = Memory of view | Input of int | Ints
 
+type launch = {
+  image : int;
+  name : string;
+  label : string;
+  params : string;
+  scalars : scalar iarray;
+  refs : ref iarray;
+  groups : value * value * value;
+  threads : value * value * value;
+  shared : value;
+}
+
 type part =
   | Words of view
   | Copy of {
@@ -35,17 +47,8 @@ type part =
       dst_offset : value;
       length : int;
     }
-  | Launch of {
-      image : int;
-      name : string;
-      label : string;
-      params : string;
-      scalars : scalar iarray;
-      refs : ref iarray;
-      groups : value * value * value;
-      threads : value * value * value;
-      shared : value;
-    }
+  | Launch of launch
+  | At_once of { workers : int; launches : launch iarray }
 
 type submit = { device : int; parts : part iarray; slots : slot iarray }
 
@@ -170,31 +173,38 @@ let check_slot t sizes = function
   | Input i -> index "input" (Iarray.length t.inputs) i
   | Ints -> ()
 
-let refs_of = function
-  | Launch { refs; _ } -> refs
+(* A part's launches, in order. *)
+let launches_of = function
+  | Launch l -> Iarray.of_list [ l ]
+  | At_once { launches; _ } -> launches
   | Words _ | Copy _ -> Iarray.of_list []
+
+let refs_of p =
+  Iarray.concat (Iarray.to_list (Iarray.map (fun l -> l.refs) (launches_of p)))
+
+let check_launch t
+    {
+      image;
+      params;
+      scalars;
+      groups = gx, gy, gz;
+      threads = tx, ty, tz;
+      shared;
+      _;
+    } =
+  index "image" (Iarray.length t.images) image;
+  let n = String.length params in
+  if n mod 4 <> 0 then
+    broken
+      "image %d: %d bytes of parameters, not a whole number of 32-bit words"
+      image n;
+  check_scalars t (strf "image %d's parameters" image) n scalars;
+  List.iter (check_value t) [ gx; gy; gz; tx; ty; tz; shared ]
 
 let check_part t sizes = function
   | Words v -> check_view t sizes v
   | Copy _ -> ()
-  | Launch
-      {
-        image;
-        params;
-        scalars;
-        groups = gx, gy, gz;
-        threads = tx, ty, tz;
-        shared;
-        _;
-      } ->
-      index "image" (Iarray.length t.images) image;
-      let n = String.length params in
-      if n mod 4 <> 0 then
-        broken
-          "image %d: %d bytes of parameters, not a whole number of 32-bit words"
-          image n;
-      check_scalars t (strf "image %d's parameters" image) n scalars;
-      List.iter (check_value t) [ gx; gy; gz; tx; ty; tz; shared ]
+  | (Launch _ | At_once _) as p -> Iarray.iter (check_launch t) (launches_of p)
 
 (* Refuses a copy part or a move of a negative length, or, where load knows
    the offsets, whose end lies outside its slot or whose two ends share a byte
@@ -348,7 +358,7 @@ let check t sizes devices =
    byte, then its arguments. *)
 
 let magic = "rig.program\n"
-let version = 16
+let version = 17
 
 module R = struct
   exception Malformed of int * string
@@ -557,39 +567,6 @@ module C = struct
     in
     k
 
-  let case9 a b c d e f g h i inj =
-    let read r =
-      let x = a.r r in
-      let y = b.r r in
-      let z = c.r r in
-      let u = d.r r in
-      let v = e.r r in
-      let s = f.r r in
-      let t = g.r r in
-      let w = h.r r in
-      let q = i.r r in
-      inj x y z u v s t w q
-    in
-    let rec k =
-      {
-        tag = -1;
-        read;
-        put =
-          (fun buf x y z u v s t w q ->
-            tag buf k;
-            a.w buf x;
-            b.w buf y;
-            c.w buf z;
-            d.w buf u;
-            e.w buf v;
-            f.w buf s;
-            g.w buf t;
-            h.w buf w;
-            i.w buf q);
-      }
-    in
-    k
-
   (* [variant what arms w] is the variant of the cases [arms], in tag order,
      written by [w], which puts each value through its case. *)
   let variant what arms w =
@@ -711,47 +688,38 @@ module D = struct
 
   let sizes = triple value value value
 
+  let launch =
+    record (fun image name label params scalars refs groups threads shared ->
+        { image; name; label; params; scalars; refs; groups; threads; shared })
+    |> field int (fun l -> l.image)
+    |> field string (fun l -> l.name)
+    |> field string (fun l -> l.label)
+    |> field string (fun l -> l.params)
+    |> field (array scalar) (fun l -> l.scalars)
+    |> field (array ref) (fun l -> l.refs)
+    |> field sizes (fun l -> l.groups)
+    |> field sizes (fun l -> l.threads)
+    |> field value (fun l -> l.shared)
+    |> finish
+
   let part =
     let words = case1 view (fun v -> Words v)
     and copy =
       case5 int value int value int
         (fun src src_offset dst dst_offset length ->
           Copy { src; src_offset; dst; dst_offset; length })
-    and launch =
-      case9 int string string string (array scalar) (array ref) sizes sizes
-        value
-        (fun image name label params scalars refs groups threads shared ->
-          Launch
-            {
-              image;
-              name;
-              label;
-              params;
-              scalars;
-              refs;
-              groups;
-              threads;
-              shared;
-            })
+    and one = case1 launch (fun l -> Launch l)
+    and at_once =
+      case2 int (array launch) (fun workers launches ->
+          At_once { workers; launches })
     in
-    variant "a part" [ Arm words; Arm copy; Arm launch ] (fun b -> function
+    variant "a part" [ Arm words; Arm copy; Arm one; Arm at_once ]
+      (fun b -> function
       | Words v -> words.put b v
       | Copy { src; src_offset; dst; dst_offset; length } ->
           copy.put b src src_offset dst dst_offset length
-      | Launch
-          {
-            image;
-            name;
-            label;
-            params;
-            scalars;
-            refs;
-            groups;
-            threads;
-            shared;
-          } ->
-          launch.put b image name label params scalars refs groups threads
-            shared)
+      | Launch l -> one.put b l
+      | At_once { workers; launches } -> at_once.put b workers launches)
 
   let submit =
     record (fun device parts slots -> { device; parts; slots })
@@ -970,12 +938,10 @@ let binds (t : t) =
    image and its function. *)
 let launches (t : t) =
   let acc = ref [] in
-  let part = function
-    | Launch { image; name; _ } -> acc := (image, name) :: !acc
-    | Words _ | Copy _ -> ()
-  in
+  let launch { image; name; _ } = acc := (image, name) :: !acc in
   let rec step = function
-    | Submit s -> Iarray.iter part s.parts
+    | Submit s ->
+        Iarray.iter (fun p -> Iarray.iter launch (launches_of p)) s.parts
     | Loop { body; _ } -> Iarray.iter step body
     | Move _ | Send _ -> ()
   in
@@ -1186,6 +1152,10 @@ let prepared p k (s : submit) =
     | Unordered -> Sub.unordered slot ~at:r.at
   in
   let refs rs = Array.map sub_ref (Iarray.to_array rs) in
+  let launch { image; name; label; params; refs = rs; _ } =
+    Sub.launch ~refs:(refs rs) ~label (func p image name)
+      ~params:(String.length params)
+  in
   let part = function
     | Words v -> Sub.words (view p k d v)
     | Copy { src; src_offset; dst; dst_offset; length } ->
@@ -1210,9 +1180,9 @@ let prepared p k (s : submit) =
         in
         let src = side src src_offset in
         Sub.copy ~src ~dst:(side dst dst_offset)
-    | Launch { image; name; label; params; refs = rs; _ } ->
-        Sub.launch ~refs:(refs rs) ~label (func p image name)
-          ~params:(String.length params)
+    | Launch l -> launch l
+    | At_once { workers; launches } ->
+        Sub.at_once ~workers (Iarray.to_array (Iarray.map launch launches))
   in
   let parts = Iarray.to_array (Iarray.map part s.parts) in
   let sub = Sub.make ~keep:p.kept p.devices.(d) parts in
@@ -1230,49 +1200,44 @@ let prepared p k (s : submit) =
      bytes, scalars and sizes set, and the launches whose values a run
      changes. *)
   let values = ref [] and blocks = ref [] and n = ref 0 in
-  let launch = function
-    | Words _ | Copy _ -> ()
-    | Launch
+  let launch
+      {
+        image;
+        name;
+        label;
+        params;
+        scalars;
+        groups = (gx, gy, gz) as groups;
+        threads = (tx, ty, tz) as threads;
+        shared;
+        _;
+      } =
+    check_sizes (func p image name) label groups threads shared;
+    let b = Bytes.of_string params in
+    Iarray.iter
+      (fun sc -> if is_constant sc.value then store_scalar b sc sc.value.add)
+      scalars;
+    values :=
+      Sub.
         {
-          image;
-          name;
-          label;
-          params;
-          scalars;
-          groups = (gx, gy, gz) as groups;
-          threads = (tx, ty, tz) as threads;
-          shared;
-          _;
-        } ->
-        check_sizes (func p image name) label groups threads shared;
-        let b = Bytes.of_string params in
-        Iarray.iter
-          (fun sc ->
-            if is_constant sc.value then store_scalar b sc sc.value.add)
-          scalars;
-        values :=
-          Sub.
-            {
-              groups = (at_load gx, at_load gy, at_load gz);
-              threads = (at_load tx, at_load ty, at_load tz);
-              shared = at_load shared;
-              params = b;
-            }
-          :: !values;
-        let per_run sc = not (is_constant sc.value) in
-        let scalars = List.filter per_run (Iarray.to_list scalars) in
-        let geometry =
-          if List.for_all is_constant [ gx; gy; gz; tx; ty; tz; shared ] then
-            None
-          else Some (groups, threads, shared)
-        in
-        if not (List.is_empty scalars && Option.is_none geometry) then
-          blocks :=
-            { index = !n; scalars = Array.of_list scalars; geometry }
-            :: !blocks;
-        incr n
+          groups = (at_load gx, at_load gy, at_load gz);
+          threads = (at_load tx, at_load ty, at_load tz);
+          shared = at_load shared;
+          params = b;
+        }
+      :: !values;
+    let per_run sc = not (is_constant sc.value) in
+    let scalars = List.filter per_run (Iarray.to_list scalars) in
+    let geometry =
+      if List.for_all is_constant [ gx; gy; gz; tx; ty; tz; shared ] then None
+      else Some (groups, threads, shared)
+    in
+    if not (List.is_empty scalars && Option.is_none geometry) then
+      blocks :=
+        { index = !n; scalars = Array.of_list scalars; geometry } :: !blocks;
+    incr n
   in
-  Iarray.iter launch s.parts;
+  Iarray.iter (fun p -> Iarray.iter launch (launches_of p)) s.parts;
   {
     sub;
     buffers;

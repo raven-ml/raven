@@ -136,10 +136,18 @@ struct rig_args {
    The part runs after the parts of the same submission before it on its
    queue, and after the parts whose indices the [nafter] ints at [after]
    list, each below its own: [after] orders parts of different queues, and
-   names at most the last part of each other queue. [parts], and what they
-   point to, are valid only during the call that is handed them. */
+   names at most the last part of each other queue.
+   A launch and the [more] launches after it, which are on its queue, are a
+   set (Rig.Submission.at_once): none needs an order against another, and a
+   driver runs them at the same time or in turn. The set's first launch
+   states it, with [workers], the most host threads the set runs on, or 0
+   for no bound. Both fields are 0 on every other part, and a launch of no
+   set is a set of one. A part that runs after one of a set, by its queue or
+   by [after], runs after all of it.
+   [parts], and what they point to, are valid only during the call that is
+   handed them. */
 struct rig_part {
-  int queue, kind;
+  int queue, kind, more, workers;
   const int *after;
   int nafter;
   union {

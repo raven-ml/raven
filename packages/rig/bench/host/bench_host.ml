@@ -7,8 +7,9 @@
    that no image holds; a load of linked.c, which adds a lookup in the process;
    a load of many.c, 2,000 relocations; and a load of affine.c while an image
    holds it, which finds that image's link. A launch of an empty kernel, on the
-   host, on a software device and over one group per worker, and a compute-bound
-   kernel over 4 Mi floats, in 4 groups per worker. *)
+   host, on a software device and over one group per worker; 64 of them in turn
+   and at once; and a compute-bound kernel over 4 Mi floats, in 4 groups per
+   worker, then over 64 Ki floats at once with 512 launches of a few. *)
 
 module B = Rig.Buffer
 module Sub = Rig.Submission
@@ -41,13 +42,10 @@ let load_rows =
         (fun _ -> load affine);
     ]
 
-(* A submission of one launch of [image]'s [f] on [device] (defaults to the
-   host) and its values: [groups] groups of [threads] threads, with [params]
-   bytes that [set] writes. *)
-let launch ?(device = Rig.host) ?(refs = [||]) ?(params = 0) ?(set = ignore)
-    image f ~groups ~threads =
+(* A launch of [image]'s [f] and its values: [groups] groups of [threads]
+   threads, with [params] bytes that [set] writes. *)
+let part ?(refs = [||]) ?(params = 0) ?(set = ignore) image f ~groups ~threads =
   let fn = Option.get (Rig.Image.resolve image f) in
-  let s = Sub.make device [| Sub.launch ~refs fn ~params |] in
   let b = Bytes.make params '\000' in
   set b;
   let args =
@@ -59,7 +57,12 @@ let launch ?(device = Rig.host) ?(refs = [||]) ?(params = 0) ?(set = ignore)
         params = b;
       }
   in
-  (s, [| args |])
+  (Sub.launch ~refs fn ~params, args)
+
+(* A submission of that launch alone on [device] (defaults to the host). *)
+let launch ?(device = Rig.host) ?refs ?params ?set image f ~groups ~threads =
+  let launch, args = part ?refs ?params ?set image f ~groups ~threads in
+  (Sub.make device [| launch |], [| args |])
 
 let submit (s, args) buffers () =
   ignore (Rig.submit s ~buffers ~args : Rig.Point.t)
@@ -76,12 +79,18 @@ let launch_rows =
   let empty = load (obj "empty") in
   let one = launch empty "empty" ~groups:1 ~threads:1
   and all = launch empty "empty" ~groups:workers ~threads:1 in
+  let launch, args = part empty "empty" ~groups:1 ~threads:1 in
+  let launches = Array.make 64 launch and args = Array.make 64 args in
+  let apart = (Sub.make Rig.host launches, args)
+  and at_once = (Sub.make Rig.host [| Sub.at_once ~workers launches |], args) in
   Thumper.group "launch"
     [
       Thumper.bench "empty" (submit one [||]);
       Thumper.bench_with_setup "software-empty" ~setup:software_empty
         (fun l -> submit l [||] ());
       Thumper.bench "workers-empty" (submit all [||]);
+      Thumper.bench "apart-64" (submit apart [||]);
+      Thumper.bench "at-once-64" (submit at_once [||]);
     ]
 
 let scale_rows =
@@ -90,14 +99,31 @@ let scale_rows =
   let x = Bigarray.(Array1.create float32 c_layout n) in
   Bigarray.Array1.fill x 1.;
   let buffers = [| B.of_bigarray x |] in
-  let scale ~groups =
-    launch image "scale" ~refs:Sub.[| write 0 ~at:0 |] ~params:16
-      ~set:(fun b -> Bytes.set_int64_le b 8 (Int64.of_int n))
-      ~groups
-      ~threads:((n + groups - 1) / groups)
+  let groups = 4 * workers in
+  (* The scaling of [length] floats from the [first]. *)
+  let scale ~first ~groups length =
+    let set b =
+      Bytes.set_int64_le b 0 (Int64.of_int (4 * first));
+      Bytes.set_int64_le b 8 (Int64.of_int length)
+    in
+    let threads = (length + groups - 1) / groups in
+    let refs = Sub.[| write 0 ~at:0 |] in
+    part image "scale" ~refs ~params:16 ~set ~groups ~threads
   in
+  let whole, args = scale ~first:0 ~groups n in
+  let uneven =
+    Array.init 513 (fun i ->
+        if i < 512 then scale ~first:(i * 16) ~groups:1 16
+        else scale ~first:8192 ~groups 65536)
+  in
+  let at_once = Sub.at_once ~workers (Array.map fst uneven) in
   Thumper.group "split"
-    [ Thumper.bench "scale-4Mi" (submit (scale ~groups:(4 * workers)) buffers) ]
+    [
+      Thumper.bench "scale-4Mi"
+        (submit (Sub.make Rig.host [| whole |], [| args |]) buffers);
+      Thumper.bench "one-large-among-512"
+        (submit (Sub.make Rig.host [| at_once |], Array.map snd uneven) buffers);
+    ]
 
 let () =
   exit (Thumper.run "rig_host" [ load_rows; launch_rows; scale_rows ])

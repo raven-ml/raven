@@ -46,18 +46,6 @@ static inline void invoke(entry f, const void *params, int64_t first,
   f(params, first, end);
 }
 
-/* A launch's entry and its parameters, which every range shares. */
-typedef struct {
-  entry f;
-  const void *params;
-} job;
-
-static void body(int64_t first, int64_t end, int worker, void *ctx) {
-  (void)worker;
-  job *j = ctx;
-  invoke(j->f, j->params, first, end);
-}
-
 /* The most threads a launch has: past it, a thread's index and the end of a
    range would not fit an int64_t. */
 #define MOST_THREADS (UINT64_C(1) << 62)
@@ -104,19 +92,67 @@ static int host_room(void *self, int nwaits, const struct rig_part *parts,
   return RIG_FITS;
 }
 
-/* Runs launch [p] over its grid: the pool cuts its threads into one chunk
-   per group and runs them on at most a thread per performance core. Every
-   range shares one copy of the parameters, refs placed, in its block's
-   place. */
-static void launch(const struct rig_part *p, uint8_t *args,
-                   const uint64_t *slots) {
-  uint8_t *params = rig_place(&p->launch.args, args);
-  rig_params(params, &p->launch.args, args, slots);
-  uint64_t groups, n = threads_of(block_of(p, args), &groups);
-  job j = {(entry)(uintptr_t)p->launch.code, params};
-  int64_t threads = rig_pool_performance_cores();
-  if ((uint64_t)threads > groups) threads = (int64_t)groups;
-  rig_pool_run((int)threads, (int64_t)n, (int64_t)groups, body, &j);
+/* [n] launches that need no order among themselves, a lone launch among them:
+   one job of the pool, whose units are their groups laid end to end.
+   [before[i]] counts the groups of the launches before [i]. */
+struct set {
+  const struct rig_part *parts;
+  int n;
+  const int64_t *before;
+  uint8_t *args;
+};
+
+/* Runs the groups [lo, hi) of the set [ctx], a call for each launch they are
+   of. */
+static void run_groups(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)worker;
+  const struct set *s = ctx;
+  /* The launch that holds group [lo], and its first group. */
+  int i = 0, past = s->n;
+  int64_t first = 0;
+  while (past - i > 1) {
+    int mid = i + (past - i) / 2;
+    if (s->before[mid] <= lo) i = mid, first = s->before[mid];
+    else past = mid;
+  }
+  for (; lo < hi; i++) {
+    const struct rig_part *p = &s->parts[i];
+    const uint32_t *t = block_of(p, s->args)->threads;
+    int64_t threads = (int64_t)t[0] * t[1] * t[2], end = hi;
+    if (i + 1 < s->n && s->before[i + 1] < hi) end = s->before[i + 1];
+    invoke((entry)(uintptr_t)p->launch.code,
+           rig_place(&p->launch.args, s->args), (lo - first) * threads,
+           (end - first) * threads);
+    first = lo = end;
+  }
+}
+
+/* Runs the set of launches that starts at part [i], and answers the index past
+   it. The pool runs a chunk per group on at most a thread per performance
+   core, and no more than the set states. Every call of a launch shares one
+   copy of its parameters, refs placed, in its block's place. A part's
+   [scratch] takes the groups before it in its job. A launch whose groups
+   would take a job past MOST_THREADS starts the next. */
+static int launch(const struct rig_part *parts, int i, void *scratch,
+                  uint8_t *args, const uint64_t *slots) {
+  int past = i + 1 + parts[i].more, threads = rig_pool_performance_cores();
+  if (parts[i].workers != 0 && parts[i].workers < threads)
+    threads = parts[i].workers;
+  while (i < past) {
+    int64_t *before = (int64_t *)scratch + i, total = 0;
+    struct set s = {&parts[i], 0, before, args};
+    for (; i < past; i++) {
+      const struct rig_args *a = &parts[i].launch.args;
+      uint64_t groups;
+      threads_of(block_of(&parts[i], args), &groups);
+      if (groups > MOST_THREADS - (uint64_t)total) break;
+      rig_params(rig_place(a, args), a, args, slots);
+      before[s.n++] = total;
+      total += (int64_t)groups;
+    }
+    rig_pool_run(threads, total, total, run_groups, &s);
+  }
+  return past;
 }
 
 /* The host's state: its driver. Its word is slot 0's. The submitting thread
@@ -132,13 +168,13 @@ static int host_submit(void *self, uint64_t v, const struct rig_wait *waits,
                        const uint64_t *slots, int nslots, uint64_t *times,
                        const char **failure) {
   (void)self;
-  (void)scratch;
   (void)waits;
   (void)nwaits;
   (void)nslots;
   (void)failure;
   if (times != NULL) times[0] = rig_now_ns();
-  for (int i = 0; i < nparts; i++) launch(&parts[i], args, slots);
+  for (int i = 0; i < nparts;)
+    i = launch(parts, i, scratch, args, slots);
   if (times != NULL) times[1] = rig_now_ns();
   atomic_store_explicit(rig_words(), v, memory_order_release);
   return RIG_COMMITTED;
@@ -220,16 +256,19 @@ static int software_submit(void *self, uint64_t v,
                            int nslots, uint64_t *times, const char **failure) {
   (void)waits;
   (void)nwaits;
-  (void)scratch;
   (void)nslots;
   struct software *s = self;
   int failed = 0;
   if (times != NULL) times[0] = rig_now_ns();
-  for (int i = 0; i < nparts && !failed; i++) {
+  for (int i = 0; i < nparts && !failed;) {
     const struct rig_part *p = &parts[i];
+    if (p->kind == RIG_LAUNCH) {
+      i = launch(parts, i, scratch, args, slots);
+      continue;
+    }
     if (p->kind == RIG_FILL) failed = rig_fill(NULL, p, args, slots, v) != 0;
-    else if (p->kind == RIG_COPY) copy(p);
-    else launch(p, args, slots);
+    else copy(p);
+    i++;
   }
   if (times != NULL) times[1] = rig_now_ns();
   if (failed) {

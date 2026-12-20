@@ -159,6 +159,25 @@ type ref = { slot : int; at : int; use : use }
     (i, n) :] } }], the ref reaches row [r] of rows of [n] bytes, where word
     [i] of the run's ints holds [r], such as the trip a loop stores there. *)
 
+type launch = {
+  image : int;
+  name : string;  (** The function of image [image] it runs. *)
+  label : string;
+      (** The name of its work in profiles and refusals
+          ({!Rig.Submission.launch}), which tells apart launches of one
+          function. *)
+  params : string;
+      (** Its parameters' constant bytes, a whole number of 32-bit words. *)
+  scalars : scalar iarray;
+      (** Written over [params] into the launch's values: at load for those
+          whose value is constant, and before each submit for the others. *)
+  refs : ref iarray;
+  groups : value * value * value;
+  threads : value * value * value;
+  shared : value;
+}
+(** The type for launches: a {!Rig.Submission.launch} with its values. *)
+
 (** The type for parts, as {!Rig.Submission.type-part}. *)
 type part =
   | Words of view
@@ -176,25 +195,14 @@ type part =
           slot is [Memory] and whose offset is constant is those bytes of the
           memory, set once at load. Any other end is a [Slot] end
           ({!Rig.Submission.type-side}), whose buffer each run passes. *)
-  | Launch of {
-      image : int;
-      name : string;  (** The function of image [image] it runs. *)
-      label : string;
-          (** The name of its work in profiles and refusals
-              ({!Rig.Submission.launch}), which tells apart launches of one
-              function. *)
-      params : string;
-          (** Its parameters' constant bytes, a whole number of 32-bit
-              words. *)
-      scalars : scalar iarray;
-          (** Written over [params] into the launch's values: at load for
-              those whose value is constant, and before each submit for the
-              others. *)
-      refs : ref iarray;
-      groups : value * value * value;
-      threads : value * value * value;
-      shared : value;
-    }
+  | Launch of launch
+  | At_once of { workers : int; launches : launch iarray }
+      (** Launches that need no order among themselves, on at most [workers]
+          threads of a host ({!Rig.Submission.at_once}).
+
+          {b Warning.} {!load} cannot check this, and {!run} does not: in every
+          run, with the inputs it passes, no byte that one of them writes may be
+          read or written by another. *)
 
 type submit = { device : int; parts : part iarray; slots : slot iarray }
 (** The type for submissions: [parts] on device [device]. Each run passes
@@ -312,7 +320,7 @@ val load :
     [Error why] only for what a device refuses:
     {ul
     {- a device refuses an image ({!Rig.Image.load}), or has no function a
-       [Launch] names, or cannot run it ({!Rig.Image.resolve}), [why]
+       launch names, or cannot run it ({!Rig.Image.resolve}), [why]
        starting with the device's name;}
     {- a device that names memory cannot borrow it ({!Rig.Buffer.borrow});}
     {- {!Rig.Submission.make} or a part's constructor refuses a step, or a

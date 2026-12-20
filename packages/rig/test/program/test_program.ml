@@ -87,6 +87,11 @@ let kcopy ?(src = 0) ?(dst = 1) ~image bytes =
       shared = fixed 0;
     }
 
+(* The launches [parts], at once. *)
+let at_once parts =
+  let launch = function G.Launch l -> l | _ -> invalid_arg "at_once" in
+  G.At_once { workers = 2; launches = Iarray.of_list (List.map launch parts) }
+
 (* A submit on [device] of [parts] over [slots]. *)
 let submit ?(slots : _ iarray = [||]) device parts =
   G.Submit { device; parts; slots }
@@ -1230,6 +1235,75 @@ let test_input_ref () =
 
 (* Part *)
 
+(* Launches at once each run with their own parameters, constant and the run's,
+   and their own groups, after the part before them and before the part after
+   them. From [x], the first part makes [x + 1]; launch [i] adds [i], in a word
+   of its own; and the last doubles the words, as many as the ints say. *)
+let test_at_once () =
+  let word i = { G.memory = 0; offset = 8 * i; length = 8 } in
+  let affine ?(n = fixed 1) ~src ~dst ~a ~c () =
+    let refs : _ iarray =
+      [|
+        { G.slot = dst; at = 0; use = Write };
+        { G.slot = src; at = 8; use = Read };
+      |]
+    in
+    {
+      G.image = 0;
+      name = "affine";
+      label = "affine";
+      params = String.make 40 '\000';
+      scalars = [| scalar 16 n; scalar 24 a; scalar 32 c |];
+      refs;
+      groups = (n, fixed 1, fixed 1);
+      threads = one;
+      shared = fixed 0;
+    }
+  in
+  let count = 5 in
+  let add i =
+    let c = if i = 2 then int_at 1 else fixed i in
+    affine ~src:1 ~dst:(2 + i) ~a:(fixed 1) ~c ()
+  in
+  let slots =
+    [ G.Input 0; Memory (word count) ]
+    @ List.init count (fun i -> G.Memory (word i))
+    @ [ G.Memory { memory = 0; offset = 0; length = 8 * count }; Input 1 ]
+  in
+  let whole = 2 + count in
+  let t =
+    {
+      G.devices = [| Rig.arch Rig.host |];
+      memory = [| alloc 0 (8 * (count + 1)) |];
+      images = [| host_image 0 "affine" |];
+      inputs =
+        [| { device = 0; bytes = 8 }; { device = 0; bytes = 8 * count } |];
+      ints = 2;
+      steps =
+        [|
+          submit 0 ~slots:(Iarray.of_list slots)
+            [|
+              Launch (affine ~src:0 ~dst:1 ~a:(fixed 1) ~c:(fixed 1) ());
+              At_once { workers = 3; launches = Iarray.init count add };
+              Launch
+                (affine ~n:(int_at 0) ~src:whole ~dst:(whole + 1) ~a:(fixed 2)
+                   ~c:(fixed 0) ());
+            |];
+        |];
+    }
+  in
+  let p = load_ok t [ Rig.host ] in
+  List.iter
+    (fun (x, c) ->
+      let out = of_bytes Rig.host (String.make (8 * count) '\000') in
+      let inputs = [| of_bytes Rig.host (le64 x); out |] in
+      ignore (G.run p { inputs; ints = [| count; c |] });
+      let want i = 2 * (x + 1 + if i = 2 then c else i) in
+      equal (list int) (List.init count want)
+        (List.init count (fun i ->
+             word_of (B.view out ~first:(8 * i) ~length:8))))
+    [ (4, 2); (10, 100) ]
+
 (* A Copy part copies its source slot into its destination slot on its step's
    device, whether each holds the program's memory or a run's input: memory into
    an input, that input into another, the other into memory, and memory into
@@ -1704,6 +1778,21 @@ let gen_t =
     { G.slot; at; use }
   in
   let triple = triple value value value in
+  let launch =
+    let+ image = n
+    and+ name = str
+    and+ label = str
+    and+ params = str
+    and+ scalars =
+      few
+        (let+ at = n and+ width = of_list [ W32; W64 ] and+ value = value in
+         ({ at; width; value } : G.scalar))
+    and+ refs = few ref
+    and+ groups = triple
+    and+ threads = triple
+    and+ shared = value in
+    { G.image; name; label; params; scalars; refs; groups; threads; shared }
+  in
   let part =
     one_of
       [
@@ -1714,32 +1803,9 @@ let gen_t =
          and+ dst_offset = value
          and+ length = n in
          (Copy { src; src_offset; dst; dst_offset; length } : G.part));
-        (let+ image = n
-         and+ name = str
-         and+ label = str
-         and+ params = str
-         and+ scalars =
-           few
-             (let+ at = n
-              and+ width = of_list [ W32; W64 ]
-              and+ value = value in
-              ({ at; width; value } : G.scalar))
-         and+ refs = few ref
-         and+ groups = triple
-         and+ threads = triple
-         and+ shared = value in
-         Launch
-           {
-             image;
-             name;
-             label;
-             params;
-             scalars;
-             refs;
-             groups;
-             threads;
-             shared;
-           });
+        map (fun l -> Launch l) launch;
+        (let+ workers = n and+ launches = few launch in
+         At_once { workers; launches });
       ]
   in
   let rec step depth =
@@ -1830,7 +1896,7 @@ let test_version () =
   let s = Bytes.of_string (G.to_string (base (fst (polled "version")))) in
   Bytes.set_int64_le s version_at 7L;
   expect (require_error (G.of_string (Bytes.to_string s)))
-  @@ __POS_OF__ {|a program description of format version 7, not 16|}
+  @@ __POS_OF__ {|a program description of format version 7, not 17|}
 
 let test_cut_version () =
   let s = G.to_string (base (fst (polled "cut-version"))) in
@@ -2175,6 +2241,15 @@ let breaks =
           (base d) with
           steps = [| submit 0 ~slots:[| Input 0 |] [| kcopy ~image:0 8 |] |];
         }),
+      one );
+    ( "a ref of the last launch at once past its slots",
+      (fun d ->
+        with_part
+          (at_once [ fill ~image:0 ~groups:1 0; kcopy ~image:0 8 ])
+          (base d)),
+      one );
+    ( "a launch at once of no image",
+      (fun d -> with_part (at_once [ fill ~image:1 ~groups:1 0 ]) (base d)),
       one );
   ]
 
@@ -3480,6 +3555,8 @@ let tests =
         test "a slot that only copies name leaves the refs' slots in place"
           test_renumbered;
         test "a launch's label names its work in profiles" test_label;
+        test "launches at once run with their own values, between other parts"
+          test_at_once;
       ];
     group "step"
       [

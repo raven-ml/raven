@@ -20,6 +20,9 @@ external empty_job : threads:int -> total:int -> chunks:int -> unit
   = "rig_host_test_empty_job"
 
 external workers : unit -> int = "rig_host_test_workers"
+external note_thread : unit -> nativeint = "rig_host_test_note_thread"
+
+let note_thread = note_thread ()
 
 let machine = host_machine ()
 let links = Rig.Image.links Rig.host
