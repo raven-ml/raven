@@ -279,6 +279,7 @@ type ('v, 's, 'a, 'd) pieces = {
   s : (float, 'a, 'd) Nx.t;  (** Scaled scores. *)
   seen : (bool, D.bool_elt, 'd) Nx.t;
   kept : (bool, D.bool_elt, 'd) Nx.t;  (** The program's output 2. *)
+  lse : (float, 'a, 'd) Nx.t;
   p : (float, 'a, 'd) Nx.t;  (** Weights, [0] where hidden. *)
   pk : (float, 'a, 'd) Nx.t;  (** Weights, [0] where hidden or dropped. *)
 }
@@ -346,10 +347,15 @@ let within (type v s d) e ~(starts : d Nx.int64_t option)
             in
             where ok (input 0 dt) (const dt (D.zero dt))))
 
+(* The pieces at the [lse] of the pairs [seen] and the program's scores
+   [score]. *)
 let pieces (type v s a d) e spec ~(acc : (float, a) D.t) (q : (v, s, d) Nx.t)
     (kv : (v, s, d) Nx.kv) (lengths : d Nx.int64_t option)
     (starts : d Nx.int64_t option) (loads : d Prim.any list)
-    (lse : (float, a, d) Nx.t) : (v, s, a, d) pieces =
+    (lse :
+      seen:(bool, D.bool_elt, d) Nx.t ->
+      score:(float, a, d) Nx.t ->
+      (float, a, d) Nx.t) : (v, s, a, d) pieces =
   let r = Nx.ndim q in
   let l = r - 3 in
   let lead = Array.sub (Nx.shape q) 0 l in
@@ -417,6 +423,7 @@ let pieces (type v s a d) e spec ~(acc : (float, a) D.t) (q : (v, s, d) Nx.t)
           | Some _ -> seen && const D.Int64 0L <= input at D.Int64
           | None -> seen))
   in
+  let lse = lse ~seen ~score in
   let row = spread e ~ones:1 f lse in
   let p =
     map e ~name:"weight" acc f
@@ -433,7 +440,11 @@ let pieces (type v s a d) e spec ~(acc : (float, a) D.t) (q : (v, s, d) Nx.t)
     map e ~name:"kept weight" acc f [ Prim.Any kept; Prim.Any p ] (fun () ->
         E.(where (input 0 D.Bool) (input 1 acc) (const acc 0.)))
   in
-  { lead = l; f; shape; k; v; positions; s; seen; kept; p; pk }
+  { lead = l; f; shape; k; v; positions; s; seen; kept; lse; p; pk }
+
+(* The pieces at the call's [lse]. *)
+let given e spec ~acc q kv lengths starts loads lse =
+  pieces e spec ~acc q kv lengths starts loads (fun ~seen:_ ~score:_ -> lse)
 
 (* [x] where the pair is seen, [0] elsewhere: a hidden pair's NaN never
    counts. *)
@@ -454,7 +465,7 @@ let tangent (type v s w r a d) e spec ~(acc : (float, a) D.t)
     (dq : (v, s, d) Nx.t option) (dk : (v, s, d) Nx.t option)
     (dv : (v, s, d) Nx.t option) (dloads : d Prim.any list) :
     (w, r, d) Nx.t * (float, a, d) Nx.t =
-  let pc = pieces e spec ~acc q kv lengths starts loads lse in
+  let pc = given e spec ~acc q kv lengths starts loads lse in
   let l = pc.lead in
   let hk = Nx.dim (-3) pc.k in
   (* A key's or value's tangent read as the keys are; one the call does not
@@ -519,7 +530,7 @@ let cotangent (type v s w r a d) e spec ~(acc : (float, a) D.t)
     (q : (v, s, d) Nx.t) (kv : (v, s, d) Nx.kv) lengths starts
     (loads : d Prim.any list) (o : (w, r, d) Nx.t) (lse : (float, a, d) Nx.t)
     (bo : (w, r, d) Nx.t) (blse : (float, a, d) Nx.t) =
-  let pc = pieces e spec ~acc q kv lengths starts loads lse in
+  let pc = given e spec ~acc q kv lengths starts loads lse in
   let l = pc.lead in
   let hk = Nx.dim (-3) pc.k in
   let vt = Nx.dtype q in
@@ -604,6 +615,190 @@ let cotangent (type v s w r a d) e spec ~(acc : (float, a) D.t)
          loads)
   in
   (bq, bk, bv, bloads)
+
+(* The call
+
+   Its default, of a call of a row, a key and a key head: [lse = m + log Σ_j
+   exp (x_j - m)] over the seen pairs, [m] their greatest score, [-∞] where
+   none is seen, then [o = Σ_j κ p v] of the pieces at that [lse]. *)
+
+let all_pairs (type v s w r a d) e ~prog ~scale ~(acc : (float, a) D.t)
+    ~(out : (w, r) D.t) (q : (v, s, d) Nx.t) (kv : (v, s, d) Nx.kv) lengths
+    starts (loads : d Prim.any list) : (w, r, d) Nx.t * (float, a, d) Nx.t =
+  let rows = Array.sub (Nx.shape q) 0 (Nx.ndim q - 1) in
+  let paged, by_rows, v =
+    match kv with
+    | Dense { v; _ } -> (false, false, v)
+    | Paged { v; rows; _ } -> (true, Option.is_some rows, v)
+  in
+  let o_shape = Array.append rows [| Nx.dim (-1) v |] in
+  let spec =
+    {
+      prog;
+      scale;
+      paged;
+      rows = by_rows;
+      lengths = Option.is_some lengths;
+      starts = Option.is_some starts;
+      tracked = [| false; false; false |];
+      tangents = Array.make (List.length loads) false;
+    }
+  in
+  let lse ~seen ~score =
+    let f = Nx.shape score in
+    let key = Array.length f - 1 in
+    let ninf = Float.neg_infinity in
+    let x =
+      map e ~name:"seen score" acc f [ Prim.Any seen; Prim.Any score ]
+        (fun () -> E.(where (input 0 D.Bool) (input 1 acc) (const acc ninf)))
+    in
+    let m = Nx.max ~axes:[ key ] x in
+    let w =
+      map e ~name:"shifted" acc f
+        [ Prim.Any x; Prim.Any (spread e ~ones:1 f m) ]
+        (fun () ->
+          E.(
+            let m = input 1 acc in
+            where (m = const acc ninf) (const acc 0.) (exp (input 0 acc - m))))
+    in
+    let l = Nx.sum ~axes:[ key ] w in
+    map e ~name:"lse" acc rows [ Prim.Any m; Prim.Any l ] (fun () ->
+        E.(
+          let m = input 0 acc in
+          where (m = const acc ninf) m (m + log (input 1 acc))))
+  in
+  let pc = pieces e spec ~acc q kv lengths starts loads lse in
+  let o =
+    contract acc ~lead:pc.lead "# h g i j, # h j c -> # h g i c | j"
+      (grouped e pc ~hk:(Nx.dim (-3) pc.k) pc.pk)
+      pc.v
+  in
+  (Nx.cast out (reshape e o_shape o), pc.lse)
+
+(* Blocks of rows
+
+   Where the program hides pairs by their positions alone, as a causal mask or
+   a window does, a dense call's query rows split into blocks of at least
+   [block_rows], at most [most_blocks] of them, each computed by {!all_pairs}
+   against the keys its rows may see: under a causal mask, block [t] of [n]
+   reads [(t + 1) / n] of the keys. The keys split into as many blocks, and a
+   block of keys is hidden from a block of rows where the program's output 0
+   ranges over [false] alone on their box ({!P.ranges}), each load at its
+   dtype's whole range: a mask that reads a load, as one by the lengths, hides
+   no block. *)
+
+let block_rows = 64
+let most_blocks = 8
+
+(* The keys [[lo, hi)] each of [n] blocks of rows may see of the pair loop
+   [f], for [prog] over operands of dtypes [ins]; [[0, 1)] for a block that
+   sees none. *)
+let spans e prog ~ins f n =
+  let rank = Array.length f in
+  let cut len i = i * len / n in
+  let boxes = n * n in
+  let tq = f.(rank - 2) and tk = f.(rank - 1) in
+  let bounds (D.Any dt) =
+    let lo, hi =
+      if D.is D.Float dt || D.is D.Complex dt then (D.zero dt, D.zero dt)
+      else (D.min_value dt, D.max_value dt)
+    in
+    let at v = Prim.Any (Nx.full dt [| boxes |] v) in
+    [ at lo; at hi ]
+  in
+  let box lo hi =
+    let at f = Nx.init D.Int64 [| boxes |] (fun b -> Int64.of_int (f b.(0))) in
+    [ Prim.Any (at lo); Prim.Any (at hi) ]
+  in
+  let coords =
+    List.concat
+      (List.init (rank - 2) (fun a -> box (fun _ -> 0) (fun _ -> f.(a) - 1)))
+    @ box (fun b -> cut tq (b / n)) (fun b -> cut tq ((b / n) + 1) - 1)
+    @ box (fun b -> cut tk (b mod n)) (fun b -> cut tk ((b mod n) + 1) - 1)
+  in
+  let greatest = P.pick [| 1 |] (P.ranges ~axes:rank ~out:0 prog) in
+  let shown =
+    Nx.to_array
+      (map1 e D.Bool [| boxes |] greatest (List.concat_map bounds ins @ coords))
+  in
+  Array.init n (fun t ->
+      let seen j = shown.((t * n) + j) in
+      match List.filter seen (List.init n Fun.id) with
+      | [] -> (0, 1)
+      | j :: _ as js -> (cut tk j, cut tk (List.fold_left max j js + 1)))
+
+type blocks = (int * int) array option
+
+let blocks (type r) (op : r Prim.t) : blocks =
+  match op with
+  | Attention { prog; acc; q; kv = Dense { k; _ }; loads; _ } ->
+      let r = Nx.ndim q and tq = Nx.dim (-2) q and tk = Nx.dim (-2) k in
+      let n = min most_blocks (tq / block_rows) in
+      if n < 2 then None
+      else
+        let e = { eval = (fun op -> Prim.eval ~by:"Attention.blocks" op) } in
+        let f = Array.append (Array.sub (Nx.shape q) 0 (r - 1)) [| tk |] in
+        let ins =
+          D.Any acc
+          :: List.map
+               (fun (Prim.Any x) -> D.Any (Nx.dtype x))
+               (Iarray.to_list loads)
+        in
+        let sp = spans e prog ~ins f n in
+        if Array.for_all (fun (lo, hi) -> lo = 0 && hi = tk) sp then None
+        else Some sp
+  | Attention _ -> None
+  | _ -> invalid_arg ("Attention.blocks: " ^ Prim.name op)
+
+let forward_of (type v s w r a d) blocks ~prog ~scale ~(acc : (float, a) D.t)
+    ~(out : (w, r) D.t) (q : (v, s, d) Nx.t) (kv : (v, s, d) Nx.kv) lengths
+    starts (loads : d Prim.any list) : (w, r, d) Nx.t * (float, a, d) Nx.t =
+  let e = { eval = (fun op -> Prim.eval ~by:"Nx.attention" op) } in
+  match (kv, blocks) with
+  | Dense { k; v }, Some sp ->
+      let r = Nx.ndim q and tq = Nx.dim (-2) q in
+      let tk = Int64.of_int (Nx.dim (-2) k) in
+      let n = Array.length sp in
+      let ins =
+        D.Any acc :: List.map (fun (Prim.Any x) -> D.Any (Nx.dtype x)) loads
+      in
+      let cut ax lo hi x =
+        let at a = if a = ax then Nx.R (lo, hi) else Nx.A in
+        Nx.slice (List.init (ax + 1) at) x
+      in
+      let block t (lo, hi) =
+        let r0 = t * tq / n and r1 = (t + 1) * tq / n in
+        let rows x = cut (r - 2) r0 r1 x and keys x = cut (r - 2) lo hi x in
+        (* A start or a length clamped into [[0, tk]], as nx reads it, then
+           counted from the block's first key. *)
+        let shift =
+          Option.map (fun b ->
+              Nx.sub_s (Nx.clamp ~min:0L ~max:tk b) (Int64.of_int lo))
+        in
+        let at a d = E.(any (coord a + const D.Int64 (Int64.of_int d))) in
+        let prog =
+          P.subst ~ins:(Iarray.of_list ins)
+            (function
+              | P.Coord a when a = r - 2 -> Some (at a r0)
+              | P.Coord a when a = r - 1 -> Some (at a lo)
+              | _ -> None)
+            prog
+        in
+        let load (Prim.Any x) = Prim.Any (cut (r - 1) lo hi (rows x)) in
+        all_pairs e ~prog ~scale ~acc ~out (rows q)
+          (Dense { k = keys k; v = keys v })
+          (shift lengths) (shift starts) (List.map load loads)
+      in
+      let os, lses = List.split (List.mapi block (Array.to_list sp)) in
+      (Nx.concatenate ~axis:(r - 2) os, Nx.concatenate ~axis:(r - 2) lses)
+  | _ -> all_pairs e ~prog ~scale ~acc ~out q kv lengths starts loads
+
+let forward (type r) blocks (op : r Prim.t) : r =
+  match op with
+  | Attention { prog; scale; acc; out; q; kv; lengths; starts; loads } ->
+      forward_of blocks ~prog ~scale ~acc ~out q kv lengths starts
+        (Iarray.to_list loads)
+  | _ -> invalid_arg ("Attention.forward: " ^ Prim.name op)
 
 let like (type v s d) set (dt : (v, s) D.t) (Prim.Any x : d Prim.any) :
     (v, s, d) Nx.t =

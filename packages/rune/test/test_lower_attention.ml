@@ -3,12 +3,11 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Attention lowered for a CPU and for each GPU target and linearized on the
-   host, without a device or its toolchain (lower_attention.mli): a kernel's
-   code is bounded by its tiles and by its keys, every dtype a GPU target has
-   takes a kernel of a product unit, an FFMA micro-tile's products sum in K's
-   order, and the forward and derivative kernels use workgroup memory
-   soundly. *)
+(* Attention lowered for each GPU target and linearized on the host, without a
+   device or its toolchain (lower_attention.mli): a kernel's code is bounded
+   by its tiles and by its keys, every dtype a GPU target has takes a kernel
+   of a product unit, an FFMA micro-tile's products sum in K's order, and the
+   forward and derivative kernels use workgroup memory soundly. *)
 
 open Windtrap
 module O = Tolk.Ops
@@ -83,14 +82,13 @@ let params ast =
 (* A kernel's code is bounded by its tiles, whatever [dk] and [dv]: the
    forward's kernels under a causal mask and lengths list at most as many loads,
    stores and matrix products each with keys and values of 1024 dimensions as
-   with 256, on the host, on CUDA's tensor core in float16 and FFMA micro-tile
-   in float32, and on gfx942's waves of 64 lanes in float16. The keys'
-   dimensions loop over chunks and the values' columns over blocks, so keys and
-   values of 1024 dimensions together show a kernel that unrolls either loop,
-   and another target's kernel runs the same loops at other steps. The
-   instructions of index arithmetic are left out: how many a product of indices
-   takes depends on the range of its values. Its columns unrolled, the host's
-   kernel listed 475 at 256 dimensions and 763 at 1024. *)
+   with 256, on CUDA's tensor core in float16 and FFMA micro-tile in float32,
+   and on gfx942's waves of 64 lanes in float16. The keys' dimensions loop
+   over chunks and the values' columns over blocks, so keys and values of 1024
+   dimensions together show a kernel that unrolls either loop, and another
+   target's kernel runs the same loops at other steps. The instructions of
+   index arithmetic are left out: how many a product of indices takes depends
+   on the range of its values. *)
 let f16 = D (Nx.float16, Nx.float32)
 and f32 = D (Nx.float32, Nx.float32)
 
@@ -100,10 +98,7 @@ let on t ds =
     (fun d -> if supported target d then Some (target, d) else None)
     ds
 
-let bounded =
-  on "CPU:CLANG:x86_64,x86-64-v3" [ f32 ]
-  @ on "CUDA:CUDA:sm_89" [ f16; f32 ]
-  @ on "AMD:HIP:gfx942" [ f16 ]
+let bounded = on "CUDA:CUDA:sm_89" [ f16; f32 ] @ on "AMD:HIP:gfx942" [ f16 ]
 
 let bounded_id (t, ds) = target_id t ^ " " ^ dtypes_id ds
 
@@ -142,12 +137,11 @@ let bounded_code (target, D (dt, acc)) =
    for each tile's rescale of the row's state, every element a thread holds
    each, so that the forward's kernel over [n] keys computes at most as many
    as over [2n], and over one key fewer than over 64, for a prefill's rows and
-   a decode step's one row a head, on the host and on GPU targets in float16
-   and float32. Keys of 16 dimensions let 64 keys fill a tile of each target's
-   workgroup memory. *)
+   a decode step's one row a head, on GPU targets in float16 and float32. Keys
+   of 16 dimensions let 64 keys fill a tile of each target's workgroup
+   memory. *)
 let by_keys =
-  on "CPU:CLANG:x86_64,x86-64-v3" [ f32 ]
-  @ on "CUDA:CUDA:sm_89" [ f16; f32 ]
+  on "CUDA:CUDA:sm_89" [ f16; f32 ]
   @ on "AMD:HIP:gfx942" [ f16; f32 ]
   @ on "METAL:METAL:Apple9" [ f16; f32 ]
 

@@ -3071,7 +3071,9 @@ let test_phase () =
 (* A view of a host value binds where it lies, at any element: a scatter's
    updates, a sort's operand and attention's queries are read in place, the
    kernels a view at element [k] runs as many as at element [0], and the call
-   gives eager's bits. *)
+   gives eager's bits, attention's within [1e-5] of each of eager's values
+   relative to it, as its contractions on the host round (test_attention.ml
+   holds them to rune.mli's bound). *)
 let test_views_in_place () =
   let x =
     Nx.create f32 [| 24 |] (Array.init 24 (fun i -> Float.of_int (i mod 7)))
@@ -3090,16 +3092,20 @@ let test_views_in_place () =
   let attention u =
     fst (Nx.attention ~acc:f32 ~kv (Nx.reshape [| 1; 1; 4; 4 |] u))
   in
-  let check name f n =
+  let check ?(near = false) name f n =
     let run k =
       let g = Rune.jit' f in
       let y = ref None in
       let (), ks = Tolk.Compile.kernels (fun () -> y := Some (g (view k n))) in
-      equal
-        ~msg:(Printf.sprintf "%s at element %d" name k)
-        bits_t
-        (bits (f (view k n)))
-        (bits (Option.get !y));
+      let msg = Printf.sprintf "%s at element %d" name k in
+      let e = f (view k n) and y = Option.get !y in
+      if near then
+        Array.iter2
+          (fun a b ->
+            at_most ~msg float_exact ~than:(1e-5 *. Float.abs a)
+              (Float.abs (a -. b)))
+          (Nx.to_array e) (Nx.to_array y)
+      else equal ~msg bits_t (bits e) (bits y);
       List.length ks
     in
     let at_zero = run 0 in
@@ -3113,7 +3119,7 @@ let test_views_in_place () =
   Compiled.here ();
   check "scatter" scatter 4;
   check "sort" sort 4;
-  check "attention" attention 16
+  check ~near:true "attention" attention 16
 
 (* A first call's lowerings (rune.mli, [Rune.lowerings]): a fresh compiled
    function's first call lowers its program once where the program lies on one

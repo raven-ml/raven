@@ -2106,13 +2106,17 @@ val jit :
     where eager, scaling each element, gives a value, and an infinite scale
     may give an infinity where eager gives a NaN.
 
-    {b Attention.} A compiled {!Nx.val-attention} folds each query row over its
-    keys in tiles, with a running maximum, sum and accumulator, so its results
+    {b Attention.} A compiled {!Nx.val-attention} on a GPU folds each query row
+    over its keys in tiles, with a running maximum, sum and accumulator, and on
+    a host computes the row's [lse] and then [o] by contractions and maps of the
+    pair loop, which store its scores: a dense call whose mask hides keys by
+    their positions alone, as a causal one, in blocks of query rows, each over
+    the keys its rows may see; so its results
     hold {!Nx.val-attention}'s bound with [ε] the bound of a compiled
     {!Nx.logsumexp} of [tk] terms above; a pair its [keep] drops counts in the
     row's sum and weighs [0] in the value product. On a tensor core, float16 and
     bfloat16 weights are rounded once to [v]'s dtype for the value product, as
-    {!Nx.val-attention} allows. On one device, a paged call's [o] and [lse] have
+    {!Nx.val-attention} allows. On one GPU, a paged call's [o] and [lse] have
     the bits of a dense call's whose keys and values are the pool entries its
     table names and whose mask hides the keys of entries out of range, where the
     values at the keys either call hides within a row's length are finite. Its
@@ -2134,10 +2138,11 @@ val jit :
     hold at most 2 GiB takes the contractions instead. Past 160 dimensions
     there, and on a tensor core where a sum takes more than four blocks of
     columns, past 352 on CUDA, the contractions compute it, and store the
-    weights. A tile of keys that the mask hides from every row a workgroup
-    computes is skipped, so a NaN or an infinity in a value at a key hidden from
-    a row within its length may make that row's [o] a NaN, where nx.cpu's eager
-    result is finite; the derivatives make it one.
+    weights. A NaN or an infinity in a value at a key hidden from a row within
+    its length may make that row's [o] a NaN, where nx.cpu's eager result is
+    finite: a GPU skips only a tile of keys that the mask hides from every row a
+    workgroup computes, and the contractions take every key; the derivatives
+    make it one.
 
     {b Matrices.} On this process's host and its software devices a routine is
     nx's own, at every dtype it takes: its results have eager computation's bits

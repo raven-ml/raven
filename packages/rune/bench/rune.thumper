@@ -404,27 +404,29 @@ Amd/sin-read-by-two-float64-1000	wall_time	batch=8	n=20	7.555e-04	6.984e-04 7.04
 # pending: wall_time of Jit/matmul-f32-1024 and Jit/linear-float32-3328x440-to-1792, to record on a quiet machine
 # forced: blessed Jit/dirichlet-f32-4Kx8 Jit/dropout-mask-float32-1024x1024 Jit/binomial-float32-64K Jit/devices/switch-4 Jit/devices/check-4 under load 7.4 on 14 cores
 # forced: blessed Jit/solve-float64-32 Jit/eigh-float32-64x8x8 Jit/eigh-float64-64 Jit/eigh-float64-128 Jit/gaussian-process-grad-float64-8x11 under load 9.6 on 14 cores
+# forced: blessed Jit/rope-in-attention-512x128 Attention/lengths-grad-shuffled-8x512 Attention/lengths-grad-alternating-512x128 Attention/jit-f32-8x512x64-causal Attention/jit-f32-decode-8x4096x64 under load 15.8 on 14 cores
+# forced: blessed Attention/lengths-grad-sorted-8x512 Attention/query-grad-2x4x64x512 Attention/query-jvp-2x4x64x512 Attention/values-jvp-2x4x64x512 under load 9.4 on 14 cores
 
-Attention/jit-f32-8x512x64-causal	alloc_words	exact	810
-Attention/jit-f32-8x512x64-causal	wall_time	batch=1	n=20	1.731e-03	1.618e-03 1.630e-03 1.671e-03 1.673e-03 1.675e-03 1.706e-03 1.719e-03 1.725e-03 1.728e-03 1.729e-03 1.733e-03 1.734e-03 1.736e-03 1.737e-03 1.738e-03 1.753e-03 1.767e-03 1.769e-03 2.080e-03 2.192e-03
-Attention/jit-f32-decode-8x4096x64	alloc_words	exact	810
-Attention/jit-f32-decode-8x4096x64	wall_time	batch=1	n=20	8.282e-05	6.528e-05 6.553e-05 6.823e-05 6.920e-05 7.286e-05 7.523e-05 8.116e-05 8.130e-05 8.145e-05 8.219e-05 8.345e-05 8.405e-05 9.953e-05 9.965e-05 1.004e-04 1.034e-04 1.067e-04 2.553e-04 2.610e-04 5.973e-04
-Attention/lengths-grad-alternating-512x128	alloc_words	exact	434939
-Attention/lengths-grad-alternating-512x128	wall_time	batch=1	n=20	5.387e-03	4.956e-03 4.973e-03 5.078e-03 5.127e-03 5.226e-03 5.264e-03 5.266e-03 5.301e-03 5.377e-03 5.381e-03 5.392e-03 5.499e-03 5.513e-03 5.518e-03 5.553e-03 5.746e-03 5.882e-03 6.093e-03 6.280e-03 7.872e-03
-Attention/lengths-grad-shuffled-8x512	alloc_words	exact	48440
-Attention/lengths-grad-shuffled-8x512	wall_time	batch=1	n=20	1.707e-03	1.224e-03 1.228e-03 1.305e-03 1.516e-03 1.523e-03 1.560e-03 1.566e-03 1.644e-03 1.679e-03 1.699e-03 1.715e-03 1.796e-03 2.200e-03 2.201e-03 2.496e-03 2.514e-03 2.664e-03 2.695e-03 2.960e-03 3.138e-03
-Attention/lengths-grad-sorted-8x512	alloc_words	exact	43892
-Attention/lengths-grad-sorted-8x512	wall_time	batch=1	n=20	1.711e-03	1.208e-03 1.216e-03 1.225e-03 1.361e-03 1.420e-03 1.433e-03 1.435e-03 1.476e-03 1.573e-03 1.675e-03 1.747e-03 1.884e-03 1.921e-03 1.933e-03 2.194e-03 2.200e-03 2.407e-03 2.560e-03 2.807e-03 2.959e-03
+Attention/jit-f32-8x512x64-causal	alloc_words	exact	808
+Attention/jit-f32-8x512x64-causal	wall_time	batch=1	n=20	1.194e-03	1.112e-03 1.114e-03 1.116e-03 1.116e-03 1.117e-03 1.170e-03 1.171e-03 1.180e-03 1.192e-03 1.193e-03 1.195e-03 1.312e-03 1.643e-03 1.737e-03 2.028e-03 2.048e-03 3.003e-03 3.787e-03 3.835e-03 3.956e-03
+Attention/jit-f32-decode-8x4096x64	alloc_words	exact	808
+Attention/jit-f32-decode-8x4096x64	wall_time	batch=1	n=20	1.173e-04	1.134e-04 1.140e-04 1.145e-04 1.146e-04 1.163e-04 1.166e-04 1.168e-04 1.169e-04 1.169e-04 1.172e-04 1.174e-04 1.187e-04 1.212e-04 2.171e-04 2.276e-04 3.165e-04 3.202e-04 3.394e-04 3.546e-04 3.267e-03
+Attention/lengths-grad-alternating-512x128	alloc_words	exact	434941
+Attention/lengths-grad-alternating-512x128	wall_time	batch=1	n=20	5.782e-03	5.006e-03 5.261e-03 5.442e-03 5.541e-03 5.555e-03 5.649e-03 5.696e-03 5.720e-03 5.744e-03 5.771e-03 5.793e-03 5.815e-03 5.870e-03 5.885e-03 6.002e-03 6.181e-03 6.237e-03 6.401e-03 6.741e-03 7.081e-03
+Attention/lengths-grad-shuffled-8x512	alloc_words	exact	48454
+Attention/lengths-grad-shuffled-8x512	wall_time	batch=1	n=20	2.312e-03	1.287e-03 1.455e-03 1.657e-03 1.720e-03 1.752e-03 2.027e-03 2.074e-03 2.075e-03 2.150e-03 2.281e-03 2.343e-03 2.533e-03 2.730e-03 2.811e-03 2.923e-03 3.172e-03 3.342e-03 3.866e-03 3.999e-03 5.004e-03
+Attention/lengths-grad-sorted-8x512	alloc_words	exact	43906
+Attention/lengths-grad-sorted-8x512	wall_time	batch=1	n=20	1.770e-03	1.176e-03 1.538e-03 1.539e-03 1.590e-03 1.618e-03 1.667e-03 1.703e-03 1.721e-03 1.742e-03 1.748e-03 1.791e-03 1.852e-03 1.929e-03 2.007e-03 2.011e-03 2.198e-03 2.263e-03 2.499e-03 2.972e-03 2.973e-03
 Attention/prefixes-grad-8x1024x64	alloc_words	exact	10790
 Attention/prefixes-grad-8x1024x64	wall_time	batch=2	n=20	5.437e-04	5.074e-04 5.125e-04 5.127e-04 5.135e-04 5.141e-04 5.171e-04 5.193e-04 5.217e-04 5.387e-04 5.415e-04 5.458e-04 5.464e-04 5.477e-04 5.519e-04 5.636e-04 5.648e-04 5.795e-04 6.227e-04 6.271e-04 6.626e-04
-Attention/query-grad-2x4x64x512	alloc_words	exact	6902
-Attention/query-grad-2x4x64x512	wall_time	batch=4	n=20	1.038e-03	7.955e-04 8.943e-04 8.988e-04 8.997e-04 8.998e-04 9.142e-04 9.220e-04 9.722e-04 1.002e-03 1.034e-03 1.042e-03 1.043e-03 1.059e-03 1.072e-03 1.116e-03 1.122e-03 1.175e-03 1.176e-03 1.468e-03 1.597e-03
-Attention/query-jvp-2x4x64x512	alloc_words	exact	5466
-Attention/query-jvp-2x4x64x512	wall_time	batch=4	n=20	5.919e-04	4.030e-04 4.044e-04 4.333e-04 4.628e-04 4.909e-04 4.927e-04 5.104e-04 5.240e-04 5.750e-04 5.785e-04 6.054e-04 6.464e-04 6.624e-04 6.631e-04 7.264e-04 7.314e-04 7.327e-04 7.710e-04 8.332e-04 8.598e-04
+Attention/query-grad-2x4x64x512	alloc_words	exact	6891
+Attention/query-grad-2x4x64x512	wall_time	batch=8	n=20	9.853e-04	8.775e-04 9.079e-04 9.120e-04 9.212e-04 9.302e-04 9.345e-04 9.577e-04 9.634e-04 9.648e-04 9.834e-04 9.871e-04 9.875e-04 9.903e-04 1.006e-03 1.011e-03 1.012e-03 1.051e-03 1.058e-03 1.076e-03 1.213e-03
+Attention/query-jvp-2x4x64x512	alloc_words	exact	5472
+Attention/query-jvp-2x4x64x512	wall_time	batch=4	n=20	6.115e-04	4.962e-04 5.022e-04 5.264e-04 5.359e-04 5.379e-04 5.495e-04 5.498e-04 5.836e-04 6.077e-04 6.111e-04 6.120e-04 6.490e-04 6.655e-04 6.771e-04 7.079e-04 7.237e-04 7.358e-04 7.539e-04 7.571e-04 7.960e-04
 Attention/softmax-grad-8x256x256	alloc_words	exact	5519
 Attention/softmax-grad-8x256x256	wall_time	batch=4	n=20	1.105e-03	9.439e-04 9.494e-04 9.564e-04 9.924e-04 9.970e-04 1.031e-03 1.033e-03 1.044e-03 1.067e-03 1.096e-03 1.113e-03 1.126e-03 1.128e-03 1.139e-03 1.144e-03 1.178e-03 1.231e-03 1.234e-03 1.292e-03 1.489e-03
-Attention/values-jvp-2x4x64x512	alloc_words	exact	4113
-Attention/values-jvp-2x4x64x512	wall_time	batch=8	n=20	3.599e-04	2.301e-04 2.530e-04 2.581e-04 2.920e-04 3.109e-04 3.285e-04 3.286e-04 3.292e-04 3.426e-04 3.450e-04 3.749e-04 3.885e-04 3.973e-04 4.068e-04 4.321e-04 4.746e-04 4.882e-04 4.895e-04 6.602e-04 6.916e-04
+Attention/values-jvp-2x4x64x512	alloc_words	exact	4119
+Attention/values-jvp-2x4x64x512	wall_time	batch=16	n=20	2.916e-04	2.507e-04 2.555e-04 2.662e-04 2.685e-04 2.693e-04 2.709e-04 2.716e-04 2.860e-04 2.884e-04 2.909e-04 2.923e-04 2.940e-04 3.081e-04 3.087e-04 3.149e-04 3.528e-04 3.604e-04 4.294e-04 4.806e-04 4.978e-04
 Bodies/grad-scan-in-a-rule-in-a-total-scope-eager	alloc_words	exact	52214
 Bodies/grad-scan-in-a-rule-in-a-total-scope-eager	wall_time	batch=16	n=20	2.047e-04	2.013e-04 2.017e-04 2.017e-04 2.017e-04 2.021e-04 2.021e-04 2.021e-04 2.031e-04 2.040e-04 2.044e-04 2.049e-04 2.053e-04 2.066e-04 2.080e-04 2.081e-04 2.087e-04 2.094e-04 2.102e-04 2.102e-04 2.104e-04
 ConvGrad/conv-grad-f32-32x28x28x1-3x3-to-8	alloc_words	exact	4612
@@ -670,8 +672,8 @@ Jit/remat-chain-8-grad-hit	alloc_words	exact	600
 Jit/remat-chain-8-grad-hit	wall_time	batch=1024	n=20	2.886e-06	2.872e-06 2.872e-06 2.873e-06 2.874e-06 2.875e-06 2.875e-06 2.881e-06 2.882e-06 2.885e-06 2.886e-06 2.886e-06 2.887e-06 2.887e-06 2.889e-06 2.891e-06 2.892e-06 2.892e-06 2.892e-06 2.902e-06 2.914e-06
 Jit/rms-norm-matmul-64x256x128	alloc_words	exact	700
 Jit/rms-norm-matmul-64x256x128	wall_time	batch=256	n=20	7.286e-05	7.216e-05 7.230e-05 7.245e-05 7.255e-05 7.255e-05 7.256e-05 7.259e-05 7.270e-05 7.276e-05 7.280e-05 7.291e-05 7.336e-05 7.340e-05 7.350e-05 7.431e-05 7.486e-05 7.509e-05 7.669e-05 7.695e-05 7.726e-05
-Jit/rope-in-attention-512x128	alloc_words	exact	974
-Jit/rope-in-attention-512x128	wall_time	batch=32	n=20	2.351e-04	2.331e-04 2.332e-04 2.333e-04 2.334e-04 2.337e-04 2.338e-04 2.344e-04 2.347e-04 2.348e-04 2.351e-04 2.351e-04 2.353e-04 2.420e-04 2.458e-04 2.523e-04 2.554e-04 2.703e-04 3.301e-04 3.537e-04 3.628e-04
+Jit/rope-in-attention-512x128	alloc_words	exact	972
+Jit/rope-in-attention-512x128	wall_time	batch=32	n=20	3.349e-04	2.721e-04 2.840e-04 2.908e-04 2.940e-04 3.072e-04 3.121e-04 3.156e-04 3.216e-04 3.271e-04 3.304e-04 3.395e-04 3.555e-04 3.577e-04 3.774e-04 3.846e-04 3.977e-04 4.205e-04 4.437e-04 4.947e-04 5.002e-04
 Jit/scan-scatter-64-trips	alloc_words	exact	699
 Jit/scan-scatter-64-trips	wall_time	batch=256	n=20	2.772e-05	2.703e-05 2.708e-05 2.735e-05 2.754e-05 2.756e-05 2.757e-05 2.762e-05 2.762e-05 2.765e-05 2.766e-05 2.779e-05 2.806e-05 2.835e-05 2.838e-05 2.843e-05 2.846e-05 2.846e-05 2.851e-05 2.879e-05 2.880e-05
 Jit/scatter-1024-rows-into-donated-4096x64	alloc_words	exact	854

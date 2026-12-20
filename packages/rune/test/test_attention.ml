@@ -25,7 +25,6 @@ open Windtrap
 module T = Nx.Ptree
 module Batch = Rune_support.Batch
 module Attentions = Rune_support.Attentions
-module Paged = Rune_support.Paged_attentions
 
 let numel = Array.fold_left ( * ) 1
 
@@ -240,12 +239,46 @@ let examples =
     };
   ]
 
+(* Causal prefills a host computes in blocks of rows (attention.mli,
+   blocks). *)
+let blocked =
+  [
+    {
+      hk = 2;
+      groups = 1;
+      tq = 200;
+      tk = 200;
+      dk = 4;
+      dv = 3;
+      page = None;
+      table = [| 0; 0 |];
+      lengths = None;
+      mask = Causal;
+      alibi = true;
+      seed = 10.5;
+    };
+    {
+      hk = 1;
+      groups = 2;
+      tq = 256;
+      tk = 320;
+      dk = 3;
+      dv = 2;
+      page = None;
+      table = [| 0; 0 |];
+      lengths = None;
+      mask = Causal;
+      alibi = false;
+      seed = 11.5;
+    };
+  ]
+
 (* The forms a law draws its cases on: [examples], then each mask, with ALiBi
    and without, over dense keys and over pages of one, two and three keys,
    decode rows and prefills of up to five, more rows than keys under a causal
    mask and a captured one, one and two key heads of one and two query heads
    each, one to four blocks of keys of one to four dimensions, values of one to
-   three, lengths of no key, of every key and past them. *)
+   three, lengths of no key, of every key and past them; then [blocked]. *)
 let forms =
   examples
   @ [
@@ -404,6 +437,7 @@ let forms =
         seed = 9.5;
       };
     ]
+  @ blocked
 
 (* [forms] in each of [dts]. *)
 let typed dts forms =
@@ -1374,20 +1408,6 @@ let compiled f q k v =
 
 let same_bits msg a b = equal ~msg (array int64) (bits a) (bits b)
 
-(* Law: starts all at most [0] hide no key, so the compiled call has the bits of
-   the compiled call without starts. *)
-let law_no_start (D (dt, acc), c, starts) =
-  cover "paged" (c.page <> None);
-  cover "lengths" (c.lengths <> None);
-  cover "a start of min_int" (Array.mem min_int starts);
-  Rune_support.Compiled.here ();
-  let q, k, v = operands dt c in
-  let s = starts_of starts in
-  let o, lse = compiled (call acc c ~lead:lead2 ~starts:s) q k v in
-  let o', lse' = compiled (call acc c ~lead:lead2) q k v in
-  same_bits "o" o' o;
-  same_bits "lse" lse' lse
-
 (* Each lead index's keys within its start and length, clamped into [[0,
    tk]]. *)
 let range c starts b =
@@ -1395,18 +1415,9 @@ let range c starts b =
   let len = match c.lengths with Some l -> clamp l.(b) | None -> c.tk in
   (clamp starts.(b), len)
 
-(* Law: the compiled call with starts within the sum of eager's bound and the
+(* The compiled call with starts within the sum of eager's bound and the
    compiled call's ([tolerances]) of eager's. *)
-let law_starts_jit (D (dt, acc), c, starts) =
-  cover "paged" (c.page <> None);
-  cover "a start within the keys"
-    (Array.exists (fun s -> s > 0 && s < c.tk) starts);
-  cover "a start past the length"
-    (List.exists
-       (fun b ->
-         let s, l = range c starts b in
-         s >= l)
-       [ 0; 1 ]);
+let starts_within (D (dt, acc), c, starts) =
   let q, k, v = operands dt c in
   let f = call acc c ~lead:lead2 ~starts:(starts_of starts) in
   let o, lse = f q k v in
@@ -1428,6 +1439,26 @@ let law_starts_jit (D (dt, acc), c, starts) =
         done
       end)
     (Nx.to_array lse)
+
+(* Law: {!starts_within}, over starts within the keys and past a length. *)
+let law_starts_jit ((_, c, starts) as x) =
+  cover "paged" (c.page <> None);
+  cover "a start within the keys"
+    (Array.exists (fun s -> s > 0 && s < c.tk) starts);
+  cover "a start past the length"
+    (List.exists
+       (fun b ->
+         let s, l = range c starts b in
+         s >= l)
+       [ 0; 1 ]);
+  starts_within x
+
+(* Law: starts all at most [0], which hide no key, as {!law_starts_jit}. *)
+let law_no_start ((_, c, starts) as x) =
+  cover "paged" (c.page <> None);
+  cover "lengths" (c.lengths <> None);
+  cover "a start of min_int" (Array.mem min_int starts);
+  starts_within x
 
 (* A loss of [c]'s [o] and [lse], as [grad_loss]'s, and its gradient in the
    query, keys and values compiled. *)
@@ -1836,11 +1867,17 @@ let dense_example = List.nth examples 0
 let paged_example = List.nth examples 1
 
 let no_start_examples =
-  [ (f32, paged_example, [| min_int; 0 |]); (f64, dense_example, [| -1; 0 |]) ]
+  [
+    (f32, paged_example, [| min_int; 0 |]);
+    (f64, dense_example, [| -1; 0 |]);
+    (f32, List.hd blocked, [| min_int; -1 |]);
+  ]
 
 (* Pages of two of six keys, lengths [3] and [6]: a start past the first length
-   and one within the keys. *)
-let starts_examples = [ (f32, paged_example, [| 4; 2 |]) ]
+   and one within the keys; and starts within the first and the second block
+   of keys of a causal prefill in blocks of rows. *)
+let starts_examples =
+  [ (f32, paged_example, [| 4; 2 |]); (f32, List.hd blocked, [| 70; 150 |]) ]
 
 (* And starts within a page, below which its slots are poisoned. *)
 let outside_examples =
@@ -1946,14 +1983,6 @@ let zero_sums =
        (Attentions.zero_sums_call (module Nx.Host))
        zero_dtypes
        (fun _ bits -> Attentions.zero_sums_check (bits ())))
-
-(* float32 alone: the host's kernel computes every dtype in its accumulator
-   alike. *)
-let paged_law =
-  let host paged = Paged.law_call ~paged (module Nx.Host) in
-  apart
-    ~per:(List.length Paged.host_examples)
-    (host true) (host false) Paged.host_examples Paged.law_check
 
 (* Each dtype's gradient against central differences, under lengths that hold a
    row of no key or none. *)
@@ -2119,8 +2148,8 @@ let () =
            ];
          group "results"
            [
-             (* The host takes no tensor core: its tiles hold 16 keys at any
-                number of value columns. *)
+             (* On the host lse is the scores' alone, whatever the values'
+                columns. *)
              test
                "of values of no column are the full call's lse and gradient \
                 bits" (fun () ->
@@ -2129,27 +2158,15 @@ let () =
                    (Attentions.lse_only
                       (module Nx.Host)
                       ~bits:true ~rows:2 ~dims:110 (Nx.Dtype.Any Nx.float32)));
-             test "are the storage the kernels wrote" (fun () ->
-                 Rune_support.Compiled.here ();
-                 Attentions.uncopied
-                   (module Nx.Host)
-                   ~grad:false (Nx.Dtype.Any Nx.float32));
              test "returned twice are apart" (fun () ->
                  Rune_support.Compiled.here ();
                  Attentions.apart (module Nx.Host) (Nx.Dtype.Any Nx.float32));
-             test "stacked are written by their kernels" (fun () ->
-                 Rune_support.Compiled.here ();
-                 Attentions.stacked (module Nx.Host) (Nx.Dtype.Any Nx.float32));
              test "returned twice into two donated arguments are apart"
                (fun () ->
                  Rune_support.Compiled.here ();
                  Attentions.donated_twice
                    (module Nx.Host)
                    (Nx.Dtype.Any Nx.float32));
-             test "are written into a donated argument they do not read"
-               (fun () ->
-                 Rune_support.Compiled.here ();
-                 Attentions.donated (module Nx.Host) (Nx.Dtype.Any Nx.float32));
            ];
          group "jit within the bounds of eager"
            (List.map
@@ -2173,10 +2190,6 @@ let () =
                zero_dtypes zero_sums;
              cases "heads of 36 to 1024 dimensions, against the composition"
                ~id:head_id heads composed_law;
-             prop ~examples:Paged.host_examples ~count:4
-               "paged keys and values give dense ones' bits"
-               (Gen.with_pp Paged.pp (Paged.redrawn Paged.host_examples))
-               paged_law;
            ];
          group "jit over keys cut across two devices"
            [
@@ -2214,7 +2227,7 @@ let () =
          group "starts and rows"
            [
              prop ~examples:no_start_examples ~count:8
-               "starts at most 0 compile to the bits of no starts"
+               "starts at most 0 compiled within the bounds of eager"
                (Gen.with_pp pp_starts (with_starts ~start:none_hidden pairs))
                law_no_start;
              prop ~examples:starts_examples ~count:12

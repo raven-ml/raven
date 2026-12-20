@@ -103,23 +103,13 @@ let guard ?(outer = Fun.id) id c body =
   let inside buf = Ops.after (outer buf) [ g ] in
   Ops.end_ (body inside) [ g ]
 
-(* The rows a thread holds: one, or on the host [n] rows of a workgroup in
-   the lanes of a vector ({!host}), the row of lane [lane], a range of [n]
-   lanes ({!Ops.Axis_type.Upcast}), at element [i · n + lane] of registers
-   of [i] elements a row. *)
-type lanes = { n : int; lane : Ops.t }
-
-let own = { n = 1; lane = int 0 }
-let el ls i =
-  if ls.n = 1 then int i else Ops.O.(int Stdlib.(i * ls.n) + ls.lane)
-
 (* [reg slot n dt v ~at] is registers of [n] elements of [dt] and the stores
    that set each to [v] at each step of the ranges [at]: a row's, so that a
    thread running several rows starts each anew. *)
-let reg ?(lanes = own) slot n dt v ~at =
-  let r = Shape.placeholder ~slot ~addrspace:Reg [ max 1 (n * lanes.n) ] dt in
+let reg slot n dt v ~at =
+  let r = Shape.placeholder ~slot ~addrspace:Reg [ max 1 n ] dt in
   let here = Ops.after r at in
-  (r, Ops.group (List.init n (fun i -> st here (el lanes i) v)))
+  (r, Ops.group (List.init n (fun i -> st here (int i) v)))
 
 (* Slots of the kernels' own buffers, after their arguments'. *)
 let slot_m = 100
@@ -134,15 +124,12 @@ let id_votes = 250
 
 (* Arguments
 
-   A kernel takes, in slot order: [o], [lse], for the host's [sum] (its rows'
-   accumulators, at the slots {!host} gives them), then [q], [k], [v], the
-   page table and its rows, the lengths, the starts and the captures where
-   given. *)
+   A kernel takes, in slot order: [o], [lse], [q], [k], [v], the page table
+   and its rows, the lengths, the starts and the captures where given. *)
 
 type args = {
   o : Ops.t;
   lse : Ops.t;
-  sum : Ops.t option;
   q : Ops.t;
   k : Ops.t;
   v : Ops.t;
@@ -157,15 +144,9 @@ type args = {
 let next present rest =
   match rest with x :: rest when present -> (Some x, rest) | _ -> (None, rest)
 
-let args ~scratch a xs =
-  let o, lse, sum, rest =
-    match (scratch, xs) with
-    | true, o :: lse :: sum :: rest -> (o, lse, Some sum, rest)
-    | false, o :: lse :: rest -> (o, lse, None, rest)
-    | _ -> invalid_arg "Lower_attention: arguments"
-  in
-  match rest with
-  | q :: k :: v :: rest ->
+let args a xs =
+  match xs with
+  | o :: lse :: q :: k :: v :: rest ->
       let table, rest = next (Option.is_some a.paged) rest in
       let by_rows =
         match a.paged with Some { rows = Some _; _ } -> true | _ -> false
@@ -176,7 +157,6 @@ let args ~scratch a xs =
       {
         o;
         lse;
-        sum;
         q;
         k;
         v;
@@ -485,17 +465,10 @@ let id_mask = 11
    whether each pair is within its row's span, overwritten with [mask inside],
    each pair's mask, under a guard on [not shown] that a workgroup takes as
    one. *)
-let carried ~lanes ~inside ~at ~shown ~read ~mask n =
-  (* Rows in lanes carry int32s: tolk merges no boolean registers into
-     vectors. *)
-  let dt = if lanes.n = 1 then Dtype.Bool else Dtype.Int32 in
-  let r =
-    Shape.placeholder ~slot:slot_seen ~addrspace:Reg [ max 1 (n * lanes.n) ] dt
-  in
-  let put v = if lanes.n = 1 then v else Ops.cast v Int32 in
+let carried ~inside ~at ~shown ~read ~mask n =
+  let r = Shape.placeholder ~slot:slot_seen ~addrspace:Reg [ max 1 n ] Bool in
   let set_all r vs =
-    Ops.group
-      (Array.to_list (Array.mapi (fun i v -> st r (el lanes i) (put v)) vs))
+    Ops.group (Array.to_list (Array.mapi (fun i v -> st r (int i) v) vs))
   in
   let reads = set_all (inside (Ops.after r at)) read in
   let masked =
@@ -503,8 +476,7 @@ let carried ~lanes ~inside ~at ~shown ~read ~mask n =
         set_all (inside (Ops.after r [ reads ])) (mask inside))
   in
   let seen = inside (Ops.after r [ reads; masked ]) in
-  let get v = if lanes.n = 1 then v else Ops.ne v (Ops.int ~dtype:Int32 0) in
-  Array.init n (fun i -> get (ld seen (el lanes i)))
+  Array.init n (fun i -> ld seen (int i))
 
 (* Whether the program's output 0 reads a capture. A guard holds back only
    loads: a mask of the pair's coordinates alone is integer arithmetic on
@@ -523,7 +495,7 @@ let reads_capture (p : P.t) =
    reads a capture runs only in a tile of unknown class: in a tile its classes
    show, a pair is shown where its key is within the span. The vote is carried
    out of its guard in a register set at each step of the ranges [at]. *)
-let skipping ?(lanes = own) a x ~at ~b ~kh ~span:sp ~rows ~keys ~over
+let skipping a x ~at ~b ~kh ~span:sp ~rows ~keys ~over
     ~ids:(id0, id1, id2) pairs body =
   let read =
     Array.map (fun ((row : row), key) -> row.live &&: holds sp key) pairs
@@ -548,7 +520,7 @@ let skipping ?(lanes = own) a x ~at ~b ~kh ~span:sp ~rows ~keys ~over
               if not (reads_capture a.prog) then body inside (mask inside)
               else
                 body inside
-                  (carried ~lanes ~inside ~at ~shown ~read ~mask
+                  (carried ~inside ~at ~shown ~read ~mask
                      (Array.length pairs))))
 
 (* Whether {!classes} leaves a pair of the tile of [rows] and [keys] to see. *)
@@ -556,14 +528,6 @@ let shows a x ~b ~kh ~rows ~keys =
   match classes a x ~inside:Fun.id ~b ~kh ~rows ~keys with
   | None -> Ops.O.bool true
   | Some (hidden, _) -> Ops.logical_not hidden
-
-(* The state [(m', α, p)] of a tile of base-2 scores [x2] over a row's old
-   maximum [m]. *)
-let softmax acc m x2 =
-  let m' = Array.fold_left Ops.maximum m x2 in
-  let ninf = fl acc Float.neg_infinity in
-  let mu = Ops.where (Ops.eq m' ninf) (fl acc 0.) m' in
-  (m', Ops.exp2 (Ops.sub m mu), Array.map (fun x -> Ops.exp2 (Ops.sub x mu)) x2)
 
 (* A row's [lse] and [o]'s element of accumulator [v] over its sum [l],
    [v / l + 0]. The [+0] makes [+0] the [-0] that [α acc] leaves of a
@@ -628,245 +592,6 @@ let run_tiles ~tk ~bk ~splits ~gs sp =
       let first = Ops.maximum share f in
       let last = Ops.minimum tiles (share + int per) in
       (first, Ops.maximum (int 0) (last - first))
-
-(* The host's kernel
-
-   A thread takes tiles of keys, whose scores stay in registers. Where a
-   group's rows fill a vector, its rows are the vector's lanes, so that each
-   value of a row is a vector of the thread's rows and each element of a tile's
-   keys and values is read once for them all, in tiles of [lane_keys];
-   otherwise it holds one row, whose accumulator's columns are adjacent and
-   added a vector at a time, in tiles of [row_keys] ({!host_shape}). *)
-
-let row_keys = 32
-
-(* The keys of a tile of rows in lanes: its scores are 16 vectors of rows,
-   of which AVX2's 16 registers spill 3 a dimension where 32 keys spilled
-   19, and a tile finer by half skips more of the pairs a packed row's mask
-   hides. On fudge, TESSERA's packed rows of 256 keys at 110 dimensions took
-   2.03 ms so and 2.63 ms in tiles of 32. *)
-let lane_keys = 16
-
-(* The accumulator's elements a vector register of the host holds: a thread's
-   rows in lanes, or the columns a thread of one row and the combine kernel add
-   at a time. Each sum keeps its order at any width. *)
-let host_width (r : Renderer.t) a =
-  match r.registers with
-  | Some { bytes; _ } -> max 1 (bytes / Dtype.itemsize (Arith.dtype a.acc))
-  | None -> 1
-
-(* [host_shape r a] is [(bq, bk, width)] of {!host} on [r]: a thread's rows,
-   its tiles' keys and the values' columns it adds at a time. Where a group's
-   rows fill a vector of the accumulator, [host_width] rows in its lanes, tiles
-   of [lane_keys] and a column at a time; otherwise, as a decode step's few
-   rows, one row, tiles of [row_keys] and [host_width] columns: in lanes most
-   lanes would hold no row, and a step of 12 heads of one query row and
-   1000 keys of 64 dimensions took 3.1 times as long on fudge. A tile holds
-   no more keys than the call has: its keys are unrolled, so each key past
-   them would cost the kernel its code and, as a hidden pair, its work. *)
-let host_shape r a =
-  let w = host_width r a in
-  let bq, bk, width =
-    if w > 1 && grouped a >= w then (w, lane_keys, 1) else (1, row_keys, w)
-  in
-  (bq, min bk a.tk, width)
-
-let host ~bq ~bk ~width ~splits a xs =
-  let x = args ~scratch:true a xs in
-  let sum = Option.get x.sum in
-  let acc = Arith.dtype a.acc in
-  let gr = grouped a in
-  (* Several rows are a vector's lanes. *)
-  let in_lanes = bq > 1 in
-  let tiles_q = (gr + bq - 1) / bq in
-  let open Ops.O in
-  (* A core takes a block of the rows, and runs a head's together, whose keys
-     stay in its cache. *)
-  let h = range Weak (Int Stdlib.(numel a.lead * a.hk)) 0 in
-  let gtr = range Weak (Int tiles_q) 1 in
-  let b = h // int a.hk and kh = h % int a.hk in
-  let gt = int Stdlib.(tiles_q - 1) - gtr in
-  let l = if in_lanes then range Upcast (Int bq) 2 else int 0 in
-  let gs =
-    if Stdlib.(splits > 1) then Some (range Weak (Int splits) 9) else None
-  in
-  let r = (gt * int bq) + l in
-  (* In lanes, a lane past the last row computes the last row, whose tiles
-     its workgroup takes anyway, and stores nothing: so every read of a tile
-     but a row's own is the same for each lane, and none needs a gate of its
-     own. *)
-  let lanes = if in_lanes then { n = bq; lane = l } else own in
-  let row =
-    if in_lanes then
-      let last = Ops.minimum r (int Stdlib.(gr - 1)) in
-      { (row_at a ~b ~kh last) with live = bool true }
-    else row_at a ~b ~kh r
-  in
-  let live = row.live in
-  (* Where a row's [o] and [lse] are stored. *)
-  let stored = if in_lanes then r < int gr else live in
-  let sp = span a x b in
-  let first, tiles = run_tiles ~tk:a.tk ~bk ~splits ~gs sp in
-  let jr = range Loop (Sym tiles) 3 in
-  let j = first + jr in
-  let at = [ h; gtr ] @ (if in_lanes then [ l ] else []) @ Option.to_list gs in
-  (* A row's place among the rows of every run. *)
-  let part = (row.index * int splits) + Option.value gs ~default:(int 0) in
-  let m, m_init = reg ~lanes slot_m 1 acc (fl acc Float.neg_infinity) ~at in
-  let ls, l_init = reg ~lanes slot_l 1 acc (fl acc 0.) ~at in
-  let m_j = Ops.after m [ m_init; jr ] and l_j = Ops.after ls [ l_init; jr ] in
-  (* A row's accumulators: in lanes the thread's own, value [c] of lane [l] of
-     its rows [w] (of heads, tiles and runs) at [(w · dv + c) · bq + l], so that
-     a column of its rows is a vector, which a lane past the last row writes
-     too; of one row, its values adjacent, so that a run of columns is a
-     vector. *)
-  let slot c =
-    if in_lanes then
-      let g = Option.value gs ~default:(int 0) in
-      let head = (b * int a.hk) + kh in
-      let w = (((head * int tiles_q) + gtr) * int splits) + g in
-      (((w * int a.dv) + c) * int bq) + l
-    else (part * int a.dv) + c
-  in
-  (* [columns id f] is [f c] at each value column [c], a loop of range id
-     [id]. *)
-  let columns id f =
-    if Stdlib.(a.dv = 0) then []
-    else
-      let c = range Loop (Int a.dv) id in
-      [ Ops.end_ (f c) [ c ] ]
-  in
-  (* The accumulator starts at zero: the rows' values, before the loop. *)
-  let sum0 =
-    columns 12 (fun c ->
-        Ops.store
-          (Ops.index sum [ Ops.where live (slot c) Ops.invalid ])
-          (fl acc 0.))
-  in
-  let sum_j = Ops.after sum (sum0 @ [ jr ]) in
-  let key i = (j * int bk) + int i in
-  let body inside seen =
-    let keys =
-      Array.init bk (fun i ->
-          key_at a x ~inside ~b ~kh ~within:(live &&: holds sp (key i)) (key i))
-    in
-    let qs = inside x.q and ks = inside x.k and vs = inside x.v in
-    (* Scores: Σ_d q_d k_d in the accumulator, each product widened. *)
-    let s =
-      Shape.placeholder ~slot:slot_s ~addrspace:Reg
-        [ Stdlib.(bk * lanes.n) ]
-        acc
-    in
-    let here = inside (Ops.after s (jr :: at)) in
-    let s_init =
-      Ops.group (List.init bk (fun i -> st here (el lanes i) (fl acc 0.)))
-    in
-    let s =
-      if a.dk = 0 then Ops.after s [ s_init ]
-      else
-        let d = range Loop (Int a.dk) 4 in
-        let s_d = Ops.after s [ s_init; d ] in
-        let qd = Ops.cast (ld_gated qs ((row.index * int a.dk) + d) live) acc in
-        let s_end =
-          Ops.end_
-            (Ops.group
-               (List.init bk (fun i ->
-                    let ok, at = keys.(i) in
-                    let kd =
-                      Ops.cast (ld_gated ks ((at * int a.dk) + d) ok) acc
-                    in
-                    st s_d (el lanes i) (ld s_d (el lanes i) + (qd * kd)))))
-            [ d ]
-        in
-        Ops.after s [ s_end ]
-    in
-    let x2 =
-      Array.init bk (fun i ->
-          let seen =
-            match a.paged with None -> seen.(i) | Some _ -> seen.(i) &&: fst keys.(i)
-          in
-          let reads = if in_lanes then Some (fst keys.(i)) else None in
-          score ?reads a x ~inside ~b ~row ~key:(key i) ~seen
-            (ld s (el lanes i)))
-    in
-    let m_old = ld (inside m_j) (el lanes 0)
-    and l_old = ld (inside l_j) (el lanes 0) in
-    let m_new, alpha, p = softmax acc m_old (Array.map fst x2) in
-    let l_new = Array.fold_left ( + ) (l_old * alpha) p in
-    let p = Array.map2 (fun p (_, kept) -> dropped acc ~kept p) p x2 in
-    (* Values: acc = α acc + Σ p_j v_j, the products added in key order,
-       [width] columns at a time: each column's sum is a chain of additions,
-       which a vector of columns runs side by side. *)
-    let values =
-      if a.dv = 0 then []
-      else
-        let cg = range Loop (Int (ceil_div a.dv width)) 5 in
-        let e = if Stdlib.(width = 1) then int 0 else range Upcast (Int width) 10 in
-        let sum_c = Ops.after (inside sum_j) [ cg ] in
-        let col = (cg * int width) + e in
-        let ok_c = live &&: (col < int a.dv) in
-        let old = ld_gated sum_c (slot col) ok_c in
-        let next =
-          Array.fold_left ( + ) (old * alpha)
-            (Array.mapi
-               (fun i p ->
-                 let ok, at = keys.(i) in
-                 p
-                 * Ops.cast
-                     (ld_gated vs ((at * int a.dv) + col) (ok &&: (col < int a.dv)))
-                     acc)
-               p)
-        in
-        let ranges = if Stdlib.(width = 1) then [ cg ] else [ e; cg ] in
-        [
-          Ops.end_
-            (Ops.store (Ops.index sum_c [ Ops.where ok_c (slot col) Ops.invalid ]) next)
-            ranges;
-        ]
-    in
-    Ops.group
-      (values
-      @ [
-          st (inside m_j) (el lanes 0) m_new;
-          st (inside l_j) (el lanes 0) l_new;
-        ])
-  in
-  let row_span =
-    (gt * int bq, Ops.minimum ((gt * int bq) + int Stdlib.(bq - 1)) (int Stdlib.(gr - 1)))
-  in
-  let keys = (key 0, key Stdlib.(bk - 1)) in
-  let loop =
-    Ops.end_
-      (skipping ~lanes a x ~at:(jr :: at) ~b ~kh ~span:sp ~rows:row_span ~keys
-         ~over:(if in_lanes then [ (l, bq) ] else [])
-         ~ids:(6, 7, 8)
-         (Array.init bk (fun i -> (row, key i)))
-         body)
-      [ jr ]
-  in
-  let m = ld (Ops.after m [ loop ]) (el lanes 0) in
-  let lsum = ld (Ops.after ls [ loop ]) (el lanes 0) in
-  let sum = Ops.after sum [ loop ] in
-  let out = Arith.dtype a.out in
-  let at_row i = Ops.where stored i Ops.invalid in
-  let stores =
-    if Stdlib.(splits > 1) then
-      Ops.store (Ops.index x.lse [ at_row (int 2 * part) ]) m
-      :: Ops.store (Ops.index x.lse [ at_row ((int 2 * part) + int 1) ]) lsum
-      :: columns 13 (fun c ->
-             Ops.store
-               (Ops.index x.o [ at_row ((part * int a.dv) + c) ])
-               (ld_gated sum (slot c) live))
-    else
-      Ops.store (Ops.index x.lse [ at_row row.index ]) (lse_of acc ~m ~l:lsum)
-      :: columns 13 (fun c ->
-             let v = o_of acc ~l:lsum (ld_gated sum (slot c) live) in
-             Ops.store
-               (Ops.index x.o [ at_row ((row.index * int a.dv) + c) ])
-               (Ops.cast v out))
-  in
-  let kernel = Ops.kernel_info ~name:"attention" ~opts_to_apply:[] () in
-  Ops.sink ~kernel [ Ops.end_ (Ops.group stores) at ]
 
 (* The kernel of a product unit
 
@@ -1458,7 +1183,7 @@ type core = {
 let raw c = c.splits > 1
 
 let core c a xs =
-  let x = args ~scratch:false a xs in
+  let x = args a xs in
   let tc = c.tc and bk = c.keys in
   let acc = Arith.dtype a.acc and vt = Ops.dtype x.q in
   let f = facts tc in
@@ -1802,43 +1527,6 @@ let runs_args = function
   | [ o; lse; sums; parts ] -> (o, lse, sums, parts)
   | _ -> invalid_arg "Lower_attention: the combine kernel's arguments"
 
-(* The host's combine kernel: {!combine}'s sums, one thread a row, which
-   computes the runs' weights once and adds each run's values to its
-   columns, [width] columns at a time ({!host_width}). *)
-let host_combine ~splits ~width a xs =
-  let o, lse, sums, parts = runs_args xs in
-  let acc = Arith.dtype a.acc and out = Arith.dtype a.out in
-  let rows = numel a.lead * a.hq * a.tq in
-  let open Ops.O in
-  let row = range Weak (Int rows) 0 in
-  let part s = (row * int splits) + int s in
-  let ms = List.init splits (fun s -> ld parts (int 2 * part s)) in
-  let m = List.fold_left Ops.maximum (fl acc Float.neg_infinity) ms in
-  let mu = Ops.where (Ops.eq m (fl acc Float.neg_infinity)) (fl acc 0.) m in
-  let ws = List.map (fun ms -> Ops.exp2 (ms - mu)) ms in
-  let lsum =
-    List.fold_left ( + ) (fl acc 0.)
-      (List.mapi (fun s w -> w * ld parts ((int 2 * part s) + int 1)) ws)
-  in
-  let lse_st = Ops.store (Ops.index lse [ row ]) (lse_of acc ~m ~l:lsum) in
-  let cg = range Loop (Int (max 1 (ceil_div a.dv width))) 1 in
-  let e = if Stdlib.(width = 1) then int 0 else range Upcast (Int width) 2 in
-  let c = (cg * int width) + e in
-  let ok = c < int a.dv in
-  let v =
-    List.fold_left ( + ) (fl acc 0.)
-      (List.mapi (fun s w -> w * ld_gated sums ((part s * int a.dv) + c) ok) ws)
-  in
-  let o_st =
-    Ops.end_
-      (Ops.store
-         (Ops.index o [ Ops.where ok ((row * int a.dv) + c) Ops.invalid ])
-         (Ops.cast (o_of acc ~l:lsum v) out))
-      (if Stdlib.(width = 1) then [ cg ] else [ e; cg ])
-  in
-  let kernel = Ops.kernel_info ~name:"attention_combine" ~opts_to_apply:[] () in
-  Ops.sink ~kernel [ Ops.end_ (Ops.group [ lse_st; o_st ]) [ row ] ]
-
 (* The combine kernel
 
    One thread a column of a row folds the row's [splits] runs in order: [M]
@@ -2075,7 +1763,6 @@ let dargs a ~outs xs =
             {
               o = List.hd os;
               lse;
-              sum = None;
               q;
               k;
               v;
@@ -2832,6 +2519,19 @@ let capture device dt u =
   done;
   (flat (Arith.argument device cut), { dt; strides })
 
+(* Whether [op] has a row, a key and a key head: a call of none computes no
+   kernel ({!lower}). *)
+let pairs (type r) (op : r Nx.Prim.t) =
+  match op with
+  | Attention { q; kv; _ } ->
+      let hk, tk =
+        match kv with
+        | Dense { k; _ } -> (Nx.dim (-3) k, Nx.dim (-2) k)
+        | Paged { k; table; _ } -> (Nx.dim 1 k, Nx.dim (-1) table * Nx.dim 2 k)
+      in
+      numel (Array.sub (Nx.shape q) 0 (Nx.ndim q - 1)) > 0 && tk > 0 && hk > 0
+  | _ -> invalid_arg ("Lower_attention.pairs: " ^ Nx.Prim.name op)
+
 (* Lowering *)
 
 let lower ~device ~(renderer : Renderer.t)
@@ -2930,9 +2630,8 @@ let lower ~device ~(renderer : Renderer.t)
         let acc_t = Arith.dtype a.acc in
         (* [o] and [lse], or with key splits the runs' [sums] and [parts]
            folded by {!combine}. *)
-        let launch ~raw splits kernel ~fold ~scratch =
-          if not raw then
-            Shape.custom_kernel ((o :: lse :: scratch) @ inputs) kernel
+        let launch ~raw splits kernel ~fold =
+          if not raw then Shape.custom_kernel (o :: lse :: inputs) kernel
           else
             let sums =
               Shape.alloc ~device [ Ops.Int (max 1 (rows * splits * dv)) ] acc_t
@@ -2941,7 +2640,7 @@ let lower ~device ~(renderer : Renderer.t)
               Shape.alloc ~device [ Ops.Int (rows * splits * 2) ] acc_t
             in
             let outs =
-              Shape.custom_kernel ((sums :: parts :: scratch) @ inputs) kernel
+              Shape.custom_kernel (sums :: parts :: inputs) kernel
             in
             Shape.custom_kernel
               [ o; lse; List.nth outs 0; List.nth outs 1 ]
@@ -2951,28 +2650,8 @@ let lower ~device ~(renderer : Renderer.t)
           match plan renderer a with
           | Some c ->
               launch ~raw:(raw c) c.splits (core c a)
-                ~fold:(combine ~splits:c.splits a) ~scratch:[]
-          | None ->
-              (* The threads, a block of rows each, run on the host's cores, so
-                 its runs fill [local_workgroups] of them, as many as leave each
-                 core about as many: a decode step's 8 rows ran on 8 of
-                 fudge's 14 cores. *)
-              let bq, bk, width = host_shape renderer a in
-              let blocks = numel lead * a.hk * ceil_div (grouped a) bq in
-              let splits =
-                splits_for ~stream:renderer.local_workgroups ~workgroups:blocks
-                  ~threads:1 ~tiles:(ceil_div tk bk)
-              in
-              (* The lanes past a block's last row have slots too ({!host}). *)
-              let slots = blocks * bq * splits in
-              let sum =
-                Shape.alloc ~device [ Ops.Int (max 1 (slots * dv)) ] acc_t
-              in
-              launch ~raw:(splits > 1) splits
-                (host ~bq ~bk ~width ~splits a)
-                ~fold:
-                  (host_combine ~splits ~width:(host_width renderer a) a)
-                ~scratch:[ sum ]
+                ~fold:(combine ~splits:c.splits a)
+          | None -> raise (Arith.Unlowered "attention on a host")
         in
         let o =
           if dv = 0 then fill a.out (`Float 0.) o_shape

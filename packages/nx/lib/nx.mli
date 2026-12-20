@@ -6972,6 +6972,11 @@ module Prim : sig
   val map : ('v 's 'd. ('v, 's, 'd) nx -> ('v, 's, 'd) nx) -> 'r t -> 'r t
   (** [map m op] is [op] with each operand [x] replaced by [m x]. *)
 
+  val mapi :
+    ('v 's 'd. int -> ('v, 's, 'd) nx -> ('v, 's, 'd) nx) -> 'r t -> 'r t
+  (** [mapi m op] is [op] with each operand [x] at its position [i] in
+      {!val-operands} replaced by [m i x]. *)
+
   val lanes_named : int array -> string
   (** [lanes_named k] is [", in lane k.(0), in lane k.(1), …"], how a failure
       under maps names the lanes [k], outermost first; [""] for none. *)

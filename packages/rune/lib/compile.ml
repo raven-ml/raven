@@ -2162,13 +2162,46 @@ let located st q u =
 (* The node of [x] where a loop reads it from storage: {!located}. *)
 let node_at st env x = located st (Nx.placement x) (node st env x)
 
+(* Whether [op] is an attention of pairs on a host, which computes it by its
+   default ({!composed}). *)
+let defaulted (type r) st (op : r Nx.Prim.t) =
+  match op with
+  | Attention _ -> on_host (op_rig st op) && Lower_attention.pairs op
+  | _ -> false
+
 let rec program st cs env =
   Folded.memoised @@ fun () ->
   Array.iter
     (function
+      | Op { op; base; _ } when defaulted st op -> composed st cs env base op
       | Op { op; base; _ } -> issue st cs env base op
       | Do { c; base } -> construct st cs env c base)
     env.p.eqns
+
+(* An attention's default's operations ({!Attention.forward}), traced over
+   its operands. *)
+and composed : type r. _ -> _ -> _ -> _ -> r Nx.Prim.t -> unit =
+ fun st cs env base op ->
+  match op with
+  | Attention _ ->
+      let (Nx.Prim.Operands xs) = Nx.Prim.operands op in
+      let args = Array.of_list (List.map (fun (Nx.Prim.Any x) -> V x) xs) in
+      let blocks = Attention.blocks op in
+      let q, _ =
+        Trace.trace Staged ~name:"Nx.attention" (Array.map form args)
+          (fun vs ->
+            let o, lse =
+              Attention.forward blocks
+                (Nx.Prim.mapi (fun i x -> Program.like x vs.(i)) op)
+            in
+            [| V o; V lse |])
+      in
+      Array.iteri
+        (fun k (u, r) ->
+          env.nodes.(base + k) <- Some u;
+          env.reaches.(base + k) <- r)
+        (inline st cs env q args)
+  | _ -> invalid_arg ("Compile.composed: " ^ Nx.Prim.name op)
 
 and construct st cs env c base =
   let bind outs =

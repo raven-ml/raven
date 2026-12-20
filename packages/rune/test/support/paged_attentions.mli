@@ -70,32 +70,11 @@ val choices : t list
     leaves out are each made: heads of [8/8] and [8/1], [tq] of [7] and [64],
     [16], [64] and [100] keys, [dk] of [16] and [72], and [dv] of [8]. *)
 
-val host_examples : t list
-(** [host_examples] is {!examples} of fewer than 128 query heads, in float32,
-    every cover but bfloat16's, then {!choices}. *)
-
 val redrawn : t list -> t Windtrap.Gen.t
 (** [redrawn cases] draws a case of the form of one of [cases], its seed and,
     where it has them, its lengths drawn anew: [0], [tk] and between. A compiled
     call of a drawn case reads its values from the arguments and captures of
     that form's program. *)
-
-val law_call :
-  paged:bool ->
-  (module Nx.Devices with type d = 'd) ->
-  t ->
-  (float array * float array, 'd) Batch.call
-(** [law_call ~paged s c] is {!law}'s paged call of [c] if [paged] and its dense
-    call otherwise, compiled on [s]'s devices: its [o] and [lse] read as
-    float64, which holds each of their values' bits. *)
-
-val law_check :
-  t ->
-  (unit -> (float array * float array) * (float array * float array)) ->
-  unit
-(** [law_check c compiled] is {!law} of [c], [compiled ()] being what
-    {!law_call} reads of the paged call, then of the dense call, each compiled
-    in a program without the other. *)
 
 val law : (module Nx.Devices) -> t -> unit
 (** [law s c] checks that [c]'s paged call compiled on [s]'s devices gives the

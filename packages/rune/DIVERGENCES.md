@@ -935,7 +935,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   their background hold no storage`, `› a concatenation of doubled rows compiles
   at any count`, `› two assemblies of alike pieces compile`; `remat › in a
   loop's step › stacks read by rows hold what separate arrays hold`;
-  `attention › results › stacked are written by their kernels`; `Jit_gpu ›
+  `Jit_gpu › attention › results stacked are written by their kernels`, `›
   assemblies › *`; `Jit_devices › compiled programs › crossed assemblies of
   computed pieces give eager's bits`; `Jit › fully sharded › *`; the rows above
   and `Jit/pad-columns-of-computed-4096x64` in `rune.thumper`, their baselines
@@ -1369,9 +1369,9 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Reference:** `mixin/rand.py:300-329` (`scaled_dot_product_attention`:
   the scores' product in float32, cast to the query's dtype, `softmax`,
   then the product with the values, each a kernel and the scores stored).
-- **Raven:** `lower_attention.ml` (`lower`, `host`, `host_width`, `core`,
-  `plan`, `classes`, `skipping`, `run_tiles`, `combine`, `host_combine`,
-  `dplan`, `delta_kernel`, `derivative`, `linear`).
+- **Raven:** `lower_attention.ml` (`lower`, `core`, `plan`, `classes`,
+  `skipping`, `run_tiles`, `combine`, `dplan`, `delta_kernel`,
+  `derivative`, `linear`).
 - **Differs:** one kernel folds each query row over its keys in tiles of
   up to 64 keys, the fewest the unit's steps allow that hold its keys,
   with a running maximum, sum and accumulator in base 2 (online softmax),
@@ -1394,9 +1394,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   runs where a workgroup's vote finds a visible pair. On a GPU a launch
   starts each batch row's workgroups a causal mask leaves the most pairs
   first, the last rows' and the first keys', over its heads. Few
-  workgroups, or on the host few rows, split each row's keys into runs,
-  folded in order by a second kernel; a host thread adds a vector of its
-  row's columns at a time.
+  workgroups split each row's keys into runs, folded in order by a second
+  kernel. A host computes the call as L13 says.
   Reverse mode on such a core, for keys and values whose sums take at
   most four blocks of columns, to 352 dimensions on CUDA, with no float
   capture or page table, runs three kernels in
@@ -1430,22 +1429,14 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   us in float32, a row a thread folding 128 runs of 32 keys whose
   combine is a second launch of about 4 us; gpt-oss's decode, 64 heads over 8, 315-319 to 15-16 us, and
   kaun's former `GptOss/prefill-512` (random weights) 163.4-163.6 to 144.8-145.8
-  ms. On the host, `Attention/jit-f32-8x512x64-causal` 3.8-5.8 to 2.5-4.5 ms,
-  and `Attention/jit-f32-decode-8x4096x64` 120-146 to 196-238 us, a
-  decode step's 8 rows 8 host threads each adding its 64 columns one
-  chain at a time; with each thread's columns a vector and the keys of
-  fewer rows than `local_workgroups` split, four interleaved rounds
-  against those kernels, 2.94-3.40 to 2.12-2.27 ms and 216-233 to 96-120
-  us. The gradient of a loss over 8 heads of 2048 bfloat16 rows,
+  ms. The gradient of a loss over 8 heads of 2048 bfloat16 rows,
   `Cuda/attention/jit-grad-bf16-8x2048x64-*`, six rounds against the
   differentiated composition: 2.31-2.56 ms to 548-567 us full and
   2.27-2.34 ms to 415-417 us causal; 128 dimensions, about 2.8 ms to
   about 1.3 ms, three to five runs on a loaded machine. On mochi's RTX
   5000 Ada, two columns of a staged row to a load and each tile's copy
   under the one before took its kernels from 537 to 356 us full and 404 to
-  316 causal, and at 128 dimensions 1176 to 777 and 807 to 619; kaun's
-  `Attention/causal-8x256x64-grad-compiled` on the host 2.31-2.53 to
-  2.06-2.31 ms, 699 words a call in both.
+  316 causal, and at 128 dimensions 1176 to 777 and 807 to 619.
 - **Pinned by:** `rune attention › jit within nx's bound of a float64
   reference › every dtype`, `› heads of 36 to 1024 dimensions, against the
   composition` ; `Lower_attention › a kernel's code › is bounded by its tiles,
@@ -1478,3 +1469,34 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Pinned by:** `Linalg › *`; `Rune.jit on another machine's host › a matrix
   routine is the lowering's, not this process's`; `Rune.jit over several devices
   › loops › eigenvalues and singular values of matrices that stop apart`.
+
+### L13. On a host attention is its composition
+
+- **Reference:** `mixin/rand.py:300-329`, as L11.
+- **Raven:** `compile.ml` (`defaulted`, `composed`); `attention.ml`
+  (`forward`, `blocks`, `spans`, `all_pairs`, `pieces`).
+- **Differs:** a host, which has no workgroup memory, computes a call of a
+  row, a key and a key head as the reference composes it, by contractions
+  and maps of the pair loop that store its scores: the scaled scores,
+  the row's `lse = m + log Σ exp (x - m)` over the seen pairs, `m` their
+  greatest score, `-∞` where none is seen, each weight `p = exp (x - lse)`,
+  `0` where the pair is hidden or dropped, then `o = Σ p v`. Unlike the
+  reference's, the scores and weights stay in the accumulator, and the call
+  returns `lse`, which its derivatives read. A dense call of at least 128
+  query rows whose program hides keys by their positions alone, as a causal
+  mask does, splits its rows into at most 8 blocks of at least 64, each
+  computed over the keys its rows may see, found by the ranges of the
+  program's output 0 over blocks of rows and keys, as the tiles of L11 are
+  classed, every load at its dtype's whole range. A call of no pair is
+  L11's.
+- **nx:** `nx_kernel.mli` (attention).
+- **Class:** stated bound, L11's.
+- **Reason:** (b) for the accumulator and `lse`. (d): against the host
+  lowering, interleaved on mochi with 10 threads,
+  `Attention/jit-f32-8x512x64-causal` 2.29 to 1.28 ms in blocks of rows,
+  `Attention/jit-f32-decode-8x4096x64` 86.1 to 55.5 us,
+  `Jit/rope-in-attention-512x128` 259.8 to 210.2 us and kaun's
+  `Attention/causal-8x256x64-grad-compiled` 982 to 827 us.
+- **Pinned by:** `rune attention › jit within the bounds of eager › *`,
+  `› jit within nx's bound of a float64 reference › *`, `› starts and rows
+  › compiled within the bounds of eager`.

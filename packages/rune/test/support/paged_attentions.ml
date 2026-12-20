@@ -223,13 +223,6 @@ let choices =
     };
   ]
 
-let host_examples =
-  let f32 = Nx.Dtype.Any Nx.float32 in
-  List.filter_map
-    (fun c -> if c.hq >= 128 then None else Some { c with dtype = f32 })
-    examples
-  @ choices
-
 (* Inputs *)
 
 type float_dtype = F : (float, 's) Nx.dtype -> float_dtype

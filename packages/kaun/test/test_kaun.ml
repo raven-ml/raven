@@ -369,9 +369,9 @@ let footprint name r baseline =
 let footprints =
   group "bytes a Llama-shaped donated step holds"
     [
-      footprint "float32" F32 (__POS_OF__ {|0.016 + 0.095 per block|});
+      footprint "float32" F32 (__POS_OF__ {|0.017 + 0.098 per block|});
       footprint "float32, remat" F32_remat
-        (__POS_OF__ {|1.022 + 0.009 per block|});
+        (__POS_OF__ {|1.020 + 0.010 per block|});
       footprint "float32 masters, remat, cast inside" Masters_remat
         (__POS_OF__ {|0.528 + 0.003 per block|});
       footprint "float32 masters, remat, cast inside, global norm" Masters_norm
@@ -379,7 +379,7 @@ let footprints =
       footprint "bfloat16 stored, remat" Bf16_remat
         (__POS_OF__ {|0.008 + 0.502 per block|});
       footprint "scan of a remat'd block, cast inside" Scan_remat
-        (__POS_OF__ {|0.067 + 0.503 per block|});
+        (__POS_OF__ {|0.070 + 0.503 per block|});
     ]
 
 let () =

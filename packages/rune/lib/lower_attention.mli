@@ -23,21 +23,14 @@
     that fit and hold them, else the most that fit; elsewhere at most the call's
     keys. The kernel that folds a row's runs of keys holds one term a run: at
     most the row's tiles of keys, and the least power of two that reaches the
-    target's [stream_threads] over a workgroup's threads, its [local_workgroups]
-    on the host. On a GPU, on a tensor core where one chains its accumulator and
-    otherwise on an FFMA micro-tile, the keys' dimensions go in chunks of at
-    most 256 bytes and the values' columns in blocks of at most 512 bytes of
-    accumulators, 128 float32 columns, a block a workgroup, which computes the
-    tile's scores for itself; the weights stay in the registers of the product
-    they chain into where the core chains its accumulator, and otherwise go
-    through workgroup memory, and the block's sums stay in registers. On the
-    host a workgroup is one thread. Where a group's heads hold as many query
-    rows as fill one of its vector registers of the accumulator, it holds that
-    many, the lanes of each of its values, in tiles of at most 16 keys;
-    otherwise, as at a decode step, one row, in tiles of at most 32 keys. A
-    tile's scores are computed once, then its weights multiply the values, a
-    column at a time where the rows are lanes and a few columns at a time
-    otherwise.
+    target's [stream_threads] over a workgroup's threads. On a tensor core where
+    one chains its accumulator and otherwise on an FFMA micro-tile, the keys'
+    dimensions go in chunks of at most 256 bytes and the values' columns in
+    blocks of at most 512 bytes of accumulators, 128 float32 columns, a block a
+    workgroup, which computes the tile's scores for itself; the weights stay in
+    the registers of the product they chain into where the core chains its
+    accumulator, and otherwise go through workgroup memory, and the block's sums
+    stay in registers.
 
     {b Numerics.} Scores, their maxima and sums, the weights and [lse] compute
     in the accumulator, in base 2: each score is multiplied by [log₂ e] and
@@ -51,16 +44,15 @@
     stay within the bound rune's {!Nx.logsumexp} states
     ({!Rune.section-numerics}) for rows of several tiles of at least 9 keys; a
     row of one tile takes no rescale. On a tensor core each weight rounds once
-    to [v]'s dtype before the value product, which sums in the core's order;
-    elsewhere, on an FFMA micro-tile and on the host, each [acc] sums its
-    products in key order, each weight in the accumulator. A pair the program's
-    output 2 drops counts in [l] and weighs [0] in the value product, as in each
-    kernel of {!linear}. Keys split into runs fold the runs' states in order,
-    one rescale and one addition more a weight. [o] is [acc / l] rounded once
-    into its dtype. A tile skipped holds no visible pair; a NaN or an infinity
-    at a hidden or dropped key within a row's [\[start, length)] reaches [o]
-    only through a tile that runs, and one outside it, or a table entry of a
-    page holding no key of it, never does.
+    to [v]'s dtype before the value product, which sums in the core's order; on
+    an FFMA micro-tile each [acc] sums its products in key order, each weight in
+    the accumulator. A pair the program's output 2 drops counts in [l] and
+    weighs [0] in the value product, as in each kernel of {!linear}. Keys split
+    into runs fold the runs' states in order, one rescale and one addition more
+    a weight. [o] is [acc / l] rounded once into its dtype. A tile skipped holds
+    no visible pair; a NaN or an infinity at a hidden or dropped key within a
+    row's [\[start, length)] reaches [o] only through a tile that runs, and one
+    outside it, or a table entry of a page holding no key of it, never does.
 
     {!linear} computes the derivative's transpose as three kernels: [δ] by rows,
     then [q̄] by query rows over their keys and [k̄] and [v̄] by keys over their
@@ -111,6 +103,15 @@ val lower :
     operand [x] read from [node x]. Where [op] has no row, no key or no key
     head, [o] is zeros and [lse] is [-∞] and no kernel runs.
 
+    Raises {!Lower_arith.Unlowered} where [op] has pairs ({!pairs}) and
+    [renderer] has no workgroup memory, as a host's, which computes such a call
+    by its default ({!Attention.forward}). Raises [Invalid_argument] if [op] is
+    not an [Attention]. *)
+
+val pairs : 'r Nx.Prim.t -> bool
+(** [pairs op] is [true] iff the [Attention] [op] has a row, a key and a key
+    head. {!lower} computes one of none by no kernel, on any target.
+
     Raises [Invalid_argument] if [op] is not an [Attention]. *)
 
 type operand = Nx_array.Dtype.any * int array * Ops.t
@@ -149,8 +150,7 @@ val forward_tiles :
     [[lead…; heads; rows; dims]], values of [dv] columns and a float32
     accumulator: the keys a tile holds and the runs each row's keys split
     into. It is [None] where the call takes no core, whose tiles hold 32 keys,
-    16 on the host where a group's rows fill a vector, or the call's keys
-    where fewer, and whose runs do not depend on [dv]. *)
+    or the call's keys where fewer, and whose runs do not depend on [dv]. *)
 
 val derivative_tile : Tc.t -> wide:bool -> int
 (** [derivative_tile tc ~wide] is the keys or rows a tile of {!linear}'s

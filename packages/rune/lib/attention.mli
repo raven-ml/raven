@@ -37,6 +37,29 @@ val score_transpose : spec -> Nx_kernel.Prog.t option
     [s̄], or [None] where the program's score does not read the scaled
     score. *)
 
+type blocks
+(** The type for the blocks of query rows {!forward} computes apart. *)
+
+val blocks : 'r Nx.Prim.t -> blocks
+(** [blocks op] is the blocks of the [Attention] [op]'s query rows, each to be
+    computed against the keys its rows may see, read from [op]'s program, its
+    shapes and its dtypes alone, by eager {!Nx.Prim.eval} on arrays of its
+    own: a dense call of at least 128 query rows whose program hides some
+    keys from some rows by their positions, as a causal mask does, splits
+    its rows into blocks of at least 64, at most 8 of them; another call is
+    one block.
+
+    Raises [Invalid_argument] if [op] is not an [Attention]. *)
+
+val forward : blocks -> 'r Nx.Prim.t -> 'r
+(** [forward b op] is the [o] and [lse] of the [Attention] [op], of a row, a
+    key and a key head, in the blocks [b] of [blocks op], each as
+    contractions and maps of its pair loop, by {!Nx.Prim.eval}: [lse = m +
+    log Σ exp (x - m)] over the seen pairs, [m] their greatest score, [-∞]
+    where none is seen, and [o = Σ κ p v]. Its bits are not nx's.
+
+    Raises [Invalid_argument] if [op] is not an [Attention]. *)
+
 val linear :
   spec -> transposed:bool -> read:bool -> 'd Nx.Prim.any array ->
   'd Nx.Prim.any array -> 'd Nx.Prim.any array

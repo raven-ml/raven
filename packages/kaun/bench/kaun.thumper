@@ -51,15 +51,16 @@ TrainStep/train-step	wall_time	batch=1	n=20	6.313e-03	6.156e-03 6.157e-03 6.163e
 # machine: d5a7e0f0caad05ce
 # host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
+# forced: blessed Attention/causal-8x256x64-grad Attention/causal-8x256x64-grad-compiled Attention/causal-sinks-8x256x64-grad under load 9.3 on 14 cores
 
 Attention/causal-8x256x64	alloc_words	exact	2384
 Attention/causal-8x256x64	wall_time	batch=32	n=20	1.572e-04	1.565e-04 1.565e-04 1.566e-04 1.566e-04 1.568e-04 1.568e-04 1.570e-04 1.570e-04 1.572e-04 1.572e-04 1.572e-04 1.572e-04 1.572e-04 1.623e-04 1.626e-04 1.628e-04 1.631e-04 1.647e-04 1.709e-04 1.719e-04
-Attention/causal-8x256x64-grad	alloc_words	exact	8492
-Attention/causal-8x256x64-grad	wall_time	batch=1	n=20	9.766e-04	7.889e-04 8.938e-04 8.995e-04 9.020e-04 9.319e-04 9.405e-04 9.430e-04 9.621e-04 9.654e-04 9.658e-04 9.875e-04 9.909e-04 1.041e-03 1.088e-03 1.097e-03 1.102e-03 1.110e-03 1.118e-03 1.237e-03 1.307e-03
-Attention/causal-8x256x64-grad-compiled	alloc_words	exact	647
-Attention/causal-8x256x64-grad-compiled	wall_time	batch=1	n=20	8.012e-04	7.462e-04 7.463e-04 7.495e-04 7.551e-04 7.631e-04 7.666e-04 7.693e-04 7.864e-04 7.897e-04 7.994e-04 8.030e-04 8.040e-04 8.045e-04 8.493e-04 8.739e-04 9.131e-04 9.143e-04 9.614e-04 1.134e-03 1.351e-03
-Attention/causal-sinks-8x256x64-grad	alloc_words	exact	10774
-Attention/causal-sinks-8x256x64-grad	wall_time	batch=1	n=20	1.118e-03	9.885e-04 1.050e-03 1.053e-03 1.066e-03 1.083e-03 1.087e-03 1.107e-03 1.107e-03 1.115e-03 1.117e-03 1.119e-03 1.139e-03 1.139e-03 1.178e-03 1.248e-03 1.293e-03 1.296e-03 1.368e-03 1.369e-03 1.466e-03
+Attention/causal-8x256x64-grad	alloc_words	exact	8445
+Attention/causal-8x256x64-grad	wall_time	batch=1	n=20	1.883e-03	1.091e-03 1.290e-03 1.347e-03 1.413e-03 1.461e-03 1.585e-03 1.705e-03 1.810e-03 1.863e-03 1.868e-03 1.898e-03 1.985e-03 2.003e-03 2.016e-03 2.018e-03 2.080e-03 2.090e-03 2.203e-03 2.248e-03 2.272e-03
+Attention/causal-8x256x64-grad-compiled	alloc_words	exact	600
+Attention/causal-8x256x64-grad-compiled	wall_time	batch=1	n=20	8.695e-04	7.674e-04 7.974e-04 8.111e-04 8.116e-04 8.164e-04 8.262e-04 8.425e-04 8.486e-04 8.490e-04 8.617e-04 8.773e-04 8.787e-04 8.968e-04 1.000e-03 1.224e-03 1.248e-03 1.396e-03 1.781e-03 2.030e-03 2.691e-03
+Attention/causal-sinks-8x256x64-grad	alloc_words	exact	10691
+Attention/causal-sinks-8x256x64-grad	wall_time	batch=1	n=20	1.785e-03	1.150e-03 1.261e-03 1.341e-03 1.350e-03 1.481e-03 1.592e-03 1.676e-03 1.716e-03 1.746e-03 1.785e-03 1.786e-03 1.884e-03 1.899e-03 1.982e-03 1.986e-03 2.044e-03 2.088e-03 2.144e-03 2.166e-03 2.185e-03
 Conv/conv-train-step	alloc_words	exact	38562
 Conv/conv-train-step	wall_time	batch=8	n=20	6.584e-04	6.112e-04 6.154e-04 6.238e-04 6.273e-04 6.344e-04 6.396e-04 6.435e-04 6.455e-04 6.512e-04 6.539e-04 6.630e-04 6.673e-04 6.693e-04 6.694e-04 6.757e-04 6.765e-04 6.935e-04 7.048e-04 7.578e-04 9.407e-04
 Conv/max-pool-grad-compiled-8x56x56x64-3x3s2	alloc_words	exact	647

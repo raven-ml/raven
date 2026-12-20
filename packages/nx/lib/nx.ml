@@ -9314,6 +9314,7 @@ module Prim = struct
   let operands = Prim.operands
   let iteri = Prim.iteri
   let map = Prim.map
+  let mapi = Prim.mapi
   let lanes_named = Prim.lanes_named
   let failure = Prim.failure
   let form = Prim.form
