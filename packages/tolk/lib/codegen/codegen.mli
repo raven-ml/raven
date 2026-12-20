@@ -127,10 +127,8 @@ val full_rewrite_to_sink :
     Once its workgroup barriers are placed, the kernel is checked
     ({!Uniform.check}) whatever the setting {!Setting.spec}: a barrier or a
     matrix multiply-accumulate in a loop whose trips may differ between a
-    workgroup's threads is refused. Once lowered, its accesses are checked
-    ({!Order.check}): a load and a store that may reach one element, neither of
-    which depends on the other, are refused, since nothing says which the
-    program runs first.
+    workgroup's threads is refused. Once lowered, a store waits for each load of
+    what it writes that does not depend on it ({!Order.loads_first}).
 
     Raises [Invalid_argument] if [optimize] holds and [ast]'s argument is not a
     {!Ops.type-kernel_info}, if its beam search is asked for without [beam] or

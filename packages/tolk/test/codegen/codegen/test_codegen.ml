@@ -2014,34 +2014,20 @@ let selects_packed () =
     (estimates_of selected)
 
 (* [O[0] = A[0]] and [A[0] = 1], in no order. *)
-let racing =
+let unordered =
   let o = Shape.param ~shape:[ Int 1 ] 0 Int32
   and a = Shape.param ~shape:[ Int 1 ] 1 Int32 in
   let first u = Ops.index u [ Ops.int 0 ] in
   Ops.sink
-    ~kernel:(Ops.kernel_info ~name:"racing" ~opts_to_apply:[] ())
+    ~kernel:(Ops.kernel_info ~name:"unordered" ~opts_to_apply:[] ())
     [
       Ops.store (first o) (first a);
       Ops.store (first a) (Ops.int ~dtype:Int32 1);
     ]
 
-let is_refused ?msg f =
-  raises_match ?msg (Exn.invalid_arg ~sub:"kernel racing: the load") (fun () ->
-      ignore (f ()))
-
-let unordered_is_refused () =
-  let selected = ref 0 in
-  let see _ = incr selected in
-  let refused msg ren =
-    is_refused ~msg (fun () -> Codegen.linearize racing ren)
-  in
-  refused "for a compiler" clang;
-  refused "in instructions" (instructing ~see (fresh_table ()));
-  equal int ~msg:"nodes selected" 0 !selected
-
 (* [B[i] = A[i]] and [A[j] = 1], a loop each, in no order: the sink's sources
-   decide which loop is chained first. *)
-let racing_loops_are_refused () =
+   decide which loop would be chained first. *)
+let unordered_loops flip =
   let param = Shape.param ~shape:[ Int 4 ] in
   let b = param 0 Int32 and a = param 1 Int32 in
   let loop id store =
@@ -2050,12 +2036,19 @@ let racing_loops_are_refused () =
   in
   let copy = loop 0 (fun at -> Ops.store (at b) (at a))
   and fill = loop 1 (fun at -> Ops.store (at a) (Ops.int ~dtype:Int32 1)) in
-  let refused msg loops =
-    let k = Ops.replace racing ~src:loops in
-    is_refused ~msg (fun () -> Codegen.to_program k clang)
+  Ops.replace unordered ~src:(if flip then [ fill; copy ] else [ copy; fill ])
+
+let reads_before_stores (_, k, n) =
+  let ints f = Array.init n (fun i -> `Int (Bigint.of_int (f i))) in
+  let old = ints (fun i -> 7 + i) in
+  let runs msg ren =
+    let out = Run.on_host (Codegen.to_program k ren) [ (1, old) ] in
+    let values = array Dtypes.value in
+    equal ~msg values old (List.assoc 0 out);
+    equal ~msg values (ints (fun _ -> 1)) (List.assoc 1 out)
   in
-  refused "the load first" [ copy; fill ];
-  refused "the store first" [ fill; copy ]
+  runs "compiled" (Lazy.force host_clang);
+  runs "in instructions" (Run.instructions ())
 
 (* Kernels in instructions among kernels that are compiled. *)
 let assembles_among_compiled () =
@@ -2085,10 +2078,14 @@ let in_instructions =
         selects_packed;
       test "a list is readied, given registers and a frame, then finished"
         allocates_in_order;
-      test "a load and a store in no order are refused before selection"
-        unordered_is_refused;
-      test "a load and a store in two loops in no order are refused"
-        racing_loops_are_refused;
+      cases "a load that no store orders reads what was there before"
+        ~id:(fun (name, _, _) -> name)
+        [
+          ("beside the store", unordered, 1);
+          ("in a loop listed first", unordered_loops false, 4);
+          ("in a loop listed last", unordered_loops true, 4);
+        ]
+        reads_before_stores;
       test "to_programs assembles kernels among others it compiles"
         assembles_among_compiled;
     ]
@@ -7720,7 +7717,9 @@ let folded_index_kernel () =
   let k = Ops.range ~axis_type:Weak (Int 8) [ 1 ] in
   let v = Ops.alu (Ops.index x [ Ops.O.((l * int 8) + k) ]) Op.Xor [ i64 5 ] in
   let greatest = Ops.alu (Ops.reduce v Op.Max [ k ]) Op.And [ i64 15 ] in
-  let whole = Opt.Split { axis = 1; amount = 0; target = Upcast; top = false } in
+  let whole =
+    Opt.Split { axis = 1; amount = 0; target = Upcast; top = false }
+  in
   Ops.sink
     ~kernel:(Ops.kernel_info ~opts_to_apply:[ whole ] ())
     [
@@ -10582,12 +10581,6 @@ let launches =
           let launch = Ops.body (Shape.launch (symbolic_members device)) in
           raises_match (Exn.invalid_arg ~sub:"a launch's member has a symbolic")
             (fun () -> Codegen.to_program launch (Lazy.force ren)));
-      cases "a member whose load and store are in no order is refused" ~id:fst
-        targets (fun (device, ren) ->
-          let buf () = Ops.new_buffer device 1 Int32 in
-          let member () = Ops.call racing [ buf (); buf () ] in
-          let launch = Ops.body (Shape.launch [ member (); member () ]) in
-          is_refused (fun () -> Codegen.to_program launch (Lazy.force ren)));
     ]
 
 (* Calls in a kernel
@@ -10696,11 +10689,12 @@ let call_scalar () =
   in
   named_kernel "call_scalar_arg" [ Ops.end_ call [ i ] ]
 
-let call_racing () =
+let call_unordered () =
   let c = int_param ~name:"C" 0 4 and a = int_param ~name:"A" 1 4 in
   let i = loop 4 0 in
-  let call = Ops.call (named "racing" racing) [ element c i; element a i ] in
-  named_kernel "call_racing" [ Ops.end_ call [ i ] ]
+  let body = named "unordered" unordered in
+  let call = Ops.call body [ element c i; element a i ] in
+  named_kernel "call_unordered" [ Ops.end_ call [ i ] ]
 
 (* [call_loop] with the body a program, linearized for the host. *)
 let program_call body =
@@ -11096,9 +11090,10 @@ let calls =
           let host = Lazy.force host_clang in
           raises_match (Exn.invalid_arg ~sub:"compiled program") (fun () ->
               ignore (Codegen.to_program (program_call body) host)));
-      test "a body whose load and store are in no order is refused" (fun () ->
-          let host = Lazy.force host_clang in
-          is_refused (fun () -> Codegen.to_program (call_racing ()) host));
+      test "a body's load that no store orders reads what was there before"
+        (runs_on_host call_unordered
+           [ (1, int_values [ 3; 5; 7; 9 ]) ]
+           [ 3; 5; 7; 9 ]);
       test "a kernel in instructions that calls a body is refused" (fun () ->
           let toy = instructing (fresh_table ()) in
           raises_match (Exn.invalid_arg ~sub:"the body add") (fun () ->
@@ -13873,16 +13868,15 @@ let add_one p bytes =
 let added_to k inputs expected () =
   writes ~vars:[ ("entry", added ()) ] k inputs expected ()
 
-(* [x_k = A[3k]] over [k < 16], a call that writes each of [A], then
-   [O[k] = x_k]. *)
+(* [x_k = A[3k]] over [k < 16], a call that writes each of [A], then [O[k] =
+   x_k]. *)
 let loads_before_a_call dt () =
   let o = Shape.param ~shape:[ Int 16 ] ~name:"O" 0 dt
   and a = Shape.param ~shape:[ Int 64 ] ~name:"A" 1 dt in
   let xs = List.init 16 (fun k -> Ops.load (element a (Ops.int (3 * k))) []) in
   let call = add_one (first_cell (Ops.after a xs)) (64 * Dtype.itemsize dt) in
   let o = Ops.after o [ call ] in
-  effect_kernel
-    (List.mapi (fun k x -> Ops.store (element o (Ops.int k)) x) xs)
+  effect_kernel (List.mapi (fun k x -> Ops.store (element o (Ops.int k)) x) xs)
 
 (* [R[k] = k] over a buffer in registers of 4, a call that writes each of [R],
    then [O[k] = R[k]]. *)

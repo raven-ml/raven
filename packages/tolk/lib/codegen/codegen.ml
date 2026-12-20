@@ -894,6 +894,8 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
     (* hardware ranges are no longer loops; preserve their already lowered
        bounds *)
     rewrite () Gpudims.pm_range_to_special sink
+    (* from here on only dependences order the accesses *)
+    |> Order.loads_first
     (* this was the linearizer *)
     |> Linearizer.add_control_flow
   in
@@ -904,9 +906,6 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
     rewrite_once (num_params, Hashtbl.create 8) pm_number_params sink
   in
   check_program sink;
-  (* from here on only dependences order the accesses: a linear order is any
-     that keeps them *)
-  Order.check sink;
   sink
 
 (* Linearizing *)

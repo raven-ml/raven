@@ -11535,26 +11535,24 @@ follows it, a shrink of several axes included, which neither proves per axis.
   Tolk_engine suite's `loops of lanes › a small product and its sum run in one
   trip`.
 
-## D540. A load and a store of one element in no order are refused
+## D540. A store waits for the loads of what it writes that come before it
 
 - **tinygrad:** none: `codegen/late/linearizer.py` `linearize` ranks the loads
   of a depth before its stores, whatever orders them, and `add_control_flow`
   chains two loops in no order.
-- **tolk:** `Order.check`, last in `Codegen.full_rewrite_to_sink`, which lowers
-  each kernel, each body it calls and each member of a launch.
-- **Differs:** a kernel that holds a load and a store that may reach one
-  element, neither depending on the other, raises `Invalid_argument` naming the
-  kernel and the two accesses. The edge that `Linearizer.add_control_flow` puts
-  between two sibling loops is no such dependence.
-- **Reason:** (e): the rank and the chain hide a pass that forgot a dependence,
-  and an instruction has no rank, so selection could swap the two and the kernel
-  compute another value. The check runs for every renderer: the fault is the
-  kernel's, whatever compiles it.
+- **tolk:** `Order.loads_first`, before `Linearizer.add_control_flow` in
+  `Codegen.full_rewrite_to_sink`.
+- **Differs:** a store runs after each load of its storage that does not depend
+  on it, through an `AFTER` of its index or of the loop it runs in, unless the
+  two start at two constants from one base. A load that follows a store depends
+  on it already, so any other reads what was there before.
+- **Reason:** (e): that a store follows a load shows only where its value reads
+  the load, which lowering can fold away while another node still reads it. An
+  instruction has no rank, so selection could run the store first, and the load
+  read the new value.
 - **Pinned by:** the Order suite (`test/codegen/late/order`); the Codegen
-  suite's `instructions › a load and a store in no order are refused before
-  selection`, `launches › a member whose load and store are in no order is
-  refused` and `calls in a kernel › a body whose load and store are in no order
-  is refused`.
+  suite's `a load that no store orders reads what was there before` and `a
+  body's load that no store orders reads what was there before`.
 
 ## D541. Every instruction set readies register buffers and gates alike
 

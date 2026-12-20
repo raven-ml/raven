@@ -3,8 +3,8 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Tests of Tolk.Order: a kernel with a load and a store that may reach one
-   element, neither depending on the other, refused. *)
+(* Tests of Tolk.Order: a store runs after each load of what it writes that does
+   not depend on it. *)
 
 open Windtrap
 open Tolk
@@ -32,31 +32,24 @@ let store ?(n = 1) ?(value = one) buf start =
   in
   Ops.store (elements buf start n) lanes
 
-let lane x = if Shape.shape x = [] then x else Ops.index x [ Ops.int 0 ]
+(* The kernel that runs [effects], whose order in the sink says nothing of when
+   each runs. *)
+let kernel effects =
+  Ops.sink ~kernel:(Ops.kernel_info ~name:"k" ~opts_to_apply:[] ()) effects
 
-(* A kernel that stores each of [loads] into [b], and runs [stores]. *)
-let kernel ?(name = "k") loads stores =
-  let keep i l = store ~value:(lane l) b (i32 i) in
-  Ops.sink
-    ~kernel:(Ops.kernel_info ~name ~opts_to_apply:[] ())
-    (List.mapi keep loads @ stores)
+(* Whether the effect [later] of the ordered kernel runs after [first], each by
+   its place among the kernel's. *)
+let follows sink later first =
+  let nth k = List.nth (Ops.src sink) k in
+  Ops.reaches ~calls:Skip (nth later) (nth first)
 
-(* A lowered kernel's loops are chained. *)
-let check k = Order.check (Linearizer.add_control_flow k)
-
-let refuses ?(sub = "") k =
-  raises_match (Exn.invalid_arg ~sub) (fun () -> check k)
-
+let unchanged k = equal bool true (Order.loads_first k == k)
 let i = range 4 0
 let j = range 4 1
-let l = range 4 2
 let unsigned u = Ops.cast u Uint32
 
 (* [x - 1], as an unsigned sum that wraps. *)
 let pred x = O.(x + Ops.int ~dtype:Uint32 0xFFFFFFFF)
-
-(* [x + n], [n] a constant under a cast. *)
-let plus_cast x n = O.(x + Ops.v Cast ~src:[ Ops.int n ] ~arg:(Dtype Int32))
 
 (* [4 * p + n] as an index of 32 bits, [p] a position read at 64 bits, whose
    sums are unsigned. *)
@@ -65,6 +58,16 @@ let row_at n =
   let wide n = Ops.int ~dtype:Uint64 n in
   let row = Ops.cast O.(Ops.cast p Uint64 * wide 4) Int64 in
   Ops.cast (Ops.cast O.(Ops.cast row Uint64 + wide n) Int64) Int32
+
+(* [3 * p + 5 * i + n] as an index of 32 bits, [p] a position read at 64: summed
+   at 64 bits, or at 32. *)
+let cell_at ~wide n =
+  let p = Ops.load (Ops.index (buffer ~dt:Int64 3) [ i ]) [] in
+  let row = O.(i * i32 5) in
+  if wide then
+    let i64 n = Ops.int ~dtype:Int64 n in
+    Ops.cast O.((p * i64 3) + Ops.cast row Int64 + i64 n) Int32
+  else O.((Ops.cast p Int32 * i32 3) + row + i32 n)
 
 (* [(start, length)] of a load and of a store of [a], in no order. *)
 let overlapping =
@@ -92,8 +95,12 @@ let overlapping =
     ("one element, its starts of two types", (i, 1), (Ops.cast i Int64, 1));
     ("one element, one start unsigned", (unsigned i, 1), (i, 1));
     ("a lane of a row at a position and the row", (row_at 3, 1), (row_at 0, 4));
+    ( "a lane of a cell, summed at two widths",
+      (cell_at ~wide:true 0, 2),
+      (cell_at ~wide:false 1, 1) );
   ]
 
+(* Those that start at two constants from one base. *)
 let disjoint =
   [
     ("two elements", (i32 3, 1), (i32 4, 1));
@@ -102,98 +109,68 @@ let disjoint =
     ( "runs side by side in a loop",
       (O.(i * i32 4), 4),
       (O.((i * i32 4) + i32 4), 4) );
-    ("the halves two loops reach", (i, 1), (O.(j + i32 4), 1));
-    ( "a row and an element of the next",
-      (O.(i * i32 8), 4),
-      (O.((i * i32 8) + (j + i32 4)), 1) );
-    ( "a run between those a loop steps over",
-      (i32 6, 2),
-      (O.((j * i32 8) + i32 2), 4) );
-    ( "runs between those a loop steps over, in a loop",
-      (O.((i * i32 32) + i32 7), 1),
-      (O.((i * i32 32) + (j * i32 8) + i32 3), 4) );
-    ( "a run between those a loop steps over, by a shift",
-      (i32 6, 2),
-      (O.((j lsl i32 3) + i32 2), 4) );
-    ( "a run between those a loop steps over, in loops of other steps",
-      (O.((i * i32 18) + (l * i32 6) + (j * i32 4)), 2),
-      (O.((i * i32 18) + (l * i32 6) + i32 2), 2) );
     ( "an offset that wraps and the element after",
       (pred (unsigned O.(i + i32 1)), 1),
       (unsigned O.(i + i32 1), 1) );
-    ( "two elements, their offsets under casts",
-      (plus_cast i 1, 1),
-      (plus_cast i 2, 1) );
-    ("lanes of a row at a position", (row_at 1, 1), (row_at 2, 2));
   ]
 
-let pair (l, n) (s, m) = kernel [ load ~n a l ] [ store ~n:m a s ]
+let pair (l, n) (s, m) = kernel [ load ~n a l; store ~n:m a s ]
+
+(* The store, the second effect, waits for the load, the first. *)
+let waits k =
+  let sink = Order.loads_first k in
+  equal bool true (follows sink 1 0);
+  equal bool false (follows sink 0 1)
 
 let pairs =
   group "a load and a store in no order"
     [
-      cases "are refused where they may reach"
+      cases "the store waits where they may reach one element"
         ~id:(fun (n, _, _) -> n)
         overlapping
-        (fun (_, l, s) -> refuses (pair l s));
-      cases "are accepted where they reach"
+        (fun (_, l, s) -> waits (pair l s));
+      cases "nothing waits where they are shown apart"
         ~id:(fun (n, _, _) -> n)
         disjoint
-        (fun (_, l, s) -> check (pair l s));
-      test "are accepted on two buffers" (fun () ->
-          check (kernel [ load a i ] [ store (buffer 2) i ]));
-      test "are refused on elements of two sizes" (fun () ->
+        (fun (_, l, s) -> unchanged (pair l s));
+      test "nothing waits on two buffers" (fun () ->
+          unchanged (kernel [ load a i; store (buffer 2) i ]));
+      test "the store waits on elements of two sizes" (fun () ->
           let bytes = Ops.bitcast a Uint8 in
-          refuses
-            (kernel
-               [ load a (i32 0) ]
-               [
-                 store
-                   ~value:(Ops.const ~dtype:Uint8 (`Int Bigint.one))
-                   bytes (i32 32);
-               ]));
-      test "are refused in registers" (fun () ->
-          refuses (kernel [ load register i ] [ store register i ]));
-      test "are named, with their kernel" (fun () ->
-          refuses
-            ~sub:
-              "kernel shifted: the load of p0 at 2, of length 4, and the store \
-               at 3, of length 1, may reach one element"
-            (kernel ~name:"shifted" [ load ~n:4 a (i32 2) ] [ store a (i32 3) ]));
+          let value = Ops.const ~dtype:Uint8 (`Int Bigint.one) in
+          waits (kernel [ load a (i32 0); store ~value bytes (i32 32) ]));
+      test "the store waits in registers" (fun () ->
+          waits (kernel [ load register i; store register i ]));
     ]
 
 let ordered =
-  group "a load and a store of one element, in order, are accepted"
+  group "a load and a store of one element, in order, stay as they are"
     [
       test "where the store's value reads the load" (fun () ->
           let l = load a i in
-          check (kernel [ l ] [ store ~value:O.(l + one) a i ]));
+          unchanged (kernel [ l; store ~value:O.(l + one) a i ]));
       test "where the load's storage is after the store" (fun () ->
           let s = store a (i32 3) in
-          check (kernel [ load (Ops.after a [ s ]) (i32 3) ] []));
+          unchanged (kernel [ load (Ops.after a [ s ]) (i32 3) ]));
       test "where the load's index is after the store" (fun () ->
           let s = store a (i32 3) in
-          check (kernel [ load a (Ops.after (i32 3) [ s ]) ] []));
+          unchanged (kernel [ load a (Ops.after (i32 3) [ s ]) ]));
       test "where the load is after the loop that stores" (fun () ->
           let filled = Ops.end_ (store a i) [ i ] in
-          check (kernel [ load (Ops.after a [ filled ]) (i32 3) ] []));
+          unchanged (kernel [ load (Ops.after a [ filled ]) (i32 3) ]));
       test "where a store of other storage is between them" (fun () ->
           let first = store a (i32 3) in
           let between = store (Ops.after b [ first ]) (i32 60) in
-          check (kernel [ load (Ops.after a [ between ]) (i32 3) ] []));
+          unchanged (kernel [ load (Ops.after a [ between ]) (i32 3) ]));
     ]
 
-(* Loops
-
-   [add_control_flow] runs one of two loops in no order first. That orders none
-   of what they access. *)
+(* Loops *)
 
 (* [B[i] = A[i]] and [A[j] = 1], a loop each, [A] read after [deps]. *)
 let copy ?(deps = []) () =
   Ops.end_ (store ~value:(load (Ops.after a deps) i) b i) [ i ]
 
 let fill () = Ops.end_ (store a j) [ j ]
-let sink = kernel []
 
 (* The loop [k], whose trip copies from [A] into [B] in two loops, in no
    order. *)
@@ -208,21 +185,34 @@ let copies_in k =
 let loops =
   group "a load and a store of one element in two loops"
     [
-      test "are refused where nothing orders the loops" (fun () ->
-          refuses (sink [ copy (); fill () ]);
-          refuses (sink [ fill (); copy () ]));
-      test "are accepted where the load is after the other loop" (fun () ->
-          check (sink [ copy ~deps:[ fill () ] () ]));
-      test "are accepted where the loop of the load is after the other"
+      test "the loop that stores waits for the one that loads" (fun () ->
+          waits (kernel [ copy (); fill () ]));
+      test "the loop that stores waits for the loop around the load's"
+        (fun () -> waits (kernel [ copies_in (range 4 2); fill () ]));
+      test "a store in a trip waits for the trip's loop that loads" (fun () ->
+          let k = range 4 2 in
+          let read = Ops.end_ (store ~value:(load a i) b i) [ i ] in
+          let write = store a k in
+          let sink =
+            Order.loads_first
+              (kernel [ Ops.end_ (Ops.group [ read; write ]) [ k ] ])
+          in
+          match Ops.src (Ops.nth (Ops.nth sink 0) 0) with
+          | [ _; read; write ] ->
+              equal bool true (Ops.reaches ~calls:Skip write read)
+          | _ -> failf "a trip holds a loop and a store");
+      test "nothing waits where the load is after the other loop" (fun () ->
+          unchanged (kernel [ copy ~deps:[ fill () ] () ]));
+      test "nothing waits where the loop of the load is after the other"
         (fun () ->
           let after_fill = Ops.after (i32 4) [ fill () ] in
           let k = Ops.range ~dtype:Int32 (Sym after_fill) [ 2 ] in
-          check (sink [ copies_in k ]));
-      test "are refused where nothing orders the loop around the load's"
+          unchanged (kernel [ copies_in k ]));
+      test "two loops that each load what the other stores are refused"
         (fun () ->
-          let copies = copies_in (range 4 2) in
-          refuses (sink [ copies; fill () ]);
-          refuses (sink [ fill (); copies ]));
+          let swap = Ops.end_ (store ~value:(load b j) a j) [ j ] in
+          raises_match (Exn.invalid_arg ~sub:"depends on itself") (fun () ->
+              Order.loads_first (kernel [ copy (); swap ])));
     ]
 
 (* Random kernels
@@ -290,12 +280,15 @@ let start n x =
       let base = List.fold_left O.( + ) (constant x.up) terms in
       O.( + ) base (constant (x.at - x.up))
 
-(* The nodes of [xs], in their order. Equal accesses are one node. *)
+(* The nodes of [xs], in their order. Each store has a value of its own, and
+   equal loads are one node. *)
 let nodes xs =
   let add nodes x =
     let after = List.map (fun k -> List.nth nodes (k - 1)) x.after in
     let start = start (List.length nodes) x in
-    let access = if x.stores then store ~value:one else load in
+    let count = Float.of_int (List.length nodes) in
+    let value = Ops.const ~dtype:Float32 (`Float count) in
+    let access = if x.stores then store ~value else load in
     access ~n:x.length (Ops.after a after) start :: nodes
   in
   List.rev (List.fold_left add [] xs)
@@ -315,59 +308,92 @@ let meet x y =
   (* An access that does not run in the shared loop runs beside each trip. *)
   List.exists met (List.init trips Fun.id)
 
-(* The kernel of [xs], whether it has a load and a store that meet, neither
-   depending on the other, and whether the check refuses it. *)
-let checked xs =
-  let nodes = nodes xs in
-  let reaches = Ops.reaches ~calls:Skip in
-  let clash (x, u) (y, v) =
-    x.stores <> y.stores && meet x y && not (reaches u v || reaches v u)
+(* Whether an order runs each of [n] accesses after those it [waits] for. *)
+let has_order n waits =
+  let state = Array.make n `New in
+  let rec visit k =
+    match state.(k) with
+    | `Done -> true
+    | `Open -> false
+    | `New ->
+        state.(k) <- `Open;
+        let ok = List.for_all visit (waits k) in
+        state.(k) <- `Done;
+        ok
   in
-  let rec any = function
-    | [] -> false
-    | x :: rest -> List.exists (clash x) rest || any rest
-  in
-  let refused =
-    match check (kernel [] nodes) with
-    | () -> false
-    | exception Invalid_argument _ -> true
-  in
-  (any (List.combine xs nodes), refused)
+  List.for_all visit (List.init n Fun.id)
 
-(* Accesses at constants, up to more than the bits of an int: their bounds are
-   their elements, so the check refuses exactly the kernels with a pair. *)
+(* The kernel of [xs], with the load and the store of each pair that [free]
+   holds for and of which neither depends on the other, and whether an order
+   runs those loads first. *)
+let drawn free xs =
+  let nodes = Array.of_list (nodes xs) and xs = Array.of_list xs in
+  let n = Array.length xs and reaches = Ops.reaches ~calls:Skip in
+  let all = List.init n Fun.id in
+  let is_pair l s =
+    (not xs.(l).stores) && xs.(s).stores
+    && free xs.(l) xs.(s)
+    && not (reaches nodes.(l) nodes.(s) || reaches nodes.(s) nodes.(l))
+  in
+  let pairs =
+    List.concat_map
+      (fun s ->
+        List.filter_map (fun l -> if is_pair l s then Some (l, s) else None) all)
+      all
+  in
+  let waits k =
+    List.map (fun back -> k - back) xs.(k).after
+    @ List.filter_map (fun (l, s) -> if s = k then Some l else None) pairs
+  in
+  (kernel (Array.to_list nodes), pairs, has_order n waits)
+
+(* Accesses at constants are shown apart wherever they are, so that nothing
+   waits in a kernel without a pair. A chain has more accesses than an int has
+   bits. *)
 let exact count xs =
-  let expected, refused = checked xs in
-  cover ~share:0.05 (count ^ ", refused") expected;
-  cover ~share:0.05 (count ^ ", accepted") (not expected);
-  equal bool expected refused
+  let k, pairs, has_order = drawn meet xs in
+  cover ~share:0.05 (count ^ ", a pair") (pairs <> [] && has_order);
+  cover ~share:0.05 (count ^ ", no pair") (pairs = []);
+  if pairs = [] then unchanged k
+  else if has_order then
+    let sink = Order.loads_first k in
+    List.iter (fun (l, s) -> equal bool true (follows sink s l)) pairs
+  else
+    raises_match (Exn.invalid_arg ~sub:"depends on itself") (fun () ->
+        Order.loads_first k)
 
 (* A chain in which each access is after the one before it, but one that may be
    after none. *)
 let chained =
   let open Gen in
-  let+ xs = accesses ~loops:false ~count:(int_range 60 140)
-  and+ cut = option (int_range 1 139) in
+  let+ xs = accesses ~loops:false ~count:(int_range 60 80)
+  and+ cut = option (int_range 1 79) in
   List.mapi
     (fun n x ->
       { x with after = (if n = 0 || cut = Some n then [] else [ 1 ]) })
     xs
 
+(* In loops a store may wait for a load that it never meets, and so may two that
+   then have no order. *)
 let sound xs =
-  let pair, refused = checked xs in
-  cover ~share:0.1 "a pair" pair;
-  cover ~share:0.05 "a pair, an offset that wraps" (pair && List.exists wraps xs);
-  if pair then equal bool true refused
+  let k, pairs, _ = drawn meet xs in
+  let _, _, has_order = drawn (fun _ _ -> true) xs in
+  cover ~share:0.1 "a pair" (pairs <> [] && has_order);
+  cover ~share:0.05 "a pair, an offset that wraps"
+    (pairs <> [] && has_order && List.exists wraps xs);
+  match Order.loads_first k with
+  | sink -> List.iter (fun (l, s) -> equal bool true (follows sink s l)) pairs
+  | exception Invalid_argument _ -> equal bool false has_order
 
 let random =
   group "of random accesses"
     [
-      prop "refuses the kernels of a few with a pair, and no other"
+      prop "each store of a few waits for the loads it meets"
         (accesses ~loops:false ~count:(Gen.int_range 2 5))
         (exact "few");
-      prop "refuses a long chain where it is cut across a pair, and no other"
+      prop "each store waits for the loads it meets where a long chain is cut"
         chained (exact "chain");
-      prop "refuses every kernel with a pair in loops"
+      prop "each store waits for the loads it meets in loops"
         (accesses ~loops:true ~count:(Gen.int_range 2 5))
         sound;
     ]
