@@ -240,7 +240,8 @@ static int stage_f4(const problem *p, int o, const int64_t *c, int x0,
 
 /* Row [r] of a staged block in acc's type [T], [n0] elements at dst,
    each times its scale: the scales at s->v from [at], element u's at
-   t0[u], or a run's, along k from c[CON], where [runs]. */
+   t0[u], or a run's, along k from c[CON], where [runs]: the first run
+   cut where c[CON] lies within one, the others whole. */
 #define SCALE_ROW(T)                                                      \
   do {                                                                    \
     T *d = (T *)dst + r * pitch;                                          \
@@ -249,10 +250,9 @@ static int stage_f4(const problem *p, int o, const int64_t *c, int x0,
       for (int64_t u = 0; u < n0; u++) d[u] *= v[t0[u]];                  \
       break;                                                              \
     }                                                                     \
-    for (int64_t u = 0, m; u < n0; u += m) {                              \
-      m = min64(n0 - u, s->run - (c[CON] + u) % s->run);                  \
-      T sv = v[t0[u]];                                                    \
-      for (int64_t l = 0; l < m; l++) d[u + l] *= sv;                     \
+    for (int64_t u = 0, m = first; u < n0; u += m, m = s->run) {          \
+      T sv = v[t0[u]], *e = d + min64(u + m, n0);                         \
+      for (T *y = d + u; y < e; y++) *y *= sv;                            \
     }                                                                     \
   } while (0)
 
@@ -284,6 +284,7 @@ static void stage_at(const problem *p, int o, int64_t e, int64_t i,
      vectorises, where a table lookup an element costs more than the
      stage. */
   int runs = x0 == CON && s->run > 1;
+  int64_t first = runs ? s->run - c[CON] % s->run : 0;
   for (int64_t r = 0; r < n1; r++) {
     int64_t at = 0;
     for (int x = BATCH; x <= CON; x++)
@@ -555,7 +556,13 @@ static void expand(const problem *p, int o, const int64_t *c, int x0,
    next row's first elements, packed before them. A piece whose writes
    would reach past the row packs without [move]: in a block of 96 rows of
    windows 20 apart, the piece from row 80 would otherwise give the next
-   step's rows 0 to 15 values past the piece's 16 rows. */
+   step's rows 0 to 15 values past the piece's 16 rows.
+
+   A piece along x0 after the first starts a run of its last span, [left]
+   of them to the end of the span before it: the next is one step of that
+   span on, and only past its end is the position divided out of the index
+   (along). A Q8_0 weight's runs of 32 quants took a third of a gemv's time
+   on mochi dividing a piece. */
 void nx_gemm_pack_at(const problem *p, nx_cpu_pack move, int o,
                      const int64_t *c, int x0, int x1, int64_t n0, int64_t n1,
                      uint8_t *d, int64_t pitch) {
@@ -564,18 +571,27 @@ void nx_gemm_pack_at(const problem *p, nx_cpu_pack move, int o,
     expand(p, o, c, x0, x1, n0, n1, d, pitch);
     return;
   }
+  const spans *s = q->sp[x0];
   int64_t tile = move == NULL ? 1 : o == A ? p->g->kernel.mr : p->g->kernel.nr;
   for (int64_t u1 = 0, m1; u1 < n1; u1 += m1) {
-    int64_t s0, s1;
+    int64_t s0, s1, t[4] = {c[0], c[1], c[2], c[3]};
     m1 = piece(q, x1, c[x1] + u1, n1 - u1, &s1);
-    for (int64_t u0 = 0, m0; u0 < n0; u0 += m0) {
-      m0 = piece(q, x0, c[x0] + u0, n0 - u0, &s0);
+    t[x1] += u1;
+    int64_t row = pos(p, o, t[BATCH], t[ROW], t[COL], t[CON]) -
+                  along(q, x0, c[x0]);
+    for (int64_t u0 = 0, m0, at = 0, left = 0; u0 < n0; u0 += m0) {
+      if (left > 1) {
+        left--;
+        at += s->stride[s->n - 2];
+        m0 = min64(s->extent[s->n - 1], n0 - u0);
+      } else {
+        int64_t i = c[x0] + u0, e = u0 ? s->extent[s->n - 2] : 1;
+        m0 = piece(q, x0, i, n0 - u0, &s0);
+        at = along(q, x0, i);
+        if (u0) left = e - (q->skip[x0] + i) / s->extent[s->n - 1] % e;
+      }
       int fits = u0 + ceil_div(m0, tile) * tile <= pitch;
-      int64_t t[4] = {c[0], c[1], c[2], c[3]};
-      t[x0] += u0;
-      t[x1] += u1;
-      pack(p, fits ? move : NULL, o,
-           pos(p, o, t[BATCH], t[ROW], t[COL], t[CON]), s0, s1, m0, m1,
+      pack(p, fits ? move : NULL, o, row + at, s0, s1, m0, m1,
            d + (u1 * pitch + u0) * p->w, pitch);
     }
   }

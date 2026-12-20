@@ -251,5 +251,13 @@ void nx_cpu_stage_as(const nx_array *a, int64_t at, int64_t s0, int64_t s1,
     nx_cpu_stage(a, &b, 0, dst, pitch * nx_cpu_width(d));
   } else if (nx_cpu_carrier(a->dtype) == d)
     stage_blocks(a, at, s0, s1, n0, n1, d, dst, pitch, NULL, NX_CPU_SLOT);
-  else stage_into(a, at, s0, s1, n0, n1, d, dst, pitch);
+  else if (s0 == 1 && nx_cpu_carrier(a->dtype) == a->dtype) {
+    /* Rows that lie as the conversion reads them convert from memory: a
+       Q8_0 weight's runs of 32 quants took 47 ns a block of 4 through a
+       slot on mochi. */
+    nx_cpu_run convert = nx_cpu_convert(a->dtype, d);
+    int w = nx_cpu_width(d), aw = a->bits / 8;
+    for (int64_t j = 0; j < n1; j++)
+      convert(a->base + (at + j * s1) * aw, dst + j * pitch * w, n0);
+  } else stage_into(a, at, s0, s1, n0, n1, d, dst, pitch);
 }
