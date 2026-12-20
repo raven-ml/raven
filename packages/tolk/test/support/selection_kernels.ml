@@ -1317,10 +1317,34 @@ let loops_of_rows dt n =
     sizes = [ (1, dt, 3 * n) ];
   }
 
+(* Which of [n] statuses are still -1 once one is 0 where a first flag is set
+   and 4 where a second is. *)
+let statuses dt n =
+  let i = range n in
+  let x = at (buffer 3 n dt) i in
+  let is_open s = Ops.alu s Cmpeq [ like s (-1) ] in
+  let settle k s slot =
+    let flag = at (buffer slot n Uint8) i in
+    let set = Ops.alu flag Cmpne [ like flag 0 ] in
+    Ops.where (Ops.alu (is_open s) And [ set ]) (like s k) s
+  in
+  let left = is_open (settle 4 (settle 0 x 1) 2) in
+  {
+    name = Format.asprintf "%d statuses of %a" n Dtype.pp dt;
+    sink =
+      unoptimized "statuses"
+        [
+          Ops.end_
+            (Ops.store (at (buffer 0 n Uint8) i) (Ops.cast left Uint8))
+            [ i ];
+        ];
+    sizes = [ (1, Uint8, n); (2, Uint8, n); (3, dt, n) ];
+  }
+
 let chosen =
-  total ~n:300 Add Float32 :: total ~n:1300 Add Float64
-  :: spaced_rows Float32 32 :: spaced_rows Int32 6 :: loops_of_rows Float32 64
-  :: loops_of_rows Int32 67 :: loops_of_rows Uint8 5
+  statuses Int32 33 :: statuses Int64 33 :: total ~n:300 Add Float32
+  :: total ~n:1300 Add Float64 :: spaced_rows Float32 32 :: spaced_rows Int32 6
+  :: loops_of_rows Float32 64 :: loops_of_rows Int32 67 :: loops_of_rows Uint8 5
   :: List.concat_map
        (fun n ->
          [

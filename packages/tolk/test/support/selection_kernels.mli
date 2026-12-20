@@ -147,6 +147,10 @@ val loops_of_rows : Dtype.t -> int -> kernel
 (** [loops_of_rows dt n] copies each of 3 rows of [n] elements, plus one, by a
     loop of the kernel's own. *)
 
+val statuses : Dtype.t -> int -> kernel
+(** [statuses dt n] is which of [n] statuses are still [-1] once one is [0]
+    where a first flag is set and [4] where a second is. *)
+
 val gated_rows : above:bool -> Dtype.t -> kernel
 (** [gated_rows ~above dt] is rows of 7 added to others where an element of a
     column of 6 is below 3, or above it if [above], and 1 stored where another

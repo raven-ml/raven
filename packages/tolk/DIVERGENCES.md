@@ -11938,12 +11938,16 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Differs:** the comparison of two complements is that of what they complement,
   swapped, and the complement of a selection or a conversion of complements is
   the selection of what they complement. The comparison of a constant with a
-  selection of constants is the selection of the comparisons, which fold.
+  selection of constants is the selection of the comparisons, which fold. Of an
+  equality of integers one selected constant is enough.
 - **Reason:** (d): the least of two integers is the complement of the greatest of
   their complements, and a sort key or a three-way comparison selects constants
-  to compare them again.
+  to compare them again. `x86/median_5` in `bench/bench_tolk.ml` measures it: 1.08
+  times as long without.
 - **Pinned by:** the Selection suite, the kernels named `64 of … of
-  complements` and the operations named `… is less than …`.
+  complements` and `… statuses of …`, and the operations named `… is less than
+  …`; the X86 selection suite, `an equality with a choice of constants is not
+  chosen`.
 
 ## D567. A constant is read from the code, and made again rather than kept
 

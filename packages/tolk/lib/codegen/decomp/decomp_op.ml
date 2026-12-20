@@ -639,9 +639,13 @@ let lane_bits x k =
 
 (* The comparison [x] of a constant with a selection, or with a boolean's
    integer, as the selection of what each arm compares to. The arms are
-   constants or such selections, whose comparisons fold. *)
+   constants or such selections, whose comparisons fold. Where [x] is an
+   equality of integers, one constant arm is enough, and the other is compared
+   once, as the selection was. An order would split clamps, whose one value
+   others read too, and a float's equality the [<=] it is half of. *)
 let on_choice x =
   let is_constant s = constant s <> None in
+  let halves = (not (is Op.Cmplt x)) && is_int (nth x 0) in
   let is_bit s = is Op.Cast s && Dtype.is_bool (dtype (nth s 0)) && is_int s in
   let rec is_known s =
     is_constant s || is_bit s
@@ -649,7 +653,10 @@ let on_choice x =
   in
   let choice s =
     match src s with
-    | [ c; a; b ] when is Op.Where s && is_known s -> Some (c, a, b)
+    | [ c; a; b ]
+      when is Op.Where s
+           && (is_known s || (halves && (is_constant a || is_constant b))) ->
+        Some (c, a, b)
     | [ c ] when is_bit s ->
         let bit n = cconst (dtype s) (`Int (Bigint.of_int n)) in
         Some (c, bit 1, bit 0)

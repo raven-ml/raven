@@ -32,6 +32,11 @@ let copies_four_registers k =
   satisfies ~claim:"stores 128 bytes a trip" string (contains "+ 96], ymm")
     (listing (compile k.sink))
 
+let selects_nothing k =
+  satisfies ~claim:"makes no selection" string
+    (fun s -> not (contains "blend" s))
+    (listing (compile k.sink))
+
 let keeps_rows k =
   satisfies ~claim:"multiplies whole rows, their lanes in order" string
     (fun s ->
@@ -135,6 +140,10 @@ let () =
            ~id:(fun k -> k.name)
            [ copied Uint8 10000; copied Float32 4096; copied Float64 1001 ]
            copies_four_registers;
+         cases "an equality with a choice of constants is not chosen"
+           ~id:(fun k -> k.name)
+           [ statuses Int32 32; statuses Int64 32 ]
+           selects_nothing;
          cases "a loop that only stores takes vectors"
            ~id:(fun k -> k.name)
            [ loops_of_rows Float32 64; loops_of_rows Int32 67 ]

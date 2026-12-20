@@ -113,7 +113,8 @@ val uncompiled_patterns : (unit, Ops.t) Ops.Pattern_matcher.t
       constant is the complement of its complement: the least of two integers is
       computed as the complement of the greatest of their complements;
     - the comparison of a constant with a selection of constants, or with the
-      integer of a boolean, to the selection of the comparisons, which fold;
+      integer of a boolean, to the selection of the comparisons, which fold. An
+      equality of integers needs one selected constant;
     - a float divided by a power of two to its product by the reciprocal, where
       its type holds it;
     - an {!Dtype.Int32} divided by a constant with {!signed_idiv};
