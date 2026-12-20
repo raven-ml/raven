@@ -1,0 +1,6 @@
+; The code of NVIDIA's compiler, read and settled again.
+
+(library
+ (name tolk_nvidia_test)
+ (wrapped false)
+ (libraries tolk tolk_test rig.elf))

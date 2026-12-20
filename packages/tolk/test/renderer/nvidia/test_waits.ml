@@ -329,6 +329,10 @@ let () =
          group "settled lists" settled;
          group "a word keeps for the next" keeping;
          group "what any later use may need is no less than one's"
-           [ longest_is_last "of tolk's instructions" need rows_touch ];
+           [
+             longest_is_last "of tolk's instructions" need rows_touch;
+             longest_is_last "of NVIDIA's compiler's" Ptxas.need
+               Ptxas.all_touched;
+           ];
          group "the checker refuses" refusals;
        ]

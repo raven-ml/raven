@@ -12358,4 +12358,5 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Reason:** (b), as for D680.
 - **Pinned by:** the Settle suite and the suite of Nvidia's waits, which follow
   every path with a checker that shares no code with the pass; the suite of
-  Nvidia's launches.
+  Nvidia's launches; that of Nvidia's times, which settles NVRTC's own kernels
+  again and compares what they compute.

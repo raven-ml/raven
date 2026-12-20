@@ -1,7 +1,7 @@
 ; The launches run on each NVIDIA GPU present, and skip without one.
 
 (tests
- (names test_nvidia test_waits test_rows test_launch)
+ (names test_nvidia test_waits test_rows test_launch test_retime)
  (package tolk)
- (libraries windtrap tolk tolk_test tolk_gpus rig rig.nv.abi)
+ (libraries windtrap tolk tolk_test tolk_nvidia_test tolk_gpus rig rig.nv.abi)
  (deps encodings.txt))
