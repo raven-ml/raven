@@ -28,8 +28,12 @@ the file, and prints each segment as its window is decided.
   $ cat out/talk.tsv
   start	end	text
   0	260	used
-  $ cat out/talk.json
-  {"text": " used\u0015\u0015\u0015\u0015\u0015\u0015", "segments": [{"id": 0, "seek": 0, "start": 0.0, "end": 0.26, "text": " used\u0015\u0015\u0015\u0015\u0015\u0015", "tokens": [1120, 973, 209, 209, 209, 209, 209, 209], "temperature": 0.0, "avg_logprob": -0.6695049603780111, "compression_ratio": 0.5555555555555556, "no_speech_prob": 0.0002996644761878997}], "language": "en"}
+
+The probabilities in the JSON are sums whose order the kernels choose, so they
+are shown to four significant digits:
+
+  $ sed -E 's/(prob": -?0\.0*[1-9][0-9]{3})[0-9]*/\1/g' out/talk.json
+  {"text": " used\u0015\u0015\u0015\u0015\u0015\u0015", "segments": [{"id": 0, "seek": 0, "start": 0.0, "end": 0.26, "text": " used\u0015\u0015\u0015\u0015\u0015\u0015", "tokens": [1120, 973, 209, 209, 209, 209, 209, 209], "temperature": 0.0, "avg_logprob": -0.6695, "compression_ratio": 0.5555555555555556, "no_speech_prob": 0.0002996}], "language": "en"}
 
 One format, compiled on the host:
 
