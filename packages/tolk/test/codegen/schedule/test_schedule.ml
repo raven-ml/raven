@@ -5685,6 +5685,39 @@ let outputs =
       (* Beside a store into an output, effects on storage [t] the program
          makes, which no output reads. *)
       cases
+        ~id:(fun (name, _, _) -> name)
+        "an effect runs once, though nothing reads the storage it writes"
+        (let into t ~from =
+           let p slot = Shape.param ~shape:[ Int 4 ] ~device:cpu slot Float32 in
+           let body = Ops.sink [ Ops.store (p 0) Ops.O.(p 1 * float 2.) ] in
+           Ops.call ~precompile:true body [ t; from ]
+         in
+         [
+           ( "a store",
+             1,
+             fun t x -> Ops.after t [ Ops.store t Ops.O.(x * float 2.) ] );
+           ("a call", 1, fun t x -> Ops.after t [ into t ~from:x ]);
+           ( "a call over a view",
+             1,
+             fun t x ->
+               Ops.after (Shape.reshape t [ Int 2; Int 2 ]) [ into t ~from:x ]
+           );
+           ( "a call, then a store",
+             2,
+             fun t x -> Ops.after t [ into t ~from:x; Ops.store t (full 4 5.) ]
+           );
+           ( "a call over a call's state",
+             2,
+             fun t x ->
+               let t = Ops.after t [ into t ~from:x ] in
+               Ops.after t [ into t ~from:x ] );
+         ])
+        (fun (_, effects, state) ->
+          let x = f32 ~n:4 1
+          and t = Shape.alloc ~device:cpu [ Int 4 ] Float32 in
+          let big = Ops.sink [ assign (f32 ~n:4 0) x; state t x ] in
+          let calls = Ops.src (unlaunched (unplanned big)) in
+          equal int ~msg:"calls" (1 + effects) (List.length calls));
       test
         "storage the program makes, stored where a loop starts, holds its \
          value in every trip" (fun () ->

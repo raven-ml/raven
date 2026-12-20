@@ -1320,9 +1320,6 @@ let view_of ~written c src =
 let contiguous_mops_to_view c src =
   Option.map (fun (c, _, _) -> c) (view_of ~written:(Fun.const false) c src)
 
-let is_store_after u =
-  op u = Op.After && (op (base (nth u 0)) <> Op.Alloc || op (nth u 1) = Op.Store)
-
 let pm_contiguous_views =
   let run =
     Upat.v
@@ -1385,20 +1382,19 @@ let own_call fn =
   let ctx =
     { written = Tbl.create 8; seen = Tbl.create 8; passed = Ordered.create () }
   in
-  (* What the stores write is known before any view is made. *)
-  List.iter
-    (fun u ->
-      if is_store_after u then Tbl.replace ctx.written (storage_base u) ())
-    (toposort ~calls:Skip fn);
+  let states g =
+    List.filter (fun u -> op u = Op.After) (toposort ~calls:Skip g)
+  in
+  (* What the effects write is known before any view is made. *)
+  List.iter (fun u -> Tbl.replace ctx.written (storage_base u) ()) (states fn);
   let rewritten rules g =
     graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx g rules
   in
   let viewed =
     rewritten (After_sources pm_contiguous_views) (Prepare.trip_reads fn)
   in
-  (* A store runs whatever names its state. *)
-  let stores = List.filter is_store_after (toposort ~calls:Skip viewed) in
-  let fn = rewritten (Before_sources pm_view_params) (sink stores) in
+  (* An effect runs whatever names its state, and though nothing reads it. *)
+  let fn = rewritten (Before_sources pm_view_params) (sink (states viewed)) in
   let run (v, _) = Tbl.find ctx.seen v in
   call ~precompile:true fn (List.map run (Ordered.bindings ctx.passed))
 
