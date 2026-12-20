@@ -341,13 +341,17 @@
     hashes, first rows and counts, and a table of 1024 slots or 2 to 4
     times its keys, a word each, or a direct table of 4 bytes a value.
 
-    On one thread keys are numbered as their first rows are met. On several,
-    each thread numbers the keys of a block of consecutive rows. The blocks'
-    keys then merge into tables by their hashes, which take as much again
-    as the blocks' tables from the start, room for every block's keys, and
-    each key is numbered by its first row's rank among the keys' first
-    rows, from a bit a row. A last pass maps each row's number in its block
-    to its key's, one more read and write of 8 bytes a row.
+    Each thread numbers the keys of a block of consecutive rows as their
+    first rows are met, up to a key in 16 of its rows and 256 more. Where
+    no block holds more, the first block's table takes the others' keys on
+    one thread, and a last pass maps each row's number in its block to its
+    key's, a read and write of 8 bytes a row. Where one holds more, the
+    rows move by their hashes to partitions of about 4096 rows, which
+    takes [8 (w + 1)] bytes a row and 2 more for its partition; a thread
+    numbers a partition's rows in row order, in a table with room for them,
+    each key by its first row's rank among the keys' first rows, from a bit
+    a row, and a last pass moves each row's number back to its row and
+    writes each key's first row and count in order.
 
     The hash is keyed by a seed drawn from the system's random source when
     the library initialises, so that keys chosen in advance cannot share

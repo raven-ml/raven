@@ -21,15 +21,20 @@
    offsets from their least.
 
    On several threads, each takes a block of consecutive rows and numbers
-   its keys on its own, provisionally. The blocks' groups then merge into
-   tables by the top bits of their hashes, a partition a thread, each with
-   room for its blocks' groups, so that it never grows: each partition
-   takes its groups block by block, in each block's order, so the first
-   block to hold a key gives its first row and its order among the
-   partition's. A key's number is its first row's rank among every key's
-   first rows, read from a bit per row set at each first row, and a pass
-   over the ids maps the provisional numbers to the final ones. One thread
-   needs neither the merge nor the pass.
+   its keys on its own, up to a key in FEW of its rows. Where no block holds
+   more, the keys are few: the first block's table takes the other blocks'
+   groups as rows of their keys, block by block, so that a key new to it
+   takes the next number in order of first appearance, and a pass maps each
+   block's numbers to those.
+
+   Where a block holds more, the keys are many, and a table of them all
+   would outgrow the caches. The rows then move, in order, to partitions by
+   the top bits of their hashes, about PART_ROWS rows a partition, which
+   holds every row of its keys: a thread numbers it in row order alone, its
+   table in the caches. A key's number is its first row's rank among every
+   key's first rows, read from a bit per row set at each first row, and a
+   pass moves each row's number back to its row, writing each key's first
+   row and count as it meets them, in order.
 
    The hash is keyed by a seed drawn once a process from the system's
    random source (nx_cpu.ml), so that no keys chosen in advance share their
@@ -78,6 +83,14 @@
 /* A block's least rows: fewer would merge more groups than they number. */
 #define BLOCK_ROWS 16384
 
+/* Keys are few where no block holds more than one in FEW of its rows past
+   FIRST_ROOM: their blocks' groups merge on one thread in less time than
+   the blocks take. A partition's rows, when keys are many: its table then
+   takes about 256 KB, and the threads share 256 partitions of a million
+   rows more evenly than 64 (4.9 ms against 5.9, 2026-12-20). */
+#define FEW 16
+#define PART_ROWS 4096
+
 /* What a row takes, in bytes one core copies in its time (cpu.h, Calls and
    jobs): its key's hash, a probe and its id, ROW_COST, and WORD_COST a word
    of key. On one thread, rows of one word took 59 bytes at 1000 rows of 100
@@ -91,7 +104,7 @@
 
 typedef struct {
   int w, pre, log; /* words a key, partition bits, log2 of the slots */
-  int64_t k, room;
+  int64_t k, room, cap; /* groups, room for them, the most it may hold */
   uint64_t *key;   /* each group's words */
   uint64_t *hash;  /* each group's hash */
   int64_t *first;  /* each group's first row */
@@ -104,14 +117,16 @@ typedef struct {
   const uint64_t *x; /* the keys' first element */
   int64_t n, w, s0, s1;
   int64_t *ids;
-  int blocks, pb, failed;
+  int blocks, pb, failed, many;
   int direct;
   uint64_t lo[DIRECT_WORDS], radix[DIRECT_WORDS];
   int64_t values;
   groups *g;        /* each block's, then each partition's */
-  int64_t **order;  /* each block's groups by partition */
-  int64_t **bucket; /* each block's partitions' starts in order */
-  int64_t **prov;   /* each block's groups' numbers in their partition */
+  uint16_t *part;   /* each row's partition */
+  int64_t *at;      /* each block's rows' place in moved, a partition each */
+  int64_t *from;    /* each partition's first place in moved */
+  uint64_t *moved;  /* the rows by partition: their words, then the row */
+  int64_t *num;     /* each moved row's number */
   uint64_t *bits;   /* a bit per row, set at each first row */
   int64_t *below;   /* the bits set before each word of bits */
   int64_t m;
@@ -151,11 +166,11 @@ static inline uint64_t finish(uint64_t h, uint64_t end) {
   return h ^ (h >> 31);
 }
 
-/* The hash of the [w] words [row] under the hash's keys [key]. */
+/* The hash of the [w] words [row], [s] apart, under the hash's keys [key]. */
 static inline __attribute__((always_inline)) uint64_t hash_of(
-    const uint64_t *key, const uint64_t *row, int w) {
+    const uint64_t *key, const uint64_t *row, int w, int64_t s) {
   uint64_t h = key[0];
-  for (int j = 0; j < w; j++) h = mix(key, h, j, row[j]);
+  for (int j = 0; j < w; j++) h = mix(key, h, j, row[j * s]);
   return finish(h, key[1]);
 }
 
@@ -207,6 +222,7 @@ static int start(groups *g, int w, int pre, int64_t values, int64_t keys) {
   memset(g, 0, sizeof *g);
   g->w = w;
   g->pre = pre;
+  g->cap = INT64_MAX;
   g->log = FIRST_LOG;
   g->room = keys > FIRST_ROOM ? keys : FIRST_ROOM;
   while (2 * g->room > ((int64_t)1 << g->log) - 1) g->log++;
@@ -254,11 +270,12 @@ static int widen(void **p, int64_t n, size_t size) {
   return 0;
 }
 
-/* A new group of [row], hashing to [h], first at [first]: its number, or
-   -1 where memory runs out. */
+/* A new group of [row], hashing to [h], first at [first]: its number, -1
+   where memory runs out, or -2 where [g] holds its cap. */
 static __attribute__((noinline)) int64_t fresh(groups *g, uint64_t h,
                                                const uint64_t *row,
                                                int64_t first) {
+  if (g->k == g->cap) return -2;
   if (g->k == g->room) {
     int64_t room = 2 * g->room;
     if (widen((void **)&g->key, room * g->w, sizeof *g->key) ||
@@ -280,12 +297,12 @@ static __attribute__((noinline)) int64_t fresh(groups *g, uint64_t h,
 }
 
 /* A new group of [row] at the empty slot [at] of [g], hashing to [h]: its
-   number, or -1 where memory runs out. */
+   number, or fresh's answer below 0. */
 static __attribute__((noinline)) int64_t added(groups *g, uint64_t at,
                                                uint64_t h, const uint64_t *row,
                                                int64_t first) {
   int64_t q = fresh(g, h, row, first);
-  if (q < 0) return -1;
+  if (q < 0) return q;
   g->slot[at] = h << ID_BITS | (uint64_t)(q + 1);
   if (2 * g->k > ((int64_t)1 << g->log) - 1 && rehash(g)) return -1;
   return q;
@@ -313,9 +330,9 @@ static inline __attribute__((always_inline)) const uint64_t *row_at(
 }
 
 /* Numbers rows [lo, hi) into [g] by its direct table, keys of [w] words,
-   writing each row's number at ids. A group's hash is made only where
-   blocks merge. The loop keeps what it reads in locals: its stores of ids
-   and counts could otherwise alias them. */
+   writing each row's number at ids: 0, or fresh's answer below 0. Its
+   groups need no hash. The loop keeps what it reads in locals: its stores
+   of ids and counts could otherwise alias them. */
 static inline __attribute__((always_inline)) int direct_rows(
     const numbering *u, groups *g, int64_t lo, int64_t hi, int w,
     uint64_t *buf) {
@@ -327,7 +344,6 @@ static inline __attribute__((always_inline)) int direct_rows(
     least[j] = u->lo[j];
     radix[j] = u->radix[j];
   }
-  int merged = u->blocks > 1;
   for (int64_t i = lo; i < hi; i++) {
     const uint64_t *r = x + i * s0;
     uint64_t at = (r[0] - least[0]) * radix[0];
@@ -335,8 +351,8 @@ static inline __attribute__((always_inline)) int direct_rows(
     int64_t q = direct[at];
     if (q < 0) {
       const uint64_t *row = row_at(x, s0, s1, w, i, buf);
-      q = fresh(g, merged ? hash_of(u->key, row, w) : 0, row, i);
-      if (q < 0) return -1;
+      q = fresh(g, 0, row, i);
+      if (q < 0) return (int)q;
       direct[at] = (int32_t)q;
       count = g->count;
     }
@@ -347,9 +363,9 @@ static inline __attribute__((always_inline)) int direct_rows(
 }
 
 /* Numbers rows [lo, hi) into [g] by its hash table, keys of [w] words,
-   writing each row's number at ids, its table in locals that a new group
-   refreshes. The hash's keys and the rows' steps are locals too, which no
-   store of ids or counts can alias. */
+   writing each row's number at ids: 0, or fresh's answer below 0. Its
+   table is in locals that a new group refreshes. The hash's keys and the
+   rows' steps are locals too, which no store of ids or counts can alias. */
 static inline __attribute__((always_inline)) int hashed_rows(
     const numbering *u, groups *g, int64_t lo, int64_t hi, int w,
     uint64_t *buf) {
@@ -359,7 +375,7 @@ static inline __attribute__((always_inline)) int hashed_rows(
   memcpy(seed, u->key, sizeof seed);
   const uint64_t *slot = g->slot, *key = g->key;
   uint64_t mask = (1ull << g->log) - 1;
-  int shift = 64 - g->log;
+  int pre = g->pre, shift = 64 - g->log;
   /* The previous row's group and first word: a row of its key, as in keys
      sorted or in runs, takes its number without a hash or a probe. */
   int64_t last = -1;
@@ -376,7 +392,8 @@ static inline __attribute__((always_inline)) int hashed_rows(
         continue;
       }
     }
-    uint64_t h = hash_of(seed, row, w), tag = h << ID_BITS, at = h >> shift;
+    uint64_t h = hash_of(seed, row, w, 1), tag = h << ID_BITS;
+    uint64_t at = (h << pre) >> shift;
     int64_t q = -1;
     for (;; at = (at + 1) & mask) {
       uint64_t e = slot[at];
@@ -392,7 +409,7 @@ static inline __attribute__((always_inline)) int hashed_rows(
     }
     if (q < 0) {
       q = added(g, at, h, row, i);
-      if (q < 0) return -1;
+      if (q < 0) return (int)q;
       count = g->count;
       slot = g->slot;
       key = g->key;
@@ -421,33 +438,8 @@ static int number_rows(const numbering *u, groups *g, int64_t lo, int64_t hi) {
   return e;
 }
 
-static inline int partition_of(const numbering *u, uint64_t h) {
-  return u->pb == 0 ? 0 : (int)(h >> (64 - u->pb));
-}
-
-/* Block [b]'s groups, ordered by partition and in each by number: a count
-   per partition, then a stable placement. */
-static int bucketed(numbering *u, int64_t b) {
-  const groups *g = &u->g[b];
-  int parts = 1 << u->pb;
-  int64_t *from = calloc((size_t)parts + 1, sizeof *from);
-  int64_t *order = malloc((size_t)(g->k > 0 ? g->k : 1) * sizeof *order);
-  int64_t *prov = malloc((size_t)(g->k > 0 ? g->k : 1) * sizeof *prov);
-  u->bucket[b] = from;
-  u->order[b] = order;
-  u->prov[b] = prov;
-  if (from == NULL || order == NULL || prov == NULL) return -1;
-  for (int64_t q = 0; q < g->k; q++) from[partition_of(u, g->hash[q]) + 1]++;
-  for (int p = 0; p < parts; p++) from[p + 1] += from[p];
-  int64_t *next = malloc((size_t)parts * sizeof *next);
-  if (next == NULL) return -1;
-  memcpy(next, from, (size_t)parts * sizeof *next);
-  for (int64_t q = 0; q < g->k; q++)
-    order[next[partition_of(u, g->hash[q])]++] = q;
-  free(next);
-  return 0;
-}
-
+/* Numbers each block's rows, up to its cap: where one passes it, the keys
+   are many. */
 static void block_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   numbering *u = ctx;
@@ -456,9 +448,10 @@ static void block_units(int64_t lo, int64_t hi, int worker, void *ctx) {
     rows_of(u, b, &r0, &r1);
     groups *g = &u->g[b];
     int e = start(g, (int)u->w, 0, u->direct ? u->values : 0, 0);
+    g->cap = (r1 - r0) / FEW + FIRST_ROOM;
     if (!e) e = number_rows(u, g, r0, r1);
-    if (!e && u->blocks > 1) e = bucketed(u, b);
-    if (e) __atomic_store_n(&u->failed, 1, __ATOMIC_RELAXED);
+    if (e == -2) __atomic_store_n(&u->many, 1, __ATOMIC_RELAXED);
+    else if (e) __atomic_store_n(&u->failed, 1, __ATOMIC_RELAXED);
   }
 }
 
@@ -514,74 +507,116 @@ static int directly(numbering *u, int64_t limit) {
   return 1;
 }
 
-/* Merging */
+/* Few keys */
 
-/* Partition [p]'s groups, every block's in block order, into its table [t],
-   keys of [w] words, each block's numbers there at prov. The table has
-   room for them all (merge_units), so it never grows: the loop keeps it in
-   locals, which no store of counts or prov can alias. */
-static inline __attribute__((always_inline)) void merge_part(numbering *u,
-                                                             groups *t,
-                                                             int64_t p, int w) {
-  uint64_t *slot = t->slot, *key = t->key, *hash = t->hash;
-  int64_t *first = t->first, *count = t->count, k = 0;
-  uint64_t mask = (1ull << t->log) - 1;
-  int pre = t->pre, shift = 64 - t->log;
-  for (int b = 0; b < u->blocks; b++) {
-    const groups *g = &u->g[b];
-    const int64_t *order = u->order[b], *from = u->bucket[b];
-    int64_t *prov = u->prov[b];
-    for (int64_t j = from[p]; j < from[p + 1]; j++) {
-      int64_t l = order[j];
-      uint64_t h = g->hash[l], tag = h << ID_BITS, at = (h << pre) >> shift;
-      const uint64_t *row = g->key + l * w;
-      int64_t q;
-      for (;; at = (at + 1) & mask) {
-        uint64_t e = slot[at];
-        if (e == 0) {
-          q = k++;
-          for (int i = 0; i < w; i++) key[q * w + i] = row[i];
-          hash[q] = h;
-          first[q] = g->first[l];
-          count[q] = 0;
-          slot[at] = tag | (uint64_t)(q + 1);
-          break;
-        }
-        if ((e & ~ID_MASK) != tag) continue;
-        q = (int64_t)(e & ID_MASK) - 1;
-        int i = 0;
-        while (i < w && key[q * w + i] == row[i]) i++;
-        if (i == w) break;
-      }
-      count[q] += g->count[l];
-      prov[l] = q;
-    }
+/* The other blocks' groups into the first block's table, as rows of their
+   keys, block by block: a key new to it takes the next number, in order of
+   first appearance. A group's number there replaces its hash, which no
+   table needs any more. Answers -1 where memory runs out. */
+static int merged(numbering *u) {
+  groups *t = &u->g[0];
+  t->cap = INT64_MAX;
+  for (int b = 1; b < u->blocks; b++) {
+    groups *g = &u->g[b];
+    numbering v = *u;
+    v.x = g->key;
+    v.s0 = u->w;
+    v.s1 = 1;
+    v.ids = (int64_t *)g->hash;
+    int64_t k = t->k;
+    if (number_rows(&v, t, 0, g->k)) return -1;
+    /* Each group took its rows as one row at its own place. */
+    for (int64_t q = k; q < t->k; q++) t->first[q] = g->first[t->first[q]];
+    for (int64_t l = 0; l < g->k; l++) t->count[v.ids[l]] += g->count[l] - 1;
   }
-  t->k = k;
+  return 0;
 }
 
-/* Partition [p]'s groups into u->g's partition table, and a bit at each
-   first row. */
-static void merge_units(int64_t lo, int64_t hi, int worker, void *ctx) {
+/* Each later block's ids, made the first block's numbers. */
+static void merged_units(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)worker;
+  numbering *u = ctx;
+  for (int64_t b = lo > 1 ? lo : 1; b < hi; b++) {
+    const int64_t *to = (const int64_t *)u->g[b].hash;
+    int64_t r0, r1;
+    rows_of(u, b, &r0, &r1);
+    for (int64_t i = r0; i < r1; i++) u->ids[i] = to[u->ids[i]];
+  }
+}
+
+/* Many keys */
+
+/* Each block's rows' partitions, and its rows in each at at. The loops
+   keep what they read in locals, which their stores cannot alias. */
+static void part_units(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)worker;
+  numbering *u = ctx;
+  const uint64_t *x = u->x;
+  int64_t s0 = u->s0, s1 = u->s1;
+  int w = (int)u->w, shift = 64 - u->pb;
+  uint64_t seed[KEYS];
+  memcpy(seed, u->key, sizeof seed);
+  for (int64_t b = lo; b < hi; b++) {
+    int64_t r0, r1, *at = u->at + (b << u->pb);
+    rows_of(u, b, &r0, &r1);
+    for (int64_t i = r0; i < r1; i++) {
+      int p = (int)(hash_of(seed, x + i * s0, w, s1) >> shift);
+      u->part[i] = (uint16_t)p;
+      at[p]++;
+    }
+  }
+}
+
+/* Each block's rows moved to their partitions, in order, at at's places,
+   which end past them. */
+static void move_units(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)worker;
+  numbering *u = ctx;
+  const uint64_t *x = u->x;
+  const uint16_t *part = u->part;
+  uint64_t *moved = u->moved;
+  int64_t s0 = u->s0, s1 = u->s1;
+  int w = (int)u->w;
+  for (int64_t b = lo; b < hi; b++) {
+    int64_t r0, r1, *at = u->at + (b << u->pb);
+    rows_of(u, b, &r0, &r1);
+    for (int64_t i = r0; i < r1; i++) {
+      uint64_t *to = moved + at[part[i]]++ * (w + 1);
+      for (int j = 0; j < w; j++) to[j] = x[i * s0 + j * s1];
+      to[w] = (uint64_t)i;
+    }
+  }
+}
+
+/* Numbers each partition's rows, a group's first row its place there, and
+   sets a bit at each group's first row. Its slots and keys go once it is
+   numbered: the next partition's table takes their memory, whose pages
+   are made. */
+static void number_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   numbering *u = ctx;
   int w = (int)u->w;
   for (int64_t p = lo; p < hi; p++) {
-    int64_t keys = 0;
-    for (int b = 0; b < u->blocks; b++)
-      keys += u->bucket[b][p + 1] - u->bucket[b][p];
+    int64_t a = u->from[p], rows = u->from[p + 1] - a;
     groups *t = &u->g[u->blocks + p];
-    if (start(t, w, u->pb, 0, keys)) {
+    numbering v = *u;
+    v.x = u->moved + a * (w + 1);
+    v.s0 = w + 1;
+    v.s1 = 1;
+    v.ids = u->num + a;
+    v.direct = 0;
+    if (start(t, w, u->pb, 0, rows) || number_rows(&v, t, 0, rows)) {
       __atomic_store_n(&u->failed, 1, __ATOMIC_RELAXED);
       continue;
     }
-    if (w == 1) merge_part(u, t, p, 1);
-    else if (w == 2) merge_part(u, t, p, 2);
-    else merge_part(u, t, p, w);
     for (int64_t q = 0; q < t->k; q++) {
-      int64_t f = t->first[q];
+      int64_t f = (int64_t)v.x[t->first[q] * (w + 1) + w];
       __atomic_fetch_or(&u->bits[f >> 6], 1ull << (f & 63), __ATOMIC_RELAXED);
     }
+    free(t->slot);
+    free(t->key);
+    t->slot = NULL;
+    t->key = NULL;
   }
 }
 
@@ -591,51 +626,75 @@ static inline int64_t rank_of(const numbering *u, int64_t f) {
   return u->below[f >> 6] + __builtin_popcountll(below);
 }
 
-/* Partition [p]'s groups' final numbers, in their hash slots, and their
-   first rows and counts out. */
+/* Each partition's rows' numbers, but at each group's first row its count,
+   for back_units to write out in order where it meets the row: written
+   here, by rank, the counts would land a line apart. */
 static void rank_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   numbering *u = ctx;
+  int64_t w = u->w;
   for (int64_t p = lo; p < hi; p++) {
-    groups *t = &u->g[u->blocks + p];
-    for (int64_t q = 0; q < t->k; q++) {
-      int64_t r = rank_of(u, t->first[q]);
-      t->hash[q] = (uint64_t)r;
-      if (r < u->m) {
-        u->first_out[r] = t->first[q];
-        u->counts_out[r] = t->count[q];
-      }
-    }
+    const groups *t = &u->g[u->blocks + p];
+    int64_t a = u->from[p], *to = (int64_t *)t->hash, *num = u->num + a;
+    for (int64_t q = 0; q < t->k; q++)
+      to[q] = rank_of(u, (int64_t)u->moved[(a + t->first[q]) * (w + 1) + w]);
+    for (int64_t j = 0; j < u->from[p + 1] - a; j++) num[j] = to[num[j]];
+    for (int64_t q = 0; q < t->k; q++) num[t->first[q]] = t->count[q];
   }
 }
 
-/* Block [b]'s ids, provisional, made final. */
-static void final_units(int64_t lo, int64_t hi, int worker, void *ctx) {
+/* Each block's rows' numbers, from the last, back from their places, which
+   at ends past them; at a first row, its group's first row and count out. */
+static void back_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   numbering *u = ctx;
   for (int64_t b = lo; b < hi; b++) {
-    const groups *g = &u->g[b];
-    int64_t *prov = u->prov[b];
-    for (int64_t l = 0; l < g->k; l++) {
-      const groups *t = &u->g[u->blocks + partition_of(u, g->hash[l])];
-      prov[l] = (int64_t)t->hash[prov[l]];
-    }
-    int64_t r0, r1;
+    int64_t r0, r1, *at = u->at + (b << u->pb);
     rows_of(u, b, &r0, &r1);
-    int64_t *ids = u->ids;
-    for (int64_t i = r0; i < r1; i++) ids[i] = prov[ids[i]];
+    int64_t r = rank_of(u, r1);
+    for (int64_t i = r1 - 1; i >= r0; i--) {
+      int64_t v = u->num[--at[u->part[i]]];
+      if (u->bits[i >> 6] >> (i & 63) & 1) {
+        if (--r < u->m) {
+          u->first_out[r] = i;
+          u->counts_out[r] = v;
+        }
+        v = r;
+      }
+      u->ids[i] = v;
+    }
   }
 }
 
-/* The number of [u]'s keys after its blocks merge: -1 where memory runs
-   out. */
-static int64_t merged(numbering *u, int64_t bytes, double cost) {
-  int parts = 1 << u->pb;
-  int64_t words = (u->n + 63) / 64;
+/* The number of [u]'s keys, by partitions: -1 where memory runs out. */
+static int64_t parted(numbering *u, int64_t bytes, double cost) {
+  int64_t parts = (int64_t)1 << u->pb, n = u->n, w = u->w;
+  int64_t words = n / 64 + 1; /* rank_of takes n too */
+  u->part = malloc((size_t)n * sizeof *u->part);
+  u->at = calloc((size_t)(u->blocks * parts), sizeof *u->at);
+  u->from = malloc((size_t)(parts + 1) * sizeof *u->from);
+  u->moved = malloc((size_t)(n * (w + 1)) * sizeof *u->moved);
+  u->num = malloc((size_t)n * sizeof *u->num);
   u->bits = calloc((size_t)words, sizeof *u->bits);
   u->below = malloc((size_t)words * sizeof *u->below);
-  if (u->bits == NULL || u->below == NULL) return -1;
-  nx_cpu_job(parts, bytes, cost / 4, merge_units, u);
+  if (u->part == NULL || u->at == NULL || u->from == NULL ||
+      u->moved == NULL || u->num == NULL || u->bits == NULL ||
+      u->below == NULL)
+    return -1;
+  nx_cpu_job(u->blocks, bytes, cost / 8, part_units, u);
+  /* Partition by partition, block by block. */
+  int64_t s = 0;
+  for (int64_t p = 0; p < parts; p++) {
+    u->from[p] = s;
+    for (int64_t b = 0; b < u->blocks; b++) {
+      int64_t c = u->at[(b << u->pb) + p];
+      u->at[(b << u->pb) + p] = s;
+      s += c;
+    }
+  }
+  u->from[parts] = s;
+  nx_cpu_job(u->blocks, bytes, cost / 8, move_units, u);
+  nx_cpu_job(parts, bytes, cost / 2, number_units, u);
   if (u->failed) return -1;
   int64_t set = 0;
   for (int64_t j = 0; j < words; j++) {
@@ -643,7 +702,7 @@ static int64_t merged(numbering *u, int64_t bytes, double cost) {
     set += __builtin_popcountll(u->bits[j]);
   }
   nx_cpu_job(parts, bytes, cost / 8, rank_units, u);
-  nx_cpu_job(u->blocks, bytes, cost / 4, final_units, u);
+  nx_cpu_job(u->blocks, bytes, cost / 8, back_units, u);
   return set;
 }
 
@@ -652,16 +711,12 @@ static int64_t merged(numbering *u, int64_t bytes, double cost) {
 /* Frees what [u] holds. */
 static void freed(numbering *u, int tables) {
   for (int i = 0; i < tables; i++) drop(&u->g[i]);
-  /* Each of the three may have failed alone. */
-  for (int b = 0; b < u->blocks; b++) {
-    if (u->order != NULL) free(u->order[b]);
-    if (u->bucket != NULL) free(u->bucket[b]);
-    if (u->prov != NULL) free(u->prov[b]);
-  }
   free(u->g);
-  free(u->order);
-  free(u->bucket);
-  free(u->prov);
+  free(u->part);
+  free(u->at);
+  free(u->from);
+  free(u->moved);
+  free(u->num);
   free(u->bits);
   free(u->below);
   free(u->span);
@@ -670,18 +725,10 @@ static void freed(numbering *u, int tables) {
 /* Numbers [u]'s keys into its outputs: the number of keys, or -1 where
    memory runs out. */
 static int64_t numbered(numbering *u, int64_t bytes, double cost) {
-  int parts = u->blocks > 1 ? 1 << u->pb : 0;
-  int tables = u->blocks + parts;
+  int tables = u->blocks + (1 << u->pb);
   int64_t k = -1;
   u->g = calloc((size_t)tables, sizeof *u->g);
-  if (u->blocks > 1) {
-    u->order = calloc((size_t)u->blocks, sizeof *u->order);
-    u->bucket = calloc((size_t)u->blocks, sizeof *u->bucket);
-    u->prov = calloc((size_t)u->blocks, sizeof *u->prov);
-  }
-  int ok = u->g != NULL &&
-           (u->blocks == 1 ||
-            (u->order != NULL && u->bucket != NULL && u->prov != NULL));
+  int ok = u->g != NULL;
   if (ok && u->w <= DIRECT_WORDS) {
     u->span = malloc((size_t)(2 * u->w * u->blocks) * sizeof *u->span);
     ok = u->span != NULL;
@@ -696,7 +743,13 @@ static int64_t numbered(numbering *u, int64_t bytes, double cost) {
     nx_cpu_job(u->blocks, bytes, cost, block_units, u);
     ok = !u->failed;
   }
-  if (ok && u->blocks == 1) {
+  if (ok && u->many) {
+    /* The blocks' tables go before the partitions' come. */
+    for (int b = 0; b < u->blocks; b++) drop(&u->g[b]);
+    memset(u->g, 0, (size_t)u->blocks * sizeof *u->g);
+    k = parted(u, bytes, cost);
+  } else if (ok && merged(u) == 0) {
+    nx_cpu_job(u->blocks, bytes, cost / 8, merged_units, u);
     const groups *g = &u->g[0];
     k = g->k;
     /* An output of no elements may have no memory, and memcpy takes no null
@@ -706,8 +759,7 @@ static int64_t numbered(numbering *u, int64_t bytes, double cost) {
       memcpy(u->first_out, g->first, (size_t)kept * sizeof *g->first);
       memcpy(u->counts_out, g->count, (size_t)kept * sizeof *g->count);
     }
-  } else if (ok)
-    k = merged(u, bytes, cost);
+  }
   freed(u, u->g == NULL ? 0 : tables);
   return k;
 }
@@ -765,8 +817,11 @@ value nx_cpu_unique(value vids, value vfirst, value vcounts, value vcount,
     int64_t threads = nx_cpu_threads(bytes, cost);
     int64_t most = n / BLOCK_ROWS;
     u.blocks = (int)(threads < most ? threads : most < 1 ? 1 : most);
-    /* Four partitions a block, at most 256. */
-    while (u.blocks > 1 && (1 << u.pb) < 4 * u.blocks && u.pb < 8) u.pb++;
+    /* Four partitions a block at least, PART_ROWS rows a partition at
+       most, if no more than 2^16. */
+    while (((1 << u.pb) < 4 * u.blocks || ((int64_t)PART_ROWS << u.pb) < n) &&
+           u.pb < 16)
+      u.pb++;
     k = numbered(&u, bytes, cost);
   }
   if (k < 0) {
