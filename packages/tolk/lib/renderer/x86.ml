@@ -580,6 +580,21 @@ module Make () : S = struct
     vex ~map:m0f3a "vinserti128" 0x38
       [ V (256, Reg); V (256, Vvvv); V (128, Rm); imm8 ]
 
+  (* [d, at, a]: each 32 bits of [d] are those of [a] whose place [at] holds. *)
+  let vpermd =
+    reading 256
+      (vex ~map:m0f38 "vpermd" 0x36
+         [ V (256, Reg); V (256, Vvvv); V (256, Rm) ])
+
+  let vpermq =
+    reading 256
+      (vex ~map:m0f3a ~w:true "vpermq" 0x00 [ V (256, Reg); V (256, Rm); imm8 ])
+
+  (* [d, a, b]: each 32 bits of [d] are those of [b] where the immediate's bit
+     is set and of [a] elsewhere. *)
+  let vpblendd =
+    reading 256 (vex ~map:m0f3a "vpblendd" 0x02 (rvm 256 @ [ imm8 ]))
+
   (* The instructions below act on each 16 bytes apart. *)
   let unpack mnemonic opcodes =
     let pair = function 8 -> "bw" | 16 -> "wd" | 32 -> "dq" | _ -> "qdq" in
@@ -635,6 +650,7 @@ module Make () : S = struct
         all [ vpinsr ];
         [ vmovhps ];
         [ vpsrldq; vextracti128; vinserti128 ];
+        [ vpermd; vpermq; vpblendd ];
       ]
 
   (* Arguments *)
@@ -1346,6 +1362,45 @@ module Make () : S = struct
   let fill dt w x =
     ins dt (of_width w load_broadcast) (operands (address (nth x 0)))
 
+  (* The lanes [places] of 32 or 64 bits of [v], in a whole register. A place
+     that is [None] may hold any. *)
+  let permute dt w v places =
+    let stays i = Option.fold ~none:true ~some:(Int.equal i) in
+    let given = List.map (Option.value ~default:0) places in
+    if List.for_all Fun.id (List.mapi stays places) then v
+    else if w = 64 then ins dt vpermq [ v; picks given ]
+    else ins dt vpermd [ table dt 32 (List.map Int64.of_int given); v ]
+
+  (* The vector each of [lanes], of [w] bits, is a lane of, if they fill a
+     register that a permutation gives. *)
+  let permuted_from w lanes =
+    let source = function Lane (v, _) -> Some v | _ -> None in
+    let sources = List.filter_map source lanes in
+    if w < 32 || w * List.length sources < 8 * vector_bytes then [] else sources
+
+  (* The vector of [lanes] that fills a register, where they are one vector's,
+     or two's, each permuted and the two blended. *)
+  let permuted dt w lanes =
+    let sources = permuted_from w lanes in
+    let of_ v =
+      let place = function Lane (v', k) when v' == v -> Some k | _ -> None in
+      permute dt w v (List.map place lanes)
+    in
+    (* Two halves of one vector each are joined with no blend. *)
+    let one_each (a, b) vs =
+      let half = List.length vs / 2 in
+      List.for_all (( == ) a) (List.take half vs)
+      && List.for_all (( == ) b) (List.drop half vs)
+    in
+    match Ops.dedup_nodes sources with
+    | [ v ] -> Some (of_ v)
+    | [ a; b ] when not (one_each (a, b) sources) ->
+        let all = (1 lsl (w / 32)) - 1 in
+        let chosen i v = if v == b then all lsl (i * w / 32) else 0 in
+        let places = List.fold_left ( lor ) 0 (List.mapi chosen sources) in
+        Some (ins dt vpblendd [ of_ a; of_ b; imm places ])
+    | _ -> None
+
   (* [gather dt w lanes] is the vector of [lanes], of [w] bits each: what one
      instruction gives, or else the first half and the rest, each gathered,
      joined. [anew] is whether an address may be loaded from again: the elements
@@ -1391,14 +1446,25 @@ module Make () : S = struct
         | Some (v, k), _ -> past dt (k * w) v
         | None, Some pairs -> gather dt (2 * w) pairs
         | None, None -> (
-            match (zipped dt w lanes, shuffled dt w lanes) with
-            | Some pairs, _ -> gather dt (2 * w) pairs
-            | None, Some u -> u
-            | None, None ->
-                let first = below n in
-                join dt (first * w)
-                  (gather dt w (List.take first lanes))
-                  (gather dt w (List.drop first lanes))))
+            let halves () =
+              let first = below n in
+              join dt (first * w)
+                (gather dt w (List.take first lanes))
+                (gather dt w (List.drop first lanes))
+            in
+            let zipped dt w lanes =
+              Option.map (gather dt (2 * w)) (zipped dt w lanes)
+            in
+            (* A permutation of one vector's lanes is one instruction, where the
+               halves of a zip take one each and one to join them. *)
+            let ways =
+              match Ops.dedup_nodes (permuted_from w lanes) with
+              | [ _ ] -> [ shuffled; permuted ]
+              | _ -> [ zipped; shuffled; permuted ]
+            in
+            match List.find_map (fun way -> way dt w lanes) ways with
+            | Some u -> u
+            | None -> halves ()))
 
   (* The vector of [lanes] where one instruction gives it from one or two
      vectors. Those on 32 bytes act on each 16 alike. *)

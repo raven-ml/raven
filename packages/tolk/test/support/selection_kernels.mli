@@ -91,8 +91,8 @@ val held : Dtype.t -> int
 
 val patterns : Dtype.t -> arrangement list
 (** [patterns dt] is the arrangements that kernels have: a run, one lane in
-    each, every other one, two vectors' lanes in turn, and the halves or pairs
-    of two. *)
+    each, every other one, two vectors' lanes in turn, the halves or pairs of
+    two, and lanes of two in no order. *)
 
 val gathers : ?n:int -> arrangement -> Ops.t
 (** [gathers ~n a] is the kernel that stores the opposite of each lane of [a] in

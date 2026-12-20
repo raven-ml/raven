@@ -423,8 +423,8 @@ let held dt = 32 / Dtype.itemsize dt
 let elements slot dt n = Ops.v Shrink ~src:[ buffer slot n dt; i32 0; i32 n ]
 
 (* The ways a vector is made of others that kernels have: a run, one lane in
-   each, every other one, two vectors' lanes in turn, and the halves or pairs of
-   two. *)
+   each, every other one, two vectors' lanes in turn, the halves or pairs of
+   two, and lanes of two in no order. *)
 let patterns dt =
   let n = held dt in
   let lanes n f = { dt; lanes = List.init n f; whole = true } in
@@ -456,6 +456,8 @@ let patterns dt =
         let k = i - within i in
         if 2 * k < half then First (within i + ((k + 1) mod half))
         else Second (within i + k));
+    lanes n (fun i ->
+        if i mod 4 < 2 then First (n - 1 - i) else Second (3 * i mod n));
     lanes n (fun i -> if i mod 2 = 0 then First i else Constant i);
     lanes n (fun i -> Constant i);
     { (lanes n (fun _ -> First 0)) with whole = false };
