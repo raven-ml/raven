@@ -97,7 +97,8 @@ let compiles d =
       | Some answer -> answer
       | None ->
           let answer =
-            match Renderer.Compiler.compile r.compiler "" with
+            (* A blank line, since comgr refuses a source of no bytes. *)
+            match Renderer.Compiler.compile r.compiler "\n" with
             | (_ : string) -> Ok ()
             | exception (Renderer.Compiler.Compile_error why | Failure why) ->
                 Error why

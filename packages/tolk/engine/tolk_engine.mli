@@ -63,7 +63,7 @@ val renderer : Rig.t -> Renderer.t
 
 val compiles : Rig.t -> (unit, string) result
 (** [compiles d] is [Ok ()] if {!renderer}[ d] writes instructions
-    ({!Tolk.Renderer.t.isa}) or its compiler compiles an empty source on this
+    ({!Tolk.Renderer.t.isa}) or its compiler compiles a blank source on this
     machine, and [Error why] otherwise. [why] is the reason {!target} gives in
     {!Tolk.Device.Uncomputable}, the message of {!renderer}'s [Failure], as
     where the compiler's library is missing, or the compiler's message, as where

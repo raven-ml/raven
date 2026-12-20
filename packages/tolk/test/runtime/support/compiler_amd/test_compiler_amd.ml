@@ -332,7 +332,7 @@ let hip_tests =
           | _ -> fail "code generation assembled an unknown instruction"
           | exception Compiler.Compile_error msg ->
               in_order
-                ~subs:[ "compile failed"; "cannot compile inline asm" ]
+                ~subs:[ "compile failed"; "v_not_an_instruction" ]
                 msg);
       cases "a source comgr rejects raises Compile_error"
         ~id:(Printf.sprintf "%S")
