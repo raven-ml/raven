@@ -743,12 +743,13 @@ value nx_cpu_sort(value vaxis, value vdescending, value vv, value vp,
   double cost = (two_keys ? COMPLEX_CALL_COST : CALL_COST) * (double)bytes;
   int released = nx_cpu_release(cost, 3, a);
   int64_t workers = nx_cpu_threads(bytes, cost);
-  /* One long slice sorts on the job's threads, a block of its items each;
-     a complex128's two keys, a sub-byte slice, whose blocks would read
-     their elements by byte, and keeping a few, stay on one. */
+  /* One long slice sorts on the job's threads in blocks of its items, more
+     blocks than threads (nx_cpu_blocks); a complex128's two keys, a
+     sub-byte slice, whose blocks would read their elements by byte, and
+     keeping a few, stay on one. */
   if (slices == 1 && workers > 1 && s.n >= LONG && dt != NX_COMPLEX128 &&
       s.bits >= 8 && !few(&s) && s.n <= UINT32_MAX) {
-    int e = sort_long(&s, workers, bytes, cost);
+    int e = sort_long(&s, nx_cpu_blocks(s.n, BUCKET), bytes, cost);
     nx_cpu_reacquire(released);
     nx_done(3, a);
     if (e) caml_raise_out_of_memory();

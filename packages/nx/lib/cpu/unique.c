@@ -20,8 +20,9 @@
    key's place in that range, as a mixed-radix number of the columns'
    offsets from their least.
 
-   On several threads, each takes a block of consecutive rows and numbers
-   its keys on its own, up to a key in FEW of its rows. Where no block holds
+   On several threads, the threads claim blocks of consecutive rows, more
+   blocks than threads (nx_cpu_blocks), and each block's keys are numbered
+   on their own, up to a key in FEW of its rows. Where no block holds
    more, the keys are few: the first block's table takes the other blocks'
    groups as rows of their keys, block by block, so that a key new to it
    takes the next number in order of first appearance, and a pass maps each
@@ -817,8 +818,7 @@ value nx_cpu_unique(value vids, value vfirst, value vcounts, value vcount,
     }
   } else {
     int64_t threads = nx_cpu_threads(bytes, cost);
-    int64_t most = n / BLOCK_ROWS;
-    u.blocks = (int)(threads < most ? threads : most < 1 ? 1 : most);
+    u.blocks = threads > 1 ? (int)nx_cpu_blocks(n, BLOCK_ROWS) : 1;
     /* Four partitions a thread at least, PART_ROWS rows a partition at
        most, if no more than 2^16. */
     while (((1 << u.pb) < 4 * threads || ((int64_t)PART_ROWS << u.pb) < n) &&

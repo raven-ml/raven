@@ -90,6 +90,21 @@ void nx_cpu_job(int64_t total, int64_t bytes, double cost, rig_pool_body body,
   run(total, threads, (int64_t)threads * NX_CPU_CHUNKS, body, ctx);
 }
 
+/* A job of blocks takes up to BLOCKS a core. A job of one block a thread
+   runs as long as its slowest core's block: on mochi, whose efficiency cores
+   number a hash table's rows at a third of its performance cores' speed
+   under load, a million rows' float32 sort took 1.37 ms in 14 blocks and
+   1.12 in 28, unique of 10K keys 2.29 and 2.01. At 4 a core a block's own
+   work, a table over its keys, outgrew the gain: unique of 1000 float16
+   keys took 0.35, 0.36 and 0.41 ms (load 5.5, 2026-12-20). */
+#define BLOCKS 2
+
+int64_t nx_cpu_blocks(int64_t n, int64_t least) {
+  int64_t most = (int64_t)BLOCKS * rig_pool_cores();
+  int64_t b = n / (least > 0 ? least : 1);
+  return b < 1 ? 1 : b > most ? most : b;
+}
+
 /* A long job takes a chunk per CHUNK_STARTS threads' bytes of cost, so that
    its end waits for a short one. On mochi, a Core Ultra 5 235, whose
    efficiency cores run a product at 0.6 of its performance cores' speed,

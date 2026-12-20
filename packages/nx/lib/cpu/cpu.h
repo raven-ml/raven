@@ -625,6 +625,11 @@ int nx_cpu_threads_at(int64_t bytes, double cost, double thread_bytes);
 int64_t nx_cpu_chunks_at(int64_t bytes, double cost, double thread_bytes,
                          int least);
 
+/* The blocks of [n] items, [least] a block at the fewest, that a job whose
+   unit is a block cuts them into: NX_CPU_BLOCKS a core at most, whatever
+   threads it runs on, so that a faster core claims more of them (job.c). */
+int64_t nx_cpu_blocks(int64_t n, int64_t least);
+
 /* Boxes (copy.c) */
 
 /* A box: [extent[0]] planes of [extent[1]] rows of [extent[2]] elements, in
