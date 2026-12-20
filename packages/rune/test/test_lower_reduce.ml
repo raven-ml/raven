@@ -2697,9 +2697,7 @@ let moments_overflow () =
    or AVX-512's, the unit loads less than with AVX2's 16, while the segmented
    forms, whose rows share no tile, load the same. *)
 
-let avx2 =
-  lazy
-    (Result.get_ok (Tolk.Helpers.Target.of_string "CPU:CLANG:x86_64,x86-64-v3"))
+let avx2 = lazy (Lowered.target "CPU:CLANG:x86_64,x86-64-v3")
 
 type form = Plain | Rows_of | Contracting_of
 
@@ -2958,7 +2956,7 @@ let sum_of_products_from dt t d () =
     | [ q; k; v ] -> Nx.add (Nx.add q k) v
     | _ -> assert false
 
-let sm_89 = Result.get_ok (Tolk.Helpers.Target.of_string "CUDA:CUDA:sm_89")
+let sm_89 = Lowered.target "CUDA:CUDA:sm_89"
 let sm_89_cores = Tolk.Heuristic.cores (Tolk.Cstyle.without_compiler sm_89)
 
 (* [apart f] checks that [f] kept apart as sm_89's cores keep it computes the

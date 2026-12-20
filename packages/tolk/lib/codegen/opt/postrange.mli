@@ -67,9 +67,6 @@ module Scheduler : sig
   val full_shape : t -> Ops.sint list
   (** [full_shape k] is the size of each of [k]'s axes, simplified. *)
 
-  val axis_types : t -> Ops.Axis_type.t list
-  (** [axis_types k] is the role of each of [k]'s axes. *)
-
   val reduce_ranges : t -> Ops.t list
   (** [reduce_ranges k] is the ranges [k]'s reductions close, each once. *)
 
@@ -176,28 +173,6 @@ module Scheduler : sig
       inside and that take threads ({!threadless}), if [k]'s renderer has local
       indices. *)
 
-  val shift_to :
-    ?top:bool ->
-    ?new_rng:Ops.t ->
-    t ->
-    Ops.t ->
-    int ->
-    Opt.target ->
-    Ops.t * Ops.t
-  (** [shift_to k r amount target] splits the axis [r] into [(r', s)]: [r'] of
-      [r]'s size divided by [amount], and [s], of size [amount] and [target]'s
-      role, a new range numbered after every range of [k]'s kernel unless
-      [new_rng] is given. [r] becomes [r' * amount + s], or [s * size r' + r']
-      if [top] (default [false]), and the ranges reductions and ends close stay
-      flat.
-
-      Raises [Invalid_argument] if [amount] is not greater than [1], if [r]'s
-      role is not among [split_targets target], if [r]'s trips are not known at
-      launch ({!Ops.known_at_launch}), if [target] is {!Opt.Upcast} and [r]
-      takes no lanes ({!read_by_bounds}, {!read_by_opaque},
-      {!section-rewriting}), or {!Opt.Local} and [r] takes no threads
-      ({!threadless}), or if [amount] does not divide [r]'s size. *)
-
   val cut : t -> Ops.t -> lanes:int -> vectors:int -> unit
   (** [cut k r ~lanes ~vectors] runs the output axis [r] of [k], of a constant
       size, in blocks of [vectors] vectors of [lanes] lanes: a block is a loop
@@ -216,9 +191,12 @@ module Scheduler : sig
 
   val apply_opt : t -> Opt.t -> (Ops.t list, string Lazy.t) result
   (** [apply_opt k opt] applies [opt] to [k], records it among [k]'s applied
-      optimisations, and is [Ok] the axes it made: a split's [[r'; s]]
-      ({!shift_to}), a pad's grown axis, a tensor core's three axes [N], [M] and
-      [K], and [[]] for a swap.
+      optimisations, and is [Ok] the axes it made: a pad's grown axis, a tensor
+      core's three axes [N], [M] and [K], [[]] for a swap, and for a split of an
+      axis [r], [[r'; s]]: [r'] of [r]'s size divided by the amount, and [s], of
+      the amount's size and the target's role, numbered after every range of
+      [k]'s kernel. [r] becomes [r' * amount + s], or [s * size r' + r'] from
+      the top. The ranges reductions and ends close stay flat.
 
       A group, a local split of a reduce axis whose reductions no reduce axis
       encloses, also splits by its amount, into the same new axis, an axis of
@@ -241,20 +219,22 @@ module Scheduler : sig
       whose lanes it combines first.
 
       It is [Error] with the reason if [opt] does not apply, leaving [k] as it
-      was. It does not apply when its axis is out of range, a split's target
-      cannot come from its axis's role or its axis's trips are not known at
-      launch ({!Ops.known_at_launch}), as [j < 4 (i + 1)]'s, its axis takes no
-      lanes for an upcast or no threads for a local split
-      ({!section-rewriting}), a split exceeds what the renderer allows
-      ({!unroll_max} lanes of a reduce axis or {!upcast_max} of another, locals
-      only with local indices, the workgroup's shared memory), a local split, a
-      pad of a local axis or a tensor core makes a workgroup of more threads
-      than {!Renderer.t.local_threads_max}, the product of its warp and local
-      axes, each counted at its bound, a local split or a pad of a local axis
-      makes a group add more than {!Chains.chain} threads' partials of a float
-      sum, its own or a sibling's, into one running sum, a pad of a local axis
-      grows the workgroup's shared memory past the renderer's, an upcast of an
-      axis a range's bound reads ({!read_by_bounds}) or an opaque operation
+      was. It does not apply when its axis is out of range, a split's amount is
+      [1] or does not divide its axis, its target cannot come from its axis's
+      role (a global axis splits to any target, a weak one to {!Opt.Local} and
+      {!Opt.Upcast}, a local one to {!Opt.Upcast}, another to none) or its
+      axis's trips are not known at launch ({!Ops.known_at_launch}), as
+      [j < 4 (i + 1)]'s, its axis takes no lanes for an upcast or no threads for
+      a local split ({!section-rewriting}), a split exceeds what the renderer
+      allows ({!unroll_max} lanes of a reduce axis or {!upcast_max} of another,
+      locals only with local indices, the workgroup's shared memory), a local
+      split, a pad of a local axis or a tensor core makes a workgroup of more
+      threads than {!Renderer.t.local_threads_max}, the product of its warp and
+      local axes, each counted at its bound, a local split or a pad of a local
+      axis makes a group add more than {!Chains.chain} threads' partials of a
+      float sum, its own or a sibling's, into one running sum, a pad of a local
+      axis grows the workgroup's shared memory past the renderer's, an upcast of
+      an axis a range's bound reads ({!read_by_bounds}) or an opaque operation
       reads ({!read_by_opaque}), a local split of an axis an opaque operation
       does not read ({!unread_by_opaque}), a local split of a reduce axis where
       a range's bound reads an axis or whose reduction runs inside an unrolled
@@ -275,11 +255,6 @@ module Scheduler : sig
 end
 
 (** {1:opts Optimising} *)
-
-val split_targets : Opt.target -> Ops.Axis_type.t list
-(** [split_targets target] is the roles of the axes a split can move to
-    [target]: global, local and weak axes to {!Opt.Upcast}, global and weak axes
-    to {!Opt.Local}, and global axes to {!Opt.Global}. *)
 
 val fixes_threads : Ops.t -> bool
 (** [fixes_threads u] is [true] iff the node [u] is made for the threads and

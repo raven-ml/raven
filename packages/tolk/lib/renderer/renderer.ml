@@ -27,10 +27,6 @@ module Estimates = struct
   let zero = { ops = Int 0; lds = Int 0; mem = Int 0 }
   let ssimplify_sint = function Int n -> Int n | Sym u -> ssimplify u
 
-  let simplify e =
-    let s = ssimplify_sint in
-    { ops = s e.ops; lds = s e.lds; mem = s e.mem }
-
   (* [without_specials m] is the multiplier [m] with each hardware index at 0: a
      trip count that reads one is taken at index 0, since the multiplier already
      counts the index's size. *)
@@ -62,9 +58,6 @@ module Estimates = struct
       | `Int z -> of_z z
       | v -> Sym (const (v :> Dtype.const))
   end
-
-  let add e o =
-    Exact.{ ops = e.ops + o.ops; lds = e.lds + o.lds; mem = e.mem + o.mem }
 
   (* The storage an access reaches through first sources: a define, or the last
      node, which has no source. *)

@@ -1444,7 +1444,3 @@ let create_linear ?(plan = true) ~cores fn =
     |> Launches.group ~held:(storage_externs fn)
   in
   if plan then Memory.memory_plan_rewrite linear else linear
-
-let create_linear_with_vars ?plan ~cores big_sink =
-  let fn, externs = export big_sink in
-  (bind_externs externs (create_linear ?plan ~cores fn), bindings externs)

@@ -18,7 +18,7 @@ let estimates =
 let counts ops lds mem : Ops.estimates =
   { ops = Int ops; lds = Int lds; mem = Int mem }
 
-let cpu = Result.get_ok (Helpers.Target.of_string "CPU")
+let cpu = Kernel_calls.target_of_string "CPU"
 
 (* Kernels *)
 
@@ -172,140 +172,16 @@ let restating =
         (fun (_, u) -> rejects (fun () -> Renderer.with_storage u Dtype.Uint8));
     ]
 
-(* Estimates.zero and Estimates.add *)
+(* Estimates.zero *)
 
-let add = Renderer.Estimates.add
 let n = Ops.variable "n" (`Int Bigint.one) (`Int (Bigint.of_int 8))
 let at_n value s = Shape.sym_infer s [ ("n", value) ]
 
-(* The integer a count holds where [n] is [v], exactly. *)
-let value_at v : Ops.sint -> Bigint.t = function
-  | Int c -> Bigint.of_int c
-  | Sym u ->
-      Shape.to_z
-        (Ops.substitute ~calls:Skip ~pass:Fixed_point u
-           [ (n, Ops.const (`Int (Bigint.of_int v))) ])
-
-let is_int : Ops.sint -> bool = function Int _ -> true | Sym _ -> false
-
-(* Counts drawn small, from the upper half of the ints, where two of them pass
-   [max_int], as a node of constants past [max_int], or as a node of [n]. *)
-let any_estimates =
-  let open Gen in
-  let count =
-    frequency
-      [
-        (1, map (fun c -> Ops.Int c) (int_range 0 1000));
-        (1, map (fun c -> Ops.Int c) (int_range (max_int / 2) max_int));
-        ( 1,
-          map
-            (fun k ->
-              Ops.Sym
-                (Ops.const (`Int Bigint.(add (of_int max_int) (of_int k)))))
-            (int_range 1 1000) );
-        (1, map (fun k -> Ops.Sym Ops.O.(n * int k)) (int_range 0 3));
-      ]
-  in
-  with_pp Ops.pp_estimates
-    (let+ ops = count and+ lds = count and+ mem = count in
-     ({ ops; lds; mem } : Ops.estimates))
-
-let summed name e0 e1 sum =
-  List.iter
-    (fun v ->
-      equal string
-        ~msg:(Printf.sprintf "%s at n = %d" name v)
-        (Bigint.to_string (Bigint.add (value_at v e0) (value_at v e1)))
-        (Bigint.to_string (value_at v sum)))
-    [ 1; 8 ];
-  let fits = Bigint.fits_int (Bigint.add (value_at 1 e0) (value_at 1 e1)) in
-  satisfies ~msg:name
-    ~claim:"an Int iff both counts are Ints and their sum fits one" sint
-    (fun s -> is_int s = (is_int e0 && is_int e1 && fits))
-    sum
-
-let symbolic_sum () =
-  let e : Ops.estimates = { ops = Sym n; lds = Sym n; mem = Sym n } in
-  let sum = add e e in
-  List.iter
-    (fun (name, s) -> equal int ~msg:name 6 (at_n 3 s))
-    [ ("ops", sum.ops); ("lds", sum.lds); ("mem", sum.mem) ]
-
-let arithmetic_estimates =
-  [
-    group "Estimates.zero"
-      [
-        test "counts nothing" (fun () ->
-            equal estimates (counts 0 0 0) Renderer.Estimates.zero);
-      ];
-    group "Estimates.add"
-      [
-        (* Two Ints pass max_int in a count 1 time in 16, so in one of a case's
-           three counts 1 time in 6: (5/6)^200 = 1e-16. *)
-        prop "sums each count exactly" ~count:200
-          ~examples:[ (counts max_int 0 0, counts 1 0 0) ]
-          (Gen.pair any_estimates any_estimates)
-          (fun ((e0 : Ops.estimates), (e1 : Ops.estimates)) ->
-            let sum = add e0 e1 in
-            let pairs =
-              [ (e0.ops, e1.ops); (e0.lds, e1.lds); (e0.mem, e1.mem) ]
-            in
-            let some p = List.exists p pairs in
-            cover "two Ints past max_int"
-              (some (fun (c0, c1) ->
-                   is_int c0 && is_int c1
-                   && not
-                        (Bigint.fits_int
-                           (Bigint.add (value_at 1 c0) (value_at 1 c1)))));
-            cover "an Int and a node"
-              (some (fun (c0, c1) -> is_int c0 <> is_int c1));
-            cover "two nodes"
-              (some (fun (c0, c1) -> not (is_int c0 || is_int c1)));
-            summed "ops" e0.ops e1.ops sum.ops;
-            summed "lds" e0.lds e1.lds sum.lds;
-            summed "mem" e0.mem e1.mem sum.mem);
-        test "sums symbolic counts" symbolic_sum;
-      ];
-  ]
-
-(* Estimates.simplify *)
-
-let symbolic_estimates =
-  let open Gen in
-  let term =
-    let+ k = int_range (-3) 3 in
-    Ops.O.(n * int k)
-  in
-  with_pp Ops.pp_estimates
-    (let+ a = term and+ b = term and+ c = int_range 0 5 in
-     let count = Ops.Sym Ops.O.(a + b + int c) in
-     ({ ops = count; lds = count; mem = Int c } : Ops.estimates))
-
-let at_every_n (e : Ops.estimates) =
-  List.init 8 (fun i ->
-      let v s =
-        match (s : Ops.sint) with Int c -> c | Sym _ -> at_n (i + 1) s
-      in
-      (v e.ops, v e.lds, v e.mem))
-
-let simplification =
-  group "Estimates.simplify"
+let zero =
+  group "Estimates.zero"
     [
-      cases "gives an integer for a count of constants" ~id:fst
-        [
-          ("integers", (counts 1 2 3, counts 1 2 3));
-          ( "sums of constants",
-            let five = Ops.Sym Ops.O.(Ops.int 2 + Ops.int 3) in
-            ( ({ ops = five; lds = five; mem = five } : Ops.estimates),
-              counts 5 5 5 ) );
-        ]
-        (fun (_, (e, expected)) ->
-          equal estimates expected (Renderer.Estimates.simplify e));
-      prop "keeps the value of each count" symbolic_estimates (fun e ->
-          equal
-            (list (triple int int int))
-            (at_every_n e)
-            (at_every_n (Renderer.Estimates.simplify e)));
+      test "counts nothing" (fun () ->
+          equal estimates (counts 0 0 0) Renderer.Estimates.zero);
     ]
 
 (* Estimates.of_uops of hand-written kernels *)
@@ -1445,7 +1321,7 @@ let defaults =
     ("compiler", "src, no cachekey");
   ]
 
-let sm_80 = Result.get_ok (Helpers.Target.of_string "CUDA::sm_80")
+let sm_80 = Kernel_calls.target_of_string "CUDA::sm_80"
 
 let doubled =
   Ops.Pattern_matcher.v (fun () ->
@@ -1626,7 +1502,5 @@ let supported =
 let () =
   exit
     (run "Tolk.Renderer"
-       ((restating :: arithmetic_estimates)
-       @ [ simplification; estimating ]
-       @ compilers @ [ iter_sig; layout ] @ renderers
-       @ [ cores_taken; supported ]))
+       ([ restating; zero ] @ [ estimating ] @ compilers @ [ iter_sig; layout ]
+      @ renderers @ [ cores_taken; supported ]))

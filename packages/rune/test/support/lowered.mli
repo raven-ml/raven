@@ -9,6 +9,12 @@
     cannot compile ({!Tolk_engine.compiles}), as where Clang is missing or rig
     links no host code. *)
 
+val target : string -> Tolk.Helpers.Target.t
+(** [target s] is the target written [DEVICE:RENDERER:ARCH], as
+    ["CUDA:CUDA:sm_89"].
+
+    Raises [Invalid_argument] if [s] is not. *)
+
 val run :
   ?cores:(string * Tolk.Heuristic.cores) list ->
   (unit -> ('v, 's, 'd) Nx.t) ->
@@ -17,14 +23,13 @@ val run :
     operation [f] applies ({!Rune.Lower.op}) into one tolk graph, compiled and
     run on the host. A value [f] did not compute is bound as storage that holds
     its elements, read through its layout where it is a view of an array's
-    storage, and once however many operations read it, as a compiled call
-    binds each argument and capture once. [cores] are what the schedule takes
-    each device's kernels to be ({!Tolk.Schedule.create_linear_with_vars}), by
-    default the host's own
-    ({!Tolk.Heuristic.val-cores} of its renderer): given others for ["CPU"], the
-    host's schedule keeps apart the products their tensor cores take, and
-    computes where they are read the values it would where points run at once,
-    though its kernels run without them.
+    storage, and once however many operations read it, as a compiled call binds
+    each argument and capture once. [cores] are what the schedule takes each
+    device's kernels to be ({!Tolk.Schedule.create_linear}), by default the
+    host's own ({!Tolk.Heuristic.val-cores} of its renderer): given others for
+    ["CPU"], the host's schedule keeps apart the products their tensor cores
+    take, and computes where they are read the values it would where points run
+    at once, though its kernels run without them.
 
     The graph is compiled once: a graph equal to one {!run} compiled before,
     under the same settings ({!Tolk.Setting.shaping}), but for its storage, runs

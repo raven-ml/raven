@@ -48,7 +48,7 @@ let target = Testable.make ~pp:Helpers.Target.pp ~equal:( = )
 
 let host_target renderer arch fields =
   let arch = String.concat "," (arch :: fields) in
-  Result.get_ok (Helpers.Target.of_string ("CPU:" ^ renderer ^ ":" ^ arch))
+  Kernel_calls.target_of_string ("CPU:" ^ renderer ^ ":" ^ arch)
 
 (* The processor and the features that the host's arch names. *)
 let host_processor () =
@@ -329,7 +329,7 @@ let runs_on_made_storage () =
     Ops.v Op.Linear
       ~src:
         [
-          Shape.store_call made (param 1 8);
+          Kernel_calls.copy_call made (param 1 8);
           Ops.call (Lazy.force shifted_axpy) [ param 0 4; made; param 2 4 ];
         ]
   in
@@ -785,7 +785,7 @@ let expected ?(vars = []) big storage =
       after)
 
 let schedule ?(devices = devices) big =
-  let linear, vars = Schedule.create_linear_with_vars ~cores:Cores.host big in
+  let linear, vars = Realized.create_linear_with_vars ~cores:Cores.host big in
   (compile ~devices linear, vars)
 
 let linked ?(devices = devices) big =
@@ -927,8 +927,9 @@ let custom_kernels_of_one_name ?(devices = devices) ~n (k1, k2) () =
   in
   let (o1, s1), (o2, s2) = (out k1, out k2) in
   let big = Ops.sink [ s1; s2 ] in
-  let calls = Ops.src (fst (Schedule.create_linear_with_vars
-                              ~cores:Cores.host big)) in
+  let calls =
+    Ops.src (fst (Realized.create_linear_with_vars ~cores:Cores.host big))
+  in
   equal int ~msg:"launches" 1 (List.length calls);
   let s, vars, storage = linked ~devices big in
   equal
@@ -967,8 +968,9 @@ let custom_kernel_beside_one_by_name ?(devices = devices) () =
       [ Ops.store o2 Ops.O.(a + Shape.reshape (Ops.cast bound Int32) [ Int 1 ]) ]
   in
   let big = Ops.sink [ s1; s2 ] in
-  let calls = Ops.src (fst (Schedule.create_linear_with_vars
-                              ~cores:Cores.host big)) in
+  let calls =
+    Ops.src (fst (Realized.create_linear_with_vars ~cores:Cores.host big))
+  in
   equal int ~msg:"kernels" 1 (List.length calls);
   let s, vars, storage = linked ~devices big in
   equal (list (pair string int)) ~msg:"the run's variables" [ ("k", 3) ] vars;
@@ -1407,7 +1409,7 @@ let parameterized ?(devices = devices) ?(unbind = false) name =
         if Ops.op n = Buffer then Some (n, Ops.replace ~op:Param n) else None)
       (Ops.toposort ~calls:Skip big)
   in
-  let linear, vars = Schedule.create_linear_with_vars ~cores:Cores.host big in
+  let linear, vars = Realized.create_linear_with_vars ~cores:Cores.host big in
   let unbound =
     if not unbind then []
     else
@@ -1534,7 +1536,7 @@ let scans_with_a_carry () =
     Ops.end_ (Ops.call ~precompile:true body [ c; row xs; row ys ]) [ r ]
   in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host
+    Realized.create_linear_with_vars ~cores:Cores.host
       (Ops.sink [ Ops.after c [ e ]; Ops.after ys [ e ] ])
   in
   let compiled = compile ~devices linear in
@@ -1581,7 +1583,7 @@ let carried ?(devices = devices) d updates =
   let r = Ops.range ~axis_type:Loop (Int n) [ 100 ] in
   let e = Ops.end_ (Ops.call ~precompile:true body cs) [ r ] in
   let linear, vars =
-    Schedule.create_linear_with_vars ~cores:Cores.host
+    Realized.create_linear_with_vars ~cores:Cores.host
       (Ops.sink (List.map (fun c -> Ops.after c [ e ]) cs))
   in
   let calls = calls_in_loop linear in
@@ -1656,7 +1658,7 @@ let stores_bound_apart ?(devices = devices) d () =
   let e = Ops.end_ (Ops.call ~precompile:true body bufs) [ r ] in
   let outs = [ List.nth bufs 0; List.nth bufs 1 ] in
   let linear, vars =
-    Schedule.create_linear_with_vars ~cores:Cores.host
+    Realized.create_linear_with_vars ~cores:Cores.host
       (Ops.sink (List.map (fun b -> Ops.after b [ e ]) outs))
   in
   equal int ~msg:"calls a trip" 1 (calls_in_loop linear);
@@ -1711,7 +1713,7 @@ let custom_kernel_closes_in_loop ?(devices = devices) ~closure d () =
   let e = Ops.end_ (Ops.call ~precompile:true body bufs) [ r ] in
   let outs = [ List.nth bufs 0; List.nth bufs 1 ] in
   let linear, vars =
-    Schedule.create_linear_with_vars ~cores:Cores.host
+    Realized.create_linear_with_vars ~cores:Cores.host
       (Ops.sink (List.map (fun b -> Ops.after b [ e ]) outs))
   in
   equal int ~msg:"calls a trip" 1 (calls_in_loop linear);
@@ -1739,7 +1741,7 @@ let copies_into_rows () =
   in
   let value = Ops.copy_to_device (Shape.reshape src [ Int 2; Int 8 ]) "CPU:1" in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host
+    Realized.create_linear_with_vars ~cores:Cores.host
       (Ops.sink [ Ops.after dst [ Ops.store rows value ] ])
   in
   let before = Array.init 64 (fun i -> -.Float.of_int i) in
@@ -1759,7 +1761,7 @@ let copies_into_rows () =
    the schedule makes, which no run binds. *)
 let flag_from d f linear =
   let init = Ops.new_buffer d 1 Bool in
-  (init, Ops.v Op.Linear ~src:(Shape.store_call f init :: Ops.src linear))
+  (init, Ops.v Op.Linear ~src:(Kernel_calls.copy_call f init :: Ops.src linear))
 
 (* A loop of at most [max] trips on the device [d] around a call that adds one
    to a carry [c], from zero, stores the carry it read into its row of [ys], 16
@@ -1794,7 +1796,7 @@ let flag_loop ?(devices = devices) d (limit, max) =
       ~loop:r ~cond:f
   in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host
+    Realized.create_linear_with_vars ~cores:Cores.host
       (Ops.sink [ Ops.after c [ e ]; Ops.after f [ e ]; Ops.after ys [ e ] ])
   in
   let init, linear = flag_from d f linear in
@@ -1987,11 +1989,11 @@ let loops_across_devices ~devices ~flag gpu (limit, max) =
                ~src:
                  [
                    Ops.call inc [ t; c ];
-                   Shape.store_call t' t;
+                   Kernel_calls.copy_call t' t;
                    Ops.call twice [ c'; t' ];
                    flag_call;
                    Ops.call copy [ row; t' ];
-                   Shape.store_call c c';
+                   Kernel_calls.copy_call c c';
                  ])
             ~loop:r ~cond:f;
         ]
@@ -2074,8 +2076,8 @@ let refuses_a_view_as_flag () =
                (String.split_on_char ' ' m)
       | _ -> false)
     (fun () ->
-      Schedule.create_linear_with_vars
-        ~cores:Cores.host (Ops.sink [ Ops.after c [ e ] ]))
+      Realized.create_linear_with_vars ~cores:Cores.host
+        (Ops.sink [ Ops.after c [ e ] ]))
 
 let loops_on_the_host =
   prop "a loop runs its call while its flag holds, at most its trips"
@@ -2126,7 +2128,7 @@ let trip_loop ?(devices = devices) ?limit ?(axis = 100) d n arg =
     | Some _ -> Ops.backedge call ~loop:r ~cond:f
   in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host
+    Realized.create_linear_with_vars ~cores:Cores.host
       (Ops.sink [ Ops.after ys [ e ]; Ops.after f [ e ] ])
   in
   let init, linear = flag_from d f linear in
@@ -2518,8 +2520,8 @@ let reads_mixed_scalars ?(devices = devices) d () =
       ((y :: List.map (fun (_, v, _) -> v) scalars) @ [ x ])
   in
   let linear, _ =
-    Schedule.create_linear_with_vars
-      ~cores:Cores.host (Ops.sink [ Ops.after y [ call ] ])
+    Realized.create_linear_with_vars ~cores:Cores.host
+      (Ops.sink [ Ops.after y [ call ] ])
   in
   let compiled = compile ~devices linear in
   let on = devices d in
@@ -2744,7 +2746,7 @@ let refuses_a_wide_unsigned_offset () =
   let copies =
     Engine.link ~devices
       ~bound:[ (src, Run.buffer host Uint8 bytes); (dst, copied) ]
-      (compile (Ops.v Op.Linear ~src:[ Shape.store_call dst window ]))
+      (compile (Ops.v Op.Linear ~src:[ Kernel_calls.copy_call dst window ]))
   in
   let copy v () = Engine.run ~vars:[ ("small", v) ] copies [||] in
   copy 3 ();
@@ -2935,8 +2937,8 @@ let reads_many_buffers ?(devices = devices) d () =
   let xs = List.init n (fun _ -> Ops.new_buffer d 1 Int64) in
   let call = Ops.call ~precompile:true body (y :: xs) in
   let linear, _ =
-    Schedule.create_linear_with_vars
-      ~cores:Cores.host (Ops.sink [ Ops.after y [ call ] ])
+    Realized.create_linear_with_vars ~cores:Cores.host
+      (Ops.sink [ Ops.after y [ call ] ])
   in
   let compiled = compile ~devices linear in
   let on = devices d in
@@ -2988,7 +2990,7 @@ let replays_a_scan =
       [ r' ]
   in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host
+    Realized.create_linear_with_vars ~cores:Cores.host
       (Ops.sink
          [ Ops.after c [ scan ]; Ops.after ys [ scan ]; Ops.after zs [ rows ] ])
   in
@@ -3145,9 +3147,9 @@ let copies_in_order () =
     Ops.v Op.Linear
       ~src:
         [
-          Shape.store_call out device_side;
-          Shape.store_call device_side fresh;
-          Shape.store_call out device_side;
+          Kernel_calls.copy_call out device_side;
+          Kernel_calls.copy_call device_side fresh;
+          Kernel_calls.copy_call out device_side;
         ]
   in
   let compiled = compile ~devices linear in
@@ -3184,7 +3186,7 @@ let copies_moving_rows ?(devices = devices) src_device dst_device () =
   in
   let linear =
     Ops.v Op.Linear
-      ~src:[ Ops.end_ (Shape.store_call (row dst) (row src)) [ r ] ]
+      ~src:[ Ops.end_ (Kernel_calls.copy_call (row dst) (row src)) [ r ] ]
   in
   let compiled = compile ~devices linear in
   let dst_buffer = Run.buffer (devices dst_device) Uint8 (bytes 0) in
@@ -3221,8 +3223,8 @@ let moves_rows_into_storage ?(devices = devices) () =
     Ops.v Op.Linear
       ~src:
         [
-          Ops.end_ (Shape.store_call (row made) (row src)) [ r ];
-          Shape.store_call out made;
+          Ops.end_ (Kernel_calls.copy_call (row made) (row src)) [ r ];
+          Kernel_calls.copy_call out made;
         ]
   in
   let compiled = compile ~devices linear in
@@ -3262,8 +3264,9 @@ let gathered_store device =
    it, and is otherwise untouched. *)
 let stores_through_a_gather ?(devices = devices) device targets () =
   let big = gathered_store device in
-  let calls = Ops.src (fst (Schedule.create_linear_with_vars
-                              ~cores:Cores.host big)) in
+  let calls =
+    Ops.src (fst (Realized.create_linear_with_vars ~cores:Cores.host big))
+  in
   equal ~msg:"kernels" int 1 (List.length calls);
   let s, vars, storage = linked ~devices big in
   let of_size n = List.find (fun st -> Shape.max_numel st.node = n) storage in
@@ -3312,8 +3315,9 @@ let valid_slot_store =
     "a store through a shrink whose bounds carry a validity is refused, its \
      size holding Invalid" (fun () ->
       raises_match (Exn.invalid_arg ~sub:"Invalid, which is no number")
-        (fun () -> Schedule.create_linear_with_vars
-                     ~cores:Cores.host (store_at_valid_slot "CPU")))
+        (fun () ->
+          Realized.create_linear_with_vars ~cores:Cores.host
+            (store_at_valid_slot "CPU")))
 
 (* Aranges past 2^31 elements: [(n, start, step, dtype, first)] reads the
    elements [first] to [first + 2] of an arange of [n] elements from [start] by
@@ -3348,7 +3352,7 @@ let arange_window ?(devices = devices) device (n, start, step, dtype, first) =
   let out = Ops.new_buffer device 3 dtype' in
   let view = Shape.shrink u [ Some (Int first, Int (first + 3)) ] in
   let big = Ops.sink [ Ops.after out [ Ops.store out view ] ] in
-  let linear, _ = Schedule.create_linear_with_vars ~cores:Cores.host big in
+  let linear, _ = Realized.create_linear_with_vars ~cores:Cores.host big in
   equal ~msg:"kernels" int 1 (List.length (Ops.src linear));
   List.iter
     (fun b ->
@@ -3593,8 +3597,9 @@ let refusals =
           Engine.link ~devices (Ops.int 1));
       link_refuses "a schedule whose kernels are not compiled" (fun () ->
           Engine.link ~devices
-            (fst (Schedule.create_linear_with_vars
-                    ~cores:Cores.host (program "add"))));
+            (fst
+               (Realized.create_linear_with_vars ~cores:Cores.host
+                  (program "add"))));
       link_refuses "storage bound to a buffer of another device"
         (with_bound 4 (fun _ -> floats_on "CPU:1" 16));
       link_refuses "storage bound to fewer bytes than it holds"
@@ -3669,7 +3674,7 @@ let accumulating ?(devices = devices) d =
   let k1 = Shape.reshape (Ops.cast k Uint8) [ Int 1 ] in
   let added = Ops.O.(x + (inc * k1)) in
   let big = Ops.sink [ Ops.after x [ Ops.store x added ] ] in
-  let linear, _ = Schedule.create_linear_with_vars ~cores:Cores.host big in
+  let linear, _ = Realized.create_linear_with_vars ~cores:Cores.host big in
   let linear =
     Ops.substitute ~calls:Skip ~pass:Fixed_point linear
       [ (inc, Shape.param ~shape:[ Ops.Int 1 ] ~device:d 0 Uint8) ]
@@ -4033,7 +4038,7 @@ let two_device_schedule steps =
     if from = d then u
     else
       let c = Shape.alloc ~device:two_names.(d) [ Int per_run_size ] Float32 in
-      calls := Shape.store_call c u :: !calls;
+      calls := Kernel_calls.copy_call c u :: !calls;
       c
   in
   let back k = List.nth !nodes (k mod List.length !nodes) in
@@ -4179,7 +4184,7 @@ let run_of_fills n =
     List.init n (fun _ ->
         let y = Ops.new_buffer "CPU" 4 Float32
         and x = Ops.new_buffer "CPU" 4 Float32 in
-        ((y, x), Shape.store_call y x))
+        ((y, x), Kernel_calls.copy_call y x))
   in
   let bound =
     List.concat_map
@@ -5080,7 +5085,7 @@ let kernel_blocks linear =
    the schedule, the blocks of its kernels, and each of the first [n]
    buffers' values after the run. *)
 let run_lanes ~devices d ?(first = fun l -> (Fun.id, l)) sink given n =
-  let linear, vars = Schedule.create_linear_with_vars ~cores:Cores.host sink in
+  let linear, vars = Realized.create_linear_with_vars ~cores:Cores.host sink in
   let bound, linear = first linear in
   let given =
     List.map (fun (b, dt, vs) -> (b, dt, Run.buffer (devices d) dt vs)) given
@@ -6130,7 +6135,7 @@ let runs_tsit5 ?devices d () =
    l], whose [flag]th is its flag, whose run [out] holds. *)
 let schedule_lanes ?ranges ?(flag = 1) ~step ~args ~out () =
   let e = lanes_loop ?ranges ~n:6 ~max:4 ~flag step (fun l _ -> args l) in
-  Schedule.create_linear_with_vars ~cores:Cores.host
+  Realized.create_linear_with_vars ~cores:Cores.host
     (Ops.sink [ Ops.after out [ e ] ])
 
 let host_param slot n dt = Shape.param ~shape:[ Int n ] ~device:"CPU" slot dt
@@ -6376,7 +6381,7 @@ let refuses_a_moving_flag () =
           boolean, and this flag moves with ranges")
     (fun () ->
       ignore
-        (Schedule.create_linear_with_vars ~cores:Cores.host
+        (Realized.create_linear_with_vars ~cores:Cores.host
            (Ops.sink [ Ops.after fs [ e ] ])))
 
 (* The source that the renderer of [(device, renderer, arch)], without a
@@ -6392,7 +6397,7 @@ let lane_source (device, renderer, arch) sink =
       props = "";
     }
   in
-  let linear, _ = Schedule.create_linear_with_vars ~cores:Cores.host sink in
+  let linear, _ = Realized.create_linear_with_vars ~cores:Cores.host sink in
   match Ops.src linear with
   | [ c ] ->
       let prg =

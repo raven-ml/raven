@@ -23,11 +23,7 @@ let goldens names =
   group "builds each recorded graph as its golden states"
     (List.map
        (fun name ->
-         let _, build, minted =
-           List.find (fun (n, _, _) -> String.equal n name) Goldens.all
-         in
-         Golden.graph (name ^ ".golden") (fun () ->
-             if minted then Goldens.minted (build ()) else build ()))
+         Golden.graph (name ^ ".golden") (List.assoc name Goldens.all))
        names)
 
 (* Construction *)
@@ -35,7 +31,7 @@ let goldens names =
 let construction =
   group "construction"
     [
-      goldens [ "stacks"; "reductions"; "constants_like"; "contraction" ];
+      goldens [ "stacks"; "reductions"; "constants_like" ];
       test "consts takes the committed type of its literals" (fun () ->
           equal (list dtype)
             [ Int32; Int64; Float32; Bool ]
@@ -71,9 +67,6 @@ let construction =
             (List.map
                (fun x -> Interpreter.eval ~vars:[ ("a", i x) ] u)
                [ 3; 4 ]));
-      test "contract raises for a range that is not upcast" (fun () ->
-          let r = Ops.range ~axis_type:Weak (Int 2) [ 0 ] in
-          rejects (fun () -> Shape.contract Ops.O.(r + int 1) [ r ]));
     ]
 
 (* Movement *)
@@ -219,7 +212,7 @@ let window u lo k =
   let out = Ops.new_buffer ~slot:0 cpu k (Ops.dtype u) in
   let view = Shape.shrink u [ range lo (lo + k) ] in
   let sink = Ops.sink [ Ops.after out [ Ops.store out view ] ] in
-  let linear, _ = Schedule.create_linear_with_vars ~cores:Cores.host sink in
+  let linear, _ = Realized.create_linear_with_vars ~cores:Cores.host sink in
   equal ~msg:"kernels" int 1 (List.length (Ops.src linear));
   List.iter
     (fun b ->
@@ -733,7 +726,7 @@ let fits_where_every_start_does ((align, phase), (a, p)) =
 let storage =
   group "storage"
     [
-      goldens [ "storage"; "storage_like"; "clones"; "symbolic_storage" ];
+      goldens [ "storage"; "storage_like"; "symbolic_storage" ];
       test "a shape of more than max_int elements raises" (fun () ->
           rejects (fun () ->
               Shape.placeholder ~slot:0 [ 1 lsl 32; 1 lsl 32 ] Float32));
@@ -751,27 +744,8 @@ let storage =
             (param [ 2; 3 ] 1 Float32)
             (stored (param [ 2; 3 ] 1 Float32));
           rejects (fun () -> stored (param [ 3; 2 ] 1 Float32)));
-      test "empty and param raise for a weak type" (fun () ->
-          rejects (fun () -> Shape.empty ~device:cpu (ints [ 4 ]) Weak_int);
+      test "param raises for a weak type" (fun () ->
           rejects (fun () -> Shape.param 0 Weak_int));
-      test "empty_like on another device takes u's shape" (fun () ->
-          let u =
-            Shape.empty_like ~dtype:Int32 ~device:"CPU:2"
-              (param ~device:cpu [ 8; 6 ] 1 Float32)
-          in
-          equal shape (ints [ 8; 6 ]) (Shape.shape u);
-          equal (option device) (Some "CPU:2") (Ops.device u);
-          equal uops [ u ] (holding Ops.has_buffer_identity [ u ]));
-      test "a clone of a weak value commits its type" (fun () ->
-          equal dtype Int32
-            (Ops.dtype
-               (Shape.clone ~device:cpu (Shape.expand (Ops.int 3) (ints [ 4 ])))));
-      test "clone raises for a disk, named in any case" (fun () ->
-          let p = param ~device:cpu [ 4 ] 0 Float32 in
-          rejects (fun () -> Shape.clone ~device:"DISK:/tmp/f" p);
-          rejects (fun () -> Shape.clone ~device:"disk:0" p);
-          equal (option device) (Some "DISKS")
-            (Ops.device (Shape.clone ~device:"DISKS" p)));
       test "an alloc given a slot is no alloc made without one" (fun () ->
           (* The number the next fresh alloc would take, given by hand first. *)
           let slot = Ops.unique_num () + 1 in
@@ -825,11 +799,8 @@ let storage =
               start
                 (Shape.param ~shape:(ints [ 4 ]) ~phase:4 ~align:8 0 Float32);
             ]);
-      test "param_like names the parameter it makes, or leaves it unnamed"
-        (fun () ->
+      test "param_like leaves the parameter it makes unnamed" (fun () ->
           let p = param ~device:cpu [ 4 ] 0 Float32 and n = var "n" 1 8 in
-          equal string "x" (Ops.expr (Shape.param_like ~name:"x" p 1));
-          equal string "y" (Ops.expr (Shape.param_like ~name:"y" n 2));
           equal string "p2" (Ops.expr (Shape.param_like n 2));
           equal string "p1" (Ops.expr (Shape.param_like p 1)));
       test "param_like has the start of the storage u views" (fun () ->
@@ -999,15 +970,6 @@ let variables =
           rejects (fun () -> Shape.unbound (param [ 4 ] 0 Float32)));
       test "unbind raises for a variable that is not bound" (fun () ->
           rejects (fun () -> Shape.unbind n));
-      test "unbind_all unbinds each variable and lists its value" (fun () ->
-          let m = var "m" 0 4 in
-          let e = Ops.O.(Shape.bind n (i 3) + Shape.bind m (i 2)) in
-          let u, values = Shape.unbind_all e in
-          equal uop Ops.O.(n + m) u;
-          equal
-            (slist (pair uop value) (fun (a, _) (b, _) -> Ops.compare a b))
-            [ (n, i 3); (m, i 2) ]
-            values);
       (let a = var "a" 0 10 and b = var "b" 0 10 and c = var "c" 0 10 in
        let m = var "m" 0 4 in
        cases "variables are the variables u reads, each once, sorted by name"
@@ -1166,7 +1128,7 @@ let program ~params linear =
       globals;
       outs = globals;
       ins = globals;
-      target = Result.get_ok (Helpers.Target.of_string "CPU:CLANG");
+      target = Kernel_calls.target_of_string "CPU:CLANG";
     }
   in
   Ops.v Program ~arg:(Program info)
@@ -1179,30 +1141,9 @@ let program ~params linear =
       ]
 
 let calls =
-  let arg = param ~device:cpu [ 4 ] 0 Float32 in
   group "calls"
     [
-      goldens [ "calls"; "custom_kernels"; "outputs"; "symbolic_outputs" ];
-      test
-        "call_with_outputs raises for output positions that do not ascend \
-         within the arguments" (fun () ->
-          let v = Ops.O.(arg + float 1.) in
-          rejects (fun () ->
-              Shape.call_with_outputs ~output_pos:[ 1; 0 ] [ v; v ] [ arg ]);
-          rejects (fun () ->
-              Shape.call_with_outputs ~output_pos:[ 0; 0 ] [ v; v ] [ arg ]);
-          rejects (fun () ->
-              Shape.call_with_outputs ~output_pos:[ 5 ] [ v ] [ arg ]);
-          rejects (fun () ->
-              Shape.call_with_outputs ~output_pos:[ 0; 1 ] [ v ] [ arg ]));
-      test "a call compiled apart stages its arguments" (fun () ->
-          let v = Ops.O.(arg + float 1.) in
-          let out = Shape.call_with_output ~precompile:true v [ v ] in
-          equal op Op.Stage (Ops.op (Ops.nth (Ops.nth out 1) 1)));
-      test "a call that names no device is not compiled apart" (fun () ->
-          let v = Ops.O.(param [ 4 ] 0 Float32 + float 1.) in
-          let out = Shape.call_with_output ~precompile:true v [ v ] in
-          equal op Op.Add (Ops.op (Ops.nth (Ops.nth out 1) 1)));
+      goldens [ "calls"; "custom_kernels" ];
       (let store slot =
          Ops.store
            (Ops.index (param [ 4 ] slot Float32) [ Ops.int 0 ])
@@ -1326,6 +1267,11 @@ let launches =
 
 (* Programs *)
 
+(* The global and local sizes of [p], each variable of [vars] its value. *)
+let launch_sizes (p : Ops.program_info) vars =
+  let sizes = List.map (fun s -> Shape.sym_infer s vars) in
+  (sizes p.global_size, sizes p.local_size)
+
 let alu_param ?(lo = 0) ?(hi = 8) name slot =
   Shape.param ~vmin_vmax:(i lo, i hi) ~name ~addrspace:Alu slot Int32
 
@@ -1419,7 +1365,7 @@ let programs =
           equal
             (pair (list int) (list int))
             ([ 1; 1; 4 ], [ 1; 8; 1 ])
-            (Shape.launch_dims info []);
+            (launch_sizes info []);
           equal target Helpers.Target.empty info.target);
       test "program_info_of_sink reads symbolic launch sizes" (fun () ->
           let core_id = alu_param ~hi:3 "core_id" 0
@@ -1449,7 +1395,7 @@ let programs =
           equal
             (pair (list int) (list int))
             ([ 1; 1; 7 ], [ 1; 8; 1 ])
-            (Shape.launch_dims info [ ("n", 6); ("core_id", 2) ]);
+            (launch_sizes info [ ("n", 6); ("core_id", 2) ]);
           (* A size reads its variable as a run binds it, at no slot. *)
           equal (list int) [ -1 ]
             (match List.nth info.global_size 2 with
@@ -1518,9 +1464,9 @@ let programs =
             (pair (list int) (list int))
             ([ 0; 5 ], [ 0; 5 ])
             (info.ins, info.outs);
-          equal (list int) [ 1; 1; 1 ] (fst (Shape.launch_dims info [])));
+          equal (list int) [ 1; 1; 1 ] (fst (launch_sizes info [])));
       test "program_info_of_sink records its target" (fun () ->
-          let t = Result.get_ok (Helpers.Target.of_string "CPU:CLANG") in
+          let t = Kernel_calls.target_of_string "CPU:CLANG" in
           equal target t
             (Shape.program_info_of_sink ~target:t (Ops.sink [])).target);
       prop "kernel_params is every parameter in slot order, buffers and scalars"
@@ -1542,13 +1488,5 @@ let programs =
                    Ops.special (Sym Ops.O.(n % int 3)) "gidx1";
                  ])
           in
-          equal (list int) [ -3; 2; 1 ]
-            (fst (Shape.launch_dims info [ ("n", -7) ])));
-      test "launch_dims raises for a variable it lacks" (fun () ->
-          let extent = alu_param "extent" 0 in
-          let info =
-            Shape.program_info_of_sink
-              (Ops.sink [ Ops.special (Sym extent) "gidx0" ])
-          in
-          rejects (fun () -> Shape.launch_dims info []));
+          equal (list int) [ -3; 2; 1 ] (fst (launch_sizes info [ ("n", -7) ])));
     ]

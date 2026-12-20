@@ -87,6 +87,8 @@ let scheduler c =
 
 let axis_type = Testable.make ~pp:Ops.Axis_type.pp ~equal:Ops.Axis_type.equal
 
+let axis_types k = List.map Ops.axis_type (K.rngs k)
+
 (* A range's identity, ordered as the integers it lists. *)
 let axis_id = Testable.with_compare (List.compare Int.compare) (list int)
 let raises_invalid_arg f = raises_match (fun e -> Exn.invalid_arg e) f
@@ -318,7 +320,7 @@ let recorded_axes =
               equal ~msg:"full_shape" string (cell "full_shape")
                 (repr_list sint (K.full_shape k));
               equal ~msg:"axis_types" string (cell "axis_types")
-                (repr_list Ops.Axis_type.pp (K.axis_types k));
+                (repr_list Ops.Axis_type.pp (axis_types k));
               list "reduce_axes" (K.axes_of ~reduce:true k []);
               list "upcastable_dims" (K.upcastable_dims k);
               list "upcastable_reduce_dims" (K.upcastable_dims ~reduce:true k);
@@ -619,13 +621,6 @@ let called_axes =
             (apply_opt k (split (position i k) 4 Upcast));
           equal Uops.uop before (K.ast k);
           equal (list Kernel_opts.opt) [] (K.applied_opts k));
-      opaque_cases "shift_to refuses an upcast of an axis its sources read"
-        (fun o ->
-          let i, _, ast = called_rows o in
-          let k = K.v ast (renderer "cpu") in
-          raises
-            (Invalid_argument (no_lanes i))
-            (fun () -> K.shift_to k i 4 Upcast));
       opaque_cases "apply_opt refuses a pad of an axis its sources read"
         (fun o ->
           let i, _, ast = called_rows o in
@@ -660,7 +655,7 @@ let called_axes =
           let _, _, ast = called_rows o in
           let k = K.v ast (renderer "cuda") in
           K.convert_weak_to_global k;
-          equal (list axis_type) [ Global; Weak ] (K.axis_types k));
+          equal (list axis_type) [ Global; Weak ] (axis_types k));
       opaque_cases
         "apply_opt refuses a local split of an axis its sources do not read"
         (fun o ->
@@ -726,7 +721,7 @@ let fixed_by reason =
     match reason with
     | "workgroup memory" -> store (through Local 256 i)
     | "a register" -> store (through Reg 1 (int 0))
-    | "a barrier" -> Ops.barrier (store value) []
+    | "a barrier" -> Ops.barrier [ store value ]
     | "a matrix multiply-accumulate" ->
         let lanes n =
           Shape.stack (List.init n (fun _ -> Ops.cast value Bfloat16))
@@ -741,7 +736,7 @@ let fixed_by reason =
     | "a call whose body holds a barrier" ->
         let p = Shape.param ~shape:[ Int 1 ] 0 Float32 in
         let fence =
-          Ops.sink [ Ops.barrier (Ops.store (at p (int 0)) (Ops.float 1.)) [] ]
+          Ops.sink [ Ops.barrier [ Ops.store (at p (int 0)) (Ops.float 1.) ] ]
         in
         Ops.group [ store value; Ops.call fence [ at (buffer 2) i ] ]
     | _ -> store value
@@ -825,46 +820,46 @@ let doubled_rows n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (at 0) (Ops.add x x)) [ i; j ] ]
 
-let shifts =
-  let axis n = List.nth (K.rngs (sum_rows_64 ())) n in
-  let shifted ?top ?new_rng n amount target =
-    let k = sum_rows_64 () in
-    let made = K.shift_to ?top ?new_rng k (axis n) amount target in
-    (k, made)
+let refused = is_error ~pp:(Testable.pp (list Uops.uop))
+
+let splits =
+  let quotient_and_amount =
+    test
+      "a split replaces its axis by its quotient and a new axis of the amount"
+      (fun () ->
+        let k = sum_rows_64 () in
+        let kept = List.nth (K.rngs k) 1 in
+        match apply k (split 0 4 Upcast) with
+        | [ quotient; amount ] ->
+            equal Dtypes.z (Bigint.of_int 16) (size quotient);
+            equal Dtypes.z (Bigint.of_int 4) (size amount);
+            equal axis_type Weak (Ops.axis_type quotient);
+            equal axis_type Upcast (Ops.axis_type amount);
+            equal (list Uops.uop) [ quotient; amount; kept ] (K.rngs k)
+        | axes -> failf "two axes, not %d" (List.length axes))
   in
-  let targets = [ (0, Opt.Upcast); (0, Local); (1, Upcast); (1, Local) ] in
-  let splits =
+  (* Every target, from the top and not, by each amount the target takes of an
+     axis of 64. *)
+  let each =
     List.concat_map
-      (fun (n, target) ->
+      (fun (axis, target, most) ->
         List.concat_map
           (fun amount ->
-            [ (n, target, amount, false); (n, target, amount, true) ])
+            if amount > most then []
+            else
+              [ split axis amount target; split ~top:true axis amount target ])
           [ 2; 4; 8; 16; 32; 64 ])
-      targets
+      [
+        (0, Opt.Upcast, K.upcast_max);
+        (0, Local, 64);
+        (1, Upcast, K.unroll_max);
+        (1, Local, 64);
+      ]
   in
-  let name (n, target, amount, top) =
-    Printf.sprintf "axis %d by %d to %s%s" n amount
-      (match target with
-      | Opt.Upcast -> "upcast"
-      | Local -> "local"
-      | Global -> "global")
-      (if top then " from the top" else "")
-  in
-  group "shift_to"
+  group "splits"
     [
-      test "replaces an axis by its quotient and a new axis of the amount"
-        (fun () ->
-          let k, (quotient, amount) = shifted 0 4 Upcast in
-          equal Dtypes.z (Bigint.of_int 16) (size quotient);
-          equal Dtypes.z (Bigint.of_int 4) (size amount);
-          equal axis_type Weak (Ops.axis_type quotient);
-          equal axis_type Upcast (Ops.axis_type amount);
-          equal (list Uops.uop) [ quotient; amount; axis 1 ] (K.rngs k));
-      test "makes the new axis of the range it is given" (fun () ->
-          let new_rng = Ops.range ~axis_type:Upcast (Int 4) [ 99 ] in
-          let _, (_, made) = shifted ~new_rng 0 4 Upcast in
-          equal Uops.uop new_rng made);
-      test "numbers the new axis after every other range" (fun () ->
+      quotient_and_amount;
+      test "a split numbers its new axis after every other range" (fun () ->
           let k = K.v (kernel "loop_counter") (renderer "cpu") in
           let ids =
             List.filter_map
@@ -872,38 +867,16 @@ let shifts =
                 if Ops.op u = Op.Range then Some (Ops.axis_id u) else None)
               (Ops.toposort ~calls:Skip (K.ast k))
           in
-          let _, made = K.shift_to k (List.hd (K.rngs k)) 2 Upcast in
+          let made = List.nth (apply k (split 0 2 Upcast)) 1 in
           List.iter (fun id -> greater axis_id ~than:id (Ops.axis_id made)) ids);
-      test "raises Invalid_argument on a target its axis's role cannot split to"
-        (fun () ->
-          let k = K.v (kernel "custom_gemm") (renderer "cpu") in
-          let loop =
-            List.find
-              (fun r -> Ops.op r = Range && Ops.axis_type r = Loop)
-              (Ops.toposort ~calls:Skip (K.ast k))
-          in
-          raises_invalid_arg (fun () -> K.shift_to k loop 4 Upcast));
-      test "raises Invalid_argument on an amount of 1" (fun () ->
-          raises_invalid_arg (fun () -> shifted 0 1 Upcast));
-      test "raises Invalid_argument on an amount that does not divide the axis"
-        (fun () -> raises_invalid_arg (fun () -> shifted 0 3 Upcast));
-      test "raises Invalid_argument on an axis whose trips are read from memory"
+      cases "a split by 1 or by an amount that does not divide is refused"
+        ~id:string_of_int [ 1; 3 ] (fun amount ->
+          refused (apply_opt (sum_rows_64 ()) (split 0 amount Upcast)));
+      test "a split of an axis whose trips are read from memory is refused"
         (fun () ->
           let j, ast = loaded_bound () in
           let k = K.v ast (renderer "cpu") in
-          raises_invalid_arg (fun () -> K.shift_to k j 2 Upcast));
-      test
-        "raises Invalid_argument on an upcast of an axis a loop's bound reads"
-        (fun () ->
-          let i, _, ast = bounded_rows () in
-          let k = K.v ast (renderer "cpu") in
-          raises_invalid_arg (fun () -> K.shift_to k i 2 Upcast));
-      test
-        "raises Invalid_argument on a local split of an axis a call does not \
-         read" (fun () ->
-          let _, n, ast = called_rows Body in
-          let k = K.v ast (renderer "cuda") in
-          raises_invalid_arg (fun () -> K.shift_to k n 2 Local));
+          refused (apply_opt k (split (position j k) 2 Upcast)));
       cases "cut keeps the kernel's writes"
         ~id:(fun (n, lanes, vectors) ->
           Printf.sprintf "%d by %d vectors of %d" n vectors lanes)
@@ -913,9 +886,10 @@ let shifts =
           let k = K.v ast (renderer "cpu") in
           K.cut k (List.nth (K.rngs k) 1) ~lanes ~vectors;
           keeps_writes ast (K.get_optimized_ast k));
-      cases "keeps the kernel's writes, once flattened" ~id:name splits
-        (fun (n, target, amount, top) ->
-          let k, _ = shifted ~top n amount target in
+      cases "a split keeps the kernel's writes"
+        ~id:(Format.asprintf "%a" Opt.pp) each (fun opt ->
+          let k = K.v (kernel "sum_rows_64") (renderer "cuda") in
+          ignore (apply k opt);
           keeps_writes (kernel "sum_rows_64") (K.get_optimized_ast k));
     ]
 
@@ -1067,7 +1041,7 @@ let gfx90a = "AMD:HIP:gfx90a"
 let apple2 = "METAL:METAL:Apple2"
 
 let target_renderer t =
-  Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
+  Cstyle.without_compiler (Kernel_calls.target_of_string t)
 
 (* [out[0] = op x[j]] over [n] values of [dt]. *)
 let reduction ?(dt = Dtype.Float32) ?(op = Op.Add) n =
@@ -1632,17 +1606,32 @@ let optimised_ast =
           equal Uops.uop expected (K.get_optimized_ast ~name_override:"fused" k));
     ]
 
-let split_targets =
-  group "split_targets"
+let roles =
+  group "roles"
     [
-      test "upcasts come from global, local and weak axes" (fun () ->
-          equal (list axis_type) [ Global; Local; Weak ]
-            (Postrange.split_targets Upcast));
-      test "locals come from global and weak axes" (fun () ->
-          equal (list axis_type) [ Global; Weak ]
-            (Postrange.split_targets Local));
-      test "globals come from global axes" (fun () ->
-          equal (list axis_type) [ Global ] (Postrange.split_targets Global));
+      (* Each axis of a kernel with a global, a weak, a local and an upcast one,
+         split to each target. *)
+      test "an axis splits to the targets its role takes" (fun () ->
+          let k = K.v (kernel "sum_rows_64") (renderer "cuda") in
+          K.convert_weak_to_global k;
+          ignore (apply k (split 0 2 Upcast));
+          ignore (apply k (split 0 2 Local));
+          let takes i =
+            List.filter_map
+              (fun (name, target) ->
+                let split = apply_opt (K.copy k) (split i 2 target) in
+                if Result.is_ok split then Some name else None)
+              [ ("global", Opt.Global); ("local", Local); ("upcast", Upcast) ]
+          in
+          equal
+            (list (pair axis_type (list string)))
+            [
+              (Global, [ "global"; "local"; "upcast" ]);
+              (Local, [ "upcast" ]);
+              (Upcast, []);
+              (Weak, [ "local"; "upcast" ]);
+            ]
+            (List.mapi (fun i a -> (a, takes i)) (axis_types k)));
       (* gpudims gives the hardware's first axis to the global axis of the
          greatest id: a split to a global axis makes its steps the launch's
          first. *)
@@ -1763,7 +1752,7 @@ let dispatch =
             let calls = ref 0 in
             let hand_coded k =
               incr calls;
-              equal (list axis_type) [ Global; Weak ] (K.axis_types k);
+              equal (list axis_type) [ Global; Weak ] (axis_types k);
               equal (list int) [ 1 ] (K.axes_of ~reduce:true k []);
               upcasting k
             in
@@ -1916,10 +1905,10 @@ let () =
          called_axes;
          rewriting;
          converting;
-         shifts;
+         splits;
          applying;
          optimised_ast;
-         split_targets;
+         roles;
          threads_fixed;
          misses;
          dispatch;

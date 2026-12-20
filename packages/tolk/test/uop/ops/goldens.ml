@@ -240,7 +240,7 @@ let kernel_nodes () =
       end_ st [];
       after red [ st ];
       after red [];
-      barrier st [];
+      barrier [ st ];
       loop 3;
       range ~axis_type:Upcast ~dtype:Int32 (Int 8) [ 2 ];
       backedge (int 1) ~loop:(loop 1) ~cond:O.(r < int 2);
@@ -265,13 +265,6 @@ let validity () =
       get_idx (stack [ v; r ]);
       get_valid (stack [ v; r ]);
     ]
-
-let sets () =
-  let p = param [ 4 ] 0 Float32 and r = range (Int 4) [ 0 ] in
-  let q = reshape p (ints [ 2; 2 ]) in
-  let idx = index p [ r ] in
-  sink
-    [ set ~ends:[ r ] idx (const_like idx (f 1.)); set q (const_like q (f 2.)) ]
 
 let instructions () =
   let x = index (param [ 4 ] 0 Float32) [ int 0 ] in

@@ -24,7 +24,7 @@ let () =
       ( "schedule",
         fun () ->
           let linear, _ =
-            Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+            Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
               (program "matmul")
           in
           Printf.printf "%d\n%s" (Schedule.schedules ())
@@ -419,7 +419,7 @@ let ordered =
     (List.map runs_in_order kernel_graphs)
 
 let unplanned big =
-  fst (Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big)
+  fst (Realized.create_linear_with_vars ~cores:Cores.host ~plan:false big)
 
 (* The store of [v] into [x], as a program writes it. *)
 let assign x v = Ops.after x [ Ops.store x v ]
@@ -429,7 +429,7 @@ let computes big =
   let vars =
     List.map
       (fun (n, v) -> (n, `Int (Bigint.of_int v)))
-      (snd (Schedule.create_linear_with_vars ~cores:Cores.host big))
+      (snd (Realized.create_linear_with_vars ~cores:Cores.host big))
   in
   let slots = List.map (fun (_, (p : Ops.param_arg)) -> p.slot) (given big) in
   let into_given = List.filter (fun (s, _, _) -> List.mem s slots) in
@@ -1284,51 +1284,6 @@ let create_schedule =
         not_an_effect;
     ]
 
-(* is_store_after *)
-
-let buffer16 () = Ops.new_buffer ~slot:1 cpu 16 Float32
-let alloc16 () = Shape.alloc ~device:cpu [ Int 16 ] Float32
-let store_one p = Ops.store (Ops.index p [ Ops.int 0 ]) (Ops.float 1.0)
-
-let store_after =
-  group "is_store_after"
-    [
-      cases ~id:fst "is true of an After that orders a store into storage"
-        [
-          ( "an After of a store into a buffer",
-            fun () -> Ops.after (buffer16 ()) [ store_one (buffer16 ()) ] );
-          ( "an After of a call on a buffer",
-            fun () -> Ops.after (buffer16 ()) [ copy_call () ] );
-          ( "an After of a store into call-local storage",
-            fun () ->
-              let a = alloc16 () in
-              Ops.after a [ store_one a ] );
-        ]
-        (fun (_, u) ->
-          satisfies uop ~claim:"orders a store into storage"
-            Schedule.is_store_after (u ()));
-      cases ~id:fst "is false of anything else"
-        [
-          ( "an After of a call on call-local storage",
-            fun () -> Ops.after (alloc16 ()) [ copy_call () ] );
-          ( "an After of a call, then a store, on call-local storage",
-            fun () ->
-              let a = alloc16 () in
-              Ops.after a [ copy_call (); store_one a ] );
-          ( "an After of a call on moved call-local storage",
-            fun () ->
-              Ops.after
-                (Shape.reshape (alloc16 ()) [ Int 4; Int 4 ])
-                [ copy_call () ] );
-          ("a store", fun () -> store_one (buffer16 ()));
-          ("a buffer", buffer16);
-        ]
-        (fun (_, u) ->
-          satisfies uop ~claim:"orders no store into storage"
-            (fun u -> not (Schedule.is_store_after u))
-            (u ()));
-    ]
-
 (* contiguous_mops_to_view *)
 
 (* A buffer of 8 by 8 floats, its rows 2 to 5 and its columns 2 to 5, and 16
@@ -1595,7 +1550,7 @@ let views =
               ]
           in
           let linear, _ =
-            Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false sink
+            Realized.create_linear_with_vars ~cores:Cores.host ~plan:false sink
           in
           (* The two stores are of one state: one launch runs them. *)
           match Ops.src linear with
@@ -1767,7 +1722,7 @@ let buffers_of big =
 let planned_later name =
   test name (fun () ->
       let big = program name in
-      let planned, _ = Schedule.create_linear_with_vars ~cores:Cores.host big in
+      let planned, _ = Realized.create_linear_with_vars ~cores:Cores.host big in
       equal uop planned
         (Uops.numbered_like planned
            (Memory.memory_plan_rewrite (unplanned big))))
@@ -1785,14 +1740,14 @@ let spec =
     programs (fun name ->
       let big = program name in
       let plain =
-        fst (Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big)
+        fst (Realized.create_linear_with_vars ~cores:Cores.host ~plan:false big)
       in
       let under_spec =
         Setting.context
           [ B (Setting.spec, 1) ]
           (fun () ->
             fst
-              (Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+              (Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
                  big))
       in
       equal uop plain (Uops.numbered_like plain under_spec))
@@ -1826,7 +1781,7 @@ let made_by f =
 let made ?(cores = Cores.host) ?plan big =
   made_by (fun () ->
       with_settings ~debug:0 ~scache:1 (fun () ->
-          Schedule.create_linear_with_vars ?plan ~cores big))
+          Realized.create_linear_with_vars ?plan ~cores big))
 
 (* The size and time of each line scheduling printed, among what else it
    printed: a line [scheduled <n> kernels in <ms> ms], as DEBUG=1 prints it. *)
@@ -1846,8 +1801,8 @@ let found_again () =
 
 let hit_is_the_miss () =
   let big = unique "contiguous" in
-  let miss = fst (Schedule.create_linear_with_vars ~cores:Cores.host big) in
-  let hit = fst (Schedule.create_linear_with_vars ~cores:Cores.host big) in
+  let miss = fst (Realized.create_linear_with_vars ~cores:Cores.host big) in
+  let hit = fst (Realized.create_linear_with_vars ~cores:Cores.host big) in
   equal uop miss (Uops.numbered_like miss hit)
 
 let uncached () =
@@ -1855,7 +1810,7 @@ let uncached () =
   let again () =
     made_by (fun () ->
         with_settings ~debug:0 ~scache:0 (fun () ->
-            Schedule.create_linear_with_vars ~cores:Cores.host big))
+            Realized.create_linear_with_vars ~cores:Cores.host big))
   in
   let first = again () in
   let second = again () in
@@ -1895,7 +1850,7 @@ let named_calls names big =
     made_by (fun () ->
         with_settings ~debug:0 ~scache:1 (fun () ->
             let linear, _ =
-              Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big
+              Realized.create_linear_with_vars ~cores:Cores.host ~plan:false big
             in
             order := List.filter_map name (calls (unlaunched linear))))
   in
@@ -1974,16 +1929,16 @@ let scope_keyed_apart () =
 let debug_one () =
   with_settings ~debug:1 ~scache:1 (fun () ->
       ignore
-        (Schedule.create_linear_with_vars ~cores:Cores.host (unique "assign"));
+        (Realized.create_linear_with_vars ~cores:Cores.host (unique "assign"));
       ignore
-        (Schedule.create_linear_with_vars ~cores:Cores.host
+        (Realized.create_linear_with_vars ~cores:Cores.host
            (unique "contiguous")));
   equal (list int) [ 2 ] (List.map fst (timed_reports ()))
 
 let quiet () =
   with_settings ~debug:0 ~scache:1 (fun () ->
       ignore
-        (Schedule.create_linear_with_vars ~cores:Cores.host
+        (Realized.create_linear_with_vars ~cores:Cores.host
            (unique "contiguous")));
   equal string "" (output ())
 
@@ -1994,7 +1949,7 @@ let timed () =
      Windows. *)
   let start = Rig_clock.now () in
   with_settings ~debug:1 ~scache:1 (fun () ->
-      ignore (Schedule.create_linear_with_vars ~cores:Cores.host big));
+      ignore (Realized.create_linear_with_vars ~cores:Cores.host big));
   let elapsed = Float.of_int (Rig_clock.now () - start) *. 1e-6 in
   match timed_reports () with
   | [ (_, ms) ] ->
@@ -2059,7 +2014,7 @@ let counted_twice () =
             linear :=
               Some
                 (fst
-                   (Schedule.create_linear_with_vars ~cores:Cores.host
+                   (Realized.create_linear_with_vars ~cores:Cores.host
                       ~plan:false second))))
   in
   (Option.get !linear, again, mine, theirs)
@@ -2114,14 +2069,14 @@ let rebound_to_five () =
   let three, five = at_three_and_five () in
   ignore (made three);
   with_settings ~debug:0 ~scache:1 (fun () ->
-      snd (Schedule.create_linear_with_vars ~cores:Cores.host five))
+      snd (Realized.create_linear_with_vars ~cores:Cores.host five))
 
 let in_domains bigs =
   List.map Domain.join
     (List.map
        (fun big ->
          Domain.spawn (fun () ->
-             fst (Schedule.create_linear_with_vars ~cores:Cores.host big)))
+             fst (Realized.create_linear_with_vars ~cores:Cores.host big)))
        bigs)
 
 let one_body_at_once () =
@@ -2171,7 +2126,7 @@ let bodies_at_once () =
     (fun k (big, r) ->
       let alone =
         with_settings ~debug:0 ~scache:0 (fun () ->
-            fst (Schedule.create_linear_with_vars ~cores:Cores.host big))
+            fst (Realized.create_linear_with_vars ~cores:Cores.host big))
       in
       equal uop
         ~msg:(Printf.sprintf "domain %d" k)
@@ -2286,7 +2241,7 @@ let several_devices () =
   let input = require_some (List.find_map moved (buffers_of big)) in
   let across = Ops.substitute ~calls:Skip ~pass:Fixed_point big [ input ] in
   raises_match (Exn.invalid_arg ~sub:"same device") (fun () ->
-      Schedule.create_linear_with_vars ~cores:Cores.host across)
+      Realized.create_linear_with_vars ~cores:Cores.host across)
 
 (* Rows of [values] on each of [devices], each summed against a table of no
    device, [2^j] along the row, as a rotary embedding reads its angles: the
@@ -2329,7 +2284,7 @@ let deviceless_stage () =
     List.sort compare
       (call_devices
          (fst
-            (Schedule.create_linear_with_vars ~cores:Cores.host
+            (Realized.create_linear_with_vars ~cores:Cores.host
                (table_sums devices))))
   in
   equal
@@ -2372,7 +2327,7 @@ let variables =
         "two variables of one name bound to two values are passed by the calls \
          that read them" (fun () ->
           let linear, vars =
-            Schedule.create_linear_with_vars ~cores:Cores.host (rebound 7)
+            Realized.create_linear_with_vars ~cores:Cores.host (rebound 7)
           in
           equal (list (pair string int)) ~msg:"no run binds v" [] vars;
           let passed call =
@@ -2402,12 +2357,12 @@ let variables =
             (list (pair string int))
             [ ("v", 4) ]
             (snd
-               (Schedule.create_linear_with_vars ~cores:Cores.host (rebound 4))));
+               (Realized.create_linear_with_vars ~cores:Cores.host (rebound 4))));
       test
         "kernels that read two names bound to several values alike are one \
          program, whatever order the schedule met the values in" (fun () ->
           let linear, _ =
-            Schedule.create_linear_with_vars ~cores:Cores.host (windows_at ())
+            Realized.create_linear_with_vars ~cores:Cores.host (windows_at ())
           in
           let scalars k =
             List.filter
@@ -2447,7 +2402,7 @@ let devices =
           computes
             (through_made ~body (Shape.alloc ~device:cpu [ Int 4 ] Float32));
           raises_match (Exn.invalid_arg ~sub:"needs a device") (fun () ->
-              Schedule.create_linear_with_vars ~cores:Cores.host
+              Realized.create_linear_with_vars ~cores:Cores.host
                 (through_made ~body (Shape.alloc [ Int 4 ] Float32))));
       test "a kernel on buffers of two devices is refused" several_devices;
       (* A kernel's parameters name no device (Rangeify.get_kernel_graph). *)
@@ -2458,7 +2413,7 @@ let devices =
             Ops.after out [ Ops.store out Ops.O.((x * x) + float 1.) ]
           in
           let linear, _ =
-            Schedule.create_linear_with_vars ~cores:Cores.host
+            Realized.create_linear_with_vars ~cores:Cores.host
               (Ops.sink [ on 0 "CPU:0"; on 1 "CPU:1" ])
           in
           match Ops.src linear with
@@ -2504,7 +2459,7 @@ let moving r a = Ops.Nodes.mem r (Ops.ranges a)
 let scan_linear () =
   let big, r, (c, xs, ys) = scan_loop () in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false big
   in
   match Ops.src linear with
   | [ e ] -> (
@@ -2543,7 +2498,7 @@ let trip_linear () =
   in
   let e = Ops.end_ (Ops.call ~precompile:true body [ trip; row ]) [ r ] in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
       (Ops.sink [ Ops.after ys [ e ] ])
   in
   match Ops.src linear with
@@ -2586,7 +2541,7 @@ let bound_loops_linear () =
     Ops.after ys [ Ops.end_ (Ops.call ~precompile:true body [ v; row ]) [ r ] ]
   in
   let linear, vars =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
       (Ops.sink (List.map loop [ (100, 4); (101, 7) ]))
   in
   equal (list (pair string int)) ~msg:"no run binds v" [] vars;
@@ -2699,7 +2654,7 @@ let nested_linear () =
     Ops.end_ (Ops.call ~precompile:true outer [ c; row r (2 * k) xs ]) [ r ]
   in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
       (Ops.sink [ Ops.after c [ e ] ])
   in
   match Ops.src linear with
@@ -2767,7 +2722,7 @@ let own_loops () =
   let schedule loops =
     with_settings ~debug:0 ~scache:1 (fun () ->
         fst
-          (Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+          (Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
              (two_loops loops)))
   in
   ignore (schedule (7, 8));
@@ -2939,7 +2894,7 @@ let loop_body_frees_its_storage () =
   let e = Ops.end_ (Ops.call ~precompile:true body [ z; w; y ]) [ r ] in
   let big = Ops.sink [ Ops.after z [ e ]; Ops.after w [ e ] ] in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false big
   in
   let storage c =
     List.map (fun a -> Ops.buf_uop (Ops.base a)) (Ops.src_without_body c)
@@ -2978,7 +2933,7 @@ let refuses ~sub loop =
   List.iter
     (fun (where, sink) ->
       raises_match ~msg:where (Exn.invalid_arg ~sub) (fun () ->
-          Schedule.create_linear_with_vars ~cores:Cores.host (sink ())))
+          Realized.create_linear_with_vars ~cores:Cores.host (sink ())))
     [
       ("at the top level", top);
       ("in a precompiled body", in_body true);
@@ -3210,7 +3165,7 @@ let copied_into ?(dt = Dtype.Float32) into =
     Ops.copy_to_device (Shape.reshape src (Shape.shape view)) "CPU:1"
   in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
       (Ops.sink [ Ops.after dst [ Ops.store view value ] ])
   in
   List.map destination (Ops.src linear)
@@ -3227,7 +3182,7 @@ let one_copied () =
   let into = Shape.shrink filled [ Some (Int 2, Int 3) ] in
   let value = Ops.copy_to_device one "CPU:1" in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
       (Ops.sink [ Ops.after filled [ Ops.store into value ] ])
   in
   List.map destination (Ops.src linear)
@@ -4499,7 +4454,7 @@ let copy_start ~plan () =
   let x1 = assign x Ops.O.(x + fl 1.) in
   let o1 = assign o Ops.O.(x + Ops.contiguous (x1 * fl 3.)) in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan
       (Ops.sink [ o1; x1 ])
   in
   let given b = List.exists (Ops.equal (Ops.storage_base b)) [ x; o ] in
@@ -5727,6 +5682,9 @@ let outputs =
           equal (list write)
             (List.init 4 (fun i -> (0, i, `Float 5.)))
             (Kernel_graphs.linear_writes ~buffers:(filled big) (unplanned big)));
+      (* Beside a store into an output, effects on storage [t] the program
+         makes, which no output reads. *)
+      cases
       test
         "storage the program makes, stored where a loop starts, holds its \
          value in every trip" (fun () ->
@@ -5948,7 +5906,7 @@ let moving_value_refused () =
   in
   ignore b;
   raises_match (Exn.invalid_arg ~sub:"moves with a loop") (fun () ->
-      Schedule.create_linear_with_vars ~cores:Cores.host
+      Realized.create_linear_with_vars ~cores:Cores.host
         (Ops.sink [ Ops.after b1 [ Ops.end_ c [ r ] ] ]))
 
 (* A contiguous value of a moving row of a state older than the listing: the
@@ -5963,7 +5921,7 @@ let moving_stage_refused () =
       [ row4 x1 r; Ops.contiguous Ops.O.(row4 x1 r * float 2.) ]
   in
   raises_match (Exn.invalid_arg ~sub:"moves with a loop") (fun () ->
-      Schedule.create_linear_with_vars ~cores:Cores.host
+      Realized.create_linear_with_vars ~cores:Cores.host
         (Ops.sink [ Ops.after x2 [ Ops.end_ c [ r ] ] ]))
 
 (* A store through bytes that are no run of the storage, such as columns of its
@@ -6012,13 +5970,13 @@ let refuses_byte_columns () =
             of its storage's bytes, which begins and ends on whole elements of \
             the storage where a bound variable places either end; these bytes \
             are no such run: store each run apart, or whole elements")
-        (fun () -> Schedule.create_linear_with_vars ~cores:Cores.host sink))
+        (fun () -> Realized.create_linear_with_vars ~cores:Cores.host sink))
     [ floats_of_columns; floats_of_reversed; bytes_from_bound; bytes_to_bound ]
 
 let refused_calls_of_views =
   let refused ~msg sink =
     raises_match ~msg (Exn.invalid_arg ~sub:"a call writes its argument")
-      (fun () -> Schedule.create_linear_with_vars ~cores:Cores.host sink)
+      (fun () -> Realized.create_linear_with_vars ~cores:Cores.host sink)
   in
   let unwritable =
     [
@@ -6048,7 +6006,7 @@ let refused_calls_of_views =
             and d = Ops.new_buffer "CPU" 4 Float32 in
             let call = precompiled_copy [ d; view a ] in
             let linear, _ =
-              Schedule.create_linear_with_vars ~cores:Cores.host
+              Realized.create_linear_with_vars ~cores:Cores.host
                 (Ops.sink [ Ops.after d [ call ] ])
             in
             List.length (Ops.src linear)
@@ -6070,7 +6028,7 @@ let refused_calls_of_views =
               raises_match ~msg
                 (Exn.invalid_arg
                    ~sub:"its argument 1, of shape (4,), a constant") (fun () ->
-                  Schedule.create_linear_with_vars ~cores:Cores.host
+                  Realized.create_linear_with_vars ~cores:Cores.host
                     (Ops.sink [ Ops.after d [ call [ d; three ] ] ])))
             copy_calls);
       test "a call that writes storage off its parameter's start is refused"
@@ -6085,7 +6043,7 @@ let refused_calls_of_views =
                      "writes its argument 0, of shape (4,), which starts 4 \
                       bytes past a 16-byte boundary, where its parameter \
                       assumes a start on a 16-byte boundary") (fun () ->
-                  Schedule.create_linear_with_vars ~cores:Cores.host
+                  Realized.create_linear_with_vars ~cores:Cores.host
                     (Ops.sink [ Ops.after a [ call [ a; y ] ] ])))
             copy_calls);
       test
@@ -6104,7 +6062,7 @@ let refused_calls_of_views =
                  "reads its argument 1, of shape (4,), which would be stored \
                   whole on a 16-byte boundary, where its parameter assumes a \
                   start 4 bytes past a 16-byte boundary") (fun () ->
-              Schedule.create_linear_with_vars ~cores:Cores.host
+              Realized.create_linear_with_vars ~cores:Cores.host
                 (Ops.sink [ Ops.after d [ call ] ])));
       test
         "a kernel reads a view of storage off 16 bytes that it cannot take as \
@@ -6120,7 +6078,7 @@ let refused_calls_of_views =
               in
               let k = Shape.custom_kernel [ y; t ] (copy_four ~dst:0 ~src:1) in
               ignore
-                (Schedule.create_linear_with_vars ~cores:Cores.host
+                (Realized.create_linear_with_vars ~cores:Cores.host
                    (Ops.sink [ List.hd k ])))
             [ 4; 8 ]);
       test "a call that writes a view it would write a copy of is refused"
@@ -6144,7 +6102,7 @@ let refused_calls_of_views =
                 [ row r ys; Ops.exp2 (row r xs) ])
           in
           raises_match (Exn.invalid_arg ~sub:"moves with a loop and is no row")
-            (fun () -> Schedule.create_linear_with_vars ~cores:Cores.host sink));
+            (fun () -> Realized.create_linear_with_vars ~cores:Cores.host sink));
       test "a call in a loop that writes a column of storage is refused"
         (fun () ->
           List.iter
@@ -6156,7 +6114,7 @@ let refused_calls_of_views =
               in
               raises_match ~msg (Exn.invalid_arg ~sub:"writes its argument 0")
                 (fun () ->
-                  Schedule.create_linear_with_vars ~cores:Cores.host sink))
+                  Realized.create_linear_with_vars ~cores:Cores.host sink))
             copy_calls);
       test "a call in a loop that reads a column of storage is refused"
         (fun () ->
@@ -6172,7 +6130,7 @@ let refused_calls_of_views =
                    ~sub:
                      "reads its argument 1, of shape (4, 1), which moves with \
                       a loop and is no row") (fun () ->
-                  Schedule.create_linear_with_vars ~cores:Cores.host sink))
+                  Realized.create_linear_with_vars ~cores:Cores.host sink))
             copy_calls);
       test "a call in a loop that writes rows off 16 bytes is refused"
         (fun () ->
@@ -6189,7 +6147,7 @@ let refused_calls_of_views =
                      "writes its argument 0, of shape (4,), which starts on a \
                       4-byte boundary, where its parameter assumes a start on \
                       a 16-byte boundary") (fun () ->
-                  Schedule.create_linear_with_vars ~cores:Cores.host sink))
+                  Realized.create_linear_with_vars ~cores:Cores.host sink))
             copy_calls);
       test "a call in a loop that reads rows off 16 bytes is refused" (fun () ->
           List.iter
@@ -6205,7 +6163,7 @@ let refused_calls_of_views =
                      "reads its argument 1, of shape (4,), which starts on a \
                       4-byte boundary, where its parameter assumes a start on \
                       a 16-byte boundary") (fun () ->
-                  Schedule.create_linear_with_vars ~cores:Cores.host sink))
+                  Realized.create_linear_with_vars ~cores:Cores.host sink))
             copy_calls);
     ]
 
@@ -6232,7 +6190,7 @@ let run_of x lo hi = Shape.shrink x [ Some (Int lo, Int hi) ]
    whatever reads it makes: which lands last would be undecided. *)
 let two_writes sink =
   raises_match (Exn.invalid_arg ~sub:"two writes over one state") (fun () ->
-      Schedule.create_linear_with_vars ~cores:Cores.host sink)
+      Realized.create_linear_with_vars ~cores:Cores.host sink)
 
 let sibling_whole_state () =
   let b = Ops.new_buffer "CPU" 16 Float32 in
@@ -6350,7 +6308,7 @@ let sibling_runs_of_a_bitcast () =
 let siblings =
   let refused big =
     raises_match (Exn.invalid_arg ~sub:"two writes over one state") (fun () ->
-        Schedule.create_linear_with_vars ~cores:Cores.host big)
+        Realized.create_linear_with_vars ~cores:Cores.host big)
   in
   group "create_linear_with_vars › two writes over one state"
     [
@@ -6398,7 +6356,7 @@ let siblings =
       test "the refusal of two writes over one state names both" (fun () ->
           let x = f32 ~n:8 1 in
           let both () =
-            Schedule.create_linear_with_vars ~cores:Cores.host
+            Realized.create_linear_with_vars ~cores:Cores.host
               (Ops.sink
                  [
                    assign x (fl 1.);
@@ -6540,7 +6498,7 @@ let siblings =
           raises_match
             (Exn.invalid_arg
                ~sub:"an effect is listed over a state that needs it") (fun () ->
-              Schedule.create_linear_with_vars ~cores:Cores.host
+              Realized.create_linear_with_vars ~cores:Cores.host
                 (Ops.sink [ Ops.after p [ e ] ])));
       test "a kernel graph with two writes over one state is refused" (fun () ->
           raises_match (Exn.invalid_arg ~sub:"two writes over one state")
@@ -6588,7 +6546,7 @@ let siblings =
           in
           raises_match (Exn.invalid_arg ~sub:"two writes over one state")
             (fun () ->
-              Schedule.create_linear_with_vars ~cores:Cores.host
+              Realized.create_linear_with_vars ~cores:Cores.host
                 (Ops.sink [ Ops.after j [ Ops.end_ c [ r ] ] ])));
       test "a loop reading a join of sibling writes is refused" (fun () ->
           let b = Ops.new_buffer "CPU" 16 Float32 in
@@ -6604,7 +6562,7 @@ let siblings =
           in
           raises_match (Exn.invalid_arg ~sub:"two writes over one state")
             (fun () ->
-              Schedule.create_linear_with_vars ~cores:Cores.host
+              Realized.create_linear_with_vars ~cores:Cores.host
                 (Ops.sink [ Ops.after j [ Ops.end_ c [ r ] ] ])));
       test "a loop reading a sibling state's run is refused" (fun () ->
           let b = Ops.new_buffer "CPU" 16 Float32 in
@@ -6799,7 +6757,7 @@ let exports =
 (* The schedule of [big] made anew, for [cores]. *)
 let scheduled_anew ~cores big =
   with_settings ~debug:0 ~scache:0 (fun () ->
-      fst (Schedule.create_linear_with_vars ~cores big))
+      fst (Realized.create_linear_with_vars ~cores big))
 
 let given_values =
   [
@@ -6843,7 +6801,6 @@ let () =
          ordered;
          create_schedule;
          views;
-         store_after;
          numbering;
          exports;
          linears;

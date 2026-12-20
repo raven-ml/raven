@@ -4489,8 +4489,8 @@ let tensor_cores_on_cuda =
    A kernel of [warps] warps, a [Local] range of warps and a [Warp] range of 32
    lanes, computes one product of CUDA's 8 x 16 x 16 bfloat16 tensor core a
    warp: each thread loads the elements of its fragments of A and B
-   ({!Tc.frag_coords}), laid out by thread, and stores its four elements of the
-   product. With [words], it loads each two elements as one 32-bit word and
+   ({!Fragments.coords}), laid out by thread, and stores its four elements of
+   the product. With [words], it loads each two elements as one 32-bit word and
    bitcasts its words to bfloat16. *)
 
 let bf16_core =
@@ -4533,7 +4533,7 @@ let by_hand ~warps ~words =
    its threads' fragments, and the product's elements as they hold them. *)
 let by_hand_on_cuda (warps, words) =
   let d, r = on_cuda () in
-  let fa, fb, fc = Tc.frag_coords bf16_core in
+  let fa, fb, fc = Fragments.coords bf16_core in
   let a = Array.init warps (fun k -> small_integers (2 * k) 256)
   and b = Array.init warps (fun k -> small_integers ((2 * k) + 1) 128) in
   let laid frag n x =
@@ -8634,7 +8634,7 @@ let scheduled sink =
     | _ -> invalid_arg "an argument that is not storage"
   in
   match
-    Ops.src (fst (Schedule.create_linear_with_vars ~cores:Cores.host sink))
+    Ops.src (fst (Realized.create_linear_with_vars ~cores:Cores.host sink))
   with
   | [ call ] -> (Ops.body call, List.map slot (Ops.src_without_body call))
   | calls -> Format.kasprintf invalid_arg "%d kernels" (List.length calls)
@@ -10527,9 +10527,13 @@ let launch_estimates (device, ren) =
         | None -> failf "a member of no estimates")
       calls
   in
+  let both (e0 : Ops.estimates) (e1 : Ops.estimates) : Ops.estimates =
+    Shape.Sint.
+      { ops = e0.ops + e1.ops; lds = e0.lds + e1.lds; mem = e0.mem + e1.mem }
+  in
   equal string
     (Format.asprintf "%a" Ops.pp_estimates
-       (List.fold_left Renderer.Estimates.add Renderer.Estimates.zero members))
+       (List.fold_left both Renderer.Estimates.zero members))
     (lowered_estimates ren (Ops.body (Shape.launch calls)))
 
 (* [out[i] = a[i] * 2] over [i < n], [n] a variable up to 4096, beside [out[k] =

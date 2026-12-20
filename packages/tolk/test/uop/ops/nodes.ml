@@ -24,11 +24,9 @@ let color_name : Helpers.color -> string = function
   | Blue -> "blue"
   | Cyan -> "cyan"
   | Bright_cyan -> "CYAN"
-  | Bright_white -> "WHITE"
   | Red -> "red"
   | Yellow -> "yellow"
-  | Magenta -> "magenta"
-  | _ -> "another colour"
+  | Rgb _ -> "another colour"
 
 (* [named ~cell f a] is that [f a] is the golden's [cell], or raises where
    tinygrad raises. *)
@@ -136,7 +134,6 @@ let params =
               addrspace = Global;
               device = None;
               volatile = false;
-              bind_on_realize = false;
               bound = None;
               phase = 0;
               align = 16;
@@ -1163,11 +1160,11 @@ let keys =
           expect (String.concat "\n" (List.map hex keyed))
           @@ __POS_OF__
                {|
-                 7fc56df4cc208b9cfff5c88420605dbd7ae9d55b71068b44982bcd2c77dad80e
+                 2230d1da5398af030e7dcff954b5292428d23d81072c8611e2fba07aebcc2018
                  1fbe22d10a1d9d9ba2d1f1b4e0db5133de0bb043d5b8328119e960192dd6730e
                  16ffb401150bd0b346d4489c31806ac6e62741d95ff6ef790b28f9381e8c3c5e
-                 192a12ec25b2477868e9af38626c7d6b5d6526a79544b44fe407664655db5ae6
-                 b99e5048f3e52328d85a24e03f0c9c9f7eec4f9dacacefd4eccbdab9fe55efa5
+                 1b31567ef0ad3e316326322c753e72d206afbe2e4604ca990671a7295a7ba8a8
+                 7c72d96f921f7443b2a09a2f9ded3832d50bcb59cd03d60a032a0dd7c789f4b3
                |});
     ]
 
@@ -1790,7 +1787,7 @@ let ended =
             [ r ] );
           ("a stage, its ranges", Ops.stage Ops.O.(r + int 1) [ r ], [ r ]);
           ("a linear program, its sources", Ops.v ~src:[ r ] Op.Linear, [ r ]);
-          ("a barrier, what its sources close", Ops.barrier ended [], [ r ]);
+          ("a barrier, what its sources close", Ops.barrier [ ended ], [ r ]);
           ( "an after, what its effects close",
             Ops.after Ops.O.(outer + int 1) [ ended ],
             [ r ] );
@@ -1825,7 +1822,7 @@ let ranges =
            Ops.backedge (Ops.int 1) ~loop ~cond:Ops.O.(outer < int 2)
          in
          let first = range 4 and closed = range 5 and last = range 6 in
-         let barrier = Ops.barrier (Ops.end_ closed [ closed ]) [] in
+         let barrier = Ops.barrier [ Ops.end_ closed [ closed ] ] in
          [
            ("a range", r, [ r ]);
            ("a sum over a range", Ops.O.(r + int 1), [ r ]);

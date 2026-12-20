@@ -849,13 +849,7 @@ codegen/decomp/decomp_op/simplifying_threefry_shr_and.golden
 codegen/decomp/decomp_op/simplifying_threefry_shr_and_threefry.golden
 codegen/decomp/decomp_op/threefry.golden
 codegen/decomp/transcendental/accuracy.golden
-codegen/decomp/transcendental/cody_waite_double.golden
-codegen/decomp/transcendental/cody_waite_float.golden
-codegen/decomp/transcendental/cody_waite_half.golden
 codegen/decomp/transcendental/exponent_biases.golden
-codegen/decomp/transcendental/frexp_double.golden
-codegen/decomp/transcendental/frexp_float.golden
-codegen/decomp/transcendental/frexp_half.golden
 codegen/decomp/transcendental/patterns_all_float.golden
 codegen/decomp/transcendental/patterns_all_forced_float.golden
 codegen/decomp/transcendental/patterns_exp2_log2_float.golden
@@ -866,17 +860,7 @@ codegen/decomp/transcendental/patterns_none_fp8e4m3.golden
 codegen/decomp/transcendental/patterns_none_fp8e5m2fnuz.golden
 codegen/decomp/transcendental/patterns_none_half.golden
 codegen/decomp/transcendental/patterns_sqrt_bfloat16.golden
-codegen/decomp/transcendental/payne_hanek_double.golden
-codegen/decomp/transcendental/payne_hanek_float.golden
-codegen/decomp/transcendental/payne_hanek_half.golden
-codegen/decomp/transcendental/payne_hanek_near_multiples.golden
-codegen/decomp/transcendental/pow2if_int.golden
-codegen/decomp/transcendental/pow2if_long.golden
-codegen/decomp/transcendental/pow2if_short.golden
 codegen/decomp/transcendental/pow_values.golden
-codegen/decomp/transcendental/rintk_double.golden
-codegen/decomp/transcendental/rintk_float.golden
-codegen/decomp/transcendental/rintk_half.golden
 codegen/decomp/transcendental/shifts.golden
 codegen/decomp/transcendental/values.golden
 codegen/decomp/transcendental/xexp2_double.golden
@@ -3556,7 +3540,6 @@ engine/jit/weights_kernel_lowered.golden
 helpers/colors.golden
 helpers/division.golden
 helpers/durations.golden
-helpers/sizes.golden
 helpers/targets.golden
 helpers/text.golden
 renderer/cstyle/cases.golden
@@ -3965,7 +3948,6 @@ uop/ops/powers.golden
 uop/ops/pretty.golden
 uop/ops/reprs.golden
 uop/ops/selection.golden
-uop/ops/sets.golden
 uop/ops/substitution.golden
 uop/ops/subtraction.golden
 uop/ops/sums_and_products.golden
@@ -3985,10 +3967,8 @@ uop/render/unrendered_rendered.golden
 uop/shape/aranges.golden
 uop/shape/axes.golden
 uop/shape/calls.golden
-uop/shape/clones.golden
 uop/shape/concatenation.golden
 uop/shape/constants_like.golden
-uop/shape/contraction.golden
 uop/shape/custom_kernels.golden
 uop/shape/divandmod/divide_a_common_divisor_out_of_a_division_by_a_variable.golden
 uop/shape/divandmod/divide_a_common_divisor_out_of_a_remainder_by_a_variable.golden
@@ -4179,7 +4159,6 @@ uop/shape/merge_two_permutes.golden
 uop/shape/merge_two_reshapes.golden
 uop/shape/merge_two_shrinks.golden
 uop/shape/movement.golden
-uop/shape/outputs.golden
 uop/shape/padding.golden
 uop/shape/pools.golden
 uop/shape/reductions.golden
@@ -4191,7 +4170,6 @@ uop/shape/stack_the_elements_of_a_node_in_order.golden
 uop/shape/stacks.golden
 uop/shape/storage.golden
 uop/shape/storage_like.golden
-uop/shape/symbolic_outputs.golden
 uop/shape/symbolic_storage.golden
 uop/shape/uncast_a_committed_literal.golden
 uop/shape/uncast_drops_a_cast_that_fits.golden

@@ -13,8 +13,7 @@ open Windtrap
 module O = Tolk.Ops
 
 let gpu_targets =
-  List.map
-    (fun t -> Result.get_ok (Tolk.Helpers.Target.of_string t))
+  List.map Lowered.target
     [
       "CUDA:CUDA:sm_89"; "METAL:METAL:Apple9"; "AMD:HIP:gfx1201";
       "AMD:HIP:gfx942"; "CUDA:CUDA:sm_75";
@@ -93,7 +92,7 @@ let f16 = D (Nx.float16, Nx.float32)
 and f32 = D (Nx.float32, Nx.float32)
 
 let on t ds =
-  let target = Result.get_ok (Tolk.Helpers.Target.of_string t) in
+  let target = Lowered.target t in
   List.filter_map
     (fun d -> if supported target d then Some (target, d) else None)
     ds
@@ -829,7 +828,7 @@ let tensor_core j t =
     (fun (ds, causal, d) -> on_derivative ~must:(t == cuda) (t, ds, causal, d))
 
 let ffma_derivative (t, rows) =
-  let t = Result.get_ok (Tolk.Helpers.Target.of_string t) in
+  let t = Lowered.target t in
   cases
     ("share workgroup memory on " ^ target_id t)
     ~id:row_id rows

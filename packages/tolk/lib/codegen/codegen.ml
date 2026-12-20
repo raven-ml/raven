@@ -615,7 +615,7 @@ let add_raw_barrier after =
         (sink (srcs after))
     in
     if List.for_all (fun x -> local_buffers Op.Store x = []) deps then None
-    else Some (Ops.after (nth after 0) [ v Op.Barrier ~src:(srcs after) ])
+    else Some (Ops.after (nth after 0) [ barrier (srcs after) ])
 
 (* A shared buffer stored and loaded in the same loop needs a barrier at the end
    of the loop's body. *)
@@ -640,7 +640,7 @@ let add_war_barrier end_ =
       List.exists (fun b -> List.memq b stored) (local_buffers Op.Load x)
     in
     if not (List.exists reads_back sl) then None
-    else Some (replace end_ ~src:(v Op.Barrier ~src:[ body ] :: srcs end_))
+    else Some (replace end_ ~src:(barrier [ body ] :: srcs end_))
 
 let pm_implicit_barriers =
   pm (fun () ->
@@ -1217,7 +1217,6 @@ let linearized ?beam ?samples ?optimize ?lowered ast (ren : Renderer.t) =
          select_instructions isa low))
 
 let linearize ?optimize ast ren = linearized ?optimize ast ren
-let linearize_taking lowered ast ren = linearized ~lowered ast ren
 
 let compile prg ren =
   match List.map op (src prg) with

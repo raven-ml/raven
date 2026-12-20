@@ -402,13 +402,8 @@ let loop_group =
           equal
             (triple dtype (list int) op)
             (Void, [ 2 ], Op.Noop)
-            (Ops.dtype l, Ops.axis_id l, Ops.op (Ops.nth l 0)));
-      test "is a Loop over a no-op ordered after [deps]" (fun () ->
-          let e = Ops.sink [] in
-          let l = Ops.loop ~deps:[ e ] 2 in
-          equal (pair axis_type uops)
-            (Loop, [ Ops.after (Ops.v Op.Noop) [ e ] ])
-            (Ops.axis_type l, Ops.src l));
+            (Ops.dtype l, Ops.axis_id l, Ops.op (Ops.nth l 0));
+          equal axis_type Loop (Ops.axis_type l));
     ]
 
 let wmma_group =
@@ -657,24 +652,6 @@ let has_buffer_identity_group =
               accepted (Ops.has_buffer_identity ~after_ok:true) rows ));
     ]
 
-let needs_storage_group =
-  group "needs_storage"
-    [
-      test "is true of a placed value that is no storage" (fun () ->
-          let p = param ~device:cpu [ 4 ] 0 Float32 in
-          equal (list string)
-            [ "a sum of placed storage"; "an allocation" ]
-            (accepted Ops.needs_storage
-               [
-                 ("storage", p);
-                 ("a sum of placed storage", Ops.O.(p + float 1.));
-                 ( "an allocation",
-                   Shape.alloc ~slot:3 ~device:cpu (ints [ 4 ]) Float32 );
-                 ( "a sum of unplaced storage",
-                   Ops.O.(param [ 4 ] 1 Float32 + float 1.) );
-               ]));
-    ]
-
 (* The numbers [unique_num] returned in a program, on either domain. *)
 let rec record drawn n =
   let l = Atomic.get drawn in
@@ -774,13 +751,6 @@ let new_buffer_group =
           ("the slot max_int", Some max_int, Float32);
         ]
         (fun (_, slot, dt) -> rejects (fun () -> Ops.new_buffer ?slot cpu 8 dt));
-    ]
-
-let set_group =
-  group "set"
-    [
-      golden_graph "stores through each pointer as sets.golden states"
-        "sets.golden" Goldens.sets;
     ]
 
 (* Variables *)
@@ -963,33 +933,6 @@ let is_inline_call_group =
                  ("a sink", body);
                ]));
     ]
-
-let call_with_output () =
-  let out = Shape.call_with_output Ops.O.(call_arg + float 1.) [ call_arg ] in
-  (out, Ops.nth out 1)
-
-let unbound_outputs_groups =
-  [
-    group "has_unbound_outputs"
-      [
-        test "is true of a call with an output no buffer is bound to" (fun () ->
-            let _, c = call_with_output () in
-            equal (list string)
-              [ "a call with an output" ]
-              (accepted Ops.has_unbound_outputs
-                 [
-                   ("a call with an output", c);
-                   ("a call of storage", Ops.call body [ call_arg ]);
-                   ("storage", call_arg);
-                 ]));
-      ];
-    group "unbound_outputs"
-      [
-        test "is those outputs, each ordered after the call" (fun () ->
-            let out, c = call_with_output () in
-            equal uops [ out ] (Ops.unbound_outputs c));
-      ];
-  ]
 
 let shaped_returns = Shape.param ~shape:(ints [ 2; 3 ]) (-1) Int32
 
@@ -1520,11 +1463,9 @@ let groups =
     buf_uop_group;
     is_virtual_group;
     has_buffer_identity_group;
-    needs_storage_group;
     unique_num_group;
     take_unique_group;
     new_buffer_group;
-    set_group;
     variable_group;
     expr_group;
     const_factor_group;
@@ -1534,7 +1475,6 @@ let groups =
     opaque_call_bodies_group;
     is_inline_call_group;
   ]
-  @ unbound_outputs_groups
   @ [
       native_group;
       call_group;

@@ -168,18 +168,18 @@ let param_arg =
     triple (few [ -1; 0; 2 ]) a_dtype
       (pair (option (pair a_value a_value)) (option a_string))
   in
-  let* addrspace, device, (volatile, bind_on_realize) =
+  let* addrspace, device, volatile =
     triple
       (of_list Dtype.[ Global; Local; Reg; Alu ])
       (option (few [ "CPU"; "DISK:x" ]))
-      (pair bool bool)
+      bool
   in
   let+ bound, phase, align =
     triple (option a_value) (few [ 0; 8 ]) (few [ 16; 8; 1 ])
   in
   built (fun () ->
-      Ops.param_arg ?vmin_vmax ?name ~addrspace ?device ~volatile
-        ~bind_on_realize ?bound ~phase ~align ~slot dtype)
+      Ops.param_arg ?vmin_vmax ?name ~addrspace ?device ~volatile ?bound ~phase
+        ~align ~slot dtype)
 
 let param =
   let f ?eq name g set =
@@ -211,8 +211,6 @@ let param =
             (Gen.option (few [ "CPU"; "DISK:x" ]))
             (fun p device -> { p with device });
           f "volatile" Gen.bool (fun p volatile -> { p with volatile });
-          f "bind_on_realize" Gen.bool (fun p bind_on_realize ->
-              { p with bind_on_realize });
           f "bound" ~eq:(Option.equal eq_value) (Gen.option a_value)
             (fun p bound -> { p with bound });
           f "phase" (few [ 0; 8 ]) (fun p phase -> { p with phase });

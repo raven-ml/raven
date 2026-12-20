@@ -57,33 +57,7 @@ let get_call_kernel_args call prg =
       | _ -> invalid_arg "get_call_kernel_args: a parameter is no Param")
     (kernel_params prg)
 
-let get_call_outs_ins call =
-  let ast = body call in
-  match (op ast, arg ast) with
-  | Op.Program, Program p -> (p.outs, p.ins)
-  | Op.Store, _ -> ([ 0 ], [ 1 ])
-  | _ -> ([], [])
-
 let bytes_of u = Sint.(numel u * Int (Dtype.itemsize (dtype u)))
-
-let get_call_name ?(var_vals = []) call =
-  let size u = Helpers.size_to_str (sym_infer (bytes_of u) var_vals) in
-  let dev_str u =
-    match device u with
-    | Some d -> String.sub d 0 (min 7 (String.length d))
-    | None -> ""
-  in
-  let args = get_call_arg_uops call in
-  let ast = body call in
-  match (op ast, arg (nth ast 0)) with
-  | Op.Program, Kernel k -> k.name
-  | Op.Store, _ ->
-      Helpers.colored Helpers.Yellow
-        (Printf.sprintf "copy %10s, %7s <- %-7s"
-           (size (List.nth args 0))
-           (dev_str (List.nth args 0))
-           (dev_str (List.nth args 1)))
-  | _ -> invalid_arg "get_call_name names programs and copies"
 
 let estimate_uop call =
   let call = without_after call in

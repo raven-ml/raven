@@ -41,11 +41,6 @@ type ('operand, 'code) table
 val by_name : ('operand, 'code) Listing.row list -> ('operand, 'code) table
 (** [by_name rows] is the table of [rows]. *)
 
-val is_instruction : ('operand, 'code) table -> Ops.t -> bool
-(** [is_instruction table u] is whether [u] is an instruction of a row of
-    [table], a {{!Isa.copy}copy} or a {{!Isa.label}label}, where another call is
-    of a function. *)
-
 val row_of :
   ('operand, 'code) table -> Ops.t -> ('operand, 'code) Listing.row option
 (** [row_of table u] is the row that the node [u] is an instruction of, and

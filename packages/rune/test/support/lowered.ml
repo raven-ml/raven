@@ -13,6 +13,12 @@ type ('v, 's, 'd) Nx.Prim.payload +=
 
 let cpu = "CPU"
 
+let target s =
+  match String.split_on_char ':' s with
+  | [ device; renderer; arch ] ->
+      { Helpers.Target.empty with device; renderer; arch }
+  | _ -> invalid_arg (Printf.sprintf "%S is no target" s)
+
 (* Where a graph computes: its device, the renderer of its kernels and
    whether they compile for the host's processors. *)
 type place = { device : string; renderer : Renderer.t Lazy.t; host : bool }
@@ -240,7 +246,9 @@ let stored (type v s) ?(device = cpu) (o : (v, s) out) =
 (* The schedule of [sink], each device taking the tensor cores [cores] gives it
    ({!Schedule}), the host's own by default, and {!compiled} it compiled. *)
 let schedule ?(cores = host_cores ()) sink =
-  Schedule.create_linear_with_vars ~cores sink
+  let fn, externs = Schedule.export sink in
+  let linear = Schedule.create_linear ~cores fn in
+  (Schedule.bind_externs externs linear, Schedule.bindings externs)
 
 let compiled ?cores sink =
   let linear, vars = schedule ?cores sink in
@@ -479,11 +487,7 @@ let kernels (type v s d) ?cores (f : unit -> (v, s, d) Nx.t) =
    [device], whose tensor cores are [renderer]'s, in the order the schedule
    calls them. *)
 let scheduled ~device renderer sink =
-  let linear, _ =
-    Schedule.create_linear_with_vars
-      ~cores:[ (device, Heuristic.cores renderer) ]
-      sink
-  in
+  let linear, _ = schedule ~cores:[ (device, Heuristic.cores renderer) ] sink in
   let kernel c =
     let ast = Ops.body c in
     match (Ops.op ast, Ops.arg ast) with

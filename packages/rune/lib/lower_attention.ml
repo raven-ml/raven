@@ -598,27 +598,25 @@ let run_tiles ~tk ~bk ~splits ~gs sp =
    A lane's products run on a unit ({!product_unit}): for a narrow float, on
    a target whose core of that float's products into float32 chains its
    accumulator into its own operand [A] with each row's elements in the same
-   lanes ({!Tc.chain}), as CUDA's [m16n8k16] and Apple's, or into [B], as
-   RDNA 4's: the kernel then names the transposed core ({!Tc.transpose}),
-   whose accumulator chains as [A], and gives the hardware each product's
-   operands in the other order; for float32 and float64 on a GPU, on the FFMA
-   micro-tile ({!ffma}). A warp holds [M] rows of a group of heads, a
-   workgroup [warps] warps and a block of [V]'s columns, and each tile of
-   [keys] keys is copied into workgroup memory a chunk of its dimensions at
-   a time ({!split}), its rows padded ({!row}). Per tile, a warp's
-   scores [S = Q Kᵀ] are the unit's accumulators in registers, carried
-   across [K]'s chunks: on a core [Q]'s operands of one chunk are loaded
-   once into the lanes, a few registers; on FFMA, whose operands are a
-   chunk's dimensions of four rows a lane, the workgroup's rows of [Q] are
-   copied beside each chunk of [K], one barrier for both. Each row's
-   maximum goes through workgroup memory to the lanes that share the row;
-   [P], rounded once to the unit's input dtype, is the [A] operand of [P V],
-   from the accumulators it chains from where the core chains, else stored
-   into workgroup memory with the block of [V], one barrier for both. The
-   block of [V] is copied after the row maximum's barrier, so that its
-   operands' loads wait on it rather than live across the softmax.
-   Coordinates of each lane's elements are the unit's fragments'
-   ({!Tc.frag_coords}). *)
+   lanes ({!Tc.chain}), as CUDA's [m16n8k16] and Apple's, or into [B], as RDNA
+   4's: the kernel then names the transposed core ({!Tc.transpose}), whose
+   accumulator chains as [A], and gives the hardware each product's operands in
+   the other order; for float32 and float64 on a GPU, on the FFMA micro-tile
+   ({!ffma}). A warp holds [M] rows of a group of heads, a workgroup [warps]
+   warps and a block of [V]'s columns, and each tile of [keys] keys is copied
+   into workgroup memory a chunk of its dimensions at a time ({!split}), its
+   rows padded ({!row}). Per tile, a warp's scores [S = Q Kᵀ] are the unit's
+   accumulators in registers, carried across [K]'s chunks: on a core [Q]'s
+   operands of one chunk are loaded once into the lanes, a few registers; on
+   FFMA, whose operands are a chunk's dimensions of four rows a lane, the
+   workgroup's rows of [Q] are copied beside each chunk of [K], one barrier for
+   both. Each row's maximum goes through workgroup memory to the lanes that
+   share the row; [P], rounded once to the unit's input dtype, is the [A]
+   operand of [P V], from the accumulators it chains from where the core chains,
+   else stored into workgroup memory with the block of [V], one barrier for
+   both. The block of [V] is copied after the row maximum's barrier, so that its
+   operands' loads wait on it rather than live across the softmax. Coordinates
+   of each lane's elements are the unit's fragments' ({!type-Tc.fragment}). *)
 
 type pick = Mb | Nb | Kb
 
@@ -2597,7 +2595,7 @@ let lower ~device ~(renderer : Renderer.t)
       (* [c] at each element of [s]; an empty buffer where [s] has none. *)
       let fill d c s =
         if List.exists (fun e -> e = Ops.Int 0) s then
-          Shape.empty ~device s (Arith.dtype d)
+          Shape.alloc ~device s (Arith.dtype d)
         else
           Shape.expand
             (Shape.reshape (Ops.const ~dtype:(Arith.dtype d) c)
@@ -2751,7 +2749,7 @@ let linear ~device ~(renderer : Renderer.t) (spec : Attention.spec) ~transposed
         in
         (* Values of no column, an lse-only call's: [v̄] has no element. *)
         let bv =
-          if dv = 0 then Shape.empty ~device (Arith.dims vt sv) (Arith.dtype vt)
+          if dv = 0 then Shape.alloc ~device (Arith.dims vt sv) (Arith.dtype vt)
           else shaped vt sv (List.nth outs 2)
         in
         let all =

@@ -71,7 +71,6 @@ def arguments():
         UOp.param(3, dtypes.half, 8, device="DISK:/tmp/a b"),
         UOp.param(4, dtypes.int, 4, volatile=True),
         UOp.param(5, dtypes.int, vmin_vmax=(0, 10), addrspace=AddrSpace.ALU),
-        replaced(UOp.param(10, dtypes.float, 4), bind_on_realize=True),
         UOp.variable("x", -1.0, 1.0, dtypes.float),
         UOp.variable("g", False, True, dtypes.bool),
         UOp.placeholder((4,), dtypes.float, slot=6, addrspace=AddrSpace.LOCAL),

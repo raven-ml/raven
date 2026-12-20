@@ -166,14 +166,6 @@ let constants_like () =
         (i 0);
     ]
 
-let contraction () =
-  let r0 = range ~axis_type:Upcast (Int 2) [ 0 ]
-  and r1 = range ~axis_type:Upcast (Int 3) [ 1 ] in
-  sink
-    [
-      contract O.((r0 * int 3) + r1) [ r0; r1 ]; contract O.(r0 + int 1) [ r0 ];
-    ]
-
 let storage () =
   sink
     [
@@ -212,7 +204,6 @@ let calls () =
       call body [ a ];
       call ~precompile:true body [ a ];
       call (native ~returns:(Like (int ~dtype:Uint64 0)) (Symbol "f")) [];
-      store_call a (param ~device:"CPU" [ 4 ] 1 Float32);
     ]
 
 let custom_kernels () =
@@ -229,25 +220,7 @@ let custom_kernels () =
 let variables_and_binding () =
   let n = var "n" 1 8 and m = var "m" 0 4 in
   let e = O.((bind n (i 3) * bind m (i 2)) + n) in
-  let all_unbound, _ = unbind_all e in
-  sink ([ bind n (i 3); unbound (bind n (i 3)); all_unbound ] @ variables e)
-
-let clones () =
-  let p = param ~device:"CPU" [ 2; 3 ] 0 Float32 in
-  sink
-    [
-      clone p;
-      clone ~device:"CUDA" p;
-      empty_like p;
-      empty_like ~dtype:Float16 ~device:"CUDA" p;
-      empty ~device:"CPU" (ints [ 2; 3 ]) Int32;
-    ]
-
-let outputs () =
-  let a = param ~device:"CPU" [ 4 ] 0 Float32 in
-  sink
-    (call_with_outputs O.[ a + float 1.; a * float 2. ] [ a ]
-    @ [ call_with_output ~precompile:true a [ a ] ])
+  sink ([ bind n (i 3); unbound (bind n (i 3)) ] @ variables e)
 
 (* Symbolic sizes *)
 
@@ -260,75 +233,25 @@ let symbolic_storage () =
       alloc ~slot:8 [ Int 2; Sym n ] Weak_float;
     ]
 
-let symbolic_outputs () =
-  let a = param ~device:"CPU" [ 4 ] 0 Float32 in
-  let n = var "n" 1 4 in
-  let b = Shape.param ~device:"CPU" ~shape:[ Sym n ] 1 Float32 in
-  let formal =
-    Shape.param ~vmin_vmax:(i 1, i 8) ~name:"d" ~addrspace:Alu 0 Int32
-  in
-  sink
-    (call_with_outputs ~output_pos:[ 0 ] O.[ b + float 1. ] [ a; b ]
-    @ [
-        call_with_output
-          (expand (cast (float 1.) Float32) [ Sym formal ])
-          [ int 5 ];
-        empty ~device:"CPU" [ Int 2; Sym n ] Int32;
-      ])
-
-(* Storage made without a slot takes a number no other storage has. [minted]
-   renumbers those of [sink] from 1000, in the order the graph lists them, as
-   gen/uop/shape.py numbers tinygrad's. *)
-let minted sink =
-  let slots =
-    List.fold_left
-      (fun acc u ->
-        match (op u, arg u) with
-        | Op.Alloc, Param p when not (List.mem_assoc p.slot acc) ->
-            (p.slot, 1000 + List.length acc) :: acc
-        | _ -> acc)
-      []
-      (toposort ~calls:Enter sink)
-  in
-  let renumber =
-    Pattern_matcher.v (fun () ->
-        [
-          Pattern_matcher.rule (Upat.op ~name:"x" Op.Alloc) (fun m ->
-              let x = m "x" in
-              match arg x with
-              | Param p ->
-                  Some
-                    (replace
-                       ~arg:(Param { p with slot = List.assoc p.slot slots })
-                       x)
-              | _ -> None);
-        ])
-  in
-  graph_rewrite ~calls:Skip ~pass:Once ~ctx:() sink (After_sources renumber)
-
-(* Each golden, the graph built for it, and whether it mints slots. *)
+(* Each golden and the graph built for it. *)
 let all =
   [
-    ("movement", movement, false);
-    ("expansion", expansion, false);
-    ("squeezes", squeezes, false);
-    ("axes", axes, false);
-    ("stacks", stacks, false);
-    ("concatenation", concatenation, false);
-    ("pools", pools, false);
-    ("running", running, false);
-    ("aranges", aranges, false);
-    ("padding", padding, false);
-    ("reductions", reductions, false);
-    ("constants_like", constants_like, false);
-    ("contraction", contraction, false);
-    ("storage", storage, false);
-    ("storage_like", storage_like, false);
-    ("calls", calls, false);
-    ("custom_kernels", custom_kernels, false);
-    ("variables_and_binding", variables_and_binding, false);
-    ("clones", clones, true);
-    ("outputs", outputs, true);
-    ("symbolic_storage", symbolic_storage, false);
-    ("symbolic_outputs", symbolic_outputs, true);
+    ("movement", movement);
+    ("expansion", expansion);
+    ("squeezes", squeezes);
+    ("axes", axes);
+    ("stacks", stacks);
+    ("concatenation", concatenation);
+    ("pools", pools);
+    ("running", running);
+    ("aranges", aranges);
+    ("padding", padding);
+    ("reductions", reductions);
+    ("constants_like", constants_like);
+    ("storage", storage);
+    ("storage_like", storage_like);
+    ("calls", calls);
+    ("custom_kernels", custom_kernels);
+    ("variables_and_binding", variables_and_binding);
+    ("symbolic_storage", symbolic_storage);
   ]

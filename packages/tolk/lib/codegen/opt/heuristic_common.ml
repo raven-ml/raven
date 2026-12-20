@@ -12,14 +12,14 @@ module K = Postrange.Scheduler
 let debug () = Setting.value Setting.debug
 
 (* A split the heuristic has checked applies. *)
-let split ?(top = false) k axis amount target =
-  match K.apply_opt k (Opt.Split { axis; amount; target; top }) with
+let split k axis amount target =
+  match K.apply_opt k (Opt.Split { axis; amount; target; top = false }) with
   | Ok axes -> axes
   | Error why -> invalid_arg (Lazy.force why)
 
 (* A split that may not apply: whether it did. *)
-let try_split ?(top = false) k axis amount target =
-  Result.is_ok (K.apply_opt k (Opt.Split { axis; amount; target; top }))
+let try_split k axis amount target =
+  Result.is_ok (K.apply_opt k (Opt.Split { axis; amount; target; top = false }))
 
 let divisible s n =
   match known_size s with

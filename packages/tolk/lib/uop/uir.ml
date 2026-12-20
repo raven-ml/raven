@@ -135,7 +135,6 @@ let param_fields (p : param_arg) =
     addrspace = space;
     device;
     volatile;
-    bind_on_realize;
     bound = value;
     phase;
     align;
@@ -153,7 +152,6 @@ let param_fields (p : param_arg) =
       addrspace space;
       optional "device" (fun s -> Str s) device;
       flag "volatile" volatile;
-      flag "bind_on_realize" bind_on_realize;
       optional "val" bound value;
       changed "phase" int ~default:d.phase phase;
       changed "align" int ~default:d.align align;

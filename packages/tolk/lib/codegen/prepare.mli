@@ -134,10 +134,6 @@ val check_lane_writes : Ops.t -> unit
 
     Raises [Invalid_argument] if it does. *)
 
-val lane_steps : Ops.t list -> Ops.t list
-(** [lane_steps nodes] is the back edges of the loops of lanes among [nodes],
-    each lane's step. *)
-
 val sequence : Ops.t -> Ops.t
 (** [sequence sink] is [sink] with each storage's states one chain, which holds
     what {!Ops.after} says the graph means. Each effect writes the states of its

@@ -27,7 +27,7 @@ let renderers =
 let renderer target = List.assoc target (Lazy.force renderers)
 
 let renderer_of target =
-  Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string target))
+  Cstyle.without_compiler (Kernel_calls.target_of_string target)
 
 let kernels = Hashtbl.create 16
 
@@ -1892,7 +1892,7 @@ let cache_devices =
         Ops.after out [ Ops.store out Ops.O.((x * x) + float 1.) ]
       in
       let linear, _ =
-        Schedule.create_linear_with_vars ~cores:Cores.host
+        Realized.create_linear_with_vars ~cores:Cores.host
           (Ops.sink [ on 0 "CPU:0"; on 1 "CPU:1" ])
       in
       let part = unique "devices" in

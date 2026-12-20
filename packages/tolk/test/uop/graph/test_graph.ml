@@ -165,7 +165,6 @@ let kinds =
       ~arg:
         (Param
            (Ops.param_arg ~slot:1 ~addrspace:Alu ~volatile:true
-              ~bind_on_realize:true
               ~bound:(`Int (Bigint.of_int 4))
               Int32))
       Param;

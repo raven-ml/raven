@@ -156,7 +156,7 @@ let sink d p =
   in
   Ops.sink [ state ]
 
-let schedule big = Schedule.create_linear_with_vars ~cores:Cores.host big
+let schedule big = Realized.create_linear_with_vars ~cores:Cores.host big
 
 (* Running *)
 
@@ -968,7 +968,7 @@ let peak ~counts linear =
 let storage_order_holds () =
   let big = made_first () in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false big
   in
   let given = List.map fst (storage big) in
   equal int ~msg:"bytes live at once" 256
@@ -984,7 +984,7 @@ let one_more n =
   let big = Ops.sink [ Ops.after o [ Ops.store o Ops.O.(x + fl 1.) ] ] in
   match
     Ops.src
-      (fst (Schedule.create_linear_with_vars ~plan:false ~cores:Cores.host big))
+      (fst (Realized.create_linear_with_vars ~plan:false ~cores:Cores.host big))
   with
   | [ call ] -> (call, x, o)
   | es -> failf "%d entries" (List.length es)
@@ -1469,56 +1469,39 @@ let memory_bound ren () =
     ~msg:"past shared_max once aligned" [ [ 128 ]; [ 128 ] ]
     (split_threads ren (pair_of_words (half - 3) (half + 2)))
 
-(* The kernels lowered, with no disk cache, to split the launch of [ks] for
-   [ren], then to lower the kernel of each launch it splits into as
-   {!Codegen.to_program} does, both given one store where [store]. *)
-let lowerings_of ~store ren ks =
-  Setting.context
-    [ B (Setting.cachelevel, 0) ]
-    (fun () ->
-      let e, _ = staged_launch "CPU" ks in
-      let lowered = if store then Some (Codegen.lowered ()) else None in
-      let before = Codegen.lowerings () in
-      List.iter
-        (fun l ->
-          let k = Codegen.program_kernel (Ops.nth l 0) in
-          ignore
-            (match lowered with
-            | Some lowered -> Codegen.linearize_taking lowered k ren
-            | None -> Codegen.linearize k ren))
-        (Compile.split_launch ?lowered ren e);
-      Codegen.lowerings () - before)
-
-(* The kernels lowered, with no disk cache, to read the threads of the kernels
-   of the launch of [ks] for [ren] on two domains ({!Codegen.workgroups}), then
-   to lower each, given one store. *)
-let lowerings_read ren ks =
+(* The kernels lowered, with no disk cache, to [read] the threads of the kernels
+   of the launch of [ks] for [ren], which is the kernels to compile, then to
+   make their programs, given one store. The kernels are [ks]'s test's alone: a
+   program made is kept. *)
+let lowerings_of read ren ks =
   Setting.context
     [ B (Setting.cachelevel, 0); B (Setting.parallel, 2) ]
     (fun () ->
       let e, _ = staged_launch "CPU" ks in
-      let kernels = List.map Ops.body (Shape.launch_members e) in
       let lowered = Codegen.lowered () in
       let before = Codegen.lowerings () in
-      ignore
-        (Codegen.workgroups ~lowered (List.map (fun b -> (b, ren)) kernels));
-      List.iter
-        (fun b ->
-          ignore
-            (Codegen.linearize_taking lowered (Codegen.program_kernel b) ren))
-        kernels;
+      let kernel b = (Codegen.program_kernel b, ren) in
+      Codegen.to_programs ~lowered (List.map kernel (read lowered ren e));
       Codegen.lowerings () - before)
 
+let split_for lowered ren e =
+  List.map (fun l -> Ops.nth l 0) (Compile.split_launch ~lowered ren e)
+
+let workgroups lowered ren e =
+  let kernels = List.map Ops.body (Shape.launch_members e) in
+  ignore (Codegen.workgroups ~lowered (List.map (fun b -> (b, ren)) kernels));
+  kernels
+
 (* Members of two kernels read for their threads are lowered once each, joined
-   as one launch, also lowered, or alone, and so are kernels read on another
-   domain; without a store, each is lowered again. *)
+   as one launch, also lowered, or alone, and so are kernels read on two
+   domains. *)
 let lowered_once ren () =
-  let joined = [ ([ 128 ], 128, 2); ([ 32; 4 ], 128, 3) ]
-  and alone = [ ([ 128 ], 128, 2); ([ 64 ], 64, 3) ] in
-  equal int ~msg:"joined" 3 (lowerings_of ~store:true ren joined);
-  equal int ~msg:"alone" 2 (lowerings_of ~store:true ren alone);
-  equal int ~msg:"alone, no store" 4 (lowerings_of ~store:false ren alone);
-  equal int ~msg:"read on two domains" 2 (lowerings_read ren alone)
+  equal int ~msg:"joined" 3
+    (lowerings_of split_for ren [ ([ 128 ], 128, 23); ([ 32; 4 ], 128, 29) ]);
+  equal int ~msg:"alone" 2
+    (lowerings_of split_for ren [ ([ 128 ], 128, 31); ([ 64 ], 64, 37) ]);
+  equal int ~msg:"read on two domains" 2
+    (lowerings_of workgroups ren [ ([ 128 ], 128, 41); ([ 64 ], 64, 43) ])
 
 (* On [kind]'s first GPU, with no disk cache, a schedule of the launch of
    kernels made for this test alone compiles ({!Compile.compile_linear})

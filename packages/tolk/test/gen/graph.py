@@ -35,8 +35,9 @@ def string(s, prefix=""):
     return prefix + '"' + "".join(out) + '"'
 
 
-# A record's fields that are runtime state, which the format leaves out.
-RUNTIME = {("ParamArg", "buffer")}
+# A record's fields that are the runtime's, which the format leaves out: a
+# buffer, and whether the runtime binds one.
+RUNTIME = {("ParamArg", "buffer"), ("ParamArg", "bind_on_realize")}
 
 
 def nan(x):
@@ -158,14 +159,14 @@ def unplaced_kernels(sink):
 
 def write(sink):
     """The graph under `sink` in the graph format, with its kernels' parameters
-    unplaced (`unplaced_kernels`)."""
-    index = toposort(unplaced_kernels(sink))
-    lines = []
-    for u, i in index.items():
-        line = f"{i} {u.op} {u.dtype} [{', '.join(str(index[s]) for s in u.src)}]"
+    unplaced (`unplaced_kernels`). Nodes that differ only in what the format
+    leaves out are one node."""
+    index, lines = {}, {}
+    for u in toposort(unplaced_kernels(sink)):
+        line = f"{u.op} {u.dtype} [{', '.join(str(index[s]) for s in u.src)}]"
         if u.arg is not None: line += " " + value(u.arg, index)
-        lines.append(line)
-    return "\n".join(lines) + "\n"
+        index[u] = lines.setdefault(line, len(lines))
+    return "\n".join(f"{i} {line}" for line, i in lines.items()) + "\n"
 
 
 def boundary(*tensors):

@@ -69,8 +69,8 @@ let damage ?table cachedb f =
 let truncated e = String.sub e 0 (String.length e / 2)
 
 (* An entry is "<key length> <value length> <digest>\n<key><value>", the digest
-   of the key and the value. The key it stores is its place,
-   "<digest of the table>_<version>.<generation>", a newline and the key. *)
+   of the key and the value. The key it stores is its table's directory,
+   "<digest of the table>_<version>", a newline and the key. *)
 let header e = String.index e '\n' + 1
 
 let parts e =
@@ -116,12 +116,13 @@ let of_another_build e =
 
 let of_another_version e =
   let stored, v = parts e in
-  let place = table_of stored in
-  let at = String.index place '_' + 1 and dot = String.index place '.' in
-  let version = int_of_string (String.sub place at (dot - at)) in
+  let table = table_of stored in
+  let at = String.index table '_' + 1 in
+  let version =
+    int_of_string (String.sub table at (String.length table - at))
+  in
   entry
-    (Printf.sprintf "%s%d%s\n%s" (String.sub place 0 at) (version + 1)
-       (String.sub place dot (String.length place - dot))
+    (Printf.sprintf "%s%d\n%s" (String.sub table 0 at) (version + 1)
        (key_of stored))
     v
 

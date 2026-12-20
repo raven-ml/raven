@@ -48,64 +48,17 @@ val shr : Ops.t -> int -> Ops.t
 
     Raises [Invalid_argument] if [n] is negative. *)
 
-val rintk : Ops.t -> Ops.t
-(** [rintk d] is [d] plus a half of its sign, rounded in [d]'s type, then
-    truncated towards zero, as the signed integer of [d]'s width:
-    {!Dtype.Int16}, {!Dtype.Int32} or {!Dtype.Int64}. That is [d] rounded to the
-    nearest integer, halves away from zero, except where the sum rounds: the
-    float below a half gives [1] and its negation [-1], and an odd integer whose
-    magnitude is from [2]{^ [p-1]} to [2]{^ [p]}, [p] being [d]'s precision,
-    gives the even one next to it away from zero. *)
-
-val pow2if : Ops.t -> Dtype.t -> Ops.t
-(** [pow2if q dt] is 2{^ [q]} in the float [dt], for [q] in the range of [dt]'s
-    normal exponents.
-
-    Raises [Invalid_argument] if [dt] is not in {!Dtype.floats}, or if [q] is
-    not the signed integer of [dt]'s width. *)
-
-val frexp : Ops.t -> Ops.t * Ops.t
-(** [frexp v] is [(m, e)] with [|v| = |m| * 2]{^ [e]} and [0.5 <= |m| < 1], for
-    a normal [v]. [m] has [v]'s type, and [v]'s sign in {!Dtype.Float16} and
-    {!Dtype.Float32}; in {!Dtype.Float64} it is positive. [e] has the unsigned
-    integer type of [v]'s width, and wraps around for [|v| < 0.5]. *)
-
-(** {1:reductions Argument reductions}
-
-    A reduction brings an angle [d >= 0] near zero, where a polynomial
-    approximates the sine, and says which multiple of a half-turn or of a
-    quarter-turn it removed. *)
-
-val payne_hanek_reduction : Ops.t -> Ops.t * Ops.t
-(** [payne_hanek_reduction d] is [(r, q)] with [d = q * pi/2 + r] and
-    [|r| <= pi/4], for [1 <= d], infinities excluded. [r] has [d]'s type and [q]
-    is a {!Dtype.Int32} whose value modulo 4 is the quadrant of [d]. It
-    multiplies [d]'s whole mantissa by the bits of [1/(2pi)] at its exponent, to
-    128 bits of the fraction, and rounds the remainder once from them, which
-    keeps [r] within an ulp of the exact remainder whatever [d]'s magnitude. *)
-
-val cody_waite_reduction : Ops.t -> Ops.t * Ops.t
-(** [cody_waite_reduction d] is [(r, q)] with [d = q * pi/2 + r] and
-    [|r| <= pi/4 + (pi/2) u], for [|d| <= 39800]: [q] is [d * 2/pi] rounded by
-    {!rintk}, that product computed in [d]'s type ({!Dtype.Float32} for a
-    {!Dtype.Float16}), and [u] is its error, half an ulp of the product and [d]
-    times the error of [2/pi] in that type, and at the float below a half, which
-    {!rintk} rounds to [1], that float's distance from a half: [u] is below
-    [2.1e-3] in {!Dtype.Float32} and [4e-12] in {!Dtype.Float64}. [r] has [d]'s
-    type and [q] is a {!Dtype.Int32} whose value modulo 4 is the quadrant of
-    [d]. It subtracts [q * pi/2] in several parts whose products are exact,
-    which is precise only while [q] is small. *)
-
 (** {1:functions Functions} *)
 
 val xsin : ?fast:bool -> ?switch_over:float -> Ops.t -> Ops.t
 (** [xsin ~fast ~switch_over d] is the sine of [d], NaN at infinities and NaN.
     Angles below [switch_over] (default [30.], at most [39800.]) in magnitude
-    are reduced with {!cody_waite_reduction}, and larger ones with
-    {!payne_hanek_reduction}, unless [fast] (default [false]), which assumes
-    every angle is below [switch_over] and builds only the first. [fast] holds
-    when [d]'s bounds ({!Ops.vmin}, {!Ops.vmax}) lie below [switch_over] in
-    magnitude. *)
+    are reduced by subtracting [pi/2]'s multiple in parts, which is precise
+    while that multiple is small, and larger ones by multiplying their mantissa
+    by the bits of [1/(2pi)] at their exponent, precise at any magnitude. [fast]
+    (default [false]) assumes every angle is below [switch_over] and builds only
+    the first. It holds when [d]'s bounds ({!Ops.vmin}, {!Ops.vmax}) lie below
+    [switch_over] in magnitude. *)
 
 val xexp2 : Ops.t -> Ops.t
 (** [xexp2 d] is [2]{^ [d]}: [inf] where it overflows [d]'s type, [0] where it

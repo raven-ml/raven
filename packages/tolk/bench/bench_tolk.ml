@@ -643,7 +643,7 @@ let assembly d ~n ~width ~k =
    gives, which returns once its writes are done. *)
 let scheduled ?(element = element) d big =
   let devices _ = d in
-  let linear, vars = Schedule.create_linear_with_vars ~cores:Cores.host big in
+  let linear, vars = Realized.create_linear_with_vars ~cores:Cores.host big in
   let compiled =
     Compile.compile_linear ~targets:(fun _ -> Tolk_engine.target d) linear
   in
@@ -680,7 +680,7 @@ let launch_rows d =
    before the C compiler. *)
 let launch_kernel n =
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
       (assembly "CPU" ~n ~width:64 ~k:1)
   in
   match
@@ -710,7 +710,7 @@ let cold_launches d =
     ~setup:(fun () ->
       let d = d () in
       let linear, _ =
-        Schedule.create_linear_with_vars ~cores:Cores.host
+        Realized.create_linear_with_vars ~cores:Cores.host
           (assembly "LAUNCH" ~n:256 ~width:64 ~k:1)
       in
       let compiled =
@@ -790,9 +790,9 @@ let lanes =
     ]
 
 (* [outputs] builds and schedules a program of many outputs of one element in
-   two chains, each output one more than the output two before it, as a chain
-   of scalars makes: the whole of [Schedule.create_linear_with_vars], over
-   storage and nodes no earlier call made. *)
+   two chains, each output one more than the output two before it, as a chain of
+   scalars makes: the whole of [Realized.create_linear_with_vars], over storage
+   and nodes no earlier call made. *)
 let chained n =
   let element () = Shape.reshape (Ops.new_buffer "CPU" 1 Float32) [] in
   let rec go j prev prev' acc =
@@ -821,8 +821,8 @@ let outputs =
   Thumper.group "outputs"
     [
       Thumper.bench "chain-2000" (fun () ->
-          Schedule.create_linear_with_vars
-            ~cores:Cores.host ~plan:false (chained 2000));
+          Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
+            (chained 2000));
       Thumper.bench_with_setup ~setup:(sharing 300) "shared-300"
         (Rangeify.get_kernel_graph ~cores:Cores.host);
     ]

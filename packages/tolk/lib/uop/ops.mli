@@ -145,8 +145,6 @@ type param_arg = {
       (** Where the storage lives; {!Dtype.Alu} for a scalar. *)
   device : device option;  (** The placement of the storage. *)
   volatile : bool;  (** Accesses must not be merged or reordered. *)
-  bind_on_realize : bool;
-      (** The storage is bound by whoever realizes the graph, not by a call. *)
   bound : Dtype.value option;  (** The value a variable is bound to. *)
   phase : int;
       (** The bytes by which the storage's first element lies past a multiple
@@ -169,7 +167,6 @@ val param_arg :
   ?addrspace:Dtype.addr_space ->
   ?device:device ->
   ?volatile:bool ->
-  ?bind_on_realize:bool ->
   ?bound:Dtype.value ->
   ?phase:int ->
   ?align:int ->
@@ -1031,8 +1028,8 @@ val is_join : t -> bool
 val without_after : t -> t
 (** [without_after u] is [u] without its {!Op.After}s. *)
 
-val barrier : t -> t list -> t
-(** [barrier u rest] is the {!Op.Barrier} of [u] and [rest]. *)
+val barrier : t list -> t
+(** [barrier deps] is the {!Op.Barrier} of [deps]. *)
 
 val range : ?axis_type:Axis_type.t -> ?dtype:Dtype.t -> sint -> int list -> t
 (** [range ~axis_type ~dtype end_ axis_id] is the loop variable counting from
@@ -1042,10 +1039,9 @@ val range : ?axis_type:Axis_type.t -> ?dtype:Dtype.t -> sint -> int list -> t
     independent. A loop ordered after effects has its bound ordered after them
     ({!after}). *)
 
-val loop : ?deps:t list -> int -> t
-(** [loop ~deps axis] is the unbounded {!Axis_type.Loop} of identity [[axis]],
-    which a backedge ({!Op.Backedge}) repeats, ordered after [deps] (default
-    [[]]). Optimisations skip it. *)
+val loop : int -> t
+(** [loop axis] is the unbounded {!Axis_type.Loop} of identity [[axis]], which a
+    backedge ({!Op.Backedge}) repeats. Optimisations skip it. *)
 
 val special : sint -> string -> t
 (** [special end_ name] is the hardware index [name], bounded by [end_]. *)
@@ -1155,9 +1151,6 @@ val has_buffer_identity : ?after_ok:bool -> t -> bool
     reshapes and, if [after_ok], an {!Op.After}: a definition of global, local
     or register memory. *)
 
-val needs_storage : t -> bool
-(** [needs_storage u] is [true] iff realizing [u] allocates. *)
-
 val unique_num : unit -> int
 (** [unique_num ()] is a slot number no other call returns. *)
 
@@ -1180,10 +1173,6 @@ val new_buffer :
 
     Raises [Invalid_argument] if [dt] is weak, [slot] is [max_int], or [phase]
     and [align] are not as {!val-param_arg} takes them. *)
-
-val set : ?ends:t list -> t -> t -> t
-(** [set p x] stores [x] through [p], ends [ends], and is [p]'s storage after
-    the store. *)
 
 (** {1:variables Variables} *)
 
@@ -1227,13 +1216,6 @@ val opaque_call_bodies : Op.Set.t
 val is_inline_call : t -> bool
 (** [is_inline_call u] is [true] iff [u] is a call of a sink whose argument is
     {!No_arg}, and is not compiled on its own ({!call}'s [precompile]). *)
-
-val has_unbound_outputs : t -> bool
-(** [has_unbound_outputs c] is [true] iff the call [c] still has outputs that no
-    buffer is bound to. *)
-
-val unbound_outputs : t -> t list
-(** [unbound_outputs c] is those outputs, each ordered after [c]. *)
 
 (** The type for what a native returns. *)
 type returns =
@@ -1531,9 +1513,6 @@ module Upat : sig
   val or_bitcasted : ?name:string -> t -> t
   (** [or_bitcasted p] matches [p] or a bitcast of it. *)
 
-  val or_after : ?name:string -> t -> t
-  (** [or_after p] matches [p] or [p] ordered after anything. *)
-
   val f :
     ?dtype:Dtype.t list ->
     ?name:string ->
@@ -1565,13 +1544,9 @@ module Upat : sig
 
   val after : ?name:string -> ?allow_any_len:bool -> t -> t list -> t
   val end_ : ?name:string -> ?allow_any_len:bool -> t -> t list -> t
-  val backedge : ?name:string -> t -> loop:t -> cond:t -> t
 
   val bitcast : ?dtype:Dtype.t -> t -> t
   (** [bitcast ~dtype p] matches a bitcast of [p], to [dtype] if given. *)
-
-  val dtype : t -> Dtype.t
-  (** [dtype p] is the first type [p] requires, or {!Dtype.Void}. *)
 
   include Elementwise with type t := t
   (** Commutative operations match their operands in either order, and the
@@ -1723,16 +1698,9 @@ val assuming : t -> (t * t) list -> t
 val pm_substitute : (t Tbl.t, t) Pattern_matcher.t
 (** [pm_substitute] replaces each node its context maps by its image. *)
 
-val pm_drop_after : (unit, t) Pattern_matcher.t
-(** [pm_drop_after] replaces each {!Op.After} with its first source. *)
-
 val pm_flatten_linear : (unit, t) Pattern_matcher.t
 (** [pm_flatten_linear] inlines each {!Op.Linear} among the sources of an
     {!Op.Linear} into it. *)
-
-val gate_kernel_sink : t -> bool
-(** [gate_kernel_sink u] is [false] for a linear program and a kernel's sink, so
-    walks gated by it do not enter kernels. *)
 
 (**/**)
 

@@ -344,12 +344,6 @@ val searched_width : Ops.t -> int
     for ({!Ops.kernel_info.beam}): its own, or for a launch its members', each
     searched as a kernel of its own. [0] asks for none. *)
 
-val programs : unit -> int
-(** [programs ()] is the number of programs {!to_program} and {!read} have made
-    in this process, from their kernels or read back from disk. A call that
-    finds its program kept in memory makes none, and one that raises or reads
-    none makes none. *)
-
 val read : Ops.t -> Renderer.t -> Ops.t option
 (** [read ast ren] is the program {!to_program} returns for [ast] and [ren] when
     it can do so without rendering or compiling: the program this process has
@@ -451,10 +445,11 @@ val allocate_registers : Isa.t -> Ops.t list -> Ops.t list
 (** [allocate_registers isa lines] is the machine's list {!to_program} makes of
     [lines], the selected instructions of a kernel in order. *)
 
-val linearize_taking : lowered -> Ops.t -> Renderer.t -> Ops.t
-(** [linearize_taking lowered ast ren] is {!linearize}[ ast ren], its lowered
-    sink the one [lowered] keeps for [ast], if any ({!workgroup}). For the
-    tests. *)
+val programs : unit -> int
+(** [programs ()] is the number of programs {!to_program} and {!read} have made
+    in this process, from their kernels or read back from disk. A call that
+    finds its program kept in memory makes none, and one that raises or reads
+    none makes none. *)
 
 val lowerings : unit -> int
 (** [lowerings ()] is the number of kernels {!full_rewrite_to_sink} has lowered

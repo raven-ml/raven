@@ -421,7 +421,6 @@ module Scheduler = struct
 
   let shape_len k = List.length (rngs k)
   let full_shape k = Lazy.force (view k).full_shape
-  let axis_types k = List.map axis_type (rngs k)
 
   let positions p l =
     List.concat (List.mapi (fun i x -> if p x then [ i ] else []) l)
@@ -709,7 +708,10 @@ module Scheduler = struct
 
   let flatten = Pattern_matcher.with_ctx Simplify.pm_flatten_range
 
-  (* [shift_to] by an amount of any size, refusing where it cannot split. *)
+  (* [split ~top ~new_rng k rng amount target] splits the axis [rng] into
+     [(quotient, made)]: [rng] becomes [quotient * amount + made], or [made *
+     size quotient + quotient] if [top], where [made], of [target]'s role, is
+     [new_rng] or a new range. It refuses where it cannot split. *)
   let split ?(top = false) ?new_rng k rng amount target =
     let old_sz = split_size k rng amount target in
     let new_rng =
@@ -726,14 +728,6 @@ module Scheduler = struct
       substitute ~extra_pm:flatten ~calls:Skip ~pass:Fixed_point k.ast
         [ (rng, sub_axis) ];
     (replaced_rng, new_rng)
-
-  let shift_to ?top ?new_rng k rng amount target =
-    if
-      (amount <= 1)
-      [@mutate off "a split by 1 also fails, when its rewrite cycles"]
-    then invalid_arg (strf "a split takes more than 1, not %d" amount);
-    try split ?top ?new_rng k rng (Bigint.of_int amount) target
-    with Refused why -> invalid_arg (Lazy.force why)
 
   (* A launch splits one loop among its threads, so the axis stays one: it runs
      in blocks of [vectors] vectors, the last shorter. Each is a loop of its

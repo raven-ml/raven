@@ -951,8 +951,7 @@ let block_threads = 1024
 (* The GPU targets' own renderers, CDNA's gfx942 among them. *)
 let block_targets =
   List.map
-    (fun t ->
-      Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t)))
+    (fun t -> Cstyle.without_compiler (Kernel_calls.target_of_string t))
     [
       "CUDA:CUDA:sm_89"; "METAL:METAL:Apple9"; "AMD:HIP:gfx1201";
       "AMD:HIP:gfx942";
@@ -1008,9 +1007,7 @@ let simd_cases =
 let rows_take_simd =
   cases "a product streamed by its rows reduces over a SIMD group's threads"
     ~id:fst simd_cases (fun (t, simd) ->
-      let ren =
-        Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
-      in
+      let ren = Cstyle.without_compiler (Kernel_calls.target_of_string t) in
       let s = K.v (dense 1 8192 256) ren in
       K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
@@ -1052,9 +1049,7 @@ let rows_in_flight =
     @ cases_of "AMD:HIP:gfx942" [ ((32, 2880), 15) ]
     @ cases_of "METAL:METAL:Apple9" [ ((32, 2880), 15); ((512, 4096), 8) ])
     (fun ((t, (cols, depth)), unroll) ->
-      let ren =
-        Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
-      in
+      let ren = Cstyle.without_compiler (Kernel_calls.target_of_string t) in
       let s = K.v (dense 1 cols depth) ren in
       K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
@@ -1238,9 +1233,7 @@ let rows_split =
    lanes of 260 rows of 8192 leave 128 blocks, over 4, and of 32 rows of 2880,
    45 values, which no 2 divides. [(along, rows)]. *)
 let rows_split_cases =
-  let target t =
-    Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
-  in
+  let target t = Cstyle.without_compiler (Kernel_calls.target_of_string t) in
   let case t s_format s_rows s_depth groups =
     ({ s_ren = target t; s_format; s_rows; s_depth }, groups)
   in
@@ -1395,8 +1388,7 @@ let sum_place dt k =
    orders. *)
 let contraction_by_bytes =
   let ren =
-    Cstyle.without_compiler
-      (Result.get_ok (Helpers.Target.of_string "CUDA:CUDA:sm_89"))
+    Cstyle.without_compiler (Kernel_calls.target_of_string "CUDA:CUDA:sm_89")
   in
   (* [(name, kernel, dt, place, read)]: the sum reading [dt] comes at [place]
      and the lanes read [read]. *)
@@ -1463,8 +1455,7 @@ let cored_beside_q8_0 ~tokens ~terms ~first =
    it takes a core, and written second no core is tried. *)
 let core_on_contraction =
   let ren =
-    Cstyle.without_compiler
-      (Result.get_ok (Helpers.Target.of_string "CUDA:CUDA:sm_89"))
+    Cstyle.without_compiler (Kernel_calls.target_of_string "CUDA:CUDA:sm_89")
   in
   cases "a tensor core applies only to a kernel's contraction"
     ~id:(fun (tokens, terms, first, _) ->
@@ -1517,9 +1508,7 @@ let columns_split =
     @ cases_of "AMD:HIP:gfx1201" [ 64; 64; 16; 64 ]
     @ cases_of "METAL:METAL:Apple9" [ 32; 16; 8; 32 ])
     (fun ((t, (rows, cols, depth)), threads) ->
-      let ren =
-        Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
-      in
+      let ren = Cstyle.without_compiler (Kernel_calls.target_of_string t) in
       let s = K.v (dense ~by_columns:true rows cols depth) ren in
       K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
@@ -1537,8 +1526,7 @@ let columns_split =
    1.21 times, and 8, which a pad would double, take no pad. *)
 let columns_pad =
   let ren =
-    Cstyle.without_compiler
-      (Result.get_ok (Helpers.Target.of_string "CUDA:CUDA:sm_89"))
+    Cstyle.without_compiler (Kernel_calls.target_of_string "CUDA:CUDA:sm_89")
   in
   cases "a product streamed by its columns pads what its threads do not divide"
     ~id:(fun ((m, n, k), _) -> Printf.sprintf "%d by %d over %d" m n k)
@@ -2941,8 +2929,7 @@ let sm_75 =
 
 (* gfx942's renderer, a CDNA part whose workgroup shares 64 KiB. *)
 let gfx942 =
-  Cstyle.without_compiler
-    (Result.get_ok (Helpers.Target.of_string "AMD:HIP:gfx942"))
+  Cstyle.without_compiler (Kernel_calls.target_of_string "AMD:HIP:gfx942")
 
 let blocks =
   group "a contraction in registers"
@@ -4486,9 +4473,7 @@ let widths =
          List.map (fun (t, threads) -> (lengths, t, threads)) on)
        width_cases)
     (fun (lengths, t, threads) ->
-      let ren =
-        Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
-      in
+      let ren = Cstyle.without_compiler (Kernel_calls.target_of_string t) in
       let k = K.v (sums lengths) ren in
       K.convert_weak_to_global k;
       equal int threads (group_threads k))
@@ -4559,9 +4544,7 @@ let across_threads =
       Format.asprintf "%a %d by %d on %s" Dtype.pp dt rows cols t)
     across_cases
     (fun (t, dt, rows, cols, threads) ->
-      let ren =
-        Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
-      in
+      let ren = Cstyle.without_compiler (Kernel_calls.target_of_string t) in
       let k = K.v (column_sum dt rows cols) ren in
       K.convert_weak_to_global k;
       let o = Heuristic.hand_coded_optimizations k in
@@ -4614,9 +4597,7 @@ let innermost_first =
       ("CUDA:CUDA:sm_89", Dtype.Bfloat16, 4, 48, 110);
     ]
     (fun (t, dt, b, p, c) ->
-      let ren =
-        Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
-      in
+      let ren = Cstyle.without_compiler (Kernel_calls.target_of_string t) in
       let k = K.v (channel_scale dt b p c) ren in
       K.convert_weak_to_global k;
       let o = Heuristic.hand_coded_optimizations k in
@@ -4668,9 +4649,7 @@ let maps_four_first =
       ("CUDA:CUDA:sm_89", Dtype.Float64, 512, 2880, [ 3; 4 ]);
     ]
     (fun (t, dt, rows, cols, expected) ->
-      let ren =
-        Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
-      in
+      let ren = Cstyle.without_compiler (Kernel_calls.target_of_string t) in
       let k = K.v (row_scale dt rows cols) ren in
       K.convert_weak_to_global k;
       let o = Heuristic.hand_coded_optimizations k in
@@ -4766,9 +4745,7 @@ let live_registers =
 (* The upcasts of [k] once optimised on [t]: each split's axis and amount, [0]
    for an axis taken whole. *)
 let upcasts_on t k =
-  let ren =
-    Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
-  in
+  let ren = Cstyle.without_compiler (Kernel_calls.target_of_string t) in
   let k = K.v k ren in
   K.convert_weak_to_global k;
   List.filter_map
@@ -5742,8 +5719,7 @@ let longest_padded =
 (* Rows *)
 
 let sm_89 =
-  Cstyle.without_compiler
-    (Result.get_ok (Helpers.Target.of_string "CUDA:CUDA:sm_89"))
+  Cstyle.without_compiler (Kernel_calls.target_of_string "CUDA:CUDA:sm_89")
 
 (* [out[i, j] = x[i, j] * Σ_k x[i, k]²] over [m] rows of [n] float32, its row
    strided ([x[k, i]]) where [column], and its sink marked a row kernel where

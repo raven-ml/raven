@@ -139,7 +139,6 @@ type param_arg = {
   addrspace : Dtype.addr_space;
   device : device option;
   volatile : bool;
-  bind_on_realize : bool;
   bound : Dtype.value option;
   phase : int;
   align : int;
@@ -300,7 +299,6 @@ let equal_param_arg (p0 : param_arg) (p1 : param_arg) =
   && p0.addrspace = p1.addrspace
   && Option.equal String.equal p0.device p1.device
   && Bool.equal p0.volatile p1.volatile
-  && Bool.equal p0.bind_on_realize p1.bind_on_realize
   && Option.equal Dtype.equal_const p0.bound p1.bound
   && Int.equal p0.phase p1.phase
   && Int.equal p0.align p1.align
@@ -874,7 +872,6 @@ let repr_param_arg (p : param_arg) =
         | a -> Some (repr_addr_space a) );
       ("device", Option.map repr_device p.device);
       ("volatile", if p.volatile then Some "True" else None);
-      ("bind_on_realize", if p.bind_on_realize then Some "True" else None);
       ("val", Option.map repr_held p.bound);
       ("phase", if p.phase = 0 then None else Some (string_of_int p.phase));
       ("align", if p.align = 16 then None else Some (string_of_int p.align));
@@ -1828,7 +1825,6 @@ let add_arg node_key b = function
         addrspace;
         device;
         volatile;
-        bind_on_realize;
         bound;
         phase;
         align;
@@ -1845,7 +1841,6 @@ let add_arg node_key b = function
       add_addrspace b addrspace;
       add_option add_str b device;
       add_bool b volatile;
-      add_bool b bind_on_realize;
       add_option add_value b bound;
       add_int b phase;
       add_int b align
@@ -3016,7 +3011,7 @@ let is_join u =
 let rec without_after u =
   if u.op = Op.After then without_after (first u.op u.src) else u
 
-let barrier u rest = v Op.Barrier ~src:(u :: rest)
+let barrier deps = v Op.Barrier ~src:deps
 let cconst dt c = v Op.Cast ~src:[ const c ] ~arg:(Dtype dt)
 
 let range ?(axis_type = Axis_type.Loop) ?(dtype = Dtype.Weak_int) end_ axis_id =
@@ -3024,8 +3019,7 @@ let range ?(axis_type = Axis_type.Loop) ?(dtype = Dtype.Weak_int) end_ axis_id =
     ~src:[ sint_to_uop ~dtype end_ ]
     ~arg:(Range { axis_id; axis_type })
 
-let loop ?(deps = []) axis =
-  range ~dtype:Void (Sym (after (v Op.Noop) deps)) [ axis ]
+let loop axis = range ~dtype:Void (Sym (v Op.Noop)) [ axis ]
 
 let special end_ name =
   v Op.Special ~src:[ sint_to_uop end_ ] ~arg:(String name)
@@ -3174,10 +3168,6 @@ let storage_base u =
   List.iter (fun n -> (own_memos n).storage_base_memo <- memo) path;
   b
 
-let needs_storage u =
-  (not (is_virtual u))
-  && ((storage_base u).op = Op.Alloc || not (has_buffer_identity u))
-
 let contiguous x =
   if Dtype.mem x.dtype Dtype.weaks then x
   else
@@ -3198,8 +3188,7 @@ let rec take_unique n =
     take_unique n
 
 let param_arg ?vmin_vmax ?name ?(addrspace = Dtype.Global) ?device
-    ?(volatile = false) ?(bind_on_realize = false) ?bound ?(phase = 0)
-    ?(align = 16) ~slot dtype =
+    ?(volatile = false) ?bound ?(phase = 0) ?(align = 16) ~slot dtype =
   if not (List.mem align [ 1; 2; 4; 8; 16 ]) then
     invalid_argf "alignment %d is not a power of two up to 16" align;
   let step = min (Dtype.itemsize dtype) align in
@@ -3214,7 +3203,6 @@ let param_arg ?vmin_vmax ?name ?(addrspace = Dtype.Global) ?device
     addrspace;
     device;
     volatile;
-    bind_on_realize;
     bound;
     phase;
     align;
@@ -3236,8 +3224,6 @@ let new_buffer ?slot ?phase ?align d size dt =
   v Op.Buffer
     ~src:[ size_src (Some size) ]
     ~arg:(Param (param_arg ~slot ~device:d ?phase ?align dt))
-
-let set ?(ends = []) p x = after (first p.op p.src) [ end_ (store p x) ends ]
 
 (* Committed types *)
 
@@ -3895,20 +3881,6 @@ let is_inline_call u =
   | { op = Op.Sink; arg = No_arg; _ }, Call c -> not c.precompile
   | _ -> false
 
-(* Whether [x] is storage made for a call's output that no buffer is bound to
-   yet. *)
-let unbound_output x =
-  let b = base x in
-  b.op = Op.Alloc && not (param_arg_of b).bind_on_realize
-
-let has_unbound_outputs c =
-  c.op = Op.Call && List.exists unbound_output (src_without_body c)
-
-let unbound_outputs c =
-  List.filter_map
-    (fun x -> if unbound_output x then Some (after x [ c ]) else None)
-    (src_without_body c)
-
 (* Patterns *)
 
 module Upat = struct
@@ -4089,7 +4061,6 @@ module Upat = struct
 
   let or_casted ?name p = or_op ?name Op.Cast p
   let or_bitcasted ?name p = or_op ?name Op.Bitcast p
-  let or_after ?name p = or_op ?name ~allow_any_len:true Op.After p
 
   let f ?dtype ?name ?arg ?allow_any_len p o =
     on ?dtypes:dtype ?name ?arg ?allow_any_len o p []
@@ -4115,8 +4086,6 @@ module Upat = struct
 
   let broadcast ?name p =
     make ~ops:[ Op.Stack ] ?dtypes:p.dtypes ?name ~in_src:(Each p) ()
-
-  let backedge ?name p ~loop ~cond = on ?name Op.Backedge p [ loop; cond ]
 
   let bitcast ?dtype p =
     on ?dtypes:(Option.map (fun d -> [ d ]) dtype) Op.Bitcast p []
@@ -5112,11 +5081,6 @@ let pm_keep_ranges =
 let assuming u subs =
   substitute ~extra_pm:pm_keep_ranges ~calls:Skip ~pass:Fixed_point u subs
 
-let pm_drop_after =
-  Pattern_matcher.(
-    v (fun () ->
-        [ rule (Upat.op Op.After ~name:"a") (fun m -> Some (nth (m "a") 0)) ]))
-
 (* Disjoint writes are numbered per schedule ({!call_info}), so each inlined
    linear's calls move past the numbers of what comes before it: its writes are
    no others', even where one schedule is inlined twice. *)
@@ -5153,11 +5117,6 @@ let pm_flatten_linear =
               in
               Some (replace lin ~src:(List.concat_map inlined (src lin))));
         ]))
-
-let gate_kernel_sink u =
-  match (u.op, u.arg) with
-  | Op.Linear, _ | Op.Sink, Kernel _ -> false
-  | _ -> true
 
 (* Memos *)
 

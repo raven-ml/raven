@@ -403,7 +403,7 @@ let slots u =
 
 let schedules_apart () =
   let big = Golden.sink "../codegen/schedule/chained_functions.golden" in
-  let linear, _ = Schedule.create_linear_with_vars ~cores:Cores.host big in
+  let linear, _ = Realized.create_linear_with_vars ~cores:Cores.host big in
   let made =
     List.concat_map slots
       (List.filter

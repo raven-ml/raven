@@ -145,21 +145,21 @@ let fragments =
     [
       each_core "C's fragment holds each element of D once" (fun tc ->
           let n, m, _ = Tc.dims tc in
-          let _, _, c = Tc.frag_coords tc in
+          let _, _, c = Fragments.coords tc in
           equal (list int) [ 1 ] (count m n c));
       each_core "A's fragment holds each element once per broadcast lane"
         (fun tc ->
           let _, m, k = Tc.dims tc in
-          let a, _, _ = Tc.frag_coords tc in
+          let a, _, _ = Fragments.coords tc in
           equal (list int) [ 1 lsl broadcast "mk" tc.frag_a ] (count m k a));
       each_core "B's fragment holds each element once per broadcast lane"
         (fun tc ->
           let n, _, k = Tc.dims tc in
-          let _, b, _ = Tc.frag_coords tc in
+          let _, b, _ = Fragments.coords tc in
           equal (list int) [ 1 lsl broadcast "kn" tc.frag_b ] (count k n b));
       each_core "a lane holds as many elements as its fragment has element bits"
         (fun tc ->
-          let a, b, c = Tc.frag_coords tc in
+          let a, b, c = Fragments.coords tc in
           List.iter
             (fun (coords, (fragment : Tc.fragment)) ->
               equal int (Tc.threads tc) (Array.length coords);
@@ -428,13 +428,13 @@ let tiles =
         recorded "pairs B's bits as its golden row states" "relabel_b"
           (fun tc s -> equal string s (relabel_text (snd (Tc.relabel tc))));
       ];
-    group "frag_coords"
+    group "Fragments.coords"
       [
         group "places each element as its golden states"
           [
             Golden.cases ~key:[ "core"; "operand" ] "frag_coords.golden"
               (fun cell ->
-                let a, b, c = Tc.frag_coords (core_of_cell (cell "core")) in
+                let a, b, c = Fragments.coords (core_of_cell (cell "core")) in
                 let coords =
                   match cell "operand" with
                   | "a" -> a
@@ -714,7 +714,7 @@ let gather k_bits k =
    maps its [K] to. A search tries many [k_bits] on one pair, so the coordinates
    are made once. *)
 let reads_own x y op =
-  let fa, fb, _ = Tc.frag_coords y and _, _, xc = Tc.frag_coords x in
+  let fa, fb, _ = Fragments.coords y and _, _, xc = Fragments.coords x in
   let operand = match op with Tc.A -> fa | Tc.B -> fb in
   fun k_bits ->
     let own held (r, col) =
@@ -732,7 +732,7 @@ let reads_own x y op =
 (* Whether each lane of [x]'s and [y]'s accumulators holds the same lines of the
    dimension [op] keeps. *)
 let same_lines x y op =
-  let _, _, xc = Tc.frag_coords x and _, _, yc = Tc.frag_coords y in
+  let _, _, xc = Fragments.coords x and _, _, yc = Fragments.coords y in
   let line (r, col) = if op = Tc.A then r else col in
   let lines coords =
     Array.map
@@ -887,8 +887,8 @@ let transposition =
           equal (triple int int int) (m, n, k) (Tc.dims t));
       cases "gives a lane the core's B as its A, A as its B and C transposed"
         ~id:fst named_cores (fun (_, tc) ->
-          let a, b, c = Tc.frag_coords tc in
-          let a', b', c' = Tc.frag_coords (Tc.transpose tc) in
+          let a, b, c = Fragments.coords tc in
+          let a', b', c' = Fragments.coords (Tc.transpose tc) in
           let flip = Array.map (Array.map swap) in
           equal (array (array (pair int int))) ~msg:"A" (flip b) a';
           equal (array (array (pair int int))) ~msg:"B" (flip a) b';

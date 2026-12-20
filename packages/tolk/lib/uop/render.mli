@@ -55,7 +55,3 @@ val render : ?simplify:bool -> Ops.t -> string
     whose sizes is a float, an invalid value or an integer beyond [int]'s range,
     on a permutation whose axis is a node that does not simplify to an integer,
     and on an integer that {!Bigint.to_string} refuses. *)
-
-val srender : Ops.sint -> string
-(** [srender s] is an integer [s] in decimal, and a node [s] as {!render} writes
-    it. *)

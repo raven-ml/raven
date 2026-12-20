@@ -236,19 +236,6 @@ val create_linear :
 
 (**/**)
 
-(* For the suites and benches of tolk and rune. *)
-
-val create_linear_with_vars :
-  ?plan:bool ->
-  cores:(Ops.device * Heuristic.cores) list ->
-  Ops.t ->
-  Ops.t * (string * int) list
-(** [create_linear_with_vars ~plan ~cores big_sink] is the schedule that
-    realizes the values of [big_sink], whose results are stored into buffers,
-    with the {!bindings} of its variables: [big_sink] is {!export}ed, scheduled
-    ({!create_linear}) and bound again ({!bind_externs}). Raises as
-    {!create_linear} does. *)
-
 val contiguous_mops_to_view : Ops.t -> Ops.t -> Ops.t option
 (** [contiguous_mops_to_view c src] is, for the copy, stage or store [c] of the
     movements and bitcasts [src] of a buffer, [c] of a view of the buffer's
@@ -262,11 +249,6 @@ val contiguous_mops_to_view : Ops.t -> Ops.t -> Ops.t option
     is the buffer shrunk to the elements and bitcast to [src]'s type, reshaped
     to [c]'s shape. A stage's view lies at an alignment at least the stage's
     ({!Shape.storage_phase}), at the stage's phase modulo that alignment. *)
-
-val is_store_after : Ops.t -> bool
-(** [is_store_after u] is [true] iff [u] is an {!Op.After} that orders a store
-    into storage: storage other than call-local storage ({!Op.Alloc}), or any
-    storage whose first effect is a store. *)
 
 val copies : unit -> int
 (** [copies ()] is the number of copies of states {!create_schedule} has made,

@@ -265,7 +265,7 @@ The records, with their fields in order:
 
 | Record | Fields |
 |---|---|
-| `ParamArg` | `slot` integer, `dtype`, `vmin_vmax` a pair of constants, `name` string, `addrspace` `AddrSpace`, `device` a device, `volatile` boolean, `bind_on_realize` boolean, `val` a constant, and tolk's own `phase` and `align` integers (D54, never in tinygrad's goldens); `image` and `spec` are excluded and `buffer` is runtime state, and none is written |
+| `ParamArg` | `slot` integer, `dtype`, `vmin_vmax` a pair of constants, `name` string, `addrspace` `AddrSpace`, `device` a device, `volatile` boolean, `val` a constant, and tolk's own `phase` and `align` integers (D54, never in tinygrad's goldens); `image` and `spec` are excluded, `buffer` and `bind_on_realize` are runtime state, and none is written |
 | `KernelInfo` | `name` string, `applied_opts` and `opts_to_apply` tuples of `Opt` (the second may be none), `estimates` `Estimates` or none, `beam` integer, `optimized` and `kernel` booleans; tolk's own `split`, a triple of a size and two integers (D80), and `row` boolean (D511) |
 | `Opt` | `op` `OptOps`, `axis` integer or none, `arg` an integer, a tuple, or none |
 | `Estimates` | `ops`, `lds`, `mem`: each an integer or a node |

@@ -16,8 +16,8 @@
 
     Storage, variables and calls read shapes, so they are here too: storage of a
     shape ({!param}, {!alloc}, {!placeholder}), variables bound to values
-    ({!bind}), calls that write new storage ({!call_with_outputs}) and the
-    launch information of a program ({!program_info_of_sink}).
+    ({!bind}), what a call's body writes ({!written_params}) and the launch
+    information of a program ({!program_info_of_sink}).
 
     {b Errors.} A broken precondition raises [Invalid_argument]. *)
 
@@ -111,9 +111,6 @@ val to_bool : Ops.t -> bool
 
 val to_z : Ops.t -> Bigint.t
 (** [to_z u] is the value of the integer node [u], as {!to_bool}. *)
-
-val to_float : Ops.t -> float
-(** [to_float u] is the value of the float node [u], as {!to_bool}. *)
 
 (** Symbolic integers.
 
@@ -229,13 +226,6 @@ val rop : Ops.t -> Op.t -> int list -> Ops.t
 
 val valid : Ops.t -> Ops.t -> Ops.t
 (** [valid u cond] is [u] where [cond] holds and [`Invalid] elsewhere. *)
-
-val contract : Ops.t -> Ops.t list -> Ops.t
-(** [contract u rs] is the stack of [u] with the upcast ranges [rs] substituted
-    by each of their values, the last range varying fastest.
-
-    Raises [Invalid_argument] if a range of [rs] is not {!Ops.Axis_type.Upcast}.
-*)
 
 (** {1:movement Movement}
 
@@ -418,24 +408,6 @@ val store : ?gate:Ops.t -> Ops.t -> Ops.t -> Ops.t
     Raises [Invalid_argument] if [x] has a shape and [p] has none, or [x]'s does
     not broadcast to [p]'s. *)
 
-val empty : ?device:Ops.device -> Ops.sint list -> Dtype.t -> Ops.t
-(** [empty ~device shape dt] is uninitialised storage of [shape] for whoever
-    realizes the graph to bind.
-
-    Raises [Invalid_argument] if [dt] is weak. *)
-
-val empty_like : ?dtype:Dtype.t -> ?device:Ops.device -> Ops.t -> Ops.t
-(** [empty_like ~dtype ~device u] is uninitialised storage of [u]'s shape, of
-    type [dtype] (default [u]'s, committed) on [device] (default [u]'s).
-
-    Raises [Invalid_argument] if [dtype] is weak. *)
-
-val clone : ?device:Ops.device -> Ops.t -> Ops.t
-(** [clone ~device u] is a copy of [u] into new storage on [device] (default
-    [u]'s).
-
-    Raises [Invalid_argument] if [device] is a disk. *)
-
 val alloc :
   ?slot:int ->
   ?addrspace:Dtype.addr_space ->
@@ -501,11 +473,11 @@ val param :
     Raises [Invalid_argument] if [dt] is weak, or [phase] and [align] are not as
     {!Ops.val-param_arg} takes them. *)
 
-val param_like : ?name:string -> Ops.t -> int -> Ops.t
-(** [param_like ~name u slot] is a parameter in [slot], named [name] (default
-    none), that [u] can be passed to: a scalar variable or extern without its
-    value, or storage of [u]'s shape. Storage has the phase and alignment of the
-    storage [u] views ({!storage_phase}).
+val param_like : Ops.t -> int -> Ops.t
+(** [param_like u slot] is an unnamed parameter in [slot] that [u] can be passed
+    to: a scalar variable or extern without its value, or storage of [u]'s
+    shape. Storage has the phase and alignment of the storage [u] views
+    ({!storage_phase}).
 
     Raises [Invalid_argument] if the phase does not fit [u]'s type. *)
 
@@ -595,10 +567,6 @@ val unbind : Ops.t -> Ops.t * Dtype.value
 
     Raises [Invalid_argument] if [v] is not bound. *)
 
-val unbind_all : Ops.t -> Ops.t * (Ops.t * Dtype.value) list
-(** [unbind_all u] is [u] with each bound variable unbound, and each variable
-    with its value. *)
-
 val variables : Ops.t -> Ops.t list
 (** [variables u] is the unbound scalar parameters and externs [u] reads, with
     or without a range, sorted by name and slot. *)
@@ -628,33 +596,6 @@ val pm_resolve_params : (Ops.t option array, Ops.t) Ops.Pattern_matcher.t
 (** [pm_resolve_params] replaces each parameter by the element of the context at
     its slot, if any: a call's arguments, for the parameters of its body. A free
     variable, at slot [-1], stays. *)
-
-val store_call : Ops.t -> Ops.t -> Ops.t
-(** [store_call dst src] is the call that copies [src] into [dst], [src]
-    broadcast to [dst]'s shape ({!store}).
-
-    Raises [Invalid_argument] if [src]'s shape does not broadcast to [dst]'s. *)
-
-val call_with_outputs :
-  ?precompile:bool ->
-  ?output_pos:int list ->
-  Ops.t list ->
-  Ops.t list ->
-  Ops.t list
-(** [call_with_outputs values args] calls a body that computes [values] from
-    [args], and is the outputs, each ordered after the call. Each output is new
-    storage passed to the call at its position in [output_pos] (default after
-    [args]); [args] fill the other positions in order. Each value is stored into
-    its output broadcast to its shape ({!store}). A call none of whose values
-    and arguments names a device is not precompiled, whatever [precompile]: it
-    cannot run on its own, and is inlined where its values are read.
-
-    Raises [Invalid_argument] if [output_pos] does not hold one position per
-    value, strictly ascending within the argument list. *)
-
-val call_with_output : ?precompile:bool -> Ops.t -> Ops.t list -> Ops.t
-(** [call_with_output value args] is the one output of
-    [call_with_outputs [value] args]. *)
 
 val written_params : Ops.t -> int list option
 (** [written_params body] is the slots of the storage parameters the call body
@@ -745,10 +686,6 @@ val kernel_params : Ops.t -> Ops.t list
     other one whose slot none of those takes.
 
     Raises [Invalid_argument] if [prg] is not a linearized program. *)
-
-val launch_dims : Ops.program_info -> (string * int) list -> int list * int list
-(** [launch_dims p vars] is [p]'s global and local sizes with each variable
-    named in [vars] replaced by its value ({!sym_infer}). *)
 
 (** {1:rules Simplification rules}
 

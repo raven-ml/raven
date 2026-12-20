@@ -344,21 +344,4 @@ let render =
       after_simplifying;
     ]
 
-(* srender *)
-
-let ints = Gen.frequency [ (6, Gen.int_range (-1000) 1000); (1, Gen.int) ]
-
-let srender =
-  group "srender"
-    [
-      prop "writes an integer in decimal"
-        ~examples:[ min_int; min_int + 1; -1; 0; 1; max_int - 1; max_int ]
-        ints
-        (fun n -> equal string (Int.to_string n) (Render.srender (Int n)));
-      prop "writes a node as render does" ~examples:[ a ] expression (fun u ->
-          equal written
-            (outcome (fun () -> Render.render u))
-            (outcome (fun () -> Render.srender (Sym u))));
-    ]
-
-let () = exit (run "Tolk.Render" [ render; srender ])
+let () = exit (run "Tolk.Render" [ render ])

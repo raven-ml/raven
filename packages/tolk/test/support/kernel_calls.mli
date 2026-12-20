@@ -14,6 +14,13 @@ val target : ?arch:string -> string -> string -> Helpers.Target.t
 (** [target ~arch device renderer] is the target of [device] and [renderer] on
     [arch] (default ["x86_64,x86-64"]). *)
 
+val target_of_string : string -> Helpers.Target.t
+(** [target_of_string s] is the target that {!Helpers.Target.pp} writes [s] for,
+    with an interface that holds no [:] and no properties, as
+    ["CUDA:CUDA:sm_89"].
+
+    Raises [Invalid_argument] if [s] is written for no such target. *)
+
 val clang : Helpers.Target.t
 (** [clang] is the host's target, ["CPU"] with the default renderer. *)
 
@@ -38,6 +45,10 @@ val plus_one : Ops.t
 
 val program : Ops.t -> Ops.t
 (** [program kernel] is [kernel]'s program for {!uncompiled}. *)
+
+val copy_call : Ops.t -> Ops.t -> Ops.t
+(** [copy_call dst src] is the call that copies [src] into [dst], [src]
+    broadcast to [dst]'s shape. *)
 
 (** {1:storage Storage} *)
 

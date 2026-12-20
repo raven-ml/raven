@@ -2680,7 +2680,7 @@ let multiplies_by_zeros_on_metal (tc : Tc.t) =
   | Error why -> skip ~reason:why ()
   | Ok m ->
       let devices = function "CPU:1" -> m | _ -> Rig.host in
-      let fa, fb, fc = Tc.frag_coords tc in
+      let fa, fb, fc = Fragments.coords tc in
       let lanes = Tc.threads tc in
       (* Each lane's two elements of a fragment, as its coordinates say. *)
       let held coords f =

@@ -242,12 +242,6 @@ def constants_like():
 
 
 @graph
-def contraction():
-    r0, r1 = UOp.range(2, 0, AxisType.UPCAST), UOp.range(3, 1, AxisType.UPCAST)
-    return UOp.sink((r0 * 3 + r1).contract(r0, r1), (r0 + 1).contract(r0))
-
-
-@graph
 def storage():
     return UOp.sink(UOp.param(2, dtypes.float, (2, 3, 4), device="CPU"),
                     UOp.param(3, dtypes.half), UOp.param(4, dtypes.float, (4,), vmin_vmax=(0.0, 1.0), name="w", volatile=True),
@@ -269,8 +263,7 @@ def storage_like():
 def calls():
     body = UOp.param(0, dtypes.float, 4).index(UOp.range(4, 0)).store(1.0).end(UOp.range(4, 0)).sink()
     a = UOp.param(0, dtypes.float, 4, device="CPU")
-    return UOp.sink(body.call(a), body.call(a, precompile=True), UOp.native("f", UOp.const(0, dtypes.uint64)).call(),
-                    UOp.param(0, dtypes.float, 4, device="CPU").store_call(UOp.param(1, dtypes.float, 4, device="CPU")))
+    return UOp.sink(body.call(a), body.call(a, precompile=True), UOp.native("f", UOp.const(0, dtypes.uint64)).call())
 
 
 @graph
@@ -283,39 +276,7 @@ def custom_kernels():
 def variables_and_binding():
     n, m = UOp.variable("n", 1, 8), UOp.variable("m", 0, 4)
     e = n.bind(3) * m.bind(2) + n
-    unbound, _ = e.unbind_all()
-    return UOp.sink(n.bind(3), n.bind(3).unbound(), unbound, *e.variables())
-
-
-# Storage without a given slot takes the next number of a counter. These graphs
-# number theirs from MINTED, in the order the graph lists them, as the suite
-# renumbers its own.
-MINTED = 1000
-
-
-def minted(fn):
-    def body():
-        UOp.unique_num = itertools.count(MINTED)
-        sink = fn()
-        slots = [u.arg.slot for u in toposort(sink) if u.op is Ops.ALLOC]
-        if list(dict.fromkeys(slots)) != list(range(MINTED, MINTED + len(set(slots)))):
-            raise RuntimeError(f"{fn.__name__} lists its minted slots out of order: {slots}")
-        return sink
-    body.__name__ = fn.__name__
-    return graph(body)
-
-
-@minted
-def clones():
-    p = UOp.param(0, dtypes.float, (2, 3), device="CPU")
-    return UOp.sink(p.clone(), p.clone("CUDA"), p.empty_like(), p.empty_like(dtypes.half, "CUDA"),
-                    UOp.empty((2, 3), dtype=dtypes.int, device="CPU"))
-
-
-@minted
-def outputs():
-    a = UOp.param(0, dtypes.float, 4, device="CPU")
-    return UOp.sink(*UOp.call_with_outputs((a + 1.0, a * 2.0), a), a.call_with_output(a, precompile=True))
+    return UOp.sink(n.bind(3), n.bind(3).unbound(), *e.variables())
 
 
 # Symbolic sizes: their shape arguments are simplified by the symbolic rules
@@ -324,17 +285,6 @@ def outputs():
 def symbolic_storage():
     n = UOp.variable("n", 1, 8)
     return UOp.sink(UOp.param(0, dtypes.float, (2, n)), UOp.param(1, dtypes.int, n), UOp.alloc((2, n), dtypes.weakfloat, slot=8))
-
-
-@minted
-def symbolic_outputs():
-    a = UOp.param(0, dtypes.float, 4, device="CPU")
-    n = UOp.variable("n", 1, 4)
-    b = UOp.param(1, dtypes.float, (n,), device="CPU")
-    formal = UOp.param(0, dtypes.int, vmin_vmax=(1, 8), name="d", addrspace=AddrSpace.ALU)
-    return UOp.sink(*UOp.call_with_outputs((b + 1.0,), a, b, output_pos=(0,)),
-                    UOp.const(1.0).cast(dtypes.float).expand((formal,)).call_with_output(UOp.const(5)),
-                    UOp.empty((2, n), dtype=dtypes.int, device="CPU"))
 
 
 # Weak constants: graphs before and after pm_uncast_const

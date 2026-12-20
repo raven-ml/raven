@@ -63,24 +63,6 @@ let relabel tc =
   in
   (pairs tc.frag_a, pairs tc.frag_b)
 
-let frag_coords tc =
-  let coord f ax lane elem =
-    let part d =
-      let sum bs v =
-        let bit j b = if dim b = d then ((v lsr j) land 1) lsl index b else 0 in
-        List.fold_left ( + ) 0 (List.mapi bit bs)
-      in
-      sum f.lanes lane + sum f.elements elem
-    in
-    (part ax.[0], part ax.[1])
-  in
-  let coords f ax =
-    Array.init
-      (1 lsl List.length f.lanes)
-      (fun lane -> Array.init (1 lsl List.length f.elements) (coord f ax lane))
-  in
-  (coords tc.frag_a "mk", coords tc.frag_b "kn", coords tc.frag_c "mn")
-
 let dims tc =
   let size d = 1 lsl List.length (of_dims d (axis_coords tc)) in
   (size "n", size "m", size "k")

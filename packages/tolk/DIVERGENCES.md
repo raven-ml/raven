@@ -72,14 +72,14 @@ a source (`uop/upat.py` `_get_clause`).
 - **tolk:** `Device` (the compiler half of `device.py`);
   `Tolk_engine.target` and `Tolk_engine.link`; `Ops.param_arg` (the type and
   the function) and `Ops.new_buffer`.
-- **Differs:** tolk holds the compiler half: the renderer and compiler
-  selection of `Compiled`, returning data. The lazy `Buffer` and
-  running a schedule are `tolk.engine`'s, which has no registry of devices by
-  name: its caller maps each name to a device. The IR half of each `ops_*.py`
-  (queues, `pm_encode`, program data), allocators, programs, drivers and
-  profile events are rig's (D146). A node of the compiler holds no runtime
-  state: `ParamArg` has no `buffer`, a `BUFFER` is named by its slot for the
-  engine to bind, and `UOp.buffer`, `realized`, `is_realized`, `buffer_view`,
+- **Differs:** tolk holds the compiler half: the renderer and compiler selection
+  of `Compiled`, returning data. The lazy `Buffer` and running a schedule are
+  `tolk.engine`'s, which has no registry of devices by name: its caller maps
+  each name to a device. The IR half of each `ops_*.py` (queues, `pm_encode`,
+  program data), allocators, programs, drivers and profile events are rig's
+  (D146). A node of the compiler holds no runtime state: `ParamArg` has no
+  `buffer` nor `bind_on_realize`, a `BUFFER` is named by its slot for the engine
+  to bind, and `UOp.buffer`, `realized`, `is_realized`, `buffer_view`,
   `from_buffer` and `_frompy` (`uop/ops.py`) are the engine's. Bound storage is
   its own operation, `BUFFER` or `ALLOC`, so the checks of `ParamArg.buffer` in
   `uop/spec.py` `spec_tensor` and `spec_kernel_graph` hold by construction.
@@ -102,13 +102,13 @@ a source (`uop/upat.py` `_get_clause`).
   `ops_metal`.
 - **tolk:** for `uop/ops.py`, `Shape.simplify_rules` and the line after
   them, which sets them; `Ops.Make_elementwise`, `Ops.repr`, `Ops.native`;
-  `Render.render`, `Render.srender`; `Uir.render`;
+  `Render.render`; `Uir.render`;
   `Prepare.contiguous_view`; `Codegen.apply_opts`;
   `Compile.lower_and_compile`; and `Compiler_metal`.
 - **Differs:**
   - the `UOp` methods that call a later module are functions of that module:
-    `contiguous_view` of `Prepare`, `render` and `srender` of `Render`,
-    `render_uir` of `Uir`;
+    `contiguous_view` of `Prepare`, `render` of `Render`, `render_uir` of
+    `Uir`;
   - `UOp.call` raises on ranges that leak out of the body with the body's
     listing (`render_uir`); `Ops.call`'s message names no listing, since
     `Uir` follows `Ops`;
@@ -296,17 +296,16 @@ a source (`uop/upat.py` `_get_clause`).
   target and never parses or rewrites the name, but for one exception: a
   name whose kind is `DISK` is a disk, as tinygrad reserves it and rig
   names its disk device (`Ops.on_disk`, `Helpers.is_disk_device`,
-  `copy_to_device`, `clone`). A name of kind `NVME`, a disk to tinygrad,
-  names no rig device and is no disk.
+  `copy_to_device`). A name of kind `NVME`, a disk to tinygrad, names no rig
+  device and is no disk.
 - **Reason:** (c).
 - **Pinned by:** for targets, `Tolk.Device › renderer › raises on a name
   that is no device, naming it` and `Tolk.Device › renderer › is each
   target's renderer or error as its golden states › renderers.golden`; for
   the disk, `Tolk.Helpers › is_disk_device › is a name that is DISK, in any
   case, up to a colon; NVME is none`, `Tolk.Ops › on_disk › is true of a node on a
-  disk device`, `Tolk.Ops › copy_to_device › raises for a disk or a weak
-  type` and `Tolk.Shape › storage › clone raises for a disk, named in any
-  case`.
+  disk device` and `Tolk.Ops › copy_to_device › raises for a disk or a weak
+  type`.
 
 ## D7. Withdrawn
 
@@ -318,49 +317,36 @@ stamps nothing (D146).
 
 - **tinygrad:** `helpers.py` `diskcache_get`, `diskcache_put` (an SQLite
   database of pickled values, keyed by strings, integers or dictionaries of
-  columns), `diskcache_clear`.
-- **tolk:** `Helpers.Diskcache`; `Diskcache.generation`, `Diskcache.renew`
-  and `Diskcache.clear`; `Diskcache.read`, `Helpers.open_owned` and
+  columns).
+- **tolk:** `Helpers.Diskcache`; `Diskcache.read`, `Helpers.open_owned` and
   `Helpers.safe_dir`.
 - **Differs:** keys and values are strings, which callers encode. Each entry
   is a file under `CACHEDB`, a directory, written aside and renamed into
   place, holding the digest of its key and value: an entry damaged on disk
   raises instead of reading as another value, and a graph's reader makes it
-  anew. Tables are versioned by tolk's own version. Entries belong to a
-  generation, an empty file named by a count and a unique name; a clear
-  makes one past the newest, which empties every table at one step, then
-  removes the old files. A tolk
-  from before generations reads an entry of one as a write in progress: its
-  clear and trim remove it only once an hour old, and its trim does not
-  count it. An entry reads only from a regular file, itself no link, that is
-  this user's and no other user can write (where the system has owners and
-  modes; on Windows only that it is a regular file), and only under the table,
-  version, generation and key it was written for; any other reads as none.
+  anew. Tables are versioned by tolk's own version. An entry reads only from
+  a regular file, itself no link, that is this user's and no other user can
+  write (where the system has owners and modes; on Windows only that it is a
+  regular file), and only under the table, version and key it was written for;
+  any other reads as none.
   tinygrad reads every row of the database whoever wrote it.
-- **Reason:** (a) and (e). OCaml has no pickle: a cache returning any type
-  would be `Marshal`, which crashes when a rebuilt program reads a value of
-  a changed type. Without an SQLite transaction, writing aside and renaming
-  keeps an entry whole when a writer crashes or races another, and the
-  digest keeps a changed byte from running as another kernel. Without
-  SQLite's drop, a clear that removes files one by one orders against no
-  call: tinygrad's (`diskcache_clear`) drops the tables one by one, each
-  drop committed on its own, so a reader between two drops sees one table
-  cleared and another not. A generation per table would cost what one costs
-  while promising less. The tables hold binaries tolk runs and programs it
-  reads back unchecked, so an entry another user planted in a shared cache
-  ran their code as this user or gave wrong numbers (e).
+- **Reason:** (a) and (e). OCaml has no pickle: a cache returning any type would
+  be `Marshal`, which crashes when a rebuilt program reads a value of a changed
+  type. Without an SQLite transaction, writing aside and renaming keeps an entry
+  whole when a writer crashes or races another, and the digest keeps a changed
+  byte from running as another kernel. The tables hold binaries tolk runs and
+  programs it reads back unchecked, so an entry another user planted in a shared
+  cache ran their code as this user or gave wrong numbers (e).
 - **Pinned by:** `Tolk.Helpers › Diskcache › get reads back any key and
   value put`, `Tolk.Helpers › Diskcache › behaves as a table of entries per
-  table`, `› a put and a get on another domain come before or after a
-  clear`, `› a put and a get in another process come before or after a
-  clear` and `Tolk.Helpers › Diskcache › behaves as a table of entries on
+  table` and `Tolk.Helpers › Diskcache › behaves as a table of entries on
   two domains, whatever the order of the calls`, which run with `CACHEDB`
   set, as dune runs them, and `Tolk.Graph › cached › an entry
   that does not read is made anew`; for what an entry reads from,
   `Tolk.Helpers › open_owned` (every test) and `Tolk.Helpers › Diskcache ›
   an entry reached through a link reads as none`, `› an entry moved from
-  another key reads as none`, `› an entry moved from another table reads as
-  none` and `› an entry from before a clear reads as none`.
+  another key reads as none` and `› an entry moved from another table reads as
+  none`.
 
 ## D9. Narrow float conversions are IEEE conversions
 
@@ -459,7 +445,7 @@ now follows.
 - **tolk:** `Opt.t`, `Opt.target`.
 - **Differs:** each kind of optimisation is a constructor with its own fields,
   which stand for `OptOps` too, and a split's target is one of the two axis
-  types a split can make (`split_targets`, `postrange.py` `split_targets`),
+  types a split can make (`postrange.py` `split_targets`),
   `Local` and `Upcast`, in their axis types' order, or tolk's `Global`, which
   only a staged core's groups take (D262). The malformed arguments that
   `postrange.py` refuses at run time cannot be built.
@@ -1205,11 +1191,10 @@ per trip of each submission under it (D146).
   bits: (d), since a float64's index has 34 positions: tolk's bench row
   `host/sin_nested_8` takes 15.6 us against 27.4 us (mochi, to re-measure on
   fudge).
-- **Pinned by:** `Tolk.Transcendental › payne_hanek_reduction › is within an ulp
-  of the remainder its golden states › payne_hanek_near_multiples.golden`,
-  float32 and float64 angles near multiples of `pi/2`; `› removes quarter turns
-  from 12 pi and its neighbours`; the `payne_hanek_*`, `xsin_*` and `values`
-  goldens; tolk's bench row `host/sin_nested_8`.
+- **Pinned by:** `Tolk.Transcendental › accuracy › exp2, log2 and sin are
+  within an ulp of the values their golden states › accuracy.golden`, whose
+  sines near multiples of `pi/2` are their remainders; the `xsin_*` and
+  `values` goldens; tolk's bench row `host/sin_nested_8`.
 
 ## D34. Withdrawn
 
@@ -4139,13 +4124,12 @@ supports Windows: `Cstyle.clang_lang` keeps the empty `abi` and plain
 
 ## D152. The disk cache holds at most CACHESIZE bytes
 
-- **tinygrad:** `helpers.py` `diskcache_clear`, `diskcache_get`,
-  `diskcache_put`: nothing removes a row but `diskcache_clear`.
+- **tinygrad:** `helpers.py` `diskcache_get`, `diskcache_put`: nothing removes
+  a row but `diskcache_clear`, which no code of tinygrad calls.
 - **tolk:** `Helpers.Diskcache.mark`, `Helpers.Diskcache.size_file`,
   `Helpers.Diskcache.count`, `Helpers.Diskcache.trim`,
-  `Helpers.Diskcache.make_room`, `Helpers.Diskcache.put` and
-  `Helpers.Diskcache.clear`; `Setting.cachesize` (5 GiB by default, `0` for
-  no bound).
+  `Helpers.Diskcache.make_room` and `Helpers.Diskcache.put`; `Setting.cachesize`
+  (5 GiB by default, `0` for no bound).
 - **Differs:**
   - A put that would take the cache's files past `CACHESIZE` bytes first
     removes entries of every table and version, least recently used by file
@@ -4161,9 +4145,8 @@ supports Windows: `Cstyle.clang_lang` keeps the empty `abi` and plain
     read or a mark holds still wins.
   - Processes count each other's puts in the length of one file, to which
     each put appends a byte per KiB.
-  - `clear` keeps a write in progress, an entry or size it cannot remove (on
-    Windows, one another program holds open without sharing deletion), and
-    the tables' directories.
+  - A put leaves the entries it cannot remove (on Windows, one another program
+    holds open without sharing deletion) and the tables' directories.
 - **Reason:** (b). Entries are keyed by the digest of tolk's sources (D63), so
   each change leaves the previous build's unread, about 0.6 GB for the tests
   of tolk and rune; the shared cache reached 96 GB on one machine, and a full
@@ -4174,10 +4157,10 @@ supports Windows: `Cstyle.clang_lang` keeps the empty `abi` and plain
   least recently first`, `› a put past cachesize removes the writes a killed
   process left`, `› a put past cachesize keeps another process's write in
   progress`, `› a put that cannot write removes entries past cachesize
-  first`, `› a put that cannot count the cache's size stores its entry`, `›
-  clear leaves the entries it cannot remove`, `› clear keeps the directories
-  of the tables`, `› a put replaces an entry that a read holds open`, `› clear
-  keeps another process's write in progress`, `› processes putting in turn
+  first`, `› a put that cannot count the cache's size stores its entry`, `› a
+  put past cachesize leaves the entries it cannot remove`, `› a put past
+  cachesize keeps the files that are not entries`, `› a put replaces an entry
+  that a read holds open`, `› processes putting in turn
   keep the cache within cachesize`, `› a cachesize of 0 keeps every entry` and
   `› a put under a negative cachesize raises Invalid_argument`;
   `Tolk.Helpers › Diskcache › behaves as a table of entries on two domains,
@@ -7648,11 +7631,10 @@ assembly's maker states.
   a weak output range global whatever the code around it), `shift_to`
   (splits a range into lanes whatever its register stores read) and
   `upcastable_dims`.
-- **tolk:** `Postrange.Scheduler.threadless`, which
-  `convert_weak_to_global`, `shift_to` (and the splits of `apply_opt`) and
-  `Heuristic`'s local splits read; `Postrange.in_backedges`, which
-  `threadless`, `try_core` and `Blocks.split` read; `shift_to` and
-  `upcastable_dims` for lanes; `Shape.written_params`.
+- **tolk:** `Postrange.Scheduler.threadless`, which `convert_weak_to_global`,
+  the splits of `apply_opt` and `Heuristic`'s local splits read;
+  `Postrange.in_backedges`, which `threadless`, `try_core` and `Blocks.split`
+  read; `apply_opt` and `upcastable_dims` for lanes; `Shape.written_params`.
 - **Differs:**
   - Lanes: the lanes of a range share one thread's registers, so a range
     takes no lanes where a register store's cells, value or gate, a register
@@ -10899,12 +10881,12 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D508. An 8-bit float overflows as nx stores it
 
-- **tinygrad:** `dtype.py` `float_to_fp8` (an e4m3 infinity is its NaN, an
-  e5m2 value past 57344 saturates to it); `codegen/decomp/dtype.py` `f2f`
-  (the same, with `sat`); `renderer/cstyle.py` `CUDARenderer`'s casts and
-  constants (`__nv_fp8_e5m2`'s saturating constructor) and `HIPRenderer`'s
-  `f32_to_fp8` (clamps a finite value, and hands an infinity to the
-  hardware's conversion).
+- **tinygrad:** `dtype.py` `float_to_fp8` (an e4m3 infinity is its NaN, an e5m2
+  value past 57344 saturates to it); `codegen/decomp/dtype.py` `f2f` (the same,
+  with `sat`, which only its mock GPU turns off); `renderer/cstyle.py`
+  `CUDARenderer`'s casts and constants (`__nv_fp8_e5m2`'s saturating
+  constructor) and `HIPRenderer`'s `f32_to_fp8` (clamps a finite value, and
+  hands an infinity to the hardware's conversion).
 - **tolk:** `Dtype.encode_format`, behind `Dtype.truncate`;
   `Decomp_dtype.f2f`; `Cstyle.cuda_fp8_rewrite`; the `f32_to_fp8` of
   `Cstyle.hip_kernel` on an OCP GPU.
@@ -10931,8 +10913,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   value, an infinity included` and `› rounds an 8-bit float's greatest value,
   the tie past it and an infinity`; the Decomp_dtype suite's `f2f › a float
   with infinities is an infinity from its greatest value plus half an ulp`, `›
-  with saturation, a float without infinities overflows to its greatest value,
-  and an infinity is that value in e4m3 and the NaN in fnuz`, `› narrowing a
+  a float without infinities overflows to its greatest value, and an infinity
+  is that value in e4m3 and the NaN in fnuz`, `› narrowing a
   NaN to e4m3 gives the NaN of its sign, and an infinity the greatest value of
   its sign` and `pm_dtype_decomps › narrow floats › an infinity and an
   overflow are e5m2's infinity and e4m3's greatest value; an fnuz format

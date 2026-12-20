@@ -567,7 +567,7 @@ let capture_of d =
     | Inc (dst, s) -> Ops.call (program inc dst) [ nodes.(dst); nodes.(s) ]
     | Add (dst, s0, s1) ->
         Ops.call (program add dst) [ nodes.(dst); nodes.(s0); nodes.(s1) ]
-    | Copy (dst, s) -> Shape.store_call nodes.(dst) nodes.(s)
+    | Copy (dst, s) -> Kernel_calls.copy_call nodes.(dst) nodes.(s)
   in
   let held =
     List.map (Array.get nodes)
@@ -637,7 +637,7 @@ let scratch_starts ~no_memory_planner () =
     Ops.v Op.Linear
       ~src:
         [
-          Shape.store_call scratch src;
+          Kernel_calls.copy_call scratch src;
           Ops.call (Lazy.force inc_phased) [ out; scratch ];
         ]
   in
@@ -707,7 +707,7 @@ let capture_with_variables () =
     List.hd (Shape.custom_kernel [ out; bound "n" 5; mid ] (add_variable "n"))
   in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
       (Ops.sink [ out ])
   in
   (linear, out, src)
@@ -775,7 +775,7 @@ let merged_custom_kernels (k1, k2) () =
     List.hd (Shape.custom_kernel [ out; bound; src ] add)
   in
   let linear, vars =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
       (Ops.sink [ custom out1 k1; custom out2 k2 ])
   in
   equal int ~msg:"kernels" 1 (List.length (Ops.src linear));
@@ -833,7 +833,7 @@ let arenas_lowered () =
     Ops.v Op.Linear
       ~src:
         [
-          Shape.store_call copied input;
+          Kernel_calls.copy_call copied input;
           Ops.call inc [ k1; copied ];
           Ops.call inc [ k2; k1 ];
           Ops.call inc [ out; k2 ];

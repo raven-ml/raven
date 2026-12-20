@@ -237,42 +237,29 @@ let float32_codes =
 let at_code u c = Interpreter.eval ~params:[ (0, code c) ] u
 
 (* [widening dt] is the float32 code that f2f widens a [dt] code to; [narrowing
-   ~sat dt] is the [dt] code that f2f narrows a float32 code to. *)
+   dt] is the [dt] code that f2f narrows a float32 code to. *)
 let widening dt =
   Ops.bitcast (Decomp_dtype.f2f (Shape.param 0 (storage dt)) dt Float32) Uint32
 
-let narrowing ?sat dt =
-  Decomp_dtype.f2f ?sat (Shape.param 0 Dtype.Uint32) Float32 dt
-
+let narrowing dt = Decomp_dtype.f2f (Shape.param 0 Dtype.Uint32) Float32 dt
 let narrowings = lazy (List.map (fun dt -> (dt, narrowing dt)) narrows)
 
 let narrowed_code dt b =
   as_int (at_code (List.assoc dt (Lazy.force narrowings)) b)
 
-(* [narrowed ?sat dt x] is the [dt] code that f2f narrows the float32 [x] to. *)
-let narrowed ?sat dt x = as_int (at_code (narrowing ?sat dt) (bits x))
+(* [narrowed dt x] is the [dt] code that f2f narrows the float32 [x] to. *)
+let narrowed dt x = as_int (at_code (narrowing dt) (bits x))
 let infinity_of s = Float.copy_sign Float.infinity s
 
-(* [overflow ~sat dt s] is the code f2f gives past [dt]'s greatest finite value
-   of the sign [s]: its infinity, or in a format without one its NaN, or with
-   [sat] its greatest finite value. *)
-let overflow ~sat dt s =
-  let sign = if s < 0. then size dt / 2 else 0 in
-  match dt with
-  | Dtype.Fp8e4m3 -> sign lor if sat then 0x7e else 0x7f
-  | Fp8e4m3fnuz | Fp8e5m2fnuz -> if sat then sign lor 0x7f else 0x80
-  | _ -> encode dt (`Float (infinity_of s))
-
-(* [overflows_at_the_edge ~sat dt] checks that narrowing keeps [dt]'s greatest
-   value and the float32 below the edge, and gives the code of [overflow] above
-   the edge. The edge is a tie, which rounds to the even code: the greatest one
-   if it is even, as e4m3's is. *)
-let overflows_at_the_edge ~sat dt =
+(* [overflows_at_the_edge dt] checks that narrowing keeps the greatest value of
+   [dt], a format with infinities, and the float32 below the edge, and gives the
+   infinity above the edge. The edge is a tie, which rounds to the even code:
+   the greatest one if it is even. *)
+let overflows_at_the_edge dt =
   List.iter
     (fun s ->
-      let x = narrowed ~sat dt
-      and greatest = encode dt (`Float (s *. top dt)) in
-      let infinity = overflow ~sat dt s in
+      let x = narrowed dt and greatest = encode dt (`Float (s *. top dt)) in
+      let infinity = encode dt (`Float (infinity_of s)) in
       let tie = if greatest land 1 = 0 then greatest else infinity in
       equal ~msg:"the greatest value" hex greatest (x (s *. top dt));
       equal ~msg:"below the edge" hex greatest (x (s *. below (edge dt)));
@@ -347,28 +334,14 @@ let f2f =
             (encode dt (`Float (f32 b)))
             (narrowed_code dt b));
       cases
-        "without saturation, an 8-bit float overflows to its infinity or NaN"
-        ~id:alias Dtype.fp8s (fun dt ->
-          equal hex
-            (overflow ~sat:false dt 1.)
-            (as_int (at_code (narrowing ~sat:false dt) (bits 1e10))));
-      cases
         "a float with infinities is an infinity from its greatest value plus \
          half an ulp"
         ~id:alias
         Dtype.[ Float16; Bfloat16; Fp8e5m2 ]
-        (fun dt ->
-          overflows_at_the_edge ~sat:true dt;
-          overflows_at_the_edge ~sat:false dt);
+        overflows_at_the_edge;
       cases
-        "without saturation, a float without infinities is its NaN past its \
-         greatest value plus half an ulp"
-        ~id:alias
-        Dtype.(Fp8e4m3 :: fp8_fnuz)
-        (overflows_at_the_edge ~sat:false);
-      cases
-        "with saturation, a float without infinities overflows to its greatest \
-         value, and an infinity is that value in e4m3 and the NaN in fnuz"
+        "a float without infinities overflows to its greatest value, and an \
+         infinity is that value in e4m3 and the NaN in fnuz"
         ~id:alias
         Dtype.(Fp8e4m3 :: fp8_fnuz)
         (fun dt ->
@@ -2099,11 +2072,6 @@ let sixty_four_bits =
 
 let dtype_named s = Result.get_ok (Dtype.of_string s)
 
-let sat_named = function
-  | "True" -> true
-  | "False" -> false
-  | s -> failf "%S is not a boolean" s
-
 let conversion u =
   match Ops.src u with
   | [ f; v ] when Ops.op f = Native -> (
@@ -2113,10 +2081,8 @@ let conversion u =
         | _ -> ""
       in
       match String.split_on_char ' ' code with
-      | [ "f2f"; fr; to_; sat ] ->
-          Some
-            (Decomp_dtype.f2f ~sat:(sat_named sat) v (dtype_named fr)
-               (dtype_named to_))
+      | [ "f2f"; fr; to_; "True" ] ->
+          Some (Decomp_dtype.f2f v (dtype_named fr) (dtype_named to_))
       | _ -> None)
   | _ -> None
 

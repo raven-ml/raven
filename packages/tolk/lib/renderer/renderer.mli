@@ -53,14 +53,6 @@ module Estimates : sig
   val zero : t
   (** [zero] is the estimate of no work: every count is [0]. *)
 
-  val add : t -> t -> t
-  (** [add e0 e1] is the estimate of both [e0]'s and [e1]'s work: each count is
-      the sum of theirs, exactly. The sum of two [Int]s is an [Int] where it
-      fits one, else a node of constants; a sum with a node is a node. *)
-
-  val simplify : t -> t
-  (** [simplify e] is [e] with each count simplified ({!Shape.ssimplify}). *)
-
   val of_uops : ?ignore_indexing:bool -> Ops.t list -> t
   (** [of_uops ~ignore_indexing uops] estimates the linearized kernel [uops]:
       - [ops] counts arithmetic and logic operations, an operation on a vector

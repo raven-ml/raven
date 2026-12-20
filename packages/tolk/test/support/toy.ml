@@ -282,7 +282,7 @@ let renderer ?(wrap = Fun.id) m =
     ~render:(fun _ -> "")
     ~isa:(wrap (isa m))
     ~has_local:false ~global_max:[]
-    (Result.get_ok (Helpers.Target.of_string "TOY:TOY:toy"))
+    (Kernel_calls.target_of_string "TOY:TOY:toy")
 
 (* Running lists *)
 

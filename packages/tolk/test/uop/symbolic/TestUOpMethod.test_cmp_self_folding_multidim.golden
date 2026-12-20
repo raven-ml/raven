@@ -2,7 +2,7 @@
 1 Ops.STACK dtypes.bool [0, 0]
 2 Ops.NATIVE dtypes.bool [1] NativeInfo(code="simplify")
 3 Ops.CONST dtypes.weakint [] 1
-4 Ops.ALLOC dtypes.i32 [3] ParamArg(slot=36, dtype=dtypes.i32, device="CPU", bind_on_realize=True)
+4 Ops.ALLOC dtypes.i32 [3] ParamArg(slot=36, dtype=dtypes.i32, device="CPU")
 5 Ops.STACK dtypes.void []
 6 Ops.RESHAPE dtypes.i32 [4, 5]
 7 Ops.CMPLT dtypes.bool [6, 6]
@@ -15,7 +15,7 @@
 14 Ops.NATIVE dtypes.bool [13] NativeInfo(code="simplify")
 15 Ops.SINK dtypes.void [14, 9, 12]
 16 Ops.CONST dtypes.weakint [] 3
-17 Ops.ALLOC dtypes.i32 [16] ParamArg(slot=37, dtype=dtypes.i32, device="CPU", bind_on_realize=True)
+17 Ops.ALLOC dtypes.i32 [16] ParamArg(slot=37, dtype=dtypes.i32, device="CPU")
 18 Ops.CMPLT dtypes.bool [17, 17]
 19 Ops.EXPAND dtypes.bool [0, 16]
 20 Ops.SINK dtypes.void [2, 18, 19]
@@ -28,7 +28,7 @@
 27 Ops.EXPAND dtypes.bool [12, 16]
 28 Ops.SINK dtypes.void [14, 24, 27]
 29 Ops.CONST dtypes.weakint [] 6
-30 Ops.ALLOC dtypes.i32 [29] ParamArg(slot=38, dtype=dtypes.i32, device="CPU", bind_on_realize=True)
+30 Ops.ALLOC dtypes.i32 [29] ParamArg(slot=38, dtype=dtypes.i32, device="CPU")
 31 Ops.CONST dtypes.weakint [] 2
 32 Ops.STACK dtypes.weakint [31, 16]
 33 Ops.RESHAPE dtypes.i32 [30, 32]
@@ -43,7 +43,7 @@
 42 Ops.EXPAND dtypes.bool [12, 32]
 43 Ops.SINK dtypes.void [14, 39, 42]
 44 Ops.CONST dtypes.weakint [] 24
-45 Ops.ALLOC dtypes.i32 [44] ParamArg(slot=39, dtype=dtypes.i32, device="CPU", bind_on_realize=True)
+45 Ops.ALLOC dtypes.i32 [44] ParamArg(slot=39, dtype=dtypes.i32, device="CPU")
 46 Ops.CONST dtypes.weakint [] 4
 47 Ops.STACK dtypes.weakint [31, 16, 46]
 48 Ops.RESHAPE dtypes.i32 [45, 47]

@@ -32,18 +32,11 @@ module Target : sig
   val empty : t
   (** [empty] is the target that specifies nothing: every field is empty. *)
 
-  val of_string : string -> (t, string) result
-  (** [of_string s] reads [s], written
-      [[INTERFACE[:INDICES]+]DEVICE[:RENDERER[:ARCH[:PROPS]]]]. [DEVICE] and
-      [RENDERER] are uppercased; the other fields are kept as written. It is an
-      error if [s] has more than one [+], naming [s], or if the part after the
-      [+] has more than three [:], naming that part. *)
-
   val pp : Format.formatter -> t -> unit
-  (** [pp] formats a target in the text {!of_string} reads, without trailing
-      separators, so two targets can format alike: those read from [a:b:+X]
-      and from [a:b+X] both format as [a:b+X], and reading it back gives the
-      second. *)
+  (** [pp] formats a target as [INTERFACE:INDICES+DEVICE:RENDERER:ARCH:PROPS],
+      without the separators that end either half, nor the [+] after an empty
+      first half. Two targets can format alike: the interface [a:b], and the
+      interface [a] with the indices [b], both write [a:b+X]. *)
 
   val key : t -> string
   (** [key t] is a text of [t]'s fields, different for different targets, for
@@ -58,7 +51,7 @@ val is_disk_device : string -> bool
 
 (** {1:lists Integers and lists}
 
-    A result that [int] cannot hold, as [floordiv min_int (-1)], is unspecified.
+    A result that [int] cannot hold, as [ceildiv min_int (-1)], is unspecified.
 *)
 
 val prod : int list -> int
@@ -84,11 +77,6 @@ val all_same : ('a -> 'a -> bool) -> 'a list -> bool
 (** [all_same equal l] is [true] iff every element of [l] is [equal] to the
     first. It is [true] on [[]]. *)
 
-val get_single_element : 'a list -> 'a
-(** [get_single_element l] is the element of [l].
-
-    Raises [Invalid_argument] if [l] does not have exactly one element. *)
-
 val ceildiv : int -> int -> int
 (** [ceildiv num amt] is [num / amt] rounded up.
 
@@ -100,64 +88,29 @@ val round_up : int -> int -> int
 
     Raises [Division_by_zero] if [amt] is [0]. *)
 
-val floordiv : int -> int -> int
-(** [floordiv x y] is [x / y] rounded down, and [0] if [y] is [0]. *)
-
-val floormod : int -> int -> int
-(** [floormod x y] is [x - floordiv x y * y]: the remainder of the division
-    rounded down, with the sign of [y]. It is [x] if [y] is [0]. *)
-
-val lo32 : int -> int
-(** [lo32 x] is the low 32 bits of [x]. *)
-
-val hi32 : int -> int
-(** [hi32 x] is [x] shifted right by 32 bits, keeping its sign. *)
-
-val data64 : int -> int * int
-(** [data64 x] is [(hi32 x, lo32 x)]. *)
-
-val data64_le : int -> int * int
-(** [data64_le x] is [(lo32 x, hi32 x)]. *)
-
 (** {1:text Terminal text} *)
 
 (** The type for the colors of terminal text. *)
 type color =
-  | Black
   | Red
   | Green
   | Yellow
   | Blue
-  | Magenta
   | Cyan
-  | White
-  | Bright_black
-  | Bright_red
-  | Bright_green
-  | Bright_yellow
-  | Bright_blue
-  | Bright_magenta
   | Bright_cyan
-  | Bright_white
   | Rgb of int * int * int
       (** Red, green and blue, each from 0 to 255; others are unspecified. *)
 
-val colored : ?background:bool -> color -> string -> string
-(** [colored c s] is [s] wrapped in the ANSI escape sequences that paint it, or
-    its background if [background] is [true], in [c]: a 24-bit color for
-    {!Rgb}. It is [s] itself when {!Setting.no_color} is set. [background]
-    defaults to [false]. *)
+val colored : color -> string -> string
+(** [colored c s] is [s] wrapped in the ANSI escape sequences that paint it in
+    [c]: a 24-bit color for {!Rgb}. It is [s] itself when {!Setting.no_color} is
+    set. *)
 
 val time_to_str : ?w:int -> float -> string
 (** [time_to_str ~w t] is the duration of [t] seconds right-aligned in [w]
     columns with two decimals, followed by a two-column unit: [s ] above 10
     seconds, [ms] above 10 milliseconds, and [us] otherwise. [w] defaults to
     [8]. *)
-
-val size_to_str : int -> string
-(** [size_to_str s] is the size of [s] bytes, with two decimals in the largest
-    of [GB], [MB] and [KB] it reaches (powers of 1024), or as [s B] below a
-    kilobyte. *)
 
 val ansistrip : string -> string
 (** [ansistrip s] is [s] without its ANSI escape sequences that erase a line or
@@ -175,10 +128,6 @@ val ansipad : string -> int -> string
 val strip_parens : string -> string
 (** [strip_parens s] is [s] without its first and last characters if they are
     parentheses enclosing the whole of [s], and [s] otherwise. *)
-
-val pluralize : string -> int -> string
-(** [pluralize st cnt] is [cnt] followed by [st], with an [s] unless [cnt] is
-    [1]. *)
 
 val to_function_name : string -> string
 (** [to_function_name s] is [ansistrip s] with each character other than an
@@ -232,36 +181,34 @@ val open_owned : string -> Unix.file_descr option
 val cachedb : string
 (** [cachedb] is the directory of the {!Diskcache}, from the variable [CACHEDB].
     Defaults to [cache] in {!cache_dir}, made absolute against the current
-    directory when {!cache_dir} is relative. The cache's files lie at most 101
-    characters beneath it: on Windows, where a path holds at most 259, under a
-    [cachedb] whose full path is longer than 158, puts after a clear fail
-    ({!Diskcache.put}) and gets miss. *)
+    directory when {!cache_dir} is relative. The cache's files lie at most 79
+    characters beneath it: on Windows, where a path holds at most 259, puts
+    under a [cachedb] whose full path is longer than 180 fail
+    ({!Diskcache.put}). *)
 
 (** Persistent key-value tables.
 
     A table maps strings to strings across runs and processes. Entries are
     written atomically, so a reader sees a complete entry or none, and the last
-    writer of a key wins. An entry holds the digest of its table, version,
-    generation (each {!Diskcache.clear} starts one), key and value, so one
-    damaged on disk, cut short or with a byte changed, does not read as
-    another value. Tables are versioned with the library: entries written by
-    a library whose cached data meant something else are not seen.
+    writer of a key wins. An entry holds the digest of its table, version, key
+    and value, so one damaged on disk, cut short or with a byte changed, does
+    not read as another value. Tables are versioned with the library: entries
+    written by a library whose cached data meant something else are not seen.
     Tables and keys are any strings; entries stay within {!cachedb} whatever
-    they hold: a put, a trim or a clear writes or removes nothing through a
-    link it finds where a table's directory would be. The cache is
-    disabled while {!Setting.cachelevel} is not positive.
+    they hold: a put or a trim writes or removes nothing through a link it finds
+    where a table's directory would be. The cache is disabled while
+    {!Setting.cachelevel} is not positive. To empty it, remove {!cachedb}.
 
     An entry is read only from a file of this user's that no other user can
-    write, reached through no link ({!open_owned}), and only as the table,
-    version and generation it was written for and the key it binds. So in a
-    cache other users can write, each user reads only values they wrote, each
-    for its own table and key since the last clear, wherever another moves
-    the files. Such another user can still remove or move them, or put back
-    an older value this user wrote for the same key, which then reads in
-    place of the last writer's; and can swap a link in for a table's
-    directory between the check and a write, which then lands where the
-    link points. Any other entry reads as none, and a put replaces it. A put
-    writes its entry as a new file, made only where no file or link stands
+    write, reached through no link ({!open_owned}), and only as the table and
+    version it was written for and the key it binds. So in a cache other users
+    can write, each user reads only values they wrote, each for its own table
+    and key, wherever another moves the files. Such another user can still
+    remove or move them, or put back an older value this user wrote for the same
+    key, which then reads in place of the last writer's; and can swap a link in
+    for a table's directory between the check and a write, which then lands
+    where the link points. Any other entry reads as none, and a put replaces it.
+    A put writes its entry as a new file, made only where no file or link stands
     and readable by this user alone, then renames it into place.
 
     The files of the cache hold at most {!Setting.cachesize} bytes, or any
@@ -296,20 +243,6 @@ module Diskcache : sig
 
       Raises [Sys_error] if the entry cannot be written, and [Invalid_argument]
       if {!Setting.cachesize} is negative. *)
-
-  val clear : unit -> unit
-  (** [clear ()] removes every entry of every table, of every version, and the
-      writes in progress last written an hour or more before. An entry that
-      cannot be removed, as on Windows while another process has it open,
-      stays. The directories of the tables stay, so that a put meanwhile finds
-      its table's, and so do the files under {!cachedb} that the cache did not
-      write.
-
-      A put or a get that runs during a clear, on any domain or in any process,
-      comes wholly before or after it: calls behave as if made one at a time in
-      some order. It holds unless the clear cannot write in {!cachedb}, and on
-      a file system that shows every process the others' changes as they make
-      them, as a local one does. *)
 end
 
 (** {1:exec Programs} *)
@@ -336,18 +269,12 @@ val cpu_objdump : string -> unit
 
     Raises [Failure] as {!system} if [objdump] fails. *)
 
-val find_llvm_objdump : unit -> string
-(** [find_llvm_objdump ()] is the [llvm-objdump] to run: Homebrew's on macOS,
-    and elsewhere the first of ROCm's and those named [llvm-objdump-21],
-    [llvm-objdump-20] and [llvm-objdump] on [PATH].
-
-    Raises [Failure] if there is none. *)
-
 val amdgpu_disassemble : string -> unit
 (** [amdgpu_disassemble lib] prints the instructions of the AMD GPU code object
-    whose bytes are [lib], as {!find_llvm_objdump}'s [llvm-objdump -d] prints
-    them, without the padding instructions that end it ([s_nop 0] and
-    [s_code_end]).
+    whose bytes are [lib], as [llvm-objdump -d] prints them, without the padding
+    instructions that end it ([s_nop 0] and [s_code_end]). The [llvm-objdump] is
+    Homebrew's on macOS, and elsewhere the first of ROCm's and those named
+    [llvm-objdump-21], [llvm-objdump-20] and [llvm-objdump] on [PATH].
 
     Raises [Failure] if there is no [llvm-objdump], or as {!system} if it fails.
 *)

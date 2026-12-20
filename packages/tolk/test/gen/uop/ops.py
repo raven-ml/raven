@@ -502,14 +502,6 @@ def validity():
 
 
 @graph
-def sets():
-    p = UOp.param(0, dtypes.float, (4,))
-    r = UOp.range(4, 0)
-    q = p.reshape((2, 2))
-    return UOp.sink(p.index(r).set(1.0, end=r), q.set(q.const_like(2.0)))
-
-
-@graph
 def instructions():
     x = UOp.param(0, dtypes.float, 4).index(UOp.const(0))
     regs = (UOp.param(1, dtypes.int32), UOp.param(2, dtypes.int32))

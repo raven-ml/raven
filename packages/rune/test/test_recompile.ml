@@ -57,8 +57,7 @@ let others =
    device or its toolchain: an NVIDIA GPU of compute capability 8.9, an
    Apple GPU of family 9 and an AMD GPU of gfx1201. *)
 let gpus =
-  List.map
-    (fun t -> Result.get_ok (Tolk.Helpers.Target.of_string t))
+  List.map Lowered.target
     [ "CUDA:CUDA:sm_89"; "METAL:METAL:Apple9"; "AMD:HIP:gfx1201" ]
 
 let label (t : Tolk.Helpers.Target.t) = t.device ^ " " ^ t.arch

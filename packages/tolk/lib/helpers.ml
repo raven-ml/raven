@@ -43,43 +43,6 @@ module Target = struct
       props = "";
     }
 
-  let too_many sep s =
-    Error (Printf.sprintf "too many '%c' in target string: '%s'" sep s)
-
-  (* The interface and indices before a [+], split at the last [:], and the text
-     after it. *)
-  let opening s =
-    match String.split_on_char '+' s with
-    | [ _ ] -> Ok ("", "", s)
-    | [ prefix; rest ] -> (
-        match String.rindex_opt prefix ':' with
-        | None -> Ok (prefix, "", rest)
-        | Some i ->
-            let n = String.length prefix in
-            Ok
-              ( String.sub prefix 0 i,
-                String.sub prefix (i + 1) (n - i - 1),
-                rest ))
-    | _ -> too_many '+' s
-
-  (* Missing fields are empty, as [AMD:LLVM] has no arch. *)
-  let of_string s =
-    Result.bind (opening s) @@ fun (interface, indices, rest) ->
-    let fields = String.split_on_char ':' rest in
-    if List.compare_length_with fields 4 > 0 then too_many ':' rest
-    else
-      let field i = Option.value (List.nth_opt fields i) ~default:"" in
-      let upper i = String.uppercase_ascii (field i) in
-      Ok
-        {
-          device = upper 0;
-          renderer = upper 1;
-          arch = field 2;
-          interface;
-          indices;
-          props = field 3;
-        }
-
   (* [fields] separated by [:], without the separators that end them. *)
   let join fields =
     let s = String.concat ":" fields in
@@ -157,13 +120,6 @@ let all_same equal = function
   | [] -> true
   | first :: _ as l -> List.for_all (fun x -> equal x first) l
 
-let get_single_element = function
-  | [ x ] -> x
-  | l ->
-      invalid_arg
-        (Printf.sprintf "get_single_element: %d elements, expected 1"
-           (List.length l))
-
 (* Division rounded down; OCaml's [/] rounds towards zero. *)
 let fdiv x y =
   let q = x / y in
@@ -182,72 +138,35 @@ let round_up num amt =
   else
     match num mod amt with 0 -> num | r -> num + if r > 0 then amt - r else -r
 
-let floordiv x y = if y = 0 then 0 else fdiv x y
-let floormod x y = x - (floordiv x y * y)
-let lo32 x = x land 0xFFFF_FFFF
-let hi32 x = x asr 32
-let data64 x = (hi32 x, lo32 x)
-let data64_le x = (lo32 x, hi32 x)
-
 (* Terminal text *)
 
 type color =
-  | Black
   | Red
   | Green
   | Yellow
   | Blue
-  | Magenta
   | Cyan
-  | White
-  | Bright_black
-  | Bright_red
-  | Bright_green
-  | Bright_yellow
-  | Bright_blue
-  | Bright_magenta
   | Bright_cyan
-  | Bright_white
   | Rgb of int * int * int
 
 (* The parameters of the escape sequence that paints in [color]. *)
-let graphics ~background color =
-  let named n = string_of_int (if background then n + 10 else n) in
-  match color with
-  | Black -> named 30
-  | Red -> named 31
-  | Green -> named 32
-  | Yellow -> named 33
-  | Blue -> named 34
-  | Magenta -> named 35
-  | Cyan -> named 36
-  | White -> named 37
-  | Bright_black -> named 90
-  | Bright_red -> named 91
-  | Bright_green -> named 92
-  | Bright_yellow -> named 93
-  | Bright_blue -> named 94
-  | Bright_magenta -> named 95
-  | Bright_cyan -> named 96
-  | Bright_white -> named 97
-  | Rgb (r, g, b) ->
-      Printf.sprintf "%d;2;%d;%d;%d" (if background then 48 else 38) r g b
+let graphics = function
+  | Red -> "31"
+  | Green -> "32"
+  | Yellow -> "33"
+  | Blue -> "34"
+  | Cyan -> "36"
+  | Bright_cyan -> "96"
+  | Rgb (r, g, b) -> Printf.sprintf "38;2;%d;%d;%d" r g b
 
-let colored ?(background = false) color st =
+let colored color st =
   if Setting.value Setting.no_color then st
-  else Printf.sprintf "\027[%sm%s\027[0m" (graphics ~background color) st
+  else Printf.sprintf "\027[%sm%s\027[0m" (graphics color) st
 
 let time_to_str ?(w = 8) t =
   if t > 10. then Printf.sprintf "%*.2fs " w t
   else if t > 10. /. 1e3 then Printf.sprintf "%*.2fms" w (t *. 1e3)
   else Printf.sprintf "%*.2fus" w (t *. 1e6)
-
-let size_to_str s =
-  let in_unit d unit = Printf.sprintf "%.2f %s" (float s /. float d) unit in
-  if s >= 1 lsl 30 then in_unit (1 lsl 30) "GB"
-  else if s >= 1 lsl 20 then in_unit (1 lsl 20) "MB"
-  else if s >= 1 lsl 10 then in_unit (1 lsl 10) "KB"
-  else Printf.sprintf "%d B" s
 
 let ansistrip s =
   let n = String.length s in
@@ -305,9 +224,6 @@ let strip_parens s =
     let inner = String.sub s 1 (n - 2) in
     if is_balanced inner then inner else s
   else s
-
-let pluralize st cnt =
-  Printf.sprintf "%d %s%s" cnt st (if cnt = 1 then "" else "s")
 
 let is_identifier_char = function
   | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
@@ -412,7 +328,7 @@ let cachedb =
 module Diskcache = struct
   (* Bump whenever what an entry means changes without its key changing: the old
      entries would otherwise answer a different question. *)
-  let version = 4
+  let version = 5
   let digest s = Digest.to_hex (Digest.string s)
   let is_hex c = is_digit c || (c >= 'a' && c <= 'f')
 
@@ -430,100 +346,30 @@ module Diskcache = struct
     && name.[32] = '_'
     && String.for_all is_digit (String.sub name 33 (n - 33))
 
-  (* Generations
-
-     A clear removes the entries one by one, so a put that renamed its entry
-     into place after the clear had listed the files would outlive the clear,
-     while a get after that put could still read an entry the clear removed
-     later: results no order of the calls gives. So each entry belongs to a
-     generation, and a get or a put works in the newest generation it finds. A
-     clear lists the files, then makes a newer generation, the one step at
-     which every table empties at once, then removes the files it listed:
-
-       get, put   find the newest generation, then work in its entries
-       clear      list the files, make a newer generation, remove what it listed
-
-     A call that found the old generation counts as before the clear: its
-     entry is gone, or stays where no call that finds the new one looks.
-
-     A generation is an empty file of [generations_dir], so that it adds no
-     byte to the files of the cache, named by a count and a name of its own:
-     [0000000000000002.<name>]. The newest is the greatest name, the same for
-     every process that reads the directory as it stands, as a local file
-     system shows it. A clear counts one past the newest, and removes a name
-     only once a greater one exists, so no generation comes back. Before the
-     first clear there is none. *)
-  let generations_dir =
-    Filename.concat cachedb (digest "generations" ^ "_generations")
-
-  let is_digest s = String.length s = 32 && String.for_all is_hex s
-  let count_digits = 16
-
-  let is_generation name =
-    String.length name = count_digits + 33
-    && String.for_all is_digit (String.sub name 0 count_digits)
-    && name.[count_digits] = '.'
-    && is_digest (String.sub name (count_digits + 1) 32)
-
-  (* The generations, none while their directory does not exist, or [None] if
-     it cannot be read. *)
-  let generations () =
-    match Unix.opendir generations_dir with
-    | exception Unix.Unix_error (ENOENT, _, _) -> Some []
-    | exception Unix.Unix_error _ -> None
-    | dir ->
-        let rec names acc =
-          match Unix.readdir dir with
-          | name -> names (if is_generation name then name :: acc else acc)
-          | exception End_of_file -> Some acc
-          | exception Unix.Unix_error _ -> None
-        in
-        Fun.protect ~finally:(fun () -> Unix.closedir dir) (fun () -> names [])
-
-  let newest names = List.fold_left max "" names
-
-  (* The cache's generation: [""] before the first clear, else the digest of
-     the newest generation's name, or [None] if it cannot be found. *)
-  let generation () =
-    Option.map
-      (fun names -> match newest names with "" -> "" | name -> digest name)
-      (generations ())
-
-  (* An entry's file is named by the digest of its key, followed by a dot and
-     the digest of its generation's name after the first clear; a write in
-     progress by the digest of its key, a dot and a suffix that ends in [.tmp].
-     An entry of a generation reads, to a tolk from before generations, as a
-     write in progress. The write's name is the shorter of the two, since
-     Windows holds a path of at most 259 characters: beneath {!cachedb} the
-     longest path is then a table's directory and an entry of a generation, of
-     34 and 65. *)
+  (* An entry's file is named by the digest of its key, and a write in progress
+     by that digest, a dot and a suffix that ends in [.tmp]. Beneath {!cachedb}
+     the longest path is then a table's directory and a write in progress, of 34
+     and 43 characters. *)
   let is_entry name =
     starts_with_digest name && (String.length name = 32 || name.[32] = '.')
 
-  let is_whole_entry name =
-    let n = String.length name in
-    starts_with_digest name
-    && (n = 32
-       || (n = 65 && name.[32] = '.' && is_digest (String.sub name 33 32)))
+  let is_whole_entry name = is_entry name && String.length name = 32
 
-  let entry_path name generation key =
-    let suffix = if generation = "" then "" else "." ^ generation in
-    Filename.concat (Filename.concat cachedb name) (digest key ^ suffix)
+  let entry_path name key =
+    Filename.concat (Filename.concat cachedb name) (digest key)
 
   let enabled () = Setting.value Setting.cachelevel >= 1
 
   (* An entry is the lengths of its stored key and value, the digest of both, a
-     newline, the stored key and the value. The stored key is its place, the
-     name of its table's directory, which names the table and the version, a
-     dot and its generation, then a newline and the key. Keeping the key tells
-     a digest collision from a hit, and keeping the place an entry that a
-     writer of the cache moved to another table, version or generation, as an
-     entry from before a clear: either reads as no entry. The lengths tell a
-     truncated entry from a whole one, and the digest a damaged one: a byte
-     changed on disk would otherwise read as another value, such as a program
-     with another constant or a binary with another instruction. *)
-  let place name generation = name ^ "." ^ generation
-  let stored place key = place ^ "\n" ^ key
+     newline, the stored key and the value. The stored key is the name of its
+     table's directory, which names the table and the version, a newline and the
+     key. Keeping the key tells a digest collision from a hit, and keeping the
+     directory an entry that a writer of the cache moved to another table or
+     version: either reads as no entry. The lengths tell a truncated entry from
+     a whole one, and the digest a damaged one: a byte changed on disk would
+     otherwise read as another value, such as a program with another constant or
+     a binary with another instruction. *)
+  let stored name key = name ^ "\n" ^ key
 
   let encode key value =
     Printf.sprintf "%d %d %s\n%s%s" (String.length key) (String.length value)
@@ -587,27 +433,21 @@ module Diskcache = struct
         (try Unix.close fd with Unix.Unix_error _ -> ())
 
   (* An entry missing when it is opened is a miss, even if a put renames one
-     into place before the error is read, and so is any entry while the
-     generations cannot be read. *)
+     into place before the error is read. *)
   let get ~table key =
     if not (enabled ()) then None
     else
-      match generation () with
+      let name = table_name table in
+      let path = entry_path name key in
+      match read path with
       | None -> None
-      | Some generation -> (
-          let name = table_name table in
-          let path = entry_path name generation key in
-          match read path with
-          | None -> None
-          | Some contents ->
-              let value =
-                decode path (place name generation) key contents
-              in
-              if Option.is_some value then mark path;
-              value
-          | exception Unix.Unix_error (ENOENT, _, _) -> None
-          | exception Unix.Unix_error (e, _, _) ->
-              if Sys.file_exists path then raise (sys_error path e) else None)
+      | Some contents ->
+          let value = decode path name key contents in
+          if Option.is_some value then mark path;
+          value
+      | exception Unix.Unix_error (ENOENT, _, _) -> None
+      | exception Unix.Unix_error (e, _, _) ->
+          if Sys.file_exists path then raise (sys_error path e) else None
 
   (* A file already gone is removed, even if another process makes it again
      before the error is read. *)
@@ -706,8 +546,8 @@ module Diskcache = struct
      [limit]; the rest are removed. A trim walks every entry, so it leaves a
      fifth of the bound for the puts before the next. Stale writes are removed,
      since nothing else would. A trim never fails a put: what it cannot read or
-     remove, as a table another process clears or, on Windows, a file another
-     process has open, it leaves for the next trim. *)
+     remove, as on Windows a file another process has open, it leaves for the
+     next trim. *)
   let trim limit room =
     let stale = Unix.gettimeofday () -. stale_write in
     let target = limit - (limit / 5) in
@@ -789,79 +629,14 @@ module Diskcache = struct
       invalid_arg
         (Printf.sprintf "Diskcache.put: cachesize %d, expected 0 or more" limit);
     if enabled () then begin
-      let found = generation () and name = table_name table in
-      let generation = Option.value found ~default:"" in
-      let entry = encode (stored (place name generation) key) value in
+      let name = table_name table in
+      let entry = encode (stored name key) value in
       let bytes = String.length entry in
       if limit = 0 || held bytes <= limit then begin
-        if Option.is_none found then
-          raise (Sys_error (generations_dir ^ ": unreadable"));
         make_room limit bytes;
-        write (entry_path name generation key) ~key entry
+        write (entry_path name key) ~key entry
       end
     end
-
-  (* Names of new generations, unique across the processes of every machine
-     sharing [cachedb]: the host, the process, a count and the time. *)
-  let names = Atomic.make 0
-
-  let fresh_name () =
-    let host = try Unix.gethostname () with Unix.Unix_error _ -> "" in
-    digest
-      (Printf.sprintf "%s %d %d %.6f" host (Unix.getpid ())
-         (Atomic.fetch_and_add names 1)
-         (Unix.gettimeofday ()))
-
-  (* [renew ()] makes a generation newer than every other, created exclusively,
-     then removes the older ones, which no call finds the newest any more. A
-     newer one than its own, another clear's, was made after this clear listed
-     its files, so this clear counts as at that step, and its own generation
-     stays, below the newest, for a later clear to remove. *)
-  let renew () =
-    let path name = Filename.concat generations_dir name in
-    let remove name = try Sys.remove (path name) with Sys_error _ -> () in
-    (try Unix.mkdir generations_dir 0o755 with Unix.Unix_error _ -> ());
-    match generations () with
-    | None -> ()
-    | Some names -> (
-        let count =
-          match newest names with
-          | "" -> 0
-          | name -> int_of_string (String.sub name 0 count_digits)
-        in
-        let name = Printf.sprintf "%016d.%s" (count + 1) (fresh_name ()) in
-        match
-          Unix.openfile (path name) [ O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC ]
-            0o644
-        with
-        | exception Unix.Unix_error _ -> ()
-        | fd -> (
-            Unix.close fd;
-            match generations () with
-            | Some names when newest names = name ->
-                List.iter (fun old -> if old < name then remove old) names
-            | _ -> ()))
-
-  (* Only files named like entries are removed, so a [CACHEDB] pointing at a
-     directory holding other files keeps them. A write in progress is kept
-     unless stale: its put renames it into a generation no later call reads.
-     The tables' directories are kept: a put that has made its table's then
-     writes into it, and would fail if a clear removed it in between. What
-     cannot be removed stays, as in a trim: a file another program has open on
-     Windows. A clear that cannot make a generation removes the entries one by
-     one, ordered against no call. A clear that lists no entry counts as at its
-     listing, and makes no generation, so that it makes no file where there was
-     none. *)
-  let clear () =
-    let stale = Unix.gettimeofday () -. stale_write in
-    let listed = files () in
-    if List.exists (fun (name, _, _, _) -> is_whole_entry name) listed then
-      renew ();
-    List.iter
-      (fun (name, path, _, time) ->
-        if is_whole_entry name || time < stale then ignore (discard path))
-      listed;
-    ignore (discard size_file)
 end
 
 (* Memos *)

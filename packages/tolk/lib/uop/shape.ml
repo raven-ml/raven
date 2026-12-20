@@ -86,11 +86,6 @@ let to_z u =
   | (`Int _ | `Bool _) as v -> Value.to_z v
   | v -> invalid_argf "%s is not an integer" (repr_const v)
 
-let to_float u =
-  match eval u ~kinds:(Dtype.Weak_float :: Dtype.floats) ~what:"a float" with
-  | `Float x -> x
-  | v -> invalid_argf "%s is not a float" (repr_const v)
-
 (* Symbolic integers *)
 
 (* The exact product of [ns]. *)
@@ -1305,19 +1300,6 @@ let sym_infer s vars =
     | None -> invalid_argf "the variable %s has no value" name
   in
   sym_compile s var vars
-
-(* Graph construction that rewrites *)
-
-let contract u rs =
-  let upcast r = Axis_type.equal (axis_type r) Axis_type.Upcast in
-  if not (List.for_all upcast rs) then
-    invalid_arg "contracted ranges must be upcast";
-  let values r = List.init (Value.to_int (vmax r) + 1) Fun.id in
-  let at idx =
-    let value r i = (r, const_like r (`Int (Bigint.of_int i))) in
-    substitute ~calls:Skip ~pass:Fixed_point u (List.map2 value rs idx)
-  in
-  stack (List.of_seq (Seq.map at (cartesian (List.map values rs))))
 
 (* Symbolic rules *)
 
@@ -3083,41 +3065,12 @@ let store ?gate p x =
   in
   Ops.store ?gate p x
 
-let empty ?device new_shape dt =
-  weak_storage dt;
-  let sizes = to_max_shape new_shape in
-  let u =
-    v Op.Alloc
-      ~src:[ size_src (Some (size_of sizes)) ]
-      ~arg:
-        (Param
-           (param_arg ~slot:(unique_num ()) ?device ~bind_on_realize:true dt))
-  in
-  shrink_to (reshape u (of_ints sizes)) (List.map Option.some new_shape)
-
 let view_as u new_shape =
   let new_shape = List.map ssimplify_sint new_shape in
   let sizes = of_ints (to_max_shape new_shape) in
   let ret = if List.is_empty new_shape then u else reshape u sizes in
   if List.equal Sint.equal sizes new_shape then ret
   else shrink_to ret (List.map Option.some new_shape)
-
-let empty_like ?dtype ?device:dev u =
-  let dev = match dev with Some _ -> dev | None -> device u in
-  let dtype = match dtype with Some dt -> dt | None -> commit_dtype u in
-  empty ?device:dev (shape u) dtype
-
-let clone ?device:dev u =
-  let dev = match dev with Some _ -> dev | None -> device u in
-  if Option.exists Helpers.is_disk_device dev then
-    invalid_arg "cannot clone a disk; store into a disk buffer instead";
-  let ret = empty_like ?device:dev u in
-  let src =
-    match (device u, dev) with
-    | Some d, Some d' when not (String.equal d d') -> copy_to_device u d'
-    | _ -> u
-  in
-  after ret [ store ret (cast src (dtype ret)) ]
 
 (* A slot given by hand is taken: a later fresh slot would repeat it, and
    storage of the same size and type in that slot would be the same node. *)
@@ -3344,14 +3297,14 @@ let param_starts body =
 
 let param_start body slot = List.assoc_opt slot (param_starts body)
 
-let param_like ?name u slot =
+let param_like u slot =
   if alu_param u then
     let p = param_arg_of u in
-    replace u ~op:Op.Param ~arg:(Param { p with slot; name; bound = None })
+    replace u ~op:Op.Param
+      ~arg:(Param { p with slot; name = None; bound = None })
   else
     let align, phase = storage_phase u in
-    param ?shape:(shape_opt u) ?device:(device u) ?name ~phase ~align slot
-      (dtype u)
+    param ?shape:(shape_opt u) ?device:(device u) ~phase ~align slot (dtype u)
 
 let as_extern u slot =
   let p = param_arg_of u in
@@ -3386,16 +3339,6 @@ let unbind var =
   | Param { bound = Some x; _ } when is_variable var -> (unbound var, x)
   | _ -> invalid_arg "only a bound variable unbinds"
 
-let unbind_all u =
-  let bound =
-    List.filter is_bound_var
-      (Nodes.to_list (backward_slice_with_self ~calls:Skip u))
-  in
-  let pairs = List.map (fun x -> (x, unbind x)) bound in
-  ( substitute ~calls:Skip ~pass:Once u
-      (List.map (fun (x, (var, _)) -> (x, var)) pairs),
-    List.map snd pairs )
-
 let variables u =
   let found =
     dedup_nodes
@@ -3413,9 +3356,6 @@ let variables u =
 
 (* Calls *)
 
-let store_call dst src =
-  call (store (param_like dst 0) (param_like src 1)) [ dst; src ]
-
 let pm_resolve_params : (t option array, t) Pattern_matcher.t =
   Pattern_matcher.(
     v (fun () ->
@@ -3424,73 +3364,6 @@ let pm_resolve_params : (t option array, t) Pattern_matcher.t =
               let slot = (param_arg_of (m "p")).slot in
               if slot >= 0 then params.(slot) else None);
         ]))
-
-(* [outs] at the ascending positions [pos], and [ins] in order at the others:
-   [interleave [1] [o] [a; b]] is [[a; o; b]]. *)
-let interleave pos outs ins =
-  let rec go i pos outs ins =
-    match (pos, outs, ins) with
-    | p :: pos, o :: outs, _ when p = i -> o :: go (i + 1) pos outs ins
-    | _, _, a :: ins -> a :: go (i + 1) pos outs ins
-    | _ -> []
-  in
-  go 0 pos outs ins
-
-let call_with_outputs ?(precompile = false) ?output_pos values args =
-  let n = List.length args + List.length values in
-  let default_dev = List.find_map device (values @ args) in
-  let precompile = precompile && Option.is_some default_dev in
-  let pos =
-    match output_pos with
-    | None -> List.init (List.length values) (fun i -> List.length args + i)
-    | Some p -> p
-  in
-  if
-    List.length pos <> List.length values
-    || List.length (List.sort_uniq Int.compare pos) <> List.length pos
-  then invalid_arg "output_pos needs one distinct position per output";
-  let rec ascending = function
-    | a :: (b :: _ as r) -> a < b && ascending r
-    | _ -> true
-  in
-  if not (ascending pos) then
-    invalid_arg "output_pos must be strictly ascending";
-  if not (List.for_all (fun p -> p >= 0 && p < n) pos) then
-    invalid_arg "output_pos must be within the argument list";
-  (* The call's arguments by slot, outputs unknown: an output's size may read a
-     variable the call is passed. *)
-  let params =
-    Array.of_list
-      (interleave pos
-         (List.map (fun _ -> None) values)
-         (List.map Option.some args))
-  in
-  let resolve = function
-    | Int _ as n -> n
-    | Sym s ->
-        Sym
-          (graph_rewrite ~calls:Skip ~pass:Once ~ctx:params s
-             (After_sources pm_resolve_params))
-  in
-  (* Each output is storage of its value's shape, its sizes read from the
-     arguments, and the parameter of the body the value is stored into. *)
-  let output o p =
-    let dev = match device o with Some _ as d -> d | None -> default_dev in
-    let buf = alloc (shape o) (dtype o) ?device:dev in
-    let sizes = List.map resolve (shape o) in
-    ( alloc sizes (dtype o) ~slot:(param_arg_of (buf_uop buf)).slot ?device:dev,
-      param_like buf p )
-  in
-  let outputs = List.map2 output values pos in
-  let body = sink (List.map2 (fun x (_, p) -> store p x) values outputs) in
-  let inputs = if precompile then List.map contiguous args else args in
-  let c =
-    call body (interleave pos (List.map fst outputs) inputs) ~precompile
-  in
-  List.map (fun (r, _) -> after r [ c ]) outputs
-
-let call_with_output ?precompile value args =
-  List.hd (call_with_outputs ?precompile [ value ] args)
 
 (* The storage parameter [u] reaches through its first sources, if any. *)
 let rec param_under u =
@@ -3842,7 +3715,3 @@ let kernel_params prg =
       in
       List.stable_sort (fun a b -> Int.compare (slot a) (slot b)) (params @ rest)
   | _ -> invalid_arg "kernel_params takes a linearized program"
-
-let launch_dims (p : program_info) vars =
-  ( List.map (fun s -> sym_infer s vars) p.global_size,
-    List.map (fun s -> sym_infer s vars) p.local_size )

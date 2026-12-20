@@ -701,7 +701,7 @@ let order_independent p =
   let big, base = build p in
   let linear, vars =
     match
-      Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big
+      Realized.create_linear_with_vars ~cores:Cores.host ~plan:false big
     with
     | r -> r
     | exception Invalid_argument m when verification_failed m -> reject ()
@@ -766,7 +766,7 @@ let id_order nodes =
 let same_program_same_schedule (p, rest) =
   let r = Random.State.make [| rest |] in
   let schedule big =
-    match Schedule.create_linear_with_vars ~cores:Cores.host big with
+    match Realized.create_linear_with_vars ~cores:Cores.host big with
     | s -> s
     | exception Invalid_argument m when verification_failed m -> reject ()
   in
@@ -786,7 +786,7 @@ let same_program_same_schedule (p, rest) =
   let keep q =
     let big, _ = build q in
     let scheduled =
-      match Schedule.create_linear_with_vars ~cores:Cores.host big with
+      match Realized.create_linear_with_vars ~cores:Cores.host big with
       | linear, _ -> Ops.toposort ~calls:Enter linear
       | exception Invalid_argument m when verification_failed m -> []
     in
@@ -833,7 +833,7 @@ let listing_decides () =
       if listed_first = `Many then [ many; single ] else [ single; many ]
     in
     let linear, _ =
-      Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+      Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
         (Ops.sink listing)
     in
     count_launches linear
@@ -867,7 +867,7 @@ let cat ~marked =
 let cat_launches ~marked =
   count_launches
     (fst
-       (Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+       (Realized.create_linear_with_vars ~cores:Cores.host ~plan:false
           (cat ~marked)))
 
 let marked_columns_launch () =
@@ -899,7 +899,7 @@ let calls_in_turn () =
   let second = Ops.call ~precompile:true (filled 2.) [ x1 ] in
   let big = Ops.sink [ Ops.after x1 [ second ] ] in
   let linear, _ =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false big
   in
   equal int ~msg:"a launch a call" 2 (count_launches linear)
 
@@ -947,7 +947,7 @@ let runs_on kind p =
     (through (function Bound _ -> true | _ -> false));
   let big, base = build ~device:kind p in
   let linear, vars =
-    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big
+    Realized.create_linear_with_vars ~cores:Cores.host ~plan:false big
   in
   cover "a launch" (count_launches linear > 0);
   let compiled =

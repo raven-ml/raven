@@ -8,7 +8,7 @@
 (** The calls of a schedule.
 
     This module reads what a call of a schedule ({!Schedule}) does: its buffers,
-    the values it passes its program, what it writes, its name and its cost. *)
+    the values it passes its program and its cost. *)
 
 val get_call_arg_uops : Ops.t -> Ops.t list
 (** [get_call_arg_uops call] is the buffer arguments of [call]: its arguments
@@ -39,21 +39,6 @@ val get_call_kernel_args : Ops.t -> Ops.t -> Ops.t list
     ({!Ops.kernel_info.split}), which are [0] and the whole loop's iterations.
 
     Raises [Invalid_argument] if [prg] is not a linearized program. *)
-
-val get_call_outs_ins : Ops.t -> int list * int list
-(** [get_call_outs_ins call] is the positions among [call]'s arguments of the
-    buffers it writes and of those it reads: a program's
-    ({!Ops.program_info.outs} and {!Ops.program_info.ins}), [([0], [1])] for a
-    copy, and [([], [])] for any other call. *)
-
-val get_call_name : ?var_vals:(string * int) list -> Ops.t -> string
-(** [get_call_name ~var_vals call] is how diagnostics name [call]: a program's
-    kernel name, as its kernel gives it, or, for a copy, ["copy S, D <- E"] in
-    yellow, where [S] is the size copied with the variables of [var_vals]
-    (default [[]]) replaced by their values, and [D] and [E] the first seven
-    characters of the devices of [call]'s destination and source arguments.
-
-    Raises [Invalid_argument] for any other call. *)
 
 val estimate_uop : Ops.t -> Ops.estimates
 (** [estimate_uop call] is the cost of [call], seen through its {!Op.After}s: a

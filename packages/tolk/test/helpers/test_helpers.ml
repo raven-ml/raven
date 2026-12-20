@@ -4,11 +4,6 @@ open Tolk.Helpers
 
 (* Goldens hold arbitrary text as OCaml string literals. *)
 let literal cell = Scanf.sscanf cell "%S%!" Fun.id
-
-(* The golden's text for an exception its generator saw raised. *)
-let raised cell =
-  List.mem cell [ "ValueError"; "ZeroDivisionError"; "RuntimeError" ]
-
 let refuses f = raises_match (fun e -> Exn.invalid_arg e) f
 
 let unix_only f () =
@@ -56,21 +51,16 @@ let play = function
   | [ "cache" ] -> Printf.printf "cache_dir=%s\ncachedb=%s\n" cache_dir cachedb
   | [ "put"; table; key; value ] -> Diskcache.put ~table key value
   | [ "get"; table; key ] -> print_string (printed (Diskcache.get ~table key))
-  | [ "put then get"; table; key; other ] ->
-      Diskcache.put ~table key key;
-      print_string (printed (Diskcache.get ~table other))
   | [ "get, put, get"; table; key; value ] ->
       let first = Diskcache.get ~table key in
       Diskcache.put ~table key value;
       let second = Diskcache.get ~table key in
       Printf.printf "%s\n%s" (printed first) (printed second)
-  | [ "put and get after a clear"; table ] ->
-      Diskcache.put ~table "k" "v";
-      Diskcache.clear ();
-      (match Diskcache.put ~table "k" "v" with
+  | [ "put, get"; table; key; value ] ->
+      (match Diskcache.put ~table key value with
       | () -> print_endline "put"
       | exception Sys_error _ -> print_endline "Sys_error");
-      print_string (printed (Diskcache.get ~table "k"))
+      print_string (printed (Diskcache.get ~table key))
   | [ "system" ] -> print_string (system "cat" [])
   | args -> failwith ("unknown child arguments: " ^ String.concat " " args)
 
@@ -102,8 +92,7 @@ let upper =
 
 let any_case = upper @ [ 'a'; 'x'; ','; '.'; '-'; '=' ]
 
-(* Targets whose fields hold no separator, with their device and renderer in
-   upper case, as of_string makes them. *)
+(* Targets whose fields hold no separator. *)
 let gen_target =
   (let open Gen in
    let+ device = gen_field upper
@@ -131,35 +120,24 @@ let gen_split =
 
 let text t = Format.asprintf "%a" Target.pp t
 
-(* The two targets that pp formats alike as [a:b+X]: those read from [a:b:+X]
-   and from [a:b+X]. *)
+(* The two targets that pp formats alike as [a:b+X]. *)
 let from_a_b_colon = Target.{ empty with device = "X"; interface = "a:b" }
 
 let from_a_b =
   Target.{ empty with device = "X"; interface = "a"; indices = "b" }
 
-let read_as_its_golden cell =
-  let input = cell "input" in
-  match Target.of_string input with
-  | Error e when raised (cell "device") -> contains ~sub:(cell "names") e
-  | Error e -> failf "the golden reads %S, of_string fails with %S" input e
-  | Ok t ->
-      equal target_w
-        Target.
-          {
-            device = cell "device";
-            renderer = cell "renderer";
-            arch = cell "arch";
-            interface = cell "interface";
-            indices = cell "indices";
-            props = cell "props";
-          }
-        t
-
 let written_as_its_golden cell =
-  match Target.of_string (cell "input") with
-  | Error _ -> ()
-  | Ok t -> equal string (cell "to_string") (text t)
+  equal string (cell "to_string")
+    (text
+       Target.
+         {
+           device = cell "device";
+           renderer = cell "renderer";
+           arch = cell "arch";
+           interface = cell "interface";
+           indices = cell "indices";
+           props = cell "props";
+         })
 
 let key_tells_apart (t0, t1) =
   cover "one target" (t0 = t1);
@@ -171,8 +149,6 @@ let key_tells_apart (t0, t1) =
 let targets =
   group "Target"
     [
-      group "of_string reads each target as its golden states"
-        [ Golden.cases "targets.golden" read_as_its_golden ];
       test "empty has every field empty" (fun () ->
           equal target_w
             Target.
@@ -185,16 +161,15 @@ let targets =
                 props = "";
               }
             Target.empty);
-      prop "of_string reads back what pp writes" gen_target
-        (Law.round_trip target_w string text (fun s ->
-             require_ok ~pp:Format.pp_print_string (Target.of_string s)));
+      prop "pp tells apart targets whose fields hold no separator"
+        (Gen.pair gen_target gen_target) (fun (t0, t1) ->
+          equal bool (t0 = t1) (String.equal (text t0) (text t1)));
       group "pp writes each target as its golden states"
         [ Golden.cases "targets.golden" written_as_its_golden ];
-      test "pp writes a:b:+X's target as a:b+X, which reads back as a:b+X's"
+      test "pp writes a:b+X for the interface a:b and for a with the indices b"
         (fun () ->
-          equal (pair target_w target_w) (from_a_b_colon, from_a_b)
-            ( require_ok (Target.of_string "a:b:+X"),
-              require_ok (Target.of_string (text from_a_b_colon)) ));
+          equal (list string) [ "a:b+X"; "a:b+X" ]
+            [ text from_a_b_colon; text from_a_b ]);
       prop "key tells targets apart, as pp does not"
         ~examples:[ (from_a_b_colon, from_a_b); (from_a_b, from_a_b) ]
         (Gen.pair gen_split gen_split)
@@ -273,8 +248,6 @@ let exact f x y =
   let r = f (Bigint.of_int x) (Bigint.of_int y) in
   if Bigint.fits_int r then Some (Bigint.to_int r) else None
 
-let exact_floormod x y = exact (fun x y -> Bigint.(x - (floordiv x y * y))) x y
-
 let exact_round_up x amt =
   exact (fun x amt -> Bigint.(ceildiv x amt * amt)) x amt
 
@@ -336,12 +309,6 @@ let integers =
           ([ 1; 1; 2 ], false);
         ]
         (fun (l, same) -> equal bool same (all_same Int.equal l));
-      test "get_single_element is the element of a one-element list" (fun () ->
-          equal int 4 (get_single_element [ 4 ]));
-      cases "get_single_element refuses a list of another length"
-        ~id:(fun l -> Format.asprintf "%a" (Testable.pp (list int)) l)
-        [ []; [ 1; 2 ] ]
-        (fun l -> refuses (fun () -> get_single_element l));
       group "ceildiv rounds num / amt up, as its golden states"
         [ division_golden "ceildiv" ceildiv ];
       prop "ceildiv is num / amt rounded up, where that fits an int"
@@ -368,24 +335,6 @@ let integers =
           (24984, 232, 25056);
         ]
         (fun (num, amt, r) -> equal int r (round_up num amt));
-      group "floordiv rounds x / y down, 0 if y is 0, as its golden states"
-        [ division_golden "floordiv" floordiv ];
-      prop "floordiv is x / y rounded down, where that fits an int"
-        ~examples:division_edges gen_division
-        (is_exact ~exact:(exact Bigint.floordiv) floordiv);
-      group "floormod has the sign of y, x if y is 0, as its golden states"
-        [ division_golden "floormod" floormod ];
-      prop "floormod is x - floordiv x y * y" ~examples:division_edges
-        gen_division
-        (is_exact ~exact:exact_floormod floormod);
-      prop "lo32 is the low 32 bits" any_int (fun x ->
-          equal int (x land 0xFFFF_FFFF) (lo32 x));
-      prop "hi32 is x shifted right by 32 bits, keeping its sign" any_int
-        (fun x -> equal int (x asr 32) (hi32 x));
-      prop "data64 is (hi32 x, lo32 x)" any_int (fun x ->
-          equal (pair int int) (hi32 x, lo32 x) (data64 x));
-      prop "data64_le is (lo32 x, hi32 x)" any_int (fun x ->
-          equal (pair int int) (lo32 x, hi32 x) (data64_le x));
     ]
 
 (* Terminal text *)
@@ -394,22 +343,12 @@ let text_input cell = literal (cell "input")
 
 let colors =
   [
-    (Black, "black");
     (Red, "red");
     (Green, "green");
     (Yellow, "yellow");
     (Blue, "blue");
-    (Magenta, "magenta");
     (Cyan, "cyan");
-    (White, "white");
-    (Bright_black, "BLACK");
-    (Bright_red, "RED");
-    (Bright_green, "GREEN");
-    (Bright_yellow, "YELLOW");
-    (Bright_blue, "BLUE");
-    (Bright_magenta, "MAGENTA");
     (Bright_cyan, "CYAN");
-    (Bright_white, "WHITE");
   ]
 
 let identifier = function
@@ -420,7 +359,7 @@ let pp_color ppf = function
   | Rgb (r, g, b) -> Format.fprintf ppf "Rgb (%d, %d, %d)" r g b
   | c -> Format.pp_print_string ppf (List.assoc c colors)
 
-(* The sixteen colours, and 24-bit ones. *)
+(* The named colours, and 24-bit ones. *)
 let gen_color =
   Gen.one_of
     [
@@ -439,11 +378,8 @@ let colored_as_its_golden cell =
   let color =
     fst (List.find (fun (_, n) -> String.equal n (cell "color")) colors)
   in
-  let background =
-    bool_of_string (String.lowercase_ascii (cell "background"))
-  in
   with_color (fun () ->
-      equal string (literal (cell "colored")) (colored ~background color "x"))
+      equal string (literal (cell "colored")) (colored color "x"))
 
 let strip_escapes = String.map (fun c -> if c = '\027' then '[' else c)
 let without_escape = Gen.map strip_escapes gen_text
@@ -461,23 +397,16 @@ let gen_identifier =
 let terminal_text =
   group "Terminal text"
     [
-      group
-        "colored paints each colour, or its background, as its golden states"
-        [
-          Golden.cases ~key:[ "color"; "background" ] "colors.golden"
-            colored_as_its_golden;
-        ];
-      test "colored paints a 24-bit colour, or its background" (fun () ->
+      group "colored paints each colour as its golden states"
+        [ Golden.cases ~key:[ "color" ] "colors.golden" colored_as_its_golden ];
+      test "colored paints a 24-bit colour" (fun () ->
           with_color (fun () ->
-              equal (pair string string)
-                ( "\027[38;2;20;104;111mx\027[0m",
-                  "\027[48;2;255;255;192mx\027[0m" )
-                ( colored (Rgb (0x14, 0x68, 0x6f)) "x",
-                  colored ~background:true (Rgb (0xff, 0xff, 0xc0)) "x" )));
+              equal string "\027[38;2;20;104;111mx\027[0m"
+                (colored (Rgb (0x14, 0x68, 0x6f)) "x")));
       test "colored leaves text alone under no_color" (fun () ->
           Setting.context
             [ B (Setting.no_color, true) ]
-            (fun () -> equal string "x" (colored ~background:true Red "x")));
+            (fun () -> equal string "x" (colored Red "x")));
       group "time_to_str writes each duration as its golden states"
         [
           Golden.cases ~key:[ "seconds"; "w" ] "durations.golden" (fun cell ->
@@ -488,12 +417,6 @@ let terminal_text =
         ];
       test "time_to_str is 8 columns wide by default" (fun () ->
           equal string "  500.00ms" (time_to_str 0.5));
-      group "size_to_str writes each size as its golden states"
-        [
-          Golden.cases "sizes.golden" (fun cell ->
-              equal string (cell "size_to_str")
-                (size_to_str (int_of_string (cell "bytes"))));
-        ];
       group "ansistrip strips each text as its golden states"
         [
           Golden.cases "text.golden" (fun cell ->
@@ -501,11 +424,9 @@ let terminal_text =
                 (literal (cell "ansistrip"))
                 (ansistrip (text_input cell)));
         ];
-      prop "ansistrip undoes colored"
-        (Gen.triple gen_color Gen.bool without_escape)
-        (fun (color, background, s) ->
-          with_color (fun () ->
-              equal string s (ansistrip (colored ~background color s))));
+      prop "ansistrip undoes colored" (Gen.pair gen_color without_escape)
+        (fun (color, s) ->
+          with_color (fun () -> equal string s (ansistrip (colored color s))));
       group "ansilen counts each text as its golden states"
         [
           Golden.cases "text.golden" (fun cell ->
@@ -544,15 +465,6 @@ let terminal_text =
         (fun parts ->
           let s = String.concat "" parts in
           equal string s (strip_parens ("(" ^ s ^ ")")));
-      cases "pluralize writes cnt and st, with an s unless cnt is 1"
-        ~id:(fun (st, cnt, _) -> Printf.sprintf "%d %s" cnt st)
-        [
-          ("kernel", 1, "1 kernel");
-          ("kernel", 0, "0 kernels");
-          ("kernel", 2, "2 kernels");
-          ("kernel", -1, "-1 kernels");
-        ]
-        (fun (st, cnt, expected) -> equal string expected (pluralize st cnt));
       group "to_function_name names each text as its golden states"
         [
           Golden.cases "text.golden" (fun cell ->
@@ -739,8 +651,8 @@ let open_owned_group =
     ]
 
 (* Windows holds a path of at most 259 characters, and the cache's files lie at
-   most 101 beneath its directory: an entry of a generation, its longest name,
-   is put and read in a child under a cachedb of [length] characters. *)
+   most 79 beneath its directory: an entry, written aside under its longest
+   name, is put and read in a child under a cachedb of [length] characters. *)
 let put_under_cachedb length =
   let root = temp_dir () in
   let root =
@@ -751,9 +663,7 @@ let put_under_cachedb length =
   if room < 1 then
     skip ~reason:("the temporary directory is too deep: " ^ root) ();
   let cachedb = Filename.concat root (String.make room 'd') in
-  Child.output
-    ~env:[ ("CACHEDB", Some cachedb) ]
-    [ "put and get after a clear"; "t" ]
+  Child.output ~env:[ ("CACHEDB", Some cachedb) ] [ "put, get"; "t"; "k"; "v" ]
 
 let cachedb_group =
   group "cachedb"
@@ -771,14 +681,12 @@ let cachedb_group =
               ("cachedb", path (Sys.getcwd ()) [ "relative"; "tolk"; "cache" ]);
             ]);
       test
-        "an entry of a generation is kept in a cache whose path has 158 \
-         characters, what the cache's names leave of Windows' 259" (fun () ->
-          equal string "put\nv" (put_under_cachedb 158));
-      test
-        "on Windows, under a longer cachedb, a put after a clear fails and a \
-         get misses" (fun () ->
+        "an entry is kept in a cache whose path has 180 characters, what the \
+         cache's names leave of Windows' 259" (fun () ->
+          equal string "put\nv" (put_under_cachedb 180));
+      test "on Windows, a put under a longer cachedb fails" (fun () ->
           if not Sys.win32 then skip ~reason:"paths are not bounded at 259" ();
-          equal string "Sys_error\n<none>" (put_under_cachedb 159));
+          equal string "Sys_error\n<none>" (put_under_cachedb 181));
     ]
 
 let fresh_table =
@@ -803,14 +711,19 @@ let directories () =
 (* The entries of the cache: the files of its directories. *)
 let entries_on_disk () = List.concat_map files (directories ())
 
-(* An empty cache: cleared, and without the tables' directories, which a clear
-   keeps and every later clear reads. Every test of the cache starts from one
-   and leaves one. *)
+(* The file in which the puts of all processes count the cache's size. *)
+let size_file = Filename.concat cachedb "f7bd60b75b29d79b660a2859395c1a24_size"
+
+(* Empties the cache. Every test of the cache starts from an empty one and
+   leaves one. *)
 let empty_cache () =
-  Diskcache.clear ();
+  let quietly f path = try f path with Sys_error _ -> () in
   List.iter
-    (fun dir -> try Sys.rmdir dir with Sys_error _ -> ())
-    (directories ())
+    (fun dir ->
+      List.iter (quietly Sys.remove) (files dir);
+      quietly Sys.rmdir dir)
+    (directories ());
+  quietly Sys.remove size_file
 
 let cache_test name body =
   bracket ~setup:empty_cache ~teardown:empty_cache name body
@@ -839,13 +752,13 @@ let sized limit f = Setting.context [ B (Setting.cachesize, limit) ] f
 let disabled f = Setting.context [ B (Setting.cachelevel, 0) ] f
 
 (* The model of the cache: one table of the entries, reset when the cache is
-   cleared. The cache is one, so its model is one table, not one per [cache]
-   value: two clears make two values that both stand for it. windtrap runs each
-   program from no value and warns that a module's state carries over from run
-   to run: every program starts with a clear, the only command that makes a
-   [cache], and that clear resets the table. On two domains windtrap replays the
-   calls on the reference along each order; this assumes each replay runs the
-   prefix's reference calls again, from that first clear. *)
+   emptied. The cache is one, so its model is one table, not one per [cache]
+   value. windtrap runs each program from no value and warns that a module's
+   state carries over from run to run: every program starts with the only
+   command that makes a [cache], which empties it and resets the table. On two
+   domains windtrap replays the calls on the reference along each order; this
+   assumes each replay runs the prefix's reference calls again, from that first
+   command. *)
 let entries : (string * string, string) Hashtbl.t = Hashtbl.create 16
 let cache = abstract "cache" ~release:empty_cache
 
@@ -858,10 +771,10 @@ let values = Gen.string_of ~size:(Gen.int_range 0 8) Gen.char
 
 let model =
   [
-    command "clear"
+    command "empty"
       (Gen.unit @-> makes cache)
       (fun () -> Hashtbl.reset entries)
-      Diskcache.clear;
+      empty_cache;
     command "put"
       (tables @-> keys @-> values @-> cache ^-> returns unit)
       (fun table key v () -> Hashtbl.replace entries (table, key) v)
@@ -870,10 +783,6 @@ let model =
       (tables @-> keys @-> cache ^-> returns (option string))
       (fun table key () -> Hashtbl.find_opt entries (table, key))
       (fun table key () -> Diskcache.get ~table key);
-    command "clear again"
-      (cache ^-> returns unit)
-      (fun () -> Hashtbl.reset entries)
-      Diskcache.clear;
     command "put while disabled"
       (tables @-> keys @-> values @-> cache ^-> returns unit)
       (fun _ _ _ () -> ())
@@ -907,36 +816,6 @@ let during cond f action =
       Gc.Memprof.stop ();
       Gc.Memprof.discard profile)
     action
-
-(* A clear has removed one of two entries and not the other when another domain
-   or process, [race ~table ~left], puts a new entry and then reads the other,
-   [left], and the clear goes on once it returns. Whatever order the calls take,
-   that read sees the other entry only if the put came before the clear, so the
-   new entry cannot also be there after the clear. *)
-let clear_orders_calls race =
-  let table = fresh_table () in
-  let first = put_entry ~table "x1" "old" in
-  let second = put_entry ~table "x2" "old" in
-  let split () = Sys.file_exists first <> Sys.file_exists second in
-  let left () = if Sys.file_exists first then "x1" else "x2" in
-  let seen = ref None in
-  during split
-    (fun () -> seen := Some (race ~table ~left:(left ())))
-    Diskcache.clear;
-  let seen = require_some ~msg:"the calls ran during the clear" !seen in
-  satisfies ~claim:"the results of some order of the calls"
-    (pair (option string) (option string))
-    (fun (seen, after) -> not (Option.is_some seen && Option.is_some after))
-    (seen, Diskcache.get ~table "new")
-
-let put_get_on_a_domain ~table ~left =
-  Domain.join
-    (Domain.spawn (fun () ->
-         Diskcache.put ~table "new" "new";
-         Diskcache.get ~table left))
-
-let put_get_in_a_process ~table ~left =
-  of_printed (Child.output [ "put then get"; table; "new"; left ])
 
 (* A put of [a] at a key that holds [o] is held once its write has begun: a file
    other than the entry's is in the table's directory, or the entry's file has
@@ -1006,22 +885,43 @@ let stays_inside_cachedb () =
     (Diskcache.get ~table:"../outside" "../../outside");
   equal (list string) before (around ())
 
+(* [ago file s] sets [file]'s times [s] seconds back. *)
+let ago file s =
+  let t = Unix.gettimeofday () -. s in
+  Unix.utimes file t t
+
+let entry_value = String.make 4096 'v'
+
+(* Puts entries of 4 KiB at keys of one length, so that every entry has one
+   size, until one shrinks the files of the cache, which a bound of 64 KiB
+   reaches within 100; is the bytes the files then hold. *)
+let fill_until_trimmed table =
+  let rec fill i before =
+    if i = 100 then fail "100 puts of 4 KiB never trimmed the cache";
+    Diskcache.put ~table (Printf.sprintf "%03d" i) entry_value;
+    let after = cache_bytes () in
+    if after >= before then fill (i + 1) after else after
+  in
+  fill 0 (cache_bytes ())
+
 (* A link planted where a table's directory stands: a put refuses to write
-   through it, and a clear removes nothing where it points. *)
+   through it, and a trim removes nothing where it points. *)
 let keeps_out_of_a_linked_table () =
   let table = fresh_table () in
-  let dir = table_directory table in
-  Diskcache.clear ();
-  Array.iter (fun f -> Sys.remove (Filename.concat dir f)) (Sys.readdir dir);
+  let entry = put_entry ~table "k" "v" in
+  let dir = Filename.dirname entry in
+  Sys.remove entry;
   Sys.rmdir dir;
   let elsewhere = temp_dir () in
-  write (Filename.concat elsewhere (String.make 32 'a')) "kept";
+  let kept = Filename.concat elsewhere (String.make 32 'a') in
+  write kept "kept";
+  ago kept 3600.;
   Unix.symlink elsewhere dir;
   Fun.protect
     ~finally:(fun () -> Sys.remove dir)
     (fun () ->
       raises_match Exn.sys_error (fun () -> Diskcache.put ~table "k" "v");
-      Diskcache.clear ();
+      ignore (sized (1 lsl 16) (fun () -> fill_until_trimmed (fresh_table ())));
       equal (list string) ~msg:"where the link points"
         [ String.make 32 'a' ]
         (Array.to_list (Sys.readdir elsewhere)))
@@ -1069,8 +969,7 @@ let reads_by_mode (mode, readable) =
     (after_tamper (fun ~table:_ file -> Unix.chmod file mode))
 
 (* This user's own entry, moved by a writer of the cache to another key's or
-   another table's place, or written as a library of another version would, or
-   from before a clear, moved to where the next generation keeps it. *)
+   another table's place, or written as a library of another version would. *)
 let refuses_another_key () =
   equal tampered refused_entry
     (after_tamper (fun ~table file ->
@@ -1085,13 +984,6 @@ let refuses_another_version () =
   equal tampered refused_entry
     (after_tamper (fun ~table:_ file ->
          write file (Disk_cache.of_another_version (read file))))
-
-let refuses_an_earlier_generation () =
-  let table = fresh_table () in
-  let old = read (put_entry ~table "k" "v") in
-  Diskcache.clear ();
-  write (put_entry ~table "k" "now") old;
-  equal (option string) None (Diskcache.get ~table "k")
 
 (* A put where a link was planted for its entry replaces the link, writing
    nothing where it points, and its entry no other user can read. *)
@@ -1136,25 +1028,6 @@ let holds_its_size (limit, lengths) =
           Diskcache.put ~table (string_of_int i) (String.make n 'v');
           at_most int ~than:limit (cache_bytes ()))
         lengths)
-
-(* [ago file s] sets [file]'s times [s] seconds back. *)
-let ago file s =
-  let t = Unix.gettimeofday () -. s in
-  Unix.utimes file t t
-
-let entry_value = String.make 4096 'v'
-
-(* Puts entries of 4 KiB at keys of one length, so that every entry has one
-   size, until one shrinks the files of the cache, which a bound of 64 KiB
-   reaches within 100; is the bytes the files then hold. *)
-let fill_until_trimmed table =
-  let rec fill i before =
-    if i = 100 then fail "100 puts of 4 KiB never trimmed the cache";
-    Diskcache.put ~table (Printf.sprintf "%03d" i) entry_value;
-    let after = cache_bytes () in
-    if after >= before then fill (i + 1) after else after
-  in
-  fill 0 (cache_bytes ())
 
 (* The keys of [keys] that [table] holds. *)
 let held table keys =
@@ -1265,9 +1138,6 @@ let processes_share_the_bound () =
       Diskcache.put ~table "c" entry_value;
       check "c")
 
-(* The file in which the puts of all processes count the cache's size. *)
-let size_file = Filename.concat cachedb "f7bd60b75b29d79b660a2859395c1a24_size"
-
 (* No put can count while a directory stands at the size's file. *)
 let stores_uncounted () =
   if not (Sys.file_exists cachedb) then Sys.mkdir cachedb 0o755;
@@ -1294,7 +1164,7 @@ let keeps_foreign_files () =
   in
   let digest = String.make 32 'a' in
   let lookalike = table_directory (fresh_table ()) in
-  Diskcache.clear ();
+  List.iter Sys.remove (files lookalike);
   Sys.rmdir lookalike;
   let live = table_directory (fresh_table ()) in
   let foreign =
@@ -1310,21 +1180,24 @@ let keeps_foreign_files () =
       lookalike;
     ]
   in
-  List.iter (fun f -> write f "foreign") foreign;
-  Diskcache.put ~table:(fresh_table ()) "k" "v";
-  Diskcache.clear ();
+  List.iter
+    (fun f ->
+      write f "foreign";
+      ago f 7200.)
+    foreign;
+  ignore (sized (1 lsl 16) (fun () -> fill_until_trimmed (fresh_table ())));
   let lost f = not (Sys.file_exists f && read f = "foreign") in
   equal (list string) [] (List.filter lost foreign);
   List.iter Sys.remove foreign
 
 (* An entry that cannot be removed: on Windows one held open without sharing
    deletion, elsewhere one in a table directory the process may not write. *)
-let clear_leaves_held_entries () =
+let keeps_held_entries () =
   if (not Sys.win32) && Unix.geteuid () = 0 then
     skip ~reason:"every directory is writable" ();
-  let kept = fresh_table () and free = fresh_table () in
+  let kept = fresh_table () in
   let entry = put_entry ~table:kept "k" "v" in
-  Diskcache.put ~table:free "k" "v";
+  ago entry 3600.;
   let hold, release =
     if Sys.win32 then
       (* Opened without sharing deletion, as a program other than the cache
@@ -1336,33 +1209,16 @@ let clear_leaves_held_entries () =
       ((fun () -> Unix.chmod dir 0o555), fun () -> Unix.chmod dir 0o755)
   in
   hold ();
-  Fun.protect ~finally:release Diskcache.clear;
-  equal (option string) None (Diskcache.get ~table:free "k")
-
-(* The directory of a table stays through a clear, so that a put in another
-   process that has made it can still write there. *)
-let clear_keeps_tables () =
-  let dir = table_directory (fresh_table ()) in
-  Diskcache.clear ();
-  satisfies ~claim:"a directory" string
-    (fun d -> Sys.file_exists d && Sys.is_directory d)
-    dir
-
-(* A write in progress a minute old stays through a clear, one two hours old
-   does not. *)
-let clear_keeps_writes_in_progress () =
-  let young = write_aside (fresh_table ()) 4096 60. in
-  let stale = write_aside (fresh_table ()) 4096 7200. in
-  Diskcache.clear ();
-  equal (list string) [ young ] (List.filter Sys.file_exists [ young; stale ]);
-  Sys.remove young
+  Fun.protect ~finally:release (fun () ->
+      ignore (sized (1 lsl 16) (fun () -> fill_until_trimmed (fresh_table ()))));
+  equal (option string) (Some "v") (Diskcache.get ~table:kept "k")
 
 let diskcache =
   match Sys.getenv_opt "CACHEDB" with
   | None ->
       group "Diskcache"
         [
-          test "runs under CACHEDB, since it clears the cache" (fun () ->
+          test "runs under CACHEDB, since it empties the cache" (fun () ->
               skip ~reason:"CACHEDB is unset" ());
         ]
   | Some _ ->
@@ -1423,8 +1279,7 @@ let diskcache =
             refuses_another_version;
           cache_test "keys and tables that look like paths stay inside cachedb"
             stays_inside_cachedb;
-          cache_test
-            "puts and clears keep out of a link for a table's directory"
+          cache_test "puts and trims keep out of a link for a table's directory"
             (unix_only keeps_out_of_a_linked_table);
           cases "a disabled cache neither reads nor writes"
             ~id:(Printf.sprintf "cachelevel=%d")
@@ -1447,8 +1302,6 @@ let diskcache =
             refuses_another_key;
           cache_test "an entry moved from another table reads as none"
             refuses_another_table;
-          cache_test "an entry from before a clear reads as none"
-            refuses_an_earlier_generation;
           cache_test "a put past a planted link writes its own entry"
             (unix_only puts_past_a_link);
           cache_test "a put replaces an entry that a read holds open"
@@ -1484,30 +1337,10 @@ let diskcache =
             processes_share_the_bound;
           cache_test "a put that cannot count the cache's size stores its entry"
             stores_uncounted;
-          cache_test "clear removes the entries of every table" (fun () ->
-              let a = fresh_table () and b = fresh_table () in
-              Diskcache.put ~table:a "k" "v";
-              Diskcache.put ~table:b "k" "v";
-              Diskcache.clear ();
-              Diskcache.clear ();
-              equal
-                (pair (option string) (option string))
-                (None, None)
-                (Diskcache.get ~table:a "k", Diskcache.get ~table:b "k"));
-          cache_test "clear keeps another process's write in progress"
-            clear_keeps_writes_in_progress;
-          cache_test "clear leaves the entries it cannot remove"
-            clear_leaves_held_entries;
-          cache_test "clear keeps the directories of the tables"
-            clear_keeps_tables;
-          cache_test "put and clear keep the files that are not entries"
+          cache_test "a put past cachesize leaves the entries it cannot remove"
+            keeps_held_entries;
+          cache_test "a put past cachesize keeps the files that are not entries"
             keeps_foreign_files;
-          cache_test
-            "a put and a get on another domain come before or after a clear"
-            (fun () -> clear_orders_calls put_get_on_a_domain);
-          cache_test
-            "a put and a get in another process come before or after a clear"
-            (fun () -> clear_orders_calls put_get_in_a_process);
         ]
 
 (* Programs *)
@@ -1527,10 +1360,12 @@ let compiled ?(flags = []) compilers src =
 
 let last_line s = List.hd (List.rev (String.split_on_char '\n' (String.trim s)))
 
-let llvm_objdump () =
-  match find_llvm_objdump () with
-  | path -> path
-  | exception Failure why -> skip ~reason:why ()
+(* [amdgpu_disassemble lib], or skips the running test without llvm-objdump. *)
+let disassemble lib =
+  match amdgpu_disassemble lib with
+  | () -> ()
+  | exception Failure why when String.equal why "llvm-objdump not found" ->
+      skip ~reason:why ()
 
 let programs =
   group "Programs"
@@ -1584,12 +1419,13 @@ let programs =
           | exception Failure _ -> skip ~reason:"no objdump" ());
           raises_match (Exn.failure ~sub:"objdump") (fun () ->
               cpu_objdump "not an object"));
-      test "find_llvm_objdump fails without llvm-objdump" (fun () ->
+      test "amdgpu_disassemble fails without llvm-objdump" (fun () ->
           if macos then skip ~reason:"Homebrew's path is the answer" ();
           if Sys.file_exists "/opt/rocm/llvm/bin/llvm-objdump" then
             skip ~reason:"ROCm's llvm-objdump is installed" ();
           setenv "PATH" (Some (temp_dir ()));
-          raises_match (fun e -> Exn.failure e) find_llvm_objdump);
+          raises_match (Exn.failure ~sub:"llvm-objdump") (fun () ->
+              amdgpu_disassemble ""));
       test
         "amdgpu_disassemble prints a code object up to its end, without padding"
         (fun () ->
@@ -1606,15 +1442,13 @@ let programs =
           with
           | None -> skip ~reason:"no clang for AMD GPUs" ()
           | Some lib ->
-              ignore (llvm_objdump ());
               ignore (output ());
-              amdgpu_disassemble lib;
+              disassemble lib;
               contains ~sub:"s_endpgm" (last_line (output ())));
       test "amdgpu_disassemble fails on bytes llvm-objdump cannot read"
         (fun () ->
-          ignore (llvm_objdump ());
           raises_match (Exn.failure ~sub:"llvm-objdump") (fun () ->
-              amdgpu_disassemble "not an object"));
+              disassemble "not an object"));
     ]
 
 (* run_program *)

@@ -1670,8 +1670,7 @@ let block_threads = 1024
 (* The GPU targets, lowered and rendered without a device or its
    toolchain. *)
 let gpu_targets =
-  List.map
-    (fun t -> Result.get_ok (Tolk.Helpers.Target.of_string t))
+  List.map Lowered.target
     [
       "CUDA:CUDA:sm_89"; "METAL:METAL:Apple9"; "AMD:HIP:gfx1201";
       "AMD:HIP:gfx942";

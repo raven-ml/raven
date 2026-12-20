@@ -14,8 +14,5 @@
 13 Ops.CAST dtypes.u64 [12] dtypes.u64
 14 Ops.NATIVE dtypes.u64 [13] NativeInfo(code="f")
 15 Ops.CALL dtypes.u64 [14] CallInfo()
-16 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
-17 Ops.STORE dtypes.void [9, 16]
-18 Ops.CALL dtypes.void [17, 9, 16] CallInfo()
-19 Ops.SINK dtypes.void [10, 11, 15, 18]
+16 Ops.SINK dtypes.void [10, 11, 15]
 

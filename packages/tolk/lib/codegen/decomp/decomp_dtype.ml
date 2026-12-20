@@ -432,7 +432,7 @@ let rne v s =
    of nodes within rules ({!f2f_rewrite}). *)
 type float_ctx = { fr : Dtype.t; kept : Ops.t Tbl.t }
 
-let f2f ?(sat = true) v fr to_ =
+let f2f v fr to_ =
   let is_narrow dt = Dtype.mem dt narrow_floats in
   if
     not
@@ -492,7 +492,7 @@ let f2f ?(sat = true) v fr to_ =
     in
     let inf = int (((1 lsl fe) - 1) lsl fm) in
     let no_infinity = Dtype.mem to_ (Dtype.Fp8e4m3 :: Dtype.fp8_fnuz) in
-    let limit = if sat && no_infinity then O.(top - int 1) else top in
+    let limit = if no_infinity then O.(top - int 1) else top in
     let norm = minimum O.(rne nosign dropped - unbias) limit in
     (* A NaN is the format's quiet NaN, of its sign. *)
     let nan =

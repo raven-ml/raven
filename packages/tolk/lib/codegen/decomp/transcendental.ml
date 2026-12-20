@@ -19,8 +19,8 @@ open Shape
 
 (* Types
 
-   The functions compute in float32 and float64, of single and double precision;
-   [int_of_width] also maps float16, for the bit manipulations. *)
+   The functions compute in float32 and float64, of single and double
+   precision. *)
 
 type precision = Single | Double
 
@@ -28,8 +28,6 @@ let transcendental_dtypes = Dtype.[ Float32; Float64 ]
 
 let not_in what dt =
   invalid_arg (Format.asprintf "%a is not %s" Dtype.pp dt what)
-
-let not_float = not_in "a float16, float32 or float64"
 
 let precision d =
   match dtype d with
@@ -41,11 +39,9 @@ let float_of : precision -> Dtype.t = function
   | Single -> Float32
   | Double -> Float64
 
-let int_of_width : Dtype.t -> Dtype.t = function
-  | Float64 -> Int64
-  | Float32 -> Int32
-  | Float16 -> Int16
-  | dt -> not_float dt
+(* [int_like_width d] is the signed integer type of [d]'s width. *)
+let int_like_width d : Dtype.t =
+  match precision d with Single -> Int32 | Double -> Int64
 
 let float_like u x = const_like u (`Float x)
 let int_like u n = const_like u (`Int (Bigint.of_int n))
@@ -74,53 +70,53 @@ let pow2 y =
 let shr x y = O.(x // pow2 y)
 let shl x y = O.(x * pow2 y)
 
+(* [rintk d] is [d] plus a half of its sign, rounded in [d]'s type and
+   truncated. *)
 let rintk d =
   let half = where O.(d < float 0.) (float_like d (-0.5)) (float_like d 0.5) in
-  cast O.(d + half) (int_of_width (dtype d))
+  cast O.(d + half) (int_like_width d)
 
+(* [pow2if q dt] is [2^q] in [dt], for [q], an integer of [dt]'s width, in the
+   range of [dt]'s normal exponents. *)
 let pow2if q dt =
-  if not (Dtype.mem dt Dtype.floats) then not_in "a float" dt;
-  let size = Dtype.itemsize dt in
-  let width = List.find (fun i -> Dtype.itemsize i = size) Dtype.sints in
-  if not (Dtype.equal (dtype q) width) then
-    not_in
-      (Format.asprintf "%a, the integer of %a's width" Dtype.pp width Dtype.pp
-         dt)
-      (dtype q);
   bitcast (shl O.(q + int (exponent_bias dt)) (mantissa_bits dt)) dt
 
 let ilogb2k d =
   let dt = dtype d in
-  let dint = bitcast d (int_of_width dt) in
+  let dint = bitcast d (int_like_width d) in
   O.(
     (shr dint (mantissa_bits dt) land int (exponent_mask dt))
     - int (exponent_bias dt))
 
 let ldexp3k d e =
   let dt = dtype d in
-  let m2 = shl (cast e (int_of_width dt)) (mantissa_bits dt) in
-  bitcast O.(bitcast d (int_of_width dt) + m2) dt
+  let m2 = shl (cast e (int_like_width d)) (mantissa_bits dt) in
+  bitcast O.(bitcast d (int_like_width d) + m2) dt
 
 let ldexp2k d e =
   O.(d * pow2if (shr e 1) (dtype d) * pow2if (e - shr e 1) (dtype d))
 
+(* [frexp v] is [(m, e)] with [|v| = |m| 2^e] and [0.5 <= |m| < 1], for a normal
+   [v]. [e] is unsigned and wraps around for [|v| < 0.5]. *)
 let frexp v =
   let dt = dtype v in
   (* m1 keeps the mantissa, and the sign except in float64; m2 sets the exponent
      that puts the mantissa in [0.5, 1). *)
   let ((m1, m2, bits_dt) : _ * _ * Dtype.t) =
-    match dt with
-    | Float64 -> (0x000FFFFFFFFFFFFF, 0x3FE0000000000000, Uint64)
-    | Float32 -> (0x807FFFFF, 0x3F000000, Uint32)
-    | Float16 -> (0x83FF, 0x3800, Uint16)
-    | dt -> not_float dt
+    match precision v with
+    | Double -> (0x000FFFFFFFFFFFFF, 0x3FE0000000000000, Uint64)
+    | Single -> (0x807FFFFF, 0x3F000000, Uint32)
   in
   let bits = bitcast v bits_dt in
   let exponent = O.(shr bits (mantissa_bits dt) land int (exponent_mask dt)) in
   let mantissa = bitcast O.(bits land int m1 lor int m2) dt in
   (mantissa, O.(exponent - int (exponent_bias dt) + int 1))
 
-(* Argument reductions *)
+(* Argument reductions
+
+   A reduction of [d] is [(r, r_lo, q)] with [d = q pi/2 + r + r_lo], [r] the
+   remainder rounded and [r_lo] the rest. The quadrant of [d] is [q] modulo
+   4. *)
 
 (* 1/(2pi) in 32-bit words, the first its integer part: 1312 bits, as a
    float64's greatest exponent needs *)
@@ -171,18 +167,15 @@ let one_over_two_pi =
   |]
 
 (* [turn_fraction d] is [(zh, zl, p)]: the fraction of a turn in [d >= 1], to
-   128 bits in the 64-bit words [zh] and [zl], and the precision [p] it is
-   computed in, single for a {!Dtype.Float16} [d]. *)
+   128 bits in the 64-bit words [zh] and [zl], and [d]'s precision [p]. *)
 let turn_fraction d =
   (* d = m * 2^(e - w), the integer m of w bits in k words of 32 bits *)
-  let p, w, k, max_exp =
-    match dtype d with
-    | Float16 | Float32 -> (Single, 24, 1, 128)
-    | Float64 -> (Double, 53, 2, 1024)
-    | dt -> not_float dt
+  let p = precision d in
+  let w, k, max_exp =
+    match p with Single -> (24, 1, 128) | Double -> (53, 2, 1024)
   in
   let f, e = frexp d in
-  let m = cast O.(cast f (float_of p) * float (Float.ldexp 1. w)) Uint64 in
+  let m = cast O.(f * float (Float.ldexp 1. w)) Uint64 in
   let ms =
     let low = O.(m land int 0xffffffff) in
     if k = 1 then [ low ] else [ low; shr m 32 ]
@@ -319,8 +312,10 @@ let radians hi zl p =
   in
   fast_two_sum prod O.(prod_err + (s * float k_rest) + (e * float k))
 
-(* [payne_hanek d] is [(r, r_lo, q)]: {!payne_hanek_reduction}'s remainder in
-   two parts, in float32 for a float16 [d]. *)
+(* [payne_hanek d] reduces a [d >= 1], infinities excluded, to [|r| <= pi/4]. It
+   multiplies [d]'s whole mantissa by the bits of [1/(2pi)] at its exponent, to
+   128 bits of the fraction, which keeps [r] within an ulp of the exact
+   remainder whatever [d]'s magnitude. *)
 let payne_hanek d =
   let zh, zl, p = turn_fraction d in
   (* The quotient rounds to the nearest quadrant: from half a quadrant up, the
@@ -333,16 +328,13 @@ let payne_hanek d =
   let r, r_lo = radians hi zl p in
   (r, r_lo, q)
 
-let payne_hanek_reduction d =
-  let r, _, q = payne_hanek d in
-  (cast r (dtype d), q)
-
-(* [cody_waite p d] is [(r, r_lo, q)]: {!cody_waite_reduction}'s remainder in
-   two parts, for a [d] of the precision [p]. [q pi/2] is subtracted in four
-   parts: those of float32 have 8, 9, 9 and 24 bits, those of float64 25, 24, 25
-   and 52, so that the products by a quotient below 2^15 are exact but the last,
-   and so are the first two differences. The third rounds once the remainder is
-   large enough; its error is carried to the last. *)
+(* [cody_waite p d] reduces a [|d| <= 39800] of the precision [p] to [|r| <=
+   pi/4 + (pi/2) u], where [u], the error of the quotient, is below [2.1e-3] in
+   float32 and [4e-12] in float64. [q pi/2] is subtracted in four parts: those
+   of float32 have 8, 9, 9 and 24 bits, those of float64 25, 24, 25 and 52, so
+   that the products by a quotient below 2^15 are exact but the last, and so are
+   the first two differences. The third rounds once the remainder is large
+   enough; its error is carried to the last. *)
 let cody_waite p d =
   let a, b, c, last =
     match p with
@@ -364,16 +356,6 @@ let cody_waite p d =
   let x, e = fast_two_sum x O.(q * float (-.c)) in
   let r, r_lo = fast_two_sum x O.(e + (q * float (-.last))) in
   (r, r_lo, cast quadrant Int32)
-
-let cody_waite_reduction d =
-  match dtype d with
-  | Float16 ->
-      let r, _, q = cody_waite Single (cast d Float32) in
-      (cast r Float16, q)
-  | Float32 | Float64 ->
-      let r, _, q = cody_waite (precision d) d in
-      (r, q)
-  | dt -> not_float dt
 
 (* Polynomials *)
 

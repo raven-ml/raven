@@ -38,11 +38,6 @@ let bound v x = Shape.bind v (`Int (Bigint.of_int x))
 let loop = Ops.range ~axis_type:Loop (Int 4) [ 100 ]
 let custom_call args = Ops.call (Ops.native (Ops.Symbol "f")) args
 
-let program_info prg =
-  match Ops.arg prg with
-  | Program p -> p
-  | _ -> invalid_arg "a program holds its program information"
-
 (* Recorded schedules *)
 
 let compiled name = Golden.sink ("../compile/" ^ name ^ "_compiled.golden")
@@ -85,13 +80,10 @@ let kernel_arg call u =
 let recorded_call cell =
   List.nth (Ops.src (compiled (cell "program"))) (int_of_string (cell "call"))
 
-let in_colour f = Setting.context [ B (Setting.no_color, false) ] f
-
 let reads_as_recorded cell =
   let call = recorded_call cell and var_vals = var_vals (cell "var_vals") in
   let bufs = Hcq2.get_call_arg_uops call in
   let body = Ops.body call in
-  let outs, ins = Hcq2.get_call_outs_ins call in
   let e = Hcq2.estimate_uop call in
   let ints = List.map string_of_int in
   equal (list string) ~msg:"bufs"
@@ -101,10 +93,6 @@ let reads_as_recorded cell =
     equal (list string) ~msg:"args"
       (words (cell "args"))
       (List.map (kernel_arg call) (Hcq2.get_call_kernel_args call body));
-  equal (list string) ~msg:"outs" (words (cell "outs")) (ints outs);
-  equal (list string) ~msg:"ins" (words (cell "ins")) (ints ins);
-  equal string ~msg:"name" (cell "name")
-    (in_colour (fun () -> Hcq2.get_call_name ~var_vals call));
   equal (list string) ~msg:"estimates"
     [ cell "ops"; cell "lds"; cell "mem" ]
     (ints
@@ -113,7 +101,7 @@ let reads_as_recorded cell =
 let recorded_calls =
   group
     "calls › read each call of a recorded schedule as its golden states: its \
-     buffers, arguments, writes, reads, name and cost"
+     buffers, arguments and cost"
     [
       Golden.cases "../compile/calls.golden" ~key:[ "program"; "call" ]
         reads_as_recorded;
@@ -217,69 +205,6 @@ let values =
           rejects (fun () -> passed call (nameless (-2))));
     ]
 
-let outs_ins =
-  group "get_call_outs_ins"
-    [
-      test "is a program's outputs and inputs" (fun () ->
-          let prg = program plus_one in
-          let info = program_info prg in
-          equal
-            (pair (list int) (list int))
-            (info.outs, info.ins)
-            (Hcq2.get_call_outs_ins (Ops.call prg [ storage 4; storage 4 ])));
-      test "is the destination written and the source read for a copy"
-        (fun () ->
-          equal
-            (pair (list int) (list int))
-            ([ 0 ], [ 1 ])
-            (Hcq2.get_call_outs_ins (Shape.store_call (storage 4) (storage 4))));
-      test "is nothing for any other call" (fun () ->
-          equal
-            (pair (list int) (list int))
-            ([], [])
-            (Hcq2.get_call_outs_ins (custom_call [ storage 4 ])));
-    ]
-
-let names =
-  group "get_call_name"
-    [
-      test "is a program's kernel name, as the kernel gives it" (fun () ->
-          let call =
-            Ops.call
-              (program (map_kernel ~name:"plus one" Fun.id))
-              [ storage 4; storage 4 ]
-          in
-          equal string "plus one" (Hcq2.get_call_name call));
-      test "is a copy's size and devices, each cut to seven characters"
-        (fun () ->
-          let dst = storage ~device:"METAL:12345" 4
-          and src = storage ~device:"CPU" 4 in
-          let call = Shape.store_call dst src in
-          equal string "copy       16 B, METAL:1 <- CPU    "
-            (plain (fun () -> Hcq2.get_call_name call)));
-      test "is in yellow" (fun () ->
-          let call = Shape.store_call (storage 4) (storage 4) in
-          in_colour (fun () ->
-              equal string
-                (Helpers.colored Yellow "copy       16 B,     CPU <- CPU    ")
-                (Hcq2.get_call_name call)));
-      test "sizes a copy with the variables' values" (fun () ->
-          let v =
-            Ops.variable "v" (`Int Bigint.one) (`Int (Bigint.of_int 10))
-          in
-          let src = Shape.shrink (storage 10) [ Some (Int 0, Sym v) ] in
-          let call =
-            Shape.store_call
-              (Shape.shrink (storage 10) [ Some (Int 0, Sym v) ])
-              src
-          in
-          equal string "copy       12 B,     CPU <- CPU    "
-            (plain (fun () -> Hcq2.get_call_name ~var_vals:[ ("v", 3) ] call)));
-      test "raises Invalid_argument for any other call" (fun () ->
-          let call = custom_call [ storage 4 ] in
-          rejects (fun () -> Hcq2.get_call_name call));
-    ]
-
 let costs =
   group "estimate_uop"
     [
@@ -315,14 +240,13 @@ let costs =
           let call = Ops.call prg [ storage 4; bound n 4 ] in
           equal uop (bound n 4) (symbolic (Hcq2.estimate_uop call).ops));
       test "sees a call through its afters" (fun () ->
-          let call = Shape.store_call (storage 4) (storage 4) in
+          let call = copy_call (storage 4) (storage 4) in
           equal estimates (Hcq2.estimate_uop call)
             (Hcq2.estimate_uop (Ops.after call [ storage 1 ])));
       test "is a copy's bytes, loaded and stored and touched" (fun () ->
           equal estimates (counts 0 24 24)
             (Hcq2.estimate_uop
-               (Shape.store_call (storage ~dtype:Int16 12)
-                  (storage ~dtype:Int16 12))));
+               (copy_call (storage ~dtype:Int16 12) (storage ~dtype:Int16 12))));
       test "is nothing for any other call" (fun () ->
           equal estimates (counts 0 0 0)
             (Hcq2.estimate_uop (custom_call [ storage 4 ])));
@@ -330,7 +254,4 @@ let costs =
 
 let () =
   exit
-    (run "Tolk.Hcq2"
-       [
-         recorded_calls; arguments; kernel_args; values; outs_ins; names; costs;
-       ])
+    (run "Tolk.Hcq2" [ recorded_calls; arguments; kernel_args; values; costs ])

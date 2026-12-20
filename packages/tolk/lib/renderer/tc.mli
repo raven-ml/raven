@@ -96,13 +96,6 @@ val relabel : t -> (bit * bit) list * (bit * bit) list
     lane bits pair with [C]'s lane bits in order, its element bits with the
     first of {!base_upcast_axes}, from the last. *)
 
-val frag_coords :
-  t ->
-  (int * int) array array * (int * int) array array * (int * int) array array
-(** [frag_coords tc] is, for [A], [B] and [C] in turn, the coordinates of the
-    element that each lane holds at each element index: [(row, column)] for [A]
-    and [C], [(k, column)] for [B]. *)
-
 val equal : t -> t -> bool
 (** [equal tc0 tc1] is [true] iff [tc0] and [tc1] have the same types and
     fragments. *)

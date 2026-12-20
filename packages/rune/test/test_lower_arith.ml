@@ -1057,9 +1057,7 @@ let mxfp4_normal_factors =
           (Nx.zeros Nx.uint8 [| 4; 16 |])
       in
       let x = Nx.zeros D.Float32 [| 2; 32 |] in
-      let target =
-        Result.get_ok (Tolk.Helpers.Target.of_string "METAL:METAL:Apple9")
-      in
+      let target = Lowered.target "METAL:METAL:Apple9" in
       let rec consts u =
         match (Tolk.Ops.op u, Tolk.Ops.src u) with
         | Tolk.Op.Const, _ -> [ u ]
@@ -1099,10 +1097,7 @@ let bound_once =
   test "Lowered binds a value its kernel reads twice as one parameter"
     (fun () ->
       let x = Nx.create D.Float32 [| 8 |] (Array.init 8 Float.of_int) in
-      let target =
-        Result.get_ok
-          (Tolk.Helpers.Target.of_string "CPU:CLANG:x86_64,x86-64-v3")
-      in
+      let target = Lowered.target "CPU:CLANG:x86_64,x86-64-v3" in
       let params sink =
         List.length
           (List.filter

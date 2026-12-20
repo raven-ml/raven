@@ -1,10 +1,10 @@
-(* The states and views of storage a schedule's calls read and write, run on
-   the host and on each GPU present (Schedule): a loop's call reads each run
-   of a state it writes as the trip starts, a call compiled on its own reads
-   and writes views of storage at their elements, and a store through bytes
-   viewed as another type writes the value's bits. Each program is scheduled
-   by Schedule.create_linear_with_vars, linked and run by Tolk_engine, and
-   its buffers read back. *)
+(* The states and views of storage a schedule's calls read and write, run on the
+   host and on each GPU present (Schedule): a loop's call reads each run of a
+   state it writes as the trip starts, a call compiled on its own reads and
+   writes views of storage at their elements, and a store through bytes viewed
+   as another type writes the value's bits. Each program is scheduled by
+   Realized.create_linear_with_vars, linked and run by Tolk_engine, and its
+   buffers read back. *)
 
 open Windtrap
 open Tolk
@@ -60,7 +60,7 @@ let off_phase b = at_phase ~bytes:b (Buffer.device b) 4 (Buffer.length b)
    the schedule makes, which no run binds. *)
 let flag_from d f linear =
   let init = Ops.new_buffer d 1 Bool in
-  (init, Ops.v Op.Linear ~src:(Shape.store_call f init :: Ops.src linear))
+  (init, Ops.v Op.Linear ~src:(Kernel_calls.copy_call f init :: Ops.src linear))
 
 (* Three trips of a call that stores row 1 of a buffer of rows of four, plus
    one, into row [r]: the fixed read sees the state each trip starts from, so
@@ -79,8 +79,8 @@ let reads_what_its_loop_wrote () =
   let fixed = Shape.shrink b [ Some (Int k, Int (2 * k)) ] in
   let e = Ops.end_ (Ops.call ~precompile:true body [ moving; fixed ]) [ r ] in
   let linear, vars =
-    Schedule.create_linear_with_vars
-      ~cores:Cores.host (Ops.sink [ Ops.after b [ e ] ])
+    Realized.create_linear_with_vars ~cores:Cores.host
+      (Ops.sink [ Ops.after b [ e ] ])
   in
   let given = Array.init (4 * k) Float.of_int in
   let buffer = Run.buffer (devices d) Float32 (floats given) in
@@ -106,8 +106,8 @@ let reads_off_start_each_trip () =
   let fixed = Shape.shrink b [ Some (Int 6, Int 10) ] in
   let e = Ops.end_ (Ops.call ~precompile:true body [ moving; fixed ]) [ r ] in
   let linear, vars =
-    Schedule.create_linear_with_vars
-      ~cores:Cores.host (Ops.sink [ Ops.after b [ e ] ])
+    Realized.create_linear_with_vars ~cores:Cores.host
+      (Ops.sink [ Ops.after b [ e ] ])
   in
   let given = Array.init (4 * k) Float.of_int in
   let buffer = Run.buffer (devices d) Float32 (floats given) in
@@ -146,7 +146,7 @@ let backedge_reads_each_trip () =
   let call = Ops.call ~precompile:true body [ moving; fixed; f; r ] in
   let e = Ops.backedge call ~loop:r ~cond:f in
   let linear, vars =
-    Schedule.create_linear_with_vars ~cores:Cores.host
+    Realized.create_linear_with_vars ~cores:Cores.host
       (Ops.sink [ Ops.after b [ e ]; Ops.after f [ e ] ])
   in
   let f_init, linear = flag_from d f linear in
@@ -164,7 +164,7 @@ let backedge_reads_each_trip () =
 
 (* The writes a schedule leaves in [bufs], each given its values. *)
 let leaves bufs sink =
-  let linear, vars = Schedule.create_linear_with_vars ~cores:Cores.host sink in
+  let linear, vars = Realized.create_linear_with_vars ~cores:Cores.host sink in
   let run xs = Run.buffer (devices "CPU") Float32 (floats xs) in
   let bound = List.map (fun (b, xs) -> (b, run xs)) bufs in
   Engine.run ~vars (Engine.link ~devices ~bound (compile linear)) [||];
@@ -226,8 +226,8 @@ let off_start_read_no_after () =
   in
   let k = Ops.call ~precompile:true body [ y; x; x ] in
   let linear, _ =
-    Schedule.create_linear_with_vars
-      ~cores:Cores.host (Ops.sink [ Ops.after y [ k ] ])
+    Realized.create_linear_with_vars ~cores:Cores.host
+      (Ops.sink [ Ops.after y [ k ] ])
   in
   let member e =
     if Shape.is_launch (Ops.nth e 0) then Shape.launch_members e else [ e ]
@@ -324,7 +324,7 @@ let reads_after_run_each_trip () =
        [| 9.; 11.; 13.; 15.; 9.; 11.; 13.; 15.; 10.; 12.; 14.; 16.; 24.; 26.;
           28.; 30. |])
     (leaves1 b sink);
-  let linear, _ = Schedule.create_linear_with_vars ~cores:Cores.host sink in
+  let linear, _ = Realized.create_linear_with_vars ~cores:Cores.host sink in
   equal (pair int (option int)) ~msg:"a store, then a loop of a copy and a call"
     (2, Some 2) (loop_trip linear)
 
@@ -352,38 +352,42 @@ let reads_after_run_at_offsets () =
 (* The loop's call is compiled on its own, or inlined unless [compiled]. *)
 let reads_after_run_backedge () =
   let check ~compiled lo want =
-  let d = "CPU" and k = 4 in
-  let p slot dt = Shape.param ~shape:[ Int k ] ~device:d slot dt in
-  let index = Shape.param ~addrspace:Alu 3 Int32 in
-  let body =
-    Ops.sink
-      [
-        Ops.store (p 0 Float32) Ops.O.(p 1 Float32 + float 1.);
-        Ops.store
-          (Shape.param ~shape:[ Int 1 ] ~device:d 2 Bool)
-          (Shape.reshape Ops.O.(index + int 1 < int 3) [ Int 1 ]);
-      ]
-  in
-  let b, b1 = doubled () in
-  let f = Ops.new_buffer d 1 Bool in
-  let r = loop3 () in
-  let call =
-    Ops.call ~precompile:compiled body [ row4 b1 r; run_at lo b1; f; r ]
-  in
-  let e = Ops.backedge call ~loop:r ~cond:f in
-  let linear, vars =
-    Schedule.create_linear_with_vars ~cores:Cores.host
-      (Ops.sink [ Ops.after b1 [ e ]; Ops.after f [ e ] ])
-  in
-  let f_init, linear = flag_from d f linear in
-  let buffer = Run.buffer (devices d) Float32 (floats given16) in
-  let flag = Run.buffer (devices d) Bool [| `Bool true |] in
-  let s =
-    Engine.link ~devices ~bound:[ (b, buffer); (f_init, flag) ] (compile linear)
-  in
-  Engine.run ~vars s [||];
-  equal values ~msg:(if compiled then "compiled" else "inlined") (floats want)
-    (Run.values Float32 buffer)
+    let d = "CPU" and k = 4 in
+    let p slot dt = Shape.param ~shape:[ Int k ] ~device:d slot dt in
+    let index = Shape.param ~addrspace:Alu 3 Int32 in
+    let body =
+      Ops.sink
+        [
+          Ops.store (p 0 Float32) Ops.O.(p 1 Float32 + float 1.);
+          Ops.store
+            (Shape.param ~shape:[ Int 1 ] ~device:d 2 Bool)
+            (Shape.reshape Ops.O.(index + int 1 < int 3) [ Int 1 ]);
+        ]
+    in
+    let b, b1 = doubled () in
+    let f = Ops.new_buffer d 1 Bool in
+    let r = loop3 () in
+    let call =
+      Ops.call ~precompile:compiled body [ row4 b1 r; run_at lo b1; f; r ]
+    in
+    let e = Ops.backedge call ~loop:r ~cond:f in
+    let linear, vars =
+      Realized.create_linear_with_vars ~cores:Cores.host
+        (Ops.sink [ Ops.after b1 [ e ]; Ops.after f [ e ] ])
+    in
+    let f_init, linear = flag_from d f linear in
+    let buffer = Run.buffer (devices d) Float32 (floats given16) in
+    let flag = Run.buffer (devices d) Bool [| `Bool true |] in
+    let s =
+      Engine.link ~devices
+        ~bound:[ (b, buffer); (f_init, flag) ]
+        (compile linear)
+    in
+    Engine.run ~vars s [||];
+    equal values
+      ~msg:(if compiled then "compiled" else "inlined")
+      (floats want)
+      (Run.values Float32 buffer)
   in
   List.iter
     (fun compiled ->
@@ -427,7 +431,7 @@ let reads_after_run_chain () =
        [| 10.; 12.; 14.; 16.; 10.; 12.; 14.; 16.; 11.; 13.; 15.; 17.; 25.; 27.;
           29.; 31. |])
     (leaves1 b sink);
-  let linear, _ = Schedule.create_linear_with_vars ~cores:Cores.host sink in
+  let linear, _ = Realized.create_linear_with_vars ~cores:Cores.host sink in
   equal (pair int (option int)) ~msg:"two stores, then a loop of a copy and a call"
     (3, Some 2) (loop_trip linear)
 
@@ -1042,7 +1046,7 @@ let backedge_value_each_trip () =
   let bound = Run.buffer (devices "CPU") Float32 (floats given16) in
   let flag_buf = Run.buffer (devices "CPU") Bool [| `Bool true |] in
   let linear, vars =
-    Schedule.create_linear_with_vars ~cores:Cores.host
+    Realized.create_linear_with_vars ~cores:Cores.host
       (Ops.sink [ Ops.after b [ e ]; Ops.after f [ e ] ])
   in
   Engine.run ~vars
@@ -1534,7 +1538,7 @@ type drawn = {
    buffers checked against what its program wants. *)
 let run_drawn ?(devices = devices) programs =
   let sink = Ops.sink (List.concat_map (fun p -> Ops.src p.sink) programs) in
-  let linear, vars = Schedule.create_linear_with_vars ~cores:Cores.host sink in
+  let linear, vars = Realized.create_linear_with_vars ~cores:Cores.host sink in
   let bound = List.concat_map (fun p -> p.bound) programs in
   Engine.run ~vars (Engine.link ~devices ~bound (compile ~devices linear)) [||];
   List.iter
@@ -1919,8 +1923,9 @@ let stores_through_bitcast_views () =
            ~buffers:
              [ (slot x, Array.copy want); (slot y, Array.map (fun v -> `Float v) ys) ]
            sink);
-      let linear, vars = Schedule.create_linear_with_vars
-                           ~cores:Cores.host sink in
+      let linear, vars =
+        Realized.create_linear_with_vars ~cores:Cores.host sink
+      in
       let bx = Run.buffer (device "CPU") Float32 (floats given)
       and by = Run.buffer (device "CPU") Float32 (floats ys) in
       Engine.run ~vars
@@ -1969,7 +1974,7 @@ let copies : (string * copy) list =
 (* The values of [into] after a run of [sink], [into] holding [init] before
    it and [from] holding [values], placed by [at] (default as it is). *)
 let run_copy ?(at = Fun.id) ~into ~init ~from values sink =
-  let linear, _ = Schedule.create_linear_with_vars ~cores:Cores.host sink in
+  let linear, _ = Realized.create_linear_with_vars ~cores:Cores.host sink in
   let out = Run.buffer host Float32 (floats init) in
   let bound =
     [ (into, out); (from, at (Run.buffer host Float32 (floats values))) ]

@@ -8,7 +8,6 @@ tinygrad's Python emulator computes them, and written as `float.hex` prints
 them.
 """
 
-import fractions
 import math
 import random
 import struct
@@ -16,14 +15,12 @@ import struct
 import mpmath
 
 from golden import graph, table
-from tinygrad.codegen.decomp.transcendental import (cody_waite_reduction, exponent_bias, frexp,
-                                                    get_transcendental_patterns, payne_hanek_reduction, pow2if,
-                                                    rintk, shl, shr, xexp2, xlog2, xpow, xsin)
+from tinygrad.codegen.decomp.transcendental import (exponent_bias, get_transcendental_patterns, shl, shr,
+                                                    xexp2, xlog2, xpow, xsin)
 from tinygrad.dtype import DType, bitcast, dtypes, truncate
 from tinygrad.uop.ops import GroupOp, Ops, UOp, exec_alu, graph_rewrite
 
 FLOATS = {"half": dtypes.half, "float": dtypes.float, "double": dtypes.double}
-INTS = {"short": (dtypes.short, dtypes.half), "int": (dtypes.int, dtypes.float), "long": (dtypes.long, dtypes.double)}
 
 
 def x(dtype, slot=0):
@@ -49,13 +46,6 @@ for name, dt in WIDE.items():
 
 for name, dt in FLOATS.items():
     declare(f"xpow_{name}", lambda dt=dt: xpow(x(dt), x(dt, 1)).sink())
-    declare(f"frexp_{name}", lambda dt=dt: UOp.sink(*frexp(x(dt))))
-    declare(f"payne_hanek_{name}", lambda dt=dt: UOp.sink(*payne_hanek_reduction(x(dt))))
-    declare(f"cody_waite_{name}", lambda dt=dt: UOp.sink(*cody_waite_reduction(x(dt))))
-    declare(f"rintk_{name}", lambda dt=dt: rintk(x(dt)).sink())
-
-for name, (it, ft) in INTS.items():
-    declare(f"pow2if_{name}", lambda it=it, ft=ft: pow2if(x(it), ft).sink())
 
 
 @graph
@@ -188,37 +178,19 @@ def pow_values():
     return ["dtype", "base", "exponent", "result"], rows
 
 
-# The remainders of angles near multiples of pi/2, from pi to 1400 bits
+# Angles near multiples of pi/2, whose sine or cosine is the remainder that
+# reducing them leaves: every bit of it must be right.
 
-PI_BITS = 1400
-# pi * 2^PI_BITS, rounded down
-with mpmath.workprec(PI_BITS + 64):
-    PI_SCALED = int(mpmath.floor(mpmath.ldexp(mpmath.pi, PI_BITS)))
-
-
-def reduced(x):
-    """x = q * pi/2 + r with |r| <= pi/4: r rounded to a double, and q modulo 4."""
-    num, den = x.as_integer_ratio()
-    # x / (pi/2) = 2 num 2^PI_BITS / (den PI_SCALED), rounded to the nearest integer
-    q = (4 * num * 2**PI_BITS + den * PI_SCALED) // (2 * den * PI_SCALED)
-    r = fractions.Fraction(num, den) - fractions.Fraction(q * PI_SCALED, 2 * 2**PI_BITS)
-    return float(r), q % 4
-
-
-@table
-def payne_hanek_near_multiples():
-    rows = []
-    integers = [355.0, 103993.0, 104348.0, 208341.0, 312689.0, 833719.0, 1146408.0, 4272943.0]
-    for name, dt in (("float", dtypes.float), ("double", dtypes.double)):
-        near = [k * math.pi / 2 for k in (10**6, 10**9 + 7, 10**15 + 3, 2.0**60, 2.0**100)] + [1e20, 1e30]
-        # float32's largest exponents take the last words of its table
-        if dt == dtypes.float: near += [2.0**126 * math.pi / 2, 1e38, 3.4e38]
-        if dt == dtypes.double: near += [6381956970095103 * 2.0**797, 1e22, 1e300, 1.7e308]
-        for v in integers + near:
-            v = truncate[dt](v)
-            r, q = reduced(v)
-            rows.append((name, cell(v), cell(r), q))
-    return ["dtype", "x", "r", "quadrant"], rows
+NEAR_QUARTER_TURNS = [12 * math.pi + 0.1, 12 * math.pi, 12 * math.pi - 0.1, 355.0, 103993.0, 104348.0, 208341.0,
+                      312689.0, 833719.0, 1146408.0, 4272943.0, 1e20, 1e30,
+                      *(k * math.pi / 2 for k in (10**6, 10**9 + 7, 10**15 + 3, 2.0**60, 2.0**100))]
+# float32's largest exponents take the last words of its table;
+# 6381956970095103 * 2^797 is the double nearest an odd multiple of pi/2, and
+# twice it has a sine of 2^-60
+NEAR_QUARTER_TURNS_OF = {
+    "float": NEAR_QUARTER_TURNS + [2.0**126 * math.pi / 2, 1e38, 3.4e38],
+    "double": NEAR_QUARTER_TURNS + [6381956970095103 * 2.0**798, 1e22, 1e300, 1.7e308],
+}
 
 
 # Correctly rounded exp2, log2 and sin, against which the accuracy of tolk's
@@ -321,7 +293,7 @@ def accuracy_inputs(fname, name, rng):
         fuzzed = [s * least_normal * scale for scale in (1.0, 1e10, 1e20, 1e30) for s in (1, -1)] + [0.0, 9e-7]
         draws = [between(0.5, 2.0), between(0.0, 1e-30)]
     else:
-        fuzzed = [-35.0, -25.0, 25.0, 30.0, 35.0, 0.0, math.pi / 2, 2 * math.pi]
+        fuzzed = [-35.0, -25.0, 25.0, 30.0, 35.0, 0.0, math.pi / 2, 2 * math.pi, *NEAR_QUARTER_TURNS_OF.get(name, [])]
         draws = [between(-30.0, 30.0), quarter_turns(20), quarter_turns(40000 if name == "half" else 0x3fffffff)]
     draws.append(lambda: of_bits(name, rng))
     seen, out = set(), []

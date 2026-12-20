@@ -56,7 +56,7 @@ let fed_sum = carried 33 (int 4) lane_sum
 let staged_read slot ~barrier =
   let b = local slot ls Int32 in
   let w = st b l (ld x (at g l)) in
-  let w = if barrier then Ops.barrier w [] else w in
+  let w = if barrier then Ops.barrier [ w ] else w in
   (b, ld (Ops.after b [ w ]) (int 0))
 
 let read_after_barrier = snd (staged_read 40 ~barrier:true)
@@ -211,7 +211,7 @@ let staged_loop ?(writes = []) name bound =
   let t = range Loop (Sym bound) 2 in
   let b = local 10 ls Float32 in
   let w = st b l (ld (Ops.after inp [ t ]) (at g l)) in
-  let w = Ops.barrier w [] in
+  let w = Ops.barrier [ w ] in
   let read = ld (Ops.after b [ w ]) O.((l + int 1) % int ls) in
   let loop = Ops.end_ (st out (at g l) read) [ t ] in
   kernel name [ Ops.end_ (Ops.group (loop :: writes)) [ g; l ] ]
@@ -220,7 +220,7 @@ let staged_loop ?(writes = []) name bound =
    as slot 0 of workgroup memory holds after a barrier. *)
 let after_barrier () =
   let b = local 12 ls Int32 in
-  let w = Ops.barrier (st b l (ld x (at g l))) [] in
+  let w = Ops.barrier [ st b l (ld x (at g l)) ] in
   weak (ld (Ops.after b [ w ]) (int 0))
 
 (* A register counting the trips of a loop of [l + 1] trips. *)
@@ -316,7 +316,7 @@ let calling_loop () =
   let t = range Loop (Sym O.(l + int 1)) 2 in
   let b = local 10 ls Float32 in
   let body =
-    Ops.sink [ Ops.barrier (st b (int 0) (Ops.float ~dtype:Float32 1.)) [] ]
+    Ops.sink [ Ops.barrier [ st b (int 0) (Ops.float ~dtype:Float32 1.) ] ]
   in
   let call = Ops.call body [ Ops.after inp_of_loop [ t ] ] in
   kernel "calling"
@@ -363,7 +363,7 @@ let checks =
           in
           let b = local 10 ls Float32 in
           let w = st b l (ld (Ops.after inp_of_loop [ r ]) l) in
-          let loop = Ops.backedge (Ops.barrier w []) ~loop:r ~cond in
+          let loop = Ops.backedge (Ops.barrier [ w ]) ~loop:r ~cond in
           let k = kernel "repeated" [ Ops.end_ loop [ g; l ] ] in
           if refused then refuses ~sub:"kernel repeated: a barrier" k
           else Uniform.check k);
@@ -371,7 +371,7 @@ let checks =
           let t = range Loop (Sym O.(l + int 1)) 2 in
           let b = local 10 ls Float32 in
           let w = st b l (ld (Ops.after x [ t ]) l) in
-          let body = Ops.sink [ Ops.end_ (Ops.barrier w []) [ t ] ] in
+          let body = Ops.sink [ Ops.end_ (Ops.barrier [ w ]) [ t ] ] in
           refuses ~sub:"a called body: a barrier" body);
     ]
 

@@ -109,7 +109,7 @@ let compiling =
             (compiled_bodies
                (Compile.lower_and_compile ~targets (doubled_on "CPU"))));
       test "leaves a linear of no kernel as it is" (fun () ->
-          let l = linear [ Shape.store_call (storage 4) (storage 4) ] in
+          let l = linear [ Kernel_calls.copy_call (storage 4) (storage 4) ] in
           equal uop l (Compile.lower_and_compile ~targets l));
       test "makes each call of a kernel a call of its program" (fun () ->
           let l = linear [ Ops.call plus_one [ storage 4; storage 4 ] ] in

@@ -2,7 +2,5 @@
 1 Ops.PARAM dtypes.weakint [0] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(1, 8), name="n", addrspace=AddrSpace.ALU, val=3)
 2 Ops.PARAM dtypes.weakint [0] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(1, 8), name="n", addrspace=AddrSpace.ALU)
 3 Ops.PARAM dtypes.weakint [0] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(0, 4), name="m", addrspace=AddrSpace.ALU)
-4 Ops.MUL dtypes.weakint [2, 3]
-5 Ops.ADD dtypes.weakint [4, 2]
-6 Ops.SINK dtypes.void [1, 2, 5, 3, 2]
+4 Ops.SINK dtypes.void [1, 2, 3, 2]
 

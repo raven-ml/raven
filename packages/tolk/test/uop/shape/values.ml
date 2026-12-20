@@ -362,9 +362,8 @@ let resolving =
       test "smax and smin reject the empty list" (fun () ->
           rejects (fun () -> Shape.smax []);
           rejects (fun () -> Shape.smin []));
-      test "to_z, to_float and to_bool read a literal" (fun () ->
+      test "to_z and to_bool read a literal" (fun () ->
           equal z (Bigint.of_int 5) (Shape.to_z (Ops.int 5));
-          equal float_exact 1.5 (Shape.to_float (Ops.float 1.5));
           equal bool true (Shape.to_bool (Ops.bool true)));
       test "to_z reads a typed constant and an integer sum of constants"
         (fun () ->
@@ -420,11 +419,10 @@ let resolving =
                 (u > int 4) lor (u < int 6);
                 u < int 5;
               ]);
-      test "to_bool, to_z and to_float reject another type" (fun () ->
+      test "to_bool and to_z reject another type" (fun () ->
           rejects (fun () -> Shape.to_bool (Ops.int 1));
           rejects (fun () -> Shape.to_z (Ops.bool true));
-          rejects (fun () -> Shape.to_z (Ops.float 1.));
-          rejects (fun () -> Shape.to_float (Ops.int 1)));
+          rejects (fun () -> Shape.to_z (Ops.float 1.)));
     ]
 
 (* Sint *)

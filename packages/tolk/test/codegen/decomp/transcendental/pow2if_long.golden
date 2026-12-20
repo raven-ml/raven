@@ -1,9 +1,0 @@
-0 Ops.STACK dtypes.void []
-1 Ops.PARAM dtypes.i64 [0] ParamArg(slot=0, dtype=dtypes.i64)
-2 Ops.CONST dtypes.weakint [] 1023
-3 Ops.ADD dtypes.i64 [1, 2]
-4 Ops.CONST dtypes.weakint [] 4503599627370496
-5 Ops.MUL dtypes.i64 [3, 4]
-6 Ops.BITCAST dtypes.f64 [5] dtypes.f64
-7 Ops.SINK dtypes.void [6]
-

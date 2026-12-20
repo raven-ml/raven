@@ -115,13 +115,10 @@ def call_row(program, i, call, var_vals):
     bufs = hcq2.get_call_arg_uops(call)
     ast = call.body
     args = hcq2.get_call_kernel_args(call, ast, None) if ast.op is Ops.PROGRAM else []
-    outs, ins = hcq2.get_call_outs_ins(call)
-    with Context(NO_COLOR=0): name = hcq2.get_call_name(call, var_vals)
     e = hcq2.estimate_uop(call)
     return (program, str(i), " ".join(f"{k}={v}" for k, v in sorted(var_vals.items())) or "-", " ".join(position(call, b) for b in bufs) or "-",
             " ".join(kernel_arg(call, a) for a in args) or "-",
-            " ".join(map(str, outs)) or "-", " ".join(map(str, ins)) or "-",
-            name, sym(e.ops, var_vals), sym(e.lds, var_vals), sym(e.mem, var_vals))
+            sym(e.ops, var_vals), sym(e.lds, var_vals), sym(e.mem, var_vals))
 
 
 def declare(name):
@@ -142,4 +139,4 @@ def calls():
         linear, var_vals = scheduled(PROGRAMS[program])
         for i, call in enumerate(compiler.lower_and_compile(linear).src):
             rows.append(call_row(program, i, call, var_vals))
-    return ["program", "call", "var_vals", "bufs", "args", "outs", "ins", "name", "ops", "lds", "mem"], rows
+    return ["program", "call", "var_vals", "bufs", "args", "ops", "lds", "mem"], rows

@@ -1,7 +1,7 @@
 open Windtrap
 open Tolk
 
-let cpu = Result.get_ok (Helpers.Target.of_string "CPU:CLANG:x86_64,x86-64")
+let cpu = Kernel_calls.target_of_string "CPU:CLANG:x86_64,x86-64"
 
 (* A renderer of the CPU device whose vector registers are [count] of [bytes],
    as Clang's are for x86-64's SSE, AVX2 and NEON. *)
@@ -14,18 +14,15 @@ let scalar = Renderer.v ~supports_float4:false cpu
 
 (* A GPU's vectors are aligned to their size, so its merges read where storage
    starts; the CPU device's are aligned to their element. *)
-let gpu =
-  Renderer.v (Result.get_ok (Helpers.Target.of_string "CUDA:CUDA:sm_89"))
+let gpu = Renderer.v (Kernel_calls.target_of_string "CUDA:CUDA:sm_89")
 
 (* A GPU that writes a vector of bytes as one integer word ([byte_words]). *)
 let gpu_words =
-  Renderer.v ~byte_words:true
-    (Result.get_ok (Helpers.Target.of_string "CUDA:CUDA:sm_89"))
+  Renderer.v ~byte_words:true (Kernel_calls.target_of_string "CUDA:CUDA:sm_89")
 
 (* A GPU that writes vectors of eight 16-bit floats ([half8]). *)
 let gpu8 =
-  Renderer.v ~half8:true
-    (Result.get_ok (Helpers.Target.of_string "CUDA:CUDA:sm_89"))
+  Renderer.v ~half8:true (Kernel_calls.target_of_string "CUDA:CUDA:sm_89")
 
 (* A renderer that selects instructions, on vector registers of 32 bytes. *)
 let selecting = Toy.renderer { general = 18; vector = 16 }

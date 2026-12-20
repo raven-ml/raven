@@ -12,13 +12,13 @@ module K = Postrange.Scheduler
 val debug : unit -> int
 (** [debug ()] is the level of {!Setting.debug}. *)
 
-val split : ?top:bool -> K.t -> int -> int -> Opt.target -> Ops.t list
-(** [split ~top k axis amount target] applies a split the heuristic has checked
-    and returns the axes it made, [top] choosing the outer end. Raises
-    [Invalid_argument] if {!Postrange.Scheduler.apply_opt} refuses it. *)
+val split : K.t -> int -> int -> Opt.target -> Ops.t list
+(** [split k axis amount target] applies a split the heuristic has checked and
+    returns the axes it made. Raises [Invalid_argument] if
+    {!Postrange.Scheduler.apply_opt} refuses it. *)
 
-val try_split : ?top:bool -> K.t -> int -> int -> Opt.target -> bool
-(** [try_split ~top k axis amount target] is whether the split applied. *)
+val try_split : K.t -> int -> int -> Opt.target -> bool
+(** [try_split k axis amount target] is whether the split applied. *)
 
 val divisible : Ops.sint -> int -> bool
 (** [divisible s n] is [true] iff [s] is a known size that [n] divides. *)
@@ -74,10 +74,6 @@ val ranges_of : ?reduce:bool -> K.t -> Ops.Axis_type.t list -> Ops.t list
 val accesses : Ops.t -> Ops.t list
 (** [accesses u] is the accesses [u] computes from, outside the reductions it
     reads. *)
-
-val reduces_in : Ops.t list -> Ops.t -> bool
-(** [reduces_in over u] is [true] iff [u] reads a reduction that runs in a range
-    of [over]. *)
 
 val sums_product : Ops.t -> bool
 (** [sums_product r] is [true] iff the reduce [r] adds products. *)

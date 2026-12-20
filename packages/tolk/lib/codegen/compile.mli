@@ -90,26 +90,6 @@ val lower_and_compile :
     as float64 on Metal, before any kernel compiles, and [Failure] if the
     renderer's compiler's library is missing. *)
 
-(** {2:collecting Collecting} *)
-
-type kernel = {
-  name : string;  (** Its name, as optimisation named it. *)
-  key : string;  (** Its program key ({!Codegen.program_key}). *)
-  ast : Ops.t;  (** The sink it was compiled from, before optimisation. *)
-  renderer : Renderer.t;  (** The renderer it was compiled for. *)
-  opts : Opt.t list;  (** The optimisations its program applied, in order. *)
-}
-(** The type for a kernel {!lower_and_compile} compiled. *)
-
-val collecting : unit -> bool
-(** [collecting ()] is [true] on a domain running {!kernels}'s function. *)
-
-val kernels : (unit -> 'a) -> 'a * kernel list
-(** [kernels f] is [f ()] and each kernel of each schedule that
-    {!lower_and_compile} compiles on the calling domain while [f] runs, in
-    order, whether its program was made or kept. A [kernels] inside [f] takes
-    the kernels found while it runs. For the suites. *)
-
 (** {1:schedules Compiling schedules} *)
 
 val compile_linear :
@@ -137,6 +117,24 @@ val compile_linear :
     Raises as {!lower_and_compile} does. *)
 
 (**/**)
+
+type kernel = {
+  name : string;  (** Its name, as optimisation named it. *)
+  key : string;  (** Its program key ({!Codegen.program_key}). *)
+  ast : Ops.t;  (** The sink it was compiled from, before optimisation. *)
+  renderer : Renderer.t;  (** The renderer it was compiled for. *)
+  opts : Opt.t list;  (** The optimisations its program applied, in order. *)
+}
+(** The type for a kernel {!lower_and_compile} compiled. *)
+
+val collecting : unit -> bool
+(** [collecting ()] is [true] on a domain running {!kernels}'s function. *)
+
+val kernels : (unit -> 'a) -> 'a * kernel list
+(** [kernels f] is [f ()] and each kernel of each schedule that
+    {!lower_and_compile} compiles on the calling domain while [f] runs, in
+    order, whether its program was made or kept. A [kernels] inside [f] takes
+    the kernels found while it runs. For the suites. *)
 
 val split_launch : ?lowered:Codegen.lowered -> Renderer.t -> Ops.t -> Ops.t list
 (** [split_launch ~lowered ren e] is the launch [e] as launches that [ren] can

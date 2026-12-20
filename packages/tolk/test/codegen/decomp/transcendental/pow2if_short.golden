@@ -1,9 +1,0 @@
-0 Ops.STACK dtypes.void []
-1 Ops.PARAM dtypes.i16 [0] ParamArg(slot=0, dtype=dtypes.i16)
-2 Ops.CONST dtypes.weakint [] 15
-3 Ops.ADD dtypes.i16 [1, 2]
-4 Ops.CONST dtypes.weakint [] 1024
-5 Ops.MUL dtypes.i16 [3, 4]
-6 Ops.BITCAST dtypes.f16 [5] dtypes.f16
-7 Ops.SINK dtypes.void [6]
-

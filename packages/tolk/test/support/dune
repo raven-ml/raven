@@ -19,7 +19,9 @@
   encodings
   lane_state
   selection_kernels
-  workers)
+  workers
+  fragments
+  realized)
  (wrapped false)
  (libraries
   windtrap

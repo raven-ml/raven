@@ -242,7 +242,7 @@ let build d =
           (* A copy moves the elements both buffers hold. *)
           let n = min (Shape.max_numel dst) (Shape.max_numel src) in
           let first b = Shape.shrink b [ Some (Int 0, Int n) ] in
-          Shape.store_call (first dst) (first src)
+          Kernel_calls.copy_call (first dst) (first src)
         else call (List.map arg bs))
       d.calls
   in
@@ -710,7 +710,11 @@ let memory_plan_rewrite =
           let held = buf 256 and c1 = alloc 256 and c2 = alloc 256 in
           equal (list int) [ 256 ]
             (arena_bytes
-               (linear [ Shape.store_call c1 held; Shape.store_call c2 held ])));
+               (linear
+                  [
+                    Kernel_calls.copy_call c1 held;
+                    Kernel_calls.copy_call c2 held;
+                  ])));
       test
         "a copy's buffer and a call's of one device share bytes once their \
          lives are apart" (fun () ->
@@ -718,7 +722,9 @@ let memory_plan_rewrite =
           equal (list int) [ 256 ]
             (arena_bytes
                (linear
-                  [ Shape.store_call copied held; call [ computed; held ] ])));
+                  [
+                    Kernel_calls.copy_call copied held; call [ computed; held ];
+                  ])));
       prop "each device has one arena of bytes" drawn one_arena;
       prop
         "an arena is as large as its buffers reach, each its size and phase \

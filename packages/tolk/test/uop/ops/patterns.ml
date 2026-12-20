@@ -795,17 +795,11 @@ let upat =
               ( "or_bitcasted",
                 P.or_bitcasted (P.op Op.Param),
                 Ops.bitcast a Uint32 );
-              ( "or_after",
-                P.or_after (P.op Op.Param),
-                Ops.after a [ Ops.sink []; Ops.sink [ a ] ] );
               ("f", P.f (P.op Op.Param) Op.Cast, Ops.cast a Float32);
               ( "or_casted named",
                 P.or_casted ~name:"c" (P.op Op.Param),
                 Ops.cast a Float32 );
               ("or_bitcasted named", P.or_bitcasted ~name:"c" (P.op Op.Param), a);
-              ( "or_after named",
-                P.or_after ~name:"c" (P.op Op.Param),
-                Ops.after a [ Ops.sink [] ] );
               ("sink", P.sink [ P.wild; P.wild ], Ops.sink [ a; x ]);
               ("index", P.index (P.op Op.Param) [ P.var "i" ], idx);
               ("load", P.load (P.op Op.Index) [], Ops.load idx []);
@@ -824,9 +818,6 @@ let upat =
               ( "end_",
                 P.end_ P.wild [ P.op Op.Range ],
                 Ops.end_ (Ops.sink []) [ r ] );
-              ( "backedge",
-                P.backedge P.wild ~loop:(P.op Op.Range) ~cond:P.wild,
-                Ops.backedge (Ops.int 1) ~loop:(Ops.loop 1) ~cond:(flag "p") );
               ("bitcast", P.bitcast ~dtype:Uint32 P.wild, Ops.bitcast a Uint32);
             ]
           in
@@ -842,9 +833,6 @@ let upat =
                  ("an Add pattern", P.reduce ~op:Op.Add P.wild [ P.wild ], sum);
                  ("a Mul pattern", P.reduce ~op:Op.Mul P.wild [ P.wild ], sum);
                ]));
-      test "dtype is the first type a pattern requires" (fun () ->
-          equal dtype Float16 (P.dtype (P.var ~dtype:[ Float16; Float32 ] "x"));
-          equal dtype Void (P.dtype P.wild));
       test "cast to the type a pattern requires is the pattern" (fun () ->
           let x = fvar "x" in
           equal (list string) [ "a float32 pattern" ]
@@ -1832,43 +1820,6 @@ let pm_substitutes =
             ]);
     ]
 
-let module_matchers =
-  let p = Shape.param ~shape:(ints [ 4 ]) 0 Float32 in
-  [
-    group "pm_drop_after"
-      [
-        test "replaces each After with its first source" (fun () ->
-            let st =
-              Ops.store
-                (Ops.index p [ Ops.int 0 ])
-                (Ops.float ~dtype:Float32 1.)
-            in
-            equal uop
-              Ops.O.(p + float 1.)
-              (Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
-                 Ops.O.(Ops.after p [ st ] + float 1.)
-                 (After_sources Ops.pm_drop_after)));
-      ];
-    group "gate_kernel_sink"
-      [
-        test "is false of a linear program and a kernel's sink alone" (fun () ->
-            let rows =
-              [
-                ("a linear program", Ops.v Op.Linear);
-                ("a kernel's sink", Ops.sink ~kernel:(Ops.kernel_info ()) []);
-                ("a sink", Ops.sink []);
-                ("storage", p);
-              ]
-            in
-            equal (list string)
-              [ "a linear program"; "a kernel's sink" ]
-              (List.filter_map
-                 (fun (what, u) ->
-                   if Ops.gate_kernel_sink u then None else Some what)
-                 rows));
-      ];
-  ]
-
 let flattening =
   let linear src = Ops.v Op.Linear ~src in
   let flat u =
@@ -1903,4 +1854,3 @@ let groups =
     pm_substitutes;
     flattening;
   ]
-  @ module_matchers

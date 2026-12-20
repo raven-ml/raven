@@ -35,9 +35,9 @@
 
 (** {1:floats Float conversion} *)
 
-val f2f : ?sat:bool -> Ops.t -> Dtype.t -> Dtype.t -> Ops.t
-(** [f2f ~sat v fr to_] converts between a narrow float and {!Dtype.Float32},
-    [v] being the bits of a float of type [fr], as the unsigned integer of its
+val f2f : Ops.t -> Dtype.t -> Dtype.t -> Ops.t
+(** [f2f v fr to_] converts between a narrow float and {!Dtype.Float32}, [v]
+    being the bits of a float of type [fr], as the unsigned integer of its
     width:
     - widening to {!Dtype.Float32}, it is the value [v] encodes, subnormals
       included;
@@ -45,14 +45,13 @@ val f2f : ?sat:bool -> Ops.t -> Dtype.t -> Dtype.t -> Ops.t
       of [to_]'s width, of the value [v] encodes rounded to [to_]'s precision,
       to nearest with ties to even, into a subnormal below [to_]'s least normal.
       A value that rounds past [to_]'s greatest finite value, and an infinity,
-      is the infinity of a format that has one. A format without one holds it as
-      its NaN, unless [sat]: then it is the greatest finite value of the same
-      sign, in {!Dtype.Fp8e4m3} for an infinity too, and in an [fnuz] format for
-      a finite value only, an infinity staying its NaN.
+      is the infinity of a format that has one. In a format without one, it is
+      the greatest finite value of the same sign, but for an infinity in an
+      [fnuz] format, which is its NaN.
 
     A NaN stays a NaN, and a quiet one stays quiet; a NaN narrows to the NaN of
     its sign where the format has two; an [fnuz] format has one NaN, and no
-    negative zero. [sat] defaults to [true].
+    negative zero.
 
     Raises [Invalid_argument] unless one of [fr] and [to_] is {!Dtype.Float32}
     and the other a narrower float. *)

@@ -3,9 +3,7 @@ open Tolk
 
 (* Targets *)
 
-let target_of_string s =
-  require_ok ~pp:Format.pp_print_string (Helpers.Target.of_string s)
-
+let target_of_string = Kernel_calls.target_of_string
 let pp_target = Helpers.Target.pp
 
 (* The target of [device], with no other field: [device] is taken as it is. *)
