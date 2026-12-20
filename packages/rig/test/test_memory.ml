@@ -1890,32 +1890,35 @@ let chain_law (share, words) =
     ~msg:(Printf.sprintf "major cycles over %d results" chained)
     float_exact ~than:most_cycles (Float.of_int cycles)
 
-(* The laws above on one domain and on 16, each domain making buffers on a
-   software device of its own, below the bound and past it. A minor collection
-   stops every domain and empties every domain's young shares, so on 16 domains
-   a domain's dropped buffers return no later than on one, and its held results
-   are promoted no more often. N buffers of f bytes dropped young on each of d
-   domains bring at most [margin] d N f / 8B major cycles and one more under way
-   at the start. d chains of N results bring at most d N / floor(B/f) minor
-   collections, with the cycles' and the words' as on one domain; each promotes
-   at most one result a domain, so cycles stay within d times one chain's work
-   for the minor collections counted. One domain's dropped buffers hold at most
-   3 max(B,f) + max(B,f) + f. On several domains OCaml 5.5 may complete far
-   fewer cycles than the pace asks for, so the ceiling bounds the garbage, as
-   rig.mli states: at a multiple k of 2, a device that d = 1 domain allocates on
-   holds at most 3 (k max(B,f) + d f). At a ratio of 1 the bound is the device's
-   room over 150, at most 1 MiB under a budget of 150 MiB, below the floor of
-   the program's memory, 4 MiB at least, so that buffers past it stay small on
-   any host: three buffers never set it. B is the room at the device's peak over
-   150 for the collections, and 1 MiB for the bytes held. Each run starts from a
-   collection, and each domain makes 24 bounds of buffers in it, 8 under the
-   ceiling at 2, so that 16 domains hold at most 384 MiB and the ceiling at 50
-   never completes a cycle. *)
+(* The laws above on one domain and on one a core, up to 16, each domain making
+   buffers on a software device of its own, below the bound and past it. More
+   domains than cores make each stop-the-world pause wait for a descheduled
+   domain while the others spin. A minor collection stops every domain and
+   empties every domain's young shares, so on several domains a domain's dropped
+   buffers return no later than on one, and its held results are promoted no
+   more often. N buffers of f bytes dropped young on each of d domains bring at
+   most [margin] d N f / 8B major cycles and one more under way at the start. d
+   chains of N results bring at most d N / floor(B/f) minor collections, with
+   the cycles' and the words' as on one domain; each promotes at most one result
+   a domain, so cycles stay within d times one chain's work for the minor
+   collections counted. One domain's dropped buffers hold at most 3 max(B,f) +
+   max(B,f) + f. On several domains OCaml 5.5 may complete far fewer cycles than
+   the pace asks for, so the ceiling bounds the garbage, as rig.mli states: at a
+   multiple k of 2, a device that d = 1 domain allocates on holds at most 3 (k
+   max(B,f) + d f). At a ratio of 1 the bound is the device's room over 150, at
+   most 1 MiB under a budget of 150 MiB, below the floor of the program's
+   memory, 4 MiB at least, so that buffers past it stay small on any host: three
+   buffers never set it. B is the room at the device's peak over 150 for the
+   collections, and 1 MiB for the bytes held. Each run starts from a collection,
+   and each domain makes 24 bounds of buffers in it, 8 under the ceiling at 2,
+   so that up to 16 domains hold at most 384 MiB and the ceiling at 50 never
+   completes a cycle. *)
 let spread_budget = 150 * mib
+let spread_domains = Int.min 16 (Domain.recommended_domain_count ())
 
 let spread_devices =
   lazy
-    (Array.init 16 (fun i ->
+    (Array.init spread_domains (fun i ->
          let d =
            Result.get_ok (Rig.software (Printf.sprintf "memory:spread-%d" i))
          in
@@ -1932,7 +1935,7 @@ let spread_cases =
     Gen.(
       triple
         (int_range 0 (Array.length spread_shares - 1))
-        (of_list [ 1; 16 ])
+        (of_list [ 1; spread_domains ])
         (of_list [ 0; 2 * kib * kib ]))
 
 (* Runs [work d] for each of [ds] at once, the first on this domain and each
@@ -2001,14 +2004,14 @@ let spread_churn n calls d =
 (* The bound a device of the spread law paces by at [peak] bytes held. *)
 let spread_low peak = Float.of_int ((spread_budget - peak) / 150)
 
-(* Drains and frees the cache of each of the 16 spread devices after a
-   collection, in 4 rounds, since a chain of finalisers frees its memory a round
-   late, so that a run starts with no dropped buffer and none made since the
-   last cycle. A collected buffer's record waits on its device's list until a
-   call on that device moves its memory: left on the devices a run does not use
-   by the 16 domains of an earlier run, a few dozen records kept their pools and
-   the heap at 25 to 30 times its live words, and one domain's 12 buffers past
-   the bound ran 2 to 6 cycles, against 1 drained. *)
+(* Drains and frees the cache of each spread device after a collection, in 4
+   rounds, since a chain of finalisers frees its memory a round late, so that a
+   run starts with no dropped buffer and none made since the last cycle. A
+   collected buffer's record waits on its device's list until a call on that
+   device moves its memory: left on the devices a run does not use by the
+   domains of an earlier run, a few dozen records kept their pools and the heap
+   at 25 to 30 times its live words, and one domain's 12 buffers past the bound
+   ran 2 to 6 cycles, against 1 drained. *)
 let spread_settle () =
   for _ = 1 to 4 do
     Gc.full_major ();
@@ -2023,7 +2026,7 @@ let spread_law (share, domains, words) =
   let share = spread_shares.(share) in
   cover ~share:0.2 "below the bound" (share < 1.);
   cover ~share:0.2 "past the bound" (share >= 1.);
-  cover ~share:0.2 "on 16 domains" (domains = 16);
+  cover ~share:0.2 "on a domain a core" (domains = spread_domains);
   cover ~share:0.2 "beside a heap" (words > 0);
   let ds = Array.sub (Lazy.force spread_devices) 0 domains in
   let heap = Array.make words 0. in
@@ -2193,22 +2196,26 @@ let ceiling_law (k, domains, share, host) =
         (Rig.ceiling_cycles () > cycles));
   ignore (Sys.opaque_identity held)
 
-(* The ceiling under a stall, from rig.mli's statement. 16 domains beside this
-   one, which waits, make results of a MiB on one device, each keeping its
-   result until the next exists, and allocate almost no OCaml: the runtime sizes
-   the work a domain's buffers bring by its own small heap, and completes few
-   cycles. The ceiling then holds the device's dropped memory under
-   [ceiling_bound], the amount taken from the live memory the program holds: its
-   heap, what the device held before, and two results a domain. Under a stall a
-   cycle's garbage waits for a sweep; the amount counts only bytes a marking
-   found live, so the garbage the ceiling lets through does not raise it. k = 8
-   puts k times [custom_major_ratio] / 150 above one, where an amount that
-   counted that garbage would grow with it, and each case completes cycles for
-   the ceiling. The device is the host or a software device with no budget,
-   whose room no share caps. *)
+(* The ceiling under a stall, from rig.mli's statement. Beside this domain,
+   which waits, a domain a core but one, up to 16, makes results of a MiB on one
+   device, each keeping its result until the next exists, and allocates almost
+   no OCaml: the runtime sizes the work a domain's buffers bring by its own
+   small heap, and completes few cycles. More domains than cores make each
+   stop-the-world pause wait for a descheduled domain while the others spin. The
+   ceiling then holds the device's dropped memory under [ceiling_bound], the
+   amount taken from the live memory the program holds: its heap, what the
+   device held before, and two results a domain. Under a stall a cycle's garbage
+   waits for a sweep; the amount counts only bytes a marking found live, so the
+   garbage the ceiling lets through does not raise it. k = 4 puts k times
+   [custom_major_ratio] / 150 above one, 1.17 at the default ratio, where an
+   amount that counted that garbage would grow with it. With one stalled domain
+   other cycles can return the garbage before it reaches the ceiling; with 2 or
+   more each case completes cycles for the ceiling, so a host of fewer than 3
+   cores skips the law. The device is the host or a software device with no
+   budget, whose room no share caps. *)
 let stall_device = lazy (Result.get_ok (Rig.software "memory:stall"))
-let stall_k = 8
-let stall_domains = 16
+let stall_k = 4
+let stall_domains = Int.min 16 (Domain.recommended_domain_count () - 1)
 let stall_results = 200
 
 let stall_cases =
@@ -2219,6 +2226,7 @@ let stall_cases =
     Gen.bool
 
 let stall_law host =
+  if stall_domains < 2 then skip ~reason:"a stall needs 3 cores" ();
   cover ~share:0.3 "host buffers" host;
   let d = if host then Rig.host else Lazy.force stall_device in
   collect d;
@@ -2238,7 +2246,10 @@ let stall_law host =
   let held = 2 * stall_domains * mib in
   let amount = Float.max (Float.of_int mib) (pace_bound (base + held)) in
   let peak = Array.fold_left Int.max 0 peaks in
-  at_most ~msg:"bytes dropped on the device by 16 domains" float_exact
+  at_most
+    ~msg:
+      (Printf.sprintf "bytes dropped on the device by %d domains" stall_domains)
+    float_exact
     ~than:(ceiling_bound ~k:stall_k ~domains:stall_domains ~f:mib amount)
     (Float.of_int (peak - base - held))
 
@@ -3280,15 +3291,15 @@ let tests =
           ~count:8 chain_cases chain_law;
         prop
           "dropped buffers and chained results pace collections on one domain \
-           as on 16"
+           as on one a core"
           ~count:8 spread_cases spread_law;
         prop
           "a device's dropped buffers stay under three ceilings on one or two \
            domains"
           ~count:64 ceiling_cases ceiling_law;
         prop
-          "dropped buffers of 16 stalled domains stay under three ceilings of \
-           the live memory"
+          "dropped buffers of stalled domains stay under three ceilings of the \
+           live memory"
           ~count:6 stall_cases stall_law;
         test
           "an allocation past the ceiling waits for no other domain's finaliser"
