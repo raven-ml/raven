@@ -36,6 +36,15 @@ let computes_vectors k =
       && contains "str     q" s)
     s
 
+let keeps_rows k =
+  satisfies ~claim:"multiplies vectors of a row, their lanes in order" string
+    (fun s ->
+      contains "fmul    v" s
+      && List.for_all
+           (fun shuffle -> not (contains shuffle s))
+           [ "zip"; "uzp"; "trn"; "ext"; "ins "; "tbl" ])
+    (listing (compile k.sink))
+
 let combines_vectors k =
   satisfies ~claim:"combines 16 bytes" string
     (fun s -> contains "smax    v" s || contains "add     v" s)
@@ -157,6 +166,10 @@ let () =
              rows_plus_column Float32 64 1027;
            ]
            computes_vectors;
+         cases "a vector holds lanes a store writes at consecutive addresses"
+           ~id:(fun k -> k.name)
+           [ spaced_rows Float32 32; spaced_rows Float32 128 ]
+           keeps_rows;
          cases "a reduction of any length combines vectors"
            ~id:(fun k -> k.name)
            [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]

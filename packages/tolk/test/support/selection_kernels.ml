@@ -1276,8 +1276,26 @@ let by_joined_conditions rows =
     sizes = [ (1, Dtype.Int32, size); (2, Bool, size); (3, Int16, size) ];
   }
 
+(* [rows] rows of 8 products, the rows of a factor and of the result apart. *)
+let spaced_rows dt rows =
+  let i = range rows and j = range ~axis:1 8 in
+  let of_row n = Ops.O.((i * Ops.int n) + j) in
+  let product =
+    Ops.mul
+      (at (buffer 1 (rows * 32) dt) (of_row 32))
+      (at (buffer 2 (rows * 8) dt) (of_row 8))
+  in
+  let out = at (buffer 0 (rows * 16) dt) (of_row 16) in
+  {
+    name = Format.asprintf "%d spaced rows of 8 %a" rows Dtype.pp dt;
+    sink =
+      unoptimized "spaced_rows" [ Ops.end_ (Ops.store out product) [ i; j ] ];
+    sizes = [ (1, dt, rows * 32); (2, dt, rows * 8) ];
+  }
+
 let chosen =
   total ~n:300 Add Float32 :: total ~n:1300 Add Float64
+  :: spaced_rows Float32 32 :: spaced_rows Int32 6
   :: List.concat_map
        (fun n ->
          [

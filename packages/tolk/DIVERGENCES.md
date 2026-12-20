@@ -12033,7 +12033,21 @@ follows it, a shrink of several axes included, which neither proves per axis.
   unrolled them. The greatest of 201 values took 21 times its time.
   `x86/most_201` in `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Postrange suite, `cut_reduce keeps the kernel's writes`; the
-  X86 selection suite, `a reduction of any length combines vectors`.
+  X86, Arm64 and Riscv64 selection suites, `a reduction of any length combines
+  vectors`.
+
+## D573. Where instructions are selected, a vector holds lanes stored together
+
+- **tinygrad:** `codegen/__init__.py` `build_range_map`, which orders the vector
+  axes as the kernel's ranges first stand in it.
+- **tolk:** `Codegen.blocked_sums` (`build_range_map`).
+- **Differs:** in a kernel without a reduce, an axis whose lanes a store writes at
+  consecutive addresses comes last.
+- **Reason:** (d): Clang moves a permutation of every operand and of the result out
+  of a computation, and nothing does after selection. `x86/complex_rows`
+  in `bench/bench_tolk.ml` measures it: 1.2 times as long in tinygrad's order.
+- **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a vector holds
+  lanes a store writes at consecutive addresses`.
 
 ## D579. A bound in a loop of no trips is within any axis
 

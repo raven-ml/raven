@@ -69,6 +69,15 @@ let computes_vectors k =
       && contains "vse" s)
     s
 
+let keeps_rows k =
+  satisfies ~claim:"multiplies whole rows, their lanes in order" string
+    (fun s ->
+      contains "vfmul.vv" s
+      && List.for_all
+           (fun shuffle -> not (contains shuffle s))
+           [ "vslide"; "vrgather"; "vcompress" ])
+    (listing (compile k.sink))
+
 let combines_vectors k =
   satisfies ~claim:"combines lanes of 256 bits" string
     (fun s ->
@@ -188,6 +197,10 @@ let () =
              rows_plus_column Float32 64 1027;
            ]
            computes_vectors;
+         cases "a vector holds lanes a store writes at consecutive addresses"
+           ~id:(fun k -> k.name)
+           [ spaced_rows Float32 32; spaced_rows Float32 128 ]
+           keeps_rows;
          cases "a reduction of any length combines vectors"
            ~id:(fun k -> k.name)
            [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]

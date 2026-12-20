@@ -47,14 +47,33 @@ let pm_number_params =
 
 (* Expanding vector axes *)
 
-(* The position of each vector axis in the shapes the expander gives. *)
-let build_range_map sink =
+(* The position of each vector axis in the shapes the expander gives. Where
+   instructions are selected, an axis whose lanes a store writes at consecutive
+   addresses comes last in a kernel without a reduce: a vector then holds the
+   lanes of one access, which a C compiler finds in any order. A reduce may read
+   its operands along another axis. *)
+let build_range_map (ren : Renderer.t) sink =
+  let nodes = toposort ~calls:Skip sink in
+  let lanes =
+    List.filter (fun x -> is Op.Range x && axis_type x = Axis_type.Upcast) nodes
+  in
+  let writes_by r u =
+    is Op.Store u
+    && is Op.Index (nth u 0)
+    && List.exists
+         (fun i -> List.memq r (split_uop i Op.Add))
+         (List.tl (src (nth u 0)))
+  in
+  let consecutive r =
+    Renderer.selects ren
+    && (not (List.exists (is Op.Reduce) nodes))
+    && List.exists (writes_by r) nodes
+  in
+  let inner, outer = List.partition consecutive lanes in
   let ctx = Hashtbl.create 8 in
-  List.iter
-    (fun x ->
-      if is Op.Range x && axis_type x = Axis_type.Upcast then
-        Hashtbl.replace ctx (axis_type x, axis_id x) (Hashtbl.length ctx))
-    (toposort ~calls:Skip sink);
+  List.iteri
+    (fun i x -> Hashtbl.replace ctx (axis_type x, axis_id x) i)
+    (outer @ inner);
   ctx
 
 let expand_reduce r =
@@ -754,7 +773,7 @@ let blocked_sums ?(optimize = true) ?beam ?samples ast ren =
   in
   Stage.check_frame ren sink;
   let sink = Uniform_gates.lift (Simplify.optimized sink) in
-  let sink = rewrite (build_range_map sink) expander sink in
+  let sink = rewrite (build_range_map ren sink) expander sink in
   Chains.nest ren sink
 
 let unblocked = Chains.unblocked
