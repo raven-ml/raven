@@ -104,9 +104,9 @@ type code = {
 type row = (operand, code) Listing.row
 (** The type for rows. *)
 
-val rows : row list
-(** [rows] is every row on registers, and those that only read or write memory.
-*)
+val rows : unit -> row list
+(** [rows ()] is every row on registers, and those that only read or write
+    memory. *)
 
 val on_memory : row -> row option
 (** [on_memory row] is [row] with memory in place of the register that

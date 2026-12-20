@@ -6,7 +6,7 @@ open Tolk
 let rows =
   List.concat_map
     (fun row -> row :: Option.to_list (X86.on_memory row))
-    X86.rows
+    (X86.rows ())
 
 (* A register for each place of an operand, so that two exchanged show. *)
 let number i = List.nth [ 1; 2; 3; 6 ] i

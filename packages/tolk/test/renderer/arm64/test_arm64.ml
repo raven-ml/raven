@@ -99,7 +99,7 @@ let edges _ = function
 
 let arm64 : _ Encodings.t =
   {
-    rows = Arm64.rows;
+    rows = Arm64.rows ();
     print = Arm64.print;
     assemble = Arm64.assemble;
     label = (fun l -> Arm64.Label l);
@@ -120,7 +120,7 @@ let shape (row : Arm64.row) =
 let amx_rows, named =
   List.partition
     (fun (r : Arm64.row) -> String.starts_with ~prefix:"amx." r.mnemonic)
-    Arm64.rows
+    (Arm64.rows ())
 
 let lines = Encodings.lines { arm64 with rows = named } ~shape
 

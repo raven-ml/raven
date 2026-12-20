@@ -73,7 +73,7 @@ let selects_every_row () =
   List.iter
     (fun prg -> List.iter note (Ops.src (Ops.nth prg 1)))
     (Lazy.force programs);
-  let names = List.map (fun (row : X86.row) -> row.name) X86.rows in
+  let names = List.map (fun (row : X86.row) -> row.name) (X86.rows ()) in
   equal (list string) []
     (List.filter (fun n -> not (Hashtbl.mem selected n)) names)
 

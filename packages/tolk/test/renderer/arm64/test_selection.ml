@@ -89,7 +89,7 @@ let selects_every_row () =
     List.mem row.mnemonic unselected
     || String.starts_with ~prefix:"amx" row.mnemonic
   in
-  let rows = List.filter (fun row -> not (is_stated row)) Arm64.rows in
+  let rows = List.filter (fun row -> not (is_stated row)) (Arm64.rows ()) in
   equal (list string) []
     (List.filter_map
        (fun (row : Arm64.row) ->

@@ -75,8 +75,8 @@ type operand =
 type row = (operand, int) Listing.row
 (** The type for rows. A row's code is its word without its operands. *)
 
-val rows : row list
-(** [rows] is every row. *)
+val rows : unit -> row list
+(** [rows ()] is every row. *)
 
 (** {1:listings Listings}
 
