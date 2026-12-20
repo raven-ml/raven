@@ -811,6 +811,14 @@ let booleans =
           ("maximum", Ops.maximum cond other, Ops.O.(cond lor other));
         ]
         folds;
+      (let lanes = Shape.param ~shape:[ Int 4 ] 0 Dtype.Bool in
+       let wide v = Shape.expand (Ops.bool v) [ Int 4 ] in
+       cases "a boolean that folds to its constant keeps its shape" ~id
+         [
+           ("land false", Ops.O.(lanes land Ops.bool false), wide false);
+           ("lor true", Ops.O.(lanes lor Ops.bool true), wide true);
+         ]
+         folds);
     ]
 
 (* [round_trips mid word] is the claim that the bitcast of [word] to the float

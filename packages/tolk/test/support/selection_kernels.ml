@@ -510,6 +510,27 @@ let gated dt ~lanes =
     sizes = [ (1, dt, 17); (2, dt, 17) ];
   }
 
+(* 1 where the element's place is 100 and [x] is below -1, elsewhere the element
+   of [y], with the optimisations the host chooses. No place is 100, so the
+   condition, the negation of [place <> 100], folds to false in lanes. *)
+let decided =
+  let n = 31 in
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let x = at (buffer 1 n Float32) i and y = at (buffer 2 n Int16) i in
+  let apart = Ops.v Cmpne ~src:[ Ops.cast i Int64; Ops.int ~dtype:Int64 100 ] in
+  let at_100 = Ops.logical_not apart in
+  let gate = Ops.O.(at_100 land (x < Ops.float ~dtype:Float32 (-1.))) in
+  let one = Shape.const_like y (`Int Bigint.one) in
+  let store = Ops.store (at (buffer 0 n Int16) i) (Ops.where gate one y) in
+  {
+    name = "a condition that folds";
+    sink =
+      Ops.sink
+        ~kernel:(Ops.kernel_info ~name:"decided" ())
+        [ Ops.end_ store [ i ] ];
+    sizes = [ (1, Float32, n); (2, Int16, n) ];
+  }
+
 (* Each element of a column, written over with twice its value or, if the order
    is stated, with 7 after it was read, and the value read spread over a row of
    8. *)
@@ -849,6 +870,7 @@ let kernels =
         (fun dt -> [ gated dt ~lanes:1; gated dt ~lanes:8 ])
         Dtype.[ Uint8; Int32; Float16; Float32; Float64 ];
       List.map constant every;
+      [ decided ];
       List.concat_map
         (fun dt -> [ spread dt ~stated:false; spread dt ~stated:true ])
         Dtype.[ Float32; Float16; Float64; Int32; Uint8 ];

@@ -12005,14 +12005,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
   suite (`test/renderer/riscv64/test_selection.ml`), whose listings every host
   checks, with the lanes set on each path to each instruction.
 
-## D645. A selection that folds keeps its shape
+## D645. A selection or a boolean that folds keeps its shape
 
 - **tinygrad:** `uop/symbolic.py` `symbolic_simple`, where a selection between
-  equal values is that value, and one by a constant the branch it picks.
+  equal values is that value, one by a constant the branch it picks, and
+  `x & c` or `x | c` the constant `c` where it decides.
 - **tolk:** `Shape.symbolic_simple` (`as_selected`).
-- **Differs:** a value that lacks lanes the selection has is expanded to its
-  shape, so that a sum over those lanes still adds each of them.
+- **Differs:** a value that lacks lanes the selection or the boolean operation
+  has is expanded to its shape, so that a sum over those lanes still adds each
+  of them, and a reshape of them still has them.
 - **Reason:** (e): where only the condition or the other branch indexed by an
-  expanded axis, such a sum was wrong, or its kernel refused.
-- **Pinned by:** the Shape suite, `a selection that folds keeps its shape`, and
-  the Selection suite, `a sum selected by a load of no element`.
+  expanded axis, such a sum was wrong, or its kernel refused; a condition that
+  folded to its constant in lanes refused (`cannot reshape () to (16, 1)`).
+- **Pinned by:** the Shape suite, `a selection that folds keeps its shape` and
+  `a boolean that folds to its constant keeps its shape`, and the Selection
+  suite, `a sum selected by a load of no element` and `a condition that
+  folds`.

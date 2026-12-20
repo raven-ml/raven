@@ -228,6 +228,10 @@ covers files.
 
 ### Tolk (new)
 
+- A kernel whose condition folds to `false` or `true` where it has lanes, as
+  the negation of a comparison that holds nowhere, compiles: the constant keeps
+  the lanes, where a reshape of them refused it with "cannot reshape".
+
 Compile array programs into kernels for CPUs and GPUs.
 
 In alpha3 we removed rune's JIT and its LLVM and Metal backends, to bring them

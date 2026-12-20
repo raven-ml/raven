@@ -2130,8 +2130,8 @@ let pm_data_invalid =
             Some (match src x with _ :: alt :: _ -> alt | _ -> const_v x zero));
       ])
 
-(* [u] in the shape of the selection [w] that it is the value of. Before the
-   operands of an operation are broadcast, the condition or the other branch may
+(* [u] in the shape of [w], a selection or a boolean operation that [u] is the
+   value of. Before the operands of an operation are broadcast, the others may
    have lanes that [u] lacks. *)
 let as_selected w u =
   if equal_shape (shape u) (shape w) then u else expand u (shape w)
@@ -2223,14 +2223,20 @@ let symbolic_simple =
             (* Variations of [x % c + (x // c) * c = x]. *)
             rule (Upat.op Op.Add ~dtype:[ Dtype.Weak_int ] ~name:"x") (fun m ->
                 fold_add_divmod_recombine (m "x"));
+            (* A constant that decides takes the lanes of what it decides. *)
             rule
-              Upat.(var ~dtype:boolean "x" land cvar "c")
+              Upat.(named "b" (var ~dtype:boolean "x" land cvar "c"))
               (fun m ->
-                Some (if Value.to_bool (num (m "c")) then m "x" else m "c"));
+                Some
+                  (if Value.to_bool (num (m "c")) then m "x"
+                   else as_selected (m "b") (m "c")));
             rule
-              Upat.(var ~dtype:boolean "x" lor cvar "c")
+              Upat.(named "b" (var ~dtype:boolean "x" lor cvar "c"))
               (fun m ->
-                Some (if Value.to_bool (num (m "c")) then m "c" else m "x"));
+                Some
+                  (if Value.to_bool (num (m "c")) then
+                     as_selected (m "b") (m "c")
+                   else m "x"));
             rule
               Upat.(
                 eq (var ~dtype:boolean "x") (const ~dtype:boolean (`Bool true)))
