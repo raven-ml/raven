@@ -314,8 +314,9 @@ let host =
    than there are registers, random bits, which rotate and multiply integers,
    whether any integer is -1, whose lanes are combined last, values gathered or
    NaN, by a flag that no loop changes, weights decoded from bytes, divisions by
-   a constant, the greatest of values no vector divides, and lanes in an order
-   of their own. *)
+   a constant, the greatest of values no vector divides, lanes in an order of
+   their own, the least of integers, divisions by a power of two, and a block
+   longer than a processor holds at once. *)
 let instruction_kernels =
   [
     "matmul";
@@ -341,6 +342,9 @@ let instruction_kernels =
     "masked_take";
     "zeros_10000";
     "loop_of_rows";
+    "median_5";
+    "eighths";
+    "sin_wide";
   ]
 
 let x86 =
