@@ -209,12 +209,6 @@ val subset_examples : t list
 (** [subset_examples] are {!subsets_law}'s cases in float32: dense keys, which
     attention's own kernels differentiate on a GPU, and paged ones. *)
 
-val sizes : (module Nx.Devices) -> Nx.Dtype.any -> unit
-(** [sizes s dt] checks that the kernels of attention's own that {!grad_law}
-    compiles on [s]'s devices for [dt], keys and values of [256] dimensions
-    each, list as many loads, stores and matrix products each as with either or
-    both of [1024]: a kernel's code is bounded by its tiles. *)
-
 val uncopied :
   ?dims:int -> (module Nx.Devices) -> grad:bool -> Nx.Dtype.any -> unit
 (** [uncopied ~dims s ~grad dt] checks that a compiled call of attention over

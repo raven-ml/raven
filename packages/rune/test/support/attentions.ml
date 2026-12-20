@@ -1422,43 +1422,6 @@ let members ks =
 
 let names ks = List.map (fun (n, _, _) -> n) (members ks)
 
-(* The loads, stores and matrix products of each kernel of attention's own, by
-   name, that [f ()] compiles, as its instructions list them. The instructions
-   of index arithmetic are left out: how many a product of indices takes depends
-   on the range of its values. *)
-let kernel_sizes f =
-  let (), ks = Tolk.Compile.kernels f in
-  let counted u = List.mem (Tolk.Ops.op u) Tolk.Op.[ Load; Store; Wmma ] in
-  List.sort compare
-    (List.filter_map
-       (fun (name, sink, renderer) ->
-         if not (String.starts_with ~prefix:"attention" name) then None
-         else
-           let p = Tolk.Codegen.linearize sink renderer in
-           let instructions = Tolk.Ops.src (Tolk.Ops.nth p 1) in
-           Some (name, List.length (List.filter counted instructions)))
-       (members ks))
-
-let sizes s dtype =
-  let at (dk, dv) =
-    let c = { (List.hd (heads [ dtype ])) with dk; dv; tq = 40; tk = 40 } in
-    let run () = grad_law ~composed:true s ~vmap:false c in
-    (Printf.sprintf "dk %d dv %d" dk dv, kernel_sizes run)
-  in
-  let first = at (256, 256) in
-  at_least ~msg:"attention's kernels" Testable.int ~than:1
-    (List.length (snd first));
-  List.iter
-    (fun (dk, dv) ->
-      let name, ks = at (dk, dv) in
-      equal
-        ~msg:
-          (Printf.sprintf "kernels' loads, stores and products at %s against %s"
-             name (fst first))
-        Testable.(list (pair string int))
-        (snd first) ks)
-    [ (1024, 256); (256, 1024); (1024, 1024) ]
-
 (* Results as their kernels wrote them
 
    rune.mli: a result that a kernel of its own computes lies in the storage
