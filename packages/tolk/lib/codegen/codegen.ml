@@ -45,6 +45,12 @@ let pm_number_params =
             | _ -> None);
       ])
 
+(* In a kernel nothing waits on what a store that writes nothing read. *)
+let sym = Symbolic.pm_idle_stores ++ Symbolic.sym
+
+let pm_clean_up_sink =
+  Symbolic.pm_idle_stores ++ Symbolic.pm_clean_up_group_sink
+
 (* Expanding vector axes *)
 
 (* The position of each vector axis in the shapes the expander gives. Where
@@ -497,7 +503,7 @@ let pm_reduce_local =
         rule (Upat.op Op.Sink ~name:"sink") (fun m ->
             merge_reduce_ends (m "sink"));
       ])
-  ++ lift Symbolic.pm_clean_up_group_sink
+  ++ lift pm_clean_up_sink
 
 (* Loads and local buffers *)
 
@@ -739,7 +745,7 @@ let simplified sink =
        (rows ++ Simplify.pm_split_ranges ++ lift Simplify.pm_flatten_range)
   (* symbolic (NOTE: this is a requirement for pm_simplify_ranges to be
      correct) *)
-  |> rewrite () (Symbolic.sym ++ Simplify.pm_flatten_range)
+  |> rewrite () (sym ++ Simplify.pm_flatten_range)
   |> rewrite (Tbl.create 8)
        (lift Simplify.pm_flatten_range ++ Simplify.pm_simplify_ranges)
 
@@ -825,6 +831,8 @@ let decomposed (ren : Renderer.t) sink =
               lift ren.extra_matcher;
               lift Vectors.pm_constants;
               lift Linearizer.pm_split_ends;
+              (* a store's gate may fold here *)
+              lift pm_clean_up_sink;
             ]))
 
 let check_program sink =
@@ -874,8 +882,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
               lift Coalesce.indexing_simplify;
             ])
     (* some coalescing misses without this *)
-    |> rewrite ()
-         (concat [ Symbolic.sym; Coalesce.pm_drop_outside; pm_bool_storage ])
+    |> rewrite () (concat [ sym; Coalesce.pm_drop_outside; pm_bool_storage ])
   in
   (* do memory coalescing (late) *)
   let sink =
@@ -887,10 +894,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
     (* commit widths minted in this fixpoint before lowering inspects INDEX
        shapes *)
     |> rewrite ()
-         (concat
-            [
-              Symbolic.sym; Coalesce.indexing_simplify; Uop_weak.pm_commit_weak;
-            ])
+         (concat [ sym; Coalesce.indexing_simplify; Uop_weak.pm_commit_weak ])
     (* the boundary: required compute dtypes settle here; derivable const edges
        may stay bare *)
     (* NOTE: we need indexing_simplify to remove the cast to long using the

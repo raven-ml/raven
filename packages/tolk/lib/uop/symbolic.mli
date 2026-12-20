@@ -63,6 +63,16 @@ val pm_move_where_on_load : (unit, Ops.t) Ops.Pattern_matcher.t
     be a positive zero of the value's type ({!Dtype.is_pos_zero}). A selection
     of [-0.] moves only for a type without a negative zero. *)
 
+val pm_idle_stores : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_idle_stores] has each sink, {!Op.End} and {!Op.After} that follows a
+    store of a kernel that writes nothing, which folds to an {!Op.After} of a
+    no-op, follow the effects before that store instead. What the store read,
+    nothing reads, and in a loop it would leave the loop open. An {!Op.End} of
+    nothing is a no-op, and an {!Op.After} of nothing its value.
+
+    In a schedule, where such a store has read a state, what follows it must
+    wait for the state. *)
+
 val pm_clean_up_group_sink : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_clean_up_group_sink] splices into each sink the sources of its
     {!Op.Noop}, {!Op.Stack}, {!Op.Sink} and {!Op.After} sources. *)

@@ -535,6 +535,35 @@ let clean_up_group_sink =
           equal uop nested (rewrite nested));
     ]
 
+let idle_stores =
+  let rewrite = rewrite Symbolic.pm_idle_stores in
+  let out = Shape.placeholder ~slot:1 [ 8 ] Dtype.Float32 in
+  let i = Ops.range (Int 8) [ 0 ] in
+  let store = Ops.store (Ops.index out [ i ]) f in
+  let idle srcs = raw After (Ops.v Op.Noop :: srcs) in
+  let read = Ops.load (Ops.index out [ i ]) [] in
+  let stored = Ops.load (Ops.index (Ops.after out [ store ]) [ i ]) [] in
+  let last = Ops.store (Ops.index out [ Ops.int 1 ]) f in
+  group "pm_idle_stores"
+    [
+      test "nothing follows what a store that writes nothing read" (fun () ->
+          equal uop (raw Sink [ last ])
+            (rewrite (raw Sink [ idle [ read ]; last ]));
+          equal uop f (rewrite (Ops.after f [ idle [ read; i ] ]));
+          equal uop (Ops.v Op.Noop) (rewrite (Ops.end_ (idle [ read ]) [ i ])));
+      test "the effects before one are followed" (fun () ->
+          equal uop
+            (raw Sink [ store; last ])
+            (rewrite (raw Sink [ idle [ stored; i ]; last ]));
+          equal uop (Ops.after f [ store ])
+            (rewrite (Ops.after f [ idle [ stored ] ]));
+          equal uop (Ops.end_ store [ i ])
+            (rewrite (Ops.end_ (idle [ stored ]) [ i ])));
+      test "a loop starts after what it names" (fun () ->
+          let loop = Ops.range ~dtype:Void (Sym (idle [ read ])) [ 1 ] in
+          equal uop loop (rewrite loop));
+    ]
+
 (* sym *)
 
 (* The power of constants by an exponent of any size, as
@@ -1225,5 +1254,6 @@ let () =
          drop_and_clauses;
          move_where_on_load;
          clean_up_group_sink;
+         idle_stores;
          sym_group;
        ])

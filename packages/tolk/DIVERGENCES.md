@@ -10330,15 +10330,12 @@ D466.
   read.
 - **Differs:** the types a CUDA or HIP kernel declares are its values' and
   each parameter's and buffer's element type, as one lane, whether or not
-  the kernel reads or writes it. A store whose index no thread reaches is
-  dropped and its parameter stays in the signature, where tinygrad then
-  writes a type it never declared. A kernel whose parameters' types are
-  among its values' writes tinygrad's source.
-- **Reason:** (b). rune's compiled gradient of an `Nx.attention` over values
-  of no column on CUDA runs `attention_combine` with its `o` of no column:
-  its store to `o` is dropped and its `nv_bfloat16*` parameter stays, which
-  NVRTC rejects (`attribute "__global__" does not apply here`) without
-  `cuda_bf16.h`.
+  the kernel reads or writes it. tinygrad writes a type it never declared
+  for a parameter that a kernel only hands to a function it calls, or
+  whose store no thread reaches (D577). A kernel whose parameters' types
+  are among its values' writes tinygrad's source.
+- **Reason:** (e). NVRTC rejects a signature whose `nv_bfloat16*` it has no
+  declaration of (`attribute "__global__" does not apply here`).
 - **Pinned by:** the Cstyle suite's `render › declares the type of a
   parameter the kernel never reads or writes` (CUDA's 16-bit and 8-bit
   floats, HIP's `half`) and `› a CUDA kernel with a parameter it never reads
@@ -12103,6 +12100,37 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a loop that only
   stores takes vectors`; the Selection suite, the kernels named `loops of rows
   of …`.
+
+## D577. In a kernel, nothing waits on what a store that writes nothing read
+
+- **tinygrad:** `uop/symbolic.py`, where a store to no place becomes an `AFTER`
+  of a `NOOP` that waits on its sources, and an `AFTER` or a `SINK` of that takes
+  over the sources; `pm_clean_up_group_sink` in `codegen/__init__.py`'s passes.
+- **tolk:** `Symbolic.pm_idle_stores`, with each `Symbolic.sym` of `Codegen`
+  and `Simplify.optimized`, with `Symbolic.pm_clean_up_group_sink`, and in the
+  last rewrite of a kernel, where the gate of a store can still fold.
+- **Differs:** a sink, an end or an `AFTER` that follows such a store follows the
+  effects before it alone, and its loads, its address and its loops go. In a
+  schedule, where such a store has read a state, what follows waits on it as in
+  tinygrad.
+- **Reason:** (e): a sink that took over a load or an address of a loop's trip
+  left the loop open, and the kernel was refused.
+- **Pinned by:** the Symbolic suite, `pm_idle_stores`; the Selection suite,
+  the kernels named `… stored nowhere`, `… stored outside` and `… kept`; the
+  Codegen suite's `conv_clang` and `conv_big_clang`, whose padding's loads go.
+
+## D578. An access at no place is dropped through a shrink too
+
+- **tinygrad:** `uop/symbolic.py` `pm_data_invalid`, which folds a load and a
+  store whose `INDEX` is invalid.
+- **tolk:** `Shape.pm_data_invalid`.
+- **Differs:** so is one through a `SHRINK` at an invalid place, whose load is 0
+  in each lane.
+- **Reason:** (e): memory coalescing addresses several lanes by a `SHRINK`. Where
+  its gate folded to false after that, the place was rendered, and the kernel
+  refused.
+- **Pinned by:** the Selection suite, the kernels named `… constants of …
+  stored nowhere`.
 
 ## D579. A bound in a loop of no trips is within any axis
 

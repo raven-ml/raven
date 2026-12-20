@@ -2060,6 +2060,14 @@ let lift_reduce_gate red cond x i =
 
 let unary_or_cast = Op.Set.union Op.Set.unary (ops [ Op.Cast; Op.Bitcast ])
 
+(* Where an access reaches nothing: an invalid index, or, where lanes have
+   merged, a shrink at one. *)
+let nowhere =
+  Upat.v
+    ~op:(ops [ Op.Index; Op.Shrink ])
+    ~src:[ Upat.wild; invalid_pat ] ~allow_any_len:true ()
+  |> Upat.or_casted
+
 let pm_data_invalid =
   pm (fun () ->
       [
@@ -2152,24 +2160,15 @@ let pm_data_invalid =
           (Upat.op Op.Store ~name:"x" ~src:[ Upat.wild; invalid_pat ])
           (fun m -> Some (after (v Op.Noop) (src (m "x"))));
         rule
-          (Upat.op Op.Store ~name:"x"
-             ~src:
-               [
-                 Upat.or_casted
-                   (Upat.index ~allow_any_len:true Upat.wild [ invalid_pat ]);
-                 Upat.wild;
-               ])
+          (Upat.op Op.Store ~name:"x" ~src:[ nowhere; Upat.wild ])
           (fun m -> Some (after (v Op.Noop) (src (m "x"))));
-        rule
-          (Upat.op Op.Load ~allow_any_len:true ~name:"x"
-             ~src:
-               [
-                 Upat.or_casted
-                   (Upat.index ~allow_any_len:true Upat.wild [ invalid_pat ]);
-               ])
+        rule (Upat.op Op.Load ~allow_any_len:true ~name:"x" ~src:[ nowhere ])
           (fun m ->
             let x = m "x" in
-            Some (match src x with _ :: alt :: _ -> alt | _ -> const_v x zero));
+            Some
+              (match src x with
+              | _ :: alt :: _ -> alt
+              | _ -> vconst_like x (`Int Bigint.zero)));
       ])
 
 let in_shape_of w u =

@@ -449,30 +449,17 @@ let keeps_no_state (a, b) =
 
 (* Parameters' types
 
-   A kernel names each parameter's type in its signature, read or not, so its
-   source declares that type. A store at an index never valid is dropped and its
-   parameter stays: over 64 indices, slot 0 takes a value of [dt] where the
-   index is negative, and slot 1 a float32 at each. NVRTC reads an undeclared
-   type first in a signature as a variable's, and rejects the kernel ([attribute
-   "__global__" does not apply here]). *)
+   A kernel that names a parameter of [dt] and neither reads nor writes it, as
+   one that only hands it to a function it calls: its source declares that type.
+   NVRTC reads an undeclared type first in a signature as a variable's, and
+   rejects the kernel ([attribute "__global__" does not apply here]). *)
 let unwritten dt =
-  let open Ops.O in
   let i = Ops.range ~axis_type:Global (Int 64) [ 0 ] in
-  let at slot dt i = Ops.index (Shape.param ~shape:[ Int 64 ] slot dt) [ i ] in
-  let one = Ops.float ~dtype:Float32 1. in
+  let param slot dt = Shape.param ~shape:[ Int 64 ] slot dt in
+  let out = Ops.index (param 1 Float32) [ i ] in
   Ops.sink
     ~kernel:(Ops.kernel_info ~name:"unwritten" ~opts_to_apply:[] ())
-    [
-      Ops.end_
-        (Ops.group
-           [
-             Ops.store
-               (at 0 dt (Ops.where (i < int 0) i Ops.invalid))
-               (Ops.cast one dt);
-             Ops.store (at 1 Float32 i) one;
-           ])
-        [ i ];
-    ]
+    [ param 0 dt; Ops.end_ (Ops.store out (Ops.float ~dtype:Float32 1.)) [ i ] ]
 
 let unwritten_source (r : Renderer.t) dt =
   let p = Codegen.linearize (unwritten dt) r in

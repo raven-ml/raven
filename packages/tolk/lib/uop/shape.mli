@@ -742,9 +742,10 @@ val invalid_gate : Ops.Upat.t
 val pm_data_invalid : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_data_invalid] keeps each gate outermost: an operation on a gated value
     moves inside its gate, an operation other than a comparison on
-    {!Ops.invalid} is invalid, a load through an invalid index reads its
-    alternative, or 0, and a store through one, or of {!Ops.invalid}, writes
-    nothing. {!symbolic_simple} runs it before its other rules. *)
+    {!Ops.invalid} is invalid, a load through an index or a shrink at an invalid
+    place reads its alternative, or 0, and a store through one, or of
+    {!Ops.invalid}, writes nothing. {!symbolic_simple} runs it before its other
+    rules. *)
 
 val fits : Ops.t -> Dtype.value -> bool
 (** [fits x v] is [true] unless [x] is of a signed integer type that does not

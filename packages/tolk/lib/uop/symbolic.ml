@@ -292,6 +292,48 @@ let pm_simplify_valid =
             gated_given_valid (m "cond") (m "x") (m "i"));
       ])
 
+(* The effects that [u] is or waits for, the last of each chain. *)
+let effects u =
+  let silent = Op.Set.of_list [ Op.Range; Op.Noop; Op.After ] in
+  let seen = Tbl.create 16 and found = ref [] in
+  let rec visit u =
+    if not (Tbl.mem seen u) then begin
+      Tbl.replace seen u ();
+      let is_effect =
+        Dtype.equal (dtype u) Dtype.Void && not (Op.Set.mem (op u) silent)
+      in
+      if is_effect then found := u :: !found
+      else List.iter visit (src_without_body u)
+    end
+  in
+  visit u;
+  List.rev !found
+
+(* What runs before a store that writes nothing, or else [y]. *)
+let before_idle y =
+  if op y = Op.Noop then []
+  else if op y <> Op.After || op (nth y 0) <> Op.Noop then [ y ]
+  else match effects y with [] -> [] | es -> [ group es ]
+
+let pm_idle_stores =
+  let x = Upat.v ~op:(Op.Set.of_list [ Op.Sink; Op.End; Op.After ]) ~name:"x" in
+  pm (fun () ->
+      [
+        rule (x ()) (fun m ->
+            let x = m "x" in
+            let first, rest =
+              if op x = Op.After then ([ nth x 0 ], List.tl (src x))
+              else ([], src x)
+            in
+            let srcs = first @ List.concat_map before_idle rest in
+            if List.equal ( == ) srcs (src x) then None
+            else
+              match (op x, srcs) with
+              | Op.After, [ y ] -> Some y
+              | Op.End, e :: _ when op e = Op.Range -> Some (v Op.Noop)
+              | _ -> Some (replace x ~src:srcs));
+      ])
+
 (* A sink takes the sources of these sources in their place. *)
 let sink_like = Op.Set.of_list [ Op.Noop; Op.Stack; Op.Sink; Op.After ]
 
