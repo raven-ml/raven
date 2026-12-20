@@ -332,17 +332,19 @@ let readied =
         test "a gated load reads nothing where its gate fails" (fun () ->
             values "values" [ 0; 1; 0; 0 ] gated_load;
             buffers "a slot for the alternative"
-              [ (Local, 1) ]
+              [ (Private, 1) ]
               (lowered gated_load));
         test "a gated store writes nothing where its gate fails" (fun () ->
             values "values" [ 5; 5; 5 ] gated_store;
-            buffers "a slot to write over" [ (Local, 1) ] (lowered gated_store));
+            buffers "a slot to write over"
+              [ (Private, 1) ]
+              (lowered gated_store));
         test "a gated access of a register selects its value" (fun () ->
             values "read" [ 3; 3 ] (gated_registers 3);
             values "not read" [ 3; 0 ] (gated_registers 2);
             buffers "no slot" [ (Reg, 1) ] (lowered (gated_registers 3)));
         test "registers indexed by a loop are on the stack" (fun () ->
-            buffers "storage" [ (Local, 4) ] indexed_registers;
+            buffers "storage" [ (Private, 4) ] indexed_registers;
             values "values" [ 1; 2; 3; 1 ] indexed_registers);
         test "each run of registers read and stored apart is a register"
           (fun () ->
@@ -351,10 +353,10 @@ let readied =
             values "values" [ 1; 1; 2 ] k);
         test "registers read across two runs are on the stack" (fun () ->
             let k = window_registers [ (2, 1); (0, 2) ] in
-            buffers "storage" [ (Local, 3) ] k;
+            buffers "storage" [ (Private, 3) ] k;
             values "values" [ 2; 1; 1 ] k);
         test "registers a call takes the address of are on the stack" (fun () ->
-            buffers "storage" [ (Local, 2) ] passed_registers);
+            buffers "storage" [ (Private, 2) ] passed_registers);
       ])
 
 let () = exit (run "Tolk.Isa" [ registers; instructions; ready; readied ])

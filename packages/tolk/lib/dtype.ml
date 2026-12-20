@@ -136,11 +136,12 @@ let pp_const ppf (c : [< const ]) =
 
 (* Address spaces *)
 
-type addr_space = Global | Local | Reg | Alu
+type addr_space = Global | Local | Private | Reg | Alu
 
 let addr_space_name = function
   | Global -> "GLOBAL"
   | Local -> "LOCAL"
+  | Private -> "PRIVATE"
   | Reg -> "REG"
   | Alu -> "ALU"
 
@@ -151,7 +152,7 @@ let addr_space_of_string s =
   match
     List.find_opt
       (fun space -> addr_space_name space = s)
-      [ Global; Local; Reg; Alu ]
+      [ Global; Local; Private; Reg; Alu ]
   with
   | Some space -> Ok space
   | None -> Error (strf "%S is not an address space" s)

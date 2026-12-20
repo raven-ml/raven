@@ -1772,7 +1772,12 @@ let add_dtype b dt = add_str b (Dtype.name dt)
 
 let add_addrspace b (a : Dtype.addr_space) =
   Buffer.add_char b
-    (match a with Global -> 'g' | Local -> 'l' | Reg -> 'r' | Alu -> 'a')
+    (match a with
+    | Global -> 'g'
+    | Local -> 'l'
+    | Private -> 'p'
+    | Reg -> 'r'
+    | Alu -> 'a')
 
 let add_sint node_key b = function
   | Int n ->

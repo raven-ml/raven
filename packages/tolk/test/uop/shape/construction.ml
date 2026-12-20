@@ -767,7 +767,8 @@ let storage =
             not_equal int (Ops.param_arg_of given).slot
               (Ops.param_arg_of made).slot
           in
-          List.iter check [ Dtype.Global; Dtype.Local; Dtype.Reg ]);
+          List.iter check
+            [ Dtype.Global; Dtype.Local; Dtype.Private; Dtype.Reg ]);
       test "alloc and placeholder raise for the slot max_int" (fun () ->
           rejects (fun () -> Shape.alloc ~slot:max_int (ints [ 8 ]) Float32);
           rejects (fun () -> Shape.placeholder ~slot:max_int [ 8 ] Float32));

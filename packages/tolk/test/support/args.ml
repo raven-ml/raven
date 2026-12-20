@@ -170,7 +170,7 @@ let param_arg =
   in
   let* addrspace, device, volatile =
     triple
-      (of_list Dtype.[ Global; Local; Reg; Alu ])
+      (of_list Dtype.[ Global; Local; Private; Reg; Alu ])
       (option (few [ "CPU"; "DISK:x" ]))
       bool
   in
@@ -205,7 +205,7 @@ let param =
             (fun p vmin_vmax -> { p with vmin_vmax });
           f "name" (Gen.option a_string) (fun p name -> { p with name });
           f "addrspace"
-            (Gen.of_list Dtype.[ Global; Local; Reg; Alu ])
+            (Gen.of_list Dtype.[ Global; Local; Private; Reg; Alu ])
             (fun p addrspace -> { p with addrspace });
           f "device"
             (Gen.option (few [ "CPU"; "DISK:x" ]))

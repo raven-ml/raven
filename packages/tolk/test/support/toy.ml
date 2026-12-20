@@ -91,7 +91,9 @@ let rec in_registers u =
   | _ -> false
 
 let is_storage u =
-  match Ops.addrspace u with Some (Global | Local) -> true | _ -> false
+  match Ops.addrspace u with
+  | Some (Global | Local | Private) -> true
+  | _ -> false
 
 let is_address u = (is Op.Index u || is Op.Shrink u) && is_storage (Ops.nth u 0)
 

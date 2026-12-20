@@ -42,7 +42,8 @@ let writers nodes =
   let tbl = Tbl.create 16 in
   let add w at = List.iter (fun b -> Tbl.push tbl b w) (storages at) in
   let memory a =
-    List.mem (addrspace a) Dtype.[ Some Global; Some Local; Some Reg ]
+    List.mem (addrspace a)
+      Dtype.[ Some Global; Some Local; Some Private; Some Reg ]
   in
   List.iter
     (fun u ->

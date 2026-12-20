@@ -11575,7 +11575,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
   accesses start at constants and reach disjoint runs of its elements becomes
   one register for each run, of several lanes where the run has several. Gated
   loads of one constant alternative share its place in the frame, and the stores
-  of one type and length the place a failed gate sends them to.
+  of one type and length the place a failed gate sends them to. The frame is
+  memory of its own, `Dtype.Private`, where tinygrad's scratch storage is
+  `AddrSpace.LOCAL`.
   tinygrad keeps every register buffer of several elements in memory. A gated
   load or store of a register reads it on each trip of the loops around it,
   where tinygrad's may read it once, before them. A register that has a gated
@@ -11585,13 +11587,17 @@ follows it, a shrink of several axes included, which neither proves per axis.
   share is a value beside its type. (d) for the windows: in memory, each
   accumulator of an unrolled sum is loaded and stored at each step. (e) for the
   trips: a step whose gate fails gave the register back what it held before the
-  loop. (e) for the zeros: D542 refuses a register read before any write.
+  loop. (e) for the zeros: D542 refuses a register read before any write. (b)
+  for the frame, `Rune.jit` on a GPU without its vendor's compiler: `LOCAL` is
+  there the memory a workgroup shares, and its threads would write over each
+  other's frames.
 - **Pinned by:** the Isa suite (`test/renderer/isa`), `readies a kernel`; the
   Selection suite, `a kernel reads and writes in its frame`, `a register is
   stored where a gate holds, the first step`, `a register is read on each trip
   whose gate holds` and `a register keeps its sum on the trips whose gate
-  fails`; the X86, Arm64 and Riscv64 selection suites, `a tile of a product
-  stays in registers in its innermost loop`; `x86/*` in `bench/bench_tolk.ml`.
+  fails`; the Uniform suite, `memory of the thread's own`; the X86, Arm64 and
+  Riscv64 selection suites, `a tile of a product stays in registers in its
+  innermost loop`; `x86/*` in `bench/bench_tolk.ml`.
 
 ## D542. An allocated list computes what it did on virtual registers
 

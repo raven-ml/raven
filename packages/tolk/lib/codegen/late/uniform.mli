@@ -51,6 +51,7 @@ val varying : Ops.t -> Ops.t -> bool
       host may change during the launch;
     - of shared memory, unless each write to that buffer is ordered before the
       load by a barrier;
+    - of a thread's own memory ({!Dtype.Private});
     - of a register buffer that one of its writes leaves varying: a store of a
       varying value, at a varying index or under a varying gate, a store in a
       loop whose trips vary, or a call that writes it.

@@ -447,11 +447,12 @@ val placeholder :
   Dtype.t ->
   Ops.t
 (** [placeholder ~slot shape dt] is a parameter of [shape] and [dt] ([dt]
-    committed, {!Dtype.strong}), or workgroup or register storage for those
-    address spaces, in [slot] (default {!Ops.unique_num}), whose first element
-    lies [phase] bytes past a multiple of [align] (defaults [0] and [16]; see
-    {!Ops.type-param_arg}). A given [slot] is taken ({!Ops.take_unique}), so
-    {!Ops.unique_num} returns a greater number afterwards.
+    committed, {!Dtype.strong}), or a workgroup's, a thread's or register
+    storage for those address spaces, in [slot] (default {!Ops.unique_num}),
+    whose first element lies [phase] bytes past a multiple of [align] (defaults
+    [0] and [16]; see {!Ops.type-param_arg}). A given [slot] is taken
+    ({!Ops.take_unique}), so {!Ops.unique_num} returns a greater number
+    afterwards.
 
     Raises [Invalid_argument] if the address space is the ALU's, [slot] is
     [max_int], or [phase] and [align] are not as {!Ops.val-param_arg} takes

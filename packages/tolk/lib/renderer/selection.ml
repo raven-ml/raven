@@ -56,7 +56,7 @@ let fits w x =
 (* Addresses *)
 
 let in_memory u =
-  match addrspace u with Some (Global | Local) -> true | _ -> false
+  match addrspace u with Some (Global | Local | Private) -> true | _ -> false
 
 let rec terms i =
   match (op i, src i) with

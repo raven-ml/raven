@@ -21,8 +21,7 @@ let priority u =
   let kind, slot =
     match (op u, arg u) with
     | Op.Param, Param p -> (-20, Some p.slot)
-    | Op.Buffer, _ ->
-        ((if addrspace u = Some Dtype.Local then -17 else -18), None)
+    | Op.Buffer, _ -> ((if addrspace u = Some Dtype.Reg then -18 else -17), None)
     | (Op.End | Op.Backedge), _ -> (-5, None)
     | Op.Load, _ -> (-1, None)
     | Op.Store, _ -> (1, None)

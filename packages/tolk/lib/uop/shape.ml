@@ -3143,7 +3143,7 @@ let placeholder ?slot ?(addrspace = Dtype.Global) ?phase ?align new_shape dt =
   let kind =
     match addrspace with
     | Dtype.Global -> Op.Param
-    | Dtype.Local | Dtype.Reg -> Op.Buffer
+    | Dtype.Local | Dtype.Private | Dtype.Reg -> Op.Buffer
     | Dtype.Alu -> invalid_arg "a placeholder cannot be a scalar variable"
   in
   let ret =

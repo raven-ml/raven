@@ -15,6 +15,7 @@ let ld b i = Ops.load (Ops.index b [ i ]) []
 let st b i v = Ops.store (Ops.index b [ i ]) v
 let buffer ?volatile slot n dt = Shape.param ~shape:[ Int n ] ?volatile slot dt
 let local slot n dt = Shape.placeholder ~slot ~addrspace:Local [ n ] dt
+let own slot n dt = Shape.placeholder ~slot ~addrspace:Private [ n ] dt
 let reg slot n dt = Shape.placeholder ~slot ~addrspace:Reg [ n ] dt
 let range ty bound id = Ops.range ~axis_type:ty bound [ id ]
 let workgroup () = range Global (Int gs) 0
@@ -67,6 +68,11 @@ let read_without_barrier = snd (staged_read 41 ~barrier:false)
 let read_then_written, written_again =
   let b, read = staged_read 42 ~barrier:true in
   (read, st (Ops.after b [ read ]) l (i32 1))
+
+(* A thread's own memory, written with a uniform value. *)
+let read_of_own =
+  let b = own 43 1 Int32 in
+  ld (Ops.after b [ st b (int 0) (ld x g) ]) (int 0)
 
 (* A register written at each thread's slot, or at slot 0 under a gate that
    reads the thread index, then read at slot 0. *)
@@ -138,6 +144,7 @@ let varying_values =
     ("a load of a volatile parameter", ld v (int 0));
     ("workgroup memory read without a barrier", read_without_barrier);
     ("workgroup memory written again after it is read", read_then_written);
+    ("memory of the thread's own", read_of_own);
     ("a register carrying a thread's values", lane_sum);
     ("a register stored at a thread's slot", at_lane);
     ("a register stored under a gate reading a thread index", under_lane_gate);

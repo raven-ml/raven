@@ -790,6 +790,7 @@ let address_spaces =
               [
                 (Global, "AddrSpace.GLOBAL");
                 (Local, "AddrSpace.LOCAL");
+                (Private, "AddrSpace.PRIVATE");
                 (Reg, "AddrSpace.REG");
                 (Alu, "AddrSpace.ALU");
               ]
@@ -801,7 +802,7 @@ let address_spaces =
         [
           cases "reads the name pp_addr_space formats after AddrSpace."
             ~id:(Format.asprintf "%a" Dtype.pp_addr_space)
-            Dtype.[ Global; Local; Reg; Alu ]
+            Dtype.[ Global; Local; Private; Reg; Alu ]
             (Law.round_trip space string
                (Format.asprintf "%a" Dtype.pp_addr_space) (fun s ->
                  require_ok (Dtype.addr_space_of_string (after "AddrSpace." s))));

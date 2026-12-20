@@ -158,7 +158,7 @@ let zeroed r =
    where they have none, as where a [called] function takes an address. *)
 let place slots ~gated ~called buf ats =
   match if called then [] else windows buf ats with
-  | [] -> [ (buf, storage slots Local (Shape.max_numel buf) (dtype buf)) ]
+  | [] -> [ (buf, storage slots Private (Shape.max_numel buf) (dtype buf)) ]
   | ws ->
       let register (_, n) =
         let r = storage slots Dtype.Reg n (dtype buf) in
@@ -243,7 +243,7 @@ let select_accesses slots sink =
   let constants = Tbl.create 8 and unread = Hashtbl.create 8 in
   let storage x =
     let n = Shape.max_numel x in
-    first (storage slots Local n (dtype x)) n
+    first (storage slots Private n (dtype x)) n
   in
   let is_constant x =
     is_literal x || (is Op.Stack x && List.for_all is_literal (src x))
