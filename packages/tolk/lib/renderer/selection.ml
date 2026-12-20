@@ -21,17 +21,24 @@ let rec literal u =
   | Op.Stack, [ x ] -> literal x
   | _ when not (is_literal u) -> None
   | _ -> (
+      let of_bits z =
+        (* The two halves: a bit pattern of 64 bits may be past [int64]. *)
+        let half z =
+          Bigint.to_int64 (Bigint.logand z (Bigint.of_int 0xffff_ffff))
+        in
+        let high = half (Bigint.shift_right z 32) in
+        Int64.logor (Int64.shift_left high 32) (half z)
+      in
+      let extended v =
+        let unused = 64 - bits (dtype u) in
+        Some Int64.(shift_right (shift_left v unused) unused)
+      in
       match value u with
       | `Invalid -> None
-      | #Dtype.value as v ->
-          let w = bits (dtype u) in
-          let z = Dtype.to_bits (dtype u) v in
-          let least = Bigint.shift_left Bigint.one (w - 1) in
-          let z =
-            if Bigint.lt z least then z
-            else Bigint.sub z (Bigint.shift_left least 1)
-          in
-          Some (Bigint.to_int64 z))
+      (* A float constant may hold an integer, whose bits are the float's. *)
+      | `Int z when (not (Dtype.is_float (dtype u))) && Bigint.numbits z < 64 ->
+          extended (Bigint.to_int64 z)
+      | #Dtype.value as v -> extended (of_bits (Dtype.to_bits (dtype u) v)))
 
 let integer u =
   match literal u with
@@ -83,10 +90,7 @@ let below n =
   let rec go p = if 2 * p < n then go (2 * p) else p in
   go 1
 
-let uniform x =
-  match src x with
-  | s :: rest when is Op.Stack x && List.for_all (( == ) s) rest -> s
-  | _ -> x
+let uniform x = Option.value (Lanes.uniform x) ~default:x
 
 let lane_of u =
   match (op u, src u) with

@@ -294,10 +294,10 @@ let odd_jump () =
   raises_match (Exn.invalid_arg ~sub:"beq x, x, label: ") (fun () ->
       Riscv64.assemble [ jump; Data "\000\000\000"; Mark 0; ins "ret" [] ])
 
-(* Bytes after code and bytes of any length. *)
-let aligns_tables () =
-  equal string "\x67\x80\x00\x00\000\000\000\000abc\000\000\000\000\000defg"
-    (Riscv64.assemble [ ins "ret" []; Mark 0; Data "abc"; Mark 1; Data "defg" ])
+let aligns_data () =
+  equal string "\x67\x80\x00\x00\000\000\000\000abc\000defg"
+    (Riscv64.assemble
+       [ ins "ret" []; Align 8; Data "abc"; Align 4; Data "defg" ])
 
 (* A loop, as a kernel has it. *)
 let loop =
@@ -374,7 +374,7 @@ let () =
              reaches_labels;
              test "a jump takes four instructions from 4 KiB" short_jumps;
              addresses;
-             test "bytes after a label start at a multiple of 8" aligns_tables;
+             test "pads with zeros to a boundary" aligns_data;
            ];
          group "assemble refuses"
            (test "a jump to an odd byte" odd_jump

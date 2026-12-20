@@ -217,35 +217,65 @@ let place_register_buffers slots sink =
    read of [at] alone would run once, before the first trip. *)
 let held x at = load (after at (Nodes.to_list (ranges x))) []
 
-let gated_load slots x =
+(* A vector may read one scalar in all its lanes where its gate fails. The slot
+   holds that many. *)
+let gated_load slot x =
   let at = nth x 0 and alt = nth x 1 and gate = nth x 2 in
   if Option.is_some (register_of at) then where gate (held x at) alt
   else
     let n = Shape.max_numel x in
-    let slot = first (storage slots Local n (dtype x)) n in
+    let alt =
+      if Shape.max_numel alt = n then alt
+      else Shape.stack (List.init n (fun _ -> alt))
+    in
+    let slot = slot alt in
     load (after (where gate at slot) [ store slot alt ]) []
 
-let gated_store slots x =
+let gated_store slot x =
   let at = nth x 0 and value = nth x 1 and gate = nth x 2 in
   if Option.is_some (register_of at) then
     store at (where gate value (held x at))
-  else
-    let n = Shape.max_numel value in
-    store (where gate at (first (storage slots Local n (dtype value)) n)) value
+  else store (where gate at (slot value)) value
 
-let ungated =
-  let gated o rewrite =
-    let src = Upat.[ wild; wild; wild ] in
-    Pattern_matcher.rule_ctx (Upat.op o ~name:"x" ~src) (fun slots m ->
-        Some (rewrite slots (m "x")))
+(* A slot that holds a constant, and one that nothing reads, serve every access
+   that needs the like. *)
+let select_accesses slots sink =
+  let constants = Tbl.create 8 and unread = Hashtbl.create 8 in
+  let storage x =
+    let n = Shape.max_numel x in
+    first (storage slots Local n (dtype x)) n
   in
-  Pattern_matcher.(
-    v (fun () -> [ gated Op.Load gated_load; gated Op.Store gated_store ]))
+  let is_constant x =
+    is_literal x || (is Op.Stack x && List.for_all is_literal (src x))
+  in
+  let kept find add x =
+    match find x with
+    | Some slot -> slot
+    | None ->
+        let slot = storage x in
+        add x slot;
+        slot
+  in
+  let of_constant =
+    kept (Tbl.find_opt constants) (fun x slot -> Tbl.replace constants x slot)
+  in
+  let key x = (dtype x, Shape.max_numel x) in
+  let to_drop =
+    kept
+      (fun x -> Hashtbl.find_opt unread (key x))
+      (fun x slot -> Hashtbl.replace unread (key x) slot)
+  in
+  let of_alternative x = if is_constant x then of_constant x else storage x in
+  let select u =
+    match (op u, src u) with
+    | Op.Load, [ _; _; _ ] -> Some (u, gated_load of_alternative u)
+    | Op.Store, [ _; _; _ ] -> Some (u, gated_store to_drop u)
+    | _ -> None
+  in
+  List.filter_map select (toposort ~calls:Skip sink)
+  |> substitute ~calls:Skip ~pass:Fixed_point sink
 
-let ready slots sink =
-  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:slots
-    (place_register_buffers slots sink)
-    (Before_sources ungated)
+let ready slots sink = select_accesses slots (place_register_buffers slots sink)
 
 (* Instruction sets *)
 

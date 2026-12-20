@@ -128,17 +128,20 @@ let () =
          test "a kernel leaves the machine's state as it found it"
            leaves_the_state_it_found;
          test "every row is selected" selects_every_row;
-         (* Where [x < 3] fails: of signed integers, greater or equal; of
-            unsigned ones, higher or same; of floats, not less, a NaN
+         (* Where [x < 3] or [3 < x] fails: of signed integers, greater or
+            equal; of unsigned ones, higher or same; of floats, not less, a NaN
             included. *)
          cases "a branch jumps past where its gate fails"
            ~id:(fun ((k : kernel), _) -> k.name)
-           [
-             (gated_rows Uint32, "b.hs");
-             (gated_rows Int64, "b.ge");
-             (gated_rows Float32, "b.pl");
-             (gated_rows Uint8, "b.hs");
-           ]
+           (List.concat_map
+              (fun above ->
+                [
+                  (gated_rows ~above Uint32, "b.hs");
+                  (gated_rows ~above Int64, "b.ge");
+                  (gated_rows ~above Float32, "b.pl");
+                  (gated_rows ~above Uint8, "b.hs");
+                ])
+              [ false; true ])
            branches_unless;
          group "a listing"
            [
@@ -146,28 +149,25 @@ let () =
                  recorded (product ~height:8 ~width:8).sink
                  @@ __POS_OF__
                       {|
+                           ldr     w3, [x0, #28]
+                           sxtw    x3, w3
+                           cmp     x2, x3
+                           csel    x3, x2, x3, lt
+                           sub     w3, w3, w1
+                           ldr     x4, [x0]
+                           ldr     x5, [x0, #16]
+                           ldr     x6, [x0, #8]
+                           movz    w7, #0, lsl #0
                            movi    v0.16b, #0
-                           mov     x3, x2
-                           mov     x4, x0
-                           ldr     w5, [x4, #28]
-                           sxtw    x5, w5
-                           cmp     x3, x5
-                           csel    x3, x3, x5, lt
-                           mov     x5, x1
-                           sub     w3, w3, w5
-                           movz    w6, #72, lsl #0
-                           ldr     x7, [x4]
-                           ldr     x8, [x4, #16]
-                           ldr     x4, [x4, #8]
-                           movz    w9, #0, lsl #0
-                           cmp     w9, w3
+                           movz    w8, #72, lsl #0
+                           cmp     w7, w3
                            b.ge    .L0
                    .L1:
-                           add     w10, w5, w9
-                           lsl     w11, w10, #7
-                           movz    w12, #0, lsl #0
+                           add     w9, w1, w7
+                           lsl     w10, w9, #7
+                           movz    w11, #0, lsl #0
                    .L2:
-                           lsl     w13, w12, #3
+                           lsl     w12, w11, #3
                            orr     v1.16b, v0.16b, v0.16b
                            orr     v2.16b, v0.16b, v0.16b
                            orr     v3.16b, v0.16b, v0.16b
@@ -184,69 +184,69 @@ let () =
                            orr     v22.16b, v0.16b, v0.16b
                            orr     v23.16b, v0.16b, v0.16b
                            orr     v24.16b, v0.16b, v0.16b
-                           movz    w14, #0, lsl #0
+                           movz    w13, #0, lsl #0
                    .L3:
-                           lsl     w15, w14, #4
-                           add     w15, w13, w15
-                           add     x15, x8, x15, lsl #2
-                           ldr     q25, [x15]
-                           madd    w16, w10, w6, w14
-                           sxtw    x16, w16
-                           ldr     s26, [x4, x16, lsl #2]
+                           lsl     w14, w13, #4
+                           add     w14, w12, w14
+                           add     x14, x5, x14, lsl #2
+                           ldr     q25, [x14]
+                           madd    w15, w9, w8, w13
+                           sxtw    x15, w15
+                           ldr     s26, [x6, x15, lsl #2]
                            fmla    v1.4s, v25.4s, v26.s[0]
-                           ldr     q27, [x15, #16]
+                           ldr     q27, [x14, #16]
                            fmla    v17.4s, v27.4s, v26.s[0]
-                           add     x15, x4, x16, lsl #2
-                           ldr     s26, [x15, #36]
+                           add     x14, x6, x15, lsl #2
+                           ldr     s26, [x14, #36]
                            fmla    v18.4s, v25.4s, v26.s[0]
                            fmla    v19.4s, v27.4s, v26.s[0]
-                           ldr     s26, [x15, #72]
+                           ldr     s26, [x14, #72]
                            fmla    v20.4s, v25.4s, v26.s[0]
                            fmla    v21.4s, v27.4s, v26.s[0]
-                           ldr     s26, [x15, #108]
+                           ldr     s26, [x14, #108]
                            fmla    v22.4s, v25.4s, v26.s[0]
                            fmla    v23.4s, v27.4s, v26.s[0]
-                           ldr     s26, [x15, #144]
+                           ldr     s26, [x14, #144]
                            fmla    v24.4s, v25.4s, v26.s[0]
                            fmla    v2.4s, v27.4s, v26.s[0]
-                           ldr     s26, [x15, #180]
+                           ldr     s26, [x14, #180]
                            fmla    v3.4s, v25.4s, v26.s[0]
                            fmla    v4.4s, v27.4s, v26.s[0]
-                           ldr     s26, [x15, #216]
+                           ldr     s26, [x14, #216]
                            fmla    v5.4s, v25.4s, v26.s[0]
                            fmla    v6.4s, v27.4s, v26.s[0]
-                           ldr     s26, [x15, #252]
+                           ldr     s26, [x14, #252]
                            fmla    v7.4s, v25.4s, v26.s[0]
                            fmla    v16.4s, v27.4s, v26.s[0]
-                           add     w14, w14, #1
-                           cmp     w14, #9
+                           add     w13, w13, #1
+                           cmp     w13, #9
                            b.lt    .L3
                    .L4:
-                           add     w13, w11, w13
-                           sxtw    x13, w13
-                           add     x13, x7, x13, lsl #2
-                           str     q1, [x13]
-                           str     q17, [x13, #16]
-                           str     q18, [x13, #64]
-                           str     q19, [x13, #80]
-                           str     q20, [x13, #128]
-                           str     q21, [x13, #144]
-                           str     q22, [x13, #192]
-                           str     q23, [x13, #208]
-                           str     q24, [x13, #256]
-                           str     q2, [x13, #272]
-                           str     q3, [x13, #320]
-                           str     q4, [x13, #336]
-                           str     q5, [x13, #384]
-                           str     q6, [x13, #400]
-                           str     q7, [x13, #448]
-                           str     q16, [x13, #464]
-                           add     w12, w12, #1
-                           cmp     w12, #2
+                           add     w12, w10, w12
+                           sxtw    x12, w12
+                           add     x12, x4, x12, lsl #2
+                           str     q1, [x12]
+                           str     q17, [x12, #16]
+                           str     q18, [x12, #64]
+                           str     q19, [x12, #80]
+                           str     q20, [x12, #128]
+                           str     q21, [x12, #144]
+                           str     q22, [x12, #192]
+                           str     q23, [x12, #208]
+                           str     q24, [x12, #256]
+                           str     q2, [x12, #272]
+                           str     q3, [x12, #320]
+                           str     q4, [x12, #336]
+                           str     q5, [x12, #384]
+                           str     q6, [x12, #400]
+                           str     q7, [x12, #448]
+                           str     q16, [x12, #464]
+                           add     w11, w11, #1
+                           cmp     w11, #2
                            b.lt    .L2
                    .L5:
-                           add     w9, w9, #1
-                           cmp     w9, w3
+                           add     w7, w7, #1
+                           cmp     w7, w3
                            b.lt    .L1
                    .L0:
                            ret
@@ -255,33 +255,30 @@ let () =
                  recorded scalars
                  @@ __POS_OF__
                       {|
-                           mov     x3, x2
-                           mov     x4, x0
-                           ldr     w5, [x4, #28]
-                           sxtw    x5, w5
-                           cmp     x3, x5
-                           csel    x3, x3, x5, lt
-                           mov     x5, x1
-                           sub     w3, w3, w5
-                           movz    w6, #3, lsl #0
-                           ldr     x7, [x4]
-                           ldr     x8, [x4, #16]
-                           ldr     x4, [x4, #8]
-                           movz    w9, #0, lsl #0
-                           cmp     w9, w3
+                           ldr     w3, [x0, #28]
+                           sxtw    x3, w3
+                           cmp     x2, x3
+                           csel    x3, x2, x3, lt
+                           sub     w3, w3, w1
+                           ldr     x4, [x0]
+                           ldr     x5, [x0, #16]
+                           ldr     x6, [x0, #8]
+                           movz    w7, #0, lsl #0
+                           movz    w8, #3, lsl #0
+                           cmp     w7, w3
                            b.ge    .L0
                    .L1:
-                           add     w10, w5, w9
-                           sxtw    x10, w10
-                           ldr     w11, [x4, x10, lsl #2]
-                           ldr     w12, [x8, x10, lsl #2]
-                           cmp     w11, w12
-                           csel    w11, w11, w12, lt
-                           sdiv    w11, w11, w6
-                           scvtf   d0, w11
-                           str     d0, [x7, x10, lsl #3]
-                           add     w9, w9, #1
-                           cmp     w9, w3
+                           add     w9, w1, w7
+                           sxtw    x9, w9
+                           ldr     w10, [x6, x9, lsl #2]
+                           ldr     w11, [x5, x9, lsl #2]
+                           cmp     w10, w11
+                           csel    w10, w10, w11, lt
+                           sdiv    w10, w10, w8
+                           scvtf   d0, w10
+                           str     d0, [x4, x9, lsl #3]
+                           add     w7, w7, #1
+                           cmp     w7, w3
                            b.lt    .L1
                    .L0:
                            ret
@@ -290,20 +287,19 @@ let () =
                  recorded far
                  @@ __POS_OF__
                       {|
-                           movz    w3, #1, lsl #0
-                           mov     x4, x0
-                           ldr     x4, [x4]
+                           ldr     x3, [x0]
+                           movz    w4, #0, lsl #0
                            movz    x5, #1, lsl #32
                            movz    x6, #32768, lsl #16
-                           movz    w7, #0, lsl #0
-                           cmp     x7, x5
+                           movz    w7, #1, lsl #0
+                           cmp     x4, x5
                            b.ge    .L0
                    .L1:
-                           add     x8, x4, x7, lsl #0
+                           add     x8, x3, x4, lsl #0
                            add     x8, x8, x6
-                           strb    w3, [x8]
-                           add     x7, x7, #1
-                           cmp     x7, x5
+                           strb    w7, [x8]
+                           add     x4, x4, #1
+                           cmp     x4, x5
                            b.lt    .L1
                    .L0:
                            ret

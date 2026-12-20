@@ -408,7 +408,8 @@ let rec compute st u name srcs =
 
 let keeps_flags u =
   Isa.is_copy u || Isa.is_label u
-  || List.mem (name u) [ "mov"; "fill"; "spill"; "jge"; "jne"; "jmp" ]
+  || List.mem (name u)
+       [ "imm"; "arg"; "mov"; "fill"; "spill"; "jge"; "jne"; "jmp" ]
 
 (* Runs the instruction [u], and is the label it jumps to, if it does. *)
 let step st ~allocated u =

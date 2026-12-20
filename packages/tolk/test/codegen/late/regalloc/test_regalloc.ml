@@ -506,17 +506,46 @@ let stays_in_place ?(steps = 12) step vector =
 let in_place name ?steps step vector =
   test name (fun () -> stays_in_place ?steps step vector)
 
+(* A trip that makes as many vectors as there are registers before it adds to
+   either of two sums, which leave their registers and are each read from their
+   slot once. *)
+let filled_once () =
+  let vectors = List.init few.vector (fun k -> Lanes (0, k)) in
+  let trip =
+    vectors
+    @ [ Lanes_alu (Add, 0, 1); Lanes_alu (Add, 0, 3) ]
+    @ [ Step_lanes (0, 0, 0); Step_lanes (1, 0, 0) ]
+  in
+  let sums = [ Imm 1; Start_lanes 0; Start_lanes 0 ] in
+  let read = [ Get_lanes 0; Write_lanes 0; Get_lanes 1; Write_lanes 0 ] in
+  let nest = sums @ [ Loop (Constant 3, trip) ] @ read in
+  let is_in_trip u = Isa.code u <> Some "jmp" in
+  let loop =
+    List.take_while is_in_trip (in_loop (allocated few (list_of few nest)))
+  in
+  let from_slot = List.length (List.filter reads_slot loop) in
+  equal int ~msg:"reads of a slot in the loop" 2 (count "fill" loop + from_slot)
+
 (* A register stored before a loop, evicted before it, stored again in the loop
    and read after it. *)
 let read_after_loop trips expected =
   let nest =
-    [ Imm 5; Start 0; Imm 1; Imm 2; Imm 3; Imm 4 ]
+    [ Imm 5; Start 0 ]
+    @ List.init 4 (fun k -> Alu (Add, 0, k))
     @ [ Write 0; Write 1; Write 2; Write 3 ]
     @ [ Loop (Constant trips, [ Imm 7; Set (0, 0) ]); Get 0; Write 0 ]
   in
   let after = allocated few (list_of few nest) in
   greater int ~msg:"spills" ~than:0 (count "spill" after);
   equal (list int) ~msg:"read after the loop" [ expected ] (last_stored 1 after)
+
+(* More constants than registers, each read twice. *)
+let remade () =
+  let write = List.init 6 (fun k -> Write k) in
+  let nest = List.init 6 (fun n -> Imm n) @ write @ write in
+  let after = allocated few (list_of few nest) in
+  equal int ~msg:"spills" 0 (count "spill" after);
+  equal (list int) [ 5; 4; 3; 2; 1; 0 ] (last_stored 6 after)
 
 (* Registers of few choices *)
 
@@ -633,6 +662,7 @@ let values =
         ~id:(fun (trips, _) -> Printf.sprintf "%d trips" trips)
         [ (0, 5); (1, 7); (2, 7) ]
         (fun (trips, expected) -> read_after_loop trips expected);
+      test "a constant is made again where it left its register" remade;
       test "a result of one choice leaves another elsewhere" one_result_fixed;
       test "a result of one choice moves another out of its register"
         fixed_result_moves_one;
@@ -656,6 +686,7 @@ let registers =
         ~id:(Printf.sprintf "%d registers") [ 16; 31 ] (fun vector ->
           stays_in_place ~steps:36 fma_add_fma vector);
       in_place "a sum whose step writes any register stays in its own" add 16;
+      test "a loop fills nothing that its trips evict unread" filled_once;
     ]
 
 let () = exit (run "Tolk.Regalloc" [ values; registers; refusals ])

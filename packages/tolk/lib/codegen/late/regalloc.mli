@@ -13,6 +13,11 @@
     each where it is written, in one pass over the list, and moves values to the
     kernel's frame where there are more than registers.
 
+    An instruction that {{!Isa.lists}reads constants alone} is not kept in a
+    register through the list, nor ever in the frame: it runs again wherever a
+    register no longer holds its value, or the instruction that reads it reads
+    the constant from memory itself.
+
     A sum kept in a register buffer is copied out of it, added to and copied
     back. Before any register is chosen, the two registers of each {!Isa.copy}
     become one where they have the same choices and neither is written while the
@@ -27,9 +32,10 @@ val allocate : Isa.t -> Isa.linear_ctx -> Ops.t list -> Ops.t list
     register an instruction writes or reads replaced by a physical one of its
     {{!Isa.defined}choices}, with the instructions that store registers in the
     frame ({!Isa.t.spill}, {!Isa.t.fill}) among them. An instruction may read
-    one operand from its slot in place of a register, where the machine has a
-    form for it ({!Isa.t.from_memory}). A {!Op.Noop} stands for each copy whose
-    registers became one. The frame's size in [ctx] grows by the slots
+    one operand from memory in place of a register, where the machine has a form
+    for it ({!Isa.t.from_memory}). A {!Op.Noop} stands for each copy whose
+    registers became one, and for each instruction that only runs again where it
+    is read. The frame's size in [ctx] grows by the slots
     ({!Isa.t.assign_spill_slot}).
 
     Allocation keeps what the list computes:
@@ -45,7 +51,9 @@ val allocate : Isa.t -> Isa.linear_ctx -> Ops.t list -> Ops.t list
 
     A value still to be read leaves its register only where each register that
     could be taken holds one too. It is then stored wherever its register is
-    written.
+    written, unless it is made of constants. The end of a loop fills again the
+    registers it started with, but for those that a trip takes before it reads
+    them.
 
     Raises [Invalid_argument] naming the line if no line ends a range's loop, a
     line that ends a loop reads or writes a register, a path reads a virtual

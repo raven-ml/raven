@@ -268,9 +268,8 @@ val check_oob : bool t
 
 val tuple_order : bool t
 (** [tuple_order] makes linearization order nodes of equal priority by their
-    structure, from [TUPLE_ORDER]. Otherwise they keep their topological order,
-    as those of a kernel in instructions do ({!Renderer.t.isa}). Defaults to
-    [true]. Reaches {!Output}. *)
+    structure, from [TUPLE_ORDER]. Otherwise they keep their topological order.
+    Defaults to [true]. Reaches {!Output}. *)
 
 val ccache : bool t
 (** [ccache] keeps compiled programs and binaries in the {!Helpers.Diskcache},

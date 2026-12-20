@@ -32,16 +32,27 @@ val allocate : Isa.t -> Ops.t list -> Ops.t list * Ops.t list
 
 (** {1:check Checking a list} *)
 
+type source =
+  | Slot of int
+  | Constants of Ops.t
+      (** The instruction of constants that computes the value, which any line
+          can run again. *)
+
 type move =
-  | Fill of int * Ops.t  (** A slot read into a physical register. *)
+  | Fill of source * Ops.t  (** A value put in a physical register. *)
   | Spill of int * Ops.t  (** A physical register stored in a slot. *)
-  | In_slot of int * Ops.t * int
-      (** An instruction that reads a slot for an operand, as it is on
-          registers, and which operand. *)
+  | From_memory of source * Ops.t * int
+      (** An instruction that reads memory for an operand, as it is on
+          registers, and which operand. One instruction may be that of two that
+          differ on registers: [a + b] and [b + a], with [a] in memory. *)
 
 val check :
-  Isa.t -> move:(Ops.t -> move option) -> Ops.t list -> Ops.t list -> unit
+  Isa.t -> move:(Ops.t -> move list) -> Ops.t list -> Ops.t list -> unit
 (** [check isa ~move before after] checks the allocated list [after] of
-    [before], whose fills, spills and operands read from slots [move] names.
+    [before], whose spills, fills from slots and operands read from memory
+    [move] names. Of the instructions that one reading memory may be, it is the
+    one whose registers hold what is read. An instruction of constants that
+    alone writes its register runs where its value is read instead of on its
+    line.
 
     Raises {!Broken} if a check fails. *)

@@ -49,10 +49,12 @@ val pairs : 'a list -> 'b list -> ('a * 'b) list
 (** {1:lines Lines} *)
 
 (** The type for the lines of a kernel: a row applied to an argument for each
-    operand, the place of a label, or bytes, which no path runs into. *)
+    operand, the place of a label, zeros up to a multiple of so many bytes, a
+    power of two, or bytes. No path runs into the last two. *)
 type ('operand, 'code, 'arg) line =
   | Ins of ('operand, 'code) row * 'arg list
   | Mark of int
+  | Align of int
   | Data of string
 
 val fold_args :
@@ -93,6 +95,9 @@ val find : labels -> int -> int
 
 (** {1:assembling Assembling} *)
 
+val add_zeros : int -> Buffer.t -> unit
+(** [add_zeros n code] adds the zeros of [Align n] to [code]. *)
+
 val assemble :
   size:(('operand, 'code) row -> int) ->
   (Buffer.t ->
@@ -119,7 +124,7 @@ val print :
   ('operand, 'code, 'arg) line list ->
   string
 (** [print add_arg lines] is the text of [lines], a line each: a label and a
-    colon, bytes, or a mnemonic and the arguments between commas, with [add_arg]
-    to write one.
+    colon, [.balign], bytes, or a mnemonic and the arguments between commas,
+    with [add_arg] to write one.
 
     Raises [Invalid_argument] as {!fold_args}. *)

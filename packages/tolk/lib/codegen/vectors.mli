@@ -63,6 +63,12 @@ val pm_constants : (unit, Ops.t) Ops.Pattern_matcher.t
     stack of its lanes; and a selection by a vector of constant conditions picks
     each lane. *)
 
+val bits_of_lanes : Ops.t -> Ops.t option
+(** [bits_of_lanes x] is the stack [x] of scalars' bits as the bits of the stack
+    of the scalars, which what reads the scalars themselves shares: the integers
+    of loaded floats and the floats are then one vector. It is [None] if a lane
+    of [x] is no bitcast or a constant's, or if the scalars differ in type. *)
+
 val transposes : Ops.t -> Ops.t
 (** [transposes sink] is the kernel [sink] with the columns of the matrices its
     vectors hold as rows computed by in-register transposes. A stack of lane [k]

@@ -765,6 +765,7 @@ module Make () : S = struct
     let far_jump = List.fold_left (fun n row -> n + size row) 4 [ lla; jr ] in
     let most = function
       | Mark _ -> 0
+      | Align n -> n - 1
       | Data bytes -> String.length bytes
       | Ins ({ operands = [ _; _; Target Branch ]; _ }, _) -> far_jump
       | Ins (row, _) -> size row
@@ -779,7 +780,7 @@ module Make () : S = struct
         | Ins (_, args) ->
             let after last = function Label l -> max last l | _ -> last in
             List.fold_left after last args
-        | Data _ -> last
+        | Align _ | Data _ -> last
       in
       (at + most line, last)
     in
@@ -809,26 +810,6 @@ module Make () : S = struct
     in
     List.concat (snd (List.fold_left_map reach (0, last + 1) lines))
 
-  (* Zeros before each table, so that it starts at a multiple of 8 bytes: a
-     processor may refuse a number that does not start at one of its size. *)
-  let align_tables lines =
-    let rec go at = function
-      | (Mark _ as place) :: (Data bytes as table) :: rest ->
-          let pad = -at land 7 in
-          let zeros =
-            if pad = 0 then [] else [ Data (String.make pad '\000') ]
-          in
-          zeros @ (place :: table :: go (at + pad + String.length bytes) rest)
-      | (Ins (row, _) as line) :: rest -> line :: go (at + size row) rest
-      | (Data bytes as line) :: rest ->
-          line :: go (at + String.length bytes) rest
-      | (Mark _ as line) :: rest -> line :: go at rest
-      | [] -> []
-    in
-    go 0 lines
-
-  let laid_out lines = align_tables (reach_labels lines)
-
   (* The second instruction of [lla]. *)
   let add_low d rd_ =
     let _, low = split d in
@@ -845,7 +826,8 @@ module Make () : S = struct
         add_word (add_low (distance l) d)
     | _ -> ()
 
-  let assemble lines = Listing.assemble ~size add_instruction (laid_out lines)
+  let assemble lines =
+    Listing.assemble ~size add_instruction (reach_labels lines)
 
   (* Printing *)
 
@@ -871,7 +853,7 @@ module Make () : S = struct
     | (X _ | F _ | V _ | Apart _ | V0 | M _ | Imm _ | Target _), _ ->
         refuse_kind row
 
-  let print lines = Listing.print add_arg (laid_out lines)
+  let print lines = Listing.print add_arg (reach_labels lines)
 
   (* Registers
 
@@ -1161,6 +1143,7 @@ module Make () : S = struct
         let base = ordered (pointer cpu (nth at 0)) deps in
         ( Option.fold index ~none:base ~some:(scaled cpu base scale),
           Int64.(mul c (of_int scale)) )
+    | Op.Binary -> (ins Dtype.Uint64 lla [ at ], 0L)
     | _ -> (at, 0L)
 
   (* The address [at] in one register. *)
@@ -2092,7 +2075,6 @@ module Make () : S = struct
       reserve = Lines.reserve;
       in_frame;
       frame_address = of_width 64 add_imm;
-      table_address = lla;
       zero =
         (fun ~regs dt -> ins ~regs dt (of_width 64 add_imm) [ zero; imm 0 ]);
       add_imm;

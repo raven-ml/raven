@@ -111,7 +111,10 @@ let select s u =
       Some (s.select_pointer c (s.pointer a) (s.pointer b))
   | Op.Index, [ v; _ ] when is_value v -> Some (s.indexed u)
   | Op.Stack, [ x ] -> Some x
-  | Op.Stack, _ :: _ -> Some (computed s u)
+  | Op.Stack, _ :: _ -> (
+      match Vectors.bits_of_lanes u with
+      | Some _ as bits -> bits
+      | None -> Some (computed s u))
   | Op.Bitcast, [ x ] when is_value x -> Some (s.reinterpreted u)
   | Op.Backedge, [ body; loop; again ] when Selection.is_bool again ->
       (* The node stays, by which a list keeps its loops apart. *)
@@ -146,7 +149,6 @@ type ('operand, 'code) set = {
   reserve : Isa.linear_ctx -> int -> int;
   in_frame : int -> Ops.t list;
   frame_address : ('operand, 'code) Listing.row;
-  table_address : ('operand, 'code) Listing.row;
   zero : regs:Ops.t list -> Dtype.t -> Ops.t;
   add_imm : (int * ('operand, 'code) Listing.row) list;
   below : Ops.t -> Ops.t -> Ops.t;
@@ -208,9 +210,6 @@ let before_allocation set ctx u =
           let bytes = Selection.lanes u * Dtype.itemsize (dtype u) in
           let at = set.in_frame (set.reserve ctx bytes) in
           alone (ins Dtype.Uint64 set.frame_address at)
-      | Op.Binary ->
-          let pointer = ins Dtype.Uint64 set.table_address [ u ] in
-          Some (pointer, [ u; pointer ])
       | Op.Range -> Some (start_loop set ctx u)
       | Op.End when is Op.After (nth u 1) -> Some (end_loop set u)
       | Op.Backedge -> Some (Isa.listed (nth u 2))
@@ -269,6 +268,10 @@ let placed ~stack_pointer ~size u =
 
 (* Listings *)
 
+(* The bytes of a line of the cache, at a multiple of which [Rig_elf.of_code]
+   places the code. *)
+let cache_line = 64
+
 let listing ~row_of ~arguments lines =
   let labels = Tbl.create 16 in
   let label u =
@@ -293,14 +296,20 @@ let listing ~row_of ~arguments lines =
         in
         Some (Listing.Ins (row, arguments ~label row.operands nodes))
   in
-  (* A table stands after the code. *)
+  (* Tables stand after the code, the widest first, each on a multiple of its
+     size, so that no vector loaded from one crosses a line of the cache, and a
+     number is at a multiple of its own size: a processor may refuse another. *)
   let table u =
     match arg u with
     | Bytes bytes when is Op.Binary u ->
-        [ Listing.Mark (label u); Listing.Data bytes ]
-    | _ -> []
+        let n = String.length bytes in
+        let align = max 1 (min cache_line (n land -n)) in
+        Some (align, Listing.[ Align align; Mark (label u); Data bytes ])
+    | _ -> None
   in
-  List.filter_map line lines @ List.concat_map table lines
+  let wider (a, _) (b, _) = Int.compare b a in
+  let tables = List.stable_sort wider (List.filter_map table lines) in
+  List.filter_map line lines @ List.concat_map snd tables
 
 (* Renderers *)
 

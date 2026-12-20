@@ -11567,7 +11567,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
   into a register and a loop's label are instructions of every machine. An
   instruction set says which registers a value may take. A register buffer whose
   accesses start at constants and reach disjoint runs of its elements becomes
-  one register for each run, of several lanes where the run has several.
+  one register for each run, of several lanes where the run has several. Gated
+  loads of one constant alternative share its place in the frame, and the stores
+  of one type and length the place a failed gate sends them to.
   tinygrad keeps every register buffer of several elements in memory. A gated
   load or store of a register reads it on each trip of the loops around it,
   where tinygrad's may read it once, before them. A register that has a gated
@@ -11942,6 +11944,24 @@ follows it, a shrink of several axes included, which neither proves per axis.
   to compare them again.
 - **Pinned by:** the Selection suite, the kernels named `64 of … of
   complements` and the operations named `… is less than …`.
+
+## D567. A constant is read from the code, and made again rather than kept
+
+- **tinygrad:** `renderer/x86.py`, which moves a constant into a general
+  register and from there into a vector, and `codegen/late/regalloc.py`, which
+  spills it as any value.
+- **tolk:** `Regalloc.allocate`; the `address` of a table in `X86`, `Arm64` and
+  `Riscv64`.
+- **Differs:** the constants of vectors follow the code, and instructions read
+  them there. An instruction that reads constants alone, as the address of a
+  table, runs again where no register holds its value, or, on x86-64, the
+  instruction that reads it reads the constant from memory. No constant takes a
+  slot of the frame.
+- **Reason:** (d): a kernel of more constants than registers stored each and
+  filled it on every trip, and a short one spent as long making its constants as
+  computing. `x86/normal_f64` in `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the Regalloc suite, `values`; the X86 suite, `assemble`; the
+  X86, Arm64 and Riscv64 selection suites, every kernel.
 
 ## D568. Where instructions are selected, a block computes first what needs most
 

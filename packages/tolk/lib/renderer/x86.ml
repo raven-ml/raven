@@ -218,41 +218,63 @@ module Make () : S = struct
         vex ~pp:pf2 ~map:m0f3a "rorx" 0xf0
           [ R (w, Reg); R (w, Rm); Imm (8, Whole) ])
 
-  (* A condition on the flags of a compare: less unsigned, equal, different,
-     less signed, and the two not less. *)
-  type condition = B | E | Ne | L | Ae | Ge
+  (* A condition on the flags of a compare: equal and different, less, not less,
+     greater and not greater of unsigned integers, and the same of signed
+     ones. *)
+  type condition = E | Ne | B | Ae | A | Be | L | Ge | G | Le
+
+  let conditions = [ E; Ne; B; Ae; A; Be; L; Ge; G; Le ]
 
   let opposite = function
-    | B -> Ae
-    | Ae -> B
     | E -> Ne
     | Ne -> E
+    | B -> Ae
+    | Ae -> B
+    | A -> Be
+    | Be -> A
     | L -> Ge
     | Ge -> L
+    | G -> Le
+    | Le -> G
+
+  (* The condition of the same compare with its operands the other way round. *)
+  let swapped = function
+    | E -> E
+    | Ne -> Ne
+    | B -> A
+    | A -> B
+    | Ae -> Be
+    | Be -> Ae
+    | L -> G
+    | G -> L
+    | Ge -> Le
+    | Le -> Ge
 
   let condition = function
     | B -> ("b", 0x2)
     | Ae -> ("ae", 0x3)
     | E -> ("e", 0x4)
     | Ne -> ("ne", 0x5)
+    | Be -> ("be", 0x6)
+    | A -> ("a", 0x7)
     | L -> ("l", 0xc)
     | Ge -> ("ge", 0xd)
+    | Le -> ("le", 0xe)
+    | G -> ("g", 0xf)
 
   let setcc =
-    family [ B; E; Ne; L ] (fun c ->
+    family conditions (fun c ->
         let name, code = condition c in
         legacy ("set" ^ name) (0x0f90 + code) [ R (8, Rm) ])
 
   let cmov =
-    family
-      (pairs [ B; Ae; E; Ne; L; Ge ] words)
-      (fun (c, w) ->
+    family (pairs conditions words) (fun (c, w) ->
         let name, code = condition c in
         legacy ~tied:true ("cmov" ^ name) (0x0f40 + code)
           [ R (w, Reg); R (w, Rm) ])
 
   let jump =
-    family [ B; Ae; E; Ne; L; Ge ] (fun c ->
+    family conditions (fun c ->
         let name, code = condition c in
         legacy ("j" ^ name) (0x0f80 + code) [ Target ])
 
@@ -648,7 +670,9 @@ module Make () : S = struct
     match rm with
     | Nothing -> ()
     | Direct n -> modrm 0b11 n
-    | Relative -> modrm 0b00 rbp
+    | Relative ->
+        modrm 0b00 rbp;
+        Buffer.add_int32_le b 0l
     | Address { base; index; disp } -> (
         if not (is_int32 disp) then
           refuse row (strf "a displacement of %d does not fit 32 bits" disp);
@@ -692,7 +716,7 @@ module Make () : S = struct
     size : size;
     bits : int; (* The width of [last]. *)
     last : int64; (* What follows the address. *)
-    target : int option; (* The label whose distance [last] is. *)
+    target : int option; (* The label whose distance stands in the bytes. *)
   }
 
   let place_arg row f operand arg =
@@ -701,7 +725,7 @@ module Make () : S = struct
         ignore (general row a.base);
         Option.iter (fun (i, _) -> ignore (general row i)) a.index;
         { f with rm = Address a }
-    | M 0, Label l -> { f with rm = Relative; bits = 32; target = Some l }
+    | M _, Label l -> { f with rm = Relative; target = Some l }
     | Imm (bits, size), Immediate v ->
         { f with size; bits; last = immediate row bits v }
     | Target, Label l -> { f with bits = 32; target = Some l }
@@ -761,7 +785,8 @@ module Make () : S = struct
           Buffer.add_uint8 b ((bit w lsl 7) lor last)
         end
 
-  (* Adds an instruction, and gives the label whose distance it ends with. *)
+  (* Adds an instruction, and gives the label whose distance it holds, with
+     where: in place of an address, or in its last bytes. *)
   let encode b (row : row) args =
     let unplaced =
       {
@@ -782,8 +807,10 @@ module Make () : S = struct
     if f.opcode > 0xff then Buffer.add_uint8 b (f.opcode lsr 8);
     Buffer.add_uint8 b (f.opcode land 0xff lor (f.low land 7));
     add_modrm b row f.reg f.rm;
+    let after_address = Buffer.length b in
     add_last b f.bits f.last;
-    f.target
+    let held = if f.rm = Relative then after_address else Buffer.length b in
+    Option.map (fun l -> (l, held - 4)) f.target
 
   let assemble lines =
     let b = Buffer.create 4096 in
@@ -792,15 +819,18 @@ module Make () : S = struct
     let line = function
       | Mark l -> place labels l (Buffer.length b)
       | Ins (row, args) ->
-          let distance l = distances := (Buffer.length b, l) :: !distances in
+          let distance (l, at) =
+            distances := (l, at, Buffer.length b) :: !distances
+          in
           Option.iter distance (encode b row args)
+      | Align n -> add_zeros n b
       | Data bytes -> Buffer.add_string b bytes
     in
     List.iter line lines;
-    (* A distance, from the instruction's end, is its last four bytes. *)
+    (* A distance is from the instruction's end. *)
     let code = Buffer.to_bytes b in
-    let patch (after, l) =
-      Bytes.set_int32_le code (after - 4) (Int32.of_int (find labels l - after))
+    let patch (l, at, after) =
+      Bytes.set_int32_le code at (Int32.of_int (find labels l - after))
     in
     List.iter patch !distances;
     Bytes.unsafe_to_string code
@@ -860,7 +890,9 @@ module Make () : S = struct
         add_address b row a
     | Imm _, Immediate v -> add (Int64.to_string v)
     | Target, Label l -> add (label_name l)
-    | M 0, Label l -> add (strf "[rip + %s]" (label_name l))
+    | M w, Label l ->
+        add (memory_size w);
+        add (strf "[rip + %s]" (label_name l))
     | (M _ | Imm _ | Target), _ -> refuse_kind row
 
   let print = Listing.print add_arg
@@ -1124,6 +1156,9 @@ module Make () : S = struct
         else
           let i = Ops.without_after (nth at 1) in
           { base; index = Some (index i); scale; disp = 0L }
+    | Op.Binary ->
+        let base = ins Dtype.Uint64 lea [ at ] in
+        { base; index = None; scale = 1; disp = 0L }
     | _ -> { base = at; index = None; scale = 1; disp = 0L }
 
   (* The address [at] in one register. *)
@@ -1153,12 +1188,28 @@ module Make () : S = struct
     if n = 1 then x
     else ins dt (of_width (w, vector_bits (n * w)) vpbroadcast) [ x ]
 
-  (* The bits [v], of [w], in each of [n] lanes. *)
-  let constant dt w n v =
-    let int = Ops.cconst (sint_of (max 32 w)) (`Int (Bigint.of_int64 v)) in
-    let x = moved dt w (general int) in
-    (* Moving zero clears the whole register. *)
-    if Int64.equal v 0L then x else repeat dt w n x
+  (* A register of zeros and one of ones: instructions that give them whatever
+     the registers they read hold, which are the result's own. *)
+  let zeros dt = ins dt (of_width 128 vpxor) [ zero; zero ]
+  let ones dt = ins dt (of_width (32, 8 * vector_bytes) vpcmpeq) [ zero; zero ]
+
+  (* The lanes [vs] of [w] bits, and zeros past them, from a table. *)
+  let table dt w vs =
+    let b = Buffer.create vector_bytes in
+    List.iter (add_last b w) vs;
+    let bytes = Buffer.contents b in
+    let length = String.length bytes in
+    let size = List.find (( <= ) length) [ 16; vector_bytes ] in
+    let bytes = bytes ^ String.make (size - String.length bytes) '\000' in
+    ins dt (of_width (8 * size) vload) [ Ops.v Op.Binary ~arg:(Bytes bytes) ]
+
+  (* The bits [v], of [w], in every lane of a register, so that a scalar and
+     vectors of every length share it. *)
+  let constant dt w v =
+    let is x = Int64.equal (Int64.shift_left (Int64.logxor v x) (64 - w)) 0L in
+    if is 0L then zeros dt
+    else if is (-1L) then ones dt
+    else table dt w (List.init (8 * vector_bytes / w) (Fun.const v))
 
   (* The [b] bits at the address [at]. *)
   let load_vector dt =
@@ -1184,7 +1235,7 @@ module Make () : S = struct
     if lanes x > 1 then x
     else
       match literal x with
-      | Some v -> constant dt w n v
+      | Some v -> constant dt w v
       | None when is Op.After x && Ops.is_literal (Ops.without_after x) ->
           Ops.after (vector n (nth x 0)) (List.tl (Ops.src x))
       | None when fills_lanes x -> x
@@ -1237,12 +1288,14 @@ module Make () : S = struct
     let alike = List.for_all (same (List.hd lanes)) lanes in
     let gather = gather ~anew in
     let apart =
-      if 1 < n && n <= 8 && List.mem_assoc w vpinsr then
-        loaded_apart ~anew w lanes
-      else []
+      if 1 < n && n <= 8 && w < 32 then loaded_apart ~anew w lanes else []
+    in
+    let bits =
+      List.filter_map (function Bits v -> Some v | _ -> None) lanes
     in
     match lanes with
-    | Bits v :: _ when alike -> constant dt w n v
+    | Bits v :: _ when alike -> constant dt w v
+    | Bits _ :: _ when List.compare_lengths bits lanes = 0 -> table dt w bits
     | Scalar x :: _ when alike -> vector n x
     | Lane (x, _) :: _ when alike && fills_lanes x -> x
     | Lane (v, k) :: _ when alike && w = 32 && n = 8 && k mod 4 > 0 ->
@@ -1314,12 +1367,10 @@ module Make () : S = struct
     | [ a ] when w >= 32 -> apply bits vpshufd [ a; picks words ]
     | [ a ] ->
         let place (_, k) = List.init (w / 8) (fun i -> (k * w / 8) + i) in
-        let byte p = Bits (Int64.of_int p) in
-        let places =
-          gather dt 8 (List.map byte (List.concat_map place lanes))
-        in
-        let places = if bits = 128 then places else join dt 128 places places in
-        apply bits vpshufb [ a; places ]
+        let places = List.map Int64.of_int (List.concat_map place lanes) in
+        let rest = List.init (16 - List.length places) (Fun.const 0L) in
+        let twice = if bits = 128 then [] else rest @ places in
+        apply bits vpshufb [ a; table dt 8 (places @ twice) ]
     | [ a; b ] ->
         let from i (v, _) = v == if i mod 2 = 0 then a else b in
         let interleaved first =
@@ -1383,6 +1434,18 @@ module Make () : S = struct
     let operand k = vector n (nth u k) in
     ins Dtype.Bool row [ operand 0; operand 1; imm predicate ]
 
+  (* The booleans that [u] is the opposite of, if it is one's: equal to [false]
+     or unlike [true]. *)
+  let inverted u =
+    let unlike = match Ops.op u with Op.Cmpeq -> 0L | _ -> 1L in
+    match Ops.src u with
+    | [ x; y ]
+      when (is Op.Cmpeq u || is Op.Cmpne u)
+           && is_bool x
+           && literal (uniform y) = Some unlike ->
+        Some x
+    | _ -> None
+
   (* The comparison [u] of integers, as 32 bits. *)
   let widened u =
     let wide x =
@@ -1396,7 +1459,7 @@ module Make () : S = struct
     if lanes u > 1 then resized n (mask_width u) w u
     else
       match literal u with
-      | Some v -> constant Dtype.Bool w n (Int64.neg v)
+      | Some v -> constant Dtype.Bool w (Int64.neg v)
       | None ->
           let one =
             if from_floats u then resized 1 (mask_width u) w u
@@ -1424,7 +1487,7 @@ module Make () : S = struct
     let integers family x y =
       ins Dtype.Bool (of_width (w, b) family) [ x; y ]
     in
-    let constant = constant Dtype.Bool w n in
+    let constant = constant Dtype.Bool w in
     let value k = held n w (nth u k) in
     match Ops.op u with
     | _ when gives_mask u -> float_mask n u
@@ -1478,39 +1541,47 @@ module Make () : S = struct
 
   (* [u]'s operation with a constant second operand as an immediate where it
      fits one. *)
-  let arithmetic dt family family_imm a b =
+  let arithmetic ?(commutes = true) dt family family_imm a b =
     let w = word dt in
+    let a, b = if commutes && Ops.is_literal a then (b, a) else (a, b) in
     match immediate_of b with
     | Some b -> ins dt (of_width w family_imm) [ general a; b ]
     | None -> ins dt (of_width w family) [ general a; general b ]
 
   (* The compare whose flags say whether the boolean [c] holds, and their
      condition. *)
-  let flags c =
-    let compare w a b =
+  let rec flags c =
+    let compare w condition a b =
+      let a, b, condition =
+        if Ops.is_literal a then (b, a, swapped condition) else (a, b, condition)
+      in
       let row, b =
         match immediate_of b with
         | Some b -> (of_width w cmp_imm, b)
         | None -> (of_width w cmp, general b)
       in
-      ins Dtype.Void row [ general a; b ]
+      (ins Dtype.Void row [ general a; b ], condition)
     in
     if from_floats c then
       let w = mask_width c in
-      let mask = ins (uint_of w) (of_width w gpr_of_vmov) [ c ] in
-      (compare w mask zero, Ne)
-    else if compares c then
-      let dt = compared c in
-      let condition =
-        match Ops.op c with
-        | Op.Cmplt -> if signed dt then L else B
-        | Op.Cmpeq -> E
-        | _ -> Ne
-      in
-      (compare (bits dt) (nth c 0) (nth c 1), condition)
-    else if is Op.And c then
-      (ins Dtype.Void test [ general (nth c 0); general (nth c 1) ], Ne)
-    else (compare 8 c zero, Ne)
+      compare w Ne (ins (uint_of w) (of_width w gpr_of_vmov) [ c ]) zero
+    else
+      match inverted c with
+      | Some x ->
+          let compare, condition = flags x in
+          (compare, opposite condition)
+      | None when compares c ->
+          let dt = compared c in
+          let condition =
+            match Ops.op c with
+            | Op.Cmplt -> if signed dt then L else B
+            | Op.Cmpeq -> E
+            | _ -> Ne
+          in
+          compare (bits dt) condition (nth c 0) (nth c 1)
+      | None when is Op.And c ->
+          (ins Dtype.Void test [ general (nth c 0); general (nth c 1) ], Ne)
+      | None -> compare 8 Ne c zero
 
   (* Where [c] holds, [a], and [b] elsewhere, in general registers of [w] bits.
      It is written over [b], or over [a] if only [b] is the same on every trip
@@ -1564,11 +1635,15 @@ module Make () : S = struct
     match rotated a b with None -> rotated b a | found -> found
 
   let on_general u =
+    (* A comparison gives its opposite by the other condition. *)
+    let is_opposite_of_held u =
+      Option.fold (inverted u) ~none:false ~some:(Fun.negate compares)
+    in
     let dt = dtype u in
     let w = word dt in
     let a () = nth u 0 and b () = nth u 1 in
-    let arithmetic family family_imm =
-      Some (arithmetic dt family family_imm (a ()) (b ()))
+    let arithmetic ?commutes family family_imm =
+      Some (arithmetic ?commutes dt family family_imm (a ()) (b ()))
     in
     let shift family_imm family =
       match literal (b ()) with
@@ -1586,7 +1661,7 @@ module Make () : S = struct
     in
     match Ops.op u with
     | Op.Add -> rotated_or add add_imm
-    | Op.Sub -> arithmetic sub sub_imm
+    | Op.Sub -> arithmetic ~commutes:false sub sub_imm
     | Op.Mul -> arithmetic imul imul_imm
     | Op.And -> arithmetic and_ and_imm
     | Op.Or -> rotated_or or_ or_imm
@@ -1597,9 +1672,10 @@ module Make () : S = struct
         if signed dt then shift sar_imm sarx else shift shr_imm shrx
     | Op.Truncdiv when bits dt = w -> Some (quotient u)
     | Op.Where -> Some (select_general dt w (a ()) (b ()) (nth u 2))
-    | Op.Cmpne when is_bool (a ()) -> arithmetic xor xor_imm
-    | Op.Cmpeq when is_bool (a ()) && literal (b ()) = Some 0L ->
+    | (Op.Cmpeq | Op.Cmpne) when is_opposite_of_held u ->
         Some (ins dt (of_width w xor_imm) [ general (a ()); imm 1 ])
+    | Op.Cmpne when is_bool (a ()) && Option.is_none (inverted u) ->
+        arithmetic xor xor_imm
     | o when Op.Set.mem o Op.Set.comparison ->
         let compare, condition = flags u in
         Some (ins dt (of_width condition setcc) [ compare ])
@@ -1623,14 +1699,6 @@ module Make () : S = struct
     | c :: rest ->
         let sum = List.fold_left (fun s c -> wide vpadd [ s; c ]) c rest in
         wide vpadd [ low; wide vpsll_imm [ sum; imm 32 ] ]
-
-  (* The booleans that [u] is the opposite of, if it is one's: equal to
-     [false]. *)
-  let denied u =
-    let is_false x = Option.equal Int64.equal (literal (uniform x)) (Some 0L) in
-    match Ops.src u with
-    | [ x; y ] when is Op.Cmpeq u && is_bool x && is_false y -> Some x
-    | _ -> None
 
   (* Whether the booleans [a] and [b] are that one float is below another and
      that the two are equal: a kernel has no comparison for either. *)
@@ -1679,7 +1747,7 @@ module Make () : S = struct
         floats vmul (if w = 32 then [ (key, of_width b vpmulld) ] else [])
     | Op.Fdiv -> floats vdiv []
     | Op.And -> (
-        match (denied (nth u 0), denied (nth u 1)) with
+        match (inverted (nth u 0), inverted (nth u 1)) with
         | Some a, _ -> row b vpandn [ held n w a; value 1 ]
         | None, Some a -> row b vpandn [ held n w a; value 0 ]
         | None, None -> row b vpand [ value 0; value 1 ])
@@ -1688,9 +1756,9 @@ module Make () : S = struct
     | Op.Or -> row b vpor [ value 0; value 1 ]
     | Op.Xor -> row b vpxor [ value 0; value 1 ]
     | Op.Neg when Dtype.is_float dt ->
-        let sign = constant dt w n (Int64.shift_left 1L (w - 1)) in
+        let sign = constant dt w (Int64.shift_left 1L (w - 1)) in
         row b vpxor [ value 0; sign ]
-    | Op.Neg -> row key vpsub [ constant dt w n 0L; value 0 ]
+    | Op.Neg -> row key vpsub [ constant dt w 0L; value 0 ]
     | Op.Shl -> shift vpsll_imm vpsllv
     | Op.Shr when signed dt -> shift vpsra_imm vpsrav
     | Op.Shr -> shift vpsrl_imm vpsrlv
@@ -1709,7 +1777,7 @@ module Make () : S = struct
           match (literal x, lane_of x) with
           | Some v, _ -> Bits (if is_bool x then Int64.neg v else v)
           | None, Some (v, k) -> Lane (held (lanes v) w v, k)
-          | None, None when is_loaded x && List.mem_assoc w vpinsr -> Scalar x
+          | None, None when is_loaded x && w < 32 -> Scalar x
           | None, None -> Lane (held 1 w x, 0)
         in
         let x = uniform u in
@@ -1732,7 +1800,7 @@ module Make () : S = struct
     | _, Bool -> Some (Ops.alu x Op.Cmpne [ Ops.cconst dx (`Int Bigint.zero) ])
     | Bool, _ when in_vector u ->
         let one = Option.get (literal (Ops.cconst dt (`Int Bigint.one))) in
-        row b vpand [ mask n w x; constant dt w n one ]
+        row b vpand [ mask n w x; constant dt w one ]
     | Bool, _ -> Some (general x)
     | _ when is_float dx && is_float dt -> (
         let x = vector n x in
@@ -1747,7 +1815,7 @@ module Make () : S = struct
     | Int32, Float32 -> row b vcvtdq2ps [ vector n x ]
     | Int32, Float64 -> row b vcvtdq2pd [ vector n x ]
     | Int64, (Float32 | Float64) when n = 1 ->
-        row w vcvtsi2 [ constant dt w 1 0L; general x ]
+        row w vcvtsi2 [ constant dt w 0L; general x ]
     | (Float32 | Float64), (Int32 | Int64) when n = 1 ->
         row (wx, w) vcvtt2si [ vector n x ]
     | Float32, Int32 -> row bx vcvttps2dq [ x ]
@@ -1813,7 +1881,7 @@ module Make () : S = struct
     | None when n > 1 && Dtype.is_bool dt ->
         (* Memory holds bytes of 0 and 1, whose opposites are masks. *)
         let negated = of_width (8, vector_bits (8 * n)) vpsub in
-        ins dt negated [ constant dt 8 n 0L; whole () ]
+        ins dt negated [ constant dt 8 0L; whole () ]
     | None when fills_lanes u ->
         ins dt (of_width (bits dt) load_broadcast) (operands (address at))
     | None when in_vector u -> whole ()
@@ -1844,7 +1912,7 @@ module Make () : S = struct
         let x =
           if not masks then vector n x
           else
-            let ones = constant dt 8 n 1L in
+            let ones = constant dt 8 1L in
             ins dt (of_width (vector_bits (8 * n)) vpand) [ mask n 8 x; ones ]
         in
         store_vector (n * w) (address at) x
@@ -1868,12 +1936,6 @@ module Make () : S = struct
       | None -> from_floats n
     in
     if is_moved then general n else n
-
-  (* The jump to the label of [place] where the boolean [c] holds, or where it
-     fails if not [holds]. *)
-  let jump ~holds c place =
-    let compare, condition = flags c in
-    jump_if (if holds then condition else opposite condition) place compare
 
   (* The selection of the kernel [sink]. Each store and call of [sink] that may
      write what a settled address [at] reaches comes before it, so what is there
@@ -1902,7 +1964,12 @@ module Make () : S = struct
       computed = computed ~is_settled;
       select_pointer = select_general Dtype.Uint64 64;
       bound;
-      jump;
+      jump =
+        (fun ~holds c place ->
+          let compare, condition = flags c in
+          jump_if
+            (if holds then condition else opposite condition)
+            place compare);
       (* By System V. A function may write each register that a kernel may. *)
       arguments = [ rdi; rsi; rdx; rcx; 8; 9 ];
       call;
@@ -1957,7 +2024,6 @@ module Make () : S = struct
       reserve;
       in_frame;
       frame_address = lea;
-      table_address = lea;
       zero = (fun ~regs dt -> ins ~regs dt mov_imm32 [ zero ]);
       add_imm;
       below;
@@ -1971,12 +2037,22 @@ module Make () : S = struct
     | Some row -> List.exists (fun (_, set) -> set == row) setcc
     | None -> false
 
+  (* {!zeros} and {!ones}. *)
+  let is_filled_alone u =
+    match (row_of u, Ops.src_without_body u) with
+    | Some { operands = [ _; V _; _ ]; _ }, x :: _ -> Ops.is_literal x
+    | _ -> false
+
   (* [setcc] writes a byte of a register and waits for whoever wrote the rest,
      the trip before in a loop: the register is cleared first. The compare,
      which may read it, is a line above, and [mov] sets no flag. *)
   let allocated u =
     if is_set u then
       Some (u, [ ins ~regs:[ Isa.rdef u ] Dtype.Uint32 mov_imm32 [ zero ]; u ])
+    else if is_filled_alone u then
+      let r = Isa.rdef u in
+      let u = Ops.replace u ~src:[ Ops.body u; r; r ] in
+      Some (u, [ u ])
     else None
 
   (* The frame
@@ -2071,7 +2147,8 @@ module Make () : S = struct
     let small u = Int64.to_int (integer u) in
     match (operands, srcs) with
     | [], _ -> []
-    | [ M 0 ], [ table ] -> [ Label (label table) ]
+    | M _ :: operands, table :: srcs when is Op.Binary table ->
+        Label (label table) :: arguments ~label operands srcs
     | M _ :: operands, base :: index :: scale :: disp :: srcs ->
         let index =
           if index == none then None else Some (register index, small scale)

@@ -130,9 +130,10 @@ val rows_plus_column : Dtype.t -> int -> int -> kernel
 (** [rows_plus_column dt rows n] is each row of [n] elements plus one of a
     column. *)
 
-val gated_rows : Dtype.t -> kernel
-(** [gated_rows dt] is rows of 7 added to others where an element of a column of
-    6 is below 3, and 1 stored where another element is below 5 and not 2. *)
+val gated_rows : above:bool -> Dtype.t -> kernel
+(** [gated_rows ~above dt] is rows of 7 added to others where an element of a
+    column of 6 is below 3, or above it if [above], and 1 stored where another
+    element is below 5 and not 2, or above 5 and not 2. *)
 
 val chosen : kernel list
 (** [chosen] is such kernels of lengths beside the multiples of a vector's. *)

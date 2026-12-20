@@ -72,7 +72,8 @@ type operand =
       (** A vector register, of 128 or 256 bits. Writing 128 zeroes the rest. *)
   | M of int
       (** Memory: ModRM's [rm], with a SIB byte and a displacement. Of 0 bits,
-          its address alone, or a label's, by its distance in four bytes. *)
+          its address alone. Or a label's place, by its distance in four bytes.
+      *)
   | Imm of int * size  (** An integer, after the address. *)
   | Target  (** The label a jump goes to: its distance, in four bytes. *)
 

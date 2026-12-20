@@ -142,6 +142,7 @@ let moved_bits c dt =
     build = (fun xs -> Ops.bitcast (c.build xs) (bits_of dt));
   }
 
+let like x n = Shape.const_like x (of_int (Ops.dtype x) n :> Dtype.const)
 let select dt = alu Where [ Dtype.Bool; dt; dt ]
 
 (* A selection by a comparison of other numbers. *)
@@ -151,6 +152,27 @@ let select_by op by dt =
     Where [ by; by; dt; dt ]
     (function
       | [ a; b; x; y ] -> Ops.where (Ops.alu a op [ b ]) x y | _ -> assert false)
+
+(* A selection of two values, or of a value and a constant, where a constant is
+   below a number. *)
+let select_above ?value by dt =
+  computation
+    ~named:
+      (match value with
+      | None -> " where 3 is below"
+      | Some n -> Printf.sprintf " or %d where 3 is below" n)
+    Where [ by; dt; dt ]
+    (function
+      | [ a; x; y ] ->
+          let y = Option.fold value ~none:y ~some:(like x) in
+          Ops.where (Ops.lt (like a 3) a) x y
+      | _ -> assert false)
+
+(* The opposite of a comparison of two numbers. *)
+let not_less dt =
+  computation ~named:" not of less of" Cmpne [ dt; dt ] (function
+    | [ a; b ] -> Ops.logical_not (Ops.lt a b)
+    | _ -> assert false)
 
 (* The lesser or the greater of two numbers, as a selection by [x < y]: [y] of a
    NaN and of two zeros, or [x]. *)
@@ -164,8 +186,6 @@ let least_or_most ~least dt =
   computation
     ~named:(if least then " least of" else " most of")
     Where [ dt; dt ] build
-
-let like x n = Shape.const_like x (of_int (Ops.dtype x) n :> Dtype.const)
 
 (* [x], and zero where it is at most [y], or where it is not if [denied]. *)
 let zero_at_most ~denied dt =
@@ -279,6 +299,13 @@ let computations =
       List.concat_map
         (fun by -> on every (select_by Cmplt by))
         Dtype.[ Int8; Int32; Uint64; Float32; Float64 ];
+      List.concat_map
+        (fun by ->
+          on ints (select_above by)
+          @ on Dtype.[ Int32; Int64 ] (select_above ~value:(-3) by))
+        Dtype.[ Int32; Uint64 ];
+      on ints not_less;
+      on ints (by_constant Cmplt 1);
       on floats (select_by Cmpeq Int32);
       on floats (select_by Cmpne Uint16);
       List.concat_map (fun into -> on every (cast into)) every;
@@ -549,13 +576,14 @@ let between dt =
     sizes = [ (1, dt, 24) ];
   }
 
-(* Rows added to others where a column's element is below 3, and 1 stored in
-   those rows where another's element is below 5 and not 2. *)
-let gated_rows dt =
+(* Rows added to others where a column's element is below 3, or is [above] it,
+   and 1 stored in those rows where another's element is below 5, or above it,
+   and not 2. *)
+let gated_rows ~above dt =
   let i = range 6 and j = range ~axis:1 7 in
   let open Ops.O in
   let x = at (buffer 1 6 dt) i in
-  let below n u = u < like u n in
+  let below n u = if above then like u n < u else u < like u n in
   let cell = (i * int 7) + j in
   let read slot = at (buffer slot 42 dt) (Shape.valid cell (below 3 x)) in
   let y = at (buffer 2 42 dt) cell in
@@ -563,7 +591,9 @@ let gated_rows dt =
     List.fold_left ( land ) (below 3 x) [ below 5 y; Ops.ne y (like y 2) ]
   in
   {
-    name = Format.asprintf "rows of %a gated" Dtype.pp dt;
+    name =
+      Format.asprintf "rows of %a gated%s" Dtype.pp dt
+        (if above then " above" else "");
     sink =
       sink "gated_rows"
         [
@@ -829,6 +859,46 @@ let chosen_rows dt =
     sizes = [ (1, dt, 4); (2, dt, 64) ];
   }
 
+(* 8 elements loaded apart, and their bits as [bits]: the lanes of one vector,
+   and some lanes of the other alone. *)
+let beside_their_bits dt bits =
+  let n = 8 in
+  let x = buffer 1 (3 * n) dt in
+  let load k = Ops.load (at x (Ops.int (3 * k))) [] in
+  let lanes = List.init n load in
+  let of_ x = Ops.bitcast x bits in
+  let lane k = Ops.index (of_ (Shape.stack lanes)) [ i32 k ] in
+  let store slot dt n v = Ops.store (elements slot dt n) v in
+  {
+    name =
+      Format.asprintf "elements of %a beside their bits as %a" Dtype.pp dt
+        Dtype.pp bits;
+    sink =
+      sink "beside_their_bits"
+        [
+          store 0 dt n (Shape.stack lanes);
+          store 2 bits n (Shape.stack (List.map of_ lanes));
+          store 3 bits 4 (Shape.stack (List.map lane [ 1; 6; 3; 1 ]));
+        ];
+    sizes = [ (1, dt, 3 * n) ];
+  }
+
+(* The sums of 8 integers with themselves, made as one vector, whose lanes are
+   each stored apart as [bits]. *)
+let lanes_as dt bits =
+  let n = 8 in
+  let x = Ops.load (elements 1 dt n) [] in
+  let sums = Ops.add x x in
+  let store k =
+    let lane = Ops.bitcast (Ops.index sums [ i32 k ]) bits in
+    Ops.store (at (buffer 0 (3 * n) bits) (Ops.int (3 * k))) lane
+  in
+  {
+    name = Format.asprintf "lanes of %a as %a" Dtype.pp dt Dtype.pp bits;
+    sink = sink "lanes_as" (List.init n store);
+    sizes = [ (1, dt, n) ];
+  }
+
 (* A loop whose trips are 3 where a float is below 1, and 5 elsewhere, each
    adding one. *)
 let trips_by_a_float =
@@ -990,16 +1060,28 @@ let kernels =
       List.concat_map
         (fun dt -> [ gated dt ~lanes:1; gated dt ~lanes:8 ])
         Dtype.[ Uint8; Int32; Float16; Float32; Float64 ];
-      List.map gated_rows Dtype.[ Uint32; Int64; Float32; Uint8 ];
+      List.concat_map
+        (fun above ->
+          List.map (gated_rows ~above) Dtype.[ Uint32; Int64; Float32; Uint8 ])
+        [ false; true ];
       List.map between Dtype.[ Uint32; Int64; Float32; Uint8 ];
       List.map constant every;
       [ decided; two_gates ];
-      List.map chosen_rows Dtype.[ Float32; Float64; Int32; Uint8 ];
       List.concat_map
         (fun dt ->
           List.map (fun op -> total op dt) Op.[ Add; Mul; Max ]
           @ [ total ~least:true Max dt ])
         Dtype.ints;
+      List.map chosen_rows Dtype.[ Float32; Float64; Int32; Uint8 ];
+      [
+        beside_their_bits Float32 Int32;
+        beside_their_bits Float64 Uint64;
+        beside_their_bits Int16 Float16;
+        lanes_as Int16 Float16;
+        lanes_as Uint16 Bfloat16;
+        lanes_as Int32 Float32;
+        lanes_as Uint64 Float64;
+      ];
       List.concat_map
         (fun dt -> [ spread dt ~stated:false; spread dt ~stated:true ])
         Dtype.[ Float32; Float16; Float64; Int32; Uint8 ];
@@ -1192,12 +1274,19 @@ let countings =
   let than op n x =
     Ops.alu x op [ Shape.const_like x (`Int (Bigint.of_int n)) ]
   in
+  let above x = Ops.lt (like x 3) x in
+  let max_i32 = 0x7fff_ffff and max_u32 = 0xffff_ffff in
   [
     ("a signed one is less", Dtype.Int32, than Cmplt 10, [ (-5, 10); (12, 13) ]);
     ("an unsigned one is less", Uint32, than Cmplt 10, [ (0, 10); (12, 13) ]);
     ("one differs", Int64, than Cmpne 10, [ (3, 10); (9, 10) ]);
     ("one is equal", Int32, than Cmpeq 4, [ (3, 5); (7, 8) ]);
     ("a float is less", Float32, than Cmplt 10, [ (2, 10); (10, 11) ]);
+    ( "3 is less than a signed one",
+      Int32,
+      above,
+      [ (max_i32 - 2, -max_i32 - 1) ] );
+    ("3 is less than an unsigned one", Uint32, above, [ (max_u32 - 2, 0) ]);
   ]
 
 (* A selection by a compare, a division and a conversion of scalars. *)

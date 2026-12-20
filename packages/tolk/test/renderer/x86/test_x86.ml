@@ -61,7 +61,7 @@ let edges (row : X86.row) = function
       List.map (fun n -> X86.Register n) ([ 0; 7; 8; 15 ] @ more)
   | V _ -> List.map vector [ 0; 7; 8; 15 ]
   | M 0 -> [ Label 0; Label 1 ]
-  | M _ -> addresses
+  | M _ -> addresses @ [ Label 0; Label 1 ]
   | Imm (bits, _) -> immediates row bits
   | Target -> [ Label 0; Label 1 ]
 
@@ -144,7 +144,7 @@ let reads_destination (row : X86.row) =
   | ("add" | "or" | "and" | "sub" | "xor" | "imul"), 2 -> true
   | ("neg" | "call"), 1 -> true
   | ("shl" | "shr" | "sar" | "div" | "idiv"), 2 -> true
-  | ("cmovb" | "cmovae" | "cmove" | "cmovne" | "cmovl" | "cmovge"), 2 -> true
+  | mnemonic, 2 when String.starts_with ~prefix:"cmov" mnemonic -> true
   | ("vfmadd213ss" | "vfmadd213sd" | "vfmadd213ps" | "vfmadd213pd"), 3 -> true
   | ("vfmadd231ss" | "vfmadd231sd" | "vfmadd231ps" | "vfmadd231pd"), 3 -> true
   | _ -> false
@@ -155,6 +155,10 @@ let places_data () =
   let of_table l = Listing.Ins (row "lea r64, m", [ rax; X86.Label l ]) in
   let code = X86.assemble [ Mark 0; of_table 1; Mark 1; Data "ab" ] in
   equal string "\x48\x8d\x05\x00\x00\x00\x00ab" code
+
+let aligns_data () =
+  let code = X86.assemble [ Data "ab"; Align 8; Data "cd"; Align 2 ] in
+  equal string "ab\000\000\000\000\000\000cd" code
 
 (* A loop, as a kernel has it. *)
 let test_print () =
@@ -174,6 +178,7 @@ let test_print () =
          Mark 1;
          Ins (row "lea r64, m", [ Register 8; Label 2 ]);
          Ins (row "ret", []);
+         Align 32;
          Mark 2;
          Data (String.init 18 Char.chr);
        ]);
@@ -191,6 +196,7 @@ let test_print () =
     .L1:
             lea     r8, [rip + .L2]
             ret
+            .balign 32, 0
     .L2:
             .byte   0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
             .byte   16, 17
@@ -205,6 +211,7 @@ let () =
            [
              Encodings.bytes_test x86 lines;
              test "gives data as it is" places_data;
+             test "pads with zeros to a boundary" aligns_data;
            ];
          group "assemble refuses"
            (Encodings.refusal_tests x86 ~jump:"jl rel32" refusals);

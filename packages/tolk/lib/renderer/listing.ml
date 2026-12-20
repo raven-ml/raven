@@ -32,6 +32,7 @@ let pairs xs ys = List.concat_map (fun x -> List.map (fun y -> (x, y)) ys) xs
 type ('operand, 'code, 'arg) line =
   | Ins of ('operand, 'code) row * 'arg list
   | Mark of int
+  | Align of int
   | Data of string
 
 let refuse row why = invalid_argf "%s: %s" row.name why
@@ -55,6 +56,10 @@ let find labels l =
   | Some at -> at
   | None -> invalid_argf "label %d is not placed" l
 
+let add_zeros n code =
+  let at = Buffer.length code in
+  Buffer.add_string code (String.make (Helpers.round_up at n - at) '\000')
+
 (* Assembling *)
 
 let assemble ~size add lines =
@@ -63,12 +68,14 @@ let assemble ~size add lines =
     | Mark l ->
         place labels l at;
         at
+    | Align n -> Helpers.round_up at n
     | Ins (row, _) -> at + size row
     | Data bytes -> at + String.length bytes
   in
   let code = Buffer.create (List.fold_left place_labels 0 lines) in
   let add_line = function
     | Mark _ -> ()
+    | Align n -> add_zeros n code
     | Ins (row, args) ->
         let at = Buffer.length code in
         add code ~distance:(fun l -> find labels l - at) row args
@@ -97,6 +104,7 @@ let add_line add_arg b = function
   | Mark l ->
       Buffer.add_string b (label_name l);
       Buffer.add_string b ":\n"
+  | Align n -> Buffer.add_string b (Printf.sprintf "%s.balign %d, 0\n" margin n)
   | Data bytes -> add_data b bytes
   | Ins (row, args) ->
       Buffer.add_string b margin;

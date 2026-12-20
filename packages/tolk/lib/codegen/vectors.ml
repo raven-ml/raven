@@ -290,6 +290,17 @@ let on_scalars x =
     let x' = replace x ~src:(List.map scalar (src x)) in
     Some (if is_scalar x' then mop x' (Expand (shape x)) else x')
 
+let bits_of_lanes x =
+  let of_ s =
+    if is Op.Bitcast s && is_scalar s && not (is_literal s) then Some (nth s 0)
+    else None
+  in
+  match all of_ (src x) with
+  | Some (first :: rest as lanes)
+    when List.for_all (fun l -> Dtype.equal (dtype l) (dtype first)) rest ->
+      Some (bitcast (stack lanes) (dtype x))
+  | _ -> None
+
 let pm_constants =
   Pattern_matcher.v (fun () ->
       [

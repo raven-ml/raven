@@ -204,30 +204,27 @@ let () =
                            sd      s0, 24(sp)
                            sd      s1, 16(sp)
                            sd      s2, 8(sp)
-                           addi    t0, a2, 0
-                           addi    t1, a0, 0
-                           lw      t2, 28(t1)
-                           min     t0, t0, t2
+                           lw      t0, 28(a0)
+                           min     t0, a2, t0
                            addiw   t0, t0, 0
-                           addi    t2, a1, 0
-                           addiw   t2, t2, 0
-                           subw    t0, t0, t2
-                           addi    t3, zero, 2
-                           addi    t4, zero, 72
-                           addi    a3, zero, 9
-                           ld      a4, 0(t1)
-                           ld      a5, 16(t1)
-                           ld      t1, 8(t1)
+                           addiw   t1, a1, 0
+                           subw    t0, t0, t1
+                           addi    t2, zero, 2
+                           addi    t3, zero, 72
+                           addi    t4, zero, 9
+                           ld      a3, 0(a0)
+                           ld      a4, 16(a0)
+                           ld      a5, 8(a0)
+                           addi    a6, zero, 0
                            vsetivli zero, 8, e32, m1, ta, ma
                            vmv.v.i v1, 0
-                           addi    a6, zero, 0
                            bge     a6, t0, .L0
                    .L1:
-                           addw    a7, t2, a6
-                           mulw    a0, a7, t4
+                           addw    a7, t1, a6
+                           mulw    a0, a7, t3
                            slliw   a7, a7, 7
                            addi    a1, zero, 0
-                           bge     a1, t3, .L2
+                           bge     a1, t2, .L2
                    .L3:
                            slliw   a2, a1, 3
                            vmv1r.v v2, v1
@@ -239,14 +236,14 @@ let () =
                            vmv1r.v v8, v1
                            vmv1r.v v9, v1
                            addi    s0, zero, 0
-                           bge     s0, a3, .L4
+                           bge     s0, t4, .L4
                    .L5:
                            addw    s1, a0, s0
-                           sh2add  s1, s1, t1
+                           sh2add  s1, s1, a5
                            flw     ft0, 0(s1)
                            slliw   s2, s0, 4
                            addw    s2, a2, s2
-                           sh2add  s2, s2, a5
+                           sh2add  s2, s2, a4
                            vle32.v v10, 0(s2)
                            vfmacc.vf v2, ft0, v10
                            flw     ft0, 36(s1)
@@ -264,10 +261,10 @@ let () =
                            flw     ft0, 252(s1)
                            vfmacc.vf v9, ft0, v10
                            addi    s0, s0, 1
-                           blt     s0, a3, .L5
+                           blt     s0, t4, .L5
                    .L4:
                            addw    a2, a7, a2
-                           sh2add  a2, a2, a4
+                           sh2add  a2, a2, a3
                            vse32.v v2, 0(a2)
                            addi    s0, a2, 64
                            vse32.v v3, 0(s0)
@@ -284,7 +281,7 @@ let () =
                            addi    a2, a2, 448
                            vse32.v v9, 0(a2)
                            addi    a1, a1, 1
-                           blt     a1, t3, .L3
+                           blt     a1, t2, .L3
                    .L2:
                            addiw   a6, a6, 1
                            blt     a6, t0, .L1
@@ -299,30 +296,27 @@ let () =
                  recorded scalars
                  @@ __POS_OF__
                       {|
-                           addi    t0, a2, 0
-                           addi    t1, a0, 0
-                           lw      t2, 28(t1)
-                           min     t0, t0, t2
+                           lw      t0, 28(a0)
+                           min     t0, a2, t0
                            addiw   t0, t0, 0
-                           addi    t2, a1, 0
-                           addiw   t2, t2, 0
-                           subw    t0, t0, t2
-                           addi    t3, zero, 3
-                           ld      t4, 0(t1)
-                           ld      a3, 16(t1)
-                           ld      t1, 8(t1)
+                           addiw   t1, a1, 0
+                           subw    t0, t0, t1
+                           addi    t2, zero, 3
+                           ld      t3, 0(a0)
+                           ld      t4, 16(a0)
+                           ld      a3, 8(a0)
                            addi    a4, zero, 0
                            bge     a4, t0, .L0
                    .L1:
-                           addw    a5, t2, a4
-                           sh2add  a6, a5, t1
+                           addw    a5, t1, a4
+                           sh2add  a6, a5, a3
                            lw      a6, 0(a6)
-                           sh2add  a7, a5, a3
+                           sh2add  a7, a5, t4
                            lw      a7, 0(a7)
                            min     a6, a6, a7
-                           divw    a6, a6, t3
+                           divw    a6, a6, t2
                            fcvt.d.w ft0, a6
-                           sh3add  a5, a5, t4
+                           sh3add  a5, a5, t3
                            fsd     ft0, 0(a5)
                            addiw   a4, a4, 1
                            blt     a4, t0, .L1
@@ -336,8 +330,7 @@ let () =
                            addi    t0, zero, 1
                            slli    t1, t0, 31
                            slli    t2, t0, 32
-                           addi    t3, a0, 0
-                           ld      t3, 0(t3)
+                           ld      t3, 0(a0)
                            addi    t4, zero, 0
                            bge     t4, t2, .L0
                    .L1:

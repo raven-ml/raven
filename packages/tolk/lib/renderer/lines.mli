@@ -118,8 +118,6 @@ type ('operand, 'code) set = {
   in_frame : int -> Ops.t list;  (** A place in the frame, as operands. *)
   frame_address : ('operand, 'code) Listing.row;
       (** The address of the place that [in_frame]'s operands are. *)
-  table_address : ('operand, 'code) Listing.row;
-      (** The address of the {!Op.Binary} that a list holds. *)
   zero : regs:Ops.t list -> Dtype.t -> Ops.t;  (** The start of a count. *)
   add_imm : (int * ('operand, 'code) Listing.row) list;
       (** A register plus a constant, by their width, 32 or 64 bits. *)

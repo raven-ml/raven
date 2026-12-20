@@ -115,6 +115,9 @@ val is_label : Ops.t -> bool
     - a {{!branches}branch} is the lines after an {!Op.If} up to its
       {!Op.Endif}: a loop that may run no trip and runs no second;
     - a virtual register is written before it is read, on every path;
+    - an instruction that returns one value and reads constants alone, or
+      registers that no line writes, sets no flag and returns the same value
+      wherever in the list it runs;
     - a physical register on a line of its own, such as an argument's, holds its
       value from the start, so no line before may write it. One that no line
       writes, such as a stack pointer, is no virtual register's choice;
@@ -282,7 +285,8 @@ val ready : (unit -> int) -> Ops.t -> Ops.t
 
     Each gated access becomes one that is not:
     - of memory, at the address [where gate address slot], with [slot] a buffer
-      of its own in the frame, which a load finds its alternative in;
+      in the frame, which a load finds its alternative in. Loads of one constant
+      alternative share theirs, and so do the stores of one type and length;
     - of a register, a load is the selection of its value or the alternative,
       and a store stores the selection of the value or what the register holds
       on that trip of the loops around the store. *)

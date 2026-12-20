@@ -749,7 +749,7 @@ module Make () : S = struct
     else
       let label = function
         | Mark l | Ins (_, [ Label l ]) -> l
-        | Ins _ | Data _ -> 0
+        | Ins _ | Align _ | Data _ -> 0
       in
       let last =
         List.fold_left (fun last line -> max last (label line)) 0 lines
@@ -1013,6 +1013,9 @@ module Make () : S = struct
         let index, c, deps = terms (nth at 1) in
         let base = ordered (pointer (nth at 0)) deps in
         { base; index; scale; disp = Int64.(mul c (of_int scale)) }
+    | Op.Binary ->
+        let base = ins Dtype.Uint64 adr [ at ] in
+        { base; index = None; scale = 1; disp = 0L }
     | _ -> { base = at; index = None; scale = 1; disp = 0L }
 
   (* The address [at] in one register. *)
@@ -1760,7 +1763,6 @@ module Make () : S = struct
       reserve = Lines.reserve;
       in_frame;
       frame_address = of_width 64 add_imm;
-      table_address = adr;
       zero = (fun ~regs dt -> ins ~regs dt (of_width 32 movz) [ imm 0; imm 0 ]);
       add_imm;
       below;
