@@ -73,6 +73,7 @@ the file's own module reads as the file does. Those of code generation, under
 | `Stage` | tensor cores' operands staged through shared memory, and a host's decoded panels |
 | `Uniform_gates` | reduces that run only where a uniform gate holds |
 | `Uniform` | values the same for every thread of a workgroup |
+| `Branches` | branches around the work of gated stores |
 | `Chains` | a float sum's terms in blocks |
 | `Mulacc` | multiply-adds: those of sums of products, and narrow ones rounded once |
 | `Unrolled` | a reduce's unrolled lanes, combined into its running value |

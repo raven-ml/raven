@@ -54,7 +54,7 @@ type ('operand, 'code) selection = {
   computed : Ops.t -> Ops.t option;
   select_pointer : Ops.t -> Ops.t -> Ops.t -> Ops.t;
   bound : Ops.t -> Ops.t;
-  back_if : Ops.t -> Ops.t -> Ops.t;
+  jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;
   arguments : int list;
   call : ('operand, 'code) Listing.row;
   address : int;
@@ -115,8 +115,8 @@ let select s u =
   | Op.Bitcast, [ x ] when is_value x -> Some (s.reinterpreted u)
   | Op.Backedge, [ body; loop; again ] when Selection.is_bool again ->
       (* The node stays, by which a list keeps its loops apart. *)
-      Some (replace u ~src:[ body; loop; s.back_if again loop ])
-  | Op.Range, [ n ] when dtype u <> Dtype.Void ->
+      Some (replace u ~src:[ body; loop; s.jump ~holds:true again loop ])
+  | Op.Range, [ n ] when dtype u <> Dtype.Void && not (Isa.is_branch u) ->
       let bound = s.bound n in
       if bound == n then None else Some (replace u ~src:[ bound ])
   (* A workgroup of the host is one thread, which waits for no other. *)

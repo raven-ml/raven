@@ -11877,6 +11877,29 @@ follows it, a shrink of several axes included, which neither proves per axis.
   Symbolic suite's `random_expressions.tolk`; the Codegen suite's
   `dependent_loop_bound_clang.tolk`.
 
+## D563. Where instructions are selected, a gated store is in a branch that pays
+
+- **tinygrad:** `renderer/x86.py` `gated_store`, which stores at an address that
+  `cmovne` selects, the buffer's or scratch storage's, with no jump.
+- **tolk:** `Branches.split`; `Isa.with_branches`; `Linearizer.linearize`.
+- **Differs:** a gated store of memory runs in a loop of one trip where its gate
+  holds and none elsewhere, with what computes for it alone, if that is a loop
+  or 64 operations, or if the gate reads from memory in the innermost loop only
+  what the store's address does. Other stores select their address as
+  tinygrad's. The stores of a loop that share a gate share the branch, which
+  goes around the loop where the gate does not change in it. The branch is
+  listed and given registers as any other loop, as an `If`, a jump and an
+  `Endif`, without a counter. What only a branch reads is placed in it,
+  constants included.
+- **Reason:** (d): a trip whose gate fails did all the work of one whose gate
+  holds, for a store that writes nothing. A branch a processor predicts costs no
+  more than the selection, and one it does not up to ten times a lone store.
+  `x86/scatter_add`, `x86/scatter_rows` and `x86/store_mask` in
+  `bench/bench_tolk.ml` measure it.
+- **Pinned by:** the Branches suite (`test/codegen/late/branches`); the
+  Linearizer suite, `what only a branch reads is in it`; the Selection
+  suite, the kernels named `rows of … gated`.
+
 ## D580. An x86-64 boolean is 0 or 1 in its whole register
 
 - **tinygrad:** `renderer/x86.py` `isel_matcher`, whose `SETcc` writes the low

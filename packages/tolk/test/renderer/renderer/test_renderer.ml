@@ -449,6 +449,20 @@ let symbolic_reads_are_capped () =
   equal int ~msg:"mem at n = 8" 16 (at_n 8 e.mem);
   equal int ~msg:"lds at n = 8" 32 (at_n 8 e.lds)
 
+(* A range of at most one trip is a branch: it counts as taken, as a gated
+   access does, whatever its gate reads. Its gate here wraps a 32-bit sum, which
+   no exact count computes: at [n = 8], [n + 2^31 - 8] is [-2^31]. *)
+let a_branch_counts_as_taken () =
+  let i32 k = Ops.int ~dtype:Dtype.Int32 k in
+  let v = Ops.cast n Dtype.Int32 in
+  let past = 0x7fff_ffff - 7 in
+  let bits = Ops.bitcast Ops.O.(v + i32 past) Dtype.Uint32 in
+  let gate = Ops.O.(bits < Ops.int ~dtype:Dtype.Uint32 64) in
+  let trips = Ops.where gate (i32 1) (i32 0) in
+  let r = Ops.range ~dtype:Dtype.Int32 (Sym trips) [ 0 ] in
+  let st = Ops.store (at (buffer ~dtype:Dtype.Int32 0 1) r) v in
+  equal sint (Int 4) (of_uops (Ops.end_ st [ r ])).lds
+
 let trip_count_of_a_hardware_index () =
   let gidx = Ops.special (Int 4) "gidx0" in
   let r = Ops.range ~axis_type:Weak (Sym Ops.O.(gidx + int 3)) [ 0 ]
@@ -539,6 +553,7 @@ let estimating =
         a_loop_counts_once;
       test "a trip count that depends on a hardware index is taken at index 0"
         trip_count_of_a_hardware_index;
+      test "counts a branch as taken" a_branch_counts_as_taken;
       test "counts a range bounded by another range at its greatest trips"
         a_triangular_loop_counts_its_greatest_trips;
       test "counts a range bounded by a loaded value exactly, past an int"

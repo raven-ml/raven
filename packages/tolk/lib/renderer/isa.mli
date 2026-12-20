@@ -108,12 +108,15 @@ val is_label : Ops.t -> bool
     - each node comes after its sources. The lines that run are calls, register
       buffers, ranges and ends; the others state orders and constants;
     - an instruction that returns a value has a register for it, and one that
-      reads flags stands just after the compare that sets them;
+      reads flags stands just after the compare that sets them, but for the
+      {!Op.If} of the branch that a jump starts;
     - a loop is the lines after an {!Op.Range} up to the last line that runs and
       has it as a source, which reads and writes no register. Ended by an
       {!Op.End}, it may run no trip, and is left from its first lines, before
       one writes a register, as well as at its end. Ended by a jump back, it
       runs once at least, and is left at its end alone;
+    - a {{!branches}branch} is the lines after an {!Op.If} up to its
+      {!Op.Endif}: a loop that may run no trip and runs no second;
     - a virtual register is written before it is read, on every path;
     - a physical register on a line of its own, such as an argument's, holds its
       value from the start, so no line before may write it. One that no line
@@ -222,11 +225,43 @@ type t = {
 }
 (** The type for instruction sets. *)
 
+(** {1:branches Branches}
+
+    A range bounded by [where c 1 0] is a loop of one trip where [c] holds and
+    of none elsewhere ({!Branches}). Any instruction set can count its trips.
+    One that states its jump writes a {e branch}, which counts nothing. *)
+
+val with_branches : jump:(Ops.t -> Ops.t -> Ops.t) -> t -> t
+(** [with_branches ~jump isa] is [isa], whose kernels have a branch for each
+    range bounded by [where c 1 0] whose count nothing reads: a compare, the
+    {!Op.If}, the jump past it, what runs in the branch, and the {!Op.Endif},
+    which ends as the {!label} the jump goes to. Every instruction set is made
+    by it.
+
+    [jump c place] is the instruction that jumps to the label of [place] where
+    the boolean [c] of a kernel being selected fails. The branch puts the jump
+    in the list, after its {!Op.If}, whose source is [place]. *)
+
+val branch_condition : Ops.t -> Ops.t option
+(** [branch_condition r] is [Some c] iff [r] is a range bounded by
+    [where c 1 0], whatever the bound is ordered after. *)
+
+val is_branch : Ops.t -> bool
+(** [is_branch u] is [true] iff [u] is the range of a branch, in a kernel of
+    selected instructions. *)
+
+(** {1:readying Readying a kernel} *)
+
 val register_of : Ops.t -> Ops.t option
 (** [register_of at] is the register buffer that the address [at] reaches, after
     what [at] is ordered after, and [None] if [at] reaches memory or is no
     address. Once {!place_register_buffers} has placed a kernel's buffers, it is
     one register. *)
+
+val window : Ops.t -> Ops.t -> (int * int) option
+(** [window buf at] is [Some (first, n)] iff the address [at] reaches the [n]
+    elements of [buf] from [first] on, whatever the trip, and says so: [at]
+    indexes or shrinks [buf] from a constant, or is [buf] itself. *)
 
 val place_register_buffers : (unit -> int) -> Ops.t -> Ops.t
 (** [place_register_buffers slots sink] is the kernel [sink] with each of its

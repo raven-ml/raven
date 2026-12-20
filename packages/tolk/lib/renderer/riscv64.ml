@@ -1883,10 +1883,10 @@ module Make () : S = struct
       select_pointer = select_general Dtype.Uint64;
       (* A jump compares registers alone. *)
       bound = (fun n -> general (wide n));
-      back_if =
-        (fun c loop ->
+      jump =
+        (fun ~holds c place ->
           let compare, condition = flags c in
-          jump_if condition loop compare);
+          jump_if (if holds then condition else inverse condition) place compare);
       (* By the RISC-V ABIs. A function may write each register that it need not
          restore. Its address is in none that a processor takes for one to
          return to. *)
@@ -1944,29 +1944,40 @@ module Make () : S = struct
       let n = ins ~regs:[ scratch ] Dtype.Int64 add [ zero; imm n ] in
       [ n; ins Dtype.Void vsetvli [ zero; n; imm vtype ] ]
 
-  (* A list by its loops: the lines of one up to its label, then those up to its
-     end. *)
-  type block = Line of Ops.t | Loop of Ops.t list * block list
+  (* A list by its loops and branches: the lines of a loop up to its label, then
+     those up to its end; those of a branch from its start to its end. *)
+  type block =
+    | Line of Ops.t
+    | Loop of Ops.t list * block list
+    | Branch of Ops.t * block list
 
-  (* The blocks of [lines] up to the end of the loop they are in, and the lines
-     after it. [before] is the blocks before them, reversed. *)
+  (* The blocks of [lines] up to the end of the loop or the branch they are in,
+     and the lines after it. [before] is the blocks before them, reversed. *)
   let rec blocks before = function
     | [] -> (List.rev before, [])
     | u :: rest when is Op.Range u ->
         let label = Option.get (List.find_index Isa.is_label rest) in
         let body, after = blocks [] (List.drop (label + 1) rest) in
         blocks (Loop (u :: List.take (label + 1) rest, body) :: before) after
-    | u :: rest when ends_loop u -> (List.rev (Line u :: before), rest)
+    | u :: rest when is Op.If u ->
+        let body, after = blocks [] rest in
+        blocks (Branch (u, body) :: before) after
+    | u :: rest when ends_block u -> (List.rev (Line u :: before), rest)
     | u :: rest -> blocks (Line u :: before) rest
 
   (* A loop of no count ends by a jump back. *)
-  and ends_loop u =
-    is Op.End u
-    || (is_jump u && dtype (List.hd (Ops.src_without_body u)) = Dtype.Void)
+  and ends_block u =
+    let goes_back u =
+      let place = List.hd (Ops.src_without_body u) in
+      is Op.Range place && dtype place = Dtype.Void
+    in
+    is Op.End u || is Op.Endif u || (is_jump u && goes_back u)
 
   let rec first_lanes blocks =
     List.find_map
-      (function Line u -> lanes_read u | Loop (_, body) -> first_lanes body)
+      (function
+        | Line u -> lanes_read u
+        | Loop (_, body) | Branch (_, body) -> first_lanes body)
       blocks
 
   (* [n] lanes of [type_], or of any if it is 0, where those known to be set are
@@ -1991,6 +2002,9 @@ module Make () : S = struct
           Option.fold (lanes_read u) ~none:(set, []) ~some:(with_lanes set)
         in
         ((if calls u then None else set), sets @ [ u ])
+    | Branch (start, body) ->
+        let last, lines = configured set body in
+        ((if last = set then set else None), start :: lines)
     | Loop (head, body) ->
         (* The lanes a loop needs first are set before it, if it ends with
            them. *)
@@ -2188,24 +2202,26 @@ module Make () : S = struct
   let em_riscv = 243 (* ELF's number of the machine *)
 
   let isa cpu =
-    let set = set cpu in
-    {
-      Isa.pre_isel_matcher = Isa.pre_isel_matcher;
-      isel_matcher = Fun.const (Lines.isel_matcher (selection cpu));
-      reads_lanes = false;
-      pre_regalloc_matcher = Lines.(each (before_allocation set));
-      writes = Lines.writes set;
-      assign_spill_slot = assign_spill_slot cpu;
-      spill = spill cpu;
-      fill = fill cpu;
-      from_slot = (fun _ _ -> None);
-      insert_linearized = framed cpu;
-      post_regalloc_matcher = Lines.(each (fun _ -> after_allocation set));
-      asm =
-        (fun _ lines ->
-          assemble (listing (Ops.src lines))
-          |> Rig_elf.of_code ~machine:em_riscv ~symbol:Compiled_text.symbol);
-    }
+    let set = set cpu and selection = selection cpu in
+    Isa.with_branches
+      ~jump:(selection.jump ~holds:false)
+      {
+        Isa.pre_isel_matcher = Isa.pre_isel_matcher;
+        isel_matcher = Fun.const (Lines.isel_matcher selection);
+        reads_lanes = false;
+        pre_regalloc_matcher = Lines.(each (before_allocation set));
+        writes = Lines.writes set;
+        assign_spill_slot = assign_spill_slot cpu;
+        spill = spill cpu;
+        fill = fill cpu;
+        from_slot = (fun _ _ -> None);
+        insert_linearized = framed cpu;
+        post_regalloc_matcher = Lines.(each (fun _ -> after_allocation set));
+        asm =
+          (fun _ lines ->
+            assemble (listing (Ops.src lines))
+            |> Rig_elf.of_code ~machine:em_riscv ~symbol:Compiled_text.symbol);
+      }
 
   let renderer (target : Helpers.Target.t) =
     let arch = Cpu_arch.of_string target.arch in

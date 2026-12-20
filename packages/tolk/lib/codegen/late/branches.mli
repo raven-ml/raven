@@ -1,0 +1,46 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(** Branches around work whose gate fails.
+
+    A store writes only where its gate holds ({!Gater}), but what computes the
+    stored value runs on every trip. A branch is a loop of one trip where the
+    gate holds and none elsewhere: an {!Op.Range} bounded by [where gate 1 0].
+    What the store alone reads runs in it, so that a trip whose gate fails skips
+    that work and makes none of its accesses.
+
+    The branches need no node of their own: whatever orders, lists and allocates
+    loops handles them, and instructions write one as a compare and a jump
+    ({!Isa.with_branches}). *)
+
+val split : Ops.t -> Ops.t
+(** [split sink] is the kernel [sink], its gates on its memory accesses and each
+    {!Op.End} closing one range, with its gated stores in branches where one
+    pays. It writes what [sink] writes, and reads no more.
+
+    A gate is a conjunction of clauses. The stores of one loop that run as often
+    and under the same clauses share a branch, unless something that runs on
+    every trip must stand between them. Clauses that gate every effect of a loop
+    and do not change in it are the loop's: the branch is around the loop, and
+    is taken once for all of its trips.
+
+    {b What runs in a branch.} What computes for its stores alone, other loops
+    included. What leaves something behind does not: a store of memory, a store
+    of a register that a later trip or a node outside reads, and a loop that
+    runs such a store. Each runs on every trip, with what it reads.
+
+    {b When a branch pays.} A branch that the processor predicts costs what
+    selecting the store's address does, and leaves its work out. One it predicts
+    wrong costs some 64 operations more. So a store has a branch if:
+    - the branch leaves out a loop, or at least that many operations;
+    - or its gate reads from memory, in the innermost loop, only what its
+      address reads too. Such a gate is the same on each trip of that loop, or
+      follows from its count, or tells whether the address is in bounds, as a
+      scatter's does. It is taken to be predicted: a scatter of positions half
+      of which are out of bounds at random loses by its branch.
+
+    Any other store keeps its gate, and so does a store to a register, which
+    keeps what the register holds where the gate fails, and a load whose value
+    is also read outside the branch. *)

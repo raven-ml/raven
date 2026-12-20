@@ -28,18 +28,20 @@ let rec add_span first last spans =
 (* Lists
 
    A list is numbered from 0. A loop is the lines from its range to the last
-   that reads the range, which ends it.
+   that reads the range, which ends it. A branch is the lines from its If to its
+   Endif, a loop that may run no trip and runs no second.
 
    [read_lines] finds the registers, [find_lives] where each is live,
    [merge_copies] makes some of them one, [scan] gives each a physical register
    line by line, and [allocate] writes the lines anew. *)
 
-type loop = {
-  first : int;
-  last : int;
-  outer : loop option;
-  may_skip : bool; (* whether it may run no trip *)
-}
+(* How often a loop runs: a branch, a range that an End closes, and one that a
+   jump back does. *)
+type trips = At_most_once | Any | At_least_once
+type loop = { first : int; last : int; outer : loop option; trips : trips }
+
+let may_skip loop = loop.trips <> At_least_once
+let repeats loop = loop.trips <> At_most_once
 
 (* A register of the list, with the lines that read it, that write it, from
    which it is read before it is written, and that the scan counts as its
@@ -63,7 +65,7 @@ type line = {
   defs : register list;
   loop : loop option;
       (* the innermost around it, a range being outside its own *)
-  opens : loop option; (* the loop a range starts *)
+  opens : loop option; (* the loop a range or an If starts *)
 }
 
 let rec root r = match r.merged with Some r -> root r | None -> r
@@ -71,7 +73,11 @@ let rec root r = match r.merged with Some r -> root r | None -> r
 (* The lines that run: instructions, where a register is stated, and where a
    loop starts and ends. The others state orders and constants. *)
 let runs u =
-  match op u with Op.Call | Op.Buffer | Op.Range | Op.End -> true | _ -> false
+  match op u with
+  | Op.Call | Op.Buffer | Op.Range | Op.End | Op.If | Op.Endif -> true
+  | _ -> false
+
+let opens_loop u = is Op.Range u || is Op.If u
 
 (* A copy between two registers that became one. *)
 let is_merged l =
@@ -108,7 +114,7 @@ let loops nodes =
   in
   Array.iteri
     (fun i u ->
-      if is Op.Range u then Tbl.replace first u i
+      if opens_loop u then Tbl.replace first u i
       else if runs u then List.iter (reads i) (src u))
     nodes;
   let current = ref None in
@@ -118,12 +124,17 @@ let loops nodes =
       (match outer with
       | Some l when l.last = i -> current := l.outer
       | _ -> ());
-      if not (is Op.Range u) then (outer, None)
+      if not (opens_loop u) then (outer, None)
       else begin
         if last.(i) < i then invalid_argf "line %d of a list opens no loop" i;
         let last = last.(i) in
-        let may_skip = is Op.End nodes.(last) in
-        current := Some { first = i; last; outer; may_skip };
+        let trips =
+          match op nodes.(last) with
+          | Op.Endif -> At_most_once
+          | Op.End -> Any
+          | _ -> At_least_once
+        in
+        current := Some { first = i; last; outer; trips };
         (outer, !current)
       end)
     nodes
@@ -214,7 +225,8 @@ let read_first lines =
   in
   let leave loop = function
     | (_, live) :: (may_skip, outer) :: around ->
-        found.(loop.last) <- List.map snd (Registers.bindings live);
+        if repeats loop then
+          found.(loop.last) <- List.map snd (Registers.bindings live);
         let either _ r _ = Some r in
         (may_skip, Registers.union either live outer) :: around
     | live -> live
@@ -222,7 +234,7 @@ let read_first lines =
   let step i l live =
     let live =
       match l.loop with
-      | Some loop when loop.last = i -> (loop.may_skip, Registers.empty) :: live
+      | Some loop when loop.last = i -> (may_skip loop, Registers.empty) :: live
       | _ -> live
     in
     let live = List.fold_right write (defs l) live in
@@ -249,7 +261,7 @@ let find_lives lines =
   in
   let rec leave last r = function
     | Some loop when loop.last <= last ->
-        if loop.may_skip then over.(loop.last) <- r :: over.(loop.last);
+        if may_skip loop then over.(loop.last) <- r :: over.(loop.last);
         leave last r loop.outer
     | _ -> ()
   in
@@ -504,7 +516,7 @@ let scan (isa : Isa.t) ctx lines =
      first and then that of the fewest choices: no trip fills what one fill
      before the loop can hold, and the test a loop starts with fills nothing,
      since what follows the loop is reached from there. *)
-  let start i { last; _ } =
+  let start i loop =
     let order r = (next r i, List.length r.choices, r.id) in
     let in_order r0 r1 = Stdlib.compare (order r0) (order r1) in
     let keep taken r =
@@ -514,7 +526,7 @@ let scan (isa : Isa.t) ctx lines =
           if Option.is_none r.real then fill i r choices;
           Option.get r.real :: taken
     in
-    let is_wanted r = next r i < last && is_in i r.live in
+    let is_wanted r = repeats loop && next r i < loop.last && is_in i r.live in
     List.of_seq (Tbl.to_seq_values held) @ !spilled
     |> List.filter is_wanted |> List.sort_uniq in_order
     |> List.fold_left keep [] |> ignore;
@@ -525,18 +537,18 @@ let scan (isa : Isa.t) ctx lines =
      One that may run no trip is left from its start, where what was filled
      elsewhere since is not there. *)
   let finish i entered =
-    let { first; may_skip; _ } = Option.get lines.(i).loop in
+    let loop = Option.get lines.(i).loop in
     let is_at p r = Option.equal ( == ) r.real (Some p) in
     let restore (r, p) =
-      if next r first < i && is_in i r.live && not (is_at p r) then
+      if next r loop.first < i && is_in i r.live && not (is_at p r) then
         fill i r [ p ]
     in
-    List.iter restore entered;
+    if repeats loop then List.iter restore entered;
     let moved (p, r) =
       Option.is_some r.slot
       && not (List.exists (fun (r', p') -> r' == r && p' == p) entered)
     in
-    if may_skip then
+    if may_skip loop then
       List.of_seq (Tbl.to_seq held)
       |> List.filter moved
       |> List.iter (fun (_, r) -> hold r None)

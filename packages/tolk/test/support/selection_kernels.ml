@@ -549,6 +549,71 @@ let between dt =
     sizes = [ (1, dt, 24) ];
   }
 
+(* Rows added to others where a column's element is below 3, and 1 stored in
+   those rows where another's element is below 5 and not 2. *)
+let gated_rows dt =
+  let i = range 6 and j = range ~axis:1 7 in
+  let open Ops.O in
+  let x = at (buffer 1 6 dt) i in
+  let below n u = u < like u n in
+  let cell = (i * int 7) + j in
+  let read slot = at (buffer slot 42 dt) (Shape.valid cell (below 3 x)) in
+  let y = at (buffer 2 42 dt) cell in
+  let gate =
+    List.fold_left ( land ) (below 3 x) [ below 5 y; Ops.ne y (like y 2) ]
+  in
+  {
+    name = Format.asprintf "rows of %a gated" Dtype.pp dt;
+    sink =
+      sink "gated_rows"
+        [
+          Ops.end_
+            (Ops.group
+               [
+                 Ops.store (read 3) (Ops.add (read 3) (read 2));
+                 Ops.store
+                   (at (buffer 4 42 dt) (Shape.valid cell gate))
+                   (like y 1);
+               ])
+            [ i; j ];
+        ];
+    sizes = [ (1, dt, 6); (2, dt, 42); (3, dt, 42); (4, dt, 42) ];
+  }
+
+(* Two rows of bytes, each stored where a flag of its column is below 3, one
+   narrowed from words and one copied, and a third narrowed from those words.
+   Each gate is a branch, whose bytes set lanes other than the words read before
+   it. *)
+let two_gates =
+  let i = range 6 and j = range ~axis:1 32 in
+  let open Ops.O in
+  let cell = (i * int 32) + j in
+  let flag slot = at (buffer slot 6 Int8) i in
+  let row slot dt = at (buffer slot 192 dt) cell in
+  let gated slot gate = at (buffer slot 192 Int8) (Shape.valid cell gate) in
+  let word = row 4 Int32 in
+  let byte w = Ops.cast w Int8 in
+  {
+    name = "rows of bytes under two gates";
+    sink =
+      sink
+        ~opts:[ upcast 1 16 ]
+        "two_gates"
+        [
+          Ops.end_
+            (Ops.group
+               [
+                 Ops.store
+                   (gated 0 (flag 1 < like (flag 1) 3))
+                   (byte (word + word));
+                 Ops.store (gated 6 (flag 2 < like (flag 2) 3)) (row 3 Int8);
+                 Ops.store (row 7 Int8) (byte (word - like word 1));
+               ])
+            [ i; j ];
+        ];
+    sizes = [ (1, Int8, 6); (2, Int8, 6); (3, Int8, 192); (4, Int32, 192) ];
+  }
+
 (* Each element of a column, written over with twice its value or, if the order
    is stated, with 7 after it was read, and the value read spread over a row of
    8. *)
@@ -887,9 +952,10 @@ let kernels =
       List.concat_map
         (fun dt -> [ gated dt ~lanes:1; gated dt ~lanes:8 ])
         Dtype.[ Uint8; Int32; Float16; Float32; Float64 ];
+      List.map gated_rows Dtype.[ Uint32; Int64; Float32; Uint8 ];
       List.map between Dtype.[ Uint32; Int64; Float32; Uint8 ];
       List.map constant every;
-      [ decided ];
+      [ decided; two_gates ];
       List.concat_map
         (fun dt -> [ spread dt ~stated:false; spread dt ~stated:true ])
         Dtype.[ Float32; Float16; Float64; Int32; Uint8 ];

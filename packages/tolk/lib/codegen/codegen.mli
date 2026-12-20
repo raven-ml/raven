@@ -112,7 +112,9 @@ val full_rewrite_to_sink :
     through shared memory ({!Stage.operands}), and on the host its products'
     operands are staged through panels ({!Stage.panels}) and its largest output
     loop outside any loop a back edge repeats runs in blocks
-    ({!Ops.kernel_info.split}).
+    ({!Ops.kernel_info.split}). Where [ren] has an instruction set, the work of
+    a gated store then runs in a branch if one pays ({!Branches.split}), whether
+    [optimize] holds or not.
 
     The settings {!Setting.disable_fast_idiv} and {!Setting.transcendental}
     choose how divisions by constants and transcendental functions are

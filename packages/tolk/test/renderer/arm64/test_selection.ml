@@ -71,11 +71,10 @@ let leaves_the_state_it_found () =
   in
   List.iter check (Lazy.force programs)
 
-(* The rows a kernel's instructions do not use: the opposites of the conditions
-   that [Arm64.assemble] needs for a jump far away, and those of sums of
-   products of bytes and of the matrix unit. *)
-let unselected =
-  [ "b"; "b.hs"; "b.pl"; "sdot"; "udot"; "usdot"; "smmla"; "nop" ]
+(* The rows a kernel's instructions do not use: the jump that [Arm64.assemble]
+   needs for a label far away, and those of sums of products of bytes and of the
+   matrix unit. *)
+let unselected = [ "b"; "sdot"; "udot"; "usdot"; "smmla"; "nop" ]
 
 let selects_every_row () =
   let selected = Hashtbl.create 512 in
@@ -100,6 +99,13 @@ let recorded k =
   print_string (listing (compile k));
   expect (output ())
 
+(* The condition of the first jump of [k], the branch that a row's gate makes
+   before the loop over the row: it jumps past the row where the gate fails. *)
+let branches_unless (k, condition) =
+  match List.find_opt is_jump (lines (listing (compile k.sink))) with
+  | Some l -> equal string condition (List.hd (String.split_on_char ' ' l))
+  | None -> fail "no jump"
+
 let () =
   let tile (h, w) = Printf.sprintf "%d x %d" h w in
   exit
@@ -122,6 +128,18 @@ let () =
          test "a kernel leaves the machine's state as it found it"
            leaves_the_state_it_found;
          test "every row is selected" selects_every_row;
+         (* Where [x < 3] fails: of signed integers, greater or equal; of
+            unsigned ones, higher or same; of floats, not less, a NaN
+            included. *)
+         cases "a branch jumps past where its gate fails"
+           ~id:(fun ((k : kernel), _) -> k.name)
+           [
+             (gated_rows Uint32, "b.hs");
+             (gated_rows Int64, "b.ge");
+             (gated_rows Float32, "b.pl");
+             (gated_rows Uint8, "b.hs");
+           ]
+           branches_unless;
          group "a listing"
            [
              test "of a product by tiles of 8 x 8" (fun () ->

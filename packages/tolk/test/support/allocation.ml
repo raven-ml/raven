@@ -44,17 +44,20 @@ let lines_of move before after =
   in
   Array.of_list (go [] before after)
 
-(* A loop is the lines after its range, to the last that reads the range. Only a
-   line in it that leaves it can skip it. *)
+(* A loop is the lines after its range, to the last that reads the range, and a
+   branch those after its If. Only a line in it that leaves it can skip it. *)
+let is_branch = Ops.is Op.If
+let opens_loop u = Ops.is Op.Range u || is_branch u
+
 let blocks lines =
   let last = Tbl.create 8 in
-  let read i s = if Ops.is Op.Range s then Tbl.replace last s i in
+  let read i s = if opens_loop s then Tbl.replace last s i in
   Array.iteri (fun i l -> List.iter (read i) (Ops.src l.before)) lines;
   let rec upto i stop =
     if i > stop then []
     else
       let u = lines.(i).before in
-      if Ops.is Op.Range u then
+      if opens_loop u then
         let last = Tbl.find last u in
         Line i :: Loop (u, upto (i + 1) last) :: upto (last + 1) stop
       else Line i :: upto (i + 1) stop
@@ -69,12 +72,14 @@ let written u =
 
 let is_merged l = Isa.is_copy l.before && Ops.is Op.Noop l.after
 
-(* The loop a line leaves: a jump's first operand is what its label marks, the
-   label of the loop's start. *)
-let left_by u =
+(* The loop a line leaves: a jump's first operand is the loop, the label of its
+   start, or the place of a branch, which the branch's If reads. *)
+let left_by ~branch_of u =
   match operands u with
-  | l :: _ when Isa.is_label l && not (Isa.is_label u) ->
-      Some (List.hd (operands l))
+  | l :: _ when not (Isa.is_label u) ->
+      if opens_loop l then Some l
+      else if Isa.is_label l then Some (List.hd (operands l))
+      else branch_of l
   | _ -> None
 
 (* The compare whose flags a line reads: its last operand, of no type. *)
@@ -142,6 +147,16 @@ let meet =
 let check (isa : Isa.t) ~move before after =
   let lines = lines_of move before after in
   let blocks = blocks lines in
+  let left_by =
+    let branches = Tbl.create 8 in
+    let place l =
+      match Ops.src l.before with
+      | [ p ] when is_branch l.before -> Tbl.replace branches p l.before
+      | _ -> ()
+    in
+    Array.iter place lines;
+    left_by ~branch_of:(Tbl.find_opt branches)
+  in
   let choices, root = registers_of lines in
   let numbers = Tbl.create 64 and registers = Hashtbl.create 64 in
   let number r =
@@ -185,7 +200,8 @@ let check (isa : Isa.t) ~move before after =
         let rec settle start =
           let last = Ints.union live start in
           let start' = List.fold_right (flow leaving) body last in
-          if Ints.equal start start' then start else settle start'
+          if is_branch range || Ints.equal start start' then start'
+          else settle start'
         in
         settle Ints.empty
   in
@@ -355,6 +371,11 @@ let check (isa : Isa.t) ~move before after =
     List.fold_left spill held spills
   in
 
+  let ends_in_a_jump body =
+    match List.rev body with
+    | Line i :: _ -> is_call lines.(i).before
+    | _ -> false
+  in
   let rec trip ?(in_loop = false) ~judge held = function
     | [] -> held
     | Line i :: rest ->
@@ -368,26 +389,31 @@ let check (isa : Isa.t) ~move before after =
         let rec settle ~judge start =
           Tbl.remove exits range;
           let left = trip ~in_loop:true ~judge start body in
-          let start' = meet start left in
+          let start' = if is_branch range then start else meet start left in
           if Places.equal Ints.equal start start' then left
           else settle ~judge:false start'
         in
         let left = settle ~judge held in
+        (* a loop's last line leaves it too, unless it is a jump *)
         let held =
           match Tbl.listed exits range with
           | [] -> left
-          | out :: outs -> List.fold_left meet out outs
+          | out :: outs ->
+              let outs = if ends_in_a_jump body then outs else left :: outs in
+              List.fold_left meet out outs
         in
         if judge then leave_loop held;
         trip ~in_loop ~judge held rest
   in
   ignore (trip ~judge:true Places.empty blocks);
 
-  (* Only fills and copies stand between a compare and its reader. *)
+  (* Only fills, copies and the start of a branch stand between a compare and
+     its reader. *)
   let rec check_flags ~of_ = function
     | u :: _ when u == of_ -> ()
     | u :: above
-      when Isa.is_copy u || Ops.is Op.Noop u || Option.is_some (move u) ->
+      when Isa.is_copy u || Ops.is Op.Noop u || is_branch u
+           || Option.is_some (move u) ->
         check_flags ~of_ above
     | _ -> broken "a line reads the flags of a compare that is not before it"
   in

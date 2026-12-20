@@ -1,0 +1,268 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. All rights reserved.
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+open Ops
+open Shape
+
+let runs_in_all rs u =
+  Nodes.fold (fun r all -> all && Nodes.mem r (ranges u)) rs true
+
+(* Effects *)
+
+(* The effects that [u], the body of a loop or a kernel's sink, runs. *)
+let rec effects u =
+  if is Op.Sink u then List.concat_map effects (src u)
+  else if is_group u then List.concat_map effects (List.tl (src u))
+  else [ u ]
+
+let meet = function
+  | [] -> []
+  | c :: cs -> List.filter (fun x -> List.for_all (List.memq x) cs) c
+
+(* The clauses that hold wherever an effect writes memory and that are known
+   before it starts. *)
+let held nodes =
+  let held = Tbl.create 16 in
+  let visit e =
+    match (op e, src e) with
+    | Op.Store, [ at; _; gate ] when addrspace at <> Some Dtype.Reg ->
+        Tbl.replace held e (split_uop gate Op.And)
+    | Op.End, [ body; r ] ->
+        meet (List.map (Tbl.listed held) (effects body))
+        |> List.filter (fun c -> not (Nodes.mem r (ranges c)))
+        |> Tbl.replace held e
+    | _ -> ()
+  in
+  List.iter visit nodes;
+  Tbl.listed held
+
+(* What a branch takes in *)
+
+(* [members], effects of one loop or of the kernel, run where [clauses] hold.
+   [owned] holds for them and for what computes for them alone, and [skipped]
+   for the part of it that runs as often as they do, which the branch is
+   around. *)
+type branch = {
+  members : t list;
+  clauses : t list;
+  owned : t -> bool;
+  skipped : t -> bool;
+}
+
+let is_load u = is Op.Load u
+let is_store u = is Op.Store u
+let is_gated u = List.compare_length_with (src u) 2 > 0
+let register_at u = Option.map without_after (Isa.register_of (nth u 0))
+
+(* Whether the register buffer [buf] carries nothing from one trip of the ranges
+   [within] to the next: what a load finds there, and what a store leaves there
+   where its gate fails, was stored earlier in the same trip. *)
+let is_private nodes within buf =
+  let reaches_buf u = (is_load u || is_store u) && register_at u = Some buf in
+  let accesses = List.filter reaches_buf nodes in
+  let keeps u = is_load u || is_gated u in
+  let is_stored_before u =
+    let before = backward_slice ~calls:Skip u in
+    let covers st =
+      match (Isa.window buf (nth st 0), Isa.window buf (nth u 0)) with
+      | Some (first, n), Some (first', n') ->
+          first <= first' && first' + n' <= first + n
+      | _ -> false
+    in
+    let is_before st =
+      (not (keeps st))
+      && Nodes.mem st before && runs_in_all within st
+      && runs_in_all (ranges st) u
+      && covers st
+    in
+    List.exists is_before accesses
+  in
+  List.for_all (fun u -> (not (keeps u)) || is_stored_before u) accesses
+
+(* The branch of [members] where [clauses] hold, or none if a loop among them
+   runs for others too. What outlives its trip stays outside: a store of memory,
+   or of a register that another trip or another node reads, and a loop that a
+   node outside runs in. What such an effect reads then stays with it. *)
+let branch nodes readers members clauses =
+  let within = ranges (List.hd members) in
+  let run = Tbl.create 16 in
+  let rec add e =
+    Tbl.replace run e ();
+    if is Op.End e then List.iter add (effects (nth e 0))
+  in
+  List.iter add members;
+  let outlives owned u =
+    match op u with
+    | Op.Store when Tbl.mem run u -> false
+    | Op.Store -> (
+        match register_at u with
+        | Some buf -> not (owned buf && is_private nodes within buf)
+        | None -> true)
+    | Op.End ->
+        let in_loop x = Nodes.mem (nth u 1) (ranges x) in
+        List.exists (fun x -> in_loop x && not (owned x)) nodes
+    | _ -> dtype u = Dtype.Void && not (is_group u)
+  in
+  let rec settle outside =
+    let stays u = List.memq u outside in
+    let owned = Linearizer.read_only_by ~stays ~readers nodes (Tbl.mem run) in
+    match List.filter (fun u -> owned u && outlives owned u) nodes with
+    | [] ->
+        let skipped u = owned u && runs_in_all within u in
+        Some { members; clauses; owned; skipped }
+    | us when List.exists (Tbl.mem run) us -> None
+    | us -> settle (us @ outside)
+  in
+  settle clauses
+
+(* Whether no node outside the branch reads one of its members and is read by
+   another. *)
+let is_whole nodes { members; owned; _ } =
+  let slices = List.map (backward_slice ~calls:Skip) members in
+  let after = Tbl.create 16 in
+  let visit u =
+    if List.memq u members || List.exists (Tbl.mem after) (src u) then
+      Tbl.replace after u ()
+  in
+  List.iter visit nodes;
+  let is_between u =
+    Tbl.mem after u && (not (owned u)) && List.exists (Nodes.mem u) slices
+  in
+  not (List.exists is_between nodes)
+
+(* When a branch pays *)
+
+(* The operations a core does in the time that a wrong prediction takes. On a
+   Core Ultra 5 235, a store whose gate holds for half the trips at random takes
+   4 ns a trip in a branch. Selecting its address costs as much once 40
+   operations that wait for each other compute the value, or 110 that do not. *)
+let misprediction = 64
+
+(* The loop that [u] runs in and no other is inside, branches aside. *)
+let innermost u =
+  let is_loop r = Option.is_none (Isa.branch_condition r) in
+  List.filter is_loop (Nodes.to_list (ranges u))
+  |> List.sort (fun r0 r1 -> compare_range_arg r1 r0)
+  |> fun rs -> List.nth_opt rs 0
+
+let loads u =
+  List.filter is_load (Nodes.to_list (backward_slice_with_self ~calls:Skip u))
+
+(* Whether a wrong prediction of each trip's gate costs less than the work that
+   the branch skips, or is not expected: the gate is the same on each trip of
+   the innermost loop, follows from its count, or tells whether the place stored
+   to is in bounds, which it is as a rule. *)
+let pays nodes { members; clauses; skipped; _ } =
+  let places =
+    List.filter (fun u -> is_store u && skipped u) nodes
+    |> List.concat_map (fun st -> loads (nth st 0))
+  in
+  let is_unforeseen x =
+    let changes r = Nodes.mem r (ranges x) in
+    Option.fold (innermost (List.hd members)) ~none:false ~some:changes
+    && not (List.memq x places)
+  in
+  let is_operation u =
+    Op.Set.mem (op u) Op.Set.elementwise || is_load u || is_store u
+  in
+  let count u = if is_operation u && skipped u then 1 else 0 in
+  (not (List.exists is_unforeseen (List.concat_map loads clauses)))
+  || List.exists (fun u -> is Op.End u && skipped u) nodes
+  || List.fold_left (fun n u -> n + count u) 0 nodes >= misprediction
+
+(* The branches of [sink] to choose from. First those of the effects of one
+   loop, or of the kernel, that run as often and under the same clauses, the
+   outermost first. Then that of each store by itself. *)
+let candidates sink nodes =
+  let held = held nodes and readers = Linearizer.readers nodes in
+  let alike d0 d1 =
+    List.equal ( == ) (held d0) (held d1)
+    && runs_in_all (ranges d0) d1
+    && runs_in_all (ranges d1) d0
+  in
+  let branch members =
+    match held (List.hd members) with
+    | [] -> None
+    | clauses -> branch nodes readers members clauses
+  in
+  let of_body u =
+    let body = if is Op.End u then Some (nth u 0) else None in
+    let body = if u == sink then Some sink else body in
+    Option.fold body ~none:[] ~some:effects
+    |> Helpers.group_by Fun.id alike
+    |> List.map snd
+  in
+  let alone = List.filter is_store nodes |> List.map (fun st -> [ st ]) in
+  List.concat_map of_body (List.rev nodes) @ alone
+  |> List.to_seq |> Seq.filter_map branch
+
+(* Making a branch *)
+
+(* The address [at] known only once the range [r] starts. *)
+let rec pin_address r at =
+  match op at with
+  | Op.Index | Op.Shrink -> with_first at (after (nth at 0) [ r ])
+  | _ -> with_first at (pin_address r (nth at 0))
+
+(* The range that runs once where [clauses] hold, in the loops [within]. *)
+let once axis clauses within =
+  let i32 n = cconst Dtype.Int32 (`Int (Bigint.of_int n)) in
+  let trips = where (conj clauses) (i32 1) (i32 0) in
+  let trips = after trips (Nodes.to_list within) in
+  range ~dtype:Dtype.Int32 (Sym trips) [ axis ]
+
+(* The node [u] on the sources [srcs], without what [clauses], which hold where
+   it runs, decide. [left gate] is the clauses that [gate] has besides. *)
+let given ~left u srcs =
+  match (op u, src u, srcs) with
+  | Op.Store, [ _; _; gate ], at :: v :: _ -> store ?gate:(left gate) at v
+  | Op.Load, [ _; _; gate ], at :: alt :: _ ->
+      load at (Option.fold (left gate) ~none:[] ~some:(fun g -> [ alt; g ]))
+  | Op.Where, [ c; _; _ ], [ _; a; b ] ->
+      Option.fold (left c) ~none:a ~some:(fun c -> where c a b)
+  | _ -> replace u ~src:srcs
+
+(* [sink] with the branch made: its loops and its accesses outside them start
+   after it does. *)
+let apply sink nodes axis { members; clauses; owned; skipped } =
+  let once = once axis clauses (ranges (List.hd members)) in
+  let loops =
+    List.filter (fun u -> is Op.End u && skipped u) nodes
+    |> List.concat_map ended_ranges
+  in
+  let in_loop u = List.exists (fun r -> Nodes.mem r (ranges u)) loops in
+  let made = Tbl.create 256 in
+  let remade u = Option.value (Tbl.find_opt made u) ~default:u in
+  let left gate =
+    let is_left c = not (List.memq c clauses) in
+    match List.filter is_left (split_uop gate Op.And) with
+    | [] -> None
+    | cs -> Some (conj (List.map remade cs))
+  in
+  let make u =
+    let srcs = List.map remade (src u) in
+    if List.memq u loops then replace u ~src:[ after (List.hd srcs) [ once ] ]
+    else if not (skipped u) then replace u ~src:srcs
+    else
+      let u' = given ~left u srcs in
+      if (is_load u || is_store u) && not (in_loop u) then
+        with_first u' (pin_address once (nth u' 0))
+      else u'
+  in
+  List.iter (fun u -> if owned u then Tbl.replace made u (make u)) nodes;
+  let branch = end_ (group (List.map remade members)) [ once ] in
+  let in_branch = List.map (fun m -> (m, branch)) members in
+  substitute ~calls:Skip ~pass:Once sink in_branch
+
+let split sink =
+  let last a u = if is Op.Range u then Int.max a (List.hd (axis_id u)) else a in
+  let rec go axis sink =
+    let nodes = toposort ~calls:Skip sink in
+    let is_chosen b = pays nodes b && is_whole nodes b in
+    match Seq.find is_chosen (candidates sink nodes) with
+    | None -> sink
+    | Some b -> go (axis + 1) (apply sink nodes axis b)
+  in
+  go (List.fold_left last (-1) (toposort ~calls:Skip sink) + 1) sink

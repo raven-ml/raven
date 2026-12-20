@@ -252,7 +252,7 @@ module Make () : S = struct
           [ R (w, Reg); R (w, Rm) ])
 
   let jump =
-    family [ B; E; Ne; L; Ge ] (fun c ->
+    family [ B; Ae; E; Ne; L; Ge ] (fun c ->
         let name, code = condition c in
         legacy ("j" ^ name) (0x0f80 + code) [ Target ])
 
@@ -1869,6 +1869,12 @@ module Make () : S = struct
     in
     if is_moved then general n else n
 
+  (* The jump to the label of [place] where the boolean [c] holds, or where it
+     fails if not [holds]. *)
+  let jump ~holds c place =
+    let compare, condition = flags c in
+    jump_if (if holds then condition else opposite condition) place compare
+
   let selection ~is_settled =
     {
       Lines.name = "X86";
@@ -1882,10 +1888,7 @@ module Make () : S = struct
       computed = computed ~is_settled;
       select_pointer = select_general Dtype.Uint64 64;
       bound;
-      back_if =
-        (fun c loop ->
-          let compare, condition = flags c in
-          jump_if condition loop compare);
+      jump;
       (* By System V. A function may write each register that a kernel may. *)
       arguments = [ rdi; rsi; rdx; rcx; 8; 9 ];
       call;
@@ -2090,23 +2093,24 @@ module Make () : S = struct
   let em_x86_64 = 62 (* ELF's number of the machine *)
 
   let isa =
-    {
-      Isa.pre_isel_matcher = Isa.pre_isel_matcher;
-      isel_matcher;
-      reads_lanes = false;
-      pre_regalloc_matcher = Lines.(each (before_allocation set));
-      writes = Lines.writes set;
-      assign_spill_slot;
-      spill;
-      fill;
-      from_slot;
-      insert_linearized = framed;
-      post_regalloc_matcher = Lines.each (fun _ -> after_allocation);
-      asm =
-        (fun _ lines ->
-          assemble (listing (Ops.src lines))
-          |> Rig_elf.of_code ~machine:em_x86_64 ~symbol:Compiled_text.symbol);
-    }
+    Isa.with_branches ~jump:(jump ~holds:false)
+      {
+        Isa.pre_isel_matcher = Isa.pre_isel_matcher;
+        isel_matcher;
+        reads_lanes = false;
+        pre_regalloc_matcher = Lines.(each (before_allocation set));
+        writes = Lines.writes set;
+        assign_spill_slot;
+        spill;
+        fill;
+        from_slot;
+        insert_linearized = framed;
+        post_regalloc_matcher = Lines.each (fun _ -> after_allocation);
+        asm =
+          (fun _ lines ->
+            assemble (listing (Ops.src lines))
+            |> Rig_elf.of_code ~machine:em_x86_64 ~symbol:Compiled_text.symbol);
+      }
 
   (* The features that the rows need are x86-64-v3's. *)
   let check_target arch =

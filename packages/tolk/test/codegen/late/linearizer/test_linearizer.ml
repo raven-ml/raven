@@ -428,7 +428,56 @@ let add_control_flow =
               Linearizer.add_control_flow (Golden.sink "cyclic.golden")));
     ]
 
+(* What runs in a branch of instructions, the range bounded by a jump, beside
+   what its readers alone decide. *)
+let branches =
+  let i32 n = Ops.int ~dtype:Int32 n in
+  let buffer slot = Shape.param ~shape:[ Int 4 ] slot Dtype.Int32 in
+  let at buf n = Ops.index buf [ i32 n ] in
+  let imm n = Ops.ins (i32 n) "imm" [] in
+  let flags = Ops.ins ~dtype:Void (imm 1) "cmp" [ imm 2 ] in
+  let past = Ops.ins ~dtype:Void flags "jge" [] in
+  let branch =
+    Ops.replace (Ops.range ~dtype:Int32 (Int 1) [ 0 ]) ~src:[ past ]
+  in
+  let store out n x = Ops.store (at (Ops.after out [ branch ]) n) x in
+  (* the places of [us] in a kernel whose branch stores [xs], and which stores
+     [others] after it: before the branch, in it or after it *)
+  let places us xs others =
+    let body = Ops.group (List.mapi (store (buffer 0)) xs) in
+    let others = List.mapi (fun n x -> Ops.store (at (buffer 1) n) x) others in
+    let sink = Ops.sink (Ops.end_ body [ branch ] :: others) in
+    let lines = Linearizer.linearize sink in
+    let line u = Option.get (List.find_index (( == ) u) lines) in
+    let first = line branch
+    and last = Option.get (List.find_index (Ops.is Op.End) lines) in
+    let place u =
+      if line u < first then `Before else if line u < last then `In else `After
+    in
+    List.map place us
+  in
+  let place =
+    Testable.make ~equal:( = ) ~pp:(fun ppf p ->
+        Format.pp_print_string ppf
+          (match p with `Before -> "before" | `In -> "in" | `After -> "after"))
+  in
+  group "branches"
+    [
+      test "what only a branch reads is in it" (fun () ->
+          let seven = imm 7 in
+          let next = Ops.ins seven "inc" [] in
+          equal (list place) [ `In; `In ] (places [ seven; next ] [ next ] []));
+      test "what others read too is outside" (fun () ->
+          let seven = imm 7 in
+          not_equal (list place) [ `In ] (places [ seven ] [ seven ] [ seven ]));
+      test "an effect that a value in a branch is ordered after is outside"
+        (fun () ->
+          let left = Ops.store (at (buffer 2) 0) (imm 3) in
+          let x = Ops.load (at (Ops.after (buffer 2) [ left ]) 0) [] in
+          equal (list place) [ `Before; `In ] (places [ left; x ] [ x ] []));
+    ]
+
 let () =
   exit
     (run "Tolk.Linearizer"
-       [ loops; linearize; add_control_flow; pm_split_ends ])
+       [ loops; linearize; branches; add_control_flow; pm_split_ends ])

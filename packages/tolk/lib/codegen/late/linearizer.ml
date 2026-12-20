@@ -69,8 +69,62 @@ let rec sift_down (a : int array) n i =
     end
   end
 
+(* Branches *)
+
+let readers nodes =
+  let readers = Tbl.create 256 in
+  let read u s = Tbl.push readers s u in
+  List.iter (fun u -> List.iter (read u) (src_without_body u)) nodes;
+  Tbl.listed readers
+
+let read_only_by ~stays ~readers nodes is_in =
+  let found = Tbl.create 64 in
+  let visit u =
+    let is_found () =
+      let readers = readers u in
+      readers <> [] && List.for_all (Tbl.mem found) readers && not (stays u)
+    in
+    if is_in u || is_found () then Tbl.replace found u ()
+  in
+  List.iter visit (List.rev nodes);
+  Tbl.mem found
+
+(* The branches that each of [nodes] runs in without depending on them: those
+   that all its readers run in, where it runs in the loops around them. What
+   others are ordered after stays outside, as a store whose memory is read once
+   the kernel is over, and a buffer has its place from the kernel's start. *)
+let run_in nodes =
+  let inside = Tbl.create 16 in
+  let found u = Tbl.listed inside u in
+  match List.filter Isa.is_branch nodes with
+  | [] -> found
+  | branches ->
+      let readers = readers nodes and ordered = Tbl.create 16 in
+      let order u =
+        if is Op.After u then
+          List.iter (fun s -> Tbl.replace ordered s ()) (List.tl (src u))
+      in
+      List.iter order nodes;
+      let add b =
+        let runs_in r u = Nodes.mem r (ranges u) || List.memq r (found u) in
+        let around = List.filter (( != ) b) (Nodes.to_list (ranges b)) in
+        let stays u =
+          u == b || is Op.Buffer u || Tbl.mem ordered u
+          || not (List.for_all (fun r -> runs_in r u) around)
+        in
+        let is_in u = u != b && runs_in b u in
+        let is_inside = read_only_by ~stays ~readers nodes is_in in
+        List.iter
+          (fun u -> if is_inside u && not (is_in u) then Tbl.push inside u b)
+          nodes
+      in
+      List.iter add branches;
+      found
+
 let linearize ?(by_structure = Setting.value Setting.tuple_order) sink =
-  let lst = Array.of_list (toposort ~calls:Skip sink) in
+  let nodes = toposort ~calls:Skip sink in
+  let lst = Array.of_list nodes and run_in = run_in nodes in
+  let sources u = src_without_body u @ run_in u in
   let n = Array.length lst in
   let index = Tbl.create n in
   Array.iteri (fun i u -> Tbl.replace index u i) lst;
@@ -82,7 +136,11 @@ let linearize ?(by_structure = Setting.value Setting.tuple_order) sink =
         out_degree.(i) <- out_degree.(i) + 1;
         count rest
   in
-  Array.iter (fun u -> count (src_without_body u)) lst;
+  Array.iter (fun u -> count (sources u)) lst;
+  let priority u =
+    let p = priority u in
+    { p with depth = p.depth + List.length (run_in u) }
+  in
   let priorities = Array.map priority lst in
   (* Number the nodes in the ideal order. *)
   let structure =
@@ -120,7 +178,7 @@ let linearize ?(by_structure = Setting.value Setting.tuple_order) sink =
     ready.(0) <- ready.(!len);
     sift_down ready !len 0;
     placed := u :: !placed;
-    release (src_without_body u)
+    release (sources u)
   done;
   let order = !placed in
   if Setting.value Setting.debug_linearize then

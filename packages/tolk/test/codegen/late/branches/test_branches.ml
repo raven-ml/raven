@@ -1,0 +1,330 @@
+(* Tests of Tolk.Branches: what kernels with gated stores write, run in a toy
+   instruction set, and what their branches are around. *)
+
+open Windtrap
+open Tolk
+module O = Ops.O
+
+let rows = 5
+let width = 4
+let cells = rows * width
+let i32 n = Ops.int ~dtype:Int32 n
+let zero = i32 0
+let range n axis = Ops.range ~dtype:Int32 (Int n) [ axis ]
+let buffer slot n = Shape.param ~shape:[ Int n ] slot Dtype.Int32
+let at b i = Ops.index b [ i ]
+let read b i = Ops.load (at b i) []
+let write b i v = Ops.store (at b i) v
+let i = range rows 0
+let j = range width 1
+let cell = O.((i * i32 width) + j)
+let a = buffer 1 rows
+let b = buffer 2 cells
+let out = buffer 3 cells
+let other = buffer 4 cells
+
+let kernel effects =
+  Ops.sink ~kernel:(Ops.kernel_info ~name:"test" ~opts_to_apply:[] ()) effects
+
+let over r effects = Ops.end_ (Ops.group effects) [ r ]
+let if_ gate i = Shape.valid i gate
+
+(* Of a row, of a cell, and of the number of a row. *)
+let in_row = O.(read a i < i32 1)
+let in_cell = O.(read b cell < i32 2)
+let of_count = O.(i32 1 < i)
+
+(* Work enough for a branch, whatever its gate: [x] and 80 operations on [y]. *)
+let steps = List.init 40 succ
+let busy x y = List.fold_left (fun x k -> O.(x lxor (y + i32 k))) x steps
+let busied x y = List.fold_left (fun x k -> x lxor (y + k)) x steps
+
+(* A register, or memory of the kernel, of [n] elements. *)
+let scratch ?(addrspace = Dtype.Reg) n =
+  Shape.placeholder ~slot:9 ~addrspace [ n ] Dtype.Int32
+
+(* Kernels, each with what it writes by its definition: from [a] and [b], into
+   [out] and [other]. *)
+
+type run = { a : int array; b : int array; out : int array; other : int array }
+
+let each n f = List.iter f (List.init n Fun.id)
+
+let each_cell f =
+  each rows (fun i -> each width (fun j -> f i ((i * width) + j)))
+
+let copies gate =
+  let place = if_ gate cell in
+  [ write out place (busy (read b place) (read b place)) ]
+
+let copied r k = r.out.(k) <- busied r.b.(k) r.b.(k)
+
+let adds gate =
+  let place = if_ gate cell in
+  [
+    write out place O.(read out place + busy zero (read b place));
+    write other place (i32 1);
+  ]
+
+let added r k =
+  r.out.(k) <- r.out.(k) + busied 0 r.b.(k);
+  r.other.(k) <- 1
+
+let rowwise effects = kernel [ over i [ over j effects ] ]
+
+let gated =
+  [
+    ( "rows",
+      rowwise (copies in_row),
+      fun r -> each_cell (fun i k -> if r.a.(i) < 1 then copied r k) );
+    ( "cells",
+      rowwise (copies in_cell),
+      fun r -> each_cell (fun _ k -> if r.b.(k) < 2 then copied r k) );
+    ( "cells of some rows, added to",
+      rowwise (adds Ops.(O.( land ) in_row in_cell)),
+      fun r ->
+        each_cell (fun i k -> if r.a.(i) < 1 && r.b.(k) < 2 then added r k) );
+    ( "rows, and cells of each",
+      rowwise (copies in_row @ List.tl (adds in_cell)),
+      fun r ->
+        each_cell (fun i k ->
+            if r.a.(i) < 1 then copied r k;
+            if r.b.(k) < 2 then r.other.(k) <- 1) );
+    ( "elements a column places, some past the end",
+      (let p = O.(read a i * i32 7) in
+       let place = if_ O.(p < i32 cells) p in
+       kernel [ over i [ write out place O.(read out place + i) ] ]),
+      fun r ->
+        each rows (fun i ->
+            let p = r.a.(i) * 7 in
+            if p < cells then r.out.(p) <- r.out.(p) + i) );
+    ( "what another store left",
+      (let first = write out (if_ in_row i) (busy (read b i) i) in
+       let left = read (Ops.after out [ first ]) zero in
+       kernel
+         [ over i [ first; write other (if_ in_row i) (busy left (read b i)) ] ]),
+      fun r ->
+        each rows (fun i ->
+            if r.a.(i) < 1 then begin
+              r.out.(i) <- busied r.b.(i) i;
+              r.other.(i) <- busied r.out.(0) r.b.(i)
+            end) );
+  ]
+
+(* The sum of [x] over [loop] in the buffer [acc], started in the loops
+   [around]: its step, and the sum once [ended], the last effect of the loop. *)
+let sum acc ~around loop x =
+  let start =
+    write (if around = [] then acc else Ops.after acc around) zero zero
+  in
+  let acc' = Ops.after acc ((start :: around) @ [ loop ]) in
+  let step = write acc' zero O.(read acc' zero + x) in
+  (step, fun ended -> read (Ops.after acc [ ended ]) zero)
+
+let sum_of f n = List.fold_left (fun s k -> s + f k) 0 (List.init n Fun.id)
+let cell_of i j = (i * width) + j
+
+(* The sum of the rows up to each, stored where the row's gate holds. *)
+let running addrspace =
+  let step, total = sum (scratch ~addrspace 1) ~around:[] i (read b i) in
+  kernel [ over i [ write out (if_ in_row i) (busy (total step) i) ] ]
+
+let ran r =
+  each rows (fun i ->
+      if r.a.(i) < 1 then
+        r.out.(i) <- busied (sum_of (fun k -> r.b.(k)) (i + 1)) i)
+
+let carried =
+  [
+    ("a running sum in a register", running Reg, ran);
+    ("a running sum in memory", running Local, ran);
+    ( "a running sum beside what each trip starts",
+      (* element 0 starts anew on each trip, and element 1 runs on *)
+      (let acc = scratch 2 in
+       let one = i32 1 in
+       let start = Ops.after acc [ write acc one zero; i ] in
+       let fresh = Ops.after start [ write start zero (read b i) ] in
+       let step = write fresh one O.(read fresh one + read fresh zero) in
+       let total = read (Ops.after acc [ step ]) one in
+       kernel [ over i [ write out (if_ in_row i) (busy total i) ] ]),
+      ran );
+    ( "the last cell that a trip's gate let in",
+      (let acc = scratch 1 in
+       let start = Ops.after acc [ write acc zero zero; i ] in
+       let step = write start (if_ O.(read b i < i32 2) zero) i in
+       let last = read (Ops.after acc [ step ]) zero in
+       kernel [ over i [ write out (if_ in_row i) (busy last i) ] ]),
+      fun r ->
+        let last = ref 0 in
+        each rows (fun i ->
+            if r.b.(i) < 2 then last := i;
+            if r.a.(i) < 1 then r.out.(i) <- busied !last i) );
+    ( "a sum of each row",
+      (let step, total = sum (scratch 1) ~around:[ i ] j (read b cell) in
+       kernel [ over i [ write out (if_ in_row i) (total (over j [ step ])) ] ]),
+      fun r ->
+        each rows (fun i ->
+            if r.a.(i) < 1 then
+              r.out.(i) <- sum_of (fun j -> r.b.(cell_of i j)) width) );
+  ]
+
+(* Stores of [other] that no loop lists, and that only the work of a gated store
+   reads. *)
+let set = write other cell (i32 7)
+let filled r = each_cell (fun _ k -> r.other.(k) <- 7)
+
+let alongside =
+  let place = if_ in_row cell in
+  [
+    ( "a store of every cell in the gated store's loop",
+      rowwise [ write out place (read (Ops.after other [ set ]) place) ],
+      fun r ->
+        filled r;
+        each_cell (fun i k -> if r.a.(i) < 1 then r.out.(k) <- 7) );
+    ( "a store of every cell in the loop of a sum",
+      (let x = read (Ops.after other [ set ]) cell in
+       let step, total = sum (scratch 1) ~around:[ i ] j x in
+       kernel [ over i [ write out (if_ in_row i) (total (over j [ step ])) ] ]),
+      fun r ->
+        filled r;
+        each rows (fun i -> if r.a.(i) < 1 then r.out.(i) <- 7 * width) );
+    ( "a store of every cell in a loop of its own",
+      (let left = read (Ops.after other [ over j [ set ] ]) (if_ in_row i) in
+       kernel [ over i [ write out (if_ in_row i) (busy left i) ] ]),
+      fun r ->
+        filled r;
+        each rows (fun i -> if r.a.(i) < 1 then r.out.(i) <- busied 7 i) );
+  ]
+
+let placed =
+  [
+    ( "registers that a column places",
+      (let acc = scratch 4 in
+       let k = range 4 2 and k' = range 4 3 in
+       let start = Ops.after acc [ over k [ write acc k zero ]; i ] in
+       let place = if_ in_row O.(read b i % i32 4) in
+       let step = write start place O.(read start place + i32 1) in
+       let total = read (Ops.after acc [ over i [ step ] ]) k' in
+       kernel [ over k' [ write out k' total ] ]),
+      fun r ->
+        each rows (fun i ->
+            let k = r.b.(i) mod 4 in
+            if r.a.(i) < 1 then r.out.(k) <- r.out.(k) + 1) );
+    ( "a loop of one trip or none that counts",
+      (let r =
+         Ops.range ~dtype:Int32 (Sym (Ops.where in_row (i32 1) zero)) [ 2 ]
+       in
+       kernel [ over i [ over r [ write out O.(i + r) O.(r + read b i) ] ] ]),
+      fun r -> each rows (fun i -> if r.a.(i) < 1 then r.out.(i) <- r.b.(i)) );
+  ]
+
+(* What they write *)
+
+let machine = { Toy.general = 18; vector = 4 }
+let toy = Toy.renderer ~wrap:Allocation.checked machine
+
+let writes (name, k, define) =
+  let lines = lazy (Ops.src (Ops.nth (Codegen.linearize k toy) 1)) in
+  let values n = Gen.array ~size:(Gen.constant n) (Gen.int_range 0 3) in
+  let held = Array.map (fun n : Dtype.value -> `Int (Bigint.of_int n)) in
+  prop name ~count:40
+    (Gen.pair (values rows) (values cells))
+    (fun (a, b) ->
+      let r = { a; b; out = Array.make cells 0; other = Array.make cells 0 } in
+      let inputs =
+        [ (1, held a); (2, held b); (3, held r.out); (4, held r.other) ]
+      in
+      let out = held r.out and other = held r.other in
+      let keep (s : Toy.store) =
+        (if s.slot = 3 then out else other).(s.element) <- s.value
+      in
+      List.iter keep (Toy.run ~inputs (Lazy.force lines));
+      define r;
+      cover "a row in" (Array.exists (fun n -> n < 1) a);
+      cover "a row left out" (Array.exists (fun n -> n >= 1) a);
+      equal ~msg:"out" (array Dtypes.value) (held r.out) out;
+      equal ~msg:"other" (array Dtypes.value) (held r.other) other)
+
+(* What is in a branch *)
+
+let nodes k = Ops.toposort ~calls:Skip (Codegen.full_rewrite_to_sink k toy)
+
+let branches nodes =
+  List.filter (fun u -> Option.is_some (Isa.branch_condition u)) nodes
+
+let gates nodes =
+  let is_gated u =
+    (Ops.is Op.Load u || Ops.is Op.Store u) && List.length (Ops.src u) = 3
+  in
+  List.length (List.filter is_gated nodes)
+
+let runs_in r u = Ops.Nodes.mem r (Ops.ranges u)
+
+let shape name k ~branches:n ~gates:left check =
+  test name (fun () ->
+      let nodes = nodes k in
+      let found = branches nodes in
+      equal int ~msg:"branches" n (List.length found);
+      equal int ~msg:"gates" left (gates nodes);
+      check nodes found)
+
+let any _ _ = ()
+
+let around =
+  [
+    shape "a gate that a loop does not change is around the loop"
+      (rowwise (adds in_row))
+      ~branches:1 ~gates:0
+      (fun nodes found ->
+        let loops = List.filter (Ops.is Op.End) nodes in
+        let inner = List.filter (runs_in (List.hd found)) loops in
+        equal int ~msg:"loops in the branch" 1 (List.length inner));
+    shape "a branch is in that of the loop around it"
+      (rowwise (copies Ops.(O.( land ) in_row in_cell)))
+      ~branches:2 ~gates:0
+      (fun _ found ->
+        match found with
+        | [ r; r' ] ->
+            equal bool ~msg:"one in the other" true
+              (runs_in r r' || runs_in r' r)
+        | _ -> ());
+    shape "a loop that only a gated store reads is in its branch"
+      (let _, k, _ = List.nth carried 4 in
+       k)
+      ~branches:1 ~gates:0
+      (fun nodes found ->
+        let is_read u =
+          Ops.is Op.Load u && Option.is_some (Isa.register_of (Ops.nth u 0))
+        in
+        equal bool ~msg:"each read of the register is in the branch" true
+          (List.for_all (runs_in (List.hd found)) (List.filter is_read nodes)));
+    shape "a gate on the place stored to is a branch"
+      (let _, k, _ = List.nth gated 4 in
+       k)
+      ~branches:1 ~gates:0 any;
+    shape "a gate on the count of a loop is a branch"
+      (kernel [ over i [ write out (if_ of_count i) (read b i) ] ])
+      ~branches:1 ~gates:0 any;
+    shape "a gate on other values that skips little selects the address"
+      (rowwise [ write out (if_ in_cell cell) (i32 1) ])
+      ~branches:0 ~gates:1 any;
+    shape "a gated store to a register keeps its gate"
+      (let acc = scratch 1 in
+       let start = Ops.after acc [ write acc zero zero; i ] in
+       let step = write start (if_ of_count zero) i in
+       let last = read (Ops.after acc [ over i [ step ] ]) zero in
+       kernel [ write out zero last ])
+      ~branches:0 ~gates:1 any;
+  ]
+
+let () =
+  let table name kernels = group name (List.map writes kernels) in
+  exit
+  @@ run "Branches"
+       [
+         table "a gate lets through" gated;
+         table "a gated store finds" carried;
+         table "what a gate leaves out still runs" alongside;
+         table "other gates and bounds" placed;
+         group "a branch" around;
+       ]

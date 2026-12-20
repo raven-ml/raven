@@ -890,6 +890,10 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
      multiply-accumulate in a loop whose trips differ between threads hangs the
      workgroup or reads memory not yet written *)
   Uniform.check sink;
+  (* after the loops that blocks and barriers depend on are known, and before
+     they are chained, which puts the branches in their order. A compiler moves
+     what only a gated store reads under its gate itself *)
+  let sink = if Renderer.selects ren then Branches.split sink else sink in
   let sink =
     (* hardware ranges are no longer loops; preserve their already lowered
        bounds *)
@@ -918,8 +922,8 @@ let pm_linearize_cleanups =
         rule
           (Upat.v ~op:(ops [ Op.If; Op.Endif ]) ())
           (fun _ -> invalid_arg "if not allowed in graph");
-        (* gated STORE becomes IF-STORE-ENDIF. this is the only use of
-           IF-ENDIF *)
+        (* gated STORE becomes IF-STORE-ENDIF. Instructions have none left, and
+           their branches become IF-ENDIF after this *)
         rule
           (Upat.op Op.Store ~name:"u"
              ~src:

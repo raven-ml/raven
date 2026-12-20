@@ -182,6 +182,8 @@ let before_allocation m ctx u =
   match Ops.op u with
   | Op.Buffer when not (in_registers u) -> Some (stack_buffer m ctx u)
   | Op.Call when is_compare u -> Some (u, [])
+  (* A branch puts its jump in the list. *)
+  | Op.Call when name u = "jge" -> Some (u, [])
   | Op.Call -> Some (Isa.with_registers ctx (choices m) u)
   | Op.Range -> Some (start_loop m ctx u)
   | Op.End when is Op.After (Ops.nth u 1) -> Some (end_loop u)
@@ -236,24 +238,28 @@ let assign_spill_slot (ctx : Isa.linear_ctx) r =
 let in_frame (ctx : Isa.linear_ctx) lines =
   Ops.ins ~dtype:Void (offset ctx.stack_size) "enter" [] :: lines
 
+let jump c place =
+  Ops.ins ~dtype:Void place "jge" [ cmp c (Ops.bool ~dtype:Bool false) ]
+
 let isa m : Isa.t =
-  {
-    pre_isel_matcher = Isa.pre_isel_matcher;
-    isel_matcher =
-      (fun _ ->
-        Ops.Pattern_matcher.(
-          v (fun () -> [ rule any (fun b -> isel m (b "u")) ])));
-    reads_lanes = false;
-    pre_regalloc_matcher = each (before_allocation m);
-    writes;
-    assign_spill_slot;
-    spill;
-    fill;
-    from_slot;
-    insert_linearized = in_frame;
-    post_regalloc_matcher = each after_allocation;
-    asm = (fun _ _ -> "");
-  }
+  Isa.with_branches ~jump
+    {
+      pre_isel_matcher = Isa.pre_isel_matcher;
+      isel_matcher =
+        (fun _ ->
+          Ops.Pattern_matcher.(
+            v (fun () -> [ rule any (fun b -> isel m (b "u")) ])));
+      reads_lanes = false;
+      pre_regalloc_matcher = each (before_allocation m);
+      writes;
+      assign_spill_slot;
+      spill;
+      fill;
+      from_slot;
+      insert_linearized = in_frame;
+      post_regalloc_matcher = each after_allocation;
+      asm = (fun _ _ -> "");
+    }
 
 let renderer ?(wrap = Fun.id) m =
   let code_for_op =

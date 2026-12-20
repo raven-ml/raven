@@ -137,8 +137,6 @@ let based at =
       (nth at 0, if is_literal i then Some (value i) else None)
   | _ -> (at, Some (`Int Bigint.zero))
 
-(* The elements of [buf] that the address [at] reaches, as their first and their
-   number, if it states them. *)
 let window buf at =
   match based at with
   | base, Some (`Int start) when without_after base == buf ->
@@ -279,3 +277,87 @@ type t = {
   post_regalloc_matcher : lines;
   asm : Ops.t -> Ops.t -> string;
 }
+
+(* Branches *)
+
+let branch_condition r =
+  match (op r, src r) with
+  | Op.Range, [ n ] -> (
+      let n = without_after n in
+      let is_int k u = is_literal u && value u = `Int (Bigint.of_int k) in
+      match (op n, src n) with
+      | Op.Where, [ c; a; b ] when is_int 1 a && is_int 0 b -> Some c
+      | _ -> None)
+  | _ -> None
+
+let is_branch r =
+  is Op.Range r
+  &&
+  let past = without_after (nth r 0) in
+  is Op.Call past && dtype past = Dtype.Void
+
+(* The ranges of [sink] whose count is read: an order or a loop's end reads
+   none. *)
+let counted sink =
+  let counted = Tbl.create 8 in
+  let read r = if is Op.Range r then Tbl.replace counted r () in
+  let visit u =
+    match (op u, src u) with
+    | Op.After, x :: _ -> read x
+    | Op.End, _ -> ()
+    | _ -> List.iter read (src u)
+  in
+  List.iter visit (toposort ~calls:Skip sink);
+  Tbl.mem counted
+
+(* The branch [r] with its jump as its bound. The jump's place, whose label ends
+   the branch, is a node of [r]'s own argument, which makes it one of its kind:
+   [r] cannot be its source, as [r] reads the jump. *)
+let select_branch jump r c =
+  let place = v Op.Noop ~arg:(arg r) in
+  let rec over n =
+    if is Op.After n then with_first n (over (nth n 0)) else jump c place
+  in
+  replace r ~src:[ over (nth r 0) ]
+
+(* The compare comes before the branch, so that what is filled for it is there
+   wherever the jump goes. The branch's {!Op.If} names the jump's place. *)
+let start_branch r =
+  let jump = without_after (nth r 0) in
+  let operands = src_without_body jump in
+  let branch = v Op.If ~src:[ List.hd operands ] in
+  (branch, Option.to_list (compare_of operands) @ [ branch; jump ])
+
+let end_branch branch =
+  let e = v Op.Endif ~src:[ branch ] in
+  (e, [ e ])
+
+let with_branches ~jump isa =
+  let open Pattern_matcher in
+  let ( ++ ) = append in
+  let on o f =
+    rule (Upat.op o ~name:"u" ~allow_any_len:true) (fun m -> f (m "u"))
+  in
+  let selected sink =
+    let counted = lazy (counted sink) in
+    let select r =
+      match branch_condition r with
+      | Some c when not (Lazy.force counted r) -> Some (select_branch jump r c)
+      | _ -> None
+    in
+    v (fun () -> [ on Op.Range select ])
+  in
+  let started r = if is_branch r then Some (start_branch r) else None in
+  let ended e =
+    if is Op.If (nth e 1) then Some (end_branch (nth e 1)) else None
+  in
+  let left e = Some (e, [ label (nth (nth e 0) 0) ]) in
+  {
+    isa with
+    isel_matcher = (fun sink -> selected sink ++ isa.isel_matcher sink);
+    pre_regalloc_matcher =
+      fold (fun () -> [ on Op.Range started; on Op.End ended ])
+      ++ isa.pre_regalloc_matcher;
+    post_regalloc_matcher =
+      fold (fun () -> [ on Op.Endif left ]) ++ isa.post_regalloc_matcher;
+  }

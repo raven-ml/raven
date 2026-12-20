@@ -26,10 +26,10 @@ val linearize : ?by_structure:bool -> Ops.t -> Ops.t list
     Among the topological orders, it takes the one closest to the ideal order,
     which sorts nodes by, in turn:
 
-    - their depth, the number of ranges they run inside ({!Ops.val-ranges}): a
-      loop's body comes after the nodes around the loop, so that work leaves the
-      loops it does not need, and a node before a loop stays before it when the
-      loop runs no time;
+    - their depth, the number of ranges ({!Ops.val-ranges}) and of branches they
+      run inside: a loop's body comes after the nodes around the loop, so that
+      work leaves the loops it does not need, and a node before a loop stays
+      before it when the loop runs no time;
     - their kind: parameters first, by slot; then buffers outside shared memory,
       buffers in shared memory, loop ends ({!Op.End} and {!Op.Backedge}), loads,
       the other nodes, stores, and ranges last;
@@ -37,6 +37,11 @@ val linearize : ?by_structure:bool -> Ops.t -> Ops.t list
       {!Setting.tuple_order}): copies of one computation, as the lanes of an
       unrolled loop, are then listed operation by operation;
     - their position in {!Ops.toposort}.
+
+    A node also runs inside a branch ({!Isa.is_branch}) it does not depend on if
+    all its readers do, so that a kernel which skips the branch does not compute
+    it. It is then listed after the branch starts. Buffers and the nodes that an
+    {!Op.After} orders others after run where their sources say.
 
     The list is built from its end: starting with [sink], each step places the
     node latest in the ideal order among those whose consumers are all placed.
@@ -52,6 +57,29 @@ val rewrite_lines :
     node that later lines read in place of [u] and the lines that take its
     place, or [None] to keep [u']. A node may be a line more than once: later
     lines read what its last one became. *)
+
+(** {1:alone Work of one reader} *)
+
+val readers : Ops.t list -> Ops.t -> Ops.t list
+(** [readers nodes u] is the nodes of [nodes] that have [u] as a source, but for
+    calls whose body it is. Apply it to [nodes] once: the application makes the
+    table it reads. *)
+
+val read_only_by :
+  stays:(Ops.t -> bool) ->
+  readers:(Ops.t -> Ops.t list) ->
+  Ops.t list ->
+  (Ops.t -> bool) ->
+  Ops.t ->
+  bool
+(** [read_only_by ~stays ~readers nodes is_in] holds for the nodes [is_in] holds
+    for, and for each other whose readers, of which it has some, it holds for:
+    what computes for them alone. [nodes] is in {!Ops.toposort}'s order, and
+    [readers] is theirs.
+
+    [stays u] excludes [u], and what [u] computes from with it. Having one
+    reader does not make an effect its reader's alone: what a store leaves is
+    there for later trips and after the kernel. *)
 
 (** {1:cfg Chaining loops} *)
 

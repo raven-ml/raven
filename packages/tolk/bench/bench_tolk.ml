@@ -215,11 +215,12 @@ let program name =
 (* Lorenz kernels *)
 
 (* An element of a buffer a timed kernel reads, at an index of a buffer of a
-   length: a small float, a small integer. Uninitialised memory would time NaN
-   and subnormal arithmetic. *)
+   length: a small float, a small integer, a boolean that follows no pattern a
+   processor learns. Uninitialised memory would time NaN and subnormal
+   arithmetic. *)
 let element dt (_ : int) i : Dtype.value =
   if Dtype.is_float dt then `Float (Float.of_int ((i mod 7) - 3) *. 0.25)
-  else if Dtype.is_bool dt then `Bool (i mod 2 = 0)
+  else if Dtype.is_bool dt then `Bool (Hashtbl.hash i land 1 = 0)
   else `Int (Bigint.of_int (i mod 7))
 
 (* The buffer of [d] of [n] values of [dt] that [element] gives, from the
@@ -306,7 +307,9 @@ let host =
 (* Products of float32 and of float64, a sum of narrow rows and one of products
    in pairs: kernels of accumulators in vector registers. Then a product by a
    matrix of bfloat16, whose loads are merged. The rest reduce nothing: a
-   selection by a mask, an axis cut into vectors and a rest, a binary search,
+   selection by a mask, an axis cut into vectors and a rest, scatters of
+   elements and of rows, which skip a position out of bounds, a store where a
+   mask holds, which skips less than a wrong prediction costs, a binary search,
    which selects by one comparison after another, sines that hold more constants
    than there are registers, and random bits, which rotate and multiply
    integers. *)
@@ -319,6 +322,9 @@ let instruction_kernels =
     "gpt_oss_kv";
     "select_mask";
     "multiply_add_1027";
+    "scatter_add";
+    "scatter_rows";
+    "store_mask";
     "binary_search";
     "sin_nested_8";
     "normal_f64";

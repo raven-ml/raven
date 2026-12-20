@@ -67,9 +67,10 @@ type ('operand, 'code) selection = {
           elsewhere. *)
   bound : Ops.t -> Ops.t;
       (** The bound of a counted loop, as {!field-below} takes it. *)
-  back_if : Ops.t -> Ops.t -> Ops.t;
-      (** [back_if c place] is the jump to the label of [place] where the
-          boolean [c] holds. *)
+  jump : holds:bool -> Ops.t -> Ops.t -> Ops.t;
+      (** [jump ~holds c place] is the jump to the label of [place] where the
+          boolean [c] holds, or where it fails if not [holds]: a loop's jump
+          back, and a branch's past what it runs ({!Isa.with_branches}). *)
   arguments : int list;
       (** The general registers of a function's arguments, the kernel's own
           first three being the address of its arguments, then the first trip
