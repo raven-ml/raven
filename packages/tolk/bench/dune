@@ -62,7 +62,9 @@
 ; NaN everywhere, by a flag, decode_2_bits a product by a matrix whose
 ; blocks of bytes hold weights of 2 bits and their scales, remainder_3 which of
 ; 3 values 255 remainders by 3 are, most_201 the greatest of 201 int32 values,
-; rolled_rows a complex product of rows read from their second value on, and the Heuristic suite's gpt_oss_kv and
+; rolled_rows a complex product of rows read from their second value on,
+; complex_rows one of rows apart, masked_take 4096 positions masked to a size
+; and checked against it, and the Heuristic suite's gpt_oss_kv and
 ; vecmat_1000, products of 512 and 1000 outputs, which take lanes, and
 ; matvec_tall, 8 products of 2^20 values, whose lanes leave its launch 2 blocks.
 
@@ -98,6 +100,8 @@
    remainder_3.graph
    most_201.graph
    rolled_rows.graph
+   complex_rows.graph
+   masked_take.graph
    ../test/codegen/opt/heuristic/gpt_oss_kv.golden
    (glob_files ../test/codegen/opt/heuristic/gpt_oss_kv.tolk)
    ../test/codegen/opt/heuristic/vecmat_1000.golden

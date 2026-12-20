@@ -337,6 +337,8 @@ let instruction_kernels =
     "remainder_3";
     "most_201";
     "rolled_rows";
+    "complex_rows";
+    "masked_take";
   ]
 
 let x86 =
