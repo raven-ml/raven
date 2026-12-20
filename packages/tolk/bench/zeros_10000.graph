@@ -1,0 +1,9 @@
+0 Ops.CONST dtypes.weakint [] 10000
+1 Ops.PARAM dtypes.u8 [0] ParamArg(slot=0, dtype=dtypes.u8)
+2 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
+3 Ops.INDEX dtypes.u8 [1, 2]
+4 Ops.CONST dtypes.weakint [] 0
+5 Ops.CAST dtypes.u8 [4] dtypes.u8
+6 Ops.STORE dtypes.void [3, 5]
+7 Ops.END dtypes.void [6, 2]
+8 Ops.SINK dtypes.void [7] KernelInfo()

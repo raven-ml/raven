@@ -91,9 +91,11 @@ val host_elementwise : Postrange.Scheduler.t -> bool
 
 val upcast_vectors : Postrange.Scheduler.t -> unit
 (** [upcast_vectors k] upcasts the last output axes of [k], a kernel without a
-    reduce, while its lanes have room in a vector. Where [k]'s renderer selects
-    instructions, it cuts the first axis it meets that is longer than those
-    lanes and that they do not divide. *)
+    reduce, while its lanes have room: those of 64 bytes or, where [k]'s
+    renderer selects instructions, of four registers for a kernel of chains and
+    copies, and of one for a kernel of many independent operations. There, it
+    cuts the first axis it meets that is longer than those lanes and that they
+    do not divide. *)
 
 val upcast_contiguous : packed:bool -> Postrange.Scheduler.t -> unit
 (** [upcast_contiguous ~packed k] upcasts the axis [k]'s stores write at unit
@@ -123,10 +125,10 @@ val unroll_vector :
 
 val unrolled_lanes : Postrange.Scheduler.t -> int list
 (** [unrolled_lanes k] is the lanes an unroll of a long reduce axis of [k] may
-    take, the most first: those of 64 bytes or fewer, two vectors of x86-64 and
-    four of arm64, at least four, where each reduce combines its lanes by halves
-    ({!Unrolled.halves}), since no compiler unrolls its loop again, and four
-    elsewhere. *)
+    take, the most first: those of two registers or fewer, at least four, where
+    each reduce combines its lanes by halves ({!Unrolled.halves}), since no
+    compiler unrolls its loop again, and four elsewhere, as where the target's
+    registers are not known. *)
 
 val cut_long_reduce : Postrange.Scheduler.t -> unit
 (** [cut_long_reduce k] cuts the last reduce axis of [k]

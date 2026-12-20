@@ -140,6 +140,9 @@ val spaced_rows : Dtype.t -> int -> kernel
 (** [spaced_rows dt rows] is [rows] rows of 8 products, those of one factor and
     of the result apart from each other in their buffers. *)
 
+val copied : Dtype.t -> int -> kernel
+(** [copied dt n] is the copy of the [n] elements of a buffer. *)
+
 val gated_rows : above:bool -> Dtype.t -> kernel
 (** [gated_rows ~above dt] is rows of 7 added to others where an element of a
     column of 6 is below 3, or above it if [above], and 1 stored where another

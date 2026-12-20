@@ -12067,6 +12067,22 @@ follows it, a shrink of several axes included, which neither proves per axis.
   both types hold them`; the Symbolic suite, `assumes a signed integer from 0
   where its unsigned bits are below`; the goldens whose `.tolk` names D574.
 
+## D575. Where instructions are selected, light kernels take four vectors
+
+- **tinygrad:** no counterpart: its heuristic upcasts no kernel without a reduce
+  but its masked axes and its last axis by 4.
+- **tolk:** `Heuristic_host.upcast_vectors`.
+- **Differs:** a kernel without a reduce whose values are each a copy, a constant or
+  one chain of operations takes the lanes of four registers, unless it reads at
+  positions it loads. An axis is cut by the most lanes it is longer than, where
+  they do not divide it.
+- **Reason:** (d): Clang unrolls such loops four times. One vector a trip spends as
+  long on the loop as on the copy: a fill of 10,000 bytes took 3.6 times Clang's
+  time. Lanes read at loaded positions gain nothing and hold registers.
+  `x86/zeros_10000` in `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a copy takes four
+  registers a trip`.
+
 ## D579. A bound in a loop of no trips is within any axis
 
 - **tinygrad:** `uop/ops.py` `UOp._shape`, which raises for a `SHRINK` whose

@@ -339,6 +339,7 @@ let instruction_kernels =
     "rolled_rows";
     "complex_rows";
     "masked_take";
+    "zeros_10000";
   ]
 
 let x86 =

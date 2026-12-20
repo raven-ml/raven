@@ -78,6 +78,12 @@ let keeps_rows k =
            [ "vslide"; "vrgather"; "vcompress" ])
     (listing (compile k.sink))
 
+let copies_four_registers k =
+  let is_store l = String.starts_with ~prefix:"vse" (String.trim l) in
+  satisfies ~claim:"stores four registers a trip" string
+    (fun s -> List.length (List.filter is_store (lines s)) >= 4)
+    (listing (compile k.sink))
+
 let combines_vectors k =
   satisfies ~claim:"combines lanes of 256 bits" string
     (fun s ->
@@ -201,6 +207,10 @@ let () =
            ~id:(fun k -> k.name)
            [ spaced_rows Float32 32; spaced_rows Float32 128 ]
            keeps_rows;
+         cases "a copy takes four registers a trip"
+           ~id:(fun k -> k.name)
+           [ copied Uint8 10000; copied Float32 4096; copied Float64 1001 ]
+           copies_four_registers;
          cases "a reduction of any length combines vectors"
            ~id:(fun k -> k.name)
            [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]

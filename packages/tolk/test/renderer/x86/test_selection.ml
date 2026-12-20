@@ -26,6 +26,10 @@ let computes_vectors k =
       && contains "vmovups ymmword ptr" s)
     s
 
+let copies_four_registers k =
+  satisfies ~claim:"stores 128 bytes a trip" string (contains "+ 96], ymm")
+    (listing (compile k.sink))
+
 let keeps_rows k =
   satisfies ~claim:"multiplies whole rows, their lanes in order" string
     (fun s ->
@@ -125,6 +129,10 @@ let () =
            ~id:(fun k -> k.name)
            [ spaced_rows Float32 32; spaced_rows Float32 128 ]
            keeps_rows;
+         cases "a copy takes four registers a trip"
+           ~id:(fun k -> k.name)
+           [ copied Uint8 10000; copied Float32 4096; copied Float64 1001 ]
+           copies_four_registers;
          cases "a reduction of any length combines vectors"
            ~id:(fun k -> k.name)
            [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]

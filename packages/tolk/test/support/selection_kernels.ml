@@ -1295,6 +1295,16 @@ let spaced_rows dt rows =
     sizes = [ (1, dt, rows * 32); (2, dt, rows * 8) ];
   }
 
+(* A copy of [n] elements. *)
+let copied dt n =
+  let i = range n in
+  let out = at (buffer 0 n dt) i and x = at (buffer 1 n dt) i in
+  {
+    name = Format.asprintf "a copy of %d %a" n Dtype.pp dt;
+    sink = unoptimized "copied" [ Ops.end_ (Ops.store out x) [ i ] ];
+    sizes = [ (1, dt, n) ];
+  }
+
 let chosen =
   total ~n:300 Add Float32 :: total ~n:1300 Add Float64
   :: spaced_rows Float32 32 :: spaced_rows Int32 6

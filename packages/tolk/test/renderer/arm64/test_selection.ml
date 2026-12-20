@@ -36,6 +36,14 @@ let computes_vectors k =
       && contains "str     q" s)
     s
 
+let copies_four_registers k =
+  satisfies ~claim:"stores 64 bytes a trip" string
+    (fun s ->
+      List.exists
+        (fun l -> contains "str     q" l && contains "#48]" l)
+        (lines s))
+    (listing (compile k.sink))
+
 let keeps_rows k =
   satisfies ~claim:"multiplies vectors of a row, their lanes in order" string
     (fun s ->
@@ -170,6 +178,10 @@ let () =
            ~id:(fun k -> k.name)
            [ spaced_rows Float32 32; spaced_rows Float32 128 ]
            keeps_rows;
+         cases "a copy takes four registers a trip"
+           ~id:(fun k -> k.name)
+           [ copied Uint8 10000; copied Float32 4096; copied Float64 1001 ]
+           copies_four_registers;
          cases "a reduction of any length combines vectors"
            ~id:(fun k -> k.name)
            [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]

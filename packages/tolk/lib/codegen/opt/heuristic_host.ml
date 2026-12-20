@@ -675,6 +675,10 @@ let widest_bytes k =
 
 let split_lanes = 16
 
+(* The registers a trip of a light kernel fills: a copy's loop costs as much as
+   one of them. *)
+let light_registers = 4
+
 (* The vectors of a block of a cut axis: the loops of each block cost its
    setup. *)
 let cut_vectors = 8
@@ -691,9 +695,12 @@ let cuts k =
 
    Clang makes vectors of the loops left without lanes, and instructions are
    selected for what they are given. So where a renderer selects them, a kernel
-   of many independent operations takes the lanes of one register, and the last
-   axis longer than a split is cut where its lanes do not divide it: 1026 would
-   else take 2, and 64 rows of 1027 the rows of a column. *)
+   of many independent operations takes the lanes of one register, and one whose
+   values are each a chain, or copies, those of [light_registers], unless it
+   reads at positions it loads, lane by lane: the loop costs a copy as much as
+   its vector. An axis is cut where the most lanes it is longer than do not
+   divide it: 1026 would else take 2, and 64 rows of 1027 the rows of a
+   column. *)
 let upcast_vectors k =
   let values = stored_operations k in
   let dtypes = value_dtypes k (List.concat values) in
@@ -709,25 +716,31 @@ let upcast_vectors k =
         | Some size -> Bigint.(gt size (of_int n))
         | None -> false
       in
-      match (sizes, List.find_opt (divisible size) sizes) with
-      | lanes :: _, n
-        when selects && n <> Some lanes && is_longer lanes && cuts k ->
+      match List.find_opt is_longer (pow2s_within room) with
+      | Some lanes when selects && (not (divisible size lanes)) && cuts k ->
           let r = List.nth (K.rngs k) axis in
           Some (fun () -> K.cut k r ~lanes ~vectors:cut_vectors)
-      | _, Some n ->
-          Some
-            (fun () ->
-              ignore (split k axis n Opt.Upcast);
-              upcast (room / n))
-      | _, None -> None
+      | _ ->
+          let take_lanes n () =
+            ignore (split k axis n Opt.Upcast);
+            upcast (room / n)
+          in
+          Option.map take_lanes (List.find_opt (divisible size) sizes)
     in
     List.find_map take (List.rev (K.upcastable_dims k))
     |> Option.iter (fun take -> take ())
   in
+  let parallel = List.map parallel_operations values in
   let ilp =
-    match List.filter (( < ) 0) (List.map parallel_operations values) with
+    match List.filter (( < ) 0) parallel with
     | [] -> 0
     | n :: ns -> List.fold_left Int.min n ns
+  in
+  let is_light =
+    let looks_up b =
+      op_in_backward_slice_with_self ~calls:Skip (idx b) [ Op.Index ]
+    in
+    List.for_all (( >= ) 1) parallel && not (List.exists looks_up (K.bufs k))
   in
   if debug () >= 4 then
     Format.eprintf "host vectors: %d values, %d operations per step, %d bytes@."
@@ -735,6 +748,7 @@ let upcast_vectors k =
   let bytes =
     match registers k with
     | _ when List.exists emulated dtypes -> 0
+    | Some file when selects && is_light -> light_registers * file.bytes
     | _ when ilp < host_ilp -> host_vector_bytes
     | Some file when selects -> file.bytes
     | _ -> 0
@@ -881,10 +895,11 @@ let unroll_vector k ~fits unrolled axis =
   tile_split k axis (pow2s_within room) ~keep:fits
 
 let unrolled_lanes k =
-  if List.for_all (Unrolled.halves (K.ren k)) (K.reduceops k) then
-    let lanes = host_vector_bytes / widest_bytes k in
-    List.filter (( <= ) 4) (pow2s_within (min lanes K.unroll_max))
-  else [ 4 ]
+  match registers k with
+  | Some file when List.for_all (Unrolled.halves (K.ren k)) (K.reduceops k) ->
+      let lanes = 2 * file.bytes / widest_bytes k in
+      List.filter (( <= ) 4) (pow2s_within (min lanes K.unroll_max))
+  | _ -> [ 4 ]
 
 let cut_long_reduce k =
   let lanes = unrolled_lanes k in
