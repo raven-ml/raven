@@ -1087,6 +1087,7 @@ enum { NX_SEG_THREADS = 256 };
   X(unique_count, NX_SORT_THREADS, NX_UNIQUE_WORDS)                           \
   X(unique_heads, NX_SORT_THREADS, NX_UNIQUE_WORDS)                           \
   X(unique_rank, NX_SORT_THREADS, NX_UNIQUE_WORDS)                            \
+  X(unique_pairs, NX_SORT_THREADS, NX_UNIQUE_WORDS)                           \
   X(unique_ids, NX_SORT_THREADS, NX_UNIQUE_WORDS)
 
 enum {
@@ -1276,6 +1277,7 @@ enum {
 enum {
   NX_UNIQUE_BY_ORDER = 1, /* the rows are sorted into [order] */
   NX_UNIQUE_BY_SKEYS = 2, /* their one word sorted into [skeys] */
+  NX_UNIQUE_AT_ROWS = 4,  /* the pairs are stored at their rows */
 };
 
 /* A numbering of [n] rows of [w] words, word j of row i at keys[i s0 + j
@@ -1286,7 +1288,10 @@ enum {
    [gid], each key's first row [gfirst] and first sorted row [gstart], a
    bit at each first row [bits], zero before, and the bits set before each
    word [below], each part's first key [heads] and its bits set [set],
-   zero before, and the keys counted [k]. unique_count and unique_heads
+   zero before, the keys counted [k], each sorted row's pair [pairs], at
+   its row where NX_UNIQUE_AT_ROWS, and the pairs in row order [placed]: a
+   row below its key's number, or at a key's first sorted row its count of
+   rows. unique_count and unique_heads
    take a ticket from [tickets]. */
 enum {
   NX_UNIQUE_IDS,
@@ -1311,6 +1316,8 @@ enum {
   NX_UNIQUE_BITS,
   NX_UNIQUE_BELOW,
   NX_UNIQUE_SET,
+  NX_UNIQUE_PAIRS,
+  NX_UNIQUE_PLACED,
   NX_UNIQUE_N,
   NX_UNIQUE_GROUPS,
   NX_UNIQUE_WSPAN,

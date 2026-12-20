@@ -11,7 +11,8 @@
                                sort_block of the candidates
            otherwise --> clear, sort_hist, sort_pass per key byte
      unique: per word from the last, a word sort (clear, sort_hist, eight
-             sort_pass), then clear, unique_heads, unique_rank, unique_ids
+             sort_pass), then clear, unique_heads, unique_rank,
+             unique_pairs, a sort of the pairs by row, unique_ids
 
    Every launch of a call reads one struct whose fields differ only in
    [pass]; the buffers' fields hold byte offsets that rig turns into
@@ -38,6 +39,7 @@ type kernel =
   | Gather
   | Heads
   | Rank
+  | Pairs
   | Ids
 
 let name = function
@@ -51,12 +53,15 @@ let name = function
   | Gather -> "select_gather"
   | Heads -> "unique_heads"
   | Rank -> "unique_rank"
+  | Pairs -> "unique_pairs"
   | Ids -> "unique_ids"
 
-type mode = Sorting | Numbering
+(* A numbering's sort reads its keys, and [Within] one of its workspace's
+   words. *)
+type mode = Sorting | Numbering | Within
 
 (* The workspace's slot in each mode. *)
-let work_slot = function Sorting -> 3 | Numbering -> 1
+let work_slot = function Sorting -> 3 | Numbering | Within -> 1
 
 (* A sort's fields that address the workspace. *)
 let sort_work =
@@ -85,6 +90,8 @@ let unique_work =
     UP.status;
     UP.counter;
     UP.k;
+    UP.pairs;
+    UP.placed;
   ]
 
 (* The refs of [kernel]'s parameters in a call of [mode]: triples of a
@@ -93,21 +100,32 @@ let refs mode kernel =
   let w = work_slot mode in
   let read s at = [ at; s; 0 ] and write s at = [ at; s; 1 ] in
   let work = List.concat_map (write w) in
+  let words = SP.values :: SP.positions :: SP.order :: SP.live :: sort_work in
   Array.of_list
     (match (kernel, mode) with
     | Clear, _ -> write w CP.p
-    | (Heads | Rank | Ids), _ ->
+    | (Heads | Rank | Pairs | Ids), _ ->
         read 0 UP.keys @ write 2 UP.ids @ write 3 UP.first @ write 4 UP.counts
         @ write 5 UP.count @ work unique_work
     | _, Sorting ->
         read 0 SP.x @ write 1 SP.values @ write 2 SP.positions @ work sort_work
-    | _, Numbering ->
-        read 0 SP.x
-        @ work (SP.values :: SP.positions :: SP.order :: SP.live :: sort_work))
+    | _, Numbering -> read 0 SP.x @ work words
+    | _, Within -> work (SP.x :: words))
 
 let kernels =
   [|
-    Clear; Block; Hist; Pass8; Pass12; Pass24; Round; Gather; Heads; Rank; Ids;
+    Clear;
+    Block;
+    Hist;
+    Pass8;
+    Pass12;
+    Pass24;
+    Round;
+    Gather;
+    Heads;
+    Rank;
+    Pairs;
+    Ids;
   |]
 
 let ord = function
@@ -121,18 +139,25 @@ let ord = function
   | Gather -> 7
   | Heads -> 8
   | Rank -> 9
-  | Ids -> 10
+  | Pairs -> 10
+  | Ids -> 11
 
 (* Each kernel's index in {!Kernels.kernels}, and its refs in each mode. *)
 let indices = Array.map (fun k -> Launch.kernel (name k)) kernels
 let sorting = Array.map (refs Sorting) kernels
 let numbering = Array.map (refs Numbering) kernels
+let within = Array.map (refs Within) kernels
 
 (* A launch of [kernel] in a call of [mode] on [groups] groups, of
    parameters [p]. *)
 let launch_of mode ?(shared = 0) kernel groups p : Launch.t =
   let k = ord kernel in
-  let refs = match mode with Sorting -> sorting | Numbering -> numbering in
+  let refs =
+    match mode with
+    | Sorting -> sorting
+    | Numbering -> numbering
+    | Within -> within
+  in
   {
     kernel = indices.(k);
     size = Bytes.length p;
@@ -388,10 +413,9 @@ let word_sweep ?(bytes = 8) ~n ~base () =
 
 let word_end ?bytes ~n ~base () = (word_sweep ?bytes ~n ~base ()).fin
 
-let word_sort ?(bytes = 8) ~n ~base ~off ~sx ?through ?values ?live ~positions
-    () =
-  let f = word bytes in
-  let s = word_sweep ~bytes ~n ~base () in
+(* A word sort of [mode] of words of format [f]. *)
+let sort_words mode f ~n ~base ~off ~sx ?through ?values ?live ~positions () =
+  let s = sweep f ~base ~slices:1 ~n ~reuse:false in
   let p = Bytes.make SP.size '\000' in
   set64 p SP.n n;
   set64 p SP.keep n;
@@ -411,7 +435,9 @@ let word_sort ?(bytes = 8) ~n ~base ~off ~sx ?through ?values ?live ~positions
     ((if values <> None then K.sort_values else 0)
     lor (if through <> None then K.sort_order else 0)
     lor if live <> None then K.sort_live else 0);
-  sweep_launches Numbering f s p ~base ~slices:1 ~n
+  sweep_launches mode f s p ~base ~slices:1 ~n
+
+let word_sort ?(bytes = 8) = sort_words Numbering (word bytes)
 
 let sort (type v s) ~axis ~descending ~(values : (v, s) A.t)
     ~(positions : (int64, D.int64_elt) A.t) (x : (v, s) A.t) =
@@ -530,6 +556,18 @@ let rec chunks c l =
     let first, rest = take c [] l in
     first :: chunks c rest
 
+(* The most rows a numbering stores its ids at, where a test sets it. *)
+let direct_rows = Atomic.make None
+let set_direct_rows n = Atomic.set direct_rows n
+
+(* Whether a numbering of [n] rows on [d] stores each row's pair at its
+   row: where the pairs fit half the device's last-level cache, which takes
+   the stores' scatter, rather than sort them by row. *)
+let direct d n =
+  match Atomic.get direct_rows with
+  | Some m -> n <= m
+  | None -> ( match Rig.cache_bytes d with Some c -> 16 * n <= c | None -> false)
+
 let unique ~ids ~first ~counts ~count keys =
   let lk = A.layout keys in
   let n = L.dim lk 0 and w = L.dim lk 1 in
@@ -539,7 +577,8 @@ let unique ~ids ~first ~counts ~count keys =
   let ht = ceil_div n K.unique_tile and bt = ceil_div words K.unique_tile in
   (* The zero regions first: the bits, the look-back words, the counters;
      then two orders, the sorted words, gid, gfirst, below, gstart, k;
-     then a word sort's workspace. *)
+     then a word sort's workspace. The pairs take the sorted words' place,
+     their sort by row the second order's and its positions gid's. *)
   let bits = 0 in
   let status = bits + up (words * 8) in
   let counter = status + up ((ht + bt) * 8) in
@@ -555,7 +594,8 @@ let unique ~ids ~first ~counts ~count keys =
   let sorted = k + up 64 in
   let s = word_sweep ~n ~base:sorted () in
   let sorts = n > 0 && w > 0 in
-  if ht > max_groups || (sorts && s.tiles > max_groups) then Error A.Declined
+  (* A pair holds a row and a count in 32 bits each. *)
+  if n >= 1 lsl 32 then Error A.Declined
   else
     let per_run = Atomic.get run_words in
     (* Keys of more words than one submission sorts take submissions one
@@ -593,6 +633,9 @@ let unique ~ids ~first ~counts ~count keys =
     set64 u UP.status status;
     set64 u UP.counter counter;
     set64 u UP.k k;
+    set64 u UP.pairs skeys;
+    let direct = not sorts || direct (A.device keys) n in
+    set64 u UP.placed (if direct then skeys else order1);
     set64 u UP.n n;
     set64 u UP.w w;
     set64 u UP.s0 s0;
@@ -600,9 +643,15 @@ let unique ~ids ~first ~counts ~count keys =
     set64 u UP.m m;
     set32 u UP.flags
       ((if sorts then K.unique_order else 0)
+      lor (if direct then K.unique_rows else 0)
       lor if sorts && w = 1 then K.unique_skeys else 0);
     let ids_groups =
       Int.min 4096 ((Int.min (Int.max n m) (1 lsl 20) / K.sort_threads) + 1)
+    in
+    let by_row =
+      sort_words Within
+        { (format D.Uint64) with kbytes = 4 }
+        ~n ~base:sorted ~off:(skeys / 8) ~sx:1 ~values:order1 ~positions:gid ()
     in
     let numbering =
       clear Numbering ~at:0 zero
@@ -610,6 +659,7 @@ let unique ~ids ~first ~counts ~count keys =
       (if n > 0 then
          [ launch_of Numbering Heads ht u; launch_of Numbering Rank bt u ]
        else [])
+      @ (launch_of Numbering Pairs ids_groups u :: (if not direct then by_row else []))
       @ [ launch_of Numbering Ids ids_groups u ]
     in
     let words = if sorts then List.init w (fun i -> word (w - 1 - i)) else [] in

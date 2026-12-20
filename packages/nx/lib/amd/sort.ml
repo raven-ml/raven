@@ -465,6 +465,18 @@ let pieces sizes =
   in
   (ats, fin)
 
+(* The most rows a numbering stores its ids at, where a test sets it. *)
+let direct_rows = Atomic.make None
+let set_direct_rows n = Atomic.set direct_rows n
+
+(* Whether a numbering of [n] rows on [d] stores each row's pair at its
+   row: where the pairs fit half the device's last-level cache, which takes
+   the stores' scatter, rather than sort them by row. *)
+let direct d n =
+  match Atomic.get direct_rows with
+  | Some m -> n <= m
+  | None -> ( match Rig.cache_bytes d with Some c -> 16 * n <= c | None -> false)
+
 let unique ~ids ~first ~counts ~count keys =
   let lk = A.layout keys in
   let n = L.dim lk 0 and w = L.dim lk 1 in
@@ -481,23 +493,27 @@ let unique ~ids ~first ~counts ~count keys =
   set u K.unique_count count.at;
   set u K.unique_m m;
   set u K.unique_n n;
-  let ids_launch refs =
-    let groups =
-      Int.min (Atomic.get groups_bound) (Plan.grid K.Unique_ids (Int.max n m))
-    in
+  (* A launch of [k] whose work-items take [units] rows in turn. *)
+  let strided k units refs =
+    let groups = Int.min (Atomic.get groups_bound) (Plan.grid k units) in
     let u = Bytes.copy u in
     set u K.unique_groups groups;
-    Plan.launch b K.Unique_ids ~groups:(groups, 1, 1) u
-      (Array.of_list
-         (write K.unique_ids ids :: write K.unique_first first
-         :: write K.unique_counts counts :: write K.unique_count count :: refs))
+    Plan.launch b k ~groups:(groups, 1, 1) u (Array.of_list refs)
   in
-  if n = 0 then begin
+  let ids_launch refs =
+    strided K.Unique_ids (Int.max n m)
+      (write K.unique_ids ids :: write K.unique_first first
+      :: write K.unique_counts counts :: write K.unique_count count :: refs)
+  in
+  (* A pair holds a row and a count in 32 bits each. *)
+  if n >= 1 lsl 32 then Error A.Declined
+  else if n = 0 then begin
     ids_launch [];
     Ok (Some (Plan.finish b))
   end
   else
     let sorts = w > 0 in
+    let direct = (not sorts) || direct (A.device keys) n in
     let words = ceil_div n 64 in
     let most_parts = Plan.grid ~per:K.unique_tile K.Unique_heads n in
     let span = ceil_div n most_parts and wspan = ceil_div words most_parts in
@@ -505,10 +521,10 @@ let unique ~ids ~first ~counts ~count keys =
     let ws = Plan.workspace b in
     let hist = 8 * 256 * 8 in
     (* The zero pieces first: the bits, each part's bits set, each word
-       sort's counts. *)
+       sort's counts and the pairs' sort's. *)
     let zats, zbytes =
       pieces (Array.append [| words * 8; wparts * 8 |]
-                (Array.make (if sorts then w else 0) hist))
+                (Array.make (w + if direct then 0 else 1) hist))
     in
     let z = Plan.take b zbytes in
     let bits = { slot = ws; at = z + zats.(0) } in
@@ -522,40 +538,47 @@ let unique ~ids ~first ~counts ~count keys =
     let gid = take (n * 8) and gfirst = take (n * 8) in
     let gstart = take ((n + 1) * 8) and below = take (words * 8) in
     let heads = take (parts * 8) and k = take 8 in
+    (* The pairs in the place of the sorted words or of the second order,
+       which unique_pairs no longer reads, and sorted by row into the
+       order's. *)
+    let pairs =
+      match skeys with
+      | Some s -> s
+      | None -> if sorts then order1 else take (n * 8)
+    in
+    let placed = if direct then pairs else order0 in
     Plan.zero b ~slot:ws ~at:z zbytes;
     let key_at = 8 * L.offset lk in
     (* Word [j]'s sort, read through the order of word [j + 1]'s. *)
     let word j =
-      let t =
-        {
-          f = format D.Uint64;
-          descending = false;
-          n;
-          keep = n;
-          count = 1;
-          sx = s0;
-          sv = 1;
-          sp = 1;
-          off_x = L.offset lk + (j * s1);
-          off_v = 0;
-          off_p = 0;
-          kept = [||];
-          x = { (place keys) with at = 0 };
-          values = skeys;
-          positions = (if j land 1 = 0 then order0 else order1);
-          order =
-            (if j = w - 1 then None
-             else Some (if j land 1 = 0 then order1 else order0));
-        }
-      in
-      radix b ws t ~hist:(hist j) ~reuse:None
+      {
+        f = format D.Uint64;
+        descending = false;
+        n;
+        keep = n;
+        count = 1;
+        sx = s0;
+        sv = 1;
+        sp = 1;
+        off_x = L.offset lk + (j * s1);
+        off_v = 0;
+        off_p = 0;
+        kept = [||];
+        x = { (place keys) with at = 0 };
+        values = skeys;
+        positions = (if j land 1 = 0 then order0 else order1);
+        order =
+          (if j = w - 1 then None
+           else Some (if j land 1 = 0 then order1 else order0));
+      }
     in
     if sorts then
       for j = w - 1 downto 0 do
-        word j
+        radix b ws (word j) ~hist:(hist j) ~reuse:None
       done;
     let flags =
       (if sorts then K.unique_by_order else 0)
+      lor (if direct then K.unique_at_rows else 0)
       lor if sorts && w = 1 then K.unique_by_skeys else 0
     in
     set u K.unique_keys key_at;
@@ -576,6 +599,8 @@ let unique ~ids ~first ~counts ~count keys =
     set u K.unique_below below.at;
     set u K.unique_set set_bits.at;
     set u K.unique_wspan wspan;
+    set u K.unique_pairs pairs.at;
+    set u K.unique_placed placed.at;
     let tickets = { slot = Plan.tickets_slot b; at = 0 } in
     (* The rows' words as differs reads them: sorted keys, or keys through
        the order of the sorts. *)
@@ -607,14 +632,34 @@ let unique ~ids ~first ~counts ~count keys =
         write K.unique_below below;
         read K.unique_set set_bits;
       ];
-    ids_launch
+    strided K.Unique_pairs n
       ([
          read K.unique_gid gid;
          read K.unique_gfirst gfirst;
          read K.unique_gstart gstart;
          read K.unique_bits bits;
          read K.unique_below below;
-         read K.unique_k k;
+         write K.unique_pairs pairs;
        ]
       @ order);
+    if not direct then
+      radix b ws
+        {
+          (word 0) with
+          f = { (format D.Uint64) with kbytes = 4 };
+          sx = 1;
+          off_x = 0;
+          x = pairs;
+          values = Some placed;
+          positions = gid;
+          order = None;
+        }
+        ~hist:(hist w) ~reuse:None;
+    ids_launch
+      [
+        read K.unique_bits bits;
+        read K.unique_below below;
+        read K.unique_placed placed;
+        read K.unique_k k;
+      ];
     Ok (Some (Plan.finish b))

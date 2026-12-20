@@ -215,6 +215,7 @@ let kernels =
     ("select_gather", Sort);
     ("unique_heads", Unique);
     ("unique_rank", Unique);
+    ("unique_pairs", Unique);
     ("unique_ids", Unique);
     ("fft_f32", Fft "f32");
     ("fft_f64", Fft "f64");
@@ -989,9 +990,10 @@ end
 
 let unique_order = 1
 let unique_skeys = 2
+let unique_rows = 4
 
 module Unique_params = struct
-  let size = 168
+  let size = 184
   let keys = 0
   let ids = 8
   let first = 16
@@ -1007,13 +1009,15 @@ module Unique_params = struct
   let status = 96
   let counter = 104
   let k = 112
-  let n = 120
-  let w = 128
-  let s0 = 136
-  let s1 = 144
-  let m = 152
-  let flags = 160
-  let unused = 164
+  let pairs = 120
+  let placed = 128
+  let n = 136
+  let w = 144
+  let s0 = 152
+  let s1 = 160
+  let m = 168
+  let flags = 176
+  let unused = 180
 end
 
 let fft_rank = 32

@@ -64,3 +64,9 @@ val word_sort :
 val set_run_words : int -> unit
 (** [set_run_words n] makes a numbering's submission sort at most [n]
     words, at least one and at most 8, for tests. *)
+
+val set_direct_rows : int option -> unit
+(** [set_direct_rows n] makes a numbering of at most [m] rows, [Some m],
+    store its rows' ids at their rows and one of more sort them by row; or,
+    [None], the initial state, makes one do so where its rows' 8 bytes each
+    fit half the device's last-level cache. For tests. *)

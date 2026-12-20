@@ -489,6 +489,14 @@ let under_words n f =
       Nx_cuda.numbering_words n;
       f ())
 
+(* [f ()] with a numbering's ids sorted by row however few its rows. *)
+let by_row f =
+  Fun.protect
+    ~finally:(fun () -> Nx_cuda.numbering_direct None)
+    (fun () ->
+      Nx_cuda.numbering_direct (Some 0);
+      f ())
+
 (* nx_cuda.mli: a numbering takes a workspace of at most 75 bytes a row
    and a few kilobytes. One whose sorts span several submissions takes one
    of its own. *)
@@ -552,6 +560,13 @@ let cuda (d : Support.declared) =
         (run (fun b c ->
              let keys = keys_of c in
              under_words 2 (fun () -> agrees b c keys (positions keys))));
+      prop ~examples "numbers rows in order of first appearance, its ids \
+                      sorted by row" numberings
+        (run (fun b c -> by_row (fun () -> law_order b c)));
+      prop ~count:4 ~examples:(many @ large)
+        "numbers many rows in order of first appearance, its ids sorted by \
+         row" threaded
+        (run (fun b c -> by_row (fun () -> law_many b c)));
       test "numberings in a loop hold one numbering's workspace" (fun () ->
           let b = Support.opened d in
           b.around (test_loop_workspace b));

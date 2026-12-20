@@ -349,13 +349,20 @@ let law_sort c =
 
 (* Numberings *)
 
-type ucase = { keys : A.any; m : int; uviews : string list; ubounds : bounds }
+type ucase = {
+  keys : A.any;
+  m : int;
+  uviews : string list;
+  ubounds : bounds;
+  by_row : bool;
+}
 
 let pp_ucase ppf c =
-  Format.fprintf ppf "unique of %a keeping %d (%s), %a" pp_ints
+  Format.fprintf ppf "unique of %a keeping %d (%s), %a%s" pp_ints
     (shape_of c.keys) c.m
     (String.concat ", " c.uviews)
     pp_bounds c.ubounds
+    (if c.by_row then ", ids sorted by row" else "")
 
 (* Rows of [w] words, each word from a few values or at random; no row
    one time in six. *)
@@ -374,6 +381,7 @@ let ucase_gen =
   let* m = frequency [ (2, int_range 0 (n + 2)); (1, constant n) ] in
   let* v = view_of 2 in
   let* ubounds = bounds in
+  let* by_row = bool in
   let+ seed = int in
   let rs = Random.State.make [| seed |] in
   let pool = Array.init 3 (fun _ -> Random.State.bits64 rs) in
@@ -382,7 +390,7 @@ let ucase_gen =
         if Random.State.int rs 4 = 0 then Random.State.bits64 rs
         else pool.(Random.State.int rs 3))
   in
-  { keys; m; uviews = view_names v; ubounds }
+  { keys; m; uviews = view_names v; ubounds; by_row }
 
 let ucases = Gen.with_pp pp_ucase ucase_gen
 
@@ -409,13 +417,20 @@ let law_unique c =
   cover "more than 8 columns" (s.(1) > 8);
   cover "groups that take several units" (c.ubounds.groups < 4 && s.(0) > 4096);
   cover "own workspace and tickets" c.ubounds.own;
-  under c.ubounds (fun () -> agree_bits Support.cpu b (fun b -> unique_on b c))
+  cover "ids sorted by row" (c.by_row && s.(1) > 0);
+  (* sort.mli: a numbering of at most [Some 0] rows sorts its ids by row. *)
+  Fun.protect
+    ~finally:(fun () -> Nx_amd.Sort.set_direct_rows None)
+    (fun () ->
+      if c.by_row then Nx_amd.Sort.set_direct_rows (Some 0);
+      under c.ubounds (fun () ->
+          agree_bits Support.cpu b (fun b -> unique_on b c)))
 
 (* Memory *)
 
 (* nx_amd.mli: a sort takes workspace of at most 66 bytes an element and
    512 KiB, and a numbering at most 65 bytes a row, 16 KiB a column and
-   544 KiB. Each sorts by radix, a float32 sort with 8-byte items, a
+   560 KiB. Each sorts by radix, a float32 sort with 8-byte items, a
    complex128 sort with 24-byte items and 16-byte keys. Each workspace is
    past the 64 MiB the device keeps, a buffer of the call's own, which the
    bound counts in the driver's units ({!Rig.allocation}); its tickets, a
@@ -441,7 +456,7 @@ let test_unique_workspace () =
   let ids = index [| n |] and first = index [| n |] and counts = index [| n |] in
   let count = index [||] in
   Kernels_cases.loop_held b ~calls:4
-    ~bound:(Rig.allocation d ((65 * n) + (16 * 1024 * w) + (544 * 1024)))
+    ~bound:(Rig.allocation d ((65 * n) + (16 * 1024 * w) + (560 * 1024)))
     (fun () ->
       equal answer A.Done (K.unique ~ids ~first ~counts ~count keys);
       Rig.Buffer.wait (A.buffer count) Read_write)

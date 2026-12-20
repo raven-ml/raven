@@ -423,16 +423,20 @@
     below. Both use only integer arithmetic, so their results are the
     contract's exact ones.
 
-    Each declines a call that needs a launch larger than [sm_89] takes,
-    which a sort reaches only past [2{^39}] elements of its operand and a
-    numbering only past [2{^41}] rows. *)
+    A numbering stores its rows' ids at their rows where their 8 bytes
+    each fit half the device's last-level cache, and otherwise sorts them
+    by row first: a scatter past that cache is slower than the sort.
+
+    A sort declines a call that needs a launch larger than [sm_89] takes,
+    which it reaches only past [2{^39}] elements of its operand. A
+    numbering declines [2{^32}] rows or more, which with its operands and
+    workspace would take over 400 GB. *)
 
 (** {2:sorts_memory Memory}
 
     A sort takes workspace of at most 70 bytes an element of its operand,
-    and a numbering at most 75 bytes a row of its keys (100 past [2{^32}]
-    rows), each plus a few kilobytes. A numbering's words grow with its
-    keys' columns. *)
+    and a numbering at most 75 bytes a row of its keys, each plus a few
+    kilobytes. A numbering's words grow with its keys' columns. *)
 
 (** {1:transforms Fourier transforms}
 
@@ -630,6 +634,13 @@ val numbering_words : int -> unit
 (** [numbering_words n] makes a numbering's submission sort at most [n]
     columns of its keys, at least one and at most 8, so that a test
     reaches several submissions with few columns. *)
+
+val numbering_direct : int option -> unit
+(** [numbering_direct n] makes a numbering of at most [m] rows, [Some m],
+    store its rows' ids straight at their rows, and one of more sort them
+    by row ({!section-sorting}), so that a test reaches the sort with few
+    rows; [None], the initial state, restores the device's bound. It
+    applies to calls planned after it returns. *)
 
 val attention_bits : int -> unit
 (** [attention_bits n] makes an attention go in bands where its bits take more

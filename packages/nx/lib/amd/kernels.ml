@@ -66,6 +66,7 @@ type t =
   | Unique_count
   | Unique_heads
   | Unique_rank
+  | Unique_pairs
   | Unique_ids
   | Contract_pack
   | Contract_rows
@@ -182,7 +183,7 @@ type t =
   | Sp_eig_finish
   | Sp_eye
 
-let all = [| Zero; Loop_map; Loop_reduce; Loop_scan; Loop_network; Loop_carries; Loop_plain; Loop_plain_scan; Loop_plain_carries; Move; Runs_chunk; Runs_carry; Runs_merge; Assemble; Fold; Scatter; Scatter_tile_f32; Scatter_tile_f64; Scatter_rows_f32; Scatter_rows_f64; Scatter_tally; Scatter_pack_n; Scatter_pack_w; Scatter_count_n; Scatter_count_w; Scatter_move_n; Scatter_move_w; Scatter_sum_f32_n; Scatter_sum_f32_w; Scatter_sum_f64_n; Scatter_sum_f64_w; Fft_f32; Fft_f64; Fft_real_f32; Fft_real_f64; Sort_block; Sort_hist; Sort_count8; Sort_count12; Sort_count24; Sort_scatter8; Sort_scatter12; Sort_scatter24; Sort_round; Sort_gather; Unique_count; Unique_heads; Unique_rank; Unique_ids; Contract_pack; Contract_rows; Contract_ks; Contract_f32_128x128; Contract_f32_64x64; Contract_f32_32x32; Contract_f32_r8; Contract_f64_64x64; Contract_f64_32x32; Contract_f64_r8; Contract_u32_64x64; Contract_u64_64x64; Contract_cv_f32_128x128; Contract_cv_f64_64x64; Contract_cv_u32_64x64; Contract_cv_u64_64x64; Contract_wmma_f16_128x128; Contract_wmma_bf16_128x128; Contract_wmma_8bit_128x128; Contract_wmma_any_16x64; Contract_gemv_f32; Contract_gemv_f64; Contract_gemv_u32; Contract_gemv_u64; La_trsm_f32; La_trsm_f64; La_trsm_c64; La_trsm_c128; La_lu_panel_f32; La_lu_panel_f64; La_lu_panel_c64; La_lu_panel_c128; La_chol_f32; La_chol_f64; La_chol_c64; La_chol_c128; La_qr_panel_f32; La_qr_panel_f64; La_qr_panel_c64; La_qr_panel_c128; La_gather; La_chol_finish; La_diag_zero; La_nan_where; La_qr_out; La_dense_v; La_iota; Sp_eigh_jacobi_f32; Sp_eigh_jacobi_f64; Sp_eigh_jacobi_c64; Sp_eigh_jacobi_c128; Sp_svd_jacobi_f32; Sp_svd_jacobi_f64; Sp_svd_jacobi_c64; Sp_svd_jacobi_c128; Sp_td_stage; Sp_td_col_f32; Sp_td_col_f64; Sp_td_col_c64; Sp_td_col_c128; Sp_td_hemv_f32; Sp_td_hemv_f64; Sp_td_hemv_c64; Sp_td_hemv_c128; Sp_td_diag; Sp_td_vcopy; Sp_larft; Sp_td_zinit; Sp_td_out; Sp_dc_leaves; Sp_dc_scatter; Sp_dc_deflate_f32; Sp_dc_deflate_f64; Sp_dc_secular_f32; Sp_dc_secular_f64; Sp_dc_product; Sp_dc_sort; Sp_tri_bisect; Sp_bd_stage; Sp_bd_left_f32; Sp_bd_left_f64; Sp_bd_left_c64; Sp_bd_left_c128; Sp_bd_wh; Sp_bd_updl; Sp_bd_right_f32; Sp_bd_right_f64; Sp_bd_right_c64; Sp_bd_right_c128; Sp_bd_wn; Sp_bd_updr; Sp_bd_tgk; Sp_bd_values; Sp_bd_ginit; Sp_bd_gen_f32; Sp_bd_gen_f64; Sp_bd_gen_c64; Sp_bd_gen_c128; Sp_bd_apply; Sp_bd_xinit; Sp_bd_vcopy; Sp_bd_rank; Sp_bd_out; Sp_eig_schur_f32; Sp_eig_schur_f64; Sp_eig_schur_c64; Sp_eig_schur_c128; Sp_eig_norms; Sp_eig_vectors_f32; Sp_eig_vectors_f64; Sp_eig_vectors_c64; Sp_eig_vectors_c128; Sp_eig_finish; Sp_eye |]
+let all = [| Zero; Loop_map; Loop_reduce; Loop_scan; Loop_network; Loop_carries; Loop_plain; Loop_plain_scan; Loop_plain_carries; Move; Runs_chunk; Runs_carry; Runs_merge; Assemble; Fold; Scatter; Scatter_tile_f32; Scatter_tile_f64; Scatter_rows_f32; Scatter_rows_f64; Scatter_tally; Scatter_pack_n; Scatter_pack_w; Scatter_count_n; Scatter_count_w; Scatter_move_n; Scatter_move_w; Scatter_sum_f32_n; Scatter_sum_f32_w; Scatter_sum_f64_n; Scatter_sum_f64_w; Fft_f32; Fft_f64; Fft_real_f32; Fft_real_f64; Sort_block; Sort_hist; Sort_count8; Sort_count12; Sort_count24; Sort_scatter8; Sort_scatter12; Sort_scatter24; Sort_round; Sort_gather; Unique_count; Unique_heads; Unique_rank; Unique_pairs; Unique_ids; Contract_pack; Contract_rows; Contract_ks; Contract_f32_128x128; Contract_f32_64x64; Contract_f32_32x32; Contract_f32_r8; Contract_f64_64x64; Contract_f64_32x32; Contract_f64_r8; Contract_u32_64x64; Contract_u64_64x64; Contract_cv_f32_128x128; Contract_cv_f64_64x64; Contract_cv_u32_64x64; Contract_cv_u64_64x64; Contract_wmma_f16_128x128; Contract_wmma_bf16_128x128; Contract_wmma_8bit_128x128; Contract_wmma_any_16x64; Contract_gemv_f32; Contract_gemv_f64; Contract_gemv_u32; Contract_gemv_u64; La_trsm_f32; La_trsm_f64; La_trsm_c64; La_trsm_c128; La_lu_panel_f32; La_lu_panel_f64; La_lu_panel_c64; La_lu_panel_c128; La_chol_f32; La_chol_f64; La_chol_c64; La_chol_c128; La_qr_panel_f32; La_qr_panel_f64; La_qr_panel_c64; La_qr_panel_c128; La_gather; La_chol_finish; La_diag_zero; La_nan_where; La_qr_out; La_dense_v; La_iota; Sp_eigh_jacobi_f32; Sp_eigh_jacobi_f64; Sp_eigh_jacobi_c64; Sp_eigh_jacobi_c128; Sp_svd_jacobi_f32; Sp_svd_jacobi_f64; Sp_svd_jacobi_c64; Sp_svd_jacobi_c128; Sp_td_stage; Sp_td_col_f32; Sp_td_col_f64; Sp_td_col_c64; Sp_td_col_c128; Sp_td_hemv_f32; Sp_td_hemv_f64; Sp_td_hemv_c64; Sp_td_hemv_c128; Sp_td_diag; Sp_td_vcopy; Sp_larft; Sp_td_zinit; Sp_td_out; Sp_dc_leaves; Sp_dc_scatter; Sp_dc_deflate_f32; Sp_dc_deflate_f64; Sp_dc_secular_f32; Sp_dc_secular_f64; Sp_dc_product; Sp_dc_sort; Sp_tri_bisect; Sp_bd_stage; Sp_bd_left_f32; Sp_bd_left_f64; Sp_bd_left_c64; Sp_bd_left_c128; Sp_bd_wh; Sp_bd_updl; Sp_bd_right_f32; Sp_bd_right_f64; Sp_bd_right_c64; Sp_bd_right_c128; Sp_bd_wn; Sp_bd_updr; Sp_bd_tgk; Sp_bd_values; Sp_bd_ginit; Sp_bd_gen_f32; Sp_bd_gen_f64; Sp_bd_gen_c64; Sp_bd_gen_c128; Sp_bd_apply; Sp_bd_xinit; Sp_bd_vcopy; Sp_bd_rank; Sp_bd_out; Sp_eig_schur_f32; Sp_eig_schur_f64; Sp_eig_schur_c64; Sp_eig_schur_c128; Sp_eig_norms; Sp_eig_vectors_f32; Sp_eig_vectors_f64; Sp_eig_vectors_c64; Sp_eig_vectors_c128; Sp_eig_finish; Sp_eye |]
 
 let index = function
   | Zero -> 0
@@ -233,121 +234,122 @@ let index = function
   | Unique_count -> 45
   | Unique_heads -> 46
   | Unique_rank -> 47
-  | Unique_ids -> 48
-  | Contract_pack -> 49
-  | Contract_rows -> 50
-  | Contract_ks -> 51
-  | Contract_f32_128x128 -> 52
-  | Contract_f32_64x64 -> 53
-  | Contract_f32_32x32 -> 54
-  | Contract_f32_r8 -> 55
-  | Contract_f64_64x64 -> 56
-  | Contract_f64_32x32 -> 57
-  | Contract_f64_r8 -> 58
-  | Contract_u32_64x64 -> 59
-  | Contract_u64_64x64 -> 60
-  | Contract_cv_f32_128x128 -> 61
-  | Contract_cv_f64_64x64 -> 62
-  | Contract_cv_u32_64x64 -> 63
-  | Contract_cv_u64_64x64 -> 64
-  | Contract_wmma_f16_128x128 -> 65
-  | Contract_wmma_bf16_128x128 -> 66
-  | Contract_wmma_8bit_128x128 -> 67
-  | Contract_wmma_any_16x64 -> 68
-  | Contract_gemv_f32 -> 69
-  | Contract_gemv_f64 -> 70
-  | Contract_gemv_u32 -> 71
-  | Contract_gemv_u64 -> 72
-  | La_trsm_f32 -> 73
-  | La_trsm_f64 -> 74
-  | La_trsm_c64 -> 75
-  | La_trsm_c128 -> 76
-  | La_lu_panel_f32 -> 77
-  | La_lu_panel_f64 -> 78
-  | La_lu_panel_c64 -> 79
-  | La_lu_panel_c128 -> 80
-  | La_chol_f32 -> 81
-  | La_chol_f64 -> 82
-  | La_chol_c64 -> 83
-  | La_chol_c128 -> 84
-  | La_qr_panel_f32 -> 85
-  | La_qr_panel_f64 -> 86
-  | La_qr_panel_c64 -> 87
-  | La_qr_panel_c128 -> 88
-  | La_gather -> 89
-  | La_chol_finish -> 90
-  | La_diag_zero -> 91
-  | La_nan_where -> 92
-  | La_qr_out -> 93
-  | La_dense_v -> 94
-  | La_iota -> 95
-  | Sp_eigh_jacobi_f32 -> 96
-  | Sp_eigh_jacobi_f64 -> 97
-  | Sp_eigh_jacobi_c64 -> 98
-  | Sp_eigh_jacobi_c128 -> 99
-  | Sp_svd_jacobi_f32 -> 100
-  | Sp_svd_jacobi_f64 -> 101
-  | Sp_svd_jacobi_c64 -> 102
-  | Sp_svd_jacobi_c128 -> 103
-  | Sp_td_stage -> 104
-  | Sp_td_col_f32 -> 105
-  | Sp_td_col_f64 -> 106
-  | Sp_td_col_c64 -> 107
-  | Sp_td_col_c128 -> 108
-  | Sp_td_hemv_f32 -> 109
-  | Sp_td_hemv_f64 -> 110
-  | Sp_td_hemv_c64 -> 111
-  | Sp_td_hemv_c128 -> 112
-  | Sp_td_diag -> 113
-  | Sp_td_vcopy -> 114
-  | Sp_larft -> 115
-  | Sp_td_zinit -> 116
-  | Sp_td_out -> 117
-  | Sp_dc_leaves -> 118
-  | Sp_dc_scatter -> 119
-  | Sp_dc_deflate_f32 -> 120
-  | Sp_dc_deflate_f64 -> 121
-  | Sp_dc_secular_f32 -> 122
-  | Sp_dc_secular_f64 -> 123
-  | Sp_dc_product -> 124
-  | Sp_dc_sort -> 125
-  | Sp_tri_bisect -> 126
-  | Sp_bd_stage -> 127
-  | Sp_bd_left_f32 -> 128
-  | Sp_bd_left_f64 -> 129
-  | Sp_bd_left_c64 -> 130
-  | Sp_bd_left_c128 -> 131
-  | Sp_bd_wh -> 132
-  | Sp_bd_updl -> 133
-  | Sp_bd_right_f32 -> 134
-  | Sp_bd_right_f64 -> 135
-  | Sp_bd_right_c64 -> 136
-  | Sp_bd_right_c128 -> 137
-  | Sp_bd_wn -> 138
-  | Sp_bd_updr -> 139
-  | Sp_bd_tgk -> 140
-  | Sp_bd_values -> 141
-  | Sp_bd_ginit -> 142
-  | Sp_bd_gen_f32 -> 143
-  | Sp_bd_gen_f64 -> 144
-  | Sp_bd_gen_c64 -> 145
-  | Sp_bd_gen_c128 -> 146
-  | Sp_bd_apply -> 147
-  | Sp_bd_xinit -> 148
-  | Sp_bd_vcopy -> 149
-  | Sp_bd_rank -> 150
-  | Sp_bd_out -> 151
-  | Sp_eig_schur_f32 -> 152
-  | Sp_eig_schur_f64 -> 153
-  | Sp_eig_schur_c64 -> 154
-  | Sp_eig_schur_c128 -> 155
-  | Sp_eig_norms -> 156
-  | Sp_eig_vectors_f32 -> 157
-  | Sp_eig_vectors_f64 -> 158
-  | Sp_eig_vectors_c64 -> 159
-  | Sp_eig_vectors_c128 -> 160
-  | Sp_eig_finish -> 161
-  | Sp_eye -> 162
+  | Unique_pairs -> 48
+  | Unique_ids -> 49
+  | Contract_pack -> 50
+  | Contract_rows -> 51
+  | Contract_ks -> 52
+  | Contract_f32_128x128 -> 53
+  | Contract_f32_64x64 -> 54
+  | Contract_f32_32x32 -> 55
+  | Contract_f32_r8 -> 56
+  | Contract_f64_64x64 -> 57
+  | Contract_f64_32x32 -> 58
+  | Contract_f64_r8 -> 59
+  | Contract_u32_64x64 -> 60
+  | Contract_u64_64x64 -> 61
+  | Contract_cv_f32_128x128 -> 62
+  | Contract_cv_f64_64x64 -> 63
+  | Contract_cv_u32_64x64 -> 64
+  | Contract_cv_u64_64x64 -> 65
+  | Contract_wmma_f16_128x128 -> 66
+  | Contract_wmma_bf16_128x128 -> 67
+  | Contract_wmma_8bit_128x128 -> 68
+  | Contract_wmma_any_16x64 -> 69
+  | Contract_gemv_f32 -> 70
+  | Contract_gemv_f64 -> 71
+  | Contract_gemv_u32 -> 72
+  | Contract_gemv_u64 -> 73
+  | La_trsm_f32 -> 74
+  | La_trsm_f64 -> 75
+  | La_trsm_c64 -> 76
+  | La_trsm_c128 -> 77
+  | La_lu_panel_f32 -> 78
+  | La_lu_panel_f64 -> 79
+  | La_lu_panel_c64 -> 80
+  | La_lu_panel_c128 -> 81
+  | La_chol_f32 -> 82
+  | La_chol_f64 -> 83
+  | La_chol_c64 -> 84
+  | La_chol_c128 -> 85
+  | La_qr_panel_f32 -> 86
+  | La_qr_panel_f64 -> 87
+  | La_qr_panel_c64 -> 88
+  | La_qr_panel_c128 -> 89
+  | La_gather -> 90
+  | La_chol_finish -> 91
+  | La_diag_zero -> 92
+  | La_nan_where -> 93
+  | La_qr_out -> 94
+  | La_dense_v -> 95
+  | La_iota -> 96
+  | Sp_eigh_jacobi_f32 -> 97
+  | Sp_eigh_jacobi_f64 -> 98
+  | Sp_eigh_jacobi_c64 -> 99
+  | Sp_eigh_jacobi_c128 -> 100
+  | Sp_svd_jacobi_f32 -> 101
+  | Sp_svd_jacobi_f64 -> 102
+  | Sp_svd_jacobi_c64 -> 103
+  | Sp_svd_jacobi_c128 -> 104
+  | Sp_td_stage -> 105
+  | Sp_td_col_f32 -> 106
+  | Sp_td_col_f64 -> 107
+  | Sp_td_col_c64 -> 108
+  | Sp_td_col_c128 -> 109
+  | Sp_td_hemv_f32 -> 110
+  | Sp_td_hemv_f64 -> 111
+  | Sp_td_hemv_c64 -> 112
+  | Sp_td_hemv_c128 -> 113
+  | Sp_td_diag -> 114
+  | Sp_td_vcopy -> 115
+  | Sp_larft -> 116
+  | Sp_td_zinit -> 117
+  | Sp_td_out -> 118
+  | Sp_dc_leaves -> 119
+  | Sp_dc_scatter -> 120
+  | Sp_dc_deflate_f32 -> 121
+  | Sp_dc_deflate_f64 -> 122
+  | Sp_dc_secular_f32 -> 123
+  | Sp_dc_secular_f64 -> 124
+  | Sp_dc_product -> 125
+  | Sp_dc_sort -> 126
+  | Sp_tri_bisect -> 127
+  | Sp_bd_stage -> 128
+  | Sp_bd_left_f32 -> 129
+  | Sp_bd_left_f64 -> 130
+  | Sp_bd_left_c64 -> 131
+  | Sp_bd_left_c128 -> 132
+  | Sp_bd_wh -> 133
+  | Sp_bd_updl -> 134
+  | Sp_bd_right_f32 -> 135
+  | Sp_bd_right_f64 -> 136
+  | Sp_bd_right_c64 -> 137
+  | Sp_bd_right_c128 -> 138
+  | Sp_bd_wn -> 139
+  | Sp_bd_updr -> 140
+  | Sp_bd_tgk -> 141
+  | Sp_bd_values -> 142
+  | Sp_bd_ginit -> 143
+  | Sp_bd_gen_f32 -> 144
+  | Sp_bd_gen_f64 -> 145
+  | Sp_bd_gen_c64 -> 146
+  | Sp_bd_gen_c128 -> 147
+  | Sp_bd_apply -> 148
+  | Sp_bd_xinit -> 149
+  | Sp_bd_vcopy -> 150
+  | Sp_bd_rank -> 151
+  | Sp_bd_out -> 152
+  | Sp_eig_schur_f32 -> 153
+  | Sp_eig_schur_f64 -> 154
+  | Sp_eig_schur_c64 -> 155
+  | Sp_eig_schur_c128 -> 156
+  | Sp_eig_norms -> 157
+  | Sp_eig_vectors_f32 -> 158
+  | Sp_eig_vectors_f64 -> 159
+  | Sp_eig_vectors_c64 -> 160
+  | Sp_eig_vectors_c128 -> 161
+  | Sp_eig_finish -> 162
+  | Sp_eye -> 163
 
 let name = function
   | Zero -> "zero"
@@ -398,6 +400,7 @@ let name = function
   | Unique_count -> "unique_count"
   | Unique_heads -> "unique_heads"
   | Unique_rank -> "unique_rank"
+  | Unique_pairs -> "unique_pairs"
   | Unique_ids -> "unique_ids"
   | Contract_pack -> "contract_pack"
   | Contract_rows -> "contract_rows"
@@ -563,6 +566,7 @@ let threads = function
   | Unique_count -> 256
   | Unique_heads -> 256
   | Unique_rank -> 256
+  | Unique_pairs -> 256
   | Unique_ids -> 256
   | Contract_pack -> 256
   | Contract_rows -> 256
@@ -725,10 +729,11 @@ let words = function
   | Sort_scatter24 -> 193
   | Sort_round -> 186
   | Sort_gather -> 186
-  | Unique_count -> 25
-  | Unique_heads -> 25
-  | Unique_rank -> 25
-  | Unique_ids -> 25
+  | Unique_count -> 27
+  | Unique_heads -> 27
+  | Unique_rank -> 27
+  | Unique_pairs -> 27
+  | Unique_ids -> 27
   | Contract_pack -> 240
   | Contract_rows -> 18
   | Contract_ks -> 18
@@ -890,10 +895,11 @@ let lds = function
   | Sort_scatter24 -> 44664
   | Sort_round -> 2624
   | Sort_gather -> 1528
-  | Unique_count -> 272
-  | Unique_heads -> 272
-  | Unique_rank -> 272
-  | Unique_ids -> 200
+  | Unique_count -> 288
+  | Unique_heads -> 288
+  | Unique_rank -> 288
+  | Unique_pairs -> 216
+  | Unique_ids -> 216
   | Contract_pack -> 1920
   | Contract_rows -> 0
   | Contract_ks -> 0
@@ -1058,7 +1064,8 @@ let vgprs = function
   | Unique_count -> 44
   | Unique_heads -> 62
   | Unique_rank -> 40
-  | Unique_ids -> 28
+  | Unique_pairs -> 24
+  | Unique_ids -> 20
   | Contract_pack -> 31
   | Contract_rows -> 20
   | Contract_ks -> 15
@@ -1863,6 +1870,7 @@ let sort_select_slices = 20
 let sort_select_words = 186
 let unique_by_order = 1
 let unique_by_skeys = 2
+let unique_at_rows = 4
 let unique_ids = 0
 let unique_first = 1
 let unique_counts = 2
@@ -1885,10 +1893,12 @@ let unique_flags = 18
 let unique_bits = 19
 let unique_below = 20
 let unique_set = 21
-let unique_n = 22
-let unique_groups = 23
-let unique_wspan = 24
-let unique_words = 25
+let unique_pairs = 22
+let unique_placed = 23
+let unique_n = 24
+let unique_groups = 25
+let unique_wspan = 26
+let unique_words = 27
 let la_f32 = 0
 let la_f64 = 1
 let la_c64 = 2

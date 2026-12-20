@@ -239,6 +239,7 @@
   X(select_gather, SORT)                                                    \
   X(unique_heads, UNIQUE)                                                   \
   X(unique_rank, UNIQUE)                                                    \
+  X(unique_pairs, UNIQUE)                                                   \
   X(unique_ids, UNIQUE)                                                     \
   /* Fourier transforms, by precision */                                    \
   X(fft_f32, FFT, f32)                                                      \
@@ -1149,7 +1150,8 @@ typedef struct {
 /* unique_params' bits of [flags]. */
 enum {
   NX_UNIQUE_ORDER = 1, /* the rows are sorted into [order] */
-  NX_UNIQUE_SKEYS = 2  /* their one word sorted into [skeys] */
+  NX_UNIQUE_SKEYS = 2, /* their one word sorted into [skeys] */
+  NX_UNIQUE_ROWS = 4   /* the pairs are stored at their rows */
 };
 
 /* A numbering of [n] rows of [w] words, word j of row i at keys[i s0 + j
@@ -1158,7 +1160,10 @@ enum {
    sorted order [gid], each key's first row [gfirst] and first sorted row
    [gstart], a bit at each first row [bits] and the bits set before each
    word [below], the look-back words [status], the tiles each kernel took
-   [counter] and the keys counted [k]. */
+   [counter], the keys counted [k], each sorted row's pair [pairs], at its
+   row where NX_UNIQUE_ROWS, and the pairs in row order [placed]: a row
+   below its key's number, or at a key's first sorted row its count of
+   rows. */
 typedef struct {
   const uint64_t *keys;
   int64_t *ids, *first, *counts, *count;
@@ -1168,6 +1173,7 @@ typedef struct {
   uint64_t *bits, *below, *status;
   uint32_t *counter;
   int64_t *k;
+  uint64_t *pairs, *placed;
   int64_t n, w, s0, s1, m;
   int32_t flags, unused;
 } unique_params;

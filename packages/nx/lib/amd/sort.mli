@@ -33,6 +33,12 @@ val unique :
     the last, then their numbering. No launch's groups lie in the slow
     band ({!Plan.in_band}). *)
 
+val set_direct_rows : int option -> unit
+(** [set_direct_rows n] makes a numbering of at most [m] rows, [Some m],
+    store its rows' ids at their rows and one of more sort them by row; or,
+    [None], the initial state, makes one do so where its rows' 8 bytes each
+    fit half the device's last-level cache. For tests. *)
+
 val bound_sorts : parts:int -> groups:int -> unit
 (** [bound_sorts ~parts ~groups] makes a radix pass cut a slice into at
     most [parts] parts, in place of 256, and a sort's launches take at

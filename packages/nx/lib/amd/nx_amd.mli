@@ -400,8 +400,10 @@
 (** {1:sorting Sorts and numbering}
 
     [sort] and [unique] compute every dtype, layout, direction and number
-    of kept elements, and keys of any number of columns. Both use only
-    integer arithmetic, so their results are the contract's exact ones.
+    of kept elements, and keys of any number of columns, but a numbering
+    of [2{^32}] rows or more, which with its operands and workspace would
+    take over 400 GB. Both use only integer arithmetic, so their results
+    are the contract's exact ones.
 
     An element's key has [k] bytes: the element's, or one where it has
     fewer than 8 bits. A sort's launches depend on its slices' length
@@ -423,15 +425,18 @@
     A numbering of [r > 0] rows of [w] columns zeroes its counts in one
     launch, sorts the rows a column at a time from the last by passes as
     a sort of 8-byte keys, in [1 + 8 q] launches a column with [q] 1 or
-    2, then numbers them in four: [5 + w (1 + 8 q)] launches. A numbering
-    of no row takes one. *)
+    2, then numbers them in five: [6 + w (1 + 8 q)] launches. Where
+    [w > 0] and the rows' 8 bytes each pass half the device's last-level
+    cache, it sorts their ids by row before the last, as a sort of 4-byte
+    keys, in [1 + 4 q] more: a scatter past that cache is slower than the
+    sort. A numbering of no row takes one. *)
 
 (** {2:sorts_memory Memory}
 
     A sort takes workspace of at most 66 bytes an element of its operand
     and 512 KiB, and a ticket a slice. A numbering takes workspace of at
-    most 65 bytes a row of its keys, 89 past [2{^32}] rows, 16 KiB a
-    column and 544 KiB, and one ticket. A numbering's words grow with its
+    most 65 bytes a row of its keys, 16 KiB a column and 560 KiB, and one
+    ticket. A numbering's words grow with its
     keys' columns. *)
 
 (** {1:matrices Matrices}

@@ -27,7 +27,8 @@
 
    A numbering sorts its rows stably, one word at a time from the last, by
    the radix passes, then numbers them: unique_count, unique_heads,
-   unique_rank, unique_ids.
+   unique_rank, unique_pairs, a sort of the pairs by row, then
+   unique_ids.
 
    Every kernel's groups take its work's units, tiles, chunks or parts,
    [groups] apart, so the host sizes a grid by the work alone.
@@ -1018,35 +1019,67 @@ KERNEL SIZED(ST) void unique_rank(Words<NX_UNIQUE_WORDS>) {
   }
 }
 
-/* Each row's id, the rank of its key's first row among the first rows;
-   each key's first row and count, and the entries past the keys. */
-KERNEL SIZED(ST) void unique_ids(Words<NX_UNIQUE_WORDS>) {
+/* The first rows before row [f]. */
+DEVICE int64_t rank(const uint64_t *bits, const uint64_t *below, int64_t f) {
+  const uint64_t under = bits[f >> 6] & ((1ull << (f & 63)) - 1);
+  return (int64_t)(below[f >> 6] + popc64(under));
+}
+
+/* Each sorted row's pair, at its row where NX_UNIQUE_AT_ROWS: its row
+   below its key's number, the rank of the key's first row among the first
+   rows, or at the key's first sorted row its count of rows. */
+KERNEL SIZED(ST) void unique_pairs(Words<NX_UNIQUE_WORDS>) {
   static SHARED int64_t w[NX_UNIQUE_WORDS];
-  stage(w, NX_UNIQUE_WORDS, ST, NX_UNIQUE_KEYS, NX_UNIQUE_ORDER);
-  int64_t *ids = address<int64_t>(w, NX_UNIQUE_IDS);
-  int64_t *first = address<int64_t>(w, NX_UNIQUE_FIRST);
-  int64_t *counts = address<int64_t>(w, NX_UNIQUE_COUNTS);
+  stage(w, NX_UNIQUE_WORDS, ST, NX_UNIQUE_IDS, NX_UNIQUE_ORDER);
   const int64_t *order = address<const int64_t>(w, NX_UNIQUE_ORDER);
   const int64_t *gid = address<const int64_t>(w, NX_UNIQUE_GID);
   const int64_t *gfirst = address<const int64_t>(w, NX_UNIQUE_GFIRST);
   const int64_t *gstart = address<const int64_t>(w, NX_UNIQUE_GSTART);
   const uint64_t *bits = address<const uint64_t>(w, NX_UNIQUE_BITS);
   const uint64_t *below = address<const uint64_t>(w, NX_UNIQUE_BELOW);
+  uint64_t *pairs = address<uint64_t>(w, NX_UNIQUE_PAIRS);
+  const int64_t n = uniform(w[NX_UNIQUE_N]);
+  const int64_t groups = uniform(w[NX_UNIQUE_GROUPS]);
+  const int64_t flags = uniform(w[NX_UNIQUE_FLAGS]);
+  const bool ordered = flags & NX_UNIQUE_BY_ORDER;
+  const bool at_rows = flags & NX_UNIQUE_AT_ROWS;
+  const int64_t stride = groups * ST;
+  for (int64_t i = (int64_t)group_x() * ST + item(); i < n; i += stride) {
+    const int64_t g = gid[i];
+    const uint64_t hi = gstart[g] == i ? gstart[g + 1] - i
+                                       : rank(bits, below, gfirst[g]);
+    const int64_t row = ordered ? order[i] : i;
+    pairs[at_rows ? row : i] = hi << 32 | (uint64_t)row;
+  }
+}
+
+/* Each row's id from its pair, in row order; at a first row, its key's
+   first row and count, and the entries past the keys. */
+KERNEL SIZED(ST) void unique_ids(Words<NX_UNIQUE_WORDS>) {
+  static SHARED int64_t w[NX_UNIQUE_WORDS];
+  stage(w, NX_UNIQUE_WORDS, ST, NX_UNIQUE_KEYS, NX_UNIQUE_K);
+  int64_t *ids = address<int64_t>(w, NX_UNIQUE_IDS);
+  int64_t *first = address<int64_t>(w, NX_UNIQUE_FIRST);
+  int64_t *counts = address<int64_t>(w, NX_UNIQUE_COUNTS);
+  const uint64_t *bits = address<const uint64_t>(w, NX_UNIQUE_BITS);
+  const uint64_t *below = address<const uint64_t>(w, NX_UNIQUE_BELOW);
+  const uint64_t *placed = address<const uint64_t>(w, NX_UNIQUE_PLACED);
   const int64_t n = uniform(w[NX_UNIQUE_N]), m = uniform(w[NX_UNIQUE_M]);
   const int64_t groups = uniform(w[NX_UNIQUE_GROUPS]);
-  const bool ordered = uniform(w[NX_UNIQUE_FLAGS]) & NX_UNIQUE_BY_ORDER;
   const int64_t k =
       n == 0 ? 0 : uniform(*address<const int64_t>(w, NX_UNIQUE_K));
   const int64_t stride = groups * ST;
-  for (int64_t i = (int64_t)group_x() * ST + item(); i < n; i += stride) {
-    const int64_t g = gid[i], f = gfirst[g];
-    const uint64_t under = bits[f >> 6] & ((1ull << (f & 63)) - 1);
-    const int64_t num = (int64_t)(below[f >> 6] + popc64(under));
-    ids[ordered ? order[i] : i] = num;
-    if (gstart[g] == i && num < m) {
-      first[num] = f;
-      counts[num] = gstart[g + 1] - i;
-    }
+  for (int64_t r = (int64_t)group_x() * ST + item(); r < n; r += stride) {
+    const int64_t hi = (int64_t)(placed[r] >> 32);
+    if (bits[r >> 6] >> (r & 63) & 1) {
+      const int64_t num = rank(bits, below, r);
+      ids[r] = num;
+      if (num < m) {
+        first[num] = r;
+        counts[num] = hi;
+      }
+    } else
+      ids[r] = hi;
   }
   for (int64_t j = k + (int64_t)group_x() * ST + item(); j < m; j += stride) {
     first[j] = n;
