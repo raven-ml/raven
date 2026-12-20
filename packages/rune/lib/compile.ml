@@ -3520,8 +3520,9 @@ type linked = {
   out_slots : int array;
   outs : out array;
   checks : (check * int option * int list) list;
-      (** Each check, the slot of its index, if it stores one, and of each
-          datum. *)
+      (** Each check, the position in [reads] of its index, if it stores one,
+          and of each datum. *)
+  reads : int array;  (** The slots of the buffers the checks store. *)
   ok : int option;  (** The slot of the flag that no check failed. *)
 }
 
@@ -3561,14 +3562,20 @@ let slots l sink =
         | Stored o -> slot o | Lent _ | Taken _ | Copied _ | Empty -> -1)
       l.outs
   in
+  let reads = ref [] in
+  let read u =
+    reads := slot u :: !reads;
+    List.length !reads - 1
+  in
   let checks =
     List.map
       (fun (c : check) ->
-        (c, Option.map slot c.first, List.map (fun (_, o) -> slot o) c.data))
+        (c, Option.map read c.first, List.map (fun (_, o) -> read o) c.data))
       l.checks
   in
   let ok = Option.map slot l.ok in
-  (List.rev !order, !next, leaf_slots, out_slots, checks, ok)
+  let reads = Array.of_list (List.rev !reads) in
+  (List.rev !order, !next, leaf_slots, out_slots, checks, reads, ok)
 
 (* The schedule of a lowering's [sink] that a link takes. *)
 let scheduled ~beam ~parallel rigs (l : lowered) sink inputs =
@@ -3586,10 +3593,13 @@ let link ~beam ~parallel ~storage rigs l =
         out_slots = Array.map (fun _ -> -1) l.outs;
         outs = l.outs;
         checks = [];
+        reads = [||];
         ok = None;
       }
   | Some sink ->
-      let order, inputs, leaf_slots, out_slots, checks, ok = slots l sink in
+      let order, inputs, leaf_slots, out_slots, checks, reads, ok =
+        slots l sink
+      in
       let linear, vars = scheduled ~beam ~parallel rigs l sink order in
       let schedule =
         Engine.link ~devices:(named rigs) ~bound:l.bound ~storage linear
@@ -3601,6 +3611,7 @@ let link ~beam ~parallel ~storage rigs l =
         out_slots;
         outs = l.outs;
         checks;
+        reads;
         ok;
       }
 
@@ -4071,7 +4082,7 @@ let footprint t args =
     match lowered.sink with
     | None -> []
     | Some sink ->
-        let inputs, _, _, _, _, _ = slots lowered sink in
+        let inputs, _, _, _, _, _, _ = slots lowered sink in
         let linear, _ =
           scheduled ~beam:t.beam ~parallel:t.parallel t.rigs lowered
             sink inputs
@@ -4291,17 +4302,20 @@ let unravel shape i =
   index
 
 (* [c]'s failure if it failed, its index below its element count, read from
-   the buffers of its index and its data. A check that stores no index is the
-   program's only one, which failed at index 0 where a check failed. *)
-let failure ((c : check), first, data) =
+   the buffers of its index and its data, at their positions in [held]. A check
+   that stores no index is the program's only one, which failed at index 0
+   where a check failed. *)
+let failure held ((c : check), first, data) =
   let at b =
     let a = A.expect D.Int64 (element D.Int64 b) in
     Int64.to_int (A.get a (Iarray.of_list [ 0 ]))
   in
-  let i = match first with Some b -> at b | None -> 0 in
+  let i = match first with Some f -> at held.(f) | None -> 0 in
   if i >= numel c.shape then None
   else
-    let data = List.map2 (fun (D.Any dt, _) b -> element dt b) c.data data in
+    let data =
+      List.map2 (fun (D.Any dt, _) d -> element dt held.(d)) c.data data
+    in
     Some (c.fail (unravel c.shape i) data)
 
 (* Issues the call's checks as one check of nx on the program's set, over the
@@ -4311,18 +4325,16 @@ let failure ((c : check), first, data) =
    no donation reaches, so the check holds none of them. *)
 let issue_checks t v slots s =
   let flag = A.v Nx.bool single (Option.get slots.(s)) in
-  let checks =
-    List.map
-      (fun (c, first, data) ->
-        ( c,
-          (match first with Some f -> slots.(f) | None -> None),
-          List.map (fun d -> Option.get slots.(d)) data ))
-      v.checks
+  (* The buffers the checks store, taken now, and only they: which of them a
+     check reads is looked up where one failed. *)
+  let held =
+    if Array.length v.reads = 0 then [||]
+    else Array.map (fun r -> Option.get slots.(r)) v.reads
   in
   let by = t.name in
   (* The failure of the first failing check in the program's order. *)
   let fail _ () =
-    match List.find_map failure checks with
+    match List.find_map (failure held) v.checks with
     | Some e -> e
     | None -> invalid_arg (by ^ ": a failed check without a failure")
   in
@@ -4466,10 +4478,10 @@ and linked t v leaves offs c owners =
         (fun ((c : check), first, data) ->
           let rig = Option.value c.rig ~default:t.rig in
           (match first with
-          | Some f -> slots.(f) <- Some (one rig D.Int64)
+          | Some f -> slots.(v.reads.(f)) <- Some (one rig D.Int64)
           | None -> ());
           List.iter2
-            (fun (D.Any dt, _) s -> slots.(s) <- Some (one rig dt))
+            (fun (D.Any dt, _) d -> slots.(v.reads.(d)) <- Some (one rig dt))
             c.data data)
         v.checks;
       slots.(s) <- Some (one t.rig Nx.bool));
