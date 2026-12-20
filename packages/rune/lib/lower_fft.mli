@@ -14,7 +14,7 @@
     splits the line by [n]'s prime factors. A prime factor [p] up to [250] costs
     one kernel of [O(p)] work per point. A prime factor above [250] costs
     [O(log p)] work per point in all, in [O(log m)] kernels, where [m] is the
-    least power of two at least [2p - 1]. A real transform computes the complex
+    least power of two at least [2p - 2]. A real transform computes the complex
     transform of its points, twice a real one's work.
 
     {b Error bound.} This bound implements the transform rows of

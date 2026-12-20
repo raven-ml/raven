@@ -379,7 +379,7 @@
       multiplicity: a line computes by passes of radix 2, 3, 4, 5 and
       [n]'s other primes, or by Bailey's four steps.
     - Where a prime factor of [n] exceeds 250, [e(n) = 6 e(m) + 26], [m]
-      the least power of two at least [2n - 1]: the line computes by
+      the least power of two at least [2n - 2]: the line computes by
       Bluestein's convolution of [m] points, unless the transform of the
       conjugate chirp [e{^πi j²/n}], wrapped at [m], exceeds
       [2 √(2n - 1)] in magnitude, when it computes by passes within the

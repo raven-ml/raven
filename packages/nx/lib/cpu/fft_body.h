@@ -950,9 +950,9 @@ static int F(steps)(const PLAN *p, const lines *x, const lines *y,
 
 /* Bluestein's convolution (pocketfft's fftblue): the transform of x at
    k is c_k Σ_j (x_j c_j) conj c_(k - j), c the chirp, since
-   jk = (j² + k² - (k - j)²) / 2: a cyclic convolution of m >= 2n - 1
-   points, by the forward transform twice and the conjugates. A row
-   holds a line's m points, interleaved. */
+   jk = (j² + k² - (k - j)²) / 2: a cyclic convolution of m >= 2n - 2
+   points (blue_points), by the forward transform twice and the
+   conjugates. A row holds a line's m points, interleaved. */
 
 /* Points [lo, hi) of the row [r] of the line at [o] of x: x_j c_j, +0
    from n on. */

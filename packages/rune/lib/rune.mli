@@ -2196,7 +2196,7 @@ val jit :
       c(p) = (2 e(m) + 18) m / √p + (e(m) + 12) √m + 15   for p > 250
     v}
 
-    where [m] is the least power of two at least [2p - 1], so
+    where [m] is the least power of two at least [2p - 2], so
     [e(m) = 16 log₂ m - 15]. A NaN or infinite point makes the results it enters
     NaN. *)
 

@@ -168,12 +168,13 @@ let pow2_above n =
 
 (* nx_cpu.mli's transforms: e(n) = 8 Σ p^(3/2) + 8 over n's prime factors,
    or 6 e(m) + 26 for Bluestein's convolution of m points, the least power
-   of two at least 2n - 1, where a prime factor exceeds 250; a real line of
+   of two at least 2n - 2, where a prime factor exceeds 250; a real line of
    even n >= 512 through n / 2 complex points, e(n/2) + 8. *)
 let cpu_transform =
   let rec e n =
     let ps = prime_factors n 2 in
-    if List.exists (fun p -> p > 250) ps then (6. *. e (pow2_above ((2 * n) - 1))) +. 26.
+    if List.exists (fun p -> p > 250) ps then
+      (6. *. e (pow2_above ((2 * n) - 2))) +. 26.
     else List.fold_left (fun s p -> s +. (8. *. (Float.of_int p ** 1.5))) 8. ps
   in
   fun axis n ->

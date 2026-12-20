@@ -20,7 +20,7 @@
    A line of a 7-smooth n is such an FFT of n points. A prime n whose
    n - 1 is 7-smooth and fits a group runs Rader's convolution, two FFTs
    of n - 1 points in one launch. Any other n runs Bluestein's convolution
-   of a 7-smooth m >= 2n - 1 points: both FFTs in one launch where m fits
+   of a 7-smooth m >= 2n - 2 points: both FFTs in one launch where m fits
    a group, else two stages of steps, the chirp and the kernel's product
    fused into their first load and last store. A real line of even n is a
    complex line of n / 2 points, split into bins after it (r2c) or made
@@ -58,10 +58,12 @@
    Bluestein: the chirp's product 3u, the FFT e(m), the kernel's product
    with |B'| <= K √n / m and 3u, the second FFT e(m) and the last chirp's
    product 3u on ‖y‖ = √n ‖x‖: e(n) = K (2 e(m) + 6) + 3, K the kernel's
-   max |B_k| / √n. B_k = Σ_(|j|<n) e(f(j)), e(t) = e^(2πit),
-   f(t) = t² / (2n) - t k / m, a sum whose f' = t / n - k / m is monotone
-   and spans less than 2. Take δ = √(4 / (3πn)): f' passes within δ of at
-   most 3 integers, at fewer than 2δn + 1 points each, and the other
+   max |B_k| / √n. B_k = Σ e(f(j)), e(t) = e^(2πit),
+   f(t) = t² / (2n) - t k / m, over the consecutive j with |j| < n, but
+   j = 1 - n at m = 2n - 2, which wraps onto n - 1: a sum whose
+   f' = t / n - k / m is monotone and spans less than 2. Take
+   δ = √(4 / (3πn)): f' passes within δ of at most 3 integers, at fewer
+   than 2δn + 1 points each, and the other
    points form at most 4 runs on each of which ‖f'‖ >= δ. f' grows by
    1/n < 2δ from one integer to the next, so it cannot skip a band
    |f' - N| < δ between two adjacent points of a run. Each difference
@@ -263,9 +265,11 @@ let smooth_between lo hi =
   from 1 [ 2; 3; 5; 7 ] []
 
 (* Bluestein's length for [n] and its kernel's table: the cheapest 7-smooth
-   m from 2n - 1 to 2 (2n - 1), the least of equal cost. *)
+   m from 2n - 2 to 2 (2n - 2), the least of equal cost: the kernel's
+   offsets from -(n - 1) to n - 1 meet only at n - 1, mod 2n - 2, where
+   the chirp, even, takes one value. *)
 let bluestein ~f64 n =
-  let lo = (2 * n) - 1 in
+  let lo = (2 * n) - 2 in
   let cheapest (m, c) m' =
     let c' = cost ~f64 m' in
     if c' < c then (m', c') else (m, c)

@@ -1394,12 +1394,12 @@ let test_digests b () =
     1024 f64 32a0959d1c06a257
     4096 f32 565572e3e5171eca
     4096 f64 d61210f2d5bb445a
-    257 f32 1299a99be866a7a0
-    257 f64 0deee0529736803a
+    257 f32 56fadb95e6372eec
+    257 f64 f32fa4b053a7f433
     1031 f32 82ef31e36a702475
     1031 f64 ee8d9a2b3e80e82a
-    514 f32 2fb192795424f835
-    514 f64 ad9633a6b7805e61
+    514 f32 c8799a7bac3a7d31
+    514 f64 f77b5d0aa90f4a3d
     512 f32 632bd1f0c75e1b18
     512 f64 deadd438cd4674f9
     1001 f32 505c62414d34ca77
@@ -1637,13 +1637,13 @@ let cuda_kept = 192 * 1024 * 1024
 let cuda_plans = 64 * 1024 * 1024
 
 (* Lines of primes past 2^19, each by Bluestein's convolution, whose plans at
-   complex128 each hold a kernel of m >= 2n - 1 points, 16 MiB or more
+   complex128 each hold a kernel of m >= 2n - 2 points, 16 MiB or more
    (nx_cuda.mli), and a chirp: five take more than the plans' 64 MiB. *)
 let large_plans = [ 524309; 524341; 524347; 524351; 524353 ]
 
 (* The least bytes the plan of a complex128 line of [n] points by Bluestein's
    convolution holds: its kernel's. *)
-let least_plan n = 16 * ((2 * n) - 1)
+let least_plan n = 16 * ((2 * n) - 2)
 
 let[@inline never] transform_line (b : Support.backend) n =
   let module K = (val b.kernels) in

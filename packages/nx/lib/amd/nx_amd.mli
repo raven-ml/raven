@@ -234,7 +234,7 @@
     line of [n] points is computed by a mixed-radix FFT of radices 2 to 16
     where [n] is 7-smooth, its only prime factors 2, 3, 5 and 7, and
     otherwise by Rader's convolution or by Bluestein's, of a 7-smooth
-    length from [2n - 1] to [4n - 2]. A real line of even [n] is computed
+    length from [2n - 2] to [4n - 4]. A real line of even [n] is computed
     as a complex line of [n / 2] points. Each product by a twiddle or
     another constant fuses into the addition after it. A line's arithmetic
     depends on its points and its precision alone, so a result is a

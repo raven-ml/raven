@@ -329,7 +329,7 @@ CAMLprim value nx_cuda_fft_chirp(value vf64, value vn) {
   return bigbytes(b, n * (f64 ? 16 : 8));
 }
 
-/* Bluestein's kernel for n points convolved at m >= 2n - 1: the transform
+/* Bluestein's kernel for n points convolved at m >= 2n - 2: the transform
    B of b, b_j = b_(m-j) = conj w_j for j < n and 0 between, divided by
    m. */
 CAMLprim value nx_cuda_fft_bluestein(value vf64, value vn, value vm) {

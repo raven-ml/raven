@@ -138,15 +138,15 @@ let mul a b =
    v}
 
    a convolution with [conj c] over [-p < k - j < p], computed cyclically over
-   [m >= 2p - 1] points, a power of two: the inverse transform of the product
+   [m >= 2p - 2] points, a power of two: the inverse transform of the product
    of the transforms of [x c], zero past [p], and of [conj c] wrapped at [m],
    over [m]. Three transforms of [m] points, [O(log p)] work per point. *)
 
 let bluestein_prime = 250
 
-(* [blue_points p] is the least power of two at least [2p - 1]. *)
+(* [blue_points p] is the least power of two at least [2p - 2]. *)
 let blue_points p =
-  let rec up m = if m >= (2 * p) - 1 then m else up (2 * m) in
+  let rec up m = if m >= (2 * p) - 2 then m else up (2 * m) in
   up 1
 
 (* [chirp t ~sign p j] is [e^(sign πi j² / p)], [w_2p^(j² mod 2p)], at each
@@ -206,8 +206,9 @@ let rec line t ~sign ax z =
 
 (* The kernel, [conj c[l]] at [i = l] and [i = m - l] for [l < p] and zero
    between, is [conj c] at [min i (m - i)] where that is below [p]: the two
-   ranges meet nowhere as [m >= 2p - 1]. Its transform, over [m] exactly, has
-   no batch axis; tolk computes it once for every line. *)
+   ranges meet at most at [p - 1], where [m = 2p - 2], and [conj c] is even
+   there. Its transform, over [m] exactly, has no batch axis; tolk computes
+   it once for every line. *)
 and bluestein t ~sign ax z =
   let s = extents z.re in
   let p = List.nth s ax in
@@ -250,13 +251,13 @@ and bluestein t ~sign ax z =
 
    Bluestein. The chirp's product errs as a twiddle's does, by [15 u ‖z‖₂] in
    norm, and the forward transform, of norm [√m ‖z‖₂], adds [e(m) u] of it. The
-   kernel [K], the transform of the [2p - 1] chirp values over [m], is at most
-   [(2p - 1) / m <= 1] in magnitude, and within [(e(m) + 12) u √(2p - 1) / √m]
-   of it in norm. That moves the product by [(e(m) + 12) u √p ‖z‖₂], since a
-   transform's entries are at most [√p ‖z‖₂], and the product rounds within [3
-   u]. The inverse transform multiplies these errors by [√m] and adds [e(m) u m
-   ‖z‖₂], and the last chirp adds [15 u √p ‖z‖₂], against a result of norm [√p
-   ‖z‖₂]. *)
+   kernel [K], the transform of at most [2p - 1] chirp values over [m], one
+   a slot, is at most their count over [m], at most [1], in magnitude, and
+   within [(e(m) + 12) u √(2p - 1) / √m] of it in norm. That moves the
+   product by [(e(m) + 12) u √p ‖z‖₂], since a transform's entries are at
+   most [√p ‖z‖₂], and the product rounds within [3 u]. The inverse
+   transform multiplies these errors by [√m] and adds [e(m) u m ‖z‖₂], and
+   the last chirp adds [15 u √p ‖z‖₂], against a result of norm [√p ‖z‖₂]. *)
 
 (* Transforms *)
 

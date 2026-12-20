@@ -13,7 +13,7 @@
    which depends on n and its precision alone:
 
      a prime factor        Bluestein's convolution, by two transforms of
-     > BLUESTEIN_PRIME     m >= 2n - 1 points
+     > BLUESTEIN_PRIME     m >= 2n - 2 points
      n <= DIRECT_POINTS    passes of radix 2, 3, 4, 5 and odd primes
      or n prime            (pocketfft's), L lines a vector, one a lane
      else                  Bailey's four steps: n = n1 n2, columns of n1
@@ -357,7 +357,9 @@ static void unit(int64_t m, int64_t n, double *re, double *im) {
 }
 
 /* The points of Bluestein's convolution for n points: the least power
-   of two at least 2n - 1. Measured against the same convolution at a
+   of two at least 2n - 2. The kernel holds the conjugate chirp at offsets
+   from -(n - 1) to n - 1, which meet only at n - 1, mod 2n - 2, where the
+   chirp, even, takes one value. Measured against the same convolution at a
    power of two by radix-2 passes, pocketfft's choice, the least product
    of 2, 3, 5, 7 and 11, erred more: float64's up to 1.5 times (c2r of
    32771 points: 6.0 against 4.1 in units of u √N ‖x‖₂; of 2062: 4.7
@@ -367,7 +369,7 @@ static void unit(int64_t m, int64_t n, double *re, double *im) {
    times the time from 257 to 131101 points (M1, one thread). */
 static int64_t blue_points(int64_t n) {
   int64_t m = 1;
-  while (m < 2 * n - 1) m *= 2;
+  while (m < 2 * n - 2) m *= 2;
   return m;
 }
 

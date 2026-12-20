@@ -2610,7 +2610,7 @@ let test_transform_workspace () =
       Rig.Buffer.wait (A.buffer y) Read_write)
 
 (* A complex128 line of the prime 1013, by Bluestein's convolution of [m]
-   points, 2n - 1 <= m <= 4n, on a device that keeps no constant: each
+   points, 2n - 2 <= m <= 4n, on a device that keeps no constant: each
    call uploads its tables, which nx_amd.mli says return once the call's
    work is done. A call holds at most that constant, a buffer of [9n]
    points and 3 KiB, and its [3m] points of workspace, each buffer counted

@@ -134,7 +134,7 @@ let rec factors n p =
 let cut = 250
 
 let blue_points n =
-  let rec up m = if m >= (2 * n) - 1 then m else up (2 * m) in
+  let rec up m = if m >= (2 * n) - 2 then m else up (2 * m) in
   up 1
 
 let rec lowered_e n =
