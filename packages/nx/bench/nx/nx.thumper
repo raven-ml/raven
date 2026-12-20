@@ -910,6 +910,7 @@ fft/rfft-1M-f32	wall_time	batch=1	n=20	5.033e-03	4.933e-03 4.950e-03 4.962e-03 4
 # ocaml: 5.5.2 · 64-bit · release
 # forced: blessed attention/decode-f32-64x8x4096x64 attention/paged-bf16-rows-64x131072 under load 18.3 on 14 cores
 # forced: blessed conv/conv-f32-8x56x56x64-3x3-to-3 quant/q8_0-gemv-4096 quant/q8_0-gemv-4096-f64 under load 12.2 on 14 cores
+# forced: blessed quant/q6_k-gemv-4096 under load 8.1 on 14 cores
 
 attention/decode-f32-64x8x4096x64	alloc_words	exact	843
 attention/decode-f32-64x8x4096x64	wall_time	batch=32	n=20	2.042e-04	1.445e-04 1.537e-04 1.539e-04 1.721e-04 1.768e-04 1.817e-04 1.952e-04 1.959e-04 2.020e-04 2.026e-04 2.057e-04 2.125e-04 2.139e-04 2.141e-04 2.196e-04 2.215e-04 2.283e-04 2.310e-04 2.418e-04 2.740e-04
@@ -1388,8 +1389,8 @@ quant/q4_k-gemm-64x4096	alloc_words	exact	5818
 quant/q4_k-gemm-64x4096	wall_time	batch=1	n=20	1.082e-02	1.008e-02 1.022e-02 1.024e-02 1.039e-02 1.041e-02 1.057e-02 1.061e-02 1.064e-02 1.066e-02 1.074e-02 1.090e-02 1.111e-02 1.114e-02 1.122e-02 1.151e-02 1.165e-02 1.264e-02 1.274e-02 1.281e-02 1.325e-02
 quant/q4_k-gemv-4096	alloc_words	exact	5818
 quant/q4_k-gemv-4096	wall_time	batch=1	n=20	9.786e-03	9.049e-03 9.229e-03 9.278e-03 9.301e-03 9.423e-03 9.550e-03 9.652e-03 9.675e-03 9.676e-03 9.730e-03 9.842e-03 1.016e-02 1.020e-02 1.051e-02 1.077e-02 1.083e-02 1.083e-02 1.100e-02 1.101e-02 1.286e-02
-quant/q6_k-gemv-4096	alloc_words	exact	5923
-quant/q6_k-gemv-4096	wall_time	batch=1	n=20	9.493e-03	7.771e-03 7.851e-03 7.937e-03 8.245e-03 8.419e-03 8.483e-03 9.097e-03 9.203e-03 9.263e-03 9.426e-03 9.560e-03 9.903e-03 1.040e-02 1.066e-02 1.095e-02 1.100e-02 1.129e-02 1.139e-02 1.149e-02 1.288e-02
+quant/q6_k-gemv-4096	alloc_words	exact	3606
+quant/q6_k-gemv-4096	wall_time	batch=1	n=20	4.143e-03	4.024e-03 4.029e-03 4.038e-03 4.049e-03 4.055e-03 4.067e-03 4.075e-03 4.113e-03 4.123e-03 4.128e-03 4.159e-03 4.162e-03 4.227e-03 4.245e-03 4.367e-03 4.367e-03 4.381e-03 4.787e-03 5.067e-03 1.037e-02
 quant/q8_0-gemv-4096	alloc_words	exact	1491
 quant/q8_0-gemv-4096	wall_time	batch=1	n=20	6.540e-04	5.929e-04 5.932e-04 5.971e-04 5.980e-04 6.025e-04 6.300e-04 6.316e-04 6.363e-04 6.437e-04 6.494e-04 6.586e-04 7.728e-04 7.743e-04 7.838e-04 7.948e-04 7.953e-04 8.241e-04 9.342e-04 9.572e-04 1.152e-03
 quant/q8_0-gemv-4096-f64	alloc_words	exact	1491
