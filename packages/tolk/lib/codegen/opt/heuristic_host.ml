@@ -667,6 +667,12 @@ let value_dtypes k operations =
     (fun dt -> not (Dtype.mem dt Dtype.weaks))
     (List.map (fun b -> dtype (nth b 0)) (K.bufs k) @ List.map dtype operations)
 
+(* The bytes of the widest of the types [k] stores, reads to store or computes
+   them in. *)
+let widest_bytes k =
+  let types = value_dtypes k (List.concat (stored_operations k)) in
+  List.fold_left (fun w dt -> max w (Dtype.itemsize dt)) 1 types
+
 let split_lanes = 16
 
 (* The vectors of a block of a cut axis: the loops of each block cost its
@@ -693,9 +699,7 @@ let upcast_vectors k =
   let dtypes = value_dtypes k (List.concat values) in
   let emulated = Decomp_dtype.emulates (K.ren k) in
   let selects = Renderer.selects (K.ren k) in
-  let widest =
-    List.fold_left (fun w dt -> max w (Dtype.itemsize dt)) 1 dtypes
-  in
+  let widest = widest_bytes k in
   let rec upcast room =
     let sizes = pow2s_within (min room split_lanes) in
     let take axis =
@@ -875,6 +879,25 @@ let unroll_vector k ~fits unrolled axis =
   let reduce = List.hd (K.reduceops k) in
   let room = host_vector_bytes / Dtype.itemsize (dtype reduce) / unrolled in
   tile_split k axis (pow2s_within room) ~keep:fits
+
+let unrolled_lanes k =
+  if List.for_all (Unrolled.halves (K.ren k)) (K.reduceops k) then
+    let lanes = host_vector_bytes / widest_bytes k in
+    List.filter (( <= ) 4) (pow2s_within (min lanes K.unroll_max))
+  else [ 4 ]
+
+let cut_long_reduce k =
+  let lanes = unrolled_lanes k in
+  let is_cut size =
+    let is_longer n = Bigint.(gt n (of_int unroll_whole)) in
+    Option.fold (known_size size) ~none:false ~some:is_longer
+    && not (List.exists (divisible size) lanes)
+  in
+  match (K.reduceops k, List.rev (K.upcastable_dims ~reduce:true k)) with
+  | [ u ], axis :: _ when Unrolled.halves (K.ren k) u ->
+      let r = List.nth (K.rngs k) axis in
+      if is_cut (shape_at k axis) then K.cut_reduce k r ~lanes:(List.hd lanes)
+  | _ -> ()
 
 (* An unroll needs fewer than 64 lanes upcast: 16 registers at four lanes a
    register. On the host, fewer registers of lanes than the target has, a

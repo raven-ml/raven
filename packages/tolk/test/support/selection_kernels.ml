@@ -858,23 +858,26 @@ let repeated dt ~stored =
     sizes = [ (1, dt, n) ];
   }
 
-(* All the elements of a buffer as one, 8 at once, or the least of them, which
-   is the complement of the greatest complement. *)
-let total ?(least = false) op dt =
-  let i = range 64 in
+(* A kernel whose lanes {!Heuristic} chooses. *)
+let unoptimized name effects =
+  Ops.sink ~kernel:(Ops.kernel_info ~name ()) effects
+
+(* All the elements of a buffer as one, or the least of them, which is the
+   complement of the greatest complement: 64 are read 8 at once. *)
+let total ?(least = false) ?(n = 64) op dt =
+  let i = range n in
   let complement x = if least then Ops.O.(x lxor like x (-1)) else x in
-  let term = complement (at (buffer 1 64 dt) i) in
+  let term = complement (at (buffer 1 n dt) i) in
   let all = complement (Ops.reduce term op [ i ]) in
   {
     name =
-      Format.asprintf "64 of %a by %a%s" Dtype.pp dt Op.pp op
+      Format.asprintf "%d of %a by %a%s" n Dtype.pp dt Op.pp op
         (if least then " of complements" else "");
     sink =
-      sink
-        ~opts:[ upcast 0 8 ]
+      (if n = 64 then sink ~opts:[ upcast 0 8 ] else unoptimized)
         "total"
         [ Ops.store (at (buffer 0 1 dt) (Ops.int 0)) all ];
-    sizes = [ (1, dt, 64) ];
+    sizes = [ (1, dt, n) ];
   }
 
 (* Rows of 16 that are each a polynomial of a row where a column's element is
@@ -1107,7 +1110,9 @@ let kernels =
       List.concat_map
         (fun dt ->
           List.map (fun op -> total op dt) Op.[ Add; Mul; Max ]
-          @ [ total ~least:true Max dt ])
+          @ [ total ~least:true Max dt ]
+          @ List.map (fun n -> total ~n Max dt) [ 33; 63; 201 ]
+          @ [ total ~n:67 Add dt; total ~n:1000 Mul dt ])
         Dtype.ints;
       List.map chosen_rows Dtype.[ Float32; Float64; Int32; Uint8 ];
       [
@@ -1162,9 +1167,6 @@ let kernels =
     ]
 
 (* Kernels whose lanes {!Heuristic} chooses. *)
-
-let unoptimized name effects =
-  Ops.sink ~kernel:(Ops.kernel_info ~name ()) effects
 
 (* A sum of products of each element by itself and constants, which has many
    operations for each step of its longest chain. *)
@@ -1275,19 +1277,20 @@ let by_joined_conditions rows =
   }
 
 let chosen =
-  List.concat_map
-    (fun n ->
-      [
-        polynomials Float32 n;
-        polynomials Int16 n;
-        places Float32 n;
-        places Uint64 n;
-        places Uint8 n;
-        squared_in_place Float32 n;
-        swapped ~apart:false Float64 n;
-        swapped ~apart:true Int16 n;
-      ])
-    [ 1; 7; 8; 9; 35; 64; 67; 129; 137; 1027 ]
+  total ~n:300 Add Float32 :: total ~n:1300 Add Float64
+  :: List.concat_map
+       (fun n ->
+         [
+           polynomials Float32 n;
+           polynomials Int16 n;
+           places Float32 n;
+           places Uint64 n;
+           places Uint8 n;
+           squared_in_place Float32 n;
+           swapped ~apart:false Float64 n;
+           swapped ~apart:true Int16 n;
+         ])
+       [ 1; 7; 8; 9; 35; 64; 67; 129; 137; 1027 ]
   @ [
       rows_plus_column Float32 5 67;
       rows_plus_column Uint8 3 137;

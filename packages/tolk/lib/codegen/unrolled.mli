@@ -33,6 +33,12 @@ val widest : Renderer.t -> Ops.t -> Ops.t option
     so that a conversion that differs along it is computed on whole vectors
     ({!Heuristic_host.conversion_lanes}). It is [None] elsewhere. *)
 
+val halves : Renderer.t -> Ops.t -> bool
+(** [halves ren r] is whether {!reduce} combines the lanes of the reduce [r] by
+    halves on [ren]: [ren] writes instructions, and [r] combines integers or
+    booleans to a scalar by an operation that vectors have. The order of its
+    lanes then changes no bit. *)
+
 val by_lanes : Renderer.t -> Ops.t -> Ops.t option
 (** [by_lanes ren r] is [Some r'] where [ren] writes instructions on vectors and
     [r] combines integers or booleans, over ranges and lanes, to a scalar: [r']

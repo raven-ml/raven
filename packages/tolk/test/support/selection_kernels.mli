@@ -130,6 +130,12 @@ val rows_plus_column : Dtype.t -> int -> int -> kernel
 (** [rows_plus_column dt rows n] is each row of [n] elements plus one of a
     column. *)
 
+val total : ?least:bool -> ?n:int -> Op.t -> Dtype.t -> kernel
+(** [total op dt] is all [n] elements of a buffer combined by [op], or, if
+    [least], the complement of their complements combined. [n] defaults to [64],
+    which are read 8 at once; the lanes of any other are left to the optimiser.
+    [least] defaults to [false]. *)
+
 val gated_rows : above:bool -> Dtype.t -> kernel
 (** [gated_rows ~above dt] is rows of 7 added to others where an element of a
     column of 6 is below 3, or above it if [above], and 1 stored where another

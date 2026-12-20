@@ -820,6 +820,17 @@ let doubled_rows n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (at 0) (Ops.add x x)) [ i; j ] ]
 
+(* The greatest of each of two rows of [n]. *)
+let greatest_of_rows n =
+  let i = Ops.range ~axis_type:Weak (Int 2) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int n) [ 1 ] in
+  let at slot size index =
+    Ops.index (Shape.param ~shape:[ Int size ] slot Dtype.Int32) [ index ]
+  in
+  let x = at 1 (2 * n) Ops.O.((i * Ops.int n) + j) in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (at 0 2 i) (Ops.reduce x Op.Max [ j ])) [ i ] ]
+
 let refused = is_error ~pp:(Testable.pp (list Uops.uop))
 
 let splits =
@@ -885,6 +896,14 @@ let splits =
           let ast = doubled_rows n in
           let k = K.v ast (renderer "cpu") in
           K.cut k (List.nth (K.rngs k) 1) ~lanes ~vectors;
+          keeps_writes ast (K.get_optimized_ast k));
+      cases "cut_reduce keeps the kernel's writes"
+        ~id:(fun (n, lanes) -> Printf.sprintf "%d by %d" n lanes)
+        [ (3, 2); (9, 8); (31, 4); (67, 16) ]
+        (fun (n, lanes) ->
+          let ast = greatest_of_rows n in
+          let k = K.v ast (renderer "cpu") in
+          K.cut_reduce k (List.hd (K.reduce_ranges k)) ~lanes;
           keeps_writes ast (K.get_optimized_ast k));
       cases "a split keeps the kernel's writes"
         ~id:(Format.asprintf "%a" Opt.pp) each (fun opt ->

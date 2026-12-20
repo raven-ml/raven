@@ -181,6 +181,13 @@ module Scheduler : sig
       must not divide [r]'s size, and [vectors] must be [2] or more. No {!Opt.t}
       states it, so {!applied_opts} leaves it out. *)
 
+  val cut_reduce : t -> Ops.t -> lanes:int -> unit
+  (** [cut_reduce k r ~lanes] reduces [k]'s reduce axis [r], of a constant size
+      of [lanes] or more that [lanes] does not divide, apart over its most
+      values that [lanes] divides and over those left, and combines the two. The
+      reductions over [r] must each combine in any order, and hold no other. No
+      {!Opt.t} states it, so {!applied_opts} leaves it out. *)
+
   val upcast_max : int
   (** [upcast_max] is the most values an upcast of an axis that no reduction
       closes takes: {!apply_opt} refuses more. *)

@@ -121,6 +121,19 @@ val unroll_vector :
     two that fills a vector beside the [unrolled] lanes and that [fits] admits.
 *)
 
+val unrolled_lanes : Postrange.Scheduler.t -> int list
+(** [unrolled_lanes k] is the lanes an unroll of a long reduce axis of [k] may
+    take, the most first: those of 64 bytes or fewer, two vectors of x86-64 and
+    four of arm64, at least four, where each reduce combines its lanes by halves
+    ({!Unrolled.halves}), since no compiler unrolls its loop again, and four
+    elsewhere. *)
+
+val cut_long_reduce : Postrange.Scheduler.t -> unit
+(** [cut_long_reduce k] cuts the last reduce axis of [k]
+    ({!Postrange.Scheduler.cut_reduce}) where it is longer than {!unroll_whole},
+    none of {!unrolled_lanes} divides it and [k]'s one reduce combines its lanes
+    by halves: its length would else keep the whole axis from taking lanes. *)
+
 val unroll_room : Postrange.Scheduler.t -> bool
 (** [unroll_room k] is whether the lanes [k] has upcast leave an unroll room:
     fewer registers of them than the target has, where the target knows its

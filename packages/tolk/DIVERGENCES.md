@@ -12018,6 +12018,23 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Decomp_op suite, `signed_idiv x d is x / d rounded towards
   zero`; the Selection suite, the operations named `TRUNCDIV by …`.
 
+## D572. Where instructions are selected, a reduction of integers unrolls two vectors
+
+- **tinygrad:** `codegen/opt/heuristic.py`, which unrolls a long reduction by 4
+  where 4 divides its length, and keeps the whole loop elsewhere.
+- **tolk:** `Heuristic_host.unrolled_lanes`, `Heuristic_host.cut_long_reduce`,
+  `Scheduler.cut_reduce`.
+- **Differs:** where a kernel's reductions combine integers or booleans by halves
+  (D564), the unroll takes the lanes of two registers where they divide the length,
+  or half as many, down to 4. An axis longer than 32 values that 4 does not
+  divide is cut, and its last values reduced by a loop of their own. The cut is no
+  `Opt.t`.
+- **Reason:** (d): Clang made vectors of the loops left, of any length, and
+  unrolled them. The greatest of 201 values took 21 times its time.
+  `x86/most_201` in `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the Postrange suite, `cut_reduce keeps the kernel's writes`; the
+  X86 selection suite, `a reduction of any length combines vectors`.
+
 ## D579. A bound in a loop of no trips is within any axis
 
 - **tinygrad:** `uop/ops.py` `UOp._shape`, which raises for a `SHRINK` whose

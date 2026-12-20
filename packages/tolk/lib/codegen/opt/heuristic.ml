@@ -1364,8 +1364,10 @@ let unroll k =
                     ignore (try_split k next 0 Opt.Upcast))
                 else if on_host k then
                   unroll_vector k ~fits:(fits held next) (Bigint.to_int s) next)
-        else if divisible (shape_at k axis) 4 && fits held axis 4 then
-          ignore (try_split k axis 4 Opt.Upcast)
+        else
+          let takes n = divisible (shape_at k axis) n && fits held axis n in
+          List.find_opt takes (unrolled_lanes k)
+          |> Option.iter (fun n -> ignore (try_split k axis n Opt.Upcast))
 
 (* if nothing at all is upcasted and it's easy to, do an upcast *)
 let upcast_one k =
@@ -2444,7 +2446,11 @@ let laid_out ~packed ~core_threads k =
       match Option.bind unblocked staged with
       | Some s -> s
       | None ->
-          (match blocking with Free -> unroll k | Short _ | Blocked _ -> ());
+          (match blocking with
+          | Free ->
+              cut_long_reduce k;
+              unroll k
+          | Short _ | Blocked _ -> ());
           upcast_one k;
           (* A reduce split into threads lays the axes' threads as a blocked
              contraction's, short of the units or not. *)

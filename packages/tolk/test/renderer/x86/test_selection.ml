@@ -26,6 +26,11 @@ let computes_vectors k =
       && contains "vmovups ymmword ptr" s)
     s
 
+let combines_vectors k =
+  satisfies ~claim:"combines 32 bytes" string
+    (fun s -> contains "vpmaxsd ymm" s || contains "vpaddd  ymm" s)
+    (listing (compile k.sink))
+
 let holds_its_tile (height, width) =
   let s = listing (compile (product ~height ~width).sink) in
   match innermost ~is_jump:(String.starts_with ~prefix:"j") s with
@@ -107,6 +112,10 @@ let () =
              rows_plus_column Float32 64 1027;
            ]
            computes_vectors;
+         cases "a reduction of any length combines vectors"
+           ~id:(fun k -> k.name)
+           [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]
+           combines_vectors;
          cases "a tile of a product stays in registers in its innermost loop"
            ~id:tile
            [ (4, 16); (6, 16) ]

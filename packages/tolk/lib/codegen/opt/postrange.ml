@@ -780,6 +780,32 @@ module Scheduler = struct
     let cut = List.map2 in_blocks ends vectors in
     k.ast <- substitute ~calls:Skip ~pass:Fixed_point k.ast cut
 
+  (* The axis kept is the last, which the heuristics unroll. *)
+  let cut_reduce k rng ~lanes =
+    let n = Bigint.to_int (size rng) in
+    let kept = n / lanes * lanes in
+    let axis trips =
+      let id = k.next_range in
+      k.next_range <- id + 1;
+      range ~axis_type:(axis_type rng) ~dtype:(dtype rng) (Int trips) [ id ]
+    in
+    let rest = axis (n - kept) in
+    let whole = axis kept in
+    let over u r at =
+      let here x =
+        if x == rng then r
+        else substitute ~calls:Skip ~pass:Fixed_point x [ (rng, at) ]
+      in
+      replace u ~src:(List.map here (src u))
+    in
+    let closes u = List.memq rng (List.tl (src u)) in
+    let in_two u =
+      let op, _ = reduce_arg u in
+      (u, alu (over u whole whole) op [ over u rest O.(int kept + rest) ])
+    in
+    let cut = List.map in_two (List.filter closes (reduceops k)) in
+    k.ast <- substitute ~calls:Skip ~pass:Fixed_point k.ast cut
+
   (* Whether [u] reads the range [r] only in whole tiles of [dim]: as [r / d]
      for a multiple [d] of [dim]. A tile of [r]'s values then reads one value of
      [u], as an operand reads the axis the core's other operand runs along: the

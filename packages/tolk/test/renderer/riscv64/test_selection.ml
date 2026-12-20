@@ -69,6 +69,13 @@ let computes_vectors k =
       && contains "vse" s)
     s
 
+let combines_vectors k =
+  satisfies ~claim:"combines lanes of 256 bits" string
+    (fun s ->
+      List.exists (fun l -> bits_set l = 256) (lines s)
+      && (contains "vmax.vv" s || contains "vadd.vv" s))
+    (listing (compile k.sink))
+
 let is_jump = String.starts_with ~prefix:"b"
 
 let holds_its_tile (height, width) =
@@ -181,6 +188,10 @@ let () =
              rows_plus_column Float32 64 1027;
            ]
            computes_vectors;
+         cases "a reduction of any length combines vectors"
+           ~id:(fun k -> k.name)
+           [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]
+           combines_vectors;
          cases "a tile of a product stays in registers in its innermost loop"
            ~id:tile
            [ (4, 16); (6, 16); (8, 8) ]
