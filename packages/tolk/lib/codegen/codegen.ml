@@ -1111,12 +1111,13 @@ let do_linearize (ren : Renderer.t) info sink =
   let k = kernel_info sink in
   if setting Setting.debug >= 3 && k.applied_opts <> [] then
     Format.printf "%-25s opts: %a@." (function_name k) pp_opts k.applied_opts;
-  (* No compiler schedules instructions again, and registers are allocated in
-     their order: copies of one computation listed one after the other hold few
-     registers at once, where listed operation by operation they hold each
-     copy's. *)
-  let by_structure = if Renderer.selects ren then Some false else None in
-  let lines = linearize_cleanups (Linearizer.linearize ?by_structure sink) in
+  let lines = linearize_cleanups (Linearizer.linearize sink) in
+  let lines =
+    (* A target that states no registers has none for lanes. *)
+    let count (r : Renderer.registers) = r.count in
+    let registers = Option.fold ren.registers ~none:0 ~some:count in
+    if Renderer.selects ren then Linearizer.by_need ~registers lines else lines
+  in
   let sink = last lines in
   let allocate isa = allocate_registers isa lines in
   let lines = Option.fold ren.isa ~none:lines ~some:allocate in

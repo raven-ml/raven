@@ -147,26 +147,27 @@ let () =
                  @@ __POS_OF__
                       {|
                            movi    v0.16b, #0
-                           mov     x3, x1
-                           mov     x4, x2
-                           mov     x5, x0
-                           ldr     w6, [x5, #28]
-                           sxtw    x6, w6
-                           cmp     x4, x6
-                           csel    x4, x4, x6, lt
-                           sub     w4, w4, w3
-                           ldr     x6, [x5, #16]
-                           ldr     x7, [x5, #8]
-                           movz    w8, #72, lsl #0
-                           ldr     x5, [x5]
+                           mov     x3, x2
+                           mov     x4, x0
+                           ldr     w5, [x4, #28]
+                           sxtw    x5, w5
+                           cmp     x3, x5
+                           csel    x3, x3, x5, lt
+                           mov     x5, x1
+                           sub     w3, w3, w5
+                           movz    w6, #72, lsl #0
+                           ldr     x7, [x4]
+                           ldr     x8, [x4, #16]
+                           ldr     x4, [x4, #8]
                            movz    w9, #0, lsl #0
-                           cmp     w9, w4
+                           cmp     w9, w3
                            b.ge    .L0
                    .L1:
-                           add     w10, w3, w9
+                           add     w10, w5, w9
                            lsl     w11, w10, #7
                            movz    w12, #0, lsl #0
                    .L2:
+                           lsl     w13, w12, #3
                            orr     v1.16b, v0.16b, v0.16b
                            orr     v2.16b, v0.16b, v0.16b
                            orr     v3.16b, v0.16b, v0.16b
@@ -183,70 +184,69 @@ let () =
                            orr     v22.16b, v0.16b, v0.16b
                            orr     v23.16b, v0.16b, v0.16b
                            orr     v24.16b, v0.16b, v0.16b
-                           lsl     w13, w12, #3
                            movz    w14, #0, lsl #0
                    .L3:
                            lsl     w15, w14, #4
                            add     w15, w13, w15
-                           add     x15, x6, x15, lsl #2
+                           add     x15, x8, x15, lsl #2
                            ldr     q25, [x15]
-                           madd    w16, w10, w8, w14
+                           madd    w16, w10, w6, w14
                            sxtw    x16, w16
-                           ldr     s26, [x7, x16, lsl #2]
+                           ldr     s26, [x4, x16, lsl #2]
                            fmla    v1.4s, v25.4s, v26.s[0]
                            ldr     q27, [x15, #16]
-                           fmla    v2.4s, v27.4s, v26.s[0]
-                           add     x15, x7, x16, lsl #2
+                           fmla    v17.4s, v27.4s, v26.s[0]
+                           add     x15, x4, x16, lsl #2
                            ldr     s26, [x15, #36]
+                           fmla    v18.4s, v25.4s, v26.s[0]
+                           fmla    v19.4s, v27.4s, v26.s[0]
+                           ldr     s26, [x15, #72]
+                           fmla    v20.4s, v25.4s, v26.s[0]
+                           fmla    v21.4s, v27.4s, v26.s[0]
+                           ldr     s26, [x15, #108]
+                           fmla    v22.4s, v25.4s, v26.s[0]
+                           fmla    v23.4s, v27.4s, v26.s[0]
+                           ldr     s26, [x15, #144]
+                           fmla    v24.4s, v25.4s, v26.s[0]
+                           fmla    v2.4s, v27.4s, v26.s[0]
+                           ldr     s26, [x15, #180]
                            fmla    v3.4s, v25.4s, v26.s[0]
                            fmla    v4.4s, v27.4s, v26.s[0]
-                           ldr     s26, [x15, #72]
+                           ldr     s26, [x15, #216]
                            fmla    v5.4s, v25.4s, v26.s[0]
                            fmla    v6.4s, v27.4s, v26.s[0]
-                           ldr     s26, [x15, #108]
+                           ldr     s26, [x15, #252]
                            fmla    v7.4s, v25.4s, v26.s[0]
                            fmla    v16.4s, v27.4s, v26.s[0]
-                           ldr     s26, [x15, #144]
-                           fmla    v17.4s, v25.4s, v26.s[0]
-                           fmla    v18.4s, v27.4s, v26.s[0]
-                           ldr     s26, [x15, #180]
-                           fmla    v19.4s, v25.4s, v26.s[0]
-                           fmla    v20.4s, v27.4s, v26.s[0]
-                           ldr     s26, [x15, #216]
-                           fmla    v21.4s, v25.4s, v26.s[0]
-                           fmla    v22.4s, v27.4s, v26.s[0]
-                           ldr     s26, [x15, #252]
-                           fmla    v23.4s, v25.4s, v26.s[0]
-                           fmla    v24.4s, v27.4s, v26.s[0]
                            add     w14, w14, #1
                            cmp     w14, #9
                            b.lt    .L3
                    .L4:
                            add     w13, w11, w13
                            sxtw    x13, w13
-                           add     x13, x5, x13, lsl #2
+                           add     x13, x7, x13, lsl #2
                            str     q1, [x13]
-                           str     q2, [x13, #16]
-                           str     q3, [x13, #64]
-                           str     q4, [x13, #80]
-                           str     q5, [x13, #128]
-                           str     q6, [x13, #144]
-                           str     q7, [x13, #192]
-                           str     q16, [x13, #208]
-                           str     q17, [x13, #256]
-                           str     q18, [x13, #272]
-                           str     q19, [x13, #320]
-                           str     q20, [x13, #336]
-                           str     q21, [x13, #384]
-                           str     q22, [x13, #400]
-                           str     q23, [x13, #448]
-                           str     q24, [x13, #464]
+                           str     q17, [x13, #16]
+                           str     q18, [x13, #64]
+                           str     q19, [x13, #80]
+                           str     q20, [x13, #128]
+                           str     q21, [x13, #144]
+                           str     q22, [x13, #192]
+                           str     q23, [x13, #208]
+                           str     q24, [x13, #256]
+                           str     q2, [x13, #272]
+                           str     q3, [x13, #320]
+                           str     q4, [x13, #336]
+                           str     q5, [x13, #384]
+                           str     q6, [x13, #400]
+                           str     q7, [x13, #448]
+                           str     q16, [x13, #464]
                            add     w12, w12, #1
                            cmp     w12, #2
                            b.lt    .L2
                    .L5:
                            add     w9, w9, #1
-                           cmp     w9, w4
+                           cmp     w9, w3
                            b.lt    .L1
                    .L0:
                            ret
@@ -255,33 +255,33 @@ let () =
                  recorded scalars
                  @@ __POS_OF__
                       {|
-                           mov     x3, x0
-                           ldr     x4, [x3, #8]
+                           mov     x3, x2
+                           mov     x4, x0
+                           ldr     w5, [x4, #28]
+                           sxtw    x5, w5
+                           cmp     x3, x5
+                           csel    x3, x3, x5, lt
                            mov     x5, x1
-                           mov     x6, x2
-                           ldr     w7, [x3, #28]
-                           sxtw    x7, w7
-                           cmp     x6, x7
-                           csel    x6, x6, x7, lt
-                           sub     w6, w6, w5
-                           ldr     x7, [x3, #16]
-                           movz    w8, #3, lsl #0
-                           ldr     x3, [x3]
+                           sub     w3, w3, w5
+                           movz    w6, #3, lsl #0
+                           ldr     x7, [x4]
+                           ldr     x8, [x4, #16]
+                           ldr     x4, [x4, #8]
                            movz    w9, #0, lsl #0
-                           cmp     w9, w6
+                           cmp     w9, w3
                            b.ge    .L0
                    .L1:
                            add     w10, w5, w9
                            sxtw    x10, w10
                            ldr     w11, [x4, x10, lsl #2]
-                           ldr     w12, [x7, x10, lsl #2]
+                           ldr     w12, [x8, x10, lsl #2]
                            cmp     w11, w12
                            csel    w11, w11, w12, lt
-                           sdiv    w11, w11, w8
+                           sdiv    w11, w11, w6
                            scvtf   d0, w11
-                           str     d0, [x3, x10, lsl #3]
+                           str     d0, [x7, x10, lsl #3]
                            add     w9, w9, #1
-                           cmp     w9, w6
+                           cmp     w9, w3
                            b.lt    .L1
                    .L0:
                            ret

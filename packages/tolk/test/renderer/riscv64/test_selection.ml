@@ -204,31 +204,32 @@ let () =
                            sd      s0, 24(sp)
                            sd      s1, 16(sp)
                            sd      s2, 8(sp)
+                           addi    t0, a2, 0
+                           addi    t1, a0, 0
+                           lw      t2, 28(t1)
+                           min     t0, t0, t2
+                           addiw   t0, t0, 0
+                           addi    t2, a1, 0
+                           addiw   t2, t2, 0
+                           subw    t0, t0, t2
+                           addi    t3, zero, 2
+                           addi    t4, zero, 72
+                           addi    a3, zero, 9
+                           ld      a4, 0(t1)
+                           ld      a5, 16(t1)
+                           ld      t1, 8(t1)
                            vsetivli zero, 8, e32, m1, ta, ma
                            vmv.v.i v1, 0
-                           addi    t0, a1, 0
-                           addiw   t0, t0, 0
-                           addi    t1, a2, 0
-                           addi    t2, a0, 0
-                           lw      t3, 28(t2)
-                           min     t1, t1, t3
-                           addiw   t1, t1, 0
-                           subw    t1, t1, t0
-                           addi    t3, zero, 2
-                           addi    t4, zero, 9
-                           addi    a3, zero, 72
-                           ld      a4, 8(t2)
-                           ld      a5, 16(t2)
-                           ld      t2, 0(t2)
                            addi    a6, zero, 0
-                           bge     a6, t1, .L0
+                           bge     a6, t0, .L0
                    .L1:
-                           addw    a7, t0, a6
-                           mulw    a0, a7, a3
+                           addw    a7, t2, a6
+                           mulw    a0, a7, t4
                            slliw   a7, a7, 7
                            addi    a1, zero, 0
                            bge     a1, t3, .L2
                    .L3:
+                           slliw   a2, a1, 3
                            vmv1r.v v2, v1
                            vmv1r.v v3, v1
                            vmv1r.v v4, v1
@@ -237,12 +238,11 @@ let () =
                            vmv1r.v v7, v1
                            vmv1r.v v8, v1
                            vmv1r.v v9, v1
-                           slliw   a2, a1, 3
                            addi    s0, zero, 0
-                           bge     s0, t4, .L4
+                           bge     s0, a3, .L4
                    .L5:
                            addw    s1, a0, s0
-                           sh2add  s1, s1, a4
+                           sh2add  s1, s1, t1
                            flw     ft0, 0(s1)
                            slliw   s2, s0, 4
                            addw    s2, a2, s2
@@ -264,10 +264,10 @@ let () =
                            flw     ft0, 252(s1)
                            vfmacc.vf v9, ft0, v10
                            addi    s0, s0, 1
-                           blt     s0, t4, .L5
+                           blt     s0, a3, .L5
                    .L4:
                            addw    a2, a7, a2
-                           sh2add  a2, a2, t2
+                           sh2add  a2, a2, a4
                            vse32.v v2, 0(a2)
                            addi    s0, a2, 64
                            vse32.v v3, 0(s0)
@@ -287,7 +287,7 @@ let () =
                            blt     a1, t3, .L3
                    .L2:
                            addiw   a6, a6, 1
-                           blt     a6, t1, .L1
+                           blt     a6, t0, .L1
                    .L0:
                            ld      s0, 24(sp)
                            ld      s1, 16(sp)
@@ -299,50 +299,50 @@ let () =
                  recorded scalars
                  @@ __POS_OF__
                       {|
-                       addi    t0, a1, 0
-                       addiw   t0, t0, 0
-                       addi    t1, a2, 0
-                       addi    t2, a0, 0
-                       lw      t3, 28(t2)
-                       min     t1, t1, t3
-                       addiw   t1, t1, 0
-                       subw    t1, t1, t0
-                       ld      t3, 8(t2)
-                       ld      t4, 16(t2)
-                       addi    a3, zero, 3
-                       ld      t2, 0(t2)
-                       addi    a4, zero, 0
-                       bge     a4, t1, .L0
-               .L1:
-                       addw    a5, t0, a4
-                       sh2add  a6, a5, t3
-                       lw      a6, 0(a6)
-                       sh2add  a7, a5, t4
-                       lw      a7, 0(a7)
-                       min     a6, a6, a7
-                       divw    a6, a6, a3
-                       fcvt.d.w ft0, a6
-                       sh3add  a5, a5, t2
-                       fsd     ft0, 0(a5)
-                       addiw   a4, a4, 1
-                       blt     a4, t1, .L1
-               .L0:
-                       ret
-               |});
+                           addi    t0, a2, 0
+                           addi    t1, a0, 0
+                           lw      t2, 28(t1)
+                           min     t0, t0, t2
+                           addiw   t0, t0, 0
+                           addi    t2, a1, 0
+                           addiw   t2, t2, 0
+                           subw    t0, t0, t2
+                           addi    t3, zero, 3
+                           ld      t4, 0(t1)
+                           ld      a3, 16(t1)
+                           ld      t1, 8(t1)
+                           addi    a4, zero, 0
+                           bge     a4, t0, .L0
+                   .L1:
+                           addw    a5, t2, a4
+                           sh2add  a6, a5, t1
+                           lw      a6, 0(a6)
+                           sh2add  a7, a5, a3
+                           lw      a7, 0(a7)
+                           min     a6, a6, a7
+                           divw    a6, a6, t3
+                           fcvt.d.w ft0, a6
+                           sh3add  a5, a5, t4
+                           fsd     ft0, 0(a5)
+                           addiw   a4, a4, 1
+                           blt     a4, t0, .L1
+                   .L0:
+                           ret
+                   |});
              test "of a loop and an address past 32 bits" (fun () ->
                  recorded far
                  @@ __POS_OF__
                       {|
                            addi    t0, zero, 1
-                           addi    t1, a0, 0
-                           ld      t1, 0(t1)
+                           slli    t1, t0, 31
                            slli    t2, t0, 32
-                           slli    t3, t0, 31
+                           addi    t3, a0, 0
+                           ld      t3, 0(t3)
                            addi    t4, zero, 0
                            bge     t4, t2, .L0
                    .L1:
-                           add     a3, t1, t4
-                           add     a3, a3, t3
+                           add     a3, t3, t4
+                           add     a3, a3, t1
                            sb      t0, 0(a3)
                            addi    t4, t4, 1
                            blt     t4, t2, .L1

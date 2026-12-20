@@ -477,7 +477,145 @@ let branches =
           equal (list place) [ `Before; `In ] (places [ left; x ] [ x ] []));
     ]
 
+(* Binary operations over values that are lines of their own. *)
+type tree = Leaf | Node of tree * tree
+
+let rec pp_tree ppf = function
+  | Leaf -> Format.pp_print_char ppf '.'
+  | Node (a, b) -> Format.fprintf ppf "(%a%a)" pp_tree a pp_tree b
+
+let tree =
+  let rec of_depth n =
+    if n = 0 then Gen.constant Leaf
+    else
+      let t = of_depth (n - 1) in
+      Gen.one_of
+        [
+          Gen.constant Leaf; Gen.map (fun (a, b) -> Node (a, b)) (Gen.pair t t);
+        ]
+  in
+  Gen.with_pp pp_tree (of_depth 6)
+
+(* The fewest values held at once by an order that computes the tree, one
+   operand whole and then the other. *)
+let rec fewest = function
+  | Leaf -> 1
+  | Node (a, b) ->
+      let a = fewest a and b = fewest b in
+      Int.min (Int.max a (1 + b)) (Int.max b (1 + a))
+
+(* The most values that the lines hold at once, each until its last reader. *)
+let held lines =
+  let is_read_after rest u =
+    List.exists (fun v -> List.memq u (Ops.src v)) rest
+  in
+  let rec go most held = function
+    | [] -> most
+    | u :: rest ->
+        let held = u :: held in
+        let most = Int.max most (List.length held - 1) in
+        let kept = List.filter (is_read_after rest) held in
+        go (Int.max most (List.length kept)) kept rest
+  in
+  go 0 [] lines
+
+let is_bound u =
+  Op.Set.mem (Ops.op u)
+    (Op.Set.of_list Op.[ Range; End; Backedge; If; Endif; Sink ])
+
+(* The lines between the bounds of a list, and the bounds. *)
+let blocks lines =
+  let add u = function
+    | now :: rest when not (is_bound u) -> (u :: now) :: rest
+    | blocks -> [] :: [ u ] :: blocks
+  in
+  List.fold_right add lines [ [] ]
+
+let by_need =
+  let seed = Ops.ins (Ops.int ~dtype:Int32 0) "imm" [] in
+  (* every leaf another instruction, with one line that no line of it reads *)
+  let lines_of t =
+    let count = ref 0 and lines = ref [] in
+    let add u =
+      lines := u :: !lines;
+      u
+    in
+    let rec go = function
+      | Leaf ->
+          incr count;
+          add (Ops.ins (Ops.int ~dtype:Int32 !count) "imm" [])
+      | Node (a, b) ->
+          let a = go a in
+          let b = go b in
+          add (Ops.ins a "add" [ b ])
+    in
+    let u = go t in
+    (List.rev (Ops.ins ~dtype:Void u "store" [] :: !lines), u)
+  in
+  let sorted us = List.sort Ops.compare us in
+  let follows_sources lines =
+    let seen = Ops.Tbl.create 64 in
+    let is_ready u =
+      let known s = Ops.Tbl.mem seen s || not (List.memq s lines) in
+      let ready = List.for_all known (Ops.src u) in
+      Ops.Tbl.replace seen u ();
+      ready
+    in
+    List.filter (fun u -> not (is_ready u)) lines
+  in
+  (* [count] chains of [length] lines, the first lines of all, then the second,
+     and a line that reads each. *)
+  let chains count length =
+    let start k = Ops.ins (Ops.int ~dtype:Int32 k) "imm" [] in
+    let next u = Ops.ins u "inc" [] in
+    let rec steps n us =
+      if n = 1 then us @ List.map (fun u -> Ops.ins ~dtype:Void u "store" []) us
+      else us @ steps (n - 1) (List.map next us)
+    in
+    steps length (List.init count start)
+  in
+  let lines = Testable.(list (make ~equal:( == ) ~pp:Ops.pp)) in
+  group "by_need"
+    [
+      cases "chains run one after another where they are short or many"
+        ~id:(fun (count, length) -> Format.asprintf "%d of %d" count length)
+        [ (2, 300); (200, 5) ]
+        (fun (count, length) ->
+          let after = Linearizer.by_need ~registers:16 (chains count length) in
+          equal int 1 (held after));
+      cases "chains longer than what is in flight stay together"
+        ~id:(fun (count, _, registers) ->
+          Format.asprintf "%d with %d registers" count registers)
+        [ (2, 400, 16); (200, 5, 32) ]
+        (fun (count, length, registers) ->
+          let before = chains count length in
+          equal lines before (Linearizer.by_need ~registers before));
+      prop "a tree holds the fewest values at once" ~count:200 tree (fun t ->
+          let before, _ = lines_of t in
+          cover "an operand that needs more than the one before it"
+            (held before > fewest t);
+          equal int (fewest t) (held (Linearizer.by_need ~registers:16 before)));
+      cases "each line stays between the same bounds, after its sources"
+        ~id:Fun.id (recorded `Chain) (fun name ->
+          let before = Linearizer.linearize (sink name "_chained") in
+          let after = Linearizer.by_need ~registers:16 before in
+          equal (list lines)
+            (List.map sorted (blocks before))
+            (List.map sorted (blocks after));
+          equal lines [] (follows_sources after));
+      test "a buffer comes before what another line computes" (fun () ->
+          let register =
+            Shape.placeholder ~addrspace:Dtype.Reg ~slot:0 [ 1 ] Dtype.Int32
+          in
+          let next = Ops.ins seed "inc" [] in
+          let store = Ops.ins ~dtype:Void next "store" [ register ] in
+          let after =
+            Linearizer.by_need ~registers:16 [ seed; register; next; store ]
+          in
+          equal lines [ register ] (List.take 1 after));
+    ]
+
 let () =
   exit
     (run "Tolk.Linearizer"
-       [ loops; linearize; branches; add_control_flow; pm_split_ends ])
+       [ loops; linearize; by_need; branches; add_control_flow; pm_split_ends ])

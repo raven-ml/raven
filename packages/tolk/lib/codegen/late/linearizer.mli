@@ -18,10 +18,9 @@
 
 (** {1:order Linearizing} *)
 
-val linearize : ?by_structure:bool -> Ops.t -> Ops.t list
-(** [linearize ~by_structure sink] is the nodes [sink] reaches outside the
-    bodies of its calls ({!Ops.toposort}[ ~calls:Skip]), each after its sources,
-    [sink] last.
+val linearize : Ops.t -> Ops.t list
+(** [linearize sink] is the nodes [sink] reaches outside the bodies of its calls
+    ({!Ops.toposort}[ ~calls:Skip]), each after its sources, [sink] last.
 
     Among the topological orders, it takes the one closest to the ideal order,
     which sorts nodes by, in turn:
@@ -33,9 +32,9 @@ val linearize : ?by_structure:bool -> Ops.t -> Ops.t list
     - their kind: parameters first, by slot; then buffers outside shared memory,
       buffers in shared memory, loop ends ({!Op.End} and {!Op.Backedge}), loads,
       the other nodes, stores, and ranges last;
-    - their structure ({!Ops.compare_structure}), if [by_structure] (default
-      {!Setting.tuple_order}): copies of one computation, as the lanes of an
-      unrolled loop, are then listed operation by operation;
+    - their structure ({!Ops.compare_structure}), if {!Setting.tuple_order}
+      holds: copies of one computation, as the lanes of an unrolled loop, are
+      then listed operation by operation;
     - their position in {!Ops.toposort}.
 
     A node also runs inside a branch ({!Isa.is_branch}) it does not depend on if
@@ -48,6 +47,23 @@ val linearize : ?by_structure:bool -> Ops.t -> Ops.t list
 
     Under {!Setting.debug_linearize}, each node is printed on standard output
     with its position, operation, ranges and priority. *)
+
+val by_need : registers:int -> Ops.t list -> Ops.t list
+(** [by_need ~registers lines] is [lines], where each node comes after its
+    sources, in an order that holds few values at once. Ranges, the ends of
+    loops and branches and the sink keep their places, and each line stays
+    between the same two of them. There, a line that no other reads comes right
+    after what computes it, in the order of [lines], and of the sources of a
+    line the one whose computation holds the most values is computed first (R.
+    Sethi and J. D. Ullman,
+    {e The Generation of Optimal Code for Arithmetic Expressions}, JACM 17(4),
+    1970). A buffer comes before the other lines: a register may hold its value
+    when the list starts.
+
+    Between two of them, more than 640 lines that hold at most 8 values at once
+    for each of the target's [registers] for lanes, of which it may have none,
+    keep their order: they are more than a processor has in flight, so chains of
+    lines that could run together do only where [lines] lists them together. *)
 
 val rewrite_lines :
   (int -> Ops.t -> (Ops.t * Ops.t list) option) -> Ops.t list -> Ops.t list

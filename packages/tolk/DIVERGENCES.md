@@ -11944,6 +11944,22 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Selection suite, the kernels named `64 of … of
   complements` and the operations named `… is less than …`.
 
+## D568. Where instructions are selected, a block computes first what needs most
+
+- **tinygrad:** `codegen/late/linearizer.py`, whose order is every renderer's.
+- **tolk:** `Linearizer.by_need`.
+- **Differs:** between two ends of loops or branches, the lines are put in the
+  order of Sethi and Ullman: each line after what computes it, of its sources the
+  one that holds the most values first. More than 640 lines that hold at most 8
+  values for each register of the target keep tinygrad's order.
+- **Reason:** (d): tinygrad's order lists the loads, then the operations, which a
+  compiler orders again. Allocated as it stands, a block held every value it
+  loads at once. `x86/sin_nested_8` in `bench/bench_tolk.ml` measures it. A
+  processor runs the halves of wide lanes together where it holds both at once,
+  some 600 lines; past it only their order does. `x86/sin_wide` measures it: 1.15
+  times as long listed half after half.
+- **Pinned by:** the Linearizer suite, `by_need`.
+
 ## D579. A bound in a loop of no trips is within any axis
 
 - **tinygrad:** `uop/ops.py` `UOp._shape`, which raises for a `SHRINK` whose

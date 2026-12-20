@@ -121,7 +121,7 @@ let run_in nodes =
       List.iter add branches;
       found
 
-let linearize ?(by_structure = Setting.value Setting.tuple_order) sink =
+let linearize sink =
   let nodes = toposort ~calls:Skip sink in
   let lst = Array.of_list nodes and run_in = run_in nodes in
   let sources u = src_without_body u @ run_in u in
@@ -144,7 +144,8 @@ let linearize ?(by_structure = Setting.value Setting.tuple_order) sink =
   let priorities = Array.map priority lst in
   (* Number the nodes in the ideal order. *)
   let structure =
-    if by_structure then structure_ranks sink lst else Array.make n 0
+    if Setting.value Setting.tuple_order then structure_ranks sink lst
+    else Array.make n 0
   in
   let ideal i0 i1 =
     match compare_priority priorities.(i0) priorities.(i1) with
@@ -191,6 +192,87 @@ let linearize ?(by_structure = Setting.value Setting.tuple_order) sink =
           priorities.(Tbl.find index u))
       order;
   order
+
+(* Registers *)
+
+(* A loop or a branch starts or ends on these, which keep their places. *)
+let is_bound u =
+  match op u with
+  | Op.Range | Op.End | Op.Backedge | Op.If | Op.Endif | Op.Sink -> true
+  | _ -> false
+
+(* A processor starts each line as soon as what it reads is ready, among the
+   [window] lines it holds at once: 512 to 640 on recent cores. Chains of lines
+   that do not wait for each other, as the two halves of wide lanes, so run
+   together however a block within it lists them. A longer block has to list
+   them together, which is the order [linearize] gives by structure. That order
+   holds the values of every chain at once: past [files] times what the
+   registers hold, moving them to and from the stack takes longer than the
+   chains save. *)
+let window = 640
+let files = 8
+
+let by_need ~registers lines =
+  (* The lines between two bounds are a block, and a bound is one by itself. *)
+  let block = Tbl.create 256 and blocks = ref 0 in
+  let number u =
+    if is_bound u then incr blocks;
+    Tbl.replace block u !blocks;
+    if is_bound u then incr blocks
+  in
+  List.iter number lines;
+  let with_ u s = Tbl.find_opt block s = Tbl.find_opt block u in
+  let is_held u = dtype u <> Dtype.Void && not (is_literal u) in
+  (* The lines of each block, and the most values it holds in their order. *)
+  let sizes = Array.make (!blocks + 1) 0 in
+  let most_held = Array.make (!blocks + 1) 0 in
+  let live = Tbl.create 256 in
+  let measure u =
+    let b = Tbl.find block u in
+    let hold s = if is_held s && with_ u s then Tbl.replace live s () in
+    Tbl.remove live u;
+    List.iter hold (src_without_body u);
+    sizes.(b) <- sizes.(b) + 1;
+    most_held.(b) <- Int.max most_held.(b) (Tbl.length live)
+  in
+  List.iter measure (List.rev lines);
+  let keeps_order u =
+    let b = Tbl.find block u in
+    sizes.(b) > window && most_held.(b) <= files * registers
+  in
+  let need = Tbl.create 256 and read = Tbl.create 256 in
+  let needed u = Option.value (Tbl.find_opt need u) ~default:0 in
+  let most_first a b = Int.compare (needed b) (needed a) in
+  let operands u =
+    if is_bound u || keeps_order u then []
+    else
+      List.stable_sort most_first (List.filter (with_ u) (src_without_body u))
+  in
+  let holds u = if is_held u then 1 else 0 in
+  (* An operand is computed while those before it are held. *)
+  let count u =
+    let add (held, most) s =
+      Tbl.replace read s ();
+      (held + holds s, Int.max most (held + needed s))
+    in
+    let _, most = List.fold_left add (0, 0) (operands u) in
+    Tbl.replace need u (Int.max (holds u) most)
+  in
+  List.iter count lines;
+  let placed = Tbl.create 256 and order = ref [] in
+  let rec place u =
+    if not (Tbl.mem placed u) then begin
+      Tbl.replace placed u ();
+      List.iter place (operands u);
+      order := u :: !order
+    end
+  in
+  (* A register that holds a value before the list starts does from the
+     start. *)
+  List.iter (fun u -> if is Op.Buffer u then place u) lines;
+  let is_last u = is_bound u || not (Tbl.mem read u) in
+  List.iter (fun u -> if is_last u then place u) lines;
+  List.rev !order
 
 (* Like [graph_rewrite], for the lines of a list. *)
 let rewrite_lines f lines =
