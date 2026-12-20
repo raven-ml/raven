@@ -67,8 +67,15 @@ let blocks lines =
 let is_call = Ops.is Op.Call
 let operands u = if is_call u then Ops.src_without_body u else []
 
-let written u =
-  if is_call u || Ops.is Op.Buffer u then Isa.register_choices u else []
+(* The registers a line writes, each with its choices. One that no line can read
+   goes by what defines it. *)
+let written (isa : Isa.t) u =
+  let named k (d : Isa.defined) =
+    let unread = Ops.after u [ Ops.int k ] in
+    (Option.value d.name ~default:unread, d.choices)
+  in
+  if is_call u || Ops.is Op.Buffer u then List.mapi named (Isa.defined isa u)
+  else []
 
 let is_merged l = Isa.is_copy l.before && Ops.is Op.Noop l.after
 
@@ -94,13 +101,17 @@ let compare_of u =
 
 let slot r = (Ops.param_arg_of r).slot
 
+(* A register's number in messages. *)
+let name r =
+  if Ops.is Op.Param r || Ops.is Op.Buffer r then slot r else Ops.hash r
+
 (* Registers
 
    Those merged are one, named by one number. *)
 
 let same_choices = List.equal ( == )
 
-let registers_of lines =
+let registers_of written lines =
   let one_with = Tbl.create 16 and choices = Tbl.create 64 in
   let rec root r =
     match Tbl.find_opt one_with r with Some r -> root r | None -> r
@@ -108,7 +119,7 @@ let registers_of lines =
   let state (r, cs) =
     match Tbl.find_opt choices r with
     | Some cs' when not (same_choices cs cs') ->
-        broken "r%d is given two lists of choices" (slot r)
+        broken "r%d is given two lists of choices" (name r)
     | _ -> Tbl.replace choices r cs
   in
   Array.iter (fun l -> List.iter state (written l.before)) lines;
@@ -117,7 +128,7 @@ let registers_of lines =
       let s = Option.get (Isa.vdef (List.hd (operands l.before)))
       and d, cs = List.hd (written l.before) in
       if not (same_choices cs (Tbl.find choices s)) then
-        broken "r%d and r%d are one and may not take the same" (slot s) (slot d)
+        broken "r%d and r%d are one and may not take the same" (name s) (name d)
       else if root s != root d then Tbl.replace one_with (root d) (root s)
   in
   Array.iter merge lines;
@@ -145,6 +156,7 @@ let meet =
   Places.merge both
 
 let check (isa : Isa.t) ~move before after =
+  let written = written isa in
   let lines = lines_of move before after in
   let blocks = blocks lines in
   let left_by =
@@ -157,7 +169,7 @@ let check (isa : Isa.t) ~move before after =
     Array.iter place lines;
     left_by ~branch_of:(Tbl.find_opt branches)
   in
-  let choices, root = registers_of lines in
+  let choices, root = registers_of written lines in
   let numbers = Tbl.create 64 and registers = Hashtbl.create 64 in
   let number r =
     match Tbl.find_opt numbers r with
@@ -309,13 +321,13 @@ let check (isa : Isa.t) ~move before after =
     let is_held (r, p) =
       if not (Ints.mem (number r) (at held (in_register p))) then
         broken "line %d reads register %d for r%d, which is not there" i
-          (slot p) (slot r)
+          (slot p) (name r)
     in
     List.iter is_held reads;
     let is_in_slot (s, k) =
       let r = Option.get (Isa.vdef (List.nth (operands u) k)) in
       if not (Ints.mem (number r) (at held (in_slot s))) then
-        broken "line %d reads slot %d for r%d, which is not there" i s (slot r)
+        broken "line %d reads slot %d for r%d, which is not there" i s (name r)
     in
     Option.iter is_in_slot stored;
     Option.iter (fun range -> Tbl.push exits range held) (left_by u);
@@ -333,7 +345,7 @@ let check (isa : Isa.t) ~move before after =
       let taken = List.filteri (fun k' _ -> k' <> k) real in
       let others = if k = 0 then avoided else [] in
       if not (List.memq p cs) then
-        broken "line %d gives r%d register %d, not of its choices" i (slot r)
+        broken "line %d gives r%d register %d, not of its choices" i (name r)
           (slot p);
       if List.memq p taken then broken "line %d writes a register twice" i;
       if List.memq p others then
@@ -469,10 +481,15 @@ let checked (isa : Isa.t) =
       Ops.Pattern_matcher.(fold (fun () -> [ rule_ctx any ready ]));
     spill = (fun s r -> note (Spill (s, r)) (isa.spill s r));
     fill = (fun s r -> note (Fill (s, r)) (isa.fill s r));
-    from_slot =
-      (fun u k ->
-        let noted form s = note (In_slot (s, u, k)) (form s) in
-        Option.map noted (isa.from_slot u k));
+    from_memory =
+      (fun u k load ->
+        let s =
+          match Tbl.find_opt (Domain.DLS.get current).moves load with
+          | Some (Fill (s, _)) -> s
+          | _ -> broken "an operand is read from no fill"
+        in
+        let noted u' = note (In_slot (s, u, k)) u' in
+        Option.map noted (isa.from_memory u k load));
     insert_linearized = check_then_insert;
   }
 

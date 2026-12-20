@@ -36,20 +36,20 @@ let regs u =
       |> List.filter is_register
   | _ -> []
 
-let register_choices u =
-  List.filter_map
-    (fun r ->
-      if is_vreg r then Some (nth r 1, src (nth r 0))
-      else if in_registers r then Some (r, [ r ])
-      else None)
-    (regs u)
+(* Whether [u] is an instruction that returns a value. *)
+let returns u = is Op.Call u && dtype u <> Void && is Op.Native (body u)
 
 let rec vdef u =
   match op u with
   | Op.After | Op.Cast | Op.Bitcast -> vdef (nth u 0)
   | Op.Buffer when in_registers u && slot u < 0 ->
       Some (virtual_ (slot u) (dtype u))
-  | _ -> ( match register_choices u with (r, _) :: _ -> Some r | [] -> None)
+  | _ -> (
+      match regs u with
+      | r :: _ when is_vreg r -> Some (nth r 1)
+      | r :: _ when in_registers r -> Some r
+      | [] when not (returns u) -> None
+      | _ -> Some u)
 
 let rdef u =
   match vdef u with
@@ -84,8 +84,10 @@ let below us =
     !lowest
 
 let linear_ctx lines =
-  let named u = Option.to_list (vdef u) @ List.map fst (register_choices u) in
-  { vregs = below (List.concat_map named lines); stack_size = 0 }
+  let named u =
+    match vdef u with Some r when not (is Op.Call r) -> Some r | _ -> None
+  in
+  { vregs = below (List.filter_map named lines); stack_size = 0 }
 
 (* The compare whose flags the instruction with these operands reads. *)
 let compare_of operands =
@@ -93,21 +95,7 @@ let compare_of operands =
   | c :: _ when is Op.Call c && dtype c = Void && not (is_label c) -> Some c
   | _ -> None
 
-let with_registers ctx choices u =
-  let new_ choices = vreg (ctx.vregs ()) (dtype u) choices in
-  let regs =
-    match regs u with
-    | [] when dtype u = Void -> []
-    | [] -> [ new_ (choices u) ]
-    | rs -> List.map (fun r -> if is Op.Stack r then new_ (src r) else r) rs
-  in
-  let operands = src_without_body u in
-  let u =
-    ins ~dtype:(dtype u) ~regs (List.hd operands)
-      (Option.get (code u))
-      (List.tl operands)
-  in
-  (u, Option.to_list (compare_of operands) @ [ u ])
+let listed u = (u, Option.to_list (compare_of (src_without_body u)) @ [ u ])
 
 (* Register buffers *)
 
@@ -245,7 +233,7 @@ let gated_store slots x =
     let n = Shape.max_numel value in
     store (where gate at (first (storage slots Local n (dtype value)) n)) value
 
-let pre_isel_matcher =
+let ungated =
   let gated o rewrite =
     let src = Upat.[ wild; wild; wild ] in
     Pattern_matcher.rule_ctx (Upat.op o ~name:"x" ~src) (fun slots m ->
@@ -253,6 +241,11 @@ let pre_isel_matcher =
   in
   Pattern_matcher.(
     v (fun () -> [ gated Op.Load gated_load; gated Op.Store gated_store ]))
+
+let ready slots sink =
+  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:slots
+    (place_register_buffers slots sink)
+    (Before_sources ungated)
 
 (* Instruction sets *)
 
@@ -264,19 +257,32 @@ let is_over_first = function
   | Over_any | Apart -> false
 
 type t = {
-  pre_isel_matcher : (unit -> int, Ops.t) Pattern_matcher.t;
   isel_matcher : Ops.t -> (unit, Ops.t) Pattern_matcher.t;
   reads_lanes : bool;
   pre_regalloc_matcher : lines;
+  choices : Ops.t -> Ops.t list;
   writes : Ops.t -> writes;
   assign_spill_slot : linear_ctx -> Ops.t -> int;
   spill : int -> Ops.t -> Ops.t;
   fill : int -> Ops.t -> Ops.t;
-  from_slot : Ops.t -> int -> (int -> Ops.t) option;
+  from_memory : Ops.t -> int -> Ops.t -> Ops.t option;
   insert_linearized : linear_ctx -> Ops.t list -> Ops.t list;
   post_regalloc_matcher : lines;
   asm : Ops.t -> Ops.t -> string;
 }
+
+(* A register an instruction defines. *)
+type defined = { name : Ops.t option; choices : Ops.t list }
+
+let defined (isa : t) u =
+  let of_ k r =
+    if is_vreg r then { name = Some (nth r 1); choices = src (nth r 0) }
+    else if in_registers r then { name = Some r; choices = [ r ] }
+    else { name = (if k = 0 then Some u else None); choices = src r }
+  in
+  match regs u with
+  | [] when returns u -> [ { name = Some u; choices = isa.choices u } ]
+  | rs -> List.mapi of_ rs
 
 (* Branches *)
 
@@ -313,10 +319,10 @@ let counted sink =
 (* The branch [r] with its jump as its bound. The jump's place, whose label ends
    the branch, is a node of [r]'s own argument, which makes it one of its kind:
    [r] cannot be its source, as [r] reads the jump. *)
-let select_branch jump r c =
+let select_branch jump sink r c =
   let place = v Op.Noop ~arg:(arg r) in
   let rec over n =
-    if is Op.After n then with_first n (over (nth n 0)) else jump c place
+    if is Op.After n then with_first n (over (nth n 0)) else jump sink c place
   in
   replace r ~src:[ over (nth r 0) ]
 
@@ -342,7 +348,8 @@ let with_branches ~jump isa =
     let counted = lazy (counted sink) in
     let select r =
       match branch_condition r with
-      | Some c when not (Lazy.force counted r) -> Some (select_branch jump r c)
+      | Some c when not (Lazy.force counted r) ->
+          Some (select_branch jump sink r c)
       | _ -> None
     in
     v (fun () -> [ on Op.Range select ])

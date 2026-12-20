@@ -11562,8 +11562,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
   `gated_store`, with the rules of its `extra_matcher` that gate a register's
   access and make a register buffer of several elements scratch storage; its
   `isel_matcher`, which stores to a register with its own moves; `alloc_vregs`.
-- **tolk:** `Isa.place_register_buffers`, `Isa.pre_isel_matcher`,
-  `Isa.with_registers`, `Isa.copy` and `Isa.label`.
+- **tolk:** `Isa.ready`, `Isa.defined`, `Isa.copy` and `Isa.label`.
 - **Differs:** the rules are in `Isa` and name no x86 instruction, and a store
   into a register and a loop's label are instructions of every machine. An
   instruction set says which registers a value may take. A register buffer whose
@@ -11792,7 +11791,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 - **tinygrad:** `codegen/late/regalloc.py`, which fills a register for every
   operand.
-- **tolk:** `Regalloc.allocate`, `Isa.t`'s `from_slot`; `X86.on_memory`.
+- **tolk:** `Regalloc.allocate`, `Isa.t`'s `from_memory`; `X86.on_memory`.
 - **Differs:** an operand in no register is read from its slot by the
   instruction itself, if the machine has a form for it, where each register it
   could take holds a value wanted sooner. The scan orders evictions by each

@@ -1838,10 +1838,9 @@ let linearizing =
    report each node they see. Its listing is its instructions' names on a line,
    and its machine code the same names, one a line. *)
 
-type seen = Readied of Op.t * int | Selected of Op.t | Assembled
+type seen = Selected of Op.t | Assembled
 
 let pp_seen ppf = function
-  | Readied (o, slot) -> Format.fprintf ppf "Readied (%a, %d)" Op.pp o slot
   | Selected o -> Format.fprintf ppf "Selected %a" Op.pp o
   | Assembled -> Format.fprintf ppf "Assembled"
 
@@ -1863,10 +1862,6 @@ let stores_only see =
   let rules f =
     Ops.Pattern_matcher.v (fun () -> [ Ops.Pattern_matcher.rule_ctx any f ])
   in
-  let ready slots m =
-    see (Readied (Ops.op (m "u"), slots ()));
-    None
-  in
   let select () m =
     let u = m "u" in
     see (Selected (Ops.op u));
@@ -1881,15 +1876,15 @@ let stores_only see =
   in
   let nothing = Ops.Pattern_matcher.fold (fun () -> []) in
   {
-    Isa.pre_isel_matcher = rules ready;
-    isel_matcher = (fun _ -> rules select);
+    Isa.isel_matcher = (fun _ -> rules select);
     reads_lanes = false;
     pre_regalloc_matcher = nothing;
+    choices = (fun _ -> []);
     writes = (fun _ -> Over_any);
     assign_spill_slot = (fun _ _ -> 0);
     spill = (fun _ r -> r);
     fill = (fun _ r -> r);
-    from_slot = (fun _ _ -> None);
+    from_memory = (fun _ _ _ -> None);
     insert_linearized = (fun _ lines -> lines);
     post_regalloc_matcher = nothing;
     asm;
@@ -1925,18 +1920,9 @@ let selects_then_assembles () =
   let prg = Codegen.to_program (through_register ()) toy in
   let seen = List.rev !seen in
   let step = Testable.make ~pp:pp_seen ~equal:( = ) in
-  let is_ready = function Readied _ -> true | _ -> false in
-  let readied, rest = List.partition is_ready seen in
-  equal (list step) ~msg:"readied first" seen (readied @ rest);
-  equal step ~msg:"the sink readied first, below the registers' slots"
-    (Readied (Sink, -5))
-    (List.hd readied);
-  equal (list int) ~msg:"each slot below the last"
-    (List.mapi (fun i _ -> -5 - i) readied)
-    (List.map (function Readied (_, s) -> s | _ -> 0) readied);
-  equal step ~msg:"the sink selected first" (Selected Sink) (List.hd rest);
+  equal step ~msg:"the sink selected first" (Selected Sink) (List.hd seen);
   equal (list step) ~msg:"assembled once, last" [ Assembled ]
-    (List.filteri (fun i s -> s = Assembled || i = List.length rest - 1) rest);
+    (List.filteri (fun i s -> s = Assembled || i = List.length seen - 1) seen);
   prg
 
 let in_four_sources () =

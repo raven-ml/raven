@@ -1094,10 +1094,7 @@ let select_instructions (isa : Isa.t) sink =
     decr slot;
     !slot
   in
-  let sink =
-    rewrite_down slots isa.pre_isel_matcher
-      (Isa.place_register_buffers slots sink)
-  in
+  let sink = Isa.ready slots sink in
   rewrite_down () (isa.isel_matcher sink) sink
 
 let allocate_registers (isa : Isa.t) lines =

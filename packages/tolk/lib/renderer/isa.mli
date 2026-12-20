@@ -31,9 +31,9 @@
 
     A register is a node. A physical one is storage in registers of slot [0] or
     more, and a virtual one a parameter in registers of a slot below [0]. Slots
-    below [0] are also those of a kernel's register buffers, once
-    {!place_register_buffers} has: such a buffer is the virtual register of its
-    slot, which the instructions that store into it define ({!copy}). *)
+    below [0] are also those of a kernel's register buffers, once {!ready} has
+    placed them: such a buffer is the virtual register of its slot, which the
+    instructions that store into it define ({!copy}). *)
 
 val reg : int -> Ops.t
 (** [reg slot] is the physical register [slot], which must be [0] or more. A
@@ -49,27 +49,24 @@ val vreg : int -> Dtype.t -> Ops.t list -> Ops.t
     instruction is fixed to go last. *)
 
 val one_of : Ops.t list -> Ops.t
-(** [one_of choices] stands, in a selected instruction, for a virtual register
-    still to be made that may take the physical registers [choices]. It is for
-    {!Ops.ins}'s [regs] and for {!copy}'s [reg]. {!with_registers} makes the
-    register. *)
+(** [one_of choices] stands for a register of the instruction's own, without a
+    name, that may take the physical registers [choices]. It is for {!Ops.ins}'s
+    [regs] and for {!copy}'s [reg]. Only the first an instruction defines can be
+    read, as the instruction's value. *)
 
 val regs : Ops.t -> Ops.t list
 (** [regs u] is the registers the line [u] defines, as {!Ops.ins} was given
     them: those of an instruction, its value's first, and a physical register
     where it is a line of its own, as an argument's is. A register buffer's line
-    defines none. A selected instruction may have {!one_of} in place of a
-    register, or none yet for the value it returns. *)
-
-val register_choices : Ops.t -> (Ops.t * Ops.t list) list
-(** [register_choices u] is the registers the line [u] defines, each with the
-    physical registers it may take: itself alone for a physical one. *)
+    defines none, nor does an instruction whose value may take any of
+    {!t.choices}. *)
 
 val vdef : Ops.t -> Ops.t option
-(** [vdef u] is the register that holds [u]'s value, physical or virtual: the
-    first an instruction defines, a register buffer's own, and its source's for
-    an {!Op.After}, and for an {!Op.Cast} or {!Op.Bitcast} that no instruction
-    replaced. It is [None] for any other node. *)
+(** [vdef u] names the register that holds [u]'s value: the first that an
+    instruction defines, physical or {{!vreg}virtual}, or the instruction itself
+    where that register has no name; a register buffer's own; and its source's
+    for an {!Op.After}, and for an {!Op.Cast} or {!Op.Bitcast} that no
+    instruction replaced. It is [None] for any other node. *)
 
 val rdef : Ops.t -> Ops.t
 (** [rdef u] is [vdef u], for a node of an allocated list.
@@ -84,10 +81,10 @@ val code : Ops.t -> string option
 
 val copy : ?reg:Ops.t -> Ops.t -> Ops.t
 (** [copy ~reg u] is the instruction that moves the register of [u], whole and
-    whatever its type, into [reg]. Without [reg], as any instruction, it is
-    given its register by {!with_registers}. Allocation makes the two registers
-    one where it can ({!Regalloc}); an instruction set writes the copies that
-    are left as its own move. A copy sets no flag. *)
+    whatever its type, into [reg], or without it into any of {!t.choices}.
+    Allocation makes the two registers one where it can ({!Regalloc}); an
+    instruction set writes the copies that are left as its own move. A copy sets
+    no flag. *)
 
 val is_copy : Ops.t -> bool
 (** [is_copy u] is [true] iff [u] is a {!copy}. *)
@@ -141,14 +138,11 @@ type linear_ctx = {
 val linear_ctx : Ops.t list -> linear_ctx
 (** [linear_ctx lines] is the context of the list [lines], its frame empty. *)
 
-val with_registers :
-  linear_ctx -> (Ops.t -> Ops.t list) -> Ops.t -> Ops.t * Ops.t list
-(** [with_registers ctx choices u] is the instruction [u] with a virtual
-    register for each {!one_of} it defines, and with one that may take
-    [choices u] for a value it returns and has no register for. The lines in its
-    place are the compare whose flags it reads, if it does, then the
-    instruction. It is the rewrite of {!t.pre_regalloc_matcher} for every
-    instruction but a compare, which leaves its own place in the list. *)
+val listed : Ops.t -> Ops.t * Ops.t list
+(** [listed u] is the rewrite of {!t.pre_regalloc_matcher} for every instruction
+    but a compare, which leaves its own place in the list: the instruction [u],
+    and the lines in its place, the compare whose flags it reads, if it does,
+    then [u]. *)
 
 type lines := (linear_ctx, Ops.t * Ops.t list) Ops.Pattern_matcher.t
 (** Rewrites of a list's lines: the node its readers take for the line, and the
@@ -175,25 +169,23 @@ val is_over_first : writes -> bool
 *)
 
 type t = {
-  pre_isel_matcher : (unit -> int, Ops.t) Ops.Pattern_matcher.t;
-      (** The rewrites that ready a kernel for selection. Each call of their
-          context is the slot of a new register or stack buffer, below every
-          {!Op.Buffer}'s slot and every slot given before. It is given kernels
-          whose register buffers are placed ({!place_register_buffers}). *)
   isel_matcher : Ops.t -> (unit, Ops.t) Ops.Pattern_matcher.t;
       (** [isel_matcher sink] is the rewrites that select the instructions of
-          the kernel [sink], which [pre_isel_matcher] has readied. Both see a
-          node before its sources, so that one instruction can take the place of
-          several nodes. *)
+          the kernel [sink], which {!ready} gives. They see a node before its
+          sources, so that one instruction can take the place of several nodes.
+      *)
   reads_lanes : bool;
       (** Whether an operation on vectors can read one lane of a register for
           all of its own. Where none can, a load of a float that fills a
           register is made alone ({!Coalesce.memory_coalescing}). *)
   pre_regalloc_matcher : lines;
       (** The rewrites that make the list of selected instructions
-          {{!lists}ready}: each instruction that returns a value is given a
-          register ({!with_registers}), each loop its counter and jumps, and
-          each stack buffer its place in the frame. *)
+          {{!lists}ready}: each compare is put before its readers ({!listed}),
+          each loop is given its counter and jumps, and each stack buffer its
+          place in the frame. *)
+  choices : Ops.t -> Ops.t list;
+      (** The physical registers that may hold the value of an instruction that
+          states none. *)
   writes : Ops.t -> writes;  (** Where an instruction may write. *)
   assign_spill_slot : linear_ctx -> Ops.t -> int;
       (** [assign_spill_slot ctx r] makes room in the frame for the physical
@@ -205,10 +197,10 @@ type t = {
       (** [fill slot r] is the instruction that reads [slot] into the physical
           register [r], whole, whatever the type of the value there. It sets no
           flag. *)
-  from_slot : Ops.t -> int -> (int -> Ops.t) option;
-      (** [from_slot u k] is the instruction [u] with its operand [k] read from
-          the slot it is given in place of a register, if the machine has one.
-      *)
+  from_memory : Ops.t -> int -> Ops.t -> Ops.t option;
+      (** [from_memory u k load] is the instruction [u] with its operand [k]
+          read from the memory that [load] fills a register from, a [fill] or
+          another instruction that reads no register, if the machine has one. *)
   insert_linearized : linear_ctx -> Ops.t list -> Ops.t list;
       (** [insert_linearized ctx lines] is the allocated list [lines] with the
           instructions that enter and leave its frame, whose size is then known.
@@ -225,22 +217,34 @@ type t = {
 }
 (** The type for instruction sets. *)
 
+type defined = {
+  name : Ops.t option;
+      (** What {!vdef} gives for the lines that read it, if one may. *)
+  choices : Ops.t list;  (** The physical registers it may take. *)
+}
+(** The type for the registers an instruction defines. *)
+
+val defined : t -> Ops.t -> defined list
+(** [defined isa u] is the registers that the line [u] of a ready list defines,
+    that of the value it returns first. *)
+
 (** {1:branches Branches}
 
     A range bounded by [where c 1 0] is a loop of one trip where [c] holds and
     of none elsewhere ({!Branches}). Any instruction set can count its trips.
     One that states its jump writes a {e branch}, which counts nothing. *)
 
-val with_branches : jump:(Ops.t -> Ops.t -> Ops.t) -> t -> t
+val with_branches : jump:(Ops.t -> Ops.t -> Ops.t -> Ops.t) -> t -> t
 (** [with_branches ~jump isa] is [isa], whose kernels have a branch for each
     range bounded by [where c 1 0] whose count nothing reads: a compare, the
     {!Op.If}, the jump past it, what runs in the branch, and the {!Op.Endif},
-    which ends as the {!label} the jump goes to. Every instruction set is made
-    by it.
+    which ends as the {!label} the jump goes to. {!Lines.isa} makes every
+    instruction set of a machine with it.
 
-    [jump c place] is the instruction that jumps to the label of [place] where
-    the boolean [c] of a kernel being selected fails. The branch puts the jump
-    in the list, after its {!Op.If}, whose source is [place]. *)
+    [jump sink c place] is the instruction of the kernel [sink] that jumps to
+    the label of [place] where its boolean [c], not yet selected, fails. The
+    branch puts the jump in the list, after its {!Op.If}, whose source is
+    [place]. *)
 
 val branch_condition : Ops.t -> Ops.t option
 (** [branch_condition r] is [Some c] iff [r] is a range bounded by
@@ -255,33 +259,30 @@ val is_branch : Ops.t -> bool
 val register_of : Ops.t -> Ops.t option
 (** [register_of at] is the register buffer that the address [at] reaches, after
     what [at] is ordered after, and [None] if [at] reaches memory or is no
-    address. Once {!place_register_buffers} has placed a kernel's buffers, it is
-    one register. *)
+    address. Once {!ready} has placed a kernel's buffers, it is one register. *)
 
 val window : Ops.t -> Ops.t -> (int * int) option
 (** [window buf at] is [Some (first, n)] iff the address [at] reaches the [n]
     elements of [buf] from [first] on, whatever the trip, and says so: [at]
     indexes or shrinks [buf] from a constant, or is [buf] itself. *)
 
-val place_register_buffers : (unit -> int) -> Ops.t -> Ops.t
-(** [place_register_buffers slots sink] is the kernel [sink] with each of its
-    buffers in registers replaced, whatever its slot. One whose loads and stores
-    reach disjoint runs of its elements, each from a constant, becomes a buffer
-    for each run, which is one register; its accesses reach it from its first
-    element. Any other, and one whose address a call takes, becomes a buffer in
-    the kernel's frame, in {!Dtype.Local} memory. A register that has a gated
-    store is given zeros at the kernel's start, so that none of its reads comes
-    before every write.
+val ready : (unit -> int) -> Ops.t -> Ops.t
+(** [ready slots sink] is the lowered kernel [sink] as instructions are selected
+    for it. Each call of [slots] is the slot of a new register or stack buffer,
+    below every {!Op.Buffer}'s slot and every slot given before.
 
-    What a buffer in registers holds before its first store is unspecified,
-    wherever it is placed. [slots] is as {!t.pre_isel_matcher}'s context. *)
+    Each buffer in registers is replaced, whatever its slot. One whose loads and
+    stores reach disjoint runs of its elements, each from a constant, becomes a
+    buffer for each run, which is one register; its accesses reach it from its
+    first element. Any other, and one whose address a call takes, becomes a
+    buffer in the kernel's frame, in {!Dtype.Local} memory. A register that has
+    a gated store is given zeros at the kernel's start, so that none of its
+    reads comes before every write. What a buffer in registers holds before its
+    first store is unspecified, wherever it is placed.
 
-val pre_isel_matcher : (unit -> int, Ops.t) Ops.Pattern_matcher.t
-(** [pre_isel_matcher] is the rewrites every instruction set readies a kernel
-    with. They name no instruction:
-    - a gated load or store of memory becomes one that is not, at the address
-      [where gate address slot], with [slot] a buffer of its own in the frame,
-      which a load finds its alternative in;
-    - a gated load of a register is the selection of its value or the
-      alternative, and a gated store stores the selection of the value or what
-      the register holds on that trip of the loops around the store. *)
+    Each gated access becomes one that is not:
+    - of memory, at the address [where gate address slot], with [slot] a buffer
+      of its own in the frame, which a load finds its alternative in;
+    - of a register, a load is the selection of its value or the alternative,
+      and a store stores the selection of the value or what the register holds
+      on that trip of the loops around the store. *)

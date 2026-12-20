@@ -164,10 +164,6 @@ let rec file_of set u =
   | Op.Call, None -> file_of set (List.hd (src_without_body u))
   | _ -> set.general
 
-let address set (ctx : Isa.linear_ctx) row srcs =
-  let reg = Isa.vreg (ctx.vregs ()) Dtype.Uint64 set.general in
-  ins ~regs:[ reg ] Dtype.Uint64 row srcs
-
 (* The node that the label of a loop's start is of, as the range's own is that
    of the exit. *)
 let trips range = v Op.Noop ~src:[ range ]
@@ -202,23 +198,22 @@ let end_loop set u =
 
 let before_allocation set ctx u =
   let alone u = Some (u, [ u ]) in
-  let with_registers u = Some (Isa.with_registers ctx (file_of set) u) in
   match set.row_of u with
   | Some _ when set.is_read_in_place u -> Some (u, [])
-  | Some _ -> with_registers u
-  | None when Isa.is_copy u -> with_registers u
+  | Some _ -> Some (Isa.listed u)
+  | None when Isa.is_copy u -> Some (Isa.listed u)
   | None -> (
       match op u with
       | Op.Buffer when not (Selection.is_register u) ->
           let bytes = Selection.lanes u * Dtype.itemsize (dtype u) in
           let at = set.in_frame (set.reserve ctx bytes) in
-          alone (address set ctx set.frame_address at)
+          alone (ins Dtype.Uint64 set.frame_address at)
       | Op.Binary ->
-          let pointer = address set ctx set.table_address [ u ] in
+          let pointer = ins Dtype.Uint64 set.table_address [ u ] in
           Some (pointer, [ u; pointer ])
       | Op.Range -> Some (start_loop set ctx u)
       | Op.End when is Op.After (nth u 1) -> Some (end_loop set u)
-      | Op.Backedge -> with_registers (nth u 2)
+      | Op.Backedge -> Some (Isa.listed (nth u 2))
       | _ -> None)
 
 let writes set u : Isa.writes =
@@ -332,6 +327,34 @@ let operations =
       Where;
       Mulacc;
     ]
+
+let isa ~machine ~reads_lanes ~selection ?(allocated = fun _ -> None)
+    ?(from_memory = fun _ _ _ -> None) ~assign_spill_slot ~spill ~fill ~framed
+    ~assemble set =
+  let jump sink c place = (selection sink).jump ~holds:false c place in
+  let after u =
+    match allocated u with
+    | Some _ as lines -> lines
+    | None -> after_allocation set u
+  in
+  Isa.with_branches ~jump
+    {
+      isel_matcher = (fun sink -> isel_matcher (selection sink));
+      reads_lanes;
+      pre_regalloc_matcher = each (before_allocation set);
+      choices = file_of set;
+      writes = writes set;
+      assign_spill_slot;
+      spill;
+      fill;
+      from_memory;
+      insert_linearized = framed;
+      post_regalloc_matcher = each (fun _ -> after);
+      asm =
+        (fun _ lines ->
+          assemble (Ops.src lines)
+          |> Rig_elf.of_code ~machine ~symbol:Compiled_text.symbol);
+    }
 
 let renderer ~name ~registers ~extra_matcher ~fma ~isa ~print target =
   (* What a kernel follows, in place of a compiler's name. The encoder is in the

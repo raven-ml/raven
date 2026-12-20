@@ -2202,26 +2202,12 @@ module Make () : S = struct
   let em_riscv = 243 (* ELF's number of the machine *)
 
   let isa cpu =
-    let set = set cpu and selection = selection cpu in
-    Isa.with_branches
-      ~jump:(selection.jump ~holds:false)
-      {
-        Isa.pre_isel_matcher = Isa.pre_isel_matcher;
-        isel_matcher = Fun.const (Lines.isel_matcher selection);
-        reads_lanes = false;
-        pre_regalloc_matcher = Lines.(each (before_allocation set));
-        writes = Lines.writes set;
-        assign_spill_slot = assign_spill_slot cpu;
-        spill = spill cpu;
-        fill = fill cpu;
-        from_slot = (fun _ _ -> None);
-        insert_linearized = framed cpu;
-        post_regalloc_matcher = Lines.(each (fun _ -> after_allocation set));
-        asm =
-          (fun _ lines ->
-            assemble (listing (Ops.src lines))
-            |> Rig_elf.of_code ~machine:em_riscv ~symbol:Compiled_text.symbol);
-      }
+    Lines.isa ~machine:em_riscv ~reads_lanes:false
+      ~selection:(Fun.const (selection cpu))
+      ~assign_spill_slot:(assign_spill_slot cpu) ~spill:(spill cpu)
+      ~fill:(fill cpu) ~framed:(framed cpu)
+      ~assemble:(fun lines -> assemble (listing lines))
+      (set cpu)
 
   let renderer (target : Helpers.Target.t) =
     let arch = Cpu_arch.of_string target.arch in

@@ -29,8 +29,7 @@ val first_vector : int
 
 val isa : machine -> Isa.t
 (** [isa m] is the instruction set on the machine [m]. It selects the integer
-    and float arithmetic of kernels, encodes nothing, and takes
-    {!Isa.pre_isel_matcher}. *)
+    and float arithmetic of kernels, and encodes nothing. *)
 
 val renderer : ?wrap:(Isa.t -> Isa.t) -> machine -> Renderer.t
 (** [renderer ~wrap m] is a renderer of the instruction set [wrap (isa m)]

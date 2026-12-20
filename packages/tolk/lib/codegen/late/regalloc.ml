@@ -139,18 +139,18 @@ let loops nodes =
       end)
     nodes
 
-let read_lines nodes =
+let read_lines (isa : Isa.t) nodes =
   let nodes = Array.of_list nodes in
-  let registers = Tbl.create 64 in
-  let define i (name, choices) =
+  let registers = Tbl.create 64 and count = ref 0 in
+  let define i { Isa.name; choices } =
     let r =
-      match Tbl.find_opt registers name with
+      match Option.bind name (Tbl.find_opt registers) with
       | Some r -> r
       | None ->
           let none = Lines.empty in
           let r =
             {
-              id = Tbl.length registers;
+              id = !count;
               choices;
               merged = None;
               reads = none;
@@ -162,7 +162,8 @@ let read_lines nodes =
               slot = None;
             }
           in
-          Tbl.replace registers name r;
+          incr count;
+          Option.iter (fun name -> Tbl.replace registers name r) name;
           r
     in
     r.writes <- Lines.add i r.writes;
@@ -172,7 +173,7 @@ let read_lines nodes =
   let defs =
     Array.mapi
       (fun i u ->
-        if runs u then List.map (define i) (Isa.register_choices u) else [])
+        if runs u then List.map (define i) (Isa.defined isa u) else [])
       nodes
   in
   let read i s =
@@ -388,6 +389,12 @@ type allocated = {
       (* the one read from its slot, and which operand it is *)
 }
 
+(* The instruction [u] with its operand [k], the register [r], read from the
+   slot that [r] is spilled to. *)
+let from_slot (isa : Isa.t) u (r, k) =
+  let fill slot = isa.fill slot (List.hd r.choices) in
+  Option.bind r.slot (fun slot -> isa.from_memory u k (fill slot))
+
 let scan (isa : Isa.t) ctx lines =
   let n = Array.length lines in
   let result =
@@ -467,7 +474,7 @@ let scan (isa : Isa.t) ctx lines =
       match List.filter_map Fun.id (List.mapi is_it roots) with
       | [ k ]
         when Option.is_none now.in_slot
-             && Option.is_some (isa.from_slot l.node k)
+             && Option.is_some (from_slot isa l.node (r, k))
              && List.for_all (fun p -> until i p <= again) choices ->
           Some (r, k)
       | _ -> None
@@ -568,7 +575,7 @@ let scan (isa : Isa.t) ctx lines =
 (* Rewriting *)
 
 let allocate (isa : Isa.t) ctx nodes =
-  let lines = read_lines nodes in
+  let lines = read_lines isa nodes in
   find_lives lines;
   let lines = merge_copies isa lines in
   (* again, since a copy that is gone reads nothing *)
@@ -593,7 +600,6 @@ let allocate (isa : Isa.t) ctx nodes =
       | _ -> replace u ~src:(body u :: operands)
     in
     let slot r = Option.get r.slot in
-    let from_slot u (r, k) = Option.get (isa.from_slot u k) (slot r) in
     let fills = List.map (fun (r, p) -> isa.fill (slot r) p) filled in
     let spill r = Option.map (fun slot -> isa.spill slot (real r)) r.slot in
     let is_call = is Op.Call u in
@@ -601,7 +607,10 @@ let allocate (isa : Isa.t) ctx nodes =
       Some (List.hd (src_without_body u), [ l.node ])
     else
       let u = if is_call then on_registers u else u in
-      let u = Option.fold in_slot ~none:u ~some:(from_slot u) in
+      let u =
+        Option.fold in_slot ~none:u ~some:(fun r ->
+            Option.get (from_slot isa u r))
+      in
       Some (u, fills @ (u :: List.filter_map spill (defs l)))
   in
   Linearizer.rewrite_lines rewrite nodes

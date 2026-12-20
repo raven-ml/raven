@@ -387,7 +387,9 @@ let runs_the_same name machine =
 (* The most registers in use at a line, of each file. One is in use from the
    first line that writes it to the last that reads or writes it, and to the end
    of each loop that does and starts after the first. *)
-let pressure lines =
+let pressure isa lines =
+  let registers u = Isa.defined isa u in
+  let name (d : Isa.defined) = d.name in
   let lines = Array.of_list lines in
   let n = Array.length lines in
   let opens = Ops.Tbl.create 8 and loops = ref [] in
@@ -410,12 +412,13 @@ let pressure lines =
           if not (Isa.is_label u) then List.iter (close i) (Ops.src u);
           List.iter (mention i)
             (List.filter_map Isa.vdef (Ops.src_without_body u));
-          List.iter (fun (r, _) -> mention i r) (Isa.register_choices u)
+          List.iter (mention i) (List.filter_map name (registers u))
       | _ -> ())
     lines;
   let is_vector r =
-    let of_ u = List.assq_opt r (Isa.register_choices u) in
-    let choices = Option.get (Array.find_map of_ lines) in
+    let is_r d = name d = Some r in
+    let of_ u = List.find_opt is_r (registers u) in
+    let { Isa.choices; _ } = Option.get (Array.find_map of_ lines) in
     (Ops.param_arg_of (List.hd choices)).slot >= Toy.first_vector
   in
   let used = Array.make n 0 and used_vectors = Array.make n 0 in
@@ -438,7 +441,7 @@ let fits =
   prop "a list whose registers fit the files spills none" ~count:400 free_nests
     (fun nest ->
       let before, _ = Allocation.allocate (Toy.isa many) (list_of many nest) in
-      let machine = pressure before in
+      let machine = pressure (Toy.isa many) before in
       assume (machine.general <= 30 && machine.vector <= 32);
       cover ~share:0.1 "more values than a file of 4" (machine.general > 4);
       let after = allocated machine (list_of machine nest) in

@@ -184,7 +184,7 @@ let before_allocation m ctx u =
   | Op.Call when is_compare u -> Some (u, [])
   (* A branch puts its jump in the list. *)
   | Op.Call when name u = "jge" -> Some (u, [])
-  | Op.Call -> Some (Isa.with_registers ctx (choices m) u)
+  | Op.Call -> Some (Isa.listed u)
   | Op.Range -> Some (start_loop m ctx u)
   | Op.End when is Op.After (Ops.nth u 1) -> Some (end_loop u)
   | _ -> None
@@ -219,15 +219,18 @@ let fill slot r = Ops.ins ~regs:[ r ] (offset slot) "fill" []
    has in place of the register. *)
 let in_slot = "@"
 
-let from_slot u k =
+let from_memory u k load =
   let name, lanes = name_and_lanes u and regs = Isa.regs u in
   let before = List.take (k - 1) (operands u) in
-  if not (List.mem name [ "ADD"; "MUL" ] && k = List.length (operands u)) then
-    None
-  else
+  if
+    fst (name_and_lanes load) = "fill"
+    && List.mem name [ "ADD"; "MUL" ]
+    && k = List.length (operands u)
+  then
     let code = Printf.sprintf "%s%s.%d" name in_slot lanes in
-    let srcs slot = before @ [ offset slot ] in
-    Some (fun s -> Ops.ins ~dtype:(Ops.dtype u) ~regs (first u) code (srcs s))
+    let srcs = before @ [ first load ] in
+    Some (Ops.ins ~dtype:(Ops.dtype u) ~regs (first u) code srcs)
+  else None
 
 let assign_spill_slot (ctx : Isa.linear_ctx) r =
   let is_vector = (Ops.param_arg_of r).slot >= first_vector in
@@ -238,24 +241,24 @@ let assign_spill_slot (ctx : Isa.linear_ctx) r =
 let in_frame (ctx : Isa.linear_ctx) lines =
   Ops.ins ~dtype:Void (offset ctx.stack_size) "enter" [] :: lines
 
-let jump c place =
+let jump _ c place =
   Ops.ins ~dtype:Void place "jge" [ cmp c (Ops.bool ~dtype:Bool false) ]
 
 let isa m : Isa.t =
   Isa.with_branches ~jump
     {
-      pre_isel_matcher = Isa.pre_isel_matcher;
       isel_matcher =
         (fun _ ->
           Ops.Pattern_matcher.(
             v (fun () -> [ rule any (fun b -> isel m (b "u")) ])));
       reads_lanes = false;
       pre_regalloc_matcher = each (before_allocation m);
+      choices = choices m;
       writes;
       assign_spill_slot;
       spill;
       fill;
-      from_slot;
+      from_memory;
       insert_linearized = in_frame;
       post_regalloc_matcher = each after_allocation;
       asm = (fun _ _ -> "");
@@ -453,7 +456,12 @@ let step st ~allocated u =
       None
   | _ ->
       let results = compute st u (name u) (values u) in
-      let written = List.map fst (Isa.register_choices u) in
+      (* A result that no line can read is in no register. *)
+      let written =
+        List.map
+          (fun (d : Isa.defined) -> d.name)
+          (Isa.defined (isa { general = 1; vector = 1 }) u)
+      in
       if allocated then begin
         if Isa.is_over_first (writes u) && Isa.rdef (first u) != Isa.rdef u then
           wrong "%s does not write over its first operand" (name u);
@@ -468,7 +476,8 @@ let step st ~allocated u =
         in
         if is_shared then wrong "%s writes over an operand" (name u)
       end;
-      List.iter2 (Tbl.replace st.registers) written results;
+      let write r x = Option.iter (fun r -> Tbl.replace st.registers r x) r in
+      List.iter2 write written results;
       None
 
 let run ?(inputs = []) lines =

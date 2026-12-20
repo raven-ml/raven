@@ -1840,25 +1840,10 @@ module Make () : S = struct
   let em_aarch64 = 183 (* ELF's number of the machine *)
 
   let isa =
-    Isa.with_branches
-      ~jump:(selection.jump ~holds:false)
-      {
-        Isa.pre_isel_matcher = Isa.pre_isel_matcher;
-        isel_matcher = Fun.const (Lines.isel_matcher selection);
-        reads_lanes = true;
-        pre_regalloc_matcher = Lines.(each (before_allocation set));
-        writes = Lines.writes set;
-        assign_spill_slot;
-        spill;
-        fill;
-        from_slot = (fun _ _ -> None);
-        insert_linearized = framed;
-        post_regalloc_matcher = Lines.(each (fun _ -> after_allocation set));
-        asm =
-          (fun _ lines ->
-            assemble (listing (Ops.src lines))
-            |> Rig_elf.of_code ~machine:em_aarch64 ~symbol:Compiled_text.symbol);
-      }
+    Lines.isa ~machine:em_aarch64 ~reads_lanes:true
+      ~selection:(Fun.const selection) ~assign_spill_slot ~spill ~fill ~framed
+      ~assemble:(fun lines -> assemble (listing lines))
+      set
 
   let renderer (target : Helpers.Target.t) =
     let cpu = Cpu_arch.of_string target.arch in

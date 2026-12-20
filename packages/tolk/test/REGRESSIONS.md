@@ -1276,7 +1276,7 @@ The suite is `Tolk.Isa` (`renderer/isa/`), on the toy instruction set of
 | Source | Behaviour | Outcome |
 |---|---|---|
 | tinygrad: `renderer/x86.py` `vdef`, `rdef`, `regs`, `register_choices`, `LinearContext` (no test) | the registers a line defines, and those that hold a value | `Tolk.Isa › registers`, `Tolk.Isa › instructions` (every test) |
-| tinygrad: `renderer/x86.py` `alloc_vregs` (no test) | the registers a selected instruction is given, and the compare before its reader | `Tolk.Isa › with_registers` (every test) |
+| tinygrad: `renderer/x86.py` `alloc_vregs` (no test) | the registers a selected instruction is given, and the compare before its reader | `Tolk.Isa › a ready line` (every test) |
 | tinygrad: `renderer/x86.py` `pre_isel_matcher`, `gated_load`, `gated_store` (no test) | gated accesses and register buffers before selection | changed (D541): `Tolk.Isa › readies a kernel` (every test) |
 | tinygrad: `null/test_isel.py::TestIselX86::test_register_store_is_effect` | a sum, which stores into a register, compiles | `Tolk.Isa › readies a kernel`, its sums of products |
 | tinygrad: `null/test_isel.py::TestIselX86`, its other 5 tests | the x86 instructions selected | §X86 |

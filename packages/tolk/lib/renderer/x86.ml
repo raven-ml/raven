@@ -1875,7 +1875,21 @@ module Make () : S = struct
     let compare, condition = flags c in
     jump_if (if holds then condition else opposite condition) place compare
 
-  let selection ~is_settled =
+  (* The selection of the kernel [sink]. Each store and call of [sink] that may
+     write what a settled address [at] reaches comes before it, so what is there
+     changes no more. *)
+  let selection sink =
+    let writers = lazy (Uniform.writers (Ops.toposort ~calls:Skip sink)) in
+    let is_settled at =
+      let reached = Uniform.storages at in
+      let comes_before w =
+        Ops.Nodes.mem w (Ops.backward_slice ~calls:Skip at)
+      in
+      let is_written_before b =
+        List.for_all comes_before (Ops.Tbl.listed (Lazy.force writers) b)
+      in
+      reached <> [] && List.for_all is_written_before reached
+    in
     {
       Lines.name = "X86";
       rows = by_name;
@@ -1895,22 +1909,6 @@ module Make () : S = struct
       address = rax;
       written = (rdx :: caller) @ List.map number vector_file;
     }
-
-  (* Each store and call of [sink] that may write what a settled address [at]
-     reaches comes before it, so what is there changes no more. *)
-  let isel_matcher sink =
-    let writers = lazy (Uniform.writers (Ops.toposort ~calls:Skip sink)) in
-    let is_settled at =
-      let reached = Uniform.storages at in
-      let comes_before w =
-        Ops.Nodes.mem w (Ops.backward_slice ~calls:Skip at)
-      in
-      let is_written_before b =
-        List.for_all comes_before (Ops.Tbl.listed (Lazy.force writers) b)
-      in
-      reached <> [] && List.for_all is_written_before reached
-    in
-    Lines.isel_matcher (selection ~is_settled)
 
   (* Lists *)
 
@@ -1976,10 +1974,10 @@ module Make () : S = struct
   (* [setcc] writes a byte of a register and waits for whoever wrote the rest,
      the trip before in a loop: the register is cleared first. The compare,
      which may read it, is a line above, and [mov] sets no flag. *)
-  let after_allocation u =
+  let allocated u =
     if is_set u then
       Some (u, [ ins ~regs:[ Isa.rdef u ] Dtype.Uint32 mov_imm32 [ zero ]; u ])
-    else Lines.after_allocation set u
+    else None
 
   (* The frame
 
@@ -1998,10 +1996,12 @@ module Make () : S = struct
 
   (* A row's operands start with the register it defines, which its sources
      leave out unless it is tied. *)
-  let from_slot u k =
-    match row_of u with
-    | Some ({ code = { reads = Some { commutes; _ }; _ }; _ } as row) ->
-        let defined = if Isa.regs u = [] || row.tied then 0 else 1 in
+  let from_memory u k load =
+    match (row_of u, row_of load) with
+    | ( Some ({ code = { reads = Some { bits; commutes }; _ }; _ } as row),
+        Some { operands = [ _; M filled ]; _ } )
+      when bits <= filled ->
+        let defined = if dtype u = Dtype.Void || row.tied then 0 else 1 in
         let m =
           Option.get (List.find_index is_replaced row.operands) - defined
         in
@@ -2009,9 +2009,10 @@ module Make () : S = struct
           let others =
             List.filteri (fun i _ -> i <> k) (Ops.src_without_body u)
           in
-          let srcs at = List.take m others @ in_frame at @ List.drop m others in
+          let at = Ops.src_without_body load in
+          let srcs = List.take m others @ at @ List.drop m others in
           let form = Option.get (on_memory row) in
-          Some (fun at -> ins ~regs:(Isa.regs u) (dtype u) form (srcs at))
+          Some (ins ~regs:(Isa.regs u) (dtype u) form srcs)
         else None
     | _ -> None
 
@@ -2093,24 +2094,10 @@ module Make () : S = struct
   let em_x86_64 = 62 (* ELF's number of the machine *)
 
   let isa =
-    Isa.with_branches ~jump:(jump ~holds:false)
-      {
-        Isa.pre_isel_matcher = Isa.pre_isel_matcher;
-        isel_matcher;
-        reads_lanes = false;
-        pre_regalloc_matcher = Lines.(each (before_allocation set));
-        writes = Lines.writes set;
-        assign_spill_slot;
-        spill;
-        fill;
-        from_slot;
-        insert_linearized = framed;
-        post_regalloc_matcher = Lines.each (fun _ -> after_allocation);
-        asm =
-          (fun _ lines ->
-            assemble (listing (Ops.src lines))
-            |> Rig_elf.of_code ~machine:em_x86_64 ~symbol:Compiled_text.symbol);
-      }
+    Lines.isa ~machine:em_x86_64 ~reads_lanes:false ~selection ~allocated
+      ~from_memory ~assign_spill_slot ~spill ~fill ~framed
+      ~assemble:(fun lines -> assemble (listing lines))
+      set
 
   (* The features that the rows need are x86-64-v3's. *)
   let check_target arch =

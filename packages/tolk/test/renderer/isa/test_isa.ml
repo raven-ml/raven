@@ -4,7 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 (* Tests of Tolk.Isa: the registers and instructions every instruction set
-   shares, and the kernels its pre_isel_matcher readies, run in a toy one. *)
+   shares, and the kernels it readies, run in a toy one. *)
 
 open Windtrap
 open Tolk
@@ -25,7 +25,12 @@ let buffer ?(slot = -5) ?(n = 1) dt =
 let register = option Uops.uop
 
 (* The register a line defines, whatever its choices. *)
-let defined u = Option.map fst (List.nth_opt (Isa.register_choices u) 0)
+let isa = Toy.isa { general = 4; vector = 2 }
+
+let registers_of u =
+  List.map (fun (d : Isa.defined) -> (d.name, d.choices)) (Isa.defined isa u)
+
+let defined u = Option.bind (List.nth_opt (registers_of u) 0) fst
 
 let registers =
   group "registers"
@@ -38,7 +43,7 @@ let registers =
           equal
             (list (list Uops.uop))
             [ choices ]
-            (List.map snd (Isa.register_choices u)));
+            (List.map snd (registers_of u)));
       test "an instruction may define several, its value's first" (fun () ->
           let regs =
             [
@@ -49,16 +54,12 @@ let registers =
           let u = Ops.ins ~regs (made (-3)) "div" [ made (-4) ] in
           equal (list Uops.uop) regs (Isa.regs u);
           equal register (defined u) (Isa.vdef u);
-          let second = List.nth (Isa.register_choices u) 1 in
+          let second = List.nth (registers_of u) 1 in
           equal (list Uops.uop) [ Isa.reg 2 ] (snd second));
-      test "an instruction given none defines none, whatever it returns"
-        (fun () ->
-          let defines_none u =
-            equal (list Uops.uop) [] (Isa.regs u);
-            equal register None (Isa.vdef u)
-          in
-          defines_none (Ops.ins (i32 1) "imm" []);
-          defines_none (Ops.ins ~dtype:Void (made (-1)) "cmp" [ i32 1 ]));
+      test "an instruction that states none has none by name" (fun () ->
+          equal (list Uops.uop) [] (Isa.regs (Ops.ins (i32 1) "imm" []));
+          let cmp = Ops.ins ~dtype:Void (made (-1)) "cmp" [ i32 1 ] in
+          equal (list Uops.uop) [] (Isa.regs cmp));
       test "two registers are one by their slot and type" (fun () ->
           let name slot dt = Isa.vdef (made ~dt slot) in
           equal register (name (-1) Int32)
@@ -78,9 +79,9 @@ let registers =
           equal Uops.uop r (Isa.rdef u);
           equal Uops.uop r (Isa.rdef (Ops.cast r Float32));
           equal
-            (list (pair Uops.uop (list Uops.uop)))
-            [ (r, [ r ]) ]
-            (Isa.register_choices u));
+            (list (pair register (list Uops.uop)))
+            [ (Some r, [ r ]) ]
+            (registers_of u));
       test "a physical register on a line of its own is defined there"
         (fun () ->
           let r = Isa.reg 3 in
@@ -136,54 +137,43 @@ let instructions =
           less int ~than:0 ((Isa.linear_ctx []).vregs ()));
     ]
 
-(* Instructions given registers *)
+(* Ready lines *)
 
-let with_registers u =
-  let ctx = Isa.linear_ctx [ made (-1); made (-2) ] in
-  Isa.with_registers ctx (fun _ -> choices) u
-
-let taken u = List.map snd (Isa.register_choices u)
-
-let given =
-  group "with_registers"
+let ready =
+  group "a ready line"
     [
-      test "a value without a register takes one of those given" (fun () ->
-          let u, lines =
-            with_registers (Ops.ins ~dtype:Float32 (made (-1)) "CAST" [ i32 3 ])
-          in
-          equal (list Uops.uop) [ u ] lines;
-          equal (list (list Uops.uop)) [ choices ] (taken u);
-          equal Dtypes.dtype Float32 (Ops.dtype u);
-          equal (option string) (Some "CAST") (Isa.code u);
-          equal (list Uops.uop) [ made (-1); i32 3 ] (Ops.src_without_body u));
-      test "one_of states the registers it takes, each its own" (fun () ->
+      test "an instruction that states no register takes the set's choices"
+        (fun () ->
+          let u = Ops.ins ~dtype:Int32 (made (-1)) "CAST" [ i32 3 ] in
+          equal
+            (list (pair register (list Uops.uop)))
+            [ (Some u, choices) ]
+            (registers_of u);
+          equal register (Some u) (Isa.vdef u);
+          equal register (Some u) (Isa.vdef (Ops.after u [ made (-2) ])));
+      test "one_of states the registers it takes, the first its value's"
+        (fun () ->
           let one = [ Isa.reg 0 ] and two = [ Isa.reg 2 ] in
           let regs = [ Isa.one_of one; Isa.one_of two ] in
-          let u, _ = with_registers (Ops.ins ~regs (made (-1)) "div" []) in
-          equal (list (list Uops.uop)) [ one; two ] (taken u);
-          match Isa.register_choices u with
-          | [ (r0, _); (r1, _) ] -> not_equal Uops.uop r0 r1
-          | _ -> fail "two registers");
-      test "a register an instruction has is kept" (fun () ->
+          let u = Ops.ins ~regs (made (-1)) "div" [] in
           equal
-            (pair Uops.uop (list Uops.uop))
-            (made (-1), [ made (-1) ])
-            (with_registers (made (-1))));
-      test "an instruction that returns nothing is given none" (fun () ->
+            (list (pair register (list Uops.uop)))
+            [ (Some u, one); (None, two) ]
+            (registers_of u));
+      test "an instruction that returns nothing defines none" (fun () ->
           let u = Ops.ins ~dtype:Void (made (-1)) "st" [ made (-2) ] in
-          equal (pair Uops.uop (list Uops.uop)) (u, [ u ]) (with_registers u));
+          equal (list (pair register (list Uops.uop))) [] (registers_of u);
+          equal (pair Uops.uop (list Uops.uop)) (u, [ u ]) (Isa.listed u));
       test "the compare an instruction reads is the line before it" (fun () ->
           let flags = Ops.ins ~dtype:Void (made (-1)) "cmp" [ made (-2) ] in
-          let u, lines =
-            with_registers (Ops.ins (made (-1)) "sel" [ made (-2); flags ])
-          in
-          equal (list Uops.uop) [ flags; u ] lines);
+          let u = Ops.ins (made (-1)) "sel" [ made (-2); flags ] in
+          equal (pair Uops.uop (list Uops.uop)) (u, [ flags; u ]) (Isa.listed u));
       test "a jump has no line before it" (fun () ->
           let start = Isa.label (Ops.range (Int 2) [ 0 ]) in
           let back = Ops.ins ~dtype:Void start "jmp" [] in
           equal
             (pair Uops.uop (list Uops.uop))
-            (back, [ back ]) (with_registers back));
+            (back, [ back ]) (Isa.listed back));
     ]
 
 (* Kernels
@@ -324,10 +314,7 @@ let placed k =
       decr n;
       !n
   in
-  Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:slots
-    (Isa.place_register_buffers slots k)
-    (Before_sources Isa.pre_isel_matcher)
-  |> Ops.toposort ~calls:Skip
+  Isa.ready slots k |> Ops.toposort ~calls:Skip
   |> List.filter (Ops.is Op.Buffer)
   |> List.map (fun u -> (Option.get (Ops.addrspace u), Shape.max_numel u))
   |> List.sort compare
@@ -370,4 +357,4 @@ let readied =
             buffers "storage" [ (Local, 2) ] passed_registers);
       ])
 
-let () = exit (run "Tolk.Isa" [ registers; instructions; given; readied ])
+let () = exit (run "Tolk.Isa" [ registers; instructions; ready; readied ])

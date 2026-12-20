@@ -25,10 +25,10 @@
 val allocate : Isa.t -> Isa.linear_ctx -> Ops.t list -> Ops.t list
 (** [allocate isa ctx lines] is the {{!Isa.lists}ready list} [lines], each
     register an instruction writes or reads replaced by a physical one of its
-    {{!Isa.register_choices}choices}, with the instructions that store registers
-    in the frame ({!Isa.t.spill}, {!Isa.t.fill}) among them. An instruction may
-    read one operand from its slot in place of a register, where the machine has
-    a form for it ({!Isa.t.from_slot}). A {!Op.Noop} stands for each copy whose
+    {{!Isa.defined}choices}, with the instructions that store registers in the
+    frame ({!Isa.t.spill}, {!Isa.t.fill}) among them. An instruction may read
+    one operand from its slot in place of a register, where the machine has a
+    form for it ({!Isa.t.from_memory}). A {!Op.Noop} stands for each copy whose
     registers became one. The frame's size in [ctx] grows by the slots
     ({!Isa.t.assign_spill_slot}).
 
