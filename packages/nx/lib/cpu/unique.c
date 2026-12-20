@@ -92,6 +92,11 @@
 #define FEW 16
 #define PART_ROWS 4096
 
+/* The rows a block's pass takes between looks at whether its answer is
+   known: once a block passes its cap, or its keys' span the direct limit,
+   every block stops. */
+#define LOOK_ROWS 4096
+
 /* What a row takes, in bytes one core copies in its time (cpu.h, Calls and
    jobs): its key's hash, a probe and its id, ROW_COST, and WORD_COST a word
    of key. On one thread, rows of one word took 59 bytes at 1000 rows of 100
@@ -119,9 +124,9 @@ typedef struct {
   int64_t n, w, s0, s1;
   int64_t *ids;
   int blocks, pb, failed, many;
-  int direct;
+  int direct, wide; /* by a direct table; a span past the limit */
   uint64_t lo[DIRECT_WORDS], radix[DIRECT_WORDS];
-  int64_t values;
+  int64_t values, limit; /* a direct table's values, and the most */
   groups *g;        /* each block's, then each partition's */
   uint16_t *part;   /* each row's partition */
   int64_t *at;      /* each block's rows' place in moved, a partition each */
@@ -440,18 +445,24 @@ static int number_rows(const numbering *u, groups *g, int64_t lo, int64_t hi) {
   return e;
 }
 
+/* Whether a pass's answer is known, at [flag]. */
+static int known(int *flag) {
+  return __atomic_load_n(flag, __ATOMIC_RELAXED);
+}
+
 /* Numbers each block's rows, up to its cap: where one passes it, the keys
-   are many. */
+   are many, and every block stops. */
 static void block_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   numbering *u = ctx;
-  for (int64_t b = lo; b < hi; b++) {
+  for (int64_t b = lo; b < hi && !known(&u->many); b++) {
     int64_t r0, r1;
     rows_of(u, b, &r0, &r1);
     groups *g = &u->g[b];
     int e = start(g, (int)u->w, 0, u->direct ? u->values : 0, 0);
     g->cap = (r1 - r0) / FEW + FIRST_ROOM;
-    if (!e) e = number_rows(u, g, r0, r1);
+    for (int64_t i = r0; !e && i < r1 && !known(&u->many); i += LOOK_ROWS)
+      e = number_rows(u, g, i, i + LOOK_ROWS < r1 ? i + LOOK_ROWS : r1);
     if (e == -2) __atomic_store_n(&u->many, 1, __ATOMIC_RELAXED);
     else if (e) __atomic_store_n(&u->failed, 1, __ATOMIC_RELAXED);
   }
@@ -459,7 +470,9 @@ static void block_units(int64_t lo, int64_t hi, int worker, void *ctx) {
 
 /* Spans */
 
-/* Each block's least and greatest word of each column, at span. */
+/* Each block's least and greatest word of each column, at span; where a
+   block's span of a column passes the limit, the keys take no direct
+   table, and every block stops. */
 static void span_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   numbering *u = ctx;
@@ -471,10 +484,15 @@ static void span_units(int64_t lo, int64_t hi, int worker, void *ctx) {
     for (int64_t j = 0; j < w; j++) {
       const uint64_t *c = u->x + j * u->s1;
       uint64_t least = ~0ull, most = 0;
-      for (int64_t i = r0; i < r1; i++) {
-        uint64_t y = c[i * u->s0];
-        least = y < least ? y : least;
-        most = y > most ? y : most;
+      for (int64_t i0 = r0; i0 < r1 && !known(&u->wide); i0 += LOOK_ROWS) {
+        int64_t i1 = i0 + LOOK_ROWS < r1 ? i0 + LOOK_ROWS : r1;
+        for (int64_t i = i0; i < i1; i++) {
+          uint64_t y = c[i * u->s0];
+          least = y < least ? y : least;
+          most = y > most ? y : most;
+        }
+        if (most - least >= (uint64_t)u->limit)
+          __atomic_store_n(&u->wide, 1, __ATOMIC_RELAXED);
       }
       s[2 * j] = least;
       s[2 * j + 1] = most;
@@ -482,11 +500,12 @@ static void span_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   }
 }
 
-/* Whether the keys take a direct table: their columns' spans multiply to
-   at most [limit] values, written at values with each column's least and
-   radix. */
-static int directly(numbering *u, int64_t limit) {
+/* Whether the keys take a direct table: no block's span passed the limit,
+   and their columns' spans multiply to at most it, written at values with
+   each column's least and radix. */
+static int directly(numbering *u) {
   int64_t w = u->w;
+  if (u->wide) return 0;
   for (int64_t j = 0; j < w; j++) {
     uint64_t least = ~0ull, most = 0;
     for (int b = 0; b < u->blocks; b++) {
@@ -500,10 +519,10 @@ static int directly(numbering *u, int64_t limit) {
   uint64_t values = 1;
   for (int64_t j = w - 1; j >= 0; j--) {
     uint64_t span = u->radix[j];
-    if (span >= (uint64_t)limit) return 0;
+    if (span >= (uint64_t)u->limit) return 0;
     u->radix[j] = values;
     values *= span + 1;
-    if (values > (uint64_t)limit) return 0;
+    if (values > (uint64_t)u->limit) return 0;
   }
   u->values = (int64_t)values;
   return 1;
@@ -736,10 +755,11 @@ static int64_t numbered(numbering *u, int64_t bytes, double cost) {
     u->span = malloc((size_t)(2 * u->w * u->blocks) * sizeof *u->span);
     ok = u->span != NULL;
     if (ok) {
-      nx_cpu_job(u->blocks, bytes, cost / 16, span_units, u);
       int64_t rows = (u->n + u->blocks - 1) / u->blocks;
       int64_t limit = 2 * rows + DIRECT_FEW;
-      u->direct = directly(u, limit < DIRECT_SLOTS ? limit : DIRECT_SLOTS);
+      u->limit = limit < DIRECT_SLOTS ? limit : DIRECT_SLOTS;
+      nx_cpu_job(u->blocks, bytes, cost / 16, span_units, u);
+      u->direct = directly(u);
     }
   }
   if (ok) {
