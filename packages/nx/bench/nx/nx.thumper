@@ -1266,7 +1266,7 @@ index/take-along-grad-bf16-256K-by-64	wall_time	batch=1	n=20	5.006e-02	4.450e-02
 index/take-bit-1M-of-4	alloc_words	exact	102
 index/take-bit-1M-of-4	wall_time	batch=256	n=20	3.052e-05	3.019e-05 3.026e-05 3.027e-05 3.027e-05 3.028e-05 3.028e-05 3.030e-05 3.034e-05 3.042e-05 3.051e-05 3.052e-05 3.053e-05 3.068e-05 3.072e-05 3.074e-05 3.081e-05 3.148e-05 3.441e-05 3.601e-05 3.639e-05
 index/take-bit-rows-512Kx2-of-1K	alloc_words	exact	163
-index/take-bit-rows-512Kx2-of-1K	wall_time	batch=16	n=20	5.107e-04	5.096e-04 5.103e-04 5.104e-04 5.105e-04 5.105e-04 5.105e-04 5.105e-04 5.106e-04 5.106e-04 5.106e-04 5.107e-04 5.108e-04 5.110e-04 5.113e-04 5.116e-04 5.117e-04 5.128e-04 5.175e-04 5.387e-04 5.572e-04
+index/take-bit-rows-512Kx2-of-1K	wall_time	batch=512	n=20	1.818e-05	1.789e-05 1.789e-05 1.793e-05 1.799e-05 1.801e-05 1.801e-05 1.809e-05 1.810e-05 1.814e-05 1.817e-05 1.818e-05 1.820e-05 1.827e-05 1.831e-05 1.845e-05 1.865e-05 1.929e-05 2.060e-05 2.066e-05 2.076e-05
 index/take-bool-1M-of-4	alloc_words	exact	96
 index/take-bool-1M-of-4	wall_time	batch=256	n=20	2.473e-05	2.428e-05 2.429e-05 2.429e-05 2.430e-05 2.431e-05 2.432e-05 2.438e-05 2.442e-05 2.448e-05 2.466e-05 2.481e-05 2.510e-05 2.512e-05 2.512e-05 2.515e-05 2.548e-05 2.561e-05 2.580e-05 2.601e-05 2.889e-05
 index/take-rows-1K-of-8K	alloc_words	exact	172

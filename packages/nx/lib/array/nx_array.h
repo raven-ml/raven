@@ -324,11 +324,11 @@ NX_ARRAY_EXTERN int nx_covers(int n, int rank, const int64_t *shape,
 
 /* Sub-byte elements
 
-   Element p of a dtype of [bits] bits (1 or 4) is bits p·bits to p·bits +
-   bits - 1 of the bytes from [base], LSB first. A store is one
-   compare-and-swap of its byte and a load one relaxed atomic load of it, so
-   threads may load and store elements of one byte at once: no store loses
-   another element's bits, and no load sees an element no store wrote. */
+   Element p of [bits] bits (1, 2 or 4) is bits p·bits to p·bits + bits - 1
+   of the bytes from [base], LSB first. A store is one compare-and-swap of
+   its byte and a load one relaxed atomic load of it, so threads may load
+   and store elements of one byte at once: no store loses another element's
+   bits, and no load sees an element no store wrote. */
 
 static inline uint32_t nx_sub_load(const uint8_t *base, int bits, int64_t p) {
   uint64_t bit = (uint64_t)p * (uint64_t)bits;
@@ -407,15 +407,12 @@ static inline __attribute__((always_inline)) void nx_sub_pack_run(
   }
   uint8_t *b = base + (p + i) / per;
   int64_t whole = (n - i) / per;
-  if (bits == 4)
-    for (int64_t k = 0; k < whole; k++, i += 2)
-      b[k] = (uint8_t)((src[i] & 15) | (src[i + 1] << 4));
-  else
-    for (int64_t k = 0; k < whole; k++, i += 8) {
-      uint8_t x = 0;
-      for (int j = 0; j < 8; j++) x |= (uint8_t)((src[i + j] & 1) << j);
-      b[k] = x;
-    }
+  for (int64_t k = 0; k < whole; k++, i += per) {
+    uint8_t x = 0;
+    for (int j = 0; j < per; j++)
+      x |= (uint8_t)((src[i + j] & mask) << (j * bits));
+    b[k] = x;
+  }
   /* The elements of the last byte, if the run ends inside it. */
   if (i < n) {
     uint8_t m = 0, set = 0;

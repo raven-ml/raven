@@ -296,6 +296,7 @@ static __attribute__((noinline)) void sub_loads(
   int take = si == 1 && sx == 0;
   if (bits == 1 && take) sub_load_run(buf, idx, x, px, m, 1, 0, sa, dim, 1);
   else if (bits == 1) sub_load_run(buf, idx, x, px, m, si, sx, sa, dim, 1);
+  else if (bits == 2) sub_load_run(buf, idx, x, px, m, si, sx, sa, dim, 2);
   else if (take) sub_load_run(buf, idx, x, px, m, 1, 0, sa, dim, 4);
   else sub_load_run(buf, idx, x, px, m, si, sx, sa, dim, 4);
 }
@@ -328,6 +329,7 @@ static void sub_row(const gather *g, int64_t pd, const int64_t *idx,
     else if (table) gather_1_steps(buf, at, t, m, 1, si, 0, 1, dim);
     else sub_loads(buf, at, x, from, m, si, sx, sa, dim, bits);
     if (bits == 1) nx_sub_pack_run(a[0].base, 1, pd + i, buf, m);
+    else if (bits == 2) nx_sub_pack_run(a[0].base, 2, pd + i, buf, m);
     else nx_sub_pack_run(a[0].base, 4, pd + i, buf, m);
   }
 }
@@ -442,6 +444,39 @@ static double target_cost(int dt) { return 2.0 * nx_cpu_width(dt); }
 /* What a scatter's [n] updates take, its call's and each job's share. */
 static double updates_cost(int64_t n) { return (double)n * UPDATE_COST; }
 
+/* A sub-byte gather whose loop's innermost axis is a row the destination
+   and the source hold whole, positions fixed along it, as a take's rows of
+   a table are, moves units of c elements: c the most, a power of two of at
+   most 128 bits, that divides the row and every other step and offset of
+   the two, so that units from 8 bits on lie whole in bytes. The loop [l]
+   and the source's stride [*sa] along the axis count units after, and the
+   two operands' [bits] are a unit's. A bit take of [1024, k] rows at 512K
+   positions took 0.54-2.2 ms element by element for k from 2 to 64, and
+   13-25 us by units (mochi, load 16, 2026-12-20). */
+static void units(nx_array *a, nx_loop *l, int64_t *sa) {
+  int r = l->rank, bits = a[0].bits;
+  if (bits >= 8 || l->step[0][r - 1] != 1 || l->step[1][r - 1] != 0 ||
+      l->step[2][r - 1] != 1)
+    return;
+  int64_t c = 128 / bits;
+  for (;; c /= 2) {
+    int64_t m = l->extent[r - 1] | l->first[0] | l->first[2] | *sa;
+    for (int i = 0; i < r - 1; i++) m |= l->step[0][i] | l->step[2][i];
+    if (c == 1 || m % c == 0) break;
+  }
+  if (c == 1) return;
+  l->extent[r - 1] /= c;
+  l->first[0] /= c;
+  l->first[2] /= c;
+  *sa /= c;
+  for (int i = 0; i < r - 1; i++) {
+    l->step[0][i] /= c;
+    l->step[2][i] /= c;
+  }
+  a[0].bits = a[2].bits = (int)c * bits;
+  l->rank = nx_coalesce_dims(3, r, l->extent, l->step);
+}
+
 value nx_cpu_gather(value vaxis, value vd, value vi, value vx) {
   CAMLparam4(vaxis, vd, vi, vx);
   intnat axis = Long_val(vaxis);
@@ -458,11 +493,6 @@ value nx_cpu_gather(value vaxis, value vd, value vi, value vx) {
      replace the source's one: along them the source steps 0, and its later
      axes are the loop's k - 1 further. */
   int r = a[0].rank, k = ri - rx + 1;
-  int bits = nx_dtype_row_of(dt).bits;
-  gather g = {.a = a,
-              .sa = a[2].dim[rx + axis],
-              .dim = (uint64_t)a[2].dim[axis],
-              .w = bits < 8 ? 0 : bits / 8};
   nx_loop l = {.rank = r, .first = {a[0].offset, a[1].offset, a[2].offset}};
   for (int i = 0; i < r; i++) {
     l.extent[i] = a[1].dim[i];
@@ -473,6 +503,12 @@ value nx_cpu_gather(value vaxis, value vd, value vi, value vx) {
                                   : a[2].dim[rx + i - k + 1];
   }
   l.rank = nx_coalesce_dims(3, r, l.extent, l.step);
+  int64_t sa = a[2].dim[rx + axis];
+  units(a, &l, &sa);
+  gather g = {.a = a,
+              .sa = sa,
+              .dim = (uint64_t)a[2].dim[axis],
+              .w = a[0].bits < 8 ? 0 : a[0].bits / 8};
   int released =
       nx_cpu_release(nx_cpu_loop_cost(3, a, &l, GATHER_COST), 3, a);
   nx_cpu_walk(3, a, &l, GATHER_MOST, GATHER_COST, gather_block, &g);
