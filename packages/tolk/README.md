@@ -81,6 +81,7 @@ the file's own module reads as the file does. Those of code generation, under
 | `Vectors` | operations and transposes computed on vectors of lanes |
 | `Blocks` | a host program's loop in blocks |
 | `Launcher` | a launch as the program of its members' bodies |
+| `Settle` | what each instruction of a listing waits for, from a table of times |
 | `Lowered` | lowered kernels, kept for their next lowering |
 | `Compiled_text` | the text compiled for a program, without what shows its kernel |
 | `Program_key` | a program's key, in memory and on disk |
@@ -95,6 +96,8 @@ And under `lib/renderer/`:
 | `Lines` | the lists of instructions of a set of rows, around allocation and to a listing |
 | `Arm64` | arm64's instructions, their encoding and the renderer that selects them |
 | `Riscv64` | riscv64's instructions, their encoding and the renderer that selects them |
+| `Word` | instructions that are fields of one word, written and read back |
+| `Nvidia` | NVIDIA's instructions, their encoding and the waits between them |
 
 ## Exclusions
 

@@ -1,0 +1,1339 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. ISC License.
+
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+open Listing
+
+let strf = Printf.sprintf
+
+(* Instructions *)
+
+type kind =
+  | Rd of int
+  | R of int * int
+  | Pd
+  | P
+  | B
+  | Constant
+  | Bits of int
+  | Halves
+  | Signed of int
+  | Signs of string
+  | Sum_signs of string
+  | Compare
+  | Special
+  | When
+  | Target
+
+type time =
+  | Alu
+  | Fma
+  | Wide
+  | Half
+  | Half_alu
+  | Half_f32
+  | Product of int
+  | Double
+  | Late
+  | Memory
+  | Commit
+  | Barrier
+  | Jump
+  | Control
+  | Sync
+
+type row = (kind, time) Word.row
+type arg = Register of int | Immediate of int | Label of int
+type line = (kind Word.operand, time Word.code, arg) Listing.line
+
+(* Every word has 16 bytes: the opcode in bits 0 to 8 and where its operands
+   come from in 9 to 11, a guard in 12 to 15, and how it is scheduled from bit
+   105. *)
+let bytes = 16
+
+(* Registers of the three files, then one for the order of copies. *)
+let zero = 255
+let predicate n = 256 + n
+let always = predicate 7
+let convergence n = 264 + n
+let copies = 280
+
+(* The special registers of a thread's place in its block and of its block's in
+   the grid, the first of three each. *)
+let tid = 33
+let ctaid = 37
+
+(* Uses *)
+
+type use = Plain of time | Flag of time | Guard
+
+(* The units that [arg] names as the operand [kind] of an instruction of [time],
+   each with its use. The processor tracks the convergence registers itself. *)
+let units time kind arg =
+  match (kind, arg) with
+  | (R (units, _) | Rd units), Register n when n < zero ->
+      List.init units (fun i -> (n + i, Plain time))
+  | Pd, Register n when n <> always -> [ (n, Flag time) ]
+  | P, Register n when n <> always ->
+      [ (n, if time = Alu then Flag time else Guard) ]
+  | _ -> []
+
+(* Memory is no unit: a thread's accesses are made in their order, on both sides
+   of a barrier too. Its asynchronous copies alone are not, so [commit] writes a
+   unit that the barrier reads. A guarded load may leave its register as it was,
+   and what reads the register then waits for who wrote it, as for the load. *)
+let touches = function
+  | Mark _ | Align _ | Data _ ->
+      { Settle.reads = []; writes = []; closes = true }
+  | Ins ((row : row), args) ->
+      let time = row.code.time in
+      let add (reads, writes) { Word.kind; _ } arg =
+        let units = units time kind arg in
+        match kind with
+        | Rd _ | Pd -> (reads, units @ writes)
+        | _ -> (units @ reads, writes)
+      in
+      let reads, writes = fold_args add ([], []) row args in
+      let order = (copies, Plain time) in
+      let reads = if time = Barrier then order :: reads else reads in
+      let writes = if time = Commit then order :: writes else writes in
+      { reads; writes; closes = time = Jump }
+
+let registers lines =
+  let highest most line =
+    let { Settle.reads; writes; _ } = touches line in
+    let general most (n, _) = if n < zero then max most (n + 1) else most in
+    List.fold_left general most (reads @ writes)
+  in
+  List.fold_left highest 0 lines
+
+(* Times
+
+   The cycles from one instruction to the next that shares a register with it,
+   on Ampere and Ada: NVIDIA's own, by the part of the processor that writes it
+   and the one that reads or writes it next, as Mesa's compiler has them
+   (src/nouveau/compiler/nak/sm80_instr_latencies.rs). [Late], [Memory] and
+   [Commit] take no fixed time. An instruction of float64 takes one where the
+   processor has many units for them and none where it has few, so what waits
+   for it waits for both, as ptxas has it.
+
+   A table has a row for each later use and a column for each earlier writer. A
+   use it lacks has no time. *)
+
+type table = { writers : time list; rows : (use * int list) list }
+
+let register_table rows =
+  let writers =
+    [ Alu; Fma; Wide; Half; Half_alu; Half_f32; Product 8; Product 16; Double ]
+  in
+  { writers; rows }
+
+let flag_table rows = { writers = [ Alu; Fma; Half_alu; Double ]; rows }
+
+(* Mesa has 4 for a [Wide] that adds what another wrote. ptxas leaves 6. *)
+let read_after_write =
+  register_table
+    [
+      (Plain Alu, [ 4; 5; 5; 5; 5; 5; 16; 24; 10 ]);
+      (Plain Fma, [ 5; 4; 4; 5; 5; 5; 16; 24; 10 ]);
+      (Plain Wide, [ 5; 4; 6; 5; 5; 5; 16; 24; 10 ]);
+      (Plain Half, [ 5; 5; 5; 4; 5; 5; 16; 24; 10 ]);
+      (Plain Half_alu, [ 5; 5; 5; 5; 4; 5; 16; 24; 10 ]);
+      (Plain Half_f32, [ 5; 5; 5; 5; 5; 5; 16; 24; 10 ]);
+      (Plain (Product 8), [ 7; 7; 7; 7; 7; 7; 16; 24; 11 ]);
+      (Plain (Product 16), [ 7; 7; 7; 7; 7; 7; 16; 24; 11 ]);
+      (Plain Double, [ 6; 6; 6; 6; 6; 6; 16; 24; 6 ]);
+      (Plain Late, [ 4; 4; 4; 4; 4; 4; 14; 22; 6 ]);
+      (Plain Memory, [ 5; 5; 5; 5; 5; 5; 15; 23; 7 ]);
+    ]
+
+(* Where a guard may keep the earlier writer from writing, what it would have
+   written over is due too, and these are for that. *)
+let write_after_write =
+  register_table
+    [
+      (Plain Alu, [ 1; 1; 1; 1; 1; 1; 12; 20; 6 ]);
+      (Plain Fma, [ 1; 1; 2; 1; 1; 1; 12; 20; 6 ]);
+      (Plain Wide, [ 3; 2; 2; 3; 3; 3; 14; 22; 8 ]);
+      (Plain Half, [ 1; 1; 1; 1; 1; 1; 12; 20; 6 ]);
+      (Plain Half_alu, [ 1; 1; 1; 1; 1; 1; 12; 20; 6 ]);
+      (Plain Half_f32, [ 1; 1; 1; 1; 1; 1; 11; 19; 5 ]);
+      (Plain (Product 8), [ 2; 2; 2; 2; 2; 2; 8; 16; 2 ]);
+      (Plain (Product 16), [ 2; 2; 2; 2; 2; 2; 8; 16; 2 ]);
+      (Plain Double, [ 1; 1; 1; 1; 1; 1; 10; 18; 2 ]);
+      (Plain Late, [ 6; 6; 6; 6; 6; 6; 15; 23; 10 ]);
+      (Plain Memory, [ 6; 6; 6; 6; 6; 6; 15; 23; 10 ]);
+    ]
+
+(* A predicate is read sooner by what computes with it than by a guard. *)
+let flag_read_after_write =
+  flag_table
+    [
+      (Flag Alu, [ 4; 5; 5; 6 ]);
+      (Flag Fma, [ 5; 4; 5; 6 ]);
+      (Guard, [ 13; 13; 13; 14 ]);
+    ]
+
+let flag_write_after_write =
+  flag_table
+    [
+      (Flag Alu, [ 1; 1; 1; 2 ]);
+      (Flag Fma, [ 1; 1; 1; 2 ]);
+      (Flag Half_alu, [ 9; 9; 1; 10 ]);
+      (Flag Double, [ 7; 7; 7; 1 ]);
+      (Flag Late, [ 12; 12; 12; 13 ]);
+    ]
+
+let timed { writers; rows } earlier later =
+  let of_row row = List.assoc_opt earlier (List.combine writers row) in
+  let cycles =
+    match later with
+    | Some later -> Option.bind (List.assoc_opt later rows) of_row
+    | None ->
+        let longest = List.map (fun (_, row) -> of_row row) rows in
+        List.fold_left max None longest
+  in
+  match cycles with
+  | Some cycles -> cycles
+  | None -> invalid_arg "two instructions that share a register have no time"
+
+(* A product over 16 elements reads its sources for longer. After one, another
+   product and what takes no fixed time may write at once. *)
+let write_after_read earlier later =
+  match (earlier, later) with
+  | Plain (Product 16), None -> 7
+  | Plain (Product _), Some (Plain (Product _ | Double | Late | Memory)) -> 1
+  | Plain (Product 16), Some _ -> 7
+  | Plain (Product _), None | (Flag _ | Guard), _ -> 1
+  | Plain _, (None | Some (Plain (Product _ | Late | Memory))) -> 2
+  | Plain _, Some _ -> 1
+
+(* A counter is up this many cycles after the instruction that raises it
+   starts. *)
+let raised = 2
+
+let need dependence earlier later =
+  let after_write time ~register ~flag =
+    let table = match earlier with Flag _ -> flag | _ -> register in
+    let cycles = timed table time later in
+    if time = Double then Settle.Finished (max raised cycles) else Cycles cycles
+  in
+  match (dependence, earlier) with
+  | _, (Plain (Late | Memory | Commit) | Flag (Late | Memory | Commit))
+  | Settle.Write_after_read, (Plain Double | Flag Double) ->
+      Settle.Finished raised
+  | Write_after_read, _ -> Cycles (write_after_read earlier later)
+  | Read_after_write, (Plain time | Flag time) ->
+      after_write time ~register:read_after_write ~flag:flag_read_after_write
+  | Write_after_write, (Plain time | Flag time) ->
+      after_write time ~register:write_after_write ~flag:flag_write_after_write
+  | (Read_after_write | Write_after_write), Guard ->
+      invalid_arg "a guard is written by no instruction"
+
+(* What an instruction takes at least, whatever follows: what ptxas leaves after
+   a barrier and after what may send a thread elsewhere. *)
+let least = function Barrier -> 6 | Jump | Control -> 5 | _ -> 1
+
+(* Words *)
+
+type control = {
+  cycles : int;
+  yields : bool;
+  waits : int list;
+  written : int option;
+  read : int option;
+  kept : int list;
+}
+
+type word = { row : row; args : arg list; control : control }
+type item = At of int | Word of word
+
+let longest_delay = 15
+
+(* Letting another thread run takes 6% off a loop of arithmetic on an RTX 5000
+   Ada. In a delay of these cycles or more it may not: the next word would then
+   start sooner than the delay says. *)
+let no_yield = 12
+
+let delay cycles =
+  {
+    cycles;
+    yields = cycles < no_yield;
+    waits = [];
+    written = None;
+    read = None;
+    kept = [];
+  }
+
+(* Sources kept
+
+   A word that computes reads its registers by three slots, and may keep what it
+   read by each for the next word. A register is read by one word at a time, so
+   a word whose sources are kept starts sooner: a large product of matrices
+   takes a third longer where none is. *)
+
+(* Whether an instruction of the time [later] takes what one of [earlier] kept
+   for it by [slot]. What it does not take stays, and a later word that names
+   the register by that slot reads it, though the register was written in
+   between. These are the pairs between which ptxas keeps a source. *)
+let takes_kept earlier later slot =
+  match (earlier, later) with
+  | (Alu | Fma), (Alu | Fma | Wide) | Half_f32, Half_f32 -> true
+  | Wide, Alu -> slot = 0
+  | Half, Half | Product 16, Product 16 -> slot < 2
+  | _ -> false
+
+let kept line next =
+  match (line, next) with
+  | Ins ((row : row), args), Ins ((after : row), next_args) ->
+      let source sources { Word.kind; _ } arg =
+        match (kind, arg) with
+        | R (units, slot), Register n when n <> zero ->
+            (slot, n, units) :: sources
+        | _ -> sources
+      in
+      let read = fold_args source [] after next_args in
+      let written = List.map fst (touches line).writes in
+      let is_kept ((slot, n, units) as source) =
+        takes_kept row.code.time after.code.time slot
+        && List.mem source read
+        && not (List.exists (fun w -> n <= w && w < n + units) written)
+      in
+      List.filter is_kept (fold_args source [] row args)
+      |> List.map (fun (slot, _, _) -> slot)
+      |> List.sort Int.compare
+  | _ -> []
+
+(* Counters *)
+
+(* A thread has six counters, which it waits for by number. *)
+let counters = List.init 6 Fun.id
+
+(* What a counter is raised until: that a line has written its result, or only
+   that it has read its sources. *)
+type until = Written | Read
+
+(* What one counter is raised for: lines, each with the cycle it starts at, that
+   later ones wait for. *)
+type group = { id : int; until : until; by : (int * int) list }
+
+(* Two groups in one, under the number of the first: those raised for the same
+   that are waited for nearest to each other. [waiter g] is the first line to
+   wait for [g]. Past six groups, some two are raised for the same. *)
+let join_nearest ~waiter groups =
+  let place g = (g.until, waiter g) in
+  let groups = List.sort (fun a b -> compare (place a) (place b)) groups in
+  let distance (a, b) =
+    if a.until = b.until then waiter b - waiter a else max_int
+  in
+  let firsts = List.take (List.length groups - 1) groups in
+  let pairs = List.combine firsts (List.tl groups) in
+  let nearer best pair = if distance pair < distance best then pair else best in
+  let a, b = List.fold_left nearer (List.hd pairs) pairs in
+  let others = List.filter (fun g -> g != a && g != b) groups in
+  (a, b, { a with by = a.by @ b.by } :: others)
+
+(* The groups that each line raises and waits for, by number, at most six at a
+   time. A counter counts, and is down once it is for every line that raised it,
+   so lines share one where more would be up.
+
+   The two groups to join are those waited for nearest to each other, so that
+   little waits for a line it does not need, and raised for the same, so that a
+   wait for sources never waits for a result. *)
+let group waits =
+  let waiters = Hashtbl.create 64 in
+  let await at (w : Settle.wait) =
+    List.iter (fun line -> Hashtbl.replace waiters (line, Written) at) w.written;
+    List.iter (fun line -> Hashtbl.replace waiters (line, Read) at) w.read
+  in
+  List.iteri await waits;
+  let waiter g =
+    let of_line (line, _) = Hashtbl.find waiters (line, g.until) in
+    List.fold_left min max_int (List.map of_line g.by)
+  in
+  let joined = Hashtbl.create 16 in
+  let rec number id =
+    match Hashtbl.find_opt joined id with
+    | Some other -> number other
+    | None -> id
+  in
+  let add (line, now, groups) (w : Settle.wait) =
+    let start = now + w.cycles in
+    let is_due { until; by; _ } =
+      let awaited = if until = Written then w.written else w.read in
+      List.exists (fun (line, _) -> List.mem line awaited) by
+    in
+    let due = List.filter is_due groups in
+    (* A line whose count is not up yet is not waited for. *)
+    let left g =
+      match List.filter (fun (_, at) -> at + raised > start) g.by with
+      | [] -> None
+      | by -> Some { g with by }
+    in
+    let raise_until until id groups =
+      if not (Hashtbl.mem waiters (line, until)) then (groups, None)
+      else
+        let groups = { id; until; by = [ (line, start) ] } :: groups in
+        if List.compare_lengths groups counters <= 0 then (groups, Some id)
+        else
+          let a, b, groups = join_nearest ~waiter groups in
+          Hashtbl.add joined b.id a.id;
+          (groups, Some id)
+    in
+    let groups =
+      List.filter_map (fun g -> if is_due g then left g else Some g) groups
+    in
+    let groups, written = raise_until Written (2 * line) groups in
+    let groups, read = raise_until Read ((2 * line) + 1) groups in
+    let waits = List.map (fun g -> g.id) due in
+    ((line + 1, start, groups), { (delay 1) with waits; written; read })
+  in
+  let _, grouped = List.fold_left_map add (0, 0, []) waits in
+  let numbered c =
+    let one = Option.map number in
+    let waits = List.map number c.waits in
+    { c with waits; written = one c.written; read = one c.read }
+  in
+  List.map numbered grouped
+
+(* Each group takes the lowest counter that is free from its first line to its
+   last wait. *)
+let count waits =
+  let grouped = group waits in
+  let last_wait = Hashtbl.create 64 in
+  let await at c =
+    List.iter (fun id -> Hashtbl.replace last_wait id at) c.waits
+  in
+  List.iteri await grouped;
+  (* [taken] is the counter of each group that is waited for later. *)
+  let add (line, taken) c =
+    let waits = List.map (fun id -> List.assoc id taken) c.waits in
+    let is_taken (id, _) = Hashtbl.find last_wait id > line in
+    let take taken id =
+      if List.mem_assoc id taken then taken
+      else
+        let is_free n = List.for_all (fun (_, counter) -> counter <> n) taken in
+        (id, List.find is_free counters) :: taken
+    in
+    let raised = List.filter_map Fun.id [ c.written; c.read ] in
+    let taken = List.fold_left take (List.filter is_taken taken) raised in
+    let counter = Option.map (fun id -> List.assoc id taken) in
+    ( (line + 1, taken),
+      {
+        c with
+        waits = List.sort_uniq Int.compare waits;
+        written = counter c.written;
+        read = counter c.read;
+      } )
+  in
+  snd (List.fold_left_map add (0, []) grouped)
+
+(* Encoding *)
+
+(* The bits of an argument, and the argument of bits. [distance l] is that of
+   the label [l] from the next instruction, in bytes. *)
+let to_bits row ~distance ({ Word.kind; _ } as operand) arg =
+  let signed v =
+    let bits = Word.width operand in
+    let half = 1 lsl (bits - 1) in
+    if v < -half || v >= half then refuse row (strf "%d has no place" v);
+    v land ((1 lsl bits) - 1)
+  in
+  match (kind, arg) with
+  | (R (units, _) | Rd units), Register n ->
+      let is_run = 0 <= n && n + units <= zero && n mod units = 0 in
+      if is_run || n = zero then n
+      else refuse row (strf "%d does not start its registers" n)
+  | (P | Pd), Register n when n >= predicate 0 && n <= always -> n - predicate 0
+  | B, Register n when n >= convergence 0 && n < copies -> n - convergence 0
+  | Constant, Immediate n ->
+      if n land 3 <> 0 then refuse row (strf "%d is no multiple of 4" n);
+      n
+  | Bits 32, Immediate n when n < 0 -> signed n
+  | Halves, Immediate n ->
+      if n lsr 16 <> 0 then refuse row (strf "%d is no half" n);
+      (n lsl 16) lor n
+  | Signed _, Immediate n -> signed n
+  | Sum_signs letters, Immediate n ->
+      if String.starts_with letters ~prefix:"ab" && n land 3 = 3 then
+        refuse row "its first two sources are both negated";
+      n
+  | (Bits _ | Signs _ | Compare | Special | When), Immediate n -> n
+  | Target, Label l -> signed (distance l asr 2)
+  | _ -> refuse_kind row
+
+let of_bits ~next ({ Word.kind; _ } as operand) bits =
+  let signed =
+    let n = Word.width operand in
+    if bits lsr (n - 1) = 0 then bits else bits - (1 lsl n)
+  in
+  match kind with
+  | R _ | Rd _ -> Register bits
+  | P | Pd -> Register (predicate bits)
+  | B -> Register (convergence bits)
+  | Halves -> Immediate (bits land 0xffff)
+  | Signed _ -> Immediate signed
+  | Constant | Bits _ | Signs _ | Sum_signs _ | Compare | Special | When ->
+      Immediate bits
+  | Target -> Label (next + (4 * signed))
+
+(* The places of a word's control: the cycles to the next word, whether another
+   thread may run in them, the counters it raises until it has written and until
+   it has read, those it waits for, and the slots it keeps. *)
+let first_control = 105
+let cycles_at = (105, 4)
+let yields_at = (109, 1)
+let written_at = (110, 3)
+let read_at = (113, 3)
+let waits_at = (116, 6)
+let kept_at = (122, 3)
+let no_counter = 7
+let slots = [ 0; 1; 2 ]
+
+let reschedule code at c =
+  let put (bit, n) v =
+    if v < 0 || v lsr n <> 0 then
+      invalid_arg (strf "%d has no place in a word's control" v);
+    Word.put code ((8 * at) + bit, n) v
+  in
+  let raised = Option.value ~default:no_counter in
+  let mask = List.fold_left (fun mask n -> mask lor (1 lsl n)) 0 in
+  put cycles_at c.cycles;
+  put yields_at (Bool.to_int c.yields);
+  put written_at (raised c.written);
+  put read_at (raised c.read);
+  put waits_at (mask c.waits);
+  put kept_at (mask c.kept)
+
+let control code at =
+  let get (bit, n) = Word.get code ((8 * at) + bit, n) in
+  let raised place =
+    match get place with n when n = no_counter -> None | n -> Some n
+  in
+  let set all place =
+    let mask = get place in
+    List.filter (fun n -> mask land (1 lsl n) <> 0) all
+  in
+  {
+    cycles = get cycles_at;
+    yields = get yields_at = 1;
+    waits = set counters waits_at;
+    written = raised written_at;
+    read = raised read_at;
+    kept = set slots kept_at;
+  }
+
+let assemble items =
+  let labels = labels () in
+  let place at = function
+    | At l ->
+        Listing.place labels l at;
+        at
+    | Word _ -> at + bytes
+  in
+  let code = Buffer.create (List.fold_left place 0 items) in
+  let add = function
+    | At _ -> ()
+    | Word { row; args; control } ->
+        let next = Buffer.length code + bytes in
+        let distance l = find labels l - next in
+        let operand bits operand arg =
+          to_bits row ~distance operand arg :: bits
+        in
+        let word = Word.write row (List.rev (fold_args operand [] row args)) in
+        reschedule word 0 control;
+        Buffer.add_bytes code word
+  in
+  List.iter add items;
+  Buffer.contents code
+
+let reader rows =
+  let read = Word.reader rows in
+  fun code at ->
+    let word = Bytes.of_string (String.sub code at bytes) in
+    Word.put word (first_control, (8 * bytes) - first_control) 0;
+    let of_row ((row : row), bits) =
+      let args = List.map2 (of_bits ~next:(at + bytes)) row.operands bits in
+      { row; args; control = control code at }
+    in
+    Option.map of_row (read (Bytes.unsafe_to_string word) 0)
+
+(* Printing *)
+
+let comparisons =
+  [
+    "f";
+    "lt";
+    "eq";
+    "le";
+    "gt";
+    "ne";
+    "ge";
+    "num";
+    "nan";
+    "ltu";
+    "equ";
+    "leu";
+    "gtu";
+    "neu";
+    "geu";
+    "t";
+  ]
+
+let specials =
+  [
+    (tid, "tid.x");
+    (tid + 1, "tid.y");
+    (tid + 2, "tid.z");
+    (ctaid, "ctaid.x");
+    (ctaid + 1, "ctaid.y");
+    (ctaid + 2, "ctaid.z");
+  ]
+
+let add_arg b row { Word.kind; _ } arg =
+  let add fmt = Printf.bprintf b fmt in
+  match (kind, arg) with
+  | (R _ | Rd _), Register n -> if n = zero then add "rz" else add "r%d" n
+  | (P | Pd), Register n ->
+      if n = always then add "pt" else add "p%d" (n - predicate 0)
+  | B, Register n -> add "b%d" (n - convergence 0)
+  | Constant, Immediate n -> add "c[%#x]" n
+  | (Signs letters | Sum_signs letters), Immediate n ->
+      let is_negated i _ = n land (1 lsl i) <> 0 in
+      let negated =
+        String.to_seqi letters |> Seq.filter (fun (i, c) -> is_negated i c)
+      in
+      if n = 0 then add "+" else add "-%s" (String.of_seq (Seq.map snd negated))
+  | Compare, Immediate n -> add "%s" (List.nth comparisons n)
+  | Special, Immediate n -> (
+      match List.assoc_opt n specials with
+      | Some name -> add "%s" name
+      | None -> add "sr%d" n)
+  | When, Immediate n -> add "%s" (if n = 0 then "if" else "unless")
+  | Signed _, Immediate n -> add "%d" n
+  | (Bits _ | Halves), Immediate n -> add "%#x" n
+  | Target, Label l -> add "%s" (label_name l)
+  | _ -> refuse_kind row
+
+(* The column that a word's schedule starts at. *)
+let schedule_column = 56
+
+let print items =
+  let schedule { cycles; waits; written; read; kept; _ } =
+    let slots = String.concat " " (List.map string_of_int kept) in
+    List.concat
+      [
+        List.map (strf "wait sb%d") waits;
+        List.map (strf "write sb%d") (Option.to_list written);
+        List.map (strf "read sb%d") (Option.to_list read);
+        (if kept = [] then [] else [ "keep " ^ slots ]);
+        (if cycles = 1 then [] else [ strf "stall %d" cycles ]);
+      ]
+  in
+  let text = function
+    | At l -> Listing.print add_arg [ Mark l ]
+    | Word { row; args; control } -> (
+        let line = Listing.print add_arg [ Ins (row, args) ] in
+        match schedule control with
+        | [] -> line
+        | parts ->
+            let line = String.sub line 0 (String.length line - 1) in
+            strf "%-*s ; %s\n" schedule_column line (String.concat ", " parts))
+  in
+  String.concat "" (List.map text items)
+
+(* Rows *)
+
+let kind_name { Word.kind; _ } =
+  match kind with
+  | Rd 1 | R (1, _) -> "r"
+  | Rd n | R (n, _) -> strf "r%d" (32 * n)
+  | Pd | P -> "p"
+  | B -> "b"
+  | Constant -> "c[]"
+  | Bits _ | Halves | Signed _ -> "imm"
+  | Signs _ | Sum_signs _ -> "signs"
+  | Compare -> "cmp"
+  | Special -> "sr"
+  | When -> "when"
+  | Target -> "label"
+
+module type S = sig
+  val rows : row list
+  val settle : line list -> item list
+end
+
+(* The rows are made when a kernel first asks for them, as arm64's are. *)
+module Make () : S = struct
+  (* Registers have bytes of their own: the one written at 16, then those read
+     at 24, 32 and 64. *)
+  let bit n = (n, 1, 1)
+  let field at n v = (at, n, v)
+  let operand kind places = { Word.kind; places }
+  let rd ?(units = 1) () = operand (Rd units) [ (16, 8) ]
+  let r ?(units = 1) ~slot at = operand (R (units, slot)) [ (at, 8) ]
+  let a ?units () = r ?units ~slot:0 24
+  let b ?units () = r ?units ~slot:1 32
+  let c ?units () = r ?units ~slot:2 64
+  let ra = a ()
+  let rb = b ()
+  let rc = c ()
+  let pd = operand Pd [ (81, 3) ]
+  let p at = operand P [ (at, 3) ]
+  let bits ?(at = 32) n = operand (Bits n) [ (at, n) ]
+  let offset = operand (Signed 24) [ (40, 24) ]
+
+  (* The guard that lets every thread run the instruction, and one that asks a
+     predicate, or its inverse. *)
+  let unguarded = field 12 3 7
+  let guard = [ operand When [ (15, 1) ]; p 12 ]
+
+  let row ?tied ?(guarded = false) mnemonic time opcode fixed operands =
+    let fixed = field 0 12 opcode :: fixed in
+    let fixed, operands =
+      if guarded then (fixed, operands @ guard)
+      else (unguarded :: fixed, operands)
+    in
+    Listing.row ?tied ~kind:kind_name mnemonic operands
+      { Word.bytes; fixed; time }
+
+  (* A predicate that is true, or false, where an instruction takes one that its
+     row does not name; and the one written that nothing reads. *)
+  let is_true at = field at 4 7
+  let is_false at = field at 4 15
+  let no_result at = field at 3 7
+
+  (* Sources
+
+     An instruction of two or three sources takes one of them from a register,
+     an immediate of 32 bits or the constants of the kernel. One that is no
+     register stands in bits 32 to 63 wherever it is in the text, and the
+     register that stood there moves to 64. *)
+
+  type source = Reg | Imm | Const
+
+  let sources = [ Reg; Imm; Const ]
+  let constant = operand Constant [ (38, 16) ]
+  let word = bits 32
+
+  (* The second of two, with the bits 9 to 11 of the opcode. *)
+  let second ?(word = word) = function
+    | Reg -> (0x200, rb)
+    | Imm -> (0x800, word)
+    | Const -> (0xa00, constant)
+
+  (* The same, of an instruction that would take it as the third, and reads it
+     by the third slot. *)
+  let as_third ?(register = r ~slot:2 32) ?(word = word) = function
+    | Reg -> (0x200, register)
+    | Imm -> (0x400, word)
+    | Const -> (0x600, constant)
+
+  (* The second and the third of three, and which of the two is no register. *)
+  type sources = Registers | Second of source | Third of source
+
+  let all_sources =
+    [ Registers; Second Imm; Second Const; Third Imm; Third Const ]
+
+  let second_and_third ?(word = word) ?units =
+    let moved = r ~slot:1 64 in
+    function
+    | Registers | Second Reg | Third Reg -> (0x200, rb, c ?units ())
+    | Second Imm -> (0x800, word, c ?units ())
+    | Second Const -> (0xa00, constant, c ?units ())
+    | Third Imm -> (0x400, moved, word)
+    | Third Const -> (0x600, moved, constant)
+
+  (* Which sources are negated, each by the bit that its place has: 72 for the
+     first, 63 for what stands at 32 and 75 at 64. An immediate has none. *)
+  let signs ?(kind = fun letters -> Signs letters) named =
+    let place (_, { Word.kind; places }) =
+      match (kind, places) with
+      | (R _ | Constant), (at, _) :: _ ->
+          Some (if at = 24 then 72 else if at = 64 then 75 else 63)
+      | _ -> None
+    in
+    let named = List.filter (fun s -> place s <> None) named in
+    let letters = String.concat "" (List.map fst named) in
+    operand (kind letters)
+      (List.filter_map
+         (fun s -> Option.map (fun at -> (at, 1)) (place s))
+         named)
+
+  (* Moves *)
+
+  let mov =
+    family sources (fun s ->
+        let form, b = second s in
+        row "mov" Alu (form lor 0x002) [ field 72 4 15 ] [ rd (); b ])
+
+  (* [d, a, b, p] is [a] where [p] holds and [b] elsewhere. *)
+  let sel =
+    family sources (fun s ->
+        let form, b = second s in
+        row "sel" Alu (form lor 0x007) [] [ rd (); ra; b; p 87 ])
+
+  let s2r = row "s2r" Late 0x919 [] [ rd (); operand Special [ (72, 8) ] ]
+
+  (* Integers *)
+
+  (* A sum of three, that of two with its carry, and that of two with one: the
+     halves of a sum of 64 bits. A difference negates a source in the low half,
+     which the high one, whose signs invert the bits, completes. *)
+  let sum_signs = signs ~kind:(fun letters -> Sum_signs letters)
+
+  let iadd3 =
+    family sources (fun s ->
+        let form, b = second s in
+        row "iadd3" Alu (form lor 0x010)
+          [ is_false 77; no_result 81; no_result 84; is_false 87 ]
+          [ rd (); ra; b; rc; sum_signs [ ("a", ra); ("b", b); ("c", rc) ] ])
+
+  let iadd_carry =
+    family sources (fun s ->
+        let form, b = second s in
+        row "iadd.co" Alu (form lor 0x010)
+          [ field 64 8 zero; is_false 77; no_result 84; is_false 87 ]
+          [ rd (); pd; ra; b; sum_signs [ ("a", ra); ("b", b) ] ])
+
+  let iadd_carried =
+    family sources (fun s ->
+        let form, b = second s in
+        row "iadd.x" Alu (form lor 0x010)
+          [ field 64 8 zero; bit 74; is_false 77; no_result 81; no_result 84 ]
+          [ rd (); ra; b; p 87; sum_signs [ ("a", ra); ("b", b) ] ])
+
+  (* [d, a, b, c]: [d = a * b + c], its low 32 bits, or all 64 with [c] of
+     64. *)
+  let imad =
+    family all_sources (fun s ->
+        let form, b, c = second_and_third s in
+        row "imad" Fma (form lor 0x024)
+          [ bit 73; no_result 81; is_false 87 ]
+          [ rd (); ra; b; c ])
+
+  let signedness = [ false; true ]
+
+  let int_type is_signed bits =
+    strf "%c%d" (if is_signed then 's' else 'u') bits
+
+  let imad_wide =
+    family
+      (pairs signedness [ Registers; Second Imm; Third Const ])
+      (fun (is_signed, s) ->
+        let form, b, c = second_and_third ~units:2 s in
+        row
+          ("imad.wide." ^ int_type is_signed 32)
+          Wide (form lor 0x025)
+          [ field 73 1 (Bool.to_int is_signed); no_result 81; is_false 87 ]
+          [ rd ~units:2 (); ra; b; c ])
+
+  (* [d, a, b, c, table]: bit [4a + 2b + c] of [table], for each bit of the
+     three. *)
+  let lop3 =
+    family sources (fun s ->
+        let form, b = second s in
+        row "lop3" Alu (form lor 0x012)
+          [ no_result 81; is_false 87 ]
+          [ rd (); ra; b; rc; bits 8 ~at:72 ])
+
+  (* [d, low, count, high] shifts the 64 bits of the two registers and keeps the
+     half written. A count past the type's width shifts every bit out. *)
+  type shift = { mnemonic : string; kind : int; right : bool; high : bool }
+
+  let shf =
+    let shift mnemonic kind ~right ~high = { mnemonic; kind; right; high } in
+    let kinds =
+      [
+        shift "shf.l.u32" 3 ~right:false ~high:false;
+        shift "shf.l.u64.hi" 1 ~right:false ~high:true;
+        shift "shf.r.u64" 1 ~right:true ~high:false;
+        shift "shf.r.s64" 0 ~right:true ~high:false;
+        shift "shf.r.u32.hi" 3 ~right:true ~high:true;
+        shift "shf.r.s32.hi" 2 ~right:true ~high:true;
+      ]
+    in
+    family
+      (pairs (List.map (fun k -> k.mnemonic) kinds) [ Reg; Imm ])
+      (fun (mnemonic, s) ->
+        let k = List.find (fun k -> k.mnemonic = mnemonic) kinds in
+        let form, count = second s in
+        row mnemonic Alu (form lor 0x019)
+          [
+            field 73 2 k.kind;
+            field 76 1 (Bool.to_int k.right);
+            field 80 1 (Bool.to_int k.high);
+          ]
+          [ rd (); ra; count; rc ])
+
+  (* The low bits of a register, as many as the count, with their sign. *)
+  let sgxt = row "sgxt" Alu 0x81a [ bit 73 ] [ rd (); ra; word ]
+
+  (* [d, a, places, b]: each byte of [d], from the lowest, is the byte of the
+     eight of [a], then [b], that four bits of [places] number. *)
+  let prmt = row "prmt" Alu 0x816 [] [ rd (); ra; bits 16; rc ]
+
+  (* Predicates
+
+     A compare writes one. Those of floats are ordered, but for [ne], [ltu],
+     [gtu], [leu], [geu], which hold for a NaN. *)
+
+  let compare_at at n = operand Compare [ (at, n) ]
+
+  let isetp =
+    family (pairs signedness sources) (fun (is_signed, s) ->
+        let form, b = second s in
+        row
+          ("isetp." ^ int_type is_signed 32)
+          Alu (form lor 0x00c)
+          [
+            is_true 68;
+            field 73 1 (Bool.to_int is_signed);
+            no_result 84;
+            is_true 87;
+          ]
+          [ pd; ra; b; compare_at 76 3 ])
+
+  (* The compare of the high halves of 64 bits, given that of the low ones. *)
+  let isetp_ex =
+    family (pairs signedness sources) (fun (is_signed, s) ->
+        let form, b = second s in
+        row
+          ("isetp.ex." ^ int_type is_signed 32)
+          Alu (form lor 0x00c)
+          [
+            bit 72; field 73 1 (Bool.to_int is_signed); no_result 84; is_true 87;
+          ]
+          [ pd; ra; b; p 68; compare_at 76 3 ])
+
+  (* [d, a, b, c, table], as [lop3] of predicates. *)
+  let plop3 =
+    row "plop3" Alu 0x81c
+      [ no_result 84 ]
+      [ pd; p 87; p 77; p 68; operand (Bits 8) [ (64, 3); (72, 5) ] ]
+
+  (* Float32 *)
+
+  let fadd =
+    family sources (fun s ->
+        let form, b = as_third s in
+        row "fadd" Fma (form lor 0x021) []
+          [ rd (); ra; b; signs [ ("a", ra); ("b", b) ] ])
+
+  let fmul =
+    family sources (fun s ->
+        let form, b = second s in
+        row "fmul" Fma (form lor 0x020) [ bit 86 ] [ rd (); ra; b ])
+
+  (* [d, a, b, c]: [d = a * b + c], rounded once. The sign of [b] is the
+     product's. *)
+  let ffma =
+    family all_sources (fun s ->
+        let form, b, c = second_and_third s in
+        row "ffma" Fma (form lor 0x023) []
+          [ rd (); ra; b; c; signs [ ("b", b); ("c", c) ] ])
+
+  let fsetp =
+    family sources (fun s ->
+        let form, b = second s in
+        row "fsetp" Alu (form lor 0x00b)
+          [ no_result 84; is_true 87 ]
+          [ pd; ra; b; compare_at 76 4 ])
+
+  (* Estimates of a reciprocal and of a square root's, which take a subnormal
+     for zero. Those of a float64 read and write its high half, and are in
+     bounds over a low half of zeros. *)
+  let estimate mnemonic kind =
+    row mnemonic Late 0x308 [ field 74 6 kind ] [ rd (); rb ]
+
+  let rcp = estimate "mufu.rcp" 4
+  let rsq = estimate "mufu.rsq" 5
+  let rcp64h = estimate "mufu.rcp64h" 6
+  let rsq64h = estimate "mufu.rsq64h" 7
+
+  (* Float64. An immediate is the high half of one, whose low half is zeros. *)
+
+  let pair = a ~units:2 ()
+
+  let dadd =
+    family sources (fun s ->
+        let form, b = as_third ~register:(c ~units:2 ()) s in
+        row "dadd" Double (form lor 0x029) []
+          [ rd ~units:2 (); pair; b; signs [ ("a", ra); ("b", b) ] ])
+
+  let second_pair s =
+    match s with Reg -> (0x200, b ~units:2 ()) | Imm | Const -> second s
+
+  let dmul =
+    family sources (fun s ->
+        let form, b = second_pair s in
+        row "dmul" Double (form lor 0x028) [] [ rd ~units:2 (); pair; b ])
+
+  let dfma =
+    let widen operand =
+      match operand.Word.kind with
+      | R (_, slot) -> { operand with kind = R (2, slot) }
+      | _ -> operand
+    in
+    family all_sources (fun s ->
+        let form, b, c = second_and_third s in
+        let b = widen b and c = widen c in
+        row "dfma" Double (form lor 0x02b) []
+          [ rd ~units:2 (); pair; b; c; signs [ ("b", b); ("c", c) ] ])
+
+  let dsetp =
+    family sources (fun s ->
+        let form, b = as_third ~register:(r ~units:2 ~slot:2 32) s in
+        row "dsetp" Double (form lor 0x02a)
+          [ no_result 84; is_true 87 ]
+          [ pd; pair; b; compare_at 76 4 ])
+
+  (* Float16 and bfloat16, in the low half of a register
+
+     These compute on both halves. Every source takes the low half for both, so
+     the halves of a result are alike. *)
+
+  let low_a = field 74 2 2
+  let low_b = field 60 2 2
+  let low_c = field 81 2 2
+  let halves = operand Halves [ (32, 32) ]
+
+  let hadd2 =
+    family [ Reg; Imm ] (fun s ->
+        let form, b = as_third ~word:halves s in
+        let low = if s = Reg then [ low_a; low_b ] else [ low_a ] in
+        row "hadd2" Half (form lor 0x030) low
+          [ rd (); ra; b; signs [ ("a", ra); ("b", b) ] ])
+
+  let hmul2 =
+    family [ Reg; Imm ] (fun s ->
+        let form, b = second ~word:halves s in
+        let low = if s = Reg then [ low_a; low_b ] else [ low_a ] in
+        row "hmul2" Half (form lor 0x032) low [ rd (); ra; b ])
+
+  let hfma2 mnemonic fixed =
+    family [ Registers; Second Imm; Third Imm ] (fun s ->
+        let form, b, c = second_and_third ~word:halves s in
+        let low = if s = Registers then [ low_b ] else [] in
+        (* A half at 64 has its sign at 84. *)
+        let place = if s = Third Imm then "b" else "c" in
+        let signs =
+          if s = Registers then operand (Signs "bc") [ (63, 1); (84, 1) ]
+          else operand (Signs place) [ (84, 1) ]
+        in
+        row mnemonic Half (form lor 0x031)
+          ((low_a :: low_c :: low) @ fixed)
+          [ rd (); ra; b; c; signs ])
+
+  let hfma2_f16 = hfma2 "hfma2" []
+  let hfma2_bf16 = hfma2 "hfma2.bf16" [ bit 85 ]
+
+  let hsetp2 =
+    row "hsetp2" Half_alu 0x234
+      [ low_a; low_b; no_result 84; is_true 87 ]
+      [ pd; ra; rb; compare_at 76 4 ]
+
+  (* Conversions *)
+
+  (* The float32 of a half, as its sum with a negative zero. *)
+  let f32_of_f16 =
+    row "hadd2.f32" Half_f32 0x230
+      [ field 24 8 zero; bit 72; low_b; bit 78 ]
+      [ rd (); r ~slot:2 32 ]
+
+  (* The halves nearest two float32: the high one, then the low one. *)
+  let pack mnemonic fixed =
+    row mnemonic Alu 0x23e (field 64 8 zero :: fixed) [ rd (); ra; rb ]
+
+  let f2fp_f16 = pack "f2fp.f16" []
+  let f2fp_bf16 = pack "f2fp.bf16" [ bit 76 ]
+
+  (* The others say the base-2 logarithm of the bytes they write from bit 75,
+     and of those they read from 84. One that moves 64 bits has an opcode of its
+     own, 12 more. *)
+  let log2_bytes = function 8 -> 0 | 16 -> 1 | 32 -> 2 | _ -> 3
+
+  let convert mnemonic opcode fixed ~into ~from =
+    let wide = into = 64 || from = 64 in
+    let units bits = if bits = 64 then 2 else 1 in
+    row mnemonic Late
+      (0x300 lor if wide then opcode + 12 else opcode)
+      (field 75 2 (log2_bytes into) :: field 84 2 (log2_bytes from) :: fixed)
+      [ rd ~units:(units into) (); b ~units:(units from) () ]
+
+  (* By the width written, then the one read. *)
+  let f2f =
+    family
+      [ (32, 64); (64, 32); (16, 64) ]
+      (fun (into, from) ->
+        convert (strf "f2f.f%d.f%d" into from) 0x104 [] ~into ~from)
+
+  let toward_zero = field 78 2 3
+  let widths = [ 32; 64 ]
+  let integers = pairs signedness widths
+
+  (* To the nearest integer there is for a float out of range. A NaN gives zero
+     within 32 bits, and the highest bit alone where either side has 64. *)
+  let f2i =
+    family (pairs integers widths) (fun ((is_signed, into), from) ->
+        (* Bit 77 of a conversion within 32 bits gives a NaN zero. *)
+        let nan = if into = 32 && from = 32 then [ bit 77 ] else [] in
+        convert
+          (strf "f2i.%s.f%d" (int_type is_signed into) from)
+          0x105
+          (toward_zero :: field 72 1 (Bool.to_int is_signed) :: nan)
+          ~into ~from)
+
+  let i2f =
+    family (pairs widths integers) (fun (into, (is_signed, from)) ->
+        convert
+          (strf "i2f.f%d.%s" into (int_type is_signed from))
+          0x106
+          [ field 74 1 (Bool.to_int is_signed) ]
+          ~into ~from)
+
+  let trunc =
+    family widths (fun w ->
+        convert (strf "frnd.trunc.f%d" w) 0x107 [ toward_zero ] ~into:w ~from:w)
+
+  (* Memory
+
+     An address is a register and a displacement in bytes: 64 bits of global
+     memory, 32 of a group's shared memory and of a thread's own. A guarded load
+     leaves its register as it was where its thread is not let in. *)
+
+  type width = U8 | S8 | U16 | S16 | B32 | B64 | B128
+
+  let loaded = [ U8; S8; U16; S16; B32; B64; B128 ]
+  let stored = [ U8; U16; B32; B64; B128 ]
+
+  let width = function
+    | U8 -> ("u8", 0, 1)
+    | S8 -> ("s8", 1, 1)
+    | U16 -> ("u16", 2, 1)
+    | S16 -> ("s16", 3, 1)
+    | B32 -> ("b32", 4, 1)
+    | B64 -> ("b64", 5, 2)
+    | B128 -> ("b128", 6, 4)
+
+  let load mnemonic opcode fixed address =
+    family
+      (pairs loaded [ false; true ])
+      (fun (w, guarded) ->
+        let name, code, units = width w in
+        row ~tied:guarded ~guarded
+          (mnemonic ^ "." ^ name)
+          Memory opcode (field 73 3 code :: fixed)
+          [ rd ~units (); address; offset ])
+
+  let store mnemonic opcode fixed address =
+    family
+      (pairs stored [ false; true ])
+      (fun (w, guarded) ->
+        let name, code, units = width w in
+        row ~guarded
+          (mnemonic ^ "." ^ name)
+          Memory opcode (field 73 3 code :: fixed)
+          [ address; offset; b ~units () ])
+
+  (* An address of global memory is whole in its registers: no uniform register
+     is added to it, where 63 stands, and no descriptor bounds it. *)
+  let no_uniform at = field at 6 63
+  let global = [ bit 72; bit 84; bit 91 ]
+
+  let ldg =
+    load "ldg" 0x981 (no_uniform 32 :: no_result 81 :: bit 90 :: global) pair
+
+  let stg = store "stg" 0x986 (no_uniform 64 :: bit 90 :: global) pair
+  let lds = load "lds" 0x984 [] ra
+  let sts = store "sts" 0x388 [] ra
+  let ldl = load "ldl" 0x983 [ bit 84 ] ra
+  let stl = store "stl" 0x387 [ bit 84 ] ra
+
+  (* [shared, offset, global, offset, p] copies global memory to the group's
+     while the thread goes on, and zeros where [p] does not hold. [commit] is
+     done once every copy before it is, and a barrier waits for it. *)
+  let ldgsts =
+    family [ B64; B128 ] (fun w ->
+        let name, code, _ = width w in
+        (* 16 bytes go past the first cache, which 8 cannot. *)
+        row ("ldgsts." ^ name) Memory 0xfae
+          [
+            no_uniform 64;
+            bit 70;
+            field 73 3 code;
+            field 81 1 (6 - code);
+            bit 84;
+            bit 91;
+          ]
+          [
+            r ~slot:0 16;
+            operand (Signed 20) [ (44, 20) ];
+            pair;
+            operand (Signed 12) [ (32, 12) ];
+            p 87;
+          ])
+
+  let commit = row "ldgdepbar" Commit 0x9af [] []
+
+  (* Products of a tensor core
+
+     [d, a, b, c] adds to [c] the product of a warp's 16 rows and 8 columns,
+     over 16 elements or 8. By the rows of the sum, the elements, the type of
+     the factors. *)
+  type factor = F16 | Bf16
+
+  let hmma =
+    let keys =
+      [
+        ((F16, 16), 32);
+        ((Bf16, 16), 32);
+        ((F16, 16), 16);
+        ((F16, 8), 32);
+        ((F16, 8), 16);
+      ]
+    in
+    family keys (fun ((factor, k), bits) ->
+        let units = k / 4 and sum = bits / 8 in
+        let name = match factor with F16 -> "f16" | Bf16 -> "bf16" in
+        row
+          (strf "hmma.16.8.%d.f%d.%s" k bits name)
+          (Product k) 0x23c
+          [
+            field 75 1 (Bool.to_int (k = 16));
+            field 76 1 (Bool.to_int (bits = 32));
+            field 82 1 (Bool.to_int (factor = Bf16));
+          ]
+          [
+            rd ~units:sum ();
+            a ~units ();
+            b ~units:(units / 2) ();
+            c ~units:sum ();
+          ])
+
+  (* Control *)
+
+  let jump_distance = operand Target [ (34, 48) ]
+
+  let bra =
+    family [ false; true ] (fun guarded ->
+        row ~guarded "bra" Jump 0x947 [ is_true 87 ] [ jump_distance ])
+
+  (* The threads that run [bssy b, l] meet again at the [bsync b] before [l]. *)
+  let convergence_register = operand B [ (16, 4) ]
+
+  let bssy =
+    row "bssy" Sync 0x945
+      [ is_true 87 ]
+      [ convergence_register; operand Target [ (34, 30) ] ]
+
+  let bsync = row "bsync" Control 0x941 [ is_true 87 ] [ convergence_register ]
+  let exit = row "exit" Control 0x94d [ is_true 87 ] []
+  let bar_sync = row "bar.sync" Barrier 0xb1d [ bit 80 ] []
+  let nop = row "nop" Alu 0x918 [] []
+
+  let rows =
+    let all families = List.concat_map (List.map snd) families in
+    List.concat
+      [
+        all [ mov; sel; iadd3; iadd_carry; iadd_carried; lop3 ];
+        all [ fadd; fmul; fsetp; dadd; dmul; dsetp; hadd2; hmul2 ];
+        all [ imad; ffma; dfma; hfma2_f16; hfma2_bf16 ];
+        all [ imad_wide ];
+        all [ shf ];
+        all [ isetp; isetp_ex ];
+        all [ f2f ];
+        all [ f2i ];
+        all [ i2f ];
+        all [ trunc ];
+        [ s2r; sgxt; prmt; plop3; rcp; rsq; rcp64h; rsq64h; hsetp2 ];
+        [ f32_of_f16; f2fp_f16; f2fp_bf16 ];
+        all [ ldg; stg; lds; sts; ldl; stl ];
+        all [ ldgsts ];
+        all [ hmma ];
+        all [ bra ];
+        [ commit; bssy; bsync; exit; bar_sync; nop ];
+      ]
+
+  (* Settling *)
+
+  let is_copy (row : row) = List.exists (fun (_, r) -> r == row) ldgsts
+
+  (* A load that no thread makes. *)
+  let no_load =
+    Ins
+      ( List.assoc (B32, true) lds,
+        [
+          Register zero;
+          Register zero;
+          Immediate 0;
+          Immediate 1;
+          Register always;
+        ] )
+
+  (* ptxas has three such loads before the first copy that follows a barrier, a
+     jump or a label. What they are for is not known. *)
+  let before_copies lines =
+    let add is_first line =
+      match line with
+      | Ins (row, _) when is_copy row ->
+          let before = if is_first then [ no_load; no_load; no_load ] else [] in
+          (false, before @ [ line ])
+      | Mark _ | Ins ({ code = { Word.time = Barrier | Jump; _ }; _ }, _) ->
+          (true, [ line ])
+      | _ -> (is_first, [ line ])
+    in
+    List.concat (snd (List.fold_left_map add false lines))
+
+  (* Words that do nothing, for that many cycles. *)
+  let rec pads cycles =
+    if cycles <= 0 then []
+    else
+      let control = delay (min cycles longest_delay) in
+      Word { row = nop; args = []; control } :: pads (cycles - longest_delay)
+
+  (* A line says how long after the one before it it starts, and a word how long
+     before the one after it. What a label waits for, the word after it does. *)
+  let settle lines =
+    let settled = Settle.settle ~touches ~need (before_copies lines) in
+    let counted = count (List.map snd settled) in
+    let rec words waited = function
+      | [] -> []
+      | (((Align _ | Data _), _), _) :: _ ->
+          invalid_arg "a kernel's code holds no data"
+      | ((Mark l, _), c) :: rest -> At l :: words (c.waits @ waited) rest
+      | (((Ins ((row : row), args) as line), _), c) :: rest ->
+          let after, next =
+            match rest with
+            | [] -> (1, [])
+            | ((next, (w : Settle.wait)), _) :: _ -> (w.cycles, [ next ])
+          in
+          let cycles = max after (least row.code.time) in
+          let here = min cycles longest_delay in
+          let next = if cycles = here then next else [] in
+          let control =
+            {
+              (delay here) with
+              waits = List.sort_uniq Int.compare (c.waits @ waited);
+              written = c.written;
+              read = c.read;
+              kept = List.concat_map (kept line) next;
+            }
+          in
+          (Word { row; args; control } :: pads (cycles - here)) @ words [] rest
+    in
+    words [] (List.combine settled counted)
+end
+
+let made = Helpers.Memo.create ()
+let set () = Helpers.Memo.get made () (fun () -> (module Make () : S))
+
+let rows () =
+  let (module Set) = set () in
+  Set.rows
+
+let settle lines =
+  let (module Set) = set () in
+  Set.settle lines

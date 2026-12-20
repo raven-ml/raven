@@ -12327,3 +12327,35 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the Shape suite, `an integer of a committed width wraps at
   it, as a kernel's does` and `a count is exact in any type, and a bitcast
   reads its bits`.
+
+## D680. NVIDIA's instructions are tolk's own
+
+- **tinygrad:** none of its own: `renderer/cstyle.py` `CUDARenderer` writes C for
+  NVRTC, and `renderer/nir.py` `NAKRenderer` calls Mesa's compiler.
+- **tolk:** `Nvidia.rows`, `Nvidia.assemble`, `Nvidia.reader`, `Nvidia.print`, over
+  the rows of `Listing` and the encoder of `Word`.
+- **Differs:** an instruction is a row, as in D560, and its word is the bits of
+  its operands in the places the row gives. The row that writes a word reads it
+  back. The rows are those of the compute capabilities 8.0, 8.6, 8.7 and 8.9,
+  and hold what kernels use. No assembler names these instructions, so their
+  text is tolk's. No renderer selects them yet.
+- **Reason:** (b): `Rune.jit` on an NVIDIA GPU without NVRTC.
+- **Pinned by:** the Nvidia suite, every test; the suite of Nvidia's rows, which
+  runs each that computes on a GPU.
+
+## D681. Waits between instructions are a pass over a listing
+
+- **tinygrad:** none: the compilers it calls write the waits.
+- **tolk:** `Settle.settle`; `Nvidia.settle`, `Nvidia.touches` and `Nvidia.need`.
+- **Differs:** the processor starts an instruction before the one it depends on
+  is done, unless its word says to wait. `Settle` finds the waits of a listing
+  once its registers are allocated, from what each line touches and a table of
+  times, and knows no processor. At a label or a jump it waits for every line
+  before it, so it follows no path, where NVRTC carries a wait along each.
+  `Nvidia` gives it the table of Ampere and Ada and writes its waits into the
+  words, as delays and the six counters. A word keeps a source only for the next
+  one, and only if that one takes it, where NVRTC also keeps it past others.
+- **Reason:** (b), as for D680.
+- **Pinned by:** the Settle suite and the suite of Nvidia's waits, which follow
+  every path with a checker that shares no code with the pass; the suite of
+  Nvidia's launches.

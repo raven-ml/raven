@@ -376,6 +376,17 @@ After a change to the rows:
 2. `uv run packages/tolk/test/gen/assemble.py` fills them, and with `--check`
    fails if a line's bytes are not Clang's.
 
+No assembler reads NVIDIA's instructions, so the words of
+`renderer/nvidia/encodings.txt` come first: `gen/ptxas.py` compiles kernels in
+PTX and keeps the words ptxas gives them, and the suite writes their texts.
+After a change to the rows, add a kernel to the script that has the new
+instruction, then:
+
+1. `uv run packages/tolk/test/gen/ptxas.py` writes the words, and with `--check`
+   fails if ptxas no longer gives one of them.
+2. Run the suite's executable with `-u`, which writes their texts and drops the
+   words that are of no row.
+
 ### Tolk's own output
 
 Where tolk differs from tinygrad on purpose, `x.tolk` sits beside `x.golden`:

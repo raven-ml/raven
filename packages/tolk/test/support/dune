@@ -19,6 +19,7 @@
   encodings
   lane_state
   selection_kernels
+  timing
   workers
   fragments
   realized)
