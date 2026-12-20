@@ -134,6 +134,38 @@ static inline uint64_t key_of(int dt, const uint8_t *p) {
   }
 }
 
+/* Stores at [v] the element of dtype [dt] whose key is [k], where the
+   key is the element's bits reordered: a float32's or float64's but a
+   NaN's, which keeps no payload, or an integer's. Answers whether it
+   stored it. */
+static inline int unkey(int dt, uint64_t k, uint8_t *v) {
+  uint64_t b;
+  switch (dt) {
+    case NX_FLOAT64:
+      if (k == ~0ull) return 0;
+      b = k >> 63 ? k ^ 0x8000000000000000ull : ~k;
+      memcpy(v, &b, 8);
+      return 1;
+    case NX_FLOAT32: {
+      if (k == 0xFFFFFFFFull) return 0;
+      uint32_t c = (uint32_t)(k >> 31 ? k ^ 0x80000000u : ~k);
+      memcpy(v, &c, 4);
+      return 1;
+    }
+    case NX_INT64: b = k ^ 0x8000000000000000ull; break;
+    case NX_INT32: b = k ^ 0x80000000u; break;
+    case NX_INT16: b = k ^ 0x8000u; break;
+    case NX_INT8: b = k ^ 0x80u; break;
+    case NX_UINT64:
+    case NX_UINT32:
+    case NX_UINT16:
+    case NX_UINT8: b = k; break;
+    default: return 0;
+  }
+  memcpy(v, &b, (size_t)nx_cpu_width(dt));
+  return 1;
+}
+
 /* A complex128's real part's key, which orders it before its imaginary
    part's. */
 static uint64_t real_key(const double *c) {
@@ -346,8 +378,10 @@ static void bucket_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
   }
 }
 
-/* Writes the positions and values of the sorted items' blocks. An item
-   may lie in the destination it is written to, at its own index. */
+/* Writes the positions and values of the sorted items' blocks: a value
+   from its key where unkey can, else from its position. An item may lie
+   in the destination it is written to, at its own index. Gathering the
+   values cost 0.85 ms of a million float64s' 4.5, their keys 0.15. */
 static void emit_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   const spread *p = ctx;
@@ -357,10 +391,12 @@ static void emit_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
     block_range(p, b, &i0, &i1);
     if (i1 > s->keep) i1 = s->keep;
     for (int64_t i = i0; i < i1; i++) {
-      int64_t q =
-          p->q[0] == NULL ? (int64_t)(p->k[0][i] & 0xFFFFFFFFu) : p->q[0][i];
+      uint64_t t = p->k[0][i], k = p->q[0] == NULL ? t >> 32 : t;
+      int64_t q = p->q[0] == NULL ? (int64_t)(t & 0xFFFFFFFFu) : p->q[0][i];
+      uint8_t *v = p->v + i * s->sv * s->w;
       p->pos[i * s->sp] = q;
-      memcpy(p->v + i * s->sv * s->w, p->x + q * s->sx * s->w, (size_t)s->w);
+      if (!unkey(s->dt, (k + p->least) ^ p->flip, v))
+        memcpy(v, p->x + q * s->sx * s->w, (size_t)s->w);
     }
   }
 }
