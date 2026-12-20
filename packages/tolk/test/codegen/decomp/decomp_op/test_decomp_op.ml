@@ -1374,6 +1374,9 @@ let beside_lanes =
         (Ops.where (Ops.lt x (int Int32 5)) (int Int32 3) (int Int32 6))
         Xor
         [ lanes (int Int32 (-1)) ] );
+    ( "a float divided by a power of two",
+      Ops.alu (Ops.cast x Float32) Fdiv [ lanes (Ops.float ~dtype:Float32 4.) ]
+    );
   ]
 
 let keeps_its_lanes (_, u) =

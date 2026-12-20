@@ -108,6 +108,8 @@ val uncompiled_patterns : (unit, Ops.t) Ops.Pattern_matcher.t
       computed as the complement of the greatest of their complements;
     - the comparison of a constant with a selection of constants, or with the
       integer of a boolean, to the selection of the comparisons, which fold;
+    - a float divided by a power of two to its product by the reciprocal, where
+      its type holds it;
     - an operation on vectors of constants to the stack of its lanes, which
       fold, a lane of the bits of a stack of scalars to the scalar's bits, and
       the lane of an operation on vectors of one lane to the operation of their

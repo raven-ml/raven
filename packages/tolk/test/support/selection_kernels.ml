@@ -98,6 +98,17 @@ let by_divisor op dt n =
     (fun xs ->
       Ops.alu (List.hd xs) op [ Shape.const_like (List.hd xs) (`Int n) ])
 
+(* Powers of two of the type: the least and the greatest whose reciprocal is
+   one, their neighbours, and others between. *)
+let by_power_of_two dt =
+  let top = match dt with Dtype.Float16 -> 15 | Float64 -> 1023 | _ -> 127 in
+  let by k =
+    computation ~named:(Printf.sprintf " by 2^%d" k) Fdiv [ dt ] (fun xs ->
+        Ops.alu (List.hd xs) Fdiv
+          [ Shape.const_like (List.hd xs) (`Float (Float.ldexp 1. k)) ])
+  in
+  List.map by [ 1; -3; top; -top; -top - 1 ]
+
 let bits_of dt =
   let w = Dtype.bitsize dt in
   List.find (fun u -> Dtype.bitsize u = w) Dtype.uints
@@ -289,6 +300,7 @@ let computations =
         (fun op ->
           List.concat_map (fun dt -> on (divisors dt) (by_divisor op dt)) ints)
         [ Truncdiv; Truncmod ];
+      List.concat_map by_power_of_two floats;
       on numbers (fun dt -> alu Neg [ dt ]);
       on floats (fun dt -> alu Trunc [ dt ]);
       on floats (fun dt -> alu Sqrt [ dt ]);

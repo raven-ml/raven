@@ -550,6 +550,21 @@ let compare_complements x =
     | Some a, Some b -> Some (lt b a)
     | _ -> None
 
+(* A division by a power of two is the product by its reciprocal, where that is
+   a float of the type: both round one number. *)
+let exact_reciprocal a b =
+  let dt = dtype a in
+  let product c =
+    let x = Dtype.Value.to_float (vmin c) in
+    let r = `Float (1. /. x) in
+    let is_power = Float.abs (fst (Float.frexp x)) = 0.5 in
+    let is_held = Dtype.Value.(Dtype.truncate dt r = r) in
+    if is_power && is_held && Float.is_finite (1. /. x) then
+      Some (mul a (const_like a r))
+    else None
+  in
+  Option.bind (constant b) product
+
 (* The elementwise operation [x] on constants alone, one a lane of a vector at
    least, as the stack of its lanes' operations, each of which folds. *)
 let on_lanes x =
@@ -629,6 +644,9 @@ let uncompiled_patterns =
       [
         rule (Upat.op Op.Cmplt ~name:"u") (fun m -> compare_complements (m "u"));
         rule (Upat.op Op.Xor ~name:"u") (fun m -> of_complements (m "u"));
+        rule
+          (Upat.op Op.Fdiv ~name:"u" ~src:[ var "a"; var "b" ])
+          (fun m -> exact_reciprocal (m "a") (m "b"));
         rule (Upat.v ~op:Op.Set.elementwise ~name:"u" ()) (fun m ->
             on_lanes (m "u"));
         rule (Upat.v ~op:Op.Set.comparison ~name:"u" ()) (fun m ->
