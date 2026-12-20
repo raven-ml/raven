@@ -21,12 +21,12 @@
    k of many; by insertion below SMALL elements; otherwise by LSD
    radix of 8-bit digits of each key less the slice's least, over the
    digits their span takes, skipping a digit every key shares, from one
-   pass that counts every digit; a long slice's keys wider than 4 bytes
-   take their top digit first. Keys that span at most 4 bytes travel above
-   their positions in one word: integers of a narrow range sort as 32-bit
-   keys whatever their width. A complex128's two keys sort by the
-   imaginary part's, then stably by the real part's. Values then move
-   once, by position, their bits unchanged. */
+   pass that counts every digit; a long slice's keys split by their digits
+   from the top until each bucket sorts so in the cache. Keys that span at
+   most 4 bytes travel above their positions in one word: integers of a
+   narrow range sort as 32-bit keys whatever their width. A complex128's
+   two keys sort by the imaginary part's, then stably by the real part's.
+   Values then move once, by position, their bits unchanged. */
 
 #include <stdlib.h>
 #include <string.h>
@@ -192,42 +192,44 @@ static void radix_packed(uint64_t *t, uint64_t *t2, int64_t n, int kb) {
   if (ts != t) memcpy(t, ts, (size_t)n * sizeof *t);
 }
 
-/* A long slice's radix on the job's threads. Each block of items finds
-   the span of its keys. Then each pass, every block counts its digits, the
-   counts become each block's offsets, digit by digit and block by block,
-   and every block moves its items to them; blocks keep their items'
-   order, so the pass stays stable. Keys spanning at most 4 bytes travel
+/* A long slice's radix on the job's threads, most significant digit first.
+   Each block of items finds the span of its keys. A split of a run of
+   items sharing their digits above one counts that digit in every block,
+   makes the counts each block's offsets, digit by digit and block by
+   block, and every block moves its items to them; blocks keep their
+   items' order, so the split stays stable. Each digit's bucket of at most
+   BUCKET items then sorts by its digits below in the cache, a job's unit
+   each, and each larger one splits again by the next digit. A digit every
+   item of a run shares moves nothing. Keys spanning at most 4 bytes travel
    packed above their positions, wider ones beside them.
 
-   Wide keys take their top digit first, as an MSD radix does, where that
-   leaves buckets of at most BUCKET items: each bucket's passes below the
-   top then run in the cache. On fudge's six performance cores 1 Mi random
-   int64 keys sort in 6.1 ms this way, in 7.0 by LSD passes alone. Packed
-   keys, half the bytes, sorted 4% slower this way and keep LSD passes.
-
-   Where the slice keeps every element, the positions' destination, and a
-   wide key's values', serve as two of the passes' arrays: fresh pages from
-   the system cost about as much as a pass over them. */
+   Splits alternate the items between two pairs of arrays, and the buckets
+   sorted in the cache land in the first, from which the result is
+   written. Where the slice keeps every element, the positions'
+   destination, and a wide key's values', serve as two of the arrays:
+   fresh pages from the system cost about as much as a pass over them. */
 
 typedef struct {
   const sorter *s;
   const uint8_t *x; /* the slice's first element */
+  uint64_t *k[2];   /* the items' two arrays, the result in the first */
+  int64_t *q[2];    /* the positions beside wide keys, else NULL */
   uint64_t *src, *dst;
-  int64_t *psrc, *pdst; /* positions beside wide keys, else NULL */
-  int64_t n, blocks;
-  double pass; /* each pass's share of the sort's cost (pass_cost) */
-  int shift, digits;
+  int64_t *psrc, *pdst; /* a split's source and destination */
+  int64_t lo, n, all, blocks; /* a split's run of items, of all items */
+  double pass, whole; /* a split's share of the sort's cost, a pass's */
+  int shift, digits, in;
   uint64_t least, flip; /* subtracted from, and xored into, each key */
   uint64_t (*span)[2];  /* each block's least and greatest key */
   int64_t (*count)[256];
-  int64_t start[257]; /* each bucket's first item, after the first pass */
+  int64_t start[257]; /* each bucket's first item, after a split's count */
   int64_t *pos;       /* the positions' destination */
   uint8_t *v;         /* the values' destination */
 } spread;
 
 static void block_range(const spread *p, int64_t b, int64_t *lo, int64_t *hi) {
-  *lo = p->n * b / p->blocks;
-  *hi = p->n * (b + 1) / p->blocks;
+  *lo = p->lo + p->n * b / p->blocks;
+  *hi = p->lo + p->n * (b + 1) / p->blocks;
 }
 
 static void span_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
@@ -302,7 +304,7 @@ static void move_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
 static int64_t count_digit(spread *p, int d, int64_t bytes) {
   p->shift = (p->psrc == NULL ? 32 : 0) + 8 * d;
   nx_cpu_job(p->blocks, bytes, p->pass, count_blocks, p);
-  int64_t at = 0, most = 0;
+  int64_t at = p->lo, most = 0;
   for (int g = 0; g < 256; g++) {
     int64_t first = at;
     for (int64_t b = 0; b < p->blocks; b++) {
@@ -317,28 +319,30 @@ static int64_t count_digit(spread *p, int d, int64_t bytes) {
   return most;
 }
 
-/* Moves every block's items to its offsets; the destination becomes the
-   source. */
-static void move(spread *p, int64_t bytes) {
-  nx_cpu_job(p->blocks, bytes, p->pass, move_blocks, p);
-  uint64_t *t = p->src;
-  p->src = p->dst;
-  p->dst = t;
-  int64_t *q = p->psrc;
-  p->psrc = p->pdst;
-  p->pdst = q;
+/* Sorts the [m] items from [i] of the arrays [in] by their [d] low digits
+   in the cache, through the other arrays, landing them in the first. */
+static void settle(const spread *p, int in, int64_t i, int64_t m, int d) {
+  uint64_t *k = p->k[in] + i, *k2 = p->k[!in] + i;
+  if (p->q[0] == NULL) {
+    if (m > 1) radix_packed(k, k2, m, d);
+    if (in) memcpy(k2, k, (size_t)m * sizeof *k);
+    return;
+  }
+  int64_t *q = p->q[in] + i, *q2 = p->q[!in] + i;
+  if (m > 1) radix(k, q, k2, q2, m, d);
+  if (in) {
+    memcpy(k2, k, (size_t)m * sizeof *k);
+    memcpy(q2, q, (size_t)m * sizeof *q);
+  }
 }
 
-/* Sorts each bucket of the first pass's items by the digits below its
-   own, in the cache, landing them back where the pass put them. */
+/* Sorts each bucket of a split of at most BUCKET items. */
 static void bucket_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   const spread *p = ctx;
-  for (int64_t b = lo; b < hi; b++) {
-    int64_t i = p->start[b], m = p->start[b + 1] - i;
-    if (m < 2) continue;
-    if (p->psrc == NULL) radix_packed(p->src + i, p->dst + i, m, p->digits);
-    else radix(p->src + i, p->psrc + i, p->dst + i, p->pdst + i, m, p->digits);
+  for (int64_t g = lo; g < hi; g++) {
+    int64_t i = p->start[g], m = p->start[g + 1] - i;
+    if (m <= BUCKET) settle(p, p->in, i, m, p->digits);
   }
 }
 
@@ -354,7 +358,7 @@ static void emit_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
     if (i1 > s->keep) i1 = s->keep;
     for (int64_t i = i0; i < i1; i++) {
       int64_t q =
-          p->psrc == NULL ? (int64_t)(p->src[i] & 0xFFFFFFFFu) : p->psrc[i];
+          p->q[0] == NULL ? (int64_t)(p->k[0][i] & 0xFFFFFFFFu) : p->q[0][i];
       p->pos[i * s->sp] = q;
       memcpy(p->v + i * s->sv * s->w, p->x + q * s->sx * s->w, (size_t)s->w);
     }
@@ -370,35 +374,56 @@ static uint64_t *take(uint64_t *there, int64_t n, uint64_t **own, int *owned) {
   return t;
 }
 
-/* Distributes the items of [p] by their top digit, and, where every
-   bucket fits BUCKET items, sorts each by the digits below, a job's unit
-   each, and writes the result. Answers 0, having moved nothing, where a
-   bucket is larger. */
-static int msd(spread *p, int kb, int64_t bytes) {
-  if (count_digit(p, kb - 1, bytes) > BUCKET) return 0;
-  move(p, bytes);
-  p->digits = kb - 1;
-  nx_cpu_job(256, bytes, 2 * p->digits * p->pass, bucket_blocks, p);
-  nx_cpu_job(p->blocks, bytes, p->pass, emit_blocks, p);
-  return 1;
+/* Sorts the [m] items from [i] of the arrays [in], which share their
+   digits above [d], into the first arrays: a split by digit [d] on the
+   job's threads, then each bucket below it in the cache, or by another
+   split where larger than BUCKET. */
+static void split(spread *p, int in, int64_t i, int64_t m, int d,
+                  int64_t bytes) {
+  if (m <= BUCKET || d < 0) {
+    settle(p, in, i, m, d + 1);
+    return;
+  }
+  p->lo = i;
+  p->n = m;
+  p->pass = p->whole * (double)m / (double)p->all;
+  p->src = p->k[in];
+  p->dst = p->k[!in];
+  p->psrc = p->q[in];
+  p->pdst = p->q[!in];
+  if (count_digit(p, d, bytes) == m) {
+    split(p, in, i, m, d - 1, bytes);
+    return;
+  }
+  nx_cpu_job(p->blocks, bytes, p->pass, move_blocks, p);
+  int64_t start[257];
+  memcpy(start, p->start, sizeof start);
+  p->in = !in;
+  p->digits = d;
+  nx_cpu_job(256, bytes, 2 * d * p->pass, bucket_blocks, p);
+  for (int g = 0; g < 256; g++)
+    if (start[g + 1] - start[g] > BUCKET)
+      split(p, !in, start[g], start[g + 1] - start[g], d - 1, bytes);
 }
 
-/* Runs the passes of [p], over [kb] bytes of keys, and writes the result. */
+/* Sorts the items of [p], over [kb] bytes of keys, and writes the
+   result. */
 static void passes(spread *p, int kb, int64_t bytes) {
+  p->src = p->k[0];
+  p->psrc = p->q[0];
   nx_cpu_job(p->blocks, bytes, p->pass, key_blocks, p);
-  /* Past 256 buckets of BUCKET items, some bucket is always larger. */
-  if (p->psrc != NULL && p->n <= 256 * BUCKET && msd(p, kb, bytes)) return;
-  /* A digit every key shares leaves its pass out. */
-  for (int d = 0; d < kb; d++)
-    if (count_digit(p, d, bytes) < p->n) move(p, bytes);
+  split(p, 0, 0, p->all, kb - 1, bytes);
+  p->lo = 0;
+  p->n = p->all;
+  p->pass = p->whole;
   nx_cpu_job(p->blocks, bytes, p->pass, emit_blocks, p);
 }
 
 /* A pass's share of the [cost] of a long slice's sort over keys of [kb]
    bytes: the passes over its items, at most the keys' span, the keys, a
-   count and a move for each key byte, and the result's, each a like
-   share. The MSD order's buckets sort their bytes below the top in the
-   cache, two passes a byte. */
+   count and a move for each split, about two for most keys, and the
+   result's, each a like share; the buckets sort their bytes below the
+   splits' in the cache, two passes a byte. */
 static double pass_cost(double cost, int kb) { return cost / (3 + 2 * kb); }
 
 /* Sorts the one slice of [s], of [bytes] and [cost], on [blocks] blocks,
@@ -411,8 +436,10 @@ static int sort_long(const sorter *s, int64_t blocks, int64_t bytes,
   spread p = {.s = s,
               .x = s->a[2].base + s->l.first[2] * s->w,
               .n = n,
+              .all = n,
               .blocks = blocks,
               .pass = pass_cost(cost, s->kb),
+              .whole = pass_cost(cost, s->kb),
               .flip = s->descending ? mask : 0,
               .span = malloc((size_t)blocks * sizeof *p.span),
               .count = malloc((size_t)blocks * sizeof *p.count),
@@ -436,15 +463,16 @@ static int sort_long(const sorter *s, int64_t blocks, int64_t bytes,
     int words = s->w == 8 && (uintptr_t)p.v % sizeof(uint64_t) == 0;
     uint64_t *in_v = whole && s->sv == 1 && words ? (uint64_t *)p.v : NULL;
     if (kb <= 4) {
-      p.src = take(in_pos, n, own, &owned);
-      p.dst = take(NULL, n, own, &owned);
-      ok = p.src != NULL && p.dst != NULL;
+      p.k[0] = take(in_pos, n, own, &owned);
+      p.k[1] = take(NULL, n, own, &owned);
+      ok = p.k[0] != NULL && p.k[1] != NULL;
     } else {
-      p.psrc = (int64_t *)take(in_pos, n, own, &owned);
-      p.pdst = (int64_t *)take(NULL, n, own, &owned);
-      p.src = take(NULL, n, own, &owned);
-      p.dst = take(in_v, n, own, &owned);
-      ok = p.psrc != NULL && p.pdst != NULL && p.src != NULL && p.dst != NULL;
+      p.q[0] = (int64_t *)take(in_pos, n, own, &owned);
+      p.q[1] = (int64_t *)take(NULL, n, own, &owned);
+      p.k[0] = take(NULL, n, own, &owned);
+      p.k[1] = take(in_v, n, own, &owned);
+      ok = p.q[0] != NULL && p.q[1] != NULL && p.k[0] != NULL &&
+           p.k[1] != NULL;
     }
     if (ok) passes(&p, kb, bytes);
   }
