@@ -314,11 +314,21 @@ and gathered : type v s d.
 (* The one element of [a], as a 0-d view. *)
 let unit_view a = Option.get (A.move (Reshape [||]) a)
 
+(* The first of [arrays] from [i] on that holds one element: a cut
+   placement's other devices hold empty windows. *)
+let rec holding arrays i =
+  let a = Iarray.get arrays i in
+  if L.numel (A.layout a) = 1 then a else holding arrays (i + 1)
+
 (* The one element of [x], which has bytes: a 0-d view of the array that holds
-   it. A cut placement's other devices hold empty windows. *)
-let element x =
-  let holds a = A.Layout.numel (A.layout a) = 1 in
-  unit_view (Option.get (Iarray.find_opt holds (Prim.arrays x)))
+   it. *)
+let element x = unit_view (holding (Prim.arrays x) 0)
+
+(* [x]'s one element, read in place on the host: as {!element}, but that no
+   view of it is made. *)
+let only x =
+  let a = holding (Prim.arrays x) 0 in
+  A.get a (Iarray.init (L.rank (A.layout a)) (fun _ -> 0))
 
 (* [a] in memory the host addresses: [a] itself where the host addresses its
    device's memory, else a copy the device makes in its order. A device of
@@ -404,7 +414,7 @@ let scalar x = A.get (Iarray.get (Prim.arrays x) 0) [||]
    costs more and runs only on a failure. *)
 let read_now ~by ok shape data fail =
   if Array.for_all (( = ) 1) shape then
-    if A.get (element ok) [||] then None else failure_at ~by 0L shape data fail
+    if only ok then None else failure_at ~by 0L shape data fail
   else
     let holds, () = reduce Exec.eager ~by ok (Monoid (Min, 0, D.Bool)) in
     if scalar holds then None
