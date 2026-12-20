@@ -523,6 +523,13 @@ static inline double nx_cpu_bytes(const nx_array *a) {
    (reduce.c) cover. */
 #define NX_CPU_LINE 1024
 
+/* The words a thread's row of counts takes at least, a page, where the
+   threads count into one allocation: a core's prefetchers pull lines from
+   the page it reads, so rows nearer than a page moved between the cores.
+   With 4 blocks' counts in 512 bytes, unique's blocks counted 3.5 times as
+   long as alone (mochi, 2026-12-20). */
+#define NX_CPU_PAGE_WORDS 512
+
 /* The cost of computing the kind [k] of [arity] operands, nx_kernel.h's
    code, at one element of [dt] that it computes in [as]: the kind's at
    [as], and [dt]'s staging where [as] is another dtype (rows.c). */

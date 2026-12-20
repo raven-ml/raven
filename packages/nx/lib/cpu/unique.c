@@ -124,6 +124,7 @@ typedef struct {
   groups *g;        /* each block's, then each partition's */
   uint16_t *part;   /* each row's partition */
   int64_t *at;      /* each block's rows' place in moved, a partition each */
+  int64_t row;      /* at's words a block, a page at least */
   int64_t *from;    /* each partition's first place in moved */
   uint64_t *moved;  /* the rows by partition: their words, then the row */
   int64_t *num;     /* each moved row's number */
@@ -557,7 +558,7 @@ static void part_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   uint64_t seed[KEYS];
   memcpy(seed, u->key, sizeof seed);
   for (int64_t b = lo; b < hi; b++) {
-    int64_t r0, r1, *at = u->at + (b << u->pb);
+    int64_t r0, r1, *at = u->at + b * u->row;
     rows_of(u, b, &r0, &r1);
     for (int64_t i = r0; i < r1; i++) {
       int p = (int)(hash_of(seed, x + i * s0, w, s1) >> shift);
@@ -578,7 +579,7 @@ static void move_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   int64_t s0 = u->s0, s1 = u->s1;
   int w = (int)u->w;
   for (int64_t b = lo; b < hi; b++) {
-    int64_t r0, r1, *at = u->at + (b << u->pb);
+    int64_t r0, r1, *at = u->at + b * u->row;
     rows_of(u, b, &r0, &r1);
     for (int64_t i = r0; i < r1; i++) {
       uint64_t *to = moved + at[part[i]]++ * (w + 1);
@@ -649,7 +650,7 @@ static void back_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   numbering *u = ctx;
   for (int64_t b = lo; b < hi; b++) {
-    int64_t r0, r1, *at = u->at + (b << u->pb);
+    int64_t r0, r1, *at = u->at + b * u->row;
     rows_of(u, b, &r0, &r1);
     int64_t r = rank_of(u, r1);
     for (int64_t i = r1 - 1; i >= r0; i--) {
@@ -671,7 +672,8 @@ static int64_t parted(numbering *u, int64_t bytes, double cost) {
   int64_t parts = (int64_t)1 << u->pb, n = u->n, w = u->w;
   int64_t words = n / 64 + 1; /* rank_of takes n too */
   u->part = malloc((size_t)n * sizeof *u->part);
-  u->at = calloc((size_t)(u->blocks * parts), sizeof *u->at);
+  u->row = parts > NX_CPU_PAGE_WORDS ? parts : NX_CPU_PAGE_WORDS;
+  u->at = calloc((size_t)(u->blocks * u->row), sizeof *u->at);
   u->from = malloc((size_t)(parts + 1) * sizeof *u->from);
   u->moved = malloc((size_t)(n * (w + 1)) * sizeof *u->moved);
   u->num = malloc((size_t)n * sizeof *u->num);
@@ -687,8 +689,8 @@ static int64_t parted(numbering *u, int64_t bytes, double cost) {
   for (int64_t p = 0; p < parts; p++) {
     u->from[p] = s;
     for (int64_t b = 0; b < u->blocks; b++) {
-      int64_t c = u->at[(b << u->pb) + p];
-      u->at[(b << u->pb) + p] = s;
+      int64_t c = u->at[b * u->row + p];
+      u->at[b * u->row + p] = s;
       s += c;
     }
   }
@@ -817,9 +819,9 @@ value nx_cpu_unique(value vids, value vfirst, value vcounts, value vcount,
     int64_t threads = nx_cpu_threads(bytes, cost);
     int64_t most = n / BLOCK_ROWS;
     u.blocks = (int)(threads < most ? threads : most < 1 ? 1 : most);
-    /* Four partitions a block at least, PART_ROWS rows a partition at
+    /* Four partitions a thread at least, PART_ROWS rows a partition at
        most, if no more than 2^16. */
-    while (((1 << u.pb) < 4 * u.blocks || ((int64_t)PART_ROWS << u.pb) < n) &&
+    while (((1 << u.pb) < 4 * threads || ((int64_t)PART_ROWS << u.pb) < n) &&
            u.pb < 16)
       u.pb++;
     k = numbered(&u, bytes, cost);
