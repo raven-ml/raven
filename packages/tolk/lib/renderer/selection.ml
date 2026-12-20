@@ -121,6 +121,18 @@ let rec lane_of u =
       Some (v, Dtype.Value.to_int (vmax k))
   | _ -> None
 
+type extremum = Least | Greatest
+
+let extremum u =
+  match src u with
+  | [ c; a; b ] when is Op.Cmplt c ->
+      let same x y = uniform x == uniform y in
+      let x = nth c 0 and y = nth c 1 in
+      if same x a && same y b then Some Least
+      else if same x b && same y a then Some Greatest
+      else None
+  | _ -> None
+
 let lane k x =
   if lanes x = 1 then x else if is Op.Stack x then nth x k else Lanes.at x [ k ]
 

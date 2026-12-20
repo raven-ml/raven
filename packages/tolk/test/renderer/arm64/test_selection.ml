@@ -36,6 +36,11 @@ let computes_vectors k =
       && contains "str     q" s)
     s
 
+let combines_vectors k =
+  satisfies ~claim:"combines 16 bytes" string
+    (fun s -> contains "smax    v" s || contains "add     v" s)
+    (listing (compile k.sink))
+
 let is_jump = String.starts_with ~prefix:"b."
 
 let holds_its_tile (height, width) =
@@ -99,6 +104,37 @@ let recorded k =
   print_string (listing (compile k));
   expect (output ())
 
+(* The mnemonics of [s]'s instructions among [names]. *)
+let named names s =
+  List.sort_uniq String.compare
+    (List.filter_map
+       (fun l ->
+         match String.split_on_char ' ' l with
+         | m :: _ when List.mem m names -> Some m
+         | _ -> None)
+       (lines s))
+
+(* The least or the greatest of vectors of integers, by their sign: smin, umin,
+   smax or umax. *)
+let extrema =
+  let extremum (c : computation) =
+    let is ~prefix = String.starts_with ~prefix c.name in
+    let least = is ~prefix:"WHERE least of " in
+    match c.sources with
+    | [ s; _ ]
+      when (least || is ~prefix:"WHERE most of ")
+           && Dtype.mem s.dt Dtype.ints
+           && Dtype.bitsize s.dt < 64 ->
+        let sign = if Dtype.is_unsigned s.dt then "u" else "s" in
+        Some (c, sign ^ if least then "min" else "max")
+    | _ -> None
+  in
+  List.filter_map extremum computations
+
+let takes_its_extremum ((c : computation), mnemonic) =
+  equal (list string) [ mnemonic ]
+    (named [ "smin"; "umin"; "smax"; "umax" ] (listing (compile (one c 16))))
+
 (* The condition of the first jump of [k], the branch that a row's gate makes
    before the loop over the row: it jumps past the row where the gate fails. *)
 let branches_unless (k, condition) =
@@ -121,6 +157,10 @@ let () =
              rows_plus_column Float32 64 1027;
            ]
            computes_vectors;
+         cases "a reduction of any length combines vectors"
+           ~id:(fun k -> k.name)
+           [ total ~n:201 Max Int32; total ~n:1000 Add Int32 ]
+           combines_vectors;
          cases "a tile of a product stays in registers in its innermost loop"
            ~id:tile
            [ (4, 16); (6, 16); (8, 8) ]
@@ -128,6 +168,9 @@ let () =
          test "a kernel leaves the machine's state as it found it"
            leaves_the_state_it_found;
          test "every row is selected" selects_every_row;
+         cases "the least or the greatest of integers takes its sign's"
+           ~id:(fun ((c : computation), _) -> c.name)
+           extrema takes_its_extremum;
          (* Where [x < 3] or [3 < x] fails: of signed integers, greater or
             equal; of unsigned ones, higher or same; of floats, not less, a NaN
             included. *)

@@ -1516,19 +1516,17 @@ module Make () : S = struct
     | Some 0L, _ -> masked elsewhere b
     | _ -> xored (masked where_holds (xored a b)) b
 
-  (* The least or the greatest of two integers, where [u] selects it: [x] and
-     [y] by the row for their type, of the least's signed and unsigned ones,
-     then the greatest's. *)
+  (* The row for the least or the greatest of two integers, where [u] selects
+     it: of the least's signed and unsigned ones, then the greatest's. *)
   let extremum u (least, least_unsigned, most, most_unsigned) =
-    let c = nth u 0 and a = nth u 1 and b = nth u 2 in
     let dt = dtype u in
-    if not (is Op.Cmplt c && Dtype.mem dt Dtype.ints) then None
-    else
-      let x = nth c 0 and y = nth c 1 in
-      let one signed_ unsigned = if signed dt then signed_ else unsigned in
-      if a == x && b == y then Some (one least least_unsigned, x, y)
-      else if a == y && b == x then Some (one most most_unsigned, x, y)
-      else None
+    let one signed_ unsigned = if signed dt then signed_ else unsigned in
+    let row = function
+      | Least -> one least least_unsigned
+      | Greatest -> one most most_unsigned
+    in
+    if Dtype.mem dt Dtype.ints then Option.map row (Selection.extremum u)
+    else None
 
   (* The operation [u] on integers or booleans alone, or on bits. *)
   let on_general cpu u =
@@ -1578,7 +1576,7 @@ module Make () : S = struct
     | Op.Truncmod -> divide rem remu
     | Op.Where -> (
         match if cpu.zbb then extremum u (min_, minu, max_, maxu) else None with
-        | Some (row, x, y) -> on (wide x) (wide y) row
+        | Some row -> on (wide (b ())) (wide (nth u 2)) row
         | None -> Some (select_general dt a (b ()) (nth u 2)))
     | _ when compares u -> Some (compared_alone u)
     | _ -> None
@@ -1648,8 +1646,8 @@ module Make () : S = struct
         Some (on_lanes dt n w row [ value 2; a; b ])
     | Op.Where -> (
         match extremum u (vmin, vminu, vmax, vmaxu) with
-        | Some (family, x, y) ->
-            Some (binary ~reversed:family cpu dt n family x y)
+        | Some family ->
+            Some (binary ~reversed:family cpu dt n family (nth u 1) (nth u 2))
         | None ->
             let mask = gate_of cpu n (nth u 0) in
             Some (merged cpu dt n mask (nth u 1) (nth u 2)))

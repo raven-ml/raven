@@ -110,6 +110,15 @@ val lane_of : Ops.t -> (Ops.t * int) option
 (** [lane_of u] is the vector and the place that the scalar [u] holds the bits
     of a lane of, if it is one at a constant place. *)
 
+(** The type for what a selection by [<] gives of its two operands. *)
+type extremum =
+  | Least  (** [x] where [x < y], and [y] elsewhere. *)
+  | Greatest  (** [x] where [y < x], and [y] elsewhere. *)
+
+val extremum : Ops.t -> extremum option
+(** [extremum u] is the one that the {!Op.Where} [u] gives of its second and
+    third sources, [x] and [y], if it gives one. *)
+
 val lane : int -> Ops.t -> Ops.t
 (** [lane k x] is the lane [k] of [x], and [x] if it is a scalar. *)
 

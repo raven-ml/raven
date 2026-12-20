@@ -439,6 +439,10 @@ module Make () : S = struct
   let vneg = ints "neg" 0x6e20b800 ~places:[ rd; rn ]
   let vmul = ints "mul" 0x4e209c00 ~elts:narrow
   let mla = ints "mla" 0x4e209400 ~elts:narrow ~tied:true
+  let smin = ints "smin" 0x4e206c00 ~elts:narrow
+  let umin = ints "umin" 0x6e206c00 ~elts:narrow
+  let smax = ints "smax" 0x4e206400 ~elts:narrow
+  let umax = ints "umax" 0x6e206400 ~elts:narrow
   let cmeq = ints "cmeq" 0x6e208c00
 
   (* Where two have a one in common. *)
@@ -585,7 +589,8 @@ module Make () : S = struct
         all [ fmla; fmla_lane; fmul_lane; fcmeq; fcmgt ];
         all [ fcvt; scvtf; ucvtf; fcvtzs; fcvtzu ];
         all [ fcvtl; fcvtl2; fcvtn; vscvtf; vucvtf; vfcvtzs; vfcvtzu ];
-        all [ vadd; vsub; vneg; vmul; mla; cmeq; cmtst; cmgt; cmhi ];
+        all [ vadd; vsub; vneg; vmul; mla; smin; umin; smax; umax ];
+        all [ cmeq; cmtst; cmgt; cmhi ];
         all [ sshl; ushl; shl; sshr; ushr; sxtl; sxtl2; uxtl; uxtl2 ];
         [ movi; umull; vand; vorr; veor; bsl; sdot; udot; usdot; smmla ];
         all [ dup_of_gpr; dup; ins_of_gpr; ins_of_lane; umov ];
@@ -1427,6 +1432,17 @@ module Make () : S = struct
     then low_bits w (nth v 0) k
     else (v, k * bits (dtype v) / w)
 
+  (* The instructions for the least or the greatest of lanes of integers, where
+     [u] selects it. *)
+  let extremum_of u =
+    let family = function
+      | Least -> if signed (dtype u) then smin else umin
+      | Greatest -> if signed (dtype u) then smax else umax
+    in
+    if Dtype.mem (dtype u) Dtype.ints && bits (dtype u) < 64 then
+      Option.map family (extremum u)
+    else None
+
   (* [u], a float or lanes, where instructions compute all of it. *)
   let on_vector u =
     let dt = dtype u and n = lanes u in
@@ -1489,6 +1505,8 @@ module Make () : S = struct
         let compare, condition = flags (nth u 0) in
         let row = of_width (word dt) fcsel in
         Some (ins dt row [ value 1; value 2; imm condition; compare ])
+    | Op.Where when Option.is_some (extremum_of u) ->
+        on (Option.get (extremum_of u)) [ value 1; value 2 ]
     | Op.Where -> (
         (* Lanes have no test for a difference. *)
         let c = nth u 0 in

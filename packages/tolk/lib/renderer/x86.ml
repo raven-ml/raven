@@ -1583,31 +1583,30 @@ module Make () : S = struct
     let extended v = if is_bool x then Int64.neg v else v in
     Option.map extended (literal (uniform x))
 
-  (* Where [c] holds, [a], and [b] elsewhere, in [n] lanes of [w] bits. *)
-  let choice dt w n c a b =
+  (* The selection [u] in [n] lanes of [w] bits. *)
+  let choice dt w n u =
+    let c = nth u 0 and a = nth u 1 and b = nth u 2 in
     let b' = vector_bits (n * w) in
     let key = (w, if n = 1 then w else b') in
     let held = held n w and on family srcs = ins dt (of_width b' family) srcs in
-    (* where a < b, one of the two *)
     let least, greatest =
       if Dtype.is_float dt then (vmin, vmax)
       else if signed dt then (vpmins, vpmaxs)
       else (vpminu, vpmaxu)
     in
-    let same x y = uniform x == uniform y in
-    let compares_them = is Op.Cmplt c && List.mem_assoc key least in
-    if compares_them && same (nth c 0) a && same (nth c 1) b then
-      ins dt (of_width key least) [ held a; held b ]
-    else if compares_them && same (nth c 1) a && same (nth c 0) b then
-      ins dt (of_width key greatest) [ held a; held b ]
-    else
-      let mask = mask n w c in
-      match (lane_bits a, lane_bits b) with
-      | _, Some 0L -> on vpand [ mask; held a ]
-      | Some 0L, _ -> on vpandn [ mask; held b ]
-      | Some -1L, _ -> on vpor [ mask; held b ]
-      | _ ->
-          on (if w < 32 then vpblendvb else vblendvps) [ held b; held a; mask ]
+    let family = function Least -> least | Greatest -> greatest in
+    match Option.bind (extremum u) (fun e -> List.assoc_opt key (family e)) with
+    | Some row -> ins dt row [ held a; held b ]
+    | None -> (
+        let mask = mask n w c in
+        match (lane_bits a, lane_bits b) with
+        | _, Some 0L -> on vpand [ mask; held a ]
+        | Some 0L, _ -> on vpandn [ mask; held b ]
+        | Some -1L, _ -> on vpor [ mask; held b ]
+        | _ ->
+            on
+              (if w < 32 then vpblendvb else vblendvps)
+              [ held b; held a; mask ])
 
   (* Arithmetic *)
 
@@ -1859,7 +1858,7 @@ module Make () : S = struct
     | Op.Mulacc -> row key vfmadd231 [ value 2; value 0; value 1 ]
     | Op.Where ->
         let w = if n = 1 then max 32 w else w in
-        Some (choice dt w n (nth u 0) (nth u 1) (nth u 2))
+        Some (choice dt w n u)
     | Op.Stack ->
         let lane x =
           match (literal x, lane_of x) with

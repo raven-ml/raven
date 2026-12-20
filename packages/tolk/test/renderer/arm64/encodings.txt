@@ -313,7 +313,7 @@ c153831a	csel    w1, w30, w3, pl
 41b0831a	csel    w1, w2, w3, lt
 4150839a	csel    x1, x2, x3, pl
 c0d8ff54	b.eq    .L0
-00750054	b.eq    .L1
+80760054	b.eq    .L1
 81d8ff54	b.ne    .L0
 62d8ff54	b.hs    .L0
 43d8ff54	b.lo    .L0
@@ -343,7 +343,7 @@ c117038b	add     x1, x30, x3, lsl #5
 4fd5ff10	adr     x15, .L0
 30d5ff10	adr     x16, .L0
 1ed5ff10	adr     x30, .L0
-41710010	adr     x1, .L1
+c1720010	adr     x1, .L1
 e1479f1a	cset    w1, pl
 e0479f1a	cset    w0, pl
 ef479f1a	cset    w15, pl
@@ -357,7 +357,7 @@ e1579f1a	cset    w1, mi
 e1b79f1a	cset    w1, ge
 e1a79f1a	cset    w1, lt
 9afeff17	b       .L0
-7c030014	b       .L1
+88030014	b       .L1
 20003fd6	blr     x1
 00003fd6	blr     x0
 e0013fd6	blr     x15
@@ -836,6 +836,18 @@ e11bc34f	fmla    v1.2d, v31.2d, v3.d[1]
 4194234e	mla     v1.16b, v2.16b, v3.16b
 4194634e	mla     v1.8h, v2.8h, v3.8h
 4194a34e	mla     v1.4s, v2.4s, v3.4s
+416c234e	smin    v1.16b, v2.16b, v3.16b
+416c634e	smin    v1.8h, v2.8h, v3.8h
+416ca34e	smin    v1.4s, v2.4s, v3.4s
+416c236e	umin    v1.16b, v2.16b, v3.16b
+416c636e	umin    v1.8h, v2.8h, v3.8h
+416ca36e	umin    v1.4s, v2.4s, v3.4s
+4164234e	smax    v1.16b, v2.16b, v3.16b
+4164634e	smax    v1.8h, v2.8h, v3.8h
+4164a34e	smax    v1.4s, v2.4s, v3.4s
+4164236e	umax    v1.16b, v2.16b, v3.16b
+4164636e	umax    v1.8h, v2.8h, v3.8h
+4164a36e	umax    v1.4s, v2.4s, v3.4s
 418c236e	cmeq    v1.16b, v2.16b, v3.16b
 418c636e	cmeq    v1.8h, v2.8h, v3.8h
 418ca36e	cmeq    v1.4s, v2.4s, v3.4s
