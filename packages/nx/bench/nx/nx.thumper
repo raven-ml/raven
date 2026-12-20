@@ -1306,18 +1306,18 @@ move/transpose-1M	alloc_words	exact	37
 move/transpose-1M	wall_time	batch=131072	n=20	5.714e-08	5.691e-08 5.699e-08 5.699e-08 5.700e-08 5.702e-08 5.704e-08 5.706e-08 5.706e-08 5.708e-08 5.710e-08 5.719e-08 5.730e-08 5.738e-08 5.741e-08 5.753e-08 5.760e-08 5.761e-08 5.762e-08 5.776e-08 5.791e-08
 order/argsort-f32-1M	alloc_words	exact	126
 order/argsort-f32-1M	wall_time	batch=4	n=20	1.354e-03	1.266e-03 1.268e-03 1.269e-03 1.279e-03 1.284e-03 1.310e-03 1.316e-03 1.323e-03 1.348e-03 1.353e-03 1.354e-03 1.356e-03 1.359e-03 1.363e-03 1.363e-03 1.364e-03 1.372e-03 1.405e-03 1.512e-03 1.647e-03
-order/histogram-f64-1M-100	alloc_words	exact	8105
-order/histogram-f64-1M-100	wall_time	batch=1	n=20	7.026e-03	5.978e-03 6.054e-03 6.266e-03 6.371e-03 6.561e-03 6.580e-03 6.723e-03 6.895e-03 6.920e-03 6.927e-03 7.126e-03 7.200e-03 7.207e-03 7.270e-03 7.399e-03 7.575e-03 7.829e-03 8.010e-03 8.435e-03 9.576e-03
+order/histogram-f64-1M-100	alloc_words	exact	7021
+order/histogram-f64-1M-100	wall_time	batch=1	n=20	6.884e-03	5.093e-03 5.200e-03 5.388e-03 6.045e-03 6.206e-03 6.224e-03 6.237e-03 6.374e-03 6.503e-03 6.620e-03 7.149e-03 7.250e-03 7.345e-03 7.358e-03 7.425e-03 7.432e-03 8.038e-03 8.135e-03 9.141e-03 9.277e-03
 order/positions-bool-1M	alloc_words	exact	1100
 order/positions-bool-1M	wall_time	batch=4	n=20	1.478e-03	1.140e-03 1.191e-03 1.202e-03 1.226e-03 1.243e-03 1.325e-03 1.332e-03 1.373e-03 1.374e-03 1.457e-03 1.499e-03 1.539e-03 1.545e-03 1.553e-03 1.570e-03 1.587e-03 1.587e-03 1.645e-03 1.933e-03 2.463e-03
 order/positions-i64-1M-counts	alloc_words	exact	1090
 order/positions-i64-1M-counts	wall_time	batch=4	n=20	2.243e-03	1.862e-03 1.892e-03 1.941e-03 1.974e-03 2.060e-03 2.085e-03 2.150e-03 2.213e-03 2.215e-03 2.240e-03 2.247e-03 2.280e-03 2.316e-03 2.353e-03 2.390e-03 2.410e-03 2.474e-03 2.498e-03 2.717e-03 3.032e-03
 order/quantile-f64-1M-3	alloc_words	exact	2426
 order/quantile-f64-1M-3	wall_time	batch=1	n=20	5.351e-03	5.038e-03 5.080e-03 5.089e-03 5.112e-03 5.115e-03 5.176e-03 5.234e-03 5.235e-03 5.237e-03 5.304e-03 5.398e-03 5.399e-03 5.403e-03 5.472e-03 5.621e-03 5.638e-03 5.651e-03 5.664e-03 5.776e-03 6.549e-03
-order/searchsorted-along-f32-64x4K-in-64x1K	alloc_words	exact	13515
-order/searchsorted-along-f32-64x4K-in-64x1K	wall_time	batch=16	n=20	5.057e-04	4.393e-04 4.459e-04 4.517e-04 4.612e-04 4.803e-04 4.810e-04 4.840e-04 4.891e-04 4.949e-04 4.994e-04 5.120e-04 5.257e-04 5.423e-04 5.506e-04 5.522e-04 5.578e-04 5.664e-04 5.807e-04 5.941e-04 6.177e-04
-order/searchsorted-f32-1M-in-64K	alloc_words	exact	16132
-order/searchsorted-f32-1M-in-64K	wall_time	batch=1	n=20	1.290e-02	1.152e-02 1.153e-02 1.172e-02 1.204e-02 1.222e-02 1.267e-02 1.269e-02 1.280e-02 1.280e-02 1.281e-02 1.298e-02 1.304e-02 1.395e-02 1.401e-02 1.423e-02 1.477e-02 1.498e-02 1.613e-02 1.867e-02 1.904e-02
+order/searchsorted-along-f32-64x4K-in-64x1K	alloc_words	exact	11426
+order/searchsorted-along-f32-64x4K-in-64x1K	wall_time	batch=16	n=20	3.778e-04	3.128e-04 3.139e-04 3.177e-04 3.227e-04 3.334e-04 3.369e-04 3.490e-04 3.578e-04 3.593e-04 3.710e-04 3.845e-04 3.852e-04 3.891e-04 4.018e-04 4.135e-04 4.196e-04 4.609e-04 5.211e-04 6.360e-04 6.455e-04
+order/searchsorted-f32-1M-in-64K	alloc_words	exact	13476
+order/searchsorted-f32-1M-in-64K	wall_time	batch=1	n=20	9.681e-03	8.018e-03 8.551e-03 8.605e-03 8.660e-03 8.687e-03 9.259e-03 9.277e-03 9.461e-03 9.467e-03 9.669e-03 9.693e-03 9.868e-03 1.004e-02 1.020e-02 1.096e-02 1.096e-02 1.112e-02 1.132e-02 1.179e-02 1.512e-02
 order/sort-f32-1024x1024-rows	alloc_words	exact	129
 order/sort-f32-1024x1024-rows	wall_time	batch=16	n=20	4.714e-04	4.521e-04 4.550e-04 4.569e-04 4.592e-04 4.619e-04 4.643e-04 4.646e-04 4.661e-04 4.686e-04 4.711e-04 4.716e-04 4.732e-04 4.736e-04 4.754e-04 4.756e-04 4.758e-04 4.768e-04 4.970e-04 4.993e-04 5.038e-04
 order/sort-f32-1M	alloc_words	exact	126
