@@ -1176,7 +1176,7 @@ module Make () : S = struct
         let i, c, deps = terms (nth at 1) in
         let disp = Int64.(mul c (of_int scale)) in
         let base = ordered (pointer (nth at 0)) deps in
-        let index i = general (Ops.cast i Dtype.Int64) in
+        let index i = general (Upper_cleared.extended_index i) in
         if fits_int32 disp then
           { base; index = Option.map index i; scale; disp }
         else
@@ -1906,7 +1906,8 @@ module Make () : S = struct
         row ((wx, w), b) (if signed dx then vpmovsx else vpmovzx) [ x ]
     | _ when w <= wx -> Some (general x)
     | _
-      when wx = 32 && fills_register x
+      when wx = 32
+           && Upper_cleared.fills_register x
            && (Dtype.is_unsigned dx || Dtype.Value.(of_int 0 <= Ops.vmin x)) ->
         Some (general x)
     | _ when wx = 32 ->

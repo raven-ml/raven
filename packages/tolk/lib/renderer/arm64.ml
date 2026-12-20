@@ -999,7 +999,7 @@ module Make () : S = struct
 
   (* [base + scale * index], in one register. *)
   let scaled base scale index =
-    let index = general (Ops.cast index Dtype.Int64) in
+    let index = general (Upper_cleared.extended_index index) in
     ins Dtype.Uint64 add_scaled [ base; index; imm (log2_bytes (8 * scale)) ]
 
   let rec address at =
@@ -1032,7 +1032,7 @@ module Make () : S = struct
     match m with
     | { base; index = Some i; scale; disp = 0L } when scale = 1 || 8 * scale = b
       ->
-        [ base; general (Ops.cast i Dtype.Int64); imm scale ]
+        [ base; general (Upper_cleared.extended_index i); imm scale ]
     | { index = Some i; _ } ->
         operands b { m with base = scaled m.base m.scale i; index = None }
     | { base; disp; _ }
@@ -1561,7 +1561,7 @@ module Make () : S = struct
     | false, false when w <= wx -> Some (general x)
     | false, false when wx = 32 ->
         let is_zero_above =
-          fills_register x
+          Upper_cleared.fills_register x
           && (Dtype.is_unsigned dx || Dtype.Value.(of_int 0 <= Ops.vmin x))
         in
         if is_zero_above then Some (general x)

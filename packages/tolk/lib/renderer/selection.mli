@@ -58,11 +58,6 @@ val imm : int -> Ops.t
 val fits : int -> Ops.t -> bool
 (** [fits w x] is [true] iff the integer [x] has no bits but its low [w]. *)
 
-val fills_register : Ops.t -> bool
-(** [fills_register x] is [true] only if the instruction that computes the
-    integer [x], of 32 bits, clears those above in its register. It holds on a
-    machine whose instructions on 32 bits do. *)
-
 (** {1:addresses Addresses} *)
 
 val in_memory : Ops.t -> bool
@@ -71,6 +66,24 @@ val in_memory : Ops.t -> bool
 val terms : Ops.t -> Ops.t option * int64 * Ops.t list
 (** [terms i] is [(x, c, deps)] where the index [i] is [x + c], an [x] of [None]
     being zero, read after [deps]. *)
+
+(** {2:upper_cleared Machines that clear the upper half}
+
+    An instruction of x86-64 or arm64 on 32 bits clears the 32 bits above them
+    in its register, so an integer of 32 bits that one computes is its own
+    extension to 64 bits without sign. riscv64's instructions extend their
+    result by its sign: neither fact below holds there, and only a set of the
+    first kind names {!Upper_cleared}. *)
+
+module Upper_cleared : sig
+  val fills_register : Ops.t -> bool
+  (** [fills_register x] is [true] only if the instruction that computes the
+      integer [x], of 32 bits, clears those above in its register. *)
+
+  val extended_index : Ops.t -> Ops.t
+  (** [extended_index i] is the index [i] as 64 bits: [i] itself where its 32
+      are never negative and {{!fills_register}cleared} above. *)
+end
 
 val ordered : Ops.t -> Ops.t list -> Ops.t
 (** [ordered x deps] is [x] read after [deps]. *)

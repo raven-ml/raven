@@ -53,12 +53,6 @@ let fits w x =
   Bigint.leq Bigint.zero (z (vmin x))
   && Bigint.lt (z (vmax x)) (Bigint.shift_left Bigint.one w)
 
-let fills_register x =
-  match op x with
-  | Op.Range -> true
-  | Op.Load -> not (is_register (nth x 0))
-  | o -> Op.Set.mem o Op.Set.alu
-
 (* Addresses *)
 
 let in_memory u =
@@ -73,6 +67,29 @@ let rec terms i =
   | Op.Add, [ x; c ] when is_literal c && signed (dtype i) ->
       (Some x, integer c, [])
   | _ -> (Some i, 0L, [])
+
+(* Whether the index [i] is never negative, where its sums and products do not
+   wrap, as no index's do. *)
+let rec is_natural i =
+  Dtype.Value.(of_int 0 <= vmin i)
+  ||
+  match op i with
+  | Op.Add | Op.Mul | Op.Shl -> List.for_all is_natural (src i)
+  | _ -> false
+
+(* Machines that clear the upper half *)
+
+module Upper_cleared = struct
+  let fills_register x =
+    match op x with
+    | Op.Range -> true
+    | Op.Load -> not (is_register (nth x 0))
+    | o -> Op.Set.mem o Op.Set.alu
+
+  let extended_index i =
+    if bits (dtype i) = 32 && fills_register i && is_natural i then i
+    else cast i Dtype.Int64
+end
 
 let ordered x = function [] -> x | deps -> after x deps
 

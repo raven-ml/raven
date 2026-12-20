@@ -1046,8 +1046,9 @@ let with_estimates sink =
    scalar is the value loaded there, and a buffer the address loaded there, read
    as the buffer ({!Op.Refparam}). Its estimates are taken before, while its
    loads read its buffers. Machine code is entered with the trips of a split
-   loop to run as arguments of its own, the first and the end, which may lie
-   past the loop's: they take the place of the two packed. *)
+   loop to run as arguments of its own, the first, which the loop's count bounds
+   where a trip runs, and the end, which may lie past it: they take the place of
+   the two packed. *)
 let pack_args ?split sink params =
   let args =
     Shape.param ~shape:[ Int (8 * List.length params) ] ~name:"args" 0 Uint8
@@ -1057,11 +1058,14 @@ let pack_args ?split sink params =
     let offset = cconst Int32 (`Int (Bigint.of_int at)) in
     Ops.load (index (bitcast args dt) [ offset ]) []
   in
-  let entered slot name = Shape.param ~addrspace:Alu ~name slot Int64 in
+  let entered ?vmin_vmax slot name =
+    Shape.param ?vmin_vmax ~addrspace:Alu ~name slot Int64
+  in
   let trips p v =
     let slot = (param_arg_of p).slot in
     match split with
-    | Some { lo; _ } when slot = lo -> cast (entered 1 "first") (dtype p)
+    | Some { lo; _ } when slot = lo ->
+        cast (entered ~vmin_vmax:(vmin p, vmax p) 1 "first") (dtype p)
     | Some { hi; _ } when slot = hi ->
         let end_ = entered 2 "end" and trips = cast v Dtype.Int64 in
         cast (where O.(end_ < trips) end_ trips) (dtype p)

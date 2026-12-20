@@ -167,7 +167,6 @@ let () =
                    .L3:
                            mov     r14, rcx
                            add     r14d, r13d
-                           movsxd  r14, r14d
                            vpbroadcastd ymm13, dword ptr [r11 + 4*r14]
                            mov     r15, r13
                            shl     r15d, 5
@@ -198,19 +197,18 @@ let () =
                    .L4:
                            mov     r13, rbx
                            add     r13d, r12d
-                           movsxd  r12, r13d
-                           vmovups ymmword ptr [r9 + 4*r12], ymm1
-                           vmovups ymmword ptr [r9 + 4*r12 + 32], ymm5
-                           vmovups ymmword ptr [r9 + 4*r12 + 128], ymm6
-                           vmovups ymmword ptr [r9 + 4*r12 + 160], ymm7
-                           vmovups ymmword ptr [r9 + 4*r12 + 256], ymm8
-                           vmovups ymmword ptr [r9 + 4*r12 + 288], ymm9
-                           vmovups ymmword ptr [r9 + 4*r12 + 384], ymm10
-                           vmovups ymmword ptr [r9 + 4*r12 + 416], ymm11
-                           vmovups ymmword ptr [r9 + 4*r12 + 512], ymm12
-                           vmovups ymmword ptr [r9 + 4*r12 + 544], ymm2
-                           vmovups ymmword ptr [r9 + 4*r12 + 640], ymm3
-                           vmovups ymmword ptr [r9 + 4*r12 + 672], ymm4
+                           vmovups ymmword ptr [r9 + 4*r13], ymm1
+                           vmovups ymmword ptr [r9 + 4*r13 + 32], ymm5
+                           vmovups ymmword ptr [r9 + 4*r13 + 128], ymm6
+                           vmovups ymmword ptr [r9 + 4*r13 + 160], ymm7
+                           vmovups ymmword ptr [r9 + 4*r13 + 256], ymm8
+                           vmovups ymmword ptr [r9 + 4*r13 + 288], ymm9
+                           vmovups ymmword ptr [r9 + 4*r13 + 384], ymm10
+                           vmovups ymmword ptr [r9 + 4*r13 + 416], ymm11
+                           vmovups ymmword ptr [r9 + 4*r13 + 512], ymm12
+                           vmovups ymmword ptr [r9 + 4*r13 + 544], ymm2
+                           vmovups ymmword ptr [r9 + 4*r13 + 640], ymm3
+                           vmovups ymmword ptr [r9 + 4*r13 + 672], ymm4
                            add     ebp, 1
                            cmp     ebp, 2
                            jl      .L2
@@ -255,7 +253,6 @@ let () =
                    .L1:
                            mov     rbx, rsi
                            add     ebx, ecx
-                           movsxd  rbx, ebx
                            mov     ebp, dword ptr [rdi + 4*rbx]
                            mov     r12d, dword ptr [r11 + 4*rbx]
                            cmp     ebp, r12d

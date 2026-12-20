@@ -191,7 +191,6 @@ let () =
                            add     x14, x5, x14, lsl #2
                            ldr     q25, [x14]
                            madd    w15, w9, w8, w13
-                           sxtw    x15, w15
                            ldr     s26, [x6, x15, lsl #2]
                            fmla    v1.4s, v25.4s, v26.s[0]
                            ldr     q27, [x14, #16]
@@ -223,7 +222,6 @@ let () =
                            b.lt    .L3
                    .L4:
                            add     w12, w10, w12
-                           sxtw    x12, w12
                            add     x12, x4, x12, lsl #2
                            str     q1, [x12]
                            str     q17, [x12, #16]
@@ -269,7 +267,6 @@ let () =
                            b.ge    .L0
                    .L1:
                            add     w9, w1, w7
-                           sxtw    x9, w9
                            ldr     w10, [x6, x9, lsl #2]
                            ldr     w11, [x5, x9, lsl #2]
                            cmp     w10, w11
