@@ -1309,10 +1309,10 @@ order/argsort-f32-1M	alloc_words	exact	126
 order/argsort-f32-1M	wall_time	batch=4	n=20	1.354e-03	1.266e-03 1.268e-03 1.269e-03 1.279e-03 1.284e-03 1.310e-03 1.316e-03 1.323e-03 1.348e-03 1.353e-03 1.354e-03 1.356e-03 1.359e-03 1.363e-03 1.363e-03 1.364e-03 1.372e-03 1.405e-03 1.512e-03 1.647e-03
 order/histogram-f64-1M-100	alloc_words	exact	7021
 order/histogram-f64-1M-100	wall_time	batch=1	n=20	6.884e-03	5.093e-03 5.200e-03 5.388e-03 6.045e-03 6.206e-03 6.224e-03 6.237e-03 6.374e-03 6.503e-03 6.620e-03 7.149e-03 7.250e-03 7.345e-03 7.358e-03 7.425e-03 7.432e-03 8.038e-03 8.135e-03 9.141e-03 9.277e-03
-order/positions-bool-1M	alloc_words	exact	1100
-order/positions-bool-1M	wall_time	batch=4	n=20	1.478e-03	1.140e-03 1.191e-03 1.202e-03 1.226e-03 1.243e-03 1.325e-03 1.332e-03 1.373e-03 1.374e-03 1.457e-03 1.499e-03 1.539e-03 1.545e-03 1.553e-03 1.570e-03 1.587e-03 1.587e-03 1.645e-03 1.933e-03 2.463e-03
-order/positions-i64-1M-counts	alloc_words	exact	1090
-order/positions-i64-1M-counts	wall_time	batch=4	n=20	2.243e-03	1.862e-03 1.892e-03 1.941e-03 1.974e-03 2.060e-03 2.085e-03 2.150e-03 2.213e-03 2.215e-03 2.240e-03 2.247e-03 2.280e-03 2.316e-03 2.353e-03 2.390e-03 2.410e-03 2.474e-03 2.498e-03 2.717e-03 3.032e-03
+order/positions-bool-1M	alloc_words	exact	1103
+order/positions-bool-1M	wall_time	batch=8	n=20	9.854e-04	7.932e-04 8.367e-04 8.761e-04 8.798e-04 8.810e-04 9.121e-04 9.129e-04 9.308e-04 9.697e-04 9.725e-04 9.983e-04 1.002e-03 1.021e-03 1.036e-03 1.057e-03 1.062e-03 1.066e-03 1.124e-03 1.127e-03 1.170e-03
+order/positions-i64-1M-counts	alloc_words	exact	1093
+order/positions-i64-1M-counts	wall_time	batch=4	n=20	1.590e-03	1.439e-03 1.448e-03 1.479e-03 1.481e-03 1.492e-03 1.504e-03 1.504e-03 1.569e-03 1.585e-03 1.586e-03 1.595e-03 1.604e-03 1.620e-03 1.645e-03 1.662e-03 1.674e-03 1.775e-03 1.802e-03 1.837e-03 2.139e-03
 order/quantile-f64-1M-3	alloc_words	exact	2426
 order/quantile-f64-1M-3	wall_time	batch=1	n=20	5.351e-03	5.038e-03 5.080e-03 5.089e-03 5.112e-03 5.115e-03 5.176e-03 5.234e-03 5.235e-03 5.237e-03 5.304e-03 5.398e-03 5.399e-03 5.403e-03 5.472e-03 5.621e-03 5.638e-03 5.651e-03 5.664e-03 5.776e-03 6.549e-03
 order/searchsorted-along-f32-64x4K-in-64x1K	alloc_words	exact	11426

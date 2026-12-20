@@ -921,8 +921,8 @@ struct scatter {
      into; the block's first step [b0], its [steps] and [chunks], of at most
      [block] steps; the [bins] of 2^[shift] targets. Chunk k's updates of
      bin q end at seg[k·bins + q] in [pos] and [vals], whose entries are
-     the updates, of [w] bytes, or their rows' steps (entry_bytes), and
-     start at the end of bin q - 1, or at the chunk's first. A narrow
+     the updates, of [w] bytes, nothing, or their rows' steps (entry_bytes),
+     and start at the end of bin q - 1, or at the chunk's first. A narrow
      float's Add keeps its targets' sums in [wide]. */
   int64_t pd, pi, pu, pt, n, b0, steps, chunks, bins, block, w;
   /* A row's sorted positions and steps (narrow_rows): [order] holds them,
@@ -1511,8 +1511,9 @@ static int part_order(scatter *c, int64_t units, int64_t bytes, double cost,
    positions along the axis, a block at a time. A job takes the block's
    chunks: each counts its updates by bin, then writes their positions into
    its bins' runs in their order, with the updates where a row of slices is
-   one slice and their rows' steps where it has several, its last run
-   perhaps of one slice, dropping positions outside the axis. A second job
+   one slice, unless they step 0 along the axis, as a scatter of ones' do,
+   and their rows' steps where it has several, its last run perhaps of one
+   slice, dropping positions outside the axis. A second job
    takes the bins: each copies its targets from into, in the first block,
    then applies its chunks' runs in chunk order with the scatter's own run,
    so that a target's updates apply in C order, into targets that fit half a
@@ -1524,10 +1525,11 @@ static int part_order(scatter *c, int64_t units, int64_t bytes, double cost,
    memory the two arrays lay, as where their lines share DRAM banks, and 7.2
    ms sorted on its 14 threads. */
 
-/* The bytes of a sorted entry: the update where a unit is one slice, else
-   its row's step. */
+/* The bytes of a sorted entry: where a unit is one slice, the update, or
+   none where the updates step 0 along the axis, as a scatter of ones' do,
+   the run reading their one; else its row's step. */
 static int64_t entry_bytes(const scatter *c) {
-  return one_slice(c) ? c->w : 8;
+  return !one_slice(c) ? 8 : c->ua == 0 ? 0 : c->w;
 }
 
 /* The first step of chunk [k] of the block. */
@@ -1536,9 +1538,8 @@ static int64_t chunk_first(const scatter *c, int64_t k) {
 }
 
 /* Writes a chunk's updates from [t0] to [t1] by bin, from the bins' cursors
-   [at], with each a value [V] of the type [T], the update or its row's
-   step. */
-#define PLACE(T, V)                                                          \
+   [at], each position then [STORE] of its entry [j]. */
+#define PLACE(STORE)                                                         \
   for (int64_t t = t0; t < t1; t++) {                                        \
     uint64_t p = (uint64_t)x[t * ia];                                        \
     if (p >= dim) continue;                                                  \
@@ -1546,8 +1547,11 @@ static int64_t chunk_first(const scatter *c, int64_t k) {
     if (j == end[q]) continue;                                               \
     at[q] = j + 1;                                                           \
     pos[j] = (int64_t)p;                                                     \
-    ((T *)vals)[j] = V;                                                      \
+    STORE;                                                                   \
   }
+
+/* The entry's value [V] of the type [T], the update or its row's step. */
+#define VAL(T, V) ((T *)vals)[j] = V
 
 static void sort_chunks(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
@@ -1575,13 +1579,14 @@ static void sort_chunks(int64_t lo, int64_t hi, int worker, void *ctx) {
       end[q] = n += count;
     }
 #define AT(T) ((const T *)u)[t * ua]
-    if (!one_slice(c)) PLACE(int64_t, b0 + t)
-    else switch (c->w) {
-        case 1: PLACE(uint8_t, AT(uint8_t)) break;
-        case 2: PLACE(uint16_t, AT(uint16_t)) break;
-        case 4: PLACE(uint32_t, AT(uint32_t)) break;
-        case 8: PLACE(nx_cpu_w8, AT(nx_cpu_w8)) break;
-        default: PLACE(u128, AT(u128))
+    if (!one_slice(c)) PLACE(VAL(int64_t, b0 + t))
+    else switch (e) {
+        case 0: PLACE((void)0) break;
+        case 1: PLACE(VAL(uint8_t, AT(uint8_t))) break;
+        case 2: PLACE(VAL(uint16_t, AT(uint16_t))) break;
+        case 4: PLACE(VAL(uint32_t, AT(uint32_t))) break;
+        case 8: PLACE(VAL(nx_cpu_w8, AT(nx_cpu_w8))) break;
+        default: PLACE(VAL(u128, AT(u128)))
       }
 #undef AT
     /* The positions are read twice; another thread writing them between
@@ -1592,12 +1597,13 @@ static void sort_chunks(int64_t lo, int64_t hi, int worker, void *ctx) {
     for (int64_t q = 0; q < bins; q++)
       for (int64_t j = at[q]; j < end[q]; j++) {
         pos[j] = -1;
-        memset(vals + j * e, 0, (size_t)e);
+        if (e) memset(vals + j * e, 0, (size_t)e);
       }
   }
 }
 
 #undef PLACE
+#undef VAL
 
 /* Copies the run's targets of the bin from [first] from into, unless
    into is the destination. */
@@ -1632,7 +1638,9 @@ static void apply_bins(int64_t lo, int64_t hi, int worker, void *ctx) {
                    {.base = c->a[3].base, .bits = c->a[3].bits}};
   scatter s = *c;
   s.a = a;
-  s.ia = s.ua = 1;
+  int64_t e = entry_bytes(c);
+  s.ia = 1;
+  s.ua = e > 0;
   nx_array vals = {.base = c->vals, .bits = d->bits};
   uint64_t span = (uint64_t)1 << c->shift;
   for (int64_t q = lo; q < hi; q++) {
@@ -1651,13 +1659,13 @@ static void apply_bins(int64_t lo, int64_t hi, int worker, void *ctx) {
       if (s.m == 0) continue;
       a[2].base = (uint8_t *)(c->pos + from);
       if (c->narrow) {
-        add_wide(c->dt, c->wide, c->pos + from, 1, &vals, from, 1, s.m, first,
-                 span);
+        add_wide(c->dt, c->wide, c->pos + from, 1, e ? &vals : &c->a[3],
+                 e ? from : c->pu, e > 0, s.m, first, span);
         continue;
       }
       if (one_slice(c)) {
-        a[3].base = c->vals + from * c->w;
-        s.run(&s, c->pd, 0, 0, 1, first, span);
+        if (e) a[3].base = c->vals + from * c->w;
+        s.run(&s, c->pd, 0, e ? 0 : c->pu, 1, first, span);
         continue;
       }
       /* A row of updates at a time, from its step, the next row's bytes
@@ -2015,10 +2023,10 @@ value nx_cpu_scatter(value vcombine, value vaxis, value vd, value vinto,
                   ? c.m : BLOCK_BYTES / (e > 8 ? e : 8);
     int64_t most = c.m < c.block ? c.m : c.block;
     c.pos = nx_cpu_take(most * 8);
-    c.vals = nx_cpu_take(most * e);
+    if (e) c.vals = nx_cpu_take(most * e);
     c.seg = nx_cpu_take(chunks_of(most, threads) * c.bins * 8);
     if (c.narrow) c.wide = nx_cpu_take((int64_t)c.dim * 4);
-    ok = c.pos && c.vals && c.seg && (!c.narrow || c.wide);
+    ok = c.pos && (c.vals || !e) && c.seg && (!c.narrow || c.wide);
   } else if (c.narrow && !c.few) {
     c.sums = malloc((size_t)(workers * c.each));
     ok = ok && c.sums != NULL;

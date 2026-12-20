@@ -305,7 +305,8 @@
     targets are few. It holds the sorted updates in host memory until it
     returns: at a dtype of [w] bytes at most 8 MiB, or [(8 + w) m] bytes
     where a slice's targets take over four times the host's largest cache,
-    and counts of them, at most 8 KiB for each 12000 and for each thread.
+    [w] taken as 0 where the updates step 0 along the axis, and counts of
+    them, at most 8 KiB for each 12000 and for each thread.
 
     A narrow float's [Add] also keeps its float32 sums and the positions it
     sorts in host memory the call holds until it returns: 12 KiB and [32 m]
