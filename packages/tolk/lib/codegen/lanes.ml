@@ -23,6 +23,12 @@ let rec positions = function
 
 let at u idx = index u (List.map int idx)
 
+let uniform x =
+  match src x with
+  | s :: rest when is Op.Stack x && List.for_all (( == ) s) rest -> Some s
+  | s :: _ when is Op.Expand x && shape s = [] -> Some s
+  | _ -> None
+
 let permuted lanes sizes order =
   let lanes = Array.of_list lanes in
   let stride axis = Helpers.prod (List.drop (axis + 1) sizes) in

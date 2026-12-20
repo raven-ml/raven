@@ -352,9 +352,19 @@ and movement_shape u ps =
       s;
     s
   in
+  (* A bound in a loop of no trips is never reached, and has no value to be
+     outside an axis. *)
+  let never_runs (o, _) =
+    let is_empty r = Dtype.Value.(vmax r < vmin r) in
+    match o with
+    | Int _ -> false
+    | Sym o -> List.exists is_empty (Nodes.to_list (ranges o))
+  in
   (* The sizes of a pad or shrink whose bounds each [fits] an axis of [ps]. *)
   let within what bounds fits =
-    if List.compare_lengths ps bounds <> 0 || not (List.for_all2 fits ps bounds)
+    if
+      List.compare_lengths ps bounds <> 0
+      || not (List.for_all2 fits ps bounds || List.exists never_runs bounds)
     then bad what;
     numbers (List.map snd bounds)
   in

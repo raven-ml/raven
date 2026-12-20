@@ -3,7 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Branches around work whose gate fails.
+(** Branches around work whose result is not used.
 
     A store writes only where its gate holds ({!Gater}), but what computes the
     stored value runs on every trip. A branch is a loop of one trip where the
@@ -19,6 +19,18 @@ val split : Ops.t -> Ops.t
 (** [split sink] is the kernel [sink], its gates on its memory accesses and each
     {!Op.End} closing one range, with its gated stores in branches where one
     pays. It writes what [sink] writes, and reads no more.
+
+    {b Selections.} A store to memory of a value that selects by a condition
+    becomes two stores, each of one side and gated by the condition or its
+    opposite, if:
+    - the condition is the same on every trip of the store's innermost loop;
+    - the two leave out, between them, at least 8 operations of that loop, loads
+      included.
+
+    Each then has its branch as any gated store does, taken once for all of the
+    loop's trips. Of several such conditions the first alone splits the store:
+    each more would double the stores, and what they compute alike. A load that
+    either store must wait for ({!Order.loads_first}) runs before both.
 
     A gate is a conjunction of clauses. The stores of one loop that run as often
     and under the same clauses share a branch, unless something that runs on

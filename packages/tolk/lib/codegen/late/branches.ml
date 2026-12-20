@@ -213,6 +213,13 @@ let once axis clauses within =
   let trips = after trips (Nodes.to_list within) in
   range ~dtype:Dtype.Int32 (Sym trips) [ axis ]
 
+(* The side [x] of the selection [w] in its lanes, which one constant may stand
+   for. *)
+let side_of w x =
+  let lanes = max_numel w in
+  if lanes > 1 && max_numel x = 1 then stack (List.init lanes (Fun.const x))
+  else x
+
 (* The node [u] on the sources [srcs], without what [clauses], which hold where
    it runs, decide. [left gate] is the clauses that [gate] has besides. *)
 let given ~left u srcs =
@@ -221,7 +228,8 @@ let given ~left u srcs =
   | Op.Load, [ _; _; gate ], at :: alt :: _ ->
       load at (Option.fold (left gate) ~none:[] ~some:(fun g -> [ alt; g ]))
   | Op.Where, [ c; _; _ ], [ _; a; b ] ->
-      Option.fold (left c) ~none:a ~some:(fun c -> where c a b)
+      let chosen = side_of u a in
+      Option.fold (left c) ~none:chosen ~some:(fun c -> where c a b)
   | _ -> replace u ~src:srcs
 
 (* [sink] with the branch made: its loops and its accesses outside them start
@@ -256,7 +264,105 @@ let apply sink nodes axis { members; clauses; owned; skipped } =
   let in_branch = List.map (fun m -> (m, branch)) members in
   substitute ~calls:Skip ~pass:Once sink in_branch
 
+(* Stores of a selection *)
+
+(* The least operations, loads included, that the stores of the two sides of a
+   selection must leave out to be worth a store of each. *)
+let worthwhile = 8
+
+(* What [u] is computed from, without what it only runs after. The trips of a
+   loop are its own, which every store in it shares. *)
+let operands u =
+  match op u with
+  | Op.After -> [ nth u 0 ]
+  | Op.Range -> []
+  | _ when dtype u = Dtype.Void -> []
+  | _ -> src u
+
+let condition w =
+  let c = nth w 0 in
+  Option.value (Lanes.uniform c) ~default:c
+
+(* [v] where [c] holds, if [holds], or where it does not: each selection by it
+   is one of its sides. *)
+let chosen c ~holds v =
+  let made = Tbl.create 64 in
+  let rec go u =
+    match Tbl.find_opt made u with
+    | Some x -> x
+    | None ->
+        let x =
+          if is Op.Where u && condition u == c then
+            side_of u (go (nth u (if holds then 1 else 2)))
+          else
+            let srcs = operands u in
+            replace u
+              ~src:(List.map go srcs @ List.drop (List.length srcs) (src u))
+        in
+        Tbl.replace made u x;
+        x
+  in
+  go v
+
+(* [st] as a store of each side of the selections in its value whose condition
+   is the same on every trip of its innermost loop, under that condition and its
+   opposite, if that leaves enough work out. *)
+let unswitched readers nodes st =
+  let v = nth st 1 in
+  let values = Tbl.create 64 in
+  let rec visit u =
+    if not (Tbl.mem values u) then begin
+      Tbl.replace values u ();
+      List.iter visit (operands u)
+    end
+  in
+  visit v;
+  let values = List.filter (Tbl.mem values) nodes in
+  let is_fixed r c =
+    shape c = [] && (not (is_literal c)) && not (Nodes.mem r (ranges c))
+  in
+  let skips_enough r c =
+    let is_in u = is Op.Where u && condition u == c in
+    let owned =
+      Linearizer.read_only_by ~stays:(Fun.const false) ~readers nodes is_in
+    in
+    let is_skipped u =
+      owned u
+      && (is_load u || Op.Set.mem (op u) Op.Set.elementwise)
+      && Nodes.mem r (ranges u)
+    in
+    List.compare_length_with (List.filter is_skipped values) worthwhile >= 0
+  in
+  let both c =
+    let store_where gate holds =
+      let gates =
+        match src st with [ _; _; g ] -> [ g; gate ] | _ -> [ gate ]
+      in
+      store ~gate:(conj gates) (nth st 0) (chosen c ~holds v)
+    in
+    let fails = eq c (cconst Dtype.Bool (`Bool false)) in
+    group [ store_where c true; store_where fails false ]
+  in
+  let split_along r =
+    List.filter (is Op.Where) values
+    |> List.map condition |> dedup_nodes
+    |> List.find_opt (fun c -> is_fixed r c && skips_enough r c)
+    |> Option.map (fun c -> (st, both c))
+  in
+  Option.bind (innermost st) split_along
+
+let unswitch sink =
+  let nodes = toposort ~calls:Skip sink in
+  let readers = Linearizer.readers nodes in
+  let is_memory st = is_store st && addrspace (nth st 0) <> Some Dtype.Reg in
+  List.filter is_memory nodes
+  |> List.filter_map (unswitched readers nodes)
+  |> substitute ~calls:Skip ~pass:Fixed_point sink
+
 let split sink =
+  (* A store that must wait for a load reads it, so that the load, which each of
+     two stores may read for the other, stays outside their branches. *)
+  let sink = Order.loads_first (unswitch sink) in
   let last a u = if is Op.Range u then Int.max a (List.hd (axis_id u)) else a in
   let rec go axis sink =
     let nodes = toposort ~calls:Skip sink in

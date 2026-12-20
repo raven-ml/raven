@@ -810,6 +810,25 @@ let total ?(least = false) op dt =
     sizes = [ (1, dt, 64) ];
   }
 
+(* Rows of 16 that are each a polynomial of a row where a column's element is
+   below 3, and constants elsewhere. *)
+let chosen_rows dt =
+  let i = range 4 and j = range ~axis:1 16 in
+  let place = Ops.O.((i * Ops.int 16) + j) in
+  let y = at (buffer 1 4 dt) i and x = at (buffer 2 64 dt) place in
+  let step v k = Ops.add (Ops.mul v x) (like x k) in
+  let value = List.fold_left step x [ 1; 2; 3; 4; 5; 6; 7 ] in
+  let chosen = Ops.where (Ops.lt y (like y 3)) value (like x 1) in
+  {
+    name = Format.asprintf "rows of %a chosen by a column" Dtype.pp dt;
+    sink =
+      sink
+        ~opts:[ upcast 1 8 ]
+        "chosen_rows"
+        [ Ops.end_ (Ops.store (at (buffer 0 64 dt) place) chosen) [ i; j ] ];
+    sizes = [ (1, dt, 4); (2, dt, 64) ];
+  }
+
 (* A loop whose trips are 3 where a float is below 1, and 5 elsewhere, each
    adding one. *)
 let trips_by_a_float =
@@ -975,6 +994,7 @@ let kernels =
       List.map between Dtype.[ Uint32; Int64; Float32; Uint8 ];
       List.map constant every;
       [ decided; two_gates ];
+      List.map chosen_rows Dtype.[ Float32; Float64; Int32; Uint8 ];
       List.concat_map
         (fun dt ->
           List.map (fun op -> total op dt) Op.[ Add; Mul; Max ]

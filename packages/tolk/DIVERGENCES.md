@@ -11541,7 +11541,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   of a depth before its stores, whatever orders them, and `add_control_flow`
   chains two loops in no order.
 - **tolk:** `Order.loads_first`, before `Linearizer.add_control_flow` in
-  `Codegen.full_rewrite_to_sink`.
+  `Codegen.full_rewrite_to_sink`, and after a store is split in
+  `Branches.split`.
 - **Differs:** a store runs after each load of its storage that does not depend
   on it, through an `AFTER` of its index or of the loop it runs in, unless the
   two start at two constants from one base. A load that follows a store depends
@@ -11552,7 +11553,8 @@ follows it, a shrink of several axes included, which neither proves per axis.
   read the new value.
 - **Pinned by:** the Order suite (`test/codegen/late/order`); the Codegen
   suite's `a load that no store orders reads what was there before` and `a
-  body's load that no store orders reads what was there before`.
+  body's load that no store orders reads what was there before`; the Selection
+  suite, the kernels named `… in place` and `… swapped`.
 
 ## D541. Every instruction set readies register buffers and gates alike
 
@@ -11913,6 +11915,32 @@ follows it, a shrink of several axes included, which neither proves per axis.
   chain of as many operations as it has lanes. `x86/any_10000` in
   `bench/bench_tolk.ml` measures it.
 - **Pinned by:** the Selection suite, the kernels named `64 of …`.
+
+## D565. Where instructions are selected, a store of a selection is two stores
+
+- **tinygrad:** nothing. Its compilers take the selection out of the loop.
+- **tolk:** `Branches.split`.
+- **Differs:** a store to memory whose value selects by a condition that its
+  innermost loop does not change becomes a store of each side, in a branch each,
+  if that leaves 8 operations of the loop out, loads included. Of several such
+  conditions the first alone splits it.
+- **Reason:** (d): both sides were computed on every trip, for one of them. A
+  solver's kernels compute a step's 40 terms where a row has not converged and
+  copy it where it has. `x86/gather_or_nan` in `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the Branches suite, `a store of` and `a branch`; the Selection
+  suite, the kernels named `rows of … chosen by a column`.
+
+## D579. A bound in a loop of no trips is within any axis
+
+- **tinygrad:** `uop/ops.py` `UOp._shape`, which raises for a `SHRINK` whose
+  bounds may leave their axis.
+- **tolk:** `Shape.shape_opt`, for a `PAD` and a `SHRINK`.
+- **Differs:** a bound that a loop of no trips computes is taken to fit.
+- **Reason:** (e): where the condition that a store was split by (D565) folds to
+  false, the branch is a loop of no trips. The least value of its counter is
+  past the greatest, and so were the bounds computed from it.
+- **Pinned by:** the Selection suite, the kernels named `… gated by their
+  choice of 40 terms`.
 
 ## D580. An x86-64 boolean is 0 or 1 in its whole register
 

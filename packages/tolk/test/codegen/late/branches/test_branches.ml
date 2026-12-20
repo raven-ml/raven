@@ -111,6 +111,54 @@ let gated =
             end) );
   ]
 
+(* [on] where a row's element is below 1, and [off] elsewhere. *)
+let chosen on off = Ops.where in_row on off
+
+let selections =
+  [
+    ( "one of two values of a row",
+      rowwise [ write out cell (chosen (busy (read b cell) j) (i32 7)) ],
+      fun r ->
+        each_cell (fun i k ->
+            let j = k mod width in
+            r.out.(k) <- (if r.a.(i) < 1 then busied r.b.(k) j else 7)) );
+    ( "a selection in what another selects",
+      (let x = read b cell in
+       let inner = O.(chosen x (busy x i) + i32 1) in
+       rowwise [ write out cell (chosen (busy inner j) inner) ]),
+      fun r ->
+        each_cell (fun i k ->
+            let x = r.b.(k) in
+            r.out.(k) <-
+              (if r.a.(i) < 1 then busied (x + 1) (k mod width)
+               else busied x i + 1)) );
+    ( "two values of a row, where a cell is gated",
+      rowwise [ write out (if_ in_cell cell) (chosen (busy (read b cell) j) i) ],
+      fun r ->
+        each_cell (fun i k ->
+            if r.b.(k) < 2 then
+              r.out.(k) <-
+                (if r.a.(i) < 1 then busied r.b.(k) (k mod width) else i)) );
+    ( "one of two values of a row, which gives the trips too",
+      (let j =
+         Ops.range ~dtype:Int32 (Sym (chosen (i32 width) (i32 1))) [ 1 ]
+       in
+       let cell = O.((i * i32 width) + j) in
+       let x = chosen (busy (read b cell) j) (i32 7) in
+       kernel [ over i [ over j [ write out cell x ] ] ]),
+      fun r ->
+        each_cell (fun i k ->
+            let j = k mod width in
+            if r.a.(i) < 1 then r.out.(k) <- busied r.b.(k) j
+            else if j < 1 then r.out.(k) <- 7) );
+    ( "what it is stored over",
+      rowwise [ write out cell (chosen (busy (read out cell) j) zero) ],
+      fun r ->
+        each_cell (fun i k ->
+            r.out.(k) <-
+              (if r.a.(i) < 1 then busied r.out.(k) (k mod width) else 0)) );
+  ]
+
 (* The sum of [x] over [loop] in the buffer [acc], started in the loops
    [around]: its step, and the sum once [ended], the last effect of the loop. *)
 let sum acc ~around loop x =
@@ -207,6 +255,7 @@ let placed =
        let total = read (Ops.after acc [ over i [ step ] ]) k' in
        kernel [ over k' [ write out k' total ] ]),
       fun r ->
+        Array.fill r.out 0 4 0;
         each rows (fun i ->
             let k = r.b.(i) mod 4 in
             if r.a.(i) < 1 then r.out.(k) <- r.out.(k) + 1) );
@@ -228,9 +277,9 @@ let writes (name, k, define) =
   let values n = Gen.array ~size:(Gen.constant n) (Gen.int_range 0 3) in
   let held = Array.map (fun n : Dtype.value -> `Int (Bigint.of_int n)) in
   prop name ~count:40
-    (Gen.pair (values rows) (values cells))
-    (fun (a, b) ->
-      let r = { a; b; out = Array.make cells 0; other = Array.make cells 0 } in
+    (Gen.pair (values rows) (Gen.pair (values cells) (values cells)))
+    (fun (a, (b, stored)) ->
+      let r = { a; b; out = Array.copy stored; other = Array.make cells 0 } in
       let inputs =
         [ (1, held a); (2, held b); (3, held r.out); (4, held r.other) ]
       in
@@ -315,6 +364,37 @@ let around =
        let last = read (Ops.after acc [ over i [ step ] ]) zero in
        kernel [ write out zero last ])
       ~branches:0 ~gates:1 any;
+    shape "a store of a selection that a loop does not change is two"
+      (rowwise [ write out cell (chosen (busy (read b cell) j) zero) ])
+      ~branches:2 ~gates:0 any;
+    shape "a store of a selection that reads for one side is two"
+      (let column k = read (buffer (5 + k) cells) j in
+       let total =
+         List.fold_left O.( + ) (column 0)
+           (List.init 4 (fun k -> column (k + 1)))
+       in
+       rowwise [ write out cell (chosen total zero) ])
+      ~branches:2 ~gates:0 any;
+    shape "a store over what its selection reads is two, after the load"
+      (rowwise [ write out cell (chosen (busy (read out cell) j) zero) ])
+      ~branches:2 ~gates:0
+      (fun nodes found ->
+        let is_read u =
+          Ops.is Op.Load u
+          && (Ops.param_arg_of (Ops.buf_uop (Ops.nth u 0))).slot = 3
+        in
+        let reads = List.filter is_read nodes in
+        greater int ~msg:"loads" ~than:0 (List.length reads);
+        let in_branch u = List.exists (fun r -> runs_in r u) found in
+        equal int ~msg:"loads in a branch" 0
+          (List.length (List.filter in_branch reads)));
+    shape "a selection that a loop changes stays"
+      (let x = read b cell in
+       rowwise [ write out cell (Ops.where in_cell (busy x j) zero) ])
+      ~branches:0 ~gates:0 any;
+    shape "a selection that leaves out little stays"
+      (rowwise [ write out cell (chosen (read b cell) zero) ])
+      ~branches:0 ~gates:0 any;
   ]
 
 let () =
@@ -326,5 +406,6 @@ let () =
          table "a gated store finds" carried;
          table "what a gate leaves out still runs" alongside;
          table "other gates and bounds" placed;
+         table "a store of" selections;
          group "a branch" around;
        ]

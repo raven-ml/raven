@@ -20,6 +20,10 @@ val at : Ops.t -> int list -> Ops.t
 (** [at x p] is [x] indexed at the constants [p], which may be fewer than its
     axes. *)
 
+val uniform : Ops.t -> Ops.t option
+(** [uniform x] is the scalar that every lane of [x] is, if [x] expands a scalar
+    or stacks one. *)
+
 val permuted : 'a list -> int list -> int list -> 'a list
 (** [permuted lanes sizes order] is the lanes of the permutation by [order] of a
     value of sizes [sizes] whose lanes are [lanes]. *)
