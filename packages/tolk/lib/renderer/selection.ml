@@ -80,10 +80,13 @@ let rec is_natural i =
 (* Machines that clear the upper half *)
 
 module Upper_cleared = struct
-  let fills_register x =
+  let rec fills_register x =
     match op x with
     | Op.Range -> true
     | Op.Load -> not (is_register (nth x 0))
+    | Op.Cast | Op.Bitcast ->
+        let y = nth x 0 in
+        Dtype.mem (dtype y) Dtype.[ Int32; Uint32 ] && fills_register y
     | o -> Op.Set.mem o Op.Set.alu
 
   let extended_index i =

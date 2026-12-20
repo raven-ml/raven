@@ -26,6 +26,12 @@ val fast_idiv : Renderer.t -> Ops.t -> Bigint.t -> Ops.t option
     is below [d], and [None] if [d] is not positive, [x] can be negative, or no
     such computation fits. *)
 
+val signed_idiv : Ops.t -> Bigint.t -> Ops.t option
+(** [signed_idiv x d] is the {!Dtype.Int32} [x], of any sign, divided by the
+    constant [d], rounding towards zero: [x]'s magnitude multiplied and shifted
+    right in {!Dtype.Uint64}, with [x]'s sign. It is [None] if [x] is of another
+    type, or if [d] is below [2] or is not an {!Dtype.Int32}. *)
+
 (** {1:threefry Threefry} *)
 
 val threefry2x32 : Ops.t -> Ops.t -> Ops.t
@@ -110,6 +116,7 @@ val uncompiled_patterns : (unit, Ops.t) Ops.Pattern_matcher.t
       integer of a boolean, to the selection of the comparisons, which fold;
     - a float divided by a power of two to its product by the reciprocal, where
       its type holds it;
+    - an {!Dtype.Int32} divided by a constant with {!signed_idiv};
     - the conversion of a shift of wider lanes, by a constant below the narrower
       width, to the shift of the narrower lanes, where their low bits are the
       same;

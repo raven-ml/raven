@@ -301,7 +301,10 @@ let () =
                            addiw   t0, t0, 0
                            addiw   t1, a1, 0
                            subw    t0, t0, t1
-                           addi    t2, zero, 3
+                           lui     t2, 171
+                           addiw   t2, t2, -1365
+                           slli    t2, t2, 12
+                           addi    t2, t2, -1365
                            ld      t3, 0(a0)
                            ld      t4, 16(a0)
                            ld      a3, 8(a0)
@@ -314,7 +317,15 @@ let () =
                            sh2add  a7, a5, t4
                            lw      a7, 0(a7)
                            min     a6, a6, a7
-                           divw    a6, a6, t2
+                           sraiw   a7, a6, 31
+                           xor     a6, a6, a7
+                           subw    a6, a6, a7
+                           add.uw  a6, a6, zero
+                           mul     a6, a6, t2
+                           srli    a6, a6, 33
+                           addiw   a6, a6, 0
+                           xor     a6, a6, a7
+                           subw    a6, a6, a7
                            fcvt.d.w ft0, a6
                            sh3add  a5, a5, t3
                            fsd     ft0, 0(a5)

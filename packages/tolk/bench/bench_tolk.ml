@@ -313,7 +313,8 @@ let host =
    which selects by one comparison after another, sines that hold more constants
    than there are registers, random bits, which rotate and multiply integers,
    whether any integer is -1, whose lanes are combined last, values gathered or
-   NaN, by a flag that no loop changes, and weights decoded from bytes. *)
+   NaN, by a flag that no loop changes, weights decoded from bytes, and
+   divisions by a constant. *)
 let instruction_kernels =
   [
     "matmul";
@@ -332,6 +333,7 @@ let instruction_kernels =
     "any_10000";
     "gather_or_nan";
     "decode_2_bits";
+    "remainder_3";
   ]
 
 let x86 =

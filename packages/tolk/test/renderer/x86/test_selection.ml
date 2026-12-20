@@ -238,34 +238,38 @@ let () =
                            mov     qword ptr [rsp], rbx
                            mov     qword ptr [rsp + 8], rbp
                            mov     qword ptr [rsp + 16], r12
-                           mov     r8d, 3
-                           mov     r9d, dword ptr [rdi + 28]
-                           movsxd  r9, r9d
-                           cmp     rdx, r9
-                           cmovl   r9, rdx
-                           sub     r9d, esi
-                           mov     r10, qword ptr [rdi]
-                           mov     r11, qword ptr [rdi + 16]
-                           mov     rdi, qword ptr [rdi + 8]
-                           mov     ecx, 0
-                           cmp     ecx, r9d
+                           mov     r8d, dword ptr [rdi + 28]
+                           movsxd  r8, r8d
+                           cmp     rdx, r8
+                           cmovl   r8, rdx
+                           sub     r8d, esi
+                           mov     r9, qword ptr [rdi]
+                           mov     r10, qword ptr [rdi + 16]
+                           mov     r11, qword ptr [rdi + 8]
+                           mov     edi, 0
+                           mov     ecx, 2863311531
+                           cmp     edi, r8d
                            jge     .L0
                    .L1:
                            mov     rbx, rsi
-                           add     ebx, ecx
-                           mov     ebp, dword ptr [rdi + 4*rbx]
-                           mov     r12d, dword ptr [r11 + 4*rbx]
+                           add     ebx, edi
+                           mov     ebp, dword ptr [r11 + 4*rbx]
+                           mov     r12d, dword ptr [r10 + 4*rbx]
                            cmp     ebp, r12d
                            cmovl   r12d, ebp
-                           mov     rax, r12
-                           mov     rdx, rax
-                           sar     edx, 31
-                           idiv    eax, r8d
-                           vmovd   xmm0, eax
+                           mov     rbp, r12
+                           sar     ebp, 31
+                           xor     r12d, ebp
+                           sub     r12d, ebp
+                           imul    r12, rcx
+                           shr     r12, 33
+                           xor     r12d, ebp
+                           sub     r12d, ebp
+                           vmovd   xmm0, r12d
                            vcvtdq2pd xmm0, xmm0
-                           vmovsd  qword ptr [r10 + 8*rbx], xmm0
-                           add     ecx, 1
-                           cmp     ecx, r9d
+                           vmovsd  qword ptr [r9 + 8*rbx], xmm0
+                           add     edi, 1
+                           cmp     edi, r8d
                            jl      .L1
                    .L0:
                            mov     rbx, qword ptr [rsp]

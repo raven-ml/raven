@@ -69,6 +69,18 @@ let rec fast_idiv' ~dont_cast r x d =
 
 let fast_idiv r x d = fast_idiv' ~dont_cast:false r x d
 
+let signed_idiv x d =
+  let last = Dtype.bitsize (dtype x) - 1 in
+  let beyond = Bigint.shift_left Bigint.one last in
+  let is_held = Bigint.gt d Bigint.one && Bigint.lt d beyond in
+  if not (Dtype.equal (dtype x) Dtype.Int32 && is_held) then None
+  else
+    let m, s = magicgu beyond d in
+    let sign = O.(x lsr int last) in
+    let signed v = O.((v lxor sign) - sign) in
+    let magnitude = cast (cast (signed x) Dtype.Uint32) Dtype.Uint64 in
+    Some (signed (cast O.((magnitude * z_const m) lsr int s) (dtype x)))
+
 (* Threefry *)
 
 let threefry2x32 x key =
@@ -670,6 +682,11 @@ let uncompiled_patterns =
         rule
           (Upat.op Op.Fdiv ~name:"u" ~src:[ var "a"; var "b" ])
           (fun m -> exact_reciprocal (m "a") (m "b"));
+        rule
+          (Upat.op Op.Truncdiv ~name:"u" ~src:[ var "x"; var "d" ])
+          (fun m ->
+            let quotient d = signed_idiv (m "x") (Dtype.Value.to_z (vmin d)) in
+            Option.bind (constant (m "d")) quotient);
         rule (Upat.op Op.Cast ~name:"u" ~dtype:Dtype.ints ~src:[ shift ])
           (fun m -> narrow_shift (m "u") (m "x"));
         rule (Upat.v ~op:Op.Set.elementwise ~name:"u" ()) (fun m ->

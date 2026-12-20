@@ -1,0 +1,26 @@
+0 Ops.CONST dtypes.weakint [] 768
+1 Ops.PARAM dtypes.f64 [0] ParamArg(slot=0, dtype=dtypes.f64)
+2 Ops.CONST dtypes.weakint [] 0
+3 Ops.CONST dtypes.weakint [] 255
+4 Ops.RANGE dtypes.weakint [3] (AxisType.WEAK, 1)
+5 Ops.ADD dtypes.weakint [2, 4]
+6 Ops.CONST dtypes.weakint [] 3
+7 Ops.RANGE dtypes.weakint [6] (AxisType.WEAK, 0)
+8 Ops.CONST dtypes.weakint [] 256
+9 Ops.MUL dtypes.weakint [7, 8]
+10 Ops.ADD dtypes.weakint [5, 9]
+11 Ops.INDEX dtypes.f64 [1, 10]
+12 Ops.CAST dtypes.i64 [7] dtypes.i64
+13 Ops.BITCAST dtypes.u64 [12] dtypes.u64
+14 Ops.CAST dtypes.u32 [13] dtypes.u32
+15 Ops.BITCAST dtypes.i32 [14] dtypes.i32
+16 Ops.CAST dtypes.i64 [4] dtypes.i64
+17 Ops.BITCAST dtypes.u64 [16] dtypes.u64
+18 Ops.CAST dtypes.u32 [17] dtypes.u32
+19 Ops.BITCAST dtypes.i32 [18] dtypes.i32
+20 Ops.TRUNCMOD dtypes.i32 [19, 6]
+21 Ops.CMPEQ dtypes.bool [15, 20]
+22 Ops.CAST dtypes.f64 [21] dtypes.f64
+23 Ops.STORE dtypes.void [11, 22]
+24 Ops.END dtypes.void [23, 7, 4]
+25 Ops.SINK dtypes.void [24] KernelInfo()

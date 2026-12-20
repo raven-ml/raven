@@ -60,7 +60,8 @@
 ; rng/normal-f64), any_10000 whether one of 10000 int32 values is -1,
 ; gather_or_nan 128 rows of 128 float64 values gathered by clamped positions, or
 ; NaN everywhere, by a flag, decode_2_bits a product by a matrix whose
-; blocks of bytes hold weights of 2 bits and their scales, and the Heuristic suite's gpt_oss_kv and
+; blocks of bytes hold weights of 2 bits and their scales, remainder_3 which of
+; 3 values 255 remainders by 3 are, and the Heuristic suite's gpt_oss_kv and
 ; vecmat_1000, products of 512 and 1000 outputs, which take lanes, and
 ; matvec_tall, 8 products of 2^20 values, whose lanes leave its launch 2 blocks.
 
@@ -93,6 +94,7 @@
    any_10000.graph
    gather_or_nan.graph
    decode_2_bits.graph
+   remainder_3.graph
    ../test/codegen/opt/heuristic/gpt_oss_kv.golden
    (glob_files ../test/codegen/opt/heuristic/gpt_oss_kv.tolk)
    ../test/codegen/opt/heuristic/vecmat_1000.golden

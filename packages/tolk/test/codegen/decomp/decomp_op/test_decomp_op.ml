@@ -1,6 +1,6 @@
-(* Tests of Tolk.Decomp_op: fast_idiv divides, threefry2x32 is the
-   Threefry-2x32-20 hash, and each pattern rewrites a graph as its golden states
-   and keeps the value of what it rewrites. *)
+(* Tests of Tolk.Decomp_op: fast_idiv and signed_idiv divide, threefry2x32 is
+   the Threefry-2x32-20 hash, and each pattern rewrites a graph as its golden
+   states and keeps the value of what it rewrites. *)
 
 open Windtrap
 open Tolk
@@ -180,6 +180,28 @@ let fast_idiv_divides =
           cover "widens" (has Cast u);
           equal const (`Int (Bigint.div n d)) (at [ ("x", `Int n) ] u))
 
+let signed_idiv_divides =
+  let least, most = int_bounds Dtype.Int32 in
+  let magnitude = below (Bigint.neg least) in
+  let dividend =
+    let open Gen in
+    let+ n = magnitude and+ negative = bool in
+    if negative then Bigint.neg n else Bigint.min n most
+  in
+  let divisor = Gen.map (Bigint.max (Bigint.of_int 2)) (below most) in
+  let pp ppf (n, d) =
+    Format.fprintf ppf "%a / %a" Bigint.pp_print n Bigint.pp_print d
+  in
+  prop ~count:1000 "signed_idiv x d is x / d rounded towards zero"
+    (Gen.with_pp pp (Gen.pair dividend divisor))
+    (fun (n, d) ->
+      cover "the least dividend" (Bigint.equal n least);
+      cover "the greatest divisor" (Bigint.equal d most);
+      cover "a negative dividend" (Bigint.lt n Bigint.zero);
+      let x = var "x" least most in
+      let u = require_some (Decomp_op.signed_idiv x d) in
+      equal const (`Int (Bigint.div n d)) (at [ ("x", `Int n) ] u))
+
 (* A golden holds the dividend and its quotient. *)
 let quotient file x d =
   Golden.graph (file ^ ".golden") (fun () ->
@@ -193,6 +215,18 @@ let fast_idiv =
       group "renders each quotient as its golden states" [ grid ];
       grid_divides;
       fast_idiv_divides;
+      signed_idiv_divides;
+      test "signed_idiv declines a divisor below 2 or past an int32" (fun () ->
+          let declines d =
+            is_none (Decomp_op.signed_idiv (var "x" Bigint.zero Bigint.one) d)
+          in
+          List.iter declines
+            Bigint.[ of_int (-3); zero; one; shift_left one 31 ]);
+      cases "signed_idiv declines a dividend of another type"
+        ~id:(Format.asprintf "%a" Dtype.pp)
+        (List.filter (( <> ) Dtype.Int32) Dtype.ints)
+        (fun dtype ->
+          is_none (Decomp_op.signed_idiv (v ~dtype "x" 0 100) (Bigint.of_int 7)));
       group "builds each quotient its golden states"
         [
           quotient "fast_idiv_multiplies_and_shifts" x 7;
@@ -1379,6 +1413,8 @@ let beside_lanes =
     );
     ( "a narrowed shift of wider lanes",
       Ops.cast (Ops.alu (Ops.cast b Int16) Shl [ lanes (int Int16 3) ]) Int8 );
+    ( "an int32 divided by a constant",
+      Ops.alu x Truncdiv [ lanes (int Int32 7) ] );
   ]
 
 let keeps_its_lanes (_, u) =

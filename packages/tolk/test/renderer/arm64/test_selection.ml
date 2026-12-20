@@ -261,21 +261,28 @@ let () =
                            ldr     x4, [x0]
                            ldr     x5, [x0, #16]
                            ldr     x6, [x0, #8]
-                           movz    w7, #0, lsl #0
-                           movz    w8, #3, lsl #0
-                           cmp     w7, w3
+                           movz    x7, #43691, lsl #0
+                           movk    x7, #43690, lsl #16
+                           movz    w8, #0, lsl #0
+                           cmp     w8, w3
                            b.ge    .L0
                    .L1:
-                           add     w9, w1, w7
+                           add     w9, w1, w8
                            ldr     w10, [x6, x9, lsl #2]
                            ldr     w11, [x5, x9, lsl #2]
                            cmp     w10, w11
                            csel    w10, w10, w11, lt
-                           sdiv    w10, w10, w8
+                           asr     w11, w10, #31
+                           eor     w10, w10, w11
+                           sub     w10, w10, w11
+                           mul     x10, x10, x7
+                           lsr     x10, x10, #33
+                           eor     w10, w10, w11
+                           sub     w10, w10, w11
                            scvtf   d0, w10
                            str     d0, [x4, x9, lsl #3]
-                           add     w7, w7, #1
-                           cmp     w7, w3
+                           add     w8, w8, #1
+                           cmp     w8, w3
                            b.lt    .L1
                    .L0:
                            ret
