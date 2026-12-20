@@ -266,10 +266,10 @@ a device's compiler runs on this machine.
 arm64 CPU, a riscv64 one or an x86-64 one of level x86-64-v3 or above: run a
 program with `MACHINE_CODE=1` (`Setting.machine_code`), and `Rune.jit` needs no
 compiler on the host. A store under a condition, such as a scatter's, skips its
-work where the condition fails. On x86-64 its kernels take at most a tenth
-longer than Clang's over raven's benches, in geometric mean; arm64's and
-riscv64's are not timed yet. Without it, `Rune.jit` compiles host kernels with
-Clang.
+work where the condition fails. On x86-64 its kernels took 0.94 times as long
+as Clang's over raven's benches, in geometric mean, each timed on one core
+while other work held the machine at a load of 5 to 6; arm64's and riscv64's
+are not timed yet. Without it, `Rune.jit` compiles host kernels with Clang.
 
 `tolk` keeps compiled programs and search results on disk, in `tolk/cache`
 under `$XDG_CACHE_HOME`, or else under `~/Library/Caches` on macOS and
