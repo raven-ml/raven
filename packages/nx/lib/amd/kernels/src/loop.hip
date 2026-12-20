@@ -567,6 +567,17 @@ DEVICE int64_t coordinate(const u64 *w, int64_t L, int a) {
   return q - passes(w, L, a) * n;
 }
 
+/* Index [l]'s coordinate along axis [a] of a loop of fewer than 2^32
+   indices, in 32 bits. */
+DEVICE uint32_t coordinate32(const u64 *w, uint32_t l, int a) {
+  const u64 s = wd(w, NX_LOOP_SHAPE) + 2 * a;
+  const uint32_t q = a + 1 < (int)wd(w, NX_LOOP_RANK)
+                         ? divide(l, wd(w, s + 2 + NX_AXIS_DIV))
+                         : l;
+  const uint32_t n = (uint32_t)wd(w, s + NX_AXIS_N);
+  return q - divide(l, wd(w, s + NX_AXIS_DIV)) * n;
+}
+
 /* The bytes [at] of a plain operand's elements of [bytes] at the first [V]
    of the indices [x], by its descriptor [d] (NX_LOOP_PAD): an axis at a
    time, an axis the operand is contiguous across passed over. */
@@ -612,8 +623,18 @@ DEVICE int64_t padded_place(const u64 *w, const u64 *d, int64_t L) {
     const int64_t *a = (const int64_t *)d + 5 + NX_LOOP_PAD * j;
     int a1 = (int)(a[4] & 0xffff), a2 = (int)((a[4] >> 16) & 0xffff);
     int64_t q = -a[0];
-    if (a1 != 0xffff) q += coordinate(w, L, a1) * a[5];
-    if (a2 != 0xffff) q += coordinate(w, L, a2) * a[6];
+    /* A read the host marks narrow has its coordinate and each term of it
+       in 32 bits, and no interior. */
+    if (a[4] >> 32 & 1) {
+      int q32 = -(int)a[0];
+      const uint32_t l = (uint32_t)L;
+      if (a1 != 0xffff) q32 += (int)coordinate32(w, l, a1) * (int)a[5];
+      if (a2 != 0xffff) q32 += (int)coordinate32(w, l, a2) * (int)a[6];
+      q = q32;
+    } else {
+      if (a1 != 0xffff) q += coordinate(w, L, a1) * a[5];
+      if (a2 != 0xffff) q += coordinate(w, L, a2) * a[6];
+    }
     /* An axis without an interior takes no division. */
     int64_t s = a[1] + 1;
     if (s > 1) {

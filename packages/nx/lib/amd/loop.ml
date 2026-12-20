@@ -714,14 +714,32 @@ let params ~nslots w (ops : operand array) ~slots (dsts : operand array)
             push_int ws (Array.length reads);
             Array.iter
               (fun r ->
-                let ax a = if a < 0 then 0xffff else kernel_axis w a in
+                (* A loop axis of one element gives coordinate 0, so the
+                   read drops it. *)
+                let axis a =
+                  if a < 0 then None
+                  else
+                    let k = kernel_axis w a in
+                    if w.ext.(k) = 1 then None else Some k
+                in
+                let k1 = axis r.a1 and k2 = axis r.a2 in
+                let ax = Option.value ~default:0xffff in
+                let reach k c =
+                  match k with None -> 0 | Some k -> (w.ext.(k) - 1) * abs c
+                in
+                let narrow =
+                  Plan.small numel
+                  && r.interior = 0
+                  && r.extent < 1 lsl 31
+                  && abs r.lo + reach k1 r.c1 + reach k2 r.c2 < 1 lsl 31
+                in
                 List.iter (push_int ws)
                   [
                     r.lo;
                     r.interior;
                     r.extent;
                     r.stride;
-                    ax r.a1 lor (ax r.a2 lsl 16);
+                    ax k1 lor (ax k2 lsl 16) lor (Bool.to_int narrow lsl 32);
                     r.c1;
                     r.c2;
                   ])

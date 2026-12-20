@@ -1180,7 +1180,14 @@ let push_descriptor ws w (o : operand) ~fld ~wide =
       push_int ws (Array.length reads);
       Array.iter
         (fun (r : axis_read) ->
-          let ax a = if a < 0 then 0xffff else kernel_axis w a in
+          (* A loop axis of one element gives coordinate 0, so the read
+             drops it. *)
+          let ax a =
+            if a < 0 then 0xffff
+            else
+              let k = kernel_axis w a in
+              if w.ext.(k) = 1 then 0xffff else k
+          in
           List.iter (push_int ws)
             [
               r.lo;

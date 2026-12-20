@@ -551,11 +551,39 @@ __device__ __forceinline__ int64_t passes(const u64 *w, int64_t L, int a) {
                       w[NX_LOOP_NUMEL] >> 32 == 0);
 }
 
+/* An axis of the loop as a coordinate along it takes it: its extent, its
+   divisor and the next axis's, the last axis's 0 (kernels.h's
+   nx_loop_divisor), read once for many indices. */
+typedef struct {
+  int64_t n;
+  u64 at, next;
+} loop_axis;
+
+__device__ __forceinline__ loop_axis axis_of(const u64 *w, int a) {
+  const u64 *s = w + w[NX_LOOP_SHAPE] + 2 * a;
+  loop_axis x = {(int64_t)s[0], s[1],
+                 a + 1 < (int)w[NX_LOOP_RANK] ? s[3] : 0};
+  return x;
+}
+
+/* Index [L]'s coordinate along the loop axis [x], of a loop of fewer than
+   2^32 indices where [small]. */
+__device__ __forceinline__ int64_t coordinate_on(loop_axis x, int64_t L,
+                                                 bool small) {
+  int64_t q = x.next != 0 ? nx_loop_over(L, x.next, small) : L;
+  return q - nx_loop_over(L, x.at, small) * x.n;
+}
+
+/* Index [l]'s coordinate along the loop axis [x], of a loop of fewer than
+   2^32 indices (nx_loop_over's small case), in 32 bits. */
+__device__ __forceinline__ uint32_t coordinate32(loop_axis x, uint32_t l) {
+  uint32_t q = x.next != 0 ? (uint32_t)nx_loop_over(l, x.next, 1) : l;
+  return q - (uint32_t)nx_loop_over(l, x.at, 1) * (uint32_t)x.n;
+}
+
 /* Index [L]'s coordinate along axis [a] of the loop. */
-__device__ __noinline__ int64_t coordinate(const u64 *w, int64_t L, int a) {
-  int64_t n = (int64_t)w[w[NX_LOOP_SHAPE] + 2 * a];
-  int64_t q = a + 1 < (int)w[NX_LOOP_RANK] ? passes(w, L, a + 1) : L;
-  return q - passes(w, L, a) * n;
+__device__ __forceinline__ int64_t coordinate(const u64 *w, int64_t L, int a) {
+  return coordinate_on(axis_of(w, a), L, w[NX_LOOP_NUMEL] >> 32 == 0);
 }
 
 /* The bytes [at] of a plain operand's elements of [bytes] at the first [V]
@@ -597,36 +625,70 @@ __device__ __forceinline__ void row_strides(const u64 *w, const u64 *d,
            : 0;
 }
 
-/* The position a padded operand reads at loop index [L], or -1 where it
-   reads its fill: per axis of the operand, the padded coordinate from the
-   loop axes it reads less lo, where it lands on an element. */
-__device__ __noinline__ int64_t padded_place(const u64 *w, const u64 *d, int64_t L) {
-  int r = (int)d[4];
-  int64_t at = (int64_t)d[1];
-  for (int j = 0; j < r; j++) {
-    const int64_t *a = (const int64_t *)d + 5 + NX_LOOP_PAD * j;
-    int a1 = (int)(a[4] & 0xffff), a2 = (int)((a[4] >> 16) & 0xffff);
-    int64_t q = -a[0];
-    if (a1 != 0xffff) q += coordinate(w, L, a1) * a[5];
-    if (a2 != 0xffff) q += coordinate(w, L, a2) * a[6];
-    /* An axis without an interior takes no division. */
-    int64_t s = a[1] + 1;
-    if (s > 1) {
-      if (q < 0 || q % s != 0) return -1;
-      q /= s;
-    }
-    if (q < 0 || q >= a[2]) return -1;
-    at += q * a[3];
-  }
-  return at;
-}
-
 __device__ __forceinline__ const u64 *operand(const u64 *w, int table, int k) {
   return w + w[w[table] + k];
 }
 
 __device__ __forceinline__ uint8_t *buffer(const u64 *w, const u64 *d) {
   return (uint8_t *)w[NX_LOOP_HEADER + ((d[0] >> 16) & 0xffff)];
+}
+
+/* The positions [at] a padded operand reads at the first [V] of the indices
+   [x], by its descriptor [d], or -1 where it reads its fill or the index is
+   none: per axis of the operand, the padded coordinate from the loop axes
+   it reads less lo, where it lands on an element. An axis at a time, whose
+   words and whose loop axes' are read once for all the indices. */
+template <int M>
+__device__ __forceinline__ void padded_places(const u64 *w, const u64 *d,
+                                              lanes x, int V,
+                                              int64_t (&at)[M]) {
+  int r = (int)d[4];
+  bool small = w[NX_LOOP_NUMEL] >> 32 == 0;
+#pragma unroll
+  for (int v = 0; v < M; v++) at[v] = v < x.n ? (int64_t)d[1] : -1;
+#pragma unroll 1
+  for (int j = 0; j < r; j++) {
+    const int64_t *a = (const int64_t *)d + 5 + NX_LOOP_PAD * j;
+    int a1 = (int)(a[4] & 0xffff), a2 = (int)((a[4] >> 16) & 0xffff);
+    loop_axis x1 = a1 != 0xffff ? axis_of(w, a1) : loop_axis{};
+    loop_axis x2 = a2 != 0xffff ? axis_of(w, a2) : loop_axis{};
+    int64_t s = a[1] + 1;
+    if (a[4] >> 32 & 1) {
+      int lo = (int)a[0], n = (int)a[2], c1 = (int)a[5], c2 = (int)a[6];
+#pragma unroll
+      for (int v = 0; v < M; v++) {
+        if (v >= V || at[v] < 0) continue;
+        uint32_t l = (uint32_t)index_of(x, v);
+        int q = -lo;
+        if (a1 != 0xffff) q += (int)coordinate32(x1, l) * c1;
+        if (a2 != 0xffff) q += (int)coordinate32(x2, l) * c2;
+        at[v] = q < 0 || q >= n ? -1 : at[v] + (int64_t)q * a[3];
+      }
+      continue;
+    }
+#pragma unroll
+    for (int v = 0; v < M; v++) {
+      if (v >= V || at[v] < 0) continue;
+      int64_t L = index_of(x, v), q = -a[0];
+      if (a1 != 0xffff) q += coordinate_on(x1, L, small) * a[5];
+      if (a2 != 0xffff) q += coordinate_on(x2, L, small) * a[6];
+      /* An axis without an interior takes no division. */
+      if (s > 1) {
+        if (q < 0 || q % s != 0) q = -1;
+        else q /= s;
+      }
+      at[v] = q < 0 || q >= a[2] ? -1 : at[v] + q * a[3];
+    }
+  }
+}
+
+/* The position a padded operand reads at loop index [L], or -1 where it
+   reads its fill. */
+__device__ __noinline__ int64_t padded_place(const u64 *w, const u64 *d,
+                                             int64_t L) {
+  int64_t at[1];
+  padded_places(w, d, lanes{L, 0, 1}, 1, at);
+  return at[0];
 }
 
 /* Load [k]'s held element at loop index [L], which is an index. */
@@ -654,8 +716,35 @@ __device__ __forceinline__ void copy4(unsigned to, const uint8_t *b, int64_t at,
 }
 
 /* Load [k]'s elements at the thread's indices into plane [d], a padded
-   load's or a load of fewer than 8 bits': each element in turn, an element
-   of no index taking zeros. */
+   load's: their positions placed together (padded_places), then, of words,
+   copied asynchronously as [load] copies a plain load's, an element that
+   reads the fill taking it and one of no index zeros; of fewer bits, each
+   read, all before any is stored. A call a tile, its elements in line. */
+__device__ __noinline__ void load_padded(const u64 *w, int E, int V, lanes x,
+                                         int d, int k) {
+  const u64 *desc = operand(w, NX_LOOP_LOADS, k);
+  int dt = (int)(desc[0] & 0xff), n = words_of(dt), bits = bits_of(dt);
+  const uint8_t *b = buffer(w, desc);
+  held f = {of_raw(dt, desc[2]), desc[3]};
+  int64_t at[NX_LOOP_MOST];
+  padded_places(w, desc, x, V, at);
+  if (bits >= 32) {
+    unsigned to = (unsigned)__cvta_generic_to_shared(&word(E, d, threadIdx.x));
+#pragma unroll 1
+    for (int j = 0; j < n; j++)
+      ALL if (at[v] >= 0 || v >= x.n)
+        copy4(to + 4 * (j * E + v * TB), b, at[v] * 4 * n + 4 * j, at[v] >= 0);
+    ALL if (at[v] < 0 && v < x.n) put_held(E, d, i, n, f);
+    return;
+  }
+  held h[NX_LOOP_MOST];
+  ALL h[v] = at[v] >= 0 ? read(b, at[v], dt) : v < x.n ? f : held{0, 0};
+  ALL put_held(E, d, i, n, h[v]);
+}
+
+/* Load [k]'s elements at the thread's indices into plane [d], a plain load
+   of fewer than 8 bits': each element in turn, an element of no index
+   taking zeros. */
 __device__ __noinline__ void load_each(const u64 *w, int E, int V, lanes x,
                                        int d, int k) {
   const u64 *desc = operand(w, NX_LOOP_LOADS, k);
@@ -676,7 +765,11 @@ __device__ __forceinline__ void load(const u64 *w, int E, int V, lanes x,
                                      int d, int k) {
   const u64 *desc = operand(w, NX_LOOP_LOADS, k);
   int dt = (int)(desc[0] & 0xff), n = words_of(dt), bits = bits_of(dt);
-  if (((desc[0] >> 8) & 1) || bits < 8) {
+  if ((desc[0] >> 8) & 1) {
+    load_padded(w, E, V, x, d, k);
+    return;
+  }
+  if (bits < 8) {
     load_each(w, E, V, x, d, k);
     return;
   }

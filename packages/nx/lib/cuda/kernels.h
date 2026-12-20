@@ -817,7 +817,9 @@ enum {
    along the loop's last axis and its wrap along each axis from the second,
    or a padded one's fill (two words), its rank r and, per axis of the
    operand, NX_LOOP_PAD words: its lo, its interior, its extent, its
-   stride, the loop axes it reads (the second << 16, 0xffff for none), and
+   stride, the loop axes it reads (the second << 16, 0xffff for none or
+   one of one element) and, << 32, whether its padded coordinate and each
+   of its terms take 32 bits in a loop of fewer than 2^32 indices, and
    their coefficients.
 
    Index L has passed over the axes before axis a Q_a times, L by the
