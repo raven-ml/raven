@@ -189,16 +189,17 @@ val capability : t -> Rig_cuda_abi.t
     on the device that is free according to the OS": the total less every
     process's allocations. CUDA states that it "is not guaranteed to be able
     to allocate all of" it, and states no granularity for an allocation.
-    Measured on an RTX 5000 Ada, the free falls in whole blocks of 2 MiB.
-    Allocations of up to 1 MiB share them: 1 byte, 4 KiB and 64 KiB each
-    take 2 MiB, 64 allocations of one byte take 2 MiB together, as do 32
-    of 64 KiB or two of 1 MiB. A larger one takes whole blocks of its own:
-    1 MiB and 4 KiB takes 2 MiB, 2 MiB and one byte 4 MiB, and 8 MiB and
-    one byte 10 MiB. The device's [granules] ({!Rig.granules}) state the
-    blocks of a larger allocation, and for a smaller one its bytes in
-    multiples of [alignment], the least it takes of a block it shares. The
-    total there is 33,881,587,712 bytes, as [cuDeviceTotalMem] also
-    states.
+    Measured on an RTX 5000 Ada, the free falls in whole blocks of 32 MiB,
+    which the GPU's pool ({!section-memory}) takes as its allocations need
+    them and gives back once none of them is in use. Allocations share the
+    blocks, each taking its bytes in multiples of 512 at the pool's next
+    free address, and one spans blocks where it needs to: 1 byte, 4 KiB and
+    1 MiB and 4 KiB each take 32 MiB alone, three of 8 MiB and one byte take
+    32 MiB together and a fourth takes 32 MiB more, and 32 MiB and one byte
+    takes 64 MiB, one more of it 32 MiB more. The device's [granules]
+    ({!Rig.granules}) state an allocation's bytes in multiples of 512, the
+    least it takes of a block it shares. The total there is
+    33,881,587,712 bytes, as [cuDeviceTotalMem] also states.
 
     [arch] is ["sm_89"] for compute capability 8.9. ["COMPUTE:0"] runs
     [Fill], [Copy] and [Launch], and ["COPY:0"] runs [Fill] and [Copy]. The
@@ -367,11 +368,12 @@ val capability : t -> Rig_cuda_abi.t
     until the next trim or the stop. The host memory of a destroyed graph
     returns to CUDA, and the process's resident memory need not fall. On the 620
     driver its GPU memory serves the process's later allocations, and one that
-    needs the memory of a graph whose launches are queued waits in [cuMemAlloc]
-    for them to complete, a wait that no loss ends. A reclamation that trims the
-    device waits for the device's work before it tries again
+    needs the memory of a graph whose launches are queued waited in [cuMemAlloc]
+    for them to complete, a wait that no loss ends; an allocation from the pool
+    ({!section-memory}) is unmeasured there and may wait alike. A reclamation
+    that trims the device waits for the device's work before it tries again
     ({!Rig.section-reclaim}); an allocation on another thread meanwhile, or
-    after a {!Rig.free_cache}, may still wait in [cuMemAlloc]. [capacity]'s free
+    after a {!Rig.free_cache}, may still wait. [capacity]'s free
     does not rise, even after [cuDeviceGraphMemTrim] (CUDA's reference states
     what it keeps only for memory that graph memory nodes reserve).
 
@@ -395,7 +397,8 @@ val capability : t -> Rig_cuda_abi.t
     A region is an allocation of the device, host memory it maps, or another
     device's memory it maps. {!alloc} returns:
     {ul
-    {- for [Device], GPU memory, which the host does not address;}
+    {- for [Device], GPU memory, which the host does not address, from the
+       GPU's pool;}
     {- for [Pinned], page-locked host memory that the host and every CUDA
        device address ([cuMemHostAlloc], portable and mapped). It is not
        write-combined, so the host reads it through its caches;}
@@ -413,6 +416,23 @@ val capability : t -> Rig_cuda_abi.t
 
     {!free} frees an allocation, and ends a region that {!map_peer} or
     {!map_host} gave.
+
+    A GPU's pool is its default stream-ordered memory pool
+    ([cuDeviceGetDefaultMemPool]). An allocation ([cuMemAllocAsync]) and a
+    free ([cuMemFreeAsync]) run on the calling thread's default stream
+    ([CU_STREAM_PER_THREAD]), which no work of rig's streams waits for or
+    delays, each followed by a synchronize of that stream: an allocation is
+    then ready for every stream, and a free returns the memory to CUDA at
+    once, the pool's release threshold being CUDA's default of 0. A free so
+    waits for no work of the GPU, where [cuMemFree] may wait for all of the
+    context's: rig frees memory only once no work uses it. Other code in the
+    process shares the pool: a release threshold it raises keeps freed
+    memory in the pool, and work it queues on the legacy default stream
+    delays rig's allocations and frees. An open that enables a GPU's access
+    to another's memory ({!peer}) enables it to that GPU's pool too
+    ([cuMemPoolSetAccess]). A GPU without pools
+    ([CU_DEVICE_ATTRIBUTE_MEMORY_POOLS_SUPPORTED] 0: drivers before CUDA
+    11.2, and some vGPU and WSL setups) does not open.
 
     {!peer}[ g g'] is [true] if [g] and [g'] are devices of one GPU, and
     otherwise iff CUDA gave [g]'s GPU access to the GPU memory of [g']'s

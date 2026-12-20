@@ -85,6 +85,19 @@ typedef void *CUfunction;
 typedef void *CUgraph;
 typedef void *CUgraphNode;
 typedef void *CUgraphExec;
+typedef void *CUmemoryPool;
+
+/* CUmemLocation, for a device: its type and the device's ordinal. */
+typedef struct {
+  int type;
+  int id;
+} mem_location;
+
+/* CUmemAccessDesc. */
+typedef struct {
+  mem_location location;
+  int flags;
+} access_desc;
 
 /* CUDA_KERNEL_NODE_PARAMS_v3. */
 typedef struct {
@@ -146,6 +159,7 @@ enum {
   CUDA_ERROR_INVALID_VALUE = 1,
   CUDA_ERROR_OUT_OF_MEMORY = 2,
   CUDA_ERROR_NOT_READY = 600,
+  CUDA_ERROR_PEER_ACCESS_ALREADY_ENABLED = 704,
   CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED = 712,
   CUDA_ERROR_NOT_SUPPORTED = 801,
   CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK = 0,
@@ -169,6 +183,8 @@ enum {
   CU_LIMIT_STACK_SIZE = 0x00,
   CU_LIMIT_MAX_L2_FETCH_GRANULARITY = 0x05,
   CU_STREAM_NON_BLOCKING = 0x1,
+  CU_MEM_LOCATION_TYPE_DEVICE = 0x1,
+  CU_MEM_ACCESS_FLAGS_PROT_READWRITE = 0x3,
   CU_EVENT_DISABLE_TIMING = 0x2,
   CU_MEMHOST_PORTABLE_DEVICEMAP = 0x3,
   CU_STREAM_MEM_OP_WAIT_VALUE_64 = 4,
@@ -203,6 +219,7 @@ enum {
   X(cuStreamCreate, (CUstream *, unsigned int))                                \
   X(cuStreamDestroy_v2, (CUstream))                                            \
   X(cuStreamQuery, (CUstream))                                                 \
+  X(cuStreamSynchronize, (CUstream))                                           \
   X(cuStreamWaitEvent, (CUstream, CUevent, unsigned int))                      \
   X(cuStreamWriteValue64_v2, (CUstream, CUdeviceptr, uint64_t, unsigned int))  \
   X(cuStreamBatchMemOp_v2, (CUstream, unsigned int, memop *, unsigned int))    \
@@ -212,8 +229,10 @@ enum {
   X(cuEventSynchronize, (CUevent))                                             \
   X(cuEventQuery, (CUevent))                                                   \
   X(cuEventElapsedTime, (float *, CUevent, CUevent))                           \
-  X(cuMemAlloc_v2, (CUdeviceptr *, size_t))                                    \
-  X(cuMemFree_v2, (CUdeviceptr))                                               \
+  X(cuDeviceGetDefaultMemPool, (CUmemoryPool *, CUdevice))                     \
+  X(cuMemPoolSetAccess, (CUmemoryPool, const access_desc *, size_t))           \
+  X(cuMemAllocAsync, (CUdeviceptr *, size_t, CUstream))                        \
+  X(cuMemFreeAsync, (CUdeviceptr, CUstream))                                   \
   X(cuMemGetInfo_v2, (size_t *, size_t *))                                     \
   X(cuMemHostAlloc, (void **, size_t, unsigned int))                           \
   X(cuMemFreeHost, (void *))                                                   \
@@ -864,12 +883,43 @@ value caml_rig_cuda_total(value v_self) {
   return Val_long((intnat)Device_val(v_self)->total);
 }
 
+/* A GPU's memory comes from its default stream-ordered pool, on the
+   calling thread's default stream (CU_STREAM_PER_THREAD), which rig's
+   streams, all non-blocking, never wait for or make wait. cuMemFree may
+   wait for all of a context's work, as cuda.h says of memory not from a
+   pool; a free into the pool on that stream waits for none of it, and rig
+   frees memory only once no work uses it. The pool's release threshold is
+   CUDA's default of 0, so a synchronize after a free returns the memory to
+   CUDA; after an allocation it makes the memory ready for every stream. */
+#define CU_STREAM_PER_THREAD ((CUstream)0x2)
+
+/* [n] bytes of the current context's GPU memory at [*a]. */
+static CUresult allocate(CUdeviceptr *a, size_t n) {
+  CUresult s = p_cuMemAllocAsync(a, n, CU_STREAM_PER_THREAD);
+  return s == CUDA_SUCCESS ? p_cuStreamSynchronize(CU_STREAM_PER_THREAD) : s;
+}
+
+/* Frees the GPU memory at [a] and returns it to CUDA. */
+static CUresult release(CUdeviceptr a) {
+  CUresult s = p_cuMemFreeAsync(a, CU_STREAM_PER_THREAD);
+  return s == CUDA_SUCCESS ? p_cuStreamSynchronize(CU_STREAM_PER_THREAD) : s;
+}
+
+/* Gives the CUdevice [d] access to the memory of [h]'s default pool. */
+static CUresult pool_access(CUdevice d, CUdevice h) {
+  access_desc access = {{CU_MEM_LOCATION_TYPE_DEVICE, d},
+                        CU_MEM_ACCESS_FLAGS_PROT_READWRITE};
+  CUmemoryPool pool;
+  CUresult s = p_cuDeviceGetDefaultMemPool(&pool, h);
+  return s == CUDA_SUCCESS ? p_cuMemPoolSetAccess(pool, &access, 1) : s;
+}
+
 /* Whether the CUdevice [v_device], of primary context [v_context],
    addresses the memory of the CUdevice [v_home], of primary context
-   [v_home_context]: [1], after enabling the access; [0] if CUDA says it
-   cannot; or CUDA's status negated. Releases the runtime: enabling maps
-   the peer's allocations, which may take long (unmeasured: kimchi has one
-   GPU). */
+   [v_home_context]: [1], after enabling the access, to [v_home]'s pool
+   too; [0] if CUDA says it cannot; or CUDA's status negated. Releases the
+   runtime: enabling maps the peer's allocations, which may take long
+   (unmeasured: kimchi has one GPU). */
 value caml_rig_cuda_peer(value v_device, value v_context, value v_home,
                          value v_home_context) {
   CUdevice d = Int_val(v_device), h = Int_val(v_home);
@@ -881,15 +931,17 @@ value caml_rig_cuda_peer(value v_device, value v_context, value v_home,
   if (s == CUDA_SUCCESS && can != 0)
     IN_CONTEXT(s, Context_val(v_context),
                p_cuCtxEnablePeerAccess(Context_val(v_home_context), 0));
+  if (s == CUDA_ERROR_PEER_ACCESS_ALREADY_ENABLED) s = CUDA_SUCCESS;
+  if (s == CUDA_SUCCESS && can != 0) s = pool_access(d, h);
   caml_leave_blocking_section();
   return answer(s, can != 0);
 }
 
 /* Memory */
 
-/* [v_n] bytes of GPU memory, or of page-locked host memory mapped for
-   every device if [v_host]: their address, or CUDA's status negated.
-   Releases the runtime. */
+/* [v_n] bytes of GPU memory from its pool, or of page-locked host memory
+   mapped for every device if [v_host]: their address, or CUDA's status
+   negated. Releases the runtime. */
 value caml_rig_cuda_alloc(value v_context, value v_host, value v_n) {
   CUcontext c = Context_val(v_context);
   size_t n = Long_val(v_n);
@@ -900,12 +952,12 @@ value caml_rig_cuda_alloc(value v_context, value v_host, value v_n) {
     RELEASED(IN_CONTEXT(
         s, c, p_cuMemHostAlloc(&p, n, CU_MEMHOST_PORTABLE_DEVICEMAP)));
   else
-    RELEASED(IN_CONTEXT(s, c, p_cuMemAlloc_v2(&a, n)));
+    RELEASED(IN_CONTEXT(s, c, allocate(&a, n)));
   return answer(s, Bool_val(v_host) ? (intnat)p : (intnat)a);
 }
 
 /* Frees what caml_rig_cuda_alloc gave: CUDA's status. Releases the
-   runtime: cuMemFree may wait for the GPU. */
+   runtime: cuMemFreeHost may wait for the GPU. */
 value caml_rig_cuda_free(value v_context, value v_host, value v_address) {
   CUcontext c = Context_val(v_context);
   intnat a = Long_val(v_address);
@@ -913,7 +965,7 @@ value caml_rig_cuda_free(value v_context, value v_host, value v_address) {
   if (Bool_val(v_host))
     RELEASED(IN_CONTEXT(s, c, p_cuMemFreeHost((void *)a)));
   else
-    RELEASED(IN_CONTEXT(s, c, p_cuMemFree_v2((CUdeviceptr)a)));
+    RELEASED(IN_CONTEXT(s, c, release((CUdeviceptr)a)));
   return Val_int(s);
 }
 

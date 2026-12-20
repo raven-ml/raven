@@ -277,31 +277,40 @@ let capacity () =
   equal int ~msg:"free, outside CUDA's reads by" 0
     (Rig_gpu_support.median outside)
 
-(* CUDA takes an allocation of more than 1 MiB in whole blocks of 2 MiB of its
-   own: a buffer counts so in the device's allocated bytes, rig's own count, and
-   in the kernel driver's count of this process's memory, which no other program
-   changes. A smaller one counts its bytes in multiples of 256, the least it
-   takes of a block it shares. *)
+(* The GPU's pool takes memory from CUDA in blocks of 32 MiB, which its
+   allocations share, each taking its bytes in multiples of 512 at the pool's
+   next free address: [k] buffers count [k] times a buffer's bytes so in the
+   device's allocated bytes, rig's own count, and take the whole blocks those
+   bytes need of the kernel driver's count of this process's memory, which no
+   other program changes. *)
 let counts_blocks () =
   S.with_ @@ fun t ->
   let mib = 1 lsl 20 in
-  equal int ~msg:"one byte" 256 (Rig.allocation t.d 1);
+  let block = 32 * mib in
+  let blocks bytes = (bytes + block - 1) / block * block in
   equal int ~msg:"1 MiB" mib (Rig.allocation t.d mib);
   List.iter
     (fun (n, taken) ->
-      let msg = Printf.sprintf "%d bytes" n in
-      equal ~msg int taken (Rig.allocation t.d n);
+      equal ~msg:(strf "%d bytes" n) int taken (Rig.allocation t.d n);
       Rig.free_cache t.d;
       let used = Rig_gpu_support.used () and allocated = Rig.allocated t.d in
-      let b = Rig.Buffer.create t.d n in
-      let holding = Rig_gpu_support.used () in
-      equal ~msg int taken (Rig.allocated t.d - allocated);
-      equal ~msg:(msg ^ ", by the driver's count") int taken (holding - used);
-      ignore (Rig.Buffer.free b : bool))
+      let buffer k =
+        let b = Rig.Buffer.create t.d n in
+        let msg = strf "%d buffers of %d bytes" (k + 1) n in
+        let bytes = (k + 1) * taken in
+        equal ~msg int bytes (Rig.allocated t.d - allocated);
+        equal ~msg:(msg ^ ", by the driver's count") int (blocks bytes)
+          (Rig_gpu_support.used () - used);
+        b
+      in
+      let buffers = List.init 4 buffer in
+      List.iter (fun b -> ignore (Rig.Buffer.free b : bool)) buffers)
     [
-      (mib + 4096, 2 * mib);
-      ((2 * mib) + 1, 4 * mib);
-      ((8 * mib) + 1, 10 * mib);
+      (1, 512);
+      (mib + 4096, mib + 4096);
+      ((2 * mib) + 1, (2 * mib) + 512);
+      ((8 * mib) + 1, (8 * mib) + 512);
+      ((32 * mib) + 1, (32 * mib) + 512);
     ]
 
 let facts =
@@ -311,7 +320,8 @@ let facts =
       test "finds the functions a fill calls" symbols;
       test "rig finds its record" declared;
       test "reports cuMemGetInfo's capacity" capacity;
-      test "counts an allocation past 1 MiB in CUDA's blocks" counts_blocks;
+      test "counts an allocation in multiples of 512 of the pool's blocks"
+        counts_blocks;
     ]
 
 (* Memory *)
@@ -887,6 +897,54 @@ let wait_empty_before_later () =
   Rig.Point.wait empty;
   equal bool ~msg:"the later value reached" false (Rig.Point.reached later)
 
+(* Memory whose uses are done goes back to CUDA while later work runs: a 64 MiB
+   buffer freed into the cache leaves it at the allocation that ends an epoch,
+   behind the spin [first] that runs then. Once [first] ended, the spin [later]
+   runs until a domain sets its flag a second later, and the drain that frees
+   the buffer returns before then, the memory gone from what [t] holds. A free
+   that waits for all of the context's work, as cuMemFree may, returns only
+   once the flag is set. *)
+let free_beside_running_work () =
+  S.with_ @@ fun ({ g; _ } as t) ->
+  if S.attribute watchdog <> 0 then
+    skip ~reason:"a display watchdog ends long kernels" ();
+  let restore = Rig.set_cache_epoch 1 in
+  let flag = require_some (C.alloc g Pinned 8)
+  and flag' = require_some (C.alloc g Pinned 8) in
+  let b = Rig.Buffer.create t.d (64 * 1024 * 1024) in
+  equal bool ~msg:"the free" true (Rig.Buffer.free b);
+  ignore (Sys.opaque_identity (Rig.Buffer.create t.d 0));
+  let held = Rig.allocated t.d in
+  let first = spin t flag' in
+  for _ = 1 to 2 do
+    Gc.major ();
+    ignore (Sys.opaque_identity (Rig.Buffer.create Rig.host 64))
+  done;
+  equal int ~msg:"the memory held behind the first spin" held
+    (Rig.allocated t.d);
+  let later = spin t flag in
+  H.set64 (host flag') 1;
+  Rig.Point.wait first;
+  let set = Atomic.make false in
+  let setter =
+    Domain.spawn (fun () ->
+        Unix.sleepf 1.;
+        Atomic.set set true;
+        H.set64 (host flag) 1)
+  in
+  Fun.protect ~finally:(fun () ->
+      Domain.join setter;
+      Rig.Point.wait later;
+      C.free g flag;
+      C.free g flag';
+      ignore (Rig.set_cache_epoch restore : int))
+  @@ fun () ->
+  ignore (Sys.opaque_identity (Rig.Buffer.create t.d 0));
+  equal bool ~msg:"the flag set before the drain returned" false
+    (Atomic.get set);
+  is_true ~msg:"the memory left the device's"
+    (Rig.allocated t.d <= held - (64 * 1024 * 1024))
+
 (* [lose t flag] submits {!spinning}, then a fill that fails, and closes the
    lost [t]: its stop runs while the kernel runs. *)
 let lose (t : S.t) flag =
@@ -1274,6 +1332,9 @@ let timeline =
         wait_before_later;
       test "a wait for a value of no work returns while later work runs"
         wait_empty_before_later;
+      test "a free of memory whose uses are reached returns while later work \
+            runs"
+        free_beside_running_work;
       test "a close of an idle device leaves the word at the last value"
         stop_idle;
       test "a span after a new measure of the clock lies within its window"

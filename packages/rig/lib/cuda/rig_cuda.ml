@@ -109,7 +109,6 @@ external bus : int -> bytes -> int = "caml_rig_cuda_bus" [@@noalloc]
 
 (* From cuda.h *)
 
-let cuda_error_peer_access_already_enabled = 704
 let attribute_unified_addressing = 41
 let attribute_compute_capability_major = 75
 let attribute_compute_capability_minor = 76
@@ -120,6 +119,7 @@ let attribute_can_use_64_bit_stream_mem_ops = 122
 let attribute_host_register_supported = 99
 let attribute_l2_cache_size = 38
 let attribute_multiprocessor_count = 16
+let attribute_memory_pools_supported = 115
 
 (* The most parameter bytes of a kernel CUDA launches: 32,764 on Volta
    (compute capability 7.0) and later, 4,096 below. NVIDIA, "CUDA 12.1
@@ -262,14 +262,14 @@ let rec on_host = function
 (* The CUDA C++ Programming Guide, Device Memory Accesses: "Any address of a
    variable residing in global memory or returned by one of the memory
    allocation routines from the driver or runtime API is always aligned to at
-   least 256 bytes." [cuMemAlloc] and [cuMemHostAlloc] are such routines. *)
+   least 256 bytes." [cuMemAllocAsync] and [cuMemHostAlloc] are such
+   routines. *)
 let allocation_alignment = 256
 
 (* The units in which CUDA takes memory, as measured (rig_cuda.mli): an
-   allocation of more than 1 MiB in whole blocks of 2 MiB, a smaller one in
-   blocks it shares, of which it takes at least its aligned bytes. *)
-let granules =
-  [ (0, allocation_alignment); ((1 lsl 20) + 1, 2 lsl 20) ]
+   allocation from the GPU's pool takes its bytes in multiples of 512, from
+   blocks of 32 MiB it shares. *)
+let granules = [ (0, 512) ]
 
 (* An image's [entries] are those [entry] made, each once, under [lock]. *)
 type image = {
@@ -351,9 +351,7 @@ let claim held =
    GPU [j], of primary context [c'], after enabling the access. A failure is a
    refusal, such as CUDA's limit on a GPU's peers. *)
 let reaches (g : gpus) i c j c' =
-  match enable_peer g.devices.(i) c g.devices.(j) c' with
-  | 1 -> true
-  | s -> -s = cuda_error_peer_access_already_enabled
+  enable_peer g.devices.(i) c g.devices.(j) c' = 1
 
 (* Enables access between GPU [i], of primary context [c], and every GPU opened
    before it, both ways, recording the GPUs each reaches. *)
@@ -467,16 +465,19 @@ let open_ ~word i =
         get (a attribute_compute_capability_minor),
         get (a attribute_host_register_supported),
         get (a attribute_l2_cache_size),
-        get (a attribute_multiprocessor_count) )
+        get (a attribute_multiprocessor_count),
+        get (a attribute_memory_pools_supported) )
     with
     | exception Fault why -> Error why
-    | 0, _, _, _, _, _, _ ->
+    | 0, _, _, _, _, _, _, _ ->
         Error
           (strf "the GPU lacks 64-bit stream memory operations under %s"
              (driver ()))
-    | _, 0, _, _, _, _, _ ->
+    | _, 0, _, _, _, _, _, _ ->
         Error (strf "the GPU lacks unified addressing under %s" (driver ()))
-    | _, _, major, minor, registers, l2, sms -> (
+    | _, _, _, _, _, _, _, 0 ->
+        Error (strf "the GPU lacks memory pools under %s" (driver ()))
+    | _, _, major, minor, registers, l2, sms, _ -> (
         let held = g.held.(i) in
         let opened = ref (-1) in
         (* An exception after the claim gives it back, stopping the device if
@@ -741,7 +742,7 @@ let map_host g a n : region Rig_edge.mapping =
    cuMemGetHandleForAddressRange exports a range of one allocation as a
    dma-buf, where the driver supports it (CUDA driver API, Memory
    Management): NVIDIA's open kernel modules on Linux. It needs the range on
-   the host's page, which cuMemAlloc does not promise, and the export is of
+   the host's page, which the pool does not promise, and the export is of
    the whole allocation, so a region's offset in it is its distance from the
    allocation's start. With flags 0 the kernel maps the memory for the
    importer as its topology allows, through BAR1 or a coherent link alike. *)
