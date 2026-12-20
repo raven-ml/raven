@@ -617,14 +617,20 @@ let unique ?size r =
         let tag = Nx.take ~axis:0 len (packed tags) in
         Nx.unique ?size (Nx.bitwise_or word (Nx.reshape [| n |] tag))
     else
-      (* The key of the rows [active] from their key [seen] on: [head], if any,
-         then as many words as the [longest] row left needs, up to [width]; with
-         the rows' keys left and the keys the round covers. A round sizes its
-         numbering, so that it reads nothing. *)
+      (* The key of the rows [active], every row where [None], from their key
+         [seen] on: [head], if any, then as many words as the [longest] row
+         left needs, up to [width]; with the rows' keys left and the keys the
+         round covers. A round sizes its numbering, so that it reads
+         nothing. *)
       let key ~width ~seen ~active ~longest ~least head =
         let b = Int.min width ((longest + q - 1) / q) in
-        let rem = Nx.sub_s (Nx.take active len) (Int64.of_int seen) in
-        let at = Nx.add_s (Nx.take active start) (Int64.of_int seen) in
+        let rem, at =
+          match active with
+          | None -> (len, start)
+          | Some a ->
+              let seen = Int64.of_int seen in
+              (Nx.sub_s (Nx.take a len) seen, Nx.add_s (Nx.take a start) seen)
+        in
         let words = words ~at ~rem ~least ~most:longest b in
         let key =
           match head with
@@ -635,24 +641,30 @@ let unique ?size r =
         in
         (rem, b * q, key)
       in
-      let rows = Nx.arange_at here Nx.int64 0 n 1 in
+      (* The rows [active] at the positions [p] among them. *)
+      let among p = function None -> p | Some a -> Nx.take p a in
       let first_head = if shortest = longest then None else Some len in
       if longest <= round_words * q then
         let _, _, key =
-          key ~width:round_words ~seen:0 ~active:rows ~longest ~least:shortest
+          key ~width:round_words ~seen:0 ~active:None ~longest ~least:shortest
             first_head
         in
         Nx.unique ?size key
       else
         let rec round ~width ~seen ~active ~longest ~least code =
-          let m = Nx.dim 0 active in
-          let head =
-            if seen = 0 then first_head else Some (Nx.take active code)
+          let m, head =
+            match active with
+            | None -> (n, first_head)
+            | Some a -> (Nx.dim 0 a, Some (Nx.take a code))
           in
           let rem, e, key = key ~width ~seen ~active ~longest ~least head in
           let g = Nx.unique ~size:m key in
-          let first = Nx.take (Nx.take g.ids g.first) active in
-          let code = Nx.scatter ~axis:0 active first code in
+          let first = among (Nx.take g.ids g.first) active in
+          let code =
+            match active with
+            | None -> first
+            | Some a -> Nx.scatter ~axis:0 a first code
+          in
           if longest <= e then code
           else
             let left = Nx.sub_s rem (Int64.of_int e) in
@@ -669,11 +681,12 @@ let unique ?size r =
             if m = 0 then code
             else
               round ~width:(2 * width) ~seen:(seen + e)
-                ~active:(Nx.take (Nx.positions ~size:m keep) active)
+                ~active:(Some (among (Nx.positions ~size:m keep) active))
                 ~longest:(Int64.to_int read.(1))
                 ~least:(Int64.to_int read.(2))
                 code
         in
+        let rows = Nx.arange_at here Nx.int64 0 n 1 in
         opened ?size rows
-          (round ~width:round_words ~seen:0 ~active:rows ~longest
+          (round ~width:round_words ~seen:0 ~active:None ~longest
              ~least:shortest rows)

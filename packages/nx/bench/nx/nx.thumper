@@ -1397,14 +1397,14 @@ ragged/groups-text-1M-of-5B-100-values	alloc_words	exact	3303
 ragged/groups-text-1M-of-5B-100-values	wall_time	batch=1	n=20	2.528e-03	1.985e-03 2.050e-03 2.129e-03 2.190e-03 2.343e-03 2.345e-03 2.372e-03 2.499e-03 2.499e-03 2.517e-03 2.539e-03 2.543e-03 2.573e-03 2.617e-03 2.671e-03 2.726e-03 2.745e-03 2.777e-03 2.984e-03 3.890e-03
 ragged/groups-text-64-of-64KiB-one-prefix	alloc_words	exact	49631
 ragged/groups-text-64-of-64KiB-one-prefix	wall_time	batch=8	n=20	6.678e-04	6.560e-04 6.580e-04 6.586e-04 6.598e-04 6.625e-04 6.628e-04 6.647e-04 6.659e-04 6.669e-04 6.677e-04 6.680e-04 6.685e-04 6.704e-04 6.722e-04 6.725e-04 6.761e-04 6.761e-04 6.793e-04 6.859e-04 7.044e-04
-ragged/ids-f64-1M-rows-of-1	alloc_words	exact	3600
-ragged/ids-f64-1M-rows-of-1	wall_time	batch=1	n=20	3.737e-03	3.126e-03 3.384e-03 3.443e-03 3.460e-03 3.489e-03 3.505e-03 3.508e-03 3.523e-03 3.593e-03 3.679e-03 3.795e-03 3.923e-03 4.001e-03 4.435e-03 4.605e-03 4.659e-03 4.686e-03 4.768e-03 4.922e-03 6.048e-03
-ragged/ids-text-1M-of-12B-10K-values	alloc_words	exact	3511
-ragged/ids-text-1M-of-12B-10K-values	wall_time	batch=1	n=20	6.135e-03	5.969e-03 6.016e-03 6.017e-03 6.039e-03 6.041e-03 6.064e-03 6.072e-03 6.073e-03 6.123e-03 6.132e-03 6.138e-03 6.149e-03 6.199e-03 6.285e-03 6.302e-03 6.515e-03 6.555e-03 6.700e-03 7.033e-03 8.016e-03
+ragged/ids-f64-1M-rows-of-1	alloc_words	exact	3060
+ragged/ids-f64-1M-rows-of-1	wall_time	batch=1	n=20	2.000e-03	1.863e-03 1.887e-03 1.892e-03 1.909e-03 1.948e-03 1.968e-03 1.968e-03 1.979e-03 1.981e-03 1.998e-03 2.001e-03 2.021e-03 2.029e-03 2.049e-03 2.073e-03 2.120e-03 2.318e-03 2.500e-03 2.638e-03 3.971e-03
+ragged/ids-text-1M-of-12B-10K-values	alloc_words	exact	2971
+ragged/ids-text-1M-of-12B-10K-values	wall_time	batch=1	n=20	4.995e-03	4.673e-03 4.679e-03 4.682e-03 4.834e-03 4.838e-03 4.887e-03 4.891e-03 4.896e-03 4.955e-03 4.957e-03 5.034e-03 5.067e-03 5.116e-03 5.137e-03 5.168e-03 5.198e-03 5.673e-03 7.315e-03 7.822e-03 8.646e-03
 ragged/ids-text-1M-of-5B-100-values	alloc_words	exact	3021
 ragged/ids-text-1M-of-5B-100-values	wall_time	batch=1	n=20	2.028e-03	1.696e-03 1.785e-03 1.815e-03 1.824e-03 1.877e-03 1.884e-03 1.916e-03 1.919e-03 1.930e-03 1.994e-03 2.062e-03 2.236e-03 2.298e-03 2.448e-03 2.475e-03 2.507e-03 2.687e-03 2.691e-03 2.752e-03 3.209e-03
-ragged/ids-text-64K-of-4-to-20B	alloc_words	exact	4076
-ragged/ids-text-64K-of-4-to-20B	wall_time	batch=1	n=20	6.420e-04	5.974e-04 6.000e-04 6.073e-04 6.097e-04 6.149e-04 6.157e-04 6.219e-04 6.222e-04 6.243e-04 6.410e-04 6.431e-04 6.456e-04 6.496e-04 6.512e-04 6.533e-04 6.638e-04 7.275e-04 7.687e-04 8.388e-04 1.760e-03
+ragged/ids-text-64K-of-4-to-20B	alloc_words	exact	3536
+ragged/ids-text-64K-of-4-to-20B	wall_time	batch=1	n=20	6.456e-04	5.792e-04 5.934e-04 6.027e-04 6.066e-04 6.095e-04 6.159e-04 6.223e-04 6.234e-04 6.308e-04 6.312e-04 6.600e-04 6.612e-04 6.955e-04 7.334e-04 7.572e-04 7.871e-04 8.045e-04 8.204e-04 8.234e-04 9.781e-04
 ragged/take-text-1K-of-512-to-1536B	alloc_words	exact	1448
 ragged/take-text-1K-of-512-to-1536B	wall_time	batch=256	n=20	1.635e-05	1.626e-05 1.628e-05 1.629e-05 1.629e-05 1.630e-05 1.631e-05 1.632e-05 1.632e-05 1.634e-05 1.635e-05 1.635e-05 1.636e-05 1.639e-05 1.651e-05 1.656e-05 1.661e-05 1.662e-05 1.678e-05 1.680e-05 1.680e-05
 ragged/take-text-64K-of-4-to-20B	alloc_words	exact	1448
