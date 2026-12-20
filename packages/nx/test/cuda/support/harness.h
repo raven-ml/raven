@@ -19,7 +19,8 @@
 /* X(name) for every kernel of the harness's cubin, in enum order. */
 #define NX_HARNESS_KERNELS(X)                                          \
   X(empty) X(stamp) X(sm_clock) X(delay) X(generate)                   \
-  X(floor_copy) X(floor_read) X(codecs)
+  X(floor_copy) X(floor_read) X(mma_bf16) X(mma_f16) X(mma_s8)           \
+  X(fma_f32) X(fma_f64) X(codecs)
 
 #define NX_HARNESS_ENUM(name) NX_HARNESS_##name,
 enum nx_harness_kernel { NX_HARNESS_KERNELS(NX_HARNESS_ENUM) NX_HARNESS_COUNT };
@@ -102,6 +103,18 @@ typedef struct {
   uint32_t *out;
   uint64_t vecs;
 } read_params;
+
+/* Peaks */
+
+/* mma_bf16, mma_f16, mma_s8, fma_f32 and fma_f64: each warp runs [rounds]
+   rounds of 16 instructions, in independent chains on operands drawn from
+   its threads' indices: an mma.sync of m16n8k16 (m16n8k32 for s8) with
+   32-bit accumulators, or an fma in each lane. Lane 0 writes 8 bytes of
+   the chains' result to out[warp], so that no instruction is dead. */
+typedef struct {
+  void *out;
+  uint64_t rounds;
+} peak_params;
 
 /* Codecs */
 

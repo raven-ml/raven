@@ -122,6 +122,60 @@ extern "C" __global__ void __launch_bounds__(NX_READ_THREADS)
   }
 }
 
+/* Peaks */
+
+static __device__ void peak_write(const peak_params &p, u64 bits) {
+  if (threadIdx.x % 32 == 0) ((u64 *)p.out)[thread_index() / 32] = bits;
+}
+
+/* Four chains of m16n8k16 (k32 for s8) mma, four steps each a round. */
+#define PEAK_MMA(name, shape, types, acc, cast)                              \
+  extern "C" __global__ void name(const __grid_constant__ peak_params p) {   \
+    u64 h = mix(thread_index());                                             \
+    uint32_t a0 = (uint32_t)h & 0x3BFF3BFFu, a1 = a0 ^ 0x00010001u;          \
+    uint32_t a2 = (uint32_t)(h >> 32) & 0x3BFF3BFFu, a3 = a2 ^ 0x00010001u;  \
+    acc d[4][4] = {};                                                        \
+    _Pragma("unroll 2") for (u64 r = 0; r < p.rounds; r++) {                 \
+      _Pragma("unroll") for (int s = 0; s < 4; s++) {                        \
+        _Pragma("unroll") for (int k = 0; k < 4; k++)                        \
+          asm volatile("mma.sync.aligned." shape ".row.col." types           \
+                       " {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9},"             \
+                       " {%0,%1,%2,%3};"                                     \
+                       : "+" cast(d[k][0]), "+" cast(d[k][1]),               \
+                         "+" cast(d[k][2]), "+" cast(d[k][3])                \
+                       : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(a2),        \
+                         "r"(a0));                                           \
+      }                                                                      \
+    }                                                                        \
+    acc t = 0;                                                               \
+    for (int k = 0; k < 4; k++) t += d[k][0] + d[k][1] + d[k][2] + d[k][3];  \
+    peak_write(p, (u64)t);                                                   \
+  }
+
+#define F_REG "f"
+#define R_REG "r"
+PEAK_MMA(mma_bf16, "m16n8k16", "f32.bf16.bf16.f32", float, F_REG)
+PEAK_MMA(mma_f16, "m16n8k16", "f32.f16.f16.f32", float, F_REG)
+PEAK_MMA(mma_s8, "m16n8k32", "s32.s8.s8.s32", int32_t, R_REG)
+
+/* Eight chains of fma in each lane, two steps each a round. */
+#define PEAK_FMA(name, T)                                                    \
+  extern "C" __global__ void name(const __grid_constant__ peak_params p) {   \
+    T a = (T)(thread_index() % 256) / 256, c[8];                             \
+    for (int k = 0; k < 8; k++) c[k] = a + k;                                \
+    _Pragma("unroll 4") for (u64 r = 0; r < p.rounds; r++) {                 \
+      _Pragma("unroll") for (int s = 0; s < 2; s++) {                        \
+        _Pragma("unroll") for (int k = 0; k < 8; k++) c[k] = fma(a, c[k], a); \
+      }                                                                      \
+    }                                                                        \
+    T t = 0;                                                                 \
+    for (int k = 0; k < 8; k++) t += c[k];                                   \
+    peak_write(p, (u64)t);                                                   \
+  }
+
+PEAK_FMA(fma_f32, float)
+PEAK_FMA(fma_f64, double)
+
 /* Codecs */
 
 extern "C" __global__ void codecs(const __grid_constant__ codecs_params p) {
