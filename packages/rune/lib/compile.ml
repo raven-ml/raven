@@ -271,10 +271,12 @@ type out =
   | Empty  (** No element. *)
 
 (* A check: the buffers its first failure's index and each of its data there are
-   stored into, one element each, and its failure. *)
+   stored into, one element each, and its failure. A program's only check, of
+   one element, stores no index: it fails at index 0 exactly where the
+   program's flag says a check failed. *)
 type check = {
   shape : int array;
-  first : Ops.t;
+  first : Ops.t option;
   data : (D.any * Ops.t) list;
   fail : int array -> A.any list -> exn;
   rig : Rig.t option;
@@ -3369,11 +3371,14 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
     o
   in
   let read u = assigned.read (-1) (sub u) in
+  let flagged = match cs.made with [ c ] -> numel c.shape = 1 | _ -> false in
   let checks =
     List.rev_map
       (fun (c : made) ->
         let device = Option.map Rig.name c.rig in
-        let first = one ?device D.Int64 (read c.first) in
+        let first =
+          if flagged then None else Some (one ?device D.Int64 (read c.first))
+        in
         let data =
           List.map
             (fun ((D.Any dt as d), u) -> (d, one ?device dt (read u)))
@@ -3514,8 +3519,9 @@ type linked = {
   leaf_slots : int array;
   out_slots : int array;
   outs : out array;
-  checks : (check * int * int list) list;
-      (** Each check, the slot of its index and of each datum. *)
+  checks : (check * int option * int list) list;
+      (** Each check, the slot of its index, if it stores one, and of each
+          datum. *)
   ok : int option;  (** The slot of the flag that no check failed. *)
 }
 
@@ -3558,7 +3564,7 @@ let slots l sink =
   let checks =
     List.map
       (fun (c : check) ->
-        (c, slot c.first, List.map (fun (_, o) -> slot o) c.data))
+        (c, Option.map slot c.first, List.map (fun (_, o) -> slot o) c.data))
       l.checks
   in
   let ok = Option.map slot l.ok in
@@ -4285,10 +4291,14 @@ let unravel shape i =
   index
 
 (* [c]'s failure if it failed, its index below its element count, read from
-   the buffers of its index and its data. *)
+   the buffers of its index and its data. A check that stores no index is the
+   program's only one, which failed at index 0 where a check failed. *)
 let failure ((c : check), first, data) =
-  let at = A.expect D.Int64 (element D.Int64 first) in
-  let i = Int64.to_int (A.get at (Iarray.of_list [ 0 ])) in
+  let at b =
+    let a = A.expect D.Int64 (element D.Int64 b) in
+    Int64.to_int (A.get a (Iarray.of_list [ 0 ]))
+  in
+  let i = match first with Some b -> at b | None -> 0 in
   if i >= numel c.shape then None
   else
     let data = List.map2 (fun (D.Any dt, _) b -> element dt b) c.data data in
@@ -4304,7 +4314,9 @@ let issue_checks t v slots s =
   let checks =
     List.map
       (fun (c, first, data) ->
-        (c, Option.get slots.(first), List.map (fun d -> Option.get slots.(d)) data))
+        ( c,
+          (match first with Some f -> slots.(f) | None -> None),
+          List.map (fun d -> Option.get slots.(d)) data ))
       v.checks
   in
   let by = t.name in
@@ -4453,7 +4465,9 @@ and linked t v leaves offs c owners =
       List.iter
         (fun ((c : check), first, data) ->
           let rig = Option.value c.rig ~default:t.rig in
-          slots.(first) <- Some (one rig D.Int64);
+          (match first with
+          | Some f -> slots.(f) <- Some (one rig D.Int64)
+          | None -> ());
           List.iter2
             (fun (D.Any dt, _) s -> slots.(s) <- Some (one rig dt))
             c.data data)
