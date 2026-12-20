@@ -11,20 +11,6 @@ let strf = Printf.sprintf
 
 (* Bus addresses *)
 
-(* Linux names a function [pci_name]: "%04x:%02x:%02x.%d" of its domain, bus,
-   device and function. *)
-let spelled =
-  cases "a bus address is spelled as Linux names the function"
-    ~id:(fun (_, s) -> s)
-    [
-      ((0, 3, 0, 0), "0000:03:00.0");
-      ((0, 0xff, 0x1f, 7), "0000:ff:1f.7");
-      ((0xabcd, 0x0a, 1, 1), "abcd:0a:01.1");
-      ((0x10000, 0, 2, 0), "10000:00:02.0");
-    ]
-    (fun ((domain, bus, device, fn), s) ->
-      equal string s (Machine.address ~domain ~bus ~device ~fn))
-
 (* Domains around 0x10000 order differently as numbers and as text. *)
 let numbers =
   let domain =
@@ -38,7 +24,10 @@ let numbers =
   Gen.quad domain (Gen.int_range 0 0xff) (Gen.int_range 0 0x1f)
     (Gen.int_range 0 7)
 
-let address (domain, bus, device, fn) = Machine.address ~domain ~bus ~device ~fn
+(* Linux names a function [pci_name]: "%04x:%02x:%02x.%d" of its domain, bus,
+   device and function. *)
+let address (domain, bus, device, fn) =
+  strf "%04x:%02x:%02x.%d" domain bus device fn
 
 let bus_order =
   prop "bus order is the order of the numbers" (Gen.pair numbers numbers)
@@ -64,7 +53,7 @@ let not_addresses =
       raises_match (Exn.invalid_arg ~sub:"") (fun () ->
           Machine.compare_address ok s))
 
-let addresses = group "bus addresses" [ spelled; bus_order; not_addresses ]
+let addresses = group "bus addresses" [ bus_order; not_addresses ]
 
 (* Device numbers *)
 
@@ -85,7 +74,7 @@ let device_numbers =
 let number_inverts =
   prop "a device number goes back to itself through its parts" device_numbers
     (fun n ->
-      let ~major, ~minor = Machine.device_parts n in
+      let ~major, ~minor = Tree.device_parts n in
       cover "a major number past 12 bits" (major > 0xfff);
       cover "a minor number past 8 bits" (minor > 0xff);
       cover "a negative int" (n < 0);
@@ -105,7 +94,7 @@ let parts_invert =
        (part (1 lsl 32) [ 0xff; 0x100 ]))
     (fun (major, minor) ->
       let n = require_some (Machine.device_number ~major ~minor) in
-      let ~major:m, ~minor:i = Machine.device_parts n in
+      let ~major:m, ~minor:i = Tree.device_parts n in
       equal (pair int int) (major, minor) (m, i))
 
 (* glibc's makedev (bits/sysmacros.h): major & 0xfff at bit 8, major &

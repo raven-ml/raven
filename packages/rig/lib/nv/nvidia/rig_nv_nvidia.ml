@@ -93,11 +93,11 @@ type naming = Rm_named | Self_named
 (* Where a range's GPU addresses come from: the process's range of memory the
    host maps too ([Rm.unified]'s [low]), or the process's own addresses,
    reserved for the range alone wherever the process has room
-   ({!Rm.reserve_any}), out of that range. The GPU's MMU takes 49-bit addresses, and unified
-   memory maps a range for a GPU in the lower half of the CPU's addresses
-   (open-gpu-kernel-modules' uvm_gpu.c, uvm_gpu_can_address): below 2^47 on
-   x86-64, 2^48 on arm64, which bound the addresses the kernel gives a
-   mapping placed without a hint. *)
+   ({!Rm.reserve_any_raw}), out of that range. The GPU's MMU takes 49-bit
+   addresses, and unified memory maps a range for a GPU in the lower half of the
+   CPU's addresses (open-gpu-kernel-modules' uvm_gpu.c, uvm_gpu_can_address):
+   below 2^47 on x86-64, 2^48 on arm64, which bound the addresses the kernel
+   gives a mapping placed without a hint. *)
 type space = Host_visible | Process
 
 type mem = {

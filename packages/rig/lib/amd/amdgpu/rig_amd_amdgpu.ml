@@ -1378,10 +1378,6 @@ let path d ~gpus ~index : mem Amd.path =
 
 let buses_under ~root = Topology.gpus root
 let buses () = buses_under ~root:"/"
-
-let gpu_at root bus =
-  Result.map (fun (n : Topology.node) -> n.gpu) (Topology.node root bus)
-
 let save_area_at root bus = Result.map save_bytes (Topology.node root bus)
 
 let memory_at root bus =

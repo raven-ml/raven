@@ -3101,14 +3101,12 @@ let machine_decides why =
 let measured_gpu () =
   if S.driverless () || S.gpus () = 0 then
     skip ~reason:"no AMD GPU through amdgpu" ();
-  match Rig_amd_amdgpu.buses () with
-  | Ok (bus :: _) -> (
-      match Rig_amd_amdgpu.gpu_at "/" bus with
-      | Ok g when g.target = (12, 0, 1) -> g
-      | Ok g -> skip ~reason:(Gpu.processor g ^ " runs no gfx1201 code") ()
-      | Error why -> skip ~reason:why ())
+  match Result.map Rig_amd_amdgpu.gpus_of (Rig_amd_amdgpu.machine_at "/") with
+  | Ok ((_, Ok g) :: _) when g.target = (12, 0, 1) -> g
+  | Ok ((_, Ok g) :: _) ->
+      skip ~reason:(Gpu.processor g ^ " runs no gfx1201 code") ()
   | Ok [] -> skip ~reason:"no AMD GPU" ()
-  | Error why -> skip ~reason:why ()
+  | Ok ((_, Error why) :: _) | Error why -> skip ~reason:why ()
 
 let measured = [ "SQ_INSTS_VALU" ]
 

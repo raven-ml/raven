@@ -588,16 +588,15 @@ val finish_held : unit -> unit
 val inherited : t -> bool
 
 (* [lend f] counts a mapping that another GPU makes of [f]'s memory, and is
-   [true], or is [false], counting nothing, if a release of [f] has begun.
-   While a lend is counted, or a function named by {!unlend_held} is not
-   released or may still master the bus, [f] {e lends} its memory: its
-   give-back ({!release}) turns its bus mastering off and keeps its take,
-   its windows and memory included, so that {!take} of its bus is [Error]
-   and no open resets the GPU and gives the memory out. Once its bus
-   mastering reads off, {!free_dma} gives back the memory it names. The
-   take goes back once [f] lends nothing, at the last {!unlend} that ends
-   it, or else at a take of [f]'s bus or a {!finish_releases}, whichever
-   comes first. *)
+   [true], or is [false], counting nothing, if a release of [f] has begun. While
+   a lend is counted, or a function named by {!unlend_held} is not released or
+   may still master the bus, [f] {e lends} its memory: its give-back
+   ({!release}) turns its bus mastering off and keeps its take, its windows and
+   memory included, so that {!take} of its bus is [Error] and no open resets the
+   GPU and gives the memory out. Once its bus mastering reads off, {!free_dma}
+   gives back the memory it names. The take goes back once [f] lends nothing, at
+   the last {!settle} that ends it, or else at a take of [f]'s bus or a
+   {!finish_releases}, whichever comes first. *)
 val lend : t -> bool
 
 (* [lend_refused f] settles [f] after {!lend} returned [false]: it may give
@@ -614,26 +613,22 @@ val lend_refused : t -> unit
    lock. *)
 val takeable : Machine.t -> string -> (unit, string) result
 
-(* [unlend f] ends a lend that {!lend} counted, once the other GPU's mapping
-   is gone and that GPU can no longer write the memory. It may give back
-   [f]'s take, which raises what ends that, leaving it to the next. *)
-val unlend : t -> unit
-
-(* The type for the record that a function may still write memory another
-   lent it. *)
+(* The type for the record that a function may still write memory another lent
+   it. *)
 type writer
 
 (* [writer w] is the record that [w] may still write lent memory, made
    before the section that links it ({!unlend_held}). *)
 val writer : t -> writer
 
-(* [unlend_held f w] is {!unlend} but its settling, as one step that
-   allocates nothing or polls, for a caller's section that ends the mapping
-   with it, under the lock of [f]'s memory, which every such section holds.
-   With [Some w], the mapping's function may still write the memory: its
-   unmap was not confirmed, or it was released with its bus mastering
-   possibly on, and [f] lends until it is released and its bus mastering
-   reads off. The caller then calls {!settle} outside its locks. *)
+(* [unlend_held f w] ends a lend that {!lend} counted, once the other GPU's
+   mapping is gone. It is one step that allocates nothing or polls, for a
+   caller's section that ends the mapping with it, under the lock of [f]'s
+   memory, which every such section holds. With [Some w], the mapping's function
+   may still write the memory: its unmap was not confirmed, or it was released
+   with its bus mastering possibly on, and [f] lends until it is released and
+   its bus mastering reads off. The caller then calls {!settle} outside its
+   locks. *)
 val unlend_held : t -> writer option -> unit
 
 (* [settle f] gives back [f]'s parked take if [f] lends nothing any more,

@@ -570,6 +570,11 @@ let test_open_interrupted () = walk_open ~after:true
    included, leaves nothing of the GPU taken: the next open takes it. *)
 let test_take_interrupted () = walk_open ~after:false
 
+(* Ends a lend of [f]: no other GPU can write its memory. *)
+let unlend f =
+  Function.unlend_held f None;
+  Function.settle f
+
 (* A GPU whose memory another GPU maps, stopped as a close stops it, keeps
    its function taken: an open of it is refused with the reason, without
    calling the driver, until the lend ends, and then opens. *)
@@ -589,7 +594,7 @@ let test_lent_open () =
   equal ~msg:"held while lent" bool true (held root gpu_bus);
   contains ~msg:"the open while lent" ~sub:"may still write"
     (unopened (open_ g m 0));
-  Function.unlend f;
+  unlend f;
   equal ~msg:"held after the lend" bool false (held root gpu_bus);
   stop (hold g m 0)
 
@@ -613,7 +618,7 @@ let test_lend_interrupted () =
       equal ~msg:"the lend" bool true (Function.lend f);
       stop h;
       let reached = interrupted n (fun () -> ignore (Function.lend f : bool)) in
-      Function.unlend f;
+      unlend f;
       equal
         ~msg:(strf "held after the lend, from allocation %d" n)
         bool false (held root gpu_bus);

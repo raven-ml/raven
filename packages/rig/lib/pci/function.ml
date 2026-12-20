@@ -34,7 +34,7 @@ type t = {
   given : bool Atomic.t;
       (* once the machine's release or [keep]'s returned, read from any
          domain *)
-  lent : int Atomic.t; (* [lend]s not [unlend]ed *)
+  lent : int Atomic.t; (* [lend]s not ended *)
   writers : writers Atomic.t;
       (* the functions an [unlend_held] named, which may still write its
          memory *)
@@ -143,13 +143,12 @@ let rec give_out f =
 
 (* Lent memory
 
-   A GPU whose memory another GPU maps ([Memory.map_peer]) lends it: its
-   release stops its DMA and keeps its take, so that no open resets it and
-   gives the memory out while the other GPU may write it. The take goes back
-   once nothing lent remains: at the last [unlend], at a take of its bus, or
-   at a finish of the releases. [lenders] lists, by process, the functions
-   that lent and are not yet given back whole, so that a take finds a parked
-   one of its bus. *)
+   A GPU whose memory another GPU maps ([Memory.map_peer]) lends it: its release
+   stops its DMA and keeps its take, so that no open resets it and gives the
+   memory out while the other GPU may write it. The take goes back once nothing
+   lent remains: at the last [settle], at a take of its bus, or at a finish of
+   the releases. [lenders] lists, by process, the functions that lent and are
+   not yet given back whole, so that a take finds a parked one of its bus. *)
 let lenders = Atomic.make []
 
 let unlist f = update lenders (List.filter (fun (_, f') -> f' != f))
@@ -362,7 +361,7 @@ let give_back f =
     else ignore (give_take f : bool);
     if lent then Atomic.set f.parked true;
     Atomic.set f.given true;
-    (* A last [unlend] that ran before [parked] was set left the take to
+    (* A last [settle] that ran before [parked] was set left the take to
        this. *)
     if lent then settle_parked f else unlist f
   end
@@ -575,12 +574,8 @@ let unlend_held f w =
 
 let settle = settle_parked
 
-let unlend f =
-  unlend_held f None;
-  settle f
-
-(* [kept] is set once [f] is given out, so that a keep an exception ended
-   gives it out again. A function given out twice is listed twice. *)
+(* [kept] is set once [f] is given out, so that a keep an exception ended gives
+   it out again. A function given out twice is listed twice. *)
 let keep f =
   live f "keep";
   if not (Atomic.get f.kept) then begin

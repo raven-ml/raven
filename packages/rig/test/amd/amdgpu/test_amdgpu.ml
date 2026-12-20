@@ -275,6 +275,10 @@ let numbering =
       test "this machine's GPUs hold every function amdgpu drives" driven;
     ]
 
+(* The GPU at [bus] as the driver describes it under [root]. *)
+let gpu_at root bus =
+  Result.bind (P.machine_at root) (fun m -> List.assoc bus (P.gpus_of m))
+
 let facts =
   group "facts"
     [
@@ -291,7 +295,7 @@ let facts =
               scratch_slots = 32;
             }
           in
-          equal result_gpu (Ok expected) (P.gpu_at (r9700 ()) "0000:05:00.0"));
+          equal result_gpu (Ok expected) (gpu_at (r9700 ()) "0000:05:00.0"));
       test "an MI300X's partition, reported as 9.4.3, is a gfx942 of 8 dies"
         (fun () ->
           let expected =
@@ -306,12 +310,12 @@ let facts =
               scratch_slots = 32;
             }
           in
-          equal result_gpu (Ok expected) (P.gpu_at (mi300x ()) "0000:c1:00.0"));
+          equal result_gpu (Ok expected) (gpu_at (mi300x ()) "0000:c1:00.0"));
       test "a GPU the driver holds no node of is refused" (fun () ->
           let root = tree "unheld" (functions r9700_functions) in
           equal result_gpu
             (Error "0000:05:00.0 is not held by the amdgpu driver")
-            (P.gpu_at root "0000:05:00.0"));
+            (gpu_at root "0000:05:00.0"));
     ]
 
 (* The GPU's memory, the path's budget and its capacity's total, is its
@@ -385,7 +389,7 @@ let held =
             [ (bus, Error (bus ^ " is not held by the amdgpu driver")) ]
             (P.gpus_of m);
           add root r9700_node;
-          let found = P.gpu_at root bus in
+          let found = gpu_at root bus in
           is_ok ~msg:"the driver's node" found;
           equal ~msg:"given back"
             (list (pair string result_gpu))

@@ -245,11 +245,6 @@ val event_age : unit -> bool
    has not opened the GPU. *)
 val page_fault : int -> (string option, string) result
 
-(* [gpu_at root bus] is the GPU at bus address [bus] as the [amdgpu] driver
-   describes it under the directory [root]: its topology node and its blocks'
-   versions. [Error msg] if the driver does not hold it. *)
-val gpu_at : string -> string -> (Rig_amd_abi.Gpu.t, string) result
-
 (* The type for a machine's AMD GPUs as the [amdgpu] driver describes them, read
    once, but for a GPU the driver did not hold at the last look. *)
 type machine
@@ -260,20 +255,22 @@ type machine
    read. *)
 val machine_at : string -> (machine, string) result
 
-(* [gpus_of m] is the GPUs of [m] in bus order as {!gpu_at} describes each. A
-   GPU [Error] at the last look is looked at again; one found is kept. Raises
-   [Invalid_argument] from a callback inside a lock ({!Rig_amd.Lock.guarded}). *)
+(* [gpus_of m] is the GPUs of [m] in bus order as the driver describes each: its
+   topology node and its blocks' versions, or [Error msg] if the driver does not
+   hold it. A GPU [Error] at the last look is looked at again; one found is
+   kept. Raises [Invalid_argument] from a callback inside a lock
+   ({!Rig_amd.Lock.guarded}). *)
 val gpus_of : machine -> (string * (Rig_amd_abi.Gpu.t, string) result) list
 
 (* [save_area_at root bus] is the bytes of a compute queue's context save area
    for the GPU at [bus] as the [amdgpu] driver describes it under the directory
    [root]: each die's area and its debugger area, as the kernel driver requires.
-   [Error msg] as [gpu_at]. *)
+   [Error msg] as [gpus_of]. *)
 val save_area_at : string -> string -> (int, string) result
 
 (* [memory_at root bus] is the bytes of the GPU's own memory at [bus] as the
-   [amdgpu] driver describes it under the directory [root], the path's
-   [budget]. [Error msg] as [gpu_at]. *)
+   [amdgpu] driver describes it under the directory [root], the path's [budget].
+   [Error msg] as [gpus_of]. *)
 val memory_at : string -> string -> (int, string) result
 
 (* [reports_free v] is [true] iff a KFD of version [v], major * 1000 + minor,

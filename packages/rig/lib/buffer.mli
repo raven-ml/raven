@@ -122,26 +122,23 @@ val overlaps : t -> t -> bool
 val share_byte : t -> t -> bool
 (** [share_byte b b'] is {!Rig.Buffer.share_byte}[ b b']. *)
 
-val places : t -> (int * int) list
-(** [places b] is where [b]'s bytes lie, as [(space, first)]: the space and
-    first byte that [rig_buffer_span] in [rig.h] gives, then, for memory
-    outside the host's space whose pages the host maps, the host's space [0]
-    and their host address. It is [[]] if [b] has no bytes. [overlaps b b']
-    holds iff a place of [b] and one of [b'] share a space and their bytes,
-    [length b] and [length b'] of them, rounded out to whole words of that
-    space, meet there. Pages mapped later add a place and move none. *)
+(** The bytes of a buffer of at least one lie at one or two {e places}, each a
+    space and a first byte: the ones that [rig_buffer_span] in [rig.h] gives,
+    then, for memory outside the host's space whose pages the host maps, the
+    host's space [0] and their host address. [overlaps b b'] holds iff a place
+    of [b] and one of [b'] share a space and their bytes, [length b] and
+    [length b'] of them, rounded out to whole words of that space, meet there.
+    Pages mapped later add a place and move none. {!space}, {!first} and
+    {!alias} allocate nothing. *)
 
 val space : t -> int
-(** [space b] is the space of [b]'s first place ({!places}). It allocates
-    nothing. *)
+(** [space b] is the space of [b]'s first place. *)
 
 val first : t -> int
-(** [first b] is the first byte of [b]'s first place ({!places}). It
-    allocates nothing. *)
+(** [first b] is the first byte of [b]'s first place. *)
 
 val alias : t -> int
-(** [alias b] is the first byte of [b]'s second place, in the host's space
-    [0], or [0] if it has none ({!places}). It allocates nothing. *)
+(** [alias b] is the first byte of [b]'s second place, or [0] if it has none. *)
 
 val array :
   window:bool ->

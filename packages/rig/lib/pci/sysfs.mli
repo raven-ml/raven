@@ -215,11 +215,6 @@ val device_number : major:int -> minor:int -> int option
     [None] unless [0 <= major < 2]{^ [31]} and [0 <= minor < 2]{^ [32]}, the
     numbers an int holds. *)
 
-val device_parts : int -> (major:int * minor:int)
-(** [device_parts n] is the major and minor numbers of the device number [n] in
-    Linux's layout. {!device_number} of [device_parts n] is [Some n] for every
-    int [n]. *)
-
 val held : t -> string -> string list -> string option
 (** [held m bus nodes] is the file of a character device that this process
     holds open or mapped and that serves the function at [bus]. Such a device's

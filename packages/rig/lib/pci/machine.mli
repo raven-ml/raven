@@ -235,13 +235,9 @@ val make : name:string -> ops -> t
 
 (**/**)
 
-(* [address ~domain ~bus ~device ~fn] is the bus address of function [fn] of
-   device [device] on bus [bus] of domain [domain], such as ["0000:03:00.0"]. *)
-val address : domain:int -> bus:int -> device:int -> fn:int -> string
-
-(* [at root] is this machine as the directory [root] shows it, {!this} being
-   [at "/"]. Its functions are read under [root/sys/bus/pci], its IOMMU groups
-   under [root/sys/kernel/iommu_groups], its lockdown state at
+(* [at root] is this machine as the directory [root] shows it, {!this} being [at
+   "/"]. Its functions are read under [root/sys/bus/pci], its IOMMU groups under
+   [root/sys/kernel/iommu_groups], its lockdown state at
    [root/sys/kernel/security/lockdown], its VFIO files under [root/dev/vfio],
    and the memory of functions taken physically under [root/dev/hugepages],
    [root/proc/self/mounts] and [root/proc/self/pagemap]. {!Driver.detach} also
@@ -269,11 +265,6 @@ val at : ?kernel:(string -> string -> unit) -> string -> t
    unless [0 <= major < 2^31] and [0 <= minor < 2^32]. A machine {!at} a
    fixture's root reads its [dev] files so. *)
 val device_number : major:int -> minor:int -> int option
-
-(* [device_parts n] is the major and minor numbers of the device number [n] in
-   Linux's layout: [device_number] of [device_parts n] is [Some n] for every int
-   [n]. *)
-val device_parts : int -> (major:int * minor:int)
 
 val window : t -> int -> int -> Window.t
 (** [window m a n] is the [n] bytes at address [a] on [m], reached through [m]'s

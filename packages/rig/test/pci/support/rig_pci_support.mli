@@ -282,6 +282,11 @@ module Tree : sig
       each of thousands of runs removes each as its run ends, so that the
       trees do not fill the memory file system they lie on. *)
 
+  val device_parts : int -> (major:int * minor:int)
+  (** [device_parts n] is the major and minor numbers of the device number [n]
+      in Linux's layout: {!Rig_pci.Machine.device_number} of [device_parts n] is
+      [Some n] for every int [n]. *)
+
   val device_number : string -> string
   (** [device_number file] is the number of the character device at [file] in
       Linux's layout, as a [dev] file under [/sys] spells it: ["MAJOR:MINOR"],

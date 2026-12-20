@@ -92,7 +92,6 @@ external c_exit : c -> unit = "caml_rig_exit"
 external c_spin : c -> int -> int -> int = "caml_rig_spin"
 external c_producers : c -> int array = "caml_rig_producers"
 external c_waits_in_queue : c -> bool = "caml_rig_waits_in_queue"
-external release_list : unit -> int = "caml_rig_release_list"
 external c_release : c -> int = "caml_rig_device_release" [@@noalloc]
 external c_host_cache : unit -> int = "caml_rig_host_cache_bytes"
 

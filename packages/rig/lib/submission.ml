@@ -594,13 +594,12 @@ let cuts_of a =
   Array.sub a 0 !m
 
 (* What the parts and the fixed memory reach, in arrays that ordering a part
-   reads without allocating. Part [j]'s reaches are [first.(j)] to
-   [first.(j + 1) - 1], and the fixed memory's [first.(n)] to
-   [first.(n + 1) - 1], for [n] parts. Reach [r] is [how.(r)], and one that
-   names a buffer reaches its places [place.(r)] to [place.(r + 1) - 1]
-   ({!Buffer.places}), rounded out to whole words, the unit rig orders
-   memory by. Place [p] spans cuts [lo.(p)] to [hi.(p)] of the space
-   [spaces.(space.(p))]. *)
+   reads without allocating. Part [j]'s reaches are [first.(j)] to [first.(j +
+   1) - 1], and the fixed memory's [first.(n)] to [first.(n + 1) - 1], for [n]
+   parts. Reach [r] is [how.(r)], and one that names a buffer reaches its places
+   [place.(r)] to [place.(r + 1) - 1] ({!Buffer.space}), rounded out to whole
+   words, the unit rig orders memory by. Place [p] spans cuts [lo.(p)] to
+   [hi.(p)] of the space [spaces.(space.(p))]. *)
 type reaches = {
   first : int array;
   how : reach array;

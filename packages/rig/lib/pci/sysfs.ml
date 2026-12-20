@@ -862,11 +862,6 @@ let device_number ~major ~minor =
       lor (minor land minor_low)
       lor ((minor land minor_high) lsl 12))
 
-let device_parts n =
-  let major = (n lsr 8) land major_low lor ((n lsr 32) land major_high) in
-  let minor = n land minor_low lor ((n lsr 12) land minor_high) in
-  (~major, ~minor)
-
 (* A [dev] file holds a device's number as "MAJOR:MINOR". sysfs is Linux's, so
    the number is in Linux's layout. *)
 let dev_number file =

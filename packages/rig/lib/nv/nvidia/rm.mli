@@ -34,14 +34,9 @@ val unmap : int -> int -> unit
 (** [unmap at n] returns the [n] bytes {!map} mapped at [at] to the process's
     reservation of the GPU's addresses. *)
 
-val reserve_any : align:int -> int -> (int option, string) result
-(** [reserve_any ~align n] is the first of [n] of the process's addresses that
-    it reserves, inaccessible, wherever it has room for them, at a multiple of
-    [align], a power of two of at least a page; [None] if it has no room. *)
-
 val unreserve : int -> int -> unit
 (** [unreserve at n] gives back the [n] addresses from [at] that
-    {!reserve_any} reserved. *)
+    {!reserve_any_raw} reserved. *)
 
 (** {1:client The client} *)
 
@@ -94,15 +89,6 @@ val escape : int -> int -> Rig_nv.params -> string -> (unit, string) result
 
 val check : t -> string -> int -> (unit, string) result
 (** [check c what s] is [Ok ()] if the status [s] of [what] is [NV_OK]. *)
-
-val alloc :
-  t ->
-  parent:int ->
-  int ->
-  Rig_nv.params option ->
-  (int * int, string) result
-(** [alloc c ~parent cls p] is the RM's status and the handle of a new object of
-    class [cls] under [parent], made with [p]. *)
 
 val control :
   t ->
@@ -162,8 +148,9 @@ val map_raw : int -> int -> int -> unit
 (** [map_raw fd at n] is {!map}[ fd at n]. *)
 
 val reserve_any_raw : int -> int -> int
-(** [reserve_any_raw n align] is {!reserve_any}[ ~align n], [0] if the process
-    has no room. *)
+(** [reserve_any_raw n align] is the first of [n] of the process's addresses
+    that it reserves, inaccessible, wherever it has room for them, at a multiple
+    of [align], a power of two of at least a page; [0] if it has no room. *)
 
 val escape_raw : int -> int -> Rig_nv.params -> unit
 (** [escape_raw fd nr p] is {!escape}[ fd nr p], which [p]'s RM status

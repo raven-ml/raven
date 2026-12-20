@@ -66,12 +66,6 @@ val address : ?inst:int -> layout -> string -> int
     Raises [Invalid_argument] as {!register}, or if the block has no
     instance [inst] with the register's segment. *)
 
-val guarded : layout -> (int * int) list
-(** [guarded l] is the ranges of addresses, first and last, of the GC
-    registers a virtual function reaches through the RLC: in each segment of
-    each live GC instance, from its base to the last register of the segment
-    this library programs. *)
-
 (** {1:access Access}
 
     A function that names a register or a field raises [Invalid_argument]

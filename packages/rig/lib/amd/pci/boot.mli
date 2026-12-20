@@ -178,9 +178,6 @@ val wgps : t -> int array array
 val memory : t -> Rig_pci.Memory.t
 (** [memory g] is the GPU's memory, placed by kind. *)
 
-val hive : t -> bool
-(** [hive g] is {!Gmc.hive}. *)
-
 val lock : t -> Rig_amd.Lock.t
 (** [lock g] is held over [g]'s register sequences and page-table edits: calls
     on {!Rig_pci.Memory} of [g]'s memory take it. *)

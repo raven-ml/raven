@@ -3,9 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-let strf = Printf.sprintf
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
-let v ~domain ~bus ~device ~fn = strf "%04x:%02x:%02x.%x" domain bus device fn
 
 (* Each number is one to eight hexadecimal digits, so that nothing else, such as
    a path's "/" or ".", passes. *)

@@ -58,10 +58,6 @@ let unmap at n = try unmap_raw at n with Unix.Unix_error _ -> ()
    is dropped for the same reason. *)
 let unreserve at n = try unreserve_raw at n with Unix.Unix_error _ -> ()
 
-let reserve_any ~align n =
-  guard "reserving the GPU's addresses" @@ fun () ->
-  match reserve_any_raw n align with 0 -> None | at -> Some at
-
 (* The RM *)
 
 (* Linux's _IOWR(type, nr, size) (asm-generic/ioctl.h): read and write in bits
@@ -128,9 +124,6 @@ let alloc_raw ctl ~root ~parent cls p =
   let* () = escape_rm ctl D.nv_esc_rm_alloc a "allocating a GPU object" in
   ignore (Sys.opaque_identity p);
   Ok (get a A.status, get a A.h_object_new)
-
-let alloc c ~parent cls p =
-  Result.map_error why (alloc_raw c.ctl ~root:c.root ~parent cls p)
 
 let control_raw ctl ~root obj cmd p =
   let module C = D.Nvos54 in

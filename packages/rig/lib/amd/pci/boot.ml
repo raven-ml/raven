@@ -667,7 +667,6 @@ let gpu g =
   let on = Array.fold_left count 0 (wgps g) in
   { gpu with compute_units = per_bit * on / gpu.xccs }
 let memory g = g.memory
-let hive g = Gmc.hive g.gmc
 let lock g = g.hw
 let host w off = if Window.mapped w then Some (Window.address w + off) else None
 let hdp g = host g.mmio (Gmc.hdp g.gmc)

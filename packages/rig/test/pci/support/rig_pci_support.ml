@@ -316,8 +316,13 @@ end
 
 (* Machines in a fixture tree *)
 
+let device_parts n =
+  let major = (n lsr 8) land 0xfff lor ((n lsr 32) land 0xffff_f000)
+  and minor = n land 0xff lor ((n lsr 12) land 0xffff_ff00) in
+  (~major, ~minor)
+
 let device_number file =
-  let ~major, ~minor = Rig_pci.Machine.device_parts (Unix.stat file).st_rdev in
+  let ~major, ~minor = device_parts (Unix.stat file).st_rdev in
   strf "%d:%d" major minor
 
 external stored : string -> int = "rig_pci_test_stored"
@@ -632,6 +637,7 @@ module Tree = struct
     end;
     root
 
+  let device_parts = device_parts
   let device_number = device_number
   let stored = stored
   let flocked = flocked

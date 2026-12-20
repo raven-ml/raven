@@ -325,7 +325,7 @@ value caml_rig_cached_host_byte(value b) {
   return Val_long(caml_rig_cached_host(b));
 }
 
-/* rig_buffer_span for Buffer.places. */
+/* rig_buffer_span for Buffer.space and Buffer.first. */
 intnat caml_rig_span_space(value b) {
   intnat space, first;
   rig_buffer_span(b, &space, &first);

@@ -166,7 +166,6 @@ let gpu l = l.gpu
 let discovery l = l.d
 let version l b = Option.get (Discovery.version l.d b)
 let has l name = Hashtbl.mem l.regs name
-let guarded l = l.guarded
 
 (* A register is found by name with no allocation: waits poll registers by name,
    and each poll would allocate otherwise. *)

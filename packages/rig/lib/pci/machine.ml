@@ -52,9 +52,7 @@ type t = {
   reserved : (int * int) list Atomic.t;
 }
 
-let address = Bus_address.v
 let device_number = Sysfs.device_number
-let device_parts = Sysfs.device_parts
 let compare_address = Bus_address.compare
 let machine name files ops = { name; ops; files; reserved = Atomic.make [] }
 

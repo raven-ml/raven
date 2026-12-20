@@ -494,8 +494,5 @@ val check : int -> unit
 
 val raise_point_lost : int -> 'a
 (** [raise_point_lost p] raises {!Lost} for [p], which a lost device did not
-    reach, with that device: the device of [p]'s slot, or the earlier one
-    whose lost range of the slot holds [p]. *)
-
-val release_list : unit -> int
-(** [release_list ()] is a new, empty C release list, never freed. *)
+    reach, with that device: the device of [p]'s slot, or the earlier one whose
+    lost range of the slot holds [p]. *)

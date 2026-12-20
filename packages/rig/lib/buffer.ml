@@ -139,12 +139,6 @@ external cached_host : t -> (int[@untagged])
 
 let alias b = if space b = 0 then 0 else cached_host b
 
-let places b =
-  if b.length = 0 then []
-  else
-    let place = (space b, first b) and a = alias b in
-    if a = 0 then [ place ] else [ place; (0, a) ]
-
 let borrow d b =
   Dev.check_held "Buffer.borrow";
   check_live "Buffer.borrow" b;
