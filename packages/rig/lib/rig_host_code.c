@@ -73,11 +73,12 @@ static const struct rig_block *block_of(const struct rig_part *p,
 }
 
 /* Whether the launch [p] runs: it has no shared memory, over a grid of
-   threads that fits threads_of. */
-static int runs(const struct rig_part *p, const uint8_t *args) {
+   threads that fits threads_of. [*groups] is its groups, which the room check
+   leaves in the part's scratch for the submit. */
+static int runs(const struct rig_part *p, const uint8_t *args,
+                uint64_t *groups) {
   const struct rig_block *b = block_of(p, args);
-  uint64_t groups;
-  return b->shared == 0 && threads_of(b, &groups) != 0;
+  return threads_of(b, groups) != 0 && b->shared == 0;
 }
 
 /* The host runs launches alone. */
@@ -85,9 +86,9 @@ static int host_room(void *self, int nwaits, const struct rig_part *parts,
                      int n, void *scratch, const uint8_t *args) {
   (void)self;
   (void)nwaits;
-  (void)scratch;
+  uint64_t *groups = scratch;
   for (int i = 0; i < n; i++)
-    if (parts[i].kind != RIG_LAUNCH || !runs(&parts[i], args))
+    if (parts[i].kind != RIG_LAUNCH || !runs(&parts[i], args, &groups[i]))
       return RIG_NEVER;
   return RIG_FITS;
 }
@@ -131,8 +132,8 @@ static void run_groups(int64_t lo, int64_t hi, int worker, void *ctx) {
    it. The pool runs a chunk per group on at most a thread per performance
    core, and no more than the set states. Every call of a launch shares one
    copy of its parameters, refs placed, in its block's place. A part's
-   [scratch] takes the groups before it in its job. A launch whose groups
-   would take a job past MOST_THREADS starts the next. */
+   [scratch] holds its groups, and then the groups before it in its job. A
+   launch whose groups would take a job past MOST_THREADS starts the next. */
 static int launch(const struct rig_part *parts, int i, void *scratch,
                   uint8_t *args, const uint64_t *slots) {
   int past = i + 1 + parts[i].more, threads = rig_pool_performance_cores();
@@ -141,14 +142,12 @@ static int launch(const struct rig_part *parts, int i, void *scratch,
   while (i < past) {
     int64_t *before = (int64_t *)scratch + i, total = 0;
     struct set s = {&parts[i], 0, before, args};
-    for (; i < past; i++) {
+    for (; i < past && before[s.n] <= (int64_t)MOST_THREADS - total; i++) {
       const struct rig_args *a = &parts[i].launch.args;
-      uint64_t groups;
-      threads_of(block_of(&parts[i], args), &groups);
-      if (groups > MOST_THREADS - (uint64_t)total) break;
       rig_params(rig_place(a, args), a, args, slots);
+      int64_t groups = before[s.n];
       before[s.n++] = total;
-      total += (int64_t)groups;
+      total += groups;
     }
     rig_pool_run(threads, total, total, run_groups, &s);
   }
@@ -218,10 +217,10 @@ static int software_room(void *self, int nwaits, const struct rig_part *parts,
                          int n, void *scratch, const uint8_t *args) {
   (void)self;
   (void)nwaits;
-  (void)scratch;
+  uint64_t *groups = scratch;
   for (int i = 0; i < n; i++) {
     const struct rig_part *p = &parts[i];
-    if (p->kind == RIG_LAUNCH ? !runs(p, args)
+    if (p->kind == RIG_LAUNCH ? !runs(p, args, &groups[i])
                               : p->kind != RIG_FILL && p->kind != RIG_COPY)
       return RIG_NEVER;
   }
