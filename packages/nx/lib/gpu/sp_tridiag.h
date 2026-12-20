@@ -46,7 +46,8 @@ template <class T> struct td_ws {
   td_refl<T> *h;
   uint32_t *ticket;
   /* [tb] an element's bytes: a step of parts alone takes its format's
-     workspace as T = R. */
+     workspace as T = R, and every offset counts tb bytes an element, so
+     that view finds each field where the format's own does. */
   D td_ws(void *base, int64_t b, int n, int tb = sizeof(T)) {
     size_t nn = (size_t)n * n;
     size_t per = sp_td_per(n, tb, sizeof(R));
@@ -61,11 +62,11 @@ template <class T> struct td_ws {
     e = d + n;
     ok = (int *)(e + n);
     ex = ok + 1;
-    parts = (T *)((char *)ok + 16);
-    wv = parts + 1 + (size_t)td_blocks(n) * TP;
-    tt = wv + n;
-    h = (td_refl<T> *)(tt + 2 * NB);
-    ticket = (uint32_t *)((char *)h + 64);
+    parts = (T *)(p = (char *)ok + 16);
+    wv = (T *)(p += (1 + (size_t)td_blocks(n) * TP) * tb);
+    tt = (T *)(p += (size_t)n * tb);
+    h = (td_refl<T> *)(p += 2 * NB * tb);
+    ticket = (uint32_t *)(p + 64);
   }
   /* Block k's sums. */
   D T *part(int k) const { return parts + 1 + (size_t)k * TP; }
