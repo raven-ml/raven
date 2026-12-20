@@ -1442,6 +1442,7 @@ typedef struct {
   int64_t pieces;  /* pieces of each run's positions */
   uint64_t *first; /* each part's first target, then the axis's extent */
   int64_t *counts; /* each piece's positions in each part, a row a piece */
+  int64_t row;     /* a row's words, NX_CPU_PAGE_WORDS at least */
 } counting;
 
 /* Counts each piece's positions by part: a position's part is first
@@ -1454,7 +1455,7 @@ static void count_parts(int64_t lo, int64_t hi, int worker, void *ctx) {
   const int64_t *x = (const int64_t *)c->a[2].base;
   double share = (double)c->parts / (double)c->dim;
   for (int64_t v = lo; v < hi; v++) {
-    int64_t p[4], j = v % k->pieces, *n = k->counts + v * c->parts;
+    int64_t p[4], j = v % k->pieces, *n = k->counts + v * k->row;
     run_at(c, v / k->pieces, p);
     int64_t t1 = c->m * (j + 1) / k->pieces;
     for (int64_t t = c->m * j / k->pieces; t < t1; t++) {
@@ -1481,9 +1482,12 @@ static int part_order(scatter *c, int64_t units, int64_t bytes, double cost,
   int64_t pieces = (c->m + COUNT_PIECE - 1) / COUNT_PIECE;
   int64_t least = (threads + units - 1) / units;
   if (pieces < least) pieces = least;
-  counting k = {.c = c, .pieces = pieces};
+  counting k = {.c = c,
+               .pieces = pieces,
+               .row = c->parts > NX_CPU_PAGE_WORDS ? c->parts
+                                                   : NX_CPU_PAGE_WORDS};
   k.first = malloc((size_t)(c->parts + 1) * sizeof(uint64_t));
-  k.counts = calloc((size_t)(units * pieces * c->parts), sizeof(int64_t));
+  k.counts = calloc((size_t)(units * pieces * k.row), sizeof(int64_t));
   c->at = malloc((size_t)(jobs + 1) * sizeof(int64_t));
   int ok = k.first != NULL && k.counts != NULL && c->at != NULL;
   if (ok) {
@@ -1492,7 +1496,7 @@ static int part_order(scatter *c, int64_t units, int64_t bytes, double cost,
     c->at[0] = 0;
     for (int64_t u = 0; u < jobs; u++) {
       int64_t v = u / c->parts * pieces, g = u % c->parts, n = 0;
-      for (int64_t j = 0; j < pieces; j++) n += k.counts[(v + j) * c->parts + g];
+      for (int64_t j = 0; j < pieces; j++) n += k.counts[(v + j) * k.row + g];
       c->at[u + 1] = c->at[u] + n;
     }
     c->order = malloc((size_t)(4 * c->at[jobs] + 1) * sizeof(int64_t));
