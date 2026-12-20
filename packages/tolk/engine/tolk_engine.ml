@@ -426,13 +426,14 @@ type reading = Bits | Number
 let run_fn = "Tolk_engine.run"
 
 (* How [u], an expression of the run's variables, is computed as its kernel
-   computes it, for a reader of [reading], raising in the name of [fn]: the
-   link for a constant, the run otherwise. Each narrowing cast in [u] keeps
-   its operand's low bits ([wrap]), where [Shape.sym_compile] casts without
-   truncating. A variable of the cast's type stands in for each cast, read
-   from the cast's own computation: the cast to int32 of 0x1_0000_0004,
-   halved, is 2. A cast's number is read under another operation, and at
-   [u]'s root where [reading] is [Number]. *)
+   computes it, for a reader of [reading], raising in the name of [fn]: the link
+   for a constant, the run otherwise. Each narrowing cast in [u] keeps its
+   operand's low bits ([wrap]), computed from the operand's bits, so that a
+   uint64 past an [int], which [Shape.sym_compile] refuses as a value, is read
+   as the bits it holds. A variable of the cast's type stands in for each cast,
+   read from the cast's own computation: the cast to int32 of 0x1_0000_0004,
+   halved, is 2. A cast's number is read under another operation, and at [u]'s
+   root where [reading] is [Number]. *)
 let rec computation b ~fn reading u =
   match List.filter narrows (Ops.toposort ~calls:Skip u) with
   | [] -> Shape.sym_compile (Sym u) (reader b.cells)

@@ -156,17 +156,19 @@ val link :
     the run's ints. A value under a range may move with its trips, by a constant
     factor per range: an offset into a buffer, the offset a copy reads or
     writes, a scalar argument, a grid or a range's trips. A split program's
-    blocks and a back edge's flag are fixed for the run. A cast to an integer
-    type that does not hold its operand's bounds keeps the operand's low bits,
-    wherever it sits in a value. A cast to [uint64] of a negative value holds
-    a value past an OCaml [int]. A scalar argument of 8 bytes alone reads it
-    as its bits. Where its number is read, under another operation, such as
-    its quotient by [2{^32}], or as an offset, which counts bytes, a range's
-    trips, a grid or a split program's count, the link raises on a constant
-    and the run on a value computed per run. A scalar argument takes a value
-    its bytes hold as a signed or an unsigned integer: the link raises on a
-    constant they do not hold, and the run on such a value of 4 bytes computed
-    per run ({!Rig_program.type-scalar}).
+    blocks and a back edge's flag are fixed for the run. An operation in an
+    integer type of committed width wraps at it, as in the kernel: a sum in
+    [int32] past [2{^31} - 1] is negative. A cast to an integer type that does
+    not hold its operand's bounds keeps the operand's low bits, wherever it sits
+    in a value. A cast to [uint64] of a negative value holds a value past an
+    OCaml [int]. A scalar argument of 8 bytes alone reads it as its bits. Where
+    its number is read, under another operation, such as its quotient by
+    [2{^32}], or as an offset, which counts bytes, a range's trips, a grid or a
+    split program's count, the link raises on a constant and the run on a value
+    computed per run. A scalar argument takes a value its bytes hold as a signed
+    or an unsigned integer: the link raises on a constant they do not hold, and
+    the run on such a value of 4 bytes computed per run
+    ({!Rig_program.type-scalar}).
 
     Raises [Invalid_argument] if [devices] does not map a device of [linear], if
     its devices are of several machines, if a kernel's device is of another

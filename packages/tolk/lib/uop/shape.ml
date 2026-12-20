@@ -1149,7 +1149,12 @@ let rec divide_exact u d =
 
 (* Evaluation *)
 
-(* A cast in a symbolic integer converts without truncating. *)
+(* [v] as the kernel holds it in [dt]: an integer of a committed width wraps at
+   it; a weak integer and a float are exact. *)
+let in_type dt v = if Dtype.mem dt Dtype.ints then Dtype.truncate dt v else v
+
+(* A cast converts without truncating; [in_type] wraps it where a kernel's value
+   is computed. *)
 let sym_cast dt x : Dtype.value =
   if Dtype.is_float dt then `Float (Value.to_float x)
   else if Dtype.equal dt Dtype.Bool then `Bool (Value.to_bool x)
@@ -1198,6 +1203,23 @@ let int_binary = function
   | Op.Mod -> Some (int_remainder ~toward_zero:false)
   | _ -> None
 
+(* [x] as an integer of [dt] holds it, on [int]s. A 64-bit value within an [int]
+   is its own; an unsigned one below 0 is computed exactly. *)
+let int_in_type dt =
+  if not (Dtype.mem dt Dtype.ints) then None
+  else
+    let bits = Dtype.bitsize dt and unsigned = Dtype.is_unsigned dt in
+    if bits >= 64 then
+      if unsigned then Some (fun x -> if x < 0 then raise Inexact else x)
+      else None
+    else
+      let size = 1 lsl bits in
+      let half = size lsr 1 in
+      Some
+        (fun x ->
+          let r = x land (size - 1) in
+          if (not unsigned) && r >= half then r - size else r)
+
 (* Whether the [dt] value [v] bitcast to [dt'] loses its bits: a Bool holds
    whether its byte is zero, and a bitcast back reads the byte, so a byte
    neither 0 nor 1 has no Bool value. *)
@@ -1205,9 +1227,13 @@ let loses_byte dt dt' v =
   Dtype.equal dt' Dtype.Bool
   && Bigint.gt (Dtype.Value.to_z (Dtype.bitcast dt Dtype.Uint8 v)) Bigint.one
 
-(* [s]'s value in an environment, computed exactly, and the same on [int]s,
-   which raises [Inexact], if [s] is an integer of integer operations. *)
-let compiled (s : sint) var =
+(* [s]'s value in an environment, and the same on [int]s, which raises
+   [Inexact], if [s] is an integer of integer operations. Where [wraps], each
+   node's value is a kernel's, in its type ([in_type]); elsewhere integers are
+   exact, as counts are, and a bitcast reads the bits its operand's type holds
+   of its value. *)
+let compiled ~wraps (s : sint) var =
+  let typed dt v = if wraps then in_type dt v else v in
   match s with
   | Int n -> ((fun _ -> `Int (Bigint.of_int n)), Some (fun _ -> n))
   | Sym u ->
@@ -1235,7 +1261,7 @@ let compiled (s : sint) var =
         | Op.After -> compute (first (op n) (src n))
         | Op.Cast ->
             let x = compute (first (op n) (src n)) in
-            fun env -> sym_cast (dtype n) (x env)
+            fun env -> typed (dtype n) (sym_cast (dtype n) (x env))
         | Op.Bitcast ->
             let src = first (op n) (src n) in
             let x = compute src in
@@ -1244,15 +1270,21 @@ let compiled (s : sint) var =
               if loses_byte (dtype src) (dtype n) v then
                 invalid_argf "a bitcast of %s to a boolean has no value"
                   (repr_const v);
-              Dtype.bitcast (dtype src) (dtype n) v
+              Dtype.bitcast (dtype src) (dtype n) (in_type (dtype src) v)
         | op when Op.Set.mem op Op.Set.alu ->
             let xs = List.map compute (src n) in
-            fun env -> sym_alu op (dtype n) (List.map (fun x -> x env) xs)
+            fun env ->
+              typed (dtype n)
+                (sym_alu op (dtype n) (List.map (fun x -> x env) xs))
         | op -> fun _ -> invalid_argf "%s cannot be evaluated" (Op.name op)
       in
       (* An integer node of integer sources, computed on [int]s. *)
       let ints = Tbl.create 16 in
-      let rec int n = memo ints native n
+      let rec int n = memo ints in_width n
+      and in_width n =
+        match (native n, int_in_type (dtype n)) with
+        | Some f, Some wrap when wraps -> Some (fun env -> wrap (f env))
+        | f, _ -> f
       and native n =
         if not (Dtype.is_int (dtype n)) then None
         else
@@ -1280,13 +1312,13 @@ let compiled (s : sint) var =
       (compute s, int s)
 
 let sym_compile s var =
-  match compiled s var with
+  match compiled ~wraps:true s var with
   | exact, None -> fun env -> Value.to_int (exact env)
   | exact, Some f -> (
       fun env -> try f env with Inexact -> Value.to_int (exact env))
 
 let sym_compile_z s var =
-  match compiled s var with
+  match compiled ~wraps:false s var with
   | exact, None -> fun env -> Value.to_z (exact env)
   | exact, Some f -> (
       fun env ->

@@ -164,16 +164,18 @@ end
 
 val sym_infer : Ops.sint -> (string * int) list -> int
 (** [sym_infer s vars] is the value of [s] with each variable named in [vars]
-    bound to its value. Integer arithmetic is exact, divisions round as their
-    operations say, and casts convert without truncating. [s] is simplified
-    first, which keeps its value wherever no divisor is [0] ({!section-rules}):
-    a division by a divisor that is [0] at [vars] has no promised value, and may
+    bound to its value. Each node's value is the one a kernel holds in its type:
+    an integer of a committed width wraps at it, as [x + 1] in {!Dtype.Int32}
+    does at [x = 2{^31} - 1], while a {!Dtype.Weak_int} is exact and a float is
+    a double; divisions round as their operations say. [s] is simplified first,
+    which keeps its value wherever no divisor is [0] ({!section-rules}): a
+    division by a divisor that is [0] at [vars] has no promised value, and may
     raise [Division_by_zero].
 
     Raises [Invalid_argument] if [s] reads a variable [vars] lacks, if it
     bitcasts to a boolean a byte neither [0] nor [1], whose bits no boolean
-    value holds, or if its value does not fit an [int] ({!sym_compile_z}
-    computes one of any size). *)
+    value holds, or if its value does not fit an [int], as a {!Dtype.Uint64}
+    past [max_int] or a {!Dtype.Weak_int} may not. *)
 
 val sym_compile : Ops.sint -> (Ops.t -> 'env -> int) -> 'env -> int
 (** [sym_compile s var] is the function computing [s] in an environment, each
@@ -186,11 +188,14 @@ val sym_compile : Ops.sint -> (Ops.t -> 'env -> int) -> 'env -> int
     The function raises as {!sym_infer} does, and as [var] does. *)
 
 val sym_compile_z : Ops.sint -> (Ops.t -> 'env -> int) -> 'env -> Bigint.t
-(** [sym_compile_z s var] is {!sym_compile}'s function with values of any size:
-    [sym_compile_z s var env] is the exact value of [s], an integer whether or
-    not it fits an [int], such as a kernel's estimated operations over a loop
-    bounded by a value loaded from memory ({!Ops.type-estimates}). It costs what
-    {!sym_compile} does where values fit an [int].
+(** [sym_compile_z s var] is {!sym_compile}'s function for a count, such as a
+    kernel's estimated operations over a loop bounded by a value loaded from
+    memory ({!Ops.type-estimates}): [sym_compile_z s var env] is the value of
+    [s] with every integer exact, whatever its type, an integer whether or not
+    it fits an [int], and each bitcast reading the bits that its operand's type
+    holds of the operand. A count is in the kernel's types but is not one of its
+    values, and may pass their width. It costs what {!sym_compile} does where
+    values fit an [int].
 
     The function raises as {!sym_compile}'s does, but never for a value past an
     [int]. *)

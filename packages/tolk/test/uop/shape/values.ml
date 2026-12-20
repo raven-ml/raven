@@ -676,17 +676,45 @@ let inference =
               at 7 (-3) (Ops.alu n Op.Truncmod [ d ]);
               at (-7) 3 (Ops.alu n Op.Truncmod [ d ]);
             ]);
-      test "a cast converts without truncating to a width" (fun () ->
+      test "a float is exact, and a cast to a weak integer converts it"
+        (fun () ->
           let n = var "n" (-1000) 1000 in
           let half = Ops.O.(Ops.cast n Float32 / float 2.) in
           equal int 7
             (Shape.sym_infer
                (Sym Ops.O.(Ops.cast half Weak_int + int 10))
-               [ ("n", -7) ]);
-          equal int 300
+               [ ("n", -7) ]));
+      (* 300 is 44 in 8 bits; 2^31 - 3 + 3 is -2^31 in 32, whose bits read as
+         unsigned are 2^31; a weak integer passes 2^32. *)
+      test "an integer of a committed width wraps at it, as a kernel's does"
+        (fun () ->
+          let n = var "n" (-1000) 1000 and v = var "v" 0 3 in
+          equal int 44
             (Shape.sym_infer
                (Sym (Ops.cast (Ops.cast n Int8) Weak_int))
-               [ ("n", 300) ]));
+               [ ("n", 300) ]);
+          let past =
+            Ops.O.(Ops.cast v Int32 + Ops.int ~dtype:Int32 0x7fff_fffd)
+          in
+          equal int (-0x8000_0000)
+            (Shape.sym_infer (Sym (Ops.cast past Weak_int)) [ ("v", 3) ]);
+          equal int 0x8000_0000
+            (Shape.sym_infer (Sym (Ops.bitcast past Uint32)) [ ("v", 3) ]);
+          equal int 0x1_0000_0000
+            (Shape.sym_infer (Sym Ops.O.(n * int 0x1_0000_0000)) [ ("n", 1) ]));
+      (* A count of the same nodes is exact, and its bitcast reads the bits the
+         int32 holds. *)
+      test "a count is exact in any type, and a bitcast reads its bits"
+        (fun () ->
+          let v = var "v" 0 3 in
+          let past =
+            Ops.O.(Ops.cast v Int32 + Ops.int ~dtype:Int32 0x7fff_fffd)
+          in
+          let count u = Shape.sym_compile_z (Sym u) (fun _ () -> 3) () in
+          equal string "2147483648"
+            (Bigint.to_string (count (Ops.cast past Weak_int)));
+          equal string "2147483648"
+            (Bigint.to_string (count (Ops.bitcast past Uint32))));
       (* 1069547520 is 0x3FC00000, the bits of the float32 1.5 *)
       test "a bit reinterpretation reads the bits" (fun () ->
           let a = var ~dtype:Int32 "a" 1 10

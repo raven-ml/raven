@@ -228,6 +228,11 @@ covers files.
 
 ### Tolk (new)
 
+- A program whose kernel computes an `int32` trip count or offset that wraps,
+  as `v + 2^31 - 3` does at `v = 3`, runs: a launch computes the kernel's
+  values in their types, as the kernel does, where it raised that a value was
+  out of the range of `int32`. `Shape.sym_infer` and `Shape.sym_compile` wrap
+  at a committed width.
 - A kernel whose condition folds to `false` or `true` where it has lanes, as
   the negation of a comparison that holds nowhere, compiles: the constant keeps
   the lanes, where a reshape of them refused it with "cannot reshape".

@@ -12021,3 +12021,21 @@ follows it, a shrink of several axes included, which neither proves per axis.
   `a boolean that folds to its constant keeps its shape`, and the Selection
   suite, `a sum selected by a load of no element` and `a condition that
   folds`.
+
+## D646. A launch computes a kernel's values in its types
+
+- **tinygrad:** `uop/ops.py` `UOp.sym_infer`, which renders the expression as
+  Python and evaluates it on Python's integers, of any size.
+- **tolk:** `Shape.sym_infer`, `Shape.sym_compile` and `Shape.sym_compile_z`.
+- **Differs:** a kernel's value, as a loop's trips, takes each node's value in
+  its type: an integer of committed width wraps at it, as the kernel's
+  instruction does, and a weak integer stays exact. A count, as an estimate,
+  stays exact in every type, and a bitcast in it reads the bits its operand's
+  type holds.
+- **Reason:** (e): where an `int32` wraps in a kernel, as `v + 2^31 - 3` does,
+  the exact value is not the kernel's, and a bitcast of it to `uint32` raised
+  at launch. Estimates keep tinygrad's form, in the kernel's types, whose
+  products pass 2^31.
+- **Pinned by:** the Shape suite, `an integer of a committed width wraps at
+  it, as a kernel's does` and `a count is exact in any type, and a bitcast
+  reads its bits`.

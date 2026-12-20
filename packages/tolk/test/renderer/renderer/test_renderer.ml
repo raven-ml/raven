@@ -493,10 +493,12 @@ let recorded_estimates kernels ?n cell =
   let uops = kernel kernels cell in
   let vars = Option.fold ~none:[] ~some:(variables uops) n in
   let e = Renderer.Estimates.of_uops uops in
+  (* An estimate is a count, which may pass the width of its kernel's types. *)
   let expect column s =
-    equal int ~msg:column
-      (int_of_string (cell column))
-      (Shape.sym_infer s (whole cell vars))
+    let vars = whole cell vars in
+    let var v () = List.assoc (Ops.expr v) vars in
+    equal string ~msg:column (cell column)
+      (Bigint.to_string (Shape.sym_compile_z s var ()))
   in
   expect "ops" e.ops;
   expect "lds" e.lds;
