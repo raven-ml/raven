@@ -11860,6 +11860,30 @@ follows it, a shrink of several axes included, which neither proves per axis.
   passed`, with either renderer; rune's Linalg suite, which also runs with
   instructions and no compiler.
 
+## D562. A selection by an integer comparison bounds a branch on its side
+
+- **tinygrad:** `uop/ops.py` `UOp._min_max` (a `WHERE` spans both branches,
+  but for the minimum `where(a < b, a, b)`).
+- **tolk:** `Ops.vmin` and `Ops.vmax`.
+- **Differs:** a selection by an integer comparison `a < b` bounds a branch
+  that is `a`'s value plus a constant, neither sum wrapping, on that branch's
+  side of `b`: where `a < b` holds, `a` is at most `vmax b - 1`, and where not,
+  at least `vmin b`. A clamp `where (x < k) k x` is at least `k`; a remainder
+  `where (x < c) x (x - c)` stays in `[0, c)`. check_oob proves a load through
+  a range gated below its storage's end, and a load from a local buffer
+  within its end, which tinygrad cannot. `dependent_loop_bound` renders on
+  CUDA, HIP and Metal as tinygrad does; clang's keeps D151 alone.
+- **Reason:** (d): an index whose lower bound is known non-negative stays in
+  signed arithmetic, where one whose bound falls below 0 moves into unsigned
+  arithmetic under C's rules (D342) and costs a cast at each use.
+- **Pinned by:** the Ops suite's `vmin and vmax › of an integer selection by
+  x < k narrow a branch that is x plus a constant to x's side of k` and `›
+  hold the value of a selection by a comparison of x of x plus constants,
+  each sum possibly wrapping`; the Spec suite's `bounds.golden` rows `a load
+  over a guarded range` and `a load from a local buffer within its end`; the
+  Symbolic suite's `random_expressions.tolk`; the Codegen suite's
+  `dependent_loop_bound_clang.tolk`.
+
 ## D600. arm64's instructions are tolk's own
 
 - **tinygrad:** none: its one host instruction set is `renderer/x86.py`'s, and

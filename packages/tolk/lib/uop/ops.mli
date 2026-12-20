@@ -739,7 +739,10 @@ val vmax : t -> Dtype.value
     committed integer wraps at its width, and so does a weak integer operand of
     an operation on one ({!operand_bounds}): an interval that leaves its type is
     one value wrapped, or the type's bounds. A table holding a NaN has its
-    type's bounds. A comparison of floats is never bounded to [true]: a NaN
+    type's bounds. A selection by an integer comparison [a < b] bounds a branch
+    that is [a]'s value plus a constant, neither sum wrapping, on that branch's
+    side of [b]: [where (x < 3) x (x - 3)] over [x] in [[0, 5]] is in
+    [[0, 2]]. A comparison of floats is never bounded to [true]: a NaN
     compares false.
 
     A sum, difference or product of committed floats with finite bounds has

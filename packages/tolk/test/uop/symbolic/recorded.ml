@@ -119,6 +119,33 @@ let simplifications =
           replay_all (cell "class" ^ "." ^ cell "test"));
     ]
 
+(* The golden [name] with each record's bounds tolk's bounds of its result,
+   which [-u] writes as its [.tolk]. *)
+let with_tolk_bounds name =
+  let sink = Golden.upstream (name ^ ".golden") in
+  let rebound u =
+    match Ops.src u with
+    | k :: ([ _; out ] as rest) -> (
+        match Ops.src k with
+        | [ b ] -> (
+            match Ops.src b with
+            | [ lo; hi ] ->
+                let at c v = Ops.const ~dtype:(Ops.dtype c) (v :> Dtype.const) in
+                let b =
+                  Ops.replace b
+                    ~src:[ at lo (Ops.vmin out); at hi (Ops.vmax out) ]
+                in
+                Ops.replace u ~src:(Ops.replace k ~src:[ b ] :: rest)
+            | _ -> u)
+        | _ -> u)
+    | _ -> u
+  in
+  Ops.replace sink ~src:(List.map rebound (Ops.src sink))
+
 let random_expressions =
-  test "simplifies recorded random integer expressions as recorded" (fun () ->
-      replay_all "random_expressions")
+  let name = "random_expressions" in
+  if Golden.updating then
+    Golden.graph (name ^ ".golden") (fun () -> with_tolk_bounds name)
+  else
+    test "simplifies recorded random integer expressions as recorded" (fun () ->
+        replay_all name)

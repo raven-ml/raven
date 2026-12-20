@@ -135,6 +135,17 @@ let specifications =
 
 let accesses = recorded "bounds.golden"
 
+(* The rows where tolk proves an access tinygrad cannot, by the entry of
+   DIVERGENCES.md that says why. *)
+let accesses_differ =
+  [
+    ( "D562",
+      [
+        "case=a load over a guarded range";
+        "case=a load from a local buffer within its end";
+      ] );
+  ]
+
 let accepted_as_its_golden ~checked column cell =
   let u = node_of accesses cell in
   let judged () = judge Spec.shared u in
@@ -318,12 +329,12 @@ let shared =
       group
         "without check_oob, accepts each recorded access as its golden states"
         [
-          Golden.cases "bounds.golden"
+          Golden.cases ~differs:accesses_differ "bounds.golden"
             (accepted_as_its_golden ~checked:false "unchecked");
         ];
       group "with check_oob, accepts each recorded access as its golden states"
         [
-          Golden.cases "bounds.golden"
+          Golden.cases ~differs:accesses_differ "bounds.golden"
             (accepted_as_its_golden ~checked:true "checked");
         ];
       prop "without check_oob, every access through an index passes"

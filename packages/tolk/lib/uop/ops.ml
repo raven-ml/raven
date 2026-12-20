@@ -2709,7 +2709,9 @@ and node_bounds u =
           let (x0, x1), (y0, y1) = (bounds x, bounds y) in
           (Value.min x0 y0, Value.min x1 y1)
       | [ c; x; y ] ->
-          let (x0, x1), (y0, y1) = (selected c (bounds x) x, bounds y) in
+          let (x0, x1), (y0, y1) =
+            (selected c true (bounds x) x, selected c false (bounds y) y)
+          in
           (Value.min x0 y0, Value.max x1 y1)
       | _ -> invalid_arg "where needs three sources")
   | op, Param { vmin_vmax = Some b; _ } when Op.Set.mem op Op.Set.defines -> b
@@ -2749,15 +2751,48 @@ and node_bounds u =
       | None -> unbounded dt)
   | _ -> unbounded dt
 
-(* Where a float comparison [a < b] holds, neither operand is NaN, [a] is below
-   [b]'s greatest value and [b] above [a]'s least: [selected c (lo, hi) t] is
-   [t]'s bounds [(lo, hi)] narrowed so, where [c] selects [t]. *)
-and selected c (lo, hi) t =
+(* [selected c holds (lo, hi) t] is [t]'s bounds [(lo, hi)] narrowed to where
+   [c] is [holds], which selects [t]. Where a float comparison [a < b] holds,
+   neither operand is NaN, [a] is below [b]'s greatest value and [b] above [a]'s
+   least. Where an integer one is [holds], [a] lies on that side of [b], and so
+   does a [t] that is [a] plus a constant, each the same value plus its own
+   constant without wrapping: a remainder that takes two quotients, selected by
+   one comparison, keeps the remainder's bounds (D562). *)
+and selected c holds (lo, hi) t =
   match (c.op, c.src) with
   | Op.Cmplt, [ a; b ] when Dtype.is_float a.dtype ->
-      if t == a then (lo, Value.min hi (snd (min_max b)))
+      if not holds then (lo, hi)
+      else if t == a then (lo, Value.min hi (snd (min_max b)))
       else if t == b then (Value.max lo (fst (min_max a)), hi)
       else (lo, hi)
+  | Op.Cmplt, [ a; b ] when Dtype.is_int a.dtype && Dtype.equal a.dtype t.dtype
+    -> (
+      (* [u] as a value plus a constant, if that sum does not wrap *)
+      let offset u =
+        let s, d =
+          match (u.op, u.src) with
+          | Op.Add, [ s; k ] when is_literal k -> (
+              match value k with
+              | `Int z -> (s, `Int z)
+              | _ -> (u, `Int Bigint.zero))
+          | _ -> (u, `Int Bigint.zero)
+        in
+        let s0, s1 = min_max s in
+        if Value.(Dtype.min u.dtype <= s0 + d && s1 + d <= Dtype.max u.dtype)
+        then Some (s, d)
+        else None
+      in
+      match (offset a, offset t) with
+      | Some (s, d), Some (s', d') when s == s' ->
+          let (a0, a1), (b0, b1) = (min_max a, min_max b) in
+          let a0, a1 =
+            if holds then (a0, Value.min a1 Value.(b1 + of_int (-1)))
+            else (Value.max a0 b0, a1)
+          in
+          let e = Value.(d' + -d) in
+          if Value.(a1 < a0) then (lo, hi)
+          else (Value.max lo Value.(a0 + e), Value.min hi Value.(a1 + e))
+      | _ -> (lo, hi))
   | _ -> (lo, hi)
 
 let vmin u = fst (min_max u)

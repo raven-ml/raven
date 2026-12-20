@@ -173,6 +173,29 @@ let wrapping_case (dt, (o0, o1), (a, b, k)) =
   let vars = [ ("x", i (min x1 (x0 + k))); ("y", i (max y0 (y1 - k))) ] in
   (u, vars)
 
+(* A committed integer [x] over 61 values starting anywhere in a narrow type,
+   and a selection by [x + c < b] of [x] plus two constants, each wrapped into
+   the type, at a point of [x]: each sum may wrap. *)
+let gen_offset_selection =
+  Gen.pair
+    (Gen.of_list ~pp:(Testable.pp dtype) Dtype.[ Int8; Uint8; Int16; Uint16 ])
+    (Gen.pair
+       (Gen.pair (Gen.int_range 0 65535) (Gen.int_range 0 60))
+       (Gen.quad (Gen.int_range (-130) 130) (Gen.int_range (-130) 130)
+          (Gen.int_range (-130) 130) (Gen.int_range (-130) 130)))
+
+let offset_selection_case (dt, ((a, k), (c, b, d0, d1))) =
+  let lo = Bigint.to_int (Dtype.Value.to_z (Dtype.min dt))
+  and hi = Bigint.to_int (Dtype.Value.to_z (Dtype.max dt)) in
+  let x0 = min hi (lo + (a mod (hi - lo + 1))) in
+  let x1 = min hi (x0 + 60) in
+  let x = variable dt (i x0) (i x1) "x" in
+  let size = hi - lo + 1 in
+  let at n = Ops.int ~dtype:dt (lo + ((((n - lo) mod size) + size) mod size)) in
+  let plus n = Ops.O.(x + at n) in
+  let u = Ops.where Ops.O.(plus c < at b) (plus d0) (plus d1) in
+  (u, [ ("x", i (min x1 (x0 + k))) ])
+
 (* A float sum, difference or product of variables over intervals of a float
    type's values, at a point of each, or a selection of one by comparing them
    ([Op.Where]: [x] where [x < y], else [x] where [y < x], else [y]). Magnitudes
@@ -391,6 +414,14 @@ let bounds_group =
       prop "hold the value a committed integer wraps to" gen_wrapping
         (fun case ->
           let u, vars = wrapping_case case in
+          match Interpreter.eval ~vars u with
+          | #Dtype.value as v -> held u v
+          | `Invalid -> fail "Invalid in an expression without one");
+      prop
+        "hold the value of a selection by a comparison of x of x plus \
+         constants, each sum possibly wrapping"
+        gen_offset_selection (fun case ->
+          let u, vars = offset_selection_case case in
           match Interpreter.eval ~vars u with
           | #Dtype.value as v -> held u v
           | `Invalid -> fail "Invalid in an expression without one");
@@ -621,6 +652,17 @@ let bounds_group =
                (Ops.maximum (weak_var "x" 0 10) (Ops.int 5))
                (Ops.int 8))
             (int_bounds 5 8));
+      test
+        "of an integer selection by x < k narrow a branch that is x plus a \
+         constant to x's side of k" (fun () ->
+          let x = var "x" 0 5 in
+          let k n = Ops.int ~dtype:Int32 n in
+          check_bounds (Ops.where Ops.O.(x < k 3) x Ops.O.(x + k (-3)))
+            (int_bounds 0 2);
+          let x = var "x" 0 20 in
+          let y = Ops.O.(x + k 125) in
+          check_bounds (Ops.where Ops.O.(y < k 127) y Ops.O.(x + k (-2)))
+            (int_bounds 0 126));
       test "of a selection span both branches" (fun () ->
           let x = weak_var "x" 0 10 in
           check_bounds
