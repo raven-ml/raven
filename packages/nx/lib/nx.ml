@@ -3736,35 +3736,43 @@ let maps (type s d) ~by (w : (float, s) D.t) k prog (xs : (float, s, d) t array)
   let op = Value.Map { layout; prog; outs; loads; at = None } in
   Array.of_list (List.map (Prim.expect w) (read (Eval.eval ~by op)))
 
-(* The affine maps [y -> a y + b] of the recurrence, composed by
-   {!Pairwise.circuit}: [(a1, b1)] then [(a2, b2)] is [(a1 a2, a2 b1 + b2)], one
-   fma, or [b1 + b2] where [b1] is infinite, so that an [a] that underflowed to
-   [0] still carries an infinite [b] past it. *)
+(* The recurrence's affine maps [y -> a y + b], composed by
+   {!Pairwise.circuit}: [(a1, b1)] then [(a2, b2)] is [(a1 a2, a2 b1 + b2)],
+   one fma, or [b1 + b2] where [b1] is infinite, so that an [a] that
+   underflowed to [0] still carries an infinite [b] past it. Only [b] is
+   held: its composition reads [a2] alone, the slope of a run of [2^d] terms
+   past the first at depth [d], which is [1 - alpha] squared [d] times, each
+   square rounded once, as maps of [a1 a2] would round it. The first term's
+   slope, [0], only ever enters as [a1]. *)
 let average (type s d) ~by ~alpha axis (x : (float, s, d) t) : (float, s, d) t =
   let go (type w) (w : (float, w) D.t) =
-    let states ys = Array.map (fun y -> Value.Any y) ys in
+    let lit = E.const w and b1 = E.input 0 w and b2 = E.input 1 w in
+    let infinite = E.(abs b1 = lit Float.infinity) in
     let terms =
       let first = E.(coord axis = const D.Int64 0L) in
-      let lit = E.const w and t = E.input 0 w in
-      let a = E.where first (lit 0.) (lit (1. -. alpha)) in
-      let b = E.(where first t (lit alpha * t)) in
-      let prog = P.of_exprs ~ins:[| D.Any w |] [| E.any a; E.any b |] in
-      states (maps ~by w 2 prog [| cast_by ~by w x |])
+      P.of_exprs ~ins:[| D.Any w |]
+        [| E.(any (where first b1 (lit alpha * b1))) |]
     in
-    let compose =
-      let a1 = E.input 0 w and b1 = E.input 1 w in
-      let a2 = E.input 2 w and b2 = E.input 3 w in
-      let infinite = E.(abs b1 = const w Float.infinity) in
-      P.of_exprs
-        ~ins:(Iarray.init 4 (fun _ -> D.Any w))
-        E.[| any (a1 * a2); any (where infinite (b1 + b2) (fma a2 b1 b2)) |]
+    let rec slope d =
+      if d = 0 then D.of_float w (1. -. alpha)
+      else
+        let s = slope (d - 1) in
+        D.of_float w (s *. s)
     in
-    let combine earlier later =
-      let xs = Array.map (Prim.expect w) (Array.append earlier later) in
-      states (maps ~by w 2 compose xs)
+    let combine d earlier later =
+      let compose =
+        P.of_exprs
+          ~ins:[| D.Any w; D.Any w |]
+          [| E.(any (where infinite (b1 + b2) (fma (lit (slope d)) b1 b2))) |]
+      in
+      let bs = Array.map (Prim.expect w) (Array.append earlier later) in
+      [| Value.Any (maps ~by w 1 compose bs).(0) |]
     in
-    let y = Pairwise.circuit ~by [| axis; axis |] combine terms in
-    cast_by ~by (dtype x) (Prim.expect w y.(1))
+    let y =
+      Pairwise.circuit ~by [| axis |] combine
+        [| Value.Any (maps ~by w 1 terms [| cast_by ~by w x |]).(0) |]
+    in
+    cast_by ~by (dtype x) (Prim.expect w y.(0))
   in
   let (D.Any_float w) = Nx_kernel.float_carrier (dtype x) in
   go w
@@ -9000,7 +9008,7 @@ let associative_scan ?axis:(a = 0) s f x =
   (* [f] of two runs, checked to keep its operands' visits, dtypes and
      shapes. The runs are slices, views that share the reads' memory, so a run
      [f] keeps stays readable after the call. *)
-  let combine earlier later =
+  let combine _ earlier later =
     let operand = structure earlier in
     let y = f operand (structure later) in
     Ptree.same_leaves ~by s ~this:"in f's result" y ~that:"in its operand"

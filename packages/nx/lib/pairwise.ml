@@ -35,15 +35,15 @@ let circuit (type d) ~by axes combine (state : d Value.any array) :
   let parts start count step =
     Array.mapi (fun k x -> part ~by axes.(k) start count step x)
   in
-  let rec level state m =
+  let rec level d state m =
     if m <= 1 then state
     else
       let half = m / 2 and rows = (m + 1) / 2 in
-      let p = combine (parts 0 half 2 state) (parts 1 half 2 state) in
-      let q = level p half in
+      let p = combine d (parts 0 half 2 state) (parts 1 half 2 state) in
+      let q = level (d + 1) p half in
       let evens =
         if rows = 1 then [||]
-        else combine (parts 0 (rows - 1) 1 q) (parts 2 (rows - 1) 2 state)
+        else combine d (parts 0 (rows - 1) 1 q) (parts 2 (rows - 1) 2 state)
       in
       Array.mapi
         (fun k (Value.Any y0) ->
@@ -63,4 +63,4 @@ let circuit (type d) ~by axes combine (state : d Value.any array) :
         (parts 0 1 1 state)
   in
   if Array.length state = 0 then state
-  else level state (shape_of state.(0)).(axes.(0))
+  else level 0 state (shape_of state.(0)).(axes.(0))
