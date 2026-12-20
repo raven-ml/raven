@@ -118,6 +118,43 @@ val paired : int -> lane list -> lane list option
     as many of twice the width, where they go by pairs: two neighbours of one
     vector, the first at an even place, or two constants. *)
 
+(** {1:accesses Accesses of vectors}
+
+    A machine moves a power of two of bits to and from memory. A vector of
+    another number, as of 3 lanes, moves in parts: the greatest power of two
+    first, then those of the rest. *)
+
+type memory = {
+  base : Ops.t;
+  index : Ops.t option;
+  scale : int;
+  disp : int64;  (** In bytes. *)
+}
+(** The type for addresses: [base + scale * index + disp]. *)
+
+val load_parts :
+  load:(int -> memory -> Ops.t) ->
+  join:(int -> Ops.t -> Ops.t -> Ops.t) ->
+  int ->
+  memory ->
+  Ops.t
+(** [load_parts ~load ~join b m] is the vector of the [b] bits at [m], each part
+    of [b'] bits being [load b' m']. [join w low high] is the vector whose first
+    [w] bits are [low]'s and whose next are [high]'s. A reader of any lane waits
+    for every part. *)
+
+val store_parts :
+  store:(int -> memory -> Ops.t -> Ops.t) ->
+  drop:(int -> Ops.t -> Ops.t) ->
+  int ->
+  memory ->
+  Ops.t ->
+  Ops.t
+(** [store_parts ~store ~drop b m x] stores the first [b] bits of the vector [x]
+    at [m], each part of [b'] bits by [store b' m' x'], where [x'] starts with
+    it. [drop w x] is [x] from its bit [w] on. Every part waits for the whole of
+    [x]. *)
+
 (** {1:masks Masks} *)
 
 val mask_width : in_vector:(Ops.t -> bool) -> int -> Ops.t -> int

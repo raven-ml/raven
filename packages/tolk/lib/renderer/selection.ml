@@ -128,6 +128,29 @@ let rec paired w = function
           Option.map (fun rest -> p :: rest) (paired w rest))
   | [ _ ] -> None
 
+(* Accesses of vectors *)
+
+type memory = { base : t; index : t option; scale : int; disp : int64 }
+
+let is_power_of_two n = n land (n - 1) = 0
+let past m b = { m with disp = Int64.(add m.disp (of_int (b / 8))) }
+
+let rec load_parts ~load ~join b m =
+  if is_power_of_two b then load b m
+  else
+    let first = below b in
+    let low = load_parts ~load ~join first m in
+    join first low (load_parts ~load ~join (b - first) (past m first))
+
+let store_parts ~store ~drop b m x =
+  let rec parts b m x =
+    if is_power_of_two b then [ store b m x ]
+    else
+      let first = below b in
+      store first m x :: parts (b - first) (past m first) (drop first x)
+  in
+  group (parts b m x)
+
 (* Masks *)
 
 (* The operations through which what booleans are compared from is looked for.

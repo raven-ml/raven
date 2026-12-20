@@ -224,7 +224,6 @@ let jump =
 
 (* The function called may write rax, where its address is. *)
 let call = row ~tied:true ~digit:2 (Legacy 32) "call" 0xff [ R (64, Rm) ]
-
 let ret = legacy "ret" 0xc3 []
 let vzeroupper = vex ~pp:np "vzeroupper" 0x77 []
 
@@ -1059,9 +1058,6 @@ let rec general x =
 
 (* Memory *)
 
-(* The address [base + scale * index + disp]. *)
-type memory = { base : Ops.t; index : Ops.t option; scale : int; disp : int64 }
-
 let zero = imm 0
 
 (* What an address without an index has in its place. *)
@@ -1096,9 +1092,6 @@ and pointer at =
   | { base; index = None; disp = 0L; _ } -> base
   | m -> ins Dtype.Uint64 lea (operands m)
 
-(* [m] past [bytes]. *)
-let advance m bytes = { m with disp = Int64.(add m.disp (of_int bytes)) }
-
 (* Lanes *)
 
 (* The vector whose first [w] bits are [low]'s and whose next are [high]'s. *)
@@ -1127,17 +1120,13 @@ let constant dt w n v =
   (* Moving zero clears the whole register. *)
   if Int64.equal v 0L then x else repeat dt w n x
 
-(* Memory of vectors. A length that no one move has is loaded and stored as the
-   greatest one below it and the rest. *)
-
-let rec load_vector dt b at =
-  match b with
-  | 8 | 16 -> moved dt b (ins dt (of_width b load_zx) (operands at))
-  | 32 | 64 | 128 | 256 -> ins dt (of_width b vload) (operands at)
-  | _ ->
-      let first = below b in
-      join dt first (load_vector dt first at)
-        (load_vector dt (b - first) (advance at (first / 8)))
+(* The [b] bits at the address [at]. *)
+let load_vector dt =
+  let load b at =
+    if b < 32 then moved dt b (ins dt (of_width b load_zx) (operands at))
+    else ins dt (of_width b vload) (operands at)
+  in
+  load_parts ~load ~join:(join dt)
 
 (* Whether [x] is a float loaded alone from memory, which fills every lane of
    its register: its load costs no more so, and serves the lanes that read
@@ -1313,19 +1302,14 @@ and shuffle dt w bits lanes =
       else None
   | _ -> None
 
-let rec store_vector b at x =
-  match b with
-  | 8 | 16 ->
+let store_vector =
+  let store b at x =
+    if b < 32 then
       let x = ins (dtype x) (of_width 32 gpr_of_vmov) [ x ] in
-      [ ins Dtype.Void (of_width b store) (operands at @ [ x ]) ]
-  | 32 | 64 | 128 | 256 ->
-      [ ins Dtype.Void (of_width b vstore) (operands at @ [ x ]) ]
-  | _ ->
-      let first = below b in
-      store_vector first at x
-      @ store_vector (b - first)
-          (advance at (first / 8))
-          (past (dtype x) first x)
+      ins Dtype.Void (of_width b store) (operands at @ [ x ])
+    else ins Dtype.Void (of_width b vstore) (operands at @ [ x ])
+  in
+  store_parts ~store ~drop:(fun w x -> past (dtype x) w x)
 
 (* Booleans as masks *)
 
@@ -1796,7 +1780,7 @@ let stored u =
           let ones = constant dt 8 n 1L in
           ins dt (of_width (vector_bits (8 * n)) vpand) [ mask n 8 x; ones ]
       in
-      Ops.group (store_vector (n * w) (address at) x)
+      store_vector (n * w) (address at) x
 
 let refuse_node u =
   invalid_argf "X86 has no instruction for %s of %s"
