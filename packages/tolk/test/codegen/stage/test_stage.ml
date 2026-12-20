@@ -112,22 +112,25 @@ let on_cuda () =
   (d, Run.renderer d)
 
 (* [r] rebuilt with [has_shared], [registers], [units] and [in_flight], named
-   [name]. *)
+   [name], with [r]'s instruction set if it has one. *)
 let rebuilt ~name ?(has_shared = true) ?registers ?units ?in_flight
     (r : Renderer.t) =
   let registers = if Option.is_some registers then registers else r.registers in
   let units = Option.value units ~default:r.units
   and in_flight = Option.value in_flight ~default:r.in_flight in
-  Renderer.v ~name ~suffix:r.suffix ~supports_float4:r.supports_float4
-    ~half8:r.half8 ?registers ?private_max:r.private_max
-    ~vector_lanes:r.vector_lanes ~has_local:r.has_local ~has_shared
-    ~global_max:r.global_max ~local_max:r.local_max
-    ?global_prod_max:r.global_prod_max ~shared_max:r.shared_max
-    ~async_copy:r.async_copy ~tensor_cores:r.tensor_cores
-    ~per_byte_first:r.per_byte_first ~units ~in_flight
-    ~extra_matcher:r.extra_matcher ~packed_args:r.packed_args
-    ~code_for_op:r.code_for_op ~native:r.native ~render:r.render
-    ~compiler:r.compiler r.target
+  let made =
+    Renderer.v ~name ~suffix:r.suffix ~supports_float4:r.supports_float4
+      ~half8:r.half8 ?registers ?private_max:r.private_max
+      ~vector_lanes:r.vector_lanes ~has_local:r.has_local ~has_shared
+      ~global_max:r.global_max ~local_max:r.local_max
+      ?global_prod_max:r.global_prod_max ~shared_max:r.shared_max
+      ~async_copy:r.async_copy ~tensor_cores:r.tensor_cores
+      ~per_byte_first:r.per_byte_first ~units ~in_flight
+      ~extra_matcher:r.extra_matcher ~packed_args:r.packed_args
+      ~code_for_op:r.code_for_op ~native:r.native ~render:r.render
+      ~compiler:r.compiler r.target
+  in
+  Option.fold r.isa ~none:made ~some:(fun isa -> Renderer.with_isa isa made)
 
 (* [r] without shared memory: it stages nothing. *)
 let unstaged (r : Renderer.t) =
@@ -3063,11 +3066,19 @@ let decoded_kernel ?(codes = Dtype.Uint8) ?opts_to_apply p =
 
 let host = lazy (Run.renderer Rig.host)
 
-(* The host's renderer to C, whose programs' operations these tests read. *)
-let host_clang = lazy (Run.clang ())
+(* The program [r] compiles of [ast]. *)
+let linearize ast r = Codegen.linearize ast r
+
+(* The program [r] makes of [ast] with its operations as lowered, before an
+   instruction set selects its instructions: what its plan stages is read there,
+   whatever the renderer. *)
+let planned ast r =
+  let sink = Codegen.full_rewrite_to_sink ast r in
+  Ops.v Op.Program
+    ~src:[ sink; Ops.v Op.Linear ~src:(Linearizer.linearize sink) ]
 
 (* The host's renderer with a register file of [count] registers of [bytes]
-   bytes, which compiles nothing. *)
+   bytes, which compiles nothing: its programs are read {!planned}. *)
 let host_file (count, bytes) =
   let r = Lazy.force host in
   Renderer.with_compiler
@@ -3081,14 +3092,14 @@ let decoded_opts ?codes p r =
   Postrange.Scheduler.convert_weak_to_global s;
   Postrange.Scheduler.applied_opts (Heuristic.hand_coded_optimizations s)
 
-let staged_program ?codes ~staged p r =
+let staged_program ?(lower = linearize) ?codes ~staged p r =
   Setting.context
     Setting.[ B (stage, staged) ]
     (fun () ->
       let k =
         decoded_kernel ?codes ~opts_to_apply:(decoded_opts ?codes p r) p
       in
-      Codegen.linearize k r)
+      lower k r)
 
 (* Whether [u] loads codes: bytes of global memory. *)
 let code_load u =
@@ -3103,12 +3114,13 @@ let launched prg =
   | _ -> None
 
 (* The value of the address [u] where each range [r] is at its trip [trip r]: a
-   split launch's loop counts from its block's bound, a load, taken as [0]. *)
+   split launch's loop counts from its block's bound, a variable, or a load once
+   the arguments are packed, taken as [0]. *)
 let rec address_at trip u =
   match Ops.op u with
   | Op.Const -> Ops.value u
   | Op.Range -> `Int (Bigint.of_int (trip u))
-  | Op.Load -> `Int Bigint.zero
+  | Op.Load | Op.Param -> `Int Bigint.zero
   | Op.Cast | Op.After -> address_at trip (Ops.nth u 0)
   | o when Op.Set.mem o Op.Set.alu ->
       Ops.exec_alu o (Ops.dtype u) (List.map (address_at trip) (Ops.src u))
@@ -3209,7 +3221,7 @@ let decoded_shared =
       Printf.sprintf "%d rows by %d of %d on %dx%d" p.dm p.dk p.dn c b)
     rows
     (fun (p, file) ->
-      let prg = staged_program ~staged:true p (host_file file) in
+      let prg = staged_program ~lower:planned ~staged:true p (host_file file) in
       let trips = row_tiles p file in
       less int ~than:(shared_decodes trips + 1) (decodes prg))
 
@@ -3243,7 +3255,8 @@ let grouped =
     ~id:fst rows (fun (_, (dm, dn, groups)) ->
       let p = { dm; dk = 64; dn } in
       equal (option int) (Some groups)
-        (launched (staged_program ~staged:true p (host_file (16, 32)))))
+        (launched
+           (staged_program ~lower:planned ~staged:true p (host_file (16, 32)))))
 
 (* 21 row tiles for each of 2 panels: 5 groups of at least 4. *)
 let grouped_alike =
@@ -3252,13 +3265,15 @@ let grouped_alike =
       let p = { dm = 168; dk = 64; dn = 16 } in
       let each = [ 5; 4; 4; 4; 4 ] in
       equal (list int) (each @ each)
-        (groups (staged_program ~staged:true p (host_file (16, 32)))))
+        (groups
+           (staged_program ~lower:planned ~staged:true p (host_file (16, 32)))))
 
 let decoded_stage_off =
   test "with staging off, each row tile decodes the codes again" (fun () ->
       let p = { dm = 64; dk = 1024; dn = 64 } in
       equal int 8
-        (decodes (staged_program ~staged:false p (host_file (16, 32)))))
+        (decodes
+           (staged_program ~lower:planned ~staged:false p (host_file (16, 32)))))
 
 (* Floats of 8 significant bits times powers of two, codes of any byte, and
    scales of powers of two: the sums round. *)
@@ -3317,11 +3332,16 @@ let decoded_bits (p, seed) =
       (fun () -> Codegen.linearize (decoded_kernel ~opts_to_apply:opts p) r)
   in
   let on = lowered r true and off = lowered r false in
-  let decodes staged = decodes (lowered (Lazy.force host_clang) staged) in
-  let staged = decodes true and unstaged = decodes false in
+  let read staged =
+    Setting.context
+      Setting.[ B (stage, staged) ]
+      (fun () -> planned (decoded_kernel ~opts_to_apply:opts p) r)
+  in
+  let read_on = read true in
+  let staged = decodes read_on and unstaged = decodes (read false) in
   cover "staged" (staged < unstaged);
   cover "one row tile" (unstaged = 1);
-  cover "block by block" (totals on <> []);
+  cover "block by block" (totals read_on <> []);
   let run prg =
     List.assoc 0 (Run.on_host (Codegen.compile prg r) (decoded_inputs seed p))
   in
@@ -3395,7 +3415,7 @@ let decoded_sums ?opts_to_apply p depths =
 
 (* [decoded_sums p depths] lowered on [r] with the optimisations the hand-coded
    rules choose for it staged, staged or not. *)
-let sums_program ~staged p depths r =
+let sums_program ?(lower = linearize) ~staged p depths r =
   let opts =
     Setting.context
       Setting.[ B (stage, true) ]
@@ -3406,7 +3426,7 @@ let sums_program ~staged p depths r =
   in
   Setting.context
     Setting.[ B (stage, staged) ]
-    (fun () -> Codegen.linearize (decoded_sums ~opts_to_apply:opts p depths) r)
+    (fun () -> lower (decoded_sums ~opts_to_apply:opts p depths) r)
 
 (* Floats of 8 significant bits times powers of two and codes of any byte for
    each term of [depths]: the sums round. *)
@@ -3435,14 +3455,14 @@ let remainder_bits (p, seed) =
   let r = Lazy.force host and depths = [ p.dk; p.dk / 32 ] in
   let on = sums_program ~staged:true p depths r
   and off = sums_program ~staged:false p depths r in
-  let read staged = sums_program ~staged p depths (Lazy.force host_clang) in
+  let read staged = sums_program ~lower:planned ~staged p depths r in
   let read_on = read true and read_off = read false in
   let times slot = (decodes ~slot read_on, decodes ~slot read_off) in
   let codes = times 2 and rest = times 4 in
   let staged (on, off) = on < off in
   cover "both staged" (staged codes && staged rest);
   cover "the codes block by block, the remainder whole"
-    (staged codes && staged rest && List.length (totals on) = 1);
+    (staged codes && staged rest && List.length (totals read_on) = 1);
   cover "one row tile" (snd codes = 1);
   let run prg =
     List.assoc 0
@@ -3502,7 +3522,9 @@ let decoded_each_shared =
     rows
     (fun (p, file) ->
       let prg =
-        sums_program ~staged:true p [ p.dk; p.dk / 32 ] (host_file file)
+        sums_program ~lower:planned ~staged:true p
+          [ p.dk; p.dk / 32 ]
+          (host_file file)
       in
       let than = shared_decodes (row_tiles p file) + 1 in
       less ~msg:"codes" int ~than (decodes ~slot:2 prg);
@@ -3524,7 +3546,9 @@ let panels_bounded =
     ]
     (fun (_, (depths, staged, apart)) ->
       let file = (16, 32) in
-      let lowered staged = sums_program ~staged p depths (host_file file) in
+      let lowered staged =
+        sums_program ~lower:planned ~staged p depths (host_file file)
+      in
       let prg = lowered true and off = lowered false in
       let trips = row_tiles p file in
       let msg slot = Printf.sprintf "slot %d" slot in
@@ -3588,7 +3612,8 @@ let decoded_loads =
     rows
     (fun (p, codes, ((_, bytes) as file)) ->
       let reads =
-        code_reads (staged_program ~codes ~staged:true p (host_file file))
+        code_reads
+          (staged_program ~lower:planned ~codes ~staged:true p (host_file file))
       in
       equal
         ~msg:
@@ -3744,10 +3769,13 @@ let plain_inputs seed p =
 let with_stage staged f = Setting.context Setting.[ B (stage, staged) ] f
 
 (* The host's renderer for a register file of [count] registers of [bytes]
-   bytes: what it compiles the host runs, whatever its own registers. *)
+   bytes: what it compiles the host runs, whatever its own registers. Its
+   instructions are selected for its own file alone, so another file is the
+   renderer to C's, which compiles for any. *)
 let host_for (count, bytes) =
-  rebuilt ~name:"host" ~has_shared:false ~registers:{ Renderer.count; bytes }
-    (Lazy.force host)
+  let file = { Renderer.count; bytes } and r = Lazy.force host in
+  let r = if r.registers = Some file then r else Run.clang () in
+  rebuilt ~name:"host" ~has_shared:false ~registers:file r
 
 (* Tiles of 4 rows by [lanes] columns, each padded to them. A single batch is no
    axis. *)
@@ -3767,7 +3795,9 @@ let plain_bits (p, file, lanes, seed) =
   let r = host_for file in
   let lowered staged k = with_stage staged (fun () -> Codegen.linearize k r) in
   let given = Option.map (fun lanes -> tiles_of lanes p) lanes in
-  let plan = lowered true (plain_kernel ?opts_to_apply:given p) in
+  let plan =
+    with_stage true (fun () -> planned (plain_kernel ?opts_to_apply:given p) r)
+  in
   let opts_to_apply =
     match Ops.arg (Ops.nth plan 0) with
     | Kernel k -> k.applied_opts
@@ -3797,7 +3827,7 @@ let plain_bits (p, file, lanes, seed) =
   cover "in place" (not held);
   let inputs = plain_inputs seed p in
   let run prg = List.assoc 0 (Run.on_host (Codegen.compile prg r) inputs) in
-  let bits = run plan in
+  let bits = run (lowered true (plain_kernel ~opts_to_apply p)) in
   equal (array Dtypes.value) ~msg:"the same optimisations, unstaged"
     (run (lowered false (plain_kernel ~opts_to_apply p)))
     bits;
@@ -3921,7 +3951,7 @@ let plain_staged =
     (fun (_, (p, staged)) ->
       let prg =
         with_stage true @@ fun () ->
-        Codegen.linearize (plain_kernel p) (host_file (16, 32))
+        planned (plain_kernel p) (host_file (16, 32))
       in
       equal int staged (List.length (panels prg)))
 
@@ -4024,17 +4054,20 @@ let long_sums =
     (fun (_, (kernel, staged)) ->
       let r = Lazy.force host in
       let lowered on k = with_stage on (fun () -> Codegen.linearize k r) in
-      let plan = lowered true (kernel ?opts_to_apply:None ()) in
+      let plan =
+        with_stage true (fun () -> planned (kernel ?opts_to_apply:None ()) r)
+      in
       let opts_to_apply =
         match Ops.arg (Ops.nth plan 0) with
         | Kernel k -> k.applied_opts
         | _ -> fail "a program holds no kernel"
       in
-      let off = lowered false (kernel ~opts_to_apply ()) in
-      let inputs = inputs_of plan in
+      let on = lowered true (kernel ~opts_to_apply ())
+      and off = lowered false (kernel ~opts_to_apply ()) in
+      let inputs = inputs_of on in
       let run prg = List.assoc 0 (Run.on_host (Codegen.compile prg r) inputs) in
       equal ~msg:"panels" int staged (List.length (panels plan));
-      equal (array Dtypes.value) (run off) (run plan))
+      equal (array Dtypes.value) (run off) (run on))
 
 (* A step of a sum that took its vector's lanes from several vectors of a panel
    would stack them out of their order; a fill transposes its columns two
@@ -4058,7 +4091,7 @@ let whole_vectors =
     (fun (_, (p, staged)) ->
       let prg =
         with_stage true @@ fun () ->
-        Codegen.linearize (plain_kernel p) (host_file (16, 32))
+        planned (plain_kernel p) (host_file (16, 32))
       in
       equal ~msg:"panels" int staged (List.length (panels prg));
       equal ~msg:"stacks of lanes of more than two vectors" int 0
