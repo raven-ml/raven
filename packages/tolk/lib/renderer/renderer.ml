@@ -302,6 +302,7 @@ end
 (* Renderer *)
 
 type registers = { count : int; bytes : int }
+type seeds = { reciprocal : Ops.t -> Ops.t; reciprocal_sqrt : Ops.t -> Ops.t }
 
 type t = {
   name : string;
@@ -332,6 +333,7 @@ type t = {
   units : int;
   in_flight : int;
   l2 : int;
+  seeds : seeds option;
   extra_matcher : (unit, Ops.t) Pattern_matcher.t;
   launch_members : int;
   launch_args : int;
@@ -358,7 +360,7 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     ?global_prod_max ?(shared_max = 32768) ?(async_copy = false)
     ?(tensor_cores = []) ?(per_byte_first = 64) ?(core_threads = 16384)
     ?(stream_threads = 32768) ?(local_workgroups = 256) ?(units = 0)
-    ?(in_flight = 0) ?(l2 = 0)
+    ?(in_flight = 0) ?(l2 = 0) ?seeds
     ?(extra_matcher = Pattern_matcher.v (fun () -> []))
     ?(launch_members = max_int) ?(launch_args = max_int) ?(launch_locals = true)
     ?(packed_args = false) ?(code_for_op = []) ?(native = fun _ -> true)
@@ -394,6 +396,7 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     units;
     in_flight;
     l2;
+    seeds;
     extra_matcher;
     launch_members;
     launch_args;
@@ -410,6 +413,7 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
 let with_compiler compiler r = { r with compiler }
 let with_isa isa r = { r with isa = Some isa }
 let selects r = Option.is_some r.isa
+let with_seeds ~name s r = { r with name = r.name ^ " " ^ name; seeds = Some s }
 
 let emulated () =
   let dtype n =

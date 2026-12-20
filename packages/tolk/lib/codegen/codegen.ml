@@ -795,6 +795,11 @@ let decomposed (ren : Renderer.t) sink =
     |> List.filter (fun o -> not (Op.equal o Op.Mulacc))
     |> ops
   in
+  (* A target with seeds has these two from [Exact]. *)
+  let supported_ops =
+    if Option.is_none ren.seeds then supported_ops
+    else Op.Set.union supported_ops (ops [ Op.Fdiv; Op.Sqrt ])
+  in
   (* floordiv+mod / dtype decomp (early) *)
   let early =
     Shape.symbolic_simple ++ Decomp_op.simplifying_patterns supported_ops
@@ -821,6 +826,7 @@ let decomposed (ren : Renderer.t) sink =
   (* the transcendental decompositions can make types the target lacks, as the
      uint64 of Payne-Hanek's reduction *)
   |> rewrite ren (Decomp_dtype.pm_dtype_decomps ++ lift Uop_weak.pm_commit_weak)
+  |> Option.fold ~none:Fun.id ~some:Exact.lower ren.seeds
   |> rewrite () Gater.pm_move_gates_from_index
   (* final rules for the renderer (without sym) *)
   |> rewrite ren

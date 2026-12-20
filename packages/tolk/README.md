@@ -76,6 +76,7 @@ the file's own module reads as the file does. Those of code generation, under
 | `Branches` | branches around the work of gated stores |
 | `Chains` | a float sum's terms in blocks |
 | `Mulacc` | multiply-adds: those of sums of products, and narrow ones rounded once |
+| `Exact` | division and square roots from a processor's seeds, rounded once |
 | `Unrolled` | a reduce's unrolled lanes, combined into its running value |
 | `Lanes` | the lanes of a value, by position |
 | `Vectors` | operations and transposes computed on vectors of lanes |

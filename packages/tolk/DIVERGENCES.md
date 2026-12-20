@@ -12360,3 +12360,22 @@ follows it, a shrink of several axes included, which neither proves per axis.
   every path with a checker that shares no code with the pass; the suite of
   Nvidia's launches; that of Nvidia's times, which settles NVRTC's own kernels
   again and compares what they compute.
+
+## D700. A target may divide and take roots from seeds
+
+- **tinygrad:** `codegen/decomp/op.py` and `codegen/decomp/transcendental.py`: a
+  target without `FDIV` keeps its reciprocals, and one without `SQRT` takes a
+  root as `xpow(d, 0.5)`.
+- **tolk:** `Exact.lower`, which `Codegen` runs for a renderer with
+  `Renderer.seeds`.
+- **Differs:** a quotient, a reciprocal and a root are computed from the
+  processor's estimates of `1/x` and `1/sqrt x` and from multiply-adds, rounded
+  once, subnormals kept. Operands near the ends of the exponent range, and zeros,
+  infinities and NaNs, are computed in a loop of one trip or none. No renderer
+  has seeds yet but those the suite makes, and the C renderers keep their
+  compilers' division.
+- **Reason:** (e): a GPU has no instruction that rounds a quotient or a root
+  once, and a power is not a root rounded once.
+- **Pinned by:** the Exact suite (`test/codegen/decomp/exact`), against the
+  host's operations: with seeds as wrong as `Renderer.seeds` allows on the host,
+  and with NVIDIA's on CUDA.

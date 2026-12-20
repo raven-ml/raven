@@ -210,6 +210,19 @@ type registers = {
 }
 (** The type for a target's vector register file. *)
 
+type seeds = { reciprocal : Ops.t -> Ops.t; reciprocal_sqrt : Ops.t -> Ops.t }
+(** The type for the estimates from which a processor's quotients and square
+    roots are computed. Each is a function from a scalar [x] of {!Dtype.Float32}
+    or {!Dtype.Float64} to the node that computes it in [x]'s type:
+    [reciprocal x] is [1 / x] and [reciprocal_sqrt x] is [1 / sqrt x].
+
+    Where the magnitude of [x] is from [2]{^ [-56]} to below [2]{^ [56]}, or
+    from [2]{^ [-480]} to below [2]{^ [480]} in {!Dtype.Float64}, each is within
+    a relative error of [1.25 * 2]{^ [-20]}, but that [reciprocal_sqrt x] is a
+    NaN if [x] is negative. Besides, [reciprocal 0.] is [infinity],
+    [reciprocal infinity] is [0.], and [reciprocal_sqrt neg_infinity] is a NaN.
+    At any other [x] either may be any value. *)
+
 type t = private {
   name : string;
       (** The renderer's name, which tells apart renderers of one target. *)
@@ -365,6 +378,10 @@ type t = private {
           program is kept under its target alone ({!Codegen.program_key}), so it
           is fixed per target, at the part measured, as [units] is: a part of
           another cache takes the same programs at another speed. *)
+  seeds : seeds option;
+      (** The estimates from which code generation computes quotients and square
+          roots, rounded once ({!Exact}), and [None] if the target computes its
+          own. *)
   extra_matcher : (unit, Ops.t) Ops.Pattern_matcher.t;
       (** The rewrites the target needs after every other. *)
   launch_members : int;
@@ -445,6 +462,7 @@ val v :
   ?units:int ->
   ?in_flight:int ->
   ?l2:int ->
+  ?seeds:seeds ->
   ?extra_matcher:(unit, Ops.t) Ops.Pattern_matcher.t ->
   ?launch_members:int ->
   ?launch_args:int ->
@@ -479,6 +497,7 @@ val v :
     - [launch_args] is [max_int];
     - [launch_locals] is [true];
     - [packed_args] is [false];
+    - [seeds] is [None];
     - [native] holds for every data type, and [fma] for {!Dtype.Float32} and
       {!Dtype.Float64};
     - [render] raises [Invalid_argument], and [isa] is [None];
@@ -520,3 +539,8 @@ val selects : t -> bool
 val with_isa : Isa.t -> t -> t
 (** [with_isa isa r] is [r] with its kernels written in [isa], whose
     instructions [r] must list ({!t.render}). *)
+
+val with_seeds : name:string -> seeds -> t -> t
+(** [with_seeds ~name s r] is [r] computing quotients and square roots from [s],
+    with [name] added to its name. Other seeds need another [name]: a program is
+    kept under its renderer's name ({!Codegen.program_key}). *)

@@ -1269,6 +1269,12 @@ let fields (r : Renderer.t) =
     ("units", i r.units);
     ("in_flight", i r.in_flight);
     ("l2", i r.l2);
+    ( "seeds",
+      match r.seeds with
+      | None -> "none"
+      | Some { reciprocal; reciprocal_sqrt } ->
+          Format.asprintf "%a, %a" Ops.pp (reciprocal probe) Ops.pp
+            (reciprocal_sqrt probe) );
     ( "extra_matcher",
       Option.fold ~none:"no rewrite"
         ~some:(Format.asprintf "%a" Ops.pp)
@@ -1326,6 +1332,7 @@ let defaults =
     ("units", "0");
     ("in_flight", "0");
     ("l2", "0");
+    ("seeds", "none");
     ("extra_matcher", "no rewrite");
     ("launch_members", string_of_int max_int);
     ("launch_args", string_of_int max_int);
@@ -1347,6 +1354,18 @@ let doubled =
             Some Ops.O.(m "x" + m "x"));
       ])
 
+let seeds : Renderer.seeds =
+  {
+    reciprocal = (fun x -> Ops.O.(x + x));
+    reciprocal_sqrt = (fun x -> Ops.O.(x * x));
+  }
+
+let seeds_text =
+  Format.asprintf "%a, %a" Ops.pp
+    Ops.O.(probe + probe)
+    Ops.pp
+    Ops.O.(probe * probe)
+
 (* Every field given, each other than its default and than any other field of
    its type. *)
 let given () =
@@ -1358,7 +1377,7 @@ let given () =
     ~simd_threads:64 ~global_prod_max:[ 7; 8; 9 ] ~shared_max:49152
     ~async_copy:true ~tensor_cores:Tc.cuda_sm75 ~per_byte_first:65
     ~core_threads:16385 ~stream_threads:32769 ~local_workgroups:257 ~units:100
-    ~in_flight:101 ~l2:102 ~extra_matcher:doubled ~launch_members:103
+    ~in_flight:101 ~l2:102 ~seeds ~extra_matcher:doubled ~launch_members:103
     ~launch_args:104 ~launch_locals:false ~packed_args:true
     ~code_for_op:[ (Op.Add, fun xs _ -> String.concat "+" xs) ]
     ~native:(Dtype.equal Dtype.Float32)
@@ -1397,6 +1416,7 @@ let given_fields =
     ("units", "100");
     ("in_flight", "101");
     ("l2", "102");
+    ("seeds", seeds_text);
     ("extra_matcher", Format.asprintf "%a" Ops.pp Ops.O.(probe + probe));
     ("launch_members", "103");
     ("launch_args", "104");
@@ -1433,6 +1453,21 @@ let renderers =
               (without_compiler (fields r))
               (without_compiler (fields r'));
             equal string "src" (Renderer.Compiler.compile r'.compiler "SRC"));
+      ];
+    group "with_seeds"
+      [
+        test "sets the seeds, adds to the name and keeps every other field"
+          (fun () ->
+            let expected = function
+              | "name", name -> ("name", name ^ " halved")
+              | "seeds", _ -> ("seeds", seeds_text)
+              | field -> field
+            in
+            let r = Renderer.v cpu in
+            equal
+              (list (pair string string))
+              (List.map expected (fields r))
+              (fields (Renderer.with_seeds ~name:"halved" seeds r)));
       ];
   ]
 
