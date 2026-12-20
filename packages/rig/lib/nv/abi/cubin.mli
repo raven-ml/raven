@@ -108,3 +108,33 @@ type kernel = {
 val kernel : t -> string -> kernel option
 (** [kernel c name] is what a launch of the kernel [name] of [c] needs, or
     [None] if [c] lacks the section [.text.name]. *)
+
+(** {1:writing Writing} *)
+
+type entry = {
+  registers : int;
+      (** The registers each thread uses, from [0] to [255]: one more than its
+          code's highest, and the two more that the processor keeps. *)
+  stack_bytes : int;  (** The stack of each thread. *)
+  shared_bytes : int;
+      (** The shared memory of each block. The code finds it at address [0]. *)
+  params : int list;
+      (** The size of each parameter, in order. Each stands at the next multiple
+          of its size, the first at [0x160] of constant bank [0]. *)
+}
+(** The type for what a kernel's code does not say of itself. *)
+
+val of_code : sm:int -> name:string -> entry -> string -> string
+(** [of_code ~sm ~name e code] is a cubin for the compute capability [sm], as
+    [89] for 8.9, of the one kernel [name], whose machine code is [code] and
+    which needs [e]. {!of_string} reads it and {!val-kernel} then finds [name]
+    with [e]'s numbers. NVIDIA's driver loads it, as CUDA does.
+
+    [code] must be whole, with no reference to patch. A block's threads may wait
+    for each other at barrier [0], and at no other.
+
+    Raises [Invalid_argument] if [sm] is none of [80], [86], [87] and [89],
+    whose launches and instructions are alike, if [name] is empty or holds a
+    null byte, or if a number of [e] is out of range: [registers], a negative
+    size, a parameter of no bytes or of 16 KiB, or parameters that a bank, of 64
+    KiB, has no room for. *)

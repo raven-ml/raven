@@ -684,7 +684,99 @@ let kernels =
             (Cubin.kernels c, Cubin.kernel c ""));
     ]
 
+(* Writing *)
+
+let gen_entry =
+  let open Gen in
+  let bytes = of_list [ 0; 1; 0x180; 99 * 1024 ] in
+  map
+    (fun (registers, (stack_bytes, shared_bytes), params) ->
+      { Cubin.registers; stack_bytes; shared_bytes; params })
+    (triple (int_range 0 255) (pair bytes bytes)
+       (list ~size:(int_range 0 9) (of_list [ 1; 2; 4; 8 ])))
+
+let gen_cubin =
+  let open Gen in
+  triple
+    (of_list [ 80; 86; 87; 89 ])
+    gen_entry
+    (string_of ~size:(map (( * ) 16) (int_range 0 40)) char)
+
+(* Each parameter at the next multiple of its size. *)
+let params_end params =
+  List.fold_left (fun at n -> ((at + n - 1) / n * n) + n) 0 params
+
+let law_cubin (sm, (e : Cubin.entry), instructions) =
+  cover "shared memory" (e.shared_bytes > 0);
+  cover "none" (e.shared_bytes = 0);
+  let params_bytes = params_end e.params in
+  let sum = List.fold_left ( + ) 0 e.params in
+  cover "a gap between parameters" (params_bytes > sum);
+  let obj = Cubin.of_code ~sm ~name:"k" e instructions in
+  let c = read obj in
+  let o = layout obj in
+  equal ~msg:"its architecture" int sm (o.flags land 0xff);
+  equal ~msg:"its kernels" (list string) [ "k" ] (Cubin.kernels c);
+  let k = require_some (Cubin.kernel c "k") in
+  equal ~msg:"its kernel" kernel
+    {
+      code = k.code;
+      code_bytes = String.length instructions;
+      registers = e.registers;
+      shared_bytes = e.shared_bytes;
+      stack_bytes = e.stack_bytes;
+      params_offset = 0x160;
+      params_bytes;
+      banks =
+        List.map
+          (fun (b : Cubin.bank) ->
+            { b with index = 0; bytes = 0x160 + params_bytes })
+          k.banks;
+    }
+    k;
+  equal ~msg:"its banks" int 1 (List.length k.banks);
+  let text =
+    require_some
+      (Iarray.find_opt
+         (fun (s : Rig_elf.section) -> s.name = ".text.k")
+         o.sections)
+  in
+  equal ~msg:"its code" string instructions
+    (String.sub o.file text.at text.length);
+  equal ~msg:"its image, which no relocation patches, at any base" string
+    (Cubin.image c ~base:0) (Cubin.image c ~base:page);
+  equal ~msg:"its bytes, written again" string obj
+    (Cubin.of_code ~sm ~name:"k" e instructions)
+
+let written =
+  let entry =
+    { Cubin.registers = 4; stack_bytes = 0; shared_bytes = 0; params = [] }
+  in
+  group "writing"
+    [
+      prop "a written kernel reads back" gen_cubin law_cubin;
+      cases "what no cubin holds is refused"
+        ~id:(fun (sub, _, _, _) -> sub)
+        [
+          ("sm_75", 75, "k", entry);
+          ("sm_90", 90, "k", entry);
+          ("name", 89, "", entry);
+          ("null byte", 89, "a\000", entry);
+          ("registers", 89, "k", { entry with registers = 256 });
+          ("negative", 89, "k", { entry with stack_bytes = -1 });
+          ("past a word", 89, "k", { entry with stack_bytes = 0x1_0000_0000 });
+          ("a parameter", 89, "k", { entry with params = [ 0 ] });
+          ( "the parameters",
+            89,
+            "k",
+            { entry with params = List.init 9 (fun _ -> 8192) } );
+        ]
+        (fun (sub, sm, name, entry) ->
+          raises_match (Exn.invalid_arg ~sub) (fun () ->
+              Cubin.of_code ~sm ~name entry ""));
+    ]
+
 let () =
   exit
     (run "rig_nv_abi.cubin"
-       [ nvrtc; many_sm89; relocations; globals_sm89; image; kernels ])
+       [ nvrtc; many_sm89; relocations; globals_sm89; image; kernels; written ])

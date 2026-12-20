@@ -4,6 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 let strf = Printf.sprintf
+let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 let ( let* ) = Result.bind
 
 (* A relocation as the image needs it: the offset of the bytes it patches, how
@@ -353,3 +354,147 @@ let image c ~base =
 
 let kernels c = c.kernels
 let kernel c name = Hashtbl.find_opt c.records name
+
+(* Writing *)
+
+type entry = {
+  registers : int;
+  stack_bytes : int;
+  shared_bytes : int;
+  params : int list;
+}
+
+(* A cubin of the compilers before NVRTC 13: its ABI, the version of that and of
+   the object, and the architecture twice in its flags, each time with the ABI's
+   mark. CUDA still loads it, and the sections it needs are fewer. *)
+let os_abi = 0x33
+let abi_version = 7
+let version = 0x82
+let et_exec = 2
+let elf_flags sm = (sm lsl 16) lor 0x500 lor sm
+
+(* The section types and flags of a cubin. An attribute section about a function
+   and a section of its data name its code section in sh_info. *)
+let sht_progbits = 1
+let sht_nv_info = 0x7000_0000
+let shf_write = 0x1
+let shf_alloc = 0x2
+let shf_exec = 0x4
+let shf_info_link = 0x40
+
+(* A parameter's index, place and size. *)
+let eiattr_kparam_info = 0x17
+
+(* The barriers a block may use, in its code section's flags from bit 20: one,
+   as a launch's descriptor says (Qmd). *)
+let barriers = 1
+
+(* Where a kernel's parameters start in its bank 0. *)
+let params_offset = 0x160
+
+(* A parameter's size has 14 bits in its attribute, and a bank 64 KiB. *)
+let max_param = 0x3fff
+let max_params = 0x10000 - params_offset
+
+(* The registers a thread can have, and the one that is always zero. *)
+let max_registers = 255
+
+(* The architectures whose launches and instructions are alike. *)
+let written = [ 80; 86; 87; 89 ]
+
+(* A size is one word of a section. *)
+let max_word = 0xffff_ffff
+
+let of_code ~sm ~name e code =
+  let refuse fmt = invalid_argf ("Cubin.of_code: " ^^ fmt) in
+  if not (List.mem sm written) then
+    refuse "sm_%d is none of sm_80, sm_86, sm_87 and sm_89" sm;
+  if name = "" then refuse "the kernel has no name";
+  if e.registers < 0 || e.registers > max_registers then
+    refuse "%d registers are not 0 to %d" e.registers max_registers;
+  let is_size n = n >= 0 && n <= max_word in
+  if not (is_size e.stack_bytes && is_size e.shared_bytes) then
+    refuse "a size is negative or past a word: %d of stack, %d shared"
+      e.stack_bytes e.shared_bytes;
+  let add_param stop bytes =
+    if bytes < 1 || bytes > max_param then
+      refuse "a parameter takes %d bytes, not 1 to %d" bytes max_param;
+    let at = (stop + bytes - 1) / bytes * bytes in
+    (at + bytes, (at, bytes))
+  in
+  let params_bytes, params = List.fold_left_map add_param 0 e.params in
+  if params_bytes > max_params then
+    refuse "the parameters take %d bytes, more than %d" params_bytes max_params;
+
+  let attributes l =
+    let b = Buffer.create 64 in
+    let add (param, words) =
+      Buffer.add_uint8 b eifmt_sval;
+      Buffer.add_uint8 b param;
+      Buffer.add_uint16_le b (4 * List.length words);
+      List.iter (fun w -> Buffer.add_int32_le b (Int32.of_int w)) words
+    in
+    List.iter add l;
+    Buffer.contents b
+  in
+  (* The sections by index, then the symbols. *)
+  let text_index = 4 and symbol_table = if e.shared_bytes > 0 then 6 else 5 in
+  let bank_symbol = 1 and kernel_symbol = 2 in
+  let about_kernel =
+    attributes
+      [
+        (eiattr_regcount, [ kernel_symbol; e.registers ]);
+        (eiattr_min_stack_size, [ kernel_symbol; e.stack_bytes ]);
+      ]
+  in
+  let about_param i (at, bytes) =
+    (eiattr_kparam_info, [ 0; (at lsl 16) lor i; (bytes lsl 18) lor 0x1f000 ])
+  in
+  let about_params =
+    attributes
+      (( eiattr_param_cbank,
+         [ bank_symbol; (params_bytes lsl 16) lor params_offset ] )
+      :: List.mapi about_param params)
+  in
+  let section ?(flags = 0) ?(align = 4) ?(link = 0) ?(info = 0) name contents =
+    { Rig_elf.Writer.name; flags; align; link; info; contents }
+  in
+  let sections =
+    [
+      section info ~link:symbol_table
+        (Bytes { kind = sht_nv_info; bytes = about_kernel });
+      section (own_info ^ name) ~flags:shf_info_link ~link:symbol_table
+        ~info:text_index
+        (Bytes { kind = sht_nv_info; bytes = about_params });
+      section
+        (constant ^ "0." ^ name)
+        ~flags:(shf_info_link lor shf_alloc)
+        ~info:text_index
+        (Bytes
+           {
+             kind = sht_progbits;
+             bytes = String.make (params_offset + params_bytes) '\000';
+           });
+      section (text ^ name)
+        ~flags:(shf_alloc lor shf_exec lor (barriers lsl 20))
+        ~align:section_align ~link:symbol_table
+        ~info:((e.registers lsl 24) lor kernel_symbol)
+        (Bytes { kind = sht_progbits; bytes = code });
+    ]
+    @
+    if e.shared_bytes = 0 then []
+    else
+      [
+        section (shared ^ name)
+          ~flags:(shf_info_link lor shf_alloc lor shf_write)
+          ~align:16 ~info:text_index (Zeros e.shared_bytes);
+      ]
+  in
+  let symbols =
+    [
+      { Rig_elf.Writer.name = ""; info = 0x3; other = 0; section = 3 };
+      { name; info = 0x12; other = 0x10; section = text_index };
+    ]
+  in
+  Rig_elf.to_string ~kind:et_exec ~version ~os_abi ~abi_version
+    ~flags:(elf_flags sm) ~machine:em_cuda sections symbols
