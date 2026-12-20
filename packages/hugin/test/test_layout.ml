@@ -1721,22 +1721,22 @@ let spines c =
   let l = laid c in
   let bs = Array.of_list (boxes l) in
   equal int (c.rows * c.cols * f) (Array.length bs);
+  (* A box's sides are differences of its corners, and the edges a facet grid
+     places and the middles of panels with an aspect are sums of lengths, some
+     huge: all are exact up to the rounding of the page's size. *)
+  let pw, ph = Layout.size l in
+  let abs = Float.max 1e-9 (16. *. Float.epsilon *. Float.max pw ph) in
   (* Panel sizes are least data areas, and an aspect sets the height. *)
   (match c.size with
   | `Panels (w, h) ->
       Array.iter
         (fun b ->
-          at_least ~msg:"width" float_exact ~than:(w -. 1e-6) (Box2.w b);
+          at_least ~msg:"width" float_exact ~than:(w -. abs) (Box2.w b);
           if not c.aspect then
-            at_least ~msg:"height" float_exact ~than:(h -. 1e-6) (Box2.h b))
+            at_least ~msg:"height" float_exact ~than:(h -. abs) (Box2.h b))
         bs
   | `Figure _ | `Near _ -> ());
   let at r q j = bs.((((r * c.cols) + q) * f) + j) in
-  (* The edges a facet grid places and the middles of panels with an aspect are
-     sums of lengths, some huge, so they agree up to the rounding of the page's
-     size. *)
-  let w, h = Layout.size l in
-  let abs = Float.max 1e-9 (16. *. Float.epsilon *. Float.max w h) in
   let near = float_rel ~rel:1e-12 ~abs in
   let edge = if c.facets then near else float_exact in
   let hull r q = Box2.union (at r q 0) (at r q (f - 1)) in
@@ -1777,11 +1777,26 @@ let overflowing =
     size = `Panels (20., 49.500000000000028);
   }
 
+(* A panel of a ratio of 1e-9 whose labels need 24 points of height widens its
+   column to 1.9e10 points, where the corners of the panels beside it round
+   their width of 41.5000015 to 41.5. *)
+let far =
+  {
+    base with
+    rows = 3;
+    cols = 3;
+    exps = (5, -4) :: List.init 8 (fun _ -> (0, 0));
+    colour = Categories;
+    aspect = true;
+    titles = Some ("a", "a", "a");
+    size = `Panels (41.500001480575861, 20.);
+  }
+
 let grid_group =
   group "grid"
     [
       prop "data areas align across rows and columns" ~count:60
-        ~examples:[ overflowing ] gen_case spines;
+        ~examples:[ overflowing; far ] gen_case spines;
       (* Panels 66.4 high leave the facet grid of the third cell a rounding
          short of its titles' rows. Nothing asks a panel wider than 20. *)
       cases
