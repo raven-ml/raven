@@ -190,8 +190,8 @@ GC_REGISTERS = [
     r"regSDMA[01]_RLC_CGCG_CTRL", r"regSDMA0_(F32_CNTL|MCU_CNTL|WATCHDOG_CNTL|UTCL1_CNTL|UTCL1_PAGE|CNTL)",
     r"regSDMA0_QUEUE[01]_(RB_CNTL|RB_BASE(_HI)?|RB_RPTR(_HI)?|RB_WPTR(_HI)?|RB_RPTR_ADDR_(LO|HI)|"
     r"RB_WPTR_POLL_ADDR_(LO|HI)|DOORBELL|DOORBELL_OFFSET|MINOR_PTR_UPDATE|IB_CNTL|PREEMPT)",
-    r"regCOMPUTE_(DISPATCH_INITIATOR|START_X|PGM_LO|DISPATCH_SCRATCH_BASE_LO|PGM_RSRC1|RESOURCE_LIMITS|RESTART_X|"
-    r"PGM_RSRC3|USER_DATA_0|PERFCOUNT_ENABLE|THREAD_TRACE_ENABLE)",
+    r"regCOMPUTE_(DISPATCH_INITIATOR|START_X|PGM_LO|DISPATCH_SCRATCH_BASE_LO|PGM_RSRC[123]|RESOURCE_LIMITS|RESTART_X|"
+    r"USER_DATA_0|PERFCOUNT_ENABLE|THREAD_TRACE_ENABLE)",
     r"regCP_PERFMON_CNTL(_1)?", r"regSQ_PERFCOUNTER_(CTRL2?|MASK)", r"reg(GRBM|GL2C|TCC|SQ)_PERFCOUNTER\d+_(SELECT|LO|HI)",
     r"regSQ_THREAD_TRACE_\w+", r"regSPI_CONFIG_CNTL", r"regSPI_SQG_EVENT_CTL",
     VM + r"VM_CONTEXT0_(CNTL|PAGE_TABLE_(START|END|BASE)_ADDR_(LO32|HI32))",
@@ -359,7 +359,8 @@ KD_H, ELF_H, USAGE = "llvm/AMDHSAKernelDescriptor.h", "llvm/ELF.h", "llvm/AMDGPU
 KD = "kernel_descriptor_t"
 KD_FIELDS = ["group_segment_fixed_size", "private_segment_fixed_size", "kernarg_size", "kernel_code_entry_byte_offset",
              "compute_pgm_rsrc3", "compute_pgm_rsrc1", "compute_pgm_rsrc2", "kernel_code_properties"]
-KD_PROPERTIES = ["ENABLE_SGPR_PRIVATE_SEGMENT_BUFFER", "ENABLE_SGPR_DISPATCH_PTR", "ENABLE_WAVEFRONT_SIZE32"]
+KD_PROPERTIES = ["ENABLE_SGPR_PRIVATE_SEGMENT_BUFFER", "ENABLE_SGPR_DISPATCH_PTR",
+                 "ENABLE_SGPR_KERNARG_SEGMENT_PTR", "ENABLE_WAVEFRONT_SIZE32"]
 # ELF.h's values of the AMDGPU header: its machine, its ABI version, and the
 # fields of its flags; and the type of a section of notes and of the note of a
 # code object's metadata.

@@ -134,6 +134,57 @@ val kernel : t -> string -> kernel option
 (** [kernel co name] is the kernel [name] of [co], whose descriptor is at
     the symbol [name ^ ".kd"], if [co] defines it ({!kernels}). *)
 
+(** {1:writing Writing} *)
+
+type entry = {
+  vectors : int;
+      (** The vector registers each work-item uses, from [0] to [256]: one more
+          than its code's highest. *)
+  group_segment : int;
+      (** The bytes of LDS a workgroup takes. The code finds them at address [0]
+          of its LDS. *)
+  private_segment : int;
+      (** The bytes of scratch a work-item takes. The code finds them at address
+          [0] of its scratch. *)
+  args : int list;
+      (** The size of each argument, in order, a power of two. Each stands at
+          the next multiple of its size, the first at [0], and zeros complete
+          the last 32-bit word. *)
+}
+(** The type for what a kernel's code does not say of itself. *)
+
+val of_code : processor:string -> name:string -> entry -> string -> string
+(** [of_code ~processor ~name e code] is a code object for [processor], as
+    ["gfx1201"], of the one kernel [name], whose machine code is [code] and
+    which needs [e]. {!of_string} reads it and {!val-kernel} then finds [name]
+    with [e]'s numbers.
+
+    [code] must be whole, with no reference to patch, and end each of its paths.
+    Its waves are 32 lanes wide, and a workgroup's all run on one compute unit.
+    They start with:
+    - the address of the arguments in [s0] and [s1], low word first;
+    - each work-item's index in its workgroup in [v0]: along {!X} in bits 0 to
+      9, along {!Y} in bits 10 to 19 and along {!Z} in bits 20 to 29;
+    - the workgroup's index in the grid along {!X} in [ttmp9], along {!Y} in the
+      low 16 bits of [ttmp7], and along {!Z} in its high 16 bits;
+    - every lane that holds a work-item set in [exec];
+    - the float mode that rounds to nearest, ties to even, and keeps subnormals,
+      in every width.
+
+    The other registers hold anything.
+
+    A workgroup takes as many work-items as its compute unit has registers for,
+    which is {!field-max_threads}: [1024] up to 96 vector registers, and [320]
+    at 256.
+
+    {!image} is all that loads: the object has no program headers, so AMD's own
+    runtime does not load it.
+
+    Raises [Invalid_argument] if [processor] is neither ["gfx1200"] nor
+    ["gfx1201"], if [name] is empty or holds a null byte, if [code] is empty or
+    not of whole 32-bit words, or if a number of [e] is out of range: [vectors],
+    an argument's size, or a segment's, which {!of_string} bounds. *)
+
 (**/**)
 
 (* What lays out the image, which tests check against the object. *)

@@ -712,4 +712,179 @@ let refusals =
           else equal int (1 lsl 48) (Code_object.size (read obj)));
     ]
 
-let () = exit (run "rig_amd_abi.code_object" [ reading; processors; refusals ])
+(* Writing *)
+
+let words ws =
+  let b = Buffer.create 64 in
+  List.iter (fun w -> Buffer.add_int32_le b (Int32.of_int w)) ws;
+  Buffer.contents b
+
+let s_endpgm = 0xbfb00000
+let s_code_end = 0xbf9f0000
+
+(* The code of [co]'s kernel [k], up to its first [s_endpgm]. *)
+let code_of co (k : Code_object.kernel) =
+  let image = Code_object.image co in
+  let rec stop at =
+    let word = Int32.to_int (String.get_int32_le image at) land 0xffff_ffff in
+    if word = s_endpgm then at + 4 else stop (at + 4)
+  in
+  String.sub image k.entry (stop k.entry - k.entry)
+
+(* The end of arguments of these sizes, each at the next multiple of its own. *)
+let args_end args =
+  List.fold_left (fun at n -> ((at + n - 1) / n * n) + n) 0 args
+
+let gen_entry =
+  let open Gen in
+  let args = list ~size:(int_range 0 9) (of_list [ 1; 2; 4; 8 ]) in
+  map
+    (fun (vectors, (group_segment, private_segment), args) ->
+      { Code_object.vectors; group_segment; private_segment; args })
+    (triple (int_range 0 256)
+       (pair (of_list [ 0; 1; 256; 511 * 512 ]) (of_list [ 0; 4; 1048572 ]))
+       args)
+
+let gen_written =
+  let open Gen in
+  let code =
+    map
+      (fun ws -> words (ws @ [ s_endpgm ]))
+      (list ~size:(int_range 0 80) (int_range 0 0xffff_ffff))
+  in
+  triple (of_list [ "gfx1200"; "gfx1201" ]) gen_entry code
+
+let law_written (processor, (e : Code_object.entry), code) =
+  let stop = args_end e.args in
+  cover "a gap between arguments" (stop > List.fold_left ( + ) 0 e.args);
+  cover "a word the arguments fill in part" (stop mod 4 <> 0);
+  cover "scratch" (e.private_segment > 0);
+  let obj = Code_object.of_code ~processor ~name:"k" e code in
+  let co = read obj in
+  equal ~msg:"its processor" string processor (Code_object.target co);
+  equal ~msg:"its kernels" (list string) [ "k" ] (Code_object.kernels co);
+  let k = require_some (Code_object.kernel co "k") in
+  equal ~msg:"its segments" (pair int int)
+    (e.group_segment, e.private_segment)
+    (k.group_segment, k.private_segment);
+  equal ~msg:"its arguments" (pair int int)
+    (stop, (stop + 3) / 4 * 4)
+    (k.explicit_size, k.kernarg_size);
+  equal ~msg:"implicit ones" (list (pair hidden_arg int)) [] k.hidden;
+  let image = Code_object.image co in
+  let n = String.length code in
+  equal ~msg:"its code" string code (String.sub image k.entry n);
+  (* An address of code is of 256 bytes, and a wave may fetch three lines of 128
+     bytes past the code's own. *)
+  equal ~msg:"its entry's alignment" int 0 (k.entry mod 256);
+  equal ~msg:"its image's" int 256 (Code_object.elf co).align;
+  let after = k.entry + n in
+  let rest = String.length image - after in
+  at_least ~msg:"bytes past the code" int ~than:(3 * 128) rest;
+  equal ~msg:"what stands there" string
+    (words (List.init (rest / 4) (fun _ -> s_code_end)))
+    (String.sub image after rest);
+  equal ~msg:"its bytes, written again" string obj
+    (Code_object.of_code ~processor ~name:"k" e code)
+
+let writing =
+  let entry =
+    {
+      Code_object.vectors = 1;
+      group_segment = 0;
+      private_segment = 0;
+      args = [];
+    }
+  in
+  let code = words [ s_endpgm ] in
+  group "writing"
+    [
+      prop "a written kernel reads back" gen_written law_written;
+      (* Each field of the kernel but its places: clang's descriptors start
+         their waves, and keep subnormals, as [of_code] says. *)
+      cases "a kernel is the one clang writes around the same code"
+        ~id:(fun (name, _, _) -> name)
+        [
+          ("plain", 3, [ 8; 4; 8 ]);
+          ("segments", 4, [ 8; 1 ]);
+          ("pressed", 216, [ 8 ]);
+        ]
+        (fun (name, vectors, args) ->
+          let clang = read (fixture "entry_gfx1201.hsaco") in
+          let theirs = require_some (Code_object.kernel clang name) in
+          let ours =
+            Code_object.of_code ~processor:"gfx1201" ~name
+              {
+                vectors;
+                group_segment = theirs.group_segment;
+                private_segment = theirs.private_segment;
+                args;
+              }
+              (code_of clang theirs)
+            |> read
+          in
+          let k = require_some (Code_object.kernel ours name) in
+          equal kernel
+            { theirs with descriptor = k.descriptor; entry = k.entry }
+            k);
+      (* The most registers clang 22.1.8 gives a kernel of each size on one
+         compute unit. *)
+      cases "a workgroup takes the threads a compute unit has registers for"
+        ~id:(fun (vectors, _) -> strf "%d registers" vectors)
+        [
+          (0, 1024);
+          (1, 1024);
+          (96, 1024);
+          (97, 768);
+          (120, 768);
+          (192, 512);
+          (193, 448);
+          (216, 448);
+          (217, 384);
+          (240, 384);
+          (241, 320);
+          (256, 320);
+        ]
+        (fun (vectors, threads) ->
+          let obj =
+            Code_object.of_code ~processor:"gfx1201" ~name:"k"
+              { entry with vectors } code
+          in
+          let k = require_some (Code_object.kernel (read obj) "k") in
+          equal int threads k.max_threads);
+      cases "what no code object holds is refused"
+        ~id:(fun (sub, _, _, _, _) -> sub)
+        [
+          ("gfx1100", "gfx1100", "k", entry, code);
+          ("no name", "gfx1201", "", entry, code);
+          ("null byte", "gfx1201", "a\000b", entry, code);
+          ("code takes 0 bytes", "gfx1201", "k", entry, "");
+          ("code takes 6 bytes", "gfx1201", "k", entry, code ^ "ab");
+          ("-1 vector", "gfx1201", "k", { entry with vectors = -1 }, code);
+          ("257 vector", "gfx1201", "k", { entry with vectors = 257 }, code);
+          ( "-1 bytes of LDS",
+            "gfx1201",
+            "k",
+            { entry with group_segment = -1 },
+            code );
+          ( "261633 bytes of LDS",
+            "gfx1201",
+            "k",
+            { entry with group_segment = (511 * 512) + 1 },
+            code );
+          ( "1048573 bytes of scratch",
+            "gfx1201",
+            "k",
+            { entry with private_segment = 1048573 },
+            code );
+          ("takes 3 bytes", "gfx1201", "k", { entry with args = [ 3 ] }, code);
+          ("takes 0 bytes", "gfx1201", "k", { entry with args = [ 0 ] }, code);
+        ]
+        (fun (sub, processor, name, e, code) ->
+          raises_match (Exn.invalid_arg ~sub) (fun () ->
+              Code_object.of_code ~processor ~name e code));
+    ]
+
+let () =
+  exit
+    (run "rig_amd_abi.code_object" [ reading; processors; refusals; writing ])

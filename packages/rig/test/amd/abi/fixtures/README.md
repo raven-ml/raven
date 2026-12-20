@@ -9,6 +9,10 @@
 - `many_gfx1201.hsaco`, of `many.cl`, holds 128 kernels for gfx1201, each
   taking 260 bytes of scratch per work-item, without a symbol table. The
   bench and the lookup of many kernels read it.
+- `entry_gfx1201.hsaco`, of `entry.cl`, holds `plain`, `segments` and
+  `pressed`, kernels whose waves start as those of `Code_object.of_code` do:
+  on one compute unit a workgroup, with the arguments' address and every index
+  of the thread and of its workgroup. They use 3, 4 and 216 vector registers.
 
 The suite also reads `hidden_gfx1201.hsaco` of `../../fixtures`.
 

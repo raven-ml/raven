@@ -35,6 +35,9 @@ val find : Gpu.t -> string -> t option
 (** [find g name] is the register of {!registers}[ g] named [name], if
     any. *)
 
+val of_gc : Gpu.version -> string -> t option
+(** [of_gc v name] is {!find} for a GPU whose GC is [v]. *)
+
 val address : Gpu.t -> t -> int
 (** [address g r] is [r]'s address in the register space PM4 packets
     address, in 32-bit words: its offset from the base [g]'s GC generation

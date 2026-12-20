@@ -700,3 +700,270 @@ let runs_on co g =
   || List.exists
        (fun (g, members) -> String.equal g co.target && List.mem gpu members)
        Defs.generic
+
+(* Writing *)
+
+type entry = {
+  vectors : int;
+  group_segment : int;
+  private_segment : int;
+  args : int list;
+}
+
+(* The processors whose waves start, and whose compute units hold registers, as
+   [of_code] says. *)
+let written = [ "gfx1200"; "gfx1201" ]
+
+(* The note's metadata, as MessagePack values. Each is written with a 32-bit
+   value or length, which the format allows a small one too. *)
+type value =
+  | Int of int
+  | Str of string
+  | Arr of value list
+  | Map of (string * value) list
+
+let rec add_value b v =
+  let start tag n =
+    Buffer.add_uint8 b tag;
+    Buffer.add_int32_be b (Int32.of_int n)
+  in
+  match v with
+  | Int n -> start 0xce n
+  | Str s ->
+      start 0xdb (String.length s);
+      Buffer.add_string b s
+  | Arr vs ->
+      start 0xdd (List.length vs);
+      List.iter (add_value b) vs
+  | Map kvs ->
+      start 0xdf (List.length kvs);
+      let add (k, v) =
+        add_value b (Str k);
+        add_value b v
+      in
+      List.iter add kvs
+
+let round_up n unit = (n + unit - 1) / unit * unit
+
+(* Registers are counted in eights in a descriptor, and held by a compute unit's
+   two SIMDs in 24s, of 1536 a lane, for at most 16 waves each (LLVM's
+   AMDGPUBaseInfo.cpp, getVGPREncodingGranule, getVGPRAllocGranule,
+   getTotalNumVGPRs and getMaxWavesPerEU, for waves of 32 lanes). *)
+let vectors_granule = 8
+let vectors_unit = 24
+let vectors_held = 1536
+let most_waves = 16
+let simds = 2
+let lanes = 32
+
+(* The [unit]s that hold [vectors], of which a wave has at least one. *)
+let units vectors unit = Int.max 1 (round_up vectors unit / unit)
+
+let threads_for vectors =
+  let waves = vectors_held / (units vectors vectors_unit * vectors_unit) in
+  simds * lanes * Int.min most_waves waves
+
+(* The scalar registers a wave addresses, all of which every wave holds (LLVM's
+   AMDGPUBaseInfo.cpp, getAddressableNumSGPRs). *)
+let most_scalars = 106
+
+(* FLOAT_MODE: rounds to nearest, and reads and writes subnormals in every
+   width. *)
+let keeps_subnormals = 0xf0
+
+(* The most INST_PREF_SIZE holds, the lines of code a wave fetches as it
+   starts. *)
+let most_prefetched = 0xff
+
+(* The bytes of a line of the instruction cache, and the instruction past the
+   end of the code that fills the lines a wave may fetch there, three of them
+   (LLVM's AMDGPUTargetStreamer.cpp, EmitCodeEnd). *)
+let cache_line = 128
+let lines_past_end = 3
+let s_code_end = 0xbf9f0000l
+
+(* Where an entry must start, in bytes: COMPUTE_PGM_LO holds an address's bits
+   from the eighth. *)
+let entry_align = 256
+
+(* Numbers of the ELF header, its sections and its symbols (AMDGPUUsage, "ELF
+   Code Object"). *)
+let elfosabi_amdgpu_hsa = 64
+let sht_progbits = 1
+let shf_alloc = 2
+let shf_execinstr = 4
+let global_object = 0x11
+let global_func = 0x12
+let protected = 3
+
+(* The GC whose registers those of [written] are. *)
+let gc = (12, 0, 0)
+
+let descriptor e ~kernarg_size code =
+  let lines = round_up (String.length code) cache_line / cache_line in
+  let encode name fields =
+    Register.encode (Option.get (Register.of_gc gc name)) fields
+  in
+  let d = Bytes.make K.sizeof '\000' in
+  let set (off, width) n =
+    match width with
+    | 2 -> Bytes.set_uint16_le d off n
+    | 4 -> Bytes.set_int32_le d off (Int32.of_int n)
+    | _ -> Bytes.set_int64_le d off (Int64.of_int n)
+  in
+  set K.group_segment_fixed_size e.group_segment;
+  set K.private_segment_fixed_size e.private_segment;
+  set K.kernarg_size kernarg_size;
+  set K.kernel_code_entry_byte_offset entry_align;
+  (* WGP_MODE is clear: a workgroup runs on one compute unit. *)
+  set K.compute_pgm_rsrc1
+    (encode "regCOMPUTE_PGM_RSRC1"
+       [
+         ("vgprs", units e.vectors vectors_granule - 1);
+         ("float_mode", keeps_subnormals);
+         ("mem_ordered", 1);
+         ("fwd_progress", 1);
+       ]);
+  (* The user SGPRs hold the arguments' address, and a TIDIG_COMP_CNT of 2 packs
+     a work-item's three indices. *)
+  set K.compute_pgm_rsrc2
+    (encode "regCOMPUTE_PGM_RSRC2"
+       [
+         ("scratch_en", Bool.to_int (e.private_segment > 0));
+         ("user_sgpr", 2);
+         ("tgid_x_en", 1);
+         ("tgid_y_en", 1);
+         ("tgid_z_en", 1);
+         ("tidig_comp_cnt", 2);
+       ]);
+  set K.compute_pgm_rsrc3
+    (encode "regCOMPUTE_PGM_RSRC3"
+       [ ("inst_pref_size", Int.min lines most_prefetched) ]);
+  set K.kernel_code_properties
+    (Defs.amd_kernel_code_properties_enable_sgpr_kernarg_segment_ptr
+   lor Defs.amd_kernel_code_properties_enable_wavefront_size32);
+  Bytes.unsafe_to_string d
+
+(* [args] is each argument's offset and size. *)
+let metadata ~processor ~name e ~args ~kernarg_size =
+  let arg (at, size) =
+    Map
+      [ (offset_key, Int at); (size_key, Int size); (kind_key, Str "by_value") ]
+  in
+  let kernel =
+    Map
+      [
+        (name_key, Str name);
+        (".symbol", Str (name ^ kd_suffix));
+        (args_key, Arr (List.map arg args));
+        (kernarg_size_key, Int kernarg_size);
+        (".kernarg_segment_align", Int (List.fold_left Int.max 4 e.args));
+        (".group_segment_fixed_size", Int e.group_segment);
+        (".private_segment_fixed_size", Int e.private_segment);
+        (".wavefront_size", Int lanes);
+        (".sgpr_count", Int most_scalars);
+        (".vgpr_count", Int e.vectors);
+        (max_threads_key, Int (threads_for e.vectors));
+      ]
+  in
+  Map
+    [
+      ("amdhsa.version", Arr [ Int 1; Int 2 ]);
+      ("amdhsa.target", Str ("amdgcn-amd-amdhsa--" ^ processor));
+      (kernels_key, Arr [ kernel ]);
+    ]
+
+let note metadata =
+  let value = Buffer.create 512 in
+  add_value value metadata;
+  let b = Buffer.create 512 in
+  let word n = Buffer.add_int32_le b (Int32.of_int n) in
+  let padded s =
+    Buffer.add_string b s;
+    let gap = round_up (String.length s) 4 - String.length s in
+    Buffer.add_string b (String.make gap '\000')
+  in
+  word (String.length note_owner);
+  word (Buffer.length value);
+  word Defs.nt_amdgpu_metadata;
+  padded note_owner;
+  padded (Buffer.contents value);
+  Buffer.contents b
+
+(* [code] and what stands past its end. *)
+let text code =
+  let last = round_up (String.length code) cache_line in
+  let stop = last + (lines_past_end * cache_line) in
+  let b = Buffer.create stop in
+  Buffer.add_string b code;
+  while Buffer.length b < stop do
+    Buffer.add_int32_le b s_code_end
+  done;
+  Buffer.contents b
+
+let of_code ~processor ~name e code =
+  let refuse fmt =
+    Printf.ksprintf invalid_arg ("Code_object.of_code: " ^^ fmt)
+  in
+  if not (List.mem processor written) then
+    refuse "%s is neither gfx1200 nor gfx1201" processor;
+  if name = "" then refuse "the kernel has no name";
+  if code = "" || String.length code mod 4 <> 0 then
+    refuse "the code takes %d bytes, not whole 32-bit words"
+      (String.length code);
+  let within what n hi =
+    if n < 0 || n > hi then refuse "%d %s, not 0 to %d" n what hi
+  in
+  within "vector registers" e.vectors 256;
+  within "bytes of LDS" e.group_segment max_group_segment;
+  within "bytes of scratch" e.private_segment (max_private_segment processor);
+  let place stop size =
+    if size < 1 || size land (size - 1) <> 0 then
+      refuse "an argument takes %d bytes, not a power of two" size;
+    let at = round_up stop size in
+    (at + size, (at, size))
+  in
+  let stop, args = List.fold_left_map place 0 e.args in
+  (* A wave loads its arguments by whole words. *)
+  let kernarg_size = round_up stop 4 in
+
+  let section ?(flags = 0) ?(kind = sht_progbits) name align bytes =
+    {
+      Rig_elf.Writer.name;
+      flags;
+      align;
+      link = 0;
+      info = 0;
+      contents = Bytes { kind; bytes };
+    }
+  in
+  (* The descriptor starts the image, and the code comes at the next multiple of
+     its alignment. *)
+  let sections =
+    [
+      section ".rodata" entry_align ~flags:shf_alloc
+        (descriptor e ~kernarg_size code);
+      section ".text" entry_align
+        ~flags:(shf_alloc lor shf_execinstr)
+        (text code);
+      section ".note" 4 ~kind:Defs.sht_note
+        (note (metadata ~processor ~name e ~args ~kernarg_size));
+    ]
+  in
+  let symbols =
+    [
+      {
+        Rig_elf.Writer.name = name ^ kd_suffix;
+        info = global_object;
+        other = protected;
+        section = 1;
+      };
+      { name; info = global_func; other = protected; section = 2 };
+    ]
+  in
+  let flags, _ =
+    List.find (fun (_, p) -> String.equal p processor) Defs.processors
+  in
+  Rig_elf.to_string ~os_abi:elfosabi_amdgpu_hsa
+    ~abi_version:Defs.elfabiversion_amdgpu_hsa_v6 ~flags ~machine:Defs.em_amdgpu
+    sections symbols

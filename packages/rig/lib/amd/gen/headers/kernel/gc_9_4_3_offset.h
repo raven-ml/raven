@@ -255,6 +255,8 @@
 #define regCOMPUTE_DISPATCH_SCRATCH_BASE_LO_BASE_IDX                                                    0
 #define regCOMPUTE_PGM_RSRC1                                                                            0x0e12
 #define regCOMPUTE_PGM_RSRC1_BASE_IDX                                                                   0
+#define regCOMPUTE_PGM_RSRC2                                                                            0x0e13
+#define regCOMPUTE_PGM_RSRC2_BASE_IDX                                                                   0
 #define regCOMPUTE_RESOURCE_LIMITS                                                                      0x0e15
 #define regCOMPUTE_RESOURCE_LIMITS_BASE_IDX                                                             0
 #define regCOMPUTE_TMPRING_SIZE                                                                         0x0e18

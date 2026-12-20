@@ -216,6 +216,7 @@ let gc_9_4_3_regCOMPUTE_PERFCOUNT_ENABLE = { name = "regCOMPUTE_PERFCOUNT_ENABLE
 let gc_9_4_3_regCOMPUTE_PGM_LO = { name = "regCOMPUTE_PGM_LO"; offset = 0xe0c; segment = 0; fields = [ ("data", (0, 31)) ] }
 let gc_9_4_3_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO = { name = "regCOMPUTE_DISPATCH_SCRATCH_BASE_LO"; offset = 0xe10; segment = 0; fields = [ ("data", (0, 31)) ] }
 let gc_9_4_3_regCOMPUTE_PGM_RSRC1 = { name = "regCOMPUTE_PGM_RSRC1"; offset = 0xe12; segment = 0; fields = [ ("vgprs", (0, 5)); ("sgprs", (6, 9)); ("priority", (10, 11)); ("float_mode", (12, 19)); ("priv", (20, 20)); ("dx10_clamp", (21, 21)); ("debug_mode", (22, 22)); ("ieee_mode", (23, 23)); ("bulky", (24, 24)); ("cdbg_user", (25, 25)); ("fp16_ovfl", (26, 26)) ] }
+let gc_9_4_3_regCOMPUTE_PGM_RSRC2 = { name = "regCOMPUTE_PGM_RSRC2"; offset = 0xe13; segment = 0; fields = [ ("scratch_en", (0, 0)); ("user_sgpr", (1, 5)); ("trap_present", (6, 6)); ("tgid_x_en", (7, 7)); ("tgid_y_en", (8, 8)); ("tgid_z_en", (9, 9)); ("tg_size_en", (10, 10)); ("tidig_comp_cnt", (11, 12)); ("excp_en_msb", (13, 14)); ("lds_size", (15, 23)); ("excp_en", (24, 30)); ("skip_usgpr0", (31, 31)) ] }
 let gc_9_4_3_regCOMPUTE_RESOURCE_LIMITS = { name = "regCOMPUTE_RESOURCE_LIMITS"; offset = 0xe15; segment = 0; fields = [ ("waves_per_sh", (0, 9)); ("tg_per_cu", (12, 15)); ("lock_threshold", (16, 21)); ("simd_dest_cntl", (22, 22)); ("force_simd_dist", (23, 23)); ("cu_group_count", (24, 26)); ("simd_disable", (27, 30)) ] }
 let gc_9_4_3_regCOMPUTE_TMPRING_SIZE = { name = "regCOMPUTE_TMPRING_SIZE"; offset = 0xe18; segment = 0; fields = [ ("waves", (0, 11)); ("wavesize", (12, 24)) ] }
 let gc_9_4_3_regCOMPUTE_RESTART_X = { name = "regCOMPUTE_RESTART_X"; offset = 0xe1b; segment = 0; fields = [ ("restart", (0, 31)) ] }
@@ -461,6 +462,7 @@ let gc_9_4_3_registers = [
   gc_9_4_3_regCOMPUTE_PGM_LO;
   gc_9_4_3_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO;
   gc_9_4_3_regCOMPUTE_PGM_RSRC1;
+  gc_9_4_3_regCOMPUTE_PGM_RSRC2;
   gc_9_4_3_regCOMPUTE_RESOURCE_LIMITS;
   gc_9_4_3_regCOMPUTE_TMPRING_SIZE;
   gc_9_4_3_regCOMPUTE_RESTART_X;
@@ -707,6 +709,7 @@ let gc_9_4_3_find = function
   | "regCOMPUTE_PGM_LO" -> Some gc_9_4_3_regCOMPUTE_PGM_LO
   | "regCOMPUTE_DISPATCH_SCRATCH_BASE_LO" -> Some gc_9_4_3_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO
   | "regCOMPUTE_PGM_RSRC1" -> Some gc_9_4_3_regCOMPUTE_PGM_RSRC1
+  | "regCOMPUTE_PGM_RSRC2" -> Some gc_9_4_3_regCOMPUTE_PGM_RSRC2
   | "regCOMPUTE_RESOURCE_LIMITS" -> Some gc_9_4_3_regCOMPUTE_RESOURCE_LIMITS
   | "regCOMPUTE_TMPRING_SIZE" -> Some gc_9_4_3_regCOMPUTE_TMPRING_SIZE
   | "regCOMPUTE_RESTART_X" -> Some gc_9_4_3_regCOMPUTE_RESTART_X
@@ -965,6 +968,7 @@ let gc_11_0_0_regCOMPUTE_PERFCOUNT_ENABLE = { name = "regCOMPUTE_PERFCOUNT_ENABL
 let gc_11_0_0_regCOMPUTE_PGM_LO = { name = "regCOMPUTE_PGM_LO"; offset = 0x1bac; segment = 0; fields = [ ("data", (0, 31)) ] }
 let gc_11_0_0_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO = { name = "regCOMPUTE_DISPATCH_SCRATCH_BASE_LO"; offset = 0x1bb0; segment = 0; fields = [ ("data", (0, 31)) ] }
 let gc_11_0_0_regCOMPUTE_PGM_RSRC1 = { name = "regCOMPUTE_PGM_RSRC1"; offset = 0x1bb2; segment = 0; fields = [ ("vgprs", (0, 5)); ("sgprs", (6, 9)); ("priority", (10, 11)); ("float_mode", (12, 19)); ("priv", (20, 20)); ("dx10_clamp", (21, 21)); ("ieee_mode", (23, 23)); ("bulky", (24, 24)); ("fp16_ovfl", (26, 26)); ("wgp_mode", (29, 29)); ("mem_ordered", (30, 30)); ("fwd_progress", (31, 31)) ] }
+let gc_11_0_0_regCOMPUTE_PGM_RSRC2 = { name = "regCOMPUTE_PGM_RSRC2"; offset = 0x1bb3; segment = 0; fields = [ ("scratch_en", (0, 0)); ("user_sgpr", (1, 5)); ("trap_present", (6, 6)); ("tgid_x_en", (7, 7)); ("tgid_y_en", (8, 8)); ("tgid_z_en", (9, 9)); ("tg_size_en", (10, 10)); ("tidig_comp_cnt", (11, 12)); ("excp_en_msb", (13, 14)); ("lds_size", (15, 23)); ("excp_en", (24, 30)) ] }
 let gc_11_0_0_regCOMPUTE_RESOURCE_LIMITS = { name = "regCOMPUTE_RESOURCE_LIMITS"; offset = 0x1bb5; segment = 0; fields = [ ("waves_per_sh", (0, 9)); ("tg_per_cu", (12, 15)); ("lock_threshold", (16, 21)); ("simd_dest_cntl", (22, 22)); ("force_simd_dist", (23, 23)); ("cu_group_count", (24, 26)) ] }
 let gc_11_0_0_regCOMPUTE_TMPRING_SIZE = { name = "regCOMPUTE_TMPRING_SIZE"; offset = 0x1bb8; segment = 0; fields = [ ("waves", (0, 11)); ("wavesize", (12, 26)) ] }
 let gc_11_0_0_regCOMPUTE_RESTART_X = { name = "regCOMPUTE_RESTART_X"; offset = 0x1bbb; segment = 0; fields = [ ("restart", (0, 31)) ] }
@@ -1213,6 +1217,7 @@ let gc_11_0_0_registers = [
   gc_11_0_0_regCOMPUTE_PGM_LO;
   gc_11_0_0_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO;
   gc_11_0_0_regCOMPUTE_PGM_RSRC1;
+  gc_11_0_0_regCOMPUTE_PGM_RSRC2;
   gc_11_0_0_regCOMPUTE_RESOURCE_LIMITS;
   gc_11_0_0_regCOMPUTE_TMPRING_SIZE;
   gc_11_0_0_regCOMPUTE_RESTART_X;
@@ -1462,6 +1467,7 @@ let gc_11_0_0_find = function
   | "regCOMPUTE_PGM_LO" -> Some gc_11_0_0_regCOMPUTE_PGM_LO
   | "regCOMPUTE_DISPATCH_SCRATCH_BASE_LO" -> Some gc_11_0_0_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO
   | "regCOMPUTE_PGM_RSRC1" -> Some gc_11_0_0_regCOMPUTE_PGM_RSRC1
+  | "regCOMPUTE_PGM_RSRC2" -> Some gc_11_0_0_regCOMPUTE_PGM_RSRC2
   | "regCOMPUTE_RESOURCE_LIMITS" -> Some gc_11_0_0_regCOMPUTE_RESOURCE_LIMITS
   | "regCOMPUTE_TMPRING_SIZE" -> Some gc_11_0_0_regCOMPUTE_TMPRING_SIZE
   | "regCOMPUTE_RESTART_X" -> Some gc_11_0_0_regCOMPUTE_RESTART_X
@@ -1711,6 +1717,7 @@ let gc_11_0_3_regCOMPUTE_PERFCOUNT_ENABLE = { name = "regCOMPUTE_PERFCOUNT_ENABL
 let gc_11_0_3_regCOMPUTE_PGM_LO = { name = "regCOMPUTE_PGM_LO"; offset = 0x1bac; segment = 0; fields = [ ("data", (0, 31)) ] }
 let gc_11_0_3_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO = { name = "regCOMPUTE_DISPATCH_SCRATCH_BASE_LO"; offset = 0x1bb0; segment = 0; fields = [ ("data", (0, 31)) ] }
 let gc_11_0_3_regCOMPUTE_PGM_RSRC1 = { name = "regCOMPUTE_PGM_RSRC1"; offset = 0x1bb2; segment = 0; fields = [ ("vgprs", (0, 5)); ("sgprs", (6, 9)); ("priority", (10, 11)); ("float_mode", (12, 19)); ("priv", (20, 20)); ("dx10_clamp", (21, 21)); ("debug_mode", (22, 22)); ("ieee_mode", (23, 23)); ("bulky", (24, 24)); ("cdbg_user", (25, 25)); ("fp16_ovfl", (26, 26)); ("wgp_mode", (29, 29)); ("mem_ordered", (30, 30)); ("fwd_progress", (31, 31)) ] }
+let gc_11_0_3_regCOMPUTE_PGM_RSRC2 = { name = "regCOMPUTE_PGM_RSRC2"; offset = 0x1bb3; segment = 0; fields = [ ("scratch_en", (0, 0)); ("user_sgpr", (1, 5)); ("trap_present", (6, 6)); ("tgid_x_en", (7, 7)); ("tgid_y_en", (8, 8)); ("tgid_z_en", (9, 9)); ("tg_size_en", (10, 10)); ("tidig_comp_cnt", (11, 12)); ("excp_en_msb", (13, 14)); ("lds_size", (15, 23)); ("excp_en", (24, 30)) ] }
 let gc_11_0_3_regCOMPUTE_RESOURCE_LIMITS = { name = "regCOMPUTE_RESOURCE_LIMITS"; offset = 0x1bb5; segment = 0; fields = [ ("waves_per_sh", (0, 9)); ("tg_per_cu", (12, 15)); ("lock_threshold", (16, 21)); ("simd_dest_cntl", (22, 22)); ("force_simd_dist", (23, 23)); ("cu_group_count", (24, 26)) ] }
 let gc_11_0_3_regCOMPUTE_TMPRING_SIZE = { name = "regCOMPUTE_TMPRING_SIZE"; offset = 0x1bb8; segment = 0; fields = [ ("waves", (0, 11)); ("wavesize", (12, 26)) ] }
 let gc_11_0_3_regCOMPUTE_RESTART_X = { name = "regCOMPUTE_RESTART_X"; offset = 0x1bbb; segment = 0; fields = [ ("restart", (0, 31)) ] }
@@ -1959,6 +1966,7 @@ let gc_11_0_3_registers = [
   gc_11_0_3_regCOMPUTE_PGM_LO;
   gc_11_0_3_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO;
   gc_11_0_3_regCOMPUTE_PGM_RSRC1;
+  gc_11_0_3_regCOMPUTE_PGM_RSRC2;
   gc_11_0_3_regCOMPUTE_RESOURCE_LIMITS;
   gc_11_0_3_regCOMPUTE_TMPRING_SIZE;
   gc_11_0_3_regCOMPUTE_RESTART_X;
@@ -2208,6 +2216,7 @@ let gc_11_0_3_find = function
   | "regCOMPUTE_PGM_LO" -> Some gc_11_0_3_regCOMPUTE_PGM_LO
   | "regCOMPUTE_DISPATCH_SCRATCH_BASE_LO" -> Some gc_11_0_3_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO
   | "regCOMPUTE_PGM_RSRC1" -> Some gc_11_0_3_regCOMPUTE_PGM_RSRC1
+  | "regCOMPUTE_PGM_RSRC2" -> Some gc_11_0_3_regCOMPUTE_PGM_RSRC2
   | "regCOMPUTE_RESOURCE_LIMITS" -> Some gc_11_0_3_regCOMPUTE_RESOURCE_LIMITS
   | "regCOMPUTE_TMPRING_SIZE" -> Some gc_11_0_3_regCOMPUTE_TMPRING_SIZE
   | "regCOMPUTE_RESTART_X" -> Some gc_11_0_3_regCOMPUTE_RESTART_X
@@ -2456,6 +2465,7 @@ let gc_11_5_0_regCOMPUTE_PERFCOUNT_ENABLE = { name = "regCOMPUTE_PERFCOUNT_ENABL
 let gc_11_5_0_regCOMPUTE_PGM_LO = { name = "regCOMPUTE_PGM_LO"; offset = 0x1bac; segment = 0; fields = [ ("data", (0, 31)) ] }
 let gc_11_5_0_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO = { name = "regCOMPUTE_DISPATCH_SCRATCH_BASE_LO"; offset = 0x1bb0; segment = 0; fields = [ ("data", (0, 31)) ] }
 let gc_11_5_0_regCOMPUTE_PGM_RSRC1 = { name = "regCOMPUTE_PGM_RSRC1"; offset = 0x1bb2; segment = 0; fields = [ ("vgprs", (0, 5)); ("sgprs", (6, 9)); ("priority", (10, 11)); ("float_mode", (12, 19)); ("priv", (20, 20)); ("dx10_clamp", (21, 21)); ("ieee_mode", (23, 23)); ("bulky", (24, 24)); ("fp16_ovfl", (26, 26)); ("wgp_mode", (29, 29)); ("mem_ordered", (30, 30)); ("fwd_progress", (31, 31)) ] }
+let gc_11_5_0_regCOMPUTE_PGM_RSRC2 = { name = "regCOMPUTE_PGM_RSRC2"; offset = 0x1bb3; segment = 0; fields = [ ("scratch_en", (0, 0)); ("user_sgpr", (1, 5)); ("trap_present", (6, 6)); ("tgid_x_en", (7, 7)); ("tgid_y_en", (8, 8)); ("tgid_z_en", (9, 9)); ("tg_size_en", (10, 10)); ("tidig_comp_cnt", (11, 12)); ("excp_en_msb", (13, 14)); ("lds_size", (15, 23)); ("excp_en", (24, 30)) ] }
 let gc_11_5_0_regCOMPUTE_RESOURCE_LIMITS = { name = "regCOMPUTE_RESOURCE_LIMITS"; offset = 0x1bb5; segment = 0; fields = [ ("waves_per_sh", (0, 9)); ("tg_per_cu", (12, 15)); ("lock_threshold", (16, 21)); ("simd_dest_cntl", (22, 22)); ("force_simd_dist", (23, 23)); ("cu_group_count", (24, 26)) ] }
 let gc_11_5_0_regCOMPUTE_TMPRING_SIZE = { name = "regCOMPUTE_TMPRING_SIZE"; offset = 0x1bb8; segment = 0; fields = [ ("waves", (0, 11)); ("wavesize", (12, 26)) ] }
 let gc_11_5_0_regCOMPUTE_RESTART_X = { name = "regCOMPUTE_RESTART_X"; offset = 0x1bbb; segment = 0; fields = [ ("restart", (0, 31)) ] }
@@ -2702,6 +2712,7 @@ let gc_11_5_0_registers = [
   gc_11_5_0_regCOMPUTE_PGM_LO;
   gc_11_5_0_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO;
   gc_11_5_0_regCOMPUTE_PGM_RSRC1;
+  gc_11_5_0_regCOMPUTE_PGM_RSRC2;
   gc_11_5_0_regCOMPUTE_RESOURCE_LIMITS;
   gc_11_5_0_regCOMPUTE_TMPRING_SIZE;
   gc_11_5_0_regCOMPUTE_RESTART_X;
@@ -2949,6 +2960,7 @@ let gc_11_5_0_find = function
   | "regCOMPUTE_PGM_LO" -> Some gc_11_5_0_regCOMPUTE_PGM_LO
   | "regCOMPUTE_DISPATCH_SCRATCH_BASE_LO" -> Some gc_11_5_0_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO
   | "regCOMPUTE_PGM_RSRC1" -> Some gc_11_5_0_regCOMPUTE_PGM_RSRC1
+  | "regCOMPUTE_PGM_RSRC2" -> Some gc_11_5_0_regCOMPUTE_PGM_RSRC2
   | "regCOMPUTE_RESOURCE_LIMITS" -> Some gc_11_5_0_regCOMPUTE_RESOURCE_LIMITS
   | "regCOMPUTE_TMPRING_SIZE" -> Some gc_11_5_0_regCOMPUTE_TMPRING_SIZE
   | "regCOMPUTE_RESTART_X" -> Some gc_11_5_0_regCOMPUTE_RESTART_X
@@ -3121,6 +3133,7 @@ let gc_12_0_0_regCOMPUTE_PERFCOUNT_ENABLE = { name = "regCOMPUTE_PERFCOUNT_ENABL
 let gc_12_0_0_regCOMPUTE_PGM_LO = { name = "regCOMPUTE_PGM_LO"; offset = 0x1bac; segment = 0; fields = [ ("data", (0, 31)) ] }
 let gc_12_0_0_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO = { name = "regCOMPUTE_DISPATCH_SCRATCH_BASE_LO"; offset = 0x1bb0; segment = 0; fields = [ ("data", (0, 31)) ] }
 let gc_12_0_0_regCOMPUTE_PGM_RSRC1 = { name = "regCOMPUTE_PGM_RSRC1"; offset = 0x1bb2; segment = 0; fields = [ ("vgprs", (0, 5)); ("sgprs", (6, 9)); ("priority", (10, 11)); ("float_mode", (12, 19)); ("priv", (20, 20)); ("wg_rr_en", (21, 21)); ("debug_mode", (22, 22)); ("disable_perf", (23, 23)); ("bulky", (24, 24)); ("cdbg_user", (25, 25)); ("fp16_ovfl", (26, 26)); ("wgp_mode", (29, 29)); ("mem_ordered", (30, 30)); ("fwd_progress", (31, 31)) ] }
+let gc_12_0_0_regCOMPUTE_PGM_RSRC2 = { name = "regCOMPUTE_PGM_RSRC2"; offset = 0x1bb3; segment = 0; fields = [ ("scratch_en", (0, 0)); ("user_sgpr", (1, 5)); ("dynamic_vgpr", (6, 6)); ("tgid_x_en", (7, 7)); ("tgid_y_en", (8, 8)); ("tgid_z_en", (9, 9)); ("tg_size_en", (10, 10)); ("tidig_comp_cnt", (11, 12)); ("excp_en_msb", (13, 14)); ("lds_size", (15, 23)); ("excp_en", (24, 30)); ("wgp_takeover", (31, 31)) ] }
 let gc_12_0_0_regCOMPUTE_RESOURCE_LIMITS = { name = "regCOMPUTE_RESOURCE_LIMITS"; offset = 0x1bb5; segment = 0; fields = [ ("waves_per_sh", (0, 9)); ("tg_per_cu", (12, 15)); ("lock_threshold", (16, 21)); ("simd_dest_cntl", (22, 22)); ("force_simd_dist", (23, 23)); ("cu_group_count", (24, 26)) ] }
 let gc_12_0_0_regCOMPUTE_TMPRING_SIZE = { name = "regCOMPUTE_TMPRING_SIZE"; offset = 0x1bb8; segment = 0; fields = [ ("waves", (0, 11)); ("wavesize", (12, 29)) ] }
 let gc_12_0_0_regCOMPUTE_RESTART_X = { name = "regCOMPUTE_RESTART_X"; offset = 0x1bbb; segment = 0; fields = [ ("restart", (0, 31)) ] }
@@ -3375,6 +3388,7 @@ let gc_12_0_0_registers = [
   gc_12_0_0_regCOMPUTE_PGM_LO;
   gc_12_0_0_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO;
   gc_12_0_0_regCOMPUTE_PGM_RSRC1;
+  gc_12_0_0_regCOMPUTE_PGM_RSRC2;
   gc_12_0_0_regCOMPUTE_RESOURCE_LIMITS;
   gc_12_0_0_regCOMPUTE_TMPRING_SIZE;
   gc_12_0_0_regCOMPUTE_RESTART_X;
@@ -3630,6 +3644,7 @@ let gc_12_0_0_find = function
   | "regCOMPUTE_PGM_LO" -> Some gc_12_0_0_regCOMPUTE_PGM_LO
   | "regCOMPUTE_DISPATCH_SCRATCH_BASE_LO" -> Some gc_12_0_0_regCOMPUTE_DISPATCH_SCRATCH_BASE_LO
   | "regCOMPUTE_PGM_RSRC1" -> Some gc_12_0_0_regCOMPUTE_PGM_RSRC1
+  | "regCOMPUTE_PGM_RSRC2" -> Some gc_12_0_0_regCOMPUTE_PGM_RSRC2
   | "regCOMPUTE_RESOURCE_LIMITS" -> Some gc_12_0_0_regCOMPUTE_RESOURCE_LIMITS
   | "regCOMPUTE_TMPRING_SIZE" -> Some gc_12_0_0_regCOMPUTE_TMPRING_SIZE
   | "regCOMPUTE_RESTART_X" -> Some gc_12_0_0_regCOMPUTE_RESTART_X
@@ -4660,6 +4675,7 @@ end
 (* Its code properties. *)
 let amd_kernel_code_properties_enable_sgpr_private_segment_buffer = 1
 let amd_kernel_code_properties_enable_sgpr_dispatch_ptr = 2
+let amd_kernel_code_properties_enable_sgpr_kernarg_segment_ptr = 8
 let amd_kernel_code_properties_enable_wavefront_size32 = 0x400
 
 (* The ELF header of a code object, and its notes' types. *)

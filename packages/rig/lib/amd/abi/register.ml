@@ -18,7 +18,8 @@ let gc_name (g : Gpu.t) =
   strf "GC %d.%d.%d" a b c
 
 let registers (g : Gpu.t) = Defs.registers (Defs.gc g.gc)
-let find (g : Gpu.t) name = Defs.find (Defs.gc g.gc) name
+let of_gc gc name = Defs.find (Defs.gc gc) name
+let find (g : Gpu.t) name = of_gc g.gc name
 
 let address (g : Gpu.t) r =
   let major, _, _ = g.gc in
