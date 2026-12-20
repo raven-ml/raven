@@ -531,6 +531,24 @@ let decided =
     sizes = [ (1, Float32, n); (2, Int16, n) ];
   }
 
+(* Each element of a column that is below 5 and not 2, and 7 for the others. *)
+let between dt =
+  let i = range 24 in
+  let open Ops.O in
+  let x = at (buffer 1 24 dt) i in
+  let chosen = (x < like x 5) land Ops.ne x (like x 2) in
+  {
+    name = Format.asprintf "%a between bounds" Dtype.pp dt;
+    sink =
+      sink "between"
+        [
+          Ops.end_
+            (Ops.store (at (buffer 0 24 dt) i) (Ops.where chosen x (like x 7)))
+            [ i ];
+        ];
+    sizes = [ (1, dt, 24) ];
+  }
+
 (* Each element of a column, written over with twice its value or, if the order
    is stated, with 7 after it was read, and the value read spread over a row of
    8. *)
@@ -869,6 +887,7 @@ let kernels =
       List.concat_map
         (fun dt -> [ gated dt ~lanes:1; gated dt ~lanes:8 ])
         Dtype.[ Uint8; Int32; Float16; Float32; Float64 ];
+      List.map between Dtype.[ Uint32; Int64; Float32; Uint8 ];
       List.map constant every;
       [ decided ];
       List.concat_map

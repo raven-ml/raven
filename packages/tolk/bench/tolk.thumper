@@ -17,6 +17,7 @@
 # pending: wall_time of launch/cuda/alike-64, launch/cuda/products-16 and launch/cuda/compile-256, to record on a quiet machine
 # pending: wall_time of lanes/heun-64, to record on a quiet machine
 # pending: wall_time of every x86/ row, to record on a quiet machine
+# pending: wall_time of host/binary_search, to record on a quiet machine
 
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=20	1.206e+07	1.199e+07 1.200e+07 1.201e+07 1.201e+07 1.202e+07 1.202e+07 1.203e+07 1.204e+07 1.204e+07 1.205e+07 1.206e+07 1.206e+07 1.207e+07 1.209e+07 1.210e+07 1.210e+07 1.210e+07 1.211e+07 1.212e+07 1.213e+07
 adam_mlp/kernel_graph-fresh	alloc_words	batch=1	n=20	4.370e+05	4.344e+05 4.345e+05 4.353e+05 4.355e+05 4.355e+05 4.360e+05 4.362e+05 4.364e+05 4.366e+05 4.367e+05 4.373e+05 4.378e+05 4.383e+05 4.384e+05 4.385e+05 4.385e+05 4.386e+05 4.390e+05 4.395e+05 4.396e+05
@@ -220,6 +221,7 @@ search/linearize/r_32_3_2_4_3_400	wall_time	batch=1	n=20	2.202e-02	2.114e-02 2.1
 # ocaml: 5.5.2 · 64-bit · release
 # pending: wall_time of lanes/heun-64, to record on a quiet machine
 # pending: wall_time of every x86/ row, to record on a quiet machine
+# pending: wall_time of host/binary_search, to record on a quiet machine
 
 adam_mlp/codegen	wall_time	batch=1	n=20	5.167e-02	4.860e-02 4.884e-02 4.977e-02 4.981e-02 5.027e-02 5.062e-02 5.075e-02 5.085e-02 5.087e-02 5.153e-02 5.181e-02 5.237e-02 5.271e-02 5.303e-02 5.408e-02 5.546e-02 5.603e-02 5.698e-02 6.133e-02 6.993e-02
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=20	1.294e+07	1.284e+07 1.287e+07 1.289e+07 1.292e+07 1.292e+07 1.293e+07 1.293e+07 1.293e+07 1.293e+07 1.294e+07 1.294e+07 1.294e+07 1.294e+07 1.294e+07 1.295e+07 1.295e+07 1.295e+07 1.296e+07 1.296e+07 1.297e+07

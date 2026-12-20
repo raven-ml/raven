@@ -174,6 +174,7 @@ module Make () : S = struct
   let xor_imm = arith_imm "xor" 6
   let cmp = arith ~tied:false ~widths "cmp" 7
   let cmp_imm = arith_imm ~tied:false ~widths "cmp" 7
+  let test = legacy "test" 0x85 [ R (32, Rm); R (32, Reg) ]
 
   let imul =
     family words (fun w ->
@@ -237,7 +238,7 @@ module Make () : S = struct
     | L -> ("l", 0xc)
     | Ge -> ("ge", 0xd)
 
-  let set =
+  let setcc =
     family [ B; E; Ne; L ] (fun c ->
         let name, code = condition c in
         legacy ("set" ^ name) (0x0f90 + code) [ R (8, Rm) ])
@@ -563,10 +564,11 @@ module Make () : S = struct
         [ mov_imm32; mov_imm64; movabs; lea; movsxd ];
         all [ movsx ];
         all [ add; or_; and_; sub; xor; cmp ];
+        [ test ];
         all [ add_imm; or_imm; and_imm; sub_imm; xor_imm; cmp_imm ];
         all [ imul; imul_imm; neg; div; idiv ];
         all [ shl_imm; shr_imm; sar_imm; shlx; sarx; shrx; rorx ];
-        all [ set; jump ];
+        all [ setcc; jump ];
         all [ cmov ];
         [ call; ret; vzeroupper ];
         all [ vload; vstore; vmov_of_gpr; gpr_of_vmov ];
@@ -866,8 +868,8 @@ module Make () : S = struct
   (* Registers
 
      An integer or a boolean alone is in a general register, whose bits above
-     the value's own are unspecified; a boolean's own are a byte, 0 or 1. Any
-     other value is in a vector register, from its first element on, the rest
+     the value's own are unspecified; a boolean's own are 32, 0 or 1. Any other
+     value is in a vector register, from its first element on, the rest
      unspecified. Lanes of booleans are masks there: all ones or all zeros, as
      wide as what they were computed from ([mask_width]). A reader of another
      width converts them ([mask]). *)
@@ -1381,6 +1383,14 @@ module Make () : S = struct
     let operand k = vector n (nth u k) in
     ins Dtype.Bool row [ operand 0; operand 1; imm predicate ]
 
+  (* The comparison [u] of integers, as 32 bits. *)
+  let widened u =
+    let wide x =
+      if Ops.is_literal x then Ops.cconst Int32 (Ops.vmin x :> Dtype.const)
+      else Ops.cast x Int32
+    in
+    Ops.alu (wide (nth u 0)) (Ops.op u) [ wide (nth u 1) ]
+
   (* The booleans [u] as masks of [w] bits in [n] lanes. *)
   let rec mask n w u =
     if lanes u > 1 then resized n (mask_width u) w u
@@ -1391,12 +1401,15 @@ module Make () : S = struct
           let one =
             if from_floats u then resized 1 (mask_width u) w u
             else if
-              compares u && (not (is_bool (nth u 0))) && bits (compared u) >= 32
-            then resized 1 (mask_width u) w (compared_lanes u)
+              compares u
+              && (not (is_bool (nth u 0)))
+              && (w <= 32 || bits (compared u) >= 32)
+            then
+              let u = if bits (compared u) < 32 then widened u else u in
+              resized 1 (mask_width u) w (compared_lanes u)
             else
-              let x = ins Dtype.Bool (of_width 8 movzx) [ u ] in
               let w = max 32 w in
-              moved Dtype.Bool w (ins Dtype.Bool (of_width w neg) [ x ])
+              moved Dtype.Bool w (ins Dtype.Bool (of_width w neg) [ general u ])
           in
           repeat Dtype.Bool w n one
 
@@ -1495,6 +1508,8 @@ module Make () : S = struct
         | _ -> Ne
       in
       (compare (bits dt) (nth c 0) (nth c 1), condition)
+    else if is Op.And c then
+      (ins Dtype.Void test [ general (nth c 0); general (nth c 1) ], Ne)
     else (compare 8 c zero, Ne)
 
   (* Where [c] holds, [a], and [b] elsewhere, in general registers of [w] bits.
@@ -1582,9 +1597,12 @@ module Make () : S = struct
         if signed dt then shift sar_imm sarx else shift shr_imm shrx
     | Op.Truncdiv when bits dt = w -> Some (quotient u)
     | Op.Where -> Some (select_general dt w (a ()) (b ()) (nth u 2))
+    | Op.Cmpne when is_bool (a ()) -> arithmetic xor xor_imm
+    | Op.Cmpeq when is_bool (a ()) && literal (b ()) = Some 0L ->
+        Some (ins dt (of_width w xor_imm) [ general (a ()); imm 1 ])
     | o when Op.Set.mem o Op.Set.comparison ->
         let compare, condition = flags u in
-        Some (ins dt (of_width condition set) [ compare ])
+        Some (ins dt (of_width condition setcc) [ compare ])
     | _ -> None
 
   (* The products of [n] lanes of 64 bits, from those of their halves: the
@@ -1715,8 +1733,7 @@ module Make () : S = struct
     | Bool, _ when in_vector u ->
         let one = Option.get (literal (Ops.cconst dt (`Int Bigint.one))) in
         row b vpand [ mask n w x; constant dt w n one ]
-    | Bool, _ when from_floats x -> Some (general x)
-    | Bool, _ -> row 8 movzx [ general x ]
+    | Bool, _ -> Some (general x)
     | _ when is_float dx && is_float dt -> (
         let x = vector n x in
         match (wx, w) with
@@ -1751,6 +1768,7 @@ module Make () : S = struct
         Some
           (ins dt (if signed dx then movsxd else of_width 32 mov) [ general x ])
     | _ when signed dx -> row (word dt, wx) movsx [ general x ]
+    | _ when is_loaded x -> Some (general x)
     | _ -> row wx movzx [ general x ]
 
   (* A value of the same bits, which stays where it is unless one type is a
@@ -1760,6 +1778,7 @@ module Make () : S = struct
     let w = max 32 (lanes x * bits (dtype x)) in
     match (in_vector x, in_vector u) with
     | true, true -> vector 1 x
+    | false, false when is_bool u -> ins dt (of_width 8 movzx) [ general x ]
     | false, false -> general x
     | false, true -> moved dt w (general x)
     | true, false -> ins dt (of_width w gpr_of_vmov) [ vector 1 x ]
@@ -1930,7 +1949,9 @@ module Make () : S = struct
       is_read_in_place =
         (fun u ->
           match row_of u with
-          | Some row -> row.mnemonic = "cmp" || row.operands = [ Target ]
+          | Some row ->
+              List.mem row.mnemonic [ "cmp"; "test" ]
+              || row.operands = [ Target ]
           | None -> false);
       reserve;
       in_frame;
@@ -1943,6 +1964,19 @@ module Make () : S = struct
       back = jump_if L;
       move;
     }
+
+  let is_set u =
+    match row_of u with
+    | Some row -> List.exists (fun (_, set) -> set == row) setcc
+    | None -> false
+
+  (* [setcc] writes a byte of a register and waits for whoever wrote the rest,
+     the trip before in a loop: the register is cleared first. The compare,
+     which may read it, is a line above, and [mov] sets no flag. *)
+  let after_allocation u =
+    if is_set u then
+      Some (u, [ ins ~regs:[ Isa.rdef u ] Dtype.Uint32 mov_imm32 [ zero ]; u ])
+    else Lines.after_allocation set u
 
   (* The frame
 
@@ -2067,7 +2101,7 @@ module Make () : S = struct
       fill;
       from_slot;
       insert_linearized = framed;
-      post_regalloc_matcher = Lines.(each (fun _ -> after_allocation set));
+      post_regalloc_matcher = Lines.each (fun _ -> after_allocation);
       asm =
         (fun _ lines ->
           assemble (listing (Ops.src lines))

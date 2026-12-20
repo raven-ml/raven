@@ -52,6 +52,8 @@
 ; them, select_zero a float32 selection of zero over 4M elements, select_mask
 ; one of two arrays of 4096 float32 elements by a stored mask,
 ; multiply_add_1027 a product plus an array, whose length no vector divides,
+; binary_search rune's search of 60 segments of sorted int64 values for 8
+; positions each,
 ; normal_f64 rune's float64 normal sampler of 1024 values (its compile bench's
 ; rng/normal-f64), and the Heuristic suite's gpt_oss_kv and vecmat_1000,
 ; products of 512 and 1000 outputs, which take lanes, and matvec_tall, 8
@@ -78,6 +80,7 @@
    select_zero.graph
    select_mask.graph
    multiply_add_1027.graph
+   binary_search.graph
    normal_f64.graph
    ../test/codegen/opt/heuristic/gpt_oss_kv.golden
    (glob_files ../test/codegen/opt/heuristic/gpt_oss_kv.tolk)

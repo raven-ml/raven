@@ -11877,6 +11877,20 @@ follows it, a shrink of several axes included, which neither proves per axis.
   Symbolic suite's `random_expressions.tolk`; the Codegen suite's
   `dependent_loop_bound_clang.tolk`.
 
+## D580. An x86-64 boolean is 0 or 1 in its whole register
+
+- **tinygrad:** `renderer/x86.py` `isel_matcher`, whose `SETcc` writes the low
+  byte of a register, and whose readers compare that byte or extend it.
+- **tolk:** `X86.renderer`.
+- **Differs:** the register is cleared before `setcc`. A boolean is then an
+  integer and a mask without `movzx`, its negation is `xor` by 1, and the
+  conjunction of two is tested by `test`.
+- **Reason:** (d): `setcc` waits for whoever wrote the rest of the register, so a
+  loop's trips waited for each other where nothing in the kernel makes them.
+  `x86/binary_search` in `bench/bench_tolk.ml` measures it.
+- **Pinned by:** the Selection suite, `an operation is what the interpreter
+  computes` and the kernels named `… between bounds`.
+
 ## D600. arm64's instructions are tolk's own
 
 - **tinygrad:** none: its one host instruction set is `renderer/x86.py`'s, and
