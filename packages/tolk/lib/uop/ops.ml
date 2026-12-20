@@ -2511,6 +2511,12 @@ let float_bounds op dt (s0_min, s0_max) (s1_min, s1_max) =
       if fits lo && fits hi then Some (`Float lo, `Float hi) else None
   | _ -> None
 
+(* Whether a bitcast between the two types is an integer's cast: it keeps the
+   values both types hold. *)
+let wraps src dt =
+  let sized t = Dtype.mem t Dtype.ints in
+  sized src && sized dt && Dtype.itemsize src = Dtype.itemsize dt
+
 (* Rounding is monotone, so a cast maps bounds to bounds: toward zero into an
    integer, to nearest into a float, which for a weak float is a double, as its
    value is ({!Dtype.const}). An integer keeps its value in an integer type,
@@ -2739,6 +2745,7 @@ and node_bounds u =
   | Op.Neg, _ when Dtype.is_float dt ->
       let lo, hi = bounds (src0 ()) in
       (Value.( ~- ) hi, Value.( ~- ) lo)
+  | Op.Bitcast, _ when wraps (src0 ()).dtype dt -> min_max (src0 ())
   | Op.Cast, _ -> (
       let x = src0 () in
       match cast_bounds x.dtype dt (min_max x) with

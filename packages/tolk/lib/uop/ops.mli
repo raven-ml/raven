@@ -726,21 +726,21 @@ val vmax : t -> Dtype.value
     above [vmax u].
 
     Bounds follow interval arithmetic through the integer operations, the
-    less-than and equality comparisons, selections, casts and the ungated loads
-    from constant tables whose coordinates are all valid; a pad, and a read at a
-    masked coordinate, take in [0]; elsewhere they are the bounds of [u]'s type.
-    A constant is its own bounds, but a NaN, which no bounds hold, and
-    [`Invalid], which has no value, have their type's. A stack's bounds span its
-    elements'. A number reads a boolean as [0] or [1], so a numeric stack or
-    selection with an [`Invalid] element, a boolean, spans [0] and [1] too. A
-    committed integer wraps at its width, and so does a weak integer operand of
-    an operation on one ({!operand_bounds}): an interval that leaves its type is
-    one value wrapped, or the type's bounds. A table holding a NaN has its
-    type's bounds. A selection by an integer comparison [a < b] bounds a branch
-    that is [a]'s value plus a constant, neither sum wrapping, on that branch's
-    side of [b]: [where (x < 3) x (x - 3)] over [x] in [[0, 5]] is in
-    [[0, 2]]. A comparison of floats is never bounded to [true]: a NaN
-    compares false.
+    less-than and equality comparisons, selections, casts, bitcasts between
+    integers of one size and the ungated loads from constant tables whose
+    coordinates are all valid; a pad, and a read at a masked coordinate, take in
+    [0]; elsewhere they are the bounds of [u]'s type. A constant is its own
+    bounds, but a NaN, which no bounds hold, and [`Invalid], which has no value,
+    have their type's. A stack's bounds span its elements'. A number reads a
+    boolean as [0] or [1], so a numeric stack or selection with an [`Invalid]
+    element, a boolean, spans [0] and [1] too. A committed integer wraps at its
+    width, and so does a weak integer operand of an operation on one
+    ({!operand_bounds}): an interval that leaves its type is one value wrapped,
+    or the type's bounds. A table holding a NaN has its type's bounds. A
+    selection by an integer comparison [a < b] bounds a branch that is [a]'s
+    value plus a constant, neither sum wrapping, on that branch's side of [b]:
+    [where (x < 3) x (x - 3)] over [x] in [[0, 5]] is in [[0, 2]]. A comparison
+    of floats is never bounded to [true]: a NaN compares false.
 
     A sum, difference or product of committed floats with finite bounds has
     bounds that hold every rounded result and lie within the exact interval of

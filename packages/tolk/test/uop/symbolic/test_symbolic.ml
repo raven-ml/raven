@@ -170,6 +170,21 @@ let given_valid =
           (* b is at most 8, so a < b bounds a by 7. *)
           equal uop (Ops.int 0)
             (Symbolic.uop_given_valid Ops.O.(a < b) Ops.O.(a // int 8)));
+      test "assumes a signed integer from 0 where its unsigned bits are below"
+        (fun () ->
+          let x =
+            Ops.variable ~dtype:Int32 "x"
+              (`Int (Bigint.of_int (-99)))
+              (`Int (Bigint.of_int 99))
+          in
+          let k n = Shape.const_like x (`Int (Bigint.of_int n)) in
+          let below n = Ops.lt (Ops.bitcast x Uint32) (Ops.int n) in
+          equal uop x
+            (Symbolic.uop_given_valid (below 9) (Ops.alu x Max [ k 0 ]));
+          (* Below 2^32 - 16, the bits of -20 are too. *)
+          let clamped = Ops.alu x Max [ k 0 ] in
+          equal uop clamped
+            (Symbolic.uop_given_valid (below 0xffff_fff0) clamped));
       test "assumes two clauses on one expression together" (fun () ->
           equal uop (Ops.int 1)
             (Symbolic.uop_given_valid

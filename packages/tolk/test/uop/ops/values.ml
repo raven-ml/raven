@@ -468,6 +468,17 @@ let bounds_group =
             && compare_value hi (Dtype.max src) <= 0
             && compare_value hi (Dtype.max dst) <= 0);
           bounds_hold (Ops.bitcast (variable src lo hi "x") dst) v);
+      cases
+        "are those of the integer a bitcast reads, where both types hold them"
+        ~id:(fun (src, dst, _) ->
+          Format.asprintf "%a to %a" Dtype.pp src Dtype.pp dst)
+        [
+          (Dtype.Int64, Dtype.Uint64, (i 0, i 31));
+          (Dtype.Uint32, Dtype.Int32, (i 3, i 100));
+          (Dtype.Int8, Dtype.Uint8, (i 0, i 127));
+        ]
+        (fun (src, dst, (lo, hi)) ->
+          check_bounds (Ops.bitcast (variable src lo hi "x") dst) (lo, hi));
       prop
         "of a float sum, difference, product or selection hold every value it \
          rounds to, within the interval ops.mli states"

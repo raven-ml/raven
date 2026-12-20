@@ -12049,6 +12049,24 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **Pinned by:** the X86, Arm64 and Riscv64 selection suites, `a vector holds
   lanes a store writes at consecutive addresses`.
 
+## D574. A bitcast between integers of one size has its source's bounds
+
+- **tinygrad:** `uop/ops.py` `_min_max`, which gives each bitcast its type's
+  bounds, and `uop/symbolic.py` `parse_valid`, by which `bitcast x < c` bounds
+  the bitcast alone.
+- **tolk:** `Ops.vmin` and `Ops.vmax`; `Symbolic.uop_given_valid`.
+- **Differs:** the bounds of a bitcast between integers of one size are its
+  source's where its type holds them, and an unsigned bitcast of a signed integer
+  below a constant that the signed type holds bounds the integer from 0 too.
+- **Reason:** (d): a masked read of `nx` compares a position's bits as an
+  unsigned integer to the size, and clamps the position. The clamp was kept under
+  the mask, two comparisons and two selections a lane, which Clang dropped.
+  `x86/masked_take` in `bench/bench_tolk.ml` measures it: 1.5 times as long with
+  the clamp.
+- **Pinned by:** the Ops suite, `are those of the integer a bitcast reads, where
+  both types hold them`; the Symbolic suite, `assumes a signed integer from 0
+  where its unsigned bits are below`; the goldens whose `.tolk` names D574.
+
 ## D579. A bound in a loop of no trips is within any axis
 
 - **tinygrad:** `uop/ops.py` `UOp._shape`, which raises for a `SHRINK` whose

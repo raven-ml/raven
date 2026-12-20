@@ -21,12 +21,14 @@ val uop_given_valid : ?try_simplex:bool -> Ops.t -> Ops.t -> Ops.t
     [valid] that bounds an integer expression [e], [e < x] or [not (e < x)] for
     any integer [x], read at its bounds, and [c < e] or [not (c < e)] for a
     constant [c], is assumed by replacing [e] with a variable of those bounds.
-    With [try_simplex] (default [true]), a clause stating that a sum, which does
-    not wrap, of irreducible terms other than constants is at least [1] also
-    tries each term at least [1] in turn, and keeps the result they all agree
-    on. A loop's range stays as it is, its bound included: assumed inside the
-    bound, a clause would make another loop. The result has [u]'s values
-    wherever [valid] holds. *)
+    Where [e] is a signed integer's bits as an unsigned one's and [x] a signed
+    value, the signed integer is replaced by a variable from [0] too. With
+    [try_simplex] (default [true]), a clause stating that a sum, which does not
+    wrap, of irreducible terms other than constants is at least [1] also tries
+    each term at least [1] in turn, and keeps the result they all agree on. A
+    loop's range stays as it is, its bound included: assumed inside the bound, a
+    clause would make another loop. The result has [u]'s values wherever [valid]
+    holds. *)
 
 val simplify_valid : Ops.t -> Ops.t option
 (** [simplify_valid valid] is the conjunction [valid] with each clause

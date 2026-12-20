@@ -36,23 +36,35 @@ let parse_valid v =
           Some (b, if neg then `Le c else `Ge (Bigint.succ c))
       | `Invalid -> None
 
+(* What the clause [v] states of integers: its {!parse_valid}, and where it
+   bounds the bits of a signed integer as an unsigned one's by [c], a signed
+   one's value too, that the integer lies from 0 to [c]. *)
+let stated v =
+  match parse_valid v with
+  | None -> []
+  | Some ((e, `Le c) as bound) when op e = Op.Bitcast ->
+      let x = nth e 0 in
+      let signed =
+        Dtype.is_int (dtype x) && not (Dtype.is_unsigned (dtype x))
+      in
+      if signed && Dtype.is_unsigned (dtype e) && exact (dtype x) [ `Int c ]
+      then [ bound; (x, `Ge Bigint.zero); (x, `Le c) ]
+      else [ bound ]
+  | Some bound -> [ bound ]
+
 (* Each expression the clauses of [valid] bound, in order of first appearance,
    with the least and greatest values they state, the last clause of each side
    holding. *)
 let clause_bounds valid =
-  let add bounds clause =
-    match parse_valid clause with
-    | None -> bounds
-    | Some (e, side) -> (
-        let set (lo, hi) =
-          match side with `Le c -> (lo, Some c) | `Ge c -> (Some c, hi)
-        in
-        match List.assq_opt e bounds with
-        | None -> bounds @ [ (e, set (None, None)) ]
-        | Some _ ->
-            List.map (fun (k, b) -> (k, if k == e then set b else b)) bounds)
+  let add bounds (e, side) =
+    let set (lo, hi) =
+      match side with `Le c -> (lo, Some c) | `Ge c -> (Some c, hi)
+    in
+    match List.assq_opt e bounds with
+    | None -> bounds @ [ (e, set (None, None)) ]
+    | Some _ -> List.map (fun (k, b) -> (k, if k == e then set b else b)) bounds
   in
-  List.fold_left add [] (split_uop valid Op.And)
+  List.fold_left add [] (List.concat_map stated (split_uop valid Op.And))
 
 let fake i e lo hi = variable ~dtype:(dtype e) ("fake" ^ string_of_int i) lo hi
 
