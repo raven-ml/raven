@@ -705,20 +705,23 @@ let nested b f =
    us, about twice that cost. Its bench rows split at 2^17 operations gained
    less than at 2^16; at 2^15 some gained more and one ran slower than at
    2^18, so 2^16 is the smallest at which none lost. *)
-let compute_work = 1 lsl 16
+let block_work = 1 lsl 16
 
 (* Bytes cost a core less than operations, and less surely: it moves 14 a
-   nanosecond from memory and past 100 in its caches. On 10 threads of the
-   same CPU, bench rows whose kernels move 1 MiB lying in the caches ran
-   fastest with those in 4 to 8 blocks, where 2^18 gives 4, and 1.2 to 1.4
-   times as long in the 16 that 2^16 would. *)
-let memory_work = 1 lsl 18
+   nanosecond from memory and past 100 in its caches. On 10 threads of the same
+   CPU, bench rows whose kernels move 1 MiB lying in the caches ran fastest with
+   those in 4 to 8 blocks, where 2^18 a block gives 4, and 1.2 to 1.4 times as
+   long in the 16 that 2^16 would. So 4 weigh as one operation. *)
+let operation_bytes = 4
+
+(* The work of a launch of [ops] operations and [bytes] bytes moved, in
+   operations. *)
+let work ~ops ~bytes = max ops (bytes / operation_bytes)
 
 (* The blocks a split launch of [extent] iterations, [ops] operations and
    [bytes] bytes moved runs in, and the iterations of each but the last. *)
 let blocks ~extent ~ops ~bytes =
-  let n = max (ops / compute_work) (bytes / memory_work) in
-  let n = max 1 (min extent n) in
+  let n = max 1 (min extent (work ~ops ~bytes / block_work)) in
   (n, max 1 (((extent - 1) / n) + 1))
 
 let le bytes at width v =
@@ -889,16 +892,16 @@ let label b name prg =
   in
   if k = 0 then name else name ^ "n" ^ string_of_int k
 
-(* The launch of the compiled program [prg] that [call] makes on [d]. *)
-let launch b call prg d =
+(* The launch of the compiled program [prg] that [call] makes on [d], as a part
+   of the pending submission [p] of [d]. *)
+let launch b p call prg d : Rig_program.launch =
   let info = program_info prg and k = kernel_of prg in
   let kname = label b (Ops.function_name k) prg in
   let kind = (target d).device in
   if kind <> info.target.device then
     fail b.fn "%s runs no %s program" (Rig.name d) info.target.device;
   let host = kind = "CPU" in
-  let dev = device_index b d in
-  let image = image b dev (binary prg) in
+  let image = image b p.on (binary prg) in
   let slot_of p = match Ops.arg p with Ops.Param p -> p.slot | _ -> -1 in
   (* Its parameters, in slot order, the order the program takes them, as
      parameters or packed into its bytes: a pointer to each buffer and each
@@ -919,7 +922,6 @@ let launch b call prg d =
   in
   let params = Bytes.make (Helpers.round_up size align) '\000' in
   let scalars = ref [] in
-  let p = pending b dev in
   let refs =
     List.concat
       (List.map2
@@ -968,19 +970,56 @@ let launch b call prg d =
   in
   let estimates = Hcq2.estimate_uop call in
   b.kernels <- { device = d; name = kname; call; estimates } :: b.kernels;
-  add_part b p
-    (Launch
-       {
-         image;
-         name = Codegen.symbol;
-         label = kname;
-         params = Bytes.to_string params;
-         scalars = Iarray.of_list !scalars;
-         refs = Iarray.of_list refs;
-         groups;
-         threads;
-         shared = fixed 0;
-       })
+  {
+    image;
+    name = Codegen.symbol;
+    label = kname;
+    params = Bytes.to_string params;
+    scalars = Iarray.of_list !scalars;
+    refs = Iarray.of_list refs;
+    groups;
+    threads;
+    shared = fixed 0;
+  }
+
+(* The members of a launch, each the call of a program, on [d]. Those whose grid
+   and work are known run at once, on a thread for each block that their work
+   together fills. One whose work only a run knows then runs in turn, on as many
+   threads as its own blocks take. Under [b.separate] all run in turn, each
+   timed alone. *)
+let members b calls d =
+  let on = device_index b d in
+  let launch p c = launch b p c (Ops.body c) d in
+  let in_turn c =
+    let p = pending b on in
+    add_part b p (Launch (launch p c))
+  in
+  if b.separate then List.iter in_turn calls
+  else
+    let p = pending b on in
+    let member c =
+      let l = launch p c in
+      match (l.groups, Hcq2.estimate_uop c) with
+      | ( ({ terms = [||]; add = groups }, _, _),
+          { ops = Int ops; mem = Int bytes; _ } ) ->
+          Either.Left (work ~ops ~bytes, groups, l)
+      | _ -> Right l
+    in
+    let known, others = List.partition_map member calls in
+    let total = List.fold_left (fun n (w, _, _) -> n + w) 0 known in
+    (* A thread takes the last groups one by one, so those of most work come
+       last ({!Rig.Submission.at_once}). *)
+    let by_group (w, n, _) (w', n', _) = Int.compare (w / n) (w' / n') in
+    let launches =
+      List.map (fun (_, _, l) -> l) (List.stable_sort by_group known)
+    in
+    add_part b p
+      (At_once
+         {
+           workers = max 1 (total / block_work);
+           launches = Iarray.of_list launches;
+         });
+    List.iter (fun l -> add_part b p (Launch l)) others
 
 (* Copies *)
 
@@ -1076,11 +1115,15 @@ and call b e =
           note_param b p.slot (b.named (name base)) (bytes base)
       | _ -> ())
     (Hcq2.get_call_arg_uops c);
+  let device () = b.named (name (List.hd (Hcq2.get_call_arg_uops c))) in
   match Ops.op prg with
   | Op.Store -> copy b c
   | Op.Program ->
-      let first = List.hd (Hcq2.get_call_arg_uops c) in
-      launch b c prg (b.named (name first))
+      let d = device () in
+      let p = pending b (device_index b d) in
+      add_part b p (Launch (launch b p c prg d))
+  | Op.Sink when Shape.is_launch prg ->
+      members b (Shape.launch_members c) (device ())
   | o -> fail b.fn "%s is no call to run" (Format.asprintf "%a" Op.pp o)
 
 (* Linked schedules *)
@@ -1245,12 +1288,15 @@ let is_loop : Rig_program.step -> bool = function
 (* For each step that [b] assembled, in step order, a [Submit] step's device
    and the names of the kernels it launches. *)
 let launches (b : builder) =
-  let names parts =
-    Iarray.fold_right
-      (fun (p : Rig_program.part) names ->
-        match p with Launch { label; _ } -> label :: names | _ -> names)
-      parts []
+  let labels : Rig_program.part -> string list = function
+    | Launch { label; _ } -> [ label ]
+    | At_once { launches; _ } ->
+        List.map
+          (fun (l : Rig_program.launch) -> l.label)
+          (Iarray.to_list launches)
+    | Words _ | Copy _ -> []
   in
+  let names parts = List.concat_map labels (Iarray.to_list parts) in
   let step : Rig_program.step -> _ = function
     | Submit { device; parts; _ } ->
         Some (Dynarray.get b.rigs device, names parts)

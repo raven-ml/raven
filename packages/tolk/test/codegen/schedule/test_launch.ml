@@ -1300,6 +1300,9 @@ let in_pairs = List.init 8 (fun _ -> 2)
    two members. *)
 let limits =
   [
+    ( "one kernel a program, whose launch stays whole",
+      (fun () -> split ~launch_members:1 Elementwise),
+      [ 16 ] );
     ( "at most 2 members",
       (fun () -> split ~launch_members:2 Elementwise),
       in_pairs );

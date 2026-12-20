@@ -360,7 +360,8 @@ type t = private {
       (** The most members a launch's program holds ({!Shape.launch}): a launch
           calls each member on its own, and past this count it runs no faster or
           the target's compiler takes longer for each member. A larger launch
-          runs as several. *)
+          runs as several. Where it is [1] a program holds one kernel, and a
+          launch stays whole, each member the call of its own program. *)
   launch_args : int;
       (** The most arguments a launch passes: on CUDA, the 4 KiB of parameters a
           kernel takes, 512 of 8 bytes. A launch of more runs as several. *)

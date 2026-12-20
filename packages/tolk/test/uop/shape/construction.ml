@@ -1228,6 +1228,9 @@ let calls =
 
 (* Launches *)
 
+(* The call [c] of [body]. *)
+let with_body c body = Ops.replace c ~src:(body :: List.tl (Ops.src c))
+
 let launches =
   let kernel = Ops.kernel_info () in
   let a = Ops.new_buffer ~slot:1 cpu 4 Float32
@@ -1249,6 +1252,17 @@ let launches =
                  Ops.sink ~kernel [];
                  Ops.sink [];
                ]));
+      test "is_launch holds where members call programs" (fun () ->
+          let l = Shape.launch members in
+          let compiled m = with_body m (Ops.v Program) in
+          let sink = Ops.body l in
+          let programs =
+            Ops.replace sink ~src:(List.map compiled (Ops.src sink))
+          in
+          equal uops [ programs ] (holding Shape.is_launch [ programs ]);
+          equal uops
+            (List.map compiled members)
+            (Shape.launch_members (with_body l programs)));
       test "launch_members of a launch are its calls" (fun () ->
           equal uops members (Shape.launch_members (Shape.launch members)));
       test "launch's arguments are its calls', each once" (fun () ->

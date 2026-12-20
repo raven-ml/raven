@@ -3425,15 +3425,19 @@ let reads_storage_written c i =
 let is_kernel_sink u =
   op u = Op.Sink && match arg u with Kernel _ -> true | _ -> false
 
-let is_kernel_call ~precompile c =
+let is_call ~precompile c =
   op c = Op.Call
-  && is_kernel_sink (nth c 0)
   && match arg c with Call i -> i.precompile = precompile | _ -> false
 
+let is_kernel_call ~precompile c =
+  is_call ~precompile c && is_kernel_sink (nth c 0)
+
 let is_launch u =
-  is_kernel_sink u
-  && src u <> []
-  && List.for_all (is_kernel_call ~precompile:true) (src u)
+  let member c =
+    is_call ~precompile:true c
+    && (is_kernel_sink (nth c 0) || op (nth c 0) = Op.Program)
+  in
+  is_kernel_sink u && src u <> [] && List.for_all member (src u)
 
 (* The launch's parameters are its calls' arguments, each once, storage first:
    members then read one parameter where they share storage. *)

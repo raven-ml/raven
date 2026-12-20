@@ -73,13 +73,16 @@
    error.
 
    [launch] runs assemblies whose pieces' stores, of one state, run as one
-   launch, on the host and on the first CUDA GPU: 64 alike pieces of 64 rows
-   of [2^x], and 16 products of a [64; 1024] matrix and a vector, each piece
-   a reduce. [launch/cuda/compile-256] runs NVRTC, past its cache, on the
-   source of the program that 256 alike such pieces run as, alike launches
-   of CUDA's most members. [launch/lower-256] lowers, for the host, the launch of 256
-   alike pieces up to its instructions, the compile work that grows with the
-   pieces. *)
+   launch, on the host and on the first CUDA GPU: 64 alike pieces of 64 rows of
+   [2^x], and 16 products of a [64; 1024] matrix and a vector, each piece a
+   reduce. [launch/instructions] runs them on the host as tolk's own machine
+   code, whose programs hold one piece each, and a product of a [128; 8192]
+   matrix before 1600 pieces of 64 elements, which takes 1.6 times as long on 14
+   cores where the launch runs the product first. [launch/cuda/compile-256] runs
+   NVRTC, past its cache, on the source of the program that 256 alike such
+   pieces run as, alike launches of CUDA's most members. [launch/lower-256]
+   lowers, for the host, the launch of 256 alike pieces up to its instructions,
+   the compile work that grows with the pieces. *)
 
 open Tolk
 
@@ -639,6 +642,25 @@ let assembly d ~n ~width ~k =
   Ops.sink
     [ Ops.after out (List.init n (fun i -> Ops.store (region i) (piece ()))) ]
 
+(* The product of a [128; 8192] matrix and a vector, then [n] pieces of [2^x]
+   over 64 elements of one buffer, assembled into one buffer of [d]. *)
+let uneven d ~n =
+  let out = Ops.new_buffer ~slot:0 d (128 + (64 * n)) Float32 in
+  let x = Ops.new_buffer ~slot:1 d (64 * n) Float32 in
+  let a = Shape.reshape (Ops.new_buffer ~slot:2 d (1 lsl 20) Float32) in
+  let v = Shape.reshape (Ops.new_buffer ~slot:3 d 8192 Float32) in
+  let a = a [ Int 128; Int 8192 ] in
+  let v = Shape.expand (v [ Int 1; Int 8192 ]) [ Int 128; Int 8192 ] in
+  let product = Shape.reshape (Shape.rop Ops.O.(a * v) Add [ 1 ]) [ Int 128 ] in
+  let run b first size =
+    Shape.shrink b [ Some (Int first, Int (first + size)) ]
+  in
+  let piece i =
+    Ops.store (run out (128 + (64 * i)) 64) (Ops.exp2 (run x (64 * i) 64))
+  in
+  let stores = Ops.store (run out 0 128) product :: List.init n piece in
+  Ops.sink [ Ops.after out stores ]
+
 (* A run of [big]'s schedule on [d], linked over buffers of the values [element]
    gives, which returns once its writes are done. *)
 let scheduled ?(element = element) d big =
@@ -674,6 +696,28 @@ let launch_rows d =
         row
         (fun run -> run ()))
     launch_cases
+
+(* The launches on the host as tolk's own machine code, where tolk writes its
+   instructions. *)
+let launch_instructions () =
+  let in_instructions f =
+    Setting.context [ B (Setting.machine_code, true) ] f
+  in
+  let row name big =
+    Thumper.bench_with_setup name
+      ~setup:(fun () -> in_instructions (fun () -> scheduled Rig.host (big ())))
+      (fun run -> run ())
+  in
+  let written () = Device.renderer (Tolk_engine.target Rig.host) in
+  match in_instructions written with
+  | exception Device.Uncomputable _ -> []
+  | Error _ -> []
+  | Ok _ ->
+      List.map
+        (fun (name, (n, width, k)) ->
+          row name (fun () -> assembly "LAUNCH" ~n ~width ~k))
+        launch_cases
+      @ [ row "product-before-1600" (fun () -> uneven "LAUNCH" ~n:1600) ]
 
 (* The launch of 256 alike pieces lowered for the host: its members' work
    and the launch's own grow with the pieces, the cost of a first compile
@@ -730,6 +774,7 @@ let launch device =
   Thumper.group "launch"
     [
       Thumper.group "host" (launch_rows (fun () -> Rig.host));
+      Thumper.group "instructions" (launch_instructions ());
       gpu_group device "cuda" (fun open_device ->
           launch_rows open_device @ [ cold_launches open_device ]);
       Thumper.bench_with_setup
