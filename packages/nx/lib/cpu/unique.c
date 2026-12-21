@@ -13,7 +13,7 @@
    Keys find their group in a hash table of linear probing, a slot a word:
    the group's number plus one below ID_BITS, 0 for an empty slot, and above
    it TAG bits of the key's hash, which turn most probes away before they
-   read the group's words. The table doubles past half full. A row of the
+   read the group's words. The table doubles past a quarter full. A row of the
    previous row's key, as in keys sorted or in runs, takes its group with
    neither. Keys of at most DIRECT_WORDS words whose columns' spans multiply
    to a small range find their group in a direct table instead, at the
@@ -73,6 +73,12 @@
 #define FIRST_LOG 10
 #define FIRST_ROOM 256
 
+/* A table's slots a group, at least: past half full, a probe takes a
+   second slot on about two rows in five, and mispredicts there; past a
+   quarter, on about one in six (1M rows of 1000 keys: 1.10 ms against
+   0.76, 2026-12-21). */
+#define SPREAD 4
+
 /* Keys of at most DIRECT_WORDS words take a direct table where their
    columns' spans multiply to at most DIRECT_SLOTS values, and to at most
    twice a block's rows past DIRECT_FEW, so that filling the table costs
@@ -87,8 +93,8 @@
 /* Keys are few where no block holds more than one in FEW of its rows past
    FIRST_ROOM: their blocks' groups merge on one thread in less time than
    the blocks take. A partition's rows, when keys are many: its table then
-   takes about 256 KB, and the threads share 256 partitions of a million
-   rows more evenly than 64 (4.9 ms against 5.9, 2026-12-20). */
+   takes at most about 384 KB, and the threads share 256 partitions of a
+   million rows more evenly than 64 (4.9 ms against 5.9, 2026-12-20). */
 #define FEW 16
 #define PART_ROWS 4096
 
@@ -223,8 +229,9 @@ static void drop(groups *g) {
 }
 
 /* A table of [w]-word keys, partitioned by [pre] bits, with room for
-   [keys] keys before it grows; [values] slots of a direct table where above
-   0. Answers -1 where memory runs out. */
+   [keys] keys before its groups grow, its slots growing with them from
+   FIRST_LOG; [values] slots of a direct table where above 0. Answers -1
+   where memory runs out. */
 static int start(groups *g, int w, int pre, int64_t values, int64_t keys) {
   memset(g, 0, sizeof *g);
   g->w = w;
@@ -232,7 +239,6 @@ static int start(groups *g, int w, int pre, int64_t values, int64_t keys) {
   g->cap = INT64_MAX;
   g->log = FIRST_LOG;
   g->room = keys > FIRST_ROOM ? keys : FIRST_ROOM;
-  while (2 * g->room > ((int64_t)1 << g->log) - 1) g->log++;
   g->key = malloc((size_t)(g->room * w) * sizeof *g->key);
   g->hash = malloc((size_t)g->room * sizeof *g->hash);
   g->first = malloc((size_t)g->room * sizeof *g->first);
@@ -311,7 +317,7 @@ static __attribute__((noinline)) int64_t added(groups *g, uint64_t at,
   int64_t q = fresh(g, h, row, first);
   if (q < 0) return q;
   g->slot[at] = h << ID_BITS | (uint64_t)(q + 1);
-  if (2 * g->k > ((int64_t)1 << g->log) - 1 && rehash(g)) return -1;
+  if (SPREAD * g->k > ((int64_t)1 << g->log) - 1 && rehash(g)) return -1;
   return q;
 }
 
