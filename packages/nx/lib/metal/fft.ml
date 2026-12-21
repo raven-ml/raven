@@ -294,8 +294,7 @@ let past_cut line =
   | Bluestein m -> m > bluestein_most
   | Smooth | Rader -> false
 
-(* A line of [n] points, its Bluestein [m] by [bluestein]. *)
-let make ?(bluestein = bluestein) n ~real =
+let make n ~real =
   let how, l1 =
     if smooth n then (Smooth, n)
     else if (not real) && is_prime n && smooth (n - 1) && n - 1 <= most_points
