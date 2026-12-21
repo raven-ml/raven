@@ -390,4 +390,6 @@ no entry; `-u` writes it for a text or graph golden and keeps its numbers. A
 `.tolk` with no `.golden` is an output unmodified tinygrad cannot produce, such
 as a gather tinygrad refuses, and carries no hash. A table's `.tolk` holds the
 whole table; `Golden.cases ~differs` lists which rows differ from the golden,
-and the test fails if the list is not exact.
+and the test fails if the list is not exact. Where most rows differ, a column of
+the `.tolk` names each row's entries, as `entries` of the Heuristic suite's
+`cases.tolk`.

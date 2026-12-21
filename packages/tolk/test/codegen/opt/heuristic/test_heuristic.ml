@@ -11,7 +11,11 @@ module K = Postrange.Scheduler
 
    renderers.tolk keeps its own table: it adds the columns [registers],
    [per_byte_first] and [thread_registers], facts of the host's and the GPUs'
-   heuristics (D89, D187, D503) that upstream's renderers do not have. *)
+   heuristics (D89, D187, D503) that upstream's renderers do not have.
+
+   cases.tolk adds the column [entries]: the entries of DIVERGENCES.md that a
+   row whose optimisations are not tinygrad's differs by, or that its kernel
+   exists by where tinygrad has no such row, else [-]. *)
 
 let renderers =
   List.map
@@ -59,8 +63,8 @@ let case_of_row cell =
 
 let recorded_cases = List.map case_of_row (Golden.rows "cases.golden")
 
-(* The goldens were recorded without colours, by a tinygrad that stages no
-   tensor core's operands. *)
+(* The table was recorded by a tinygrad that stages no tensor core's operands,
+   without colours. *)
 let optimize c =
   Setting.context
     (Setting.B (Setting.no_color, true) :: B (Setting.stage, false) :: c.settings)
@@ -75,28 +79,38 @@ let size r =
 
 (* Choosing *)
 
-(* Each recorded case's optimised kernel is its golden, which states the
-   optimisations applied in its kernel information. *)
-let chosen =
-  group "optimises each recorded case as its golden states"
-    (List.map
-       (fun c -> Golden.graph (c.name ^ ".golden") (fun () -> optimize c))
-       recorded_cases)
-
 (* The optimisations [optimize] records in its kernel's information. *)
 let applied c =
   match Ops.arg (optimize c) with
   | Ops.Kernel info -> info.applied_opts
   | _ -> failf "%s: the optimised sink has no kernel information" c.name
 
-(* The table states each case's optimisations, which choose the rows of the
-   writes law below; a cell left behind by its graph would move a row out of
-   it. *)
+(* The graph that these optimisations make of a kernel is Postrange's to hold:
+   its goldens record each kind of optimisation, and each pair of kinds that a
+   row here applies one after the other. *)
 let table =
   cases "the table's optimisations are the optimised kernel's"
     ~id:(fun c -> c.name)
     recorded_cases
     (fun c -> equal (list Kernel_opts.opt) c.opts (applied c))
+
+let named =
+  let upstream = Hashtbl.create 1024 in
+  List.iter
+    (fun cell -> Hashtbl.add upstream (cell "case") cell)
+    (Golden.upstream_rows "cases.golden");
+  let is_upstream cell =
+    match Hashtbl.find_opt upstream (cell "case") with
+    | None -> false
+    | Some row ->
+        List.for_all
+          (fun column -> String.equal (row column) (cell column))
+          [ "kernel"; "renderer"; "context"; "opts" ]
+  in
+  cases "the table names the entries of each row that is not tinygrad's"
+    ~id:(fun cell -> cell "case")
+    (Golden.rows "cases.golden")
+    (fun cell -> equal bool (is_upstream cell) (cell "entries" = "-"))
 
 let leaves_its_argument =
   let kernels =
@@ -216,18 +230,18 @@ let evaluable c =
        (function Opt.Tc { use_tc = 1; _ } -> true | _ -> false)
        c.opts)
 
-(* Kernels pinned by their goldens alone: their table would take past 0.7 s on
+(* Kernels pinned by the table alone: their writes would take past 0.7 s on
    fudge (2026-11-26). The interpreter takes 200 to 1800 ns a step of a kernel's
-   ranges, and a table evaluates the kernel and each distinct optimised kernel,
+   ranges, and the law evaluates the kernel and each distinct optimised kernel,
    two to four. The first are named with their steps and the seconds one
-   evaluation took, or their table. The rest each close one reduce inside nested
+   evaluation took, or the law did. The rest each close one reduce inside nested
    ranges, so their steps are the product of their ranges, past 2^21: at 200 ns
    a step, two evaluations take past 0.8 s. *)
 let unevaluated =
   [
     ("paired_products", "524288 steps, 0.39 s");
     ("tangent_products", "819200 steps, 0.77 s");
-    ("sum_rows_240", "983040 steps, the table 0.72 s");
+    ("sum_rows_240", "983040 steps, the law 0.72 s");
     ("add_large", "1048576 steps, 0.53 s");
     ("batched_matmul_half", "1048576 steps, 0.63 s");
     ("q8_0_partial", "1048576 steps, 0.48 s");
@@ -238,7 +252,7 @@ let unevaluated =
     ("matmul_half", "2097152 steps, 0.99 s");
     ("scores", "2097152 steps, 0.99 s");
     ("vecmat_long", "2097152 steps, 0.95 s");
-    ("sum_rows_eight", "eight sums of 2^16 values, the table 24 s");
+    ("sum_rows_eight", "eight sums of 2^16 values, the law 24 s");
   ]
   @ List.map
       (fun name -> (name, "past 2^21 iterations"))
@@ -5930,8 +5944,8 @@ let () =
        [
          group "hand_coded_optimizations"
            [
-             chosen;
              table;
+             named;
              leaves_its_argument;
              keeps_kernel_writes;
              empty_range;

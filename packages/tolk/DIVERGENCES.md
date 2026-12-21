@@ -2530,7 +2530,7 @@ Withdrawn: multi-device is out of scope, see README.
   MXFP4 products of few outputs and routed experts, float16, AMD and
   Metal.
 - **Pinned by:** the Heuristic suite: `hand_coded_optimizations ›
-  optimises each recorded case as its golden states`, cases `matvec_*`,
+  the table's optimisations are the optimised kernel's`, cases `matvec_*`,
   `vecmat_*`,
   `gpt_oss_*`, `experts_down_*`, `routed_blocks_*`, `routed_own_*`,
   `routed_shared_*`, `routed_at_bound_*` and `routed_past_bound_*`,
@@ -2675,7 +2675,7 @@ host's accumulators in its vector registers.
   and the 4-row product, a gap D348's panel closes. Files of 32 registers (NEON, AVX-512) take 16 rows
   unmeasured.
 - **Pinned by:** the Heuristic suite: `hand_coded_optimizations ›
-  optimises each recorded case as its golden states`, cases
+  the table's optimisations are the optimised kernel's`, cases
   `routed_*_cpu` and `routed_*_avx2`; `the host's decodes`: the
   decodes of products of 1 to 512 rows on four register files and on a host
   without registers, blocks of 16 to 128 rows on four files, and a larger
@@ -5071,7 +5071,7 @@ kernel by `Rangeify.fix_store_hazard`, as tinygrad's is. rune's
 - **Pinned by:** `Tolk.Heuristic`'s cases, on CUDA: `matmul_half_1024`,
   `matmul_half_512`, `matmul_half_256`, `attention_values` and
   `matmul_half_variable` (a variable counts the workgroups), with the layouts in
-  the suite's `.tolk` files; its `tensor cores › the tensor core's floor ›
+  the suite's `cases.tolk`; its `tensor cores › the tensor core's floor ›
   the splits after a tensor core are those that leave its floor of
   workgroups`, over every recorded core kernel, CDNA's included, with the
   local split's floor of 256 workgroups;
@@ -5574,7 +5574,7 @@ into D183, which holds its rule, its reason and its pins.
   multiple of 32 takes half the lanes of floats, in the registers floats
   fill`, over every recorded kernel and lorenz_simple's, on files of 16 × 16,
   16 × 32, 32 × 16 and 32 × 64; `hand_coded_optimizations ›
-  optimises each recorded case as its golden states`, the `cpu` (16 × 16)
+  the table's optimisations are the optimised kernel's`, the `cpu` (16 × 16)
   and `avx2` (16 × 32) cases; the Cpu_arch suite's `registers › are the
   count and bytes the arch names:` (every case) and the Cstyle suite's `the
   vector registers of a CPU target › are its arch's, whatever Clang is run:`;
@@ -5782,7 +5782,7 @@ into D183, which holds its rule, its reason and its pins.
   `host/select_zero/heuristic` the elementwise kernels, and rune's compile
   bench `trig/sin-nested-8` their compile.
 - **Pinned by:** the Heuristic suite's `hand_coded_optimizations ›
-  optimises each recorded case as its golden states`: the host cases
+  the table's optimisations are the optimised kernel's`: the host cases
   `exp_float`, `exp_double`,
   `add_half`, `add_uchar`, `cast_to_double`, `compare`, `add_24`, `add_17`,
   `wide_tree`, `long_chain` and every host case without a reduce, and
@@ -6662,7 +6662,7 @@ against 2.77).
   `a contraction laid out along its reduce` (`matmul_256_kt_128`
   with its reduce split on CUDA, AMD and sm_75; `matmul_256_kt` and
   `scores`, under 16 trips, and `matmul_256` and `matmul_440` without),
-  with the layouts in the suite's `.tolk` files, and `a kernel's sums keep
+  with the layouts in the suite's `cases.tolk`, and `a kernel's sums keep
   their order whatever units its renderer states`; rune's `test_jit_gpu`
   `a blocked product padded to its threads, plus a bias, is within its
   bound` and `a projection into heads, blocked over their width, is within
@@ -6724,9 +6724,9 @@ against 2.77).
   `linearize`, `render` and `warm` rows of its recorded programs.
 - **Pinned by:** the Heuristic suite's `the host's lanes › on AVX2 a
   recorded host kernel of few outputs takes its lanes` and
-  `hand_coded_optimizations › optimises each recorded case as its golden
-  states`, the `cpu` and `avx2` cases, among them `matvec_tall`, `vecmat_long` and
-  `column_sums`; the tolk bench's `host/gpt_oss_kv/heuristic`,
+  `hand_coded_optimizations › the table's optimisations are the optimised
+  kernel's`, the `cpu` and `avx2` cases, among them `matvec_tall`,
+  `vecmat_long` and `column_sums`; the tolk bench's `host/gpt_oss_kv/heuristic`,
   `host/vecmat_1000/heuristic`, `host/matvec_tall/heuristic` and
   `lorenz/r_32_3_2_4_3_400/heuristic`, their fudge baselines pending the
   scheduled re-record.
@@ -6781,8 +6781,8 @@ against 2.77).
   recorded host kernel's conversions take their lanes` and `› on the host a
   conversion computes at most 64 lanes`, over every recorded kernel and
   lorenz_simple's on four register files, and the host cases of
-  `hand_coded_optimizations › optimises each recorded case as its golden
-  states`; rune's compile bench row
+  `hand_coded_optimizations › the table's optimisations are the optimised
+  kernel's`; rune's compile bench row
   `products/vecmat-bf16` and the tolk bench's `host/gpt_oss_kv/heuristic`,
   their fudge baselines pending the scheduled re-record. The iteration: the
   Heuristic suite's `the host's lanes › on the host an iteration computes at
@@ -7354,7 +7354,7 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   the same rule, unmeasured.
 - **Pinned by:** the Heuristic suite's `streaming › no loop is left over
   the other operand's values of one load`, over the recorded streamed
-  kernels, with the layouts in the suite's `.tolk` files
+  kernels, with the layouts in the suite's `cases.tolk`
   (`gpt_oss_gate_up`, `gpt_oss_down`, `mxfp4_m12`, `routed_blocks`,
   `vecmat_decoded`); kaun's
   `Quant/cuda/mxfp4-product-of-16384-64-float32-tokens` and
@@ -10102,9 +10102,10 @@ D466.
   `Cuda/rms-norm-bfloat16-512x2880` takes 28.6 to 18.7 us.
 - **Pinned by:** the Codegen suite's `consecutive lid.x threads of a map
   over two local axes store one run after another` (every recorded GPU map
-  whose workgroup spans two axes, on Metal, CUDA and HIP); the heuristic and
-  stage goldens of tinygrad's GPU renderers whose kernels take two or more
-  local splits, as `.tolk` files headed `D486` or, blocked, `D212`; rune's `Cuda/rms-norm-bfloat16-512x2880` and
+  whose workgroup spans two axes, on Metal, CUDA and HIP); the Codegen
+  suite's stage goldens of kernels that take two or more local splits, as
+  `.tolk` files headed `D486` or, blocked, `D212`, and the rows of the
+  Heuristic suite's `cases.tolk` that name them; rune's `Cuda/rms-norm-bfloat16-512x2880` and
   `Cuda/attention/jit-grad-bf16-2048x40x1024-full` rows and gpt-oss's
   `prefill/512` row on CUDA, their baselines pending the scheduled
   re-record. AMD and Metal are untimed.
@@ -10126,7 +10127,7 @@ D466.
   `(16, LOCAL)` then `(2, LOCAL)` or `(4, LOCAL)`, but BEAM is not tolk's
   default, as it is not tinygrad's. On fudge's RTX 5000 Ada, rune's
   `Cuda/top-k-64-of-1x4096` takes 320-321 us to 218.
-- **Pinned by:** the heuristic goldens `sum`, `sum_prime`,
+- **Pinned by:** the Heuristic suite's rows `sum`, `sum_prime`,
   `sum_strided_prime`, `sum_rows_eight`, `sum_rows_long`, `max_vocab`,
   `vecmat_1000` and `vecmat_*_mv_0` (CUDA, AMD, Metal), and
   `sum_cols_prime`, which keeps 16 beside an across split; stages'
@@ -10427,8 +10428,9 @@ D466.
   without it` (`two_batches_768` and `batched_768` on CUDA, AMD and sm_89)
   and `on a GPU, both upcast axes reused, a thread holds 8 by 8 outputs in
   a workgroup of 128 threads` (`batched_768_biased`, `scores_biased` and
-  `scores_biased_first` on CUDA and AMD), with the layouts in the suite's
-  `.tolk` files headed D495; the tolk bench's `contract/scores-masked-f32`
+  `scores_biased_first` on CUDA and AMD), with the layouts in the rows of the
+  suite's `cases.tolk` that name D495; the tolk bench's
+  `contract/scores-masked-f32`
   and `contract/batched-biased-f32` rows on fudge, their baselines pending
   the scheduled re-record. AMD is untimed.
 
@@ -10680,7 +10682,7 @@ D466.
   `phi_arange_float`, `phi_arange_negative` and `stack_select` stage goldens
   of CUDA, HIP and Metal and `conv_big` of CUDA and HIP (`.tolk`, D501); the
   heuristic suite's `add_odd`, `matmul_half_ragged`, `pad_7x7` and
-  `sum_5_by_3` goldens and its table (`.tolk`, D501), and its `a map's
+  `sum_5_by_3` rows of its table (`cases.tolk`, D501), and its `a map's
   innermost threads store 16 bytes together, its channels padded where 16
   threads do not divide them` and `a GPU map upcasts by 4 an axis it stores as
   a vector`, and the Codegen suite's `outer` stage goldens of CUDA, HIP and
@@ -10720,10 +10722,8 @@ D466.
   loads and stores are gated`, and the host's padded goldens of `apply_opts optimises a kernel
   as recorded` (`padto_*`, `cumsum_unrolled_padded`; `.tolk`) and the
   Codegen suite's `stages` of `conv_clang`, `conv_big_clang` and
-  `padto_idiv_upcast_clang` (`.tolk`); the
-  heuristic suite's `heads_projection`, `heads_projection_biased`,
-  `rows_m12` and `mxfp4_m12` goldens on `cpu` and `avx2`; the bench rows
-  of D188's padded rows.
+  `padto_idiv_upcast_clang` (`.tolk`); the bench rows of D188's padded
+  rows.
 
 ## D503. A GPU kernel's upcasts and reduce unroll take no lanes past a thread's registers
 
@@ -10797,7 +10797,7 @@ D466.
   through a map takes the upcasts it takes raw` and `a blocked contraction
   whose stored map passes the registers stays short`, its table's
   `thread_registers` and the cases `pad_7x7_cuda` and
-  `scores_masked_1536_cuda` (`.tolk`, D503); rune's bench rows
+  `scores_masked_1536_cuda` (`cases.tolk`, D503); rune's bench rows
   `Cuda/binomial-float32-64K`, `cuda/binomial-f32`,
   `Cuda/stack-64-sines-of-64`, `Cuda/cat-unequal-64-sines` and
   `Cuda/stack-8-sines-of-1024` on fudge.

@@ -110,6 +110,10 @@ val columns : string -> string list
 val rows : string -> (string -> string) list
 (** [rows file] is the rows of the table golden [file], in order. *)
 
+val upstream_rows : string -> (string -> string) list
+(** [upstream_rows file] is the rows of the table golden [file] itself, whatever
+    [.tolk] sits beside it, in order. *)
+
 (**/**)
 
 val problem :

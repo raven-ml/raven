@@ -376,6 +376,12 @@ let rows =
           equal (list string) [ "int"; "half" ] (cells "lub" "lattice.golden"));
       test "reads the .tolk where one exists" (fun () ->
           equal (list string) [ "1"; "9"; "8" ] (cells "b" "differs.golden"));
+      test "upstream_rows reads the golden whatever .tolk sits beside it"
+        (fun () ->
+          equal (list string) [ "1"; "2"; "3" ]
+            (List.map
+               (fun cell -> cell "b")
+               (Golden.upstream_rows "differs.golden")));
       test "keeps an empty cell" (fun () ->
           equal (list string) [ "" ] (cells "b" (file "a\tb\nx\t\n")));
       test "raises Failure naming a table with no row" (fun () ->

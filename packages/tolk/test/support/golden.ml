@@ -241,6 +241,10 @@ let rows file =
   let columns, rows = table file in
   List.map (cell file columns) rows
 
+let upstream_rows file =
+  let columns, rows = parse file ~first:2 (golden_body file) in
+  List.map (cell file columns) rows
+
 (* Whether [row] holds every [column=value] pair of [pattern]. A value may hold
    spaces: a word without [=] extends the value before it. A column the table
    lacks holds on no row. *)

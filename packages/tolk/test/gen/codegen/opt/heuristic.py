@@ -3,11 +3,10 @@ hand_coded_optimizations chooses for real kernels, per renderer.
 
 A kernel golden, named after the kernel, is the sink that compiling a real
 kernel hands to `apply_opts`. `cases.golden` lists each case: a kernel, a
-renderer, the settings it runs under, and the optimisations chosen. The graph
-golden named after a case is what `apply_opts` returns when it applies the
-hand-coded optimisations. A setting whose name starts with MV is an
-environment variable, which tinygrad reads through the cached `getenv`. `renderers.golden` is what each renderer tells the
-heuristic.
+renderer, the settings it runs under, and the optimisations chosen. The graphs
+that applying optimisations makes are Postrange's goldens. A setting whose name
+starts with MV is an environment variable, which tinygrad reads through the
+cached `getenv`. `renderers.golden` is what each renderer tells the heuristic.
 """
 
 import functools
@@ -388,5 +387,3 @@ def declare(name, fn):
 
 for kernel in [*KERNELS, *DECODED, *APART]:
     declare(kernel, lambda kernel=kernel: kernel_input(kernel))
-for name, optimized in OUTCOMES.items():
-    declare(name, lambda optimized=optimized: optimized)
