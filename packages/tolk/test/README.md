@@ -348,11 +348,11 @@ are recorded on Linux with glibc: another C library moves the few that fold one
 in its last bits. No Python runs at test time. To regenerate:
 
 1. `uv run packages/tolk/test/gen/generate.py --check` writes nothing,
-   prints the diff of every golden that would change, and fails if one would.
+   prints the diff of every golden that would change, names every golden no
+   generator declares, and fails if there is one of either.
 2. `uv run packages/tolk/test/gen/generate.py` writes the goldens and
-   `gen/manifest`, the list of every golden, and removes goldens no generator
-   declares any more. `MODULE` arguments, such as `dtype` or `uop/op`, limit
-   the run to those generators.
+   `gen/manifest`, and removes every golden no generator declares. `MODULE`
+   arguments, such as `dtype` or `uop/op`, limit the run to those generators.
 3. Review every changed golden with `git diff` before committing it, and
    explain each change from tinygrad's source.
 

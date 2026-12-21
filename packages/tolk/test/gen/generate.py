@@ -16,10 +16,10 @@ Three goldens depend on the bits of these folds.
 MODULE, such as `dtype` or `uop/op`, limits the run to those generators; by
 default all run.
 
-The manifest lists every golden under the tinygrad commit they come from. A run
-of some modules records TINYGRAD for those modules alone, so that after a move
-of TINYGRAD the goldens can be regenerated, and checked, module by module; a
-run of all of them records TINYGRAD for all.
+The manifest names the tinygrad commit the goldens come from. A run of some
+modules records TINYGRAD for those modules alone, so that after a move of
+TINYGRAD the goldens can be regenerated, and checked, module by module; a run
+of all of them records TINYGRAD for all.
 
 The script pins CPython 3.12, whose `struct` packs a float beyond float32's
 range as an infinity, which tinygrad's `bitcast` inherits; 3.13.16 raises
@@ -29,10 +29,14 @@ A program tinygrad refuses, by raising while one is built or scheduled, loses
 its goldens and no others: the run lists it with the error, and its goldens,
 gone from the output, read as removed (a refused program fails --check).
 
+The goldens are the files `*.golden` under test/, but for those directly in
+support/, which are written by hand for the tests of `Golden` itself.
+
 Without --check, the goldens and the manifest are written, goldens that a
 generator no longer declares are removed, and each change is listed: review
 them with `git diff` before committing. With --check nothing is written: each
-golden that would change is printed as a diff, and the run fails if any would.
+golden that would change is printed as a diff, each that would be removed is
+named, and the run fails if any would.
 """
 
 import argparse
@@ -51,7 +55,7 @@ TEST = HERE.parent
 MANIFEST = HERE / "manifest"
 # A manifest line `# tinygrad COMMIT` names the commit of the goldens, and
 # `# tinygrad COMMIT MODULE` the commit of a module's goldens where it is
-# another. Every other line is a golden's path under test/.
+# another.
 PREFIX = "# tinygrad "
 
 # The child runs the generator, then makes each golden in a process of its own,
@@ -232,24 +236,26 @@ def run(module, generator, tinygrad):
     return files, declared["refused"]
 
 
+def recorded_goldens():
+    """The goldens under test/, by path, but `Golden`'s own fixtures."""
+    paths = (path.relative_to(TEST) for path in TEST.rglob("*.golden"))
+    return {path.as_posix() for path in paths if path.parent != Path("support")}
+
+
 def parse(manifest):
-    """The commit of each module's goldens, the default one under None, and
-    the goldens' paths."""
-    commits, paths = {}, set()
+    """The commit of each module's goldens, the default one under None."""
+    commits = {}
     for line in manifest.splitlines():
-        if line.startswith(PREFIX):
-            commit, *module = line.removeprefix(PREFIX).split()
-            commits[module[0] if module else None] = commit
-        else:
-            paths.add(line)
-    return commits, paths
+        commit, *module = line.removeprefix(PREFIX).split()
+        commits[module[0] if module else None] = commit
+    return commits
 
 
-def listing(commits, paths):
+def listing(commits):
     default = commits[None]
     moved = sorted((module, commit) for module, commit in commits.items() if module and commit != default)
     lines = [PREFIX + default] + [f"{PREFIX}{commit} {module}" for module, commit in moved]
-    return "".join(f"{line}\n" for line in lines + sorted(paths))
+    return "".join(f"{line}\n" for line in lines)
 
 
 def read(path):
@@ -271,7 +277,7 @@ def main():
     check_checkout(tinygrad)
     selected = generators(args.modules)
     manifest = read(MANIFEST) or PREFIX + TINYGRAD + "\n"
-    commits, recorded = parse(manifest)
+    commits = parse(manifest)
     if args.modules:
         commits.update({module: TINYGRAD for module in selected})
     else:
@@ -285,11 +291,10 @@ def main():
             print(f"refused {module} {name}: {reason}")
     # A golden belongs to the generator of its directory. A full run owns every
     # golden, including those of a generator that no longer exists.
-    removed = sorted(path for path in recorded if path not in goldens
+    removed = sorted(path for path in recorded_goldens() if path not in goldens
                      and (not args.modules or Path(path).parent.as_posix() in selected))
-    kept = recorded - set(removed)
     files = {path: body for path, body in goldens.items() if read(TEST / path) != body}
-    listed = listing(commits, kept | set(goldens))
+    listed = listing(commits)
     if args.check:
         for path, body in files.items():
             before = read(TEST / path) or ""
