@@ -1064,8 +1064,7 @@ module Region = struct
         r.bytes;
     match r.host with
     | Some w -> w
-    | None ->
-        invalid_argf "Rig_bnxt.%s: a region over another device's memory" what
+    | None -> invalid_argf "Rig_bnxt.%s: a region not of Region.host" what
 
   let read r at n = Window.read (memory r "Region.read" at n) at n
 
@@ -1558,12 +1557,6 @@ module Qp = struct
     let failed = Some (failure qp why) in
     ignore (Atomic.compare_and_set qp.failed None failed : bool)
 
-  (* [r]'s side notes [qp]'s failure the first time it sees it: the
-     completions [r]'s queue holds by then are the NIC's, and are read before
-     its entries complete with the failure, a completion the NIC writes later
-     is not read, and on the send side a terminal completion's index says
-     which sends completed. Each side notes its own ring, so a ring that
-     another domain polls keeps what the NIC completed. *)
   (* The sends of [r] before the terminal completion's send [index] completed:
      an index outside the sends due completes none. *)
   let sends_done r index =
@@ -1571,8 +1564,13 @@ module Qp = struct
     if index <> no_index && done_ <= r.posted - r.taken then
       r.ok_until <- r.taken + done_
 
-  (* [noticed] is stored last, so that a notice an exception ended is made
-     again whole. *)
+  (* [r]'s side notes [qp]'s failure the first time it sees it: the completions
+     [r]'s queue holds by then are the NIC's, and are read before its entries
+     complete with the failure, a completion the NIC writes later is not read,
+     and on the send side a terminal completion's index says which sends
+     completed. Each side notes its own ring, so a ring that another domain
+     polls keeps what the NIC completed. [noticed] is stored last, so that a
+     notice an exception ended is made again whole. *)
   let notice qp r =
     let n = ref r.cq_read in
     while !n - r.cq_read < r.cq.entries && written r.cq !n do
