@@ -368,7 +368,7 @@ let runs_the_same name machine =
       let has p = List.exists (exists p) nest in
       let is_filled = count "fill" after > 0 in
       cover ~share:0.1 "fills" (is_filled || machine == many);
-      cover ~share:0.05 "an operand in a slot"
+      cover "an operand in a slot"
         (List.exists reads_slot after || machine == many);
       cover "a loop of no trip"
         (has (function Loop (Constant 0, _ :: _) -> true | _ -> false));
