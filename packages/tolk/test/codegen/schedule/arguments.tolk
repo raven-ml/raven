@@ -1,4 +1,4 @@
-# tolk D160 D202 golden=0dfe982fb32a5b0a7769569959fc6935
+# tolk D160 D202 golden=3b7c093a925eb73dbc789dffdf96e147
 graph	arguments
 add_kernels	-
 sum_kernels	-
@@ -9,10 +9,6 @@ layernorm_kernels	-
 attention_kernels	-
 conv_kernels	-
 cat_kernels	-
-pad_idiv_kernels	-
-pad_idiv_stored_kernels	-
-pad_idiv_nested_kernels	-
-pad_idiv_shrunk_kernels	-
 sort_kernels	-
 embedding_kernels	-
 split_sum_kernels	-
@@ -55,11 +51,7 @@ assign_bitcast_kernels	-
 clone_kernels	-
 full_invalid_kernels	-
 custom_kernel_kernels	-
-custom_kernel_scalar_kernels	1=5
 custom_kernel_variable_arg_kernels	1=2
-custom_kernel_scalar_first_kernels	1=5
-custom_kernel_scalar_with_other_variable_kernels	2=70 4=5
-custom_kernel_unused_then_variable_kernels	3=5
 custom_kernel_stage_kernels	-
 custom_kernel_stage_table_kernels	-
 reduce_axis_and_range_kernels	-

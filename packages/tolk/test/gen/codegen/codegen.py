@@ -13,7 +13,7 @@ linearized instructions and the rendered source.
 tolk writes each operation on a narrow scalar as a cast of itself to its
 type, so the source of a program with such an operation is tinygrad's
 source for its instructions with those casts: the text golden
-`<case>_narrowed` of a case whose column `narrowed` is `True`.
+`<case>_narrowed` of a case whose column `narrowed` is `True`, but `fp8`.
 
 The kernels are those of tinygrad's tests of the pipeline (test_linearizer*.py,
 test_custom_kernel.py, and kernels of other test
@@ -875,4 +875,5 @@ for case, _, _ in CASES:
     for target in targets(case):
         if isinstance(program(case, target), str): continue
         graph(program_golden(case, target))
-        if (uops := narrowed(case, target)) is not None: text(narrowed_golden(case, target, uops))
+        # an emulated float8 converts otherwise in tolk (D9), so its source is not compared
+        if case != "fp8" and (uops := narrowed(case, target)) is not None: text(narrowed_golden(case, target, uops))

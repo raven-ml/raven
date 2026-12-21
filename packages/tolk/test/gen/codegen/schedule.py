@@ -510,6 +510,15 @@ PROGRAMS = {
 def words(pairs): return " ".join(f"{k}={v}" for k, v in pairs) or "-"
 
 
+# Programs the engine's suite runs, and no suite schedules stage by stage: they
+# are recorded as they are.
+RUN_ONLY = {"custom_kernel_scalar", "custom_kernel_scalar_first", "custom_kernel_scalar_with_other_variable",
+            "custom_kernel_unused_then_variable", "pad_idiv", "pad_idiv_stored", "pad_idiv_nested", "pad_idiv_shrunk"}
+# Stages tolk has no counterpart of: it runs after_part_of_older_write's two
+# stores as one launch, and refuses write_over_written's kernel graph alone.
+WITHOUT_COUNTERPART = {"after_part_of_older_write_linear", "write_over_written_schedule"}
+
+
 def declare(name, program):
     def summary():
         (_, _, var_vals), schedules = scheduled(program)
@@ -519,7 +528,8 @@ def declare(name, program):
     def linear(): return scheduled(program)[0][1]
     big.__name__, linear.__name__ = name, f"{name}_linear"
     graph(big)
-    graph(linear)
+    if name in RUN_ONLY: return (name, words(var_vals)), []
+    if linear.__name__ not in WITHOUT_COUNTERPART: graph(linear)
     graphs = []
     for n, args in enumerate(arguments):
         suffix = "" if n == 0 else f"_{n}"
@@ -527,7 +537,7 @@ def declare(name, program):
         def schedule(n=n): return scheduled(program)[1][n][1]
         kernels.__name__, schedule.__name__ = f"{name}_kernels{suffix}", f"{name}_schedule{suffix}"
         graph(kernels)
-        graph(schedule)
+        if schedule.__name__ not in WITHOUT_COUNTERPART: graph(schedule)
         graphs.append((kernels.__name__, words(args)))
     return (name, words(var_vals)), graphs
 
