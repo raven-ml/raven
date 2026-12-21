@@ -587,18 +587,22 @@ module Filter : sig
 
   val median :
     edge:[< extension ] -> int * int -> ('v, 'r, 'd) Nx.t -> ('v, 'r, 'd) Nx.t
-  (** [median ~edge (kh, kw) x] is, at each pixel and channel of the images
-      [x], the lower median of the values at its window's [n = kh kw] offsets
-      under [edge], in {!Nx.sort}'s order, which orders complex values by real
-      part, then imaginary part. That is the value with [(n - 1) / 2]
-      values before it, equal values ordered row-major by offset. It takes
-      every dtype. The result is that value, and its derivative goes to the
-      pixel it was read from. On a mask it is [true] where more than half the
-      window is [true]. NaN sorts above every number, so the result is NaN only
-      where more than half the window's values are NaN. It respects padding by
-      zeros under [`Zero]. For images of at least [kh kw] pixels it holds one
-      extended copy of [x], the result, about twice as many further elements
-      as [x] has, and one [int64] position for each element of [x]. *)
+  (** [median ~edge (kh, kw) x] is, at each pixel and channel of the images [x],
+      the lower median of the values at its window's [n = kh kw] offsets under
+      [edge], in {!Nx.sort}'s order, which orders complex values by real part,
+      then imaginary part. That is the value with [(n - 1) / 2] values before
+      it, equal values ordered row-major by offset. It takes every dtype. The
+      result is that value, and its derivative goes to the pixel it was read
+      from. On a mask it is [true] where more than half the window is [true].
+      NaN sorts above every number, so the result is NaN only where more than
+      half the window's values are NaN. It respects padding by zeros under
+      [`Zero]. For images of at least [kh kw] pixels it holds one extended copy
+      of [x], the result, about twice as many further elements as [x] has, and
+      one [int64] position for each element of [x].
+
+      A running median of [k] values along vectors, such as spectra of shape
+      [[rows; m]], is this filter of the images [[rows; 1; m; 1]] under the
+      window [(1, k)]. *)
 
   (** {1:gradients Gradients and edges}
 
