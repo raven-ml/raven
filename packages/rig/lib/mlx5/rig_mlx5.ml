@@ -429,8 +429,12 @@ let make p =
 let close nic =
   guarded "close" @@ fun () ->
   if not (Atomic.exchange nic.closed true) then begin
-    nic.path.close ();
     let cqs, qps = with_lock nic (fun () -> (nic.cqs, nic.qps)) in
+    (* A child of [fork] holds the NIC's file open, and the kernel keeps its
+       objects as long. The NIC moves bytes only through queue pairs, so these
+       go whether or not the file's close destroys the rest. *)
+    Fun.protect ~finally:nic.path.close (fun () ->
+        List.iter (fun (_, q) -> ignore (nic.path.destroy `Qp q.q_handle)) qps);
     List.iter (fun (_, q) -> free_ring q.q_ring) qps;
     List.iter (fun (_, c) -> free_ring c.c_ring) cqs;
     keep (List.filter (fun (r, _) -> r.nic != nic))

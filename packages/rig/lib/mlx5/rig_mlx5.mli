@@ -57,11 +57,12 @@
     Rig_mlx5.Qp.ring qp
     ]}
 
-    The kernel makes every object, and the process maps the rings, the
-    doorbell records and the NIC's access regions. When the process's file of
-    the NIC closes, at {!val-close} or at the process's death, the kernel
-    destroys every object of the NIC, its regions included, so nothing of the
-    NIC outlives the process.
+    The kernel makes every object, and the process maps the rings, the doorbell
+    records and the NIC's access regions. When the process's file of the NIC
+    closes, at {!val-close} or at the process's death, the kernel destroys every
+    object of the NIC, its regions included, so nothing of the NIC outlives the
+    process, but for a process that left a child of [fork] running: the child
+    holds the file open until it ends or runs another program.
 
     {1:domains Domains}
 
@@ -177,11 +178,11 @@ val max_message : t -> int
     moves. *)
 
 val close : t -> unit
-(** [close nic] destroys every object of [nic] and closes it. The NIC reads
-    and writes no memory of this process once [close] returns. Later calls on
-    [nic] and its objects raise [Invalid_argument], except {!val-name},
-    {!val-bus} and {!link}, which still return, and [close], which does
-    nothing. *)
+(** [close nic] destroys every object of [nic] and closes it. The NIC reads and
+    writes no memory of this process once [close] returns, even while a child of
+    [fork] still holds [nic]'s file open. Later calls on [nic] and its objects
+    raise [Invalid_argument], except {!val-name}, {!val-bus} and {!link}, which
+    still return, and [close], which does nothing. *)
 
 (** {1:regions Regions} *)
 

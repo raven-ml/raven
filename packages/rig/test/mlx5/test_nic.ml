@@ -630,6 +630,47 @@ let dropped =
       equal bool ~msg:"once the NIC is dropped" false (Atomic.get freed);
       p.close ())
 
+(* A child of fork holds the file of the NIC its parent closes, so the kernel's
+   objects outlive the close: a write from another open of the NIC reaches no
+   queue pair all the same. The child lives until its pipe closes. *)
+let forked =
+  test "a peer writes nothing once a NIC is closed, a child of fork alive"
+    (fun () ->
+      Rig_support.needs_fork ();
+      let mine = nic () and peer = nic () in
+      let qp nic =
+        let cq = require_ok (M.Cq.make nic 16) in
+        (cq, require_ok (M.Qp.make cq ~receives:0 4))
+      in
+      let _, a = qp mine and cq, b = qp peer in
+      connect a Remote_write b;
+      connect b Local a;
+      let dst = memory 64 in
+      let d = M.Region.remote (register mine Remote_write In_order dst) 0 in
+      let input, output = Unix.pipe ~cloexec:true () in
+      match Unix.fork () with
+      | 0 ->
+          Unix.close output;
+          ignore (Unix.read input (Bytes.create 1) 0 1 : int);
+          Unix._exit 0
+      | pid ->
+          Rig_support.reaping pid (fun () ->
+              M.close mine;
+              M.Qp.post b
+                {
+                  op = Write_inline { data = String.make 8 'w'; dst = d };
+                  signal = true;
+                };
+              M.Qp.ring b;
+              (* Retries end after 7 timeouts of 1.07 s on InfiniBand. *)
+              equal (option ring_t) ~msg:"the write failed" (Some Send)
+                (Option.map fst (failure (completion cq).status));
+              equal string (String.make 64 '\000') (string_of dst);
+              Unix.close input;
+              Unix.close output;
+              ignore (Unix.waitpid [] pid : int * Unix.process_status));
+          M.close peer)
+
 (* The kernel's object stays when its destroy is refused, which this path does
    by keeping its queue pairs and regions: the object is gone here all the same,
    a second destroy answers as the first, a queue pair's entries keep their
@@ -720,6 +761,7 @@ let () =
          bounds;
          lifetime;
          dropped;
+         forked;
          kept;
          events;
          interrupted;
