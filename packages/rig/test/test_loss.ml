@@ -176,6 +176,39 @@ let test_waits_unreached () =
   Rig.Point.wait (submit (Support.fixing consumer [ (m, Rig.Read) ]));
   equal (option string) None (Rig.lost consumer)
 
+(* A submit whose queue would wait on a producer lost after the submit looked at
+   its reads raises the producer's loss: the loss comes while another submit
+   holds the consumer's turn, which the first waits for. The consumer's queue
+   waited on nothing of the producer, so it stays live. *)
+let test_lost_while_held () =
+  if not Support.sees_waits then
+    skip ~reason:"the system shows no thread's waits" ();
+  let producer, _ = P.open_ (fresh "held-producer") in
+  let consumer, pc = P.open_ ~may_block:true ~waits:true (fresh "held") in
+  let _, reads = link producer consumer in
+  P.gate_room pc;
+  let holder = Domain.spawn (fun () -> submit (empty consumer)) in
+  Support.await "a submit in its room" (fun () -> P.in_room pc = 1);
+  let thread = Atomic.make None in
+  let late =
+    Domain.spawn (fun () ->
+        Atomic.set thread (Some (Support.self ()));
+        match submit reads with
+        | _ -> None
+        | exception Rig.Lost (d, _) -> Some (Rig.name d))
+  in
+  Support.await "the late submit's thread" (fun () -> Atomic.get thread <> None);
+  let t = Option.get (Atomic.get thread) in
+  Support.await "the late submit waiting for the turn" (fun () ->
+      Support.waits_in_condition t);
+  Rig.lose producer "given up";
+  P.open_room pc;
+  ignore (Domain.join holder : Rig.Point.t);
+  equal (option string) ~msg:"the loss raised"
+    (Some (Rig.name producer))
+    (Domain.join late);
+  equal (option string) ~msg:"the consumer's loss" None (Rig.lost consumer)
+
 let test_reached () =
   let d, p = P.open_ "loss:reached" in
   let pt = submit (empty d) in
@@ -1403,6 +1436,8 @@ let tests =
         test "a queue whose wait was reached stays" test_no_spread;
         test "a submit waiting for a lost device's unreached value raises"
           test_waits_unreached;
+        test "a submit held while its producer is lost raises the producer's"
+          test_lost_while_held;
         test "a wait for a lost device's point raises iff the loss dropped it"
           test_reached;
       ];
