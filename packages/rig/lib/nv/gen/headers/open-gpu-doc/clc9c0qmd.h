@@ -144,5 +144,3 @@
 #define NVC9C0_QMDV03_00_PROGRAM_PREFETCH_SIZE                     MW(1649:1641)
 
 #define NVC9C0_QMDV03_00_SASS_VERSION                              MW(1663:1656)
-
-#define NVC9C0_QMDV03_00_DEBUG_ID_LOWER                            MW(2047:2016)

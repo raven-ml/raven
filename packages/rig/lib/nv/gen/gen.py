@@ -67,10 +67,10 @@ NV_ALIGN_BYTES raising a field's alignment, and #pragma pack(1) removing
 the padding. The VBIOS's structures are packed as their format strings
 say. A register's address is its define, plus its unit's base for the
 falcon's units, whose headers give offsets within the unit. Every value is
-NVIDIA's. Where two classes rig_nv_abi supports both define a name (the
-copy classes 0xc7b5 and 0xc9b5, the launch descriptors of 0xc7c0 and
-0xc9c0), the script fails unless they agree. Every table is a literal,
-which the compiler lays out as static data.
+NVIDIA's. rig_nv_abi's names are read from the first class of each kind,
+and the script fails unless the later classes that rig's GPUs bind (LATER)
+define them alike. Every table is a literal, which the compiler lays out
+as static data.
 """
 
 import argparse
@@ -854,11 +854,12 @@ CLASSES = R570 + SDK + "class/"
 # Each excerpt and the header it is cut from.
 ABI_SOURCES = {
     "clc56f.h": CLASSES + "clc56f.h",  # AMPERE_CHANNEL_GPFIFO_A: the host
+    "clc96f.h": R570 + UVM + "clc96f.h",  # BLACKWELL_CHANNEL_GPFIFO_A
     "clc7c0.h": CLASSES + "clc7c0.h",  # AMPERE_COMPUTE_B
-    "clc9c0.h": CLASSES + "clc9c0.h",  # ADA_COMPUTE_A
-    "clcec0.h": CLASSES + "clcec0.h",  # BLACKWELL_COMPUTE_B
+    "clc9c0.h": DOC + "classes/compute/clc9c0.h",  # ADA_COMPUTE_A
+    "clcec0.h": DOC + "classes/compute/clcec0.h",  # BLACKWELL_COMPUTE_B
     "clc7b5.h": R570 + UVM + "clc7b5.h",  # AMPERE_DMA_COPY_B
-    "clc9b5.h": R570 + UVM + "clc9b5.h",  # BLACKWELL_DMA_COPY_A
+    "clcab5.h": DOC + "classes/dma-copy/clcab5.h",  # BLACKWELL_DMA_COPY_B
     "clc7c0qmd.h": DOC + "classes/compute/clc7c0qmd.h",
     "clc9c0qmd.h": DOC + "classes/compute/clc9c0qmd.h",
     "clcec0qmd.h": DOC + "classes/compute/clcec0qmd.h",
@@ -868,7 +869,7 @@ ABI_SOURCES = {
 CLASS_IDS = [("clc7c0.h", "AMPERE_COMPUTE_B"), ("clc9c0.h", "ADA_COMPUTE_A"), ("clcec0.h", "BLACKWELL_COMPUTE_B")]
 
 # Constants and bit fields ("hi:lo" in the headers, (lowest bit, bits) here),
-# by header. The copy class's names hold for 0xc9b5 under its prefix.
+# by the header of the first class that has them.
 HOST = "clc56f.h"
 HOST_CONSTANTS = [
     "NVC56F_SET_OBJECT", "NVC56F_SEM_ADDR_LO", "NVC56F_NON_STALL_INTERRUPT",
@@ -896,7 +897,7 @@ COMPUTE_FIELDS = [
     "NVC7C0_INVALIDATE_SHADER_CACHES_NO_WFI_CONSTANT",
     "NVC7C0_SEND_SIGNALING_PCAS2_B_PCAS_ACTION",
 ]
-COPY, LATER_COPY = "clc7b5.h", "clc9b5.h"
+COPY = "clc7b5.h"
 COPY_CONSTANTS = [
     "NVC7B5_SET_SEMAPHORE_A", "NVC7B5_LAUNCH_DMA", "NVC7B5_OFFSET_IN_UPPER", "NVC7B5_OFFSET_OUT_UPPER",
     "NVC7B5_LINE_LENGTH_IN", "NVC7B5_SET_REMAP_CONST_B",
@@ -943,7 +944,6 @@ RUNS = [
 # release k's at i = k. A name's suffix _SHIFTEDn says its field holds the value
 # shifted right by n.
 QMD = [("clc7c0qmd.h", "NVC7C0_QMDV03_00", 3), ("clcec0qmd.h", "NVCEC0_QMDV05_00", 5)]
-QMD_SAME = ("clc9c0qmd.h", "NVC9C0_QMDV03_00")
 QMD_FIELDS = [
     ("qmd_major_version", "QMD_MAJOR_VERSION", "QMD_MAJOR_VERSION"),
     ("qmd_type", None, "QMD_TYPE"),
@@ -1022,6 +1022,13 @@ QMD_SHIFTS = [
     ("shader_local_memory_shift", "SHADER_LOCAL_MEMORY_HIGH_SIZE", "SHADER_LOCAL_MEMORY_HIGH_SIZE_SHIFTED4"),
     ("shared_memory_shift", "SHARED_MEMORY_SIZE", "SHARED_MEMORY_SIZE_SHIFTED7"),
 ]
+
+# The headers of the later classes the GPUs rig_nv_abi supports bind, by the
+# header the names are read from: Blackwell's channel class, Ada's and
+# Blackwell's compute classes, Blackwell's copy class (Ada binds 0xc7b5) and
+# Ada's launch descriptor. Each must define those names as the first does,
+# under its own prefix.
+LATER = {HOST: ["clc96f.h"], COMPUTE: ["clc9c0.h", "clcec0.h"], COPY: ["clcab5.h"], QMD[0][0]: ["clc9c0qmd.h"]}
 
 
 # The excerpts
@@ -1586,18 +1593,10 @@ def abi_wanted():
     w = {h: set() for h in ABI_SOURCES}
     for h, n in CLASS_IDS:
         w[h].add(n)
-    w[HOST] |= set(HOST_CONSTANTS + HOST_FIELDS)
-    w[COMPUTE] |= set(COMPUTE_CONSTANTS + COMPUTE_FIELDS)
-    w[COPY] |= set(COPY_CONSTANTS + COPY_FIELDS)
-    w[LATER_COPY] |= {later(n) for n in COPY_CONSTANTS + COPY_FIELDS}
-    for h, names in RUNS:
+    for h, names in abi_names().items():
         w[h] |= set(names)
-        if h == COPY:
-            w[LATER_COPY] |= {later(n) for n in names}
-    for v, (h, prefix, _) in enumerate(QMD):
-        w[h] |= {f"{prefix}_{n}" for n in qmd_names(v)}
-        if v == 0:
-            w[QMD_SAME[0]] |= {f"{QMD_SAME[1]}_{n}" for n in qmd_names(v)}
+        for c in LATER.get(h, []):
+            w[c] |= {later(n, c) for n in names}
     return {h: {n.removesuffix("(i)") for n in names} for h, names in w.items()}
 
 
@@ -1607,7 +1606,7 @@ def abi_spans(texts):
     out = {}
     for h, names in abi_wanted().items():
         model = Model({h: texts[h]})
-        for q, prefix, _ in QMD + [(*QMD_SAME, 3)]:
+        for q, prefix, _ in QMD:
             if q == h:
                 names = names | {last_field(model, prefix)}
         out.update(model.spans(names))
@@ -2079,8 +2078,10 @@ def generate_pci(texts):
 # Classes and launch descriptors
 
 
-def later(name):
-    return name.replace("NVC7B5_", "NVC9B5_")
+def later(name, h):
+    """[name] as the header [h] of a later class gives it: NVC7B5_LAUNCH_DMA
+    is NVCAB5_LAUNCH_DMA in clcab5.h."""
+    return f"NV{h[2:6].upper()}_{name.split('_', 1)[1]}"
 
 
 def qmd_names(v):
@@ -2089,6 +2090,18 @@ def qmd_names(v):
     for f in QMD_RELEASE_FIELDS:
         names += [f[1 + v].format(k=k) for k in range(QMD_RELEASES)]
     return names
+
+
+def abi_names():
+    """{header: names} read from the first class's header of each kind and
+    from each descriptor version's."""
+    out = {HOST: HOST_CONSTANTS + HOST_FIELDS, COMPUTE: COMPUTE_CONSTANTS + COMPUTE_FIELDS,
+           COPY: COPY_CONSTANTS + COPY_FIELDS}
+    for h, names in RUNS:
+        out[h] = out[h] + names
+    for v, (h, prefix, _) in enumerate(QMD):
+        out[h] = [f"{prefix}_{n}" for n in qmd_names(v)]
+    return out
 
 
 def mw(body, i=None):
@@ -2146,9 +2159,11 @@ def generate_abi(texts):
             if models[h].value(n) != first + 4 * k:
                 sys.exit(f"{h}: {n} does not follow {names[k - 1]}")
 
-    for name in COPY_CONSTANTS + COPY_FIELDS + [n for h, ns in RUNS if h == COPY for n in ns]:
-        if body(COPY, name) != body(LATER_COPY, later(name)):
-            sys.exit(f"{name} differs in {LATER_COPY}")
+    for h, names in abi_names().items():
+        for c in LATER.get(h, []):
+            for n in names:
+                if body(h, n) != body(c, later(n, c)):
+                    sys.exit(f"{n} differs in {c}")
 
     sections = [("Host methods (clc56f.h)", HOST, HOST_CONSTANTS, HOST_FIELDS),
                 ("Compute methods (clc7c0.h)", COMPUTE, COMPUTE_CONSTANTS, COMPUTE_FIELDS),
@@ -2161,10 +2176,6 @@ def generate_abi(texts):
             let(n, ml_field(models[h].bits(n)))
 
     out.append("\n(* Launch descriptors *)\n")
-    same_h, same_prefix = QMD_SAME
-    for n in qmd_names(0):
-        if body(QMD[0][0], f"{QMD[0][1]}_{n}") != body(same_h, f"{same_prefix}_{n}"):
-            sys.exit(f"{n} differs in {same_h}")
     for name, *versions in QMD_VALUES:
         values = {models[h].value(f"{prefix}_{n}") for (h, prefix, _), n in zip(QMD, versions) if n}
         if len(values) != 1:

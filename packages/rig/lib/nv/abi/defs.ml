@@ -9,12 +9,11 @@
 
    The values are NVIDIA's, copied from its headers under the MIT licence:
 
-   Copyright (c) 1993-2004 NVIDIA Corporation
-   Copyright (c) 2003-2022 NVIDIA CORPORATION & AFFILIATES
+   Copyright (c) 1993-2004 NVIDIA CORPORATION & AFFILIATES
+   Copyright (c) 2012-2015 NVIDIA Corporation
    Copyright (c) 2020, NVIDIA CORPORATION
    Copyright (c) 2020-2022 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2023, NVIDIA CORPORATION
-   Copyright (c) 2024 NVIDIA CORPORATION & AFFILIATES
    Copyright (c) 2025, NVIDIA CORPORATION
 
    Permission is hereby granted, free of charge, to any person obtaining a
