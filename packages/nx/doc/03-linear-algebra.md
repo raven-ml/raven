@@ -208,8 +208,6 @@ let () =
       Failure (Printf.sprintf "covariance %d is not positive-definite" i.(0)))
 ```
 
-Outside a function's stated precondition, NaN or an infinity in an operand propagates through the arithmetic to some elements of the results.
-
 ## Norms and properties
 
 ### Norms

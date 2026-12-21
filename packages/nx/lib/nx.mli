@@ -618,10 +618,9 @@ val composite : by:string -> 'd arg list -> (unit -> 'a) -> 'a
 (** {1:creation Creation}
 
     A value made from a dtype, a shape and numbers is a host value. The [_at]
-    forms make it at a placement, each device computing its window; the
-    [_like] forms make it at a value's placement, or whole on each of its
-    devices where the shape has no axis the placement cuts. A
-    creation holds its elements from the call on.
+    forms make it at a placement, each device computing its window; the [_like]
+    forms make a value of another's shape where it lies, and {!scalar_like} a
+    scalar {!beside} it. A creation holds its elements from the call on.
 
     On a set without kernels ({!val-devices}), a creation is made on the devices
     of the placement the call names, its bits the host form's: the host computes
@@ -6267,10 +6266,7 @@ val pp : Format.formatter -> ('v, 's, 'd) t -> unit
     [1.2345679e+08] for [123456789.]; an unsigned integer unsigned. Past 1000
     elements, an empty row counting as one, an axis longer than 6 shows its
     first and last 3 around [...], as in
-    [int32 [1001] [0, 1, 2, ..., 998, 999, 1000]]. Vectors read side by side,
-    each under a name and in its own dtype, print as the columns of a table.
-    [Talon.v] makes the table of their [Talon.Column.of_tensor] columns, and
-    [Talon.pp_with] prints as many of its rows as its limits say.
+    [int32 [1001] [0, 1, 2, ..., 998, 999, 1000]].
 
     A value with elements is read as {!to_array} reads it, so it raises a failed
     check pending on its set ({!section-waiting}). A print that raises has

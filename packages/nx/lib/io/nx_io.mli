@@ -94,12 +94,12 @@
     samples. An encoder blocks until the value's set has computed it and its
     sink has taken the file's bytes. Domains may decode one buffer concurrently.
 
-    This writes a vector to an npy file and reads it back, and {!Nx.unpack}
-    checks the dtype the file states:
+    This writes a vector as an npy file's bytes and reads it back, and
+    {!Nx.unpack} checks the dtype they state:
     {[
     let x = Nx.create Nx.float32 [| 3 |] [| 1.; 2.; 3. |] in
-    Nx_io_unix.save "x.npy" (Nx_io.Npy.encode x) |> Result.error_to_failure;
-    Nx_io_unix.load "x.npy" Nx_io.Npy.decode
+    let bytes = Nx_io.to_string (Nx_io.Npy.encode x) in
+    Nx_io.Npy.decode ~name:"x.npy" (Rig.Buffer.of_string bytes)
     |> Result.error_to_failure |> Nx.unpack Nx.float32
     ]} *)
 
