@@ -625,6 +625,16 @@ let test_hang () =
   equal (option string) ~msg:"the stop's fault" (Some why) (P.stop_fault p);
   at_least ~msg:"the wait, in ms" int ~than:hang_ms waited
 
+(* The bound's clock starts at the wait's first look, and a wait sleeps in the
+   driver only once the device's clock passed the still interval. A device whose
+   word its queue writes, its bound under that interval, is lost before its wait
+   sleeps, so its work, which only a sleep runs, never runs. *)
+let test_hang_first_look () =
+  let d, p = P.open_ ~hang_ms ~completion:`Store (fresh "hang-first-look") in
+  let pt = submit (empty d) in
+  raises_match (lost d) (fun () -> Rig.Point.wait pt);
+  equal ~msg:"sleeps" int 0 (P.sleeps p)
+
 (* Work stalled three bounds with nothing waiting loses nothing, and the clock
    starts at the wait that finds it. *)
 let test_hang_unwatched () =
@@ -637,9 +647,10 @@ let test_hang_unwatched () =
   raises_match (lost d) (fun () -> Rig.Point.wait pt);
   at_least ~msg:"the wait, in ms" int ~than:hang_ms (ms_since t0)
 
-(* Each of the wait's sleeps, which the stall makes last up to the bound, moves
-   the word to the next of five values, so each look finds a later value
-   whatever the scheduler does, and the wait lasts over three bounds. *)
+(* Each of the wait's sleeps moves the word to the next of five values, then
+   lasts a still interval, past the bound, by the stall. So each look finds a
+   later value whatever the scheduler does, and the wait lasts over three
+   bounds. *)
 let test_hang_moving () =
   let d, p = P.open_ ~hang_ms "loss:hang-moving" in
   let s = empty d in
@@ -694,9 +705,9 @@ let test_hang_in_queue () =
   at_least ~msg:"the wait, in ms" int ~than:hang_ms waited
 
 (* The check judges the word as it stands at the check. The wait is held at its
-   producer's gate, since a wait whose word stood still for a still interval
-   looks at the producers its queue waits on before it sleeps. The clock started
-   at the wait's previous sleep, more than the bound before the check. *)
+   producer's gate, since a wait whose word stood still for a still interval,
+   here past the bound, looks at the producers its queue waits on before it
+   checks. *)
 let test_hang_held_read () =
   let producer, pp = P.open_ "loss:held-read-producer" in
   let d, p = P.open_ ~hang_ms ~completion:`Store ~waits:true "loss:held-read" in
@@ -705,20 +716,15 @@ let test_hang_held_read () =
   let b = submit (empty d) in
   Rig.Point.wait a;
   P.stall pp max_int;
-  P.gate p;
-  P.stall p 1;
+  P.gate pp;
   let waiting =
     Domain.spawn (fun () ->
         match Rig.Point.wait b with
         | () -> None
         | exception Rig.Lost (_, why) -> Some why)
   in
-  Support.await "the clock's first sleep" (fun () -> P.sleepers p = 1);
-  P.gate pp;
-  P.open_gate p;
   Support.await "the wait held after its read" (fun () -> P.sleepers pp = 1);
   P.set_word p (Rig.Point.value first);
-  Thread.delay (2. *. Float.of_int hang_ms /. 1000.);
   P.open_gate pp;
   equal (option string) ~msg:"the wait's loss" None (Domain.join waiting);
   equal (option string) ~msg:"the loss" None (Rig.lost d)
@@ -1532,6 +1538,7 @@ let tests =
         test "work still past the hang bound loses the device" test_hang;
         test "work nothing waits for loses nothing to the bound"
           test_hang_unwatched;
+        test "the bound counts from the wait's first look" test_hang_first_look;
         test "a word moving within the bound loses nothing" test_hang_moving;
         test "an idle device loses nothing to the bound" test_hang_idle;
         test "a queue waiting on a hung device is lost with it" test_hang_spread;

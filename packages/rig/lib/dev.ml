@@ -179,9 +179,7 @@ let make_device ~index ~name ~machine ~kind ~c ~word ~own ~key ~software ~fault
     {
       c;
       queues = Array.of_list facts.queues;
-      progress = { seen = 0; idle = true; since = 0 };
-      seen = -1;
-      since = 0;
+      clock = { at = -1; doing = Idle; since = 0 };
       word;
       own;
       word_memory = None;
@@ -790,48 +788,12 @@ let failure () =
 
 (* The timeline *)
 
-(* How long a sleep may watch the word [w] under [d]'s hang bound [hang], or a
-   loss of [d] once the bound passed. The clock restarts when the word moved or
-   [d] was idle at this look or the last, and runs on while the same committed
-   value stays above the word. A device whose queue waits for a producer's
-   unreached value counts as idle: its own work may not have started. The word
-   is read again here: [w] was read before a commit that may have waited for
-   the turn as long as the still interval. The clock runs in ns, so the loss
-   comes no sooner than [hang] ms after the restart, and the sleep is rounded
-   up to whole ms, so it does not wake just short of the bound. A bound beyond
-   [max_int] ns, about 146 years, counts as [max_int] ns. A restart another
-   waiter stored after this one read the clock counts as no time passed: the
-   time since it would be negative, and the time left would wrap past
-   [max_int] and lose [d] at once. *)
-let bounded (d : device) w ~still_ms hang =
-  let w = Int.max w (word d) in
-  let l = d.live in
-  let now = Rig_clock.now () and p = l.progress in
-  let idle = committed d <= w || c_waits_in_queue l.c in
-  if idle || p.idle || p.seen <> w then begin
-    l.progress <- { seen = w; idle; since = now };
-    if idle then still_ms else Int.min still_ms hang
-  end
-  else
-    let hang_ns =
-      if hang > max_int / 1_000_000 then max_int else hang * 1_000_000
-    in
-    let left = hang_ns - Int.max 0 (now - p.since) in
-    if left <= 0 then hung d (strf "no progress for %d ms" hang);
-    Int.min still_ms (((left - 1) / 1_000_000) + 1)
-
-(* A counted call, written out so that a wait's sleep without a hang bound
-   allocates nothing. *)
+(* A counted call, written out so that a wait's sleep allocates nothing. *)
 let sleep d ~seen ~still_ms =
   match d.kind with
   | Driver { m; h; _ } -> (
       let module D = (val m) in
       let l = d.live in
-      let still_ms =
-        match d.facts.hang_ms with
-        | None -> still_ms
-        | Some hang -> bounded d seen ~still_ms hang
-      in
       if not (c_enter l.c) then raise_lost d;
       Rig_edge_primitive.mask ();
       match D.sleep h ~seen ~still_ms with
@@ -884,47 +846,37 @@ let trim d =
 
 let wait_room d = c_wait_room d.live.c
 
-(* Raises [l.since] to [now], never lowers it: of two restarts that race, the
-   later [now] stays. *)
-let rec raise_since (l : live) now =
-  let s = l.since in
-  if now > s && not (Atomic.Loc.compare_and_set [%atomic.loc l.since] s now)
-  then raise_since l now
-
-(* Restarts [l]'s still clock, in one step: stores [m] as [seen] if it still
-   reads [seen], and then tries once to raise [since] to [now]. Whether
-   [seen] took [m]. *)
-let[@poll error] restart (l : live) seen m now =
-  Atomic.Loc.compare_and_set [%atomic.loc l.seen] seen m
-  && begin
-    let s = l.since in
-    if now > s then
-      ignore (Atomic.Loc.compare_and_set [%atomic.loc l.since] s now : bool);
-    true
-  end
-
-(* How long, in whole ms, [d]'s word has stood at [w] as of [now], a time
-   of [Rig_clock], by [d]'s still clock. The clock runs in
-   ns, so it reads [still_ms] only once that much time has passed. A read
-   above the clock's restarts it: the word moved, or work came to a device
-   whose word had reached all its work. A read at or below it, the same
-   stillness or a stale read, leaves it. [restart] stores [seen] and tries
-   [since] in one step, which no exception cuts; [raise_since] retries only
-   if a racing restart moved [since] first, so an exception there leaves
-   that restart's time. A reader on another domain between the two stores
-   sees the clock long for a round, and a reader whose [now] predates
-   another's restart reads 0 for a round, as a time below 0 counts as
-   none. *)
+(* [d]'s still clock once a look at [now], a time of [Rig_clock], found its word
+   at [w]. A look that finds another word or another doing starts it again, in
+   one step; one that read an older word leaves it. Only a hang bound tells
+   Queued from Running, so a device without one never takes its mutex here. A
+   restart allocates the clock. *)
 let rec observe d w now =
-  let l = d.live in
-  let m = if committed d > w then (2 * w) + 1 else 2 * w in
-  let seen = l.seen in
-  if m <= seen then Int.max 0 (now - l.since) / 1_000_000
-  else if restart l seen m now then begin
-    raise_since l now;
-    0
-  end
-  else observe d w now
+  let c = d.live.clock in
+  let doing =
+    if committed d <= w then Idle
+    else if d.facts.hang_ms <> None && c_waits_in_queue d.live.c then Queued
+    else Running
+  in
+  if w < c.at || (w = c.at && doing = c.doing) then c
+  else
+    let c' = { at = w; doing; since = now } in
+    if Atomic.Loc.compare_and_set [%atomic.loc d.live.clock] c c' then c'
+    else observe d w now
+
+(* How long [c] has run at [now], in whole ms, so it reads [n] only once [n] ms
+   have passed. A look whose [now] predates another's restart reads 0. *)
+let still_for c now = Int.max 0 (now - c.since) / 1_000_000
+
+(* Loses [d], whose still clock read [c] at [now], if its own work had kept the
+   word still for its hang bound. [c] is one look's, so its time is that of its
+   doing. The word is read again: the look's may predate a commit that waited
+   for the turn and a look at the producers. *)
+let check_hang d c now =
+  match d.facts.hang_ms with
+  | Some n when c.doing = Running && still_for c now >= n && word d = c.at ->
+      hung d (strf "no progress for %d ms" n)
+  | Some _ | None -> ()
 
 (* A device whose unreached work waits in its queue on another's surfaces that
    producer's recorded fault: a sleep of no length raises it, and the loss
@@ -939,8 +891,12 @@ let look_at_producers d =
       if not (is_lost p) then
         try
           let w = word p in
-          if observe p w (Rig_clock.now ()) >= still_ms then
+          let now = Rig_clock.now () in
+          let c = observe p w now in
+          if still_for c now >= still_ms then begin
+            check_hang p c now;
             sleep p ~seen:w ~still_ms:0
+          end
         with Lost _ -> ())
     (c_producers d.live.c)
 
@@ -953,29 +909,32 @@ let rec spin_held (d : device) v until =
     spin_held d v until
   end
 
-(* Waits for [d]'s value [v] until the word reads it, [d] is lost, or the
-   clock passes [until], a time of [Rig_clock]: whether
-   it ended before [until]. Until [v] is committed, each round commits [d]'s
-   work unless another holds [d]'s turn throughout the still interval, such
-   as a submit blocked in its driver, whose earlier work runs without another
-   call, so the turn frees and a later round commits. Each round then reads
-   [d]'s still clock, the read that finds [v] included, and once the clock
-   passed the still interval looks at [d]'s producers. Both come before the
-   deadline's check, so a loop of short waits commits what it waits for and
-   surfaces a producer's fault. A sleep or a spin lasts at most the time
-   left, rounded up to whole ms, so the wait never answers before [until].
+(* Waits for [d]'s value [v] until the word reads it, [d] is lost, or the clock
+   passes [until], a time of [Rig_clock]: whether it ended before [until]. Until
+   [v] is committed, each round commits [d]'s work unless another holds [d]'s
+   turn throughout the still interval, such as a submit blocked in its driver,
+   whose earlier work runs without another call, so the turn frees and a later
+   round commits. Each round then reads [d]'s still clock, the read that finds
+   [v] included, once the clock passed the still interval looks at [d]'s
+   producers, and then checks [d]'s hang bound. All come before the deadline's
+   check, so a loop of short waits commits what it waits for, surfaces a
+   producer's fault and loses a hung device. A sleep or a spin lasts at most the
+   time left, rounded up to whole ms, so the wait never answers before [until].
    Top level, so a wait that finds its value reached allocates nothing. *)
 let rec wait_from d v until =
   let w = word d in
   if is_lost d then true
   else if w >= v then begin
-    ignore (observe d w (Rig_clock.now ()) : int);
+    ignore (observe d w (Rig_clock.now ()) : clock);
     true
   end
   else begin
     if committed d < v then ignore (commit_once d : bool);
-    let still = observe d w (Rig_clock.now ()) in
+    let now = Rig_clock.now () in
+    let c = observe d w now in
+    let still = still_for c now in
     if still >= still_ms then look_at_producers d;
+    check_hang d c now;
     let left = until - Rig_clock.now () in
     if left <= 0 then false
     else begin

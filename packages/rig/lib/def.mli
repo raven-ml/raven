@@ -103,10 +103,14 @@ type backing =
   | Io_memory of io_region
   | Kept of keep
 
-(** The type for the word as a wait under a hang bound last saw it: its
-    value, whether the device was idle then, and since when, a time of
-    [Rig_clock]. *)
-type progress = { seen : int; idle : bool; since : int }
+(** The type for what a device was doing at a look: all its committed work
+    reached, its queue waiting for another device's unreached value, or running
+    work of its own. *)
+type doing = Idle | Queued | Running
+
+type clock = { at : int; doing : doing; since : int }
+(** The type for a device's still clock: the word and what the device was doing
+    as a wait last saw them, and since when, a time of [Rig_clock]. *)
 
 type c
 (** The type for custom blocks that hold a device's C record
@@ -172,17 +176,8 @@ type device = {
 and live = {
   c : c;  (** Its C record. *)
   queues : Rig_edge.queue array;  (** Its facts' queues, by index. *)
-  mutable progress : progress; [@atomic]
-      (** The word as the last wait under [hang_ms] saw it, written by that
-          wait without the lock. *)
-  mutable seen : int; [@atomic]
-      (** The word as a wait or a look last read it: [2 w + 1] if work was
-          committed above it then, [2 w] if not, [-1] before the first read.
-          It only rises, written without the lock. *)
-  mutable since : int; [@atomic]
-      (** When [seen] last rose, a time of [Rig_clock], written without the
-          lock. It only rises. It is stored after [seen], so for a moment it
-          may still be the time of the rise before. *)
+  mutable clock : clock; [@atomic]
+      (** Its still clock, replaced whole without the lock ({!Dev}). *)
   word : int;  (** Its word's host address, [0] for an io device. *)
   own : bool;  (** Whether its word is its driver's own, outside rig's array. *)
   mutable word_memory : buffer option;
