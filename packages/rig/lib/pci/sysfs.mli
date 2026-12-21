@@ -117,6 +117,12 @@ val not_viable : t -> string -> string -> string
     the function at [bus], naming each function of [g] that a driver VFIO
     refuses holds, with that driver. *)
 
+val refusal : 's lock -> remove:bool -> string option
+(** [refusal l ~remove] is why a process could not take the function [l] locks
+    once detached from its kernel driver with [remove], if it could not, such as
+    an IOMMU group that holds other devices' functions bound to other drivers,
+    or [vfio-pci] not loaded behind an IOMMU that translates. *)
+
 (** {1:changes Changes} *)
 
 val keep_off : 's lock -> remove:bool -> unit
@@ -237,9 +243,3 @@ val held_elsewhere : t -> string -> string list -> (int * string) option
 val command : t -> int -> string option
 (** [command m pid] is the command of process [pid] of [m], from its
     [proc/PID/comm], or [None] if that cannot be read. *)
-
-val refusal : 's lock -> remove:bool -> string option
-(** [refusal l ~remove] is why a process could not take the function [l] locks
-    once detached from its kernel driver with [remove], if it could not, such
-    as an IOMMU group that holds other devices' functions bound to other
-    drivers, or [vfio-pci] not loaded behind an IOMMU that translates. *)

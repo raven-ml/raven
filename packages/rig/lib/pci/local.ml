@@ -577,7 +577,7 @@ let take_physical l fds u bars prefetchable =
       config = (config, 0);
       bars;
       prefetchable;
-        interrupts;
+      interrupts;
       intx = None;
       way = Physical_take (Sysmem.store ~root ~bus);
       inherited;

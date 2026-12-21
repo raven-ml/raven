@@ -457,6 +457,16 @@ let vfio_refusal m bus ~remove =
     | [] -> None
     | held -> Some (group_held (Option.get (group m bus)) bus held)
 
+let refusal { files = m; bus; _ } ~remove =
+  let s = state m bus in
+  if s.iommu = Translating then vfio_refusal m bus ~remove
+  else
+    match
+      addressing m bus { s with driver = None; siblings = []; enabled = true }
+    with
+    | Ok _ -> None
+    | Error why -> Some why
+
 (* Detach decides before it writes anything whether the function will be
    takeable once unbound and enabled, alone if it removes the device's other
    functions: one it could not take then could not be reset to go back to its
@@ -887,12 +897,12 @@ let entries dir =
 
 (* The numbers of the devices under the directory [dir], from their [dev] files.
    Links are not followed: sysfs links reach the whole tree. *)
-let rec numbers dir =
+let rec dev_numbers dir =
   List.concat_map
     (fun name ->
       let file = Filename.concat dir name in
       match Unix.lstat file with
-      | { st_kind = S_DIR; _ } -> numbers file
+      | { st_kind = S_DIR; _ } -> dev_numbers file
       | { st_kind = S_REG; _ } when name = "dev" -> [ dev_number file ]
       | _ -> []
       | exception Unix.Unix_error (e, _, _) ->
@@ -973,7 +983,7 @@ let opened ~own proc =
 
 (* The numbers of the GPU at [bus]'s character devices. *)
 let gpu_devices m bus nodes =
-  numbers (Filename.concat m.devices bus)
+  dev_numbers (Filename.concat m.devices bus)
   @ List.filter_map (fun f -> device Root (Filename.concat m.root f)) nodes
 
 let find_held gpu opened =
@@ -1005,16 +1015,6 @@ let command m pid =
   match In_channel.with_open_text file In_channel.input_all with
   | s -> Some (String.trim s)
   | exception Sys_error _ -> None
-
-let refusal { files = m; bus; _ } ~remove =
-  let s = state m bus in
-  if s.iommu = Translating then vfio_refusal m bus ~remove
-  else
-    match
-      addressing m bus { s with driver = None; siblings = []; enabled = true }
-    with
-    | Ok _ -> None
-    | Error why -> Some why
 
 (* DRM's debugfs lists each file of a device, by the device's PCI name: one line
    a file after a header, its fields the opener's command, which may hold
