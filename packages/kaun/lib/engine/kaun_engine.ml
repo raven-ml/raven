@@ -441,6 +441,10 @@ let set_below e (n : node) x =
   note e (fun () -> n.below <- old);
   n.below <- x
 
+(* The first column of [p], of reach [r], that a token past the first [l]
+   reads: it reads back to position [l - r + 1]. *)
+let first_col p r l = max 0 ((l - r + 1) / p.every)
+
 (* Counts [d] more starts at [n] in what each store needs, its deepest entries
    first. *)
 let count_start e n d =
@@ -460,8 +464,8 @@ let count_start e n d =
     (fun p ->
       match p.reach with
       | Some r when not p.state ->
-          let m = p.every and l = n.depth in
-          let lo = (max 0 (ceil_div (l - r + 2) m - 1) + 1) * m in
+          let m = p.every in
+          let lo = (first_col p r n.depth + 1) * m in
           let rec go (c : node) =
             if c.depth >= lo then begin
               if c.depth mod m = 0 then begin
@@ -671,17 +675,11 @@ let set_marks e s l =
   note e (fun () -> s.marks <- old);
   s.marks <- l
 
-(* Whether [s] keeps a start at its first [q] tokens: where it parts, where
-   {!keep} asked, or a spaced place along the tokens it was admitted with. *)
-let keeps e s q =
-  q = s.v.(s_part)
-  || List.mem q s.marks
-  || (e.spacing > 0 && q mod e.spacing = 0 && q < s.admitted)
-
-(* The first place past [f] that [s] keeps, parting at [part], or its
-   length. *)
+(* The first place past [f] where [s], parting at [part], keeps a start: where
+   it parts, where {!keep} asked, or a spaced place along the tokens it was
+   admitted with; [max_int] if none. *)
 let next_place e s ~part f =
-  let n = if part > f then part else s.length in
+  let n = if part > f then part else max_int in
   let n =
     match List.find_opt (fun m -> m > f) s.marks with
     | Some m -> min n m
@@ -692,10 +690,28 @@ let next_place e s ~part f =
     let q = ((f / e.spacing) + 1) * e.spacing in
     if q < s.admitted then min n q else n
 
+(* Whether [s] keeps a start at its first [q] tokens. *)
+let keeps e s q = next_place e s ~part:s.v.(s_part) (q - 1) = q
+
 (* The tokens a lane may feed [s] from [f], parting at [part]: with a
    [Sequence] store it ends at a place kept, so its state is written there. *)
 let until e s ~part f =
-  (if e.state_pool = None then s.length else next_place e s ~part f) - f
+  (if e.state_pool = None then s.length
+   else min s.length (next_place e s ~part f))
+  - f
+
+(* [s] has fed up to a place, passing those past [from]: each it keeps is a
+   start, a parting or mark reached is done, and [s] stands at the start of its
+   [fed] tokens, if there is one. *)
+let arrive e s ~from =
+  let q = fed s in
+  for i = from + 1 to q do
+    if keeps e s i then make_start e s.path.(i - 1) ~kept:true
+  done;
+  if s.v.(s_part) <= q then set e s s_part 0;
+  if List.exists (fun m -> m <= q) s.marks then
+    set_marks e s (List.filter (fun m -> m > q) s.marks);
+  stand e s
 
 (* Drops the columns of each store with a reach that no later token of [s]
    reads, latest first, each slot unnamed at once or added to [defer]. A later
@@ -710,20 +726,25 @@ let drop ?defer e s =
     (fun p ->
       match p.reach with
       | Some r when not p.state ->
-          let lim = f - r + 1 in
-          let hi = (lim / p.every) - 1 and lo = s.low.(p.index) in
-          if lim > 0 && hi >= lo then begin
-            for j = hi downto lo do
-              let old = repoint e p s.srow j (-1) ~pend:true in
-              if old >= 0 then
-                match defer with
-                | Some d -> d := (p, old) :: !d
-                | None -> unname e p old
-            done;
-            iset e s.low p.index (hi + 1)
-          end
+          let c = first_col p r f and lo = s.low.(p.index) in
+          for j = c - 1 downto lo do
+            let old = repoint e p s.srow j (-1) ~pend:true in
+            if old >= 0 then
+              match defer with
+              | Some d -> d := (p, old) :: !d
+              | None -> unname e p old
+          done;
+          if c > lo then iset e s.low p.index c
       | _ -> ())
     e.pools
+
+(* [s] no longer names [b], the committed slot of [p] behind its spare, if
+   any. *)
+let unbehind e p s b =
+  if b >= 0 then begin
+    unname e p b;
+    iset e e.row_named s.srow (e.row_named.(s.srow) - 1)
+  end
 
 (* Frees what [s] names, latest position first, and [s] has fed nothing. A
    start stays where it stopped: after its [fed] tokens, or behind a spare
@@ -745,12 +766,9 @@ let release e s =
         if a.(j) >= 0 then point e p row j (-1) ~pend:true
       done)
     e.pools;
-  (if flag s s_spare then
-     match e.state_pool with
-     | Some p when s.v.(s_behind) >= 0 ->
-         unname e p s.v.(s_behind);
-         iset e e.row_named row (e.row_named.(row) - 1)
-     | _ -> ());
+  (match e.state_pool with
+  | Some p when flag s s_spare -> unbehind e p s s.v.(s_behind)
+  | _ -> ());
   set e s s_spare 0;
   set e s s_behind (-1);
   set e s s_own 0;
@@ -761,13 +779,14 @@ let release e s =
 
 (* Joins *)
 
-(* The longest point [s] joins at, with [s.path] holding its nodes up to it. It
-   reads the trie alone. *)
+(* The longest point [s] joins at, with [s.path] holding its nodes up to it, and
+   where it parts from a remembered prefix: the longest prefix of its first [min
+   committed (length - 1)] tokens the trie holds, if a longer one goes on from
+   it, else [0]. It reads the trie alone. *)
 let join_point e s =
   let limit = min s.committed (s.length - 1) in
   match Hashtbl.find_opt e.roots s.scope with
-  | None -> 0
-  | Some _ when limit <= 0 -> 0
+  | None -> (0, 0)
   | Some root ->
       Array.fill e.ok_full 0 (Array.length e.ok_full) true;
       Array.fill e.miss 0 (Array.length e.miss) 0;
@@ -790,10 +809,7 @@ let join_point e s =
                 match p.reach with
                 | None ->
                     if closes && not has then e.ok_full.(i) <- false;
-                    if not e.ok_full.(i) then begin
-                      valid := false;
-                      go := false
-                    end
+                    if not e.ok_full.(i) then valid := false
                 | Some r ->
                     if closes && not has then e.miss.(i) <- d;
                     if e.miss.(i) > 0 && e.miss.(i) >= d - r + 2 then
@@ -802,28 +818,10 @@ let join_point e s =
             done;
             if !valid then best := d
       done;
-      !best
-
-(* Where [s] parts from a remembered prefix: the longest prefix of its first
-   [min committed (length - 1)] tokens the trie holds, if a longer one goes on
-   from it, else [0]. *)
-let parting e s =
-  let limit = min s.committed (s.length - 1) in
-  let rec go n d =
-    if d >= limit then (n, d)
-    else
-      match Hashtbl.find_opt e.children (n.id, s.toks.(d)) with
-      | Some c -> go c (d + 1)
-      | None -> (n, d)
-  in
-  match Hashtbl.find_opt e.roots s.scope with
-  | None -> 0
-  | Some r ->
-      let n, d = go r 0 in
-      if d > 0 && n.kids > 0 then d else 0
+      (!best, if !d > 0 && !n.kids > 0 then !d else 0)
 
 let join e s =
-  let l = join_point e s and p = parting e s in
+  let l, p = join_point e s in
   if l > 0 then begin
     let row = s.srow in
     Array.iter
@@ -834,11 +832,7 @@ let join e s =
         end
         else begin
           let m = p.every in
-          let lo =
-            match p.reach with
-            | None -> 0
-            | Some r -> max 0 (ceil_div (l - r + 2) m - 1)
-          in
+          let lo = match p.reach with None -> 0 | Some r -> first_col p r l in
           for j = lo to (l / m) - 1 do
             point e p row j (pick p s.path.(((j + 1) * m) - 1)) ~pend:true
           done;
@@ -849,14 +843,11 @@ let join e s =
     set e s s_fed l;
     bump e n_joined l
   end;
-  if p > l then set e s s_part p
-  else if p > 0 then make_start e s.path.(l - 1) ~kept:true;
-  (* A place the join lands on is kept; a mark below it, whose window and
-     state the join did not read, is dropped. *)
-  if l > 0 && keeps e s l then make_start e s.path.(l - 1) ~kept:true;
-  if List.exists (fun m -> m <= l) s.marks then
-    set_marks e s (List.filter (fun m -> m > l) s.marks);
-  stand e s
+  (* [p] is [0] or at least [l]. A place the join lands on is kept, a parting
+     there too; a mark below it, whose window and state the join did not read,
+     is dropped. *)
+  set e s s_part p;
+  arrive e s ~from:(max 0 (l - 1))
 
 (* Names in [s]'s row, as a join does, the slots holding blocks its next lane of
    [seq] tokens closes, so the lane writes none of them. It runs before any lane
@@ -967,19 +958,13 @@ let feed e ~number ~seq ~ids ~pos ~rows ~writes ~deferred b s =
           end
         done)
     e.pools;
-  for q = f + 1 to f + k do
-    if keeps e s q then make_start e s.path.(q - 1) ~kept:true
-  done;
-  if s.v.(s_part) <= f + k then set e s s_part 0;
-  if List.exists (fun m -> m <= f + k) s.marks then
-    set_marks e s (List.filter (fun m -> m > f + k) s.marks);
   let high = s.v.(s_high) in
   bump e n_refed (max 0 (min (f + k) high - f));
   set e s s_high (max high (f + k));
   set e s s_fed (f + k);
   set e s s_served number;
   bump e n_tokens k;
-  stand e s;
+  arrive e s ~from:f;
   { sequence = s.sid; first = f; count = k; choice = f + k = s.length }
 
 (* The pending cells of every store, in pieces of [cells]: the last piece is the
@@ -1144,12 +1129,12 @@ let live_seqs e =
 let room_for e a = Array.for_all (fun p -> p.slots - p.q.(q_named) >= a) e.pools
 
 (* Of the shapes [fits], the one feeding the most of the due sequences [ks],
-   each at most [cap] tokens, then the one of fewest [batch * seq], and its
-   lanes: [ks] in order, as many as it holds. *)
-let choose ~cap fits ks =
+   each [(s, owed, k)] at most the [k] tokens a lane may feed it, then the one of
+   fewest [batch * seq], and its lanes: [ks] in order, as many as it holds. *)
+let choose fits ks =
   let lanes (sh : shape) = List.filteri (fun i _ -> i < sh.batch) ks in
   let feeds (sh : shape) =
-    List.fold_left (fun n (s, o) -> n + min sh.seq (cap s o)) 0 (lanes sh)
+    List.fold_left (fun n (_, _, k) -> n + min sh.seq k) 0 (lanes sh)
   in
   let better a b =
     let fa = feeds a and fb = feeds b in
@@ -1160,54 +1145,44 @@ let choose ~cap fits ks =
       (fun m sh -> if better sh m then sh else m)
       (List.hd fits) (List.tl fits)
   in
-  (best, List.map fst (lanes best))
+  (best, List.map (fun (s, _, _) -> s) (lanes best))
 
 let plan_inner e shapes ss =
-  (* What a lane may feed a sequence owing [o] tokens, past the join it would
-     make. *)
-  let cap s o =
-    match e.state_pool with
-    | None -> o
-    | Some _ ->
-        let f = s.length - o in
-        let part =
-          if fed s > 0 then s.v.(s_part)
-          else
-            let p = parting e s in
-            if p > f then p else 0
-        in
-        until e s ~part f
-  in
-  let choose = choose ~cap in
   let excluded = ref [] in
   let rec attempt () =
     let cands = List.filter (fun s -> not (List.memq s !excluded)) ss in
+    (* Each sequence owing tokens past the join it would make, and what a lane
+       may feed it. *)
     let due =
       List.filter_map
         (fun s ->
-          let o = s.length - if fed s = 0 then join_point e s else fed s in
-          if o > 0 then Some (s, o) else None)
+          let f, part =
+            if fed s = 0 then join_point e s else (fed s, s.v.(s_part))
+          in
+          if f < s.length then Some (s, s.length - f, until e s ~part f)
+          else None)
         cands
     in
     match due with
     | [] -> None
-    | (lead, _) :: _ ->
+    | (lead, _, _) :: _ ->
         let kind ks ~single =
           if ks = [] then None
           else
             let fits =
               List.filter (fun (sh : shape) -> sh.seq = 1 = single) shapes
             in
-            if fits = [] then
+            if fits = [] then begin
+              let s, o, _ = List.hd ks in
               invalid
                 "Kaun_engine.plan: no shape %s feeds sequence %d, which owes %d"
                 (if single then "of seq 1" else "of seq above 1")
-                (fst (List.hd ks)).sid
-                (snd (List.hd ks));
+                s.sid o
+            end;
             Some (fits, ks)
         in
-        let one = List.filter (fun (_, o) -> o = 1) due in
-        let more = List.filter (fun (_, o) -> o > 1) due in
+        let one = List.filter (fun (_, o, _) -> o = 1) due in
+        let more = List.filter (fun (_, o, _) -> o > 1) due in
         let kinds =
           List.filter_map Fun.id
             [ kind one ~single:true; kind more ~single:false ]
@@ -1234,7 +1209,7 @@ let plan_inner e shapes ss =
     else
       (* Leaves out [ds] and takes the lanes again from what remains. *)
       let drop ds =
-        let pool = List.filter (fun (q, _) -> not (List.memq q ds)) pool in
+        let pool = List.filter (fun (q, _, _) -> not (List.memq q ds)) pool in
         if pool = [] then `Empty
         else
           let shape, lanes = choose fits pool in
@@ -1404,22 +1379,16 @@ let commit e s n =
         let b = s.v.(s_behind) in
         set e s s_spare 0;
         set e s s_behind (-1);
-        if n >= f then begin
-          if b >= 0 then begin
-            unname e p b;
-            iset e e.row_named row (e.row_named.(row) - 1)
-          end;
-          f
-        end
-        else begin
-          point e p row 0 b ~pend:true;
-          if b >= 0 then begin
-            unname e p b;
-            iset e e.row_named row (e.row_named.(row) - 1)
-          end;
-          set e s s_own s.v.(s_behind_own);
-          s.v.(s_behind_fed)
-        end
+        let nf =
+          if n >= f then f
+          else begin
+            point e p row 0 b ~pend:true;
+            set e s s_own s.v.(s_behind_own);
+            s.v.(s_behind_fed)
+          end
+        in
+        unbehind e p s b;
+        nf
     | _ -> min n f
   in
   s.length <- n;
