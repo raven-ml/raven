@@ -93,6 +93,11 @@ let opening =
           starts_with
             ~prefix:(verbs_file root ^ ": ")
             (require_error (M.open_under ~root "mlx5_0")));
+      test "an open from inside a lock raises Invalid_argument naming it"
+        (fun () ->
+          raises_match (Exn.invalid_arg ~sub:"Rig_mlx5.open_: called from")
+            (fun () ->
+              Rig_support.inside_lock (fun () -> ignore (M.open_ "mlx5_7"))));
     ]
 
 let paths =

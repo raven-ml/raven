@@ -450,7 +450,7 @@ let path ?(root = "/") name =
   Uverbs.open_ ~root name
 
 let open_under ~root name =
-  guarded "open_under" @@ fun () ->
+  guarded "open_" @@ fun () ->
   let* () = device root name in
   let* () =
     if is_mlx5 root name then Ok ()
