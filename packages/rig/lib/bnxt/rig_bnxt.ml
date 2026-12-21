@@ -460,6 +460,18 @@ let rcfw hw rc ?(us = rcfw_us) name ~opcode ~size fill =
   | 0 -> r
   | e -> fail "RCFW %s: status %d" name e
 
+(* [f ()], with [undo ()] giving back what it was to use if it is refused. A
+   firmware that stops answering in [f] may still run the command it left
+   unanswered, so what that command names stays until the NIC closes. One that
+   had stopped before is sent no command, and [f] took memory alone. *)
+let undoing rc undo f =
+  let sent = not rc.stopped in
+  match f () with
+  | v -> v
+  | exception (Refused _ as e) ->
+      if not (sent && rc.stopped) then undo ();
+      raise e
+
 (* Every completion of a command is laid out as [creq_create_qp_resp]. *)
 let xid r = get r D.Creq_create_qp_resp.xid
 
@@ -1007,10 +1019,9 @@ module Region = struct
   (* The region over the pages of [runs], under which the NIC writes [va, va +
      bytes), [va] being the first run's address. [host] is memory it was made
      over, which it frees at its deregistration. A refused registration frees
-     its memory, unless the firmware stopped answering and may still read the
-     page list. Another exception, such as one that ends the wait for the
-     firmware's answer or comes after it, leaves the memory to the NIC's
-     stop: the firmware may hold the region.
+     its page list, and its callers what they took. Another exception, such as
+     one that ends the wait for the firmware's answer or comes after it, leaves
+     the memory to the NIC's stop: the firmware may hold the region.
 
      Every region allows remote reads, which only a queue pair connected to
      one of its own NIC serves ([Qp.connect]): its key, which serves as its
@@ -1022,7 +1033,8 @@ module Region = struct
     let level, pbl, list = page_list nic.hw (pages ~log ~bytes runs) in
     let memory = list @ Option.to_list host in
     let module M = D.Cmdq_register_mr in
-    match
+    undoing nic.rc (fun () -> List.iter (free nic.hw) list) @@ fun () ->
+    let r =
       rcfw nic.hw nic.rc "register_mr" ~opcode:D.cmdq_base_opcode_register_mr
         ~size:M.sizeof (fun b ->
           set b M.flags D.cmdq_register_mr_flags_alloc_mr;
@@ -1036,21 +1048,16 @@ module Region = struct
           set b M.pbl pbl;
           set b M.va va;
           set b M.mr_size bytes)
-    with
-    | r -> { nic; key = xid r; va; bytes; host; memory; pinned; gone = None }
-    | exception (Refused _ as e) ->
-        if not nic.rc.stopped then List.iter (free nic.hw) memory;
-        raise e
+    in
+    { nic; key = xid r; va; bytes; host; memory; pinned; gone = None }
 
   let host nic n =
     if n <= 0 then invalid_argf "Rig_bnxt.Region.host: %d bytes" n;
     command nic "Region.host" @@ fun () ->
     let w, runs = sysmem nic.hw n in
+    undoing nic.rc (fun () -> free nic.hw w) @@ fun () ->
     register nic runs ~bytes:(Window.length w) ~host:(Some w) ~pinned:None
 
-  (* The pin is given back if the registration is refused, unless the firmware
-     stopped answering and may still read the page list, and at deregistration
-     otherwise, or at the NIC's stop. *)
   let pages nic a n =
     let page = Machine.page (Function.machine nic.hw.fn) in
     if n <= 0 then invalid_argf "Rig_bnxt.Region.pages: %d bytes" n;
@@ -1064,11 +1071,8 @@ module Region = struct
       | Error why -> fail "%s" why
     in
     nic.hw.pins <- (a, n) :: nic.hw.pins;
-    match register nic runs ~bytes:n ~host:None ~pinned:(Some (a, n)) with
-    | r -> r
-    | exception (Refused _ as e) ->
-        if not nic.rc.stopped then unpin nic.hw (a, n);
-        raise e
+    undoing nic.rc (fun () -> unpin nic.hw (a, n)) @@ fun () ->
+    register nic runs ~bytes:n ~host:None ~pinned:(Some (a, n))
 
   let device nic runs =
     if runs = [] then invalid_arg "Rig_bnxt.Region.device: no runs";
@@ -1329,72 +1333,69 @@ module Qp = struct
       made := (fun () -> destroy_cq nic id) :: !made;
       id
     in
-    try
-      let scq = alloc_queue ~stride:D.Cq_base.sizeof () in
-      let rcq = alloc_queue ~stride:D.Cq_base.sizeof () in
-      let scq_id = create scq in
-      let rcq_id = create rcq in
-      let sq = alloc_queue ~stride:wqe_size ~aux:true () in
-      let rq = alloc_queue ~stride:wqe_size () in
-      let module Q = D.Cmdq_create_qp in
-      let qpn =
-        xid
-          (rcfw hw nic.rc "create_qp" ~opcode:D.cmdq_base_opcode_create_qp
-             ~size:Q.sizeof (fun b ->
-               set b Q.type_ D.cmdq_create_qp_type_rc;
-               set b Q.scq_cid scq_id;
-               set b Q.rcq_cid rcq_id;
-               set b Q.sq_size ring_entries;
-               set b Q.sq_fwo_sq_sge 6;
-               set b Q.sq_pbl sq.pbl;
-               set b Q.sq_pg_size_sq_lvl sq.level;
-               set b Q.rq_size ring_entries;
-               set b Q.rq_fwo_rq_sge 6;
-               set b Q.rq_pbl rq.pbl;
-               set b Q.rq_pg_size_rq_lvl rq.level))
-      in
-      made := (fun () -> destroy_qp nic qpn) :: !made;
-      init nic qpn;
-      let ring entries cq cq_id typ kind statuses what =
-        {
-          entries;
-          cq;
-          cq_id;
-          typ;
-          kind;
-          statuses;
-          lengths = Array.make ring_entries 0;
-          waiting = strf "%s: queue pair %d's %s" nic.name qpn what;
-          posted = 0;
-          taken = 0;
-          cq_read = 0;
-          noticed = false;
-          cq_until = 0;
-          ok_until = 0;
-        }
-      in
-      let first_psn = Random.State.bits nic.random land 0xffffff in
+    undoing nic.rc undo @@ fun () ->
+    let scq = alloc_queue ~stride:D.Cq_base.sizeof () in
+    let rcq = alloc_queue ~stride:D.Cq_base.sizeof () in
+    let scq_id = create scq in
+    let rcq_id = create rcq in
+    let sq = alloc_queue ~stride:wqe_size ~aux:true () in
+    let rq = alloc_queue ~stride:wqe_size () in
+    let module Q = D.Cmdq_create_qp in
+    let qpn =
+      xid
+        (rcfw hw nic.rc "create_qp" ~opcode:D.cmdq_base_opcode_create_qp
+           ~size:Q.sizeof (fun b ->
+             set b Q.type_ D.cmdq_create_qp_type_rc;
+             set b Q.scq_cid scq_id;
+             set b Q.rcq_cid rcq_id;
+             set b Q.sq_size ring_entries;
+             set b Q.sq_fwo_sq_sge 6;
+             set b Q.sq_pbl sq.pbl;
+             set b Q.sq_pg_size_sq_lvl sq.level;
+             set b Q.rq_size ring_entries;
+             set b Q.rq_fwo_rq_sge 6;
+             set b Q.rq_pbl rq.pbl;
+             set b Q.rq_pg_size_rq_lvl rq.level))
+    in
+    made := (fun () -> destroy_qp nic qpn) :: !made;
+    init nic qpn;
+    let ring entries cq cq_id typ kind statuses what =
       {
-        nic;
-        qpn;
-        sends =
-          ring sq scq scq_id D.bnxt_re_que_type_sq D.cq_base_cqe_type_req
-            send_statuses "send";
-        receives =
-          ring rq rcq rcq_id D.bnxt_re_que_type_rq D.cq_base_cqe_type_res_rc
-            receive_statuses "receive";
-        first_psn;
-        psn = first_psn;
-        moved = false;
-        connected = false;
-        peer = None;
-        failed = Atomic.make None;
-        terminal = Atomic.make no_index;
-        destroyed = None;
+        entries;
+        cq;
+        cq_id;
+        typ;
+        kind;
+        statuses;
+        lengths = Array.make ring_entries 0;
+        waiting = strf "%s: queue pair %d's %s" nic.name qpn what;
+        posted = 0;
+        taken = 0;
+        cq_read = 0;
+        noticed = false;
+        cq_until = 0;
+        ok_until = 0;
       }
-    with Refused _ as e ->
-      undo ();
-      raise e
+    in
+    let first_psn = Random.State.bits nic.random land 0xffffff in
+    {
+      nic;
+      qpn;
+      sends =
+        ring sq scq scq_id D.bnxt_re_que_type_sq D.cq_base_cqe_type_req
+          send_statuses "send";
+      receives =
+        ring rq rcq rcq_id D.bnxt_re_que_type_rq D.cq_base_cqe_type_res_rc
+          receive_statuses "receive";
+      first_psn;
+      psn = first_psn;
+      moved = false;
+      connected = false;
+      peer = None;
+      failed = Atomic.make None;
+      terminal = Atomic.make no_index;
+      destroyed = None;
+    }
 
   let usable qp what =
     live qp.nic what;
