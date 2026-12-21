@@ -744,7 +744,7 @@ let put ?(combine = Nx.Set) ?only i x rows =
     match only with None -> i | Some c -> Nx.where c i (Nx.full_like i (-1L))
   in
   let shape = Array.append [| 1 |] (Nx.shape x) in
-  let p = Nx.broadcast_to shape (Nx.reshape (Array.map (fun _ -> 1) shape) i) in
+  let p = Nx.reshape (Array.map (fun _ -> 1) shape) i in
   Nx.scatter ~combine ~axis:0 p (Nx.reshape shape x) rows
 
 (* [a] where the scalar [c] holds, and [b] elsewhere. *)

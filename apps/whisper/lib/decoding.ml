@@ -597,9 +597,7 @@ let decode m t o search (starts : _ starts) features =
       Nx.reshape [| n; c; len |] h
     in
     let finished =
-      Nx.scatter ~axis:1
-        (Nx.broadcast_to [| n; c; len |] (Nx.reshape [| n; c; 1 |] slot))
-        rows st.finished
+      Nx.scatter ~axis:1 (Nx.reshape [| n; c; 1 |] slot) rows st.finished
     in
     let scores = Nx.scatter ~axis:1 slot score st.scores in
     let count =

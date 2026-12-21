@@ -96,9 +96,7 @@ let chunk = 16
 let step ((k, v, n), (tokens, at, lane)) =
   let b = Nx.dim 0 tokens and t = Nx.dim 1 tokens in
   let count = b * t in
-  let rows x =
-    Nx.broadcast_to [| count; width |] (Nx.reshape [| count; 1 |] x)
-  in
+  let rows x = Nx.reshape [| count; 1 |] x in
   let token = Nx.cast Nx.float32 tokens in
   let k = Nx.scatter ~axis:0 (rows at) (rows token) k in
   let v =

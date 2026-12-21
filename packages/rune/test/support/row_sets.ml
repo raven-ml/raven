@@ -54,10 +54,10 @@ let drawn kind t =
 
 (* The scatter of [u] into [x] at the drawn positions [i], traced. *)
 let scatter c i u x =
-  let t = c.updates_shape in
   match c.positions with
-  | Trailing -> Nx.scatter ~axis:1 (Nx.broadcast_to t i) u x
+  | Trailing -> Nx.scatter ~axis:1 i u x
   | Transposed ->
+      let t = c.updates_shape in
       let wide = Nx.broadcast_to [| t.(2); t.(1); t.(0) |] i in
       Nx.scatter ~axis:1 (Nx.transpose ~axes:[ 2; 1; 0 ] wide) u x
   | Written ->

@@ -1016,10 +1016,7 @@ let test_scatter_in_place () =
       let half i = Nx.slice [ Nx.A; Nx.A; Nx.A; Nx.R (4 * i, 4 * (i + 1)) ] k in
       tokens (Nx.concatenate ~axis:3 [ Nx.neg (half 1); half 0 ])
     in
-    let write value pool k =
-      let indices = Nx.broadcast_to [| 1; 2; 8 |] at in
-      Nx.scatter ~axis:0 indices (value k) pool
-    in
+    let write value pool k = Nx.scatter ~axis:0 at (value k) pool in
     let k = draw 1 [| 1; 2; 1; 8 |] in
     List.iter
       (fun (name, value) ->
@@ -2514,8 +2511,7 @@ let test_placed_calls () =
   let step pool w at token =
     let slot = Nx.take ~axis:0 at (Nx.place Away.on table) in
     let row = Nx.mul w (Nx.cast f32 token) in
-    let indices = Nx.broadcast_to [| 1; 2 |] (Nx.reshape [| 1; 1 |] slot) in
-    let pool = Nx.scatter ~axis:0 indices row pool in
+    let pool = Nx.scatter ~axis:0 (Nx.reshape [| 1; 1 |] slot) row pool in
     (pool, Nx.sum pool)
   in
   let g =
@@ -4655,7 +4651,7 @@ let lending_step (type v s d) (dt : (v, s) Nx.dtype) (of_int : int -> v)
         let into = leaves.(k) in
         let at = [| Int64.of_int (s - 1); 0L |] in
         let p = Nx.place (Nx.placement into) (Nx.create Nx.int64 [| 2 |] at) in
-        let u = Nx.broadcast_to [| 2 |] (first (if it then into else kept)) in
+        let u = first (if it then into else kept) in
         let combine : Nx.combine = if add then Add else Set in
         Nx.scatter ~combine ~axis:0 p u into
     | Contract (k, it) ->
@@ -5003,12 +4999,7 @@ let test_pools () =
   let row = Nx.reshape [| 1; width |] (fresh [| 0.5; -2.; 1.5 |]) in
   let step (keys, values) at =
     let target = Nx.take_along_axis ~axis:1 (Nx.reshape [| 1; 1 |] at) table in
-    let into pool r =
-      let indices =
-        Nx.broadcast_to [| 1; width |] (Nx.reshape [| 1; 1 |] target)
-      in
-      Nx.scatter ~axis:0 indices r pool
-    in
+    let into pool r = Nx.scatter ~axis:0 target r pool in
     let keys = into keys row and values = into values (Nx.neg row) in
     let seen pool = Nx.take ~axis:0 table pool in
     let scores = Nx.sum ~axes:[ 2 ] (Nx.mul (seen keys) (seen values)) in
@@ -5190,8 +5181,7 @@ let test_long_flat () =
   let u = Nx.create f32 [| k; w |] (Array.init (k * w) half) in
   let f c =
     let rows = Nx.reshape [| n; w |] c in
-    let at = Nx.broadcast_to [| k; w |] p in
-    let s = Nx.scatter ~combine:Add ~axis:0 at u rows in
+    let s = Nx.scatter ~combine:Add ~axis:0 p u rows in
     Nx.reshape [| n * w |] s
   in
   let x () =

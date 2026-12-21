@@ -213,7 +213,7 @@ let expectation (type u f) (u : (u, 'd) Nx.Ptree.t) (f : u -> (float, f, 'd) Nx.
       let total = Nx.reshape [| g; 1 |] (masses w z.groups g) in
       let sums =
         Nx.scatter ~combine:Add ~axis:0
-          (Nx.broadcast_to [| n; e |] (Nx.reshape [| n; 1 |] ids))
+          (Nx.reshape [| n; 1 |] ids)
           (Nx.mul (Nx.reshape [| n; 1 |] w) fx)
           (Nx.zeros_at (Nx.beside w) (Nx.dtype w) [| g; e |])
       in

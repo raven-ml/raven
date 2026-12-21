@@ -507,7 +507,7 @@ let donated_scatter ?(flat = false) k =
        slots width)
     ~setup:(fun () ->
       let write cache u i =
-        let p = Nx.broadcast_to [| k; width |] (Nx.reshape [| k; 1 |] i) in
+        let p = Nx.reshape [| k; 1 |] i in
         if not flat then Nx.scatter ~axis:0 p u cache
         else
           let rows = Nx.reshape [| slots; width |] cache in
@@ -545,11 +545,7 @@ let rotated_scatter () =
         in
         let k = Nx.concatenate ~axis:3 [ Nx.neg (half 1); half 0 ] in
         let u = Nx.reshape [| tokens; heads; dim |] (Nx.swapaxes 1 2 k) in
-        let p =
-          Nx.broadcast_to [| tokens; heads; dim |]
-            (Nx.reshape [| tokens; 1; 1 |] i)
-        in
-        Nx.scatter ~axis:0 p u cache
+        Nx.scatter ~axis:0 (Nx.reshape [| tokens; 1; 1 |] i) u cache
       in
       let g =
         Rune.jit
@@ -1862,12 +1858,7 @@ let rows_loop x =
   let slots = 4096 and width = 64 and steps = 64 in
   let step (table, (row, i)) =
     let at = Nx.reshape [| 1; 1 |] (Nx.cast Nx.int64 i) in
-    let table =
-      Nx.scatter ~axis:0
-        (Nx.broadcast_to [| 1; width |] at)
-        (Nx.unsqueeze ~axes:[ 0 ] row)
-        table
-    in
+    let table = Nx.scatter ~axis:0 at (Nx.unsqueeze ~axes:[ 0 ] row) table in
     (table, (Nx.sin row, Nx.add_s i 1l))
   in
   let table, _ =
@@ -1947,11 +1938,7 @@ let four_branches (i, (a, b)) =
    of the array at each step shows. *)
 let swaps x =
   let row p a = Nx.take ~axis:0 (Nx.reshape [| 1 |] p) a in
-  let write p r a =
-    Nx.scatter ~axis:0
-      (Nx.broadcast_to [| 1; 64 |] (Nx.reshape [| 1; 1 |] p))
-      r a
-  in
+  let write p r a = Nx.scatter ~axis:0 (Nx.reshape [| 1; 1 |] p) r a in
   let step (a, i) =
     let column = Nx.take ~axis:1 (Nx.reshape [| 1 |] (Nx.cast Nx.int64 i)) a in
     let p = Nx.argmax column in
@@ -2719,9 +2706,7 @@ let set_rows_at rows =
             (Nx.create Nx.int64 [| rows; 1 |]
                (Array.init rows (fun r -> Int64.of_int (2 * r))))
         in
-        let write pool u i =
-          Nx.scatter ~axis:0 (Nx.broadcast_to [| rows; width |] i) u pool
-        in
+        let write pool u i = Nx.scatter ~axis:0 i u pool in
         let f = Rune.jit (tri_fn ()) write in
         let pool = ref (f (Nx.donate (draw 61 [| slots; width |])) u i) in
         fun () ->

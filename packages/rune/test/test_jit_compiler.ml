@@ -134,10 +134,7 @@ let remainders ~compiled n =
 let rows combine ~compiled n =
   let updates = Nx.reshape [| 3; n |] (ramp (3 * n)) in
   let target () = Nx.reshape [| 4; n |] (ramp (4 * n)) in
-  let f x i =
-    let p = Nx.broadcast_to [| 3; n |] (Nx.reshape [| 3; 1 |] i) in
-    Nx.scatter ~combine ~axis:0 p updates x
-  in
+  let f x i = Nx.scatter ~combine ~axis:0 (Nx.reshape [| 3; 1 |] i) updates x in
   let i = Nx.create Nx.int64 [| 3 |] [| 2L; 0L; 2L |] in
   if compiled then
     let g = Rune.jit Nx.Ptree.(tensor @-> tensor @-> returns tensor) f in

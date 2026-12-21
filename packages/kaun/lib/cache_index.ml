@@ -810,11 +810,7 @@ let ones tail = Array.map (fun _ -> 1) tail
 let put_at ~target values pool =
   let tail = tail ~fn:"Cache_index" pool in
   let tokens = Nx.dim 0 target * Nx.dim 1 target in
-  let indices =
-    Nx.broadcast_to
-      (Array.append [| tokens |] tail)
-      (Nx.reshape (Array.append [| tokens |] (ones tail)) target)
-  in
+  let indices = Nx.reshape (Array.append [| tokens |] (ones tail)) target in
   let values = Nx.reshape (Array.append [| tokens |] tail) values in
   Nx.scatter ~axis:0 indices values pool
 
@@ -943,9 +939,7 @@ let write_at at index x u =
       (* A lane with a token writes; a lane of padding keeps its slot. *)
       let fed = Nx.greater_equal_s (Nx.max ~axes:[ 1 ] (positions index)) 0L in
       Nx.where (per_entry fed x) u x
-  | At { write; _ } ->
-      let indices = Nx.broadcast_to (Nx.shape u) (per_entry write u) in
-      Nx.scatter ~axis:0 indices u x
+  | At { write; _ } -> Nx.scatter ~axis:0 (per_entry write u) u x
 
 let read index p = read_at (state_at ~fn:"read" index p) index p.entries
 

@@ -233,7 +233,7 @@ let law_scatter_bits (x, k, ids) =
            0 id
          > 2)
        (List.init k Fun.id));
-  let at = Nx.broadcast_to [| n; w |] (Nx.reshape [| n; 1 |] ids) in
+  let at = Nx.reshape [| n; 1 |] ids in
   let want =
     Nx.scatter ~combine:Add ~axis:0 at x (Nx.zeros Nx.float32 [| k; w |])
   in

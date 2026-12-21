@@ -1907,9 +1907,7 @@ let unread_loop x =
         ~init:(z, y)
         (Nx.stack [ x; y ])
     in
-    let at =
-      Nx.broadcast_to [| 1; 2 |] (Nx.reshape [| 1; 1 |] (Nx.cast Nx.int64 k))
-    in
+    let at = Nx.reshape [| 1; 1 |] (Nx.cast Nx.int64 k) in
     ( Nx.add (halve x) y,
       ( halve y,
         (fst z', (Nx.scatter ~axis:0 at (Nx.reshape [| 1; 2 |] x) rows, tick k))
@@ -2009,10 +2007,7 @@ let test_unread_memory () =
         ~max
         ~until:(fun (_, (_, k)) -> Nx.greater_equal_s k 3l)
         (fun (x, (rows, k)) ->
-          let at =
-            Nx.broadcast_to [| 1; n |]
-              (Nx.reshape [| 1; 1 |] (Nx.cast Nx.int64 k))
-          in
+          let at = Nx.reshape [| 1; 1 |] (Nx.cast Nx.int64 k) in
           ( Nx.mul_s x 0.5,
             (Nx.scatter ~axis:0 at (Nx.reshape [| 1; n |] x) rows, Nx.add_s k 1l)
           ))
@@ -2327,8 +2322,7 @@ let rows_agree ~jit (Rows_case c) =
   let k = List.length c.offsets in
   let wide = Array.append [| k |] c.row in
   let along v =
-    Nx.broadcast_to wide
-      (Nx.reshape (Array.append [| k |] (Array.map (fun _ -> 1) c.row)) v)
+    Nx.reshape (Array.append [| k |] (Array.map (fun _ -> 1) c.row)) v
   in
   let offsets =
     Nx.create Nx.int64 [| k |] (Array.of_list (List.map Int64.of_int c.offsets))
@@ -2358,9 +2352,7 @@ let rows_agree ~jit (Rows_case c) =
       else
         let one = Array.append [| 1 |] (Array.map (fun _ -> 1) c.row) in
         Nx.scatter ~axis:0
-          (Nx.broadcast_to
-             (Array.append [| 1 |] c.row)
-             (Nx.reshape one (Nx.add_s at 1L)))
+          (Nx.reshape one (Nx.add_s at 1L))
           (Nx.take ~axis:0 (Nx.reshape [| 1 |] last) a')
           a'
     in
@@ -2569,8 +2561,7 @@ let test_rows_grad () =
       let at = Nx.reshape [| 1; 1 |] (Nx.cast Nx.int64 i) in
       let w = Nx.cast f64 (Nx.add_s i 1l) in
       let a =
-        Nx.scatter ~axis:0
-          (Nx.broadcast_to [| 1; 3 |] at)
+        Nx.scatter ~axis:0 at
           (Nx.unsqueeze ~axes:[ 0 ] (Nx.mul x (Nx.broadcast_to [| 3 |] w)))
           a
       in
@@ -2679,7 +2670,7 @@ let test_rows_read_carry () =
     let at = Nx.cast Nx.int64 i in
     let table' =
       Nx.scatter ~axis:0
-        (Nx.broadcast_to [| 1; 2 |] (Nx.reshape [| 1; 1 |] at))
+        (Nx.reshape [| 1; 1 |] at)
         (Nx.unsqueeze ~axes:[ 0 ] x)
         table
     in
@@ -2709,11 +2700,7 @@ let test_rows_read_carry () =
    gives the steps' values and no call is evaluated. *)
 let test_rows_traded () =
   let row p a = Nx.take ~axis:0 (Nx.reshape [| 1 |] p) a in
-  let write p x a =
-    Nx.scatter ~axis:0
-      (Nx.broadcast_to [| 1; 2 |] (Nx.reshape [| 1; 1 |] p))
-      x a
-  in
+  let write p x a = Nx.scatter ~axis:0 (Nx.reshape [| 1; 1 |] p) x a in
   let c = T.(pair (pair tensor tensor) (pair (pair tensor tensor) tensor)) in
   let step ((a, b), ((u, w), i)) =
     let p = Nx.cast Nx.int64 i in

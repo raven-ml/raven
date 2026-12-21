@@ -105,7 +105,7 @@ let add desc rows ring =
         (Array.init (Nx.ndim u) (fun i -> if i = 0 then steps else 1))
         slots
     in
-    Nx.scatter ~axis:0 (Nx.broadcast_to (Nx.shape u) at) u r
+    Nx.scatter ~axis:0 at u r
   in
   let written = Nx.Ptree.map2 desc write ring.rows rows in
   let starts =
