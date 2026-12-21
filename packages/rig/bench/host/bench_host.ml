@@ -8,7 +8,8 @@
    a load of many.c, 2,000 relocations; and a load of affine.c while an image
    holds it, which finds that image's link. A launch of an empty kernel, on the
    host, on a software device and over one group per worker; 64 of them in turn
-   and at once; and a compute-bound kernel over 4 Mi floats, in 4 groups per
+   and at once; two submissions of 64 with parameters and buffers, submitted in
+   turn; and a compute-bound kernel over 4 Mi floats, in 4 groups per
    worker, then over 64 Ki floats at once with 512 launches of a few. *)
 
 module B = Rig.Buffer
@@ -83,6 +84,22 @@ let launch_rows =
   let launches = Array.make 64 launch and args = Array.make 64 args in
   let apart = (Sub.make Rig.host launches, args)
   and at_once = (Sub.make Rig.host [| Sub.at_once ~workers launches |], args) in
+  (* Two submissions of 64 launches of what a compiled kernel passes, 40 bytes
+     of parameters, four of them buffers, one written, each submitted in
+     turn, as a compiled program's steps are. *)
+  let buffers = Array.init 4 (fun _ -> B.of_bigarray (S.words 8)) in
+  let refs =
+    Sub.[| read 0 ~at:0; read 1 ~at:8; read 2 ~at:16; write 3 ~at:24 |]
+  in
+  let launch, args = part ~refs ~params:40 empty "empty" ~groups:1 ~threads:1 in
+  let compiled () =
+    (Sub.make Rig.host (Array.make 64 launch), Array.make 64 args)
+  in
+  let first = compiled () and second = compiled () in
+  let in_turn () =
+    submit first buffers ();
+    submit second buffers ()
+  in
   Thumper.group "launch"
     [
       Thumper.bench "empty" (submit one [||]);
@@ -90,6 +107,7 @@ let launch_rows =
         (fun l -> submit l [||] ());
       Thumper.bench "workers-empty" (submit all [||]);
       Thumper.bench "apart-64" (submit apart [||]);
+      Thumper.bench "in-turn-2x64" in_turn;
       Thumper.bench "at-once-64" (submit at_once [||]);
     ]
 

@@ -650,39 +650,34 @@ static void marked(const struct rig_mark *m, int x, uint64_t *from,
   }
 }
 
-/* Moves the call [c]'s marks from the submission it served last to [s]:
-   clears the marked bytes past [s]'s blocks, and marks each block of [s]
-   as far as marked bytes reach into its parameters, rounded up to 16, so
-   that its next copy clears them. Its headers and places may hold any
-   bytes. The ranges and [s]'s blocks both lie in increasing order, so one
-   walk over the ranges serves every block.
-
-   For example, in place of a block of 48 parameter bytes whose last submit
-   wrote 16, a block of 16 is marked up to byte 16, and a block of 64 up to
-   byte 64, since the old block's place lies at bytes 48 to 96 of the new
-   block's parameters. */
-static void call_switch(struct rig_call *c, const struct rig_sub *s) {
-  int n = 2 * c->nmarks, x = 0;
-  uint64_t from, to;
-  for (int j = 0; j < s->nblocks; j++) {
-    const struct rig_args *a = block_args(s, j);
-    uint64_t start = a->block + sizeof(struct rig_block);
-    uint64_t end = start + rig_round16(a->params), reach = start;
-    /* A range that ends before this block's parameters ends before every
-       later block's. */
-    for (; x < n; x++) {
-      marked(c->marks, x, &from, &to);
-      if (to > start) break;
-    }
-    for (int y = x; y < n; y++) {
-      marked(c->marks, y, &from, &to);
-      if (from >= end) break;
-      if (to > from) reach = to < end ? to : end;
-    }
-    c->spare[j] =
-        (struct rig_mark){a->block, a->params, (uint32_t)(reach - start)};
+/* How far the bytes that the marks [m] of [n] blocks may hold other than 0
+   reach into [start, end): the end of the last range that meets it, at most
+   [end], or [start] for none. The ranges lie in increasing order and apart,
+   since blocks follow one another, so the last that meets [start, end) ends
+   furthest, and the walk stops at one that ends before [start]. */
+static uint64_t reach(const struct rig_mark *m, int n, uint64_t start,
+                      uint64_t end) {
+  int lo = 0, hi = n;
+  while (lo < hi) {
+    int mid = lo + (hi - lo) / 2;
+    if (m[mid].at < end) lo = mid + 1;
+    else hi = mid;
   }
-  for (int y = n - 1; y >= 0; y--) {
+  for (int y = 2 * lo - 1; y >= 0; y--) {
+    uint64_t from, to;
+    marked(m, y, &from, &to);
+    if (to <= start) break;
+    if (from < end && to > from) return to < end ? to : end;
+  }
+  return start;
+}
+
+/* Makes the marks of [s]'s blocks, which its submit wrote into [spare], the
+   call's [marks]: clears the bytes the last submission's marks hold past
+   [s]'s blocks, which no mark of [s] holds. */
+static void settle(struct rig_call *c, const struct rig_sub *s) {
+  uint64_t from, to;
+  for (int y = 2 * c->nmarks - 1; y >= 0; y--) {
     marked(c->marks, y, &from, &to);
     if (to <= s->args) break;
     if (from < s->args) from = s->args;
@@ -695,12 +690,14 @@ static void call_switch(struct rig_call *c, const struct rig_sub *s) {
   c->cmarks = c->cspare;
   c->cspare = cm;
   c->nmarks = s->nblocks;
+  c->switched = 0;
 }
 
 /* Fits the call [c] to the submission [s]: its fixed buffers, slots,
    addresses and sides, the parts of a submission with copies, and the
-   blocks and their marks. Whether memory sufficed. A call that served [s]
-   last fits it already: its arrays only grow. */
+   blocks, whose marks the next values move to [s] ([caml_rig_call_args]).
+   Whether memory sufficed. A call that served [s] last fits it already:
+   its arrays only grow. */
 static int call_fit(struct rig_call *c, const struct rig_sub *s) {
   if (s->id == c->sub) return 1;
   int nslots = s->nslots;
@@ -719,7 +716,7 @@ static int call_fit(struct rig_call *c, const struct rig_sub *s) {
       !fit((void **)&c->marks, &c->cmarks, s->nblocks, sizeof *c->marks) ||
       !fit((void **)&c->spare, &c->cspare, s->nblocks, sizeof *c->spare))
     return 0;
-  call_switch(c, s);
+  c->switched = 1;
   c->sub = s->id;
   c->nslots = nslots;
   return 1;
@@ -827,26 +824,115 @@ enum { ARGS_COUNT, ARGS_LONG, ARGS_SIZE, ARGS_THREADS };
 
 static int header_fits(intnat v) { return v >= 0 && v <= (intnat)UINT32_MAX; }
 
-/* Copies [v_args], the values of [v_s]'s launches and fills in part order,
-   into the blocks of the call [v_c], fitted to [v_s]: a launch's grid,
-   threads and shared bytes into its header, then each element's [params],
-   its parameters past them 0. It clears only up to the block's mark, the
-   most an earlier submit may have written there, and moves the mark to
-   what this one wrote, the entry refs' bytes included, which the collect
-   writes next. Each element is read once, and a record and the length of
-   its bytes never change, so what is checked is what is copied, whatever
-   another domain or a callback stores into the array meanwhile. Answers -1,
-   or a refusal: 4 times the index of the element refused, the length of
-   [v_args] for ARGS_COUNT, plus the ARGS_ refusal. The blocks before it
-   are written, which no work reads.
+/* How far into the parameters [ra], from their start and rounded up to 16,
+   reach the bytes that the last submission whose values the call [c] took
+   may have left other than 0 ([reach]).
+
+   For example, in place of a block of 48 parameter bytes whose last submit
+   wrote 16, a block of 16 is reached up to byte 16, and a block of 64 up to
+   byte 64, since the old block's place lies at bytes 48 to 96 of the new
+   block's parameters. */
+static uint64_t left(const struct rig_call *c, const struct rig_args *ra) {
+  uint64_t start = ra->block + sizeof(struct rig_block);
+  uint64_t end = start + rig_round16(ra->params);
+  return reach(c->marks, c->nmarks, start, end) - start;
+}
+
+/* Checks [a], the values of [s]'s launch or fill [j], and copies them into
+   the call [c]'s block [j]: a launch's grid, threads and shared bytes into
+   its header, then the bytes of its [params], whose length it sets in
+   [*len]. Answers -1, or the ARGS_ refusal, before it writes anything.
 
    A size is below 2^32, so the product of two fits 64 bits, and the third
-   multiplies a product no larger than the most, which is below 2^32 too. */
+   multiplies a product no larger than the most, which is below 2^32 too.
+   Inlined into [switched]. [caml_rig_call_args] spells the same checks
+   out in its own loop, which compiles to a faster copy, by 0.3 ns a block.
+   A change to one is made to both. */
+static inline __attribute__((always_inline)) int
+take(const struct rig_sub *s, struct rig_call *c, intnat j, value a,
+     size_t *len) {
+  value v_params = Field(a, 3);
+  const struct rig_sub_block *b = &s->blocks[j];
+  const struct rig_args *ra = block_args(s, (int)j);
+  *len = caml_string_length(v_params);
+  if (*len > ra->params) return ARGS_LONG;
+  uint8_t *block = c->args + ra->block;
+  if (s->parts[b->part].kind == RIG_LAUNCH) {
+    value g = Field(a, 0), t = Field(a, 1);
+    intnat h[7] = {Long_val(Field(g, 0)), Long_val(Field(g, 1)),
+                   Long_val(Field(g, 2)), Long_val(Field(t, 0)),
+                   Long_val(Field(t, 1)), Long_val(Field(t, 2)),
+                   Long_val(Field(a, 2))};
+    for (int k = 0; k < 7; k++)
+      if (!header_fits(h[k])) return ARGS_SIZE;
+    uint64_t most = (uint64_t)b->most;
+    uint64_t xy = (uint64_t)h[3] * (uint64_t)h[4];
+    if (most > 0 && (xy > most || xy * (uint64_t)h[5] > most))
+      return ARGS_THREADS;
+    struct rig_block *head = (struct rig_block *)block;
+    for (int k = 0; k < 3; k++) {
+      head->groups[k] = (uint32_t)h[k];
+      head->threads[k] = (uint32_t)h[3 + k];
+    }
+    head->shared = (uint32_t)h[6];
+    head->unused = 0;
+  }
+  memcpy(block + sizeof(struct rig_block), Bytes_val(v_params), *len);
+  return -1;
+}
+
+/* [caml_rig_call_args] after a switch to [s], whose marks it writes into
+   [spare] and then makes the call's ([settle]). A short params clears as
+   far as the last submission's marks reach ([left]), and only a short one
+   looks them up; a whole one marks its padding to 16, which it does not
+   write. A refusal clears the blocks written before it, which no mark
+   holds, so that the last submission's marks still hold every byte other
+   than 0. Out of line, so that the copy of a call that serves the same
+   submission again stays small. */
+static __attribute__((noinline)) value switched(const struct rig_sub *s,
+                                                struct rig_call *c,
+                                                value v_args) {
+  for (intnat j = 0; j < s->nblocks; j++) {
+    size_t len;
+    int r = take(s, c, j, Field(v_args, j), &len);
+    const struct rig_args *ra = block_args(s, (int)j);
+    if (r >= 0) {
+      uint64_t from = block_args(s, 0)->block;
+      memset(c->args + from, 0, ra->block - from);
+      return Val_long(4 * j + r);
+    }
+    uint32_t coded = s->blocks[j].coded;
+    uint64_t mark = len > coded ? len : coded;
+    if (len == ra->params) mark = rig_round16(ra->params);
+    else {
+      uint64_t high = left(c, ra);
+      if (high > len)
+        memset(c->args + ra->block + sizeof(struct rig_block) + len, 0,
+               high - len);
+    }
+    c->spare[j] = (struct rig_mark){ra->block, ra->params, (uint32_t)mark};
+  }
+  settle(c, s);
+  return Val_long(-1);
+}
+
+/* Copies [v_args], the values of [v_s]'s launches and fills in part order,
+   into the blocks of the call [v_c], fitted to [v_s], as [take] does, its
+   parameters past each [params] 0. It clears only up to the block's mark,
+   the most an earlier submit may have written there, and moves the mark to
+   what this one wrote, the entry refs' bytes included, which the collect
+   writes next; after a switch, [switched] does. Each element is read once,
+   and a record and the length of its bytes never change, so what is checked
+   is what is copied, whatever another domain or a callback stores into the
+   array meanwhile. Answers -1, or a refusal: 4 times the index of the
+   element refused, the length of [v_args] for ARGS_COUNT, plus the ARGS_
+   refusal. The blocks before it are written, which no work reads. */
 value caml_rig_call_args(value v_s, value v_c, value v_args) {
   const struct rig_sub *s = Sub_val(v_s);
   struct rig_call *c = Call_val(v_c);
   intnat n = (intnat)Wosize_val(v_args);
   if (n != s->nblocks) return Val_long(4 * n + ARGS_COUNT);
+  if (c->switched) return switched(s, c, v_args);
   for (intnat j = 0; j < n; j++) {
     value a = Field(v_args, j), v_params = Field(a, 3);
     const struct rig_sub_block *b = &s->blocks[j];

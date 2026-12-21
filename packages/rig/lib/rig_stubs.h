@@ -401,10 +401,10 @@ struct rig_sub {
   size_t args; /* where its last block ends: the bytes of a call's blocks */
 };
 
-/* A block of the submission a call served last, as its submits and its
-   driver may have left it: its start and parameter bytes, and how far into
-   its parameters a submit may have written, at most their bytes rounded up
-   to 16. */
+/* A block of the last submission whose values a call took, as its submits
+   and its driver may have left it: its start and parameter bytes, and how
+   far into its parameters a submit may have written, at most their bytes
+   rounded up to 16. */
 struct rig_mark {
   uint64_t at;
   uint32_t params, high;
@@ -462,12 +462,14 @@ struct rig_call {
   /* The blocks of the submission it served last, which each submit writes
      from its values and the driver reads, [cargs] bytes made zero. Each
      byte is 0 but the header, the parameters up to [high] and the place of
-     each block [marks] holds, one per block of that submission. [spare]
-     holds as many, for the next submission's. */
+     each block [marks] holds, one per block of the last submission whose
+     values it took. [switched] is 1 while it serves another: the next
+     values write that one's marks into [spare], which then takes their
+     place. */
   uint8_t *args;
   size_t cargs;
   struct rig_mark *marks, *spare;
-  int nmarks, cmarks, cspare;
+  int nmarks, cmarks, cspare, switched;
 };
 
 /* Whether the work up to the point [p] is done: its device's word, as the
