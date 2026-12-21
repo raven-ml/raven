@@ -15,7 +15,7 @@
 open Def
 
 (** {!Rig.Profile.event}. *)
-type event = Def.event =
+type event =
   | Work of {
       point : int;
       device : device;

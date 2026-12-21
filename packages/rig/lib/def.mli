@@ -4,7 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 (** The records rig's modules share: devices, allocations, buffers, claims,
-    images, kept values and profile events.
+    images and kept values.
 
     The types live here, apart from the modules that work on them, because
     they refer to each other, as a device holds its cache of entries and an
@@ -491,50 +491,6 @@ type image = { idev : device; loaded : loaded; itoken : token }
 type func = { fimage : image; fname : string; fentry : Rig_edge.entry }
 (** {!Rig.Image.func}: its image, which it keeps loaded, its name, and the
     driver's entry for it, whose [launch] lives while the image is loaded. *)
-
-(** {!Rig.Profile.event}. *)
-type event =
-  | Work of {
-      point : int;
-      device : device;
-      lane : string;
-      name : string;
-      start : int;
-      stop : int;
-    }
-  | Span of {
-      device : device;
-      lane : string;
-      name : string;
-      start : int;
-      stop : int;
-    }
-  | Allocation of { device : device; time : int; allocated : int }
-  | Load of { image : image; binary : string; time : int }
-  | Counters of {
-      device : device;
-      name : string;
-      start : int;
-      stop : int;
-      counters : (string * int array) list;
-    }
-  | Trace of {
-      device : device;
-      name : string;
-      start : int;
-      stop : int;
-      part : int;
-      data : string;
-    }
-  | Unmeasured of { device : device; time : int; runs : int }
-  | Copy of {
-      src : device;
-      dst : device;
-      bytes : int;
-      point : int option;
-      start : int;
-      stop : int;
-    }
 
 (** The type for what a release list holds. *)
 type released =
