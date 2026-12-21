@@ -2064,12 +2064,6 @@ let fresh (s : stand_ins) xs =
   s.count <- s.count + 1;
   ts
 
-let bigbytes s =
-  let n = String.length s in
-  let b = Bigarray.Array1.create Bigarray.int8_unsigned Bigarray.c_layout n in
-  String.iteri (fun i c -> Bigarray.Array1.unsafe_set b i (Char.code c)) s;
-  b
-
 (* Whether [passes] name each of [s]'s temporaries. *)
 let named (s : stand_ins) (passes : pass list) =
   let named = Array.make s.count false in
@@ -2118,7 +2112,7 @@ let emit_passes b ~base (passes : pass list) =
       | Buf Zero ->
           let slot =
             Plan.constant b ~key:"loop zero" ~length:zero_bytes (fun () ->
-                bigbytes (String.make zero_bytes '\000'))
+                Moves.bigbytes (String.make zero_bytes '\000'))
           in
           named slot f.at
       | Tickets ->
@@ -2134,7 +2128,7 @@ let emit_passes b ~base (passes : pass list) =
       | Some t ->
           let slot =
             Plan.constant b ~key:("loop " ^ t) ~length:(String.length t)
-              (fun () -> bigbytes t)
+              (fun () -> Moves.bigbytes t)
           in
           [ { Plan.word = K.loop_tail; slot; write = false } ]
     in

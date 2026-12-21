@@ -216,12 +216,6 @@ let lead_table extents (sites : site array) =
   Array.iteri (fun i x -> put ((2 * n) + i) x) steps;
   Bytes.unsafe_to_string b
 
-let bigbytes s =
-  let n = String.length s in
-  let b = Bigarray.Array1.create Bigarray.int8_unsigned Bigarray.c_layout n in
-  String.iteri (fun i c -> Bigarray.Array1.unsafe_set b i (Char.code c)) s;
-  b
-
 (* A unit holds [c] of a key head's [g] query heads and [r] rows of each, at
    most NX_ATT_ROWS rows. *)
 let unit_shape ~g ~tq =
@@ -426,7 +420,7 @@ let plan ~gpu (p : P.t) ~scale ~table ~rows ~lengths ~starts (xs : Operands.t) =
             in
             let slot =
               Plan.constant b ~key:("attention " ^ t) ~length:(String.length t)
-                (fun () -> bigbytes t)
+                (fun () -> Moves.bigbytes t)
             in
             refs := { Plan.word = K.att_lead; slot; write = false } :: !refs
           end;

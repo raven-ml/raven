@@ -455,12 +455,6 @@ let axis_words kept =
     kept;
   w
 
-let bigbytes s =
-  let n = String.length s in
-  let b = Bigarray.Array1.create Bigarray.int8_unsigned Bigarray.c_layout n in
-  String.iteri (fun i c -> Bigarray.Array1.unsafe_set b i (Char.code c)) s;
-  b
-
 (* The kept axes' constant, past what a launch's words hold. *)
 let axes_constant b kept =
   if Array.length kept <= K.sort_holds then None
@@ -468,7 +462,7 @@ let axes_constant b kept =
     let t = Bytes.unsafe_to_string (axis_words kept) in
     let slot =
       Plan.constant b ~key:("sort " ^ t) ~length:(String.length t) (fun () ->
-          bigbytes t)
+          Moves.bigbytes t)
     in
     Some { slot; at = 0 }
 
