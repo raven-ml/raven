@@ -5,8 +5,9 @@
 
 /* Proxies: the C edge of a device of another machine, whose hand-overs are
    frames on its link (rig_remote_link.c), and its word, rig's word for the
-   device, a shadow the link's receiving thread advances. A wait between proxies of one link reaches the
-   edge with [at] the producer's id on the agent. */
+   device, a shadow the link's receiving thread advances. A wait between
+   proxies of one link reaches the edge with [at] the producer's id on the
+   agent. */
 
 #define _GNU_SOURCE
 

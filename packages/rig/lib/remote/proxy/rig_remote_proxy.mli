@@ -78,6 +78,7 @@ val capability : t -> Rig_remote_abi.t
       | [hang_ms]        | [None]                                            |
       | [maps_host]      | [false]                                           |
       | [host_addresses] | [false]                                           |
+      | [alignment]      | The agent's device's [Rig.alignment]              |
       | [granules]       | The agent's device's [Rig.granules]               |
       | [cache_bytes]    | The agent's device's [Rig.cache_bytes]            |
       | [compute_units]  | The agent's device's [Rig.compute_units]          |

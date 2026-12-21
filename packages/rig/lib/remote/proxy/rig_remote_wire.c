@@ -3,8 +3,9 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* The handshake's system calls: sends that raise no SIGPIPE, and nonces from
-   the system's random source. */
+/* The handshake's system calls: sends that raise no SIGPIPE and their
+   bound, waits on descriptors of any number, and nonces from the system's
+   random source. */
 
 #define _GNU_SOURCE
 /* macOS's select takes sets past FD_SETSIZE. */
