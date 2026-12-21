@@ -204,9 +204,6 @@ let scattered (b : Support.backend) ?(in_place = false) ?(unique = false) c =
   | A.Declined -> failf "%s declined a scatter" b.name
   | r -> failf "the kernels answered %a" Nx_array_support.pp_answer r
 
-(* As {!scattered}, as an option, never [None]. *)
-let scatter_on b ?in_place ?unique c = Some (scattered b ?in_place ?unique c)
-
 (* Whether an extreme of a and b keeps a: a NaN, else the greater (lesser), a
    on a tie. *)
 let keeps combine ~nan_a ~nan_b cmp =

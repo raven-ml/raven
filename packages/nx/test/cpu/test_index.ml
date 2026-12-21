@@ -279,9 +279,7 @@ let holds c r y =
   equal (list string) [] (List.rev !wrong)
 
 let scatter_agrees (b : Support.backend) c =
-  match scatter_on b c with
-  | None -> failf "%s declined a scatter" b.name
-  | Some y -> holds c (reference c) y
+  holds c (reference c) (scattered b c)
 
 (* The exponent and fraction widths of [d]'s floats, or of its parts, where a
    NaN of them can lack the quiet bit, the top of its fraction: float8_e4m3fn's
@@ -400,11 +398,8 @@ let law_add_views (b : Support.backend) c =
   in
   cover "shared targets" (fst (sharing c));
   cover "through views" (c.sviews <> []);
-  match (scatter_on b c, scatter_on b c') with
-  | Some y, Some y' ->
-      equal (array (same (dtype_of c.into))) (elements y) (elements y')
-  | None, None -> ()
-  | _ -> failf "%s declined a view or its copy" b.name
+  let y = scattered b c and y' = scattered b c' in
+  equal (array (same (dtype_of c.into))) (elements y) (elements y')
 
 (* Values that show an Add's order *)
 
@@ -578,9 +573,7 @@ let law_scatter_reference (b : Support.backend) c =
     r.order_shows;
   cover "a narrow float's sum in C order differs from its reverse, as stored"
     (narrow_add && r.order_shows);
-  match scatter_on b c with
-  | None -> failf "%s declined a scatter" b.name
-  | Some y -> holds c r y
+  holds c r (scattered b c)
 
 (* Values the doc states *)
 
@@ -1180,9 +1173,7 @@ let law_many (b : Support.backend) m =
             order, as stored")
           r.order_shows
   | Example _ | Drawn -> ());
-  match in_mode m.mode (fun () -> scatter_on b c) with
-  | None -> failf "%s declined a scatter" b.name
-  | Some y -> holds c r y
+  holds c r (in_mode m.mode (fun () -> scattered b c))
 
 (* A narrow float's Adds: an axis of more updates than targets, one of fewer, 3
    slices of positions of their own, and rows of 600 slices, the positions
@@ -1329,13 +1320,9 @@ let law_threads (b : Support.backend) m =
   cover "more targets than updates"
     ((shape_of c.into).(c.saxis) > (shape_of c.updates).(c.saxis));
   cover (mode_name Uncached) (m.mode = Uncached);
-  match
-    ( in_mode m.mode (fun () -> scatter_on b c),
-      Nx_cpu.one_thread (fun () -> scatter_on b c) )
-  with
-  | Some y, Some y' ->
-      equal (array (same (dtype_of c.into))) (elements y) (elements y')
-  | _ -> failf "%s declined a scatter" b.name
+  let y = in_mode m.mode (fun () -> scattered b c) in
+  let y' = Nx_cpu.one_thread (fun () -> scattered b c) in
+  equal (array (same (dtype_of c.into))) (elements y) (elements y')
 
 (* Parted scratch *)
 
@@ -1703,7 +1690,7 @@ let law_own_updates (b : Support.backend) (c, (mw, mp)) =
     (at_least (m1 + m2) && not (at_least m1 && at_least m2));
   cover "parts of 2^16 updates or more" (at_least m1 && at_least m2);
   cover "the whole and the parts on other threads" (mw <> mp);
-  let on mode c = in_mode mode (fun () -> Option.get (scatter_on b c)) in
+  let on mode c = in_mode mode (fun () -> scattered b c) in
   let y = on mw c.whole in
   let y1 = elements (on mp c.first) and y2 = elements (on mp c.second) in
   let want = Array.mapi (fun e own -> if own then y1.(e) else y2.(e)) c.owned in
@@ -1801,8 +1788,8 @@ let law_slab (b : Support.backend) ((c, s), (mw, mp)) =
   let part =
     { w with into = cut w.into; sidx = cut w.sidx; updates = cut w.updates }
   in
-  let y = in_mode mw (fun () -> Option.get (scatter_on b w)) in
-  let y' = in_mode mp (fun () -> Option.get (scatter_on b part)) in
+  let y = in_mode mw (fun () -> scattered b w) in
+  let y' = in_mode mp (fun () -> scattered b part) in
   matching (fun d -> Testable.equal (same d)) [| cut y |] [| y' |]
 
 (* Guard pages *)
