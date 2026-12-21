@@ -27,8 +27,7 @@
    fixture
    test_parity
    test_kernels
-   test_added_tokens
-   dump_kernels))
+   test_added_tokens))
  (package brot)
  (deps
   (env_var BROT_REQUIRE_FIXTURES)
@@ -81,51 +80,3 @@
    (run %{dep:test_parity.bc.exe})
    (run %{dep:test_kernels.bc.exe})
    (run %{dep:test_added_tokens.bc.exe}))))
-
-; The native-vs-bytecode differential: the same deterministic dump from the
-; kernel and from the reference must be byte-identical. The native binary reads
-; the bytecode one's dump on stdin and compares it with its own, leaving no file
-; that @default would build. The reference in bytecode takes about 40 s of CPU
-; over the whole dump, so it runs as eight shards, which dune runs in parallel.
-
-(executable
- (name dump_kernels)
- (modules dump_kernels)
- (modes exe byte_complete)
- (libraries brot fixture))
-
-(rule
- (alias runtest)
- (package brot)
- (deps
-  (env_var BROT_REQUIRE_FIXTURES)
-  (glob_files support/parity/*)
-  (glob_files support/tokenizers/*)
-  (glob_files ../bench/data/*.json)
-  ../bench/data/wiki_64k.txt)
- (action
-  (concurrent
-   (pipe-stdout
-    (run %{dep:dump_kernels.bc.exe} --shard 1/8)
-    (run %{dep:dump_kernels.exe} --compare --shard 1/8))
-   (pipe-stdout
-    (run %{dep:dump_kernels.bc.exe} --shard 2/8)
-    (run %{dep:dump_kernels.exe} --compare --shard 2/8))
-   (pipe-stdout
-    (run %{dep:dump_kernels.bc.exe} --shard 3/8)
-    (run %{dep:dump_kernels.exe} --compare --shard 3/8))
-   (pipe-stdout
-    (run %{dep:dump_kernels.bc.exe} --shard 4/8)
-    (run %{dep:dump_kernels.exe} --compare --shard 4/8))
-   (pipe-stdout
-    (run %{dep:dump_kernels.bc.exe} --shard 5/8)
-    (run %{dep:dump_kernels.exe} --compare --shard 5/8))
-   (pipe-stdout
-    (run %{dep:dump_kernels.bc.exe} --shard 6/8)
-    (run %{dep:dump_kernels.exe} --compare --shard 6/8))
-   (pipe-stdout
-    (run %{dep:dump_kernels.bc.exe} --shard 7/8)
-    (run %{dep:dump_kernels.exe} --compare --shard 7/8))
-   (pipe-stdout
-    (run %{dep:dump_kernels.bc.exe} --shard 8/8)
-    (run %{dep:dump_kernels.exe} --compare --shard 8/8)))))

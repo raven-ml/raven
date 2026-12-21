@@ -256,10 +256,10 @@ let byte_level_reference ?(normalize = Fun.id) ?(ignore_merges = false) ~pattern
 (* A SentencePiece model with no pre-tokenizer merges the whole text from its
    characters. A character without a piece is spelled by its bytes' fallback
    tokens when there is one for each, each standing for the whole character;
-   otherwise it is the unknown token, which a run of such characters shares and
-   which goes out at the next piece or at the end, a fallback spelling
-   overtaking it; with no unknown token it is left out. *)
-let piece_reference ?unk r text =
+   otherwise it is the unknown token, which goes out at the next piece or at the
+   end, a fallback spelling overtaking it, and which a run of such characters
+   shares under [fuse]; with no unknown token it is left out. *)
+let piece_reference ?unk ?(fuse = true) r text =
   let fallback c =
     List.init (String.length c) (fun i ->
         Printf.sprintf "<0x%02X>" (Char.code c.[i]))
@@ -274,8 +274,10 @@ let piece_reference ?unk r text =
     | (_, start, stop) :: rest -> (
         match (unk, pending) with
         | None, _ -> spell None rest
-        | Some _, Some (u, first, _) -> spell (Some (u, first, stop)) rest
-        | Some u, None -> spell (Some (u, start, stop)) rest)
+        | Some _, Some (u, first, _) when fuse ->
+            spell (Some (u, first, stop)) rest
+        | Some u, _ ->
+            Option.to_list pending @ spell (Some (u, start, stop)) rest)
   in
   spell None (chars text) |> merge_all r |> tokens_of r ~word:0
 
@@ -488,6 +490,36 @@ let o200k_families =
           pad off ^ " a/b http://x.y/z \\/ //\n// !/\r\n/a !!/\n/x" ^ pad 80 );
     ]
 
+(* Texts of the walk's pieces and of what the o200k classes add: case runs,
+   marks, letters of both classes, slashes and digit groups. *)
+let split_text =
+  quoted
+    (Gen.map (String.concat "")
+       (Gen.list ~size:(Gen.int_range 40 160)
+          (Gen.of_list
+             (walker_alphabet
+             @ [
+                 "HTTP"; "iP"; "'LL"; "'S"; "\r"; "/"; "!/"; "1234567"; "\u{301}";
+                 "\u{2b0}"; "\u{1c5}"; "\u{c9}";
+               ] [@ocamlformat "disable"]
+             ))))
+
+let split_law name pattern =
+  let split = lazy (regex_split pattern) in
+  let tok =
+    lazy (Brot.bpe ~vocab:base_vocab ~merges:[] ~pre:(pre_split pattern) ())
+  in
+  prop ~count:200
+    (Printf.sprintf "%s cuts a text as the regular expression" name) split_text
+    (fun text ->
+      cover "a slash after punctuation" (has_sub text "!/");
+      cover "a mark after a letter" (has_sub text "e\u{301}");
+      cover "malformed UTF-8" (not (String.is_valid_utf_8 text));
+      equal
+        (array (pair int int))
+        (pre_spans (Lazy.force split) text)
+        (kernel_spans (Lazy.force tok) text))
+
 (* The walk is the same at every offset, so the OCaml one takes every eighth. *)
 let split_step = if Brot.kernels then 1 else 8
 
@@ -545,7 +577,8 @@ let bl_case =
    between two runs that cross a call; a character classified right after the
    walk resumes; pieces of exactly 15 bytes; one span far larger than the ids a
    call holds; caching off; a byte without an id; characters classified as they
-   are met. *)
+   are met; and more ids than the 65536 one call holds, which stop it inside the
+   spans it staged. *)
 let bl_examples =
   let long = " " ^ String.make 20 'b' in
   List.map
@@ -561,6 +594,7 @@ let bl_examples =
         repeat 255 " a" ^ long ^ "\u{2723} a";
         String.concat "1" (List.init 800 (fun _ -> "bcdefghijklmnop"));
         String.make 8000 'c';
+        repeat 5000 " bcdefghijklmno";
         " a\194\160\206\177\217\160 a";
       ])
   @ [ (repeat 600 " a", false, Some 0); ("aqb", true, None) ]
@@ -606,17 +640,25 @@ let bl_law =
           (array (pair int int))
           (offsets_of expect) (Brot.Encoding.offsets e))
 
-(* A SentencePiece model drawn from four choices: pieces for runs of ▁ and
+(* A SentencePiece model drawn from five choices: pieces for runs of ▁ and
    merges for them, a piece across a full stop, fallback tokens for every byte,
-   and a cache. ▁ is 0, a to z 1 to 26, "." 27, "," 28, "é" 29, "▁a" 30. *)
+   an unknown token that a run of characters shares, and a cache. ▁ is 0, a to z
+   1 to 26, "." 27, "," 28, "é" 29, "▁a" 30. *)
 let sp_vocab =
   (sp_mark, 0)
   :: List.init 26 (fun i -> (String.make 1 (Char.chr (0x61 + i)), 1 + i))
   @ [ (".", 27); (",", 28); ("\195\169", 29); (sp_mark ^ "a", 30) ]
 
-type sp_model = { runs : bool; dot : bool; fallback : bool; cache : int option }
+type sp_model = {
+  runs : bool;
+  dot : bool;
+  fallback : bool;
+  fuse : bool;
+  cache : int option;
+}
 
-let simple = { runs = false; dot = false; fallback = false; cache = None }
+let simple =
+  { runs = false; dot = false; fallback = false; fuse = false; cache = None }
 
 let sp_lists m =
   let vocab =
@@ -638,20 +680,21 @@ let sp_lists m =
 (* The model without fallback tokens has an unknown token: one with neither
    drops a character it has no piece for, and merges a span whole
    ([dropping]). *)
+let sp_unk m = if m.fallback then None else Some "<unk>"
+
 let sp_tokenizer m =
   let vocab, merges = sp_lists m in
-  let unk_token = if m.fallback then None else Some "<unk>" in
-  Brot.bpe ~vocab ~merges ~byte_fallback:m.fallback ?unk_token
-    ?cache_capacity:m.cache ()
+  Brot.bpe ~vocab ~merges ~byte_fallback:m.fallback ?unk_token:(sp_unk m)
+    ~fuse_unk:m.fuse ?cache_capacity:m.cache ()
 
 (* Units of the ▁ walk and their neighbours: runs of ▁, units past the key,
-   punctuation and a piece across a full stop; and, for a model with fallback
-   tokens, characters without a piece. *)
+   punctuation and a piece across a full stop, characters without a piece, and
+   the bytes of ▁ cut short or beside a stray one. *)
 let sp_alphabet =
   [
     sp_mark ^ "a"; sp_mark ^ "a"; sp_mark; sp_mark ^ sp_mark; "a"; "b"; "c";
     "."; ","; "a."; "\195\169"; sp_mark ^ "bbbbbbbbbbbbbbbbbbbb";
-    "bbbbbbbbbbbbbbbbbbbb";
+    "bbbbbbbbbbbbbbbbbbbb"; "\195\188"; "😀"; "\xE2"; "\xE2\x96"; "\x81";
   ]
 [@@ocamlformat "disable"]
 
@@ -659,22 +702,22 @@ let pieceless = [ "\195\188"; "😀" ]
 
 let sp_case =
   let pp ppf (text, m) =
-    Format.fprintf ppf "%S, runs %b, dot %b, fallback %b, cache_capacity %s"
-      text m.runs m.dot m.fallback
+    Format.fprintf ppf
+      "%S, runs %b, dot %b, fallback %b, fuse %b, cache_capacity %s" text m.runs
+      m.dot m.fallback m.fuse
       (match m.cache with None -> "default" | Some n -> string_of_int n)
   in
   Gen.with_pp pp
     Gen.(
-      let* fallback = bool in
-      let alphabet =
-        if fallback then sp_alphabet @ pieceless else sp_alphabet
-      in
       let+ text =
-        map (String.concat "") (list ~size:(int_range 0 60) (of_list alphabet))
+        map (String.concat "")
+          (list ~size:(int_range 0 60) (of_list sp_alphabet))
       and+ runs = bool
       and+ dot = bool
+      and+ fallback = bool
+      and+ fuse = bool
       and+ cache = of_list [ None; Some 0; Some 2 ] in
-      (text, { runs; dot; fallback; cache }))
+      (text, { runs; dot; fallback; fuse; cache }))
 
 (* The edges of the ▁ walk: a stream of cached units crossing the spans a call
    stages; a unit past the key between short ones; a character spelled by its
@@ -703,7 +746,11 @@ let sp_law =
     "a SentencePiece model encodes its text to the reference merge" sp_case
     ~examples:sp_examples (fun (text, m) ->
       let vocab, merges = sp_lists m in
-      let expect = piece_reference (reference_of_lists vocab merges) text in
+      let expect =
+        piece_reference ?unk:(sp_unk m) ~fuse:m.fuse
+          (reference_of_lists vocab merges)
+          text
+      in
       cover "a run of ▁" (has_sub text (sp_mark ^ sp_mark));
       cover "a unit past the key" (has_sub text "bbbbbbbbbbbbbbbb");
       (* After ▁, "a" merges with it first, so only "a." after a letter forms
@@ -712,6 +759,9 @@ let sp_law =
         (m.dot && has_any text [ "aa."; "ba."; "ca." ]);
       cover "a character spelled by its fallback tokens"
         (m.fallback && has_any text pieceless);
+      cover "a run of unknown characters that share a token"
+        ((not m.fallback) && m.fuse && has_any text [ "üü"; "ü😀"; "😀ü"; "😀😀" ]);
+      cover "a ▁ cut short" (has_any text [ "\xE2\x96a"; "\xE2a" ]);
       cover "caching off" (m.cache = Some 0);
       let tok = sp_tokenizer m in
       let e = encode tok text in
@@ -1472,6 +1522,9 @@ let () =
                "an o200k shape cuts as the regular expression at every offset \
                 of a 64-byte batch"
                (test_split_offsets [ o200k; tekken ] o200k_families);
+             split_law "cl100k" cl100k;
+             split_law "o200k" o200k;
+             split_law "Tekken" tekken;
            ];
          group "bpe"
            [
