@@ -663,14 +663,14 @@ typedef struct {
 void nx_copy_box(uint8_t *dst, const uint8_t *src, const nx_box *b,
                  int bits);
 
-/* nx_copy_box, its square blocks of 4- and 8-byte elements storing each
-   row's 32 bytes past the caches (nx_stream32) where the destination's
-   rows, and each plane's pieces of them, lie on whole 64-byte lines,
-   drained before it returns: for a destination far larger than the
+/* nx_copy_box, its rows of adjacent elements and its square blocks of 4- and
+   8-byte elements storing past the caches (nx_stream32) where the
+   destination's rows, and each plane's pieces of them, lie on whole 64-byte
+   lines, drained before it returns: for a destination far larger than the
    caches. A line that plain and streamed stores share, or that a stream
    fills in parts far apart in time, is written in parts: on x86-64 a
-   transposed 4000x4000 float32 copy in tiles 65 elements wide took twice
-   as long streamed. */
+   transposed 4000x4000 float32 copy in tiles 65 elements wide took twice as
+   long streamed. */
 void nx_stream_box(uint8_t *dst, const uint8_t *src, const nx_box *b,
                    int bits);
 

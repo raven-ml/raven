@@ -13,8 +13,9 @@
    the stage brings the source's block to its carrier, in place where the
    source is already one in contiguous rows, and the unstage converts the
    carrier into the destination's dtype. A cast to the source's own dtype,
-   and a bitcast, is a copy, NaN payloads kept. A transposed copy's square
-   blocks store past the caches where its result gains (streams). */
+   and a bitcast, is a copy, NaN payloads kept. A copy's rows and a
+   transposed copy's square blocks store past the caches where its result
+   gains (streams). */
 
 #include <string.h>
 
@@ -200,13 +201,29 @@ static inline __attribute__((always_inline)) void zip2(uint8_t *d,
   }
 }
 
+/* [n] contiguous bytes from [s] to [d], their whole lines past the caches
+   where [nt]: memcpy streams only past the C library's own bound, far
+   above a block's bytes. */
+static inline __attribute__((always_inline)) void run(uint8_t *d,
+                                                      const uint8_t *s,
+                                                      int64_t n, int nt) {
+  int64_t i = nt ? (int64_t)(-(uintptr_t)d % CACHE_LINE) : n;
+  if (i > n) i = n;
+  memcpy(d, s, (size_t)i);
+  for (; i + CACHE_LINE <= n; i += CACHE_LINE) {
+    nx_stream32(d + i, s + i);
+    nx_stream32(d + i + 32, s + i + 32);
+  }
+  memcpy(d + i, s + i, (size_t)(n - i));
+}
+
 /* A block of elements of [w] bytes, steps in bytes: rows of adjacent
    elements are memcpy, a source that steps one element across rows into
    adjacent elements moves in square blocks, 8x8 of 4-byte elements, then
    4x4 of theirs and of the others, two adjacent runs of the source into
-   adjacent elements zip, other steps element by element. The square blocks,
-   block4x4's aside, of 4- and 8-byte elements store past the caches where
-   [nt]. */
+   adjacent elements zip, other steps element by element. The rows of
+   adjacent elements and the square blocks, block4x4's aside, of 4- and
+   8-byte elements store past the caches where [nt]. */
 static inline __attribute__((always_inline)) void bytes(
     uint8_t *d, int64_t dr, int64_t dc, const uint8_t *s, int64_t sr,
     int64_t sc, int64_t rows, int64_t cols, size_t w, int nt) {
@@ -249,7 +266,7 @@ static inline __attribute__((always_inline)) void bytes(
     if (dc == sw && sc == sw) {
       if (sr != cols * sw && i + READ_AHEAD_ROWS < rows)
         read_ahead(s, (i + READ_AHEAD_ROWS) * sr, cols * sw);
-      memcpy(d + i * dr, s + i * sr, (size_t)(cols * sw));
+      run(d + i * dr, s + i * sr, cols * sw, nt);
     } else
       stepped(d + i * dr, dc, s + i * sr, sc, cols, w);
 }
@@ -276,7 +293,7 @@ static inline __attribute__((always_inline)) void plane(
   uint8_t *d = dst + pd * w;
   const uint8_t *s = src + ps * w;
   if (dst_col == 1 && src_col == 1 && dst_row == cols && src_row == cols) {
-    memcpy(d, s, (size_t)(rows * cols * w));
+    run(d, s, rows * cols * w, nt);
     return;
   }
   int64_t dr = dst_row * w, dc = dst_col * w;
@@ -476,14 +493,19 @@ static void copy_block(const nx_cpu_block *b, void *ctx) {
    the largest cache on several: macOS reports the M1 Max's 12 MiB cluster
    L2, not its 48 MiB system cache, and on eight of its cores float32
    results of 4 to 16 MiB took 1.05 to 1.15 times as long streamed, of 32
-   MiB 0.97 to 1.01, of 62 MiB 0.72 to 0.88. */
-static int streams(int64_t bytes, int threads) {
+   MiB 0.97 to 1.01, of 62 MiB 0.72 to 0.88. A copy of [rows] of adjacent
+   elements streams them past the caches of several threads alone, which
+   could not keep its result for the next operation: on mochi a float32
+   copy of 32 MiB took 53 GB/s streamed against 32 on one core, 150
+   against 99 on six, one of 512 MiB 45 against 29 on one, as fast on six,
+   while one of 16 MiB stays in the caches. */
+static int streams(int64_t bytes, int threads, int rows) {
 #if defined(__x86_64__)
   int64_t one = nx_cpu_l2, several = nx_cpu_llc;
 #else
   int64_t one = nx_cpu_l2 / 2, several = 4 * nx_cpu_llc;
 #endif
-  return NX_STREAMS && bytes > (threads == 1 ? one : several);
+  return NX_STREAMS && bytes > (threads == 1 && !rows ? one : several);
 }
 
 /* Copies the loop [l] of the operands [a], destination first, [per] an
@@ -512,15 +534,17 @@ static int copy_small(const nx_array *a, const nx_loop *l, double per) {
 }
 
 /* Copies the loop [l] of the operands [a], destination first, [per] an
-   element, on the threads its walk takes: only a transposed copy, which
-   the walk tiles, streams. */
+   element, on the threads its walk takes, its rows of adjacent elements
+   where both step one along its last axis. */
 static void copy_walk(nx_array *a, const nx_loop *l, double per) {
   if (copy_small(a, l, per)) return;
   int64_t n = 1;
   for (int i = 0; i < l->rank; i++) n *= l->extent[i];
   int64_t bytes = n * a[0].bits / 8;
   int threads = nx_cpu_walk_threads(2, a, l, per);
-  copying c = {a, streams(bytes, threads) ? nx_stream_box : nx_copy_box};
+  int rows = l->step[0][l->rank - 1] == 1 && l->step[1][l->rank - 1] == 1;
+  copying c = {a, streams(bytes, threads, rows) ? nx_stream_box
+                                                : nx_copy_box};
   nx_cpu_walk(2, a, l, COPY_MOST, per, copy_block, &c);
 }
 
