@@ -107,40 +107,12 @@ val count : ?machine:Rig_pci.Machine.t -> unit -> (int, string) result
 
 (** {1:opening Opening}
 
-    {b Times.} A device measures the GPU's clock against the host's at open
-    only, with stamps of its compute queue ({!Rig_amd.Round_trip}), so the
-    times of its profiles drift from the host's clock at the clock's rate
-    error since open.
-
-    {b Tracing.} A device opened with [~trace:true] makes thread traces, and
-    its {!Rig_amd.capability} holds the trace buffers {!Rig_amd.make} takes,
-    1 GiB on a GPU of 4 shader engines, for the device's life: GPU memory the
-    host reaches through the BAR, or host memory where the BAR has no room.
-    While the device is open, an open of the same GPU without [~trace:true]
-    fails as one of a GPU this process holds, and so does an open with it
-    while an untraced device is open. The open turns the GC's clock gating off
-    for the device's life. An open with [~trace:true] fails for a virtual
-    function, since its host holds its clocks, and for a machine reached
-    through a transport, which states nothing of the far machine's memory once
-    this process dies or the machine fails
-    ({!Rig_pci.Machine.section-transports}).
-
-    This library owns the GPU, so nothing but the device changes a trace's
-    buffers or the GPU's page tables while it runs, and the device's stop
-    ({!Rig_amd.val-stop}) turns a running trace off. A process killed
-    mid-trace runs no stop, and the trace writes on into its windows until the
-    next open stops it ({b Sessions} below). Until then the windows' host
-    memory stays the library's or leaves the GPU's reach, as
-    {!Rig_pci.Function.section-dma} states, and is as exposed to the kernel's
-    moves as the library's other memory.
-
-    {b Sessions.} An open writes a {e mark}, a value in one of the GC's
-    scratch registers that says this library booted the GPU and whether its
-    session ended cleanly. The process stops every GPU it holds at exit. A
-    GPU whose work stopped with no fault is marked clean, and the next open,
-    by this process or another, boots only its compute and copy blocks, from
-    the state the last session left. A child of [fork] stops nothing at its
-    exit.
+    {b Sessions.} An open writes a {e mark}, a value in one of the GC's scratch
+    registers that says this library booted the GPU and whether its session
+    ended cleanly. The process stops every GPU it holds at exit. A GPU whose
+    work stopped with no fault is marked clean, and the next open, by this
+    process or another, boots only its compute and copy blocks, from the state
+    the last session left. A child of [fork] stops nothing at its exit.
 
     The open resets the GPU as {!reset} does, then boots it in full, when
     this library cannot vouch for the GPU's state, whoever left it. Such a
@@ -156,51 +128,13 @@ val count : ?machine:Rig_pci.Machine.t -> unit -> (int, string) result
     hubs translate addresses, so that no address a boot step gets wrong
     reaches host memory.
 
-    {b Fabrics.} This library cannot tell which fabric (XGMI) a GPU belongs
-    to. It takes a machine's AMD GPUs for one fabric when their number is a
-    fabric's size, and they then reach each other's memory over its links.
-    Otherwise they reach each other through their memory BARs. Two halves of
-    two fabrics are taken for one. A fabric's GPUs reset together, as their
-    kernel driver resets them when it takes them back, so {!reset} only
-    stops such a GPU, and an open refuses one left running.
-
-    {b Capacity.} The path's [budget] ({!Rig_amd.type-path}) and
-    [available], and so a device's {!Rig.val-capacity}, are
-    {!Rig_pci.Memory.capacity} of the GPU's memory: the main pool of its page
-    tables, and what no block of that pool holds. The process is the GPU's
-    only user, so the free leaves nothing out, and it is the pool's own
-    count, read with no call to the GPU. A request of that many bytes may
-    still be refused, as the pool bounds each request.
-
-    {b Other functions.} {!Rig_amd.val-dma} gives another function, such as
-    a NIC that a process drives over PCI, a region's bus ranges
-    ({!Rig_edge.Bus}), or the reason it cannot reach them, as
-    {!Rig_pci.Memory.bus} states: GPU memory through the memory BAR. The
-    region's memory and the GPU then stay the process's until it exits, so
-    no later open of the GPU, in this process or another, succeeds
-    meanwhile. The device's facts name the GPU's function as [bus].
-
-    {b Faults and hangs.} The GPU reports faults on its interrupt ring: page
-    faults with their address, shader errors, and fatal hardware errors with
-    its machine-check banks. {!Rig_amd.val-sleep} raises them. No kernel
-    bounds the GPU's work, so the device declares [hang_ms]
-    ({!Rig_edge.type-facts}) of {!Rig_pci.Driver.hang_ms}. A device stopped
-    with the fault it was lost for, a hang included, leaves its GPU lost,
-    since its stop does not wait for the queues to leave. A device the
-    program gave up ({!Rig.lose}) stops as a closed one does: the stop
-    takes each active compute queue off with its waves reset, and waits up
-    to 10 s for each to leave, so a close after the loss of a GPU whose
-    queues do not leave takes 20 to 30 s. A queue that stays leaves the GPU
-    lost. This stop has not run on hardware.
-
-    {b Domains.} Any domain may call any value. Opens, resets and changes to
-    the machine of AMD GPUs run one at a time, so a boot delays the
-    others. Each holds a lock for its whole run, a boot included, so a call
-    of rig's from a callback on its thread meanwhile is made inside a lock
-    and raises [Invalid_argument] ([Rig]'s domains section). An opener's
-    [make], {!detach}, {!attach} and {!reset}, called from a callback
-    inside a lock, raise [Invalid_argument], having changed nothing
-    ({!Rig_edge.section-drivers}). *)
+    {b Fabrics.} This library cannot tell which fabric (XGMI) a GPU belongs to.
+    It takes a machine's AMD GPUs for one fabric when their number is a fabric's
+    size, and they then reach each other's memory over its links. Otherwise they
+    reach each other through their memory BARs. Two halves of two fabrics are
+    taken for one. A fabric's GPUs reset together, as their kernel driver resets
+    them when it takes them back, so {!reset} only stops such a GPU, and an open
+    refuses one left running. *)
 
 val gpu :
   ?machine:Rig_pci.Machine.t ->
@@ -211,44 +145,105 @@ val gpu :
 (** [gpu ~machine ~firmware ~trace i] is the opener of GPU [i] of [machine]
     (defaults to {!Rig_pci.Machine.this}), named ["AMD-PCI"] for [0] and
     ["AMD-PCI:i"] otherwise, followed by [" tracing"] with [~trace:true]
-    (defaults to [false]), whose device makes thread traces ({b Tracing.}
-    above). Its [make ()] takes the GPU's function, boots
-    the GPU from the images in the directories [firmware] (defaults to
-    [[]]), then {!Rig_pci.Firmware.directory}, then ["/lib/firmware"], the
-    first directory holding an image winning, and opens its device. Run as
-    root, an open searches root's home.
+    (defaults to [false]), whose device makes thread traces
+    ({!section-tracing}). Its [make ()] takes the GPU's function, boots the GPU
+    from the images in the directories [firmware] (defaults to [[]]), then
+    {!Rig_pci.Firmware.directory}, then ["/lib/firmware"], the first directory
+    holding an image winning, and opens its device. Run as root, an open
+    searches root's home.
 
-    [make ()] returns [Error msg], [msg] starting with the GPU's name.
-    Before the boot writes to the GPU, it refuses:
-    {ul
-    {- with [~trace:true], a machine reached through a transport;}
-    {- a machine whose PCI functions cannot be listed, saying why;}
-    {- a GPU [i] the machine does not have, saying how many AMD GPUs it
-       has;}
-    {- a GPU this process holds, or one [amdgpu] has not let go of;}
-    {- a function the process cannot take, with
-       {!Rig_pci.Function.take}'s reason;}
-    {- with [~trace:true], a virtual function, whose host holds its
-       clocks;}
-    {- a GPU whose discovery table is malformed, or lacks a block the boot
-       programs, naming the block;}
-    {- a GPU one of whose blocks has a version this library does not boot
-       or has no pinned image for, naming the block and its version;}
-    {- a GPU one of whose images is in none of the directories with its
-       pinned digest, naming the image, the directories searched and the
-       files of another digest;}
-    {- a GPU one of whose images is not laid out as its format says;}
-    {- a GPU in a fabric left running, one of a fabric whose machine's AMD
-       GPUs cannot be listed, or one whose memory its memory controller
-       cannot place whole;}
-    {- a machine whose windows ({!Rig_pci.Window}) are not mapped into the
-       process.}}
-    A reset the open needs that fails returns its reason. After the boot's
-    first write, [make] returns the step at which a block stopped
-    responding, or {!Rig_amd.make}'s refusal. In both cases the GPU is
-    lost.
+    [make ()] returns [Error msg], [msg] starting with the GPU's name. Before
+    the boot writes to the GPU, it refuses:
+    - with [~trace:true], a machine reached through a transport, which states
+      nothing of the far machine's memory once this process dies or the machine
+      fails ({!Rig_pci.Machine.section-transports});
+    - a machine whose PCI functions cannot be listed, saying why;
+    - a GPU [i] the machine does not have, saying how many AMD GPUs it has;
+    - a GPU this process holds, or one [amdgpu] has not let go of;
+    - a function the process cannot take, with {!Rig_pci.Function.take}'s
+      reason;
+    - with [~trace:true], a virtual function, whose host holds its clocks;
+    - a GPU whose discovery table is malformed, or lacks a block the boot
+      programs, naming the block;
+    - a GPU one of whose blocks has a version this library does not boot or has
+      no pinned image for, naming the block and its version;
+    - a GPU one of whose images is in none of the directories with its pinned
+      digest, naming the image, the directories searched and the files of
+      another digest;
+    - a GPU one of whose images is not laid out as its format says;
+    - a GPU in a fabric left running, one of a fabric whose machine's AMD GPUs
+      cannot be listed, or one whose memory its memory controller cannot place
+      whole;
+    - a machine whose windows ({!Rig_pci.Window}) are not mapped into the
+      process.
+
+    A reset the open needs that fails returns its reason. After the boot's first
+    write, [make] returns the step at which a block stopped responding, or
+    {!Rig_amd.make}'s refusal. In both cases the GPU is lost.
 
     Raises [Invalid_argument] if [i < 0]. *)
+
+(** {1:tracing Tracing}
+
+    A device opened with [~trace:true] makes thread traces, and its
+    {!Rig_amd.capability} holds the trace buffers {!Rig_amd.make} takes, 1 GiB
+    on a GPU of 4 shader engines, for the device's life: GPU memory the host
+    reaches through the BAR, or host memory where the BAR has no room. While the
+    device is open, an open of the same GPU without [~trace:true] fails as one
+    of a GPU this process holds, and so does an open with it while an untraced
+    device is open. The open turns the GC's clock gating off for the device's
+    life. {!gpu} lists the GPUs and machines an open with [~trace:true] refuses.
+
+    The device's stop ({!Rig_amd.val-stop}) turns a running trace off. A process
+    killed mid-trace runs no stop, and the trace writes on into its windows
+    until the next open stops it ({!section-opening}). Until then the windows'
+    host memory stays the library's or leaves the GPU's reach, as
+    {!Rig_pci.Function.section-dma} states, and is as exposed to the kernel's
+    moves as the library's other memory. *)
+
+(** {1:devices Devices}
+
+    {b Times.} A device measures the GPU's clock against the host's at open
+    only, with stamps of its compute queue ({!Rig_amd.Round_trip}), so the times
+    of its profiles drift from the host's clock at the clock's rate error since
+    open.
+
+    {b Capacity.} The path's [budget] ({!Rig_amd.type-path}) and [available],
+    and so a device's {!Rig.val-capacity}, are {!Rig_pci.Memory.capacity} of the
+    GPU's memory: the main pool of its page tables, and what no block of that
+    pool holds. The process is the GPU's only user, so the free leaves nothing
+    out, and it is the pool's own count, read with no call to the GPU. A request
+    of that many bytes may still be refused, as the pool bounds each request.
+
+    {b Other functions.} {!Rig_amd.val-dma} gives another function, such as a
+    NIC that a process drives over PCI, a region's bus ranges ({!Rig_edge.Bus}),
+    or the reason it cannot reach them, as {!Rig_pci.Memory.bus} states: GPU
+    memory through the memory BAR. The region's memory and the GPU then stay the
+    process's until it exits, so no later open of the GPU, in this process or
+    another, succeeds meanwhile. The device's facts name the GPU's function as
+    [bus].
+
+    {b Faults and hangs.} The GPU reports faults on its interrupt ring: page
+    faults with their address, shader errors, and fatal hardware errors with its
+    machine-check banks. {!Rig_amd.val-sleep} raises them. No kernel bounds the
+    GPU's work, so the device declares [hang_ms] ({!Rig_edge.type-facts}) of
+    {!Rig_pci.Driver.hang_ms}. A device stopped with the fault it was lost for,
+    a hang included, leaves its GPU lost, since its stop does not wait for the
+    queues to leave. A device the program gave up ({!Rig.lose}) stops as a
+    closed one does: the stop takes each active compute queue off with its waves
+    reset, and waits up to 10 s for each to leave, so a close after the loss of
+    a GPU whose queues do not leave takes 20 to 30 s. A queue that stays leaves
+    the GPU lost. This stop has not run on hardware. *)
+
+(** {1:domains Domains}
+
+    Any domain may call any value. Opens, resets and changes to the machine of
+    AMD GPUs run one at a time, so a boot delays the others. Each holds a lock
+    for its whole run, a boot included, so a call of rig's from a callback on
+    its thread meanwhile is made inside a lock and raises [Invalid_argument]
+    ([Rig]'s domains section). An opener's [make], {!detach}, {!attach} and
+    {!reset}, called from a callback inside a lock, raise [Invalid_argument],
+    having changed nothing ({!Rig_edge.section-drivers}). *)
 
 (** {1:changes Changes to the machine}
 
