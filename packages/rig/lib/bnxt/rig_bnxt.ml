@@ -299,28 +299,20 @@ let ring_alloc hw fill =
 
 (* Doorbells *)
 
-(* A doorbell's 64 bits: the queue, the RoCE path, the type and the valid bit in
-   the high word, then the index and the parity of its pass over the ring. *)
-let db_value xid typ index epoch =
+(* The doorbell of the queue [xid], of type [typ], for the entries before [n] of
+   a ring of [entries]: the queue, the RoCE path, the type and the valid bit in
+   the high word, then the index in the ring and the parity of the pass over
+   it. *)
+let bell ~xid ~typ ~entries n =
   let high =
     xid land D.bnxt_re_db_qid_mask lor db_path_roce
     lor (typ lsl D.bnxt_re_db_typ_shift)
     lor (1 lsl D.bnxt_re_db_valid_shift)
+  and low =
+    n mod entries land D.bnxt_re_db_indx_mask
+    lor ((n / entries land 1) lsl D.bnxt_re_db_epoch_shift)
   in
-  Int64.logor
-    (Int64.shift_left (Int64.of_int high) 32)
-    (Int64.of_int
-       (index land D.bnxt_re_db_indx_mask
-       lor (epoch lsl D.bnxt_re_db_epoch_shift)))
-
-let doorbell db xid typ index epoch =
-  Window.barrier ();
-  Window.set64 db 0 (db_value xid typ index epoch)
-
-(* The doorbell of [xid] of type [typ] for the entries before [n] of a ring of
-   [ring_entries]. *)
-let bell ~xid ~typ n =
-  db_value xid typ (n mod ring_entries) (n / ring_entries land 1)
+  Int64.logor (Int64.shift_left (Int64.of_int high) 32) (Int64.of_int low)
 
 (* Rings a doorbell [bell] made, allocating nothing. *)
 let ring_bell db v =
@@ -425,8 +417,8 @@ let rcfw hw rc ?(us = rcfw_us) name ~opcode ~size fill =
     rc.cons <- rc.cons + 1;
     (* Arming the queue publishes its consumer index, which frees room for the
        next command. *)
-    doorbell rc.db rc.creq_id db_nq_arm (rc.cons mod creq.entries)
-      (rc.cons / creq.entries land 1);
+    ring_bell rc.db
+      (bell ~xid:rc.creq_id ~typ:db_nq_arm ~entries:creq.entries rc.cons);
     if
       get r D.Creq_base.type_ = D.creq_base_type_qp_event
       && get r D.Creq_base.event < D.creq_qp_event_event_qp_error_notification
@@ -627,7 +619,7 @@ let open_rcfw hw db =
         set b R.length creq.entries;
         set b R.int_mode D.hwrm_ring_alloc_input_int_mode_msix)
   in
-  doorbell db creq_id db_nq_arm 0 0;
+  ring_bell db (bell ~xid:creq_id ~typ:db_nq_arm ~entries:creq.entries 0);
   let init = Bytes.make D.Cmdq_init.sizeof '\000' in
   set init D.Cmdq_init.cmdq_pbl cmdq.pbl;
   set init D.Cmdq_init.creq_ring_id creq_id;
@@ -1509,7 +1501,7 @@ module Qp = struct
          with nothing between that allocates: an exception before leaves the
          slot to the next post, one after leaves the entry for the next post's
          doorbell to ring. *)
-      let v = bell ~xid:qp.qpn ~typ:s.typ (i + 1) in
+      let v = bell ~xid:qp.qpn ~typ:s.typ ~entries:q.entries (i + 1) in
       qp.psn <- next;
       s.posted <- i + 1;
       ring_bell qp.nic.rc.db v
@@ -1545,7 +1537,7 @@ module Qp = struct
       Window.set8 q.ring (base + fst D.Rq_wqe_hdr.wqe_size) 3;
       sge q slot r at n;
       (* As [post_send]'s. *)
-      let v = bell ~xid:qp.qpn ~typ:s.typ (i + 1) in
+      let v = bell ~xid:qp.qpn ~typ:s.typ ~entries:q.entries (i + 1) in
       s.posted <- i + 1;
       ring_bell qp.nic.rc.db v
     end
@@ -1633,7 +1625,9 @@ module Qp = struct
     in
     let status = Window.get8 q.ring (at + fst D.Cq_base.status) in
     let length = Window.get32 q.ring (at + fst D.Cq_res_rc.length) in
-    let v = bell ~xid:r.cq_id ~typ:D.bnxt_re_que_type_cq (n + 1) in
+    let v =
+      bell ~xid:r.cq_id ~typ:D.bnxt_re_que_type_cq ~entries:q.entries (n + 1)
+    in
     if kind = D.cq_base_cqe_type_terminal then begin
       let failed = Some (failure qp "the NIC reported its failure") in
       r.cq_read <- n + 1;
