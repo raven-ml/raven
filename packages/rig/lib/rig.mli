@@ -1094,87 +1094,10 @@ val failure : unit -> string option
     than {!alignment}, and up to 112 more where it starts on 128 bytes
     ({!Buffer.create}). On Windows, where [free] releases no allocation aligned
     to a page, one that starts on a page counts a page less 16 bytes more. An
-    allocation's bytes also pace the OCaml collector, so a device nearing its
-    budget collects unreachable buffers more often. Live buffers are freed only
-    by {!Buffer.free}, so a program that keeps every buffer reachable and frees
-    none runs out of memory however large its budget.
-    - A dropped host buffer holds its memory until a collection frees it: a
-      minor one for a buffer the minor heap still holds, and a major cycle
-      otherwise. A buffer starts in the minor heap at any size, unless
-      [custom_minor_max_size] ([Gc.control]) is 0. Once the bytes of host
-      buffers that reached the major heap since the last cycle reach a bound,
-      they complete one cycle's work of the collector, a buffer counting at most
-      the bound. A buffer that starts young of more than [custom_minor_max_size]
-      bytes counts an eighth of its bytes at birth as well, so buffers that die
-      young still bring a cycle per eight bounds of them. The bound is
-      [custom_major_ratio] / 150 of the program's memory, the allocating
-      domain's major heap and the host buffers live at the last cycle, or half
-      the host's last-level cache or three times the buffer being made, if
-      either is more, and at least 4 MiB. Three buffers count only up to
-      [custom_major_ratio] / 150 of the room left in the budget the memory
-      counts in, so on host memory they count in full unless {!set_budget} sets
-      the host's. The runtime estimates a cycle's work from the major heap's
-      size, as if [space_overhead] said its live share, and a cycle does the
-      work of its live blocks only: a heap of less live data ends its cycles
-      sooner and runs more of them, each of less work. A dropped buffer returns
-      with the sweep after the marking that finds it unreachable, so its memory
-      returns within about two cycles. Above its floors the bound is
-      proportional to [custom_major_ratio], so raising the ratio holds more
-      dropped memory between cycles and runs fewer of them. rig sets none of the
-      runtime's parameters. The bytes of buffers the minor heap holds bring a
-      minor collection once they reach the same bound, a buffer counting less
-      than the bound. For a buffer of more than [custom_minor_max_size] bytes,
-      that collection runs before the buffer is made, as the minor heap collects
-      before a block that does not fit: beyond its eighth, the buffer counts
-      toward a major cycle only once a minor collection that its birth did not
-      bring finds it live. A loop that keeps each result until the next of its
-      size is made, as one that replaces its result, brings a minor collection
-      at most once per as many results as the bound holds, three unless a room's
-      share caps it, beside the two minor collections that each major cycle runs
-      and one per minor heap of OCaml words the loop allocates. A minor
-      collection empties every domain's minor heap, so on several domains the
-      collections such loops bring add up, and each promotes the result that
-      every domain holds.
-    - A dropped buffer of another device holds its memory until a collection
-      frees it, as a host buffer does. It starts in the minor heap and paces
-      both collections as a host buffer does, against the bound below. A
-      budget's {e room} is the bytes it has left. Memory that counts in the
-      host's budget, a driver's device's [Pinned] memory, brings a cycle as host
-      buffers do, floors included, beside the bytes live in the host's budget at
-      the last cycle; or sooner, once the dropped bytes reach
-      [custom_major_ratio] / 150 of the host's room. The memory of a {!software}
-      device and of a driver's device whose driver declares [host_addresses]
-      ({!Rig_edge.type-facts}) brings a cycle as host buffers do, floors
-      included, with the device's live bytes standing for the host buffers live:
-      its {!allocated} bytes outside its cache, less those of its buffers made
-      since the major cycle before last ended; or sooner, once the dropped bytes
-      reach [custom_major_ratio] / 150 of the device's room, so a device nearing
-      its budget collects in time. A device's other memory brings a cycle at
-      that share of its room alone. Either amount is at least a page, and for a
-      buffer of at most [custom_minor_max_size] bytes at least the minor heap's
-      bytes.
-    - The runtime may complete fewer major cycles than this pace asks for, on
-      several domains or on one that holds a small share of the program's major
-      heap. So an allocation on a device, the host included, whose buffers made
-      since a major cycle last ended and not yet collected hold 50 times the
-      larger of its own bytes and the amount above completes a cycle first,
-      stopping every domain. The amount is counted without its three buffers,
-      and with live bytes only of buffers held through the last three ends of a
-      major cycle. Other domains whose allocations reach the same point
-      meanwhile join that cycle. The cycle runs no function given to
-      [Gc.finalise]: each domain runs its own at its next poll, so no allocation
-      waits for another thread's. An unreachable buffer can take three cycles to
-      be collected, and each domain allocating on the device may pass the point
-      once in each. A device's dropped memory therefore stays under about three
-      times the sum of those 50 amounts and one allocation for each such domain,
-      plus buffers that were live: each counts in the amount until a cycle finds
-      it dropped, so together they hold at most 150 / [custom_major_ratio]
-      amounts, 3.4 at the default. The bound holds at the largest amount of the
-      last five cycles: after a large part of the device's memory is dropped, it
-      stays that high for up to five cycles. Where the amount is the share of a
-      room, 50 of them pass the room at the default [custom_major_ratio], and
-      the room bounds dropped memory before they do: an allocation that finds
-      none reclaims, as below.
+    allocation's bytes also pace the OCaml collector ({!section-pace}), so a
+    device nearing its budget collects unreachable buffers more often. Live
+    buffers are freed only by {!Buffer.free}, so a program that keeps every
+    buffer reachable and frees none runs out of memory however large its budget.
     - The host keeps returned buffers of {!Buffer.paged_from} bytes or more for
       reuse. A kept buffer that no allocation took through 2 whole major cycles
       of the collector returns to the C library, as the cycle that completes
@@ -1325,6 +1248,89 @@ exception Out_of_memory of t * int
     allocation was for, also when another device's budget refused it, as the
     host's does for [Pinned] memory ({!Pinned}). A mapping a borrow needs raises
     it too, for the bytes of the memory it maps ({!Buffer.borrow}). *)
+
+(** {2:pace The collector's pace}
+
+    rig makes the collector run often enough that the memory of dropped buffers
+    stays bounded. A program that tunes the collector ([Gc.control]) meets these
+    rules:
+    - A dropped host buffer holds its memory until a collection frees it: a
+      minor one for a buffer the minor heap still holds, and a major cycle
+      otherwise. A buffer starts in the minor heap at any size, unless
+      [custom_minor_max_size] ([Gc.control]) is 0. Once the bytes of host
+      buffers that reached the major heap since the last cycle reach a bound,
+      they complete one cycle's work of the collector, a buffer counting at most
+      the bound. A buffer that starts young of more than [custom_minor_max_size]
+      bytes counts an eighth of its bytes at birth as well, so buffers that die
+      young still bring a cycle per eight bounds of them. The bound is
+      [custom_major_ratio] / 150 of the program's memory, the allocating
+      domain's major heap and the host buffers live at the last cycle, or half
+      the host's last-level cache or three times the buffer being made, if
+      either is more, and at least 4 MiB. Three buffers count only up to
+      [custom_major_ratio] / 150 of the room left in the budget the memory
+      counts in, so on host memory they count in full unless {!set_budget} sets
+      the host's. The runtime estimates a cycle's work from the major heap's
+      size, as if [space_overhead] said its live share, and a cycle does the
+      work of its live blocks only: a heap of less live data ends its cycles
+      sooner and runs more of them, each of less work. A dropped buffer returns
+      with the sweep after the marking that finds it unreachable, so its memory
+      returns within about two cycles. Above its floors the bound is
+      proportional to [custom_major_ratio], so raising the ratio holds more
+      dropped memory between cycles and runs fewer of them. rig sets none of the
+      runtime's parameters. The bytes of buffers the minor heap holds bring a
+      minor collection once they reach the same bound, a buffer counting less
+      than the bound. For a buffer of more than [custom_minor_max_size] bytes,
+      that collection runs before the buffer is made, as the minor heap collects
+      before a block that does not fit: beyond its eighth, the buffer counts
+      toward a major cycle only once a minor collection that its birth did not
+      bring finds it live. A loop that keeps each result until the next of its
+      size is made, as one that replaces its result, brings a minor collection
+      at most once per as many results as the bound holds, three unless a room's
+      share caps it, beside the two minor collections that each major cycle runs
+      and one per minor heap of OCaml words the loop allocates. A minor
+      collection empties every domain's minor heap, so on several domains the
+      collections such loops bring add up, and each promotes the result that
+      every domain holds.
+    - A dropped buffer of another device holds its memory until a collection
+      frees it, as a host buffer does. It starts in the minor heap and paces
+      both collections as a host buffer does, against the bound below. A
+      budget's {e room} is the bytes it has left. Memory that counts in the
+      host's budget, a driver's device's [Pinned] memory, brings a cycle as host
+      buffers do, floors included, beside the bytes live in the host's budget at
+      the last cycle; or sooner, once the dropped bytes reach
+      [custom_major_ratio] / 150 of the host's room. The memory of a {!software}
+      device and of a driver's device whose driver declares [host_addresses]
+      ({!Rig_edge.type-facts}) brings a cycle as host buffers do, floors
+      included, with the device's live bytes standing for the host buffers live:
+      its {!allocated} bytes outside its cache, less those of its buffers made
+      since the major cycle before last ended; or sooner, once the dropped bytes
+      reach [custom_major_ratio] / 150 of the device's room, so a device nearing
+      its budget collects in time. A device's other memory brings a cycle at
+      that share of its room alone. Either amount is at least a page, and for a
+      buffer of at most [custom_minor_max_size] bytes at least the minor heap's
+      bytes.
+    - The runtime may complete fewer major cycles than this pace asks for, on
+      several domains or on one that holds a small share of the program's major
+      heap. So an allocation on a device, the host included, whose buffers made
+      since a major cycle last ended and not yet collected hold 50 times the
+      larger of its own bytes and the amount above completes a cycle first,
+      stopping every domain. The amount is counted without its three buffers,
+      and with live bytes only of buffers held through the last three ends of a
+      major cycle. Other domains whose allocations reach the same point
+      meanwhile join that cycle. The cycle runs no function given to
+      [Gc.finalise]: each domain runs its own at its next poll, so no allocation
+      waits for another thread's. An unreachable buffer can take three cycles to
+      be collected, and each domain allocating on the device may pass the point
+      once in each. A device's dropped memory therefore stays under about three
+      times the sum of those 50 amounts and one allocation for each such domain,
+      plus buffers that were live: each counts in the amount until a cycle finds
+      it dropped, so together they hold at most 150 / [custom_major_ratio]
+      amounts, 3.4 at the default. The bound holds at the largest amount of the
+      last five cycles: after a large part of the device's memory is dropped, it
+      stays that high for up to five cycles. Where the amount is the share of a
+      room, 50 of them pass the room at the default [custom_major_ratio], and
+      the room bounds dropped memory before they do: an allocation that finds
+      none reclaims ({!section-reclaim}). *)
 
 (** {1:claims Claims}
 
@@ -3013,14 +3019,14 @@ end
 val set_ceiling : int -> unit
 (** [set_ceiling k] makes an allocation complete a major cycle once its device's
     buffers made since a cycle last ended and not yet collected hold [k] times
-    the larger of its bytes and the pace's bound ({!section-reclaim}), in place
-    of 50, so that rig's tests reach the ceiling on one domain. Raises
+    the larger of its bytes and the pace's bound ({!section-pace}), in place of
+    50, so that rig's tests reach the ceiling on one domain. Raises
     [Invalid_argument] if [k < 1]. *)
 
 val ceiling_cycles : unit -> int
 (** [ceiling_cycles ()] is the number of allocations that completed a major
-    cycle for the ceiling or joined one ({!section-reclaim}): domains due at
-    once join one cycle, and each counts. *)
+    cycle for the ceiling or joined one ({!section-pace}): domains due at once
+    join one cycle, and each counts. *)
 
 val time_records : t -> int
 (** [time_records d] is the number of [d]'s time records that are taken: given
