@@ -214,5 +214,3 @@ let laws (module S : Nx.Devices) cs =
   List.iter
     (fun p -> Batch.each (call (module S) p) (check p) cs)
     [ Result; Above; Below ]
-
-let law s c = laws s [ c ]

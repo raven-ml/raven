@@ -34,17 +34,14 @@ val examples : t list
 val dst64 : t -> bool
 (** [dst64 c] is [true] iff [c]'s destination has [float64] parts. *)
 
-val law : (module Nx.Devices) -> t -> unit
-(** [law s c] checks that on [s]'s first device the compiled cast gives eager's
-    bits, with no call evaluated. It covers each source of 32 or 64 bits, each
+val laws : (module Nx.Devices) -> t list -> unit
+(** [laws s cs] checks that on [s]'s first device each case's compiled cast
+    gives eager's bits, with no call evaluated, the casts compiled as one
+    program ({!Batch.each}). It covers each source of 32 or 64 bits, each
     destination of [float32] or narrower parts, a negative element, one that
     [float32] does not hold, one past [2{^53}] that [float64] does not hold, and
     a destination's tie with a bit below [float32]'s precision, which a cast
     that rounds twice gets wrong. *)
-
-val laws : (module Nx.Devices) -> t list -> unit
-(** [laws s cs] is [law s] of each case, the casts compiled as one program
-    ({!Batch.each}). *)
 
 (** {1:bf16 Every integer to bfloat16} *)
 

@@ -192,7 +192,6 @@ let check (Case { src; dst = Nx.Dtype.Any dt as d; xs }) compiled =
   equal ~msg:"cast" codes_t (codes (Nx.cast dt (operand src xs))) (compiled ())
 
 let laws (module S : Nx.Devices) cs = Batch.each (call (module S)) check cs
-let law s c = laws s [ c ]
 
 (* Every integer to bfloat16 *)
 
