@@ -751,32 +751,32 @@
 
     [c2c] computes a [complex64] transform, [r2c] one of [float32] points into
     [complex64] bins and [c2r] one of [complex64] bins into [float32] points,
-    whose every axis has [n] points of no prime factor past 7, or whose line
-    runs Rader's or Bluestein's convolution: Rader's where [n] is a prime whose
-    [n - 1] has no prime factor past 7 and is at most 4096, Bluestein's
-    otherwise, of the 7-smooth length [m] from [2n - 1] to [2 (2n - 1)] that
-    costs least, where [m] is at most [2{^20}], as it is for every [n] up to
-    524,288; along an [r2c]'s or a [c2r]'s last axis of even [n], those of the
-    line of [n / 2] points, which runs Bluestein's where not 7-smooth. A line of
-    at most 4096 points runs in a group of threads, its points in threadgroup
-    memory, in passes of DFTs, each pass past the first multiplying its points
-    by roots of [n] first: its factors 2 first, three at a time as 8-point DFTs,
-    then a 2- or 4-point DFT for those left, where the line then takes at most
-    256 threads, each taking [⌊8 / R⌋] of a pass's [n / R] [R]-point DFTs, as
-    every power of two up to 2048 does; else four at a time as 16-point DFTs,
-    then a 2-, 4- or 8-point DFT; then its 7s, its 5s and its 3s. A longer line
-    of [n = s M] points runs [M] lines of [s] points, multiplies each point by a
-    root of [n], then runs [s] lines of [M] points, each the same way while [M]
-    passes 4096, between transposes through workspace: at most [⌈log₂ n / 8⌉]
-    lengths of lines, each of at most 4096 points. A line its layout does not
-    keep in rows goes through workspace and back, its bits unchanged. At
-    [n = 4096], where 16 lines or more lie side by side, one element apart, and
-    a line's consecutive points lie at most 8 KiB apart, the three passes run
-    instead as two launches of 16 lines a group, the first pass, then the other
-    two, through workspace: a choice of speed, made from the layout, that
-    computes the same bits. Lines of at most 2048 points that lie one element
-    apart run side by side, a group's lines' same points together, where no side
-    is scattered or wide, in place of moving them into rows: the same bits too.
+    along axes of at most [2{^32}] points. A line of [n] points of no prime
+    factor past 7 runs an FFT of its points, and any other Rader's or
+    Bluestein's convolution: Rader's where [n] is a prime whose [n - 1] has no
+    prime factor past 7 and is at most 4096, Bluestein's otherwise, of the
+    7-smooth length [m] from [2n - 1] to [2 (2n - 1)] that costs least; along an
+    [r2c]'s or a [c2r]'s last axis of even [n], the line of [n / 2] points runs,
+    by Bluestein's where not 7-smooth. A line of at most 4096 points runs in a
+    group of threads, its points in threadgroup memory, in passes of DFTs, each
+    pass past the first multiplying its points by roots of [n] first: its
+    factors 2 first, three at a time as 8-point DFTs, then a 2- or 4-point DFT
+    for those left, where the line then takes at most 256 threads, each taking
+    [⌊8 / R⌋] of a pass's [n / R] [R]-point DFTs, as every power of two up to
+    2048 does; else four at a time as 16-point DFTs, then a 2-, 4- or 8-point
+    DFT; then its 7s, its 5s and its 3s. A longer line of [n = s M] points runs
+    [M] lines of [s] points, multiplies each point by a root of [n], then runs
+    [s] lines of [M] points, each the same way while [M] passes 4096, between
+    transposes through workspace: at most [⌈log₂ n / 8⌉] lengths of lines, each
+    of at most 4096 points. A line its layout does not keep in rows goes through
+    workspace and back, its bits unchanged. At [n = 4096], where 16 lines or
+    more lie side by side, one element apart, and a line's consecutive points
+    lie at most 8 KiB apart, the three passes run instead as two launches of 16
+    lines a group, the first pass, then the other two, through workspace: a
+    choice of speed, made from the layout, that computes the same bits. Lines of
+    at most 2048 points that lie one element apart run side by side, a group's
+    lines' same points together, where no side is scattered or wide, in place of
+    moving them into rows: the same bits too.
 
     A convolution runs its FFT of [m] points twice, each point of the first
     FFT's result multiplied by a kernel's between, then conjugated: in the
@@ -801,13 +801,20 @@
     from one table, and past 4096 points [h], in launches of their own, a
     product of two. A [c2r] along several axes runs the others first, into
     workspace. The transforms decline those of other dtypes of an element or
-    more, and those along an axis of more than [2{^32}] points, or whose line,
-    the halved one along an [r2c]'s or a [c2r]'s last axis of even [n], is a
-    Bluestein line of more than 524,288 points; one of no element writes
-    nothing, and an [r2c] of no point stores bins of [+0]. Each part of a root
-    is the [float32] nearest its exact value, unless that value lies within
-    [2{^-98}] of a halfway point, from tables made in double-double arithmetic
-    on the host.
+    more, and those along an axis of more than [2{^32}] points; one of no
+    element writes nothing, and an [r2c] of no point stores bins of [+0]. Each
+    part of a root is the [float32] nearest its exact value, unless that value
+    lies within [2{^-98}] of a halfway point, from tables made in double-double
+    arithmetic on the host.
+
+    A Bluestein line's tables are its kernel, [8 m] bytes, its chirp, [8 n], and
+    past 4096 points its FFT's roots, [m / 128] bytes and 8 KiB. The host makes
+    the kernel by an FFT of [m] points on one thread, in [40 m] bytes of its own
+    memory and in time that grows as [m log m]: on an M1 Max, about 1 s at [m]
+    of [2{^20}], 4.5 s at [2{^22}] and 20 s at [2{^24}]. A first call at a new
+    [n] waits for it. Later ones do too where the tables together pass the 64
+    MiB of constants a device keeps, as they do past [n] of about 2.7 million,
+    or where other calls' constants have replaced them.
 
     A line of [l] points other than 4096, a line of [n] points or one of a
     longer line's, or a convolution's FFT, runs a {e step}, a GPU function

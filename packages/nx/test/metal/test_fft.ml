@@ -1071,7 +1071,7 @@ let test_conv_scales () =
       bluestein n c;
       bluestein n (r2c_factor ~c n);
       bluestein n (c2r_factor ~c n))
-    [ 2049; 4099; 65537; 524_288; F.bluestein_points ];
+    [ 2049; 4099; 65537; 524_289; 1 lsl 32 ];
   equal ~msg:"Rader's" float_exact (Float.ceil !rader) F.rader_flush_scale
 
 let test_flush_scale () =
@@ -2786,7 +2786,7 @@ let test_bluestein_last_split () =
   | _ -> fail "not two steps"
 
 (* Long lines come out in natural order: 7-smooth ones of two and three steps,
-   and Bluestein's of two, to 524,287 points, the most within n_B. *)
+   and Bluestein's of two and three. *)
 let order_cases =
   [
     (65536, 2);
@@ -2795,6 +2795,7 @@ let order_cases =
     (3_828_125, 3);
     (1 lsl 25, 3);
     (524_287, 2);
+    (16_777_217, 3);
   ]
 
 let test_order (n, q) =
@@ -3208,11 +3209,15 @@ let test_lone (_, x, expected) =
       equal ~msg:"src's access" access expected call.launches.(0).src.access
 
 (* nx_metal.mli: a line of at most 2^32 points plans, and one past it declines,
-   at a 7-smooth length on either side. *)
+   at a 7-smooth and a Bluestein length on either side. *)
 let past_cases =
   [
     (C2c, 1 lsl 32, true);
     (C2c, 1 lsl 33, false);
+    (C2c, (1 lsl 32) - 1, true);
+    (C2c, (1 lsl 32) + 1, false);
+    (R2c, (1 lsl 32) - 2, true);
+    (C2r, (1 lsl 32) - 2, true);
     (R2c, 1 lsl 32, true);
     (R2c, 1 lsl 33, false);
     (C2r, 1 lsl 32, true);
@@ -3239,9 +3244,8 @@ let test_past (kind, n, planned) =
   equal ~msg:"planned" bool planned (Option.is_some (plan_of c))
 
 (* A call declines from its extents and its sides alone, whatever the launch
-   budget: a c2c of 2^33 points, past the most a line takes, and of 524,289, a
-   Bluestein line past the host's cut, under a budget below any group's
-   seconds. *)
+   budget: a c2c of 2^33 points, past the most a line takes, under a budget
+   below any group's seconds. *)
 let test_declined_budget () =
   List.iter
     (fun n ->
@@ -3263,74 +3267,7 @@ let test_declined_budget () =
         (fun () ->
           P.bound_budget 1e-6;
           equal ~msg:(msg ^ " at 1 us") bool false (planned ())))
-    [ 1 lsl 33; 524_289 ]
-
-(* The host cut on Bluestein's m: the greatest m whose kernel the host makes
-   within about 1 s, 2^20 (design §3.6). *)
-let bluestein_cut = 1 lsl 20
-
-(* n_B, from the plan's own m, which does not fall as n grows: m(n_B) is within
-   the cut and m(n_B + 1) past it. *)
-let test_cut () =
-  equal ~msg:"cut" int bluestein_cut F.bluestein_most;
-  let n = F.bluestein_points in
-  at_most ~msg:"m(n_B)" int ~than:bluestein_cut (F.bluestein n);
-  less ~msg:"cut" int ~than:(F.bluestein (n + 1)) bluestein_cut
-
-let is_bluestein (line : F.line) =
-  match line.how with F.Bluestein _ -> true | _ -> false
-
-(* The Bluestein lengths of a transform nearest n_B, by their lines' points: the
-   greatest within it and the least past it, [step] apart. *)
-let around ~step ~from bluestein =
-  let n_b = F.bluestein_points in
-  let rec down n = if bluestein n then n else down (n - step) in
-  let rec up n = if bluestein n then n else up (n + step) in
-  (down (from n_b), up (from n_b + step))
-
-let cut_cases =
-  let c2c_lo, c2c_hi =
-    around ~step:1 ~from:Fun.id (fun n -> is_bluestein (F.line n ~real:false))
-  in
-  let half_lo, half_hi =
-    around ~step:2 ~from:(fun n -> 2 * n) (fun n -> is_bluestein (real_line n))
-  in
-  let odd n = if n mod 2 = 1 then n else n - 1 in
-  let odd_lo, odd_hi =
-    around ~step:2 ~from:odd (fun n -> is_bluestein (real_line n))
-  in
-  [
-    (C2c, c2c_lo, true);
-    (C2c, c2c_hi, false);
-    (R2c, half_lo, true);
-    (R2c, half_hi, false);
-    (C2r, half_lo, true);
-    (C2r, half_hi, false);
-    (R2c, odd_lo, true);
-    (R2c, odd_hi, false);
-    (C2r, odd_lo, true);
-    (C2r, odd_hi, false);
-  ]
-
-(* A Bluestein line within n_B plans, and one past it declines. *)
-let test_cut_line (kind, n, planned) =
-  let x, dst =
-    match kind with
-    | C2c -> ([| n |], [| n |])
-    | R2c -> ([| n |], [| (n / 2) + 1 |])
-    | C2r -> ([| (n / 2) + 1 |], [| n |])
-  in
-  let c =
-    {
-      name = "cut";
-      kind;
-      axes = [| 0 |];
-      x = packed x;
-      dst = packed dst;
-      bases = (0, 0);
-    }
-  in
-  equal ~msg:"planned" bool planned (Option.is_some (plan_of c))
+    [ 1 lsl 33 ]
 
 (* Limits *)
 
@@ -3362,6 +3299,27 @@ let test_least_takers () =
       before := (m, n))
     takers;
   equal ~msg:"m(2^32)" int (fst !before) (F.bluestein (1 lsl 32))
+
+(* The steps of the m of every length to 2^32, the FFTs of 7-smooth lines up to
+   four times as long. *)
+let test_bluestein_keys () =
+  let seen = Hashtbl.create 256 in
+  List.iter
+    (fun (_, n) ->
+      Array.iter
+        (fun (s : F.step) ->
+          if not (Hashtbl.mem seen s.l) then begin
+            Hashtbl.add seen s.l ();
+            match lone_key s.l ~lines:(F.rows s) with
+            | None -> ()
+            | Some k ->
+                equal
+                  ~msg:(Printf.sprintf "%d points of a line of %d" s.l n)
+                  bool true
+                  (Hashtbl.mem (Lazy.force keys_listed) k)
+          end)
+        (F.line n ~real:false).steps)
+    (F.least_takers ())
 
 (* The extents of a call of [kind] of [n] real points a line: its operand's,
    then its destination's. *)
@@ -3729,11 +3687,8 @@ let () =
                Gen.(int_range 1 ((1 lsl 32) - 1))
                law_m_rises;
              test "the least length taking each m" test_least_takers;
-             test "n_B is the greatest length whose m is within the cut"
-               test_cut;
-             cases "a Bluestein line plans to n_B and declines past it"
-               ~id:(fun (t, n, _) -> kind_name t ^ " " ^ string_of_int n)
-               cut_cases test_cut_line;
+             test "every step a Bluestein line takes is of a listed key"
+               test_bluestein_keys;
              test "a sweep of windows gives each length's m" test_windows;
              test "a batch of five axes plans" test_rank_five;
              prop "a divisor's division is the quotient" quotient law_divisor;

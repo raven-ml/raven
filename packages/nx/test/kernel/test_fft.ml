@@ -1849,15 +1849,15 @@ let nv_laws (first : Support.declared) (nv : Support.declared) =
 
 (* nx.metal *)
 
-(* nx.metal computes the complex64 c2c and the float32 r2c and c2r along axes
-   whose lines run 7-smooth, Rader's, or Bluestein's of m up to 2^20, and declines
-   every other transform (nx_metal.mli), so its laws draw those alone, from a
-   cut of the lengths that reaches every feature of a line's first step, a long
-   line and each convolution ([metal_features]): one axis among others
-   of up to 3 lines for the bound, whose exact sums cost [n] products a point;
-   and for the bits, batches of up to 20 lines, side by side or apart, through
-   every view. Longer lines are impulses ([test_metal_long]). Each step is its
-   own pipeline, so the suite makes them together before its first call. *)
+(* nx.metal computes the complex64 c2c and the float32 r2c and c2r along axes of
+   at most 2^32 points, and declines every other transform (nx_metal.mli), so
+   its laws draw those alone, from a cut of the lengths that reaches every
+   feature of a line's first step, a long line and each convolution
+   ([metal_features]): one axis among others of up to 3 lines for the bound,
+   whose exact sums cost [n] products a point; and for the bits, batches of up
+   to 20 lines, side by side or apart, through every view. Longer lines are
+   impulses ([test_metal_long]). Each step is its own pipeline, so the suite
+   makes them together before its first call. *)
 let metal_lengths =
   [
     1;
@@ -2096,20 +2096,29 @@ let metal_bits_examples =
    halved, and of three, 3,828,125 = 5^7 7^2, through their transposes, of
    impulses whose exact transform costs a few products a point; and long
    Bluestein lines, of 4099 and of the prime 65537, whose 65536 takes no Rader
-   line, and halved of 8198, h 4099. The line of 2^23 points
-   ([test_long_line]) takes the step of 4096 points. *)
+   line, and halved of 8198, h 4099. The line of 2^23 points ([test_long_line])
+   takes the step of 4096 points. *)
 let metal_long_lengths =
   [ 6561; 8192; 16807; 19683; 65536; 131072; 4099; 8198; 65537 ]
 
+(* A complex Bluestein line of 524,289 points and real ones halved to as many,
+   which share one kernel of more than 2^20 points: the host takes about a
+   second to make it. *)
+let metal_large_kernel =
+  [ (524_289, [ C2c Forward ]); (1_048_578, [ R2c; C2r 1_048_578 ]) ]
+
 let test_metal_long b () =
+  let check (n, kinds) =
+    let w = line_units n in
+    List.iter
+      (fun kind ->
+        check_impulses b ~wide:false kind n w [ 3; n / 3; n - 1 ] impulses)
+      kinds
+  in
   List.iter
-    (fun n ->
-      let w = line_units n in
-      List.iter
-        (fun kind ->
-          check_impulses b ~wide:false kind n w [ 3; n / 3; n - 1 ] impulses)
-        [ C2c Forward; C2c Inverse; R2c; C2r n ])
+    (fun n -> check (n, [ C2c Forward; C2c Inverse; R2c; C2r n ]))
     metal_long_lengths;
+  List.iter check metal_large_kernel;
   impulse_line b D.Complex64 3828125 1234567
 
 let metal_suite (d : Support.declared) =

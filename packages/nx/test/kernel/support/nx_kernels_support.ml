@@ -303,33 +303,8 @@ let amd =
 
 let amd () = Lazy.force amd
 
-(* nx_metal.mli's transforms, those of lines 7-smooth, Rader's or Bluestein's
-   of m up to 2^20: e(n) = 5.35 log₂ n for a 7-smooth n, 91 log₂ n + 236 for
-   another, and along an r2c's or c2r's last axis of even n, e(n/2) + 11 or
-   + 20. *)
-let metal_transform axis n =
-  let module Fft = Nx_metal.Fft in
-  let e n =
-    let log2 = Float.log2 (Float.of_int (Int.max n 1)) in
-    if List.for_all (fun p -> p <= 7) (prime_factors n 2) then 5.35 *. log2
-    else (91. *. log2) +. 236.
-  in
-  let halved =
-    match axis with
-    | R2c_last | C2r_last -> n mod 2 = 0
-    | Complex -> false
-  in
-  let line = if halved then n / 2 else n in
-  (if n < 0 then invalid_arg "nx.metal computes no other transform");
-  (if line > 0 then
-     match (Fft.line line ~real:halved).how with
-     | Bluestein m when m > Fft.bluestein_most ->
-         invalid_arg "nx.metal computes no other transform"
-     | Smooth | Rader | Bluestein _ -> ());
-  match axis with
-  | R2c_last when halved -> e (n / 2) +. 11.
-  | C2r_last when halved -> e (n / 2) +. 20.
-  | Complex | R2c_last | C2r_last -> e n
+(* nx_metal.mli's transforms, bounded as nx.cuda's. *)
+let metal_transform = cuda_transform
 
 (* nx.metal on the machine's Metal GPU 0, opened at the first call.
    nx_metal.mli states it computes every kind at every dtype, but those
@@ -337,8 +312,7 @@ let metal_transform axis n =
    a Copy, a Bitcast, a Fill or a Where, and casts between dtypes it
    computes on. Its reductions and scans associate as nx.cpu's do. It
    declines a float64 attention and every transform but the complex64 c2c,
-   and the float32 r2c and c2r, of axes whose lines run 7-smooth, Rader's or
-   Bluestein's of m up to 2^20, bounded as nx.amd's. Its bound adds c n 2^-126
+   and the float32 r2c and c2r, bounded as nx.cuda's. Its bound adds c n 2^-126
    for flushed subnormals, which the laws' values in [-1, 1] leave far below
    the first term, so the first alone is a stricter check. *)
 let metal =

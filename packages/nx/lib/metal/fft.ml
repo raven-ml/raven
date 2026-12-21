@@ -282,18 +282,6 @@ let takers () =
 
 let least_takers () = List.map (fun (m, n, _) -> (m, n)) (takers ())
 
-(* The host cut: the greatest Bluestein [m] whose kernel the host makes in at
-   most about 1 s, 1.0 s and 50 MB at [2^20]; and [n_B], the greatest length
-   whose [m] is within it. Since [m] does not fall as [n] grows, a Bluestein
-   line of more points takes a kernel the device makes. *)
-let bluestein_most = 1 lsl 20
-let bluestein_points = 524_288
-
-let past_cut line =
-  match line.how with
-  | Bluestein m -> m > bluestein_most
-  | Smooth | Rader -> false
-
 let make n ~real =
   let how, l1 =
     if smooth n then (Smooth, n)
@@ -1257,10 +1245,10 @@ type job = {
 let line_most = 1 lsl 32
 let real_points line = if line.real then 2 * line.n else line.n
 
-(* [jobs]' call, or [None] where a line is past the host cut or [line_most].
-   [before] runs ahead of the first job. *)
+(* [jobs]' call, or [None] where a line is past [line_most]. [before] runs ahead
+   of the first job. *)
 let run acc ?(before = ignore) jobs =
-  let past j = past_cut j.line || real_points j.line > line_most in
+  let past j = real_points j.line > line_most in
   if List.exists past jobs then None
   else begin
     if jobs <> [] then before ();

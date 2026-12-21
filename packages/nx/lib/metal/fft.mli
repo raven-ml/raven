@@ -375,10 +375,9 @@ val c2c :
 (** [c2c ~gpu ~bases ~axes x ~dst] is the plan for [gpu] of a complex transform
     along [axes] from an operand laid out as [x] into [dst], their buffers'
     first bytes at bytes [bases] of a {!Plan.line} ({!line_offset}), or [None]
-    where one of its lines is Bluestein's with an [m] past {!bluestein_most} or
-    takes more than [2{^32}] real points, the most its steps are planned for,
-    whatever {!Plan.allowed}[ ()]: a call that declines plans no launch. A call
-    with no element plans no launch.
+    where one of its lines takes more than [2{^32}] real points, whatever
+    {!Plan.allowed}[ ()]: a call that declines plans no launch. A call with no
+    element plans no launch.
 
     Along an axis of [n] points, of {!line}[ n ~real:false], whose FFT's sides
     are the operand's or [dst]'s, by their {!access}:
@@ -538,14 +537,6 @@ val c2r :
     along the last of [axes]. *)
 
 (**/**)
-
-val bluestein_most : int
-(** [bluestein_most] is [2{^20}], the most points of a Bluestein [m] a line
-    plans with. *)
-
-val bluestein_points : int
-(** [bluestein_points] is [n{_ B} = 524,288], the most points of a Bluestein
-    line whose [m] is at most {!bluestein_most}. *)
 
 val bound_wide : int -> unit
 (** [bound_wide n] is nx_metal.mli's [bound_fft_wide]: a side is wide where a
