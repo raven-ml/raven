@@ -251,3 +251,10 @@ val generate :
     dtype. [Small] draws floats as [Uniform].
 
     Raises [Invalid_argument] if [dt] is complex or narrower than a byte. *)
+
+(** {1:workspace Workspace} *)
+
+val all_fresh : (unit -> 'a) -> 'a
+(** [all_fresh f] is [f ()], every call planned while [f] runs taking a
+    workspace and tickets of its own, which return to the device once its work
+    is done. *)

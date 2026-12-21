@@ -241,15 +241,6 @@ let test_groups () =
 let kept_workspace = 64 * 1024 * 1024
 let kept_tickets = 4 * 1024 * 1024
 
-(* Runs [f] with every sum taking a workspace and a ticket of its own. *)
-let all_fresh f =
-  let restore () =
-    Nx_amd.bound_fresh ~workspace:kept_workspace ~tickets:kept_tickets
-  in
-  Fun.protect ~finally:restore (fun () ->
-      Nx_amd.bound_fresh ~workspace:0 ~tickets:0;
-      f ())
-
 (* Bounds of 0 bytes make every sum take a workspace and a ticket of its
    own, which its first launch zeroes; the kept ones serve sums after. *)
 let test_fresh () =
@@ -264,7 +255,7 @@ let test_fresh () =
           int_dtypes)
       [ 0; 1; 300; 70_000 ]
   in
-  all_fresh sums;
+  S.all_fresh sums;
   sums ()
 
 (* nx_amd.mli: a call past the bytes kept takes a submission of its own
@@ -1920,7 +1911,7 @@ let held label c ~workspace ~tickets =
       let bound =
         Rig.allocation b.device workspace + Rig.allocation b.device tickets
       in
-      all_fresh (fun () ->
+      S.all_fresh (fun () ->
           Kernels_cases.loop_held ~calls:4 b ~bound (fun () ->
               equal answer A.Done (call ());
               Iarray.iter

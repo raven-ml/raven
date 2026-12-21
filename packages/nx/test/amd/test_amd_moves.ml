@@ -880,18 +880,6 @@ let set_law c =
 
 (* Workspace *)
 
-let kept_workspace = 64 * 1024 * 1024
-let kept_tickets = 4 * 1024 * 1024
-
-(* Runs [f] with every call taking a workspace of its own. *)
-let all_fresh f =
-  let restore () =
-    Nx_amd.bound_fresh ~workspace:kept_workspace ~tickets:kept_tickets
-  in
-  Fun.protect ~finally:restore (fun () ->
-      Nx_amd.bound_fresh ~workspace:0 ~tickets:0;
-      f ())
-
 (* nx_amd.mli: a call's own buffers return to the device once its work is done,
    so calls in a loop hold one call's: its workspace, a buffer of [workspace]
    bytes at most, and its tickets, one of [tickets], each counted in the
@@ -903,7 +891,7 @@ let held ~workspace ?(tickets = 0) setup =
   let bound =
     Rig.allocation b.device workspace + Rig.allocation b.device tickets
   in
-  all_fresh (fun () ->
+  Nx_amd_support.all_fresh (fun () ->
       Kernels_cases.loop_held b ~bound (fun () ->
           let (A.Any dst) = call () in
           Rig.Buffer.wait (A.buffer dst) Read_write))

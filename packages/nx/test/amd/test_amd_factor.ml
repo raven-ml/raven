@@ -200,19 +200,6 @@ let test_read_only (b : Support.backend) dt =
 
 (* Memory *)
 
-let kept_workspace = 64 * 1024 * 1024
-let kept_tickets = 4 * 1024 * 1024
-
-(* Runs [f] with every call's workspace a buffer of its own, which returns to
-   the device once its work is done. *)
-let all_fresh f =
-  let restore () =
-    Nx_amd.bound_fresh ~workspace:kept_workspace ~tickets:kept_tickets
-  in
-  Fun.protect ~finally:restore (fun () ->
-      Nx_amd.bound_fresh ~workspace:0 ~tickets:0;
-      f ())
-
 (* Routine [r] on [ops], [matrices] of them, in a loop: each call holds at most
    nx_amd.mli's [bytes] of workspace a matrix and the 3 KiB its alignment adds,
    a buffer of its own, and [tickets] bytes of tickets a matrix, another, each
@@ -231,7 +218,7 @@ let held (b : Support.backend) ?(tickets = 0) r ops ~matrices ~bytes =
     Rig.allocation b.device ((matrices * bytes) + 3072)
     + Rig.allocation b.device (matrices * tickets)
   in
-  all_fresh (fun () ->
+  Nx_amd_support.all_fresh (fun () ->
       Kernels_cases.loop_held b ~bound
         (fun () ->
           ignore (run ~alloc:(replay ()) b r ops);

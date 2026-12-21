@@ -607,3 +607,14 @@ let generate (type v s) g b (dt : (v, s) A.Dtype.t) draw ~seed =
     ]
   in
   run g (record [ dispatch "generate" ~groups:(n_groups, 1, 1) ~threads ws ])
+
+(* Workspace *)
+
+let all_fresh f =
+  let restore () =
+    Nx_amd.bound_fresh ~workspace:Nx_amd.Plan.kept_workspace
+      ~tickets:Nx_amd.Plan.kept_tickets
+  in
+  Fun.protect ~finally:restore (fun () ->
+      Nx_amd.bound_fresh ~workspace:0 ~tickets:0;
+      f ())

@@ -27,6 +27,7 @@
   nx_array_support
   nx_kernel
   nx_amd
+  nx_amd_support
   nx_kernel_cases
   nx_kernels_support
   rig
@@ -72,6 +73,7 @@
   nx_array_support
   nx_kernel
   nx_amd
+  nx_amd_support
   nx_kernel_cases
   nx_kernels_support
   rig
@@ -84,6 +86,7 @@
  (modules test_amd_linalg)
  (libraries
   nx_amd
+  nx_amd_support
   nx_array
   nx_kernel
   nx_kernel_cases

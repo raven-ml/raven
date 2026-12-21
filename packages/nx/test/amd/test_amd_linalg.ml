@@ -146,17 +146,6 @@ let bound = Nx_amd.bound_iterations
    workspace of its own, which returns once its work is done: calls in a
    loop hold one call's, its own pieces and its largest product's. *)
 
-let kept_workspace = 64 * 1024 * 1024
-let kept_tickets = 4 * 1024 * 1024
-
-let all_fresh f =
-  let restore () =
-    Nx_amd.bound_fresh ~workspace:kept_workspace ~tickets:kept_tickets
-  in
-  Fun.protect ~finally:restore (fun () ->
-      Nx_amd.bound_fresh ~workspace:0 ~tickets:0;
-      f ())
-
 (* [e] float32 elements on 256 bytes. *)
 let piece e = ((4 * e) + 255) land lnot 255
 
@@ -205,7 +194,7 @@ let test_loop_eigh ~n ~transposed (b : Support.backend) () =
   let reals = (3 * n * n) + (78 * n) - (2 * l * (32 - l)) in
   let own = (4 * (elements + reals)) + (24 * n) + 32 in
   let bound = held b.device ~own [ (n, n, 32, true); (32, n, n, false) ] in
-  all_fresh (fun () ->
+  Nx_amd_support.all_fresh (fun () ->
       Kernels_cases.loop_held b ~bound (fun () ->
           equal answer A.Done (K.eigh ~w ~v a);
           Rig.Buffer.wait (A.buffer v) Read_write))
@@ -226,7 +215,7 @@ let test_loop_svd ~m ~n ~transposed (b : Support.backend) () =
   let reals = (2 * k * k) + (263 * k) + 260 in
   let own = (4 * (elements + reals)) + (4 * ((192 * k) + 203)) in
   let bound = held b.device ~own [ (k, mm, 32, true); (32, k, mm, false) ] in
-  all_fresh (fun () ->
+  Nx_amd_support.all_fresh (fun () ->
       Kernels_cases.loop_held b ~bound (fun () ->
           equal answer A.Done (K.svd ~s ~vectors:(~u, ~vh) a);
           Rig.Buffer.wait (A.buffer vh) Read_write))
@@ -243,7 +232,7 @@ let test_loop_eig ~n ~transposed (b : Support.backend) () =
   let reals = (2 * n * n) + (4 * n) in
   let own = (4 * (elements + reals)) + 16 in
   let bound = held b.device ~own [ (n, n, n, false) ] in
-  all_fresh (fun () ->
+  Nx_amd_support.all_fresh (fun () ->
       Kernels_cases.loop_held b ~bound (fun () ->
           equal answer A.Done (K.eig ~w ~v a);
           Rig.Buffer.wait (A.buffer v) Read_write))
