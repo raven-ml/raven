@@ -949,6 +949,23 @@ let solve_tests =
         let linear = Linear.cg ~rel:1e-12 ~budget:10 ~precondition:Fun.id in
         let s = newton ~linear (fun x -> Nx.rsub_s 1. x) (vec [| 0.; 0. |]) in
         equal Oracle.status_t Stalled (Oracle.status s));
+    cases "a zero above half the largest float converges"
+      ~id:(Printf.sprintf "%g") [ 1e308; 1.7e308; -1.7e308 ] (fun c ->
+        (* f is [x − c − u], [u] a quarter of c's ulp, so its zero rounds to c
+           and no step is exactly 0. A slope 1.25 times too steep contracts by
+           0.2. *)
+        let u = (Float.succ (Float.abs c) -. Float.abs c) /. 4. in
+        let s =
+          System.solve one
+            (System.newton ~derivative:(fun _ dx -> Nx.mul_s dx 1.25))
+            ~linear:Linear.dense ~tol:(Tol.ulps 4.) ~budget:40
+            (fun x -> Nx.sub_s (Nx.sub_s x c) u)
+            (vec [| 0.8 *. c |])
+        in
+        equal Oracle.status_t Converged (Oracle.status s);
+        let x = Solution.best s in
+        at_most float_exact ~than:1.
+          (Oracle.ulps ~k:4.5 ~y:x (Nx.abs (Nx.sub_s x c))));
   ]
 
 (* Lanes *)

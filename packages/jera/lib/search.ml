@@ -443,11 +443,12 @@ let read tol s ~map =
   let scale = floored tol (Nx.maximum (Nx.abs s.x) (Nx.abs s.base)) in
   (* The secant's three lengths share one reduction, a row each, which [norm]
      takes as it takes a vector alone. A vector of one component has no
-     reduction to share. *)
+     reduction to share. The spread is the ends' mean, [(|N x| + |N x'|) / 2]:
+     their sum overflows above half the largest float, their halves do not. *)
   let moved, spread, change =
     let length v = norm (Nx.div v scale) in
     let a = Nx.sub s.x s.base
-    and b = Nx.add (Nx.abs image) (Nx.abs s.image)
+    and b = Nx.add (Nx.abs (Nx.mul_s image 0.5)) (Nx.abs (Nx.mul_s s.image 0.5))
     and c = Nx.sub image s.image in
     if width a = 1 then (length a, length b, length c)
     else
@@ -458,8 +459,7 @@ let read tol s ~map =
      the secant has no length: the next one starts here. *)
   let fresh = Nx.logical_not (Nx.greater_s moved 0.) in
   let moved = Nx.where fresh (Nx.ones_like moved) moved in
-  let half = Num.eps (Nx.dtype image) /. 2. in
-  let r = Nx.div (Nx.mul_s spread half) moved in
+  let r = Nx.div (Nx.mul_s spread (Num.eps (Nx.dtype image))) moved in
   let q = Nx.add (Nx.div change moved) r in
   let lower = Nx.sub q (Nx.mul_s r 2.) in
   let settled =

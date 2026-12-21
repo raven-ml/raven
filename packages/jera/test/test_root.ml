@@ -648,6 +648,22 @@ let newton_tests =
         raises_from "Jera.Root.newton" (fun () ->
             Root.newton ~tol:tight ~budget:0 ~slope:Nx.ones_like Fun.id
               (vec [| 1. |])));
+    cases "a zero above half the largest float converges"
+      ~id:(Printf.sprintf "%g") [ 1e308; 1.7e308; -1.7e308 ] (fun c ->
+        (* f is [x − c − u], [u] a quarter of c's ulp, so its zero rounds to c
+           and no step is exactly 0. A slope 1.25 times too steep contracts by
+           0.2. *)
+        let u = (Float.succ (Float.abs c) -. Float.abs c) /. 4. in
+        let s =
+          Root.newton ~tol:(Tol.ulps 4.) ~budget:40
+            ~slope:(fun x -> Nx.full_like x 1.25)
+            (fun x -> Nx.sub_s (Nx.sub_s x c) u)
+            (vec [| 0.8 *. c |])
+        in
+        equal Oracle.status_t Converged (Oracle.status s);
+        let x = Solution.best s in
+        at_most float_exact ~than:1.
+          (Oracle.ulps ~k:4.5 ~y:x (Nx.abs (Nx.sub_s x c))));
   ]
 
 let () =
