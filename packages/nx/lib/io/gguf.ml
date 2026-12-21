@@ -327,7 +327,8 @@ let tensor_info c =
 (* The dtype, the shape and the size in bytes of tensor [name] of logical
    [shape] as nx loads it. A block format's rows, along the last axis, are their
    bytes, and a 0-d tensor's one element is a row no block holds. [shape] is a
-   layout's, so no product here overflows. *)
+   layout's, so no product here overflows. A block may take more bytes than it
+   has elements, so a layout of those may still refuse them. *)
 let layout name dtype shape =
   match storage dtype with
   | Scalar (D.Any dt) ->
@@ -353,10 +354,14 @@ let read_tensors file ~data_start ~alignment infos =
       Fail.malformedf "tensor %S is at offset %d, not a multiple of %d" name
         offset alignment;
     let shape = Array.of_list (List.rev (Array.to_list dims)) in
-    Option.iter
-      (Fail.malformedf "tensor %S: %s" name)
-      (Nx_array.Layout.refusal (Iarray.of_array shape));
+    let check shape =
+      Option.iter
+        (Fail.malformedf "tensor %S: %s" name)
+        (Nx_array.Layout.refusal (Iarray.of_array shape))
+    in
+    check shape;
     let dt, stored, len = layout name dtype shape in
+    check stored;
     if offset > file_len - data_start || len > file_len - data_start - offset
     then Fail.malformedf "the file ends before tensor %S's data" name;
     let b = B.view file ~first:(data_start + offset) ~length:len in

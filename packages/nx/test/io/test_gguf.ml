@@ -378,6 +378,12 @@ let tensors =
             Nx_io.Gguf.decode ~name:"partial block"
             (gguf []
                [ ("w", tag, [ 2; elements + 1 ], pattern (4 * bytes) tag) ]));
+      (* 2^53 elements, the most an array has, are 2^53 / 32 blocks of 34 bytes.
+         The extent 0 leaves the tensor no byte for the file to lack. *)
+      test "a block format's rows of more bytes than an array has are refused"
+        (fun () ->
+          rejects ~naming:"tensor \"w\": " Nx_io.Gguf.decode ~name:"long rows"
+            (gguf [] [ ("w", q8_0, [ 0; Nx_array.Layout.max_numel ], "") ]));
       test "an absent tensor's info fails" (fun () ->
           let g =
             Nx_io_unix.load (file (gguf_file ())) Nx_io.Gguf.decode
