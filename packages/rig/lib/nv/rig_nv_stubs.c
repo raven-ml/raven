@@ -417,7 +417,7 @@ value caml_rig_nv_doorbell(value v_self, value v_at) {
    [v_patches], each of a slot below [slots]: whether they lie in [t]'s
    arrays. */
 static int read_template(struct template *t, value v_bytes, value v_patches,
-                    size_t bytes, uint64_t slots) {
+                         size_t bytes, uint64_t slots) {
   size_t n = caml_string_length(v_bytes);
   size_t np = caml_string_length(v_patches) / (8 * PATCH_WORDS);
   if (n > bytes || np > PATCHES) return 0;
@@ -460,9 +460,8 @@ enum { l_params_at, l_params, l_bank0_bytes, l_max, l_max_threads = l_max + 6,
 
 /* A function set up for launch: [v_structures] holds the bytes and patches
    of qmd[0][0], qmd[0][1], qmd[1][0], qmd[1][1], released[0], released[1]
-   and bank0, in turn, and
-   [v_ints] its numbers, as above. The caller frees it with
-   [caml_rig_nv_launch_free]. */
+   and bank0, in turn, and [v_ints] its numbers, as above. The caller frees
+   it with [caml_rig_nv_launch_free]. */
 value caml_rig_nv_launch(value v_structures, value v_ints) {
   CAMLparam2(v_structures, v_ints);
   CAMLlocal1(result);
@@ -475,8 +474,8 @@ value caml_rig_nv_launch(value v_structures, value v_ints) {
   int ok = 1;
   for (int i = 0; i < 7; i++)
     ok = ok && read_template(s[i], Field(v_structures, 2 * i),
-                        Field(v_structures, 2 * i + 1), STRUCTURE_BYTES,
-                        VALUES);
+                             Field(v_structures, 2 * i + 1), STRUCTURE_BYTES,
+                             VALUES);
 #define F(i) ((uint32_t)Long_val(Field(v_ints, i)))
   l->params_at = F(l_params_at);
   l->params = F(l_params);

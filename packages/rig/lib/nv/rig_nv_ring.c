@@ -18,8 +18,8 @@
 
    Routes: a copy or a fill of one row within this device's Device memory
    from 256 KiB runs the driver's copy or fill kernel on COMPUTE, as a
-   launch; every other part runs on its queue's channel. Each part's route is decided
-   once, before any word is written.
+   launch; every other part runs on its queue's channel. Each part's route
+   is decided once, before any word is written.
 
    Joins: a part that a later part on the other channel runs after (one
    its [after] names, or its queue's previous part), and a channel's last
@@ -475,10 +475,9 @@ static uint64_t ring_from(const struct device *d, int i) {
 }
 
 /* Installs the rings a growth made that [d]'s rings are smaller than, for
-   the work of the next value on. A ring one
-   replaces is retired once the work before that value is done, as earlier
-   work may still read it; a ring no larger than [d]'s is retired at once,
-   as no work used it. */
+   the work of the next value on. A ring one replaces is retired once the
+   work before that value is done, as earlier work may still read it; a ring
+   no larger than [d]'s is retired at once, as no work used it. */
 static void install(struct device *d) {
   uint64_t v = atomic_load_explicit(&d->last, memory_order_relaxed) + 1;
   for (int i = 0; i <= CHANNELS; i++) {

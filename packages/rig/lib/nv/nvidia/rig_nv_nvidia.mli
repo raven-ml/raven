@@ -71,13 +71,13 @@
     amount of memory reserved for internal use" (open-gpu-kernel-modules,
     [ctrl2080fb.h]). Its [available], the capacity's free, is
     [NV2080_CTRL_FB_INFO_INDEX_HEAP_FREE], "the available amount of video
-    memory" of that heap, read at each call. Every process on the GPU
-    allocates from the heap, so the free leaves out none of their memory.
-    The RM's reserve lies outside the heap, and so outside the total.
-    Measured on an RTX 5000 Ada: [RAM_SIZE] and [TOTAL_RAM_SIZE] are both
-    34,351,349,760 bytes, nvidia-smi's [memory.total]; [HEAP_SIZE] is
-    33,881,587,712 bytes, CUDA's total for the GPU ([Rig_cuda]); and the
-    448 MiB between them is nvidia-smi's [memory.reserved].
+    memory" of that heap, read at each call. Every process on the GPU allocates
+    from the heap, so the free leaves out none of their memory. The RM's reserve
+    lies outside the heap, and so outside the total. Measured on an RTX 5000
+    Ada: [RAM_SIZE] and [TOTAL_RAM_SIZE] are both 34,351,349,760 bytes,
+    nvidia-smi's [memory.total]; [HEAP_SIZE] is 33,881,587,712 bytes, the total
+    [cuMemGetInfo] and [cuDeviceTotalMem] state for the GPU; and the 448 MiB
+    between them is nvidia-smi's [memory.reserved].
 
     The RM takes video memory, [Gpu] and [Bar], in whole pages: of 2 MiB for
     a request of 2 MiB or more, and otherwise of its big page, 64 KiB, which
