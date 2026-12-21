@@ -236,7 +236,7 @@ let sub a b = add a (neg b)
 
 (* Rounding *)
 
-type direction = Nearest | Toward_zero | Away_from_zero
+type direction = Nearest | Toward_zero
 
 (* [increment s] is the natural number [s] plus one, in decimal. *)
 let increment s =
@@ -258,14 +258,12 @@ let round dir pos d =
   if is_zero d || pos <= d.exp then d
   else
     let keep = d.exp + String.length d.digits - pos in
-    if keep < 0 then
-      match dir with Away_from_zero -> pow10 d.neg pos | _ -> zero
+    if keep < 0 then zero
     else
       (* The digits below [pos] are not all zero: the last digit is not. *)
       let up =
         match dir with
         | Toward_zero -> false
-        | Away_from_zero -> true
         | Nearest -> d.digits.[keep] >= '5'
       in
       let kept = String.sub d.digits 0 keep in

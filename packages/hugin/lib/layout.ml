@@ -2113,7 +2113,6 @@ let panels l = List.map fst l.lpanels
 let warnings l = l.lwarnings
 let resolved l = l.resolved
 let theme l = l.theme
-let coords l = l.lpanels
 let frozen l = l.frozen
 let guides l = l.guides
 let rooms l i axis length = room (asks_on l.asks i axis) length

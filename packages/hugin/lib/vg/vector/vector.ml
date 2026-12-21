@@ -637,7 +637,6 @@ type image = {
 
 type stamp = {
   picture : Picture.t;
-  extent : Box2.t;
   pens : pen list;
   decimals : int;
   translucent : bool;
@@ -821,7 +820,6 @@ and stamp t ctx b ~rows p xs ys scales fills strokes =
       let st =
         {
           picture = p;
-          extent;
           pens;
           decimals = finer 1 (decimals (ctx.mag *. far));
           translucent;

@@ -638,8 +638,6 @@ let legend cx g ~length ~wrap ~ncol ~titles scale (t : Ticks.t) =
         in
         laid g length ~wrap ~least ~counted:[] (List.map (shift dx dy) elements)
 
-let has_bar cx scale = bar cx.scales.(scale)
-
 let lay cx g ~length ~rooms ~side ~across ~wrap =
   let empty =
     { spec = g; length; bounds = None; least = 0.; wrap; elements = [] }

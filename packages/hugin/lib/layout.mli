@@ -26,7 +26,6 @@ val warnings : t -> Common.warning list
 
 val resolved : t -> Resolved.t
 val theme : t -> Theme.t
-val coords : t -> (panel * Coord.t) list
 val frozen : t -> Ticks.t array
 
 val rooms : t -> int -> Role.axis -> float -> float * float

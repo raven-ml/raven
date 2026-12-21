@@ -41,7 +41,7 @@ val sub : t -> t -> t
 
 (** The type for rounding directions. [Nearest] rounds halves away from
     zero. *)
-type direction = Nearest | Toward_zero | Away_from_zero
+type direction = Nearest | Toward_zero
 
 val round : direction -> int -> t -> t
 (** [round dir pos d] is [d] rounded in direction [dir] to a multiple of

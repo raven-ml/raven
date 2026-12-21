@@ -157,9 +157,6 @@ val choose : cx -> (spec * float) list -> Ticks.t array
     scale, a categorical legend and an axis of names, whose side then needs
     their room as its [least]. Labels are in the scale's notation. *)
 
-val has_bar : cx -> int -> bool
-(** [has_bar cx s] is whether the legend of the scale [s] is a colour bar. *)
-
 val lay :
   cx ->
   spec ->

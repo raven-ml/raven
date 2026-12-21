@@ -191,7 +191,6 @@ type image = {
 
 type stamp = {
   picture : Picture.t;
-  extent : Box2.t;  (** The picture's box under the frame's linear part. *)
   pens : pen list;
       (** The distinct pens of the picture as written, if [scaled]; [[]]
           otherwise. *)
