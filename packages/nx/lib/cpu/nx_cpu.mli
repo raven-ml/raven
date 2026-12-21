@@ -472,7 +472,7 @@
     per index of each lead axis, per unit's heads, per unit's rows and per
     block.
 
-    For a row that reads [t] keys in [n = ⌈t / 64⌉] blocks, barring
+    For a row that reads [t] keys, in [n] of the blocks of 64, barring
     overflow and underflow, let [u] be the accumulator's unit roundoff,
     [u' = u / (1 - u)], [b] a bound on the visible scores' magnitudes and
     [L] the exact log-sum-exp of the row's computed scores. In log space a
@@ -493,8 +493,8 @@
     A score's [q·k] rounds [dk] times, within [γ(dk + 1)]. [o]'s sum
     rounds a term once at each fused product of its block from its own
     on, at most [min (t, 64)] times, and once at each [α a + p] from its
-    block's on, at most [n] times: within [γ(min (t, 64) + n)], so within
-    [γ(t + 1)]. The value product takes the weights in the
+    block's on, at most [n] times: within [γ(min (t, 64) + n)], and, as
+    each of the [n] blocks holds a key it reads, within [γ(t + 1)]. The value product takes the weights in the
     accumulator. *)
 
 (** {1:matrices Matrices}
