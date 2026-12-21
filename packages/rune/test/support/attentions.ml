@@ -1002,8 +1002,7 @@ let law ?composed ?wide (module S : Nx.Devices) c =
   law_check ?composed ?wide c (fun () ->
       List.hd (Batch.run [ law_call ?wide (module S) c ]))
 
-let zero_sums_call (type d) (module S : Nx.Devices with type d = d) dtype :
-    (int64 list, d) Batch.call =
+let zero_sums (module S : Nx.Devices) dtype =
   let (F dt) = float_dtype dtype in
   let tq = 32768 and tk = 128 and first = 64 in
   let of_keys f =
@@ -1025,16 +1024,16 @@ let zero_sums_call (type d) (module S : Nx.Devices with type d = d) dtype :
     List.sort_uniq Int64.compare
       (Array.to_list (Array.map Int64.bits_of_float o))
   in
-  Batch.call
-    Nx.Ptree.(triple tensor tensor tensor)
-    (place q, place k, place v)
-    Nx.Ptree.tensor f bits
-
-let zero_sums_check bits =
-  equal ~msg:"o's bits, each row's" (Testable.list Testable.int64) [ 0L ] bits
-
-let zero_sums (module S : Nx.Devices) dtype =
-  zero_sums_check (List.hd (Batch.run [ zero_sums_call (module S) dtype ]))
+  let call =
+    Batch.call
+      Nx.Ptree.(triple tensor tensor tensor)
+      (place q, place k, place v)
+      Nx.Ptree.tensor f bits
+  in
+  equal ~msg:"o's bits, each row's"
+    (Testable.list Testable.int64)
+    [ 0L ]
+    (List.hd (Batch.run [ call ]))
 
 (* Gradients
 

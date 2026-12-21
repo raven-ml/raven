@@ -1979,15 +1979,6 @@ let composed_law =
        heads
        (Attentions.law_check ~composed:true ?wide:None))
 
-let zero_dtypes = Nx.Dtype.[ Any Nx.float32; Any Nx.bfloat16; Any Nx.float16 ]
-
-let zero_sums =
-  compiled
-    (Batch.law ~per:3
-       (Attentions.zero_sums_call (module Nx.Host))
-       zero_dtypes
-       (fun _ bits -> Attentions.zero_sums_check (bits ())))
-
 (* Each dtype's gradient against central differences, under lengths that hold a
    row of no key or none. *)
 let central =
@@ -2189,9 +2180,6 @@ let () =
              prop ~examples:float64_examples ~count:6 "every dtype"
                (Gen.with_pp Attentions.pp (Attentions.redrawn float64_examples))
                float64_law;
-             cases "a sum of zeros is +0 at rows of one run of keys"
-               ~id:(fun (Nx.Dtype.Any dt) -> Nx.Dtype.name dt)
-               zero_dtypes zero_sums;
              cases "heads of 36 to 1024 dimensions, against the composition"
                ~id:head_id heads composed_law;
            ];

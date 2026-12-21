@@ -172,17 +172,6 @@ val zero_sums : (module Nx.Devices) -> Nx.Dtype.any -> unit
     so many rows, every target runs each row's keys in one kernel, which no
     combine of key splits follows. *)
 
-val zero_sums_call :
-  (module Nx.Devices with type d = 'd) ->
-  Nx.Dtype.any ->
-  (int64 list, 'd) Batch.call
-(** [zero_sums_call s dt] is {!zero_sums}'s compiled call, read as the distinct
-    bits of its [o]. *)
-
-val zero_sums_check : int64 list -> unit
-(** [zero_sums_check bits] is {!zero_sums}'s check of what {!zero_sums_call}
-    reads. *)
-
 val grad_law :
   ?composed:bool -> ?wide:bool -> (module Nx.Devices) -> vmap:bool -> t -> unit
 (** [grad_law s ~vmap c] checks the gradient in the query, keys and values of a
