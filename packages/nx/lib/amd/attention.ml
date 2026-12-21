@@ -242,6 +242,11 @@ let launch b kernel c held =
   let set = Plan.set w in
   let nl = heads c in
   let f64 = dtype c.lse = D.Any D.Float64 in
+  let scores =
+    match kernel with
+    | K.Attention_scores_f32 | K.Attention_scores_f64 -> true
+    | _ -> false
+  in
   let by_axis a i = K.att_axes + (K.att_axis * a) + K.axis_strides + i in
   let stride i by x = set (K.att_strides + (K.att_by * i) + by) x in
   (* Array [i]: its slot and first byte, its strides along the lead axes, 0
@@ -295,7 +300,7 @@ let launch b kernel c held =
   in
   given K.att_lengths c.lengths;
   given K.att_starts c.starts;
-  if kernel <> K.Attention_scores_f32 && kernel <> K.Attention_scores_f64 then begin
+  if not scores then begin
     array ~write:true K.att_o ~lead:true c.o row;
     array ~write:true K.att_lse ~lead:true c.lse row
   end;
@@ -316,7 +321,8 @@ let launch b kernel c held =
   let hg = Int.min g (Int.max 1 (rows / Int.min tq rows)) in
   let tr = Int.min tq (rows / hg) in
   let chunks = ceil_div g hg and tiles = ceil_div tq tr in
-  let columns = Int.max 1 (ceil_div dv cols) in
+  (* The scores have no column. *)
+  let columns = if scores then 1 else Int.max 1 (ceil_div dv cols) in
   let nb = ref 1 in
   for a = 0 to nl - 1 do
     Plan.axis w (K.att_axes + (K.att_axis * a)) (dim c.q a);
