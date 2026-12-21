@@ -168,7 +168,7 @@ weights, and generates text through a key-value cache.
 | Library | opam package | Description |
 |---------|--------------|-------------|
 | `kaun` | `kaun` | Layers, losses, data, metrics |
-| `kaun_hf` | `kaun.hf` | HuggingFace Hub download and weight loading |
+| `kaun_hf` | `kaun.hf` | HuggingFace Hub download and weight loading; any URL's file checked against its SHA-256 |
 | `kaun_datasets` | `kaun.datasets` | MNIST, Fashion-MNIST, CIFAR-10 loaders |
 
 ## Examples

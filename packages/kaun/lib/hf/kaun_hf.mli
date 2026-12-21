@@ -31,6 +31,9 @@
     on disk with {!local_safetensors}. A GGUF file, whole or in parts, loads as
     an {!Nx_io.Gguf.t}, whose arrays {!gguf_weight} reads as weights.
 
+    {!download_url} fetches the file at any URL whose publisher gives its
+    SHA-256 digest, and caches it under that digest.
+
     {!Peft} reads and writes the low-rank adapters of a Hub model. *)
 
 (** {1:fetching Fetching files} *)
