@@ -2638,14 +2638,16 @@ let prod ?axes ?keepdims x = reduction ~by:"Nx.prod" Prod ?axes ?keepdims x
 let max ?axes ?keepdims x = reduction ~by:"Nx.max" Max ?axes ?keepdims x
 let min ?axes ?keepdims x = reduction ~by:"Nx.min" Min ?axes ?keepdims x
 
-(* The inclusive scan [r] along [axis] of [x]. *)
-let scan_by ~by r axis x =
+(* The inclusive scan [r] along [axis] of [prog]'s output over [x], by
+   default [x] itself. *)
+let scan_by ~by ?prog r axis x =
+  let prog = match prog with Some p -> p | None -> P.identity (dtype x) in
   Eval.eval ~by
     (Value.Scan
        {
          layout = Nx_array.Layout.contiguous (Prim.layout_shape x);
          axis;
-         prog = P.identity (dtype x);
+         prog;
          reduction = r;
          loads = [| Plain x |];
          carry = None;
@@ -5689,7 +5691,10 @@ let positions_by ~by ?size c =
     let count =
       match size with Some l -> E.(minimum count (i64 l)) | None -> count
     in
-    let ends = scan_along ~by Sum 0 (elementwise ~by D.Int64 [ Any c ] count) in
+    let ends =
+      let prog = P.of_exprs ~ins:[| D.Any (dtype c) |] [| E.any count |] in
+      scan_by ~by ~prog (Monoid (Sum, 0, D.Int64)) 0 c
+    in
     match size with
     | Some l when l > 0 && Int64.(div max_int (of_int l)) < Int64.of_int n ->
         (* [n] counts of at most [l] can sum past int64's range and wrap
