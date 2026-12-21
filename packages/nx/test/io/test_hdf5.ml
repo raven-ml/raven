@@ -500,10 +500,6 @@ let only_covered =
 
 (* Bytes patched *)
 
-(* The link info message (FMT3, IV.A.2.c) of a group whose links lie in its
-   header: no fractal heap. *)
-let link_info = (0x02, "\000\000" ^ String.make 16 '\xff')
-
 (* [patched file at s] is [file]'s bytes with [s] written from byte [at], saved
    to a file of its own. *)
 let patched file at s =
@@ -1884,6 +1880,44 @@ let loads =
             Nx_io_unix.load path Nx_io.Hdf5.decode |> Result.error_to_failure
           in
           equal (list string) [ "/"; "/a" ] (List.map H.Group.path gs));
+      cases "of links of one name, a path follows the one libhdf5 opens" ~id:fst
+        (* The targets of the links named a, in the file's order, and the paths
+           of the groups. libhdf5 2.0.0 opens the first of a header's messages
+           and, of a symbol table node's entries, the one its binary search
+           meets. A link to the root adds no path. *)
+        [
+          ("messages, root last", (`Messages, [ `Below; `Root ], [ "/"; "/a" ]));
+          ("messages, root first", (`Messages, [ `Root; `Below ], [ "/" ]));
+          ("entries, root first", (`Entries, [ `Root; `Below ], [ "/"; "/a" ]));
+          ("entries, root last", (`Entries, [ `Below; `Root ], [ "/" ]));
+          ("three entries", (`Entries, [ `Root; `Below; `Root ], [ "/"; "/a" ]));
+        ]
+        (fun (_, (form, targets, paths)) ->
+          let file below =
+            let at = function `Root -> hdf5_root | `Below -> below in
+            match form with
+            | `Messages ->
+                let link t = (0x06, "\001\000\001a" ^ le_bytes 8 (at t)) in
+                hdf5_file (link_info :: List.map link targets)
+            | `Entries ->
+                let entry t = (0, `Hard (at t)) in
+                let table, tail =
+                  hdf5_symbols ~at:hdf5_tail "a\000"
+                    (Array.of_list (List.map entry targets))
+                in
+                hdf5_file ~tail [ table ]
+          in
+          (* The empty group follows the rest, and the superblock states where
+             the file ends. *)
+          let below = String.length (file 0) in
+          let whole = file below ^ hdf5_header [ link_info ] in
+          let b = Bytes.of_string whole in
+          Bytes.set_int64_le b 40 (Int64.of_int (String.length whole));
+          let path = Io_support.file (Bytes.to_string b) in
+          let gs, _ =
+            Nx_io_unix.load path Nx_io.Hdf5.decode |> Result.error_to_failure
+          in
+          equal (list string) paths (List.map H.Group.path gs));
       cases "files refused at load, naming the structure" ~id:fst
         [
           ("hdf5_latest.h5", "superblock version 3; read are 0 and 1");

@@ -305,6 +305,19 @@ type target = Hard of int | Soft of soft
 and soft = { value : string; mutable leads : leads }
 and leads = Unread | Nowhere | To of int
 
+(* A group's links, by name. *)
+module Links = Map.Make (String)
+
+(* [links] with the link [n], unless it holds one of that name: libhdf5 writes
+   no two links of one name, and of link messages it opens the first. *)
+let add_link links n target =
+  if Links.mem n links then links
+  else begin
+    if n = "" || n = "." || String.contains n '/' then
+      Fail.malformedf "a link named %S" n;
+    Links.add n target links
+  end
+
 (* The local heap at [at]'s data segment. *)
 let heap r at =
   let f = r.form in
@@ -349,10 +362,6 @@ let node r ~kind ~key at =
   in
   (level, keys, children)
 
-let valid n =
-  if n = "" || n = "." || String.contains n '/' then
-    Fail.malformedf "a link named %S" n
-
 (* The links of the group whose symbol table message is [m]. A tree that comes
    back to a node, or reaches one twice, is refused. *)
 let symbols r m =
@@ -386,6 +395,7 @@ let symbols r m =
         "the B-tree node or symbol table node at byte %d is reached twice" at;
     Hashtbl.add seen at ()
   in
+  let links = ref Links.empty in
   let entry = (2 * f.offsets) + 24 in
   let snod at =
     visit at;
@@ -395,15 +405,36 @@ let symbols r m =
     let n = u16 s 6 in
     take r (8 + (n * entry));
     let s = get r ~pos:(at + 8) (n * entry) in
-    List.init n (fun i ->
-        let e = i * entry in
-        let n = (text (uint "a name's offset" s e f.offsets)).value in
-        valid n;
-        (* Cache type 2 is a soft link, whose path is in the heap at the
-           offset the scratch pad's first 4 bytes hold. *)
+    let link i =
+      let e = i * entry in
+      let n = (text (uint "a name's offset" s e f.offsets)).value in
+      (* Cache type 2 is a soft link, whose path is in the heap at the offset
+         the scratch pad's first 4 bytes hold. *)
+      let target =
         if u32 s (e + (2 * f.offsets)) = 2 then
-          (n, Soft (text (u32 s (e + (2 * f.offsets) + 8))))
-        else (n, Hard (defined f s (e + f.offsets) "a link's object header")))
+          Soft (text (u32 s (e + (2 * f.offsets) + 8)))
+        else Hard (defined f s (e + f.offsets) "a link's object header")
+      in
+      (n, target)
+    in
+    let entries = Array.init n link in
+    (* The entry of [name] that libhdf5 opens (H5G__node_found), which matters
+       where several have it. *)
+    let rec search name lo hi =
+      if lo >= hi then None
+      else
+        let i = (lo + hi) / 2 in
+        let n, target = entries.(i) in
+        let c = String.compare name n in
+        if c = 0 then Some target
+        else if c < 0 then search name lo i
+        else search name (i + 1) hi
+    in
+    let add (name, target) =
+      let target = Option.value (search name 0 n) ~default:target in
+      links := add_link !links name target
+    in
+    Array.iter add entries
   in
   let rec tree at ~level =
     visit at;
@@ -415,16 +446,20 @@ let symbols r m =
     | _ -> ());
     let below c = if l = 0 then snod c else tree c ~level:(Some (l - 1)) in
     Partial.gather @@ fun lacks ->
-    let part c = Partial.attempt lacks (fun () -> below c) in
-    List.concat (List.filter_map part (Array.to_list children))
+    let part c =
+      ignore (Partial.attempt lacks (fun () -> below c) : unit option)
+    in
+    Array.iter part children
   in
-  tree root ~level:None
+  tree root ~level:None;
+  !links
 
-let child parent n = if parent = "/" then "/" ^ n else parent ^ "/" ^ n
+(* The path of [names], innermost first. *)
+let path_of names = "/" ^ String.concat "/" (List.rev names)
 
-(* The link message [s] of the group at [path] (FMT3, IV.A.2.g): its name
-   and target. *)
-let link f path s =
+(* The link message [s] of the group of [names] (FMT3, IV.A.2.g): its name and
+   target. *)
+let link f names s =
   need s 0 2 "a link message";
   if byte s 0 <> 1 then Fail.malformedf "link message version %d" (byte s 0);
   let flags = byte s 1 in
@@ -444,8 +479,7 @@ let link f path s =
   need s (i + w) len "a link message";
   let n = String.sub s (i + w) len in
   let i = i + w + len in
-  valid n;
-  let at = child path n in
+  let at () = path_of (n :: names) in
   match kind with
   | 0 ->
       need s i f.offsets "a link message";
@@ -456,14 +490,15 @@ let link f path s =
       need s (i + 2) len "a link message";
       (n, Soft { value = String.sub s (i + 2) len; leads = Unread })
   | 64 ->
-      Fail.malformedf "%s: an external link, to an object of another file" at
-  | k -> Fail.malformedf "%s: a link of type %d" at k
+      Fail.malformedf "%s: an external link, to an object of another file"
+        (at ())
+  | k -> Fail.malformedf "%s: a link of type %d" (at ()) k
 
 (* What an object is, from its header's messages: a group and its links, a
    dataset, or another object. *)
-type kind = Group of (string * target) list | Dataset | Other
+type kind = Group of target Links.t | Dataset | Other
 
-let classify r path messages =
+let classify r names messages =
   let has k = List.exists (fun m -> m.kind = k) messages in
   let find k = List.find_opt (fun m -> m.kind = k) messages in
   match (find symbol_table, find link_info) with
@@ -482,13 +517,13 @@ let classify r path messages =
       need m.data at r.form.offsets "a link info message";
       if address r.form m.data at <> None then
         Fail.malformed "links stored densely, in a fractal heap";
-      let links =
-        List.filter_map
-          (fun m ->
-            if m.kind = link_kind then Some (link r.form path m.data) else None)
-          messages
+      let add links m =
+        if m.kind <> link_kind then links
+        else
+          let n, target = link r.form names m.data in
+          add_link links n target
       in
-      Group links
+      Group (List.fold_left add Links.empty messages)
   | None, None ->
       if has link_kind then
         Fail.malformed "link messages without a link info message";
@@ -496,31 +531,25 @@ let classify r path messages =
 
 (* The walk *)
 
-(* A path's names, which order paths name by name: a path comes before
-   every path below it, and [/a/b] before [/a-]. *)
-module Pending = Set.Make (struct
-  type t = string list * target * int
-
-  let compare = compare
-end)
-
-let path_of = function [] -> "/" | ns -> "/" ^ String.concat "/" ns
-let names p =
+(* The names of a path, outermost first. *)
+let split p =
   List.filter (fun n -> n <> "" && n <> ".") (String.split_on_char '/' p)
 
-(* An object's header: the file that holds it, the object's path, as messages
-   name it, and its header's messages. *)
+(* An object's header: the file that holds it, the names of the object's path,
+   innermost first, so that objects of one group share its own, and its header's
+   messages. *)
 type header = {
   file : Partial.t;
   form : form;
-  path : string;
+  names : string list;
   messages : message list;
 }
 
 (* A dataset: its header, and the source its elements are read from. *)
 type 'e t = { header : header; source : 'e Partial.source }
 
-let path t = t.header.path
+let path_to (t : header) = path_of t.names
+let path t = path_to t.header
 
 (* [objects r] is the groups and the datasets [r] reaches from the root, each in
    path order and read once, at the first of its paths pending, which is the
@@ -531,12 +560,12 @@ let objects r =
   let form, root = superblock r in
   let r = { r with form } in
   let memo = Hashtbl.create 64 in
-  let read path at =
+  let read names at =
     match Hashtbl.find_opt memo at with
     | Some o -> o
     | None ->
         let messages = header r at in
-        let o = (messages, classify r path messages) in
+        let o = (messages, classify r names messages) in
         Hashtbl.replace memo at o;
         o
   in
@@ -545,21 +574,21 @@ let objects r =
      another twice, and so on. A link still being followed leads nowhere, so a
      cycle does; so does one whose bytes a partial file lacks, which fails the
      walk. *)
-  let resolve path ~base link =
-    (* [down at names within] goes down [names] from the object at [at], then on
+  let resolve names ~base link =
+    (* [down at below within] goes down [below] from the object at [at], then on
        [within], the links being followed, innermost first, each with the names
        after it. *)
-    let rec down at names within =
-      match (names, within) with
+    let rec down at below within =
+      match (below, within) with
       | [], [] -> Some at
       | [], (link, rest) :: within ->
           link.leads <- To at;
           down at rest within
       | n :: rest, _ -> (
-          match read path at with
+          match read names at with
           | _, (Dataset | Other) -> None
           | _, Group links -> (
-              match List.assoc_opt n links with
+              match Links.find_opt n links with
               | None -> None
               | Some (Hard a) -> down a rest within
               | Some (Soft link) -> enter link ~base:at rest within))
@@ -571,45 +600,49 @@ let objects r =
           link.leads <- Nowhere;
           let absolute = String.starts_with ~prefix:"/" link.value in
           let from = if absolute then root else base in
-          down from (names link.value) ((link, rest) :: within)
+          down from (split link.value) ((link, rest) :: within)
     in
     enter link ~base [] []
   in
   let seen = Hashtbl.create 64 in
   (* The object header the link [target] of the group at [base] leads to, unless
      it was read already, and what it holds. *)
-  let follow path target ~base =
-    Fail.file path @@ fun () ->
+  let follow names target ~base =
     let at =
       match target with
       | Hard a -> Some a
-      | Soft link -> resolve path ~base link
+      | Soft link -> resolve names ~base link
     in
     match at with
     | Some at when not (Hashtbl.mem seen at) ->
         Hashtbl.add seen at ();
-        Some (at, read path at)
+        Some (at, read names at)
     | Some _ | None -> None
   in
   Partial.gather @@ fun lacks ->
+  (* [pending] is the links still to follow in path order, each with the group
+     its path starts from. Those of a group come next, before what follows
+     it. *)
   let rec next pending groups datasets =
-    match Pending.min_elt_opt pending with
-    | None -> (List.rev groups, List.rev datasets)
-    | Some ((ns, target, base) as p) -> (
-        let pending = Pending.remove p pending in
-        let path = path_of ns in
-        let o = Partial.attempt lacks (fun () -> follow path target ~base) in
-        match Option.join o with
+    match pending with
+    | [] -> (List.rev groups, List.rev datasets)
+    | (names, target, base) :: pending -> (
+        let follow () =
+          try follow names target ~base
+          with Fail.Malformed m -> Fail.malformedf "%s: %s" (path_of names) m
+        in
+        match Option.join (Partial.attempt lacks follow) with
         | None | Some (_, (_, Other)) -> next pending groups datasets
         | Some (at, (messages, Group links)) ->
-            let add ps (n, t) = Pending.add (ns @ [ n ], t, at) ps in
-            let g = { file = r.file; form; path; messages } in
-            next (List.fold_left add pending links) (g :: groups) datasets
+            let add n target below = (n :: names, target, at) :: below in
+            let below = Links.fold add links [] in
+            let g = { file = r.file; form; names; messages } in
+            next (List.rev_append below pending) (g :: groups) datasets
         | Some (_, (messages, Dataset)) ->
-            let d = { file = r.file; form; path; messages } in
+            let d = { file = r.file; form; names; messages } in
             next pending groups (d :: datasets))
   in
-  next (Pending.singleton ([], Hard root, root)) [] []
+  next [ ([], Hard root, root) ] [] []
 
 let read ({ file; run } as source : _ Partial.source) =
   run @@ fun () ->
@@ -869,7 +902,7 @@ let required (t : header) kind what =
 
 let shape (t : header) =
   Fail.file (Partial.name t.file) @@ fun () ->
-  Fail.file t.path @@ fun () ->
+  Fail.file (path_to t) @@ fun () ->
   dataspace t.form (required t dataspace_kind "dataspace")
 
 (* The layout (FMT3, IV.A.2.i): version 3. *)
@@ -1016,7 +1049,7 @@ let plan (t : header) =
 
 let chunk (t : header) =
   Fail.file (Partial.name t.file) @@ fun () ->
-  Fail.file t.path @@ fun () ->
+  Fail.file (path_to t) @@ fun () ->
   let shape = dataspace t.form (required t dataspace_kind "dataspace") in
   let e = element t.form (required t datatype_kind "datatype") 0 in
   match storage t ~shape ~elt:e.bytes with
@@ -1278,13 +1311,13 @@ let box_error (t : header) ~start ~shape dims =
   if Array.length start <> r || Array.length shape <> r then
     Fail.invalid_argf
       "Nx_io.Hdf5.window: a box of rank %d from rank %d for %s of rank %d"
-      (Array.length shape) (Array.length start) t.path r;
+      (Array.length shape) (Array.length start) (path_to t) r;
   for a = 0 to r - 1 do
     if start.(a) < 0 || shape.(a) < 0 || start.(a) > dims.(a) - shape.(a) then
       Fail.invalid_argf
         "Nx_io.Hdf5.window: %d elements from %d lie outside axis %d of %s, \
          of %d"
-        shape.(a) start.(a) a t.path dims.(a)
+        shape.(a) start.(a) a (path_to t) dims.(a)
   done
 
 (* A box of the dataset, [shape] elements from [start], and the byte [out]
@@ -1384,7 +1417,7 @@ let stored_chunks (t : header) p ~root ~dims boxes =
    read before the result is allocated, so that a partial file names all it
    lacks. *)
 let read_boxes (t : header) p ~dims boxes =
-  Fail.file t.path @@ fun () ->
+  Fail.file (path_to t) @@ fun () ->
   let e = p.e.bytes and r = Array.length p.shape in
   let total = Array.fold_left ( * ) e dims in
   let boxes = List.filter (fun b -> box_bytes e b > 0) boxes in
@@ -1508,7 +1541,7 @@ let read_boxes (t : header) p ~dims boxes =
 
 let window { header = t; source } ~start ~shape =
   source.run @@ fun () ->
-  let p = Fail.file t.path (fun () -> plan t) in
+  let p = Fail.file (path_to t) (fun () -> plan t) in
   box_error t ~start ~shape p.shape;
   read_boxes t p ~dims:shape [ { start; shape; out = 0 } ]
 
@@ -1518,9 +1551,10 @@ let rows { header = t; source } ~row ~rows =
     Fail.invalid_argf "%s: %d windows' rows and %d counts" by (Array.length row)
       (Array.length rows);
   source.run @@ fun () ->
-  let p = Fail.file t.path (fun () -> plan t) in
+  let p = Fail.file (path_to t) (fun () -> plan t) in
   let rank = Array.length p.shape in
-  if rank = 0 then Fail.invalid_argf "%s: %s is scalar, of no row" by t.path;
+  if rank = 0 then
+    Fail.invalid_argf "%s: %s is scalar, of no row" by (path_to t);
   let n = p.shape.(0) and cell = Array.sub p.shape 1 (rank - 1) in
   let numel =
     List.fold_left ( * ) (Array.fold_left ( * ) 1 cell) p.e.trailing
@@ -1549,10 +1583,10 @@ let rows { header = t; source } ~row ~rows =
 
 let values { header = t; source } =
   source.run @@ fun () ->
-  let p = Fail.file t.path (fun () -> plan t) in
+  let p = Fail.file (path_to t) (fun () -> plan t) in
   match p.storage with
   | Contiguous (Some at) ->
-      Fail.file t.path @@ fun () ->
+      Fail.file (path_to t) @@ fun () ->
       let bytes = Array.fold_left ( * ) p.e.bytes p.shape in
       let bytes = Partial.view t.file ~pos:at bytes in
       Storage.value ~big:p.e.big bytes p.e.dt (layout p.e p.shape)
@@ -1680,12 +1714,12 @@ let strings_of (t : header) text ~width b count =
 let strings { header = t; source } (Nx.P x) =
   let by = "Nx_io.Hdf5.strings" in
   source.run @@ fun () ->
-  Fail.file t.path @@ fun () ->
+  Fail.file (path_to t) @@ fun () ->
   let e = element t.form (required t datatype_kind "datatype") 0 in
   let text, width =
     match (e.text, List.rev e.trailing) with
     | Some text, width :: _ -> (text, width)
-    | _ -> Fail.invalid_argf "%s: %s holds no strings" by t.path
+    | _ -> Fail.invalid_argf "%s: %s holds no strings" by (path_to t)
   in
   let dims = Nx.shape x in
   let r = Array.length dims in
@@ -1694,7 +1728,7 @@ let strings { header = t; source } (Nx.P x) =
   | _ ->
       Fail.invalid_argf
         "%s: %s: %s of shape %s, uint8 with a last extent of %d expected" by
-        t.path
+        (path_to t)
         (D.name (Nx.dtype x))
         (Fail.pp_shape dims) width);
   let b =
@@ -1767,7 +1801,7 @@ let attrs (t : header) =
 
 let attributes (t : header) =
   Fail.file (Partial.name t.file) @@ fun () ->
-  Fail.file t.path @@ fun () -> List.map (fun (a, _) -> a.key) (attrs t)
+  Fail.file (path_to t) @@ fun () -> List.map (fun (a, _) -> a.key) (attrs t)
 
 type 'd attribute =
   | Array : ('v, 's, 'd) Nx.t -> 'd attribute
@@ -1776,7 +1810,7 @@ type 'd attribute =
 
 let attribute { header = t; source } name =
   source.run @@ fun () ->
-  Fail.file t.path @@ fun () ->
+  Fail.file (path_to t) @@ fun () ->
   match List.find_opt (fun (a, _) -> a.key = name) (attrs t) with
   | None -> Fail.malformedf "no attribute named %S" name
   | Some (a, data) -> (

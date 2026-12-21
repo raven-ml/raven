@@ -113,6 +113,60 @@ let hdf5 =
                |> Result.error_to_failure
              in
              equal (list string) [ "/" ] (List.map H.Group.path gs)));
+      test "a chain of 400,000 soft links in one group loads"
+        (limited (fun () ->
+             (* Each link's path is the next one's name; the last leads to the
+                root. A search of the links for each name passes a test's time
+                limit: 150,000 took 89 s. *)
+             let links = 400_000 in
+             let heap =
+               String.concat "" (List.init links (Printf.sprintf "%07d\000"))
+             in
+             let entries =
+               Array.init links (fun i ->
+                   let last = i = links - 1 in
+                   (8 * i, if last then `Hard hdf5_root else `Soft (8 * (i + 1))))
+             in
+             let gs, _ =
+               Nx_io_unix.load (symbols heap entries) Nx_io.Hdf5.decode
+               |> Result.error_to_failure
+             in
+             equal (list string) [ "/" ] (List.map H.Group.path gs)));
+      test "a group of a long name and many groups below it loads"
+        (limited (fun () ->
+             (* The groups' paths take 5 GB in all. *)
+             let count = 5_000 and length = 1_000_000 in
+             let table below =
+               hdf5_symbols ~at:hdf5_tail
+                 (String.make length 'a' ^ "\000")
+                 [| (0, `Hard below) |]
+             in
+             let below = hdf5_tail + String.length (snd (table 0)) in
+             let at = below + String.length (hdf5_header [ (0x11, "") ]) + 16 in
+             let empty = hdf5_header [ link_info ] in
+             let groups first =
+               hdf5_symbols ~at
+                 (String.concat ""
+                    (List.init count (Printf.sprintf "%07d\000")))
+                 (Array.init count (fun i ->
+                      (8 * i, `Hard (first + (i * String.length empty)))))
+             in
+             let first = at + String.length (snd (groups 0)) in
+             let root, table = table below in
+             let group, groups = groups first in
+             let tail =
+               table ^ hdf5_header [ group ] ^ groups
+               ^ String.concat "" (List.init count (fun _ -> empty))
+             in
+             let gs, _ =
+               Nx_io_unix.load
+                 (file (hdf5_file ~tail [ root ]))
+                 Nx_io.Hdf5.decode
+               |> Result.error_to_failure
+             in
+             equal ~msg:"groups" int (count + 2) (List.length gs);
+             equal ~msg:"the last one's path" int (length + 9)
+               (String.length (H.Group.path (List.nth gs (count + 1))))));
       test "values and chunk of chunks whose bytes pass any integer raise"
         (limited (fun () ->
              let d = dataset "hdf5_damaged.h5" "/h" in

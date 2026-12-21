@@ -1286,11 +1286,12 @@ end
     holds {e attributes}, small named arrays.
 
     A group holds {e links}, each a name and the object it leads to: a
-    {e hard link} names the object, and a {e soft link} a path to it, from
-    the root when the path starts with [/] and from the link's group
-    otherwise. An object has a path for each way of reaching it from the
-    root ([/]) along links. Paths are ordered name by name, so a path comes
-    before the paths below it, and ["/a/b"] before ["/a-"].
+    {e hard link} names the object, and a {e soft link} a path to it, from the
+    root when the path starts with [/] and from the link's group otherwise. An
+    object has a path for each way of reaching it from the root ([/]) along
+    links. Of links of one name in a group, which libhdf5 does not write, a path
+    follows the one libhdf5 opens. Paths are ordered name by name, so a path
+    comes before the paths below it, and ["/a/b"] before ["/a-"].
 
     {!Hdf5.decode} reads files of superblock version 0 or 1 at byte 0, which is
     the format libhdf5 writes by default: object headers of version 1 or 2, the

@@ -72,6 +72,10 @@ let hdf5_header messages =
   ^ le_bytes 4 (String.length body)
   ^ le_bytes 4 0 ^ body
 
+(* The link info message (FMT3, IV.A.2.c) of a group whose links lie in its
+   header: no fractal heap. *)
+let link_info = (0x02, "\000\000" ^ String.make 16 '\xff')
+
 (* [hdf5_file ?tail messages] is an HDF5 file (FMT3) of superblock version 0,
    whose root group's object header lies at byte [hdf5_root] and holds
    [messages]. [tail] follows the header. *)
