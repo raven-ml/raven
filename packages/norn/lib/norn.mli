@@ -810,7 +810,8 @@ module Dist : sig
   val normal :
     loc:(float, 'f, 'd) Nx.t -> scale:(float, 'f, 'd) Nx.t -> ((float, 'f, 'd) Nx.t, 'f, 'd) t
   (** [normal ~loc ~scale] has density [exp (-z²/2) / (scale sqrt (2π))],
-      [z = (x - loc) / scale]. [scale] is in [(0, inf)] and [loc] finite. *)
+      [z = (x - loc) / scale]. [scale] is in [(0, inf)] and [loc] finite. Its
+      distribution function is {!Nx.ndtr} of [z]. *)
 
   val half_normal : scale:(float, 'f, 'd) Nx.t -> ((float, 'f, 'd) Nx.t, 'f, 'd) t
   (** [half_normal ~scale] is the distribution of [|x|], [x] normal with
@@ -826,7 +827,9 @@ module Dist : sig
     scale:(float, 'f, 'd) Nx.t ->
     ((float, 'f, 'd) Nx.t, 'f, 'd) t
   (** [student_t ~df ~loc ~scale] is Student's t with [df] degrees of freedom,
-      in [(0, inf)], located and scaled. *)
+      in [(0, inf)], located and scaled. With [loc] [0] and [scale] [1] it
+      exceeds [|t|] in magnitude with probability
+      {!Nx.betainc}[ (df / 2) 0.5 (df / (df + t²))]. *)
 
   val cauchy :
     loc:(float, 'f, 'd) Nx.t -> scale:(float, 'f, 'd) Nx.t -> ((float, 'f, 'd) Nx.t, 'f, 'd) t
@@ -853,7 +856,10 @@ module Dist : sig
     rate:(float, 'f, 'd) Nx.t ->
     ((float, 'f, 'd) Nx.t, 'f, 'd) t
   (** [gamma ~concentration ~rate] has density proportional to
-      [x^(α - 1) exp (-rate x)] on [(0, inf)], [α] the concentration. *)
+      [x^(α - 1) exp (-rate x)] on [(0, inf)], [α] the concentration. Its
+      distribution function at [x] is {!Nx.gammainc}[ α (rate x)]. The
+      chi-squared distribution with [k] degrees of freedom is the gamma of
+      concentration [k / 2] and rate [1 / 2]. *)
 
   val inverse_gamma :
     concentration:(float, 'f, 'd) Nx.t ->
@@ -967,7 +973,9 @@ module Dist : sig
 
   val poisson : rate:(float, 'f, 'd) Nx.t -> ('d Nx.int32_t, 'f, 'd) t
   (** [poisson ~rate] is the count with probability [rate^x exp (-rate) / x!],
-      [rate] non-negative and finite. *)
+      [rate] non-negative and finite. It is at most [k] with probability
+      {!Nx.gammaincc}[ (k + 1) rate], and at least [k] with
+      {!Nx.gammainc}[ k rate]. *)
 
   val neg_binomial :
     mean:(float, 'f, 'd) Nx.t -> dispersion:(float, 'f, 'd) Nx.t -> ('d Nx.int32_t, 'f, 'd) t
@@ -982,7 +990,9 @@ module Dist : sig
       independent trials, each a success with probability [p = sigmoid logits]:
       the count [x] in [{0, ..., trials}] with probability
       [C(trials, x) p^x (1 - p)^(trials - x)]. [trials] is non-negative. A logit
-      may be infinite: [-inf] puts all mass at [0], [inf] at [trials]. Draws are
+      may be infinite: [-inf] puts all mass at [0], [inf] at [trials]. It is at
+      most [k] with probability {!Nx.betainc}[ (trials - k) (k + 1) (1 - p)],
+      and at least [k] with {!Nx.betainc}[ k (trials - k + 1) p]. Draws are
       {!Nx.Rng.binomial}'s, within the limits it states; on a faithful device,
       as {!Rune} defines one, a draw compiled by {!Rune.val-jit} is the eager
       one, bit for bit. *)
