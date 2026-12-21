@@ -305,8 +305,6 @@ let with_encoder model f =
   Pretoken_cache.with_state model.encoders ~make:cached_encoder
     ~spare:encode_into model f
 
-let cache_capacity model = model.cache_capacity
-
 let token_table model = model.tokens
 let len_table model = model.lens
 let token_to_id model token = Hashtbl.find_opt model.vocab token

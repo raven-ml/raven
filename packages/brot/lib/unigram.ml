@@ -203,7 +203,6 @@ let get_vocab model =
 
 let get_vocab_size model = Array.length model.token_table
 let get_unk_id model = if model.unk_id < 0 then None else Some model.unk_id
-let get_byte_fallback model = model.byte_fallback
 let token_table model = model.token_table
 let len_table model = model.len_table
 
@@ -429,5 +428,3 @@ let with_encoder model f =
   Pretoken_cache.with_state model.encoders ~make:cached_encoder
     ~spare:(fun model -> encode_into model (fresh_state ()))
     model f
-
-let cache_capacity model = model.cache_capacity

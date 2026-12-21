@@ -85,9 +85,6 @@ val with_encoder : t -> (Pretoken_cache.encoder -> 'a) -> 'a
     [enc] is {!encode_into} on a fresh scratch, without a cache. One is
     dropped when [f] raises. [enc] must not escape [f]. *)
 
-val cache_capacity : t -> int
-(** [cache_capacity t] is [create]'s [cache_capacity]. *)
-
 (** {1:vocabulary Vocabulary} *)
 
 val token_to_id : t -> string -> int option
@@ -104,10 +101,6 @@ val get_vocab_size : t -> int
 
 val get_unk_id : t -> int option
 (** [get_unk_id t] is the id of the unknown token, if configured. *)
-
-val get_byte_fallback : t -> bool
-(** [get_byte_fallback t] is [true] iff a character absent from the vocabulary
-    falls back to byte tokens rather than the unknown token. *)
 
 (** {1:serialization Serialization} *)
 

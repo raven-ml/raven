@@ -87,9 +87,6 @@ val with_encoder : t -> (Pretoken_cache.encoder -> 'a) -> 'a
     without a cache. One is dropped when [f] raises. [enc] must not escape
     [f]. *)
 
-val cache_capacity : t -> int
-(** [cache_capacity t] is [create]'s [cache_capacity]. *)
-
 (** {1:vocabulary Vocabulary} *)
 
 val token_to_id : t -> string -> int option

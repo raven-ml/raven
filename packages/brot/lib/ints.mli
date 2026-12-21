@@ -14,8 +14,8 @@
 type t
 (** The type for integer buffers. *)
 
-val create : ?capacity:int -> unit -> t
-(** [create ()] is an empty buffer. [capacity] defaults to [64] integers. *)
+val create : unit -> t
+(** [create ()] is an empty buffer. *)
 
 val clear : t -> unit
 (** [clear t] drops every integer of [t], keeping the buffer. *)

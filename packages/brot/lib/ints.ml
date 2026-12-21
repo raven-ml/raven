@@ -5,9 +5,7 @@
 
 type t = { mutable values : int array; mutable count : int }
 
-let create ?(capacity = 64) () =
-  { values = Array.make (max 4 capacity) 0; count = 0 }
-
+let create () = { values = Array.make 64 0; count = 0 }
 let clear t = t.count <- 0
 let length t = t.count
 let[@inline] get t i = Array.unsafe_get t.values i

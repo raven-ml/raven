@@ -3,8 +3,6 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-let unicode_version = Grapheme_data.unicode_version
-
 (* Classes *)
 
 (* Grapheme_Cluster_Break values, as Grapheme_data numbers them. *)

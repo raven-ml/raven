@@ -92,8 +92,6 @@ def ocaml(data) -> str:
         "   The data is derived from Unicode's data files, under the Unicode",
         "   License v3 in packages/brot/LICENSE-unicode. *)",
         "",
-        f'let unicode_version = "{VERSION}"',
-        "",
         "let scripts =",
         "  [|",
     ]

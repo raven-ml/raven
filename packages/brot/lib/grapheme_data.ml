@@ -7,8 +7,6 @@
    The data is derived from Unicode's data files, under the Unicode
    License v3 in packages/brot/LICENSE-unicode. *)
 
-let unicode_version = "18.0.0"
-
 let starts =
   [|
     0x0; 0xA; 0xB; 0xD; 0xE; 0x20; 0x7F; 0xA0;
