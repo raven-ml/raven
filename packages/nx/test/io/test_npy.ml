@@ -921,6 +921,42 @@ let load_npz =
           let crc, central_crc = crc_offsets s in
           rejects ~naming:"CRC-32" Nx_io.Npz.decode ~name
             (flip_byte (flip_byte s crc) central_crc));
+      (* The record of b.npy is the data of a.npy, so each entry is well formed
+         alone. Records that share bytes would let a small file inflate the same
+         data once for each. *)
+      test "entries whose records share bytes are refused" (fun () ->
+          (* A stored entry's local record and its central one. *)
+          let record name ~offset data =
+            let n = String.length data in
+            let stated =
+              le 2 20 ^ le 2 0 ^ le 2 0 ^ le 4 0
+              ^ le 4 (Lz.Crc32.string data)
+              ^ le 4 n ^ le 4 n
+              ^ le 2 (String.length name)
+              ^ le 2 0
+            in
+            ( "PK\003\004" ^ stated ^ name ^ data,
+              "PK\001\002" ^ le 2 20 ^ stated ^ String.make 10 '\000'
+              ^ le 4 offset ^ name )
+          in
+          let npy x = Nx_io.to_string (Nx_io.Npy.encode x) in
+          let inside, _ =
+            record "b.npy" ~offset:0 (npy (Nx.scalar Nx.int8 1))
+          in
+          let n = String.length inside in
+          let bytes =
+            Nx.create Nx.uint8 [| n |]
+              (Array.init n (fun i -> Char.code inside.[i]))
+          in
+          let local, a = record "a.npy" ~offset:0 (npy bytes) in
+          let stop = String.length local in
+          let _, b =
+            record "b.npy" ~offset:(stop - n) (npy (Nx.scalar Nx.int8 1))
+          in
+          rejects ~naming:"overlapping" Nx_io.Npz.decode ~name:"shared bytes"
+            (local ^ a ^ b ^ "PK\005\006" ^ le 4 0 ^ le 2 2 ^ le 2 2
+            ^ le 4 (String.length (a ^ b))
+            ^ le 4 stop ^ le 2 0));
       test "an entry whose stated checksum is 0 loads unchecked" (fun () ->
           let x = Nx.P (Nx.arange Nx.int16 0 5 1) in
           let s = read (saved ".npz" save_npz [ ("w", x) ]) in
