@@ -5968,10 +5968,12 @@ let quantile (type s d) ?axis qs (x : (float, s, d) t) : (float, s, d) t =
   let n = Prim.dim x a in
   if n = 0 then
     invalid_argf "%s: no element along axis %d of %a" by a pp_value x;
-  let s = fst (sorted ~by a x) in
   let h = Array.map (fun q -> q *. Float.of_int (n - 1)) qs in
   let lo = Array.map (fun h -> Float.to_int (Float.floor h)) h in
   let hi = Array.map (fun l -> Stdlib.min (l + 1) (n - 1)) lo in
+  (* The sort keeps the least elements up to the greatest index read. *)
+  let k = 1 + Array.fold_left Stdlib.max 0 hi in
+  let s = fst (sorted ~by ~k a x) in
   let here = beside x in
   let index l = vector_at ~by here D.Int64 (Array.map Int64.of_int l) in
   let below = take_axis ~by a (index lo) s

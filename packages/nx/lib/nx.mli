@@ -4421,9 +4421,10 @@ val quantile :
     [+∞] gives NaN. To first order in that precision's unit roundoff [u], and
     barring underflow, it is within [3u (|a| + |b|)] of [a + f (b - a)] at
     float64 and within [4u (|a| + |b|)] at float32, [f] the float64
-    fraction. NaN sorts last, so it reaches the upper quantiles. One sort
-    serves every probability, and the number of kernels does not grow with
-    the number of probabilities.
+    fraction. NaN sorts last, so it reaches the upper quantiles. One sort,
+    which keeps the least elements up to the greatest statistic read, serves
+    every probability, and the number of kernels does not grow with the
+    number of probabilities.
 
     Raises [Invalid_argument] if a probability is outside [[0, 1]] or NaN, if
     [axis] is not an axis of [x], or if there is no element along it. *)
