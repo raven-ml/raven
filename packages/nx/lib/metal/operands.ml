@@ -214,6 +214,18 @@ let v ?carry ~(dsts : A.any iarray) (loads : Nx_kernel.load iarray) =
   done;
   { dsts = ds; loads = ls; carry; overlaps }
 
+let batch_stride l =
+  let stride = ref 0 and runs = ref 0 in
+  for i = 0 to L.rank l - 3 do
+    let e = L.dim l i in
+    if e > 1 then begin
+      let s = L.stride l i in
+      if !runs = 0 || !stride <> s * e then incr runs;
+      stride := s
+    end
+  done;
+  if !runs > 1 then None else Some !stride
+
 let overlaps t ~load ~dst = t.overlaps.((load * Array.length t.dsts) + dst)
 
 let one i o =

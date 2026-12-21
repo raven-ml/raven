@@ -7,13 +7,12 @@
 
     A plan takes a call nx.metal found nothing to refuse in and lowers it to one
     {!Plan.t} of spectral.metal's steps over the operand, read in place where it
-    is C-contiguous, else copied into the workspace by {!Contract.copy}, and
-    each matrix's workspace, each step's units split into launches that each
-    keep within {!Plan.allowed}. No result's bits depend on the batch, nor on
-    where a launch's units start or end. A call of no matrix, or for [eigh] and
-    [eig] of order [0], plans [None]. A call is declined at a dtype other than
-    [float32] and [complex64], of an operand whose batch axes do not merge into
-    one strided axis, where a single unit of a step passes the budget or Metal
+    is C-contiguous, else copied into the workspace, and each matrix's
+    workspace, each step's units split into launches that each keep within
+    {!Plan.allowed}. No result's bits depend on the batch, nor on where a
+    launch's units start or end. A call of no matrix, or for [eigh] and [eig] of
+    order [0], plans [None]. A call is declined at a dtype other than [float32]
+    and [complex64], where a single unit of a step passes the budget or Metal
     grants a kernel fewer threads than its group, and past the paths
     nx_metal.mli's Matrices states.
 

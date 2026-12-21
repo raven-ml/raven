@@ -2122,8 +2122,7 @@ let test_memory () =
 
 (* Declines *)
 
-(* svd's vectors past 32 and an operand whose batch axes do not merge into one
-   strided axis decline. *)
+(* svd's vectors past 32 decline. *)
 let test_declines dt =
   let b = metal () in
   let module Kn = (val b.kernels) in
@@ -2131,19 +2130,11 @@ let test_declines dt =
   let m s = A.create b.device dt (Iarray.of_array s) in
   let re s = A.create b.device D.Float32 (Iarray.of_array s) in
   let declines msg got = equal ~msg answer A.Declined got in
-  let unmerged =
-    Option.get
-      (A.move
-         (Nx_array.Move.Permute (Iarray.of_array [| 1; 0; 2; 3 |]))
-         (m [| 2; 2; 3; 3 |]))
-  in
   b.around (fun () ->
       declines "svd's vectors of 33 rows"
         (Kn.svd ~s:(re [| 2 |])
            ~vectors:(~u:(m [| 33; 2 |]), ~vh:(m [| 2; 2 |]))
-           (m [| 33; 2 |]));
-      declines "an eigh of unmerged batch axes"
-        (Kn.eigh ~w:(re [| 2; 2; 3 |]) unmerged))
+           (m [| 33; 2 |])))
 
 (* eig's vectors *)
 

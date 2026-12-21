@@ -51,6 +51,9 @@ val site_at :
     [residue] modulo 32, as {!Operands.operand} holds it: 0 for the workspace.
 *)
 
+val site : Plan.builder -> Operands.operand -> site
+(** [site b x] is the end of [x]'s elements in its buffer's slot. *)
+
 val moved : Nx_kernel.Prog.t -> int -> int option
 (** [moved p k] is the operand whose bits [p]'s output [k] is, as {!map} takes
     it, if it is an operand's. *)
@@ -69,6 +72,13 @@ val launch : Plan.builder -> n:int -> dst:site -> site -> float
 
     Raises {!Over_budget} where a launch of one group would take longer than
     {!Plan.allowed}[ ()], having added none or some of the launches. *)
+
+val pack : Plan.builder -> site -> int
+(** [pack b src] adds to [b] the launches that copy [src]'s elements, in C
+    order, into a piece of the workspace ({!launch}), and is the piece's first
+    byte.
+
+    Raises {!Over_budget} as {!launch} does. *)
 
 val bound_copy : wide:int -> unit
 (** [bound_copy ~wide] is {!Nx_metal.bound_copy}. *)

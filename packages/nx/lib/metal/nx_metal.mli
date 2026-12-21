@@ -1020,10 +1020,12 @@
 
 (** {1:matrices Matrices}
 
-    [cholesky], [lu], [solve_triangular] and [qr] compute at [float32] and
-    [complex64] every call whose operands each have batch axes that merge into
-    one strided axis. Every other call of them declines. {!section-spectral}
-    states which calls of [eigh], [svd] and [eig] compute.
+    [cholesky], [lu], [solve_triangular] and [qr] compute every call at
+    [float32] and [complex64], and decline the others. {!section-spectral}
+    states which calls of [eigh], [svd] and [eig] compute. An operand whose
+    batch axes do not merge into one strided axis, such as one that permutes
+    them or repeats a matrix along one of them, is copied into the workspace
+    first, each matrix once an index of the batch.
 
     Each routine computes on [a′], its operands with each subnormal element read
     as a zero of its sign, and its results are [a′]'s. Each element of
@@ -1058,8 +1060,7 @@
 
 (** {2:spectral Spectral routines}
 
-    [eigh], [svd] and [eig] compute, at [float32] and [complex64], these calls,
-    each of an [a] whose batch axes merge into one strided axis:
+    [eigh], [svd] and [eig] compute, at [float32] and [complex64], these calls:
     - [eigh] of order at most 32, by cyclic Jacobi in a group's threadgroup
       memory; past 32, by reduction to a real tridiagonal [T] in panels of 32
       columns, then for [w] alone bisection on [T], and with [v] divide and
@@ -1157,8 +1158,8 @@
     80,300, 56,800, 56,800 and 46,300. At [complex64], [v] may be [a] itself,
     since [eig] reads [a] only before it first writes [v], and a matrix then
     takes [8 n²] bytes less. An [a] that is not C-contiguous is copied first,
-    flushed, into [m n] elements more a matrix. Alignment adds at most 512 bytes
-    a matrix and 2 KiB a call. *)
+    into [m n] elements more a matrix. Alignment adds at most 512 bytes a matrix
+    and 2 KiB a call. *)
 
 (** {1:metal_attention Attention}
 

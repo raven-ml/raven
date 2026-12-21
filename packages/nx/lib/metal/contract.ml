@@ -886,15 +886,14 @@ let packed b ops x groups =
       (L.v ~offset:(L.offset l) ~strides shape)
   in
   let extent g = Array.fold_left (fun n a -> n * L.dim l a) 1 g in
-  let n = Iarray.fold_left ( * ) 1 shape in
-  let at = Plan.take b (n * (D.bits (A.dtype x) / 8)) in
-  let ws = Plan.workspace b in
-  let dst =
-    Moves.site_at ~slot:ws ~base:at ~residue:0 dt (L.contiguous shape)
-  in
-  ignore (Moves.launch b ~n ~dst src : float);
+  let at = Moves.pack b src in
   let inner = extent groups.(2) in
-  { slot = ws; at; batch = extent groups.(1) * inner; major = inner }
+  {
+    slot = Plan.workspace b;
+    at;
+    batch = extent groups.(1) * inner;
+    major = inner;
+  }
 
 (* Finish *)
 

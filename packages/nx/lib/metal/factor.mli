@@ -10,9 +10,9 @@
     that each keep within {!Plan.allowed}. Each element of [cholesky], [lu] and
     [solve_triangular] takes the operations of the unblocked right-looking
     algorithm; no result's bits depend on the batch. A call of no element plans
-    [None]. A call is declined at a dtype other than [float32] and [complex64],
-    and for an operand whose batch axes do not merge into one (nx_metal.mli's
-    Matrices).
+    [None]. A call is declined at a dtype other than [float32] and [complex64]
+    (nx_metal.mli's Matrices). An operand whose batch axes do not merge into one
+    strided axis is copied into the workspace first.
 
     Each plan takes [gpu], the GPU it is for ({!Loop.map}), and the call's facts
     ({!Operands}): its destinations, then its operands, in the order of

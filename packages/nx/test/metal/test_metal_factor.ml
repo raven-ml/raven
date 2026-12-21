@@ -7,8 +7,9 @@
    Metal GPU 0, skipping without one: each result against its defining relation
    within nx.metal's bound, on the suite's cases, of operands whose subnormal
    elements read as zeros of their sign; LU, Cholesky and the solves bit for bit
-   the unblocked algorithm's; every call one block does not hold declined. A
-   float64 or complex128 call declines, so its laws check nothing. *)
+   the unblocked algorithm's; a call one of whose groups passes the budget
+   declined. A float64 or complex128 call declines, so its laws check
+   nothing. *)
 
 open Windtrap
 module A = Nx_array
@@ -44,36 +45,6 @@ let qr_fits c =
 
 let in_place c = c.how = Contiguous
 let metal = Nx_metal_support.backend
-
-(* Declines *)
-
-(* An operand whose batch axes do not merge into one strided axis declines: [3;
-   2] matrices of 4 x 4 seen as [2; 3] through a permutation. *)
-let test_declines dt =
-  let b = metal () in
-  let module K = (val b.kernels) in
-  let (D.Any dt) = dt in
-  let m s = A.create b.device dt (Iarray.of_array s) in
-  let unmerged () =
-    Option.get
-      (A.move
-         (Nx_array.Move.Permute (Iarray.of_array [| 1; 0; 2; 3 |]))
-         (m [| 3; 2; 4; 4 |]))
-  in
-  let pos () = A.create b.device D.Int64 (Iarray.of_array [| 2; 3; 4 |]) in
-  let s = [| 2; 3; 4; 4 |] in
-  let declines msg got = equal ~msg answer A.Declined got in
-  b.around (fun () ->
-      declines "cholesky" (K.cholesky Lower ~dst:(m s) (unmerged ()));
-      declines "lu"
-        (K.lu ~lu:(m s) ~pivots:(pos ()) ~perm:(pos ()) (unmerged ()));
-      declines "qr" (K.qr ~q:(m s) ~r:(m s) (unmerged ()));
-      declines "a solve's a"
-        (K.solve_triangular Lower ~adjoint:false ~unit_diagonal:false ~dst:(m s)
-           (unmerged ()) (m s));
-      declines "a solve's b"
-        (K.solve_triangular Lower ~adjoint:false ~unit_diagonal:false ~dst:(m s)
-           (m s) (unmerged ())))
 
 (* Placements at the one launch's edge *)
 
@@ -1507,13 +1478,6 @@ let laws () =
               Format.asprintf "%s %a %dx%d" name pp_dtype dt m n)
             cuts test_cut;
           test "a summed QR has the bits of its group's tree" test_summed;
-        ];
-      group "an operand whose batch axes do not merge declines"
-        [
-          cases "each routine"
-            ~id:(Format.asprintf "%a" pp_dtype)
-            [ D.Any D.Float32; D.Any D.Complex64 ]
-            test_declines;
         ];
     ]
 

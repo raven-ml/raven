@@ -67,6 +67,12 @@ val hash : int array -> int
     every field of [k]: keys that differ fall in [2{^b}] buckets by their low
     [b] bits about as uniform draws do. *)
 
+val batch_stride : Nx_array.Layout.t -> int option
+(** [batch_stride l] is the stride of [l]'s axes but the last two as one axis of
+    their indices in C order, each axis of extent 1 ignored: [0] where none
+    remains, and [None] where no one stride reaches them. [l] has at least two
+    axes. *)
+
 val overlaps : t -> load:int -> dst:int -> bool
 (** [overlaps t ~load ~dst] is [t.overlaps]'s entry of [load] and [dst]. *)
 

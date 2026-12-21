@@ -8,8 +8,9 @@
    its batch; only the triangle a routine names read; lu's pivots and its zero
    pivot; a finite matrix NaN in no result, though an element's modulus
    overflows; a destination over its operand's bytes refused; the dtypes
-   routines take. The defining relations within each library's bounds are
-   linalg_laws.ml's, run by each library's own suite. *)
+   routines take; operands whose batch axes have no one stride. The defining
+   relations within each library's bounds are linalg_laws.ml's, run by each
+   library's own suite. *)
 
 open Windtrap
 open Nx_array_gen
@@ -491,6 +492,101 @@ let dtype_rows =
         ])
     D.all
 
+(* Batches *)
+
+(* [x], matrices of batch [2; 3], through batch axes of no one stride: [x]'s
+   values with the batch axes swapped in memory, [x]'s values in the first three
+   of rows of four matrices, and [x]'s first matrix of each row, then its first
+   row, repeated along the other axis. *)
+let batches (A.Any x) =
+  let s = Iarray.to_array (L.shape (A.layout x)) in
+  let m = s.(2) and n = s.(3) in
+  let move v x = Option.get (A.move v x) in
+  let range count = { M.start = 0; count; step = 1 } in
+  let slice shape y =
+    move (M.Slice (Iarray.of_array (Array.map range shape))) y
+  in
+  let into y =
+    A.transfer ~src:x ~dst:y;
+    A.Any y
+  in
+  let make shape = A.create Rig.host (A.dtype x) (Iarray.of_array shape) in
+  let repeated shape =
+    A.Any (move (M.Broadcast (L.shape (A.layout x))) (slice shape x))
+  in
+  [
+    ( "swapped",
+      into
+        (move
+           (M.Permute (Iarray.of_array [| 1; 0; 2; 3 |]))
+           (make [| 3; 2; m; n |])) );
+    ("sliced", into (slice s (make [| 2; 4; m; n |])));
+    ("repeated along rows", repeated [| 2; 1; m; n |]);
+    ("repeated along columns", repeated [| 1; 3; m; n |]);
+  ]
+
+(* Each routine and its operands in a case. *)
+let batch_calls =
+  let lu c = [| snd (lu_operand c) |] in
+  let svd vectors c =
+    let _, _, x = svd_operand c in
+    (Svd vectors, [| x |])
+  in
+  [
+    ("cholesky", fun c -> (Cholesky Lower, [| cholesky_operand c |]));
+    ("lu", fun c -> (Lu, lu c));
+    ("qr", fun c -> (Qr (factors c), lu c));
+    ("solve_triangular", fun c -> (solve c, solve_operands c));
+    ("eigh", fun c -> (Eigh true, [| eigh_operand c |]));
+    ("svd's values", svd None);
+    ( "svd",
+      fun c -> svd (Some (factors c)) { c with n = min c.n 32; r = min c.r 32 }
+    );
+    ("eig", fun c -> (Eig true, [| eig_operand c |]));
+  ]
+
+let batch_rows =
+  List.concat_map
+    (fun (name, call) -> List.map (fun dt -> (name, call, dt)) dtypes)
+    batch_calls
+
+(* Operands whose batch axes have no one stride, every operand of the call among
+   them, give their C-contiguous copies' bits, at orders of one block and past
+   one. *)
+let test_batches (b : Support.backend) (_, call, dt) =
+  let result (A.Any x as y) =
+    match A.dtype x with
+    | D.Int64 -> Array.map float_of_int (int64s y)
+    | _ -> bits y
+  in
+  let copy (A.Any x) = A.Any (A.copy x) in
+  List.iter
+    (fun (n, r) ->
+      let c =
+        { (Linalg_laws.fixed ~triangle:Upper dt n r) with batch = [| 2; 3 |] }
+      in
+      let r, ops = call c in
+      let views = Array.map batches ops in
+      List.iteri
+        (fun k (view, _) ->
+          let ops = Array.map (fun v -> snd (List.nth v k)) views in
+          match (run b r ops, run b r (Array.map copy ops)) with
+          | Some got, Some want ->
+              Array.iteri
+                (fun i y ->
+                  let msg = Printf.sprintf "order %d, %s, result %d" n view i in
+                  equal ~msg same_bits (result want.(i)) (result y))
+                got
+          | _ -> ())
+        views.(0))
+    [ (5, 3); (70, 66) ]
+
+let batches_of run =
+  cases
+    ~id:(fun (name, _, dt) -> Format.asprintf "%s %a" name pp_dtype dt)
+    "batch axes of no one stride give the bits of their operand's copy"
+    batch_rows (run test_batches)
+
 (* The suite *)
 
 let laws (d : Support.declared) =
@@ -559,6 +655,7 @@ let laws (d : Support.declared) =
          another dtype is not Done and writes nothing outside its destinations"
         dtype_rows
         (run (fun b (_, _, call) -> call b));
+      batches_of run;
     ]
 
 (* Memory of calls in a loop
@@ -720,6 +817,7 @@ let metal (d : Support.declared) =
          dtype is not Done and writes nothing outside its destinations"
         dtype_rows
         (run (fun b (_, _, call) -> call b));
+      batches_of run;
     ]
 
 let () =

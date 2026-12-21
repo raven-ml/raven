@@ -1982,38 +1982,32 @@ let dims (x : O.operand) =
   (L.dim l (r - 2), L.dim l (r - 1))
 
 (* [x]'s [nb] matrices of [rows] x [cols] as a C-contiguous place: [x] itself
-   where it is C-contiguous, else its copy in the workspace by the
-   contraction's, which flushes subnormal elements as the routines read them. An
-   [x] whose batch axes do not merge into one strided axis declines the call. *)
+   where it is C-contiguous, else its copy in the workspace: by the
+   contraction's, which flushes subnormal elements as the routines read them, or
+   by a move of its bits where its batch axes merge into no one axis. *)
 let source c (x : O.operand) ~nb ~rows ~cols =
   let l = x.layout in
   if L.is_contiguous l then of_array c x
-  else begin
-    let r = L.rank l in
-    let stride = ref 0 and runs = ref 0 in
-    for i = 0 to r - 3 do
-      let e = L.dim l i in
-      if e > 1 then begin
-        let s = L.stride l i in
-        if !runs = 0 || !stride <> s * e then incr runs;
-        stride := s
-      end
-    done;
-    if !runs > 1 then raise Decline;
-    let shape = Iarray.of_array [| nb; rows; cols |] in
-    let strides =
-      Iarray.of_array [| !stride; L.stride l (r - 2); L.stride l (r - 1) |]
-    in
-    let src = L.v ~offset:(L.offset l) ~strides shape in
-    let dst =
-      L.v ~offset:0 ~strides:(Iarray.of_array [| rows * cols; cols; 1 |]) shape
-    in
-    let ((_, at) as place) = ws c (nb * rows * cols * c.f.t) in
-    Contract.copy c.b
-      ~src:(Contract.operand x.buffer x.dtype src)
-      ~dst:(Contract.work ~at x.dtype dst);
-    place
-  end
+  else
+    match O.batch_stride l with
+    | None -> (Plan.workspace c.b, Moves.pack c.b (Moves.site c.b x))
+    | Some stride ->
+        let r = L.rank l in
+        let shape = Iarray.of_array [| nb; rows; cols |] in
+        let strides =
+          Iarray.of_array [| stride; L.stride l (r - 2); L.stride l (r - 1) |]
+        in
+        let src = L.v ~offset:(L.offset l) ~strides shape in
+        let dst =
+          L.v ~offset:0
+            ~strides:(Iarray.of_array [| rows * cols; cols; 1 |])
+            shape
+        in
+        let ((_, at) as place) = ws c (nb * rows * cols * c.f.t) in
+        Contract.copy c.b
+          ~src:(Contract.operand x.buffer x.dtype src)
+          ~dst:(Contract.work ~at x.dtype dst);
+        place
 
 (* Plans [body c] of the operand [x]'s format, or declines a format the family
    has no arithmetic for, or a call one of whose units passes the budget. *)
@@ -2024,7 +2018,8 @@ let routine ~gpu (x : O.operand) body =
       let c = { b = Plan.make ~gpu; f; lim = Atomic.get limits; gpu } in
       match body c with
       | () -> Ok (Plan.finish_some ~most:8 c.b)
-      | exception (Decline | Contract.Decline) -> Error A.Declined)
+      | exception (Decline | Contract.Decline | Moves.Over_budget) ->
+          Error A.Declined)
 
 (* Each routine's operands: its destinations, then its load. *)
 

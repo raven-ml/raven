@@ -113,24 +113,6 @@ let dims x =
   let r = L.rank l in
   (L.dim l (r - 2), L.dim l (r - 1))
 
-(* [x]'s matrices as a view where its batch axes form one run of strides, each
-   of extent 1 ignored. *)
-let view_of x =
-  let l = layout x in
-  let r = L.rank l in
-  let rs = L.stride l (r - 2) and cs = L.stride l (r - 1) in
-  let stride = ref 0 and runs = ref 0 in
-  for i = 0 to r - 3 do
-    let e = L.dim l i in
-    if e > 1 then begin
-      let s = L.stride l i in
-      if !runs = 0 || !stride <> s * e then incr runs;
-      stride := s
-    end
-  done;
-  if !runs > 1 then None
-  else Some { mem = Op (buffer x); off = L.offset l; sb = !stride; rs; cs }
-
 (* Calls *)
 
 (* A call under construction: its builder, format, batch, and the GPU it is for
@@ -151,6 +133,22 @@ let elt_bytes (x : O.operand) =
 
 let of_array c x = (Plan.slot c.b (buffer x), offset x * elt_bytes x)
 let of_dst x = contiguous (Op (buffer x)) ~off:(offset x)
+
+(* [x]'s matrices, and whether they are C-contiguous: [x] itself, or its copy in
+   the workspace where its batch axes merge into no one axis. *)
+let view_of c x =
+  let rows, cols = dims x in
+  let l = layout x in
+  if is_contiguous x then (of_dst x ~rows ~cols, true)
+  else
+    match O.batch_stride l with
+    | None ->
+        let at = Moves.pack c.b (Moves.site c.b x) in
+        (contiguous (Work at) ~off:0 ~rows ~cols, true)
+    | Some sb ->
+        let r = L.rank l in
+        let rs = L.stride l (r - 2) and cs = L.stride l (r - 1) in
+        ({ mem = Op (buffer x); off = L.offset l; sb; rs; cs }, false)
 
 (* A piece of the workspace of the batch's matrices of [rows] x [cols]. *)
 let work c ~rows ~cols =
@@ -1182,7 +1180,8 @@ let routine ~gpu x ~batch body =
   | Some f -> (
       match body (call ~gpu f ~batch) with
       | r -> r
-      | exception (Decline | Contract.Decline) -> Error A.Declined)
+      | exception (Decline | Contract.Decline | Moves.Over_budget) ->
+          Error A.Declined)
 
 (* Each routine's operands: its destinations, then its loads. *)
 
@@ -1192,57 +1191,54 @@ let cholesky ~gpu (t : Nx_kernel.triangle) (xs : O.t) =
   if batch = 0 || n = 0 then Ok None
   else
     routine ~gpu x ~batch @@ fun c ->
-    match view_of x with
-    | None -> Error A.Declined
-    | Some xv ->
-        let upper = t = Upper and d = of_dst dst ~rows:n ~cols:n in
-        if n <= chol_nb c.f then begin
-          (* One launch: the operand read in place where it is C-contiguous,
-             else from its copy in [d], the whole result stored. *)
-          let src =
-            if is_contiguous x then of_array c x
-            else begin
-              copy c xv d ~rows:n ~cols:n;
-              place_of c d
-            end
-          in
-          chol_block c ~a:d ~n ~k:0 ~nb:n ~fail:None ~src:(Some src) ~upper
-        end
+    let xv, dense = view_of c x in
+    let upper = t = Upper and d = of_dst dst ~rows:n ~cols:n in
+    if n <= chol_nb c.f then begin
+      (* One launch: the operand read where it is C-contiguous, else from its
+         copy in [d], the whole result stored. *)
+      let src =
+        if dense then place_of c xv
         else begin
-          (* Blocked right-looking, as nx.amd's: a complex operand transposed
-             into [d], so that the trailing updates compute A22's transpose,
-             which a complex product writes in place only where its columns are
-             neighbours. *)
-          let flip = c.f.cx in
-          let a = if flip then tr d else d in
-          copy c (if flip then tr xv else xv) d ~rows:n ~cols:n;
-          let fail = ws c (4 * batch) in
-          zero c (snd fail) ~bytes:(4 * batch);
-          let nb = chol_nb c.f in
-          let k = ref 0 in
-          while !k < n do
-            let kb = Int.min nb (n - !k) in
-            let rest = n - !k - kb in
-            chol_block c ~a ~n ~k:!k ~nb:kb ~fail:(Some fail) ~src:None
-              ~upper:false;
-            if rest > 0 then begin
-              (* L21 = A21 L11^-H: conj(L11) L21^T = A21^T. *)
-              trsm c ~l:(at a !k !k) ~conj:true ~unit:false
-                ~x:(tr (at a (!k + kb) !k))
-                ~n:kb ~r:rest;
-              (* A22 -= L21 L21^H, through its transpose: (i, c) of A22, c <= i,
-                 takes conj(L_cp) L_ip, the order the unblocked algorithm's
-                 updates take their operands in. *)
-              let l21 = at a (!k + kb) !k in
-              product c ~conj_a:true ~tri:`Upper
-                (tr (at a (!k + kb) (!k + kb)))
-                l21 (tr l21) ~rows:rest ~cols:rest ~k:kb
-            end;
-            k := !k + kb
-          done;
-          chol_finish c ~a:d ~fail ~n ~upper ~tr:flip
+          copy c xv d ~rows:n ~cols:n;
+          place_of c d
+        end
+      in
+      chol_block c ~a:d ~n ~k:0 ~nb:n ~fail:None ~src:(Some src) ~upper
+    end
+    else begin
+      (* Blocked right-looking, as nx.amd's: a complex operand transposed into
+         [d], so that the trailing updates compute A22's transpose, which a
+         complex product writes in place only where its columns are
+         neighbours. *)
+      let flip = c.f.cx in
+      let a = if flip then tr d else d in
+      copy c (if flip then tr xv else xv) d ~rows:n ~cols:n;
+      let fail = ws c (4 * batch) in
+      zero c (snd fail) ~bytes:(4 * batch);
+      let nb = chol_nb c.f in
+      let k = ref 0 in
+      while !k < n do
+        let kb = Int.min nb (n - !k) in
+        let rest = n - !k - kb in
+        chol_block c ~a ~n ~k:!k ~nb:kb ~fail:(Some fail) ~src:None ~upper:false;
+        if rest > 0 then begin
+          (* L21 = A21 L11^-H: conj(L11) L21^T = A21^T. *)
+          trsm c ~l:(at a !k !k) ~conj:true ~unit:false
+            ~x:(tr (at a (!k + kb) !k))
+            ~n:kb ~r:rest;
+          (* A22 -= L21 L21^H, through its transpose: (i, c) of A22, c <= i,
+             takes conj(L_cp) L_ip, the order the unblocked algorithm's updates
+             take their operands in. *)
+          let l21 = at a (!k + kb) !k in
+          product c ~conj_a:true ~tri:`Upper
+            (tr (at a (!k + kb) (!k + kb)))
+            l21 (tr l21) ~rows:rest ~cols:rest ~k:kb
         end;
-        Ok (Plan.finish_some ~most:8 c.b)
+        k := !k + kb
+      done;
+      chol_finish c ~a:d ~fail ~n ~upper ~tr:flip
+    end;
+    Ok (Plan.finish_some ~most:8 c.b)
 
 let lu ~gpu (xs : O.t) =
   let dst = xs.dsts.(0) and pivots = xs.dsts.(1) and perm = xs.dsts.(2) in
@@ -1258,33 +1254,32 @@ let lu ~gpu (xs : O.t) =
       iota c pm ~m;
       Ok (Plan.finish_some ~most:8 c.b)
     end
-    else
-      match view_of x with
-      | None -> Error A.Declined
-      | Some xv ->
-          let a = of_dst dst ~rows:m ~cols:n and piv = of_array c pivots in
-          if n <= lu_width c ~mp:m then begin
-            (* One panel, reading the operand in place where it is C-contiguous,
-               else its copy in [a]: LU, pivots and perm stored. *)
-            let src =
-              if is_contiguous x then of_array c x
-              else begin
-                copy c xv a ~rows:m ~cols:n;
-                place_of c a
-              end
-            in
-            lu_panel c ~a ~m ~n ~c0:0 ~w:n ~piv ~k ~perm:pm ~src:(Some src)
-          end
+    else begin
+      let xv, dense = view_of c x in
+      let a = of_dst dst ~rows:m ~cols:n and piv = of_array c pivots in
+      if n <= lu_width c ~mp:m then begin
+        (* One panel, reading the operand where it is C-contiguous, else its
+           copy in [a]: LU, pivots and perm stored. *)
+        let src =
+          if dense then place_of c xv
           else begin
-            (* The operand copied into [a], factored there, then the columns
-               past the k-th of a wide matrix solved. *)
             copy c xv a ~rows:m ~cols:n;
-            iota c pm ~m;
-            lu_rec c ~a ~m ~n ~c0:0 ~w:k ~piv ~k ~perm:pm;
-            if n > k then
-              trsm c ~l:a ~conj:false ~unit:true ~x:(at a 0 k) ~n:k ~r:(n - k)
-          end;
-          Ok (Plan.finish_some ~most:8 c.b)
+            place_of c a
+          end
+        in
+        lu_panel c ~a ~m ~n ~c0:0 ~w:n ~piv ~k ~perm:pm ~src:(Some src)
+      end
+      else begin
+        (* The operand copied into [a], factored there, then the columns past
+           the k-th of a wide matrix solved. *)
+        copy c xv a ~rows:m ~cols:n;
+        iota c pm ~m;
+        lu_rec c ~a ~m ~n ~c0:0 ~w:k ~piv ~k ~perm:pm;
+        if n > k then
+          trsm c ~l:a ~conj:false ~unit:true ~x:(at a 0 k) ~n:k ~r:(n - k)
+      end;
+      Ok (Plan.finish_some ~most:8 c.b)
+    end
 
 let solve_triangular ~gpu (t : Nx_kernel.triangle) ~adjoint ~unit_diagonal
     (xs : O.t) =
@@ -1293,42 +1288,41 @@ let solve_triangular ~gpu (t : Nx_kernel.triangle) ~adjoint ~unit_diagonal
   if batch = 0 || n = 0 || r = 0 then Ok None
   else
     routine ~gpu a ~batch @@ fun c ->
-    match (view_of a, view_of bm) with
-    | Some av, Some bv ->
-        let op_upper = t = Upper <> adjoint in
-        let l = if adjoint then tr av else av in
-        let x = of_dst dst ~rows:n ~cols:r in
-        (* An upper op(a) is a lower one on reversed indices: it substitutes
-           from its last row. *)
-        let l, xv =
-          if op_upper then
-            (reversed l ~n, { x with off = x.off + ((n - 1) * r); rs = -r })
-          else (l, x)
-        in
-        if n <= leaf c.f && is_contiguous bm then begin
-          (* One launch: b read in place, x stored, the diagonal checked. *)
-          let slot, at = of_array c bm in
-          let src = Some (slot, at + ((xv.off - x.off) * c.f.bytes)) in
-          trsm_leaf c ~l ~conj:adjoint ~unit:unit_diagonal ~x:xv ~n ~r ~src
-            ~whole:true
-        end
-        else begin
-          (* b copied into x, flushed, then solved there. *)
-          copy c bv x ~rows:n ~cols:r;
-          if unit_diagonal then trsm c ~l ~conj:adjoint ~unit:true ~x:xv ~n ~r
-          else begin
-            (* A matrix with a zero on its diagonal is NaN: flagged first, its x
-               set after the solve. *)
-            let flag = ws c (4 * batch) in
-            let sd = av.rs + av.cs and xn = n * r in
-            zero c (snd flag) ~bytes:(4 * batch);
-            diag c K.La_diag_zero ~a:av ~sd ~x ~flag ~n ~xn;
-            trsm c ~l ~conj:adjoint ~unit:false ~x:xv ~n ~r;
-            diag c K.La_nan_where ~a:av ~sd ~x ~flag ~n ~xn
-          end
-        end;
-        Ok (Plan.finish_some ~most:8 c.b)
-    | _ -> Error A.Declined
+    let av, _ = view_of c a in
+    let bv, dense = view_of c bm in
+    let op_upper = t = Upper <> adjoint in
+    let l = if adjoint then tr av else av in
+    let x = of_dst dst ~rows:n ~cols:r in
+    (* An upper op(a) is a lower one on reversed indices: it substitutes from
+       its last row. *)
+    let l, xv =
+      if op_upper then
+        (reversed l ~n, { x with off = x.off + ((n - 1) * r); rs = -r })
+      else (l, x)
+    in
+    if n <= leaf c.f && dense then begin
+      (* One launch: b read where it is, x stored, the diagonal checked. *)
+      let slot, at = place_of c bv in
+      let src = Some (slot, at + ((xv.off - x.off) * c.f.bytes)) in
+      trsm_leaf c ~l ~conj:adjoint ~unit:unit_diagonal ~x:xv ~n ~r ~src
+        ~whole:true
+    end
+    else begin
+      (* b copied into x, flushed, then solved there. *)
+      copy c bv x ~rows:n ~cols:r;
+      if unit_diagonal then trsm c ~l ~conj:adjoint ~unit:true ~x:xv ~n ~r
+      else begin
+        (* A matrix with a zero on its diagonal is NaN: flagged first, its x set
+           after the solve. *)
+        let flag = ws c (4 * batch) in
+        let sd = av.rs + av.cs and xn = n * r in
+        zero c (snd flag) ~bytes:(4 * batch);
+        diag c K.La_diag_zero ~a:av ~sd ~x ~flag ~n ~xn;
+        trsm c ~l ~conj:adjoint ~unit:false ~x:xv ~n ~r;
+        diag c K.La_nan_where ~a:av ~sd ~x ~flag ~n ~xn
+      end
+    end;
+    Ok (Plan.finish_some ~most:8 c.b)
 
 let qr ~gpu (xs : O.t) =
   let q = xs.dsts.(0) and r = xs.dsts.(1) and x = xs.loads.(0) in
@@ -1348,26 +1342,23 @@ let qr ~gpu (xs : O.t) =
       qr_out c ~f:None ~q:qp ~r:rp ~m ~n ~qc;
       Ok (Plan.finish_some ~most:8 c.b)
     end
-    else
-      match view_of x with
-      | None -> Error A.Declined
-      | Some xv ->
-          if one_launch then begin
-            (* One launch: a read of the operand, or of its copy where it is not
-               C-contiguous, Q and R stored; the factored panel is not. *)
-            let tau = ws c (batch * k * c.f.bytes) in
-            let fv =
-              if is_contiguous x then of_dst x ~rows:m ~cols:n
-              else begin
-                let fv = work c ~rows:m ~cols:n in
-                copy c xv fv ~rows:m ~cols:n;
-                fv
-              end
-            in
-            qr_panel c ~f:fv ~m ~n ~c0:0 ~w:n ~tau ~k ~qr:(qp, rp) ~qc ()
+    else begin
+      let xv, dense = view_of c x in
+      if one_launch then begin
+        (* One launch: a read of the operand, or of its copy where it is not
+           C-contiguous, Q and R stored; the factored panel is not. *)
+        let tau = ws c (batch * k * c.f.bytes) in
+        let fv =
+          if dense then xv
+          else begin
+            let fv = work c ~rows:m ~cols:n in
+            copy c xv fv ~rows:m ~cols:n;
+            fv
           end
-          else
-            qr_blocked c ~xv
-              ~q:(qp, of_dst q ~rows:m ~cols:qc)
-              ~r:rp ~m ~n ~qc ~k;
-          Ok (Plan.finish_some ~most:8 c.b)
+        in
+        qr_panel c ~f:fv ~m ~n ~c0:0 ~w:n ~tau ~k ~qr:(qp, rp) ~qc ()
+      end
+      else
+        qr_blocked c ~xv ~q:(qp, of_dst q ~rows:m ~cols:qc) ~r:rp ~m ~n ~qc ~k;
+      Ok (Plan.finish_some ~most:8 c.b)
+    end

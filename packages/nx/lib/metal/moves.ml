@@ -584,6 +584,14 @@ let staged xs k j =
   done;
   !other
 
+let pack b src =
+  let n = L.numel src.layout in
+  let at = Plan.take b (n * src.width) in
+  let slot = Plan.workspace b in
+  let dst = { src with slot; at; layout = L.contiguous [| n |]; residue = 0 } in
+  ignore (launch b ~n ~dst src : float);
+  at
+
 (* Adds the launches that stage [src], an operand of [n] elements, into a
    workspace piece, and is the piece as a source: the run of positions its
    layout reaches, read by its own strides, where that run is shorter than [n],
@@ -591,7 +599,15 @@ let staged xs k j =
 let stage b ~n src =
   let lo, hi = L.span src.layout in
   let ws = Plan.workspace b in
-  if hi - lo < n then begin
+  if hi - lo >= n then
+    {
+      src with
+      slot = ws;
+      at = pack b src;
+      layout = L.contiguous [| n |];
+      residue = 0;
+    }
+  else
     let run = L.contiguous [| hi - lo |] in
     let at = Plan.take b ((hi - lo) * src.width) in
     let dst = { src with slot = ws; at; layout = run; residue = 0 } in
@@ -600,15 +616,6 @@ let stage b ~n src =
         : float);
     let at = at + ((L.offset src.layout - lo) * src.width) in
     { dst with at; layout = src.layout }
-  end
-  else begin
-    let at = Plan.take b (n * src.width) in
-    let dst =
-      { src with slot = ws; at; layout = L.contiguous [| n |]; residue = 0 }
-    in
-    ignore (launch b ~n ~dst src : float);
-    dst
-  end
 
 let map ~gpu p (xs : Operands.t) =
   match sources p xs with
