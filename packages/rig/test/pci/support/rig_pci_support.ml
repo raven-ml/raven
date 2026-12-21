@@ -117,7 +117,6 @@ let this_gpus () =
 external memory : int -> int = "rig_pci_test_memory"
 external far : int -> int -> int = "rig_pci_test_far"
 external break : int -> unit = "rig_pci_test_far_break"
-external break_at : int -> int -> unit = "rig_pci_test_far_break_at"
 external hold : int -> unit = "rig_pci_test_far_hold"
 external waiting : int -> bool = "rig_pci_test_far_waiting"
 external let_go : int -> unit = "rig_pci_test_far_let_go"

@@ -123,23 +123,6 @@ value rig_host_test_executable(value v_a) {
 #endif
 }
 
-static void nothing(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)lo;
-  (void)hi;
-  (void)worker;
-  (void)ctx;
-}
-
-value rig_host_test_empty_job(value v_threads, value v_total,
-                                 value v_chunks) {
-  int threads = Int_val(v_threads);
-  int64_t total = Long_val(v_total), chunks = Long_val(v_chunks);
-  caml_release_runtime_system();
-  rig_pool_run(threads, total, chunks, nothing, NULL);
-  caml_acquire_runtime_system();
-  return Val_unit;
-}
-
 value rig_host_test_workers(value unit) {
   (void)unit;
   return Val_int(rig_pool_performance_cores());

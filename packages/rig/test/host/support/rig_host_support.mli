@@ -45,11 +45,6 @@ val note_thread : nativeint
     of the calling thread's own in the first zero word of the [n] at [threads],
     unless one holds it, and returns 50 us later. *)
 
-val empty_job : threads:int -> total:int -> chunks:int -> unit
-(** [empty_job ~threads ~total ~chunks] runs the pool's job of [total] units cut
-    into [chunks] chunks on at most [threads] threads, whose calls do nothing,
-    with the runtime released. *)
-
 val workers : unit -> int
 (** [workers ()] is the most threads a launch on [Rig.host] runs on: the
     pool's performance cores. *)

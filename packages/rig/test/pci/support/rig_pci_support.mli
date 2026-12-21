@@ -103,10 +103,6 @@ val break : int -> unit
 (** [break far] fails [far]'s transport with the reason ["far: the link broke"].
 *)
 
-val break_at : int -> int -> unit
-(** [break_at far k] breaks [far] at its access [k] from now on, counting from
-    0: [k] accesses succeed, and from the next on [far] is broken. *)
-
 val hold : int -> unit
 (** [hold far] makes [far]'s accesses wait until {!let_go}. *)
 

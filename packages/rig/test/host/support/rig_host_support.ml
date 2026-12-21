@@ -16,9 +16,6 @@ external address : ('a, 'b, Bigarray.c_layout) Bigarray.Array1.t -> int
 external host_machine : unit -> string = "rig_host_test_machine"
 external executable : int -> bool = "rig_host_test_executable"
 
-external empty_job : threads:int -> total:int -> chunks:int -> unit
-  = "rig_host_test_empty_job"
-
 external workers : unit -> int = "rig_host_test_workers"
 external note_thread : unit -> nativeint = "rig_host_test_note_thread"
 
