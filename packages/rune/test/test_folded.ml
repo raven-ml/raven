@@ -409,30 +409,24 @@ let int_dtypes =
     Int_dtype ("uint64", Nx.uint64, 0., 0x1.fffffffffffffp63, 64);
   ]
 
-let int_values () =
+let int_values (Int_dtype (_, dt, _, _, w)) () =
   Rune_support.Compiled.here ();
   let rows =
     List.concat_map
-      (fun (Int_dtype (dname, _, _, _, w)) ->
-        List.concat_map
-          (fun (name, unary, _) ->
-            List.map (fun ab -> (dname ^ " " ^ name, ab)) (int_pairs unary))
-          (int_ops w))
-      int_dtypes
+      (fun (name, unary, _) ->
+        List.map (fun ab -> (name, ab)) (int_pairs unary))
+      (int_ops w)
   in
   let f x =
+    let c v = Nx.cast dt (Nx.full_like x v) in
     Nx.mul x
       (assembled x
          (List.concat_map
-            (fun (Int_dtype (_, dt, _, _, w)) ->
-              let c v = Nx.cast dt (Nx.full_like x v) in
-              List.concat_map
-                (fun (_, unary, { op }) ->
-                  List.map
-                    (fun (a, b) -> Nx.cast Nx.int64 (op (c a) (c b)))
-                    (int_pairs unary))
-                (int_ops w))
-            int_dtypes))
+            (fun (_, unary, { op }) ->
+              List.map
+                (fun (a, b) -> Nx.cast Nx.int64 (op (c a) (c b)))
+                (int_pairs unary))
+            (int_ops w)))
   in
   let x = Nx.full Nx.int64 [| 1 |] 1L in
   let eager = Nx.to_array (f x) and compiled = Nx.to_array (Rune.jit' f x) in
@@ -681,9 +675,13 @@ let () =
              test "float4_e2m1fn" (real_values Nx.float4_e2m1fn);
              test "complex64" (complex_values Nx.complex64);
              test "complex128" (complex_values Nx.complex128);
-             test "integers" int_values;
              test "booleans" bool_values;
              test "float conversions" float_conversions;
              test "conversions" conversions;
            ];
+         group "a kind of integer constants compiles to its eager values"
+           (List.map
+              (fun (Int_dtype (name, _, _, _, _) as dt) ->
+                test name (int_values dt))
+              int_dtypes);
        ])
