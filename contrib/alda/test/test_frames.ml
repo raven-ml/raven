@@ -25,9 +25,9 @@ let bits a =
     (fun v -> if Float.is_nan v then 0x7ff8L else Int64.bits_of_float v)
     (Nx.to_array (Nx.cast Nx.float64 a))
 
-let equal_bits ?msg want got =
-  equal ?msg (array int) (Nx.shape want) (Nx.shape got);
-  equal ?msg (array int64) (bits want) (bits got)
+let equal_bits want got =
+  equal (array int) (Nx.shape want) (Nx.shape got);
+  equal (array int64) (bits want) (bits got)
 
 (* Whisper frames 400 samples every 160 of the signal reflected by 200 at its
    start, as torch.stft centred does, without its last frame. *)
