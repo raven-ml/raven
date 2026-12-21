@@ -611,16 +611,17 @@
 
 (** {2:attention_bounds Bounds}
 
-    Let [p(k) = ⌈k / 256⌉ - 1], which bounds the merges of a row's parts
-    over [k] keys, as a part holds at least 256 keys, and [u] the
-    accumulator's unit roundoff. The error factor
-    ({!Nx_kernel.section-bounds}) of [q·k] and of [o]'s sum is
-    [γ(k + 1 + p(k))] for [float32] and [float64] queries and
+    Let [p(k) = ⌈k / 256⌉ - 1], which bounds the merges of a call's parts over
+    [k] keys, as each but the last holds at least 256, and [u] the accumulator's
+    unit roundoff. The error factor ({!Nx_kernel.section-bounds}) of [q·k] and
+    of [o]'s sum is [γ(k + 1 + p(k))] for [float32] and [float64] queries and
     [γ(k + 2⌈k / 8⌉ + p(k))] for [float16] and [bfloat16] ones.
 
-    For a row that reads [t] keys in [n = ⌈t / 64⌉] blocks, the [ε] of
-    {!Nx_kernel.section-attention} is
-    [e{^λu} (11 (n + 2p(t)) + 11 + ln t) u' + (e{^λu} - 1) ln t + u' |lse|],
+    For a row that reads [t] keys, from its start up to its length, let [n] be
+    the blocks and [r + 1] the parts that hold one of them: from key 0,
+    [n = ⌈t / 64⌉] and [r ≤ p(t)], and a start within a block or a part can add
+    one to each. The [ε] of {!Nx_kernel.section-attention} is
+    [e{^λu} (11 (n + 2r) + 11 + ln t) u' + (e{^λu} - 1) ln t + u' |lse|],
     [u' = u / (1 - u)] and [λ] being 3 in [float32] and 5 in [float64]. *)
 
 (** {2:attention_memory Memory}

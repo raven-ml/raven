@@ -24,7 +24,8 @@ type attention = {
           ({!Nx_kernel.section-bounds}). *)
   epsilon : Nx_array.Dtype.any -> int -> float -> float;
       (** [epsilon acc t lse] is its attention's [ε] in [acc] for a row of [t]
-          keys whose [lse] is [lse] ({!Nx_kernel.section-attention}). *)
+          keys, read from key 0, whose [lse] is [lse]
+          ({!Nx_kernel.section-attention}). *)
   zero_weights : Nx_array.Dtype.any -> int -> float;
       (** [zero_weights acc tk] bounds the [|δ|] of each weight of a row whose
           [tk] keys, a power of two, are visible with outputs [0]. The
