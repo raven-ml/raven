@@ -1303,19 +1303,18 @@ type extension =
 val extend :
   ?axis:int -> extension -> int * int -> ('v, 's, 'd) t -> ('v, 's, 'd) t
 (** [extend ~axis e (lo, hi) x] is [x] with [lo] samples before it and [hi]
-    after it along [axis] (default [-1]), read under [e]. The result's
-    element [k] along [axis] is [x(k - lo)], whose bits depend on [k - lo]
-    alone. [extend ~axis `Zero (lo, hi) x] is {!pad} of zero by [(lo, hi)]
-    along [axis]. A copy; where [lo] or [hi] reaches past the far end,
-    rounds of copies extend [x] by whole folds first. Every dtype, but
-    booleans under [`Antisymmetric_whole], which computes each sample as
-    one {!fma} of [2], the sample it reflects about and the sample it
-    mirrors, a complex value's parts each by one, but for a complex [x] of
-    {!Nx_array.Layout.max_rank} axes. That rounds once and wraps on
-    integers, so a sample past the first fold rounds at most once a fold.
-    It reads [axis] whole on each device where it widens it, so a
-    value cut along it raises ({!section-routing}); a cut of another axis
-    cuts the result alike.
+    after it along [axis] (default [-1]), read under [e]. The result's element
+    [k] along [axis] is [x(k - lo)], whose bits depend on [k - lo] alone.
+    [extend ~axis `Zero (lo, hi) x] is {!pad} of zero by [(lo, hi)] along
+    [axis]. A copy; where [lo] or [hi] reaches past the far end, rounds of
+    copies extend [x] by whole folds first. [`Antisymmetric_whole] computes each
+    sample as one {!fma} of [2], the sample it reflects about and the sample it
+    mirrors, a complex value's parts each by one. That rounds once and wraps on
+    integers, so a sample past the first fold rounds at most once a fold. It
+    refuses booleans and a complex [x] of {!Nx_array.Layout.max_rank} axes; the
+    other rules take every dtype. It reads [axis] whole on each device where it
+    widens it, so a value cut along it raises ({!section-routing}); a cut of
+    another axis cuts the result alike.
 
     Raises [Invalid_argument] if [axis] is not an axis of [x], [lo] or [hi]
     is negative, [x] has no element along [axis] and [e] other than
