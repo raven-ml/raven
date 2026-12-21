@@ -246,7 +246,7 @@ let test_overlapping (b : Support.backend) () =
 (* Bounds *)
 
 (* A query's dtype and the accumulator's. *)
-type dtypes = F32 | F64 | F16 | Bf16 | F32_in_f64
+type dtypes = F32 | F64 | F16 | Bf16 | F32_in_f64 | F16_in_f64 | Bf16_in_f64
 
 let pp_dtypes ppf d =
   Format.pp_print_string ppf
@@ -255,10 +255,12 @@ let pp_dtypes ppf d =
     | F64 -> "float64"
     | F16 -> "float16 in float32"
     | Bf16 -> "bfloat16 in float32"
-    | F32_in_f64 -> "float32 in float64")
+    | F32_in_f64 -> "float32 in float64"
+    | F16_in_f64 -> "float16 in float64"
+    | Bf16_in_f64 -> "bfloat16 in float64")
 
 let accumulator = function
-  | F64 | F32_in_f64 -> D.Any D.Float64
+  | F64 | F32_in_f64 | F16_in_f64 | Bf16_in_f64 -> D.Any D.Float64
   | F32 | F16 | Bf16 -> D.Any D.Float32
 
 (* The unit roundoff of the values' dtype where weights may round to it:
@@ -266,15 +268,15 @@ let accumulator = function
 let value_roundoff = function
   | F16 -> 0x1p-11
   | Bf16 -> 0x1p-8
-  | F32 | F64 | F32_in_f64 -> 0.
+  | F32 | F64 | F32_in_f64 | F16_in_f64 | Bf16_in_f64 -> 0.
 
 (* A large element: a power of two the query's dtype holds, past the
    accumulator's precision where the dtype's range reaches, so that adding 1 to
    it rounds. *)
 let large = function
-  | F64 -> 0x1p54
-  | F16 -> 0x1p15
-  | F32 | Bf16 | F32_in_f64 -> 0x1p25
+  | F64 | F32_in_f64 | Bf16_in_f64 -> 0x1p54
+  | F16 | F16_in_f64 -> 0x1p15
+  | F32 | Bf16 -> 0x1p25
 
 (* A case: [tk] keys of [dk] and [dv] elements, a query [q], keys [k] and values
    [v], C-contiguous [[1; 1; dk]], [[1; tk; dk]] and [[1; tk; dv]], the row
@@ -306,7 +308,15 @@ let pp_case ppf c =
 
 (* The keys a case's row reads. *)
 let keys c = Option.value c.len ~default:c.tk
-let dtypes = Gen.of_list ~pp:pp_dtypes [ F32; F64; F16; Bf16; F32_in_f64 ]
+
+let dtypes =
+  Gen.of_list ~pp:pp_dtypes
+    [ F32; F64; F16; Bf16; F32_in_f64; F16_in_f64; Bf16_in_f64 ]
+
+(* Those nx.cuda takes by fused multiply-adds: all but float16 and bfloat16 in
+   float32, which its matrix units take. *)
+let fused_dtypes =
+  Gen.of_list ~pp:pp_dtypes [ F32; F64; F32_in_f64; F16_in_f64; Bf16_in_f64 ]
 
 (* One row, or more than 16: a warp of nx.cuda holds 16 rows and computes a
    lane's first alone where it holds 4 or fewer, and takes float16 and bfloat16
@@ -317,8 +327,8 @@ let rows = Gen.of_list [ 1; 17 ]
 let query = function
   | F32 | F32_in_f64 -> D.Any D.Float32
   | F64 -> D.Any D.Float64
-  | F16 -> D.Any D.Float16
-  | Bf16 -> D.Any D.Bfloat16
+  | F16 | F16_in_f64 -> D.Any D.Float16
+  | Bf16 | Bf16_in_f64 -> D.Any D.Bfloat16
 
 (* Elements of [d]: [±large d] and [±1] often, so that sums cancel, and others
    in [[-2, 2]]. *)
@@ -424,7 +434,9 @@ let attend (b : Support.backend) c =
       | F64 -> go D.Float64 D.Float64
       | F16 -> go D.Float16 D.Float32
       | Bf16 -> go D.Bfloat16 D.Float32
-      | F32_in_f64 -> go D.Float32 D.Float64)
+      | F32_in_f64 -> go D.Float32 D.Float64
+      | F16_in_f64 -> go D.Float16 D.Float64
+      | Bf16_in_f64 -> go D.Bfloat16 D.Float64)
 
 (* [Σ xᵢ yᵢ] as an unevaluated pair [hi + lo], and [Σ |xᵢ yᵢ|] rounded. [hi]'s
    errors and the products' are exact, at most [u] times [Σ|xᵢ yᵢ|] each with
@@ -734,6 +746,7 @@ type keep = Keep_all | Keep_coords | Keep_load | Keep_seen | Keep_none
 
 type call = {
   cd : dtypes;
+  narrow : bool; (* o in the queries' dtype, else in the accumulator *)
   nb : int;
   axes : int; (* lead axes of one element past the first *)
   hk : int;
@@ -794,10 +807,12 @@ let keep_name = function
 
 let pp_call ppf c =
   Format.fprintf ppf
-    "@[%a, lead %d and %d axes, hk %d, g %d, tq %d, tk %d, dk %d, dv %d, page \
-     %d,@ lengths %s, starts %s, rows %s, mask %s, score %s, laid %s,%s%s%s \
-     keep %s, seed %d@]"
-    pp_dtypes c.cd c.nb c.axes c.hk c.g c.tq c.ck c.cdk c.cdv c.page
+    "@[%a, o in the %s, lead %d and %d axes, hk %d, g %d, tq %d, tk %d, dk %d, \
+     dv %d, page %d,@ lengths %s, starts %s, rows %s, mask %s, score %s, laid \
+     %s,%s%s%s keep %s, seed %d@]"
+    pp_dtypes c.cd
+    (if c.narrow then "queries' dtype" else "accumulator")
+    c.nb c.axes c.hk c.g c.tq c.ck c.cdk c.cdv c.page
     (match c.lens with
     | None -> "none"
     | Some l -> String.concat " " (List.map string_of_int (Array.to_list l)))
@@ -862,12 +877,12 @@ let lays =
     ]
 
 (* Calls whose keys stay below 8 blocks, so that nx.cuda cuts no keys into
-   parts, and, with [fused], of float32 or float64 queries, which nx.cuda takes
-   by fused multiply-adds. A quarter of them have 32 axes. *)
+   parts, and, with [fused], of the dtypes nx.cuda takes by fused multiply-adds.
+   A quarter of them have 32 axes. *)
 let calls ~fused =
   let open Gen in
   with_pp pp_call
-  @@ let* cd = if fused then of_list [ F32; F64; F32_in_f64 ] else dtypes in
+  @@ let* cd = if fused then fused_dtypes else dtypes in
      let* nb = int_range 1 2 in
      let* axes = frequency [ (3, constant 0); (1, constant 28) ] in
      let* hk = int_range 1 2 in
@@ -904,9 +919,11 @@ let calls ~fused =
          ]
      in
      let* lay = lays in
+     let* narrow = bool in
      let+ seed = int_range 0 0x3fffffff in
      {
        cd;
+       narrow;
        nb;
        axes;
        hk;
@@ -929,8 +946,8 @@ let calls ~fused =
        seed;
      }
 
-(* The documents of [Many]'s eight loads: by the row for an even load, by the
-   key for an odd one. *)
+(* The documents of [Many]'s eight loads: by the row and its matrix for an even
+   load, by the key for an odd one. *)
 let many = 8
 
 (* The keys [Window] shows a row: the [window] keys up to its last. *)
@@ -1333,11 +1350,11 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
     let p, lds = program c (D.Any acc) in
     let lshape = shape [| hq; c.tq; tk |] in
     let numel = Iarray.fold_left ( * ) 1 lshape in
-    (* a row's document by its row for an even load, a key's by its key for an
-       odd one *)
+    (* a row's document by its row and matrix for an even load, a key's by its
+       key for an odd one *)
     let doc j e =
-      let key = e mod tk and row = e / tk mod c.tq in
-      if j mod 2 = 0 then row / (5 + j) else key / (6 + j)
+      let key = e mod tk and row = e / tk mod c.tq and matrix = e / tk / c.tq in
+      if j mod 2 = 0 then (row + (3 * matrix)) / (5 + j) else key / (6 + j)
     in
     (* Poisoned, the element at [e] lies past its lead index's length. *)
     let past e =
@@ -1396,7 +1413,6 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
     let fill x = if rows = c.tq then x else filled rows x in
     let q = fill q in
     let loads = Array.map (fun (A.Any l) -> A.Any (fill l)) loads in
-    let o = A.create b.device acc (shape [| hq; rows; c.cdv |]) in
     let lse = A.create b.device acc (shape [| hq; rows |]) in
     let own x =
       let axis i n =
@@ -1407,12 +1423,16 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
         (Option.get
            (A.move (Slice (Iarray.mapi axis (A.Layout.shape (A.layout x)))) x))
     in
-    match
-      K.attention p ~scale:0.375 ~o ~lse ?lengths ?starts q kv
-        (Iarray.of_array loads)
-    with
-    | A.Done -> (A.Done, [| own o; own lse |])
-    | answer -> (answer, [||])
+    let into (type w) (out : (float, w) D.t) =
+      let o = A.create b.device out (shape [| hq; rows; c.cdv |]) in
+      match
+        K.attention p ~scale:0.375 ~o ~lse ?lengths ?starts q kv
+          (Iarray.of_array loads)
+      with
+      | A.Done -> (A.Done, [| own o; own lse |])
+      | answer -> (answer, [||])
+    in
+    if c.narrow then into dt else into acc
   in
   b.around (fun () ->
       match c.cd with
@@ -1420,7 +1440,9 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
       | F64 -> go D.Float64 D.Float64
       | F16 -> go D.Float16 D.Float32
       | Bf16 -> go D.Bfloat16 D.Float32
-      | F32_in_f64 -> go D.Float32 D.Float64)
+      | F32_in_f64 -> go D.Float32 D.Float64
+      | F16_in_f64 -> go D.Float16 D.Float64
+      | Bf16_in_f64 -> go D.Bfloat16 D.Float64)
 
 let run_call b c = snd (call_on b c)
 
@@ -1437,9 +1459,11 @@ let same_floats ?(msg = "") want got =
       let floats (type v s) (x : (v, s) A.t) : float array =
         let x = Kernels_cases.host x in
         match A.dtype x with
+        | D.Float16 -> A.to_array x
+        | D.Bfloat16 -> A.to_array x
         | D.Float32 -> A.to_array x
         | D.Float64 -> A.to_array x
-        | _ -> failwith "same_floats: not a float accumulator"
+        | _ -> failwith "same_floats: not a float dtype"
       in
       let w = floats w and g = floats g in
       Array.iteri
@@ -1591,6 +1615,7 @@ let is_whole n c =
 let whole_call cd lay =
   {
     cd;
+    narrow = false;
     nb = 1;
     axes = 0;
     hk = 2;
@@ -1613,8 +1638,8 @@ let whole_call cd lay =
     seed = 23;
   }
 
-(* Half the calls are the shorter program's, but for those of float32 in
-   float64. *)
+(* Half the calls are the shorter program's, but for those of a query narrower
+   than its accumulator. *)
 let fused =
   Gen.with_pp pp_call
   @@ Gen.map
@@ -1623,9 +1648,22 @@ let fused =
 
 let fused_examples = [ whole_call F32 Flipped; whole_call F64 Flipped ]
 
+(* [c]'s o is in the queries' dtype, narrower than the accumulator, at each of
+   [cds]. *)
+let cover_narrow c cds =
+  List.iter
+    (fun cd ->
+      cover
+        (Format.asprintf "o in the queries' dtype, %a" pp_dtypes cd)
+        (c.narrow && c.cd = cd))
+    cds
+
+let narrow_fused = [ F32_in_f64; F16_in_f64; Bf16_in_f64 ]
+
 let law_fused (cuda : Support.backend) c =
+  cover_narrow c narrow_fused;
   cover "whole rows stored last first"
-    (is_whole 4 c && c.lay = Flipped && c.cd <> F32_in_f64);
+    (is_whole 4 c && c.lay = Flipped && (c.cd = F32 || c.cd = F64));
   cover "a row whose values' sum shows its order" (shows_order c);
   cover "paged" (c.page > 0);
   cover "masked by loads" (c.mask = Docs || c.mask = Causal_docs);
@@ -1686,9 +1724,12 @@ let near_cpu (cuda : Support.backend) c =
     (fun k (A.Any w) ->
       let (A.Any g) = got.(k) in
       let floats (type v s) (x : (v, s) A.t) : float array =
+        let x = Kernels_cases.host x in
         match A.dtype x with
-        | D.Float32 -> A.to_array (Kernels_cases.host x)
-        | _ -> failwith "law_units: not float32"
+        | D.Float16 -> A.to_array x
+        | D.Bfloat16 -> A.to_array x
+        | D.Float32 -> A.to_array x
+        | _ -> failwith "near_cpu: not a float32 accumulator's"
       in
       let w = floats w and g = floats g in
       Array.iteri
@@ -1746,6 +1787,7 @@ let units_case (cuda : Support.backend) (msg, c, (o, lse)) =
   equal ~msg:(msg ^ ": lse") (array float_exact) lse got_lse
 
 let law_units (cuda : Support.backend) c =
+  cover_narrow c [ F16; Bf16 ];
   let whole = is_whole 16 c && c.cdk <= 128 in
   cover "masked" (c.mask <> No_mask);
   cover "rescored" (c.rescore <> No_score);
@@ -1765,6 +1807,7 @@ let past_cases =
   let c =
     {
       cd = F32;
+      narrow = false;
       nb = 2;
       axes = 0;
       hk = 1;
@@ -1857,6 +1900,7 @@ let cut_cases =
   let c =
     {
       cd = F32;
+      narrow = false;
       nb = 1;
       axes = 0;
       hk = 1;
@@ -1913,6 +1957,12 @@ let cut_cases =
       } );
   ]
 
+(* A call into an o of the queries' dtype at each of [cds], so that every run
+   has each. *)
+let narrow_calls cds =
+  let c = List.assoc "rows of three heads" cut_cases in
+  List.map (fun cd -> { c with cd; narrow = true }) cds
+
 (* Calls of one tile of rows over the keys, so that a causal or window mask
    hides whole blocks of a tile, shows others whole and cuts the rest: of one
    head and of several, over dense and paged keys, masks by coordinates and by
@@ -1922,6 +1972,7 @@ let hidden_cases =
   let c =
     {
       cd = F32;
+      narrow = false;
       nb = 1;
       axes = 0;
       hk = 1;
@@ -2191,8 +2242,9 @@ let gpu_laws (d : Support.declared) =
       prop "a mask through more values held keeps the bits" helds (on law_held);
       test "calls of a split mask hold one call's memory"
         (on (fun b () -> test_held_loop b ()));
-      prop "fused calls give nx.cpu's bits" ~examples:fused_examples fused
-        (on law_fused);
+      prop "fused calls give nx.cpu's bits"
+        ~examples:(fused_examples @ narrow_calls narrow_fused)
+        fused (on law_fused);
       prop "matrix units keep nx.cpu's classes and come near its values"
         ~examples:units_examples units (on law_units);
       cases
@@ -2292,9 +2344,11 @@ let metal_calls ~long =
            (4, of_list [ Keep_coords; Keep_load; Keep_seen; Keep_none ]);
          ]
      in
+     let* narrow = bool in
      let+ seed = int_range 0 0x3fffffff in
      {
        cd;
+       narrow;
        nb;
        axes;
        hk;
@@ -2328,6 +2382,7 @@ let counts c =
 let every_operand =
   {
     cd = F32;
+    narrow = false;
     nb = 2;
     axes = 0;
     hk = 2;
@@ -2358,6 +2413,7 @@ let block_ends =
   let c =
     {
       cd = F32;
+      narrow = false;
       nb = 1;
       axes = 0;
       hk = 1;
@@ -2383,6 +2439,8 @@ let block_ends =
   [
     c;
     { c with ck = 129 };
+    { c with ck = 129; cd = F16; narrow = true };
+    { c with ck = 129; cd = Bf16; narrow = true };
     { c with ck = 192; starts = Some [| 63L |] };
     { c with ck = 192; starts = Some [| 64L |]; lay = Flipped };
     {
@@ -2435,6 +2493,7 @@ let unread (metal : Support.backend) c =
       (run_call metal c)
 
 let law_metal_bits (metal : Support.backend) c =
+  cover_narrow c [ F16; Bf16 ];
   cover "a key head's rows, 8 or fewer" (c.tq > 0 && c.g * c.tq <= 8);
   cover "a key head's rows, past 8" (c.g * c.tq > 8);
   cover "starts" (c.starts <> None);
@@ -2572,8 +2631,8 @@ let exact_call ?kept (b : Support.backend) d ~rows ~tk ~seen ~bias ~value =
   in
   b.around (fun () ->
       match d with
-      | F16 -> go D.Float16
-      | Bf16 -> go D.Bfloat16
+      | F16 | F16_in_f64 -> go D.Float16
+      | Bf16 | Bf16_in_f64 -> go D.Bfloat16
       | F32 | F64 | F32_in_f64 -> go D.Float32)
 
 type exact = {
@@ -2826,7 +2885,7 @@ let test_metal_float64 (metal : Support.backend) () =
         ~msg:(Format.asprintf "%a" pp_dtypes cd)
         int 0
         (Array.length (run_call metal { c with cd })))
-    [ F64; F32_in_f64 ]
+    [ F64; F32_in_f64; F16_in_f64; Bf16_in_f64 ]
 
 (* The bits of a call's results, NaNs' included. *)
 let bits results =
@@ -2950,6 +3009,7 @@ let amd_case (amd : Support.backend) (_, c) =
   unread amd c
 
 let law_amd_bits (amd : Support.backend) c =
+  cover_narrow c (F16 :: Bf16 :: narrow_fused);
   cover "a row whose values' sum shows its order" (shows_order c);
   cover "float16 or bfloat16" (c.cd = F16 || c.cd = Bf16);
   cover "float64" (accumulator c.cd = f64);
@@ -2992,6 +3052,16 @@ let law_amd_bands (amd : Support.backend) c =
   cover "several query heads of one key head" (stored && c.hk = 1 && c.g > 1);
   cover "a program of coordinates" (c.mask = Causal || c.keep = Keep_coords);
   cover "a score by distance" (c.rescore = Alibi);
+  (* Loads that a band past the first reads: the smallest bands are of a row,
+     and a mask's first load names a document every 5 rows. *)
+  let matrices = c.nb * c.hk * c.g in
+  let bands = matrices * c.tq > 1 in
+  cover "a mask read from loads that differ between bands"
+    (List.mem c.mask [ Docs; Causal_docs; Docs32; Many ]
+    && c.tq - 1 + (3 * (matrices - 1)) >= 5);
+  cover "a bias read from a load in bands"
+    (bands && (c.rescore = Bias || c.rescore = Half_bias));
+  cover "a keep read from a load in bands" (bands && c.keep = Keep_load);
   cover "paged" (stored && c.page > 0);
   let whole = run_call amd c in
   List.iter
@@ -3006,8 +3076,9 @@ let amd_laws (d : Support.declared) =
   let on f = on_opened d f in
   group (d.label ^ " against cpu")
     [
-      prop "calls give nx.cpu's bits over one span" (calls ~fused:false)
-        (on law_amd_bits);
+      prop "calls give nx.cpu's bits over one span"
+        ~examples:(narrow_calls (F16 :: Bf16 :: narrow_fused))
+        (calls ~fused:false) (on law_amd_bits);
       prop "calls of every layout, and of no row, dimension or column, too"
         ~examples:block_ends (metal_calls ~long:false) (on law_metal_bits);
       prop "calls past 448 keys give nx.cpu's bits over one span"
