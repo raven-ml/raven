@@ -25,6 +25,9 @@ val generate_c :
   (string, string) result
 (** [generate_c] is {!Quill_runner.interfaces_c}. *)
 
+val generate_deps : object_file:string -> root:string -> unit -> string
+(** [generate_deps] is {!Quill_runner.interfaces_deps}. *)
+
 val install : string -> string list
 (** [install v] makes the typechecker read each unit's interface from [v], the
     value {!generate} defines, and never from a file, and adds [v]'s directories

@@ -1504,7 +1504,9 @@ New:
 
 - A notebook that declares libraries runs in a runner that links exactly
   those. `quill` builds the runner with the `dune` on `PATH` and keeps it under
-  `$XDG_CACHE_HOME/quill/runners` or `~/.cache/quill/runners`. `--runner EXE`
+  `$XDG_CACHE_HOME/quill/runners` or `~/.cache/quill/runners`, and rebuilds
+  it when an installed library it links gains, loses or changes a `.cmi`, such
+  as a module's `.cmi` installed after the library's archive. `--runner EXE`
   names one built elsewhere.
 - `quill open FILE` serves a live page on 127.0.0.1. Once the page has run,
   saving the file runs it again from the first changed cell, from a

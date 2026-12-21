@@ -5,7 +5,8 @@
 
 let usage =
   "usage: quill-interfaces EXE OBJECT ROOT [FULL]\n\
-  \       quill-interfaces --c EXE OBJECT ROOT FULL [LIB…]"
+  \       quill-interfaces --c EXE OBJECT ROOT FULL [LIB…]\n\
+  \       quill-interfaces --deps OBJECT ROOT"
 
 let print = function
   | Ok text -> print_string text
@@ -15,6 +16,8 @@ let print = function
 
 let () =
   match Array.to_list Sys.argv with
+  | [ _; "--deps"; object_file; root ] ->
+      print_string (Quill_runner.interfaces_deps ~object_file ~root ())
   | [ _; exe; object_file; root ] ->
       print (Quill_runner.interfaces ~exe ~object_file ~root ())
   | [ _; exe; object_file; root; full ] ->

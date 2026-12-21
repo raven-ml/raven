@@ -51,7 +51,12 @@ let substitute vars template =
 
    The .cmt of runner_full records the compiler's standard library path. Pass
    the path when compiling so a shared cache cannot give the runner another
-   installation's .cmt. *)
+   installation's .cmt.
+
+   runner_data.c also depends on the .cmi files of the installed directories its
+   generator reads, which runner_deps.sexp globs: a library whose archive is
+   installed before the .cmi of a module it gained changes neither executable
+   when the .cmi comes, and the runner would go on lacking it. *)
 let template =
   {|; The runner for the declaration: ${declaration}.
 
@@ -84,15 +89,23 @@ let template =
 
 (rule
  (with-stdout-to
-  runner_data.c
-  (run
-   %{bin:quill-interfaces}
-   --c
-   %{dep:runner_env.bc}
-   %{cmt:runner_full}
-   %{workspace_root}
-   %{dep:runner_full.bc}
-   ${offered})))
+  runner_deps.sexp
+  (run %{bin:quill-interfaces} --deps %{cmt:runner_full} %{workspace_root})))
+
+(rule
+ (deps
+  (include runner_deps.sexp))
+ (action
+  (with-stdout-to
+   runner_data.c
+   (run
+    %{bin:quill-interfaces}
+    --c
+    %{dep:runner_env.bc}
+    %{cmt:runner_full}
+    %{workspace_root}
+    %{dep:runner_full.bc}
+    ${offered}))))
 
 (executable
  (name runner)

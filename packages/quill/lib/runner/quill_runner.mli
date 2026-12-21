@@ -212,7 +212,8 @@ val interfaces :
     reading another compiler's path, include it in the module's [ocamlc_flags]
     with
     [-set-runtime-default
-     standard_library_default=%{ocaml-config:standard_library}].
+     standard_library_default=%{ocaml-config:standard_library}]. A rule that
+    reads installed libraries must also depend on {!interfaces_deps}.
 
     [tops] is a bytecode executable linked with [-linkall] against this library,
     the offered libraries and the [LIB.top] libraries. The interfaces it imports
@@ -252,6 +253,19 @@ val interfaces_c :
     the primitive [quill_runner_boot_data] that returns it as a string. It holds
     no other code and declares nothing another library refers to.
     [quill.runner.boot] passes the pair to {!init}, with no printers. *)
+
+val interfaces_deps : object_file:string -> root:string -> unit -> string
+(** [interfaces_deps ~object_file ~root ()] is the text of a dune dependency
+    specification: a glob of the [.cmi] files in each installed directory of the
+    load path that {!interfaces} reads for the same [object_file] and [root],
+    each directory the [.cmt] records as absolute. A rule of {!interfaces} or
+    {!interfaces_c} that reads installed libraries must also depend on it,
+    written to a file [F] and given as [(deps (include F))]: the executables the
+    rule depends on change with every interface they import, but not when an
+    installed library's [.cmi] comes after its archive, and without it the
+    runner goes on lacking that interface. The build's own directories, which
+    the [.cmt] records relative to [root], are left out whatever [root] is: dune
+    writes their interfaces before it links the executables. *)
 
 (**/**)
 

@@ -48,20 +48,30 @@ let is_private dir =
   Filename.basename dir = private_dir || Option.is_some (public dir)
 
 (* [load_path ~object_file ~root] is the directories of [object_file]'s load
-   path, visible and hidden, each [byte] directory after its [public_cmi]. *)
+   path, visible and hidden, each [byte] directory after its [public_cmi], each
+   with whether it is installed. The [.cmt] records the build's own directories
+   relative to [root] and the installed ones absolute, so a directory is told
+   installed before it is resolved, whatever [root] is. *)
 let load_path ~object_file ~root =
   let cmt =
     Cmt_format.read_cmt (Filename.remove_extension object_file ^ ".cmt")
   in
   let { Load_path.visible; hidden } = cmt.cmt_loadpath in
-  let resolve dir =
-    if Filename.is_relative dir then Filename.concat root dir else dir
-  in
   List.concat_map
     (fun dir ->
-      let dir = resolve dir in
-      match public dir with Some p -> [ p; dir ] | None -> [ dir ])
+      let installed = not (Filename.is_relative dir) in
+      let dir = if installed then dir else Filename.concat root dir in
+      let dirs =
+        match public dir with Some p -> [ p; dir ] | None -> [ dir ]
+      in
+      List.map (fun d -> (d, installed)) dirs)
     (visible @ hidden)
+
+(* [installed path] are the installed directories of the load path [path]. *)
+let installed path =
+  List.filter_map
+    (fun (d, installed) -> if installed then Some d else None)
+    path
 
 (* [find dirs unit] is the first [.cmi] of [unit] in [dirs], under either of the
    names the compiler tries. *)
@@ -132,7 +142,8 @@ let embedded ?tops exe =
 let notebook_unit = "Quill"
 
 let value ?tops ~exe ~object_file ~root () =
-  let dirs = load_path ~object_file ~root in
+  let path = load_path ~object_file ~root in
+  let dirs = List.map fst path in
   let own = Filename.dirname object_file in
   let* offered, added = embedded ?tops exe in
   let found imports =
@@ -156,7 +167,7 @@ let value ?tops ~exe ~object_file ~root () =
     {
       units = offered @ added;
       tops = List.map fst added;
-      directories = List.filter (fun d -> not (Filename.is_relative d)) dirs;
+      directories = installed path;
     }
   in
   Ok (Marshal.to_string embedded [])
@@ -240,6 +251,31 @@ CAMLprim value %s(value unit)
 |}
        (Filename.basename exe) chunk (String.length data) rows text
        boot_primitive)
+
+(* Dependencies *)
+
+(* [atom s] is [s] as a quoted dune atom, in which [%{] would start a
+   variable. *)
+let atom s =
+  let b = Buffer.create (String.length s + 2) in
+  Buffer.add_char b '"';
+  String.iteri
+    (fun i c ->
+      match c with
+      | '"' | '\\' ->
+          Buffer.add_char b '\\';
+          Buffer.add_char b c
+      | '%' when i + 1 < String.length s && s.[i + 1] = '{' ->
+          Buffer.add_string b "\\%"
+      | c -> Buffer.add_char b c)
+    s;
+  Buffer.add_char b '"';
+  Buffer.contents b
+
+let generate_deps ~object_file ~root () =
+  let glob dir = Printf.sprintf " (glob_files %s)\n" (atom (dir ^ "/*.cmi")) in
+  let dirs = installed (load_path ~object_file ~root) in
+  "(\n" ^ String.concat "" (List.map glob dirs) ^ ")\n"
 
 (* Installing *)
 

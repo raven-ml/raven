@@ -35,11 +35,11 @@
 
     Every later use runs [dune build] in the project first, so the runner
     follows the installed libraries: dune rebuilds it when one of them changes,
-    and does nothing otherwise. A [LIB.top] installed or removed changes the
-    project, which quill then builds anew. A lock beside the project serializes
-    the quills that build it at once. A first build that fails or is interrupted
-    leaves neither the project nor its lock, and an interrupted one stops dune.
-*)
+    an interface installed after its archive included, and does nothing
+    otherwise. A [LIB.top] installed or removed changes the project, which quill
+    then builds anew. A lock beside the project serializes the quills that build
+    it at once. A first build that fails or is interrupted leaves neither the
+    project nor its lock, and an interrupted one stops dune. *)
 
 val runner :
   check:(unit -> unit) -> rebuild:bool -> string list -> (string, string) result

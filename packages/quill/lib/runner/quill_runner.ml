@@ -148,4 +148,5 @@ let serve () =
 
 let interfaces = Interfaces.generate
 let interfaces_c = Interfaces.generate_c
+let interfaces_deps = Interfaces.generate_deps
 let before_phrase = Eval.before_phrase

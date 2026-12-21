@@ -14,7 +14,7 @@
 ; quill, so the test depends on all of quill's installed files.
 
 (cram
- (applies_to runner)
+ (applies_to runner installed)
  (deps
   (package quill)))
 
@@ -31,11 +31,11 @@
 
 ; Live pages are not supported on Windows. The other crams here need a POSIX
 ; shell. runner starts a script and denies a directory by its mode. refusals
-; passes quill the shell's $PWD in OCAMLPATH, a path a native Windows program
-; does not read.
+; and installed pass quill the shell's $PWD in OCAMLPATH, a path a native
+; Windows program does not read.
 
 (cram
- (applies_to open runner refusals)
+ (applies_to open runner refusals installed)
  (enabled_if
   (<> %{os_type} Win32)))
 

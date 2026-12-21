@@ -2,7 +2,9 @@
 ; it links. quill-interfaces EXE OBJECT ROOT [FULL] prints the module whose
 ; value Quill_runner.init takes; quill-interfaces --c EXE OBJECT ROOT FULL
 ; LIB… prints the C file quill.runner.boot reads, LIB… being the libraries
-; the runner offers. Quill_runner.interfaces says what each argument is.
+; the runner offers; quill-interfaces --deps OBJECT ROOT prints the
+; dependencies a rule of either needs beside them. Quill_runner.interfaces
+; says what each argument is.
 ; It links the runner library alone, with -linkall: its own units are the
 ; toplevel's, which the interfaces leave out. quill installs it for the runners it
 ; builds.
