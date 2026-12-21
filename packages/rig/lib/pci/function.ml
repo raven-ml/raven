@@ -659,13 +659,14 @@ let map ?combine ?(off = 0) ?length f i =
       length off i size;
   (* The processor maps a BAR's addresses one way at a time: x86's PAT refuses a
      second mapping of another type, or makes both uncached. A window asked no
-     way takes the way of the BAR's live windows. Only the owner changes [maps],
-     so it reads them without the lock; a GPU holds a handful of windows, so the
-     walk costs less than the mapping it precedes. *)
+     way takes the way of the BAR's live windows, read under the lock, since a
+     use's unmap ([unmap_used]) changes them from any domain. A GPU holds a
+     handful of windows, so the walk costs less than the mapping it precedes. *)
   let live =
-    Tables.Window.fold
-      (fun _ (j, c) w -> if j = i then Some c else w)
-      f.maps None
+    Lock.protect f.lock (fun () ->
+        Tables.Window.fold
+          (fun _ (j, c) w -> if j = i then Some c else w)
+          f.maps None)
   in
   let combine =
     match (combine, live) with
