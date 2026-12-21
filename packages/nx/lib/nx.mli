@@ -853,11 +853,11 @@ val scalar_like : ('v, 's, 'd) t -> 'v -> ('v, 's, 'd) t
     two is unspecified. A movement, which rearranges elements without computing
     them ({!reshape}, {!val-transpose}, {!flip}, {!broadcast_to}, slicing by
     ranges, {!sliding_window}), and {!bitcast}, which reads their bits as
-    another dtype, pass a new handle over the same memory to their result,
-    whether they make a view or a copy. A function of several operations, an
-    interpretation that receives the operation ({!Prim.interpret}) and a sampler
-    reading its key ({!Rng}) read a handle as a value over its memory, which is
-    shared from then on.
+    another dtype, pass a new handle to their result: over the same memory where
+    they make a view, over memory of its own where they copy. A function of
+    several operations, an interpretation that receives the operation
+    ({!Prim.interpret}) and a sampler reading its key ({!Rng}) read a handle as
+    a value over its memory, which is shared from then on.
 
     Memory is {e shared} once a value other than a handle has been made over it,
     and it stays shared after that value is unreachable. Such a value is a view,

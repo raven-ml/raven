@@ -41,10 +41,10 @@
 val donate : by:string -> ('v, 's, 'd) Value.t -> ('v, 's, 'd) Value.t
 (** [donate ~by x] ends [x], whose word it sets to [Some "donated"], and is a
     handle over [x]'s memory that one consumer reads ({!Value.Handle}). An
-    operation may write its first result into the memory ({!called}). A
-    movement passes a new handle over [x]'s memory on instead. For a traced
-    [x], it is a traced value of [x]'s form and payload; for a handle, the
-    handle.
+    operation may write its first result into the memory ({!called}). A movement
+    passes a new handle on instead, over [x]'s memory where it makes a view. For
+    a traced [x], it is a traced value of [x]'s form and payload; for a handle,
+    the handle.
 
     Raises [Invalid_argument] naming [by] if [x] is dead. *)
 
