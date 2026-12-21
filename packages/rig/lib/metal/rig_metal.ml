@@ -59,18 +59,17 @@ let split = split ()
 
 (* Locks *)
 
-(* Every lock is a [Mutex.t] that [locked], or a [take] and a [give], hold,
-   counted among the locks its thread holds (rig_hold in rig_edge.h). Locks
-   nest in one order: an entry takes its image's, then its device's, and no
-   section takes any other. An [icb] and an opener's [make], which callers
-   outside rig make, run inside [guarded].
+(* A device has one lock, its guard: a [Mutex.t] that [locked], or a [take] and
+   a [give], hold, counted among the locks its thread holds (rig_hold in
+   rig_edge.h). No section takes another lock. An [icb] and an opener's [make],
+   which callers outside rig make, run inside [guarded].
 
-   An image's lock is held while a function's build is queued, so that
-   calls for one function from several domains start one build, and no call
-   waits for Metal holding it. A device's lock is held while an icb records
-   its dispatches, so that no unload, free or stop releases what it records.
-   Both run OCaml code and Metal's synchronous work. A call of rig's from a
-   callback during one raises. *)
+   The guard is held while a function's build is queued, so that calls for one
+   function from several domains start one build, and no call waits for Metal
+   holding it. It is held while an icb records its dispatches, so that no
+   unload, free or stop releases what it records. Both run OCaml code and
+   Metal's synchronous work. A call of rig's from a callback during one
+   raises. *)
 
 external reraise : exn -> 'a = "%reraise"
 
@@ -173,23 +172,20 @@ type tables = {
       (* the regions freed since [regions] last dropped their cells *)
 }
 
-(* An image's entries, [none] until its first [entry], and its builds, [0]
-   until a [prepare] starts one, under [guard]. A build stays in its slot until
-   the unload: after its entry took the pipeline, or with Metal's refusal,
-   which every later [entry] raises again. A [prepare] starts a build holding
-   [guard], so calls for one function from several domains make one pipeline.
-   [values] are the words of its header, 4 bytes each, which specialise each
-   build. [tables] and [device_guard] are its device's, which guards
-   [unloaded]. *)
+(* An image's entries, [none] until its first [entry], and its builds, [0] until
+   a [prepare] starts one, under [guard]. A build stays in its slot until the
+   unload: after its entry took the pipeline, or with Metal's refusal, which
+   every later [entry] raises again. [values] are the words of its header, 4
+   bytes each, which specialise each build. [tables] and [guard] are its
+   device's, and [guard] guards [unloaded] too. *)
 and image = {
   library : nativeint;
   values : string;
   names : string array;
   entries : Rig_edge.entry array;
   builds : int array;
-  guard : Mutex.t;
   tables : tables option ref;
-  device_guard : Mutex.t;
+  guard : Mutex.t;
   mutable unloaded : bool;
 }
 
@@ -200,8 +196,9 @@ type t = {
   facts : region Rig_edge.facts;
   cap : Rig_metal_abi.t;
   guard : Mutex.t;
-      (* held over [tables] by an icb, an entry's [keep], an allocation's or
-         mapping's [enter], a free, an unload and the stop *)
+      (* held over [tables] and its images' slots by an icb, a prepare's start,
+         an entry, an allocation's or mapping's [enter], a free, an unload and
+         the stop *)
   tables : tables option ref; (* [None] once stop began *)
 }
 
@@ -515,8 +512,7 @@ let library d b (values, at) =
   | "", library, names ->
       let entries = Array.make (Array.length names) none in
       let builds = Array.make (Array.length names) 0 in
-      let guard = Mutex.create () in
-      let tables = d.tables and device_guard = d.guard in
+      let tables = d.tables and guard = d.guard in
       Ok
         (Rig_edge.Loaded
            {
@@ -525,9 +521,8 @@ let library d b (values, at) =
              names;
              entries;
              builds;
-             guard;
              tables;
-             device_guard;
+             guard;
              unloaded = false;
            })
   | why, _, _ -> Error why
@@ -546,12 +541,11 @@ let loaded t =
   if t.unloads = 0 then t.pipelines
   else Codes.filter (fun _ (_, i) -> not i.unloaded) t.pipelines
 
-(* Under [i.device_guard]: makes [e], whose pipeline runs at most [threads]
-   threads per threadgroup, [i]'s [k]-th entry, and its pipeline one an icb
-   records. The stores of values made first follow each other with nothing
-   between them that allocates or polls, so an exception leaves the tables
-   and [i]'s entries in step. *)
-let keep ((i : image), k, (e : Rig_edge.entry), threads) =
+(* Makes [e], whose pipeline runs at most [threads] threads per threadgroup,
+   [i]'s [k]-th entry, and its pipeline one an icb records. The stores of values
+   made first follow each other with nothing between them that allocates or
+   polls, so an exception leaves the tables and [i]'s entries in step. *)
+let keep (i : image) k (e : Rig_edge.entry) threads =
   match !(i.tables) with
   | None -> i.entries.(k) <- e
   | Some t ->
@@ -627,7 +621,7 @@ let entry_held (i : image) f =
             }
           in
           let answer = Rig_edge.Entry e in
-          locked i.device_guard keep (i, k, e, threads);
+          keep i k e threads;
           answer
         with
         | answer -> answer

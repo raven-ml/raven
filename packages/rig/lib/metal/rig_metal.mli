@@ -362,18 +362,17 @@ val capability : t -> Rig_metal_abi.t
     Metal cannot load the bytes as a library, or if one of its functions is
     not a compute kernel.
 
-    {!prepare} starts Metal's asynchronous compile of a function into a
-    pipeline ([MTLComputePipelineState]) that indirect command buffers may
-    also run, unless one was started, then waits at most [still_ms]
-    milliseconds for Metal's answer, with the thread's signals unblocked as
-    in {!sleep}. Metal compiles in its own processes, several pipelines at
-    once. It is [true] once Metal answered, with a pipeline or a refusal, and
-    for a function that has an entry or is none of the image's. A start the
-    host has no memory for raises [Out_of_memory] at a positive [still_ms],
-    and is [true] at [0], having started nothing. A prepare or an entry
-    waits while another domain's prepare starts a compile of the same image.
-    Calls for one function from several domains concurrently make one
-    pipeline.
+    {!prepare} starts Metal's asynchronous compile of a function into a pipeline
+    ([MTLComputePipelineState]) that indirect command buffers may also run,
+    unless one was started, then waits at most [still_ms] milliseconds for
+    Metal's answer, with the thread's signals unblocked as in {!sleep}. Metal
+    compiles in its own processes, several pipelines at once. It is [true] once
+    Metal answered, with a pipeline or a refusal, and for a function that has an
+    entry or is none of the image's. A start the host has no memory for raises
+    [Out_of_memory] at a positive [still_ms], and is [true] at [0], having
+    started nothing. A prepare or an entry waits while another domain's prepare
+    starts a compile on the same device. Calls for one function from several
+    domains concurrently make one pipeline.
 
     The start queues the compile on a serial queue of this library's, and calls
     Metal for none of it. The queue's thread asks Metal for the function and the

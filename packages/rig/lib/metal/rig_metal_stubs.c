@@ -559,7 +559,7 @@ static dispatch_group_t answering(void) {
    opens, which [own_cache] rules out unless Metal kept the process in its
    own cache or the process shares its parent's. On this queue a blocked
    call holds neither the build's caller, which waits for the answer in
-   [caml_rig_metal_wait] and so returns to OCaml, nor the image's guard, nor
+   [caml_rig_metal_wait] and so returns to OCaml, nor the device's guard, nor
    a thread of Metal's. It keeps the queue's thread, and every call queued
    later waits behind it. A start runs at its caller's QoS, which dispatch
    carries to the block. */
