@@ -166,10 +166,13 @@ val bus : t -> string
 
 val close : t -> unit
 (** [close nic] unregisters the process from [nic]'s firmware, turns its bus
-    mastering off, frees its system memory, regions included, turns its
-    relaxed ordering back on if {!open_} found it on, and releases its
-    function. The NIC reads and writes no memory of the process once [close]
-    returns, and the next open resets it. *)
+    mastering off, frees its system memory, regions included, turns its relaxed
+    ordering back on if {!open_} found it on, and releases its function. The NIC
+    reads and writes no memory of the process once [close] returns, and the next
+    open resets it.
+
+    Without an IOMMU, if the system refuses to turn the bus mastering off, the
+    NIC may still read and write that memory, which stays allocated. *)
 
 (** {1:regions Regions} *)
 

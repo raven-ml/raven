@@ -169,9 +169,9 @@ let guarded fn f =
 
 (* The firmware's channel *)
 
-(* [lock] serializes the requests and commands and guards [allocs] and
-   [pins]. Every allocation is freed, and every pin given back, at the NIC's
-   stop, once it masters the bus no more. *)
+(* [lock] serializes the requests and commands. The function holds every
+   allocation and pin, and gives back those still out at its release, which
+   follows the NIC's stop, once its bus mastering reads off. *)
 type hw = {
   fn : Function.t;
   bar0 : Window.t;
@@ -180,8 +180,6 @@ type hw = {
   resp_bus : int;
   lock : Mutex.t;
   mutable seq : int;
-  mutable allocs : Window.t list;
-  mutable pins : (int * int) list; (* the memory [Region.pages] pinned *)
   mutable registered : bool; (* with the firmware, which stop undoes *)
   mutable relaxed_at : int option;
       (* the Device Control register, whose relaxed ordering open turned off
@@ -189,18 +187,13 @@ type hw = {
   mutable stopped : bool; (* once its stop began, which a boot then refuses *)
 }
 
-let alloc fn n =
+(* [n] bytes of system memory the NIC reaches, and the runs it reaches them
+   at. *)
+let sysmem fn n =
   match Function.alloc_dma fn n with
   | Error why -> fail "%s" why
   | Ok None -> fail "no system memory for %d bytes" n
   | Ok (Some m) -> m
-
-(* [n] bytes of system memory the NIC reaches, and the runs it reaches them
-   at. *)
-let sysmem hw n =
-  let w, runs = alloc hw.fn n in
-  hw.allocs <- w :: hw.allocs;
-  (w, runs)
 
 (* The addresses of the pages of [1 lsl log] bytes that hold the first [bytes]
    of [runs], in order. The machine's page may be larger than the NIC's, so
@@ -211,26 +204,12 @@ let pages ?(log = 12) ~bytes runs =
     runs
   |> List.filteri (fun i _ -> i < ceildiv bytes (1 lsl log))
 
-let free hw w =
-  hw.allocs <- List.filter (fun a -> a != w) hw.allocs;
-  Function.free_dma hw.fn w
-
-(* Gives back one pin of [hw]'s, which another pin of the same pages may
-   leave in [pins]. *)
-let unpin hw ((a, n) as pin) =
-  let rec drop = function
-    | [] -> []
-    | p :: rest -> if p = pin then rest else p :: drop rest
-  in
-  hw.pins <- drop hw.pins;
-  Function.unpin hw.fn a n
-
 (* [f ()], with [w] given back if [f] is refused. *)
 let freeing hw w f =
   match f () with
   | v -> v
   | exception (Refused _ as e) ->
-      free hw w;
+      Function.free_dma hw.fn w;
       raise e
 
 let wait hw ~us what ready =
@@ -267,7 +246,7 @@ let page_list hw ?(queue = false) addrs =
         else v
       in
       let bytes = ceildiv n 512 * page in
-      let table, runs = sysmem hw bytes in
+      let table, runs = sysmem hw.fn bytes in
       Window.write table 0 (words (List.mapi entry addrs));
       freeing hw table @@ fun () ->
       match pages ~bytes runs with
@@ -275,7 +254,7 @@ let page_list hw ?(queue = false) addrs =
       | tables when List.length tables > 512 ->
           fail "a page list of %d pages is longer than two levels hold" n
       | tables ->
-          let top, runs = sysmem hw page in
+          let top, runs = sysmem hw.fn page in
           Window.write top 0
             (words (List.map (fun p -> p lor D.ptu_pte_valid) tables));
           (2, fst (List.hd runs), [ table; top ]))
@@ -364,7 +343,7 @@ type queue = {
 let queue hw ?(stride = 16) ?(aux = false) ?(entries = page / 16) () =
   let size = entries * stride in
   let bytes = size + if aux then entries * 8 else 0 in
-  let ring, runs = sysmem hw bytes in
+  let ring, runs = sysmem hw.fn bytes in
   let level, pbl, list =
     freeing hw ring (fun () -> page_list hw ~queue:true (pages ~bytes runs))
   in
@@ -552,7 +531,7 @@ let configure hw ?(last = false) c ~splits entries =
   let final = List.length c.instances - 1 in
   let instance j i =
     let bytes = ceildiv (n * c.size) page * page in
-    let mem, runs = sysmem hw bytes in
+    let mem, runs = sysmem hw.fn bytes in
     Option.iter
       (fun (v, at) ->
         let off = ref at in
@@ -668,7 +647,7 @@ let open_rcfw hw db =
       stopped = false;
     }
   in
-  let _, stats = sysmem hw page in
+  let _, stats = sysmem hw.fn page in
   let module S = D.Hwrm_stat_ctx_alloc_input in
   let stat_ctx =
     get
@@ -810,7 +789,7 @@ let map fn i =
    written to it. *)
 let channel fn =
   let bar0 = map fn 0 and dbs = map fn doorbell_bar in
-  let resp, runs = alloc fn page in
+  let resp, runs = sysmem fn page in
   {
     fn;
     bar0;
@@ -819,8 +798,6 @@ let channel fn =
     resp_bus = fst (List.hd runs);
     lock = Mutex.create ();
     seq = 0;
-    allocs = [ resp ];
-    pins = [];
     registered = false;
     relaxed_at = None;
     stopped = false;
@@ -869,10 +846,9 @@ let restore_order fn at =
   Function.set_config16 fn at (Function.config16 fn at lor relaxed_ordering)
 
 (* The NIC's stop: a NIC registered with its firmware, whose machine still
-   answers, unregisters. The NIC then masters the bus no more, so its memory is
-   freed and its pins given back, and gets back the relaxed ordering open
-   found. A NIC stopped otherwise is reset at its next open, as every open
-   does. *)
+   answers, unregisters. The NIC then masters the bus no more, and gets back the
+   relaxed ordering open found. A NIC stopped otherwise is reset at its next
+   open, as every open does. *)
 let stop hw () =
   protect hw.lock @@ fun () ->
   hw.stopped <- true;
@@ -885,10 +861,6 @@ let stop hw () =
     | exception Refused _ -> false
   in
   Function.set_bus_master hw.fn false;
-  List.iter (Function.free_dma hw.fn) hw.allocs;
-  hw.allocs <- [];
-  List.iter (fun (a, n) -> Function.unpin hw.fn a n) hw.pins;
-  hw.pins <- [];
   Option.iter (restore_order hw.fn) hw.relaxed_at;
   hw.relaxed_at <- None;
   if clean then `Clean else `Lost
@@ -1033,7 +1005,8 @@ module Region = struct
     let level, pbl, list = page_list nic.hw (pages ~log ~bytes runs) in
     let memory = list @ Option.to_list host in
     let module M = D.Cmdq_register_mr in
-    undoing nic.rc (fun () -> List.iter (free nic.hw) list) @@ fun () ->
+    undoing nic.rc (fun () -> List.iter (Function.free_dma nic.hw.fn) list)
+    @@ fun () ->
     let r =
       rcfw nic.hw nic.rc "register_mr" ~opcode:D.cmdq_base_opcode_register_mr
         ~size:M.sizeof (fun b ->
@@ -1054,8 +1027,8 @@ module Region = struct
   let host nic n =
     if n <= 0 then invalid_argf "Rig_bnxt.Region.host: %d bytes" n;
     command nic "Region.host" @@ fun () ->
-    let w, runs = sysmem nic.hw n in
-    undoing nic.rc (fun () -> free nic.hw w) @@ fun () ->
+    let w, runs = sysmem nic.hw.fn n in
+    undoing nic.rc (fun () -> Function.free_dma nic.hw.fn w) @@ fun () ->
     register nic runs ~bytes:(Window.length w) ~host:(Some w) ~pinned:None
 
   let pages nic a n =
@@ -1070,8 +1043,7 @@ module Region = struct
       | Ok None -> fail "no room to pin %d bytes at %#x for the NIC" n a
       | Error why -> fail "%s" why
     in
-    nic.hw.pins <- (a, n) :: nic.hw.pins;
-    undoing nic.rc (fun () -> unpin nic.hw (a, n)) @@ fun () ->
+    undoing nic.rc (fun () -> Function.unpin nic.hw.fn a n) @@ fun () ->
     register nic runs ~bytes:n ~host:None ~pinned:(Some (a, n))
 
   let device nic runs =
@@ -1130,8 +1102,8 @@ module Region = struct
                ~opcode:D.cmdq_base_opcode_deregister_mr
                ~size:D.Cmdq_deregister_mr.sizeof (fun b ->
                  set b D.Cmdq_deregister_mr.lkey r.key));
-          List.iter (free r.nic.hw) r.memory;
-          Option.iter (unpin r.nic.hw) r.pinned;
+          List.iter (Function.free_dma r.nic.hw.fn) r.memory;
+          Option.iter (fun (a, n) -> Function.unpin r.nic.hw.fn a n) r.pinned;
           r.gone <- Some (Ok ())
         in
         r.gone <- Some result;
@@ -1312,7 +1284,7 @@ module Qp = struct
     let undo () =
       let gone d = match d () with () -> true | exception Refused _ -> false in
       if List.fold_left (fun all d -> gone d && all) true !made then
-        List.iter (free hw) !memory
+        List.iter (Function.free_dma hw.fn) !memory
     in
     let alloc_queue ?aux ~stride () =
       let q = queue hw ?aux ~stride ~entries:ring_entries () in
@@ -1760,7 +1732,10 @@ module Qp = struct
           destroy_qp nic qp.qpn;
           List.iter (fun r -> destroy_cq nic r.cq_id) [ qp.sends; qp.receives ];
           List.iter
-            (fun r -> List.iter (free nic.hw) (r.entries.memory @ r.cq.memory))
+            (fun r ->
+              List.iter
+                (Function.free_dma nic.hw.fn)
+                (r.entries.memory @ r.cq.memory))
             [ qp.sends; qp.receives ];
           qp.destroyed <- Some (Ok ())
         in
