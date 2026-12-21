@@ -723,6 +723,41 @@ let test_hang_held_read () =
   equal (option string) ~msg:"the wait's loss" None (Domain.join waiting);
   equal (option string) ~msg:"the loss" None (Rig.lost d)
 
+(* The bound counts the time of one doing. A wait whose device's queue waited on
+   its producer for a still interval, past the bound, is held at the producer's
+   gate; the producer's work is reached, which another wait finds before it
+   sleeps, on the device or, where the clock it read is past the still interval,
+   on the producer; the held wait then loses nothing, though the time it read is
+   past the bound. *)
+let test_hang_held_queue () =
+  let producer, pp = P.open_ (fresh "held-queue-producer") in
+  let d, p = P.open_ ~hang_ms ~waits:true (fresh "held-queue") in
+  let a, reads = link producer d in
+  let b = submit reads in
+  P.stall pp max_int;
+  P.stall p max_int;
+  let wait () =
+    Domain.spawn (fun () ->
+        match Rig.Point.wait b with
+        | () -> None
+        | exception Rig.Lost (_, why) -> Some why)
+  in
+  P.gate pp;
+  let held = wait () in
+  Support.await "the wait held at its producer" (fun () -> P.sleepers pp = 1);
+  P.gate p;
+  P.set_word pp (Rig.Point.value a);
+  let other = wait () in
+  Support.await "the other wait's sleep" (fun () ->
+      P.sleepers p = 1 || P.sleepers pp = 2);
+  P.open_gate pp;
+  Support.await "the held wait's sleep" (fun () ->
+      P.sleepers p = 2 || Rig.lost d <> None);
+  P.stall p 0;
+  P.open_gate p;
+  equal (option string) ~msg:"the held wait's loss" None (Domain.join held);
+  equal (option string) ~msg:"the other's" None (Domain.join other)
+
 (* A later wait, past twice the bound, on a queue that waited on its producer
    all along loses nothing. *)
 let test_short_wait_bound () =
@@ -1504,6 +1539,8 @@ let tests =
           test_hang_in_queue;
         test "a word that moved while a wait was held loses nothing"
           test_hang_held_read;
+        test "a wait held while its queue starts loses nothing"
+          test_hang_held_queue;
         test "a short wait leaves the bound's clock alone" test_short_wait_bound;
         test "the bound comes no sooner with two waiters" test_hang_two_waiters;
         test "a close bounded in time loses and closes a stalled device"
