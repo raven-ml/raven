@@ -51,7 +51,8 @@
     ./clang_no_elementwise
     (run %{exe:test_codegen.exe} --tag no-elementwise)))))
 
-; The host's kernels again, in the instructions tolk writes.
+; The host's kernels again, in the instructions tolk writes. The recorded
+; kernels name their targets, so nothing they compile reads the setting.
 
 (rule
  (alias runtest)
@@ -69,7 +70,12 @@
   (setenv
    MACHINE_CODE
    1
-   (run %{exe:test_codegen.exe} --exclude-tag no-elementwise))))
+   (run
+    %{exe:test_codegen.exe}
+    --exclude-tag
+    no-elementwise
+    -e
+    "recorded kernels"))))
 
 ; The laws on Metal run again under Metal's API validation, which aborts a
 ; launch whose bound arguments break the rules of the function it calls.
