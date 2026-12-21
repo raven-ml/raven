@@ -932,23 +932,6 @@ let float16_refused =
              or float32 and cast it to float16 inside the objective"))
         (fun () -> step (Nx.ones Nx.float16 [| 3 |])))
 
-(* The rate is 0.1, and LARS's trust coefficient 1, so that a move exceeds
-   float16's spacing below 1. *)
-let test_float16_accepted () =
-  let x = Nx.ones Nx.float16 [| 3 |] and lr = Vega.rate 0.1 in
-  let moved name w =
-    less ~msg:name float_exact ~than:1.0 (Nx.item [ 0 ] (Nx.cast Nx.float64 w))
-  in
-  moved "sgd"
-    (fst (Vega.sgd_step p ~lr (Vega.sgd_init p x) ~params:x ~grads:x));
-  moved "lars"
-    (fst
-       (Vega.lars_step p ~lr ~trust_coefficient:1.0 (Vega.lars_init p x)
-          ~params:x ~grads:x));
-  moved "lion"
-    (fst (Vega.lion_step p ~lr (Vega.lion_init p x) ~params:x ~grads:x));
-  moved "lbfgs" (Vega.lbfgs_step p ~lr x (Vega.lbfgs_init p x)).params
-
 (* Float32 and float64 leaves *)
 
 (* A float32 or float64 leaf stores the value it computes, which draws nothing:
@@ -1017,8 +1000,6 @@ let tests =
         test "float16 steps stay finite and move" (finite_steps Nx.float16);
         test "bfloat16 steps stay finite and move" (finite_steps Nx.bfloat16);
         float16_refused;
-        test "sgd, lars, lion and lbfgs step float16 leaves"
-          test_float16_accepted;
       ];
     wide_stores;
   ]
