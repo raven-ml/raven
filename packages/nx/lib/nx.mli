@@ -2332,8 +2332,9 @@ val magnitude : (float, 'r) dtype -> (Complex.t, 's, 'd) t -> (float, 'r, 'd) t
 val angle : (float, 'r) dtype -> (Complex.t, 's, 'd) t -> (float, 'r, 'd) t
 (** [angle dt z] is [z]'s argument in radians, {!atan2} of its imaginary and
     real parts, computed as {!magnitude} is. The negative real axis is a branch
-    cut whose side the sign of a zero imaginary part picks: [-1 + 0i] has
-    angle [π], [-1 - 0i] has [-π]; [0] has angle [0]. *)
+    cut whose side the sign of a zero imaginary part picks: [-1 + 0i] has angle
+    [π], [-1 - 0i] has [-π]. At zero both parts' signs pick: [0 + 0i] has angle
+    [0], [0 - 0i] has [-0.], and [-0 + 0i] and [-0 - 0i] have [π] and [-π]. *)
 
 val complex :
   (Complex.t, 'c) dtype ->
