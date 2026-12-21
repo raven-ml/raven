@@ -2968,16 +2968,16 @@ val bitcast : ('w, 'r) dtype -> ('v, 's, 'd) t -> ('w, 'r, 'd) t
     float32 [[1e7; -1e7; 0.1; 0]] by ones gives [0.] on one nx.cpu device
     and [0.1] cut two ways along its summed axis.
 
-    A product ({!contract}, {!einsum}, {!matmul}, {!dot}, {!vdot}, {!tensordot},
-    {!inner}, {!vecdot}, {!matmul_segments}, [Nx_quant.apply] and
-    [Nx_quant.apply_experts]) given [~sum:true] keeps the sum its cut summed
-    axes make, where its terms lie, and moves nothing ({!Placement.partial}):
-    each device contracts its windows' products into the accumulator, the first
-    of its group's adding [init] to them and the others [-0], so that [init]
-    joins once, in that term, and rounds that term once into the result's dtype.
-    The terms are numbered in C order of the windows' first indices. {!place}
-    closes the sum later, after the linear work a model does on it, as a
-    tensor-parallel layer closes once after its residual add
+    A product ({!contract}, the last contraction of an {!einsum}, {!matmul},
+    {!dot}, {!vdot}, {!tensordot}, {!inner}, {!vecdot}, {!matmul_segments},
+    [Nx_quant.apply] and [Nx_quant.apply_experts]) given [~sum:true] keeps the
+    sum its cut summed axes make, where its terms lie, and moves nothing
+    ({!Placement.partial}): each device contracts its windows' products into the
+    accumulator, the first of its group's adding [init] to them and the others
+    [-0], so that [init] joins once, in that term, and rounds that term once
+    into the result's dtype. The terms are numbered in C order of the windows'
+    first indices. {!place} closes the sum later, after the linear work a model
+    does on it, as a tensor-parallel layer closes once after its residual add
     ({!section-routing}). A product whose summed axes no device cuts is the same
     with [~sum:true] as without.
 
@@ -3085,8 +3085,9 @@ val einsum :
     in a wider dtype is the einsum of the operands cast into it.
 
     The summed names one operand alone holds are summed in it first, in the
-    carrier. One operand that sums nothing gives a copy, as ["i j -> j i"]
-    gives the transpose.
+    carrier. [~sum:true] (default [false]) applies to the last contraction
+    alone. One operand that sums nothing gives a copy, as ["i j -> j i"] gives
+    the transpose.
 
     Of the trees whose values have at most {!Nx_array.Layout.max_rank} axes,
     the tree is the one whose contractions do the fewest multiply-adds in

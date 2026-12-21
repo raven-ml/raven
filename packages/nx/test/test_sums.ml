@@ -889,6 +889,42 @@ let test_einsum_keeps () =
   not_equal (Nx_support.placement ()) ~msg:"a sum" (Nx.Placement.closed at) at;
   same_product ~msg:"its sum" (Nx.sum ~axes:[ 1 ] (Nx.matmul a b)) summed
 
+(* An einsum asked for its sum keeps its last contraction's alone. The three
+   operands contract as [a (b v)], 56 multiply-adds against [(a b) v]'s 108, so
+   [j] is summed last and [k] before it; two operands sum a name that one alone
+   holds in it first. *)
+let einsum_sums =
+  let a_bv = Nx.Pattern.v "i j, j k, k -> i | j k" in
+  let a_b = Nx.Pattern.v "i j, j k -> i | j k" in
+  let a () = Lazy.force a_prod
+  and b () = Lazy.force b_prod
+  and v () = Lazy.force v_prod in
+  let on x = Nx.place Mem.on x in
+  [
+    ( "the last contraction's name",
+      sum_at Line,
+      fun () ->
+        ( Nx.einsum a_bv [ a (); b (); v () ],
+          Nx.einsum ~sum:true a_bv [ rows_of (a ()); cols_of (b ()); on (v ()) ]
+        ) );
+    ( "an earlier contraction's name",
+      Mem.on,
+      fun () ->
+        ( Nx.einsum a_bv [ a (); b (); v () ],
+          Nx.einsum ~sum:true a_bv [ on (a ()); rows_of (b ()); cols_of (v ()) ]
+        ) );
+    ( "a name of one operand alone",
+      Mem.on,
+      fun () ->
+        ( Nx.einsum a_b [ a (); b () ],
+          Nx.einsum ~sum:true a_b [ on (a ()); rows_of (b ()) ] ) );
+  ]
+
+let law_einsum_sum (name, at, f) =
+  let want, got = f () in
+  equal (Nx_support.placement ()) ~msg:"where it lies" at (Nx.placement got);
+  same_product ~msg:name want got
+
 (* Every product asked for its sum over a cut summed axis leaves the devices'
    terms, which close to the product: small integers, so every sum is exact. *)
 let products =
@@ -1323,6 +1359,9 @@ let contractions =
         ~id:fst closes law_closes;
       test "a sum reduce-scattered is the product's rows" test_reduce_scattered;
       test "einsum's sum over one operand keeps a sum" test_einsum_keeps;
+      cases "einsum asked for its sum keeps its last contraction's alone"
+        ~id:(fun (id, _, _) -> id)
+        einsum_sums law_einsum_sum;
       cases "every product takes ~sum and leaves a sum" ~id:fst products
         law_takes_sum;
       prop
