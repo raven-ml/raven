@@ -14,7 +14,7 @@ let compiles_for_its_arch () =
   let t =
     match Engine.target h with
     | t -> t
-    | exception (Device.Uncomputable _ as e) ->
+    | exception (Renderer.Uncomputable _ as e) ->
         skip ~reason:(Printexc.to_string e) ()
   in
   let processor =
@@ -26,16 +26,7 @@ let compiles_for_its_arch () =
     | _ -> fail ("an arch this test has no target for: " ^ Rig.arch h)
   in
   equal string (String.concat "," (Rig.instruction_set h :: processor)) t.arch;
-  equal string "CPU" t.device;
-  let renderer =
-    match Rig.instruction_set h with
-    | _ when not (Setting.value Setting.machine_code) -> "CLANG"
-    | "x86_64" -> "X86"
-    | "arm64" -> "ARM64"
-    | "riscv64" -> "RISCV64"
-    | _ -> "CLANG"
-  in
-  equal string renderer t.renderer
+  equal string "CPU" t.device
 
 (* out[i] = a[i] * n + b[i] for [size] elements, where out, a and b are the
    parameters 0, 1 and 2 and n a variable. *)

@@ -7,9 +7,9 @@ open Tolk
 
 (* Whether the host's programs are written in C. *)
 let is_the_host's () =
-  match Tolk_engine.target Rig.host with
-  | t -> t.renderer = "CLANG"
-  | exception Device.Uncomputable _ -> false
+  match Tolk_engine.renderer Rig.host with
+  | r -> Option.is_none r.isa
+  | exception Renderer.Uncomputable _ -> false
 
 let here arch =
   if is_the_host's () then

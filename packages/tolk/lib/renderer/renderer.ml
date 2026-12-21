@@ -166,6 +166,15 @@ module Estimates = struct
     { ops = ssimplify_sint !flops; lds = !lds; mem }
 end
 
+(* Kernels a device cannot compute *)
+
+exception Uncomputable of string
+
+let () =
+  Printexc.register_printer (function
+    | Uncomputable reason -> Some ("Tolk.Renderer.Uncomputable: " ^ reason)
+    | _ -> None)
+
 (* Compilers *)
 
 module Compiler = struct

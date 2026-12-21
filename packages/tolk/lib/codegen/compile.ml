@@ -10,11 +10,11 @@ open Shape
 
 (* Kernels to compile *)
 
-(* [computable d r ast] raises {!Device.Uncomputable} where a node of the kernel
-   [ast], a launch's members and the functions it calls included, has a data
-   type that the kernels of [r], the renderer for [d], neither have nor emulate
-   ({!Decomp_dtype.computes}): float64 on Metal, whose compiler rejects the
-   [double] the renderer would write. *)
+(* [computable d r ast] raises {!Renderer.Uncomputable} where a node of the
+   kernel [ast], a launch's members and the functions it calls included, has a
+   data type that the kernels of [r], the renderer for [d], neither have nor
+   emulate ({!Decomp_dtype.computes}): float64 on Metal, whose compiler rejects
+   the [double] the renderer would write. *)
 let computable d r ast =
   let has = Decomp_dtype.computes r in
   let lacks u =
@@ -29,7 +29,7 @@ let computable d r ast =
         Printf.sprintf "a kernel of %s values on %s, whose kernels have no %s"
           dt d dt
       in
-      raise (Device.Uncomputable { device = d; reason })
+      raise (Renderer.Uncomputable reason)
 
 (* The kernel that the call [c] calls and the renderer of its device, if it
    calls one to compile. *)
@@ -45,8 +45,7 @@ let get_call_to_compile targets c =
         | Some d -> d
         | None -> invalid_arg "a kernel's first storage needs a device"
       in
-      let renderer = Device.renderer (targets d) in
-      let r = Result.fold ~ok:Fun.id ~error:invalid_arg renderer in
+      let r = Device.renderer (targets d) in
       computable d r ast;
       Some (ast, r)
   | _ -> None

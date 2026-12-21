@@ -35,8 +35,8 @@ val renderer : Helpers.Target.t -> Renderer.t
     takes more than six arguments, or a gate around several effects. A kernel
     that calls a body is refused before it ({!Codegen.linearize}).
 
-    Raises [Invalid_argument] if [target]'s architecture ({!Cpu_arch}) is not
-    [x86_64]'s of level [x86-64-v3] or more, or disables a feature. *)
+    Raises {!Renderer.Uncomputable} if [target]'s architecture ({!Cpu_arch}) is
+    not [x86_64]'s of level [x86-64-v3] or more, or disables a feature. *)
 
 (**/**)
 

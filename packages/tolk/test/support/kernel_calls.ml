@@ -33,7 +33,7 @@ let target_of_string s =
     arch = field 2;
   }
 
-let clang = target "CPU" ""
+let clang = target "CPU" "CLANG"
 
 let uncompiled =
   Renderer.with_compiler (Renderer.Compiler.v Fun.id) (Cstyle.clang clang)

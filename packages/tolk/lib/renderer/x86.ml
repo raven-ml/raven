@@ -2341,7 +2341,8 @@ module Make () : S = struct
       || (not (List.mem cpu.cpu [ "x86-64-v3"; "x86-64-v4" ]))
       || List.exists lacks cpu.features
     then
-      invalid_argf
+      Printf.ksprintf
+        (fun reason -> raise (Renderer.Uncomputable reason))
         "kernels in x86-64 instructions need a processor of level x86-64-v3 or \
          above, with AVX2, FMA and BMI2, and this one is %s"
         arch;

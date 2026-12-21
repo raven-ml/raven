@@ -22,7 +22,7 @@ val target_of_string : string -> Helpers.Target.t
     Raises [Invalid_argument] if [s] is written for no such target. *)
 
 val clang : Helpers.Target.t
-(** [clang] is the host's target, ["CPU"] with the default renderer. *)
+(** [clang] is a host's target, its kernels in C. *)
 
 val uncompiled : Renderer.t
 (** [uncompiled] is {!clang}'s C renderer whose binary is its source's bytes. *)

@@ -85,6 +85,15 @@ module Estimates : sig
       {!Op.Range}, or if an {!Op.Wmma} node has no tensor core argument. *)
 end
 
+(** {1:uncomputable Kernels a device cannot compute} *)
+
+exception Uncomputable of string
+(** [Uncomputable reason] is raised where a device cannot compute a kernel the
+    compiler would give it. [reason] says why, and names the device or its
+    architecture, as in
+    ["a kernel on CPU, where rig links no host code for ppc64le"]. A malformed
+    architecture is no reason: it raises [Invalid_argument]. *)
+
 (** {1:compilers Compilers} *)
 
 (** Compilers: source to binary.

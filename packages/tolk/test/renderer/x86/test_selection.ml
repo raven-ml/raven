@@ -66,7 +66,7 @@ let recorded k =
 let refuses arch =
   raises_match
     (function
-      | Invalid_argument why ->
+      | Renderer.Uncomputable why ->
           String.includes ~affix:"x86-64-v3" why
           && String.includes ~affix:arch why
       | _ -> false)

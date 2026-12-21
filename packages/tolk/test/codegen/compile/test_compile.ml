@@ -23,9 +23,13 @@ let calls_of l = List.map Ops.without_after (Ops.src l)
    source's bytes, as the goldens record them. *)
 let as_recorded linear = Uops.binaries_as_sources linear
 
-(* [f ()], instructions of equal priority in topological order, as tinygrad
-   lists them (D468). *)
-let in_recorded_order f = Setting.context [ B (Setting.tuple_order, false) ] f
+(* [f ()] as the goldens are recorded: instructions of equal priority in
+   topological order, as tinygrad lists them (D468), and a host's kernels in
+   C. *)
+let recording f =
+  Setting.context
+    [ B (Setting.tuple_order, false); B (Setting.machine_code, false) ]
+    f
 
 (* Recorded schedules *)
 
@@ -57,7 +61,8 @@ let recorded_compilation =
        (fun name ->
          Golden.graph (name ^ "_compiled.golden") (fun () ->
              plain (fun () ->
-                 in_recorded_order (fun () ->
+                 recording (fun () ->
+                     let targets d = { (targets d) with renderer = "" } in
                      as_recorded
                        (Compile.lower_and_compile ~targets (schedule name))))))
        programs)
@@ -75,6 +80,15 @@ let doubled =
 let doubled_on d =
   let f64 () = storage ~device:d ~dtype:Float64 4 in
   linear [ Ops.call doubled [ f64 (); f64 () ] ]
+
+(* Compiles a kernel for [target], a host's in instructions. *)
+let compiled_for target () =
+  let targets _ = target_of_string target in
+  Setting.context
+    [ B (Setting.machine_code, true) ]
+    (fun () ->
+      Compile.lower_and_compile ~targets
+        (linear [ Ops.call plus_one [ storage 4; storage 4 ] ]))
 
 let compiling =
   group "lower_and_compile"
@@ -96,9 +110,8 @@ let compiling =
           let before = Codegen.programs () in
           raises_match
             (function
-              | Device.Uncomputable { device; reason } ->
-                  device = "CPU"
-                  && String.includes ~affix:"CPU" reason
+              | Renderer.Uncomputable reason ->
+                  String.includes ~affix:"CPU" reason
                   && String.includes ~affix:"f64" reason
               | _ -> false)
             (fun () -> no_long (fun () -> Compile.lower_and_compile ~targets l));
@@ -108,6 +121,17 @@ let compiling =
             ~msg:"with 64-bit integers" [ Program ]
             (compiled_bodies
                (Compile.lower_and_compile ~targets (doubled_on "CPU"))));
+      test
+        "a kernel is Uncomputable on a processor its host's instructions need \
+         more of" (fun () ->
+          raises_match
+            (function Renderer.Uncomputable _ -> true | _ -> false)
+            (compiled_for "CPU::x86_64,x86-64-v2"));
+      cases "a kernel for a malformed or unknown architecture raises, for"
+        ~id:Fun.id
+        [ "CPU::x86_64"; "CPU::sparc,v9"; "METAL::AppleX"; "CUDA::sm_x" ]
+        (fun target ->
+          raises_match (Exn.invalid_arg ?sub:None) (compiled_for target));
       test "leaves a linear of no kernel as it is" (fun () ->
           let l = linear [ Kernel_calls.copy_call (storage 4) (storage 4) ] in
           equal uop l (Compile.lower_and_compile ~targets l));
@@ -360,8 +384,7 @@ let parallel =
           in
           let alone =
             List.map
-              (fun k ->
-                Codegen.to_program k (Device.renderer clang |> Result.get_ok))
+              (fun k -> Codegen.to_program k (Device.renderer clang))
               distinct_kernels
           in
           equal uops alone

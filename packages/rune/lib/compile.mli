@@ -95,8 +95,8 @@ val make :
     an element on a device other than the program's device. It declines what
     {!Pieces.split} declines. It also declines a program with a value on a
     device that computes nothing, and lowering or linking declines one with a
-    kernel on a host or software device where rig links no host code
-    ({!Rig.Image.links}), such as a copy into a result's memory. A split
+    kernel its device cannot compute ({!Tolk.Renderer.Uncomputable}), such as a
+    copy into a result's memory on a host rig links no host code for. A split
     program's values may lie on devices of several targets: each device's
     kernels compile for its own. *)
 

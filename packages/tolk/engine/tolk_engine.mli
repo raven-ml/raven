@@ -23,34 +23,29 @@ open Tolk
 (** {1:devices Devices} *)
 
 val target : Rig.t -> Helpers.Target.t
-(** [target d] is what [d]'s programs are compiled for, a function of [d] and of
-    {!Tolk.Setting.machine_code} on the calling domain. A Metal, CUDA, AMD or NV
-    device, as its driver declares it ({!Rig.capability}), has its vendor's
-    device kind and its {!Rig.arch}, and names no renderer: its programs are
-    rendered by its kind's renderer ({!Tolk.Device.renderer}). A host, of this
-    machine or another, and a device whose work is this process's code
-    ({!Rig.runs_on_host}), such as a {!Rig.software} device, run host programs:
-    device ["CPU"], a renderer, and architecture its host's
-    {!Rig.instruction_set} with the processor and the features its host's
-    {!Rig.arch} names: an x86-64 level, as in ["x86_64,x86-64-v3,avxvnni"]; on
-    arm64 [generic], the base architecture, as in ["arm64,generic,fp16"]; on
-    riscv64 [rv64gc], as in ["riscv64,rv64gc,v,zba"]. So a program runs on every
-    host that runs code of its arch.
+(** [target d] is what [d]'s programs are compiled for, a function of [d]. It
+    names no renderer: {!Tolk.Device.renderer} chooses it. A Metal, CUDA, AMD or
+    NV device, as its driver declares it ({!Rig.capability}), has its vendor's
+    device kind and its {!Rig.arch}. A host, of this machine or another, and a
+    device whose work is this process's code ({!Rig.runs_on_host}), such as a
+    {!Rig.software} device, run host programs: device ["CPU"], and architecture
+    its host's {!Rig.instruction_set} with the processor and the features its
+    host's {!Rig.arch} names: an x86-64 level, as in
+    ["x86_64,x86-64-v3,avxvnni"]; on arm64 [generic], the base architecture, as
+    in ["arm64,generic,fp16"]; on riscv64 [rv64gc], as in
+    ["riscv64,rv64gc,v,zba"]. So a program runs on every host that runs code of
+    its arch.
 
-    Where {!Tolk.Setting.machine_code} is set, an x86-64 host's renderer is
-    ["X86"], {!Tolk.X86.renderer}, an arm64 one's ["ARM64"],
-    {!Tolk.Arm64.renderer}, and a riscv64 one's ["RISCV64"],
-    {!Tolk.Riscv64.renderer}, which write instructions and need no compiler.
-    Otherwise a host's is ["CLANG"]. On this machine Clang also tunes the code
-    for its processor, which chooses among the arch's instructions and adds
-    none, as in ["x86_64,x86-64-v3,avxvnni,tune=native"]
-    ({!Tolk.Compiler_cpu.clang}). On this machine under Windows the architecture
-    names the system, as in ["x86_64-windows,x86-64-v3,tune=native"], under
-    which Clang compiles an x86_64 program for Windows' calling convention.
-    Another machine's architecture names no system.
+    On this machine Clang also tunes the code for its processor, which chooses
+    among the arch's instructions and adds none, as in
+    ["x86_64,x86-64-v3,avxvnni,tune=native"] ({!Tolk.Compiler_cpu.clang}). On
+    this machine under Windows the architecture names the system, as in
+    ["x86_64-windows,x86-64-v3,tune=native"], under which Clang compiles an
+    x86_64 program for Windows' calling convention. Another machine's
+    architecture names no system.
 
     Raises [Invalid_argument] if [d] runs no program: an io device, or another
-    device that no vendor claims; and {!Tolk.Device.Uncomputable} if [d] is a
+    device that no vendor claims; and {!Tolk.Renderer.Uncomputable} if [d] is a
     host or software device on which rig links no host code
     ({!Rig.Image.links}), as on ppc64le. *)
 
@@ -58,14 +53,13 @@ val renderer : Rig.t -> Renderer.t
 (** [renderer d] is the renderer of [d]'s {!target}, which writes the source of
     its programs, made once per target ({!Tolk.Device.renderer}).
 
-    Raises as {!target} does, and [Failure] with the reason when the target's
-    renderer is not available, such as a compiler the machine lacks. *)
+    Raises as {!target} and {!Tolk.Device.renderer} do. *)
 
 val compiles : Rig.t -> (unit, string) result
 (** [compiles d] is [Ok ()] if {!renderer}[ d] writes instructions
     ({!Tolk.Renderer.t.isa}) or its compiler compiles a blank source on this
-    machine, and [Error why] otherwise. [why] is the reason {!target} gives in
-    {!Tolk.Device.Uncomputable}, the message of {!renderer}'s [Failure], as
+    machine, and [Error why] otherwise. [why] is the reason {!renderer} gives in
+    {!Tolk.Renderer.Uncomputable}, the message of {!renderer}'s [Failure], as
     where the compiler's library is missing, or the compiler's message, as where
     Clang is missing or {!Tolk.Compiler_cpu.clang} refuses it. A program may
     still raise {!Tolk.Renderer.Compiler.Compile_error} where [compiles d] is
@@ -382,6 +376,6 @@ val compile :
 
     Raises [Invalid_argument] if [sink] names a buffer that is neither one of
     [inputs] nor held, and as {!Tolk.Schedule.create_linear} and
-    {!Tolk.Jit.jit_lower} do; {!Tolk.Device.Uncomputable} if a kernel lies on a
-    device that {!target} raises it for, a device that only holds storage being
-    no such device; and [Sys_error] if the entry cannot be written. *)
+    {!Tolk.Jit.jit_lower} do; {!Tolk.Renderer.Uncomputable} if a kernel lies on
+    a device that {!target} raises it for, a device that only holds storage
+    being no such device; and [Sys_error] if the entry cannot be written. *)

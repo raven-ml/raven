@@ -7,13 +7,6 @@
 
 let strf = Printf.sprintf
 
-exception Uncomputable of { device : string; reason : string }
-
-let () =
-  Printexc.register_printer (function
-    | Uncomputable { reason; _ } -> Some ("Tolk.Device.Uncomputable: " ^ reason)
-    | _ -> None)
-
 (* Renderers *)
 
 (* A device's renderers, the one of a target that names none first. *)
@@ -30,6 +23,15 @@ let renderers_of = function
   | "AMD" -> [ ("HIP", Cstyle.hip) ]
   | device -> invalid_arg (strf "no device named '%s'" device)
 
+(* The name of the renderer of a target that names none. *)
+let own_name (t : Helpers.Target.t) =
+  if t.device = "CPU" && Setting.value Setting.machine_code then
+    match (Cpu_arch.of_string t.arch).machine with
+    | "x86_64" -> "X86"
+    | "arm64" -> "ARM64"
+    | _ -> "RISCV64"
+  else fst (List.hd (renderers_of t.device))
+
 (* A renderer is a function of its name and target, which also key the programs
    it compiles, so each pair makes one. Domains compile concurrently. *)
 let cache = Hashtbl.create 8
@@ -38,17 +40,14 @@ let lock = Mutex.create ()
 let cached name make target =
   Mutex.protect lock @@ fun () ->
   match Hashtbl.find_opt cache (name, target) with
-  | Some r -> Ok r
-  | None -> (
-      match make target with
-      | r ->
-          Hashtbl.add cache (name, target) r;
-          Ok r
-      | exception Invalid_argument e -> Error e)
+  | Some r -> r
+  | None ->
+      let r = make target in
+      Hashtbl.add cache (name, target) r;
+      r
 
 let renderer (t : Helpers.Target.t) =
-  let renderers = renderers_of t.device in
-  let name = if t.renderer = "" then fst (List.hd renderers) else t.renderer in
-  match List.assoc_opt name renderers with
+  let name = if t.renderer = "" then own_name t else t.renderer in
+  match List.assoc_opt name (renderers_of t.device) with
   | Some make -> cached name make t
-  | None -> Error (strf "%s has no renderer '%s'" t.device t.renderer)
+  | None -> invalid_arg (strf "%s has no renderer '%s'" t.device t.renderer)

@@ -209,17 +209,17 @@ let capture_binding case =
       (String.split_on_char ' ' (row "vars"))
 
 (* [f ~targets linear] for the captured schedule of [case] and [targets], by
-   default the recorded target, for which the test skips where Clang compiles
-   nothing. *)
+   default the recorded target, whose kernels are C, for which the test skips
+   where Clang compiles nothing. *)
 let of_case ?targets f case =
-  let targets =
-    match targets with
-    | Some targets -> targets
-    | None ->
-        Clang.here recorded_target.arch;
-        fun _ -> recorded_target
-  in
-  plain (fun () -> f ~targets (captured case))
+  let given targets = plain (fun () -> f ~targets (captured case)) in
+  match targets with
+  | Some targets -> given targets
+  | None ->
+      Clang.here recorded_target.arch;
+      Setting.context
+        [ B (Setting.machine_code, false) ]
+        (fun () -> given (fun _ -> recorded_target))
 
 let lower ?targets case =
   of_case ?targets

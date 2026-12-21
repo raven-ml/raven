@@ -91,12 +91,11 @@ val lower_and_compile :
     its compiled program ({!Codegen.to_program}). The device [d] compiles for
     the target [targets d]. [search] is {!Codegen.to_program}'s [beam].
 
-    Raises as {!Codegen.to_program} does, [Invalid_argument] if a kernel's first
-    storage argument names no device or {!Device.renderer} finds no renderer for
-    a target, {!Device.Uncomputable} if a kernel holds a value of a data type
-    its renderer's target neither has nor emulates ({!Decomp_dtype.computes}),
-    as float64 on Metal, before any kernel compiles, and [Failure] if the
-    renderer's compiler's library is missing. *)
+    Raises as {!Codegen.to_program} and {!Device.renderer} do,
+    [Invalid_argument] if a kernel's first storage argument names no device, and
+    {!Renderer.Uncomputable} if a kernel holds a value of a data type its
+    renderer's target neither has nor emulates ({!Decomp_dtype.computes}), as
+    float64 on Metal, before any kernel compiles. *)
 
 (** {1:schedules Compiling schedules} *)
 

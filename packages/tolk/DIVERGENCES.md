@@ -2763,9 +2763,11 @@ gate read a set; merged into D93.
   `x86_64,x86-64-v3,avxvnni`, on arm64 `generic` with the features its arch
   names, as in `arm64,generic,fp16`, and on riscv64 `rv64gc` with its
   extensions; for Clang, this machine's host also tunes
-  for its processor, as in `x86_64,x86-64-v3,avxvnni,tune=native`. The setting
-  `MACHINE_CODE` names an x86-64 host's renderer `X86`, as `DEV=CPU:X86` does,
-  an arm64 host's `ARM64` and a riscv64 host's `RISCV64`.
+  for its processor, as in `x86_64,x86-64-v3,avxvnni,tune=native`. Under the
+  setting `MACHINE_CODE`, `Device.renderer` renders for a host's target that
+  names no renderer with its machine's: `X86`, as `DEV=CPU:X86` does, `ARM64` or
+  `RISCV64`. `X86` raises `Renderer.Uncomputable` on a processor below
+  x86-64-v3, so that `Rune.jit` evaluates the program.
 - **Reason:** (c). rig places values on devices, and a target read from the
   environment applies to every device of the process; a malformed `DEV`
   meant for another program failed every program linking tolk. A program
@@ -2775,9 +2777,8 @@ gate read a set; merged into D93.
 - **Pinned by:** `Tolk.Setting › environment › DEV is read by no setting: a
   program starts whatever it holds`;
   `Tolk_engine on another machine's host › another machine's host compiles for
-  its arch` and `› gives eager's bits`; `Tolk_engine › target › the host
-  compiles C for Clang at its arch, tuned for its own processor, …` and `› under
-  MACHINE_CODE a host's kernels are instructions, …`;
+  its arch` and `› gives eager's bits`; `Tolk_engine › target › the host's names
+  its arch, that Clang tunes for its own processor, …`;
   `Tolk.Compiler_cpu › half conversions`; `Tolk.Device › renderer › is each
   target's renderer or error as its golden states › renderers.golden` (each row
   renders for the target tinygrad's `DEV` gives the device) and `is made for the
@@ -10810,7 +10811,7 @@ D466.
 - **tolk:** `Compile.get_call_to_compile`'s `computable`.
 - **Differs:** a kernel with a node of a data type outside its renderer's
   `Decomp_dtype.computes`, in a launch's members too, raises
-  `Device.Uncomputable`, naming the type and the device, before any kernel
+  `Renderer.Uncomputable`, naming the type and the device, before any kernel
   of the schedule compiles. tinygrad compiles it, and the target's compiler
   fails on the source.
 - **Reason:** (b): `Rune.jit` declines and evaluates a program its devices

@@ -173,7 +173,7 @@ let runs_host_code d =
   ||
   match Tolk_engine.target d with
   | t -> t.device = "CPU"
-  | exception (Device.Uncomputable _ | Invalid_argument _) -> false
+  | exception (Renderer.Uncomputable _ | Invalid_argument _) -> false
 
 let target d =
   (* A GPU's compiler that does not compile fails its tests. *)
@@ -182,31 +182,21 @@ let target d =
   | Ok () | Error _ -> (
       match Tolk_engine.target d with
       | t -> t
-      | exception (Device.Uncomputable _ as e) ->
+      | exception (Renderer.Uncomputable _ as e) ->
           Windtrap.skip ~reason:(Printexc.to_string e) ())
 
 let renderer d =
   ignore (target d);
   Tolk_engine.renderer d
 
-(* The target the engine compiles C for, under MACHINE_CODE too: a target of
-   instructions names no system, and C compiled for none calls a Windows
-   library's functions, such as [frexp], by the wrong convention. *)
 let clang () =
   Clang.here "x86_64,x86-64";
-  let off = [ Setting.B (Setting.machine_code, false) ] in
-  Cstyle.clang (Setting.context off (fun () -> Tolk_engine.target Rig.host))
+  Cstyle.clang (Tolk_engine.target Rig.host)
 
 let instructions () =
-  let t = Tolk_engine.target Rig.host in
-  let renderer, make =
-    match Rig.instruction_set Rig.host with
-    | "arm64" -> ("ARM64", Arm64.renderer)
-    | "riscv64" -> ("RISCV64", Riscv64.renderer)
-    | _ -> ("X86", X86.renderer)
-  in
-  match make { t with renderer } with
-  | exception Invalid_argument reason -> Windtrap.skip ~reason ()
+  let on = [ Setting.B (Setting.machine_code, true) ] in
+  match Setting.context on (fun () -> Tolk_engine.renderer Rig.host) with
+  | exception Renderer.Uncomputable reason -> Windtrap.skip ~reason ()
   | r -> Renderer.with_isa (Allocation.checked (Option.get r.isa)) r
 
 let on ?vars d prg buffers =

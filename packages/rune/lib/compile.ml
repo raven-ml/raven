@@ -1048,12 +1048,13 @@ let raises cs ok failure =
     }
 
 (* [f ()], a call into tolk, declining where tolk finds a kernel its device
-   cannot compute ({!Tolk.Device.Uncomputable}), as on a host that rig links no
-   host code for: nothing compiled runs there, so the program evaluates. *)
+   cannot compute ({!Tolk.Renderer.Uncomputable}), as on a host that rig links
+   no host code for or whose processor lacks its kernels' instructions: nothing
+   compiled runs there, so the program evaluates. *)
 let tolk f =
   match f () with
   | v -> v
-  | exception Tolk.Device.Uncomputable { reason; _ } -> decline "%s" reason
+  | exception Tolk.Renderer.Uncomputable reason -> decline "%s" reason
 
 let check st cs env (type d e) (ok : (bool, _, d) Nx.t)
     (data : (d, e) Nx.Prim.data) (fail : int array -> e -> exn) =
@@ -1781,7 +1782,7 @@ let placed st env q x ys =
 let on_host rig =
   match Engine.target rig with
   | t -> String.equal t.device "CPU"
-  | exception Tolk.Device.Uncomputable _ -> true
+  | exception Tolk.Renderer.Uncomputable _ -> true
   | exception Invalid_argument _ -> false
 
 let issue st cs env (type r) base (op : r Nx.Prim.t) =
@@ -3481,7 +3482,7 @@ let search rigs ~parallel ~samples width k =
   let compiles r =
     match Engine.target r with
     | t -> t = target
-    | exception (Invalid_argument _ | Tolk.Device.Uncomputable _) -> false
+    | exception (Invalid_argument _ | Tolk.Renderer.Uncomputable _) -> false
   in
   let rig =
     match List.find_opt compiles rigs with
@@ -3921,15 +3922,14 @@ let targets forms =
   let number i (F f) =
     match Option.map Engine.target (device_of f.placement) with
     | Some t -> (
-        let key = (t.device, t.renderer, t.arch) in
-        match List.assoc_opt key !seen with
+        match List.assoc_opt t !seen with
         | Some n -> n
         | None ->
             let n = List.length !seen in
-            seen := (key, n) :: !seen;
+            seen := (t, n) :: !seen;
             n)
     | None -> -1 - i
-    | exception (Invalid_argument _ | Tolk.Device.Uncomputable _) -> -1 - i
+    | exception (Invalid_argument _ | Tolk.Renderer.Uncomputable _) -> -1 - i
   in
   Array.mapi number forms
 

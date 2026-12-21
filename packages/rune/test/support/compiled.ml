@@ -10,7 +10,7 @@ let runs_host_code d =
   ||
   match Tolk_engine.target d with
   | t -> t.Tolk.Helpers.Target.device = "CPU"
-  | exception (Tolk.Device.Uncomputable _ | Invalid_argument _) -> false
+  | exception (Tolk.Renderer.Uncomputable _ | Invalid_argument _) -> false
 
 let here ?(on = Rig.host) () =
   match Tolk_engine.compiles on with

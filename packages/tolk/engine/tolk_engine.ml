@@ -25,8 +25,10 @@ let vendor d =
    processor, and on arm64 its base architecture, Clang's [generic], with the
    features its arch names, which Clang names alike: "arm64+fp16" compiles as
    "arm64,generic,fp16", and on riscv64 rv64gc with its extensions, as
-   "riscv64,rv64gc,v,zba". This machine's host tunes for its own processor,
-   which allows no instruction its arch lacks. *)
+   "riscv64,rv64gc,v,zba". This machine's host also states what Clang alone
+   reads: a tuning for its own processor, which allows no instruction its arch
+   lacks, and Windows, whose libraries' functions follow a convention of their
+   own (rig's host code). *)
 let target d =
   let host_code = Rig.equal (Rig.host_of d) d || Rig.runs_on_host d in
   match vendor d with
@@ -41,7 +43,7 @@ let target d =
         strf "a kernel on %s, where rig links no host code for %s" (Rig.name d)
           isa
       in
-      raise (Device.Uncomputable { device = Rig.name d; reason })
+      raise (Renderer.Uncomputable reason)
   | None when Rig.computes d && host_code ->
       let host = Rig.host_of d in
       let here = Rig.equal host Rig.host in
@@ -54,31 +56,14 @@ let target d =
           | "riscv64" -> "rv64gc" :: List.tl named
           | _ -> "generic" :: List.tl named)
       in
-      let in_instructions =
-        match machine with
-        | _ when not (Setting.value Setting.machine_code) -> None
-        | "x86_64" -> Some "X86"
-        | "arm64" -> Some "ARM64"
-        | "riscv64" -> Some "RISCV64"
-        | _ -> None
-      in
-      let renderer, arch =
-        match in_instructions with
-        | Some renderer -> (renderer, machine ^ "," ^ cpu)
-        | None ->
-            let tune = if here then ",tune=native" else "" in
-            (* The functions of a Windows process's libraries follow a
-               convention of their own, which the object is compiled for (rig's
-               host code). *)
-            let system = if here && Sys.win32 then "-windows" else "" in
-            ("CLANG", machine ^ system ^ "," ^ cpu ^ tune)
-      in
-      { Helpers.Target.empty with device = "CPU"; renderer; arch }
+      let system = if here && Sys.win32 then "-windows" else "" in
+      let tune = if here then ",tune=native" else "" in
+      let arch = machine ^ system ^ "," ^ cpu ^ tune in
+      { Helpers.Target.empty with device = "CPU"; arch }
   | None ->
       invalid_arg (strf "Tolk_engine.target: %s runs no program" (Rig.name d))
 
-let renderer d =
-  match Device.renderer (target d) with Ok r -> r | Error why -> failwith why
+let renderer d = Device.renderer (target d)
 
 (* Each target's answer. A target's renderer, and so its compiler, is made once
    (Device), and Clang keeps what its runs told for the process, so an answer of
@@ -88,8 +73,7 @@ let compiled_lock = Mutex.create ()
 
 let compiles d =
   match renderer d with
-  | exception Device.Uncomputable { reason; _ } -> Error reason
-  | exception Failure why -> Error why
+  | exception (Renderer.Uncomputable why | Failure why) -> Error why
   | { isa = Some _; _ } -> Ok ()
   | r -> (
       let kept () = Hashtbl.find_opt compiled r.target in
@@ -1827,9 +1811,8 @@ let cores ~targets fn =
   List.filter_map
     (fun d ->
       match Device.renderer (targets d) with
-      | Ok ren -> Some (d, Heuristic.cores ren)
-      | Error _
-      | (exception (Invalid_argument _ | Failure _ | Device.Uncomputable _)) ->
+      | ren -> Some (d, Heuristic.cores ren)
+      | exception (Invalid_argument _ | Failure _ | Renderer.Uncomputable _) ->
           None)
     (devices_of fn)
 
@@ -1839,19 +1822,16 @@ let cores ~targets fn =
 let device_keys ~targets fn =
   let devices = devices_of fn in
   let one d =
-    let t = targets d in
-    match Device.renderer t with
-    | Error _ -> raise_notrace Exit
-    | Ok ren -> (
-        match Renderer.Compiler.cachekey ren.compiler with
-        | None -> raise_notrace Exit
-        | Some c ->
-            String.concat " "
-              [ d; ren.name; Helpers.Target.key t; c ])
+    let ren = Device.renderer (targets d) in
+    match Renderer.Compiler.cachekey ren.compiler with
+    | None -> raise_notrace Exit
+    | Some c ->
+        String.concat " " [ d; ren.name; Helpers.Target.key ren.target; c ]
   in
   match List.map one devices with
   | keys -> Some keys
-  | exception (Exit | Invalid_argument _ | Failure _ | Device.Uncomputable _) ->
+  | exception (Exit | Invalid_argument _ | Failure _ | Renderer.Uncomputable _)
+    ->
       None
 
 let kept ?beam () =

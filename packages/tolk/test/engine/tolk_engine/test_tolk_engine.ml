@@ -46,10 +46,6 @@ let compile ?(devices = devices) linear =
 
 let target = Testable.make ~pp:Helpers.Target.pp ~equal:( = )
 
-let host_target renderer arch fields =
-  let arch = String.concat "," (arch :: fields) in
-  Kernel_calls.target_of_string ("CPU:" ^ renderer ^ ":" ^ arch)
-
 (* The processor and the features that the host's arch names. *)
 let host_processor () =
   match String.split_on_char '+' (Rig.arch host) with
@@ -66,47 +62,28 @@ let asked env part =
   | Ok said -> said
   | Error err -> failf "the child failed: %s" err
 
-let target_under machine_code =
-  Setting.context
-    [ B (Setting.machine_code, machine_code) ]
-    (fun () -> Engine.target host)
-
 let targets =
   group "target"
     [
       test
-        "the host compiles C for Clang at its arch, tuned for its own \
-         processor, naming its system under Windows, whose functions follow \
-         a convention of their own" (fun () ->
+        "the host's names its arch, that Clang tunes for its own processor, \
+         and its system under Windows, whose functions follow a convention of \
+         their own, and no renderer" (fun () ->
           if not (Rig.Image.links host) then
             skip ~reason:"rig links no host code here" ();
           let system = if Sys.win32 then "-windows" else "" in
+          let machine = Rig.instruction_set host ^ system in
+          let fields = (machine :: host_processor ()) @ [ "tune=native" ] in
           equal target
-            (host_target "CLANG"
-               (Rig.instruction_set host ^ system)
-               (host_processor () @ [ "tune=native" ]))
-            (target_under false));
-      test
-        "under MACHINE_CODE a host's kernels are instructions, for its \
-         processor and features" (fun () ->
-          if not (Rig.Image.links host) then
-            skip ~reason:"rig links no host code here" ();
-          let renderer =
-            match Rig.instruction_set host with
-            | "x86_64" -> "X86"
-            | "arm64" -> "ARM64"
-            | "riscv64" -> "RISCV64"
-            | isa -> skip ~reason:("no renderer writes " ^ isa) ()
-          in
-          equal target
-            (host_target renderer (Rig.instruction_set host) (host_processor ()))
-            (target_under true));
+            (Kernel_calls.target_of_string ("CPU::" ^ String.concat "," fields))
+            (Engine.target host));
       test "where rig links no host code, the host runs no program" (fun () ->
           if Rig.Image.links host then
             skip ~reason:"rig links host code here" ();
           raises_match
             (function
-              | Device.Uncomputable { device; _ } -> device = Rig.name host
+              | Renderer.Uncomputable why ->
+                  String.includes ~affix:(Rig.name host) why
               | _ -> false)
             (fun () -> Engine.target host));
       test "a software device compiles as the host" (fun () ->
@@ -170,7 +147,7 @@ let axpy = lazy (compiled ())
    none. *)
 let kernel_compiles d =
   match Engine.renderer d with
-  | exception (Failure _ | Device.Uncomputable _) -> false
+  | exception (Failure _ | Renderer.Uncomputable _) -> false
   | r -> (
       match Codegen.compile (Codegen.linearize (kernel ()) r) r with
       | (_ : Ops.t) -> true

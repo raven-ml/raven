@@ -349,10 +349,8 @@ let instruction_kernels =
 
 let x86 =
   let rows =
-    match
-      X86.renderer { (Tolk_engine.target Rig.host) with renderer = "X86" }
-    with
-    | exception Invalid_argument _ -> []
+    match X86.renderer (Tolk_engine.target Rig.host) with
+    | exception Renderer.Uncomputable _ -> []
     | renderer ->
         List.map
           (fun kernel ->
@@ -733,11 +731,10 @@ let launch_instructions () =
       ~setup:(fun () -> in_instructions (fun () -> scheduled Rig.host (big ())))
       (fun run -> run ())
   in
-  let written () = Device.renderer (Tolk_engine.target Rig.host) in
+  let written () = Tolk_engine.renderer Rig.host in
   match in_instructions written with
-  | exception Device.Uncomputable _ -> []
-  | Error _ -> []
-  | Ok _ ->
+  | exception Renderer.Uncomputable _ -> []
+  | (_ : Renderer.t) ->
       List.map
         (fun (name, (n, width, k)) ->
           row name (fun () -> assembly "LAUNCH" ~n ~width ~k))

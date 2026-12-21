@@ -13,8 +13,13 @@ let on device = { Helpers.Target.empty with device }
 
 let every_device = [ "CPU"; "METAL"; "CUDA"; "NV"; "AMD" ]
 
-(* Each device's first renderer, as device.mli lists them. *)
-let own_renderer = function
+(* The renderer of a target that names none, as device.mli lists them. *)
+let own_renderer ~machine_code (t : Helpers.Target.t) =
+  let machine = List.hd (String.split_on_char ',' t.arch) in
+  match t.device with
+  | "CPU" when machine_code ->
+      List.assoc machine
+        [ ("x86_64", "X86"); ("arm64", "ARM64"); ("riscv64", "RISCV64") ]
   | "CPU" -> "CLANG"
   | "METAL" -> "METAL"
   | "CUDA" | "NV" -> "CUDA"
@@ -37,7 +42,19 @@ let renderer_w =
   Testable.make ~pp:pp_renderer ~equal:(fun (r0 : Renderer.t) r1 ->
       r0.name = r1.name && r0.target = r1.target)
 
-let renderer_or_error = result renderer_w string
+(* [Device.renderer t], its host's in instructions iff [machine_code], or the
+   exception that refuses [t]. *)
+let answer ?(machine_code = false) t =
+  let on = [ Setting.B (Setting.machine_code, machine_code) ] in
+  match Setting.context on (fun () -> Device.renderer t) with
+  | r -> Ok r
+  | exception ((Invalid_argument _ | Renderer.Uncomputable _) as e) -> Error e
+
+let exn =
+  let pp ppf e = Format.pp_print_string ppf (Printexc.to_string e) in
+  Testable.make ~pp ~equal:( = )
+
+let renderer_or_error = result renderer_w exn
 
 (* One renderer, made once: physical identity. *)
 let same = Testable.make ~pp:pp_renderer ~equal:( == )
@@ -68,16 +85,24 @@ let selected_as_golden cell =
   let expected =
     match cell "outcome" with
     | "ok" -> Ok (renderer_named (cell "renderer") target)
-    | "no renderer" -> Error (without_hint (cell "error"))
-    | "renderer fails" -> Error (message_of_renderer (cell "renderer") target)
+    | "no renderer" -> Error (Invalid_argument (without_hint (cell "error")))
+    | "renderer fails" ->
+        let message = message_of_renderer (cell "renderer") target in
+        Error (Invalid_argument message)
     | outcome -> failf "no outcome %s" outcome
   in
-  equal renderer_or_error expected (Device.renderer target)
+  equal renderer_or_error expected (answer target)
 
 (* Architectures each device's renderer takes, then one it refuses. *)
 let arches = function
   | "CPU" ->
-      [ "arm64,apple-m1"; "x86_64,x86-64"; "x86_64,x86-64-v3"; "sparc,v9" ]
+      [
+        "arm64,apple-m1";
+        "x86_64,x86-64";
+        "x86_64,x86-64-v3";
+        "riscv64,rv64gc,v";
+        "sparc,v9";
+      ]
   | "METAL" -> [ "Apple9"; "Apple6"; "AppleX" ]
   | "CUDA" | "NV" -> [ "sm_89"; "sm_75"; "sm_x" ]
   | _ -> [ "gfx1100"; "gfx942"; "gfx1201" ]
@@ -90,7 +115,7 @@ let gen_target =
     frequency
       [
         (3, constant "");
-        (3, constant (own_renderer device));
+        (3, constant (own_renderer ~machine_code:false (on device)));
         ( 1,
           of_list ~pp:Format.pp_print_string
             [ "CLANG"; "X86"; "ARM64"; "RISCV64"; "METAL"; "CUDA"; "HIP" ] );
@@ -106,13 +131,15 @@ let gen_placed_target =
      and+ indices = of_list ~pp:Format.pp_print_string [ ""; "0"; "1,2" ] in
      { t with interface; indices })
 
-let made_for (t : Helpers.Target.t) =
-  match Device.renderer t with
+let made_for ((t : Helpers.Target.t), machine_code) =
+  match answer ~machine_code t with
   | Error _ -> ()
   | Ok r ->
       cover "a target with an interface has a renderer" (t.interface <> "");
+      cover "a target that names no renderer has its machine's"
+        (machine_code && t.device = "CPU" && t.renderer = "");
       let name =
-        if t.renderer = "" then own_renderer t.device else t.renderer
+        if t.renderer = "" then own_renderer ~machine_code t else t.renderer
       in
       equal renderer_w (renderer_named name t) r
 
@@ -154,7 +181,7 @@ let missing_library () =
       missing (fun () ->
           raises (Failure why) (fun () -> Device.renderer target));
       setenv "COMGR_PATH" (Some (temp_file ()));
-      equal renderer_or_error (Ok (Cstyle.hip target)) (Device.renderer target)
+      equal renderer_w (Cstyle.hip target) (Device.renderer target)
 
 (* Calls for a few targets, so that some ask for one target twice. *)
 let gen_calls =
@@ -168,12 +195,9 @@ let rec pairs = function
   | [] -> []
   | x :: rest -> List.map (fun y -> (x, y)) rest @ pairs rest
 
-let answer t = Result.map (fun r -> (t, r)) (Device.renderer t)
-
 let one_renderer_per_target calls =
-  let pairs =
-    pairs (List.filter_map (fun t -> Result.to_option (answer t)) calls)
-  in
+  let made t = Option.map (fun r -> (t, r)) (Result.to_option (answer t)) in
+  let pairs = pairs (List.filter_map made calls) in
   cover "two calls for one target return renderers"
     (List.exists (fun ((t0, _), (t1, _)) -> t0 = t1) pairs);
   cover "calls for two targets return renderers"
@@ -195,7 +219,7 @@ let fresh =
       target =
         {
           (on "CPU") with
-          arch = "x86_64,x86-64";
+          arch = "x86_64,x86-64-v3";
           interface = "FRESH";
           indices = string_of_int (Atomic.fetch_and_add count 1);
         };
@@ -210,7 +234,7 @@ let ask f =
   let after = Atomic.fetch_and_add f.asking (-1) - 1 in
   (r, before > 0 || after > 0)
 
-let asked = pair renderer_or_error bool
+let asked = pair renderer_w bool
 let fresh_target = abstract "t"
 
 (* Of two renderers that two domains made for one target, the table keeps one,
@@ -221,10 +245,7 @@ let kept_by_the_table () = function
          processor, which a loaded or small machine does not give. On 14 loaded
          cores they overlap in 55-70% of cases. *)
       classify "two domains ask for one target concurrently" concurrently;
-      let r : Renderer.t = require_ok ~pp:Format.pp_print_string r in
-      equal same
-        (require_ok ~pp:Format.pp_print_string (Device.renderer r.target))
-        r
+      equal same (Device.renderer r.Renderer.target) r
   | Error e -> raise e
 
 let renderer =
@@ -238,9 +259,15 @@ let renderer =
         ];
       prop "is made for the target it is given"
         ~examples:
-          (List.map target_of_string
-             [ "PCI:1+AMD:HIP:gfx942"; "CPU:X86:x86_64,x86-64-v3" ])
-        gen_placed_target made_for;
+          [
+            (target_of_string "PCI:1+AMD:HIP:gfx942", false);
+            (target_of_string "CPU:X86:x86_64,x86-64-v3", false);
+            (target_of_string "CPU::x86_64,x86-64-v3", true);
+            (target_of_string "CPU::arm64,apple-m1", true);
+            (target_of_string "CPU::riscv64,rv64gc,v", true);
+          ]
+        Gen.(pair gen_placed_target bool)
+        made_for;
       cases "raises on a name that is no device, naming it"
         ~id:(Printf.sprintf "%S") refused (fun device ->
           raises_match
