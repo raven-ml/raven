@@ -426,11 +426,6 @@ let stop_mastering m bus =
     end
   end
 
-(* Detach decides before it writes anything whether the function will be
-   takeable once unbound and enabled, alone if it removes the device's other
-   functions: one it could not take then could not be reset to go back to its
-   driver. A detach that keeps them refuses a function that has any and that
-   Linux resets through its bus, naming each with its driver. *)
 (* Behind an IOMMU that translates, a process takes a function through VFIO,
    which takes its IOMMU group whole. Detach binds the function to vfio-pci
    itself, and with [remove] the other functions of its device, which a GPU's
@@ -462,6 +457,11 @@ let vfio_refusal m bus ~remove =
     | [] -> None
     | held -> Some (group_held (Option.get (group m bus)) bus held)
 
+(* Detach decides before it writes anything whether the function will be
+   takeable once unbound and enabled, alone if it removes the device's other
+   functions: one it could not take then could not be reset to go back to its
+   driver. A detach that keeps them refuses a function that has any and that
+   Linux resets through its bus, naming each with its driver. *)
 let keep_off { files = m; bus; _ } ~remove =
   let s = state m bus in
   if s.iommu = Translating then begin

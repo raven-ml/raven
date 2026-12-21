@@ -13,14 +13,8 @@ type t
 
 val v : ?kernel:(string -> string -> unit) -> string -> t
 (** [v root] is the machine whose files are under the directory [root]: [/] for
-    this machine, a fixture's directory in tests. [kernel file s] is called
-    at each write of [s] to an attribute [file] of a driver, the bus or a
-    function other than its [config], once [file] is open and before [s] is
-    written, to act on it as Linux does inside the write: a fixture's kernel.
-    It may raise [Unix.Unix_error] as Linux's refusal of the write, and [s]
-    is then not written. The open truncated [file], so a fixture's kernel
-    that refuses restores [file] itself. It defaults to doing nothing, as for
-    this machine, whose kernel acts itself. *)
+    this machine, a fixture's directory in tests. [kernel] acts on its writes as
+    {!Machine.at} states. *)
 
 (** {1:locks Locks}
 
@@ -211,10 +205,7 @@ val distance : route -> route -> distance
 (** {1:open Open devices} *)
 
 val device_number : major:int -> minor:int -> int option
-(** [device_number ~major ~minor] is the number [Unix.stat] gives the device a
-    [dev] file under [/sys] names ["MAJOR:MINOR"], in Linux's layout. It is
-    [None] unless [0 <= major < 2]{^ [31]} and [0 <= minor < 2]{^ [32]}, the
-    numbers an int holds. *)
+(** [device_number ~major ~minor] is as {!Machine.device_number} states. *)
 
 val held : t -> string -> string list -> string option
 (** [held m bus nodes] is the file of a character device that this process

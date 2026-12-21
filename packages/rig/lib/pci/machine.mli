@@ -126,31 +126,10 @@ val distance : t -> string -> string -> distance option
 
     {!Function} refuses misuse before it calls an operation, and counts the
     windows and pins of each function. An operation is called only with
-    arguments {!Function} accepts. The size of [alloc_dma] is rounded up to
-    {!val-page}, and its [va] lies inside a range {!val-reserve} reserved. A
-    pin's range starts on a page. Once {!Function.release} has begun on a
-    function, no use of it ({!Function}) starts, and the uses running finish
-    before the give-back's own [config], [set_config] and [release]. The
-    release, the last use, a use refused after the release or
-    {!Function.finish_releases} makes them, never two at once. No [free_dma],
-    [unpin] or [unmap] follows the release's start but a use's, a
-    [free_dma] or [unpin] of a function kept taken for another function
-    ({!Memory.bus}) once its bus mastering is off, or a [free_dma] between a
-    [release ~keep:true] that answered [true] and the [release ~keep:false]
-    after it, never at once with either: the take's [release] gives back what
-    the take holds. A [release ~keep:true] is made for a function {!Driver}
-    opened while its {!Memory} has regions out ({!Driver.stop}), and its
-    [release ~keep:false] once none is. An exception, such as an
-    asynchronous one, may end [release] part-way, and {!Function} then calls
-    it again. Every pin and unpin of a live function is passed on, so a
-    transport counts them too.
-
-    A use's operations run inside a lock of the calling thread
-    ({{!Rig_pci.errors}errors}), as the give-back's do: [alloc_dma], [pin],
-    [free_dma] and [unpin] but those above, the [config] of a wait's bound, and
-    those of a request of {!Memory} that writes a GPU's tables. Each must call
-    nothing of rig's or of a driver's, and must return on the thread that
-    called it. *)
+    arguments {!Function} accepts. The operations of a use of a function
+    ({!Function}) and of its give-back run inside a lock of the calling thread
+    ({{!Rig_pci.errors}errors}). Each must call nothing of rig's or of a
+    driver's, and must return on the thread that called it. *)
 
 (** The type for how a function reaches system memory. *)
 type addressing = Ops.addressing =
@@ -195,10 +174,13 @@ type fn = Ops.fn = {
     ((Window.t * (int * int) list) option, string) result;
       (** {!Function.alloc_dma}, whose runs end at or below [below] where the
           machine chooses their addresses, as behind an IOMMU
-          ({!Function.set_dma_bits}). *)
+          ({!Function.set_dma_bits}). Its size is a multiple of {!val-page}, and
+          its [va] lies inside a range {!val-reserve} reserved. *)
   free_dma : Window.t -> unit;  (** {!Function.free_dma}. *)
   pin : below:int -> int -> int -> ((int * int) list option, string) result;
-      (** {!Function.pin}, as [alloc_dma] places its runs. *)
+      (** {!Function.pin}, as [alloc_dma] places its runs, of a range that
+          starts on a page. Every pin and unpin of a live function is passed on,
+          so a transport counts them too. *)
   unpin : int -> int -> unit;  (** {!Function.unpin}. *)
   release : keep:bool -> bool;
       (** {!Function.release}, which turns the function's bus mastering off:
@@ -207,15 +189,28 @@ type fn = Ops.fn = {
           mastering off. With [~keep:false] it gives back everything the take
           holds: its windows, and, once its bus mastering reads off, its DMA
           memory and pins, those an exception kept {!Function} from recording
-          included. With [~keep:true] it gives back all of that but the
-          memory [alloc_dma] gave, which stays the process's, mapped and
-          counted, for the [free_dma]s after it and a [release ~keep:false]
-          after those. It must raise only where an exception cuts it. Called
-          again after an exception ended it part-way, or with [~keep:false]
-          after [~keep:true], it must give back what it had not, nothing
-          twice, and nothing a later take of the function holds. *)
+          included. With [~keep:true] it gives back all of that but the memory
+          [alloc_dma] gave, which stays the process's, mapped and counted, for
+          the [free_dma]s after it and a [release ~keep:false] after those. A
+          [release ~keep:true] is made for a function {!Driver.stop} released
+          while its {!Memory} has regions out, and the [release ~keep:false]
+          once none is. It must raise only where an exception, such as an
+          asynchronous one, cuts it, and {!Function} then calls it again. Called
+          again so, or with [~keep:false] after [~keep:true], it must give back
+          what it had not, nothing twice, and nothing a later take of the
+          function holds. *)
 }
-(** The type for the operations on a function that a transport took. *)
+(** The type for the operations on a function that a transport took.
+
+    Once {!Function.release} has begun on a function, no use of it starts, and
+    the uses running finish before the give-back's [config], [set_config] and
+    [release]. The release, the last use, a use refused after the release or
+    {!Function.finish_releases} makes these, never two at once. After the
+    release's start, [free_dma], [unpin] and [unmap] come only from a use, from
+    a function kept taken for another function ({!Memory.bus}) once its bus
+    mastering is off ([free_dma] and [unpin]), or between a [release ~keep:true]
+    that answered [true] and the [release ~keep:false] after it ([free_dma]),
+    never at once with either. *)
 
 type ops = Ops.ops = {
   transport : Window.transport;

@@ -558,10 +558,9 @@ let config_offset t =
   in
   offset
 
-(* [left] is recorded as [leave] returns, and the bug it reports raised
-   after. *)
 (* [t] gives back its maps first, each pair as one step, so that a close an
-   exception ended gives back the rest when called again. *)
+   exception ended gives back the rest when called again. [left] is recorded as
+   [leave] returns, and the bug it reports raised after. *)
 let close t =
   Lock.protect t.c.mutex (fun () ->
       t.released <- true;

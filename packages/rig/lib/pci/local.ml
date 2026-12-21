@@ -209,12 +209,11 @@ let masters c = c land bus_master <> 0 && c <> 0xffff
    leaves it on, and its memory then stays, which leaks safely. *)
 let stopped t = not (masters (config t command 2))
 
-(* What a physical take restores of the command register if it fails after
-   it turned INTx off: [was], the register as the take found it, written
-   through [fd], whose configuration space starts at [at]; nothing while
-   [was] is empty. Made before the take opens
-   anything, and filled before the write, so that the take's handler restores
-   it with nothing allocated. *)
+(* What a physical take restores of the command register if it fails after it
+   turned INTx off: [was], the register as the take found it, written through
+   [fd], whose configuration space starts at [at]; nothing while [was] is empty.
+   Made before the take opens anything, and filled before the write, so that the
+   take's handler restores it with nothing allocated. *)
 type undo = {
   mutable fd : Unix.file_descr;
   mutable at : int;
