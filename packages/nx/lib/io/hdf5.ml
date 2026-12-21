@@ -298,7 +298,12 @@ let link_info = 0x02
 let link_kind = 0x06
 
 (* Where a link leads: an object header, or a soft link's path. *)
-type target = Hard of int | Soft of string
+type target = Hard of int | Soft of soft
+
+(* A soft link's path, and the object header it leads to from the link's group,
+   once a walk has followed it. *)
+and soft = { value : string; mutable leads : leads }
+and leads = Unread | Nowhere | To of int
 
 (* The local heap at [at]'s data segment. *)
 let heap r at =
@@ -378,7 +383,12 @@ let symbols r m =
         (* Cache type 2 is a soft link, whose path is in the heap at the
            offset the scratch pad's first 4 bytes hold. *)
         if u32 s (e + (2 * f.offsets)) = 2 then
-          (n, Soft (name h (u32 s (e + (2 * f.offsets) + 8))))
+          ( n,
+            Soft
+              {
+                value = name h (u32 s (e + (2 * f.offsets) + 8));
+                leads = Unread;
+              } )
         else (n, Hard (defined f s (e + f.offsets) "a link's object header")))
   in
   let rec tree at ~level =
@@ -430,7 +440,7 @@ let link f path s =
       need s i 2 "a link message";
       let len = u16 s i in
       need s (i + 2) len "a link message";
-      (n, Soft (String.sub s (i + 2) len))
+      (n, Soft { value = String.sub s (i + 2) len; leads = Unread })
   | 64 ->
       Fail.malformedf "%s: an external link, to an object of another file" at
   | k -> Fail.malformedf "%s: a link of type %d" at k
@@ -516,26 +526,40 @@ let objects r =
         Hashtbl.replace memo at o;
         o
   in
-  (* The object [value] names from the group at [base], if any. [follows] holds
-     the soft links followed, so a cycle of them names none. *)
-  let rec resolve path ~base ~follows value =
-    let rec down at = function
-      | [] -> Some at
-      | n :: rest -> (
+  (* The object the soft link [link] of the group at [base] leads to, if any.
+     Each is followed once: a path may name a link twice, whose path names
+     another twice, and so on. A link still being followed leads nowhere, so a
+     cycle does; so does one whose bytes a partial file lacks, which fails the
+     walk. *)
+  let resolve path ~base link =
+    (* [down at names within] goes down [names] from the object at [at], then on
+       [within], the links being followed, innermost first, each with the names
+       after it. *)
+    let rec down at names within =
+      match (names, within) with
+      | [], [] -> Some at
+      | [], (link, rest) :: within ->
+          link.leads <- To at;
+          down at rest within
+      | n :: rest, _ -> (
           match read path at with
           | _, (Dataset | Other) -> None
           | _, Group links -> (
               match List.assoc_opt n links with
               | None -> None
-              | Some (Hard a) -> down a rest
-              | Some (Soft _) when List.mem (at, n) follows -> None
-              | Some (Soft v) ->
-                  Option.bind
-                    (resolve path ~base:at ~follows:((at, n) :: follows) v)
-                    (fun a -> down a rest)))
+              | Some (Hard a) -> down a rest within
+              | Some (Soft link) -> enter link ~base:at rest within))
+    and enter link ~base rest within =
+      match link.leads with
+      | Nowhere -> None
+      | To at -> down at rest within
+      | Unread ->
+          link.leads <- Nowhere;
+          let absolute = String.starts_with ~prefix:"/" link.value in
+          let from = if absolute then root else base in
+          down from (names link.value) ((link, rest) :: within)
     in
-    let absolute = String.starts_with ~prefix:"/" value in
-    down (if absolute then root else base) (names value)
+    enter link ~base [] []
   in
   let seen = Hashtbl.create 64 in
   (* The object header the link [target] of the group at [base] leads to, unless
@@ -545,7 +569,7 @@ let objects r =
     let at =
       match target with
       | Hard a -> Some a
-      | Soft v -> resolve path ~base ~follows:[] v
+      | Soft link -> resolve path ~base link
     in
     match at with
     | Some at when not (Hashtbl.mem seen at) ->

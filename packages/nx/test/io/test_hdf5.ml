@@ -1842,6 +1842,32 @@ let loads =
                  || String.starts_with ~prefix:"/soft" p
                  || String.starts_with ~prefix:"/g/h/back" p)
                paths));
+      (* FMT3, IV.A.2.g: a link message of version 1 that states its type, 0 a
+         hard link and 1 a soft one. The links l0 to l64 all lead to the root,
+         by paths that name 2^64 links in all. *)
+      test "soft links whose paths name others twice are each followed once"
+        (fun () ->
+          let link kind name target =
+            let n = String.length name in
+            (0x06, "\001\008" ^ kind ^ le_bytes 1 n ^ name ^ target)
+          in
+          let soft name path =
+            link "\001" name (le_bytes 2 (String.length path) ^ path)
+          in
+          let twice k =
+            soft (Printf.sprintf "l%d" (k + 1)) (Printf.sprintf "l%d/l%d" k k)
+          in
+          let messages =
+            link_info
+            :: link "\000" "self" (le_bytes 8 hdf5_root)
+            :: soft "l0" "self" :: List.init 64 twice
+          in
+          let path = Io_support.file (hdf5_file messages) in
+          let gs, ds =
+            Nx_io_unix.load path Nx_io.Hdf5.decode |> Result.error_to_failure
+          in
+          equal (list string) ~msg:"groups" [ "/" ] (List.map H.Group.path gs);
+          equal (list string) ~msg:"datasets" [] (List.map H.path ds));
       cases "files refused at load, naming the structure" ~id:fst
         [
           ("hdf5_latest.h5", "superblock version 3; read are 0 and 1");
