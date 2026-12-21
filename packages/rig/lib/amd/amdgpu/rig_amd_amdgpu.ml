@@ -973,14 +973,18 @@ let let_go d =
       quietly (fun () -> free_ctx g.drm ctx)
   | Some _ | None -> ()
 
+(* Uncounts a device of [g] that [admit] counted. Under [opening]. *)
+let leave g ~measures =
+  g.devices <- g.devices - 1;
+  if measures then g.measuring <- false
+
 (* Event ids are the process's: one destroyed twice may already name another
    device's event, which the second destroy would take from it. *)
 let drop_event d =
   if d.event_held then begin
     d.event_held <- false;
     Amd.Lock.protect opening (fun () ->
-        d.gpu.devices <- d.gpu.devices - 1;
-        if d.measures then d.gpu.measuring <- false;
+        leave d.gpu ~measures:d.measures;
         let_go d);
     quietly (fun () -> kfd_destroy_event d.fd d.event)
   end
@@ -1405,7 +1409,6 @@ let admit g ~measures =
 
 let open_ ?measure ~root ~word i =
   Amd.Lock.guarded "Rig_amd_amdgpu.gpu" @@ fun () ->
-  if i < 0 then invalid_argf "Rig_amd_amdgpu.gpu: GPU %d is negative" i;
   let* gpus =
     Result.map_error
       (fun why -> "reading the machine's GPUs: " ^ why)
@@ -1435,8 +1438,7 @@ let open_ ?measure ~root ~word i =
               match make_event fd g with
               | event -> Ok (fd, g, event)
               | exception Amd.Fault why ->
-                  g.devices <- g.devices - 1;
-                  if Option.is_some measure then g.measuring <- false;
+                  leave g ~measures:(Option.is_some measure);
                   Error why))
     in
     let d =

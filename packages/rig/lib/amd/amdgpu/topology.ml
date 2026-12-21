@@ -55,14 +55,6 @@ let properties file =
 
 (* PCI functions *)
 
-(* The integer in a function's file [path], as Linux writes [vendor] and
-   [class]: ["0x1002\n"]; [None] if the file cannot be read. *)
-let id path =
-  match In_channel.with_open_bin path In_channel.input_line with
-  | Some line -> int_of_string_opt (String.trim line)
-  | None -> None
-  | exception Sys_error _ -> None
-
 (* A bus address "dddd:bb:dd.f" as integers, for sorting: a domain may have more
    than four digits. *)
 let key bus =
@@ -80,7 +72,9 @@ let key bus =
 let gpus root =
   let devices = root // "sys/bus/pci/devices" in
   let gpu bus =
-    match (id (devices // bus // "vendor"), id (devices // bus // "class")) with
+    match
+      (int (devices // bus // "vendor"), int (devices // bus // "class"))
+    with
     | Some vendor, Some class_ -> Rig_amd.is_gpu ~vendor ~class_
     | _ -> false
   in
