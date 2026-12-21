@@ -611,6 +611,25 @@ let lifetime =
       equal bool ~msg:"once deregistered" true (Atomic.get freed);
       M.close nic)
 
+(* The NIC's file stays open when the program drops the NIC without closing it,
+   so peers may still write its regions. The test keeps the path, to close the
+   file once done. *)
+let dropped =
+  test "a registered bigarray outlives a NIC dropped open" (fun () ->
+      let name = Rig_mlx5_support.nic_name () in
+      let p = require_ok (Rig_mlx5.path name) in
+      let freed = Atomic.make false in
+      let[@inline never] drop () =
+        let nic = require_ok (M.make p) in
+        let b = memory 64 in
+        Gc.finalise (fun _ -> Atomic.set freed true) b;
+        ignore (register nic Remote In_order b : M.Region.t)
+      in
+      drop ();
+      Gc.full_major ();
+      equal bool ~msg:"once the NIC is dropped" false (Atomic.get freed);
+      p.close ())
+
 (* The kernel's object stays when its destroy is refused, which this path does
    by keeping its queue pairs and regions: the object is gone here all the same,
    a second destroy answers as the first, a queue pair's entries keep their
@@ -700,6 +719,7 @@ let () =
          refusals;
          bounds;
          lifetime;
+         dropped;
          kept;
          events;
          interrupted;

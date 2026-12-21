@@ -128,12 +128,11 @@ type t = {
   gid : int option; (* the index of the RoCE v2 identifier queue pairs use *)
   address : address; (* the port's, as peers name it *)
   random : Random.State.t;
-  lock : Mutex.t; (* guards [cqs], [qps], [kept], [tags], [random], [held] *)
+  lock : Mutex.t; (* guards [cqs], [qps], [tags], [random], [held] *)
   closed : bool Atomic.t;
   mutable tags : int;
   mutable cqs : (int * cq) list; (* by tag *)
   mutable qps : (int * qp) list; (* by tag *)
-  mutable kept : (region * A.buffer) list; (* host regions' memory *)
 }
 
 and region = {
@@ -261,6 +260,15 @@ let guarded fn f =
 let alive fn nic =
   if Atomic.get nic.closed then
     invalid_arg (strf "Rig_mlx5.%s: %s is closed" fn nic.path.name)
+
+(* The memory of the host regions of every open NIC, reached from here so that a
+   NIC the program drops without closing it keeps its memory too: the kernel
+   still has it registered, and peers may write it. *)
+let kept : (region * A.buffer) list Atomic.t = Atomic.make []
+
+let rec keep change =
+  let l = Atomic.get kept in
+  if not (Atomic.compare_and_set kept l (change l)) then keep change
 
 let tag nic =
   with_lock nic (fun () ->
@@ -407,7 +415,6 @@ let make p =
           tags = 0;
           cqs = [];
           qps = [];
-          kept = [];
         }
   in
   match attempt () with
@@ -426,7 +433,7 @@ let close nic =
     let cqs, qps = with_lock nic (fun () -> (nic.cqs, nic.qps)) in
     List.iter (fun (_, q) -> free_ring q.q_ring) qps;
     List.iter (fun (_, c) -> free_ring c.c_ring) cqs;
-    with_lock nic (fun () -> nic.kept <- [])
+    keep (List.filter (fun (r, _) -> r.nic != nic))
   end
 
 (* Opening, through Linux's RDMA subsystem *)
@@ -500,9 +507,7 @@ module Region = struct
         gone = None;
       }
     in
-    (match m with
-    | Host b -> with_lock nic (fun () -> nic.kept <- (r, b) :: nic.kept)
-    | Dmabuf _ -> ());
+    (match m with Host b -> keep (List.cons (r, b)) | Dmabuf _ -> ());
     Ok r
 
   (* A region the kernel keeps registered keeps its bigarray: the NIC may still
@@ -518,9 +523,7 @@ module Region = struct
         let answer = r.nic.path.destroy `Region r.handle in
         r.gone <- Some answer;
         (* The kernel may already have reused the handle for another region. *)
-        if Result.is_ok answer then
-          with_lock r.nic (fun () ->
-              r.nic.kept <- List.remove_assq r r.nic.kept);
+        if Result.is_ok answer then keep (List.remove_assq r);
         answer
 
   let check fn r at n =

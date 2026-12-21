@@ -195,10 +195,10 @@ module Region : sig
   (** The type for memory to register. *)
   type memory =
     | Host of Rig_mlx5_abi.buffer
-        (** The bytes of a bigarray, whose pages stay resident while
-            registered. The NIC keeps the bigarray reachable until a
-            {!val-deregister} of the region returns [Ok ()] or the NIC
-            closes. *)
+        (** The bytes of a bigarray, whose pages stay resident while registered.
+            The library keeps the bigarray reachable until a {!val-deregister}
+            of the region returns [Ok ()] or the NIC closes, even once the
+            program drops the NIC. *)
     | Dmabuf of { fd : int; offset : int; bytes : int }
         (** [bytes] bytes at [offset] in the dma-buf [fd], a device's memory a
             driver exported. The kernel keeps the dma-buf while it is
