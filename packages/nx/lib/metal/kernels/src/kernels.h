@@ -3606,6 +3606,9 @@ enum {
   NX_ATT_SHARED_4_128 = NX_ATT_SHARED_OF(4, 128),
   NX_ATT_SHARED_2_64 = NX_ATT_SHARED_OF(2, 64),
   NX_ATT_SHARED_2_128 = NX_ATT_SHARED_OF(2, 128),
+  /* Past them, where the launch drops weights: each row's kept keys of the
+     block, as its visible ones. */
+  NX_ATT_KEPT = NX_ATT_ROWS * 8,
 };
 
 /* A call's flags: its keys are paged; it has lengths; output 0 reads
@@ -3614,7 +3617,7 @@ enum {
    each pair's score into [scores] and nothing else; [o] is float32; q's,
    k's or v's rows load 4 elements a vector; a block's keys of k and of v
    lie less than 2^31 elements from its first key's, where dense, and a
-   row's elements less than 2^31 from its first. */
+   row's elements less than 2^31 from its first; output 2 reads [keep]. */
 enum {
   NX_ATT_PAGED = 1,
   NX_ATT_LENGTHS = 2,
@@ -3632,6 +3635,7 @@ enum {
   NX_ATT_NARROW = 8192,
   NX_ATT_STARTS = 16384,
   NX_ATT_BY_ROW = 32768,
+  NX_ATT_KEEP = 65536,
 };
 
 /* The arrays a lead index addresses, in the lead table's order. */
@@ -3647,13 +3651,14 @@ enum {
   NX_ATT_LROW,
   NX_ATT_LMASK,
   NX_ATT_LX,
+  NX_ATT_LKEEP,
   NX_ATT_LEAD_ARRAYS,
 };
 
 /* An attention's parameters. Buffers, each at its layout's offset: q, k
    and v (dense, or the pools), o, lse, lengths, starts, the table, its rows, the
-   mask's bools, x's float32, the scores stored, and the lead table: [leads]
-   extents, their divisors (Fft.divisor), then for each array above its
+   mask's bools, x's float32, the scores stored, the keep's bools, and the
+   lead table: [leads] extents, their divisors (Fft.divisor), then for each array above its
    element steps along each lead axis. Then the flags, the scale's float32 bits, dk, dv, tq, tk, hq,
    hk, the heads and the rows of each head a unit holds, the page's slots
    (0 for dense keys) and the pools' pages, the lead axes and their
@@ -3665,8 +3670,8 @@ enum {
    key head, a key (a slot), a dimension and a page; o's along a head, a row and a column;
    lse's along a head and a row; the table's along its entries, then its
    rows' step and count where read through rows; the
-   mask's and x's along a head, a row and a key. The scores stored are
-   C-contiguous over [lead…; hq; tq; tk]. */
+   mask's, x's and the keep's along a head, a row and a key. The scores
+   stored are C-contiguous over [lead…; hq; tq; tk]. */
 enum {
   NX_ATT_Q,
   NX_ATT_K,
@@ -3680,6 +3685,7 @@ enum {
   NX_ATT_MASK_BUF,
   NX_ATT_X_BUF,
   NX_ATT_SCORES_BUF,
+  NX_ATT_KEEP_BUF,
   NX_ATT_LEAD,
   NX_ATT_FLAGS,
   NX_ATT_SCALE,
@@ -3729,6 +3735,9 @@ enum {
   NX_ATT_X_H,
   NX_ATT_X_T,
   NX_ATT_X_K,
+  NX_ATT_KEEP_H,
+  NX_ATT_KEEP_T,
+  NX_ATT_KEEP_K,
   NX_ATT_WORDS,
 };
 

@@ -5,11 +5,6 @@
 
 (** Attention's plans (nx_metal.mli's Attention). *)
 
-val keeps_all : Nx_kernel.Prog.t -> bool
-(** [keeps_all p] is [true] where [p]'s output 2 is the constant [true], so that
-    every visible pair is kept. A launch reads only outputs 0 and 1: nx.metal
-    declines a program of any other output 2. *)
-
 val bound_offsets : int -> unit
 (** [bound_offsets n] is nx_metal.mli's [bound_offsets]. *)
 

@@ -44,9 +44,11 @@
    change only a zero's sign, which o = a / l + 0 removes. Where a staged
    value is a NaN or an infinity, the columns staged with it take their
    products one by one over the visible pairs, in increasing key, so a
-   value hidden from a row never reaches it.
+   value hidden from a row never reaches it. A visible pair that output 2
+   drops counts in its row's greatest and sum; its weight is then +0, and
+   it is left out of those products one by one.
 
-   A full block, 64 dense keys in range without pages or a mask,
+   A full block, 64 dense keys in range without pages, a mask or a keep,
    shows every live row each of its pairs. No pair is hidden, so its
    values take the matrix units whatever they hold, and its scores take
    the general body's tests only where one is a NaN or an infinity. */
@@ -71,6 +73,7 @@ struct attention_words {
   device const uchar *mask;
   device const float *x;
   device float *scores;
+  device const uchar *keep;
   constant long *lead;
   ulong flags;
   ulong scale;
@@ -103,6 +106,7 @@ struct attention_words {
   long tab_p, tab_r, tab_rows;
   long mask_h, mask_t, mask_k;
   long x_h, x_t, x_k;
+  long keep_h, keep_t, keep_k;
 };
 
 NX_FIELD(attention_words, q, NX_ATT_Q);
@@ -117,6 +121,7 @@ NX_FIELD(attention_words, rows, NX_ATT_ROWS_BUF);
 NX_FIELD(attention_words, mask, NX_ATT_MASK_BUF);
 NX_FIELD(attention_words, x, NX_ATT_X_BUF);
 NX_FIELD(attention_words, scores, NX_ATT_SCORES_BUF);
+NX_FIELD(attention_words, keep, NX_ATT_KEEP_BUF);
 NX_FIELD(attention_words, lead, NX_ATT_LEAD);
 NX_FIELD(attention_words, flags, NX_ATT_FLAGS);
 NX_FIELD(attention_words, scale, NX_ATT_SCALE);
@@ -154,6 +159,8 @@ NX_FIELD(attention_words, tab_rows, NX_ATT_TAB_ROWS);
 NX_FIELD(attention_words, mask_h, NX_ATT_MASK_H);
 NX_FIELD(attention_words, x_h, NX_ATT_X_H);
 NX_FIELD(attention_words, x_k, NX_ATT_X_K);
+NX_FIELD(attention_words, keep_h, NX_ATT_KEEP_H);
+NX_FIELD(attention_words, keep_k, NX_ATT_KEEP_K);
 NX_SIZE(attention_words, NX_ATT_WORDS);
 
 /* Elements of q, k, v and o by their dtype: [T] their stored bits, which
@@ -225,6 +232,12 @@ static inline ushort frag_lane(uint r, uint c) {
    of [hi] else. With [f] and [e] constant, a constant shift of 32 bits. */
 static inline bool att_pair(uint lo, uint hi, int f, int e) {
   return (((f < 4 ? lo : hi) >> ((f % 4) * 8 + e)) & 1) != 0;
+}
+
+/* Row [i]'s 64 key bits from its quarters. */
+static inline ulong att_bits(threadgroup const ushort *q, uint i) {
+  return ulong(q[i * 4]) | (ulong(q[i * 4 + 1]) << 16) |
+         (ulong(q[i * 4 + 2]) << 32) | (ulong(q[i * 4 + 3]) << 48);
 }
 
 /* A unit's row [i]: its head and query row, where it has one. */
@@ -441,12 +454,15 @@ static void attention_tile(constant attention_words &w,
   threadgroup long *qrow = (threadgroup long *)(mem + NX_ATT_AT_QROW);
   threadgroup T *qs = (threadgroup T *)(mem + NX_ATT_AT_Q);
   threadgroup T *st = (threadgroup T *)(mem + NX_ATT_AT_STAGE(SZ, CW));
+  threadgroup ushort *kept16 =
+      (threadgroup ushort *)(mem + NX_ATT_SHARED_OF(SZ, CW));
 
   const ulong flags = w.flags;
   const bool paged = (flags & NX_ATT_PAGED) != 0;
   const bool qvec = (flags & NX_ATT_QVEC) != 0;
   const bool kvec = (flags & NX_ATT_KVEC) != 0;
   const bool vvec = (flags & NX_ATT_VVEC) != 0;
+  const bool drops = (flags & NX_ATT_KEEP) != 0;
   const float scale = as_type<float>(uint(w.scale));
   device const T *qp = (device const T *)w.q;
   device const T *kp = (device const T *)w.k;
@@ -507,6 +523,8 @@ static void attention_tile(constant attention_words &w,
   const att_row vrow = unit_row(w, vr, h0, nh, i0, nt);
   const long mrow =
       off[NX_ATT_LMASK] + vrow.head * w.mask_h + vrow.row * w.mask_t;
+  const long krow =
+      off[NX_ATT_LKEEP] + vrow.head * w.keep_h + vrow.row * w.keep_t;
 
   /* q's rows: each one's offset and whether it is one. */
   if (tid < NX_ATT_ROWS) {
@@ -541,15 +559,17 @@ static void attention_tile(constant attention_words &w,
     /* A full block's keys are every bit: a shift by 64 is undefined, and
        select would compute it. */
     const ulong keys = nk < NX_ATT_BLOCK ? (1ul << nk) - 1 : ~0ul;
-    ulong mine = me.live ? keys : 0ul;
+    ulong mine = me.live ? keys : 0ul, kept = 0ul;
 
     /* Only the first block can have keys below the start. Give it
-       the same presence pass as pages and masks. */
-    const bool plain = kb >= start && !(flags & (NX_ATT_PAGED | NX_ATT_MASK));
+       the same presence pass as pages, masks and keeps. */
+    const bool plain =
+        kb >= start && !(flags & (NX_ATT_PAGED | NX_ATT_MASK | NX_ATT_KEEP));
     const bool full = plain && kb + NX_ATT_BLOCK <= len;
 
     /* Else each key's presence and the offsets of its k and v rows; then
-       each row's visible keys, a quarter of a row a thread. */
+       each row's visible keys, and the kept ones among them, a quarter of a
+       row a thread. */
     if (!plain) {
       if (tid < NX_ATT_BLOCK) {
         bool here = kb + long(tid) >= start && long(tid) < nk;
@@ -576,15 +596,18 @@ static void attention_tile(constant attention_words &w,
       }
       threadgroup_barrier(metal::mem_flags::mem_threadgroup);
       {
-        uint bits = 0;
+        uint bits = 0, keeps = 0;
         for (uint j = 0; j < 16; j++) {
           const long key = kb + long(q4 + j);
           bool vis = vrow.live && seen[q4 + j] != 0;
           if (vis && (flags & NX_ATT_MASK))
             vis = w.mask[mrow + key * w.mask_k] != 0;
           bits |= uint(vis) << j;
+          if (vis && drops)
+            keeps |= uint(w.keep[krow + key * w.keep_k] != 0) << j;
         }
         vis16[vr * 4 + tid % 4] = ushort(bits);
+        if (drops) kept16[vr * 4 + tid % 4] = ushort(keeps);
       }
       threadgroup_barrier(metal::mem_flags::mem_threadgroup);
 
@@ -593,9 +616,8 @@ static void attention_tile(constant attention_words &w,
           uint(vis16[lane * 4]) | uint(vis16[lane * 4 + 1]) |
           uint(vis16[lane * 4 + 2]) | uint(vis16[lane * 4 + 3]);
       if (metal::simd_or(seen32) == 0) continue;
-      mine = ulong(vis16[ri * 4]) | (ulong(vis16[ri * 4 + 1]) << 16) |
-             (ulong(vis16[ri * 4 + 2]) << 32) |
-             (ulong(vis16[ri * 4 + 3]) << 48);
+      mine = att_bits(vis16, ri);
+      if (drops) kept = att_bits(kept16, ri);
     }
 
     /* S = Q Kᵀ, SK keys of k staged at a time, transposed. */
@@ -809,6 +831,19 @@ static void attention_tile(constant attention_words &w,
       }
     }
 
+    /* The dropped pairs' weights, once l holds them; from here on the row's
+       keys are its kept ones. */
+    if (drops) {
+      const ulong kf = kept >> fn;
+      const uint klo = uint(kf), khi = uint(kf >> 32);
+      _Pragma("clang loop unroll(full)")
+      for (int f = 0; f < 8; f++)
+        _Pragma("clang loop unroll(full)")
+        for (int e = 0; e < 2; e++)
+          if (!att_pair(klo, khi, f, e)) S[f].thread_elements()[e] = 0.f;
+      mine = kept;
+    }
+
     /* p = P V from +0 over the block's keys, NX_ATT_VCOLS columns of v
        staged at a time, then a = fma(α, a, p). Each SIMD-group flags the
        values it staged that are not finite, outside a full block. */
@@ -845,8 +880,8 @@ static void attention_tile(constant attention_words &w,
             metal::simdgroup_multiply_accumulate(P, S[f], vf, P);
           }
         } else {
-          /* One product at a time over the visible pairs, in increasing
-             key, each weight from the lane that holds it. */
+          /* One product at a time over the row's pairs, in increasing key,
+             each weight from the lane that holds it. */
           _Pragma("clang loop unroll(full)")
           for (int kk = 0; kk < NX_ATT_BLOCK; kk++) {
             const int f = kk / 8, c = kk % 8;

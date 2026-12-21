@@ -19,7 +19,7 @@ module P = Nx_kernel.Prog
 module Support = Nx_kernels_support
 
 (* What a call answers: a refusal, or [Done]. *)
-type want = Refused of A.answer | Fits | Declines
+type want = Refused of A.answer | Fits
 
 (* [b]'s attention by [p] of a query [[1; tq; 1]] of [dt] against two keys and
    values, over [loads] [[1; tq; 2]] of [lds]: the refusal
@@ -91,9 +91,8 @@ let prog ?(lds = []) ?o2 nodes o0 o1 =
   in
   P.v ~ins:(Iarray.of_list (f32 :: lds)) nodes ~outs:[| o0; o1; o2 |]
 
-(* Calls, each with what it answers on the library of [label], and the call on a
-   backend. *)
-let table label =
+(* Calls, each with what it answers, and the call on a backend. *)
+let table =
   let call b ?tq ?lds p =
     attention b ?tq ?lds D.Float32 ~acc:D.Float32 ~out:D.Float32 p
   in
@@ -170,9 +169,8 @@ let table label =
       Refused A.Shape_mismatch,
       fun b ->
         call b (P.v ~ins:[| f32 |] [| In 0; truth |] ~outs:[| 1; 0; 1; 1 |]) );
-    (* nx_metal.mli: nx.metal declines a keep but the constant true. *)
     ( "a causal keep",
-      (if label = "metal" then Declines else Fits),
+      Fits,
       fun b -> call b (prog ~o2:3 (Iarray.append causal [| truth |]) 4 0) );
     ( "an output 2 of float32",
       Refused A.Wrong_dtype,
@@ -200,17 +198,15 @@ let table label =
              3 0) );
   ]
 
-let fits (_, want, _) =
-  match want with Refused _ -> false | Fits | Declines -> true
+let fits (_, want, _) = match want with Refused _ -> false | Fits -> true
 
-(* A program that fits is computed, or, where its library states it declines
-   one, declined; either reads and writes nothing outside its arrays. *)
-let check_fits (b : Support.backend) (msg, want, case) =
+(* A program that fits is computed, and reads and writes nothing outside its
+   arrays. *)
+let check_fits (b : Support.backend) (msg, _, case) =
   let _, dsts, call = case b in
-  let want = if want = Declines then A.Declined else A.Done in
   Misfit.law ~msg ~what:"none" b ~fit:true dsts (fun g ds ->
       let got = call g ds in
-      equal ~msg Elements.answer want got;
+      equal ~msg Elements.answer A.Done got;
       got)
 
 (* A call that does not fit is named by {!Nx_kernel.attention_refusal}, is not
@@ -218,7 +214,7 @@ let check_fits (b : Support.backend) (msg, want, case) =
 let check_refused (b : Support.backend) (msg, want, case) =
   let named, dsts, call = case b in
   match want with
-  | Fits | Declines -> invalid_arg "check_refused: a call that fits"
+  | Fits -> invalid_arg "check_refused: a call that fits"
   | Refused r ->
       (match named with
       | Some got -> equal ~msg Elements.answer r got
@@ -672,15 +668,14 @@ let suite (d : Support.declared) =
         | Some a -> f b a x)
       x
   in
-  let rows = table d.label in
   group d.label
     [
-      cases ~id:name "programs that fit are computed" (List.filter fits rows)
+      cases ~id:name "programs that fit are computed" (List.filter fits table)
         (run check_fits);
       cases ~id:name
         "calls that do not fit are named by attention_refusal, not Done, and \
          write nothing outside o and lse"
-        (List.filter (fun r -> not (fits r)) rows)
+        (List.filter (fun r -> not (fits r)) table)
         (run check_refused);
       test "an o over q's bytes is refused as Overlapping"
         (run (fun b () -> test_overlapping b ()));
@@ -733,8 +728,9 @@ type rescore =
 type lay = Own | Shifted | Swapped | Flipped
 
 (* Which visible pairs keep their weight: all, those of a row and key whose sum
-   3 does not divide, or those a bool load holds, most of them. *)
-type keep = Keep_all | Keep_coords | Keep_load
+   3 does not divide, those a bool load holds, most of them, those of output 0's
+   node, or none. *)
+type keep = Keep_all | Keep_coords | Keep_load | Keep_seen | Keep_none
 
 type call = {
   cd : dtypes;
@@ -793,6 +789,8 @@ let keep_name = function
   | Keep_all -> "all"
   | Keep_coords -> "by coordinates"
   | Keep_load -> "by a load"
+  | Keep_seen -> "by the mask"
+  | Keep_none -> "none"
 
 let pp_call ppf c =
   Format.fprintf ppf
@@ -960,7 +958,7 @@ let program c acc =
     @
     match c.keep with
     | Keep_load -> [ D.Any D.Bool ]
-    | Keep_all | Keep_coords -> []
+    | Keep_all | Keep_coords | Keep_seen | Keep_none -> []
   in
   let rank = 4 + c.axes in
   let score = add (P.In 0) in
@@ -1064,6 +1062,8 @@ let program c acc =
         let r = add (P.Op2 (Binary Mod, sum, int64 3)) in
         add (P.Op2 (Compare Not_equal, r, int64 0))
     | Keep_load -> add (P.In (List.length lds))
+    | Keep_seen -> o0
+    | Keep_none -> add (P.Const (D.Any D.Bool, P.bits D.Bool false))
   in
   ( P.v
       ~ins:(Iarray.of_list (acc :: lds))
@@ -1453,9 +1453,9 @@ let same_floats ?(msg = "") want got =
    [[start, length)], and entries of any value for the pages that hold no key of
    it, give the bits of finite ones and [-1] entries there. *)
 
-(* nx_metal.mli: a float64 accumulator or a keep other than the constant true
-   declines, whatever starts and rows the call gives. *)
-let metal_computes c = accumulator c.cd <> f64 && c.keep = Keep_all
+(* nx_metal.mli: a float64 accumulator declines, whatever starts and rows the
+   call gives. *)
+let metal_computes c = accumulator c.cd <> f64
 
 let same_calls (b : Support.backend) c (a, x) (a', y) =
   let want =
@@ -2222,6 +2222,13 @@ let metal_calls ~long =
            (1, constant Flipped);
          ]
      in
+     let* keep =
+       frequency
+         [
+           (4, constant Keep_all);
+           (4, of_list [ Keep_coords; Keep_load; Keep_seen; Keep_none ]);
+         ]
+     in
      let+ seed = int_range 0 0x3fffffff in
      {
        cd;
@@ -2243,7 +2250,7 @@ let metal_calls ~long =
        finite = false;
        starts;
        rows;
-       keep = Keep_all;
+       keep;
        seed;
      }
 
@@ -2253,10 +2260,37 @@ let counts c =
   | Some l -> Array.map (fun x -> max 0 (min x c.ck)) l
   | None -> [| c.ck |]
 
+(* A call of every operand attention takes, whose mask, bias and keep the launch
+   reads each through a ref: the most refs a launch takes. *)
+let every_operand =
+  {
+    cd = F32;
+    nb = 2;
+    axes = 0;
+    hk = 2;
+    g = 2;
+    tq = 5;
+    ck = 192;
+    cdk = 24;
+    cdv = 20;
+    page = 16;
+    lens = Some [| 150; 192 |];
+    mask = Docs;
+    rescore = Bias;
+    lay = Own;
+    bounded = true;
+    poisoned = true;
+    finite = false;
+    starts = Some [| 3L; 70L |];
+    rows = Some (3, [| 2L; 0L |]);
+    keep = Keep_load;
+    seed = 19;
+  }
+
 (* Calls whose keys end a block (64), pass one by a key (64 j + 1) or end in a
    partial block after whole ones, unmasked, masked and through a length, so
-   that every run reaches each block end; and whole blocks of keys stored last
-   first. *)
+   that every run reaches each block end; whole blocks of keys stored last
+   first; and [every_operand]. *)
 let block_ends =
   let c =
     {
@@ -2319,6 +2353,7 @@ let block_ends =
       rescore = Bias;
       lens = Some [| 65 |];
     };
+    every_operand;
   ]
 
 (* Whether a lead index's length stops short of the keys and past none. *)
@@ -2373,6 +2408,15 @@ let law_metal_bits (metal : Support.backend) c =
     (short c
     && (List.mem c.rescore [ Bias; Scaled_bias; Half_bias ]
        || List.mem c.mask [ Docs; Causal_docs; Docs32; Many ]));
+  cover "a keep by coordinates" (c.keep = Keep_coords);
+  cover "a keep by a load" (c.keep = Keep_load);
+  cover "a keep by the mask" (c.keep = Keep_seen && c.mask <> No_mask);
+  cover "no pair kept" (c.keep = Keep_none);
+  cover "a keep of paged keys" (c.page > 0 && c.keep <> Keep_all);
+  cover "a keep without a mask, every key"
+    (c.keep <> Keep_all && c.page = 0 && c.mask = No_mask && c.lens = None);
+  cover "a keep and a stored score"
+    (c.keep <> Keep_all && List.mem c.rescore [ Sine; Wide_score ]);
   cover "32 axes" (c.axes > 0);
   cover "rows of 4 elements a vector"
     (c.lay = Own && c.cdk mod 4 = 0 && c.cdk > 0);
@@ -2413,15 +2457,16 @@ let law_metal_long (metal : Support.backend) c =
     (c.ck > 512 && c.g * c.tq <= 64);
   cover "paged" (c.page > 0);
   cover "masked" (c.mask <> No_mask);
+  cover "a keep" (c.keep <> Keep_all);
   same_floats (one_span c) (run_call metal c);
   unread metal c
 
 (* One key head's [rows] rows over [tk] keys of one dimension and two columns,
    [dt] in a float32 accumulator, at scale 1 and a zero query, so that each
    output [1] is its pair's bias: key [j] is visible where [seen j], with the
-   bias [bias j] and the values [value j], and every visible pair is kept. Its o
-   and lse; the call must answer [Done]. *)
-let exact_call (b : Support.backend) d ~rows ~tk ~seen ~bias ~value =
+   bias [bias j] and the values [value j], and keeps its weight where [kept j],
+   by default everywhere. Its o and lse; the call must answer [Done]. *)
+let exact_call ?kept (b : Support.backend) d ~rows ~tk ~seen ~bias ~value =
   let go (type r) (dt : (float, r) D.t) =
     let (module K : Nx_kernel.S) = b.kernels in
     let make dt shape xs =
@@ -2435,24 +2480,26 @@ let exact_call (b : Support.backend) d ~rows ~tk ~seen ~bias ~value =
         (Array.init (2 * tk) (fun i -> (value (i / 2)).(i mod 2)))
     in
     let s = D.Any D.Float32 in
+    let b8 = D.Any D.Bool in
+    let ins, keeps =
+      match kept with
+      | None -> ([| s; s; b8 |], P.Const (b8, P.bits D.Bool true))
+      | Some _ -> ([| s; s; b8; b8 |], P.In 3)
+    in
     let p =
-      P.v ~ins:[| s; s; D.Any D.Bool |]
-        [|
-          In 0;
-          In 1;
-          Op2 (Binary Add, 0, 1);
-          In 2;
-          Const (D.Any D.Bool, P.bits D.Bool true);
-        |]
+      P.v ~ins:(Iarray.of_array ins)
+        [| In 0; In 1; Op2 (Binary Add, 0, 1); In 2; keeps |]
         ~outs:[| 3; 2; 4 |]
     in
     let o = A.create b.device D.Float32 [| 1; rows; 2 |] in
     let lse = A.create b.device D.Float32 [| 1; rows |] in
+    let pairs f = A.Any (make D.Bool [| 1; rows; tk |] (per_pair f)) in
     let loads =
-      [|
-        A.Any (make D.Float32 [| 1; rows; tk |] (per_pair bias));
-        A.Any (make D.Bool [| 1; rows; tk |] (per_pair seen));
-      |]
+      Array.append
+        [|
+          A.Any (make D.Float32 [| 1; rows; tk |] (per_pair bias)); pairs seen;
+        |]
+        (Array.map pairs (Option.to_list kept |> Array.of_list))
     in
     equal ~msg:(b.name ^ ": answer") Kernels_cases.answer A.Done
       (K.attention p ~scale:1. ~o ~lse q
@@ -2599,6 +2646,30 @@ let odd_spans =
     };
   ]
 
+(* Calls whose rows drop the weights of some visible pairs, and the keys kept: a
+   dropped pair counts in its row's greatest and sum, so in lse, and its value
+   never reaches o (nx_kernel.mli, Attention). *)
+let dropped_spans =
+  let all _ = true and zero _ = 0. in
+  let odd k x j = if j = k then [| x; x |] else small j in
+  let call ?(etk = 64) ?(seen = all) ?(bias = zero) ?(value = small) name kept =
+    ({ name; etk; seen; bias; value }, kept)
+  in
+  [
+    call "a NaN value at a dropped key" (( <> ) 3) ~value:(odd 3 Float.nan);
+    call "an infinite value at a dropped key of the second block"
+      (fun j -> j mod 3 <> 0)
+      ~etk:128 ~value:(odd 66 Float.infinity);
+    call "a NaN value at a kept key beside dropped ones"
+      (fun j -> j mod 3 <> 0)
+      ~value:(odd 4 Float.nan);
+    call "the greatest score dropped" (( <> ) 5) ~bias:(fun j ->
+        if j = 5 then 3. else 0.);
+    call "a kept key that is hidden" (fun j -> j < 40) ~seen:(fun j -> j > 20);
+    call "a block whose pairs are all dropped" (fun j -> j >= 64) ~etk:128;
+    call "no pair kept" (fun _ -> false) ~etk:128;
+  ]
+
 (* Each dtype nx.metal takes, at 1 and 17 rows, and their name. *)
 let each_metal f =
   List.iter
@@ -2612,6 +2683,14 @@ let exact_block (metal : Support.backend) e =
   each_metal (fun msg d rows ->
       let call b =
         exact_call b d ~rows ~tk:e.etk ~seen:e.seen ~bias:e.bias ~value:e.value
+      in
+      same_floats ~msg (call Support.cpu) (call metal))
+
+let dropped_span (metal : Support.backend) (e, kept) =
+  each_metal (fun msg d rows ->
+      let call b =
+        exact_call ~kept b d ~rows ~tk:e.etk ~seen:e.seen ~bias:e.bias
+          ~value:e.value
       in
       same_floats ~msg (call Support.cpu) (call metal))
 
@@ -2674,20 +2753,6 @@ let test_metal_subnormal (metal : Support.backend) () =
     ~bias:(fun _ -> 0.)
     ~value:(fun _ -> [| 0x1p-20; -0x1p-24 |])
     ~o:[| 0x1p-20; -0x1p-24 |] ~lse:0.
-
-(* nx_metal.mli: a pair program whose output 2 is not the constant [true]
-   declines. *)
-let law_metal_keep (metal : Support.backend) c =
-  cover "a keep by coordinates" (c.keep = Keep_coords);
-  cover "a keep by a load" (c.keep = Keep_load);
-  equal ~msg:"answer" Kernels_cases.answer A.Declined (fst (call_on metal c))
-
-let metal_keeps =
-  let open Gen in
-  with_pp pp_call
-  @@ let* c = metal_calls ~long:false in
-     let+ keep = of_list [ Keep_coords; Keep_load ] in
-     { c with keep }
 
 (* A float64 accumulator declines (nx_metal.mli). *)
 let test_metal_float64 (metal : Support.backend) () =
@@ -2797,8 +2862,9 @@ let metal_laws (d : Support.declared) =
         (on (fun b () -> test_metal_subnormal b ()));
       test "a float64 accumulator declines"
         (on (fun b () -> test_metal_float64 b ()));
-      prop "a keep but the constant true declines" metal_keeps
-        (on law_metal_keep);
+      cases
+        ~id:(fun (e, _) -> e.name)
+        "dropped pairs count in lse alone" dropped_spans (on dropped_span);
       prop "a mask through more values held keeps the bits" helds (on law_held);
       cases ~id:fst "programs past a launch compute" (computed past_cases)
         (on metal_case);

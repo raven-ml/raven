@@ -53,8 +53,10 @@ type row = {
           element, or [attention DTYPE B HQ HK TQ TK D MASK], a query
           [[B; HQ; TQ; D]] over dense keys and values [[B; HK; TK; D]], [MASK]
           [full], [causal] (Nx.causal), [window128] (Nx.causal and the 128 keys
-          up to the query's position) or [lengths] (batch element i's keys cut
-          at [(i + 1) TK / B]). *)
+          up to the query's position), [lengths] (batch element i's keys cut at
+          [(i + 1) TK / B]) or [keep] (every pair visible, the weights of a
+          fifth of them dropped by a mask of the weights' shape, as dropout's).
+      *)
 }
 
 let dname (D.Any d) = D.name d
@@ -2968,12 +2970,13 @@ let spectrals =
    keys and values [[b; hk; tk; d]], or in pools of pages, scale 1/√d, o in the
    query's dtype and lse in float32, the pair program Nx makes for the mask. *)
 
-(* Nx.attention's pair program over a float32 score, of no load: a pair's length
-   is the constant [tk], output 1 the score, output 0 the mask's and output 2
-   [true], every visible pair kept. A mask is ["full"] or ["lengths"], of none;
-   ["causal"], Nx.causal's [k <= q + (len - tq)]; or ["window128"], the window
-   of 128 keys of Nx.attention's docs, [causal p] and [q + (len - tq) < k +
-   128], whose position Nx records once more. *)
+(* Nx.attention's pair program over a float32 score, of no load but [keep]'s: a
+   pair's length is the constant [tk], output 1 the score, output 0 the mask's
+   and output 2 [true], every visible pair kept, or under ["keep"] a bool load.
+   A mask is ["full"], ["lengths"] or ["keep"], of none; ["causal"], Nx.causal's
+   [k <= q + (len - tq)]; or ["window128"], the window of 128 keys of
+   Nx.attention's docs, [causal p] and [q + (len - tq) < k + 128], whose
+   position Nx records once more. *)
 let pair_program ~tq ~tk mask =
   let int64 x = P.Const (D.Any D.Int64, P.bits D.Int64 (Int64.of_int x)) in
   let pair = [ P.In 0; int64 tk; Coord 2; Coord 3 ] in
@@ -2983,6 +2986,7 @@ let pair_program ~tq ~tk mask =
     [ int64 tq; P.Op2 (Binary Sub, 1, at); Op2 (Binary Add, 2, at + 1) ]
   in
   let causal = position 4 @ [ P.Op2 (Compare Less_equal, 3, 6) ] in
+  let keeps = mask = "keep" in
   let mask =
     match mask with
     | "causal" -> causal
@@ -2996,12 +3000,34 @@ let pair_program ~tq ~tk mask =
           ]
     | _ -> [ Const (D.Any D.Bool, P.bits D.Bool true) ]
   in
-  let nodes = pair @ mask @ [ Const (D.Any D.Bool, P.bits D.Bool true) ] in
+  let ins, kept =
+    if keeps then ([ D.Any D.Bool ], P.In 1)
+    else ([], Const (D.Any D.Bool, P.bits D.Bool true))
+  in
+  let nodes = pair @ mask @ [ kept ] in
   let n = List.length nodes in
   P.v
-    ~ins:(Iarray.of_list [ D.Any D.Float32 ])
+    ~ins:(Iarray.of_list (D.Any D.Float32 :: ins))
     (Iarray.of_list nodes)
     ~outs:(Iarray.of_list [ n - 2; 0; n - 1 ])
+
+(* The bools of [shape] a dropout of rate 0.2 keeps, as [fresh]'s sines past
+   [sin (-0.3 π)]. *)
+let kept_pairs g shape =
+  let f32 = D.Any D.Float32 in
+  let (A.Any x) = fresh g ~seed:4 f32 shape in
+  let y = A.create g D.Bool (Iarray.of_array shape) in
+  let p =
+    P.v ~ins:(Iarray.of_list [ f32 ])
+      (Iarray.of_list
+         [ P.In 0; f32_const (-0.809017); Op2 (Compare Less, 1, 0) ])
+      ~outs:(Iarray.of_list [ 2 ])
+  in
+  done_ "kept_pairs"
+    (Nx_metal.map p
+       ~dsts:(Iarray.of_list [ A.Any y ])
+       (Iarray.of_list [ K.Plain x ]));
+  A.Any y
 
 (* Each batch element's keys under the mask ["lengths"]. *)
 let key_lengths ~b ~tk = Array.init b (fun i -> (i + 1) * tk / b)
@@ -3046,7 +3072,7 @@ let attention_bounds dt ~tk ~dk =
 
 (* Fails unless nx.metal's [o] and [lse] have nx.cpu's bits, up to [one_span]
    keys, or else lie within [attention_bounds] of them. *)
-let check_attention name p ~scale ~o ~lse ?lengths q kv ~tk ~dk =
+let check_attention name p ~scale ~o ~lse ?lengths q kv loads ~tk ~dk =
   let host x = A.to_device Rig.host x in
   let kv_h =
     match kv with
@@ -3065,7 +3091,8 @@ let check_attention name p ~scale ~o ~lse ?lengths q kv ~tk ~dk =
   let lse_h = A.create Rig.host D.Float32 (shape lse) in
   done_ (name ^ " on nx.cpu")
     (Nx_cpu.attention p ~scale ~o:o_h ~lse:lse_h
-       ?lengths:(Option.map host lengths) (host q) kv_h (Iarray.of_list []));
+       ?lengths:(Option.map host lengths) (host q) kv_h
+       (Iarray.map (fun (A.Any x) -> A.Any (host x)) loads));
   if tk <= one_span then
     List.iter
       (fun (what, x, y) ->
@@ -3123,23 +3150,26 @@ let attend (type v s) ~check name g (d : (v, s) D.t) ~mask ?page
     else None
   in
   let p = pair_program ~tq ~tk mask in
+  let loads =
+    Iarray.of_list
+      (if mask = "keep" then [ kept_pairs g [| b; hq; tq; tk |] ] else [])
+  in
   let scale = 1. /. Float.sqrt (float dh) in
   let run () =
-    done_ name
-      (Nx_metal.attention p ~scale ~o ~lse ?lengths q kv (Iarray.of_list []))
+    done_ name (Nx_metal.attention p ~scale ~o ~lse ?lengths q kv loads)
   in
   let wait = wait_all [ A.Any o; A.Any lse ] in
   if check then begin
     run ();
     wait ();
-    check_attention name p ~scale ~o ~lse ?lengths q kv ~tk ~dk:dh
+    check_attention name p ~scale ~o ~lse ?lengths q kv loads ~tk ~dk:dh
   end;
   { run; wait }
 
 (* The row of [dt] queries under [mask] at [(b, hq, hk, tq, tk, d)]. Its bytes
-   are the query's, the keys', the values', o's and lse's, and the table's or
-   the lengths'. A paged row's spec is its dense row's: no reference reads paged
-   keys. *)
+   are the query's, the keys', the values', o's and lse's, and the table's, the
+   lengths' or the keep's. A paged row's spec is its dense row's: no reference
+   reads paged keys. *)
 let attention_row ?page ~slow dt mask ((b, hq, hk, tq, tk, dh) as s) =
   let name =
     strf "attention/%s-%s-b%d-h%dk%d-%dx%d-d%d%s" (dname dt) mask b hq hk tq tk
@@ -3152,7 +3182,11 @@ let attention_row ?page ~slow dt mask ((b, hq, hk, tq, tk, dh) as s) =
   let index =
     match page with
     | Some p -> 8 * b * (tk / p)
-    | None -> if mask = "lengths" then 8 * b else 0
+    | None -> (
+        match mask with
+        | "lengths" -> 8 * b
+        | "keep" -> b * hq * tq * tk
+        | _ -> 0)
   in
   let bytes =
     (w * 2 * ((b * hq * tq * dh) + (b * hk * tk * dh)))
@@ -3169,11 +3203,12 @@ let attention_row ?page ~slow dt mask ((b, hq, hk, tq, tk, dh) as s) =
    its window; whisper turbo's encoder at float32 and float16, its
    cross-attention, and its decoder's self-attention at its 448 keys; prefills
    of 2048 at 8 heads of 128, which keep the GPU full (18-20 ms a call, a
-   quarter of 32 heads' 70-76 ms); mid shapes, decode steps over 8192 keys, of
-   32 query heads in groups of 4, at every dtype, one under lengths; and
-   prefills at d = 80 and d = 110. Each [slow] is estimated, not measured: twice
-   MLX's time on an M1 Max (mlx 0.32.4, lazy, chained) over the bytes' time at
-   400 GB/s, the prefills' of 2048 at 32 heads. *)
+   quarter of 32 heads' 70-76 ms); mid shapes, one under a dropout; decode steps
+   over 8192 keys, of 32 query heads in groups of 4, at every dtype, one under
+   lengths; and prefills at d = 80 and d = 110. Each [slow] is estimated, not
+   measured: twice MLX's time on an M1 Max (mlx 0.32.4, lazy, chained) over the
+   bytes' time at 400 GB/s, the prefills' of 2048 at 32 heads; the dropout's is
+   twice its full row's. *)
 let attentions =
   let open D in
   let f16 = Any Float16 and bf16 = Any Bfloat16 and f32 = Any Float32 in
@@ -3201,6 +3236,7 @@ let attentions =
     attention_row ~slow:94 f32 "full" prefill;
     attention_row ~slow:19 f16 "causal" mid;
     attention_row ~slow:19 f32 "full" mid;
+    attention_row ~slow:38 f32 "keep" mid;
     attention_row ~slow:3 f16 "full" decode;
     attention_row ~slow:3 bf16 "full" decode;
     attention_row ~slow:3 f32 "full" decode;

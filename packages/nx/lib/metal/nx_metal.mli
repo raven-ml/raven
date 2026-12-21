@@ -1165,9 +1165,8 @@
     [attention] computes every case {!Nx_kernel.S} offers at a [float32]
     accumulator, of [float16], [bfloat16] or [float32] queries, keys and values,
     over dense or paged keys, with any lengths, starts or page table rows, and
-    any pair program whose output 2 is the constant [true]. It declines a pair
-    program of any other output 2, which keeps some visible pairs alone, and a
-    call of [float64] queries or accumulator ({b Float64 and complex128}).
+    any pair program. It declines a call of [float64] queries or accumulator
+    ({b Float64 and complex128}).
 
     A group runs up to 32 query rows of one key head: of [c] of its [g] query
     heads, [c = min g (max 1 (32 / min tq 32))], [min tq (32 / c)] rows each.
@@ -1178,35 +1177,38 @@
     block's scores, a NaN where one is; where [m'] is [-∞] the weights are [0],
     [α = 1], and [m] and [l] stay as they were, else [α = exp (m - m')], the
     weights [exp (x - m')] and [l = α l + s] in one fused multiply-add, with [s]
-    the weights' sum through nx.cpu's eight lanes. Then, whatever [m'], the
-    block's part [p] sums the weights times the values from [+0], fused in
-    increasing key, over the visible pairs alone where a value is a NaN or an
-    infinity, and [a = α a + p] in one fused multiply-add. A block in which the
-    row has no visible pair leaves its state as it was. Then [o = a / l + 0]
-    rounded once, and [lse = m + log l]; a row of no weight takes [o = +0] and
-    [lse = -∞]. [exp] and [log] are {!Nx_kernel.Prog.Exp}'s and
-    {!Nx_kernel.Prog.Log}'s. That is nx.cpu's arithmetic over one span of keys,
-    so [o] and [lse] are within nx.cpu's bounds, but where a value is subnormal
-    ({b Subnormal numbers}). A value at a pair hidden from a row never reaches
-    its [o]. A key outside \[start, length) or of a table entry outside
-    \[[0], [pages]) is never read. A table row outside the table sees no key.
+    the weights' sum through nx.cpu's eight lanes; then the weight of each
+    visible pair that output 2 drops is [0]. Then, whatever [m'], the block's
+    part [p] sums the weights times the values from [+0], fused in increasing
+    key, over the kept pairs alone where a value is a NaN or an infinity, and
+    [a = α a + p] in one fused multiply-add. A block in which the row has no
+    visible pair leaves its state as it was. Then [o = a / l + 0] rounded once,
+    and [lse = m + log l]; a row of no weight takes [o = +0] and [lse = -∞].
+    [exp] and [log] are {!Nx_kernel.Prog.Exp}'s and {!Nx_kernel.Prog.Log}'s.
+    That is nx.cpu's arithmetic over one span of keys, so [o] and [lse] are
+    within nx.cpu's bounds, but where a value is subnormal
+    ({b Subnormal numbers}). A value at a pair hidden from a row or dropped
+    never reaches its [o]. A key outside \[start, length) or of a table entry
+    outside \[[0], [pages]) is never read. A table row outside the table sees no
+    key.
 
-    {b The pair program.} A launch computes output 0 where it is the constant
-    [true] or a [bool] load, and output 1 where it is the score, or the score
-    added to, subtracted from, subtracted from by or multiplied by a [float32]
-    load or a node that does not read the score. Other nodes of either output
-    that do not read the score are {!map}'s launches into temporaries before it,
-    at [lead… × hq × tq × tk] elements each. An output 1 of any other form takes
-    a launch that stores each score, [4] bytes a pair, then {!map}'s launch of
-    output 1 over them, before the launch that reads it. Each temporary holds
-    its node's values, so the bits are the program's.
+    {b The pair program.} A launch computes outputs 0 and 2 where each is the
+    constant [true] or a [bool] load, and output 1 where it is the score, or the
+    score added to, subtracted from, subtracted from by or multiplied by a
+    [float32] load or a node that does not read the score. Other nodes of an
+    output that do not read the score are {!map}'s launches into temporaries
+    before it, at [lead… × hq × tq × tk] elements each. An output 1 of any other
+    form takes a launch that stores each score, [4] bytes a pair, then {!map}'s
+    launch of output 1 over them, before the launch that reads it. Each
+    temporary holds its node's values, so the bits are the program's.
 
     {b Time.} A launch takes the most groups whose estimate fits a launch's time
     ({b Time budget}); a call whose group alone passes a launch's is declined.
 
     {b Memory.} A group takes threadgroup memory by its dtype and its [dk]: at
     [float16] and [bfloat16], 11376 bytes where [dk] is 64 or less and 20592
-    where it passes 64; at [float32], 15472 and 28784. *)
+    where it passes 64; at [float32], 15472 and 28784; and 256 more where output
+    2 is not the constant [true]. *)
 
 include Nx_kernel.S
 

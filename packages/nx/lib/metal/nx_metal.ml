@@ -2003,11 +2003,7 @@ let attention (type w r c v s) (p : Nx_kernel.Prog.t) ~scale ~(o : (w, r) A.t)
       | Ok (os, ls) when os <> shape_of o || ls <> shape_of lse ->
           A.Shape_mismatch
       | Ok _ ->
-          if
-            float64 (A.dtype lse)
-            || float64 (A.dtype q)
-            || not (Attention.keeps_all p)
-          then A.Declined
+          if float64 (A.dtype lse) || float64 (A.dtype q) then A.Declined
           else
             let written = Iarray.of_list [ A.Any o; A.Any lse ] in
             (* Number each optional operand as it joins the reads, so the plan

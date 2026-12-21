@@ -13,16 +13,17 @@ let ceil_div a b = (a + b - 1) / b
 
 (* The program
 
-   Output 0 is no mask where it is the constant [true], a bool load read in
-   place, or a temporary that Loop maps, from the stored scores where it reads
-   the score. Output 1 is the score; the score added to, subtracted from or
-   multiplied by a node that does not read it, a float32 load or a temporary;
-   or, for any other program, a temporary Loop maps from the scores a first
-   launch stores. Each temporary holds its node's values exactly, so the bits
-   are the program's. *)
+   Output 0, the pairs a row sees, holds every pair where it is the constant
+   [true]; else it is a bool load read in place, or a temporary that Loop maps,
+   from the stored scores where it reads the score. So is output 2, the pairs
+   that keep their weight, which reads no score. Output 1 is the score; the
+   score added to, subtracted from or multiplied by a node that does not read
+   it, a float32 load or a temporary; or, for any other program, a temporary
+   Loop maps from the scores a first launch stores. Each temporary holds its
+   node's values exactly, so the bits are the program's. *)
 
 type source = Load of int | Temp
-type mask = No_mask | Mask of source * int
+type pairs = Every | Those of source * int
 type score = Plain | Op of int * source * int | Stored
 
 let reads_score (p : P.t) root =
@@ -44,16 +45,12 @@ let reads_score (p : P.t) root =
 let source (p : P.t) i =
   match Iarray.get p.nodes i with P.In j -> Load (j - 1) | _ -> Temp
 
-let mask_of (p : P.t) =
-  let o0 = Iarray.get p.outs 0 in
-  match Iarray.get p.nodes o0 with
-  | P.Const (_, bits) when bits <> "\000" -> No_mask
-  | _ -> Mask (source p o0, o0)
-
-let keeps_all (p : P.t) =
-  match Iarray.get p.nodes (Iarray.get p.outs 2) with
-  | P.Const (_, bits) -> bits <> "\000"
-  | _ -> false
+(* The pairs [p]'s output [k] holds, a boolean one. *)
+let pairs_of (p : P.t) k =
+  let o = Iarray.get p.outs k in
+  match Iarray.get p.nodes o with
+  | P.Const (_, bits) when bits <> "\000" -> Every
+  | _ -> Those (source p o, o)
 
 let is_score (p : P.t) i =
   match Iarray.get p.nodes i with P.In 0 -> true | _ -> false
@@ -115,14 +112,15 @@ let kernel (D.Any dt) dims c =
   | _, Wide, 64 -> K.Attention_tile_bf16_w_64
   | _, Wide, _ -> K.Attention_tile_bf16_w_128
 
-(* A kernel's threadgroup bytes (kernels.h's NX_ATT_SHARED_OF), by its elements'
-   bytes and the dims it stages. *)
-let shared ~bytes dims =
-  match (bytes, dims) with
-  | 4, D64 -> K.att_shared_4_64
-  | 4, _ -> K.att_shared_4_128
-  | _, D64 -> K.att_shared_2_64
-  | _, _ -> K.att_shared_2_128
+(* A launch's threadgroup bytes (kernels.h's NX_ATT_SHARED_OF), by its elements'
+   bytes, the dims it stages and whether it drops weights. *)
+let shared ~bytes ~drops dims =
+  (match (bytes, dims) with
+    | 4, D64 -> K.att_shared_4_64
+    | 4, _ -> K.att_shared_4_128
+    | _, D64 -> K.att_shared_2_64
+    | _, _ -> K.att_shared_2_128)
+  + if drops then K.att_kept else 0
 
 (* The columns of a piece: the least of 32, 64 and 128 that holds [dv]. *)
 let piece_width dv =
@@ -130,9 +128,9 @@ let piece_width dv =
 
 (* A unit's estimated counts, which err high: each of its padded rows' pairs
    takes [2 (dk + c)] operations on the fragments and 48 more for its weight,
-   mask and score; its keys and values are read once, its mask and x for each
-   row. *)
-let unit_cost ~bytes ~tk ~dk ~c ~mask ~x =
+   mask, keep and score; its keys and values are read once, its mask, its keep
+   and x for each row. *)
+let unit_cost ~bytes ~tk ~dk ~c ~mask ~keep ~x =
   let blocks = ceil_div (Int.max tk 1) K.att_block in
   let pairs = blocks * K.att_block * K.att_rows in
   let dkp = 8 * ceil_div dk 8 in
@@ -141,6 +139,7 @@ let unit_cost ~bytes ~tk ~dk ~c ~mask ~x =
     (tk * (dk + c) * bytes)
     + (K.att_rows * (dk + c) * bytes)
     + (if mask then K.att_rows * tk else 0)
+    + (if keep then K.att_rows * tk else 0)
     + if x then 4 * K.att_rows * tk else 0
   in
   let chain = blocks * (dkp + 64 + c + 96 + (4 * Plan.read_links)) in
@@ -297,19 +296,22 @@ let plan ~gpu (p : P.t) ~scale ~table ~rows ~lengths ~starts (xs : Operands.t) =
     let pieces = Int.max 1 (ceil_div dv width) in
     let dims = dims_of dk in
     let kern = kernel q.dtype dims width in
-    let mask = if tk = 0 then No_mask else mask_of p in
+    let mask = if tk = 0 then Every else pairs_of p 0 in
+    let keep = if tk = 0 then Every else pairs_of p 2 in
     let score = if tk = 0 then Plain else score_of p in
     let stored =
       score = Stored
       ||
       match mask with
-      | Mask (Temp, o0) -> reads_score p o0
-      | Mask (Load _, _) | No_mask -> false
+      | Those (Temp, o0) -> reads_score p o0
+      | Those (Load _, _) | Every -> false
+    in
+    let root = function
+      | Those (Temp, o) -> [ o ]
+      | Those (Load _, _) | Every -> []
     in
     let roots =
-      (match mask with
-        | Mask (Temp, o0) -> [ o0 ]
-        | Mask (Load _, _) | No_mask -> [])
+      root mask @ root keep
       @
       match score with
       | Op (_, Temp, x) -> [ x ]
@@ -373,9 +375,9 @@ let plan ~gpu (p : P.t) ~scale ~table ~rows ~lengths ~starts (xs : Operands.t) =
         let scale_bits =
           Int32.to_int (Int32.bits_of_float scale) land 0xffff_ffff
         in
-        (* The words and refs of a launch over [sites] of the mask and x,
-           storing the scores at [scores] where given. *)
-        let words ~flags ~msite ~xsite ~scores =
+        (* The words and refs of a launch over [sites] of the mask, the keep and
+           x, storing the scores at [scores] where given. *)
+        let words ~flags ~msite ~psite ~xsite ~scores =
           let w = Plan.words kern in
           let refs = ref [] in
           let bind word (s : site) ~write =
@@ -394,6 +396,7 @@ let plan ~gpu (p : P.t) ~scale ~table ~rows ~lengths ~starts (xs : Operands.t) =
           bind K.att_table tsite ~write:false;
           bind K.att_rows_buf rsite ~write:false;
           bind K.att_mask_buf msite ~write:false;
+          bind K.att_keep_buf psite ~write:false;
           bind K.att_x_buf xsite ~write:false;
           (match scores with
           | Some at ->
@@ -416,6 +419,7 @@ let plan ~gpu (p : P.t) ~scale ~table ~rows ~lengths ~starts (xs : Operands.t) =
                   rsite;
                   msite;
                   xsite;
+                  psite;
                 |]
             in
             let slot =
@@ -489,11 +493,13 @@ let plan ~gpu (p : P.t) ~scale ~table ~rows ~lengths ~starts (xs : Operands.t) =
           set K.att_x_h (rest xsite 0);
           set K.att_x_t (rest xsite 1);
           set K.att_x_k (rest xsite 2);
+          set K.att_keep_h (rest psite 0);
+          set K.att_keep_t (rest psite 1);
+          set K.att_keep_k (rest psite 2);
           (w, Array.of_list !refs)
         in
-        let cost ~mask ~x = unit_cost ~bytes ~tk ~dk ~c:width ~mask ~x in
+        let cost = unit_cost ~bytes ~tk ~dk ~c:width in
         let blocks = ceil_div (Int.max tk 1) K.att_block in
-        let shared = shared ~bytes dims in
         let load j = site xs.loads.(first_load + j) in
         try
           let score_at =
@@ -503,12 +509,15 @@ let plan ~gpu (p : P.t) ~scale ~table ~rows ~lengths ~starts (xs : Operands.t) =
           in
           (match score_at with
           | Some at ->
+              let none = no_site ~leads in
               let w, refs =
-                words ~flags:(flags0 lor K.att_scores) ~msite:(no_site ~leads)
-                  ~xsite:(no_site ~leads) ~scores:(Some at)
+                words ~flags:(flags0 lor K.att_scores) ~msite:none ~psite:none
+                  ~xsite:none ~scores:(Some at)
               in
-              launch_units b kern ~shared ~gpu ~units ~pieces:1 ~blocks
-                ~cost:(cost ~mask:false ~x:false)
+              launch_units b kern
+                ~shared:(shared ~bytes ~drops:false dims)
+                ~gpu ~units ~pieces:1 ~blocks
+                ~cost:(cost ~mask:false ~keep:false ~x:false)
                 w refs
           | None -> ());
           let placed =
@@ -522,12 +531,13 @@ let plan ~gpu (p : P.t) ~scale ~table ~rows ~lengths ~starts (xs : Operands.t) =
             incr next;
             s
           in
-          let msite, mflag =
-            match mask with
-            | No_mask -> (no_site ~leads, 0)
-            | Mask (Load j, _) -> (load j, K.att_mask)
-            | Mask (Temp, _) -> (temp (), K.att_mask)
+          let pairs flag = function
+            | Every -> (no_site ~leads, 0)
+            | Those (Load j, _) -> (load j, flag)
+            | Those (Temp, _) -> (temp (), flag)
           in
+          let msite, mflag = pairs K.att_mask mask in
+          let psite, pflag = pairs K.att_keep keep in
           let xsite, xflag =
             match score with
             | Plain -> (no_site ~leads, 0)
@@ -536,10 +546,15 @@ let plan ~gpu (p : P.t) ~scale ~table ~rows ~lengths ~starts (xs : Operands.t) =
             | Stored -> (temp (), K.att_x)
           in
           let w, refs =
-            words ~flags:(flags0 lor mflag lor xflag) ~msite ~xsite ~scores:None
+            words
+              ~flags:(flags0 lor mflag lor pflag lor xflag)
+              ~msite ~psite ~xsite ~scores:None
           in
-          launch_units b kern ~shared ~gpu ~units ~pieces ~blocks
-            ~cost:(cost ~mask:(mflag <> 0) ~x:(xflag <> 0))
+          let drops = pflag <> 0 in
+          launch_units b kern
+            ~shared:(shared ~bytes ~drops dims)
+            ~gpu ~units ~pieces ~blocks
+            ~cost:(cost ~mask:(mflag <> 0) ~keep:drops ~x:(xflag <> 0))
             w refs;
           Ok (Plan.finish_some b)
         with Too_long | Moves.Over_budget -> Error A.Declined)
