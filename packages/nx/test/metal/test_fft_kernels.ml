@@ -1026,19 +1026,16 @@ let same_bits ~msg expected got =
 (* Runs [w], a transpose's, a split's or a pre-pass's launches, on drawn bytes
    in every buffer, the special values among its source's, and checks every byte
    of the buffer it writes. *)
-let run_work ?(fill = ignore) c (call : F.call) ~inverse ~wide
-    (w : F.launch list) =
+let run_work c (call : F.call) ~inverse ~wide (w : F.launch list) =
   let first = List.hd w in
   let input : F.input =
     match first.work with
     | Transpose { input; _ } -> input
     | Split _ | Prepass _ | Step _ | Column_step _ -> Complex
   in
-  let fill b =
-    put_specials first.src input b;
-    fill b
+  let src, expected, got =
+    execute ~fill:(put_specials first.src input) c call ~inverse ~wide w
   in
-  let src, expected, got = execute ~fill c call ~inverse ~wide w in
   (match first.work with
   | Transpose _ -> transposed ~inverse first ~src ~dst:expected
   | Split _ | Prepass _ -> paired ~inverse first ~src ~dst:expected

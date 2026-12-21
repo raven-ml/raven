@@ -2725,8 +2725,8 @@ let unique_on st ~rows ~w ~distinct =
   A.of_array D.Int64 (Iarray.of_array [| rows; w |]) data
 
 (* A numbering on the GPU and on nx.cpu gives the same bits, and is the GPU's
-   launches; [None] where nx.metal declines and [declinable]. *)
-let numbers ?(declinable = false) ?least ~rows ~w ~distinct ~seed () =
+   launches. *)
+let numbers ?least ~rows ~w ~distinct ~seed () =
   let st = Random.State.make [| seed |] in
   let keys = unique_on st ~rows ~w ~distinct in
   let outputs d =
@@ -2772,12 +2772,9 @@ let numbers ?(declinable = false) ?least ~rows ~w ~distinct ~seed () =
   let module C = (val Support.cpu.kernels) in
   let w_answer, want = run Rig.host (module C) keys in
   equal ~msg:"nx.cpu's answer" answer A.Done w_answer;
-  match r with
-  | A.Declined when declinable -> None
-  | _ ->
-      equal answer A.Done r;
-      equal (list (array string)) want got;
-      Some launches
+  equal answer A.Done r;
+  equal (list (array string)) want got;
+  launches
 
 let numbered ~rows ~w ~distinct ~seed =
   ignore (numbers ~rows ~w ~distinct ~seed ())
@@ -2820,20 +2817,16 @@ let law_numbers c =
   in
   Fun.protect ~finally:restore (fun () ->
       Nx_metal.bound_sorts ~parts:c.nparts ~wide:c.nwide;
-      match
+      let launches =
         numbers ?least:c.nbudget ~rows:c.rows ~w:c.w ~distinct:c.distinct
           ~seed:c.nseed ()
-      with
-      | None -> assume false
-      | Some launches ->
-          let launched k =
-            List.length
-              (List.filter (fun (l : Plan.traced) -> l.kernel = k) launches)
-          in
-          cover "unique_count's parts across launches"
-            (launched K.Unique_count > 1);
-          cover "unique_heads' parts across launches"
-            (launched K.Unique_heads > 1))
+      in
+      let launched k =
+        List.length
+          (List.filter (fun (l : Plan.traced) -> l.kernel = k) launches)
+      in
+      cover "unique_count's parts across launches" (launched K.Unique_count > 1);
+      cover "unique_heads' parts across launches" (launched K.Unique_heads > 1))
 
 (* Numberings of up to 12,000 rows; once in three, of 40,000 to 80,000 rows of 2
    to 4 columns, under 1 to 4 times their least budget, log-uniform. *)

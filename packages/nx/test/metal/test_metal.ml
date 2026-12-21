@@ -5948,12 +5948,12 @@ let strided dt shape strides =
   let b = Rig.Buffer.create Rig.host (Int.max 16 (hi * D.bits dt / 8)) in
   A.v dt l b
 
-(* The calls nx.metal plans for [c] under a bound of [call] on a call's seconds,
-   [c.call]'s by default: a rotation of its outputs where they share a buffer,
-   copies into C-contiguous destinations of their own otherwise, or [Error ()]
-   where the moves decline it; and a launch that takes [c.tickets] tickets, of
-   their own, which launches put first zero. *)
-let plans ?call c =
+(* The calls nx.metal plans for [c] under [c.call]'s bound on a call's seconds:
+   a rotation of its outputs where they share a buffer, copies into C-contiguous
+   destinations of their own otherwise, or [Error ()] where the moves decline
+   it; and a launch that takes [c.tickets] tickets, of their own, which launches
+   put first zero. *)
+let plans c =
   let (D.Any dt) = List.nth rotatable c.dt in
   let shape = Iarray.of_array c.shape in
   let k = c.outputs in
@@ -6004,9 +6004,7 @@ let plans ?call c =
   in
   let plan () = (moves (), tickets ()) in
   let plan () =
-    match Option.fold ~none:c.call ~some:Option.some call with
-    | None -> plan ()
-    | Some t -> S.parted ~seconds:t plan
+    match c.call with None -> plan () | Some t -> S.parted ~seconds:t plan
   in
   match c.budget with None -> plan () | Some t -> bounded t plan
 
@@ -8300,11 +8298,10 @@ let test_staged_plans () =
   check ~pad:true "a padded transpose" ~staged:false 64 64 [| 1; 64 |] 0
 
 (* The sum of [n] float32 loads of [rows; cols] on [dev], load [k] transposed
-   where [t k], then [exps] Exps: its program, destination and loads, drawn from
-   [seed]. *)
-let sum_call ?(exps = 0) ?(seed = 7) dev ~t n rows cols =
+   where [t k], then [exps] Exps: its program, destination and drawn loads. *)
+let sum_call ?(exps = 0) dev ~t n rows cols =
   let f32 = D.Float32 in
-  let st = Random.State.make [| seed |] in
+  let st = Random.State.make [| 7 |] in
   let shape = Iarray.of_list [ rows; cols ] in
   let load k =
     let h =
@@ -20705,8 +20702,7 @@ let operand ?scale x = { Nx_kernel.array = A.Any x; scale }
 
 (* [contract] of [a] by [b] into a drawn [dst] of [4; 4] unless given, with an
    [init] of [dst]'s dtype where [init], and whether [dst] kept its bytes. *)
-let declined_call ?(acc = D.Any D.Float32) ?(segments = None) ?(init = false)
-    ?(batch = [||]) ?(contracting = [| (1, 0) |]) ?dst a b =
+let declined_call ?(acc = D.Any D.Float32) ?(init = false) ?dst a b =
   let st = Random.State.make [| 3 |] in
   let (A.Any dst) =
     match dst with Some d -> d | None -> A.Any (drawn st D.Float32 [| 4; 4 |])
@@ -20718,9 +20714,9 @@ let declined_call ?(acc = D.Any D.Float32) ?(segments = None) ?(init = false)
     else None
   in
   let got =
-    Nx_metal.contract ~batch:(Iarray.of_array batch)
-      ~contracting:(Iarray.of_array contracting)
-      ~segments ~acc ~dst ~init a b
+    Nx_metal.contract ~batch:[||]
+      ~contracting:[| (1, 0) |]
+      ~segments:None ~acc ~dst ~init a b
   in
   (got, String.equal before (device_bytes dst))
 
