@@ -92,10 +92,10 @@ val start :
     the caller can stop [g] from there on whatever ends the boot; an
     exception from it passes through, with nothing written.
 
-    The GPU masters the bus only once it is booted, every flush has been
-    confirmed ({!confirm}), and both hubs read back as translating
-    ({!Gmc.translates}) with their faults sent to a page of system memory
-    the boot owns.
+    The GPU masters the bus only once it is booted, the hubs have confirmed
+    every flush of its tables, and both hubs read back as translating
+    ({!Gmc.translates}) with their faults sent to a page of system memory the
+    boot owns. A flush the hubs do not confirm turns bus mastering off at once.
 
     The result is [Error (`Refused msg)], before any block's register is
     written, if:
@@ -120,24 +120,6 @@ val start :
     or a hub does not translate, and the GPU is then stopped ({!stop}). An
     exception raised during the boot stops the GPU the same way and passes
     through. *)
-
-val confirm :
-  Rig_pci.Function.t -> string option ref -> (unit -> unit) -> unit -> bool
-(** [confirm f fault invalidate] is the hubs' flush of the GPU of [f]:
-    [confirm f fault invalidate ()] runs [invalidate] and is [true] iff it
-    completes. If [invalidate] raises {!Regs.Stuck}, it turns [f]'s bus
-    mastering off, records the first such reason in [fault] and is [false],
-    since the hubs may still reach memory through a translation the flush
-    removed. {!start} gives every flush of its tables this way, and turns bus
-    mastering on only while [fault] is [None]. *)
-
-val writes : pcie:int option -> rebars:int list -> (int * int) list
-(** [writes ~pcie ~rebars] is the configuration a reset restores, as
-    [(offset, bytes)] in the order it writes them, for a function whose PCI
-    Express capability is at [pcie] and whose resizable BARs' controls are
-    at [rebars]. The PCI Express controls come first, then the resizable
-    BARs' controls, which clear their BARs' addresses when written, then the
-    header with the BARs, and the command register last. Pure. *)
 
 val reset : Rig_pci.Function.t -> (unit, string) result
 (** [reset f] resets the GPU of [f] as [Rig_amd_pci.reset] states, its bus

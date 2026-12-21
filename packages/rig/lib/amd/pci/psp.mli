@@ -88,30 +88,15 @@ val running : Regs.t -> bool
 (** [running r] is [true] iff the OS of the security processor of [r]'s GPU
     runs, as its sign-of-life register says. *)
 
-val alive : t -> bool
-(** [alive p] is {!running} of [p]'s GPU. *)
-
-val os : t -> Firmware.t -> unit
-(** [os p images] is the first part of a full {!start}, before any firmware
-    is loaded. Unless the OS runs, it starts it from the SOS components of
-    [images]. It then makes the ring and reads the TMR's size from the table
-    of contents. Raises as {!start} does. *)
-
-val power_firmware : t -> Firmware.t -> unit
-(** [power_firmware p images] loads the power manager's image of [images],
-    if it has one, through the running OS. Raises as {!start} does. *)
-
-val firmware : t -> Firmware.t -> unit
-(** [firmware p images] is the second part of a full {!start}, after {!os}.
-    Through the running OS it loads the power manager's image, sets up the
-    TMR where its version needs it, and loads every other piece of
-    [images]. It then has the RLC load the GC's engines, or on GC 9 loads
-    the register list. Raises as {!start} does. *)
-
 val start : t -> Firmware.t -> partial:bool -> unit
 (** [start p images ~partial] starts the processor and loads [images].
     {ul
-    {- A full boot is {!os} then {!firmware}.}
+    {- A full boot starts the OS from the SOS components of [images] unless
+       it runs, makes the ring and reads the TMR's size from the table of
+       contents. Through the OS it then loads the power manager's image,
+       sets up the TMR where its version needs it, and loads every other
+       piece of [images]. It then has the RLC load the GC's engines, or on
+       GC 9 loads the register list.}
     {- A partial boot reads the size of the TMR the last boot left from a
        scratch register.}}
     Where this library allocates the TMR, it is the first runtime allocation

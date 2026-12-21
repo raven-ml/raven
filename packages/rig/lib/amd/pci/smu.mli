@@ -67,10 +67,6 @@ val start : t -> unit
     Raises {!Regs.Stuck} if the firmware refuses a message or does not
     respond within 10 s. *)
 
-val features : t -> int
-(** [features s] is the power manager's enabled features, one bit each, as
-    it reports them. *)
-
 val clocks : t -> [ `Lowest | `Highest ] -> unit
 (** [clocks s level] holds the memory, fabric, SoC and graphics clocks at
     their lowest or highest frequency. It sets only the clocks whose DPM the
