@@ -418,6 +418,29 @@ let batches_of_batches (_, a, b) =
   cover "several batches each" (List.length (batches a) > 1);
   equal (list table_w) (batches a @ batches b) (batches r)
 
+(* Reads
+
+   A read may count a column's nulls and keep the count in the column. *)
+
+let reads =
+  test "reads leave a table and its columns as made" @@ fun () ->
+  let x = [| 1.; 2.; 3. |] and vs = [| Some 1; None; Some 3 |] in
+  let t =
+    v
+      [
+        ("x", Column.of_tensor (Nx.create Nx.float32 [| 3 |] x));
+        ("n", Column.of_options Type.int32 vs);
+      ]
+  in
+  let n = column t "n" in
+  equal int 1 (Column.null_count n);
+  ignore (to_tensor Nx.float64 [ "x" ] t : (float, _, _) Nx.t);
+  ignore (Format.asprintf "%a" pp t : string);
+  ignore (rows (take (Nx.create Nx.int64 [| 1 |] [| 2L |]) t));
+  equal (array float_exact) x (Column.values Kind.float (column t "x"));
+  equal (array (option int)) vs (Column.options Kind.int (column t "n"));
+  equal (array (option int)) vs (Column.options Kind.int n)
+
 let () =
   exit
     (run "Table"
@@ -521,6 +544,7 @@ let () =
                      (refusal (fun () -> to_tensor Nx.float32 [ "x" ] numbers))
                    @@ __POS_OF__ {| Talon.to_tensor: no column "x" |});
              ]);
+         reads;
          group "equal" equality;
          group "Query.filter" [ filter_runs ];
          group "Query.run"

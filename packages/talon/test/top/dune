@@ -1,56 +1,10 @@
-; talon.top linked into a toplevel that has only the standard directives,
-; so it installs its printers and no observer. talon_top_toplevel
-; initializes the toplevel before talon.top initializes, as a toplevel that
-; loads talon.top has done, and finds talon's interfaces through the load
-; path in the .cmt of talon_top_interfaces, compiled against talon.
+; A toplevel that has only the standard directives, as the ocaml toplevel has,
+; and talon linked, for the test to load talon.top.
 
-(library
- (name talon_top_interfaces)
- (modules talon_top_interfaces)
- ; The toplevel adds its own standard library. Keep the compiler's
- ; installation path out of this empty module's cached .cmt.
- (ocamlc_flags
-  (:standard -nopervasives -nostdlib))
- (libraries talon))
+(toplevel
+ (name toplevel)
+ (libraries talon nx))
 
-(rule
- (write-file
-  paths.ml
-  "let cmt = {|%{cmt:talon_top_interfaces}|}\nlet root = {|%{workspace_root}|}\n"))
-
-; The library takes the modules the other stanzas leave, paths among them.
-; Naming paths would fail another package's build, which drops the rule above
-; but keeps a private library.
-
-(library
- (name talon_top_toplevel)
- (modules
-  (:standard \ talon_top_interfaces test_top))
- (libraries compiler-libs.toplevel))
-
-(executable
- (name test_top)
- (modules test_top)
- (modes byte_complete)
- (link_flags
-  (:standard -linkall))
- (libraries
-  talon_top_toplevel
-  compiler-libs.toplevel
-  talon
-  talon.top
-  nx
-  windtrap))
-
-; The toplevel reads the interfaces of its libraries through the load path
-; in the .cmt, from the build tree, which a sandbox holds only in part; dune
-; sandboxes a test stanza, so the test runs from a rule.
-
-(rule
- (alias runtest)
+(cram
  (package talon)
- (deps
-  (sandbox none)
-  %{cmt:talon_top_interfaces})
- (action
-  (run %{exe:test_top.bc.exe})))
+ (deps toplevel.exe ../../lib/top/talon_top.cma))
