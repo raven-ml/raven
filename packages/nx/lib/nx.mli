@@ -1585,43 +1585,40 @@ val scatter :
   ('v, 's, 'd) t ->
   ('v, 's, 'd) t ->
   ('v, 's, 'd) t
-(** [scatter ~combine ~axis p u x] is [x] with each element of [u] combined
-    into [x] at its own index with axis [axis] replaced by [p]'s element there;
-    [p] and [u] have one shape. A target's updates apply in C order of [u]:
-    [Set] (default) keeps the last; [Add] gives the element plus its updates,
-    with no [+0] added, so a [-0.] element and [-0.] updates give [-0.], a
-    narrow float summed in float32 and rounded once; [Max] and
-    [Min] give the largest or smallest of the element and its updates, or a
-    NaN where one of them is. Where no update lands, the element keeps
-    its bits, a signalling NaN's included. A position outside [\[0, d)]
-    writes nothing. A float [Add] gives the same bits on every run, adding in
-    an order its kernel library states. For finite operands, barring
-    overflow, it is within [γ(n + 1) (|x| + Σ |ui|)] of the exact sum of an
-    element [x] and its [n] updates before a narrow float's rounding:
-    [γ(k) = k u / (1 - k u)], [u] the unit roundoff of float32 for a narrow
-    float, else of the dtype's parts. Without
-    {!donate} it costs a copy of [x]; [scatter ~axis p u (donate x)] writes
-    only the updates, into [x]'s memory, where {!donate} lets the consumer
-    write there. Where [x] is cut along [axis], each device writes the
-    updates whose positions fall in its window, reading [p] and [u] whole
-    along [axis] ({!section-routing}): each element takes its updates in
-    their order on one device. Where [p] and [u] are cut along [axis], but
-    at the greatest rank, where they are read whole ({!section-routing}),
-    each device combines the updates it holds into its window of
-    [x], and these partial results close by [combine] in the order of the
-    tiles of [u], moving as a {!sum}'s over a cut axis do and never [u]:
-    each tile of [u] holding updates sends a partial of each device's
-    window of [x], with a [Set]'s flag of the elements it wrote, whatever
-    the size of [u]. Two updates of one element
-    differ only along [axis], so the later tile holds the later in C
-    order. [Set] keeps the last, from the last tile holding one, and
-    [Max] and [Min] the bits one device gives, a NaN where one of them is.
-    An [Add]'s integer result is exact. For finite operands, barring
-    overflow, an [Add]'s float or complex element is within
-    [γ(k + t) (|x| + Σ|u|)] of the exact sum before a narrow float's
-    rounding, [k] its updates and [t] the tiles of [u] holding updates. An
-    element no update lands on keeps its value; a NaN stays a NaN, its sign
-    and payload unpromised.
+(** [scatter ~combine ~axis p u x] is [x] with each element of [u] combined into
+    [x] at its own index with axis [axis] replaced by [p]'s element there; [p]
+    and [u] have one shape. A target's updates apply in C order of [u]: [Set]
+    (default) keeps the last; [Add] gives the element plus its updates, with no
+    [+0] added, so a [-0.] element and [-0.] updates give [-0.], a narrow float
+    summed in float32 and rounded once; [Max] and [Min] give the largest or
+    smallest of the element and its updates, or a NaN where one of them is.
+    Where no update lands, the element keeps its bits, a signalling NaN's
+    included. A position outside [\[0, d)] writes nothing. A float [Add] gives
+    the same bits on every run, adding in an order its kernel library states.
+    For finite operands, barring overflow, it is within
+    [γ(n + 1) (|x| + Σ |ui|)] of the exact sum of an element [x] and its [n]
+    updates before a narrow float's rounding: [γ(k) = k u / (1 - k u)], [u] the
+    unit roundoff of float32 for a narrow float, else of the dtype's parts.
+    Without {!donate} it costs a copy of [x]; [scatter ~axis p u (donate x)]
+    writes only the updates, into [x]'s memory, where {!donate} lets the
+    consumer write there. Where [x] is cut along [axis], each device writes the
+    updates whose positions fall in its window, reading [p] and [u] whole along
+    [axis] ({!section-routing}): each element takes its updates in their order
+    on one device. Where [p] and [u] are cut along [axis], unless [x] has
+    {!Nx_array.Layout.max_rank} axes, where they are read whole
+    ({!section-routing}), each device combines the updates it holds into its
+    window of [x], and these partial results close by [combine] in the order of
+    the tiles of [u], moving as a {!sum}'s over a cut axis do and never [u]:
+    each tile of [u] holding updates sends a partial of each device's window of
+    [x], with a [Set]'s flag of the elements it wrote, whatever the size of [u].
+    Two updates of one element differ only along [axis], so the later tile holds
+    the later in C order. [Set] keeps the last, from the last tile holding one,
+    and [Max] and [Min] the bits one device gives, a NaN where one of them is.
+    An [Add]'s integer result is exact. For finite operands, barring overflow,
+    an [Add]'s float or complex element is within [γ(k + t) (|x| + Σ|u|)] of the
+    exact sum before a narrow float's rounding, [k] its updates and [t] the
+    tiles of [u] holding updates. An element no update lands on keeps its value;
+    a NaN stays a NaN, its sign and payload unpromised.
 
     Raises [Invalid_argument] if [axis] is not an axis of [x], [p] and [u]
     differ in shape, their rank is not [x]'s, their shape differs from [x]'s off
