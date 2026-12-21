@@ -522,11 +522,17 @@ let alloc ?(uncached = false) m kind n =
 
 (* Mapping *)
 
-(* Pinned pages map at [va], with what [r] needs to give them back. *)
-let map_pinned ?writing m tables ~space ~source ~host a n =
-  let va = Space.address space in
+(* Records, with no allocation, that the tables hold [w]'s mapping. *)
+let made w mapping =
+  w.made_mapping <- mapping;
+  w.made <- true
+
+(* The mapping at [va] of the pinned pages of the [n] bytes at [a], recorded in
+   [writing] with no allocation after the table write. *)
+let map_pinned ?writing m tables ~va a n =
   match Function.pin m.fn a n with
-  | (Error _ | Ok None) as r -> r
+  | Error e -> Error e
+  | Ok None -> Ok None
   | Ok (Some runs) -> (
       match
         Page_table.map ~snooped:true ~uncached:true tables ~va System runs
@@ -535,23 +541,8 @@ let map_pinned ?writing m tables ~space ~source ~host a n =
           Function.unpin m.fn a n;
           Ok None
       | Some mapping ->
-          (* No allocation between the table write and its record. *)
-          (match writing with
-          | Some w ->
-              w.made_mapping <- mapping;
-              w.made <- true
-          | None -> ());
-          Ok
-            (Some
-               {
-                 owner = m;
-                 mapping;
-                 off = 0;
-                 host;
-                 source;
-                 pinned = Some (a, n);
-                 space;
-               }))
+          (match writing with Some w -> made w mapping | None -> ());
+          Ok (Some mapping))
 
 (* Borrowed memory goes at addresses of the GPU's space, wherever it lies for
    the process: a process's heap and stacks lie far above the addresses a GPU's
@@ -572,15 +563,25 @@ let map_host m a n =
     with
     | None -> Ok None
     | Some x -> (
-        let host = Some (Machine.window m.reach.machine a n) in
-        match
-          map_pinned m tables ~space:x ~source:(Borrowed a) ~host first bytes
-        with
-        | (Error _ | Ok None) as r ->
+        match map_pinned m tables ~va:(Space.address x) first bytes with
+        | Error e ->
             Space.free x;
-            r
-        | Ok (Some r) ->
-            let r = { r with off = a - first } in
+            Error e
+        | Ok None ->
+            Space.free x;
+            Ok None
+        | Ok (Some mapping) ->
+            let r =
+              {
+                owner = m;
+                mapping;
+                off = a - first;
+                host = Some (Machine.window m.reach.machine a n);
+                source = Borrowed a;
+                pinned = Some (first, bytes);
+                space = x;
+              }
+            in
             keep m r;
             Ok (Some r))
 
@@ -646,11 +647,6 @@ let enter fn m r w =
   if not counted then Function.lend_refused o.fn;
   counted
 
-(* Records, with no allocation, that the tables hold [w]'s mapping. *)
-let made w mapping =
-  w.made_mapping <- mapping;
-  w.made <- true
-
 let no_mapping =
   {
     Page_table.va = -1;
@@ -685,7 +681,7 @@ let write_counted m w f =
   | (Ok None | Error _) as e ->
       refused m w;
       e
-  | Ok (Some p) -> Ok (Some (p, w))
+  | Ok (Some _) -> Ok (Some w)
 
 (* [f w], a new mapping of the origin [r]'s memory for another GPU, counted from
    before it writes the tables and listed in [m.writing] as [w], or the mapping
@@ -754,17 +750,21 @@ let peer_region m r w =
     space = w.space;
   }
 
+(* Records the region of [m] over [w]'s mapping of [r], which the tables hold,
+   and ends [w]'s listing. *)
+let adopt m r w =
+  let p = peer_region m r w in
+  keep ~tie:w m p;
+  unwrite m w;
+  Ok (Some p)
+
 (* A new mapping, for [m]'s GPU, of [r], another GPU's memory, at its owner's
    address. *)
 let map_new ?again m tables r =
   let o = r.owner in
   let map = r.mapping in
   let mapped = function
-    | Ok (Some (p, w)) ->
-        let p = { p with off = r.off } in
-        keep ~tie:w m p;
-        unwrite m w;
-        Ok (Some p)
+    | Ok (Some w) -> adopt m r w
     | (Ok None | Error _) as e -> e
   in
   if m.reach.machine != o.reach.machine then
@@ -783,8 +783,7 @@ let map_new ?again m tables r =
         let a, n = Option.value r.pinned ~default:(map.va, map.size) in
         mapped
           (counted_map ?again m r (fun w ->
-               map_pinned ~writing:w m tables ~space:w.space ~source:(Peer r)
-                 ~host:None a n))
+               map_pinned ~writing:w m tables ~va:(Space.address w.space) a n))
     | (Gpu | Peer _) when not (reaches m.reach o.reach) ->
         Error
           (strf
@@ -804,7 +803,7 @@ let map_new ?again m tables r =
         in
         match beyond m tables pages with
         | Some why -> Error why
-        | None -> (
+        | None ->
             let uncached = Some map.uncached in
             mapped
               (counted_map ?again m r (fun w ->
@@ -815,17 +814,7 @@ let map_new ?again m tables r =
                    | None -> Ok None
                    | Some mapping ->
                        made w mapping;
-                       Ok
-                         (Some
-                            {
-                              owner = m;
-                              mapping;
-                              off = 0;
-                              host = None;
-                              source = Peer r;
-                              pinned = None;
-                              space = w.space;
-                            })))))
+                       Ok (Some mapping))))
 
 (* Misuse is refused before anything is pinned or written: a region freed, or
    its origin freed. A released GPU's GPU memory is refused, since another open
@@ -852,10 +841,7 @@ let map_peer m r =
       | Some w when w.made ->
           (* An exception left the tables holding this mapping, counted at
              [r]'s owner, before its region was recorded. *)
-          let p = peer_region m r w in
-          keep ~tie:w m p;
-          unwrite m w;
-          Ok (Some p)
+          adopt m r w
       | Some w ->
           (* An exception left part of it, or none, in the tables. *)
           ignore
