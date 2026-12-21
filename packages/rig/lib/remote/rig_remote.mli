@@ -274,22 +274,18 @@ val launched : unit -> (t, string) result option
     that starts ["NAME aborted: "] came from another process, and every other
     is the process's own.
 
-    Once the job has failed, each of its processes still running raises
-    every count of every rail ({!Rig_remote_abi.section-rails}). It sends the
-    other processes an abort with its root cause, after the message each
-    connection is sending, and ends its side of each connection. It then
-    reads and discards what arrives on each connection until the other end
-    has ended its side too, until the silence bound after the failure or
-    after the abort, if it left later behind a message, and no longer than
-    the bound after the other end's last byte, and closes the connection only
-    then, since a connection closed over unread bytes is reset, which may
-    lose the abort. {!serve} returns, and {!connect} and {!launched} return
-    their [Error], once every connection of the job is closed, and the
-    controller's process waits for its last job's connections at exit. A
-    process misses an abort only when the network fails, when it reads
+    Once the job has failed, each of its processes still running raises every
+    count of every rail ({!Rig_remote_abi.section-rails}). It sends the other
+    processes an abort with its root cause, after the message each connection is
+    sending, and closes each connection once the other end has ended it too, or
+    at the latest the silence bound after the failure, or after the abort if it
+    left later behind a message. {!serve} returns, and {!connect} and
+    {!launched} return their [Error], once every connection of the job is
+    closed, and the controller's process waits for its last job's connections at
+    exit. A process misses an abort only when the network fails, when it reads
     nothing of the connection for the silence bound, or when the aborting
-    process ends otherwise, such as by a signal. It then records its own
-    cause, such as the end of the connection.
+    process ends otherwise, such as by a signal. It then records its own cause,
+    such as the end of the connection.
 
     An agent fails its process with the root cause ({!Rig.fail}) before it
     returns from {!serve}. On the controller, each host and proxy of the job
@@ -309,23 +305,21 @@ val failed : t -> string option
 val close : t -> unit
 (** [close j] ends [j] in order. It closes each machine's host ({!Rig.close}),
     which waits for the work submitted on each of the machine's devices and
-    closes them first. Each agent then receives a close. It closes the
-    devices it opened, which frees their memory, and lets go of the job's
-    objects on its host, whose memory returns once they are collected. It
-    then stops listening and returns from {!serve}. [close] returns once
-    every agent has stopped listening, or immediately if [j] has closed. On
-    a failed [j] it only closes each machine's host, which stops the
-    machine's lost devices, so their memory returns ({!Rig.section-stops}),
-    and returns without waiting for their work. After a close, {!failed} of
-    [j] is [None], and the process may start another job. A job that fails
-    during [close] ends as a failed job does ({!section-failure}): [close]
-    returns once every connection has closed, up to about the silence bound
-    and a second after the failure, or after an abort that left later behind
-    a message. The process's exit waits the same way for its last job.
-    [close]'s wait for the agents returns to OCaml at least every 200 ms,
-    where a pending [Sys.Break] from Ctrl-C raises: [j] then stays open, its
-    closes sent, and a later [close] of [j], or the process's exit, waits for
-    it again.
+    closes them first. Each agent then receives a close. It closes the devices
+    it opened, which frees their memory, and lets go of the job's objects on its
+    host, whose memory returns once they are collected. It then stops listening
+    and returns from {!serve}. [close] returns once every agent has stopped
+    listening, or immediately if [j] has closed. On a failed [j] it only closes
+    each machine's host, which stops the machine's lost devices, so their memory
+    returns ({!Rig.section-stops}), and returns without waiting for their work.
+    After a close, {!failed} of [j] is [None], and the process may start another
+    job. A job that fails during [close] ends as a failed job does
+    ({!section-failure}): [close] returns once every connection has closed, up
+    to about the silence bound and a second after the failure, or after an abort
+    that left later behind a message. [close]'s wait for the agents returns to
+    OCaml at least every 200 ms, where a pending [Sys.Break] from Ctrl-C raises:
+    [j] then stays open, its closes sent, and a later [close] of [j], or the
+    process's exit, waits for it again.
 
     Raises [Invalid_argument] as {!Rig.close} does, such as from a callback
     inside a call of rig's on the same thread. *)
@@ -358,21 +352,19 @@ val serve :
   (string * (unit -> (Rig.t list, string) result)) list ->
   (unit, string) result
 (** [serve a kinds] makes the process the agent of one job on its machine, and
-    returns when the job ends. It waits for a controller that proves [a]'s
-    key, then for the job's other agents, and tells a second controller that
-    it serves another job. It opens the devices of a kind of [kinds] with the
-    kind's opener at the controller's first {!devices} call for it, and runs
-    the work the controller submits from the calling domain
-    ({!section-order}). That work, and the openers of [kinds], run as the
-    program's own code: rig's calls they make block signals as {!Rig}'s
-    Errors section states, and a signal's handler may run between them.
-    [serve]'s own steps block signals but in their waits, except on Windows,
-    where nothing blocks them ({!Rig}'s Errors section). Its waits for a
-    controller, for the controller's next command, for a join's connections
-    to the job's other agents and for the job's close return to OCaml at
-    least every 200 ms, where a pending [Sys.Break] from Ctrl-C raises. A
-    join it ends leaves its connections' dials to end within their own
-    bounds, each closing its connection.
+    returns when the job ends. It waits for a controller that proves [a]'s key,
+    then for the job's other agents, and tells a second controller that it
+    serves another job. It opens the devices of a kind of [kinds] with the
+    kind's opener at the controller's first {!devices} call for it, and runs the
+    work the controller submits from the calling domain ({!section-order}). That
+    work, and the openers of [kinds], run as the program's own code: rig's calls
+    they make block signals as {!Rig}'s Errors section states, and a signal's
+    handler may run between them. [serve]'s own steps block signals but in their
+    waits, except on Windows, where nothing blocks them ({!Rig}'s Errors
+    section). Its waits for a controller, for the controller's next command, for
+    a join's connections to the job's other agents and for the job's close
+    return to OCaml at least every 200 ms, where a pending [Sys.Break] from
+    Ctrl-C raises.
 
     [Ok ()] once the controller has closed the job, as {!close} states.
     [Error why] once the job has failed, [why] its root cause

@@ -291,13 +291,9 @@ type t = {
   port : int;
   claimed : bool Atomic.t;
       (** Once a serve claimed it. The claim takes no lock, and the sections
-          under [lock] run only once the agent is claimed, so a callback
-          inside one that calls [serve] raises [Invalid_argument].
-          [Probe.waiting]'s, for rig's tests, also runs before, so a
-          callback inside it must not call [serve] on the agent: that serve
-          would claim it and start its acceptor, then raise [Sys_error] at
-          the lock its thread holds, in [job] and again in [release]'s
-          [stop], and leave the agent claimed and accepting with no serve. *)
+          under [lock] run only once the agent is claimed, so a callback inside
+          one that calls [serve] raises [Invalid_argument]. Only
+          [Probe.waiting]'s runs before. *)
   lock : Mutex.t;
   changes : changes;
       (** Counts each change of [phase], [accepted]'s additions and [broken]. *)
@@ -402,8 +398,12 @@ module Probe = struct
 
   let admits () = if Atomic.get armed then Atomic.incr dials
 
-  (* Polls under [lock], where [stop] marks [a] stopped before [release]
-     closes its socket, so no poll reads a closed descriptor. *)
+  (* Polls under [lock], where [stop] marks [a] stopped before [release] closes
+     its socket, so no poll reads a closed descriptor. The lock may be taken
+     before a serve claims [a]: a serve from a callback inside it would claim
+     [a] and start its acceptor, then raise [Sys_error] at the lock its thread
+     holds, in [job] and again in [release]'s [stop], and leave [a] claimed and
+     accepting with no serve. *)
   let waiting a =
     Mutex.protect a.lock @@ fun () ->
     if a.stopped then false
