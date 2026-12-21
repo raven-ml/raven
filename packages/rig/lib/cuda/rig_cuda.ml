@@ -256,9 +256,15 @@ let rec on_host = function
    routines. *)
 let allocation_alignment = 256
 
-(* The units in which CUDA takes memory, as measured (rig_cuda.mli): an
-   allocation from the GPU's pool takes its bytes in multiples of 512, from
-   blocks of 32 MiB it shares. *)
+(* The units in which CUDA takes memory. Measured on an RTX 5000 Ada,
+   cuMemGetInfo's free falls in whole blocks of 32 MiB, which the GPU's pool
+   takes as its allocations need them and gives back once none of them is in
+   use. Allocations share the blocks, each taking its bytes in multiples of 512
+   at the pool's next free address, and one spans blocks where it needs to: 1
+   byte, 4 KiB and 1 MiB and 4 KiB each take 32 MiB alone, three of 8 MiB and
+   one byte take 32 MiB together and a fourth takes 32 MiB more, and 32 MiB and
+   one byte takes 64 MiB, one more of it 32 MiB more. The total there is
+   33,881,587,712 bytes, as cuDeviceTotalMem also states. *)
 let granules = [ (0, 512) ]
 
 (* An image's [entries] are those [entry] made, each once, under [lock]. *)

@@ -65,13 +65,11 @@
     function that waits for CUDA lets other domains run while it waits.
 
     {!count} and an opener's [make], called from a callback inside a lock
-    ([Rig]'s domains section), raise [Invalid_argument], having changed
-    nothing. rig calls
-    the functions of {!section-driver}, but [locate] and [peer], holding no lock
-    ({!Rig_edge.section-drivers}); one called from such a
-    callback raises
-    [Invalid_argument], having changed nothing, where it would take a lock
-    that the interrupted call holds.
+    ([Rig]'s domains section), raise [Invalid_argument], having changed nothing.
+    rig calls the functions of {!section-driver}, but [locate] and [peer],
+    holding no lock ({!Rig_edge.section-drivers}); one called from such a
+    callback raises [Invalid_argument], having changed nothing, where it would
+    take a lock that the interrupted call holds.
 
     {!Rig_edge} states how rig drives a device through its driver, and
     {!Rig_edge.section-calls} how it hands the driver work. *)
@@ -117,17 +115,13 @@ val gpu : int -> t Rig_edge.opener
     [0] and ["CUDA:i"] otherwise. Its [make] opens a device on the GPU's
     primary context, with streams of its own.
 
-    [make] sets the context's [CU_LIMIT_MAX_L2_FETCH_GRANULARITY] to 128
-    bytes where it reads 64, the value CUDA reports before any set. On an
-    RTX 5000 Ada, until a set, the L2 fetches from memory only the 32-byte
-    sectors a miss names. At 128, a kernel that reads a few bytes of each of
-    many rows in each iteration of a loop misses a quarter as often, and a
-    random scalar read from memory moves four times the bytes it moved
-    before. The limit holds for every kernel in the context, other
-    libraries' included, after the device closes too. A limit set before
-    the open stays unless it is 64, which cannot be told from CUDA's report.
-    Each open sets it again, so a program that wants another value sets it
-    after every open, with CUDA's [cuCtxSetLimit].
+    [make] sets the context's [CU_LIMIT_MAX_L2_FETCH_GRANULARITY] to 128 bytes
+    where it reads 64, the value CUDA reports before any set, so that a miss in
+    the L2 may fetch 128 bytes from memory. The limit holds for every kernel in
+    the context, other libraries' included, after the device closes too. A limit
+    set before the open stays unless it is 64, which cannot be told from CUDA's
+    report. Each open sets it again, so a program that wants another value sets
+    it after every open, with CUDA's [cuCtxSetLimit].
 
     [make] is [Error] with the reason:
     {ul
@@ -174,7 +168,7 @@ val capability : t -> Rig_cuda_abi.t
       | [maps_host]      | [CU_DEVICE_ATTRIBUTE_HOST_REGISTER_SUPPORTED]    |
       | [host_addresses] | [false]                                          |
       | [alignment]      | [256], as CUDA aligns every allocation           |
-      | [granules]       | [[(0, 256); (1048577, 2097152)]], measured below |
+      | [granules]       | [[(0, 512)]], as the GPU's pool takes memory     |
       | [cache_bytes]    | [CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE], [None] if 0 |
       | [compute_units]  | [CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT], SMs  |
       | [capability]     | {!Rig_cuda_abi.t} ({!val-capability})            |
@@ -184,37 +178,31 @@ val capability : t -> Rig_cuda_abi.t
     }
 
     [capacity] ({!Rig.val-capacity}) is [cuMemGetInfo] in the device's context,
-    the [budget]'s source (CUDA Driver API, Memory Management): its total is
-    the memory available to the context, and its free "the amount of memory
-    on the device that is free according to the OS": the total less every
-    process's allocations. CUDA states that it "is not guaranteed to be able
-    to allocate all of" it, and states no granularity for an allocation.
-    Measured on an RTX 5000 Ada, the free falls in whole blocks of 32 MiB,
-    which the GPU's pool ({!section-memory}) takes as its allocations need
-    them and gives back once none of them is in use. Allocations share the
-    blocks, each taking its bytes in multiples of 512 at the pool's next
-    free address, and one spans blocks where it needs to: 1 byte, 4 KiB and
-    1 MiB and 4 KiB each take 32 MiB alone, three of 8 MiB and one byte take
-    32 MiB together and a fourth takes 32 MiB more, and 32 MiB and one byte
-    takes 64 MiB, one more of it 32 MiB more. The device's [granules]
-    ({!Rig.granules}) state an allocation's bytes in multiples of 512, the
-    least it takes of a block it shares. The total there is
-    33,881,587,712 bytes, as [cuDeviceTotalMem] also states.
+    the [budget]'s source (CUDA Driver API, Memory Management): its total is the
+    memory available to the context, and its free "the amount of memory on the
+    device that is free according to the OS": the total less every process's
+    allocations. CUDA states that it "is not guaranteed to be able to allocate
+    all of" it, and states no granularity for an allocation. The free falls in
+    whole blocks, which the GPU's pool ({!section-memory}) takes as its
+    allocations need them and gives back once none of them is in use.
+    Allocations share the blocks, each taking its bytes in multiples of 512, and
+    one spans blocks where it needs to. The device's [granules]
+    ({!Rig.granules}) state an allocation's bytes in multiples of 512, the least
+    it takes of a block it shares.
 
-    [arch] is ["sm_89"] for compute capability 8.9. ["COMPUTE:0"] runs
-    [Fill], [Copy] and [Launch], and ["COPY:0"] runs [Fill] and [Copy]. The
-    streams write the word, and the host does not address [Device] memory.
-    The word holds an unsigned 64-bit integer in the host's byte order, and
-    the device's values start after the value it holds when [make] returns.
-    [alignment] is 256 since the CUDA C++ Programming Guide (Device Memory
-    Accesses) states that every address an allocation routine of the driver
-    or runtime API returns "is always aligned to at least 256 bytes".
-    On a GPU that registers no host memory, or when the word [make] was
-    given lies outside rig's array, the word is eight bytes of the device's
-    own page-locked memory, which starts at that value. That word,
-    one 8-byte [cuMemHostAlloc] allocation, goes back when rig frees it
-    ({!Rig_edge.type-facts}). Its free, as every free of host memory, may
-    wait for the GPU's work.
+    [arch] is ["sm_89"] for compute capability 8.9. ["COMPUTE:0"] runs [Fill],
+    [Copy] and [Launch], and ["COPY:0"] runs [Fill] and [Copy]. The streams
+    write the word, and the host does not address [Device] memory. The word
+    holds an unsigned 64-bit integer in the host's byte order, and the device's
+    values start after the value it holds when [make] returns. [alignment] is
+    256 since the CUDA C++ Programming Guide (Device Memory Accesses) states
+    that every address an allocation routine of the driver or runtime API
+    returns "is always aligned to at least 256 bytes". On a GPU that registers
+    no host memory, or when the word [make] was given lies outside rig's array,
+    the word is eight bytes of the device's own page-locked memory, which starts
+    at that value. That word, one 8-byte [cuMemHostAlloc] allocation, goes back
+    when rig frees it ({!Rig_edge.type-facts}). Its free, as every free of host
+    memory, may wait for the GPU's work.
 
     The streams wait on any aligned 64-bit word the device's work addresses,
     whoever writes it. A submission's waits go to its stream in batches, as
@@ -345,11 +333,9 @@ val capability : t -> Rig_cuda_abi.t
     parameters changed, such as the addresses of buffers made anew.
 
     A make runs inside the submit, once a key, under the device's turn: every
-    other submitter of the device waits for it, and {!unload} does too. Measured
-    on an RTX 5000 Ada under the 620 driver, a make costs the submitting thread
-    about 4.4 µs a node, and a graph holds about 8.3 KiB of GPU memory a node
-    and 85 KiB besides, and of the host's 8 KiB a node of 20 parameter bytes to
-    24 KiB a node of 4 KiB. Neither the device's budget nor the host's counts
+    other submitter of the device waits for it, and {!unload} does too. A make's
+    time grows with its nodes, and a graph holds GPU and host memory for each
+    node and some besides. Neither the device's budget nor the host's counts
     this memory, but [capacity]'s free falls by its GPU part. The table holds
     one key for each sequence of functions the device's runs played, and a graph
     for each played twice. A key names only functions of images the device has

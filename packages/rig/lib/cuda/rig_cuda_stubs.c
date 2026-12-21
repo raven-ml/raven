@@ -528,8 +528,8 @@ struct key {
    its timeline word: the word rig gave its open, in rig's array, which every
    context reaches registered ([register_words]), or, on a GPU that registers no
    host memory or for a word outside the array, a word of its own from
-   cuMemHostAlloc. [word] is its host
-   address and [word_at] the address CUDA's work writes. A value ends on one
+   cuMemHostAlloc. [word] is its host address and [word_at] the address CUDA's
+   work writes. A value ends on one
    stream, after its work on both; a value that starts on the other stream waits
    for that end. It lives from the open to the stop. The context is the GPU's
    primary context, which the process keeps: memory and modules are the
