@@ -31,7 +31,7 @@ external region : fd -> region -> int * int * bool * (int * int) list option
 
 (* [msi device efd] routes the function's first MSI vector to [efd]. *)
 external msi : fd -> fd -> unit = "caml_rig_pci_vfio_msi"
-external reset : fd -> unit = "caml_rig_pci_vfio_reset"
+external reset_device : fd -> unit = "caml_rig_pci_vfio_reset"
 
 (* [iommu container] is the page sizes the IOMMU maps as a bitmap, 0 if it does
    not say, and the [(first, last)] device address ranges it maps, [[]] if it
@@ -224,42 +224,14 @@ let open_device fds bus group =
   Fail.step ("routing the interrupt of " ^ bus) (fun () -> msi device efd);
   (device, efd)
 
-(* Opens [bus]'s group in a container of its own with the IOMMU model [m], then
-   the function, whose first MSI vector goes to an eventfd. Each descriptor goes
-   on [fds] as it opens. Is the container, the function's descriptor and the
-   eventfd. *)
-let open_function files fds bus m =
-  let file = open_group files fds bus m in
+(* Opens [bus]'s group in a no-IOMMU container of its own, then the function,
+   whose first MSI vector goes to an eventfd. Each descriptor goes on [fds] as
+   it opens. Is the eventfd. *)
+let open_noiommu files fds bus =
+  let file = open_group files fds bus No_iommu in
   let group = last fds in
-  opened fds (new_container files bus file group m);
-  let container = last fds in
-  let device, efd = open_device fds bus group in
-  (container, device, efd)
-
-(* The offset of BAR [i] in [device]'s file, if VFIO maps its [n] bytes from
-   [off]. The parts of a BAR it maps are whole pages, so the pages that hold
-   those bytes map too. *)
-let bar_offset bus device i off n =
-  let size, offset, mappable, areas =
-    Fail.step (strf "reading region %d of %s" i bus) (fun () ->
-        region device (Bar i))
-  in
-  let inside (o, k) = off >= o && off + n <= o + k in
-  if (not mappable) || off + n > size then
-    Fail.fail "VFIO does not map BAR %d of %s" i bus;
-  (match areas with
-  | Some areas when not (List.exists inside areas) ->
-      Fail.fail "VFIO maps parts of BAR %d of %s, and none holds [0x%x, 0x%x)" i
-        bus off (off + n)
-  | _ -> ());
-  offset
-
-let config_offset bus device =
-  let _, offset, _, _ =
-    Fail.step ("reading the configuration space of " ^ bus) (fun () ->
-        region device Config)
-  in
-  offset
+  opened fds (new_container files bus file group No_iommu);
+  snd (open_device fds bus group)
 
 (* Containers *)
 
@@ -536,8 +508,8 @@ let make_mapping bus c ~below a n (m : mapping) =
    the mapping's count change together, and the answer is unboxed: nothing
    after the count allocates, so a caller learns of a count by its answer
    alone. *)
-let map_dma fn bus t ~below a n =
-  let c = t.c in
+let map_dma fn t ~below a n =
+  let c = t.c and bus = t.bus in
   Lock.protect c.mutex @@ fun () ->
   if t.released then Fail.err_released fn bus;
   let k = bound t.tallies (a, n) (fun () -> { held = 0 }) in
@@ -557,8 +529,8 @@ let map_dma fn bus t ~below a n =
 
 (* Drops [k] of [t]'s maps of the pair, unmapping it with the last count.
    [c.mutex] is held. *)
-let uncount bus t (a, n) tally k =
-  let c = t.c in
+let uncount t (a, n) tally k =
+  let c = t.c and bus = t.bus in
   match Tables.Range.find c.maps (a, n) with
   | exception Not_found -> ()
   | m ->
@@ -567,13 +539,38 @@ let uncount bus t (a, n) tally k =
       if tally.held = 0 then Tables.Range.remove t.tallies (a, n);
       if m.count = 0 then drop bus c a n m
 
-let unmap_dma bus t a n =
+let unmap_dma t a n =
   Lock.protect t.c.mutex @@ fun () ->
   match Tables.Range.find t.tallies (a, n) with
   | exception Not_found -> ()
-  | tally -> if tally.held > 0 then uncount bus t (a, n) tally 1
+  | tally -> if tally.held > 0 then uncount t (a, n) tally 1
 
 let device t = t.device
+let reset t = reset_device t.device
+
+(* The parts of a BAR VFIO maps are whole pages, so the pages that hold the
+   bytes asked for map too. *)
+let bar_offset t i off n =
+  let size, offset, mappable, areas =
+    Fail.step (strf "reading region %d of %s" i t.bus) (fun () ->
+        region t.device (Bar i))
+  in
+  let inside (o, k) = off >= o && off + n <= o + k in
+  if (not mappable) || off + n > size then
+    Fail.fail "VFIO does not map BAR %d of %s" i t.bus;
+  (match areas with
+  | Some areas when not (List.exists inside areas) ->
+      Fail.fail "VFIO maps parts of BAR %d of %s, and none holds [0x%x, 0x%x)" i
+        t.bus off (off + n)
+  | _ -> ());
+  offset
+
+let config_offset t =
+  let _, offset, _, _ =
+    Fail.step ("reading the configuration space of " ^ t.bus) (fun () ->
+        region t.device Config)
+  in
+  offset
 
 (* [left] is recorded as [leave] returns, and the bug it reports raised
    after. *)
@@ -583,7 +580,7 @@ let close t =
   Lock.protect t.c.mutex (fun () ->
       t.released <- true;
       Tables.Range.fold (fun k tally l -> (k, tally) :: l) t.tallies []
-      |> List.iter (fun (k, tally) -> uncount t.bus t k tally tally.held));
+      |> List.iter (fun (k, tally) -> uncount t k tally tally.held));
   if not t.left then begin
     let open_ = leave t.c in
     t.left <- true;

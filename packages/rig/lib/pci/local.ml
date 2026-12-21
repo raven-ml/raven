@@ -328,8 +328,7 @@ let map t ~combine i off n =
       Window.v ?combines ~prefetchable:t.prefetchable.(i) (m.at + off - first) n
     in
     match t.way with
-    | Iommu_take c ->
-        window (Vfio.device c) (Vfio.bar_offset t.bus (Vfio.device c) i off n)
+    | Iommu_take c -> window (Vfio.device c) (Vfio.bar_offset c i off n)
     | Physical_take _ ->
         let wc = Sysfs.path t.files t.bus (strf "resource%d_wc" i) in
         let combines = combine && Sys.file_exists wc in
@@ -364,8 +363,7 @@ let interrupt t ms =
 
 let reset t =
   match t.way with
-  | Iommu_take c ->
-      Fail.step ("resetting " ^ t.bus) (fun () -> Vfio.reset (Vfio.device c))
+  | Iommu_take c -> Fail.step ("resetting " ^ t.bus) (fun () -> Vfio.reset c)
   | Physical_take _ -> Sysfs.reset t.files t.bus
 
 (* Physical addresses are the kernel's to choose: Function refuses those past
@@ -390,7 +388,7 @@ let alloc_dma t ~contiguous ~va ~below n =
       (* Only a refusal before the count gives the memory back: after it, the
          mapping stays listed for the release, which gives back the count
          first. *)
-      match Vfio.map_dma "alloc_dma" t.bus c ~below a n with
+      match Vfio.map_dma "alloc_dma" c ~below a n with
       | -1 ->
           give_back ();
           None
@@ -408,7 +406,7 @@ let free_dma t w =
       match found t.memory (Window.address w) with
       | Some m ->
           let a = Window.address w in
-          Vfio.unmap_dma t.bus c a m.len;
+          Vfio.unmap_dma c a m.len;
           Sysmem.unmap a m.len
       | None -> ())
   | Physical_take s -> Sysmem.free s w
@@ -429,13 +427,13 @@ let pin t ~below a n =
             t.bus)
   | Iommu_take c ->
       let n = round_page n in
-      let iova = Vfio.map_dma "pin" t.bus c ~below a n in
+      let iova = Vfio.map_dma "pin" c ~below a n in
       if iova < 0 then None else Some [ (iova, n) ]
 
 let unpin t a n =
   match t.way with
   | Physical_take s -> Sysmem.unreach s a (round_page n)
-  | Iommu_take c -> Vfio.unmap_dma t.bus c a (round_page n)
+  | Iommu_take c -> Vfio.unmap_dma c a (round_page n)
 
 (* A reset GPU reaches none of the memory processes that died left. Behind an
    IOMMU it never did: VFIO ended their access as their files closed. *)
@@ -519,7 +517,7 @@ let fn t =
 let take_iommu files fds bus bars prefetchable =
   let c, efd = Vfio.open_ files fds bus in
   let at =
-    match Vfio.config_offset bus (Vfio.device c) with
+    match Vfio.config_offset c with
     | at -> at
     | exception e ->
         let bt = Printexc.get_raw_backtrace () in
@@ -570,8 +568,7 @@ let take_physical l fds u bars prefetchable =
   let inherited = Sysmem.left ~root ~bus in
   let interrupts =
     if Sysfs.driver l = Some Sysfs.vfio_pci then
-      let _, _, efd = Vfio.open_function files fds bus Vfio.No_iommu in
-      Some efd
+      Some (Vfio.open_noiommu files fds bus)
     else None
   in
   let t =

@@ -35,32 +35,11 @@ val close_fds : fds -> unit
 
 (** {1:functions Functions} *)
 
-(** The type for IOMMU models. *)
-type model =
-  | Type1v2  (** Behind an IOMMU. *)
-  | No_iommu  (** VFIO's no-IOMMU mode, which stands in for none. *)
-
-val open_function :
-  Sysfs.t ->
-  fds ->
-  string ->
-  model ->
-  Unix.file_descr * Unix.file_descr * Unix.file_descr
-(** [open_function files fds bus m] is the container, the function's
-    descriptor and an eventfd. It opens [bus]'s group, on the machine whose
-    files are [files], in a container of its own with model [m], then the
-    function, whose first MSI vector it routes to the eventfd. Each descriptor
-    goes on [fds] as it opens. *)
-
-val bar_offset : string -> Unix.file_descr -> int -> int -> int -> int
-(** [bar_offset bus fd i off n] is the offset of BAR [i] in the function's
-    descriptor [fd], if VFIO maps its [n] bytes from [off]. *)
-
-val config_offset : string -> Unix.file_descr -> int
-(** [config_offset bus fd] is the offset of configuration space in [fd]. *)
-
-val reset : Unix.file_descr -> unit
-(** [reset fd] resets the function of [fd]. *)
+val open_noiommu : Sysfs.t -> fds -> string -> Unix.file_descr
+(** [open_noiommu files fds bus] is an eventfd that the first MSI vector of the
+    function [bus] signals. It opens [bus]'s group, on the machine whose files
+    are [files], in a container of its own in VFIO's no-IOMMU mode, then the
+    function. Each descriptor goes on [fds] as it opens. *)
 
 val wait : Unix.file_descr -> int -> bool
 (** [wait efd ms] waits at most [ms] milliseconds for the eventfd [efd], with
@@ -84,25 +63,34 @@ val open_ : Sysfs.t -> fds -> string -> t * Unix.file_descr
 val device : t -> Unix.file_descr
 (** [device t] is the descriptor of [t]'s function. *)
 
-val map_dma : string -> string -> t -> below:int -> int -> int -> int
-(** [map_dma fn bus t ~below a n] is the device address at which [t]'s
-    container maps the [n] bytes at [a], ending at or below [below]. Maps are
-    counted, each by the function it is for, and each map of the same
-    [(a, n)], for [t] or another function of the container, adds a count. [t]
-    counts the map from the step that makes it, so an exception that ends the
-    call leaves it to {!close} of [t]. Nothing allocates once it counted, so
-    an answer the caller gets tells it of the count. It is [-1], counting
-    nothing, if the process reached its locked-memory limit, or the container
-    holds as many mappings as [dma_entry_limit] allows, has no device
-    addresses left below [below], or maps [(a, n)] already past [below].
-    Raises {!Fail.Failed}, counting nothing, if the kernel refuses the map
-    otherwise. [fn] is the public function that asks, named in the
-    [Invalid_argument] for a released function. *)
+val bar_offset : t -> int -> int -> int -> int
+(** [bar_offset t i off n] is the offset of BAR [i] in [t]'s descriptor
+    ({!device}), if VFIO maps its [n] bytes from [off]. *)
 
-val unmap_dma : string -> t -> int -> int -> unit
-(** [unmap_dma bus t a n] drops one of [t]'s counts of [(a, n)], unmapping
-    it with the container's last. It drops nothing if [t] counts none, as
-    after {!close}. *)
+val config_offset : t -> int
+(** [config_offset t] is where [t]'s descriptor holds configuration space. *)
+
+val reset : t -> unit
+(** [reset t] resets [t]'s function. *)
+
+val map_dma : string -> t -> below:int -> int -> int -> int
+(** [map_dma fn t ~below a n] is the device address at which [t]'s container
+    maps the [n] bytes at [a], ending at or below [below]. Maps are counted,
+    each by the function it is for, and each map of the same [(a, n)], for [t]
+    or another function of the container, adds a count. [t] counts the map from
+    the step that makes it, so an exception that ends the call leaves it to
+    {!close} of [t]. Nothing allocates once it counted, so an answer the caller
+    gets tells it of the count. It is [-1], counting nothing, if the process
+    reached its locked-memory limit, or the container holds as many mappings as
+    [dma_entry_limit] allows, has no device addresses left below [below], or
+    maps [(a, n)] already past [below]. Raises {!Fail.Failed}, counting nothing,
+    if the kernel refuses the map otherwise. [fn] is the public function that
+    asks, named in the [Invalid_argument] for a released function. *)
+
+val unmap_dma : t -> int -> int -> unit
+(** [unmap_dma t a n] drops one of [t]'s counts of [(a, n)], unmapping it with
+    the container's last. It drops nothing if [t] counts none, as after
+    {!close}. *)
 
 val close : t -> unit
 (** [close t] marks [t] released at its function's release, drops each of
