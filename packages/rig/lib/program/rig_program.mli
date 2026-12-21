@@ -251,10 +251,8 @@ type input = { device : int; bytes : int }
 
 type t = {
   devices : string iarray;
-      (** The {!Rig.arch} each device's code is compiled for, checked at load: a
-          device runs code of its own arch, and a host also that of each arch of
-          its instruction set whose level is at most its own and whose features
-          are among its own. *)
+      (** The {!Rig.arch} each device's code is compiled for, which {!load}
+          checks its device runs ({!Rig.runs_arch}). *)
   memory : memory iarray;
   images : image iarray;
   inputs : input iarray;
@@ -329,8 +327,7 @@ val load :
     Raises [Invalid_argument] if [t] breaks a rule its types state, which [load]
     checks before it makes anything. Among them:
     - [devices] are not as many as [t]'s, or a device does not run code of [t]'s
-      arch for it: its {!Rig.arch} differs, and is no host's of [t]'s
-      instruction set with a level at or above [t]'s and each of [t]'s features;
+      arch for it ({!Rig.runs_arch});
     - an index is outside its array, a size is negative, or an [init] or a view
       lies outside its memory;
     - a place's constant offset is negative or puts the bytes it names past its

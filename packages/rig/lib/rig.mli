@@ -357,7 +357,10 @@ val capability : t -> 'a Type.Id.t -> 'a option
     {e feature} past that level that rig reads and the processor has, each after
     a [+], in lexicographic order. A feature that includes another is stated
     with it. A host runs the code of each arch of its instruction set whose
-    level is at most its own and whose features are among its own.
+    level is at most its own and whose features are among its own. For a device
+    of any other arch, rig answers for the code of that arch alone
+    ({!runs_arch}). Its driver may load more ({!Image.load}), as AMD's loads on
+    a ["gfx1201"] a code object for the generic processor ["gfx12-generic"].
     - On x86-64 the level is the highest of the x86-64 psABI whose features the
       processor has and whose registers the system enables (XCR0): ["x86-64"],
       ["x86-64-v2"], ["x86-64-v3"] or ["x86-64-v4"], each running the code of
@@ -404,6 +407,11 @@ val instruction_set : t -> string
 (** [instruction_set d] is the instruction set of [d]'s {!arch}: ["x86_64"] for
     an x86-64 arch, ["arm64"] for an arm64 arch, ["riscv64"] for a riscv64 arch,
     and the arch itself for any other. *)
+
+val runs_arch : arch:string -> string -> bool
+(** [runs_arch ~arch code] is [true] iff [code] is [arch], or both are hosts'
+    arches and a host of arch [arch] runs code compiled for [code]
+    ({!section-arches}). *)
 
 (** {2:machines Machines}
 
@@ -2952,6 +2960,8 @@ end
 
 (**/**)
 
+(* What rig.program, nx.top and rig.top read *)
+
 val changes : t -> int
 (** [changes d] is the number of times [d]'s budget changed, plus one once [d]
     is lost: it never decreases, and grows each time {!budget}[ d] or
@@ -2997,6 +3007,8 @@ module Timer : sig
   val drop : t -> unit
   (** [drop t] gives back what [t] holds, unread, as after a run that raised. *)
 end
+
+(* For rig's tests *)
 
 val set_ceiling : int -> unit
 (** [set_ceiling k] makes an allocation complete a major cycle once its device's
@@ -3062,10 +3074,6 @@ val open_timeouts : unit -> int
     open of its name ({!open_}), and a close's for the opens on its host's
     machine ({!close}). For rig's tests, which tell a wait an open's end woke
     from one the period ended. *)
-
-val runs_arch : arch:string -> string -> bool
-(** [runs_arch ~arch code] is [true] iff a device of arch [arch] runs code
-    compiled for the arch [code], as {!arch} says. *)
 
 val x86_arch :
   ecx1:int ->

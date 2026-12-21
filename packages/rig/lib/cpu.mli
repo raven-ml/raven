@@ -18,9 +18,7 @@ val instruction_set : string -> string
 *)
 
 val runs : arch:string -> string -> bool
-(** [runs ~arch code] is [true] iff a processor of arch [arch] runs code
-    compiled for the arch [code]: its own, and of its own instruction set that
-    of a level at most its own whose features are all among its own. *)
+(** [runs ~arch code] is {!Rig.runs_arch}[ ~arch code]. *)
 
 type words = {
   ecx1 : int;  (** CPUID.01H:ECX. *)

@@ -14,6 +14,7 @@ let name (d : t) = d.name
 let host_of = Dev.host_of
 let arch d = d.facts.arch
 let instruction_set d = Cpu.instruction_set d.facts.arch
+let runs_arch = Cpu.runs
 let bus d = d.facts.bus
 let computes d =
   match d.kind with Host | Driver _ -> true | Io -> false
@@ -187,7 +188,6 @@ let on_drain = Memory.on_drain
 let set_cache_epoch = Memory.set_epoch
 let open_timeouts = Dev.open_timeouts
 let profile_waits = Profile.waits
-let runs_arch = Cpu.runs
 
 let x86_arch ~ecx1 ~ebx7 ~ecx7 ~eax7_1 ~ecx81 ~xcr0 =
   Cpu.x86_arch { ecx1; ebx7; ecx7; eax7_1; ecx81; xcr0 }
