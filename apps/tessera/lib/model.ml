@@ -548,10 +548,9 @@ let get a shape name = Nx_io.Archive.float ~shape f32 name a
 
 (* PyTorch stores a linear layer's weight as [[outputs; inputs]],
    [Kaun.Linear]'s layout, in C order, as [init]'s weights lie. *)
-let linear_of a ?(bias = true) name ~inputs ~outputs =
+let linear_of a name ~inputs ~outputs =
   let w = get a [| outputs; inputs |] (name ^ ".weight") in
-  let b = if bias then Some (get a [| outputs |] (name ^ ".bias")) else None in
-  { Kaun.Linear.w; b }
+  { Kaun.Linear.w; b = Some (get a [| outputs |] (name ^ ".bias")) }
 
 let layer_norm_of a name d =
   {
