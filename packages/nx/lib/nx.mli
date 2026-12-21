@@ -3721,10 +3721,10 @@ val det : ('v, 's, 'd) t -> ('v, 's, 'd) t
 val slogdet :
   (float, 'r) dtype -> ('v, 's, 'd) t -> ('v, 's, 'd) t * (float, 'r, 'd) t
 (** [slogdet dt a] is [(sign, logabs)] with [det a = sign · exp logabs], from
-    {!lu}'s pivots: [logabs] in [dt] is the sum of their magnitudes'
-    logarithms, and [sign] is [1.] or [-1.] for a real [a] and a complex
-    number of magnitude [1.] for a complex one. A singular matrix, one with
-    a zero pivot, has [sign] [+0] and [logabs] [neg_infinity] whatever its
+    {!lu}'s pivots: [logabs] in [dt] is the sum of their magnitudes' logarithms,
+    and [sign] is [1.] or [-1.] for a real [a] and a complex number of magnitude
+    [1.] for a complex one. A matrix with a zero pivot and no NaN one is
+    singular: its [sign] is [+0] and its [logabs] [neg_infinity], whatever its
     other pivots.
 
     Raises [Invalid_argument] as {!det}. *)
