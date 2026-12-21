@@ -24,41 +24,35 @@ type reach = {
          reads it *)
 }
 
-(* The memory a GPU addresses: the facts [reaches] and errors read, and [held],
-   what its regions need. [held] stays after the release, since a request
-   that began before it records its region after it. Another GPU's
-   [map_peer] and [free] read [held]'s regions and write their [peers] and
-   [reached] while this GPU's owner makes its calls: those reads and every
-   write of them take [lock], which holds no other lock, so no two GPUs'
-   calls wait for each other in a cycle. [ties] lists the GPU's mappings of
-   other GPUs' memory that count there, so that its release ends each. *)
+(* The memory a GPU addresses: the facts [reaches] and errors read, the GPU's
+   function, and every mapping it holds by GPU address, so that a free or a map
+   of memory it does not hold is refused. What the regions hold is counted by
+   the function as a holder: its memory, pins and addresses, which its give-back
+   takes back whole once it masters the bus no more, or, after a give-back that
+   kept the memory, once no region is out. A request that began before the
+   release may record its region after it.
+
+   A region of system memory whose unmap the GPU did not confirm waits in
+   [unconfirmed] until a free after the function's release, or the give-back. A
+   mapping whose last region was freed while other GPUs map its memory waits in
+   [parked], with its memory and addresses, until none does: [due] is set, under
+   [lock], once one may have none left, and the owner's next call gives back
+   those that have none. Once the function is released, other GPUs hold what
+   they map themselves, and nothing parks. [release] empties [tables], which
+   only a live GPU's requests use: a free after it writes no table.
+
+   Another GPU's [map_peer] and [free] read [regions] and write their [peers]
+   and [reached] while this GPU's owner makes its calls: those reads and every
+   write of them take [lock], which holds no other lock, so no two GPUs' calls
+   wait for each other in a cycle. [ties] lists the GPU's mappings of other
+   GPUs' memory that count there, so that its release ends each. *)
 type t = {
   reach : reach;
   bar : int;
   bar_base : int;
   bar_size : int;
-  lender : Function.t; (* the GPU's function, which lends ([enter]) *)
+  fn : Function.t; (* the GPU's function, which lends ([enter]) *)
   lock : Lock.t;
-  held : held;
-  mutable ties : ties;
-}
-
-(* The function, and every mapping it holds by GPU address, so that a free or a
-   map of memory it does not hold is refused. What the regions hold is
-   counted by the function as a holder: its memory, pins and addresses, which
-   its give-back takes back whole once it masters the bus no more, or, after
-   a give-back that kept the memory, once no region is out. A region
-   of system memory whose unmap the GPU did not confirm waits in
-   [unconfirmed] until a free after the function's release, or the
-   give-back. A mapping whose last region was freed while other GPUs map its
-   memory waits in [parked], with its memory and addresses, until none does:
-   [due] is set, under [lock], once one may have none left, and the owner's
-   next call gives back those that have none. Once the function is released,
-   other GPUs hold what they map themselves, and nothing parks. [release]
-   empties [tables], which only a live GPU's requests use: a free after it
-   writes no table. *)
-and held = {
-  fn : Function.t;
   regions : shared Tables.Address.t;
   mutable unconfirmed : region list;
   mutable parked : shared list;
@@ -68,6 +62,7 @@ and held = {
   mutable given : int list;
       (* the GPU addresses of the mappings [bus] gave another function, which
          nothing gives back *)
+  mutable ties : ties;
 }
 
 (* A region maps [mapping] for [owner]'s GPU. Its first byte lies [off] bytes
@@ -81,7 +76,7 @@ and region = {
   host : Window.t option;
   source : source;
   pinned : (int * int) option;
-  space : Space.hold option;
+  space : Space.hold;
 }
 
 and source = Allocated | Borrowed of int | Peer of region
@@ -162,30 +157,26 @@ let create ?link fn tables ~bar =
     bar;
     bar_base;
     bar_size;
-    lender = fn;
+    fn;
     lock = Lock.create ();
+    regions = Tables.Address.create 64;
+    unconfirmed = [];
+    parked = [];
+    due = Atomic.make false;
+    writing = [];
+    tables = Some tables;
+    given = [];
     ties = No_tie;
-    held =
-      {
-        fn;
-        regions = Tables.Address.create 64;
-        unconfirmed = [];
-        parked = [];
-        due = Atomic.make false;
-        writing = [];
-        tables = Some tables;
-        given = [];
-      };
   }
 
 (* Once the function is released and no region is out, the function's memory
    no longer retains it ([Function.unretain]), here for a free whose last
    region went before the release. A request that began before the release
    and records its region after it retains it again ([keep]). *)
-let settle m h =
-  if Function.released h.fn then
+let settle m =
+  if Function.released m.fn then
     Lock.protect m.lock (fun () ->
-        if Tables.Address.length h.regions = 0 then Function.unretain h.fn)
+        if Tables.Address.length m.regions = 0 then Function.unretain m.fn)
 
 let source r = r.source
 let address r = r.mapping.va + r.off
@@ -270,7 +261,7 @@ let allocated m x mapping =
     host = None;
     source = Allocated;
     pinned = None;
-    space = Some x;
+    space = x;
   }
 
 (* System memory at the same address for the process and the GPU. The
@@ -278,16 +269,16 @@ let allocated m x mapping =
    it is, leaves them to its give-back, as it leaves the memory that may lie
    there: a refusal of the addresses comes first, before anything is
    taken. *)
-let system m h tables n =
+let system m tables n =
   let page = Machine.page m.reach.machine in
   if wraps n page then Ok None
   else
     let n = round_up n page in
-    match Space.alloc ~align:page m.reach.space (Function.holder h.fn) n with
+    match Space.alloc ~align:page m.reach.space (Function.holder m.fn) n with
     | None -> Ok None
     | Some x -> (
         let va = Space.address x in
-        if not (Function.placed h.fn ~va n) then begin
+        if not (Function.placed m.fn ~va n) then begin
           Space.free x;
           invalid_argf
             "Memory.alloc: %d bytes at 0x%x lie in no range Machine.reserve \
@@ -295,10 +286,10 @@ let system m h tables n =
             n va
         end;
         let give_back view =
-          Option.iter (Function.free_dma h.fn) view;
+          Option.iter (Function.free_dma m.fn) view;
           Space.free x
         in
-        match Function.alloc_dma h.fn ~va n with
+        match Function.alloc_dma m.fn ~va n with
         | Error _ as e ->
             give_back None;
             e
@@ -319,7 +310,7 @@ let system m h tables n =
 (* The GPU's memory, one block the process reaches through the BAR when [bar],
    placed under the BAR's end before anything is written, or [None] if no block
    fits there. *)
-let gpu m h tables ~uncached ~bar n =
+let gpu m tables ~uncached ~bar n =
   let unit = if n >= large then large_page else page in
   if wraps n unit then Ok None
   else
@@ -327,13 +318,13 @@ let gpu m h tables ~uncached ~bar n =
     let below = if bar then Some m.bar_size else None in
     match
       Page_table.alloc ~uncached ~contiguous:bar ?below tables
-        (Function.holder h.fn) n
+        (Function.holder m.fn) n
     with
     | None -> Ok None
     | Some (x, mapping) when not bar -> Ok (Some (allocated m x mapping))
     | Some (x, mapping) -> (
         let pa = fst (List.hd mapping.pages) in
-        match Function.map ~off:pa ~length:mapping.size h.fn m.bar with
+        match Function.map ~off:pa ~length:mapping.size m.fn m.bar with
         | Ok host -> Ok (Some { (allocated m x mapping) with host = Some host })
         | Error why ->
             (* Memory the GPU may still reach stays: the GPU is lost then. *)
@@ -343,16 +334,15 @@ let gpu m h tables ~uncached ~bar n =
 let positive fn n =
   if n <= 0 then invalid_argf "Memory.%s: %d bytes, expected more than 0" fn n
 
-(* What a GPU not released holds, with its tables. A released GPU may be
-   another instance's: no request writes its tables. *)
+(* The tables of a GPU not released. A released GPU may be another instance's:
+   no request writes its tables. *)
 let live fn m =
-  match m.held with
-  | { tables = Some tables; _ } as h when not (Function.released h.fn) ->
-      (h, tables)
+  match m.tables with
+  | Some tables when not (Function.released m.fn) -> tables
   | _ -> invalid_argf "Memory.%s: %s is released" fn m.reach.bus
 
 let capacity m =
-  let _, tables = live "capacity" m in
+  let tables = live "capacity" m in
   {
     Rig_edge.total = Page_table.main_pool tables;
     free = Page_table.main_free tables;
@@ -366,31 +356,31 @@ let capacity m =
    there would be mapped over this one's. A released function that may still
    reach its memory ([Function.reaching]) keeps the memory, and so its
    addresses. *)
-let give_back h tables r =
+let give_back m tables r =
   let map = r.mapping in
   (match (r.source, map.target, r.host, tables) with
-  | Allocated, System, Some view, _ -> Function.free_dma h.fn view
-  | Allocated, _, Some view, Some _ -> Function.unmap_used h.fn view
+  | Allocated, System, Some view, _ -> Function.free_dma m.fn view
+  | Allocated, _, Some view, Some _ -> Function.unmap_used m.fn view
   | _ -> ());
-  Option.iter (fun (a, n) -> Function.unpin h.fn a n) r.pinned;
+  Option.iter (fun (a, n) -> Function.unpin m.fn a n) r.pinned;
   (match (r.source, map.target, tables) with
   | Allocated, Gpu, Some tables ->
       List.iter (fun (pa, _) -> Page_table.pfree tables pa) map.pages
   | _ -> ());
-  if not (Function.reaching h.fn) then Option.iter Space.free r.space
+  if not (Function.reaching m.fn) then Space.free r.space
 
 (* [r]'s entry, out or parked. *)
-let entry_of h r =
-  match Tables.Address.find_opt h.regions r.mapping.va with
+let entry_of m r =
+  match Tables.Address.find_opt m.regions r.mapping.va with
   | Some e when e.holder == r -> Some e
-  | Some _ | None -> List.find_opt (fun e -> e.holder == r) h.parked
+  | Some _ | None -> List.find_opt (fun e -> e.holder == r) m.parked
 
 (* Under [m]'s lock: the parked mappings no other GPU maps now, taken off
    [parked], those that one may still reach dropped, which never go back. *)
-let take_due h =
-  Atomic.set h.due false;
-  let gone, left = List.partition (fun e -> e.peers = 0) h.parked in
-  h.parked <- left;
+let take_due m =
+  Atomic.set m.due false;
+  let gone, left = List.partition (fun e -> e.peers = 0) m.parked in
+  m.parked <- left;
   List.filter (fun e -> not e.reached) gone
 
 (* Whether a mapping of [r]'s memory lends its owner's function: GPU memory,
@@ -427,31 +417,29 @@ let leave m w ~gone =
   let r = w.over in
   let o = r.owner in
   let lends = lent r in
-  let still =
-    if lends && not gone then Some (Function.writer m.lender) else None
-  in
+  let still = if lends && not gone then Some (Function.writer m.fn) else None in
   let section () =
     if not w.counted then false
     else
-      let found = entry_of o.held r in
+      let found = entry_of o r in
       w.counted <- false;
       unlink m w;
       (match found with
       | Some e ->
           e.peers <- e.peers - 1;
           if not gone then e.reached <- true;
-          if e.peers = 0 && e.out = [] then Atomic.set o.held.due true
+          if e.peers = 0 && e.out = [] then Atomic.set o.due true
       | None -> ());
-      if lends then Function.unlend_held o.lender still;
+      if lends then Function.unlend_held o.fn still;
       true
   in
-  if Lock.protect o.lock section && lends then Function.settle o.lender
+  if Lock.protect o.lock section && lends then Function.settle o.fn
 
 (* Unmaps [e], a mapping no region is out over and no other GPU maps, and
    gives back its holder's, or leaves it to a free after the release if the
    GPU does not confirm the unmap. A mapping of another GPU's memory is
    uncounted there once unmapped. *)
-let release_entry m h tables e =
+let release_entry m tables e =
   let r = e.holder in
   let confirmed =
     match tables with
@@ -459,93 +447,92 @@ let release_entry m h tables e =
     | Some tables -> Page_table.unmap tables ~va:r.mapping.va r.mapping.size
   in
   Option.iter
-    (fun w -> leave m w ~gone:(confirmed && not (Function.reaching h.fn)))
+    (fun w -> leave m w ~gone:(confirmed && not (Function.reaching m.fn)))
     e.tie;
   (* Memory the GPU may still reach stays until the GPU is released. *)
-  if confirmed then give_back h tables r
-  else h.unconfirmed <- r :: h.unconfirmed
+  if confirmed then give_back m tables r
+  else m.unconfirmed <- r :: m.unconfirmed
 
 (* Gives back the parked mappings that no other GPU maps any more, on the
    owner's call, [tables] as that call has them. Each is taken off [parked]
    under [m]'s lock, so it goes back once. *)
-let give_due m h tables =
-  if Atomic.get h.due then
-    List.iter (release_entry m h tables)
-      (Lock.protect m.lock (fun () -> take_due h))
+let give_due m tables =
+  if Atomic.get m.due then
+    List.iter (release_entry m tables)
+      (Lock.protect m.lock (fun () -> take_due m))
 
 (* The GPU's maps of other GPUs' memory end with it, as does what its parked
    and unconfirmed mappings hold, which its function's give-back takes back,
    once the function masters the bus no more, or, if the give-back kept the
    memory, [Function.give_memory] once no region is out. *)
 let release m =
-  let h = m.held in
-  Function.release h.fn;
-  h.tables <- None;
-  let gone = not (Function.reaching m.lender) in
+  Function.release m.fn;
+  m.tables <- None;
+  let gone = not (Function.reaching m.fn) in
   let rec listed acc = function
     | No_tie -> acc
     | Tie w -> listed (w :: acc) w.next
   in
   List.iter (fun w -> leave m w ~gone) (listed [] m.ties);
-  Lock.protect m.lock (fun () -> h.parked <- []);
-  h.unconfirmed <- [];
-  settle m h;
-  Function.give_memory m.lender
+  Lock.protect m.lock (fun () -> m.parked <- []);
+  m.unconfirmed <- [];
+  settle m;
+  Function.give_memory m.fn
 
-(* [using fn m f] is [f h tables] for the GPU [m] holds, run as a use of its
+(* [using fn m f] is [f tables] for [m]'s GPU's tables, run as a use of its
    function: its tables lie behind the function's BAR windows, which a
    release that begins meanwhile leaves mapped until the use ends. The use's
    handler is the next step after its count. *)
 let using fn m f =
-  let h, tables = live fn m in
-  if not (Function.use h.fn) then
+  let tables = live fn m in
+  if not (Function.use m.fn) then
     invalid_argf "Memory.%s: %s is released" fn m.reach.bus;
   match
-    give_due m h (Some tables);
-    f h tables
+    give_due m (Some tables);
+    f tables
   with
   | r ->
-      Function.unuse h.fn;
+      Function.unuse m.fn;
       r
   | exception e ->
-      Function.unuse h.fn;
+      Function.unuse m.fn;
       reraise e
 
 (* Records [r], which retains the function's memory ([Function.retain]) while
    it is out. A request that began before the release may record its region
    after [settle] let go of the memory: the give-back at the request's end
    then keeps it for the region's free. *)
-let keep ?tie m h r =
+let keep ?tie m r =
   let e = { holder = r; out = [ r ]; peers = 0; reached = false; tie } in
   Lock.protect m.lock (fun () ->
-      Tables.Address.replace h.regions r.mapping.va e;
-      Function.retain h.fn)
+      Tables.Address.replace m.regions r.mapping.va e;
+      Function.retain m.fn)
 
 let alloc ?(uncached = false) m kind n =
-  using "alloc" m @@ fun h tables ->
+  using "alloc" m @@ fun tables ->
   positive "alloc" n;
   let r =
     match kind with
-    | Host -> system m h tables n
-    | Gpu -> gpu m h tables ~uncached ~bar:false n
-    | Bar -> gpu m h tables ~uncached ~bar:true n
+    | Host -> system m tables n
+    | Gpu -> gpu m tables ~uncached ~bar:false n
+    | Bar -> gpu m tables ~uncached ~bar:true n
   in
-  (match r with Ok (Some r) -> keep m h r | Ok None | Error _ -> ());
+  (match r with Ok (Some r) -> keep m r | Ok None | Error _ -> ());
   r
 
 (* Mapping *)
 
 (* Pinned pages map at [va], with what [r] needs to give them back. *)
-let map_pinned ?writing m h tables ~space ~source ~host a n =
+let map_pinned ?writing m tables ~space ~source ~host a n =
   let va = Space.address space in
-  match Function.pin h.fn a n with
+  match Function.pin m.fn a n with
   | (Error _ | Ok None) as r -> r
   | Ok (Some runs) -> (
       match
         Page_table.map ~snooped:true ~uncached:true tables ~va System runs
       with
       | None ->
-          Function.unpin h.fn a n;
+          Function.unpin m.fn a n;
           Ok None
       | Some mapping ->
           (* No allocation between the table write and its record. *)
@@ -563,14 +550,14 @@ let map_pinned ?writing m h tables ~space ~source ~host a n =
                  host;
                  source;
                  pinned = Some (a, n);
-                 space = Some space;
+                 space;
                }))
 
 (* Borrowed memory goes at addresses of the GPU's space, wherever it lies for
    the process: a process's heap and stacks lie far above the addresses a GPU's
    rings take. *)
 let map_host m a n =
-  using "map_host" m @@ fun h tables ->
+  using "map_host" m @@ fun tables ->
   positive "map_host" n;
   let page = Machine.page m.reach.machine in
   if n > max_int - a || wraps (a + n) page then
@@ -581,33 +568,32 @@ let map_host m a n =
     let first = a / page * page in
     let bytes = round_up (a + n) page - first in
     match
-      Space.alloc ~align:page m.reach.space (Function.holder h.fn) bytes
+      Space.alloc ~align:page m.reach.space (Function.holder m.fn) bytes
     with
     | None -> Ok None
     | Some x -> (
         let host = Some (Machine.window m.reach.machine a n) in
         match
-          map_pinned m h tables ~space:x ~source:(Borrowed a) ~host first bytes
+          map_pinned m tables ~space:x ~source:(Borrowed a) ~host first bytes
         with
         | (Error _ | Ok None) as r ->
             Space.free x;
             r
         | Ok (Some r) ->
             let r = { r with off = a - first } in
-            keep m h r;
+            keep m r;
             Ok (Some r))
 
 let rec origin r = match r.source with Peer o -> origin o | _ -> r
 
-let holds h r =
-  match Tables.Address.find_opt h.regions r.mapping.va with
+let holds m r =
+  match Tables.Address.find_opt m.regions r.mapping.va with
   | Some e -> List.memq r e.out
   | None -> false
 
-(* What [m] holds, of which [r] is a region. *)
+(* Refuses [r] unless it is a region of [m]'s. *)
 let mine fn m r =
-  if holds m.held r then m.held
-  else
+  if not (holds m r) then
     invalid_argf "Memory.%s: the memory at 0x%x is not %s's, or was given back"
       fn r.mapping.va m.reach.bus
 
@@ -632,7 +618,7 @@ let released_error r =
          "%s was released, and another open may have reset it and given its \
           memory out"
          bus)
-  else if Function.reaching r.owner.held.fn then
+  else if Function.reaching r.owner.fn then
     Error (strf "%s was released, and may still write its system memory" bus)
   else Error (strf "%s was released, and holds its system memory no more" bus)
 
@@ -645,9 +631,9 @@ let enter fn m r w =
   let o = r.owner in
   let counted =
     Lock.protect o.lock @@ fun () ->
-    let h = mine fn o r in
-    let e = Tables.Address.find h.regions r.mapping.va in
-    if lent r && not (Function.lend o.lender) then false
+    mine fn o r;
+    let e = Tables.Address.find o.regions r.mapping.va in
+    if lent r && not (Function.lend o.fn) then false
     else begin
       e.peers <- e.peers + 1;
       w.counted <- true;
@@ -657,7 +643,7 @@ let enter fn m r w =
   in
   (* A refused lend settles the owner's function outside the lock, since
      that may give back its take ({!Function.lend_refused}). *)
-  if not counted then Function.lend_refused o.lender;
+  if not counted then Function.lend_refused o.fn;
   counted
 
 (* Records, with no allocation, that the tables hold [w]'s mapping. *)
@@ -675,7 +661,7 @@ let no_mapping =
     snooped = false;
   }
 
-let unwrite h w = h.writing <- List.filter (fun w' -> w' != w) h.writing
+let unwrite m w = m.writing <- List.filter (fun w' -> w' != w) m.writing
 
 (* [f w], the mapping [w] lists, of the origin's memory, counted there. A
    refusal, which takes nothing, and no room uncount it. Only an
@@ -686,32 +672,32 @@ let unwrite h w = h.writing <- List.filter (fun w' -> w' != w) h.writing
    or to the GPU's release: the next [map_peer] adopts the mapping if the
    tables hold it whole ([made]), and otherwise discards what they hold of it
    and writes it again. *)
-let refused m h w =
+let refused m w =
   leave m w ~gone:true;
-  unwrite h w;
+  unwrite m w;
   Space.free w.space
 
-let write_counted m h w f =
+let write_counted m w f =
   match f w with
   | exception (Invalid_argument _ as e) when not w.made ->
-      refused m h w;
+      refused m w;
       reraise e
   | (Ok None | Error _) as e ->
-      refused m h w;
+      refused m w;
       e
   | Ok (Some p) -> Ok (Some (p, w))
 
-(* [f w], a new mapping of the origin [r]'s memory for another GPU, counted
-   from before it writes the tables and listed in [h.writing] as [w], or the
-   mapping [again] an exception left, counted unless the exception came
-   first. [w] and [f] are made before the count, and the count is the last
-   step before the handler. *)
-let counted_map ?again m h r f =
+(* [f w], a new mapping of the origin [r]'s memory for another GPU, counted from
+   before it writes the tables and listed in [m.writing] as [w], or the mapping
+   [again] an exception left, counted unless the exception came first. [w] and
+   [f] are made before the count, and the count is the last step before the
+   handler. *)
+let counted_map ?again m r f =
   let w =
     match again with
     | Some _ -> again
     | None -> (
-        match Space.share (Function.holder h.fn) (Option.get r.space) with
+        match Space.share (Function.holder m.fn) r.space with
         | None -> None
         | Some space ->
             let rec w =
@@ -726,7 +712,7 @@ let counted_map ?again m h r f =
                 next = No_tie;
               }
             in
-            h.writing <- w :: h.writing;
+            m.writing <- w :: m.writing;
             Some w)
   in
   match w with
@@ -735,20 +721,20 @@ let counted_map ?again m h r f =
       released_error r
   | Some w -> (
       w.made <- false;
-      if w.counted then write_counted m h w f
+      if w.counted then write_counted m w f
       else
         (* An exception before the count, [mine]'s refusal included, leaves
            [w] uncounted, and a next [map_peer] counts it. *)
         match enter "map_peer" m r w with
         | exception e ->
-            unwrite h w;
+            unwrite m w;
             Space.free w.space;
             reraise e
         | false ->
-            unwrite h w;
+            unwrite m w;
             Space.free w.space;
             released_error r
-        | true -> write_counted m h w f)
+        | true -> write_counted m w f)
 
 (* The region of [m] over [w]'s mapping of the origin [r]. *)
 let peer_region m r w =
@@ -765,19 +751,19 @@ let peer_region m r w =
     host = None;
     source = Peer r;
     pinned;
-    space = Some w.space;
+    space = w.space;
   }
 
 (* A new mapping, for [m]'s GPU, of [r], another GPU's memory, at its owner's
    address. *)
-let map_new ?again m h tables r =
+let map_new ?again m tables r =
   let o = r.owner in
   let map = r.mapping in
   let mapped = function
     | Ok (Some (p, w)) ->
         let p = { p with off = r.off } in
-        keep ~tie:w m h p;
-        unwrite h w;
+        keep ~tie:w m p;
+        unwrite m w;
         Ok (Some p)
     | (Ok None | Error _) as e -> e
   in
@@ -796,8 +782,8 @@ let map_new ?again m h tables r =
            memory at its own address. *)
         let a, n = Option.value r.pinned ~default:(map.va, map.size) in
         mapped
-          (counted_map ?again m h r (fun w ->
-               map_pinned ~writing:w m h tables ~space:w.space ~source:(Peer r)
+          (counted_map ?again m r (fun w ->
+               map_pinned ~writing:w m tables ~space:w.space ~source:(Peer r)
                  ~host:None a n))
     | (Gpu | Peer _) when not (reaches m.reach o.reach) ->
         Error
@@ -821,7 +807,7 @@ let map_new ?again m h tables r =
         | None -> (
             let uncached = Some map.uncached in
             mapped
-              (counted_map ?again m h r (fun w ->
+              (counted_map ?again m r (fun w ->
                    match
                      Page_table.map ~snooped:true ?uncached tables ~va:map.va
                        target pages
@@ -838,7 +824,7 @@ let map_new ?again m h tables r =
                               host = None;
                               source = Peer r;
                               pinned = None;
-                              space = Some w.space;
+                              space = w.space;
                             })))))
 
 (* Misuse is refused before anything is pinned or written: a region freed, or
@@ -849,17 +835,17 @@ let map_new ?again m h tables r =
    mapped, lies at its owner's address, so a new region there shares that
    mapping. *)
 let map_peer m r =
-  using "map_peer" m @@ fun h tables ->
-  ignore (theirs "map_peer" r.owner r : held);
+  using "map_peer" m @@ fun tables ->
+  theirs "map_peer" r.owner r;
   let r = origin r in
-  let owner = theirs "map_peer" r.owner r in
+  theirs "map_peer" r.owner r;
   let gone =
     m.reach.machine == r.owner.reach.machine
-    && Function.released owner.fn
-    && (lent r || not (Function.keeps_dma owner.fn))
+    && Function.released r.owner.fn
+    && (lent r || not (Function.keeps_dma r.owner.fn))
   in
-  let left = List.find_opt (fun w -> w.over == r) h.writing in
-  match Tables.Address.find_opt h.regions r.mapping.va with
+  let left = List.find_opt (fun w -> w.over == r) m.writing in
+  match Tables.Address.find_opt m.regions r.mapping.va with
   | _ when gone -> released_error r
   | None -> (
       match left with
@@ -867,21 +853,21 @@ let map_peer m r =
           (* An exception left the tables holding this mapping, counted at
              [r]'s owner, before its region was recorded. *)
           let p = peer_region m r w in
-          keep ~tie:w m h p;
-          unwrite h w;
+          keep ~tie:w m p;
+          unwrite m w;
           Ok (Some p)
       | Some w ->
           (* An exception left part of it, or none, in the tables. *)
           ignore
             (Page_table.discard tables ~va:r.mapping.va r.mapping.size : bool);
-          map_new ~again:w m h tables r
-      | None -> map_new m h tables r)
+          map_new ~again:w m tables r
+      | None -> map_new m tables r)
   | Some e when origin e.holder != r ->
       invalid_argf "Memory.map_peer: %s maps other memory at 0x%x" m.reach.bus
         r.mapping.va
   | Some e ->
       (* A region recorded after an exception left [w] keeps it. *)
-      Option.iter (unwrite h) left;
+      Option.iter (unwrite m) left;
       let p =
         {
           e.holder with
@@ -943,8 +929,8 @@ let known m client =
   | Ok _ -> refuse "%s names no PCI function of %s's machine" client m.reach.bus
 
 let bus m r ~client =
-  let h, _ = live "bus" m in
-  ignore (mine "bus" m r : held);
+  ignore (live "bus" m : Page_table.t);
+  mine "bus" m r;
   if r.source <> Allocated then
     invalid_argf "Memory.bus: the memory at 0x%x is not memory alloc gave"
       r.mapping.va;
@@ -972,8 +958,8 @@ let bus m r ~client =
         let* () = bar_check m files ~client in
         Ok (List.map (fun (pa, n) -> (pa + m.bar_base, n)) map.pages)
   in
-  if not (List.mem map.va h.given) then h.given <- map.va :: h.given;
-  Function.keep h.fn;
+  if not (List.mem map.va m.given) then m.given <- map.va :: m.given;
+  Function.keep m.fn;
   Ok runs
 
 (* Freeing *)
@@ -984,7 +970,7 @@ let bus m r ~client =
    given it ({!bus}). *)
 type left = Others | Last | Parked | Kept
 
-(* Takes [r] off its entry [e] of [h], under [m]'s lock. The last region of a
+(* Takes [r] off its entry [e] of [m], under [m]'s lock. The last region of a
    mapping whose memory another GPU maps parks it, with its memory and
    addresses, in the same section, so that [leave] finds it, while the GPU is
    [live]. Once its release has begun, the other GPU's counts keep what it
@@ -993,19 +979,19 @@ type left = Others | Last | Parked | Kept
    between that allocates or polls, so that no exception leaves the function
    retained with no region out. [released] is read in the section: a free
    that began as a use before the release has [live] set. *)
-let take_off m h e r ~live =
-  let given = List.mem r.mapping.va h.given in
+let take_off m e r ~live =
+  let given = List.mem r.mapping.va m.given in
   Lock.protect m.lock @@ fun () ->
   let out = List.filter (fun r' -> r' != r) e.out in
   e.out <- out;
   if out <> [] then Others
   else begin
-    Tables.Address.remove h.regions r.mapping.va;
-    if Function.released h.fn && Tables.Address.length h.regions = 0 then
-      Function.unretain h.fn;
+    Tables.Address.remove m.regions r.mapping.va;
+    if Function.released m.fn && Tables.Address.length m.regions = 0 then
+      Function.unretain m.fn;
     if e.reached || given then Kept
     else if e.peers > 0 && live then begin
-      h.parked <- e :: h.parked;
+      m.parked <- e :: m.parked;
       Parked
     end
     else Last
@@ -1015,25 +1001,25 @@ let take_off m h e r ~live =
    off [unconfirmed] before its give-back, with nothing between that
    allocates or polls, so that an exception leaves the rest to the next
    free and gives none back twice. *)
-let rec give_unconfirmed h =
-  match h.unconfirmed with
+let rec give_unconfirmed m =
+  match m.unconfirmed with
   | [] -> ()
   | r :: rest ->
-      h.unconfirmed <- rest;
-      give_back h None r;
-      give_unconfirmed h
+      m.unconfirmed <- rest;
+      give_back m None r;
+      give_unconfirmed m
 
 (* The last region out over a mapping gives the mapping back, or parks it
    while another GPU maps its memory. [tables] are the GPU's while the free
    counts as a use of the function. *)
-let free_with m h r tables =
-  let e = Tables.Address.find h.regions r.mapping.va in
-  (match take_off m h e r ~live:(Option.is_some tables) with
+let free_with m r tables =
+  let e = Tables.Address.find m.regions r.mapping.va in
+  (match take_off m e r ~live:(Option.is_some tables) with
   | Others | Parked | Kept -> ()
-  | Last -> release_entry m h tables e);
-  give_due m h tables;
-  if Option.is_none tables then give_unconfirmed h;
-  settle m h
+  | Last -> release_entry m tables e);
+  give_due m tables;
+  if Option.is_none tables then give_unconfirmed m;
+  settle m
 
 (* A free that writes the GPU's tables, through its BAR windows, counts as a
    use of the function, as [using]'s requests do, so that a release that
@@ -1042,14 +1028,14 @@ let free_with m h r tables =
    a release has begun the free writes no table, and the last region's free
    gives back what a give-back kept ([Function.give_memory]). *)
 let free m r =
-  let h = mine "free" m r in
-  if Function.use h.fn then
-    match free_with m h r h.tables with
-    | () -> Function.unuse h.fn
+  mine "free" m r;
+  if Function.use m.fn then (
+    match free_with m r m.tables with
+    | () -> Function.unuse m.fn
     | exception e ->
-        Function.unuse h.fn;
-        reraise e
+        Function.unuse m.fn;
+        reraise e)
   else begin
-    free_with m h r None;
-    Function.give_memory h.fn
+    free_with m r None;
+    Function.give_memory m.fn
   end
