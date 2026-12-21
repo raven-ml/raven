@@ -903,8 +903,7 @@ let set =
           in
           equal (array float_exact) [| 0.; 1.; 1.; 0. |] (elements y));
       cases
-        "refuses positions cut along their own selection axis, naming the \
-         entry's rank"
+        "refuses positions cut along their own selection axis, naming the entry"
         ~id:(fun (n, _, _) -> n)
         [
           ("the second cut beside the first", (Two.split ~axis:0, Two.on), 1);
@@ -915,8 +914,19 @@ let set =
           | _ -> fail "Nx.set raised nothing"
           | exception Invalid_argument m ->
               starts_with
-                ~prefix:(Printf.sprintf "Nx.set: operand %d lies at " k)
+                ~prefix:(Printf.sprintf "Nx.set: idx.(%d) lies at " k)
                 m);
+      test "a refused entry that is donated is named the same" (fun () ->
+          let at p = Nx.place p (held [| 2 |] [| 0; 3 |]) in
+          let x = Nx.place Two.on (Nx.zeros Nx.int32 [| 4; 4; 4 |]) in
+          let v = Nx.place Two.on (Nx.scalar Nx.int32 1l) in
+          let cut = Two.split ~axis:0 in
+          match
+            Nx.set [ T (at cut); T (Nx.donate (at cut)); T (at Two.on) ] v x
+          with
+          | _ -> fail "Nx.set raised nothing"
+          | exception Invalid_argument m ->
+              starts_with ~prefix:"Nx.set: idx.(1) lies at " m);
       test
         "computes once the refused entry's positions are whole on each device"
         (fun () ->

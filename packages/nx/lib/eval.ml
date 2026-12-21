@@ -1168,17 +1168,13 @@ let owned ~by f y =
   match y with
   | Handle _ | Traced _ -> f y
   | Array _ | Shards _ ->
-      let derive z x =
-        if not (Composite.idle ()) then
-          Option.iter (Composite.note z) (Composite.source x)
-      in
       let h = Donate.donate ~by y in
-      derive h y;
+      Composite.alias h y;
       let moved = f h in
       let z =
         match moved with
         | Handle { over = Array r } -> Array { r with dead = None }
         | Array _ | Shards _ | Handle _ | Traced _ -> Donate.live moved
       in
-      derive z moved;
+      Composite.alias z moved;
       z

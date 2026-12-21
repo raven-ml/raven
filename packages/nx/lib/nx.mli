@@ -1554,18 +1554,12 @@ val set : 'd index list -> ('v, 's, 'd) t -> ('v, 's, 'd) t -> ('v, 's, 'd) t
     only once the mask is read: a [v] that fits the selection but for that
     count raises.
 
-    Where one entry selects by positions and every other is [A], [N] or a
-    range of its whole axis, the update is a {!scatter} along that axis.
-    Otherwise the positions of each [L], [T] and [D] entry are read
-    broadcast to the selection's shape, beside those of the entries before
-    it, at the union of their cuts in the order of [idx]
-    ({!section-routing}). A refusal names the entry's positions, broadcast to
-    the selection, as the operand of its rank among the entries that hold
-    positions, from [0]: the second such entry is operand [1], the third
-    operand [2]. That operand is a value the program does not hold, so the
-    {!place} the refusal prints cannot be written; the {!place} to write puts
-    that entry's positions, as given, whole on each device,
-    [Placement.on s].
+    Where one entry selects by positions and every other is [A], [N] or a range
+    of its whole axis, the update is a {!scatter} along that axis. Otherwise the
+    positions of each [L], [T] and [D] entry are read broadcast to the
+    selection's shape, beside those of the entries before it, at the union of
+    their cuts in the order of [idx] ({!section-routing}). A refusal names an
+    entry by its place in [idx], the second [idx.(1)].
 
     Raises [Invalid_argument] as {!slice} does, if [v] does not broadcast to
     the selection's shape, or if an [L] names one position twice, counting

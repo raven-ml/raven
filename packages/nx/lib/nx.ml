@@ -5958,9 +5958,35 @@ let fits_masks ~by entries v x =
     invalid_argf "%s: %a does not broadcast to the selection of %a" by
       pp_value v pp_value x
 
+(* Whether [x], [w] and [init] lie whole at [x]'s placement, where no operation
+   of a body refuses an operand derived from them, so that the body runs without
+   {!Eval.composite}'s arguments and closure. It allocates nothing. *)
+let whole_together ?init x w =
+  let p = Prim.placement x in
+  Eval.whole_at p x && Eval.whole_at p w
+  && match init with None -> true | Some i -> Eval.whole_at p i
+
+(* Whether the data [idx] holds lies whole at [p]. It allocates nothing. *)
+let rec entries_whole_at p = function
+  | [] -> true
+  | (T q | D (q, _)) :: idx -> Eval.whole_at p q && entries_whole_at p idx
+  | M m :: idx -> Eval.whole_at p m && entries_whole_at p idx
+  | (I _ | L _ | R _ | Rs _ | A | N) :: idx -> entries_whole_at p idx
+
+(* [set]'s arguments as its refusals name them, an entry of data by its place in
+   [idx]: its body broadcasts each to the selection. *)
+let set_args idx v x =
+  let entry i =
+    let name = Printf.sprintf "idx.(%d)" i in
+    function
+    | T p | D (p, _) -> [ Eval.Arg (name, p) ]
+    | M m -> [ Eval.Arg (name, m) ]
+    | I _ | L _ | R _ | Rs _ | A | N -> []
+  in
+  List.concat (List.mapi entry idx) @ [ Eval.Arg ("v", v); Arg ("x", x) ]
+
 (* [v] is checked against each mask's count once its positions are read. *)
-let set idx v x =
-  let by = "Nx.set" in
+let set_entries ~by idx v x =
   if not (has_mask idx) then set_by ~by idx v x
   else begin
     Prim.alive ~by v;
@@ -5976,6 +6002,13 @@ let set idx v x =
           (mask_axes ~merged_axes:true idx))
       y
   end
+
+let set idx v x =
+  let by = "Nx.set" in
+  if whole_together x v && entries_whole_at (Prim.placement x) idx then
+    set_entries ~by idx v x
+  else
+    Eval.composite ~by (set_args idx v x) @@ fun () -> set_entries ~by idx v x
 
 (* Quantiles and histograms *)
 
@@ -6522,15 +6555,6 @@ let run_of padding n k =
   | `Full -> (0, n + k - 1)
   | `Valid -> (m - 1, longest - m + 1)
   | `Same -> ((if k <= n then (m - 1) / 2 else m / 2), longest)
-
-(* Whether [x], [w] and [init] lie whole at [x]'s placement, where no
-   operation of a body refuses an operand derived from them, so that the
-   body runs without {!Eval.composite}'s arguments and closure. It
-   allocates nothing. *)
-let whole_together ?init x w =
-  let p = Prim.placement x in
-  Eval.whole_at p x && Eval.whole_at p w
-  && match init with None -> true | Some i -> Eval.whole_at p i
 
 (* [correlate]'s windows of [x], its batch axes as one, by [kernel] conjugated,
    the result at [out]. *)

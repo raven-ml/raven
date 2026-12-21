@@ -133,6 +133,44 @@ let moments =
     run;
   }
 
+(* An update at two axes, the first selected by positions, the last by
+   positions, a window or a mask. *)
+let updates =
+  let open Gen in
+  let* rows = int_range 1 4 in
+  let* cols = int_range 1 3 in
+  let* k = int_range 1 3 in
+  let* last = of_list [ `Positions; `Window; `Mask ] in
+  let+ x = ints [| 4; cols; 3 |] (-4) 4
+  and+ v = ints [| rows; cols; 1 |] (-4) 4
+  and+ i = ints [| rows |] (-1) 4
+  and+ j =
+    match last with
+    | `Positions -> ints [| k |] (-1) 3
+    | `Window -> ints [||] (-1) 3
+    | `Mask -> ints [| 3 |] 0 1
+  in
+  let args = [ ("idx.(0)", i); ("idx.(2)", j); ("v", v); ("x", x) ] in
+  let run at =
+    let j = placed "idx.(2)" args at in
+    let last =
+      match last with
+      | `Positions -> Nx.T (to_int64 j)
+      | `Window -> Nx.D (to_int64 j, k)
+      | `Mask -> Nx.M (Nx.cast Nx.bool j)
+    in
+    Nx.to_array
+      (Nx.set
+         [ Nx.T (to_int64 (placed "idx.(0)" args at)); Nx.A; last ]
+         (placed "v" args at) (placed "x" args at))
+  in
+  {
+    by = "Nx.set";
+    label = Format.asprintf "set of %d rows of %d by %d" rows cols k;
+    args;
+    run;
+  }
+
 let placed_case =
   let open Gen in
   with_pp
@@ -143,7 +181,7 @@ let placed_case =
            (fun ppf (name, p) ->
              Format.fprintf ppf "%s at %a" name Nx.Placement.pp p))
         at)
-    (let* c = one_of [ segments; ranges; moments ] in
+    (let* c = one_of [ segments; ranges; moments; updates ] in
      let place (name, x) =
        map (fun p -> (name, p)) (of_list (candidates (Nx.ndim x)))
      in
@@ -171,6 +209,7 @@ let law (c, at) =
   cover "a refusal followed" (!calls > 1);
   cover "computed where placed" (!calls = 1);
   cover "reduce_ranges refused" (c.by = "Nx.reduce_ranges" && !calls > 1);
+  cover "set refused" (c.by = "Nx.set" && !calls > 1);
   equal_elements Nx_array.Dtype.Float64 host got
 
 (* Nx.composite's promises, over programs of calls that share the

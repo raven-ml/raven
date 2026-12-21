@@ -57,6 +57,7 @@ let lent (type v s d) (x : (v, s, d) Value.t) : (v, s, d) Value.t =
   | Value.Handle _ ->
       let y = live x in
       Iarray.iter (fun a -> Rig.Buffer.share (A.buffer a)) (Prim.arrays y);
+      Composite.alias y x;
       y
   | Value.Array _ | Value.Shards _ | Value.Traced _ -> x
 

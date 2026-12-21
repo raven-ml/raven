@@ -65,6 +65,11 @@ val note : ('v, 's, 'd) Value.t -> node -> unit
     outermost composite's extent ends. An operation notes each of its
     results of the first's shape, as its rule's windows are the first's. *)
 
+val alias : ('v, 's, 'd) Value.t -> ('w, 'r, 'e) Value.t -> unit
+(** [alias y x] notes that [y] derives as [x] does: another value over [x]'s
+    elements, of its shape and placement. It does nothing where [x] derives from
+    no argument. *)
+
 val named : value -> unit Devices.placement -> Route.named option
 (** [named x q] is the argument of an open composite that [x] derives from and
     the placement that puts it so that [x] lies at [q], as the preamble states,

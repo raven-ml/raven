@@ -117,6 +117,8 @@ let note y n =
   let s = Domain.DLS.get state in
   s.notes <- Ephemeron.K1.make (Obj.repr y) n :: s.notes
 
+let alias y x = match source x with None -> () | Some n -> note y n
+
 (* Walks back from [x]'s node, each operand's placement moved back through the
    rule that made its result, and keeps the argument of the outermost open
    frame, the first in operand order, whose placement is not where it lies. A
