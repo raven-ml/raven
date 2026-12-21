@@ -208,9 +208,9 @@ let newton ~tol ~budget ~slope f x0 =
         (Nx.neg (Nx.div s.fx (Nx.where usable sl (Nx.ones_like sl))))
         (Nx.zeros_like s.x)
     in
-    let s = Search.test tol s ~f:(Search.Paired s.fx) delta in
+    let s, _, step = Search.test ~budget tol s ~f:(Search.Paired s.fx) delta in
     let moving = searching s.st in
-    let next = Nx.add s.x delta in
+    let next = Nx.add s.x step in
     let fx = evaluate next in
     (* [settle] changes only the lanes still searching, the moving ones. An
        iterate that is not finite, or where f is not, is no estimate: the lane

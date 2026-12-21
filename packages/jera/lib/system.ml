@@ -42,9 +42,12 @@ let newton_search ~tol ~budget ~trials ~residual ~direction (s : _ Search.state)
   let step (s : _ Search.state) () =
     let delta, jd, failed = direction s.x s.fx in
     let s = { s with st = settle s.st failed Stalled } in
+    let s, probing, step =
+      Search.probe ~budget (Search.read tol s ~map:delta) ~map:delta
+    in
     let s, at_limit =
-      Search.judge tol (Search.read tol s ~map:delta) ~map:delta ~mu:None
-        ~resolution:None ~f:(Search.Solved s.fx) delta
+      Search.judge tol s ~map:delta ~mu:None ~resolution:None
+        ~f:(Search.Solved s.fx) delta
     in
     let run = searching s.st in
     let m = Search.largest s.fx in
@@ -54,7 +57,7 @@ let newton_search ~tol ~budget ~trials ~residual ~direction (s : _ Search.state)
         ~slope0:(Search.dot (Nx.div s.fx m) (Nx.div jd m))
     in
     let trial alpha =
-      let x = Nx.add s.x (Search.along alpha delta) in
+      let x = Nx.add s.x (Search.along alpha step) in
       let fx = residual x in
       let phi = merit fx in
       ((x, fx), phi, accept alpha phi, Search.moves ~from:s.x x)
@@ -62,7 +65,7 @@ let newton_search ~tol ~budget ~trials ~residual ~direction (s : _ Search.state)
     let (x, fx), found, tries =
       Search.backtrack
         Nx.Ptree.(pair tensor tensor)
-        dtype ~trials ~running:run ~shrink trial (s.x, s.fx)
+        dtype ~trials ~running:run ~taken:probing ~shrink trial (s.x, s.fx)
     in
     (* A search that finds no decrease, a step below the floats' resolution
        among them, is at the floats' limit. *)
@@ -112,9 +115,12 @@ let broyden_search ~tol ~budget ~trials ~residual ~solve (s : _ Search.state) =
   let step (s : _ Search.state) (b, k) =
     let delta, _, failed = solve (Num.matvec b) s.fx in
     let s = { s with st = settle s.st failed Stalled } in
+    let s, probing, step =
+      Search.probe ~budget (Search.read tol s ~map:delta) ~map:delta
+    in
     let s, at_limit =
-      Search.judge tol (Search.read tol s ~map:delta) ~map:delta ~mu:None
-        ~resolution:None ~f:(Search.Solved s.fx) delta
+      Search.judge tol s ~map:delta ~mu:None ~resolution:None
+        ~f:(Search.Solved s.fx) delta
     in
     let run = searching s.st in
     let norm0 = Search.norm s.fx in
@@ -128,7 +134,7 @@ let broyden_search ~tol ~budget ~trials ~residual ~solve (s : _ Search.state) =
     in
     let shrink alpha _ = Nx.mul_s alpha 0.5 in
     let trial alpha =
-      let x = Nx.add s.x (Search.along alpha delta) in
+      let x = Nx.add s.x (Search.along alpha step) in
       let fx = residual x in
       let phi = Search.norm fx in
       ((x, fx), phi, accept alpha phi, Search.moves ~from:s.x x)
@@ -136,7 +142,7 @@ let broyden_search ~tol ~budget ~trials ~residual ~solve (s : _ Search.state) =
     let (x, fx), found, tries =
       Search.backtrack
         Nx.Ptree.(pair tensor tensor)
-        dtype ~trials ~running:run ~shrink trial (s.x, s.fx)
+        dtype ~trials ~running:run ~taken:probing ~shrink trial (s.x, s.fx)
     in
     (* The update divides by [sᵀ s] taken on [s / m], [m] its largest
        magnitude, whose square is below the floats' range for steps of
@@ -208,11 +214,18 @@ let anderson_search ~tol ~budget ~memory ~residual (s : _ Search.state) =
   let step (s : _ Search.state) (df, (dg, count)) =
     let x0 = s.x and fx0 = s.fx in
     let g0 = Nx.add x0 fx0 in
-    let s = Search.test tol s ~f:(Search.Paired fx0) fx0 in
+    let s, probing, step =
+      Search.test ~budget tol s ~f:(Search.Paired fx0) fx0
+    in
     let run = searching s.st in
-    let x = mix (df, (dg, count)) x0 fx0 in
+    (* A probing lane steps to its probe, unmixed. *)
+    let x =
+      Search.hold probing (Nx.add x0 step) (mix (df, (dg, count)) x0 fx0)
+    in
     let fx = residual x in
-    let better = Nx.less (Search.norm fx) (Search.norm fx0) in
+    let better =
+      Nx.logical_or probing (Nx.less (Search.norm fx) (Search.norm fx0))
+    in
     let x, (fx, _) =
       Rune.iterate
         Nx.Ptree.(pair tensor (pair tensor tensor))

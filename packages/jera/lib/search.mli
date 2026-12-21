@@ -62,21 +62,24 @@ val backtrack :
   (float, 'b) Nx.dtype ->
   trials:int ->
   running:'d Nx.bool_t ->
+  taken:'d Nx.bool_t ->
   shrink:((float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t) ->
   ((float, 'b, 'd) Nx.t ->
   'p * (float, 'b, 'd) Nx.t * 'd Nx.bool_t * 'd Nx.bool_t) ->
   'p ->
   'p * 'd Nx.bool_t * 'd Nx.int32_t
-(** [backtrack p dtype ~trials ~running ~shrink trial last] searches from the
-    step length [α = 1] of [dtype] in each running lane: [trial α] is a point's
-    payload of structure [p], whose tensors' shapes start with the lanes', its
-    merit [φ], whether the lane accepts it and whether the point differs from
-    the search's start. A lane ends at the first accepted [α] whose point
-    differs, ends without a step at a point that does not, since every shorter
-    step rounds to it too, and otherwise moves to [shrink α φ], which is at
-    most [α / 2], for at most [trials] trials. The result is the accepted
-    payload, or [last] in a lane that accepted none, whether each lane
-    accepted and the trials each lane took. *)
+(** [backtrack p dtype ~trials ~running ~taken ~shrink trial last] searches from
+    the step length [α = 1] of [dtype] in each running lane: [trial α] is a
+    point's payload of structure [p], whose tensors' shapes start with the
+    lanes', its merit [φ], whether the lane accepts it and whether the point
+    differs from the search's start. A lane ends at the first accepted [α] whose
+    point differs, ends without a step at a point that does not, since every
+    shorter step rounds to it too, and otherwise moves to [shrink α φ], which is
+    at most [α / 2], for at most [trials] trials. A running lane of [taken]
+    accepts its first trial wherever [φ] is finite there and the point differs,
+    and ends there whether or not it does. The result is the accepted payload,
+    or [last] in a lane that accepted none, whether each lane accepted and the
+    trials each lane took. *)
 
 val c : float
 (** [c] is the sufficient-decrease constant, [10⁻⁴]: a step must take [c] of the
@@ -139,6 +142,9 @@ type ('q, 'd) state = {
   fx : (float, 'q, 'd) Nx.t;
   base : (float, 'q, 'd) Nx.t;
   image : (float, 'q, 'd) Nx.t;
+  probe : 'd Nx.int32_t;
+  probe_x : (float, 'q, 'd) Nx.t;
+  probe_f : (float, 'q, 'd) Nx.t;
   e : (float, 'q, 'd) Nx.t;
   q : (float, 'q, 'd) Nx.t;
   q' : (float, 'q, 'd) Nx.t;
@@ -149,10 +155,12 @@ type ('q, 'd) state = {
 (** The state of a Newton-type search: the estimate [x], the function the search
     steps on at [x] ([f] for a system, the gradient for a minimum), the first
     end [x'] of the secant that reads the contraction of the undamped map
-    [N x = x + δ x] and [N x'], the error estimate, the newest settled reading
-    of the contraction and the one before it, NaN while there is none, the
-    status, the evaluations and the count of iterations, which every lane
-    shares. *)
+    [N x = x + δ x] and [N x'], each lane's {!probe} stage, 0 before it probes,
+    1 while its probe is read, 3 where it read no contraction below 1 and 2
+    after any other probe, the estimate it probed from and the function there,
+    the error estimate, the newest settled reading of the contraction and the
+    one before it, NaN while there is none, the status, the evaluations and the
+    count of iterations, which every lane shares. *)
 
 val start : (float, 'q, 'd) Nx.t -> (float, 'q, 'd) Nx.t -> ('q, 'd) state
 (** [start x0 fx] is the state at [x0], where the function is [fx], after one
@@ -251,21 +259,43 @@ val judge :
     method takes, cannot move its estimate, one within a unit in the last place
     of every component or, where [resolution] alone fails [tol], of the
     estimate's largest magnitude, is at the floats' limit, and ends as {!limit}
-    says. The result holds what {!limit} needs for the lanes the method's search
-    leaves there. *)
+    says, unless it probes. The result holds what {!limit} needs for the lanes
+    the method's search leaves there. *)
 
 val limit : ('q, 'd) state -> ('q, 'd) limit -> at:'d Nx.bool_t -> ('q, 'd) state
-(** [limit s l ~at] ends each running lane of [at] at the floats' limit, with
-    the [l] of the {!judge} that led to [s]: it converges at its answer where
-    its error with [q] the newest settled reading [s.q] meets the tolerance, and
-    stalls otherwise. *)
+(** [limit s l ~at] ends each running lane of [at] that does not probe at the
+    floats' limit, with the [l] of the {!judge} that led to [s]: it converges at
+    its answer where its error with [q] the newest settled reading [s.q] meets
+    the tolerance, and stalls otherwise. *)
+
+val probe :
+  budget:int ->
+  ('q, 'd) state ->
+  map:(float, 'q, 'd) Nx.t ->
+  ('q, 'd) state * 'd Nx.bool_t * (float, 'q, 'd) Nx.t
+(** [probe ~budget s ~map], on [s] after its {!read} of [map], is [s], the lanes
+    that probe and the step each lane takes: its probe where it probes, [map]
+    elsewhere. A lane that has not probed, with no settled reading, whose secant
+    from [s.base] and [map] are each shorter than [32 ε max (|xᵢ|, tiny)] in
+    every component, with an iteration of [budget] left after this one, probes:
+    its probe steps [64 ε max (|xᵢ|, tiny)] against [map] in every component, up
+    where [map] is 0 and toward 0 above half the largest float, and its secant
+    restarts at [s.x], so that the next reading spans the probe. A lane that
+    probed in the iteration before and read no contraction below 1 ends
+    [Stalled], and {!iterations} returns it at the estimate it probed from, with
+    the function there. {!judge} and {!limit} leave a probing lane running. *)
 
 val test :
-  Tol.t -> ('q, 'd) state -> f:('q, 'd) source -> (float, 'q, 'd) Nx.t -> ('q, 'd) state
-(** [test tol s ~f delta] is
-    [fst (judge tol (read tol s ~map:delta) ~map:delta ~mu:None
-     ~resolution:None ~f delta)], for a method whose map steps by its test
-    step and that has no line search. *)
+  budget:int ->
+  Tol.t ->
+  ('q, 'd) state ->
+  f:('q, 'd) source ->
+  (float, 'q, 'd) Nx.t ->
+  ('q, 'd) state * 'd Nx.bool_t * (float, 'q, 'd) Nx.t
+(** [test ~budget tol s ~f delta] is {!probe} on [read tol s ~map:delta], then
+    [judge] with [~mu:None ~resolution:None], for a method whose map steps by
+    its test step and that has no line search: the state, the lanes that probe
+    and the step each takes. *)
 
 val curvature :
   (float, 'q, 'd) Nx.t * (float, 'q, 'd) Nx.t ->
@@ -298,4 +328,5 @@ val iterations :
   ('q, 'd) state * 'a
 (** [iterations ~budget a step (s, aux)] applies [step] until no lane runs, with
     the method's own carry [aux] of structure [a]; a lane still running after
-    [budget] iterations ends [Budget_spent]. *)
+    [budget] iterations ends [Budget_spent]. A lane whose {!probe} read no
+    contraction below 1 is at the estimate it probed from. *)

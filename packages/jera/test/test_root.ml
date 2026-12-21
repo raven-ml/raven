@@ -530,6 +530,167 @@ let newton_tests =
         at_least float_exact
           ~than:(Float.abs (x -. z))
           (Nx.item [ 0 ] (Solution.error s)));
+    prop "a start within an ulp of its zero converges within tol"
+      ~examples:
+        [ vec [| 2. |]; vec [| Float.pred 4. |]; vec [| Float.pred 1. |] ]
+      positive
+      (fun a ->
+        (* [Float.sqrt a] is the zero rounded, and its neighbours an ulp off.
+           The steps from each are about an ulp: no step moves the start far
+           enough to read the contraction the error needs. Two examples' zeros
+           sit just below a power of two, whose float starts the next binade. *)
+        let host = Oracle.floats a in
+        let a3 =
+          vec (Array.init (3 * Array.length host) (fun i -> host.(i / 3)))
+        in
+        let zero = Nx.sqrt a3 in
+        let starts =
+          vec
+            (Array.mapi
+               (fun i z ->
+                 match i mod 3 with
+                 | 0 -> Float.pred z
+                 | 1 -> z
+                 | _ -> Float.succ z)
+               (Oracle.floats zero))
+        in
+        List.iter
+          (fun (tol, measure) ->
+            let s =
+              Root.newton ~tol ~budget:20
+                ~slope:(fun x -> Nx.mul_s x 2.)
+                (fun x -> Nx.sub (Nx.square x) a3)
+                starts
+            in
+            equal (Oracle.tensor ())
+              (Nx.ones Nx.bool (Nx.shape a3))
+              (Solution.ok s);
+            let x = Solution.best s in
+            at_most float_exact ~than:1. (measure ~y:x (Nx.abs (Nx.sub x zero))))
+          (* [Nx.sqrt] rounds the zero by half an ulp at most. *)
+          [
+            (Tol.ulps 4., Oracle.ulps ~k:4.5);
+            (Tol.v ~rel:1e-12 ~abs:1e-12, Oracle.scaled ~rel:1e-12 ~abs:1e-12);
+          ]);
+    test "Kepler's equation converges where M + e sin M is its zero" (fun () ->
+        (* At e = 2.6e-6 near 3π/2, the start's residual e² sin M cos M is
+           within an ulp of M in most of these lanes. *)
+        let n = 10_000 and e = 2.6e-6 in
+        let m =
+          Nx.add_s
+            (Nx.mul_s
+               (Nx.arange_f f64 0. (Float.of_int n) 1.)
+               (6e-4 /. Float.of_int n))
+            ((1.5 *. Float.pi) -. 3e-4)
+        in
+        let kepler x = Nx.sub (Nx.sub x (Nx.mul_s (Nx.sin x) e)) m in
+        let s =
+          Root.newton
+            ~tol:(Tol.v ~rel:1e-12 ~abs:1e-12)
+            ~budget:64
+            ~slope:(fun x -> Nx.rsub_s 1. (Nx.mul_s (Nx.cos x) e))
+            kepler
+            (Nx.add m (Nx.mul_s (Nx.sin m) e))
+        in
+        let missed = Nx.logical_not (Solution.ok s) in
+        equal int32 0l (Nx.item [] (Nx.sum (Nx.cast Nx.int32 missed)));
+        (* Within tol of its zero, a lane's residual is at most (1 + e) times
+           abs + rel |E|, |E| below 5. *)
+        at_most float_exact
+          ~than:((1. +. e) *. 6e-12)
+          (Nx.item [] (Nx.max (Nx.abs (kepler (Solution.best s))))));
+    test "a start a slope 1e20 times too steep cannot move stalls" (fun () ->
+        (* From 1.5, 0.086 above √2, the step 0.083 shrinks to 8e-22, below an
+           ulp: over a probe the map moves as far as the estimate, so it reads
+           no contraction. *)
+        let s =
+          Root.newton ~tol:tight ~budget:20
+            ~slope:(fun x -> Nx.mul_s x 2e20)
+            (fun x -> Nx.sub_s (Nx.square x) 2.)
+            (vec [| 1.5 |])
+        in
+        equal Oracle.status_t Stalled (Oracle.status s);
+        let x = Nx.item [ 0 ] (Solution.best s) in
+        at_least float_exact
+          ~than:(Float.abs (x -. Float.sqrt 2.))
+          (Nx.item [ 0 ] (Solution.error s)));
+    test "a lane at its zero converges beside one that spends the budget"
+      (fun () ->
+        (* [x² − 2] from √2 rounded, beside [x² + 1], which has no real zero,
+           from 0.3: each lane's answer is the one it has alone, whatever the
+           budget. *)
+        let f c x = Nx.sub (Nx.square x) c in
+        let solve ~budget c x0 =
+          Root.newton ~tol:(Tol.ulps 4.) ~budget
+            ~slope:(fun x -> Nx.mul_s x 2.)
+            (f c) x0
+        in
+        List.iter
+          (fun budget ->
+            let both =
+              solve ~budget (vec [| 2.; -1. |]) (vec [| Float.sqrt 2.; 0.3 |])
+            and alone =
+              solve ~budget (vec [| 2. |]) (vec [| Float.sqrt 2. |])
+            in
+            equal (Oracle.tensor ())
+              (Nx.create Nx.bool [| 2 |] [| true; false |])
+              (Solution.is Converged both);
+            equal (Oracle.tensor ()) (Solution.best alone)
+              (Nx.slice [ Nx.R (0, 1) ] (Solution.best both)))
+          [ 3; 5; 26; 64 ]);
+    test "a lane cycling between floats around its zero converges" (fun () ->
+        (* A slope of 1.06 x is 1.89 times too shallow: the map's slope at √2 is
+           1 − 2 / 1.06 = −0.89, so from an ulp off the steps cross the zero
+           back and forth an ulp or two long. *)
+        let tol = Tol.rel 1e-12 in
+        let s =
+          Root.newton ~tol ~budget:200
+            ~slope:(fun x -> Nx.mul_s x 1.06)
+            (fun x -> Nx.sub_s (Nx.square x) 2.)
+            (vec [| Float.succ (Float.sqrt 2.) |])
+        in
+        equal Oracle.status_t Converged (Oracle.status s);
+        let x = Solution.best s in
+        at_most float_exact ~than:1.
+          (Oracle.scaled ~rel:1e-12 ~abs:0. ~y:x
+             (Nx.abs (Nx.sub_s x (Float.sqrt 2.)))));
+    cases
+      "a probe that reads no contraction below 1 stalls where it probed from"
+      ~id:(fun (k, x0) -> Printf.sprintf "slope %g x from %h" k x0)
+      Float.
+        [
+          (2000., pred (sqrt 2.));
+          (2000., sqrt 2.);
+          (2000., succ (sqrt 2.));
+          (1., sqrt 2.);
+          (0.95, sqrt 2.);
+          (0.5, sqrt 2.);
+        ]
+      (fun (k, x0) ->
+        (* The map's slope at √2 is 1 − 2 / k: 0.999, within the rounding of a
+           probe's reading of 1, then −1, −1.1 and −3, which a probe reads as no
+           contraction. *)
+        let s =
+          Root.newton ~tol:(Tol.ulps 4.) ~budget:20
+            ~slope:(fun x -> Nx.mul_s x k)
+            (fun x -> Nx.sub_s (Nx.square x) 2.)
+            (vec [| x0 |])
+        in
+        equal Oracle.status_t Stalled (Oracle.status s);
+        equal float_exact x0 (Nx.item [ 0 ] (Solution.best s));
+        equal float_exact Float.infinity (Nx.item [ 0 ] (Solution.error s)));
+    test "a probe stays on its start's side of the zero" (fun () ->
+        (* [x − 1] from an ulp above 1, NaN below 1: the step lands on 1, and a
+           probe against it stays where f is defined. *)
+        let f x =
+          Nx.add (Nx.sub_s x 1.) (Nx.mul_s (Nx.sqrt (Nx.sub_s x 1.)) 0.)
+        in
+        let s =
+          Root.newton ~tol:(Tol.ulps 4.) ~budget:20 ~slope:Nx.ones_like f
+            (vec [| Float.succ 1. |])
+        in
+        equal Oracle.status_t Converged (Oracle.status s);
+        equal float_exact 1. (Nx.item [ 0 ] (Solution.best s)));
     test "a solve satisfies Kepler's equation" (fun () ->
         let x = Solution.get (kepler ~e:eccentricity anomalies) in
         equal
@@ -644,6 +805,18 @@ let newton_tests =
         Compiled.here ();
         let f m = Solution.get (kepler ~e:eccentricity m) in
         equal (Oracle.tensor ()) (f anomalies) (Rune.jit' f anomalies));
+    test "compiled equals eager where a start is its zero" (fun () ->
+        Compiled.here ();
+        let z = Float.sqrt 2. in
+        let f x =
+          Solution.get
+            (Root.newton ~tol:(Tol.ulps 4.) ~budget:20
+               ~slope:(fun x -> Nx.mul_s x 2.)
+               (fun x -> Nx.sub_s (Nx.square x) 2.)
+               x)
+        in
+        let starts = vec [| Float.pred z; z; Float.succ z; 1.5 |] in
+        equal (Oracle.tensor ()) (f starts) (Rune.jit' f starts));
     test "a budget below 1 raises" (fun () ->
         raises_from "Jera.Root.newton" (fun () ->
             Root.newton ~tol:tight ~budget:0 ~slope:Nx.ones_like Fun.id

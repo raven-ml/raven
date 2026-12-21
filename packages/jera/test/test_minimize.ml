@@ -1426,6 +1426,58 @@ let lbfgs_tests =
 
 let newton_tests =
   [
+    cases "a lane at its minimum converges beside one that runs on, under vmap"
+      ~id:fst
+      [
+        ( "newton",
+          fun c x0 ->
+            Minimize.solve one
+              (Minimize.newton ~linear:Linear.dense)
+              ~tol:(Tol.ulps 4.) ~budget:20
+              (fun x ->
+                Nx.mul_s (Nx.sum (Nx.square (Nx.sub (Nx.square x) c))) 0.25)
+              x0 );
+        ( "levenberg_marquardt",
+          fun c x0 ->
+            Minimize.solve one lm ~tol:(Tol.ulps 4.) ~budget:20
+              (fun x -> Nx.sub (Nx.square x) c)
+              x0 );
+      ]
+      (fun (_, solve) ->
+        (* [x² − 2] from √2 rounded, beside [x²], whose steps only halve, from
+           0.3: each lane's answer is the one it has alone. *)
+        let solve row =
+          let s =
+            solve (Nx.slice [ Nx.R (0, 1) ] row) (Nx.slice [ Nx.R (1, 2) ] row)
+          in
+          Nx.concatenate ~axis:0
+            [
+              Solution.best s; Nx.reshape [| 1 |] (Nx.cast f64 (Solution.ok s));
+            ]
+        in
+        let rows = Nx.create f64 [| 2; 2 |] [| 2.; Float.sqrt 2.; 0.; 0.3 |] in
+        let both = Rune.vmap' solve rows in
+        equal (Oracle.tensor ()) (solve (Nx.get [ 0 ] rows)) (Nx.get [ 0 ] both);
+        equal float_exact 1. (Nx.item [ 0; 1 ] both));
+    cases "a start within an ulp of its minimum converges"
+      ~id:(Printf.sprintf "from %h")
+      Float.[ pred (sqrt 2.); sqrt 2.; succ (sqrt 2.) ]
+      (fun x0 ->
+        (* At √2 rounded, or an ulp off, the gradient [(x² − 2) x] is rounding
+           and each step an ulp or less: no secant is long enough to read the
+           contraction the error needs. *)
+        let f x =
+          Nx.mul_s (Nx.sum (Nx.square (Nx.sub_s (Nx.square x) 2.))) 0.25
+        in
+        let s =
+          Minimize.solve one
+            (Minimize.newton ~linear:Linear.dense)
+            ~tol:(Tol.ulps 4.) ~budget:20 f (vec [| x0 |])
+        in
+        equal Oracle.status_t Converged (Oracle.status s);
+        let x = Solution.best s in
+        at_most float_exact ~than:1.
+          (Oracle.ulps ~k:4.5 ~y:x (Nx.abs (Nx.sub_s x (Float.sqrt 2.)))));
     cases "a Hessian that is not positive-definite stalls the lane" ~id:fst
       newtons (fun (_, m) ->
         (* x⁴ − x² at 0.1 has [H = 12 x² − 2 < 0], and Newton's step points to
@@ -1482,6 +1534,22 @@ let fit_curvature p y =
 
 let levenberg_marquardt_tests =
   [
+    cases "a start within an ulp of its minimum converges"
+      ~id:(Printf.sprintf "from %h")
+      Float.[ pred (sqrt 2.); sqrt 2.; succ (sqrt 2.) ]
+      (fun x0 ->
+        (* At √2 rounded, or an ulp off, the residual [x² − 2] is rounding and
+           each step an ulp or less: no secant is long enough to read the
+           contraction the error needs. *)
+        let s =
+          Minimize.solve one lm ~tol:(Tol.ulps 4.) ~budget:20
+            (fun x -> Nx.sub_s (Nx.square x) 2.)
+            (vec [| x0 |])
+        in
+        equal Oracle.status_t Converged (Oracle.status s);
+        let x = Solution.best s in
+        at_most float_exact ~than:1.
+          (Oracle.ulps ~k:4.5 ~y:x (Nx.abs (Nx.sub_s x (Float.sqrt 2.)))));
     prop "it recovers the parameters of exact data" exponentials (fun p ->
         equal
           (Oracle.tensor ~rel:1e-9 ~abs:1e-11 ())

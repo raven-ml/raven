@@ -277,11 +277,12 @@ let name : type x f d. (x, f, d) t -> string = function
    objective's value at [x] is carried beside it with the method's memory. A
    method gives its direction at a state, [d] with whether its linear solve
    failed, its scaling restricted to the coordinates [free] marks with ones and
-   [−g] on the others, which a box holds, all of them free without a box; its
-   search along [δ], to a point, its value and gradient, whether the search
-   found a decrease and its evaluations; the update of its memory after a
-   move from [x] to [x + s] that changed [g] by [y]; and whether its error also
-   needs the gradient's bound by the least curvature its steps measured. *)
+   [−g] on the others, which a box holds, all of them free without a box; the
+   update of its memory after a move from [x] to [x + s] that changed [g] by
+   [y]; and its kind, which holds its search. A search along [δ] from the lanes
+   [running] gives a point, its value and gradient, whether the search found a
+   decrease, whether it spent its trials, its evaluations and the curvature of
+   the bracket it closed. *)
 
 type ('q, 'd) vector = (float, 'q, 'd) Nx.t
 
@@ -313,35 +314,53 @@ and ('q, 'd) path = {
   starts : ('q, 'd) vector;
 }
 
+type ('q, 'd) found =
+  ('q, 'd) point
+  * 'd Nx.bool_t
+  * 'd Nx.bool_t
+  * 'd Nx.int32_t
+  * (float, 'q, 'd) Nx.t
+
 type ('q, 'm, 'd) descent = {
   memory : ('m, 'd) Nx.Ptree.t;
   init : 'm;
   direction : ('q, 'd) Search.state -> 'm -> ('q, 'd) vector * 'd Nx.bool_t;
-  search :
-    running:'d Nx.bool_t ->
-    longest:('q, 'd) vector ->
-    ('q, 'd) point ->
-    ('q, 'd) vector ->
-    ('q, 'd) point
-    * 'd Nx.bool_t
-    * 'd Nx.bool_t
-    * 'd Nx.int32_t
-    * (float, 'q, 'd) Nx.t;
   update : ('q, 'd) vector -> ('q, 'd) vector -> 'm -> 'm;
-  boxed : ('q, 'm, 'd) boxed;
-  curvature : bool;
+  kind : ('q, 'm, 'd) kind;
 }
 
-(* How a method steps in a box: the quasi-Newton methods by the generalised
-   Cauchy point and subspace step of their model, Newton by Bertsekas's
-   projected step, its direction restricted to the free coordinates. *)
-and ('q, 'm, 'd) boxed =
-  | Cauchy of ('m -> ('q, 'd) model)
-  | Projected of
-      (('q, 'd) Search.state ->
-      'm ->
-      free:('q, 'd) vector ->
-      ('q, 'd) vector * 'd Nx.bool_t)
+(* A quasi-Newton method searches no farther than [longest], steps in a box by
+   the generalised Cauchy point and subspace step of its [model], and its error
+   also needs the gradient's bound by the least curvature its steps measured.
+   Newton searches the arc [project (x + α δ)], judged near a minimum by the
+   norm of [residual], where the lanes [taken] accept its first finite trial,
+   and steps in a box by Bertsekas's projected step, its direction [restricted]
+   to the free coordinates. *)
+and ('q, 'm, 'd) kind =
+  | Quasi_newton of {
+      search :
+        running:'d Nx.bool_t ->
+        longest:('q, 'd) vector ->
+        ('q, 'd) point ->
+        ('q, 'd) vector ->
+        ('q, 'd) found;
+      model : 'm -> ('q, 'd) model;
+    }
+  | Newton of {
+      search :
+        project:(('q, 'd) vector -> ('q, 'd) vector) ->
+        residual:(('q, 'd) point -> ('q, 'd) vector) ->
+        running:'d Nx.bool_t ->
+        taken:'d Nx.bool_t ->
+        ('q, 'd) point ->
+        ('q, 'd) vector ->
+        ('q, 'd) found;
+      restricted :
+        ('q, 'd) Search.state ->
+        'm ->
+        free:('q, 'd) vector ->
+        ('q, 'd) vector * 'd Nx.bool_t;
+    }
 
 type ('q, 'd) method_ = Method : ('q, 'm, 'd) descent -> ('q, 'd) method_
 
@@ -467,10 +486,8 @@ let bfgs_method at dtype n ~trials evaluate =
       memory = Nx.Ptree.(pair tensor tensor);
       init = (eye, Nx.scalar_at at Nx.bool true);
       direction;
-      search = wolfe dtype ~trials evaluate;
       update;
-      boxed = Cauchy model;
-      curvature = true;
+      kind = Quasi_newton { search = wolfe dtype ~trials evaluate; model };
     }
 
 (* L-BFGS keeps the last [m] pairs of positive curvature, {!balance}d, newest
@@ -623,10 +640,8 @@ let lbfgs_method at dtype n m ~trials evaluate =
         ( Nx.zeros_at at dtype [| m; n |],
           (Nx.zeros_at at dtype [| m; n |], Nx.zeros_at at dtype [| m |]) );
       direction;
-      search = wolfe dtype ~trials evaluate;
       update;
-      boxed = Cauchy model;
-      curvature = true;
+      kind = Quasi_newton { search = wolfe dtype ~trials evaluate; model };
     }
 
 (* Newton searches by Bertsekas's (1982) projected step: in a box, the
@@ -645,7 +660,8 @@ let lbfgs_method at dtype n m ~trials evaluate =
    where [|r|] strictly falls, as {!System.newton}'s search on its merit. A
    strict fall cannot go on, so at the floats' limit, where [g] is rounding
    and a step raises [f] as readily as it lowers it, the search finds none. *)
-let projected ~trials evaluate ~project ~residual ~running (p : _ point) d =
+let projected ~trials evaluate ~project ~residual ~running ~taken (p : _ point)
+    d =
   let dtype = Nx.dtype p.x in
   let r0 = Search.norm (residual p) in
   let trial alpha =
@@ -665,8 +681,8 @@ let projected ~trials evaluate ~project ~residual ~running (p : _ point) d =
   in
   let shrink alpha _ = Nx.mul_s alpha 0.5 in
   let q, found, tries =
-    Search.backtrack (point_ptree ()) dtype ~trials ~running ~shrink trial
-      (pack p)
+    Search.backtrack (point_ptree ()) dtype ~trials ~running ~taken ~shrink
+      trial (pack p)
   in
   ( unpack q,
     found,
@@ -687,14 +703,8 @@ let newton_method ~trials evaluate ~solve =
       memory = Nx.Ptree.unit;
       init = ();
       direction;
-      search =
-        (fun ~running ~longest:_ p d ->
-          projected ~trials evaluate ~project:Fun.id
-            ~residual:(fun (q : _ point) -> q.g)
-            ~running p d);
       update = (fun _ _ () -> ());
-      boxed = Projected restricted;
-      curvature = false;
+      kind = Newton { search = projected ~trials evaluate; restricted };
     }
 
 type ('q, 'd) box = { lo : ('q, 'd) vector; hi : ('q, 'd) vector }
@@ -705,6 +715,12 @@ let project box x = Nx.minimum box.hi (Nx.maximum box.lo x)
    would read 0, and the step or the projected gradient with it. *)
 let clip box x d = Nx.minimum (Nx.sub box.hi x) (Nx.maximum (Nx.sub box.lo x) d)
 let projected_gradient box x g = Nx.neg (clip box x (Nx.neg g))
+
+(* The projection and the residual of Newton's search, in [box] or without
+   one. *)
+let arc = function
+  | None -> (Fun.id, fun (q : _ point) -> q.g)
+  | Some b -> (project b, fun (q : _ point) -> projected_gradient b q.x q.g)
 
 (* The largest [α] at which [x + α d] is in the box, [x] in it. *)
 let room box x d =
@@ -844,32 +860,19 @@ let resolution box ~kappa ~x ~g delta =
    tested, then its search for the running lanes. In a box the step stays in it:
    a Cauchy step searches the line through its subspace point up to the box's
    edge, a projected one its projection arc. *)
-let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
-    value =
+let descend ?box ~tol ~budget (Method m) (s : _ Search.state) value =
   let unbounded = Nx.full_like value Float.infinity in
   let step (s : _ Search.state) ((value, (mu, curvatures)), memory) =
     let here = { x = s.x; value; g = s.fx } in
-    let delta, failed, search =
-      match (box, m.boxed) with
-      | None, _ ->
-          let d, failed = m.direction s memory in
-          ( d,
-            failed,
-            fun ~running -> m.search ~running ~longest:unbounded here d )
-      | Some b, Cauchy model ->
-          let d = cauchy (model memory) b s.x s.fx in
-          ( d,
-            Nx.scalar_at (Nx.beside s.x) Nx.bool false,
-            fun ~running -> m.search ~running ~longest:(longest b s.x d) here d
-          )
-      | Some b, Projected restricted ->
+    let delta, failed =
+      match (box, m.kind) with
+      | None, _ -> m.direction s memory
+      | Some b, Quasi_newton { model; _ } ->
+          ( cauchy (model memory) b s.x s.fx,
+            Nx.scalar_at (Nx.beside s.x) Nx.bool false )
+      | Some b, Newton { restricted; _ } ->
           let d, failed = restricted s memory ~free:(free b s.x s.fx) in
-          ( clip b s.x d,
-            failed,
-            fun ~running ->
-              projected ~trials evaluate ~project:(project b)
-                ~residual:(fun (q : _ point) -> projected_gradient b q.x q.g)
-                ~running here d )
+          (clip b s.x d, failed)
     in
     let s = { s with st = settle s.st failed Stalled } in
     let s = Search.read tol s ~map:delta in
@@ -878,7 +881,7 @@ let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
     let g =
       match box with None -> s.fx | Some b -> projected_gradient b s.x s.fx
     in
-    let judge mu delta =
+    let judge (s : _ Search.state) mu delta =
       let resolution =
         Some
           (resolution box
@@ -888,10 +891,9 @@ let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
       Search.judge tol s ~map:delta ~mu ~resolution ~f:(Search.Paired g) delta
     in
     let downhill = Search.descends s.fx delta in
-    (* The search from the lanes [running], and those it moved: a step below
-       the floats' resolution is no decrease. *)
-    let searched running =
-      let q, found, spent, tries, bend = search ~running in
+    (* A search's result from the lanes [running], and those it moved: a step
+       below the floats' resolution is no decrease. *)
+    let searched running (q, found, spent, tries, bend) =
       let found =
         Nx.logical_and found
           (Nx.logical_not (Nx.all ~axes:[ -1 ] (Nx.equal q.x s.x)))
@@ -901,67 +903,82 @@ let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
     (* A quasi-Newton step is judged after its search, which measures the
        curvature along it: a lane converges only with that curvature in its
        bound. *)
-    let s, at_limit, (q, moved, tries), mu =
-      if m.curvature then
-        let q, moved, spent, tries, bend =
-          searched (Nx.logical_and (searching s.st) downhill)
-        in
-        let c = Search.quotient tol ~x:s.x ~x':q.x (Nx.sub q.g s.fx) in
-        let c = Nx.where moved c (Nx.full_like c Float.nan) in
-        let mu = Search.least mu c in
-        let unit = Nx.div delta (power delta) in
-        (* A first search that moved nowhere says where the minimum is only if
-           it closed a bracket: within the bracket's curvature of [x]. A lane
-           whose trials all round to [x] has no bound and stalls. *)
-        let mu =
-          Nx.where
-            (Nx.logical_or moved (Nx.logical_not (Nx.isnan mu)))
-            mu
-            (Search.bent tol ~x:s.x ~unit bend)
-        in
-        (* A search that ended without an accepted step, measured no curvature
-           and moved within the gradient's rounding cannot give the reading the
-           judgement waits for, and the next search would do the same until the
-           budget: the lane is at the floats' limit. A step accepted on a
-           stretch where [f] is linear, or a search that ran along one, is
-           not. *)
-        let hidden =
-          Nx.logical_and (Nx.isnan c)
-            (Nx.logical_and spent (Search.within_ulp s.x (Nx.sub q.x s.x)))
-        in
-        let moved = Nx.logical_and moved (Nx.logical_not hidden) in
-        (* A lane whose search moved nowhere is judged on the Newton step of the
-           bracket that search closed, [−(∇fᵀu / κ) u] along [δ]'s direction [u]
-           at the bracket's curvature [κ]: [δ]'s length is the model's, which no
-           reading confirmed, as BFGS's first [δ = −∇f], which is in [f]'s units
-           and would end a lane at a minimum by [f]'s scale. The Newton step
-           passes the bracket's end where the bracket closed on a value while
-           its slope still fell, so in a box it is projected on it, as [δ]
-           is. *)
-        let delta =
-          let closed =
-            Nx.logical_and (Nx.logical_not moved) (Nx.greater_s bend 0.)
+    let s, at_limit, (q, moved, tries), mu, probing =
+      match m.kind with
+      | Quasi_newton { search; _ } ->
+          let q, moved, spent, tries, bend =
+            let running = Nx.logical_and (searching s.st) downhill in
+            let longest =
+              match box with None -> unbounded | Some b -> longest b s.x delta
+            in
+            searched running (search ~running ~longest here delta)
           in
-          let newton =
-            Search.along (Nx.div (Search.dot s.fx unit) (Nx.neg bend)) unit
+          let c = Search.quotient tol ~x:s.x ~x':q.x (Nx.sub q.g s.fx) in
+          let c = Nx.where moved c (Nx.full_like c Float.nan) in
+          let mu = Search.least mu c in
+          let unit = Nx.div delta (power delta) in
+          (* A first search that moved nowhere says where the minimum is only if
+             it closed a bracket: within the bracket's curvature of [x]. A lane
+             whose trials all round to [x] has no bound and stalls. *)
+          let mu =
+            Nx.where
+              (Nx.logical_or moved (Nx.logical_not (Nx.isnan mu)))
+              mu
+              (Search.bent tol ~x:s.x ~unit bend)
           in
-          let newton =
-            match box with None -> newton | Some b -> clip b s.x newton
+          (* A search that ended without an accepted step, measured no curvature
+             and moved within the gradient's rounding cannot give the reading
+             the judgement waits for, and the next search would do the same
+             until the budget: the lane is at the floats' limit. A step accepted
+             on a stretch where [f] is linear, or a search that ran along one,
+             is not. *)
+          let hidden =
+            Nx.logical_and (Nx.isnan c)
+              (Nx.logical_and spent (Search.within_ulp s.x (Nx.sub q.x s.x)))
           in
-          Search.hold closed newton delta
-        in
-        let s, at_limit =
-          judge (Some (mu, Nx.logical_not (Nx.isnan c))) delta
-        in
-        (s, at_limit, (q, moved, tries), mu)
-      else
-        let s, at_limit = judge None delta in
-        let q, moved, _, tries, _ =
-          searched (Nx.logical_and (searching s.st) downhill)
-        in
-        (s, at_limit, (q, moved, tries), mu)
+          let moved = Nx.logical_and moved (Nx.logical_not hidden) in
+          (* A lane whose search moved nowhere is judged on the Newton step of
+             the bracket that search closed, [−(∇fᵀu / κ) u] along [δ]'s
+             direction [u] at the bracket's curvature [κ]: [δ]'s length is the
+             model's, which no reading confirmed, as BFGS's first [δ = −∇f],
+             which is in [f]'s units and would end a lane at a minimum by [f]'s
+             scale. The Newton step passes the bracket's end where the bracket
+             closed on a value while its slope still fell, so in a box it is
+             projected on it, as [δ] is. *)
+          let delta =
+            let closed =
+              Nx.logical_and (Nx.logical_not moved) (Nx.greater_s bend 0.)
+            in
+            let newton =
+              Search.along (Nx.div (Search.dot s.fx unit) (Nx.neg bend)) unit
+            in
+            let newton =
+              match box with None -> newton | Some b -> clip b s.x newton
+            in
+            Search.hold closed newton delta
+          in
+          let s, at_limit =
+            judge s (Some (mu, Nx.logical_not (Nx.isnan c))) delta
+          in
+          (s, at_limit, (q, moved, tries), mu, Nx.zeros_like downhill)
+      | Newton { search; _ } ->
+          let s, probing, step = Search.probe ~budget s ~map:delta in
+          let s, at_limit = judge s None delta in
+          let project, residual = arc box in
+          let running =
+            Nx.logical_and (searching s.st) (Nx.logical_or downhill probing)
+          in
+          let q, moved, _, tries, _ =
+            searched running
+              (search ~project ~residual ~running ~taken:probing here step)
+          in
+          (s, at_limit, (q, moved, tries), mu, probing)
     in
-    let st = settle s.st (Nx.logical_not downhill) Stalled in
+    let st =
+      settle s.st
+        (Nx.logical_and (Nx.logical_not downhill) (Nx.logical_not probing))
+        Stalled
+    in
     let s = Search.limit { s with st } at_limit ~at:(Nx.logical_not moved) in
     let st = s.st in
     let moved = Nx.logical_and moved (searching st) in
@@ -1013,7 +1030,13 @@ let path ~steps (Method m) (p : _ point) =
     in
     let running = Nx.logical_not stopped in
     let q, found, _, _, _ =
-      m.search ~running ~longest:(Nx.full_like p.value Float.infinity) p delta
+      match m.kind with
+      | Quasi_newton { search; _ } ->
+          search ~running ~longest:(Nx.full_like p.value Float.infinity) p delta
+      | Newton { search; _ } ->
+          let project, residual = arc None in
+          search ~project ~residual ~running ~taken:(Nx.zeros_like running) p
+            delta
     in
     let moved = Nx.logical_and running found in
     let memory' = m.update (Nx.sub q.x p.x) (Nx.sub q.g p.g) memory in
@@ -1091,7 +1114,6 @@ type ('x, 'b, 'd) problem =
       unravel : ('q, 'd) vector -> 'x;
       objective : 'x -> (float, 'b, 'd) Nx.t;
       evaluate : ('q, 'd) vector -> ('q, 'd) point;
-      trials : int;
       meth : ('q, 'd) method_;
       start : ('q, 'd) point;
     }
@@ -1146,8 +1168,7 @@ let problem fn x kind linear f start =
         newton_method ~trials evaluate ~solve
   in
   let start = evaluate (Rune.detach (ravel start)) in
-  Problem
-    { dtype; size; ravel; unravel; objective; evaluate; trials; meth; start }
+  Problem { dtype; size; ravel; unravel; objective; evaluate; meth; start }
 
 (* A side of the box as a vector: [ravel] of its value, or [inf] in each
    coordinate of the vector [like] where the side is absent. *)
@@ -1209,8 +1230,7 @@ let gradient_solve fn x m kind linear ?lo ?hi ~tol ~budget f start =
         s with
         st = Nx.scalar_at (Nx.beside s.x) Nx.int32 (Solution.code Converged);
       }
-    else
-      descend ?box ~trials:p.trials p.evaluate ~tol ~budget p.meth s start.value
+    else descend ?box ~tol ~budget p.meth s start.value
   in
   let value =
     answer fn x linear ~dtype:p.dtype ~st:s.st ~ravel:p.ravel ~unravel:p.unravel
@@ -1432,7 +1452,9 @@ let lm_solve fn x r linear ?lo ?hi ~tol ~budget f start =
     let delta, failed = p.solve j ~free (Nx.mul lambda d) (Nx.neg g) in
     let delta = toward delta in
     let s = { s with st = settle s.st failed Stalled } in
-    let s = Search.read tol s ~map:delta in
+    let s, probing, step =
+      Search.probe ~budget (Search.read tol s ~map:delta) ~map:delta
+    in
     let gate =
       Search.accepted tol
         ~e:(Search.error (Search.contraction s) ~x:s.x ~f:(Search.Paired gp) delta)
@@ -1466,9 +1488,21 @@ let lm_solve fn x r linear ?lo ?hi ~tol ~budget f start =
     let running = searching s.st in
     let xt, rt, jt, gt, ok, rho =
       lm_trial p.residual ~jacobian:p.jacobian ~project ~running j s.x s.fx g
-        delta
+        (toward step)
     in
-    let lambda, nu = lm_damping ~running ~ok rho (lambda, nu) in
+    (* A probe is taken wherever the residual is finite there, and leaves the
+       damping as it was. *)
+    let measured = Nx.logical_not probing in
+    let lambda, nu =
+      lm_damping
+        ~running:(Nx.logical_and running measured)
+        ~ok:(Nx.logical_and ok measured)
+        rho (lambda, nu)
+    in
+    let ok =
+      Nx.logical_or ok
+        (Nx.logical_and (Nx.logical_and running probing) (Search.finite rt))
+    in
     ( {
         s with
         x = Search.hold ok xt s.x;

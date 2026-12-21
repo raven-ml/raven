@@ -212,6 +212,29 @@ let five =
   in
   (a, vec [| 1.3; -0.4; 1.9; -1.7; 0.2 |])
 
+(* [1 / x − x / 2] is zero at √2, and its Picard map [x / 2 + 1 / x] is Newton's
+   for [x² − 2]. From √2 rounded, or an ulp off, each step is an ulp or less: no
+   secant is long enough to read the contraction the error needs. *)
+let root2 x = Nx.sub (Nx.recip x) (Nx.mul_s x 0.5)
+let root2_slope x = Nx.sub_s (Nx.neg (Nx.recip (Nx.square x))) 0.5
+let near_root2 = Float.[ pred (sqrt 2.); sqrt 2.; succ (sqrt 2.) ]
+
+(* The methods of [c / x − x / 2], zero at √(2 c). *)
+let root2_methods =
+  [
+    ( "newton",
+      fun c ->
+        System.newton ~derivative:(fun x dx ->
+            Nx.mul (Nx.sub_s (Nx.neg (Nx.div c (Nx.square x))) 0.5) dx) );
+    ("broyden", fun _ -> System.broyden);
+    ("anderson", fun _ -> System.anderson ~memory:2);
+  ]
+
+(* [Tol.ulps 4] of √2 measured against its rounding, half an ulp off. *)
+let near_sqrt2 x =
+  at_most float_exact ~than:1.
+    (Oracle.ulps ~k:4.5 ~y:x (Nx.abs (Nx.sub_s x (Float.sqrt 2.))))
+
 (* Newton *)
 
 let newton_tests =
@@ -803,6 +826,60 @@ let anderson_tests =
 
 let solve_tests =
   [
+    cases "a lane at its zero converges beside one that runs on, under vmap"
+      ~id:fst root2_methods (fun (_, m) ->
+        (* [1 / x − x / 2] from √2 rounded, beside [−1 / x − x / 2], which has
+           no zero, from 0.3: each lane's answer is the one it has alone. *)
+        let solve row =
+          let c = Nx.slice [ Nx.R (0, 1) ] row
+          and x0 = Nx.slice [ Nx.R (1, 2) ] row in
+          let s =
+            System.solve one (m c) ~linear:Linear.dense ~tol:(Tol.ulps 4.)
+              ~budget:20
+              (fun x -> Nx.sub (Nx.div c x) (Nx.mul_s x 0.5))
+              x0
+          in
+          Nx.concatenate ~axis:0
+            [
+              Solution.best s; Nx.reshape [| 1 |] (Nx.cast f64 (Solution.ok s));
+            ]
+        in
+        let rows = Nx.create f64 [| 2; 2 |] [| 1.; Float.sqrt 2.; -1.; 0.3 |] in
+        let both = Rune.vmap' solve rows in
+        equal (Oracle.tensor ()) (solve (Nx.get [ 0 ] rows)) (Nx.get [ 0 ] both);
+        equal float_exact 1. (Nx.item [ 0; 1 ] both));
+    test "a probe stays on its start's side of the zero" (fun () ->
+        (* [x − 1] from an ulp above 1, NaN below 1: the step lands on 1, and a
+           probe against it stays where f is defined. *)
+        let f x =
+          Nx.add (Nx.sub_s x 1.) (Nx.mul_s (Nx.sqrt (Nx.sub_s x 1.)) 0.)
+        in
+        let s =
+          System.solve one
+            (System.newton ~derivative:(fun _ dx -> dx))
+            ~linear:Linear.dense ~tol:(Tol.ulps 4.) ~budget:20 f
+            (vec [| Float.succ 1. |])
+        in
+        equal Oracle.status_t Converged (Oracle.status s);
+        equal float_exact 1. (Nx.item [ 0 ] (Solution.best s)));
+    cases "a start within an ulp of its zero converges"
+      ~id:(fun (name, _, x) -> Printf.sprintf "%s from %h" name x)
+      (List.concat_map
+         (fun (name, m) -> List.map (fun x -> (name, m, x)) near_root2)
+         [
+           ( "newton",
+             System.newton ~derivative:(fun x dx -> Nx.mul (root2_slope x) dx)
+           );
+           ("broyden", System.broyden);
+           ("anderson", System.anderson ~memory:2);
+         ])
+      (fun (_, m, x) ->
+        let s =
+          System.solve one m ~linear:Linear.dense ~tol:(Tol.ulps 4.) ~budget:20
+            root2 (vec [| x |])
+        in
+        equal Oracle.status_t Converged (Oracle.status s);
+        near_sqrt2 (Solution.best s));
     test "a structure's float tensors are one vector, others carried" (fun () ->
         (* p + q² = 3 and p q = 1 near (1, 1.4), with a counter carried. *)
         let s = Nx.Ptree.(pair (pair tensor tensor) tensor) in
@@ -1049,6 +1126,41 @@ let steep_slope s u =
 
 let lane_tests =
   [
+    test "a lane at its zero converges beside one that runs on" (fun () ->
+        (* [1 / x − x / 2] from √2 rounded, beside [−1 / x − x / 2], which has
+           no zero, from 0.3: lane 0's answer is the one it has alone. *)
+        let solve c guess =
+          System.lanes ~tol:(Tol.ulps 4.) ~budget:20
+            ~jacobian:(fun x ->
+              Nx.unsqueeze ~axes:[ -1 ]
+                (Nx.sub_s (Nx.neg (Nx.div c (Nx.square x))) 0.5))
+            (fun x -> Nx.sub (Nx.div c x) (Nx.mul_s x 0.5))
+            guess
+        in
+        let both =
+          solve
+            (Nx.create f64 [| 2; 1 |] [| 1.; -1. |])
+            (Nx.create f64 [| 2; 1 |] [| Float.sqrt 2.; 0.3 |])
+        and alone =
+          solve
+            (Nx.create f64 [| 1; 1 |] [| 1. |])
+            (Nx.create f64 [| 1; 1 |] [| Float.sqrt 2. |])
+        in
+        equal (Oracle.tensor ())
+          (Nx.create Nx.bool [| 2 |] [| true; false |])
+          (Solution.is Converged both);
+        equal (Oracle.tensor ()) (Solution.best alone)
+          (Nx.slice [ Nx.R (0, 1) ] (Solution.best both)));
+    test "a lane that starts within an ulp of its zero converges" (fun () ->
+        let guess = Nx.create f64 [| 3; 1 |] (Array.of_list near_root2) in
+        let s =
+          System.lanes ~tol:(Tol.ulps 4.) ~budget:20
+            ~jacobian:(fun x -> Nx.reshape [| 3; 1; 1 |] (root2_slope x))
+            root2 guess
+        in
+        equal (Oracle.tensor ()) (Nx.ones Nx.bool [| 3 |])
+          (Solution.is Converged s);
+        near_sqrt2 (Solution.best s));
     prop "each lane's zero is the one its system is built around" lane_systems
       (fun (a, z) ->
         cover "no lane" (Nx.dim 0 z = 0);

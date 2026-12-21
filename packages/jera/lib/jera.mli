@@ -513,6 +513,20 @@ module System : sig
       finite, ends a lane [Stalled]; a non-finite [f] at the guess or at an
       estimate ends it [Not_finite]; [budget] iterations end it [Budget_spent].
 
+      A lane with no settled reading has no [q]: a start at the zero has one
+      point, and steps an ulp or two long, as from an ulp off or across the zero
+      and back, give secants whose rounding leaves every reading unsettled.
+      Where its secant and its step are each shorter than
+      [32 ε max (|xᵢ|, tiny)] in every component, with an iteration of [budget]
+      left after this one, the lane probes, once: it steps
+      [64 ε max (|xᵢ|, tiny)] against [δ] in every component, so that it stays
+      on the estimate's side of the zero, whole, past the line search and
+      Anderson's mixing, and reads [q] along that one direction over the probe,
+      whose rounding is about [1/64]. That costs two or three more iterations. A
+      probe that reads no [q] below 1, as under a derivative wrong by orders of
+      magnitude or too shallow by 2 or more, ends the lane [Stalled] at the
+      estimate it probed from, with an unbounded error.
+
       {b Derivative.} The answer is stated as the zero of [f] through
       {!Rune.root}, so its derivative is the implicit one, [−J⁻¹ ∂f/∂θ] through
       every tracked value [f] reads, with [J] rune's derivative of [f] at the
@@ -712,7 +726,8 @@ module Minimize : sig
       [budget] iterations end it [Budget_spent]. At the floats' limit the
       gradient is rounding, and a step its slopes accept raises [f] as readily
       as it lowers it: {!newton}'s search there asks the gradient's norm to
-      fall, so it finds no decrease.
+      fall, so it finds no decrease. {!newton} and {!levenberg_marquardt} probe
+      as {!System} does where no reading settled.
 
       {b Scale.} Under a tolerance in ulps or a relative one, {!bfgs} and
       {!lbfgs} take the same steps on [g = fun x -> 4^k f (x / 2^k)] from

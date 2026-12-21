@@ -77,16 +77,20 @@ let moves ~from x = Nx.logical_not (every (Nx.equal x from))
    The carry holds the trial length, the payload, whether each lane still
    searches and whether it accepted a trial, the trials each lane took and the
    count of trips. A trial at the estimate itself is no decrease and ends the
-   search: every shorter step rounds to it too. *)
+   search: every shorter step rounds to it too. A lane taken has one trial. *)
 
-let backtrack p dtype ~trials ~running ~shrink trial last =
+let backtrack p dtype ~trials ~running ~taken ~shrink trial last =
   let step (alpha, (payload, ((searching, found), (n, j)))) =
     let next, phi, accepted, moved = trial alpha in
     let n = Nx.add n (Nx.cast Nx.int32 searching) in
+    let accepted =
+      Nx.logical_or accepted (Nx.logical_and taken (Nx.isfinite phi))
+    in
     let ok = Nx.logical_and searching (Nx.logical_and accepted moved) in
     let payload = Nx.Ptree.map2 p (fun _ a b -> hold ok a b) next payload in
     let searching =
-      Nx.logical_and searching (Nx.logical_and (Nx.logical_not ok) moved)
+      Nx.logical_and searching
+        (Nx.logical_and (Nx.logical_not (Nx.logical_or ok taken)) moved)
     in
     let alpha = Nx.where searching (shrink alpha phi) alpha in
     ( alpha,
@@ -371,6 +375,9 @@ type ('q, 'd) state = {
   fx : (float, 'q, 'd) Nx.t;
   base : (float, 'q, 'd) Nx.t;
   image : (float, 'q, 'd) Nx.t;
+  probe : 'd Nx.int32_t;
+  probe_x : (float, 'q, 'd) Nx.t;
+  probe_f : (float, 'q, 'd) Nx.t;
   e : (float, 'q, 'd) Nx.t;
   q : (float, 'q, 'd) Nx.t;
   q' : (float, 'q, 'd) Nx.t;
@@ -398,6 +405,9 @@ let start x0 fx =
     fx;
     base = Nx.full_like x0 Float.nan;
     image = Nx.full_like x0 Float.nan;
+    probe = Nx.zeros_at at Nx.int32 lanes;
+    probe_x = Nx.full_like x0 Float.nan;
+    probe_f = Nx.full_like fx Float.nan;
     e = Nx.full_like x0 Float.infinity;
     q = none;
     q' = none;
@@ -634,11 +644,100 @@ type ('q, 'd) limit = {
   scale : (float, 'q, 'd) Nx.t;
 }
 
+(* Probes
+
+   A lane with no settled reading has no contraction to bound its error with. A
+   start at the zero has one point, and steps an ulp or two long, as from an ulp
+   off or across the zero and back, give secants whose rounding leaves every
+   reading unsettled. The step alone is no evidence: a slope orders of magnitude
+   too steep gives as short a step far from the zero.
+
+   Such a lane, where its secant and its step are each shorter than [p / 2 · ε
+   max (|x|, tiny)] in every component, [p = probe_ulps], steps [p ε max (|x|,
+   tiny)] against its step instead, and the next reading spans that probe. The
+   reading's rounding [r] is about [1 / p]: it settles a rate below [1 − r] or
+   above [1 + r], and adds [r] to it. [p] is a free choice: 64 settles every
+   rate below 0.98 and adds under 2 % to a Newton step's error, and a larger [p]
+   only moves the probe farther from the zero, which the next step walks back.
+   Half a probe is where probing stops paying: a secant that long already has [r
+   ≤ 2 / p], which a probe would only halve, and a step that long makes such a
+   secant.
+
+   Against its step a probe stays on the side of the zero its estimate is on,
+   which may be the only side where f is defined, as for [√(x − 1)] at 1. It
+   goes up where the step is 0. Below half the largest float a probe of [p ε
+   |x|] stays finite either way, and above it the probe goes toward 0, so it
+   never overflows.
+
+   A lane probes once: one that loses its readings later, at the floats' limit,
+   ends as it would have without the probe, and another probe would only repeat
+   the cycle until the budget.
+
+   A probe whose reading settles no contraction below 1, or none at all, has not
+   shown the estimate it probed from to be near the zero, and stepping on from
+   the probe could only leave it: the lane ends [Stalled] there, which a start
+   at the zero holds exactly. A lane probes only with an iteration left to read
+   the probe. *)
+let probe_ulps = 64.
+
+(* A lane's probe stage: none yet, read in the next iteration, over, or read no
+   contraction below 1. *)
+let unprobed = 0l
+let in_flight = 1l
+let probed = 2l
+let refuted = 3l
+let probing s = Nx.equal_s s.probe in_flight
+
+let probe ~budget s ~map =
+  let dtype = Nx.dtype s.x in
+  let run = searching s.st and flight = probing s in
+  let contracts = Nx.less_s (contraction s) 1. in
+  let failed =
+    Nx.logical_and run (Nx.logical_and flight (Nx.logical_not contracts))
+  in
+  let s = { s with st = settle s.st failed Stalled } in
+  let size = Nx.abs s.x in
+  let room =
+    Nx.mul_s (Nx.clamp ~min:(Num.tiny dtype) size) (probe_ulps *. Num.eps dtype)
+  in
+  let longer = Nx.maximum (Nx.abs (Nx.sub s.x s.base)) (Nx.abs map) in
+  let probes =
+    Nx.logical_and
+      (Nx.logical_and run (Nx.isnan s.q))
+      (Nx.logical_and
+         (Nx.logical_and
+            (Nx.equal_s s.probe unprobed)
+            (Nx.less_s s.k (Int32.of_int (budget - 1))))
+         (every (Nx.less (Nx.mul_s longer 2.) room)))
+  in
+  let up =
+    Nx.where
+      (Nx.greater_s size (Num.huge dtype /. 2.))
+      (Nx.less_s s.x 0.) (Nx.less_equal_s map 0.)
+  in
+  let stage c = Nx.full_like s.probe c in
+  ( {
+      s with
+      base = hold probes s.x s.base;
+      image = hold probes (Nx.add s.x map) s.image;
+      probe =
+        Nx.where probes (stage in_flight)
+          (Nx.where failed (stage refuted)
+             (Nx.where flight (stage probed) s.probe));
+      probe_x = hold probes s.x s.probe_x;
+      probe_f = hold probes s.fx s.probe_f;
+    },
+    probes,
+    hold probes (Nx.where up room (Nx.neg room)) map )
+
 (* A lane at the floats' limit gets no reading to replace an older one taken
    before the map settled, as the overshooting first step of a quasi-Newton
    method: its [q] is the newest settled reading. *)
 let limit s l ~at =
-  let run = Nx.logical_and (searching s.st) at in
+  let run =
+    Nx.logical_and (searching s.st)
+      (Nx.logical_and at (Nx.logical_not (probing s)))
+  in
   let converged = Nx.logical_and run (within ~scale:l.scale l.error) in
   let st = settle s.st converged Converged in
   {
@@ -713,15 +812,14 @@ let judge tol s ~map ~mu ~resolution ~f delta =
       s with
       x = hold converged answer s.x;
       e = hold run e s.e;
-      st = settle st stuck Stalled;
+      st = settle st (Nx.logical_and stuck (Nx.logical_not (probing s))) Stalled;
     },
     { error = newest; answer; scale } )
 
-let test tol s ~f delta =
-  fst
-    (judge tol
-       (read tol s ~map:delta)
-       ~map:delta ~mu:None ~resolution:None ~f delta)
+let test ~budget tol s ~f delta =
+  let s, probing, step = probe ~budget (read tol s ~map:delta) ~map:delta in
+  let s, _ = judge tol s ~map:delta ~mu:None ~resolution:None ~f delta in
+  (s, probing, step)
 
 (* The Rayleigh quotient [yᵀs / sᵀs] of a move [s] that changed the gradient
    by [y], taken on [s / m], [m] its largest magnitude, so that its squares
@@ -748,17 +846,21 @@ let iterations ~budget extra step (s, aux) =
   let carry =
     Nx.Ptree.(
       pair
-        (pair tensor (pair tensor (pair tensor tensor)))
+        (pair tensor
+           (pair tensor
+              (pair tensor (pair tensor (pair tensor (pair tensor tensor))))))
         (pair
            (pair tensor (pair tensor tensor))
            (pair tensor (pair tensor tensor))))
   in
   let pack s =
-    ( (s.x, (s.fx, (s.base, s.image))),
+    ( (s.x, (s.fx, (s.base, (s.image, (s.probe, (s.probe_x, s.probe_f)))))),
       ((s.e, (s.q, s.q')), (s.st, (s.n, s.k))) )
   in
-  let unpack ((x, (fx, (base, image))), ((e, (q, q')), (st, (n, k)))) =
-    { x; fx; base; image; e; q; q'; st; n; k }
+  let unpack
+      ( (x, (fx, (base, (image, (probe, (probe_x, probe_f)))))),
+        ((e, (q, q')), (st, (n, k))) ) =
+    { x; fx; base; image; probe; probe_x; probe_f; e; q; q'; st; n; k }
   in
   let step (c, aux) =
     let s = unpack c in
@@ -779,4 +881,10 @@ let iterations ~budget extra step (s, aux) =
       step
       (pack s, aux)
   in
-  (unpack c, aux)
+  (* A lane whose probe read no contraction returns to the estimate it probed
+     from, once, after the loop, where the restore costs no kernel per
+     iteration. *)
+  let s = unpack c in
+  let refuted = Nx.equal_s s.probe refuted in
+  ( { s with x = hold refuted s.probe_x s.x; fx = hold refuted s.probe_f s.fx },
+    aux )
