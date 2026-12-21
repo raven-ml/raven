@@ -1072,6 +1072,129 @@ let test_untouched (_, c) =
   in
   equal int32 (bits x) (bits y)
 
+(* Positions and updates broadcast: a target of shape [s], positions of [ps] and
+   updates of [us], each extent off [a] the target's or 1, the updates' along
+   [a] the positions', 1 or one more. *)
+type spread = {
+  dt : D.any;
+  s : int array;
+  a : int;
+  ps : int array;
+  us : int array;
+  p : int array;
+  combine : Nx.combine;
+}
+
+let pp_combine ppf c =
+  Format.pp_print_string ppf
+    (match c with
+    | Nx.Set -> "Set"
+    | Add -> "Add"
+    | Max -> "Max"
+    | Min -> "Min")
+
+let pp_spread ppf { dt = D.Any dt; s; a; ps; us; p; combine } =
+  Format.fprintf ppf "%a %a along %d, positions %a %a, updates %a, %a" D.pp dt
+    pp_ints s a pp_ints ps pp_ints p pp_ints us pp_combine combine
+
+let spread_case =
+  Gen.(
+    with_pp pp_spread
+      (let* dt = of_list D.all in
+       let* r = int_range 1 3 in
+       let* s = array ~size:(constant r) (int_range 1 3) in
+       let* a = int_range 0 (r - 1) in
+       let* k = of_list [ 0; 1; 1; 3; 3 ] in
+       let* p1 = array ~size:(constant r) bool in
+       let* u1 = array ~size:(constant r) bool in
+       let* along = of_list [ k; 1; k + 1 ] in
+       let off ones = Array.mapi (fun i d -> if ones.(i) then 1 else d) s in
+       let ps = Array.mapi (fun i d -> if i = a then k else d) (off p1) in
+       let us = Array.mapi (fun i d -> if i = a then along else d) (off u1) in
+       let* p = array ~size:(constant (numel ps)) (int_range (-1) s.(a)) in
+       let+ combine = of_list Nx.[ Set; Add; Max; Min ] in
+       { dt; s; a; ps; us; p; combine }))
+
+(* A scatter at broadcast positions and updates is the scatter at their
+   [broadcast_to] the target's shape with the positions' extent along the axis,
+   and raises where the updates do not broadcast to it. *)
+let law_spread { dt = D.Any dt; s; a; ps; us; p; combine } =
+  let k = ps.(a) in
+  let off f =
+    List.exists (fun i -> i <> a && f i) (List.init (Array.length s) Fun.id)
+  in
+  cover "positions broadcast off the axis"
+    (off (fun i -> ps.(i) = 1 && s.(i) > 1));
+  cover "updates broadcast off the axis"
+    (off (fun i -> us.(i) = 1 && s.(i) > 1));
+  cover "updates broadcast along the axis" (us.(a) = 1 && k > 1);
+  cover "one position for wider updates" (k = 1 && us.(a) > 1);
+  let value s =
+    host dt s
+      (Array.init (numel s) (fun j ->
+           D.of_float dt (Float.of_int (j * 7 mod 11))))
+  in
+  let x = value s and u = value us and p = held ps p in
+  let scatter p u = Nx.scatter ~combine ~axis:a p u x in
+  let t = Array.mapi (fun i d -> if i = a then k else d) s in
+  if us.(a) <> k && us.(a) <> 1 then
+    invalid ~by:"Nx.scatter" (fun () -> scatter p u)
+  else
+    match scatter (Nx.broadcast_to t p) (Nx.broadcast_to t u) with
+    | exception Invalid_argument _ ->
+        invalid ~by:"Nx.scatter" (fun () -> scatter p u)
+    | y ->
+        equal (Nx_support.elements dt)
+          (Array.to_list (Nx.to_array y))
+          (Array.to_list (Nx.to_array (scatter p u)))
+
+(* [take_along_axis ~axis p] and [scatter ~combine:Add ~axis p] at zeros are
+   adjoint where [x] is not broadcast: [<take_along_axis p x, c>] is [<x,
+   scatter Add p c 0>], [p] broadcast off the axis. *)
+let law_adjoint (xs, a, ps, p, xv, cv) =
+  let off f =
+    List.exists (fun i -> i <> a && f i) (List.init (Array.length xs) Fun.id)
+  in
+  cover "positions broadcast off the axis"
+    (off (fun i -> ps.(i) = 1 && xs.(i) > 1));
+  cover "a position outside" (Array.exists (fun q -> q < 0 || q >= xs.(a)) p);
+  let out = Array.mapi (fun i d -> if i = a then ps.(a) else d) xs in
+  let ints s v = host D.Int32 s (Array.map Int32.of_int v) in
+  let x = ints xs xv and c = ints out cv and p = held ps p in
+  let dot u v =
+    let u = Nx.to_array u and v = Nx.to_array v in
+    let sum = ref 0l in
+    Array.iteri (fun i e -> sum := Int32.add !sum (Int32.mul e v.(i))) u;
+    !sum
+  in
+  equal int32
+    (dot (Nx.take_along_axis ~axis:a p x) c)
+    (dot x (Nx.scatter ~combine:Add ~axis:a p c (Nx.zeros_like x)))
+
+let pp_adjoint ppf (xs, a, ps, p, xv, cv) =
+  Format.fprintf ppf "x %a %a along %d, positions %a %a, cotangent %a" pp_ints
+    xs pp_ints xv a pp_ints ps pp_ints p pp_ints cv
+
+let adjoint_case =
+  Gen.(
+    with_pp pp_adjoint
+    @@ let* r = int_range 1 3 in
+       let* xs = array ~size:(constant r) (int_range 1 3) in
+       let* a = int_range 0 (r - 1) in
+       let* k = int_range 0 3 in
+       let* ones = array ~size:(constant r) bool in
+       let ps =
+         Array.mapi
+           (fun i d -> if i = a then k else if ones.(i) then 1 else d)
+           xs
+       in
+       let* p = array ~size:(constant (numel ps)) (int_range (-1) xs.(a)) in
+       let* xv = array ~size:(constant (numel xs)) (int_range (-3) 3) in
+       let+ cv =
+         array ~size:(constant (numel xs / xs.(a) * k)) (int_range (-3) 3)
+       in
+       (xs, a, ps, p, xv, cv))
+
 (* nx.cpu, declining every scatter. *)
 module No_scatters = struct
   include Nx_cpu
@@ -1112,6 +1235,12 @@ let scatter =
         "combines float updates as its combine says, -0., NaN and narrow \
          floats included"
         ~examples:[ add_of_zeros ] float_case law_scatter_floats;
+      prop
+        "broadcasts positions and updates to the target, with one update per \
+         position along the axis"
+        spread_case law_spread;
+      prop "is take_along_axis's adjoint with Add at zeros" adjoint_case
+        law_adjoint;
       cases
         "keeps the bits of an element no update lands on, a signalling NaN's"
         ~id:fst
@@ -1120,7 +1249,7 @@ let scatter =
       test "raises naming a decline's parts" test_declined;
       raises_naming "Nx.scatter"
         [
-          r "positions and updates of other shapes" (fun () ->
+          r "positions of another rank" (fun () ->
               Nx.scatter ~axis:0 (held [| 2 |] [| 0; 1 |]) (x23 ()) (x23 ()));
           r "Add of booleans" (fun () ->
               let b = Nx.zeros Nx.bool [| 2 |] in

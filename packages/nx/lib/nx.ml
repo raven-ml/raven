@@ -2545,9 +2545,27 @@ let scatter ?(combine = Set) ~axis:a p u x =
   let a = axis ~by x a in
   (* {!Prim.Scatter} takes updates of more axes than [x]; this function's have
      [x]'s rank. *)
+  if ndim p <> ndim x then
+    invalid_argf "%s: positions %a for %a of another rank" by pp_value p
+      pp_value x;
   if ndim u <> ndim x then
     invalid_argf "%s: updates %a for %a of another rank" by pp_value u pp_value
       x;
+  (* [x]'s shape with [p]'s extent along [a]: one update per position, as
+     {!take_along_axis} gives one element per position. *)
+  let s =
+    Array.mapi (fun i d -> if i = a then (shape p).(a) else d) (shape x)
+  in
+  let fits v =
+    match Prim.merge (shape v) s with Ok s' -> s' = s | Error _ -> false
+  in
+  if not (fits p) then
+    invalid_argf "%s: positions %a do not broadcast to %a" by pp_value p
+      pp_shape s;
+  if not (fits u) then
+    invalid_argf "%s: updates %a do not broadcast to %a" by pp_value u pp_shape
+      s;
+  let p = Eval.broadcast ~by s p and u = Eval.broadcast ~by s u in
   scattered ~by ~axis:a combine p u x
 
 (* Reductions and scans *)

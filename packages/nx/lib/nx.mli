@@ -1586,16 +1586,17 @@ val scatter :
   ('v, 's, 'd) t ->
   ('v, 's, 'd) t
 (** [scatter ~combine ~axis p u x] is [x] with each element of [u] combined into
-    [x] at its own index with axis [axis] replaced by [p]'s element there; [p]
-    and [u] have one shape. A target's updates apply in C order of [u]: [Set]
-    (default) keeps the last; [Add] gives the element plus its updates, with no
-    [+0] added, so a [-0.] element and [-0.] updates give [-0.], a narrow float
-    summed in float32 and rounded once; [Max] and [Min] give the largest or
-    smallest of the element and its updates, or a NaN where one of them is.
-    Where no update lands, the element keeps its bits, a signalling NaN's
-    included. A position outside [\[0, d)] writes nothing. A float [Add] gives
-    the same bits on every run, adding in an order its kernel library states.
-    For finite operands, barring overflow, it is within
+    [x] at its own index with axis [axis] replaced by [p]'s element there. [p]
+    and [u] are broadcast to [x]'s shape with [p]'s extent along [axis], so that
+    [u] holds one update per position. A target's updates apply in C order of
+    [u]: [Set] (default) keeps the last; [Add] gives the element plus its
+    updates, with no [+0] added, so a [-0.] element and [-0.] updates give
+    [-0.], a narrow float summed in float32 and rounded once; [Max] and [Min]
+    give the largest or smallest of the element and its updates, or a NaN where
+    one of them is. Where no update lands, the element keeps its bits, a
+    signalling NaN's included. A position outside [\[0, d)] writes nothing. A
+    float [Add] gives the same bits on every run, adding in an order its kernel
+    library states. For finite operands, barring overflow, it is within
     [γ(n + 1) (|x| + Σ |ui|)] of the exact sum of an element [x] and its [n]
     updates before a narrow float's rounding: [γ(k) = k u / (1 - k u)], [u] the
     unit roundoff of float32 for a narrow float, else of the dtype's parts.
@@ -1620,9 +1621,9 @@ val scatter :
     tiles of [u] holding updates. An element no update lands on keeps its value;
     a NaN stays a NaN, its sign and payload unpromised.
 
-    Raises [Invalid_argument] if [axis] is not an axis of [x], [p] and [u]
-    differ in shape, their rank is not [x]'s, their shape differs from [x]'s off
-    [axis], or [combine] is [Add] and the dtype is boolean. *)
+    Raises [Invalid_argument] if [axis] is not an axis of [x], [p]'s or [u]'s
+    rank is not [x]'s, one does not broadcast to [x]'s shape with [p]'s extent
+    along [axis], or [combine] is [Add] and the dtype is boolean. *)
 
 (** {1:arith Arithmetic}
 
