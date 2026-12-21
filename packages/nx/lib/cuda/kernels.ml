@@ -572,6 +572,7 @@ module Sp_args = struct
 end
 
 let sp_threads = 256
+let sp_groups = 256
 let sp_tnb = 32
 let sp_leaf = 32
 let sp_bd_nb = 32

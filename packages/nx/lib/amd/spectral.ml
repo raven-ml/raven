@@ -227,6 +227,9 @@ type groups = Over of int * int | Tiles of int * int * int
 
 let yz_most = 65535
 
+(* A staging's groups a matrix of [rows]: sp_block.h's stage_groups. *)
+let stage_groups rows = Int.min K.sp_groups (cdiv rows 32)
+
 (* An argument of a step: an address read or written, an integer, or
    NULL. *)
 type arg = Read of int * int | Write of int * int | N of int | Null
@@ -341,7 +344,11 @@ and eigh_large b f ~a ~w ~v ~nb ~n =
   let ws = take b (nb * tp) in
   let wsb = byte ws in
   let td = launch b f ~per:tp in
-  td K.Sp_td_stage ~groups:(Over (nb, 1)) [ a; ws; N nb; N n ];
+  for scan = 1 downto 0 do
+    td K.Sp_td_stage
+      ~groups:(Over (nb * stage_groups n, 1))
+      [ a; ws; N nb; N n; N scan ]
+  done;
   let st = tp / t in
   let j0 = ref 0 in
   while !j0 < n do
@@ -518,7 +525,11 @@ and svd_large b f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
   let wsb = byte ws in
   let base = [ ws; N nb; N mm; N k; N gc ] in
   let bd = launch b f ~bd:l in
-  bd K.Sp_bd_stage ~groups:(Over (nb, 1)) ((a :: base) @ [ N m; N n ]);
+  for scan = 1 downto 0 do
+    bd K.Sp_bd_stage
+      ~groups:(Over (nb * stage_groups mm, 1))
+      ((a :: base) @ [ N m; N n; N scan ])
+  done;
   for col = 0 to k - 1 do
     let args = base @ [ N col ] in
     bd

@@ -116,6 +116,9 @@ let cdiv a b = (a + b - 1) / b
 let grid_of blocks = Int.max 1 (Int.min blocks (1 lsl 30))
 let blocks work per = grid_of (cdiv work per)
 
+(* A staging's groups a matrix of [rows]: sp_block.h's stage_groups. *)
+let stage_groups rows = Int.min K.sp_groups (cdiv rows 32)
+
 (* Calls *)
 
 (* A call: its builder and its scratch, one buffer of the call's own of
@@ -253,7 +256,12 @@ and eigh_large c f ~a ~w ~v ~nb ~n =
   let tp = sp_td_per n ~t ~r in
   let ws = take c (nb * tp) in
   let wsb = byte ws in
-  launch c f "td_stage" ~gx:(grid_of nb) ~threads:256 [ a; ws; N nb; N n ];
+  for scan = 1 downto 0 do
+    launch c f "td_stage"
+      ~gx:(grid_of (nb * stage_groups n))
+      ~threads:256
+      [ a; ws; N nb; N n; N scan ]
+  done;
   let st = tp / t in
   let j0 = ref 0 in
   while !j0 < n do
@@ -428,8 +436,12 @@ and svd_large c f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
   let ws = take c (nb * l B.per) in
   let wsb = byte ws in
   let base = [ ws; N nb; N mm; N k; N gc ] in
-  launch c f "bd_stage" ~gx:(grid_of nb) ~threads:256
-    ((a :: base) @ [ N m; N n ]);
+  for scan = 1 downto 0 do
+    launch c f "bd_stage"
+      ~gx:(grid_of (nb * stage_groups mm))
+      ~threads:256
+      ((a :: base) @ [ N m; N n; N scan ])
+  done;
   for col = 0 to k - 1 do
     let args = base @ [ N col ] in
     launch c f "bd_left" ~gx:(grid_of nb) ~threads:256 args;

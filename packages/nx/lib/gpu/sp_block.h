@@ -219,4 +219,21 @@ D void larft(T *tm, const T *g, const T *tau, int64_t nb, int nbk,
   }
 }
 
+/* A staging's groups a matrix: a group its blocks of 32 [rows], at most
+   NX_SP_GROUPS. A scan's group puts its share's largest magnitude in
+   [pp], infinite where an element is not finite, and each group of the
+   copy takes the largest of them all, so that every group finds the same
+   flag and scale. */
+D int stage_groups(int64_t rows) {
+  const int64_t g = (rows + 31) / 32;
+  return g < NX_SP_GROUPS ? (int)g : NX_SP_GROUPS;
+}
+template <class R> D R finite_abs(R x) { return x - x == 0 ? fabs(x) : (R)INFINITY; }
+template <class R> D R stage_max(const R *pp, int groups, R *sh) {
+  R big = 0;
+  #pragma unroll 1
+  for (int s = tid(); s < groups; s += nthr()) big = fmax(big, pp[s]);
+  return bmax(big, sh);
+}
+
 #endif

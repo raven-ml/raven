@@ -63,34 +63,46 @@ template <class T> struct bd_ws {
 #define ARGS void *wsp, int64_t nb, int64_t M, int K, int gc
 
 /* Stage: g from a (m × n, row-major), aᴴ where a is wide, scaled by a
-   power of 2 into nx.cpu's range; 0 and flagged where a is not finite. */
+   power of 2 into nx.cpu's range; 0 and flagged where a is not finite.
+   Two launches over stage_groups(M) groups a matrix, [scan] then the
+   copy, each group a share of a's elements, then of g's. */
 template <class R>
-NOINLINE void bd_stage(const R *a, ARGS, int64_t m, int64_t n, int P) {
+NOINLINE void bd_stage(const R *a, ARGS, int64_t m, int64_t n, int scan, int P) {
   static SHARED R sh[256];
   const R small = sqrt(lim<R>::tiny()) / (2 * lim<R>::eps());
   const size_t mn = (size_t)m * n;
+  const int groups = stage_groups(M);
+  const size_t share = (mn + groups - 1) / groups;
+  const bool sm = is_small(nb * groups);
   #pragma unroll 1
-  for (int64_t b = bid_x(); b < nb; b += ngx()) {
+  for (int64_t q = bid_x(); q < nb * groups; q += ngx()) {
+    int64_t b = q;
+    const int s = (int)split(b, groups, sm);
     bd_ws<R> ws(wsp, b, M, K, gc, P * sizeof(R));
     const R *src = a + b * mn * P;
-    R nan = 0, big = 0;
-    #pragma unroll 1
-    for (size_t k = tid(); k < mn * P; k += nthr()) {
-      R v = src[k];
-      nan += v - v;
-      big = fmax(big, fabs(v));
+    R *pp = (R *)ws.wv;
+    const size_t k0 = s * share, k1 = k0 + share < mn ? k0 + share : mn;
+    if (scan) {
+      R big = 0;
+      #pragma unroll 1
+      for (size_t k = k0 * P + tid(); k < k1 * P; k += nthr())
+        big = fmax(big, finite_abs(src[k]));
+      big = bmax(big, sh);
+      if (tid() == 0) pp[s] = big;
+      continue;
     }
-    bool ok = bsum(nan, sh) == 0;
-    big = bmax(big, sh);
-    int ex = scale_exp(big, small, 1 / small);
+    const R big = stage_max(pp, groups, sh);
+    const bool ok = big < (R)INFINITY;
+    const int ex = scale_exp(big, small, 1 / small);
     #pragma unroll 1
-    for (size_t k = tid(); k < mn; k += nthr()) {
+    for (size_t k = k0 + tid(); k < k1; k += nthr()) {
       int64_t i = k % M, j = k / M;
       const R *v = src + (m >= n ? (size_t)i * n + j : (size_t)j * n + i) * P;
       R *g = ws.g + k * P;
       g[0] = ok ? scaled(v[0], ex) : (R)0;
       if (P == 2) g[1] = ok ? scaled(m >= n ? v[1] : -v[1], ex) : (R)0;
     }
+    if (s > 0) continue;
     #pragma unroll 1
     for (int j = tid(); j < K * P; j += nthr())
       ws.taup[j] = ws.tauq[j] = (R)0;

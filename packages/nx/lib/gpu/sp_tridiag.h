@@ -74,39 +74,51 @@ template <class T> struct td_ws {
 
 /* Stage: the Hermitian matrix eigh reads (lower triangle, real diagonal)
    whole into A, scaled by a power of 2 into nx.cpu's range; a matrix
-   that is not finite where read is staged as 0 and flagged. One block
-   per matrix. */
+   that is not finite where read is staged as 0 and flagged. Two launches
+   over stage_groups(n) groups a matrix, [scan] then the copy, each group
+   a share of its rows, then of A's elements. */
 template <class R>
-NOINLINE void td_stage(const R *src, void *wsp, int64_t nb, int n, int P) {
+NOINLINE void td_stage(const R *src, void *wsp, int64_t nb, int n, int scan, int P) {
   static SHARED R sh[256];
   const size_t nn = (size_t)n * n;
   const R eps = lim<R>::eps(), tiny = lim<R>::tiny();
   const R rmin = sqrt(tiny / (2 * eps)), rmax = 1 / rmin;
+  const int groups = stage_groups(n);
+  const size_t share = (nn + groups - 1) / groups;
+  const bool sm = is_small(nb * groups);
   #pragma unroll 1
-  for (int64_t b = bid_x(); b < nb; b += ngx()) {
+  for (int64_t q = bid_x(); q < nb * groups; q += ngx()) {
+    int64_t b = q;
+    const int s = (int)split(b, groups, sm);
     td_ws<R> ws(wsp, b, n, P * sizeof(R));
     const R *x = src + b * nn * P;
-    R nan = 0, big = 0;
-    #pragma unroll 1
-    for (size_t k = tid(); k < nn; k += nthr()) {
-      int i = (int)(k / n), j = (int)(k % n);
-      if (j > i) continue;
-      R re_ = x[k * P], im_ = i == j || P == 1 ? 0 : x[k * P + 1];
-      nan += (re_ - re_) + (im_ - im_);
-      big = fmax(big, fmax(fabs(re_), fabs(im_)));
+    R *pp = (R *)ws.parts;
+    const size_t k0 = s * share, k1 = k0 + share < nn ? k0 + share : nn;
+    if (scan) {
+      R big = 0;
+      #pragma unroll 1
+      for (size_t k = k0 + tid(); k < k1; k += nthr()) {
+        int i = (int)(k / n), j = (int)(k % n);
+        if (j > i) continue;
+        R re_ = x[k * P], im_ = i == j || P == 1 ? 0 : x[k * P + 1];
+        big = fmax(big, fmax(finite_abs(re_), finite_abs(im_)));
+      }
+      big = bmax(big, sh);
+      if (tid() == 0) pp[s] = big;
+      continue;
     }
-    bool ok = bsum(nan, sh) == 0;
-    big = bmax(big, sh);
-    int ex = scale_exp(big, rmin, rmax);
+    const R big = stage_max(pp, groups, sh);
+    const bool ok = big < (R)INFINITY;
+    const int ex = scale_exp(big, rmin, rmax);
     #pragma unroll 1
-    for (size_t k = tid(); k < nn; k += nthr()) {
+    for (size_t k = k0 + tid(); k < k1; k += nthr()) {
       int i = (int)(k % n), j = (int)(k / n); /* column-major (i, j) */
       const R *v = x + (i >= j ? (size_t)i * n + j : (size_t)j * n + i) * P;
       R *a = ws.a + k * P;
       a[0] = ok ? scaled(v[0], ex) : (R)0;
       if (P == 2) a[1] = ok && i != j ? scaled(i > j ? v[1] : -v[1], ex) : (R)0;
     }
-    if (tid() == 0) {
+    if (s == 0 && tid() == 0) {
       ws.ok[0] = ok;
       ws.ex[0] = ex;
       *ws.ticket = 0;

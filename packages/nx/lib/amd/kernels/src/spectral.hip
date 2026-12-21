@@ -89,7 +89,7 @@ template <class T> D void sp_svd_jacobi(const int64_t *p) {
 }
 
 template <class T> D void sp_td_stage(const int64_t *p) {
-  td_stage<PARTS>(W(0), W(1), W(2), W(3), NPARTS);
+  td_stage<PARTS>(W(0), W(1), W(2), W(3), W(4), NPARTS);
 }
 
 template <class T> D void sp_td_col(const int64_t *p) {
@@ -150,7 +150,7 @@ template <class R> D void sp_tri_bisect(const int64_t *p) {
 }
 
 template <class T> D void sp_bd_stage(const int64_t *p) {
-  bd_stage<PARTS>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7), NPARTS);
+  bd_stage<PARTS>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7), W(8), NPARTS);
 }
 
 template <class T> D void sp_bd_left(const int64_t *p) {

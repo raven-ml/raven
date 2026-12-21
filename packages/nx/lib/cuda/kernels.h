@@ -600,9 +600,11 @@ typedef struct {
   uint64_t w[NX_SP_ARGS];
 } sp_args;
 
-/* A group's threads; the tridiagonal reduction's panel; divide and
-   conquer's leaves; the bidiagonal reflectors' blocks. */
+/* A group's threads; the most groups a matrix's staging takes; the
+   tridiagonal reduction's panel; divide and conquer's leaves; the
+   bidiagonal reflectors' blocks. */
 #define NX_SP_THREADS 256
+#define NX_SP_GROUPS 256
 #define NX_SP_TNB 32
 #define NX_SP_LEAF 32
 #define NX_SP_BD_NB 32

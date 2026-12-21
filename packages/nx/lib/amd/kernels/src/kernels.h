@@ -1734,8 +1734,10 @@ enum {
   NX_SP_HALF = 128,
   NX_SP_WAVE = 32,
   NX_SP_EIG_DOUBLE = 64,
-  /* The tridiagonal reduction's panel; divide and conquer's leaves; the
-     bidiagonal reflectors' blocks. */
+  /* The most groups a matrix's staging takes; the tridiagonal
+     reduction's panel; divide and conquer's leaves; the bidiagonal
+     reflectors' blocks. */
+  NX_SP_GROUPS = 256,
   NX_SP_TNB = 32,
   NX_SP_LEAF = 32,
   NX_SP_BD_NB = 32,

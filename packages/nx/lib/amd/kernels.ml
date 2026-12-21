@@ -1051,7 +1051,7 @@ let vgprs = function
   | Sp_svd_jacobi_f64 -> 140
   | Sp_svd_jacobi_c64 -> 116
   | Sp_svd_jacobi_c128 -> 152
-  | Sp_td_stage -> 33
+  | Sp_td_stage -> 25
   | Sp_td_col_f32 -> 67
   | Sp_td_col_f64 -> 81
   | Sp_td_col_c64 -> 82
@@ -1074,7 +1074,7 @@ let vgprs = function
   | Sp_dc_product -> 155
   | Sp_dc_sort -> 17
   | Sp_tri_bisect -> 63
-  | Sp_bd_stage -> 53
+  | Sp_bd_stage -> 43
   | Sp_bd_left_f32 -> 47
   | Sp_bd_left_f64 -> 59
   | Sp_bd_left_c64 -> 54
@@ -2037,6 +2037,7 @@ let sp_threads = 256
 let sp_half = 128
 let sp_wave = 32
 let sp_eig_double = 64
+let sp_groups = 256
 let sp_tnb = 32
 let sp_leaf = 32
 let sp_bd_nb = 32
