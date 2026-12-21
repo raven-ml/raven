@@ -152,16 +152,19 @@ without a device (`gen/graph.py`, D170), and is never edited by hand. When a div
 changes an output, the test that compares it states the difference in code and
 names the entry, and it is that entry's pinning test.
 
-Where tolk differs on purpose, `<name>.tolk` sits beside `<name>.golden`: the
-same body format under a first line `# tolk D24 D74 golden=<hash>`, naming the
-entries and the MD5 of the golden's body. A golden test reads the `.tolk` when
-it exists and fails if the hash no longer matches the golden, if the two bodies
-are equal, or if it names no entry. A suite lists `*.tolk` beside `*.golden`
-in its `deps`. Running the executable with `-u` writes a text or graph golden's
-`.tolk`, keeping the entries of the file it replaces; a new file is then edited
-to name one. A table or an input has no output to write: its failure prints the
-new hash, for the header. A `.tolk` with no `.golden` is output with no upstream answer, and carries
-no hash.
+Where tolk differs from tinygrad on purpose, `x.tolk` beside `x.golden` holds
+tolk's output, and `Golden` reads it instead. Its first line names the entries
+of `../DIVERGENCES.md` the difference belongs to. `support/golden.mli` states
+its format, when it fails and what `-u` writes. Its rules:
+
+- It holds tolk's output on the golden's own input and names the differences
+  of its suite's stage alone, so it exists only where that stage differs. A
+  stage that cannot read the golden's input keeps its own, and its test says
+  why.
+- Its entries are written by hand, also in a file that `-u` made.
+- A table's `.tolk` holds the whole table. `Golden.cases ~differs` lists the
+  rows that differ; where most do, a column names each row's entries, as
+  `entries` in the Heuristic suite's `cases.tolk`.
 
 ## Graphs
 
@@ -393,21 +396,3 @@ checker and tolk's own waits to them. `gen/amdgpu.py` writes the file from the
 HIP goldens of `renderer/cstyle` and a few kernels of its own, and with `--check`
 fails if Clang gives another. It needs Clang 22, which `--clang` names: earlier
 ones do not know every rule.
-
-### Tolk's own output
-
-Where tolk differs from tinygrad on purpose, `x.tolk` sits beside `x.golden`:
-tolk's output, in the golden's body format, headed
-
-    # tolk D24 D74 golden=<hash>
-
-by the entries of `../DIVERGENCES.md` it belongs to and the hash of the body
-of `x.golden`. `Golden` reads `x.tolk` instead of `x.golden`, and fails if the
-golden has moved beneath it, if its body equals the golden's, or if it names
-no entry; `-u` writes it for a text or graph golden and keeps its numbers. A
-`.tolk` with no `.golden` is an output unmodified tinygrad cannot produce, such
-as a gather tinygrad refuses, and carries no hash. A table's `.tolk` holds the
-whole table; `Golden.cases ~differs` lists which rows differ from the golden,
-and the test fails if the list is not exact. Where most rows differ, a column of
-the `.tolk` names each row's entries, as `entries` of the Heuristic suite's
-`cases.tolk`.
