@@ -3,20 +3,18 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Interrupt walks of CUDA's device. A call is made once for each allocation
-   it makes, with another call of the driver from a Gc.Memprof callback at
-   that allocation, on the calling thread. Inside a lock of the driver or an
-   image's lock, the callback's call raises Invalid_argument, having changed
-   nothing: an entry point of the driver's
-   checks the thread's locks as it starts, and a function of the driver's
-   signature that takes the held lock again is refused at the take. A free
-   of page-locked memory waits for no lock, and returns inside the lock of
-   the registry of page-locked memory too. Between locks the call runs as
-   any call does. Through rig, a call from such a callback raises Invalid_argument
-   inside a lock and runs between locks, and the device is not lost. Other
-   walks end the call with an exception at each allocation, as an
-   asynchronous exception does, and check that the driver's state outlasts
-   it whole. *)
+(* Interrupt walks of CUDA's device. A call is made once for each allocation it
+   makes, with another call of the driver from a Gc.Memprof callback at that
+   allocation, on the calling thread. Inside a lock of the driver or an image's
+   lock, the callback's call raises Invalid_argument, having changed nothing: an
+   entry point of the driver's checks the thread's locks as it starts, and a
+   function of the driver's signature that takes the held lock again is refused
+   at the take. A free of page-locked memory takes no lock of OCaml's, and
+   returns from any callback. Between locks the call runs as any call does.
+   Through rig, a call from such a callback raises Invalid_argument inside a
+   lock and runs between locks, and the device is not lost. Other walks end the
+   call with an exception at each allocation, as an asynchronous exception does,
+   and check that the driver's state outlasts it whole. *)
 
 open Windtrap
 module C = Rig_cuda
@@ -76,17 +74,18 @@ let entry_in_entry () =
   Rig_support.covered seen
 
 (* A free of page-locked memory from a callback in a mapping of other host
-   memory returns, inside the registry's lock and between locks, and the
-   memory is unlocked once the mapping returns: inside the lock, the free
-   leaves the unlocking to the mapping. *)
+   memory returns, and the memory is unlocked as it returns. *)
 let free_in_map_host () =
-  let seen = Rig_support.seen () in
+  let seen = Rig_support.seen () and frees = ref 0 in
   walk (fun g n ->
       S.bind g;
       let p = H.pages H.page and q = H.pages H.page in
       let r = require_some (maps (C.map_host g p 64)) in
+      let unlocked = ref false in
       let landing, landed =
-        Rig_support.landing seen retaken (fun () -> C.free g r)
+        Rig_support.landing seen retaken (fun () ->
+            C.free g r;
+            unlocked := not (S.locked p))
       in
       (* The answer as the driver gave it: nothing allocates between its
          return and the store. *)
@@ -97,8 +96,8 @@ let free_in_map_host () =
       in
       let what = strf "from allocation %d" n in
       let freed = Option.is_some (Rig_support.returned what landed) in
-      equal ~msg:(what ^ ", the first memory locked") bool (not freed)
-        (S.locked p);
+      if freed then incr frees;
+      equal ~msg:(what ^ ", unlocked as the free returned") bool freed !unlocked;
       if not freed then C.free g r;
       Option.iter (C.free g) (maps !mapped);
       equal ~msg:(what ^ ", locked after the frees") bool false
@@ -107,7 +106,7 @@ let free_in_map_host () =
       H.free_pages p H.page;
       H.free_pages q H.page;
       reached);
-  Rig_support.covered seen
+  greater ~msg:"frees that landed in a mapping" int ~than:0 !frees
 
 (* An exception at any allocation *)
 

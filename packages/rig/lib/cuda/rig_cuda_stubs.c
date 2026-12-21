@@ -983,18 +983,6 @@ value caml_rig_cuda_memory(value v_context, value v_out) {
   return Val_int(s);
 }
 
-/* The address by which CUDA's work reaches the page-locked host memory at
-   [v_address], or CUDA's status negated: CUDA_ERROR_INVALID_VALUE if the
-   memory is not page-locked. */
-value caml_rig_cuda_mapped(value v_context, value v_address) {
-  CUdeviceptr a = 0;
-  CUresult s;
-  IN_CONTEXT(s, Context_val(v_context),
-             p_cuMemHostGetDevicePointer_v2(&a, (void *)Long_val(v_address),
-                                            0));
-  return answer(s, (intnat)a);
-}
-
 /* The start of the CUDA allocation or registration that holds [v_address],
    or CUDA's status negated: host memory CUDA allocated or page-locked, under
    unified addressing. */
@@ -1037,21 +1025,120 @@ value caml_rig_cuda_dmabuf(value v_context, value v_address, value v_n) {
   return answer(s, fd);
 }
 
-/* Page-locks the [v_n] bytes of host memory at [v_address] for every
-   device if [v_lock], or unlocks the range that starts there: CUDA's
-   status. Releases the runtime: CUDA locks or unlocks every page. */
-value caml_rig_cuda_lock(value v_context, value v_lock, value v_address,
-                            value v_n) {
+/* Page-locking
+
+   Page-locking is the process's: a registration serves every device, and
+   ends at the last free of a region over it, from any device, in the
+   context that made it, which the process keeps. [locks] lists the
+   registrations map_host made, each with the regions over it, under
+   [locks_mutex]. Only C holds the mutex, with the runtime released, so no
+   OCaml code runs while it is held: a free takes it as it takes any of
+   CUDA's locks, and no exception lands between a count and its record. */
+
+struct lock {
+  struct lock *next;
+  uintptr_t start;
+  size_t bytes;
+  size_t maps; /* the regions over it */
+  CUcontext context;
+};
+
+static struct lock *locks = NULL;
+static pthread_mutex_t locks_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/* Whether one allocation or registration of CUDA's holds both ends of the
+   [n] bytes at [a]: two of them may have unlocked pages between them. */
+static int inside_one(uintptr_t a, size_t n) {
+  CUdeviceptr first = 0, last = 0;
+  CUresult s = p_cuPointerGetAttribute(
+      &first, CU_POINTER_ATTRIBUTE_RANGE_START_ADDR, (CUdeviceptr)a);
+  if (s == CUDA_SUCCESS)
+    s = p_cuPointerGetAttribute(&last, CU_POINTER_ATTRIBUTE_RANGE_START_ADDR,
+                                (CUdeviceptr)(a + n - 1));
+  return s == CUDA_SUCCESS && first == last;
+}
+
+/* Counts a region over the [n] bytes at [a] into [*l], in the current
+   context [c]: against the registration of [locks] it lies inside, or a new
+   one; or, where CUDA refuses to lock a range inside one allocation of
+   another owner's, none, NULL. CUDA's status: its refusal. */
+static CUresult count_lock(CUcontext c, uintptr_t a, size_t n,
+                           struct lock **l) {
+  for (*l = locks; *l != NULL; *l = (*l)->next)
+    if ((*l)->start <= a && a + n <= (*l)->start + (*l)->bytes) {
+      (*l)->maps++;
+      return CUDA_SUCCESS;
+    }
+  struct lock *x = malloc(sizeof *x);
+  if (x == NULL) return CUDA_ERROR_OUT_OF_MEMORY;
+  CUresult s =
+      p_cuMemHostRegister_v2((void *)a, n, CU_MEMHOST_PORTABLE_DEVICEMAP);
+  if (s != CUDA_SUCCESS) {
+    free(x);
+    return inside_one(a, n) ? CUDA_SUCCESS : s;
+  }
+  *x = (struct lock){locks, a, n, 1, c};
+  locks = x;
+  *l = x;
+  return CUDA_SUCCESS;
+}
+
+/* Drops a region over [l]; the last ends the registration, where its
+   context can be made current. CUDA's answer is dropped: after a fault the
+   memory stays locked, with the context. Under [locks_mutex]. */
+static void drop_lock(struct lock *l) {
+  if (--l->maps > 0) return;
+  struct lock **at = &locks;
+  while (*at != l) at = &(*at)->next;
+  *at = l->next;
+  if (push(l->context) == CUDA_SUCCESS)
+    pop(p_cuMemHostUnregister((void *)l->start));
+  free(l);
+}
+
+/* Maps the [v_n] bytes of host memory at [v_address] for every device's
+   work, a region counted as [count_lock] says, made in the context
+   [v_context]. Stores in [v_out] the registration it counts against, 0 for
+   none, and the address by which CUDA's work reaches the memory. CUDA's
+   status: its refusal to lock or map the range, which counts nothing.
+   Releases the runtime: CUDA locks every page. */
+value caml_rig_cuda_map_host(value v_context, value v_address, value v_n,
+                             value v_out) {
+  CAMLparam1(v_out);
   CUcontext c = Context_val(v_context);
-  void *p = (void *)Long_val(v_address);
+  uintptr_t a = (uintptr_t)Long_val(v_address);
   size_t n = Long_val(v_n);
+  struct lock *l = NULL;
+  CUdeviceptr at = 0;
   CUresult s;
-  if (Bool_val(v_lock))
-    RELEASED(IN_CONTEXT(
-        s, c, p_cuMemHostRegister_v2(p, n, CU_MEMHOST_PORTABLE_DEVICEMAP)));
-  else
-    RELEASED(IN_CONTEXT(s, c, p_cuMemHostUnregister(p)));
-  return Val_int(s);
+  caml_enter_blocking_section_no_pending();
+  pthread_mutex_lock(&locks_mutex);
+  s = push(c);
+  if (s == CUDA_SUCCESS) {
+    s = count_lock(c, a, n, &l);
+    if (s == CUDA_SUCCESS)
+      s = p_cuMemHostGetDevicePointer_v2(&at, (void *)a, 0);
+    s = pop(s);
+  }
+  if (s != CUDA_SUCCESS && l != NULL) drop_lock(l);
+  pthread_mutex_unlock(&locks_mutex);
+  caml_leave_blocking_section();
+  if (s == CUDA_SUCCESS) {
+    Field(v_out, 0) = Val_long((intnat)l);
+    Field(v_out, 1) = Val_long((intnat)at);
+  }
+  CAMLreturn(Val_int(s));
+}
+
+/* Drops a region over the registration [v_lock] ([drop_lock]). Releases the
+   runtime: CUDA unlocks every page, and a mapping may hold the mutex. */
+value caml_rig_cuda_unmap(value v_lock) {
+  caml_enter_blocking_section_no_pending();
+  pthread_mutex_lock(&locks_mutex);
+  drop_lock((struct lock *)Long_val(v_lock));
+  pthread_mutex_unlock(&locks_mutex);
+  caml_leave_blocking_section();
+  return Val_unit;
 }
 
 /* Images */

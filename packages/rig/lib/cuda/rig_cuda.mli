@@ -444,23 +444,21 @@ val capability : t -> Rig_cuda_abi.t
 
     {!map_host}[ g a n] page-locks the [n] bytes at [a] for every CUDA device
     and maps them, at the address CUDA gives for the memory
-    ([cuMemHostGetDevicePointer]). Page-locking belongs to the process, and
-    the region's pages stay locked until every region {!map_host} gave over
-    them, on any device, is freed. The last free unlocks them. One made
-    while a {!map_host} or an open of a CUDA device runs, on another thread
-    or in the call its callback interrupted, may instead leave them locked
-    until no such call runs. The result depends on what is already locked:
-    {ul
-    {- A range inside one that {!map_host} locked is mapped and counts
-       against it.}
-    {- A range inside one allocation that CUDA locked for another owner,
-       such as an allocation of {!alloc} or of another library, is mapped as
-       it is, uncounted. That memory must stay locked until the region is
-       freed.}
-    {- Any other range is locked. Where CUDA refuses, it is [No_room] if
-       CUDA had no memory to lock or map the range, and [Never] otherwise,
-       as for read-only memory, a shared mapping of a file and a range that
-       overlaps locked memory without lying inside one of its ranges.}}
+    ([cuMemHostGetDevicePointer]). Page-locking belongs to the process, and the
+    region's pages stay locked until every region {!map_host} gave over them, on
+    any device, is freed. The last free unlocks them, once a {!map_host} that
+    another thread runs meanwhile has returned. The result depends on what is
+    already locked:
+    - A range inside one that {!map_host} locked is mapped and counts against
+      it.
+    - A range inside one allocation that CUDA locked for another owner, such as
+      an allocation of {!alloc} or of another library, is mapped as it is,
+      uncounted. That memory must stay locked until the region is freed.
+    - Any other range is locked. Where CUDA refuses, it is [No_room] if CUDA had
+      no memory to lock or map the range, and [Never] otherwise, as for
+      read-only memory, a shared mapping of a file and a range that overlaps
+      locked memory without lying inside one of its ranges.
+
     It is also [Never] where [g] does not map host memory ([maps_host]).
 
     On Linux, CUDA locks host pages for writing, which Linux refuses for a
