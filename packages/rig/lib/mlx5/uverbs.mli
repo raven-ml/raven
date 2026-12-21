@@ -10,6 +10,24 @@
     the kernel as bytes, so the same calls make the objects of a device of
     another driver, given that driver's data. *)
 
+(** {1:structures Structures}
+
+    The structures the kernel reads and writes, as bytes. {!Defs} gives each
+    field as [(at, n)], its offset and its size in bytes. *)
+
+val encode : int -> ((int * int) * int) list -> string
+(** [encode size fields] is [size] bytes with each [(f, v)] of [fields] stored,
+    [v] little-endian in the field [f], and [0] elsewhere. *)
+
+val field : string -> int * int -> int
+(** [field s f] is the little-endian unsigned integer in the field [f] of [s].
+
+    Raises [Invalid_argument] if [f] is not in [s]. *)
+
+val address : Rig_mlx5_abi.buffer -> int
+(** [address b] is the address of [b]'s first byte. The caller keeps [b]
+    reachable while the address is used. *)
+
 (** {1:files The machine's files} *)
 
 val devices : string -> (string list, string) result

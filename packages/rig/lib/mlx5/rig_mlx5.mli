@@ -511,9 +511,9 @@ type path = {
   page : int;  (** The host's page size, in bytes. *)
   context : string -> int -> (context, string) result;
       (** [context d n] makes the process's context of the NIC and its
-          protection domain, giving the driver [d], and reads the NIC's port
-          and limits. The driver's answer is at most [n] bytes. [make] calls
-          it first, once. *)
+          protection domain, giving the driver [d], and reads the NIC's port and
+          limits. The driver's answer is [n] bytes, [0] past what the driver
+          wrote. [make] calls it first, once. *)
   map : int -> int -> (int, string) result;
       (** [map off n] maps the [n] bytes at offset [off] of the NIC's file and
           is their host address. *)
@@ -533,10 +533,10 @@ type path = {
     (int * (unit -> int) * string, string) result;
       (** [cq ~entries ~tag d n] makes a completion queue of [entries]
           completions, a power of two, whose events carry [tag], giving the
-          driver [d]. It is the queue's handle, a function that is the number
-          of the queue's events [wait] took from the kernel, and the driver's
-          answer, of at most [n] bytes. The path's [wait] is the count's only
-          writer, and counts each event once. *)
+          driver [d]. It is the queue's handle, a function that is the number of
+          the queue's events [wait] took from the kernel, and the driver's
+          answer, of [n] bytes. The path's [wait] is the count's only writer,
+          and counts each event once. *)
   qp :
     cq:int ->
     sends:int ->
@@ -546,11 +546,11 @@ type path = {
     int ->
     (int * int * string, string) result;
       (** [qp ~cq ~sends ~receives ~tag d n] makes a reliable-connected queue
-          pair with [sends] send entries and [receives] receives of one
-          scatter segment each, or no receive ring if [receives] is [0],
-          completing into the queue of handle [cq], whose events carry [tag],
-          giving the driver [d]. It is the pair's handle, its number and the
-          driver's answer, of at most [n] bytes. *)
+          pair with [sends] send entries and [receives] receives of one scatter
+          segment each, or no receive ring if [receives] is [0], completing into
+          the queue of handle [cq], whose events carry [tag], giving the driver
+          [d]. It is the pair's handle, its number and the driver's answer, of
+          [n] bytes. *)
   modify : int -> transition -> (unit, string) result;
       (** [modify h t] changes the state of the queue pair of handle [h]. *)
   destroy : [ `Region | `Cq | `Qp ] -> int -> (unit, string) result;

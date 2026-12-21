@@ -72,14 +72,11 @@ let set b at n v =
     Bytes.set b (at + i) (Char.unsafe_chr ((v lsr (8 * i)) land 0xff))
   done
 
-(* [encode size fields] is [size] zero bytes with each [((at, n), v)] of
-   [fields] stored little-endian. *)
 let encode size fields =
   let b = Bytes.make size '\000' in
   List.iter (fun ((at, n), v) -> set b at n v) fields;
   Bytes.to_string b
 
-(* The little-endian unsigned integer in the [n] bytes at [at] of [s]. *)
 let field s (at, n) =
   let v = ref 0 in
   for i = n - 1 downto 0 do

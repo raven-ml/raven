@@ -37,6 +37,7 @@ CAMLnoret CAMLextern void caml_unix_error(int errcode, const char *cmdname,
 
 #define PTR(v) ((void *)Long_val(v))
 
+/* The address of the bigarray [v_buffer]'s first byte. */
 value caml_rig_mlx5_uverbs_address(value v_buffer) {
   return Val_long((intnat)Caml_ba_data_val(v_buffer));
 }

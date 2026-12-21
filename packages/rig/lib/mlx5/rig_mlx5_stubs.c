@@ -93,11 +93,6 @@ value caml_rig_mlx5_view(value v_at, value v_n) {
                             1, PTR(v_at), (intnat)Long_val(v_n));
 }
 
-/* The address of the bigarray [v_b]'s first byte. */
-value caml_rig_mlx5_address(value v_b) {
-  return Val_long((intnat)Caml_ba_data_val(v_b));
-}
-
 /* Rings a queue pair: the low 16 bits of the producer count [v_count] in
    its doorbell record at [v_record], after the entries; then the first 8
    bytes of the entry at [v_entry] in its doorbell register at [v_register],

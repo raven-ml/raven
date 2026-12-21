@@ -18,7 +18,6 @@ let ( let* ) = Result.bind
 external pages : int -> int = "caml_rig_mlx5_pages"
 external free : int -> int -> unit = "caml_rig_mlx5_free"
 external view : int -> int -> A.buffer = "caml_rig_mlx5_view"
-external address : A.buffer -> int = "caml_rig_mlx5_address"
 
 external ring_stub : int -> int -> int -> int -> unit = "caml_rig_mlx5_ring"
 [@@noalloc]
@@ -326,27 +325,6 @@ let made nic ring answer =
    another object since. A constant, so that the store allocates nothing. *)
 let cut = Some (Error "an exception ended the first destroy")
 
-(* Driver data *)
-
-let data size fields =
-  let b = Bytes.make size '\000' in
-  List.iter
-    (fun ((at, n), v) ->
-      for i = 0 to n - 1 do
-        Bytes.set b (at + i) (Char.unsafe_chr ((v lsr (8 * i)) land 0xff))
-      done)
-    fields;
-  Bytes.to_string b
-
-let read s (at, n) =
-  if at + n > String.length s then 0
-  else
-    let v = ref 0 in
-    for i = n - 1 downto 0 do
-      v := (!v lsl 8) lor Char.code s.[at + i]
-    done;
-    !v
-
 (* NICs *)
 
 let name nic = nic.path.name
@@ -382,7 +360,7 @@ let make p =
   let attempt () =
     let module R = D.Ucontext_resp in
     let req =
-      data D.Ucontext_req.sizeof
+      Uverbs.encode D.Ucontext_req.sizeof
         [
           (D.Ucontext_req.total_num_bfregs, registers);
           (D.Ucontext_req.max_cqe_version, D.mlx5_cqe_version_v0);
@@ -395,11 +373,13 @@ let make p =
     (* A kernel that gives no access region size, or no count of regions per
        page, maps one region per page. *)
     let per_page =
-      if read resp R.log_uar_size = 0 || read resp R.num_uars_per_page = 0 then
-        1
-      else read resp R.num_uars_per_page
+      if
+        Uverbs.field resp R.log_uar_size = 0
+        || Uverbs.field resp R.num_uars_per_page = 0
+      then 1
+      else Uverbs.field resp R.num_uars_per_page
     in
-    let total = read resp R.tot_bfregs in
+    let total = Uverbs.field resp R.tot_bfregs in
     let per_sys_page = per_page * registers in
     if total < per_sys_page then
       Error
@@ -419,9 +399,9 @@ let make p =
           facts;
           uar;
           per_page;
-          register_size = read resp R.bf_reg_size;
-          sends = read resp R.max_send_wqebb;
-          receives = read resp R.max_recv_wr;
+          register_size = Uverbs.field resp R.bf_reg_size;
+          sends = Uverbs.field resp R.max_send_wqebb;
+          receives = Uverbs.field resp R.max_recv_wr;
           gid;
           address;
           random = Random.State.make_self_init ();
@@ -504,7 +484,7 @@ module Region = struct
     alive "Region.register" nic;
     let address, bytes =
       match m with
-      | Host b -> (address b, Bigarray.Array1.dim b)
+      | Host b -> (Uverbs.address b, Bigarray.Array1.dim b)
       | Dmabuf { fd; offset; bytes } ->
           if fd < 0 then
             invalid_arg (strf "Rig_mlx5.Region.register: descriptor %d" fd);
@@ -606,7 +586,7 @@ module Cq = struct
     done;
     let tag = tag nic in
     let d =
-      data D.Create_cq.sizeof
+      Uverbs.encode D.Create_cq.sizeof
         [
           (D.Create_cq.buf_addr, ring.mem);
           (D.Create_cq.db_addr, ring.record);
@@ -620,7 +600,7 @@ module Cq = struct
       {
         c_nic = nic;
         c_handle = handle;
-        c_number = read resp D.Create_cq_resp.cqn;
+        c_number = Uverbs.field resp D.Create_cq_resp.cqn;
         c_tag = tag;
         c_entries = entries;
         c_ring = ring;
@@ -787,7 +767,7 @@ module Qp = struct
       let* ring = ring_of nic (sends_at + (entries * A.Entry.size)) in
       let tag = tag nic in
       let d =
-        data D.Create_qp.sizeof
+        Uverbs.encode D.Create_qp.sizeof
           [
             (D.Create_qp.buf_addr, ring.mem);
             (D.Create_qp.db_addr, ring.record);
@@ -805,7 +785,7 @@ module Qp = struct
       in
       let page, at =
         A.Uar.register ~per_page:nic.per_page ~size:nic.register_size
-          (read resp D.Create_qp_resp.bfreg_index)
+          (Uverbs.field resp D.Create_qp_resp.bfreg_index)
       in
       if page >= Array.length nic.uar then begin
         let kept =
