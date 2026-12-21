@@ -1252,8 +1252,8 @@ index/set-held-3-axes-4K-of-32K	alloc_words	exact	1373
 index/set-held-3-axes-4K-of-32K	wall_time	batch=512	n=20	1.396e-05	1.343e-05 1.345e-05 1.350e-05 1.351e-05 1.369e-05 1.374e-05 1.386e-05 1.387e-05 1.390e-05 1.392e-05 1.399e-05 1.412e-05 1.414e-05 1.417e-05 1.423e-05 1.425e-05 1.432e-05 1.435e-05 1.439e-05 1.645e-05
 index/set-row-8M	alloc_words	exact	596
 index/set-row-8M	wall_time	batch=128	n=20	4.157e-05	3.944e-05 3.992e-05 3.995e-05 4.019e-05 4.032e-05 4.101e-05 4.112e-05 4.115e-05 4.126e-05 4.139e-05 4.175e-05 4.176e-05 4.187e-05 4.208e-05 4.217e-05 4.251e-05 4.296e-05 4.497e-05 5.470e-05 5.827e-05
-index/slice-written-1K-of-8K	alloc_words	exact	10526
-index/slice-written-1K-of-8K	wall_time	batch=128	n=20	6.376e-05	6.211e-05 6.244e-05 6.260e-05 6.286e-05 6.302e-05 6.319e-05 6.328e-05 6.343e-05 6.363e-05 6.370e-05 6.382e-05 6.390e-05 6.404e-05 6.412e-05 6.420e-05 6.423e-05 6.449e-05 6.453e-05 6.497e-05 6.516e-05
+index/slice-written-1K-of-8K	alloc_words	exact	3355
+index/slice-written-1K-of-8K	wall_time	batch=512	n=20	1.418e-05	1.390e-05 1.400e-05 1.402e-05 1.403e-05 1.406e-05 1.411e-05 1.412e-05 1.413e-05 1.416e-05 1.418e-05 1.418e-05 1.419e-05 1.428e-05 1.431e-05 1.438e-05 1.442e-05 1.471e-05 1.486e-05 1.555e-05 1.634e-05
 index/take-1M-beside-128M-heap	alloc_words	exact	96
 index/take-1M-beside-128M-heap	major_collections	exact	0
 index/take-1M-beside-128M-heap	wall_time	batch=4	n=20	7.688e-04	2.718e-04 2.728e-04 2.737e-04 2.807e-04 3.731e-04 4.758e-04 6.450e-04 7.199e-04 7.319e-04 7.421e-04 7.956e-04 8.122e-04 8.325e-04 8.733e-04 8.745e-04 9.819e-04 1.032e-03 1.050e-03 1.106e-03 1.137e-03
