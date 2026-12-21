@@ -134,7 +134,6 @@ let cmdq_modify_qp_new_state_reset = 0
 let cmdq_modify_qp_new_state_init = 1
 let cmdq_modify_qp_new_state_rtr = 2
 let cmdq_modify_qp_new_state_rts = 3
-let cmdq_modify_qp_new_state_err = 6
 let cmdq_modify_qp_access_local_write = 1
 let cmdq_modify_qp_access_remote_read = 4
 let cmdq_modify_qp_modify_mask_state = 1
