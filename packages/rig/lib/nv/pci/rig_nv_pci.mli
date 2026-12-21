@@ -56,46 +56,11 @@
       [/sys/bus/pci]. The kernel must allow PCI mappings, which kernel
       lockdown refuses, and the process must read [/proc/self/pagemap].
 
-    The chips whose boot this library lays out open: GA102, GA103, GA104,
-    GA106 and GA107 (Ampere), AD102, AD103, AD104, AD106 and AD107 (Ada),
-    and GB202, GB203, GB205, GB206 and GB207 (Blackwell), as the GPU's
-    [NV_PMC_BOOT_42] register names them. An open needs the firmware files
-    {!section-firmware} lists.
-
-    [Bar] memory ({!Rig_nv.type-place}) is the GPU's, through its memory
-    BAR (BAR 1), the range of the GPU's memory that the host addresses over
-    PCI, mapped uncached, so a device makes no [Mapped] memory
-    ({!Rig_nv.field-combines}). [Pinned] memory is the machine's system memory
-    ({!Rig_pci.Function.alloc_dma}). The GPUs' addresses and the process's
-    addresses of system memory coincide, from 64 GiB to {!Rig_nv.windows},
-    which the process reserves at its first open; every GPU it opens takes
-    its addresses from that range. A device's stop gives back every address
-    its open took, once the GPU's memory regions are freed, unless the GPU
-    stopped answering ({!Rig_nv.val-stop}), which keeps the addresses the
-    GPU may still reach.
-    - Behind an IOMMU, system memory counts against the process's limit on
-      locked memory ([RLIMIT_MEMLOCK]), and {!Rig_nv.val-alloc} returns
-      [None] once it is reached. Raise the limit to allocate more. Such a
-      GPU's device has [maps_host] [true].
-    - Taken physically, system memory lies in huge pages of 2 MiB, and
-      {!Rig_nv.val-alloc} returns [None] once none is free. Reserve more
-      huge pages ([vm.nr_hugepages]) or free memory. Such a GPU's device has
-      [maps_host] [false], since the process's pages would go back to the
-      system at its death with the GPU still writing them.
-
-    A boot also takes system memory for the GSP, most of it for the
-    firmware's image, and it counts against the same limit. The GSP's logs
-    and bootloader, and on Blackwell the FMC, each lie in one run of bus
-    addresses.
-
-    The GSP's RM frees an object and every object under it when a device
-    asks ([Rig_nv.rm]'s [free] is [Some]), so a device of this path gives
-    back the channels a growth replaces as {!Rig_nv.section-submitting}
-    states. With each set goes the GPU memory the path gave the GSP for it:
-    the instance blocks of its two channels, the method buffer of their
-    group and the compute engine's context buffers. An allocation the path or
-    the GSP refuses gives back at once the memory the path gave for it,
-    unless the GPU faulted meanwhile. *)
+    The chips whose boot this library lays out open: GA102, GA103, GA104, GA106
+    and GA107 (Ampere), AD102, AD103, AD104, AD106 and AD107 (Ada), and GB202,
+    GB203, GB205, GB206 and GB207 (Blackwell), as the GPU's [NV_PMC_BOOT_42]
+    register names them. An open needs the firmware files {!section-firmware}
+    lists. *)
 
 (** {1:gpus GPUs}
 
@@ -139,54 +104,7 @@ val count : ?machine:Rig_pci.Machine.t -> unit -> (int, string) result
     ({!Rig_pci.section-needs}). On Ampere and Ada the boot also runs the
     FWSEC ucode of the GPU's VBIOS, which it reads from the GPU. *)
 
-(** {1:opening Opening}
-
-    The GSP reports a channel it stopped and a fault its MMU queued, and the
-    device raises them from {!Rig_nv.sleep}, keeping a report through an
-    exception in a sleep as {!Rig_edge.Driver.sleep} requires. The GSP may
-    also ask the process to run a sequence of register operations, which
-    runs once, front to back: one an exception cuts short is a fault, which
-    loses the GPU. Only the process uses a GPU it has booted, so the GPU's
-    work waits for nobody else's, and rig loses the device once its timeline
-    makes no progress for {!Rig_pci.Driver.hang_ms} (the device's
-    [hang_ms]).
-
-    Two GPUs map each other's memory only if both are taken physically, on
-    one machine, each BAR reaches all of its GPU's memory, and the bus carries
-    requests between them ({!Rig_pci.Memory.reaches}).
-
-    {!Rig_nv.val-map_peer} answers [Never] for [Device] memory of a stopped
-    device, since its stop gave the GPU's function back, and a later open resets
-    the GPU and may give that memory out ({!Rig_pci.Memory.map_peer}). The stop
-    keeps the device's [Pinned] memory until its free, and that memory maps as a
-    live device's does, unless the stop could not turn the GPU's bus mastering
-    off.
-
-    {!Rig_nv.val-dma} gives another function, such as a NIC that a process
-    drives over PCI, a region's bus ranges ({!Rig_edge.Bus}), or the reason
-    it cannot reach them, as {!Rig_pci.Memory.bus} states: GPU memory
-    through BAR 1, the memory BAR. The region's memory and the GPU then stay
-    the process's until it exits, so no later open of the GPU, in this
-    process or another, succeeds meanwhile. The device's facts name the
-    GPU's function as [bus].
-
-    The path's [budget] ({!Rig_nv.type-path}) and [available], and so the
-    device's {!Rig.val-capacity}, are {!Rig_pci.Memory.capacity} of the
-    GPU's memory: the main pool of its page tables, and what no block of
-    that pool holds. The process is the GPU's only user, so the free leaves
-    nothing out, and it is the pool's own count, read with no call to the
-    GPU. A request of that many bytes may still be refused, as the pool
-    bounds each request.
-
-    A device reads the GPU's timer registers through BAR 0
-    ({!Rig_nv.Registers}), so its profiles' times drift from the host's
-    clock as {!Rig_nv.section-submitting} states.
-
-    Any domain may call any function. Opens and changes of NVIDIA GPUs run
-    one at a time, so a boot delays the others. {!gpu}'s [make], {!detach},
-    {!attach} and {!reset}, called from a callback inside a lock ([Rig]'s
-    domains section), raise [Invalid_argument], having changed nothing
-    ({!Rig_edge.section-drivers}). *)
+(** {1:opening Opening} *)
 
 val gpu :
   ?machine:Rig_pci.Machine.t ->
@@ -223,6 +141,66 @@ val gpu :
     reset.
 
     Raises [Invalid_argument] if [i < 0]. *)
+
+(** {1:memory Memory}
+
+    [Bar] memory ({!Rig_nv.type-place}) is the GPU's, through its memory BAR
+    (BAR 1), mapped uncached, so a device makes no [Mapped] memory
+    ({!Rig_nv.field-combines}). [Pinned] memory is the machine's system memory
+    ({!Rig_pci.Function.alloc_dma}), at one address for the process and the GPU.
+    A boot takes some too, most of it for the image of the GSP's firmware. How
+    the process took the GPU sets the limit on system memory, past which
+    {!Rig_nv.val-alloc} returns [None]:
+    - Behind an IOMMU, it counts against the process's limit on locked memory
+      ([RLIMIT_MEMLOCK]). The device has [maps_host] [true].
+    - Taken physically, it lies in huge pages of 2 MiB ([vm.nr_hugepages]). The
+      device has [maps_host] [false], since the process's pages would go back to
+      the system at its death with the GPU still writing them.
+
+    Every GPU the process opens takes its addresses from one range, from 64 GiB
+    to {!Rig_nv.windows}, which the process reserves at its first open. A
+    device's stop gives back those its open took, once the GPU's memory regions
+    are freed. If the GPU stopped answering ({!Rig_nv.val-stop}), the addresses
+    it may still reach stay taken.
+
+    The device's {!Rig.val-capacity} is {!Rig_pci.Memory.capacity} of the GPU's
+    memory. *)
+
+(** {1:devices Devices}
+
+    {!Rig_nv.sleep} raises the faults the GSP reports: a channel it stopped, or
+    a fault its MMU queued. An exception that cuts short the register operations
+    the GSP asks of the process is a fault too. Only the process uses a GPU it
+    has booted, so rig loses the device once its timeline makes no progress for
+    {!Rig_pci.Driver.hang_ms}.
+
+    The GSP's RM frees objects ([Rig_nv.rm]'s [free] is [Some]), so a device
+    gives back the channels a growth replaces ({!Rig_nv.section-submitting}),
+    with the GPU memory the path gave the GSP for them. An allocation the path
+    or the GSP refuses gives that memory back at once, unless the GPU faulted
+    meanwhile.
+
+    Two GPUs map each other's memory as {!Rig_pci.Memory.reaches} states, which
+    needs both taken physically. Of a stopped device's memory,
+    {!Rig_nv.val-map_peer} maps only the [Pinned] memory its stop kept
+    ({!Rig_pci.Memory.map_peer}), and answers [Never] for its [Device] memory.
+
+    {!Rig_nv.val-dma} gives another function, such as a NIC, a region's bus
+    ranges, those of GPU memory through BAR 1. The region's memory and the GPU
+    then stay the process's until it exits ({!Rig_pci.Memory.bus}), so nothing
+    opens the GPU meanwhile. The device's facts name the GPU's function as
+    [bus].
+
+    A device reads the GPU's timer through BAR 0 ({!Rig_nv.Registers}), so its
+    profiles' times drift from the host's clock. *)
+
+(** {1:domains Domains}
+
+    Any domain may call any function. Opens and changes of NVIDIA GPUs run one
+    at a time, so a boot delays the others. {!gpu}'s [make], {!detach},
+    {!attach} and {!reset}, called from a callback inside a lock ([Rig]'s
+    domains section), raise [Invalid_argument], having changed nothing
+    ({!Rig_edge.section-drivers}). *)
 
 (** {1:changes Changes to the machine}
 

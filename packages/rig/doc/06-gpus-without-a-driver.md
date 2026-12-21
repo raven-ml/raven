@@ -111,7 +111,7 @@ reset ([`Function`](../lib/pci/function.mli), "System memory").
 For the same reason, a device whose GPU is taken physically maps no other
 host memory: its driver declares no `maps_host`
 ([`Rig_amd_pci`](../lib/amd/pci/rig_amd_pci.mli), "What an open needs";
-[`Rig_nv_pci`](../lib/nv/pci/rig_nv_pci.mli), "Requirements"). Copies
+[`Rig_nv_pci`](../lib/nv/pci/rig_nv_pci.mli), "Memory"). Copies
 between it and host memory then go through staging memory
 ([`Rig.Buffer`](../lib/rig.mli), "Copying").
 
