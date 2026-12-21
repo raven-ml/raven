@@ -303,3 +303,58 @@ let gap r ref =
 
 let complex_gap (z : Complex.t) (ref : Complex.t) =
   Float.hypot (gap z.re ref.re) (gap z.im ref.im)
+
+(* Probes *)
+
+let patterns32 =
+  [
+    0L;
+    1L;
+    0xFFFFFFFFL;
+    0x80000000L;
+    0x7FFFFFFFL;
+    0x1000001L;
+    0x8000L;
+    0x10000L;
+    0x3F000000L;
+    0x3F800001L;
+    0x7F7FFFFFL;
+    0x7F800000L;
+    0x7FC00000L;
+  ]
+
+let patterns64 =
+  [
+    0L;
+    1L;
+    -1L;
+    Int64.min_int;
+    Int64.max_int;
+    0x20000000000001L;
+    0x80000000L;
+    0x100000000L;
+    0x3FE0000000000000L;
+    0x3FF0000000000001L;
+    0x7FEFFFFFFFFFFFFFL;
+    0x7FF0000000000000L;
+    0x7FF8000000000000L;
+  ]
+
+let bytes_of k p =
+  List.init k (fun i ->
+      Int64.(to_int (logand (shift_right_logical p (8 * i)) 0xFFL)))
+
+let probe_bytes dt =
+  let bytes ps k = Array.of_list (List.concat_map (bytes_of k) ps) in
+  match Nx_array.Dtype.bits dt with
+  | _ when Nx_array.Dtype.(equal dt Bool) -> [| 0; 1 |]
+  | 16 ->
+      Array.init 131072 (fun i ->
+          if i land 1 = 0 then (i lsr 1) land 0xFF else i lsr 9)
+  | b when b < 16 -> Array.init 256 Fun.id
+  | 32 -> bytes patterns32 4
+  | 64 -> bytes patterns64 8
+  | _ ->
+      let next = List.tl patterns64 @ [ List.hd patterns64 ] in
+      let parts = List.map2 (fun a b -> [ a; b ]) patterns64 next in
+      bytes (List.concat parts) 8

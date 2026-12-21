@@ -1396,75 +1396,16 @@ let number =
     ~equal:(fun (re, im) (re', im') -> same re re' && same im im')
     ~pp:(fun ppf (re, im) -> Format.fprintf ppf "(%a) + (%a)i" part re part im)
 
-(* Bit patterns that tell an exact conversion from another: the integer bounds
-   and neighbours of each narrower dtype, the integers past each float's
-   significand, a half, the significand's last bit, the largest finite value, an
-   infinity and a NaN. *)
-let patterns32 =
-  [
-    0L;
-    1L;
-    0xFFFFFFFFL;
-    0x80000000L;
-    0x7FFFFFFFL;
-    0x1000001L;
-    0x8000L;
-    0x10000L;
-    0x3F000000L;
-    0x3F800001L;
-    0x7F7FFFFFL;
-    0x7F800000L;
-    0x7FC00000L;
-  ]
-
-let patterns64 =
-  [
-    0L;
-    1L;
-    -1L;
-    Int64.min_int;
-    Int64.max_int;
-    0x20000000000001L;
-    0x80000000L;
-    0x100000000L;
-    0x3FE0000000000000L;
-    0x3FF0000000000001L;
-    0x7FEFFFFFFFFFFFFFL;
-    0x7FF0000000000000L;
-    0x7FF8000000000000L;
-  ]
-
-let bytes_of k p =
-  List.init k (fun i ->
-      Int64.(to_int (logand (shift_right_logical p (8 * i)) 0xFFL)))
-
 (* The values of [dt] whose bytes are [bytes]. *)
 let of_bytes (type v s) (dt : (v, s) D.t) bytes : v array =
   let w = max 1 (D.bits dt / 8) in
   let u = A.of_array D.Uint8 [| Array.length bytes / w; w |] bytes in
   A.to_array (Option.get (A.bitcast dt u))
 
-(* The numbers of every value of a dtype of at most 16 bits, each bit pattern;
-   of a wider one, the patterns above, a complex128's parts two neighbouring
-   ones. *)
-let probes (type v s) (dt : (v, s) D.t) =
-  let bytes ps k = Array.of_list (List.concat_map (bytes_of k) ps) in
-  let values =
-    match D.bits dt with
-    | _ when D.equal dt D.Bool -> of_bytes dt [| 0; 1 |]
-    | 16 ->
-        of_bytes dt
-          (Array.init 131072 (fun i ->
-               if i land 1 = 0 then (i lsr 1) land 0xFF else i lsr 9))
-    | b when b < 16 -> of_bytes dt (Array.init 256 Fun.id)
-    | 32 -> of_bytes dt (bytes patterns32 4)
-    | 64 -> of_bytes dt (bytes patterns64 8)
-    | _ ->
-        let next = List.tl patterns64 @ [ List.hd patterns64 ] in
-        let parts = List.map2 (fun a b -> [ a; b ]) patterns64 next in
-        of_bytes dt (bytes (List.concat parts) 8)
-  in
-  Array.map (number_of dt) values
+(* The numbers of every value of a dtype of at most 16 bits; of a wider one, of
+   bit patterns that tell an exact conversion from another. *)
+let probes dt =
+  Array.map (number_of dt) (of_bytes dt (Nx_array_support.probe_bytes dt))
 
 (* Each source's probes, by code, decoded once. *)
 let probes_by_code =

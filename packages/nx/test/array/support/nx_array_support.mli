@@ -166,3 +166,14 @@ val complex_gap : Complex.t -> Complex.t -> float
 (** [complex_gap z ref] is [Float.hypot] of the {!gap}s of [z]'s and [ref]'s
     real parts and of their imaginary parts: [|z - ref|] where every part is
     finite. *)
+
+(** {1:probes Probes} *)
+
+val probe_bytes : ('v, 's) Nx_array.Dtype.t -> int array
+(** [probe_bytes dt] is the little-endian bytes of elements of [dt] on which a
+    conversion that is not exact shows: every bit pattern of a dtype of at most
+    16 bits, [0] and [1] for a boolean. For a wider one, they are the integer
+    bounds and neighbours of each narrower dtype, the integers past each float's
+    significand, a half, [1] with the significand's last bit, the largest finite
+    value, an infinity and a NaN; a complex128's parts are two neighbouring
+    ones. *)
