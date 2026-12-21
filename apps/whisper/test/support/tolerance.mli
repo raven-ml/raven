@@ -47,13 +47,6 @@ val encoder : Whisper.Model.dims -> int list
     head's width), weighted sum (the audio context), output, layer norm and the
     MLP's two projections, then the last layer norm. *)
 
-val decoder : Whisper.Model.dims -> tokens:int -> int list
-(** [decoder dims ~tokens] is the depths of the logits' sums at a prefix of
-    [tokens] tokens: {!encoder}'s, the key projection of the audio features,
-    then per block its self-attention (whose weighted sum is over at most
-    [tokens] tokens), its cross-attention (over the audio context) and its MLP,
-    then the last layer norm and the output projection. *)
-
 val same : int list -> n:int -> float -> float
 (** [same depths ~n y] is the float64 estimate [2 √(ln n) u64 (Σ √K) y] for the
     depths [depths] of an output of [n] elements whose largest magnitude is [y],
