@@ -621,13 +621,15 @@ let destroy f kind h =
           encode Q.sizeof [ (Q.qp_handle, h) ],
           D.Uverbs_destroy_qp_resp.sizeof )
   in
-  let* _ = invoke f what cmd req n () in
   let rec forget () =
     let cs = Atomic.get f.counts in
     let rest = List.filter (fun (_, (c, _)) -> c <> h) cs in
     if not (Atomic.compare_and_set f.counts cs rest) then forget ()
   in
+  (* Before the request: once the kernel ran it, it may give the handle to a
+     queue another domain makes, whose count must stay. *)
   if kind = `Cq then forget ();
+  let* _ = invoke f what cmd req n () in
   Ok ()
 
 (* Events *)
