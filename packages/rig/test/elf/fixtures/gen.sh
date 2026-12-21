@@ -55,6 +55,5 @@ fixture() {
 
 [ $# -gt 0 ] || set -- \
   host_x86_64.o host_aarch64.o host_unwind_x86_64.o amd_gfx1100.o \
-  amd_gfx1100.hsaco amd_16_gfx1100.hsaco amd_128_gfx1100.hsaco \
-  global_sm89.cubin
+  amd_gfx1100.hsaco amd_128_gfx1100.hsaco global_sm89.cubin
 for f in "$@"; do fixture "$f"; done
