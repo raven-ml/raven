@@ -3,11 +3,13 @@
     It has what allocation must serve: two register files of any size, whole
     registers of several lanes, instructions of three addresses and instructions
     that write over their first operand, one that writes over none of its own
-    ([away], a difference), some that read one from the frame, operands and
-    results fixed to one register, an instruction of two results, and flags that
-    all but moves, jumps, spills and fills clear. An instruction is named by
-    what it computes, an operation's by its {!Tolk.Op.name}, followed by its
-    lanes where it has several, as [ADD.4].
+    ([away], a difference), some that read one from the frame, a jump that reads
+    a register ([jz], taken at zero), operands and results fixed to one
+    register, an instruction of two results, and flags that all but moves,
+    jumps, spills and fills clear. An instruction is named by what it computes,
+    an operation's by its {!Tolk.Op.name}, followed by its lanes where it has
+    several, as [ADD.4]. The lanes of a value whose register is a run are shared
+    alike by its units.
 
     Its lists run before allocation, on virtual registers, and after it. *)
 
@@ -30,6 +32,31 @@ val first_vector : int
 val isa : machine -> Isa.t
 (** [isa m] is the instruction set on the machine [m]. It selects the integer
     and float arithmetic of kernels, and encodes nothing. *)
+
+val aligned : int -> Ops.t list -> Ops.t list
+(** [aligned n units] is the runs of [n] of [units], in order. *)
+
+type others = {
+  predicates : int;
+      (** Registers of booleans, at most [8], that overflow into scalars'. *)
+  scalars : int;  (** Registers, at most [8], that overflow into integers'. *)
+  tokens : int;  (** Registers, at most [8], that overflow nowhere. *)
+}
+(** The type for the sizes of the files a machine may have beside those of
+    integers and of vectors. Instructions state their registers. *)
+
+val predicates : others -> Ops.t list
+(** [predicates o] is the registers of booleans, from slot [64] on. *)
+
+val scalars : others -> Ops.t list
+(** [scalars o] is the scalar registers, from slot [72] on. *)
+
+val tokens : others -> Ops.t list
+(** [tokens o] is the registers that overflow nowhere, from slot [80] on. *)
+
+val with_others : others -> machine -> Isa.t
+(** [with_others o m] is [isa m] with the files [o] allocated before those of
+    integers and of vectors. *)
 
 val renderer : ?wrap:(Isa.t -> Isa.t) -> machine -> Renderer.t
 (** [renderer ~wrap m] is a renderer of the instruction set [wrap (isa m)]
@@ -83,7 +110,9 @@ type store = { slot : int; element : int; value : Dtype.value }
 val run : ?inputs:(int * Dtype.value array) list -> Ops.t list -> store list
 (** [run ~inputs lines] is the stores into arguments that [lines] does, in
     order. [inputs] is the arguments' first contents, by slot (default none).
-    [lines] is ready for allocation, or allocated and finished.
+    [lines] is ready for allocation, or allocated and finished. A physical
+    register on a line of its own holds [1000] more than its slot in each unit
+    from there.
 
     Raises {!Wrong} if an instruction reads a register, a slot of the frame or
     storage that nothing wrote, or the flags of another compare than its own,

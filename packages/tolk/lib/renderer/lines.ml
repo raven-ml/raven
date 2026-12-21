@@ -200,10 +200,11 @@ let end_loop set u =
 
 let before_allocation set ctx u =
   let alone u = Some (u, [ u ]) in
+  let listed u = Isa.listed ~choices:(file_of set) ctx u in
   match set.row_of u with
   | Some _ when set.is_read_in_place u -> Some (u, [])
-  | Some _ -> Some (Isa.listed u)
-  | None when Isa.is_copy u -> Some (Isa.listed u)
+  | Some _ -> Some (listed u)
+  | None when Isa.is_copy u -> Some (listed u)
   | None -> (
       match op u with
       | Op.Buffer when not (Selection.is_register u) ->
@@ -212,7 +213,7 @@ let before_allocation set ctx u =
           alone (ins Dtype.Uint64 set.frame_address at)
       | Op.Range -> Some (start_loop set ctx u)
       | Op.End when is Op.After (nth u 1) -> Some (end_loop set u)
-      | Op.Backedge -> Some (Isa.listed (nth u 2))
+      | Op.Backedge -> Some (listed (nth u 2))
       | _ -> None)
 
 let writes set u : Isa.writes =
@@ -221,6 +222,14 @@ let writes set u : Isa.writes =
       if tied then Over_first_alone else Apart
   | Some { tied = true; _ } -> Over_first
   | _ -> Over_any
+
+(* The moves of the register of [x] into [r], a unit each. *)
+let moves set x r =
+  let from = Isa.rdef x in
+  if Isa.units from <> Isa.units r then
+    invalid_argf "%d units are written over by %d" (Isa.units from)
+      (Isa.units r);
+  List.init (Isa.units r) (fun k -> set.move (Isa.part from k) (Isa.part r k))
 
 let after_allocation set u =
   match (op u, src_without_body u) with
@@ -234,7 +243,7 @@ let after_allocation set u =
       let r = Isa.rdef u in
       let over = cast r (dtype x) in
       let u = replace u ~src:(body u :: over :: rest) in
-      Some (u, [ set.move x r; u ])
+      Some (u, moves set x r @ [ u ])
   | _ -> None
 
 let each f =
@@ -338,8 +347,8 @@ let operations =
     ]
 
 let isa ~machine ~reads_lanes ~selection ?(allocated = fun _ -> None)
-    ?(from_memory = fun _ _ _ -> None) ~assign_spill_slot ~spill ~fill ~framed
-    ~assemble set =
+    ?(from_memory = fun _ _ _ -> None) ~files ~assign_spill_slot ~spill ~fill
+    ~framed ~assemble set =
   let jump sink c place = (selection sink).jump ~holds:false c place in
   let after u =
     match allocated u with
@@ -351,6 +360,7 @@ let isa ~machine ~reads_lanes ~selection ?(allocated = fun _ -> None)
       isel_matcher = (fun sink -> isel_matcher (selection sink));
       reads_lanes;
       pre_regalloc_matcher = each (before_allocation set);
+      files;
       choices = file_of set;
       writes = writes set;
       assign_spill_slot;

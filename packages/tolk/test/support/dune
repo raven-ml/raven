@@ -14,6 +14,7 @@
   cores
   clang
   kernel_calls
+  units
   toy
   allocation
   encodings

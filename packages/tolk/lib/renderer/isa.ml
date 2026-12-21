@@ -11,7 +11,23 @@ open Ops
 
 let slot u = (param_arg_of u).slot
 let in_registers u = is Op.Buffer u && addrspace u = Some Dtype.Reg
-let reg slot = Shape.placeholder ~slot ~addrspace:Reg [ 1 ] Dtype.Uint64
+let is_physical u = in_registers u && slot u >= 0
+
+(* The least power of two that is not below [n]. A run of [n] units starts at a
+   multiple of it, so that two runs meet only where one holds the other. *)
+let block n =
+  let rec from b = if b >= n then b else from (2 * b) in
+  from 1
+
+let check_start ~units first =
+  if first mod block units <> 0 then
+    invalid_argf "a run of %d units starts at the unit %d" units first
+
+let reg ?(units = 1) slot =
+  check_start ~units slot;
+  Shape.placeholder ~slot ~addrspace:Reg [ units ] Dtype.Uint64
+
+let units r = Shape.max_numel r
 
 (* The name a virtual register goes by, whatever registers it may take. *)
 let virtual_ slot dtype = Shape.param ~addrspace:Reg slot dtype
@@ -22,16 +38,32 @@ let vreg slot dtype choices = after (one_of choices) [ virtual_ slot dtype ]
    name. *)
 let is_vreg r = is Op.After r && is Op.Param (nth r 1)
 
+(* Parts *)
+
+let i32 n = cconst Int32 (`Int (Bigint.of_int n))
+
+let integer u =
+  match value u with `Int z -> Bigint.to_int z | _ -> invalid_arg "integer"
+
+let part_of r =
+  match (op r, src r) with
+  | Op.Shrink, [ u; first; n ] when is_literal first && is_literal n ->
+      Some (u, integer first, integer n)
+  | _ -> None
+
 (* The registers an instruction defines are in its native code: the first, of
    the type it returns, or that after the others. One given none has its type
    there. *)
 let regs u =
   match op u with
-  | Op.Buffer when in_registers u && slot u >= 0 -> [ u ]
+  | Op.Buffer when is_physical u -> [ u ]
   | Op.Call when is Op.Native (body u) ->
       let r = nth (body u) 0 in
       let defined = if is Op.After r && not (is_vreg r) then src r else [ r ] in
-      let is_register r = is_vreg r || in_registers r || is Op.Stack r in
+      let is_register r =
+        is_vreg r || in_registers r || is Op.Stack r
+        || Option.is_some (part_of r)
+      in
       List.map (fun r -> if is Op.Cast r then nth r 0 else r) defined
       |> List.filter is_register
   | _ -> []
@@ -39,21 +71,62 @@ let regs u =
 (* Whether [u] is an instruction that returns a value. *)
 let returns u = is Op.Call u && dtype u <> Void && is Op.Native (body u)
 
+(* A register after the first goes by its place among them, as a part goes by
+   its units. *)
+let result u k = if k = 0 then u else v Op.Shrink ~src:[ u; i32 k ]
+
+let result_of r =
+  match (op r, src r) with
+  | Op.Shrink, [ u; k ] -> List.nth_opt (regs u) (integer k)
+  | _ -> None
+
+(* The units of the register that [r] states or whose value it is, [unstated r]
+   where only the instruction set's choices tell. *)
+let rec width ~unstated r =
+  match op r with
+  | Op.Stack -> units (List.hd (src r))
+  | Op.After | Op.Cast | Op.Bitcast -> width ~unstated (nth r 0)
+  | Op.Shrink -> (
+      match (part_of r, result_of r) with
+      | Some (_, _, k), _ -> k
+      | None, Some r -> width ~unstated r
+      | None, None -> unstated r)
+  | Op.Call when regs r <> [] -> width ~unstated (List.hd (regs r))
+  | _ -> if is_physical r then units r else unstated r
+
+let part ?(units = 1) u first =
+  if first + units > width ~unstated:(fun _ -> max_int) u then
+    invalid_argf "a part of %d units from %d is past its register" units first;
+  let whole, at =
+    match part_of u with Some (u, at, _) -> (u, at) | None -> (u, 0)
+  in
+  let first = at + first in
+  if is_physical whole then reg ~units (slot whole + first)
+  else begin
+    check_start ~units first;
+    v Op.Shrink ~src:[ whole; i32 first; i32 units ]
+  end
+
 let rec vdef u =
   match op u with
+  | _ when is_vreg u -> Some (nth u 1)
   | Op.After | Op.Cast | Op.Bitcast -> vdef (nth u 0)
-  | Op.Buffer when in_registers u && slot u < 0 ->
-      Some (virtual_ (slot u) (dtype u))
-  | _ -> (
+  | Op.Buffer when is_physical u -> Some u
+  | Op.Buffer when in_registers u -> Some (virtual_ (slot u) (dtype u))
+  | Op.Shrink -> (
+      match part_of u with
+      | Some (whole, first, units) ->
+          Option.map (fun r -> part ~units r first) (vdef whole)
+      | None -> Option.bind (result_of u) vdef)
+  | Op.Call -> (
       match regs u with
-      | r :: _ when is_vreg r -> Some (nth r 1)
-      | r :: _ when in_registers r -> Some r
-      | [] when not (returns u) -> None
-      | _ -> Some u)
+      | r :: _ -> Some (Option.value (vdef r) ~default:u)
+      | [] -> if returns u then Some u else None)
+  | _ -> None
 
 let rdef u =
   match vdef u with
-  | Some r when is Op.Buffer r -> r
+  | Some r when is_physical r -> r
   | _ -> invalid_argf "a %s defines no physical register" (Op.name (op u))
 
 (* Instructions *)
@@ -69,6 +142,10 @@ let code u =
 let copy_code = "copy"
 let label_code = "label"
 let copy ?reg u = ins ~regs:(Option.to_list reg) u copy_code []
+
+let join dtype ~reg us =
+  ins ~dtype ~regs:[ reg ] (List.hd us) copy_code (List.tl us)
+
 let label u = ins ~dtype:Void u label_code []
 let is_copy u = code u = Some copy_code
 let is_label u = code u = Some label_code
@@ -83,11 +160,16 @@ let below us =
     decr lowest;
     !lowest
 
+(* The register that the name [r] is a part of, or [r]. *)
+let whole r = match part_of r with Some (r, _, _) -> r | None -> r
+
 let linear_ctx lines =
-  let named u =
-    match vdef u with Some r when not (is Op.Call r) -> Some r | _ -> None
+  let names u =
+    List.filter_map vdef (u :: regs u)
+    |> List.map whole
+    |> List.filter (fun r -> not (is Op.Call r))
   in
-  { vregs = below (List.filter_map named lines); stack_size = 0 }
+  { vregs = below (List.concat_map names lines); stack_size = 0 }
 
 (* The compare whose flags the instruction with these operands reads. *)
 let compare_of operands =
@@ -95,7 +177,64 @@ let compare_of operands =
   | c :: _ when is Op.Call c && dtype c = Void && not (is_label c) -> Some c
   | _ -> None
 
-let listed u = (u, Option.to_list (compare_of (src_without_body u)) @ [ u ])
+(* The instruction [u], each register it defines given a name that its readers
+   cannot call by [u] alone: one of several units, and one after the first. *)
+let named ~choices ctx u =
+  let is_run cs = units (List.hd cs) > 1 in
+  let stated =
+    match regs u with
+    | [] when returns u ->
+        let cs = choices u in
+        if is_run cs then [ one_of cs ] else []
+    | rs -> rs
+  in
+  let needs_name k r = is Op.Stack r && (k > 0 || is_run (src r)) in
+  let name k r =
+    if needs_name k r then vreg (ctx.vregs ()) (dtype u) (src r) else r
+  in
+  if not (List.exists Fun.id (List.mapi needs_name stated)) then u
+  else
+    let operands = src_without_body u in
+    ins ~dtype:(dtype u) ~regs:(List.mapi name stated) (List.hd operands)
+      (Option.get (code u))
+      (List.tl operands)
+
+(* The copy [u] into [r] of several units, or of several operands, as a copy of
+   each unit into its place, which the readers of [u] take [r] after. *)
+let copied ~width u r =
+  let operands = src_without_body u in
+  let widths = List.map width operands in
+  let total = List.fold_left ( + ) 0 widths and n = width r in
+  if total <> n then
+    invalid_argf "a copy of %d units into a register of %d" total n;
+  let name = whole (Option.get (vdef r)) in
+  let is_in_r x =
+    match Option.map whole (vdef x) with
+    | Some s when is_physical name && is_physical s ->
+        slot s + units s > slot name && slot s < slot name + units name
+    | s -> s = Some name
+  in
+  if List.exists is_in_r operands then
+    invalid_arg "a copy reads a unit of the register it writes";
+  let each x n = if n = 1 then [ x ] else List.init n (part x) in
+  let copies =
+    List.concat (List.map2 each operands widths)
+    |> List.mapi (fun k x -> copy ~reg:(part r k) x)
+  in
+  (after (cast r (dtype u)) copies, copies)
+
+let listed ~choices ctx u =
+  let u = named ~choices ctx u in
+  let width = width ~unstated:(fun r -> units (List.hd (choices r))) in
+  let is_several x = width x > 1 in
+  let operands = src_without_body u in
+  match regs u with
+  | r :: _
+    when is_copy u
+         && (List.compare_length_with operands 1 > 0
+            || List.exists is_several (r :: operands)) ->
+      copied ~width u r
+  | _ -> (u, Option.to_list (compare_of operands) @ [ u ])
 
 (* Register buffers *)
 
@@ -104,7 +243,6 @@ let storage slots addrspace n dt =
 
 (* The first [n] elements of [buf]. *)
 let first buf n =
-  let i32 n = cconst Int32 (`Int (Bigint.of_int n)) in
   if n = 1 then index buf [ i32 0 ] else v Op.Shrink ~src:[ buf; i32 0; i32 n ]
 
 (* The register buffer an address reaches. *)
@@ -286,10 +424,14 @@ let is_over_first = function
   | Over_first | Over_first_alone -> true
   | Over_any | Apart -> false
 
+type file = { registers : Ops.t list; overflow : overflow }
+and overflow = Frame | Into of file | Refused
+
 type t = {
   isel_matcher : Ops.t -> (unit, Ops.t) Pattern_matcher.t;
   reads_lanes : bool;
   pre_regalloc_matcher : lines;
+  files : file list;
   choices : Ops.t -> Ops.t list;
   writes : Ops.t -> writes;
   assign_spill_slot : linear_ctx -> Ops.t -> int;
@@ -302,17 +444,21 @@ type t = {
 }
 
 (* A register an instruction defines. *)
-type defined = { name : Ops.t option; choices : Ops.t list }
+type defined = { name : Ops.t; choices : Ops.t list }
 
 let defined (isa : t) u =
-  let of_ k r =
-    if is_vreg r then { name = Some (nth r 1); choices = src (nth r 0) }
-    else if in_registers r then { name = Some r; choices = [ r ] }
-    else { name = (if k = 0 then Some u else None); choices = src r }
+  let rec choices r =
+    match part_of r with
+    | Some (r, _, _) -> choices r
+    | None when is_vreg r -> src (nth r 0)
+    | None -> if is Op.Stack r then src r else [ r ]
+  in
+  let state r =
+    { name = Option.value (vdef r) ~default:u; choices = choices r }
   in
   match regs u with
-  | [] when returns u -> [ { name = Some u; choices = isa.choices u } ]
-  | rs -> List.mapi of_ rs
+  | [] when returns u -> [ { name = u; choices = isa.choices u } ]
+  | rs -> List.map state rs
 
 (* Branches *)
 
@@ -356,13 +502,14 @@ let select_branch jump sink r c =
   in
   replace r ~src:[ over (nth r 0) ]
 
-(* The compare comes before the branch, so that what is filled for it is there
-   wherever the jump goes. The branch's {!Op.If} names the jump's place. *)
+(* The compare and the jump come before the branch, so that what is filled for
+   them is there wherever the jump goes. The branch's {!Op.If} names the jump's
+   place. *)
 let start_branch r =
   let jump = without_after (nth r 0) in
   let operands = src_without_body jump in
   let branch = v Op.If ~src:[ List.hd operands ] in
-  (branch, Option.to_list (compare_of operands) @ [ branch; jump ])
+  (branch, Option.to_list (compare_of operands) @ [ jump; branch ])
 
 let end_branch branch =
   let e = v Op.Endif ~src:[ branch ] in

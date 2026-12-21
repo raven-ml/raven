@@ -3,16 +3,17 @@
     The checks know no instruction set, and hold a list against the list it was
     allocated from:
     - {b Values.} Each read finds the value its register held, by every path
-      through the loops, each run any number of times, and the branches.
+      through the loops, each run any number of times, and the branches. A
+      register of several units is held to this unit by unit.
     - {b Registers.} A register is one of its choices. What an instruction
       writes is apart, over no operand it has yet to read, and in no physical
       register whose own line comes later.
-    - {b Flags.} Only copies, fills and the {!Op.If} of a branch stand between a
-      compare and the line that reads its flags.
+    - {b Flags.} Only copies and fills stand between a compare and the line that
+      reads its flags.
     - {b Evictions.} A value still to be read leaves its register, for a
       definition or a fill, only where each register that could be taken holds
-      one too. Fills that end a loop put back what it started with, and are left
-      out. *)
+      one too, in one of its units if it has several. Fills that end a loop put
+      back what it started with, and are left out. *)
 
 open Tolk
 

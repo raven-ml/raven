@@ -28,9 +28,14 @@ let register = option Uops.uop
 let isa = Toy.isa { general = 4; vector = 2 }
 
 let registers_of u =
-  List.map (fun (d : Isa.defined) -> (d.name, d.choices)) (Isa.defined isa u)
+  List.map
+    (fun (d : Isa.defined) -> (Some d.name, d.choices))
+    (Isa.defined isa u)
 
 let defined u = Option.bind (List.nth_opt (registers_of u) 0) fst
+
+(* [u] as a ready list has it. *)
+let listed u = Isa.listed ~choices:isa.choices (Isa.linear_ctx [ u ]) u
 
 let registers =
   group "registers"
@@ -104,6 +109,68 @@ let registers =
           refuses (i32 1));
     ]
 
+(* Runs *)
+
+let quad = Isa.vreg (-7) Int32 [ Isa.reg ~units:4 0; Isa.reg ~units:4 4 ]
+let two = Isa.vreg (-8) Int32 [ Isa.reg ~units:2 0; Isa.reg ~units:2 2 ]
+
+(* The registers that the lines in [u]'s place define. *)
+let copied u = List.concat_map Isa.regs (snd (listed u))
+
+let runs =
+  group "runs"
+    [
+      test "a part of a part is a part of the whole" (fun () ->
+          equal Uops.uop (Isa.part quad 3)
+            (Isa.part (Isa.part ~units:2 quad 2) 1));
+      test "a part of a physical register is a physical register" (fun () ->
+          equal Uops.uop (Isa.reg 5) (Isa.part (Isa.reg ~units:2 4) 1);
+          equal Uops.uop (Isa.reg ~units:2 6)
+            (Isa.part ~units:2 (Isa.reg ~units:4 4) 2));
+      test "a run starts at a multiple of the power of two that holds it"
+        (fun () ->
+          equal (list int) [ 1; 2; 4; 4; 8 ]
+            (List.map Isa.block [ 1; 2; 3; 4; 5 ]);
+          let refuses f = raises_match Exn.invalid_arg f in
+          refuses (fun () -> Isa.reg ~units:2 5);
+          refuses (fun () -> Isa.reg ~units:3 6);
+          refuses (fun () -> Isa.part ~units:2 quad 1);
+          refuses (fun () -> Isa.part ~units:2 (Isa.reg ~units:4 4) 1));
+      test "a part past its register is refused" (fun () ->
+          let x = Ops.ins ~regs:[ two ] (i32 1) "imm" [] in
+          List.iter
+            (fun u ->
+              raises_match (Exn.invalid_arg ~sub:"is past its register")
+                (fun () -> Isa.part u 2))
+            [ two; x; Isa.reg ~units:2 4; Isa.part ~units:2 quad 2 ]);
+      test "a join into half a run copies into each of its units" (fun () ->
+          let half = Isa.part ~units:2 quad 2 in
+          let x = made (-1) and y = made (-2) in
+          let join = Isa.join Int32 ~reg:half [ x; y ] in
+          equal (list Uops.uop)
+            [ Isa.part quad 2; Isa.part quad 3 ]
+            (copied join);
+          equal (list register)
+            [ Isa.vdef (Isa.part quad 2); Isa.vdef (Isa.part quad 3) ]
+            (List.map Isa.vdef (snd (listed join))));
+      test "a copy of a run copies each unit in turn" (fun () ->
+          let p = Ops.ins ~regs:[ two ] (i32 1) "imm" [] in
+          let other = Isa.vreg (-9) Int32 [ Isa.reg ~units:2 4 ] in
+          equal (list Uops.uop)
+            [ Isa.part other 0; Isa.part other 1 ]
+            (copied (Isa.copy ~reg:other p)));
+      test "a copy of fewer units than its register is refused" (fun () ->
+          raises_match
+            (Exn.invalid_arg ~sub:"a copy of 1 units into a register of 2")
+            (fun () -> listed (Isa.copy ~reg:two (made (-1)))));
+      test "a join of a unit of its own register is refused" (fun () ->
+          let p = Ops.ins ~regs:[ two ] (i32 1) "imm" [] in
+          raises_match
+            (Exn.invalid_arg
+               ~sub:"a copy reads a unit of the register it writes") (fun () ->
+              listed (Isa.join Int32 ~reg:two [ Isa.part p 1; Isa.part p 0 ])));
+    ]
+
 let instructions =
   group "instructions"
     [
@@ -156,24 +223,49 @@ let ready =
           let one = [ Isa.reg 0 ] and two = [ Isa.reg 2 ] in
           let regs = [ Isa.one_of one; Isa.one_of two ] in
           let u = Ops.ins ~regs (made (-1)) "div" [] in
+          equal register (Some u) (defined u);
           equal
-            (list (pair register (list Uops.uop)))
-            [ (Some u, one); (None, two) ]
-            (registers_of u));
+            (list (list Uops.uop))
+            [ one; two ]
+            (List.map snd (registers_of u)));
+      test "each register after the first gets a name" (fun () ->
+          let pair = [ Isa.reg ~units:2 2 ] and one = [ Isa.reg 0 ] in
+          let regs = List.map Isa.one_of [ one; pair; one ] in
+          let u, lines = listed (Ops.ins ~regs (made (-1)) "div" []) in
+          equal (list Uops.uop) [ u ] lines;
+          let names = List.init 3 (fun k -> Isa.vdef (Isa.result u k)) in
+          equal (list register) names (List.map fst (registers_of u));
+          equal register (Some u) (List.hd names);
+          equal int 3 (List.length (List.sort_uniq compare names));
+          equal
+            (list (list Uops.uop))
+            [ one; pair; one ]
+            (List.map snd (registers_of u)));
+      test "a register of several units gets a name, and its units with it"
+        (fun () ->
+          let pair = [ Isa.reg ~units:2 2 ] in
+          let u, _ =
+            listed (Ops.ins ~regs:[ Isa.one_of pair ] (i32 1) "imm" [])
+          in
+          let name = Option.get (Isa.vdef u) in
+          not_equal Uops.uop u name;
+          equal register (Some (Isa.part name 1)) (Isa.vdef (Isa.part u 1)));
+      test "a result whose register has no name names none" (fun () ->
+          let regs = List.map Isa.one_of [ [ Isa.reg 0 ]; [ Isa.reg 2 ] ] in
+          let u = Ops.ins ~regs (made (-1)) "div" [] in
+          equal register None (Isa.vdef (Isa.result u 1)));
       test "an instruction that returns nothing defines none" (fun () ->
           let u = Ops.ins ~dtype:Void (made (-1)) "st" [ made (-2) ] in
           equal (list (pair register (list Uops.uop))) [] (registers_of u);
-          equal (pair Uops.uop (list Uops.uop)) (u, [ u ]) (Isa.listed u));
+          equal (pair Uops.uop (list Uops.uop)) (u, [ u ]) (listed u));
       test "the compare an instruction reads is the line before it" (fun () ->
           let flags = Ops.ins ~dtype:Void (made (-1)) "cmp" [ made (-2) ] in
           let u = Ops.ins (made (-1)) "sel" [ made (-2); flags ] in
-          equal (pair Uops.uop (list Uops.uop)) (u, [ flags; u ]) (Isa.listed u));
-      test "a jump has no line before it" (fun () ->
+          equal (pair Uops.uop (list Uops.uop)) (u, [ flags; u ]) (listed u));
+      test "a loop's jump back has no line before it" (fun () ->
           let start = Isa.label (Ops.range (Int 2) [ 0 ]) in
           let back = Ops.ins ~dtype:Void start "jmp" [] in
-          equal
-            (pair Uops.uop (list Uops.uop))
-            (back, [ back ]) (Isa.listed back));
+          equal (pair Uops.uop (list Uops.uop)) (back, [ back ]) (listed back));
     ]
 
 (* Kernels
@@ -359,4 +451,4 @@ let readied =
             buffers "storage" [ (Private, 2) ] passed_registers);
       ])
 
-let () = exit (run "Tolk.Isa" [ registers; instructions; ready; readied ])
+let () = exit (run "Tolk.Isa" [ registers; runs; instructions; ready; readied ])

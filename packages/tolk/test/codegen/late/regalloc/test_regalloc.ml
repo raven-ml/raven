@@ -412,11 +412,11 @@ let pressure isa lines =
           if not (Isa.is_label u) then List.iter (close i) (Ops.src u);
           List.iter (mention i)
             (List.filter_map Isa.vdef (Ops.src_without_body u));
-          List.iter (mention i) (List.filter_map name (registers u))
+          List.iter (mention i) (List.map name (registers u))
       | _ -> ())
     lines;
   let is_vector r =
-    let is_r d = name d = Some r in
+    let is_r d = name d == r in
     let of_ u = List.find_opt is_r (registers u) in
     let { Isa.choices; _ } = Option.get (Array.find_map of_ lines) in
     (Ops.param_arg_of (List.hd choices)).slot >= Toy.first_vector
@@ -625,6 +625,648 @@ let finds_registers =
           equal (list int) [ 0; 10; 11 ] (stored (xs @ [ q ]) (q :: xs)));
     ]
 
+(* Runs
+
+   A register of several units, made of singles in turn by a join or written by
+   one instruction, read whole or a unit at a time. *)
+
+let general n = List.init n Isa.reg
+
+(* The runs of [w] of the first [n] integer registers. *)
+let runs_of n w = Toy.aligned w (general n)
+let store_of x = Ops.ins ~dtype:Void output "st" [ x ]
+
+(* Every value that [lines], after the output, stores, allocated by [isa]. *)
+let all_stored ?(isa = Toy.isa few) lines =
+  let before, after = Allocation.allocate isa (output :: lines) in
+  equal (list store) (Toy.run before) (Toy.run after);
+  last_stored (List.length (Toy.run after)) after
+
+let run_of slot choices xs =
+  Isa.join Int32 ~reg:(Isa.vreg slot Int32 choices) xs
+
+(* A physical run that an instruction writes is read a unit at a time. *)
+let physical_run () =
+  let a = made (-1) 3 and b = made (-2) 4 in
+  let p = Toy.ins ~lanes:2 ~regs:[ Isa.reg ~units:2 0 ] a "STACK" [ b ] in
+  equal (list int) [ 4; 3; 3; 4 ]
+    (all_stored
+       [ a; b; p; store_of (Isa.part p 1); store_of (Isa.part p 0); store_of p ])
+
+(* An instruction writes two units of a run, one of them read by no line. They
+   go together, where neither puts a value out. *)
+let two_of_a_run () =
+  let kept = Isa.reg 1 and x = made (-1) 1 in
+  let run = Isa.vreg (-2) Int32 (runs_of 12 4) in
+  let both = [ Isa.part run 3; Isa.part run 1 ] in
+  let sum = Ops.ins ~regs:both x "ADD" [ i32 2 ] in
+  let _, after =
+    Allocation.allocate
+      (Toy.isa { few with general = 12 })
+      [ kept; output; x; sum; store_of sum; store_of kept ]
+  in
+  equal int 0 (count "spill" after)
+
+(* A physical run on a line of its own holds its value from there. *)
+let own_run () =
+  let r = Isa.reg ~units:2 2 in
+  let before, after =
+    Allocation.allocate (Toy.isa few)
+      [
+        r; output; store_of (Isa.part r 1); store_of (Isa.part r 0); store_of r;
+      ]
+  in
+  equal (list store) (Toy.run before) (Toy.run after);
+  equal (list int) [ 1003; 1002; 1002; 1003 ] (last_stored 4 after)
+
+(* A run written over its first operand, which is read after it, is moved a unit
+   at a time. *)
+let over_first_run () =
+  let m = { few with general = 5 } in
+  let a = made (-2) 3 and b = made (-3) 4 in
+  let reg slot = Isa.vreg slot Int32 (runs_of 4 2) in
+  let x = Toy.ins ~lanes:2 ~regs:[ reg (-1) ] a "STACK" [ b ] in
+  let r = Toy.ins ~lanes:2 ~regs:[ reg (-4) ] x "SUB" [ x ] in
+  equal (list int) [ 0; 0; 3 ]
+    (all_stored ~isa:(Toy.isa m)
+       [ a; b; x; r; store_of r; store_of (Isa.part x 0) ])
+
+(* Two singles that each join a run of one place, both read by one line before
+   they join, which has no form that reads memory: they fit only where neither
+   becomes part of its run. *)
+let joins_that_fit () =
+  let m = { few with general = 6 } in
+  let six = general 6 and pair = [ Isa.reg ~units:2 0 ] in
+  let one = made ~choices:six (-1) 1 in
+  let x = Ops.ins ~regs:[ Isa.vreg (-2) Int32 six ] one "ADD" [ i32 2 ] in
+  let y = Ops.ins ~regs:[ Isa.vreg (-3) Int32 six ] one "ADD" [ i32 3 ] in
+  let most = Ops.ins ~regs:[ Isa.vreg (-4) Int32 six ] x "MAX" [ y ] in
+  let p = run_of (-5) pair [ x; x ] and q = run_of (-6) pair [ y; y ] in
+  equal (list int) [ 4; 3; 3; 4; 4 ]
+    (all_stored ~isa:(Toy.isa m)
+       [ one; x; y; most; store_of most; p; store_of p; q; store_of q ])
+
+(* A run of four from units of two pairs, and a half of it joined in turn. *)
+let quad_of_pairs () =
+  let m = { few with general = 8 } in
+  let a = made ~choices:(general 8) (-1) 1
+  and b = made ~choices:(general 8) (-2) 2 in
+  let p = run_of (-3) (runs_of 8 2) [ a; b ] in
+  let quad = Isa.vreg (-4) Int32 (runs_of 8 4) in
+  let half = Isa.part ~units:2 quad 2 in
+  let low = Isa.copy ~reg:(Isa.part ~units:2 quad 0) p in
+  let high = Isa.join Int32 ~reg:half [ b; a ] in
+  let whole = Ops.after (Ops.cast quad Int32) [ low; high ] in
+  equal (list int) [ 1; 2; 2; 1 ]
+    (all_stored ~isa:(Toy.isa m) [ a; b; p; low; high; store_of whole ])
+
+(* A value moved again and again in a loop of a file that overflows nowhere. *)
+let moved_in_loop () =
+  let o = { Toy.predicates = 0; scalars = 0; tokens = 8 } in
+  let tokens = Toy.tokens o in
+  let x = made (-2) 3 and i = Ops.range (Int 2) [ 0 ] in
+  let t = Ops.ins ~regs:[ vreg ~choices:tokens (-1) ] x "ADD" [ i32 1 ] in
+  let moved = Ops.ins ~regs:[ vreg ~choices:tokens (-1) ] t "away" [ t ] in
+  let lines =
+    [ output; x; t; i; moved; Ops.end_ (Ops.v Op.Noop) [ i ]; store_of moved ]
+  in
+  raises_match
+    (Exn.invalid_arg
+       ~sub:"line 5 of a list ends a loop whose ways out leave a register")
+    (fun () ->
+      Regalloc.allocate (Toy.with_others o few) (Isa.linear_ctx lines) lines)
+
+(* The machine whose predicates overflow into integers. *)
+let with_predicates o =
+  let isa = Toy.with_others o few in
+  let general : Isa.file = { registers = general 4; overflow = Frame } in
+  let predicates : Isa.file =
+    { registers = Toy.predicates o; overflow = Into general }
+  in
+  { isa with files = [ predicates; general ] }
+
+(* A predicate kept in an integer buffer, set again in a loop. *)
+let predicate_in_buffer () =
+  let o = { Toy.predicates = 2; scalars = 0; tokens = 0 } in
+  let p k = vreg ~choices:(Toy.predicates o) k in
+  let x = made (-1) 1 in
+  let make k = Ops.ins ~regs:[ p (-2 - k) ] x "ADD" [ i32 k ] in
+  let ps = List.init 3 make in
+  let kept = Isa.vreg (-9) Int32 (general 4) in
+  let keep p = Isa.copy ~reg:kept p in
+  let i = Ops.range ~dtype:Int32 (Int 2) [ 0 ] in
+  let lines =
+    (x :: ps)
+    @ [ keep (List.hd ps); i; store_of kept; keep (List.nth ps 2) ]
+    @ [ Ops.end_ (Ops.v Op.Noop) [ i ] ]
+    @ List.map store_of (kept :: ps)
+  in
+  equal (list int) [ 1; 3; 3; 1; 2; 3 ]
+    (all_stored ~isa:(with_predicates o) lines)
+
+(* A run whose first unit is filled where another operand holds the place it
+   left: the run moves, and its second unit with it. [x] keeps out of the run's
+   first place. *)
+let run_moves () =
+  let at k = Isa.vreg k Int32 (general 6) in
+  let x = made ~choices:[ Isa.reg 4; Isa.reg 5 ] (-1) 1 in
+  let a = Ops.ins ~regs:[ at (-2) ] x "ADD" [ i32 0 ] in
+  let b = Ops.ins ~regs:[ at (-3) ] x "ADD" [ i32 1 ] in
+  let p = run_of (-4) [ Isa.reg ~units:2 0; Isa.reg ~units:2 2 ] [ a; b ] in
+  let y =
+    Ops.ins ~regs:[ Isa.vreg (-5) Int32 [ Isa.reg 0 ] ] x "ADD" [ i32 4 ]
+  in
+  let z = Ops.ins ~regs:[ at (-6) ] y "ADD" [ Isa.part p 0 ] in
+  equal (list int) [ 6; 1; 2 ]
+    (all_stored
+       ~isa:(Toy.isa { few with general = 6 })
+       [ x; a; b; p; y; z; store_of z; store_of p ])
+
+(* A value evicted before a loop whose trips read it is filled once, before the
+   loop starts, and never in it. *)
+let filled_before_loop () =
+  let at k = Isa.vreg k Int32 (general 4) in
+  let one = made (-1) 1 in
+  let x = Ops.ins ~regs:[ at (-2) ] one "ADD" [ i32 1 ] in
+  let other k = Ops.ins ~regs:[ at (-3 - k) ] one "ADD" [ i32 (k + 3) ] in
+  let others = List.init 4 other in
+  let i = Ops.range ~dtype:Int32 (Int 2) [ 0 ] in
+  let z = Ops.ins ~regs:[ at (-7) ] x "ADD" [ i ] in
+  let lines =
+    (output :: one :: x :: others)
+    @ List.map store_of others
+    @ [ i; z; store_of z; Ops.end_ (Ops.v Op.Noop) [ i ] ]
+  in
+  let _, after = Allocation.allocate (Toy.isa { few with general = 4 }) lines in
+  let index p = Option.get (List.find_index p after) in
+  let start = index Isa.is_label
+  and last = index (fun u -> Isa.code u = Some "jmp") in
+  let in_loop k u = k > start && k < last && Isa.code u = Some "fill" in
+  equal int 0 (List.length (List.filteri in_loop after))
+
+(* A register of which a file holds some choices in part and none whole. *)
+let no_whole_choice () =
+  let quads = [ Isa.reg ~units:4 0; Isa.reg ~units:4 4 ] in
+  let x =
+    Toy.ins ~lanes:4 ~regs:[ Isa.vreg (-1) Int32 quads ] (i32 1) "imm" []
+  in
+  let lines = [ output; x; store_of x ] in
+  raises_match
+    (Exn.invalid_arg
+       ~sub:
+         "line 1 of a list writes a register that its file holds no choice of \
+          whole") (fun () ->
+      Regalloc.allocate
+        (Toy.isa { few with general = 3 })
+        (Isa.linear_ctx lines) lines)
+
+(* Values of predicates that their file has no room for, through scalars into
+   integers and the frame. *)
+let through_files () =
+  let o = { Toy.predicates = 2; scalars = 1; tokens = 0 } in
+  let x = made (-1) 10 in
+  let p k =
+    Ops.ins
+      ~regs:[ vreg ~choices:(Toy.predicates o) (-2 - k) ]
+      x "ADD"
+      [ i32 k ]
+  in
+  let ps = List.init 5 p in
+  equal (list int) [ 10; 11; 12; 13; 14 ]
+    (all_stored ~isa:(Toy.with_others o few) ((x :: ps) @ List.map store_of ps))
+
+(* Branches
+
+   [branch jump body] is the lines of a branch that [jump place] skips. *)
+let branch ~id jump body =
+  let r = Ops.range ~dtype:Int32 (Int 1) [ id ] in
+  let r = Ops.replace r ~src:[ jump (Ops.v Op.Noop ~arg:(Ops.arg r)) ] in
+  (r :: body) @ [ Ops.end_ (Ops.v Op.Noop) [ r ] ]
+
+let unless_zero x place = Ops.ins ~dtype:Void place "jz" [ x ]
+let below a b place = Ops.ins ~dtype:Void place "jge" [ Toy.cmp a (i32 b) ]
+
+(* A register that holds [5], and [7] once a branch taken where [x] is not zero
+   has written it, beside another result that takes its register. *)
+let written_in_branch x =
+  let m = { few with general = 6 } in
+  let at k = Isa.vreg k Int32 (general 6) in
+  let x = made (-1) x and v = Isa.vreg (-2) Int32 (general 6) in
+  let five = Ops.ins ~regs:[ v ] x "ADD" [ i32 5 ] in
+  let last = Isa.vreg (-3) Int32 [ Isa.reg 1 ] in
+  let two = Ops.ins ~regs:[ v; last ] x "div" [ made (-5) 1 ] in
+  let y = Ops.ins ~regs:[ at (-4) ] v "ADD" [ i32 0 ] in
+  let lines =
+    [ x; five; made (-5) 1 ]
+    @ branch ~id:0 (unless_zero x) [ two; store_of (Ops.after last [ two ]) ]
+    @ [ y; store_of y ]
+  in
+  all_stored ~isa:(Toy.isa m) lines
+
+(* The predicate a branch's jump reads is filled before the branch, in a loop
+   whose next trip finds every register where the first did. *)
+let filled_for_jump () =
+  let o = { Toy.predicates = 1; scalars = 0; tokens = 0 } in
+  let p k = vreg ~choices:(Toy.predicates o) k in
+  let isa = with_predicates o in
+  let x = made (-1) 1 in
+  let a = Ops.ins ~regs:[ p (-2) ] x "ADD" [ i32 0 ] in
+  let b = Ops.ins ~regs:[ p (-3) ] a "ADD" [ i32 0 ] in
+  let i = Ops.range ~dtype:Int32 (Int 3) [ 0 ] in
+  let lines =
+    [ x; a; b; i; store_of b ]
+    @ branch ~id:1 (unless_zero a) [ store_of b ]
+    @ [ store_of a; Ops.end_ (Ops.v Op.Noop) [ i ] ]
+  in
+  equal (list int) (List.init 9 (fun _ -> 1)) (all_stored ~isa lines)
+
+(* What the lines up to a loop's jump out read is filled before the range, even
+   where the first to be read could take the register of the last. *)
+let filled_for_loop () =
+  let value k n = made ~choices:(general n) (-1 - k) k in
+  let first = value 0 2 and only = value 1 1 and other = value 2 3 in
+  let range = Ops.range (Int 2) [ 0 ] in
+  let exit = Ops.ins ~dtype:Void range "jz" [ only ] in
+  let ahead = [ store_of first; store_of other; exit ] in
+  let lines =
+    [ output; first; only; other; range ]
+    @ ahead
+    @ [ Ops.end_ (Ops.v Op.Noop) [ range ]; store_of first ]
+  in
+  let isa = Toy.isa few in
+  let after = Regalloc.allocate isa (Isa.linear_ctx lines) lines in
+  let rec past = function
+    | u :: rest when u == range -> List.filteri (fun i _ -> i < 3) rest
+    | _ :: rest -> past rest
+    | [] -> []
+  in
+  let codes = List.map (fun u -> Option.get (Isa.code u)) in
+  equal (list string) (codes ahead) (codes (past after))
+
+let units_of_runs =
+  group "runs"
+    [
+      test "a physical run written by an instruction is read by unit"
+        physical_run;
+      test "two results in one run go together" two_of_a_run;
+      test "a physical run on a line of its own is read by unit" own_run;
+      test "a run written over its first operand is moved to it by unit"
+        over_first_run;
+      test "singles that join runs of one place fit when they can"
+        joins_that_fit;
+      test "a run of four is made of pairs and a half joined" quad_of_pairs;
+      test "a file that overflows nowhere refuses a value moved in a loop"
+        moved_in_loop;
+      test "values overflow through files into the frame" through_files;
+      test "a register its file holds in part alone is refused" no_whole_choice;
+      test "a run that moves for one unit takes the others along" run_moves;
+      test "a value a loop reads is filled before it" filled_before_loop;
+      test "a predicate kept in an integer's register is a copy of the list's"
+        predicate_in_buffer;
+      cases "a register written before a branch and in it, read after"
+        ~id:(fun (x, _) -> if x = 0 then "skipped" else "taken")
+        [ (0, [ 5 ]); (7, [ 0; 7 ]) ]
+        (fun (x, stored) -> equal (list int) stored (written_in_branch x));
+      test "what the lines up to a loop's jump out read is filled before it"
+        filled_for_loop;
+      test "what a branch's jump reads is filled before the branch"
+        filled_for_jump;
+    ]
+
+(* Lists of runs
+
+   Singles, some of two registers alone, joined into runs of 1 to 4, written
+   over their first operand, read whole and by unit, written in place by unit,
+   physical runs in an instruction's registers and on a line of their own; in
+   loops, whose test may read a unit of a run, and in branches, whose jump may
+   read a register, both of which write runs that are read after them. On a
+   machine of other files, predicates that overflow through scalars into
+   integers, and copies of the list's own from file to file. An instruction
+   names what it reads as [instr] does. *)
+
+type run_instr =
+  | Single of int * bool (* in two registers alone if [true] *)
+  | Join of int list
+  | Sub_runs of int * int (* over its first, another of its width *)
+  | Unit of int * int
+  | Into of int * int * int (* a single into a unit of a run *)
+  | Fixed of int * int list
+  | Store_run of int
+  | Store of int
+  | Store_own of int
+  | Predicate of int
+  | Copy_across of int * int (* into a register of the file so numbered *)
+  | Run_loop of int * run_instr list
+  | While of int * int * run_instr list
+    (* as many trips as a unit of a run of four holds *)
+  | Branch of int * bool * run_instr list
+(* over it where a value is zero, or on flags if [true] *)
+
+let rec pp_run ppf = function
+  | Single (n, alone) -> Format.fprintf ppf "Single (%d, %b)" n alone
+  | Join is ->
+      Format.fprintf ppf "Join [%s]"
+        (String.concat "; " (List.map string_of_int is))
+  | Sub_runs (a, b) -> Format.fprintf ppf "Sub_runs (%d, %d)" a b
+  | Unit (a, k) -> Format.fprintf ppf "Unit (%d, %d)" a k
+  | Into (x, a, k) -> Format.fprintf ppf "Into (%d, %d, %d)" x a k
+  | Fixed (p, is) ->
+      Format.fprintf ppf "Fixed (%d, [%s])" p
+        (String.concat "; " (List.map string_of_int is))
+  | Store_run a -> Format.fprintf ppf "Store_run %d" a
+  | Store a -> Format.fprintf ppf "Store %d" a
+  | Store_own k -> Format.fprintf ppf "Store_own %d" k
+  | Predicate a -> Format.fprintf ppf "Predicate %d" a
+  | Copy_across (a, f) -> Format.fprintf ppf "Copy_across (%d, %d)" a f
+  | Run_loop (n, body) ->
+      Format.fprintf ppf "@[<hv 2>Run_loop (%d, %a)@]" n pp_runs body
+  | While (a, k, body) ->
+      Format.fprintf ppf "@[<hv 2>While (%d, %d, %a)@]" a k pp_runs body
+  | Branch (a, flags, body) ->
+      Format.fprintf ppf "@[<hv 2>Branch (%d, %b, %a)@]" a flags pp_runs body
+
+and pp_runs ppf nest =
+  Format.fprintf ppf "@[<hv>[%a]@]"
+    (Format.pp_print_list
+       ~pp_sep:(fun ppf () -> Format.fprintf ppf ";@ ")
+       pp_run)
+    nest
+
+(* A run as its readers name it, the register its units are written by, and its
+   width. *)
+type run = { value : Ops.t; register : Ops.t; width : int; fixed : int option }
+
+(* [alone] holds the singles of two registers, those of predicates and of
+   scalars, of which a line reads at most two, so that it can always be
+   allocated: a third goes as [one]. *)
+type run_scope = {
+  singles : Ops.t list;
+  alone : Ops.t list;
+  one : Ops.t;
+  runs : run list;
+}
+
+let readable s xs =
+  let k = ref 0 in
+  let read x =
+    if not (List.memq x s.alone) then x
+    else begin
+      incr k;
+      if !k > 2 then s.one else x
+    end
+  in
+  List.map read xs
+
+(* The machine a list is made for: its integer units, and the files beside
+   them. *)
+type files = { units : int; others : Ops.t list list }
+
+let rec run_instr b files ~own s = function
+  | Single (n, alone) ->
+      let at = 2 * (abs n mod (files.units / 2)) in
+      let choices =
+        if alone then [ Isa.reg at; Isa.reg (at + 1) ] else general files.units
+      in
+      let x =
+        Ops.ins
+          ~regs:[ Isa.vreg (-next b) Int32 choices ]
+          (anew b (nth s.singles (abs n)))
+          "ADD"
+          [ i32 n ]
+      in
+      let x = line b x in
+      let alone = if alone then x :: s.alone else s.alone in
+      { s with singles = x :: s.singles; alone }
+  | Join is ->
+      let xs = List.map (nth s.singles) is in
+      { s with runs = joined b files xs :: s.runs }
+  | Sub_runs (i, j) ->
+      let r = nth s.runs i in
+      let same = List.filter (fun r' -> r'.width = r.width) s.runs in
+      (* Two physical runs at one place cannot be read together. *)
+      let r' = nth same j in
+      let r' = if Option.is_some r.fixed && r.fixed = r'.fixed then r else r' in
+      let choices = runs_of files.units r.width in
+      let register = Isa.vreg (-next b) Int32 choices in
+      let value =
+        line b
+          (Toy.ins ~lanes:r.width ~regs:[ register ] (anew b r.value) "SUB"
+             [ r'.value ])
+      in
+      {
+        s with
+        runs = { value; register; width = r.width; fixed = None } :: s.runs;
+      }
+  | Unit (i, k) ->
+      let r = nth s.runs i in
+      let x = ins b (Isa.part r.value (k mod r.width)) "ADD" [ imm b 0 ] in
+      { s with singles = x :: s.singles }
+  | Into (x, i, k) ->
+      let r = nth s.runs i in
+      let at = Isa.part r.register (k mod r.width) in
+      ignore
+        (line b
+           (Ops.ins ~regs:[ at ] (anew b (nth s.singles x)) "ADD" [ i32 1 ]));
+      s
+  | Fixed (p, is) ->
+      let width = List.length is in
+      (* At either end, so that any other run fits beside it. *)
+      let at = if p mod 2 = 0 then 0 else files.units - Isa.block width in
+      let register = Isa.reg ~units:width at in
+      let xs = List.map (anew b) (readable s (List.map (nth s.singles) is)) in
+      let value =
+        line b
+          (Toy.ins ~lanes:width ~regs:[ register ] (List.hd xs) "STACK"
+             (List.tl xs))
+      in
+      { s with runs = { value; register; width; fixed = Some at } :: s.runs }
+  | Store_run i ->
+      write b "st" (nth s.runs i).value;
+      s
+  | Store i ->
+      write b "st" (nth s.singles i);
+      s
+  | Store_own k ->
+      let n = Isa.units own in
+      let k = k mod (n + 1) in
+      write b "st" (if k = n then own else Isa.part own k);
+      s
+  | Predicate i ->
+      (* three at once, one more than a machine of other files holds *)
+      let choices =
+        match files.others with [] -> general files.units | p :: _ -> p
+      in
+      let make k =
+        let reg = Isa.vreg (-next b) Int32 choices in
+        line b
+          (Ops.ins ~regs:[ reg ] (anew b (nth s.singles i)) "ADD" [ i32 k ])
+      in
+      let xs = List.map make [ 2; 3; 4 ] in
+      List.iter (write b "st") xs;
+      let alone = if files.others = [] then s.alone else xs @ s.alone in
+      { s with singles = xs @ s.singles; alone }
+  | Copy_across (i, f) ->
+      let all = general files.units in
+      let choices = nth (files.others @ [ all ]) f in
+      let reg = Isa.vreg (-next b) Int32 choices in
+      let x = line b (Isa.copy ~reg (anew b (nth s.singles i))) in
+      let alone = if choices == all then s.alone else x :: s.alone in
+      { s with singles = x :: s.singles; alone }
+  | Run_loop (n, body) -> looped b files ~own s (i32 n) body
+  | While (i, k, body) ->
+      let trips = ins b (nth s.singles i) "AND" [ imm b 3 ] in
+      let unit j = if j = k mod 4 then trips else s.one in
+      let run = joined b files (List.init 4 unit) in
+      ignore (looped b files ~own s (Isa.part run.value (k mod 4)) body);
+      write b "st" run.value;
+      s
+  | Branch (i, on_flags, body) ->
+      let x = nth s.singles i in
+      let jump = if on_flags then below x 3 else unless_zero x in
+      let start, stop =
+        match branch ~id:(next b) jump [] with
+        | [ start; stop ] -> (start, stop)
+        | _ -> assert false
+      in
+      ignore (line b start);
+      ignore (List.fold_left (run_instr b files ~own) s body);
+      ignore (line b stop);
+      s
+
+and joined b files xs =
+  let width = List.length xs in
+  let register = Isa.vreg (-next b) Int32 (runs_of files.units width) in
+  let value = line b (Isa.join Int32 ~reg:register (List.map (anew b) xs)) in
+  { value; register; width; fixed = None }
+
+and looped b files ~own s bound body =
+  let r = Ops.range ~dtype:Int32 (Sym bound) [ next b ] in
+  ignore (line b r);
+  ignore (List.fold_left (run_instr b files ~own) s body);
+  ignore (line b (Ops.end_ (Ops.v Op.Noop) [ r ]));
+  s
+
+(* The list of [instrs], after a physical run of [own] units on its own line,
+   and stores of the last runs it made outside loops and branches. *)
+let runs_list machine files (own, instrs) =
+  let b = { machine; output; lines = []; made = 0; buffers = [] } in
+  let width = 1 + (abs own mod 3) in
+  let own = Isa.reg ~units:width (Isa.block width * (abs own mod 2)) in
+  ignore (line b own);
+  ignore (line b output);
+  let one = imm b 1 in
+  let s =
+    {
+      singles = [ one ];
+      alone = [];
+      one;
+      runs = [ joined b files [ one; one ] ];
+    }
+  in
+  let s = List.fold_left (run_instr b files ~own) s instrs in
+  List.iter (fun r -> write b "st" r.value) (List.take 3 s.runs);
+  List.rev b.lines
+
+let indices n = Gen.list ~size:(Gen.int_range 1 n) index
+
+let run_instrs =
+  let open Gen in
+  [
+    (4, map (fun (n, alone) -> Single (n, alone)) (pair (int_range (-9) 9) bool));
+    (5, map (fun is -> Join is) (indices 4));
+    (3, map (fun (a, b) -> Sub_runs (a, b)) (pair index index));
+    (3, map (fun (a, k) -> Unit (a, k)) (pair index index));
+    (2, map (fun (x, a, k) -> Into (x, a, k)) (triple index index index));
+    (2, map (fun (p, is) -> Fixed (p, is)) (pair index (indices 4)));
+    (3, map (fun a -> Store_run a) index);
+    (2, map (fun a -> Store a) index);
+    (1, map (fun k -> Store_own k) index);
+    (2, map (fun a -> Predicate a) index);
+    (2, map (fun (a, f) -> Copy_across (a, f)) (pair index index));
+  ]
+
+let rec run_body depth =
+  let within gen make =
+    Gen.map (fun (x, b) -> make x b) (Gen.pair gen (run_body (depth - 1)))
+  in
+  let loops () =
+    [
+      (3, within (Gen.int_range 0 2) (fun n b -> Run_loop (n, b)));
+      (2, within (Gen.pair index index) (fun (a, k) b -> While (a, k, b)));
+      ( 3,
+        within (Gen.pair index Gen.bool) (fun (a, flags) b ->
+            Branch (a, flags, b)) );
+    ]
+  in
+  let instrs = if depth = 0 then run_instrs else loops () @ run_instrs in
+  Gen.list ~size:(Gen.int_range 0 10) (Gen.frequency instrs)
+
+let run_nests =
+  Gen.with_pp
+    (fun ppf (own, nest) -> Format.fprintf ppf "(%d, %a)" own pp_runs nest)
+    (Gen.pair index (run_body 2))
+
+let rec mentions p = function
+  | (Run_loop (_, body) | While (_, _, body) | Branch (_, _, body)) as i ->
+      p i || List.exists (mentions p) body
+  | i -> p i
+
+(* Whether a move of [lines] goes from slot [from] to one below [into]. *)
+let moves ~from ~into lines =
+  let slot r = (Ops.param_arg_of r).slot in
+  let is_move u =
+    Isa.code u = Some "mov"
+    &&
+    match (Isa.regs u, Isa.vdef (List.hd (Ops.src_without_body u))) with
+    | [ d ], Some s -> slot s = from && slot d < into
+    | _ -> false
+  in
+  List.exists is_move lines
+
+let runs_compute_the_same name machine ?(isa = Toy.isa machine) files =
+  prop name ~count:300 run_nests (fun (own, nest) ->
+      let lines = runs_list machine files (own, nest) in
+      let before, after = Allocation.allocate isa lines in
+      equal (list store) (Toy.run before) (Toy.run after);
+      let has p = List.exists (mentions p) nest in
+      cover "a run of three or four"
+        (has (function Join is -> List.length is >= 3 | _ -> false));
+      cover "a run written over its first"
+        (has (function Sub_runs _ -> true | _ -> false));
+      cover "a physical run" (has (function Fixed _ -> true | _ -> false));
+      cover "a run written before a loop and in it"
+        (has (function
+          | Run_loop (_, body) | While (_, _, body) ->
+              List.exists (function Into _ -> true | _ -> false) body
+          | _ -> false));
+      cover "a run written before a branch and in it"
+        (has (function
+          | Branch (_, _, body) ->
+              List.exists (function Into _ -> true | _ -> false) body
+          | _ -> false));
+      cover "a loop that a unit of a run tests"
+        (has (function While _ -> true | _ -> false));
+      cover "fills" (count "fill" after > 0);
+      if files.others <> [] then
+        cover "a predicate through scalars into integers"
+          (moves ~from:72 ~into:files.units after))
+
+let runs_law =
+  let o = { Toy.predicates = 2; scalars = 2; tokens = 0 } in
+  let few = { few with general = 12 } and more = { few with general = 20 } in
+  group "lists of runs"
+    [
+      runs_compute_the_same "a list of runs computes the same in few registers"
+        few
+        { units = 12; others = [] };
+      runs_compute_the_same "a list of runs computes the same in more registers"
+        more
+        { units = 20; others = [] };
+      runs_compute_the_same "a list of runs through files computes the same" few
+        ~isa:(Toy.with_others o few)
+        { units = 12; others = [ Toy.predicates o; Toy.scalars o ] };
+    ]
+
 (* Lists refused *)
 
 let refused name ~sub lines =
@@ -651,6 +1293,18 @@ let refusals =
       (let r = Ops.range (Int 2) [ 0 ] and x = made (-1) 1 in
        refused "a loop that ends on a line that reads a register" ~sub:"line 2"
          [ x; r; Ops.ins ~dtype:Void r "jne" [ x ] ]);
+      (let r = Ops.range (Int 2) [ 0 ] and x = made (-1) 1 in
+       let leave = Ops.ins ~dtype:Void r "jz" [ x ] in
+       refused "a loop left after a line that writes a register" ~sub:"line 2"
+         [ x; r; made (-2) 1; leave; Ops.end_ (Ops.v Op.Noop) [ r ] ]);
+      (let pair = Isa.vreg (-2) Int32 (runs_of 4 2) in
+       let low = Ops.ins ~regs:[ Isa.part pair 0 ] (made (-1) 1) "NEG" [] in
+       refused "a run read whole and written in part" ~sub:"line 2"
+         [ made (-1) 1; low; store_of (Ops.after pair [ low ]) ]);
+      (let pair = Isa.vreg (-2) Int32 (runs_of 4 2) in
+       let x = Ops.ins ~regs:[ pair ] (made (-1) 1) "NEG" [] in
+       refused "a part past its register" ~sub:"line 2"
+         [ made (-1) 1; x; store_of (Isa.part (Option.get (Isa.vdef x)) 2) ]);
     ]
 
 let values =
@@ -689,4 +1343,7 @@ let registers =
       test "a loop fills nothing that its trips evict unread" filled_once;
     ]
 
-let () = exit (run "Tolk.Regalloc" [ values; registers; refusals ])
+let () =
+  exit
+    (run "Tolk.Regalloc"
+       [ values; registers; units_of_runs; runs_law; refusals ])

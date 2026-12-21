@@ -1902,6 +1902,7 @@ let stores_only see =
     Isa.isel_matcher = (fun _ -> rules select);
     reads_lanes = false;
     pre_regalloc_matcher = nothing;
+    files = [];
     choices = (fun _ -> []);
     writes = (fun _ -> Over_any);
     assign_spill_slot = (fun _ _ -> 0);

@@ -10,8 +10,15 @@
 
     An instruction is given {{!Isa.vreg}virtual registers} for what it returns,
     each with the physical registers it may take. {!allocate} chooses one for
-    each where it is written, in one pass over the list, and moves values to the
-    kernel's frame where there are more than registers.
+    each where it is written, in one pass over the list for each
+    {{!Isa.type-file}file} of registers, in turn. Where a file has too few, it
+    moves values to where the file {{!Isa.type-overflow}overflows}: the kernel's
+    frame, or a register of a later file, which is then allocated with the rest
+    of that file.
+
+    A register of several {{!Isa.reg}units} takes as many in a row. Each unit is
+    read, written and stored on its own, but where one is fixes where the others
+    go.
 
     An instruction that {{!Isa.lists}reads constants alone} is not kept in a
     register through the list, nor ever in the frame: it runs again wherever a
@@ -21,22 +28,42 @@
     A sum kept in a register buffer is copied out of it, added to and copied
     back. Before any register is chosen, the two registers of each {!Isa.copy}
     become one where they have the same choices and neither is written while the
-    other holds another value that is still to be read. The copy leaves the
-    list. The register of an instruction's result and that of the operand it
-    {{!Isa.Over_first}writes over} then become one by the same rule, where
-    either is written more than once. Such a sum is added to in place, whether
-    its instructions write over an operand or not. *)
+    other holds another value that is still to be read. So does a register with
+    a unit of a longer one, the operand of a {!Isa.join}, where it may take that
+    unit wherever the longer may be, and the longer has more places than the
+    other registers of any line can take: what computes it writes it in place.
+    The copy leaves the list. The register of an instruction's result and that
+    of the operand it {{!Isa.Over_first}writes over} then become one by the same
+    rule, where either is written more than once. Such a sum is added to in
+    place, whether its instructions write over an operand or not.
+
+    {b Where ways meet.} A loop's first line is reached from above and from its
+    last line. The line after a loop that may run no trip, or after a branch, is
+    reached from the last line and from the jump out. All these ways find the
+    registers as they were at the loop's {!Op.Range} or the branch's {!Op.If}:
+    - the lines up to the jump out write no register ({!Isa.lists}), and what
+      they read is in registers before the range, so that none is filled among
+      them;
+    - before the last line, what the next trip reads is put back in the
+      registers it had;
+    - what is then in another register than at the start has left it for the
+      lines after. If one of them reads it, each line that writes it, before the
+      loop or in it, also stores it where its file overflows, and it is read
+      from there.
+
+    So a register may be written before a loop or a branch, written again in it
+    and read after, in every file that overflows. *)
 
 val allocate : Isa.t -> Isa.linear_ctx -> Ops.t list -> Ops.t list
 (** [allocate isa ctx lines] is the {{!Isa.lists}ready list} [lines], each
     register an instruction writes or reads replaced by a physical one of its
-    {{!Isa.defined}choices}, with the instructions that store registers in the
-    frame ({!Isa.t.spill}, {!Isa.t.fill}) among them. An instruction may read
-    one operand from memory in place of a register, where the machine has a form
-    for it ({!Isa.t.from_memory}). A {!Op.Noop} stands for each copy whose
-    registers became one, and for each instruction that only runs again where it
-    is read. The frame's size in [ctx] grows by the slots
-    ({!Isa.t.assign_spill_slot}).
+    {{!Isa.defined}choices}, with the instructions that store units in the frame
+    ({!Isa.t.spill}, {!Isa.t.fill}) or in a later file ({!Isa.copy}) among them.
+    An instruction may read one operand from memory in place of a register,
+    where the machine has a form for it ({!Isa.t.from_memory}). A {!Op.Noop}
+    stands for each copy whose registers became one, and for each instruction
+    that only runs again where it is read. The frame's size in [ctx] grows by
+    the slots ({!Isa.t.assign_spill_slot}).
 
     Allocation keeps what the list computes:
     - every instruction reads, in its registers and its slot, what it would have
@@ -50,12 +77,17 @@ val allocate : Isa.t -> Isa.linear_ctx -> Ops.t list -> Ops.t list
       copies and fills between them.
 
     A value still to be read leaves its register only where each register that
-    could be taken holds one too. It is then stored wherever its register is
-    written, unless it is made of constants. The end of a loop fills again the
-    registers it started with, but for those that a trip takes before it reads
-    them.
+    could be taken holds one too, or where ways meet. It is then stored wherever
+    its register is written, unless it is made of constants. The units of a
+    register leave together where the line takes a place that one of them would
+    take. The end of a loop leaves out of what it puts back the registers that a
+    trip takes before it reads them.
 
     Raises [Invalid_argument] naming the line if no line ends a range's loop, a
-    line that ends a loop reads or writes a register, a path reads a virtual
-    register before it writes it, or an instruction is left no register to take.
+    line that ends a loop reads or writes a register, a line writes one before
+    the jump out of its loop, a path reads a unit of a virtual register before
+    it writes it, a line names a part past its register, writes a register that
+    no file holds or that its file holds no choice of whole, an instruction is
+    left no register to take, or a file that overflows {{!Isa.Refused}nowhere}
+    has too few, or must store a register that is in two places where ways meet.
 *)

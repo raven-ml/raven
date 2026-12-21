@@ -1829,7 +1829,9 @@ module Make () : S = struct
 
   let isa =
     Lines.isa ~machine:em_aarch64 ~reads_lanes:true
-      ~selection:(Fun.const selection) ~assign_spill_slot ~spill ~fill ~framed
+      ~selection:(Fun.const selection)
+      ~files:[ { registers = general_file @ vector_file; overflow = Frame } ]
+      ~assign_spill_slot ~spill ~fill ~framed
       ~assemble:(fun lines -> assemble (listing lines))
       set
 

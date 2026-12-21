@@ -2184,6 +2184,13 @@ module Make () : S = struct
   let isa cpu =
     Lines.isa ~machine:em_riscv ~reads_lanes:false
       ~selection:(Fun.const (selection cpu))
+      ~files:
+        [
+          {
+            registers = general_file @ float_file @ vector_file;
+            overflow = Frame;
+          };
+        ]
       ~assign_spill_slot:(assign_spill_slot cpu) ~spill:(spill cpu)
       ~fill:(fill cpu) ~framed:(framed cpu)
       ~assemble:(fun lines -> assemble (listing lines))

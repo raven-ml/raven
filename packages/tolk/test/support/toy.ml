@@ -148,17 +148,22 @@ let choices m u =
   in
   file m ~lanes (Ops.dtype u)
 
+(* The node that the label of each trip's start is of, as the range's own is
+   that of the exit. *)
+let trips range = Ops.v Op.Noop ~src:[ range ]
+
 (* A loop that counts starts from zero before its label, and leaves where its
    count has reached its end. *)
 let start_loop m (ctx : Isa.linear_ctx) u =
-  let start = Isa.label u and dtype = Ops.dtype u in
-  if dtype = Void then (u, [ u; start ])
+  let dtype = Ops.dtype u in
+  if dtype = Void then (u, [ u; Isa.label u ])
   else
     let reg = Isa.vreg (ctx.vregs ()) dtype (general m) in
     let count = Ops.ins ~regs:[ reg ] (Ops.int ~dtype 0) "imm" [] in
     let flags = cmp count (Ops.nth u 0) in
-    let leave = Ops.ins ~dtype:Void start "jge" [ flags ] in
-    (Ops.after count [ u ], [ count; u; start; flags; leave ])
+    let leave = Ops.ins ~dtype:Void u "jge" [ flags ] in
+    let trips = trips u in
+    (Ops.after count [ u ], [ count; u; trips; Isa.label trips; flags; leave ])
 
 let end_loop u =
   let count = Ops.nth u 1 in
@@ -185,8 +190,8 @@ let before_allocation m ctx u =
   | Op.Buffer when not (in_registers u) -> Some (stack_buffer m ctx u)
   | Op.Call when is_compare u -> Some (u, [])
   (* A branch puts its jump in the list. *)
-  | Op.Call when name u = "jge" -> Some (u, [])
-  | Op.Call -> Some (Isa.listed u)
+  | Op.Call when List.mem (name u) [ "jge"; "jz" ] -> Some (u, [])
+  | Op.Call -> Some (Isa.listed ~choices:(choices m) ctx u)
   | Op.Range -> Some (start_loop m ctx u)
   | Op.End when is Op.After (Ops.nth u 1) -> Some (end_loop u)
   | _ -> None
@@ -196,9 +201,9 @@ let move u r = Ops.ins ~regs:[ r ] u "mov" []
 let after_allocation _ u =
   match Ops.op u with
   | Op.End ->
-      let start = Ops.nth u 1 in
-      let back = Ops.ins ~dtype:Void start "jmp" [] in
-      Some (u, [ back; Isa.label (Isa.label start) ])
+      let range = Ops.nth u 1 in
+      let back = Ops.ins ~dtype:Void (trips range) "jmp" [] in
+      Some (u, [ back; Isa.label range ])
   | Op.Call when Isa.is_copy u ->
       let r = Isa.rdef u in
       let moved = move (first u) r in
@@ -208,7 +213,11 @@ let after_allocation _ u =
       let r = Isa.rdef u in
       let over = Ops.cast r (Ops.dtype (first u)) in
       let u' = Ops.replace u ~src:(Ops.body u :: over :: operands u) in
-      Some (u', [ move (first u) r; u' ])
+      let from = Isa.rdef (first u) in
+      let moves =
+        List.init (Isa.units r) (fun k -> move (Isa.part from k) (Isa.part r k))
+      in
+      Some (u', moves @ [ u' ])
   | _ -> None
 
 (* The frame *)
@@ -255,6 +264,7 @@ let isa m : Isa.t =
             v (fun () -> [ rule any (fun b -> isel m (b "u")) ])));
       reads_lanes = false;
       pre_regalloc_matcher = each (before_allocation m);
+      files = [ { registers = general m @ vector m; overflow = Frame } ];
       choices = choices m;
       writes;
       assign_spill_slot;
@@ -265,6 +275,40 @@ let isa m : Isa.t =
       post_regalloc_matcher = each after_allocation;
       asm = (fun _ _ -> "");
     }
+
+(* Machines of other files *)
+
+let aligned n units =
+  let is_unit k = List.memq (Isa.reg k) units in
+  let starts_run r =
+    let first = (Ops.param_arg_of r).slot in
+    first mod Isa.block n = 0
+    && List.for_all (fun k -> is_unit (first + k)) (List.init n Fun.id)
+  in
+  List.filter starts_run units
+  |> List.map (fun r -> Isa.reg ~units:n (Ops.param_arg_of r).slot)
+
+type others = { predicates : int; scalars : int; tokens : int }
+
+let registers_from first n = List.init n (fun k -> Isa.reg (first + k))
+let predicates o = registers_from 64 o.predicates
+let scalars o = registers_from 72 o.scalars
+let tokens o = registers_from 80 o.tokens
+
+let with_others o m : Isa.t =
+  let general : Isa.file = { registers = general m; overflow = Frame } in
+  let scalars : Isa.file = { registers = scalars o; overflow = Into general } in
+  {
+    (isa m) with
+    files =
+      [
+        { registers = tokens o; overflow = Refused };
+        { registers = predicates o; overflow = Into scalars };
+        scalars;
+        general;
+        { registers = vector m; overflow = Frame };
+      ];
+  }
 
 let renderer ?(wrap = Fun.id) m =
   let code_for_op =
@@ -310,6 +354,7 @@ let argument slot = (slot + 2) * apart
 
 type state = {
   inputs : (int * Dtype.value array) list;
+  units : Ops.t -> Ops.t list;
   registers : Dtype.value array Tbl.t;
   memory : (int, Dtype.value) Hashtbl.t;
   spilled : (int, Dtype.value array) Hashtbl.t;
@@ -347,10 +392,33 @@ let read st s =
     match Isa.vdef s with
     | None -> wrong "an operand is in no register"
     | Some r when r == stack_pointer -> [| number frame |]
-    | Some r -> (
-        match Tbl.find_opt st.registers r with
-        | Some x -> x
-        | None -> wrong "an instruction reads a register nothing wrote")
+    | Some r ->
+        let find r =
+          match Tbl.find_opt st.registers r with
+          | Some x -> x
+          | None -> wrong "an instruction reads a register nothing wrote"
+        in
+        Array.concat (List.map find (st.units r))
+
+(* Writes [x] into the register [r], whose units share its lanes alike. *)
+let write st r x =
+  let units = st.units r in
+  let n = List.length units in
+  let lanes = Array.length x / n in
+  if lanes * n <> Array.length x then
+    wrong "a value of %d lanes is in %d units" (Array.length x) n;
+  List.iteri
+    (fun k unit ->
+      Tbl.replace st.registers unit (Array.sub x (k * lanes) lanes))
+    units
+
+(* A physical register on a line of its own holds, from there, a value of each
+   unit by its slot. *)
+let from_start st r =
+  let value unit = [| number (1000 + (Ops.param_arg_of unit).slot) |] in
+  List.iter
+    (fun unit -> Tbl.replace st.registers unit (value unit))
+    (st.units r)
 
 let load st dtype at =
   match Hashtbl.find_opt st.memory at with
@@ -381,6 +449,8 @@ let rec compute st u name srcs =
     [ Array.init lanes (fun k -> f (List.map (lane k) srcs)) ]
   in
   match (name, srcs) with
+  | "mov", [ _ ] when Isa.units (Isa.rdef u) > 1 ->
+      wrong "a move is of one unit"
   | ("mov" | "copy" | "imm"), [ x ] -> [ x ]
   | "arg", [ slot ] -> [ [| number (argument (int_of slot)) |] ]
   | "lea", [ base; i; size ] ->
@@ -415,7 +485,7 @@ let rec compute st u name srcs =
 let keeps_flags u =
   Isa.is_copy u || Isa.is_label u
   || List.mem (name u)
-       [ "imm"; "arg"; "mov"; "fill"; "spill"; "jge"; "jne"; "jmp" ]
+       [ "imm"; "arg"; "mov"; "fill"; "spill"; "jge"; "jne"; "jz"; "jmp" ]
 
 (* Runs the instruction [u], and is the label it jumps to, if it does. *)
 let step st ~allocated u =
@@ -433,6 +503,9 @@ let step st ~allocated u =
   | "jmp" -> Some (first u)
   | "jge" -> if st.holds then None else Some (first u)
   | "jne" -> if st.holds then Some (first u) else None
+  | "jz" ->
+      let x = int_of (List.nth (values u) 1) in
+      if x = 0 then Some (first u) else None
   | "cmp" ->
       let a, b =
         match values u with
@@ -463,7 +536,6 @@ let step st ~allocated u =
       None
   | _ ->
       let results = compute st u (name u) (values u) in
-      (* A result that no line can read is in no register. *)
       let written =
         List.map
           (fun (d : Isa.defined) -> d.name)
@@ -472,8 +544,9 @@ let step st ~allocated u =
       if allocated then begin
         if Isa.is_over_first (writes u) && Isa.rdef (first u) != Isa.rdef u then
           wrong "%s does not write over its first operand" (name u);
+        let units s = Option.fold (Isa.vdef s) ~none:[] ~some:st.units in
         let is_result s =
-          Option.equal ( == ) (Isa.vdef s) (Some (Isa.rdef u))
+          List.exists (fun r -> List.memq r (units s)) (units u)
         in
         let is_shared =
           match writes u with
@@ -483,16 +556,17 @@ let step st ~allocated u =
         in
         if is_shared then wrong "%s writes over an operand" (name u)
       end;
-      let write r x = Option.iter (fun r -> Tbl.replace st.registers r x) r in
-      List.iter2 write written results;
+      List.iter2 (write st) written results;
       None
 
 let run ?(inputs = []) lines =
+  let units = Units.of_list (isa { general = 1; vector = 1 }) lines in
   let lines = Array.of_list lines in
   let allocated = Array.exists (fun u -> name u = "enter") lines in
   let st =
     {
       inputs;
+      units;
       registers = Tbl.create 64;
       memory = Hashtbl.create 64;
       spilled = Hashtbl.create 16;
@@ -502,13 +576,14 @@ let run ?(inputs = []) lines =
     }
   in
   (* Where each label is, by what it marks. A loop not yet lowered ends with its
-     jump back, and its exit after that. *)
+     jump back, and its exit after that, as a branch's is after its end. *)
   let places = Tbl.create 16 in
   Array.iteri
     (fun i u ->
       if Isa.is_label u then Tbl.replace places (first u) i
-      else if is Op.End u then
-        Tbl.replace places (Isa.label (Ops.nth u 1)) (i + 1))
+      else if is Op.End u then Tbl.replace places (Ops.nth u 1) (i + 1)
+      else if is Op.Endif u then
+        Tbl.replace places (Ops.nth (Ops.nth u 0) 0) (i + 1))
     lines;
   let place mark =
     match Tbl.find_opt places mark with
@@ -521,7 +596,10 @@ let run ?(inputs = []) lines =
       let jump =
         match Ops.op u with
         | Op.Call -> step st ~allocated u
-        | Op.End -> Some (Ops.nth u 1)
+        | Op.End -> Some (trips (Ops.nth u 1))
+        | Op.Buffer when Isa.regs u <> [] ->
+            from_start st u;
+            None
         | _ -> None
       in
       go (Option.fold jump ~none:(i + 1) ~some:place)

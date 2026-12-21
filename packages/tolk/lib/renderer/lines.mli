@@ -130,8 +130,8 @@ type ('operand, 'code) set = {
       (** [back place flags] is the jump to the label of [place] where the count
           that [flags] compares is below its bound. *)
   move : Ops.t -> Ops.t -> Ops.t;
-      (** [move x r] is the instruction that moves [x] whole into the register
-          [r]. *)
+      (** [move x r] is the instruction that moves the unit [x] whole into the
+          unit [r]. *)
 }
 (** The type for what allocation's rules ask of an instruction set. *)
 
@@ -213,6 +213,7 @@ val isa :
   selection:(Ops.t -> ('operand, 'code) selection) ->
   ?allocated:(Ops.t -> (Ops.t * Ops.t list) option) ->
   ?from_memory:(Ops.t -> int -> Ops.t -> Ops.t option) ->
+  files:Isa.file list ->
   assign_spill_slot:(Isa.linear_ctx -> Ops.t -> int) ->
   spill:(int -> Ops.t -> Ops.t) ->
   fill:(int -> Ops.t -> Ops.t) ->
@@ -220,7 +221,7 @@ val isa :
   assemble:(Ops.t list -> string) ->
   ('operand, 'code) set ->
   Isa.t
-(** [isa ~machine ~reads_lanes ~selection ~allocated ~from_memory
+(** [isa ~machine ~reads_lanes ~selection ~allocated ~from_memory ~files
      ~assign_spill_slot ~spill ~fill ~framed ~assemble set] is the instruction
     set of a machine whose kernels have branches ({!Isa.with_branches}):
     - the instructions of a kernel [sink] are those of
@@ -228,9 +229,10 @@ val isa :
     - [set]'s rules make the list ready and allocated ({!before_allocation},
       {!after_allocation}), after [allocated], the set's own rewrite of an
       allocated line where it has one (defaults to none);
-    - [reads_lanes], [from_memory] (defaults to none), [assign_spill_slot],
-      [spill], [fill] and [framed] are {!Isa.t}'s [reads_lanes], [from_memory],
-      [assign_spill_slot], [spill], [fill] and [insert_linearized];
+    - [reads_lanes], [from_memory] (defaults to none), [files],
+      [assign_spill_slot], [spill], [fill] and [framed] are {!Isa.t}'s
+      [reads_lanes], [from_memory], [files], [assign_spill_slot], [spill],
+      [fill] and [insert_linearized];
     - the machine code of the allocated lines is [assemble lines], in an object
       for the ELF machine [machine] ({!Rig_elf.of_code}). *)
 

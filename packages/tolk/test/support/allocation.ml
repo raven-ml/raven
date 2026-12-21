@@ -20,10 +20,29 @@ type move =
   | Spill of int * Ops.t
   | From_memory of source * Ops.t * int
 
+(* Places
+
+   A place is a physical unit or a slot of the frame. It holds the values of a
+   set of registers. A unit of a file that another overflows into is a place for
+   what that one has no room for. *)
+
+let slot r = (Ops.param_arg_of r).slot
+let in_register p = 2 * slot p
+let in_slot s = (2 * s) + 1
+let is_register place = place mod 2 = 0
+
+(* Where a filled value comes from: a place, or an instruction of constants that
+   any line can run again. *)
+type from = Place of int | Made of Ops.t
+
+let from_of = function Slot s -> Place (in_slot s) | Constants x -> Made x
+
+(* The fills of a line are from a place to a unit, and its spills from a unit to
+   a place. *)
 type line = {
   before : Ops.t;
   after : Ops.t;
-  fills : (source * Ops.t) list;
+  fills : (from * Ops.t) list;
   spills : (int * Ops.t) list;
 }
 
@@ -47,29 +66,111 @@ let constants ~is_fixed u =
       Some (Ops.ins ~dtype:(Ops.dtype u) x code rest)
   | _ -> None
 
-let lines_of ~constants move before after =
-  let rec moved which acc = function
-    | [] -> (List.rev acc, [])
-    | u :: rest as after -> (
-        match List.find_map which (move u) with
-        | Some m -> moved which (m :: acc) rest
-        | None -> (List.rev acc, after))
+(* A copy from a file into the one it overflows into, or back: the slots of the
+   first registers of the two files. [unit r] is a physical unit that the unit
+   [r] may be. *)
+let crossing (isa : Isa.t) ~unit u =
+  let file r =
+    List.find_opt (fun (f : Isa.file) -> List.memq r f.registers) isa.files
   in
-  let fills = moved (function Fill (s, r) -> Some (s, r) | _ -> None) [] in
-  let spills = moved (function Spill (s, r) -> Some (s, r) | _ -> None) [] in
-  let rec go acc before after =
-    (* An instruction of constants has no fill, which it would look like. *)
-    let reads u = Option.is_none (constants u) in
-    let before_line = function
-      | u :: _ when reads u -> fills after
-      | _ -> ([], after)
+  let key (f : Isa.file) = slot (List.hd f.registers) in
+  let into (from : Isa.file) (f : Isa.file) =
+    match from.overflow with Into next -> key next = key f | _ -> false
+  in
+  match (operands u, Isa.regs u) with
+  | [ s ], [ d ] when Isa.is_copy u -> (
+      let file x = Option.bind (Option.bind (Isa.vdef x) unit) file in
+      match (file s, file d) with
+      | Some s, Some d when into s d -> Some (`Down (key s, key d))
+      | Some s, Some d when into d s -> Some (`Up (key s, key d))
+      | _ -> None)
+  | _ -> None
+
+let rec while_some f = function
+  | [] -> []
+  | x :: rest -> (
+      match f x with Some y -> y :: while_some f rest | None -> [])
+
+(* The lines of [after] by those of [before] they come of.
+
+   A fill or a spill between two files is a copy, and so is a line of the list
+   that moves a value between them. The spills of a line follow it, each of a
+   unit that it writes or that one of them does. A copy is one if those after
+   it, up to the next line that is none, still hold the list's in their order.
+   The fills of a copy between files go another way than it does. *)
+let lines_of isa ~constants ~unit move before after =
+  let of_list = crossing isa ~unit in
+  let given = crossing isa ~unit:Option.some in
+  let rec holds ways found =
+    match (ways, found) with
+    | [], _ -> true
+    | _, [] -> false
+    | way :: rest, way' :: found ->
+        holds (if way = way' then rest else ways) found
+  in
+  let fill u =
+    let noted = function Fill (s, r) -> Some (from_of s, r) | _ -> None in
+    match (List.find_map noted (move u), given u) with
+    | (Some _ as fill), _ -> fill
+    | None, Some (`Up _) ->
+        let from = Option.get (Isa.vdef (List.hd (operands u))) in
+        Some (Place (in_register from), Isa.rdef u)
+    | _ -> None
+  in
+  let rec fills way = function
+    | u :: rest as after when way = None || given u <> way -> (
+        match fill u with
+        | Some fill ->
+            let found, after = fills way rest in
+            (fill :: found, after)
+        | None -> ([], after))
+    | after -> ([], after)
+  in
+  let is_move u = move u <> [] || given u <> None in
+  let spill ~before ~rest u =
+    let noted = function Spill (s, r) -> Some (in_slot s, r) | _ -> None in
+    let is_extra () =
+      let moves = while_some (fun u -> if is_move u then Some u else None) in
+      holds (while_some of_list before) (List.filter_map given (moves rest))
     in
-    match (before, before_line before) with
-    | [], ([], []) -> List.rev acc
-    | u :: before, (fills, u' :: after) ->
-        let spills, after = spills after in
-        go ({ before = u; after = u'; fills; spills } :: acc) before after
-    | _ -> broken "allocation added or dropped a line"
+    match (List.find_map noted (move u), given u) with
+    | (Some _ as spill), _ -> spill
+    | None, Some (`Down _) when is_extra () ->
+        Some (in_register (Isa.rdef u), Isa.rdef (List.hd (operands u)))
+    | _ -> None
+  in
+  let rec spills ~before written after =
+    match after with
+    | u :: rest -> (
+        match spill ~before ~rest u with
+        | Some (place, p) when List.mem (in_register p) written ->
+            let written = List.filter (( <> ) (in_register p)) written in
+            let found, after = spills ~before (place :: written) rest in
+            ((place, p) :: found, after)
+        | _ -> ([], after))
+    | [] -> ([], [])
+  in
+  let written u =
+    let units r =
+      List.init (Isa.units r) (fun k -> in_register (Isa.part r k))
+    in
+    List.concat_map units (Isa.regs u)
+  in
+  let rec go acc before after =
+    match before with
+    | [] when after = [] -> List.rev acc
+    | [] -> broken "allocation added or dropped a line"
+    | u :: before -> (
+        (* An instruction of constants has no fill, which it would look like. *)
+        let fills, after =
+          if Option.is_some (constants u) then ([], after)
+          else fills (of_list u) after
+        in
+        match after with
+        | [] -> broken "allocation added or dropped a line"
+        | u' :: after ->
+            let spills, after = spills ~before (written u') after in
+            go ({ before = u; after = u'; fills; spills } :: acc) before after)
   in
   Array.of_list (go [] before after)
 
@@ -93,15 +194,27 @@ let blocks lines =
   in
   upto 0 (Array.length lines - 1)
 
-(* The registers a line writes, each with its choices. One that no line can read
-   goes by what defines it. *)
-let written (isa : Isa.t) u =
-  let named k (d : Isa.defined) =
-    let unread = Ops.after u [ Ops.int k ] in
-    (Option.value d.name ~default:unread, d.choices)
-  in
-  if is_call u || Ops.is Op.Buffer u then List.mapi named (Isa.defined isa u)
+(* The registers a line writes, each with its choices. *)
+let stated (isa : Isa.t) u =
+  let named (d : Isa.defined) = (d.name, d.choices) in
+  if is_call u || Ops.is Op.Buffer u then List.map named (Isa.defined isa u)
   else []
+
+(* A unit a line writes: the units it may be, which register of the line it is
+   of, its place in that register, and whether that register is of one unit. *)
+type def = { r : Ops.t; cs : Ops.t list; k : int; alone : bool }
+
+let written_units isa units u =
+  let of_register k (r, choices) =
+    let first = Units.offset r and units = units r in
+    let alone = match choices with c :: _ -> Isa.units c = 1 | [] -> true in
+    let unit j r =
+      let cs = List.map (fun c -> Isa.reg (slot c + first + j)) choices in
+      { r; cs; k; alone }
+    in
+    List.mapi unit units
+  in
+  List.concat (List.mapi of_register (stated isa u))
 
 let is_merged l = Isa.is_copy l.before && Ops.is Op.Noop l.after
 let is_gone l = is_call l.before && Ops.is Op.Noop l.after
@@ -126,51 +239,62 @@ let compare_of u =
       Some c
   | _ -> None
 
-let slot r = (Ops.param_arg_of r).slot
-
 (* A register's number in messages. *)
 let name r =
   if Ops.is Op.Param r || Ops.is Op.Buffer r then slot r else Ops.hash r
 
 (* Registers
 
-   Those merged are one, named by one number. *)
+   A register here is a unit. Those merged are one, named by one number, and may
+   take the units that each may. *)
 
 let same_choices = List.equal ( == )
 
-let registers_of written lines =
+let registers_of written units lines =
   let one_with = Tbl.create 16 and choices = Tbl.create 64 in
+  let allowed = Tbl.create 16 in
   let rec root r =
     match Tbl.find_opt one_with r with Some r -> root r | None -> r
   in
-  let state (r, cs) =
+  let state { r; cs; _ } =
     match Tbl.find_opt choices r with
     | Some cs' when not (same_choices cs cs') ->
         broken "r%d is given two lists of choices" (name r)
     | _ -> Tbl.replace choices r cs
   in
   Array.iter (fun l -> List.iter state (written l.before)) lines;
+  let allowed_of r =
+    match Tbl.find_opt allowed r with
+    | Some cs -> cs
+    | None -> Tbl.find choices r
+  in
   let merge l =
     if is_merged l then
-      let s = Option.get (Isa.vdef (List.hd (operands l.before)))
-      and d, cs = List.hd (written l.before) in
-      if not (same_choices cs (Tbl.find choices s)) then
+      let s =
+        match units (Option.get (Isa.vdef (List.hd (operands l.before)))) with
+        | [ s ] -> s
+        | _ -> broken "a copy of several units became one"
+      and d = (List.hd (written l.before)).r in
+      let s = root s and d = root d in
+      let both =
+        List.filter (Fun.flip List.memq (allowed_of d)) (allowed_of s)
+      in
+      if both = [] then
         broken "r%d and r%d are one and may not take the same" (name s) (name d)
-      else if root s != root d then Tbl.replace one_with (root d) (root s)
+      else if s != d then begin
+        Tbl.replace one_with d s;
+        Tbl.replace allowed s both
+      end
   in
   Array.iter merge lines;
-  (choices, root)
+  (choices, root, fun r -> allowed_of (root r))
 
-(* What places hold
-
-   A place is a physical register or a slot of the frame. It holds the values of
-   a set of registers. *)
-
-let in_register p = 2 * slot p
-let in_slot s = (2 * s) + 1
+(* What places hold *)
 
 let at held place =
   Option.value (Places.find_opt place held) ~default:Ints.empty
+
+let at_register held p = at held (in_register p)
 
 let meet =
   let both _ a b =
@@ -185,12 +309,16 @@ let meet =
 (* What each register holds, if every line that writes it writes the value of
    one instruction of constants: that instruction, or copies of a register that
    holds the same. *)
-let computed ~constants written lines =
+let computed ~constants written units lines =
   let held = Tbl.create 64 in
-  let write u (r, _) =
+  let write u { r; alone; _ } =
     let x =
       match operands u with
-      | [ s ] when Isa.is_copy u -> Tbl.find_opt held (Option.get (Isa.vdef s))
+      | _ when not alone -> Some None
+      | [ s ] when Isa.is_copy u -> (
+          match units (Option.get (Isa.vdef s)) with
+          | [ s ] -> Tbl.find_opt held s
+          | _ -> Some None)
       | _ -> Some (constants u)
     in
     match (x, Tbl.find_opt held r) with
@@ -211,18 +339,23 @@ let computed ~constants written lines =
   held
 
 let check (isa : Isa.t) ~move before after =
-  let written = written isa in
+  let units = Units.of_list isa before in
+  let written = written_units isa units in
   let given = Tbl.create 32 in
-  let give u =
-    if Ops.is Op.Buffer u then Tbl.replace given u ();
-    let choose (_, choices) =
-      List.iter (fun c -> Tbl.replace given c ()) choices
-    in
-    List.iter choose (written u)
+  let of_physical r = List.init (Isa.units r) (Isa.part r) in
+  let give r = List.iter (fun p -> Tbl.replace given p ()) (of_physical r) in
+  let give_line u =
+    if Ops.is Op.Buffer u then
+      if slot u >= 0 then give u else Tbl.replace given u ();
+    List.iter (fun (_, choices) -> List.iter give choices) (stated isa u)
   in
-  List.iter give before;
-  let constants = constants ~is_fixed:(fun r -> not (Tbl.mem given r)) in
-  let computed = computed ~constants written before in
+  List.iter give_line before;
+  let is_fixed r =
+    let units = if slot r >= 0 then of_physical r else [ r ] in
+    not (List.exists (Tbl.mem given) units)
+  in
+  let constants = constants ~is_fixed in
+  let computed = computed ~constants written units before in
   let made = Tbl.create 16 in
   Tbl.iter (fun r x -> Option.iter (fun x -> Tbl.push made x r) x) computed;
   let move u =
@@ -230,7 +363,13 @@ let check (isa : Isa.t) ~move before after =
     | [], Some x when Tbl.mem made x -> [ Fill (Constants x, Isa.rdef u) ]
     | moves, _ -> moves
   in
-  let lines = lines_of ~constants move before after in
+  let first_choice = Tbl.create 64 in
+  let note_choice { r; cs; _ } =
+    match cs with c :: _ -> Tbl.replace first_choice r c | [] -> ()
+  in
+  List.iter (fun u -> List.iter note_choice (written u)) before;
+  let unit r = Tbl.find_opt first_choice (List.hd (units r)) in
+  let lines = lines_of isa ~constants ~unit move before after in
   let blocks = blocks lines in
   let left_by =
     let branches = Tbl.create 8 in
@@ -242,7 +381,7 @@ let check (isa : Isa.t) ~move before after =
     Array.iter place lines;
     left_by ~branch_of:(Tbl.find_opt branches)
   in
-  let choices, root = registers_of written lines in
+  let choices, root, allowed = registers_of written units lines in
   let numbers = Tbl.create 64 and registers = Hashtbl.create 64 in
   let number r =
     match Tbl.find_opt numbers r with
@@ -254,11 +393,49 @@ let check (isa : Isa.t) ~move before after =
         n
   in
   let one r = number (root r) in
-  (* A physical register that no line writes is outside the allocation. *)
-  let read u =
-    let is_allocated r = Tbl.mem choices r || not (Ops.is Op.Buffer r) in
-    List.filter is_allocated (List.filter_map Isa.vdef (operands u))
+  (* The run that each register is in: the units it may be, and its registers,
+     each with its place. Two runs that have a register in common are one, as
+     the shorter is then a part of the longer. Each unit of a physical run goes
+     by itself, where it must. *)
+  let runs = Hashtbl.create 64 in
+  let state_run (r, choices) =
+    let whole =
+      Option.fold (Isa.part_of r) ~none:r ~some:(fun (r, _, _) -> r)
+    in
+    let members = List.mapi (fun at u -> (one u, at)) (units whole) in
+    let choices =
+      match members with
+      | [ _ ] -> List.map (fun c -> [ c ]) (allowed whole)
+      | _ -> List.map of_physical choices
+    in
+    let length (choices, _) = List.length (List.hd choices) in
+    let unite run (n, _) =
+      match Hashtbl.find_opt runs n with
+      | None -> run
+      | Some run' ->
+          let long, short =
+            if length run' > length run then (run', run) else (run, run')
+          in
+          let along = List.assoc n (snd long) - List.assoc n (snd short) in
+          let moved = List.map (fun (n, at) -> (n, at + along)) (snd short) in
+          (fst long, List.sort_uniq Stdlib.compare (snd long @ moved))
+    in
+    let run = List.fold_left unite (choices, members) members in
+    List.iter (fun (n, _) -> Hashtbl.replace runs n run) (snd run)
   in
+  let state_runs (r, choices) =
+    if Ops.is Op.Buffer r then
+      List.iter (fun p -> state_run (p, [ p ])) (of_physical r)
+    else state_run (r, choices)
+  in
+  List.iter (fun u -> List.iter state_runs (stated isa u)) before;
+  (* A physical register that no line writes is outside the allocation. *)
+  let is_allocated r = Tbl.mem choices r || not (Ops.is Op.Buffer r) in
+  let held_in s = Option.fold (Isa.vdef s) ~none:[] ~some:units in
+  let read u =
+    List.filter is_allocated (List.concat_map held_in (operands u))
+  in
+  let defined u = List.map (fun d -> d.r) (written u) in
 
   (* The registers that hold a value still to be read before each line and after
      it. *)
@@ -275,7 +452,7 @@ let check (isa : Isa.t) ~move before after =
         live_after.(i) <- live;
         if not (is_merged l) then
           live_before.(i) <-
-            Ints.diff live (ones (List.map fst (written l.before)))
+            Ints.diff live (ones (defined l.before))
             |> Ints.union (ones (read l.before))
         else live_before.(i) <- live;
         live_before.(i)
@@ -292,48 +469,88 @@ let check (isa : Isa.t) ~move before after =
   in
   ignore (List.fold_right (flow (Tbl.create 8)) blocks Ints.empty);
 
-  (* The physical register each register is in, and whose each slot is. A value
-     still to be read is evicted only where each register that could be taken
-     holds one. *)
+  (* The physical unit each register is in, and whose each place it is stored in
+     is. A value still to be read is evicted only where each register that could
+     be taken holds one. *)
   let homes = Hashtbl.create 64 and owners = Hashtbl.create 16 in
   let in_home p n = Hashtbl.find_opt homes n = Some p in
+  (* The units that the run of the register [n] leaves where it is placed with
+     [n] in [p]. *)
+  let left_behind (n, p) =
+    let run = snd (Hashtbl.find runs n) in
+    let first = slot p - List.assoc n run in
+    let left (n', at) =
+      match Hashtbl.find_opt homes n' with
+      | Some p' when slot p' <> first + at -> Some p'
+      | _ -> None
+    in
+    List.filter_map left run
+  in
+  let clear ps =
+    let keep _ p = if List.memq p ps then None else Some p in
+    Hashtbl.filter_map_inplace keep homes
+  in
   let settle_in ?n p =
-    Hashtbl.filter_map_inplace
-      (fun _ p' -> if p' == p then None else Some p')
-      homes;
+    Option.iter (fun n -> clear (left_behind (n, p))) n;
+    clear [ p ];
     Option.iter (fun n -> Hashtbl.replace homes n p) n
   in
   (* A loop is left with what each way out of it [held]. One that may run no
      trip leaves in its place only what was [there] when it started: another
      register may have held the same value by a copy. *)
+  let holds held p n =
+    let is_one n' = one (Hashtbl.find registers n') = n in
+    Ints.exists is_one (at_register held p)
+  in
   let leave_loop ~there held =
-    let is_left n p =
-      let is_one n' = one (Hashtbl.find registers n') = n in
-      Ints.exists is_one (at held (in_register p))
-    in
-    let keep n p = if there n p && is_left n p then Some p else None in
+    let keep n p = if there n p && holds held p n then Some p else None in
     Hashtbl.filter_map_inplace keep homes
   in
   let is_made n =
     Option.is_some (Tbl.find computed (Hashtbl.find registers n))
   in
-  let judge_eviction i what ?n p ~live ~held choices =
+  (* Placing [placed], registers of one run and the units they are given, evicts
+     a value only where each place that the run could take holds one too. Where
+     it was in registers and stays there it could take no other, nor one that
+     has a unit in [shut]. *)
+  let judge_eviction i what (choices, run) placed ~live ~held ~shut =
+    let first (n, p) = slot p - List.assoc n run in
     let holds_value p =
-      Ints.exists (fun n' -> Some n' <> n && in_home p n') live
+      let is_there n = (not (List.mem_assoc n run)) && in_home p n in
+      Ints.exists is_there live
     in
     (* A register made of constants has no home: which of those that hold one
        value a line makes, its instruction does not say. *)
     let holds_made p =
-      let is_held n' = is_made n' && Ints.mem n' (at held (in_register p)) in
+      let is_held n = is_made n && Ints.mem n (at_register held p) in
       Ints.exists is_held live
     in
-    if holds_value p then
-      List.iter
-        (fun c ->
-          if not (holds_value c || holds_made c) then
+    (* A register of another file can store a value spilled into it. *)
+    let holds_stored p =
+      match Hashtbl.find_opt owners (in_register p) with
+      | Some (n, _) ->
+          (not (List.mem_assoc n run)) && Ints.mem n live && holds held p n
+      | None -> false
+    in
+    let is_held p = holds_value p || holds_made p || holds_stored p in
+    let stays =
+      let is_there (n, _) =
+        match Hashtbl.find_opt homes n with
+        | Some p -> Ints.mem n live && first (n, p) = first (List.hd placed)
+        | None -> false
+      in
+      List.exists is_there run
+    in
+    let is_free = List.for_all (fun p -> not (is_held p || List.memq p shut)) in
+    match List.find_opt (fun (_, p) -> holds_value p) placed with
+    | Some (_, p) when not stays -> (
+        match List.find_opt is_free choices with
+        | Some c ->
             broken "line %d: a %s evicts what register %d holds, and %d is free"
-              i what (slot p) (slot c))
-        choices
+              i what (slot p)
+              (slot (List.hd c))
+        | None -> ())
+    | _ -> ()
   in
 
   let exits = Tbl.create 8 in
@@ -342,8 +559,8 @@ let check (isa : Isa.t) ~move before after =
   (* A copy between two registers that are one writes nothing: where its source
      was, its result is. *)
   let merged u held =
-    match (read u, written u) with
-    | [ s ], [ (d, _) ] ->
+    match (read u, defined u) with
+    | [ s ], [ d ] ->
         let s = number s and d = number d in
         let name ns =
           if Ints.mem s ns then Ints.add d ns else Ints.remove d ns
@@ -356,7 +573,7 @@ let check (isa : Isa.t) ~move before after =
      start. *)
   let is_own = Ops.is Op.Buffer in
   let check_own given l =
-    let defs = List.map fst (written l.after) in
+    let defs = defined l.after in
     let given = List.rev_append (List.map snd l.fills) given in
     if is_own l.before && List.exists (fun p -> List.memq p given) defs then
       broken "register %d is written before its own line" (slot l.after);
@@ -366,21 +583,36 @@ let check (isa : Isa.t) ~move before after =
 
   let allocated ~judge held i ~ends_loop =
     let { before = u; after = u'; fills; spills } = lines.(i) in
-    let pair s s' = Option.map (fun r -> (r, Isa.rdef s')) (Isa.vdef s) in
+    let pair s s' =
+      match held_in s with
+      | [] -> []
+      | rs ->
+          let ps = units (Isa.rdef s') in
+          if List.compare_lengths rs ps <> 0 then
+            broken "line %d reads %d units for a register of %d" i
+              (List.length ps) (List.length rs);
+          List.combine rs ps
+    in
     let is_allocated (r, _) = List.memq r (read u) in
     let defs =
-      List.map2 (fun (r, cs) (p, _) -> (r, cs, p)) (written u) (written u')
+      let ws = written u and ps = defined u' in
+      if List.compare_lengths ws ps <> 0 then
+        broken "line %d writes %d units for registers of %d" i (List.length ps)
+          (List.length ws);
+      List.combine ws ps
     in
     let found held = function
-      | Slot s -> at held (in_slot s)
-      | Constants x -> Ints.of_list (List.map number (Tbl.listed made x))
+      | Place place -> at held place
+      | Made x -> Ints.of_list (List.map number (Tbl.listed made x))
     in
     let place held (s, p) = Places.add (in_register p) (found held s) held in
-    let is_held held (r, p) = Ints.mem (number r) (at held (in_register p)) in
+    let is_held held (r, p) = Ints.mem (number r) (at_register held p) in
 
     (* The registers the instruction reads, and the operand it reads from memory
        instead, which its form on registers tells. *)
     let reading (on_registers, stored) =
+      if Isa.code on_registers <> Isa.code u then
+        broken "line %d is another instruction" i;
       let in_registers srcs =
         let is_stored k = Option.map snd stored = Some k in
         List.filteri (fun k _ -> not (is_stored k)) srcs
@@ -388,10 +620,10 @@ let check (isa : Isa.t) ~move before after =
       List.map2 pair
         (in_registers (operands u))
         (in_registers (operands on_registers))
-      |> List.filter_map Fun.id |> List.filter is_allocated
+      |> List.concat |> List.filter is_allocated
     in
     let form = function
-      | From_memory (s, u', k) -> Some (u', Some (s, k))
+      | From_memory (s, u', k) -> Some (u', Some (from_of s, k))
       | Fill _ | Spill _ -> None
     in
     let forms =
@@ -407,27 +639,40 @@ let check (isa : Isa.t) ~move before after =
     in
     let reads = reading form and stored = snd form in
 
-    (* Fills. Those that end a loop restore what it started with. *)
-    let fill (held, filled) (s, p) =
-      let n, choices =
+    (* Fills. Those that end a loop restore what it started with. One into
+       another file's register puts it on its way back. *)
+    let filled = List.map snd fills and read = List.map snd reads in
+    let fill held (s, p) =
+      (* One made of constants is of no register in particular. *)
+      let n, choices, run =
         match s with
-        | Constants x ->
+        | Made x ->
             let each = List.map (Tbl.find choices) (Tbl.listed made x) in
             let in_each c = List.for_all (List.memq c) each in
-            (None, List.filter in_each (List.hd each))
-        | Slot s -> (
-            match Hashtbl.find_opt owners s with
-            | Some (n, r) -> (Some n, Tbl.find choices r)
-            | None -> broken "line %d: a fill reads a slot no line spills to" i)
+            let choices = List.filter in_each (List.hd each) in
+            (None, choices, (List.map (fun c -> [ c ]) choices, [ (-1, 0) ]))
+        | Place place -> (
+            match Hashtbl.find_opt owners place with
+            | Some (n, r) ->
+                Hashtbl.replace owners (in_register p) (n, r);
+                (Some n, Tbl.find choices r, Hashtbl.find runs n)
+            | None -> broken "line %d: a fill reads a place no line spills to" i
+            )
       in
-      let reading = List.map snd reads in
-      if judge && not ends_loop then
-        judge_eviction i "fill" ?n p ~live:live_before.(i) ~held
-          (without (filled @ reading) choices);
-      if judge then settle_in ?n p;
-      (place held (s, p), p :: filled)
+      if judge then
+        if not (List.memq p choices) then
+          (* the value stays where it is in its own file *)
+          settle_in p
+        else begin
+          if not ends_loop then
+            judge_eviction i "fill" run
+              [ (Option.value n ~default:(-1), p) ]
+              ~live:live_before.(i) ~held ~shut:(filled @ read);
+          settle_in ?n p
+        end;
+      place held (s, p)
     in
-    let held, _ = List.fold_left fill (held, []) fills in
+    let held = List.fold_left fill held fills in
 
     (* Operands *)
     let check_held (r, p) =
@@ -438,61 +683,110 @@ let check (isa : Isa.t) ~move before after =
     List.iter check_held reads;
     let is_in_memory (s, k) =
       let r = Option.get (Isa.vdef (List.nth (operands u) k)) in
-      if not (Ints.mem (number r) (found held s)) then
-        broken "line %d reads memory for r%d, which is not there" i (name r)
+      if
+        not
+          (List.for_all (fun r -> Ints.mem (number r) (found held s)) (units r))
+      then broken "line %d reads memory for r%d, which is not there" i (name r)
     in
     Option.iter is_in_memory stored;
     Option.iter (fun range -> Tbl.push exits range held) (left_by u);
 
     (* Definitions *)
-    let real = List.map (fun (_, _, p) -> p) defs in
     let avoided =
-      match (isa.writes u, List.map Isa.vdef (operands u')) with
-      | Over_first, first :: rest ->
-          without (Option.to_list first) (List.filter_map Fun.id rest)
-      | Over_first_alone, _ :: read | Apart, read -> List.filter_map Fun.id read
+      let units s = Option.fold (Isa.vdef s) ~none:[] ~some:units in
+      match (isa.writes u, List.map units (operands u')) with
+      | Over_first, first :: rest -> without first (List.concat rest)
+      | Over_first_alone, _ :: rest -> List.concat rest
+      | Apart, read -> List.concat read
       | _ -> []
     in
-    let define k (r, cs, p) =
-      let taken = List.filteri (fun k' _ -> k' <> k) real in
-      let others = if k = 0 then avoided else [] in
-      if not (List.memq p cs) then
-        broken "line %d gives r%d register %d, not of its choices" i (name r)
+    let judge_results () =
+      let given (d, p) = (one d.r, p) in
+      (* What the results' own registers held is gone. Which of them leaves the
+         units it was in before another is placed is not known: those are judged
+         neither evicted nor free. *)
+      List.iter (fun (d, _) -> Hashtbl.remove homes (one d.r)) defs;
+      let left = List.concat_map (fun d -> left_behind (given d)) defs in
+      clear left;
+      let judge k =
+        let mine, others = List.partition (fun (d, _) -> d.k = k) defs in
+        let run = Hashtbl.find runs (one (fst (List.hd mine)).r) in
+        let is_first (d, _) = d.k = 0 && List.mem_assoc (one d.r) (snd run) in
+        let avoided = if List.exists is_first defs then avoided else [] in
+        judge_eviction i "definition" run (List.map given mine)
+          ~live:live_after.(i) ~held
+          ~shut:(List.map snd others @ avoided @ left)
+      in
+      let is_virtual (d, _) = not (Ops.is Op.Buffer d.r) in
+      List.filter is_virtual defs
+      |> List.map (fun (d, _) -> d.k)
+      |> List.sort_uniq Int.compare |> List.iter judge;
+      List.iter (fun (d, p) -> settle_in ~n:(one d.r) p) defs
+    in
+    let define (d, p) =
+      let taken =
+        List.filter_map (fun (d', p) -> if d' == d then None else Some p) defs
+      in
+      let others = if d.k = 0 then avoided else [] in
+      if not (List.memq p (allowed d.r)) then
+        broken "line %d gives r%d register %d, not of its choices" i (name d.r)
           (slot p);
       if List.memq p taken then broken "line %d writes a register twice" i;
       if List.memq p others then
-        broken "line %d writes over an operand before it reads it" i;
-      if judge then begin
-        judge_eviction i "definition" ~n:(one r) p ~live:live_after.(i) ~held
-          (without (taken @ others) cs);
-        settle_in ~n:(one r) p
-      end
+        broken "line %d writes over an operand before it reads it" i
     in
-    (* what the results' own registers held is gone *)
-    if judge then List.iter (fun (r, _, _) -> Hashtbl.remove homes (one r)) defs;
-    List.iteri define defs;
+    List.iter define defs;
+    if judge then judge_results ();
     let value held s = Ints.mem (number s) held in
-    let name held (r, _, p) =
+    let name held (d, p) =
+      let n = number d.r in
       let copied =
         match reads with
-        | [ (s, p') ] when Isa.is_copy u && value (at held (in_register p')) s
-          ->
-            (* a copy's result is its source's value, wherever it is *)
-            at held (in_register p')
-        | _ -> Ints.empty
+        | [ (s, p') ] when Isa.is_copy u && value (at_register held p') s ->
+            Some (number s)
+        | _ -> None
       in
-      let held = Places.map (Ints.remove (number r)) held in
-      Places.add (in_register p) (Ints.add (number r) copied) held
+      (* a copy's result is its source's value, wherever that is *)
+      let renamed ns =
+        if Option.fold copied ~none:false ~some:(Fun.flip Ints.mem ns) then
+          Ints.add n ns
+        else Ints.remove n ns
+      in
+      let result =
+        match reads with
+        | [ (_, p') ] when Option.is_some copied ->
+            Ints.add n (at_register held p')
+        | _ -> Ints.singleton n
+      in
+      Places.add (in_register p) result (Places.map renamed held)
     in
     let held = List.fold_left name held defs in
-    let spill held (s, p) =
-      let is_spilled (_, _, p') = p' == p in
-      (match List.find_opt is_spilled defs with
-      | Some (r, _, _) -> Hashtbl.replace owners s (one r, r)
-      | None -> broken "line %d spills a register it does not write" i);
-      Places.add (in_slot s) (at held (in_register p)) held
+    (* A spill stores what the line writes, or what an earlier spill of the line
+       put in another file's register. *)
+    let spill (held, stored) (place, p) =
+      let owner =
+        match List.find_opt (fun (_, p') -> p' == p) defs with
+        | _ when List.mem (in_register p) stored ->
+            Hashtbl.find owners (in_register p)
+        | Some (d, _) -> (one d.r, d.r)
+        | None -> broken "line %d spills a register it does not write" i
+      in
+      Hashtbl.replace owners place owner;
+      (* one into another file's register evicts what was there *)
+      if judge && is_register place then
+        Hashtbl.filter_map_inplace
+          (fun _ p' -> if in_register p' = place then None else Some p')
+          homes;
+      (Places.add place (at_register held p) held, place :: stored)
     in
-    List.fold_left spill held spills
+    fst (List.fold_left spill (held, []) spills)
+  in
+
+  (* What is made of constants alone may run elsewhere. *)
+  let gone held i =
+    if Option.is_none (constants lines.(i).before) then
+      broken "line %d is gone" i;
+    held
   in
 
   let ends_in_a_jump body =
@@ -505,14 +799,17 @@ let check (isa : Isa.t) ~move before after =
     | Line i :: rest ->
         let held =
           if is_merged lines.(i) then merged lines.(i).before held
-          else if is_gone lines.(i) then held
+          else if is_gone lines.(i) then gone held i
           else allocated ~judge held i ~ends_loop:(in_loop && rest = [])
         in
         trip ~in_loop ~judge held rest
     | Loop (range, body) :: rest ->
-        (* every trip starts with what the first does and each leaves *)
+        (* A branch is left before it starts, a loop in it. Every trip starts
+           with what the first does and each leaves. *)
+        let left_before = Tbl.listed exits range in
         let rec settle ~judge start =
           Tbl.remove exits range;
+          List.iter (Tbl.push exits range) left_before;
           let left = trip ~in_loop:true ~judge start body in
           let start' = if is_branch range then start else meet start left in
           if Places.equal Ints.equal start start' then left
@@ -528,6 +825,7 @@ let check (isa : Isa.t) ~move before after =
               let outs = if ends_in_a_jump body then outs else left :: outs in
               List.fold_left meet out outs
         in
+        Tbl.remove exits range;
         let there n p =
           ends_in_a_jump body || Hashtbl.find_opt homes_before n = Some p
         in
@@ -536,12 +834,10 @@ let check (isa : Isa.t) ~move before after =
   in
   ignore (trip ~judge:true Places.empty blocks);
 
-  (* Only fills, copies and the start of a branch stand between a compare and
-     its reader. *)
+  (* Only fills and copies stand between a compare and its reader. *)
   let rec check_flags ~of_ = function
     | u :: _ when u == of_ -> ()
-    | u :: above
-      when Isa.is_copy u || Ops.is Op.Noop u || is_branch u || move u <> [] ->
+    | u :: above when Isa.is_copy u || Ops.is Op.Noop u || move u <> [] ->
         check_flags ~of_ above
     | _ -> broken "a line reads the flags of a compare that is not before it"
   in

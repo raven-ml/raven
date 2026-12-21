@@ -83,6 +83,31 @@ let dropped name ~sub =
 let insert u is_one =
   List.concat_map (fun u' -> if is_one u' then [ u; u' ] else [ u' ])
 
+(* A machine of eight units, [names] of the registers of a list on it, and the
+   registers they are given. *)
+let eight = machine 8
+let units = Toy.general eight
+let pairs = Toy.aligned 2 units
+let name ?(among = units) k = Isa.vreg (-1 - k) Dtype.Int32 among
+
+let ins ?lanes ?dtype reg name u srcs =
+  Toy.ins ?lanes ?dtype ~regs:[ reg ] u name srcs
+
+let set reg k = Ops.ins ~regs:[ reg ] (i32 k) "imm" []
+let store u = Ops.ins ~dtype:Void u "use" []
+let on_eight = Allocation.check (Toy.isa eight) ~move
+let fill k r = (Toy.isa eight).fill k (Isa.reg r)
+let spill k r = (Toy.isa eight).spill k (Isa.reg r)
+
+let broken_on_eight ~sub before after =
+  raises_match
+    (function
+      | Allocation.Broken s ->
+          contains ~sub s;
+          true
+      | _ -> false)
+    (fun () -> on_eight before after)
+
 let () =
   exit
     (run "Allocation"
@@ -93,6 +118,10 @@ let () =
                (List.length (List.filter (is_named "spill") after));
              check before after);
          dropped "fill" ~sub:"which is not there";
+         test "a line that is gone is found" (fun () ->
+             let before = [ set (name 0) 3; store (name 0) ] in
+             let after = [ set (Isa.reg 0) 3; Ops.v Op.Noop ] in
+             broken_on_eight ~sub:"line 1 is gone" before after);
          test "an eviction where a register is free is found" (fun () ->
              let before, _ = allocated 12 and _, after = allocated 4 in
              broken ~sub:"is free" before after);
@@ -141,6 +170,69 @@ let () =
              raises_match
                (function Allocation.Broken _ -> true | _ -> false)
                (fun () -> Allocation.check isa ~move:wrong before after));
+         test "a run over its first operand is found over another" (fun () ->
+             let lines ~a ~b ~r =
+               let a = set a 3 and b = set b 4 in
+               let r = ins ~lanes:2 r "SUB" a [ b ] in
+               [ a; b; r; store r ]
+             in
+             let before =
+               lines ~a:(name ~among:pairs 0) ~b:(name ~among:pairs 1)
+                 ~r:(name ~among:pairs 2)
+             in
+             let after r =
+               lines ~a:(Isa.reg ~units:2 0) ~b:(Isa.reg ~units:2 2)
+                 ~r:(Isa.reg ~units:2 r)
+             in
+             on_eight before (after 0);
+             on_eight before (after 4);
+             broken_on_eight ~sub:"writes over an operand" before (after 2));
+         test "a unit is read of a physical run that a line writes" (fun () ->
+             let lines k =
+               let pair = Isa.reg ~units:2 4 in
+               let x = set pair 3 in
+               [ x; store (Isa.part x k) ]
+             in
+             on_eight (lines 1) (lines 1);
+             broken_on_eight ~sub:"which is not there" (lines 1) (lines 0));
+         test "a run evicted where another is free is found" (fun () ->
+             let lines ~a ~b =
+               let a = set a 3 in
+               let b = set b 4 in
+               (a, b)
+             in
+             let a, b =
+               lines ~a:(name ~among:pairs 0) ~b:(name ~among:pairs 1)
+             in
+             let before = [ a; b; store b; store a ] in
+             let after r =
+               let a, b =
+                 lines ~a:(Isa.reg ~units:2 0) ~b:(Isa.reg ~units:2 r)
+               in
+               let kept = [ a; spill 0 0; spill 1 1; b; store b ] in
+               kept @ [ fill 0 0; fill 1 1; store (Isa.reg ~units:2 0) ]
+             in
+             let a', b' =
+               lines ~a:(Isa.reg ~units:2 0) ~b:(Isa.reg ~units:2 2)
+             in
+             on_eight before [ a'; b'; store b'; store a' ];
+             broken_on_eight ~sub:"is free" before (after 0));
+         test "a register that a skipped branch leaves elsewhere is found"
+           (fun () ->
+             (* [x] is written before the branch and in it. *)
+             let lines before after =
+               let c = set (Isa.reg 7) 1 and x = set before 3 in
+               let place = Ops.v Op.Noop in
+               let jump = Ops.ins ~dtype:Void place "jz" [ c ] in
+               let branch = Ops.v Op.If ~src:[ place ] in
+               let x' = set after 4 in
+               [ c; x; jump; branch; x'; Ops.v Op.Endif ~src:[ branch ] ]
+               @ [ store after ]
+             in
+             let before = lines (name 0) (name 0) in
+             on_eight before (lines (Isa.reg 1) (Isa.reg 1));
+             broken_on_eight ~sub:"which is not there" before
+               (lines (Isa.reg 1) (Isa.reg 2)));
          test "a register that is none of the choices is found" (fun () ->
              let before, _ = allocated 4 and _, after = allocated 12 in
              broken ~sub:"not of its choices" before after);

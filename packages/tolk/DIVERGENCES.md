@@ -12450,6 +12450,31 @@ follows it, a shrink of several axes included, which neither proves per axis.
   Nvidia's launches; that of Nvidia's times, which settles NVRTC's own kernels
   again and compares what they compute.
 
+## D682. A register is a run of units, in one of several files
+
+- **tinygrad:** `codegen/late/regalloc.py` `LinearScanRegallocContext`, whose
+  registers are whole, of one file, and spill to the stack.
+- **tolk:** `Regalloc.allocate`; `Isa.reg`, `Isa.part`, `Isa.result`,
+  `Isa.join`, `Isa.listed` and `Isa.t`'s `files`.
+- **Differs:** a register may be several units in a row, which are read,
+  written and stored one by one; where one goes fixes the others. A run starts
+  at a multiple of the power of two that holds it. A join is a copy of several
+  operands, and what computes one writes it in its unit where it can take that
+  unit's places and leaves enough to the other registers of any line. Each file
+  is allocated in turn and overflows into the frame, into a register of a later
+  file, or nowhere, which refuses a list that needs more. What ways out of a
+  loop or a branch would leave in two places leaves its register instead, so a
+  branch may write a register that was written before it. x86-64, arm64 and
+  riscv64 have one file, which overflows into the frame.
+- **Reason:** (b): `Rune.jit` on a GPU without its vendor's compiler, as for
+  D680 and D720. A number of 64 bits takes two of its registers in a row, and
+  its predicates and scalars cannot be stored in memory.
+- **Pinned by:** the Regalloc suite, `runs` and `lists of runs`, whose lists
+  have runs of one to four units, physical runs on lines of their own, loops,
+  branches that write what is read after them, and predicates that overflow
+  through scalars into integers; the Allocation suite; the Isa suite, `runs`;
+  `test/renderer/nvidia/test_allocated.ml`, whose kernels run on a GPU.
+
 ## D700. A target may divide and take roots from seeds
 
 - **tinygrad:** `codegen/decomp/op.py` and `codegen/decomp/transcendental.py`: a

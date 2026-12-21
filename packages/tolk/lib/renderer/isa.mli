@@ -33,17 +33,33 @@
     more, and a virtual one a parameter in registers of a slot below [0]. Slots
     below [0] are also those of a kernel's register buffers, once {!ready} has
     placed them: such a buffer is the virtual register of its slot, which the
-    instructions that store into it define ({!copy}). *)
+    instructions that store into it define ({!copy}).
 
-val reg : int -> Ops.t
-(** [reg slot] is the physical register [slot], which must be [0] or more. A
-    machine numbers the registers of all its files together. *)
+    A register is a {e run} of {e units} in a row. A unit is the least that a
+    machine's instructions name: 32 bits where a value of 64 takes two
+    registers, and a whole register where none takes more, as on every host. A
+    machine numbers the units of all its files together. A run of [n] units
+    starts at a multiple of {!block}[ n], so that of two that meet, one holds
+    the other. *)
+
+val block : int -> int
+(** [block n] is the least power of two that is not below [n]. *)
+
+val reg : ?units:int -> int -> Ops.t
+(** [reg ~units slot] is the physical register of the [units] (default [1]) from
+    [slot] on, which must be [0] or more.
+
+    Raises [Invalid_argument] if [slot] is no multiple of [block units]. *)
+
+val units : Ops.t -> int
+(** [units r] is the units of the physical register [r]. *)
 
 val vreg : int -> Dtype.t -> Ops.t list -> Ops.t
 (** [vreg slot dt choices] is the definition of the virtual register [slot],
     below [0], of a value of type [dt], which may take the physical registers
-    [choices]. It is for {!Ops.ins}'s [regs]. Two registers of one slot and type
-    are one, and must have the same [choices].
+    [choices], each of as many units. It is for {!Ops.ins}'s [regs], and an
+    operand only in a list already made. Two registers of one slot and type are
+    one, and must have the same [choices].
 
     Of choices equally free, allocation takes the first, so those that some
     instruction is fixed to go last. *)
@@ -51,8 +67,26 @@ val vreg : int -> Dtype.t -> Ops.t list -> Ops.t
 val one_of : Ops.t list -> Ops.t
 (** [one_of choices] stands for a register of the instruction's own, without a
     name, that may take the physical registers [choices]. It is for {!Ops.ins}'s
-    [regs] and for {!copy}'s [reg]. Only the first an instruction defines can be
-    read, as the instruction's value. *)
+    [regs] and for {!copy}'s [reg]. *)
+
+val part : ?units:int -> Ops.t -> int -> Ops.t
+(** [part ~units u first] is the [units] (default [1]) from [first] on, counted
+    from [0], of the register of [u]'s value, as an operand, or of the register
+    [u], as one of {!Ops.ins}'s [regs]. A part of a physical register is the
+    physical register, and of a part a part of the whole. Any other is an
+    {!Op.Shrink}.
+
+    Raises [Invalid_argument] if the part is past its register, where [u] states
+    its units, or if [first] is no multiple of [block units]. *)
+
+val part_of : Ops.t -> (Ops.t * int * int) option
+(** [part_of r] is [Some (u, first, units)] iff [r] is the {!Op.Shrink} that
+    {!part} makes of [u]. *)
+
+val result : Ops.t -> int -> Ops.t
+(** [result u k] is the register that the instruction [u] defines after its
+    first [k], as an operand: a carry, a remainder. [result u 0] is [u], its
+    value. *)
 
 val regs : Ops.t -> Ops.t list
 (** [regs u] is the registers the line [u] defines, as {!Ops.ins} was given
@@ -64,9 +98,11 @@ val regs : Ops.t -> Ops.t list
 val vdef : Ops.t -> Ops.t option
 (** [vdef u] names the register that holds [u]'s value: the first that an
     instruction defines, physical or {{!vreg}virtual}, or the instruction itself
-    where that register has no name; a register buffer's own; and its source's
-    for an {!Op.After}, and for an {!Op.Cast} or {!Op.Bitcast} that no
-    instruction replaced. It is [None] for any other node. *)
+    where that register has no name; the register that a {!result} is; a
+    register buffer's own; and its source's for an {!Op.After}, and for an
+    {!Op.Cast} or {!Op.Bitcast} that no instruction replaced. For a {!part}, it
+    is that part of the register that holds it. It is [None] for any other node,
+    and for a result whose register has no name. *)
 
 val rdef : Ops.t -> Ops.t
 (** [rdef u] is [vdef u], for a node of an allocated list.
@@ -85,6 +121,11 @@ val copy : ?reg:Ops.t -> Ops.t -> Ops.t
     Allocation makes the two registers one where it can ({!Regalloc}); an
     instruction set writes the copies that are left as its own move. A copy sets
     no flag. *)
+
+val join : Dtype.t -> reg:Ops.t -> Ops.t list -> Ops.t
+(** [join dt ~reg us] is the {!copy} of the registers of [us], which are not
+    empty, in turn into the units of [reg], as a value of type [dt]. What
+    computes each of [us] can then write it in place ({!Regalloc}). *)
 
 val is_copy : Ops.t -> bool
 (** [is_copy u] is [true] iff [u] is a {!copy}. *)
@@ -107,25 +148,45 @@ val is_label : Ops.t -> bool
     - an instruction that returns a value has a register for it, and one that
       reads flags stands just after the compare that sets them, but for the
       {!Op.If} of the branch that a jump starts;
+    - a {!copy} is of one unit;
     - a loop is the lines after an {!Op.Range} up to the last line that runs and
-      has it as a source, which reads and writes no register. Ended by an
-      {!Op.End}, it may run no trip, and is left from its first lines, before
-      one writes a register, as well as at its end. Ended by a jump back, it
-      runs once at least, and is left at its end alone;
+      has it as a source, which reads and writes no register of a
+      {{!type-file}file}. Ended by an {!Op.End}, it may run no trip. It is then
+      left from its first lines too, by the first line in it that has the range
+      as a source; no line up to that one writes a register of a file. Ended by
+      a jump back, it runs once at least, and is left at its end alone;
     - a {{!branches}branch} is the lines after an {!Op.If} up to its
-      {!Op.Endif}: a loop that may run no trip and runs no second;
-    - a virtual register is written before it is read, on every path;
+      {!Op.Endif}: a loop that may run no trip and runs no second. The jump that
+      skips it stands before the [If], with what it reads;
+    - each unit of a virtual register is written before it is read, on every
+      path. A loop or a branch may write a register that a line before it wrote,
+      and lines after it read what the way taken wrote last. A branch gives a
+      value so: the register holds one value before the [If], and another after
+      the [Endif] where the branch is taken;
     - an instruction that returns one value and reads constants alone, or
       registers that no line writes, sets no flag and returns the same value
       wherever in the list it runs;
     - a physical register on a line of its own, such as an argument's, holds its
       value from the start, so no line before may write it. One that no line
-      writes, such as a stack pointer, is no virtual register's choice;
-    - each instruction finds registers enough. Of two of its operands, or of two
-      of its results, the choices are apart, or one's are all among the other's.
-      Where it {{!type-writes}writes over its first operand or apart from all},
-      its first result has more choices than there are other operands and
-      results that may take one of them. *)
+      writes, such as a stack pointer, is no virtual register's choice. One of
+      no file is the instruction set's to keep, such as a predicate that a
+      loop's test writes and the jump after it reads;
+    - each instruction finds registers enough, a loop's lines up to the jump out
+      counting as one. Of two registers that it reads, or of two that it writes,
+      the choices are apart, or one's are all among the other's, counted in
+      units. A register's choices have more units than the others among them can
+      take, each counted as the {!block} of the longer of the two. Where the
+      instruction
+      {{!type-writes}writes over its first operand or apart from all}, its first
+      result counts the operands that it may not be written over too.
+
+    Allocation follows one thread. Where threads part, at a loop that some leave
+    before others or a branch that some skip, a set whose threads share
+    registers also keeps that:
+    - the threads that leave wait at the loop's end for the others;
+    - a shared register written where threads have parted is read only there;
+    - a shared register that overflows into one that each thread has is moved
+      there and back by instructions that hold while some threads wait. *)
 
 type linear_ctx = {
   vregs : unit -> int;
@@ -141,11 +202,19 @@ type linear_ctx = {
 val linear_ctx : Ops.t list -> linear_ctx
 (** [linear_ctx lines] is the context of the list [lines], its frame empty. *)
 
-val listed : Ops.t -> Ops.t * Ops.t list
-(** [listed u] is the rewrite of {!t.pre_regalloc_matcher} for every instruction
-    but a compare, which leaves its own place in the list: the instruction [u],
-    and the lines in its place, the compare whose flags it reads, if it does,
-    then [u]. *)
+val listed :
+  choices:(Ops.t -> Ops.t list) -> linear_ctx -> Ops.t -> Ops.t * Ops.t list
+(** [listed ~choices ctx u] is the rewrite of {!t.pre_regalloc_matcher} for
+    every instruction but a compare, which leaves its own place in the list: the
+    instruction [u], and the lines in its place, the compare whose flags it
+    reads, if it does, then [u]. A register of several units, or after the
+    first, that has no name gets one from [ctx], so that a line can name its
+    units; [choices] is {!t.choices}. A {!copy} of several units or of several
+    operands is a copy of each unit instead, and its readers take the register
+    after them.
+
+    Raises [Invalid_argument] on such a copy whose operands have not as many
+    units as its register, or one of which is a unit of its register. *)
 
 type lines := (linear_ctx, Ops.t * Ops.t list) Ops.Pattern_matcher.t
 (** Rewrites of a list's lines: the node its readers take for the line, and the
@@ -158,9 +227,10 @@ type lines := (linear_ctx, Ops.t * Ops.t list) Ops.Pattern_matcher.t
 type writes =
   | Over_any  (** In any register, that of an operand read last there too. *)
   | Over_first
-      (** Over its first operand, and in the register of no other. Where the two
-          are given different registers, {!t.post_regalloc_matcher} copies the
-          operand into the result's. *)
+      (** Over its first operand, of as many units, and in the register of no
+          other. Where the two are given different registers,
+          {!t.post_regalloc_matcher} copies the operand into the result's, a
+          unit at a time. *)
   | Over_first_alone
       (** As {!Over_first}, where the machine also refuses the first operand's
           register for another: an operand that is the first too has its own,
@@ -170,6 +240,28 @@ type writes =
 val is_over_first : writes -> bool
 (** [is_over_first w] is [true] iff [w] is {!Over_first} or {!Over_first_alone}.
 *)
+
+type file = {
+  registers : Ops.t list;
+      (** The units that values may take. A physical register of no file is left
+          as it is. *)
+  overflow : overflow;
+}
+(** The type for register files: the units allocated in one pass, which overflow
+    to one place. A value's choices say which of them it competes for. Choices
+    with a unit outside the file are not the file's. *)
+
+(** The type for where a unit goes that its file has no room for. It is stored
+    there wherever it is written, and put back in a register where it is wanted.
+*)
+and overflow =
+  | Frame  (** In the kernel's frame ({!t.spill}, {!t.fill}). *)
+  | Into of file
+      (** In a register of that file, which is allocated later, by a {!copy}
+          each way of {!Dtype.Uint64}, whatever the value's type. *)
+  | Refused
+      (** Nowhere: a list that needs more registers is refused, and so is one
+          whose ways out of a loop leave a register in two places. *)
 
 type t = {
   isel_matcher : Ops.t -> (unit, Ops.t) Ops.Pattern_matcher.t;
@@ -186,19 +278,22 @@ type t = {
           {{!lists}ready}: each compare is put before its readers ({!listed}),
           each loop is given its counter and jumps, and each stack buffer its
           place in the frame. *)
+  files : file list;
+      (** The register files, each before any it overflows into, in the order
+          they are allocated. *)
   choices : Ops.t -> Ops.t list;
       (** The physical registers that may hold the value of an instruction that
           states none. *)
   writes : Ops.t -> writes;  (** Where an instruction may write. *)
   assign_spill_slot : linear_ctx -> Ops.t -> int;
       (** [assign_spill_slot ctx r] makes room in the frame for the physical
-          register [r], whole, and is its offset. *)
+          unit [r], whole, and is its offset. *)
   spill : int -> Ops.t -> Ops.t;
-      (** [spill slot r] is the instruction that stores the physical register
-          [r], whole, at [slot]. It sets no flag. *)
+      (** [spill slot r] is the instruction that stores the physical unit [r],
+          whole, at [slot]. It sets no flag. *)
   fill : int -> Ops.t -> Ops.t;
       (** [fill slot r] is the instruction that reads [slot] into the physical
-          register [r], whole, whatever the type of the value there. It sets no
+          unit [r], whole, whatever the type of the value there. It sets no
           flag. *)
   from_memory : Ops.t -> int -> Ops.t -> Ops.t option;
       (** [from_memory u k load] is the instruction [u] with its operand [k]
@@ -221,9 +316,9 @@ type t = {
 (** The type for instruction sets. *)
 
 type defined = {
-  name : Ops.t option;
-      (** What {!vdef} gives for the lines that read it, if one may. *)
-  choices : Ops.t list;  (** The physical registers it may take. *)
+  name : Ops.t;  (** What {!vdef} gives for the lines that read it. *)
+  choices : Ops.t list;
+      (** The physical registers it may take, of the whole for a part. *)
 }
 (** The type for the registers an instruction defines. *)
 
@@ -240,13 +335,13 @@ val defined : t -> Ops.t -> defined list
 val with_branches : jump:(Ops.t -> Ops.t -> Ops.t -> Ops.t) -> t -> t
 (** [with_branches ~jump isa] is [isa], whose kernels have a branch for each
     range bounded by [where c 1 0] whose count nothing reads: a compare, the
-    {!Op.If}, the jump past it, what runs in the branch, and the {!Op.Endif},
-    which ends as the {!label} the jump goes to. {!Lines.isa} makes every
-    instruction set of a machine with it.
+    jump past the branch, the {!Op.If}, what runs in the branch, and the
+    {!Op.Endif}, which ends as the {!label} the jump goes to. {!Lines.isa} makes
+    every instruction set of a machine with it.
 
     [jump sink c place] is the instruction of the kernel [sink] that jumps to
     the label of [place] where its boolean [c], not yet selected, fails. The
-    branch puts the jump in the list, after its {!Op.If}, whose source is
+    branch puts the jump in the list, before its {!Op.If}, whose source is
     [place]. *)
 
 val branch_condition : Ops.t -> Ops.t option

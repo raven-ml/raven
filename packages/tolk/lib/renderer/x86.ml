@@ -2328,7 +2328,9 @@ module Make () : S = struct
 
   let isa =
     Lines.isa ~machine:em_x86_64 ~reads_lanes:false ~selection ~allocated
-      ~from_memory ~assign_spill_slot ~spill ~fill ~framed
+      ~from_memory
+      ~files:[ { registers = general_file @ vector_file; overflow = Frame } ]
+      ~assign_spill_slot ~spill ~fill ~framed
       ~assemble:(fun lines -> assemble (listing lines))
       set
 
