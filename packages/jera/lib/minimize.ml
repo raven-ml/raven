@@ -279,10 +279,11 @@ let name : type x f d. (x, f, d) t -> string = function
    failed, its scaling restricted to the coordinates [free] marks with ones and
    [−g] on the others, which a box holds, all of them free without a box; the
    update of its memory after a move from [x] to [x + s] that changed [g] by
-   [y]; and its kind, which holds its search. A search along [δ] from the lanes
-   [running] gives a point, its value and gradient, whether the search found a
-   decrease, whether it spent its trials, its evaluations and the curvature of
-   the bracket it closed. *)
+   [y]; and its kind, which holds its search. A quasi-Newton search along [δ]
+   from the lanes [running] gives a point, its value and gradient, whether the
+   search found a decrease, whether it spent its trials, its evaluations and the
+   curvature of the bracket it closed; Newton's gives the point, whether it
+   found a decrease and its evaluations. *)
 
 type ('q, 'd) vector = (float, 'q, 'd) Nx.t
 
@@ -354,7 +355,7 @@ and ('q, 'm, 'd) kind =
         taken:'d Nx.bool_t ->
         ('q, 'd) point ->
         ('q, 'd) vector ->
-        ('q, 'd) found;
+        ('q, 'd) point * 'd Nx.bool_t * 'd Nx.int32_t;
       restricted :
         ('q, 'd) Search.state ->
         'm ->
@@ -684,11 +685,7 @@ let projected ~trials evaluate ~project ~residual ~running ~taken (p : _ point)
     Search.backtrack (point_ptree ()) dtype ~trials ~running ~taken ~shrink
       trial (pack p)
   in
-  ( unpack q,
-    found,
-    Nx.equal_s tries (Int32.of_int trials),
-    tries,
-    Nx.full_like p.value Float.nan )
+  (unpack q, found, tries)
 
 (* Newton solves [H δ = −g] with [linear] on Hessian-vector products, on the
    free coordinates: the operator is [H] there and the identity elsewhere. *)
@@ -891,14 +888,12 @@ let descend ?box ~tol ~budget (Method m) (s : _ Search.state) value =
       Search.judge tol s ~map:delta ~mu ~resolution ~f:(Search.Paired g) delta
     in
     let downhill = Search.descends s.fx delta in
-    (* A search's result from the lanes [running], and those it moved: a step
+    (* The lanes [running] a search that [found] a decrease at [q] moved: a step
        below the floats' resolution is no decrease. *)
-    let searched running (q, found, spent, tries, bend) =
-      let found =
-        Nx.logical_and found
-          (Nx.logical_not (Nx.all ~axes:[ -1 ] (Nx.equal q.x s.x)))
-      in
-      (q, Nx.logical_and running found, spent, tries, bend)
+    let moves running q found =
+      Nx.logical_and running
+        (Nx.logical_and found
+           (Nx.logical_not (Nx.all ~axes:[ -1 ] (Nx.equal q.x s.x))))
     in
     (* A quasi-Newton step is judged after its search, which measures the
        curvature along it: a lane converges only with that curvature in its
@@ -906,13 +901,14 @@ let descend ?box ~tol ~budget (Method m) (s : _ Search.state) value =
     let s, at_limit, (q, moved, tries), mu, probing =
       match m.kind with
       | Quasi_newton { search; _ } ->
-          let q, moved, spent, tries, bend =
-            let running = Nx.logical_and (searching s.st) downhill in
-            let longest =
-              match box with None -> unbounded | Some b -> longest b s.x delta
-            in
-            searched running (search ~running ~longest here delta)
+          let running = Nx.logical_and (searching s.st) downhill in
+          let longest =
+            match box with None -> unbounded | Some b -> longest b s.x delta
           in
+          let q, found, spent, tries, bend =
+            search ~running ~longest here delta
+          in
+          let moved = moves running q found in
           let c = Search.quotient tol ~x:s.x ~x':q.x (Nx.sub q.g s.fx) in
           let c = Nx.where moved c (Nx.full_like c Float.nan) in
           let mu = Search.least mu c in
@@ -968,10 +964,10 @@ let descend ?box ~tol ~budget (Method m) (s : _ Search.state) value =
           let running =
             Nx.logical_and (searching s.st) (Nx.logical_or downhill probing)
           in
-          let q, moved, _, tries, _ =
-            searched running
-              (search ~project ~residual ~running ~taken:probing here step)
+          let q, found, tries =
+            search ~project ~residual ~running ~taken:probing here step
           in
+          let moved = moves running q found in
           (s, at_limit, (q, moved, tries), mu, probing)
     in
     let st =
@@ -1029,14 +1025,17 @@ let path ~steps (Method m) (p : _ point) =
         (Nx.logical_or failed (Nx.logical_or flat (Nx.logical_not downhill)))
     in
     let running = Nx.logical_not stopped in
-    let q, found, _, _, _ =
+    let q, found =
       match m.kind with
       | Quasi_newton { search; _ } ->
-          search ~running ~longest:(Nx.full_like p.value Float.infinity) p delta
+          let longest = Nx.full_like p.value Float.infinity in
+          let q, found, _, _, _ = search ~running ~longest p delta in
+          (q, found)
       | Newton { search; _ } ->
           let project, residual = arc None in
-          search ~project ~residual ~running ~taken:(Nx.zeros_like running) p
-            delta
+          let taken = Nx.zeros_like running in
+          let q, found, _ = search ~project ~residual ~running ~taken p delta in
+          (q, found)
     in
     let moved = Nx.logical_and running found in
     let memory' = m.update (Nx.sub q.x p.x) (Nx.sub q.g p.g) memory in

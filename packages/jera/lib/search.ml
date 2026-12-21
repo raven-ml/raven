@@ -545,26 +545,27 @@ let error q ~x ~f delta =
 let within_ulp x step =
   every (Nx.less_equal (Nx.abs step) (Nx.mul_s (top x) (Num.eps (Nx.dtype x))))
 
-(* [ε |xᵢ|], floored at the floats' spacing at 0, [ε tiny]: a component [d] does
-   not move bounds no step, its ratio infinite where [xᵢ = 0] too. *)
-let ulp_along x d =
+(* [n ε |xᵢ|], floored at [n] times the floats' spacing at 0, [ε tiny]. *)
+let ulps n x =
   let dtype = Nx.dtype x in
-  if width x = 0 then Nx.full_at (Nx.beside x) dtype (lanes x) Float.infinity
-  else
-    let room =
-      Nx.mul_s (Nx.clamp ~min:(Num.tiny dtype) (Nx.abs x)) (Num.eps dtype)
-    in
-    Nx.min ~axes:[ -1 ] (Nx.div room (Nx.abs d))
+  Nx.mul_s (Nx.clamp ~min:(Num.tiny dtype) (Nx.abs x)) (n *. Num.eps dtype)
+
+(* The least multiple of [d] that moves some component [xᵢ] by [ulps 1.]: a
+   component [d] does not move bounds no step, its ratio infinite where [xᵢ = 0]
+   too. *)
+let ulp_along x d =
+  if width x = 0 then
+    Nx.full_at (Nx.beside x) (Nx.dtype x) (lanes x) Float.infinity
+  else Nx.min ~axes:[ -1 ] (Nx.div (ulps 1. x) (Nx.abs d))
 
 (* A step at the floats' resolution: within one unit of [x]'s last place in
    every component, so it moves the estimate by rounding at most, as a step that
-   flips between the floats either side of a zero does. *)
+   flips between the floats either side of a zero does. A step that leaves a
+   finite [xᵢ] where it was is within [ε |xᵢ|]: at most half an ulp, and 0 at a
+   zero or subnormal [xᵢ], where such a sum is exact. *)
 let still x step =
-  let ulp = Nx.mul_s (Nx.abs x) (Num.eps (Nx.dtype x)) in
   every
-    (Nx.logical_or
-       (Nx.equal (Nx.add x step) x)
-       (Nx.less_equal (Nx.abs step) ulp))
+    (Nx.less_equal (Nx.abs step) (Nx.mul_s (Nx.abs x) (Num.eps (Nx.dtype x))))
 
 (* A quasi-Newton method's step ratios say nothing of its error: its rate jumps
    from step to step, so a lane can meet [tol] by the steps' contraction far
@@ -696,10 +697,7 @@ let probe ~budget s ~map =
     Nx.logical_and run (Nx.logical_and flight (Nx.logical_not contracts))
   in
   let s = { s with st = settle s.st failed Stalled } in
-  let size = Nx.abs s.x in
-  let room =
-    Nx.mul_s (Nx.clamp ~min:(Num.tiny dtype) size) (probe_ulps *. Num.eps dtype)
-  in
+  let size = Nx.abs s.x and room = ulps probe_ulps s.x in
   let longer = Nx.maximum (Nx.abs (Nx.sub s.x s.base)) (Nx.abs map) in
   let probes =
     Nx.logical_and
