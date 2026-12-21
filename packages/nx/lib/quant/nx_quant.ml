@@ -212,21 +212,6 @@ let bytes b lo hi =
    a last axis. *)
 let per g n t = Nx.reshape (Array.append g [| n; 1 |]) t
 
-(* [pick n f] is [f i], [[| …; m |]], for each [i] below [n], along a new axis
-   before the last: [[| …; n; m |]]. Each element takes its field by its index
-   along that axis, so each device computes its own blocks' fields, where
-   [Nx.stack] would assemble the fields whole on each device. *)
-let pick n f =
-  let field i = Nx.unsqueeze ~axes:[ -2 ] (f i) in
-  let first = field 0 in
-  let at = Nx.beside first in
-  let index = Nx.reshape [| n; 1 |] (Nx.arange_at at Nx.int32 0 n 1) in
-  let rec go i acc =
-    if i = n then acc
-    else go (i + 1) (Nx.where (Nx.equal_s index (Int32.of_int i)) (field i) acc)
-  in
-  go 1 first
-
 (* MXFP4. A code is an e2m1 float, a nibble that float4_e2m1fn reads as it is: a
    sign bit, two exponent bits and a mantissa bit. A scale byte is an e8m0
    exponent, 2^(s - 127), with 255 a NaN, its float32 bits built with integer
@@ -240,9 +225,9 @@ let pick n f =
    last axis, low nibble first, at float32. *)
 let e2m1 codes = Nx.cast Nx.float32 (Nx.bitcast Nx.float4_e2m1fn codes)
 
-(* [scaled v s] is the float32 values [v] times the scales of the bytes [s],
-   which broadcast to them. *)
-let scaled v s =
+(* [times_exponents v s] is the float32 values [v] times the scales of the bytes
+   [s], which broadcast to them. *)
+let times_exponents v s =
   let s = Nx.cast Nx.uint32 s in
   let k = Nx.scalar_like s in
   let least = Nx.equal_s s 0l in
@@ -281,7 +266,7 @@ let follow scales =
 let mxfp4_values codes scales =
   let g = Nx.shape scales in
   let codes = split ~bytes:mxfp4_bytes codes in
-  let v = scaled (e2m1 codes) (per g 1 (follow scales)) in
+  let v = times_exponents (e2m1 codes) (per g 1 (follow scales)) in
   rows g v
 
 (* A GGUF block's byte [j] holds values [j] and [j + 16], so its nibbles are the
@@ -290,7 +275,7 @@ let mxfp4_blocks_values blocks =
   let b = split ~bytes:mxfp4_block_bytes blocks in
   let g = groups b in
   let codes = Nx.swapaxes (-1) (-2) (e2m1 (bytes b 1 mxfp4_block_bytes)) in
-  let v = scaled codes (per g 1 (bytes b 0 1)) in
+  let v = times_exponents codes (per g 1 (bytes b 0 1)) in
   rows g v
 
 (* The GGUF formats, decoded as ggml's dequantize_row_q8_0, _q4_K, _q6_K and
@@ -345,10 +330,15 @@ let q4_k_parts b =
     bytes b ((2 * half_bytes) + (4 * i)) ((2 * half_bytes) + (4 * i) + 4)
   in
   let s0 = scales 0 and s1 = scales 1 and s2 = scales 2 in
+  (* [first] then [last], as two rows. Each element takes its row by its index
+     along their axis, so each device computes its own blocks' fields, where
+     [Nx.stack] would assemble them whole on each device. *)
   let join first last =
-    Nx.cast Nx.float32
-      (Nx.reshape (Array.append g [| 8 |])
-         (pick 2 (function 0 -> first | _ -> last)))
+    let row t = Nx.unsqueeze ~axes:[ -2 ] t in
+    let at = Nx.beside first in
+    let index = Nx.reshape [| 2; 1 |] (Nx.arange_at at Nx.int32 0 2 1) in
+    let both = Nx.where (Nx.equal_s index 1l) (row last) (row first) in
+    Nx.cast Nx.float32 (Nx.reshape (Array.append g [| 8 |]) both)
   in
   (* Bytes 8 to 11 as their nibbles, the low one first. *)
   let nibble i =
@@ -510,19 +500,6 @@ let dequant dt w =
   let by = "Nx_quant.dequant" in
   composite ~by w [] (fun () -> Nx.cast dt (values w))
 
-(* Batch axes, aligned on the right and broadcast as Nx.matmul's. *)
-let broadcast fn a b =
-  let la = Array.length a and lb = Array.length b in
-  let l = max la lb in
-  for i = 0 to l - 1 do
-    let da = if i < l - la then 1 else a.(i - l + la) in
-    let db = if i < l - lb then 1 else b.(i - l + lb) in
-    if not (da = db || da = 1 || db = 1) then
-      invalid_arg
-        (strf "%s: batch axes %s and %s do not broadcast" fn (pp_shape a)
-           (pp_shape b))
-  done
-
 (* [check_input ws xs] checks the shapes of a product of the weight [ws] and the
    input [xs]. *)
 let check_input ws xs =
@@ -535,9 +512,14 @@ let check_input ws xs =
       (strf "%s: x's last axis is %d, the weight's inputs are %d" fn
          xs.(xr - 1)
          k);
-  broadcast fn
-    (if xr = 1 then [||] else Array.sub xs 0 (xr - 2))
-    (Array.sub ws 0 (wr - 2))
+  let lead_x = if xr = 1 then [||] else Array.sub xs 0 (xr - 2)
+  and lead_w = Array.sub ws 0 (wr - 2) in
+  match Nx.broadcast_shapes [ lead_x; lead_w ] with
+  | _ -> ()
+  | exception Invalid_argument _ ->
+      invalid_arg
+        (strf "%s: batch axes %s and %s do not broadcast" fn (pp_shape lead_x)
+           (pp_shape lead_w))
 
 (* [init_to ~by shape i] is a product's init [i] broadcast to the result's
    [shape], as Nx.contract broadcasts its own. *)
@@ -634,11 +616,11 @@ let stored ~wide ws w =
   | Mxfp4 _ | Mxfp4_blocks _ | Q4_K _ | Iq4_nl _ ->
       Stored { elements = values w; inner = [ k ]; scales = None; blocks = [] }
 
-(* The position of axis [i] among the axes [ax]. *)
-let index ax i = Option.get (List.find_index (Int.equal i) ax)
+(* The position of the axis [a] among the axes [ax]. *)
+let index ax a = Option.get (List.find_index (( = ) a) ax)
 
 (* [y]'s axes, named in the order [from], in the order [into]. *)
-let reorder ~from ~into y =
+let arranged ~from ~into y =
   if from = into then y else Nx.transpose ~axes:(List.map (index from) into) y
 
 (* [summed … a ~drop ~lead s] is the contraction of [a] with a weight stored as
@@ -732,7 +714,7 @@ let scaled ?(sum = false) ?init ~by ~acc ~out x ws (Stored { inner; _ } as s) =
     | None -> None
     | Some i ->
         let shape = Array.concat [ lead; Array.of_list m; [| n |] ] in
-        Some (reorder ~from:result ~into:kernel (init_to ~by shape i))
+        Some (arranged ~from:result ~into:kernel (init_to ~by shape i))
   in
   let ra = Nx.ndim a and rb = List.length w_lead + 1 + p in
   let contracting =
@@ -742,7 +724,7 @@ let scaled ?(sum = false) ?init ~by ~acc ~out x ws (Stored { inner; _ } as s) =
     summed ~by ~sum ~acc ~out ?init ~batch ~contracting a
       ~drop:(dropped lead_w w_lead) ~lead:(List.length w_lead) s
   in
-  reorder ~from:kernel ~into:result y
+  arranged ~from:kernel ~into:result y
 
 (* Whether a matrix of a weight of shape [ws] meets more than one row of an
    input of shape [xs], planned as {!scaled} plans their axes: [x]'s rows, times
@@ -957,20 +939,12 @@ let check_experts ws ids xs =
 (* Whether a part of [w] is cut along its first axis, a stack's experts: its
    placement is not that axis made whole. *)
 let experts_cut w =
-  let cut t =
+  let cut (Nx.P t) =
     let p = Nx.placement t in
     let whole = Nx.Placement.(with_leading_axis (without_leading_axis p)) in
     not (Nx.Placement.equal p whole)
   in
-  match w with
-  | Mxfp4 { codes; scales } -> cut codes || cut scales
-  | Mxfp4_blocks { blocks }
-  | Q8_0 { blocks }
-  | Q4_K { blocks }
-  | Q6_K { blocks }
-  | Iq4_nl { blocks } ->
-      cut blocks
-  | Float { values } -> cut values
+  List.exists cut (parts w)
 
 (* Whether [t] lies whole on each of its devices. *)
 let whole t =
@@ -1139,41 +1113,26 @@ let read (type v s d) (x : (v, s, d) Nx.t) : (v, s, d) read =
       | Some (Exchanged w) -> Packed { w; exchanged = true }
       | Some _ | None -> Elements)
 
-(* A format's name in a refusal: a block format's, then a float weight's by its
-   dtype, in [format]'s order. *)
-let format_names =
-  [|
-    "MXFP4";
-    "Q8_0";
-    "Q4_K";
-    "Q6_K";
-    "IQ4_NL";
-    Nx.Dtype.name Nx.float32;
-    Nx.Dtype.name Nx.float16;
-    Nx.Dtype.name Nx.bfloat16;
-    Nx.Dtype.name Nx.float8_e4m3fn;
-    Nx.Dtype.name Nx.float8_e5m2;
-    Nx.Dtype.name Nx.float4_e2m1fn;
-  |]
+(* What [w] stores, as a refusal names it. *)
+let stored_name = function
+  | Mxfp4 _ | Mxfp4_blocks _ -> "MXFP4"
+  | Q8_0 _ -> "Q8_0"
+  | Q4_K _ -> "Q4_K"
+  | Q6_K _ -> "Q6_K"
+  | Iq4_nl _ -> "IQ4_NL"
+  | Float { values } -> Nx.Dtype.name (Nx.dtype values)
 
-(* The block formats, whose names come first. *)
-let block_formats = 5
+(* Those names: the block formats' and those of the dtypes a float weight
+   holds. *)
+let block_names = [ "MXFP4"; "Q8_0"; "Q4_K"; "Q6_K"; "IQ4_NL" ]
 
-let format = function
-  | Mxfp4 _ | Mxfp4_blocks _ -> 0
-  | Q8_0 _ -> 1
-  | Q4_K _ -> 2
-  | Q6_K _ -> 3
-  | Iq4_nl _ -> 4
-  | Float { values } -> (
-      match Nx.dtype values with
-      | Float32 -> 5
-      | Float16 -> 6
-      | Bfloat16 -> 7
-      | Float8_e4m3fn -> 8
-      | Float8_e5m2 -> 9
-      | Float4_e2m1fn -> 10
-      | Float64 -> assert false (* [check_float] refuses it. *))
+let float_names =
+  List.filter_map
+    (fun (Nx.Dtype.Any dt) ->
+      if Nx.Dtype.is Float dt && Nx.Dtype.exact dt Nx.float32 then
+        Some (Nx.Dtype.name dt)
+      else None)
+    Nx.Dtype.all
 
 (* The placement of [w]'s first part, the matrix's. *)
 let part_placement = function
@@ -1202,11 +1161,6 @@ let paired ~first ~exchanged r (i, j) =
 (* An axis of a read's product: [x]'s axis [i], the weight's leading axis [j],
    its outputs, or a unit row. *)
 type axis = X of int | W of int | N | Unit
-
-(* [y]'s axes, named in the order [from], in the order [into]. *)
-let arranged ~from ~into y =
-  let at a = Option.get (List.find_index (( = ) a) from) in
-  if from = into then y else Nx.transpose ~axes:(List.map at into) y
 
 (* [t] with [count] unit axes after its own. *)
 let with_units count t =
@@ -1449,41 +1403,65 @@ let unchanged (type d) (w : d t) (w' : d t) =
       | None -> false)
   | _ -> false
 
-type representations = {
+(* The exchange's walk: every structure refuses it under [by] and its path. *)
+let refused (type v s w r a b d e) ~by (c : (a, b, d, e) Nx.Ptree.Walk.cursor)
+    (_ : (w, r) Nx.dtype) (x : (v, s, d) Nx.t) : (w, r, e) Nx.t =
+  let p = Nx.Ptree.Walk.path c in
+  let by =
+    if Nx.Ptree.Path.equal p Nx.Ptree.Path.root then by
+    else by ^ ": " ^ Nx.Ptree.Path.to_string p
+  in
+  match Nx.Prim.refusal ~by x with
+  | Some m -> invalid_arg m
+  | None -> invalid_arg "Nx_quant.matrix: the value is not a packed matrix"
+
+(* Refuses [x] under [by] where every operation refuses it, as the operation
+   [by] would: the calls that answer it would refuse it under their own
+   names. *)
+let admit ~by x =
+  match Nx.Prim.refusal ~by x with Some m -> invalid_arg m | None -> ()
+
+(* Refuses [w]'s parts under [by] where one has ended, as by its donation: the
+   calls that decode it would refuse it under their own names. *)
+let alive ~by w = List.iter (fun (Nx.P t) -> admit ~by t) (parts w)
+
+type representation = {
   stored : Nx.Prim.interpretation;
   exchanged : Nx.Prim.interpretation;
       (* Its walk refuses: no structure walks an exchanged matrix. *)
 }
 
+(* The representations of what weights store, by its name. *)
 let rec representations =
   lazy
-    (Array.mapi
-       (fun i format ->
-         (* A float weight's block is one value, which any gather reads. *)
-         let take =
-           if i < block_formats then "Nx.take along another axis" else "Nx.take"
-         in
-         let refusal =
-           strf
-             "a packed matrix (%s) is read by products over its inputs, %s and \
-              Nx.concatenate with matrices of its format; decode it with \
-              Nx_quant.dequant"
-             format take
-         in
-         let name = "Nx_quant.matrix"
-         and walk : Nx.Prim.walker = { walk = rewalk }
-         and refusing : Nx.Prim.walker = { walk = refused } in
+    (let named take stored =
+       let refusal =
+         strf
+           "a packed matrix (%s) is read by products over its inputs, %s and \
+            Nx.concatenate with matrices of its format; decode it with \
+            Nx_quant.dequant"
+           stored take
+       in
+       let represent walk =
+         Nx.Prim.represent ~name:"Nx_quant.matrix" ~refusal ~walk { answer }
+       in
+       ( stored,
          {
-           stored = Nx.Prim.represent ~name ~refusal ~walk { answer };
-           exchanged =
-             Nx.Prim.represent ~name ~refusal ~walk:refusing { answer };
-         })
-       format_names)
+           stored = represent { walk = rewalk };
+           exchanged = represent { walk = refused };
+         } )
+     in
+     (* A float weight's block is one value, which any gather reads. *)
+     List.map (named "Nx.take along another axis") block_names
+     @ List.map (named "Nx.take") float_names)
+
+and representation : type d. d t -> representation =
+ fun w -> List.assoc (stored_name w) (Lazy.force representations)
 
 and stamp : type b d.
     (float, b, d) Nx.Prim.form -> exchanged:bool -> d t -> (float, b, d) Nx.t =
  fun form ~exchanged w ->
-  let r = (Lazy.force representations).(format w) in
+  let r = representation w in
   if exchanged then Nx.Prim.traced r.exchanged form (Exchanged w)
   else Nx.Prim.traced r.stored form (Matrix w)
 
@@ -1523,46 +1501,6 @@ and rewalk : type v s w r a b d e.
   | (Some _ | None), _ ->
       invalid_arg "Nx_quant.matrix: the value is not a packed matrix"
 
-(* The exchange's walk: every structure refuses it under [by] and its path. *)
-and refused : type v s w r a b d e.
-    by:string ->
-    (a, b, d, e) Nx.Ptree.Walk.cursor ->
-    (w, r) Nx.dtype ->
-    (v, s, d) Nx.t ->
-    (w, r, e) Nx.t =
- fun ~by c _ x ->
-  let p = Nx.Ptree.Walk.path c in
-  let by =
-    if Nx.Ptree.Path.equal p Nx.Ptree.Path.root then by
-    else by ^ ": " ^ Nx.Ptree.Path.to_string p
-  in
-  match Nx.Prim.refusal ~by x with
-  | Some m -> invalid_arg m
-  | None -> invalid_arg "Nx_quant.matrix: the value is not a packed matrix"
-
-(* Refuses [x] under [by] where every operation refuses it, as the operation
-   [by] would: the calls that answer it would refuse it under their own
-   names. *)
-and admit : type v s d. by:string -> (v, s, d) Nx.t -> unit =
- fun ~by x ->
-  match Nx.Prim.refusal ~by x with Some m -> invalid_arg m | None -> ()
-
-(* Refuses [w]'s parts under [by] where one has ended, as by its donation: the
-   calls that decode it would refuse it under their own names. *)
-and alive : type d. by:string -> d t -> unit =
- fun ~by w ->
-  match w with
-  | Mxfp4 { codes; scales } ->
-      admit ~by codes;
-      admit ~by scales
-  | Mxfp4_blocks { blocks }
-  | Q8_0 { blocks }
-  | Q4_K { blocks }
-  | Q6_K { blocks }
-  | Iq4_nl { blocks } ->
-      admit ~by blocks
-  | Float { values } -> admit ~by values
-
 (* nx's assembly of [pieces] into [shape], at [dt]: [None] unless the pieces
    tile one axis and each is a matrix, which then join. A matrix whose last two
    axes are exchanged, or of another format than the first, raises. *)
@@ -1575,7 +1513,7 @@ and joined : type v s d.
  fun ~by dt shape pieces ->
   let name = function
     | Mxfp4 _ -> "MXFP4 with its scales apart"
-    | w -> format_names.(format w)
+    | w -> stored_name w
   in
   let exchanged w =
     invalid_arg
@@ -1665,7 +1603,7 @@ and answer : type r. by:string -> r Nx.Prim.t -> r option =
           if exchanged then Some (matrix (Nx.dtype x) w)
           else
             (* The exchanged matrix has the form the movement gives. *)
-            let r = (Lazy.force representations).(format w) in
+            let r = representation w in
             let moved =
               Nx.Prim.results ~by
                 (fun _ f -> Nx.Prim.traced r.exchanged f Moved)
