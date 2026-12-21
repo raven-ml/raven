@@ -105,12 +105,14 @@ val own_kernels :
     among them. *)
 
 val derivative_kernels :
+  ?transposed:bool ->
   target:Tolk.Helpers.Target.t ->
   (unit -> ('v, 's, 'd) Nx.t) ->
   (string * Tolk.Ops.t) list option list
 (** [derivative_kernels ~target f] is, for each [Nx.attention] [f ()]
-    computes, in turn, the kernels of their own that its derivative's
-    transpose calls on [target]'s device, at the call's own [o] and [lse]
-    and cotangents of ones, as {!own_kernels} gives them, or [None] where
-    the derivative takes its default, and so has no kernels of attention's
-    own ([Rune.attention_transposed]). *)
+    computes, in turn, the kernels of their own that its derivative calls on
+    [target]'s device, at the call's own [o] and [lse], as {!own_kernels} gives
+    them, or [None] where the derivative takes its default, and so has no
+    kernels of attention's own ([Rune.attention_linear]): where [transposed]
+    (default), its transpose's at cotangents of ones, else its own at tangents
+    of ones of the query, keys and values. *)

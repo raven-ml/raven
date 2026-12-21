@@ -556,26 +556,29 @@ let call (type a s d) (acc : (float, a) Nx.dtype) c ~table ~lengths ~docs
     ?starts:(Option.map place (starts c))
     ?mask ?score ?keep ~acc ~kv q
 
-(* The case's call composed of arrays of [[lead; hq; tq; tk]], of dense keys:
+(* Dense keys' or values' [x] of [d] columns, [[lead; hk; tk; d]], in [acc],
+   each key head's for each query head that shares it: [[lead; hq; tk; d]]. *)
+let key_heads c acc x d =
+  let g = c.hq / max 1 c.hk in
+  Nx.reshape
+    [| c.lead; c.hq; c.tk; d |]
+    (Nx.broadcast_to
+       [| c.lead; c.hk; g; c.tk; d |]
+       (Nx.reshape [| c.lead; c.hk; 1; c.tk; d |] (Nx.cast acc x)))
+
+(* The case's weights composed of arrays of [[lead; hq; tq; tk]], of dense keys:
    the scores [scale q kᵀ] in [acc], rewritten by the score program, [-∞] at a
-   pair the mask, the row's length or its start hides, their softmax, its [lse],
-   and its weights at the pairs the keep keeps by [v], rounded to [q]'s dtype.
-   The row's maximum shifts the exponentials without a derivative of its own,
-   and a row of no visible key is [o = 0] and [lse = -∞]. *)
-let dense (type a s d) (acc : (float, a) Nx.dtype) c ~lengths ~docs ~positions
-    ~spans ~blocks ~slopes ~kept (q : (float, s, d) Nx.t) k v =
+   pair the mask, the row's length or its start hides, and their softmax, [0]
+   at a row of no visible key; the pairs the keep keeps, where it is given;
+   and the rows' [lse], [-∞] at a row of no visible key. The row's maximum
+   shifts the exponentials without a derivative of its own. *)
+let weights (type a s d) (acc : (float, a) Nx.dtype) c ~lengths ~docs
+    ~positions ~spans ~blocks ~slopes ~kept (q : (float, s, d) Nx.t) k =
   let mask, score, keep =
     programs acc c ~docs ~positions ~spans ~blocks ~slopes ~kept q
   in
   let place x = Nx.place (Nx.beside q) x in
-  let g = c.hq / max 1 c.hk in
-  let heads x d =
-    Nx.reshape
-      [| c.lead; c.hq; c.tk; d |]
-      (Nx.broadcast_to
-         [| c.lead; c.hk; g; c.tk; d |]
-         (Nx.reshape [| c.lead; c.hk; 1; c.tk; d |] (Nx.cast acc x)))
-  in
+  let heads x d = key_heads c acc x d in
   let coords n shape = place (Nx.reshape shape (Nx.arange Nx.int64 0 n 1)) in
   let len =
     match lengths with
@@ -627,14 +630,23 @@ let dense (type a s d) (acc : (float, a) Nx.dtype) c ~lengths ~docs ~positions
       (Nx.add m (Nx.log (Nx.where empty (Nx.ones_like l) l)))
   in
   let w = Nx.exp (Nx.sub s (Nx.where empty (Nx.zeros_like lse) lse)) in
-  let w =
-    match keep with
-    | None -> w
-    | Some f ->
-        Nx.where (Nx.broadcast_to (Nx.shape w) (f p)) w (Nx.zeros_like w)
+  ( w,
+    Option.map (fun f -> Nx.broadcast_to (Nx.shape w) (f p)) keep,
+    Nx.reshape [| c.lead; c.hq; c.tq |] lse )
+
+(* The case's call composed of [weights]: [o], the weights at the pairs the
+   keep keeps by [v], rounded to [q]'s dtype, [0] at a row of no visible key,
+   and [lse]. *)
+let dense (type a s d) (acc : (float, a) Nx.dtype) c ~lengths ~docs ~positions
+    ~spans ~blocks ~slopes ~kept (q : (float, s, d) Nx.t) k v =
+  let w, keep, lse =
+    weights acc c ~lengths ~docs ~positions ~spans ~blocks ~slopes ~kept q k
   in
-  let o = Nx.matmul w (heads v (Nx.dim 3 v)) in
-  (Nx.cast (Nx.dtype q) o, Nx.reshape [| c.lead; c.hq; c.tq |] lse)
+  let w =
+    match keep with None -> w | Some m -> Nx.where m w (Nx.zeros_like w)
+  in
+  let o = Nx.matmul w (key_heads c acc v (Nx.dim 3 v)) in
+  (Nx.cast (Nx.dtype q) o, lse)
 
 let unit_roundoff (Nx.Dtype.Any dt) =
   match Nx.Dtype.name dt with
@@ -819,6 +831,35 @@ let reference ~composed c ~table ~lengths ~docs ~positions ~spans ~blocks
    do not meet. *)
 let demand ~composed label cond = if not composed then cover label cond
 
+(* The forward law's constants of case [c] at unit roundoff [u]: [eta], the
+   error of a score, from [a], the greatest [|scale Σ q k|], and [b], the
+   greatest [|score|], which it returns, with [ln = log tk]. *)
+let score_error c ~u =
+  let scale = 1. /. Float.sqrt (Float.of_int c.dk) in
+  let a = scale *. Float.of_int c.dk in
+  let b =
+    a
+    +. (if c.alibi then Float.of_int (c.tq + c.tk) else 0.)
+    +. (if c.rising then 0.25 *. Float.of_int c.tk else 0.)
+    +. (if c.zeros then zeros_under else 0.)
+    +. if c.faint then faint_under else 0.
+  in
+  let eta = (Float.of_int ((2 * c.dk) + 4) *. u *. a) +. (2. *. u *. b) in
+  (eta, b, Float.log (Float.of_int (max 1 c.tk)))
+
+(* The forward law's [eps], the error of a row's [lse] [l] past its scores'. *)
+let lse_error c ~u l =
+  let _, _, ln = score_error c ~u in
+  (((1.37 *. Float.of_int (c.tk - 1)) +. 19. +. (3. *. ln)) *. u)
+  +. (u *. Float.abs l)
+
+(* The forward law's [w] at a row of [lse] [l]: a weight recomputed from [l]
+   is within [e{^w} - 1] of its exact value, relatively. *)
+let weight_error c ~u l =
+  let eta, b, ln = score_error c ~u in
+  ((1. +. u) *. ((2. *. eta) +. lse_error c ~u l))
+  +. (((2. *. b) +. ln +. 19.) *. u)
+
 let wide_of ?wide c =
   let (F dt) = float_dtype c.dtype in
   Option.value wide ~default:(Nx.Dtype.name dt = "float64")
@@ -895,17 +936,7 @@ let law_check ?(composed = false) ?wide c compiled =
   let u = if wide then 0x1p-53 else 0x1p-24 in
   let uq = unit_roundoff c.dtype in
   let narrow = uq > 0x1p-20 in
-  let scale = 1. /. Float.sqrt (Float.of_int c.dk) in
-  let a = scale *. Float.of_int c.dk in
-  let b =
-    a
-    +. (if c.alibi then Float.of_int (c.tq + c.tk) else 0.)
-    +. (if c.rising then 0.25 *. Float.of_int c.tk else 0.)
-    +. (if c.zeros then zeros_under else 0.)
-    +. if c.faint then faint_under else 0.
-  in
-  let eta = (Float.of_int ((2 * c.dk) + 4) *. u *. a) +. (2. *. u *. b) in
-  let ln = Float.log (Float.of_int (max 1 c.tk)) in
+  let eta, b, ln = score_error c ~u in
   let vmax = if c.positive then 1.01 else 1. in
   Array.iteri
     (fun i l ->
@@ -914,10 +945,7 @@ let law_check ?(composed = false) ?wide c compiled =
           ~msg:(Printf.sprintf "an empty row's lse at row %d" i)
           float_exact l lse.(i)
       else begin
-        let eps =
-          (((1.37 *. Float.of_int (c.tk - 1)) +. 19. +. (3. *. ln)) *. u)
-          +. (u *. Float.abs l)
-        in
+        let eps = lse_error c ~u l in
         (* The float64 reference's own error, nx.cpu's [ε]
            (Nx_kernels_support.cpu), where it is as wide as the compiled
            call. *)
@@ -927,7 +955,7 @@ let law_check ?(composed = false) ?wide c compiled =
               (Nx_array.Dtype.Any Nx_array.Dtype.Float64) (max 1 c.tk) l
           else 0.
         in
-        let w = ((1. +. u) *. ((2. *. eta) +. eps)) +. (((2. *. b) +. ln +. 19.) *. u) in
+        let w = weight_error c ~u l in
         let w_ref = if wide then (2. *. eta) +. eps_ref +. (((2. *. b) +. ln +. 5.) *. u) else 0. in
         Witness.below
           ~msg:(fun () -> Printf.sprintf "lse at row %d" i)
@@ -1158,18 +1186,7 @@ let grad_law ?(composed = false) ?wide (module S : Nx.Devices) ~vmap c =
     in
     (Nx.to_array o, Nx.to_array lse)
   in
-  (* The forward law's constants, by row. *)
   let scale = 1. /. Float.sqrt (Float.of_int c.dk) in
-  let a = scale *. Float.of_int c.dk in
-  let b =
-    a
-    +. (if c.alibi then Float.of_int (c.tq + c.tk) else 0.)
-    +. (if c.rising then 0.25 *. Float.of_int c.tk else 0.)
-    +. (if c.zeros then zeros_under else 0.)
-    +. if c.faint then faint_under else 0.
-  in
-  let eta = (Float.of_int ((2 * c.dk) + 4) *. u *. a) +. (2. *. u *. b) in
-  let ln = Float.log (Float.of_int (max 1 c.tk)) in
   let rows = c.lead * c.hq * c.tq in
   let wo_a = Nx.to_array (f64 wo) and wl_a = Nx.to_array (f64 wl) in
   let vmax = if c.positive then 1.01 else 1. in
@@ -1193,10 +1210,7 @@ let grad_law ?(composed = false) ?wide (module S : Nx.Devices) ~vmap c =
   for i = 0 to rows - 1 do
     let l = lse_ref.(i) in
     if Float.is_finite l then begin
-    let eps =
-      (((1.37 *. Float.of_int (c.tk - 1)) +. 19. +. (3. *. ln)) *. u) +. (u *. Float.abs l)
-    in
-    let w = ((1. +. u) *. ((2. *. eta) +. eps)) +. (((2. *. b) +. ln +. 19.) *. u) in
+    let w = weight_error c ~u l in
     let big_w = Float.expm1 w in
     let sw = ref 0. and swo = ref 0. and omax = ref 0. in
     for d = 0 to c.dv - 1 do
@@ -1286,6 +1300,247 @@ let grad_law ?(composed = false) ?wide (module S : Nx.Devices) ~vmap c =
       check "v̄" rv cv (fun j ->
           v_terms.(j) +. ((floor +. under) *. Float.of_int n))
   | _ -> invalid_arg "Attentions.grad_law"
+
+(* Forward mode
+
+   The tangents [ȯ] and [l̇se] of the call along tangents of the query, the keys
+   and the values, or of a strict subset of them, the others constant, against
+   the host's eager tangents of the same rounded values in float64. Each
+   pair's exact weight is [p], [κ = 1] at a kept pair and [0] at the others,
+   and its score's tangent [ṡ = J scale (q̇·k + q·k̇)] for the score program's
+   derivative [|J| <= 1], so that [|ṡ| <= A = scale (|q̇|·|k| + |q|·|k̇|)].
+   Then [ȯ = Σ_j κ (p v̇ + ṙ v) - l̇se o] and [l̇se = Σ_j ṙ], [ṙ = p ṡ]. To
+   first order, with [W], [γ_n = γ(n, 2u)] and [u_v] the gradient law's:
+   - [ṡ] is within [E = γ_(2dk+2) A], and [ṙ] within [R = p ((W + 2u) A + E)]
+     and at most [R' = p (1 + W) (A + E)];
+   - [ȯ]'s sums are within [Σ_j κ (p (W + u_v + γ_(tk+1)) |v̇| + (R + (u_v +
+     γ_(tk+1)) R') |v|)], and [l̇se] within [L = Σ_j (R + γ_(tk+1) R')];
+   - [ȯ] is within those and [L (|o| + B) + B Σ_j p A + u (|ȯ| + 2 |l̇se o|)],
+     for [B] the gradient law's bound on [o].
+   [ȯ] rounds once to [q]'s dtype, [u_q] of it; the floors are the gradient
+   law's, [tk g] a result. A float64 case doubles each bound. The bound reads
+   the weights of [dense], so a case's keys are dense. *)
+let jvp_law ?(composed = false) ?wide (module S : Nx.Devices) c =
+  if c.page <> None then invalid_arg "Attentions.jvp_law: a paged case";
+  let cover = demand ~composed in
+  let (F dt) = float_dtype c.dtype in
+  let wide = Option.value wide ~default:(Nx.Dtype.name dt = "float64") in
+  let u = if wide then 0x1p-53 else 0x1p-24 in
+  let uq = unit_roundoff c.dtype in
+  let narrow = uq > 0x1p-20 in
+  let half = uq = 0x1p-11 in
+  cover "lengths" (c.lengths <> None);
+  cover "starts" (c.starts <> None);
+  cover (mask_name c.mask) true;
+  cover "a keep" c.keep;
+  cover "a narrow float of the kernels' shapes"
+    (narrow && (not c.alibi) && c.tq > 0 && c.tk > 0 && c.dk > 0 && c.dv > 0);
+  (* The operands with a tangent: all, the query, the keys and values, or the
+     values. *)
+  let picked =
+    match c.seed mod 4 with
+    | 0 -> [ 0; 1; 2 ]
+    | 1 -> [ 0 ]
+    | 2 -> [ 1; 2 ]
+    | _ -> [ 2 ]
+  in
+  cover "tangents of all three" (List.length picked = 3);
+  cover "tangents of a strict subset" (List.length picked < 3);
+  let {
+    q;
+    k;
+    v;
+    table;
+    lengths;
+    docs;
+    spans;
+    positions;
+    blocks;
+    slopes;
+    kept;
+    poisoned;
+  } =
+    inputs c
+  in
+  let rounded x = Nx.cast Nx.float32 (Nx.cast dt x) in
+  let dots =
+    List.mapi (fun i x -> rounded (draw c (14 + i) (Nx.shape x))) [ q; k; v ]
+  in
+  let picks xs = List.filteri (fun i _ -> List.mem i picked) xs in
+  (* The tangents of [[ȯ; l̇se]] in [acc] at [[q; k; v]] along [ts], the
+     picked operands'. *)
+  let tangent (type a s d) (acc : (float, a) Nx.dtype) ~composed ~lengths
+      (xs : (float, s, d) Nx.t list) ts =
+    let f ys =
+      let at i x =
+        match List.find_index (( = ) i) picked with
+        | Some j -> List.nth ys j
+        | None -> x
+      in
+      match List.mapi at xs with
+      | [ q; k; v ] ->
+          let o, lse =
+            if composed then
+              dense acc c ~lengths ~docs ~positions ~spans ~blocks ~slopes ~kept
+                q k v
+            else
+              call acc c ~table ~lengths ~docs ~positions ~spans ~blocks
+                ~slopes ~kept q k v
+          in
+          [ Nx.cast acc o; lse ]
+      | _ -> invalid_arg "Attentions.jvp_law"
+    in
+    snd (Rune.jvp Nx.Ptree.(list tensor) Nx.Ptree.(list tensor) f (picks xs) ts)
+  in
+  let compiled (type a) (acc : (float, a) Nx.dtype) =
+    let place x = Nx.place S.on (Nx.cast dt x) in
+    let g =
+      Rune.jit
+        Nx.Ptree.(list tensor @-> returns (list tensor))
+        (fun xs ->
+          tangent acc ~composed:false ~lengths
+            (List.filteri (fun i _ -> i < 3) xs)
+            (List.filteri (fun i _ -> i >= 3) xs))
+    in
+    Compiled.set S.v;
+    let before = Rune.evaluations () in
+    let poison i x = if i = 0 then x else poisoned x in
+    let ys =
+      g
+        (List.map place
+           (List.mapi poison [ q; k; v ] @ picks (List.mapi poison dots)))
+    in
+    equal ~msg:"compiled, not evaluated" Testable.int 0
+      (Rune.evaluations () - before);
+    List.map
+      (fun x -> Nx.to_array (Nx.cast Nx.float64 (Nx.place Nx.Host.on x)))
+      ys
+  in
+  let f64 x = Nx.cast Nx.float64 x in
+  let refs =
+    List.map Nx.to_array
+      (tangent Nx.float64 ~composed ~lengths
+         (List.map f64 [ q; k; v ])
+         (picks (List.map f64 dots)))
+  in
+  let ys = if wide then compiled Nx.float64 else compiled Nx.float32 in
+  let o_ref =
+    Nx.to_array
+      (fst
+         (reference ~composed c ~table ~lengths ~docs ~positions ~spans ~blocks
+            ~slopes ~kept (f64 q) (f64 k) (f64 v)))
+  in
+  (* The bound's terms over every pair, [[lead; hq; tq; tk]]. *)
+  (* No key: no weight, every row's [lse] [-∞]. *)
+  let p, keep, lse =
+    if c.tk = 0 then
+      ( Nx.zeros Nx.float64 [| c.lead; c.hq; c.tq; 0 |],
+        None,
+        Nx.full Nx.float64 [| c.lead; c.hq; c.tq |] Float.neg_infinity )
+    else
+      weights Nx.float64 c ~lengths ~docs ~positions ~spans ~blocks ~slopes
+        ~kept (f64 q) (f64 k)
+  in
+  let kappa =
+    match keep with
+    | None -> Nx.ones_like p
+    | Some m -> Nx.cast Nx.float64 m
+  in
+  let given i =
+    let x = f64 (List.nth dots i) in
+    if List.mem i picked then x else Nx.zeros_like x
+  in
+  let abs x = Nx.abs (f64 x) in
+  let scale = 1. /. Float.sqrt (Float.of_int c.dk) in
+  let by_keys x y =
+    Nx.matmul x (Nx.matrix_transpose (key_heads c Nx.float64 y c.dk))
+  in
+  let a =
+    Nx.mul_s
+      (Nx.add
+         (by_keys (Nx.abs (given 0)) (abs k))
+         (by_keys (abs q) (Nx.abs (given 1))))
+      scale
+  in
+  let lse_a = Nx.to_array lse in
+  let rows = c.lead * c.hq * c.tq in
+  let big_w =
+    Nx.create Nx.float64 [| c.lead; c.hq; c.tq; 1 |]
+      (Array.map
+         (fun l ->
+           if Float.is_finite l then Float.expm1 (weight_error c ~u l) else 0.)
+         lse_a)
+  in
+  let uv = if narrow then uq else 0. in
+  let gt = gamma (c.tk + 1) (2. *. u) in
+  let e = Nx.mul_s a (gamma ((2 * c.dk) + 2) (2. *. u)) in
+  let r = Nx.mul p (Nx.add (Nx.mul (Nx.add_s big_w (2. *. u)) a) e) in
+  let r' = Nx.mul (Nx.mul p (Nx.add_s big_w 1.)) (Nx.add a e) in
+  let sums x y = Nx.matmul x (key_heads c Nx.float64 y c.dv) in
+  let acc_err =
+    Nx.add
+      (sums
+         (Nx.mul kappa (Nx.mul p (Nx.add_s big_w (uv +. gt))))
+         (Nx.abs (given 2)))
+      (sums (Nx.mul kappa (Nx.add r (Nx.mul_s r' (uv +. gt)))) (abs v))
+  in
+  let l_err = Nx.sum ~axes:[ 3 ] (Nx.add r (Nx.mul_s r' gt)) in
+  let pa = Nx.sum ~axes:[ 3 ] (Nx.mul p a) in
+  let acc_err = Nx.to_array acc_err and l_err = Nx.to_array l_err in
+  let pa = Nx.to_array pa and big_w = Nx.to_array big_w in
+  let vmax = if c.positive then 1.01 else 1. in
+  let least = if wide then 0x1p-1022 else 0x1p-126 in
+  let result_least =
+    if not wide then least
+    else
+      match Nx.Dtype.name dt with
+      | "float64" -> 0x1p-1022
+      | "float16" -> 0x1p-14
+      | _ -> 0x1p-126
+  in
+  let floor = if half then 0x1p-25 else 0. in
+  let under = ((scale *. Float.of_int ((3 * c.dv) + 3) *. vmax) +. 5.) *. least in
+  let floors = Float.of_int c.tk *. (floor +. under) in
+  let twice x = if wide then 2. *. x else x in
+  match (refs, ys) with
+  | [ ro; rl ], [ co; cl ] ->
+      equal ~msg:"ȯ's elements" Testable.int (Array.length ro) (Array.length co);
+      for i = 0 to rows - 1 do
+        let finite = Float.is_finite lse_a.(i) in
+        let omax = ref 0. in
+        for d = 0 to c.dv - 1 do
+          omax := Float.max !omax (Float.abs o_ref.((i * c.dv) + d))
+        done;
+        let w = if finite then weight_error c ~u lse_a.(i) else 0. in
+        let b =
+          (uq *. !omax)
+          +. (vmax
+              *. (((1. +. uq) *. (big_w.(i) +. (gt *. Float.exp w)))
+                 +. uv +. (floor *. Float.of_int c.tk)))
+          +. (under *. Float.of_int c.tk)
+        in
+        for d = 0 to c.dv - 1 do
+          let j = (i * c.dv) + d in
+          let o = Float.abs o_ref.(j) in
+          let bound =
+            acc_err.(j) +. (l_err.(i) *. (o +. b)) +. (pa.(i) *. b)
+            +. (u *. (Float.abs ro.(j) +. (2. *. Float.abs rl.(i) *. o)))
+            +. floors
+          in
+          Witness.below
+            ~msg:(fun () -> Printf.sprintf "ȯ at %d" j)
+            ~than:
+              (twice (bound +. (uq *. Float.abs ro.(j)) +. floor +. result_least)
+              +. 1e-300)
+            (Float.abs (co.(j) -. ro.(j)))
+        done;
+        if finite then
+          Witness.below
+            ~msg:(fun () -> Printf.sprintf "l̇se at %d" i)
+            ~than:(twice (l_err.(i) +. floors +. least) +. 1e-300)
+            (Float.abs (cl.(i) -. rl.(i)))
+      done
+  | _ -> invalid_arg "Attentions.jvp_law"
 
 (* The compiled gradient in each strict subset of the query, keys and values,
    the others captured, against the compiled gradient in all three: each

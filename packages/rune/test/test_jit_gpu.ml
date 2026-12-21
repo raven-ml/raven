@@ -291,6 +291,13 @@ let attention_grad ~vmap c =
   if c.Attentions.dtype = Nx.Dtype.Any Nx.float64 then assume (has_float64 d);
   Attentions.grad_law s ~vmap c
 
+(* The jvp law on the GPU, a float64 case discarded where its kernels lack
+   float64. *)
+let jvp_law c =
+  let d, s = on_gpu () in
+  if c.Attentions.dtype = Nx.Dtype.Any Nx.float64 then assume (has_float64 d);
+  Attentions.jvp_law s c
+
 (* The law of a sum two results read on the GPU, its functions compiled once for
    the suite. It skips where the GPU's kernels lack float64. *)
 let shared_value =
@@ -564,6 +571,10 @@ let attention_forms =
   attention_examples @ Attentions.edge_examples attention_dtypes
 
 let grad_forms = grad_examples @ Attentions.edge_examples attention_dtypes
+
+(* The jvp law's forms: the gradient's of dense keys. *)
+let jvp_forms =
+  List.filter (fun (c : Attentions.t) -> Option.is_none c.page) grad_forms
 
 let mapped_forms =
   mapped_examples
@@ -4319,6 +4330,11 @@ let () =
                 float64 reference"
                (Gen.with_pp Attentions.pp (Attentions.redrawn mapped_forms))
                (attention_grad ~vmap:true);
+             prop ~count:4 ~examples:jvp_forms
+               "its compiled jvp holds a bound composed as the gradient's \
+                against a float64 reference"
+               (Gen.with_pp Attentions.pp (Attentions.redrawn jvp_forms))
+               jvp_law;
              (* float32 on the FFMA micro-tile; the narrow floats on the
                 target's tensor core where it has one that chains, else on
                 the micro-tile too. *)

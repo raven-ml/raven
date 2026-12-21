@@ -2611,18 +2611,20 @@ val attention_tiles :
     and values of [dv] columns, accumulated in float32; [None] where it takes
     no core, for the suites. *)
 
-val attention_transposed :
+val attention_linear :
   device:Tolk.Ops.device ->
   renderer:Tolk.Renderer.t ->
+  transposed:bool ->
   ('v 's 'd. ('v, 's, 'd) Nx.t -> Tolk.Ops.t) ->
   'r Nx.Prim.t ->
   Tolk.Ops.t array option
-(** [attention_transposed ~device ~renderer node op] is the nodes of the
-    cotangents of an [Nx.attention]'s query, keys and values that its
-    compiled gradient computes on [renderer]'s kernels of attention's own,
-    at the call's results and cotangents of ones, each operand [x] read from
-    [node x], or [None] where it takes the derivative's default: so that the
-    suites render those kernels without a device. *)
+(** [attention_linear ~device ~renderer ~transposed node op] is the nodes that
+    an [Nx.attention]'s compiled derivative computes on [renderer]'s kernels of
+    attention's own, at the call's results, each operand [x] read from
+    [node x]: where [transposed], the gradient's cotangents of its query, keys
+    and values at cotangents of ones, else the jvp's tangents of its [o] and
+    [lse] at tangents of ones; [None] where it takes the derivative's default.
+    So that the suites render those kernels without a device. *)
 
 val derivations : unit -> int
 (** [derivations ()] is the number of programs that transformations of compiled

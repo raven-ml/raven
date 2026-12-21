@@ -127,14 +127,14 @@ val linear :
   Ops.t array option
 (** [linear ~device ~renderer spec ~transposed data args] is the nodes of
     {!Attention.linear}'s results, computed on [device] by kernels [renderer]
-    renders, where it has them: transposed, dense keys, [o] of the query's
-    dtype, no load [spec.tangents] marks, keys of a dimension or more, rows and
-    keys, on a unit {!lower}'s kernels take, within its workgroup memory and
-    their budget of registers: a tensor core that chains its accumulator, in at
-    most four blocks of columns, or an FFMA micro-tile, to 160 dimensions, in
-    tiles of 8 keys or rows or more, and not over long heads past 64 dimensions
-    whose weights fit the default's bound. Elsewhere it is [None], and the
-    derivative computes as its default. *)
+    renders, where it has them: dense keys, forward values of a column or
+    more, [o] of the query's dtype, no load [spec.tangents] marks, keys of a
+    dimension or more, rows and keys, on a unit {!lower}'s kernels take, within
+    its workgroup memory and their budget of registers: a tensor core that
+    chains its accumulator, in at most four blocks of columns, or an FFMA
+    micro-tile, to 160 dimensions, in tiles of 8 keys or rows or more, and not
+    over long heads past 64 dimensions whose weights fit the default's bound.
+    Elsewhere it is [None], and the derivative computes as its default. *)
 
 (**/**)
 
@@ -158,19 +158,22 @@ val derivative_tile : Tc.t -> wide:bool -> int
     for keys or values past 64 dimensions, or where the kernels copy a tile
     into workgroup memory while they compute on the one before. *)
 
-val lower_transposed :
+val lower_linear :
   device:Ops.device ->
   renderer:Renderer.t ->
+  transposed:bool ->
   ('v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) ->
   'r Nx.Prim.t ->
   Ops.t array option
-(** [lower_transposed ~device ~renderer node op] is {!linear}'s nodes of the
-    query's, keys' and values' cotangents of the [Attention] [op] at its own
-    [o] and [lse] ({!lower}), each operand [x] read from [node x], for
-    cotangents of ones of [o] and [lse], where [renderer]'s target takes
-    the derivative's kernels: the kernels a compiled gradient runs, made
-    without a device, for the suites to render on the host. [None] for
-    paged keys, and where {!linear} is.
+(** [lower_linear ~device ~renderer ~transposed node op] is {!linear}'s nodes
+    of the [Attention] [op]'s derivative at its own [o] and [lse] ({!lower}),
+    each operand [x] read from [node x], where [renderer]'s target takes the
+    derivative's kernels: where [transposed], the query's, keys' and values'
+    cotangents for cotangents of ones of [o] and [lse], else the tangents of
+    [o] and [lse] for tangents of ones of the query, keys and values. They are
+    the kernels a compiled gradient or jvp runs, made without a device, for the
+    suites to render on the host. [None] for paged keys, and where {!linear}
+    is.
 
     Raises [Invalid_argument] if [op] is not an [Attention]. *)
 

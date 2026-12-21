@@ -1532,7 +1532,7 @@ module Loop = Loop
 
 let attention_tile = Lower_attention.derivative_tile
 let attention_tiles = Lower_attention.forward_tiles
-let attention_transposed = Lower_attention.lower_transposed
+let attention_linear = Lower_attention.lower_linear
 
 let derivations = Program.derivations
 let evaluations = Compile.evaluations

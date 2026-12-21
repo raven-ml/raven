@@ -780,6 +780,23 @@ let facts (tc : Tc.t) =
     first_of;
   }
 
+(* [lane]'s share among the lanes of [tc] that hold a row of its accumulator:
+   its column lane bits. *)
+let share_of (tc : Tc.t) lane =
+  let open Ops.O in
+  let nb = ref 0 in
+  List.fold_left ( + ) (int 0)
+    (List.concat
+       (List.mapi
+          (fun i bit ->
+            match bit with
+            | Tc.N _ ->
+                let k = !nb in
+                incr nb;
+                [ (lane // int (pow2 i)) % int 2 * int (pow2 k) ]
+            | _ -> [])
+          tc.frag_c.lanes))
+
 (* A lane's pairs in a tile: [pair nt e] for element [e] of its
    accumulator of each of [tiles] tiles of [N], [ec] elements each. *)
 let lane_pairs ~tiles ~ec pair =
@@ -797,6 +814,11 @@ let slot_p = 112
 let slot_rbar = 113
 let slot_qrows = 114
 let slot_orows = 115
+let slot_dks = 117
+let slot_dvs = 118
+let slot_trows = 119
+let slot_rise = 120
+let slot_rises = 121
 
 (* [stage ?row0 ~tid ~threads ~n ~at src dst ~width ~first ~cols] copies [n]
    rows of [src], row [i] where [at ~within i] gives [(ok, start)], of
@@ -1021,9 +1043,6 @@ let chain_a u ~inside ~tile:(buf, row0) p =
                      let k = Ops.O.(k0 + coord u.tc.frag_a Kb u.lane e) in
                      ld staged (at (coord u.tc.frag_a Mb u.lane e) k)))) )
 
-(* An accumulator of zeros. *)
-let zeros_c f acc = Shape.stack (List.init f.ec (fun _ -> fl acc 0.))
-
 (* Head dimensions
 
    The forward of a product unit takes the keys' dimensions in chunks of at
@@ -1062,30 +1081,36 @@ let split ~most ~step d =
   let n = max 1 (ceil_div d most) in
   (n, ceil_div (ceil_div d n) step * step)
 
-(* [dots u ~acc ~slot ~id ~inside ~at ~tiles (n, w) a b] is a lane's elements
-   [.(t).(e)] of [tiles] accumulators of [N] of [A Bᵀ] summed over [n] chunks of
-   [w] dimensions: [a first] is the [A] operand of the chunk from dimension
-   [first] ({!step_operand}), and [b first] stages the chunk and reads it at
-   [~row ~dim]. One chunk on a core is the products' values. Otherwise the
+(* [dots u ~acc ~slot ~inside ~at ~tiles terms] is a lane's elements [.(t).(e)]
+   of [tiles] accumulators of [N] of [Σ A Bᵀ] over [terms] in turn, each [(id,
+   (n, w), a, b)] summed over [n] chunks of [w] dimensions: [a first] is the [A]
+   operand of the chunk from dimension [first] ({!step_operand}), and [b first]
+   stages the chunk and reads it at [~row ~dim]. Terms of one chunk on a core
+   are the products' values, each the next's accumulator. Otherwise the
    accumulators stay in registers [slot], set to zero at each step of the
-   ranges [at] and carried across the chunks' loop, range id [id], and on FFMA
-   each chunk's steps' loop, range id [id + 20] ({!products}), in [K]'s order:
-   the products and their order are one chunk's. *)
-let dots u ~acc ~slot ~id ~inside ~at ~tiles (n, w) a b =
-  let f = u.f and steps = w / u.f.k_ in
-  let b first =
+   ranges [at] and carried across each term's chunks' loop, range id [id], and
+   on FFMA each chunk's steps' loop, range id [id + 20] ({!products}), in [K]'s
+   order: a term's products and their order are one chunk's. *)
+let dots u ~acc ~slot ~inside ~at ~tiles terms =
+  let f = u.f in
+  let reads b first =
     let read = b first in
     fun t k0 ~k ~n ->
       read ~row:Ops.O.(int Stdlib.(t * f.n_) + n) ~dim:Ops.O.(k0 + k)
   in
   match u.mul with
-  | Wmma { transposed } when n = 1 ->
-      let b = b (int 0) in
+  | Wmma { transposed }
+    when List.for_all (fun (_, (n, _), _, _) -> n = 1) terms ->
       Array.init tiles (fun t ->
           let d =
-            mma u ~transposed ~steps (a (int 0))
-              (fun kk -> b t (int Stdlib.(kk * f.k_)))
-              ~acc:(zeros_c f acc)
+            List.fold_left
+              (fun d (_, (_, w), a, b) ->
+                let b = reads b (int 0) in
+                mma u ~transposed ~steps:(w / f.k_) (a (int 0))
+                  (fun kk -> b t (int Stdlib.(kk * f.k_)))
+                  ~acc:d)
+              (Shape.stack (List.init f.ec (fun _ -> fl acc 0.)))
+              terms
           in
           Array.init f.ec (fun e -> Ops.index d [ Ops.int ~dtype:Int32 e ]))
   | _ ->
@@ -1093,13 +1118,19 @@ let dots u ~acc ~slot ~id ~inside ~at ~tiles (n, w) a b =
       let r = Shape.placeholder ~slot ~addrspace:Reg [ size ] acc in
       let here = inside (Ops.after r at) in
       let init = Ops.group (List.init size (fun i -> st here (int i) (fl acc 0.))) in
-      let c = range Loop (Int n) id in
-      let first = Ops.O.(c * int w) in
-      let sum =
-        products u ~id:Stdlib.(id + 20) ~steps ~tiles r ~at:[ init; c ] (a first)
-          (b first)
+      let ends =
+        List.fold_left
+          (fun before (id, (n, w), a, b) ->
+            let c = range Loop (Int n) id in
+            let first = Ops.O.(c * int w) in
+            let sum =
+              products u ~id:Stdlib.(id + 20) ~steps:(w / f.k_) ~tiles r
+                ~at:(before @ [ c ]) (a first) (reads b first)
+            in
+            [ Ops.end_ sum [ c ] ])
+          [ init ] terms
       in
-      let r = Ops.after r [ Ops.end_ sum [ c ] ] in
+      let r = Ops.after r ends in
       Array.init tiles (fun t ->
           Array.init f.ec (fun e -> ld r (int Stdlib.((t * f.ec) + e))))
 
@@ -1222,21 +1253,7 @@ let core c a xs =
   let part r =
     (r.index * int splits) + Option.value gs ~default:(int 0)
   in
-  (* The lane's share among the lanes holding a row: its column lane bits. *)
-  let share =
-    let nb = ref 0 in
-    List.fold_left ( + ) (int 0)
-      (List.concat
-         (List.mapi
-            (fun i bit ->
-              match bit with
-              | Tc.N _ ->
-                  let k = !nb in
-                  incr nb;
-                  [ (lane // int (pow2 i)) % int 2 * int (pow2 k) ]
-              | _ -> [])
-            tc.frag_c.lanes))
-  in
+  let share = share_of tc lane in
   (* The lane's element [i] of the workgroup's block of [o]: its row and
      column. *)
   let o_elem i =
@@ -1363,9 +1380,13 @@ let core c a xs =
     (* S = Q Kᵀ: the accumulator of each tile of [N] keys, over the chunks of
        [K]'s dimensions staged in turn. *)
     let s =
-      dots u ~acc ~slot:slot_s ~id:13 ~inside ~at:(jr :: at) ~tiles:ntiles
-        c.kdims qa
-        (fun first -> reader ~stride (Ops.after ks [ chunk first ]) ~w:kw)
+      dots u ~acc ~slot:slot_s ~inside ~at:(jr :: at) ~tiles:ntiles
+        [
+          ( 13,
+            c.kdims,
+            qa,
+            fun first -> reader ~stride (Ops.after ks [ chunk first ]) ~w:kw );
+        ]
     in
     let x2 =
       Array.init ntiles (fun nt ->
@@ -1723,6 +1744,15 @@ let forward_tiles r vt ~q ~k ~dv =
      k̄  = scale Σ_i r̄ q_i               by keys, over their group's rows
      v̄  = Σ_i κ p ō_i
 
+   The derivative itself, from the tangents [q̇], [k̇] and [v̇] that are given,
+   is the query rows' kernel's shape with five products a tile in place of
+   three: two staged tiles more, [k̇] and [v̇], beside [k] and [v], and [q̇]
+   held beside [q]:
+
+     ṡ   = scale (q̇·k + q·k̇)          ṙ = p ṡ', ṡ' the program's derivative
+     l̇se = Σ_j ṙ                       of ṡ, a number a pair
+     ȯ   = Σ_j κ (p v̇_j + ṙ v_j) - l̇se o
+
    Both kernels run their products on {!plan}'s unit: a warp holds [M]
    query rows ([dq]) or [M] keys ([dkdv]), the other side's tiles in
    workgroup memory. On a core that chains as {!core}'s, the warp's
@@ -1740,40 +1770,51 @@ let forward_tiles r vt ~q ~k ~dv =
    fixed order, so the bits are the shapes' and the target's. Tiles skip as
    the forward's. *)
 
-(* A derivative kernel's operands: {!args}'s, [o] being the kernel's first
-   output and [lse] the call's, then the cotangent [ō] and the rows' [δ]. *)
-type dargs = { x : args; bo : Ops.t; delta : Ops.t }
+(* What a launch of {!derivative} computes: [q̄], by rows, or [k̄], [v̄] or
+   both, by keys, or forward [ȯ] and [l̇se] by rows, from the tangents of the
+   query, the keys and the values where [Tangents] marks them. *)
+type part = Queries | Keys | Values | Both | Tangents of bool array
 
-(* [dargs a ~outs xs] reads [xs]: [outs] outputs, then [q], [k], [v], the
-   lengths and the starts where given, the captures, [lse], [ō] and [δ]. *)
-let dargs a ~outs xs =
+(* A derivative kernel's operands past {!args}'s: the cotangent [ō] and the
+   rows' [δ], or forward the tangents of [q], [k] and [v] that are given. *)
+type along =
+  | Back of { bo : Ops.t; delta : Ops.t }
+  | Ahead of { dq : Ops.t option; dk : Ops.t option; dv : Ops.t option }
+
+(* A derivative kernel's operands: {!args}'s, [lse] the call's and [o] the
+   kernel's first output, or forward the call's, then {!along}'s. *)
+type dargs = { x : args; along : along }
+
+(* [dargs a part xs] reads [xs]: [part]'s outputs, then [q], [k], [v], the
+   lengths and the starts where given, the captures, [lse], then [ō] and [δ],
+   or forward [o] and the tangents [part] marks. *)
+let dargs a part xs =
+  let outs = match part with Both | Tangents _ -> 2 | _ -> 1 in
   let os = List.filteri (fun i _ -> i < outs) xs in
   let rest = List.filteri (fun i _ -> i >= outs) xs in
+  let fail () = invalid_arg "Lower_attention: the derivative's arguments" in
   match rest with
   | q :: k :: v :: rest ->
       let len, rest = next a.lengths rest in
       let start, rest = next a.starts rest in
       let nc = Array.length a.loads in
       let caps = Array.of_list (List.filteri (fun i _ -> i < nc) rest) in
-      (match List.filteri (fun i _ -> i >= nc) rest with
-      | [ lse; bo; delta ] ->
-          let x =
-            {
-              o = List.hd os;
-              lse;
-              q;
-              k;
-              v;
-              table = None;
-              rows = None;
-              len;
-              start;
-              caps;
-            }
-          in
-          (Array.of_list os, { x; bo; delta })
-      | _ -> invalid_arg "Lower_attention: the derivative's arguments")
-  | _ -> invalid_arg "Lower_attention: the derivative's arguments"
+      let x o lse =
+        { o; lse; q; k; v; table = None; rows = None; len; start; caps }
+      in
+      let os = Array.of_list os in
+      (match (part, List.filteri (fun i _ -> i >= nc) rest) with
+      | Tangents marks, lse :: o :: rest ->
+          let dq, rest = next marks.(0) rest in
+          let dk, rest = next marks.(1) rest in
+          let dv, rest = next marks.(2) rest in
+          if not (List.is_empty rest) then fail ();
+          (os, { x = x o lse; along = Ahead { dq; dk; dv } })
+      | Tangents _, _ -> fail ()
+      | _, [ lse; bo; delta ] ->
+          (os, { x = x os.(0) lse; along = Back { bo; delta } })
+      | _ -> fail ())
+  | _ -> fail ()
 
 (* The pair of [row] and [key], [seen] where visible, of raw score [raw]: its
    score in base 2, [back ds], the score's cotangent [ds] read back to the
@@ -1858,10 +1899,6 @@ let delta_kernel a xs =
       Ops.sink ~kernel [ Ops.end_ store [ gr; l ] ]
   | _ -> invalid_arg "Lower_attention: the δ kernel's arguments"
 
-(* What a launch of {!derivative} computes: [q̄], by rows, or [k̄], [v̄] or
-   both, by keys. *)
-type part = Queries | Keys | Values | Both
-
 type dcore = {
   dtc : Tc.t;
   dmul : mul;  (* How a step of [dtc] multiplies. *)
@@ -1940,7 +1977,6 @@ type side = {
       (* Whether one is read, where [within], and its index. *)
   span : Ops.t -> int -> Ops.t * Ops.t;
       (* The first and last of [n] from one. *)
-  operands : Ops.t * Ops.t;  (* What [S] and [dP] multiply of them. *)
 }
 
 (* A sum a launch of {!derivative} computes. *)
@@ -1950,21 +1986,24 @@ type summed = {
   tiles : int;  (* The micro-tiles of [N] columns they span. *)
   width : int;  (* The output's columns. *)
   by : float option;  (* The scale it is stored by. *)
-  chain : int;  (* The slot its weights chain through. *)
 }
 
-(* The derivative's kernel: a workgroup holds rows, where [part] is [Queries],
-   or keys, and loops over tiles of the other. A warp holds [M] of them, their
-   two operands, [Q] and [ō] of rows or [K] and [V] of keys, in registers a
-   chunk of dimensions at a time; a tile's two are staged in workgroup memory.
-   By rows [S = Q Kᵀ], [dP = ō Vᵀ] and [q̄ += r̄ K]; by keys [S] and [dP] are
-   their transposes, [k̄ += r̄ᵀ Q] and [v̄ += Pᵀ ō]. Arguments: the outputs, in
+(* The derivative's kernel: a workgroup holds rows, where [part] is [Queries]
+   or [Tangents], or keys, and loops over tiles of the other. A warp holds [M]
+   of them and their operands, [Q] and [ō] or forward [Q] and [Q̇] of rows,
+   [K] and [V] of keys, in registers a chunk of dimensions at a time; a tile's
+   are staged in workgroup memory, forward [K̇] and [V̇] beside [K] and [V]. By
+   rows [S = Q Kᵀ], [dP = ō Vᵀ] and [q̄ += r̄ K]; by keys [S] and [dP] are their
+   transposes, [k̄ += r̄ᵀ Q] and [v̄ += Pᵀ ō]. Forward [Ṡ = Q̇ Kᵀ + Q K̇ᵀ], [ṙ =
+   p ṡ] of [ṡ] the pair program's derivative at [scale Ṡ], [ȯ += κ P V̇ + κ Ṙ
+   V] and a row's [l̇se = Σ ṙ], then [ȯ - l̇se o]. Arguments: the outputs, in
    blocks [cols] of columns, then {!dargs}'s. *)
 let derivative c a tr (part, cols) xs =
-  let by_rows = part = Queries in
-  let os, d = dargs a ~outs:(if part = Both then 2 else 1) xs in
+  let by_rows = match part with Queries | Tangents _ -> true | _ -> false in
+  let os, d = dargs a part xs in
   let x = d.x and tc = c.dtc and n = c.tile in
   let f = facts tc in
+  let sharers = 1 lsl count Nb tc.frag_c.lanes in
   let acc = Arith.dtype a.acc and vt = Ops.dtype x.q in
   let kt = fst c.kc * snd c.kc and vt_ = fst c.vc * snd c.vc in
   let gr = grouped a in
@@ -1996,7 +2035,6 @@ let derivative c a tr (part, cols) xs =
         (fun i n ->
           let last = i + int Stdlib.(n - 1) in
           (i, Ops.minimum last (int Stdlib.(gr - 1))));
-      operands = (x.q, d.bo);
     }
   and keys =
     {
@@ -2004,7 +2042,6 @@ let derivative c a tr (part, cols) xs =
         (fun ~inside ~within i ->
           key_at a x ~inside ~b ~kh ~within:(within &&: holds sp i) i);
       span = (fun i n -> (i, i + int Stdlib.(n - 1)));
-      operands = (x.k, x.v);
     }
   in
   let held, tiled = if by_rows then (rows, keys) else (keys, rows) in
@@ -2048,49 +2085,108 @@ let derivative c a tr (part, cols) xs =
         (at_row row, key))
   in
   let spans t = by_side (held.span block0 count) (tiled.span t n) in
-  let lses = of_row x.lse and deltas = of_row d.delta in
+  let lses = of_row x.lse in
   let stride = row u.mul vt in
   let local slot dt rows w =
     Shape.placeholder ~slot ~addrspace:Local [ Stdlib.(rows * w) ] dt
   in
-  let summed dst slot w width by chain =
+  let staged slot w = local slot vt Stdlib.(c.stages * n) (stride w) in
+  let ts = staged slot_ks kt and td = staged slot_vs vt_ in
+  let tdk = staged slot_dks kt and tdv = staged slot_dvs vt_ in
+  (* The operands a tile stages, [(src, buf, width, cols)] ({!tiles_of}); the
+     held operand [S] multiplies; and the terms of the second product, [dP] or
+     [Ṡ]: a held operand, its chunks' slot on FFMA, its width, and the staged
+     tile and its columns that it multiplies, of [chunks]. *)
+  let some o f = Option.to_list (Option.map f o) in
+  let sources, first, terms =
+    match d.along with
+    | Back { bo; _ } ->
+        let (t0, t1), h0, h1 =
+          if by_rows then ((x.k, x.v), x.q, bo) else ((x.q, bo), x.k, x.v)
+        in
+        ( [ (t0, ts, a.dk, kt); (t1, td, a.dv, vt_) ],
+          h0,
+          [ (h1, slot_orows, a.dv, td, vt_, c.vc) ] )
+    | Ahead t ->
+        ( [ (x.k, ts, a.dk, kt); (x.v, td, a.dv, vt_) ]
+          @ some t.dk (fun dk -> (dk, tdk, a.dk, kt))
+          @ some t.dv (fun dv -> (dv, tdv, a.dv, vt_)),
+          x.q,
+          some t.dq (fun dq -> (dq, slot_orows, a.dk, ts, kt, c.kc))
+          @ some t.dk (fun _ -> (x.q, slot_trows, a.dk, tdk, kt, c.kc)) )
+  in
+  let moved = not (List.is_empty terms) in
+  (* A pair's second weight from its weight [p], whether it is [kept], the
+     pair program's transpose [back] and the second product [y]: [r̄ = back
+     (p (κ dP - δ))], or forward [ṙ = p back (scale Ṡ)], before the drop: the
+     program's derivative at a pair is a number, its own transpose. *)
+  let second =
+    match d.along with
+    | Back { delta; _ } ->
+        let deltas = of_row delta in
+        fun ~inside e row ~seen ~kept ~back p y ->
+          let dp = dropped acc ~kept y in
+          let ds = p * (dp - deltas ~inside e row) in
+          back (Ops.where seen ds (fl acc 0.))
+    | Ahead _ ->
+        fun ~inside:_ _ _ ~seen:_ ~kept:_ ~back p y ->
+          p * back (fl acc a.scale * y)
+  in
+  let summed dst slot w width by =
     let tiles = Stdlib.((if part = Both then w else snd cols) / f.n_) in
     let regs = sums acc ~slot ~size:Stdlib.(tiles * f.ec) ~at ~jr in
-    { dst; regs; tiles; width; by; chain }
+    { dst; regs; tiles; width; by }
   in
-  (* The sum by [p], [v̄], and by [r̄], [q̄] or [k̄]. *)
-  let by_p =
-    match part with
-    | Queries | Keys -> None
-    | Values -> Some (summed os.(0) slot_sum c.vw a.dv None slot_p)
-    | Both -> Some (summed os.(1) slot_sum c.vw a.dv None slot_p)
-  and by_rbar =
-    if part = Values then None
-    else Some (summed os.(0) slot_acc c.kw a.dk (Some a.scale) slot_rbar)
+  (* The sums, and the products that add to them: their range id, the slot
+     their weights chain through, a pair's weight of [(κ p, κ, second)], and
+     the staged tile and its columns. *)
+  let weighed (p, _, _) = p and second_of (_, _, r) = r () in
+  let outs, adds =
+    match (part, d.along) with
+    | Tangents _, Ahead t ->
+        let o = summed os.(0) slot_acc c.vw a.dv None in
+        let dropped_second (_, kept, r) = dropped acc ~kept (r ()) in
+        ( [ o ],
+          some t.dv (fun _ -> (15, slot_p, weighed, tdv, vt_, o))
+          @ if moved then [ (16, slot_rbar, dropped_second, td, vt_, o) ]
+            else [] )
+    | _ ->
+        let by_p =
+          match part with
+          | Values -> Some (summed os.(0) slot_sum c.vw a.dv None)
+          | Both -> Some (summed os.(1) slot_sum c.vw a.dv None)
+          | _ -> None
+        and by_rbar =
+          if part = Values then None
+          else Some (summed os.(0) slot_acc c.kw a.dk (Some a.scale))
+        in
+        ( Option.to_list by_rbar @ Option.to_list by_p,
+          some by_p (fun o -> (15, slot_p, weighed, td, vt_, o))
+          @ some by_rbar (fun o -> (16, slot_rbar, second_of, ts, kt, o)) )
+  in
+  (* Forward, a lane's sums of its rows' [ṙ], a slot a row. *)
+  let rises =
+    match d.along with
+    | Ahead _ when moved ->
+        Some (sums acc ~slot:slot_rise ~size:f.slots ~at ~jr)
+    | _ -> None
   in
   let body inside seen =
-    let ts = local slot_ks vt Stdlib.(c.stages * n) (stride kt)
-    and td = local slot_vs vt Stdlib.(c.stages * n) (stride vt_) in
     let staged =
       tiles_of ~stages:c.stages ~jr ~inside ~tid ~threads ~n
         ~at:(fun ~inside s ~within i -> tiled.read ~inside ~within (tile s + i))
         ~shown:(fun s ->
           let rows, keys = spans (tile s) in
           shows a x ~b ~kh ~rows ~keys)
-        ~stride
-        [
-          (fst tiled.operands, ts, a.dk, kt);
-          (snd tiled.operands, td, a.dv, vt_);
-        ]
+        ~stride sources
     in
-    let ts = staged ts ~w:kt and td = staged td ~w:vt_ in
-    (* The products of the held [src], of [width] columns, by the staged [tile],
-       each [N] of it an accumulator. On a core its operand is loaded in the
-       lanes; on FFMA, whose operand is four rows' dimensions a lane, a chunk is
-       copied into [buf] at each tile. The copy names the tiles' range [jr],
-       though its rows are every tile's: so does every copy into workgroup
-       memory, a rule the suites' loop law holds. *)
-    let dots slot id ((_, cols) as chunks) src buf width tile =
+    (* The term of {!dots}, range id [id], of the held [src], of [width]
+       columns, by the staged [tile], each [N] of it an accumulator. On a core
+       its operand is loaded in the lanes; on FFMA, whose operand is four rows'
+       dimensions a lane, a chunk is copied into [buf] at each tile. The copy
+       names the tiles' range [jr], though its rows are every tile's: so does
+       every copy into workgroup memory, a rule the suites' loop law holds. *)
+    let term id ((_, cols) as chunks) src buf width tile =
       let operand first =
         let load =
           match u.mul with
@@ -2122,18 +2218,31 @@ let derivative c a tr (part, cols) xs =
                      (coord tc.frag_a Mb lane e)
                      (k0 + coord tc.frag_a Kb lane e))))
       in
-      dots u ~acc ~slot ~id ~inside ~at:(jr :: at) ~tiles:ntiles chunks operand
-        (fun first ~row ~dim -> tile ~row ~dim:(first + dim))
+      (id, chunks, operand, fun first ~row ~dim -> tile ~row ~dim:(first + dim))
     in
-    let s = dots slot_s 13 c.kc (fst held.operands) slot_qrows a.dk ts in
+    let dots slot terms =
+      dots u ~acc ~slot ~inside ~at:(jr :: at) ~tiles:ntiles terms
+    in
+    let s =
+      dots slot_s [ term 13 c.kc first slot_qrows a.dk (staged ts ~w:kt) ]
+    in
     (* A call of [lse] alone has values of no column and reads no [ō]. *)
-    let dp =
-      if part = Values then [||]
-      else if Stdlib.(a.dv = 0) then
-        Array.make_matrix ntiles f.ec (fl acc 0.)
-      else dots slot_dp 14 c.vc (snd held.operands) slot_orows a.dv td
+    let y =
+      match (d.along, terms) with
+      | Back _, _ when part = Values -> [||]
+      | Back _, _ when Stdlib.(a.dv = 0) ->
+          Array.make_matrix ntiles f.ec (fl acc 0.)
+      | _, [] -> Array.make_matrix ntiles f.ec (fl acc 0.)
+      | _, terms ->
+          dots slot_dp
+            (List.mapi
+               (fun i (src, buf, width, tile, w, chunks) ->
+                 term (if i = 0 then 14 else 17) chunks src buf width
+                   (staged tile ~w))
+               terms)
     in
-    (* Each pair's [p] as [o] sums it, and its [r̄]. *)
+    (* Each pair's [κ p] as [o] sums it, whether it is kept, and its second
+       weight ({!second}). *)
     let weights =
       Array.init ntiles (fun nt ->
           Array.init f.ec (fun e ->
@@ -2143,18 +2252,19 @@ let derivative c a tr (part, cols) xs =
                 pair_back a x ~tr ~inside ~b ~row ~key ~seen s.(nt).(e)
               in
               let p = weight acc ~seen ~x2 ~lse:(lses ~inside e row) in
-              let rbar () =
-                let dp = dropped acc ~kept dp.(nt).(e) in
-                let ds = p * (dp - deltas ~inside e row) in
-                back (Ops.where seen ds (fl acc 0.))
-              in
-              (dropped acc ~kept p, rbar)))
+              ( dropped acc ~kept p,
+                kept,
+                fun () ->
+                  second ~inside e row ~seen ~kept ~back p y.(nt).(e) )))
     in
     (* The weights by the staged operand, read along its rows. *)
-    let add id weight tile o =
-      let buf = local o.chain tc.dtype_in count (row u.mul tc.dtype_in n) in
+    let add (id, chain, weight, buf, w, o) =
+      let tile = staged buf ~w in
+      let chained_buf =
+        local chain tc.dtype_in count (row u.mul tc.dtype_in n)
+      in
       let chained, pa =
-        chain_a u ~inside ~tile:(buf, warp * int f.m_)
+        chain_a u ~inside ~tile:(chained_buf, warp * int f.m_)
           (Array.map (Array.map weight) weights)
       in
       accumulate u o.regs ~id ~inside ~tiles:o.tiles ~steps:Stdlib.(n / f.k_)
@@ -2162,9 +2272,44 @@ let derivative c a tr (part, cols) xs =
         (pa (Ops.group chained))
         (fun ~row ~col -> tile ~row ~dim:(first_col + col))
     in
-    Ops.group
-      (Option.to_list (Option.map (add 15 fst td) by_p)
-      @ Option.to_list (Option.map (add 16 (fun (_, r) -> r ()) ts) by_rbar))
+    let rise r =
+      let r = r.reg inside in
+      Ops.group
+        (List.init f.slots (fun s ->
+             let mine =
+               List.concat
+                 (List.init ntiles (fun nt ->
+                      List.filter_map
+                        (fun e ->
+                          if f.slot_of e = s then
+                            Some (second_of weights.(nt).(e))
+                          else None)
+                        (List.init f.ec Fun.id)))
+             in
+             st r (int s) (List.fold_left ( + ) (ld r (int s)) mine)))
+    in
+    (* Products that add to one sum run in turn, each after the one before. *)
+    let added =
+      List.fold_left
+        (fun added ((_, _, _, _, _, o) as a) ->
+          let before =
+            List.filter_map
+              (fun (o', g) -> if o' == o then Some g else None)
+              added
+          in
+          let regs =
+            if List.is_empty before then o.regs
+            else
+              {
+                o.regs with
+                reg = (fun inside -> Ops.after (o.regs.reg inside) before);
+              }
+          in
+          let id, chain, weight, buf, w, _ = a in
+          added @ [ (o, add (id, chain, weight, buf, w, { o with regs })) ])
+        [] adds
+    in
+    Ops.group (List.map snd added @ some rises rise)
   in
   let loop =
     let rows, keys = spans (tile jr) in
@@ -2173,6 +2318,35 @@ let derivative c a tr (part, cols) xs =
          ~over:[ (warp, warps); (lane, f.lanes) ]
          ~ids:(7, 8, 9) pairs body)
       [ jr ]
+  in
+  (* Forward, each row's [l̇se]: its lanes' sums of [ṙ] summed over the lanes
+     that share the row, through workgroup memory, as {!core}'s [l]. *)
+  let share = share_of tc lane in
+  let lse_dot =
+    match rises with
+    | None -> fun _ -> fl acc 0.
+    | Some r ->
+        let shared =
+          Shape.placeholder ~slot:slot_rises ~addrspace:Local
+            [ Stdlib.(count * sharers) ]
+            acc
+        in
+        let at s =
+          ((warp * int f.m_) + coord tc.frag_c Mb lane (f.first_of s))
+          * int sharers
+        in
+        let put =
+          Ops.group
+            (List.init f.slots (fun s ->
+                 st shared (at s + share) (r.out loop s)))
+        in
+        let got = Ops.after shared [ put ] in
+        let total =
+          Array.init f.slots (fun s ->
+              List.fold_left ( + ) (fl acc 0.)
+                (List.init sharers (fun i -> ld got (at s + int i))))
+        in
+        fun s -> total.(s)
   in
   let stores o =
     Ops.group
@@ -2188,12 +2362,38 @@ let derivative c a tr (part, cols) xs =
            let at = Ops.where live ((at * int o.width) + col) Ops.invalid in
            let v = o.regs.out loop i in
            let v = match o.by with Some s -> v * fl acc s | None -> v in
+           let v =
+             match rises with
+             | Some _ -> v - (lse_dot (f.slot_of e) * Ops.cast (ld x.o at) acc)
+             | None -> v
+           in
            Ops.store (Ops.index o.dst [ at ]) (Ops.cast v vt)))
   in
-  let name = if by_rows then "attention_dq" else "attention_dkdv" in
+  (* Forward, [l̇se] from the first block's lanes of share [0]. *)
+  let lse_stores =
+    match part with
+    | Tangents _ ->
+        List.init f.slots (fun s ->
+            let live, at =
+              output (base + coord tc.frag_c Mb lane (f.first_of s))
+            in
+            let first =
+              live &&: Ops.eq share (int 0) &&: Ops.eq first_col (int 0)
+            in
+            Ops.store
+              (Ops.index os.(1) [ Ops.where first at Ops.invalid ])
+              (lse_dot s))
+    | _ -> []
+  in
+  let name =
+    match part with
+    | Queries -> "attention_dq"
+    | Tangents _ -> "attention_jvp"
+    | _ -> "attention_dkdv"
+  in
   let kernel = Ops.kernel_info ~name ~opts_to_apply:[] () in
-  let sums = Option.to_list by_rbar @ Option.to_list by_p in
-  Ops.sink ~kernel [ Ops.end_ (Ops.group (List.map stores sums)) at ]
+  Ops.sink ~kernel
+    [ Ops.end_ (Ops.group (List.map stores outs @ lse_stores)) at ]
 
 (* The most dimensions of keys or values the derivative's FFMA kernels take:
    past them the default takes 0.3 to 0.7 of their time. *)
@@ -2280,8 +2480,9 @@ let derivative_tile tc ~wide =
   let n, _, k = Tc.dims tc in
   max (if wide then 16 else 32) (max n k)
 
-(* [dplan renderer a] is the derivative's kernels' shape for [a] on
-   [renderer]'s target, if it takes them: {!plan}'s unit, dense keys, [o] of
+(* [dplan renderer ?ahead a] is the derivative's kernels' shape for [a] on
+   [renderer]'s target, forward where [ahead] marks the query's, keys' and
+   values' tangents given, if it takes them: {!plan}'s unit, dense keys, [o] of
    the query's dtype, no load whose cotangent is asked for, values of no column
    included (an lse-only call, whose [v̄] has no element), and launches that
    fit: what one declares in workgroup memory fits there, and a count of a
@@ -2361,11 +2562,17 @@ let derivative_tile tc ~wide =
    backward of a row a thread was not built: per pair it takes two products
    and three sums where a forward so, 1.6 ms at 8 heads of 2048 rows of 64 on
    the RTX 5000 Ada, took two products and one sum, against 2.7 ms for the
-   default's five contractions. Forward mode takes
-   five products a tile; kernels of its own, in several launches as [dkdv]
-   past 64 dimensions, were not built, and the default takes 4.0 ms at those
-   shapes in bfloat16. *)
-let dplan (r : Renderer.t) a ~marked =
+   default's five contractions.
+
+   Forward, where [ahead] marks the tangents given, the launch is one by rows
+   whose blocks of [ȯ]'s columns fit as [q̄]'s do, with [q̇] held where given
+   and [k̇] and [v̇] staged beside [k] and [v]: on FFMA, where [q] is copied
+   again for [q k̇ᵀ], that fits fewer shapes, on sm_89 float32 at 64
+   dimensions in tiles of 8 but not at 110, and the default computes the rest.
+   Values of no column take the default. On mochi's RTX 5000 Ada, the jvp of
+   8 heads of 2048 bfloat16 rows of 64 took 2.41 ms by the default and 273 us
+   by the kernel. *)
+let dplan (r : Renderer.t) ?ahead a ~marked =
   let vt = Arith.dtype a.vt and acc = Arith.dtype a.acc in
   match plan r a with
   | Some c
@@ -2373,6 +2580,7 @@ let dplan (r : Renderer.t) a ~marked =
          && (not (Array.exists Fun.id marked))
          && Dtype.equal (Arith.dtype a.out) vt
          && a.dk > 0
+         && (Option.is_none ahead || a.dv > 0)
          && (c.mul <> Fma || not (defaults a ~acc)) ->
       let n, m, k = Tc.dims c.tc and isz = Dtype.itemsize in
       let core = match c.mul with Wmma _ -> true | Fma -> false in
@@ -2387,17 +2595,23 @@ let dplan (r : Renderer.t) a ~marked =
           (split ~step:k ~most kw, split ~step:k ~most vw)
       in
       (* What a launch that multiplies the rows of [ops] by tiles of [t] keys or
-         rows, [stages] of them staged, and chains [sums] products declares in
-         workgroup memory: the tiles, on FFMA the chunks of [ops] and the
-         chained weights and cotangents, and the vote's [int] a thread and a
+         rows, [stages] of them staged, [ks] of keys' or queries' width and [vs]
+         of values', and chains [sums] products declares in workgroup memory:
+         the tiles, on FFMA the chunks of [ops], or of [chunks] where given, and
+         the chained weights and cotangents, and the vote's [int] a thread and a
          warp. *)
-      let bytes (stages, t) ~ops ~sums =
+      let bytes ?(staged = (1, 1)) ?chunks (stages, t) ~ops ~sums =
+        let ks, vs = staged in
         let chunks =
           if core then 0
-          else List.fold_left (fun s (_, w) -> s + stride w) 0 ops
+          else
+            List.fold_left
+              (fun s (_, w) -> s + stride w)
+              0
+              (Option.value chunks ~default:ops)
         in
         (stages * t
-        * (stride (fst kc * snd kc) + stride (fst vc * snd vc))
+        * ((ks * stride (fst kc * snd kc)) + (vs * stride (fst vc * snd vc)))
         * isz vt)
         + (rows * chunks * isz vt)
         + (if core then 0 else sums * rows * row c.mul acc t * isz acc)
@@ -2424,8 +2638,8 @@ let dplan (r : Renderer.t) a ~marked =
             registers t ~ops:[ (2, derivative_dims) ] ~cols:derivative_dims
       in
       (* The fewest blocks of [width] columns at which a launch fits. *)
-      let blocks ((_, t) as tiles) ~ops ~sums width =
-        if bytes tiles ~ops ~sums > r.shared_max then None
+      let blocks ?staged ?chunks ((_, t) as tiles) ~ops ~sums width =
+        if bytes ?staged ?chunks tiles ~ops ~sums > r.shared_max then None
         else
           List.find_map
             (fun b ->
@@ -2448,23 +2662,38 @@ let dplan (r : Renderer.t) a ~marked =
         | Some ks, Some vs -> Some [ (Keys, ks); (Values, vs) ]
         | _ -> None
       in
-      let shape launches ((stages, t) as tiles) =
-        match (blocks tiles ~ops:both ~sums:1 kw, launches tiles) with
-        | Some cols, Some kv ->
-            Some
-              {
-                dtc = c.tc;
-                dmul = c.mul;
-                warps = rows / m;
-                tile = t;
-                stages;
-                kw;
-                vw;
-                kc;
-                vc;
-                launches = (Queries, cols) :: kv;
-              }
+      (* [q̄]'s launch, then [kv]'s. *)
+      let back kv tiles =
+        match (blocks tiles ~ops:both ~sums:1 kw, kv tiles) with
+        | Some cols, Some kv -> Some ((Queries, cols) :: kv)
         | _ -> None
+      (* Forward, one launch by rows, which holds [q] and [q̇] where given,
+         stages [k̇] and [v̇] where given beside [k] and [v], copies [q] twice
+         on FFMA where [k̇] is given, and chains [p] and [ṙ]. *)
+      and forward marks tiles =
+        let given i = if marks.(i) then [ kc ] else [] in
+        let ops = kc :: given 0 in
+        let staged = (1 + List.length (given 1), 1 + List.length (given 2)) in
+        Option.map
+          (fun cols -> [ (Tangents marks, cols) ])
+          (blocks ~staged ~chunks:(ops @ given 1) tiles ~ops ~sums:2 vw)
+      in
+      let shape launches ((stages, t) as tiles) =
+        Option.map
+          (fun launches ->
+            {
+              dtc = c.tc;
+              dmul = c.mul;
+              warps = rows / m;
+              tile = t;
+              stages;
+              kw;
+              vw;
+              kc;
+              vc;
+              launches;
+            })
+          (launches tiles)
       in
       let wide = wide a and tile = derivative_tile c.tc in
       let tiles =
@@ -2483,9 +2712,12 @@ let dplan (r : Renderer.t) a ~marked =
       in
       List.find_map
         (fun tiles ->
-          match shape together tiles with
-          | None when wide || a.dv = 0 -> shape apart tiles
-          | one -> one)
+          match ahead with
+          | Some marks -> shape (forward marks) tiles
+          | None -> (
+              match shape (back together) tiles with
+              | None when wide || a.dv = 0 -> shape (back apart) tiles
+              | one -> one))
         tiles
   | _ -> None
 
@@ -2682,8 +2914,7 @@ let linear ~device ~(renderer : Renderer.t) (spec : Attention.spec) ~transposed
   let acc, _, lse_node = data.(n - 1) in
   let hk = sk.(r - 3) and tk = sk.(r - 2) in
   let dv = sv.(Array.length sv - 1) in
-  if (not transposed) || spec.paged || numel lead * hq * tq = 0 || tk = 0 || hk = 0
-  then None
+  if spec.paged || numel lead * hq * tq = 0 || tk = 0 || hk = 0 then None
   else
     let caps = Array.map (fun (dt, _, u) -> capture device dt u) loads in
     let a =
@@ -2707,59 +2938,84 @@ let linear ~device ~(renderer : Renderer.t) (spec : Attention.spec) ~transposed
         classes = classes_of spec.prog r;
       }
     in
-    match dplan renderer a ~marked:spec.tangents with
+    let ahead = if transposed then None else Some spec.tracked in
+    match dplan renderer ?ahead a ~marked:spec.tangents with
     | None -> None
     | Some c ->
-        let rows = numel lead * hq * tq in
-        let nkeys = numel lead * hk * tk in
+        let rows = numel lead * hq * tq and nkeys = numel lead * hk * tk in
         let operand = present device in
         let buf dt m =
           Shape.alloc ~device [ Ops.Int (max 1 m) ] (Arith.dtype dt)
         in
         let shaped dt s u = Shape.reshape u (Arith.dims dt s) in
-        let bo = operand args.(0) and blse = operand args.(1) in
-        let delta =
-          List.hd
-            (Shape.custom_kernel
-               [ buf acc rows; operand data.(n - 2); bo; blse ]
-               (delta_kernel a))
-        in
+        let tr = Attention.score_transpose spec in
+        (* A launch's arguments past its outputs ({!dargs}) to [lse], made
+           once: an operand of no element is a fresh buffer each time. *)
         let call =
           [ operand data.(0); operand data.(1); operand data.(2) ]
           @ Option.to_list (Option.map operand lens)
           @ Option.to_list (Option.map operand starts)
           @ Array.to_list (Array.map fst caps)
-          @ [ flat (Arith.argument device lse_node); bo; delta ]
+          @ [ flat (Arith.argument device lse_node) ]
         in
-        let tr = Attention.score_transpose spec in
-        let outs =
-          List.concat_map
-            (fun ((part, _) as launch) ->
-              let k = buf vt (nkeys * dk) and v = buf vt (nkeys * dv) in
-              let outs =
-                match part with
-                | Queries -> [ buf vt (rows * dk) ]
-                | Both -> [ k; v ]
-                | Keys -> [ k ]
-                | Values -> [ v ]
-              in
-              Shape.custom_kernel (outs @ call) (derivative c a tr launch)
-              |> List.filteri (fun i _ -> i < List.length outs))
-            c.launches
-        in
-        (* Values of no column, an lse-only call's: [v̄] has no element. *)
-        let bv =
-          if dv = 0 then Shape.alloc ~device (Arith.dims vt sv) (Arith.dtype vt)
-          else shaped vt sv (List.nth outs 2)
-        in
-        let all =
-          [ shaped vt sq (List.nth outs 0); shaped vt sk (List.nth outs 1); bv ]
-        in
-        Some (Array.of_list (List.filteri (fun j _ -> spec.tracked.(j)) all))
+        if not transposed then
+          (* Forward, [ȯ] and [l̇se] from [o] and the tangents given. *)
+          let tangents = Array.to_list (Array.map operand args) in
+          match
+            Shape.custom_kernel
+              ([ buf vt (rows * dv); buf acc rows ]
+              @ call @ (operand data.(n - 2) :: tangents))
+              (derivative c a tr (List.hd c.launches))
+          with
+          | o :: lse :: _ ->
+              let _, so, _ = data.(n - 2) and _, sl, _ = data.(n - 1) in
+              Some [| shaped vt so o; shaped acc sl lse |]
+          | _ -> invalid_arg "Lower_attention.linear: the forward's results"
+        else
+          let bo = operand args.(0) and blse = operand args.(1) in
+          let delta =
+            List.hd
+              (Shape.custom_kernel
+                 [ buf acc rows; operand data.(n - 2); bo; blse ]
+                 (delta_kernel a))
+          in
+          let outs =
+            List.concat_map
+              (fun ((part, _) as launch) ->
+                let k = buf vt (nkeys * dk) and v = buf vt (nkeys * dv) in
+                let outs =
+                  match part with
+                  | Queries -> [ buf vt (rows * dk) ]
+                  | Both -> [ k; v ]
+                  | Keys -> [ k ]
+                  | Values -> [ v ]
+                  | Tangents _ ->
+                      invalid_arg "Lower_attention.linear: a forward launch"
+                in
+                Shape.custom_kernel
+                  (outs @ call @ [ bo; delta ])
+                  (derivative c a tr launch)
+                |> List.filteri (fun i _ -> i < List.length outs))
+              c.launches
+          in
+          (* Values of no column, an lse-only call's: [v̄] has no element. *)
+          let bv =
+            if dv = 0 then
+              Shape.alloc ~device (Arith.dims vt sv) (Arith.dtype vt)
+            else shaped vt sv (List.nth outs 2)
+          in
+          let all =
+            [
+              shaped vt sq (List.nth outs 0);
+              shaped vt sk (List.nth outs 1);
+              bv;
+            ]
+          in
+          Some (Array.of_list (List.filteri (fun j _ -> spec.tracked.(j)) all))
 
 (* The derivative's kernels from the call *)
 
-let lower_transposed ~device ~(renderer : Renderer.t)
+let lower_linear ~device ~(renderer : Renderer.t) ~transposed
     (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) (type r) (op : r Nx.Prim.t) =
   match op with
   | Attention
@@ -2770,7 +3026,7 @@ let lower_transposed ~device ~(renderer : Renderer.t)
       let rows = Array.sub sq 0 (Array.length sq - 1) in
       let o_shape = Array.append rows [| dv |] in
       let operand x = (D.Any (Nx.dtype x), Nx.shape x, node x) in
-      (* Cotangents of ones, of [d] and [s]. *)
+      (* Cotangents or tangents of ones, of [d] and [s]. *)
       let ones d s =
         let s' = List.map (fun n -> Ops.Int n) (Array.to_list s) in
         ( d,
@@ -2802,7 +3058,13 @@ let lower_transposed ~device ~(renderer : Renderer.t)
           tangents = Array.make (Iarray.length loads) false;
         }
       in
-      linear ~device ~renderer spec ~transposed:true data
-        [| ones (D.Any out) o_shape; ones (D.Any acc) rows |]
+      let args =
+        if transposed then [| ones (D.Any out) o_shape; ones (D.Any acc) rows |]
+        else
+          Array.map
+            (fun (Nx.Prim.Any x) -> ones (D.Any (Nx.dtype x)) (Nx.shape x))
+            [| Nx.Prim.Any q; Nx.Prim.Any k; Nx.Prim.Any v |]
+      in
+      linear ~device ~renderer spec ~transposed data args
   | Attention _ -> None
-  | _ -> invalid_arg ("Lower_attention.lower_transposed: " ^ Nx.Prim.name op)
+  | _ -> invalid_arg ("Lower_attention.lower_linear: " ^ Nx.Prim.name op)

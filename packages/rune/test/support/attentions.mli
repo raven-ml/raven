@@ -198,6 +198,15 @@ val grad_law :
     Raises [Invalid_argument] if [vmap] and [c] has pages, lengths or a [Spans]
     mask, whose arrays vary along the lead axes. *)
 
+val jvp_law : ?composed:bool -> ?wide:bool -> (module Nx.Devices) -> t -> unit
+(** [jvp_law s c] checks the tangents of [c]'s [o] and [lse] along tangents of
+    its query, keys and values, or by its seed of a strict subset of them,
+    compiled on [s]'s devices, against the host's eager float64 tangents within
+    a bound composed as {!grad_law}'s, and that the call is compiled.
+    [composed] and [wide] are {!grad_law}'s.
+
+    Raises [Invalid_argument] if [c] has pages. *)
+
 val subsets_law : (module Nx.Devices) -> t -> unit
 (** [subsets_law s c] checks that the gradient in each strict subset of the
     query, keys and values of {!grad_law}'s loss, the others captured, compiled

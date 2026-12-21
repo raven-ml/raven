@@ -165,7 +165,7 @@ let same (type v s d) (x : (v, s, d) Nx.t) (V y) =
   | Some y -> y == x
   | None -> false
 
-let rule ~direct ~place ?transposed bound seen i ~by (type r)
+let rule ~direct ~place ?linear bound seen i ~by (type r)
     (op : r Nx.Prim.t) : r =
   let node : type v s d. (v, s, d) Nx.t -> Ops.t =
    fun x ->
@@ -180,13 +180,13 @@ let rule ~direct ~place ?transposed bound seen i ~by (type r)
             seen := (V x, u) :: !seen;
             u)
   in
-  (match (transposed, op) with
-  | Some found, Nx.Prim.Attention _ ->
+  (match (linear, op) with
+  | Some (transposed, found), Nx.Prim.Attention _ ->
       found :=
         !found
         @ [
-            Rune.attention_transposed ~device:place.device
-              ~renderer:(Lazy.force place.renderer) node op;
+            Rune.attention_linear ~device:place.device
+              ~renderer:(Lazy.force place.renderer) ~transposed node op;
           ]
   | _ -> ());
   let ys =
@@ -213,12 +213,12 @@ let out (type v s d) i (y : (v, s, d) Nx.t) : (v, s) out =
 
 (* [f i]'s graph, whose results [f] reads with [out i], and the storage it
    binds. *)
-let lowered ?(direct = false) ?(place = on_host) ?transposed f =
+let lowered ?(direct = false) ?(place = on_host) ?linear f =
   let bound = ref [] and seen = ref [] in
   let r =
     Nx.Prim.interpret ~name:"Lowered" Nx.Prim.Extent
       (fun i ~by op ->
-        rule ~direct ~place ?transposed bound seen i ~by op)
+        rule ~direct ~place ?linear bound seen i ~by op)
       f
   in
   (!bound, r)
@@ -538,11 +538,11 @@ let own_kernels (type v s d) ~(target : Helpers.Target.t)
   let _, o = lowered ~direct:true ~place (one f) in
   own_kernels_of o.node
 
-let derivative_kernels (type v s d) ~(target : Helpers.Target.t)
-    (f : unit -> (v, s, d) Nx.t) =
+let derivative_kernels (type v s d) ?(transposed = true)
+    ~(target : Helpers.Target.t) (f : unit -> (v, s, d) Nx.t) =
   let _, place = off_host target in
   let found = ref [] in
-  let _ = lowered ~direct:true ~place ~transposed:found (one f) in
+  let _ = lowered ~direct:true ~place ~linear:(transposed, found) (one f) in
   List.map
     (Option.map (fun us -> own_kernels_of (Ops.sink (Array.to_list us))))
     !found

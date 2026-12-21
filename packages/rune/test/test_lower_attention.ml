@@ -722,11 +722,12 @@ let ffma_cases =
        ])
 
 (* The derivative's kernels of attention's own, [δ]'s, [q̄]'s and [k̄]'s and
-   [v̄]'s, of a call of the pair [ds] of 2 batches of 2 heads of 128 rows and keys
-   and values of [d] dimensions, unmasked or [causal], lowered for [target]
-   as a compiled gradient takes them ({!Lowered.derivative_kernels}); [[]]
-   where its derivative takes its default. *)
-let derivative_all target (D (dt, acc)) ~causal d =
+   [v̄]'s, or where not [transposed] [ȯ]'s and [l̇se]'s, of a call of the pair
+   [ds] of 2 batches of 2 heads of 128 rows and keys and values of [d]
+   dimensions, unmasked or [causal], lowered for [target] as a compiled
+   gradient or jvp takes them ({!Lowered.derivative_kernels}); [[]] where its
+   derivative takes its default. *)
+let derivative_all ?transposed target (D (dt, acc)) ~causal d =
   let shape = [| 2; 2; 128; d |] in
   let f () =
     let z () = Nx.full dt shape 0.5 in
@@ -734,9 +735,12 @@ let derivative_all target (D (dt, acc)) ~causal d =
     let mask = if causal then Some Nx.causal else None in
     Nx.cast Nx.float32 (fst (Nx.attention ?mask ~acc ~kv:(Dense { k; v }) q))
   in
-  match Lowered.derivative_kernels ~target f with
+  match Lowered.derivative_kernels ?transposed ~target f with
   | [ Some ks ] ->
-      List.filter (fun (n, _) -> String.starts_with ~prefix:"attention_d" n) ks
+      List.filter
+        (fun (n, _) ->
+          String.starts_with ~prefix:"attention_d" n || n = "attention_jvp")
+        ks
   | [ None ] -> []
   | l -> failf "%d calls of attention" (List.length l)
 
@@ -764,7 +768,9 @@ let ffma_id (t, ds, causal, d) =
    shows only in a plain row at d1, or sm_75's plain rows, so those stay.
    sm_75's causal row at d110, whose loads' addresses nest within each other's,
    did not render in 8 minutes while the emulation of bfloat16 rewrote each
-   address afresh. Each row linearizes two or three kernels and replays their
+   address afresh. Each row also takes the jvp's kernel, which CUDA's tensor
+   core must take and FFMA takes where its four staged tiles fit workgroup
+   memory. Each row linearizes three or four kernels and replays their
    threads, the cost of the suite, so each target's rows are a table of their
    own. *)
 let tensor_core_targets =
@@ -800,8 +806,8 @@ let ffma_derivative_cases =
       [ (bf16_32, false, 36); (bf16_32, true, 1); (bf16_32, true, 110) ] );
   ]
 
-let on_derivative ~must (t, ds, causal, d) =
-  match derivative t ds ~causal d with
+let on_derivative ~must ?(ahead = must) (t, ds, causal, d) =
+  (match derivative t ds ~causal d with
   | [] -> if must then failf "%s takes the derivative's default" (target_id t)
   | ks ->
       let names = List.map fst ks in
@@ -812,6 +818,13 @@ let on_derivative ~must (t, ds, causal, d) =
         Testable.(list string)
         (List.exists (String.starts_with ~prefix:"attention_dkdv"))
         names;
+      List.iter (workgroup t) ks);
+  match derivative_all ~transposed:false t ds ~causal d with
+  | [] -> if ahead then failf "%s takes the jvp's default" (target_id t)
+  | ks ->
+      equal ~msg:"the jvp's kernels"
+        Testable.(list string)
+        [ "attention_jvp" ] (List.map fst ks);
       List.iter (workgroup t) ks
 
 let row_id (ds, causal, d) =
@@ -832,7 +845,8 @@ let ffma_derivative (t, rows) =
   cases
     ("share workgroup memory on " ^ target_id t)
     ~id:row_id rows
-    (fun (ds, causal, d) -> on_derivative ~must:true (t, ds, causal, d))
+    (fun (ds, causal, d) ->
+      on_derivative ~must:true ~ahead:false (t, ds, causal, d))
 
 (* [δ]'s kernel reads [o] and [ō], its parameters 1 and 2, 4 elements a load
    where a row of [d] holds a multiple of 4, 2 where its [d] is even, and one

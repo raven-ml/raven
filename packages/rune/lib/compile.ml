@@ -2258,7 +2258,7 @@ and construct st cs env c base =
         (D.Any (Nx.dtype x), Nx.shape x, node st env x)
       in
       let lowered =
-        if st.split || not transposed then None
+        if st.split then None
         else
           match Engine.renderer st.rig with
           | renderer ->
