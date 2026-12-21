@@ -168,6 +168,23 @@ let sizes =
       test "a GC with no scratch ring register is refused" (fun () ->
           raises_match (Exn.invalid_arg ~sub:"Scratch.tmpring") (fun () ->
               Scratch.tmpring { gfx11 with gc = (10, 3, 0) } 0));
+      (* A wave's scratch is whole units of 1024 bytes before GFX11 and of 256
+         from it, as ROCr (AqlQueue, mem_alignment_size), Mesa
+         (scratch_wavesize_granularity) and LLVM (getMaxWaveScratchSize) have
+         it. *)
+      cases "a lane takes its share of a wave's whole units"
+        ~id:(fun (gc, _) -> strf "GC %s" (S.version gc))
+        [
+          ((9, 4, 3), 144);
+          ((10, 3, 0), 144);
+          ((11, 0, 0), 132);
+          ((12, 0, 0), 132);
+        ]
+        (fun (gc, lane) ->
+          let g = S.gpu gc in
+          equal int
+            (lane * 64 * g.scratch_slots * g.compute_units)
+            (Scratch.per_die g 129));
       cases "a lane's scratch is taken up to what WAVESIZE holds"
         ~id:(fun (gc, n, _) -> strf "GC %s, %d bytes" (S.version gc) n)
         (List.concat_map

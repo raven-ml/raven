@@ -18,8 +18,8 @@ let gc_name (g : Gpu.t) =
   let a, b, c = g.gc in
   strf "GC %d.%d.%d" a b c
 
-(* A wave's scratch is a multiple of 1024 bytes on GFX9, of 256 after. *)
-let granule g = if major g = 9 then 1024 else 256
+(* A wave's scratch is a multiple of 1024 bytes before GFX11, of 256 from it. *)
+let granule g = if major g < 11 then 1024 else 256
 
 let per_lane g n =
   let unit = granule g / lanes in
@@ -60,7 +60,7 @@ let tmpring (g : Gpu.t) n =
      whole granules and a die's buffer holds one for every slot of its compute
      units. *)
   let wave = lanes * per_lane g n / granule g in
-  let engines = if major g = 9 then 1 else g.shader_engines in
+  let engines = if major g < 11 then 1 else g.shader_engines in
   field r "waves" (g.scratch_slots * g.compute_units / engines)
   lor field r "wavesize" wave
 

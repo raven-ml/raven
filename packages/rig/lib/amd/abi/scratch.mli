@@ -6,11 +6,11 @@
 (** Scratch memory, which holds the private memory of kernels'
     work-items.
 
-    A GPU gives each wave that runs with scratch a slice of one buffer,
-    sized for the waves every compute unit runs concurrently
-    ({!Gpu.scratch_slots}). A lane's share is the kernel's private segment
-    ({!Code_object.kernel.private_segment}), at least 128 bytes, rounded up
-    to the generation's granule of 16 bytes on GFX9 and 4 bytes after. *)
+    A GPU gives each wave that runs with scratch a slice of one buffer, sized
+    for the waves every compute unit runs concurrently ({!Gpu.scratch_slots}). A
+    lane's share is the kernel's private segment
+    ({!Code_object.kernel.private_segment}), at least 128 bytes, rounded up to
+    the generation's granule of 16 bytes before GFX11 and 4 bytes from it. *)
 
 val per_die : Gpu.t -> int -> int
 (** [per_die g n] is the bytes of one die's share of the scratch buffer,
@@ -22,11 +22,11 @@ val size : Gpu.t -> int -> int
     compute unit of every die. *)
 
 val tmpring : Gpu.t -> int -> int
-(** [tmpring g n] is the word of [COMPUTE_TMPRING_SIZE] for kernels of [n]
-    bytes per lane. It holds the size of a wave's scratch, in units of 1024
-    bytes on GFX9 and of 256 bytes after, and the waves one die's scratch
-    serves: every scratch slot of its compute units, divided among its
-    shader engines after GFX9.
+(** [tmpring g n] is the word of [COMPUTE_TMPRING_SIZE] for kernels of [n] bytes
+    per lane. It holds the size of a wave's scratch, in units of 1024 bytes
+    before GFX11 and of 256 bytes from it, and the waves one die's scratch
+    serves: every scratch slot of its compute units, divided among its shader
+    engines from GFX11.
 
     Raises [Invalid_argument] if [g]'s GC has no such register, or if [n] is
     more than a lane's share of the most scratch the register's 64-lane wave
