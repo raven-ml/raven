@@ -728,10 +728,10 @@ let rec element f s i =
   | 11 -> (
       let e = element f s p in
       let rectangular = bits land 7 = 1 in
-      match e.dt with
-      | D.Any D.Float32 when rectangular && n = 8 ->
+      match (e.dt, e.trailing) with
+      | D.Any D.Float32, [] when rectangular && n = 8 ->
           { e with dt = D.Any D.Complex64; bytes = n }
-      | D.Any D.Float64 when rectangular && n = 16 ->
+      | D.Any D.Float64, [] when rectangular && n = 16 ->
           { e with dt = D.Any D.Complex128; bytes = n }
       | _ ->
           refuse

@@ -54,6 +54,29 @@ let fails ?(naming = "") ~path f =
       starts_with ~prefix:(path ^ ": ") m;
       if naming <> "" then contains ~sub:naming m
 
+(* [hdf5_file ?tail messages] is an HDF5 file (FMT3) of superblock version 0,
+   whose root group's object header, of version 1, lies at byte [hdf5_root] and
+   holds [messages], each a type and its data, which it pads to 8 bytes. [tail]
+   follows the header. *)
+let hdf5_root = 96
+
+let hdf5_file ?(tail = "") messages =
+  let le n v = String.init n (fun i -> Char.chr ((v lsr (8 * i)) land 0xff)) in
+  let undefined = String.make 8 '\xff' in
+  let message (kind, data) =
+    let padding = String.make (-String.length data land 7) '\000' in
+    let data = data ^ padding in
+    le 2 kind ^ le 2 (String.length data) ^ le 4 0 ^ data
+  in
+  let body = String.concat "" (List.map message messages) in
+  let size = String.length body in
+  let eof = hdf5_root + 16 + size + String.length tail in
+  "\137HDF\r\n\026\n\000\000\000\000\000\008\008\000" ^ le 2 4 ^ le 2 16
+  ^ le 4 0 ^ le 8 0 ^ undefined ^ le 8 eof ^ undefined ^ le 8 0 ^ le 8 hdf5_root
+  ^ String.make 24 '\000' ^ "\001\000"
+  ^ le 2 (List.length messages)
+  ^ le 4 1 ^ le 4 size ^ le 4 0 ^ body ^ tail
+
 let invalid ~by f =
   raises_match (Exn.invalid_arg ~sub:(by ^ ": ")) (fun () -> ignore (f ()))
 

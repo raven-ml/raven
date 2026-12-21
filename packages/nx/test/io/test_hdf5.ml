@@ -502,6 +502,10 @@ let only_covered =
 
 let le_bytes n v = String.init n (fun i -> Char.chr ((v lsr (8 * i)) land 0xff))
 
+(* The link info message (FMT3, IV.A.2.c) of a group whose links lie in its
+   header: no fractal heap. *)
+let link_info = (0x02, "\000\000" ^ String.make 16 '\xff')
+
 (* [patched file at s] is [file]'s bytes with [s] written from byte [at], saved
    to a file of its own. *)
 let patched file at s =
@@ -1036,6 +1040,34 @@ let attributes =
           equal attribute_value
             (H.Array (Nx.scalar Nx.int32 7l))
             (H.Group.attribute (List.hd gs) "k" |> Result.error_to_failure));
+      (* FMT3, IV.A.2.d: a complex type's base is a floating-point one. Two
+         float32 in an array take the bytes of a complex64. *)
+      test "a complex type over an array fails, naming the attribute" (fun () ->
+          let float32 =
+            "\x11\x20\x1f\000" ^ le_bytes 4 4 ^ le_bytes 2 0 ^ le_bytes 2 32
+            ^ "\023\008\000\023" ^ le_bytes 4 127
+          in
+          let array =
+            "\x5a\000\000\000" ^ le_bytes 4 8 ^ "\001" ^ le_bytes 4 2 ^ float32
+          in
+          let complex = "\x5b\001\000\000" ^ le_bytes 4 8 ^ array in
+          let padded s = s ^ String.make (-String.length s land 7) '\000' in
+          let name = "k\000" and scalar = "\001" ^ String.make 7 '\000' in
+          let attribute =
+            "\001\000"
+            ^ le_bytes 2 (String.length name)
+            ^ le_bytes 2 (String.length complex)
+            ^ le_bytes 2 (String.length scalar)
+            ^ padded name ^ padded complex ^ scalar ^ String.make 8 '\000'
+          in
+          let path =
+            Io_support.file (hdf5_file [ link_info; (0x0C, attribute) ])
+          in
+          let gs, _ =
+            Nx_io_unix.load path Nx_io.Hdf5.decode |> Result.error_to_failure
+          in
+          fails ~path ~naming:"/: k: datatype: a complex type" (fun () ->
+              H.Group.attribute (List.hd gs) "k"));
       test "an attribute it lacks raises, naming it" (fun () ->
           fails ~path:(fixture "hdf5_types.h5")
             ~naming:"/f8: no attribute named \"nope\"" (fun () ->
