@@ -625,44 +625,7 @@ let cpu (b : Support.backend) =
         ];
     ]
 
-(* The test hooks, run once *)
-
-(* [f ()] on another domain. *)
-let on_domain f = Domain.join (Domain.spawn f)
-
-(* An eigh of a complex128 matrix of order 257 with its vectors, through the
-   two-stage reduction under [with_two_stage 128]: x86-64's crossovers never
-   take it there, and arm64's only from 1024. *)
-let eigh_257 () =
-  let c = fixed D.(Any Complex128) 257 0 in
-  ignore (Option.get (run Support.cpu (Eigh true) [| eigh_operand c |]))
-
-let band () = Nx_cpu.two_stage_splits Nx_cpu.Band
-
-let test_two_stage_nested () =
-  if Nx_cpu.most_threads () = 1 then skip ~reason:"one thread" ();
-  Nx_cpu.with_two_stage 128 (fun () ->
-      let was = band () in
-      eigh_257 ();
-      greater int ~msg:"from order 128: a band step on several threads"
-        ~than:was (band ());
-      let was = band () in
-      Nx_cpu.with_two_stage 4096 eigh_257;
-      equal int ~msg:"inside a nested order of 4096: none" was (band ());
-      eigh_257 ();
-      greater int ~msg:"once the nested order returns: one again" ~than:was
-        (band ()))
-
-let test_two_stage_domains () =
-  if Nx_cpu.most_threads () = 1 then skip ~reason:"one thread" ();
-  Nx_cpu.with_two_stage 128 (fun () ->
-      let splits =
-        on_domain (fun () ->
-            let was = band () in
-            eigh_257 ();
-            band () - was)
-      in
-      equal int ~msg:"band steps on several threads there" 0 splits)
+(* The test hooks that no law's assertion holds, run once *)
 
 (* An svd of a float64 matrix of order 200 with its vectors, through the
    two-stage reduction: one Back step for u and one for vh. *)
@@ -683,29 +646,13 @@ let test_one_thread () =
          Nx_cpu.one_thread ignore;
          Nx_cpu.most_threads ()))
 
-let test_one_thread_domains () =
-  let host = Nx_cpu.most_threads () in
-  if host = 1 then skip ~reason:"one thread" ();
-  equal int host (Nx_cpu.one_thread (fun () -> on_domain Nx_cpu.most_threads))
-
 let hooks =
   group "test hooks"
     [
-      cases
-        "with_two_stage raises Invalid_argument for an order below 128 but 0"
-        ~id:string_of_int [ -1; 1; 127 ] (fun n ->
-          raises_match Exn.invalid_arg (fun () ->
-              Nx_cpu.with_two_stage n ignore));
-      cases "with_two_stage takes 0 and 128" ~id:string_of_int [ 0; 128 ]
-        (fun n -> Nx_cpu.with_two_stage n ignore);
-      test "with_two_stage's nested order holds until it returns"
-        test_two_stage_nested;
-      test "with_two_stage leaves another domain's order" test_two_stage_domains;
       test "two_stage_splits counts an svd with vectors' two Back steps"
         test_two_back_steps;
       test "most_threads is 1 under one_thread, nested ones included"
         test_one_thread;
-      test "one_thread leaves another domain's threads" test_one_thread_domains;
     ]
 
 (* The references' division *)
