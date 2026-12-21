@@ -163,9 +163,33 @@ let each_chunk (s : Hdu.store) f =
     pos := !pos + n
   done
 
+let bigbytes_of_string str =
+  Bigarray.Array1.init Bigarray.int8_unsigned Bigarray.c_layout
+    (String.length str) (fun i -> Char.code str.[i])
+
+(* [fill h size] is the fill after a data unit of [size] bytes to the end of its
+   last block: spaces after an ASCII table's (§7.2.3), zeros after any other's
+   (§3.3.2, §7.3.3). *)
+let fill h size =
+  let table =
+    Header.find_struct Value.string "XTENSION" h = Ok (Some "TABLE")
+  in
+  String.make (Hdu.padded size - size) (if table then ' ' else '\000')
+
+(* The sum of [hdu]'s data records: its data unit, then its fill as the file
+   holds it, and as [write] writes it where no file holds it. *)
 let data_sum (hdu : Hdu.t) =
   let s = Checksum.summer () in
-  each_chunk (Hdu.store hdu) (fun a n -> Checksum.feed s a 0 n);
+  let store = Hdu.store hdu in
+  each_chunk store (fun a n -> Checksum.feed s a 0 n);
+  let held =
+    Hdu.read_string store.buffer
+      ~offset:(store.offset + store.size)
+      hdu.held_fill
+  in
+  let f = fill (Hdu.header hdu) store.size in
+  let f = held ^ String.sub f hdu.held_fill (String.length f - hdu.held_fill) in
+  Checksum.feed s (bigbytes_of_string f) 0 (String.length f);
   Checksum.total s
 
 (* DATASUM reads as an unsigned decimal up to 2^32 - 1, blanks and leading
@@ -218,7 +242,7 @@ let verify (hdu : Hdu.t) =
         Option.iter
           (fun s ->
             if s <> d then
-              fail_at place "DATASUM states %d, the data unit sums to %d" s d)
+              fail_at place "DATASUM states %d, the data records sum to %d" s d)
           stated;
         if not checksum then Data
         else
@@ -226,7 +250,7 @@ let verify (hdu : Hdu.t) =
           if all <> Checksum.mask then
             fail_at place
               "CHECKSUM disagrees: the HDU sums to %d, where -0 is %d (the \
-               data unit sums to %d)"
+               data records sum to %d)"
               all Checksum.mask d;
           Hdu)
 
@@ -290,11 +314,6 @@ let write_string fd s =
     n := !n + Unix.write_substring fd s !n (String.length s - !n)
   done
 
-(* Writes [hdu] at the descriptor's position. *)
-let bigbytes_of_string str =
-  Bigarray.Array1.init Bigarray.int8_unsigned Bigarray.c_layout
-    (String.length str) (fun i -> Char.code str.[i])
-
 (* Writes [hdu] at the descriptor's position: the data unit first, after
    room for a header of the final one's size, summed as it passes; then the
    header with its checksums. *)
@@ -347,15 +366,9 @@ let write_hdu fd ~primary (hdu : Hdu.t) =
         each_chunk (Hdu.store hdu) emit;
         first
   in
-  let pad = Hdu.padded !size - !size in
-  let fill =
-    if Header.find_struct Value.string "XTENSION" h0 = Ok (Some "TABLE") then
-      ' '
-    else '\000'
-  in
-  write_string fd (String.make pad fill);
-  if fill = ' ' then
-    Checksum.feed s (bigbytes_of_string (String.make pad ' ')) 0 pad;
+  let f = fill h0 !size in
+  write_string fd f;
+  Checksum.feed s (bigbytes_of_string f) 0 (String.length f);
   let d = Checksum.add (Checksum.total s) !patched in
   if stream = None then
     begin match stated_datasum first with

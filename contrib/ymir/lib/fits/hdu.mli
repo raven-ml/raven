@@ -33,6 +33,10 @@ type t = {
   data : store Once.t;
   header_bytes : (int * int) option;
       (** a read HDU's header, as an offset and a length in [buffer] *)
+  held_fill : int;
+      (** of the fill after the data unit to the end of its last block, the
+          bytes [buffer] holds: all of it for a read HDU, fewer for a file cut
+          short in that block, none for a constructed one *)
   stream : stream Once.t option;
       (** a constructed HDU whose data {!Files.write} streams without
           encoding it whole *)

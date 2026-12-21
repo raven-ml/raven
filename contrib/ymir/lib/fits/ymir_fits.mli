@@ -223,14 +223,17 @@ module Fits : sig
   (** The type for what {!verify} checked. *)
   type coverage =
     | Unchecked  (** neither keyword states a value *)
-    | Data  (** [DATASUM] alone: the data unit, the header unchecked *)
+    | Data  (** [DATASUM] alone: the data records, the header unchecked *)
     | Hdu  (** [CHECKSUM]: the whole HDU, and [DATASUM] if stated *)
 
   val verify : hdu -> (coverage, string) result
   (** [verify hdu] reads [hdu] once, checks each checksum its header states
       (§4.4.2.7), and is what they cover. [DATASUM] is the ones' complement sum
-      of the data unit as big-endian 32-bit words; [CHECKSUM] makes the whole
-      HDU sum to −0. A keyword that is missing or blank states nothing. It is an
+      of the data records as big-endian 32-bit words; [CHECKSUM] makes the whole
+      HDU sum to −0. The data records are the data unit and the fill of its last
+      block as the file holds it; for bytes no file holds, the fill {!write}
+      writes: spaces after an ASCII table (§7.2.3), zeros after others (§3.3.2,
+      §7.3.3). A keyword that is missing or blank states nothing. It is an
       [Error] naming the sums if a stated one disagrees, or naming the card if
       [CHECKSUM] or [DATASUM] holds no string, or [DATASUM] no unsigned decimal
       below 2{^ 32}. *)

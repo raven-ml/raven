@@ -368,47 +368,74 @@ let datasum_alone () =
   flip b (card b "OBJECT" + 11) 0x03;
   equal (result Verified.coverage string) (Ok Fits.Data) (verify b)
 
+(* A file cut short in its last block sums [write]'s fill past its end. *)
+let cut_short () =
+  let b = written Both 10 in
+  let b = Bytes.sub b 0 (data_start b + 40 + 100) in
+  equal (result Verified.coverage string) (Ok Fits.Hdu) (verify b)
+
+(* Where the prop changes a byte: the header, the data unit or the fill of its
+   last block. *)
+type region = In_header | In_data | In_fill
+
+let region_name = function
+  | In_header -> "header"
+  | In_data -> "data"
+  | In_fill -> "fill"
+
 (* One changed byte changes one word by less than 2^32 - 1, so the HDU's sum and
-   the data unit's change. The CHECKSUM card is left as written: a change there
-   can rename it, and a missing keyword asserts nothing. DATASUM alone covers
-   the data unit only. *)
+   the data records' change. The CHECKSUM card is left as written: a change
+   there can rename it, and a missing keyword asserts nothing. DATASUM alone
+   covers the data records only. An empty data unit has no data records. *)
 let changed =
   let gen =
     Gen.(
-      let+ kept = of_list [ Both; Checksum_alone; Datasum_alone ]
+      let* kept = of_list [ Both; Checksum_alone; Datasum_alone ] in
+      let+ region =
+        of_list
+          (if kept = Datasum_alone then [ In_data; In_fill ]
+           else [ In_header; In_data; In_fill ])
       and+ n = frequency [ (1, constant 0); (4, int_range 1 300) ]
-      and+ in_header = bool
       and+ at = nat
       and+ x = int_range 1 255 in
-      (kept, n, in_header, at, x))
-    |> Gen.with_pp (fun ppf (k, n, h, at, x) ->
+      (kept, n, region, at, x))
+    |> Gen.with_pp (fun ppf (k, n, r, at, x) ->
         Format.fprintf ppf "%s, %d elements, %s byte %d xor %d" (kept_name k) n
-          (if h then "header" else "data")
-          at x)
+          (region_name r) at x)
   in
-  prop "a written HDU verifies, and one changed byte fails" gen
-    (fun (kept, n, in_header, at, x) ->
+  prop ~count:300 "a written HDU verifies, and one changed byte fails" gen
+    (fun (kept, n, region, at, x) ->
       let b = written kept n in
       equal ~msg:"as written"
         (result Verified.coverage string)
         (Ok (covers kept))
         (verify b);
       let start = data_start b and size = 4 * n in
-      let header = kept <> Datasum_alone && (in_header || size = 0) in
-      cover
-        (Printf.sprintf "%s, %s byte" (kept_name kept)
-           (if header then "header" else "data"))
-        (header || size > 0);
+      let fill = Bytes.length b - start - size in
+      let region =
+        if size > 0 then Some region
+        else if kept = Datasum_alone then None
+        else Some In_header
+      in
       cover "an empty data unit" (size = 0);
-      if header then begin
-        let c = card b "CHECKSUM" and i = at mod (start - 80) in
-        flip b (if i >= c then i + 80 else i) x;
-        is_error ~msg:"a header byte changed" (verify b)
-      end
-      else if size > 0 then begin
-        flip b (start + (at mod size)) x;
-        is_error ~msg:"a data byte changed" (verify b)
-      end)
+      Option.iter
+        (fun region ->
+          cover
+            (Printf.sprintf "%s, %s byte" (kept_name kept) (region_name region))
+            true;
+          let i =
+            match region with
+            | In_header ->
+                let c = card b "CHECKSUM" and i = at mod (start - 80) in
+                if i >= c then i + 80 else i
+            | In_data -> start + (at mod size)
+            | In_fill -> start + size + (at mod fill)
+          in
+          flip b i x;
+          is_error
+            ~msg:(Printf.sprintf "a %s byte changed" (region_name region))
+            (verify b))
+        region)
 
 let () =
   exit
@@ -440,6 +467,7 @@ let () =
            [
              keywords;
              test "DATASUM alone asserts nothing of the header" datasum_alone;
+             test "a file cut short in its fill" cut_short;
              changed;
            ];
        ]

@@ -4,6 +4,10 @@ All notable changes to Ymir are documented in this file.
 
 ## Unreleased
 
+- `Fits.verify` accepts ASCII tables whose rows end inside a block,
+  `Fits.write`'s included, and fails on a changed fill byte: its sums left out
+  the bytes that fill the last block (FITS 4.0 §7.2.3), which it now reads from
+  the file.
 - **Breaking:** `Fits.verify` checks each of `CHECKSUM` and `DATASUM` that
   states a value and returns what it covered (`Fits.coverage`: `Unchecked`,
   `Data`, `Hdu`): it refused HDUs with `CHECKSUM` alone, which FITS 4.0 allows.

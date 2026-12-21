@@ -342,6 +342,31 @@ let read_back hdus =
     back;
   back
 
+(* astropy sums the fill of an ASCII table's last block, which is blanks. *)
+let verify_reference () =
+  List.iter
+    (fun h ->
+      equal (result Verified.coverage string) (Ok Fits.Hdu) (Fits.verify h))
+    (Lazy.force hdus)
+
+let ascii_written () = ignore (read_back [ asc () ] : Fits.hdu list)
+
+(* The last byte of a written ASCII table's file is a space of its fill. *)
+let ascii_fill_changed () =
+  let path = temp_file ~suffix:".fits" () in
+  require_ok (Fits.write path [ asc () ]);
+  let verify path = Fits.verify (List.nth (require_ok (Fits.read path)) 1) in
+  equal ~msg:"as written"
+    (result Verified.coverage string)
+    (Ok Fits.Hdu) (verify path);
+  let b =
+    Bytes.of_string (In_channel.with_open_bin path In_channel.input_all)
+  in
+  Bytes.set b (Bytes.length b - 1) 'X';
+  let changed = temp_file ~suffix:".fits" () in
+  Out_channel.with_open_bin changed (fun oc -> Out_channel.output_bytes oc b);
+  is_error (verify changed)
+
 let bytes_of (Nx.P t) =
   Nx.to_array
     (Nx.bitcast Nx.uint8 (Nx.copy (Nx.reshape [| Nx.numel t |] t)))
@@ -579,9 +604,12 @@ let () =
          test "an ASCII real past float64's range is an Error"
            ascii_past_range;
          test "descriptor errors" descriptor_error;
+         test "astropy's checksums verify" verify_reference;
          group "writing"
            [
              test "round trip" round_trip;
+             test "an ASCII table verifies" ascii_written;
+             test "an ASCII table's changed fill byte fails" ascii_fill_changed;
              test "streamed in slabs" streamed;
              test "TNULL" nulls;
              test "text and caller errors" text_errors;

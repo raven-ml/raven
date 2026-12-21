@@ -27,6 +27,7 @@ type t = {
   header : Header.t Once.t;
   data : store Once.t;
   header_bytes : (int * int) option;  (** a read HDU's header, in [buffer] *)
+  held_fill : int;  (** the data unit's fill bytes that [buffer] holds *)
   stream : stream Once.t option;
       (** a constructed HDU whose data [write] streams without encoding it whole
       *)
@@ -275,10 +276,13 @@ let walk ~name src =
         (Err.sub (Header.place h)
            (strf "bytes %d-%d" data_start (data_start + size - 1)))
         "the data unit ends past the end of the file, at byte %d" len;
-    let hdu =
-      (h, { buffer = src; offset = data_start; size }, (pos, data_start - pos))
-    in
     let next = data_start + padded size in
+    let hdu =
+      ( h,
+        { buffer = src; offset = data_start; size },
+        (pos, data_start - pos),
+        Int.min next len - (data_start + size) )
+    in
     let acc = hdu :: acc in
     if next + 8 <= len && read_string src ~offset:next 8 = "XTENSION" then
       go acc (index + 1) next
@@ -287,12 +291,12 @@ let walk ~name src =
   let parts = go [] 0 0 in
   let digest =
     Once.make (fun () ->
-        let ctx = List.map (fun (h, _, _) -> Header.to_string h) parts in
+        let ctx = List.map (fun (h, _, _, _) -> Header.to_string h) parts in
         "blake2b-256:"
         ^ Digest.BLAKE256.to_hex (Digest.BLAKE256.string (String.concat "" ctx)))
   in
   List.mapi
-    (fun index (header, store, hb) ->
+    (fun index (header, store, hb, held_fill) ->
       {
         name;
         index;
@@ -300,6 +304,7 @@ let walk ~name src =
         header = Once.of_value header;
         data = Once.of_value store;
         header_bytes = Some hb;
+        held_fill;
         stream = None;
         derived = Atomic.make [];
       })
@@ -391,6 +396,7 @@ let constructed_lazy ?stream encoded =
     header;
     data = Once.make (fun () -> snd (Once.get encoded));
     header_bytes = None;
+    held_fill = 0;
     stream;
     derived = Atomic.make [];
   }
