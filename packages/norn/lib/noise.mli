@@ -14,7 +14,5 @@ val uniform : 'd Nx.Rng.key -> (float, 'b) Nx.dtype -> int array -> (float, 'b, 
 
 val exponential :
   'd Nx.Rng.key -> (float, 'b) Nx.dtype -> int array -> (float, 'b, 'd) Nx.t
-
-val gumbel : 'd Nx.Rng.key -> (float, 'b) Nx.dtype -> int array -> (float, 'b, 'd) Nx.t
 (** [normal k dt shape] and the others are {!Nx.Rng}'s draws from [k], at
     {!Nx.Rng.placement}[ k]. *)
