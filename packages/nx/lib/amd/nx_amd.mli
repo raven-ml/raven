@@ -633,7 +633,8 @@
        and [24 n + 16] bytes more, [l = n - 32 (⌈n / 32⌉ - 1)];}
     {- [svd]: [M (k + c + 32) + 66 ⌈M / 32⌉ + k² + 64 max(c, k) + 2 k +
        2048] elements, [2 k² + 263 k + 260] reals and [4 (192 k + 223)]
-       bytes;}
+       bytes, and as many again with [M = k] where it factors [a] as Q R
+       first;}
     {- [eig]: [4 n² + n] elements, [2 n² + 4 n] reals and 16 bytes.}}
     Alignment adds at most 512 bytes a matrix and 2 KiB a call. Each
     product takes, while it runs, the workspace and tickets
@@ -641,7 +642,12 @@
     matrices; no other step takes a ticket.
 
     Past order 32, [eigh]'s launches, and so its words, grow with [n], and
-    past 32 rows or columns [svd]'s with [k]. *)
+    past 32 rows or columns [svd]'s with [k].
+
+    [svd] first factors each matrix of [M ≥ 4096] rows ([a]ᴴ's where
+    [m < n]) and [M ≥ 4 k] as Q R, applying Q's reflectors and never
+    forming Q, then reduces R alone: nx.cuda's rule, which no timing on
+    RDNA4 has yet chosen. *)
 
 include Nx_kernel.S
 

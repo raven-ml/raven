@@ -177,6 +177,10 @@
   X(sp_bd_col_f64, SPECTRAL, bd_col, f64)                                    \
   X(sp_bd_col_c64, SPECTRAL, bd_col, c64)                                    \
   X(sp_bd_col_c128, SPECTRAL, bd_col, c128)                                  \
+  X(sp_bd_qr_f32, SPECTRAL, bd_qr, f32)                                     \
+  X(sp_bd_qr_f64, SPECTRAL, bd_qr, f64)                                     \
+  X(sp_bd_qr_c64, SPECTRAL, bd_qr, c64)                                     \
+  X(sp_bd_qr_c128, SPECTRAL, bd_qr, c128)                                   \
   X(sp_bd_row_f32, SPECTRAL, bd_row, f32)                                    \
   X(sp_bd_row_f64, SPECTRAL, bd_row, f64)                                    \
   X(sp_bd_row_c64, SPECTRAL, bd_row, c64)                                    \
@@ -190,6 +194,8 @@
   X(sp_bd_gen_c128, SPECTRAL, bd_gen, c128)                                \
   X(sp_bd_apply, SPECTRAL_ANY, bd_apply)                                   \
   X(sp_bd_xinit, SPECTRAL_ANY, bd_xinit)                                   \
+  X(sp_bd_restage, SPECTRAL_ANY, bd_restage)                               \
+  X(sp_bd_lift, SPECTRAL_ANY, bd_lift)                                     \
   X(sp_bd_vcopy, SPECTRAL_ANY, bd_vcopy)                                   \
   X(sp_bd_rank, SPECTRAL_ANY, bd_rank)                                     \
   X(sp_bd_out, SPECTRAL_ANY, bd_out)                                       \
@@ -596,9 +602,9 @@ typedef struct {
   uint64_t w[NX_SP_ARGS];
 } sp_args;
 
-/* A group's threads; the most groups a matrix's staging takes; the
-   tridiagonal reduction's panel; divide and conquer's leaves; the
-   bidiagonal reflectors' blocks. */
+/* A group's threads; the most groups a matrix's staging or a column of
+   its bidiagonal reduction takes; the tridiagonal reduction's panel;
+   divide and conquer's leaves; the bidiagonal reflectors' blocks. */
 #define NX_SP_THREADS 256
 #define NX_SP_GROUPS 256
 #define NX_SP_TNB 32

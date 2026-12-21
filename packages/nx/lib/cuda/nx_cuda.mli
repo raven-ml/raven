@@ -422,9 +422,17 @@
        and [24 n + 16] bytes more, [l = n - 32 (⌈n / 32⌉ - 1)];}
     {- [svd]: [M (k + c + 32) + 66 ⌈M / 32⌉ + k² + 64 max(c, k) + 2 k +
        2048] elements, [2 k² + 263 k + 260] reals and [4 (192 k + 223)]
-       bytes;}
+       bytes, and as many again with [M = k] where it factors [a] as Q R
+       first;}
     {- [eig]: [4 n² + n] elements, [2 n² + 4 n] reals and 16 bytes.}}
-    Alignment adds at most 512 bytes a matrix and 2 KiB a call. *)
+    Alignment adds at most 512 bytes a matrix and 2 KiB a call.
+
+    [svd] first factors each matrix of [M ≥ 4096] rows ([a]ᴴ's where
+    [m < n]) and [M ≥ 4 k] as Q R, applying Q's reflectors and never
+    forming Q, then reduces R alone. On an RTX 5000 Ada fewer rows lose to
+    the factorization's own launches, 20% at 2048 x 128; at 4096 rows
+    shapes lose at most 4% and gain up to 10%, and past both bounds every
+    shape measured gains, 5 times at float32 65536 x 64. *)
 
 (** {1:sorting Sorts and numbering}
 

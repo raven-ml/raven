@@ -1642,6 +1642,10 @@ enum {
   X(sp_bd_col_f64, NX_SP_THREADS, NX_SP_WORDS)                                  \
   X(sp_bd_col_c64, NX_SP_THREADS, NX_SP_WORDS)                                  \
   X(sp_bd_col_c128, NX_SP_THREADS, NX_SP_WORDS)                                 \
+  X(sp_bd_qr_f32, NX_SP_THREADS, NX_SP_WORDS)                                   \
+  X(sp_bd_qr_f64, NX_SP_THREADS, NX_SP_WORDS)                                   \
+  X(sp_bd_qr_c64, NX_SP_THREADS, NX_SP_WORDS)                                   \
+  X(sp_bd_qr_c128, NX_SP_THREADS, NX_SP_WORDS)                                  \
   X(sp_bd_row_f32, NX_SP_THREADS, NX_SP_WORDS)                                  \
   X(sp_bd_row_f64, NX_SP_THREADS, NX_SP_WORDS)                                  \
   X(sp_bd_row_c64, NX_SP_THREADS, NX_SP_WORDS)                                  \
@@ -1655,6 +1659,8 @@ enum {
   X(sp_bd_gen_c128, NX_SP_WAVE, NX_SP_WORDS)                                  \
   X(sp_bd_apply, NX_SP_HALF, NX_SP_WORDS)                                     \
   X(sp_bd_xinit, NX_SP_THREADS, NX_SP_WORDS)                                  \
+  X(sp_bd_restage, NX_SP_THREADS, NX_SP_WORDS)                                \
+  X(sp_bd_lift, NX_SP_THREADS, NX_SP_WORDS)                                   \
   X(sp_bd_vcopy, NX_SP_THREADS, NX_SP_WORDS)                                  \
   X(sp_bd_rank, NX_SP_THREADS, NX_SP_WORDS)                                   \
   X(sp_bd_out, NX_SP_THREADS, NX_SP_WORDS)                                    \
@@ -1730,9 +1736,9 @@ enum {
   NX_SP_HALF = 128,
   NX_SP_WAVE = 32,
   NX_SP_EIG_DOUBLE = 64,
-  /* The most groups a matrix's staging takes; the tridiagonal
-     reduction's panel; divide and conquer's leaves; the bidiagonal
-     reflectors' blocks. */
+  /* The most groups a matrix's staging or a column of its bidiagonal
+     reduction takes; the tridiagonal reduction's panel; divide and
+     conquer's leaves; the bidiagonal reflectors' blocks. */
   NX_SP_GROUPS = 256,
   NX_SP_TNB = 32,
   NX_SP_LEAF = 32,

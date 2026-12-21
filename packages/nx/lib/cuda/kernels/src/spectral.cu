@@ -162,6 +162,10 @@ template <class T> D void sp_bd_col(const sp_args &p) {
   bd_col<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7));
 }
 
+template <class T> D void sp_bd_qr(const sp_args &p) {
+  bd_qr<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7));
+}
+
 template <class T> D void sp_bd_row(const sp_args &p) {
   bd_row<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6));
 }
@@ -188,6 +192,16 @@ template <class T> D void sp_bd_apply(const sp_args &p) {
 
 template <class T> D void sp_bd_xinit(const sp_args &p) {
   bd_xinit<PARTS>(W(0), W(1), W(2), W(3), W(4), NPARTS);
+}
+
+template <class T> D void sp_bd_restage(const sp_args &p) {
+  bd_restage<PARTS>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7), W(8), W(9), W(10),
+                    NPARTS);
+}
+
+template <class T> D void sp_bd_lift(const sp_args &p) {
+  bd_lift<PARTS>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7), W(8), W(9), W(10),
+                 NPARTS);
 }
 
 template <class T> D void sp_bd_vcopy(const sp_args &p) {

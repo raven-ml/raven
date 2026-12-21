@@ -490,6 +490,11 @@ and eigh_large b f ~a ~w ~v ~nb ~n =
 
 (* svd *)
 
+(* Whether an svd of [mm] x [k] matrices, mm >= k, first factors each as
+   Q R (svd_large): nx.cuda's rule, which no timing on RDNA4 has yet
+   chosen. *)
+let qr_first ~mm ~k = mm >= 4096 && mm >= 4 * k
+
 let rec svd_dev b f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
   if nb > 0 then
     if Int.min m n = 0 then begin
@@ -516,69 +521,149 @@ let rec svd_dev b f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
 
 (* Bidiagonalisation, then bisection on the Golub-Kahan matrix for values
    alone, or recorded QR sweeps applied in a wavefront and the reflectors'
-   blocks for vectors. *)
+   blocks for vectors. A matrix [qr_first] takes is factored as Q R in its
+   workspace, R bidiagonalised in a K x K one, and R's vectors lifted back
+   for Q's reflectors. *)
 and svd_large b f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
   let rf = real_fmt f in
   let mm = Int.max m n and k = Int.min m n in
   let wide = m < n and vec = u <> Null in
   let gc = if not vec then 0 else if wide then vr else uc in
-  let t = f.t and r = f.r in
-  let l = bd_layout ~mm ~k ~gc ~t ~r in
-  let ws = take b (nb * l.per) in
-  let wsb = byte ws in
-  let base = [ ws; N nb; N mm; N k; N gc ] in
-  let bd = launch b f ~bd:l in
+  let t = f.t and r = f.r and bdnb = K.sp_bd_nb in
+  (* A workspace for matrices of [rows] x k. *)
+  let space rows =
+    let l = bd_layout ~mm:rows ~k ~gc ~t ~r in
+    let ws = take b (nb * l.per) in
+    (l, ws, byte ws, [ ws; N nb; N rows; N k; N gc ], l.per / t)
+  in
+  (* X <- Q X, or Q^H X under [adj], Q the block reflector of the panel's
+     [nbk] reflectors from [j0], left ([side] 0) or right; X's rows from
+     the reflectors' first, [cols] of them [ld] apart from [xm]. *)
+  let reflect (l, ws, wsb, base, st) ~adj ~side ~j0 ~nbk ~xm ~ld ~cols =
+    let r0 = if side = 1 then j0 + 1 else j0 in
+    let mr = ld - r0 and wc = Int.max gc k in
+    if mr > 0 && cols > 0 then begin
+      let vc = wsb + l.vc and tm = wsb + l.tm and gg = wsb + l.gg in
+      let w1 = wsb + l.w1 and w2 = wsb + l.w2 in
+      launch b f ~bd:l K.Sp_bd_vcopy
+        ~groups:(Over (nb * mr * nbk, 256))
+        (base @ [ N j0; N nbk; N side ]);
+      gemm b f ~cb:gg ~ab:vc ~bb:vc ~m:nbk ~n:nbk ~k:mr ~lda:nbk ~ldb:nbk
+        ~ldc:nbk ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false
+        ~nz:nb;
+      let tau = if side = 1 then l.taup else l.tauq in
+      launch b f K.Sp_larft ~groups:(Over (nb, 1)) ~per:l.per
+        [ plus ws l.tm; plus ws l.gg; plus ws (tau + (j0 * t)); N nb; N nbk ];
+      let xs = xm + (r0 * t) in
+      gemm b f ~cb:w1 ~ab:vc ~bb:xs ~m:nbk ~n:cols ~k:mr ~lda:nbk ~ldb:ld
+        ~ldc:wc ~opa:2 ~opb:1 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false
+        ~nz:nb;
+      gemm b f ~cb:w2 ~ab:tm ~bb:w1 ~m:nbk ~n:cols ~k:nbk ~lda:bdnb ~ldb:wc
+        ~ldc:wc
+        ~opa:(if adj then 2 else 0)
+        ~opb:0 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false ~nz:nb;
+      gemm b f ~cb:xs ~ab:w2 ~bb:vc ~m:cols ~n:mr ~k:nbk ~lda:wc ~ldb:nbk
+        ~ldc:ld ~opa:1 ~opb:1 ~sa:st ~sb:st ~sc:st ~acc:true ~neg:true ~nz:nb
+    end
+  in
+  (* The panels' columns, each matrix's blocks of [rb] rows from column
+     [col]'s, then for the bidiagonal its blocks of 32 columns from [col +
+     1]'s; past the last column X is read no more. A QR's panel is
+     followed by its block reflector on the columns past it, the
+     bidiagonal's by g22 -= V Y^H + X U, row-major views of the
+     column-major g (K x M from r0), Y (NB x K) and X (NB x M). A QR's
+     column [col] starts at the block of [col - 1], whose reflector it
+     applies, the panel's last at i = nbk. *)
+  let reduce ((l, _, wsb, base, st) as w) ~rows ~qr =
+    (* A block's rows: bd_col's 32, bd_qr's 32 at a time, at most
+       K.sp_groups blocks. *)
+    let rb = if qr then 32 * cdiv (cdiv rows 32) K.sp_groups else 32 in
+    let j0 = ref 0 in
+    while !j0 < k do
+      let nbk = Int.min bdnb (k - !j0) in
+      for i = 0 to nbk do
+        let col = !j0 + i in
+        let k0 = (if qr && i > 0 then col - 1 else col) / rb in
+        if col < k || qr then
+          launch b f ~bd:l
+            (if qr then
+               by f K.Sp_bd_qr_f32 K.Sp_bd_qr_f64 K.Sp_bd_qr_c64
+                 K.Sp_bd_qr_c128
+             else
+               by f K.Sp_bd_col_f32 K.Sp_bd_col_f64 K.Sp_bd_col_c64
+                 K.Sp_bd_col_c128)
+            ~groups:(Over (nb * (cdiv rows rb - k0), 1))
+            (base @ [ N !j0; N nbk; N i ]);
+        if (not qr) && i < nbk && col < k - 1 then
+          launch b f ~bd:l
+            (by f K.Sp_bd_row_f32 K.Sp_bd_row_f64 K.Sp_bd_row_c64
+               K.Sp_bd_row_c128)
+            ~groups:(Over (nb * (cdiv k 32 - ((col + 1) / 32)), 1))
+            (base @ [ N !j0; N i ])
+      done;
+      let r0 = !j0 + nbk in
+      if r0 < k then begin
+        let at i j = wsb + l.g + ((i + (j * rows)) * t) in
+        if qr then
+          reflect w ~adj:true ~side:0 ~j0:!j0 ~nbk ~xm:(at 0 r0) ~ld:rows
+            ~cols:(k - r0)
+        else begin
+          let y = wsb + l.w1 + (r0 * t) and x = wsb + l.vc + (r0 * t) in
+          gemm b f ~cb:(at r0 r0) ~ab:y ~bb:(at r0 !j0) ~m:(k - r0)
+            ~n:(rows - r0) ~k:nbk ~lda:k ~ldb:rows ~ldc:rows ~opa:2 ~opb:0
+            ~sa:st ~sb:st ~sc:st ~acc:true ~neg:true ~nz:nb;
+          gemm b f ~cb:(at r0 r0) ~ab:(at !j0 r0) ~bb:x ~m:(k - r0)
+            ~n:(rows - r0) ~k:nbk ~lda:rows ~ldb:rows ~ldc:rows ~opa:0 ~opb:0
+            ~sa:st ~sb:st ~sc:st ~acc:true ~neg:true ~nz:nb
+        end
+      end;
+      j0 := !j0 + bdnb
+    done
+  in
+  (* X <- Q X over Q's panels, last first, on u's side, or Y <- P Y on
+     v's. *)
+  let back ((l, _, wsb, _, _) as w) ~rows ~side =
+    let refl = if side = 1 then k - 1 else k in
+    let xm = wsb + if side = 1 then l.y else l.x in
+    let ld = if side = 1 then k else rows
+    and cols = if side = 1 then k else gc in
+    let j0 = ref ((refl - 1) / bdnb * bdnb) in
+    while !j0 >= 0 && refl > 0 do
+      let nbk = Int.min bdnb (refl - !j0) in
+      reflect w ~adj:false ~side ~j0:!j0 ~nbk ~xm ~ld ~cols;
+      j0 := !j0 - bdnb
+    done
+  in
+  let ((l, ws, _, base, _) as w) = space mm in
   for scan = 1 downto 0 do
-    bd K.Sp_bd_stage
+    launch b f ~bd:l K.Sp_bd_stage
       ~groups:(Over (nb * stage_groups mm, 1))
       ((a :: base) @ [ N m; N n; N scan ])
   done;
-  let st = l.per / t and bdnb = K.sp_bd_nb in
-  let j0 = ref 0 in
-  while !j0 < k do
-    let nbk = Int.min bdnb (k - !j0) in
-    for i = 0 to nbk do
-      let col = !j0 + i in
-      (* Each matrix's blocks of 32 rows from column [col]'s, then of 32
-         columns from [col + 1]'s; past the last column X is read no
-         more. *)
-      if col < k then
-        bd
-          (by f K.Sp_bd_col_f32 K.Sp_bd_col_f64 K.Sp_bd_col_c64
-             K.Sp_bd_col_c128)
-          ~groups:(Over (nb * (cdiv mm 32 - (col / 32)), 1))
-          (base @ [ N !j0; N nbk; N i ]);
-      if i < nbk && col < k - 1 then
-        bd
-          (by f K.Sp_bd_row_f32 K.Sp_bd_row_f64 K.Sp_bd_row_c64
-             K.Sp_bd_row_c128)
-          ~groups:(Over (nb * (cdiv k 32 - ((col + 1) / 32)), 1))
-          (base @ [ N !j0; N i ])
-    done;
-    let r0 = !j0 + nbk in
-    if r0 < k then begin
-      (* g22 -= V Y^H + X U, row-major views of the column-major g (K x M
-         from r0), Y (NB x K) and X (NB x M). *)
-      let at i j = wsb + l.g + ((i + (j * mm)) * t) in
-      let y = wsb + l.w1 + (r0 * t) and x = wsb + l.vc + (r0 * t) in
-      gemm b f ~cb:(at r0 r0) ~ab:y ~bb:(at r0 !j0) ~m:(k - r0) ~n:(mm - r0)
-        ~k:nbk ~lda:k ~ldb:mm ~ldc:mm ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st
-        ~acc:true ~neg:true ~nz:nb;
-      gemm b f ~cb:(at r0 r0) ~ab:(at !j0 r0) ~bb:x ~m:(k - r0) ~n:(mm - r0)
-        ~k:nbk ~lda:mm ~ldb:mm ~ldc:mm ~opa:0 ~opb:0 ~sa:st ~sb:st ~sc:st
-        ~acc:true ~neg:true ~nz:nb
-    end;
-    j0 := !j0 + bdnb
-  done;
+  let qr = qr_first ~mm ~k in
+  let ((l2, ws2, _, base2, _) as w2) =
+    if not qr then w
+    else begin
+      reduce w ~rows:mm ~qr:true;
+      let ((l2, _, _, base2, _) as w2) = space k in
+      launch b f ~bd:l2 K.Sp_bd_restage
+        ~groups:(Over (nb * k * k, 256))
+        (base2 @ [ ws; N l.per; N l.g; N l.d; N l.st; N mm ]);
+      w2
+    end
+  in
+  let rows2 = if qr then k else mm in
+  let bd2 = launch b f ~bd:l2 in
+  reduce w2 ~rows:rows2 ~qr:false;
   if not vec then begin
     let dt = take b ((nb * 2 * k * r * 2) + (nb * k * r)) in
     let et = plus dt (nb * 2 * k * r) in
     let lam = plus et (nb * 2 * k * r) in
-    bd K.Sp_bd_tgk ~groups:(Over (nb * 2 * k, 256)) (base @ [ dt; et ]);
+    bd2 K.Sp_bd_tgk ~groups:(Over (nb * 2 * k, 256)) (base2 @ [ dt; et ]);
     launch b rf K.Sp_tri_bisect
       ~groups:(Over (nb * k, 128))
       [ dt; et; N (2 * k); lam; N nb; N (2 * k); N k; N k ];
-    bd K.Sp_bd_values ~groups:(Over (nb * k, 256)) (base @ [ lam; s ])
+    bd2 K.Sp_bd_values ~groups:(Over (nb * k, 256)) (base2 @ [ lam; s ])
   end
   else begin
     (* Rounds: every one but a matrix's last records more than cap - K
@@ -588,61 +673,29 @@ and svd_large b f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
        rotations, below R + K, and a rotation for each 2 x 2 block, at
        most K / 2. A matrix done earlier skips the rest, and one left
        unfinished is NaN in every result. *)
-    bd K.Sp_bd_ginit ~groups:(Over (nb, 1)) base;
+    bd2 K.Sp_bd_ginit ~groups:(Over (nb, 1)) base2;
     let most = Int.max (f.lim.rotations * k * k) k in
-    let rounds = cdiv (most + (2 * k)) (l.cap - k) + 1 in
+    let rounds = cdiv (most + (2 * k)) (l2.cap - k) + 1 in
     let gs = if 2 * k * r <= 48 * 1024 then 2 * k * r else 0 in
     for _ = 1 to rounds do
-      bd
+      bd2
         (by f K.Sp_bd_gen_f32 K.Sp_bd_gen_f64 K.Sp_bd_gen_c64
            K.Sp_bd_gen_c128)
-        ~groups:(Over (nb, 1)) ~shared:gs base;
-      bd K.Sp_bd_apply ~groups:(Over (nb * 2 * k, 128)) base
+        ~groups:(Over (nb, 1)) ~shared:gs base2;
+      bd2 K.Sp_bd_apply ~groups:(Over (nb * 2 * k, 128)) base2
     done;
-    bd K.Sp_bd_xinit
-      ~groups:(Over (nb * ((mm * gc) + (k * k)), 256))
-      base;
-    (* u's side, then v's: X <- Q X, Q's panels last first. *)
-    let wc = Int.max gc k in
-    let x = wsb + l.x and y = wsb + l.y and vc = wsb + l.vc in
-    let tm = wsb + l.tm and gg = wsb + l.gg in
-    let w1 = wsb + l.w1 and w2 = wsb + l.w2 in
-    for side = 0 to 1 do
-      let refl = if side = 1 then k - 1 else k in
-      let xm = if side = 1 then y else x in
-      let ld = if side = 1 then k else mm
-      and cols = if side = 1 then k else gc in
-      let j0 = ref ((refl - 1) / bdnb * bdnb) in
-      while !j0 >= 0 && refl > 0 do
-        let nbk = Int.min bdnb (refl - !j0) in
-        let r0 = if side = 1 then !j0 + 1 else !j0 in
-        let mr = ld - r0 in
-        if mr > 0 && cols > 0 then begin
-          let args = base @ [ N !j0; N nbk; N side ] in
-          bd K.Sp_bd_vcopy ~groups:(Over (nb * mr * nbk, 256)) args;
-          gemm b f ~cb:gg ~ab:vc ~bb:vc ~m:nbk ~n:nbk ~k:mr ~lda:nbk ~ldb:nbk
-            ~ldc:nbk ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false
-            ~nz:nb;
-          let tau = if side = 1 then l.taup else l.tauq in
-          launch b f K.Sp_larft ~groups:(Over (nb, 1)) ~per:l.per
-            [
-              plus ws l.tm; plus ws l.gg; plus ws (tau + (!j0 * t)); N nb;
-              N nbk;
-            ];
-          let xs = xm + (r0 * t) in
-          gemm b f ~cb:w1 ~ab:vc ~bb:xs ~m:nbk ~n:cols ~k:mr ~lda:nbk ~ldb:ld
-            ~ldc:wc ~opa:2 ~opb:1 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false
-            ~nz:nb;
-          gemm b f ~cb:w2 ~ab:tm ~bb:w1 ~m:nbk ~n:cols ~k:nbk ~lda:bdnb ~ldb:wc
-            ~ldc:wc ~opa:0 ~opb:0 ~sa:st ~sb:st ~sc:st ~acc:false ~neg:false
-            ~nz:nb;
-          gemm b f ~cb:xs ~ab:w2 ~bb:vc ~m:cols ~n:mr ~k:nbk ~lda:wc ~ldb:nbk
-            ~ldc:ld ~opa:1 ~opb:1 ~sa:st ~sb:st ~sc:st ~acc:true ~neg:true
-            ~nz:nb
-        end;
-        j0 := !j0 - bdnb
-      done
-    done;
+    bd2 K.Sp_bd_xinit
+      ~groups:(Over (nb * ((rows2 * gc) + (k * k)), 256))
+      base2;
+    back w2 ~rows:rows2 ~side:0;
+    back w2 ~rows:rows2 ~side:1;
+    let bd = launch b f ~bd:l in
+    if qr then begin
+      bd K.Sp_bd_lift
+        ~groups:(Over (nb * ((mm * gc) + (k * k) + k + K.sp_st_words), 256))
+        (base @ [ ws2; N l2.per; N l2.x; N l2.y; N l2.d; N l2.st ]);
+      back w ~rows:mm ~side:0
+    end;
     bd K.Sp_bd_rank ~groups:(Over (nb * k, 256)) base;
     let per = k + (m * uc) + (vr * n) in
     bd K.Sp_bd_out

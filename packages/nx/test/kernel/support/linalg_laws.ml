@@ -1441,6 +1441,21 @@ let test_svd_large (b : Support.backend) () =
   let r = Random.State.make [| 11 |] in
   check_shapes b r (svd_large r)
 
+(* Shapes nx.cuda and nx.amd factor as Q R first, from 4096 rows and 4 a
+   column: tall and wide, real and complex, panels left short. The
+   relations are checked on sampled elements, and the bits agree in a
+   batch. *)
+let svd_tall r =
+  D.
+    [
+      (4100, 70, Any Float32, graded r, Sampled 256, Some Batch);
+      (66, 4097, Any Complex64, clustered r, Sampled 256, Some Batch);
+    ]
+
+let test_svd_tall (b : Support.backend) () =
+  let r = Random.State.make [| 13 |] in
+  check_shapes b r (svd_tall r)
+
 (* Under Nx_cpu.with_two_stage 128, the shapes above, and the cases that arm64's
    crossovers reach only at larger extents, and x86-64's never: complex vectors
    of values that repeat, from 512 there; and real vectors of graded values,

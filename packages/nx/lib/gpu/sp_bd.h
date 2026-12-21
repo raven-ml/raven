@@ -14,7 +14,10 @@
    reflector; bd_row, a warp a column, makes Y's column, brings row c up
    to date, and its last group makes the right reflector. Each reads
    the trailing matrix once, as a product with a reflector. Sums run in
-   a fixed order, as eigh's (sp_tridiag.h).
+   a fixed order, as eigh's (sp_tridiag.h). A tall g is first factored
+   as Q R by bd_qr's left reflectors alone, and R, staged by bd_restage,
+   is reduced in its own K × K workspace; bd_lift brings R's vectors
+   back for Q's reflectors (svd_large).
 
    B's singular values alone come by bisection on the Golub-Kahan matrix
    (sp_stedc.h's tri_bisect), the symmetric tridiagonal of zero diagonal
@@ -36,8 +39,12 @@
 #define BW 32
 #define TP (2 * NB + 2)
 
-/* A matrix's blocks of BW rows. */
-D int bd_blocks(int64_t M) { return (int)((M + BW - 1) / BW); }
+/* A matrix's blocks of [rb] rows, BW but in bd_qr; bd_qr's rows a block,
+   BW at a time, at most NX_SP_GROUPS blocks a matrix. */
+D int bd_blocks(int64_t M, int rb = BW) { return (int)((M + rb - 1) / rb); }
+D int bd_rows(int64_t M) {
+  return BW * ((bd_blocks(M) + NX_SP_GROUPS - 1) / NX_SP_GROUPS);
+}
 
 template <class T> struct bd_ws {
   typedef typename real_of<T>::R R;
@@ -139,6 +146,36 @@ NOINLINE void bd_stage(const R *a, ARGS, int64_t m, int64_t n, int scan, int P) 
   }
 }
 
+/* Stage g, K × K, from R of a QR in the workspace at [src], [sper] bytes
+   a matrix of M1 rows: its g's upper triangle at byte [sg], β at [sd],
+   the status at [sst], whose flag and exponent g keeps. */
+template <class R>
+NOINLINE void bd_restage(ARGS, const char *src, int64_t sper, int64_t sg, int64_t sd,
+                         int64_t sst, int64_t M1, int P) {
+  const int64_t per = (int64_t)K * K;
+  const bool small = is_small(nb * per);
+  #pragma unroll 1
+  for (int64_t q = (int64_t)bid_x() * nthr() + tid(); q < nb * per;
+       q += (int64_t)ngx() * nthr()) {
+    int64_t b = q;
+    int64_t i = split(b, per, small);
+    const int j = (int)split(i, K, small);
+    bd_ws<R> ws(wsp, b, M, K, gc, P * sizeof(R));
+    const char *w = src + b * sper;
+    const R *r1 = (const R *)(w + sg) + (i + (size_t)j * M1) * P;
+    R *g = ws.g + (i + (size_t)j * K) * P;
+    g[0] = i < j ? r1[0] : i == j ? ((const R *)(w + sd))[i] : (R)0;
+    if (P == 2) g[1] = i < j ? r1[1] : (R)0;
+    if (i == 0 && j == 0) {
+      const int *st = (const int *)(w + sst);
+      ws.st[NX_SP_ST_OK] = st[NX_SP_ST_OK], ws.st[NX_SP_ST_EX] = st[NX_SP_ST_EX];
+      *ws.ticket = 0;
+    }
+    if (i == 0) ws.tauq[j * P] = ws.taup[j * P] = (R)0;
+    if (i == 0 && P == 2) ws.tauq[j * P + 1] = ws.taup[j * P + 1] = (R)0;
+  }
+}
+
 #define XA(i, j) ws.xp[(size_t)(i) + (size_t)(j) * M]
 #define YA(i, j) ws.yp[(size_t)(i) + (size_t)(j) * K]
 
@@ -229,6 +266,106 @@ template <class T> D void bd_col(ARGS, int j0, int nbk, int i) {
             });
     #pragma unroll 1
     for (int64_t q = c + 1 + tid(); q < M; q += nthr()) G(q, c) = h.v(G(q, c));
+  }
+}
+
+/* For QR panel [j0] of [nbk] columns, i ≤ nbk: column c − 1's left
+   reflector applied to its rows, then column c = j0 + i brought up to
+   date and its reflector H = I − τ v vᴴ, v = g(c:M, c) with its unit
+   stored, d[c] = β; R's row c of the panel's later columns, and their
+   rows i of Y. bd_col's, with no right reflectors and so no X: a group
+   a block of bd_rows(M) rows, BW at a time, at most NX_SP_GROUPS blocks,
+   each applying column c − 1's v to its own rows, where bd_col's last
+   block applies it to all M. Columns past the panel take its block
+   reflector after it (svd_large). */
+template <class T> D void bd_qr(ARGS, int j0, int nbk, int i) {
+  typedef typename real_of<T>::R R;
+  static SHARED R sh[NX_SP_THREADS / 32];
+  static SHARED T xs[BW], acc[NB];
+  const int c = j0 + i, rb = bd_rows(M);
+  const int k0 = (i > 0 ? c - 1 : c) / rb, per = bd_blocks(M, rb) - k0;
+  const int lane = tid() % 32, warp = tid() / 32, nw = nthr() / 32;
+  const bool small = is_small(nb * per);
+  #pragma unroll 1
+  for (int64_t q = bid_x(); q < nb * per; q += ngx()) {
+    int64_t b = q;
+    const int k = k0 + (int)split(b, per, small);
+    const int64_t r0 = (int64_t)k * rb, r1 = r0 + rb < M ? r0 + rb : M;
+    bd_ws<T> ws(wsp, b, M, K, gc);
+    if (i > 0) {
+      const sp_refl<T> hp = *ws.h;
+      #pragma unroll 1
+      for (int64_t r = (r0 > c ? r0 : c) + tid(); r < r1; r += nthr())
+        G(r, c - 1) = hp.v(G(r, c - 1));
+      barrier();
+    }
+    if (i == nbk) continue;
+    /* g(c:M, c) −= V(c:M, 0:i) conj(Y(c, 0:i))ᵀ */
+    R big = 0;
+    #pragma unroll 1
+    for (int64_t r = (r0 > c ? r0 : c) + tid(); r < r1; r += nthr()) {
+      T y = G(r, c);
+      #pragma unroll 4
+      for (int q = 0; q < i; q++) y -= G(r, j0 + q) * conj(YA(c, q));
+      if (r == c) ws.parts[0] = y, y = elt<T>((R)1);
+      else big = fmax(big, fmax(fabs(re(y)), fabs(im(y))));
+      G(r, c) = y;
+    }
+    /* The block's sums of x = g(c+1:M, c) over 2^e_k, BW rows at a
+       time: its squares, and its products with V's columns and the
+       panel's later columns, a warp a sum. */
+    big = bmax(big, sh);
+    const R ek = big == 0 ? -(R)INFINITY : big - big == 0 ? (R)ilogb(big) : 0;
+    #pragma unroll 1
+    for (int64_t rc = r0; rc < r1; rc += BW) {
+      const int64_t r = rc + lane;
+      barrier();
+      if (warp == 0) {
+        const T x = r > c && r < r1 ? G(r, c) : elt<T>((R)0);
+        xs[lane] = ek > -(R)INFINITY ? scaled(x, -(int)ek) : x;
+      }
+      barrier();
+      #pragma unroll 1
+      for (int v = warp; v < nbk; v += nw) {
+        T a = elt<T>((R)0);
+        if (r > c && r < r1)
+          a = v == 0 ? elt<T>(abs2(xs[lane])) : conj(G(r, j0 + v - (v <= i))) * xs[lane];
+        a = warp_sum(a);
+        if (lane == 0) acc[v] = rc > r0 ? acc[v] + a : a;
+      }
+    }
+    barrier();
+    T *pk = ws.part(k);
+    #pragma unroll 1
+    for (int v = tid(); v < nbk; v += nthr()) pk[v == 0 ? 0 : v + 1] = acc[v];
+    if (tid() == 0) pk[1] = elt<T>(ek);
+    /* The last block makes the reflector, t = V(c:M, 0:i)ᴴ v, Y(j, i) = τ
+       (g(c:M, j)ᴴ v − Y(j, 0:i) t) for the panel's later columns j, and
+       g(c, j) −= V(c, 0:i+1) conj(Y(j, 0:i+1)), V(c, i) = 1. */
+    if (per > 1 && !last_of(ws.ticket, per)) continue;
+    barrier();
+    const T *p0 = ws.part(k0);
+    if (warp == 0) {
+      const sp_refl<T> h = sp_reflector(ws.parts[0], p0, per, TP);
+      if (lane == 0) *ws.h = h, ws.d[c] = h.beta, ws.tauq[c] = h.tau;
+    }
+    barrier();
+    const sp_refl<T> h = *ws.h;
+    sp_sums(p0, per, TP, i, [&](int v) { return 2 + v; },
+            [&](int v, T z) { ws.tt[v] = conj(G(c, j0 + v)) + h.of(z); });
+    barrier();
+    sp_sums(p0, per, TP, j0 + nbk - c - 1, [&](int v) { return 2 + i + v; },
+            [&](int v, T z) {
+              const int j = c + 1 + v;
+              const T gcj = G(c, j);
+              T y = conj(gcj) + h.of(z), w = elt<T>((R)0);
+              #pragma unroll 1
+              for (int q = 0; q < i; q++)
+                y -= YA(j, q) * ws.tt[q], w += G(c, j0 + q) * conj(YA(j, q));
+              y = h.tau * y;
+              YA(j, i) = y;
+              G(c, j) = gcj - (w + conj(y));
+            });
   }
 }
 
@@ -738,6 +875,43 @@ template <class R> NOINLINE void bd_xinit(ARGS, int P) {
       x[0] = ws.vb[k];
     }
     if (P == 2) x[1] = 0;
+  }
+}
+
+/* X = [X₂; E] (M × gc), E the identity's rows past K, Y, d and the
+   status from the K × K problem's workspace at [src], [sper] bytes a
+   matrix, its X, Y, d and st at bytes [sx], [sy], [sd] and [sst]: R's
+   vectors, for Q's reflectors to take X to a's. */
+template <class R>
+NOINLINE void bd_lift(ARGS, const char *src, int64_t sper, int64_t sx, int64_t sy, int64_t sd,
+                      int64_t sst, int P) {
+  const int64_t nx = (int64_t)M * gc, ny = (int64_t)K * K;
+  const int64_t per = nx + ny + K + NX_SP_ST_WORDS;
+  const bool small = is_small(nb * per);
+  #pragma unroll 1
+  for (int64_t q = (int64_t)bid_x() * nthr() + tid(); q < nb * per;
+       q += (int64_t)ngx() * nthr()) {
+    int64_t b = q;
+    int64_t k = split(b, per, small);
+    bd_ws<R> ws(wsp, b, M, K, gc, P * sizeof(R));
+    const char *w = src + b * sper;
+    if (k < nx) {
+      int64_t col = k;
+      const int64_t i = split(col, M, small);
+      R *x = ws.x + k * P;
+      const R *x2 = (const R *)(w + sx) + (i + (size_t)col * K) * P;
+      x[0] = i < K ? x2[0] : (R)(i == col);
+      if (P == 2) x[1] = i < K ? x2[1] : (R)0;
+    } else if ((k -= nx) < ny) {
+      const R *y2 = (const R *)(w + sy) + k * P;
+      ws.y[k * P] = y2[0];
+      if (P == 2) ws.y[k * P + 1] = y2[1];
+    } else if ((k -= ny) < K) {
+      ws.d[k] = ((const R *)(w + sd))[k];
+    } else {
+      k -= K;
+      ws.st[k] = ((const int *)(w + sst))[k];
+    }
   }
 }
 

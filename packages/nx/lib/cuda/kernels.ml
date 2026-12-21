@@ -162,6 +162,10 @@ let kernels =
     ("sp_bd_col_f64", Spectral ("bd_col", "f64"));
     ("sp_bd_col_c64", Spectral ("bd_col", "c64"));
     ("sp_bd_col_c128", Spectral ("bd_col", "c128"));
+    ("sp_bd_qr_f32", Spectral ("bd_qr", "f32"));
+    ("sp_bd_qr_f64", Spectral ("bd_qr", "f64"));
+    ("sp_bd_qr_c64", Spectral ("bd_qr", "c64"));
+    ("sp_bd_qr_c128", Spectral ("bd_qr", "c128"));
     ("sp_bd_row_f32", Spectral ("bd_row", "f32"));
     ("sp_bd_row_f64", Spectral ("bd_row", "f64"));
     ("sp_bd_row_c64", Spectral ("bd_row", "c64"));
@@ -175,6 +179,8 @@ let kernels =
     ("sp_bd_gen_c128", Spectral ("bd_gen", "c128"));
     ("sp_bd_apply", Spectral_any "bd_apply");
     ("sp_bd_xinit", Spectral_any "bd_xinit");
+    ("sp_bd_restage", Spectral_any "bd_restage");
+    ("sp_bd_lift", Spectral_any "bd_lift");
     ("sp_bd_vcopy", Spectral_any "bd_vcopy");
     ("sp_bd_rank", Spectral_any "bd_rank");
     ("sp_bd_out", Spectral_any "bd_out");

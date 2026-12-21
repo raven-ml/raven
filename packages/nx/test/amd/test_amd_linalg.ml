@@ -305,6 +305,7 @@ let laws () =
           prop "svd's values within γ(16 max (m, n) + 100) ‖a‖₂" case
             (on law_svd_spectrum);
           test "svd's values at large orders" (on test_svd_large);
+          test "svd's results on tall and wide matrices" (on test_svd_tall);
           prop ~examples:[ twice_i; stalls_x86 ]
             "eig's eigenvalues of a normal matrix within γ(16n) ‖a‖_F" case
             (on law_eig_spectrum);

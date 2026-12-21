@@ -162,6 +162,10 @@ template <class T> D void sp_bd_col(const int64_t *p) {
   bd_col<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7));
 }
 
+template <class T> D void sp_bd_qr(const int64_t *p) {
+  bd_qr<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7));
+}
+
 template <class T> D void sp_bd_row(const int64_t *p) {
   bd_row<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6));
 }
@@ -189,6 +193,16 @@ template <class T> D void sp_bd_apply(const int64_t *p) {
 
 template <class T> D void sp_bd_xinit(const int64_t *p) {
   bd_xinit<PARTS>(W(0), W(1), W(2), W(3), W(4), NPARTS);
+}
+
+template <class T> D void sp_bd_restage(const int64_t *p) {
+  bd_restage<PARTS>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7), W(8), W(9), W(10),
+                    NPARTS);
+}
+
+template <class T> D void sp_bd_lift(const int64_t *p) {
+  bd_lift<PARTS>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7), W(8), W(9), W(10),
+                 NPARTS);
 }
 
 template <class T> D void sp_bd_vcopy(const int64_t *p) {
@@ -296,6 +310,7 @@ SPECTRAL_REAL(sp_dc_sort, NX_SP_THREADS, NX_SP_PLAIN, dc_sort)
 SPECTRAL_REAL(sp_tri_bisect, NX_SP_HALF, NX_SP_PLAIN, tri_bisect)
 SPECTRAL_ANY(sp_bd_stage, NX_SP_THREADS, NX_SP_WORDS, bd_stage)
 EACH(bd_col, NX_SP_THREADS, NX_SP_WORDS)
+EACH(bd_qr, NX_SP_THREADS, NX_SP_WORDS)
 EACH(bd_row, NX_SP_THREADS, NX_SP_WORDS)
 SPECTRAL_ANY(sp_bd_tgk, NX_SP_THREADS, NX_SP_WORDS, bd_tgk)
 SPECTRAL_ANY(sp_bd_values, NX_SP_THREADS, NX_SP_WORDS, bd_values)
@@ -303,6 +318,8 @@ SPECTRAL_ANY(sp_bd_ginit, NX_SP_THREADS, NX_SP_WORDS, bd_ginit)
 EACH(bd_gen, NX_SP_WAVE, NX_SP_WORDS)
 SPECTRAL_ANY(sp_bd_apply, NX_SP_HALF, NX_SP_WORDS, bd_apply)
 SPECTRAL_ANY(sp_bd_xinit, NX_SP_THREADS, NX_SP_WORDS, bd_xinit)
+SPECTRAL_ANY(sp_bd_restage, NX_SP_THREADS, NX_SP_WORDS, bd_restage)
+SPECTRAL_ANY(sp_bd_lift, NX_SP_THREADS, NX_SP_WORDS, bd_lift)
 SPECTRAL_ANY(sp_bd_vcopy, NX_SP_THREADS, NX_SP_WORDS, bd_vcopy)
 SPECTRAL_ANY(sp_bd_rank, NX_SP_THREADS, NX_SP_WORDS, bd_rank)
 SPECTRAL_ANY(sp_bd_out, NX_SP_THREADS, NX_SP_WORDS, bd_out)
