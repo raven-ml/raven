@@ -535,13 +535,10 @@ let descend ~lr x d = Nx.sub x (Nx.mul d (Nx.cast (Nx.dtype x) lr))
    counter, [rate default] when the step was given none, at each compute
    dtype. *)
 let decay_at fn ~default weight_decay counter =
+  let cast r = counted (fun dt -> Nx.cast dt r) in
   match weight_decay with
-  | Some wd ->
-      let r = rate_at fn "weight_decay" wd counter in
-      counted (fun dt -> Nx.cast dt r)
-  | None ->
-      let r = rate default counter in
-      counted (fun dt -> Nx.cast dt r)
+  | Some wd -> cast (rate_at fn "weight_decay" wd counter)
+  | None -> cast (rate default counter)
 
 (* [decayed wd w ~decays x u] is [u + wd * x], the decay term added to the
    direction [u] of the leaf [x] at the compute dtype [w], for a leaf that
@@ -1513,39 +1510,38 @@ let lbfgs_step p ~lr grads st =
       let enters =
         Nx.logical_and (Nx.greater_s scale 0.0) (Nx.less_s scale Float.infinity)
       in
-      (s, y, Nx.where enters rho (Nx.zeros_like rho), scale)
+      (s, y, rho, scale, enters)
     in
     let pairs = Array.init history pair in
-    (* A pair enters a loop where its [rho] is positive and is selected out
-       elsewhere, so that a rejected pair leaves no trace, not even a sign of
-       zero or the NaN of [0 * infinity]. *)
-    let enters rho update x =
-      let c = Nx.greater_s rho 0.0 in
+    (* A pair enters a loop where it [enters] and is selected out elsewhere, so
+       that a rejected pair leaves no trace, not even a sign of zero or a NaN
+       its [rho] makes. *)
+    let masked c update x =
       Nx.Ptree.map2 flat (fun _ a b -> Nx.where c a b) (update x) x
     in
-    let alphas = Array.map (fun (_, _, rho, _) -> Nx.zeros_like rho) pairs in
+    let alphas = Array.map (fun (_, _, rho, _, _) -> Nx.zeros_like rho) pairs in
     let q = ref g in
     for i = 0 to history - 1 do
-      let s, y, rho, _ = pairs.(i) in
+      let s, y, rho, _, c = pairs.(i) in
       alphas.(i) <- Nx.mul rho (dot s !q);
-      q := enters rho (Nx.Ptree.axpy flat (Nx.neg alphas.(i)) y) !q
+      q := masked c (Nx.Ptree.axpy flat (Nx.neg alphas.(i)) y) !q
     done;
     (* The initial scaling is [(s . y) / (y . y)] of the newest pair that
        enters, [1] if none does: a rejected newest pair leaves the scale of the
        curvature the older pairs measured. *)
     let gamma = ref (Nx.ones_like alphas.(0)) in
     for i = history - 1 downto 0 do
-      let _, _, rho, scale = pairs.(i) in
-      gamma := Nx.where (Nx.greater_s rho 0.0) scale !gamma
+      let _, _, _, scale, c = pairs.(i) in
+      gamma := Nx.where c scale !gamma
     done;
     let r = ref (Nx.Ptree.scale flat !gamma !q) in
     for i = history - 1 downto 0 do
-      let s, y, rho, _ = pairs.(i) in
+      let s, y, rho, _, c = pairs.(i) in
       let beta = Nx.mul rho (dot y !r) in
-      r := enters rho (Nx.Ptree.axpy flat (Nx.sub alphas.(i) beta) s) !r
+      r := masked c (Nx.Ptree.axpy flat (Nx.sub alphas.(i) beta) s) !r
     done;
-    let _, _, rho0, _ = pairs.(0) in
-    (!r, Nx.greater_s rho0 0.0)
+    let _, _, _, _, accepted = pairs.(0) in
+    (!r, accepted)
   in
   let r, accepted = if float64 then run F64 else run F32 in
   (* [-lr * r], a complex [r] part by part: a complex product by the rate
