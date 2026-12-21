@@ -254,14 +254,66 @@ let opened path what =
 
 (* The process's KFD *)
 
-(* The process that opened KFD's file, the file, and the process's exception
-   events, for memory and for hardware. KFD writes a fault of any GPU to every
-   exception event of its kind in the process (kfd_events.c,
-   kfd_signal_vm_fault_event and kfd_signal_reset_event), so one of each reports
-   all that more would. They last as long as the process. *)
-type kfd = { pid : int; fd : int; memory : int; hardware : int }
+let opening = Amd.Lock.create ()
 
-type gpu = {
+(* The process's tables are immutable maps, each changed by one store of a map
+   made first, so an exception leaves them whole. *)
+module Ids = Map.Make (Int)
+
+module Pairs = Map.Make (struct
+  type t = int * int
+
+  let compare = compare
+end)
+
+(* Host memory mapped for a GPU. A process has one address space per GPU, which
+   every device it opens on the GPU shares, and KFD maps a host page in it once:
+   a mapping serves every device of the GPU, and ends at the last free of a
+   region over it, from any device, stopped or not. *)
+type registration = {
+  gpu_id : int;
+  start : int;
+  bytes : int;
+  mutable handle : int; (* set as it joins the registry *)
+  mutable maps : int;
+}
+
+(* The process's KFD state. KFD serves a file only to the process that opened it
+   (kfd_chardev.c, kfd_ioctl): a forked child makes a state of its own, which
+   starts empty, and the parent's address spaces, event page, views and host
+   mappings stay in the parent's state, which the GPUs the child inherits still
+   name.
+
+   KFD writes a fault of any GPU to every exception event of its kind in the
+   process (kfd_events.c, kfd_signal_vm_fault_event and kfd_signal_reset_event),
+   so one of each reports all that more would. They last as long as the
+   process. *)
+type kfd = {
+  pid : int; (* the process that opened the file *)
+  fd : int;
+  memory : int; (* the exception event for memory *)
+  hardware : int; (* the exception event for hardware *)
+  mutable acquired : gpu Ids.t;
+      (* the GPUs whose address space the process acquired, by GPU id: the
+         kernel driver lets a process acquire one once *)
+  mutable vms : int Ids.t;
+      (* the render node through which it acquired each, by GPU id *)
+  mutable event_page : (int * int * int) option;
+      (* its handle, host address and GPU, offered to KFD and never freed *)
+  mutable page_held : bool; (* KFD holds the event page *)
+  mutable page_taken : bool;
+      (* a CREATE_EVENT that offered the page failed where KFD may have taken
+         it *)
+  mutable views : int Pairs.t;
+      (* the views of another GPU's memory, by its handle and the viewing GPU's
+         id, under [views_lock]: KFD maps a memory once per GPU, so the first
+         view maps it and the last view's free unmaps it. A count changes with
+         its MAP or UNMAP, so that a free never unmaps a mapping a new view
+         counts on *)
+  mutable registry : registration list; (* under [registry_lock] *)
+}
+
+and gpu = {
   kfd : kfd;
   node : Topology.node;
   root : string; (* its machine's files *)
@@ -277,8 +329,8 @@ type gpu = {
   mutable doorbells : (int64 * int) option; (* the page: offset, address *)
   mutable events_mapped : bool;
   mutable stable : int option;
-      (* the context of [drm] that holds the stable power state for the
-         device that measures counters, under [opening] *)
+      (* the context of [drm] that holds the stable power state for the device
+         that measures counters, under [opening] *)
   mutable devices : int;
       (* its devices open or opening in the process, under [opening] *)
   mutable measuring : bool; (* one of them measures counters *)
@@ -287,106 +339,41 @@ type gpu = {
   links : int list; (* the topology nodes this GPU has a link to *)
 }
 
-let opening = Amd.Lock.create ()
-
-let kfd : kfd option ref = ref None
-
-(* The process's tables are immutable maps, each changed by one store of a map
-   made first, so an exception leaves them whole. *)
-module Ids = Map.Make (Int)
-
-module Pairs = Map.Make (struct
-  type t = int * int
-
-  let compare = compare
-end)
-
-(* The GPUs whose address space the process acquired, by GPU id: the kernel
-   driver lets a process acquire one once. *)
-let acquired : gpu Ids.t ref = ref Ids.empty
-
-(* The render node through which the process acquired each GPU's address
-   space, by GPU id. KFD answers a second acquire through the same file with 0
-   and through another with EBUSY (kfd_chardev.c, kfd_ioctl_acquire_vm:
-   [pdd->drm_file == drm_file ? 0 : -EBUSY]), so the file stays open for the
-   process once ACQUIRE_VM answered, and an open after one that failed past
-   it takes the file and makes no second ACQUIRE_VM.
-
-   Every close of a copy of that file, such as a child's at exec or exit,
-   runs the render node's flush (amdgpu_drv.c, amdgpu_flush), whose
-   amdgpu_vm_wait_idle waits on the fences of the VM root, KFD's eviction
-   fence among them (amdgpu_amdkfd_gpuvm.c, init_kfd_vm). The wait enables
-   that fence's signaling, which evicts the process's queues and restores
-   them after PROCESS_RESTORE_TIME_MS, 100 ms (kfd_process.c,
-   evict_process_worker). Mainline 1f02f2044bda ("drm/amdgpu: Avoid extra
-   evict-restore process") makes the flush wait on the VM's scheduler
-   entities instead; 6.12.y reverted it. *)
-let vms : int Ids.t ref = ref Ids.empty
-
-(* The process's event page: its handle, host address and GPU, offered to KFD
-   and never freed. *)
-let event_page : (int * int * int) option ref = ref None
-
-(* Whether KFD holds the event page, and whether a CREATE_EVENT that offered it
-   failed where KFD may have taken it. KFD takes the page before it makes the
-   event (kfd_chardev.c, kfd_ioctl_create_event: kfd_kmap_event_page, then
-   kfd_event_create), refusing the page with EINVAL while it holds one (EBUSY
-   in kfd_event_page_set before Linux 6.0). Its other refusals of the page,
-   EINVAL for an unknown GPU or handle, come before the take and would answer
-   the first offer so too.
-
-   One case is misread, and accepted as is: a first offer that KFD refused
-   before the take with another errno, such as ENOMEM where it maps the page
-   for the kernel, then a retry refused with EINVAL or EBUSY for a reason
-   other than a held page. The events are then made on a page KFD makes
-   itself, whose slots the host never arms, and the GPU's sleeps may wait out
-   their bound. *)
-let page_held = ref false
-let page_taken = ref false
-
-(* Views of another GPU's memory, by its handle and the viewing GPU's id: KFD
-   maps a memory once per GPU, so the first view maps it and the last view's
-   free unmaps it. A count changes with its MAP or UNMAP, under [views_lock], so
-   that a free never unmaps a mapping a new view counts on. *)
-let views : int Pairs.t ref = ref Pairs.empty
 let views_lock = Amd.Lock.create ()
-
-(* Host memory mapped for a GPU. A process has one address space per GPU, which
-   every device it opens on the GPU shares, and KFD maps a host page in it once:
-   a mapping serves every device of the GPU, and ends at the last free of a
-   region over it, from any device, stopped or not. *)
-type registration = {
-  gpu_id : int;
-  start : int;
-  bytes : int;
-  mutable handle : int; (* set as it joins the registry *)
-  mutable maps : int;
-}
-
-let registry : registration list ref = ref []
 let registry_lock = Amd.Lock.create ()
 
-(* KFD serves a file to the process that opened it only: a forked child opens
-   its own, and the parent's address spaces, event page, views and host mappings
-   stay the parent's. The process's first open makes it from [dev/kfd], and
-   later opens take it whatever their [dev]. *)
+(* The state of the last process to open KFD's file, set under [opening]. *)
+let kfd : kfd option ref = ref None
+
+(* [mine ()] is the state of this process, if it opened KFD's file. A forked
+   child sees its parent's until it opens its own. *)
+let mine () =
+  match !kfd with Some k as s when k.pid = Unix.getpid () -> s | _ -> None
+
+(* The process's first open makes its state from [dev/kfd], and later opens take
+   it whatever their [dev]. *)
 let the_kfd ~dev =
-  match !kfd with
-  | Some k when k.pid = Unix.getpid () -> Ok k
-  | _ -> (
-      acquired := Ids.empty;
-      vms := Ids.empty;
-      views := Pairs.empty;
-      registry := [];
-      event_page := None;
-      page_held := false;
-      page_taken := false;
+  match mine () with
+  | Some k -> Ok k
+  | None -> (
       let path = Filename.concat dev "kfd" in
       let* fd = opened path "the compute interface" in
       match
         let memory = kfd_event fd Memory 0 in
         let hardware = kfd_event fd Hardware 0 in
-        { pid = Unix.getpid (); fd; memory; hardware }
+        {
+          pid = Unix.getpid ();
+          fd;
+          memory;
+          hardware;
+          acquired = Ids.empty;
+          vms = Ids.empty;
+          event_page = None;
+          page_held = false;
+          page_taken = false;
+          views = Pairs.empty;
+          registry = [];
+        }
       with
       | k ->
           kfd := Some k;
@@ -424,14 +411,14 @@ let refusal e : _ Rig_edge.mapping =
 (* Counts a view of [handle] for GPU [gpu], mapping it at the first: whether
    the GPU maps it, or KFD's refusal. The counted table is made before the
    MAP, so that nothing allocates between the MAP and its count. *)
-let take_view fd handle gpu : unit Rig_edge.mapping =
+let take_view k handle gpu : unit Rig_edge.mapping =
   let key = (handle, gpu) in
   Amd.Lock.protect views_lock @@ fun () ->
-  let n = Option.value ~default:0 (Pairs.find_opt key !views) in
-  let counted = Pairs.add key (n + 1) !views in
-  match if n = 0 then map_gpu fd handle gpu true with
+  let n = Option.value ~default:0 (Pairs.find_opt key k.views) in
+  let counted = Pairs.add key (n + 1) k.views in
+  match if n = 0 then map_gpu k.fd handle gpu true with
   | () ->
-      views := counted;
+      k.views <- counted;
       Rig_edge.Maps ()
   | exception Unix.Unix_error (e, _, _) -> refusal e
 
@@ -440,18 +427,18 @@ let take_view fd handle gpu : unit Rig_edge.mapping =
    count goes once the UNMAP was made, failed or not, so that an exception
    before it, such as a signal handler's as the request releases the runtime,
    leaves the count and the mapping in step. *)
-let give_view fd handle gpu =
+let give_view k handle gpu =
   let key = (handle, gpu) in
   Amd.Lock.protect views_lock @@ fun () ->
-  match Pairs.find key !views - 1 with
+  match Pairs.find key k.views - 1 with
   | 0 -> (
-      let removed = Pairs.remove key !views in
-      match map_gpu fd handle gpu false with
-      | () -> views := removed
+      let removed = Pairs.remove key k.views in
+      match map_gpu k.fd handle gpu false with
+      | () -> k.views <- removed
       | exception (Unix.Unix_error _ as e) ->
-          views := removed;
+          k.views <- removed;
           raise e)
-  | n -> views := Pairs.add key n !views
+  | n -> k.views <- Pairs.add key n k.views
 
 (* Gives back the KFD memory [handle] and the [n] addresses at [at] reserved for
    it, allocating nothing before both have gone, then raises the failure of
@@ -532,7 +519,7 @@ let free fd g (m : mem Amd.memory) =
   | View -> ()
   | Peer ->
       check "unmapping another GPU's memory" (fun () ->
-          give_view fd p.handle g.node.gpu_id)
+          give_view g.kfd p.handle g.node.gpu_id)
   | Own ->
       quietly (fun () -> map_gpu fd p.handle g.node.gpu_id false);
       check "freeing GPU memory" (fun () -> kfd_free fd p.handle);
@@ -545,9 +532,9 @@ let free fd g (m : mem Amd.memory) =
            between its store and KFD's free that allocates or polls: KFD
            refuses every later map of a range that overlaps a mapping left
            unlisted. *)
-        let rest = List.filter (fun e' -> e' != e) !registry in
+        let rest = List.filter (fun e' -> e' != e) g.kfd.registry in
         e.maps <- 0;
-        registry := rest;
+        g.kfd.registry <- rest;
         (match map_gpu fd e.handle e.gpu_id false with
         | () -> ()
         | exception Unix.Unix_error _ -> ());
@@ -582,7 +569,7 @@ let map_host fd g a n : mem Amd.memory option Rig_edge.mapping =
     Rig_edge.Maps (Some { Amd.address = a; host = Some a; data })
   in
   Amd.Lock.protect registry_lock @@ fun () ->
-  match List.find_opt inside !registry with
+  match List.find_opt inside g.kfd.registry with
   | Some e ->
       let r = region (data e) in
       e.maps <- e.maps + 1;
@@ -590,7 +577,7 @@ let map_host fd g a n : mem Amd.memory option Rig_edge.mapping =
   | None -> (
       let e = { gpu_id; start; bytes; handle = 0; maps = 1 } in
       let m = data e in
-      let listed = e :: !registry and r = region m in
+      let listed = e :: g.kfd.registry and r = region m in
       match kfd_alloc fd gpu_id start bytes Userptr ~writable:true with
       | exception Unix.Unix_error (err, _, _) -> refusal err
       | handle, _ -> (
@@ -603,7 +590,7 @@ let map_host fd g a n : mem Amd.memory option Rig_edge.mapping =
           | () ->
               e.handle <- handle;
               m.handle <- handle;
-              registry := listed;
+              g.kfd.registry <- listed;
               r))
 
 (* Memory of another device: of the same GPU, in this address space already; of
@@ -611,8 +598,7 @@ let map_host fd g a n : mem Amd.memory option Rig_edge.mapping =
 let linked g (n : Topology.node) =
   n.gpu_id = g.node.gpu_id || List.mem n.index g.links
 
-let map_peer fd g (m : mem Amd.memory) :
-    mem Amd.memory option Rig_edge.mapping =
+let map_peer g (m : mem Amd.memory) : mem Amd.memory option Rig_edge.mapping =
   let o = m.data.owner in
   if o.node.gpu_id = g.node.gpu_id then
     Maps (Some { m with data = { m.data with kind = View } })
@@ -622,7 +608,7 @@ let map_peer fd g (m : mem Amd.memory) :
     let view =
       Rig_edge.Maps (Some { m with data = { m.data with kind = Peer } })
     in
-    match take_view fd m.data.handle g.node.gpu_id with
+    match take_view g.kfd m.data.handle g.node.gpu_id with
     | Maps () -> view
     | Never -> Never
     | No_room -> No_room
@@ -800,16 +786,32 @@ let topology root =
   in
   Ok (nodes m)
 
-(* [gpus] is the machine's topology, as [topology] gave it. *)
+(* The GPU [node] at [bus] in [kfd]'s process. [gpus] is the machine's topology,
+   as [topology] gave it.
+
+   KFD answers a second acquire of a GPU's address space through the same render
+   node file with 0 and through another with EBUSY (kfd_chardev.c,
+   kfd_ioctl_acquire_vm: [pdd->drm_file == drm_file ? 0 : -EBUSY]), so the file
+   stays open for the process once ACQUIRE_VM answered, and an open after one
+   that failed past it takes the file and makes no second ACQUIRE_VM.
+
+   Every close of a copy of that file, such as a child's at exec or exit, runs
+   the render node's flush (amdgpu_drv.c, amdgpu_flush), whose
+   amdgpu_vm_wait_idle waits on the fences of the VM root, KFD's eviction fence
+   among them (amdgpu_amdkfd_gpuvm.c, init_kfd_vm). The wait enables that
+   fence's signaling, which evicts the process's queues and restores them after
+   PROCESS_RESTORE_TIME_MS, 100 ms (kfd_process.c, evict_process_worker).
+   Mainline 1f02f2044bda ("drm/amdgpu: Avoid extra evict-restore process") makes
+   the flush wait on the VM's scheduler entities instead; 6.12.y reverted it. *)
 let acquire kfd ~root ~gpus ~bus (node : Topology.node) =
   let fd = kfd.fd in
-  match Ids.find_opt node.gpu_id !acquired with
+  match Ids.find_opt node.gpu_id kfd.acquired with
   | Some g -> Ok g
   | None ->
       let failed step e = Error (strf "%s: %s" step (message e)) in
       let acquiring = "acquiring the GPU's address space" in
       let* drm =
-        match Ids.find_opt node.gpu_id !vms with
+        match Ids.find_opt node.gpu_id kfd.vms with
         | Some drm -> Ok drm
         | None -> (
             let path =
@@ -818,10 +820,10 @@ let acquire kfd ~root ~gpus ~bus (node : Topology.node) =
             let* drm = opened path "the GPU's render node" in
             (* Made before the request, so that nothing allocates between
                KFD's answer and its record. *)
-            let table = Ids.add node.gpu_id drm !vms in
+            let table = Ids.add node.gpu_id drm kfd.vms in
             match kfd_acquire_vm fd drm node.gpu_id with
             | () ->
-                vms := table;
+                kfd.vms <- table;
                 Ok drm
             | exception Unix.Unix_error (e, _, _) ->
                 close_file drm;
@@ -874,8 +876,8 @@ let acquire kfd ~root ~gpus ~bus (node : Topology.node) =
           links;
         }
       in
-      let ok = Ok g and table = Ids.add node.gpu_id g !acquired in
-      acquired := table;
+      let ok = Ok g and table = Ids.add node.gpu_id g kfd.acquired in
+      kfd.acquired <- table;
       ok
 
 (* Events. On an interrupt from the GPU, the kernel driver sets a signal event
@@ -887,40 +889,53 @@ let acquire kfd ~root ~gpus ~bus (node : Topology.node) =
 
 let event_page_bytes = 0x8000
 
-let arm id =
-  match !event_page with
+let arm k id =
+  match k.event_page with
   | Some (_, host, _) -> store64 (host + (8 * id)) id
   | None -> ()
 
 (* The process's event page, made with a signal event of its own, which no
-   device uses, so that device events have ids above 0, and mapped for [g].
-   The page is recorded before KFD is offered it, and offered again after an
-   offer that failed. A refusal of the page after an offer that may have left
-   it to KFD ([page_taken]) is KFD holding it, so the event is then made on
-   the page KFD holds. *)
+   device uses, so that device events have ids above 0, and mapped for [g]. The
+   page is recorded before KFD is offered it, and offered again after an offer
+   that failed. A refusal of the page after an offer that may have left it to
+   KFD ([page_taken]) is KFD holding it, so the event is then made on the page
+   KFD holds.
+
+   KFD takes the event page before it makes the event (kfd_chardev.c,
+   kfd_ioctl_create_event: kfd_kmap_event_page, then kfd_event_create), refusing
+   the page with EINVAL while it holds one (EBUSY in kfd_event_page_set before
+   Linux 6.0). Its other refusals of the page, EINVAL for an unknown GPU or
+   handle, come before the take and would answer the first offer so too.
+
+   One case is misread, and accepted as is: a first offer that KFD refused
+   before the take with another errno, such as ENOMEM where it maps the page for
+   the kernel, then a retry refused with EINVAL or EBUSY for a reason other than
+   a held page. The events are then made on a page KFD makes itself, whose slots
+   the host never arms, and the GPU's sleeps may wait out their bound. *)
 let page_for fd g =
+  let k = g.kfd in
   let handle, owner =
-    match !event_page with
+    match k.event_page with
     | Some (handle, _, owner) -> (handle, owner)
     | None -> (
         match alloc fd g Amd.Host event_page_bytes with
         | None -> raise (Amd.Fault "no memory for the event page")
         | Some m ->
             let page = Some (m.data.handle, m.address, g.node.gpu_id) in
-            event_page := page;
+            k.event_page <- page;
             (m.data.handle, g.node.gpu_id))
   in
-  (if not !page_held then
-     let taken = !page_taken in
+  (if not k.page_held then
+     let taken = k.page_taken in
      match kfd_event fd Signal handle with
-     | (_ : int) -> page_held := true
+     | (_ : int) -> k.page_held <- true
      | exception Unix.Unix_error ((EINVAL | EBUSY), _, _) when taken -> (
          match kfd_event fd Signal 0 with
-         | (_ : int) -> page_held := true
+         | (_ : int) -> k.page_held <- true
          | exception Unix.Unix_error (e, _, _) ->
              fault "making the event page" e)
      | exception Unix.Unix_error (e, _, _) ->
-         if e <> EINVAL && e <> EBUSY then page_taken := true;
+         if e <> EINVAL && e <> EBUSY then k.page_taken <- true;
          fault "making the event page" e);
   if owner <> g.node.gpu_id && not g.events_mapped then
     check "mapping the event page" (fun () ->
@@ -931,7 +946,7 @@ let make_event fd g =
   page_for fd g;
   match kfd_event fd Signal 0 with
   | id ->
-      arm id;
+      arm g.kfd id;
       id
   | exception Unix.Unix_error (e, _, _) -> fault "making a KFD event" e
 
@@ -1165,15 +1180,15 @@ let sleep d ~ms ~after =
     match kfd_nap d.fd d.event ms after with
     | age -> age
     | exception Unix.Unix_error (e, _, _) ->
-        arm d.event;
+        arm d.gpu.kfd d.event;
         fault "waiting for a KFD event" e
     | exception e ->
         (* A signal's handler raised as the wait ended, after the wait took
            the event: the slot is armed again for the next sleep. *)
-        arm d.event;
+        arm d.gpu.kfd d.event;
         reraise e
   in
-  arm d.event;
+  arm d.gpu.kfd d.event;
   newer d.age age;
   check "reading KFD's exception events" (fun () -> read_fault g);
   raise_fault g
@@ -1350,7 +1365,7 @@ let path d ~gpus ~index : mem Amd.path =
            gpus
        in
        fun j -> j >= 0 && j < Array.length reached && reached.(j));
-    map_peer = map_peer fd g;
+    map_peer = map_peer g;
     free = free fd g;
     bus = Some g.bus;
     dma = dma fd g;
@@ -1517,6 +1532,7 @@ let page_fault i =
   Amd.Lock.guarded "Rig_amd_amdgpu.page_fault" @@ fun () ->
   let* gpus = topology "/" in
   let* node = snd gpus.(i) in
-  match Ids.find_opt node.gpu_id !acquired with
+  let acquired k = Ids.find_opt node.gpu_id k.acquired in
+  match Option.bind (mine ()) acquired with
   | None -> Error "the process has not opened the GPU"
   | Some g -> Ok (Option.map fault_message (page_fault g.drm))
