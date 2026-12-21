@@ -323,8 +323,7 @@ let with_machine ?(reaches = []) ?(room = max_int) f =
   in
   let raw = ref None in
   let opener =
-    Proxy.device far host_account
-      (Rig_remote_abi.Host { machine; rail = no_rails })
+    Proxy.host far host_account { Rig_remote_abi.machine; rail = no_rails }
   in
   let make ~word =
     Result.map
@@ -362,9 +361,7 @@ let with_machine ?(reaches = []) ?(room = max_int) f =
           let devices =
             Array.init (List.length reaches) (fun i ->
                 let a = accounts.(i + 1) in
-                ok_or_fail
-                  (Rig.open_ ~machine:host
-                     (Proxy.device far a (Rig_remote_abi.Device { id = a.id }))))
+                ok_or_fail (Rig.open_ ~machine:host (Proxy.device far a)))
           in
           let m = { ag; far; host; raw = Option.get !raw; devices } in
           f m;

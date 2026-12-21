@@ -140,8 +140,8 @@ let rail m (peer : Rig_remote_abi.host option) ~send ~receive :
 (* Opening *)
 
 let open_host m (a : Wire.account) =
-  let record = Rig_remote_abi.Host { machine = m.name; rail = rail m } in
-  Rig.open_host ~machine:m.name (Proxy.device m.link a record)
+  let record = { Rig_remote_abi.machine = m.name; rail = rail m } in
+  Rig.open_host ~machine:m.name (Proxy.host m.link a record)
 
 let machine_of_host h =
   match Rig.capability h Rig_remote_abi.key with
@@ -175,7 +175,7 @@ let rec keep_proxy m id d =
    the proxy the callback opened and closed. A proxy that rig gave and that
    is not kept is open, and rig gives it again. *)
 let open_proxy m h (a : Wire.account) =
-  let o = Proxy.device m.link a (Rig_remote_abi.Device { id = a.id }) in
+  let o = Proxy.device m.link a in
   let found = ref None in
   let make ~word =
     match Ids.find_opt a.id (Atomic.get m.proxies) with

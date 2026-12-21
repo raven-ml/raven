@@ -38,9 +38,9 @@ external stop_c : nativeint -> unit = "caml_rig_remote_proxy_stop"
 let make l (a : Wire.account) c ~word =
   (match c with
   | Rig_remote_abi.Host _ when a.id <> 0 ->
-      invalid_arg "Rig_remote_proxy.device: a host's record for a device"
-  | Rig_remote_abi.Device { id } when id <> a.id ->
-      invalid_arg "Rig_remote_proxy.device: a record of another device"
+      invalid_arg "Rig_remote_proxy.host: the account of a device"
+  | Rig_remote_abi.Device _ when a.id = 0 ->
+      invalid_arg "Rig_remote_proxy.device: the account of a host"
   | _ -> ());
   let c' = make_c l a.id word in
   (* From the registration on, an exception, such as Out_of_memory or a
@@ -236,12 +236,13 @@ end
    exactly, in order. *)
 let driver = (module Driver : Rig_edge.Driver with type t = t)
 
-let device l (a : Wire.account) c : t Rig_edge.opener =
-  {
-    name = a.name;
-    driver;
-    make = (fun ~word -> make l a c ~word);
-  }
+let opener l (a : Wire.account) c : t Rig_edge.opener =
+  { name = a.name; driver; make = (fun ~word -> make l a c ~word) }
+
+let host l a h = opener l a (Rig_remote_abi.Host h)
+
+let device l (a : Wire.account) =
+  opener l a (Rig_remote_abi.Device { id = a.id })
 
 (* For rig's tests *)
 

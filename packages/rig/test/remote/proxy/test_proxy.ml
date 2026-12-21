@@ -25,7 +25,10 @@ let rec_w =
     ~pp:(fun ppf -> function
       | Rig_remote_abi.Host h -> Format.fprintf ppf "Host %s" h.machine
       | Rig_remote_abi.Device { id } -> Format.fprintf ppf "Device %d" id)
-    ~equal:( == )
+    ~equal:(fun a b ->
+      match (a, b) with
+      | Rig_remote_abi.Device a, Rig_remote_abi.Device b -> a.id = b.id
+      | a, b -> a == b)
 
 let completion_w =
   Testable.structural ~pp:(fun ppf -> function
@@ -35,8 +38,7 @@ let completion_w =
 let driver_facts () =
   with_job_link @@ fun far ->
   let a = account 3 ~reaches:[] in
-  let c = Rig_remote_abi.Device { id = 3 } in
-  let p = Result.get_ok (Rig_gpu_support.opened (Proxy.device far a c)) in
+  let p = Result.get_ok (Rig_gpu_support.opened (Proxy.device far a)) in
   let f = Proxy.facts p in
   equal (list string) [ "COMPUTE:0"; "COPY:0" ]
     (List.map (fun (q : Rig_edge.queue) -> q.name) f.queues);
@@ -47,7 +49,7 @@ let driver_facts () =
   equal bool ~msg:"waits on words" true f.waits;
   equal bool true f.may_block;
   equal bool false f.maps_host;
-  equal rec_w c (Proxy.capability p);
+  equal rec_w (Rig_remote_abi.Device { id = 3 }) (Proxy.capability p);
   equal string "mem3" f.arch;
   equal int ((1 lsl 30) + 3) f.budget;
   equal ~msg:"the account's alignment" int (16 lsl 3) f.alignment;
@@ -84,25 +86,19 @@ let two_links () =
         l
       in
       let l1 = link "one" 1 and l2 = link "two" 2 in
-      let device id = Rig_remote_abi.Device { id } in
       let p =
         Result.get_ok
-          (Rig_gpu_support.opened
-             (Proxy.device l1 (account 1 ~reaches:[]) (device 1)))
+          (Rig_gpu_support.opened (Proxy.device l1 (account 1 ~reaches:[])))
       in
       let q =
         Result.get_ok
-          ((Proxy.device l2
-              (account 2 ~reaches:[ 1 ] ~reached_by:[ 1 ])
-              (device 2))
-             .make ~word:(Rig_gpu_support.Host.word ()))
+          ((Proxy.device l2 (account 2 ~reaches:[ 1 ] ~reached_by:[ 1 ])).make
+             ~word:(Rig_gpu_support.Host.word ()))
       in
       let q' =
         Result.get_ok
-          ((Proxy.device l1
-              (account 2 ~reaches:[] ~reached_by:[ 1 ])
-              (device 2))
-             .make ~word:(Rig_gpu_support.Host.word ()))
+          ((Proxy.device l1 (account 2 ~reaches:[] ~reached_by:[ 1 ])).make
+             ~word:(Rig_gpu_support.Host.word ()))
       in
       equal bool false (Proxy.peer p q);
       equal bool true (Proxy.peer p q');
@@ -123,21 +119,15 @@ let two_links () =
 
 let make_misuse () =
   with_job_link @@ fun far ->
-  let rig_host = Rig_remote_abi.Host { machine = "m"; rail = no_rails } in
-  raises_match ~msg:"a host's record for device 1" Exn.invalid_arg (fun () ->
+  let rig_host = { Rig_remote_abi.machine = "m"; rail = no_rails } in
+  raises_match ~msg:"a host of device 1's account" Exn.invalid_arg (fun () ->
       Result.get_ok
         (Rig_gpu_support.opened
-           (Proxy.device far (account 1 ~reaches:[]) rig_host)));
-  raises_match ~msg:"device 2's record for device 1" Exn.invalid_arg (fun () ->
+           (Proxy.host far (account 1 ~reaches:[]) rig_host)));
+  raises_match ~msg:"a device of the host's account" Exn.invalid_arg (fun () ->
       Result.get_ok
-        ((Proxy.device far (account 1 ~reaches:[])
-            (Rig_remote_abi.Device { id = 2 }))
-           .make ~word:(Rig_gpu_support.Host.word ())));
-  raises_match ~msg:"a device's record for the host" Exn.invalid_arg (fun () ->
-      Result.get_ok
-        ((Proxy.device far (account 0 ~reaches:[])
-            (Rig_remote_abi.Device { id = 1 }))
-           .make ~word:(Rig_gpu_support.Host.word ())))
+        ((Proxy.device far (account 0 ~reaches:[])).make
+           ~word:(Rig_gpu_support.Host.word ())))
 
 let facts =
   group "facts"
@@ -305,10 +295,7 @@ let far_fill () =
 let boxes_across () =
   with_machine @@ fun m ->
   let module H = Rig_gpu_support.Host in
-  let o =
-    Proxy.device m.far (account 9 ~reaches:[])
-      (Rig_remote_abi.Device { id = 9 })
-  in
+  let o = Proxy.device m.far (account 9 ~reaches:[]) in
   let (module D : Rig_edge.Driver with type t = Proxy.t) = o.driver in
   let module E = Rig_gpu_support.Edge (D) in
   let g = ok_or_fail (Rig_gpu_support.opened o) in
@@ -621,8 +608,8 @@ let with_raw_host f =
   let host =
     ok_or_fail
       (Rig.open_host ~machine
-         (Proxy.device far (account 0 ~reaches:[])
-            (Rig_remote_abi.Host { machine; rail = no_rails })))
+         (Proxy.host far (account 0 ~reaches:[])
+            { Rig_remote_abi.machine; rail = no_rails }))
   in
   Fun.protect
     ~finally:(fun () ->
@@ -692,9 +679,9 @@ let handover_sends () =
 let second_proxy () =
   with_job_link @@ fun far ->
   let a = account 1 ~reaches:[] in
-  let first = Proxy.device far a (Rig_remote_abi.Device { id = 1 }) in
+  let first = Proxy.device far a in
   ignore (Result.get_ok (Rig_gpu_support.opened first));
-  let second = Proxy.device far a (Rig_remote_abi.Device { id = 1 }) in
+  let second = Proxy.device far a in
   equal string a.name second.name;
   raises_match Exn.invalid_arg (fun () -> Rig_gpu_support.opened second)
 

@@ -385,8 +385,7 @@ let make_raise () =
   with_machine @@ fun m ->
   let make id =
     let a = Proxy_machine.account id ~reaches:[] in
-    Rig_gpu_support.opened
-      (Proxy.device m.far a (Rig_remote_abi.Device { id }))
+    Rig_gpu_support.opened (Proxy.device m.far a)
   in
   let from = inside "Rig_remote_proxy.make" in
   walk (fun n ->

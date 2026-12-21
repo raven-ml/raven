@@ -37,26 +37,30 @@ module Link = Link
 type t
 (** The type for proxies. *)
 
-val device : Link.t -> Wire.account -> Rig_remote_abi.t -> t Rig_edge.opener
-(** [device l a c] describes the proxy on [l] of the agent's device [a], whose
-    record is [c]. Its name is [a.name]. Constructing it registers nothing and
-    sends nothing: [a] is the agent's answer for a device it opened.
+val host : Link.t -> Wire.account -> Rig_remote_abi.host -> t Rig_edge.opener
+(** [host l a h] describes the proxy on [l] of the agent's host [a], whose
+    record is [Host h]. Its name is [a.name]. Constructing it registers nothing
+    and sends nothing: [a] is the agent's answer to its join.
 
     Its [make ~word] registers the proxy on [l], with the 8 bytes at [word]
     as its timeline word, and returns it. It sends nothing. The proxy's
     values start after the value those bytes hold.
 
-    [make] raises [Invalid_argument] if [c] is [Host _] and [a]'s id is not
-    [0], if [c] is [Device { id }] and [id] is not [a]'s, or if [l] has a proxy
+    [make] raises [Invalid_argument] if [a]'s id is not [0] or [l] has a proxy
     of [a]'s device. Closing a proxy that handed work over does not permit
-    another proxy of that account on the same link; closing one that handed
-    none over does. A [make] that raises, an asynchronous exception
-    included, leaves no proxy registered. *)
+    another proxy of that account on the same link; closing one that handed none
+    over does. A [make] that raises, an asynchronous exception included, leaves
+    no proxy registered. *)
+
+val device : Link.t -> Wire.account -> t Rig_edge.opener
+(** [device l a] is {!host} for the agent's device [a] other than its host,
+    whose record is [Device { id = a.id }]. Its [make] raises [Invalid_argument]
+    if [a]'s id is [0], as {!host}'s does otherwise. *)
 
 include Rig_edge.Driver with type t := t
 
 val capability : t -> Rig_remote_abi.t
-(** [capability d] is the record {!device} was given, which its facts declare
+(** [capability d] is [d]'s record, which its facts declare
     ({!Rig_remote_abi.declare}). *)
 
 (** {1:facts Facts}
