@@ -601,10 +601,6 @@ let computed = computed_by value
    finite: the cases of a law of order or of a bound. *)
 let finite_computed = computed_by finite_value
 
-(* The regimes of every float and complex accumulator, made when first forced,
-   so that a process that runs no law of them never makes them. *)
-let examples = lazy (List.concat_map regimes accs)
-
 (* The sizes in [acc] that drawn cases reach rarely, few enough to check on
    every run: no output, one and no product, with init; 2 rows by 1 to 64
    columns at depths from 1 to 1024, either side of a block of 256 products,
@@ -1052,19 +1048,6 @@ let case_covers c =
     (fun v -> cover v (List.mem v c.views))
     [ "windowed"; "reversed"; "broadcast"; "stored apart"; "permuted" ]
 
-(* {!case_covers}, then nx.cpu's orders: each order of nx_cpu.mli's rule, lane
-   order over several blocks of lanes, either side of 64 outputs. *)
-let covers c =
-  let _, k, _ = sizes c in
-  let per = per_batch c in
-  case_covers c;
-  cover "lane order" (per > 0 && order c = Lane);
-  cover "chain order" (per > 0 && order c = Chain);
-  cover "lane order over several blocks of lanes"
-    (per > 0 && order c = Lane && k > 1024);
-  cover "fewer than 64 outputs" (per > 0 && per < 64);
-  cover "64 outputs or more" (per >= 64)
-
 (* A scale on [b]'s device. *)
 let scale_on b : Nx_kernel.scale -> Nx_kernel.scale = function
   | Exponent x -> Exponent (A.expect D.Uint8 (on b (A.Any x)))
@@ -1088,24 +1071,6 @@ let run ?sa ?sb (b : Support.backend) c =
 (* A float's bits, every NaN's as one: a NaN result is some NaN. *)
 let bits x =
   if Float.is_nan x then Int64.bits_of_float nan else Int64.bits_of_float x
-
-(* The first outputs of [y] at which [check] answers why a part is wrong. *)
-let wrong c y check =
-  let _, each = outputs c in
-  let g = planes c.acc y in
-  let bad = ref [] in
-  each (fun yi k parts ->
-      let name p =
-        if Array.length parts = 1 then "" else [| " re"; " im" |].(p)
-      in
-      Array.iteri
-        (fun p o ->
-          match check o g.(p).(k) with
-          | Some why when List.length !bad < 8 ->
-              bad := Format.asprintf "%a%s: %s" pp_ints yi (name p) why :: !bad
-          | _ -> ())
-        parts);
-  List.rev !bad
 
 (* The laws of S *)
 

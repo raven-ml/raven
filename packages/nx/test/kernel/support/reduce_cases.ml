@@ -471,13 +471,6 @@ let vector_of (type s) (dt : (float, s) D.t) ?(stepped = false) xs =
     let odd = { M.start = 1; count = n; step = 2 } in
     A.Any (Option.get (A.move (M.Slice [| odd |]) x))
 
-let any_examples =
-  [
-    example Sum f32 [| 4 |] [| 0 |];
-    example Sum (D.Any D.Float16) [| 4 |] [| 0 |];
-    example ~scan:true Sum (D.Any D.Float16) [| 4 |] [| 0 |];
-  ]
-
 (* The reference *)
 
 (* A term: a float's value with its bits, or an integer's value as an

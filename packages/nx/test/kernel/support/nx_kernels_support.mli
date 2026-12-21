@@ -122,10 +122,6 @@ val cpu : backend
 (** [cpu] is nx.cpu under the table it runs from the start: the best the
     host runs. *)
 
-val backends : unit -> backend list
-(** [backends ()] is each kernel library under its own configuration:
-    {!cpu}, then {!gpus}[ ()]. *)
-
 val gpus : unit -> backend list
 (** [gpus ()] is nx.cuda on the machine's NVIDIA GPU 0 through CUDA, as
     ["cuda"], where CUDA opens one and the environment variable

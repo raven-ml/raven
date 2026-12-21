@@ -286,7 +286,6 @@ let gpus =
      else nvidia ~name:"cuda" cuda)
 
 let gpus () = Lazy.force gpus
-let backends () = cpu :: gpus ()
 
 let nv =
   lazy
