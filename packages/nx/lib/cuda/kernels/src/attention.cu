@@ -1089,7 +1089,8 @@ __device__ __forceinline__ void read(T (&y)[N], const R *x, int64_t step, int64_
 
 /* Elements [0, n) of [rows] rows of x, of dtype dt and [step] between them,
    into S, staged_row (LEN) apart and zeros up to a step of the product: row r's
-   from at (r), a row of zeros where that is -1. A thread takes 16 bytes of each
+   from at (r), a position from the start x of an array's buffer, negative only
+   for a row that is not there, which is zeros. A thread takes 16 bytes of each
    of its rows, by cp.async where they are 16 bytes of x, so that they are in
    flight until [staged]; where WHOLE, they are. */
 template <class P, int LEN, bool WHOLE, class At>
@@ -1348,8 +1349,7 @@ __device__ __forceinline__ bool run(const u64 *w, int64_t cb, int64_t u) {
   const u64 *kd = desc(w, NX_ATT_K), *vd = desc(w, NX_ATT_VALUES);
   const int nl = (int)w[NX_ATT_NLEAD];
   const int64_t ks = stride(kd, nl + 1), vs = stride(vd, nl + 1);
-  const T *kx = (const T *)base(w, kd) + un.ka + un.kh * stride(kd, nl);
-  const T *vx = (const T *)base(w, vd) + un.va + un.kh * stride(vd, nl) + c0;
+  const int64_t ka = un.ka + un.kh * stride(kd, nl), va = un.va + un.kh * stride(vd, nl) + c0;
   auto queries = [&](T *S, int64_t d, int n) __attribute__((always_inline)) {
     if (HOW == WHOLE) stage_q<P, true>(w, un, S, d, n);
     else stage_rows<P>(w, un, S, d, n);
@@ -1359,8 +1359,9 @@ __device__ __forceinline__ bool run(const u64 *w, int64_t cb, int64_t u) {
     const int64_t j0 = (int64_t)kb * KEYS, st = V ? vs : ks;
     if (HOW == WHOLE) {
       const u64 here = present<false>(w, un, j0);
-      stage<P, V ? P::VC : P::DC, true>(S, KEYS, (V ? vx : kx) + j0 * st + d, dt, 1, n, [&](int r) {
-        return (here >> r) & 1 ? r * st : (int64_t)-1;
+      const int64_t at = (V ? va : ka) + j0 * st + d;
+      stage<P, V ? P::VC : P::DC, true>(S, KEYS, base(w, V ? vd : kd), dt, 1, n, [&](int r) {
+        return (here >> r) & 1 ? at + r * st : (int64_t)-1;
       });
     } else stage_keys<P, V>(w, un, S, j0, (V ? c0 : 0) + d, n);
   };

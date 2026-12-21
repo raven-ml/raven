@@ -852,6 +852,15 @@ let some_rows ~nb =
 (* [some_rows] a third of the time. *)
 let rows_of ~nb = Gen.frequency [ (2, Gen.constant None); (1, some_rows ~nb) ]
 
+let lays =
+  Gen.frequency
+    [
+      (2, Gen.constant Own);
+      (1, Gen.constant Shifted);
+      (1, Gen.constant Swapped);
+      (1, Gen.constant Flipped);
+    ]
+
 (* Calls whose keys stay below 8 blocks, so that nx.cuda cuts no keys into
    parts, and, with [fused], of float32 or float64 queries, which nx.cuda takes
    by fused multiply-adds. A quarter of them have 32 axes. *)
@@ -894,6 +903,7 @@ let calls ~fused =
            (1, constant Keep_load);
          ]
      in
+     let* lay = lays in
      let+ seed = int_range 0 0x3fffffff in
      {
        cd;
@@ -909,7 +919,7 @@ let calls ~fused =
        lens;
        mask;
        rescore;
-       lay = Own;
+       lay;
        bounded = false;
        poisoned = false;
        finite = false;
@@ -1554,7 +1564,68 @@ let shows_order c =
   | None -> true
   | Some l -> Array.exists (fun x -> x >= 8) l
 
+(* [c] over dense keys, its rows of a multiple of [n] elements, its scores as
+   they are, every visible pair kept and its rows contiguous on 16 bytes: the
+   calls nx.cuda has a shorter program for. *)
+let whole_rows n c =
+  let up x = (x + n - 1) / n * n in
+  {
+    c with
+    lay =
+      (match c.lay with Own | Shifted -> Own | Swapped | Flipped -> Flipped);
+    cdk = up c.cdk;
+    cdv = up c.cdv;
+    page = 0;
+    rows = None;
+    rescore = No_score;
+    keep = Keep_all;
+  }
+
+let is_whole n c =
+  c.page = 0 && c.rescore = No_score && c.keep = Keep_all
+  && c.cdk mod n = 0
+  && c.cdv mod n = 0
+  && (c.lay = Own || c.lay = Flipped)
+
+(* Two blocks of keys and a part of a third, for the shorter program. *)
+let whole_call cd lay =
+  {
+    cd;
+    nb = 1;
+    axes = 0;
+    hk = 2;
+    g = 1;
+    tq = 5;
+    ck = 150;
+    cdk = 16;
+    cdv = 16;
+    page = 0;
+    lens = None;
+    starts = None;
+    rows = None;
+    mask = No_mask;
+    rescore = No_score;
+    lay;
+    bounded = false;
+    poisoned = false;
+    finite = true;
+    keep = Keep_all;
+    seed = 23;
+  }
+
+(* Half the calls are the shorter program's, but for those of float32 in
+   float64. *)
+let fused =
+  Gen.with_pp pp_call
+  @@ Gen.map
+       (fun c -> if c.seed land 2 = 0 then c else whole_rows 4 c)
+       (calls ~fused:true)
+
+let fused_examples = [ whole_call F32 Flipped; whole_call F64 Flipped ]
+
 let law_fused (cuda : Support.backend) c =
+  cover "whole rows stored last first"
+    (is_whole 4 c && c.lay = Flipped && c.cd <> F32_in_f64);
   cover "a row whose values' sum shows its order" (shows_order c);
   cover "paged" (c.page > 0);
   cover "masked by loads" (c.mask = Docs || c.mask = Causal_docs);
@@ -1579,32 +1650,29 @@ let law_nv first nv c =
   Elements.agree first nv (fun b -> run_call b c)
 
 (* Calls of float16 or bfloat16, which nx.cuda takes on the matrix units, a
-   quarter of them of 129 to 1024 elements a row, which it stages 128 at a
-   time. Half are the calls it has a shorter program for: dense keys, rows of a
-   multiple of 16 elements, scores as they are and every visible pair kept. A
-   quarter of those hold values that are not finite, which it computes again. *)
+   quarter of them of 129 to 1024 elements a row, which it stages 128 at a time.
+   Half are the calls it has a shorter program for ({!whole_rows}), which takes
+   rows of at most 128. A quarter of those hold values that are not finite,
+   which it computes again. *)
 let units =
-  Gen.map
-    (fun c ->
-      let cd = if c.seed mod 2 = 0 then F16 else Bf16 in
-      let cdk =
-        if c.seed land 48 = 0 then 129 + (c.seed lsr 6 mod 896) else c.cdk
-      in
-      if c.seed land 2 = 0 then { c with cd; cdk }
-      else
-        let whole n = (n + 15) / 16 * 16 in
-        {
-          c with
-          cd;
-          cdk = whole cdk;
-          cdv = whole c.cdv;
-          page = 0;
-          rows = None;
-          rescore = No_score;
-          keep = Keep_all;
-          finite = c.seed land 12 <> 0;
-        })
-    (calls ~fused:false)
+  Gen.with_pp pp_call
+  @@ Gen.map
+       (fun c ->
+         let cd = if c.seed mod 2 = 0 then F16 else Bf16 in
+         let cdk =
+           if c.seed land 48 = 0 then 129 + ((c.seed lsr 6) mod 896) else c.cdk
+         in
+         let c = { c with cd; cdk } in
+         if c.seed land 2 = 0 then c
+         else { (whole_rows 16 c) with finite = c.seed land 12 <> 0 })
+       (calls ~fused:false)
+
+let units_examples =
+  [
+    whole_call F16 Flipped;
+    whole_call Bf16 Flipped;
+    { (whole_call F16 Own) with finite = false };
+  ]
 
 (* On the matrix units each element keeps nx.cpu's class, a NaN, an infinity or
    a number, and a number lies within [2{^-6}] of nx.cpu's, relative to [1] and
@@ -1678,16 +1746,13 @@ let units_case (cuda : Support.backend) (msg, c, (o, lse)) =
   equal ~msg:(msg ^ ": lse") (array float_exact) lse got_lse
 
 let law_units (cuda : Support.backend) c =
-  let whole =
-    c.page = 0 && c.rescore = No_score && c.keep = Keep_all
-    && c.cdk mod 16 = 0
-    && c.cdv mod 16 = 0
-  in
+  let whole = is_whole 16 c && c.cdk <= 128 in
   cover "masked" (c.mask <> No_mask);
   cover "rescored" (c.rescore <> No_score);
   cover "rows of more than 128 elements" (c.cdk > 128);
   cover "whole rows of numbers" (whole && c.finite);
   cover "whole rows, some not of numbers" (whole && not c.finite);
+  cover "whole rows stored last first" (whole && c.lay = Flipped);
   near_cpu cuda c
 
 (* Calls whose program a launch does not hold whole: output 0 holding 48 int64
@@ -2121,9 +2186,10 @@ let gpu_laws (d : Support.declared) =
       prop "a mask through more values held keeps the bits" helds (on law_held);
       test "calls of a split mask hold one call's memory"
         (on (fun b () -> test_held_loop b ()));
-      prop "fused calls give nx.cpu's bits" (calls ~fused:true) (on law_fused);
-      prop "matrix units keep nx.cpu's classes and come near its values" units
-        (on law_units);
+      prop "fused calls give nx.cpu's bits" ~examples:fused_examples fused
+        (on law_fused);
+      prop "matrix units keep nx.cpu's classes and come near its values"
+        ~examples:units_examples units (on law_units);
       cases
         ~id:(fun (msg, _, _) -> msg)
         "matrix units sum as nx_cuda.mli states" units_cases (on units_case);
@@ -2213,15 +2279,7 @@ let metal_calls ~long =
      in
      let* starts = starts_of ~nb ck in
      let* rows = if page = 0 then constant None else rows_of ~nb in
-     let* lay =
-       frequency
-         [
-           (2, constant Own);
-           (1, constant Shifted);
-           (1, constant Swapped);
-           (1, constant Flipped);
-         ]
-     in
+     let* lay = lays in
      let* keep =
        frequency
          [
