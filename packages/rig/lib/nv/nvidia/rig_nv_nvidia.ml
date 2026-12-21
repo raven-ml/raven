@@ -917,8 +917,6 @@ let gr_info c subdevice =
   Ok
     (List.init n (fun i -> get infos (fst I.data + (i * I.sizeof), snd I.data)))
 
-let why = function Rig_nv.Lacking why | Timed_out why | Refused why -> why
-
 (* The frame buffer's fact [index], as the RM states it. *)
 let fb_fact c subdevice index =
   let (module R : D.RELEASE) = c.Rm.layouts in
@@ -986,22 +984,8 @@ type base = { path : string; device : int; subdevice : int }
 
 let bases : ((int * string) * base) list ref = ref []
 
-(* [undoing f] is [f taken], whose [taken g] records [g] to undo it: a failed
-   [f], and one an exception ends, gives back what it took, last first. *)
-let undoing f =
-  let undo = ref [] in
-  let taken g = undo := g :: !undo in
-  match f taken with
-  | Ok _ as x -> x
-  | Error _ as e ->
-      List.iter (fun g -> g ()) !undo;
-      e
-  | exception e ->
-      List.iter (fun g -> g ()) !undo;
-      reraise e
-
 let make_base c ~dev ~pid bus =
-  undoing @@ fun taken ->
+  Rm.undoing @@ fun taken ->
   let rm = Rm.rm c in
   let* cards = cards c in
   let* gpu_id, minor =
@@ -1023,12 +1007,12 @@ let make_base c ~dev ~pid bus =
   set p D.Nv0080_alloc.va_mode
     D.nv_device_allocation_vamode_optional_multiple_vaspaces;
   let* device =
-    Result.map_error why (rm.alloc ~parent:c.root D.nv01_device_0 (Some p))
+    Result.map_error Rm.why (rm.alloc ~parent:c.root D.nv01_device_0 (Some p))
   in
   (* Freeing the device frees every object under it. *)
   taken (fun () -> ignore (Rm.free c ~parent:c.root device));
   let* subdevice =
-    Result.map_error why
+    Result.map_error Rm.why
       (rm.alloc ~parent:device D.nv20_subdevice_0
          (Some (params D.Nv2080_alloc.sizeof)))
   in
@@ -1052,173 +1036,159 @@ let base c ~dev bus =
    joins them: the refusals of [others], the GPUs opened before it. A failed
    open, and one an exception ends, gives back what it took, last first. *)
 let make_gpu c um ~dev ~index ~others ~pid bus =
-  let undo = ref [] in
-  let taken f = undo := f :: !undo in
+  Rm.undoing @@ fun taken ->
   let rm = Rm.rm c in
-  let made () =
-    let* { path; device; subdevice } = base c ~dev bus in
-    let alloc ~parent cls f size =
-      let p = params size in
-      f p;
-      Result.map_error why (rm.alloc ~parent cls (Some p))
-    in
-    let (module R : D.RELEASE) = c.layouts in
-    let* vaspace =
-      alloc ~parent:device D.fermi_vaspace_a
-        (fun p ->
-          set p R.Vaspace_alloc.va_base va_base;
-          set p R.Vaspace_alloc.va_size va_size;
-          set p R.Vaspace_alloc.flags
-            (D.nv_vaspace_allocation_flags_enable_page_faulting
-           lor D.nv_vaspace_allocation_flags_is_externally_owned))
-        R.Vaspace_alloc.sizeof
-    in
-    taken (fun () -> ignore (Rm.free c ~parent:device vaspace));
-    let* available = classes c device in
-    let* usermode_class =
-      pick "usermode" [ D.hopper_usermode_a; D.turing_usermode_a ] available
-    in
-    let* channel_class =
-      pick "channel"
-        [ D.blackwell_channel_gpfifo_a; D.ampere_channel_gpfifo_a ]
-        available
-    in
-    let* compute_class =
-      pick "compute"
-        [ D.blackwell_compute_b; D.ada_compute_a; D.ampere_compute_b ]
-        available
-    in
-    let* copy_class =
-      pick "copy" [ D.blackwell_dma_copy_b; D.ampere_dma_copy_b ] available
-    in
-    let* gr = gr_info c subdevice in
-    let* gpcs, tpcs, sms, warps, sm =
-      match gr with
-      | [ a; b; d; e; f ] -> Ok (a, b, d, e, f)
-      | _ -> Error "reading the graphics engine's facts"
-    in
-    let* budget = fb_info c subdevice D.nv2080_ctrl_fb_info_index_heap_size in
-    let* cache_bytes = l2_bytes c subdevice in
-    let* compute_units = enabled_sms c subdevice in
-    let module Gi = D.Gid_info in
-    let gid = params Gi.sizeof in
-    set gid Gi.flags
-      (bits D.nv2080_gpu_cmd_gpu_get_gid_flags_format
-         D.nv2080_gpu_cmd_gpu_get_gid_flags_format_binary);
-    set gid Gi.length 16;
-    let* () = Rm.control c subdevice D.nv2080_ctrl_cmd_gpu_get_gid_info gid in
-    let data, _, _ = Gi.data in
-    let uuid = String.init 16 (fun i -> Bigarray.Array1.get gid (data + i)) in
-    let* usermode =
-      Result.map_error why (rm.alloc ~parent:subdevice usermode_class None)
-    in
-    taken (fun () -> ignore (Rm.free c ~parent:subdevice usermode));
-    let* doorbell =
-      match Va.alloc um.Rm.low ~align:page usermode_bytes with
-      | Some va -> Ok va
-      | None -> Error "no address for the GPU's doorbell"
-    in
-    taken (fun () -> Va.free um.Rm.low doorbell usermode_bytes);
-    let g =
-      {
-        c;
-        u = um;
-        root = Filename.dirname dev;
-        file = path;
-        bus;
-        device;
-        subdevice;
-        vaspace;
-        uuid;
-        doorbell;
-        flush = None;
-        facts =
-          {
-            Rig_nv.channel_class;
-            compute_class;
-            copy_class;
-            sm_version = sm;
-            gpcs;
-            tpcs_per_gpc = tpcs;
-            sms_per_tpc = sms;
-            warps_per_sm = warps;
-          };
-        budget;
-        cache_bytes;
-        compute_units;
-        clock = clock c.ctl Rm.control_request c.root subdevice;
-        index;
-        channels = [];
-        left = [];
-        opened = Atomic.make false;
-      }
-    in
-    let* mapped = map_to_cpu g usermode usermode_bytes doorbell in
-    let* () =
-      if mapped then Ok () else Error "no room to map the GPU's doorbell"
-    in
-    taken (fun () -> Rm.unmap doorbell usermode_bytes);
-    let module U = D.Uvm_register_gpu in
+  let* { path; device; subdevice } = base c ~dev bus in
+  let alloc ~parent cls f size =
+    let p = params size in
+    f p;
+    Result.map_error Rm.why (rm.alloc ~parent cls (Some p))
+  in
+  let (module R : D.RELEASE) = c.layouts in
+  let* vaspace =
+    alloc ~parent:device D.fermi_vaspace_a
+      (fun p ->
+        set p R.Vaspace_alloc.va_base va_base;
+        set p R.Vaspace_alloc.va_size va_size;
+        set p R.Vaspace_alloc.flags
+          (D.nv_vaspace_allocation_flags_enable_page_faulting
+         lor D.nv_vaspace_allocation_flags_is_externally_owned))
+      R.Vaspace_alloc.sizeof
+  in
+  taken (fun () -> ignore (Rm.free c ~parent:device vaspace));
+  let* available = classes c device in
+  let* usermode_class =
+    pick "usermode" [ D.hopper_usermode_a; D.turing_usermode_a ] available
+  in
+  let* channel_class =
+    pick "channel"
+      [ D.blackwell_channel_gpfifo_a; D.ampere_channel_gpfifo_a ]
+      available
+  in
+  let* compute_class =
+    pick "compute"
+      [ D.blackwell_compute_b; D.ada_compute_a; D.ampere_compute_b ]
+      available
+  in
+  let* copy_class =
+    pick "copy" [ D.blackwell_dma_copy_b; D.ampere_dma_copy_b ] available
+  in
+  let* gr = gr_info c subdevice in
+  let* gpcs, tpcs, sms, warps, sm =
+    match gr with
+    | [ a; b; d; e; f ] -> Ok (a, b, d, e, f)
+    | _ -> Error "reading the graphics engine's facts"
+  in
+  let* budget = fb_info c subdevice D.nv2080_ctrl_fb_info_index_heap_size in
+  let* cache_bytes = l2_bytes c subdevice in
+  let* compute_units = enabled_sms c subdevice in
+  let module Gi = D.Gid_info in
+  let gid = params Gi.sizeof in
+  set gid Gi.flags
+    (bits D.nv2080_gpu_cmd_gpu_get_gid_flags_format
+       D.nv2080_gpu_cmd_gpu_get_gid_flags_format_binary);
+  set gid Gi.length 16;
+  let* () = Rm.control c subdevice D.nv2080_ctrl_cmd_gpu_get_gid_info gid in
+  let data, _, _ = Gi.data in
+  let uuid = String.init 16 (fun i -> Bigarray.Array1.get gid (data + i)) in
+  let* usermode =
+    Result.map_error Rm.why (rm.alloc ~parent:subdevice usermode_class None)
+  in
+  taken (fun () -> ignore (Rm.free c ~parent:subdevice usermode));
+  let* doorbell =
+    match Va.alloc um.Rm.low ~align:page usermode_bytes with
+    | Some va -> Ok va
+    | None -> Error "no address for the GPU's doorbell"
+  in
+  taken (fun () -> Va.free um.Rm.low doorbell usermode_bytes);
+  let g =
+    {
+      c;
+      u = um;
+      root = Filename.dirname dev;
+      file = path;
+      bus;
+      device;
+      subdevice;
+      vaspace;
+      uuid;
+      doorbell;
+      flush = None;
+      facts =
+        {
+          Rig_nv.channel_class;
+          compute_class;
+          copy_class;
+          sm_version = sm;
+          gpcs;
+          tpcs_per_gpc = tpcs;
+          sms_per_tpc = sms;
+          warps_per_sm = warps;
+        };
+      budget;
+      cache_bytes;
+      compute_units;
+      clock = clock c.ctl Rm.control_request c.root subdevice;
+      index;
+      channels = [];
+      left = [];
+      opened = Atomic.make false;
+    }
+  in
+  let* mapped = map_to_cpu g usermode usermode_bytes doorbell in
+  let* () =
+    if mapped then Ok () else Error "no room to map the GPU's doorbell"
+  in
+  taken (fun () -> Rm.unmap doorbell usermode_bytes);
+  let module U = D.Uvm_register_gpu in
+  let u = params U.sizeof in
+  set_uuid u U.gpu_uuid uuid;
+  set u U.rm_ctrl_fd (-1);
+  let unregister_gpu () =
+    let module U = D.Uvm_unregister_gpu in
     let u = params U.sizeof in
     set_uuid u U.gpu_uuid uuid;
-    set u U.rm_ctrl_fd (-1);
-    let unregister_gpu () =
-      let module U = D.Uvm_unregister_gpu in
-      let u = params U.sizeof in
-      set_uuid u U.gpu_uuid uuid;
-      ignore
-        (Rm.uvm_call c um D.uvm_unregister_gpu u U.rm_status
-           "unregistering the GPU"
-          : (unit, string) result)
-    in
-    (* Recorded before the registration, which unified memory makes once per
-       process: an exception between the two would refuse the GPU for good.
-       Unregistering a GPU never registered is refused, and the refusal
-       dropped. *)
-    taken unregister_gpu;
-    let* () =
-      Rm.uvm_call c um D.uvm_register_gpu u U.rm_status "registering the GPU"
-    in
-    let module V = D.Uvm_register_gpu_vaspace in
-    let v = params V.sizeof in
-    set_uuid v V.gpu_uuid uuid;
-    set v V.rm_ctrl_fd c.ctl;
-    set v V.h_client c.root;
-    set v V.h_va_space vaspace;
-    let* () =
-      Rm.uvm_call c um D.uvm_register_gpu_vaspace v V.rm_status
-        "registering the GPU's address space"
-    in
-    (* The flush word's page, kept with the GPU's objects. A GPU whose BAR
-       has no room for it has none, and its devices place nothing in the
-       BAR. *)
-    let* bar =
-      match alloc_video g ~cpu:true page with
-      | bar -> Ok bar
-      | exception Rig_nv.Fault why -> Error why
-    in
-    let g =
-      match bar with
-      | Some m -> { g with flush = Some m.Rig_nv.address }
-      | None -> g
-    in
-    let refused = refused_by g others in
-    let pairs =
-      List.concat_map
-        (fun i -> [ (pid, (index, i)); (pid, (i, index)) ])
-        refused
-      @ Atomic.get peer_refusals
-    in
-    Ok (g, ((pid, bus), g) :: !gpus, pairs)
+    ignore
+      (Rm.uvm_call c um D.uvm_unregister_gpu u U.rm_status
+         "unregistering the GPU"
+        : (unit, string) result)
   in
-  match made () with
-  | Ok _ as made -> made
-  | Error _ as e ->
-      List.iter (fun f -> f ()) !undo;
-      e
-  | exception e ->
-      List.iter (fun f -> f ()) !undo;
-      reraise e
+  (* Recorded before the registration, which unified memory makes once per
+     process: an exception between the two would refuse the GPU for good.
+     Unregistering a GPU never registered is refused, and the refusal
+     dropped. *)
+  taken unregister_gpu;
+  let* () =
+    Rm.uvm_call c um D.uvm_register_gpu u U.rm_status "registering the GPU"
+  in
+  let module V = D.Uvm_register_gpu_vaspace in
+  let v = params V.sizeof in
+  set_uuid v V.gpu_uuid uuid;
+  set v V.rm_ctrl_fd c.ctl;
+  set v V.h_client c.root;
+  set v V.h_va_space vaspace;
+  let* () =
+    Rm.uvm_call c um D.uvm_register_gpu_vaspace v V.rm_status
+      "registering the GPU's address space"
+  in
+  (* The flush word's page, kept with the GPU's objects. A GPU whose BAR has no
+     room for it has none, and its devices place nothing in the BAR. *)
+  let* bar =
+    match alloc_video g ~cpu:true page with
+    | bar -> Ok bar
+    | exception Rig_nv.Fault why -> Error why
+  in
+  let g =
+    match bar with
+    | Some m -> { g with flush = Some m.Rig_nv.address }
+    | None -> g
+  in
+  let refused = refused_by g others in
+  let pairs =
+    List.concat_map (fun i -> [ (pid, (index, i)); (pid, (i, index)) ]) refused
+    @ Atomic.get peer_refusals
+  in
+  Ok (g, ((pid, bus), g) :: !gpus, pairs)
 
 let gpu c u ~dev ~index bus =
   Rig_nv.Lock.protect gpus_lock @@ fun () ->
@@ -1322,7 +1292,6 @@ let nth_gpu ~root i =
 
 let open_ ?(wrap = Fun.id) ~root ~word i =
   Rig_nv.Lock.guarded "Rig_nv_nvidia.gpu" @@ fun () ->
-  if i < 0 then invalid_argf "Rig_nv_nvidia.gpu: GPU %d < 0" i;
   match nth_gpu ~root i with
   | Error _ as e -> e
   | Ok g -> (

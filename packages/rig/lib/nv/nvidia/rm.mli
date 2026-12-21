@@ -87,6 +87,9 @@ val bits : int * int -> int -> int
 val escape : int -> int -> Rig_nv.params -> string -> (unit, string) result
 (** [escape fd nr p what] runs the escape [nr] on [fd] with [p]. *)
 
+val why : Rig_nv.refusal -> string
+(** [why r] is the message [r] carries. *)
+
 val check : t -> string -> int -> (unit, string) result
 (** [check c what s] is [Ok ()] if the status [s] of [what] is [NV_OK]. *)
 
@@ -134,6 +137,12 @@ val uvm_call :
   string ->
   (unit, string) result
 (** [uvm_call c u] is {!uvm}[ u] that checks the status by [c]'s release. *)
+
+(** {1:undo Undoing} *)
+
+val undoing : (((unit -> unit) -> unit) -> ('a, 'b) result) -> ('a, 'b) result
+(** [undoing f] is [f taken], whose [taken g] records [g] to undo it: a failed
+    [f], and one an exception ends, gives back what it took, last first. *)
 
 (** {1:raw Calls that record first}
 

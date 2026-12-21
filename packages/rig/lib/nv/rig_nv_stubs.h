@@ -445,6 +445,9 @@ int rig_nv_measure(const struct device *d, struct measure *m,
 void rig_nv_put_ring(struct device *d, int i, const struct ring *r,
                      uint64_t from);
 
+/* Puts [d]'s channels on [g]'s, and records [g] installed. */
+void rig_nv_use_channels(struct device *d, const struct channels *g);
+
 /* The trim of Rig_edge's C functions (rig_trim_fn): retires the rings a
    growth handed and, where the device reached the work on the rings it
    opened with, the rings installed, putting the device back on those it

@@ -332,8 +332,6 @@ let unified_made = ref None
    is given back. *)
 let reserver = ref 0
 
-(* [undoing f] is [f taken], whose [taken g] records [g] to undo it: a failed
-   [f], and one an exception ends, gives back what it took, last first. *)
 let undoing f =
   let undo = ref [] in
   let taken g = undo := g :: !undo in

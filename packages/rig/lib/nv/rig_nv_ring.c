@@ -451,6 +451,18 @@ void rig_nv_put_ring(struct device *d, int i, const struct ring *r,
   c->launches_from = from;
 }
 
+void rig_nv_use_channels(struct device *d, const struct channels *g) {
+  for (int q = 0; q < CHANNELS; q++) {
+    struct channel *c = &d->ch[q];
+    c->ring = g->ch[q].ring;
+    c->entries = g->ch[q].entries;
+    c->gp_put = g->ch[q].gp_put;
+    c->token = g->ch[q].token;
+    c->notifier = g->ch[q].notifier;
+  }
+  d->installed = g->id;
+}
+
 /* The size of ring [i] of [d], as [grown] numbers them. */
 static uint64_t ring_size(const struct device *d, int i) {
   return i < CHANNELS ? d->ch[i].size : d->ch[COMPUTE].launches_size;
@@ -549,20 +561,15 @@ static int switch_channels(struct device *d, const struct cost *k) {
             ? RIG_FITS
             : RIG_LATER;
     d->draining = r == RIG_LATER;
-    for (int q = 0; r == RIG_FITS && q < CHANNELS; q++) {
-      struct channel *c = &d->ch[q];
-      reclaim(d, c, seen);
-      c->ring = g->ch[q].ring;
-      c->entries = g->ch[q].entries;
-      c->gp_put = g->ch[q].gp_put;
-      c->token = g->ch[q].token;
-      c->notifier = g->ch[q].notifier;
-      c->put = c->freed = 0;
-      c->owes_setup = 1;
-    }
     if (r == RIG_FITS) {
+      for (int q = 0; q < CHANNELS; q++) {
+        struct channel *c = &d->ch[q];
+        reclaim(d, c, seen);
+        c->put = c->freed = 0;
+        c->owes_setup = 1;
+      }
+      rig_nv_use_channels(d, g);
       d->ch[COMPUTE].owes_local = 1;
-      d->installed = g->id;
       d->grown_channels = NULL;
     }
   }

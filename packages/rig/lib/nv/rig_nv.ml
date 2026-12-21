@@ -841,6 +841,15 @@ let held_memory (p : _ path) cell =
           cell := None;
           p.free m)
 
+(* [make ()], a call of [p] that makes memory, its give-back listed in [taken]
+   before the call, so that an exception once [p] made the memory leaves it to
+   the give-back. *)
+let recorded (p : _ path) ~taken make =
+  let cell = ref None in
+  taken (held_memory p cell);
+  cell := make ();
+  !cell
+
 (* Runs each step of [undo] in turn, whatever one raises, and the first
    exception passes on once the last has run ([each]). Memory goes back only
    if every object and registration before it went back: the GPU may still
@@ -1215,15 +1224,7 @@ let make_channels (type m) (p : m path) (module R : D.RELEASE) ~taken entries
 (* The device's objects and memory, each given back by [taken] if a later step
    fails. *)
 let start (type m) ~word (p : m path) (module R : D.RELEASE) ~taken =
-  (* What [make ()] answers, listed in [taken] before the path's call, so
-     that an exception once the path made the memory leaves it to the give
-     back. *)
-  let recorded make =
-    let cell = ref None in
-    taken (held_memory p cell);
-    cell := make ();
-    !cell
-  in
+  let recorded = recorded p ~taken in
   let alloc kind bytes what =
     match recorded (fun () -> path_alloc p kind bytes) with
     | None -> Error (strf "no memory for the %s" what)
@@ -1595,19 +1596,15 @@ let grow_channels d l want =
   else
     let p = l.path in
     let entries = Array.map2 max want (List.hd l.sets).entries in
-    let undo = ref [] and lacked = ref false and recorded = ref false in
+    let undo = ref [] and lacked = ref false and entered = ref false in
     let taken f = undo := f :: !undo in
     (* Where the growth failed, which loses the device, its failure passes on
        before a free's. *)
     let give_back_failed () =
       try ignore (give_back !undo : bool) with _ -> ()
     in
-    (* Listed in [taken] before the path's call, as [start]'s. *)
     let alloc n what =
-      let cell = ref None in
-      taken (held_memory p cell);
-      cell := path_alloc p Host n;
-      match !cell with
+      match recorded p ~taken (fun () -> path_alloc p Host n) with
       | Some m -> Ok m
       | None ->
           lacked := true;
@@ -1639,11 +1636,11 @@ let grow_channels d l want =
           let set = { set with record = !record } in
           let sets = set :: l.sets in
           l.sets <- sets;
-          recorded := true;
+          entered := true;
           Ok set
       with exn ->
         let bt = Printexc.get_raw_backtrace () in
-        if not !recorded then give_back_failed ();
+        if not !entered then give_back_failed ();
         Printexc.raise_with_backtrace exn bt
     in
     match made with

@@ -106,16 +106,22 @@ static void free_rings(struct device *d) {
   }
 }
 
-/* Frees the state of a device whose open failed: nothing holds it. */
-value caml_rig_nv_destroy(value v_self) {
-  struct device *d = Device_val(v_self);
+/* Frees [d], and its kernels' launches if [launches]. */
+static void free_state(struct device *d, int launches) {
+  if (launches) {
+    free(d->copy_launch);
+    free(d->fill_launch);
+  }
   for (int q = 0; q < CHANNELS; q++) free(d->ch[q].marks);
   free_rings(d);
-  free(d->copy_launch);
-  free(d->fill_launch);
   free(d->timed);
   pthread_mutex_destroy(&d->channels_mu);
   free(d);
+}
+
+/* Frees the state of a device whose open failed: nothing holds it. */
+value caml_rig_nv_destroy(value v_self) {
+  free_state(Device_val(v_self), 1);
   free(Edge_val(v_self));
   return Val_unit;
 }
@@ -142,18 +148,9 @@ static void channels_of(struct channels *g, value v_id, value v_ints) {
 /* Sets [v_self]'s channels, at its open, to the channels [v_id] of
    [v_ints] (as [channels_of] reads them). */
 value caml_rig_nv_channels(value v_self, value v_id, value v_ints) {
-  struct device *d = Device_val(v_self);
   struct channels g;
   channels_of(&g, v_id, v_ints);
-  for (int q = 0; q < CHANNELS; q++) {
-    struct channel *c = &d->ch[q];
-    c->ring = g.ch[q].ring;
-    c->entries = g.ch[q].entries;
-    c->gp_put = g.ch[q].gp_put;
-    c->token = g.ch[q].token;
-    c->notifier = g.ch[q].notifier;
-  }
-  d->installed = g.id;
+  rig_nv_use_channels(Device_val(v_self), &g);
   return Val_unit;
 }
 
@@ -544,10 +541,7 @@ value caml_rig_nv_bar(value v_self, value v_at) {
    runs during it. */
 value caml_rig_nv_flush(value v_self) {
   struct device *d = Device_val(v_self);
-  if (d->flush != NULL) {
-    full_fence();
-    (void)*d->flush;
-  }
+  if (d->flush != NULL) rig_nv_flush(d, 1);
   return Val_unit;
 }
 
@@ -635,16 +629,7 @@ value caml_rig_nv_end(value v_self, value v_stopped) {
   struct rig_nv_edge *e = Edge_val(v_self);
   struct device *d = e->d;
   e->d = NULL;
-  if (d == NULL) return Val_unit;
-  if (Bool_val(v_stopped)) {
-    free(d->copy_launch);
-    free(d->fill_launch);
-  }
-  for (int q = 0; q < CHANNELS; q++) free(d->ch[q].marks);
-  free_rings(d);
-  free(d->timed);
-  pthread_mutex_destroy(&d->channels_mu);
-  free(d);
+  if (d != NULL) free_state(d, Bool_val(v_stopped));
   return Val_unit;
 }
 
