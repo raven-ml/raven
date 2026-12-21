@@ -835,8 +835,8 @@ let test_closed () =
     (work_names d events);
   equal ~msg:"its loss" (option string) (Some "closed") (Rig.lost d)
 
-(* A close interrupted in its wait for the first entry it reads drops that
-   entry, and the take reads the other; the device stays open. *)
+(* A close interrupted in its wait for the first entry it reads leaves both
+   entries, and the take reads them; the device stays open. *)
 let test_close_interrupted () =
   let d, p = P.open_ "profile:close-interrupted" in
   let arg = B.create Rig.host B.paged_from in
@@ -852,8 +852,49 @@ let test_close_interrupted () =
             equal ~msg:"the close" string "Sys.Break"
               (broke (fun () -> Rig.close d))))
   in
-  equal ~msg:"the device's work" (list string) [ "fills" ] (work_names d events);
+  equal ~msg:"the device's work" (list string) [ "fills"; "fills" ]
+    (work_names d events);
   equal ~msg:"its loss" (option string) None (Rig.lost d)
+
+(* A close on another domain reads the take's entry, its settle held at a gate
+   until the take's function returned and the take either returned or waits for
+   the close: the take returns the entry's work, or raises the loss of a settle
+   that fails. *)
+let closing_reads = [ ("its read", false); ("a settle that fails", true) ]
+
+let test_close_reads (_, fails) =
+  let d, p = P.open_ ~may_block:true "profile:close-reads" in
+  let arg = B.create Rig.host B.paged_from in
+  P.gate_settle p;
+  if fails then P.fail_settle p;
+  let asked = Atomic.make false
+  and held = Atomic.make false
+  and taken = Atomic.make false in
+  let take () =
+    let r =
+      match
+        Prof.take (fun () ->
+            ignore (submit_parts ~buffers:[| arg |] d [| bump |]);
+            ignore (P.run p);
+            Atomic.set asked true;
+            Support.await "the close's read" (fun () -> Atomic.get held))
+      with
+      | (), events -> String.concat " " (work_names d events)
+      | exception (Rig.Lost _ as x) when lost_of d x -> "Lost"
+    in
+    Atomic.set taken true;
+    r
+  in
+  let taker = Domain.spawn take in
+  Support.await "the work's run" (fun () -> Atomic.get asked);
+  let closer = Domain.spawn (fun () -> Rig.close d) in
+  Support.await "the close's settle" (fun () -> P.settlers p = 1);
+  Atomic.set held true;
+  Support.await "the take's return, or its wait for the close" (fun () ->
+      Atomic.get taken || Rig.profile_waits () > 0);
+  P.open_settle p;
+  Domain.join closer;
+  equal string (if fails then "Lost" else "fills") (Domain.join taker)
 
 (* The device's next timed submit, once the device ran the dropped work, takes
    no time record before rig settled the value it timed last. *)
@@ -1378,6 +1419,10 @@ let tests =
           test_closed;
         test "a close interrupted in its reads leaves the rest to take"
           test_close_interrupted;
+        cases ~id:fst
+          "a close on another domain that reads the take's work as the take's \
+           function returns leaves the take"
+          closing_reads test_close_reads;
         test "a Ctrl-C in take's wait gives back the work's time record"
           test_break_in_take;
         test

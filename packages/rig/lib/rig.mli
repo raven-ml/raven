@@ -3055,6 +3055,12 @@ val set_cache_epoch : int -> int
 
     Raises [Invalid_argument] if [n < 1]. *)
 
+val profile_waits : unit -> int
+(** [profile_waits ()] is the number of {!Profile.take}s whose reads wait for an
+    entry of theirs that a {!close} on another domain reads: work whose events
+    the take returns once the close has read them. For rig's tests, which hold
+    the close's read meanwhile. *)
+
 val open_timeouts : unit -> int
 (** [open_timeouts ()] is the number of waits for opens in flight that rig's
     200 ms period ended, rather than a wake-up: an open's wait for another

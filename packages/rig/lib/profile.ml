@@ -58,9 +58,14 @@ type t = {
   pending : intake Atomic.t;
 }
 
-(* A profile's entries: it takes them while [take]'s function runs, then
-   only gives up those it took to [take]'s reads, until its stop. *)
-and intake = Open of pending list | Reading of pending list | Closed
+(* A profile's entries: it takes them while [take]'s function runs, then only
+   gives up those it took to [take]'s reads, until its stop. The count is of the
+   entries that closes read ([read_closing]), out of the list until each read
+   ends, which [take]'s reads wait for. *)
+and intake =
+  | Open of pending list * int
+  | Reading of pending list * int
+  | Closed
 
 and pending = {
   device : device;
@@ -88,10 +93,10 @@ let enabled () = match recording () with [] -> false | _ -> true
    none is dropped twice. *)
 let rec close p =
   match Atomic.get p.pending with
-  | (Open [] | Reading []) as before ->
+  | (Open ([], _) | Reading ([], _)) as before ->
       if not (Atomic.compare_and_set p.pending before Closed) then close p
-  | (Open (e :: l) | Reading (e :: l)) as before ->
-      if Atomic.compare_and_set p.pending before (Reading l) then e.drop ();
+  | (Open (e :: l, n) | Reading (e :: l, n)) as before ->
+      if Atomic.compare_and_set p.pending before (Reading (l, n)) then e.drop ();
       close p
   | Closed -> ()
 
@@ -107,7 +112,7 @@ let rec change f =
     change f
 
 let start () =
-  let p = { events = Some []; pending = Atomic.make (Open []) } in
+  let p = { events = Some []; pending = Atomic.make (Open ([], 0)) } in
   change (fun ps -> ps @ [ p ]);
   p
 
@@ -124,8 +129,8 @@ let finish p events =
 
 let rec pend_one p e =
   match Atomic.get p.pending with
-  | Open l as before ->
-      if not (Atomic.compare_and_set p.pending before (Open (e :: l))) then
+  | Open (l, n) as before ->
+      if not (Atomic.compare_and_set p.pending before (Open (e :: l, n))) then
         pend_one p e
   | Reading _ | Closed -> e.drop ()
 
@@ -140,8 +145,9 @@ let rec pend ps e =
 (* Takes no more entries into [p]: [take]'s function returned. *)
 let rec seal p =
   match Atomic.get p.pending with
-  | Open l as before ->
-      if not (Atomic.compare_and_set p.pending before (Reading l)) then seal p
+  | Open (l, n) as before ->
+      if not (Atomic.compare_and_set p.pending before (Reading (l, n))) then
+        seal p
   | Reading _ | Closed -> ()
 
 let rec push p x =
@@ -196,67 +202,138 @@ let order e e' =
 let recorded_order (n, e) (n', e') =
   match order e e' with 0 -> Int.compare n n' | c -> c
 
-(* What [take_one] answers when [p] has no entry it looks for. *)
+(* What [find] answers when [p] has no entry it looks for. *)
 let no_pending = { device = Dev.host; value = 0; read = ignore; drop = ignore }
+
+(* The number of [p]'s entries that closes read. *)
+let held p =
+  match Atomic.get p.pending with
+  | Open (_, n) | Reading (_, n) -> n
+  | Closed -> 0
+
+(* The takes waiting for an entry a close reads, for {!Rig.profile_waits}. *)
+let waiting = Atomic.make 0
+let waits () = Atomic.get waiting
+
+(* Waits while a close reads one of [p]'s entries, which its read moves into [p]
+   or gives back. The read runs with its signals blocked and waits for no work
+   ([read_held]), so the wait is short. *)
+let await_closes p =
+  Atomic.incr waiting;
+  match
+    while held p > 0 do
+      Domain.cpu_relax ()
+    done
+  with
+  | () -> Atomic.decr waiting
+  | exception x ->
+      Atomic.decr waiting;
+      Printexc.raise_with_backtrace x (Printexc.get_raw_backtrace ())
+
+(* Waits for [e]'s value and reads its events into [p], raising [Lost] if its
+   device is lost before they are read. [e] is dropped however its read ends. *)
+let read_one p e =
+  match
+    Dev.wait e.device e.value;
+    e.read p
+  with
+  | () -> e.drop ()
+  | exception x ->
+      e.drop ();
+      Printexc.raise_with_backtrace x (Printexc.get_raw_backtrace ())
+
+(* Reads the entries [p] took into it, newest first, which waits for the last
+   value first. An entry leaves [p] as its wait starts, so an exception, such as
+   [Lost] or [Sys.Break] in the wait, leaves the rest in [p] for [finish] to
+   drop. With none left, it waits for those that closes read, which may give one
+   back. Each step decides from one read of [p]'s entries, so that an entry a
+   close gives back between a look at the list and one at the count is still
+   read. *)
+let rec read_all p =
+  match Atomic.get p.pending with
+  | Reading (e :: l, n) as before ->
+      if Atomic.compare_and_set p.pending before (Reading (l, n)) then
+        read_one p e;
+      read_all p
+  | Reading ([], n) when n > 0 ->
+      await_closes p;
+      read_all p
+  | Open _ | Reading ([], _) | Closed -> ()
+
+(* [p]'s first entry that [mine] holds of, which stays in [p], or [no_pending]
+   if none, or once [p] is closed. *)
+let find p mine =
+  match Atomic.get p.pending with
+  | Closed -> no_pending
+  | Open (l, _) | Reading (l, _) -> (
+      match List.find mine l with exception Not_found -> no_pending | e -> e)
 
 (* [l] without its entry [e], which shares [l]'s tail after [e]. *)
 let rec without e = function
   | [] -> []
   | e' :: l -> if e' == e then l else e' :: without e l
 
-(* Takes out of [p] its first entry that [mine] holds of: it, or
-   [no_pending] if none, or once [p] is closed. *)
-let rec take_one p mine =
+(* Moves [e] out of [p]'s list into its count of entries that closes read:
+   whether [e] was in the list, which another read may have taken it from. *)
+let rec hold p e =
   match Atomic.get p.pending with
-  | Closed -> no_pending
-  | (Open l | Reading l) as before -> (
-      match List.find mine l with
-      | exception Not_found -> no_pending
-      | e ->
-          let rest = without e l in
-          let after =
-            match before with Open _ -> Open rest | _ -> Reading rest
-          in
-          if Atomic.compare_and_set p.pending before after then e
-          else take_one p mine)
-
-(* Gives [e] back to [p], whose [take] then reads it, or drops it once [p] is
-   closed. *)
-let rec restore p e =
-  match Atomic.get p.pending with
-  | Closed -> e.drop ()
-  | (Open l | Reading l) as before ->
+  | Closed -> false
+  | (Open (l, n) | Reading (l, n)) as before ->
+      List.memq e l
+      &&
+      let rest = without e l in
       let after =
-        match before with Open _ -> Open (e :: l) | _ -> Reading (e :: l)
+        match before with
+        | Open _ -> Open (rest, n + 1)
+        | _ -> Reading (rest, n + 1)
       in
-      if not (Atomic.compare_and_set p.pending before after) then restore p e
+      Atomic.compare_and_set p.pending before after || hold p e
 
-(* What a read does with an entry whose device is lost before its events are
-   read: raise [Lost], or give the entry back to its profile, for its [take] to
-   raise, and end the reads. *)
-type on_lost = Raise | Give_back
+(* Ends a close's read of [e], held, and with [back] gives [e] back to [p],
+   whose [take] then reads it, or drops it once [p] is closed. *)
+let rec release p e back =
+  match Atomic.get p.pending with
+  | Closed -> if back then e.drop ()
+  | (Open (l, n) | Reading (l, n)) as before ->
+      let l = if back then e :: l else l in
+      let after =
+        match before with Open _ -> Open (l, n - 1) | _ -> Reading (l, n - 1)
+      in
+      if not (Atomic.compare_and_set p.pending before after) then
+        release p e back
 
-(* Reads [p]'s entries that [mine] holds of, newest first, which waits for the
-   last value first. Each waits for its value and reads its events. An entry
-   leaves [p] as its wait starts and is dropped however its read ends, except as
-   [on_lost] gives it back, so an exception, such as [Sys.Break] in the wait,
-   leaves the rest in [p]. *)
-let rec read on_lost p mine =
-  let e = take_one p mine in
-  if e != no_pending then
-    match
-      Dev.wait e.device e.value;
-      e.read p
-    with
+(* A close's read of [p]'s entry [e], whose value is reached: whether the close
+   reads on. Held, [e] leaves [p] for its read, which [take]'s reads wait for,
+   and is dropped, or goes back to [p] if its device is lost, for its [take] to
+   raise. An entry [take] took meanwhile is its own. *)
+let read_held p e =
+  if not (hold p e) then true
+  else
+    match e.read p with
     | () ->
+        release p e false;
         e.drop ();
-        read on_lost p mine
-    | exception Dev.Lost _ when on_lost = Give_back -> restore p e
+        true
+    | exception Dev.Lost _ ->
+        release p e true;
+        false
     | exception x ->
+        release p e false;
         e.drop ();
         Printexc.raise_with_backtrace x (Printexc.get_raw_backtrace ())
 
-let all _ = true
+(* Reads [p]'s entries that [mine] holds of for a close, one at a time. Each
+   waits for its value while it stays in [p], where [take] may read it, then,
+   with the thread's signals blocked, is read ([read_held]). A device lost in
+   the wait or the read leaves the entry in [p] for its [take] to raise, and
+   ends the reads; an exception, such as [Sys.Break] in a wait, leaves the entry
+   and the rest in [p]. *)
+let rec read_mine p mine =
+  let e = find p mine in
+  if e != no_pending then
+    match Dev.wait e.device e.value with
+    | exception Dev.Lost _ -> ()
+    | () -> if Dev.masked (fun () -> read_held p e) then read_mine p mine
 
 (* Whether [e] is of [d], or of a device of the machine whose host [d] is,
    which [d]'s close closes. *)
@@ -266,7 +343,7 @@ let closed_by d e =
 
 let read_closing d =
   if not (Dev.is_host d) then
-    List.iter (fun p -> read Give_back p (closed_by d)) (recording ())
+    List.iter (fun p -> read_mine p (closed_by d)) (recording ())
 
 let take f =
   Dev.check_held "Profile.take";
@@ -274,7 +351,7 @@ let take f =
   match
     let r = f () in
     seal p;
-    read Raise p all;
+    read_all p;
     r
   with
   | r ->

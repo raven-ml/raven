@@ -93,14 +93,17 @@ val take : (unit -> 'a) -> 'a * event list
 
 val read_closing : device -> unit
 (** [read_closing d] reads into each profile its entries of [d], and for a
-    machine's host of the machine's devices, before {!Rig.close}[ d] loses
-    them: it waits for their values and reads their events, one entry at a
-    time as [take] does, so an exception, such as [Sys.Break] in a wait,
-    leaves the rest in the profile. An entry whose device is lost meanwhile
-    stays for its [take] to raise. An entry a [take] of another domain has
-    begun to read is that [take]'s, which raises the close's [Lost]. Its
-    caller checks the close first ({!Dev.check_close}), so a refused close
-    reads nothing. *)
+    machine's host of the machine's devices, before {!Rig.close}[ d] loses them,
+    one entry at a time: it waits for the entry's value while the entry stays in
+    the profile, then reads its events, which the profile's [take] waits for
+    before it returns. An exception in a wait, such as [Sys.Break], leaves the
+    entry and the rest in the profile. An entry whose device is lost meanwhile
+    stays for its [take] to raise. An entry a [take] of another domain has begun
+    to read is that [take]'s, which raises the close's [Lost]. Its caller checks
+    the close first ({!Dev.check_close}), so a refused close reads nothing. *)
+
+val waits : unit -> int
+(** [waits ()] is {!Rig.profile_waits}[ ()]. *)
 
 val enabled : unit -> bool
 (** [enabled ()] is {!Rig.Profile.enabled}[ ()]: whether a profile is
