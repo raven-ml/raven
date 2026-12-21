@@ -2280,29 +2280,6 @@ let rec reads_lanes ?(index = true) (p : t) =
       | Do { c; _ } -> List.exists (reads_lanes ~index) (carried c))
     p.eqns
 
-let reads_params p mask =
-  let q =
-    prune p
-      ~outputs:
-        (Array.init (Array.length p.outputs - Array.length p.adds) Fun.id)
-  in
-  let read = ref false in
-  let see (type v s d) (x : (v, s, d) Nx.t) =
-    match Nx.Prim.payload q.owner x with
-    | Some (Var n) ->
-        Array.iteri (fun k m -> if m && q.params.(k) = n then read := true) mask
-    | _ -> ()
-  in
-  Array.iter
-    (function
-      | Op { op; _ } ->
-          let (Nx.Prim.Operands xs) = Nx.Prim.operands op in
-          List.iter (fun (Nx.Prim.Any x) -> see x) xs
-      | Do { c; _ } -> List.iter (fun (V x) -> see x) (operands c))
-    q.eqns;
-  Array.iter (fun (V x) -> see x) q.outputs;
-  !read
-
 let owned (p : t) (V x) =
   match Nx.Prim.payload p.owner x with Some (Var _) -> true | _ -> false
 

@@ -1098,10 +1098,6 @@ val reads_lanes : ?index:bool -> t -> bool
 (** [reads_lanes p] is [true] iff [p] or a program its constructs carry reads
     the lanes of a map, or its lane index unless [index] is [false]. *)
 
-val reads_params : t -> bool array -> bool
-(** [reads_params p mask] is [true] iff one of [p]'s arguments [k] with
-    [mask.(k)] is read by what [p]'s results need. *)
-
 type _ Effect.t +=
   | Staging : bool Effect.t
         (** Answered [true] by the jit and staged tracers ({!Trace.kind}), which
