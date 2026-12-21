@@ -864,7 +864,7 @@ let refuses_threads () =
 let watcher_cut a =
   let raised = ref "" in
   let reached =
-    Rig_support.interrupted ~from:(in_fn "Rig_remote.watch")
+    Rig_support.interrupted ~from:(in_agent "watch")
       ~landing:(Call refuse) 1 (fun () ->
         match Rig_remote.connect ~key:(as_key key) [ address a ] with
         | Ok _ -> raised := "returned"

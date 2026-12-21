@@ -74,6 +74,19 @@ let rec settled f x y =
   | r -> r
   | exception Sys.Break -> Sys.opaque_identity (settled f x y)
 
+(* A watch loop's polls lie inside its handler, which restarts it by no tail
+   call ([settled]). *)
+let rec watching (f, x) =
+  match
+    while settled (fun f x -> f x) f x do
+      ()
+    done
+  with
+  | () -> ()
+  | exception Sys.Break -> Sys.opaque_identity (watching (f, x))
+
+let watch f x = ignore (spawn watching (f, x))
+
 (* Reports to a launcher *)
 
 external report_open : int -> Unix.file_descr option
@@ -174,7 +187,7 @@ let ended report e =
 (* Fails the agent's process with [j]'s root cause once [j] fails, after it
    reports the failure on [report]; and fails [j] once a device of the process
    is lost other than by a close. Every device an agent opens is its job's. *)
-let watched report j =
+let watched (report, j) =
   match Link.wait j ~ms:1000 with
   | Link.Failed why ->
       ended report (`Failed why);
@@ -184,19 +197,6 @@ let watched report j =
   | Link.Open ->
       Option.iter (Link.fail j) (Rig.failure ());
       true
-
-(* Its loop's polls lie inside the handler, which restarts it by no tail
-   call ([settled]). *)
-let rec watching report j =
-  match
-    while settled watched report j do
-      ()
-    done
-  with
-  | () -> ()
-  | exception Sys.Break -> Sys.opaque_identity (watching report j)
-
-let watch report j = ignore (spawn (watching report) j)
 
 (* Addresses *)
 
@@ -1250,7 +1250,7 @@ let interrupted = Printexc.to_string Sys.Break
 let serve_job a h kinds job self link =
   let r =
     match
-      watch h.report job;
+      watch watched (h.report, job);
       let devices = Hashtbl.create 8 in
       Hashtbl.replace devices 0 Rig.host;
       let s =

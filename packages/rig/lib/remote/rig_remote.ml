@@ -387,7 +387,7 @@ let loss j =
    reports [j]'s failure on its report. The controller's process goes on: the
    job's hosts and proxies fault with the root cause at their next use, and
    its own devices are no job's. *)
-let watched j () =
+let watched j =
   match Link.wait j.job ~ms:1000 with
   | Link.Failed why ->
       Agent.ended j.report (`Failed why);
@@ -396,19 +396,6 @@ let watched j () =
   | Link.Open ->
       Option.iter (Link.fail j.job) (loss j);
       true
-
-(* Its loop's polls lie inside the handler, which restarts it by no tail
-   call ([Agent.settled]). *)
-let rec watching j =
-  match
-    while Agent.settled watched j () do
-      ()
-    done
-  with
-  | () -> ()
-  | exception Sys.Break -> Sys.opaque_identity (watching j)
-
-let watch j = ignore (Agent.spawn watching j)
 
 external reraise : exn -> 'a = "%reraise"
 
@@ -465,7 +452,7 @@ let start ~fn ~key ~silence ~report agents =
     | Ok ms ->
         let j = { job; machines = ms; report } in
         Atomic.set current (Some j);
-        watch j;
+        Agent.watch watched j;
         Ok j
   with
   | Error _ as e ->
