@@ -2567,7 +2567,7 @@ enum {
   NX_LA_IOTA_WORDS,
 };
 
-/* Gathers and assemblies (index.metal) */
+/* Gathers, assemblies, scatters and folds (index.metal) */
 
 #define NX_METAL_INDEX_KERNELS(X)                                             \
   X(move, NX_FAMILY_INDEX, NX_MOVE_THREADS, NX_MOVE_WORDS)                    \
@@ -2575,6 +2575,13 @@ enum {
   X(runs, NX_FAMILY_INDEX, NX_RUNS_THREADS, NX_RUNS_WORDS)                    \
   X(runs_carry, NX_FAMILY_INDEX, NX_RUNS_THREADS, NX_RUNS_WORDS)            \
   X(runs_positions, NX_FAMILY_INDEX, NX_RUNS_THREADS, NX_POSITIONS_WORDS)     \
+  X(scatter_one, NX_FAMILY_INDEX, NX_SCATTER_THREADS, NX_SCATTER_ONE_WORDS)   \
+  X(scatter_keys, NX_FAMILY_INDEX, NX_SCATTER_THREADS, NX_SCATTER_KEYS_WORDS) \
+  X(scatter_last, NX_FAMILY_INDEX, NX_SCATTER_THREADS, NX_SCATTER_LAST_WORDS) \
+  X(scatter_level_4, NX_FAMILY_INDEX, NX_SCATTER_THREADS,                     \
+    NX_SCATTER_LEVEL_WORDS)                                                   \
+  X(scatter_level_8, NX_FAMILY_INDEX, NX_SCATTER_THREADS,                     \
+    NX_SCATTER_LEVEL_WORDS)                                                   \
   X(fold_0, NX_FAMILY_INDEX, NX_FOLD_THREADS, NX_FOLD_WORDS)                  \
   X(fold_1, NX_FAMILY_INDEX, NX_FOLD_THREADS, NX_FOLD_WORDS)                  \
   X(fold_2, NX_FAMILY_INDEX, NX_FOLD_THREADS, NX_FOLD_WORDS)                  \
@@ -2598,21 +2605,24 @@ enum {
 /* The most axes a move's parameters hold. */
 enum { NX_MOVE_HOLDS = 4 };
 
-/* A move's modes: where a unit's bytes come from. A copy and a gather
-   read the source, at its position along the moved axis the destination's
-   own and [idx]'s; a fill reads none. */
-enum { NX_MOVE_COPY, NX_MOVE_GATHER, NX_MOVE_FILL };
+/* A move's modes: a copy's unit goes to its place from its place; a
+   gather's comes from [idx]'s position along the moved axis of the
+   source; a fill's reads no source; a scatter's goes to [idx]'s position
+   along the moved axis of the destination. */
+enum { NX_MOVE_COPY, NX_MOVE_GATHER, NX_MOVE_FILL, NX_MOVE_SCATTER };
 
 /* The fields of a move's [how]: the mode in its low 2 bits, then at these
    bits whether the launch's elements reach 2^32, the log2 of a unit's
    bits (0 and 2 for elements of 1 and 4 bits, 3 to 7 for units of 1 to
    16 bytes), the bit at which the destination's and the source's
    position 0 starts in its word, for units of 1 and 4 bits, whether a
-   gather's positions are 32-bit (else 64-bit), and the rank. runs and
+   gather's positions are 32-bit (else 64-bit), and the rank. A scatter's
+   kernels hold in one more bit whether their keys are 32-bit. runs and
    runs_carry hold at the unit's bits whether their rows are the first
    level's, and at the source's bit the log2 of their chunk's entries;
    runs_positions holds at the positions' bit whether it writes them as
-   32 bits. A fold holds its dtype's code in 5 bits at the dtype's bit. */
+   32 bits. A fold and a scatter that computes hold their dtype's code in 5
+   bits at the dtype's bit. */
 enum {
   NX_HOW_WIDE = 2,
   NX_HOW_UNIT = 3,
@@ -2621,6 +2631,7 @@ enum {
   NX_HOW_CHUNK = 13,
   NX_HOW_NARROW = 18,
   NX_HOW_DTYPE = 18,
+  NX_HOW_KEY32 = 23,
   NX_HOW_RANK = 24,
 };
 
@@ -2629,7 +2640,9 @@ enum {
    index (i_0, ...) lies at [dst] + Σ i_j sd_j units, and reads [src] at
    Σ i_j ss_j units, plus, for a gather, p [sa], p = [idx]'s element at
    Σ i_j si_j - [from], or writes zero bits where p lies outside [0, d),
-   [idx]'s elements of 32 or 64 bits by [how]. A fill writes, in place of
+   [idx]'s elements of 32 or 64 bits by [how]. A scatter adds p [sa] to
+   the unit's place in [dst] instead, and writes nothing where p lies
+   outside [0, d). A fill writes, in place of
    a source's unit, the bytes of the 16-byte pattern [d], [sa] (each
    little-endian) at the unit's offset from [dst] modulo 16: [dst] lies
    on an element, whose bits the pattern repeats from its first byte, or
@@ -2641,7 +2654,7 @@ enum {
    where [rank] is at most NX_MOVE_HOLDS and from [axes] otherwise, a
    constant buffer. A move too long for one launch's time runs as
    launches of its pieces, each from its own [first]. move_fill takes
-   the fills, move the copies and gathers. */
+   the fills, move the others. */
 enum {
   NX_MOVE_DST,
   NX_MOVE_SRC,
@@ -2727,6 +2740,109 @@ enum {
   NX_POSITIONS_FROM,
   NX_POSITIONS_WORDS,
 };
+
+/* Scatters
+
+   The updates' axes are a move's, their place in [dst] at position 0 along
+   the scattered axis. Where each target takes one update at most, a Set is
+   a move and scatter_one combines: the element [k] of [first] to
+   [count] - 1 of [x] into [dst]'s at its place plus p [sa], p [idx]'s
+   element at its place there, by [op] at [how]'s dtype, and nothing where p
+   lies outside [0, d).
+
+   Otherwise updates go by entries, each a row of [cols] units or elements,
+   along which the positions step 0 and [dst] by one: an update alone where
+   [cols] is 1. [dst] holds [targets] such rows, and an entry's key is its
+   row's, [targets] for one whose position drops it. scatter_keys writes
+   the keys of the entries [first] to [count] - 1, of axes that leave the
+   row's out and step [dst] by rows. The entries then sort by key, stably,
+   so a target's follow each other in C order: [keys] and [order] hold
+   each one's key and number before the sort, [n] of them.
+
+   scatter_last: the units [first] to [count] - 1, [cols] an entry, those of
+   a target's last entry moved from [src] into its row of [dst].
+
+   scatter_level_E: the elements [first] to [count] - 1, [cols] an entry,
+   combined by [op] at [how]'s dtype, held in E bytes. A target's entries
+   combine by the complete binary tree over the positions along the
+   scattered axis, of extent [m], an entry's position its number by [inner]
+   modulo [m]. The launch of [level] combines each aligned block of
+   2^(8 (level + 1)) positions: its first entry holds the block's value in
+   [vals] and in [out] the number past its last entry, from those the level
+   before left at the blocks' of 2^(8 level) positions, [in] its [out]. The
+   last of [levels] combines each target's value into [dst] and writes
+   neither. */
+enum { NX_SCATTER_ADD, NX_SCATTER_MAX, NX_SCATTER_MIN };
+
+enum {
+  NX_SCATTER_ONE_DST,
+  NX_SCATTER_ONE_X,
+  NX_SCATTER_ONE_IDX,
+  NX_SCATTER_ONE_AXES,
+  NX_SCATTER_ONE_FIRST,
+  NX_SCATTER_ONE_COUNT,
+  NX_SCATTER_ONE_HOW,
+  NX_SCATTER_ONE_D,
+  NX_SCATTER_ONE_SA,
+  NX_SCATTER_ONE_OP,
+  NX_SCATTER_ONE_HELD,
+  NX_SCATTER_ONE_WORDS = NX_SCATTER_ONE_HELD + NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS,
+};
+
+enum {
+  NX_SCATTER_KEYS_KEYS,
+  NX_SCATTER_KEYS_IDX,
+  NX_SCATTER_KEYS_AXES,
+  NX_SCATTER_KEYS_FIRST,
+  NX_SCATTER_KEYS_COUNT,
+  NX_SCATTER_KEYS_HOW,
+  NX_SCATTER_KEYS_D,
+  NX_SCATTER_KEYS_SA,
+  NX_SCATTER_KEYS_TARGETS,
+  NX_SCATTER_KEYS_HELD,
+  NX_SCATTER_KEYS_WORDS =
+      NX_SCATTER_KEYS_HELD + NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS,
+};
+
+/* The entries as scatter_last and scatter_level read them: their keys and
+   order, count, columns and [cols]' divisor, and the targets. */
+enum {
+  NX_SCATTER_LAST_DST,
+  NX_SCATTER_LAST_SRC,
+  NX_SCATTER_LAST_KEYS,
+  NX_SCATTER_LAST_ORDER,
+  NX_SCATTER_LAST_AXES,
+  NX_SCATTER_LAST_FIRST,
+  NX_SCATTER_LAST_COUNT,
+  NX_SCATTER_LAST_HOW,
+  NX_SCATTER_LAST_N,
+  NX_SCATTER_LAST_COLS,
+  NX_SCATTER_LAST_COLS_DIVISOR,
+  NX_SCATTER_LAST_TARGETS,
+  NX_SCATTER_LAST_HELD,
+  NX_SCATTER_LAST_WORDS =
+      NX_SCATTER_LAST_HELD + NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS,
+};
+
+/* scatter_level's: scatter_last's up to its targets, then its own. */
+enum {
+  NX_SCATTER_LEVEL_VALS = NX_SCATTER_LAST_HELD,
+  NX_SCATTER_LEVEL_IN,
+  NX_SCATTER_LEVEL_OUT,
+  NX_SCATTER_LEVEL_INNER,
+  NX_SCATTER_LEVEL_INNER_DIVISOR,
+  NX_SCATTER_LEVEL_M,
+  NX_SCATTER_LEVEL_M_DIVISOR,
+  NX_SCATTER_LEVEL_LEVEL,
+  NX_SCATTER_LEVEL_LEVELS,
+  NX_SCATTER_LEVEL_OP,
+  NX_SCATTER_LEVEL_HELD,
+  NX_SCATTER_LEVEL_WORDS =
+      NX_SCATTER_LEVEL_HELD + NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS,
+};
+
+/* A scatter's group, and the bits of position a level combines. */
+enum { NX_SCATTER_THREADS = 256, NX_SCATTER_LEVEL_BITS = 8 };
 
 /* Folds
 

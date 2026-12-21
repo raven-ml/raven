@@ -78,6 +78,7 @@
   contract_cases
   index_cases
   move_cases
+  tree_cases
   linalg_cases
   linalg_laws
   exact

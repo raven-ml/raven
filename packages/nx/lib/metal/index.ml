@@ -3,7 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Gathers and assemblies, planned as index.metal's moves.
+(* Gathers, assemblies, scatters and folds, planned as index.metal's launches.
 
    A move is the strides of its destination, its source and its positions along
    its axes, in elements, which [unitize] turns into units: an element's bytes
@@ -224,11 +224,17 @@ let launches b k ?per ?(shared = 0) ?(first = 0) ~at:(wf, wc) ~cost ~count words
 
 (* A move's mode: a copy; a gather of [d] positions along its axis by the
    positions at [idx], a slot and the byte of position 0, of 32 bits where
-   [narrow] and 64 otherwise; or a fill of the 16 bytes [lo], [hi]. *)
+   [narrow] and 64 otherwise; a scatter into [d] positions along its axis at the
+   64-bit positions at [idx]; or a fill of the 16 bytes [lo], [hi]. *)
 type mode =
   | Copy
   | Gather of { idx : int * int; d : int; narrow : bool }
+  | Scatter of { idx : int * int; d : int }
   | Fill of { lo : int64; hi : int64 }
+
+(* The bytes of an access at random, which shares its line with no other: random
+   lines run on the M1 Max at a third of the rate streamed ones do. *)
+let random_bytes = 3 * Plan.line
 
 (* The bytes of a gather's position. *)
 let position_bytes ~narrow = if narrow then 4 else 8
@@ -240,16 +246,23 @@ let read_bytes ~mode ~unit inner =
   match mode with
   | Fill _ -> 0
   | Gather _ when inner.ss = 0 && inner.si <> 0 -> Plan.line
-  | Copy | Gather _ ->
+  | Copy | Gather _ | Scatter _ ->
       if abs inner.ss <= 1 then unit else Int.min Plan.line (abs inner.ss * unit)
 
+(* The bytes a unit's write of the destination takes: its own, and those of an
+   access at random for a scatter's whose position changes along the innermost
+   axis. *)
+let write_bytes ~mode ~unit inner =
+  match mode with
+  | Scatter _ when inner.si <> 0 -> random_bytes
+  | Copy | Gather _ | Scatter _ | Fill _ -> unit
+
 (* The cost of [groups] groups of [per] units of a move of [u]'s units: each
-   unit's bytes written and read and a gather's positions; a line at each end of
-   each run of the innermost axis, and a gather's position a run where it
-   changes along runs, a group's share at [per / e] runs a group and two runs'
-   whole, the run a group's units may start within and the destination's ends;
-   and each thread's work. A gather's thread reads its position, then its
-   unit. *)
+   unit's bytes written and read and its positions; a line at each end of each
+   run of the innermost axis, and a position a run where it changes along runs,
+   a group's share at [per / e] runs a group and two runs' whole, the run a
+   group's units may start within and the destination's ends; and each thread's
+   work. A thread that has a position reads it, then its unit. *)
 let move_cost ~mode (u : units) per groups =
   let r = Array.length u.axes in
   let inner = if r = 0 then ax 1 ~sd:0 ~ss:0 ~si:0 else u.axes.(r - 1) in
@@ -257,7 +270,8 @@ let move_cost ~mode (u : units) per groups =
   let ends, idx =
     match mode with
     | Copy | Fill _ -> (2 * Plan.line, 0)
-    | Gather { narrow; _ } ->
+    | Gather _ | Scatter _ ->
+        let narrow = match mode with Gather g -> g.narrow | _ -> false in
         if inner.si = 0 then (3 * Plan.line, 0)
         else
           ( 2 * Plan.line,
@@ -272,12 +286,14 @@ let move_cost ~mode (u : units) per groups =
   in
   {
     Plan.bytes =
-      groups * ((per * (unit + read_bytes ~mode ~unit inner)) + idx + share);
+      groups
+      * ((per * (write_bytes ~mode ~unit inner + read_bytes ~mode ~unit inner))
+        + idx + share);
     lone = 2 * ends;
     lones = 1;
     ops = K.threads K.Move * groups * ops;
     chain =
-      (match mode with Fill _ -> 0 | Copy -> 1 | Gather _ -> 2)
+      (match mode with Fill _ -> 0 | Copy -> 1 | Gather _ | Scatter _ -> 2)
       * Plan.read_links;
   }
 
@@ -287,6 +303,7 @@ let how ~mode ~wide (u : units) ~dst ~src =
     | Copy -> K.move_copy
     | Gather { narrow; _ } ->
         K.move_gather lor (Bool.to_int narrow lsl K.how_narrow)
+    | Scatter _ -> K.move_scatter
     | Fill _ -> K.move_fill
   in
   m
@@ -296,11 +313,14 @@ let how ~mode ~wide (u : units) ~dst ~src =
   lor (src.bit lsl K.how_src_bit)
   lor (Array.length u.axes lsl K.how_rank)
 
-(* The ref of a move's axes past those its words hold: a constant's, kept for
-   the calls of the same axes. *)
-let axes_ref b ~wide axes =
+(* Sets [axes] in the words [w] from word [held], or, past those they hold, in a
+   constant kept for the calls of the same axes: its ref at the word [at]. *)
+let set_axes b w ~held ~at ~wide axes =
   let r = Array.length axes in
-  if r <= K.move_holds then []
+  if r <= K.move_holds then begin
+    put_axes w ~at:held ~wide axes;
+    []
+  end
   else
     let s = Bytes.create (8 * K.move_axis_words * r) in
     put_axes s ~at:0 ~wide axes;
@@ -309,7 +329,7 @@ let axes_ref b ~wide axes =
       Plan.constant b ~key:("move " ^ t) ~length:(String.length t) (fun () ->
           Moves.bigbytes t)
     in
-    [ { Plan.word = K.move_axes; slot = c; write = false } ]
+    [ { Plan.word = at; slot = c; write = false } ]
 
 (* A move planned: its mode, units, count of units, words and refs. *)
 type planned = {
@@ -342,22 +362,26 @@ let plan_move b ~mode ~bits ~dst ~src ?(sa = 0) axes =
         Plan.set w K.move_idx at;
         Plan.set w K.move_d d;
         [ { Plan.word = K.move_idx; slot; write = false }; dst_ref; read () ]
+    | Scatter { idx = slot, at; d } ->
+        Plan.set w K.move_idx at;
+        Plan.set w K.move_d d;
+        [ { Plan.word = K.move_idx; slot; write = false }; dst_ref; read () ]
     | Fill { lo; hi } ->
         Bytes.set_int64_le w (8 * K.move_d) lo;
         Bytes.set_int64_le w (8 * K.move_sa) hi;
         [ dst_ref ]
   in
-  if Array.length u.axes <= K.move_holds then
-    put_axes w ~at:K.move_held ~wide u.axes;
-  let refs = Array.of_list (refs @ axes_ref b ~wide u.axes) in
-  { mode; u; count; words = w; refs }
+  let axes = set_axes b w ~held:K.move_held ~at:K.move_axes ~wide u.axes in
+  { mode; u; count; words = w; refs = Array.of_list (refs @ axes) }
 
 (* Adds the launches of [m]'s units [first] to [upto] - 1, which read their
    positions from the one of [from]. *)
 let launch_move b m ~from ~first ~upto =
   Plan.set m.words K.move_from from;
   let k =
-    match m.mode with Fill _ -> K.Move_fill | Copy | Gather _ -> K.Move
+    match m.mode with
+    | Fill _ -> K.Move_fill
+    | Copy | Gather _ | Scatter _ -> K.Move
   in
   launches b k ~first
     ~at:(K.move_first, K.move_count)
@@ -420,18 +444,25 @@ let narrow_bound = Atomic.make 31
    in 64 bits. 31 but in tests. *)
 let taps_bound = Atomic.make 31
 
+(* The log2 of the units a sorted scatter's launch counts from which it divides
+   in 64 bits, and of its targets from which its keys take 64. 32 but in
+   tests. *)
+let keys_bound = Atomic.make 32
+
 let bound ?(runs = K.runs_chunk) ?(region = Plan.kept_workspace) ?(narrow = 31)
-    ?(taps = 31) () =
+    ?(taps = 31) ?(keys = 32) () =
   if runs < 1 || runs > K.runs_chunk || runs land (runs - 1) <> 0 then
     invalid_arg "Nx_metal.bound_index: runs";
   if region < 8 || region > Plan.kept_workspace then
     invalid_arg "Nx_metal.bound_index: region";
   if narrow < 1 || narrow > 31 then invalid_arg "Nx_metal.bound_index: narrow";
   if taps < 1 || taps > 31 then invalid_arg "Nx_metal.bound_index: taps";
+  if keys < 0 || keys > 32 then invalid_arg "Nx_metal.bound_index: keys";
   Atomic.set chunk_bound runs;
   Atomic.set region_bound region;
   Atomic.set narrow_bound narrow;
   Atomic.set taps_bound taps;
+  Atomic.set keys_bound keys;
   Plan.renew ()
 
 (* A runs group's work in float32 operations, an estimate: 16 entries' maxima
@@ -971,6 +1002,400 @@ let fold_cost k ~wide ~rank ~width ~narrow ~wins ~reads ~resume ~l per groups =
       + (reads * add_links ~narrow)
       + (steps * step_links k);
   }
+
+(* Scatters
+
+   Each update's place in dst at position 0 along the scattered axis steps by
+   its axes, 0 along the scattered one, and its position adds that axis's
+   stride. An entry is an update, or a row of them along the innermost axes that
+   the positions step 0 along (index.metal's Scatters). *)
+
+(* The leading axes of [axes], the entries', and the units of an entry's row. *)
+let entries_of axes =
+  let rec cut r cols =
+    if r > 0 && axes.(r - 1).si = 0 && axes.(r - 1).sd <> 0 then
+      cut (r - 1) (cols * axes.(r - 1).e)
+    else (Array.sub axes 0 r, cols)
+  in
+  cut (Array.length axes) 1
+
+let ceil_log2 n = if n <= 1 then 0 else 1 + log2 (n - 1)
+
+let set_op w at (c : Nx_kernel.combine) =
+  Plan.set w at
+    (match c with
+    | Add -> K.scatter_add
+    | Max -> K.scatter_max
+    | Min -> K.scatter_min
+    | Set -> invalid_arg "Index.set_op")
+
+(* The [how] of a scatter's launch that computes at [dt] between elements of
+   [u]'s axes. *)
+let how_at dt ~wide u ~dst ~src =
+  how ~mode:Copy ~wide u ~dst ~src lor (D.code dt lsl K.how_dtype)
+
+(* [axes] in elements of [dt], whatever they would merge into as bytes. *)
+let elements_of dt ~sa axes =
+  let bits = D.bits dt in
+  { axes = merge axes; sa; log = log2 bits; bytes = bits / 8 }
+
+(* Adds the launches that combine each update of [src] into its element by [c],
+   a thread each, where a target takes one update at most. *)
+let scatter_one b c dt ~dst ~src ~idx:(slot, at) ~d ~sa axes =
+  let u = elements_of dt ~sa axes in
+  let count = count_of u.axes in
+  let wide = is_wide count in
+  let k = K.Scatter_one in
+  let w = Plan.words k in
+  Plan.set w K.scatter_one_dst dst.at;
+  Plan.set w K.scatter_one_x src.at;
+  Plan.set w K.scatter_one_idx at;
+  Plan.set w K.scatter_one_how (how_at dt ~wide u ~dst ~src);
+  Plan.set w K.scatter_one_d d;
+  Plan.set w K.scatter_one_sa sa;
+  set_op w K.scatter_one_op c;
+  let axes =
+    set_axes b w ~held:K.scatter_one_held ~at:K.scatter_one_axes ~wide u.axes
+  in
+  let refs =
+    { Plan.word = K.scatter_one_dst; slot = dst.slot; write = true }
+    :: { Plan.word = K.scatter_one_x; slot = src.slot; write = false }
+    :: { Plan.word = K.scatter_one_idx; slot; write = false }
+    :: axes
+  in
+  (* A scatter's move, that reads dst's element first and combines. *)
+  let cost per groups =
+    let m = move_cost ~mode:(Scatter { idx = (slot, at); d }) u per groups in
+    {
+      m with
+      bytes = 2 * m.bytes;
+      ops = m.ops + (K.threads k * groups * 2 * add_ops);
+      chain = m.chain + Plan.read_links;
+    }
+  in
+  launches b k
+    ~at:(K.scatter_one_first, K.scatter_one_count)
+    ~cost ~count w (Array.of_list refs)
+
+(* A scatter's entries sorted by target: [n] of [cols] units or elements each,
+   in the axes [axes]; the [targets] rows of dst; their keys, of 4 or 8 bytes,
+   and numbers, in the workspace; whether a launch of their units divides in 64
+   bits. *)
+type entries = {
+  n : int;
+  cols : int;
+  targets : int;
+  axes : axis array;
+  key : Sort.keys;
+  keys : Sort.region;
+  order : Sort.region;
+  wide : bool;
+}
+
+let key_bytes = function Sort.Keys_32 -> 4 | Keys_64 -> 8
+let how_keys k = Bool.to_int (k = Sort.Keys_32) lsl K.how_key32
+
+(* The entries of the updates along [axes] into the [cells] units of dst,
+   sorted. *)
+let sorted b ~idx:(slot, at) ~d ~sa ~cells axes =
+  let lead, cols = entries_of axes in
+  let n = count_of lead and targets = cells / cols in
+  let bound = 1 lsl Atomic.get keys_bound in
+  let wide = n * cols >= bound in
+  let key = if targets < bound then Sort.Keys_32 else Keys_64 in
+  let lay = Sort.layout key ~payload:false ~count:n in
+  let region bytes = { Sort.slot = Plan.workspace b; at = Plan.take b bytes } in
+  let out = region lay.bytes in
+  let mark = Plan.mark b in
+  let keys = region (key_bytes key * n) in
+  let k = K.Scatter_keys in
+  let r = Array.length lead in
+  let w = Plan.words k in
+  Plan.set w K.scatter_keys_keys keys.at;
+  Plan.set w K.scatter_keys_idx at;
+  Plan.set w K.scatter_keys_how
+    ((Bool.to_int wide lsl K.how_wide) lor how_keys key lor (r lsl K.how_rank));
+  Plan.set w K.scatter_keys_d d;
+  Plan.set w K.scatter_keys_sa (sa / cols);
+  Plan.set w K.scatter_keys_targets targets;
+  let axes_refs =
+    set_axes b w ~held:K.scatter_keys_held ~at:K.scatter_keys_axes ~wide
+      (Array.map (fun a -> { a with sd = a.sd / cols }) lead)
+  in
+  let refs =
+    { Plan.word = K.scatter_keys_keys; slot = keys.slot; write = true }
+    :: { Plan.word = K.scatter_keys_idx; slot; write = false }
+    :: axes_refs
+  in
+  (* Each entry's position read, a line at each end of a run of them, and its
+     key written. *)
+  let cost per groups =
+    let step = if r = 0 then 0 else 8 * abs lead.(r - 1).si in
+    let e = if r = 0 then 1 else lead.(r - 1).e in
+    let ends = ((2 * Plan.line * per) + e - 1) / e in
+    {
+      Plan.bytes =
+        groups * ((per * (key_bytes key + Int.min Plan.line step)) + ends);
+      lone = 4 * Plan.line;
+      lones = 1;
+      ops = K.threads k * groups * (unit_ops + (r * axis_ops ~wide));
+      chain = Plan.read_links;
+    }
+  in
+  launches b k
+    ~at:(K.scatter_keys_first, K.scatter_keys_count)
+    ~cost ~count:n w (Array.of_list refs);
+  (match Sort.entries b key ~targets:(targets + 1) ~count:n ~out keys with
+  | Ok () -> ()
+  | Error _ -> raise Over_budget);
+  Plan.release b mark;
+  let part at = { out with at = out.at + at } in
+  {
+    n;
+    cols;
+    targets;
+    axes;
+    key;
+    keys = part lay.keys;
+    order = part lay.positions;
+    wide;
+  }
+
+(* The words of [e]'s entries, which scatter_last and scatter_level hold alike,
+   the axes from word [held], and their refs between [dst] and [src]. *)
+let set_entries b w e ~held ~dst ~src =
+  Plan.set w K.scatter_last_dst dst.at;
+  Plan.set w K.scatter_last_src src.at;
+  Plan.set w K.scatter_last_keys e.keys.at;
+  Plan.set w K.scatter_last_order e.order.at;
+  Plan.set w K.scatter_last_n e.n;
+  Plan.set w K.scatter_last_cols e.cols;
+  Bytes.set_int64_le w
+    (8 * K.scatter_last_cols_divisor)
+    (divisor ~wide:e.wide e.cols);
+  Plan.set w K.scatter_last_targets e.targets;
+  let axes = set_axes b w ~held ~at:K.scatter_last_axes ~wide:e.wide e.axes in
+  { Plan.word = K.scatter_last_keys; slot = e.keys.slot; write = false }
+  :: { Plan.word = K.scatter_last_order; slot = e.order.slot; write = false }
+  :: axes
+
+(* The bytes that [n] units' reads of the source take over entries' rows of
+   [cols] units along [axes]: each unit's ({!read_bytes}), and a line at each
+   end of each run of the innermost axis where a row holds several. A row's
+   first read is at random, which its entry counts, alone where a row is a
+   unit. *)
+let row_reads ~unit ~cols axes n =
+  if cols = 1 then n * unit
+  else
+    let inner = axes.(Array.length axes - 1) in
+    let ends =
+      if inner.e = cols then 0
+      else ((2 * Plan.line * n) + inner.e - 1) / inner.e
+    in
+    (n * read_bytes ~mode:Copy ~unit inner) + ends
+
+(* Adds the launches that move each target's last update into it, [u]'s units
+   from [src], a thread each. *)
+let scatter_last b ~dst ~src (u : units) e =
+  let k = K.Scatter_last in
+  let w = Plan.words k in
+  let refs = set_entries b w e ~held:K.scatter_last_held ~dst ~src in
+  Plan.set w K.scatter_last_how
+    (how ~mode:Copy ~wide:e.wide u ~dst ~src lor how_keys e.key);
+  let refs =
+    { Plan.word = K.scatter_last_dst; slot = dst.slot; write = true }
+    :: { Plan.word = K.scatter_last_src; slot = src.slot; write = false }
+    :: refs
+  in
+  let r = Array.length u.axes in
+  (* A unit's bytes read and written; for each entry, its keys and number, and a
+     read at random and a line of dst. *)
+  let cost per groups =
+    let unit = if u.bytes = 0 then 4 else u.bytes in
+    let entry = random_bytes + Plan.line + (2 * key_bytes e.key) + 8 in
+    let share = ((entry * per) + e.cols - 1) / e.cols in
+    let ops =
+      unit_ops
+      + ((r + 1) * axis_ops ~wide:e.wide)
+      + if u.bytes = 0 then atomic_ops else 0
+    in
+    {
+      Plan.bytes =
+        groups * ((per * unit) + row_reads ~unit ~cols:e.cols u.axes per + share);
+      lone = 2 * entry;
+      lones = 1;
+      ops = K.threads k * groups * ops;
+      chain = 3 * Plan.read_links;
+    }
+  in
+  launches b k
+    ~at:(K.scatter_last_first, K.scatter_last_count)
+    ~cost ~count:(e.n * e.cols) w (Array.of_list refs)
+
+(* Adds the launches that combine the updates of [src], of extent [m] along the
+   scattered axis, by [c] into their targets: one pass over the entries for each
+   {!K.scatter_level_bits} bits of position. A thread combines at most
+   2^{!K.scatter_level_bits} values in a pass. *)
+let scatter_levels b c dt ~dst ~src ~m e =
+  let width = D.bits dt / 8 in
+  let k, held =
+    if width = 8 then (K.Scatter_level_8, 8) else (K.Scatter_level_4, 4)
+  in
+  let bits = K.scatter_level_bits in
+  let levels = Int.max 1 ((ceil_log2 m + bits - 1) / bits) in
+  let lead, _ = entries_of e.axes in
+  (* The entries along the axes inside the scattered one, the only axis along
+     which dst steps 0. *)
+  let inner =
+    Array.fold_left (fun n a -> if a.sd = 0 then 1 else n * a.e) 1 lead
+  in
+  let u = { axes = e.axes; sa = 0; log = log2 (D.bits dt); bytes = width } in
+  let w = Plan.words k in
+  let entries = set_entries b w e ~held:K.scatter_level_held ~dst ~src in
+  Plan.set w K.scatter_last_how
+    (how_at dt ~wide:e.wide u ~dst ~src lor how_keys e.key);
+  let set_divided at at_div v =
+    Plan.set w at v;
+    Bytes.set_int64_le w (8 * at_div) (divisor ~wide:e.wide v)
+  in
+  set_divided K.scatter_level_inner K.scatter_level_inner_divisor inner;
+  set_divided K.scatter_level_m K.scatter_level_m_divisor m;
+  Plan.set w K.scatter_level_levels levels;
+  set_op w K.scatter_level_op c;
+  let ws = Plan.workspace b in
+  let take n = Plan.take b n in
+  let vals = if levels > 1 then take (held * e.n * e.cols) else 0 in
+  (* A pass reads the links the one before wrote, into the other's piece. *)
+  let first = if levels > 1 then take (8 * e.n) else 0 in
+  let second = if levels > 2 then take (8 * e.n) else 0 in
+  let r = Array.length e.axes in
+  let narrow = D.is D.Float dt && D.bits dt < 32 in
+  for level = 0 to levels - 1 do
+    let last = level = levels - 1 in
+    let w = Bytes.copy w in
+    Plan.set w K.scatter_level_level level;
+    let at word at write =
+      Plan.set w word at;
+      { Plan.word; slot = ws; write }
+    in
+    let written = if level land 1 = 0 then first else second
+    and read = if level land 1 = 0 then second else first in
+    let refs =
+      (if last then
+         [ { Plan.word = K.scatter_last_dst; slot = dst.slot; write = true } ]
+       else [ at K.scatter_level_out written true ])
+      @ (if level = 0 then
+           [
+             { Plan.word = K.scatter_last_src; slot = src.slot; write = false };
+           ]
+         else [ at K.scatter_level_in read false ])
+      @ (if levels > 1 then [ at K.scatter_level_vals vals (not last) ] else [])
+      @ entries
+    in
+    (* The most values a thread combines in this pass, one a block of the pass
+       before. *)
+    let block = 1 lsl (bits * level) in
+    let most = Int.min (1 lsl bits) ((m + block - 1) / block) in
+    (* The values a thread combines on average over its group, and those its
+       lane waits for, its SIMD-group's longest. Rows of a group's threads or
+       more may fill groups with threads that each start a block: [most] both.
+       Narrower ones give each entry to a thread a column, once in each
+       SIMD-group its row touches, but a launch's last block, whose entries past
+       the launch one group combines alone: its reads are [lone], its waits in
+       [chain]. *)
+    let whole = e.cols >= K.threads k in
+    let steps = if whole then most else 1 in
+    let waited = if whole then most else Int.min most (1 + (64 / e.cols)) in
+    let alone = if whole then 0 else most * e.cols in
+    let entry =
+      (2 * (key_bytes e.key + 8 + 8))
+      + (if level = 0 then random_bytes else 0)
+      + if last then 2 * Plan.line else 0
+    in
+    let reads n =
+      let values =
+        if level > 0 then n * held
+        else
+          let unit = if width = 0 then 4 else width in
+          row_reads ~unit ~cols:e.cols e.axes n
+      in
+      values + (((entry * n) + e.cols - 1) / e.cols)
+    in
+    let cost per groups =
+      let step =
+        add_ops
+        + (3 * division ~wide:e.wide)
+        + if level = 0 then r * axis_ops ~wide:e.wide else 0
+      in
+      {
+        Plan.bytes =
+          groups * ((per * 3 * Int.max width held) + reads (per * steps));
+        lone = (2 * entry) + reads alone;
+        lones = 1;
+        ops =
+          K.threads k * groups
+          * (unit_ops
+            + (5 * division ~wide:e.wide)
+            + (waited * step)
+            + if width = 0 then atomic_ops else 0);
+        chain =
+          (3 * Plan.read_links)
+          + (most * (Plan.read_links + 1 + add_links ~narrow));
+      }
+    in
+    launches b k
+      ~at:(K.scatter_last_first, K.scatter_last_count)
+      ~cost ~count:(e.n * e.cols) w (Array.of_list refs)
+  done
+
+let scatter ~gpu ~ops (c : Nx_kernel.combine) ~unique ~axis ~dst ~into idx u =
+  let ys = shape_of dst and us = shape_of u in
+  if numel ys = 0 then Ok None
+  else
+    fitting @@ fun () ->
+    let b = Plan.make ~gpu in
+    let dt = A.dtype dst in
+    let bits = D.bits dt in
+    let ds = L.strides (L.contiguous (Iarray.of_array ys)) in
+    let d = site b ops (A.Any dst) in
+    let in_place =
+      A.buffer into == A.buffer dst && L.equal (A.layout into) (A.layout dst)
+    in
+    if not in_place then begin
+      let xs = strides_of into in
+      let axis a e = ax e ~sd:(Iarray.get ds a) ~ss:xs.(a) ~si:0 in
+      move b ~mode:Copy ~bits ~dst:d ~src:(site b ops (A.Any into))
+        (Array.mapi axis ys)
+    end;
+    if numel us > 0 then begin
+      let ss = strides_of u and si = strides_of idx in
+      let axes =
+        Array.mapi
+          (fun a e ->
+            let sd = if a = axis then 0 else Iarray.get ds a in
+            ax e ~sd ~ss:ss.(a) ~si:si.(a))
+          us
+      in
+      let src = site b ops (A.Any u) and sa = Iarray.get ds axis in
+      let idx = (slot b ops idx, 8 * L.offset (A.layout idx)) in
+      let extent = ys.(axis) and m = us.(axis) in
+      match c with
+      | Set when unique || m = 1 ->
+          move b ~mode:(Scatter { idx; d = extent }) ~bits ~dst:d ~src ~sa axes
+      | Set ->
+          let u = unitize ~bits ~dst:d ~src ~sa axes in
+          let cells =
+            if u.bytes = 0 then numel ys else numel ys * (bits / 8) / u.bytes
+          in
+          scatter_last b ~dst:d ~src u
+            (sorted b ~idx ~d:extent ~sa:u.sa ~cells u.axes)
+      | (Add | Max | Min) when unique || m = 1 ->
+          scatter_one b c dt ~dst:d ~src ~idx ~d:extent ~sa axes
+      | Add | Max | Min ->
+          scatter_levels b c dt ~dst:d ~src ~m
+            (sorted b ~idx ~d:extent ~sa ~cells:(numel ys) (merge axes))
+    end;
+    Ok (Plan.finish_some ~most:16 b)
 
 (* Folds of windows apart *)
 

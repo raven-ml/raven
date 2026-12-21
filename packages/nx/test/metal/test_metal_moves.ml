@@ -3,12 +3,11 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* nx.metal's gathers, assemblies and folds, beside the laws the shared suites
-   hold: their bits against nx.cpu's through every unit a move takes and in
-   launches cut by the budget, a fold's ranges of taps, and elements narrower
-   than a byte that share a word with another array's. test_index's gather laws
-   do not run on nx.metal until it computes scatters; law_gather stands in for
-   them. *)
+(* nx.metal's gathers, assemblies, scatters and folds, beside the laws the
+   shared suites hold: their bits against nx.cpu's through every unit a move
+   takes and in launches cut by the budget, a scatter's position tree, the
+   elements it leaves and its workspace, a fold's ranges of taps, and elements
+   narrower than a byte that share a word with another array's. *)
 
 open Windtrap
 module A = Nx_array
@@ -49,28 +48,7 @@ let bounded s f =
 (* [f ()] with every launch its own part: each launch boundary, also one inside
    a range gather's levels or a fold's ranges, is a cut. *)
 let parted f = S.parted ~launches:1 ~seconds:Plan.part_budget f
-
-(* Whether [c] draws a position outside its axis. *)
-let outside c =
-  let d = (shape_of c.x).(c.axis) in
-  Array.exists (fun p -> p < 0L || p >= Int64.of_int d) (positions c.idx)
-
 let gathers = Gen.with_pp pp_gather (gather_gen ())
-
-(* A gather has nx.cpu's bits: its moved elements' and zero bits outside the
-   axis, at every dtype, through any views. *)
-let law_gather c =
-  let metal = backend () in
-  let (D.Any dt) = dtype_of c.x in
-  let call b = some (gather_on b ~axis:c.axis c.idx c.x) in
-  cover "an element of 1 or 4 bits" (D.bits dt < 8);
-  cover "a position outside the axis" (outside c);
-  cover "a long axis" (Array.exists (fun e -> e > 5) (shape_of c.x));
-  cover "no element" (total (shape_of c.idx) = 0);
-  cover "a source of a negative stride"
-    (let (A.Any x) = c.x in
-     Iarray.exists (fun s -> s < 0) (L.strides (A.layout x)));
-  agree_bits Support.cpu metal call
 
 (* The least budget, within 1 %, under which the gather [c] plans for the test
    device, by bisection of host plans: the planner's own boundary. *)
@@ -1398,18 +1376,362 @@ let test_cuts () =
     ];
   greater ~msg:"fill launches" int ~than:1 (fills ls)
 
+(* Scatters *)
+
+(* The dtypes of a float Add nx.metal computes. *)
+let add_dtypes =
+  D.
+    [
+      Any Float32;
+      Any Bfloat16;
+      Any Float16;
+      Any Float8_e4m3fn;
+      Any Float8_e5m2;
+      Any Float4_e2m1fn;
+      Any Complex64;
+    ]
+
+(* A pass combines the updates of 256 positions. *)
+let tree_covers (c : Tree_cases.case) =
+  cover "one pass" (c.m > 1 && c.m <= 256);
+  cover "two passes" (c.m > 256 && c.m <= 65536);
+  cover "three passes" (c.m > 65536);
+  cover "one target of every update" (c.m > 1 && c.d = 1)
+
+(* Three passes, by one column over a few targets and over one, and what the
+   draws reach too rarely for every run. *)
+let tree_examples =
+  let c = Tree_cases.plain_case in
+  let past = 65536 + 700 in
+  [
+    { c with m = past };
+    { c with m = past; d = 1; dt = D.Any D.Bfloat16 };
+    { c with m = past; cols = 2; rows = true; dt = D.Any D.Complex64 };
+    { c with m = 40; d = 1 };
+    { c with cols = 3 };
+    { c with m = 40; d = 0 };
+    { c with m = 40; cols = 0 };
+  ]
+
+(* nx_metal.mli's scatter: a thread combines at most 256 values a pass whatever
+   updates share a target, here every update of three passes on one of two
+   targets. *)
+let hot_cases =
+  Nx_kernel.
+    [
+      (Add, D.Any D.Int64);
+      (Add, D.Any D.Uint8);
+      (Add, D.Any D.Int4);
+      (Max, D.Any D.Float32);
+      (Min, D.Any D.Uint64);
+      (Min, D.Any D.Complex64);
+      (Set, D.Any D.Float32);
+    ]
+
+let test_hot (combine, d) =
+  let c =
+    scatter_example d combine ~ts:[| 2 |] ~axis:0 ~m:(65536 + 700) [| 1L |]
+  in
+  check_scatter c (scattered (backend ()) c)
+
+(* Scatters of updates of rank 5 and 6 whose axes nothing merges, past those a
+   launch's words hold, give nx.cpu's result: the updates and the positions are
+   read backwards from their axes' order in memory. *)
+let deep_cases =
+  Nx_kernel.
+    [
+      (Set, false, D.Any D.Int8);
+      (Add, true, D.Any D.Float32);
+      (Add, false, D.Any D.Int32);
+      (Max, false, D.Any D.Int64);
+    ]
+
+let test_deep (combine, unique, d) =
+  let metal = backend () in
+  let rs = Random.State.make [| 5 |] in
+  List.iter
+    (fun (us, axis) ->
+      let r = Array.length us and m = us.(axis) in
+      let ts = along us axis (m + 2) in
+      let v = { (plain r) with perm = Array.init r (fun a -> r - 1 - a) } in
+      (* Position [j] of the axis goes to [m - j], or to one of two targets. The
+         axis is the made array's [r - 1 - axis]. *)
+      let k = ref (-1) in
+      let below = total (Array.sub us 0 axis) in
+      let place () =
+        incr k;
+        let j = !k / below mod m in
+        Int64.of_int (if unique then m - j else j mod 2)
+      in
+      let c =
+        {
+          combine;
+          saxis = axis;
+          into = operand d ts (plain r) (fun _ -> element d rs);
+          sidx = int64s us v place;
+          updates = operand d us v (fun _ -> element d rs);
+          sviews = [];
+        }
+      in
+      let (), ls =
+        Plan.traced (fun () -> check_scatter c (scattered metal ~unique c))
+      in
+      let ranks =
+        List.filter_map
+          (fun (t : Plan.traced) ->
+            let at =
+              match t.kernel with
+              | K.Scatter_one -> Some K.scatter_one_how
+              | Scatter_keys -> Some K.scatter_keys_how
+              | Scatter_last | Scatter_level_4 | Scatter_level_8 ->
+                  Some K.scatter_last_how
+              | _ -> None
+            in
+            let rank w =
+              (Int64.to_int (Bytes.get_int64_le t.words (8 * w)) lsr K.how_rank)
+              land 255
+            in
+            Option.map rank at)
+          ls
+      in
+      greater ~msg:"scatter launches" int ~than:0 (List.length ranks);
+      List.iter (greater ~msg:"axes" int ~than:K.move_holds) ranks)
+    [ ([| 2; 3; 2; 3; 2 |], 1); ([| 2; 2; 3; 2; 2; 3 |], 2) ]
+
+(* plan.mli's budget, planned on the host: a launch's traffic at the rate the
+   estimate gives its GPU's cores fits {!Plan.budget}. Every update of 256 rows
+   goes to one target of each of [cols] columns, so the threads of the first
+   row's entries combine 256 values each and the others none, and a launch over
+   the whole first row reads every value: 173 ms of them at 2^23 columns of
+   adjacent float32 values, and 693 ms at 2^20 whose values lie a line apart. *)
+let test_wide_rows (cols, step) =
+  let m = 256 in
+  let strided strides shape = L.v ~strides:(Iarray.of_list strides) shape in
+  let us = Iarray.of_list [ m; cols ] in
+  let one n = A.create Rig.host D.Float32 (Iarray.of_list [ 1; n ]) in
+  let into = one cols and dst = one cols in
+  (* The rows share their memory, which no plan reads. *)
+  let u =
+    A.v D.Float32 (strided [ 0; step ] us) (A.buffer (one (cols * step)))
+  in
+  let zero = A.create Rig.host D.Int64 (Iarray.of_list [ 1; 1 ]) in
+  let idx = A.v D.Int64 (strided [ 0; 0 ] us) (A.buffer zero) in
+  match
+    Nx_metal.Index.scatter ~gpu:S.declared
+      ~ops:[| A.Any dst; A.Any into; A.Any idx; A.Any u |]
+      Add ~unique:false ~axis:0 ~dst ~into idx u
+  with
+  | Error r -> failf "the scatter answered %a" Nx_array_support.pp_answer r
+  | Ok None -> fail "the scatter planned nothing"
+  | Ok (Some p) ->
+      let launches =
+        List.filter
+          (fun (l : Plan.launch) -> l.kernel = K.Scatter_level_4)
+          (Array.to_list (Plan.unroll p.runs))
+      in
+      let bytes = if step = 1 then 4 else Plan.line in
+      let rate = Plan.core_share *. Float.of_int Plan.fewest_cores in
+      let row = ref 0 in
+      List.iter
+        (fun (l : Plan.launch) ->
+          let word i = Int64.to_int (Bytes.get_int64_le l.words (8 * i)) in
+          let first = word K.scatter_last_first in
+          let threads =
+            Int.min cols (word K.scatter_last_count) - Int.min cols first
+          in
+          row := !row + threads;
+          at_most ~msg:"a launch's seconds of reads" float_exact
+            ~than:Plan.budget
+            (Float.of_int (threads * m * bytes) /. rate))
+        launches;
+      equal ~msg:"the first row's threads" int cols !row
+
+(* The bits of a scatter's result do not depend on the widths its launches
+   divide in and its keys take, which [keys] moves. *)
+let law_widths (c, keys) =
+  let (D.Any dt as d) = dtype_of c.into in
+  let metal = backend () in
+  if c.combine <> Nx_kernel.Set && not (metal.arith d) then assume false;
+  let units = total (shape_of c.updates) in
+  cover "an update" (units > 0);
+  cover "Set" (c.combine = Nx_kernel.Set);
+  cover "8-byte values" (c.combine <> Nx_kernel.Set && D.bits dt = 64);
+  let want = elements (scattered metal c) in
+  Nx_metal.bound_index ~keys ();
+  let got =
+    Fun.protect
+      ~finally:(fun () -> Nx_metal.bound_index ())
+      (fun () -> elements (scattered metal c))
+  in
+  equal (array string) want got
+
+(* Elements of [d] whose bits arithmetic changes: NaNs, signalling ones among
+   them, subnormals and zeros of both signs; every code of 8 bits or fewer. *)
+let fragile (D.Any dt) =
+  let bytes n v =
+    String.init n (fun i -> Char.chr ((v lsr (8 * i)) land 255))
+  in
+  let singles =
+    [
+      0x7F800001;
+      0xFFA00001;
+      0x7FC01234;
+      0xFFFFFFFF;
+      1;
+      0x80000001;
+      0x7FFFFF;
+      0x807FFFFF;
+      0x80000000;
+      0;
+      0x7F800000;
+      0x3F800000;
+    ]
+  in
+  match dt with
+  | D.Float32 -> List.map (bytes 4) singles
+  | D.Complex64 ->
+      List.map2 (fun a b -> bytes 4 a ^ bytes 4 b) singles (List.rev singles)
+  | D.Bfloat16 -> List.map (fun v -> bytes 2 (v lsr 16)) singles @ [ bytes 2 1 ]
+  | D.Float16 ->
+      List.map (bytes 2)
+        [ 0x7C01; 0xFD01; 0x7E12; 0xFFFF; 1; 0x8001; 0x3FF; 0x83FF; 0x8000; 0 ]
+  | _ -> List.init (1 lsl D.bits dt) (bytes 1)
+
+(* Nx_kernel: where no update lands, the result is into's element, its bits
+   unchanged, for each combine, [~unique] or not, in place or not. Each update
+   but the last is dropped, and the last lands past the fragile elements. *)
+let test_kept d =
+  let metal = backend () in
+  let es = Array.of_list (fragile d) in
+  let n = Array.length es in
+  let into = operand d [| n + 1 |] (plain 1) (fun i -> es.(i mod n)) in
+  let updates = operand d [| 3 |] (plain 1) (fun _ -> es.(n - 1)) in
+  let ps = Int64.[| -1L; of_int (n + 1); of_int n |] in
+  let sidx = int64s [| 3 |] (plain 1) (positions_of ps) in
+  List.iter
+    (fun (combine, unique, in_place) ->
+      let c = { combine; saxis = 0; into; sidx; updates; sviews = [] } in
+      let got = elements (scattered metal ~unique ~in_place c) in
+      equal
+        ~msg:
+          (Printf.sprintf "%s%s%s" (combine_name combine)
+             (if unique then ", unique" else "")
+             (if in_place then ", in place" else ""))
+        (array string) es (Array.sub got 0 n))
+    (List.concat_map
+       (fun c ->
+         List.concat_map
+           (fun u -> [ (c, u, false); (c, u, true) ])
+           [ false; true ])
+       Nx_kernel.[ Set; Add; Max; Min ])
+
+(* Scatters into int4 elements 1 to 6 of a buffer of 8, in place: the elements
+   around them, in the words the destination shares, keep their bits. *)
+let test_scatter_shared () =
+  let metal = backend () in
+  let module Kn = (val metal.kernels) in
+  let ints dt xs = Support.on metal (A.of_array dt [| Array.length xs |] xs) in
+  let run msg combine ~unique ps us want =
+    let whole = A.buffer (ints D.Int4 (Array.init 8 (fun i -> i - 4))) in
+    let was = bytes_of whole 4 in
+    let dst = int4s whole ~first:1 6 in
+    let idx = ints D.Int64 ps and u = ints D.Int4 us in
+    equal ~msg answer A.Done
+      (Kn.scatter combine ~unique ~axis:0 ~dst ~into:dst idx u);
+    equal ~msg (array int) want (A.to_array (Support.host dst));
+    let now = bytes_of whole 4 in
+    equal ~msg int (was.(0) land 0xF) (now.(0) land 0xF);
+    equal ~msg int (was.(3) lsr 4) (now.(3) lsr 4)
+  in
+  let twice = [| 5L; 0L; 5L |] and once = [| 5L; 0L; -1L |] in
+  let us = [| 3; -2; 4 |] in
+  run "Set" Set ~unique:false twice us [| -2; -2; -1; 0; 1; 4 |];
+  run "Set, unique" Set ~unique:true once us [| -2; -2; -1; 0; 1; 3 |];
+  run "Add" Add ~unique:false twice us [| -5; -2; -1; 0; 1; -7 |];
+  run "Add, unique" Add ~unique:true once us [| -5; -2; -1; 0; 1; 5 |]
+
+(* nx_metal.mli: a float32 Add of [n] updates on one target, all within a few
+   binades of the least normal number, is within [γ(h) (|x| + Σ|ui|)] of the
+   exact sum, [h = min n (⌈log2 m⌉ + 1)], and [(1 + γ(h)) (2n + 1) 2^-126] more
+   for the flushes. float64 sums these values exactly. *)
+let law_flushed (n, seed) =
+  let rs = Random.State.make [| seed |] in
+  let v () =
+    round32
+      (Float.ldexp
+         (Random.State.float rs 2. -. 1.)
+         (-128 + Random.State.int rs 5))
+  in
+  let x = v () and us = Array.init n (fun _ -> v ()) in
+  let sum = Array.fold_left ( +. ) x us in
+  cover "a subnormal update"
+    (Array.exists (fun u -> u <> 0. && Float.abs u < 0x1p-126) us);
+  cover "a subnormal sum" (sum <> 0. && Float.abs sum < 0x1p-126);
+  let array xs = A.Any (A.of_array D.Float32 [| Array.length xs |] xs) in
+  let c =
+    {
+      combine = Add;
+      saxis = 0;
+      into = array [| x |];
+      sidx = int64s [| n |] (plain 1) (fun () -> 0L);
+      updates = array us;
+      sviews = [];
+    }
+  in
+  let got = get32 (elements (scattered (backend ()) c)).(0) 0 in
+  let rec log2 b = if 1 lsl b >= n then b else log2 (b + 1) in
+  let h = Float.of_int (Int.min n (log2 0 + 1)) *. 0x1p-24 in
+  let g = h /. (1. -. h) in
+  let mag = Array.fold_left (fun a u -> a +. Float.abs u) (Float.abs x) us in
+  at_most ~msg:"the error" float_exact
+    ~than:((g *. mag) +. ((1. +. g) *. Float.of_int ((2 * n) + 1) *. 0x1p-126))
+    (Float.abs (got -. sum))
+
+(* nx_metal.mli's workspace: a scatter without [~unique] of [n] entries of
+   [cols] updates, over three passes. *)
+let test_scatter_memory () =
+  let metal = backend () in
+  let module Kn = (val metal.kernels) in
+  let make d s = A.create metal.device d (Iarray.of_array s) in
+  let n = 1 lsl 20 and d = 1000 in
+  let held (type a s) (dt : (a, s) D.t) combine cols =
+    let into = make dt [| d; cols |] and dst = make dt [| d; cols |] in
+    let u = make dt [| n; cols |] in
+    let col =
+      Support.on metal
+        (A.of_array D.Int64 [| n; 1 |]
+           (Array.init n (fun j -> Int64.of_int (j * 7 mod d))))
+    in
+    let idx =
+      Option.get (A.move (M.Broadcast (Iarray.of_array [| n; cols |])) col)
+    in
+    let value = Int.max 4 (D.bits dt / 8) in
+    let entry = if combine = Nx_kernel.Set then 28 else 28 + (value * cols) in
+    Kernels_cases.loop_held metal
+      ~bound:(Rig.allocation metal.device ((entry * n) + 65536))
+      (fun () ->
+        equal answer A.Done
+          (Kn.scatter combine ~unique:false ~axis:0 ~dst ~into idx u);
+        Rig.Buffer.wait (A.buffer dst) Read_write)
+  in
+  held D.Float32 Set 1;
+  held D.Float32 Add 1;
+  held D.Uint8 Max 4;
+  held D.Int64 Add 2
+
 (* Budgets down to a group's *)
 
 (* A call of one family's launches, over [g] groups of its units: a gather of
    [dt] elements, an assembly of int8 elements without a fill or with a fill of
-   as many, a range gather's positions of [dt] or its runs, 4 a group, and a
-   fold of a window of [taps] taps. *)
+   as many, a range gather's positions of [dt] or its runs, 4 a group, a scatter
+   of [dt] updates, and a fold of a window of [taps] taps. *)
 type family =
   | Gathered of D.any
   | Copied
   | Filled
   | Positioned of D.any
   | Ran
+  | Scattered of Nx_kernel.combine * bool * D.any
   | Folded of int
 
 type wave = { family : family; g : int; wseed : int }
@@ -1421,6 +1743,9 @@ let pp_wave ppf c =
     | Filled -> "a fill"
     | Positioned (D.Any dt) -> "positions of " ^ D.name dt
     | Ran -> "runs"
+    | Scattered (combine, unique, D.Any dt) ->
+        Printf.sprintf "a scatter %s of %s%s" (combine_name combine) (D.name dt)
+          (if unique then ", unique" else "")
     | Folded taps -> Printf.sprintf "a fold of %d taps" taps
   in
   Format.fprintf ppf "%s over %d groups (seed %d)" (name c.family) c.g c.wseed
@@ -1437,6 +1762,16 @@ let wave_gen =
     let+ taps = int_range 1 40 in
     Folded taps
   in
+  let scattered =
+    let+ dt = dt
+    and+ unique = bool
+    and+ combine =
+      of_list
+        ~pp:(fun ppf c -> Format.pp_print_string ppf (combine_name c))
+        Nx_kernel.[ Set; Add; Max; Min ]
+    in
+    Scattered (combine, unique, dt)
+  in
   let+ family =
     one_of
       [
@@ -1445,6 +1780,7 @@ let wave_gen =
         constant Filled;
         map (fun d -> Positioned d) dt;
         constant Ran;
+        scattered;
         folded;
       ]
   and+ g =
@@ -1498,6 +1834,24 @@ let wave_on (b : Support.backend) c =
         ~finally:(fun () -> Nx_metal.bound_index ())
         (fun () ->
           ranges_on b (ranges (D.Any D.Float32) ~k:(units group_runs) ~size:24))
+  | Scattered (combine, unique, dt) ->
+      let m = units K.scatter_threads in
+      let d = if unique then m else 50 in
+      let at j = if unique then m - 1 - j else Random.State.int rs d in
+      let c =
+        {
+          combine;
+          saxis = 0;
+          into = operand dt [| d |] (plain 1) (fun _ -> element dt rs);
+          sidx =
+            A.Any
+              (A.of_array D.Int64 [| m |]
+                 (Array.init m (fun j -> Int64.of_int (at j))));
+          updates = operand dt [| m |] (plain 1) (fun _ -> element dt rs);
+          sviews = [];
+        }
+      in
+      [| scattered b ~unique c |]
   | Folded taps -> (
       let n = units (K.threads K.Fold_2) in
       let f =
@@ -1542,7 +1896,19 @@ let test_resident () =
           let most = Plan.granted gpu t.kernel [||] / K.threads t.kernel in
           at_most ~msg:(K.name t.kernel) int ~than:most t.resident)
         launches)
-    [ Gathered f32; Copied; Filled; Positioned f32; Ran; Folded 5 ]
+    [
+      Gathered f32;
+      Copied;
+      Filled;
+      Positioned f32;
+      Ran;
+      Scattered (Set, true, f32);
+      Scattered (Add, true, f32);
+      Scattered (Set, false, f32);
+      Scattered (Add, false, f32);
+      Scattered (Add, false, D.Any D.Int64);
+      Folded 5;
+    ]
 
 (* Declines *)
 
@@ -1569,7 +1935,12 @@ let test_declines () =
            x);
       equal answer A.Declined
         (Kn.assemble ~fill:0. ~dst:(dst ())
-           (Iarray.of_list [ (region, piece) ])))
+           (Iarray.of_list [ (region, piece) ]));
+      List.iter
+        (fun (combine, unique) ->
+          equal answer A.Declined
+            (Kn.scatter combine ~unique ~axis:0 ~dst:(dst ()) ~into:x idx x))
+        Nx_kernel.[ (Set, true); (Set, false); (Add, true); (Add, false) ])
 
 let () =
   exit
@@ -1577,7 +1948,6 @@ let () =
        [
          group "gathers"
            [
-             prop "a gather has nx.cpu's bits" gathers law_gather;
              prop
                ~examples:[ (cut_example, 1.) ]
                "a gather cut into launches has nx.cpu's bits" cut_gathers
@@ -1636,6 +2006,41 @@ let () =
                (Gen.with_pp pp_chunked chunked_gen) (fun c ->
                  parted (fun () -> law_chunks c));
              test "a source position past 2^32 reads zero bits" test_far_start;
+           ];
+         group "scatters"
+           [
+             prop ~examples:tree_examples
+               "a float Add is x + S, S the position tree's sum of the updates"
+               (Tree_cases.cases add_dtypes) (fun c ->
+                 Tree_cases.law ~covers:tree_covers (backend ()) c);
+             prop "a float32 Add that flushes is within its bound"
+               (Gen.pair (Gen.int_range 1 300) Gen.int)
+               law_flushed;
+             cases "every update on one target combines in order"
+               ~id:(fun (c, D.Any dt) -> combine_name c ^ " of " ^ D.name dt)
+               hot_cases test_hot;
+             prop "64-bit divisions and keys give the same bits"
+               (Gen.pair scatters (Gen.int_range 0 6))
+               law_widths;
+             cases "a target of no update keeps its bits"
+               ~id:(fun (D.Any dt) -> D.name dt)
+               add_dtypes test_kept;
+             cases "updates of rank 5 and 6 give nx.cpu's result"
+               ~id:(fun (c, unique, D.Any dt) ->
+                 Printf.sprintf "%s of %s%s" (combine_name c) (D.name dt)
+                   (if unique then ", unique" else ""))
+               deep_cases test_deep;
+             cases "a launch over rows that combine at once fits the budget"
+               ~id:(fun (cols, step) ->
+                 Printf.sprintf "%d columns, a step of %d" cols step)
+               [ (1 lsl 23, 1); (1 lsl 20, 32) ]
+               test_wide_rows;
+             test
+               "a scatter into int4 elements keeps the elements beside them in \
+                their words"
+               test_scatter_shared;
+             test "scatters in a loop hold one scatter's workspace"
+               test_scatter_memory;
            ];
          group "folds"
            [

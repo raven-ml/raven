@@ -3,8 +3,9 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* Gathers and assemblies: moves of units, a thread a unit, each copied,
-   gathered or filled with a pattern.
+/* Gathers, assemblies, scatters and folds. The first two are moves of
+   units, a thread a unit, each copied, gathered, scattered or filled with
+   a pattern.
 
    A move's thread finds its unit's coordinates along the move's axes from
    its index, by the host's 32-bit divisors below 2^32 units a launch and
@@ -23,8 +24,7 @@
    elements, and reads of bytes another array holds in it, see their own
    bits. */
 
-#include "device.h"
-#include "values.h"
+#include "fold.h"
 
 /* The places along a move's axes of a unit: its destination's and its
    source's, in units, and its position's, in elements. */
@@ -133,9 +133,37 @@ static inline void fill_unit(device uchar *dst, long d, uint unit, uint bit,
   }
 }
 
-/* A move's thread for unit [k]: a fill's where [FILL], a copy's or a
-   gather's otherwise. A fill is a kernel of its own, so that no copy or
-   gather carries its branch. */
+/* Stores the unit [s] of [src], or zero bits where [zero], as unit [d] of
+   [dst], the unit and both ends' bits by [how]. An element of 1 or 4 bits
+   counts its positions from the bit of position 0 in its end's word; a
+   piece's region may step back from its first element. */
+static inline void copy_unit(device uchar *dst, device const uchar *src,
+                             long d, long s, ulong how, bool zero) {
+  const uint unit = field(how, NX_HOW_UNIT, 5);
+  switch (unit) {
+  case 0:
+  case 2: {
+    const uint bits = 1u << unit;
+    uint v = 0;
+    if (!zero) {
+      const long bit = long(field(how, NX_HOW_SRC_BIT, 5)) + long(bits) * s;
+      v = uint(src[bit >> 3] >> uint(bit & 7)) & ((1u << bits) - 1);
+    }
+    const long bit = long(field(how, NX_HOW_DST_BIT, 5)) + long(bits) * d;
+    store_bits(dst + 4 * (bit >> 5), u64(bit & 31), bits, v);
+    return;
+  }
+  case 3: move_unit<uchar>(dst, src, d, s, zero); return;
+  case 4: move_unit<ushort>(dst, src, d, s, zero); return;
+  case 5: move_unit<uint>(dst, src, d, s, zero); return;
+  case 6: move_unit<uint2>(dst, src, d, s, zero); return;
+  default: move_unit<uint4>(dst, src, d, s, zero); return;
+  }
+}
+
+/* A move's thread for unit [k]: a fill's where [FILL], a copy's, a
+   gather's or a scatter's otherwise. A fill is a kernel of its own, so
+   that none of those carries its branch. */
 template <bool FILL>
 static inline void move_of(constant move_words &w, ulong k) {
   const ulong how = w.how;
@@ -152,7 +180,12 @@ static inline void move_of(constant move_words &w, ulong k) {
   }
 
   bool zero = false;
-  if (field(how, 0, 2) == NX_MOVE_GATHER) {
+  const uint mode = field(how, 0, 2);
+  if (mode == NX_MOVE_SCATTER) {
+    const long q = w.idx[p.idx];
+    if (q < 0 || q >= w.d) return;
+    p.dst += q * w.sa;
+  } else if (mode == NX_MOVE_GATHER) {
     const long i = p.idx - w.from;
     const long q = field(how, NX_HOW_NARROW, 1) != 0
                        ? long(((device const int *)w.idx)[i])
@@ -161,29 +194,7 @@ static inline void move_of(constant move_words &w, ulong k) {
     p.src += zero ? 0 : q * w.sa;
   }
 
-  const uint unit = field(how, NX_HOW_UNIT, 5);
-  switch (unit) {
-  case 0:
-  case 2: {
-    /* An element of 1 or 4 bits: positions count elements from the bit
-       of their position 0 in its word. */
-    const uint bits = 1u << unit;
-    uint v = 0;
-    if (!zero) {
-      const long bit = long(field(how, NX_HOW_SRC_BIT, 5)) + long(bits) * p.src;
-      v = uint(w.src[bit >> 3] >> uint(bit & 7)) & ((1u << bits) - 1);
-    }
-    /* A piece's region may step back from its first element. */
-    const long bit = long(field(how, NX_HOW_DST_BIT, 5)) + long(bits) * p.dst;
-    store_bits(w.dst + 4 * (bit >> 5), u64(bit & 31), bits, v);
-    return;
-  }
-  case 3: move_unit<uchar>(w.dst, w.src, p.dst, p.src, zero); return;
-  case 4: move_unit<ushort>(w.dst, w.src, p.dst, p.src, zero); return;
-  case 5: move_unit<uint>(w.dst, w.src, p.dst, p.src, zero); return;
-  case 6: move_unit<uint2>(w.dst, w.src, p.dst, p.src, zero); return;
-  default: move_unit<uint4>(w.dst, w.src, p.dst, p.src, zero); return;
-  }
+  copy_unit(w.dst, w.src, p.dst, p.src, how, zero);
 }
 
 NX_KERNEL(NX_MOVE_THREADS)
@@ -382,9 +393,331 @@ void runs_positions(constant positions_words &w [[buffer(0)]],
   else ((device long *)w.dst)[at] = q;
 }
 
+/* Scatters */
+
+struct one_words {
+  device uchar *dst;
+  device const uchar *x;
+  device const long *idx;
+  constant long *axes;
+  ulong first;
+  ulong count;
+  ulong how;
+  long d;
+  long sa;
+  ulong op;
+  long held[NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS];
+};
+
+NX_FIELD(one_words, dst, NX_SCATTER_ONE_DST);
+NX_FIELD(one_words, x, NX_SCATTER_ONE_X);
+NX_FIELD(one_words, idx, NX_SCATTER_ONE_IDX);
+NX_FIELD(one_words, axes, NX_SCATTER_ONE_AXES);
+NX_FIELD(one_words, first, NX_SCATTER_ONE_FIRST);
+NX_FIELD(one_words, count, NX_SCATTER_ONE_COUNT);
+NX_FIELD(one_words, how, NX_SCATTER_ONE_HOW);
+NX_FIELD(one_words, d, NX_SCATTER_ONE_D);
+NX_FIELD(one_words, sa, NX_SCATTER_ONE_SA);
+NX_FIELD(one_words, op, NX_SCATTER_ONE_OP);
+NX_FIELD(one_words, held, NX_SCATTER_ONE_HELD);
+NX_SIZE(one_words, NX_SCATTER_ONE_WORDS);
+
+struct keys_words {
+  device uchar *keys;
+  device const long *idx;
+  constant long *axes;
+  ulong first;
+  ulong count;
+  ulong how;
+  long d;
+  long sa;
+  ulong targets;
+  long held[NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS];
+};
+
+NX_FIELD(keys_words, keys, NX_SCATTER_KEYS_KEYS);
+NX_FIELD(keys_words, idx, NX_SCATTER_KEYS_IDX);
+NX_FIELD(keys_words, axes, NX_SCATTER_KEYS_AXES);
+NX_FIELD(keys_words, first, NX_SCATTER_KEYS_FIRST);
+NX_FIELD(keys_words, count, NX_SCATTER_KEYS_COUNT);
+NX_FIELD(keys_words, how, NX_SCATTER_KEYS_HOW);
+NX_FIELD(keys_words, d, NX_SCATTER_KEYS_D);
+NX_FIELD(keys_words, sa, NX_SCATTER_KEYS_SA);
+NX_FIELD(keys_words, targets, NX_SCATTER_KEYS_TARGETS);
+NX_FIELD(keys_words, held, NX_SCATTER_KEYS_HELD);
+NX_SIZE(keys_words, NX_SCATTER_KEYS_WORDS);
+
+struct last_words {
+  device uchar *dst;
+  device const uchar *src;
+  device const uchar *keys;
+  device const ulong *order;
+  constant long *axes;
+  ulong first;
+  ulong count;
+  ulong how;
+  ulong n;
+  ulong cols;
+  ulong cols_div;
+  ulong targets;
+  long held[NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS];
+};
+
+NX_FIELD(last_words, dst, NX_SCATTER_LAST_DST);
+NX_FIELD(last_words, src, NX_SCATTER_LAST_SRC);
+NX_FIELD(last_words, keys, NX_SCATTER_LAST_KEYS);
+NX_FIELD(last_words, order, NX_SCATTER_LAST_ORDER);
+NX_FIELD(last_words, axes, NX_SCATTER_LAST_AXES);
+NX_FIELD(last_words, first, NX_SCATTER_LAST_FIRST);
+NX_FIELD(last_words, count, NX_SCATTER_LAST_COUNT);
+NX_FIELD(last_words, how, NX_SCATTER_LAST_HOW);
+NX_FIELD(last_words, n, NX_SCATTER_LAST_N);
+NX_FIELD(last_words, cols, NX_SCATTER_LAST_COLS);
+NX_FIELD(last_words, cols_div, NX_SCATTER_LAST_COLS_DIVISOR);
+NX_FIELD(last_words, targets, NX_SCATTER_LAST_TARGETS);
+NX_FIELD(last_words, held, NX_SCATTER_LAST_HELD);
+NX_SIZE(last_words, NX_SCATTER_LAST_WORDS);
+
+struct level_words {
+  device uchar *dst;
+  device const uchar *src;
+  device const uchar *keys;
+  device const ulong *order;
+  constant long *axes;
+  ulong first;
+  ulong count;
+  ulong how;
+  ulong n;
+  ulong cols;
+  ulong cols_div;
+  ulong targets;
+  device uchar *vals;
+  device const ulong *in;
+  device ulong *out;
+  ulong inner;
+  ulong inner_div;
+  ulong m;
+  ulong m_div;
+  ulong level;
+  ulong levels;
+  ulong op;
+  long held[NX_MOVE_AXIS_WORDS * NX_MOVE_HOLDS];
+};
+
+NX_FIELD(level_words, dst, NX_SCATTER_LAST_DST);
+NX_FIELD(level_words, src, NX_SCATTER_LAST_SRC);
+NX_FIELD(level_words, keys, NX_SCATTER_LAST_KEYS);
+NX_FIELD(level_words, order, NX_SCATTER_LAST_ORDER);
+NX_FIELD(level_words, axes, NX_SCATTER_LAST_AXES);
+NX_FIELD(level_words, first, NX_SCATTER_LAST_FIRST);
+NX_FIELD(level_words, count, NX_SCATTER_LAST_COUNT);
+NX_FIELD(level_words, how, NX_SCATTER_LAST_HOW);
+NX_FIELD(level_words, n, NX_SCATTER_LAST_N);
+NX_FIELD(level_words, cols, NX_SCATTER_LAST_COLS);
+NX_FIELD(level_words, cols_div, NX_SCATTER_LAST_COLS_DIVISOR);
+NX_FIELD(level_words, targets, NX_SCATTER_LAST_TARGETS);
+NX_FIELD(level_words, vals, NX_SCATTER_LEVEL_VALS);
+NX_FIELD(level_words, in, NX_SCATTER_LEVEL_IN);
+NX_FIELD(level_words, out, NX_SCATTER_LEVEL_OUT);
+NX_FIELD(level_words, inner, NX_SCATTER_LEVEL_INNER);
+NX_FIELD(level_words, inner_div, NX_SCATTER_LEVEL_INNER_DIVISOR);
+NX_FIELD(level_words, m, NX_SCATTER_LEVEL_M);
+NX_FIELD(level_words, m_div, NX_SCATTER_LEVEL_M_DIVISOR);
+NX_FIELD(level_words, level, NX_SCATTER_LEVEL_LEVEL);
+NX_FIELD(level_words, levels, NX_SCATTER_LEVEL_LEVELS);
+NX_FIELD(level_words, op, NX_SCATTER_LEVEL_OP);
+NX_FIELD(level_words, held, NX_SCATTER_LEVEL_HELD);
+NX_SIZE(level_words, NX_SCATTER_LEVEL_WORDS);
+
+/* The type [dt]'s elements combine at (Prog's compute types): a narrow
+   float's float32, a narrow integer's and a boolean's 32 bits. */
+static inline int compute_of(int dt) {
+  if (dt == NX_COMPLEX64) return NX_LOOP_C64;
+  if (dt == NX_INT64) return NX_LOOP_I64;
+  if (dt == NX_UINT64) return NX_LOOP_U64;
+  if (float_dt(dt)) return NX_LOOP_F32;
+  return signed_dt(dt) ? NX_LOOP_I32 : NX_LOOP_U32;
+}
+
+/* The element of [dt] at position [p] of [b], position 0 at bit [bit], as
+   its compute type holds it. */
+static inline ulong term_at(device const uchar *b, long p, uint bit, int dt) {
+  const long at = long(bit) + long(bits_of(dt)) * p;
+  const ulong h = read(b + (at >> 3), 0, uint(at & 7), dt).lo;
+  if (float_dt(dt) && dt != NX_FLOAT32)
+    return as_type<uint>(narrow_value(dt, uint(h)));
+  return bool_dt(dt) ? ulong(h != 0) : h;
+}
+
+/* [a] by [b] at [dt]'s compute type, a word where [w]. */
+static inline ulong combined(bool w, ulong op, int dt, ulong a, ulong b) {
+  const int k = op == NX_SCATTER_ADD   ? NX_OP2_ADD
+                : op == NX_SCATTER_MAX ? NX_OP2_MAXIMUM
+                                       : NX_OP2_MINIMUM;
+  return arith(w, compute_of(dt), k, held_of(a, 0), held_of(b, 0)).lo;
+}
+
+/* Combines [v] into element [p] of [dst]: the element first, a narrow
+   float rounded once. */
+static inline void combine_into(bool w, device uchar *dst, long p, ulong how,
+                                ulong op, ulong v) {
+  const int dt = int(field(how, NX_HOW_DTYPE, 5));
+  const uint bit = field(how, NX_HOW_DST_BIT, 5);
+  v = combined(w, op, dt, term_at(dst, p, bit, dt), v);
+  v = float_dt(dt) && dt != NX_FLOAT32
+          ? narrow_code(dt, as_type<float>(uint(v)))
+          : of_raw(dt, v);
+  write(dst, ulong(p), bit, dt, held_of(v, 0));
+}
+
+NX_KERNEL(NX_SCATTER_THREADS)
+void scatter_one(constant one_words &w [[buffer(0)]],
+                 uint g [[threadgroup_position_in_grid]],
+                 uint t [[thread_index_in_threadgroup]]) {
+  const ulong k = w.first + nx_thread(g, t, NX_SCATTER_THREADS);
+  if (k >= w.count) return;
+  const ulong how = w.how;
+  const int rank = int(field(how, NX_HOW_RANK, 8));
+  constant long *axes = rank <= NX_MOVE_HOLDS ? w.held : w.axes;
+  const places p = places_of(axes, rank, k, field(how, NX_HOW_WIDE, 1) != 0);
+  const long q = w.idx[p.idx];
+  if (q < 0 || q >= w.d) return;
+  const ulong v = term_at(w.x, p.src, field(how, NX_HOW_SRC_BIT, 5),
+                          int(field(how, NX_HOW_DTYPE, 5)));
+  combine_into(false, w.dst, p.dst + q * w.sa, how, w.op, v);
+}
+
+/* Entry [i]'s key, of 32 or 64 bits by [how]. */
+static inline ulong key_at(device const uchar *keys, ulong i, ulong how) {
+  return field(how, NX_HOW_KEY32, 1) != 0 ? ((device const uint *)keys)[i]
+                                          : ((device const ulong *)keys)[i];
+}
+
+/* [n] / [d], by [d]'s divisor [m] for launches [wide] or not. */
+static inline ulong ratio(ulong n, ulong d, ulong m, bool wide) {
+  return wide ? nx_divide(n, d, m) : ulong(divide(uint(n), m));
+}
+
+NX_KERNEL(NX_SCATTER_THREADS)
+void scatter_keys(constant keys_words &w [[buffer(0)]],
+                  uint g [[threadgroup_position_in_grid]],
+                  uint t [[thread_index_in_threadgroup]]) {
+  const ulong i = w.first + nx_thread(g, t, NX_SCATTER_THREADS);
+  if (i >= w.count) return;
+  const ulong how = w.how;
+  const int rank = int(field(how, NX_HOW_RANK, 8));
+  constant long *axes = rank <= NX_MOVE_HOLDS ? w.held : w.axes;
+  const places p = places_of(axes, rank, i, field(how, NX_HOW_WIDE, 1) != 0);
+  const long q = w.idx[p.idx];
+  const ulong key = q < 0 || q >= w.d ? w.targets : ulong(p.dst + q * w.sa);
+  if (field(how, NX_HOW_KEY32, 1) != 0) ((device uint *)w.keys)[i] = uint(key);
+  else ((device ulong *)w.keys)[i] = key;
+}
+
+NX_KERNEL(NX_SCATTER_THREADS)
+void scatter_last(constant last_words &w [[buffer(0)]],
+                  uint g [[threadgroup_position_in_grid]],
+                  uint t [[thread_index_in_threadgroup]]) {
+  const ulong k = w.first + nx_thread(g, t, NX_SCATTER_THREADS);
+  if (k >= w.count) return;
+  const ulong how = w.how;
+  const bool wide = field(how, NX_HOW_WIDE, 1) != 0;
+  const ulong i = ratio(k, w.cols, w.cols_div, wide), c = k - i * w.cols;
+  const ulong key = key_at(w.keys, i, how);
+  if (key == w.targets) return;
+  if (i + 1 < w.n && key_at(w.keys, i + 1, how) == key) return;
+  const int rank = int(field(how, NX_HOW_RANK, 8));
+  constant long *axes = rank <= NX_MOVE_HOLDS ? w.held : w.axes;
+  const places p = places_of(axes, rank, w.order[i] * w.cols + c, wide);
+  copy_unit(w.dst, w.src, long(key * w.cols + c), p.src, how, false);
+}
+
+/* The position along the scattered axis of the sorted entry [i]. */
+static inline ulong along(constant level_words &w, ulong i, bool wide) {
+  const ulong q = ratio(w.order[i], w.inner, w.inner_div, wide);
+  return q - ratio(q, w.m, w.m_div, wide) * w.m;
+}
+
+/* The values of a level's subtrees wait in a stack with the height at
+   which each joins the one before it, the bits of their positions' xor:
+   the next value first joins those of lesser heights. Heights fall along
+   the stack and take NX_SCATTER_LEVEL_BITS values in a level, so it holds
+   one value more. */
+#define NX_SCATTER_DEPTH (NX_SCATTER_LEVEL_BITS + 1)
+
+/* scatter_level's thread for element [k], values held in [S]. An entry
+   whose block of 2^NX_SCATTER_LEVEL_BITS children starts before it has no
+   work; the first of a block combines its children, one a step: the loop
+   ends at the block's end, after 2^NX_SCATTER_LEVEL_BITS steps at most,
+   whatever the target's updates. */
+template <typename S>
+static inline void level_of(constant level_words &w, ulong k) {
+  const ulong how = w.how;
+  const bool wide = field(how, NX_HOW_WIDE, 1) != 0, word = sizeof(S) == 4;
+  const ulong i = ratio(k, w.cols, w.cols_div, wide), c = k - i * w.cols;
+  const ulong key = key_at(w.keys, i, how);
+  if (key == w.targets) return;
+  const uint sh = NX_SCATTER_LEVEL_BITS * uint(w.level + 1);
+  const ulong j = along(w, i, wide), block = j >> sh;
+  if (i > 0 && key_at(w.keys, i - 1, how) == key &&
+      along(w, i - 1, wide) >> sh == block)
+    return;
+
+  const int dt = int(field(how, NX_HOW_DTYPE, 5));
+  const int rank = int(field(how, NX_HOW_RANK, 8));
+  constant long *axes = rank <= NX_MOVE_HOLDS ? w.held : w.axes;
+  device S *vals = (device S *)w.vals;
+  S v[NX_SCATTER_DEPTH];
+  uint height[NX_SCATTER_DEPTH];
+  int n = 0;
+  ulong h = i, before = j;
+  for (uint s = 0; s < 1u << NX_SCATTER_LEVEL_BITS; s++) {
+    if (h >= w.n || key_at(w.keys, h, how) != key) break;
+    const ulong at = along(w, h, wide);
+    if (at >> sh != block) break;
+    S x;
+    ulong next = h + 1;
+    if (w.level == 0) {
+      const places p = places_of(axes, rank, w.order[h] * w.cols + c, wide);
+      x = S(term_at(w.src, p.src, field(how, NX_HOW_SRC_BIT, 5), dt));
+    } else {
+      x = vals[h * w.cols + c];
+      next = w.in[h];
+    }
+    const uint up = 64 - uint(metal::clz(before ^ at));
+    for (; n >= 2 && height[n - 1] < up; n--)
+      v[n - 2] = S(combined(word, w.op, dt, v[n - 2], v[n - 1]));
+    height[n] = up;
+    v[n++] = x;
+    before = at;
+    h = next;
+  }
+  for (; n >= 2; n--)
+    v[n - 2] = S(combined(word, w.op, dt, v[n - 2], v[n - 1]));
+
+  if (w.level + 1 == w.levels)
+    combine_into(word, w.dst, long(key * w.cols + c), how, w.op, v[0]);
+  else {
+    vals[k] = v[0];
+    if (c == 0) w.out[i] = h;
+  }
+}
+
+#define NX_SCATTER_LEVEL(E, S)                                                 \
+  NX_KERNEL(NX_SCATTER_THREADS)                                                \
+  void scatter_level_##E(constant level_words &w [[buffer(0)]],                \
+                         uint g [[threadgroup_position_in_grid]],              \
+                         uint t [[thread_index_in_threadgroup]]) {             \
+    const ulong k = w.first + nx_thread(g, t, NX_SCATTER_THREADS);             \
+    if (k < w.count) level_of<S>(w, k);                                        \
+  }
+
+NX_SCATTER_LEVEL(4, uint)
+NX_SCATTER_LEVEL(8, ulong)
+
 /* Folds */
 
-struct fold_words {
+struct taps_words {
   device uchar *dst;
   device const uchar *x;
   constant long *axes;
@@ -397,17 +730,17 @@ struct fold_words {
   long seek;
 };
 
-NX_FIELD(fold_words, dst, NX_FOLD_DST);
-NX_FIELD(fold_words, x, NX_FOLD_X);
-NX_FIELD(fold_words, axes, NX_FOLD_AXES);
-NX_FIELD(fold_words, first, NX_FOLD_FIRST);
-NX_FIELD(fold_words, count, NX_FOLD_COUNT);
-NX_FIELD(fold_words, how, NX_FOLD_HOW);
-NX_FIELD(fold_words, t0, NX_FOLD_T0);
-NX_FIELD(fold_words, t1, NX_FOLD_T1);
-NX_FIELD(fold_words, windows, NX_FOLD_WINDOWS);
-NX_FIELD(fold_words, seek, NX_FOLD_SEEK);
-NX_SIZE(fold_words, NX_FOLD_WORDS);
+NX_FIELD(taps_words, dst, NX_FOLD_DST);
+NX_FIELD(taps_words, x, NX_FOLD_X);
+NX_FIELD(taps_words, axes, NX_FOLD_AXES);
+NX_FIELD(taps_words, first, NX_FOLD_FIRST);
+NX_FIELD(taps_words, count, NX_FOLD_COUNT);
+NX_FIELD(taps_words, how, NX_FOLD_HOW);
+NX_FIELD(taps_words, t0, NX_FOLD_T0);
+NX_FIELD(taps_words, t1, NX_FOLD_T1);
+NX_FIELD(taps_words, windows, NX_FOLD_WINDOWS);
+NX_FIELD(taps_words, seek, NX_FOLD_SEEK);
+NX_SIZE(taps_words, NX_FOLD_WORDS);
 
 /* The quotient of [v] >= 0 by word [at] of the axis record [a], whose
    divisor is word [div]. */
@@ -508,7 +841,7 @@ static inline void put(thread T *v, int k, T e) {
    its positions, taps and tap numbers in [T]: int below 2^31, which the
    host checks, long otherwise. */
 template <int W, typename T>
-static inline void fold_of(constant fold_words &w, ulong k) {
+static inline void fold_of(constant taps_words &w, ulong k) {
   const ulong how = w.how;
   /* 32-bit instances compile no 64-bit division. */
   const bool wide = sizeof(T) == 8 && field(how, NX_HOW_WIDE, 1) != 0;
@@ -647,7 +980,7 @@ static inline void fold_of(constant fold_words &w, ulong k) {
 
 #define NX_FOLD_KERNEL(name, W, T)                                             \
   NX_KERNEL(NX_FOLD_THREADS)                                                   \
-  void name(constant fold_words &w [[buffer(0)]],                              \
+  void name(constant taps_words &w [[buffer(0)]],                              \
             uint g [[threadgroup_position_in_grid]],                           \
             uint t [[thread_index_in_threadgroup]]) {                          \
     const ulong k = w.first + nx_thread(g, t, NX_FOLD_THREADS);                \

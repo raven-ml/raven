@@ -156,6 +156,7 @@
    %{dep:kernel/test_kernels.exe}
    %{dep:kernel/test_contract.exe}
    %{dep:kernel/test_reduce.exe}
+   %{dep:kernel/test_index.exe}
    %{dep:kernel/test_ranges.exe}
    %{dep:kernel/test_fold.exe}
    %{dep:kernel/test_assemble.exe}

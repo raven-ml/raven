@@ -744,7 +744,7 @@ let at_extreme (D.Any dt as d) e =
 
 (* The regimes of an extreme scatter's targets that an order can get wrong, each
    over a target that some update reaches. *)
-let extreme_covers c =
+let extreme_covers (b : Support.backend) c =
   let (D.Any dt as d) = dtype_of c.into in
   let reached =
     List.filter
@@ -776,7 +776,8 @@ let extreme_covers c =
     | _ -> false
   in
   cover "complex64" (D.name dt = "complex64");
-  cover "complex128" (D.name dt = "complex128");
+  if b.arith (D.Any D.Complex128) then
+    cover "complex128" (D.name dt = "complex128");
   cover "booleans" (D.is D.Boolean dt);
   cover "a tie of real parts, imaginary parts apart"
     (D.is D.Complex dt && any tie);
@@ -799,7 +800,7 @@ let extreme_covers c =
    number with a NaN part is a NaN (nx_kernel.mli's reductions), so any such
    result stands for one. *)
 let law_extreme (b : Support.backend) c =
-  extreme_covers c;
+  extreme_covers b c;
   let d = dtype_of c.into in
   check_elements
     (fun w e ->
@@ -947,6 +948,39 @@ let law_in_place (b : Support.backend) c =
     (elements (scattered b c))
     (elements (scattered b ~in_place:true c))
 
+(* Every combine at every dtype it takes. *)
+let combines =
+  List.concat_map
+    (fun d ->
+      List.filter_map
+        (fun c ->
+          if c = Nx_kernel.Add && not (takes_add d) then None else Some (c, d))
+        Nx_kernel.[ Set; Add; Max; Min ])
+    all_dtypes
+
+(* nx_kernel.mli's S: a library answers a scatter of no element as it answers
+   one of the same combine and dtypes, and a declined call writes nothing. *)
+let law_declines (b : Support.backend) (combine, d) =
+  let module K = (val b.kernels) in
+  let want =
+    if combine = Nx_kernel.Set || b.arith d then A.Done else A.Declined
+  in
+  let rs = Random.State.make [| 7 |] in
+  let one s = operand d s (plain 1) (fun _ -> element d rs) in
+  List.iter
+    (fun n ->
+      let (A.Any into) = one [| n |] in
+      let into = Support.on b into in
+      let u = Support.on b (A.expect (A.dtype into) (one [| n |])) in
+      let idx = Support.on b (zeros64 [| n |]) in
+      let dst = Support.on b (A.copy (Support.host into)) in
+      let before = elements (A.Any dst) in
+      let got = K.scatter combine ~unique:false ~axis:0 ~dst ~into idx u in
+      equal ~msg:(Printf.sprintf "the answer at %d elements" n) answer want got;
+      if want = A.Declined then
+        equal ~msg:"dst's elements" (array string) before (elements (A.Any dst)))
+    [ 0; 3 ]
+
 let scatter_misfits =
   Gen.with_pp (pp_misfit "scatter")
     (let open Gen in
@@ -1048,6 +1082,13 @@ let laws (d : Support.declared) =
     let b = backend () in
     b.around (fun () -> f b)
   in
+  (* A scatter that combines values of a dtype the library states it computes
+     nothing on is no case of the law. *)
+  let combined f (c : scatter_case) =
+    if c.combine <> Nx_kernel.Set && not ((backend ()).arith (dtype_of c.into))
+    then assume false;
+    run f c
+  in
   let f32 = D.Float32 in
   group d.label
     [
@@ -1097,11 +1138,11 @@ let laws (d : Support.declared) =
           prop ~examples:bound_examples
             "Add of floats is within γ(n + 1) (|x| + Σ|ui|) of the exact sum, \
              into's bits where none lands"
-            finite_adds (run law_add_bound);
+            finite_adds (combined law_add_bound);
           prop
             "Add of floats gives the same result on every run, a NaN's sign \
              and payload aside"
-            float_adds (run law_add_again);
+            float_adds (combined law_add_again);
           cases "Add sums from the target, with no +0 before it" ~id:fst
             [
               ( "-0 and -0 updates give -0",
@@ -1133,12 +1174,17 @@ let laws (d : Support.declared) =
           prop ~examples:extreme_examples
             "Max and Min are Prog.Maximum and Minimum of x, u1, …, un, a NaN \
              where one is"
-            extremes (run law_extreme);
+            extremes (combined law_extreme);
           prop
             "under ~unique, one update per target gives the result without it"
-            unique_scatters (run law_unique);
+            unique_scatters (combined law_unique);
           prop "into its own into gives the fresh result" scatters
-            (run law_in_place);
+            (combined law_in_place);
+          cases
+            ~id:(fun (c, D.Any dt) -> combine_name c ^ " at " ^ D.name dt)
+            "declines exactly the combines of dtypes it computes nothing on, \
+             of no element too, before any write"
+            combines (run law_declines);
           prop
             "a call Shape.scatter does not fit is not Done and writes nothing \
              outside dst"
@@ -1150,7 +1196,8 @@ let laws (d : Support.declared) =
               let b = backend () in
               b.around (fun () -> equal answer A.Overlapping (call b)));
           prop "over a box of the axes off its axis is that box of the whole"
-            scatter_boxes (run law_scatter_box);
+            scatter_boxes (fun (c, box) ->
+              combined (fun b c -> law_scatter_box b (c, box)) c);
         ];
     ]
 
@@ -1203,5 +1250,9 @@ let () =
        (List.map laws
           (Support.declare Support.cpu
           :: List.filter_map Fun.id
-               [ Support.declared_cuda; Support.declared_amd ])
+               [
+                 Support.declared_cuda;
+                 Support.declared_amd;
+                 Support.declared_metal;
+               ])
        @ nv))

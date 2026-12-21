@@ -1878,15 +1878,28 @@ let fold p ~dst x =
           ~read:(Iarray.of_array read) (fun dv ->
             Index.fold ~gpu:dv.gpu ~ops:(Array.append written read) p ~dst x)
 
-(* Families not yet computed here
-
-   Each declines every call, which the contract admits of any call, before it
-   reads an array, once its destinations are C-contiguous, as
-   Nx_kernel.check_dst checks. *)
-
-let scatter _ ~unique:_ ~axis:_ ~dst ~into:_ _ _ =
+(* A Set moves its updates, whatever their dtype; Metal combines no float64 or
+   complex128 value. nx asks what a scatter answers by one of no element, so the
+   dtype alone decides. *)
+let scatter (c : Nx_kernel.combine) ~unique ~axis ~dst ~into idx u =
   Nx_kernel.check_dst "nx.metal scatter" "dst" dst;
-  A.Declined
+  let want =
+    Nx_kernel.Shape.scatter ~axis (shape_of into) (shape_of idx) (shape_of u)
+  in
+  if c = Add && not (Nx_kernel.Prog.accepts2 (Binary Add) (A.dtype u)) then
+    A.Wrong_dtype
+  else if not (fit want (shape_of dst)) then A.Shape_mismatch
+  else
+    match (c, D.Any (A.dtype dst)) with
+    | (Add | Max | Min), D.Any (D.Float64 | D.Complex128) -> A.Declined
+    | (Set | Add | Max | Min), _ ->
+        let written = [| A.Any dst |] in
+        let read = [| A.Any into; A.Any idx; A.Any u |] in
+        run (A.device dst) ~written:(Iarray.of_array written)
+          ~read:(Iarray.of_array read) (fun dv ->
+            Index.scatter ~gpu:dv.gpu
+              ~ops:(Array.append written read)
+              c ~unique ~axis ~dst ~into idx u)
 
 (* Matrix routines *)
 

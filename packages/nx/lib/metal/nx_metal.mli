@@ -48,7 +48,7 @@
     call of another family, about 45 ms and 5 ms; and a call whose pipelines are
     made, 0.3 ms. A map's direct forms of 32 bits, of a narrow float or of bytes
     have functions of their own, so that a map that takes none of them runs none
-    of their code: they hold 0.44 MB of the metallib's 7.9 MB. The matrix
+    of their code: they hold 0.44 MB of the metallib's 8.0 MB. The matrix
     routines' own [float32] tiles hold 0.24 MB of it, in two sets of 0.12 MB:
     the negated tiles, which a routine's negated product alone takes, and the
     tiles that read a routine's options, which only a product takes that fills
@@ -971,7 +971,7 @@
     A sort that copies [x] first takes [count * n * e] bytes more. A call whose
     workspace passes 64 MiB takes a buffer of its own. *)
 
-(** {1:metal_index Gathers, assemblies and folds}
+(** {1:metal_index Gathers, scatters, assemblies and folds}
 
     [gather], [gather_ranges] and [assemble] move elements bit for bit, at every
     dtype, from operands of any layout into C-contiguous destinations. Each
@@ -1012,6 +1012,44 @@
     first piece that is [dst]'s own elements in place moves nothing. A fill
     around a box of [r] axes is so up to [2 r] launches, and a call of more than
     8 launches takes a submission of its own.
+
+    [scatter] computes [Set] at every dtype, and [Add], [Max] and [Min] at every
+    dtype {!Nx_kernel.S.scatter} takes them at but [float64] and [complex128],
+    which it declines. It first moves [into] into [dst], unless they are one
+    array, then writes only the elements an update lands on, so every other one
+    keeps [into]'s bits, a signalling NaN's and a subnormal's included.
+
+    With [~unique], or updates of extent 1 along the axis, a launch moves each
+    update to its target for [Set], in units as [assemble] does, and combines
+    each into its element for the others, a thread an update. Otherwise the call
+    sorts the updates by target. An {e entry} is one update, or the row of them
+    along the innermost axes that [idx] steps 0 along, as where whole rows
+    scatter: a launch writes each entry's target as its key, a radix sort orders
+    the keys, stably, and a launch moves each target's last entry for [Set]. The
+    others combine each target's entries in [⌈⌈log₂ m⌉ / 8⌉] passes, at least
+    one, for updates of extent [m] along the axis. A pass combines, for each 256
+    consecutive blocks of the positions the pass before combined, the values of
+    those blocks: a thread combines at most 256 values in a pass, however many
+    updates share a target, and the launches and their estimates depend on the
+    operands' shapes and layouts alone.
+
+    A float [Add] so gives [x + S] at a target [x] of [n >= 1] updates, [S]
+    their sum by the complete binary tree over the positions along the axis: at
+    each node the sum of its lower half's updates plus the upper half's, or the
+    one that has updates. It has the same bits whatever the launches, [~unique]
+    and the layouts. Narrow floats are summed in [float32] and rounded once. A
+    value passes through at most [h = min n (⌈log₂ m⌉ + 1)] additions, so the
+    result, before that rounding, is within [γ(h) (|x| + Σ|uᵢ|)] of the exact
+    sum ({!Nx_kernel.section-bounds}), and at [float32], [bfloat16] and each
+    part of [complex64] within [(1 + γ(h)) (2n + 1) 2{^-126}] more for what
+    {b Subnormal numbers} flushes. Integer sums wrap, and [Max] and [Min] are
+    {!Nx_kernel.Prog.Maximum} and [Minimum], exact on subnormal numbers.
+
+    A scatter that sorts takes workspace, for fewer than [2{^32}] entries and
+    rows of [dst]: at most 28 bytes an entry, 4 more an update for [Add], [Max]
+    and [Min], 8 at 64-bit dtypes, and 64 KiB. Past [2{^32}] rows of [dst], an
+    entry takes 8 more. A call of more than 16 launches takes a submission of
+    its own.
 
     [fold] computes at every dtype {!Nx_kernel.Prog.Add} takes but [float64] and
     [complex128], which it declines. A thread an element of [dst] finds the taps
@@ -1345,19 +1383,28 @@ val bound_fft_wide : int -> unit
     span of a step's rows, a halved line's [8192] floats at most. *)
 
 val bound_index :
-  ?runs:int -> ?region:int -> ?narrow:int -> ?taps:int -> unit -> unit
-(** [bound_index ~runs ~region ~narrow ~taps ()] makes a range gather's runs
-    take levels of [runs] runs (defaults to 4096), a power of two at most 4096,
-    so that tests reach two and three levels with few runs; its positions take
-    at most [region] bytes at a time (defaults to 64 MiB), at least 8, so that
-    tests reach several chunks with few positions; and they take 64 bits where
-    the source axis has [2{^narrow}] elements or more (defaults to 31), from 1
-    to 31, so that tests reach 64-bit positions with small arrays; and a fold
-    divides in 64 bits where a padded position or a step reaches [2{^taps}]
+  ?runs:int ->
+  ?region:int ->
+  ?narrow:int ->
+  ?taps:int ->
+  ?keys:int ->
+  unit ->
+  unit
+(** [bound_index ~runs ~region ~narrow ~taps ~keys ()] makes a range gather's
+    runs take levels of [runs] runs (defaults to 4096), a power of two at most
+    4096, so that tests reach two and three levels with few runs; its positions
+    take at most [region] bytes at a time (defaults to 64 MiB), at least 8, so
+    that tests reach several chunks with few positions; and they take 64 bits
+    where the source axis has [2{^narrow}] elements or more (defaults to 31),
+    from 1 to 31, so that tests reach 64-bit positions with small arrays; and a
+    fold divides in 64 bits where a padded position or a step reaches [2{^taps}]
     (defaults to 31), from 1 to 31, and holds its indices, positions and taps in
     64 bits where one reaches [2{^(taps - 1)}], so that tests reach both with
-    small arrays. A bound left out takes its default. It applies to calls
-    planned after it returns.
+    small arrays; and a scatter that sorts its updates divides in 64 bits where
+    they have [2{^keys}] units or more, and takes 64-bit keys from as many
+    targets (defaults to 32), from 0 to 32, so that tests reach both with small
+    arrays. A bound left out takes its default. It applies to calls planned
+    after it returns.
 
     Raises [Invalid_argument] if a bound is outside its range. *)
 
