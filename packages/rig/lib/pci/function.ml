@@ -151,7 +151,7 @@ let rec give_out f =
    not yet given back whole, so that a take finds a parked one of its bus. *)
 let lenders = Atomic.make []
 
-let unlist f = update lenders (List.filter (fun (_, f') -> f' != f))
+let drop_lender f = update lenders (List.filter (fun (_, f') -> f' != f))
 
 (* Whether [f] lends memory that another function may still write: a
    mapping is out, or a function that unmapped it is not released and quiet
@@ -230,7 +230,7 @@ let unpark f =
   if Atomic.compare_and_set f.parked true false then
     match Lock.protect f.passing (fun () -> give_take f) with
     | (_ : bool) ->
-        unlist f;
+        drop_lender f;
         give_memory f
     | exception e ->
         let bt = Printexc.get_raw_backtrace () in
@@ -363,7 +363,7 @@ let give_back f =
     Atomic.set f.given true;
     (* A last [settle] that ran before [parked] was set left the take to
        this. *)
-    if lent then settle_parked f else unlist f
+    if lent then settle_parked f else drop_lender f
   end
 
 (* Gives [f] back under [giving], which the caller took, giving it back
@@ -416,15 +416,30 @@ let leave f =
   Rig_edge_primitive.unhold ();
   if s = 3 then give f
 
-let enter f fn =
+(* [k ()] as a use, or [otherwise ()] once the release's bit is set. Both
+   closures are made before the count, the handler is installed as [start]
+   returns, and it leaves first on both exits. [used] allocates nothing of its
+   own after the count, so an exception lands before the count or inside [k] or
+   [otherwise]. *)
+let used f ~otherwise k =
   if not (start f) then begin
     leave f;
-    Fail.err_released fn f.bus
+    otherwise ()
   end
+  else
+    match k () with
+    | r ->
+        leave f;
+        r
+    | exception e ->
+        leave f;
+        reraise e
 
-(* As [enter], refused with [false] rather than raising, so that a caller
-   whose next step installs its handler leaves nothing between the count
-   and it. *)
+(* [used], refused with [Invalid_argument] naming the call [fn]. *)
+let enter f fn k = used f ~otherwise:(fun () -> Fail.err_released fn f.bus) k
+
+(* A count alone, for a caller whose next step installs its handler: [false],
+   counting nothing, once the release's bit is set. *)
 let use f =
   if start f then true
   else begin
@@ -554,7 +569,7 @@ let lend f =
    a function given back already. *)
 let lend_refused f =
   settle_parked f;
-  if Atomic.get f.given && not (Atomic.get f.parked) then unlist f
+  if Atomic.get f.given && not (Atomic.get f.parked) then drop_lender f
 
 type writer = writers
 
@@ -718,20 +733,10 @@ let failed_at_bound f =
   match Machine.failed f.machine with
   | Some _ as why -> why
   | None ->
-      if not (start f) then begin
-        leave f;
-        None
-      end
-      else
-        match f.fn.config 0 2 = absent with
-        | left ->
-            leave f;
-            if left then
-              Some (strf "%s left the bus: its vendor ID reads 0xffff" f.bus)
-            else None
-        | exception e ->
-            leave f;
-            reraise e
+      let otherwise () = false in
+      if used f ~otherwise (fun () -> f.fn.config 0 2 = absent) then
+        Some (strf "%s left the bus: its vendor ID reads 0xffff" f.bus)
+      else None
 
 let wait f ~us what cond =
   if us < 0 then invalid_argf "Function.wait: %d us is negative" us;
@@ -838,14 +843,7 @@ let alloc_dma_entered ~contiguous ?va f n =
   dma
 
 let alloc_dma ?(contiguous = false) ?va f n =
-  enter f "alloc_dma";
-  match alloc_dma_entered ~contiguous ?va f n with
-  | r ->
-      leave f;
-      r
-  | exception e ->
-      leave f;
-      reraise e
+  enter f "alloc_dma" (fun () -> alloc_dma_entered ~contiguous ?va f n)
 
 (* A free and an unpin are uses, so that no give-back runs while they give
    memory back. One refused, once a release has begun, leaves the memory to
@@ -859,14 +857,11 @@ let alloc_dma ?(contiguous = false) ?va f n =
    there, for [give_memory]. *)
 let free_dma f w =
   unlist f f.dmas "free_dma" w;
-  if use f then
-    match f.fn.free_dma w with
-    | () -> leave f
-    | exception e ->
-        leave f;
-        reraise e
-  else if passes f then
-    Lock.protect f.passing (fun () -> if passes f then f.fn.free_dma w)
+  let otherwise () =
+    if passes f then
+      Lock.protect f.passing (fun () -> if passes f then f.fn.free_dma w)
+  in
+  used f ~otherwise (fun () -> f.fn.free_dma w)
 
 let pin_entered f a n =
   on_page f "pin" a;
@@ -886,25 +881,14 @@ let pin_entered f a n =
   | Ok None | Error _ -> ());
   runs
 
-let pin f a n =
-  enter f "pin";
-  match pin_entered f a n with
-  | r ->
-      leave f;
-      r
-  | exception e ->
-      leave f;
-      reraise e
+let pin f a n = enter f "pin" (fun () -> pin_entered f a n)
 
 let unpin f a n =
   Lock.protect f.lock (fun () ->
       if not (Tables.Range.mem f.pins (a, n)) then
         invalid_argf "Function.unpin: 0x%x is not pinned for %s" a f.bus;
       Tables.Range.remove f.pins (a, n));
-  if use f then
-    match f.fn.unpin a n with
-    | () -> leave f
-    | exception e ->
-        leave f;
-        reraise e
-  else if Atomic.get f.kept && Atomic.get f.quiet then f.fn.unpin a n
+  let otherwise () =
+    if Atomic.get f.kept && Atomic.get f.quiet then f.fn.unpin a n
+  in
+  used f ~otherwise (fun () -> f.fn.unpin a n)
