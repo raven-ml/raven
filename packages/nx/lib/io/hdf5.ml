@@ -2,9 +2,9 @@
   Copyright (c) 2026 The Raven authors. All rights reserved.
   SPDX-License-Identifier: ISC
 
-  HDF5, read-only, after the HDF Group's File Format Specification 3.0
-  (FMT3): superblocks 0 and 1, version-1 object headers, groups stored as
-  symbol tables, and datasets of version-3 layout.
+  Reading HDF5, after the HDF Group's File Format Specification 3.0 (FMT3):
+  superblocks 0 and 1, object headers of versions 1 and 2, groups stored as
+  symbol tables or link messages, and datasets of version-3 layout.
 
   A load walks the groups from the root in path order, reads each object header
   it reaches once, and keeps each dataset's header messages, from a file or a
@@ -233,9 +233,8 @@ let messages r ~v2 ~crt s i last what =
    of 8 bytes. *)
 let prefix_bytes = 4 + 2 + 16 + 4 + 8
 
-(* The messages of the object header at [at], version 1 or 2, in order,
-   its continuation blocks' included, or [None] where a partial file lacks
-   some of them. *)
+(* The messages of the object header at [at], version 1 or 2, in order, its
+   continuation blocks' included. *)
 let header r at =
   let what = Printf.sprintf "the object header at byte %d" at in
   let length = Partial.length r.file in
@@ -349,9 +348,8 @@ let valid n =
   if n = "" || n = "." || String.contains n '/' then
     Fail.malformedf "a link named %S" n
 
-(* The links of the group whose symbol table message is [m], or [None]
-   where a partial file lacks some. A tree that comes back to a node, or
-   reaches one twice, is refused. *)
+(* The links of the group whose symbol table message is [m]. A tree that comes
+   back to a node, or reaches one twice, is refused. *)
 let symbols r m =
   let f = r.form in
   need m.data 0 (2 * f.offsets) "a symbol table message";
@@ -438,7 +436,7 @@ let link f path s =
   | k -> Fail.malformedf "%s: a link of type %d" at k
 
 (* What an object is, from its header's messages: a group and its links, a
-   dataset, or another object; [None] where a partial file lacks some. *)
+   dataset, or another object. *)
 type kind = Group of (string * target) list | Dataset | Other
 
 let classify r path messages =
@@ -779,6 +777,11 @@ let dataspace f s =
   Storage.check_shape shape;
   shape
 
+(* The shape of the array of elements [e] at [shape], the datatype's axes
+   last. *)
+let whole_shape (e : element) shape =
+  Array.append shape (Array.of_list e.trailing)
+
 (* Plans *)
 
 type storage =
@@ -960,9 +963,7 @@ let plan (t : header) =
       if m.kind > known && m.flags land 0x80 <> 0 then
         Fail.malformedf "message type %d, which a reader must understand" m.kind)
     t.messages;
-  let n = Array.fold_left ( * ) 1 shape in
-  if e.bytes > 0 && n > max_int / e.bytes then
-    Fail.malformedf "%d elements of %d bytes" n e.bytes;
+  Storage.check_shape (whole_shape e shape);
   let storage = storage t ~shape ~elt:e.bytes in
   let filters = filters t in
   (match storage with
@@ -1220,7 +1221,7 @@ let chunks r lacks ~rank root targets =
 
 (* The layout of an array of [shape] elements [e]. *)
 let layout (e : element) shape =
-  L.contiguous (Iarray.of_array (Array.append shape (Array.of_list e.trailing)))
+  L.contiguous (Iarray.of_array (whole_shape e shape))
 
 let output (e : element) shape buf =
   Storage.owned ~big:e.big buf e.dt (layout e shape)
@@ -1760,6 +1761,7 @@ let attribute { header = t; source } name =
           if shape = [||] then String strings.(0)
           else Strings { shape; strings }
       | _ ->
+          Storage.check_shape (whole_shape e shape);
           let buf = B.create Rig.host n in
           if n > 0 then
             B.write buf int8_unsigned (fun dst ->

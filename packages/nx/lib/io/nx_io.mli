@@ -1331,8 +1331,9 @@ end
     written, in a chunk or a contiguous block never stored, reads as the
     dataset's fill value, or zero bytes without one. A dataset of any other
     datatype, such as a variable-length sequence or a reference, layout or
-    filter is [Error] when it is read, naming its path and the feature, and the
-    file's other datasets still read.
+    filter, or of more than 32 axes with its datatype's, is [Error] when it is
+    read, naming its path and the feature, and the file's other datasets still
+    read.
 
     {b Strings.} nx has no string dtype: {!Hdf5.strings} reads the strings of
     a fixed-length or variable-length string's bytes. A fixed-length string

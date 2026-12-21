@@ -919,6 +919,18 @@ let attribute_value : Nx.host H.attribute testable =
   in
   Testable.make ~pp ~equal
 
+(* A file of the dataset [/x] of 32 axes of one byte, the most a value has,
+   whose datatype, [encode]'s unsigned byte, is patched to a string of one byte:
+   its bytes ask for one axis more. *)
+let most_axes_of_strings () =
+  let axes = Array.make Nx_array.Layout.max_rank 1 in
+  let x = H.dataset (Nx.zeros Nx.uint8 axes) in
+  let whole = Nx_io.to_string (H.encode [ ("x", x) ]) in
+  let byte = "\x10\000\000\000\001\000\000\000\000\000\008\000" in
+  let b = Bytes.of_string whole in
+  Bytes.set b (only_in whole byte) '\x13';
+  Io_support.file (Bytes.to_string b)
+
 let shape_chunk =
   group "Hdf5.shape and chunk"
     [
@@ -957,6 +969,23 @@ let shape_chunk =
               Result.map ignore (H.chunk (dataset "hdf5_refused.h5" "/null")) );
         ]
         (fun (_, f) -> fails ~path:(fixture "hdf5_refused.h5") f);
+      cases "a dataset of more axes than a value has fails, naming its path"
+        ~id:fst
+        (let ones = Array.make Nx_array.Layout.max_rank 1 in
+         let zeros = Array.make Nx_array.Layout.max_rank 0 in
+         [
+           ("values", fun d -> Result.map ignore (H.values d));
+           ( "window",
+             fun d -> Result.map ignore (H.window d ~start:zeros ~shape:ones) );
+           ( "rows",
+             fun d -> Result.map ignore (H.rows d ~row:[| 0 |] ~rows:[| 1 |]) );
+         ])
+        (fun (_, read) ->
+          let path = most_axes_of_strings () in
+          let _, ds =
+            Nx_io_unix.load path Nx_io.Hdf5.decode |> Result.error_to_failure
+          in
+          fails ~path ~naming:"/x: " (fun () -> read (find ds "/x")));
     ]
 
 let attributes =
