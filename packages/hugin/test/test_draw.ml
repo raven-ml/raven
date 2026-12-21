@@ -5430,6 +5430,20 @@ let cells_group =
           equal (array int)
             (Nx.to_array (cells_image 2 3 at))
             (Nx.to_array (one_image (cells (drawn f)))));
+      test "cells paints the rows of any mark that names it" (fun () ->
+          let mark =
+            Mark.v ~name:"cells" ~reduce:Mark.cells
+              Mark.
+                [
+                  bind Role.x (dim 1);
+                  bind Role.y (dim 0);
+                  bind Role.fill (num (z23 ()));
+                ]
+              (fun _ -> Picture.empty)
+          in
+          equal (array int)
+            (Nx.to_array (one_image (cells (drawn (heatmap (z23 ()))))))
+            (Nx.to_array (one_image (cells (drawn (layer [ mark ]))))));
       test "cells paints each cell at its row's opacity" (fun () ->
           let z = z23 () in
           let opacity = num ~scale:(Scale.linear ~domain:(0., 5.) ()) z in

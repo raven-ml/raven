@@ -622,6 +622,8 @@ let properties =
           let scheme = Testable.make ~pp:Scheme.pp ~equal:Scheme.equal in
           equal (option scheme) (Some Scheme.viridis)
             (Scale.scheme (Scale.linear ~scheme:Scheme.viridis ()));
+          equal (option scheme) (Some Scheme.magma)
+            (Scale.scheme (Scale.log ~scheme:Scheme.magma ()));
           equal (option scheme) (Some Scheme.okabe_ito)
             (Scale.scheme (Scale.band ~scheme:Scheme.okabe_ito ()));
           equal (option scheme) None (Scale.scheme (Scale.time ())));

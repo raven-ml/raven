@@ -1,16 +1,3 @@
-; The call sites only need to compile, so they form a library that
-; nothing links.
-
-(library
- (name hugin_test_callsites)
- (modules test_callsites)
- (libraries
-  hugin
-  hugin.gg.kit
-  hugin.vg.raster
-  hugin.vg.svg
-  nx))
-
 (tests
  (names test_figure)
  (modules test_figure)
