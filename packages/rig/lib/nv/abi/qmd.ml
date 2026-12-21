@@ -91,6 +91,23 @@ let address w (lower : D.field) (upper : D.field) s = function
 
 (* A descriptor *)
 
+(* The layout [g]'s compute class reads. Launch.make refused every class but
+   Ampere's, Ada's and Blackwell's. *)
+let layout (g : Gpu.t) =
+  if g.compute_class = D.blackwell_compute_b then D.qmd_v5 else D.qmd_v3
+
+(* The shared memory a multiprocessor is configured with, the rest of its
+   unified data cache being L1. A kernel that declares none runs in the least,
+   which leaves the most L1. One that declares some runs in the most a launch
+   can take, as a launch with dynamic shared memory does, so that its registers
+   and threads bound the blocks a multiprocessor runs at once: a configuration
+   sized to one block bounds them instead, to one of gpt-oss-20b's expert
+   products, 28 KB, where their registers allow three. A configuration is set as
+   its 4 KiB pages plus one, as NAK does (Mesa 25.2, nak/qmd.rs:338-354). *)
+let config bytes = (bytes / 4096) + 1
+let least_config = config (32 * 1024)
+let max_config = config Launch.max_shared_bytes
+
 (* Values no NVIDIA header or NVK prescribes for a CUDA launch, which kimchi's
    runs rely on: the group id, and one barrier a block may use. *)
 let group_id = 0x3f
@@ -101,14 +118,12 @@ let barriers = 1
 let prefetch_unit = 8
 let chain_unit = 8
 
-let make (launch : Launch.t) (d : t) =
-  let l = (launch :> Repr.launch) in
-  (* Launch.make refused every class without a layout. *)
-  let q = Option.get (Repr.layout l.gpu) and k = l.kernel in
+let make (l : Launch.t) (d : t) =
+  let q = layout l.gpu and k = l.kernel in
   let w = { b = Bytes.make q.bytes '\000'; patches = [] } in
   let set f v = write w.b f v in
   let prefetch = q.program_prefetch_size in
-  let banks = Launch.banks launch in
+  let banks = Launch.banks l in
   set q.qmd_major_version q.version;
   set q.register_count k.registers;
   set q.qmd_group_id group_id;
@@ -121,7 +136,7 @@ let make (launch : Launch.t) (d : t) =
   set q.barrier_count barriers;
   set q.cwd_membar_type D.cwd_membar_type_l1_sysmembar;
   set (bank q.constant_buffer_invalidate 0) 1;
-  set q.max_sm_config_shared_mem_size l.max_shared_config;
+  set q.max_sm_config_shared_mem_size max_config;
   set prefetch
     (Int.min (k.code_bytes lsr prefetch_unit) ((1 lsl prefetch.bits) - 1));
   set q.sass_version l.gpu.sass_version;
@@ -140,19 +155,17 @@ let make (launch : Launch.t) (d : t) =
   field w q.cta_thread_dimension0 bx;
   field w q.cta_thread_dimension1 by;
   field w q.cta_thread_dimension2 bz;
-  (* The block's own shared memory, the launch's, plus the dynamic: the
-     configuration of the most shared memory holds any dynamic size
-     {!Launch.dynamic_shared} allows. *)
-  let shift = q.shared_memory_shift in
-  (match d.shared with
-  | None ->
-      set q.shared_memory_size (l.shared_bytes lsr shift);
-      set q.min_sm_config_shared_mem_size l.shared_config;
-      set q.target_sm_config_shared_mem_size l.shared_config
-  | Some v ->
-      field w q.shared_memory_size ~add:l.shared_bytes ~shift v;
-      set q.min_sm_config_shared_mem_size l.max_shared_config;
-      set q.target_sm_config_shared_mem_size l.max_shared_config);
+  (* A block's own shared memory and the dynamic. The largest configuration
+     holds any dynamic size Launch.dynamic_shared allows. *)
+  field w q.shared_memory_size ~add:(Launch.shared_bytes l)
+    ~shift:q.shared_memory_shift
+    (Option.value d.shared ~default:(Int 0));
+  let config =
+    if k.shared_bytes = 0 && Option.is_none d.shared then least_config
+    else max_config
+  in
+  set q.min_sm_config_shared_mem_size config;
+  set q.target_sm_config_shared_mem_size config;
   (* Addresses. *)
   address w q.program_address_lower q.program_address_upper
     q.program_address_shift d.program;
@@ -253,8 +266,7 @@ let stack_limit = 0xfffdc0
 (* The 32-bit word [i]. *)
 let word i = { D.lo = 32 * i; bits = 32 }
 
-let parameters (launch : Launch.t) (d : t) =
-  let l = (launch :> Repr.launch) in
+let parameters (l : Launch.t) (d : t) =
   (* CUDA's grid-constant parameters have generic addresses: NVCC 13.4's sm_89
      code reads bank 0's base at 0x40, sm_120 the kernel's parameters at 0x348.
      Each launch points into its own bank, chained launches too. *)

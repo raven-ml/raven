@@ -18,13 +18,18 @@
     per Compute Capability", for compute capabilities 8.0 to 12.0: the registers
     and constant memory a kernel may use. *)
 
-type t = private Repr.launch
-(** The type for kernels set up for launch on a GPU. *)
+type t = private {
+  kernel : Cubin.kernel;  (** The kernel. *)
+  gpu : Gpu.t;  (** The GPU. *)
+}
+(** The type for kernels set up for launch on a GPU: a kernel, and a GPU whose
+    launches can take it. *)
 
 val make : Gpu.t -> Cubin.kernel -> (t, string) result
 (** [make g k] is [Ok l], [k] set up for launch on [g], or [Error msg] if [k]
     takes more than a launch can, [msg] saying which:
-    - more shared memory than 100 KiB, the 1 KiB the driver reserves included;
+    - more shared memory than {!max_shared_bytes}, the 1 KiB the driver reserves
+      included;
     - more than 255 registers a thread;
     - a constant bank of index outside \[[0];[7]\], the banks a launch
       descriptor names, or of more than 64 KiB;
@@ -47,11 +52,17 @@ val local_bytes : t -> int
 (** [local_bytes l] is the local memory each thread of a launch needs: the
     kernel's stack and the 576 bytes the driver reserves. *)
 
+val max_shared_bytes : int
+(** [max_shared_bytes] is the most shared memory a block takes, 100 KiB. *)
+
+val shared_bytes : t -> int
+(** [shared_bytes l] is the shared memory each block of [l] takes of its own:
+    the kernel's and the driver's 1 KiB, rounded up to 128 bytes. *)
+
 val dynamic_shared : t -> int
-(** [dynamic_shared l] is the most dynamic shared memory a block of [l] may
-    take beside its own ({!Qmd.field-shared}): 100 KiB less the block's own
-    shared memory, the kernel's and the driver's 1 KiB rounded up to 128
-    bytes. *)
+(** [dynamic_shared l] is the most dynamic shared memory a block of [l] may take
+    beside its own ({!Qmd.field-shared}): {!max_shared_bytes} less
+    {!shared_bytes}[ l]. *)
 
 val max_threads : t -> int
 (** [max_threads l] is the most threads a block of [l] may have: [1024], or
