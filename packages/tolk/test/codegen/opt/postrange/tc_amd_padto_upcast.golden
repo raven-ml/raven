@@ -1,0 +1,101 @@
+0 Ops.CONST dtypes.weakint [] 1089
+1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
+2 Ops.CONST dtypes.weakint [] 1
+3 Ops.RANGE dtypes.weakint [2] (AxisType.GLOBAL, 1)
+4 Ops.CONST dtypes.weakint [] 3
+5 Ops.MUL dtypes.weakint [3, 4]
+6 Ops.RANGE dtypes.weakint [4] (AxisType.UPCAST, 10)
+7 Ops.ADD dtypes.weakint [5, 6]
+8 Ops.CONST dtypes.weakint [] 2
+9 Ops.MUL dtypes.weakint [7, 8]
+10 Ops.RANGE dtypes.weakint [8] (AxisType.UPCAST, 5)
+11 Ops.ADD dtypes.weakint [9, 10]
+12 Ops.MUL dtypes.weakint [11, 8]
+13 Ops.RANGE dtypes.weakint [8] (AxisType.UPCAST, 4)
+14 Ops.ADD dtypes.weakint [12, 13]
+15 Ops.MUL dtypes.weakint [14, 8]
+16 Ops.RANGE dtypes.weakint [8] (AxisType.UPCAST, 3)
+17 Ops.ADD dtypes.weakint [15, 16]
+18 Ops.MUL dtypes.weakint [17, 8]
+19 Ops.CONST dtypes.weakint [] 32
+20 Ops.RANGE dtypes.weakint [19] (AxisType.WARP, -1)
+21 Ops.CONST dtypes.weakint [] 16
+22 Ops.DIV dtypes.weakint [20, 21]
+23 Ops.MOD dtypes.weakint [22, 8]
+24 Ops.ADD dtypes.weakint [18, 23]
+25 Ops.CONST dtypes.weakint [] 33
+26 Ops.CMPLT dtypes.bool [24, 25]
+27 Ops.RANGE dtypes.weakint [4] (AxisType.GLOBAL, 2)
+28 Ops.MUL dtypes.weakint [27, 8]
+29 Ops.CONST dtypes.weakint [] 8
+30 Ops.DIV dtypes.weakint [20, 29]
+31 Ops.MOD dtypes.weakint [30, 8]
+32 Ops.ADD dtypes.weakint [28, 31]
+33 Ops.MUL dtypes.weakint [32, 8]
+34 Ops.CONST dtypes.weakint [] 4
+35 Ops.DIV dtypes.weakint [20, 34]
+36 Ops.MOD dtypes.weakint [35, 8]
+37 Ops.ADD dtypes.weakint [33, 36]
+38 Ops.MUL dtypes.weakint [37, 8]
+39 Ops.DIV dtypes.weakint [20, 8]
+40 Ops.MOD dtypes.weakint [39, 8]
+41 Ops.ADD dtypes.weakint [38, 40]
+42 Ops.MUL dtypes.weakint [41, 8]
+43 Ops.DIV dtypes.weakint [20, 2]
+44 Ops.MOD dtypes.weakint [43, 8]
+45 Ops.ADD dtypes.weakint [42, 44]
+46 Ops.CMPLT dtypes.bool [45, 25]
+47 Ops.CONST dtypes.bool [] True
+48 Ops.AND dtypes.bool [46, 47]
+49 Ops.AND dtypes.bool [26, 48]
+50 Ops.MUL dtypes.weakint [24, 25]
+51 Ops.ADD dtypes.weakint [50, 45]
+52 Ops.CONST dtypes.bool [] Invalid
+53 Ops.WHERE dtypes.weakint [49, 51, 52]
+54 Ops.INDEX dtypes.f32 [1, 53]
+55 Ops.RANGE dtypes.weakint [4] (AxisType.WEAK, 0)
+56 Ops.MUL dtypes.weakint [55, 8]
+57 Ops.ADD dtypes.weakint [56, 10]
+58 Ops.MUL dtypes.weakint [57, 8]
+59 Ops.ADD dtypes.weakint [58, 13]
+60 Ops.MUL dtypes.weakint [59, 8]
+61 Ops.ADD dtypes.weakint [60, 16]
+62 Ops.MUL dtypes.weakint [61, 8]
+63 Ops.RANGE dtypes.weakint [8] (AxisType.UPCAST, 9)
+64 Ops.ADD dtypes.weakint [62, 63]
+65 Ops.CONST dtypes.weakint [] 47
+66 Ops.CMPLT dtypes.bool [64, 65]
+67 Ops.CONST dtypes.weakint [] 1551
+68 Ops.PARAM dtypes.f16 [67] ParamArg(slot=1, dtype=dtypes.f16)
+69 Ops.ADD dtypes.weakint [9, 31]
+70 Ops.MUL dtypes.weakint [69, 8]
+71 Ops.ADD dtypes.weakint [70, 36]
+72 Ops.MUL dtypes.weakint [71, 8]
+73 Ops.ADD dtypes.weakint [72, 40]
+74 Ops.MUL dtypes.weakint [73, 8]
+75 Ops.ADD dtypes.weakint [74, 44]
+76 Ops.CMPLT dtypes.bool [75, 25]
+77 Ops.AND dtypes.bool [76, 47]
+78 Ops.AND dtypes.bool [66, 77]
+79 Ops.MUL dtypes.weakint [75, 65]
+80 Ops.ADD dtypes.weakint [79, 64]
+81 Ops.WHERE dtypes.weakint [78, 80, 52]
+82 Ops.INDEX dtypes.f16 [68, 81]
+83 Ops.CONST dtypes.weakfloat [] 0.0
+84 Ops.CAST dtypes.f16 [83] dtypes.f16
+85 Ops.WHERE dtypes.f16 [66, 82, 84]
+86 Ops.PARAM dtypes.f16 [67] ParamArg(slot=2, dtype=dtypes.f16)
+87 Ops.AND dtypes.bool [66, 48]
+88 Ops.MUL dtypes.weakint [64, 25]
+89 Ops.ADD dtypes.weakint [88, 45]
+90 Ops.WHERE dtypes.weakint [87, 89, 52]
+91 Ops.INDEX dtypes.f16 [86, 90]
+92 Ops.WHERE dtypes.f16 [66, 91, 84]
+93 Ops.CAST dtypes.f32 [83] dtypes.f32
+94 Ops.STACK dtypes.f32 [93, 93, 93, 93, 93, 93, 93, 93]
+95 Ops.WMMA dtypes.f32 [85, 92, 94] ((16, 16, 16), dtypes.f16, 32, ((((AxisType.UPCAST, 5), 2), ((AxisType.UPCAST, 4), 2), ((AxisType.UPCAST, 3), 2), ((AxisType.UPCAST, 9), 2)), (((AxisType.UPCAST, 5), 2), ((AxisType.UPCAST, 4), 2), ((AxisType.UPCAST, 3), 2), ((AxisType.UPCAST, 9), 2)), (((AxisType.UPCAST, 5), 2), ((AxisType.UPCAST, 4), 2), ((AxisType.UPCAST, 3), 2), ((AxisType.UPCAST, 9), 1))))
+96 Ops.REDUCE dtypes.f32 [95, 55] (Ops.ADD, 0)
+97 Ops.STORE dtypes.void [54, 96]
+98 Ops.END dtypes.void [97, 3, 6, 10, 13, 16, 20, 27]
+99 Ops.SINK dtypes.void [98] KernelInfo(name="r_3_32_2_2_2_2_3_3", applied_opts=(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(3, AxisType.UPCAST))), optimized=True)
+

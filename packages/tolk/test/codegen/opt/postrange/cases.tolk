@@ -1,4 +1,4 @@
-# tolk D29 D101 D220 D270 D488 golden=3008e70a52409e708d47e4c1b431b58d
+# tolk D29 D101 D220 D270 D488 golden=cfec0d528ea53b28166bd1644f209ca0
 case	kernel	renderer	opts	context	outcome	refused
 swap_invalid_arg_0	add_one	metal	(Opt(op=OptOps.SWAP, axis=0, arg=99),)		KernelOptError	0
 swap_invalid_arg_1	add_one	metal	(Opt(op=OptOps.SWAP, axis=0, arg=-1),)		KernelOptError	0
@@ -86,6 +86,9 @@ padto_unrolled_max_4	row_max	cpu	(Opt(op=OptOps.PADTO, axis=1, arg=32), Opt(op=O
 padto_unrolled_sum_0	row_sum	cpu	(Opt(op=OptOps.PADTO, axis=1, arg=32), Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST)))		ok	
 padto_unrolled_max_0	row_max	cpu	(Opt(op=OptOps.PADTO, axis=1, arg=32), Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST)))		ok	
 padto_unrolled_upcast	row_sum	cpu	(Opt(op=OptOps.PADTO, axis=1, arg=32), Opt(op=OptOps.SPLIT, axis=1, arg=(0, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.UPCAST)))		ok	
+padto_then_local	matmul_17x17	metal	(Opt(op=OptOps.PADTO, axis=0, arg=32), Opt(op=OptOps.SPLIT, axis=0, arg=(16, AxisType.LOCAL)))		ok	
+padto_then_group	matmul_17x17	metal	(Opt(op=OptOps.PADTO, axis=2, arg=32), Opt(op=OptOps.SPLIT, axis=2, arg=(16, AxisType.LOCAL)))		ok	
+local_then_padto_group	row_sum	metal	(Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)), Opt(op=OptOps.PADTO, axis=2, arg=32), Opt(op=OptOps.SPLIT, axis=2, arg=(16, AxisType.LOCAL)))		ok	
 padto_nested_max_then_sum	max_then_sum	cpu	(Opt(op=OptOps.PADTO, axis=1, arg=4),)		ok	
 padto_nested_neg_sum_then_max	neg_sum_then_max	cpu	(Opt(op=OptOps.PADTO, axis=1, arg=4),)		ok	
 padto_nested_prod_then_sum	prod_then_sum	cpu	(Opt(op=OptOps.PADTO, axis=1, arg=4),)		ok	
@@ -212,6 +215,9 @@ tc_metal_3_basic	tc_metal_3	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	A
 tc_metal_4_basic	tc_metal_4	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	ok	
 tc_metal_tiled_extra_locals	tc_metal_tiled	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)))	ALLOW_TF32=1	ok	
 tc_metal_tiled_use_tc_2	tc_metal_tiled	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 2)),)	ALLOW_TF32=1	ok	
+tc_metal_tiled_use_tc_2_upcast	tc_metal_tiled	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 2)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
+tc_metal_tiled_opt_1_upcast	tc_metal_tiled	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 1, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
+tc_metal_tiled_opt_1_local	tc_metal_tiled	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 1, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)))	ALLOW_TF32=1	ok	
 tc_metal_batched_upcast	tc_metal_batched	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
 tc_metal_padto_warp	tc_metal_64	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.PADTO, axis=2, arg=7))	ALLOW_TF32=1	KernelOptError	1
 tc_metal_group_2	tc_metal_group	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=2, arg=(2, AxisType.LOCAL)))	ALLOW_TF32=1	ok	
@@ -223,6 +229,7 @@ tc_metal_failed_padto	tc_metal_failed_padto	metal	(Opt(op=OptOps.TC, axis=0, arg
 tc_metal_nested_reduce	tc_metal_nested_reduce	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	KernelOptError	0
 tc_metal_contracted_m	tc_metal_contracted_m	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	KernelOptError	0
 tc_metal_padto_unroll	tc_metal_ragged	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)), Opt(op=OptOps.PADTO, axis=4, arg=4), Opt(op=OptOps.SPLIT, axis=4, arg=(2, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=4, arg=(0, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
+tc_metal_padto_upcast	tc_metal_ragged	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(3, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
 tc_metal_padto_shifted_operand	tc_metal_shifted	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)),)	ALLOW_TF32=1	ok	
 tc_metal_padto_masked_operand	tc_metal_masked	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)),)	ALLOW_TF32=1	ok	
 tc_metal_shape_padded	tc_metal_17_23_29	metal	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 2)),)	ALLOW_TF32=1	ok	
@@ -252,6 +259,9 @@ tc_cuda_6_basic	tc_cuda_6	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLO
 tc_cuda_7_basic	tc_cuda_7	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	ok	
 tc_cuda_tiled_extra_locals	tc_cuda_tiled	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)))	ALLOW_TF32=1	ok	
 tc_cuda_tiled_use_tc_2	tc_cuda_tiled	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 2)),)	ALLOW_TF32=1	ok	
+tc_cuda_tiled_use_tc_2_upcast	tc_cuda_tiled	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 2)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
+tc_cuda_tiled_opt_1_upcast	tc_cuda_tiled	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 1, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
+tc_cuda_tiled_opt_1_local	tc_cuda_tiled	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 1, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)))	ALLOW_TF32=1	ok	
 tc_cuda_batched_upcast	tc_cuda_batched	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
 tc_cuda_padto_warp	tc_cuda_64	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.PADTO, axis=2, arg=7))	ALLOW_TF32=1	KernelOptError	1
 tc_cuda_group_2	tc_cuda_group	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=4, arg=(2, AxisType.LOCAL)))	ALLOW_TF32=1	ok	
@@ -263,6 +273,7 @@ tc_cuda_failed_padto	tc_cuda_failed_padto	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-
 tc_cuda_nested_reduce	tc_cuda_nested_reduce	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	KernelOptError	0
 tc_cuda_contracted_m	tc_cuda_contracted_m	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	KernelOptError	0
 tc_cuda_padto_unroll	tc_cuda_ragged	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)), Opt(op=OptOps.PADTO, axis=6, arg=4), Opt(op=OptOps.SPLIT, axis=6, arg=(2, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=6, arg=(0, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
+tc_cuda_padto_upcast	tc_cuda_ragged	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(3, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
 tc_cuda_padto_shifted_operand	tc_cuda_shifted	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)),)	ALLOW_TF32=1	ok	
 tc_cuda_padto_masked_operand	tc_cuda_masked	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)),)	ALLOW_TF32=1	ok	
 tc_cuda_shape_padded	tc_cuda_17_23_29	cuda	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 2)),)	ALLOW_TF32=1	ok	
@@ -288,6 +299,9 @@ tc_amd_2_basic	tc_amd_2	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_T
 tc_amd_3_basic	tc_amd_3	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	ok	
 tc_amd_tiled_extra_locals	tc_amd_tiled	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)))	ALLOW_TF32=1	ok	
 tc_amd_tiled_use_tc_2	tc_amd_tiled	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 2)),)	ALLOW_TF32=1	ok	
+tc_amd_tiled_use_tc_2_upcast	tc_amd_tiled	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 2)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
+tc_amd_tiled_opt_1_upcast	tc_amd_tiled	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 1, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
+tc_amd_tiled_opt_1_local	tc_amd_tiled	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 1, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.LOCAL)))	ALLOW_TF32=1	ok	
 tc_amd_batched_upcast	tc_amd_batched	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
 tc_amd_padto_warp	tc_amd_64	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.PADTO, axis=2, arg=7))	ALLOW_TF32=1	KernelOptError	1
 tc_amd_group_2	tc_amd_group	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)), Opt(op=OptOps.SPLIT, axis=5, arg=(2, AxisType.LOCAL)))	ALLOW_TF32=1	ok	
@@ -299,6 +313,7 @@ tc_amd_failed_padto	tc_amd_failed_padto	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 
 tc_amd_nested_reduce	tc_amd_nested_reduce	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	KernelOptError	0
 tc_amd_contracted_m	tc_amd_contracted_m	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 0, 1)),)	ALLOW_TF32=1	KernelOptError	0
 tc_amd_padto_unroll	tc_amd_ragged	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)), Opt(op=OptOps.PADTO, axis=7, arg=4), Opt(op=OptOps.SPLIT, axis=7, arg=(2, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=7, arg=(0, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
+tc_amd_padto_upcast	tc_amd_ragged	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(3, AxisType.UPCAST)))	ALLOW_TF32=1	ok	
 tc_amd_padto_shifted_operand	tc_amd_shifted	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)),)	ALLOW_TF32=1	ok	
 tc_amd_padto_masked_operand	tc_amd_masked	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 1)),)	ALLOW_TF32=1	ok	
 tc_amd_shape_padded	tc_amd_17_23_29	amd	(Opt(op=OptOps.TC, axis=0, arg=(-1, 2, 2)),)	ALLOW_TF32=1	ok	

@@ -1,0 +1,86 @@
+0 Ops.CONST dtypes.weakint [] 8192
+1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
+2 Ops.CONST dtypes.weakint [] 2
+3 Ops.RANGE dtypes.weakint [2] (AxisType.GLOBAL, 1)
+4 Ops.CONST dtypes.weakint [] 4
+5 Ops.MUL dtypes.weakint [3, 4]
+6 Ops.RANGE dtypes.weakint [4] (AxisType.UPCAST, 9)
+7 Ops.ADD dtypes.weakint [5, 6]
+8 Ops.MUL dtypes.weakint [7, 2]
+9 Ops.RANGE dtypes.weakint [2] (AxisType.UPCAST, 4)
+10 Ops.ADD dtypes.weakint [8, 9]
+11 Ops.MUL dtypes.weakint [10, 2]
+12 Ops.CONST dtypes.weakint [] 32
+13 Ops.RANGE dtypes.weakint [12] (AxisType.WARP, -1)
+14 Ops.CONST dtypes.weakint [] 16
+15 Ops.DIV dtypes.weakint [13, 14]
+16 Ops.MOD dtypes.weakint [15, 2]
+17 Ops.ADD dtypes.weakint [11, 16]
+18 Ops.MUL dtypes.weakint [17, 2]
+19 Ops.CONST dtypes.weakint [] 8
+20 Ops.DIV dtypes.weakint [13, 19]
+21 Ops.MOD dtypes.weakint [20, 2]
+22 Ops.ADD dtypes.weakint [18, 21]
+23 Ops.MUL dtypes.weakint [22, 2]
+24 Ops.DIV dtypes.weakint [13, 4]
+25 Ops.MOD dtypes.weakint [24, 2]
+26 Ops.ADD dtypes.weakint [23, 25]
+27 Ops.CONST dtypes.weakint [] 64
+28 Ops.MUL dtypes.weakint [26, 27]
+29 Ops.RANGE dtypes.weakint [19] (AxisType.GLOBAL, 2)
+30 Ops.MUL dtypes.weakint [29, 2]
+31 Ops.DIV dtypes.weakint [13, 2]
+32 Ops.MOD dtypes.weakint [31, 2]
+33 Ops.ADD dtypes.weakint [30, 32]
+34 Ops.MUL dtypes.weakint [33, 2]
+35 Ops.CONST dtypes.weakint [] 1
+36 Ops.DIV dtypes.weakint [13, 35]
+37 Ops.MOD dtypes.weakint [36, 2]
+38 Ops.ADD dtypes.weakint [34, 37]
+39 Ops.MUL dtypes.weakint [38, 2]
+40 Ops.RANGE dtypes.weakint [2] (AxisType.UPCAST, 3)
+41 Ops.ADD dtypes.weakint [39, 40]
+42 Ops.ADD dtypes.weakint [28, 41]
+43 Ops.INDEX dtypes.f32 [1, 42]
+44 Ops.CONST dtypes.weakint [] 2048
+45 Ops.PARAM dtypes.f16 [44] ParamArg(slot=1, dtype=dtypes.f16)
+46 Ops.ADD dtypes.weakint [8, 40]
+47 Ops.MUL dtypes.weakint [46, 2]
+48 Ops.ADD dtypes.weakint [47, 16]
+49 Ops.MUL dtypes.weakint [48, 2]
+50 Ops.ADD dtypes.weakint [49, 21]
+51 Ops.MUL dtypes.weakint [50, 2]
+52 Ops.ADD dtypes.weakint [51, 25]
+53 Ops.MUL dtypes.weakint [52, 14]
+54 Ops.RANGE dtypes.weakint [35] (AxisType.WEAK, 0)
+55 Ops.MUL dtypes.weakint [54, 2]
+56 Ops.ADD dtypes.weakint [55, 9]
+57 Ops.MUL dtypes.weakint [56, 2]
+58 Ops.ADD dtypes.weakint [57, 32]
+59 Ops.MUL dtypes.weakint [58, 2]
+60 Ops.ADD dtypes.weakint [59, 37]
+61 Ops.MUL dtypes.weakint [60, 2]
+62 Ops.RANGE dtypes.weakint [2] (AxisType.UPCAST, 8)
+63 Ops.ADD dtypes.weakint [61, 62]
+64 Ops.ADD dtypes.weakint [53, 63]
+65 Ops.INDEX dtypes.f16 [45, 64]
+66 Ops.CONST dtypes.weakint [] 1024
+67 Ops.PARAM dtypes.f16 [66] ParamArg(slot=2, dtype=dtypes.f16)
+68 Ops.ADD dtypes.weakint [61, 40]
+69 Ops.MUL dtypes.weakint [68, 27]
+70 Ops.ADD dtypes.weakint [30, 16]
+71 Ops.MUL dtypes.weakint [70, 2]
+72 Ops.ADD dtypes.weakint [71, 21]
+73 Ops.MUL dtypes.weakint [72, 2]
+74 Ops.ADD dtypes.weakint [73, 25]
+75 Ops.ADD dtypes.weakint [69, 74]
+76 Ops.INDEX dtypes.f16 [67, 75]
+77 Ops.CONST dtypes.weakfloat [] 0.0
+78 Ops.CAST dtypes.f32 [77] dtypes.f32
+79 Ops.STACK dtypes.f32 [78, 78, 78, 78]
+80 Ops.WMMA dtypes.f32 [65, 76, 79] ((8, 16, 16), dtypes.f16, 32, ((((AxisType.UPCAST, 4), 2), ((AxisType.UPCAST, 3), 2), ((AxisType.UPCAST, 8), 2)), (((AxisType.UPCAST, 4), 2), ((AxisType.UPCAST, 3), 2), ((AxisType.UPCAST, 8), 1)), (((AxisType.UPCAST, 4), 2), ((AxisType.UPCAST, 3), 2), ((AxisType.UPCAST, 8), 1))))
+81 Ops.REDUCE dtypes.f32 [80, 54] (Ops.ADD, 0)
+82 Ops.STORE dtypes.void [43, 81]
+83 Ops.END dtypes.void [82, 3, 6, 9, 13, 29, 40]
+84 Ops.SINK dtypes.void [83] KernelInfo(name="r_2_8_32_2_2_2_4", applied_opts=(Opt(op=OptOps.TC, axis=0, arg=(-1, 1, 1)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST))), optimized=True)
+

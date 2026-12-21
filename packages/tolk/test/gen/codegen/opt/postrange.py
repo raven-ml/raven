@@ -378,6 +378,10 @@ for amount in (4, 0):
     case(f"padto_unrolled_sum_{amount}", "row_sum", "cpu", [padto(1, 32), unroll(1, amount)])
     case(f"padto_unrolled_max_{amount}", "row_max", "cpu", [padto(1, 32), unroll(1, amount)])
 case("padto_unrolled_upcast", "row_sum", "cpu", [padto(1, 32), unroll(1, 0), upcast(0, 2)])
+# a pad beside the split of threads it makes room for, as the heuristic orders them
+case("padto_then_local", "matmul_17x17", "metal", [padto(0, 32), local(0, 16)])
+case("padto_then_group", "matmul_17x17", "metal", [padto(2, 32), local(2, 16)])
+case("local_then_padto_group", "row_sum", "metal", [local(0, 2), padto(2, 32), local(2, 16)])
 for kernel in ["max_then_sum", "neg_sum_then_max", "prod_then_sum"]:
     case(f"padto_nested_{kernel}", kernel, "cpu", [padto(1, 4)])
 case("padto_nested_both", "max_then_sum", "cpu", [padto(0, 4), padto(1, 4)])
@@ -536,6 +540,10 @@ def tensor_core_cases(renderer):
     KERNELS[kernel] = lambda: tensor_core_matmul(t, m*8, n*8, k)
     case(f"{kernel}_extra_locals", kernel, renderer, [tensor_core()] + [local(0, 2)] * 3, ALLOW_TF32=1)
     case(f"{kernel}_use_tc_2", kernel, renderer, [tensor_core(use_tc=2)], ALLOW_TF32=1)
+    # what the heuristic splits of a core's outputs, under each option that places or pads the core
+    case(f"{kernel}_use_tc_2_upcast", kernel, renderer, [tensor_core(use_tc=2), upcast(0, 4)], ALLOW_TF32=1)
+    case(f"{kernel}_opt_1_upcast", kernel, renderer, [tensor_core(tc_opt=1), upcast(0, 4)], ALLOW_TF32=1)
+    case(f"{kernel}_opt_1_local", kernel, renderer, [tensor_core(tc_opt=1), local(0, 2)], ALLOW_TF32=1)
     KERNELS[f"tc_{renderer}_batched"] = lambda: tensor_core_matmul(t, m*2, n*2, k*2, batch=(3,))
     case(f"tc_{renderer}_batched_upcast", f"tc_{renderer}_batched", renderer, [tensor_core(), upcast(0, 0)], ALLOW_TF32=1)
     KERNELS[f"tc_{renderer}_64"] = lambda: tensor_core_matmul(t, 64, 64, 64)
@@ -562,6 +570,7 @@ def tensor_core_cases(renderer):
     ragged = scheduled(f"tc_{renderer}_ragged", renderer, [tensor_core(tc_opt=2)], ALLOW_TF32=1).axes_of(AxisType.WEAK, reduce=True)[0]
     case(f"tc_{renderer}_padto_unroll", f"tc_{renderer}_ragged", renderer,
          [tensor_core(tc_opt=2), padto(ragged, 4), unroll(ragged, 2), unroll(ragged, 0)], ALLOW_TF32=1)
+    case(f"tc_{renderer}_padto_upcast", f"tc_{renderer}_ragged", renderer, [tensor_core(tc_opt=2), upcast(0, 3)], ALLOW_TF32=1)
     KERNELS[f"tc_{renderer}_shifted"] = lambda: last(
         (empty(m*2+1, k*3-1, dtype=t.dtype_in) + 1).matmul(empty(k*3-1, n*2+1, dtype=t.dtype_in) + 1, dtype=t.dtype_out))
     case(f"tc_{renderer}_padto_shifted_operand", f"tc_{renderer}_shifted", renderer, [tensor_core(tc_opt=2)], ALLOW_TF32=1)

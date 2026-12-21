@@ -10226,7 +10226,7 @@ D466.
   reciprocal's product padded from 37 terms to 48 on the host, against the
   same sum over 48 with zeros appended), the Postrange suite's
   `apply_opts › optimises each recorded kernel as its golden states ›
-  padto_matmul_2`, `padto_matmul_4`, `padto_upcasted_5`,
+  padto_matmul_2`, `padto_matmul_4`, `padto_upcasted_5`, `padto_then_group`,
   `padto_group_full_unroll_sum` and `tc_{metal,cuda,amd}_shape_padded`.
 
 ## D491. A tensor core pads its extents by default, within a bound on the work
