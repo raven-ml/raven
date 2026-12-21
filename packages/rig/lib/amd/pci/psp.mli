@@ -90,15 +90,15 @@ val running : Regs.t -> bool
 
 val start : t -> Firmware.t -> partial:bool -> unit
 (** [start p images ~partial] starts the processor and loads [images].
-    {ul
-    {- A full boot starts the OS from the SOS components of [images] unless
-       it runs, makes the ring and reads the TMR's size from the table of
-       contents. Through the OS it then loads the power manager's image,
-       sets up the TMR where its version needs it, and loads every other
-       piece of [images]. It then has the RLC load the GC's engines, or on
-       GC 9 loads the register list.}
-    {- A partial boot reads the size of the TMR the last boot left from a
-       scratch register.}}
+    - A full boot starts the OS from the SOS components of [images] unless it
+      runs, makes the ring and reads the TMR's size from the table of contents.
+      Through the OS it then loads the power manager's image, sets up the TMR
+      where its version needs it, and loads every other piece of [images]. It
+      then has the RLC load the GC's engines, or on GC 9 loads the register
+      list.
+    - A partial boot reads the size of the TMR the last boot left from a scratch
+      register.
+
     Where this library allocates the TMR, it is the first runtime allocation
     of the GPU's memory in both boots, so it keeps its address.
 
