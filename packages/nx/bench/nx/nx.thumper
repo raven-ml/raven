@@ -1505,7 +1505,7 @@ statistics/count-bool-1M	wall_time	batch=256	n=20	2.159e-05	1.821e-05 1.828e-05 
 statistics/cummax-f32-1024x4096-axis0	alloc_words	exact	102
 statistics/cummax-f32-1024x4096-axis0	wall_time	batch=8	n=20	8.953e-04	7.791e-04 7.943e-04 8.037e-04 8.139e-04 8.150e-04 8.202e-04 8.223e-04 8.725e-04 8.793e-04 8.898e-04 9.008e-04 9.089e-04 9.094e-04 9.118e-04 9.309e-04 9.338e-04 9.464e-04 9.469e-04 9.481e-04 1.015e-03
 statistics/cumsum-bf16-1M	alloc_words	exact	101
-statistics/cumsum-bf16-1M	wall_time	batch=128	n=20	7.732e-05	7.681e-05 7.685e-05 7.695e-05 7.696e-05 7.710e-05 7.719e-05 7.722e-05 7.724e-05 7.727e-05 7.732e-05 7.733e-05 7.745e-05 7.801e-05 7.811e-05 7.828e-05 7.875e-05 8.129e-05 8.137e-05 8.516e-05 9.091e-05
+statistics/cumsum-bf16-1M	wall_time	batch=128	n=20	6.789e-05	6.471e-05 6.507e-05 6.515e-05 6.516e-05 6.532e-05 6.539e-05 6.547e-05 6.664e-05 6.706e-05 6.761e-05 6.817e-05 6.876e-05 6.886e-05 7.106e-05 7.377e-05 7.824e-05 8.007e-05 8.249e-05 8.662e-05 8.896e-05
 statistics/cumsum-c64-1M	alloc_words	exact	101
 statistics/cumsum-c64-1M	wall_time	batch=64	n=20	8.579e-05	8.321e-05 8.389e-05 8.398e-05 8.402e-05 8.414e-05 8.428e-05 8.464e-05 8.478e-05 8.532e-05 8.549e-05 8.609e-05 8.622e-05 8.672e-05 8.676e-05 8.711e-05 8.831e-05 8.878e-05 8.920e-05 8.921e-05 1.011e-04
 statistics/cumsum-f32-1024x4096-axis0	alloc_words	exact	102

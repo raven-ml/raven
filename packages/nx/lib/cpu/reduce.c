@@ -1350,18 +1350,23 @@ static void fill_dst(const nx_array *d, const uint8_t *e) {
 
 /* Scans */
 
-/* Converts rows [t, t + m) of the unit's [W] sequences into the carrier
-   at [buf], row i's sequence l at buf + (i W + l)·w, or computes a
-   program's there: sequence l is the unit's slice l, or, where [lt] is not
-   0, the unit's slice from term l·lt on. */
+/* Converts terms [t, t + m) of the unit's [W] sequences into the carrier
+   at [buf], or computes a program's there, and answers their steps there,
+   a term's at [xs] and a sequence's at [xl]. Sequence l is the unit's
+   slice l, row i's sequences side by side at buf + (i W + l)·w, or, where
+   [lt] is not 0, the unit's slice from term l·lt on, each sequence's terms
+   side by side at buf + (l m + i)·w: as they lie in the operand. */
 static void stage_lanes(const plan *q, work *wk, const unit *x, int64_t W,
-                        int64_t lt, int64_t t, int64_t m, uint8_t *buf) {
-  int64_t rs = q->rs[0], s = (lt ? 0 : x->s) + lt * rs;
-  if (q->fused != NULL) {
-    eval_in(q->fused, q->carrier, x->p + t * rs, s, W, rs, m, buf, wk->held);
-    return;
-  }
-  nx_cpu_stage_as(q->src, x->p + t * rs, s, rs, W, m, q->carrier, buf, W);
+                        int64_t lt, int64_t t, int64_t m, uint8_t *buf,
+                        int64_t *xs, int64_t *xl) {
+  int64_t rs = q->rs[0], p = x->p + t * rs;
+  int64_t s0 = lt ? rs : x->s, n0 = lt ? m : W;
+  int64_t s1 = lt ? lt * rs : rs, n1 = lt ? W : m;
+  *xs = lt ? 1 : W;
+  *xl = lt ? m : 1;
+  if (q->fused != NULL)
+    eval_in(q->fused, q->carrier, p, s0, n0, s1, n1, buf, wk->held);
+  else nx_cpu_stage_as(q->src, p, s0, s1, n0, n1, q->carrier, buf, n0);
 }
 
 /* Terms [t0, t0 + n) of an Arg scan's [W] sequences into their states
@@ -1382,8 +1387,8 @@ static void run_states(const plan *q, work *wk, const unit *x, nx_cpu_state *a,
   for (int64_t t = t0; t < t0 + n; t += piece) {
     int64_t m = t0 + n - t < piece ? t0 + n - t : piece;
     const uint8_t *src = staged ? buf : at(q, x->p + t * rs);
-    if (staged) stage_lanes(q, wk, x, W, lt, t, m, buf);
-    int64_t xs = staged ? W : rs, xli = staged ? 1 : xl;
+    int64_t xs = rs, xli = xl;
+    if (staged) stage_lanes(q, wk, x, W, lt, t, m, buf, &xs, &xli);
     uint8_t *y = q->own ? e : q->dst->base + (x->d + t * q->rd) * q->w;
     int64_t *p = (int64_t *)q->dst1->base + x->d1 + t * q->rd1;
     q->z->rows(a, src, xs, xli, m, W, y, q->own ? W : q->rd, q->own ? 1 : dl,
@@ -1580,8 +1585,9 @@ static void quad(const plan *q, work *wk, const unit *x, uint8_t *a,
   uint8_t *buf = wk->terms;
   int64_t piece = LANES * ROW / (4 * q->w);
   for (int64_t i = 0; i < SCAN_CHUNK; i += piece) {
-    stage_lanes(q, wk, x, k, SCAN_CHUNK, t0 + i, piece, buf);
-    q->f->scan(a, buf, k, 1, y + i * q->rd * q->w, q->rd,
+    int64_t xs, xl;
+    stage_lanes(q, wk, x, k, SCAN_CHUNK, t0 + i, piece, buf, &xs, &xl);
+    q->f->scan(a, buf, xs, xl, y + i * q->rd * q->w, q->rd,
                SCAN_CHUNK * q->rd, piece, k);
   }
 }
