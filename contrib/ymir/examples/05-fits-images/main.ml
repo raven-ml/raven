@@ -36,8 +36,12 @@ let run path =
   let* hdus = Fits.read path in
   List.iter (Format.printf "%a@." Fits.pp) hdus;
   let* sci = Fits.get "SCI" hdus in
-  let* () = Fits.verify sci in
-  print_endline "SCI checksums verify";
+  let* coverage = Fits.verify sci in
+  print_endline
+    (match coverage with
+    | Fits.Hdu -> "SCI checksums verify the whole HDU"
+    | Data -> "SCI's DATASUM verifies its data"
+    | Unchecked -> "SCI states no checksum");
   let h = Fits.header sci in
   let* exptime = Fits.Header.get Fits.Value.float "EXPTIME" h in
   let* unit = Fits.unit sci in

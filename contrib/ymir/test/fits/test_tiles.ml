@@ -358,7 +358,10 @@ let written () =
        ]);
   let back = require_ok (Fits.read path) in
   equal int 4 (List.length back);
-  List.iter (fun h -> equal (result unit string) (Ok ()) (Fits.verify h)) back;
+  List.iter
+    (fun h ->
+      equal (result Verified.coverage string) (Ok Fits.Hdu) (Fits.verify h))
+    back;
   let get n = require_ok (Fits.get n back) in
   equal (array int) (Nx.to_array t)
     (Nx.to_array (require_ok (I.raw Nx.int16 (get "INT"))));

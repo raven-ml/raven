@@ -9,5 +9,8 @@
 
 val v : Header.t -> (int, Nx.int8_unsigned_elt, Nx.host) Nx.t -> Hdu.t
 val with_header : Header.t -> Hdu.t -> Hdu.t
-val verify : Hdu.t -> (unit, string) result
+
+type coverage = Unchecked | Data | Hdu
+
+val verify : Hdu.t -> (coverage, string) result
 val write : string -> Hdu.t list -> (unit, string) result

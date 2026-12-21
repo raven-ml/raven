@@ -3,11 +3,11 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* HDUs and files: walking a file reads every header and checks every
-   extent, lookup by EXTNAME and EXTVER, the digest of the headers, and the
-   structural failures [read] alone reports. Expected sizes follow FITS 4.0
-   Eq. 1, 2 and 4; the reference file and its digest come from astropy
-   (gen/fixtures.py). *)
+(* HDUs and files: walking a file reads every header and checks every extent,
+   lookup by EXTNAME and EXTVER, the digest of the headers, the structural
+   failures [read] alone reports, and checksums, each keyword checked alone
+   (FITS 4.0 §4.4.2.7). Expected sizes follow FITS 4.0 Eq. 1, 2 and 4; the
+   reference file and its digest come from astropy (gen/fixtures.py). *)
 
 open Windtrap
 open Ymir_fits
@@ -280,6 +280,136 @@ let pp () =
     IMAGE CUBE 1: int32 [2; 3; 4]
     |}
 
+(* Checksums *)
+
+(* Which of the two keywords [write] gives an HDU it keeps. Each may appear
+   without the other (FITS 4.0 §4.4.2.7). *)
+type kept = Both | Checksum_alone | Datasum_alone | Neither
+
+let kept_name = function
+  | Both -> "CHECKSUM and DATASUM"
+  | Checksum_alone -> "CHECKSUM alone"
+  | Datasum_alone -> "DATASUM alone"
+  | Neither -> "neither"
+
+let covers = function
+  | Both | Checksum_alone -> Fits.Hdu
+  | Datasum_alone -> Data
+  | Neither -> Unchecked
+
+(* [card b key] is the offset of [key]'s card in the header that starts [b]. *)
+let card b key =
+  let key = Printf.sprintf "%-8s" key in
+  let rec go i =
+    if i + 8 > Bytes.length b then failf "no %s card" key
+    else if Bytes.sub_string b i 8 = key then i
+    else go (i + 80)
+  in
+  go 0
+
+let data_start b = (card b "END" + 80 + 2879) / 2880 * 2880
+
+(* [drop b key] renames [key]'s card by swapping its bytes 2 and 6. A card
+   starts at a multiple of 4, so both are the third byte of a 32-bit word, and
+   the HDU's sum, which a CHECKSUM fixes, stays as it was: "DATASUM " becomes
+   "DAMASUT ". *)
+let drop b key =
+  let c = card b key in
+  let t = Bytes.get b (c + 2) in
+  Bytes.set b (c + 2) (Bytes.get b (c + 6));
+  Bytes.set b (c + 6) t
+
+(* The bytes of a file holding one image HDU of [n] int32 elements, as [write]
+   writes it, keeping the keywords [kept] says. *)
+let written kept n =
+  let path = temp_file ~suffix:".fits" () in
+  let h = H.set V.string "OBJECT" "NGC 346" H.empty in
+  require_ok (Fits.write path [ Fits.Image.hdu h (Nx.arange Nx.int32 0 n 1) ]);
+  let b = Bytes.of_string (file_bytes path) in
+  if kept = Datasum_alone || kept = Neither then drop b "CHECKSUM";
+  if kept = Checksum_alone || kept = Neither then drop b "DATASUM";
+  b
+
+let verify b =
+  let n = Bytes.length b in
+  let t =
+    Nx.create Nx.uint8 [| n |]
+      (Array.init n (fun i -> Char.code (Bytes.get b i)))
+  in
+  Result.bind (Fits.of_bytes ~name:"hdu" t) (fun hdus ->
+      Fits.verify (List.hd hdus))
+
+let flip b i x = Bytes.set b i (Char.chr (Char.code (Bytes.get b i) lxor x))
+
+(* [blank b key] fills the text of [key]'s quoted value with spaces. *)
+let blank b key =
+  let c = card b key in
+  let text = c + 11 in
+  Bytes.fill b text (Bytes.index_from b text '\'' - text) ' '
+
+let keywords =
+  cases "verify checks each keyword that states a value"
+    ~id:(fun (name, _, _, _) -> name)
+    (List.map
+       (fun k -> (kept_name k, k, [], covers k))
+       [ Both; Checksum_alone; Datasum_alone; Neither ]
+    @ [
+        ("a blank CHECKSUM with DATASUM", Both, [ "CHECKSUM" ], Fits.Data);
+        ("both blank", Both, [ "CHECKSUM"; "DATASUM" ], Unchecked);
+      ])
+    (fun (_, kept, blanks, expected) ->
+      let b = written kept 10 in
+      List.iter (blank b) blanks;
+      equal (result Verified.coverage string) (Ok expected) (verify b))
+
+(* A missing CHECKSUM asserts nothing of the header. *)
+let datasum_alone () =
+  let b = written Datasum_alone 10 in
+  flip b (card b "OBJECT" + 11) 0x03;
+  equal (result Verified.coverage string) (Ok Fits.Data) (verify b)
+
+(* One changed byte changes one word by less than 2^32 - 1, so the HDU's sum and
+   the data unit's change. The CHECKSUM card is left as written: a change there
+   can rename it, and a missing keyword asserts nothing. DATASUM alone covers
+   the data unit only. *)
+let changed =
+  let gen =
+    Gen.(
+      let+ kept = of_list [ Both; Checksum_alone; Datasum_alone ]
+      and+ n = frequency [ (1, constant 0); (4, int_range 1 300) ]
+      and+ in_header = bool
+      and+ at = nat
+      and+ x = int_range 1 255 in
+      (kept, n, in_header, at, x))
+    |> Gen.with_pp (fun ppf (k, n, h, at, x) ->
+        Format.fprintf ppf "%s, %d elements, %s byte %d xor %d" (kept_name k) n
+          (if h then "header" else "data")
+          at x)
+  in
+  prop "a written HDU verifies, and one changed byte fails" gen
+    (fun (kept, n, in_header, at, x) ->
+      let b = written kept n in
+      equal ~msg:"as written"
+        (result Verified.coverage string)
+        (Ok (covers kept))
+        (verify b);
+      let start = data_start b and size = 4 * n in
+      let header = kept <> Datasum_alone && (in_header || size = 0) in
+      cover
+        (Printf.sprintf "%s, %s byte" (kept_name kept)
+           (if header then "header" else "data"))
+        (header || size > 0);
+      cover "an empty data unit" (size = 0);
+      if header then begin
+        let c = card b "CHECKSUM" and i = at mod (start - 80) in
+        flip b (if i >= c then i + 80 else i) x;
+        is_error ~msg:"a header byte changed" (verify b)
+      end
+      else if size > 0 then begin
+        flip b (start + (at mod size)) x;
+        is_error ~msg:"a data byte changed" (verify b)
+      end)
+
 let () =
   exit
   @@ run "Fits HDUs"
@@ -306,4 +436,10 @@ let () =
          group "constructed"
            [ test "v" v; test "with_header keeps structure" with_header ];
          test "pp" pp;
+         group "checksums"
+           [
+             keywords;
+             test "DATASUM alone asserts nothing of the header" datasum_alone;
+             changed;
+           ];
        ]

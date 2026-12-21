@@ -339,7 +339,10 @@ let round_trip (type a b) ?(name = "") (dtype : (a, b) Nx.dtype)
   require_ok (Fits.write path [ I.hdu h t ]);
   let back = require_ok (Fits.read path) in
   List.iter
-    (fun hdu -> equal ~msg:name (result unit string) (Ok ()) (Fits.verify hdu))
+    (fun hdu ->
+      equal ~msg:name
+        (result Verified.coverage string)
+        (Ok Fits.Hdu) (Fits.verify hdu))
     back;
   let r = require_ok (I.raw dtype (List.hd back)) in
   equal (array int) (Nx.shape t) (Nx.shape r);
@@ -436,7 +439,7 @@ let write_file () =
   equal int (List.length all) (List.length back);
   List.iter2
     (fun a b ->
-      equal (result unit string) (Ok ()) (Fits.verify b);
+      equal (result Verified.coverage string) (Ok Fits.Hdu) (Fits.verify b);
       equal (array int) (Nx.to_array (Fits.data a)) (Nx.to_array (Fits.data b));
       (* Every record the program did not touch is written as read, the
          checksums aside. *)
@@ -482,7 +485,8 @@ let mode () =
 
 let verify_reference () =
   List.iter
-    (fun h -> equal (result unit string) (Ok ()) (Fits.verify h))
+    (fun h ->
+      equal (result Verified.coverage string) (Ok Fits.Hdu) (Fits.verify h))
     (hdus ())
 
 let corrupt () =

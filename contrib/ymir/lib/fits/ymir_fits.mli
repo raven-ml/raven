@@ -220,11 +220,20 @@ module Fits : sig
       ones ({!write}), which stay [hdu]'s: its mandatory records first, each
       other one where [h] holds that keyword, or after [h]'s records. *)
 
-  val verify : hdu -> (unit, string) result
-  (** [verify hdu] reads [hdu] once and checks its checksums (§4.4.2.7):
-      [DATASUM], the ones' complement sum of the data unit as big-endian 32-bit
-      words, and [CHECKSUM], which makes the whole HDU sum to −0. It is an
-      [Error] naming both sums if either is absent or disagrees. *)
+  (** The type for what {!verify} checked. *)
+  type coverage =
+    | Unchecked  (** neither keyword states a value *)
+    | Data  (** [DATASUM] alone: the data unit, the header unchecked *)
+    | Hdu  (** [CHECKSUM]: the whole HDU, and [DATASUM] if stated *)
+
+  val verify : hdu -> (coverage, string) result
+  (** [verify hdu] reads [hdu] once, checks each checksum its header states
+      (§4.4.2.7), and is what they cover. [DATASUM] is the ones' complement sum
+      of the data unit as big-endian 32-bit words; [CHECKSUM] makes the whole
+      HDU sum to −0. A keyword that is missing or blank states nothing. It is an
+      [Error] naming the sums if a stated one disagrees, or naming the card if
+      [CHECKSUM] or [DATASUM] holds no string, or [DATASUM] no unsigned decimal
+      below 2{^ 32}. *)
 
   val write : string -> hdu list -> (unit, string) result
   (** [write path hdus] writes [hdus] to a new file beside [path] and renames it

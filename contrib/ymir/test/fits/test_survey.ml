@@ -47,7 +47,8 @@ let check_values (shape', digest') t =
 
 let check = function
   | [ file; "hdus"; n ] -> equal int (int_of_string n) (List.length (hdus file))
-  | [ file; i; "verify" ] -> ok (Fits.verify (nth file i))
+  | [ file; i; "verify" ] ->
+      equal Verified.coverage Fits.Hdu (ok (Fits.verify (nth file i)))
   | [ file; i; "image"; s; d ] ->
       check_values (s, d) (ok (I.values Nx.float64 (nth file i)))
   | [ file; i; "column"; k; s; d ] ->

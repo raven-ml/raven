@@ -4,6 +4,10 @@ All notable changes to Ymir are documented in this file.
 
 ## Unreleased
 
+- **Breaking:** `Fits.verify` checks each of `CHECKSUM` and `DATASUM` that
+  states a value and returns what it covered (`Fits.coverage`: `Unchecked`,
+  `Data`, `Hdu`): it refused HDUs with `CHECKSUM` alone, which FITS 4.0 allows.
+  A blank `CHECKSUM` states nothing, as a blank `DATASUM` did.
 - `Fits.write` uses `Rig_disk.try_replace` to order writes before the rename on
   macOS and release collected mappings on Windows. The mode is 0640 less the
   umask. If cleanup after a refused rename fails, the error names the leftover file.

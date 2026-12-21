@@ -196,27 +196,39 @@ let header_bytes (hdu : Hdu.t) =
   | Some (offset, n) -> Hdu.read_string (Hdu.store hdu).buffer ~offset n
   | None -> Header.to_string (Hdu.header hdu)
 
+(* A blank CHECKSUM states no value (§4.4.2.7). *)
+let states_checksum h =
+  match Header.find_struct Value.string "CHECKSUM" h with
+  | Error e -> fail "%s" e
+  | Ok None -> false
+  | Ok (Some s) -> String.trim s <> ""
+
+type coverage = Unchecked | Data | Hdu
+
+(* Each keyword that states a value is checked alone (§4.4.2.7): TESS light
+   curves carry CHECKSUM without DATASUM. *)
 let verify (hdu : Hdu.t) =
   catch (fun () ->
       let h = Hdu.header hdu in
       let place = Hdu.place hdu in
-      let stated = stated_datasum h in
-      let has_checksum =
-        Header.find_struct Value.text "CHECKSUM" h <> Ok None
-      in
-      if stated = None then fail_at place "DATASUM is absent";
-      if not has_checksum then fail_at place "CHECKSUM is absent";
-      let d = data_sum hdu in
-      let stated = Option.get stated in
-      let hs = Checksum.string 0 (header_bytes hdu) in
-      let all = Checksum.add hs d in
-      if stated <> d then
-        fail_at place "DATASUM states %d, the data unit sums to %d" stated d;
-      if all <> Checksum.mask then
-        fail_at place
-          "CHECKSUM disagrees: the HDU sums to %d, where -0 is %d (the data \
-           unit sums to %d)"
-          all Checksum.mask d)
+      let stated = stated_datasum h and checksum = states_checksum h in
+      if stated = None && not checksum then Unchecked
+      else
+        let d = data_sum hdu in
+        Option.iter
+          (fun s ->
+            if s <> d then
+              fail_at place "DATASUM states %d, the data unit sums to %d" s d)
+          stated;
+        if not checksum then Data
+        else
+          let all = Checksum.add (Checksum.string 0 (header_bytes hdu)) d in
+          if all <> Checksum.mask then
+            fail_at place
+              "CHECKSUM disagrees: the HDU sums to %d, where -0 is %d (the \
+               data unit sums to %d)"
+              all Checksum.mask d;
+          Hdu)
 
 (* Writing *)
 

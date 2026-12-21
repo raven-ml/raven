@@ -97,7 +97,7 @@ let read_all name s =
                     (keyword r))
                 (H.records hh);
               Ok ());
-          guard "verify" (fun () -> Fits.verify h);
+          guard "verify" (fun () -> Result.map ignore (Fits.verify h));
           guard "digest" (fun () -> Ok (ignore (Fits.digest h)));
           guard "unit" (fun () -> Result.map ignore (Fits.unit h));
           guard "pp" (fun () -> Ok (ignore (Format.asprintf "%a" Fits.pp h)));

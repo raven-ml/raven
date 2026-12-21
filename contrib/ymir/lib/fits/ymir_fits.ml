@@ -48,6 +48,9 @@ module Fits = struct
   let digest = Hdu.digest
   let v = Files.v
   let with_header = Files.with_header
+
+  type coverage = Files.coverage = Unchecked | Data | Hdu
+
   let verify = Files.verify
   let write = Files.write
 

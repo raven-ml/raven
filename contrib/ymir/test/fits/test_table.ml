@@ -336,7 +336,10 @@ let read_back hdus =
   let path = temp_file ~suffix:".fits" () in
   require_ok (Fits.write path hdus);
   let back = require_ok (Fits.read path) in
-  List.iter (fun h -> equal (result unit string) (Ok ()) (Fits.verify h)) back;
+  List.iter
+    (fun h ->
+      equal (result Verified.coverage string) (Ok Fits.Hdu) (Fits.verify h))
+    back;
   back
 
 let bytes_of (Nx.P t) =
