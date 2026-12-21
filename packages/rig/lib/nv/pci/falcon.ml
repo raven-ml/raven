@@ -249,6 +249,23 @@ let wait_halt base =
         ~ms:poll_ms );
   ]
 
+(* NVIDIA's RM's kflcnDisableCtxReq. *)
+let physical base =
+  [
+    Modify
+      ( base + L.nv_pfalcon_fbif_ctl,
+        mask L.nv_pfalcon_fbif_ctl_allow_phys_no_ctx,
+        put L.nv_pfalcon_fbif_ctl_allow_phys_no_ctx 1 );
+    Write (base + L.nv_pfalcon_falcon_dmactl, 0);
+  ]
+
+let gsp_core ~libos =
+  reset gsp `Riscv
+  @ [
+      Write (L.nv_pgsp_falcon_mailbox0, lo32 libos);
+      Write (L.nv_pgsp_falcon_mailbox1, hi32 libos);
+    ]
+
 (* DMA *)
 
 type section = { off : int; pa : int; va : int; size : int }
@@ -319,21 +336,17 @@ let hs base ?mailbox u =
           Write (r L.nv_pfalcon_falcon_mailbox1, hi32 m);
         ]
   in
-  [
-    (* The falcon reaches the GPU's memory at physical addresses, without a
-       context. *)
-    Modify
-      ( r L.nv_pfalcon_fbif_ctl,
-        mask L.nv_pfalcon_fbif_ctl_allow_phys_no_ctx,
-        put L.nv_pfalcon_fbif_ctl_allow_phys_no_ctx 1 );
-    Write (r L.nv_pfalcon_falcon_dmactl, 0);
-    Modify
-      ( r (L.nv_pfalcon_fbif_transcfg 0),
-        mask L.nv_pfalcon_fbif_transcfg_target
-        lor mask L.nv_pfalcon_fbif_transcfg_mem_type,
-        put L.nv_pfalcon_fbif_transcfg_mem_type
-          Defs.nv_pfalcon_fbif_transcfg_mem_type_physical );
-  ]
+  (* The falcon reaches the GPU's memory at physical addresses, without a
+     context. *)
+  physical base
+  @ [
+      Modify
+        ( r (L.nv_pfalcon_fbif_transcfg 0),
+          mask L.nv_pfalcon_fbif_transcfg_target
+          lor mask L.nv_pfalcon_fbif_transcfg_mem_type,
+          put L.nv_pfalcon_fbif_transcfg_mem_type
+            Defs.nv_pfalcon_fbif_transcfg_mem_type_physical );
+    ]
   @ dma base ~imem:true ~image:u.image u.code
   @ dma base ~imem:false ~image:u.image u.data
   @ [
@@ -363,12 +376,7 @@ let legacy ~fwsec ~booter ~libos ~wpr_meta =
           all,
           Not 0 );
     ]
-  @ reset gsp `Riscv
-  @ [
-      Write (L.nv_pgsp_falcon_mailbox0, lo32 libos);
-      Write (L.nv_pgsp_falcon_mailbox1, hi32 libos);
-    ]
-  @ reset sec2 `Falcon
+  @ gsp_core ~libos @ reset sec2 `Falcon
   @ hs sec2 ~mailbox:wpr_meta booter
   @ [
       Expect

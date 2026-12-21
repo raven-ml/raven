@@ -315,7 +315,7 @@ let doorbell_at = 0xbb0090
 
 (* The start of the region the FMC protects (WPR2), in the GPU's memory. *)
 let wpr2 c =
-  Chip.field Defs.nv_pfb_pri_mmu_wpr2_addr_lo_val
+  Field.field Defs.nv_pfb_pri_mmu_wpr2_addr_lo_val
     (Chip.get c Defs.nv_pfb_pri_mmu_wpr2_addr_lo)
   lsl 12
 

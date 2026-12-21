@@ -58,7 +58,3 @@ val get : t -> int -> int
 
 val set : t -> int -> int -> unit
 (** [set c r x] writes the low 32 bits of [x] to the register at [r]. *)
-
-val field : int * int -> int -> int
-(** [field (lo, n) x] is the [n]-bit field of [x] from bit [lo], a field of
-    [Defs]. *)

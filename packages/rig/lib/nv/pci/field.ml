@@ -34,3 +34,4 @@ let record size fill =
 
 let mask (lo, n) = ((1 lsl n) - 1) lsl lo
 let put (lo, n) x = (x land ((1 lsl n) - 1)) lsl lo
+let field (lo, n) x = (x lsr lo) land ((1 lsl n) - 1)

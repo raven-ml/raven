@@ -32,3 +32,6 @@ val mask : int * int -> int
 
 val put : int * int -> int -> int
 (** [put f x] is [x] in the field [f], cut to its bits. *)
+
+val field : int * int -> int -> int
+(** [field f x] is the field [f] of the register value [x]. *)

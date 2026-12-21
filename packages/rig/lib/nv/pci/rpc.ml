@@ -59,10 +59,10 @@ let element ~seq fn body =
   set b E.seq_num seq;
   set b E.elem_count count;
   let version =
-    Gsp_defs.nv_vgpu_msg_header_version_major_tot
-    lsl fst Gsp_defs.nv_vgpu_msg_header_version_major
-    lor Gsp_defs.nv_vgpu_msg_header_version_minor_tot
-        lsl fst Gsp_defs.nv_vgpu_msg_header_version_minor
+    put Gsp_defs.nv_vgpu_msg_header_version_major
+      Gsp_defs.nv_vgpu_msg_header_version_major_tot
+    lor put Gsp_defs.nv_vgpu_msg_header_version_minor
+          Gsp_defs.nv_vgpu_msg_header_version_minor_tot
   in
   let rpc (off, n) = (element_header + off, n) in
   set b (rpc R.header_version) version;
@@ -337,7 +337,6 @@ let page_value = Defs.nvos04_flags_channel_userd_index_page_value
 let page_fixed = Defs.nvos04_flags_channel_userd_index_page_fixed
 let per_page = 1 lsl snd index_value
 let channel_ids = per_page lsl snd page_value
-let field (lo, n) x = (x lsr lo) land ((1 lsl n) - 1)
 
 (* The ids kept for the GSP's own channels, from 0: CPU-RM allocates every
    other channel above them (KFIFO_NUM_GSP_RESERVED_CHANNELS, a define of
@@ -442,39 +441,25 @@ let registry keys =
    [libos], once SEC2 hands it over. *)
 let resume ~libos =
   let module L = Defs.Legacy in
-  let gsp = Falcon.gsp and sec2 = Falcon.sec2 in
+  let sec2 = Falcon.sec2 in
   let handoff = L.nv_pgc6_bsi_secure_scratch_14_boot_stage_3_handoff in
-  Falcon.reset gsp `Riscv
+  Falcon.gsp_core ~libos @ Falcon.start sec2
   @ [
-      Falcon.Write (L.nv_pgsp_falcon_mailbox0, libos land 0xffff_ffff);
-      Write (L.nv_pgsp_falcon_mailbox1, libos lsr 32);
-    ]
-  @ Falcon.start sec2
-  @ [
-      Poll
+      Falcon.Poll
         ( "SEC2 to hand the GSP over",
           L.nv_pgc6_bsi_secure_scratch_14,
           mask handoff,
           Is
-            (Defs.nv_pgc6_bsi_secure_scratch_14_boot_stage_3_handoff_value_done
-           lsl fst handoff),
+            (put handoff
+               Defs
+               .nv_pgc6_bsi_secure_scratch_14_boot_stage_3_handoff_value_done),
           ~ms:Falcon.poll_ms );
       Expect
         ("SEC2 failed", sec2 + L.nv_pfalcon_falcon_mailbox0, 0xffff_ffff, Is 0);
     ]
 
 (* The GSP's falcon reset, able to read physical memory without a context. *)
-let core_reset () =
-  let module L = Defs.Legacy in
-  let gsp = Falcon.gsp in
-  Falcon.reset gsp `Falcon
-  @ [
-      Modify
-        ( gsp + L.nv_pfalcon_fbif_ctl,
-          mask L.nv_pfalcon_fbif_ctl_allow_phys_no_ctx,
-          1 lsl fst L.nv_pfalcon_fbif_ctl_allow_phys_no_ctx );
-      Write (gsp + L.nv_pfalcon_falcon_dmactl, 0);
-    ]
+let core_reset () = Falcon.reset Falcon.gsp `Falcon @ Falcon.physical Falcon.gsp
 
 let sequence ~libos body =
   let module S = Gsp_defs.Rpc_cpu_sequencer in

@@ -240,7 +240,7 @@ let fwsec_desc rom =
           else
             let desc = ext + get rom e E.desc_ptr in
             let v = get rom desc Defs.Ucode_desc_header.v_desc in
-            let field f = Chip.field f v in
+            let field f = Field.field f v in
             (* Bit 0 set: the descriptor states its version. *)
             let has_version = v land 1 = 1 in
             let size = field Defs.nv_bit_falcon_ucode_desc_header_vdesc_size in

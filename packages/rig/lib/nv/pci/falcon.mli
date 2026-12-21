@@ -68,6 +68,16 @@ val start : int -> op list
 val wait_halt : int -> op list
 (** [wait_halt base] waits for the falcon's CPU to halt. *)
 
+val physical : int -> op list
+(** [physical base] lets the falcon at [base] reach memory at physical addresses
+    without a context: it sets [FBIF_CTL]'s [ALLOW_PHYS_NO_CTX] and clears
+    [DMACTL]. *)
+
+val gsp_core : libos:int -> op list
+(** [gsp_core ~libos] resets the GSP's falcon to run its RISC-V core ({!reset})
+    and gives the core its libos arguments, at the bus address [libos], in the
+    falcon's mailboxes, low word first. *)
+
 type section = {
   off : int;  (** Its offset in the image. *)
   pa : int;  (** Its address in the falcon's memory. *)

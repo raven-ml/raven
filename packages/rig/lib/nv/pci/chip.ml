@@ -20,8 +20,6 @@ type t = {
   implementation : int;
 }
 
-let field (lo, n) x = (x lsr lo) land ((1 lsl n) - 1)
-
 (* The prefix of a family's chip names. *)
 let prefix = function Ampere -> "GA10" | Ada -> "AD10" | Blackwell -> "GB20"
 
@@ -35,8 +33,8 @@ let families =
   ]
 
 let chip boot42 =
-  let arch = field Defs.nv_pmc_boot_42_architecture boot42 in
-  let impl = field Defs.nv_pmc_boot_42_implementation boot42 in
+  let arch = Field.field Defs.nv_pmc_boot_42_architecture boot42 in
+  let impl = Field.field Defs.nv_pmc_boot_42_implementation boot42 in
   match List.assoc_opt arch families with
   | Some (family, impls) when List.mem impl impls -> Ok (family, impl)
   | Some (family, _) ->

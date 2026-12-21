@@ -65,7 +65,7 @@ let format (c : Chip.t) bar ~failed : Page_table.format =
     let r = Defs.nv_virtual_function_priv_mmu_invalidate in
     Chip.set c r invalidate;
     let cleared () =
-      Chip.field Defs.nv_virtual_function_priv_mmu_invalidate_trigger
+      Field.field Defs.nv_virtual_function_priv_mmu_invalidate_trigger
         (Chip.get c r)
       = 0
     in
