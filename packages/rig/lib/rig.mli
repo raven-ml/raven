@@ -191,16 +191,10 @@ val close : t -> unit
       every device of that machine, including those still opening, and opens on
       that machine are [Error] from then on.
     - On any other lost [d], [close] runs its owed stop, or waits for the close
-      or open that runs it, then moves [d]'s collected memory
-      ({!section-stops}), also when [d] was closed before. An io device ends
-      immediately.
+      or open that runs it ({!section-stops}). An io device ends immediately.
     - A close that an exception cut short, such as [Sys.Break], or one of [d]'s
       driver in its stop or in a free, finishes when [close] is called again, at
       an open of [d]'s name that ends [d], or at a close of its machine's host.
-      After a stop cut short, [d] may never stop, and then keeps its memory and
-      its slot ({!section-errors}).
-
-    A close is never the process's {!failure}.
 
     Raises [Invalid_argument], leaving [d] as it was, if [d] is {!host}, if
     [d] is a machine's host and the call runs on the thread of an open on
@@ -229,60 +223,6 @@ val equal : t -> t -> bool
 
 val pp : Format.formatter -> t -> unit
 (** [pp] formats a device's {!val-name}. *)
-
-val arch : t -> string
-(** [arch d] names the code [d]'s processor runs. For a driver's device it is
-    the processor as its driver names it, such as ["gfx1100"], ["sm_89"] or
-    ["Apple7"]. For a host it is a level of its instruction set, followed by
-    each feature past it that rig reads and the processor has, after a [+] and
-    in lexicographic order. A host runs the code of each arch of its instruction
-    set whose level is at most its own and whose features are among its own.
-
-    On x86-64 the level is the highest of the x86-64 psABI whose features the
-    processor has and whose registers the system enables (XCR0), ["x86-64"],
-    ["x86-64-v2"], ["x86-64-v3"] or ["x86-64-v4"], and the features are the dot
-    products of bytes and 16-bit integers, [avx512vnni] (AVX512_VNNI, past
-    [x86-64-v4] alone) and [avxvnni] (AVX-VNNI): ["x86-64-v3+avxvnni"] on an
-    Arrow Lake.
-
-    On arm64 the level is ["arm64"], the base architecture with floating point
-    and Advanced SIMD, and the one feature [fp16], half-precision arithmetic in
-    both (FEAT_FP16), read from macOS's [hw.optional.arm.FEAT_FP16] alone:
-    ["arm64+fp16"] on an M1, and ["arm64"] on another system.
-
-    On riscv64 the level is ["riscv64"], RV64GC, and the features are the
-    extensions that every processor of the host has, as Linux states them by
-    [riscv_hwprobe] (from Linux 6.4, and [v] from 6.5), under their names in the
-    ISA manual: the vectors [v] (V 1.0), where the process may use them, the
-    address and bit operations [zba] and [zbb], and half precision, converted
-    ([zfhmin], [zvfhmin]) or computed ([zfh], [zvfh]), where [zvf] extensions
-    are [v]'s.
-    Past the 128 bits that [v] gives a vector register at least, the host has
-    each [zvl256b], [zvl512b] and so on, by doubling, up to the bits its
-    registers hold: ["riscv64+v+zba+zbb+zfh+zfhmin+zvfh+zvfhmin+zvl256b"]. It
-    is ["riscv64"] on another system.
-
-    On another instruction set rig knows it is the set's name as Linux's [uname]
-    gives it, with no level or features: ["ppc64le"], ["ppc64"], ["s390x"] or
-    ["loongarch64"], and [""] on one it does not know. It is the host's for a
-    {!software} device, whose code is the host's, [""] for an io device, and for
-    a device of another machine that machine's.
-
-    The x86-64 psABI,
-    {{:https://gitlab.com/x86-psABIs/x86-64-ABI}System V Application Binary
-    Interface, AMD64 Architecture Processor Supplement}, §3.1.1, table
-    "Micro-Architecture Levels". Intel's SDM, vol. 1, §14.3.2 and §15.4, for the
-    features past them. The
-    {{:https://github.com/ARM-software/acle}Arm C Language Extensions},
-    "Function Multi Versioning", which names FEAT_FP16 [fp16] and writes
-    features in lexicographic order. The
-    {{:https://github.com/riscv/riscv-isa-manual}RISC-V Instruction Set Manual},
-    vol. 1, for its extensions. *)
-
-val instruction_set : t -> string
-(** [instruction_set d] is the instruction set of [d]'s {!arch}: ["x86_64"]
-    for an x86-64 arch, ["arm64"] for an arm64 arch, ["riscv64"] for a riscv64
-    arch, and the arch itself for any other. *)
 
 val bus : t -> string option
 (** [bus d] is the bus address of [d]'s PCI function on its machine, such as
@@ -372,6 +312,65 @@ val capability : t -> 'a Type.Id.t -> 'a option
     ({!Rig_edge.type-capability}), filled when [d] opened, or [None] if it
     declares none under [k]. *)
 
+(** {3:arches Arches}
+
+    A device's {e arch} names the code its processor runs. A driver's device's
+    arch is the processor as its driver names it, such as ["gfx1100"], ["sm_89"]
+    or ["Apple7"]. A {!software} device's is the host's, an io device's is [""],
+    and a device of another machine has that machine's.
+
+    A host's arch is a {e level} of its instruction set, followed by each
+    {e feature} past that level that rig reads and the processor has, each after
+    a [+], in lexicographic order. A feature that includes another is stated
+    with it. A host runs the code of each arch of its instruction set whose
+    level is at most its own and whose features are among its own.
+    - On x86-64 the level is the highest of the x86-64 psABI whose features the
+      processor has and whose registers the system enables (XCR0): ["x86-64"],
+      ["x86-64-v2"], ["x86-64-v3"] or ["x86-64-v4"], each running the code of
+      those below it. The features are the dot products of bytes and 16-bit
+      integers, each stated from the level whose registers it takes: [avxvnni]
+      (AVX-VNNI) from ["x86-64-v3"] and [avx512vnni] (AVX512_VNNI) from
+      ["x86-64-v4"]. An Arrow Lake is ["x86-64-v3+avxvnni"].
+    - On arm64 the level is ["arm64"], the base architecture with floating point
+      and Advanced SIMD. The one feature is [fp16], half-precision arithmetic in
+      both (FEAT_FP16), which rig reads from macOS's [hw.optional.arm.FEAT_FP16]
+      alone. An M1 is ["arm64+fp16"], and an arm64 host of another system is
+      ["arm64"].
+    - On riscv64 the level is ["riscv64"], RV64GC. The features are the
+      extensions that every processor of the host has, as Linux states them
+      through [riscv_hwprobe] (from Linux 6.4, and [v] from 6.5), under their
+      names in the ISA manual: the vectors [v] (V 1.0), where the process may
+      use them, the address and bit operations [zba] and [zbb], and half
+      precision, converted ([zfhmin], [zvfhmin]) or computed ([zfh], [zvfh]),
+      the [zv] ones only with [v]. Past the 128 bits that [v] gives a vector
+      register at least, the host has each of [zvl256b], [zvl512b] and so on, by
+      doubling, up to the bits its registers hold:
+      ["riscv64+v+zba+zbb+zfh+zfhmin+zvfh+zvfhmin+zvl256b"]. A riscv64 host of
+      another system than Linux is ["riscv64"].
+    - On another instruction set that rig knows, the arch is the set's name as
+      Linux's [uname] gives it, with no level or features: ["ppc64le"],
+      ["ppc64"], ["s390x"] or ["loongarch64"]. On one it does not know, the arch
+      is [""].
+
+    The x86-64 psABI,
+    {{:https://gitlab.com/x86-psABIs/x86-64-ABI}System V Application Binary
+     Interface, AMD64 Architecture Processor Supplement}, §3.1.1, table
+    "Micro-Architecture Levels". Intel's SDM, vol. 1, §14.3.2 and §15.4, for the
+    features past them. The
+    {{:https://github.com/ARM-software/acle}Arm C Language Extensions},
+    "Function Multi Versioning", which names FEAT_FP16 [fp16] and writes
+    features in lexicographic order. The
+    {{:https://github.com/riscv/riscv-isa-manual}RISC-V Instruction Set Manual},
+    vol. 1, for its extensions. *)
+
+val arch : t -> string
+(** [arch d] is [d]'s arch ({!section-arches}). *)
+
+val instruction_set : t -> string
+(** [instruction_set d] is the instruction set of [d]'s {!arch}: ["x86_64"] for
+    an x86-64 arch, ["arm64"] for an arm64 arch, ["riscv64"] for a riscv64 arch,
+    and the arch itself for any other. *)
+
 (** {2:machines Machines}
 
     A {e machine} is a host and the devices it drives. A library that uses
@@ -399,29 +398,21 @@ val host_of : t -> t
 
 val reaches : t -> t -> bool
 (** [reaches d d'] is [true] iff [d]'s work can address [d']'s own memory
-    ({!Buffer.Device}) through a borrow on [d] ({!Buffer.borrow}). A
-    compiler that places copies asks it before any buffer exists.
-    {ul
-    {- A device reaches its own memory.}
-    {- {!host} reaches the memory of a {!software} device, and of a driver's
-       device whose driver declares [host_addresses]
-       ({!Rig_edge.type-facts}).}
-    {- Every other device whose driver declares [maps_host], as a software
-       device's does, reaches {!host}'s memory and every software device's
-       memory.}
-    {- Every other device reaches the memory of another device of its own
-       driver that it maps ({!Rig_edge.Driver.peer}).}
-    {- Devices of different machines never reach each other. An io device
-       and any other device never reach each other.}}
-    Another machine's host is a driver's device of that machine, and these
-    rules hold for it there.
+    ({!Buffer.Device}) through a borrow on [d] ({!Buffer.borrow}). A compiler
+    that places copies asks it before any buffer exists.
+    - A device reaches its own memory.
+    - {!host} reaches the memory of a {!software} device, and of a driver's
+      device whose driver declares [host_addresses] ({!Rig_edge.type-facts}).
+    - Every other device whose driver declares [maps_host], as a software
+      device's does, reaches {!host}'s memory and every software device's
+      memory.
+    - Every other device reaches the memory of another device of its own driver
+      that it maps ({!Rig_edge.Driver.peer}).
+    - Devices of different machines never reach each other. An io device and any
+      other device never reach each other.
 
-    A borrow on [d] can map the memory of every device that [d] reaches. A
-    device that reaches {!host}'s memory also maps other memory of its machine
-    that the host addresses and that starts on a page, including an io device's
-    memory through its pages ({!Rig_edge.Io.pages}). {!host} and software
-    devices also map host memory that starts elsewhere, such as a host buffer
-    under {!Buffer.paged_from} bytes. *)
+    Another machine's host is a driver's device of that machine, and these rules
+    hold for it there. *)
 
 (** {1:timeline Timelines}
 
@@ -1086,29 +1077,28 @@ val failure : unit -> string option
       either is more, and at least 4 MiB. Three buffers count only up to
       [custom_major_ratio] / 150 of the room left in the budget the memory
       counts in, so on host memory they count in full unless {!set_budget} sets
-      the host's. In a small heap a cycle also does the runtime's minimum work
-      ([small_heap_limit] of OCaml 5.5's runtime). The runtime estimates a
-      cycle's work from the major heap's size, as if [space_overhead] said its
-      live share, and a cycle does the work of its live blocks only: a heap of
-      less live data ends its cycles sooner and runs more of them, each of less
-      work. A dropped buffer returns with the sweep after the marking that finds
-      it unreachable, so its memory returns within about two cycles. Above its
-      floors the bound is proportional to [custom_major_ratio], so raising the
-      ratio holds more dropped memory between cycles and runs fewer of them. rig
-      sets none of the runtime's parameters. The bytes of buffers the minor heap
-      holds bring a minor collection once they reach the same bound, a buffer
-      counting less than the bound. For a buffer of more than
-      [custom_minor_max_size] bytes, that collection runs before the buffer is
-      made, as the minor heap collects before a block that does not fit: beyond
-      its eighth, the buffer counts toward a major cycle only once a minor
-      collection that its birth did not bring finds it live. A loop that keeps
-      each result until the next of its size is made, as one that replaces its
-      result, brings a minor collection at most once per as many results as the
-      bound holds, three unless a room's share caps it, beside the two minor
-      collections that each major cycle runs and one per minor heap of OCaml
-      words the loop allocates. A minor collection empties every domain's minor
-      heap, so on several domains the collections such loops bring add up, and
-      each promotes the result that every domain holds.
+      the host's. The runtime estimates a cycle's work from the major heap's
+      size, as if [space_overhead] said its live share, and a cycle does the
+      work of its live blocks only: a heap of less live data ends its cycles
+      sooner and runs more of them, each of less work. A dropped buffer returns
+      with the sweep after the marking that finds it unreachable, so its memory
+      returns within about two cycles. Above its floors the bound is
+      proportional to [custom_major_ratio], so raising the ratio holds more
+      dropped memory between cycles and runs fewer of them. rig sets none of the
+      runtime's parameters. The bytes of buffers the minor heap holds bring a
+      minor collection once they reach the same bound, a buffer counting less
+      than the bound. For a buffer of more than [custom_minor_max_size] bytes,
+      that collection runs before the buffer is made, as the minor heap collects
+      before a block that does not fit: beyond its eighth, the buffer counts
+      toward a major cycle only once a minor collection that its birth did not
+      bring finds it live. A loop that keeps each result until the next of its
+      size is made, as one that replaces its result, brings a minor collection
+      at most once per as many results as the bound holds, three unless a room's
+      share caps it, beside the two minor collections that each major cycle runs
+      and one per minor heap of OCaml words the loop allocates. A minor
+      collection empties every domain's minor heap, so on several domains the
+      collections such loops bring add up, and each promotes the result that
+      every domain holds.
     - A dropped buffer of another device holds its memory until a collection
       frees it, as a host buffer does. It starts in the minor heap and paces
       both collections as a host buffer does, against the bound below. A
@@ -1127,30 +1117,28 @@ val failure : unit -> string option
       that share of its room alone. Either amount is at least a page, and for a
       buffer of at most [custom_minor_max_size] bytes at least the minor heap's
       bytes.
-    - On several domains, OCaml 5.5 may complete fewer major cycles than this
-      pace asks for: it starts marking only at a minor collection, and drops the
-      work owed beyond two cycles. One domain that holds a small share of the
-      program's major heap may too, as the runtime sizes the work a domain's
-      buffers bring by that domain's own heap. So an allocation on a device, the
-      host included, whose buffers made since a major cycle last ended and not
-      yet collected hold 50 times the larger of its own bytes and the amount
-      above completes a cycle first, stopping every domain. The amount is
-      counted without its three buffers, and with live bytes only of buffers
-      held through the last three ends of a major cycle. Other domains whose
-      allocations reach the same point meanwhile join that cycle. The cycle runs
-      no function given to [Gc.finalise]: each domain runs its own at its next
-      poll, so no allocation waits for another thread's. An unreachable buffer
-      can take three cycles to be collected, and each domain allocating on the
-      device may pass the point once in each. A device's dropped memory
-      therefore stays under about three times the sum of those 50 amounts and
-      one allocation for each such domain, plus buffers that were live: each
-      counts in the amount until a cycle finds it dropped, so together they hold
-      at most 150 / [custom_major_ratio] amounts, 3.4 at the default. The bound
-      holds at the largest amount of the last five cycles: after a large part of
-      the device's memory is dropped, it stays that high for up to five cycles.
-      Where the amount is the share of a room, 50 of them pass the room at the
-      default [custom_major_ratio], and the room bounds dropped memory before
-      they do: an allocation that finds none reclaims, as below.
+    - The runtime may complete fewer major cycles than this pace asks for, on
+      several domains or on one that holds a small share of the program's major
+      heap. So an allocation on a device, the host included, whose buffers made
+      since a major cycle last ended and not yet collected hold 50 times the
+      larger of its own bytes and the amount above completes a cycle first,
+      stopping every domain. The amount is counted without its three buffers,
+      and with live bytes only of buffers held through the last three ends of a
+      major cycle. Other domains whose allocations reach the same point
+      meanwhile join that cycle. The cycle runs no function given to
+      [Gc.finalise]: each domain runs its own at its next poll, so no allocation
+      waits for another thread's. An unreachable buffer can take three cycles to
+      be collected, and each domain allocating on the device may pass the point
+      once in each. A device's dropped memory therefore stays under about three
+      times the sum of those 50 amounts and one allocation for each such domain,
+      plus buffers that were live: each counts in the amount until a cycle finds
+      it dropped, so together they hold at most 150 / [custom_major_ratio]
+      amounts, 3.4 at the default. The bound holds at the largest amount of the
+      last five cycles: after a large part of the device's memory is dropped, it
+      stays that high for up to five cycles. Where the amount is the share of a
+      room, 50 of them pass the room at the default [custom_major_ratio], and
+      the room bounds dropped memory before they do: an allocation that finds
+      none reclaims, as below.
     - The host keeps returned buffers of {!Buffer.paged_from} bytes or more for
       reuse. A kept buffer that no allocation took through 2 whole major cycles
       of the collector returns to the C library, as the cycle that completes
@@ -1216,11 +1204,21 @@ val allocated : t -> int
 
 type capacity = Rig_edge.capacity = {
   total : int;
-      (** The bytes of the device's own memory from which its driver
-          allocates, for every process and for itself. *)
+      (** The bytes of the device's own memory from which its driver allocates,
+          for every process and for itself. It does not change while the device
+          is open. *)
   free : int;
-      (** Of [total], the bytes the driver reports it would still give, to
-          any process, at the call. *)
+      (** Of [total], the bytes the driver reports it would still give, to this
+          process or another, at the call. Other processes change it at any
+          time, and no driver narrows it to this process's use on a device that
+          others share. [0 <= free <= total], and [free] counts as held every
+          byte this process holds on the device, its cache included
+          ({!section-reclaim}). It errs high where a driver leaves memory that
+          other processes hold out of it or an allocator cannot place a request
+          whole, and low where a driver counts allocations in larger units than
+          it admits them in, as KFD does; each driver's module states which. So
+          an allocation of [free] bytes or fewer may still raise
+          {!Out_of_memory}, and one of more may succeed. *)
 }
 (** The type for a device's memory as its driver reports it. *)
 
@@ -1231,22 +1229,6 @@ val capacity : t -> capacity option
     whose driver states no free memory, such as a Metal device. A driver's
     module states where its two numbers come from and what its [free] leaves
     out.
-
-    [c.total] does not change while [d] is open, and {!budget} starts at it.
-    [0 <= c.free <= c.total], and [c.free] counts as held every byte this
-    process holds on [d], its cache included ({!section-reclaim}). It differs
-    from {!budget}, which bounds this process alone.
-
-    [c.free] is the driver's own figure, not the room of one allocation. It
-    is what the driver would still give, to this process or another, as it
-    reports it at the call; other processes change it at any time, and no
-    driver narrows it to this process's use on a device that others share.
-    It errs high where a driver leaves memory that other processes hold out
-    of it or an allocator cannot place a request whole, and low where a
-    driver counts allocations in larger units than it admits them in, as
-    KFD does; each driver's module states which. So an allocation of
-    [c.free] bytes or fewer may still raise {!Out_of_memory}, and one of
-    more may succeed.
 
     A program that checks that [n] more bytes fit on [d], such as a compiled
     step's footprint, returns the cache first:
@@ -1522,12 +1504,15 @@ module Buffer : sig
   val borrow : device -> t -> t option
   (** [borrow d b] is a buffer on [d] over [b]'s bytes, without a copy, or
       [None] if [d] cannot map [b]'s memory ({!Rig.reaches}) or its driver never
-      maps it, such as pages mapped read-only. A host buffer under {!paged_from}
-      bytes may not start on a page ({!create}), and host memory off a page does
-      not borrow on a driver's device. It is [Some b] for [b] on [d]. The borrow
-      keeps [b] reachable and shares its memory, so work through it is ordered
-      as work on [b], and a borrow of a borrow maps the memory the first one
-      maps.
+      maps it, such as pages mapped read-only. [d] maps the memory of every
+      device it reaches, and a device that reaches {!host}'s memory also maps
+      other memory of its machine that the host addresses, an io device's memory
+      through its pages included ({!Rig_edge.Io.pages}). A driver's device maps
+      memory that the host addresses, other than its own driver's, only where it
+      starts on a page, which a host buffer under {!paged_from} bytes may not
+      ({!create}). It is [Some b] for [b] on [d]. The borrow keeps [b] reachable
+      and shares its memory, so work through it is ordered as work on [b], and a
+      borrow of a borrow maps the memory the first one maps.
 
       Raises [Invalid_argument] if [b] is dead; {!Lost} if [d] is
       lost or its driver faults during the borrow; {!Rig.Out_of_memory} if
@@ -2080,10 +2065,9 @@ module Buffer : sig
       [fn] read the memory only once the work that last wrote it is reached,
       and lets work use bytes [fn] wrote only after [fn]'s writes are done,
       submitting that work afterwards. Whether the work of the device whose
-      memory it is then reads [fn]'s bytes, its driver states of its own
-      [dma]. Another device's work through a {!borrow} of the memory may
-      read bytes from before [fn]'s writes. A [Dmabuf] descriptor is the
-      caller's to close.
+      memory it is then reads [fn]'s bytes, its driver states of its own [dma].
+      Another device's work through a {!borrow} of the memory may read bytes
+      from before [fn]'s writes.
 
       Raises [Invalid_argument] if [b] is dead or empty, or is {!host}'s, a
       software device's or an io device's memory, and {!Lost} if the device
@@ -2137,16 +2121,15 @@ module Image : sig
   (** [load d binary] loads [binary] on [d], such as a code object for AMD, a
       cubin for NV, a CUDA module for CUDA, a metallib for Metal or a
       relocatable ELF object for {!host} or a {!software} device
-      ({!section-host_linking}). Each call loads [binary] again, so that
-      each image's module variables are its own; host code has none, and
-      the images of one object share its code ({!section-host_code}). Where
-      [d]'s memory holds the code, it counts in [d]'s {!budget}, and [load]
-      places it there after the work submitted on [d] before it.
-      Where [d]'s copy engine copies it, [load] returns without waiting for
-      that work or the copy, and work that runs the image follows the copy.
-      The image stays loaded while it is reachable. A call on [d] that finds
-      it collected ({!Rig.section-reclaim}) unloads it once the work
-      submitted on [d] before that call is done.
+      ({!section-host_linking}). Each call loads [binary] again, so that each
+      image's module variables are its own ({!section-host_code} for host code).
+      Where [d]'s memory holds the code, it counts in [d]'s {!budget}, and
+      [load] places it there after the work submitted on [d] before it. Where
+      [d]'s copy engine copies it, [load] returns without waiting for that work
+      or the copy, and work that runs the image follows the copy. The image
+      stays loaded while it is reachable. A call on [d] that finds it collected
+      ({!Rig.section-reclaim}) unloads it once the work submitted on [d] before
+      that call is done.
 
       It is [Error why] if [d]'s driver rejects [binary], where [why] is
       [d]'s {!val-name}, then the driver's reason. [d] stays usable.
@@ -2573,15 +2556,15 @@ module Submission : sig
   (** [at_once ~workers launches] is the launches of [launches], each a
       {!launch}, which need no order among themselves. Rule 2 of
       {!Rig.section-order} orders each against every other part of the
-      submission, and none against another of them, whatever memory they use: a
+      submission, and none against another of them, whatever memory they use. A
       device may run them at the same time or in turn. A submit's [args] and the
       refusals of {!make} count each launch, in order, as a part of its own.
 
       On the host and on a {!software} device they run as one launch of all
       their groups does ({!section-host_launches}), on at most [workers]
       threads, the submitting one among them. Waking a thread takes longer than
-      a short launch: give as many as the work of all of [launches] repays, and
-      [1] where it repays none. A thread may take several groups in one go,
+      a short launch, so give as many as the work of all of [launches] repays,
+      and [1] where it repays none. A thread may take several groups in one go,
       fewer toward the end, so put the launches whose groups take longest last.
       Other devices do not read [workers].
 
@@ -2725,7 +2708,15 @@ end
     no room on the device's queues waits until the device has reached one more
     value, and asks again, holding no lock while it waits. A driver may instead
     block in its [submit] until the work fits, as Metal's does, and other
-    submits and commits on the device then wait for it ({!section-domains}). *)
+    submits and commits on the device then wait for it ({!section-domains}).
+
+    A submit copies its values into blocks that rig keeps for later submits: as
+    many sets as submits and {!free_cache}s of {!host} were ever under way
+    concurrently, each as large as the largest submission it served
+    ({!section-valid}), until a {!free_cache} of {!host} frees the sets no
+    submit holds. A [params] shorter than its part costs its own bytes and those
+    an earlier submit of the same blocks may have written past them, which the
+    submit sets back to [0]. *)
 
 val submit :
   Submission.t ->
@@ -2746,23 +2737,14 @@ val submit :
     before it returns, so a change to them afterwards changes nothing of [v]'s
     work.
 
-    [submit] copies the values into blocks that rig keeps for later submits: as
-    many sets as submits and {!free_cache}s of {!host} were ever under way at
-    once, each as large as the largest submission it served ({!section-valid}),
-    until a {!free_cache} of {!host} frees the sets no submit holds. A [params]
-    shorter than its part costs its own bytes and those an earlier submit of the
-    same blocks may have written past them, which [submit] sets back to [0].
-
     [submit] blocks while [d]'s queues have no room for the work, while it waits
     for a point on the host, and where its driver's interface says it blocks, as
     some do while a profile is being taken. Where the work exceeds [d]'s queues
     and its driver grows them ({!Rig_edge.Driver.grow}), [submit] grows them
     first. Other submits on [d] go on meanwhile and may take earlier values, and
     a growth short of memory fails no other submit. [submit] allocates nothing
-    unless it waits, a profile is being taken or [d]'s queues grow. Once it has
-    assigned [v], [d]'s driver receives [v]'s work or [d] is lost, and the
-    stamps take [(d, v)] as {!section-order} states. On {!host} and a
-    {!software} device, [v]'s work is done when [submit] returns.
+    unless it waits, a profile is being taken or [d]'s queues grow. On {!host}
+    and a {!software} device, [v]'s work is done when [submit] returns.
 
     Raises [Invalid_argument] if the submit would not be valid
     ({!section-valid}). Raises [Stdlib.Out_of_memory] if the host has no memory

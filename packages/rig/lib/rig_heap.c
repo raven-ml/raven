@@ -578,9 +578,11 @@ static LINED(_Atomic intnat) heap_collected_old;
    and runtime/major_gc.c). The runtime estimates it from the heap's size, as
    if [space_overhead] said its live share, while a cycle does the work of
    its live blocks only, so a heap of less live data ends more cycles per
-   bound. Its own bound, [caml_custom_get_max_major], is [custom_major_ratio]
-   / 150 of the heap's bytes, 29% by default, so that floating garbage stays
-   a share of what the heap holds. A program whose memory is mostly buffers
+   bound. In a small heap a cycle also does the runtime's minimum work
+   ([small_heap_limit] of OCaml 5.5's runtime). Its own bound,
+   [caml_custom_get_max_major], is [custom_major_ratio] / 150 of the heap's
+   bytes, 29% by default, so that floating garbage stays a share of what the
+   heap holds. A program whose memory is mostly buffers
    would then collect once per buffer as large as that share of its small
    heap, and mark the whole heap each time. The share is taken here of the
    program's whole memory instead: the major heap and the bytes buffers hold
