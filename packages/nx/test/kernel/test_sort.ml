@@ -20,8 +20,9 @@ module Support = Nx_kernels_support
    zeros, infinities, NaNs of both signs and several payloads, subnormals and
    extremes, else at random; or, of an element of 2 to 8 bytes, a base
    element with one byte at random, the byte changing every [stripe]
-   elements, so that the slices of one call vary in different bytes. *)
-type draw = Tied | Narrow of int | Spread | Skewed | Special | Stripes
+   elements, so that the slices of one call vary in different bytes; or the
+   base element throughout. *)
+type draw = Tied | Narrow of int | Spread | Skewed | Special | Stripes | Equal
 
 (* A sort and the recipe of its operand: [x] of [dtype] and [shape] through
    [view], its elements drawn from [seed] as [draw] says. *)
@@ -48,7 +49,8 @@ let pp_case ppf c =
     | Spread -> "spread"
     | Skewed -> "skewed"
     | Special -> "specials"
-    | Stripes -> "striped")
+    | Stripes -> "striped"
+    | Equal -> "equal")
     (String.concat ", " (view_names c.view))
     c.seed
 
@@ -127,6 +129,7 @@ let operand_of c =
           if Random.State.int rs 3 = 0 then element d rs
           else pool.(Random.State.int rs 6)
       | Skewed -> if Random.State.int rs 4 = 0 then element d rs else base
+      | Equal -> base
       | Narrow low ->
           String.mapi
             (fun j c ->
@@ -503,6 +506,12 @@ let threaded_examples =
     example (D.Any D.Uint64) [| long |] ~draw:Skewed;
     example (D.Any D.Float64) [| long |] ~draw:Skewed ~k:50_000;
     example (D.Any D.Int64) [| long |] ~draw:(Narrow 3);
+    (* One slice of equal keys, kept whole or in part. *)
+    example (D.Any D.Float32) [| long |] ~draw:Equal;
+    example (D.Any D.Float64) [| long |] ~draw:Equal ~descending:true;
+    example (D.Any D.Int64) [| long |] ~draw:Equal ~k:50_000;
+    example (D.Any D.Bfloat16) [| long |] ~draw:Equal ~descending:true ~k:7;
+    example (D.Any D.Complex64) [| long |] ~draw:Equal;
     (* Sub-byte slices on the job's threads, of an odd length, so that
        neighbouring slices' values share a byte, read through views. *)
     example (D.Any D.Int4) [| 400; 501 |]
@@ -520,6 +529,7 @@ let law_threaded (b : Support.backend) c =
   cover "one slice of 64Ki of 8-byte keys, spread" (wide && c.draw = Spread);
   cover "one slice of 64Ki of 8-byte keys, skewed" (wide && c.draw = Skewed);
   cover "one slice of 64Ki of 8-byte keys, kept whole" (wide && c.k = None);
+  cover "one slice of 64Ki of equal keys" (one && c.draw = Equal);
   cover "sub-byte slices of 100,000 elements or more"
     (bits c < 8 && total c.shape >= 100_000);
   agrees b c

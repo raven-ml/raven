@@ -430,7 +430,7 @@ static void sort_units(int64_t lo, int64_t hi, int worker, void *ctx) {
    keys share the bits counted counts again below them, and a run of
    equal keys stands sorted, in leaves of BUCKET items that spread over
    the threads. Every split takes bits off its keys' span, which bounds
-   the depth by their bits. A slice of equal keys is written in order.
+   the depth by their bits.
 
    A sort that keeps k elements moves no bin past the one that holds the
    k-th least key, which takes a bucket of its own; the sort recurses into
@@ -823,23 +823,6 @@ static void split_run(spread *p, uint64_t *k, int64_t *q, uint64_t *k2,
             shift, need - before, at + before);
 }
 
-/* Writes the result of a slice of equal keys: its elements in order. */
-static void equal_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)worker;
-  spread *p = ctx;
-  const sorter *s = p->s;
-  int64_t *pos = (int64_t *)s->a[1].base + s->l.first[1];
-  uint8_t *v = s->a[0].base + s->l.first[0] * s->w;
-  for (int64_t b = lo; b < hi; b++) {
-    int64_t i0, i1;
-    block_range(p, b, &i0, &i1);
-    for (int64_t i = i0; i < i1; i++) {
-      pos[i * s->sp] = i;
-      memcpy(v + i * s->sv * s->w, p->x + i * s->sx * s->w, (size_t)s->w);
-    }
-  }
-}
-
 /* A pass's share of the [cost] of a long slice's sort over keys of [kb]
    bytes: the passes over its elements, the span, a count and a move, and
    the result's, each a like share; the buckets sort their bytes below
@@ -879,10 +862,7 @@ static int sort_long(const sorter *s, int64_t blocks, int64_t bytes,
                  : s->sp == 1 ? (int64_t *)pos
                               : (int64_t *)(p.own[p.owned++] = malloc(room));
     p.failed = k == NULL || (p.wide && q == NULL);
-    if (!p.failed && most == least) {
-      p.m = keep;
-      nx_cpu_job(blocks, bytes, p.pass * (double)keep, equal_blocks, &p);
-    } else if (!p.failed)
+    if (!p.failed)
       split_run(&p, NULL, NULL, k, q, n, differ(most - least), keep, 0);
     if (!p.failed && p.leaves > 0)
       nx_cpu_job(p.leaves, bytes, p.pass * (double)keep * (2 * s->kb + 1),
