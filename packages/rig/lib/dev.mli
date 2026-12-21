@@ -373,10 +373,6 @@ val submitted : device -> int
 val left : device -> bool
 (** [left d] is whether [d] left its slot ({!section-owed}). *)
 
-val committed : device -> int
-(** [committed d] is the last value of [d] known committed, by {!commit} or
-    by a driver's [submit] that returned [RIG_COMMITTED]; [0] before any. *)
-
 val word : device -> int
 (** [word d] is {!Rig.signaled}[ d]: the value [d]'s word shows, or the last
     one it showed once [d] gave its slot back. It is [d]'s base on an io
@@ -434,10 +430,6 @@ val wait : device -> int -> unit
 (** [wait d v] commits [d]'s work if [v] is not committed and blocks until
     [d] reached [v]. Raises [Invalid_argument] if [v] exceeds [submitted d],
     and {!Lost} if [d] is or becomes lost. *)
-
-val wait_value : device -> int -> unit
-(** [wait_value d v] is {!wait} for a value [d] assigned, such as a point's,
-    which it does not check against [submitted d]. *)
 
 val wait_point : int -> bool -> int -> unit
 (** [wait_point st every p] is {!wait} on [p]'s device and value, committing
