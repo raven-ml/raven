@@ -659,25 +659,24 @@ val word : int
     there, or from {!Buffer.write}'s function.
 
     A call to rig that may take a lock, made inside a lock, raises
-    [Invalid_argument] as it starts, having done nothing. It raises even
-    where it needs none of the locks its thread holds, since the thread's
-    count of its locks does not say which they are. A function that takes no
-    lock may be called from a callback at any point, and never raises it:
-    {!name}, {!equal}, {!pp}, {!arch},
-    {!computes}, {!runs_on_host}, {!alignment}, {!cache_bytes},
-    {!compute_units}, {!capability},
-    {!host_of}, {!reaches}, {!submitted}, {!lost}, {!failure},
-    {!budget}, {!allocated}, {!Point.val-device}, {!Point.value},
-    {!Point.reached}, {!Point.submitted}, {!Point.pp}, the properties and
-    low-level values of
-    {!Buffer}, {!Buffer.view}, {!Buffer.reached}, {!Buffer.of_bigarray},
-    {!Image.val-device}, {!Image.name}, {!Image.image}, {!Image.params},
-    {!Image.threads}, {!Image.entry}, {!Submission}'s refs and parts,
-    {!Submission.address}, {!Buffer.share}, {!Buffer.val-keep},
-    {!Buffer.release}, {!Buffer.take}, {!Profile} but {!Profile.take},
-    {!Local.new_key}, and {!Local.get} of a value already made for the
-    device. Nor do
-    {!signaled}, {!fail} and {!lose}.
+    [Invalid_argument] as it starts, having done nothing. It raises even where
+    it needs none of the locks its thread holds, since the thread's count of its
+    locks does not say which they are. A function that takes no lock may be
+    called from a callback at any point, and never raises it:
+    - every function of {!section-properties}, {!host_of}, {!reaches},
+      {!budget}, {!allocated}, {!charged}, {!allocation}, {!submitted}, {!lost}
+      and {!failure};
+    - every function of {!Point} but {!Point.wait} and {!Point.wait_for};
+    - {!Buffer.of_bigarray}, {!Buffer.view}, {!Buffer.reached}, {!Buffer.row},
+      and every function of {!Buffer.section-properties},
+      {!Buffer.section-taking} and {!Buffer.section-low} but {!Buffer.val-dma};
+    - every function of {!Image} but {!Image.load}, {!Image.resolve} and
+      {!Image.prepare}, of {!Submission} but {!Submission.make}, and of
+      {!Profile} but {!Profile.take};
+    - {!Local.new_key}, and {!Local.get} of a value already made for the device.
+
+    Nor do {!signaled}, {!fail} and {!lose} raise it.
+
     Outside a lock, a call from a callback runs as any call does, but for a
     {!close} made inside a driver call ({!close}).
     If the callback lets the exception escape, it ends the interrupted call as
@@ -2067,8 +2066,9 @@ module Buffer : sig
       from before [fn]'s writes.
 
       Raises [Invalid_argument] if [b] is dead or empty, or is {!host}'s, a
-      software device's or an io device's memory, and {!Lost} if the device
-      whose memory it is is lost. *)
+      software device's or an io device's memory, or inside a lock
+      ({!Rig.section-domains}), and {!Lost} if the device whose memory it is is
+      lost. *)
 
   val handle : t -> nativeint
   (** [handle b] is the driver's object for [b]'s memory

@@ -878,6 +878,8 @@ let probes () =
   let b = B.create d 64 and b' = B.create d 64 and h = B.create Rig.host 64 in
   (* A buffer for the take alone, which kills it. *)
   let taken = B.create d 64 in
+  (* Memory of a driver's, which alone has a handle and answers a dma. *)
+  let driven = B.create polled 64 in
   let empty = Sub.make d [||] in
   let pt = Rig.submit empty ~buffers:[||] ~args:[||] in
   let set = Rig.Local.new_key (fun _ -> 0) in
@@ -921,6 +923,8 @@ let probes () =
       locks "Buffer.blit_to_bytes" (fun () ->
           B.blit_to_bytes b 0 (Bytes.create 1) 0 1);
       locks "Buffer.fill" (fun () -> B.fill b 'x');
+      locks "Buffer.dma" (fun () ->
+          ignore (B.dma driven ~fn:"0000:41:00.0" : (B.dma, string) result));
       locks "Image.load" (fun () -> ignore (Rig.Image.load d "code"));
       locks "Image.resolve" (fun () -> ignore (Rig.Image.resolve image "fill"));
       locks "Submission.make" (fun () -> ignore (Sub.make d [||]));
@@ -930,6 +934,12 @@ let probes () =
           ignore (Rig.Local.get unset d : int));
       locks "Profile.take" (fun () -> ignore (Rig.Profile.take ignore));
       free "name" (fun () -> ignore (Rig.name d));
+      free "bus" (fun () -> ignore (Rig.bus d));
+      free "offers" (fun () -> ignore (Rig.offers d Pinned));
+      free "granules" (fun () -> ignore (Rig.granules d));
+      free "instruction_set" (fun () -> ignore (Rig.instruction_set d));
+      free "charged" (fun () -> ignore (Rig.charged ~memory:Pinned polled));
+      free "allocation" (fun () -> ignore (Rig.allocation d 8));
       free "reaches" (fun () -> ignore (Rig.reaches d Rig.host));
       free "budget" (fun () -> ignore (Rig.budget d));
       free "allocated" (fun () -> ignore (Rig.allocated d));
@@ -944,8 +954,14 @@ let probes () =
       free "Buffer.view" (fun () -> ignore (B.view b ~first:0 ~length:1));
       free "Buffer.reached" (fun () -> ignore (B.reached b Rig.Read_write));
       free "Buffer.of_bigarray" (fun () -> ignore (B.of_bigarray ba));
+      free "Buffer.row" (fun () -> ignore (B.row 8));
+      free "Buffer.own" (fun () -> ignore (B.own b));
+      free "Buffer.share" (fun () -> B.share driven);
+      free "Buffer.phase" (fun () -> ignore (B.phase b 8));
+      free "Buffer.handle" (fun () -> ignore (B.handle driven));
       free "Buffer.take" (fun () -> ignore (B.take ~why:"probed" [ taken ]));
       free "Buffer.release" (fun () -> B.release (B.keep [ h ]));
+      free "Image.links" (fun () -> ignore (Rig.Image.links d));
       free "Image.name" (fun () -> ignore (Rig.Image.name fill));
       free "Image.image" (fun () -> ignore (Rig.Image.image fill));
       free "Image.params" (fun () -> ignore (Rig.Image.params fill));
