@@ -11,15 +11,15 @@
    one operation, and nx.cpu's rows are their own; - Rune.jit's results, as
    storage its kernels write; - Rune.jit against the eager kernel, each within
    nx.mli's bound of the exact result, rune.mli's constants for the compiled
-   one, against a float64 reference at every dtype, a sum of zeros +0, paged
-   against dense (Attentions, Paged_attentions), and over keys cut across two
-   devices against one device; - Rune.grad compiled against eager, and forward
-   mode against reverse mode, through the derivative's construct and its
-   transpose. Each law draws float32, float64, and a float32 query accumulating
-   in float64. A compiled law draws its cases on its examples' forms, which
-   compile together, a form's program once a run. Values are finite: a NaN or an
-   infinity at a hidden key gives the compiled and differentiated results NaN
-   where eager's is finite, as nx.mli and rune.mli state. *)
+   one, against a float64 reference at every dtype, a sum of zeros +0
+   (Attentions), and over keys cut across two devices against one device; -
+   Rune.grad compiled against eager, and forward mode against reverse mode,
+   through the derivative's construct and its transpose. Each law draws float32,
+   float64, and a float32 query accumulating in float64. A compiled law draws
+   its cases on its examples' forms, which compile together, a form's program
+   once a run. Values are finite: a NaN or an infinity at a hidden key gives the
+   compiled and differentiated results NaN where eager's is finite, as nx.mli
+   and rune.mli state. *)
 
 open Windtrap
 module T = Nx.Ptree
@@ -1378,20 +1378,18 @@ let start_in ~page tk =
       (3, int_range 0 tk);
     ]
 
-(* A case of [dts] with two starts, [start ~page tk]'s. *)
-let with_starts ?(start = start_in) dts =
+(* A case of [dts] with two starts, [start_in ~page tk]'s. *)
+let with_starts dts =
   let open Gen in
   let* d, c = any_of dts case in
   let page = Option.value c.page ~default:1 in
-  let+ starts = array ~size:(constant 2) (start ~page c.tk) in
+  let+ starts = array ~size:(constant 2) (start_in ~page c.tk) in
   (d, c, starts)
 
 let pp_starts ppf (d, c, s) =
   Format.fprintf ppf "%a starts %s" pp_typed (d, c)
     (String.concat "," (Array.to_list (Array.map string_of_int s)))
 
-(* Starts at most [0]. *)
-let none_hidden ~page:_ tk = Gen.of_list [ min_int; -tk - 1; -1; 0 ]
 let lead2 = [| 2 |]
 let starts_of s = Nx.create Nx.int64 lead2 (Array.map Int64.of_int s)
 
@@ -1439,13 +1437,12 @@ let within dt acc c f =
       end)
     (Nx.to_array lse)
 
-(* The compiled call with starts {!within} its bound. *)
-let starts_within (D (dt, acc), c, starts) =
-  within dt acc c (call acc c ~lead:lead2 ~starts:(starts_of starts))
-
-(* Law: {!starts_within}, over starts within the keys and past a length. *)
-let law_starts_jit ((_, c, starts) as x) =
+(* Law: the compiled call with starts is {!within} its bound. *)
+let law_starts_jit (D (dt, acc), c, starts) =
   cover "paged" (c.page <> None);
+  cover "lengths" (c.lengths <> None);
+  cover "a start of min_int" (Array.mem min_int starts);
+  cover "starts that hide no key" (Array.for_all (fun s -> s <= 0) starts);
   cover "a start within the keys"
     (Array.exists (fun s -> s > 0 && s < c.tk) starts);
   cover "a start past the length"
@@ -1454,14 +1451,7 @@ let law_starts_jit ((_, c, starts) as x) =
          let s, l = range c starts b in
          s >= l)
        [ 0; 1 ]);
-  starts_within x
-
-(* Law: starts all at most [0], which hide no key, as {!law_starts_jit}. *)
-let law_no_start ((_, c, starts) as x) =
-  cover "paged" (c.page <> None);
-  cover "lengths" (c.lengths <> None);
-  cover "a start of min_int" (Array.mem min_int starts);
-  starts_within x
+  within dt acc c (call acc c ~lead:lead2 ~starts:(starts_of starts))
 
 (* A loss of [c]'s [o] and [lse], as [grad_loss]'s, and its gradient in the
    query, keys and values compiled. *)
@@ -1870,18 +1860,17 @@ let f64 = D (Nx.float64, Nx.float64)
 let dense_example = List.nth examples 0
 let paged_example = List.nth examples 1
 
-let no_start_examples =
+(* Starts at most [0]; pages of two of six keys, lengths [3] and [6]: a start
+   past the first length and one within the keys; and starts within the first
+   and the second block of keys of a causal prefill in blocks of rows. *)
+let starts_examples =
   [
     (f32, paged_example, [| min_int; 0 |]);
     (f64, dense_example, [| -1; 0 |]);
     (f32, List.hd blocked, [| min_int; -1 |]);
+    (f32, paged_example, [| 4; 2 |]);
+    (f32, List.hd blocked, [| 70; 150 |]);
   ]
-
-(* Pages of two of six keys, lengths [3] and [6]: a start past the first length
-   and one within the keys; and starts within the first and the second block
-   of keys of a causal prefill in blocks of rows. *)
-let starts_examples =
-  [ (f32, paged_example, [| 4; 2 |]); (f32, List.hd blocked, [| 70; 150 |]) ]
 
 (* And starts within a page, below which its slots are poisoned. *)
 let outside_examples =
@@ -2218,10 +2207,6 @@ let () =
            [ test "hold whole steps of each tensor core" tile_steps ];
          group "starts and rows"
            [
-             prop ~examples:no_start_examples ~count:8
-               "starts at most 0 compiled within the bounds of eager"
-               (Gen.with_pp pp_starts (with_starts ~start:none_hidden pairs))
-               law_no_start;
              prop ~examples:starts_examples ~count:12
                "compiled within the bounds of eager"
                (Gen.with_pp pp_starts (with_starts pairs))
