@@ -28,7 +28,7 @@ let reused_handle =
       let last_handle = ref (-1) in
       let register access order memory =
         let r = p.register access order memory in
-        Result.iter (fun (r : M.registered) -> last_handle := r.handle) r;
+        Result.iter (fun (r : M.Path.registered) -> last_handle := r.handle) r;
         r
       in
       (* Hold the real kernel's completed deregistration before Region removes

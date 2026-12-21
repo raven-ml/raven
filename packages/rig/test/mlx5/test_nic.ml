@@ -499,7 +499,7 @@ let bounds =
           let cqes = ref 0 in
           let nic =
             through
-              ~with_context:(fun (c : M.context) ->
+              ~with_context:(fun (c : M.Path.context) ->
                 cqes := c.cqes;
                 c)
               ()
@@ -513,7 +513,7 @@ let bounds =
       test "a queue's bound is the one the NIC's context reads" (fun () ->
           let nic =
             through
-              ~with_context:(fun (c : M.context) -> { c with cqes = 64 })
+              ~with_context:(fun (c : M.Path.context) -> { c with cqes = 64 })
               ()
           in
           is_error ~msg:"128 completions" (M.Cq.make nic 128);
@@ -524,7 +524,7 @@ let bounds =
           let sends = ref 0 in
           let nic =
             through
-              ~with_context:(fun (c : M.context) ->
+              ~with_context:(fun (c : M.Path.context) ->
                 sends := u32 c.answer max_send_wqebb_at;
                 c)
               ()
@@ -541,7 +541,7 @@ let bounds =
         (fun () ->
           let nic =
             through
-              ~with_context:(fun (c : M.context) ->
+              ~with_context:(fun (c : M.Path.context) ->
                 { c with answer = with_u32 c.answer max_send_wqebb_at 64 })
               ()
           in
@@ -555,7 +555,7 @@ let bounds =
           let receives = ref 0 in
           let nic =
             through
-              ~with_context:(fun (c : M.context) ->
+              ~with_context:(fun (c : M.Path.context) ->
                 receives := u32 c.answer max_recv_wr_at;
                 c)
               ()
@@ -572,7 +572,7 @@ let bounds =
         (fun () ->
           let nic =
             through
-              ~with_context:(fun (c : M.context) ->
+              ~with_context:(fun (c : M.Path.context) ->
                 { c with answer = with_u32 c.answer max_recv_wr_at 64 })
               ()
           in
@@ -584,7 +584,8 @@ let bounds =
       test "the largest message is the one the port reports" (fun () ->
           let nic =
             through
-              ~with_context:(fun (c : M.context) -> { c with message = 4096 })
+              ~with_context:(fun (c : M.Path.context) ->
+                { c with message = 4096 })
               ()
           in
           equal int 4096 (M.max_message nic);

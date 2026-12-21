@@ -32,6 +32,8 @@ external acquire : unit -> unit = "caml_rig_mlx5_acquire" [@@noalloc]
 
 (* Types *)
 
+module Path = Path
+
 type memory = Path.memory =
   | Host of A.buffer
   | Dmabuf of { fd : int; offset : int; bytes : int }
@@ -47,71 +49,13 @@ type endpoint = Path.endpoint = {
   mtu : int;
 }
 
-type kernel_event = Path.kernel_event =
-  | Completed of int
-  | Cq_error of int
-  | Qp_failed of int * string
-  | Nic_failed
-  | Port_changed of string
-
-type transition = Path.transition =
-  | Reset
-  | Init of { access : access }
-  | Ready_to_receive of {
-      peer : endpoint;
-      mtu : int;
-      gid : int option;
-      served : int;
-    }
-  | Ready_to_send of { psn : int; timeout : int; retries : int; reads : int }
-
-type context = Path.context = {
-  answer : string;
-  port : [ `Infiniband of int | `Ethernet of (int * string) list ];
-  mtu : int;
-  reads : int;
-  served : int;
-  cqes : int;
-  message : int;
-}
-
-type registered = Path.registered = { handle : int; local : int; remote : int }
-
-type path = Path.t = {
-  name : string;
-  bus : string;
-  page : int;
-  context : string -> int -> (context, string) result;
-  map : int -> int -> (int, string) result;
-  register : access -> order -> memory -> (registered, string) result;
-  cq :
-    entries:int ->
-    tag:int ->
-    string ->
-    int ->
-    (int * (unit -> int) * string, string) result;
-  qp :
-    cq:int ->
-    sends:int ->
-    receives:int ->
-    tag:int ->
-    string ->
-    int ->
-    (int * int * string, string) result;
-  modify : int -> transition -> (unit, string) result;
-  destroy : [ `Region | `Cq | `Qp ] -> int -> (unit, string) result;
-  wait : int -> kernel_event list;
-  reported : unit -> unit;
-  close : unit -> unit;
-}
-
 (* Memory a ring and its doorbell record live in: the ring's bytes rounded up to
    pages, then a page whose first 8 bytes are the record. *)
 type ring = { mem : int; size : int; buf : A.buffer; record : int }
 
 type t = {
-  path : path;
-  facts : context; (* the port and limits *)
+  path : Path.t;
+  facts : Path.context; (* the port and limits *)
   uar : int array; (* the host address of each system page of registers *)
   per_page : int; (* access regions per system page *)
   register_size : int;
@@ -355,7 +299,7 @@ let port_address = function
       let i, g = Option.value ~default:first (List.find_opt ipv4_mapped gs) in
       Ok (Some i, Gid g)
 
-let make p =
+let make (p : Path.t) =
   guarded "make" @@ fun () ->
   let attempt () =
     let module R = D.Ucontext_resp in
@@ -493,7 +437,7 @@ module Region = struct
     if bytes <= 0 || address < 0 then
       invalid_arg
         (strf "Rig_mlx5.Region.register: %d bytes at 0x%x" bytes address);
-    let* (g : registered) = nic.path.register access order m in
+    let* (g : Path.registered) = nic.path.register access order m in
     let r =
       {
         nic;
@@ -873,7 +817,7 @@ module Qp = struct
     | `Infiniband _, Lid _ | `Ethernet _, Gid _ -> ()
     | _ -> invalid_arg "Rig_mlx5.Qp.connect: an address of another link layer");
     let p = nic.path and f = nic.facts in
-    let steps =
+    let steps : Path.transition list =
       [
         Init { access };
         Ready_to_receive
@@ -885,7 +829,7 @@ module Qp = struct
     (* A connect that an error or an exception ended may have left the pair
        initialised or ready to receive, from which no initialisation goes: the
        next starts from reset. [moved] is stored before the first change. *)
-    let steps = if q.moved then Reset :: steps else steps in
+    let steps = if q.moved then Path.Reset :: steps else steps in
     q.moved <- true;
     let* () =
       List.fold_left
@@ -997,7 +941,7 @@ let wait nic ~ms =
     | Some q -> strf "queue pair 0x%x" q.q_number
     | None -> "a destroyed queue pair"
   in
-  let event = function
+  let event : Path.kernel_event -> event option = function
     | Completed tag -> (
         match find (fun () -> nic.cqs) tag with
         | Some c -> Some (Completion c)

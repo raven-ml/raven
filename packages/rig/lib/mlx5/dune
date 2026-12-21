@@ -1,9 +1,9 @@
 ; ConnectX NICs of this machine, opened through Linux's RDMA subsystem and
 ; driven once open: regions, completion queues and queue pairs.
 
-; The record below the interface's stop comment, (**/**), has fields whose
-; types are hidden there too, and odoc 3 warns for it although the record is
-; hidden as well. Its warnings are not errors here; see the root dune.
+; What stands below the interface's stop comment, (**/**), names types that are
+; hidden there too, and odoc 3 warns for it although it is hidden as well. Its
+; warnings are not errors here; see the root dune.
 (env
  (_
   (odoc
@@ -14,7 +14,7 @@
  (public_name rig.mlx5)
  (libraries rig_clock rig_edge rig_edge_primitive rig_mlx5_abi unix)
  (modules_without_implementation path)
- (private_modules defs path uverbs)
+ (private_modules defs uverbs)
  (foreign_stubs
   (language c)
   (names rig_mlx5_stubs rig_mlx5_uverbs_stubs)))

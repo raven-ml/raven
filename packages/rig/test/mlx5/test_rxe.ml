@@ -49,7 +49,7 @@ let opened () =
 let memory n =
   let b = Bigarray.Array1.create Bigarray.char Bigarray.c_layout n in
   Bigarray.Array1.fill b '\000';
-  (b, M.Region.Host b)
+  (b, M.Path.Host b)
 
 let context =
   test "a context reports a RoCE v2 port and its limits" (fun () ->
@@ -64,20 +64,20 @@ let context =
       p.close ())
 
 let regions =
-  let access_name : M.Region.access -> string = function
+  let access_name : M.Path.access -> string = function
     | Local -> "local"
     | Remote_write -> "remote write"
     | Remote -> "remote"
   in
-  let order_name : M.Region.order -> string = function
+  let order_name : M.Path.order -> string = function
     | In_order -> "in order"
     | Any_order -> "in any order"
   in
   cases "memory registers for each access and order, with distinct keys"
     ~id:(fun (a, o) -> access_name a ^ ", " ^ order_name o)
     (List.concat_map
-       (fun a -> [ (a, M.Region.In_order); (a, Any_order) ])
-       [ M.Region.Local; Remote_write; Remote ])
+       (fun a -> [ (a, M.Path.In_order); (a, Any_order) ])
+       [ M.Path.Local; Remote_write; Remote ])
     (fun (access, order) ->
       let p, _ = opened () in
       let b, m = memory 8192 in
@@ -96,7 +96,7 @@ let cq_answer = 16
 let qp_answer = 32
 
 (* Two queue pairs of one port connected to each other. *)
-let connect (p : M.path) (c : M.context) =
+let connect (p : M.Path.t) (c : M.Path.context) =
   let gid, g =
     match c.port with
     | `Ethernet (g :: _) -> g
@@ -110,10 +110,10 @@ let connect (p : M.path) (c : M.context) =
   in
   let a, qa, _ = qp 2 in
   let b, qb, _ = qp 3 in
-  let endpoint qp psn = { M.Qp.qp; psn; address = Gid g; mtu = c.mtu } in
+  let endpoint qp psn = { M.Path.qp; psn; address = Gid g; mtu = c.mtu } in
   let steps h peer psn =
     [
-      M.Init { access = Remote };
+      M.Path.Init { access = Remote };
       Ready_to_receive { peer; mtu = c.mtu; gid = Some gid; served = c.served };
       Ready_to_send { psn; timeout = 14; retries = 7; reads = c.reads };
     ]
