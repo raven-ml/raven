@@ -2774,11 +2774,11 @@ val softmax :
   ?where:'d bool_t ->
   (float, 's, 'd) t ->
   (float, 's, 'd) t
-(** [softmax ~axes ~scale ~where x] is [exp (scale x) / Σ exp (scale x)]
-    along [axes], [[-1]] by default; [scale] defaults to [1.]. The exponents
-    are shifted by the greatest [scale x] of each lane, so none overflows. A
-    lane holding a NaN, or whose greatest [scale x] is infinite, is NaN.
-    Elsewhere an element whose [scale x] is [-∞] is [+0.].
+(** [softmax ~axes ~scale ~where x] is [exp (scale x) / Σ exp (scale x)] along
+    [axes], [[-1]] by default; [scale] defaults to [1.]. The exponents are
+    shifted by the greatest [scale x] of each lane, so none overflows. A lane
+    holding a NaN [scale x], or whose greatest is infinite, is NaN. Elsewhere an
+    element whose [scale x] is [-∞] is [+0.].
 
     [where], broadcast to [x]'s shape, selects the elements each lane holds,
     all of them by default: an element outside it takes no part in the lane's
