@@ -1468,6 +1468,9 @@ let order_rows =
       Thumper.bench_with_setup "sort-f32-1024x1024-rows"
         ~setup:(fun () -> Nx.reshape [| 1024; 1024 |] (u1m ()))
         Nx.sort;
+      Thumper.bench_with_setup "sort-f64-1M" ~setup:u1m64 Nx.sort;
+      Thumper.bench_with_setup "top_k-1000-f64-1M" ~setup:u1m64
+        (Nx.top_k ~k:1000);
       Thumper.bench_with_setup "top_k-8-f32-64x16384"
         ~setup:(fun () -> Nx.reshape [| 64; n1m / 64 |] (u1m ()))
         (Nx.top_k ~k:8);

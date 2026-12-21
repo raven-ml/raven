@@ -21,10 +21,11 @@
    k of many; by insertion below SMALL elements; otherwise by LSD
    radix of 8-bit digits of each key less the slice's least, over the
    digits their span takes, skipping a digit every key shares, from one
-   pass that counts every digit; a long slice's keys split by their digits
-   from the top until each bucket sorts so in the cache. Keys that span at
-   most 4 bytes travel above their positions in one word: integers of a
-   narrow range sort as 32-bit keys whatever their width. A complex128's
+   pass that counts every digit; a long slice's keys split by their top
+   bits until each bucket sorts so in the cache, none past the k-th least
+   moving (Long slices). Keys that span at most 4 bytes travel above their
+   positions in one word: integers of a narrow range sort as 32-bit keys
+   whatever their width. A complex128's
    two keys sort by the imaginary part's, then stably by the real part's.
    Values then move once, by position, their bits unchanged. */
 
@@ -45,7 +46,8 @@
 #define KEEP 64
 #define SPARE 8
 
-/* The elements a sort into slots makes the keys of at once. */
+/* The elements whose keys a sort into slots, or a long slice's pass,
+   makes at once. */
 #define BLOCK 256
 
 /* A long slice's buckets of at most this many items sort in the cache: an
@@ -54,8 +56,16 @@
    measured. */
 #define BUCKET (32 * 1024)
 
-/* A single slice at least this long sorts on several threads. */
+/* A single slice at least this long sorts by its keys' top bits first
+   (Long slices). */
 #define LONG (64 * 1024)
+
+/* A split of a long slice's items counts them in bins of the top bits of
+   their keys' span: as many bits as leave a bin of at most BIN items
+   where the keys spread evenly, at most BIN_BITS. */
+#define BIN (BUCKET / 32)
+#define BIN_BITS 11
+#define BINS (1 << BIN_BITS)
 
 /* A slice's scratch: two arrays of keys and two of positions. */
 #define SCRATCH 4
@@ -200,9 +210,9 @@ static void radix(uint64_t *k, int64_t *p, uint64_t *k2, int64_t *p2,
 
 /* Sorts the [n] items [t], each a key of [kb] bytes, at most 4, above its
    position in the low 32 bits, by LSD radix over the key's digits through
-   [t2]: half the bytes a pass moves of radix's. The result lands back in
-   [t]. */
-static void radix_packed(uint64_t *t, uint64_t *t2, int64_t n, int kb) {
+   [t2]: half the bytes a pass moves of radix's. Answers whether the
+   sorted items ended in t2. */
+static int radix_packed(uint64_t *t, uint64_t *t2, int64_t n, int kb) {
   int64_t count[4][256];
   memset(count, 0, (size_t)kb * sizeof count[0]);
   for (int64_t i = 0; i < n; i++)
@@ -222,301 +232,7 @@ static void radix_packed(uint64_t *t, uint64_t *t2, int64_t n, int kb) {
     ts = td;
     td = tt;
   }
-  if (ts != t) memcpy(t, ts, (size_t)n * sizeof *t);
-}
-
-/* A long slice's radix on the job's threads, most significant digit first.
-   Each block of items finds the span of its keys. A split of a run of
-   items sharing their digits above one counts that digit in every block,
-   makes the counts each block's offsets, digit by digit and block by
-   block, and every block moves its items to them; blocks keep their
-   items' order, so the split stays stable. Each digit's bucket of at most
-   BUCKET items then sorts by its digits below in the cache, a job's unit
-   each, and each larger one splits again by the next digit. A digit every
-   item of a run shares moves nothing. Keys spanning at most 4 bytes travel
-   packed above their positions, wider ones beside them.
-
-   Splits alternate the items between two pairs of arrays, and the buckets
-   sorted in the cache land in the first, from which the result is
-   written. Where the slice keeps every element, the positions'
-   destination, and a wide key's values', serve as two of the arrays:
-   fresh pages from the system cost about as much as a pass over them. */
-
-typedef struct {
-  const sorter *s;
-  const uint8_t *x; /* the slice's first element */
-  uint64_t *k[2];   /* the items' two arrays, the result in the first */
-  int64_t *q[2];    /* the positions beside wide keys, else NULL */
-  uint64_t *src, *dst;
-  int64_t *psrc, *pdst; /* a split's source and destination */
-  int64_t lo, n, all, blocks; /* a split's run of items, of all items */
-  double pass, whole; /* a split's share of the sort's cost, a pass's */
-  int shift, digits, in;
-  uint64_t least, flip; /* subtracted from, and xored into, each key */
-  uint64_t (*span)[2];  /* each block's least and greatest key */
-  int64_t (*count)[256];
-  int64_t start[257]; /* each bucket's first item, after a split's count */
-  int64_t *pos;       /* the positions' destination */
-  uint8_t *v;         /* the values' destination */
-} spread;
-
-static void block_range(const spread *p, int64_t b, int64_t *lo, int64_t *hi) {
-  *lo = p->lo + p->n * b / p->blocks;
-  *hi = p->lo + p->n * (b + 1) / p->blocks;
-}
-
-static void span_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)worker;
-  const spread *p = ctx;
-  const sorter *s = p->s;
-  for (int64_t b = lo; b < hi; b++) {
-    int64_t i0, i1;
-    block_range(p, b, &i0, &i1);
-    uint64_t least = ~0ull, most = 0;
-    for (int64_t i = i0; i < i1; i++) {
-      uint64_t k = key_of(s->dt, p->x + i * s->sx * s->w) ^ p->flip;
-      least = k < least ? k : least;
-      most = k > most ? k : most;
-    }
-    p->span[b][0] = least;
-    p->span[b][1] = most;
-  }
-}
-
-static void key_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)worker;
-  const spread *p = ctx;
-  const sorter *s = p->s;
-  for (int64_t b = lo; b < hi; b++) {
-    int64_t i0, i1;
-    block_range(p, b, &i0, &i1);
-    for (int64_t i = i0; i < i1; i++) {
-      uint64_t k = (key_of(s->dt, p->x + i * s->sx * s->w) ^ p->flip) - p->least;
-      if (p->psrc == NULL) p->src[i] = k << 32 | (uint64_t)i;
-      else {
-        p->src[i] = k;
-        p->psrc[i] = i;
-      }
-    }
-  }
-}
-
-static void count_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)worker;
-  const spread *p = ctx;
-  for (int64_t b = lo; b < hi; b++) {
-    int64_t i0, i1, *c = p->count[b];
-    block_range(p, b, &i0, &i1);
-    memset(c, 0, 256 * sizeof *c);
-    for (int64_t i = i0; i < i1; i++) c[(p->src[i] >> p->shift) & 255]++;
-  }
-}
-
-static void move_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)worker;
-  const spread *p = ctx;
-  for (int64_t b = lo; b < hi; b++) {
-    int64_t i0, i1, at[256];
-    block_range(p, b, &i0, &i1);
-    memcpy(at, p->count[b], sizeof at);
-    if (p->psrc == NULL)
-      for (int64_t i = i0; i < i1; i++)
-        p->dst[at[(p->src[i] >> p->shift) & 255]++] = p->src[i];
-    else
-      for (int64_t i = i0; i < i1; i++) {
-        int64_t j = at[(p->src[i] >> p->shift) & 255]++;
-        p->dst[j] = p->src[i];
-        p->pdst[j] = p->psrc[i];
-      }
-  }
-}
-
-/* Counts digit [d] of every block's items and makes the counts each
-   block's offsets, digit by digit and block by block, each digit's first
-   item in [start]; answers the most items of one digit. */
-static int64_t count_digit(spread *p, int d, int64_t bytes) {
-  p->shift = (p->psrc == NULL ? 32 : 0) + 8 * d;
-  nx_cpu_job(p->blocks, bytes, p->pass, count_blocks, p);
-  int64_t at = p->lo, most = 0;
-  for (int g = 0; g < 256; g++) {
-    int64_t first = at;
-    for (int64_t b = 0; b < p->blocks; b++) {
-      int64_t c = p->count[b][g];
-      p->count[b][g] = at;
-      at += c;
-    }
-    p->start[g] = first;
-    most = at - first > most ? at - first : most;
-  }
-  p->start[256] = at;
-  return most;
-}
-
-/* Sorts the [m] items from [i] of the arrays [in] by their [d] low digits
-   in the cache, through the other arrays, landing them in the first. */
-static void settle(const spread *p, int in, int64_t i, int64_t m, int d) {
-  uint64_t *k = p->k[in] + i, *k2 = p->k[!in] + i;
-  if (p->q[0] == NULL) {
-    if (m > 1) radix_packed(k, k2, m, d);
-    if (in) memcpy(k2, k, (size_t)m * sizeof *k);
-    return;
-  }
-  int64_t *q = p->q[in] + i, *q2 = p->q[!in] + i;
-  if (m > 1) radix(k, q, k2, q2, m, d);
-  if (in) {
-    memcpy(k2, k, (size_t)m * sizeof *k);
-    memcpy(q2, q, (size_t)m * sizeof *q);
-  }
-}
-
-/* Sorts each bucket of a split of at most BUCKET items. */
-static void bucket_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)worker;
-  const spread *p = ctx;
-  for (int64_t g = lo; g < hi; g++) {
-    int64_t i = p->start[g], m = p->start[g + 1] - i;
-    if (m <= BUCKET) settle(p, p->in, i, m, p->digits);
-  }
-}
-
-/* Writes the positions and values of the sorted items' blocks: a value
-   from its key where unkey can, else from its position. An item may lie
-   in the destination it is written to, at its own index. Gathering the
-   values cost 0.85 ms of a million float64s' 4.5, their keys 0.15. */
-static void emit_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)worker;
-  const spread *p = ctx;
-  const sorter *s = p->s;
-  for (int64_t b = lo; b < hi; b++) {
-    int64_t i0, i1;
-    block_range(p, b, &i0, &i1);
-    if (i1 > s->keep) i1 = s->keep;
-    for (int64_t i = i0; i < i1; i++) {
-      uint64_t t = p->k[0][i], k = p->q[0] == NULL ? t >> 32 : t;
-      int64_t q = p->q[0] == NULL ? (int64_t)(t & 0xFFFFFFFFu) : p->q[0][i];
-      uint8_t *v = p->v + i * s->sv * s->w;
-      p->pos[i * s->sp] = q;
-      if (!unkey(s->dt, (k + p->least) ^ p->flip, v))
-        memcpy(v, p->x + q * s->sx * s->w, (size_t)s->w);
-    }
-  }
-}
-
-/* [there], or n words of the system's, kept in [own] to be freed; NULL if
-   memory runs out. */
-static uint64_t *take(uint64_t *there, int64_t n, uint64_t **own, int *owned) {
-  if (there != NULL) return there;
-  uint64_t *t = malloc((size_t)n * sizeof *t);
-  if (t != NULL) own[(*owned)++] = t;
-  return t;
-}
-
-/* Sorts the [m] items from [i] of the arrays [in], which share their
-   digits above [d], into the first arrays: a split by digit [d] on the
-   job's threads, then each bucket below it in the cache, or by another
-   split where larger than BUCKET. */
-static void split(spread *p, int in, int64_t i, int64_t m, int d,
-                  int64_t bytes) {
-  if (m <= BUCKET || d < 0) {
-    settle(p, in, i, m, d + 1);
-    return;
-  }
-  p->lo = i;
-  p->n = m;
-  p->pass = p->whole * (double)m / (double)p->all;
-  p->src = p->k[in];
-  p->dst = p->k[!in];
-  p->psrc = p->q[in];
-  p->pdst = p->q[!in];
-  if (count_digit(p, d, bytes) == m) {
-    split(p, in, i, m, d - 1, bytes);
-    return;
-  }
-  nx_cpu_job(p->blocks, bytes, p->pass, move_blocks, p);
-  int64_t start[257];
-  memcpy(start, p->start, sizeof start);
-  p->in = !in;
-  p->digits = d;
-  nx_cpu_job(256, bytes, 2 * d * p->pass, bucket_blocks, p);
-  for (int g = 0; g < 256; g++)
-    if (start[g + 1] - start[g] > BUCKET)
-      split(p, !in, start[g], start[g + 1] - start[g], d - 1, bytes);
-}
-
-/* Sorts the items of [p], over [kb] bytes of keys, and writes the
-   result. */
-static void passes(spread *p, int kb, int64_t bytes) {
-  p->src = p->k[0];
-  p->psrc = p->q[0];
-  nx_cpu_job(p->blocks, bytes, p->pass, key_blocks, p);
-  split(p, 0, 0, p->all, kb - 1, bytes);
-  p->lo = 0;
-  p->n = p->all;
-  p->pass = p->whole;
-  nx_cpu_job(p->blocks, bytes, p->pass, emit_blocks, p);
-}
-
-/* A pass's share of the [cost] of a long slice's sort over keys of [kb]
-   bytes: the passes over its items, at most the keys' span, the keys, a
-   count and a move for each split, about two for most keys, and the
-   result's, each a like share; the buckets sort their bytes below the
-   splits' in the cache, two passes a byte. */
-static double pass_cost(double cost, int kb) { return cost / (3 + 2 * kb); }
-
-/* Sorts the one slice of [s], of [bytes] and [cost], on [blocks] blocks,
-   each of its passes a share of the cost. Answers 0, or -1 where memory
-   runs out. */
-static int sort_long(const sorter *s, int64_t blocks, int64_t bytes,
-                     double cost) {
-  int64_t n = s->n;
-  uint64_t mask = s->kb == 8 ? ~0ull : (1ull << (8 * s->kb)) - 1;
-  spread p = {.s = s,
-              .x = s->a[2].base + s->l.first[2] * s->w,
-              .n = n,
-              .all = n,
-              .blocks = blocks,
-              .pass = pass_cost(cost, s->kb),
-              .whole = pass_cost(cost, s->kb),
-              .flip = s->descending ? mask : 0,
-              .span = malloc((size_t)blocks * sizeof *p.span),
-              .count = malloc((size_t)blocks * sizeof *p.count),
-              .pos = (int64_t *)s->a[1].base + s->l.first[1],
-              .v = s->a[0].base + s->l.first[0] * s->w};
-  uint64_t *own[4];
-  int owned = 0, ok = p.span != NULL && p.count != NULL;
-  if (ok) {
-    nx_cpu_job(blocks, bytes, p.pass, span_blocks, &p);
-    uint64_t least = ~0ull, most = 0;
-    for (int64_t b = 0; b < blocks; b++) {
-      least = p.span[b][0] < least ? p.span[b][0] : least;
-      most = p.span[b][1] > most ? p.span[b][1] : most;
-    }
-    p.least = least;
-    int kb = nx_cpu_span_bytes(most - least);
-    int whole = s->keep == n;
-    uint64_t *in_pos = whole && s->sp == 1 ? (uint64_t *)p.pos : NULL;
-    /* Values of 8 bytes hold the keys in place where they lie on words: a
-       complex64's may lie on 4 bytes alone. */
-    int words = s->w == 8 && (uintptr_t)p.v % sizeof(uint64_t) == 0;
-    uint64_t *in_v = whole && s->sv == 1 && words ? (uint64_t *)p.v : NULL;
-    if (kb <= 4) {
-      p.k[0] = take(in_pos, n, own, &owned);
-      p.k[1] = take(NULL, n, own, &owned);
-      ok = p.k[0] != NULL && p.k[1] != NULL;
-    } else {
-      p.q[0] = (int64_t *)take(in_pos, n, own, &owned);
-      p.q[1] = (int64_t *)take(NULL, n, own, &owned);
-      p.k[0] = take(NULL, n, own, &owned);
-      p.k[1] = take(in_v, n, own, &owned);
-      ok = p.q[0] != NULL && p.q[1] != NULL && p.k[0] != NULL &&
-           p.k[1] != NULL;
-    }
-    if (ok) passes(&p, kb, bytes);
-  }
-  for (int i = 0; i < owned; i++) free(own[i]);
-  free(p.span);
-  free(p.count);
-  return ok ? 0 : -1;
+  return ts != t;
 }
 
 /* Slices */
@@ -604,7 +320,7 @@ static void by_span(const sorter *s, const uint64_t span[2], uint64_t *k,
     return;
   }
   for (int64_t i = 0; i < n; i++) k[i] = (k[i] - least) << 32 | (uint64_t)i;
-  radix_packed(k, k2, n, kb);
+  if (radix_packed(k, k2, n, kb)) k = k2;
   for (int64_t i = 0; i < keep; i++) p[i] = (int64_t)(k[i] & 0xFFFFFFFFu);
 }
 
@@ -686,8 +402,500 @@ static void sort_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   }
 }
 
-/* The external. [values] keeps the first elements of each slice, as many
-   as its extent along the axis. */
+/* Long slices
+
+   A long slice sorts by radix, most significant digit first, on the job's
+   threads in blocks of its items. Each block finds the span of its
+   elements' keys, made in the cache BLOCK at a time (make_keys). A split
+   of a run of items counts, in every block, the bin of each key less the
+   slice's least: its top w bits below those the run's keys share. It
+   groups adjacent bins into at most 256 buckets of at most BUCKET items,
+   unless one bin holds more, makes the counts each block's offsets,
+   bucket by bucket and block by block, and every block moves its items, a
+   key and its element's position, to their bucket; blocks keep their
+   items' order, so the split stays stable. The first split counts and
+   moves the elements, their keys made again; a later one the items it
+   moved. A bucket of at most BUCKET items is a leaf. A larger one splits
+   again on the job's threads, through the part of the run its items
+   left, or after the first split an array of its own. All the leaves
+   sort in one job after the splits, each on a thread by LSD radix of
+   8-bit digits in the cache, through the part of the run its items left,
+   or after the first split the thread's kept scratch (nx_cpu_take), and
+   write their part of the result.
+
+   A split takes w bits such that a bin holds at most BIN items where the
+   keys spread evenly, at most BIN_BITS: bins finer than buckets let
+   buckets follow keys that bunch, as floats' do by their exponents. A
+   split's count also finds the bits where its keys differ: a run whose
+   keys share the bits counted counts again below them, and a run of
+   equal keys stands sorted, in leaves of BUCKET items that spread over
+   the threads. Every split takes bits off its keys' span, which bounds
+   the depth by their bits. A slice of equal keys is written in order.
+
+   A sort that keeps k elements moves no bin past the one that holds the
+   k-th least key, which takes a bucket of its own; the sort recurses into
+   it with the same rule. Where it runs past k in a split of the
+   elements, it moves to an array of its own, or, of more than BUCKET
+   items whose keys differ, not at all: the elements in its bin count
+   again, finer, as a run of their own. Of equal keys, only its items up
+   to the k-th move.
+
+   The items lie in the result: keys spanning at most 4 bytes packed above
+   their positions in the positions' destination, wider ones in the
+   values' beside their positions, where these lie in order on words; else
+   in arrays of their own. A leaf's items in the result lie at their own
+   place in it, written there in place. */
+
+typedef struct {
+  uint64_t *k, *k2;
+  int64_t *q, *q2;
+  int64_t m, at;
+  int b;
+} leaf;
+
+typedef struct {
+  const sorter *s;
+  const uint8_t *x;      /* the slice's first element */
+  int64_t blocks;        /* a split's blocks */
+  double pass;           /* a pass over an item's share of the cost */
+  int wide, failed;      /* keys beside positions; memory ran out */
+  uint64_t least, flip;  /* subtracted from, and xored into, each key */
+  uint64_t (*span)[2];   /* each block's least and greatest key of a run */
+  int64_t (*count)[BINS]; /* each block's count of each bin */
+  int64_t (*at)[256];    /* each block's offset in each bucket */
+  leaf *leaf;            /* the buckets that sort on one thread */
+  int64_t leaves, room;
+  uint64_t *own[67];     /* the arrays to free: the items', a split's */
+  int owned;             /* scratch at each depth, the last bucket's */
+  /* A split: */
+  uint64_t *sk;          /* its run's items, NULL for the elements */
+  int64_t *sq;           /* their positions beside wide keys, else NULL */
+  int64_t m;             /* its items */
+  int shift, w, last;    /* its bins, w bits from shift; its last bucket */
+  int bin;               /* the first bin of its last bucket */
+  uint64_t top, prefix;  /* the elements' run: keys whose bits top are
+                            prefix */
+  int64_t cap;           /* the most items of a bucket it moves */
+  uint16_t of[BINS];     /* each bin's bucket, past the last for none */
+  int bits[256];         /* the low bits where each bucket's keys differ */
+  int64_t start[257];    /* each bucket's first item in the run */
+  uint64_t *dk[256];     /* each bucket's items */
+  int64_t *dq[256];      /* and their positions beside wide keys */
+} spread;
+
+static void block_range(const spread *p, int64_t b, int64_t *lo, int64_t *hi) {
+  *lo = p->m * b / p->blocks;
+  *hi = p->m * (b + 1) / p->blocks;
+}
+
+/* The bits of the bins of a split of [m] items whose keys differ in their
+   [b] low bits. */
+static int width(int64_t m, int b) {
+  int w = 1;
+  while (w < BIN_BITS && m >> w > BIN) w++;
+  return w < b ? w : b;
+}
+
+/* The low bits of [x] up to its highest set one: where keys differ, of
+   their least xor their greatest. */
+static int differ(uint64_t x) { return x == 0 ? 0 : 64 - __builtin_clzll(x); }
+
+/* The key of the item [t], whose position lies beside it in [q], else
+   packed below it. */
+static inline uint64_t key_at(const int64_t *q, uint64_t t) {
+  return q != NULL ? t : t >> 32;
+}
+
+/* The passes' loops keep the spread's fields in locals: under
+   -fno-strict-aliasing a store through a count would reload them. */
+
+static void count_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)worker;
+  spread *p = ctx;
+  const sorter *s = p->s;
+  int64_t step = s->sx * s->w;
+  int shift = p->shift, off = p->sq != NULL ? 0 : 32;
+  uint64_t mask = (1ull << p->w) - 1, least0 = p->least, top = p->top,
+           prefix = p->prefix;
+  for (int64_t b = lo; b < hi; b++) {
+    int64_t i0, i1, *c = p->count[b];
+    uint64_t least = ~0ull, most = 0;
+    block_range(p, b, &i0, &i1);
+    memset(c, 0, (size_t)(mask + 1) * sizeof *c);
+    if (p->sk == NULL)
+      for (int64_t i = i0; i < i1; i += BLOCK) {
+        uint64_t k[BLOCK], span[2];
+        int64_t m = i1 - i < BLOCK ? i1 - i : BLOCK;
+        make_keys(s, p->x + i * step, m, step, p->flip, k, span);
+        /* The first count, of no bits over every element, finds the
+           slice's span alone. */
+        if ((mask | top) == 0) {
+          c[0] += m;
+          least = span[0] < least ? span[0] : least;
+          most = span[1] > most ? span[1] : most;
+          continue;
+        }
+        for (int64_t j = 0; j < m; j++) {
+          /* An element out of the run counts 0, at random in a split
+             of a bucket of the elements, so without a branch. */
+          uint64_t y = k[j] - least0, in = (y & top) == prefix;
+          uint64_t ly = y | (in - 1), my = y & -in;
+          c[(y >> shift) & mask] += (int64_t)in;
+          least = ly < least ? ly : least;
+          most = my > most ? my : most;
+        }
+      }
+    else
+      for (int64_t i = i0; i < i1; i++) {
+        uint64_t y = p->sk[i] >> off;
+        c[(y >> shift) & mask]++;
+        least = y < least ? y : least;
+        most = y > most ? y : most;
+      }
+    p->span[b][0] = least;
+    p->span[b][1] = most;
+  }
+}
+
+static void move_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)worker;
+  spread *p = ctx;
+  const sorter *s = p->s;
+  int64_t step = s->sx * s->w, cap = p->cap;
+  int shift = p->shift, last = p->last, wide = p->wide;
+  uint64_t mask = (1ull << p->w) - 1, least = p->least, top = p->top,
+           prefix = p->prefix;
+  const uint16_t *of = p->of;
+  uint64_t *const *dk = p->dk;
+  int64_t *const *dq = p->dq;
+  for (int64_t b = lo; b < hi; b++) {
+    int64_t i0, i1, *at = p->at[b];
+    block_range(p, b, &i0, &i1);
+    if (p->sk != NULL) {
+      const uint64_t *sk = p->sk;
+      const int64_t *sq = p->sq;
+      int sh = (sq != NULL ? 0 : 32) + shift;
+      for (int64_t i = i0; i < i1; i++) {
+        uint64_t t = sk[i];
+        int d = of[(t >> sh) & mask];
+        if (d > last) continue;
+        int64_t j = at[d]++;
+        dk[d][j] = t;
+        if (sq != NULL) dq[d][j] = sq[i];
+      }
+    }
+    /* A capped split, of equal keys in one bucket, moves nothing from a
+       block that begins past the cap. */
+    else if (at[0] < cap)
+      for (int64_t i = i0; i < i1; i += BLOCK) {
+        uint64_t k[BLOCK], span[2];
+        int64_t m = i1 - i < BLOCK ? i1 - i : BLOCK;
+        make_keys(s, p->x + i * step, m, step, p->flip, k, span);
+        for (int64_t j = 0; j < m; j++) {
+          uint64_t y = k[j] - least;
+          if ((y & top) != prefix) continue;
+          int d = of[(y >> shift) & mask];
+          if (d > last || at[d] >= cap) continue;
+          int64_t e = at[d]++;
+          if (wide) {
+            dk[d][e] = y;
+            dq[d][e] = i + j;
+          } else dk[d][e] = y << 32 | (uint64_t)(i + j);
+        }
+      }
+  }
+}
+
+/* Writes the positions and values of the result from its [at]-th on,
+   of the [n] sorted items [k], with their positions [q] beside wide keys,
+   else NULL: a value from its key where unkey can, else from its
+   position. An item may lie in the result's destinations, at its own
+   index. Gathering the values cost 0.85 ms of a million float64s' 4.5,
+   their keys 0.15. */
+static void emit(const spread *p, const uint64_t *k, const int64_t *q,
+                 int64_t at, int64_t n) {
+  const sorter *s = p->s;
+  int64_t *pos = (int64_t *)s->a[1].base + s->l.first[1] + at * s->sp;
+  uint8_t *v = s->a[0].base + (s->l.first[0] + at * s->sv) * s->w;
+  for (int64_t i = 0; i < n; i++) {
+    uint64_t t = k[i];
+    int64_t j = q != NULL ? q[i] : (int64_t)(t & 0xFFFFFFFFu);
+    uint8_t *vi = v + i * s->sv * s->w;
+    pos[i * s->sp] = j;
+    if (!unkey(s->dt, (key_at(q, t) + p->least) ^ p->flip, vi))
+      memcpy(vi, p->x + j * s->sx * s->w, (size_t)s->w);
+  }
+}
+
+/* Sorts each leaf on its thread through its scratch, or the thread's, and
+   writes its part of the result. */
+static void leaf_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)worker;
+  spread *p = ctx;
+  for (int64_t g = lo; g < hi; g++) {
+    const leaf *l = &p->leaf[g];
+    uint64_t *k2 = l->k2;
+    int64_t *q2 = l->q2;
+    if (k2 == NULL) {
+      k2 = nx_cpu_take(l->m * (p->wide ? 16 : 8));
+      if (k2 == NULL) {
+        __atomic_store_n(&p->failed, 1, __ATOMIC_RELAXED);
+        continue;
+      }
+      q2 = p->wide ? (int64_t *)(k2 + l->m) : NULL;
+    }
+    int64_t n = p->s->keep - l->at < l->m ? p->s->keep - l->at : l->m;
+    int kb = (l->b + 7) / 8;
+    int there = l->m > 1 && kb > 0 &&
+                (l->q == NULL ? radix_packed(l->k, k2, l->m, kb)
+                              : nx_cpu_radix(l->k, l->q, k2, q2, l->m, kb, 0));
+    if (there) emit(p, k2, q2, l->at, n);
+    else emit(p, l->k, l->q, l->at, n);
+    if (l->k2 == NULL) nx_cpu_give(k2);
+  }
+}
+
+/* Groups the bins of [p]'s split of [m] items into its buckets, each of
+   adjacent bins up to the one that holds its [need]-th least item, which
+   takes a bucket of its own, and of at most BUCKET items unless one bin
+   holds more, or of more where 256 would not hold them; then makes each
+   block's offsets in each bucket. */
+static void group(spread *p, int64_t m, int64_t need) {
+  int bins = 1 << p->w, g = 0, i = 0, lo = 0, hi = 0;
+  int64_t most = 2 * m / 254 + 1, at = 0, in = 0;
+  most = most > BUCKET ? most : BUCKET;
+  p->start[0] = 0;
+  for (; i < bins && at < need; i++) {
+    int64_t n = 0;
+    for (int64_t c = 0; c < p->blocks; c++) n += p->count[c][i];
+    if (n > 0 && in > 0 && (in + n > most || at + n >= need)) {
+      p->bits[g++] = p->shift + differ((uint64_t)(lo ^ hi));
+      p->start[g] = at;
+      in = 0;
+    }
+    p->of[i] = (uint16_t)g;
+    if (n == 0) continue;
+    lo = in == 0 ? i : lo;
+    hi = i;
+    in += n;
+    at += n;
+  }
+  p->bin = lo;
+  p->bits[g] = p->shift + differ((uint64_t)(lo ^ hi));
+  p->start[g + 1] = at;
+  p->last = g;
+  for (int j = i; j < bins; j++) p->of[j] = UINT16_MAX;
+  for (int64_t c = 0; c < p->blocks; c++) {
+    memset(p->at[c], 0, (size_t)(g + 1) * sizeof p->at[c][0]);
+    for (int j = 0; j < i; j++) p->at[c][p->of[j]] += p->count[c][j];
+  }
+  for (int d = 0; d <= g; d++)
+    for (int64_t c = 0, sum = 0; c < p->blocks; c++) {
+      int64_t n = p->at[c][d];
+      p->at[c][d] = sum;
+      sum += n;
+    }
+}
+
+static void split_run(spread *p, uint64_t *k, int64_t *q, uint64_t *k2,
+                      int64_t *q2, int64_t m, int b, int64_t need,
+                      int64_t at);
+
+/* The greatest key of [p]'s run, counted, and its [least]. */
+static uint64_t run_span(const spread *p, uint64_t *least) {
+  uint64_t most = 0;
+  *least = ~0ull;
+  for (int64_t c = 0; c < p->blocks; c++) {
+    *least = p->span[c][0] < *least ? p->span[c][0] : *least;
+    most = p->span[c][1] > most ? p->span[c][1] : most;
+  }
+  return most;
+}
+
+/* Sorts the bucket of [m] items [k] and [q], whose keys differ in their
+   [b] low bits, through [k2] and [q2], the thread's where NULL, into the
+   result from its [at]-th, at least its [need] least: as leaves, of equal
+   keys or at most BUCKET items, else by a split on the job's threads. */
+static void bucket(spread *p, uint64_t *k, int64_t *q, uint64_t *k2,
+                   int64_t *q2, int64_t m, int b, int64_t need, int64_t at) {
+  if (m > BUCKET && b > 0) {
+    split_run(p, k, q, k2, q2, m, b, need, at);
+    return;
+  }
+  for (int64_t i = 0; i < m; i += BUCKET) {
+    if (p->leaves == p->room) {
+      int64_t room = p->room < 256 ? 256 : 2 * p->room;
+      leaf *more = realloc(p->leaf, (size_t)room * sizeof *more);
+      if (more == NULL) {
+        p->failed = 1;
+        return;
+      }
+      p->leaf = more;
+      p->room = room;
+    }
+    p->leaf[p->leaves++] =
+        (leaf){k + i, k2 != NULL ? k2 + i : NULL, q != NULL ? q + i : NULL,
+               q2 != NULL ? q2 + i : NULL, m - i < BUCKET ? m - i : BUCKET,
+               at + i, b};
+  }
+}
+
+/* Sorts on the job's threads the run of [m] items [k], their positions
+   [q] beside wide keys, else NULL, or where [k] is NULL of the elements
+   whose keys' bits [p->top] are [p->prefix], whose keys differ in their
+   [b] low bits, through [k2] and [q2], into the result from its [at]-th,
+   at least their [need] least. The elements' run moves to the result's
+   items from its [at]-th, [k2] and [q2]. */
+static void split_run(spread *p, uint64_t *k, int64_t *q, uint64_t *k2,
+                      int64_t *q2, int64_t m, int b, int64_t need,
+                      int64_t at) {
+  p->sk = k;
+  p->sq = q;
+  p->m = k != NULL ? m : p->s->n;
+  p->w = width(m, b);
+  p->shift = b - p->w;
+  nx_cpu_job(p->blocks, p->m * 16, p->pass * (double)p->m, count_blocks, p);
+  uint64_t least, most = run_span(p, &least);
+  int d = differ(least ^ most);
+  if (d > 0 && d <= p->shift) {
+    split_run(p, k, q, k2, q2, m, d, need, at);
+    return;
+  }
+  if (d == 0 && k != NULL) {
+    bucket(p, k, q, k2, q2, m, 0, need, at);
+    return;
+  }
+  group(p, m, need);
+  /* The buckets, kept from the splits below, which overwrite p's. Equal
+     elements move up to the need-th, in their one bucket. */
+  int last = p->last, item = p->wide ? 16 : 8, shift = p->shift, bits[256];
+  int64_t start[257], cap = d > 0 ? INT64_MAX : need, tn = 0;
+  uint64_t *dk[256], *t = NULL, top = ((1ull << p->w) - 1) << shift,
+                     prefix = (uint64_t)p->bin << shift;
+  int64_t *dq[256];
+  memcpy(start, p->start, sizeof start);
+  memcpy(bits, p->bits, sizeof bits);
+  bits[0] = d > 0 ? bits[0] : 0;
+  /* The elements' last bucket, where it runs past need, moves to an array
+     of its own, or where of more than BUCKET items whose keys differ,
+     stays: its elements count again. Their large buckets split through
+     an array of their own, t. */
+  int64_t before = start[last], size = start[last + 1] - before;
+  int past = k == NULL && before + size > need && d > 0;
+  int again = past && size > BUCKET;
+  for (int g = 0; g <= last; g++) {
+    p->dk[g] = dk[g] = k2 + start[g];
+    p->dq[g] = dq[g] = q2 != NULL ? q2 + start[g] : NULL;
+    if (k == NULL && g <= last - again && start[g + 1] - start[g] > BUCKET)
+      tn += bits[g] > 0 ? start[g + 1] - start[g] : 0;
+  }
+  if (past && !again) {
+    p->dk[last] = dk[last] = p->own[p->owned++] = malloc((size_t)size * item);
+    p->dq[last] = dq[last] = p->wide ? (int64_t *)(dk[last] + size) : NULL;
+    p->failed |= dk[last] == NULL;
+  }
+  if (tn > 0)
+    p->failed |= (t = p->own[p->owned++] = malloc((size_t)tn * item)) == NULL;
+  if (p->failed) return;
+  p->last = last -= again;
+  p->cap = cap;
+  if (last >= 0)
+    nx_cpu_job(p->blocks, p->m * 16, p->pass * (double)p->m, move_blocks, p);
+  /* Each bucket sorts into the result from the run's at-th, through the
+     part of the run its items left; after the elements' split, through
+     the thread's scratch, or t for the large ones. */
+  for (int64_t g = 0, taken = 0; g <= last && !p->failed; g++) {
+    int64_t i = start[g], n = start[g + 1] - i, in = need - i;
+    n = n < cap ? n : cap;
+    if (k != NULL)
+      bucket(p, dk[g], dq[g], k + i, q != NULL ? q + i : NULL, n, bits[g], in,
+             at + i);
+    else if (n > BUCKET && bits[g] > 0) {
+      int64_t *tq = p->wide ? (int64_t *)(t + tn) + taken : NULL;
+      bucket(p, dk[g], dq[g], t + taken, tq, n, bits[g], in, at + i);
+      taken += n;
+    } else bucket(p, dk[g], dq[g], NULL, NULL, n, bits[g], in, at + i);
+  }
+  if (!again || p->failed) return;
+  p->top |= top;
+  p->prefix |= prefix;
+  split_run(p, NULL, NULL, k2 + before, q2 != NULL ? q2 + before : NULL, size,
+            shift, need - before, at + before);
+}
+
+/* Writes the result of a slice of equal keys: its elements in order. */
+static void equal_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)worker;
+  spread *p = ctx;
+  const sorter *s = p->s;
+  int64_t *pos = (int64_t *)s->a[1].base + s->l.first[1];
+  uint8_t *v = s->a[0].base + s->l.first[0] * s->w;
+  for (int64_t b = lo; b < hi; b++) {
+    int64_t i0, i1;
+    block_range(p, b, &i0, &i1);
+    for (int64_t i = i0; i < i1; i++) {
+      pos[i * s->sp] = i;
+      memcpy(v + i * s->sv * s->w, p->x + i * s->sx * s->w, (size_t)s->w);
+    }
+  }
+}
+
+/* A pass's share of the [cost] of a long slice's sort over keys of [kb]
+   bytes: the passes over its elements, the span, a count and a move, and
+   the result's, each a like share; the buckets sort their bytes below
+   the split's in the cache, two passes a byte. */
+static double pass_cost(double cost, int kb) { return cost / (4 + 2 * kb); }
+
+/* Sorts the one slice of [s], of [bytes] and [cost], on [blocks] blocks.
+   Answers 0, or -1 where memory runs out. */
+static int sort_long(const sorter *s, int64_t blocks, int64_t bytes,
+                     double cost) {
+  int64_t n = s->n, keep = s->keep;
+  uint64_t mask = s->kb == 8 ? ~0ull : (1ull << (8 * s->kb)) - 1;
+  spread p = {.s = s,
+              .x = s->a[2].base + s->l.first[2] * s->w,
+              .blocks = blocks,
+              .pass = pass_cost(cost, s->kb) / (double)n,
+              .flip = s->descending ? mask : 0,
+              .m = n,
+              .cap = INT64_MAX,
+              .span = malloc((size_t)blocks * sizeof *p.span),
+              .count = malloc((size_t)blocks * sizeof *p.count),
+              .at = malloc((size_t)blocks * sizeof *p.at)};
+  p.failed = p.span == NULL || p.count == NULL || p.at == NULL;
+  if (!p.failed) {
+    nx_cpu_job(blocks, bytes, p.pass * (double)n, count_blocks, &p);
+    uint64_t least, most = run_span(&p, &least);
+    p.least = least;
+    p.wide = differ(most - least) > 32;
+    uint64_t *pos = (uint64_t *)((int64_t *)s->a[1].base + s->l.first[1]);
+    uint8_t *v = s->a[0].base + s->l.first[0] * s->w;
+    int words = s->sv == 1 && s->w == 8 && (uintptr_t)v % sizeof(uint64_t) == 0;
+    size_t room = (size_t)keep * 8;
+    uint64_t *k = !p.wide && s->sp == 1 ? pos
+                  : p.wide && words     ? (uint64_t *)v
+                                        : (p.own[p.owned++] = malloc(room));
+    int64_t *q = !p.wide      ? NULL
+                 : s->sp == 1 ? (int64_t *)pos
+                              : (int64_t *)(p.own[p.owned++] = malloc(room));
+    p.failed = k == NULL || (p.wide && q == NULL);
+    if (!p.failed && most == least) {
+      p.m = keep;
+      nx_cpu_job(blocks, bytes, p.pass * (double)keep, equal_blocks, &p);
+    } else if (!p.failed)
+      split_run(&p, NULL, NULL, k, q, n, differ(most - least), keep, 0);
+    if (!p.failed && p.leaves > 0)
+      nx_cpu_job(p.leaves, bytes, p.pass * (double)keep * (2 * s->kb + 1),
+                 leaf_blocks, &p);
+  }
+  for (int i = 0; i < p.owned; i++) free(p.own[i]);
+  free(p.leaf);
+  free(p.span);
+  free(p.count);
+  free(p.at);
+  return p.failed ? -1 : 0;
+}
+
 value nx_cpu_sort(value vaxis, value vdescending, value vv, value vp,
                   value vx) {
   CAMLparam5(vaxis, vdescending, vv, vp, vx);
@@ -744,12 +952,13 @@ value nx_cpu_sort(value vaxis, value vdescending, value vv, value vp,
   double cost = (two_keys ? COMPLEX_CALL_COST : CALL_COST) * (double)bytes;
   int released = nx_cpu_release(cost, 3, a);
   int64_t workers = nx_cpu_threads(bytes, cost);
-  /* One long slice sorts on the job's threads in blocks of its items, more
-     blocks than threads (nx_cpu_blocks); a complex128's two keys, a
-     sub-byte slice, whose blocks would read their elements by byte, and
-     keeping a few, stay on one. */
-  if (slices == 1 && workers > 1 && s.n >= LONG && dt != NX_COMPLEX128 &&
-      s.bits >= 8 && !few(&s) && s.n <= UINT32_MAX) {
+  /* One long slice sorts as one (Long slices), on the job's threads in
+     blocks of its items, more blocks than threads (nx_cpu_blocks); a
+     complex128's two keys, a sub-byte slice, whose blocks would read
+     their elements by byte, and keeping a few, which slots read once,
+     sort as slices. */
+  if (slices == 1 && s.n >= LONG && dt != NX_COMPLEX128 && s.bits >= 8 &&
+      !few(&s) && s.n <= UINT32_MAX) {
     int e = sort_long(&s, nx_cpu_blocks(s.n, BUCKET), bytes, cost);
     nx_cpu_reacquire(released);
     nx_done(3, a);
