@@ -956,30 +956,19 @@ let eigh_large c ~a ~w ~v ~nb ~n =
 (* svd *)
 
 (* A large svd's workspace a matrix, as byte offsets: its arrays of elements (g,
-   x, y, vc, wv, tauq, taup), of reals (d, e, U_B, V_B, 4 a rotation record,
-   scalars) and of ints (sweeps, state); [cap] the records, and the sweeps, a
-   pass holds; [pt] a column's partials past a chunk, of max(2, K − 1) elements
-   a chunk, where M passes one. g is M x K, M >= K. For the values alone, x, y,
-   vc, U_B, V_B, the records and the sweeps take no byte. *)
+   wv, tauq, taup), of reals (d, e) and of ints (state); [pt] a column's
+   partials past a chunk, of max(2, K − 1) elements a chunk, where M passes one.
+   g is M x K, M >= K. *)
 type bd = {
   g : int;
-  x : int;
-  y : int;
-  vc : int;
   wv : int;
   tauq : int;
   taup : int;
   d : int;
   e : int;
-  ub : int;
-  vb : int;
-  rec_ : int;
-  sc : int;
-  sw : int;
   st : int;
   pt : int;
   per : int;
-  cap : int;
 }
 
 (* The rows of a chunk (kernels.h's NX_SP_BD_CHUNK). *)
@@ -990,7 +979,7 @@ let chunk = K.sp_bd_chunk
 let bd_partials ~mm ~k =
   if mm > chunk then Int.max 2 (k - 1) * cdiv mm chunk else 0
 
-let bd_values_layout ~mm ~k ~t =
+let bd_layout ~mm ~k ~t =
   let o = ref 0 in
   let field n w =
     let at = !o in
@@ -1005,48 +994,19 @@ let bd_values_layout ~mm ~k ~t =
   let e = field k 4 in
   let pt = field (bd_partials ~mm ~k) t in
   let st = field K.sp_st_words 4 in
-  let none = !o in
-  {
-    g;
-    x = none;
-    y = none;
-    vc = none;
-    wv;
-    tauq;
-    taup;
-    d;
-    e;
-    ub = none;
-    vb = none;
-    rec_ = none;
-    sc = none;
-    sw = none;
-    st;
-    pt;
-    per = r256 !o;
-    cap = 0;
-  }
+  { g; wv; tauq; taup; d; e; st; pt; per = r256 !o }
 
 (* [l]'s words from word [at] on, as kernels.h's NX_SP_BDL orders them, each set
-   in place: a list of the pairs would allocate 108 words a step. *)
+   in place: a list of the pairs would allocate 54 words a step. *)
 let bd_words w ~at l =
   set w (at + K.sp_bdl_per) l.per;
   set w (at + K.sp_bdl_g) l.g;
-  set w (at + K.sp_bdl_x) l.x;
-  set w (at + K.sp_bdl_y) l.y;
-  set w (at + K.sp_bdl_vc) l.vc;
   set w (at + K.sp_bdl_wv) l.wv;
   set w (at + K.sp_bdl_tauq) l.tauq;
   set w (at + K.sp_bdl_taup) l.taup;
   set w (at + K.sp_bdl_d) l.d;
   set w (at + K.sp_bdl_e) l.e;
-  set w (at + K.sp_bdl_ub) l.ub;
-  set w (at + K.sp_bdl_vb) l.vb;
-  set w (at + K.sp_bdl_rec) l.rec_;
-  set w (at + K.sp_bdl_sc) l.sc;
-  set w (at + K.sp_bdl_sw) l.sw;
   set w (at + K.sp_bdl_st) l.st;
-  set w (at + K.sp_bdl_cap) l.cap;
   set w (at + K.sp_bdl_pt) l.pt
 
 (* A bidiagonal step's words: the workspace, M, K and the column [col] where
@@ -1222,7 +1182,7 @@ let bidiagonal c ~a ~wsp ~l ~nb ~m ~n =
    eigenvalues are ±σ. *)
 let svd_values c ~a ~s ~nb ~m ~n =
   let mm = Int.max m n and kk = Int.min m n in
-  let l = bd_values_layout ~mm ~k:kk ~t:c.f.t in
+  let l = bd_layout ~mm ~k:kk ~t:c.f.t in
   let wsp = ws c (nb * l.per) in
   bidiagonal c ~a ~wsp ~l ~nb ~m ~n;
   let dt = ws c ((nb * 2 * kk * 4 * 2) + (nb * kk * 4)) in

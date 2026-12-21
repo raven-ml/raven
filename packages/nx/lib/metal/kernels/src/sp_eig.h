@@ -2068,6 +2068,36 @@ static inline void ms_std(grp g, int n, device float *tm, device float *q,
   barrier();
 }
 
+/* c, s, r with [c s; −s c] [f; g] = [r; 0] (xLARTG). */
+static inline void lartg(float f, float g, thread float &c, thread float &s,
+                         thread float &r) {
+  const float tiny = lim::tiny();
+  const float lo = sqrt_(tiny), hi = sqrt_((1 / tiny) / 2);
+  const float af = fabs_(f), ag = fabs_(g);
+  if (g == 0) {
+    c = 1;
+    s = 0;
+    r = f;
+    return;
+  }
+  if (f == 0) {
+    c = 0;
+    s = g < 0 ? -1 : 1;
+    r = ag;
+    return;
+  }
+  float u = 1;
+  if (!(af > lo && af < hi && ag > lo && ag < hi)) {
+    u = fmin_(fmax_(fmax_(af, ag), tiny), 1 / tiny);
+    f /= u;
+    g /= u;
+  }
+  const float h = sqrt_(f * f + g * g), rr = f < 0 ? -h : h;
+  c = fabs_(f) / h;
+  s = g / rr;
+  r = rr * u;
+}
+
 /* The adjacent diagonal blocks of T, of orders [n1] and [n2], at [j1]
    swapped by an orthogonal similarity, accumulated into Q (xLAEXC).
    Whether the swap was refused, T and Q then unchanged. */

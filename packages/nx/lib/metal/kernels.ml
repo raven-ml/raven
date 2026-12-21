@@ -638,13 +638,6 @@ type t =
   | Sp_bd_updr
   | Sp_bd_tgk
   | Sp_bd_values
-  | Sp_bd_ginit
-  | Sp_bd_gen
-  | Sp_bd_apply
-  | Sp_bd_xinit
-  | Sp_bd_vcopy
-  | Sp_bd_rank
-  | Sp_bd_out
   | Sp_eig_in_f32
   | Sp_eig_in_c64
   | Sp_eig_count_f32
@@ -1335,13 +1328,6 @@ let all =
     Sp_bd_updr;
     Sp_bd_tgk;
     Sp_bd_values;
-    Sp_bd_ginit;
-    Sp_bd_gen;
-    Sp_bd_apply;
-    Sp_bd_xinit;
-    Sp_bd_vcopy;
-    Sp_bd_rank;
-    Sp_bd_out;
     Sp_eig_in_f32;
     Sp_eig_in_c64;
     Sp_eig_count_f32;
@@ -2032,79 +2018,72 @@ let index = function
   | Sp_bd_updr -> 618
   | Sp_bd_tgk -> 619
   | Sp_bd_values -> 620
-  | Sp_bd_ginit -> 621
-  | Sp_bd_gen -> 622
-  | Sp_bd_apply -> 623
-  | Sp_bd_xinit -> 624
-  | Sp_bd_vcopy -> 625
-  | Sp_bd_rank -> 626
-  | Sp_bd_out -> 627
-  | Sp_eig_in_f32 -> 628
-  | Sp_eig_in_c64 -> 629
-  | Sp_eig_count_f32 -> 630
-  | Sp_eig_count_c64 -> 631
-  | Sp_eig_colcnt_f32 -> 632
-  | Sp_eig_colcnt_c64 -> 633
-  | Sp_eig_iso_f32 -> 634
-  | Sp_eig_iso_c64 -> 635
-  | Sp_eig_perm_f32 -> 636
-  | Sp_eig_perm_c64 -> 637
-  | Sp_eig_rows_f32 -> 638
-  | Sp_eig_rows_c64 -> 639
-  | Sp_eig_big_f32 -> 640
-  | Sp_eig_big_c64 -> 641
-  | Sp_eig_scale_f32 -> 642
-  | Sp_eig_scale_c64 -> 643
-  | Sp_eig_hd_f32 -> 644
-  | Sp_eig_hd_c64 -> 645
-  | Sp_eig_vcopy_f32 -> 646
-  | Sp_eig_vcopy_c64 -> 647
-  | Sp_eig_clear_f32 -> 648
-  | Sp_eig_clear_c64 -> 649
-  | Sp_eig_qr_f32 -> 650
-  | Sp_eig_qr_c64 -> 651
-  | Sp_eig_drain_f32 -> 652
-  | Sp_eig_drain_c64 -> 653
-  | Sp_eig_w_f32 -> 654
-  | Sp_eig_w_c64 -> 655
-  | Sp_eig_norms_f32 -> 656
-  | Sp_eig_norms_c64 -> 657
-  | Sp_eig_xinit_f32 -> 658
-  | Sp_eig_xinit_c64 -> 659
-  | Sp_eig_block_f32 -> 660
-  | Sp_eig_block_c64 -> 661
-  | Sp_eig_zcopy_f32 -> 662
-  | Sp_eig_zcopy_c64 -> 663
-  | Sp_eig_zx_f32 -> 664
-  | Sp_eig_zx_c64 -> 665
-  | Sp_eig_finish -> 666
-  | Attention_tile_f32_64_32 -> 667
-  | Attention_tile_f32_64_64 -> 668
-  | Attention_tile_f32_64_128 -> 669
-  | Attention_tile_f32_128_32 -> 670
-  | Attention_tile_f32_128_64 -> 671
-  | Attention_tile_f32_128_128 -> 672
-  | Attention_tile_f32_w_32 -> 673
-  | Attention_tile_f32_w_64 -> 674
-  | Attention_tile_f32_w_128 -> 675
-  | Attention_tile_f16_64_32 -> 676
-  | Attention_tile_f16_64_64 -> 677
-  | Attention_tile_f16_64_128 -> 678
-  | Attention_tile_f16_128_32 -> 679
-  | Attention_tile_f16_128_64 -> 680
-  | Attention_tile_f16_128_128 -> 681
-  | Attention_tile_f16_w_32 -> 682
-  | Attention_tile_f16_w_64 -> 683
-  | Attention_tile_f16_w_128 -> 684
-  | Attention_tile_bf16_64_32 -> 685
-  | Attention_tile_bf16_64_64 -> 686
-  | Attention_tile_bf16_64_128 -> 687
-  | Attention_tile_bf16_128_32 -> 688
-  | Attention_tile_bf16_128_64 -> 689
-  | Attention_tile_bf16_128_128 -> 690
-  | Attention_tile_bf16_w_32 -> 691
-  | Attention_tile_bf16_w_64 -> 692
-  | Attention_tile_bf16_w_128 -> 693
+  | Sp_eig_in_f32 -> 621
+  | Sp_eig_in_c64 -> 622
+  | Sp_eig_count_f32 -> 623
+  | Sp_eig_count_c64 -> 624
+  | Sp_eig_colcnt_f32 -> 625
+  | Sp_eig_colcnt_c64 -> 626
+  | Sp_eig_iso_f32 -> 627
+  | Sp_eig_iso_c64 -> 628
+  | Sp_eig_perm_f32 -> 629
+  | Sp_eig_perm_c64 -> 630
+  | Sp_eig_rows_f32 -> 631
+  | Sp_eig_rows_c64 -> 632
+  | Sp_eig_big_f32 -> 633
+  | Sp_eig_big_c64 -> 634
+  | Sp_eig_scale_f32 -> 635
+  | Sp_eig_scale_c64 -> 636
+  | Sp_eig_hd_f32 -> 637
+  | Sp_eig_hd_c64 -> 638
+  | Sp_eig_vcopy_f32 -> 639
+  | Sp_eig_vcopy_c64 -> 640
+  | Sp_eig_clear_f32 -> 641
+  | Sp_eig_clear_c64 -> 642
+  | Sp_eig_qr_f32 -> 643
+  | Sp_eig_qr_c64 -> 644
+  | Sp_eig_drain_f32 -> 645
+  | Sp_eig_drain_c64 -> 646
+  | Sp_eig_w_f32 -> 647
+  | Sp_eig_w_c64 -> 648
+  | Sp_eig_norms_f32 -> 649
+  | Sp_eig_norms_c64 -> 650
+  | Sp_eig_xinit_f32 -> 651
+  | Sp_eig_xinit_c64 -> 652
+  | Sp_eig_block_f32 -> 653
+  | Sp_eig_block_c64 -> 654
+  | Sp_eig_zcopy_f32 -> 655
+  | Sp_eig_zcopy_c64 -> 656
+  | Sp_eig_zx_f32 -> 657
+  | Sp_eig_zx_c64 -> 658
+  | Sp_eig_finish -> 659
+  | Attention_tile_f32_64_32 -> 660
+  | Attention_tile_f32_64_64 -> 661
+  | Attention_tile_f32_64_128 -> 662
+  | Attention_tile_f32_128_32 -> 663
+  | Attention_tile_f32_128_64 -> 664
+  | Attention_tile_f32_128_128 -> 665
+  | Attention_tile_f32_w_32 -> 666
+  | Attention_tile_f32_w_64 -> 667
+  | Attention_tile_f32_w_128 -> 668
+  | Attention_tile_f16_64_32 -> 669
+  | Attention_tile_f16_64_64 -> 670
+  | Attention_tile_f16_64_128 -> 671
+  | Attention_tile_f16_128_32 -> 672
+  | Attention_tile_f16_128_64 -> 673
+  | Attention_tile_f16_128_128 -> 674
+  | Attention_tile_f16_w_32 -> 675
+  | Attention_tile_f16_w_64 -> 676
+  | Attention_tile_f16_w_128 -> 677
+  | Attention_tile_bf16_64_32 -> 678
+  | Attention_tile_bf16_64_64 -> 679
+  | Attention_tile_bf16_64_128 -> 680
+  | Attention_tile_bf16_128_32 -> 681
+  | Attention_tile_bf16_128_64 -> 682
+  | Attention_tile_bf16_128_128 -> 683
+  | Attention_tile_bf16_w_32 -> 684
+  | Attention_tile_bf16_w_64 -> 685
+  | Attention_tile_bf16_w_128 -> 686
 
 let name = function
   | Copy -> "copy"
@@ -2728,13 +2707,6 @@ let name = function
   | Sp_bd_updr -> "sp_bd_updr"
   | Sp_bd_tgk -> "sp_bd_tgk"
   | Sp_bd_values -> "sp_bd_values"
-  | Sp_bd_ginit -> "sp_bd_ginit"
-  | Sp_bd_gen -> "sp_bd_gen"
-  | Sp_bd_apply -> "sp_bd_apply"
-  | Sp_bd_xinit -> "sp_bd_xinit"
-  | Sp_bd_vcopy -> "sp_bd_vcopy"
-  | Sp_bd_rank -> "sp_bd_rank"
-  | Sp_bd_out -> "sp_bd_out"
   | Sp_eig_in_f32 -> "sp_eig_in_f32"
   | Sp_eig_in_c64 -> "sp_eig_in_c64"
   | Sp_eig_count_f32 -> "sp_eig_count_f32"
@@ -3424,13 +3396,6 @@ let family = function
   | Sp_bd_updr -> 71
   | Sp_bd_tgk -> 71
   | Sp_bd_values -> 71
-  | Sp_bd_ginit -> 71
-  | Sp_bd_gen -> 71
-  | Sp_bd_apply -> 71
-  | Sp_bd_xinit -> 71
-  | Sp_bd_vcopy -> 71
-  | Sp_bd_rank -> 71
-  | Sp_bd_out -> 71
   | Sp_eig_in_f32 -> 72
   | Sp_eig_in_c64 -> 73
   | Sp_eig_count_f32 -> 72
@@ -4120,13 +4085,6 @@ let threads = function
   | Sp_bd_updr -> 256
   | Sp_bd_tgk -> 256
   | Sp_bd_values -> 256
-  | Sp_bd_ginit -> 256
-  | Sp_bd_gen -> 32
-  | Sp_bd_apply -> 128
-  | Sp_bd_xinit -> 256
-  | Sp_bd_vcopy -> 256
-  | Sp_bd_rank -> 256
-  | Sp_bd_out -> 256
   | Sp_eig_in_f32 -> 128
   | Sp_eig_in_c64 -> 128
   | Sp_eig_count_f32 -> 128
@@ -4800,29 +4758,22 @@ let words = function
   | Sp_tri_bounds -> 7
   | Sp_tri_bisect -> 13
   | Sp_eye -> 5
-  | Sp_bd_stage -> 30
-  | Sp_bd_left_f32 -> 25
-  | Sp_bd_left_c64 -> 25
-  | Sp_bd_wh -> 25
-  | Sp_bd_lsum -> 29
-  | Sp_bd_lfin -> 29
-  | Sp_bd_lscale -> 29
-  | Sp_bd_whc -> 29
-  | Sp_bd_whfin -> 29
-  | Sp_bd_updl -> 25
-  | Sp_bd_right_f32 -> 25
-  | Sp_bd_right_c64 -> 25
-  | Sp_bd_wn -> 25
-  | Sp_bd_updr -> 25
-  | Sp_bd_tgk -> 24
-  | Sp_bd_values -> 24
-  | Sp_bd_ginit -> 23
-  | Sp_bd_gen -> 23
-  | Sp_bd_apply -> 23
-  | Sp_bd_xinit -> 25
-  | Sp_bd_vcopy -> 27
-  | Sp_bd_rank -> 23
-  | Sp_bd_out -> 31
+  | Sp_bd_stage -> 21
+  | Sp_bd_left_f32 -> 16
+  | Sp_bd_left_c64 -> 16
+  | Sp_bd_wh -> 16
+  | Sp_bd_lsum -> 20
+  | Sp_bd_lfin -> 20
+  | Sp_bd_lscale -> 20
+  | Sp_bd_whc -> 20
+  | Sp_bd_whfin -> 20
+  | Sp_bd_updl -> 16
+  | Sp_bd_right_f32 -> 16
+  | Sp_bd_right_c64 -> 16
+  | Sp_bd_wn -> 16
+  | Sp_bd_updr -> 16
+  | Sp_bd_tgk -> 15
+  | Sp_bd_values -> 15
   | Sp_eig_in_f32 -> 26
   | Sp_eig_in_c64 -> 26
   | Sp_eig_count_f32 -> 26
@@ -6068,8 +6019,6 @@ let sp_secular = 8
 let sp_halvings = 128
 let sp_bounds = 4
 let sp_bisect = 6
-let sp_bd_nb = 32
-let sp_lds_most = 32768
 let sp_eigh_jacobi_a = 0
 let sp_eigh_jacobi_w = 1
 let sp_eigh_jacobi_v = 2
@@ -6253,42 +6202,24 @@ let sp_svd_jacobi_count = 13
 let sp_svd_jacobi_words = 14
 let sp_bdl_per = 0
 let sp_bdl_g = 1
-let sp_bdl_x = 2
-let sp_bdl_y = 3
-let sp_bdl_vc = 4
-let sp_bdl_wv = 5
-let sp_bdl_tauq = 6
-let sp_bdl_taup = 7
-let sp_bdl_d = 8
-let sp_bdl_e = 9
-let sp_bdl_ub = 10
-let sp_bdl_vb = 11
-let sp_bdl_rec = 12
-let sp_bdl_sc = 13
-let sp_bdl_sw = 14
-let sp_bdl_st = 15
-let sp_bdl_cap = 16
-let sp_bdl_pt = 17
-let sp_bdl_words = 18
-let sp_st_m = 0
-let sp_st_iter = 1
-let sp_st_sweeps = 2
-let sp_st_oldll = 3
-let sp_st_oldm = 4
-let sp_st_done = 5
-let sp_st_fail = 6
-let sp_st_ok = 7
-let sp_st_ex = 8
-let sp_st_nsw = 9
-let sp_st_nrec = 10
-let sp_st_bad = 11
-let sp_st_big = 12
-let sp_st_scaled = 13
-let sp_st_knt = 14
-let sp_st_scre = 15
-let sp_st_scim = 16
-let sp_st_xbig = 17
-let sp_st_words = 18
+let sp_bdl_wv = 2
+let sp_bdl_tauq = 3
+let sp_bdl_taup = 4
+let sp_bdl_d = 5
+let sp_bdl_e = 6
+let sp_bdl_st = 7
+let sp_bdl_pt = 8
+let sp_bdl_words = 9
+let sp_st_ok = 0
+let sp_st_ex = 1
+let sp_st_bad = 2
+let sp_st_big = 3
+let sp_st_scaled = 4
+let sp_st_knt = 5
+let sp_st_scre = 6
+let sp_st_scim = 7
+let sp_st_xbig = 8
+let sp_st_words = 9
 let sp_scan_run = 256
 let sp_bd_stage_a = 0
 let sp_bd_stage_ws = 1
@@ -6301,18 +6232,18 @@ let sp_bd_stage_phase = 7
 let sp_bd_stage_du = 8
 let sp_bd_stage_dm = 9
 let sp_bd_stage_layout = 10
-let sp_bd_stage_first = 28
-let sp_bd_stage_count = 29
-let sp_bd_stage_words = 30
+let sp_bd_stage_first = 19
+let sp_bd_stage_count = 20
+let sp_bd_stage_words = 21
 let sp_bd_col_ws = 0
 let sp_bd_col_m = 1
 let sp_bd_col_k = 2
 let sp_bd_col_c = 3
 let sp_bd_col_parts = 4
 let sp_bd_col_layout = 5
-let sp_bd_col_first = 23
-let sp_bd_col_count = 24
-let sp_bd_col_words = 25
+let sp_bd_col_first = 14
+let sp_bd_col_count = 15
+let sp_bd_col_words = 16
 let sp_bd_chunk = 65536
 let sp_bd_chunk_ws = 0
 let sp_bd_chunk_m = 1
@@ -6324,67 +6255,25 @@ let sp_bd_chunk_chunks = 6
 let sp_bd_chunk_dchunks = 7
 let sp_bd_chunk_dcols = 8
 let sp_bd_chunk_layout = 9
-let sp_bd_chunk_first = 27
-let sp_bd_chunk_count = 28
-let sp_bd_chunk_words = 29
+let sp_bd_chunk_first = 18
+let sp_bd_chunk_count = 19
+let sp_bd_chunk_words = 20
 let sp_bd_tgk_ws = 0
 let sp_bd_tgk_dt = 1
 let sp_bd_tgk_et = 2
 let sp_bd_tgk_k = 3
 let sp_bd_tgk_layout = 4
-let sp_bd_tgk_first = 22
-let sp_bd_tgk_count = 23
-let sp_bd_tgk_words = 24
+let sp_bd_tgk_first = 13
+let sp_bd_tgk_count = 14
+let sp_bd_tgk_words = 15
 let sp_bd_values_ws = 0
 let sp_bd_values_lam = 1
 let sp_bd_values_s = 2
 let sp_bd_values_k = 3
 let sp_bd_values_layout = 4
-let sp_bd_values_first = 22
-let sp_bd_values_count = 23
-let sp_bd_values_words = 24
-let sp_bd_ws = 0
-let sp_bd_k = 1
-let sp_bd_rotations = 2
-let sp_bd_layout = 3
-let sp_bd_first = 21
-let sp_bd_count = 22
-let sp_bd_words = 23
-let sp_bd_xinit_ws = 0
-let sp_bd_xinit_m = 1
-let sp_bd_xinit_k = 2
-let sp_bd_xinit_gc = 3
-let sp_bd_xinit_parts = 4
-let sp_bd_xinit_layout = 5
-let sp_bd_xinit_first = 23
-let sp_bd_xinit_count = 24
-let sp_bd_xinit_words = 25
-let sp_bd_vcopy_ws = 0
-let sp_bd_vcopy_m = 1
-let sp_bd_vcopy_k = 2
-let sp_bd_vcopy_j0 = 3
-let sp_bd_vcopy_nbk = 4
-let sp_bd_vcopy_side = 5
-let sp_bd_vcopy_parts = 6
-let sp_bd_vcopy_layout = 7
-let sp_bd_vcopy_first = 25
-let sp_bd_vcopy_count = 26
-let sp_bd_vcopy_words = 27
-let sp_bd_out_ws = 0
-let sp_bd_out_s = 1
-let sp_bd_out_u = 2
-let sp_bd_out_vh = 3
-let sp_bd_out_m = 4
-let sp_bd_out_k = 5
-let sp_bd_out_rows = 6
-let sp_bd_out_cols = 7
-let sp_bd_out_uc = 8
-let sp_bd_out_vr = 9
-let sp_bd_out_parts = 10
-let sp_bd_out_layout = 11
-let sp_bd_out_first = 29
-let sp_bd_out_count = 30
-let sp_bd_out_words = 31
+let sp_bd_values_first = 13
+let sp_bd_values_count = 14
+let sp_bd_values_words = 15
 let sp_eig_a = 0
 let sp_eig_w = 1
 let sp_eig_v = 2

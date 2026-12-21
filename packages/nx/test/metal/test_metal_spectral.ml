@@ -2056,7 +2056,7 @@ let eig_workspace ~t ~vectors n =
    82 n] floats, [8 n] ints and 24 bytes with [v], alignment at most 512 bytes a
    matrix and 2 KiB a call; an [a] that is not C-contiguous [m n] elements more
    a matrix, for its copy. svd's values past 32 take [M (k + 1) + 2 k] elements,
-   [7 k] floats, [6 k] ints and 88 bytes a matrix; alignment at most 256 bytes a
+   [7 k] floats, [6 k] ints and 52 bytes a matrix; alignment at most 256 bytes a
    matrix and 1 KiB a call; eig as [eig_workspace] and alignment at most 2 KiB a
    call. *)
 let test_memory () =
@@ -2068,7 +2068,7 @@ let test_memory () =
       let nb = 2 and m = 70 and k = 40 in
       let a = make D.Float32 [| nb; m; k |]
       and s = make D.Float32 [| nb; k |] in
-      let per = (4 * ((m * (k + 1)) + (2 * k) + (13 * k))) + 88 + 256 in
+      let per = (4 * ((m * (k + 1)) + (2 * k) + (13 * k))) + 52 + 256 in
       Kernels_cases.loop_held b
         ~bound:((nb * per) + 1024)
         (fun () ->

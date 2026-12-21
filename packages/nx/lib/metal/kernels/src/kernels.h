@@ -2886,13 +2886,6 @@ enum {
   X(sp_bd_updr, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_COL_WORDS)             \
   X(sp_bd_tgk, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_TGK_WORDS)              \
   X(sp_bd_values, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_VALUES_WORDS)        \
-  X(sp_bd_ginit, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_WORDS)                \
-  X(sp_bd_gen, NX_FAMILY_SVD, NX_SP_WAVE, NX_SP_BD_WORDS)                     \
-  X(sp_bd_apply, NX_FAMILY_SVD, NX_SP_HALF, NX_SP_BD_WORDS)                   \
-  X(sp_bd_xinit, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_XINIT_WORDS)          \
-  X(sp_bd_vcopy, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_VCOPY_WORDS)          \
-  X(sp_bd_rank, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_WORDS)                 \
-  X(sp_bd_out, NX_FAMILY_SVD, NX_SP_THREADS, NX_SP_BD_OUT_WORDS)              \
   X(sp_eig_in_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)            \
   X(sp_eig_in_c64, NX_FAMILY_EIG_C64, NX_SP_HALF, NX_SP_EIG_WORDS)            \
   X(sp_eig_count_f32, NX_FAMILY_EIG_F32, NX_SP_HALF, NX_SP_EIG_WORDS)         \
@@ -2971,13 +2964,6 @@ enum {
   NX_SP_HALVINGS = 128,
   NX_SP_BOUNDS = 4,
   NX_SP_BISECT = 6,
-};
-
-/* svd's: the bidiagonal reflectors' blocks; the most threadgroup memory
-   a group takes, in bytes. */
-enum {
-  NX_SP_BD_NB = 32,
-  NX_SP_LDS_MOST = 32768,
 };
 
 /* sp_eigh_jacobi: w and, where v is not 0, v of the [nb] Hermitian n x n
@@ -3287,44 +3273,25 @@ enum {
 };
 
 /* A large svd's workspace layout, words of each bd step's parameters:
-   the bytes of a matrix's workspace, the byte offsets of its arrays,
-   [cap], the rotations a pass records, and [pt], the partials of a
-   column past a chunk. */
+   the bytes of a matrix's workspace and the byte offsets of its arrays,
+   [pt]'s the partials of a column past a chunk. */
 enum {
   NX_SP_BDL_PER,
   NX_SP_BDL_G,
-  NX_SP_BDL_X,
-  NX_SP_BDL_Y,
-  NX_SP_BDL_VC,
   NX_SP_BDL_WV,
   NX_SP_BDL_TAUQ,
   NX_SP_BDL_TAUP,
   NX_SP_BDL_D,
   NX_SP_BDL_E,
-  NX_SP_BDL_UB,
-  NX_SP_BDL_VB,
-  NX_SP_BDL_REC,
-  NX_SP_BDL_SC,
-  NX_SP_BDL_SW,
   NX_SP_BDL_ST,
-  NX_SP_BDL_CAP,
   NX_SP_BDL_PT,
   NX_SP_BDL_WORDS,
 };
 
 /* A large svd's state words a matrix, at the layout's [st]. */
 enum {
-  NX_SP_ST_M,
-  NX_SP_ST_ITER,
-  NX_SP_ST_SWEEPS,
-  NX_SP_ST_OLDLL,
-  NX_SP_ST_OLDM,
-  NX_SP_ST_DONE,
-  NX_SP_ST_FAIL,
   NX_SP_ST_OK,
   NX_SP_ST_EX,
-  NX_SP_ST_NSW,
-  NX_SP_ST_NREC,
   NX_SP_ST_BAD,
   NX_SP_ST_BIG,
   NX_SP_ST_SCALED,
@@ -3426,71 +3393,6 @@ enum {
   NX_SP_BD_VALUES_FIRST = NX_SP_BD_VALUES_LAYOUT + NX_SP_BDL_WORDS,
   NX_SP_BD_VALUES_COUNT,
   NX_SP_BD_VALUES_WORDS,
-};
-
-/* sp_bd_ginit, sp_bd_gen, sp_bd_apply, sp_bd_rank: the QR iteration of B,
-   K x K. gen's iteration fails past [rotations] K steps (xBDSQR's
-   maxit), and a pass records at most the layout's [cap] rotations. gen
-   takes a group a matrix, its first thread working, and B's d and e in
-   2 K floats of threadgroup memory where they fit NX_SP_LDS_MOST bytes,
-   else none. */
-enum {
-  NX_SP_BD_WS,
-  NX_SP_BD_K,
-  NX_SP_BD_ROTATIONS,
-  NX_SP_BD_LAYOUT,
-  NX_SP_BD_FIRST = NX_SP_BD_LAYOUT + NX_SP_BDL_WORDS,
-  NX_SP_BD_COUNT,
-  NX_SP_BD_WORDS,
-};
-
-/* sp_bd_xinit: X, M x [gc], and Y from U_B and V_B. */
-enum {
-  NX_SP_BD_XINIT_WS,
-  NX_SP_BD_XINIT_M,
-  NX_SP_BD_XINIT_K,
-  NX_SP_BD_XINIT_GC,
-  NX_SP_BD_XINIT_PARTS,
-  NX_SP_BD_XINIT_LAYOUT,
-  NX_SP_BD_XINIT_FIRST = NX_SP_BD_XINIT_LAYOUT + NX_SP_BDL_WORDS,
-  NX_SP_BD_XINIT_COUNT,
-  NX_SP_BD_XINIT_WORDS,
-};
-
-/* sp_bd_vcopy: the reflectors of the panel of [nbk] from [j0] into Vc,
-   of Q where [side] is 0, of P where 1. */
-enum {
-  NX_SP_BD_VCOPY_WS,
-  NX_SP_BD_VCOPY_M,
-  NX_SP_BD_VCOPY_K,
-  NX_SP_BD_VCOPY_J0,
-  NX_SP_BD_VCOPY_NBK,
-  NX_SP_BD_VCOPY_SIDE,
-  NX_SP_BD_VCOPY_PARTS,
-  NX_SP_BD_VCOPY_LAYOUT,
-  NX_SP_BD_VCOPY_FIRST = NX_SP_BD_VCOPY_LAYOUT + NX_SP_BDL_WORDS,
-  NX_SP_BD_VCOPY_COUNT,
-  NX_SP_BD_VCOPY_WORDS,
-};
-
-/* sp_bd_out: s, and where u and vh are not 0, u's first [uc] columns and
-   vh's first [vr] rows of the m x n matrices. */
-enum {
-  NX_SP_BD_OUT_WS,
-  NX_SP_BD_OUT_S,
-  NX_SP_BD_OUT_U,
-  NX_SP_BD_OUT_VH,
-  NX_SP_BD_OUT_M,
-  NX_SP_BD_OUT_K,
-  NX_SP_BD_OUT_ROWS,
-  NX_SP_BD_OUT_COLS,
-  NX_SP_BD_OUT_UC,
-  NX_SP_BD_OUT_VR,
-  NX_SP_BD_OUT_PARTS,
-  NX_SP_BD_OUT_LAYOUT,
-  NX_SP_BD_OUT_FIRST = NX_SP_BD_OUT_LAYOUT + NX_SP_BDL_WORDS,
-  NX_SP_BD_OUT_COUNT,
-  NX_SP_BD_OUT_WORDS,
 };
 
 /* eig's steps: [a] the n x n matrices (row-major), [w] the eigenvalues

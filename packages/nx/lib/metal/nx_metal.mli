@@ -1141,7 +1141,7 @@
     and [5 n² + 129 n + 2048] elements, [3 n² + 82 n] floats, [8 n] ints and 24
     bytes with [v], its products' copies included; [svd]'s [s] alone past 32
     rows or columns, [M (k + 1) + 2 k] elements of [a]'s dtype, [7 k] floats,
-    [6 k] ints and 88 bytes a matrix, [M = max(m, n)], and past [M] of 65,536,
+    [6 k] ints and 52 bytes a matrix, [M = max(m, n)], and past [M] of 65,536,
     [max(2, k - 1) ⌈M / 65,536⌉] elements more; [eig], [n² + 97 n + 1,024]
     elements for [w] alone, and with [v] at most [3 n² + 97 n + 1,024] up to
     order 512 and [n² + 1,604 n + 1,024] past it, [4 n] floats, [n] ints and 148

@@ -148,12 +148,6 @@ static inline c64 divd(c64 x, c64 d) {
   return nx_fdiv_c64(x, d);
 }
 
-/* The most rows of a triangular solve's leaf, the columns of an LU
-   panel, the order of a Cholesky block. */
-template <typename T> constexpr int leaf_rows() {
-  return num<T>::cplx() ? NX_LA_LEAF / 2 : NX_LA_LEAF;
-}
-
 static inline long imin(long a, long b) { return a < b ? a : b; }
 static inline long imax(long a, long b) { return a < b ? b : a; }
 static inline long cdiv(long a, long b) { return (a + b - 1) / b; }
