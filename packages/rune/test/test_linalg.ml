@@ -9,6 +9,7 @@
 
 open Windtrap
 module T = Nx.Ptree
+module Batch = Rune_support.Batch
 
 let f64 = Nx.float64
 
@@ -58,54 +59,69 @@ let squares =
 
 let oblongs = [ [| 3; 0 |]; [| 7; 4 |]; [| 2; 4; 7 |]; [| 130; 70 |] ]
 
+(* [f x] compiled beside others, against eager's bits. *)
+let routine ~msg f x =
+  Batch.check (Batch.call T.tensor x T.tensor f Fun.id) (fun y ->
+      same ~msg (f x) (y ()))
+
+let first (x, _, _) = x
+let second (_, x, _) = x
+let third (_, _, x) = x
+
 let on_square (T { dt; re; cx; draw }) s =
   let n = s.(Array.length s - 1) in
   let a = draw 3 s in
   let h = Nx.matmul a (Nx.conjugate (Nx.matrix_transpose a)) in
   let h = Nx.add h (Nx.eye dt n) in
   let each (triangle : Nx.triangle) =
-    agrees ~msg:"cholesky" (Nx.cholesky ~triangle) h;
-    agrees ~msg:"eigvalsh" (Nx.eigvalsh ~triangle re) h;
-    agrees ~msg:"eigh's w" (fun x -> fst (Nx.eigh ~triangle re x)) h;
-    agrees ~msg:"eigh's v" (fun x -> snd (Nx.eigh ~triangle re x)) h;
     let solve transpose unit_diag =
       let f b = Nx.solve_triangular ~triangle ?transpose ~unit_diag h b in
-      agrees ~msg:"solve_triangular" f a
+      routine ~msg:"solve_triangular" f a
     in
-    solve None false;
-    solve (Some Nx.Transpose) true;
-    solve (Some Nx.Adjoint) false
+    [
+      routine ~msg:"cholesky" (Nx.cholesky ~triangle) h;
+      routine ~msg:"eigvalsh" (Nx.eigvalsh ~triangle re) h;
+      routine ~msg:"eigh's w" (fun x -> fst (Nx.eigh ~triangle re x)) h;
+      routine ~msg:"eigh's v" (fun x -> snd (Nx.eigh ~triangle re x)) h;
+      solve None false;
+      solve (Some Nx.Transpose) true;
+      solve (Some Nx.Adjoint) false;
+    ]
   in
-  List.iter each [ Lower; Upper ];
-  agrees ~msg:"a matrix that fails" Nx.cholesky (Nx.neg h);
-  agrees ~msg:"eigvals" (Nx.eigvals cx) a;
-  agrees ~msg:"eig's w" (fun x -> fst (Nx.eig cx x)) a;
-  agrees ~msg:"eig's v" (fun x -> snd (Nx.eig cx x)) a
+  List.concat_map each [ Lower; Upper ]
+  @ [
+      routine ~msg:"a matrix that fails" Nx.cholesky (Nx.neg h);
+      routine ~msg:"eigvals" (Nx.eigvals cx) a;
+      routine ~msg:"eig's w" (fun x -> fst (Nx.eig cx x)) a;
+      routine ~msg:"eig's v" (fun x -> snd (Nx.eig cx x)) a;
+    ]
 
 let on_any (T { re; draw; _ }) s =
   let a = draw 5 s in
-  agrees ~msg:"lu's perm" (fun x -> let p, _, _ = Nx.lu x in p) a;
-  agrees ~msg:"lu's l" (fun x -> let _, l, _ = Nx.lu x in l) a;
-  agrees ~msg:"lu's u" (fun x -> let _, _, u = Nx.lu x in u) a;
-  agrees ~msg:"svdvals" (Nx.svdvals re) a;
   let each (factors : Nx.factors) =
-    agrees ~msg:"qr's q" (fun x -> fst (Nx.qr ~factors x)) a;
-    agrees ~msg:"qr's r" (fun x -> snd (Nx.qr ~factors x)) a;
-    agrees ~msg:"svd's u"
-      (fun x -> let u, _, _ = Nx.svd ~factors re x in u) a;
-    agrees ~msg:"svd's s"
-      (fun x -> let _, s, _ = Nx.svd ~factors re x in s) a;
-    agrees ~msg:"svd's vh"
-      (fun x -> let _, _, vh = Nx.svd ~factors re x in vh) a
+    [
+      routine ~msg:"qr's q" (fun x -> fst (Nx.qr ~factors x)) a;
+      routine ~msg:"qr's r" (fun x -> snd (Nx.qr ~factors x)) a;
+      routine ~msg:"svd's u" (fun x -> first (Nx.svd ~factors re x)) a;
+      routine ~msg:"svd's s" (fun x -> second (Nx.svd ~factors re x)) a;
+      routine ~msg:"svd's vh" (fun x -> third (Nx.svd ~factors re x)) a;
+    ]
   in
-  List.iter each [ Reduced; Complete ]
+  [
+    routine ~msg:"lu's perm" (fun x -> first (Nx.lu x)) a;
+    routine ~msg:"lu's l" (fun x -> second (Nx.lu x)) a;
+    routine ~msg:"lu's u" (fun x -> third (Nx.lu x)) a;
+    routine ~msg:"svdvals" (Nx.svdvals re) a;
+  ]
+  @ List.concat_map each [ Reduced; Complete ]
 
+(* A program a dtype and a shape, whose routines are kernels apart. *)
 let eager_bits () =
   Rune_support.Compiled.here ();
   List.iter
     (fun dt ->
-      List.iter (on_square dt) squares;
-      List.iter (on_any dt) (squares @ oblongs))
+      List.iter (fun s -> Batch.checks (on_square dt s @ on_any dt s)) squares;
+      List.iter (fun s -> Batch.checks (on_any dt s)) oblongs)
     dtypes
 
 (* Inside programs *)
