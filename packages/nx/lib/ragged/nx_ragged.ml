@@ -338,11 +338,11 @@ let quantile qs r =
 
 (* Ids and ranks of rows *)
 
-(* [keys fn x] is the order keys of [x]'s elements at their own width: an
-   unsigned integer is its own. *)
-let keys (type v s d) fn (x : (v, s, d) Nx.t) : d Nx.packed =
+(* [keys by x] is the order keys of [x]'s elements at their own width, for the
+   function [by]: an unsigned integer is its own. *)
+let keys (type v s d) by (x : (v, s, d) Nx.t) : d Nx.packed =
   match Nx.dtype x with
-  | Complex128 | Complex64 -> err fn "complex values have no order"
+  | Complex128 | Complex64 -> invalid_arg (by ^ ": complex values have no order")
   | Uint8 | Uint16 | Uint32 | Uint64 -> P x
   | dt -> (
       match Nx.Dtype.bits dt with
@@ -351,164 +351,257 @@ let keys (type v s d) fn (x : (v, s, d) Nx.t) : d Nx.packed =
       | 16 -> P (Nx.order_key Nx.uint16 x)
       | _ -> P (Nx.order_key Nx.uint8 x))
 
-(* [row_keys fn r] is the order keys of [r]'s elements and [r]'s offsets in
-   keys, for the function [fn]. Where the cells hold no element, a row is a run
+(* [row_keys by r] is the order keys of [r]'s elements and [r]'s offsets in
+   keys, for the function [by]. Where the cells hold no element, a row is a run
    of empty cells, which orders by its number of cells (a row of one empty cell
    is a prefix of a row of two): each row is then the one key of its length. *)
-let row_keys fn r =
+let row_keys by r =
   let values, offsets = elements r in
-  let keyed = keys fn values in
+  let keyed = keys by values in
   if Nx.dim 0 r.values = 0 || Nx.numel r.values > 0 then (keyed, offsets)
   else
     let len = lengths r in
-    (keys fn len, Nx.arange_at (Nx.beside len) Nx.int64 0 (length r + 1) 1)
+    (keys by len, Nx.arange_at (Nx.beside len) Nx.int64 0 (length r + 1) 1)
 
-let column m x = Nx.reshape [| m; 1 |] (Nx.bitcast Nx.uint64 x)
+(* Rows are told apart by words: a row's keys read as uint64 words, [q = 8 / w]
+   keys of [w] bytes to a word, the keys past its end zero, in rounds of
+   [round_words] words that double from one round to the next, so that rows
+   sharing a prefix of [p] keys take about log2 of [p / (round_words * q)]
+   rounds. A round reads as many words as its longest row left needs. A row in a
+   later round has more keys than the rounds before it read, which are at least
+   half its round's width, so a round after the first holds less than twice its
+   rows' keys. *)
+let round_words = 8
 
-(* [codes r] is [rank]'s code for each row of [r]: the number of rows that
-   order before it, so equal rows share one.
+(* The rows of a ragged array as [unique] and [rank] tell them apart, for the
+   function [by]: their [keys], [q] to a word, padded so that every window of a
+   round from an element of a row lies in them; each row's [start] and [len]
+   among them; the [longest] and [shortest] row; and [masks]. Where [ordered], a
+   word holds its first key in its most significant bytes, so that words order
+   as their rows do. *)
+type 'd rows =
+  | Rows : {
+      by : string;
+      ordered : bool;
+      keys : ('v, 's, 'd) Nx.t;
+      q : int;
+      start : 'd Nx.int64_t;
+      len : 'd Nx.int64_t;
+      longest : int;
+      shortest : int;
+      masks : 'd Nx.uint64_t;
+    }
+      -> 'd rows
 
-   Rows are told apart in rounds of up to 64 bytes of keys. Each code is the
-   first position of the row's class in the order of every row, and a class
-   holds the positions from its code on: before the first round, the one class
-   of every row, at [0]. A round sorts the rows of the classes still to tell
-   apart by their code, their next keys and, where rows end within the round,
-   the number of keys each holds there, which puts a row before the rows it is a
-   prefix of. A class then splits into runs of equal rows, and the run that
-   starts [j] positions into its class has the code [j] more than the class. A
-   row is done once it is alone in its run or has no keys left; a run's rows end
-   in the same round, so a class still to tell apart is whole in the next. A
-   round that leaves a row with keys reads the count and lengths of the rows
-   left. *)
-let codes r =
-  let n = length r in
-  let P keys, offsets = row_keys "rank" r in
-  let w = Nx.Dtype.bits (Nx.dtype keys) / 8 in
-  (* Every window of up to 64 bytes from an element of a row lies in [keys]. *)
-  let keys = Nx.pad [| (0, 64 / w) |] (Nx.Dtype.zero (Nx.dtype keys)) keys in
+(* [packed ~ordered q x] is the [b] words of [q] keys in each row of [x] as one
+   row of [b] words. An element wider than a byte is stored little-endian, so
+   [ordered] reverses each word's keys before they join into it. *)
+let packed ~ordered q x =
+  let m = Nx.dim 0 x and b = Nx.dim 1 x / q in
+  let x = Nx.reshape [| m; b; q |] x in
+  let x = if ordered then Nx.flip ~axes:[ -1 ] x else x in
+  Nx.reshape [| m; b |] (Nx.bitcast Nx.uint64 x)
+
+(* [rows by ~ordered r] is [r]'s rows. It reads the lengths of the longest and
+   shortest, unless there are none. *)
+let rows by ~ordered r =
+  let P keys, offsets = row_keys by r in
+  let dt = Nx.dtype keys in
+  let q = 64 / Nx.Dtype.bits dt in
   let start = starts offsets and len = Nx.sub (ends offsets) (starts offsets) in
-  let rec round ~seen ~active ~m ~longest ~shortest code =
-    if m = 0 || longest = 0 then code
-    else
-      let width =
-        Option.value ~default:64
-          (List.find_opt (fun b -> b >= longest * w) [ 8; 16; 32 ])
+  let here = Nx.beside len in
+  let read =
+    if length r = 0 then [| 0L; 0L |] else ints by [ Nx.max len; Nx.min len ]
+  in
+  let longest = Int64.to_int read.(0) and shortest = Int64.to_int read.(1) in
+  (* A round is as wide as the longest row, in whole words, at most. *)
+  let widest = q * Int.max round_words ((longest + q - 1) / q) in
+  let keys = Nx.pad [| (0, widest) |] (Nx.Dtype.zero dt) keys in
+  (* Row [c] of [masks] holds the words of [c] keys of ones, then zeros, so a
+     gather of each row's masks and an and clear the keys past it. It is made
+     once for a round of [round_words] words; a narrower round reads its
+     corner. *)
+  let masks =
+    let e = round_words * q in
+    let c =
+      Nx.reshape [| e + 1; 1 |] (Nx.arange_at here Nx.int64 0 (e + 1) 1)
+    in
+    let p = Nx.reshape [| 1; e |] (Nx.arange_at here Nx.int64 0 e 1) in
+    let none = Nx.zeros_at here dt [| e + 1; e |] in
+    packed ~ordered q (Nx.where (Nx.less p c) (Nx.bitwise_not none) none)
+  in
+  Rows { by; ordered; keys; q; start; len; longest; shortest; masks }
+
+(* The [b] words of keys from [at], each row's keys past its [rem] zero: where
+   the [least] of [rem] fills the words, none is past, and where it is the
+   [most] too, one row of masks clears every row's. A round wider than [masks]
+   compares each key's position with its row's [rem]. *)
+let words (Rows w) ~at ~rem ~least ~most b =
+  let e = b * w.q in
+  let chunk = Nx.take ~axis:0 at (Nx.sliding_window ~window:e w.keys) in
+  if least >= e then packed ~ordered:w.ordered w.q chunk
+  else if b > round_words then
+    let m = Nx.dim 0 rem in
+    let position = Nx.arange_at (Nx.beside rem) Nx.int64 0 e 1 in
+    let inside =
+      Nx.less (Nx.reshape [| 1; e |] position) (Nx.reshape [| m; 1 |] rem)
+    in
+    packed ~ordered:w.ordered w.q (Nx.where inside chunk (Nx.zeros_like chunk))
+  else if least = most then
+    Nx.bitwise_and
+      (packed ~ordered:w.ordered w.q chunk)
+      (Nx.slice [ R (least, least + 1); R (0, b) ] w.masks)
+  else
+    let corner = Nx.slice [ R (0, e + 1); R (0, b) ] w.masks in
+    let rows = Nx.take ~axis:0 (Nx.minimum_s rem (Int64.of_int e)) corner in
+    Nx.bitwise_and (packed ~ordered:w.ordered w.q chunk) rows
+
+let column x = Nx.reshape [| Nx.dim 0 x; 1 |] (Nx.bitcast Nx.uint64 x)
+
+(* The key of the rows [active], every row where [None], from their key [seen]
+   on: their [own] code, where they have one, then as many words as the
+   [longest] row left needs, up to [width]; with the rows' keys left and the
+   keys the round covers. Rows whose lengths may differ are told apart by them.
+   Unordered, the first round keys each row's length before its words, so that
+   rows of one code have one length from then on. Ordered, a round keys the
+   number of keys each row holds in it, where some row ends within it, after its
+   words, which puts a row before the rows it is a prefix of. *)
+let key (Rows w as rows) ~width ~seen ~active ~longest ~least ~own =
+  let b = Int.min width ((longest + w.q - 1) / w.q) in
+  let e = b * w.q in
+  let rem, at =
+    match active with
+    | None -> (w.len, w.start)
+    | Some a ->
+        let seen = Int64.of_int seen in
+        (Nx.sub_s (Nx.take a w.len) seen, Nx.add_s (Nx.take a w.start) seen)
+  in
+  let words = words rows ~at ~rem ~least ~most:longest b in
+  let columns =
+    match (own, w.ordered) with
+    | Some own, false -> [ column own; words ]
+    | None, false ->
+        if least = longest then [ words ] else [ column rem; words ]
+    | own, true ->
+        let count =
+          if least > e || least = longest then []
+          else [ column (Nx.minimum_s rem (Int64.of_int (e + 1))) ]
+        in
+        Option.to_list (Option.map column own) @ (words :: count)
+  in
+  match columns with
+  | [ key ] -> (rem, e, key)
+  | columns -> (rem, e, Nx.concatenate ~axis:1 columns)
+
+(* [rounds rows ~number] is a code for each row of [rows], equal for equal rows,
+   told apart in rounds. A round keys its rows and [number] numbers their [key]:
+   it gives the order of the rows its codes are in, where that is not theirs,
+   each one's code, and whether it ties with another. A row is done once it ties
+   with none or has no keys left; the others go on to the next round, keyed by
+   their code. A round that leaves a row with keys reads the count and lengths
+   of the rows left. *)
+let rounds (Rows w as rows) ~number =
+  let n = Nx.dim 0 w.len in
+  if n = 0 || w.longest = 0 then Nx.zeros_at (Nx.beside w.len) Nx.int64 [| n |]
+  else
+    (* [past] holds, after the first round, the rows left and every row's
+       code. *)
+    let rec round ~width ~seen ~longest ~least past =
+      let active, own =
+        match past with
+        | None -> (None, None)
+        | Some (a, code) -> (Some a, Some (Nx.take a code))
       in
-      let e = width / w and q = 8 / w and words = width / 8 in
-      let rem = Nx.sub_s (Nx.take active len) (Int64.of_int seen) in
-      let count = Nx.minimum_s rem (Int64.of_int (e + 1)) in
-      let chunk =
-        Nx.take ~axis:0
-          (Nx.add_s (Nx.take active start) (Int64.of_int seen))
-          (Nx.sliding_window ~window:e keys)
+      let rem, e, key = key rows ~width ~seen ~active ~longest ~least ~own in
+      let order, fresh, tied = number ~active ~own key in
+      let moved =
+        match (order, active) with
+        | None, active -> active
+        | Some p, None -> Some p
+        | Some p, Some a -> Some (Nx.take p a)
       in
-      (* Keys past a row's end are zero. A word's first key is its most
-         significant, and an element wider than a byte is stored little-endian,
-         so each word's keys are reversed before they join into it. *)
-      let reversed x = Nx.flip ~axes:[ -1 ] x in
-      let position =
-        let here = Nx.beside chunk in
-        reversed
-          (Nx.reshape [| 1; words; q |] (Nx.arange_at here Nx.int64 0 e 1))
+      let code =
+        match (moved, past) with
+        | None, _ -> fresh
+        | Some p, None -> Nx.scatter ~axis:0 p fresh (Nx.zeros_like fresh)
+        | Some p, Some (_, code) -> Nx.scatter ~axis:0 p fresh code
       in
-      let chunk = reversed (Nx.reshape [| m; words; q |] chunk) in
-      let chunk =
-        Nx.where
-          (Nx.less position (Nx.reshape [| m; 1; 1 |] count))
-          chunk (Nx.zeros_like chunk)
-      in
-      let own = Nx.take active code in
-      let key =
-        Nx.concatenate ~axis:1
-          ((if seen = 0 then [] else [ column m own ])
-          @ [ Nx.reshape [| m; words |] (Nx.bitcast Nx.uint64 chunk) ]
-          @
-          if shortest > e || shortest = longest then [] else [ column m count ]
-          )
-      in
-      let perm = Nx.lexsort key in
-      let sorted = Nx.take ~axis:0 perm key and own = Nx.take perm own in
-      (* Whether each sorted entry starts a run: the first, and each that
-         differs from the one before it in some column. *)
-      let differs across x =
-        Nx.pad
-          [| (1, 0) |]
-          true
-          (across
-             (Nx.not_equal (Nx.slice [ R (1, m) ] x) (Nx.slice [ R (0, -1) ] x)))
-      in
-      let runs = differs (Nx.any ~axes:[ 1 ]) sorted in
-      let at =
-        Nx.arange_at (Nx.beside sorted) Nx.int64 0 m 1
-      in
-      let first_of starts = Nx.cummax (Nx.where starts at (Nx.zeros_like at)) in
-      let fresh =
-        Nx.add own (Nx.sub (first_of runs) (first_of (differs Fun.id own)))
-      in
-      let rows = Nx.take perm active in
-      let code = Nx.scatter ~axis:0 rows fresh code in
       if longest <= e then code
       else
-        (* The rows left: with keys past the round, in a run of two or more. *)
-        let alone =
-          Nx.logical_and runs
-            (Nx.pad [| (0, 1) |] true (Nx.slice [ R (1, m) ] runs))
-        in
-        let left = Nx.sub_s (Nx.take perm rem) (Int64.of_int e) in
-        let keep =
-          Nx.logical_and (Nx.greater_s left 0L) (Nx.logical_not alone)
-        in
+        let rem = match order with None -> rem | Some p -> Nx.take p rem in
+        let left = Nx.sub_s rem (Int64.of_int e) in
+        let keep = Nx.logical_and (Nx.greater_s left 0L) tied in
+        let kept fill = Nx.where keep left (Nx.full_like left fill) in
         let read =
-          ints "Nx_ragged.rank"
-            [
-              Nx.count keep;
-              Nx.max (Nx.where keep left (Nx.zeros_like left));
-              Nx.min (Nx.where keep left (Nx.full_like left Int64.max_int));
-            ]
+          ints w.by
+            [ Nx.count keep; Nx.max (kept 0L); Nx.min (kept Int64.max_int) ]
         in
         let m = Int64.to_int read.(0) in
-        round ~seen:(seen + e)
-          ~active:(Nx.take (Nx.positions ~size:m keep) rows)
-          ~m
-          ~longest:(Int64.to_int read.(1))
-          ~shortest:(Int64.to_int read.(2))
-          code
+        if m = 0 then code
+        else
+          let next = Nx.positions ~size:m keep in
+          let active =
+            match moved with None -> next | Some p -> Nx.take next p
+          in
+          round ~width:(2 * width) ~seen:(seen + e)
+            ~longest:(Int64.to_int read.(1))
+            ~least:(Int64.to_int read.(2))
+            (Some (active, code))
+    in
+    round ~width:round_words ~seen:0 ~longest:w.longest ~least:w.shortest None
+
+(* [rank]'s numbering: each code is the first position of the row's class in the
+   order of every row, and a class holds the positions from its code on: before
+   the first round, the one class of every row, at [0]. A round sorts its rows
+   by their key, so a class splits into runs of equal rows, and the run that
+   starts [j] positions into its class has the code [j] more than the class. A
+   row ties while its run holds another; a run's rows end in the same round, so
+   a class still to tell apart is whole in the next. *)
+let sorted ~active:_ ~own key =
+  let m = Nx.dim 0 key in
+  let perm = Nx.lexsort key in
+  (* Whether each entry starts a run: the first, and each that differs from the
+     one before it in some column. *)
+  let differs across x =
+    Nx.pad
+      [| (1, 0) |]
+      true
+      (across
+         (Nx.not_equal (Nx.slice [ R (1, m) ] x) (Nx.slice [ R (0, -1) ] x)))
   in
-  let here = Nx.beside len in
-  if n = 0 then Nx.zeros_at here Nx.int64 [| 0 |]
-  else
-    let read = ints "Nx_ragged.rank" [ Nx.max len; Nx.min len ] in
-    round ~seen:0 ~active:(Nx.arange_at here Nx.int64 0 n 1) ~m:n
-      ~longest:(Int64.to_int read.(0))
-      ~shortest:(Int64.to_int read.(1))
-      (Nx.zeros_at here Nx.int64 [| n |])
+  let runs = differs (Nx.any ~axes:[ 1 ]) (Nx.take ~axis:0 perm key) in
+  let at = Nx.arange_at (Nx.beside key) Nx.int64 0 m 1 in
+  let first_of starts = Nx.cummax (Nx.where starts at (Nx.zeros_like at)) in
+  let fresh =
+    match own with
+    | None -> first_of runs
+    | Some own ->
+        let own = Nx.take perm own in
+        Nx.add own (Nx.sub (first_of runs) (first_of (differs Fun.id own)))
+  in
+  let alone =
+    Nx.logical_and runs (Nx.pad [| (0, 1) |] true (Nx.slice [ R (1, m) ] runs))
+  in
+  (Some perm, fresh, Nx.logical_not alone)
 
 (* The codes of distinct rows, marked at their positions, count the distinct
    rows before each. *)
 let rank r =
-  let code = codes r in
+  let code = rounds (rows "Nx_ragged.rank" ~ordered:true r) ~number:sorted in
   let marks =
     Nx.scatter ~axis:0 code (Nx.ones_like code) (Nx.zeros_like code)
   in
   Nx.sub_s (Nx.take code (Nx.cumsum marks)) 1L
 
-(* Rows are told apart by words: a row's keys read as uint64 words, [8 / w] keys
-   of [w] bytes to a word, the keys past its end zero. A row of at most 7 bytes
-   of keys is one word, its length in its last key, which its keys leave free:
-   ["a"] and ["a\000"] differ there. Longer rows are their length followed by
-   words, in rounds of [round_words] words that double from one round to the
-   next, so that rows sharing a prefix of [p] keys take about log2 of [p /
-   (round_words * q)] rounds. A row in a later round has more keys than the
-   rounds before it read, which are at least half its round's width, so a round
-   after the first holds less than twice its rows' keys. Rows of one length need
-   no length, as their words alone tell them apart. A round numbers its rows'
-   words with {!Nx.unique}, and its rows that are not alone in their group and
-   have keys left go on to the next round, keyed by their group's first row in
-   place of their length: each row's code is the first row of its group so far,
-   so a group is numbered by its first row and the codes rank groups by first
-   appearance. Where one numbering tells every row apart, it gives the
-   groups. *)
-let round_words = 8
+(* [unique]'s numbering: {!Nx.unique} of the rows' keys, each row's code the
+   first row of its group so far, so that a group is numbered by its first row
+   and the codes rank groups by first appearance. A row ties while its group
+   holds another. A round sizes its numbering, so that it reads nothing. *)
+let hashed ~active ~own:_ key =
+  let g = Nx.unique ~size:(Nx.dim 0 key) key in
+  let first = Nx.take g.ids g.first in
+  let first = match active with None -> first | Some a -> Nx.take first a in
+  (None, first, Nx.greater_s (Nx.take g.ids g.counts) 1L)
 
 (* The groups of the rows [rows] by their [code], the first row of each row's
    group: a group opens at the row whose code is itself, and the groups
@@ -539,154 +632,43 @@ let opened ?size rows code =
         count;
       }
 
+(* Where one numbering tells every row apart, it gives the groups: a row of at
+   most 7 bytes of keys is one word, its length in its last key, which its keys
+   leave free (["a"] and ["a\000"] differ there), and rows that one round covers
+   are their key in it. Rows of one length need no length, as their words alone
+   tell them apart. *)
 let unique ?size r =
   (match size with
   | Some k when k < 0 -> err "unique" "size %d, not at least 0" k
   | _ -> ());
-  let n = length r in
-  let P keys, offsets = row_keys "unique" r in
-  let dt = Nx.dtype keys in
-  let w = Nx.Dtype.bits dt / 8 in
-  let q = 8 / w in
-  let start = starts offsets and len = Nx.sub (ends offsets) (starts offsets) in
-  let here = Nx.beside len in
+  let (Rows w as rows) = rows "Nx_ragged.unique" ~ordered:false r in
+  let n = Nx.dim 0 w.len and here = Nx.beside w.len in
   if n = 0 then Nx.unique ?size (Nx.zeros_at here Nx.uint64 [| 0 |])
-  else
-    let read = ints "Nx_ragged.unique" [ Nx.max len; Nx.min len ] in
-    let longest = Int64.to_int read.(0) and shortest = Int64.to_int read.(1) in
-    (* Every window of a round from an element of a row lies in [keys]: a round
-       is as wide as the longest row, in whole words, at most. *)
-    let widest = q * Int.max round_words ((longest + q - 1) / q) in
-    let keys = Nx.pad [| (0, widest) |] (Nx.Dtype.zero dt) keys in
-    (* [b] words of keys as one row of [b] words. *)
-    let packed x =
-      let m = Nx.dim 0 x and b = Nx.dim 1 x / q in
-      Nx.reshape [| m; b |] (Nx.bitcast Nx.uint64 (Nx.reshape [| m; b; q |] x))
+  else if w.longest * (8 / w.q) <= 7 then
+    let word =
+      Nx.reshape [| n |]
+        (words rows ~at:w.start ~rem:w.len ~least:w.shortest ~most:w.longest 1)
     in
-    let arange hi = Nx.arange_at here Nx.int64 0 hi 1 in
-    (* Row [c] of [masks] holds the words of [c] keys of ones, then zeros, so
-       a gather of each row's masks and an and clear the keys past it. It is
-       made once for the widest round; a round of [b] words reads its
-       corner. *)
-    let masks =
-      let e = round_words * q in
-      let c = Nx.reshape [| e + 1; 1 |] (arange (e + 1)) in
-      let p = Nx.reshape [| 1; e |] (arange e) in
-      let none = Nx.zeros_at here dt [| e + 1; e |] in
-      packed (Nx.where (Nx.less p c) (Nx.bitwise_not none) none)
-    in
-    (* The [b] words of keys from [at], each row's keys past its [rem] zero:
-       where the [least] of [rem] fills the words, none is past, and where it is
-       the [most] too, one row of masks clears every row's. A round wider than
-       [masks] compares each key's position with its row's [rem]. *)
-    let words ~at ~rem ~least ~most b =
-      let e = b * q in
-      let chunk = Nx.take ~axis:0 at (Nx.sliding_window ~window:e keys) in
-      if least >= e then packed chunk
-      else if b > round_words then
-        let m = Nx.dim 0 rem in
-        let inside =
-          Nx.less (Nx.reshape [| 1; e |] (arange e)) (Nx.reshape [| m; 1 |] rem)
-        in
-        packed (Nx.where inside chunk (Nx.zeros_like chunk))
-      else if least = most then
-        Nx.bitwise_and (packed chunk)
-          (Nx.slice [ R (least, least + 1); R (0, b) ] masks)
-      else
-        let corner = Nx.slice [ R (0, e + 1); R (0, b) ] masks in
-        let rows = Nx.take ~axis:0 (Nx.minimum_s rem (Int64.of_int e)) corner in
-        Nx.bitwise_and (packed chunk) rows
-    in
-    let column x = Nx.reshape [| Nx.dim 0 x; 1 |] x in
-    if longest * w <= 7 then
-      let word =
-        Nx.reshape [| n |]
-          (words ~at:start ~rem:len ~least:shortest ~most:longest 1)
-      in
-      if shortest = longest then Nx.unique ?size word
-      else
-        (* Row [c] of [tags] is the word whose last key is [c]. *)
-        let k = arange q in
-        let last = Nx.equal_s k (Int64.of_int (q - 1)) in
-        let tags =
-          Nx.where
-            (Nx.reshape [| 1; q |] last)
-            (Nx.cast dt (Nx.reshape [| q; 1 |] k))
-            (Nx.zeros_at here dt [| q; q |])
-        in
-        let tag = Nx.take ~axis:0 len (packed tags) in
-        Nx.unique ?size (Nx.bitwise_or word (Nx.reshape [| n |] tag))
+    if w.shortest = w.longest then Nx.unique ?size word
     else
-      (* The key of the rows [active], every row where [None], from their key
-         [seen] on: [head], if any, then as many words as the [longest] row
-         left needs, up to [width]; with the rows' keys left and the keys the
-         round covers. A round sizes its numbering, so that it reads
-         nothing. *)
-      let key ~width ~seen ~active ~longest ~least head =
-        let b = Int.min width ((longest + q - 1) / q) in
-        let rem, at =
-          match active with
-          | None -> (len, start)
-          | Some a ->
-              let seen = Int64.of_int seen in
-              (Nx.sub_s (Nx.take a len) seen, Nx.add_s (Nx.take a start) seen)
-        in
-        let words = words ~at ~rem ~least ~most:longest b in
-        let key =
-          match head with
-          | None -> words
-          | Some h ->
-              let h = column (Nx.cast Nx.uint64 h) in
-              Nx.concatenate ~axis:1 [ h; words ]
-        in
-        (rem, b * q, key)
+      (* Row [c] of [tags] is the word whose last key is [c]. *)
+      let dt = Nx.dtype w.keys and q = w.q in
+      let k = Nx.arange_at here Nx.int64 0 q 1 in
+      let last = Nx.equal_s k (Int64.of_int (q - 1)) in
+      let tags =
+        Nx.where
+          (Nx.reshape [| 1; q |] last)
+          (Nx.cast dt (Nx.reshape [| q; 1 |] k))
+          (Nx.zeros_at here dt [| q; q |])
       in
-      (* The rows [active] at the positions [p] among them. *)
-      let among p = function None -> p | Some a -> Nx.take p a in
-      let first_head = if shortest = longest then None else Some len in
-      if longest <= round_words * q then
-        let _, _, key =
-          key ~width:round_words ~seen:0 ~active:None ~longest ~least:shortest
-            first_head
-        in
-        Nx.unique ?size key
-      else
-        let rec round ~width ~seen ~active ~longest ~least code =
-          let m, head =
-            match active with
-            | None -> (n, first_head)
-            | Some a -> (Nx.dim 0 a, Some (Nx.take a code))
-          in
-          let rem, e, key = key ~width ~seen ~active ~longest ~least head in
-          let g = Nx.unique ~size:m key in
-          let first = among (Nx.take g.ids g.first) active in
-          let code =
-            match active with
-            | None -> first
-            | Some a -> Nx.scatter ~axis:0 a first code
-          in
-          if longest <= e then code
-          else
-            let left = Nx.sub_s rem (Int64.of_int e) in
-            let keep =
-              Nx.logical_and (Nx.greater_s left 0L)
-                (Nx.greater_s (Nx.take g.ids g.counts) 1L)
-            in
-            let read =
-              let kept fill = Nx.where keep left (Nx.full_like left fill) in
-              ints "Nx_ragged.unique"
-                [ Nx.count keep; Nx.max (kept 0L); Nx.min (kept Int64.max_int) ]
-            in
-            let m = Int64.to_int read.(0) in
-            if m = 0 then code
-            else
-              round ~width:(2 * width) ~seen:(seen + e)
-                ~active:(Some (among (Nx.positions ~size:m keep) active))
-                ~longest:(Int64.to_int read.(1))
-                ~least:(Int64.to_int read.(2))
-                code
-        in
-        let rows = Nx.arange_at here Nx.int64 0 n 1 in
-        opened ?size rows
-          (round ~width:round_words ~seen:0 ~active:None ~longest
-             ~least:shortest rows)
+      let tag = Nx.take ~axis:0 w.len (packed ~ordered:false q tags) in
+      Nx.unique ?size (Nx.bitwise_or word (Nx.reshape [| n |] tag))
+  else if w.longest <= round_words * w.q then
+    let _, _, key =
+      key rows ~width:round_words ~seen:0 ~active:None ~longest:w.longest
+        ~least:w.shortest ~own:None
+    in
+    Nx.unique ?size key
+  else
+    let all = Nx.arange_at here Nx.int64 0 n 1 in
+    opened ?size all (rounds rows ~number:hashed)

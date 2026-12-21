@@ -167,13 +167,12 @@ val rank : ('v, 's, 'd) t -> 'd Nx.int64_t
 (** [rank r] is the dense rank of each row of [r]: the number of distinct rows
     that order before it.
 
-    Cost: rows are told apart in rounds of up to 64 bytes of their elements'
-    keys ({!Nx.order_key}, the narrowest as wide as the element), [⌈n w / 64⌉]
-    rounds at most for a longest row of [n] keys of [w] bytes. A round
-    {!Nx.lexsort}s the rows not yet told apart from every other by up to ten
-    columns, one sort per column: their class, their next keys in up to eight
-    words, and how many keys each holds in the round. One read of the rows'
-    lengths comes before the rounds, and one of the rows left after each round
-    that a row outlasts.
+    Cost: rows are told apart by their elements' keys ({!Nx.order_key}, the
+    narrowest as wide as the element) packed into 64-bit words, in rounds that
+    start at 64 bytes of keys and double, as {!unique}'s do. A round
+    {!Nx.lexsort}s the rows not yet told apart from every other, one sort per
+    column: their class, their next words, and how many keys each holds in the
+    round. One read of the rows' lengths comes before the rounds, and one of the
+    rows left after each round that a row outlasts.
 
     Raises [Invalid_argument] if [r]'s values are complex. *)
