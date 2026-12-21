@@ -38,7 +38,7 @@ let relation (f, c) =
   List.combine (ints f) (ints c)
 
 let rel = list (pair int int)
-let centres ?(g = grid) fs = relation (Rasterize.centres g (features ~g fs))
+let centres fs = relation (Rasterize.centres grid (features fs))
 let touched ?(g = grid) fs = relation (Rasterize.touched g (features ~g fs))
 
 let cells ?(rows = rows) ?(cols = cols) f =
