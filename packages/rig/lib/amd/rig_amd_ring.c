@@ -15,15 +15,15 @@
    compute queue signals once it passed the waits: the host writes each
    low32(v - 1) before the queues may read it, so a wait for low32(v) passes
    only once its signal wrote it, and the run is reused only once the word
-   shows v. Each compute part follows a partial flush of
-   the dispatches before it; the first, and any after a slot wait, also
-   follows a cache acquire, and any other launch an invalidation of the
-   caches above the L2, so that it reads what the dispatches before it
-   wrote. A launch's arguments go in the argument plane (Arguments), the
-   bytes its shaders alone read; what a queue reads or the GPU writes, in
-   the segment. A submission without compute parts invalidates no cache:
-   none of its work reads. It then flushes the host data path if the host
-   wrote GPU memory through the BAR, and rings the doorbells.
+   shows v. Each compute part follows a partial flush of the dispatches
+   before it; the first, and any after a slot wait, also follows a cache
+   acquire, and any other launch an invalidation of the caches above the L2,
+   so that it reads what the dispatches before it wrote. A launch's arguments
+   go in the argument plane (Arguments), the bytes its shaders alone read;
+   what a queue reads or the GPU writes, in the segment. A submission without
+   compute parts invalidates no cache: none of its work reads. It then
+   flushes the host data path if the host wrote GPU memory through the BAR,
+   and rings the doorbells.
 
    A timed value also places its stamps (rig_amd_stubs.h's Times). At open
    a device measures its clock with a stamp the compute queue writes

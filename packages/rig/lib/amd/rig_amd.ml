@@ -171,6 +171,7 @@ let mem_address (Mem c) =
   match c.memory with Some m -> m.address | None -> unmade ()
 
 let mem_host (Mem c) = match c.memory with Some m -> m.host | None -> unmade ()
+
 (* Gives back [m]'s memory once: the record lets go of it before the path's
    free, with nothing allocated between, so that a free an exception ends
    leaks it at worst and never frees it twice, which, as KFD reuses handles,
@@ -466,6 +467,7 @@ type t = {
    comparing all 64 bits of a word the host moved across 2^32. GC 12.0.1: the
    R9700, MEC firmware 3010. *)
 let wait64_from = [ ((12, 0, 1), 3010) ]
+
 (* The bytes of the first compute ring, copy ring and argument segment of a
    device made from now on ([set_first_sizes]). *)
 let first_sizes = Atomic.make (16 lsl 20, 16 lsl 20, 2 lsl 20)

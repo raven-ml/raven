@@ -5,8 +5,7 @@
 
 /* Rig_amd's C state, filled from OCaml. Only the first measure of the
    clock releases the runtime, while it may wait for the GPU; no other stub
-   blocks. A device's
-   state is named in OCaml by its address, an int. */
+   blocks. A device's state is named in OCaml by its address, an int. */
 
 #define _GNU_SOURCE
 
@@ -422,9 +421,8 @@ _Static_assert(sizeof rig_amd_hidden_bytes == RIG_AMD_HIDDEN,
 /* Reads into [c] what a launch of either form holds: its dispatch's words
    and holes, as a template's; [v_max], the function's own LDS bytes, its most
    threads per group and shared bytes, its arguments' bytes and its explicit
-   ones', and
-   the lanes of its waves; and [v_hidden], the offsets of its implicit
-   arguments, each within its arguments, or -1. */
+   ones', and the lanes of its waves; and [v_hidden], the offsets of its
+   implicit arguments, each within its arguments, or -1. */
 static void launch_of(struct rig_amd_launch *c, value v_words, value v_holes,
                       value v_max, value v_hidden) {
   size_t bytes = caml_string_length(v_words);

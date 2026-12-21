@@ -337,8 +337,6 @@ struct rig_amd_measure {
   uint64_t ticks, host;
 };
 
-
-
 /* The layout of the copy engine's COPY_LINEAR_SUB_WIND packet
    (Rig_amd_abi.Sdma.window): its header, the lowest bit of each field, and
    the most elements of a row, rows of a packet and elements of a pitch. */
