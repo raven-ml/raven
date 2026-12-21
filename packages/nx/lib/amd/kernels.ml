@@ -1148,8 +1148,8 @@ let vgprs = function
   | Sp_eig_vectors_c128 -> 68
   | Sp_eig_finish -> 72
   | Sp_eye -> 25
-  | Attention_f32 -> 200
-  | Attention_f64 -> 243
+  | Attention_f32 -> 203
+  | Attention_f64 -> 246
   | Attention_scores_f32 -> 105
   | Attention_scores_f64 -> 134
 

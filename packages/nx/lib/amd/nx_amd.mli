@@ -847,6 +847,9 @@ module Plan = Plan
 module Sort = Sort
 (** The plans of sorts and numberings, and their bounds. For tests. *)
 
+module Attention = Attention
+(** The plans of attentions, and their bound. For tests. *)
+
 val product :
   ?init_first:bool ->
   ?neg:bool ->

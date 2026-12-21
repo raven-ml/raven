@@ -4,21 +4,21 @@
   ---------------------------------------------------------------------------*)
 
 (* nx.amd on the machine's AMD GPU 0, skipping without one: its sums as
-   nx_amd.mli states them, with its workspace and tickets kept and of their
-   own; its copies' bits around a destination; reductions and scans past
-   a launch's first round against nx.cpu's bits; the loops' memory; its
-   kinds' bits at every float and complex dtype, and which NaN its float
-   arithmetic keeps; the device memory its transforms keep and hold, whose
-   laws are nx.kernel's (test/kernel/test_fft.ml); the matrix routines'
-   products, exact on exact values and in their stated association;
-   contractions on the matrix units against their model; and, through the
-   harness, what its launches rely on: arguments up to 8 KiB, past the
-   most any kernel takes, the ticket protocol's last group, and grids of
-   2^24 groups along x and 65,536 along y and z. On any machine: that a
-   plan's slots are those its launches name and its bytes those
-   nx_amd.mli counts, every kernel's name within the bytes the count
-   gives it, the submissions a device keeps against a model, and the
-   matrix units' bounds on their model. *)
+   nx_amd.mli states them, with its workspace and tickets kept and of their own;
+   its copies' bits around a destination; reductions and scans past a launch's
+   first round against nx.cpu's bits; the loops' memory; its kinds' bits at
+   every float and complex dtype, and which NaN its float arithmetic keeps; the
+   device memory its transforms keep and hold, whose laws are nx.kernel's
+   (test/kernel/test_fft.ml); the matrix routines' products, exact on exact
+   values and in their stated association; contractions on the matrix units
+   against their model; and, through the harness, what its launches rely on:
+   arguments up to 8 KiB, past the most any kernel takes, the ticket protocol's
+   last group, and grids of 2^24 groups along x and 65,536 along y and z. On any
+   machine: that a plan's slots are those its launches name and its bytes those
+   nx_amd.mli counts, every kernel's name within the bytes the count gives it,
+   the submissions a device keeps against a model, the matrix units' bounds on
+   their model, and that the addresses an attention's words give lie in its
+   arrays. *)
 
 open Windtrap
 module A = Nx_array
@@ -1113,6 +1113,405 @@ let test_constant_slot () =
     [| written; read (c + 1) |];
   raises (Invalid_argument (strf "Plan.finish: slot %d is written" c))
     (fun () -> Plan.finish b)
+
+(* Attention's addresses
+
+   A row slot of attention.hip's tile past its unit's rows has an address past
+   the arrays, which faults the GPU where nothing is mapped, and no result shows
+   the access. So the addresses are checked from a plan's words, on any machine:
+   each that attention.hip forms for a row of a unit and a key of the call, as
+   its [Unit] places them, lies in its array. The kernel holds its side by
+   guarding each access: by the unit's rows, by the row seeing a key of the
+   block, or by the key being present. *)
+
+(* Where an output of a call's pair program comes from: nothing, [true] or the
+   score itself; the row's and key's coordinates; or a load. *)
+type output = Plain | Coords | Load
+
+type attended = {
+  query : D.any;
+  in_f64 : bool;
+  lead : int array;
+  key_heads : int;
+  shared_by : int; (* query heads a key head *)
+  tq : int;
+  tk : int;
+  page : int; (* a page's slots, which divide tk, or 0 for dense keys *)
+  through : int option; (* the rows of a table that row indices read *)
+  dk : int;
+  dv : int;
+  seen : output;
+  score : output;
+  kept : output;
+  last_first : bool; (* q's rows and k's and v's keys stored last first *)
+  most : int; (* bytes of outputs past which the call goes in bands *)
+}
+
+let whole_bytes = 1 lsl 26
+
+let pp_attended ppf c =
+  let out = function
+    | Plain -> "plain"
+    | Coords -> "by coordinates"
+    | Load -> "by a load"
+  in
+  Format.fprintf ppf
+    "@[%s in %s, lead %s, %d key heads of %d, tq %d, tk %d, page %d%s, dk %d, \
+     dv %d,@ mask %s, score %s, keep %s%s, bands past %d bytes@]"
+    (let (D.Any d) = c.query in
+     D.name d)
+    (if c.in_f64 then "float64" else "float32")
+    (String.concat " " (Array.to_list (Array.map string_of_int c.lead)))
+    c.key_heads c.shared_by c.tq c.tk c.page
+    (match c.through with
+    | None -> ""
+    | Some n -> strf " through a row of %d" n)
+    c.dk c.dv (out c.seen) (out c.score) (out c.kept)
+    (if c.last_first then ", last first" else "")
+    c.most
+
+let accumulator c = if c.in_f64 then D.Any D.Float64 else D.Any D.Float32
+
+(* The program of [c]'s call and the dtypes of its loads. *)
+let attended_program c =
+  let acc = accumulator c in
+  let nodes = ref [] and count = ref 0 and loads = ref [] in
+  let add x =
+    nodes := x :: !nodes;
+    incr count;
+    !count - 1
+  in
+  let load dt =
+    loads := dt :: !loads;
+    add (P.In (List.length !loads))
+  in
+  let r = Array.length c.lead in
+  let score = add (P.In 0) in
+  let row = add (P.Coord (r + 1)) and key = add (P.Coord (r + 2)) in
+  let pairs cmp = function
+    | Plain -> add (P.Const (D.Any D.Bool, P.bits D.Bool true))
+    | Coords -> add (P.Op2 (Compare cmp, key, row))
+    | Load -> load (D.Any D.Bool)
+  in
+  let seen = pairs Less_equal c.seen in
+  let x =
+    match c.score with
+    | Plain -> score
+    | Coords ->
+        let far = add (P.Op2 (Binary Sub, row, key)) in
+        add (P.Op2 (Binary Sub, score, add (P.Op1 (Cast, acc, far))))
+    | Load -> add (P.Op2 (Binary Add, score, load acc))
+  in
+  let kept = pairs Not_equal c.kept in
+  let loads = List.rev !loads in
+  ( P.v
+      ~ins:(Iarray.of_list (acc :: loads))
+      (Iarray.of_list (List.rev !nodes))
+      ~outs:[| seen; x; kept |],
+    loads )
+
+(* [c]'s plan over host arrays, each its buffer's whole but where rows are
+   stored last first. *)
+let attended_plan c =
+  let make ?(flip = false) (D.Any dt) shape =
+    let x = A.create Rig.host dt (Iarray.of_array shape) in
+    let r = Array.length shape in
+    let along a n =
+      if flip && a = r - 2 then { M.start = n - 1; count = n; step = -1 }
+      else { start = 0; count = n; step = 1 }
+    in
+    A.Any
+      (Option.get
+         (A.move (M.Slice (Iarray.of_array (Array.mapi along shape))) x))
+  in
+  let flip = c.last_first and i64 = D.Any D.Int64 in
+  let acc = accumulator c in
+  let hq = c.key_heads * c.shared_by in
+  let under s = Array.append c.lead s in
+  let q = make ~flip c.query (under [| hq; c.tq; c.dk |]) in
+  let kv =
+    if c.page = 0 then
+      let keys d = make ~flip c.query (under [| c.key_heads; c.tk; d |]) in
+      Nx_kernel.Dense { k = keys c.dk; v = keys c.dv }
+    else
+      let entries = c.tk / c.page in
+      let keys d =
+        make ~flip c.query [| entries + 1; c.key_heads; c.page; d |]
+      in
+      let table, rows =
+        match c.through with
+        | None -> (make i64 (under [| entries |]), None)
+        | Some n -> (make i64 [| n; entries |], Some (make i64 c.lead))
+      in
+      Paged { k = keys c.dk; v = keys c.dv; table; rows }
+  in
+  let p, loads = attended_program c in
+  let load dt = make dt (under [| hq; c.tq; c.tk |]) in
+  let bound = make i64 c.lead in
+  Fun.protect
+    ~finally:(fun () -> Nx_amd.attention_bytes whole_bytes)
+    (fun () ->
+      Nx_amd.attention_bytes c.most;
+      Nx_amd.Attention.attention p ~scale:1.
+        ~o:(make acc (under [| hq; c.tq; c.dv |]))
+        ~lse:(make acc (under [| hq; c.tq |]))
+        ~lengths:bound ~starts:bound q kv
+        (Iarray.of_list (List.map load loads)))
+
+let rounded n by = (n + by - 1) / by * by
+
+(* Checks each address the units of [l], a launch of attention.hip of [plan],
+   form in [c]'s arrays, and is the rows whose l and m, or scores, they
+   store. *)
+let check_addresses c (plan : Plan.t) (l : Plan.launch) =
+  let module K = Nx_amd.Kernels in
+  let word i = Int64.to_int (Bytes.get_int64_le l.words (8 * i)) in
+  let scores =
+    l.kernel = K.Attention_scores_f32 || l.kernel = K.Attention_scores_f64
+  in
+  let bytes (D.Any d) = D.bytes d 1 in
+  let acc = bytes (accumulator c) and element = bytes c.query in
+  let ref_of i =
+    List.find_opt (fun (r : Plan.ref) -> r.word = i) (Array.to_list l.refs)
+  in
+  let has i = ref_of i <> None in
+  (* The bytes array [i] may touch: its buffer's, or its piece's, up to the
+     workspace's next. *)
+  let room i =
+    match ref_of i with
+    | None -> failf "array %d has no address" i
+    | Some r -> (
+        match plan.slots.(r.slot) with
+        | Array b -> (0, Rig.Buffer.length b)
+        | Tickets | Constant _ -> failf "array %d lies in no array" i
+        | (Workspace | Fresh _) as s ->
+            let next (o : Plan.ref) =
+              if o.slot = r.slot && word o.word > word i then Some (word o.word)
+              else None
+            in
+            let last = match s with Fresh n -> n | _ -> plan.workspace in
+            ( word i,
+              List.fold_left Int.min last
+                (List.filter_map next (Array.to_list l.refs)) ))
+  in
+  (* Elements [p + (0 .. n - 1) step] of array [i], of [size] bytes. *)
+  let touch i ~size p ~step n =
+    if n > 0 then begin
+      let lo, hi = room i in
+      let last = p + ((n - 1) * step) in
+      let from = word i + (Int.min p last * size)
+      and until = word i + ((Int.max p last + 1) * size) in
+      if from < lo || until > hi then
+        failf "array %d: bytes [%d, %d) of [%d, %d)" i from until lo hi
+    end
+  in
+  let stride i by = word (K.att_strides + (K.att_by * i) + by) in
+  let rows_most = if c.in_f64 then K.att_rows_f64 else K.att_rows_f32 in
+  let cols_most = if c.in_f64 then K.att_cols_f64 else K.att_cols_f32 in
+  let hk = word K.att_hk and g = word K.att_g and hg = word K.att_hg in
+  let tr = word K.att_tr and tq = word K.att_tq and tk = word K.att_tk in
+  let dk = word K.att_dk and dv = word K.att_dv in
+  let padded = rounded tk K.att_keys in
+  let stored = ref 0 in
+  let unit u =
+    let u = ref u in
+    let next n =
+      let x = !u mod n in
+      u := !u / n;
+      x
+    in
+    let col = next (word K.att_columns) * cols_most in
+    let tile = next (word K.att_tiles) in
+    let chunk = next (word K.att_chunks) in
+    let kh = next hk in
+    let axes = word K.att_rank in
+    let index = Array.make axes 0 in
+    for a = axes - 1 downto 0 do
+      index.(a) <- next (word (K.att_axes + (K.att_axis * a) + K.axis_n))
+    done;
+    let first i =
+      let by a x =
+        x * word (K.att_axes + (K.att_axis * a) + K.axis_strides + i)
+      in
+      Array.fold_left ( + ) 0 (Array.mapi by index)
+    in
+    let h0 = (kh * g) + (chunk * hg) and i0 = tile * tr in
+    let nt = Int.min tr (tq - i0) in
+    let rows = nt * Int.min hg (g - (chunk * hg)) in
+    at_most ~msg:"a unit's rows" int ~than:rows_most rows;
+    cover "a unit short of its tile's rows" (rows < rows_most);
+    let cols = Int.min (dv - col) cols_most in
+    for r = 0 to rows - 1 do
+      let row i =
+        first i
+        + ((h0 + (r / nt)) * stride i K.att_by_head)
+        + ((i0 + (r mod nt)) * stride i K.att_by_row)
+      in
+      touch K.att_q ~size:element (row K.att_q)
+        ~step:(stride K.att_q K.att_by_dim)
+        dk;
+      if has K.att_seen then
+        touch K.att_seen ~size:1 (row K.att_seen) ~step:1 padded;
+      if has K.att_kept then
+        touch K.att_kept ~size:1 (row K.att_kept) ~step:1 padded;
+      if has K.att_x then
+        touch K.att_x ~size:acc (row K.att_x) ~step:1
+          (if scores then tk else padded);
+      if scores then incr stored
+      else begin
+        touch K.att_o ~size:acc (row K.att_o + col) ~step:1 cols;
+        if col = 0 then begin
+          touch K.att_lse ~size:acc (row K.att_lse) ~step:1 1;
+          incr stored
+        end
+      end
+    done;
+    let page = word K.att_page in
+    let ends n = if n = 0 then [] else [ 0; n - 1 ] in
+    let keys i ~from n =
+      let head = first i + (kh * stride i K.att_by_head) in
+      let key p slot =
+        touch i ~size:element
+          (head
+          + (p * stride i K.att_by_page)
+          + (slot * stride i K.att_by_row)
+          + (from * stride i K.att_by_dim))
+          ~step:(stride i K.att_by_dim) n
+      in
+      if page = 0 then List.iter (key 0) (ends tk)
+      else
+        List.iter
+          (fun p -> List.iter (key p) (ends page))
+          (ends (word K.att_pages))
+    in
+    keys K.att_k ~from:0 dk;
+    if not scores then keys K.att_v ~from:col cols;
+    if page > 0 then begin
+      let of_row r =
+        touch K.att_table ~size:8
+          (first K.att_table + (r * stride K.att_table K.att_by_page))
+          ~step:(stride K.att_table K.att_by_row)
+          (tk / page)
+      in
+      if has K.att_rows then List.iter of_row (ends (word K.att_n))
+      else of_row 0
+    end;
+    List.iter
+      (fun i -> if has i then touch i ~size:8 (first i) ~step:1 1)
+      [ K.att_lengths; K.att_starts; K.att_rows ]
+  in
+  for u = 0 to word K.att_units - 1 do
+    unit u
+  done;
+  !stored
+
+let law_addresses c =
+  let module K = Nx_amd.Kernels in
+  let stored = c.seen <> Plain || c.score <> Plain || c.kept <> Plain in
+  cover "keys short of a block, in the workspace"
+    (stored && c.tk mod K.att_keys <> 0);
+  cover "a rewritten score, columns past a tile's"
+    (c.score <> Plain && c.dv > K.att_cols_f32);
+  cover "paged, through a table's rows" (c.page > 0 && c.through <> None);
+  cover "paged, a table a lead index" (c.page > 0 && c.through = None);
+  cover "rows and keys stored last first" c.last_first;
+  match attended_plan c with
+  | Error e -> failf "answers %a" Nx_array_support.pp_answer e
+  | Ok None -> fail "no launch"
+  | Ok (Some plan) ->
+      let launches kernels =
+        List.filter
+          (fun (l : Plan.launch) -> List.mem l.kernel kernels)
+          (Array.to_list plan.launches)
+      in
+      let rows ls =
+        List.fold_left (fun n l -> n + check_addresses c plan l) 0 ls
+      in
+      let attends = launches [ K.Attention_f32; K.Attention_f64 ] in
+      let scores =
+        launches [ K.Attention_scores_f32; K.Attention_scores_f64 ]
+      in
+      cover "several bands" (List.length attends > 1);
+      let all =
+        Array.fold_left ( * ) (c.key_heads * c.shared_by * c.tq) c.lead
+      in
+      equal ~msg:"rows computed" int all (rows attends);
+      equal ~msg:"rows whose scores are stored" int
+        (if c.score = Plain then 0 else all)
+        (rows scores)
+
+(* The rows of a decode step and of 129 queries, one past two tiles, over 8192
+   keys of 8 heads, the scores rewritten by the distance. *)
+let attended_examples =
+  let c =
+    {
+      query = D.Any D.Float32;
+      in_f64 = false;
+      lead = [| 1 |];
+      key_heads = 8;
+      shared_by = 1;
+      tq = 129;
+      tk = 8192;
+      page = 0;
+      through = None;
+      dk = 16;
+      dv = 64;
+      seen = Plain;
+      score = Coords;
+      kept = Plain;
+      last_first = false;
+      most = whole_bytes;
+    }
+  in
+  [ c; { c with tq = 1 }; { c with in_f64 = true; tq = 33; dv = 65 } ]
+
+let attended =
+  let open Gen in
+  with_pp pp_attended
+    (let* in_f64 = bool in
+     let* query =
+       of_list
+         ([ D.Any D.Float16; D.Any D.Bfloat16; D.Any D.Float32 ]
+         @ if in_f64 then [ D.Any D.Float64 ] else [])
+     in
+     let* lead = of_list [ [||]; [| 1 |]; [| 2 |]; [| 2; 3 |] ] in
+     let* key_heads = int_range 1 3 and+ shared_by = int_range 1 5 in
+     let* tq = frequency [ (2, int_range 1 16); (1, int_range 17 150) ] in
+     let* page = frequency [ (1, constant 0); (1, of_list [ 1; 7; 16 ]) ] in
+     let* tk = int_range 1 200 in
+     let tk = if page = 0 then tk else rounded tk page in
+     let* through =
+       if page = 0 then constant None
+       else
+         frequency [ (1, constant None); (1, map Option.some (int_range 1 3)) ]
+     in
+     let* dk = int_range 0 40 in
+     let* dv = frequency [ (1, int_range 0 40); (1, int_range 60 300) ] in
+     let output = of_list [ Plain; Coords; Load ] in
+     let* seen = output and+ score = output and+ kept = output in
+     let* last_first = bool in
+     let+ most =
+       frequency
+         [ (2, constant whole_bytes); (1, constant 0); (1, int_range 1 50_000) ]
+     in
+     {
+       query;
+       in_f64;
+       lead;
+       key_heads;
+       shared_by;
+       tq;
+       tk;
+       page;
+       through;
+       dk;
+       dv;
+       seen;
+       score;
+       kept;
+       last_first;
+       most;
+     })
 
 (* Grids *)
 
@@ -4786,6 +5185,9 @@ let () =
                "divisor's word divides any unsigned 32-bit integer" divided
                law_divisor;
              test "grids step past the measured band" test_grid_band;
+             prop ~examples:attended_examples
+               "each address of an attention lies in its array" attended
+               law_addresses;
            ];
          group "constants"
            [

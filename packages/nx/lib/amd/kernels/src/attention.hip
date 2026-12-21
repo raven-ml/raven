@@ -107,6 +107,9 @@ template <class A> struct Tile {
   /* Each row's visible keys and those output 2 keeps, in halves, and each
      wave's rows that see some. */
   uint32_t seen[ROWS][2], kept[ROWS][2], some[WAVES];
+
+  /* Whether row [r] sees a key of the block: a row past the unit's does not. */
+  DEVICE_MEMBER bool sees(int r) const { return (seen[r][0] | seen[r][1]) != 0; }
 };
 
 static SHARED int64_t att_words[NX_ATT_WORDS];
@@ -386,10 +389,14 @@ template <class A, bool SCORES> DEVICE void unit(Tile<A> &S, int64_t u) {
 
     A s[8][4] = {};
     if (given) {
+      /* A row past the unit's may lie past X. One that sees a key has all the
+         block's pairs there (kernels.h). */
 #pragma unroll
-      for (int n = 0; n < 8; n++)
+      for (int x = 0; x < 4; x++) {
+        if (!S.sees(first + i + 4 * x)) continue;
 #pragma unroll
-        for (int x = 0; x < 4; x++) s[n][x] = X[xs[x] + j0 + 8 * n];
+        for (int n = 0; n < 8; n++) s[n][x] = X[xs[x] + j0 + 8 * n];
+      }
     } else {
 #pragma unroll 1
       for (int64_t d = 0; d < dk; d += T::DIMS) {
@@ -430,7 +437,7 @@ template <class A, bool SCORES> DEVICE void unit(Tile<A> &S, int64_t u) {
 #pragma unroll
     for (int x = 0; x < 4; x++) {
       const int r = first + i + 4 * x;
-      any[x] = (S.seen[r][0] | S.seen[r][1]) != 0;
+      any[x] = S.sees(r);
 #pragma unroll
       for (int h = 0; h < 2; h++)
         sees[x][h] = S.seen[r][h] >> c, keeps[x][h] = SCORES ? 0 : S.kept[r][h] >> c;

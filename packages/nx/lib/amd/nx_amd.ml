@@ -799,6 +799,7 @@ module Kernels = Kernels
 module Kept = Kept
 module Plan = Plan
 module Sort = Sort
+module Attention = Attention
 
 let bound_fresh = Plan.bound_fresh
 let contract_wide_k = Contract.contract_wide_k
