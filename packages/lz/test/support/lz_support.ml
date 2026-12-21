@@ -284,7 +284,7 @@ let lzw_slot t key =
    empty string. *)
 let lzw_iter ?(last = 4094) ?(flush = false) s write =
   if last < first || last > 4095 then
-    invalid_arg (Printf.sprintf "Lz_support.lzw_codes: last %d" last);
+    invalid_arg (Printf.sprintf "Lz_support.lzw: last %d" last);
   let t =
     {
       keys = Array.make lzw_slots 0;
@@ -327,11 +327,6 @@ let lzw_iter ?(last = 4094) ?(flush = false) s write =
     incr next
   end;
   write eoi (lzw_width !next)
-
-let lzw_codes ?last ?flush s =
-  let codes = ref [] in
-  lzw_iter ?last ?flush s (fun c w -> codes := (c, w) :: !codes);
-  List.rev !codes
 
 (* Codes packed most significant bit first: [acc] holds the [bits] bits not yet
    written. *)
