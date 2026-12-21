@@ -493,8 +493,8 @@ let failed r = Result.map_error (fun why -> Rig_nv.Refused why) r
 let lacking r = Result.map_error (fun why -> Rig_nv.Lacking why) r
 let why = function Rig_nv.Lacking why | Timed_out why | Refused why -> why
 
-let control g ~client obj cmd p =
-  let body = Option.fold ~none:"" ~some:string_of_params p in
+(* What the RM answers the command [cmd] on [obj] of [client], given [body]. *)
+let command g ~client obj cmd body =
   let* answer =
     failed
       (call g Defs.nv_vgpu_msg_function_gsp_rm_control
@@ -505,9 +505,18 @@ let control g ~client obj cmd p =
   if status <> 0 then
     Error
       (refusal (strf "the RM refused command 0x%x: 0x%x" cmd status) status)
-  else (
-    Option.iter (blit_params out) p;
-    Ok ())
+  else Ok out
+
+let control g ~client obj cmd p =
+  let* out = command g ~client obj cmd (string_of_params p) in
+  blit_params out p;
+  Ok ()
+
+(* The [size] bytes of parameters [cmd] fills, given zeros. *)
+let query g ~client obj cmd size =
+  let p = Rig_nv.params size in
+  let* () = Result.map_error why (control g ~client obj cmd p) in
+  Ok p
 
 let alloc_object g ~client ~parent ~obj cls p =
   let body = Option.fold ~none:"" ~some:string_of_params p in
@@ -683,10 +692,9 @@ let channel_memory g ~client ~locate ~parent obj p =
 (* Hands the GSP the buffers [l] of the graphics context of [channel] of
    [client], through the client's [subdevice]. *)
 let promote g ~client ~subdevice ~channel l =
-  let r = Rpc.promote_ctx ~client ~channel l in
-  let p = Rig_nv.params (String.length r) in
-  blit_params r p;
-  control g ~client subdevice Defs.nv2080_ctrl_cmd_gpu_promote_ctx (Some p)
+  Rpc.promote_ctx ~client ~channel l
+  |> command g ~client subdevice Defs.nv2080_ctrl_cmd_gpu_promote_ctx
+  |> Result.map ignore
 
 (* The context of the compute object [obj] of [client] on [channel], in an
    address space another owner keeps, as NVIDIA's RM and its UVM hand it
@@ -922,11 +930,9 @@ let boost g ~client subdevice =
           Defs.nv2080_ctrl_perf_boost_flags_cuda_priority_high
   in
   let duration = Defs.nv2080_ctrl_perf_boost_duration_infinite in
-  let r = Rpc.perf_boost ~flags ~duration in
-  let p = Rig_nv.params (String.length r) in
-  blit_params r p;
-  control g ~client subdevice Defs.nv2080_ctrl_cmd_internal_perf_boost_set_2x
-    (Some p)
+  Rpc.perf_boost ~flags ~duration
+  |> command g ~client subdevice Defs.nv2080_ctrl_cmd_internal_perf_boost_set_2x
+  |> Result.map ignore
 
 (* Resets the compute channel [ch] for the reason DEFAULT. Release 570 has no
    KILL_PROCESS, and VERIF and MMU_FLT name other causes; for DEFAULT the GSP
@@ -940,7 +946,7 @@ let reset g ~client ch =
   let p = Rig_nv.params P.sizeof in
   Rig_nv.set p P.engine_id Defs.nv2080_engine_type_graphics;
   Rig_nv.set p P.reset_reason Defs.nv906f_ctrl_cmd_reset_channel_reason_default;
-  control g ~client ch Defs.nv906f_ctrl_cmd_reset_channel (Some p)
+  control g ~client ch Defs.nv906f_ctrl_cmd_reset_channel p
 
 (* A client's RM, which handles each command as NVIDIA's RM does beside a
    GSP, from the flags of its exported method tables (g_*_nvoc.c) and the
@@ -948,7 +954,7 @@ let reset g ~client ch =
    the rest to the GSP as they are. *)
 let client_rm g ~client ~locate =
   let objects = { subdevice = 0 } in
-  let forward cmd obj p = control g ~client obj cmd (Some p) in
+  let forward cmd obj p = control g ~client obj cmd p in
   {
     Rig_nv.release = 570;
     client;
@@ -1023,7 +1029,13 @@ let objects (rm : Rig_nv.rm) =
   let* vaspace = alloc ~parent:device Defs.fermi_vaspace_a (Some vp) in
   Ok (device, subdevice, vaspace)
 
-(* GR information *)
+(* The GPU
+
+   The RM's static records of the graphics engine and the memory system, by
+   internal commands, which NVIDIA's RM refuses from a client's control and
+   sends the GSP on a client of its own (kgraphicsLoadStaticInfo_KERNEL,
+   kmemsysInitStaticConfig_KERNEL). They go here on the caller's client, as the
+   GSP answers them there too. *)
 
 let gr_indices =
   Defs.
@@ -1039,14 +1051,9 @@ let gpu g (rm : Rig_nv.rm) ~subdevice =
   let module S = Defs.Static_gr_info in
   let module L = Defs.Gr_info_list in
   let module I = Defs.Internal_gr_info in
-  let p = Rig_nv.params S.sizeof in
-  (* An internal command, which NVIDIA's RM refuses from a client's control
-     and sends the GSP on a client of its own (kgraphicsLoadStaticInfo_KERNEL);
-     it goes here on the caller's client, as the GSP answers it there too. *)
-  let* () =
-    Result.map_error why
-      (control g ~client:rm.client subdevice
-         Defs.nv2080_ctrl_cmd_internal_static_kgr_get_info (Some p))
+  let* p =
+    query g ~client:rm.client subdevice
+      Defs.nv2080_ctrl_cmd_internal_static_kgr_get_info S.sizeof
   in
   let info i =
     let engine = elt S.engine_info 0 (0, 0) in
@@ -1068,36 +1075,24 @@ let gpu g (rm : Rig_nv.rm) ~subdevice =
         }
   | _ -> assert false (* five indices asked *)
 
-(* The memory system *)
-
-(* The L2's bytes, from the RM's static memory-system configuration: another
-   internal command, which NVIDIA's kernel RM sends the GSP to learn the L2's
-   size (kern_mem_sys.c, kmemsysInitStaticConfig_KERNEL), answered here on
-   the caller's client as the graphics information is. *)
+(* The L2's bytes, from the RM's static memory-system configuration. *)
 let cache_bytes g (rm : Rig_nv.rm) ~subdevice =
   let module M = Defs.Memsys_static_config in
-  let p = Rig_nv.params M.sizeof in
-  let* () =
-    Result.map_error why
-      (control g ~client:rm.client subdevice
-         Defs.nv2080_ctrl_cmd_internal_memsys_get_static_config (Some p))
+  let* p =
+    query g ~client:rm.client subdevice
+      Defs.nv2080_ctrl_cmd_internal_memsys_get_static_config M.sizeof
   in
   let n = Rig_nv.get p M.l2_cache_size in
   Ok (if n > 0 then Some n else None)
 
-(* The enabled SMs of the graphics engine, from the RM's static SM order:
-   another internal command, which NVIDIA's kernel RM sends the GSP to learn how
-   SMs map to GPCs (kgraphicsLoadStaticInfo_KERNEL), answered here on the
-   caller's client as the graphics information is. The litter values count the
-   chip's design, the disabled SMs too. *)
+(* The enabled SMs of the graphics engine, from the RM's static order of the
+   SMs. The litter values count the chip's design, the disabled SMs too. *)
 let compute_units g (rm : Rig_nv.rm) ~subdevice =
   let module S = Defs.Static_sm_order in
   let module O = Defs.Sm_order in
-  let p = Rig_nv.params S.sizeof in
-  let* () =
-    Result.map_error why
-      (control g ~client:rm.client subdevice
-         Defs.nv2080_ctrl_cmd_internal_static_kgr_get_global_sm_order (Some p))
+  let* p =
+    query g ~client:rm.client subdevice
+      Defs.nv2080_ctrl_cmd_internal_static_kgr_get_global_sm_order S.sizeof
   in
   let n = Rig_nv.get p (elt S.global_sm_order 0 O.num_sm) in
   Ok (if n > 0 then Some n else None)
@@ -1136,15 +1131,12 @@ let golden g =
     alloc ~parent:dev Defs.fermi_vaspace_a
       (Some (Rig_nv.params Defs.Vaspace_alloc.sizeof))
   in
-  let control obj cmd p =
-    Result.map_error why (control g ~client:priv_root obj cmd p)
-  in
   (* Each engine's runlist, from the device information table. *)
   let module T = Defs.Device_info_table in
   let module E = Defs.Device_entry in
-  let t = Rig_nv.params T.sizeof in
-  let* () =
-    control subdev Defs.nv2080_ctrl_cmd_fifo_get_device_info_table (Some t)
+  let* t =
+    query g ~client:priv_root subdev
+      Defs.nv2080_ctrl_cmd_fifo_get_device_info_table T.sizeof
   in
   g.runlists <-
     List.init (Rig_nv.get t T.num_entries) (fun i ->
@@ -1165,12 +1157,11 @@ let golden g =
     | Some l -> Ok l
     | None -> Error "no GPU memory for the tables of the GSP's addresses"
   in
-  let r = Rpc.reserved_pdes v tables in
-  let p = Rig_nv.params (String.length r) in
-  blit_params r p;
-  let* () =
-    control vaspace Defs.nv90f1_ctrl_cmd_vaspace_copy_server_reserved_pdes
-      (Some p)
+  let* _ =
+    Rpc.reserved_pdes v tables
+    |> command g ~client:priv_root vaspace
+         Defs.nv90f1_ctrl_cmd_vaspace_copy_server_reserved_pdes
+    |> Result.map_error why
   in
   (* The channel. The golden context lives as long as the GSP, so its memory
      is recorded for the GSP's own client, which the process never frees. *)
@@ -1194,10 +1185,9 @@ let golden g =
   let module C = Defs.Context_buffers_info in
   let module Cb = Defs.Context_buffers in
   let module B = Defs.Context_buffer in
-  let c = Rig_nv.params C.sizeof in
-  let* () =
-    control subdev
-      Defs.nv2080_ctrl_cmd_internal_static_kgr_get_context_buffers_info (Some c)
+  let* c =
+    query g ~client:priv_root subdev
+      Defs.nv2080_ctrl_cmd_internal_static_kgr_get_context_buffers_info C.sizeof
   in
   let field idx x =
     Rig_nv.get c (elt C.engine_context_buffers_info 0 (elt Cb.engine idx x))
