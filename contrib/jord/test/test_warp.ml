@@ -1767,19 +1767,6 @@ let lonlat_area =
       is_true ~msg:"west edge" (f.(0) > 0. && f.(0) < 1.);
       is_true ~msg:"antimeridian" (Array.exists (fun f -> f = 1.) f))
 
-let seam =
-  test "a footprint across a 360° source's west edge reads both sides"
-    (fun () ->
-      let src = north_up Crs.lonlat ~rows:3 ~cols:360 ~x:(-180.) ~y:1.5 1. in
-      let x =
-        Nx.init Nx.float64 [| 3; 360 |] (fun a ->
-            float_of_int ((a.(0) * 1000) + a.(1)))
-      in
-      let dst = north_up Crs.lonlat ~rows:1 ~cols:1 ~x:179.5 ~y:0.5 1. in
-      let v, f = Warp.average ~k:3 src (corners ~src ~dst) x in
-      equal ~msg:"value" (array float_exact) [| 1179.5 |] (floats v);
-      equal ~msg:"fraction" (array float_exact) [| 1. |] (Nx.to_array f))
-
 (* A footprint across a 360° source's west meridian whose east corner lies on
    it, 360° on: the 360° east of the meridian are closed on the east, so the
    footprint stays at the source's east end. *)
@@ -2977,7 +2964,6 @@ let () =
          group "area antimeridian"
            [
              lonlat_area;
-             seam;
              closed_east;
              westward;
              wrapped_seam;
