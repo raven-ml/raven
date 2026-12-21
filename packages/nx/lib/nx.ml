@@ -3518,19 +3518,31 @@ let int_mean (type v s r d) ~by (acc : (int64, r) D.t) s axes n
     elementwise ~by dt [ Any q; Any r ]
       (at dt E.(where inexact (down + const acc 1L) down))
 
-(* A float or complex mean: the sum at [acc], divided there by the count [n],
-   stored in [x]'s dtype, so that each element rounds once to it. An integer
-   mean: [int_mean]. *)
+(* [f] of a complex [x]'s parts, as pairs of its parts' format bitcast back to
+   [x]'s dtype, so that [f]'s elementwise operation meets each part alone; [f x]
+   of any other [x]. *)
+let complex_parts (type v s d) ~by (f : 'w 'r. ('w, 'r, d) t -> ('w, 'r, d) t)
+    (x : (v, s, d) t) : (v, s, d) t =
+  match D.kind (dtype x) with
+  | D.Complex ->
+      let (D.Any_float p) = D.part (dtype x) in
+      Eval.owned ~by (Eval.bitcast ~by (dtype x)) (f (Eval.bitcast ~by p x))
+  | _ -> f x
+
+(* A float mean: the sum in the carrier over the count [n], stored in [x]'s
+   dtype, so that each element rounds once to it. A complex mean divides each
+   part of the sum: a quotient by [n + 0i] would make a NaN of the part beside
+   an infinite one. An integer mean: [int_mean]. *)
 let mean (type v s d) ?axes ?(keepdims = false) (x : (v, s, d) t) :
     (v, s, d) t =
   let by = "Nx.mean" in
   let s = shape x and dt = dtype x in
   let axes = reduced_axes ~by x axes in
   let n = reduced_count s axes in
-  let within (type w r) (acc : (w, r) D.t) (count : w) =
-    let sum = reduce_by_one ~by (Monoid (Sum, 0, acc)) axes x in
-    let k : P.op2 = Binary (quotient acc) in
-    cast_by ~by dt (literal ~by ~swapped:false k acc sum count)
+  let over_count y =
+    let dt = dtype y in
+    literal ~by ~swapped:false (Binary Fdiv) dt y
+      (D.of_float dt (Float.of_int n))
   in
   (* An integer mean of no term has no value, where the result has an
      element to hold it. *)
@@ -3545,8 +3557,9 @@ let mean (type v s d) ?axes ?(keepdims = false) (x : (v, s, d) t) :
     match D.kind dt with
     | D.Float ->
         let (D.Any_float w) = Nx_kernel.float_carrier dt in
-        within w (Float.of_int n)
-    | D.Complex -> within dt { Complex.re = Float.of_int n; im = 0. }
+        let sum = reduce_by_one ~by (Monoid (Sum, 0, w)) axes x in
+        cast_by ~by dt (over_count sum)
+    | D.Complex -> complex_parts ~by over_count (reduce ~by Sum axes x)
     | D.Signed -> integer D.Int64
     | D.Unsigned -> integer D.Uint64
     | D.Boolean ->
@@ -4332,20 +4345,8 @@ let complex_of (type c a d) ~by (dt : (Complex.t, c) D.t)
 
 let complex dt ~re ~im = complex_of ~by:"Nx.complex" dt ~re ~im
 
-(* [f] of a complex [x]'s parts, as pairs of its parts' format bitcast
-   back to [x]'s dtype, so that [f]'s elementwise operation meets each part
-   alone; [f x] of any other [x]. *)
-let complex_parts (type v s d) ~by
-    (f : 'w 'r. ('w, 'r, d) t -> ('w, 'r, d) t) (x : (v, s, d) t) :
-    (v, s, d) t =
-  match D.kind (dtype x) with
-  | D.Complex ->
-      let (D.Any_float p) = D.part (dtype x) in
-      Eval.owned ~by (Eval.bitcast ~by (dtype x)) (f (Eval.bitcast ~by p x))
-  | _ -> f x
-
-(* A complex value's imaginary parts negated: the odd elements of its pairs
-   of parts, in one map. Any other value is itself. *)
+(* A complex value's imaginary parts negated: the odd elements of its pairs of
+   parts, in one map. Any other value is itself. *)
 let conjugate_by ~by x =
   let negated pairs =
     let last = ndim pairs - 1 and e = operand 0 pairs in

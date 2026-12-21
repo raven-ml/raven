@@ -2155,6 +2155,16 @@ let floats_combined (type s) r axes tiles (x : (float, s, Nx.Host.d) Nx.t) =
   | Logmeanexp -> Nx.cast dt (Nx.sub (lse ()) (Nx.log n))
   | _ -> invalid_arg "floats_combined: not a reduction of floats alone"
 
+(* A float or complex sum [s] over the count [n], a complex one part by part. *)
+let over_count (type v s) n (s : (v, s, Nx.Host.d) Nx.t) :
+    (v, s, Nx.Host.d) Nx.t =
+  let dt = Nx.dtype s and n = Float.of_int n in
+  match D.kind dt with
+  | D.Complex ->
+      let (D.Any_float p) = D.part dt in
+      Nx.bitcast dt (Nx.div_s (Nx.bitcast p s) n)
+  | _ -> Nx.div_s s (D.of_float dt n)
+
 (* The float or complex fold [r] of [x] along [axes] from its [tiles], as
    nx.mli's Reductions combine them: each tile reduced on the host into the
    carrier, the partials folded in order, rounded once to [x]'s dtype;
@@ -2170,10 +2180,7 @@ let combined (type v s) r axes tiles (x : (v, s, Nx.Host.d) Nx.t) : v array =
   | Prod ->
       let prod t = Nx.prod ~axes ~keepdims:true t in
       elements (Nx.cast dt (fold Nx.mul (partials prod)))
-  | Mean ->
-      let n = Nx.scalar c (D.of_float c (Float.of_int n)) in
-      let s = fold Nx.add (partials sum) in
-      elements (Nx.cast dt (Nx.div s n))
+  | Mean -> elements (Nx.cast dt (over_count n (fold Nx.add (partials sum))))
   | _ -> (
       match D.kind dt with
       | D.Float -> elements (floats_combined r axes tiles x)

@@ -1127,7 +1127,7 @@ let empty_refusals =
 (* mean *)
 
 (* A float or complex mean: the sum in the carrier over the count, rounded once
-   to the dtype, as nx.mli states. *)
+   to the dtype, a complex sum part by part, as nx.mli states. *)
 let float_mean_case =
   let open Gen in
   with_pp pp_case
@@ -1165,6 +1165,14 @@ let law_float_mean (Case a, axes) =
     | D.Float64 -> check x D.Float64 (fun y -> Nx.div_s y k)
     | _ -> check x D.Float32 (fun y -> Nx.div_s y k)
   in
+  let parts (type s r) (x : (Complex.t, s, host) Nx.t) (f : (float, r) D.t) =
+    let sum = Nx.sum ?axes x in
+    let part p = Nx.div_s (p f sum) k in
+    let want = Nx.complex (Nx.dtype x) ~re:(part Nx.real) ~im:(part Nx.imag) in
+    equal blind_bits
+      (blind ~parts:true (host_array want))
+      (blind ~parts:true (host_array (Nx.mean ?axes x)))
+  in
   let x = value a in
   match Nx.dtype x with
   | D.Float64 -> floats x
@@ -1174,8 +1182,8 @@ let law_float_mean (Case a, axes) =
   | D.Float8_e4m3fn -> floats x
   | D.Float8_e5m2 -> floats x
   | D.Float4_e2m1fn -> floats x
-  | D.Complex64 -> check x D.Complex64 (fun y -> Nx.div_s y (z k 0.))
-  | D.Complex128 -> check x D.Complex128 (fun y -> Nx.div_s y (z k 0.))
+  | D.Complex64 -> parts x D.Float32
+  | D.Complex128 -> parts x D.Float64
   | _ -> invalid_arg "law_float_mean: not a float or complex dtype"
 
 (* A mean of no element, which a draw reaches about one case in eight. *)
@@ -1189,7 +1197,17 @@ let test_mean_values () =
   let all = Nx.mean ~keepdims:true x in
   equal ~msg:"kept, shape" (array int) [| 1; 1 |] (Nx.shape all);
   equal ~msg:"kept" (array float_exact) [| 3. |] (Nx.to_array all);
-  equal ~msg:"of none" float_exact Float.nan (item (Nx.mean (f64 [||])))
+  equal ~msg:"of none" float_exact Float.nan (item (Nx.mean (f64 [||])));
+  (* A quotient by [2 + 0i] would make a NaN of the part beside an infinite
+     one. *)
+  equal ~msg:"a complex mean divides each part" (array z_bits)
+    [| z Float.infinity 0.5; z 0.5 Float.infinity |]
+    (Nx.to_array
+       (Nx.mean ~axes:[ 1 ]
+          (Nx.create Nx.complex128 [| 2; 2 |]
+             [|
+               z Float.infinity 1.; z 1. 0.; z 1. Float.infinity; Complex.zero;
+             |])))
 
 (* Integer means *)
 

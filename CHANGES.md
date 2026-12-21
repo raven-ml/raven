@@ -88,6 +88,8 @@ computes on them and reads them back mostly builds as it was. `create`,
 These calls build unchanged, or after the port in the next list, and now
 behave differently:
 
+- `mean` of complex numbers divides each part of the sum by the count, so an
+  infinite part no longer makes the other part NaN.
 - `Nx.tensordot a b` without `~axes` sums `a`'s last two axes with `b`'s first
   two, so two matrices of one shape give a 0-d value. alpha3 computed
   `Nx.matmul a b`.
