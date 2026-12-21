@@ -12,16 +12,16 @@ type t = device
 let host = Dev.host
 let name (d : t) = d.name
 let host_of = Dev.host_of
-let arch d = d.arch
-let instruction_set d = Cpu.instruction_set d.arch
-let bus d = d.bus
+let arch d = d.facts.arch
+let instruction_set d = Cpu.instruction_set d.facts.arch
+let bus d = d.facts.bus
 let computes d =
   match d.kind with Host | Driver _ -> true | Io -> false
 let runs_on_host d = Dev.is_host d || d.software
 let offers = Buffer.offers
-let alignment d = d.alignment
-let granules d = d.granules
-let cache_bytes d = d.cache_bytes
+let alignment d = d.facts.alignment
+let granules d = d.facts.granules
+let cache_bytes d = d.facts.cache_bytes
 let compute_units = Dev.compute_units
 let reaches = Dev.reaches
 let budget d = d.budget
@@ -42,11 +42,9 @@ let set_budget = Memory.set_budget
 let free_cache = Memory.free_cache
 
 let capability (type a) d (k : a Type.Id.t) : a option =
-  match d.capability with
-  | Some (Rig_edge.Capability (k', c)) -> (
-      match Type.Id.provably_equal k' k with
-      | Some Type.Equal -> Some c
-      | None -> None)
+  let (Rig_edge.Capability (k', c)) = d.facts.capability in
+  match Type.Id.provably_equal k' k with
+  | Some Type.Equal -> Some c
   | None -> None
 
 module Local = struct

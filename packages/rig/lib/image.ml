@@ -26,7 +26,7 @@ let place d (e : entry) region code =
     Buffer.view ~first:0 ~length:n
       (Memory.make ?host:l.host ?address:l.address ~handle:l.handle d e)
   in
-  match d.live.copy_engine with
+  match d.facts.copy_engine with
   | Some _ ->
       let memory = if Buffer.host_addresses d then Buffer.Device else Pinned in
       let src = Buffer.create ~memory d n in
@@ -134,7 +134,8 @@ let load d binary =
 
 let links d =
   let h = Dev.host_of d in
-  (d == h || d.software) && Host_code.links_for (Cpu.instruction_set h.arch)
+  (d == h || d.software)
+  && Host_code.links_for (Cpu.instruction_set h.facts.arch)
 
 let device image = image.idev
 

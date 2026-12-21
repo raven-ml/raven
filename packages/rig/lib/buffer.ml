@@ -41,7 +41,7 @@ let host_addresses d =
 
 (* Whether [d] makes [Mapped] memory: its own where the host addresses it,
    else its driver's window memory. *)
-let has_mapped d = host_addresses d || d.mapped_memory
+let has_mapped d = host_addresses d || d.facts.mapped
 
 let offers d (kind : kind) =
   (not (Dev.is_io d))
@@ -349,9 +349,9 @@ let phase b n =
   check_live fn b;
   let owner = b.mem.alloc.owner in
   if Dev.is_io b.mem.dev || b.mem.address >= 0 then address fn b land (n - 1)
-  else if n > owner.alignment then
+  else if n > owner.facts.alignment then
     invalid_argf "Rig.%s: %s names this memory by handle only, on %d bytes" fn
-      owner.name owner.alignment
+      owner.name owner.facts.alignment
   else b.offset land (n - 1)
 
 (* The driver answers for the allocation's own region, whichever device's

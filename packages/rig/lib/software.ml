@@ -48,7 +48,7 @@ module D = struct
       alignment;
       granules = [ (0, Dev.word_bytes) ];
       (* Its memory is the host's, behind the host's caches. *)
-      cache_bytes = Dev.host.Def.cache_bytes;
+      cache_bytes = Dev.host.Def.facts.cache_bytes;
       (* Its launches run on the host's pool, as the host's do. *)
       compute_units = Dev.compute_units Dev.host;
       counters = [];

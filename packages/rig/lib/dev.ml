@@ -172,24 +172,18 @@ end
 module Strings = Map.Make (String)
 module Int_map = Map.Make (Int)
 
-let make_device ~index ~name ~machine ~kind ~c ~arch ~bus ~queues ~copy_engine
-    ~completion ~waits ~hang_ms ~maps_host ~alignment ~granules ~cache_bytes
-    ~compute_units ~host_addresses ~mapped_memory ~word ~own ~word_region ~key
-    ~software ~fault ~capability ~counters ~budget ~opened =
+(* The device whose C record is [c], by its [facts]. *)
+let make_device ~index ~name ~machine ~kind ~c ~word ~own ~key ~software ~fault
+    ~opened (facts : _ Rig_edge.facts) =
   let live =
     {
       c;
-      queues;
-      copy_engine;
-      completion;
-      waits;
-      hang_ms;
+      queues = Array.of_list facts.queues;
       progress = { seen = 0; idle = true; since = 0 };
       seen = -1;
       since = 0;
       word;
       own;
-      word_region;
       word_memory = None;
       fault;
       release = c_release c;
@@ -213,26 +207,16 @@ let make_device ~index ~name ~machine ~kind ~c ~arch ~bus ~queues ~copy_engine
     name;
     machine;
     kind;
-    arch;
-    maps_host;
-    alignment;
-    granules;
-    cache_bytes;
-    compute_units;
-    host_addresses;
-    mapped_memory;
+    facts;
     key;
     software;
-    capability;
-    counters;
-    budget;
+    budget = facts.budget;
     budgets = 0;
     closing = 0;
     locals = [];
     live;
     base = c_base c;
     opened;
-    bus;
   }
 
 (* The host's fault, which nothing raises. *)
@@ -246,24 +230,47 @@ let malloc_alignment = 16
    ({!Rig.word}). *)
 let word_bytes = 4
 
+(* The facts of a device no driver runs: no queue, no bound, and a capability
+   under a key no caller holds. *)
+let no_driver : _ Rig_edge.facts =
+  {
+    arch = "";
+    budget = max_int;
+    queues = [];
+    copy_engine = None;
+    completion = Host;
+    waits = false;
+    may_block = true;
+    hang_ms = None;
+    maps_host = false;
+    host_addresses = false;
+    mapped = false;
+    alignment = 1;
+    granules = [ (0, word_bytes) ];
+    cache_bytes = None;
+    compute_units = None;
+    counters = [];
+    capability = Capability (Type.Id.make (), ());
+    word = None;
+    bus = None;
+    edge = 0n;
+  }
+
 (* The host runs launches of linked code ([rig_host_code.c]) on its one queue,
    and waits on the host for other devices' points. *)
 let host =
-  let queues = [| { Rig_edge.name = "COMPUTE:0"; runs = [ Launch ] } |] in
-  let d =
-    make_device ~index:0 ~name:"CPU" ~machine:Here ~kind:Host
-      ~c:(c_host_new "CPU") ~arch:Cpu.host_arch ~bus:None ~queues
-      ~copy_engine:None ~completion:Rig_edge.Host ~waits:false ~hang_ms:None
-      ~maps_host:false ~alignment:malloc_alignment ~granules:[ (0, word_bytes) ]
-      ~cache_bytes:(host_cache_bytes ()) ~compute_units:None
-      ~host_addresses:false ~mapped_memory:false
-      ~word:(Nativeint.to_int (c_slot_word 0)) ~own:false
-      ~word_region:None ~key:(-1)
-      ~software:false
-      ~fault:[%extension_constructor No_fault]
-      ~capability:None ~counters:[] ~budget:max_int ~opened:0
-  in
-  d
+  make_device ~index:0 ~name:"CPU" ~machine:Here ~kind:Host
+    ~c:(c_host_new "CPU")
+    ~word:(Nativeint.to_int (c_slot_word 0))
+    ~own:false ~key:(-1) ~software:false
+    ~fault:[%extension_constructor No_fault] ~opened:0
+    {
+      no_driver with
+      arch = Cpu.host_arch;
+      queues = [ { name = "COMPUTE:0"; runs = [ Launch ] } ];
+      alignment = malloc_alignment;
+      cache_bytes = host_cache_bytes ();
+    }
 
 (* The table of devices *)
 
@@ -302,7 +309,7 @@ let is_io d = match d.kind with Io -> true | _ -> false
 let compute_units d =
   match d.kind with
   | Host -> Some (host_compute_units ())
-  | Driver _ | Io -> d.compute_units
+  | Driver _ | Io -> d.facts.compute_units
 
 (* Whether [d] is lost. The host is never lost: a use of its memory reads no C
    record. *)
@@ -821,7 +828,7 @@ let sleep d ~seen ~still_ms =
       let module D = (val m) in
       let l = d.live in
       let still_ms =
-        match l.hang_ms with
+        match d.facts.hang_ms with
         | None -> still_ms
         | Some hang -> bounded d seen ~still_ms hang
       in
@@ -974,7 +981,7 @@ let rec wait_from d v until =
     else begin
       let ms = Int.min still_ms (((left - 1) / 1_000_000) + 1) in
       let l = d.live in
-      (match l.completion with
+      (match d.facts.completion with
       | Rig_edge.Host -> sleep d ~seen:w ~still_ms:ms
       | Store when l.own || still >= still_ms ->
           sleep d ~seen:w ~still_ms:ms
@@ -1369,12 +1376,10 @@ let driver_device (type a) (module D : Rig_edge.Driver with type t = a)
                       least 1"
           name counter n)
     f.counters;
-  let queues = Array.of_list f.queues in
   Option.iter
     (fun i ->
-      if i < 0 || i >= Array.length queues
-         || not (List.mem Rig_edge.Copy queues.(i).runs)
-      then
+      let copies (q : Rig_edge.queue) = List.mem Rig_edge.Copy q.runs in
+      if i < 0 || not (Option.exists copies (List.nth_opt f.queues i)) then
         invalid_argf
           "Rig.open_: %s's copy engine is queue %d, which runs no copies" name
           i)
@@ -1391,20 +1396,13 @@ let driver_device (type a) (module D : Rig_edge.Driver with type t = a)
   let bus = match machine with Here -> f.bus | Hosts _ | On _ -> None in
   let c = c_new index name f.may_block f.edge opened in
   if own then c_set_own c word;
+  let word_region = Region { m; h; rid; r = Some f.word; mapped = Never } in
   let d =
     make_device ~index ~name ~machine
       ~kind:(Driver { m; h; rid })
-      ~c ~arch:f.arch ~bus ~queues ~copy_engine:f.copy_engine
-      ~completion:f.completion
-      ~waits:f.waits ~hang_ms:f.hang_ms ~maps_host:f.maps_host
-      ~alignment:f.alignment ~granules:f.granules ~cache_bytes:f.cache_bytes
-      ~compute_units:f.compute_units ~host_addresses:f.host_addresses
-      ~mapped_memory:f.mapped ~word ~own
-      ~word_region:(Some (Region { m; h; rid; r = Some f.word; mapped = Never }))
-      ~key:(Type.Id.uid D.key) ~software
-      ~fault:[%extension_constructor D.Fault]
-      ~capability:(Some f.capability) ~counters:f.counters ~budget:f.budget
-      ~opened
+      ~c ~word ~own ~key:(Type.Id.uid D.key) ~software
+      ~fault:[%extension_constructor D.Fault] ~opened
+      { f with word = Some word_region; bus; edge = 0n }
   in
   register d;
   d
@@ -1462,16 +1460,11 @@ let open_io ~machine name =
   open_named ~fn:"open_io" ~machine ~name ~key:io_key
   @@ fun ~index ~slot ~opened ~name:full ->
   masked @@ fun () ->
-  let c = c_io_new index full opened in
   let d =
-    make_device ~index ~name:full ~machine ~kind:Io ~c ~arch:"" ~bus:None
-      ~queues:[||] ~copy_engine:None ~completion:Rig_edge.Host ~waits:false
-      ~hang_ms:None ~maps_host:false ~alignment:1
-      ~granules:[ (0, word_bytes) ]
-      ~cache_bytes:None ~compute_units:None ~host_addresses:false
-      ~mapped_memory:false ~word:0 ~own:false ~word_region:None ~key:io_key
-      ~software:false ~fault:[%extension_constructor No_fault] ~capability:None
-      ~counters:[] ~budget:max_int ~opened
+    make_device ~index ~name:full ~machine ~kind:Io
+      ~c:(c_io_new index full opened)
+      ~word:0 ~own:false ~key:io_key ~software:false
+      ~fault:[%extension_constructor No_fault] ~opened no_driver
   in
   register d;
   publish d slot;
@@ -1580,6 +1573,6 @@ let reaches d d' =
      match (d.kind, d'.kind) with
      | Io, _ | _, Io -> false
      | Host, Host -> false
-     | Host, Driver _ -> d'.host_addresses
-     | Driver _, Host -> d.maps_host
-     | Driver _, Driver _ -> (d'.software && d.maps_host) || peer d d'
+     | Host, Driver _ -> d'.facts.host_addresses
+     | Driver _, Host -> d.facts.maps_host
+     | Driver _, Driver _ -> (d'.software && d.facts.maps_host) || peer d d'

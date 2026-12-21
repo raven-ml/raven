@@ -140,26 +140,17 @@ type device = {
   machine : machine;  (** The machine it belongs to. *)
   live : live;  (** Its state. *)
   kind : kind;  (** What it is, with the module and handle that run it. *)
-  arch : string;  (** Its architecture, as its driver names it. *)
-  bus : string option;  (** {!Rig.bus}. *)
-  maps_host : bool;  (** Whether it maps host memory. *)
-  alignment : int;  (** {!Rig.alignment}. *)
-  granules : (int * int) list;  (** {!Rig.granules}. *)
-  cache_bytes : int option;  (** {!Rig.cache_bytes}. *)
-  compute_units : int option;
-      (** {!Rig.compute_units}, but [None] for the host, whose count
-          {!Dev.compute_units} asks of the pool. *)
-  host_addresses : bool;  (** Whether the host addresses all its regions. *)
-  mapped_memory : bool;  (** Whether its driver makes [Mapped] memory. *)
+  facts : region option Rig_edge.facts;
+      (** Its driver's facts as the open read them, with [word] the region its
+          word lies in, no [bus] on another machine, and [0n] for [edge], which
+          its C record holds. The host and an io device state their own, with no
+          word, and no compute units for the host, whose count
+          {!Dev.compute_units} asks of the pool. [budget] is the one it opened
+          with, and the field [budget] below its present one. *)
   key : int;
       (** The uid of its driver's key, of rig's io key for an io device, and
           [-1] for the host. *)
   software : bool;  (** Whether it is a software device. *)
-  capability : Rig_edge.capability option;
-      (** What compiled code needs of it. *)
-  counters : (string * int) list;
-      (** The counters its driver measures around a timed launch, with how
-          many values each has ({!Rig_edge.type-facts}). *)
   mutable budget : int; [@atomic]  (** {!Rig.budget}. *)
   mutable budgets : int; [@atomic]
       (** The times [budget] changed, each under its lock. *)
@@ -180,12 +171,7 @@ type device = {
     raises before it reaches a later field ({!device}). *)
 and live = {
   c : c;  (** Its C record. *)
-  queues : Rig_edge.queue array;  (** Its queues, as its driver lists them. *)
-  copy_engine : int option;
-      (** Its copy engine's index in [queues], if it has one. *)
-  completion : Rig_edge.completion;  (** How its word advances. *)
-  waits : bool;  (** Whether its queues wait on other devices' words. *)
-  hang_ms : int option;  (** Its hang bound. *)
+  queues : Rig_edge.queue array;  (** Its facts' queues, by index. *)
   mutable progress : progress; [@atomic]
       (** The word as the last wait under [hang_ms] saw it, written by that
           wait without the lock. *)
@@ -198,9 +184,7 @@ and live = {
           lock. It only rises. It is stored after [seen], so for a moment it
           may still be the time of the rise before. *)
   word : int;  (** Its word's host address, [0] for an io device. *)
-  own : bool;
-      (** Whether its word is its driver's own, outside rig's array. *)
-  word_region : region option;  (** The region its word lies in. *)
+  own : bool;  (** Whether its word is its driver's own, outside rig's array. *)
   mutable word_memory : buffer option;
       (** Its word as its memory ({!Memory.word_memory}), once asked. *)
   fault : Obj.Extension_constructor.t;

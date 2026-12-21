@@ -437,8 +437,7 @@ let free_region d (Region { m; h; r; mapped; _ }) =
 
 (* Whether [r] is [d]'s timeline word, which [d] does not count among what it
    owes ({!Dev.section-owed}). *)
-let is_word d r =
-  match d.live.word_region with Some w -> w == r | None -> false
+let is_word d r = match d.facts.word with Some w -> w == r | None -> false
 
 (* Gives back [d]'s word, its driver's own, once [d] left its slot: [d] has
    stopped, so its driver is called at once, and the word counts nothing. *)
@@ -516,7 +515,7 @@ let rec unit_of n u = function
    the steps that must not. *)
 let granted (d : device) n =
   let n = whole n in
-  let u = unit_of n word d.granules in
+  let u = unit_of n word d.facts.granules in
   if n > max_int - u then max_int else (n + u - 1) land -u
 
 (* The device whose budget [d]'s memory of [kind] counts in, and the bytes a
@@ -627,20 +626,20 @@ let misplaced align (l : Rig_edge.location) =
 (* Why the [n]-byte region at [l] breaks the facts [d]'s driver states, if it
    does. *)
 let breaks d kind n (l : Rig_edge.location) =
-  if d.host_addresses && l.host = None then
+  if d.facts.host_addresses && l.host = None then
     Some
       "a region without a host address, where its driver states the host \
        addresses its memory"
   else if kind = Mapped && l.host = None then
     Some "Mapped memory without a host address for its window"
   else
-    match misplaced d.alignment l with
+    match misplaced d.facts.alignment l with
     | Some a ->
         Some
           (Printf.sprintf
              "%d bytes placed at 0x%x, off the alignment of %d its driver \
               states"
-             n a d.alignment)
+             n a d.facts.alignment)
     | None -> None
 
 (* A new entry of [n] bytes of [d]'s memory of [kind], whose memory is not
@@ -751,7 +750,7 @@ let entry_unmapped (e : entry) : Dev.given =
    budget counts none of it. *)
 let word_memory_locked p =
   let l = p.live in
-  match (l.word_memory, l.word_region) with
+  match (l.word_memory, p.facts.word) with
   | None, Some region ->
       let at = locate region in
       let e =
@@ -2119,7 +2118,7 @@ let try_token d kind n r =
         heap_live (),
         heap_confirmed () )
     else
-      let shared = kind = Pinned || d.host_addresses in
+      let shared = kind = Pinned || d.facts.host_addresses in
       if not shared then (room d, -1, -1)
       else
         let live = l.used - l.cached - release_unconfirmed l.release in
@@ -2455,7 +2454,7 @@ let[@poll error] answered d (c : (_, _, _) cell) answer =
 
 let host_making d p n =
   match d.kind with
-  | Driver { m; h; rid } when d.maps_host ->
+  | Driver { m; h; rid } when d.facts.maps_host ->
       let module D = (val m) in
       let c = { m; h; rid; r = None; mapped = Never } in
       let map () = answered d c (D.map_host h p n) in

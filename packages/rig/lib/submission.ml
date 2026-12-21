@@ -836,7 +836,7 @@ let place fn d last = function
         when q >= 0 && List.mem Rig_edge.Copy d.live.queues.(q).runs ->
           q
       | _ -> (
-          match d.live.copy_engine with
+          match d.facts.copy_engine with
           | Some q -> q
           | None -> invalid_argf "Rig.%s: %s runs no copies" fn d.name))
   | p -> first_runs fn d (kind_of p)
@@ -1136,10 +1136,10 @@ let undecided = { occupant = -1; way = host_wait; through = None }
    same driver, which keeps the word while it lasts. A [p] that left its slot
    has stopped and its points are done. *)
 let decide d p =
-  let l = d.live and pl = p.live in
+  let pl = p.live in
   let through, at =
-    if (not l.waits) || not (Dev.same_machine p d) then (None, 0)
-    else if d.maps_host && not pl.own then
+    if (not d.facts.waits) || not (Dev.same_machine p d) then (None, 0)
+    else if d.facts.maps_host && not pl.own then
       (Memory.reach_kept d word_array, pl.word - word_array.mem.host)
     else if d.key = p.key then
       (Option.bind (Memory.word_memory p) (Memory.reach_word d), 0)
@@ -1441,11 +1441,12 @@ let read_timed x =
 
 (* The words of a launch's measures on [d], as its driver writes them ([struct
    rig_driver]'s [submit]). *)
-let row d = 3 + List.fold_left (fun a (_, k) -> a + k) 0 d.counters
+let row d = 3 + List.fold_left (fun a (_, k) -> a + k) 0 d.facts.counters
 
 (* The words of a timed value of [s]: its times, then its launches' measures. *)
 let record_words s =
-  if s.dev.counters = [] then 2 else 2 + (Array.length s.launches * row s.dev)
+  if s.dev.facts.counters = [] then 2
+  else 2 + (Array.length s.launches * row s.dev)
 
 (* Adds to [prof] the measures of [x], [s]'s settled value: a [Counters] per
    measured launch, its times within [work]'s where the work was timed, and an
@@ -1471,7 +1472,7 @@ let counters s prof x work =
             let values = Array.init k (fun j -> at (!next + j)) in
             next := !next + k;
             (counter, values))
-          device.counters
+          device.facts.counters
       in
       Profile.add [ prof ]
         (Counters
@@ -1499,7 +1500,7 @@ let record s (lane, name) { ps; moves; asked; _ } p x =
   let device = s.dev in
   let here = Dev.same_machine device Dev.host in
   let seen = if Dev.is_done p then Rig_clock.now () else -1 in
-  let measured = device.counters <> [] in
+  let measured = device.facts.counters <> [] in
   let read prof =
     let copies start stop =
       Array.iter
