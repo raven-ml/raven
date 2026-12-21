@@ -494,8 +494,8 @@
     rounds a term once at each fused product of its block from its own
     on, at most [min (t, 64)] times, and once at each [α a + p] from its
     block's on, at most [n] times: within [γ(min (t, 64) + n)], and, as
-    each of the [n] blocks holds a key it reads, within [γ(t + 1)]. The value product takes the weights in the
-    accumulator. *)
+    each of the [n] blocks holds a key it reads, within [γ(t + 1)]. The
+    value product takes the weights in the accumulator. *)
 
 (** {1:matrices Matrices}
 
