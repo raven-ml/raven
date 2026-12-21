@@ -79,7 +79,7 @@ let copy =
             (pieces (words (Sdma.copy_linear ~dst ~src ~bytes:n))));
     ]
 
-(* The sub-window's layout of each GC, against ROCr's two layouts of
+(* The sub-window's layout of each generation, against ROCr's two layouts of
    COPY_LINEAR_SUB_WIND (sdma_registers.h): before GFX12, as Linux's SDMA 4
    to 6 headers lay it out, pitches of 19 bits from bit 13 of their words and
    offsets, widths and rows of 14 bits; from GFX12, pitches of 16 bits from
@@ -123,7 +123,7 @@ let windows =
   let window_t = Testable.make ~pp ~equal:( = ) in
   group "windows"
     [
-      cases "a sub-window's layout follows the GC" ~id:version
+      cases "a sub-window's layout follows the instruction set" ~id:version
         [ (9, 4, 2); (9, 5, 0); (11, 0, 0); (11, 5, 0); (12, 0, 0); (12, 0, 1) ]
         (fun v ->
           let major, _, _ = v in

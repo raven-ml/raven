@@ -49,7 +49,8 @@ type window = {
   most_pitch : int;
 }
 
-(* The layout of GC major [m]: the last one whose GC major is at most [m]. *)
+(* The layout of generation [m]: the last one whose generation is at most
+   [m]. *)
 let layout m =
   List.fold_left
     (fun at (from, w) -> if from <= m then w else at)

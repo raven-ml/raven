@@ -306,9 +306,10 @@ SDMA_OPTIONAL = ["SDMA_PKT_FENCE_HEADER_mtype"]  # GFX9 engines take no memory t
 # The linear sub-window copy: its fields in the kernel's headers, which lay it
 # out for SDMA 4 to 6, and in ROCr's two layouts of it, before GFX12 and from
 # it (sdma_registers.h; amd_blit_sdma.cpp's BuildCopyRectCommand picks the
-# second from GC major 12). sdma_v7_0.c reads sdma_v6_0_0_pkt_open.h but never
-# writes this packet. The script fails unless ROCr's first layout is the
-# kernel's. Each window field: (kernel's name, ROCr's member).
+# second from major version 12 of the GPU's instruction set). sdma_v7_0.c reads
+# sdma_v6_0_0_pkt_open.h but never writes this packet. The script fails unless
+# ROCr's first layout is the kernel's. Each window field: (kernel's name, ROCr's
+# member).
 SDMA_RECT = "rocm/sdma_registers.h"
 SDMA_RECTS = {9: "SDMA_PKT_COPY_LINEAR_RECT_TAG", 12: "SDMA_PKT_COPY_LINEAR_RECT_TAG_GFX12"}
 SDMA_WINDOW = [("HEADER_elementsize", "HEADER_UNION__element"), ("DW_3_src_x", "SRC_PARAMETER_1_UNION__src_offset_x"),
@@ -2017,8 +2018,8 @@ def generate_abi(h, laid):
         n = f"SDMA_PKT_COPY_LINEAR_SUBWIN_{k}"
         if windows[min(SDMA_RECTS)][k] != kernel[n]:
             sys.exit(f"ROCr's {SDMA_RECTS[min(SDMA_RECTS)]} lays out {k} otherwise than the kernel's headers")
-    out += ["(* SDMA's linear sub-window copy, by the GC major from which a layout",
-            "   holds: each field as (mask, shift) in its word. *)", "",
+    out += ["(* SDMA's linear sub-window copy, by the major version of the instruction",
+            "   set from which a layout holds: each field as (mask, shift) in its word. *)", "",
             "type sdma_window = {"]
     out += [f"  {ml_name(k.split('_', 2)[-1] if k.startswith('DW') else k.split('_', 1)[1])} : int * int;"
             for k, _ in SDMA_WINDOW]

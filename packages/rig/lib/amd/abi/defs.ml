@@ -4563,8 +4563,8 @@ let sdma_pkt_timestamp_get_global_header_sub_op = (0xff, 8)
 let sdma_pkt_constant_fill_header_fillsize = (3, 30)
 let sdma_fence_mtype_from = (5, 0, 0)
 
-(* SDMA's linear sub-window copy, by the GC major from which a layout
-   holds: each field as (mask, shift) in its word. *)
+(* SDMA's linear sub-window copy, by the major version of the instruction
+   set from which a layout holds: each field as (mask, shift) in its word. *)
 
 type sdma_window = {
   elementsize : int * int;

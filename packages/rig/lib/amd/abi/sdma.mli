@@ -55,11 +55,11 @@ type window = {
 (** The type for the layout of a GPU's sub-window copy. *)
 
 val window : Gpu.t -> window
-(** [window g] is the layout of [g]'s sub-window copy. Before GC 12 it
-    takes rows of up to 2{^14} elements, up to 2{^14} rows a packet and
-    pitches of up to 2{^19} elements (ROCr's [SDMA_PKT_COPY_LINEAR_RECT],
-    which Linux's SDMA 4 to 6 headers lay out alike); from GC 12, 2{^16},
-    2{^16} and 2{^16}, its pitches in other bits
+(** [window g] is the layout of [g]'s sub-window copy, which follows
+    [g.target]'s major version. Before 12 it takes rows of up to 2{^ 14}
+    elements, up to 2{^ 14} rows a packet and pitches of up to 2{^ 19} elements
+    (ROCr's [SDMA_PKT_COPY_LINEAR_RECT], which Linux's SDMA 4 to 6 headers lay
+    out alike); from 12, 2{^ 16}, 2{^ 16} and 2{^ 16}, its pitches in other bits
     ([SDMA_PKT_COPY_LINEAR_RECT_GFX12]). *)
 
 val max_fill : Gpu.t -> int
