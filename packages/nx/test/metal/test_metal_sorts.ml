@@ -1884,404 +1884,14 @@ let test_rule_fallback () =
   case "float32 1024x16 axis 0" (D.Any D.Float32) [| 1024; 16 |] ~axis:0
     ~ruled:Block ~other:Merge
 
-(* Orders *)
-
-(* A stable sort of [ocount] slices of [olength] uint32 keys below [2^obits] in
-   a call's workspace (Sort.order), under the hidden bounds of a pass's parts
-   and of 64-bit counts. *)
-type order = {
-  ocount : int;
-  olength : int;
-  obits : int;
-  odraw : draw;
-  oparts : int;
-  owide : int;
-  ocut : bool;
-  oseed : int;
-}
-
-let pp_order ppf o =
-  Format.fprintf ppf "%d slices of %d keys of %d bits, %a; parts %d, wide %d%s"
-    o.ocount o.olength o.obits pp_draw o.odraw o.oparts o.owide
-    (if o.ocut then ", parts past the bound" else "")
-
-(* The passes sort.mli's order takes past a block. *)
-let order_passes o = Int.max 1 ((o.obits + 7) / 8)
-
-(* [o]'s keys, slice after slice, each below [2^obits]: [Mixed] keeps the first
-   half's below [2^8]. *)
-let order_keys st o =
-  let below bits =
-    if bits = 0 then 0
-    else Int64.to_int (Random.State.int64 st (Int64.shift_left 1L bits))
-  in
-  let total = o.ocount * o.olength in
-  let pool =
-    Array.init (if o.odraw = Equal then 1 else 4) (fun _ -> below o.obits)
-  in
-  Array.init total (fun i ->
-      match o.odraw with
-      | Random -> below o.obits
-      | Mixed ->
-          if 2 * i < total then below (Int.min 8 o.obits) else below o.obits
-      | Equal | Few -> pool.(Random.State.int st (Array.length pool)))
-
-(* Each slice's keys in increasing order, equal ones in increasing position, and
-   those positions. *)
-let stably_ordered o keys =
-  let n = o.olength in
-  let order =
-    Array.concat
-      (List.init o.ocount (fun z ->
-           let p = Array.init n Fun.id in
-           Array.stable_sort
-             (fun i j -> compare keys.((z * n) + i) keys.((z * n) + j))
-             p;
-           p))
-  in
-  let values = Array.mapi (fun i p -> keys.((i / n * n) + p)) order in
-  (values, order)
-
-let u32_bytes v =
-  let b = Bytes.create 4 in
-  Bytes.set_int32_le b 0 (Int32.of_int v);
-  Bytes.unsafe_to_string b
-
-let i64_bytes v =
-  let b = Bytes.create 8 in
-  Bytes.set_int64_le b 0 (Int64.of_int v);
-  Bytes.unsafe_to_string b
-
-(* The groups of the scatter launches of [o]'s order, planned with no buffer
-   under [budget], or [None] where a unit passes it. *)
-let scatter_groups o budget =
-  let gpu = Nx_metal.gpu (S.device ()) in
-  let n = o.olength and count = o.ocount in
-  let order () =
-    let b = Plan.make ~gpu in
-    Nx_metal.Sort.order b ~keys:0 ~bits:o.obits ~count ~n
-      ~values:(4 * n * count)
-      ~positions:(8 * n * count);
-    Plan.finish_some b
-  in
-  let groups s (l : Plan.launch) =
-    let g, _, _ = l.groups in
-    if String.starts_with ~prefix:"sort_scatter" (K.name l.kernel) then s + g
-    else s
-  in
-  let restore () =
-    Plan.bound_budget Plan.budget;
-    Nx_metal.bound_sorts ~parts:256 ~wide:32
-  in
-  Fun.protect ~finally:restore @@ fun () ->
-  Plan.bound_budget budget;
-  Nx_metal.bound_sorts ~parts:o.oparts ~wide:o.owide;
-  match order () with
-  | Some p -> Some (Array.fold_left groups 0 (Plan.unroll p.runs))
-  | None -> Some 0
-  | exception Nx_metal.Sort.Too_long -> None
-
-(* A budget under which a pass of [o] cuts its slices into more parts than under
-   {!Plan.budget}, past its bound: the greatest of the budget's halvings that
-   does, short of one at which a unit passes it. *)
-let cut_budget o =
-  let full = scatter_groups o Plan.budget in
-  let rec go b k =
-    if k = 0 then None
-    else
-      match scatter_groups o b with
-      | None -> None
-      | Some g when Some g > full -> Some b
-      | Some _ -> go (b /. 2.) (k - 1)
-  in
-  go (Plan.budget /. 2.) 40
-
-(* [o]'s order on the GPU, planned under [budget] where given: its keys copied
-   into the workspace, ordered there, the values and positions copied out. Is
-   the values, the positions and the call's launches. *)
-let ordered ?budget o keys =
-  let d = S.device () in
-  let total = o.ocount * o.olength in
-  let shape = Iarray.of_array [| o.ocount; o.olength |] in
-  let keys =
-    Support.on (backend ())
-      (A.of_array D.Uint32 shape (Array.map Int32.of_int keys))
-  in
-  let values = A.create d D.Uint32 shape in
-  let positions = A.create d D.Int64 shape in
-  let xs =
-    Nx_metal.Operands.v
-      ~dsts:(Iarray.of_array [| A.Any values; A.Any positions |])
-      (Iarray.of_array [| Nx_kernel.Plain keys |])
-  in
-  let plan () =
-    let b = Plan.make ~gpu:(Nx_metal.gpu d) in
-    let at (op : Nx_metal.Operands.operand) =
-      Nx_metal.Moves.site_at ~slot:(Plan.slot b op.buffer) ~base:0
-        ~residue:op.residue op.dtype op.layout
-    in
-    let piece dt bytes =
-      let base = Plan.take b (bytes * total) in
-      ( base,
-        Nx_metal.Moves.site_at ~slot:(Plan.workspace b) ~base ~residue:0 dt
-          (L.contiguous shape) )
-    in
-    let copy ~dst src = ignore (Nx_metal.Moves.launch b ~n:total ~dst src) in
-    let ka, kw = piece (D.Any D.Uint32) 4 in
-    let va, vw = piece (D.Any D.Uint32) 4 in
-    let pa, pw = piece (D.Any D.Int64) 8 in
-    copy ~dst:kw (at xs.loads.(0));
-    Nx_metal.Sort.order b ~keys:ka ~bits:o.obits ~count:o.ocount ~n:o.olength
-      ~values:va ~positions:pa;
-    copy ~dst:(at xs.dsts.(0)) vw;
-    copy ~dst:(at xs.dsts.(1)) pw;
-    Plan.finish b
-  in
-  let restore () =
-    Plan.bound_budget Plan.budget;
-    Nx_metal.bound_sorts ~parts:256 ~wide:32
-  in
-  let p, launches =
-    Fun.protect ~finally:restore (fun () ->
-        Option.iter Plan.bound_budget budget;
-        Nx_metal.bound_sorts ~parts:o.oparts ~wide:o.owide;
-        Plan.traced plan)
-  in
-  equal answer A.Done
-    (Nx_metal.call d
-       ~written:[| A.Any values; A.Any positions |]
-       ~read:[| A.Any keys |] p);
-  let elements a = Support.elements (A.Any a) in
-  (elements values, elements positions, launches)
-
-(* sort.mli's order: each slice's keys sorted stably, in a block up to its cap
-   and past it in a pass a key byte below [2^obits]. *)
-let law_order o =
-  ignore (backend ());
-  let cap = 4096 and tile = 2048 in
-  let radix = o.olength > cap in
-  let passes = order_passes o in
-  let tiles = (o.olength + tile - 1) / tile in
-  cover "a block sort" (not radix);
-  cover "one key a slice" (o.olength = 1);
-  cover "the block's cap" (o.olength = cap);
-  cover "the cap and one" (o.olength = cap + 1);
-  cover "several slices" (o.ocount > 1);
-  cover "ties" (o.odraw = Equal || o.odraw = Few);
-  cover "one pass" (radix && passes = 1);
-  cover "two passes" (radix && passes = 2);
-  cover "three passes" (radix && passes = 3);
-  cover "four passes" (radix && passes = 4);
-  cover "a pass cut into parts"
-    (radix && Int.min tiles ((o.oparts + o.ocount - 1) / o.ocount) > 1);
-  cover "64-bit counts" (radix && o.olength >= 1 lsl o.owide);
-  cover "slices of different passes"
-    (radix && o.ocount > 1 && o.odraw = Mixed && passes > 1);
-  let budget = if o.ocut && radix then cut_budget o else None in
-  cover "parts past the bound" (Option.is_some budget);
-  let st = Random.State.make [| o.oseed |] in
-  let keys = order_keys st o in
-  let want_v, want_p = stably_ordered o keys in
-  let got_v, got_p, launches = ordered ?budget o keys in
-  equal ~msg:"positions" (array string) (Array.map i64_bytes want_p) got_p;
-  equal ~msg:"values" (array string) (Array.map u32_bytes want_v) got_v;
-  let sorts =
-    List.filter
-      (fun (l : Plan.traced) ->
-        String.starts_with ~prefix:"sort_" (K.name l.kernel))
-      launches
-  in
-  (* The passes the scatter launches take, which a budget cuts into more
-     launches than one a pass. *)
-  let scatter_passes =
-    let pass (l : Plan.traced) =
-      if String.starts_with ~prefix:"sort_scatter" (K.name l.kernel) then
-        Some (Bytes.get_int64_le l.words (8 * K.sort_pass))
-      else None
-    in
-    List.length (List.sort_uniq compare (List.filter_map pass sorts))
-  in
-  if radix then begin
-    if Option.is_none budget then
-      equal ~msg:"sort_hist launches" int 1 (kernel_count "sort_hist" sorts);
-    equal ~msg:"radix passes" int passes scatter_passes
-  end
-  else
-    equal ~msg:"a block sort" (list string) [ "sort_block_4" ]
-      (List.map (fun (l : Plan.traced) -> K.name l.kernel) sorts)
-
-(* Orders of 1 to 4 slices about the block's cap, of 0 to 32 bits; once in five
-   planned under a budget that cuts a pass's parts past their bound. *)
-let orders =
-  let open Gen in
-  with_pp pp_order
-    (let+ olength =
-       frequency
-         [
-           (1, constant 1);
-           (2, int_range 2 4096);
-           (1, constant 4096);
-           (1, constant 4097);
-           (3, int_range 4097 20000);
-         ]
-     and+ ocount = frequency [ (1, constant 1); (1, int_range 2 4) ]
-     and+ obits = int_range 0 32
-     and+ odraw = of_list [ Random; Equal; Few; Mixed ]
-     and+ oparts = frequency [ (2, constant 256); (1, int_range 1 3) ]
-     and+ owide = frequency [ (1, constant 32); (1, constant 12) ]
-     and+ ocut = frequency [ (4, constant false); (1, constant true) ]
-     and+ oseed = nat in
-     { ocount; olength; obits; odraw; oparts; owide; ocut; oseed })
-
-(* Every cover of law_order, so that each run reaches each of them. *)
-let order_examples =
-  let o ?(count = 1) ?(draw = Random) ?(parts = 256) ?(wide = 32) ?(cut = false)
-      ~bits n =
-    {
-      ocount = count;
-      olength = n;
-      obits = bits;
-      odraw = draw;
-      oparts = parts;
-      owide = wide;
-      ocut = cut;
-      oseed = n + bits;
-    }
-  in
-  [
-    o ~bits:20 1;
-    o ~count:3 ~draw:Few ~bits:31 4096;
-    o ~count:2 ~bits:9 4097;
-    o ~bits:0 9000;
-    o ~count:2 ~draw:Equal ~bits:8 9000;
-    o ~count:3 ~draw:Mixed ~bits:16 10000;
-    o ~draw:Few ~bits:17 12000;
-    o ~count:2 ~parts:1 ~bits:24 9000;
-    o ~wide:12 ~bits:32 6000;
-    o ~count:4 ~wide:12 ~parts:3 ~draw:Mixed ~bits:25 5000;
-    o ~cut:true ~parts:1 ~bits:16 20000;
-  ]
-
-(* sort.mli's order planned with no buffer, a core holding one group of each
-   kernel: a line gives its launches by kernel, their estimate together, the
-   longest launch's, and the workspace past the keys, values and positions.
-   Baselines, as test_long_plans'. *)
-let test_order_plans () =
-  (* nx_metal.mli's radix workspace of 4-byte elements of [k] key bytes, its
-     second buffer in the positions below 2^32 elements a slice. *)
-  let stated ~bits ~count ~parts n =
-    let k = Int.max 1 ((bits + 7) / 8) and big = n >= 1 lsl 32 in
-    let piece b = (b + 255) / 256 * 256 in
-    let buffer = piece (count * n * if big then 12 else 8) in
-    if n <= 4096 then 0
-    else
-      piece (count * k * 256 * if big then 16 else 8)
-      + piece (count * 4)
-      + piece (count * parts * 256 * if big then 8 else 4)
-      + (if k >= 2 then buffer else 0)
-      + if k >= 3 && big then buffer else 0
-  in
-  let one ~bits ~count n =
-    let what = Printf.sprintf "%dx%d of %d bits" count n bits in
-    let b = Plan.make ~gpu:S.declared in
-    let total = count * n in
-    let keys = Plan.take b (4 * total) in
-    let values = Plan.take b (4 * total) in
-    let positions = Plan.take b (8 * total) in
-    let own = Plan.mark b in
-    match Nx_metal.Sort.order b ~keys ~bits ~count ~n ~values ~positions with
-    | exception Nx_metal.Sort.Too_long -> what ^ ": too long"
-    | () -> (
-        match Plan.finish_some b with
-        | None -> what ^ ": no launch"
-        | Some p ->
-            let seconds = Array.map launch_seconds (Plan.unroll p.runs) in
-            let longest = Array.fold_left Float.max 0. seconds in
-            let total = Array.fold_left ( +. ) 0. seconds in
-            at_most
-              ~msg:(what ^ ", longest launch")
-              float_exact ~than:Plan.budget longest;
-            at_most ~msg:(what ^ ", workspace") int
-              ~than:(stated ~bits ~count ~parts:(slice_parts p) n)
-              (workspace p - own);
-            let names = List.sort_uniq compare (runs p) in
-            let by =
-              List.map
-                (fun k ->
-                  Printf.sprintf "%s %d" k
-                    (List.length (List.filter (( = ) k) (runs p))))
-                names
-            in
-            Printf.sprintf
-              "%s: %s; %d parts a slice; %d launches%s, %.3f s, max %.2f ms, \
-               %d MiB"
-              what (String.concat ", " by) (slice_parts p)
-              (Array.length (Plan.unroll p.runs))
-              (match Array.length p.parts with
-              | 1 -> ""
-              | n -> Printf.sprintf " in %d parts" n)
-              total (1e3 *. longest)
-              ((workspace p - own + mib - 1) / mib))
-  in
-  let lines =
-    [
-      one ~bits:20 ~count:1 1;
-      one ~bits:20 ~count:4096 4096;
-      one ~bits:12 ~count:64 16384;
-      one ~bits:8 ~count:1 (1 lsl 24);
-      one ~bits:20 ~count:1 (1 lsl 20);
-      one ~bits:20 ~count:1 (1 lsl 24);
-      one ~bits:31 ~count:1 (1 lsl 24);
-      one ~bits:31 ~count:1 (1 lsl 28);
-      one ~bits:31 ~count:1 (1 lsl 31);
-      one ~bits:31 ~count:1 (1 lsl 32);
-    ]
-  in
-  expect (String.concat "\n" lines)
-  @@ __POS_OF__
-       {|
-    1x1 of 20 bits: sort_block_4 1; 1 parts a slice; 1 launches, 0.000 s, max 0.22 ms, 0 MiB
-    4096x4096 of 20 bits: sort_block_4 1; 1 parts a slice; 2 launches, 0.090 s, max 49.97 ms, 0 MiB
-    64x16384 of 12 bits: sort_count_4 2, sort_hist_4 1, sort_scatter_4 2, zero 1; 4 parts a slice; 6 launches, 0.014 s, max 6.08 ms, 9 MiB
-    1x16777216 of 8 bits: sort_count_4 1, sort_hist_4 1, sort_scatter_4 1, zero 1; 256 parts a slice; 5 launches, 0.111 s, max 49.77 ms, 1 MiB
-    1x1048576 of 20 bits: sort_count_4 3, sort_hist_4 1, sort_scatter_4 3, zero 1; 256 parts a slice; 8 launches, 0.024 s, max 6.08 ms, 9 MiB
-    1x16777216 of 20 bits: sort_count_4 3, sort_hist_4 1, sort_scatter_4 3, zero 1; 256 parts a slice; 11 launches, 0.328 s, max 49.77 ms, 129 MiB
-    1x16777216 of 31 bits: sort_count_4 4, sort_hist_4 1, sort_scatter_4 4, zero 1; 256 parts a slice; 14 launches, 0.437 s, max 49.77 ms, 129 MiB
-    1x268435456 of 31 bits: sort_count_4 4, sort_hist_4 1, sort_scatter_4 4, zero 1; 256 parts a slice; 166 launches, 6.905 s, max 49.99 ms, 2049 MiB
-    1x2147483648 of 31 bits: sort_count_4 4, sort_hist_4 1, sort_scatter_4 4, zero 1; 2048 parts a slice; 1294 launches in 6 parts, 54.988 s, max 49.99 ms, 16387 MiB
-    1x4294967296 of 31 bits: sort_count_4 4, sort_hist_4 1, sort_scatter_wide_4 4, zero 1; 8192 parts a slice; 5027 launches in 24 parts, 139.279 s, max 49.94 ms, 98321 MiB
-    |}
-
-(* sort.mli's order: a unit past a launch's budget raises Too_long, by a block
-   and by radix passes, whose zeroing of their counts fits three dispatches;
-   bits past 32 and a negative length are refused. *)
-let test_order_refusals () =
-  let order ~bits n () =
-    Nx_metal.Sort.order
-      (Plan.make ~gpu:S.declared)
-      ~keys:0 ~bits ~count:1 ~n ~values:(4 * n) ~positions:(8 * n)
-  in
-  Fun.protect
-    ~finally:(fun () -> Plan.bound_budget Plan.budget)
-    (fun () ->
-      Plan.bound_budget (3. *. Plan.dispatch);
-      raises ~msg:"a block" Nx_metal.Sort.Too_long (order ~bits:20 100);
-      let too_long = Nx_metal.Sort.Too_long in
-      raises ~msg:"radix passes" too_long (order ~bits:20 100000));
-  raises_match ~msg:"33 bits"
-    (function Invalid_argument _ -> true | _ -> false)
-    (order ~bits:33 100);
-  raises_match ~msg:"negative n"
-    (function Invalid_argument _ -> true | _ -> false)
-    (order ~bits:8 (-1))
-
 (* Entries *)
 
 module So = Nx_metal.Sort
 
 (* A sort of entries (Sort.entries): keys of [ekeys]' width below [targets],
    drawn by [kdraw]; [count] of them; a payload of distinct words where
-   [payload]; the bounds of parts, positions' carry and path. *)
+   [payload]; the bounds of parts, positions' carry and path; and where [ecut],
+   a budget that cuts a pass into more parts than their bound. *)
 type kdraw = K_random | K_equal | K_few | K_sorted | K_reversed
 
 type entries = {
@@ -2293,12 +1903,13 @@ type entries = {
   eparts : int;
   ewide : int;
   epath : So.path;
+  ecut : bool;
   eseed : int;
 }
 
 let pp_entries ppf e =
-  Format.fprintf ppf "%d entries of %s keys below %d, %s%s; parts %d, wide %d%s"
-    e.count
+  Format.fprintf ppf
+    "%d entries of %s keys below %d, %s%s; parts %d, wide %d%s%s" e.count
     (match e.ekeys with So.Keys_32 -> "32-bit" | Keys_64 -> "64-bit")
     e.targets
     (match e.kdraw with
@@ -2313,6 +1924,50 @@ let pp_entries ppf e =
     | So.Radix -> ", forced by radix"
     | Block -> ", forced in a block"
     | Estimate | Merge -> "")
+    (if e.ecut then ", parts past the bound" else "")
+
+(* [f ()] under [e]'s bounds and [budget] where given. *)
+let with_entry_bounds ?budget e f =
+  let restore () =
+    Plan.bound_budget Plan.budget;
+    Nx_metal.bound_sorts ~parts:256 ~wide:32;
+    So.bound_path Estimate
+  in
+  Fun.protect ~finally:restore @@ fun () ->
+  Option.iter Plan.bound_budget budget;
+  Nx_metal.bound_sorts ~parts:e.eparts ~wide:e.ewide;
+  So.bound_path e.epath;
+  f ()
+
+(* The parts of a pass of [e]'s sort, planned with no buffer under [budget], or
+   [None] where a unit passes it. *)
+let entry_parts e budget =
+  with_entry_bounds ~budget e @@ fun () ->
+  let b = Plan.make ~gpu:(Nx_metal.gpu (S.device ())) in
+  let lay = So.layout e.ekeys ~payload:e.payload ~count:e.count in
+  let region () = { So.slot = Plan.workspace b; at = Plan.take b lay.bytes } in
+  let out = region () and keys = region () in
+  let payload = if e.payload then Some (region ()) else None in
+  match
+    So.entries b e.ekeys ~targets:e.targets ~count:e.count ?payload ~out keys
+  with
+  | Ok () -> Some (Option.fold ~none:0 ~some:slice_parts (Plan.finish_some b))
+  | Error _ -> None
+
+(* The greatest of {!Plan.budget}'s halvings under which a pass of [e] takes
+   more parts than under it, past their bound, short of one at which a unit
+   passes it. *)
+let cut_budget e =
+  let full = entry_parts e Plan.budget in
+  let rec go b k =
+    if k = 0 then None
+    else
+      match entry_parts e b with
+      | None -> None
+      | parts when parts > full -> Some b
+      | Some _ -> go (b /. 2.) (k - 1)
+  in
+  go (Plan.budget /. 2.) 40
 
 (* [e]'s keys, [e.count] of them, each below [targets], and payload words,
    distinct, among them all ones, the sign alone and a quiet NaN's bits, which
@@ -2410,18 +2065,12 @@ let fill_workspace b junk =
 (* The entries the GPU writes for [e], from [out] at layout's offsets. The
    workspace entries takes, and [out], hold garbage first, so that a count, bin
    or column no launch writes fails. *)
-let entry_run e keys payload =
+let entry_run ?budget e keys payload =
   let d = S.device () in
   let st = Random.State.make [| e.eseed + 1 |] in
   let n = e.count in
   let kw = match e.ekeys with So.Keys_32 -> 4 | Keys_64 -> 8 in
-  let restore () =
-    Nx_metal.bound_sorts ~parts:256 ~wide:32;
-    So.bound_path Estimate
-  in
-  Fun.protect ~finally:restore @@ fun () ->
-  Nx_metal.bound_sorts ~parts:e.eparts ~wide:e.ewide;
-  So.bound_path e.epath;
+  with_entry_bounds ?budget e @@ fun () ->
   if n = 0 then entry_none e
   else
     let lay = So.layout e.ekeys ~payload:e.payload ~count:n in
@@ -2483,6 +2132,8 @@ let law_entries e =
   cover "the block's cap" (n = cap);
   cover "the cap and one" (n = cap + 1);
   cover "a pass cut into parts" (radix && n > 2 * 2048 && e.eparts > 1);
+  let budget = if e.ecut && radix && n > 0 then cut_budget e else None in
+  cover "parts past the bound" (Option.is_some budget);
   cover "one key byte" (kbytes = 1);
   cover "three key bytes" (kbytes = 3);
   cover "past 2^32 targets" (kbytes > 4);
@@ -2499,7 +2150,7 @@ let law_entries e =
   equal
     (list (triple int int int))
     (entry_reference e keys payload)
-    (entry_run e keys payload)
+    (entry_run ?budget e keys payload)
 
 (* Entries about the block's cap and a few parts, of 1 to 8 key bytes. *)
 let entry_cases =
@@ -2528,14 +2179,26 @@ let entry_cases =
      and+ epath =
        frequency
          [ (3, constant (So.Estimate : So.path)); (1, constant So.Radix) ]
+     and+ ecut = frequency [ (4, constant false); (1, constant true) ]
      and+ eseed = nat in
-     { ekeys; targets; count; kdraw; payload; eparts; ewide; epath; eseed })
+     {
+       ekeys;
+       targets;
+       count;
+       kdraw;
+       payload;
+       eparts;
+       ewide;
+       epath;
+       ecut;
+       eseed;
+     })
 
 (* Every cover of law_entries, so that each run reaches each of them. *)
 let entry_examples =
   let e ?(keys = So.Keys_32) ?(targets = 1 lsl 20) ?(kdraw = K_random)
       ?(payload = true) ?(parts = 256) ?(wide = 32)
-      ?(path = (So.Estimate : So.path)) count =
+      ?(path = (So.Estimate : So.path)) ?(cut = false) count =
     {
       ekeys = keys;
       targets;
@@ -2545,6 +2208,7 @@ let entry_examples =
       eparts = parts;
       ewide = wide;
       epath = path;
+      ecut = cut;
       eseed = count;
     }
   in
@@ -2560,11 +2224,13 @@ let entry_examples =
     e ~keys:Keys_64 ~targets:(1 lsl 40) 3000;
     e ~keys:Keys_64 ~targets:((1 lsl 32) + 1) 5000;
     e ~keys:Keys_64 ~targets:(1 lsl 40) ~wide:12 6000;
+    e ~cut:true ~parts:1 ~payload:false ~targets:(1 lsl 16) 20000;
   ]
 
-(* sort.mli's entries planned with no buffer: the kernels and launches at 16M
-   entries below 1M targets, at 4096 and 4097, with and without a payload, the
-   layouts' offsets and entries_bytes. Baselines. *)
+(* sort.mli's entries planned with no buffer: the kernels, parts and launches at
+   16M entries below 1M targets, at 4096 and 4097, with and without a payload,
+   and at 2^28 and 2^32 without, each launch within the budget; the layouts'
+   offsets and entries_bytes. Baselines. *)
 let test_entry_plans () =
   let one ?(payload = true) ?(keys = So.Keys_32) ~targets count =
     let what =
@@ -2588,10 +2254,15 @@ let test_entry_plans () =
             at_most ~msg:(what ^ ", workspace") int
               ~than:(So.entries_bytes keys ~payload ~count)
               (workspace c - own);
+            let seconds = Array.map launch_seconds (Plan.unroll c.runs) in
+            at_most
+              ~msg:(what ^ ", longest launch")
+              float_exact ~than:Plan.budget
+              (Array.fold_left Float.max 0. seconds);
             let names = List.sort_uniq compare (runs c) in
             Printf.sprintf
-              "%s: %s; keys %d, positions %d of %d bytes, payload %d, %d \
-               bytes; %d bytes past them"
+              "%s: %s; %d parts, %d launches; keys %d, positions %d of %d \
+               bytes, payload %d, %d bytes; %d bytes past them"
               what
               (String.concat ", "
                  (List.map
@@ -2599,7 +2270,8 @@ let test_entry_plans () =
                       Printf.sprintf "%s %d" n
                         (List.length (List.filter (( = ) n) (runs c))))
                     names))
-              lay.keys lay.positions lay.position_bytes lay.payload lay.bytes
+              (slice_parts c) (Array.length seconds) lay.keys lay.positions
+              lay.position_bytes lay.payload lay.bytes
               (So.entries_bytes keys ~payload ~count))
   in
   let lines =
@@ -2610,18 +2282,39 @@ let test_entry_plans () =
       one ~targets:(1 lsl 20) 4097;
       one ~targets:(1 lsl 20) ~payload:false 4097;
       one ~keys:So.Keys_64 ~targets:(1 lsl 40) 4097;
+      one ~targets:(1 lsl 31) ~payload:false (1 lsl 28);
+      one ~targets:(1 lsl 31) ~payload:false (1 lsl 32);
     ]
   in
   expect (String.concat "\n" lines)
   @@ __POS_OF__
        {|
-    16777216 below 1048576, payload: sort_count_4 3, sort_hist_4 1, sort_scatter_entries_4 3, zero 1; keys 0, positions 67108864 of 4 bytes, payload 134217728, 201326592 bytes; 209723904 bytes past them
-    16777216 below 1048576: sort_count_4 3, sort_hist_4 1, sort_scatter_4 3, zero 1; keys 0, positions 67108864 of 8 bytes, payload 201326592, 201326592 bytes; 142615040 bytes past them
-    4096 below 1048576, payload: sort_block_entries_4 1; keys 0, positions 16384 of 4 bytes, payload 32768, 49152 bytes; 0 bytes past them
-    4097 below 1048576, payload: sort_count_4 3, sort_hist_4 1, sort_scatter_entries_4 3, zero 1; keys 0, positions 16392 of 4 bytes, payload 32784, 49176 bytes; 61184 bytes past them
-    4097 below 1048576: sort_count_4 3, sort_hist_4 1, sort_scatter_4 3, zero 1; keys 0, positions 16392 of 8 bytes, payload 49168, 49168 bytes; 44800 bytes past them
-    4097 below 1099511627776, payload: sort_count_8 5, sort_hist_8 1, sort_scatter_entries_8 5, zero 1; keys 0, positions 32776 of 4 bytes, payload 49168, 65560 bytes; 85760 bytes past them
+    16777216 below 1048576, payload: sort_count_4 3, sort_hist_4 1, sort_scatter_entries_4 3, zero 1; 256 parts, 14 launches; keys 0, positions 67108864 of 4 bytes, payload 134217728, 201326592 bytes; 209723904 bytes past them
+    16777216 below 1048576: sort_count_4 3, sort_hist_4 1, sort_scatter_4 3, zero 1; 256 parts, 11 launches; keys 0, positions 67108864 of 8 bytes, payload 201326592, 201326592 bytes; 142615040 bytes past them
+    4096 below 1048576, payload: sort_block_entries_4 1; 1 parts, 1 launches; keys 0, positions 16384 of 4 bytes, payload 32768, 49152 bytes; 0 bytes past them
+    4097 below 1048576, payload: sort_count_4 3, sort_hist_4 1, sort_scatter_entries_4 3, zero 1; 3 parts, 8 launches; keys 0, positions 16392 of 4 bytes, payload 32784, 49176 bytes; 61184 bytes past them
+    4097 below 1048576: sort_count_4 3, sort_hist_4 1, sort_scatter_4 3, zero 1; 3 parts, 8 launches; keys 0, positions 16392 of 8 bytes, payload 49168, 49168 bytes; 44800 bytes past them
+    4097 below 1099511627776, payload: sort_count_8 5, sort_hist_8 1, sort_scatter_entries_8 5, zero 1; 3 parts, 12 launches; keys 0, positions 32776 of 4 bytes, payload 49168, 65560 bytes; 85760 bytes past them
+    268435456 below 2147483648: sort_count_4 4, sort_hist_4 1, sort_scatter_4 4, zero 1; 256 parts, 166 launches; keys 0, positions 1073741824 of 8 bytes, payload 3221225472, 3221225472 bytes; 2281710080 bytes past them
+    4294967296 below 2147483648: sort_count_4 4, sort_hist_4 1, sort_scatter_wide_4 4, zero 1; 8192 parts, 5027 launches; keys 0, positions 17179869184 of 8 bytes, payload 51539607552, 51539607552 bytes; 55834591744 bytes past them
     |}
+
+(* sort.mli's entries: a unit past a launch's budget declines, in a block and by
+   radix passes, whose zeroing of their counts fits three dispatches. *)
+let test_entry_declines () =
+  let sorted count =
+    let b = Plan.make ~gpu:S.declared in
+    let r = { So.slot = Plan.workspace b; at = 0 } in
+    match So.entries b So.Keys_32 ~targets:(1 lsl 20) ~count ~out:r r with
+    | Ok () -> A.Done
+    | Error a -> a
+  in
+  Fun.protect
+    ~finally:(fun () -> Plan.bound_budget Plan.budget)
+    (fun () ->
+      Plan.bound_budget (3. *. Plan.dispatch);
+      equal ~msg:"a block" answer A.Declined (sorted 100);
+      equal ~msg:"radix passes" answer A.Declined (sorted 100_000))
 
 (* sort.mli's entries refuses a negative count, no target, and 32-bit keys past
    2^32 targets. *)
@@ -3026,23 +2719,13 @@ let () =
              test "a sort the rule's way does not plan takes another"
                test_rule_fallback;
            ];
-         group "order"
-           [
-             prop ~count:60 ~examples:order_examples
-               "an order sorts each slice stably in the passes its bits take"
-               orders law_order;
-             test "an order past a launch's budget or of bits past 32 raises"
-               test_order_refusals;
-             test "orders to 2^32 keys plan the launches and workspace stated"
-               test_order_plans;
-           ];
          group "entries"
            [
              prop ~count:80 ~examples:entry_examples
-               "entries sort stably with their positions and payload, counted \
-                on the host or the device"
+               "entries sort stably with their positions and payload"
                entry_cases law_entries;
              test "entries plan the launches stated" test_entry_plans;
+             test "entries past a launch's budget decline" test_entry_declines;
              test "entries refuse a negative count, no target and narrow keys"
                test_entry_refusals;
            ];
