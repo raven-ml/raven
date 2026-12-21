@@ -1084,8 +1084,14 @@ let decline () = raise_notrace Decline
    of a float32 call whose tiles would read an unscaled operand not of their
    stage's dtype or of a complex64 call of an operand of another; [temp], the
    dtype of the temporary it computes into, where dst does not merge its groups
-   or a complex64 call's is of another dtype. *)
-type recast = { a : D.any option; b : D.any option; temp : D.any option }
+   or a complex64 call's is of another dtype; [most_rows], the most rows a piece
+   holds, its batch elements' together. *)
+type recast = {
+  a : D.any option;
+  b : D.any option;
+  temp : D.any option;
+  most_rows : int;
+}
 
 exception Recast_call of recast
 
@@ -1095,7 +1101,9 @@ let own_temp ~apart (A.Any dst) =
   if apart then Some (D.Any (A.dtype dst)) else None
 
 (* The pieces of a call of no casts. *)
-let pieces ~apart dst = { a = None; b = None; temp = own_temp ~apart dst }
+let pieces ~apart dst =
+  { a = None; b = None; temp = own_temp ~apart dst; most_rows = max_int }
+
 let largest_outputs = (1 lsl 31) - 1
 let most_outputs = Atomic.make largest_outputs
 
@@ -1567,6 +1575,20 @@ let buckets_cost ~rows ~ids_r ~buckets ~bound ~sort =
       + (steps * Plan.read_links);
   }
 
+let buckets_seconds ~gpu ~rows ~ids_r ~buckets ~bound ~sort =
+  Plan.seconds ~gpu ~threads:buckets_threads ~groups:(1, 1, 1)
+    (buckets_cost ~rows ~ids_r ~buckets ~bound ~sort)
+
+(* The most groups of a Rows call whose rows the prepass sorts for the tiles: it
+   reads the buckets of every row twice for each chunk of them, which at so many
+   takes 22 ms for one row by the estimate. A float call of more takes the SIMT
+   kernel, which needs each row's bucket alone. *)
+let sorted_groups = 1 lsl 22
+
+(* A Rows call of more than {!sorted_groups} groups that the tiles would
+   take. *)
+exception Unsorted
+
 (* Where the prepass put each row's bucket, its list and its table, in the
    workspace. *)
 type placed_buckets = { of_rows : int; list_at : int; table_at : int }
@@ -1575,16 +1597,17 @@ type placed_buckets = { of_rows : int; list_at : int; table_at : int }
    at)] with strides [iz] along the batch and [ir] along the segmented axis, row
    r's id at index [(r / inner) mod extent] of it, into the buckets of [groups]
    groups a batch element, and where [sort], of [bound] tile rows of [bm] rows.
-   Declined where it takes longer than [allowed]. *)
+   Raises {!Recast_call} where it takes longer than [allowed], for pieces of
+   fewer rows, and declines one row. *)
 let buckets b ~allowed ~ids:(slot, at, iz, ir) ~rows ~m ~inner ~extent ~groups
-    ~bm ~bound ~sort =
+    ~bm ~bound ~sort ~dst =
   let nb = (rows / m * groups) + 1 in
   let cost = buckets_cost ~rows ~ids_r:ir ~buckets:nb ~bound ~sort in
-  if
-    Plan.seconds ~gpu:(Plan.gpu_of b) ~threads:buckets_threads ~groups:(1, 1, 1)
-      cost
-    > allowed
-  then decline ();
+  let gpu = Plan.gpu_of b in
+  if buckets_seconds ~gpu ~rows ~ids_r:ir ~buckets:nb ~bound ~sort > allowed
+  then
+    if rows = 1 then decline ()
+    else raise (Recast_call (pieces ~apart:false dst));
   let ws = Plan.workspace b in
   let w = Plan.words K.Contract_buckets in
   let refs = ref [] in
@@ -1641,7 +1664,7 @@ let ids_site b ops (ids : (int64, D.int64_elt) A.t) ~nb =
 
 (* The prepass of a Rows call [r] of the axes [x]. *)
 let call_buckets b ops ~allowed (r : rows) (x : axes) oa ~groups ~bm ~bound
-    ~sort =
+    ~sort ~dst =
   let la = layout oa in
   let nf = Array.length x.af in
   let pos = ref 0 in
@@ -1649,7 +1672,37 @@ let call_buckets b ops ~allowed (r : rows) (x : axes) oa ~groups ~bm ~bound
   let inner = extent la (Array.sub x.af (!pos + 1) (nf - !pos - 1)) in
   let ids = ids_site b ops r.ids ~nb:(Array.length x.ab) in
   buckets b ~allowed ~ids ~rows:(x.bt * x.m) ~m:x.m ~inner
-    ~extent:(L.dim la r.a_axis) ~groups ~bm ~bound ~sort
+    ~extent:(L.dim la r.a_axis) ~groups ~bm ~bound ~sort ~dst
+
+(* The rows of a piece whose buckets, with its batch elements' together, number
+   2^32 or more: a call of several batch elements runs in pieces of fewer, one
+   of one declines. *)
+let check_buckets ~bt ~groups dst =
+  if not (fits_32 ((bt * groups) + 1)) then
+    if bt = 1 then decline () else raise (Recast_call (pieces ~apart:false dst))
+
+let least_tile_rows = rows G16
+
+(* The most rows a piece of a Rows call [r] holds, batch elements' together, at
+   least one: those whose buckets number below 2^32 and, where a prepass runs,
+   which [sort]s them or not, whose prepass takes a launch's time at most. Its
+   estimate is at least any piece's: of the shorter tiles, whose table is the
+   longer, and of the ids at their own stride, where a piece may copy them. *)
+let most_rows ~gpu ~prepass (r : rows) (x : axes) ~groups =
+  let allowed = Plan.allowed () in
+  let ids_r = L.stride (A.layout r.ids) (Array.length x.ab) in
+  let m = Int.max 1 x.m in
+  let fits rows =
+    let buckets = (Int.max 1 (rows / m) * groups) + 1 in
+    fits_32 buckets
+    &&
+    match prepass with
+    | None -> true
+    | Some sort ->
+        let bound = if sort then bound ~rows ~buckets least_tile_rows else 0 in
+        buckets_seconds ~gpu ~rows ~ids_r ~buckets ~bound ~sort <= allowed
+  in
+  Int.max 1 (largest fits (x.bt * x.m))
 
 (* b of a Rows call, its axes [groups] and its axis of [g] groups [axis], as the
    tiles read it: a view and its stride along the groups; copied with the groups
@@ -2148,8 +2201,10 @@ let lower ~gpu ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole
       in
       let ca = cast band_a sa oa and cb = cast band_b sb ob in
       if (not is_banded) || Option.is_some ca || Option.is_some cb then
-        raise (Recast_call { a = ca; b = cb; temp = own_temp ~apart dst })
+        raise (Recast_call { (pieces ~apart dst) with a = ca; b = cb })
     end;
+    if products && segmented && groups > sorted_groups then
+      raise_notrace Unsorted;
     if apart then raise (Recast_call (pieces ~apart:true dst));
     if large (bt * m * n) then raise (Recast_call (pieces ~apart:false dst));
     let e, planned, nk, cols_groups =
@@ -2168,9 +2223,9 @@ let lower ~gpu ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole
           not
             (fits_32 total
             && fits_32 (bt * p.rows_out)
-            && fits_32 p.cols_out && fits_32 p.tiles_m && fits_32 p.tiles_n
-            && fits_32 ((bt * groups) + 1))
+            && fits_32 p.cols_out && fits_32 p.tiles_m && fits_32 p.tiles_n)
         then decline ();
+        check_buckets ~bt ~groups dst;
         let b = Plan.make ~gpu in
         let allowed = Plan.allowed () in
         let whole = Array.for_all (fun l -> l.length = 0) p.launches in
@@ -2262,7 +2317,7 @@ let lower ~gpu ~ops ~stage ~complex ?(source = 0) ?acc ?segments ?sa ?sb ?whole
               in
               let at =
                 call_buckets b ops ~allowed r x oa ~groups ~bm:(rows p.tile)
-                  ~bound:p.tiles_m ~sort:true
+                  ~bound:p.tiles_m ~sort:true ~dst
               in
               Some
                 ( bv,
@@ -2864,9 +2919,9 @@ let vector_call ~gpu ~ops ?segments ?whole ~batch ~contracting ~dst ~init
         not
           (fits_32 (bt * v.Vector.groups)
           && fits_32 (bt * rows_out)
-          && fits_32 cols_out
-          && fits_32 ((bt * groups) + 1))
+          && fits_32 cols_out)
       then decline ();
+      check_buckets ~bt ~groups dst;
       let outputs = bt * rows_out * cols_out in
       (* A kernel stores float32 sums, or a float16 or bfloat16 other operand's
          typed kernel sums of its dtype, rounded as the finish rounds them. *)
@@ -3064,15 +3119,16 @@ let longest ~cap spans =
     (ceil_div spans (ranges spans))
     (Int.min spans ((2 * range_spans) - 1))
 
-(* The ranges, as the tiles', of a call of [outputs] outputs and [k] terms,
-   spans of [span] terms, and its launches: whole ranges in windows of the most
-   groups that fit [allowed]; else windows of one group, each over chunks of the
-   most spans that fit; else [None]. A Contracting call's ([listed]) groups take
-   ranges of their own, at most those of [k] terms, each of up to {!longest}
-   spans. *)
-let simt_plan ~gpu ?(listed = false) ~outputs ~n ~k ~span ~wa ~wb ~allowed () =
+(* The ranges, as the tiles', of a call of [total] outputs and [k] terms, spans
+   of [span] terms, and the launches of [outputs] of them: whole ranges in
+   windows of the most groups that fit [allowed]; else windows of one group,
+   each over chunks of the most spans that fit; else [None]. A Contracting
+   call's ([listed]) groups take ranges of their own, at most those of [k]
+   terms, each of up to {!longest} spans. *)
+let simt_plan ~gpu ?(listed = false) ~total ~outputs ~n ~k ~span ~wa ~wb
+    ~allowed () =
   let spans = ceil_div k span in
-  let ranges = simt_ranges ~outputs ~spans in
+  let ranges = simt_ranges ~outputs:total ~spans in
   let whole =
     if listed then Int.min k (span * longest ~cap:(simt_cap ~outputs) spans)
     else Int.min k (span * ceil_div spans ranges)
@@ -3283,9 +3339,9 @@ let call_compact b ops ~allowed (ks : kseg) (x : axes) oa =
 
 (* The call. A Rows call's b reads its row's bucket's group; a Contracting
    call's outputs lead with its groups, each output summing its group's terms in
-   its group's ranges. *)
-let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ~batch ~contracting ~dst ~init oa ob
-    =
+   its group's ranges. A piece of a call ([whole]) takes the call's ranges. *)
+let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ?whole ~batch ~contracting ~dst
+    ~init oa ob =
   let drop = Option.map (fun r -> r.b_axis) rows in
   let x = axes_of ?drop ~batch ~contracting ~dst oa ob in
   let { bt; m; n; k; ab; bb; ak; bk; af; bf; dgroups } = x in
@@ -3309,6 +3365,12 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ~batch ~contracting ~dst ~init oa ob
         |]
   in
   let outputs = kcount * bt * m * cols in
+  (* The call's outputs, whose number sets the ranges. *)
+  let total =
+    match whole with
+    | None -> outputs
+    | Some (wb, wm, wn) -> wb * wm * if complex then 2 * wn else wn
+  in
   if outputs = 0 then None
   else
     let ds =
@@ -3321,12 +3383,9 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ~batch ~contracting ~dst ~init oa ob
     in
     if Option.is_none kseg && large (bt * m * n) then
       raise (Recast_call (pieces ~apart:false dst));
-    if
-      not
-        (fits_32 outputs
-        && fits_32 ((bt * groups) + 1)
-        && (Option.is_none kseg || fits_32 k))
-    then decline ();
+    if not (fits_32 outputs && (Option.is_none kseg || fits_32 k)) then
+      decline ();
+    check_buckets ~bt ~groups dst;
     let products = k > 0 && (Option.is_none rows || groups > 0) in
     let b = Plan.make ~gpu in
     let allowed = Plan.allowed () in
@@ -3367,7 +3426,8 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ~batch ~contracting ~dst ~init oa ob
       if not products then (0, None)
       else
         match
-          simt_plan ~gpu ~listed ~outputs ~n:cols ~k ~span ~wa ~wb ~allowed ()
+          simt_plan ~gpu ~listed ~total ~outputs ~n:cols ~k ~span ~wa ~wb
+            ~allowed ()
         with
         | None -> decline ()
         | Some (ranges, spans, whole_terms, sweeps) ->
@@ -3382,7 +3442,7 @@ let simt ~gpu ~ops ~acc ?rows ?kseg ?sa ?sb ~batch ~contracting ~dst ~init oa ob
               Option.map
                 (fun r ->
                   (call_buckets b ops ~allowed r x oa ~groups ~bm:1 ~bound:0
-                     ~sort:false)
+                     ~sort:false ~dst)
                     .of_rows)
                 rows
             in
@@ -3553,7 +3613,7 @@ let in_complex64 ~apart a b dst =
   let ca = cast a and cb = cast b in
   if Option.is_some ca || Option.is_some cb || not (complex64 dst) then
     let temp = if complex64 dst then own_temp ~apart dst else Some c64 in
-    raise (Recast_call { a = ca; b = cb; temp })
+    raise (Recast_call { a = ca; b = cb; temp; most_rows = max_int })
 
 let plan_call ~gpu ?whole ?band ~ops ~batch ~contracting
     ~(segments : _ Nx_kernel.segments option) ~acc ~dst ~init
@@ -3652,10 +3712,17 @@ let plan_call ~gpu ?whole ?band ~ops ~batch ~contracting
                        ~contracting ~dst ~init oa.array ob.array)
                 else
                   Ok
-                    (simt ~gpu ~ops ~acc ?rows:segments ~batch ~contracting ~dst
-                       ~init oa.array ob.array)
+                    (simt ~gpu ~ops ~acc ?rows:segments ?whole ~batch
+                       ~contracting ~dst ~init oa.array ob.array)
             | _ -> Error A.Declined))
-  with Decline | Moves.Over_budget -> Error A.Declined
+  with
+  | Decline | Moves.Over_budget -> Error A.Declined
+  | Unsorted -> (
+      try
+        Ok
+          (simt ~gpu ~ops ~acc ?rows:segments ?sa:oa.scale ?sb:ob.scale ?whole
+             ~batch ~contracting ~dst ~init oa.array ob.array)
+      with Decline | Moves.Over_budget -> Error A.Declined)
 
 let call ~gpu ?whole ?band ~ops ~batch ~contracting ~segments ~acc ~dst ~init oa
     ob =
@@ -3665,7 +3732,23 @@ let call ~gpu ?whole ?band ~ops ~batch ~contracting ~segments ~acc ~dst ~init oa
   with
   | Ok p -> Ok (Planned p)
   | Error e -> Error e
-  | exception Recast_call r -> Ok (Recast r)
+  | exception Recast_call c -> (
+      match rows_of segments with
+      | None -> Ok (Recast c)
+      | Some r ->
+          let drop = r.b_axis in
+          let x = axes_of ~drop ~batch ~contracting ~dst oa.array ob.array in
+          let groups = L.dim (layout ob.array) r.b_axis in
+          let vector =
+            vector_takes ~cast:(c.a, c.b) ~segments:r ?whole ~batch ~contracting
+              oa ob
+          in
+          let prepass =
+            if vector || x.k = 0 || groups = 0 then None
+            else Some ((not (integer acc)) && groups <= sorted_groups)
+          in
+          Ok (Recast { c with most_rows = most_rows ~gpu ~prepass r x ~groups })
+      )
 
 (* The matrix routines' products *)
 

@@ -143,3 +143,7 @@ let cut ~w ~batch ~rows axes ~a ~b =
 let refine ~most axes x =
   let fits x = Array.fold_left ( * ) 1 x.len <= most in
   cuts axes (Array.init (Array.length axes) Fun.id) x ~fits
+
+let refine_rows ~most ~rows axes x =
+  let fits x = Array.fold_left ( * ) 1 (Array.sub x.len 0 rows) <= most in
+  cuts axes (Array.init rows Fun.id) x ~fits

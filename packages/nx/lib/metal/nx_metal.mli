@@ -478,14 +478,15 @@
     integer one of unscaled operands. Each element and [init] enter the
     accumulator, and the sum enters [dst], by their casts. An unsegmented or
     [Rows] call's float sums run on the matrix units. It declines every other
-    call, and a [Contracting] one whose [dst] does not merge its groups with its
-    batch axes, its row axes and its column axes each into one axis. Its [dst]
-    may be of any layout, strided, offset, with negative strides or its axes
-    stored apart, where every other kernel but the loops' takes only
-    C-contiguous destinations ({!Nx_kernel.check_dst}). A [float16] or
-    [bfloat16] product is exact in [float32]. A sum reads a subnormal element of
-    [a], [b] or [init] of [float32] or [complex64] as a zero of its sign; an
-    output of no terms is [init]'s cast, unread by a sum.
+    call, a [Rows] one of [2{^32} - 1] groups or more, and a [Contracting] one
+    whose [dst] does not merge its groups with its batch axes, its row axes and
+    its column axes each into one axis. Its [dst] may be of any layout, strided,
+    offset, with negative strides or its axes stored apart, where every other
+    kernel but the loops' takes only C-contiguous destinations
+    ({!Nx_kernel.check_dst}). A [float16] or [bfloat16] product is exact in
+    [float32]. A sum reads a subnormal element of [a], [b] or [init] of
+    [float32] or [complex64] as a zero of its sign; an output of no terms is
+    [init]'s cast, unread by a sum.
 
     The tiles of a [float32] call hold its operands' elements as [float16] where
     both operands are of [float16], [float8_e4m3fn], [float8_e5m2],
@@ -566,7 +567,11 @@
     at [float32] and [float16] and 544 at [bfloat16], and as 16 x 64's
     otherwise. A row's sum is the association above whichever tile holds it, so
     no bit depends on the ids or on the other rows' groups. An integer [Rows]
-    call takes the thread an output, which reads its row's group's [b].
+    call takes the thread an output, which reads its row's group's [b]; and so
+    does a float one of more than [2{^22}] groups that the vector kernels do not
+    take, whose rows no prepass sorts, by the association below with [T] the
+    groups of 256 outputs of the call, a [complex64] one's those of its real
+    form, and [G] 384.
 
     A [Contracting] call takes a thread an output, as the other integer calls,
     at every accumulator. A prepass lists each batch element's contracted
@@ -691,9 +696,13 @@
     bytes a distinct element of each operand cast, and 8 an output where [dst]
     is of another dtype, whatever their size, and it raises {!Rig.Out_of_memory}
     where [d] lacks them. A call but a [Contracting] one of [2{^31}] outputs or
-    more computes in pieces as above, each of fewer, cut the same way. A
-    contraction takes no ticket. A call of more than 8 launches takes a
-    submission of its own.
+    more computes in pieces as above, each of fewer, cut the same way. A [Rows]
+    call of more rows than its prepass reads in a launch's time, about 1.8
+    million of 8 groups, 96,000 of 100,000 groups, and 12 million where it sorts
+    none, computes so too, in pieces of whole batch elements, else of fewer rows
+    of one: each piece's prepass takes workspace for its own rows, and no bit
+    changes. A contraction takes no ticket. A call of more than 8 launches takes
+    a submission of its own.
 
     A vector call reads its wider operand where it lies where its terms are
     contiguous or form Q8_0's blocks of a multiple of 32 contiguous terms, or
@@ -736,19 +745,20 @@
     element, in launches of the most elements within a launch's time. An integer
     call off the matrix units takes its outputs in windows of the most groups of
     256 within a launch's time, or one group a launch over chunks of k. A [Rows]
-    call's prepass is one launch of one group, which reads the ids and then the
-    buckets twice for each chunk of 2048 buckets, and the call declines where it
-    takes longer than a launch's time; a tile of its weighs its own reads of
-    [b]. A [Contracting] call's prepass counts and lists its indices in launches
-    of a group a part of them, and scans each batch element's counts in one
-    group, 2048 counts at a time; the call declines where one launch takes
-    longer than a launch's time. A vector call's threadgroups of 128 threads
-    each take a column group, [4 (32 / S) c] columns of [c] a lane, 1 for
-    [float32], 4 for [float4_e2m1fn] and 2 for the other keys, and a pass of
-    rows: 2 for [float16] and [bfloat16] past one row outside [Rows] calls, else
-    1. Over a weight of columns contiguous, its threadgroups are of 256 threads
-    and 4 bytes of threadgroup memory a sum of each, at most 8, a lane holding
-    16 bytes of an unscaled weight's adjacent columns and a pass one row, or 8
+    call's prepass is one launch of one group, which reads the ids and then,
+    where it sorts the rows, the buckets twice for each chunk of 2048 buckets: a
+    call whose prepass takes longer than a launch's time computes in pieces of
+    fewer rows ({b Memory}); a tile of its weighs its own reads of [b]. A
+    [Contracting] call's prepass counts and lists its indices in launches of a
+    group a part of them, and scans each batch element's counts in one group,
+    2048 counts at a time; the call declines where one launch takes longer than
+    a launch's time. A vector call's threadgroups of 128 threads each take a
+    column group, [4 (32 / S) c] columns of [c] a lane, 1 for [float32], 4 for
+    [float4_e2m1fn] and 2 for the other keys, and a pass of rows: 2 for
+    [float16] and [bfloat16] past one row outside [Rows] calls, else 1. Over a
+    weight of columns contiguous, its threadgroups are of 256 threads and 4
+    bytes of threadgroup memory a sum of each, at most 8, a lane holding 16
+    bytes of an unscaled weight's adjacent columns and a pass one row, or 8
     adjacent columns of a scaled one and a pass 4 rows but for [Rows] calls and
     one row. A column group's passes run together, and its launches take the
     most column groups within a launch's time, each pass weighing a read of its

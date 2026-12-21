@@ -337,12 +337,20 @@ type recast = {
           batch, row and column axes each into one run of strides, and
           [complex64] where a [complex64] call's [dst] is of another dtype. The
           call then reads [init] cast into that temporary. *)
+  most_rows : int;
+      (** The most rows a piece holds, its batch elements' together, [max_int]
+          but in a [Rows] call: as many as take its prepass a launch's time by
+          the estimate, in fewer than [2{^32}] buckets, or one. *)
 }
 (** The type for a call that runs in pieces ({!call}). *)
 
 (** The type for a call's plan: [Planned p], its plan or [None] for a call of no
     output; or [Recast r], a call to run in pieces. *)
 type planned = Planned of Plan.t option | Recast of recast
+
+val sorted_groups : int
+(** [sorted_groups] is [2{^22}], the most groups of a [Rows] call whose rows the
+    prepass sorts for the tiles. *)
 
 val largest_outputs : int
 (** [largest_outputs] is [2{^31} - 1]: a piece's outputs at most, so that a
@@ -418,7 +426,10 @@ val call :
     outputs than {!most_outputs} holds, each piece to compute at most so many. A
     [complex64] call, a [Contracting] one too, of an operand or a [dst] of
     another dtype is [Recast]: such an operand is to be cast into [complex64],
-    and such a [dst] computed in a temporary of it. No array is read.
+    and such a [dst] computed in a temporary of it. So is a [Rows] call whose
+    prepass takes longer than {!Plan.allowed}, or whose batch elements' groups
+    pass [2{^32}] together: each piece computes at most [most_rows] rows. No
+    array is read.
 
     An integer [acc] takes [a] and [b] of integers of 8 bits or fewer or
     booleans on the tiles at [I8]; other operands, wider integers and floats, on
@@ -428,8 +439,9 @@ val call :
 
     A [Rows] call first launches contract_buckets, which gives each row its
     bucket and, for the tiles of {!grouped}, lists the rows by bucket and each
-    tile row's bucket and rows; an integer one takes the SIMT kernel, each row
-    reading its bucket. A row of no group has no products.
+    tile row's bucket and rows; an integer one, and one of more than
+    {!sorted_groups} groups that the vector kernels do not take, takes the SIMT
+    kernel, each row reading its bucket. A row of no group has no products.
 
     A [Contracting] call first launches contract_compact, which lists each batch
     element's contracted indices by group, in increasing order within a group,
@@ -440,12 +452,12 @@ val call :
 
     It is [Ok (Planned None)] for a call of no output, and [Error Declined] for
     a call of an [acc] of another dtype than [float32], [complex64] and the
-    integers, a scale beside an integer or [complex64] [acc], into [complex64]
-    an [a], [b] or [dst] of another dtype, a [float64] or [complex128] anywhere,
-    a scale's included, a [Contracting] call's [dst] whose groups with its
-    batch, row and column axes do not each merge into one run of strides,
-    extents past [2{^32}] buckets, a [Contracting] call's outputs or contracted
-    indices, no plan, or a prepass past a launch.
+    integers, a scale beside an integer or [complex64] [acc], a [float64] or
+    [complex128] anywhere, a scale's included, a [Contracting] call's [dst]
+    whose groups with its batch, row and column axes do not each merge into one
+    run of strides, a [Rows] call's groups past [2{^32} - 2], a [Contracting]
+    call's outputs or contracted indices past [2{^32}] or prepass past a launch,
+    or no plan.
 
     [whole] is the batch, rows and columns of a call of which this one is a
     piece, its outputs a box of the call's ([a]'s rows, [b]'s columns and the

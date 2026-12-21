@@ -1398,27 +1398,27 @@ let pieces_door dv ~written ~read buffer piece boxes =
    piece is a call of slices of the operands, the casts of the cast ones, and of
    [init], [dst] and the ids, which keeps the whole call's choices ([~whole])
    and so its bits. A piece is of at most {!Contract.most_outputs} outputs
-   ({!Pieces.refine}). Where [r.temp], the casts take half the buffer where
-   there are any, and each piece computes into a C-contiguous temporary of that
-   dtype in the rest, then stores it into its slice of [dst]: of [dst]'s dtype,
-   by an exact copy, so [dst] gets the bits a C-contiguous one gets; of another,
-   by the accumulator's cast, and its slice of [init] is first cast into the
-   temporary, which the call then reads as its [init]. A piece's casts go into
-   its regions of the buffer, but where they would cast the slice the previous
-   piece cast. A call whose casts fit their share and whose outputs a piece may
-   hold is one piece, the call itself: its operands are cast whole and it is
-   planned once, without cuts or slices. So is a [Contracting] call whatever its
-   casts take, as no operand is sliced along its groups. Each piece is planned
-   before any is submitted ({!pieces_door}): on one device rig runs each
-   submission after the ones before it, so a cast or a call never overwrites
-   what an earlier piece reads. A piece's call reads its slice of [init] before
-   its copy writes [dst] there, and the pieces partition the outputs, so an
-   [init] identical to [dst] is read before it is written. The buffer is freed
-   once submitted; rig keeps it until the work ends. [plan ?whole ?band ~dst
-   ~init ~segments oa ob] plans one call, with its written and read arrays. Each
-   cast, piece and copy is a plan of its own, which runs as several parts where
-   its launches pass a part's seconds ({!Plan.finish}), so the pieces together
-   take no bound. *)
+   ({!Pieces.refine}) and [r.most_rows] rows. Where [r.temp], the casts take
+   half the buffer where there are any, and each piece computes into a
+   C-contiguous temporary of that dtype in the rest, then stores it into its
+   slice of [dst]: of [dst]'s dtype, by an exact copy, so [dst] gets the bits a
+   C-contiguous one gets; of another, by the accumulator's cast, and its slice
+   of [init] is first cast into the temporary, which the call then reads as its
+   [init]. A piece's casts go into its regions of the buffer, but where they
+   would cast the slice the previous piece cast. A call whose casts fit their
+   share and whose outputs a piece may hold is one piece, the call itself: its
+   operands are cast whole and it is planned once, without cuts or slices. So is
+   a [Contracting] call whatever its casts take, as no operand is sliced along
+   its groups. Each piece is planned before any is submitted ({!pieces_door}):
+   on one device rig runs each submission after the ones before it, so a cast or
+   a call never overwrites what an earlier piece reads. A piece's call reads its
+   slice of [init] before its copy writes [dst] there, and the pieces partition
+   the outputs, so an [init] identical to [dst] is read before it is written.
+   The buffer is freed once submitted; rig keeps it until the work ends. [plan
+   ?whole ?band ~dst ~init ~segments oa ob] plans one call, with its written and
+   read arrays. Each cast, piece and copy is a plan of its own, which runs as
+   several parts where its launches pass a part's seconds ({!Plan.finish}), so
+   the pieces together take no bound. *)
 let recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init ~plan
     (r : Contract.recast) (oa : Nx_kernel.operand) (ob : Nx_kernel.operand) =
   let ca = r.a and cb = r.b in
@@ -1460,11 +1460,17 @@ let recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init ~plan
     if temp then Int.min most (8 * wt / bits) else most
   in
   let temp_bytes len = ((Array.fold_left ( * ) 1 len * bits) + 7) / 8 in
+  let g = geometry ~batch ~contracting ~segments oa.array ob.array in
+  let nr = g.batch_axes + g.row_axes in
+  (* The rows, the batch elements' together, of a call or a box. *)
+  let rows_in len = Array.fold_left ( * ) 1 (Array.sub len 0 nr) in
   let uncut =
     match (segments : _ Nx_kernel.segments option) with
     | Some (Contracting _) -> true
     | Some (Rows _) | None ->
-        sa + sb <= w && Array.fold_left ( * ) 1 shape <= most
+        sa + sb <= w
+        && Array.fold_left ( * ) 1 shape <= most
+        && rows_in shape <= r.most_rows
   in
   if uncut then
     let at_b = round_up sa region in
@@ -1488,7 +1494,6 @@ let recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init ~plan
     in
     pieces_door dv ~written ~read buffer piece [| () |]
   else
-    let g = geometry ~batch ~contracting ~segments oa.array ob.array in
     let line axes cast (o : Nx_kernel.operand) =
       match cast with
       | None -> 0
@@ -1526,13 +1531,15 @@ let recast dv ~written ~read ~batch ~contracting ~segments ~dst ~init ~plan
       let p =
         Pieces.cut ~w ~batch:g.batch_axes ~rows:g.row_axes axes ~a:la ~b:lb
       in
-      Array.of_list
-        (List.concat_map (Pieces.refine ~most axes) (Array.to_list p.boxes))
+      Array.to_list p.boxes
+      |> List.concat_map (Pieces.refine_rows ~most:r.most_rows ~rows:nr axes)
+      |> List.concat_map (Pieces.refine ~most axes)
+      |> Array.of_list
     in
     let product lo hi =
       Array.fold_left ( * ) 1 (Array.sub shape lo (hi - lo))
     in
-    let nb = g.batch_axes and nr = g.batch_axes + g.row_axes in
+    let nb = g.batch_axes in
     let whole =
       (product 0 nb, product nb nr, product nr (Array.length shape))
     in

@@ -980,7 +980,7 @@ let rec contraction_estimate name g c ~dst a b =
   | Ok (Planned (Some plan))
     when Array.exists is_vector (Nx_metal.Plan.unroll plan.runs) ->
       own_estimate g plan
-  | Ok (Recast { a = ca; b = cb; temp = _ }) ->
+  | Ok (Recast { a = ca; b = cb; temp = _; most_rows = _ }) ->
       mixed_estimate name g c ~dst (a, ca) (b, cb)
   | Ok (Planned _) | Error _ -> tiled_contraction_estimate name g c ~dst a b
 

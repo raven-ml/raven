@@ -61,3 +61,8 @@ val refine : most:int -> axis array -> box -> box list
     lexicographically as {!cut} cuts an operand's, starting from [x]'s ranges,
     down to one output a box. A range of more than one index along an axis of
     [step] starts on a multiple of it where [x]'s does. *)
+
+val refine_rows : most:int -> rows:int -> axis array -> box -> box list
+(** [refine_rows ~most ~rows axes x] is {!refine}, but of [x]'s first [rows]
+    axes alone, the batch's and [a]'s free axes, whose indices together a box
+    holds at most [most] of, the others left whole. *)

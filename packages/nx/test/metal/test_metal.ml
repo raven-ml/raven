@@ -130,6 +130,14 @@ let bounded s f =
       Plan.bound_budget s;
       f ())
 
+(* [f ()] with at most [n] outputs a contraction's piece. *)
+let capped n f =
+  Nx_metal.bound_outputs n;
+  Fun.protect
+    ~finally:(fun () ->
+      Nx_metal.bound_outputs Nx_metal.Contract.largest_outputs)
+    f
+
 (* plan.mli: Plan.launch refuses a launch past the budget. *)
 let past_budget = "Plan.launch: past the time budget"
 
@@ -15209,10 +15217,10 @@ let pp_rwindowed ppf w =
   Format.fprintf ppf "%a, launches of %.2f its least budget" pp_rbits w.rc
     w.rallowed
 
-(* Calls whose prepass, one launch, fits the least budget: at most 40 groups and
-   1024 rows over the batch, a row a prepass thread. Their ids need no copy,
-   whose launches of a few elements of several axes take more: split ids' batch
-   of 4 becomes 1. *)
+(* Calls whose prepass, one launch, mostly fits the least budget: at most 40
+   groups and 1024 rows over the batch, a row a prepass thread; {!rlong_case}'s
+   pass it. Their ids need no copy, whose launches of a few elements of several
+   axes take more: split ids' batch of 4 becomes 1. *)
 let rwindowed_case =
   Gen.(
     with_pp pp_rwindowed
@@ -15253,6 +15261,112 @@ let rwindowed_examples =
     { rc = rbits_of ~rint:true 2 300 64 64 3; rallowed = 1. };
     { rc = rbits_of 1 16 129 4096 2; rallowed = 1. };
   ]
+
+(* Rows calls of more rows, whose prepass passes the budgets drawn. *)
+let rlong_case =
+  Gen.(
+    with_pp pp_rwindowed
+      (let+ rc = rbits_case
+       and+ rows = int_range 1500 4000
+       and+ rn = int_range 1 9
+       and+ rk = int_range 0 70
+       and+ rg = frequency [ (3, int_range 1 40); (1, constant 3000) ]
+       and+ rallowed = above_least in
+       let q = if rc.rsplit then 3 else 1 in
+       let rm = rows / (rc.rbatch * q) in
+       { rc = { rc with rm; rn; rk; rg }; rallowed }))
+
+(* nx_metal.mli: a Rows call whose prepass takes longer than a launch's time
+   computes in pieces of fewer rows, which change no bit: the outputs are those
+   of the call's own association. The pieces' prepasses read each row once. *)
+let law_rows_long w =
+  let module K = Nx_metal.Kernels in
+  let c = w.rc in
+  let launches = rows_bits ~least:w.rallowed c in
+  let read =
+    List.filter_map
+      (fun (t : Plan.traced) ->
+        if t.kernel = K.Contract_buckets then Some (word t K.buckets_rows)
+        else None)
+      launches
+  in
+  let m = (if c.rsplit then 3 else 1) * c.rm in
+  if c.rk > 0 then
+    equal ~msg:"the rows the prepasses read" int (c.rbatch * m)
+      (List.fold_left ( + ) 0 read);
+  let pieces = List.length read > 1 in
+  cover "pieces" pieces;
+  cover "a piece of part of a batch element"
+    (pieces && List.exists (fun r -> r mod m <> 0) read);
+  cover "pieces of an integer call" (pieces && c.rint);
+  cover "pieces of a complex64 call" (pieces && rows_complex c);
+  cover "pieces with an init" (pieces && c.rinit)
+
+let rlong_examples =
+  [
+    { rc = rbits_of ~rinit:true 1 4000 3 40 8; rallowed = 1. };
+    { rc = rbits_of ~rids:Outside 4 1000 3 40 8; rallowed = 2. };
+    { rc = rbits_of ~rstage:3 ~rinit:true 2 1500 3 40 8; rallowed = 1. };
+    { rc = rbits_of ~rint:true ~rids:Outside 1 4000 3 40 8; rallowed = 1. };
+    { rc = rbits_of ~rview:Split_ids ~rsplit:true 4 300 3 40 8; rallowed = 1. };
+    { rc = rbits_of 1 2000 2 512 3000; rallowed = 1. };
+  ]
+
+(* nx_metal.mli: a float Rows call of more than 2^22 groups takes a thread an
+   output, with [T] the groups of 256 outputs and [G] 384, whole or in pieces:
+   at [k] of 600 two ranges, where the grouped tiles' rule gives one. Group
+   [e]'s b is the [k] elements of one array from the [e]th, a view that keeps it
+   small; the ids name the first and the last groups and none. *)
+let test_unsorted_groups () =
+  let bk = backend () in
+  let f32 = D.Float32 in
+  let g = Nx_metal.Contract.sorted_groups + 1 in
+  let m = 100 and n = 3 and k = 600 in
+  (* float32 values whose products round. *)
+  let small i = to_f32 (Float.of_int ((((i * 7) + 3) mod 13) - 6) *. 1.1) in
+  let av = Array.init (m * k) small in
+  let base = Array.init (g + k + n) (fun i -> small (i + 5)) in
+  let on shape xs = Support.on bk (A.of_array f32 (Iarray.of_list shape) xs) in
+  let a = on [ m; k ] av in
+  let stored = on [ g + k + n ] base in
+  let b =
+    A.v f32
+      (L.v ~strides:(Iarray.of_list [ 1; 1; 1 ]) (Iarray.of_list [ g; k; n ]))
+      (A.buffer stored)
+  in
+  let named = [| 0; 1; g - 2; g - 1; -1; g |] in
+  let ids = Array.init m (fun i -> named.(i mod Array.length named)) in
+  let segments =
+    let x =
+      A.of_array D.Int64 (Iarray.of_list [ m ]) (Array.map Int64.of_int ids)
+    in
+    Some (Nx_kernel.Rows { ids = Support.on bk x; a_axis = 0; b_axis = 0 })
+  in
+  let run () =
+    let dst = on [ m; n ] (Array.make (m * n) nan) in
+    let got =
+      Nx_metal.contract ~batch:[||]
+        ~contracting:[| (1, 1) |]
+        ~segments ~acc:(D.Any f32) ~dst ~init:None
+        { Nx_kernel.array = A.Any a; scale = None }
+        { Nx_kernel.array = A.Any b; scale = None }
+    in
+    equal answer A.Done got;
+    A.to_array (Support.host dst)
+  in
+  let want =
+    Array.init (m * n) (fun o ->
+        let e = ids.(o / n) in
+        if e < 0 || e >= g then 0.
+        else
+          associated_at ~ranges:2 ~k ~init:None av
+            (o / n * k)
+            1 base
+            (e + (o mod n))
+            1)
+  in
+  equal (array float_exact) want (run ());
+  equal ~msg:"in pieces" (array float_exact) want (capped 7 run)
 
 (* Scaled operands *)
 
@@ -16514,14 +16628,6 @@ let pieces_w ~p ~most ~total ~lines cut =
 let pieced w f =
   Nx_metal.bound_pieces w;
   Fun.protect ~finally:(fun () -> Nx_metal.bound_pieces Plan.kept_workspace) f
-
-(* [f ()] with at most [n] outputs a contraction's piece. *)
-let capped n f =
-  Nx_metal.bound_outputs n;
-  Fun.protect
-    ~finally:(fun () ->
-      Nx_metal.bound_outputs Nx_metal.Contract.largest_outputs)
-    f
 
 (* The contraction plans [launches] ran: each plan's launch of its first tiles
    and first chunk, on the tiles or the vector kernels. *)
@@ -23758,6 +23864,14 @@ let () =
              prop ~count:20 ~examples:rwindowed_examples
                "a Rows contraction cut into windows and chunks keeps its bits"
                rwindowed_case law_rows_window_bits;
+             prop ~count:20 ~examples:rlong_examples
+               "a Rows contraction whose prepass passes a launch is cut into \
+                pieces of its bits"
+               rlong_case law_rows_long;
+             test
+               "a Rows contraction of more than 2^22 groups takes a thread an \
+                output"
+               test_unsorted_groups;
              prop ~count:40 ~examples:kbits_examples
                "a Contracting contraction sums each group's terms alone"
                kbits_case law_kbits;

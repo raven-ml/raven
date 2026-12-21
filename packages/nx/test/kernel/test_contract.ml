@@ -1827,6 +1827,40 @@ let law_mixed_segments b s =
     (match s.segments with Contracting _ -> true | _ -> false);
   law_casts b ~segments:s.segments s.sc s.yshape
 
+(* More rows than nx.metal's prepass reads in a launch, which its own estimate
+   puts at 1.8 million of 8 groups: the call takes them whatever their number,
+   as no decline depends on it (nx_kernel.mli). Each output is one product of
+   small integers. *)
+let test_many_rows (b : Support.backend) () =
+  let module K = (val b.kernels) in
+  let m = 2_000_000 and g = 8 in
+  let row i = Float.of_int ((i mod 97) - 48) in
+  let id i = i * 5 mod (g + 1) in
+  let on dt s x = A.expect dt (on b (A.Any (A.of_array dt s x))) in
+  let a = on D.Float32 [| m; 1 |] (Array.init m row) in
+  let bx =
+    on D.Float32 [| g; 1; 1 |] (Array.init g (fun e -> Float.of_int (e + 1)))
+  in
+  let ids = on D.Int64 [| m |] (Array.init m (fun i -> Int64.of_int (id i))) in
+  let dst = A.create b.device D.Float32 [| m; 1 |] in
+  (match
+     K.contract ~batch:[||]
+       ~contracting:[| (1, 1) |]
+       ~segments:(Some (Rows { ids; a_axis = 0; b_axis = 0 }))
+       ~acc:f32 ~dst ~init:None (plain a) (plain bx)
+   with
+  | A.Done -> ()
+  | r -> failf "contract answered %a" Nx_array_support.pp_answer r);
+  let got = A.to_array (A.expect D.Float32 (host (A.Any dst))) in
+  let bad = ref [] in
+  Array.iteri
+    (fun i y ->
+      let e = id i in
+      let want = if e = g then 0. else row i *. Float.of_int (e + 1) in
+      if y <> want then bad := i :: !bad)
+    got;
+  equal ~msg:"rows whose product differs" int 0 (List.length !bad)
+
 (* Unscaled cases, of which nx.metal declines those of the dtypes it does not
    compute, and scaled ones of an integer or complex accumulator, which it
    declines. A scale with a complex acc is one case in six. *)
@@ -1867,6 +1901,8 @@ let metal_laws (d : Support.declared) =
         (run law_metal_segments);
       prop "a Contracting contraction is each group's contraction" metal_k_case
         (run law_metal_segments);
+      test "a Rows contraction takes two million rows"
+        (run (fun b () -> test_many_rows b ()));
       prop "a complex64 contraction is its operands' casts', cast into dst"
         mixed_case (run law_mixed);
       prop
