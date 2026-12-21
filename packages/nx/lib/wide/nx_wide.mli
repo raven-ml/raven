@@ -20,7 +20,9 @@
 
     Operations broadcast as nx's arithmetic does and compute where their
     operands lie. Each is a fixed program of nx's elementwise operations, with
-    every sum and product rounded once as written. *)
+    every sum and product rounded once as written. The derivative of a result's
+    {!hi}, as rune takes one, is that of the operation on real numbers, rounded;
+    a {!floor}'s is 0, at an integer too. *)
 
 type ('s, 'd) t
 (** The type for arrays of double-word numbers of the float format ['s] on the

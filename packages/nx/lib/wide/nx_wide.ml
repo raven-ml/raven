@@ -43,17 +43,6 @@ let fast_two_sum a b =
   let s = Nx.add a b in
   (s, Nx.sub b (Nx.sub s a))
 
-(* [ordered_two_sum a b] is [two_sum a b] by a fast two-sum of the larger
-   magnitude first, which forms nothing past the sum. Where [a] is near the
-   largest float and [b] is of the other sign, as in [max_float + -0.375
-   max_float], the difference [two_sum] forms overflows. *)
-let ordered_two_sum a b =
-  let first = Nx.greater_equal (Nx.abs a) (Nx.abs b) in
-  let s, e = fast_two_sum (Nx.where first a b) (Nx.where first b a) in
-  (* A [-0.] second operand leaves [-0.] for the error, where [two_sum] gave
-     [+0.]: adding [+0.] keeps its bits and changes no other. *)
-  (s, Nx.add_s e 0.)
-
 let two_prod a b =
   let p = Nx.mul a b in
   (p, Nx.fma a b (Nx.neg p))
@@ -62,27 +51,32 @@ let two_prod a b =
    high words, with a zero low word: an operand or the result is infinite or
    NaN, and the algorithm's error terms are then meaningless. A zero result is
    exact; it is [plain] when that is a zero, which gives it the sign floats do
-   ([x - x] is [+0], [-0 * x] is [-0]), and [+0] otherwise. *)
+   ([x - x] is [+0], [-0 * x] is [-0]), and [+0] otherwise, as where the words
+   of a sum cancel and [plain]'s rounded terms do not. That zero is [zh + 0],
+   which moves with the operands where a constant would not: a derivative
+   through the result is the sum's. *)
 let settle plain (zh, zl) =
   let zero = Nx.zeros_like zl in
-  let ok = Nx.logical_and (Nx.isfinite zh) (Nx.isfinite zl) in
+  let finite = Nx.logical_and (Nx.isfinite zh) (Nx.isfinite zl) in
   let nonzero = Nx.not_equal zh zero in
-  let fallback =
-    Nx.where
-      (Nx.logical_and (Nx.logical_not nonzero) (Nx.not_equal plain zero))
-      zero plain
-  in
-  let ok = Nx.logical_and ok nonzero in
-  { hi = Nx.where ok zh fallback; lo = Nx.where ok zl zero }
+  let signed = Nx.where (Nx.equal plain zero) plain (Nx.add_s zh 0.) in
+  {
+    hi = Nx.where finite (Nx.where nonzero zh signed) plain;
+    lo = Nx.where (Nx.logical_and finite nonzero) zl zero;
+  }
 
-(* [normalise hi lo] is the normalised pair of [hi + lo]: a pair with a zero low
-   word is kept as given, its zeros' signs with it, and every other normalised
-   pair is returned unchanged by the exact two-sum. *)
+(* [normalise hi lo] is the normalised pair of [hi + lo], by the fast two-sum of
+   the larger magnitude first, which forms nothing past the sum: a two-sum's
+   difference overflows where [hi] is near the largest float and [lo] is of the
+   other sign, as in [max_float + -0.375 max_float]. The sum [a + b] is taken as
+   [a - (0 - b)], which differs where [b] is a zero: it is then [a], [-0] with
+   its sign. A pair already normalised is so returned unchanged, and its high
+   word is still the sum of both words, as a derivative through it reads it. *)
 let normalise hi lo =
-  let ((s, _) as sum) = ordered_two_sum hi lo in
-  let w = settle s sum in
-  let kept = Nx.equal lo (Nx.zeros_like lo) in
-  { hi = Nx.where kept hi w.hi; lo = Nx.where kept lo w.lo }
+  let first = Nx.greater_equal (Nx.abs hi) (Nx.abs lo) in
+  let a = Nx.where first hi lo and b = Nx.where first lo hi in
+  let s = Nx.sub a (Nx.sub (Nx.zeros_like b) b) in
+  settle s (s, Nx.sub b (Nx.sub s a))
 
 let words = function Normal w -> w | Pending w -> normalise w.hi w.lo
 
@@ -155,19 +149,12 @@ let div x y =
 
 (* Where [hi] is not an integer, [|lo| <= ulp hi / 2] keeps every integer out of
    reach and [floor w] is [floor hi]. Where it is, [floor w] is [hi + floor lo],
-   whose fast two-sum is exact: [|floor lo| <= |hi|]. A zero floor is [-0] only
-   for the number [-0], whose high word is [-0]; an infinite or NaN [hi] is its
-   own floor. *)
+   which [normalise] holds exactly. A NaN [hi] differs from its floor. *)
 let floor w =
   let w = words w in
-  let zero = Nx.zeros_like w.lo in
   let fh = Nx.floor w.hi in
   let integral = Nx.equal fh w.hi in
-  let s, t = fast_two_sum w.hi (Nx.floor w.lo) in
-  let zh = Nx.where integral s fh and zl = Nx.where integral t zero in
-  let zh = Nx.where (Nx.equal zh zero) (Nx.mul w.hi zero) zh in
-  let finite = Nx.isfinite w.hi in
-  Normal { hi = Nx.where finite zh w.hi; lo = Nx.where finite zl zero }
+  Normal (normalise fh (Nx.where integral (Nx.floor w.lo) (Nx.zeros_like w.lo)))
 
 (* A number's normalised pair is unique and rounding is monotone, so the pairs
    order as the numbers do, high words first. *)

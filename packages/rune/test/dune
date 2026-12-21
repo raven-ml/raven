@@ -64,6 +64,7 @@
   nx_quant
   nx_rows_support
   nx_support
+  nx_wide
   rig
   rig.disk
   rune

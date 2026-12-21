@@ -2431,6 +2431,71 @@ let test_quantised_q4_k () =
         (Nx.to_array blocks)
   | _ -> fail "the gradient is of another format"
 
+(* Double-word numbers ([nx.wide]): the high word of a result has the derivative
+   of the operation on real numbers, at the points where the low word is zero,
+   the result is zero or an integer ends. *)
+
+type wide = {
+  wide : string;
+  f : Nx.host Nx.float64_t -> (Nx.float64_elt, Nx.host) Nx_wide.t;
+  at : float array;
+  slope : float; (* The derivative in each element. *)
+}
+
+let wide_cases =
+  let three = Nx.scalar Nx.float64 3. in
+  let past x lo = Nx_wide.v ~lo (Nx.scalar Nx.float64 x) in
+  let p = 0x1p53 in
+  [
+    { wide = "a zero low word"; f = past 3.; at = [| 0. |]; slope = 1. };
+    {
+      wide = "a difference that is zero";
+      f = (fun lo -> Nx_wide.sub (past 3. lo) (Nx_wide.v three));
+      at = [| 0. |];
+      slope = 1.;
+    };
+    {
+      wide = "a product that is zero";
+      f = (fun lo -> Nx_wide.mul (past 0. lo) (Nx_wide.v three));
+      at = [| 0. |];
+      slope = 3.;
+    };
+    {
+      wide = "a quotient that is zero";
+      f =
+        (fun lo ->
+          Nx_wide.div (past 0. lo) (Nx_wide.v (Nx.scalar Nx.float64 4.)));
+      at = [| 0. |];
+      slope = 0.25;
+    };
+    {
+      wide = "the floor of an integer";
+      f = (fun x -> Nx_wide.floor (Nx_wide.v x));
+      at = [| 3. |];
+      slope = 0.;
+    };
+    {
+      wide = "the fraction of an integer";
+      f = (fun x -> Nx_wide.(sub (v x) (floor (v x))));
+      at = [| 3. |];
+      slope = 1.;
+    };
+    (* The words cancel, and the same tree of their rounded high words gives
+       [-1]. *)
+    {
+      wide = "a sum that is zero where its floats' is not";
+      f = (fun x -> Nx_wide.sum (Nx_wide.v x));
+      at = [| p; -.p; 1.; 0.; 1.; 0.; -2.; 0. |];
+      slope = 1.;
+    };
+  ]
+
+let test_wide c =
+  let n = Array.length c.at in
+  let x = Nx.create Nx.float64 [| n |] c.at in
+  let g = Rune.grad' (fun x -> Nx.sum (Nx_wide.hi (c.f x))) x in
+  equal (array float_exact) (Array.make n c.slope) (Nx.to_array g)
+
 (* An init through [Nx_quant.apply]: its gradient is the cotangent summed
    along the rows it broadcasts over; mapped over its lanes, each lane is
    its product alone, the lanes' rows few enough that nx.cpu sums the
@@ -4076,6 +4141,9 @@ let () =
                "through rows by their matrices from an init, against finite \
                 differences"
                rows_init_gen rows_init_law;
+             cases "through a double-word number"
+               ~id:(fun c -> c.wide)
+               wide_cases test_wide;
              test "nesting" test_nesting;
              test "a read reads the primal" test_read;
              test "detach" test_detach;
