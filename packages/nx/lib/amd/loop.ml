@@ -422,15 +422,16 @@ type access =
   | Strided of int array
   | Pad of { fill : string; reads : axis_read array }
 
-(* Where an operand's elements lie: an array's buffer, or a buffer of the
-   call's temporaries, by its number ({!stand_ins}). *)
-type buf = Arr of Rig.Buffer.t | Temp of int
+(* Where an operand's elements lie: an array's buffer, a buffer of the call's
+   temporaries, by its number ({!stand_ins}), or the workspace of the call
+   another family plans, from this byte ({!map_in}). *)
+type buf = Arr of Rig.Buffer.t | Temp of int | Piece of int
 
 let same_buf a b =
   match (a, b) with
   | Arr x, Arr y -> x == y
-  | Temp i, Temp j -> i = j
-  | Arr _, Temp _ | Temp _, Arr _ -> false
+  | Temp i, Temp j | Piece i, Piece j -> i = j
+  | (Arr _ | Temp _ | Piece _), _ -> false
 
 type operand = {
   buffer : buf;
@@ -496,6 +497,9 @@ let padded (type v s) (x : (v, s) A.t) (fill : v) (pad : Nx_kernel.pad) =
     offset = L.offset l;
     access = Pad { fill = P.bits dt fill; reads };
   }
+
+let piece ~at dtype ~strides =
+  { buffer = Piece at; dtype; offset = 0; access = Strided strides }
 
 let of_load l : operand =
   match Nx_kernel.viewed l with
@@ -879,11 +883,10 @@ let fresh (s : stand_ins) xs =
   s.count <- s.count + 1;
   ts
 
-(* The plan of [passes], in order: the temporaries of [s] they name, then
-   each pass's workspace, a piece of the workspace each, which a later
-   pass takes again. *)
-let plan (s : stand_ins) (passes : pass list) =
-  let b = Plan.make () in
+(* Adds [passes] to [b], in order: the temporaries of [s] they name, then each
+   pass's workspace, a piece of the workspace each, which a later pass takes
+   again. *)
+let plan_in b (s : stand_ins) (passes : pass list) =
   let named = Array.make s.count false in
   let note (t, _) = match t with Buf (Temp i) -> named.(i) <- true | _ -> () in
   List.iter
@@ -907,6 +910,7 @@ let plan (s : stand_ins) (passes : pass list) =
       match t with
       | Buf (Arr x) -> named (Plan.slot b x) 0
       | Buf (Temp i) -> named (Plan.workspace b) base.(i)
+      | Buf (Piece at) -> named (Plan.workspace b) at
       | Work -> if worked then named (Plan.workspace b) work else None
       | Tickets ->
           if l.tickets > 0 then named (Plan.tickets_slot b) ticket else None
@@ -923,8 +927,7 @@ let plan (s : stand_ins) (passes : pass list) =
       let work = if c.work > 0 then Plan.take b c.work else 0 in
       List.iter (emit ~worked:(c.work > 0) work) c.launches;
       Plan.release b m)
-    passes;
-  Plan.finish_some b
+    passes
 
 (* Maps *)
 
@@ -1213,17 +1216,29 @@ let part s (p : P.t) ~shape ops =
    launches each over at most one plain load and a scan's carry: at most 4
    descriptors, in planes that depend on the dtypes alone, which the
    suites launch at every dtype. So [final] does not raise there. *)
-let parted (p : P.t) ~shape ops final =
+let parted_in b (p : P.t) ~shape ops final =
   let s = stand_ins () in
   let rec go p ops parts =
     match final s p ops with
-    | cs -> Ok (plan s (List.rev_append parts cs))
+    | cs -> Ok (plan_in b s (List.rev_append parts cs))
     | exception Too_wide -> (
         match part s p ~shape ops with
         | None -> Error A.Declined
         | Some (c, p, ops) -> go p ops (c :: parts))
   in
   go p ops []
+
+let parted p ~shape ops final =
+  let b = Plan.make () in
+  Result.map (fun () -> Plan.finish_some b) (parted_in b p ~shape ops final)
+
+let map_in b p ~shape ~dsts ops =
+  let m = Plan.mark b in
+  let r =
+    parted_in b p ~shape ops (fun s p ops -> map_passes s p ~shape ops dsts)
+  in
+  Plan.release b m;
+  r
 
 let map (p : P.t) ~(dsts : A.any iarray) (loads : Nx_kernel.load iarray) =
   let (A.Any y0) = Iarray.get dsts 0 in

@@ -134,11 +134,11 @@ val nv : unit -> backend option
     suites check that its results are CUDA's bits. *)
 
 val amd : unit -> backend option
-(** [amd ()] is nx.amd on the machine's AMD GPU 0 through Linux's amdgpu
-    driver, as ["amd"], where rig opens one, nx.amd computes on it and the
-    environment variable [NX_KERNELS] is not ["cpu"], opened at the first
-    call. Each suite but attention's, whose calls nx.amd declines, runs
-    its laws on it. Its reductions and scans associate as nx.cpu's. *)
+(** [amd ()] is nx.amd on the machine's AMD GPU 0 through Linux's amdgpu driver,
+    as ["amd"], where rig opens one, nx.amd computes on it and the environment
+    variable [NX_KERNELS] is not ["cpu"], opened at the first call. Each suite
+    runs its laws on it. Its reductions, scans and attention associate as
+    nx.cpu's. *)
 
 val metal : unit -> backend option
 (** [metal ()] is nx.metal on the machine's Metal GPU 0, as ["metal"],

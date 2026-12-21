@@ -40,5 +40,6 @@
      %{dep:../../gpu/sp_stedc.h}
      %{dep:../../gpu/sp_bd.h}
      %{dep:../../gpu/sp_eig.h}
-     %{dep:src/spectral.hip}))
+     %{dep:src/spectral.hip}
+     %{dep:src/attention.hip}))
    (copy gfx12-generic.co embedded.co))))

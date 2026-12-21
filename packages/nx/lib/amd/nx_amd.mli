@@ -52,9 +52,9 @@
     ({!Rig.section-reclaim}), since another domain's call may still use
     it. A kernel raises {!Rig.Out_of_memory} where [d] lacks that memory.
 
-    Each section below states, for a family of kernels, what it computes,
-    how its float results associate and what bounds them, and the memory
-    it takes. [attention], of no section, declines every call. *)
+    Each section below states, for a family of kernels, what it computes, how
+    its float results associate and what bounds them, and the memory it takes.
+*)
 
 (** {1:loop_kernels Loops}
 
@@ -643,6 +643,80 @@
 
 include Nx_kernel.S
 
+(** {1:attention Attention}
+
+    [attention] computes every case of [q], [k] and [v] of float16, bfloat16,
+    float32 or float64 in an accumulator, [lse]'s dtype, of float32 or float64
+    and not narrower, over dense and paged keys.
+
+    {2:attention_order Order}
+
+    Each query row reads its keys in {e blocks} of 64 from key 0, a key below
+    its lead index's start or from its length on hidden and never read. It keeps
+    a maximum [m], a sum [l] and an accumulator [a] of [dv] elements, from [-∞],
+    [+0] and [+0]. For each block in which the row has a visible pair:
+    - each pair's score is the sum of the [dk] products of the row's and the
+      key's elements in the accumulator, added in increasing dimension from
+      [+0], each fused into its sum, times the scale rounded to the accumulator,
+      rewritten by the program's output 1;
+    - [m'] is the greatest of [m] and the block's visible scores, a NaN where
+      one is. Where it is [-∞], the block's weights are [0], [m] and [l] stay
+      and [α] is [1]; otherwise each visible pair's weight is [exp (x - m')],
+      [α = exp (m - m')], and [l] becomes [α l + s], one fused multiply-add, [s]
+      the weights summed term [j] into lane [j mod 8], lanes [i] and [i + 4],
+      then [i + 2], then [i + 1] added; then each weight of a visible pair that
+      output 2 drops is [0];
+    - [a] becomes [α a + p], one fused multiply-add an element, [p] the sum from
+      [+0] of each weight times its key's value, in increasing key, each product
+      fused into its sum.
+
+    At the end [o = a / l + 0] in the accumulator, rounded once to [o]'s dtype,
+    and [lse = m + log l], [+∞] where [m] is; a row of [l = 0] has [o = +0] and
+    [lse = -∞]. [exp] and [log] are {!Nx_kernel.Prog.Exp}'s and
+    {!Nx_kernel.Prog.Log}'s. A value at a pair hidden from a row or dropped,
+    finite or not, never reaches its [o]; one at a kept pair counts whatever its
+    score. So a row's bits depend on its own pairs, [dk], [dv] and the dtypes
+    alone: they are nx.cpu's where nx.cpu splits no row's keys into spans, but
+    for a NaN's sign and payload.
+
+    {2:attention_bounds Bounds}
+
+    For a row that reads [t] keys, in [n] of the blocks of 64, barring overflow
+    and underflow, let [u] be the accumulator's unit roundoff and
+    [u' = u / (1 - u)]. In log space a rounding errs by at most [u'],
+    {!Nx_kernel.Prog.Exp}, within 2 ulps, by at most [5u'], and
+    {!Nx_kernel.Prog.Log} by a relative [e{^λu} - 1], [λ] being [3] in float32
+    and [5] in float64. A term of [l] takes an [exp], at most 7 roundings in its
+    lane and 3 in the lanes' tree, then one fused multiply-add a block and an
+    [α] each block after its own: at most [6n + 10]. A weight's share of [o]
+    takes its [exp] and those [α]s, [5n], and the division by [l], [6n + 11].
+    The differences the [exp]s take, which a weight scales, add [ln t]. So [ε]
+    ({!Nx_kernel.section-attention}) is
+    [e{^λu} (11n + 11 + ln t) u' + (e{^λu} - 1) ln t + u' |lse|].
+
+    A score's [q·k] is within [γ(dk + 1)] ({!Nx_kernel.section-bounds}). A term
+    of [o]'s sum takes at most [min (t, 64)] roundings in its block and one a
+    block from its own on: within [γ(min (t, 64) + n)], and, as each of the [n]
+    blocks holds a key the row reads, within [γ(t + 1)]. The weights apply in
+    the accumulator.
+
+    {2:attention_memory Launches and memory}
+
+    A call is one launch of units of rows, each of which reads its rows' keys in
+    order: a unit is up to 64 rows of a key head and 128 columns of [o] in
+    float32, and 32 and 64 in float64. No launch splits a row's keys, so a call
+    of few rows computes on as few compute units, however many its keys.
+
+    The program's output 0 and output 2, each unless it is the constant [true],
+    are mapped before it into a byte a pair, over the axes they vary along, and
+    output 1, unless it is the score, into an accumulator element a pair, after
+    a launch that stores the scores it reads. A row's pairs there take whole
+    blocks of 64 keys. These take workspace, beside what [map] takes for each.
+    Where they would pass 64 MiB, the call goes in {e bands} of its lead
+    indices, key heads, query heads or rows, halved until each band's fit or it
+    holds one row, in order in the one submission. A band adds its launches and
+    changes no bit. *)
+
 (**/**)
 
 val bound_fresh : workspace:int -> tickets:int -> unit
@@ -711,6 +785,14 @@ val bound_iterations :
 
     Raises [Invalid_argument] if [sweeps] or [steps] is below [1], or if
     [qr] or [rotations] is negative. *)
+
+val attention_bytes : int -> unit
+(** [attention_bytes n] makes an attention go in bands where what its program's
+    outputs store takes more than [n] bytes ({!section-attention_memory}), so
+    that a test reaches several bands with few rows. 64 MiB, the most, is the
+    initial limit. It applies to calls planned after it returns.
+
+    Raises [Invalid_argument] if [n] is negative or above 64 MiB. *)
 
 val kept_calls : Rig.t -> int
 (** [kept_calls d] is the number of submissions kept for later calls on

@@ -129,6 +129,11 @@ let cuda_attention =
 (* nx_metal.mli's attention: nx.cpu's bounds, in float32 alone. *)
 let metal_attention = { cpu_attention with float64 = false }
 
+(* nx_amd.mli's attention: a row reads its keys in nx.cpu's blocks and order, so
+   its error factor is [γ(k + 1)] and its [ε] counts nx.cpu's [11n + 11]
+   roundings. *)
+let amd_attention = cpu_attention
+
 (* The prime factors of [n], least first. *)
 let rec prime_factors n d =
   if n <= 1 then []
@@ -273,10 +278,10 @@ let nv () = Lazy.force nv
 (* nx_amd.mli's transforms: nx_cuda.mli's bound. *)
 let amd_transform = cuda_transform
 
-(* nx.amd on GPU 0 of the machine's AMD GPUs, through Linux's amdgpu
-   driver, opened at the first call. nx_amd.mli states it computes every
-   kind at every dtype, its reductions in nx.cpu's lane order and its scans
-   in nx.cpu's chunks, and every transform; it declines every attention. *)
+(* nx.amd on GPU 0 of the machine's AMD GPUs, through Linux's amdgpu driver,
+   opened at the first call. nx_amd.mli states it computes every kind at every
+   dtype, its reductions in nx.cpu's lane order and its scans in nx.cpu's
+   chunks, every transform and every attention. *)
 let amd =
   lazy
     (     if Sys.getenv_opt "NX_KERNELS" = Some "cpu" then None
@@ -293,7 +298,7 @@ let amd =
                computes = (fun _ _ -> true);
                arith = (fun _ -> true);
                around = (fun f -> f ());
-               attention = None;
+               attention = Some amd_attention;
                lane_order = true;
                transform_factor = amd_transform;
                scan_order = true;

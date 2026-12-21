@@ -734,16 +734,66 @@ let eig ~w ?v a =
         ~written:[| A.Any w; A.Any v |] ~read:[| A.Any a |] (fun () ->
           Spectral.eig ~w:(A.Any w) ~v:(A.Any v) (A.Any a))
 
-(* Families not yet computed here
-
-   Each declines every call, which the contract admits of any call, before
-   it reads an array, once its destinations are C-contiguous, as
-   Nx_kernel.check_dst checks. *)
-
-let attention _ ~scale:_ ~o ~lse ?lengths:_ ?starts:_ _ _ _ =
+(* Attention computes once it refuses nothing: Nx_kernel's rule, then the shapes
+   {!Nx_kernel.Shape.attention} gives. *)
+let attention (p : Nx_kernel.Prog.t) ~scale ~o ~lse ?lengths ?starts q kv loads
+    =
   Nx_kernel.check_dst "nx.amd attention" "o" o;
   Nx_kernel.check_dst "nx.amd attention" "lse" lse;
-  A.Declined
+  let rank = A.Layout.rank (A.layout q) in
+  match
+    Nx_kernel.attention_refusal p ~q:(A.dtype q) ~rank ~o:(A.dtype o)
+      ~acc:(A.dtype lse) ~loads:arrays loads
+  with
+  | Some (refused, _) -> refused
+  | None -> (
+      let any a = A.Any a in
+      let kv_any, shapes, paired =
+        match kv with
+        | Nx_kernel.Dense { k; v } ->
+            ( Nx_kernel.Dense { k = any k; v = any v },
+              Nx_kernel.Dense { k = shape_of k; v = shape_of v },
+              [ any k; any v ] )
+        | Paged { k; v; table; rows } ->
+            ( Paged
+                {
+                  k = any k;
+                  v = any v;
+                  table = any table;
+                  rows = Option.map any rows;
+                },
+              Paged
+                {
+                  k = shape_of k;
+                  v = shape_of v;
+                  table = shape_of table;
+                  rows = Option.map shape_of rows;
+                },
+              any k :: any v :: any table :: List.map any (Option.to_list rows)
+            )
+      in
+      let load_shapes =
+        Array.map (fun (A.Any l) -> shape_of l) (Iarray.to_array loads)
+      in
+      match
+        Nx_kernel.Shape.attention (shape_of q) shapes
+          ~lengths:(Option.map shape_of lengths)
+          ~starts:(Option.map shape_of starts)
+          load_shapes
+      with
+      | Ok (os, ls) when os = shape_of o && ls = shape_of lse ->
+          let given x = List.map any (Option.to_list x) in
+          let read =
+            Iarray.append
+              (Iarray.of_list
+                 ((any q :: paired) @ given lengths @ given starts))
+              loads
+          in
+          run (A.device q) ~written:[| A.Any o; A.Any lse |] ~read (fun _ ->
+              Attention.attention p ~scale ~o:(any o) ~lse:(any lse)
+                ?lengths:(Option.map any lengths)
+                ?starts:(Option.map any starts) (any q) kv_any loads)
+      | Ok _ | Error _ -> A.Shape_mismatch)
 
 module Kernels = Kernels
 module Kept = Kept
@@ -755,6 +805,7 @@ let contract_wide_k = Contract.contract_wide_k
 let contract_unit_tile = Contract.contract_unit_tile
 let bound_kept = Plan.bound_kept
 let bound_iterations = Spectral.bound_iterations
+let attention_bytes = Attention.bound_pieces
 
 let kept_calls d =
   match device d with None -> 0 | Some dv -> Kept.count dv.subs

@@ -196,6 +196,7 @@
    %{dep:kernel/test_sort.exe}
    %{dep:kernel/test_unique.exe}
    %{dep:kernel/test_linalg.exe}
+   %{dep:kernel/test_attention.exe}
    --
    WINDTRAP_JOBS=3
    %{dep:metal/test_metal.exe}

@@ -56,12 +56,17 @@
  (modules test_amd_draws)
  (libraries nx nx_kernels_support nx_rng_support windtrap))
 
-; nx's takes and scatters on a set of nx.amd's kernels.
+; nx's takes, scatters and attention under causal on a set of nx.amd's kernels.
 
 (executable
  (name test_amd_nx)
  (modules test_amd_nx)
- (libraries nx nx_kernels_support nx_gather_support windtrap))
+ (libraries
+  nx
+  nx_causal_support
+  nx_kernels_support
+  nx_gather_support
+  windtrap))
 
 ; The factorisations' laws against nx_amd.mli's bounds and bits.
 

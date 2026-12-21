@@ -2108,13 +2108,17 @@ let test_held_loop (b : Support.backend) () =
    nx_cuda.mli: a call whose outputs 0 and 2 take more than 64 MiB of bits goes
    in bands of rows, or of key heads, that change no bit. *)
 
-(* [f ()] with a call in bands past [n] bytes of bits, then the library's own
-   limit, its most. *)
-let in_bands n f =
+(* [f ()] with a call of [b] in bands past [n] bytes of its program's outputs,
+   then the library's own limit, its most. *)
+let in_bands (b : Support.backend) n f =
+  let bound, most =
+    if b.name = "amd" then (Nx_amd.attention_bytes, 1 lsl 26)
+    else (Nx_cuda.attention_bits, max_int)
+  in
   Fun.protect
-    ~finally:(fun () -> Nx_cuda.attention_bits max_int)
+    ~finally:(fun () -> bound most)
     (fun () ->
-      Nx_cuda.attention_bits n;
+      bound n;
       f ())
 
 (* Calls of up to 300 rows, more than two of any path's tiles, over up to 1000
@@ -2147,12 +2151,13 @@ let law_bands (cuda : Support.backend) c =
       same_floats
         ~msg:(Format.sprintf "bands past %d bytes against one: " n)
         whole
-        (in_bands n (fun () -> run_call cuda c)))
+        (in_bands cuda n (fun () -> run_call cuda c)))
     [ 0; 4 * c.tq * ((c.ck + 63) / 64) ]
 
-(* nx_cuda.mli: a band's bits take at most 64 MiB, which a device keeps for
-   later calls (nx_cuda.ml), so a causal call whose bits take 128 MiB holds no
-   memory of its own. Its 256 tiles of rows leave its keys in one part. *)
+(* A band's stored outputs take at most 64 MiB, which a device keeps for later
+   calls, so a causal call whose mask takes 128 MiB of nx.cuda's bits, or 1 GiB
+   of nx.amd's bytes, holds no memory of its own. In nx.cuda its 256 tiles of
+   rows leave its keys in one part. *)
 let test_band_bytes (b : Support.backend) () =
   let (module K : Nx_kernel.S) = b.kernels in
   let n = 1 lsl 15 in
@@ -2934,6 +2939,88 @@ let metal_laws (d : Support.declared) =
       law_metal_alone (fun () -> Support.opened d);
     ]
 
+(* nx.amd
+
+   nx_amd.mli: a call takes nx.cpu's arithmetic over one span of keys at every
+   dtype, so it has the bits nx.cpu gives there but for a NaN's sign and
+   payload. *)
+
+let amd_case (amd : Support.backend) (_, c) =
+  same_floats (one_span c) (run_call amd c);
+  unread amd c
+
+let law_amd_bits (amd : Support.backend) c =
+  cover "a row whose values' sum shows its order" (shows_order c);
+  cover "float16 or bfloat16" (c.cd = F16 || c.cd = Bf16);
+  cover "float64" (accumulator c.cd = f64);
+  cover "paged" (c.page > 0);
+  cover "masked by loads" (c.mask = Docs || c.mask = Causal_docs);
+  cover "rescored" (c.rescore <> No_score);
+  cover "a mask past a launch's planes" (c.mask = Wide);
+  cover "a score past a launch's planes"
+    (c.rescore = Wide_bias || c.rescore = Wide_score);
+  cover "a keep" (c.keep <> Keep_all);
+  cover "a score and a keep" (c.rescore <> No_score && c.keep <> Keep_all);
+  cover "32 axes" (c.axes > 0);
+  cover "rows past a tile" (c.g * c.tq > 64);
+  cover "columns past a float32 tile" (c.cdv > 128);
+  same_floats (one_span c) (run_call amd c)
+
+(* Calls of few rows, each of which the smallest bands take in a launch of its
+   own. *)
+let amd_banded =
+  Gen.with_pp pp_call
+    (Gen.map (fun c -> { c with tq = 1 + (c.tq mod 6) }) (calls ~fused:false))
+
+(* nx_amd.mli: a call goes in bands of its lead indices, key heads, query heads
+   or rows, down to one row, that change no bit. *)
+let law_amd_bands (amd : Support.backend) c =
+  let stored =
+    c.mask <> No_mask || c.rescore <> No_score || c.keep <> Keep_all
+  in
+  cover "several rows" (stored && c.tq > 1);
+  cover "several lead indices" (stored && c.nb > 1);
+  cover "several key heads" (stored && c.hk > 1);
+  cover "several query heads of one key head" (stored && c.hk = 1 && c.g > 1);
+  cover "a program of coordinates" (c.mask = Causal || c.keep = Keep_coords);
+  cover "a score by distance" (c.rescore = Alibi);
+  cover "paged" (stored && c.page > 0);
+  let whole = run_call amd c in
+  List.iter
+    (fun n ->
+      same_floats
+        ~msg:(Format.sprintf "bands past %d bytes against one: " n)
+        whole
+        (in_bands amd n (fun () -> run_call amd c)))
+    [ 0; 4 * c.tq * c.ck ]
+
+let amd_laws (d : Support.declared) =
+  let on f = on_opened d f in
+  group (d.label ^ " against cpu")
+    [
+      prop "calls give nx.cpu's bits over one span" (calls ~fused:false)
+        (on law_amd_bits);
+      prop "calls of every layout, and of no row, dimension or column, too"
+        ~examples:block_ends (metal_calls ~long:false) (on law_metal_bits);
+      prop "calls past 448 keys give nx.cpu's bits over one span"
+        (metal_calls ~long:true) (on law_metal_long);
+      cases
+        ~id:(fun e -> e.name)
+        "blocks of -inf outputs keep nx.cpu's bits" exact_blocks
+        (on exact_block);
+      cases
+        ~id:(fun e -> e.name)
+        "a value not finite among a block's keys keeps nx.cpu's bits" odd_spans
+        (on exact_block);
+      prop "a mask through more values held keeps the bits" helds (on law_held);
+      cases ~id:fst "programs past a launch compute" past_cases (on amd_case);
+      cases ~id:fst "blocks the diagonal cuts" cut_cases (on amd_case);
+      cases ~id:fst "blocks a mask hides whole" hidden_cases (on amd_case);
+      prop "a call in bands keeps its bits" amd_banded (on law_amd_bands);
+      test "a long causal call holds nothing past the 64 MiB kept"
+        (on (fun b () -> test_band_bytes b ()));
+    ]
+
 let nv_laws (first : Support.declared) (nv : Support.declared) =
   group nv.label
     [
@@ -2955,10 +3042,21 @@ let () =
     (Windtrap.run "nx_kernel.attention"
        (List.map suite
           (Support.declare Support.cpu
-          :: declared [ Support.declared_cuda; Support.declared_metal ])
+          :: declared
+               [
+                 Support.declared_cuda;
+                 Support.declared_amd;
+                 Support.declared_metal;
+               ])
        @ List.map range_laws
            (Support.declare Support.cpu
-           :: declared [ Support.declared_cuda; Support.declared_metal ])
+           :: declared
+                [
+                  Support.declared_cuda;
+                  Support.declared_amd;
+                  Support.declared_metal;
+                ])
        @ List.map gpu_laws (declared [ Support.declared_cuda ])
        @ nv
+       @ List.map amd_laws (declared [ Support.declared_amd ])
        @ List.map metal_laws (declared [ Support.declared_metal ])))

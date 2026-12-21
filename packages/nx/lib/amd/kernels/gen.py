@@ -191,6 +191,7 @@ OBJECTS = [
         "lib/amd/kernels/src/contract.hip",
         "lib/amd/kernels/src/factor.hip",
         "lib/amd/kernels/src/spectral.hip",
+        "lib/amd/kernels/src/attention.hip",
     ], [
         "lib/amd/kernels/gen.py",
         "lib/amd/kernels/libc/math.h",
@@ -220,6 +221,7 @@ OBJECTS = [
         "lib/gpu/sp_bd.h",
         "lib/gpu/sp_eig.h",
         "lib/amd/kernels/src/spectral.hip",
+        "lib/amd/kernels/src/attention.hip",
     ]),
     ("test/amd/support/gfx12-generic.co", [
         "test/amd/support/harness.hip",

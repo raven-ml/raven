@@ -24,7 +24,7 @@
   NX_AMD_ZERO_KERNELS(X) NX_AMD_LOOP_KERNELS(X) NX_AMD_MOVES_KERNELS(X)        \
       NX_AMD_FFT_KERNELS(X) NX_AMD_SORT_KERNELS(X)                             \
           NX_AMD_CONTRACT_KERNELS(X) NX_AMD_FACTOR_KERNELS(X)                 \
-              NX_AMD_SPECTRAL_KERNELS(X)
+              NX_AMD_SPECTRAL_KERNELS(X) NX_AMD_ATTENTION_KERNELS(X)
 
 /* Shared constants */
 
@@ -1762,6 +1762,95 @@ enum {
   NX_SP_ST_NSW,
   NX_SP_ST_NREC,
   NX_SP_ST_WORDS,
+};
+
+/* Attention (attention.hip, whose header states how it runs)
+
+   An accumulator's group has two work-items a row of its tile. */
+
+#define NX_AMD_ATTENTION_KERNELS(X)                                           \
+  X(attention_f32, 2 * NX_ATT_ROWS_F32, NX_ATT_WORDS)                         \
+  X(attention_f64, 2 * NX_ATT_ROWS_F64, NX_ATT_WORDS)                         \
+  X(attention_scores_f32, 2 * NX_ATT_ROWS_F32, NX_ATT_WORDS)                  \
+  X(attention_scores_f64, 2 * NX_ATT_ROWS_F64, NX_ATT_WORDS)
+
+enum {
+  /* The keys of a block. */
+  NX_ATT_KEYS = 64,
+  /* The query rows of a tile and the columns of o of a group, by
+     accumulator. */
+  NX_ATT_ROWS_F32 = 64,
+  NX_ATT_ROWS_F64 = 32,
+  NX_ATT_COLS_F32 = 128,
+  NX_ATT_COLS_F64 = 64,
+};
+
+/* The arrays, each word [i] below NX_ATT_ARRAYS the address of array i's
+   first element, 0 where the call has none. SEEN and KEPT hold the program's
+   outputs 0 and 2, a byte a pair, not 0 where true, and X its output 1, or
+   the scores attention_scores stores: a row's pairs are contiguous, from a
+   multiple of NX_ATT_KEYS elements, up to one. */
+enum {
+  NX_ATT_Q,
+  NX_ATT_K,
+  NX_ATT_V,
+  NX_ATT_O,
+  NX_ATT_LSE,
+  NX_ATT_SEEN,
+  NX_ATT_KEPT,
+  NX_ATT_X,
+  NX_ATT_TABLE,
+  NX_ATT_LENGTHS,
+  NX_ATT_STARTS,
+  NX_ATT_ROWS,
+  NX_ATT_ARRAYS,
+};
+
+/* An array's strides past the lead axes, in elements: along k's and v's
+   pages, the heads (key heads for k and v), the rows or the keys (a page's
+   where paged), and the dimensions or columns. The table's are along its
+   rows, where ROWS picks one, and its pages, at PAGE and ROW. */
+enum {
+  NX_ATT_BY_PAGE,
+  NX_ATT_BY_HEAD,
+  NX_ATT_BY_ROW,
+  NX_ATT_BY_DIM,
+  NX_ATT_BY,
+};
+
+/* The words: the addresses, the launch's groups and units, then a unit's
+   indices, the last varying fastest: a lead index, a key head, a chunk of
+   HG of the G query heads that read it, a tile of TR of the TQ rows, and a
+   chunk of o's columns. PAGE is 0 for dense keys, and N the table's rows
+   where ROWS picks one. IN and OUT are q's and o's dtypes. The strides
+   follow, NX_ATT_BY for each array, then the RANK lead axes' records, a
+   stride for each array. */
+enum {
+  NX_ATT_GROUPS = NX_ATT_ARRAYS,
+  NX_ATT_UNITS,
+  NX_ATT_RANK,
+  NX_ATT_HK,
+  NX_ATT_CHUNKS,
+  NX_ATT_TILES,
+  NX_ATT_COLUMNS,
+  NX_ATT_G,
+  NX_ATT_HG,
+  NX_ATT_TR,
+  NX_ATT_TQ,
+  NX_ATT_TK,
+  NX_ATT_DK,
+  NX_ATT_DV,
+  NX_ATT_SCALE,
+  NX_ATT_IN,
+  NX_ATT_OUT,
+  NX_ATT_PAGE,
+  NX_ATT_PAGES,
+  NX_ATT_N,
+  NX_ATT_STRIDES,
+  NX_ATT_AXES = NX_ATT_STRIDES + NX_ATT_BY * NX_ATT_ARRAYS,
+  NX_ATT_AXIS = NX_AXIS_STRIDES + NX_ATT_ARRAYS,
+  /* The last three axes are the loop's heads, rows and keys. */
+  NX_ATT_WORDS = NX_ATT_AXES + NX_ATT_AXIS * (NX_MAX_RANK - 3),
 };
 
 #endif

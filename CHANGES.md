@@ -184,12 +184,12 @@ The changes most ported code meets:
 New:
 
 - GPU kernels, passed to `Nx.devices ~kernels`. `nx.amd`'s have run on a
-  gfx1201 alone, and its `attention` declines every call. `nx.metal`'s are
-  checked on the Apple7 and Apple8 families, have no float64 or complex128
-  arithmetic and read float32 and bfloat16 subnormals as zeros. A process's
-  first call of a family of Metal kernels waits while Metal compiles them, up
-  to about 0.3 seconds on an M1 Max. Where kernels decline a case, the operation
-  raises `Invalid_argument` naming the `Nx.place` onto a set that computes it.
+  gfx1201 alone. `nx.metal`'s are checked on the Apple7 and Apple8 families,
+  have no float64 or complex128 arithmetic and read float32 and bfloat16
+  subnormals as zeros. A process's first call of a family of Metal kernels waits
+  while Metal compiles them, up to about 0.3 seconds on an M1 Max. Where kernels
+  decline a case, the operation raises `Invalid_argument` naming the `Nx.place`
+  onto a set that computes it.
 - An array can be cut across a set's devices (`Nx.Placement.split ~axis`,
   `Nx.Placement.mesh`), and each device computes its window of a result.
 - An operation returns once its work is submitted. `Nx.sync`, a read and a
