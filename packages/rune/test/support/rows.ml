@@ -166,13 +166,21 @@ let tolerance (F dt) =
   else if Nx.Dtype.equal dt Nx.bfloat16 then 1e-2
   else 1e-6
 
-(* rune.mli's bound of a running sum, for each of the two sides, over a softmax,
-   whose terms are positive: their sum is the largest magnitude. Sums of floats
-   narrower than float32 accumulate in float32. *)
-let running c =
+(* The roundings a term of a float sum of [n] terms passes in blocks, as
+   Nx_kernel's bounds count them: [β(n)]. *)
+let beta n = (((5 * min n 256) + 3) / 4) + ((n + 127) / 128)
+
+(* Twice the bound of the sums a program reads, once a side, relative to the
+   largest magnitude: a sum of [t] terms, a row's or a column's, within
+   [γ(β(t)) Σ|x|] (rune.mli, Reductions), and Cumsum's running sum over a
+   softmax, whose positive terms sum to the largest magnitude, [γ(n - 1)]
+   more. Sums of floats narrower than float32 accumulate in float32. *)
+let summed c =
   let (F dt) = c.dtype in
   let u = if Nx.Dtype.equal dt Nx.float64 then 0x1p-53 else 0x1p-24 in
-  match c.program with Cumsum -> 2. *. float_of_int c.n *. u | _ -> 0.
+  let t = if c.program = Col_divide then c.rows else c.n in
+  let roundings = beta t + if c.program = Cumsum then c.n - 1 else 0 in
+  2. *. float_of_int roundings *. u
 
 let law (module S : Nx.Devices) c =
   let (F dt) = c.dtype in
@@ -185,7 +193,7 @@ let law (module S : Nx.Devices) c =
   let scale = List.fold_left (fun m v -> Float.max m (Float.abs v)) 0. finite in
   let tol =
     if c.program = Argmax then 0.
-    else (tolerance c.dtype +. running c) *. scale
+    else (tolerance c.dtype +. summed c) *. scale
   in
   let misses =
     List.filter_map
