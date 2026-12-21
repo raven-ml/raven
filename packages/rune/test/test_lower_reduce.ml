@@ -3001,9 +3001,10 @@ let q4_k_stack ~e ~n =
   match
     Rune_support.Quants.(weight Q4_K ~rows:(e * n) ~blocks:(q4_k_k / 256))
   with
-  | Nx_quant.Q4_K { blocks } ->
+  | Nx_quant.Blocks { format = Q4_K; blocks } ->
       let bytes = Nx.dim 1 blocks in
-      (Nx_quant.q4_k blocks, Nx_quant.q4_k (Nx.reshape [| e; n; bytes |] blocks))
+      ( Nx_quant.blocks Q4_K blocks,
+        Nx_quant.blocks Q4_K (Nx.reshape [| e; n; bytes |] blocks) )
   | _ -> assert false
 
 (* [routed w ids x init] is each row of [x] by the matrix of the stack [w] its

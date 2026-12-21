@@ -1601,10 +1601,10 @@ let mxfp4_weights ~copies lead n k =
   Array.init copies (fun _ ->
       Nx_quant.mxfp4 ~scales:(rows (k / 32) scales) (rows (k / 2) codes))
 
-(* [copies] weights of [n; k] made by [make] from GGUF blocks of [size]
-   bytes per [values] values, their rows alike: each float16 field at the
-   offsets [halves] 2^-7, every other byte of a fixed pattern. *)
-let gguf_weights ~copies make ~values ~size ~halves n k =
+(* [copies] weights of [n; k] made of GGUF blocks of [format], of [size] bytes
+   per [values] values, their rows alike: each float16 field at the offsets
+   [halves] 2^-7, every other byte of a fixed pattern. *)
+let gguf_weights ~copies format ~values ~size ~halves n k =
   let row = k / values * size in
   let bytes =
     Nx.init D.Uint8 [| n; row |] (fun i ->
@@ -1613,16 +1613,16 @@ let gguf_weights ~copies make ~values ~size ~halves n k =
         else if List.mem (j - 1) halves then 0x20
         else 37 * j mod 256)
   in
-  Array.init copies (fun _ -> make (on_host (Nx.copy bytes)))
+  Array.init copies (fun _ -> Nx_quant.blocks format (on_host (Nx.copy bytes)))
 
 let q8_0_weights ~copies =
-  gguf_weights ~copies Nx_quant.q8_0 ~values:32 ~size:34 ~halves:[ 0 ]
+  gguf_weights ~copies Q8_0 ~values:32 ~size:34 ~halves:[ 0 ]
 
 let q4_k_weights ~copies =
-  gguf_weights ~copies Nx_quant.q4_k ~values:256 ~size:144 ~halves:[ 0; 2 ]
+  gguf_weights ~copies Q4_K ~values:256 ~size:144 ~halves:[ 0; 2 ]
 
 let q6_k_weights ~copies =
-  gguf_weights ~copies Nx_quant.q6_k ~values:256 ~size:210 ~halves:[ 208 ]
+  gguf_weights ~copies Q6_K ~values:256 ~size:210 ~halves:[ 208 ]
 
 (* [copies] float weights of [n; k] stored at bfloat16: a fixed pattern near
    1. *)

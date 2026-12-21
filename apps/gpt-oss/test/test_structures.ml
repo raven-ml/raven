@@ -18,7 +18,7 @@ let f shape = Nx.zeros Nx.float32 shape
 let lin i o = { Linear.w = f [| o; i |]; b = Some (f [| o |]) }
 
 let quant_proj _ o =
-  let w = Nx_quant.q8_0 (Nx.zeros Nx.uint8 [| o; 34 |]) in
+  let w = Nx_quant.blocks Q8_0 (Nx.zeros Nx.uint8 [| o; 34 |]) in
   { Linear.w = Nx_quant.matrix Nx.float32 w; b = Some (f [| o |]) }
 
 let block ?(proj = lin) weight =
@@ -105,7 +105,7 @@ let test_block () =
   let cast = Nx.Ptree.cast (module Gpt_oss.Block) Nx.bfloat16 packed in
   let kept (l : _ Linear.t) =
     match Nx_quant.find l.w with
-    | Some (Q8_0 w) ->
+    | Some (Blocks ({ format = Q8_0; _ } as w)) ->
         Printf.sprintf "q8_0 blocks of %s, bias of %s"
           (Nx.Dtype.name (Nx.dtype w.blocks))
           (match l.b with

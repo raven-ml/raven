@@ -85,11 +85,11 @@ let weight format ~n ~blocks b : Nx.host Nx_quant.t =
       for i = 0 to count - 1 do
         b.(i * bytes) <- exponent b.(i * bytes)
       done;
-      Nx_quant.mxfp4_blocks (u8 [| n; blocks * bytes |] b)
-  | Q8_0 -> Nx_quant.q8_0 (u8 [| n; blocks * bytes |] b)
-  | Q4_K -> Nx_quant.q4_k (u8 [| n; blocks * bytes |] b)
-  | Q6_K -> Nx_quant.q6_k (u8 [| n; blocks * bytes |] b)
-  | Iq4_nl -> Nx_quant.iq4_nl (u8 [| n; blocks * bytes |] b)
+      Nx_quant.blocks Mxfp4_blocks (u8 [| n; blocks * bytes |] b)
+  | Q8_0 -> Nx_quant.blocks Q8_0 (u8 [| n; blocks * bytes |] b)
+  | Q4_K -> Nx_quant.blocks Q4_K (u8 [| n; blocks * bytes |] b)
+  | Q6_K -> Nx_quant.blocks Q6_K (u8 [| n; blocks * bytes |] b)
+  | Iq4_nl -> Nx_quant.blocks Iq4_nl (u8 [| n; blocks * bytes |] b)
 
 (* A weight of [n] outputs under its format's name. *)
 let weights ?(n = Gen.int_range 0 3) () =

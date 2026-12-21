@@ -612,12 +612,13 @@ let gguf_weight (type b) ?shape (dt : (float, b) Nx.dtype) name g :
         (shape_string s)
   | _ -> ());
   (* A block format's array is its bytes at uint8, its last axis in bytes. *)
-  let packed quant =
+  let packed format =
     if Array.length info.shape < 2 then
       fail "a %s array of shape %s, where a packed matrix has 2 axes or more"
         (gguf_type_name info.dtype)
         (shape_string info.shape);
-    Nx_quant.matrix dt (quant (Nx_io.Archive.tensor Nx.uint8 name entries))
+    Nx_quant.matrix dt
+      (Nx_quant.blocks format (Nx_io.Archive.tensor Nx.uint8 name entries))
   in
   (* A float array at another dtype is held as stored and read where it lies,
      where a cast would copy it. *)
@@ -644,11 +645,11 @@ let gguf_weight (type b) ?shape (dt : (float, b) Nx.dtype) name g :
         "an F64 array, which float32 does not hold exactly; cast it to %s with \
          Nx_io.Archive.float"
         (Nx.Dtype.name dt)
-  | Q8_0 -> packed Nx_quant.q8_0
-  | Q4_K -> packed Nx_quant.q4_k
-  | Q6_K -> packed Nx_quant.q6_k
-  | IQ4_NL -> packed Nx_quant.iq4_nl
-  | MXFP4 -> packed Nx_quant.mxfp4_blocks
+  | Q8_0 -> packed Q8_0
+  | Q4_K -> packed Q4_K
+  | Q6_K -> packed Q6_K
+  | IQ4_NL -> packed Iq4_nl
+  | MXFP4 -> packed Mxfp4_blocks
   | t ->
       fail "type %s, neither a float type nor a block format of Nx_quant"
         (gguf_type_name t)

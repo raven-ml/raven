@@ -1228,7 +1228,8 @@ let jit_rows () =
         and scale = host (Nx.full Nx.bfloat16 [| k |] 1.5) in
         let w =
           Nx_quant.place Nx.Host.on
-            (Nx_quant.q8_0 (Nx.full Nx.uint8 [| 4096; k / 32 * 34 |] 0x11))
+            (Nx_quant.blocks Q8_0
+               (Nx.full Nx.uint8 [| 4096; k / 32 * 34 |] 0x11))
         in
         let f =
           Rune.jit (pair_fn ()) (fun x scale ->
@@ -2496,7 +2497,7 @@ let decode_call matrix n k =
             let ws = copies (Nx.full Nx.uint8 [| n; row |] 0x11) (n * row) in
             rotate ws
               (Rune.jit (pair_fn ()) (fun w x ->
-                   Nx_quant.apply (Nx_quant.q8_0 w) x))
+                   Nx_quant.apply (Nx_quant.blocks Q8_0 w) x))
         | Bf16 ->
             let w =
               Nx.cast Nx.bfloat16
@@ -2537,7 +2538,7 @@ let shared_down_call () =
             (fun w x y r ->
               Nx.add
                 (Nx.sum ~axes:[ 0 ] (Nx.mul r y))
-                (Nx.mul_s (Nx_quant.apply (Nx_quant.q8_0 w) x) 0.5))
+                (Nx.mul_s (Nx_quant.apply (Nx_quant.blocks Q8_0 w) x) 0.5))
         in
         let next = ref 0 in
         fun () ->
@@ -3550,7 +3551,7 @@ let gpu_groups g =
               let k = 2880 in
               let w =
                 Nx_quant.place at
-                  (Nx_quant.q8_0
+                  (Nx_quant.blocks Q8_0
                      (Nx.full Nx.uint8 [| 4096; k / 32 * 34 |] 0x11))
               in
               let x =

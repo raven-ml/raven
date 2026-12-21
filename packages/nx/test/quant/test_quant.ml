@@ -60,11 +60,11 @@ let halves = function
 let format_of (w : _ Nx_quant.t) =
   match w with
   | Mxfp4 _ -> Mxfp4
-  | Mxfp4_blocks _ -> Mxfp4_blocks
-  | Q8_0 _ -> Q8_0
-  | Q4_K _ -> Q4_K
-  | Q6_K _ -> Q6_K
-  | Iq4_nl _ -> Iq4_nl
+  | Blocks { format = Mxfp4_blocks; _ } -> Mxfp4_blocks
+  | Blocks { format = Q8_0; _ } -> Q8_0
+  | Blocks { format = Q4_K; _ } -> Q4_K
+  | Blocks { format = Q6_K; _ } -> Q6_K
+  | Blocks { format = Iq4_nl; _ } -> Iq4_nl
   | Float _ -> fail "format_of: a float weight, of no block format"
 
 let u8 shape b = Nx.create Nx.uint8 shape b
@@ -75,11 +75,11 @@ let weight_of ?scales format shape b =
   let blocks = u8 shape b in
   match format with
   | Mxfp4 -> Nx_quant.mxfp4 ~scales:(Option.get scales) blocks
-  | Mxfp4_blocks -> Nx_quant.mxfp4_blocks blocks
-  | Q8_0 -> Nx_quant.q8_0 blocks
-  | Q4_K -> Nx_quant.q4_k blocks
-  | Q6_K -> Nx_quant.q6_k blocks
-  | Iq4_nl -> Nx_quant.iq4_nl blocks
+  | Mxfp4_blocks -> Nx_quant.blocks Mxfp4_blocks blocks
+  | Q8_0 -> Nx_quant.blocks Q8_0 blocks
+  | Q4_K -> Nx_quant.blocks Q4_K blocks
+  | Q6_K -> Nx_quant.blocks Q6_K blocks
+  | Iq4_nl -> Nx_quant.blocks Iq4_nl blocks
 
 (* The references *)
 
@@ -222,11 +222,12 @@ let values (w : _ Nx_quant.t) =
         (2 * Array.length c)
         (fun i ->
           mxfp4_value ((c.(i / 2) lsr (4 * (i mod 2))) land 15) s.(i / 32))
-  | Mxfp4_blocks { blocks } -> gguf_values mxfp4_block 17 blocks
-  | Q8_0 { blocks } -> gguf_values q8_0_block 34 blocks
-  | Q4_K { blocks } -> gguf_values q4_k_block 144 blocks
-  | Q6_K { blocks } -> gguf_values q6_k_block 210 blocks
-  | Iq4_nl { blocks } -> gguf_values iq4_nl_block 18 blocks
+  | Blocks { format = Mxfp4_blocks; blocks } ->
+      gguf_values mxfp4_block 17 blocks
+  | Blocks { format = Q8_0; blocks } -> gguf_values q8_0_block 34 blocks
+  | Blocks { format = Q4_K; blocks } -> gguf_values q4_k_block 144 blocks
+  | Blocks { format = Q6_K; blocks } -> gguf_values q6_k_block 210 blocks
+  | Blocks { format = Iq4_nl; blocks } -> gguf_values iq4_nl_block 18 blocks
   | Float { values } -> Nx.to_array (Nx.cast Nx.float64 values)
 
 (* A float dtype and the rounding of a float32 value to it. *)
@@ -311,12 +312,7 @@ let views =
 let parts (w : 'd Nx_quant.t) : 'd Nx.uint8_t list =
   match w with
   | Mxfp4 { codes; scales } -> [ codes; scales ]
-  | Mxfp4_blocks { blocks }
-  | Q8_0 { blocks }
-  | Q4_K { blocks }
-  | Q6_K { blocks }
-  | Iq4_nl { blocks } ->
-      [ blocks ]
+  | Blocks { blocks; _ } -> [ blocks ]
   | Float _ -> fail "parts: a float weight, of no bytes"
 
 let description = Nx.Ptree.v Nx_quant.walk
@@ -326,7 +322,7 @@ let pp_weight ppf (view, (w : _ Nx_quant.t)) =
   | Float { values } ->
       Format.fprintf ppf "@[<v>%a %a, %s@,%a@]" D.pp (Nx.dtype values) pp_shape
         (Nx_quant.shape w) view Nx.pp values
-  | Mxfp4 _ | Mxfp4_blocks _ | Q8_0 _ | Q4_K _ | Q6_K _ | Iq4_nl _ ->
+  | Mxfp4 _ | Blocks _ ->
       Format.fprintf ppf "@[<v>%a %a, %s" pp_format (format_of w) pp_shape
         (Nx_quant.shape w) view;
       List.iter (fun t -> Format.fprintf ppf "@,%a" Nx.pp t) (parts w);
@@ -410,7 +406,7 @@ let contiguous f lead n count =
           ~scales:(u8 (shape count) scales)
           (u8 (shape (count * 16)) (checkpoint_bytes codes))
       else
-        Nx_quant.mxfp4_blocks
+        Nx_quant.blocks Mxfp4_blocks
           (u8 (shape (count * 17)) (gguf_blocks codes scales))
   | f ->
       let+ b = gguf_bytes f (m * count) in
@@ -743,7 +739,7 @@ let equation_law w x =
 let cover_q4_k w =
   let b =
     match (w : _ Nx_quant.t) with
-    | Q4_K { blocks } -> Nx.to_array blocks
+    | Blocks { format = Q4_K; blocks } -> Nx.to_array blocks
     | _ -> [||]
   in
   let blocks =
@@ -1115,7 +1111,7 @@ let ggml =
 
 let blocks_of (w : _ Nx_quant.t) =
   match w with
-  | Q8_0 { blocks } ->
+  | Blocks { format = Q8_0; blocks } ->
       Array.map Int.of_float (Nx.to_array (Nx.cast Nx.float64 blocks))
   | _ -> fail "a weight of another format"
 
@@ -3156,11 +3152,9 @@ let placement_group =
             match w with
             | Mxfp4 { codes; scales } ->
                 Nx_quant.mxfp4 ~scales:(pad 1 scales) (pad 16 codes)
-            | Mxfp4_blocks { blocks } -> Nx_quant.mxfp4_blocks (pad 17 blocks)
-            | Q8_0 { blocks } -> Nx_quant.q8_0 (pad 34 blocks)
-            | Q4_K { blocks } -> Nx_quant.q4_k (pad 144 blocks)
-            | Q6_K { blocks } -> Nx_quant.q6_k (pad 210 blocks)
-            | Iq4_nl { blocks } -> Nx_quant.iq4_nl (pad 18 blocks)
+            | Blocks { format; blocks } ->
+                let bytes = block_bytes (format_of w) in
+                Nx_quant.blocks format (pad bytes blocks)
             | Float _ -> fail "a weight of a block format expected"
           in
           let x' = Nx.pad [| (0, 0); (0, bv) |] 0. x in
@@ -3256,7 +3250,7 @@ let formats_group =
               (u8 [| rows; groups * 16 |] (checkpoint_bytes codes))
           in
           let g =
-            Nx_quant.mxfp4_blocks
+            Nx_quant.blocks Mxfp4_blocks
               (u8 [| rows; groups * 17 |] (gguf_blocks codes scales))
           in
           equal (array int64)
@@ -3276,16 +3270,18 @@ let constructors =
             | Mxfp4 ->
                 let codes = part (k / 2) and scales = part (k / 32) in
                 ([ codes; scales ], fun () -> Nx_quant.mxfp4 ~scales codes)
-            | f -> (
+            | f ->
                 let blocks = part (k / block_values f * block_bytes f) in
                 ( [ blocks ],
                   fun () ->
-                    match f with
-                    | Mxfp4_blocks -> Nx_quant.mxfp4_blocks blocks
-                    | Q8_0 -> Nx_quant.q8_0 blocks
-                    | Q4_K -> Nx_quant.q4_k blocks
-                    | Iq4_nl -> Nx_quant.iq4_nl blocks
-                    | Q6_K | Mxfp4 -> Nx_quant.q6_k blocks ))
+                    Nx_quant.blocks
+                      (match f with
+                      | Mxfp4_blocks -> Mxfp4_blocks
+                      | Q8_0 -> Q8_0
+                      | Q4_K -> Q4_K
+                      | Iq4_nl -> Iq4_nl
+                      | Q6_K | Mxfp4 -> Q6_K)
+                      blocks )
           in
           let before = Rig.allocated Rig.host in
           let w = make () in
@@ -3298,7 +3294,9 @@ let constructors =
         (let mxfp4 scales codes () =
            ignore (Nx_quant.mxfp4 ~scales:(zeros scales) (zeros codes))
          in
-         let blocks f shape () = ignore (f (zeros shape)) in
+         let blocks format shape () =
+           ignore (Nx_quant.blocks format (zeros shape))
+         in
          [
            ( "mxfp4 codes of one axis",
              "Nx_quant.mxfp4: codes",
@@ -3313,29 +3311,29 @@ let constructors =
              "Nx_quant.mxfp4: scales",
              mxfp4 [| 4; 1 |] [| 2; 4; 16 |] );
            ( "q8_0 blocks of one axis",
-             "Nx_quant.q8_0: blocks",
-             blocks Nx_quant.q8_0 [| 34 |] );
+             "Nx_quant.blocks: blocks",
+             blocks Q8_0 [| 34 |] );
            ( "mxfp4_blocks blocks of one axis",
-             "Nx_quant.mxfp4_blocks: blocks",
-             blocks Nx_quant.mxfp4_blocks [| 17 |] );
+             "Nx_quant.blocks: blocks",
+             blocks Mxfp4_blocks [| 17 |] );
            ( "mxfp4_blocks a row of a part of a block",
-             "Nx_quant.mxfp4_blocks: blocks",
-             blocks Nx_quant.mxfp4_blocks [| 2; 18 |] );
+             "Nx_quant.blocks: blocks",
+             blocks Mxfp4_blocks [| 2; 18 |] );
            ( "q8_0 a row of a part of a block",
-             "Nx_quant.q8_0: blocks",
-             blocks Nx_quant.q8_0 [| 2; 68 + 32 |] );
+             "Nx_quant.blocks: blocks",
+             blocks Q8_0 [| 2; 68 + 32 |] );
            ( "q4_k a row of a part of a block",
-             "Nx_quant.q4_k: blocks",
-             blocks Nx_quant.q4_k [| 2; 145 |] );
+             "Nx_quant.blocks: blocks",
+             blocks Q4_K [| 2; 145 |] );
            ( "q6_k a row of Q4_K's blocks",
-             "Nx_quant.q6_k: blocks",
-             blocks Nx_quant.q6_k [| 2; 144 |] );
+             "Nx_quant.blocks: blocks",
+             blocks Q6_K [| 2; 144 |] );
            ( "iq4_nl blocks of one axis",
-             "Nx_quant.iq4_nl: blocks",
-             blocks Nx_quant.iq4_nl [| 18 |] );
+             "Nx_quant.blocks: blocks",
+             blocks Iq4_nl [| 18 |] );
            ( "iq4_nl a row of a part of a block",
-             "Nx_quant.iq4_nl: blocks",
-             blocks Nx_quant.iq4_nl [| 2; 36 + 16 |] );
+             "Nx_quant.blocks: blocks",
+             blocks Iq4_nl [| 2; 36 + 16 |] );
          ])
         (fun (_, sub, f) -> raises_match (Exn.invalid_arg ~sub) f);
     ]
@@ -3427,7 +3425,7 @@ let apply_group =
       test "a float64 input accumulates at float64" (fun () ->
           (* Every value of this weight is 1: each output sums the input. *)
           let w =
-            Nx_quant.q8_0
+            Nx_quant.blocks Q8_0
               (u8 [| 1; 34 |]
                  (Array.init 34 (fun i ->
                       match i with 0 -> 0x00 | 1 -> 0x3C | _ -> 1)))
@@ -3898,7 +3896,8 @@ let dotted w x =
 (* A matrix [w] of [n] outputs as a stack of [n] matrices of one output. *)
 let one_output (w : _ Nx_quant.t) : _ Nx_quant.t =
   match w with
-  | Q4_K { blocks } -> Nx_quant.q4_k (Nx.unsqueeze ~axes:[ 1 ] blocks)
+  | Blocks { format = Q4_K; blocks } ->
+      Nx_quant.blocks Q4_K (Nx.unsqueeze ~axes:[ 1 ] blocks)
   | _ -> invalid_arg "one_output: a Q4_K matrix"
 
 let q4_k_reads_law ((_, w, X { x; _ }), init) =

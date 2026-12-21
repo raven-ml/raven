@@ -158,9 +158,9 @@ let test_q8_0 () =
       match
         (Nx_quant.find qkv.w, Nx_quant.quantize_q8_0 (grouped i ".weight"))
       with
-      | Some (Q8_0 w), Q8_0 want ->
-          equal ~msg:(msg "blocks") (array int) (values want.blocks)
-            (values w.blocks);
+      | ( Some (Blocks { format = Q8_0; blocks }),
+          Blocks { format = Q8_0; blocks = want } ) ->
+          equal ~msg:(msg "blocks") (array int) (values want) (values blocks);
           equal ~msg:(msg "bias")
             (option (array float_exact))
             (Some (values (grouped i ".bias")))

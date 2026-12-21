@@ -2386,10 +2386,9 @@ let test_quantised format () =
     (bits (Nx.matmul c (Nx_quant.dequant f32 w)))
     (bits gx);
   let zero t = Array.for_all (( = ) 0) (Nx.to_array t) in
-  match gw with
-  | Nx_quant.Q8_0 { blocks }
-  | Nx_quant.Q6_K { blocks }
-  | Nx_quant.Q4_K { blocks } ->
+  match (w, gw) with
+  | Nx_quant.Blocks { format; _ }, Nx_quant.Blocks { format = f; blocks }
+    when f = format ->
       is_true ~msg:"in the weight" (zero blocks)
   | _ -> fail "the gradient is of another format"
 
@@ -2426,7 +2425,7 @@ let test_quantised_q4_k () =
         (Float.abs (gx.(i) -. e)))
     exact;
   match gw with
-  | Nx_quant.Q4_K { blocks } ->
+  | Nx_quant.Blocks { format = Q4_K; blocks } ->
       equal ~msg:"in the weight" (array int)
         (Array.make (Nx.numel blocks) 0)
         (Nx.to_array blocks)
@@ -2469,9 +2468,13 @@ let test_quantised_q4_k_routed () =
   let e = 16 and n = 6 and m = 4 in
   let w = Quants.weight Quants.Q4_K ~rows:(e * n) ~blocks:2 in
   let blocks =
-    match w with Nx_quant.Q4_K { blocks } -> blocks | _ -> assert false
+    match w with
+    | Nx_quant.Blocks { format = Q4_K; blocks } -> blocks
+    | _ -> assert false
   in
-  let stack = Nx_quant.q4_k (Nx.reshape [| e; n; Nx.dim 1 blocks |] blocks) in
+  let stack =
+    Nx_quant.blocks Q4_K (Nx.reshape [| e; n; Nx.dim 1 blocks |] blocks)
+  in
   let k = 2 * Quants.block_values Quants.Q4_K in
   let x = Nx.create Nx.float32 [| m; k |] (spread 0.3 (m * k)) in
   let ids = Nx.create Nx.int64 [| m |] [| 3L; 16L; 0L; 11L |] in

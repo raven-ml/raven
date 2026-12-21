@@ -357,11 +357,12 @@ let check (type b c) (stored : (float, b) Nx.dtype) (out : (float, c) Nx.dtype)
   let blocks =
     Nx.init Nx.uint8 [| n; width |] (fun i -> byte ((i.(0) * width) + i.(1)))
   in
-  let decoded = Nx_quant.dequant Nx.float32 (Nx_quant.iq4_nl blocks) in
+  let decoded = Nx_quant.dequant Nx.float32 (Nx_quant.blocks Iq4_nl blocks) in
   let values = Nx.to_array decoded in
   let shard (lo, hi) : (float, b, Nx.host) Nx.t =
     if t.packed then
-      Nx_quant.matrix stored (Nx_quant.iq4_nl (Nx.slice [ R (lo, hi) ] blocks))
+      Nx_quant.matrix stored
+        (Nx_quant.blocks Iq4_nl (Nx.slice [ R (lo, hi) ] blocks))
     else Nx.cast stored (Nx.slice [ R (lo, hi) ] decoded)
   in
   let bounds = (0 :: t.cuts) @ [ n ] in

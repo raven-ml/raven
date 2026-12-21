@@ -43,10 +43,10 @@ let weight format ~rows ~blocks =
   done;
   let u8 last a = Nx.create Nx.uint8 [| rows; last |] a in
   match format with
-  | Q8_0 -> Nx_quant.q8_0 (u8 (blocks * size) b)
-  | Q6_K -> Nx_quant.q6_k (u8 (blocks * size) b)
-  | Q4_K -> Nx_quant.q4_k (u8 (blocks * size) b)
-  | Mxfp4_blocks -> Nx_quant.mxfp4_blocks (u8 (blocks * size) b)
+  | Q8_0 -> Nx_quant.blocks Q8_0 (u8 (blocks * size) b)
+  | Q6_K -> Nx_quant.blocks Q6_K (u8 (blocks * size) b)
+  | Q4_K -> Nx_quant.blocks Q4_K (u8 (blocks * size) b)
+  | Mxfp4_blocks -> Nx_quant.blocks Mxfp4_blocks (u8 (blocks * size) b)
   | Mxfp4 ->
       let scales = Array.init count (fun j -> 118 + (j mod 19)) in
       Nx_quant.mxfp4 ~scales:(u8 blocks scales) (u8 (blocks * size) b)

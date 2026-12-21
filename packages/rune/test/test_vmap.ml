@@ -515,12 +515,9 @@ let stacked format lanes =
   let split t = Nx.reshape [| lanes; 6; Nx.dim 1 t |] t in
   let lane l t = Nx.get [ l ] (split t) in
   match w with
-  | Nx_quant.Q8_0 { blocks } ->
-      (Nx_quant.q8_0 (split blocks), fun l -> Nx_quant.q8_0 (lane l blocks))
-  | Nx_quant.Q6_K { blocks } ->
-      (Nx_quant.q6_k (split blocks), fun l -> Nx_quant.q6_k (lane l blocks))
-  | Nx_quant.Q4_K { blocks } ->
-      (Nx_quant.q4_k (split blocks), fun l -> Nx_quant.q4_k (lane l blocks))
+  | Nx_quant.Blocks { format; blocks } ->
+      ( Nx_quant.blocks format (split blocks),
+        fun l -> Nx_quant.blocks format (lane l blocks) )
   | Nx_quant.Mxfp4 { codes; scales } ->
       ( Nx_quant.mxfp4 ~scales:(split scales) (split codes),
         fun l -> Nx_quant.mxfp4 ~scales:(lane l scales) (lane l codes) )

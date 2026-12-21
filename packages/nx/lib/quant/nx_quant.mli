@@ -17,10 +17,10 @@
     computes there.
 
     A GGUF file's block formats are read from the [uint8] tensors a GGUF reader
-    gives, after matching on the tensor's stored type: [q8_0 t] for a [Q8_0]
-    tensor [t], [mxfp4_blocks t] for an [MXFP4] one, whose shape is the weight's
-    with its last axis in bytes. Its float arrays are read at their stored
-    dtype, [float t] for a [BF16] tensor [t].
+    gives, after matching on the tensor's stored type: [blocks Q8_0 t] for a
+    [Q8_0] tensor [t], whose shape is the weight's with its last axis in bytes.
+    Its float arrays are read at their stored dtype, [float t] for a [BF16]
+    tensor [t].
 
     Parts may lie at any placement of their set: {!section-placement} says where
     each function then computes.
@@ -40,16 +40,43 @@
 
 (** {1:weights Weights} *)
 
+(** The type for GGUF's block formats. A format stores each block of [k]'s
+    values as one run of bytes, in the layout of ggml's [block_mxfp4],
+    [block_q8_0], [block_q4_K], [block_q6_K] and [block_iq4_nl] (ggml-common.h),
+    its float16 fields little-endian. *)
+type format =
+  | Mxfp4_blocks
+      (** MXFP4: per 32 values, 17 bytes, the scale byte then 16 bytes, byte [j]
+          holding the code of value [j] in its low nibble and of value [j + 16]
+          in its high one. *)
+  | Q8_0
+      (** Q8_0: per 32 values, 34 bytes, a float16 scale [d] then 32 int8
+          quants. A value is [d * q] for its quant [q]. *)
+  | Q4_K
+      (** Q4_K: per 256 values, 144 bytes, float16 [d] and [dmin], 12 bytes
+          packing a 6-bit scale and a 6-bit min for each of 8 sub-blocks of 32
+          values, and 128 bytes of 4-bit quants. A value is
+          [d * sc * q - dmin * m] for its quant [q] and its sub-block's scale
+          [sc] and min [m]. *)
+  | Q6_K
+      (** Q6_K: per 256 values, 210 bytes, 128 of the quants' low 4 bits, 64 of
+          their high 2 bits, an int8 scale for each of 16 sub-blocks of 16
+          values, and a float16 [d]. A value is [d * sc * (q - 32)] for its
+          6-bit quant [q] and its sub-block's scale [sc]. *)
+  | Iq4_nl
+      (** IQ4_NL: per 32 values, 18 bytes, a float16 scale [d] then 16 bytes,
+          byte [j] holding the code of value [j] in its low nibble and of value
+          [j + 16] in its high one. A value is [d * v.(c)] for its 4-bit code
+          [c] and [v] the format's 16 values, -127, -104, -83, -65, -49, -35,
+          -22, -10, 1, 13, 25, 38, 53, 69, 89 and 113. *)
+
 (** The type for weights on the set ['d]. Match on a weight to read its parts;
     only the constructors, {!quantize_q8_0} and {!walk} build one.
 
     MXFP4 (OCP Microscaling Formats, 2023) decodes a value as its e2m1 code, a
     sign bit over a magnitude among 0, 0.5, 1, 1.5, 2, 3, 4 and 6, times
     [2 ^ (s - 127)] for its group's e8m0 scale byte [s] of 32 values; the scale
-    byte [255] makes its whole group NaN. A GGUF format stores each block of
-    [k]'s values as one run of bytes, in the layout of ggml's [block_mxfp4],
-    [block_q8_0], [block_q4_K], [block_q6_K] and [block_iq4_nl] (ggml-common.h),
-    its float16 fields little-endian. In every block format a block of zero
+    byte [255] makes its whole group NaN. In every block format a block of zero
     bytes decodes to zeros, [-0.] in Q6_K and IQ4_NL. *)
 type +'d t = private
   | Mxfp4 of {
@@ -59,50 +86,20 @@ type +'d t = private
               checkpoints store them. *)
       scales : 'd Nx.uint8_t;  (** [[| …; n; k / 32 |]]: one per 32 values. *)
     }  (** MXFP4 with its scales apart. *)
-  | Mxfp4_blocks of {
+  | Blocks of {
+      format : format;
       blocks : 'd Nx.uint8_t;
-          (** [[| …; n; k / 32 * 17 |]]: per 32 values, the scale byte, then 16
-              bytes, byte [j] holding value [j] in its low nibble and value
-              [j + 16] in its high one. *)
-    }  (** MXFP4 in GGUF's blocks. *)
-  | Q8_0 of {
-      blocks : 'd Nx.uint8_t;
-          (** [[| …; n; k / 32 * 34 |]]: per 32 values, a float16 scale [d] then
-              32 int8 quants. *)
-    }  (** Q8_0 (GGUF). A value is [d * q] for its quant [q]. *)
-  | Q4_K of {
-      blocks : 'd Nx.uint8_t;
-          (** [[| …; n; k / 256 * 144 |]]: per 256 values, float16 [d] and
-              [dmin], 12 bytes packing a 6-bit scale and a 6-bit min for each of
-              8 sub-blocks of 32 values, and 128 bytes of 4-bit quants. *)
-    }
-      (** Q4_K (GGUF). A value is [d * sc * q - dmin * m] for its quant [q] and
-          its sub-block's scale [sc] and min [m]. *)
-  | Q6_K of {
-      blocks : 'd Nx.uint8_t;
-          (** [[| …; n; k / 256 * 210 |]]: per 256 values, 128 bytes of the
-              quants' low 4 bits, 64 of their high 2 bits, an int8 scale for
-              each of 16 sub-blocks of 16 values, and a float16 [d]. *)
-    }
-      (** Q6_K (GGUF). A value is [d * sc * (q - 32)] for its 6-bit quant [q]
-          and its sub-block's scale [sc]. *)
-  | Iq4_nl of {
-      blocks : 'd Nx.uint8_t;
-          (** [[| …; n; k / 32 * 18 |]]: per 32 values, a float16 scale [d] then
-              16 bytes, byte [j] holding the code of value [j] in its low nibble
-              and of value [j + 16] in its high one. *)
-    }
-      (** IQ4_NL (GGUF). A value is [d * v.(c)] for its 4-bit code [c] and [v]
-          the format's 16 values, -127, -104, -83, -65, -49, -35, -22, -10, 1,
-          13, 25, 38, 53, 69, 89 and 113. *)
+          (** [[| …; n; k / values * bytes |]], [values] and [bytes] those of
+              [format]'s block. *)
+    }  (** Blocks of a GGUF format. *)
   | Float : {
       values : (float, 'b, 'd) Nx.t;
           (** [[| …; n; k |]], of a dtype float32 holds exactly. *)
     }
       -> 'd t
       (** Floats of [values]' dtype, as GGUF's [F32], [F16] and [BF16] arrays
-          store them: a block format whose block is one value and no scale. A
-          value is its element. *)
+          store them: a block is one value, with no scale. A value is its
+          element. *)
 
 val mxfp4 : scales:'d Nx.uint8_t -> 'd Nx.uint8_t -> 'd t
 (** [mxfp4 ~scales codes] is the MXFP4 weight of [codes], two per byte, and
@@ -112,39 +109,16 @@ val mxfp4 : scales:'d Nx.uint8_t -> 'd Nx.uint8_t -> 'd t
     [[| …; n; k / 2 |]] with [k] a multiple of 32, or [scales] does not have
     shape [[| …; n; k / 32 |]]. *)
 
-val mxfp4_blocks : 'd Nx.uint8_t -> 'd t
-(** [mxfp4_blocks blocks] is the MXFP4 weight stored as GGUF's [blocks].
+val blocks : format -> 'd Nx.uint8_t -> 'd t
+(** [blocks format b] is the weight whose [format]'s blocks are the bytes [b]:
+    [Blocks { format; blocks = b }].
 
-    Its values are the format's, {!type-t}'s: the scale byte [255] makes its
-    group NaN where ggml reads it as [2 ^ 128], and the code of sign 1 and
-    magnitude 0 is [-0.] where ggml gives [0.].
+    An [Mxfp4_blocks] weight's values are the format's, {!type-t}'s: the scale
+    byte [255] makes its group NaN where ggml reads it as [2 ^ 128], and the
+    code of sign 1 and magnitude 0 is [-0.] where ggml gives [0.].
 
-    Raises [Invalid_argument] if [blocks] does not have shape
-    [[| …; n; k / 32 * 17 |]]. *)
-
-val q8_0 : 'd Nx.uint8_t -> 'd t
-(** [q8_0 blocks] is the Q8_0 weight stored as [blocks].
-
-    Raises [Invalid_argument] if [blocks] does not have shape
-    [[| …; n; k / 32 * 34 |]]. *)
-
-val q4_k : 'd Nx.uint8_t -> 'd t
-(** [q4_k blocks] is the Q4_K weight stored as [blocks].
-
-    Raises [Invalid_argument] if [blocks] does not have shape
-    [[| …; n; k / 256 * 144 |]]. *)
-
-val q6_k : 'd Nx.uint8_t -> 'd t
-(** [q6_k blocks] is the Q6_K weight stored as [blocks].
-
-    Raises [Invalid_argument] if [blocks] does not have shape
-    [[| …; n; k / 256 * 210 |]]. *)
-
-val iq4_nl : 'd Nx.uint8_t -> 'd t
-(** [iq4_nl blocks] is the IQ4_NL weight stored as [blocks].
-
-    Raises [Invalid_argument] if [blocks] does not have shape
-    [[| …; n; k / 32 * 18 |]]. *)
+    Raises [Invalid_argument] if [b] does not have at least 2 axes, the last of
+    whole blocks. *)
 
 val float : (float, 'b, 'd) Nx.t -> 'd t
 (** [float x] is the weight whose values are [x]'s elements, stored at [x]'s

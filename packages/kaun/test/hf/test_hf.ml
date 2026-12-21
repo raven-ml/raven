@@ -1267,27 +1267,30 @@ let reads_float_type (Float_type (name, tag, stored), Asked dt) =
     | Some _ -> fail "a packed matrix of a float array"
 
 (* The block formats nx.quant holds: name, tag, values and bytes a block, and
-   Nx_quant's constructor. *)
-let formats =
+   nx.quant's case. *)
+let formats : (string * int * int * int * Nx_quant.format) list =
   [
-    ("Q8_0", 8, 32, 34, Nx_quant.q8_0);
-    ("Q4_K", 12, 256, 144, Nx_quant.q4_k);
-    ("Q6_K", 14, 256, 210, Nx_quant.q6_k);
-    ("IQ4_NL", 20, 32, 18, Nx_quant.iq4_nl);
-    ("MXFP4", 39, 32, 17, Nx_quant.mxfp4_blocks);
+    ("Q8_0", 8, 32, 34, Q8_0);
+    ("Q4_K", 12, 256, 144, Q4_K);
+    ("Q6_K", 14, 256, 210, Q6_K);
+    ("IQ4_NL", 20, 32, 18, Iq4_nl);
+    ("MXFP4", 39, 32, 17, Mxfp4_blocks);
   ]
 
-let case : Nx.host Nx_quant.t -> string * Nx.host Nx.uint8_t = function
-  | Q8_0 { blocks } -> ("Q8_0", blocks)
-  | Q4_K { blocks } -> ("Q4_K", blocks)
-  | Q6_K { blocks } -> ("Q6_K", blocks)
-  | Iq4_nl { blocks } -> ("IQ4_NL", blocks)
-  | Mxfp4_blocks { blocks } -> ("MXFP4", blocks)
-  | Mxfp4 _ -> ("MXFP4 with its scales apart", Nx.zeros Nx.uint8 [| 0 |])
-  | Float _ -> ("a float weight", Nx.zeros Nx.uint8 [| 0 |])
+let name_of : Nx_quant.format -> string = function
+  | Q8_0 -> "Q8_0"
+  | Q4_K -> "Q4_K"
+  | Q6_K -> "Q6_K"
+  | Iq4_nl -> "IQ4_NL"
+  | Mxfp4_blocks -> "MXFP4"
+
+(* The format's name and the bytes of a weight of blocks. *)
+let blocks_of : Nx.host Nx_quant.t -> string * Nx.host Nx.uint8_t = function
+  | Blocks { format; blocks } -> (name_of format, blocks)
+  | Mxfp4 _ | Float _ -> fail "a weight of no GGUF block format"
 
 (* Any bytes are blocks: scales that are infinite or NaN included. *)
-let reads_format ((format, tag, values, block, quant), Asked dt) =
+let reads_format ((name, tag, values, block, format), Asked dt) =
   let n = 3 and b = 2 in
   let st = Random.State.make [| tag |] in
   let data =
@@ -1297,15 +1300,16 @@ let reads_format ((format, tag, values, block, quant), Asked dt) =
   let m = Hf.gguf_weight dt "w" g in
   equal ~msg:"shape" (array int) [| n; b * values |] (Nx.shape m);
   equal ~msg:"dtype" string (Nx.Dtype.name dt) (Nx.Dtype.name (Nx.dtype m));
-  let case, blocks =
-    case (require_some ~msg:"a packed matrix" (Nx_quant.find m))
+  let held, blocks =
+    blocks_of (require_some ~msg:"a packed matrix" (Nx_quant.find m))
   in
-  equal ~msg:"case" string format case;
+  equal ~msg:"format" string name held;
   equal ~msg:"blocks' shape" (array int) [| n; b * block |] (Nx.shape blocks);
   equal ~msg:"blocks" (array int) (bits (uint8_of data)) (bits blocks);
   let rows = Nx.create Nx.int64 [| n |] (Array.init n Int64.of_int) in
   let expected =
-    Nx_quant.dequant dt (quant (Nx.reshape [| n; b * block |] (uint8_of data)))
+    Nx_quant.dequant dt
+      (Nx_quant.blocks format (Nx.reshape [| n; b * block |] (uint8_of data)))
   in
   equal ~msg:"its rows read" (array int) (bits expected)
     (bits (Nx.take ~axis:0 rows m))
@@ -1323,7 +1327,7 @@ let reversed_dims () =
   equal ~msg:"its element [1; 0]" float_exact 3. (Nx.item [ 1; 0 ] f);
   let q = Hf.gguf_weight Nx.float32 "q" g in
   equal ~msg:"a Q8_0 matrix's shape" (array int) [| 3; 64 |] (Nx.shape q);
-  let _, blocks = case (require_some (Nx_quant.find q)) in
+  let _, blocks = blocks_of (require_some (Nx_quant.find q)) in
   equal ~msg:"its blocks' shape" (array int) [| 3; 68 |] (Nx.shape blocks)
 
 (* Types no weight holds: name, tag, values and bytes a block. *)

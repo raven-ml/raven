@@ -774,7 +774,9 @@ let quant_vector set ~q6 ~whole =
       done)
     (if q6 then [ 208 ] else [ 0; 2 ]);
   let bytes = Nx.create Nx.uint8 [| rows; size |] b in
-  let w = if q6 then Nx_quant.q6_k bytes else Nx_quant.q4_k bytes in
+  let w =
+    if q6 then Nx_quant.blocks Q6_K bytes else Nx_quant.blocks Q4_K bytes
+  in
   let wp = Nx_quant.place (at set (if whole then On else Split 0)) w in
   let x = value ~seed:3 [| 256 |] in
   let xp = Nx.place (at set On) x in
@@ -804,7 +806,7 @@ let quant_routed set ~few ~whole =
         b.((j * size) + o + 1) <- (0x18 + j) lor (j mod 2 * 0x80)
       done)
     [ 0; 2 ];
-  let w = Nx_quant.q4_k (Nx.create Nx.uint8 [| e; n; size |] b) in
+  let w = Nx_quant.blocks Q4_K (Nx.create Nx.uint8 [| e; n; size |] b) in
   let wp = Nx_quant.place (at set (if whole then On else Split 0)) w in
   let id =
     if few then [| 2L; -1L; 0L |] else [| 2L; 0L; 4L; 2L; 1L; 3L; 2L |]

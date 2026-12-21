@@ -3126,11 +3126,13 @@ let q4_k_one_row () =
   let e = 16 and n = 64 in
   let blocks =
     match Quants.weight Quants.Q4_K ~rows:(e * n) ~blocks:2 with
-    | Nx_quant.Q4_K { blocks } -> blocks
+    | Nx_quant.Blocks { format = Q4_K; blocks } -> blocks
     | _ -> assert false
   in
-  let dense = Nx_quant.q4_k blocks in
-  let stack = Nx_quant.q4_k (Nx.reshape [| e; n; Nx.dim 1 blocks |] blocks) in
+  let dense = Nx_quant.blocks Q4_K blocks in
+  let stack =
+    Nx_quant.blocks Q4_K (Nx.reshape [| e; n; Nx.dim 1 blocks |] blocks)
+  in
   let x = Nx.cast Nx.bfloat16 (value ~seed:7 [| 4; 512 |]) in
   let id = [| 3L; 16L; 0L; 11L |] in
   let ids = Nx.create Nx.int64 [| 4 |] id in
@@ -3168,7 +3170,7 @@ let q4_k_one_row () =
             (bits (row i y))
         else
           let matrix =
-            Nx_quant.q4_k
+            Nx_quant.blocks Q4_K
               (Nx.slice
                  [ Nx.I (Int64.to_int g) ]
                  (Nx.reshape [| e; n; Nx.dim 1 blocks |] blocks))
@@ -3275,7 +3277,7 @@ let stream_stack st c =
           let o = i mod size in
           if o < 4 then bytes.(i) <- half_d.(o mod 2))
         bytes;
-      Nx_quant.q4_k (Nx.create Nx.uint8 [| g; n; k / 256 * size |] bytes)
+      Nx_quant.blocks Q4_K (Nx.create Nx.uint8 [| g; n; k / 256 * size |] bytes)
   | Quants.Mxfp4 ->
       let codes =
         Nx.create Nx.uint8
@@ -3370,7 +3372,8 @@ let routed_stack_memory () =
   let f =
     Rune.jit
       Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns tensor)
-      (fun blocks ids x -> Nx_quant.apply_experts ~ids (Nx_quant.q4_k blocks) x)
+      (fun blocks ids x ->
+        Nx_quant.apply_experts ~ids (Nx_quant.blocks Q4_K blocks) x)
   in
   let blocks = Nx.place S.on blocks
   and ids = Nx.place S.on ids
@@ -3532,8 +3535,7 @@ let q8_0_blocks rows blocks scale =
         else if i mod q8_0_block = 1 then snd scale
         else (i mod 200) + 1)
   in
-  Nx_quant.q8_0
-    (Nx.create Nx.uint8 [| rows; blocks * q8_0_block |] b)
+  Nx_quant.blocks Q8_0 (Nx.create Nx.uint8 [| rows; blocks * q8_0_block |] b)
 
 let q8_0_special =
   let unit_scale = (0x00, 0x3c) in
@@ -3564,7 +3566,7 @@ let q8_0_special =
               | _ -> ((((i * 7) + (blk * 3)) mod 9) - 4) land 0xff)
         in
         let w =
-          Nx_quant.q8_0
+          Nx_quant.blocks Q8_0
             (Nx.create Nx.uint8 [| rows; blocks * q8_0_block |] bytes)
         in
         let k = 32 * blocks in
@@ -3619,7 +3621,8 @@ let q8_0_rows_core rows =
         | _ -> ((((i * 7) + (blk * 3)) mod 9) - 4) land 0xff)
   in
   let w =
-    Nx_quant.q8_0 (Nx.create Nx.uint8 [| outputs; blocks * q8_0_block |] bytes)
+    Nx_quant.blocks Q8_0
+      (Nx.create Nx.uint8 [| outputs; blocks * q8_0_block |] bytes)
   in
   let x =
     Nx.cast Nx.bfloat16

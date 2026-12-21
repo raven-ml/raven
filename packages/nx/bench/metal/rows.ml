@@ -1951,7 +1951,7 @@ let quant_q6_k ~slow ~n ~k =
     let on_set (type d) (v : d Nx.Devices.t) dev =
       let b = A.create dev D.Uint8 (Iarray.of_list [ n; k / per * block ]) in
       Rig.Buffer.blit_from_string blocks_s 0 (A.buffer b) 0 packed;
-      Nx_quant.q6_k (Nx.Repr.of_array v b)
+      Nx_quant.blocks Q6_K (Nx.Repr.of_array v b)
     in
     let w = on_set M.v g in
     let (A.Any x0) = fresh g ~seed:1 (D.Any D.Float16) [| 1; k |] in

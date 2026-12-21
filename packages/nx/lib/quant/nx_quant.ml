@@ -3,13 +3,11 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
+type format = Mxfp4_blocks | Q8_0 | Q4_K | Q6_K | Iq4_nl
+
 type +'d t =
   | Mxfp4 of { codes : 'd Nx.uint8_t; scales : 'd Nx.uint8_t }
-  | Mxfp4_blocks of { blocks : 'd Nx.uint8_t }
-  | Q8_0 of { blocks : 'd Nx.uint8_t }
-  | Q4_K of { blocks : 'd Nx.uint8_t }
-  | Q6_K of { blocks : 'd Nx.uint8_t }
-  | Iq4_nl of { blocks : 'd Nx.uint8_t }
+  | Blocks of { format : format; blocks : 'd Nx.uint8_t }
   | Float : { values : (float, 'b, 'd) Nx.t } -> 'd t
 
 let strf = Printf.sprintf
@@ -51,11 +49,33 @@ let iq4_nl_bytes = half_bytes + (qk4_nl / 2)
 let kvalues_iq4nl =
   [| -127; -104; -83; -65; -49; -35; -22; -10; 1; 13; 25; 38; 53; 69; 89; 113 |]
 
+(* The values and the bytes of a block of [format]. *)
+let block_values = function
+  | Mxfp4_blocks -> mxfp4_group
+  | Q8_0 -> qk8_0
+  | Q4_K | Q6_K -> qk_k
+  | Iq4_nl -> qk4_nl
+
+let block_bytes = function
+  | Mxfp4_blocks -> mxfp4_block_bytes
+  | Q8_0 -> q8_0_bytes
+  | Q4_K -> q4_k_bytes
+  | Q6_K -> q6_k_bytes
+  | Iq4_nl -> iq4_nl_bytes
+
+let format_name = function
+  | Mxfp4_blocks -> "MXFP4"
+  | Q8_0 -> "Q8_0"
+  | Q4_K -> "Q4_K"
+  | Q6_K -> "Q6_K"
+  | Iq4_nl -> "IQ4_NL"
+
 (* Construction. Checks read shapes, never bytes. *)
 
-(* [check_blocks fn format bytes blocks] checks that [blocks] is rows of whole
-   blocks of [bytes] bytes. *)
-let check_blocks fn format bytes blocks =
+(* [check_blocks fn format blocks] checks that [blocks] is rows of whole blocks
+   of [format]. *)
+let check_blocks fn format blocks =
+  let bytes = block_bytes format and format = format_name format in
   let s = Nx.shape blocks in
   let r = Array.length s in
   if r < 2 || s.(r - 1) mod bytes <> 0 then
@@ -87,25 +107,9 @@ let mxfp4 ~scales codes =
   check_mxfp4 "Nx_quant.mxfp4" codes scales;
   Mxfp4 { codes; scales }
 
-let mxfp4_blocks blocks =
-  check_blocks "Nx_quant.mxfp4_blocks" "MXFP4" mxfp4_block_bytes blocks;
-  Mxfp4_blocks { blocks }
-
-let q8_0 blocks =
-  check_blocks "Nx_quant.q8_0" "Q8_0" q8_0_bytes blocks;
-  Q8_0 { blocks }
-
-let q4_k blocks =
-  check_blocks "Nx_quant.q4_k" "Q4_K" q4_k_bytes blocks;
-  Q4_K { blocks }
-
-let q6_k blocks =
-  check_blocks "Nx_quant.q6_k" "Q6_K" q6_k_bytes blocks;
-  Q6_K { blocks }
-
-let iq4_nl blocks =
-  check_blocks "Nx_quant.iq4_nl" "IQ4_NL" iq4_nl_bytes blocks;
-  Iq4_nl { blocks }
+let blocks format blocks =
+  check_blocks "Nx_quant.blocks" format blocks;
+  Blocks { format; blocks }
 
 (* A float weight's values are float32 values, as every format's are, so that a
    product sums them exactly at float32 and a decoding is a cast. *)
@@ -138,12 +142,8 @@ let shape w =
   in
   match w with
   | Mxfp4 { scales; _ } -> counted scales ~per:1 ~values:mxfp4_group
-  | Mxfp4_blocks { blocks } ->
-      counted blocks ~per:mxfp4_block_bytes ~values:mxfp4_group
-  | Q8_0 { blocks } -> counted blocks ~per:q8_0_bytes ~values:qk8_0
-  | Q4_K { blocks } -> counted blocks ~per:q4_k_bytes ~values:qk_k
-  | Q6_K { blocks } -> counted blocks ~per:q6_k_bytes ~values:qk_k
-  | Iq4_nl { blocks } -> counted blocks ~per:iq4_nl_bytes ~values:qk4_nl
+  | Blocks { format; blocks } ->
+      counted blocks ~per:(block_bytes format) ~values:(block_values format)
   | Float { values } -> counted values ~per:1 ~values:1
 
 (* Regrouping. Regroupings state the axes they keep ({!Nx.flatten},
@@ -467,11 +467,11 @@ let iq4_nl_values blocks =
 (* [values w] is the weight [w] at float32. *)
 let values = function
   | Mxfp4 { codes; scales } -> mxfp4_values codes scales
-  | Mxfp4_blocks { blocks } -> mxfp4_blocks_values blocks
-  | Q8_0 { blocks } -> q8_0_values blocks
-  | Q4_K { blocks } -> q4_k_values blocks
-  | Q6_K { blocks } -> q6_k_values blocks
-  | Iq4_nl { blocks } -> iq4_nl_values blocks
+  | Blocks { format = Mxfp4_blocks; blocks } -> mxfp4_blocks_values blocks
+  | Blocks { format = Q8_0; blocks } -> q8_0_values blocks
+  | Blocks { format = Q4_K; blocks } -> q4_k_values blocks
+  | Blocks { format = Q6_K; blocks } -> q6_k_values blocks
+  | Blocks { format = Iq4_nl; blocks } -> iq4_nl_values blocks
   | Float { values } -> Nx.cast Nx.float32 values
 
 (* Composites *)
@@ -479,12 +479,7 @@ let values = function
 (* The parts of [w], its arguments. *)
 let parts = function
   | Mxfp4 { codes; scales } -> [ Nx.P codes; P scales ]
-  | Mxfp4_blocks { blocks }
-  | Q8_0 { blocks }
-  | Q4_K { blocks }
-  | Q6_K { blocks }
-  | Iq4_nl { blocks } ->
-      [ P blocks ]
+  | Blocks { blocks; _ } -> [ P blocks ]
   | Float { values } -> [ P values ]
 
 (* [f ()], the body of [by] over the weight [w], whose parts are named [w]
@@ -580,7 +575,7 @@ let stored ~wide ws w =
           scales = Some (Exponent scales);
           blocks = [ k / mxfp4_group ];
         }
-  | Q8_0 { blocks } ->
+  | Blocks { format = Q8_0; blocks } ->
       let b = split ~bytes:q8_0_bytes blocks and nb = k / qk8_0 in
       let elements = Nx.bitcast Nx.int8 (bytes b half_bytes q8_0_bytes) in
       let d = Nx.bitcast Nx.float16 (bytes b 0 half_bytes) in
@@ -591,7 +586,7 @@ let stored ~wide ws w =
           scales = Some (Value d);
           blocks = [ nb; 1 ];
         }
-  | Q6_K { blocks } ->
+  | Blocks { format = Q6_K; blocks } ->
       let b = split ~bytes:q6_k_bytes blocks in
       let g = groups b in
       let q, d = q6_k_parts b in
@@ -602,7 +597,7 @@ let stored ~wide ws w =
           scales = Some (Value (rows g d));
           blocks = [ k / q6_k_sub ];
         }
-  | Q4_K { blocks } when not wide ->
+  | Blocks { format = Q4_K; blocks } when not wide ->
       (* Its values over the axes of its quants: [k] as blocks, pairs of
          sub-blocks, the two of a pair and their values. A compiler that fuses a
          value's arithmetic into the sum then reads the quants where they lie.
@@ -613,7 +608,7 @@ let stored ~wide ws w =
       Stored { elements; inner; scales = None; blocks = [] }
   | Float { values } ->
       Stored { elements = values; inner = [ k ]; scales = None; blocks = [] }
-  | Mxfp4 _ | Mxfp4_blocks _ | Q4_K _ | Iq4_nl _ ->
+  | Mxfp4 _ | Blocks { format = Mxfp4_blocks | Q4_K | Iq4_nl; _ } ->
       Stored { elements = values w; inner = [ k ]; scales = None; blocks = [] }
 
 (* The position of the axis [a] among the axes [ax]. *)
@@ -812,12 +807,12 @@ let computes_now created = Option.is_none (Nx.Prim.owner created)
    now, the decoded form ties with it on nx.cpu and allocates less. *)
 let product ?sum ?init ~by ~acc ~out w ws x =
   match w with
-  | Q4_K { blocks }
+  | Blocks { format = Q4_K; blocks }
     when narrow x && at_float32 acc out
          && shared ws (Nx.shape x)
          && not (computes_now (Nx.zeros_at (Nx.beside x) Nx.int8 [| 0 |])) ->
       centred ?sum ?init ~by ~out x ws blocks
-  | Mxfp4 _ | Mxfp4_blocks _ | Q8_0 _ | Q4_K _ | Q6_K _ | Iq4_nl _ | Float _ ->
+  | Mxfp4 _ | Blocks _ | Float _ ->
       let wide = wide_acc acc in
       scaled ?sum ?init ~by ~acc ~out x ws (stored ~wide ws w)
 
@@ -859,7 +854,7 @@ let quantized x =
       (Nx.bitcast Nx.uint8 (Nx.cast Nx.float16 d))
   in
   let blocks = Nx.concatenate ~axis:(-1) [ d; q ] in
-  Q8_0 { blocks = rows g blocks }
+  Blocks { format = Q8_0; blocks = rows g blocks }
 
 let quantize_q8_0 x =
   let by = "Nx_quant.quantize_q8_0" in
@@ -871,11 +866,7 @@ type 'd part_map = { f : 'v 's. ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t }
 (* [map m w] is [w] with [m.f] of each part. *)
 let map { f } = function
   | Mxfp4 { codes; scales } -> Mxfp4 { codes = f codes; scales = f scales }
-  | Mxfp4_blocks { blocks } -> Mxfp4_blocks { blocks = f blocks }
-  | Q8_0 { blocks } -> Q8_0 { blocks = f blocks }
-  | Q4_K { blocks } -> Q4_K { blocks = f blocks }
-  | Q6_K { blocks } -> Q6_K { blocks = f blocks }
-  | Iq4_nl { blocks } -> Iq4_nl { blocks = f blocks }
+  | Blocks { format; blocks } -> Blocks { format; blocks = f blocks }
   | Float { values } -> Float { values = f values }
 
 let take ~axis p w =
@@ -965,9 +956,9 @@ let whole t =
 let gathers ~wide ~now w =
   match w with
   | Mxfp4 _ -> wide
-  | Q8_0 _ | Q6_K _ | Float _ -> false
-  | Q4_K _ -> wide || now ()
-  | Mxfp4_blocks _ | Iq4_nl _ -> true
+  | Blocks { format = Q8_0 | Q6_K; _ } | Float _ -> false
+  | Blocks { format = Q4_K; _ } -> wide || now ()
+  | Blocks { format = Mxfp4_blocks | Iq4_nl; _ } -> true
 
 (* [positions lead t] is [t], [[| lead…; n |]], as [[| p; n |]], [p] the
    positions of [lead]; [unpositioned lead t] is its inverse. *)
@@ -1045,14 +1036,17 @@ let apply_experts ?(sum = false) ?init ~ids w x =
 
 (* Structure *)
 
+(* A block format's case in a structure's paths. *)
+let format_case = function
+  | Mxfp4_blocks -> "mxfp4_blocks"
+  | Q8_0 -> "q8_0"
+  | Q4_K -> "q4_k"
+  | Q6_K -> "q6_k"
+  | Iq4_nl -> "iq4_nl"
+
 let walk c w =
   let open Nx.Ptree.Walk in
   let fn = "Nx_quant.walk" in
-  let blocks format bytes v =
-    let blocks = field c "blocks" tensor v in
-    check_blocks fn format bytes blocks;
-    blocks
-  in
   match w with
   | Mxfp4 { codes; scales } ->
       case c "mxfp4";
@@ -1060,21 +1054,11 @@ let walk c w =
       let scales = field c "scales" tensor scales in
       check_mxfp4 fn codes scales;
       Mxfp4 { codes; scales }
-  | Mxfp4_blocks { blocks = b } ->
-      case c "mxfp4_blocks";
-      Mxfp4_blocks { blocks = blocks "MXFP4" mxfp4_block_bytes b }
-  | Q8_0 { blocks = b } ->
-      case c "q8_0";
-      Q8_0 { blocks = blocks "Q8_0" q8_0_bytes b }
-  | Q4_K { blocks = b } ->
-      case c "q4_k";
-      Q4_K { blocks = blocks "Q4_K" q4_k_bytes b }
-  | Q6_K { blocks = b } ->
-      case c "q6_k";
-      Q6_K { blocks = blocks "Q6_K" q6_k_bytes b }
-  | Iq4_nl { blocks = b } ->
-      case c "iq4_nl";
-      Iq4_nl { blocks = blocks "IQ4_NL" iq4_nl_bytes b }
+  | Blocks { format; blocks } ->
+      case c (format_case format);
+      let blocks = field c "blocks" tensor blocks in
+      check_blocks fn format blocks;
+      Blocks { format; blocks }
   | Float { values } ->
       case c "float";
       let values = field c "values" tensor values in
@@ -1115,16 +1099,14 @@ let read (type v s d) (x : (v, s, d) Nx.t) : (v, s, d) read =
 
 (* What [w] stores, as a refusal names it. *)
 let stored_name = function
-  | Mxfp4 _ | Mxfp4_blocks _ -> "MXFP4"
-  | Q8_0 _ -> "Q8_0"
-  | Q4_K _ -> "Q4_K"
-  | Q6_K _ -> "Q6_K"
-  | Iq4_nl _ -> "IQ4_NL"
+  | Mxfp4 _ -> format_name Mxfp4_blocks
+  | Blocks { format; _ } -> format_name format
   | Float { values } -> Nx.Dtype.name (Nx.dtype values)
 
 (* Those names: the block formats' and those of the dtypes a float weight
    holds. *)
-let block_names = [ "MXFP4"; "Q8_0"; "Q4_K"; "Q6_K"; "IQ4_NL" ]
+let block_names =
+  List.map format_name [ Mxfp4_blocks; Q8_0; Q4_K; Q6_K; Iq4_nl ]
 
 let float_names =
   List.filter_map
@@ -1137,12 +1119,7 @@ let float_names =
 (* The placement of [w]'s first part, the matrix's. *)
 let part_placement = function
   | Mxfp4 { codes; _ } -> Nx.placement codes
-  | Mxfp4_blocks { blocks }
-  | Q8_0 { blocks }
-  | Q4_K { blocks }
-  | Q6_K { blocks }
-  | Iq4_nl { blocks } ->
-      Nx.placement blocks
+  | Blocks { blocks; _ } -> Nx.placement blocks
   | Float { values } -> Nx.placement values
 
 (* The weight's axis that axis [i] of its matrix of [r] axes reads. *)
@@ -1289,7 +1266,7 @@ let gathered (type b d) ~by ~exchanged axis (idx : d Nx.int64_t)
   | Float { values } ->
       let x = if exchanged then Nx.matrix_transpose values else values in
       Some (Nx.cast dt (Nx.Prim.eval ~by (Gather { axis; idx; x })))
-  | Mxfp4 _ | Mxfp4_blocks _ | Q8_0 _ | Q4_K _ | Q6_K _ | Iq4_nl _ ->
+  | Mxfp4 _ | Blocks _ ->
       let r = Array.length (shape w) and ri = Nx.ndim idx in
       let inputs =
         if not exchanged then ri - 1 else if axis = r - 1 then r - 2 else ri - 2
@@ -1314,13 +1291,8 @@ let exchanges r p =
 (* Whether [w] and [w'] are of one format, float weights of one dtype. *)
 let same_format (type d) (w : d t) (w' : d t) =
   match (w, w') with
-  | Mxfp4 _, Mxfp4 _
-  | Mxfp4_blocks _, Mxfp4_blocks _
-  | Q8_0 _, Q8_0 _
-  | Q4_K _, Q4_K _
-  | Q6_K _, Q6_K _
-  | Iq4_nl _, Iq4_nl _ ->
-      true
+  | Mxfp4 _, Mxfp4 _ -> true
+  | Blocks { format; _ }, Blocks { format = f; _ } -> format = f
   | Float { values }, Float { values = v } ->
       Nx.Dtype.equal (Nx.dtype values) (Nx.dtype v)
   | _ -> false
@@ -1331,15 +1303,6 @@ let same_format (type d) (w : d t) (w' : d t) =
    blocks in order. *)
 let join ~axis w ws =
   let cat part = Nx.concatenate ~axis (List.map part (w :: ws)) in
-  let blocks = function
-    | Mxfp4_blocks { blocks }
-    | Q8_0 { blocks }
-    | Q4_K { blocks }
-    | Q6_K { blocks }
-    | Iq4_nl { blocks } ->
-        blocks
-    | Mxfp4 _ | Float _ -> assert false
-  in
   match w with
   | Mxfp4 _ ->
       let codes = function Mxfp4 { codes; _ } -> codes | _ -> assert false in
@@ -1348,11 +1311,12 @@ let join ~axis w ws =
         | _ -> assert false
       in
       Mxfp4 { codes = cat codes; scales = cat scales }
-  | Mxfp4_blocks _ -> Mxfp4_blocks { blocks = cat blocks }
-  | Q8_0 _ -> Q8_0 { blocks = cat blocks }
-  | Q4_K _ -> Q4_K { blocks = cat blocks }
-  | Q6_K _ -> Q6_K { blocks = cat blocks }
-  | Iq4_nl _ -> Iq4_nl { blocks = cat blocks }
+  | Blocks { format; _ } ->
+      let blocks = function
+        | Blocks { blocks; _ } -> blocks
+        | _ -> assert false
+      in
+      Blocks { format; blocks = cat blocks }
   | Float { values } ->
       let like (type b) (values : (float, b, _) Nx.t) w : (float, b, _) Nx.t =
         match w with
@@ -1391,12 +1355,7 @@ let unchanged (type d) (w : d t) (w' : d t) =
   match (w, w') with
   | Mxfp4 { codes; scales }, Mxfp4 { codes = c; scales = s } ->
       codes == c && scales == s
-  | Mxfp4_blocks { blocks }, Mxfp4_blocks { blocks = b }
-  | Q8_0 { blocks }, Q8_0 { blocks = b }
-  | Q4_K { blocks }, Q4_K { blocks = b }
-  | Q6_K { blocks }, Q6_K { blocks = b }
-  | Iq4_nl { blocks }, Iq4_nl { blocks = b } ->
-      blocks == b
+  | Blocks { blocks; _ }, Blocks { blocks = b; _ } -> blocks == b
   | Float { values }, Float { values = v } -> (
       match Nx.Dtype.equal_witness (Nx.dtype values) (Nx.dtype v) with
       | Some Equal -> values == v

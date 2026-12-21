@@ -389,12 +389,18 @@ let formats =
           (Nx.copy (random [| dense; dense / 2 |])) );
     ( "mxfp4 blocks",
       fun () ->
-        Nx_quant.mxfp4_blocks (blocks ~per:32 [ Fixed [| 127 |]; Random 16 ]) );
-    ("q8_0", fun () -> Nx_quant.q8_0 (blocks ~per:32 [ Fixed one; Random 32 ]));
+        Nx_quant.blocks Mxfp4_blocks
+          (blocks ~per:32 [ Fixed [| 127 |]; Random 16 ]) );
+    ( "q8_0",
+      fun () -> Nx_quant.blocks Q8_0 (blocks ~per:32 [ Fixed one; Random 32 ])
+    );
     ( "q4_k",
       fun () ->
-        Nx_quant.q4_k (blocks ~per:256 [ Fixed one; Fixed one; Random 140 ]) );
-    ("q6_k", fun () -> Nx_quant.q6_k (blocks ~per:256 [ Random 208; Fixed one ]));
+        Nx_quant.blocks Q4_K
+          (blocks ~per:256 [ Fixed one; Fixed one; Random 140 ]) );
+    ( "q6_k",
+      fun () -> Nx_quant.blocks Q6_K (blocks ~per:256 [ Random 208; Fixed one ])
+    );
   ]
 
 let linear make at =
@@ -428,7 +434,7 @@ let matrix ~n = function
           (Nx.create Nx.uint8 [| 1; 1; 2 |] one)
       in
       let codes = random [| n; n / 32; 32 |] in
-      Nx_quant.q8_0
+      Nx_quant.blocks Q8_0
         (Nx.copy
            (Nx.reshape [| n; -1 |] (Nx.concatenate ~axis:2 [ scales; codes ])))
 
@@ -496,7 +502,9 @@ let bfloat16_rows at ~key shape =
 
 let q4_k_experts ~n ~k ~rows at =
   let experts = 256 and routed = 8 and sets = 32 in
-  let w = Nx_quant.place at (Nx_quant.q4_k (q4_k_blocks [| experts; n |] ~k)) in
+  let w =
+    Nx_quant.place at (Nx_quant.blocks Q4_K (q4_k_blocks [| experts; n |] ~k))
+  in
   let ids =
     Array.init sets (fun j ->
         own at
@@ -522,7 +530,9 @@ let q4_k_experts ~n ~k ~rows at =
    GPU they stream in blocks of rows of one expert. *)
 let q4_k_prompt ~tokens ~n ~k at =
   let experts = 256 and routed = 8 in
-  let w = Nx_quant.place at (Nx_quant.q4_k (q4_k_blocks [| experts; n |] ~k)) in
+  let w =
+    Nx_quant.place at (Nx_quant.blocks Q4_K (q4_k_blocks [| experts; n |] ~k))
+  in
   (* A token's experts are distinct, and at 512 tokens each expert takes 16
      rows: 37 is odd, so [37 t] runs over every residue twice. *)
   let ids =
@@ -549,7 +559,7 @@ let q4_k_row ~n at =
   let f =
     Rune.jit
       Nx.Ptree.(tensor @-> tensor @-> returns tensor)
-      (fun blocks x -> Nx_quant.apply (Nx_quant.q4_k blocks) x)
+      (fun blocks x -> Nx_quant.apply (Nx_quant.blocks Q4_K blocks) x)
   in
   ignore (lowered "q4_k row" (fun () -> f ws.(0) x));
   let turn = ref 0 in
@@ -634,7 +644,9 @@ let get_ok = function Ok d -> d | Error e -> failwith e
    remainders. *)
 let q4_k_rows ~n ~k at =
   let experts = 256 and rows = 16 in
-  let w = Nx_quant.place at (Nx_quant.q4_k (q4_k_blocks [| experts; n |] ~k)) in
+  let w =
+    Nx_quant.place at (Nx_quant.blocks Q4_K (q4_k_blocks [| experts; n |] ~k))
+  in
   let x = bfloat16_rows at ~key:9 [| experts; rows; k |] in
   let f = Rune.jit' (Nx_quant.apply w) in
   ignore (lowered "q4_k rows" (fun () -> f x));

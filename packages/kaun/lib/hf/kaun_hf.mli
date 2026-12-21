@@ -298,8 +298,7 @@ val gguf_weight :
     - [F32], [F16] or [BF16] at another dtype: [Nx_quant.matrix dt w], [w] the
       weight {!Nx_quant.float} makes of the array at its stored dtype.
     - [Q8_0], [Q4_K], [Q6_K], [IQ4_NL] or [MXFP4]: [Nx_quant.matrix dt w], [w]
-      the weight {!Nx_quant.q8_0}, {!Nx_quant.q4_k}, {!Nx_quant.q6_k},
-      {!Nx_quant.iq4_nl} or {!Nx_quant.mxfp4_blocks} makes of its blocks.
+      the weight {!Nx_quant.blocks} makes of its blocks.
 
     Its shape is the array's logical shape, the reverse of the dimensions the
     file lists: a matrix of [n] rows of [k] values, which ggml lists as
