@@ -1575,24 +1575,36 @@ let pin_twice_sys s =
   (Function.unpin s.f (Window.address w) (Window.length w);
    true)
 
+(* Only a program's prefix draws these two, and a run calls the free in few of
+   its programs: listed more than once, they are drawn more often, so that every
+   run frees a named page. *)
+let alloc_named =
+  Windtrap.command "alloc_dma, named"
+    (dma_t ^-> makes win_t)
+    (fun _ -> { pins = 0; freed = false })
+    (fun s ->
+      let w = alloc_block s in
+      push s.made w;
+      (s, w))
+
+let free_named =
+  Windtrap.command "free_dma, named"
+    ~pre:(fun w -> w.pins = 0 && not w.freed)
+    (win_t ^-> returns unit)
+    (fun w -> w.freed <- true)
+    (fun (s, w) -> Function.free_dma s.f w)
+
 let dma_commands =
   [
     Windtrap.command "take"
       (Gen.unit @-> makes dma_t)
       (fun () -> { dmas = 0 })
       take_dma;
-    Windtrap.command "alloc_dma, named"
-      (dma_t ^-> makes win_t)
-      (fun _ -> { pins = 0; freed = false })
-      (fun s ->
-        let w = alloc_block s in
-        push s.made w;
-        (s, w));
-    Windtrap.command "free_dma, named"
-      ~pre:(fun w -> w.pins = 0 && not w.freed)
-      (win_t ^-> returns unit)
-      (fun w -> w.freed <- true)
-      (fun (s, w) -> Function.free_dma s.f w);
+    alloc_named;
+    alloc_named;
+    free_named;
+    free_named;
+    free_named;
     Windtrap.command "pin" (win_t ^-> returns bool) pin_ref pin_sys;
     Windtrap.command "unpin"
       (win_t ^-> returns unit)
