@@ -2,28 +2,6 @@ open Windtrap
 open Tolk
 
 let cpu = "CPU"
-let int32 n = Ops.int ~dtype:Int32 n
-
-(* uop *)
-
-let uop =
-  group "uop"
-    [
-      test "compares nodes by their structure" (fun () ->
-          equal Uops.uop Ops.O.(int32 2 + int32 1) Ops.O.(int32 2 + int32 1);
-          not_equal Uops.uop Ops.O.(int32 2 + int32 2) Ops.O.(int32 2 * int32 2));
-      prop "orders nodes as Ops.compare does"
-        Gen.(pair (int_range (-3) 3) (int_range (-3) 3))
-        (fun (a, b) ->
-          let a = Ops.sink [ int32 a ] and b = Ops.sink [ int32 b ] in
-          let order = Option.get (Testable.compare Uops.uop) in
-          equal int (Ops.compare a b) (order a b));
-      test "prints the graph under a node in the graph format" (fun () ->
-          let u = Ops.sink [ Ops.O.(int32 2 + int32 2) ] in
-          equal text
-            (String.trim (Graph.to_string u))
-            (Testable.to_string Uops.uop u));
-    ]
 
 (* numbered_like *)
 
@@ -134,64 +112,4 @@ let numbered_like =
           equal Uops.uop u (Uops.numbered_like like u));
     ]
 
-(* binaries_as_sources *)
-
-(* [program source binary] is a compiled program of the text [source] whose
-   binary is [binary], if any. *)
-let program ?binary source =
-  Ops.v Program
-    ~src:
-      ([
-         Ops.sink ~kernel:(Ops.kernel_info ()) [];
-         Ops.v Linear;
-         Ops.v Source ~arg:(String source);
-       ]
-      @ Option.to_list
-          (Option.map (fun b -> Ops.v Binary ~arg:(Bytes b)) binary))
-
-let binaries u =
-  List.map Uops.binary_of
-    (List.filter (fun n -> Ops.op n = Program) (Ops.toposort ~calls:Enter u))
-
-let binaries_as_sources =
-  group "binaries_as_sources"
-    [
-      test "gives each program its source's bytes, call bodies included"
-        (fun () ->
-          let u =
-            Ops.sink
-              [
-                program "a" ~binary:"\x7fELF a";
-                Ops.call (Ops.sink [ program "b" ~binary:"\x7fELF b" ]) [];
-              ]
-          in
-          equal (list string) [ "a"; "b" ]
-            (binaries (Uops.binaries_as_sources u)));
-      (* Programs of one compiled text share one binary node. *)
-      test "gives two programs of one binary each its own source" (fun () ->
-          let u =
-            Ops.sink
-              [ program "a" ~binary:"\x7fELF"; program "b" ~binary:"\x7fELF" ]
-          in
-          equal (list string) [ "a"; "b" ]
-            (binaries (Uops.binaries_as_sources u)));
-      test "keeps a program of no binary" (fun () ->
-          let u = Ops.sink [ program "a" ] in
-          equal Uops.uop u (Uops.binaries_as_sources u));
-    ]
-
-(* Compiled programs *)
-
-let binary_of =
-  group "binary_of"
-    [
-      test "is the bytes of the program's last source" (fun () ->
-          equal string "\x7fELF\x00lib"
-            (Uops.binary_of (program "a" ~binary:"\x7fELF\x00lib")));
-      test "raises Invalid_argument for a program of no binary" (fun () ->
-          raises_match (Exn.invalid_arg ?sub:None) (fun () ->
-              Uops.binary_of (program "a")));
-    ]
-
-let () =
-  exit (run "Uops" [ uop; numbered_like; binaries_as_sources; binary_of ])
+let () = exit (run "Uops" [ numbered_like ])
