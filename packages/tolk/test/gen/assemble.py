@@ -89,7 +89,7 @@ CORPORA = {
                                     "-march=x86-64-v3", "-masm=intel"]),
     "renderer/arm64/encodings.txt": (assemble,
                                      ["--target=aarch64-linux-gnu",
-                                      "-march=armv8-a+fp16+dotprod+i8mm"]),
+                                      "-march=armv8-a+fp16"]),
     "renderer/riscv64/encodings.txt": (assemble,
                                        ["--target=riscv64-linux-gnu",
                                         "-mno-relax",

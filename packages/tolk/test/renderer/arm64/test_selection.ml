@@ -93,11 +93,7 @@ let leaves_the_state_it_found () =
   in
   List.iter check (Lazy.force programs)
 
-(* The rows a kernel's instructions do not use: the jump that [Arm64.assemble]
-   needs for a label far away, and those of sums of products of bytes and of the
-   matrix unit. *)
-let unselected = [ "b"; "sdot"; "udot"; "usdot"; "smmla"; "nop" ]
-
+(* Every row but [b], which [Arm64.assemble] needs for a label far away. *)
 let selects_every_row () =
   let selected = Hashtbl.create 512 in
   let note u =
@@ -106,16 +102,10 @@ let selects_every_row () =
   let note_all prg = List.iter note (Ops.src (Ops.nth prg 1)) in
   List.iter note_all (Lazy.force programs);
   List.iter note_all (Lazy.force programs_of_halves);
-  let is_stated (row : Arm64.row) =
-    List.mem row.mnemonic unselected
-    || String.starts_with ~prefix:"amx" row.mnemonic
+  let unselected (row : Arm64.row) =
+    if Hashtbl.mem selected row.name then None else Some row.name
   in
-  let rows = List.filter (fun row -> not (is_stated row)) (Arm64.rows ()) in
-  equal (list string) []
-    (List.filter_map
-       (fun (row : Arm64.row) ->
-         if Hashtbl.mem selected row.name then None else Some row.name)
-       rows)
+  equal (list string) [ "b label" ] (List.filter_map unselected (Arm64.rows ()))
 
 let recorded k =
   print_string (listing (compile k));

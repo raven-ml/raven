@@ -313,7 +313,7 @@ c153831a	csel    w1, w30, w3, pl
 41b0831a	csel    w1, w2, w3, lt
 4150839a	csel    x1, x2, x3, pl
 c0d8ff54	b.eq    .L0
-80760054	b.eq    .L1
+e0750054	b.eq    .L1
 81d8ff54	b.ne    .L0
 62d8ff54	b.hs    .L0
 43d8ff54	b.lo    .L0
@@ -343,7 +343,7 @@ c117038b	add     x1, x30, x3, lsl #5
 4fd5ff10	adr     x15, .L0
 30d5ff10	adr     x16, .L0
 1ed5ff10	adr     x30, .L0
-c1720010	adr     x1, .L1
+21720010	adr     x1, .L1
 e1479f1a	cset    w1, pl
 e0479f1a	cset    w0, pl
 ef479f1a	cset    w15, pl
@@ -357,7 +357,7 @@ e1579f1a	cset    w1, mi
 e1b79f1a	cset    w1, ge
 e1a79f1a	cset    w1, lt
 9afeff17	b       .L0
-88030014	b       .L1
+83030014	b       .L1
 20003fd6	blr     x1
 00003fd6	blr     x0
 e0013fd6	blr     x15
@@ -1000,10 +1000,6 @@ e1e7074f	movi    v1.16b, #255
 411ca34e	orr     v1.16b, v2.16b, v3.16b
 411c236e	eor     v1.16b, v2.16b, v3.16b
 411c636e	bsl     v1.16b, v2.16b, v3.16b
-4194834e	sdot    v1.4s, v2.16b, v3.16b
-4194836e	udot    v1.4s, v2.16b, v3.16b
-419c834e	usdot   v1.4s, v2.16b, v3.16b
-41a4834e	smmla   v1.4s, v2.16b, v3.16b
 410c014e	dup     v1.16b, w2
 410c024e	dup     v1.8h, w2
 410c044e	dup     v1.4s, w2
@@ -1260,4 +1256,3 @@ e12b036e	ext     v1.16b, v31.16b, v3.16b, #5
 4108036e	ext     v1.16b, v2.16b, v3.16b, #1
 4140036e	ext     v1.16b, v2.16b, v3.16b, #8
 4178036e	ext     v1.16b, v2.16b, v3.16b, #15
-1f2003d5	nop

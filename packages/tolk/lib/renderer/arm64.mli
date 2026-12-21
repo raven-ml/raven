@@ -7,10 +7,8 @@
 (** arm64 machine code: the instructions host kernels use, their encoding and
     their text.
 
-    The instructions are those of every arm64 processor, and those of four
-    features: the ones on floats of 16 bits but loads, stores and conversions to
-    other floats ([fp16]), [sdot] and [udot] ([dotprod]), [usdot] and [smmla]
-    ([i8mm]), and Apple's matrix unit ([amx]). *)
+    The instructions are those of every arm64 processor, and [fp16]'s: the ones
+    on floats of 16 bits but loads, stores and conversions to other floats. *)
 
 (**/**)
 
@@ -117,8 +115,7 @@ val assemble : line list -> string
 
 val print : line list -> string
 (** [print lines] is the text of [lines], in the syntax LLVM's assembler reads,
-    a line each. It names the matrix unit's operations [amx.fma32] and the like,
-    which that assembler does not read.
+    a line each.
 
     Raises [Invalid_argument], naming the instruction, if its arguments are not
     of its row's kinds. *)

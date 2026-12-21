@@ -116,13 +116,7 @@ let shape (row : Arm64.row) =
   in
   List.map operand row.operands
 
-(* No assembler names the matrix unit's operations. *)
-let amx_rows, named =
-  List.partition
-    (fun (r : Arm64.row) -> String.starts_with ~prefix:"amx." r.mnemonic)
-    (Arm64.rows ())
-
-let lines = Encodings.lines { arm64 with rows = named } ~shape
+let lines = Encodings.lines arm64 ~shape
 
 (* Refusals *)
 
@@ -133,7 +127,6 @@ let refusals =
     ("x18", add, [ x 0; x 1; x 18 ]);
     ("x18 as a base", load, [ x 0; at 18 ]);
     ("x18 as an index", load, [ x 0; indexed 1 18 4 ]);
-    ("x18 for the matrix unit", "amx.ldx x", [ x 18 ]);
     ("the stack pointer for a general register", add, [ sp; x 1; x 2 ]);
     ("it as an index", load, [ x 0; indexed 1 31 4 ]);
     ("a vector register for a general one", add, [ x 0; x 1; v 2 ]);
@@ -175,8 +168,7 @@ let refusals =
    address is in. *)
 let reads_destination (row : Arm64.row) =
   row.mnemonic = "blr"
-  || List.mem row.mnemonic
-       [ "movk"; "ins"; "mla"; "fmla"; "bsl"; "sdot"; "udot"; "usdot"; "smmla" ]
+  || List.mem row.mnemonic [ "movk"; "ins"; "mla"; "fmla"; "bsl" ]
 
 (* Words *)
 
@@ -225,15 +217,15 @@ let logical_or_refused =
 
 (* A label's distance from a conditional jump has 19 bits, in instructions. *)
 let around inner =
-  let nop = ins "nop" [] in
+  let ret = ins "ret" [] in
   List.concat
     [
       [ Listing.Mark 0; ins "b.ge label" [ Label 1 ] ];
-      List.init inner (fun _ -> nop);
+      List.init inner (fun _ -> ret);
       [ ins "b.lt label" [ Label 0 ]; Mark 1 ];
     ]
 
-let ends words = List.filter (fun w -> w <> "d503201f") words
+let ends words = List.filter (fun w -> w <> "d65f03c0") words
 
 (* A listing one line short of 2^18, and one of as many. *)
 let near = around ((1 lsl 18) - 5)
@@ -248,7 +240,7 @@ let far_jumps () =
 (* The text of the same instructions. *)
 let far_text () =
   Arm64.print far |> String.split_on_char '\n'
-  |> List.filter (fun line -> String.trim line <> "nop")
+  |> List.filter (fun line -> String.trim line <> "ret")
   |> String.concat "\n" |> print_string;
   expect (output ())
   @@ __POS_OF__
@@ -262,25 +254,6 @@ let far_text () =
     .L262144:
     .L1:
     |}
-
-(* The words of nx's amx.h: 0x201000 + 32 times the operation's number + the
-   register's, and for [set] and [clr], of the number 17, + 0 and 1. *)
-let amx =
-  [
-    ("amx.ldx x", [ "00201003" ]);
-    ("amx.ldy x", [ "00201023" ]);
-    ("amx.ldz x", [ "00201083" ]);
-    ("amx.stz x", [ "002010a3" ]);
-    ("amx.fma32 x", [ "00201183" ]);
-    ("amx.set", [ "00201220" ]);
-    ("amx.clr", [ "00201221" ]);
-  ]
-
-let amx_words () =
-  let on_x3 (r : Arm64.row) =
-    (r.name, words [ Ins (r, List.map (fun _ -> x 3) r.operands) ])
-  in
-  equal (list (pair string (list string))) amx (List.map on_x3 amx_rows)
 
 (* A loop, as a kernel has it. *)
 let test_print () =
@@ -298,7 +271,6 @@ let test_print () =
          ins "str q, m" [ a; at 31 ];
          ins "movz w, imm, lsl imm" [ x 5; imm 16256; imm 16 ];
          ins "csel w, w, w, cond" [ x 5; x 5; x 6; imm 11 ];
-         ins "amx.fma32 x" [ x 5 ];
          ins "b label" [ Label 0 ];
          Mark 1;
          ins "ret" [];
@@ -316,7 +288,6 @@ let test_print () =
             str     q0, [sp]
             movz    w5, #16256, lsl #16
             csel    w5, w5, w6, lt
-            amx.fma32 x5
             b       .L0
     .L1:
             ret
@@ -336,7 +307,6 @@ let () =
                (encodes_logicals 64);
              logical_or_refused;
              test "reaches past 1 MiB with two instructions" far_jumps;
-             test "gives the matrix unit's words" amx_words;
            ];
          group "assemble refuses"
            (Encodings.refusal_tests arm64 ~jump:"b label" refusals);

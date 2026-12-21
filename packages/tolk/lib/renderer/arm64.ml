@@ -496,17 +496,6 @@ module Make () : S = struct
   let sxtl2 = extend_high "sxtl2" 0x4f00a400
   let uxtl2 = extend_high "uxtl2" 0x6f00a400
 
-  (* Sums of products of neighbours, into 32 bits: four of bytes, and eight of
-     two rows by two. The first two are FEAT_DotProd's, the others FEAT_I8MM's,
-     with unsigned by signed bytes in [usdot]. *)
-  let dot mnemonic word =
-    row ~tied:true mnemonic word (V (full 32, rd) :: vectors (full 8) [ rn; rm ])
-
-  let sdot = dot "sdot" 0x4e809400
-  let udot = dot "udot" 0x6e809400
-  let usdot = dot "usdot" 0x4e809c00
-  let smmla = dot "smmla" 0x4e80a400
-
   (* Lanes, by the bits of one. A general register holds it in 32 bits or 64. *)
 
   let gpr_of elt at = R (max elt 32, at)
@@ -549,26 +538,6 @@ module Make () : S = struct
   let uzp1 = ints "uzp1" 0x4e001800 ~elts:narrow
   let uzp2 = ints "uzp2" 0x4e005800 ~elts:narrow
 
-  (* Apple's matrix unit (AMX)
-
-     No assembler names these, so the names are tolk's. Their words are those of
-     github.com/corsix/amx: an operation's number, then a general register,
-     whose 64 bits hold the operand. *)
-
-  let amx_word op = 0x00201000 lor (op lsl 5)
-  let amx name op = row ("amx." ^ name) (amx_word op) [ R (64, rd) ]
-  let amx_ldx = amx "ldx" 0
-  let amx_ldy = amx "ldy" 1
-  let amx_ldz = amx "ldz" 4
-  let amx_stz = amx "stz" 5
-  let amx_fma32 = amx "fma32" 12
-
-  (* The two that start and end the unit's state have a number of their own in
-     place of a register. Three [nop] go before each. *)
-  let nop = row "nop" 0xd503201f []
-  let amx_set = row "amx.set" (amx_word 17) []
-  let amx_clr = row "amx.clr" (amx_word 17 lor 1) []
-
   let rows =
     let all families = List.concat_map (List.map snd) families in
     List.concat
@@ -592,11 +561,10 @@ module Make () : S = struct
         all [ vadd; vsub; vneg; vmul; mla; smin; umin; smax; umax ];
         all [ cmeq; cmtst; cmgt; cmhi ];
         all [ sshl; ushl; shl; sshr; ushr; sxtl; sxtl2; uxtl; uxtl2 ];
-        [ movi; umull; vand; vorr; veor; bsl; sdot; udot; usdot; smmla ];
+        [ movi; umull; vand; vorr; veor; bsl ];
         all [ dup_of_gpr; dup; ins_of_gpr; ins_of_lane; umov ];
         all [ zip1; zip2; uzp1; uzp2 ];
-        [ ext; amx_ldx; amx_ldy; amx_ldz; amx_stz; amx_fma32 ];
-        [ nop; amx_set; amx_clr ];
+        [ ext ];
       ]
 
   (* Arguments *)
