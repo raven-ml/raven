@@ -108,26 +108,27 @@ value caml_rig_amd_create(value unit) {
   return Val_long((intnat)e);
 }
 
+static void free_state(struct rig_amd *d) {
+  rig_amd_counting_free(d->counting);
+  free(d->grown);
+  pthread_mutex_destroy(&d->grown_mu);
+  free(d);
+}
+
 /* Frees the run state of a stopped device: its edge stays, and rig frees a
    word of its own. */
 value caml_rig_amd_end(value v_self) {
   struct rig_amd_edge *e = Edge_val(v_self);
   struct rig_amd *d = e->d;
   e->d = NULL;
-  rig_amd_counting_free(d->counting);
-  free(d->grown);
-  pthread_mutex_destroy(&d->grown_mu);
-  free(d);
+  free_state(d);
   return Val_unit;
 }
 
 /* Frees the state of a device whose open failed: nothing holds it. */
 value caml_rig_amd_destroy(value v_self) {
   struct rig_amd_edge *e = Edge_val(v_self);
-  rig_amd_counting_free(e->d->counting);
-  free(e->d->grown);
-  pthread_mutex_destroy(&e->d->grown_mu);
-  free(e->d);
+  free_state(e->d);
   free(e);
   return Val_unit;
 }
@@ -605,18 +606,12 @@ value caml_rig_amd_set_hdp(value v_self, value v_reg) {
 }
 
 /* Rig_amd.flush: the calling thread's earlier stores through the memory BAR
-   reach the GPU's memory before it returns. The full barrier drains the
-   thread's write-combining buffers before the store to the HDP register,
-   whose read back returns once the HDP wrote out what it held, as
-   hand_over's flush does. rig counts the call, so the device's stop, after
-   which the path may unmap the register, never runs during it. */
+   reach the GPU's memory before it returns. rig counts the call, so the
+   device's stop, after which the path may unmap the register, never runs
+   during it. */
 value caml_rig_amd_flush(value v_self) {
   struct rig_amd *d = Edge_val(v_self)->d;
-  if (d->hdp != NULL) {
-    rig_amd_barrier();
-    d->hdp[0] = 0;
-    (void)d->hdp[0];
-  }
+  if (d->hdp != NULL) rig_amd_flush_hdp(d);
   return Val_unit;
 }
 

@@ -1178,11 +1178,8 @@ static void release(struct submission *s, int q) {
    write position and doorbell. */
 static void hand_over(struct submission *s) {
   struct rig_amd *d = s->d;
-  if (atomic_load_explicit(&d->given, memory_order_acquire) > 0) {
-    rig_amd_barrier();
-    d->hdp[0] = 0;
-    (void)d->hdp[0];
-  }
+  if (atomic_load_explicit(&d->given, memory_order_acquire) > 0)
+    rig_amd_flush_hdp(d);
   rig_amd_barrier();
   for (int q = 0; q < RIG_AMD_QUEUES; q++) {
     struct rig_amd_ring *r = &d->rings[q];

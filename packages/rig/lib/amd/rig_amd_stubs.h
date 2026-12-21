@@ -502,6 +502,15 @@ static inline void rig_amd_barrier(void) {
 #endif
 }
 
+/* Writes out what [d]'s host data path holds: the full barrier drains the
+   thread's write-combining buffers before the store to the HDP register,
+   whose read back returns once the HDP wrote out what it held. */
+static inline void rig_amd_flush_hdp(struct rig_amd *d) {
+  rig_amd_barrier();
+  d->hdp[0] = 0;
+  (void)d->hdp[0];
+}
+
 /* What a growth on a thread makes: the bytes the argument segment and
    each ring of [d] must have for the submission whose rig_amd_room last
    answered RIG_GROW on the thread, 0 for those that hold it. */

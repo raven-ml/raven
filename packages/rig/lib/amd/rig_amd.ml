@@ -1432,28 +1432,37 @@ let make (type m) ?measure ?(trace = false) ~word (p : m path) =
     let* compute_host = host_of "compute ring" compute in
     let* copy_host = host_of "copy ring" copy in
     init_pointers p.gpu ~aql ~waves:p.waves pointers_host;
+    (* A kernel of the driver's own, [find]'s object for the GPU's processor,
+       written into memory of the device's: the memory and the kernel [name], or
+       [None] where [find] holds none. *)
+    let load what find name =
+      let processor = Abi.Gpu.processor p.gpu in
+      match find processor with
+      | None -> Ok None
+      | Some bin ->
+          let refused why =
+            strf "the %s kernel for %s does not load: %s" what processor why
+          in
+          let* co = Result.map_error refused (Code_object.of_string bin) in
+          let k = Option.get (Code_object.kernel co name) in
+          let* code = alloc (what ^ " code") (Code_object.size co) in
+          let* host = host_of (what ^ " code") code in
+          write_code host (Code_object.image co);
+          Ok (Some (code, k))
+    in
     (* The kernel the device copies with, where Copy_kernel holds one for the
        GPU's processor. rig_amd_ring.c runs a copy of 2 MiB or more within this
        device's Device memory with it, on the compute engine, and every other
        copy on SDMA, whose dispatch costs less. *)
     let* copy_code =
-      let processor = Abi.Gpu.processor p.gpu in
-      match Copy_kernel.find processor with
-      | None -> Ok []
-      | Some bin ->
-          let name = "copy_bytes" in
-          let refused why =
-            strf "the copy kernel %s for %s does not load: %s" name processor
-              why
-          in
-          let* co = Result.map_error refused (Code_object.of_string bin) in
-          let k = Option.get (Code_object.kernel co name) in
-          let* code = alloc "private copy code" (Code_object.size co) in
-          let* host = host_of "private copy code" code in
-          write_code host (Code_object.image co);
-          copy_launch :=
-            c_launch_of p.gpu k ~base:(mem_address code) ~lds:p.lds name;
-          Ok [ code ]
+      let name = "copy_bytes" in
+      let* loaded = load "copy" Copy_kernel.find name in
+      let launch (code, k) =
+        copy_launch :=
+          c_launch_of p.gpu k ~base:(mem_address code) ~lds:p.lds name
+      in
+      Option.iter launch loaded;
+      Ok (Option.map fst loaded)
     in
     let* traced = if trace then trace_buffers ops p.gpu taken else Ok None in
     (* The kernel whose wave stores the filter of its VMID, loaded where the
@@ -1462,19 +1471,11 @@ let make (type m) ?measure ?(trace = false) ~word (p : m path) =
       match measuring with
       | None -> Ok None
       | Some _ -> (
-          let processor = Abi.Gpu.processor p.gpu and name = "filter" in
-          match Filter_kernel.find processor with
-          | None -> Error (strf "measuring: no filter kernel for %s" processor)
-          | Some bin ->
-              let refused why =
-                strf "the filter kernel for %s does not load: %s" processor why
-              in
-              let* co = Result.map_error refused (Code_object.of_string bin) in
-              let k = Option.get (Code_object.kernel co name) in
-              let* code = alloc "counter filter code" (Code_object.size co) in
-              let* host = host_of "counter filter code" code in
-              write_code host (Code_object.image co);
-              Ok (Some (code, k)))
+          match load "filter" Filter_kernel.find "filter" with
+          | Ok None ->
+              let processor = Abi.Gpu.processor p.gpu in
+              Error (strf "measuring: no filter kernel for %s" processor)
+          | loaded -> loaded)
     in
     let queue q kind ring =
       let at = mem_address pointers in
@@ -1579,7 +1580,7 @@ let make (type m) ?measure ?(trace = false) ~word (p : m path) =
             {
               ops;
               own =
-                copy_code
+                Option.to_list copy_code
                 @ Option.to_list (Option.map fst filter_code)
                 @ [ pointers; stamps ] @ Option.to_list mapped
                 @ Option.fold ~none:[] ~some:snd traced;
@@ -1914,16 +1915,18 @@ let stop g ~fault =
 
 (* Tests *)
 
-(* The hooks read the run state, which the stop frees once it took [live]
-   under the guard: they hold the guard over their read. *)
-let refuse_stopped g what =
+(* Runs the hook [what]'s [f]. The hooks read the run state, which the stop
+   frees once it took [live] under the guard: they hold the guard over their
+   read. *)
+let hook g what f =
+  Lock.guarded ("Rig_amd." ^ what) @@ fun () ->
+  Lock.protect g.guard @@ fun () ->
   if Option.is_none g.live then
-    invalid_argf "Rig_amd.%s: the device stopped" what
+    invalid_argf "Rig_amd.%s: the device stopped" what;
+  f ()
 
 let renumber g v =
-  Lock.guarded "Rig_amd.renumber" @@ fun () ->
-  Lock.protect g.guard @@ fun () ->
-  refuse_stopped g "renumber";
+  hook g "renumber" @@ fun () ->
   let last = last g.self in
   if read_word g.self <> last then
     invalid_arg "Rig_amd.renumber: the device's work runs";
@@ -1934,27 +1937,18 @@ let renumber g v =
 external placed : int -> int -> int * int = "caml_rig_amd_placed"
 
 let ring g q =
-  Lock.guarded "Rig_amd.ring" @@ fun () ->
+  hook g "ring" @@ fun () ->
   let named (d : Rig_edge.queue) = d.name = q in
   match List.find_index named device_queues with
-  | Some i ->
-      Lock.protect g.guard @@ fun () ->
-      refuse_stopped g "ring";
-      placed g.self i
+  | Some i -> placed g.self i
   | None -> invalid_argf "Rig_amd.ring: no queue %S" q
 
 external segment_bytes : int -> int = "caml_rig_amd_segment_bytes"
 
-let segment g =
-  Lock.guarded "Rig_amd.segment" @@ fun () ->
-  Lock.protect g.guard @@ fun () ->
-  refuse_stopped g "segment";
-  segment_bytes g.self
+let segment g = hook g "segment" @@ fun () -> segment_bytes g.self
 
 let stale_filter g w =
-  Lock.guarded "Rig_amd.stale_filter" @@ fun () ->
-  Lock.protect g.guard @@ fun () ->
-  refuse_stopped g "stale_filter";
+  hook g "stale_filter" @@ fun () ->
   if g.counters = [] then
     invalid_arg "Rig_amd.stale_filter: the device measures no counters";
   set_stale_filter g.self w
