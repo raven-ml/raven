@@ -1638,18 +1638,14 @@ enum {
   X(sp_dc_sort, NX_SP_THREADS, NX_SP_PLAIN)                                   \
   X(sp_tri_bisect, NX_SP_HALF, NX_SP_PLAIN)                                   \
   X(sp_bd_stage, NX_SP_THREADS, NX_SP_WORDS)                                  \
-  X(sp_bd_left_f32, NX_SP_THREADS, NX_SP_WORDS)                               \
-  X(sp_bd_left_f64, NX_SP_THREADS, NX_SP_WORDS)                               \
-  X(sp_bd_left_c64, NX_SP_THREADS, NX_SP_WORDS)                               \
-  X(sp_bd_left_c128, NX_SP_THREADS, NX_SP_WORDS)                              \
-  X(sp_bd_wh, NX_SP_THREADS, NX_SP_WORDS)                                     \
-  X(sp_bd_updl, NX_SP_THREADS, NX_SP_WORDS)                                   \
-  X(sp_bd_right_f32, NX_SP_THREADS, NX_SP_WORDS)                              \
-  X(sp_bd_right_f64, NX_SP_THREADS, NX_SP_WORDS)                              \
-  X(sp_bd_right_c64, NX_SP_THREADS, NX_SP_WORDS)                              \
-  X(sp_bd_right_c128, NX_SP_THREADS, NX_SP_WORDS)                             \
-  X(sp_bd_wn, NX_SP_HALF, NX_SP_WORDS)                                        \
-  X(sp_bd_updr, NX_SP_THREADS, NX_SP_WORDS)                                   \
+  X(sp_bd_col_f32, NX_SP_THREADS, NX_SP_WORDS)                                  \
+  X(sp_bd_col_f64, NX_SP_THREADS, NX_SP_WORDS)                                  \
+  X(sp_bd_col_c64, NX_SP_THREADS, NX_SP_WORDS)                                  \
+  X(sp_bd_col_c128, NX_SP_THREADS, NX_SP_WORDS)                                 \
+  X(sp_bd_row_f32, NX_SP_THREADS, NX_SP_WORDS)                                  \
+  X(sp_bd_row_f64, NX_SP_THREADS, NX_SP_WORDS)                                  \
+  X(sp_bd_row_c64, NX_SP_THREADS, NX_SP_WORDS)                                  \
+  X(sp_bd_row_c128, NX_SP_THREADS, NX_SP_WORDS)                                 \
   X(sp_bd_tgk, NX_SP_THREADS, NX_SP_WORDS)                                    \
   X(sp_bd_values, NX_SP_THREADS, NX_SP_WORDS)                                 \
   X(sp_bd_ginit, NX_SP_THREADS, NX_SP_WORDS)                                  \
@@ -1707,7 +1703,7 @@ enum {
   NX_SP_BD_GG,
   NX_SP_BD_W1,
   NX_SP_BD_W2,
-  NX_SP_BD_WV,
+  NX_SP_BD_PARTS,
   NX_SP_BD_TAUQ,
   NX_SP_BD_TAUP,
   NX_SP_BD_D,

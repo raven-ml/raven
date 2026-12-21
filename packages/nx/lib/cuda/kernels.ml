@@ -158,18 +158,14 @@ let kernels =
     ("sp_dc_sort", Spectral_real "dc_sort");
     ("sp_tri_bisect", Spectral_real "tri_bisect");
     ("sp_bd_stage", Spectral_any "bd_stage");
-    ("sp_bd_left_f32", Spectral ("bd_left", "f32"));
-    ("sp_bd_left_f64", Spectral ("bd_left", "f64"));
-    ("sp_bd_left_c64", Spectral ("bd_left", "c64"));
-    ("sp_bd_left_c128", Spectral ("bd_left", "c128"));
-    ("sp_bd_wh", Spectral_any "bd_wh");
-    ("sp_bd_updl", Spectral_any "bd_updl");
-    ("sp_bd_right_f32", Spectral ("bd_right", "f32"));
-    ("sp_bd_right_f64", Spectral ("bd_right", "f64"));
-    ("sp_bd_right_c64", Spectral ("bd_right", "c64"));
-    ("sp_bd_right_c128", Spectral ("bd_right", "c128"));
-    ("sp_bd_wn", Spectral_any "bd_wn");
-    ("sp_bd_updr", Spectral_any "bd_updr");
+    ("sp_bd_col_f32", Spectral ("bd_col", "f32"));
+    ("sp_bd_col_f64", Spectral ("bd_col", "f64"));
+    ("sp_bd_col_c64", Spectral ("bd_col", "c64"));
+    ("sp_bd_col_c128", Spectral ("bd_col", "c128"));
+    ("sp_bd_row_f32", Spectral ("bd_row", "f32"));
+    ("sp_bd_row_f64", Spectral ("bd_row", "f64"));
+    ("sp_bd_row_c64", Spectral ("bd_row", "c64"));
+    ("sp_bd_row_c128", Spectral ("bd_row", "c128"));
     ("sp_bd_tgk", Spectral_any "bd_tgk");
     ("sp_bd_values", Spectral_any "bd_values");
     ("sp_bd_ginit", Spectral_any "bd_ginit");
@@ -588,7 +584,7 @@ module Nx_sp_bd = struct
   let gg = 40
   let w1 = 48
   let w2 = 56
-  let wv = 64
+  let parts = 64
   let tauq = 72
   let taup = 80
   let d = 88

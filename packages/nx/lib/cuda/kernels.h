@@ -173,18 +173,14 @@
   X(sp_dc_sort, SPECTRAL_REAL, dc_sort)                                    \
   X(sp_tri_bisect, SPECTRAL_REAL, tri_bisect)                              \
   X(sp_bd_stage, SPECTRAL_ANY, bd_stage)                                   \
-  X(sp_bd_left_f32, SPECTRAL, bd_left, f32)                                \
-  X(sp_bd_left_f64, SPECTRAL, bd_left, f64)                                \
-  X(sp_bd_left_c64, SPECTRAL, bd_left, c64)                                \
-  X(sp_bd_left_c128, SPECTRAL, bd_left, c128)                              \
-  X(sp_bd_wh, SPECTRAL_ANY, bd_wh)                                         \
-  X(sp_bd_updl, SPECTRAL_ANY, bd_updl)                                     \
-  X(sp_bd_right_f32, SPECTRAL, bd_right, f32)                              \
-  X(sp_bd_right_f64, SPECTRAL, bd_right, f64)                              \
-  X(sp_bd_right_c64, SPECTRAL, bd_right, c64)                              \
-  X(sp_bd_right_c128, SPECTRAL, bd_right, c128)                            \
-  X(sp_bd_wn, SPECTRAL_ANY, bd_wn)                                         \
-  X(sp_bd_updr, SPECTRAL_ANY, bd_updr)                                     \
+  X(sp_bd_col_f32, SPECTRAL, bd_col, f32)                                    \
+  X(sp_bd_col_f64, SPECTRAL, bd_col, f64)                                    \
+  X(sp_bd_col_c64, SPECTRAL, bd_col, c64)                                    \
+  X(sp_bd_col_c128, SPECTRAL, bd_col, c128)                                  \
+  X(sp_bd_row_f32, SPECTRAL, bd_row, f32)                                    \
+  X(sp_bd_row_f64, SPECTRAL, bd_row, f64)                                    \
+  X(sp_bd_row_c64, SPECTRAL, bd_row, c64)                                    \
+  X(sp_bd_row_c128, SPECTRAL, bd_row, c128)                                  \
   X(sp_bd_tgk, SPECTRAL_ANY, bd_tgk)                                       \
   X(sp_bd_values, SPECTRAL_ANY, bd_values)                                 \
   X(sp_bd_ginit, SPECTRAL_ANY, bd_ginit)                                   \
@@ -660,12 +656,14 @@ NX_FN size_t nx_sp_eig_per(int n, int t, int r) {
 }
 
 /* A large svd's workspace a matrix, as byte offsets: its arrays of
-   elements (g, x, y, vc, tm, gg, w1, w2, wv, tauq, taup), of reals (d, e,
-   U_B, V_B, 4 a rotation record, scalars) and of ints (sweeps, state);
-   [cap] the records, and the sweeps, a pass holds. g is M x K, M >= K,
-   gc the columns of its left factor the call stores. */
+   elements (g, x, y, vc, tm, gg, w1, w2, tauq, taup), the reduction's
+   sums (α, each block of 32 rows' 2 NB + 2, t1 and t2; the reflector and
+   a ticket), of reals (d, e, U_B, V_B, 4 a rotation record, scalars) and
+   of ints (sweeps, state); [cap] the records, and the sweeps, a pass
+   holds. g is M x K, M >= K, gc the columns of its left factor the call
+   stores. */
 typedef struct {
-  size_t g, x, y, vc, tm, gg, w1, w2, wv, tauq, taup;
+  size_t g, x, y, vc, tm, gg, w1, w2, parts, tauq, taup;
   size_t d, e, ub, vb, rec, sc;
   size_t sw, st;
   size_t per;
@@ -692,7 +690,8 @@ NX_FN nx_sp_bd nx_sp_bd_layout(int64_t M, int K, int gc, int t, int r) {
   NX_SP_T(gg, NX_SP_BD_NB * NX_SP_BD_NB);
   NX_SP_T(w1, NX_SP_BD_NB * wc);
   NX_SP_T(w2, NX_SP_BD_NB * wc);
-  NX_SP_T(wv, mk);
+  NX_SP_T(parts, 1 + (mk + 31) / 32 * (2 * NX_SP_BD_NB + 2) + 2 * NX_SP_BD_NB);
+  o += 80;
   NX_SP_T(tauq, K);
   NX_SP_T(taup, K);
   l.cap = 64 * K + 64;

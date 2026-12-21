@@ -420,8 +420,9 @@
     {- [eigh]: [n² + 65 n + 2048] elements, [3 n] reals and 16 bytes, and
        with [v] [n² + 32 n] elements, [3 n² + 75 n - 2 l (32 - l)] reals
        and [24 n + 16] bytes more, [l = n - 32 (⌈n / 32⌉ - 1)];}
-    {- [svd]: [M (k + c + 33) + k² + 64 max(c, k) + 2 k + 2048] elements,
-       [2 k² + 263 k + 260] reals and [4 (192 k + 203)] bytes;}
+    {- [svd]: [M (k + c + 32) + 66 ⌈M / 32⌉ + k² + 64 max(c, k) + 2 k +
+       2048] elements, [2 k² + 263 k + 260] reals and [4 (192 k + 223)]
+       bytes;}
     {- [eig]: [4 n² + n] elements, [2 n² + 4 n] reals and 16 bytes.}}
     Alignment adds at most 512 bytes a matrix and 2 KiB a call. *)
 

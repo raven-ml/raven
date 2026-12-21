@@ -442,22 +442,40 @@ and svd_large c f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
       ~threads:256
       ((a :: base) @ [ N m; N n; N scan ])
   done;
-  for col = 0 to k - 1 do
-    let args = base @ [ N col ] in
-    launch c f "bd_left" ~gx:(grid_of nb) ~threads:256 args;
-    if col < k - 1 then begin
-      launch c f "bd_wh" ~gx:(grid_of (nb * (k - col - 1))) ~threads:256 args;
-      launch c f "bd_updl"
-        ~gx:(blocks (nb * (mm - col) * (k - col - 1)) 256)
-        ~threads:256 args;
-      launch c f "bd_right" ~gx:(grid_of nb) ~threads:256 args;
-      launch c f "bd_wn"
-        ~gx:(blocks (nb * (mm - col - 1)) 128)
-        ~threads:128 args;
-      launch c f "bd_updr"
-        ~gx:(blocks (nb * (mm - col - 1) * (k - col - 1)) 256)
-        ~threads:256 args
-    end
+  let st = l B.per / t and bdnb = K.sp_bd_nb in
+  let j0 = ref 0 in
+  while !j0 < k do
+    let nbk = Int.min bdnb (k - !j0) in
+    for i = 0 to nbk do
+      let col = !j0 + i in
+      (* Each matrix's blocks of 32 rows from column [col]'s, then of 32
+         columns from [col + 1]'s; past the last column X is read no
+         more. *)
+      if col < k then
+        launch c f "bd_col"
+          ~gx:(grid_of (nb * (cdiv mm 32 - (col / 32))))
+          ~threads:256
+          (base @ [ N !j0; N nbk; N i ]);
+      if i < nbk && col < k - 1 then
+        launch c f "bd_row"
+          ~gx:(grid_of (nb * (cdiv k 32 - ((col + 1) / 32))))
+          ~threads:256
+          (base @ [ N !j0; N i ])
+    done;
+    let r0 = !j0 + nbk in
+    if r0 < k then begin
+      (* g22 -= V Y^H + X U, row-major views of the column-major g (K x M
+         from r0), Y (NB x K) and X (NB x M). *)
+      let at i j = wsb + l B.g + ((i + (j * mm)) * t) in
+      let y = wsb + l B.w1 + (r0 * t) and x = wsb + l B.vc + (r0 * t) in
+      gemm c f ~cb:(at r0 r0) ~ab:y ~bb:(at r0 !j0) ~m:(k - r0) ~n:(mm - r0)
+        ~k:nbk ~lda:k ~ldb:mm ~ldc:mm ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st
+        ~acc:true ~neg:true ~nz:nb;
+      gemm c f ~cb:(at r0 r0) ~ab:(at !j0 r0) ~bb:x ~m:(k - r0) ~n:(mm - r0)
+        ~k:nbk ~lda:mm ~ldb:mm ~ldc:mm ~opa:0 ~opb:0 ~sa:st ~sb:st ~sc:st
+        ~acc:true ~neg:true ~nz:nb
+    end;
+    j0 := !j0 + bdnb
   done;
   if not vec then begin
     let dt = take c ((nb * 2 * k * r * 2) + (nb * k * r)) in
@@ -495,11 +513,10 @@ and svd_large c f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
       ~gx:(blocks (nb * ((mm * gc) + (k * k))) 256)
       ~threads:256 base;
     (* u's side, then v's: X <- Q X, Q's panels last first. *)
-    let st = l B.per / t and wc = Int.max gc k in
+    let wc = Int.max gc k in
     let x = wsb + l B.x and y = wsb + l B.y and vc = wsb + l B.vc in
     let tm = wsb + l B.tm and gg = wsb + l B.gg in
     let w1 = wsb + l B.w1 and w2 = wsb + l B.w2 in
-    let bdnb = K.sp_bd_nb in
     for side = 0 to 1 do
       let refl = if side = 1 then k - 1 else k in
       let xm = if side = 1 then y else x in

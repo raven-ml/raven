@@ -39,6 +39,8 @@ namespace nx_spectral {
 
 #include "sp_tridiag.h"
 #undef NB
+#undef TR
+#undef TP
 
 #include "sp_stedc.h"
 #undef LEAF
@@ -47,6 +49,9 @@ namespace nx_spectral {
 
 #include "sp_bd.h"
 #undef S
+#undef NB
+#undef BW
+#undef TP
 #undef G
 #undef ARGS
 
@@ -153,28 +158,12 @@ template <class T> D void sp_bd_stage(const sp_args &p) {
   bd_stage<PARTS>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7), W(8), NPARTS);
 }
 
-template <class T> D void sp_bd_left(const sp_args &p) {
-  bd_left<T>(W(0), W(1), W(2), W(3), W(4), W(5));
+template <class T> D void sp_bd_col(const sp_args &p) {
+  bd_col<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7));
 }
 
-template <class T> D void sp_bd_wh(const sp_args &p) {
-  bd_wh<T>(W(0), W(1), W(2), W(3), W(4), W(5));
-}
-
-template <class T> D void sp_bd_updl(const sp_args &p) {
-  bd_updl<T>(W(0), W(1), W(2), W(3), W(4), W(5));
-}
-
-template <class T> D void sp_bd_right(const sp_args &p) {
-  bd_right<T>(W(0), W(1), W(2), W(3), W(4), W(5));
-}
-
-template <class T> D void sp_bd_wn(const sp_args &p) {
-  bd_wn<T>(W(0), W(1), W(2), W(3), W(4), W(5));
-}
-
-template <class T> D void sp_bd_updr(const sp_args &p) {
-  bd_updr<T>(W(0), W(1), W(2), W(3), W(4), W(5));
+template <class T> D void sp_bd_row(const sp_args &p) {
+  bd_row<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6));
 }
 
 template <class T> D void sp_bd_tgk(const sp_args &p) {

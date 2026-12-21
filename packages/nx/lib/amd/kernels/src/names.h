@@ -164,6 +164,21 @@ D double lane_first(double x) {
   return __builtin_bit_cast(double, ((uint64_t)hi << 32) | lo);
 }
 
+/* At each of an aligned group of [w] lanes, w a power of two, the
+   group's first lane's [x]. */
+D float lane_lead(float x, int w) {
+  const int s = tid() & 31 & -w;
+  return __builtin_bit_cast(
+      float, __builtin_amdgcn_ds_bpermute(s << 2, __builtin_bit_cast(int, x)));
+}
+D double lane_lead(double x, int w) {
+  const int s = tid() & 31 & -w;
+  const uint64_t b = __builtin_bit_cast(uint64_t, x);
+  const uint32_t lo = __builtin_amdgcn_ds_bpermute(s << 2, (int)(uint32_t)b);
+  const uint32_t hi = __builtin_amdgcn_ds_bpermute(s << 2, (int)(b >> 32));
+  return __builtin_bit_cast(double, ((uint64_t)hi << 32) | lo);
+}
+
 /* A float's and a double's bits and back. */
 #define f32_bits(x) __builtin_bit_cast(uint32_t, (float)(x))
 #define f64_bits(x) __builtin_bit_cast(uint64_t, (double)(x))

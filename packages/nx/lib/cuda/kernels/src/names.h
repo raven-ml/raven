@@ -86,10 +86,12 @@ template <class T> using four = T[4];
 #define SP_BD(l, f, F) ((l).f)
 #define sp_rotations(l) (l)
 
-/* Lane [l + o]'s [x] at lane l of a warp, l + o < 32, else its own; and
-   lane 0's at every lane. */
+/* Lane [l + o]'s [x] at lane l of a warp, l + o < 32, else its own;
+   lane 0's at every lane; and at each of an aligned group of [w] lanes,
+   w a power of two, the group's first lane's. */
 #define lane_down(x, o) __shfl_down_sync(0xffffffffu, x, o)
 #define lane_first(x) __shfl_sync(0xffffffffu, x, 0)
+#define lane_lead(x, w) __shfl_sync(0xffffffffu, x, 0, w)
 
 /* A float's and a double's bits and back. */
 #define f32_bits(x) __float_as_uint(x)

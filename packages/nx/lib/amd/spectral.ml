@@ -114,10 +114,11 @@ let eig_per n ~t ~r =
   round ((3 * n * n * t) + (n * n * 2 * r) + (n * t) + (4 * n * r) + 16)
 
 (* A large svd's workspace a matrix, as byte offsets: its arrays of
-   elements (g, x, y, vc, tm, gg, w1, w2, wv, tauq, taup), of reals (d, e,
-   U_B, V_B, 4 a rotation record, scalars) and of ints (sweeps, state);
-   [cap] the records, and the sweeps, a pass holds. g is M x K, M >= K, gc
-   the columns of its left factor the call stores. *)
+   elements (g, x, y, vc, tm, gg, w1, w2, tauq, taup), the reduction's sums
+   (α, each block of 32 rows' 2 NB + 2, t1 and t2; the reflector and a
+   ticket), of reals (d, e, U_B, V_B, 4 a rotation record, scalars) and of
+   ints (sweeps, state); [cap] the records, and the sweeps, a pass holds. g
+   is M x K, M >= K, gc the columns of its left factor the call stores. *)
 type bd = {
   g : int;
   x : int;
@@ -127,7 +128,7 @@ type bd = {
   gg : int;
   w1 : int;
   w2 : int;
-  wv : int;
+  parts : int;
   tauq : int;
   taup : int;
   d : int;
@@ -159,7 +160,9 @@ let bd_layout ~mm ~k ~gc ~t ~r =
   let gg = field (nb * nb) t in
   let w1 = field (nb * wc) t in
   let w2 = field (nb * wc) t in
-  let wv = field mk t in
+  let parts =
+    field (((1 + (cdiv mk 32 * ((2 * nb) + 2)) + (2 * nb)) * t) + 80) 1
+  in
   let tauq = field k t in
   let taup = field k t in
   let d = field k r in
@@ -172,8 +175,8 @@ let bd_layout ~mm ~k ~gc ~t ~r =
   let st = field K.sp_st_words 4 in
   let per = round !o in
   {
-    g; x; y; vc; tm; gg; w1; w2; wv; tauq; taup; d; e; ub; vb; rec_; sc; sw;
-    st; per; cap;
+    g; x; y; vc; tm; gg; w1; w2; parts; tauq; taup; d; e; ub; vb; rec_; sc;
+    sw; st; per; cap;
   }
 
 let bd_words w l =
@@ -182,7 +185,7 @@ let bd_words w l =
     [
       (K.sp_bd_g, l.g); (K.sp_bd_x, l.x); (K.sp_bd_y, l.y);
       (K.sp_bd_vc, l.vc); (K.sp_bd_tm, l.tm); (K.sp_bd_gg, l.gg);
-      (K.sp_bd_w1, l.w1); (K.sp_bd_w2, l.w2); (K.sp_bd_wv, l.wv);
+      (K.sp_bd_w1, l.w1); (K.sp_bd_w2, l.w2); (K.sp_bd_parts, l.parts);
       (K.sp_bd_tauq, l.tauq); (K.sp_bd_taup, l.taup); (K.sp_bd_d, l.d);
       (K.sp_bd_e, l.e); (K.sp_bd_ub, l.ub); (K.sp_bd_vb, l.vb);
       (K.sp_bd_rec, l.rec_); (K.sp_bd_sc, l.sc); (K.sp_bd_sw, l.sw);
@@ -530,26 +533,42 @@ and svd_large b f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
       ~groups:(Over (nb * stage_groups mm, 1))
       ((a :: base) @ [ N m; N n; N scan ])
   done;
-  for col = 0 to k - 1 do
-    let args = base @ [ N col ] in
-    bd
-      (by f K.Sp_bd_left_f32 K.Sp_bd_left_f64 K.Sp_bd_left_c64
-         K.Sp_bd_left_c128)
-      ~groups:(Over (nb, 1)) args;
-    if col < k - 1 then begin
-      bd K.Sp_bd_wh ~groups:(Over (nb * (k - col - 1), 1)) args;
-      bd K.Sp_bd_updl
-        ~groups:(Over (nb * (mm - col) * (k - col - 1), 256))
-        args;
-      bd
-        (by f K.Sp_bd_right_f32 K.Sp_bd_right_f64 K.Sp_bd_right_c64
-           K.Sp_bd_right_c128)
-        ~groups:(Over (nb, 1)) args;
-      bd K.Sp_bd_wn ~groups:(Over (nb * (mm - col - 1), 128)) args;
-      bd K.Sp_bd_updr
-        ~groups:(Over (nb * (mm - col - 1) * (k - col - 1), 256))
-        args
-    end
+  let st = l.per / t and bdnb = K.sp_bd_nb in
+  let j0 = ref 0 in
+  while !j0 < k do
+    let nbk = Int.min bdnb (k - !j0) in
+    for i = 0 to nbk do
+      let col = !j0 + i in
+      (* Each matrix's blocks of 32 rows from column [col]'s, then of 32
+         columns from [col + 1]'s; past the last column X is read no
+         more. *)
+      if col < k then
+        bd
+          (by f K.Sp_bd_col_f32 K.Sp_bd_col_f64 K.Sp_bd_col_c64
+             K.Sp_bd_col_c128)
+          ~groups:(Over (nb * (cdiv mm 32 - (col / 32)), 1))
+          (base @ [ N !j0; N nbk; N i ]);
+      if i < nbk && col < k - 1 then
+        bd
+          (by f K.Sp_bd_row_f32 K.Sp_bd_row_f64 K.Sp_bd_row_c64
+             K.Sp_bd_row_c128)
+          ~groups:(Over (nb * (cdiv k 32 - ((col + 1) / 32)), 1))
+          (base @ [ N !j0; N i ])
+    done;
+    let r0 = !j0 + nbk in
+    if r0 < k then begin
+      (* g22 -= V Y^H + X U, row-major views of the column-major g (K x M
+         from r0), Y (NB x K) and X (NB x M). *)
+      let at i j = wsb + l.g + ((i + (j * mm)) * t) in
+      let y = wsb + l.w1 + (r0 * t) and x = wsb + l.vc + (r0 * t) in
+      gemm b f ~cb:(at r0 r0) ~ab:y ~bb:(at r0 !j0) ~m:(k - r0) ~n:(mm - r0)
+        ~k:nbk ~lda:k ~ldb:mm ~ldc:mm ~opa:2 ~opb:0 ~sa:st ~sb:st ~sc:st
+        ~acc:true ~neg:true ~nz:nb;
+      gemm b f ~cb:(at r0 r0) ~ab:(at !j0 r0) ~bb:x ~m:(k - r0) ~n:(mm - r0)
+        ~k:nbk ~lda:mm ~ldb:mm ~ldc:mm ~opa:0 ~opb:0 ~sa:st ~sb:st ~sc:st
+        ~acc:true ~neg:true ~nz:nb
+    end;
+    j0 := !j0 + bdnb
   done;
   if not vec then begin
     let dt = take b ((nb * 2 * k * r * 2) + (nb * k * r)) in
@@ -584,11 +603,10 @@ and svd_large b f ~a ~s ~u ~vh ~nb ~m ~n ~uc ~vr =
       ~groups:(Over (nb * ((mm * gc) + (k * k)), 256))
       base;
     (* u's side, then v's: X <- Q X, Q's panels last first. *)
-    let st = l.per / t and wc = Int.max gc k in
+    let wc = Int.max gc k in
     let x = wsb + l.x and y = wsb + l.y and vc = wsb + l.vc in
     let tm = wsb + l.tm and gg = wsb + l.gg in
     let w1 = wsb + l.w1 and w2 = wsb + l.w2 in
-    let bdnb = K.sp_bd_nb in
     for side = 0 to 1 do
       let refl = if side = 1 then k - 1 else k in
       let xm = if side = 1 then y else x in

@@ -137,18 +137,14 @@ type t =
   | Sp_dc_sort
   | Sp_tri_bisect
   | Sp_bd_stage
-  | Sp_bd_left_f32
-  | Sp_bd_left_f64
-  | Sp_bd_left_c64
-  | Sp_bd_left_c128
-  | Sp_bd_wh
-  | Sp_bd_updl
-  | Sp_bd_right_f32
-  | Sp_bd_right_f64
-  | Sp_bd_right_c64
-  | Sp_bd_right_c128
-  | Sp_bd_wn
-  | Sp_bd_updr
+  | Sp_bd_col_f32
+  | Sp_bd_col_f64
+  | Sp_bd_col_c64
+  | Sp_bd_col_c128
+  | Sp_bd_row_f32
+  | Sp_bd_row_f64
+  | Sp_bd_row_c64
+  | Sp_bd_row_c128
   | Sp_bd_tgk
   | Sp_bd_values
   | Sp_bd_ginit
@@ -173,7 +169,7 @@ type t =
   | Sp_eig_finish
   | Sp_eye
 
-let all = [| Zero; Loop_map; Loop_reduce; Loop_scan; Loop_network; Loop_carries; Loop_plain; Loop_plain_scan; Loop_plain_carries; Move; Runs_chunk; Runs_carry; Runs_merge; Assemble; Fold; Scatter; Scatter_tile_f32; Scatter_tile_f64; Scatter_keys; Scatter_level_f32; Scatter_level_f64; Fft_f32; Fft_f64; Fft_real_f32; Fft_real_f64; Sort_block; Sort_hist; Sort_count8; Sort_count12; Sort_count24; Sort_scatter8; Sort_scatter12; Sort_scatter24; Sort_round; Sort_gather; Unique_count; Unique_heads; Unique_rank; Unique_pairs; Unique_ids; Contract_pack; Contract_rows; Contract_ks; Contract_f32_128x128; Contract_f32_64x64; Contract_f32_32x32; Contract_f32_r8; Contract_f64_64x64; Contract_f64_32x32; Contract_f64_r8; Contract_u32_64x64; Contract_u64_64x64; Contract_cv_f32_128x128; Contract_cv_f64_64x64; Contract_cv_u32_64x64; Contract_cv_u64_64x64; Contract_wmma_f16_128x128; Contract_wmma_bf16_128x128; Contract_wmma_8bit_128x128; Contract_wmma_any_16x64; Contract_gemv_f32; Contract_gemv_f64; Contract_gemv_u32; Contract_gemv_u64; La_trsm_f32; La_trsm_f64; La_trsm_c64; La_trsm_c128; La_lu_panel_f32; La_lu_panel_f64; La_lu_panel_c64; La_lu_panel_c128; La_chol_f32; La_chol_f64; La_chol_c64; La_chol_c128; La_qr_panel_f32; La_qr_panel_f64; La_qr_panel_c64; La_qr_panel_c128; La_gather; La_chol_finish; La_diag_zero; La_nan_where; La_qr_out; La_dense_v; La_iota; Sp_eigh_jacobi_f32; Sp_eigh_jacobi_f64; Sp_eigh_jacobi_c64; Sp_eigh_jacobi_c128; Sp_svd_jacobi_f32; Sp_svd_jacobi_f64; Sp_svd_jacobi_c64; Sp_svd_jacobi_c128; Sp_td_stage; Sp_td_col_f32; Sp_td_col_f64; Sp_td_col_c64; Sp_td_col_c128; Sp_td_hemv_f32; Sp_td_hemv_f64; Sp_td_hemv_c64; Sp_td_hemv_c128; Sp_td_diag; Sp_td_vcopy; Sp_larft; Sp_td_zinit; Sp_td_out; Sp_dc_leaves; Sp_dc_scatter; Sp_dc_deflate_f32; Sp_dc_deflate_f64; Sp_dc_secular_f32; Sp_dc_secular_f64; Sp_dc_product; Sp_dc_sort; Sp_tri_bisect; Sp_bd_stage; Sp_bd_left_f32; Sp_bd_left_f64; Sp_bd_left_c64; Sp_bd_left_c128; Sp_bd_wh; Sp_bd_updl; Sp_bd_right_f32; Sp_bd_right_f64; Sp_bd_right_c64; Sp_bd_right_c128; Sp_bd_wn; Sp_bd_updr; Sp_bd_tgk; Sp_bd_values; Sp_bd_ginit; Sp_bd_gen_f32; Sp_bd_gen_f64; Sp_bd_gen_c64; Sp_bd_gen_c128; Sp_bd_apply; Sp_bd_xinit; Sp_bd_vcopy; Sp_bd_rank; Sp_bd_out; Sp_eig_schur_f32; Sp_eig_schur_f64; Sp_eig_schur_c64; Sp_eig_schur_c128; Sp_eig_norms; Sp_eig_vectors_f32; Sp_eig_vectors_f64; Sp_eig_vectors_c64; Sp_eig_vectors_c128; Sp_eig_finish; Sp_eye |]
+let all = [| Zero; Loop_map; Loop_reduce; Loop_scan; Loop_network; Loop_carries; Loop_plain; Loop_plain_scan; Loop_plain_carries; Move; Runs_chunk; Runs_carry; Runs_merge; Assemble; Fold; Scatter; Scatter_tile_f32; Scatter_tile_f64; Scatter_keys; Scatter_level_f32; Scatter_level_f64; Fft_f32; Fft_f64; Fft_real_f32; Fft_real_f64; Sort_block; Sort_hist; Sort_count8; Sort_count12; Sort_count24; Sort_scatter8; Sort_scatter12; Sort_scatter24; Sort_round; Sort_gather; Unique_count; Unique_heads; Unique_rank; Unique_pairs; Unique_ids; Contract_pack; Contract_rows; Contract_ks; Contract_f32_128x128; Contract_f32_64x64; Contract_f32_32x32; Contract_f32_r8; Contract_f64_64x64; Contract_f64_32x32; Contract_f64_r8; Contract_u32_64x64; Contract_u64_64x64; Contract_cv_f32_128x128; Contract_cv_f64_64x64; Contract_cv_u32_64x64; Contract_cv_u64_64x64; Contract_wmma_f16_128x128; Contract_wmma_bf16_128x128; Contract_wmma_8bit_128x128; Contract_wmma_any_16x64; Contract_gemv_f32; Contract_gemv_f64; Contract_gemv_u32; Contract_gemv_u64; La_trsm_f32; La_trsm_f64; La_trsm_c64; La_trsm_c128; La_lu_panel_f32; La_lu_panel_f64; La_lu_panel_c64; La_lu_panel_c128; La_chol_f32; La_chol_f64; La_chol_c64; La_chol_c128; La_qr_panel_f32; La_qr_panel_f64; La_qr_panel_c64; La_qr_panel_c128; La_gather; La_chol_finish; La_diag_zero; La_nan_where; La_qr_out; La_dense_v; La_iota; Sp_eigh_jacobi_f32; Sp_eigh_jacobi_f64; Sp_eigh_jacobi_c64; Sp_eigh_jacobi_c128; Sp_svd_jacobi_f32; Sp_svd_jacobi_f64; Sp_svd_jacobi_c64; Sp_svd_jacobi_c128; Sp_td_stage; Sp_td_col_f32; Sp_td_col_f64; Sp_td_col_c64; Sp_td_col_c128; Sp_td_hemv_f32; Sp_td_hemv_f64; Sp_td_hemv_c64; Sp_td_hemv_c128; Sp_td_diag; Sp_td_vcopy; Sp_larft; Sp_td_zinit; Sp_td_out; Sp_dc_leaves; Sp_dc_scatter; Sp_dc_deflate_f32; Sp_dc_deflate_f64; Sp_dc_secular_f32; Sp_dc_secular_f64; Sp_dc_product; Sp_dc_sort; Sp_tri_bisect; Sp_bd_stage; Sp_bd_col_f32; Sp_bd_col_f64; Sp_bd_col_c64; Sp_bd_col_c128; Sp_bd_row_f32; Sp_bd_row_f64; Sp_bd_row_c64; Sp_bd_row_c128; Sp_bd_tgk; Sp_bd_values; Sp_bd_ginit; Sp_bd_gen_f32; Sp_bd_gen_f64; Sp_bd_gen_c64; Sp_bd_gen_c128; Sp_bd_apply; Sp_bd_xinit; Sp_bd_vcopy; Sp_bd_rank; Sp_bd_out; Sp_eig_schur_f32; Sp_eig_schur_f64; Sp_eig_schur_c64; Sp_eig_schur_c128; Sp_eig_norms; Sp_eig_vectors_f32; Sp_eig_vectors_f64; Sp_eig_vectors_c64; Sp_eig_vectors_c128; Sp_eig_finish; Sp_eye |]
 
 let index = function
   | Zero -> 0
@@ -295,41 +291,37 @@ let index = function
   | Sp_dc_sort -> 116
   | Sp_tri_bisect -> 117
   | Sp_bd_stage -> 118
-  | Sp_bd_left_f32 -> 119
-  | Sp_bd_left_f64 -> 120
-  | Sp_bd_left_c64 -> 121
-  | Sp_bd_left_c128 -> 122
-  | Sp_bd_wh -> 123
-  | Sp_bd_updl -> 124
-  | Sp_bd_right_f32 -> 125
-  | Sp_bd_right_f64 -> 126
-  | Sp_bd_right_c64 -> 127
-  | Sp_bd_right_c128 -> 128
-  | Sp_bd_wn -> 129
-  | Sp_bd_updr -> 130
-  | Sp_bd_tgk -> 131
-  | Sp_bd_values -> 132
-  | Sp_bd_ginit -> 133
-  | Sp_bd_gen_f32 -> 134
-  | Sp_bd_gen_f64 -> 135
-  | Sp_bd_gen_c64 -> 136
-  | Sp_bd_gen_c128 -> 137
-  | Sp_bd_apply -> 138
-  | Sp_bd_xinit -> 139
-  | Sp_bd_vcopy -> 140
-  | Sp_bd_rank -> 141
-  | Sp_bd_out -> 142
-  | Sp_eig_schur_f32 -> 143
-  | Sp_eig_schur_f64 -> 144
-  | Sp_eig_schur_c64 -> 145
-  | Sp_eig_schur_c128 -> 146
-  | Sp_eig_norms -> 147
-  | Sp_eig_vectors_f32 -> 148
-  | Sp_eig_vectors_f64 -> 149
-  | Sp_eig_vectors_c64 -> 150
-  | Sp_eig_vectors_c128 -> 151
-  | Sp_eig_finish -> 152
-  | Sp_eye -> 153
+  | Sp_bd_col_f32 -> 119
+  | Sp_bd_col_f64 -> 120
+  | Sp_bd_col_c64 -> 121
+  | Sp_bd_col_c128 -> 122
+  | Sp_bd_row_f32 -> 123
+  | Sp_bd_row_f64 -> 124
+  | Sp_bd_row_c64 -> 125
+  | Sp_bd_row_c128 -> 126
+  | Sp_bd_tgk -> 127
+  | Sp_bd_values -> 128
+  | Sp_bd_ginit -> 129
+  | Sp_bd_gen_f32 -> 130
+  | Sp_bd_gen_f64 -> 131
+  | Sp_bd_gen_c64 -> 132
+  | Sp_bd_gen_c128 -> 133
+  | Sp_bd_apply -> 134
+  | Sp_bd_xinit -> 135
+  | Sp_bd_vcopy -> 136
+  | Sp_bd_rank -> 137
+  | Sp_bd_out -> 138
+  | Sp_eig_schur_f32 -> 139
+  | Sp_eig_schur_f64 -> 140
+  | Sp_eig_schur_c64 -> 141
+  | Sp_eig_schur_c128 -> 142
+  | Sp_eig_norms -> 143
+  | Sp_eig_vectors_f32 -> 144
+  | Sp_eig_vectors_f64 -> 145
+  | Sp_eig_vectors_c64 -> 146
+  | Sp_eig_vectors_c128 -> 147
+  | Sp_eig_finish -> 148
+  | Sp_eye -> 149
 
 let name = function
   | Zero -> "zero"
@@ -451,18 +443,14 @@ let name = function
   | Sp_dc_sort -> "sp_dc_sort"
   | Sp_tri_bisect -> "sp_tri_bisect"
   | Sp_bd_stage -> "sp_bd_stage"
-  | Sp_bd_left_f32 -> "sp_bd_left_f32"
-  | Sp_bd_left_f64 -> "sp_bd_left_f64"
-  | Sp_bd_left_c64 -> "sp_bd_left_c64"
-  | Sp_bd_left_c128 -> "sp_bd_left_c128"
-  | Sp_bd_wh -> "sp_bd_wh"
-  | Sp_bd_updl -> "sp_bd_updl"
-  | Sp_bd_right_f32 -> "sp_bd_right_f32"
-  | Sp_bd_right_f64 -> "sp_bd_right_f64"
-  | Sp_bd_right_c64 -> "sp_bd_right_c64"
-  | Sp_bd_right_c128 -> "sp_bd_right_c128"
-  | Sp_bd_wn -> "sp_bd_wn"
-  | Sp_bd_updr -> "sp_bd_updr"
+  | Sp_bd_col_f32 -> "sp_bd_col_f32"
+  | Sp_bd_col_f64 -> "sp_bd_col_f64"
+  | Sp_bd_col_c64 -> "sp_bd_col_c64"
+  | Sp_bd_col_c128 -> "sp_bd_col_c128"
+  | Sp_bd_row_f32 -> "sp_bd_row_f32"
+  | Sp_bd_row_f64 -> "sp_bd_row_f64"
+  | Sp_bd_row_c64 -> "sp_bd_row_c64"
+  | Sp_bd_row_c128 -> "sp_bd_row_c128"
   | Sp_bd_tgk -> "sp_bd_tgk"
   | Sp_bd_values -> "sp_bd_values"
   | Sp_bd_ginit -> "sp_bd_ginit"
@@ -607,18 +595,14 @@ let threads = function
   | Sp_dc_sort -> 256
   | Sp_tri_bisect -> 128
   | Sp_bd_stage -> 256
-  | Sp_bd_left_f32 -> 256
-  | Sp_bd_left_f64 -> 256
-  | Sp_bd_left_c64 -> 256
-  | Sp_bd_left_c128 -> 256
-  | Sp_bd_wh -> 256
-  | Sp_bd_updl -> 256
-  | Sp_bd_right_f32 -> 256
-  | Sp_bd_right_f64 -> 256
-  | Sp_bd_right_c64 -> 256
-  | Sp_bd_right_c128 -> 256
-  | Sp_bd_wn -> 128
-  | Sp_bd_updr -> 256
+  | Sp_bd_col_f32 -> 256
+  | Sp_bd_col_f64 -> 256
+  | Sp_bd_col_c64 -> 256
+  | Sp_bd_col_c128 -> 256
+  | Sp_bd_row_f32 -> 256
+  | Sp_bd_row_f64 -> 256
+  | Sp_bd_row_c64 -> 256
+  | Sp_bd_row_c128 -> 256
   | Sp_bd_tgk -> 256
   | Sp_bd_values -> 256
   | Sp_bd_ginit -> 256
@@ -763,18 +747,14 @@ let words = function
   | Sp_dc_sort -> 23
   | Sp_tri_bisect -> 23
   | Sp_bd_stage -> 44
-  | Sp_bd_left_f32 -> 44
-  | Sp_bd_left_f64 -> 44
-  | Sp_bd_left_c64 -> 44
-  | Sp_bd_left_c128 -> 44
-  | Sp_bd_wh -> 44
-  | Sp_bd_updl -> 44
-  | Sp_bd_right_f32 -> 44
-  | Sp_bd_right_f64 -> 44
-  | Sp_bd_right_c64 -> 44
-  | Sp_bd_right_c128 -> 44
-  | Sp_bd_wn -> 44
-  | Sp_bd_updr -> 44
+  | Sp_bd_col_f32 -> 44
+  | Sp_bd_col_f64 -> 44
+  | Sp_bd_col_c64 -> 44
+  | Sp_bd_col_c128 -> 44
+  | Sp_bd_row_f32 -> 44
+  | Sp_bd_row_f64 -> 44
+  | Sp_bd_row_c64 -> 44
+  | Sp_bd_row_c128 -> 44
   | Sp_bd_tgk -> 44
   | Sp_bd_values -> 44
   | Sp_bd_ginit -> 44
@@ -919,18 +899,14 @@ let lds = function
   | Sp_dc_sort -> 352
   | Sp_tri_bisect -> 352
   | Sp_bd_stage -> 3424
-  | Sp_bd_left_f32 -> 1376
-  | Sp_bd_left_f64 -> 2400
-  | Sp_bd_left_c64 -> 1376
-  | Sp_bd_left_c128 -> 2400
-  | Sp_bd_wh -> 6496
-  | Sp_bd_updl -> 352
-  | Sp_bd_right_f32 -> 1376
-  | Sp_bd_right_f64 -> 2400
-  | Sp_bd_right_c64 -> 1376
-  | Sp_bd_right_c128 -> 2400
-  | Sp_bd_wn -> 352
-  | Sp_bd_updr -> 352
+  | Sp_bd_col_f32 -> 1544
+  | Sp_bd_col_f64 -> 2728
+  | Sp_bd_col_c64 -> 2696
+  | Sp_bd_col_c128 -> 5032
+  | Sp_bd_row_f32 -> 520
+  | Sp_bd_row_f64 -> 680
+  | Sp_bd_row_c64 -> 648
+  | Sp_bd_row_c128 -> 936
   | Sp_bd_tgk -> 352
   | Sp_bd_values -> 352
   | Sp_bd_ginit -> 352
@@ -1052,10 +1028,10 @@ let vgprs = function
   | Sp_svd_jacobi_c64 -> 116
   | Sp_svd_jacobi_c128 -> 152
   | Sp_td_stage -> 25
-  | Sp_td_col_f32 -> 67
-  | Sp_td_col_f64 -> 81
-  | Sp_td_col_c64 -> 82
-  | Sp_td_col_c128 -> 115
+  | Sp_td_col_f32 -> 58
+  | Sp_td_col_f64 -> 72
+  | Sp_td_col_c64 -> 75
+  | Sp_td_col_c128 -> 108
   | Sp_td_hemv_f32 -> 42
   | Sp_td_hemv_f64 -> 49
   | Sp_td_hemv_c64 -> 51
@@ -1074,19 +1050,15 @@ let vgprs = function
   | Sp_dc_product -> 155
   | Sp_dc_sort -> 17
   | Sp_tri_bisect -> 63
-  | Sp_bd_stage -> 43
-  | Sp_bd_left_f32 -> 47
-  | Sp_bd_left_f64 -> 59
-  | Sp_bd_left_c64 -> 54
-  | Sp_bd_left_c128 -> 74
-  | Sp_bd_wh -> 40
-  | Sp_bd_updl -> 43
-  | Sp_bd_right_f32 -> 53
-  | Sp_bd_right_f64 -> 66
-  | Sp_bd_right_c64 -> 64
-  | Sp_bd_right_c128 -> 84
-  | Sp_bd_wn -> 41
-  | Sp_bd_updr -> 43
+  | Sp_bd_stage -> 45
+  | Sp_bd_col_f32 -> 112
+  | Sp_bd_col_f64 -> 140
+  | Sp_bd_col_c64 -> 118
+  | Sp_bd_col_c128 -> 156
+  | Sp_bd_row_f32 -> 115
+  | Sp_bd_row_f64 -> 136
+  | Sp_bd_row_c64 -> 138
+  | Sp_bd_row_c128 -> 160
   | Sp_bd_tgk -> 33
   | Sp_bd_values -> 31
   | Sp_bd_ginit -> 52
@@ -2015,7 +1987,7 @@ let sp_bd_tm = 27
 let sp_bd_gg = 28
 let sp_bd_w1 = 29
 let sp_bd_w2 = 30
-let sp_bd_wv = 31
+let sp_bd_parts = 31
 let sp_bd_tauq = 32
 let sp_bd_taup = 33
 let sp_bd_d = 34

@@ -37,6 +37,8 @@ namespace nx_spectral {
 
 #include "sp_tridiag.h"
 #undef NB
+#undef TR
+#undef TP
 
 #include "sp_stedc.h"
 #undef LEAF
@@ -45,6 +47,9 @@ namespace nx_spectral {
 
 #include "sp_bd.h"
 #undef S
+#undef NB
+#undef BW
+#undef TP
 #undef G
 #undef ARGS
 
@@ -153,28 +158,12 @@ template <class T> D void sp_bd_stage(const int64_t *p) {
   bd_stage<PARTS>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7), W(8), NPARTS);
 }
 
-template <class T> D void sp_bd_left(const int64_t *p) {
-  bd_left<T>(W(0), W(1), W(2), W(3), W(4), W(5));
+template <class T> D void sp_bd_col(const int64_t *p) {
+  bd_col<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6), W(7));
 }
 
-template <class T> D void sp_bd_wh(const int64_t *p) {
-  bd_wh<T>(W(0), W(1), W(2), W(3), W(4), W(5));
-}
-
-template <class T> D void sp_bd_updl(const int64_t *p) {
-  bd_updl<T>(W(0), W(1), W(2), W(3), W(4), W(5));
-}
-
-template <class T> D void sp_bd_right(const int64_t *p) {
-  bd_right<T>(W(0), W(1), W(2), W(3), W(4), W(5));
-}
-
-template <class T> D void sp_bd_wn(const int64_t *p) {
-  bd_wn<T>(W(0), W(1), W(2), W(3), W(4), W(5));
-}
-
-template <class T> D void sp_bd_updr(const int64_t *p) {
-  bd_updr<T>(W(0), W(1), W(2), W(3), W(4), W(5));
+template <class T> D void sp_bd_row(const int64_t *p) {
+  bd_row<T>(W(0), W(1), W(2), W(3), W(4), W(5), W(6));
 }
 
 template <class T> D void sp_bd_tgk(const int64_t *p) {
@@ -306,12 +295,8 @@ SPECTRAL_REAL(sp_dc_product, NX_SP_THREADS, NX_SP_PLAIN, dc_product)
 SPECTRAL_REAL(sp_dc_sort, NX_SP_THREADS, NX_SP_PLAIN, dc_sort)
 SPECTRAL_REAL(sp_tri_bisect, NX_SP_HALF, NX_SP_PLAIN, tri_bisect)
 SPECTRAL_ANY(sp_bd_stage, NX_SP_THREADS, NX_SP_WORDS, bd_stage)
-EACH(bd_left, NX_SP_THREADS, NX_SP_WORDS)
-SPECTRAL_ANY(sp_bd_wh, NX_SP_THREADS, NX_SP_WORDS, bd_wh)
-SPECTRAL_ANY(sp_bd_updl, NX_SP_THREADS, NX_SP_WORDS, bd_updl)
-EACH(bd_right, NX_SP_THREADS, NX_SP_WORDS)
-SPECTRAL_ANY(sp_bd_wn, NX_SP_HALF, NX_SP_WORDS, bd_wn)
-SPECTRAL_ANY(sp_bd_updr, NX_SP_THREADS, NX_SP_WORDS, bd_updr)
+EACH(bd_col, NX_SP_THREADS, NX_SP_WORDS)
+EACH(bd_row, NX_SP_THREADS, NX_SP_WORDS)
 SPECTRAL_ANY(sp_bd_tgk, NX_SP_THREADS, NX_SP_WORDS, bd_tgk)
 SPECTRAL_ANY(sp_bd_values, NX_SP_THREADS, NX_SP_WORDS, bd_values)
 SPECTRAL_ANY(sp_bd_ginit, NX_SP_THREADS, NX_SP_WORDS, bd_ginit)

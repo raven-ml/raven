@@ -31,7 +31,6 @@
    exponent; x's products with W's and V's columns. */
 #define TP (2 * NB + 2)
 
-template <class T> struct td_refl;
 D int td_blocks(int n) { return (n + TR - 1) / TR; }
 
 /* Workspace per matrix: A (n²), W (n × NB), Vc (n × NB, row-major), T
@@ -43,12 +42,13 @@ template <class T> struct td_ws {
   T *a, *w, *vc, *t, *g, *tau, *parts, *wv, *tt;
   R *d, *e;
   int *ok, *ex;
-  td_refl<T> *h;
+  sp_refl<T> *h;
   uint32_t *ticket;
   /* [tb] an element's bytes: a step of parts alone takes its format's
      workspace as T = R, and every offset counts tb bytes an element, so
      that view finds each field where the format's own does. */
   D td_ws(void *base, int64_t b, int n, int tb = sizeof(T)) {
+    static_assert(sizeof(sp_refl<T>) <= 64, "the workspace's reflector");
     size_t nn = (size_t)n * n;
     size_t per = sp_td_per(n, tb, sizeof(R));
     char *p = (char *)base + (size_t)b * per;
@@ -65,7 +65,7 @@ template <class T> struct td_ws {
     parts = (T *)(p = (char *)ok + 16);
     wv = (T *)(p += (1 + (size_t)td_blocks(n) * TP) * tb);
     tt = (T *)(p += (size_t)n * tb);
-    h = (td_refl<T> *)(p += 2 * NB * tb);
+    h = (sp_refl<T> *)(p += 2 * NB * tb);
     ticket = (uint32_t *)(p + 64);
   }
   /* Block k's sums. */
@@ -124,64 +124,6 @@ NOINLINE void td_stage(const R *src, void *wsp, int64_t nb, int n, int scan, int
       *ws.ticket = 0;
     }
   }
-}
-
-/* Column c's reflector H = I − τ v vᴴ (xLARFG) from td_col's sums: α
-   staged in parts[0], x = A(c+2:n, c), v = [1; (x p) s]. ‖x‖ =
-   2^e √(Σ_k 2^2(e_k − e) q_k) (td_sum). β below safmin takes one scaling
-   of x and α by p = 1 / safmin, which leaves it normal: β is at least
-   the least subnormal number. */
-template <class T> struct td_refl {
-  typedef typename real_of<T>::R R;
-  T tau, s;
-  R p;
-  int e;
-  /* v's element past its first, from x's. */
-  D T v(T x) const { return (x * p) * s; }
-  /* Σ y v over v's elements past its first, from z = Σ y x 2^−e. */
-  D T of(T z) const { return scaled(z * s, e); }
-};
-
-/* The blocks' sums for column c at [slot], each over 2^(m e_k), over
-   2^(m e), e the largest e_k but at least the least normal number's: in
-   one pass, the sum taken down as e grows. */
-template <class T>
-D T td_sum(const td_ws<T> &ws, int n, int c, int slot, int m, int &e) {
-  typedef typename real_of<T>::R R;
-  T z = elt<T>((R)0);
-  e = ilogb(lim<R>::tiny());
-  #pragma unroll 1
-  for (int k = c / TR; k < td_blocks(n); k++) {
-    const R ek = re(ws.part(k)[1]);
-    const T y = ws.part(k)[slot];
-    if (ek > e) z = scaled(z, m * (e - (int)ek)), e = (int)ek;
-    if (ek > -(R)INFINITY) z += scaled(y, m * ((int)ek - e));
-  }
-  return z;
-}
-
-/* Column c's reflector, its β and τ stored. */
-template <class T>
-D td_refl<T> td_reflector(const td_ws<T> &ws, int n, int c) {
-  typedef typename real_of<T>::R R;
-  static_assert(sizeof(td_refl<T>) <= 64, "the workspace's reflector");
-  const R sm = safmin<R>();
-  td_refl<T> h = {elt<T>((R)0), elt<T>((R)1), (R)1, 0};
-  R xnorm = sqrt(re(td_sum(ws, n, c, 0, 2, h.e)));
-  xnorm = ldexp(xnorm, h.e);
-  R ar = re(ws.parts[0]), ai = im(ws.parts[0]), beta = ar;
-  if (xnorm != 0 || ai != 0) {
-    beta = ar >= 0 ? -lapy3(ar, ai, xnorm) : lapy3(ar, ai, xnorm);
-    if (fabs(beta) < sm) {
-      h.p = 1 / sm, h.e += ilogb(h.p), ar *= h.p, ai *= h.p, xnorm *= h.p;
-      beta = ar >= 0 ? -lapy3(ar, ai, xnorm) : lapy3(ar, ai, xnorm);
-    }
-    h.tau = elt<T>((beta - ar) / beta, -(ai / beta));
-    h.s = cdiv(elt<T>((R)1), elt<T>(ar - beta, ai));
-    beta /= h.p;
-  }
-  ws.e[c] = beta, ws.tau[c] = h.tau;
-  return h;
 }
 
 /* For panel [j0] of [nbk] columns: finish W's column i − 1, then bring
@@ -270,15 +212,18 @@ D void td_col(void *wsp, int64_t nb, int n, int j0, int nbk, int i) {
        element 1), a lone block without the ticket. */
     if (per > 1 && !last_of(ws.ticket, per)) continue;
     barrier();
-    if (t == 0) *ws.h = td_reflector(ws, n, c);
+    const T *p0 = ws.part(k0);
+    if (warp == 0) {
+      const sp_refl<T> h = sp_reflector(ws.parts[0], p0, per, TP);
+      if (lane == 0) *ws.h = h, ws.e[c] = h.beta, ws.tau[c] = h.tau;
+    }
     barrier();
-    const td_refl<T> h = *ws.h;
-    int e;
-    if (t < i)
-      ws.tt[t] = conj(M(w, c + 1, t)) + h.of(td_sum(ws, n, c, 2 + t, 1, e));
-    else if (t < 2 * i)
-      ws.tt[NB + t - i] = conj(M(a, c + 1, j0 + t - i)) +
-                          h.of(td_sum(ws, n, c, 2 + NB + t - i, 1, e));
+    const sp_refl<T> h = *ws.h;
+    sp_sums(p0, per, TP, 2 * i, [&](int v) { return 2 + (v < i ? v : NB + v - i); },
+            [&](int v, T z) {
+              ws.tt[v < i ? v : NB + v - i] =
+                  conj(v < i ? M(w, c + 1, v) : M(a, c + 1, j0 + v - i)) + h.of(z);
+            });
     #pragma unroll 1
     for (int q = c + 2 + t; q < n; q += nthr()) M(a, q, c) = h.v(M(a, q, c));
   }

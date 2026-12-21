@@ -149,6 +149,97 @@ NOINLINE T reflector(T *alpha, T *x, int64_t len, size_t s, typename real_of<T>:
   return tau;
 }
 
+/* A reflector made by blocks (eigh's td_col, svd's bd_col and bd_row):
+   each block of a column's elements x writes TP sums, [0] Σ |x|² over
+   2^(2 e_k), [1] e_k, the exponent of its largest part (−∞ for none),
+   then products Σ y x over 2^e_k; the last block to finish combines
+   them. */
+
+/* The lanes a sum over [nk] blocks takes: nk's power of two, at most a
+   warp. */
+D int sp_width(int nk) {
+  int w = 1;
+  #pragma unroll 1
+  while (w < nk && w < 32) w <<= 1;
+  return w;
+}
+
+/* The sums at slot [slot] of the [nk] blocks at [pk], [tp] apart, each
+   over 2^(m e_k), over 2^(m e), e the largest e_k but at least the least
+   normal number's. Each aligned group of sp_width(nk) lanes takes one,
+   every lane of it alike: a lane's blocks in order, then one tree. */
+template <class T>
+D T sp_sum(const T *pk, int nk, int tp, int slot, int m, int &e) {
+  typedef typename real_of<T>::R R;
+  const int w = sp_width(nk), l = tid() % w;
+  R x = (R)ilogb(lim<R>::tiny());
+  #pragma unroll 1
+  for (int k = l; k < nk; k += w) x = fmax(x, re(pk[(size_t)k * tp + 1]));
+  #pragma unroll 1
+  for (int o = w / 2; o > 0; o >>= 1) x = fmax(x, lane_down(x, o));
+  e = (int)lane_lead(x, w);
+  T z = elt<T>((R)0);
+  #pragma unroll 1
+  for (int k = l; k < nk; k += w) {
+    const R ek = re(pk[(size_t)k * tp + 1]);
+    if (ek > -(R)INFINITY) z += scaled(pk[(size_t)k * tp + slot], m * ((int)ek - e));
+  }
+  R zr = re(z), zi = im(z);
+  #pragma unroll 1
+  for (int o = w / 2; o > 0; o >>= 1) {
+    zr += lane_down(zr, o);
+    if (real_of<T>::cplx) zi += lane_down(zi, o);
+  }
+  return elt<T>(lane_lead(zr, w), real_of<T>::cplx ? lane_lead(zi, w) : (R)0);
+}
+
+/* f(v, z) at one lane for each v in [0, n), z the sum at slot(v) over 2^e
+   (sp_sum, m 1), a block's warps alike: 32 / sp_width(nk) sums a warp. */
+template <class T, class S, class F>
+D void sp_sums(const T *pk, int nk, int tp, int n, S slot, F f) {
+  const int w = sp_width(nk), g = 32 / w, lane = tid() % 32;
+  #pragma unroll 1
+  for (int v0 = tid() / 32 * g; v0 < n; v0 += nthr() / 32 * g) {
+    const int v = v0 + lane / w;
+    int e;
+    const T z = sp_sum(pk, nk, tp, slot(v < n ? v : n - 1), 1, e);
+    if (v < n && lane % w == 0) f(v, z);
+  }
+}
+
+/* The reflector H = I − τ v vᴴ with Hᴴ [α; x] = [β; 0] (xLARFG), v =
+   [1; (x p) s], from the blocks' sums: ‖x‖ = 2^e √(Σ_k 2^2(e_k − e) q_k).
+   β below safmin takes one scaling of x and α by p = 1 / safmin, which
+   leaves it normal: β is at least the least subnormal number. */
+template <class T> struct sp_refl {
+  typedef typename real_of<T>::R R;
+  T tau, s;
+  R p, beta;
+  int e;
+  /* v's element past its first, from x's. */
+  D T v(T x) const { return (x * p) * s; }
+  /* Σ y v over v's elements past its first, from z = Σ y x 2^−e. */
+  D T of(T z) const { return scaled(z * s, e); }
+};
+template <class T>
+D sp_refl<T> sp_reflector(T alpha, const T *pk, int nk, int tp) {
+  typedef typename real_of<T>::R R;
+  const R sm = safmin<R>();
+  sp_refl<T> h = {elt<T>((R)0), elt<T>((R)1), (R)1, re(alpha), 0};
+  R xnorm = ldexp(sqrt(re(sp_sum(pk, nk, tp, 0, 2, h.e))), h.e);
+  R ar = re(alpha), ai = im(alpha);
+  if (xnorm == 0 && ai == 0) return h;
+  R beta = ar >= 0 ? -lapy3(ar, ai, xnorm) : lapy3(ar, ai, xnorm);
+  if (fabs(beta) < sm) {
+    h.p = 1 / sm, h.e += ilogb(h.p), ar *= h.p, ai *= h.p, xnorm *= h.p;
+    beta = ar >= 0 ? -lapy3(ar, ai, xnorm) : lapy3(ar, ai, xnorm);
+  }
+  h.tau = elt<T>((beta - ar) / beta, -(ai / beta));
+  h.s = cdiv(elt<T>((R)1), elt<T>(ar - beta, ai));
+  h.beta = beta / h.p;
+  return h;
+}
+
 /* c ← (I − τ v vᴴ) c, c the [m] × [k] block at [c], columns [n] apart:
    each thread a column (xLARF from the left). */
 template <class T>

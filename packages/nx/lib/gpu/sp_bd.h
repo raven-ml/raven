@@ -5,10 +5,16 @@
 
 /* svd past the small path. g, a or aᴴ where a is wide, M × K with
    M ≥ K, is reduced to g = Q B Pᴴ, B real upper bidiagonal, by
-   Householder reflectors from both sides (xGEBD2), each a few launches
-   over every matrix: the reflector (one block per matrix), its product
-   with the trailing matrix (a warp per column, or a thread per row),
-   the rank-one update (a thread per element).
+   Householder reflectors from both sides, as LAPACK's blocked xGEBRD:
+   panels of NB columns and rows (xLABRD), two launches a column c over
+   every matrix, then the trailing update g −= V Yᴴ + X U as two
+   products, U the panel's rows of g. bd_col, a group a block of BW rows,
+   finishes X's column of row c − 1's reflector, brings column c up to
+   date and sums its parts, and its last group to finish makes c's left
+   reflector; bd_row, a warp a column, makes Y's column, brings row c up
+   to date, and its last group makes the right reflector. Each reads
+   the trailing matrix once, as a product with a reflector. Sums run in
+   a fixed order, as eigh's (sp_tridiag.h).
 
    B's singular values alone come by bisection on the Golub-Kahan matrix
    (sp_stedc.h's tri_bisect), the symmetric tridiagonal of zero diagonal
@@ -26,12 +32,25 @@
 #include "sp_block.h"
 
 #define S 8
+#define NB NX_SP_BD_NB
+#define BW 32
+#define TP (2 * NB + 2)
+
+/* A matrix's blocks of BW rows. */
+D int bd_blocks(int64_t M) { return (int)((M + BW - 1) / BW); }
 
 template <class T> struct bd_ws {
   typedef typename real_of<T>::R R;
-  T *g, *x, *y, *vc, *tm, *gg, *wv, *tauq, *taup;
+  T *g, *x, *y, *vc, *tm, *gg, *tauq, *taup;
   R *d, *e, *ub, *vb, *rec, *sc;
   int *sw, *st, cap;
+  /* The reduction's: the column's α, then each block's sums (TP), t₁ and
+     t₂ (2 NB), its reflector (64 bytes) and a ticket; X (M × NB) and Y
+     (K × NB), column-major, over vc and w1, which the vectors take
+     after. */
+  T *parts, *tt, *xp, *yp;
+  sp_refl<T> *h;
+  uint32_t *ticket;
   /* The views of matrix [b]'s workspace, laid out for the call's format,
      [t] an element's bytes: a step of reals alone takes its format's
      workspace as T = R. */
@@ -44,7 +63,6 @@ template <class T> struct bd_ws {
     vc = (T *)(p + SP_BD(l, vc, VC));
     tm = (T *)(p + SP_BD(l, tm, TM));
     gg = (T *)(p + SP_BD(l, gg, GG));
-    wv = (T *)(p + SP_BD(l, wv, WV));
     tauq = (T *)(p + SP_BD(l, tauq, TAUQ));
     taup = (T *)(p + SP_BD(l, taup, TAUP));
     d = (R *)(p + SP_BD(l, d, D));
@@ -56,7 +74,17 @@ template <class T> struct bd_ws {
     sw = (int *)(p + SP_BD(l, sw, SW));
     st = (int *)(p + SP_BD(l, st, ST));
     cap = (int)SP_BD(l, cap, CAP);
+    static_assert(sizeof(sp_refl<T>) <= 64, "the workspace's reflector");
+    char *q = p + SP_BD(l, parts, PARTS);
+    parts = (T *)q;
+    tt = (T *)(q += (1 + (size_t)bd_blocks(M) * TP) * t);
+    h = (sp_refl<T> *)(q += 2 * NB * t);
+    ticket = (uint32_t *)(q + 64);
+    xp = vc;
+    yp = (T *)(p + SP_BD(l, w1, W1));
   }
+  /* Block k's sums. */
+  D T *part(int k) const { return parts + 1 + (size_t)k * TP; }
 };
 
 #define G(i, j) ws.g[(size_t)(i) + (size_t)(j) * M]
@@ -80,7 +108,7 @@ NOINLINE void bd_stage(const R *a, ARGS, int64_t m, int64_t n, int scan, int P) 
     const int s = (int)split(b, groups, sm);
     bd_ws<R> ws(wsp, b, M, K, gc, P * sizeof(R));
     const R *src = a + b * mn * P;
-    R *pp = (R *)ws.wv;
+    R *pp = (R *)ws.parts;
     const size_t k0 = s * share, k1 = k0 + share < mn ? k0 + share : mn;
     if (scan) {
       R big = 0;
@@ -106,123 +134,194 @@ NOINLINE void bd_stage(const R *a, ARGS, int64_t m, int64_t n, int scan, int P) 
     #pragma unroll 1
     for (int j = tid(); j < K * P; j += nthr())
       ws.taup[j] = ws.tauq[j] = (R)0;
-    if (tid() == 0) ws.st[NX_SP_ST_OK] = ok, ws.st[NX_SP_ST_EX] = ex;
+    if (tid() == 0)
+      ws.st[NX_SP_ST_OK] = ok, ws.st[NX_SP_ST_EX] = ex, *ws.ticket = 0;
   }
 }
 
-/* The left reflector of column c, H = I − τ v vᴴ, v = g(c:M, c) with
-   its unit stored; d[c] = β. One block per matrix. */
-template <class T> D void bd_left(ARGS, int c) {
+#define XA(i, j) ws.xp[(size_t)(i) + (size_t)(j) * M]
+#define YA(i, j) ws.yp[(size_t)(i) + (size_t)(j) * K]
+
+/* For panel [j0] of [nbk] columns, i ≤ nbk: X's column p = i − 1, then
+   column c = j0 + i brought up to date and its left reflector H = I −
+   τ v vᴴ, v = g(c:M, c) with its unit stored, d[c] = β. A group a block
+   of BW rows, a lane a row; the rows' products with row c − 1's
+   reflector a warp a slice of the columns. */
+template <class T> D void bd_col(ARGS, int j0, int nbk, int i) {
   typedef typename real_of<T>::R R;
-  static SHARED R sh[256];
-  #pragma unroll 1
-  for (int64_t b = bid_x(); b < nb; b += ngx()) {
-    bd_ws<T> ws(wsp, b, M, K, gc);
-    T *alpha = &G(c, c);
-    T tau = reflector(alpha, alpha + 1, M - c - 1, 1, sh);
-    if (tid() == 0) {
-      ws.d[c] = re(*alpha);
-      ws.tauq[c] = tau;
-      *alpha = elt<T>((R)1);
-    }
-    barrier();
-  }
-}
-
-/* w_j = vᴴ g(c:M, j), j in (c, K): a block per column, its sum by the
-   block's fixed tree. */
-template <class T> D void bd_wh(ARGS, int c) {
-  typedef typename real_of<T>::R R;
-  static SHARED R sh[256];
-  const int cols = K - c - 1;
-  const bool small = is_small(nb * cols);
-  #pragma unroll 1
-  for (int64_t q = bid_x(); q < nb * cols; q += ngx()) {
-    int64_t b = q;
-    int j = c + 1 + (int)split(b, cols, small);
-    bd_ws<T> ws(wsp, b, M, K, gc);
-    T s = elt<T>((R)0);
-    #pragma unroll 1
-    for (int64_t r = c + tid(); r < M; r += nthr())
-      s += conj(G(r, c)) * G(r, j);
-    R sr = bsum(re(s), sh), si = real_of<T>::cplx ? bsum(im(s), sh) : (R)0;
-    if (tid() == 0) ws.wv[j] = elt<T>(sr, si);
-  }
-}
-
-/* g(c:M, c+1:K) −= conj(τ) v wᵀ: Hᴴ from the left. */
-template <class T> D void bd_updl(ARGS, int c) {
-  const int64_t rows = M - c, per = rows * (K - c - 1);
+  static SHARED R sh[NX_SP_THREADS / 32];
+  static SHARED T sx[NX_SP_THREADS / 32][BW], xs[BW];
+  const int c = j0 + i, k0 = c / BW, per = bd_blocks(M) - k0;
+  const int lane = tid() % 32, warp = tid() / 32, nw = nthr() / 32;
   const bool small = is_small(nb * per);
   #pragma unroll 1
-  for (int64_t q = (int64_t)bid_x() * nthr() + tid(); q < nb * per;
-       q += (int64_t)ngx() * nthr()) {
+  for (int64_t q = bid_x(); q < nb * per; q += ngx()) {
     int64_t b = q;
-    int64_t k = split(b, per, small);
-    int64_t r = c + split(k, rows, small);
-    int j = c + 1 + (int)k;
+    const int k = k0 + (int)split(b, per, small);
+    const int64_t r = (int64_t)k * BW + lane;
     bd_ws<T> ws(wsp, b, M, K, gc);
-    G(r, j) -= conj(ws.tauq[c]) * G(r, c) * ws.wv[j];
-  }
-}
-
-/* The right reflector of row c, G = I − τ u uᴴ, u the conjugated row
-   g(c, c+1:K) with its unit, stored as u; e[c] = β. One block per
-   matrix. */
-template <class T> D void bd_right(ARGS, int c) {
-  typedef typename real_of<T>::R R;
-  static SHARED R sh[256];
-  #pragma unroll 1
-  for (int64_t b = bid_x(); b < nb; b += ngx()) {
-    bd_ws<T> ws(wsp, b, M, K, gc);
-    #pragma unroll 1
-    for (int j = c + 1 + tid(); j < K; j += nthr())
-      G(c, j) = conj(G(c, j));
+    const bool in = warp == 0 && r >= c && r < M;
+    if (i > 0) {
+      /* X(r, p) = τ (g(r, c:K) u − V(r, 0:i) s₁ − X(r, 0:p) s₂), u =
+         conj(g(c − 1, c:K)), its unit stored; s₁ and s₂ bd_row's. */
+      const int p = i - 1;
+      T y = elt<T>((R)0);
+      if (r < M) {
+        #pragma unroll 4
+        for (int j = c + warp; j < K; j += nw) y += G(r, j) * conj(G(c - 1, j));
+      }
+      sx[warp][lane] = y;
+      barrier();
+      if (in) {
+        y = sx[0][lane];
+        #pragma unroll 1
+        for (int w = 1; w < nw; w++) y += sx[w][lane];
+        #pragma unroll 1
+        for (int q = 0; q < i; q++)
+          y -= G(r, j0 + q) * ws.tt[q] + (q < p ? XA(r, q) * ws.tt[NB + q] : elt<T>((R)0));
+        XA(r, p) = ws.taup[c - 1] * y;
+      }
+    }
+    if (i == nbk) continue;
+    /* g(c:M, c) −= V(c:M, 0:i) conj(Y(c, 0:i))ᵀ + X(c:M, 0:i) U(0:i, c) */
+    T x = elt<T>((R)0);
+    if (in) {
+      T y = G(r, c);
+      #pragma unroll 4
+      for (int q = 0; q < i; q++)
+        y -= G(r, j0 + q) * conj(YA(c, q)) + XA(r, q) * G(j0 + q, c);
+      if (r == c) ws.parts[0] = y, y = elt<T>((R)1);
+      G(r, c) = y;
+      if (r > c) x = y;
+    }
+    /* The block's sums of x over 2^e_k: squares, and products with V's
+       and X's columns. */
+    R big = bmax(fmax(fabs(re(x)), fabs(im(x))), sh);
+    const R ek = big == 0 ? -(R)INFINITY : big - big == 0 ? (R)ilogb(big) : 0;
+    if (warp == 0) xs[lane] = ek > -(R)INFINITY ? scaled(x, -(int)ek) : x;
     barrier();
-    T *alpha = &G(c, c + 1);
-    T tau = reflector(alpha, alpha + M, K - c - 2, (size_t)M, sh);
-    if (tid() == 0) {
-      ws.e[c] = re(*alpha);
-      ws.taup[c] = tau;
-      *alpha = elt<T>((R)1);
+    T *pk = ws.part(k);
+    #pragma unroll 1
+    for (int v = warp; v <= 2 * i; v += nw) {
+      T a = elt<T>((R)0);
+      if (r > c && r < M)
+        a = v == 0 ? elt<T>(abs2(xs[lane]))
+                   : conj(v <= i ? G(r, j0 + v - 1) : XA(r, v - 1 - i)) * xs[lane];
+      a = warp_sum(a);
+      if (lane == 0) pk[v == 0 ? 0 : v <= i ? v + 1 : v + 1 + NB - i] = a;
+    }
+    if (tid() == 0) pk[1] = elt<T>(ek);
+    /* The last block makes the reflector, v, and t₁ = V(c:M, 0:i)ᴴ v,
+       t₂ = X(c:M, 0:i)ᴴ v, v's first element 1. */
+    if (per > 1 && !last_of(ws.ticket, per)) continue;
+    barrier();
+    const T *p0 = ws.part(k0);
+    if (warp == 0) {
+      const sp_refl<T> h = sp_reflector(ws.parts[0], p0, per, TP);
+      if (lane == 0) *ws.h = h, ws.d[c] = h.beta, ws.tauq[c] = h.tau;
     }
     barrier();
-  }
-}
-
-/* y_r = g(r, c+1:K) u, r in (c, M): a thread per row. */
-template <class T> D void bd_wn(ARGS, int c) {
-  typedef typename real_of<T>::R R;
-  const int64_t rows = M - c - 1;
-  const bool small = is_small(nb * rows);
-  #pragma unroll 1
-  for (int64_t q = (int64_t)bid_x() * nthr() + tid();
-       q < nb * rows; q += (int64_t)ngx() * nthr()) {
-    int64_t b = q;
-    int64_t r = c + 1 + split(b, rows, small);
-    bd_ws<T> ws(wsp, b, M, K, gc);
-    T s = elt<T>((R)0);
+    const sp_refl<T> h = *ws.h;
+    sp_sums(p0, per, TP, 2 * i, [&](int v) { return 2 + (v < i ? v : NB + v - i); },
+            [&](int v, T z) {
+              ws.tt[v < i ? v : NB + v - i] =
+                  conj(v < i ? G(c, j0 + v) : XA(c, v - i)) + h.of(z);
+            });
     #pragma unroll 1
-    for (int j = c + 1; j < K; j++) s += G(r, j) * G(c, j);
-    ws.wv[r] = s;
+    for (int64_t q = c + 1 + tid(); q < M; q += nthr()) G(q, c) = h.v(G(q, c));
   }
 }
 
-/* g(c+1:M, c+1:K) −= τ y uᴴ: G from the right. */
-template <class T> D void bd_updr(ARGS, int c) {
-  const int64_t rows = M - c - 1, per = rows * (K - c - 1);
+/* For row c = j0 + i: Y(c+1:K, i) = τ (g(c:M, c+1:K)ᴴ v − Y(c+1:K, 0:i)
+   t₁ − U(0:i, c+1:K)ᴴ t₂), U(q, j) = g(j0 + q, j); then the row brought
+   up to date and its right reflector G = I − τ u uᴴ, u over its
+   conjugate, conj(u) stored with its unit, e[c] = β. A group a block of
+   BW columns, a warp a column. */
+template <class T> D void bd_row(ARGS, int j0, int i) {
+  typedef typename real_of<T>::R R;
+  static SHARED R sh[NX_SP_THREADS / 32];
+  static SHARED T zs[BW];
+  const int c = j0 + i, k0 = (c + 1) / BW, per = bd_blocks(K) - k0;
+  const int lane = tid() % 32, warp = tid() / 32, nw = nthr() / 32;
   const bool small = is_small(nb * per);
   #pragma unroll 1
-  for (int64_t q = (int64_t)bid_x() * nthr() + tid(); q < nb * per;
-       q += (int64_t)ngx() * nthr()) {
+  for (int64_t q = bid_x(); q < nb * per; q += ngx()) {
     int64_t b = q;
-    int64_t k = split(b, per, small);
-    int64_t r = c + 1 + split(k, rows, small);
-    int j = c + 1 + (int)k;
+    const int k = k0 + (int)split(b, per, small);
     bd_ws<T> ws(wsp, b, M, K, gc);
-    G(r, j) -= ws.taup[c] * ws.wv[r] * conj(G(c, j));
+    #pragma unroll 1
+    for (int jj = warp; jj < BW; jj += nw) {
+      const int j = k * BW + jj;
+      if (j <= c || j >= K) {
+        if (lane == 0) zs[jj] = elt<T>((R)0);
+        continue;
+      }
+      const T gcj = G(c, j);
+      T y = elt<T>((R)0);
+      #pragma unroll 4
+      for (int64_t r = c + lane; r < M; r += 32) y += conj(G(r, j)) * G(r, c);
+      #pragma unroll 1
+      for (int q = lane; q < i; q += 32)
+        y -= YA(j, q) * ws.tt[q] + conj(G(j0 + q, j)) * ws.tt[NB + q];
+      y = ws.tauq[c] * warp_sum(y);
+      /* g(c, j) −= V(c, 0:i+1) conj(Y(j, 0:i+1)) + X(c, 0:i) U(0:i, j),
+         V(c, i) = 1. */
+      T z = elt<T>((R)0);
+      #pragma unroll 1
+      for (int q = lane; q < i; q += 32)
+        z += G(c, j0 + q) * conj(YA(j, q)) + XA(c, q) * G(j0 + q, j);
+      z = conj(gcj - (warp_sum(z) + conj(y)));
+      if (lane == 0) {
+        YA(j, i) = y;
+        if (j == c + 1) ws.parts[0] = z, G(c, j) = elt<T>((R)1);
+        else G(c, j) = conj(z);
+        zs[jj] = j > c + 1 ? z : elt<T>((R)0);
+      }
+    }
+    /* The block's sums of x = conj(g(c, c+2:K)) over 2^e_k: squares, and
+       products with Y's columns and U's rows. */
+    barrier();
+    const T x = tid() < BW ? zs[tid()] : elt<T>((R)0);
+    R big = bmax(fmax(fabs(re(x)), fabs(im(x))), sh);
+    const R ek = big == 0 ? -(R)INFINITY : big - big == 0 ? (R)ilogb(big) : 0;
+    if (tid() < BW && ek > -(R)INFINITY) zs[tid()] = scaled(x, -(int)ek);
+    barrier();
+    const int j = k * BW + lane;
+    T *pk = ws.part(k);
+    #pragma unroll 1
+    for (int v = warp; v <= 2 * i + 1; v += nw) {
+      T a = elt<T>((R)0);
+      if (j > c + 1 && j < K)
+        a = v == 0 ? elt<T>(abs2(zs[lane]))
+            : v <= i + 1 ? conj(YA(j, v - 1)) * zs[lane]
+                         : G(j0 + v - i - 2, j) * zs[lane];
+      a = warp_sum(a);
+      if (lane == 0) pk[v == 0 ? 0 : v <= i + 1 ? v + 1 : v + NB - i] = a;
+    }
+    if (tid() == 0) pk[1] = elt<T>(ek);
+    /* The last block makes the reflector, u, and s₁ = Y(c+1:K, 0:i+1)ᴴ
+       u, s₂ = U(0:i, c+1:K) u, u's first element 1. */
+    if (per > 1 && !last_of(ws.ticket, per)) continue;
+    barrier();
+    const T *p0 = ws.part(k0);
+    if (warp == 0) {
+      const sp_refl<T> h = sp_reflector(ws.parts[0], p0, per, TP);
+      if (lane == 0) *ws.h = h, ws.e[c] = h.beta, ws.taup[c] = h.tau;
+    }
+    barrier();
+    const sp_refl<T> h = *ws.h;
+    sp_sums(p0, per, TP, 2 * i + 1, [&](int v) { return 2 + (v <= i ? v : NB + v - i - 1); },
+            [&](int v, T z) {
+              if (v <= i) ws.tt[v] = conj(YA(c + 1, v)) + h.of(z);
+              else ws.tt[NB + v - i - 1] = G(j0 + v - i - 1, c + 1) + h.of(z);
+            });
+    #pragma unroll 1
+    for (int j = c + 2 + tid(); j < K; j += nthr()) G(c, j) = conj(h.v(conj(G(c, j))));
   }
 }
+
+#undef XA
+#undef YA
 
 /* The Golub-Kahan tridiagonal of B for bisection: zero diagonal and
    d0, e0, d1, … below it, 2K of each per matrix. */
@@ -644,7 +743,7 @@ template <class R> NOINLINE void bd_xinit(ARGS, int P) {
 
 /* The panel's reflectors, zeros above their units, row-major into Vc:
    side 0 the left ones (rows j0…M), side 1 the right ones (rows
-   j0+1…K). */
+   j0+1…K), g holding their conjugates. */
 template <class R> NOINLINE void bd_vcopy(ARGS, int j0, int nbk, int side, int P) {
   const int64_t rows = side ? K - j0 - 1 : M - j0;
   const int64_t per = rows * nbk;
@@ -668,7 +767,7 @@ template <class R> NOINLINE void bd_vcopy(ARGS, int j0, int nbk, int side, int P
     }
     R *v = ws.vc + k * P;
     v[0] = r < c ? (R)0 : r == c ? (R)1 : ws.g[at * P];
-    if (P == 2) v[1] = r <= c ? (R)0 : ws.g[at * P + 1];
+    if (P == 2) v[1] = r <= c ? (R)0 : side ? -ws.g[at * P + 1] : ws.g[at * P + 1];
   }
 }
 
