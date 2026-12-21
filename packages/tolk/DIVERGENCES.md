@@ -2040,12 +2040,18 @@ cubin again, measured with the driver's cache missing.
   `Tolk_engine.block_work`, `Tolk_engine.operation_bytes`,
   `Tolk_engine.blocks` and `Tolk_engine.split_grid`.
 - **Differs:**
-  - For a CPU target, once the kernel is final (after `pm_cast_const`), the
-    largest range of axis type `WEAK` whose end reads no range, of at least
-    two iterations, inside no loop a back edge repeats (D340), and on which
-    every store to global memory, by its address, and every call and piece
-    of custom code, by its sources, depend, runs `block_lo + r` for `r` below
-    `block_hi - block_lo`.
+  - For a CPU target, once the kernel is final (after `pm_cast_const`), of
+    the ranges of axis type `WEAK` whose end reads no range, of at least two
+    iterations, inside no loop a back edge repeats (D340), and on which every
+    store to global memory, by its address, and every call and piece of
+    custom code, by its sources, depend, one runs `block_lo + r` for `r`
+    below `block_hi - block_lo`: the one of most iterations up to 32, two
+    blocks a core on hosts of up to 16 cores; of those, the one that gives
+    the most blocks whose stores share no cache line of 128 bytes, its
+    iterations times the fraction of a line by which every store moves at an
+    iteration, its offset at `r = 1` less its offset at `r = 0`, the other
+    ranges at 0, simplified, a store whose step is no constant moving a whole
+    line; of those, the largest.
   - `block_lo` and `block_hi` are new variables of the range's type, bounded
     by `[0, n]` for a loop of `n` iterations, in the first two slots past
     those the kernel's parameters took, a loop's trip among them (D140), and
@@ -2082,17 +2088,19 @@ cubin again, measured with the driver's cache missing.
   tinygrad deleted its CPU threading (`OptOps.THREAD`) at 4197f7423, before the
   pin.
 - **Pinned by:** the Codegen suite: `host programs in blocks › a host program
-  splits the loop each store's address reads`, `› a split loop's estimates
-  count its whole loop past 2^31`, `› stores of separate loops split none`, `›
-  a store of no loop splits none`, `› a reduction's loop is never split`, `› a
-  serial loop is never split`, `› a loop shrunk by its guard splits at its
-  shrunk end, unguarded`, `› a split loop of 2^25 iterations keeps 32-bit
-  indices` and `› a split's bounds and a variable take slots of their own past
-  buffers that skip one`; `calls and custom code beside host blocks › a loop
-  beside one that does not depend on it does not split`, `› one beside a loop
-  runs once`, `› a loop that one depends on splits, beside no store` and `› a
-  loop that code depends on splits`; `lanes and threads › a range inside a
-  back edge runs in no host block`; the Tolk_engine suite: `host programs in
+  splits the loop each store's address reads`, `› of loops each store's
+  address reads that fill a host, the one of most blocks of whole lines
+  splits`, `› a split loop's estimates count its whole loop past 2^31`, `›
+  stores of separate loops split none`, `› a store of no loop splits none`,
+  `› a reduction's loop is never split`, `› a serial loop is never split`,
+  `› a loop shrunk by its guard splits at its shrunk end, unguarded`, `› a
+  split loop of 2^25 iterations keeps 32-bit indices` and `› a split's bounds
+  and a variable take slots of their own past buffers that skip one`; `calls
+  and custom code beside host blocks › a loop beside one that does not depend
+  on it does not split`, `› one beside a loop runs once`, `› a loop that one
+  depends on splits, beside no store` and `› a loop that code depends on
+  splits`; `lanes and threads › a range inside a back edge runs in no host
+  block`; the Tolk_engine suite: `host programs in
   blocks › a launch runs a block per 2^16 operations or 2^18 bytes, whichever
   gives more`, `› a program writes the same bits in any blocks`, `› a kernel
   that moves many bytes for few operations writes its values` and `› a run of a

@@ -10271,6 +10271,38 @@ let splits_the_output_loop () =
   in
   equal (list string) [ "block_lo"; "block_hi" ] names
 
+(* The trips of the loop that runs in blocks, of a transpose of no
+   optimisation into [rows] rows of 64 consecutive floats. *)
+let split_of_transpose rows =
+  let i = Ops.range ~axis_type:Weak (Int rows) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int 64) [ 1 ] in
+  let at a n b = Ops.add (Ops.mul a (Ops.int n)) b in
+  let prg =
+    Codegen.to_program
+      (Ops.sink
+         ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
+         [
+           Ops.end_
+             (Ops.store
+                (Ops.index (float_param (rows * 64) 0) [ at i 64 j ])
+                (Ops.index (float_param (rows * 64) 1) [ at j rows i ]))
+             [ i; j ];
+         ])
+      clang
+  in
+  match (kernel_info (Ops.nth prg 0)).split with
+  | Some { iterations = Int n; _ } -> n
+  | Some { iterations = Sym u; _ } -> failf "the split's iterations %a" Ops.pp u
+  | None -> failf "a loop runs in blocks"
+
+(* Over 56 rows, both loops fill a host, and blocks of the rows' loop share no
+   cache line, where the 64 trips along a row give two blocks of whole lines of
+   128 bytes: the rows' loop runs in blocks, though shorter. Over 8 rows, the
+   rows' loop fills less of a host, and the loop along the rows runs. *)
+let splits_rows_of_lines () =
+  equal int 56 (split_of_transpose 56);
+  equal int 64 (split_of_transpose 8)
+
 (* A kernel whose buffers take the slots 0 and 2, and which reads a variable:
    the block's bounds take the first two slots past the buffers', and the
    variable the first past theirs, so that a launch finds each by its slot. *)
@@ -10439,6 +10471,9 @@ let blocks =
     [
       test "a host program splits the loop each store's address reads"
         splits_the_output_loop;
+      test "of loops each store's address reads that fill a host, the one of \
+            most blocks of whole lines splits"
+        splits_rows_of_lines;
       test "stores of separate loops split none" leaves_separate_loops;
       test "a store of no loop splits none" leaves_a_store_of_no_loop;
       test "a reduction's loop is never split" leaves_a_reduction;

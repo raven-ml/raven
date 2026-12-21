@@ -20,14 +20,59 @@ let writes_memory st =
 let is_effect u = (is Op.Store u && writes_memory u) || is Op.Call u
 let trips r = Dtype.Value.to_int (vmax (nth r 0))
 
+(* The bytes of the longest cache line of the hosts tolk compiles for, Apple's
+   arm64 cores': blocks this far apart share no line on the others' 64 bytes
+   either. *)
+let line = 128
+
+(* The blocks that fill a host: two a core on hosts of up to 16 cores, so that
+   an uneven block's tail is half a core's work. A loop's blocks past it fill
+   no more cores. *)
+let fill = 32
+
+(* The bytes by which the address of the store [st] moves at a trip of [r], the
+   ranges [rs] other than [r] at 0: its offset at [r] = 1 less its offset at
+   [r] = 0, simplified. [None] for a store through a shrink, or where the
+   difference is no constant, as an offset read from memory makes it. *)
+let step rs r st =
+  let at = nth st 0 in
+  let at = if is Op.Cast at then nth at 0 else at in
+  match (op at, src at) with
+  | Op.Index, buf :: offset :: _ -> (
+      let offset_at v =
+        let value x = int ~dtype:(dtype x) (if x == r then v else 0) in
+        substitute ~calls:Skip ~pass:Fixed_point offset
+          (List.map (fun x -> (x, value x)) rs)
+      in
+      match ssimplify (alu (offset_at 1) Op.Sub [ offset_at 0 ]) with
+      | Int d -> Some (abs d * Dtype.itemsize (dtype (buf_uop buf)))
+      | Sym _ -> None)
+  | _ -> None
+
 (* The loop of the kernel of nodes [all] that runs in blocks, if any. A weak
    loop's steps are independent, so a block computes what the whole loop would
    for its iterations. A serial loop ({!Axis_type.Loop}), whose iterations may
    read each other's writes, never qualifies, nor does a loop a back edge
    repeats: each block would repeat it apart, around a condition another block
-   writes. *)
+   writes.
+
+   Of the loops that qualify, the one that runs in blocks fills the most of a
+   host, its trips up to [fill]; of those that fill as much, the one that gives
+   the most blocks whose stores share no cache line: its trips times the
+   fraction of a [line] by which every store moves at a trip, a store of no
+   constant step moving a whole line. Blocks that share a line contend for it,
+   and where the loop runs along what they load, each block reads that
+   fraction of each line: a loop of 64 trips over consecutive float32 values
+   gives 2 such blocks, a loop of 56 trips over rows of them 56. Of loops
+   that give as many, the longest runs. *)
 let block_loop all =
   let effects = List.filter is_effect all in
+  let stores = List.filter (is Op.Store) effects in
+  let ranges = List.filter (is Op.Range) all in
+  let apart r =
+    let steps = List.filter_map (step ranges r) stores in
+    trips r * List.fold_left min line steps
+  in
   let repeated = Postrange.in_backedges all in
   let qualifies r =
     is Op.Range r
@@ -37,9 +82,15 @@ let block_loop all =
     && (not (List.exists (Postrange.misses r) effects))
     && not (List.memq r repeated)
   in
-  let larger a b = if trips b > trips a then b else a in
+  let score r = (min (trips r) fill, apart r, trips r) in
+  let better (a, sa) b =
+    let sb = score b in
+    if Stdlib.compare sb sa > 0 then (b, sb) else (a, sa)
+  in
   match List.filter qualifies all with
-  | r :: rs when effects <> [] -> Some (List.fold_left larger r rs)
+  | r :: rs when effects <> [] ->
+      let best, _ = List.fold_left better (r, score r) rs in
+      Some best
   | _ -> None
 
 let bounds ~names slot dt n =

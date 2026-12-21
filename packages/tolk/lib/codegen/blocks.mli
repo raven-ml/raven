@@ -11,10 +11,14 @@
     one parameter, its first, up to another. *)
 
 val split : Ops.t -> Ops.t
-(** [split sink] is the lowered kernel [sink] whose largest loop that can run in
-    blocks runs the iterations of one block, recorded in
-    {!Ops.kernel_info.split}. It is [sink] if no loop can. A loop can run in
-    blocks if:
+(** [split sink] is the lowered kernel [sink] whose loop that can run in blocks
+    runs the iterations of one block, recorded in {!Ops.kernel_info.split}: of
+    the loops that can, the one of most trips up to 32, the blocks that fill a
+    host; of those, the one that gives the most blocks whose stores share no
+    cache line of 128 bytes, its trips times the fraction of a line by which
+    every store to memory moves at a trip, a store whose step is no constant
+    moving a whole line; of those, the one of most trips. It is [sink] if no
+    loop can. A loop can run in blocks if:
     - it is an output loop no optimisation claimed ({!Ops.Axis_type.Weak}), of
       at least two iterations, whose bound the launch computes
       ({!Ops.known_at_launch});
