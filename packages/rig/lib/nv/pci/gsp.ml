@@ -186,8 +186,8 @@ let give_back p taken =
 let first s = List.hd s.pages
 
 (* The boot pool: the root table's page, then each image a falcon reads from GPU
-   memory, with the room [Page_table.palloc] needs to find a block of [n] bytes,
-   twice [n] and its alignment. *)
+   memory, with room for a block of [n] bytes: twice [n] and its alignment, more
+   than [Page_table.palloc]'s fit bound asks. *)
 let boot_pool start =
   let room n = 2 * (round_up n page + page) in
   let images =

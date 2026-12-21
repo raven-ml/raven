@@ -214,10 +214,10 @@ let state = Lock.create ()
 let files : file list ref = ref [] (* the process's live file of each root *)
 let blocks : block Tables.Address.t = Tables.Address.create 16
 
-(* The ranges memory without an address takes its addresses from, each
-   reserved without memory. A request that no range has room for reserves
-   another, of [own_length] bytes or of the free block the request needs
-   ([Tlsf]'s fit bound), so the addresses run out only with the process's. *)
+(* The ranges memory without an address takes its addresses from, each reserved
+   without memory. A request that no range has room for reserves another, of
+   [own_length] bytes or of twice the request and its alignment, more than
+   [Tlsf]'s fit bound asks, so the addresses run out only with the process's. *)
 let own_length = ref (1 lsl 30)
 let own : Tlsf.t list ref = ref []
 
