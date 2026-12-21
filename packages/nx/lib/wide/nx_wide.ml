@@ -241,34 +241,31 @@ let sum ?axes w =
   in
   let out = Array.of_list (List.map (fun d -> shape.(d)) kept) in
   let n = List.fold_left (fun n d -> n * shape.(d)) 1 axes in
-  if n = 0 then
-    let zero = Nx.sum ~axes w.hi in
-    Normal { hi = zero; lo = zero }
-  else
-    (* The summed axes, last and flattened into one. *)
-    let flat x =
-      Nx.reshape (Array.append out [| n |]) (Nx.transpose ~axes:(kept @ axes) x)
-    in
-    (* Zeros pad the count to a power of two: adding a zero is exact. *)
-    let rec log2_ceil k = if 1 lsl k >= n then k else log2_ceil (k + 1) in
-    let levels = log2_ceil 0 in
-    let padded x =
-      let x = flat x in
-      let extra = (1 lsl levels) - n in
-      if extra = 0 then x
-      else
-        Nx.pad
-          (Array.mapi
-             (fun d _ -> if d = Array.length out then (0, extra) else (0, 0))
-             (Nx.shape x))
-          0. x
-    in
-    let hi = padded w.hi in
-    let plain, s = halve hi { hi; lo = padded w.lo } levels in
-    (* The sum starts from [+0], as [Nx.sum]'s does: a sum of [-0] terms is
-       [+0], whether or not zeros padded it. *)
-    let plain = Nx.add_s (Nx.reshape out plain) 0. in
-    Normal (settle plain (Nx.reshape out s.hi, Nx.reshape out s.lo))
+  (* The summed axes, last and flattened into one. *)
+  let flat x =
+    Nx.reshape (Array.append out [| n |]) (Nx.transpose ~axes:(kept @ axes) x)
+  in
+  (* Zeros pad the count to a power of two, and no summand to one zero: adding a
+     zero is exact. *)
+  let rec log2_ceil k = if 1 lsl k >= n then k else log2_ceil (k + 1) in
+  let levels = log2_ceil 0 in
+  let padded x =
+    let x = flat x in
+    let extra = (1 lsl levels) - n in
+    if extra = 0 then x
+    else
+      Nx.pad
+        (Array.mapi
+           (fun d _ -> if d = Array.length out then (0, extra) else (0, 0))
+           (Nx.shape x))
+        0. x
+  in
+  let hi = padded w.hi in
+  let plain, s = halve hi { hi; lo = padded w.lo } levels in
+  (* The sum starts from [+0], as [Nx.sum]'s does: a sum of [-0] terms is [+0],
+     whether or not zeros padded it. *)
+  let plain = Nx.add_s (Nx.reshape out plain) 0. in
+  Normal (settle plain (Nx.reshape out s.hi, Nx.reshape out s.lo))
 
 (* Structures *)
 
