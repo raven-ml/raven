@@ -436,6 +436,12 @@ KERNEL SIZED(ST) void sort_block(Words<NX_SORT_BLOCK_WORDS>) {
 
 /* Radix passes */
 
+/* The elements of a slice of [n] that a sort reads: its first [*live]
+   where [live] is not null. */
+DEVICE int64_t live_of(const uint64_t *live, int64_t n) {
+  return live ? uniform(imin(n, (int64_t)*live)) : n;
+}
+
 /* Counts every digit of every key of a chunk of its slice into the
    slice's counts; the last chunk of the slice makes them each bin's first
    place and finds the passes the slice takes: those whose digit not every
@@ -454,6 +460,7 @@ KERNEL SIZED(ST) void sort_hist(Words<NX_SORT_HIST_WORDS>) {
   const int64_t hblocks = uniform(w[NX_SORT_HIST_HBLOCKS]);
   const uint64_t hblocks_div = (uint64_t)uniform(w[NX_SORT_HIST_HBLOCKS_DIV]);
   const int64_t groups = uniform(w[NX_SORT_HIST_GROUPS]);
+  const int64_t n = live_of(address<const uint64_t>(w, NX_SORT_HIST_LIVE), S.n);
   const int kb = F.kbytes;
   for (int64_t g = group_x(); g < S.count * hblocks; g += groups) {
     int64_t s = g;
@@ -461,7 +468,7 @@ KERNEL SIZED(ST) void sort_hist(Words<NX_SORT_HIST_WORDS>) {
     for (int i = item(); i < kb * 256; i += ST) h[i] = 0;
     if (item() == 0) slice_at(S, s, o);
     barrier();
-    const int64_t lo = c * NX_SORT_CHUNK, hi = imin(S.n, lo + NX_SORT_CHUNK);
+    const int64_t lo = c * NX_SORT_CHUNK, hi = imin(n, lo + NX_SORT_CHUNK);
     const int64_t ox = o[0];
     for (int64_t i = lo + item(); i < hi; i += ST) {
       const Key k = key_of(F, load_el(F, x, ox + i * S.sx));
@@ -477,7 +484,7 @@ KERNEL SIZED(ST) void sort_hist(Words<NX_SORT_HIST_WORDS>) {
       const uint64_t c = hs[p * 256 + item()];
       uint64_t all;
       hs[p * 256 + item()] = sum_excl<uint64_t>(c, all);
-      if (!group_any(c == (uint64_t)S.n)) mask |= 1u << p;
+      if (!group_any(c == (uint64_t)n)) mask |= 1u << p;
     }
     if (item() == 0) meta[s] = mask ? mask : 1u << (kb - 1);
   }
@@ -555,7 +562,7 @@ struct Pass {
   uint64_t *counts;
   void *buf0, *buf1;
   int flags, p;
-  int64_t tiles, parts, span, groups;
+  int64_t live, parts, span, groups;
   uint64_t parts_div;
 };
 
@@ -570,9 +577,9 @@ DEVICE Pass pass_of(const int64_t *w) {
   P.counts = address<uint64_t>(w, NX_SORT_PASS_COUNTS);
   P.buf0 = address<void>(w, NX_SORT_PASS_BUF0);
   P.buf1 = address<void>(w, NX_SORT_PASS_BUF1);
+  P.live = live_of(address<const uint64_t>(w, NX_SORT_PASS_LIVE), P.S.n);
   P.flags = (int)uniform(w[NX_SORT_PASS_FLAGS]);
   P.p = (int)uniform(w[NX_SORT_PASS_PASS]);
-  P.tiles = uniform(w[NX_SORT_PASS_TILES]);
   P.parts = uniform(w[NX_SORT_PASS_PARTS]);
   P.parts_div = (uint64_t)uniform(w[NX_SORT_PASS_PARTS_DIV]);
   P.span = uniform(w[NX_SORT_PASS_SPAN]);
@@ -674,7 +681,7 @@ DEVICE void count_pass(void) {
     barrier();
     const Slice_pass<B> sp = {P, T, P.F, P.p, O, o, s * n, total};
     radix_count<ST>(sp, part * P.span * TILE,
-                    imin(n, (part + 1) * P.span * TILE), h);
+                    imin(P.live, (part + 1) * P.span * TILE), h);
     barrier();
     P.counts[g * 256 + item()] = h[item()];
     if (!last_of(tickets + s, (uint32_t)P.parts)) continue;
@@ -718,8 +725,9 @@ DEVICE void scatter_pass(void) {
     if (item() == 0) slice_at(P.S, s, o);
     barrier();
     const Slice_pass<B> sp = {P, Tn, P.F, P.p, O, o, s * n, total};
-    radix_move<ST, N>(sp, part * P.span, imin(P.tiles, (part + 1) * P.span), n,
-                      gbase, R, items);
+    radix_move<ST, N>(sp, part * P.span,
+                      imin(ceil_div(P.live, TILE), (part + 1) * P.span),
+                      P.live, gbase, R, items);
   }
 }
 

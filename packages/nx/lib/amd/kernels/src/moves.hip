@@ -32,15 +32,14 @@
    x + S. The tree is a function of the positions alone, so where the
    kernels cut the axis into aligned blocks of positions changes no bit.
 
-     axis of one tile: tile (or rows) sorts a tile's (target, slot) keys
-       in LDS, merges them level by level, and stores x + S
-     else, entries: the updates, or where a slice has at most a tile's
-       targets, the tiles' entries, one a target and tile
-     tally, pack: the tiles' entries as items, in tile order
-     count, move, a pass each key byte: a stable radix sort of the
-       entries by target alone
-     sum, a launch each level of 2^LB positions: each target's run of
-       entries by the tree, then x + S
+     few targets, each of 64 updates or more on average: tile sorts a
+       tile's (target, slot) keys in LDS and merges them level by level,
+       then stores x + S where the axis is one tile, else appends an
+       entry a target, keyed (target, band)
+     else keys: each unit's target, a unit an update row
+     sort.hip's radix sort of the units by key, stable
+     level, a launch each level of 2^LB positions: each target's run of
+       units by the tree, then x + S
 
    A tree's work-item sums its leaves through a stack, which lives in LDS:
    a local array indexed at run time would live in scratch. */
@@ -1390,6 +1389,52 @@ KERNEL SIZED(MT) void scatter(Words<NX_SCATTER_WORDS>) {
 
 /* A float Add's position tree */
 
+/* A work-item's stack of the position tree over leaves in position order:
+   [gap] is the level at which a leaf meets the one before, the highest bit
+   in which their positions differ, counted from [low]. Gaps on the stack
+   decrease from bottom to top, each distinct, so the top pair is always
+   the next to meet, and an entry above the bottom is known by its level:
+   [mask] holds the levels on the stack, the value of level l at
+   [slab[l TT]], and the bottom's in [bottom]. */
+template <class T> struct stack {
+  T *slab;
+  T bottom;
+  u64 mask;
+};
+
+/* Merges the entries of the levels of [m], lowest first, each into the one
+   below it, the left first. */
+template <class T> DEVICE void meet(stack<T> &s, u64 m) {
+  m &= s.mask;
+  if (!m) return;
+  s.mask &= ~m;
+  int l = lsb64(m);
+  T acc = s.slab[l * TT];
+  m &= m - 1;
+#pragma unroll 1
+  while (m) {
+    l = lsb64(m);
+    acc = s.slab[l * TT] + acc;
+    m &= m - 1;
+  }
+  if (s.mask) {
+    l = lsb64(s.mask);
+    s.slab[l * TT] = s.slab[l * TT] + acc;
+  } else
+    s.bottom = s.bottom + acc;
+}
+
+template <class T> DEVICE void push(stack<T> &s, T x, int gap) {
+  meet(s, (1ull << gap) - 1);
+  s.slab[gap * TT] = x;
+  s.mask |= 1ull << gap;
+}
+
+template <class T> DEVICE T total(stack<T> &s) {
+  meet(s, ~0ull);
+  return s.bottom;
+}
+
 #define NO_KEY (~0ull)
 
 /* Sorts [n] keys, a power of two, ascending, unless they are. */
@@ -1437,21 +1482,16 @@ DEVICE bool merges(const u64 *key, const int16_t *nx, const uint8_t *alive,
   return (qi >> (l + 1)) == (qn >> (l + 1));
 }
 
-/* The key of the row tile entry whose first target is [g]: its row's
-   index, then its block of columns. */
-DEVICE u64 row_key(const int64_t *w, u64 g) {
-  int64_t r = (int64_t)g;
-  const int64_t c = split(r, w + NX_SCATTER_LAST, w[NX_SCATTER_SMALL]);
-  return (u64)r * (u64)w[NX_SCATTER_NC] + ((u64)c >> w[NX_SCATTER_LCOLS]);
-}
-
+/* A tile of few targets: each target's updates among the tile's positions
+   summed by the position tree, then x + S where the axis is one band, else
+   an entry appended at [live]. */
 template <class T> DEVICE void scatter_tile(const int64_t *w) {
   static SHARED u64 key[NX_SCATTER_TILE];
   static SHARED T va[NX_SCATTER_TILE];
   static SHARED int16_t nx[NX_SCATTER_TILE];
   static SHARED uint8_t alive[NX_SCATTER_TILE];
   const int per = NX_SCATTER_TILE / MT, tid = item();
-  const int64_t run = w[NX_SCATTER_RUN], nsg = w[NX_SCATTER_NSG];
+  const int64_t run = w[NX_SCATTER_RUN_LEN], nsg = w[NX_SCATTER_NSG];
   const int rb = msb64((u64)run);
   const unsigned slots = NX_SCATTER_TILE - 1;
   const int64_t *ax = scatter_axis(w, (int)w[NX_SCATTER_AXIS]);
@@ -1459,7 +1499,8 @@ template <class T> DEVICE void scatter_tile(const int64_t *w) {
   const void *upd = ptr<const void>(w, NX_SCATTER_UPD);
   const int dt = (int)w[NX_SCATTER_DTYPE], unit = (int)w[NX_SCATTER_UNIT];
   const int64_t d = w[NX_SCATTER_D], sda = w[NX_SCATTER_SDA];
-  const int64_t off = w[NX_SCATTER_DST_OFF], est = w[NX_SCATTER_EST];
+  const int64_t off = w[NX_SCATTER_DST_OFF];
+  const int kb = (int)w[NX_SCATTER_KB];
   for (int64_t t = group_x(); t < w[NX_SCATTER_TILES];
        t += w[NX_SCATTER_GROUPS]) {
     const int64_t jb = t / nsg, sg = t % nsg;
@@ -1500,638 +1541,208 @@ template <class T> DEVICE void scatter_tile(const int64_t *w) {
       }
       barrier();
     }
-    if (w[NX_SCATTER_NB] == 1) {
-      for (int r = 0; r < per; r++) {
-        const int i = tid + r * MT;
-        if (alive[i])
-          add_final<T>(w, (int64_t)(key[i] >> NX_SCATTER_TILE_BITS) + off,
-                       va[key[i] & slots]);
+    for (int r = 0; r < per; r++) {
+      const int i = tid + r * MT;
+      if (!alive[i]) continue;
+      const u64 g = key[i] >> NX_SCATTER_TILE_BITS;
+      const T v = va[key[i] & slots];
+      if (w[NX_SCATTER_NB] == 1) {
+        add_final<T>(w, (int64_t)g + off, v);
+        continue;
       }
-    } else {
-      int mine = 0, total;
-      for (int r = 0; r < per; r++) mine += alive[tid * per + r];
-      int at = group_excl<MT>(mine, 0, Add_op<int>{}, total);
-      for (int r = 0; r < per; r++) {
-        const int i = tid * per + r;
-        if (!alive[i]) continue;
-        const u64 g = key[i] >> NX_SCATTER_TILE_BITS;
-        ptr<u64>(w, NX_SCATTER_ENT_G)[t * est + at] = g;
-        ptr<T>(w, NX_SCATTER_ENT_V)[t * est + at] = va[key[i] & slots];
-        at++;
-      }
-      if (tid == 0) ptr<uint32_t>(w, NX_SCATTER_ENT_N)[t] = total;
+      const u64 at = a_add<u64>(ptr<u64>(w, NX_SCATTER_LIVE), 1ull);
+      const u64 k = g << kb | (u64)jb;
+      if (w[NX_SCATTER_K32])
+        ptr<uint32_t>(w, NX_SCATTER_KEYS)[at] = (uint32_t)k;
+      else
+        ptr<u64>(w, NX_SCATTER_KEYS)[at] = k;
+      ptr<T>(w, NX_SCATTER_ENTS)[at] = v;
     }
     barrier();
   }
 }
 
-/* Row tiles: NX_SCATTER_ROWS positions by 2^lcols columns, column c0 + c
-   of the last axis at value (slot << lcols) + c. */
-template <class T> DEVICE void scatter_rows(const int64_t *w) {
-  static SHARED u64 key[NX_SCATTER_ROWS];
-  static SHARED int64_t ub[NX_SCATTER_ROWS];
-  static SHARED int16_t nx[NX_SCATTER_ROWS], slot[NX_SCATTER_ROWS];
-  static SHARED uint8_t alive[NX_SCATTER_ROWS];
-  static SHARED __attribute__((aligned(16))) unsigned char
-      raw[NX_SCATTER_ROW_BYTES];
-  T *va = (T *)raw;
-  const int lc = (int)w[NX_SCATTER_LCOLS], C = 1 << lc, tid = item();
-  const int64_t run = w[NX_SCATTER_RUN], nsg = w[NX_SCATTER_NSG];
-  const int64_t nc = w[NX_SCATTER_NC], last_n = w[NX_SCATTER_LAST];
-  const int rb = msb64((u64)run), cells = NX_SCATTER_ROWS << lc;
-  const unsigned slots = NX_SCATTER_ROWS - 1;
+/* Key [i] of the keys at word [word], 32-bit words where [k32]. */
+DEVICE u64 key_at(const int64_t *w, int word, int64_t i) {
+  return w[NX_SCATTER_K32] ? ptr<const uint32_t>(w, word)[i]
+                           : ptr<const u64>(w, word)[i];
+}
+
+/* Sorted unit [i]'s target. */
+DEVICE u64 target(const int64_t *w, int64_t i) {
+  return key_at(w, NX_SCATTER_SKEYS, i) >> w[NX_SCATTER_KB];
+}
+
+/* A float Add's units and their targets: unit u is position u % m of
+   slice u / m, its target dst's element at the slice's row and index
+   (its first column's), or [numel_d] where the index lies outside dst. */
+DEVICE void scatter_keys(const int64_t *w) {
   const int64_t *ax = scatter_axis(w, (int)w[NX_SCATTER_AXIS]);
-  const int64_t *last = scatter_axis(w, (int)w[NX_SCATTER_RANK] - 1);
   const int64_t *idx = ptr<const int64_t>(w, NX_SCATTER_IDX);
-  const void *upd = ptr<const void>(w, NX_SCATTER_UPD);
-  const int dt = (int)w[NX_SCATTER_DTYPE], unit = (int)w[NX_SCATTER_UNIT];
   const int64_t d = w[NX_SCATTER_D], sda = w[NX_SCATTER_SDA];
-  const int64_t off = w[NX_SCATTER_DST_OFF], est = w[NX_SCATTER_EST];
-  for (int64_t t = group_x(); t < w[NX_SCATTER_TILES];
-       t += w[NX_SCATTER_GROUPS]) {
-    const int64_t cb = t % nc, rest = t / nc, jb = rest / nsg,
-                  sg = rest % nsg, c0 = cb << lc;
-    const int ncol = (int)imin((int64_t)C, last_n - c0);
-    for (int q = tid; q < NX_SCATTER_ROWS; q += MT) {
-      const int64_t s = sg * w[NX_SCATTER_GROUP] + (q >> rb);
-      const int64_t j = jb * run + (q & (run - 1));
-      u64 k = NO_KEY;
-      if (s < w[NX_SCATTER_SLICES] && j < w[NX_SCATTER_M]) {
-        const scatter_pos o = slice_at(w, s * last_n);
-        const int64_t at = idx[o.pi + j * ax[NX_SCATTER_AXIS_SI]];
-        if ((uint64_t)at < (uint64_t)d) {
-          const int64_t g = o.pd + at * sda + c0 * last[NX_SCATTER_AXIS_SD] - off;
-          k = ((u64)g << NX_SCATTER_ROWS_BITS) | q;
-          ub[q] = o.pu + j * ax[NX_SCATTER_AXIS_SU] +
-                  c0 * last[NX_SCATTER_AXIS_SU];
-        }
-      }
-      key[q] = k;
-    }
-    barrier();
-    for (int e = tid; e < cells; e += MT) {
-      const int q = e >> lc, c = e & (C - 1);
-      if (key[q] != NO_KEY && c < ncol)
-        va[e] = load_val<T>(upd, ub[q] + c * last[NX_SCATTER_AXIS_SU], dt,
-                            unit);
-    }
-    barrier();
-    sort_keys(key, NX_SCATTER_ROWS);
-    for (int i = tid; i < NX_SCATTER_ROWS; i += MT) {
-      nx[i] = link(key, i, NX_SCATTER_ROWS, NX_SCATTER_ROWS_BITS);
-      alive[i] = key[i] != NO_KEY;
-    }
-    barrier();
-#pragma unroll 1
-    for (int l = 0; l < NX_SCATTER_ROWS_BITS; l++) {
-      for (int e = tid; e < cells; e += MT) {
-        const int i = e >> lc, c = e & (C - 1);
-        if (!merges(key, nx, alive, i, l, slots)) continue;
-        const unsigned qi = key[i] & slots, qn = key[nx[i]] & slots;
-        va[(qi << lc) + c] = va[(qi << lc) + c] + va[(qn << lc) + c];
-      }
-      barrier();
-      for (int i = tid; i < NX_SCATTER_ROWS; i += MT) {
-        if (!merges(key, nx, alive, i, l, slots)) continue;
-        const int n = nx[i];
-        nx[i] = nx[n];
-        alive[n] = 0;
-      }
-      barrier();
-    }
-    if (w[NX_SCATTER_NB] == 1) {
-      for (int e = tid; e < cells; e += MT) {
-        const int i = e >> lc, c = e & (C - 1);
-        if (!alive[i] || c >= ncol) continue;
-        const int64_t g = (int64_t)(key[i] >> NX_SCATTER_ROWS_BITS) +
-                          c * last[NX_SCATTER_AXIS_SD];
-        add_final<T>(w, g + off, va[((key[i] & slots) << lc) + c]);
-      }
-    } else {
-      const bool live = tid < NX_SCATTER_ROWS && alive[tid];
-      int total;
-      const int at = group_excl<MT>((int)live, 0, Add_op<int>{}, total);
-      if (live) {
-        const u64 g = key[tid] >> NX_SCATTER_ROWS_BITS;
-        slot[tid] = (int16_t)at;
-        ptr<u64>(w, NX_SCATTER_ENT_G)[t * est + at] = row_key(w, g);
-      }
-      barrier();
-      for (int e = tid; e < cells; e += MT) {
-        const int i = e >> lc, c = e & (C - 1);
-        if (!alive[i]) continue;
-        ptr<T>(w, NX_SCATTER_ENT_V)[((t * est + slot[i]) << lc) + c] =
-            va[((key[i] & slots) << lc) + c];
-      }
-      if (tid == 0) ptr<uint32_t>(w, NX_SCATTER_ENT_N)[t] = total;
-    }
-    barrier();
-  }
-}
-
-/* The columns of the row whose first target is [g]. */
-DEVICE int row_cols(const int64_t *w, u64 g) {
-  const int64_t last = w[NX_SCATTER_LAST];
-  return (int)imin((int64_t)1 << w[NX_SCATTER_LCOLS],
-                   last - (int64_t)(g % (u64)last));
-}
-
-/* The sort by target
-
-   An item is an entry's key and its index among the entries. The first
-   pass reads the entries in index order, which within a target is
-   position order, and each pass is stable, so the sorted items keep each
-   target's entries in position order. A narrow item holds the key above
-   [pb] bits of index; a wide one, both in words of their own. */
-
-struct Narrow {
-  typedef u64 T;
-  static constexpr int items = NX_SCATTER_ITEMS_N;
-  static DEVICE_MEMBER T make(u64 k, u64 i, int pb) { return k << pb | i; }
-  static DEVICE_MEMBER u64 key(T t, int pb) { return t >> pb; }
-  static DEVICE_MEMBER u64 index(T t, int pb) {
-    return t & ((1ull << pb) - 1);
-  }
-};
-
-struct __attribute__((aligned(16))) pair {
-  u64 k, i;
-};
-
-struct Wide {
-  typedef pair T;
-  static constexpr int items = NX_SCATTER_ITEMS_W;
-  static DEVICE_MEMBER T make(u64 k, u64 i, int) { return pair{k, i}; }
-  static DEVICE_MEMBER u64 key(T t, int) { return t.k; }
-  static DEVICE_MEMBER u64 index(T t, int) { return t.i; }
-};
-
-/* The key of update [i], its target, or with rows of updates its
-   target's row; false for an update out of range. */
-DEVICE bool source(const int64_t *w, int64_t i, u64 &k) {
-  const bool small = w[NX_SCATTER_SMALL];
-  int64_t s = i;
-  const int64_t j = split(s, w + NX_SCATTER_M, small);
-  const int64_t last = w[NX_SCATTER_LAST];
-  const scatter_pos o = slice_at(w, s * last);
-  const int64_t *ax = scatter_axis(w, (int)w[NX_SCATTER_AXIS]);
-  const int64_t at =
-      ptr<const int64_t>(w, NX_SCATTER_IDX)[o.pi + j * ax[NX_SCATTER_AXIS_SI]];
-  if ((uint64_t)at >= (uint64_t)w[NX_SCATTER_D]) return false;
-  int64_t g = o.pd + at * w[NX_SCATTER_SDA] - w[NX_SCATTER_DST_OFF];
-  if (last > 1) split(g, w + NX_SCATTER_LAST, small);
-  k = (u64)g;
-  return true;
-}
-
-/* The items a pass reads, the source's before the first, and writes:
-   pass q writes items[q mod 2]. */
-template <class I> DEVICE const typename I::T *items_in(const int64_t *w) {
-  return ptr<const typename I::T>(
-      w, w[NX_SCATTER_PASS] & 1 ? NX_SCATTER_ITEMS0 : NX_SCATTER_ITEMS1);
-}
-
-template <class I> DEVICE typename I::T *items_out(const int64_t *w) {
-  return ptr<typename I::T>(
-      w, w[NX_SCATTER_PASS] & 1 ? NX_SCATTER_ITEMS1 : NX_SCATTER_ITEMS0);
-}
-
-/* A pass's items: the updates in the first, else the sorted count, and
-   their tiles of [tile] items cut into the parts. */
-struct pass_span {
-  int64_t n, parts, span, tiles;
-};
-
-/* Whether a pass reads the updates: the first, sorting the updates. The
-   others read items, the tiles' packed ones in the first. */
-DEVICE bool from_updates(const int64_t *w) {
-  return w[NX_SCATTER_PASS] == 0 &&
-         w[NX_SCATTER_FROM] == NX_SCATTER_FROM_UPDATES;
-}
-
-DEVICE pass_span span_of(const int64_t *w, int tile) {
-  pass_span p;
-  p.n = from_updates(w) ? w[NX_SCATTER_ENTRIES]
-                        : (int64_t)ptr<const u64>(w, NX_SCATTER_CTL)[0];
-  p.parts = w[NX_SCATTER_NPARTS];
-  p.tiles = (p.n + tile - 1) / tile;
-  p.span = (p.tiles + p.parts - 1) / p.parts;
-  return p;
-}
-
-/* A pass as radix_count and radix_move take it: item [l] the update's
-   in the first pass over the updates, else the items' in turn. */
-template <class I> struct Key_pass {
-  typedef typename I::T T;
-  const int64_t *w;
-  const T *in;
-  T *out;
-  int pb, sh;
-  bool updates;
-
-  DEVICE_MEMBER int digit(T t) const {
-    return (int)((I::key(t, pb) >> sh) & 255);
-  }
-  DEVICE_MEMBER bool fetch(int64_t l, T &t) const {
-    if (!updates) {
-      t = in[l];
-      return true;
-    }
-    u64 k;
-    if (!source(w, l, k)) return false;
-    t = I::make(k, (u64)l, pb);
-    return true;
-  }
-  DEVICE_MEMBER bool stage(int64_t, int, T *) const { return false; }
-  DEVICE_MEMBER void store(int64_t at, T t) const { out[at] = t; }
-};
-
-template <class I> DEVICE Key_pass<I> key_pass(const int64_t *w) {
-  return {w, items_in<I>(w), items_out<I>(w), (int)w[NX_SCATTER_PB],
-          8 * (int)w[NX_SCATTER_PASS], from_updates(w)};
-}
-
-/* The tiles of part [g] of [nparts]: [tiles] cut evenly. */
-DEVICE void pack_span(const int64_t *w, int64_t g, int64_t &t0, int64_t &t1) {
-  const int64_t n = w[NX_SCATTER_TILES], parts = w[NX_SCATTER_NPARTS];
-  const int64_t span = (n + parts - 1) / parts;
-  t0 = imin(n, g * span);
-  t1 = imin(n, t0 + span);
-}
-
-/* Counts each part's tiles' entries into [counts]; the last part to take
-   the ticket makes them each part's first place, and stores the sorted
-   count. */
-DEVICE void scatter_tally(const int64_t *w) {
-  const uint32_t *ent_n = ptr<const uint32_t>(w, NX_SCATTER_ENT_N);
-  u64 *counts = ptr<u64>(w, NX_SCATTER_COUNTS);
-  uint32_t *ticket = ptr<uint32_t>(w, NX_SCATTER_TICKET);
-  const int64_t parts = w[NX_SCATTER_NPARTS];
-  const uint32_t d = item();
-  for (int64_t g = group_x(); g < parts; g += w[NX_SCATTER_GROUPS]) {
-    int64_t t0, t1;
-    pack_span(w, g, t0, t1);
-    u64 n = 0, all;
-    for (int64_t t = t0 + d; t < t1; t += MT) n += ent_n[t];
-    group_excl<MT>(n, 0ull, Add_op<u64>{}, all);
-    if (d == 0) counts[g] = all;
-    if (!last_of(ticket, (uint32_t)parts)) continue;
-    const u64 c = d < parts ? counts[d] : 0;
-    const u64 base = group_excl<MT>(c, 0ull, Add_op<u64>{}, all);
-    if (d < parts) counts[d] = base;
-    if (d == 0) ptr<u64>(w, NX_SCATTER_CTL)[0] = all;
-  }
-}
-
-/* Writes each part's tiles' entries as items into [items1] from its first
-   place, in tile order then slot order, an item's index its slot: MT
-   tiles at a time, each entry's tile found among their first places. */
-template <class I> DEVICE void scatter_pack(const int64_t *w) {
-  static SHARED u64 first[MT];
-  const uint32_t *ent_n = ptr<const uint32_t>(w, NX_SCATTER_ENT_N);
-  const u64 *ent_g = ptr<const u64>(w, NX_SCATTER_ENT_G);
-  const u64 *counts = ptr<const u64>(w, NX_SCATTER_COUNTS);
-  typename I::T *out = ptr<typename I::T>(w, NX_SCATTER_ITEMS1);
-  const int64_t est = w[NX_SCATTER_EST];
-  const int pb = (int)w[NX_SCATTER_PB];
-  const uint32_t d = item();
-  for (int64_t g = group_x(); g < w[NX_SCATTER_NPARTS];
-       g += w[NX_SCATTER_GROUPS]) {
-    int64_t t0, t1;
-    pack_span(w, g, t0, t1);
-    u64 base = counts[g];
-    for (int64_t c0 = t0; c0 < t1; c0 += MT) {
-      const int64_t t = c0 + d;
-      u64 all;
-      const u64 at = group_excl<MT>(t < t1 ? (u64)ent_n[t] : 0ull, 0ull,
-                                    Add_op<u64>{}, all);
-      first[d] = at;
-      barrier();
-      for (u64 e = d; e < all; e += MT) {
-        /* The last tile whose first place is at most [e] holds it. */
-        int lo = 0, hi = MT - 1;
-        while (lo < hi) {
-          const int mid = (lo + hi + 1) >> 1;
-          if (first[mid] <= e) lo = mid;
-          else hi = mid - 1;
-        }
-        const int64_t slot = (c0 + lo) * est + (int64_t)(e - first[lo]);
-        out[base + e] = I::make(ent_g[slot], (u64)slot, pb);
-      }
-      base += all;
-      barrier();
-    }
-  }
-}
-
-/* Counts each part's digits into [counts]; the last part to take the
-   ticket makes them each part's first place for each digit: the places of
-   the digits before, then of the parts before. A pass over the updates
-   stores the sorted count. */
-template <class I> DEVICE void scatter_count(const int64_t *w) {
-  static SHARED uint32_t h[256];
-  const pass_span p = span_of(w, MT * I::items);
-  const int64_t tile = MT * I::items;
-  const Key_pass<I> kp = key_pass<I>(w);
-  u64 *counts = ptr<u64>(w, NX_SCATTER_COUNTS);
-  uint32_t *ticket = ptr<uint32_t>(w, NX_SCATTER_TICKET);
-  const uint32_t d = item();
-  for (int64_t g = group_x(); g < p.parts; g += w[NX_SCATTER_GROUPS]) {
-    h[d] = 0;
-    barrier();
-    radix_count<MT>(kp, imin(p.n, g * p.span * tile),
-                    imin(p.n, (g + 1) * p.span * tile), h);
-    barrier();
-    counts[g * 256 + d] = h[d];
-    if (!last_of(ticket, (uint32_t)p.parts)) continue;
-    u64 run = 0;
-    for (int64_t q = 0; q < p.parts; q++) {
-      const u64 c = counts[q * 256 + d];
-      counts[q * 256 + d] = run;
-      run += c;
-    }
-    u64 all;
-    const u64 base = group_excl<MT>(run, 0ull, Add_op<u64>{}, all);
-    for (int64_t q = 0; q < p.parts; q++) counts[q * 256 + d] += base;
-    if (kp.updates && d == 0) ptr<u64>(w, NX_SCATTER_CTL)[0] = all;
-  }
-}
-
-/* Moves each part's items to their places, from its first place in each
-   bin. */
-template <class I> DEVICE void scatter_move(const int64_t *w) {
-  typedef typename I::T T;
-  constexpr int tile = MT * I::items;
-  static SHARED Rank<MT> R;
-  static SHARED T held[tile];
-  static SHARED uint64_t place[256];
-  const pass_span p = span_of(w, tile);
-  const Key_pass<I> kp = key_pass<I>(w);
-  const u64 *counts = ptr<const u64>(w, NX_SCATTER_COUNTS);
-  for (int64_t g = group_x(); g < p.parts; g += w[NX_SCATTER_GROUPS]) {
-    place[item()] = counts[g * 256 + item()];
-    barrier();
-    radix_move<MT, I::items>(kp, g * p.span, imin(p.tiles, (g + 1) * p.span),
-                             p.n, place, R, held);
-  }
-}
-
-/* A work-item's stack of the position tree over leaves in position order:
-   [gap] is the level at which a leaf meets the one before, the highest bit
-   in which their positions differ, counted from [low]. Gaps on the stack
-   decrease from bottom to top, each distinct, so the top pair is always
-   the next to meet, and an entry above the bottom is known by its level:
-   [mask] holds the levels on the stack, the value of level l at
-   [slab[l TT]], and the bottom's in [bottom]. */
-template <class T> struct stack {
-  T *slab;
-  T bottom;
-  u64 mask;
-};
-
-/* Merges the entries of the levels of [m], lowest first, each into the one
-   below it, the left first. */
-template <class T> DEVICE void meet(stack<T> &s, u64 m) {
-  m &= s.mask;
-  if (!m) return;
-  s.mask &= ~m;
-  int l = lsb64(m);
-  T acc = s.slab[l * TT];
-  m &= m - 1;
-#pragma unroll 1
-  while (m) {
-    l = lsb64(m);
-    acc = s.slab[l * TT] + acc;
-    m &= m - 1;
-  }
-  if (s.mask) {
-    l = lsb64(s.mask);
-    s.slab[l * TT] = s.slab[l * TT] + acc;
-  } else
-    s.bottom = s.bottom + acc;
-}
-
-template <class T> DEVICE void push(stack<T> &s, T x, int gap) {
-  meet(s, (1ull << gap) - 1);
-  s.slab[gap * TT] = x;
-  s.mask |= 1ull << gap;
-}
-
-template <class T> DEVICE T total(stack<T> &s) {
-  meet(s, ~0ull);
-  return s.bottom;
-}
-
-/* Run sums
-
-   The sorted items hold each target's entries, a run, in position order.
-   Each level of the position tree's blocks of 2^LB positions is a
-   launch: level l sums each run's entries, at level 1, or its blocks of
-   level l - 1, at higher levels, that share their positions' bits from
-   LB l up, by a work-item at the first of them, through its stack, and
-   keeps the sum there with the end of the block, or adds it to the
-   target where it is the run's whole sum. A run of at most [whole]
-   entries is summed whole at level 1 by the work-item at its first.
-
-     level 1:   a b | c d e | f        blocks of 2^LB positions
-     level 2:   (a+b) (c+(d+e)) | f    their blocks of 2^LB blocks
-     ...        until one block holds the run: x + S
-
-   A work-item takes an entry and a column of its row: the levels' marks
-   and ends are its entry's, written by its column 0 alone, so another
-   column reads a mark of this level or the one before, and reads the
-   ends of the level before from their own array. */
-
-#define LB NX_SCATTER_LEVEL_BITS
-
-/* How a run's entries are found: its first target and columns, and an
-   update's slice, its first index and positions. */
-struct run {
-  u64 g;
-  int cols;
-  int64_t base;
-  scatter_pos o;
-};
-
-template <class I>
-DEVICE run run_at(const int64_t *w, bool tiles, typename I::T e,
-                     int pb) {
-  run r = {0, 1, 0, {0, 0, 0, 0}};
-  const u64 k = I::key(e, pb), last = (u64)w[NX_SCATTER_LAST];
-  if (tiles) {
-    if (last == 1) {
-      r.g = k;
-      return r;
-    }
-    int64_t row = (int64_t)k;
-    const int64_t c = split(row, w + NX_SCATTER_NC, w[NX_SCATTER_SMALL]);
-    r.g = (u64)row * last + ((u64)c << w[NX_SCATTER_LCOLS]);
-    r.cols = row_cols(w, r.g);
-    return r;
-  }
-  r.g = k * last;
-  r.cols = (int)last;
-  int64_t s = 0;
-  if (w[NX_SCATTER_SLICES] > 1) {
-    s = (int64_t)I::index(e, pb);
-    split(s, w + NX_SCATTER_M, w[NX_SCATTER_SMALL]);
-  }
-  r.base = s * w[NX_SCATTER_M];
-  r.o = slice_at(w, s * (int64_t)last);
-  return r;
-}
-
-/* An entry's position along the axis: a tile entry's, its tile's. */
-template <class I>
-DEVICE u64 pos_of(const int64_t *w, bool tiles, const run &r,
-                  typename I::T e, int pb) {
-  int64_t i = (int64_t)I::index(e, pb);
-  if (!tiles) return (u64)(i - r.base);
-  split(i, w + NX_SCATTER_SPAN, w[NX_SCATTER_SMALL]);
-  return (u64)i;
-}
-
-/* Column [c] of an entry's value. */
-template <class T, class I>
-DEVICE T value_of(const int64_t *w, bool tiles, const run &r,
-                  typename I::T e, int pb, int c) {
-  const int64_t i = (int64_t)I::index(e, pb);
-  if (tiles)
-    return ptr<const T>(w, NX_SCATTER_ENT_V)[(i << w[NX_SCATTER_LCOLS]) + c];
-  const int64_t *ax = scatter_axis(w, (int)w[NX_SCATTER_AXIS]);
-  const int64_t *last = scatter_axis(w, (int)w[NX_SCATTER_RANK] - 1);
-  const int64_t at = r.o.pu + (i - r.base) * ax[NX_SCATTER_AXIS_SU] +
-                     c * last[NX_SCATTER_AXIS_SU];
-  return load_val<T>(ptr<const void>(w, NX_SCATTER_UPD), at,
-                     (int)w[NX_SCATTER_DTYPE], (int)w[NX_SCATTER_UNIT]);
-}
-
-/* Whether the run of the entry [i], not its first, of key [k] holds at
-   most [whole] entries. */
-template <class I>
-DEVICE bool short_run(const typename I::T *it, int64_t n, int64_t i, u64 k,
-                      int pb, int64_t whole) {
-  if (i >= whole && I::key(it[i - whole], pb) == k) return false;
-  int64_t s = i - 1;
-  while (s > 0 && I::key(it[s - 1], pb) == k) s--;
-  return s + whole >= n || I::key(it[s + whole], pb) != k;
-}
-
-template <class T, class I> DEVICE void scatter_sum(const int64_t *w, T *slab) {
-  typedef typename I::T It;
-  const It *it = ptr<const It>(w, NX_SCATTER_ITEMS0);
-  const int64_t n = (int64_t)ptr<const u64>(w, NX_SCATTER_CTL)[0];
-  const int pb = (int)w[NX_SCATTER_PB], lc = (int)w[NX_SCATTER_LCOLS];
-  const int lvl = (int)w[NX_SCATTER_LEVEL], sh = LB * (lvl - 1);
-  const int hs = (int)imin(sh + LB, 63);
-  const bool tiles = w[NX_SCATTER_FROM] == NX_SCATTER_FROM_TILES;
-  const int64_t whole = lvl == 1 ? w[NX_SCATTER_WHOLE] : 0;
   const int64_t off = w[NX_SCATTER_DST_OFF];
-  T *part = ptr<T>(w, NX_SCATTER_PART);
-  const u64 *ends_in = ptr<const u64>(w, lvl & 1 ? NX_SCATTER_PLEN0 : NX_SCATTER_PLEN1);
-  u64 *ends = ptr<u64>(w, lvl & 1 ? NX_SCATTER_PLEN1 : NX_SCATTER_PLEN0);
-  uint8_t *mark = ptr<uint8_t>(w, NX_SCATTER_MARK);
-  STRIDE(e, n << lc, w[NX_SCATTER_GROUPS], TT) {
-    const int64_t i = e >> lc;
-    const int c = (int)(e & ((1 << lc) - 1));
-    if (lvl > 1 && mark[i] + 1 < lvl) continue;
-    const It ei = it[i];
-    const u64 k = I::key(ei, pb);
-    const run r = run_at<I>(w, tiles, ei, pb);
-    if (c >= r.cols) continue;
-    const u64 p = pos_of<I>(w, tiles, r, ei, pb);
-    const bool first = i == 0 || I::key(it[i - 1], pb) != k;
-    const bool lead =
-        first || pos_of<I>(w, tiles, r, it[i - 1], pb) >> hs != p >> hs;
-    if (!lead) {
-      if (lvl == 1 && c == 0) mark[i] = 0;
-      continue;
-    }
-    if (whole && (first ? i + whole >= n || I::key(it[i + whole], pb) != k
-                        : short_run<I>(it, n, i, k, pb, whole))) {
-      if (c == 0) mark[i] = 0;
-      if (!first) continue;
-      stack<T> s = {slab, value_of<T, I>(w, tiles, r, ei, pb, c), 0};
-      u64 prev = p;
-      for (int64_t j = i + 1; j < n; j++) {
-        const It ej = it[j];
-        if (I::key(ej, pb) != k) break;
-        const u64 pj = pos_of<I>(w, tiles, r, ej, pb);
-        push(s, value_of<T, I>(w, tiles, r, ej, pb, c), msb64(prev ^ pj));
-        prev = pj;
+  STRIDE(u, w[NX_SCATTER_UNITS], w[NX_SCATTER_GROUPS], MT) {
+    int64_t s = u;
+    const int64_t j = split(s, w + NX_SCATTER_M, w[NX_SCATTER_SMALL]);
+    const scatter_pos o = slice_at(w, s * w[NX_SCATTER_LAST]);
+    const int64_t at = idx[o.pi + j * ax[NX_SCATTER_AXIS_SI]];
+    const u64 k = (uint64_t)at < (uint64_t)d
+                      ? (u64)(o.pd + at * sda - off)
+                      : (u64)w[NX_SCATTER_NUMEL_D];
+    if (w[NX_SCATTER_K32])
+      ptr<uint32_t>(w, NX_SCATTER_KEYS)[u] = (uint32_t)k;
+    else
+      ptr<u64>(w, NX_SCATTER_KEYS)[u] = k;
+  }
+}
+
+/* Sorted unit [h]'s position along the axis, and its index into [s]: an
+   entry's its tile's first, an update's its slice. */
+DEVICE int64_t unit_pos(const int64_t *w, int64_t h, int64_t &s) {
+  const int kb = (int)w[NX_SCATTER_KB];
+  s = ptr<const int64_t>(w, NX_SCATTER_ORDER)[h];
+  if (kb)
+    return (int64_t)(key_at(w, NX_SCATTER_SKEYS, h) & ((1ull << kb) - 1)) *
+           w[NX_SCATTER_RUN_LEN];
+  return split(s, w + NX_SCATTER_M, w[NX_SCATTER_SMALL]);
+}
+
+/* Whether the run of target [k] about sorted unit [i], of [units], holds
+   more than NX_SCATTER_RUN units: the unit that many places away is of
+   it, or else the run's ends lie within that many places. */
+DEVICE bool long_run(const int64_t *w, int64_t i, u64 k, int64_t units) {
+  const int64_t r = NX_SCATTER_RUN;
+  const bool before = i > 0 && target(w, i - 1) == k;
+  const bool after = i + 1 < units && target(w, i + 1) == k;
+  if (!before && !after) return false;
+  if ((i >= r && target(w, i - r) == k) ||
+      (i + r < units && target(w, i + r) == k))
+    return true;
+  int64_t a = i, b = i + 1;
+  while (a > 0 && target(w, a - 1) == k) a--;
+  while (b < units && target(w, b) == k) b++;
+  return b - a > r;
+}
+
+/* Level [level] of the position tree, a work-item a column of a sorted
+   unit, an update or a tile's entry. A target of a short run (long_run)
+   is folded whole by its first unit at level 0, where its positions' bits
+   fit the stack. A long run's group is its units in one aligned block of
+   2^(NX_SCATTER_LEVEL_BITS (level + 1)) positions, the target's all at
+   the last level: a complete subtree. Its first unit folds it, at level 0
+   from the units' values, which also finds the levels below which each
+   unit starts a group ([lvl]); above, from the sums of the groups of the
+   level before, which [next] links. A group that is its target's all adds
+   its sum to the target and ends its levels after this one, which this
+   one's other columns still see. The stack counts a gap from the level's
+   first bit. */
+template <class T> DEVICE void scatter_level(const int64_t *w, T *slab) {
+  const int64_t *ax = scatter_axis(w, (int)w[NX_SCATTER_AXIS]);
+  const int64_t *col = scatter_axis(w, (int)w[NX_SCATTER_RANK] - 1);
+  const int level = (int)w[NX_SCATTER_LEVEL];
+  const int levels = (int)w[NX_SCATTER_NLEVELS], lb = NX_SCATTER_LEVEL_BITS;
+  const u64 *in = ptr<const u64>(w, level & 1 ? NX_SCATTER_NEXT0
+                                              : NX_SCATTER_NEXT1);
+  u64 *out = ptr<u64>(w, level & 1 ? NX_SCATTER_NEXT1 : NX_SCATTER_NEXT0);
+  const int64_t units = w[NX_SCATTER_KB]
+                            ? (int64_t)*ptr<const u64>(w, NX_SCATTER_LIVE)
+                            : w[NX_SCATTER_UNITS];
+  const int64_t last = w[NX_SCATTER_LAST], off = w[NX_SCATTER_DST_OFF];
+  const int dt = (int)w[NX_SCATTER_DTYPE], unit = (int)w[NX_SCATTER_UNIT];
+  const void *upd = ptr<const void>(w, NX_SCATTER_UPD);
+  u64 *pos = ptr<u64>(w, NX_SCATTER_POS);
+  uint8_t *lvl = ptr<uint8_t>(w, NX_SCATTER_LVL);
+  T *vals = ptr<T>(w, NX_SCATTER_VALS);
+  STRIDE(e, units * last, w[NX_SCATTER_GROUPS], TT) {
+    int64_t i = e, s;
+    const int64_t c = split(i, w + NX_SCATTER_LAST, w[NX_SCATTER_SMALL]);
+    if (level > 0 && lvl[i] <= level) continue;
+    const u64 k = target(w, i);
+    if (k == (u64)w[NX_SCATTER_NUMEL_D]) continue;
+    const bool first = i == 0 || target(w, i - 1) != k;
+    bool whole = false;
+    u64 j;
+    if (level == 0) {
+      j = (u64)unit_pos(w, i, s);
+      whole = lb * levels <= NX_SCATTER_LEVELS && !long_run(w, i, k, units);
+      int starts = first ? levels : 0;
+      if (!first && !whole) {
+        const u64 b = (u64)unit_pos(w, i - 1, s) ^ j;
+        while (starts < levels - 1 && b >> (lb * (starts + 1)) != 0)
+          starts++;
       }
-      add_final<T>(w, (int64_t)r.g + c + off, total(s));
-      continue;
+      if (c == 0) {
+        if (!whole) pos[i] = j;
+        lvl[i] = whole ? 0 : (uint8_t)starts;
+      }
+      if (whole ? !first : starts == 0) continue;
+    } else
+      j = pos[i];
+    const int sh = lb * (level + 1);
+    whole = whole || level == levels - 1;
+    stack<T> st = {slab, T(0), 0};
+    u64 prev = j;
+    int64_t h = i;
+    while (h < units && target(w, h) == k) {
+      const u64 jh = level == 0 ? (u64)unit_pos(w, h, s) : pos[h];
+      if (!whole && jh >> sh != j >> sh) break;
+      T x;
+      int64_t after = h + 1;
+      if (level > 0) {
+        x = vals[h * last + c];
+        after = (int64_t)in[h];
+      } else if (w[NX_SCATTER_KB])
+        x = ptr<const T>(w, NX_SCATTER_ENTS)[s];
+      else {
+        const scatter_pos o = slice_at(w, s * last);
+        x = load_val<T>(upd,
+                        o.pu + (int64_t)jh * ax[NX_SCATTER_AXIS_SU] +
+                            c * col[NX_SCATTER_AXIS_SU],
+                        dt, unit);
+      }
+      if (h == i)
+        st.bottom = x;
+      else
+        push(st, x, msb64(prev ^ jh) - lb * level);
+      prev = jh;
+      h = after;
     }
-    const u64 low = (1ull << LB) - 1;
-    stack<T> s = {slab,
-                  lvl == 1 ? value_of<T, I>(w, tiles, r, ei, pb, c)
-                           : part[(i << lc) + c],
-                  0};
-    u64 prev = (p >> sh) & low;
-    int64_t j = lvl == 1 ? i + 1 : (int64_t)ends_in[i];
-    while (j < n) {
-      const It ej = it[j];
-      if (I::key(ej, pb) != k) break;
-      const u64 pj = pos_of<I>(w, tiles, r, ej, pb);
-      if (pj >> hs != p >> hs) break;
-      const u64 qj = (pj >> sh) & low;
-      push(s,
-           lvl == 1 ? value_of<T, I>(w, tiles, r, ej, pb, c)
-                    : part[(j << lc) + c],
-           msb64(prev ^ qj));
-      prev = qj;
-      j = lvl == 1 ? j + 1 : (int64_t)ends_in[j];
-    }
-    const T sum = total(s);
-    if (first && (j == n || I::key(it[j], pb) != k)) {
-      add_final<T>(w, (int64_t)r.g + c + off, sum);
-      if (lvl == 1 && c == 0) mark[i] = 0;
-      continue;
-    }
-    part[(i << lc) + c] = sum;
-    if (c == 0) {
-      ends[i] = (u64)j;
-      mark[i] = (uint8_t)lvl;
+    if (first && (h == units || target(w, h) != k)) {
+      add_final<T>(w, (int64_t)k + c * col[NX_SCATTER_AXIS_SD] + off,
+                   total(st));
+      if (c == 0) lvl[i] = (uint8_t)(level + 1);
+    } else {
+      vals[i * last + c] = total(st);
+      if (c == 0) out[i] = (u64)h;
     }
   }
 }
 
 /* Entries */
 
-/* The tiles and a pass over the updates read the axes. */
-#define SCATTER_ADD(name, step, T)                                            \
+#define SCATTER_TILE(name, T)                                                 \
   KERNEL SIZED(MT) void name(Words<NX_SCATTER_WORDS>) {                       \
     static SHARED int64_t w[NX_SCATTER_WORDS];                                \
     stage(w, scatter_words(), MT);                                            \
-    step<T>(w);                                                               \
+    scatter_tile<T>(w);                                                       \
   }
 
-SCATTER_ADD(scatter_tile_f32, scatter_tile, float)
-SCATTER_ADD(scatter_tile_f64, scatter_tile, double)
-SCATTER_ADD(scatter_rows_f32, scatter_rows, float)
-SCATTER_ADD(scatter_rows_f64, scatter_rows, double)
-KERNEL SIZED(MT) void scatter_tally(Words<NX_SCATTER_WORDS>) {
+SCATTER_TILE(scatter_tile_f32, float)
+SCATTER_TILE(scatter_tile_f64, double)
+
+KERNEL SIZED(MT) void scatter_keys(Words<NX_SCATTER_WORDS>) {
   static SHARED int64_t w[NX_SCATTER_WORDS];
   stage(w, scatter_words(), MT);
-  scatter_tally(w);
+  scatter_keys(w);
 }
-SCATTER_ADD(scatter_pack_n, scatter_pack, Narrow)
-SCATTER_ADD(scatter_pack_w, scatter_pack, Wide)
-SCATTER_ADD(scatter_count_n, scatter_count, Narrow)
-SCATTER_ADD(scatter_count_w, scatter_count, Wide)
-SCATTER_ADD(scatter_move_n, scatter_move, Narrow)
-SCATTER_ADD(scatter_move_w, scatter_move, Wide)
 
-#define SCATTER_SUM(name, T, I)                                               \
+#define SCATTER_LEVEL(name, T)                                                \
   KERNEL SIZED(TT) void name(Words<NX_SCATTER_WORDS>) {                       \
     static SHARED int64_t w[NX_SCATTER_WORDS];                                \
     static SHARED T slab[NX_SCATTER_LEVELS * TT];                             \
     stage(w, scatter_words(), TT);                                            \
-    scatter_sum<T, I>(w, slab + item());                                      \
+    scatter_level<T>(w, slab + item());                                       \
   }
 
-SCATTER_SUM(scatter_sum_f32_n, float, Narrow)
-SCATTER_SUM(scatter_sum_f32_w, float, Wide)
-SCATTER_SUM(scatter_sum_f64_n, double, Narrow)
-SCATTER_SUM(scatter_sum_f64_w, double, Wide)
+SCATTER_LEVEL(scatter_level_f32, float)
+SCATTER_LEVEL(scatter_level_f64, double)

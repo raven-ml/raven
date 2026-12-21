@@ -201,17 +201,12 @@
     axis, so the sum is within [γ(h) (|x| + Σ|ui|)] of the exact one, [γ]
     as {!Nx_kernel.section-bounds} defines it.
 
-    A float [Add] with [~unique] adds each update to its target in one
-    launch. Without it, a {e tile} is 1024 positions along the axis, or
-    256 where the dtype is complex or where the axis is not the last and
-    [idx] steps 0 along the last axis, which has more than one update. An
-    axis of at most a tile sums each target in one launch. A longer one
-    sorts its entries by target, then sums each target's run of entries by
-    the tree, a launch for each 8 bits of the entries' positions: the
-    tiles' sums of each of their targets, each at its tile's index along
-    the axis, where the axis has at most a tile's targets, so that few
-    targets take few entries, and otherwise the updates, each at its
-    position. *)
+    Without [~unique], each update, or each row of the last axis where
+    [idx] steps 0 along it, is sorted by target, then a launch for each 8
+    bits of position folds each target's run by the tree. But where the
+    updates have one column and each target takes 64 of them or more on
+    average, tiles of 1024 positions first sum each target's updates in
+    LDS, and only those sums are sorted. *)
 
 (** {2:moves_memory Memory}
 
@@ -220,13 +215,11 @@
     target for an element of 1, 2 or 4 bytes and 4 for others, 8 where the
     axis has [2{^32}] updates or more; a [Max] or [Min]
     of complex numbers 8 bytes a target for complex64, 16 for complex128;
-    and a float [Add] past one tile at most [64 + 4 w] bytes an update,
-    [w] the bytes of an element, 4 for a narrow float, 3 KiB and a ticket.
-    No other takes a ticket.
+    and a float [Add] without [~unique] of fewer than [2{^32}] updates at
+    most [74 + 2 w] bytes an update, [w] the bytes of an element, 4 for a
+    narrow float, 17 KiB and a ticket. No other takes a ticket.
 
-    A range gather allocates more words past 4096 runs a row, and a float
-    [Add] past one tile's words grow with [⌈log₂ t⌉ + ⌈log₂ m⌉], [t] the
-    elements of [into] and [m] the axis's updates. *)
+    A range gather allocates more words past 4096 runs a row. *)
 
 (** {1:transforms Fourier transforms}
 
@@ -704,20 +697,6 @@ val bound_kept : int -> unit
     past it at its next keep.
 
     Raises [Invalid_argument] if [n] is negative or above 64 MiB. *)
-
-val bound_scatters :
-  parts:int -> groups:int -> whole:int -> wide:bool -> unit
-(** [bound_scatters ~parts ~groups ~whole ~wide] makes a float [Add]'s sort
-    by target cut its entries into at most [parts] parts, in place of 256,
-    and its launches take at most [groups] groups, in place of
-    {!Plan.stride_groups}; its runs of at most [whole] entries, in place of
-    64, summed whole, none where [0]; and with [wide] its items wide,
-    whatever their bits, so that tests reach parts of several tiles, groups
-    of several parts, runs summed by levels and wide items with small
-    arrays. It applies to calls planned after it returns.
-
-    Raises [Invalid_argument] if [parts] is not from 1 to 256, [groups]
-    not from 1 to {!Plan.stride_groups} or [whole] not from 0 to 64. *)
 
 val bound_iterations :
   sweeps:int -> steps:int -> qr:int -> rotations:int -> unit

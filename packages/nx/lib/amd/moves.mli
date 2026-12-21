@@ -51,22 +51,6 @@ val scatter :
 (** [scatter c ~unique ~axis ~dst ~into idx u] plans {!Nx_kernel.S.scatter}: a
     copy of [into] unless it is [dst], then one pass; for [Set], a zeroing and
     two passes; for a complex [Max] or [Min], a zeroing and two passes for
-    complex64, three for complex128; or a float [Add]'s position tree: one
-    launch along an axis of one tile, else, where the axis has at most a
-    tile's targets, the tiles' launch and the packing of their entries, a
-    tally and a pack; then a radix sort of the entries by target, a count and
-    a move a key byte; then a launch for each level of the runs' sums. *)
-
-val bound_scatters :
-  parts:int -> groups:int -> whole:int -> wide:bool -> unit
-(** [bound_scatters ~parts ~groups ~whole ~wide] makes a float [Add]'s sort
-    by target cut its entries into at most [parts] parts, in place of 256,
-    and its launches take at most [groups] groups, in place of
-    {!Plan.stride_groups}; its runs of at most [whole] entries, in place of
-    64, summed whole, none where [0]; and with [wide] its items wide,
-    whatever their bits, so that tests reach parts of several tiles, groups
-    of several parts, runs summed by levels and wide items with small
-    arrays. It applies to calls planned after it returns.
-
-    Raises [Invalid_argument] if [parts] is not from 1 to 256, [groups]
-    not from 1 to {!Plan.stride_groups} or [whole] not from 0 to 64. *)
+    complex64, three for complex128; or a float [Add]'s position tree in the
+    workspace: its units' keys, or tiles of few targets, their sort by
+    {!Sort.word_sort}, then the tree's levels. *)

@@ -12,8 +12,8 @@
 
    A float Add sums in float32 or float64. A complex one runs as the float Add
    of its parts: the arrays read as floats with a last axis of the two parts,
-   along which idx steps 0, so that the row tiles sum both parts of a target
-   together, each part by its own position tree. *)
+   along which idx steps 0, so that a unit holds both parts of an update,
+   each part summed by its own position tree. *)
 
 module A = Nx_array
 module D = Nx_array.Dtype
@@ -39,11 +39,8 @@ let used (k : K.t) w =
       K.assemble_dn + (K.assemble_dn_axis * r)
       + (get K.assemble_n * (K.assemble_head + (r * K.assemble_axis)))
   | Fold -> K.fold_ax + (get K.fold_rank * K.fold_axis_words)
-  | Scatter | Scatter_tile_f32 | Scatter_tile_f64 | Scatter_rows_f32
-  | Scatter_rows_f64 | Scatter_tally | Scatter_pack_n | Scatter_pack_w
-  | Scatter_count_n | Scatter_count_w | Scatter_move_n | Scatter_move_w
-  | Scatter_sum_f32_n | Scatter_sum_f32_w | Scatter_sum_f64_n
-  | Scatter_sum_f64_w ->
+  | Scatter | Scatter_tile_f32 | Scatter_tile_f64 | Scatter_keys
+  | Scatter_level_f32 | Scatter_level_f64 ->
       K.scatter_ax + (get K.scatter_rank * K.scatter_axis_words)
   | k -> K.words k (* no move launches it *)
 
@@ -602,219 +599,113 @@ let scatter_words b ~axis ~dst idx u g =
       read K.scatter_upd (slot b u);
     ] )
 
-(* Bounds for tests: the most parts a sort pass cuts its items into, the most
-   groups of its launches, the longest run summed whole, and whether items are
-   wide whatever their bits. *)
-type bounds = { parts : int; groups : int; whole : int; wide : bool }
-
-let bounds =
-  Atomic.make
-    {
-      parts = K.scatter_parts;
-      groups = Plan.stride_groups;
-      whole = K.scatter_short;
-      wide = false;
-    }
-
-let bound_scatters ~parts ~groups ~whole ~wide =
-  if parts < 1 || parts > K.scatter_parts then
-    invalid_arg "Nx_amd.bound_scatters: parts";
-  if groups < 1 || groups > Plan.stride_groups then
-    invalid_arg "Nx_amd.bound_scatters: groups";
-  if whole < 0 || whole > K.scatter_short then
-    invalid_arg "Nx_amd.bound_scatters: whole";
-  Atomic.set bounds { parts; groups; whole; wide }
-
-(* A float Add by the position tree (moves.hip): an axis of one tile in one
-   launch; else a sort of the entries by target, the updates or, where a slice
-   has at most a tile's targets, the tiles' entries, then the runs' sums, a
-   launch each level of the tree. Tiles are row tiles where idx steps 0 along
-   the last axis off the scattered one, and an update's entry is then its
-   row. *)
+(* A float Add by the position tree (moves.hip). A unit is an update row of
+   the last axis where idx steps 0 along it off the scattered one, else an
+   update; but where each of few targets takes 64 updates or more, tiles
+   sum each target's updates first, and past one band along the axis the
+   tiles' entries are the units. The units' stable sort by key
+   (Sort.word_sort) puts a target's positions in ascending order, then the
+   tree's levels fold them. *)
 let tree_add b ~axis ~dst idx u g =
-  let us = g.us and r = Array.length g.us in
-  (* A value of the sum's format: float64, or float32 for the narrow floats
-     too. *)
+  let r = Array.length g.us and m = g.us.(axis) and nd = numel g.ys in
   let vb = if g.unit = 64 then 8 else 4 in
-  let f64 = vb = 8 in
-  let m = us.(axis) and nu = numel us and nd = numel g.ys in
-  let d = g.ys.(axis) in
-  let rows = axis < r - 1 && g.ist.(r - 1) = 0 && us.(r - 1) > 1 in
-  let tile = if rows then K.scatter_rows else K.scatter_tile in
-  let last = if rows then us.(r - 1) else 1 in
-  let tcols =
-    if rows then
-      ceil_log2
-        (Int.min last
-           (Int.min 32 (K.scatter_row_bytes / (K.scatter_rows * vb))))
-    else 0
-  in
-  let nc = (last + (1 lsl tcols) - 1) lsr tcols in
+  let last = if axis < r - 1 && g.ist.(r - 1) = 0 then g.us.(r - 1) else 1 in
+  let updates = numel g.us / last in
+  let tile = K.scatter_tile in
   let run = Int.min tile (1 lsl ceil_log2 m) in
-  let group = tile / run in
-  let nb = (m + run - 1) / run in
-  let slices = nu / m / last in
+  let group = tile / run and nb = (m + run - 1) / run in
+  let slices = updates / m in
   let nsg = (slices + group - 1) / group in
-  let tiles = nsg * nb * nc in
+  let tiles = nsg * nb and kb = if nb > 1 then ceil_log2 nb else 0 in
+  let tiled = last = 1 && 64 * nd < updates && ceil_log2 nd + kb <= 64 in
   let w, refs = scatter_words b ~axis ~dst idx u g in
-  Plan.axis w K.scatter_m m;
-  set w K.scatter_slices slices;
-  set w K.scatter_run run;
-  set w K.scatter_group group;
-  set w K.scatter_nb nb;
+  List.iter2 (set w)
+    K.[ scatter_slices; scatter_run_len; scatter_group; scatter_nb ]
+    [ slices; run; group; nb ];
   set w K.scatter_nsg nsg;
   set w K.scatter_tiles tiles;
   Plan.axis w K.scatter_last last;
-  Plan.axis w K.scatter_nc nc;
-  set w K.scatter_lcols tcols;
-  let tiler =
-    match (rows, f64) with
-    | true, false -> K.Scatter_rows_f32
-    | true, true -> K.Scatter_rows_f64
-    | false, false -> K.Scatter_tile_f32
-    | false, true -> K.Scatter_tile_f64
-  in
-  let step k ~work w refs =
+  let real k32 k64 = if vb = 8 then k64 else k32 in
+  let step k ~work refs =
     launch b k ~groups:K.scatter_groups ~work (Bytes.copy w) refs
   in
-  if nb = 1 then step tiler ~work:(tiles * K.move_threads) w refs
+  let tile_k = real K.Scatter_tile_f32 K.Scatter_tile_f64 in
+  if tiled && nb = 1 then step tile_k ~work:(tiles * K.move_threads) refs
   else begin
-    (* The entries. Past one tile, a tile holds [tile] positions of one slice,
-       so at most [d] entries: where [d <= tile], the tiles' entries, in slots
-       of [d] a tile, else the updates, an entry a row of [last] columns with
-       row tiles. A key is an entry's target, its row's, or its row tile's.
-       Each entry holds an update of the slices' [m] positions, so at most
-       [most] are sorted. *)
-    let from_tiles = d <= tile in
-    let slots = tiles * d in
-    let entries = if from_tiles then slots else nu / last in
-    let most = if from_tiles then Int.min slots (slices * m * nc) else entries in
-    let keys = if from_tiles && rows then nd / last * nc else nd / last in
-    let lcols = if from_tiles then tcols else ceil_log2 last in
-    (* An item: narrow where its key's and index's bits fit 64. *)
-    let kb = ceil_log2 keys and pb = ceil_log2 entries in
-    let bound = Atomic.get bounds in
-    let narrow = (not bound.wide) && kb + pb <= 64 in
-    let pack_k, count_k, move_k, per, ib =
-      if narrow then
-        ( K.Scatter_pack_n,
-          K.Scatter_count_n,
-          K.Scatter_move_n,
-          K.scatter_items_n,
-          8 )
-      else
-        ( K.Scatter_pack_w,
-          K.Scatter_count_w,
-          K.Scatter_move_w,
-          K.scatter_items_w,
-          16 )
+    (* A tile's entries are at most its targets, and an update each. *)
+    let units =
+      if tiled then Int.min updates (tiles * Int.min tile (group * g.ys.(axis)))
+      else updates
     in
-    let passes = Int.max 1 ((kb + 7) / 8) in
-    let tile_items = K.move_threads * per in
-    let parts =
-      Int.min bound.parts ((entries + tile_items - 1) / tile_items)
+    let bits = K.scatter_level_bits in
+    let levels = Int.max 1 ((ceil_log2 m + bits - 1) / bits) in
+    (* Keys below 2^32 sort as 32-bit words. *)
+    let k32 =
+      if tiled then ceil_log2 nd + kb <= 32
+      else small (Int.max (numel g.us) nd) = 1
     in
-    let pbits = ceil_log2 (if from_tiles then nb else m) in
-    let lb = K.scatter_level_bits in
-    let levels = Int.max 1 ((pbits + lb - 1) / lb) in
-    (* The workspace's regions, each at a multiple of 8 bytes. Once sorted,
-       the items the last pass read hold the ends of the runs' blocks, one
-       array of them where items are narrow, two where wide. *)
-    let regions =
-      (if from_tiles then
-         [
-           (K.scatter_ent_g, 8 * slots);
-           (K.scatter_ent_v, up8 (vb * (slots lsl tcols)));
-           (K.scatter_ent_n, up8 (4 * tiles));
-         ]
-       else [])
-      @ [
-          (K.scatter_items0, ib * most);
-          (K.scatter_items1, ib * most);
-          (K.scatter_counts, 8 * 256 * parts);
-          (K.scatter_ctl, 8);
-          (K.scatter_part, up8 (vb * (most lsl lcols)));
-          (K.scatter_mark, up8 most);
-        ]
-      @ if narrow then [ (K.scatter_plen0, 8 * most) ] else []
+    let bytes = if k32 then 4 else 8 in
+    (* The workspace's regions: the units' keys, the sorted ones and their
+       indices, their positions, the levels' ends, starts and sums, the
+       count of entries and their sums, then the sort's own. nx_amd.mli's
+       bound: a unit takes 49 bytes, [w] a column's sum and [w] an entry's,
+       the sort's two buffers 24 and its parts' counts 1; its histogram and
+       the regions' rounding stay within 17 KiB. *)
+    let ws = Plan.workspace b in
+    let take word bytes =
+      let at = Plan.take b (up8 bytes) in
+      set w word at;
+      at
     in
-    let size = List.fold_left (fun o (_, bytes) -> o + bytes) 0 regions in
-    let at = Plan.take b size and ws = Plan.workspace b in
-    let place = Hashtbl.create 16 in
+    let keys = take K.scatter_keys (bytes * units) in
+    let skeys = take K.scatter_skeys (bytes * units) in
+    let order = take K.scatter_order (8 * units) in
+    let live = take K.scatter_live 8 in
+    List.iter
+      (fun (word, n) -> set w word (Plan.take b (up8 n)))
+      K.
+        [
+          (scatter_pos, 8 * units);
+          (scatter_next0, 8 * units);
+          (scatter_next1, 8 * units);
+          (scatter_lvl, units);
+          (scatter_vals, vb * last * units);
+          (scatter_ents, if tiled then vb * units else 0);
+        ];
     let refs =
-      snd
-        (List.fold_left
-           (fun (o, refs) (word, bytes) ->
-             set w word (at + o);
-             Hashtbl.replace place word (at + o);
-             (o + bytes, write word ws :: refs))
-           (0, refs) regions)
+      List.map
+        (fun word -> write word ws)
+        K.
+          [
+            scatter_keys;
+            scatter_skeys;
+            scatter_order;
+            scatter_live;
+            scatter_pos;
+            scatter_next0;
+            scatter_next1;
+            scatter_lvl;
+            scatter_vals;
+            scatter_ents;
+          ]
+      @ refs
     in
-    let refs =
-      write K.scatter_plen1 ws
-      :: (if narrow then refs else write K.scatter_plen0 ws :: refs)
-    in
-    set w K.scatter_small (small (Int.max (Int.max nu nd) entries));
-    set w K.scatter_est d;
-    set w K.scatter_from
-      (if from_tiles then K.scatter_from_tiles else K.scatter_from_updates);
-    set w K.scatter_entries entries;
-    set w K.scatter_pb pb;
-    Plan.axis w K.scatter_span (d * nsg * nc);
-    set w K.scatter_pbits pbits;
-    set w K.scatter_whole
-      (if pbits <= K.scatter_levels then bound.whole else 0);
-    if from_tiles then step tiler ~work:(tiles * K.move_threads) w refs;
-    set w K.scatter_lcols lcols;
-    (* A launch of [k] in [parts] parts, a group a part; with [~ticket],
-       the part last done takes the ticket. *)
-    let parted ?(ticket = false) ?(pass = 0) k ~parts =
-      let w = Bytes.copy w in
-      set w K.scatter_nparts parts;
-      set w K.scatter_pass pass;
-      let g = Int.min bound.groups (Plan.grid ~per:1 k parts) in
-      set w K.scatter_groups g;
-      let refs =
-        if not ticket then refs
-        else begin
-          set w K.scatter_ticket (Plan.tickets b 1);
-          write K.scatter_ticket (Plan.tickets_slot b) :: refs
-        end
-      in
-      Plan.launch b k ~groups:(g, 1, 1) ~used:(used k w) w (Array.of_list refs)
-    in
-    (* The tiles' entries, packed as items in parts of at least MT tiles. *)
-    if from_tiles then begin
-      let packs =
-        Int.min bound.parts ((tiles + K.move_threads - 1) / K.move_threads)
-      in
-      parted ~ticket:true K.Scatter_tally ~parts:packs;
-      parted pack_k ~parts:packs
-    end;
-    for q = 0 to passes - 1 do
-      parted ~ticket:true ~pass:q count_k ~parts;
-      parted ~pass:q move_k ~parts
-    done;
-    (* Pass q wrote items[q mod 2]: the sums read the last pass's, ITEMS0, and
-       keep their ends in the other. *)
-    let sorted, free =
-      if (passes - 1) land 1 = 0 then (K.scatter_items0, K.scatter_items1)
-      else (K.scatter_items1, K.scatter_items0)
-    in
-    let free = Hashtbl.find place free in
-    set w K.scatter_items0 (Hashtbl.find place sorted);
-    set w K.scatter_plen1 free;
-    if not narrow then set w K.scatter_plen0 (free + (8 * most));
-    let sum =
-      match (f64, narrow) with
-      | false, true -> K.Scatter_sum_f32_n
-      | false, false -> K.Scatter_sum_f32_w
-      | true, true -> K.Scatter_sum_f64_n
-      | true, false -> K.Scatter_sum_f64_w
-    in
-    for l = 1 to levels do
-      set w K.scatter_level l;
-      step sum ~work:(most lsl lcols) w refs
+    set w K.scatter_units units;
+    set w K.scatter_nlevels levels;
+    set w K.scatter_k32 (Bool.to_int k32);
+    if tiled then begin
+      set w K.scatter_kb kb;
+      Plan.zero b ~slot:ws ~at:live 8;
+      step tile_k ~work:(tiles * K.move_threads) refs
+    end
+    else step K.Scatter_keys ~work:units refs;
+    Sort.word_sort b ~bytes ~n:units ~x:keys ~values:skeys ~positions:order
+      ?live:(if tiled then Some live else None)
+      ();
+    for level = 0 to levels - 1 do
+      set w K.scatter_level level;
+      step (real K.Scatter_level_f32 K.Scatter_level_f64) ~work:(units * last)
+        refs
     done
   end
 

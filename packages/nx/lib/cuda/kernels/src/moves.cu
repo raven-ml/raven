@@ -31,14 +31,14 @@
    x + S. The tree is a function of the positions alone, so where the
    kernels cut the axis into aligned tiles of 2^b positions changes no bit.
 
-     tile (or rows): sort a tile's (target, slot) keys in shared memory,
-       merge level by level, one entry a target and tile
-     one tile a slice: store x + S
-     else spill: a target in one tile stores x + S; the others' entries
-       spill, keyed (target, tile)
-     hist, scan, place, a pass each 8 bits: radix sort of the keys
-     tree1: the tree across a target's tiles, pieces of 2^qb tiles
-     tree2: the pieces' tree, then x + S */
+     few targets, each of 64 updates or more on average: tile sorts a
+       tile's (target, slot) keys in shared memory and merges them level
+       by level, then stores x + S where the axis is one tile, else
+       appends an entry a target, keyed (target, band)
+     else keys: each unit's target, a unit an update row
+     sort.cu's radix sort of the units by key, stable
+     level, a launch each level of 2^LB positions: each target's run of
+       units by the tree, then x + S */
 
 #ifndef NX_CUDA_MOVES_CU
 #define NX_CUDA_MOVES_CU

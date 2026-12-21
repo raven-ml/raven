@@ -118,7 +118,9 @@ let set_key w at f ~descending =
    and the positions step [sx], [sv] and [sp] elements from [off_x],
    [off_v] and [off_p], each of the [kept] axes an extent and those three
    strides, keeping [keep] of each slice. The first pass reads x through
-   [order] where given, and the values are stored where given. *)
+   [order] where given, the values are stored where given, and a radix
+   sort sorts the first of the one slice as many as the 64-bit count at
+   [live], where given. *)
 type sort = {
   f : format;
   descending : bool;
@@ -136,6 +138,7 @@ type sort = {
   values : place option;
   positions : place;
   order : place option;
+  live : place option;
 }
 
 (* Writes [t]'s key from word [key] of [w] and its slices from word
@@ -319,15 +322,14 @@ let radix b ws t ~hist ~reuse =
   set h K.sort_hist_meta meta.at;
   set h K.sort_hist_tickets tickets.at;
   set h K.sort_hist_groups hgroups;
+  Option.iter (fun p -> set h K.sort_hist_live p.at) t.live;
   Plan.axis h K.sort_hist_hblocks hblocks;
   let used = set_sort h t ~key:K.sort_hist_key ~slices:K.sort_hist_slices in
   Plan.launch b K.Sort_hist ~groups:(hgroups, 1, 1) ~used h
-    [|
-      read K.sort_hist_x t.x;
-      write K.sort_hist_hist hist;
-      write K.sort_hist_meta meta;
-      write K.sort_hist_tickets tickets;
-    |];
+    (Array.of_list
+       (read K.sort_hist_x t.x :: write K.sort_hist_hist hist
+       :: write K.sort_hist_meta meta :: write K.sort_hist_tickets tickets
+       :: some read K.sort_hist_live t.live []));
   let w = Plan.words count_k in
   let at p = Option.iter (fun p' -> set w p p'.at) in
   set w K.sort_pass_x t.x.at;
@@ -340,9 +342,9 @@ let radix b ws t ~hist ~reuse =
   at K.sort_pass_counts counts;
   at K.sort_pass_buf0 buf0;
   at K.sort_pass_buf1 buf1;
+  at K.sort_pass_live t.live;
   set w K.sort_pass_keep t.keep;
   set w K.sort_pass_flags (flags t);
-  set w K.sort_pass_tiles tiles;
   Plan.axis w K.sort_pass_parts parts;
   set w K.sort_pass_span span;
   let used = set_sort w t ~key:K.sort_pass_key ~slices:K.sort_pass_slices in
@@ -358,7 +360,8 @@ let radix b ws t ~hist ~reuse =
   let common =
     read K.sort_pass_x t.x :: read K.sort_pass_hist hist
     :: read K.sort_pass_meta meta
-    :: some read K.sort_pass_order t.order []
+    :: some read K.sort_pass_order t.order
+         (some read K.sort_pass_live t.live [])
   in
   for p = 0 to kb - 1 do
     Option.iter
@@ -376,6 +379,34 @@ let radix b ws t ~hist ~reuse =
                  (some write K.sort_pass_buf1 buf1 common))))
   done;
   Plan.release b mark
+
+let word_sort b ~bytes ~n ~x ~values ~positions ?live () =
+  let ws = Plan.workspace b in
+  let f = if bytes = 4 then format D.Uint32 else format D.Uint64 in
+  let place at = { slot = ws; at } in
+  let hist = place (Plan.take b (8 * 256 * f.kbytes)) in
+  Plan.zero b ~slot:ws ~at:hist.at (8 * 256 * f.kbytes);
+  radix b ws
+    {
+      f;
+      descending = false;
+      n;
+      keep = n;
+      count = 1;
+      sx = 1;
+      sv = 1;
+      sp = 1;
+      off_x = 0;
+      off_v = 0;
+      off_p = 0;
+      kept = [||];
+      x = place x;
+      values = Some (place values);
+      positions = place positions;
+      order = None;
+      live = Option.map place live;
+    }
+    ~hist ~reuse:None
 
 (* The kept axes of a sort along [axis] of [x] into [values] and
    [positions]: each axis of more than one element as its extent and the
@@ -424,6 +455,7 @@ let sort (type v s) ~axis ~descending ~(values : (v, s) A.t)
         values = Some (place values);
         positions = place positions;
         order = None;
+        live = None;
       }
     in
     let cap = cap t.f in
@@ -570,6 +602,7 @@ let unique ~ids ~first ~counts ~count keys =
         order =
           (if j = w - 1 then None
            else Some (if j land 1 = 0 then order1 else order0));
+        live = None;
       }
     in
     if sorts then

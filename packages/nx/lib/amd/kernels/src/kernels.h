@@ -246,19 +246,9 @@ enum {
   X(scatter, NX_MOVE_THREADS, NX_SCATTER_WORDS)                               \
   X(scatter_tile_f32, NX_MOVE_THREADS, NX_SCATTER_WORDS)                      \
   X(scatter_tile_f64, NX_MOVE_THREADS, NX_SCATTER_WORDS)                      \
-  X(scatter_rows_f32, NX_MOVE_THREADS, NX_SCATTER_WORDS)                      \
-  X(scatter_rows_f64, NX_MOVE_THREADS, NX_SCATTER_WORDS)                      \
-  X(scatter_tally, NX_MOVE_THREADS, NX_SCATTER_WORDS)                         \
-  X(scatter_pack_n, NX_MOVE_THREADS, NX_SCATTER_WORDS)                        \
-  X(scatter_pack_w, NX_MOVE_THREADS, NX_SCATTER_WORDS)                        \
-  X(scatter_count_n, NX_MOVE_THREADS, NX_SCATTER_WORDS)                       \
-  X(scatter_count_w, NX_MOVE_THREADS, NX_SCATTER_WORDS)                       \
-  X(scatter_move_n, NX_MOVE_THREADS, NX_SCATTER_WORDS)                        \
-  X(scatter_move_w, NX_MOVE_THREADS, NX_SCATTER_WORDS)                        \
-  X(scatter_sum_f32_n, NX_TREE_THREADS, NX_SCATTER_WORDS)                     \
-  X(scatter_sum_f32_w, NX_TREE_THREADS, NX_SCATTER_WORDS)                     \
-  X(scatter_sum_f64_n, NX_TREE_THREADS, NX_SCATTER_WORDS)                     \
-  X(scatter_sum_f64_w, NX_TREE_THREADS, NX_SCATTER_WORDS)
+  X(scatter_keys, NX_MOVE_THREADS, NX_SCATTER_WORDS)                          \
+  X(scatter_level_f32, NX_TREE_THREADS, NX_SCATTER_WORDS)                     \
+  X(scatter_level_f64, NX_TREE_THREADS, NX_SCATTER_WORDS)
 
 enum {
   /* A move's group, a fold's, and a scatter tree's, whose work-items each
@@ -503,33 +493,15 @@ enum {
   NX_SCATTER_PACKED_STORE,
 };
 
-/* A float Add's tiles: NX_SCATTER_TILE positions of one slice, or of
-   several short ones; a row tile's NX_SCATTER_ROWS positions by up to
-   2^lcols columns, NX_SCATTER_ROW_BYTES bytes of values. Its sort by
-   target: at most NX_SCATTER_PARTS parts, each a group's, of tiles of
-   NX_SCATTER_ITEMS_N narrow or NX_SCATTER_ITEMS_W wide items a
-   work-item. Its run sums: a run of at most NX_SCATTER_SHORT entries
-   summed whole by one work-item, a longer one by levels of
-   2^NX_SCATTER_LEVEL_BITS positions; a sum's stack of NX_SCATTER_LEVELS
-   levels a work-item. */
+/* The bits of position a level of a float Add's position tree spans, the
+   most units of a target its first unit folds alone, a tile's positions,
+   and the levels of a work-item's stack of the tree in LDS. */
 enum {
+  NX_SCATTER_LEVEL_BITS = 8,
+  NX_SCATTER_RUN = 32,
   NX_SCATTER_TILE = 1024,
   NX_SCATTER_TILE_BITS = 10,
-  NX_SCATTER_ROWS = 256,
-  NX_SCATTER_ROWS_BITS = 8,
-  NX_SCATTER_ROW_BYTES = 32768,
-  NX_SCATTER_PARTS = 256,
-  NX_SCATTER_ITEMS_N = 16,
-  NX_SCATTER_ITEMS_W = 8,
-  NX_SCATTER_SHORT = 64,
-  NX_SCATTER_LEVEL_BITS = 8,
   NX_SCATTER_LEVELS = 32,
-};
-
-/* A float Add's entries: the updates, or the tiles' entries. */
-enum {
-  NX_SCATTER_FROM_UPDATES,
-  NX_SCATTER_FROM_TILES,
 };
 
 /* An axis of the updates: its record (NX_AXIS_*), of the strides of dst
@@ -541,23 +513,21 @@ enum {
   NX_SCATTER_AXIS_WORDS,
 };
 
-/* A float Add past one tile sorts its entries ([from]) by target: the
-   updates in C order of their slices, then position; or with row tiles,
-   rows of updates, an entry's key its target row; or each tile's
-   entries, at most [est] a tile: [ent_g] their keys, [ent_v] their rows
-   of 2^lcols values, [ent_n] their count, packed as items into [items1]
-   before the first pass. An item is an entry's key and
-   index, a narrow one in one word, the key above [pb] bits, a wide one
-   in two. A pass ([pass]) of [nparts] parts moves the items by a key byte
-   between [items0] and [items1], its counts and then each part's places
-   in [counts] behind a ticket; [ctl] holds the sorted count, of
-   the updates in range or the tiles' entries. A run sum's
-   level ([level]) sums each run's blocks of positions, [pbits] of them,
-   into [part], their ends in [plen0] or [plen1] and their levels in
-   [mark]; a run of at most [whole] entries, if not 0, whole. A tile
-   entry's position is its index over [span]. Each of [m], [last], [nc]
-   and [span] is an axis's head (NX_AXIS_*). A pass of scatter does not read
-   the words from NX_SCATTER_TILED_WORDS to NX_SCATTER_AX. */
+/* A float Add's units are its update rows of [last] columns, the
+   positions of each slice: [units] of them, the slice's columns along the
+   last axis where idx steps 0 along it, else one. Where [kb] is not 0
+   they are instead the entries of [tiles] tiles, [*live] of at most
+   [units]: a tile, along the axis [run_len] positions of each of [group]
+   slices (of [slices]), [nsg] tiles a band of [nb] along it, sums each
+   target's updates into an entry, its key the target above [kb] bits of
+   the tile's band, its sum in [ents]. A float Add keeps in the workspace
+   each unit's key ([keys], 32-bit words where [k32]), the units sorted by
+   key ([skeys], their indices [order]), each sorted unit's position along
+   the axis ([pos]), the levels below which it starts a group ([lvl]),
+   each group's end at a level ([next0], [next1], ping-pong) and its sums,
+   a row of [last] ([vals]). [level] is a launch's level of [nlevels].
+   Each of [m] and [last] is an axis's head (NX_AXIS_*). A pass of scatter
+   does not read the words from NX_SCATTER_TILED_WORDS to NX_SCATTER_AX. */
 enum {
   NX_SCATTER_DST,
   NX_SCATTER_IDX,
@@ -581,42 +551,31 @@ enum {
   NX_SCATTER_COUNT,
   NX_SCATTER_GROUPS,
   NX_SCATTER_TILED_WORDS,
-  NX_SCATTER_ENT_G = NX_SCATTER_TILED_WORDS,
-  NX_SCATTER_ENT_V,
-  NX_SCATTER_ENT_N,
-  NX_SCATTER_ITEMS0,
-  NX_SCATTER_ITEMS1,
-  NX_SCATTER_COUNTS,
-  NX_SCATTER_TICKET,
-  NX_SCATTER_CTL,
-  NX_SCATTER_PART,
-  NX_SCATTER_PLEN0,
-  NX_SCATTER_PLEN1,
-  NX_SCATTER_MARK,
+  NX_SCATTER_KEYS = NX_SCATTER_TILED_WORDS,
+  NX_SCATTER_SKEYS,
+  NX_SCATTER_ORDER,
+  NX_SCATTER_POS,
+  NX_SCATTER_NEXT0,
+  NX_SCATTER_NEXT1,
+  NX_SCATTER_LVL,
+  NX_SCATTER_VALS,
+  NX_SCATTER_LIVE,
+  NX_SCATTER_ENTS,
   NX_SCATTER_M,
   NX_SCATTER_M_DIV,
+  NX_SCATTER_LAST,
+  NX_SCATTER_LAST_DIV,
+  NX_SCATTER_UNITS,
   NX_SCATTER_SLICES,
-  NX_SCATTER_RUN,
+  NX_SCATTER_RUN_LEN,
   NX_SCATTER_GROUP,
   NX_SCATTER_NB,
   NX_SCATTER_NSG,
   NX_SCATTER_TILES,
-  NX_SCATTER_EST,
-  NX_SCATTER_LAST,
-  NX_SCATTER_LAST_DIV,
-  NX_SCATTER_NC,
-  NX_SCATTER_NC_DIV,
-  NX_SCATTER_LCOLS,
-  NX_SCATTER_FROM,
-  NX_SCATTER_ENTRIES,
-  NX_SCATTER_PB,
-  NX_SCATTER_PASS,
-  NX_SCATTER_NPARTS,
-  NX_SCATTER_SPAN,
-  NX_SCATTER_SPAN_DIV,
-  NX_SCATTER_PBITS,
+  NX_SCATTER_KB,
+  NX_SCATTER_K32,
   NX_SCATTER_LEVEL,
-  NX_SCATTER_WHOLE,
+  NX_SCATTER_NLEVELS,
   NX_SCATTER_AX,
   NX_SCATTER_WORDS = NX_SCATTER_AX + NX_MAX_RANK * NX_SCATTER_AXIS_WORDS,
 };
@@ -1200,12 +1159,14 @@ enum {
    zero before, made each digit's first place, and each slice's passes into
    [meta], [hblocks] groups a slice of NX_SORT_CHUNK elements, an axis's
    head (NX_AXIS_*), over [groups] groups along x, a ticket a slice from
-   [tickets]. */
+   [tickets]. Where [live] is not 0, a slice's first [*live] of its [n]
+   are sorted, here and in its passes. */
 enum {
   NX_SORT_HIST_X,
   NX_SORT_HIST_HIST,
   NX_SORT_HIST_META,
   NX_SORT_HIST_TICKETS,
+  NX_SORT_HIST_LIVE,
   NX_SORT_HIST_GROUPS,
   NX_SORT_HIST_HBLOCKS,
   NX_SORT_HIST_HBLOCKS_DIV,
@@ -1215,7 +1176,7 @@ enum {
 };
 
 /* sort_count<b> and sort_scatter<b>, a pass over key byte [pass] of items
-   of b bytes: each slice's [tiles] tiles cut into [parts] parts of [span]
+   of b bytes: each slice's tiles cut into [parts] parts of [span]
    tiles, [parts] an axis's head (NX_AXIS_*), over [groups] groups along
    x. sort_count counts each part's
    digits into [counts], then the slice's last part to take its ticket
@@ -1235,11 +1196,11 @@ enum {
   NX_SORT_PASS_COUNTS,
   NX_SORT_PASS_BUF0,
   NX_SORT_PASS_BUF1,
+  NX_SORT_PASS_LIVE,
   NX_SORT_PASS_KEEP,
   NX_SORT_PASS_FLAGS,
   NX_SORT_PASS_PASS,
   NX_SORT_PASS_GROUPS,
-  NX_SORT_PASS_TILES,
   NX_SORT_PASS_PARTS,
   NX_SORT_PASS_PARTS_DIV,
   NX_SORT_PASS_SPAN,

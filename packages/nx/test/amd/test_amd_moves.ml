@@ -32,14 +32,15 @@ let amd () =
    and then a position out of range, but [One]. *)
 type dist = Uniform | Perm | One | Zipf | Holes
 
-(* Nx_amd.bound_scatters's bounds. *)
-type bound = { parts : int; groups : int; whole : int; wide : bool }
+(* The most parts Nx_amd.Sort.bound_sorts lets a sort pass cut its words
+   into, and the most groups Nx_amd.Plan.bound_grid lets a launch take. *)
+type bound = { parts : int; groups : int }
 
 (* Updates [m; cols] along axis 0, or [cols; m] along axis 1, into [d] targets
    along the axis; with [rows], idx is a column broadcast along the last axis;
    with [in_place], dst is [into]; into, idx and the updates through the views
    [vi], [vx] and [vu]; NaNs and infinities among the values where [specials];
-   the sort under [bound] where given. *)
+   its launches under [bound] where given. *)
 type case = {
   dt : D.any;
   m : int;
@@ -80,9 +81,8 @@ let pp_case ppf c =
     (match c.bound with
     | None -> ""
     | Some b ->
-        Printf.sprintf ", sorts bound to %d parts, %d groups, %d whole%s"
-          b.parts b.groups b.whole
-          (if b.wide then ", wide" else ""))
+        Printf.sprintf ", sort parts bound to %d, groups to %d" b.parts
+          b.groups)
     (names c.vi) (names c.vx) (names c.vu) c.seed
 
 let dtypes =
@@ -130,9 +130,8 @@ let gen =
       [
         (2, constant None);
         ( 1,
-          let* parts = int_range 1 3 and+ groups = int_range 1 2 in
-          let* whole = of_list [ 0; 1; 5; 64 ] and+ wide = bool in
-          constant (Some { parts; groups; whole; wide }) );
+          let+ parts = int_range 1 3 and+ groups = int_range 1 2 in
+          Some { parts; groups } );
       ]
   in
   let* views = bool in
@@ -160,10 +159,9 @@ let gen =
 let cases = Gen.with_pp pp_case gen
 
 (* Cases that each run reaches: the regimes of the bench's rows at small
-   sizes; the paths only large axes reach: tiles' entries past 256 tiles,
-   the updates' runs past 2^16 positions; a part of the tiles' entries past
-   256 tiles, some of them empty; wide items of the tiles' entries and of
-   the updates into a float32 sum; row tiles that split their columns. *)
+   sizes; few targets summed by tiles alone, and past one band, their
+   entries sorted, some of the sort's parts past their count; runs past
+   32 units, summed over levels, of three levels past 2^16 positions. *)
 let examples =
   let ex ?(rows = false) ?(dist = Uniform) ?bound dt ~m ~d ~cols =
     {
@@ -183,7 +181,7 @@ let examples =
       seed = 3;
     }
   in
-  let small = { parts = 2; groups = 1; whole = 64; wide = false } in
+  let small = { parts = 2; groups = 1 } in
   D.
     [
       ex (Any Float32) ~dist:Perm ~m:5000 ~d:5000 ~cols:1;
@@ -194,16 +192,17 @@ let examples =
       ex (Any Float32) ~dist:One ~m:5000 ~d:1024 ~cols:1;
       ex (Any Float64) ~dist:Zipf ~m:70000 ~d:3000 ~cols:1;
       ex (Any Float32) ~dist:One ~m:263000 ~d:2 ~cols:1;
+      ex (Any Float32) ~m:263000 ~d:1000 ~cols:1
+        ~bound:{ small with parts = 3 };
+      ex (Any Float32) ~m:1000 ~d:4 ~cols:1;
+      ex (Any Float64) ~dist:Zipf ~m:200 ~d:2 ~cols:40;
       ex (Any Bfloat16) ~rows:true ~dist:One ~m:70000 ~d:3 ~cols:3;
-      ex (Any Complex128) ~dist:Zipf ~m:3000 ~d:300 ~cols:2
-        ~bound:{ small with whole = 0; wide = true };
+      ex (Any Complex128) ~dist:Zipf ~m:3000 ~d:300 ~cols:2 ~bound:small;
       ex (Any Float64) ~m:2500 ~d:300 ~cols:5;
       ex (Any Float32) ~m:1500 ~d:2000 ~cols:40;
       ex (Any Float32) ~dist:Holes ~m:1500 ~d:3 ~cols:200
         ~bound:{ small with parts = 1 };
-      ex (Any Float32) ~m:5000 ~d:500 ~cols:1 ~bound:{ small with wide = true };
-      ex (Any Float32) ~m:5000 ~d:5000 ~cols:1
-        ~bound:{ small with wide = true };
+      ex (Any Float32) ~m:5000 ~d:500 ~cols:1;
       ex (Any Float32) ~rows:true ~m:600 ~d:40 ~cols:36;
     ]
 
@@ -291,69 +290,53 @@ let expected c into idx upd =
   in
   (want, !shows)
 
-(* The device paths a case reaches, as moves.ml plans a float Add: row tiles of
-   256 positions for complex numbers, as two parts, and idx broadcast along the
-   last axis, else tiles of 1024; past one tile, the tiles' entries where a
-   slice has at most a tile's targets, packed in parts of at least 256 tiles,
-   else the updates, sorted by target in a pass each key byte, in parts of
-   tiles of 4096 narrow items or 2048 wide ones; each target's run of entries,
-   the longest, and whether one past [whole] entries spans blocks of 256
-   positions, so that its sum takes levels. *)
+(* The device paths a case reaches, as moves.ml plans a float Add: its units
+   are rows of [last] columns, two parts for complex numbers and [cols]
+   where idx is broadcast along the last axis, else updates. Where units are
+   updates and each target takes 64 or more on average, tiles of [run]
+   positions sum each target's updates alone along an axis of one band,
+   else append an entry a target and band. The units, entries or updates,
+   are sorted by target, by passes cut into parts of 4096 units, each part
+   whose units lie past the entries' count idle; each target's run of
+   units, the longest, and whether one past 32 units spans blocks of 256
+   positions, so that its sum takes levels, [levels] launches of them. *)
 type paths = {
-  tiled : bool;
-  from_tiles : bool;
-  packed_parts : bool;
-  pack_chunks : bool;
-  split_cols : bool;
+  one_band : bool;
+  entries : bool;
   sorted_rows : bool;
-  narrow : bool;
-  parts : int;
-  passes : int;
+  units : int;
+  live : int;
+  sort_parts : int;
   longest : int;
-  levels : bool;
+  levels : int;
+  over_levels : bool;
 }
 
 let paths c idx =
   let cx = complex c.dt in
-  let rows = c.rows || cx in
-  let tile = if rows then 256 else 1024 in
-  let run = Int.min tile (1 lsl ceil_log2 c.m) in
-  let nb = if c.m = 0 then 0 else (c.m + run - 1) / run in
-  let tiled = nb > 1 && c.d > 0 && c.cols > 0 in
-  let from_tiles = tiled && c.d <= tile in
-  let parts = if cx then 2 else 1 in
   let last = if cx then 2 else if c.rows then c.cols else 1 in
-  let vb = if wide c.dt then 8 else 4 in
-  let tc =
-    if rows then ceil_log2 (Int.min last (Int.min 32 (32768 / (256 * vb))))
-    else 0
+  let nu = c.m * c.cols * if cx then 2 else 1 in
+  let nd = c.d * c.cols * if cx then 2 else 1 in
+  let updates = if last = 0 then 0 else nu / last in
+  let run = Int.min 1024 (1 lsl ceil_log2 c.m) in
+  let group = 1024 / run and nb = (c.m + run - 1) / run in
+  let slices = if c.m = 0 then 0 else updates / c.m in
+  let tiles = (slices + group - 1) / group * nb in
+  let tiled = last = 1 && 64 * nd < updates in
+  let units =
+    if tiled then Int.min updates (tiles * Int.min 1024 (group * c.d))
+    else updates
   in
-  let nc = (last + (1 lsl tc) - 1) lsr tc in
-  let nu = c.m * c.cols * parts and nd = c.d * c.cols * parts in
-  (* Past one tile, a tile holds one slice's [run] positions. *)
-  let slices = if c.m = 0 || last = 0 then 0 else nu / c.m / last in
-  let tiles = slices * nb * nc in
-  let entries = if from_tiles then tiles * c.d else nu / Int.max 1 last in
-  let keys = if from_tiles && rows then nd / last * nc else nd / Int.max 1 last in
-  let passes = if tiled then Int.max 1 ((ceil_log2 keys + 7) / 8) else 0 in
-  let bparts, bwide =
-    match c.bound with Some b -> (b.parts, b.wide) | None -> (256, false)
-  in
-  let narrow = (not bwide) && ceil_log2 keys + ceil_log2 entries <= 64 in
-  let tile_items = 256 * if narrow then 16 else 8 in
-  let packs = Int.min bparts ((tiles + 255) / 256) in
-  (* A run's entries' positions: an entry an update, a row of updates, or a
-     tile's entries of a target; and the slices' blocks of [run] positions
-     that hold an entry. *)
-  let runs = Hashtbl.create 64 and full = Hashtbl.create 64 in
+  (* A run's units' positions: an update's or a row's, or a tile entry's
+     band's first. *)
+  let runs = Hashtbl.create 64 in
   for j = 0 to c.m - 1 do
     for k = 0 to c.cols - 1 do
       let p = idx j k in
       if p >= 0 && p < c.d then begin
         let t = if c.axis = 0 then (p * c.cols) + k else (k * c.d) + p in
         let key = if c.rows && not cx then p else t in
-        let pos = if from_tiles then j / run else j in
-        Hashtbl.replace full ((if c.rows && not cx then 0 else k), j / run) ();
+        let pos = if tiled then j / run * run else j in
         let ps =
           match Hashtbl.find_opt runs key with
           | Some ps -> ps
@@ -366,13 +349,11 @@ let paths c idx =
       end
     done
   done;
-  let whole =
-    match c.bound with Some b -> b.whole | None -> 64
-  in
-  let longest = ref 0 and levels = ref false in
+  let live = ref 0 and longest = ref 0 and over = ref false in
   Hashtbl.iter
     (fun _ ps ->
       let n = Hashtbl.length ps in
+      live := !live + n;
       longest := Int.max !longest n;
       let block = ref (-1) and apart = ref false in
       Hashtbl.iter
@@ -380,23 +361,20 @@ let paths c idx =
           if !block >= 0 && p lsr 8 <> !block then apart := true;
           block := p lsr 8)
         ps;
-      if n > whole && !apart then levels := true)
+      if n > 32 && !apart then over := true)
     runs;
+  let sorted = units > 0 && c.d > 0 && not (tiled && nb = 1) in
+  let bparts = match c.bound with Some b -> b.parts | None -> 256 in
   {
-    tiled;
-    from_tiles;
-    packed_parts = from_tiles && packs > 1;
-    pack_chunks =
-      from_tiles
-      && (tiles + packs - 1) / packs > 256
-      && Hashtbl.length full * nc < tiles;
-    split_cols = from_tiles && nc > 1;
-    sorted_rows = tiled && (not from_tiles) && rows;
-    narrow;
-    parts = Int.min bparts ((entries + tile_items - 1) / tile_items);
-    passes;
-    longest = (if tiled then !longest else 0);
-    levels = tiled && !levels;
+    one_band = tiled && nb = 1 && c.d > 0;
+    entries = sorted && tiled;
+    sorted_rows = sorted && last > 1;
+    units = (if sorted then units else 0);
+    live = (if sorted && tiled then !live else units);
+    sort_parts = Int.min bparts ((units + 4095) / 4096);
+    longest = (if sorted then !longest else 0);
+    levels = Int.max 1 ((ceil_log2 c.m + 7) / 8);
+    over_levels = sorted && !over;
   }
 
 (* idx's positions along the axis, slice [k]'s at [j], as [c.dist] draws
@@ -504,23 +482,19 @@ let law c =
   let want, shows = expected c into idx upd in
   let p = paths c idx in
   cover "a wide sum another association rounds otherwise" (wide c.dt && shows);
-  cover "the updates sorted by target" (p.tiled && not p.from_tiles);
-  cover "rows of updates sorted by target row" p.sorted_rows;
-  cover "the tiles' entries sorted by target" p.from_tiles;
-  cover "the tiles' entries packed in several parts" p.packed_parts;
-  cover "a sort of one pass" (p.passes = 1);
-  cover "a sort of two passes" (p.passes = 2);
-  cover "a sort of three passes" (p.passes = 3);
-  cover "a run past 64 entries" (p.longest > 64);
-  cover "a run summed over levels" p.levels;
-  let groups = match c.bound with Some b -> b.groups | None -> 1024 in
+  cover "the updates sorted by target"
+    (p.units > 0 && (not p.entries) && not p.sorted_rows);
+  cover "rows of updates sorted by target" p.sorted_rows;
+  cover "few targets summed by tiles alone" p.one_band;
+  cover "the tiles' entries sorted by target" p.entries;
+  cover "the sort's parts past the tiles' entries"
+    (p.entries && p.sort_parts > (p.live + 4095) / 4096);
+  cover "a run past 32 units" (p.longest > 32);
+  cover "a run summed over levels" p.over_levels;
+  cover "three levels" (p.units > 0 && p.levels = 3);
+  let groups = match c.bound with Some b -> b.groups | None -> max_int in
   cover "a sort of several parts, one group"
-    (p.tiled && p.parts > 1 && groups = 1);
-  cover "wide items" (p.tiled && not p.narrow);
-  cover "wide items of tiles' entries" (p.from_tiles && not p.narrow);
-  cover "wide items of a float32 sum" (p.tiled && (not p.narrow) && not (wide c.dt));
-  cover "row tiles that split their columns" p.split_cols;
-  cover "a pack's part past 256 tiles, some empty" p.pack_chunks;
+    (p.units > 0 && p.sort_parts > 1 && groups = 1);
   let into_a = Support.on b into_a in
   let u = Support.on b (A.expect (A.dtype into_a) u) in
   let idx_a = Support.on b idx_a in
@@ -542,10 +516,11 @@ let law c =
   | Some bd ->
       Fun.protect
         ~finally:(fun () ->
-          Nx_amd.bound_scatters ~parts:256 ~groups:1024 ~whole:64 ~wide:false)
+          Nx_amd.Sort.bound_sorts ~parts:256 ~groups:1024;
+          Nx_amd.Plan.bound_grid ~groups:max_int)
         (fun () ->
-          Nx_amd.bound_scatters ~parts:bd.parts ~groups:bd.groups
-            ~whole:bd.whole ~wide:bd.wide;
+          Nx_amd.Sort.bound_sorts ~parts:bd.parts ~groups:bd.groups;
+          Nx_amd.Plan.bound_grid ~groups:bd.groups;
           call ()));
   equal (array (same c.dt)) want (elements (A.Any dst))
 
@@ -983,38 +958,25 @@ let test_extreme_held () =
   each D.Complex64 8;
   each D.Complex128 16
 
-(* A float Add past one tile: at most 64 + 4 w bytes an update, w the bytes of
-   an element, 4 for a narrow float, 3 KiB and a ticket, through each of its
-   paths: the updates or rows of them sorted, where a slice has more than a
-   tile's targets, and the tiles' entries, of row tiles too; each with the
-   sort's items narrow where they fit and wide always. *)
+(* A float Add: at most 74 + 2 w bytes an update, w the bytes of an element,
+   4 for a narrow float, 17 KiB and a ticket, through each of its paths: the
+   updates or rows of them sorted, and few targets' tiles, alone or their
+   entries sorted. *)
 let test_add_held () =
   let each ?rows (D.Any dt) ~m ~d ~cols =
     let w = Int.max 4 (D.bits dt / 8) in
     held
-      ~workspace:(((64 + (4 * w)) * m * cols) + 3072)
+      ~workspace:(((74 + (2 * w)) * m * cols) + 17408)
       ~tickets:4
       (scatter_held ?rows Add ~unique:false dt ~m ~d ~cols)
   in
-  let dts =
+  List.iter
+    (fun dt ->
+      each dt ~m:5000 ~d:3000 ~cols:3;
+      each dt ~m:5000 ~d:20 ~cols:1;
+      each dt ~m:1000 ~d:4 ~cols:1;
+      each ~rows:true dt ~m:3000 ~d:2000 ~cols:33)
     D.[ Any Float32; Any Float64; Any Bfloat16; Any Complex64; Any Complex128 ]
-  in
-  let paths ~wide =
-    Fun.protect
-      ~finally:(fun () ->
-        Nx_amd.bound_scatters ~parts:256 ~groups:1024 ~whole:64 ~wide:false)
-      (fun () ->
-        Nx_amd.bound_scatters ~parts:256 ~groups:1024 ~whole:64 ~wide;
-        List.iter
-          (fun dt ->
-            each dt ~m:5000 ~d:3000 ~cols:3;
-            each dt ~m:5000 ~d:500 ~cols:3;
-            each ~rows:true dt ~m:3000 ~d:2000 ~cols:33;
-            each ~rows:true dt ~m:3000 ~d:200 ~cols:33)
-          dts)
-  in
-  paths ~wide:false;
-  paths ~wide:true
 
 (* A range gather: 24 bytes a run and 8 for each 4096 runs of a row. *)
 let test_ranges_held () =
@@ -1142,7 +1104,8 @@ let () =
              test "a Set holds 8 or 4 bytes a target" test_set_held;
              test "a complex Max or Min holds 8 or 16 bytes a target"
                test_extreme_held;
-             test "a float Add holds its stated bytes" test_add_held;
+             test "a float Add holds 74 + 2 w bytes an update and 17 KiB"
+               test_add_held;
              test "a range gather holds 24 bytes a run" test_ranges_held;
            ];
        ])

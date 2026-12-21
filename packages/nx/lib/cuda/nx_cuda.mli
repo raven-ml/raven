@@ -189,7 +189,16 @@
     left out, so no [+0] enters. Each term passes through at most
     [h = min n (⌈log₂ m⌉ + 1)] additions, [m] the updates' extent along the
     axis, so the sum is within [γ(h) (|x| + Σ|ui|)] of the exact one, [γ]
-    as {!Nx_kernel.section-bounds} defines it. *)
+    as {!Nx_kernel.section-bounds} defines it.
+
+    Without [~unique], each update, or each row of the last axis where
+    [idx] steps 0 along it, is sorted by target, then a launch for each 8
+    bits of position folds each target's run by the tree. But where the
+    updates have one column and each target takes 64 of them or more on
+    average, tiles of 1024 positions first sum each target's updates in
+    shared memory, and only those sums are sorted: 16M updates into 1024
+    targets take 0.74 ms so on [sm_89], where keying and sorting the
+    updates alone take 1.1 ms, before their fold. *)
 
 (** {2:moves_memory Memory}
 

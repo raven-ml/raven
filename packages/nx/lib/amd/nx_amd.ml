@@ -754,7 +754,6 @@ let bound_fresh = Plan.bound_fresh
 let contract_wide_k = Contract.contract_wide_k
 let contract_unit_tile = Contract.contract_unit_tile
 let bound_kept = Plan.bound_kept
-let bound_scatters = Moves.bound_scatters
 let bound_iterations = Spectral.bound_iterations
 
 let kept_calls d =
