@@ -208,12 +208,3 @@
    %{dep:metal/test_metal_product.exe}
    %{dep:metal/test_metal_moves.exe}
    %{dep:metal/test_metal_spectral.exe})))
-
-; place_fixed.t compiles against the installed nx: which walks place_fixed
-; takes is a matter of types.
-
-(cram
- (applies_to place_fixed)
- (package nx)
- (deps
-  (package nx)))
