@@ -13,7 +13,6 @@ type table = {
   full : string array;
 }
 
-let unicode_version = "18.0.0"
 let block_bits = 6
 
 let lower =

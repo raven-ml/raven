@@ -375,7 +375,6 @@ type table = {{
   full : string array;
 }}
 
-let unicode_version = "{VERSION}"
 let block_bits = {BLOCK_BITS}
 
 {ocaml_table("lower", table(lower))}
