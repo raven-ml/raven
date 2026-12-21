@@ -2132,8 +2132,7 @@ let test_none_kept () =
   invalid ~sub:(donated_in "Nx.fft" z) (fun () -> Nx.fft ~s:[ 0 ] z);
   let x = dead (fresh_at [| 1; 0 |] [||]) in
   invalid ~sub:(donated_in "Nx.extract_patches" x) (fun () ->
-      Nx.extract_patches ~kernel_size:[| 1 |] ~stride:[| 1 |] ~dilation:[| 1 |]
-        ~padding:[| (1, 1) |] x)
+      Nx.extract_patches ~padding:[| (1, 1) |] ~kernel_size:[| 1 |] x)
 
 (* Where a call's operands reach different operations, a donor beside its
    own handle raises naming the call. *)
@@ -2671,16 +2670,10 @@ let floats (type s) (dt : (float, s) Nx.dtype) =
       c "correlate" 2 (fun d ->
           show (Nx.correlate ~padding:`Full (d 0 (x [| 4 |])) (d 1 (x [| 2 |]))));
       c "extract_patches" 1 (fun d ->
-          show
-            (Nx.extract_patches ~kernel_size:[| 2 |] ~stride:[| 1 |]
-               ~dilation:[| 1 |]
-               ~padding:[| (0, 0) |]
-               (d 0 (x [| 2; 4 |]))));
+          show (Nx.extract_patches ~kernel_size:[| 2 |] (d 0 (x [| 2; 4 |]))));
       c "combine_patches" 1 (fun d ->
           show
             (Nx.combine_patches ~output_size:[| 4 |] ~kernel_size:[| 2 |]
-               ~stride:[| 1 |] ~dilation:[| 1 |]
-               ~padding:[| (0, 0) |]
                (d 0 (x [| 2; 3 |]))));
       c "sort" 1 (fun d ->
           let v, i = Nx.sort (d 0 (x [| 2; 3 |])) in

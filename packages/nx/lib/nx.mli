@@ -4525,17 +4525,18 @@ val one_hot : num_classes:int -> ('v, 's, 'd) t -> 'd uint8_t
     [num_classes] is negative. *)
 
 val extract_patches :
+  ?stride:int array ->
+  ?padding:(int * int) array ->
+  ?dilation:int array ->
   kernel_size:int array ->
-  stride:int array ->
-  dilation:int array ->
-  padding:(int * int) array ->
   ('v, 's, 'd) t ->
   ('v, 's, 'd) t
-(** [extract_patches ~kernel_size ~stride ~dilation ~padding x] is the windows
-    of [x] over its last [K = Array.length kernel_size] axes, padded with zeros
-    by [padding]'s [(lo, hi)] pairs. A value of shape [[lead…; spatial…]]
-    gives [[lead…; P; L]], [P] the product of [kernel_size] and [L] the number
-    of windows: its element at [(…, p, l)] is window [l]'s tap [p]. A copy.
+(** [extract_patches ~kernel_size x] is the windows of [x] over its last
+    [K = Array.length kernel_size] axes, padded with zeros by [padding]'s
+    [(lo, hi)] pairs (default none); [stride] and [dilation] default to ones. A
+    value of shape [[lead…; spatial…]] gives [[lead…; P; L]], [P] the product of
+    [kernel_size] and [L] the number of windows: its element at [(…, p, l)] is
+    window [l]'s tap [p]. A copy.
 
     Raises [Invalid_argument] if [kernel_size] is empty; [stride], [dilation]
     and [padding] do not have one entry per kernel axis; a size, stride or
@@ -4543,17 +4544,17 @@ val extract_patches :
     [kernel_size]. *)
 
 val combine_patches :
+  ?stride:int array ->
+  ?padding:(int * int) array ->
+  ?dilation:int array ->
   output_size:int array ->
   kernel_size:int array ->
-  stride:int array ->
-  dilation:int array ->
-  padding:(int * int) array ->
   ('v, 's, 'd) t ->
   ('v, 's, 'd) t
-(** [combine_patches ~output_size ~kernel_size ~stride ~dilation ~padding p]
-    is the adjoint of {!extract_patches} from spatial axes [output_size]: [p],
-    of shape [[lead…; P; L]], is summed into [[lead…; output_size…]], each of
-    its elements added at the position that {!extract_patches} reads it from,
+(** [combine_patches ~output_size ~kernel_size p] is the adjoint of
+    {!extract_patches}, whose defaults it has, from spatial axes [output_size]:
+    [p], of shape [[lead…; P; L]], is summed into [[lead…; output_size…]], each
+    of its elements added at the position that {!extract_patches} reads it from,
     and one that lands in the padding dropped. An element no window covers is
     [+0]. With one geometry, the sum of [extract_patches x * y] is the sum of
     [x * combine_patches y].

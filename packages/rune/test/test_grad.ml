@@ -933,9 +933,7 @@ let test_zeros () =
     [| (true, -0.); (true, -0.) |]
     (g
        (fun x ->
-         Nx.extract_patches ~kernel_size:[| 2 |] ~stride:[| 2 |]
-           ~dilation:[| 1 |]
-           ~padding:[| (0, 0) |]
+         Nx.extract_patches ~stride:[| 2 |] ~kernel_size:[| 2 |]
            (Nx.reshape [| 1; 2 |] x))
        [| 1.; 2. |]);
   equal ~msg:"a slice" signed
@@ -997,9 +995,7 @@ let test_region_zeros () =
     [| 1.; 2.; 3.; 4.; 5.; 6.; 7.; 8. |];
   (* Along the second axis a dilated window spans 3 of 2: no window. *)
   let patches x =
-    Nx.extract_patches ~kernel_size:[| 2; 2 |] ~stride:[| 1; 1 |]
-      ~dilation:[| 1; 2 |]
-      ~padding:[| (0, 0); (0, 0) |]
+    Nx.extract_patches ~dilation:[| 1; 2 |] ~kernel_size:[| 2; 2 |]
       (Nx.reshape [| 1; 3; 2 |] x)
   in
   check "no window and the whole" (Array.make 6 neg) (two patches Fun.id)

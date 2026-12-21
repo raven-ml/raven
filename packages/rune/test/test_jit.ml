@@ -552,8 +552,6 @@ let summeds =
         f =
           (fun xs ->
             Nx.combine_patches ~output_size:[| n |] ~kernel_size:[| w |]
-              ~stride:[| 1 |] ~dilation:[| 1 |]
-              ~padding:[| (0, 0) |]
               (List.hd xs));
       }
   in

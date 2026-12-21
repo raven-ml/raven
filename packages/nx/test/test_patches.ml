@@ -216,13 +216,8 @@ let law_adjoint (g, x, y) =
 
 (* A position one -0. reaches, or two, holds +0.: each sum adds from +0. *)
 let test_combine_zero () =
-  let ones = [| 1 |] in
   let combined k p =
-    Nx.to_array
-      (Nx.combine_patches ~output_size:[| 3 |] ~kernel_size:[| k |] ~stride:ones
-         ~dilation:ones
-         ~padding:[| (0, 0) |]
-         p)
+    Nx.to_array (Nx.combine_patches ~output_size:[| 3 |] ~kernel_size:[| k |] p)
   in
   equal ~msg:"one tap" (array float_exact) [| 0.; 0.; 2. |]
     (combined 1 (Nx.create Nx.float64 [| 1; 3 |] [| -0.; -0.; 2. |]));
@@ -239,8 +234,7 @@ let test_combine_narrow () =
   p.(1 * 3 + 1) <- 1.;
   p.(2 * 3 + 0) <- 1.;
   let y =
-    Nx.combine_patches ~output_size:[| 5 |] ~kernel_size:[| 3 |] ~stride:[| 1 |]
-      ~dilation:[| 1 |] ~padding:[| (0, 0) |]
+    Nx.combine_patches ~output_size:[| 5 |] ~kernel_size:[| 3 |]
       (Nx.create Nx.float16 [| 3; 3 |] p)
   in
   equal float_exact 2050. (Nx.item [ 2 ] y)
@@ -321,10 +315,7 @@ let combine_refusals =
   ]
 
 let combine_by ~output_size p =
-  Nx.combine_patches ~output_size ~kernel_size:[| 2 |] ~stride:[| 1 |]
-    ~dilation:[| 1 |]
-    ~padding:[| (0, 0) |]
-    p
+  Nx.combine_patches ~output_size ~kernel_size:[| 2 |] p
 
 let combine_refused (_, (output_size, s)) =
   invalid ~by:"Nx.combine_patches" (fun () ->
@@ -599,13 +590,13 @@ let test_dead_names () =
     let _ = Nx.neg (Nx.donate x) in
     x
   in
-  let one = [| 1 |] and none = [| (0, 0) |] in
   invalid ~by:"Nx.extract_patches" (fun () ->
-      Nx.extract_patches ~kernel_size:[| 2 |] ~stride:one ~dilation:one
-        ~padding:[| (1, 0) |] (dead [| 3 |]));
+      Nx.extract_patches
+        ~padding:[| (1, 0) |]
+        ~kernel_size:[| 2 |] (dead [| 3 |]));
   invalid ~by:"Nx.combine_patches" (fun () ->
-      Nx.combine_patches ~output_size:[| 3 |] ~kernel_size:[| 2 |] ~stride:one
-        ~dilation:one ~padding:none (dead [| 2; 2 |]));
+      Nx.combine_patches ~output_size:[| 3 |] ~kernel_size:[| 2 |]
+        (dead [| 2; 2 |]));
   invalid ~by:"Nx.correlate" (fun () ->
       Nx.correlate (dead [| 3 |]) (Nx.ones Nx.float32 [| 2 |]));
   invalid ~by:"Nx.correlate" (fun () ->

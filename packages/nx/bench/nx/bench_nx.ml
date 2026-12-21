@@ -796,8 +796,8 @@ let max_pool_grad (x, dy) =
       (Nx.transpose ~axes:[ 0; 1; 4; 5; 2; 3 ] g)
   in
   Nx.Repr.array ~by:"bench"
-    (Nx.combine_patches ~output_size:[| 56; 56 |] ~kernel_size:[| 3; 3 |]
-       ~stride:[| 2; 2 |] ~dilation:[| 1; 1 |] ~padding:pad1 p)
+    (Nx.combine_patches ~stride:[| 2; 2 |] ~padding:pad1
+       ~output_size:[| 56; 56 |] ~kernel_size:[| 3; 3 |] p)
 
 let conv_rows =
   Thumper.group "conv"

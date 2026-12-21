@@ -551,21 +551,13 @@ let real_cases =
     case ~empty:false
       ~shape:Gen.(map (fun n -> [| 2; n + 3 |]) (int_range 0 3))
       "extract_patches"
-      (fun x ->
-        Nx.extract_patches ~kernel_size:[| 2 |] ~stride:[| 1 |]
-          ~dilation:[| 1 |]
-          ~padding:[| (1, 0) |]
-          x);
+      (fun x -> Nx.extract_patches ~padding:[| (1, 0) |] ~kernel_size:[| 2 |] x);
     case ~empty:false
       ~shape:Gen.(map (fun l -> [| 2; 2; l + 1 |]) (int_range 0 3))
       "combine_patches"
       (fun x ->
         let l = Nx.dim 2 x in
-        Nx.combine_patches
-          ~output_size:[| l + 1 |]
-          ~kernel_size:[| 2 |] ~stride:[| 1 |] ~dilation:[| 1 |]
-          ~padding:[| (0, 0) |]
-          x);
+        Nx.combine_patches ~output_size:[| l + 1 |] ~kernel_size:[| 2 |] x);
     case ~empty:false ~shape:full "set, an assembly over its operand" (fun x ->
         Nx.set [ R (0, 1) ] (Nx.slice [ R (0, 1) ] (Nx.sin (row 0 x))) (row 0 x));
     case ~empty:false ~shape:square "a strided slice, a diagonal" Nx.diagonal;

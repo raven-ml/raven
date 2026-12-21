@@ -205,6 +205,8 @@ New:
   `dct`, `dst`, `stft`, `top_k`, `unique`, `searchsorted`, `quantile`,
   `histogram`, `reduce_segments`, `associative_scan`, special functions such
   as `lgamma` and `gammainc`, and the `float4_e2m1fn` and `bit` dtypes.
+- `Nx.extract_patches` and `combine_patches` default `?stride` and `?dilation`
+  to ones and `?padding` to none, as `conv` does. alpha3 required them.
 - `Nx.Rng` samples `exponential`, `gamma`, `beta`, `poisson`, `binomial`,
   `dirichlet` and others, with the same bits on every kernel library and at
   every placement.

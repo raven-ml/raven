@@ -6203,18 +6203,24 @@ let windows_along n (lo, hi) k step dilation =
   let span = dilated k dilation and e = n + lo + hi in
   if e < span then 0 else ((e - span) / step) + 1
 
-(* Refuses a window geometry other than [K > 0] kernel axes, each with a
-   positive size, stride and dilation and a padding of no negative width. *)
-let geometry ~by ~kernel_size ~stride ~dilation ~padding =
+(* An optional argument [name] of one entry for each of [k] [axes], by default
+   [default] along each. *)
+let per_axis ~by ~axes k name default = function
+  | None -> Array.make k default
+  | Some a when Array.length a <> k ->
+      invalid_argf "%s: %d %s for %d %s" by (Array.length a) name k axes
+  | Some a -> a
+
+(* The stride, padding and dilation of a window geometry, by default ones and no
+   padding. Refuses one other than [K > 0] kernel axes, each with a positive
+   size, stride and dilation and a padding of no negative width. *)
+let geometry ~by ?stride ?padding ?dilation kernel_size =
   let k = Array.length kernel_size in
   if k = 0 then invalid_argf "%s: kernel_size has no axis" by;
-  let entries name n =
-    if n <> k then
-      invalid_argf "%s: %d %s for %d kernel axes" by n name k
-  in
-  entries "strides" (Array.length stride);
-  entries "dilations" (Array.length dilation);
-  entries "paddings" (Array.length padding);
+  let entries name default = per_axis ~by ~axes:"kernel axes" k name default in
+  let stride = entries "strides" 1 stride in
+  let dilation = entries "dilations" 1 dilation in
+  let padding = entries "paddings" (0, 0) padding in
   let positive name =
     Array.iter (fun n -> if n < 1 then invalid_argf "%s: %s %d" by name n)
   in
@@ -6224,7 +6230,8 @@ let geometry ~by ~kernel_size ~stride ~dilation ~padding =
   Array.iter
     (fun (lo, hi) ->
       if lo < 0 || hi < 0 then invalid_argf "%s: padding (%d, %d)" by lo hi)
-    padding
+    padding;
+  (stride, padding, dilation)
 
 let spatial ~by k x =
   if ndim x < k then invalid_argf "%s: %d kernel axes for %a" by k pp_value x
@@ -6232,7 +6239,7 @@ let spatial ~by k x =
 (* The windows of [x]'s last [K] axes as a view of shape
    [[lead…; counts…; kernel_size…]], after padding [x] with zeros, a copy
    where a padding is not zero. *)
-let windowed ~by ~kernel_size ~stride ~dilation ~padding x =
+let windowed ~by ~kernel_size ~stride ~padding ~dilation x =
   let k = Array.length kernel_size and s = shape x in
   let lead = Array.length s - k in
   let width f =
@@ -6253,12 +6260,14 @@ let windowed ~by ~kernel_size ~stride ~dilation ~padding x =
 
 let product = Array.fold_left ( * ) 1
 
-let extract_patches ~kernel_size ~stride ~dilation ~padding x =
+let extract_patches ?stride ?padding ?dilation ~kernel_size x =
   let by = "Nx.extract_patches" in
-  geometry ~by ~kernel_size ~stride ~dilation ~padding;
+  let stride, padding, dilation =
+    geometry ~by ?stride ?padding ?dilation kernel_size
+  in
   let k = Array.length kernel_size in
   spatial ~by k x;
-  let y, counts = windowed ~by ~kernel_size ~stride ~dilation ~padding x in
+  let y, counts = windowed ~by ~kernel_size ~stride ~padding ~dilation x in
   let lead = ndim x - k in
   let taps_first =
     Array.init (lead + (2 * k)) (fun a ->
@@ -6269,9 +6278,11 @@ let extract_patches ~kernel_size ~stride ~dilation ~padding x =
   merge_by ~by lead kernel_size
     (merge_by ~by (lead + k) counts (permute ~by taps_first y))
 
-let combine_patches_by ~by ~output_size ~kernel_size ~stride ~dilation ~padding
+let combine_patches_by ~by ?stride ?padding ?dilation ~output_size ~kernel_size
     p =
-  geometry ~by ~kernel_size ~stride ~dilation ~padding;
+  let stride, padding, dilation =
+    geometry ~by ?stride ?padding ?dilation kernel_size
+  in
   let k = Array.length kernel_size in
   if Array.length output_size <> k then
     invalid_argf "%s: %d output extents for %d kernel axes" by
@@ -6329,9 +6340,9 @@ let combine_patches_by ~by ~output_size ~kernel_size ~stride ~dilation ~padding
   elementwise ~by dt [ Any folded ]
     (at dt E.(operand 0 folded + const w (D.zero w)))
 
-let combine_patches ~output_size ~kernel_size ~stride ~dilation ~padding p =
-  combine_patches_by ~by:"Nx.combine_patches" ~output_size ~kernel_size ~stride
-    ~dilation ~padding p
+let combine_patches ?stride ?padding ?dilation ~output_size ~kernel_size p =
+  combine_patches_by ~by:"Nx.combine_patches" ?stride ?padding ?dilation
+    ~output_size ~kernel_size p
 
 (* The result of [shape] of a convolution of [x] by [w] that sums no term:
    [init]'s element, its bits kept, or [+0]. One map loads every operand,
@@ -7442,12 +7453,7 @@ let conv_arguments ~by ?stride ?padding ?dilation ?(groups = 1) x w =
   if D.is D.Boolean (dtype x) then
     invalid_argf "%s: %s has no products" by (D.name (dtype x));
   let k = r - 2 in
-  let entries name default = function
-    | None -> Array.make k default
-    | Some a when Array.length a <> k ->
-        invalid_argf "%s: %d %s for %d spatial axes" by (Array.length a) name k
-    | Some a -> a
-  in
+  let entries name default = per_axis ~by ~axes:"spatial axes" k name default in
   let stride = entries "strides" 1 stride in
   let dilation = entries "dilations" 1 dilation in
   let padding = entries "paddings" (0, 0) padding in
@@ -7559,13 +7565,7 @@ let conv_transpose ?init ?stride ?padding ?dilation ?groups x w =
 let ceil_padding ?stride ?dilation ~kernel_size s =
   let by = "Nx.ceil_padding" in
   let k = Array.length kernel_size in
-  let entries name = function
-    | None -> Array.make k 1
-    | Some a when Array.length a <> k ->
-        invalid_argf "%s: %d %s for %d kernel extents" by (Array.length a) name
-          k
-    | Some a -> a
-  in
+  let entries name = per_axis ~by ~axes:"kernel extents" k name 1 in
   let stride = entries "strides" stride in
   let dilation = entries "dilations" dilation in
   let s = entries "input extents" (Some s) in
@@ -8588,8 +8588,8 @@ let istft dt ~window ?step ?win ?length z =
   let w = taper ~by z dt ~window win in
   (* Overlap-add is the adjoint of taking the frames. *)
   let added t =
-    combine_patches_by ~by ~output_size:[| points |] ~kernel_size:[| window |]
-      ~stride:[| step |] ~dilation:[| 1 |] ~padding:[| (0, 0) |]
+    combine_patches_by ~by ~stride:[| step |] ~output_size:[| points |]
+      ~kernel_size:[| window |]
       (matrix_transpose_by ~by t)
   in
   let signal = added (mul_by ~by (irfft_by ~by dt ~s:[ window ] z) w) in
